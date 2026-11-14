@@ -1,0 +1,100 @@
+import type { MapStyleSpec } from '../style-spec.js';
+import { FANTASY_PARCHMENT_STYLE } from './fantasy-parchment.js';
+
+export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
+  id: 'clean-atlas',
+  name: 'Clean Atlas',
+  backgroundColor: [0.72, 0.85, 0.94, 1.0],
+  globals: {
+    u_sunDir: [-0.55, -0.6],
+    u_landLowColor: [0.76, 0.86, 0.70],
+    u_landHighColor: [0.82, 0.78, 0.73],
+    u_oceanShallowColor: [0.74, 0.88, 0.96],
+    u_oceanDeepColor: [0.48, 0.69, 0.86],
+  },
+  layers: [
+    {
+      id: 'terrain',
+      source: 'terrain',
+      primitive: 'terrain-field',
+      visible: true,
+      opacity: 1.0,
+    },
+    {
+      id: 'biomes',
+      source: 'biomes',
+      primitive: 'polygon',
+      visible: true,
+      opacity: 0.28,
+      uniforms: { u_useCategoryPalette: 1, u_fillColor: [0.5, 0.75, 0.5, 1.0] },
+    },
+    {
+      id: 'polities',
+      source: 'polities',
+      primitive: 'polygon',
+      visible: true,
+      opacity: 0.34,
+      uniforms: { u_useCategoryPalette: 1, u_fillColor: [0.8, 0.5, 0.5, 1.0] },
+    },
+    {
+      id: 'lakes',
+      source: 'lakes',
+      primitive: 'polygon',
+      visible: true,
+      opacity: 0.95,
+      uniforms: { u_useCategoryPalette: 0, u_fillColor: [0.58, 0.79, 0.92, 1.0] },
+    },
+    {
+      id: 'coastlines',
+      source: 'coastlines',
+      primitive: 'line',
+      visible: true,
+      opacity: 0.95,
+      uniforms: { u_lineWidthPx: 1.3, u_taperByScalarA: 0, u_strokeColor: [0.22, 0.38, 0.52, 1.0], u_dashPeriod: 0 },
+    },
+    {
+      id: 'rivers',
+      source: 'rivers',
+      primitive: 'line',
+      visible: true,
+      opacity: 0.95,
+      uniforms: { u_lineWidthPx: 1.6, u_taperByScalarA: 1, u_strokeColor: [0.20, 0.52, 0.80, 1.0], u_dashPeriod: 0 },
+    },
+    {
+      id: 'borders',
+      source: 'borders',
+      primitive: 'line',
+      visible: true,
+      opacity: 0.9,
+      uniforms: { u_lineWidthPx: 2.0, u_taperByScalarA: 0, u_strokeColor: [0.30, 0.30, 0.35, 1.0], u_dashPeriod: 0 },
+    },
+    {
+      id: 'routes',
+      source: 'routes',
+      primitive: 'line',
+      visible: true,
+      opacity: 0.85,
+      uniforms: { u_lineWidthPx: 1.5, u_taperByScalarA: 0, u_strokeColor: [0.76, 0.42, 0.18, 1.0], u_dashPeriod: 0 },
+    },
+    {
+      id: 'settlements',
+      source: 'settlements',
+      primitive: 'polygon',
+      minZoom: 5,
+      visible: true,
+      opacity: 0.9,
+      uniforms: { u_useCategoryPalette: 0, u_fillColor: [0.22, 0.24, 0.28, 1.0] },
+    },
+    {
+      id: 'labels',
+      source: 'labels',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.12, 0.14, 0.18, 1.0], u_haloColor: [1.0, 1.0, 1.0, 0.94] },
+    },
+  ],
+  postProcess: [],
+};
+
+export const BUILT_IN_STYLES: readonly MapStyleSpec[] = [FANTASY_PARCHMENT_STYLE, CLEAN_ATLAS_STYLE] as const;

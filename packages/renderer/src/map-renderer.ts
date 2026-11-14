@@ -1,0 +1,516 @@
+import type { TileCoord } from '@fantasy-maps/core';
+import { ViewportCamera } from './camera.js';
+import {
+  getDefaultShadersForPrimitive,
+  POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL,
+  POSTPROCESS_VERTEX_GLSL,
+} from './default-shaders.js';
+import { compileGuardedProgram } from './shader-compiler.js';
+import type { MapStyleSpec, ShaderDiagnostic, StyleLayerSpec } from './style-spec.js';
+import { TileGpuCache, tileKey } from './tile-cache.js';
+
+export interface RawIndexedBuffers {
+  vertices: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface TileUploadData {
+  coord: TileCoord;
+  terrainField: Float32Array;
+  polygons: Record<string, RawIndexedBuffers>;
+  lines: Record<string, RawIndexedBuffers>;
+  symbols: Record<string, RawIndexedBuffers>;
+}
+
+export interface GlyphAtlasUpload {
+  width: number;
+  height: number;
+  alphaTexels: Uint8Array;
+}
+
+interface GpuMeshEntry {
+  vao: WebGLVertexArrayObject;
+  vbo: WebGLBuffer;
+  ibo: WebGLBuffer;
+  indexCount: number;
+}
+
+interface GpuTileEntry {
+  terrainTex: WebGLTexture;
+  polygons: Map<string, GpuMeshEntry>;
+  lines: Map<string, GpuMeshEntry>;
+  symbols: Map<string, GpuMeshEntry>;
+}
+
+export interface MapRendererOptions {
+  initialStyle: MapStyleSpec;
+  onRequestTile?: (coord: TileCoord) => void;
+  onShaderDiagnostics?: (diagnostics: ShaderDiagnostic[]) => void;
+}
+
+export class MapRenderer {
+  public readonly camera: ViewportCamera;
+  private gl: WebGL2RenderingContext;
+  private style: MapStyleSpec;
+  private layerPrograms = new Map<string, WebGLProgram>();
+  private postPrograms = new Map<string, WebGLProgram>();
+  private tileCache: TileGpuCache<GpuTileEntry>;
+  private rawTileRetention = new Map<string, TileUploadData>();
+  private lastAtlas: GlyphAtlasUpload | null = null;
+  private glyphAtlasTex: WebGLTexture | null = null;
+  private unitQuadVao: WebGLVertexArrayObject | null = null;
+  private unitQuadVbo: WebGLBuffer | null = null;
+  private mrtFbo: WebGLFramebuffer | null = null;
+  private mrtColorTex: WebGLTexture | null = null;
+  private mrtAuxTex: WebGLTexture | null = null;
+  private pingPongFbo: WebGLFramebuffer | null = null;
+  private pingPongColorTex: WebGLTexture | null = null;
+  private mrtWidth = 0;
+  private mrtHeight = 0;
+  private pendingTiles = new Set<string>();
+  private contextLost = false;
+  private readonly onContextLost: (e: Event) => void;
+  private readonly onContextRestored: () => void;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly options: MapRendererOptions,
+  ) {
+    const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: false });
+    if (!gl) throw new Error('WebGL2 is required by @fantasy-maps/renderer');
+    this.gl = gl;
+    this.style = structuredClone(options.initialStyle);
+    this.camera = new ViewportCamera({
+      centerLon: 4,
+      centerLat: 46,
+      zoom: 5,
+      widthPx: canvas.clientWidth || canvas.width || 800,
+      heightPx: canvas.clientHeight || canvas.height || 600,
+    });
+
+    this.tileCache = new TileGpuCache<GpuTileEntry>(256, (_k, entry) => this.disposeGpuTile(entry));
+    this.initSharedGpuResources();
+    const diags = this.compileActiveStyle();
+    options.onShaderDiagnostics?.(diags);
+
+    this.onContextLost = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this.onContextRestored = () => {
+      this.tileCache.clear();
+      this.layerPrograms.clear();
+      this.postPrograms.clear();
+      this.glyphAtlasTex = null;
+      this.mrtFbo = null;
+      this.mrtColorTex = null;
+      this.mrtAuxTex = null;
+      this.pingPongFbo = null;
+      this.pingPongColorTex = null;
+      this.mrtWidth = 0;
+      this.mrtHeight = 0;
+      this.contextLost = false;
+      this.gl = this.canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: false })!;
+      this.initSharedGpuResources();
+      const restoredDiags = this.compileActiveStyle();
+      this.options.onShaderDiagnostics?.(restoredDiags);
+      if (this.lastAtlas) this.uploadGlyphAtlas(this.lastAtlas);
+      for (const raw of [...this.rawTileRetention.values()]) {
+        this.uploadTile(raw);
+      }
+    };
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
+  }
+
+  private initSharedGpuResources(): void {
+    const { gl } = this;
+    gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('OES_texture_float_linear');
+
+    const quad = new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]);
+    this.unitQuadVao = gl.createVertexArray();
+    this.unitQuadVbo = gl.createBuffer();
+    gl.bindVertexArray(this.unitQuadVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.unitQuadVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.bindVertexArray(null);
+  }
+
+  private compileActiveStyle(): ShaderDiagnostic[] {
+    const { gl } = this;
+    for (const prog of this.layerPrograms.values()) gl.deleteProgram(prog);
+    for (const prog of this.postPrograms.values()) gl.deleteProgram(prog);
+    this.layerPrograms.clear();
+    this.postPrograms.clear();
+
+    const diagnostics: ShaderDiagnostic[] = [];
+    for (const layer of this.style.layers) {
+      const defaults = getDefaultShadersForPrimitive(layer.primitive);
+      const res = compileGuardedProgram(
+        gl,
+        layer.id,
+        layer.vertexShader ?? defaults.vertex,
+        layer.fragmentShader ?? defaults.fragment,
+        defaults.vertex,
+        defaults.fragment,
+      );
+      this.layerPrograms.set(layer.id, res.program);
+      if (res.diagnostic) diagnostics.push(res.diagnostic);
+    }
+
+    for (const pass of this.style.postProcess ?? []) {
+      const res = compileGuardedProgram(
+        gl,
+        pass.id,
+        POSTPROCESS_VERTEX_GLSL,
+        pass.fragmentShader,
+        POSTPROCESS_VERTEX_GLSL,
+        POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL,
+      );
+      this.postPrograms.set(pass.id, res.program);
+      if (res.diagnostic) diagnostics.push(res.diagnostic);
+    }
+
+    return diagnostics;
+  }
+
+  getStyle(): MapStyleSpec {
+    return this.style;
+  }
+
+  setStyle(nextStyle: MapStyleSpec): ShaderDiagnostic[] {
+    this.style = structuredClone(nextStyle);
+    const diagnostics = this.compileActiveStyle();
+    this.options.onShaderDiagnostics?.(diagnostics);
+    return diagnostics;
+  }
+
+  setLayerVisibility(layerId: string, visible: boolean): void {
+    const layer = this.style.layers.find((l) => l.id === layerId);
+    if (layer) layer.visible = visible;
+  }
+
+  setLayerOpacity(layerId: string, opacity: number): void {
+    const layer = this.style.layers.find((l) => l.id === layerId);
+    if (layer) layer.opacity = Math.max(0, Math.min(1, opacity));
+  }
+
+  uploadGlyphAtlas(atlas: GlyphAtlasUpload): void {
+    this.lastAtlas = atlas;
+    if (this.contextLost) return;
+    const { gl } = this;
+    if (this.glyphAtlasTex) gl.deleteTexture(this.glyphAtlasTex);
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, atlas.width, atlas.height, 0, gl.RED, gl.UNSIGNED_BYTE, atlas.alphaTexels);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.glyphAtlasTex = tex;
+  }
+
+  uploadTile(tile: TileUploadData): void {
+    const key = tileKey(tile.coord);
+    this.pendingTiles.delete(key);
+    this.rawTileRetention.set(key, tile);
+    if (this.rawTileRetention.size > 128) {
+      const firstKey = this.rawTileRetention.keys().next().value as string;
+      this.rawTileRetention.delete(firstKey);
+    }
+    if (this.contextLost) return;
+
+    const { gl } = this;
+    const terrainTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, terrainTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 66, 66, 0, gl.RGBA, gl.FLOAT, tile.terrainField);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const buildMeshMap = (
+      dict: Record<string, RawIndexedBuffers>,
+      layout: ReadonlyArray<{ size: number; offsetBytes: number }>,
+      strideBytes: number,
+    ) => {
+      const out = new Map<string, GpuMeshEntry>();
+      for (const [src, raw] of Object.entries(dict)) {
+        if (raw.indices.length === 0) continue;
+        const vao = gl.createVertexArray()!;
+        const vbo = gl.createBuffer()!;
+        const ibo = gl.createBuffer()!;
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, raw.vertices, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, raw.indices, gl.STATIC_DRAW);
+        layout.forEach((attr, loc) => {
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, attr.size, gl.FLOAT, false, strideBytes, attr.offsetBytes);
+        });
+        gl.bindVertexArray(null);
+        out.set(src, { vao, vbo, ibo, indexCount: raw.indices.length });
+      }
+      return out;
+    };
+
+    const polygons = buildMeshMap(tile.polygons, [{ size: 2, offsetBytes: 0 }, { size: 4, offsetBytes: 8 }], 24);
+    const lines = buildMeshMap(
+      tile.lines,
+      [
+        { size: 2, offsetBytes: 0 },
+        { size: 2, offsetBytes: 8 },
+        { size: 2, offsetBytes: 16 },
+        { size: 4, offsetBytes: 24 },
+      ],
+      40,
+    );
+    const symbols = buildMeshMap(
+      tile.symbols,
+      [
+        { size: 2, offsetBytes: 0 },
+        { size: 2, offsetBytes: 8 },
+        { size: 2, offsetBytes: 16 },
+        { size: 4, offsetBytes: 24 },
+      ],
+      40,
+    );
+
+    this.tileCache.set(tile.coord, { terrainTex, polygons, lines, symbols });
+  }
+
+  private ensureMrtFramebuffer(width: number, height: number): void {
+    if (this.mrtFbo && this.mrtWidth === width && this.mrtHeight === height) return;
+    const { gl } = this;
+    if (this.mrtFbo) gl.deleteFramebuffer(this.mrtFbo);
+    if (this.mrtColorTex) gl.deleteTexture(this.mrtColorTex);
+    if (this.mrtAuxTex) gl.deleteTexture(this.mrtAuxTex);
+    if (this.pingPongFbo) gl.deleteFramebuffer(this.pingPongFbo);
+    if (this.pingPongColorTex) gl.deleteTexture(this.pingPongColorTex);
+
+    const makeTex = () => {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+
+    this.mrtColorTex = makeTex();
+    this.mrtAuxTex = makeTex();
+    this.mrtFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.mrtFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.mrtColorTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.mrtAuxTex, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+
+    this.pingPongColorTex = makeTex();
+    this.pingPongFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pingPongFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.pingPongColorTex, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.mrtWidth = width;
+    this.mrtHeight = height;
+  }
+
+  private applyUniformMap(prog: WebGLProgram, map?: Record<string, number | number[]>): void {
+    if (!map) return;
+    const { gl } = this;
+    for (const [name, val] of Object.entries(map)) {
+      const loc = gl.getUniformLocation(prog, name);
+      if (!loc) continue;
+      if (typeof val === 'number') gl.uniform1f(loc, val);
+      else if (val.length === 2) gl.uniform2f(loc, val[0]!, val[1]!);
+      else if (val.length === 3) gl.uniform3f(loc, val[0]!, val[1]!, val[2]!);
+      else if (val.length === 4) gl.uniform4f(loc, val[0]!, val[1]!, val[2]!, val[3]!);
+    }
+  }
+
+  renderFrame(nowMs: number = 0): void {
+    if (this.contextLost) return;
+    const { gl } = this;
+    const width = this.canvas.width || 800;
+    const height = this.canvas.height || 600;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+
+    const visibleCoords = this.camera.visibleTiles(16);
+    const resolvedTiles: Array<{ coord: TileCoord; gpu: GpuTileEntry }> = [];
+    const seenFallbackKeys = new Set<string>();
+
+    for (const coord of visibleCoords) {
+      if (!this.tileCache.has(coord)) {
+        const k = tileKey(coord);
+        if (!this.pendingTiles.has(k)) {
+          this.pendingTiles.add(k);
+          this.options.onRequestTile?.(coord);
+        }
+      }
+      const resolved = this.tileCache.getOrAncestorFallback(coord);
+      if (resolved) {
+        const rk = tileKey(resolved.coord);
+        if (!seenFallbackKeys.has(rk)) {
+          seenFallbackKeys.add(rk);
+          resolvedTiles.push({ coord: resolved.coord, gpu: resolved.entry });
+        }
+      }
+    }
+
+    const activePostPasses = (this.style.postProcess ?? []).filter((p) => p.enabled !== false);
+    if (activePostPasses.length > 0) {
+      this.ensureMrtFramebuffer(width, height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.mrtFbo);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    gl.viewport(0, 0, width, height);
+    const bg = this.style.backgroundColor;
+    gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    for (const layer of this.style.layers) {
+      if (layer.visible === false) continue;
+      if (layer.minZoom !== undefined && this.camera.zoom < layer.minZoom) continue;
+      if (layer.maxZoom !== undefined && this.camera.zoom > layer.maxZoom) continue;
+
+      const prog = this.layerPrograms.get(layer.id);
+      if (!prog) continue;
+      gl.useProgram(prog);
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_zoom'), this.camera.zoom);
+      gl.uniform2f(gl.getUniformLocation(prog, 'u_viewportSize'), this.camera.widthPx, this.camera.heightPx);
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelRatio'), dpr);
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_layerOpacity'), layer.opacity ?? 1.0);
+      this.applyUniformMap(prog, this.style.globals);
+      this.applyUniformMap(prog, layer.uniforms);
+
+      for (const { coord, gpu } of resolvedTiles) {
+        const mat = this.camera.computeTileMatrix(coord, 4096);
+        gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
+        gl.uniform3f(gl.getUniformLocation(prog, 'u_tileCoord'), coord.z, coord.x, coord.y);
+        this.drawLayerForTile(prog, layer, gpu);
+      }
+    }
+
+    if (activePostPasses.length > 0) {
+      let inputColorTex = this.mrtColorTex;
+      for (let i = 0; i < activePostPasses.length; i++) {
+        const pass = activePostPasses[i]!;
+        const isLast = i === activePostPasses.length - 1;
+        const prog = this.postPrograms.get(pass.id)!;
+
+        if (isLast) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        } else {
+          const targetFbo = inputColorTex === this.mrtColorTex ? this.pingPongFbo : this.mrtFbo;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
+          gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        }
+
+        gl.viewport(0, 0, width, height);
+        gl.useProgram(prog);
+        gl.uniform2f(gl.getUniformLocation(prog, 'u_viewportSize'), width, height);
+        gl.uniform1f(gl.getUniformLocation(prog, 'u_zoom'), this.camera.zoom);
+        gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
+        this.applyUniformMap(prog, pass.uniforms);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, inputColorTex);
+        gl.uniform1i(gl.getUniformLocation(prog, 'u_sceneColorTex'), 0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.mrtAuxTex);
+        gl.uniform1i(gl.getUniformLocation(prog, 'u_sceneAuxTex'), 1);
+
+        gl.bindVertexArray(this.unitQuadVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.bindVertexArray(null);
+
+        inputColorTex = inputColorTex === this.mrtColorTex ? this.pingPongColorTex : this.mrtColorTex;
+      }
+    }
+  }
+
+  private drawLayerForTile(prog: WebGLProgram, layer: StyleLayerSpec, gpu: GpuTileEntry): void {
+    const { gl } = this;
+    if (layer.primitive === 'terrain-field') {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, gpu.terrainTex);
+      gl.uniform1i(gl.getUniformLocation(prog, 'u_terrainTex'), 0);
+      gl.bindVertexArray(this.unitQuadVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.bindVertexArray(null);
+      return;
+    }
+
+    if (layer.primitive === 'symbol') {
+      if (!this.glyphAtlasTex) return;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.glyphAtlasTex);
+      gl.uniform1i(gl.getUniformLocation(prog, 'u_glyphAtlasTex'), 0);
+    }
+
+    const map =
+      layer.primitive === 'polygon'
+        ? gpu.polygons
+        : layer.primitive === 'line'
+          ? gpu.lines
+          : gpu.symbols;
+    const mesh = map.get(layer.source);
+    if (!mesh) return;
+    gl.bindVertexArray(mesh.vao);
+    gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+  }
+
+  private disposeGpuTile(entry: GpuTileEntry): void {
+    if (this.contextLost) return;
+    const { gl } = this;
+    gl.deleteTexture(entry.terrainTex);
+    for (const dict of [entry.polygons, entry.lines, entry.symbols]) {
+      for (const m of dict.values()) {
+        gl.deleteVertexArray(m.vao);
+        gl.deleteBuffer(m.vbo);
+        gl.deleteBuffer(m.ibo);
+      }
+    }
+  }
+
+  clearTiles(): void {
+    this.pendingTiles.clear();
+    this.rawTileRetention.clear();
+    this.tileCache.clear();
+  }
+
+  destroy(): void {
+    this.clearTiles();
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    const { gl } = this;
+    for (const p of this.layerPrograms.values()) gl.deleteProgram(p);
+    for (const p of this.postPrograms.values()) gl.deleteProgram(p);
+    this.layerPrograms.clear();
+    this.postPrograms.clear();
+    if (this.glyphAtlasTex) gl.deleteTexture(this.glyphAtlasTex);
+    if (this.unitQuadVao) gl.deleteVertexArray(this.unitQuadVao);
+    if (this.unitQuadVbo) gl.deleteBuffer(this.unitQuadVbo);
+    if (this.mrtFbo) gl.deleteFramebuffer(this.mrtFbo);
+    if (this.mrtColorTex) gl.deleteTexture(this.mrtColorTex);
+    if (this.mrtAuxTex) gl.deleteTexture(this.mrtAuxTex);
+    if (this.pingPongFbo) gl.deleteFramebuffer(this.pingPongFbo);
+    if (this.pingPongColorTex) gl.deleteTexture(this.pingPongColorTex);
+  }
+}
