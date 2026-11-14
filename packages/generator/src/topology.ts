@@ -552,8 +552,8 @@ export class HeightmapGenerator {
   }
 
   /**
-   * Carves a curved S-shaped variable-width oceanic channel across the map.
-   * `widthParam` may be either a normalized span fraction (`< 1`, e.g. `0.045`) or cell count (`>= 1`).
+   * Carves an organic S-curved, 2D-modulated oceanic sound/strait with irregular coves,
+   * asymmetric bank widths, and occasional stepping-stone islets (never a parallel canal).
    */
   addStrait(widthParam: number, direction: 'vertical' | 'horizontal'): void {
     this.hasData = true;
@@ -561,13 +561,15 @@ export class HeightmapGenerator {
     const gridSpan = Math.sqrt(n);
     const baseHalfWidthFrac =
       widthParam < 1
-        ? clamp(widthParam, 0.015, 0.18)
-        : clamp((widthParam * Math.sqrt(5000 / Math.max(500, n))) / gridSpan, 0.02, 0.14);
+        ? clamp(widthParam * 1.15, 0.022, 0.18)
+        : clamp((widthParam * Math.sqrt(5000 / Math.max(500, n))) / gridSpan, 0.025, 0.15);
 
-    const baseOffset = this.rng.range(0.34, 0.66);
-    const sAmp = this.rng.range(0.06, 0.14) * (this.rng.next() < 0.5 ? 1 : -1);
+    const baseOffset = this.rng.range(0.36, 0.64);
+    const sAmp = this.rng.range(0.08, 0.16) * (this.rng.next() < 0.5 ? 1 : -1);
+    const sAmp2 = this.rng.range(0.035, 0.075) * (this.rng.next() < 0.5 ? 1 : -1);
     const sPhase = this.rng.range(0, Math.PI * 2);
-    const skew = this.rng.range(-0.14, 0.14);
+    const sPhase2 = this.rng.range(0, Math.PI * 2);
+    const skew = this.rng.range(-0.18, 0.18);
 
     for (let c = 0; c < n; c++) {
       const x = this.cellNx(c);
@@ -575,22 +577,44 @@ export class HeightmapGenerator {
       const along = direction === 'vertical' ? y : x;
       const across = direction === 'vertical' ? x : y;
 
-      const fbmWiggle = 0.045 * this.warpNoise.fbm(along * 4.2 + sPhase, 2.7, 3);
+      const fbmWiggle =
+        0.075 * this.warpNoise.fbm(x * 3.4 + sPhase, y * 3.4 - sPhase * 0.7, 3);
       const center = clamp(
-        baseOffset + skew * (along - 0.5) + sAmp * Math.sin(along * Math.PI * 1.6 + sPhase) + fbmWiggle,
+        baseOffset +
+          skew * (along - 0.5) +
+          sAmp * Math.sin(along * Math.PI * 1.5 + sPhase) +
+          sAmp2 * Math.sin(along * Math.PI * 3.3 + sPhase2) +
+          fbmWiggle,
         0.14,
         0.86,
       );
 
-      // Funnel wider toward open-ocean mouths, narrower in middle pinch
-      const mouthFlare = 1 + 0.55 * Math.pow(Math.abs(along - 0.5) * 2, 2);
-      const halfWidth = baseHalfWidthFrac * mouthFlare;
-      const dist = Math.abs(across - center);
+      // Independent 2D bank-width noise on each side so opposite shores are never parallel
+      const signedDelta = across - center;
+      const bankModNeg = clamp(
+        0.92 + 0.85 * this.warpNoise.fbm(x * 5.6 + 4.1, y * 5.6 - 2.3, 3),
+        0.32,
+        1.95,
+      );
+      const bankModPos = clamp(
+        0.92 + 0.85 * this.warpNoise.fbm(x * 5.6 - 7.3, y * 5.6 + 5.9, 3),
+        0.32,
+        1.95,
+      );
+      const mouthFlare = 1 + 0.65 * Math.pow(Math.abs(along - 0.5) * 2, 2);
+      const halfWidth =
+        baseHalfWidthFrac * mouthFlare * (signedDelta < 0 ? bankModNeg : bankModPos);
+      const dist = Math.abs(signedDelta);
       if (dist >= halfWidth) continue;
 
       const u = 1 - dist / halfWidth;
       const strength = u * u * (3 - 2 * u);
-      const carved = this.h[c]! * (1 - 0.82 * strength) - 11 * strength;
+      const isletKeep =
+        u < 0.78 && this.warpNoise.ridge(x * 13.5 + sPhase, y * 13.5 - sPhase2, 2) > 0.82
+          ? 0.35
+          : 1.0;
+      const eff = strength * isletKeep;
+      const carved = this.h[c]! * (1 - 0.84 * eff) - 11.5 * eff;
       this.h[c] = Math.max(4, carved);
     }
   }
@@ -645,12 +669,25 @@ export class HeightmapGenerator {
     this.hasData = true;
     const absPower = Math.max(0.35, Math.abs(power));
     const invPower = 1 / absPower;
+    const smooth01 = (t: number): number => {
+      const c = clamp(t, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
 
     for (let c = 0; c < this.mesh.cellCount; c++) {
       const rx = this.rawNx[c]!;
       const ry = this.rawNy[c]!;
-      const wx = clamp(rx + 0.05 * this.warpNoise.fbm(rx * 3.4 + 1.9, ry * 3.4 - 2.7, 3), 0, 1);
-      const wy = clamp(ry + 0.05 * this.warpNoise.fbm(rx * 3.4 - 4.1, ry * 3.4 + 3.3, 3), 0, 1);
+      const edgeAtten = clamp(16 * rx * (1 - rx) * ry * (1 - ry), 0, 1);
+      const wx = clamp(
+        rx + 0.055 * edgeAtten * this.warpNoise.fbm(rx * 3.4 + 1.9, ry * 3.4 - 2.7, 3),
+        0,
+        1,
+      );
+      const wy = clamp(
+        ry + 0.055 * edgeAtten * this.warpNoise.fbm(rx * 3.4 - 4.1, ry * 3.4 + 3.3, 3),
+        0,
+        1,
+      );
 
       const rectFr = clamp(16 * wx * (1 - wx) * wy * (1 - wy), 0, 1);
       const radDist = Math.hypot((wx - 0.5) * 2, (wy - 0.5) * 2);
@@ -658,7 +695,13 @@ export class HeightmapGenerator {
       const fr = clamp(rectFr * (0.42 + 0.58 * radialFade), 0, 1);
 
       if (power > 0) {
-        const k = Math.pow(fr, invPower);
+        // Guarantee a clean ocean margin along outer edges on ocean-surrounded templates
+        const oceanRim =
+          smooth01(rx / 0.065) *
+          smooth01((1 - rx) / 0.065) *
+          smooth01(ry / 0.075) *
+          smooth01((1 - ry) / 0.075);
+        const k = Math.pow(fr, invPower) * oceanRim;
         this.h[c] = this.h[c]! * k;
       } else {
         const k = 1 - Math.pow(fr, invPower);
@@ -707,17 +750,17 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
     case 'continent': {
       gen.invert(0.5, 'xy');
       // Two distinct offset continental cores + secondary subcontinents (never a single center blob!)
-      gen.addHill(4, [40, 56], [0.14, 0.42], [0.22, 0.78]);
-      gen.addHill(4, [40, 56], [0.58, 0.86], [0.20, 0.78]);
-      gen.addHill(5, [28, 46], [0.14, 0.86], [0.16, 0.84]);
-      gen.addStrait(rng.range(0.038, 0.058), rng.next() < 0.72 ? 'vertical' : 'horizontal');
-      gen.addPit(5, [24, 42], [0.14, 0.86], [0.16, 0.84]);
+      gen.addHill(4, [42, 58], [0.15, 0.43], [0.22, 0.78]);
+      gen.addHill(4, [42, 58], [0.57, 0.85], [0.20, 0.78]);
+      gen.addHill(5, [30, 48], [0.16, 0.84], [0.18, 0.82]);
+      gen.addStrait(rng.range(0.042, 0.062), rng.next() < 0.75 ? 'vertical' : 'horizontal');
+      gen.addPit(5, [24, 42], [0.15, 0.85], [0.18, 0.82]);
       gen.addTrough(2, [14, 24], [0.18, 0.82], [0.18, 0.82]);
+      gen.addRange(4, [50, 68], [0.16, 0.84], [0.18, 0.82], true);
       gen.applyCoastalDetail(10.5);
-      gen.smooth(2.6);
-      gen.mask(3.0);
-      gen.addRange(4, [54, 70], [0.15, 0.85], [0.16, 0.84], true);
-      return [0.26, 0.56];
+      gen.smooth(2.4);
+      gen.mask(2.9);
+      return [0.24, 0.54];
     }
 
     case 'old-world': {
@@ -746,10 +789,10 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
       gen.addPit(3, [34, 54], [0.58, 0.88], [0.36, 0.64]);
       gen.addPit(5, [24, 42], [0.14, 0.86], [0.16, 0.84]);
       gen.addTrough(2, [16, 26], [0.20, 0.80], [0.22, 0.78]);
+      gen.addRange(4, [50, 68], [0.18, 0.82], [0.20, 0.80], true);
       gen.applyCoastalDetail(10.5);
       gen.smooth(2.5);
       gen.mask(2.9);
-      gen.addRange(4, [50, 68], [0.18, 0.82], [0.20, 0.80], true);
       return [0.42, 0.66];
     }
 
@@ -772,10 +815,10 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
       gen.addStrait(0.042, 'horizontal');
       gen.addTrough(4, [18, 30], [0.14, 0.86], [0.16, 0.84]);
       gen.addPit(7, [24, 42], [0.12, 0.88], [0.14, 0.86]);
+      gen.addRange(3, [46, 62], [0.16, 0.84], [0.18, 0.82], true);
       gen.applyCoastalDetail(11.0);
       gen.smooth(2.0);
       gen.mask(2.7);
-      gen.addRange(3, [46, 62], [0.16, 0.84], [0.18, 0.82], true);
       return [0.18, 0.44];
     }
 
@@ -872,10 +915,10 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
       gen.addHill(6, [20, 36], [0.16, 0.84], [0.18, 0.82]);
       gen.addPit(6, [22, 40], [0.16, 0.84], [0.18, 0.82]);
       gen.addTrough(2, [14, 24], [0.20, 0.80], [0.20, 0.80]);
+      gen.addRange(2, [54, 70], [0.24, 0.76], [0.26, 0.74], true);
       gen.applyCoastalDetail(10.8);
       gen.smooth(2.2);
       gen.mask(2.6);
-      gen.addRange(2, [54, 70], [0.24, 0.76], [0.26, 0.74], true);
       return [0.17, 0.40];
     }
 
@@ -886,10 +929,10 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
       gen.addHill(6, [20, 34], [0.16, 0.84], [0.18, 0.82]);
       gen.addPit(7, [22, 38], [0.18, 0.82], [0.20, 0.80]);
       gen.addTrough(2, [12, 22], [0.20, 0.80], [0.22, 0.78]);
+      gen.addRange(1, [36, 48], [0.26, 0.74], [0.28, 0.72], true);
       gen.applyCoastalDetail(10.5);
       gen.smooth(2.4);
       gen.mask(2.6);
-      gen.addRange(1, [36, 48], [0.26, 0.74], [0.28, 0.72], true);
       return [0.17, 0.40];
     }
 
@@ -903,11 +946,11 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
       gen.addPit(2, [38, 58], [0.42, 0.58], [0.38, 0.62]);
       gen.addPit(5, [24, 42], [0.20, 0.80], [0.20, 0.80]);
       gen.addTrough(2, [16, 28], [0.24, 0.76], [0.24, 0.76]);
+      // Towering stratovolcano summit ridge along the main volcanic massif
+      gen.addRange(2, [58, 74], [0.28, 0.72], [0.30, 0.70], true);
       gen.applyCoastalDetail(11.2);
       gen.smooth(1.9);
       gen.mask(2.7);
-      // Towering stratovolcano summit ridge along the main volcanic massif
-      gen.addRange(2, [58, 74], [0.28, 0.72], [0.30, 0.70], true);
       return [0.10, 0.30];
     }
 
@@ -1027,6 +1070,29 @@ function fmgHeightToMeters(h: number): number {
   return -1800 - ((d - 0.60) / 0.40) * 2150;
 }
 
+function cleanUpCoastline(gen: HeightmapGenerator, mesh: MeshGraph): void {
+  const n = mesh.cellCount;
+  const next = Float32Array.from(gen.h);
+  for (let c = 0; c < n; c++) {
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    const deg = e - s;
+    if (deg < 3) continue;
+    let landNb = 0;
+    for (let i = s; i < e; i++) {
+      if (gen.h[mesh.cellNeighborIds[i]!]! >= 20) landNb++;
+    }
+    const isLand = gen.h[c]! >= 20;
+    // Remove isolated 1-cell coastal confetti skerries & 1-cellcoastal pinholes (Azgaar FMG cleanUp)
+    if (isLand && landNb === 0) {
+      next[c] = 16;
+    } else if (!isLand && landNb >= deg - 1 && gen.h[c]! > 14) {
+      next[c] = 21;
+    }
+  }
+  gen.h.set(next);
+}
+
 export function generateTopology(state: WorldState): void {
   const { meta, mesh, cells } = state;
   const tpl = meta.params.template;
@@ -1038,6 +1104,7 @@ export function generateTopology(state: WorldState): void {
   const gen = new HeightmapGenerator(mesh, meta, rng);
   const [minFrac, maxFrac] = runTemplateScript(gen, meta, rng);
   calibrateSeaContour(gen, mesh, minFrac, maxFrac, boundaryOpen);
+  cleanUpCoastline(gen, mesh);
 
   // Post-calibration gentle relief scaling for low-island & atoll so peaks stay gentle uplands
   if (tpl === 'low-island') {

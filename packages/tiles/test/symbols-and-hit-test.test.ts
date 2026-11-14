@@ -103,12 +103,14 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'biomes',
       'lakes',
       'landmass',
+      'map-ocean',
       'polities',
       'settlements',
     ]);
     expect(Object.keys(payload.lines).sort()).toEqual([
       'borders',
       'coastlines',
+      'map-frame',
       'rivers',
       'routes',
     ]);

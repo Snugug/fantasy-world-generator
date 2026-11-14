@@ -16,8 +16,8 @@ export interface CompiledTilePayload {
   symbols: Record<string, SymbolGpuBuffers>;
 }
 
-const POLYGON_SOURCES = ['landmass', 'lakes', 'biomes', 'polities', 'settlements'] as const;
-const LINE_SOURCES = ['coastlines', 'borders', 'rivers', 'routes'] as const;
+const POLYGON_SOURCES = ['map-ocean', 'landmass', 'lakes', 'biomes', 'polities', 'settlements'] as const;
+const LINE_SOURCES = ['coastlines', 'borders', 'rivers', 'routes', 'map-frame'] as const;
 const SYMBOL_SOURCES = ['labels'] as const;
 
 export class TilePipeline {
@@ -31,9 +31,9 @@ export class TilePipeline {
         name,
         geojsonvt(collection, {
           maxZoom: 16,
-          indexMaxZoom: 6,
-          indexMaxPoints: 50_000,
-          tolerance: 1.5,
+          indexMaxZoom: 7,
+          indexMaxPoints: 200_000,
+          tolerance: 0.25,
           extent: 4096,
           buffer: name === 'labels' ? 1024 : 128,
           lineMetrics: true,

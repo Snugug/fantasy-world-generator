@@ -1,27 +1,20 @@
-import type { WorldState } from '@fantasy-maps/core';
+import { deriveSeed, type GeoBounds, type WorldState } from '@fantasy-maps/core';
 
-function cellPolygonRing(state: WorldState, cellId: number): Array<[number, number]> {
-  const { mesh } = state;
-  const s = mesh.cellVertexOffsets[cellId]!;
-  const e = mesh.cellVertexOffsets[cellId + 1]!;
-  const ring: Array<[number, number]> = [];
-  for (let i = s; i < e; i++) {
-    const vid = mesh.cellVertexIds[i]!;
-    ring.push([mesh.vertexLon[vid]!, mesh.vertexLat[vid]!]);
-  }
-  if (ring.length > 0) ring.push(ring[0]!);
-  return ring;
+type Point2D = [number, number];
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
-function flatCoordsToLine(coords: Float32Array): Array<[number, number]> {
-  const pts: Array<[number, number]> = [];
+function flatCoordsToLine(coords: Float32Array): Array<Point2D> {
+  const pts: Array<Point2D> = [];
   for (let i = 0; i < coords.length; i += 2) {
     pts.push([coords[i]!, coords[i + 1]!]);
   }
   return pts;
 }
 
-function signedLonLatArea(ring: ReadonlyArray<[number, number]>): number {
+function signedLonLatArea(ring: ReadonlyArray<Point2D>): number {
   let area = 0;
   for (let i = 0, len = ring.length, j = len - 1; i < len; j = i++) {
     area += ring[j]![0] * ring[i]![1] - ring[i]![0] * ring[j]![1];
@@ -29,7 +22,7 @@ function signedLonLatArea(ring: ReadonlyArray<[number, number]>): number {
   return area * 0.5;
 }
 
-function pointInRing(px: number, py: number, ring: ReadonlyArray<[number, number]>): boolean {
+function pointInRing(px: number, py: number, ring: ReadonlyArray<Point2D>): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const xi = ring[i]![0];
@@ -42,11 +35,8 @@ function pointInRing(px: number, py: number, ring: ReadonlyArray<[number, number
   return inside;
 }
 
-function normalizeClosedRing(
-  raw: ReadonlyArray<[number, number]>,
-  wantCcw: boolean,
-): Array<[number, number]> {
-  const ring: Array<[number, number]> = raw.map((p) => [p[0], p[1]]);
+function normalizeClosedRing(raw: ReadonlyArray<Point2D>, wantCcw: boolean): Array<Point2D> {
+  const ring: Array<Point2D> = raw.map((p) => [p[0], p[1]]);
   if (ring.length >= 2) {
     const first = ring[0]!;
     const last = ring[ring.length - 1]!;
@@ -62,10 +52,10 @@ function normalizeClosedRing(
 }
 
 export function groupRingsIntoPolygons(
-  rings: ReadonlyArray<ReadonlyArray<[number, number]>>,
-): Array<Array<Array<[number, number]>>> {
+  rings: ReadonlyArray<ReadonlyArray<Point2D>>,
+): Array<Array<Array<Point2D>>> {
   interface RingInfo {
-    ring: ReadonlyArray<[number, number]>;
+    ring: ReadonlyArray<Point2D>;
     minX: number;
     minY: number;
     maxX: number;
@@ -126,12 +116,12 @@ export function groupRingsIntoPolygons(
     depths[i] = d;
   }
 
-  const outerPolyByIdx = new Map<number, Array<Array<[number, number]>>>();
-  const polygons: Array<Array<Array<[number, number]>>> = [];
+  const outerPolyByIdx = new Map<number, Array<Array<Point2D>>>();
+  const polygons: Array<Array<Array<Point2D>>> = [];
 
   for (let i = 0; i < infos.length; i++) {
     if (depths[i]! % 2 === 0) {
-      const poly: Array<Array<[number, number]>> = [normalizeClosedRing(infos[i]!.ring, true)];
+      const poly: Array<Array<Point2D>> = [normalizeClosedRing(infos[i]!.ring, true)];
       outerPolyByIdx.set(i, poly);
       polygons.push(poly);
     }
@@ -156,6 +146,737 @@ export function groupRingsIntoPolygons(
   }
 
   return polygons;
+}
+
+function isPointOnBounds(
+  lon: number,
+  lat: number,
+  bounds: GeoBounds,
+  epsLon: number,
+  epsLat: number,
+): boolean {
+  return (
+    Math.abs(lon - bounds.minLon) <= epsLon ||
+    Math.abs(lon - bounds.maxLon) <= epsLon ||
+    Math.abs(lat - bounds.minLat) <= epsLat ||
+    Math.abs(lat - bounds.maxLat) <= epsLat
+  );
+}
+
+function onSameBoundEdge(
+  p0: Readonly<Point2D>,
+  p1: Readonly<Point2D>,
+  bounds: GeoBounds,
+  epsLon: number,
+  epsLat: number,
+): boolean {
+  return (
+    (Math.abs(p0[0] - bounds.minLon) <= epsLon && Math.abs(p1[0] - bounds.minLon) <= epsLon) ||
+    (Math.abs(p0[0] - bounds.maxLon) <= epsLon && Math.abs(p1[0] - bounds.maxLon) <= epsLon) ||
+    (Math.abs(p0[1] - bounds.minLat) <= epsLat && Math.abs(p1[1] - bounds.minLat) <= epsLat) ||
+    (Math.abs(p0[1] - bounds.maxLat) <= epsLat && Math.abs(p1[1] - bounds.maxLat) <= epsLat)
+  );
+}
+
+function appendInteriorCoastlineArcs(
+  ring: ReadonlyArray<Point2D>,
+  bounds: GeoBounds,
+  epsLon: number,
+  epsLat: number,
+  category: number,
+  outFeatures: GeoJSON.Feature[],
+): void {
+  if (ring.length < 2) return;
+  let m = ring.length;
+  if (
+    m >= 2 &&
+    Math.abs(ring[0]![0] - ring[m - 1]![0]) <= 1e-12 &&
+    Math.abs(ring[0]![1] - ring[m - 1]![1]) <= 1e-12
+  ) {
+    m -= 1;
+  }
+  if (m < 2) return;
+
+  const isBoundEdge = new Uint8Array(m);
+  let hasBound = false;
+  let hasInterior = false;
+  for (let i = 0; i < m; i++) {
+    const p0 = ring[i]!;
+    const p1 = ring[(i + 1) % m]!;
+    if (onSameBoundEdge(p0, p1, bounds, epsLon, epsLat)) {
+      isBoundEdge[i] = 1;
+      hasBound = true;
+    } else {
+      hasInterior = true;
+    }
+  }
+
+  if (!hasInterior) return;
+
+  if (!hasBound) {
+    const closedCoords: Array<Point2D> = new Array(m + 1);
+    for (let i = 0; i < m; i++) {
+      closedCoords[i] = [ring[i]![0], ring[i]![1]];
+    }
+    closedCoords[m] = [ring[0]![0], ring[0]![1]];
+    outFeatures.push({
+      type: 'Feature',
+      id: outFeatures.length + 1,
+      properties: { category, scalarA: 1, scalarB: 0 },
+      geometry: { type: 'LineString', coordinates: closedCoords },
+    });
+    return;
+  }
+
+  // Rotate start to a boundary edge so no interior shoreline arc wraps across the start index
+  let startIdx = 0;
+  for (let i = 0; i < m; i++) {
+    if (isBoundEdge[i] === 1) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  let offset = 0;
+  while (offset < m) {
+    const idx = (startIdx + offset) % m;
+    if (isBoundEdge[idx] === 1) {
+      offset++;
+      continue;
+    }
+
+    const arc: Array<Point2D> = [[ring[idx]![0], ring[idx]![1]]];
+    while (offset < m && isBoundEdge[(startIdx + offset) % m] === 0) {
+      const nextPt = ring[(startIdx + offset + 1) % m]!;
+      arc.push([nextPt[0], nextPt[1]]);
+      offset++;
+    }
+
+    if (arc.length >= 2) {
+      outFeatures.push({
+        type: 'Feature',
+        id: outFeatures.length + 1,
+        properties: { category, scalarA: 1, scalarB: 0 },
+        geometry: { type: 'LineString', coordinates: arc },
+      });
+    }
+  }
+}
+
+interface VoronoiTopology {
+  vStride: number;
+  halfEdgeOwner: Map<number, number>;
+  undirectedPairs: Array<[number, number]>;
+  dispLon: Float64Array;
+  dispLat: Float64Array;
+  onMapBound: Uint8Array;
+}
+
+function buildVoronoiTopology(state: WorldState): VoronoiTopology {
+  const { meta, mesh, cells } = state;
+  const { bounds } = meta;
+  const epsLon = Math.max(1e-5, (bounds.maxLon - bounds.minLon) * 1e-4);
+  const epsLat = Math.max(1e-5, (bounds.maxLat - bounds.minLat) * 1e-4);
+
+  const vCount = mesh.vertexCount;
+  const vStride = vCount + 1;
+  const halfEdgeOwner = new Map<number, number>();
+  const undirectedSeen = new Set<number>();
+  const undirectedPairs: Array<[number, number]> = [];
+
+  const touchesDryLand = new Uint8Array(vCount);
+  const sumWaterLon = new Float64Array(vCount);
+  const sumWaterLat = new Float64Array(vCount);
+  const waterCnt = new Uint16Array(vCount);
+
+  for (let c = 0; c < mesh.cellCount; c++) {
+    const s = mesh.cellVertexOffsets[c]!;
+    const e = mesh.cellVertexOffsets[c + 1]!;
+    if (e - s < 3) continue;
+
+    const vids: number[] = [];
+    for (let i = s; i < e; i++) {
+      const vid = mesh.cellVertexIds[i]!;
+      if (vids.length === 0 || vids[vids.length - 1] !== vid) {
+        vids.push(vid);
+      }
+    }
+    while (vids.length >= 2 && vids[0] === vids[vids.length - 1]) {
+      vids.pop();
+    }
+    if (vids.length < 3) continue;
+
+    let area2 = 0;
+    for (let i = 0, len = vids.length, j = len - 1; i < len; j = i++) {
+      const vj = vids[j]!;
+      const vi = vids[i]!;
+      area2 +=
+        mesh.vertexLon[vj]! * mesh.vertexLat[vi]! - mesh.vertexLon[vi]! * mesh.vertexLat[vj]!;
+    }
+    if (area2 < 0) {
+      vids.reverse();
+    }
+
+    const isDryLand = cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1;
+    const cLon = mesh.cellLon[c]!;
+    const cLat = mesh.cellLat[c]!;
+
+    const kLen = vids.length;
+    for (let k = 0; k < kLen; k++) {
+      const u = vids[k]!;
+      const v = vids[(k + 1) % kLen]!;
+      if (u === v) continue;
+
+      halfEdgeOwner.set(u * vStride + v, c);
+      const uMin = u < v ? u : v;
+      const uMax = u < v ? v : u;
+      const uKey = uMin * vStride + uMax;
+      if (!undirectedSeen.has(uKey)) {
+        undirectedSeen.add(uKey);
+        undirectedPairs.push([uMin, uMax]);
+      }
+
+      if (isDryLand) {
+        touchesDryLand[u] = 1;
+      } else {
+        sumWaterLon[u] = sumWaterLon[u]! + cLon;
+        sumWaterLat[u] = sumWaterLat[u]! + cLat;
+        waterCnt[u] = waterCnt[u]! + 1;
+      }
+    }
+  }
+
+  const dispLon = Float64Array.from(mesh.vertexLon);
+  const dispLat = Float64Array.from(mesh.vertexLat);
+  const onMapBound = new Uint8Array(vCount);
+
+  for (let v = 0; v < vCount; v++) {
+    const vx = dispLon[v]!;
+    const vy = dispLat[v]!;
+    if (isPointOnBounds(vx, vy, bounds, epsLon, epsLat)) {
+      onMapBound[v] = 1;
+      continue;
+    }
+
+    // Push coastal/lake-shore vertices slightly outward into adjacent water cells (homothetic 36% < 50%
+    // so opposite shores can never cross!) to guarantee 100% biome/polity coverage on rounded fractal headlands.
+    const wc = waterCnt[v]!;
+    if (touchesDryLand[v] === 1 && wc > 0) {
+      const wx = sumWaterLon[v]! / wc;
+      const wy = sumWaterLat[v]! / wc;
+      dispLon[v] = clamp(vx + (wx - vx) * 0.36, bounds.minLon, bounds.maxLon);
+      dispLat[v] = clamp(vy + (wy - vy) * 0.36, bounds.minLat, bounds.maxLat);
+    }
+  }
+
+  return { vStride, halfEdgeOwner, undirectedPairs, dispLon, dispLat, onMapBound };
+}
+
+function vertexPairHash(va: number, vb: number, subIdx: number, seed: number): number {
+  const lo = va < vb ? va : vb;
+  const hi = va < vb ? vb : va;
+  let h =
+    (seed ^
+      Math.imul(lo + 1, 0x9e3779b1) ^
+      Math.imul(hi + 1, 0x85ebca77) ^
+      Math.imul(subIdx + 17, 0xc2b2ae35)) >>>
+    0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) / 4294967296 - 0.5;
+}
+
+function chaikinOpenKeepEndpoints(points: ReadonlyArray<Point2D>, passes: number): Array<Point2D> {
+  if (points.length <= 2 || passes <= 0) {
+    return points.map((p) => [p[0], p[1]]);
+  }
+  let cur: Array<Point2D> = points.map((p) => [p[0], p[1]]);
+  for (let pass = 0; pass < passes; pass++) {
+    const next: Array<Point2D> = [[cur[0]![0], cur[0]![1]]];
+    for (let i = 0; i < cur.length - 1; i++) {
+      const p0 = cur[i]!;
+      const p1 = cur[i + 1]!;
+      if (i > 0) {
+        next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
+      }
+      if (i < cur.length - 2) {
+        next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
+      }
+    }
+    next.push([cur[cur.length - 1]![0], cur[cur.length - 1]![1]]);
+    cur = next;
+  }
+  return cur;
+}
+
+function chaikinClosedLoop(points: ReadonlyArray<Point2D>, passes: number): Array<Point2D> {
+  let m = points.length;
+  if (
+    m >= 2 &&
+    Math.abs(points[0]![0] - points[m - 1]![0]) <= 1e-12 &&
+    Math.abs(points[0]![1] - points[m - 1]![1]) <= 1e-12
+  ) {
+    m -= 1;
+  }
+  if (m < 3 || passes <= 0) {
+    const copy: Array<Point2D> = points.slice(0, m).map((p) => [p[0], p[1]]);
+    if (copy.length > 0) copy.push([copy[0]![0], copy[0]![1]]);
+    return copy;
+  }
+
+  let cur: Array<Point2D> = points.slice(0, m).map((p) => [p[0], p[1]]);
+  for (let pass = 0; pass < passes; pass++) {
+    const next: Array<Point2D> = [];
+    const len = cur.length;
+    for (let i = 0; i < len; i++) {
+      const p0 = cur[i]!;
+      const p1 = cur[(i + 1) % len]!;
+      next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
+      next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
+    }
+    cur = next;
+  }
+  cur.push([cur[0]![0], cur[0]![1]]);
+  return cur;
+}
+
+interface BoundaryEdge {
+  uMin: number;
+  uMax: number;
+  cLeft: number;
+  cRight: number;
+  regL: number;
+  regR: number;
+  minReg: number;
+  maxReg: number;
+  isSmoothable: boolean;
+  isLandBorder: boolean;
+}
+
+interface SmoothedChain {
+  startVid: number;
+  endVid: number;
+  regLeft: number;
+  regRight: number;
+  isSmoothable: boolean;
+  isLandBorder: boolean;
+  isClosedLoop: boolean;
+  pts: Array<Point2D>;
+}
+
+function smoothCanonicalInteriorChain(
+  state: WorldState,
+  topo: VoronoiTopology,
+  vids: ReadonlyArray<number>,
+  edgeList: ReadonlyArray<BoundaryEdge>,
+  isClosedLoop: boolean,
+  layerSeed: number,
+): Array<Point2D> {
+  const { meta, mesh } = state;
+  const { minLon, minLat, maxLon, maxLat } = meta.bounds;
+  const { dispLon, dispLat } = topo;
+  const segCount = vids.length - 1;
+  if (segCount <= 0) return [];
+
+  const ctrl: Array<Point2D> = [];
+  for (let k = 0; k < segCount; k++) {
+    const va = vids[k]!;
+    const vb = vids[k + 1]!;
+    const e = edgeList[k]!;
+    const ax = dispLon[va]!;
+    const ay = dispLat[va]!;
+    const bx = dispLon[vb]!;
+    const by = dispLat[vb]!;
+    ctrl.push([ax, ay]);
+
+    const edgeLen = Math.hypot(bx - ax, by - ay);
+    let mx = (ax + bx) * 0.5;
+    let my = (ay + by) * 0.5;
+
+    // Level-1 midpoint displacement strictly inside Voronoi edge Diamond(e) = Tri(cLeft,u,v) U Tri(cRight,v,u)
+    const jit = vertexPairHash(va, vb, 0, layerSeed);
+    const targetCell = jit >= 0 ? e.cLeft : e.cRight;
+    if (targetCell >= 0 && edgeLen > 1e-9) {
+      const tx = mesh.cellLon[targetCell]! - mx;
+      const ty = mesh.cellLat[targetCell]! - my;
+      const tDist = Math.hypot(tx, ty);
+      if (tDist > 1e-9) {
+        let amp = Math.abs(jit) * 2;
+        if (!isClosedLoop && segCount >= 2 && (k === 0 || k === segCount - 1)) {
+          amp *= 0.65;
+        }
+        const move = Math.min(0.22 * edgeLen, 0.28 * tDist) * amp;
+        mx = clamp(mx + (tx / tDist) * move, minLon, maxLon);
+        my = clamp(my + (ty / tDist) * move, minLat, maxLat);
+      }
+    }
+
+    // Level-2 fine organic sub-midpoints on (A, M) and (M, B)
+    const dx1 = mx - ax;
+    const dy1 = my - ay;
+    const j1 =
+      vertexPairHash(va, vb, 1, layerSeed) * (!isClosedLoop && k === 0 ? 0.05 : 0.09);
+    const q1x = clamp((ax + mx) * 0.5 - dy1 * j1, minLon, maxLon);
+    const q1y = clamp((ay + my) * 0.5 + dx1 * j1, minLat, maxLat);
+
+    const dx2 = bx - mx;
+    const dy2 = by - my;
+    const j2 =
+      vertexPairHash(va, vb, 2, layerSeed) * (!isClosedLoop && k === segCount - 1 ? 0.05 : 0.09);
+    const q2x = clamp((mx + bx) * 0.5 - dy2 * j2, minLon, maxLon);
+    const q2y = clamp((my + by) * 0.5 + dx2 * j2, minLat, maxLat);
+
+    ctrl.push([q1x, q1y], [mx, my], [q2x, q2y]);
+  }
+
+  const lastVid = vids[segCount]!;
+  ctrl.push([dispLon[lastVid]!, dispLat[lastVid]!]);
+
+  if (isClosedLoop) {
+    return chaikinClosedLoop(ctrl, 2);
+  }
+  return chaikinOpenKeepEndpoints(ctrl, 2);
+}
+
+function extractSmoothedRegionGraph(
+  state: WorldState,
+  topo: VoronoiTopology,
+  regionOfCell: (cellId: number) => number,
+  layerSeed: number,
+): {
+  polygonsByRegion: Map<number, Array<Array<Array<Point2D>>>>;
+  chains: SmoothedChain[];
+} {
+  const { cells } = state;
+  const { vStride, halfEdgeOwner, undirectedPairs, dispLon, dispLat, onMapBound } = topo;
+
+  const edges: BoundaryEdge[] = [];
+  const adj = new Map<number, number[]>();
+  const addAdj = (vid: number, eIdx: number): void => {
+    const list = adj.get(vid);
+    if (list) list.push(eIdx);
+    else adj.set(vid, [eIdx]);
+  };
+
+  for (let i = 0; i < undirectedPairs.length; i++) {
+    const [uMin, uMax] = undirectedPairs[i]!;
+    const cLeft = halfEdgeOwner.get(uMin * vStride + uMax) ?? -1;
+    const cRight = halfEdgeOwner.get(uMax * vStride + uMin) ?? -1;
+    const regL = cLeft >= 0 ? regionOfCell(cLeft) : 0;
+    const regR = cRight >= 0 ? regionOfCell(cRight) : 0;
+    if (regL === regR) continue;
+
+    const dryL = cLeft >= 0 && cells.elevationMeters[cLeft]! >= 0 && cells.waterbodyId[cLeft] === -1;
+    const dryR =
+      cRight >= 0 && cells.elevationMeters[cRight]! >= 0 && cells.waterbodyId[cRight] === -1;
+    const isSmoothable = dryL && dryR;
+    const isLandBorder =
+      cLeft >= 0 &&
+      cRight >= 0 &&
+      cells.elevationMeters[cLeft]! >= 0 &&
+      cells.elevationMeters[cRight]! >= 0;
+
+    const eIdx = edges.length;
+    edges.push({
+      uMin,
+      uMax,
+      cLeft,
+      cRight,
+      regL,
+      regR,
+      minReg: regL < regR ? regL : regR,
+      maxReg: regL < regR ? regR : regL,
+      isSmoothable,
+      isLandBorder,
+    });
+    addAdj(uMin, eIdx);
+    addAdj(uMax, eIdx);
+  }
+
+  const junctionVertices = new Set<number>();
+  for (const [vid, inc] of adj.entries()) {
+    if (inc.length !== 2) {
+      junctionVertices.add(vid);
+      continue;
+    }
+    const e0 = edges[inc[0]!]!;
+    const e1 = edges[inc[1]!]!;
+    if (
+      e0.minReg !== e1.minReg ||
+      e0.maxReg !== e1.maxReg ||
+      e0.isSmoothable !== e1.isSmoothable ||
+      e0.isLandBorder !== e1.isLandBorder ||
+      (e0.isSmoothable && onMapBound[vid] === 1)
+    ) {
+      junctionVertices.add(vid);
+    }
+  }
+
+  const visitedEdge = new Uint8Array(edges.length);
+  const chains: SmoothedChain[] = [];
+
+  const recordChain = (
+    rawVids: number[],
+    rawEdges: BoundaryEdge[],
+    isClosedLoop: boolean,
+  ): void => {
+    const e0 = rawEdges[0]!;
+    const v0 = rawVids[0]!;
+    const v1 = rawVids[1]!;
+    const forwardFirst = v0 === e0.uMin && v1 === e0.uMax;
+    const regLeft = forwardFirst ? e0.regL : e0.regR;
+    const regRight = forwardFirst ? e0.regR : e0.regL;
+    const { isSmoothable, isLandBorder } = e0;
+
+    let pts: Array<Point2D>;
+    if (!isSmoothable) {
+      pts = rawVids.map((v): Point2D => [dispLon[v]!, dispLat[v]!]);
+    } else if (isClosedLoop) {
+      // Canonicalize closed loop start & direction for 100% determinism
+      const openLen = rawVids.length - 1;
+      let minPos = 0;
+      for (let i = 1; i < openLen; i++) {
+        if (rawVids[i]! < rawVids[minPos]!) minPos = i;
+      }
+      const nextVid = rawVids[(minPos + 1) % openLen]!;
+      const prevVid = rawVids[(minPos - 1 + openLen) % openLen]!;
+      const needRev = nextVid > prevVid;
+
+      const cVids: number[] = [];
+      const cEdges: BoundaryEdge[] = [];
+      if (!needRev) {
+        for (let i = 0; i < openLen; i++) {
+          cVids.push(rawVids[(minPos + i) % openLen]!);
+          cEdges.push(rawEdges[(minPos + i) % openLen]!);
+        }
+      } else {
+        for (let i = 0; i < openLen; i++) {
+          const idx = (minPos - i + openLen) % openLen;
+          cVids.push(rawVids[idx]!);
+          cEdges.push(rawEdges[(idx - 1 + openLen) % openLen]!);
+        }
+      }
+      cVids.push(cVids[0]!);
+
+      const smoothed = smoothCanonicalInteriorChain(state, topo, cVids, cEdges, true, layerSeed);
+      if (needRev) smoothed.reverse();
+      pts = smoothed;
+    } else {
+      const endVid = rawVids[rawVids.length - 1]!;
+      const needRev =
+        v0 > endVid ||
+        (v0 === endVid && rawVids.length >= 3 && rawVids[1]! > rawVids[rawVids.length - 2]!);
+
+      const cVids = needRev ? rawVids.slice().reverse() : rawVids;
+      const cEdges = needRev ? rawEdges.slice().reverse() : rawEdges;
+      const smoothed = smoothCanonicalInteriorChain(state, topo, cVids, cEdges, false, layerSeed);
+      if (needRev) smoothed.reverse();
+      pts = smoothed;
+    }
+
+    chains.push({
+      startVid: rawVids[0]!,
+      endVid: rawVids[rawVids.length - 1]!,
+      regLeft,
+      regRight,
+      isSmoothable,
+      isLandBorder,
+      isClosedLoop,
+      pts,
+    });
+  };
+
+  const sortedJunctions = Array.from(junctionVertices).sort((a, b) => a - b);
+  for (const startV of sortedJunctions) {
+    const inc = adj.get(startV);
+    if (!inc) continue;
+    for (const firstEdgeIdx of inc) {
+      if (visitedEdge[firstEdgeIdx]) continue;
+      visitedEdge[firstEdgeIdx] = 1;
+
+      const eFirst = edges[firstEdgeIdx]!;
+      let curV = eFirst.uMin === startV ? eFirst.uMax : eFirst.uMin;
+      const chainVids = [startV, curV];
+      const chainEdges = [eFirst];
+
+      while (!junctionVertices.has(curV)) {
+        const curInc = adj.get(curV)!;
+        const nextEdgeIdx = visitedEdge[curInc[0]!] ? curInc[1] : curInc[0];
+        if (nextEdgeIdx === undefined || visitedEdge[nextEdgeIdx]) break;
+        visitedEdge[nextEdgeIdx] = 1;
+        const eNext = edges[nextEdgeIdx]!;
+        curV = eNext.uMin === curV ? eNext.uMax : eNext.uMin;
+        chainVids.push(curV);
+        chainEdges.push(eNext);
+      }
+
+      recordChain(chainVids, chainEdges, false);
+    }
+  }
+
+  // Remaining unvisited edges form pure degree-2 closed loops
+  for (let eIdx = 0; eIdx < edges.length; eIdx++) {
+    if (visitedEdge[eIdx]) continue;
+    visitedEdge[eIdx] = 1;
+
+    const eFirst = edges[eIdx]!;
+    const startV = eFirst.uMin;
+    let curV = eFirst.uMax;
+    const chainVids = [startV, curV];
+    const chainEdges = [eFirst];
+
+    while (curV !== startV) {
+      const curInc = adj.get(curV);
+      if (!curInc) break;
+      let nextEdgeIdx: number | undefined;
+      for (const cand of curInc) {
+        if (!visitedEdge[cand]) {
+          nextEdgeIdx = cand;
+          break;
+        }
+      }
+      if (nextEdgeIdx === undefined) break;
+      visitedEdge[nextEdgeIdx] = 1;
+      const eNext = edges[nextEdgeIdx]!;
+      curV = eNext.uMin === curV ? eNext.uMax : eNext.uMin;
+      chainVids.push(curV);
+      chainEdges.push(eNext);
+    }
+
+    if (curV === startV && chainVids.length >= 4) {
+      recordChain(chainVids, chainEdges, true);
+    }
+  }
+
+  // Assemble directed half-chains per active region (reg > 0) into closed polygon rings
+  interface DirectedHalfChain {
+    startVid: number;
+    endVid: number;
+    pts: ReadonlyArray<Point2D>;
+    dirOut: number;
+    dirBack: number;
+    used: boolean;
+  }
+
+  const ringsByRegion = new Map<number, Array<Array<Point2D>>>();
+  const halfChainsByRegion = new Map<number, DirectedHalfChain[]>();
+
+  const addRegionRing = (reg: number, ring: Array<Point2D>): void => {
+    const list = ringsByRegion.get(reg);
+    if (list) list.push(ring);
+    else ringsByRegion.set(reg, [ring]);
+  };
+
+  const addHalfChain = (
+    reg: number,
+    startVid: number,
+    endVid: number,
+    pts: ReadonlyArray<Point2D>,
+  ): void => {
+    if (pts.length < 2) return;
+    const p0 = pts[0]!;
+    const p1 = pts[1]!;
+    const pPrev = pts[pts.length - 2]!;
+    const pEnd = pts[pts.length - 1]!;
+    const hc: DirectedHalfChain = {
+      startVid,
+      endVid,
+      pts,
+      dirOut: Math.atan2(p1[1] - p0[1], p1[0] - p0[0]),
+      dirBack: Math.atan2(pPrev[1] - pEnd[1], pPrev[0] - pEnd[0]),
+      used: false,
+    };
+    const list = halfChainsByRegion.get(reg);
+    if (list) list.push(hc);
+    else halfChainsByRegion.set(reg, [hc]);
+  };
+
+  for (const ch of chains) {
+    if (ch.isClosedLoop) {
+      if (ch.regLeft > 0) {
+        addRegionRing(
+          ch.regLeft,
+          ch.pts.map((p): Point2D => [p[0], p[1]]),
+        );
+      }
+      if (ch.regRight > 0) {
+        addRegionRing(
+          ch.regRight,
+          ch.pts
+            .slice()
+            .reverse()
+            .map((p): Point2D => [p[0], p[1]]),
+        );
+      }
+    } else {
+      if (ch.regLeft > 0) {
+        addHalfChain(ch.regLeft, ch.startVid, ch.endVid, ch.pts);
+      }
+      if (ch.regRight > 0) {
+        addHalfChain(ch.regRight, ch.endVid, ch.startVid, ch.pts.slice().reverse());
+      }
+    }
+  }
+
+  const TWO_PI = Math.PI * 2;
+  for (const [reg, hcList] of halfChainsByRegion.entries()) {
+    const outByVertex = new Map<number, DirectedHalfChain[]>();
+    for (const hc of hcList) {
+      const bucket = outByVertex.get(hc.startVid);
+      if (bucket) bucket.push(hc);
+      else outByVertex.set(hc.startVid, [hc]);
+    }
+
+    for (const startHc of hcList) {
+      if (startHc.used) continue;
+      startHc.used = true;
+
+      const ringPts: Array<Point2D> = startHc.pts.map((p): Point2D => [p[0], p[1]]);
+      let curHc = startHc;
+      let guard = 0;
+
+      while (curHc.endVid !== startHc.startVid && guard++ <= hcList.length + 2) {
+        const candidates = outByVertex.get(curHc.endVid);
+        if (!candidates) break;
+
+        let bestCand: DirectedHalfChain | undefined;
+        let bestTurn = Infinity;
+        for (const cand of candidates) {
+          if (cand.used) continue;
+          let cwTurn = (curHc.dirBack - cand.dirOut) % TWO_PI;
+          if (cwTurn <= 1e-9) cwTurn += TWO_PI;
+          if (cwTurn < bestTurn) {
+            bestTurn = cwTurn;
+            bestCand = cand;
+          }
+        }
+
+        if (!bestCand) break;
+        bestCand.used = true;
+        for (let k = 1; k < bestCand.pts.length; k++) {
+          const p = bestCand.pts[k]!;
+          ringPts.push([p[0], p[1]]);
+        }
+        curHc = bestCand;
+      }
+
+      if (curHc.endVid === startHc.startVid && ringPts.length >= 4) {
+        ringPts[ringPts.length - 1] = [ringPts[0]![0], ringPts[0]![1]];
+        addRegionRing(reg, ringPts);
+      }
+    }
+  }
+
+  const polygonsByRegion = new Map<number, Array<Array<Array<Point2D>>>>();
+  for (const [reg, rings] of ringsByRegion.entries()) {
+    const grouped = groupRingsIntoPolygons(rings);
+    if (grouped.length > 0) {
+      polygonsByRegion.set(reg, grouped);
+    }
+  }
+
+  return { polygonsByRegion, chains };
 }
 
 function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
@@ -268,7 +989,40 @@ function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
 export function buildWorldGeoJsonSources(
   state: WorldState,
 ): Record<string, GeoJSON.FeatureCollection> {
-  const { mesh, cells } = state;
+  const { meta, mesh, cells } = state;
+  const { bounds } = meta;
+  const { minLon, minLat, maxLon, maxLat } = bounds;
+  const epsLon = Math.max(1e-5, (maxLon - minLon) * 1e-4);
+  const epsLat = Math.max(1e-5, (maxLat - minLat) * 1e-4);
+
+  const frameRing: Array<Point2D> = [
+    [minLon, minLat],
+    [maxLon, minLat],
+    [maxLon, maxLat],
+    [minLon, maxLat],
+    [minLon, minLat],
+  ];
+
+  const mapOceanFeatures: GeoJSON.Feature[] = [
+    {
+      type: 'Feature',
+      id: 1,
+      properties: { category: 0, scalarA: 0, scalarB: 0 },
+      geometry: { type: 'Polygon', coordinates: [frameRing] },
+    },
+  ];
+
+  const mapFrameFeatures: GeoJSON.Feature[] = [
+    {
+      type: 'Feature',
+      id: 1,
+      properties: { category: 1, scalarA: 1, scalarB: 0 },
+      geometry: {
+        type: 'LineString',
+        coordinates: frameRing.map((p): Point2D => [p[0], p[1]]),
+      },
+    },
+  ];
 
   const groupedLandmass = groupRingsIntoPolygons(state.landmassPolygons);
   const landmassFeatures: GeoJSON.Feature[] = groupedLandmass.map((polyRings, idx) => ({
@@ -277,6 +1031,17 @@ export function buildWorldGeoJsonSources(
     properties: { category: 1, scalarA: 1, scalarB: 0 },
     geometry: { type: 'Polygon', coordinates: polyRings },
   }));
+
+  const coastlineFeatures: GeoJSON.Feature[] = [];
+  for (const ring of state.landmassPolygons) {
+    appendInteriorCoastlineArcs(ring, bounds, epsLon, epsLat, 1, coastlineFeatures);
+  }
+  for (const w of state.waterbodies) {
+    if (w.kind === 'ocean') continue;
+    for (const ring of w.polygonRings) {
+      appendInteriorCoastlineArcs(ring, bounds, epsLon, epsLat, 2, coastlineFeatures);
+    }
+  }
 
   const lakeFeatures: GeoJSON.Feature[] = state.waterbodies
     .filter((w) => w.kind !== 'ocean')
@@ -289,74 +1054,82 @@ export function buildWorldGeoJsonSources(
       })),
     );
 
-  const biomeFeatures: GeoJSON.Feature[] = [];
-  const polityFeatures: GeoJSON.Feature[] = [];
+  // Shared Voronoi topological dissolution & chain smoothing for biomes, polities, and borders
+  const topo = buildVoronoiTopology(state);
+
+  const biomePrecipSum = new Float64Array(32);
+  const biomeTempSum = new Float64Array(32);
+  const biomeCellCount = new Uint32Array(32);
   for (let c = 0; c < mesh.cellCount; c++) {
-    if (cells.elevationMeters[c]! < 0) continue;
-    const ring = cellPolygonRing(state, c);
-    if (ring.length < 4) continue;
+    if (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1) {
+      const b = cells.biomeId[c]!;
+      biomePrecipSum[b] = biomePrecipSum[b]! + cells.precipMm[c]!;
+      biomeTempSum[b] = biomeTempSum[b]! + cells.tempMeanC[c]!;
+      biomeCellCount[b] = biomeCellCount[b]! + 1;
+    }
+  }
 
-    biomeFeatures.push({
-      type: 'Feature',
-      id: c + 1,
-      properties: {
-        category: cells.biomeId[c]!,
-        scalarA: cells.precipMm[c]!,
-        scalarB: cells.tempMeanC[c]!,
-      },
-      geometry: { type: 'Polygon', coordinates: [ring] },
-    });
+  const biomeGraph = extractSmoothedRegionGraph(
+    state,
+    topo,
+    (c) =>
+      cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? cells.biomeId[c]! + 1 : 0,
+    deriveSeed(meta.worldSeed, 'tiles:biomes'),
+  );
 
-    const pid = cells.polityId[c]!;
-    if (pid > 0) {
-      polityFeatures.push({
+  const biomeFeatures: GeoJSON.Feature[] = [];
+  const sortedBiomeRegs = Array.from(biomeGraph.polygonsByRegion.keys()).sort((a, b) => a - b);
+  for (const reg of sortedBiomeRegs) {
+    const biomeId = reg - 1;
+    const cnt = Math.max(1, biomeCellCount[biomeId]!);
+    const meanPrecip = biomePrecipSum[biomeId]! / cnt;
+    const meanTemp = biomeTempSum[biomeId]! / cnt;
+    for (const polyRings of biomeGraph.polygonsByRegion.get(reg)!) {
+      biomeFeatures.push({
         type: 'Feature',
-        id: pid,
-        properties: { category: pid, scalarA: 1, scalarB: 0 },
-        geometry: { type: 'Polygon', coordinates: [ring] },
+        id: biomeFeatures.length + 1,
+        properties: { category: biomeId, scalarA: meanPrecip, scalarB: meanTemp },
+        geometry: { type: 'Polygon', coordinates: polyRings },
       });
     }
   }
 
-  // Polity border segments between land cells of differing polityId
-  const borderFeatures: GeoJSON.Feature[] = [];
-  let borderId = 1;
-  for (let c = 0; c < mesh.cellCount; c++) {
-    const pidA = cells.polityId[c]!;
-    if (pidA === 0 || cells.elevationMeters[c]! < 0) continue;
-    const ns = mesh.cellNeighborOffsets[c]!;
-    const ne = mesh.cellNeighborOffsets[c + 1]!;
-    const vs = mesh.cellVertexOffsets[c]!;
-    const ve = mesh.cellVertexOffsets[c + 1]!;
-    const vSet = new Set<number>();
-    for (let k = vs; k < ve; k++) vSet.add(mesh.cellVertexIds[k]!);
+  const polityGraph = extractSmoothedRegionGraph(
+    state,
+    topo,
+    (c) => (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? cells.polityId[c]! : 0),
+    deriveSeed(meta.worldSeed, 'tiles:polities'),
+  );
 
-    for (let i = ns; i < ne; i++) {
-      const nb = mesh.cellNeighborIds[i]!;
-      const pidB = cells.polityId[nb]!;
-      if ((pidB > 0 && nb <= c) || pidA === pidB || cells.elevationMeters[nb]! < 0) continue;
-      const shared: number[] = [];
-      const nvs = mesh.cellVertexOffsets[nb]!;
-      const nve = mesh.cellVertexOffsets[nb + 1]!;
-      for (let k = nvs; k < nve; k++) {
-        const vid = mesh.cellVertexIds[k]!;
-        if (vSet.has(vid)) shared.push(vid);
-      }
-      if (shared.length >= 2) {
-        borderFeatures.push({
-          type: 'Feature',
-          id: borderId++,
-          properties: { category: pidA, scalarA: pidB > 0 ? 2 : 1, scalarB: 0 },
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [mesh.vertexLon[shared[0]!]!, mesh.vertexLat[shared[0]!]!],
-              [mesh.vertexLon[shared[1]!]!, mesh.vertexLat[shared[1]!]!],
-            ],
-          },
-        });
-      }
+  const polityFeatures: GeoJSON.Feature[] = [];
+  const sortedPolityRegs = Array.from(polityGraph.polygonsByRegion.keys()).sort((a, b) => a - b);
+  for (const pid of sortedPolityRegs) {
+    for (const polyRings of polityGraph.polygonsByRegion.get(pid)!) {
+      polityFeatures.push({
+        type: 'Feature',
+        id: pid,
+        properties: { category: pid, scalarA: 1, scalarB: 0 },
+        geometry: { type: 'Polygon', coordinates: polyRings },
+      });
     }
+  }
+
+  const borderFeatures: GeoJSON.Feature[] = [];
+  for (const ch of polityGraph.chains) {
+    if (!ch.isLandBorder) continue;
+    if (ch.regLeft === 0 && ch.regRight === 0) continue;
+    if (ch.pts.length < 2) continue;
+    const pidA = ch.regLeft > 0 ? ch.regLeft : ch.regRight;
+    const isInterPolity = ch.regLeft > 0 && ch.regRight > 0;
+    borderFeatures.push({
+      type: 'Feature',
+      id: borderFeatures.length + 1,
+      properties: { category: pidA, scalarA: isInterPolity ? 2 : 1, scalarB: 0 },
+      geometry: {
+        type: 'LineString',
+        coordinates: ch.pts.map((p): Point2D => [p[0], p[1]]),
+      },
+    });
   }
 
   const riverFeatures: GeoJSON.Feature[] = state.rivers.map((r) => ({
@@ -437,16 +1210,9 @@ export function buildWorldGeoJsonSources(
   const polityLabelPoints = buildPolityRealmLabels(state);
 
   return {
+    'map-ocean': { type: 'FeatureCollection', features: mapOceanFeatures },
     landmass: { type: 'FeatureCollection', features: landmassFeatures },
-    coastlines: {
-      type: 'FeatureCollection',
-      features: state.landmassPolygons.map((ring, idx) => ({
-        type: 'Feature',
-        id: idx + 1,
-        properties: { category: 1, scalarA: 1, scalarB: 0 },
-        geometry: { type: 'LineString', coordinates: ring },
-      })),
-    },
+    coastlines: { type: 'FeatureCollection', features: coastlineFeatures },
     lakes: { type: 'FeatureCollection', features: lakeFeatures },
     biomes: { type: 'FeatureCollection', features: biomeFeatures },
     polities: { type: 'FeatureCollection', features: polityFeatures },
@@ -454,6 +1220,7 @@ export function buildWorldGeoJsonSources(
     rivers: { type: 'FeatureCollection', features: riverFeatures },
     routes: { type: 'FeatureCollection', features: routeFeatures },
     settlements: { type: 'FeatureCollection', features: settlementFootprints },
+    'map-frame': { type: 'FeatureCollection', features: mapFrameFeatures },
     labels: {
       type: 'FeatureCollection',
       features: [...polityLabelPoints, ...settlementPoints],

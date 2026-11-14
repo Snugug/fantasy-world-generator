@@ -84,6 +84,56 @@ function isOnMapBoundary(
   );
 }
 
+function roundChainCorners(
+  pts: ReadonlyArray<Point2D>,
+  closed: boolean,
+  minLon: number,
+  minLat: number,
+  maxLon: number,
+  maxLat: number,
+): Array<Point2D> {
+  const n = pts.length;
+  if (n < 3) return pts.map((p) => [p[0], p[1]]);
+
+  if (closed) {
+    const out: Array<Point2D> = [];
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[i]!;
+      const p1 = pts[(i + 1) % n]!;
+      out.push([
+        clamp(p0[0] * 0.75 + p1[0] * 0.25, minLon, maxLon),
+        clamp(p0[1] * 0.75 + p1[1] * 0.25, minLat, maxLat),
+      ]);
+      out.push([
+        clamp(p0[0] * 0.25 + p1[0] * 0.75, minLon, maxLon),
+        clamp(p0[1] * 0.25 + p1[1] * 0.75, minLat, maxLat),
+      ]);
+    }
+    return out;
+  }
+
+  // Open chain: preserve exact boundary anchor endpoints pts[0] and pts[n - 1]
+  const out: Array<Point2D> = [[pts[0]![0], pts[0]![1]]];
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = pts[i]!;
+    const p1 = pts[i + 1]!;
+    if (i > 0) {
+      out.push([
+        clamp(p0[0] * 0.75 + p1[0] * 0.25, minLon, maxLon),
+        clamp(p0[1] * 0.75 + p1[1] * 0.25, minLat, maxLat),
+      ]);
+    }
+    if (i < n - 2) {
+      out.push([
+        clamp(p0[0] * 0.25 + p1[0] * 0.75, minLon, maxLon),
+        clamp(p0[1] * 0.25 + p1[1] * 0.75, minLat, maxLat),
+      ]);
+    }
+  }
+  out.push([pts[n - 1]![0], pts[n - 1]![1]]);
+  return out;
+}
+
 function fractalDisplaceChain(
   pts: ReadonlyArray<Point2D>,
   closed: boolean,
@@ -93,8 +143,9 @@ function fractalDisplaceChain(
   maxLon: number,
   maxLat: number,
 ): Array<Point2D> {
-  const scales = [0.24, 0.11];
-  let cur: Array<Point2D> = pts.map((p) => [p[0], p[1]]);
+  // First round sharp 120° Voronoi cell corners before fractal + Catmull-Rom interpolation
+  let cur = roundChainCorners(pts, closed, minLon, minLat, maxLon, maxLat);
+  const scales = [0.2, 0.085];
 
   for (let pass = 0; pass < scales.length; pass++) {
     const scale = scales[pass]!;
@@ -118,7 +169,23 @@ function fractalDisplaceChain(
     if (!closed && cur.length > 0) {
       next.push(cur[cur.length - 1]!);
     }
-    cur = next;
+
+    // Gentle vertex relaxation so midpoint displacement blends into smooth headlands & coves
+    const relaxed: Array<Point2D> = new Array(next.length);
+    for (let i = 0; i < next.length; i++) {
+      if (!closed && (i === 0 || i === next.length - 1)) {
+        relaxed[i] = [next[i]![0], next[i]![1]];
+        continue;
+      }
+      const prev = next[(i - 1 + next.length) % next.length]!;
+      const c = next[i]!;
+      const nxt = next[(i + 1) % next.length]!;
+      relaxed[i] = [
+        clamp(prev[0] * 0.16 + c[0] * 0.68 + nxt[0] * 0.16, minLon, maxLon),
+        clamp(prev[1] * 0.16 + c[1] * 0.68 + nxt[1] * 0.16, minLat, maxLat),
+      ];
+    }
+    cur = relaxed;
   }
 
   return cur;
