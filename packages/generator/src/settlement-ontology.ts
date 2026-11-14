@@ -1,0 +1,425 @@
+import {
+  BIOMES,
+  createPrng,
+  offsetLonLatMeters,
+  type EconomicSector,
+  type Institution,
+  type Polity,
+  type SettlementTerrainFeature,
+  type WallTopology,
+  type Ward,
+  type WealthStratum,
+  type WorldState,
+} from '@fantasy-maps/core';
+import { generateRoutes } from './routes.js';
+
+const DEITIES = ['Poseidon', 'Athena', 'Solarius', 'Sylvara', 'Moradin', 'Selune', 'Aureon', 'Valkyr'];
+
+function detectTerrainFeatures(state: WorldState, cellId: number): SettlementTerrainFeature[] {
+  const { mesh, cells } = state;
+  const features: SettlementTerrainFeature[] = [];
+  const s = mesh.cellNeighborOffsets[cellId]!;
+  const e = mesh.cellNeighborOffsets[cellId + 1]!;
+
+  let oceanNeighbors = 0;
+  let landNeighbors = 0;
+  let maxRelief = 0;
+  const elev = cells.elevationMeters[cellId]!;
+
+  for (let i = s; i < e; i++) {
+    const nb = mesh.cellNeighborIds[i]!;
+    if (cells.waterbodyId[nb] === 0) oceanNeighbors++;
+    else landNeighbors++;
+    maxRelief = Math.max(maxRelief, Math.abs(elev - Math.max(0, cells.elevationMeters[nb]!)));
+  }
+
+  if (oceanNeighbors > 0) features.push('harbor');
+  if (oceanNeighbors > 0 && landNeighbors <= 1) features.push('island');
+  if (cells.runoffFlux[cellId]! > 12) features.push('river-crossing');
+  if (maxRelief > 260) features.push('bluffs');
+  if (elev < 65 && cells.runoffFlux[cellId]! > 22 && oceanNeighbors > 0) features.push('canals');
+
+  return features;
+}
+
+function buildSettlementBoundary(
+  lon: number,
+  lat: number,
+  population: number,
+  planetRadiusMeters: number,
+  rngNext: () => number,
+): Array<[number, number]> {
+  // Realistic pre-industrial urban density ~8,000-14,000 people/km^2 + peri-urban margin
+  const areaSqMeters = Math.max(40_000, (population / 9500) * 1_000_000);
+  const baseRadiusM = Math.sqrt(areaSqMeters / Math.PI);
+  const vertices = 12;
+  const ring: Array<[number, number]> = [];
+  for (let i = 0; i < vertices; i++) {
+    const angle = (i / vertices) * Math.PI * 2;
+    const r = baseRadiusM * (0.86 + rngNext() * 0.28);
+    ring.push(
+      offsetLonLatMeters(lon, lat, Math.cos(angle) * r, Math.sin(angle) * r, planetRadiusMeters),
+    );
+  }
+  ring.push(ring[0]!);
+  return ring;
+}
+
+export function synthesizeSettlementOntologies(state: WorldState): void {
+  const { meta, cells, settlements, polities, routes } = state;
+  const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
+
+  // Aggregate route traffic per settlement
+  const overlandFlux = new Map<number, number>();
+  const maritimeFlux = new Map<number, number>();
+  for (const r of routes) {
+    const map = r.medium === 'sea' ? maritimeFlux : overlandFlux;
+    map.set(r.fromSettlementId, (map.get(r.fromSettlementId) ?? 0) + r.traffic.trade);
+    map.set(r.toSettlementId, (map.get(r.toSettlementId) ?? 0) + r.traffic.trade);
+  }
+
+  for (const s of settlements) {
+    if (s.pinned) continue;
+    const rng = createPrng(s.citySeed);
+    const polity = polityMap.get(s.polityId);
+    const features = detectTerrainFeatures(state, s.cellId);
+    const landTrade = overlandFlux.get(s.id) ?? 0;
+    const seaTrade = maritimeFlux.get(s.id) ?? 0;
+
+    // 1. Population scaled by tier, trade, and local fertility
+    const tierBase =
+      s.administrativeTier === 'capital'
+        ? rng.int(22_000, 85_000)
+        : s.administrativeTier === 'provincial'
+          ? rng.int(8_000, 24_000)
+          : s.administrativeTier === 'municipal'
+            ? rng.int(2_200, 9_000)
+            : rng.int(250, 2_100);
+    const tradeMultiplier = 1 + Math.min(0.9, (landTrade + seaTrade * 1.4) * 0.22);
+    s.population = Math.round(tierBase * tradeMultiplier);
+
+    // 2. Wall topology & inequality
+    const prosperity = Math.min(
+      0.98,
+      Math.max(0.18, 0.32 + (landTrade + seaTrade) * 0.12 + (s.administrativeTier === 'capital' ? 0.25 : 0)),
+    );
+    const inequality = Math.min(
+      0.9,
+      Math.max(0.15, 0.2 + (s.population > 25_000 ? 0.32 : s.population > 8_000 ? 0.18 : 0.04) + rng.next() * 0.15),
+    );
+
+    let wallTopology: WallTopology = 'unwalled';
+    if (s.population >= 35_000 && inequality > 0.58 && polity?.regime === 'monarchy') {
+      wallTopology = 'concentric-rings';
+    } else if (s.population >= 14_000) {
+      wallTopology = 'ward-walls';
+    } else if (s.population >= 3_200 || s.administrativeTier !== 'none') {
+      wallTopology = 'ring-wall';
+    }
+
+    s.physicalForm = { wallTopology, terrainFeatures: features };
+
+    // 3. Normalized Wealth Shares
+    const rawElite = 0.02 + prosperity * 0.06;
+    const rawAffluent = 0.08 + prosperity * 0.14 * (1 - inequality * 0.4);
+    const rawDestitute = 0.05 + inequality * 0.24;
+    const rawPoor = 0.28 + inequality * 0.18;
+    const rawModest = Math.max(0.12, 1 - (rawElite + rawAffluent + rawDestitute + rawPoor));
+    const shareSum = rawDestitute + rawPoor + rawModest + rawAffluent + rawElite;
+    const wealthShares: Record<WealthStratum, number> = {
+      destitute: rawDestitute / shareSum,
+      poor: rawPoor / shareSum,
+      modest: rawModest / shareSum,
+      affluent: rawAffluent / shareSum,
+      elite: rawElite / shareSum,
+    };
+
+    // 4. Institutions (Civic, Military, Religious, Education, Commercial)
+    const institutions: Institution[] = [];
+    let instSeq = 1;
+    const nextInstId = () => `s${s.id}-inst-${instSeq++}`;
+
+    // Civic & Regime Seats
+    if (s.administrativeTier === 'capital') {
+      const rulerSeat =
+        polity?.regime === 'republic' || polity?.regime === 'oligarchy' || polity?.regime === 'confederation'
+          ? 'parliament'
+          : 'palace';
+      institutions.push({
+        id: nextInstId(),
+        domain: 'civic',
+        kind: rulerSeat,
+        scale: s.population > 40_000 ? 'monumental' : 'major',
+        distribution: 'compound',
+        fortified: rulerSeat === 'palace' && polity?.regime !== 'theocracy',
+        pinned: false,
+      });
+      institutions.push(
+        { id: nextInstId(), domain: 'civic', kind: 'chancellery', scale: 'major', distribution: 'compound', fortified: false, pinned: false },
+        { id: nextInstId(), domain: 'civic', kind: 'treasury', scale: 'standard', distribution: 'landmark', fortified: true, pinned: false },
+        { id: nextInstId(), domain: 'civic', kind: 'mint', scale: 'standard', distribution: 'landmark', fortified: true, pinned: false },
+        { id: nextInstId(), domain: 'civic', kind: 'courthouse', scale: 'major', distribution: 'landmark', fortified: false, pinned: false },
+      );
+      if (s.population > 25_000) {
+        institutions.push({ id: nextInstId(), domain: 'civic', kind: 'embassy', scale: 'standard', distribution: 'clustered', fortified: false, pinned: false });
+      }
+    } else if (s.administrativeTier === 'provincial' || s.administrativeTier === 'municipal') {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'civic',
+        kind: 'town-hall',
+        scale: s.administrativeTier === 'provincial' ? 'major' : 'standard',
+        distribution: 'landmark',
+        fortified: false,
+        pinned: false,
+      });
+      if (s.administrativeTier === 'provincial') {
+        institutions.push({ id: nextInstId(), domain: 'civic', kind: 'courthouse', scale: 'standard', distribution: 'landmark', fortified: false, pinned: false });
+      }
+    }
+
+    // Military (Guardhouses + Barracks / Fortified Compound)
+    if (s.population >= 1_800) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'military',
+        kind: 'guardhouse',
+        scale: s.population > 12_000 ? 'standard' : 'minor',
+        distribution: wallTopology === 'unwalled' ? 'dispersed' : 'portal',
+        fortified: wallTopology !== 'unwalled',
+        pinned: false,
+      });
+    }
+    if (s.administrativeTier === 'capital' || s.administrativeTier === 'provincial' || polity?.regime === 'stratocracy') {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'military',
+        kind: 'barracks',
+        scale: s.administrativeTier === 'capital' ? 'major' : 'standard',
+        distribution: 'compound',
+        fortified: true,
+        tag: 'Citadel Garrison',
+        pinned: false,
+      });
+      institutions.push({
+        id: nextInstId(),
+        domain: 'military',
+        kind: 'armory',
+        scale: 'standard',
+        distribution: 'landmark',
+        fortified: true,
+        pinned: false,
+      });
+    }
+    if (features.includes('harbor') && s.population > 10_000) {
+      institutions.push({ id: nextInstId(), domain: 'military', kind: 'naval-yard', scale: 'major', distribution: 'portal', fortified: true, pinned: false });
+    }
+
+    // Religious (Supporting major dedicated temples + dispersed local polytheistic shrines)
+    const patronDeity = features.includes('harbor') ? 'Poseidon' : rng.pick(DEITIES);
+    if (s.population >= 6_000 || polity?.regime === 'theocracy') {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'religious',
+        kind: 'temple',
+        scale: polity?.regime === 'theocracy' || s.population > 35_000 ? 'monumental' : 'major',
+        distribution: 'compound',
+        fortified: false,
+        tag: patronDeity,
+        pinned: false,
+      });
+      institutions.push({
+        id: nextInstId(),
+        domain: 'religious',
+        kind: 'shrine',
+        scale: 'minor',
+        distribution: 'dispersed',
+        fortified: false,
+        tag: 'Local Civic & Household Deities',
+        pinned: false,
+      });
+    } else {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'religious',
+        kind: s.population >= 1_200 ? 'temple' : 'shrine',
+        scale: s.population >= 1_200 ? 'standard' : 'minor',
+        distribution: 'landmark',
+        fortified: false,
+        tag: patronDeity,
+        pinned: false,
+      });
+    }
+
+    // Education (Schools, Libraries, Archives, Universities, Arcane Spires)
+    const isScholarlyHub = polity?.regime === 'magocracy' || (s.population >= 5_000 && rng.next() < 0.28);
+    if (isScholarlyHub) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'education',
+        kind: polity?.regime === 'magocracy' ? 'arcane-spire' : 'university',
+        scale: s.population > 20_000 ? 'monumental' : 'major',
+        distribution: polity?.regime === 'magocracy' ? 'compound' : 'clustered',
+        fortified: polity?.regime === 'magocracy',
+        pinned: false,
+      });
+      institutions.push({
+        id: nextInstId(),
+        domain: 'education',
+        kind: 'library',
+        scale: 'major',
+        distribution: 'landmark',
+        fortified: rng.next() < 0.2,
+        pinned: false,
+      });
+    } else if (s.population >= 3_500) {
+      institutions.push({ id: nextInstId(), domain: 'education', kind: 'school', scale: 'minor', distribution: 'dispersed', fortified: false, pinned: false });
+      institutions.push({ id: nextInstId(), domain: 'education', kind: 'library', scale: 'standard', distribution: 'landmark', fortified: false, pinned: false });
+    }
+
+    // Commercial
+    institutions.push({
+      id: nextInstId(),
+      domain: 'commercial',
+      kind: 'market',
+      scale: s.population > 20_000 ? 'major' : s.population > 4_000 ? 'standard' : 'minor',
+      distribution: s.population > 15_000 ? 'hierarchical' : 'landmark',
+      fortified: false,
+      pinned: false,
+    });
+    if (features.includes('harbor')) {
+      institutions.push(
+        { id: nextInstId(), domain: 'commercial', kind: 'harbor', scale: s.population > 12_000 ? 'major' : 'standard', distribution: 'portal', fortified: false, pinned: false },
+        { id: nextInstId(), domain: 'commercial', kind: 'customs-house', scale: 'standard', distribution: 'portal', fortified: false, pinned: false },
+      );
+    }
+    if (landTrade > 1.0 && s.population >= 3_000) {
+      institutions.push({ id: nextInstId(), domain: 'commercial', kind: 'caravanserai', scale: 'standard', distribution: 'portal', fortified: false, pinned: false });
+    }
+
+    // 5. Wards partitioned across wealth, land use, and enclosureRank
+    const wards: Ward[] = [];
+    let wardSeq = 1;
+    const addWard = (
+      name: string,
+      landUse: Ward['landUse'],
+      wealth: WealthStratum,
+      density: Ward['density'],
+      enclosureRank: number,
+    ): Ward => {
+      const w: Ward = {
+        id: `s${s.id}-ward-${wardSeq++}`,
+        name,
+        landUse,
+        wealth,
+        density,
+        enclosureRank,
+        institutionIds: [],
+        pinned: false,
+      };
+      wards.push(w);
+      return w;
+    };
+
+    if (s.population < 2_500) {
+      const center = addWard('Village Commons', 'residential', 'modest', 'sparse', wallTopology === 'unwalled' ? 0 : 1);
+      addWard('Outlying Crofts', 'agrarian', 'poor', 'sparse', 0);
+      for (const inst of institutions) {
+        inst.anchoredWardId = center.id;
+        center.institutionIds.push(inst.id);
+      }
+    } else {
+      const maxEnclosure =
+        wallTopology === 'concentric-rings' ? 3 : wallTopology === 'ward-walls' ? 2 : wallTopology === 'ring-wall' ? 1 : 0;
+      const highWard = addWard(
+        'Upper Ward',
+        s.administrativeTier === 'capital' ? 'civic' : 'residential',
+        'elite',
+        'sparse',
+        maxEnclosure,
+      );
+      const marketWard = addWard('Trades & Market Ward', 'commercial', 'affluent', 'moderate', Math.max(1, maxEnclosure - 1));
+      const craftWard = addWard('Artisans Quarter', 'artisanal', 'modest', 'dense', maxEnclosure > 0 ? 1 : 0);
+      const outerWard = addWard('Outer Sprawl', features.includes('harbor') ? 'maritime' : 'industrial', 'poor', 'dense', 0);
+
+      let sacredOrAcademicWard: Ward | undefined;
+      if (isScholarlyHub) {
+        sacredOrAcademicWard = addWard('Collegiate Precinct', 'academic', 'affluent', 'moderate', Math.max(1, maxEnclosure - 1));
+      } else if (s.population > 12_000) {
+        sacredOrAcademicWard = addWard('Temple Precinct', 'sacred', 'affluent', 'moderate', maxEnclosure);
+      }
+
+      for (const inst of institutions) {
+        let target = marketWard;
+        if (inst.domain === 'civic' || (inst.domain === 'military' && inst.kind === 'barracks')) target = highWard;
+        else if (inst.domain === 'education' && sacredOrAcademicWard?.landUse === 'academic') target = sacredOrAcademicWard;
+        else if (inst.domain === 'religious' && inst.kind === 'temple' && sacredOrAcademicWard?.landUse === 'sacred')
+          target = sacredOrAcademicWard;
+        else if (inst.distribution === 'portal' || inst.kind === 'harbor') target = outerWard;
+        else if (inst.distribution === 'dispersed') target = craftWard;
+
+        inst.anchoredWardId = target.id;
+        target.institutionIds.push(inst.id);
+      }
+    }
+
+    // 6. Economic sector weights
+    const rawSectors: Partial<Record<EconomicSector, number>> = {};
+    const biome = BIOMES[cells.biomeId[s.cellId]!]!;
+    const elev = cells.elevationMeters[s.cellId]!;
+    rawSectors['crop-farming'] = biome.includes('grassland') || biome.includes('deciduous') ? 0.5 : 0.2;
+    if (biome === 'savanna' || biome === 'mediterranean-scrub') rawSectors['livestock'] = 0.35;
+    if (biome.includes('forest')) rawSectors['forestry'] = 0.4;
+    if (elev > 700) {
+      rawSectors['mining'] = 0.45;
+      rawSectors['metallurgy'] = 0.3;
+    }
+    if (features.includes('harbor')) {
+      rawSectors['fishing'] = 0.25;
+      rawSectors['maritime-trade'] = 0.3 + seaTrade * 0.4;
+      if (s.population > 8_000) rawSectors['shipbuilding'] = 0.25;
+    }
+    if (landTrade > 0) rawSectors['overland-trade'] = 0.15 + landTrade * 0.35;
+    if (s.population >= 3_000) rawSectors['craftwork'] = 0.25;
+    if (s.administrativeTier === 'capital' || s.administrativeTier === 'provincial') rawSectors['administration'] = 0.35;
+    if (isScholarlyHub) rawSectors['scholarship'] = 0.45;
+    if (institutions.some((i) => i.domain === 'religious' && (i.scale === 'major' || i.scale === 'monumental'))) {
+      rawSectors['pilgrimage'] = 0.3;
+    }
+    if (institutions.some((i) => i.domain === 'military' && i.kind === 'barracks')) {
+      rawSectors['garrison'] = 0.25;
+    }
+
+    const sectorTotal = Object.values(rawSectors).reduce((a, b) => a + (b ?? 0), 0) || 1;
+    const normalizedSectors: Partial<Record<EconomicSector, number>> = {};
+    for (const [k, v] of Object.entries(rawSectors)) {
+      if (v !== undefined) normalizedSectors[k as EconomicSector] = Number((v / sectorTotal).toFixed(4));
+    }
+
+    s.economy = {
+      prosperity,
+      inequality,
+      wealthShares,
+      sectors: normalizedSectors,
+    };
+    s.institutions = institutions;
+    s.wards = wards;
+    s.boundaryPolygon = buildSettlementBoundary(s.lon, s.lat, s.population, meta.planetRadiusMeters, rng.next);
+  }
+
+  // Update pilgrimage & military traffic on routes connecting pilgrimage/garrison hubs
+  const settlementMap = new Map(settlements.map((s) => [s.id, s]));
+  for (const r of routes) {
+    if (r.pinned) continue;
+    const a = settlementMap.get(r.fromSettlementId);
+    const b = settlementMap.get(r.toSettlementId);
+    if (!a || !b) continue;
+    r.traffic.pilgrimage = Math.max(a.economy.sectors.pilgrimage ?? 0, b.economy.sectors.pilgrimage ?? 0);
+    r.traffic.military = Math.max(a.economy.sectors.garrison ?? 0, b.economy.sectors.garrison ?? 0);
+  }
+}
+
+export function generateRoutesAndEconomies(state: WorldState): void {
+  generateRoutes(state);
+  synthesizeSettlementOntologies(state);
+}
