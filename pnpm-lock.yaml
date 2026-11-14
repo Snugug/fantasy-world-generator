@@ -30,6 +30,12 @@ importers:
         specifier: ^6.0.4
         version: 6.0.4
 
+  packages/renderer:
+    dependencies:
+      '@fantasy-maps/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/tiles:
     dependencies:
       '@fantasy-maps/core':

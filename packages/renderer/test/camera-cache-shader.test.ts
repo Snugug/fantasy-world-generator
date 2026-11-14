@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import { lonLatToTileLocal, lonLatToTileXY, offsetLonLatMeters } from '@fantasy-maps/core';
+import {
+  compileGuardedProgram,
+  getDefaultShadersForPrimitive,
+  injectSceneHeader,
+  SCENE_UNIFORMS_GLSL,
+  TileGpuCache,
+  tileKey,
+  ViewportCamera,
+} from '../src/index.js';
+
+describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
+  it('maintains sub-meter float64 precision at z20 and enumerates visible tiles', () => {
+    const cam = new ViewportCamera({
+      centerLon: 5.123456,
+      centerLat: 47.654321,
+      zoom: 18.5,
+      widthPx: 1024,
+      heightPx: 768,
+    });
+    const tiles = cam.visibleTiles();
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(tiles[0]!.z).toBe(18);
+    expect(cam.visibleTiles(16)[0]!.z).toBe(16);
+
+    // Tile matrix maps local center (2048, 2048) near NDC [-2..2] without NaN/jitter
+    const mat = cam.computeTileMatrix(tiles[0]!, 4096);
+    expect(mat.length).toBe(16);
+    expect(mat.every((v) => Number.isFinite(v))).toBe(true);
+
+    const [lon, lat] = cam.screenToLonLat(512, 384);
+    expect(lon).toBeCloseTo(5.123456, 5);
+    expect(lat).toBeCloseTo(47.654321, 5);
+
+    // Verify true z20 sub-meter camera-relative precision without float32 collapse
+    const camZ20 = new ViewportCamera({
+      centerLon: 5.123456,
+      centerLat: 47.654321,
+      zoom: 20,
+      widthPx: 1024,
+      heightPx: 768,
+    });
+    const z20Tile = lonLatToTileXY(5.123456, 47.654321, 20);
+    const matZ20 = camZ20.computeTileMatrix(z20Tile, 4096);
+    const [lx0, ly0] = lonLatToTileLocal(5.123456, 47.654321, z20Tile, 4096);
+    const [lon1m, lat1m] = offsetLonLatMeters(5.123456, 47.654321, 0.5, 0.5);
+    const [lx1, ly1] = lonLatToTileLocal(lon1m, lat1m, z20Tile, 4096);
+
+    const ndcX0 = Math.fround(matZ20[0]! * Math.fround(lx0) + matZ20[12]!);
+    const ndcY0 = Math.fround(matZ20[5]! * Math.fround(ly0) + matZ20[13]!);
+    const ndcX1 = Math.fround(matZ20[0]! * Math.fround(lx1) + matZ20[12]!);
+    const ndcY1 = Math.fround(matZ20[5]! * Math.fround(ly1) + matZ20[13]!);
+
+    expect(ndcX0).toBeCloseTo(0, 4);
+    expect(ndcY0).toBeCloseTo(0, 4);
+    expect(ndcX1).toBeGreaterThan(ndcX0 + 0.01);
+    expect(ndcY1).toBeGreaterThan(ndcY0 + 0.01);
+  });
+
+  it('pans, zooms around cursor anchor, resizes, and fits geographic bounds', () => {
+    const cam = new ViewportCamera({
+      centerLon: 10,
+      centerLat: 45,
+      zoom: 8,
+      widthPx: 800,
+      heightPx: 600,
+    });
+
+    const [beforePanLon, beforePanLat] = cam.screenToLonLat(300, 250);
+    cam.panPixels(100, 50);
+    const [centerLonAfterPan, centerLatAfterPan] = cam.screenToLonLat(400, 300);
+    expect(centerLonAfterPan).toBeCloseTo(beforePanLon, 5);
+    expect(centerLatAfterPan).toBeCloseTo(beforePanLat, 5);
+
+    const [anchorLon, anchorLat] = cam.screenToLonLat(220, 180);
+    cam.zoomAtScreenPoint(2.5, 220, 180);
+    const [afterZoomLon, afterZoomLat] = cam.screenToLonLat(220, 180);
+    expect(afterZoomLon).toBeCloseTo(anchorLon, 5);
+    expect(afterZoomLat).toBeCloseTo(anchorLat, 5);
+
+    cam.resize(1280, 720);
+    expect(cam.widthPx).toBe(1280);
+    expect(cam.heightPx).toBe(720);
+
+    cam.fitBounds({ minLon: 2, minLat: 42, maxLon: 8, maxLat: 46 }, 32);
+    expect(cam.centerLon).toBeCloseTo(5, 5);
+    expect(cam.centerLat).toBeCloseTo(44, 5);
+    expect(cam.zoom).toBeGreaterThanOrEqual(1);
+    expect(cam.zoom).toBeLessThanOrEqual(18);
+  });
+
+  it('evicts least-recently-used tiles and resolves parent ancestor fallback while zooming', () => {
+    const evicted: string[] = [];
+    const cache = new TileGpuCache<{ id: string }>(3, (_k, val) => evicted.push(val.id));
+
+    cache.set({ z: 4, x: 8, y: 5 }, { id: 'parent' });
+    cache.set({ z: 4, x: 9, y: 5 }, { id: 'b' });
+    cache.set({ z: 4, x: 10, y: 5 }, { id: 'c' });
+
+    expect(tileKey({ z: 4, x: 8, y: 5 })).toBe('4/8/5');
+    expect(cache.has({ z: 4, x: 8, y: 5 })).toBe(true);
+
+    // Touch 'parent' so 'b' becomes LRU
+    const fallback = cache.getOrAncestorFallback({ z: 6, x: 33, y: 21 });
+    expect(fallback?.entry.id).toBe('parent');
+    expect(fallback?.coord).toEqual({ z: 4, x: 8, y: 5 });
+    expect(cache.getOrAncestorFallback({ z: 2, x: 0, y: 0 })).toBeNull();
+
+    cache.set({ z: 4, x: 11, y: 5 }, { id: 'd' });
+    expect(evicted).toEqual(['b']);
+
+    // Overwriting an existing key disposes the replaced entry, and clear disposes remaining entries
+    cache.set({ z: 4, x: 11, y: 5 }, { id: 'd2' });
+    expect(evicted).toEqual(['b', 'd']);
+    cache.clear();
+    expect(evicted).toEqual(['b', 'd', 'c', 'parent', 'd2']);
+    expect(cache.has({ z: 4, x: 11, y: 5 })).toBe(false);
+  });
+
+  it('catches broken custom GLSL with line-numbered diagnostics and falls back safely', () => {
+    // Minimal WebGL2 mock simulating shader compile failure on custom fragment shader
+    const fakeGl = {
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      createShader: () => ({ src: '' }),
+      shaderSource: (sh: { src: string }, src: string) => {
+        sh.src = src;
+      },
+      compileShader: () => {},
+      getShaderParameter: (sh: { src: string }) => !sh.src.includes('SYNTAX_ERROR_HERE'),
+      getShaderInfoLog: () => 'ERROR: 0:14: undeclared identifier SYNTAX_ERROR_HERE',
+      deleteShader: () => {},
+      createProgram: () => ({ ok: true }),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      getProgramInfoLog: () => '',
+      deleteProgram: () => {},
+    } as unknown as WebGL2RenderingContext;
+
+    const result = compileGuardedProgram(
+      fakeGl,
+      'custom-rivers',
+      '#version 300 es\nvoid main() { gl_Position = vec4(0.0); }',
+      '#version 300 es\nprecision highp float;\nvoid main() { SYNTAX_ERROR_HERE; }',
+      '#version 300 es\nvoid main() { gl_Position = vec4(0.0); }',
+      '#version 300 es\nprecision highp float;\nout vec4 o; void main() { o = vec4(1.0); }',
+    );
+
+    expect(result.usedFallback).toBe(true);
+    expect(result.diagnostic).not.toBeNull();
+    expect(result.diagnostic?.stage).toBe('fragment');
+    expect(result.diagnostic?.line).toBe(14);
+    expect(result.diagnostic?.message).toContain('SYNTAX_ERROR_HERE');
+    expect(result.program).toBeDefined();
+
+    // Valid default shaders for all four primitive kinds inject scene uniforms and compile without fallback
+    for (const kind of ['terrain-field', 'polygon', 'line', 'symbol'] as const) {
+      const def = getDefaultShadersForPrimitive(kind);
+      const injected = injectSceneHeader(def.vertex);
+      expect(injected).toContain('u_tileMatrix');
+      expect(SCENE_UNIFORMS_GLSL).toContain('u_layerOpacity');
+      const ok = compileGuardedProgram(fakeGl, `default-${kind}`, def.vertex, def.fragment, def.vertex, def.fragment);
+      expect(ok.usedFallback).toBe(false);
+      expect(ok.diagnostic).toBeNull();
+    }
+  });
+});

@@ -1,0 +1,134 @@
+import {
+  clampLat,
+  type GeoBounds,
+  lonLatToMercatorNormalized,
+  mercatorNormalizedToLonLat,
+  type TileCoord,
+} from '@fantasy-maps/core';
+
+export interface CameraState {
+  centerLon: number;
+  centerLat: number;
+  zoom: number;
+  widthPx: number;
+  heightPx: number;
+}
+
+const TILE_PX = 512;
+
+export class ViewportCamera {
+  public centerLon: number;
+  public centerLat: number;
+  public zoom: number;
+  public widthPx: number;
+  public heightPx: number;
+
+  constructor(init: CameraState) {
+    this.centerLon = init.centerLon;
+    this.centerLat = clampLat(init.centerLat);
+    this.zoom = Math.max(0, Math.min(20, init.zoom));
+    this.widthPx = Math.max(1, init.widthPx);
+    this.heightPx = Math.max(1, init.heightPx);
+  }
+
+  private worldPixels(): number {
+    return TILE_PX * 2 ** this.zoom;
+  }
+
+  resize(widthPx: number, heightPx: number): void {
+    this.widthPx = Math.max(1, widthPx);
+    this.heightPx = Math.max(1, heightPx);
+  }
+
+  fitBounds(bounds: GeoBounds, paddingPx: number = 32): void {
+    this.centerLon = (bounds.minLon + bounds.maxLon) * 0.5;
+    this.centerLat = clampLat((bounds.minLat + bounds.maxLat) * 0.5);
+    const [nx0, ny1] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+    const [nx1, ny0] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+    const spanX = Math.max(1e-6, Math.abs(nx1 - nx0));
+    const spanY = Math.max(1e-6, Math.abs(ny1 - ny0));
+    const availW = Math.max(64, this.widthPx - paddingPx * 2);
+    const availH = Math.max(64, this.heightPx - paddingPx * 2);
+    const zX = Math.log2(availW / (TILE_PX * spanX));
+    const zY = Math.log2(availH / (TILE_PX * spanY));
+    this.zoom = Math.max(1, Math.min(18, Math.min(zX, zY)));
+  }
+
+  panPixels(dxPx: number, dyPx: number): void {
+    const wp = this.worldPixels();
+    const [cx, cy] = lonLatToMercatorNormalized(this.centerLon, this.centerLat);
+    const nx = Math.min(1, Math.max(0, cx - dxPx / wp));
+    const ny = Math.min(1 - 1e-7, Math.max(1e-7, cy - dyPx / wp));
+    const [lon, lat] = mercatorNormalizedToLonLat(nx, ny);
+    this.centerLon = lon;
+    this.centerLat = clampLat(lat);
+  }
+
+  zoomAtScreenPoint(deltaZoom: number, screenX: number, screenY: number): void {
+    const [anchorLon, anchorLat] = this.screenToLonLat(screenX, screenY);
+    this.zoom = Math.max(1, Math.min(20, this.zoom + deltaZoom));
+    const wp = this.worldPixels();
+    const [ax, ay] = lonLatToMercatorNormalized(anchorLon, anchorLat);
+    const offsetNx = (screenX - this.widthPx * 0.5) / wp;
+    const offsetNy = (screenY - this.heightPx * 0.5) / wp;
+    const [lon, lat] = mercatorNormalizedToLonLat(
+      Math.min(1, Math.max(0, ax - offsetNx)),
+      Math.min(1 - 1e-7, Math.max(1e-7, ay - offsetNy)),
+    );
+    this.centerLon = lon;
+    this.centerLat = clampLat(lat);
+  }
+
+  screenToLonLat(screenX: number, screenY: number): [number, number] {
+    const wp = this.worldPixels();
+    const [cx, cy] = lonLatToMercatorNormalized(this.centerLon, this.centerLat);
+    const nx = cx + (screenX - this.widthPx * 0.5) / wp;
+    const ny = Math.min(1 - 1e-7, Math.max(1e-7, cy + (screenY - this.heightPx * 0.5) / wp));
+    return mercatorNormalizedToLonLat(nx, ny);
+  }
+
+  visibleTiles(maxTileZoom: number = 20): TileCoord[] {
+    const z = Math.min(maxTileZoom, Math.max(0, Math.floor(this.zoom)));
+    const scale = 2 ** z;
+    const wp = this.worldPixels();
+    const [cx, cy] = lonLatToMercatorNormalized(this.centerLon, this.centerLat);
+    const halfW = (this.widthPx * 0.5) / wp;
+    const halfH = (this.heightPx * 0.5) / wp;
+
+    const minX = Math.max(0, Math.floor((cx - halfW) * scale));
+    const maxX = Math.min(scale - 1, Math.floor((cx + halfW) * scale));
+    const minY = Math.max(0, Math.floor((cy - halfH) * scale));
+    const maxY = Math.min(scale - 1, Math.floor((cy + halfH) * scale));
+
+    const out: TileCoord[] = [];
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        out.push({ z, x, y });
+      }
+    }
+    return out;
+  }
+
+  computeTileMatrix(coord: TileCoord, extent: number = 4096): Float32Array {
+    // Float64 camera-relative math avoids float32 jitter even at z20 street scale
+    const wp = this.worldPixels();
+    const tileScale = 2 ** coord.z;
+    const tileScreenPx = wp / tileScale;
+
+    const [cx, cy] = lonLatToMercatorNormalized(this.centerLon, this.centerLat);
+    const tileOriginScreenX = (coord.x / tileScale - cx) * wp + this.widthPx * 0.5;
+    const tileOriginScreenY = (coord.y / tileScale - cy) * wp + this.heightPx * 0.5;
+
+    const sx = (tileScreenPx / extent) * (2 / this.widthPx);
+    const sy = -(tileScreenPx / extent) * (2 / this.heightPx);
+    const tx = (tileOriginScreenX / this.widthPx) * 2 - 1;
+    const ty = 1 - (tileOriginScreenY / this.heightPx) * 2;
+
+    return new Float32Array([
+      sx, 0, 0, 0,
+      0, sy, 0, 0,
+      0, 0, 1, 0,
+      tx, ty, 0, 1,
+    ]);
+  }
+}
