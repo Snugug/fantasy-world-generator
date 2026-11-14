@@ -1,20 +1,32 @@
+import { COASTAL_SHELF_FRAG, RELIEF_HILLSHADE_FRAG } from '../default-shaders.js';
 import type { MapStyleSpec } from '../style-spec.js';
+import { BIOMES_CLIMATE_STYLE } from './biomes-climate.js';
 import { FANTASY_PARCHMENT_STYLE } from './fantasy-parchment.js';
-import {
-  ATLAS_SUBTLE_RELIEF_FRAG,
-  FMG_BIOMES_STYLE,
-  FMG_COASTAL_SHELF_FRAG,
-} from './fmg-biomes.js';
-import { FMG_HEIGHTMAP_STYLE } from './fmg-heightmap.js';
+import { HYPSOMETRIC_RELIEF_STYLE } from './hypsometric-relief.js';
 
 export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
   id: 'clean-atlas',
-  name: 'FMG Political Atlas',
-  backgroundColor: [0.33, 0.47, 0.66, 1.0],
+  name: 'Political Atlas',
+  backgroundColor: [0.082, 0.098, 0.125, 1.0],
   globals: {
     u_sunDir: [-0.62, -0.58],
   },
   layers: [
+    {
+      id: 'map-ocean',
+      source: 'map-ocean',
+      primitive: 'polygon',
+      stencilMode: 'none',
+      visible: true,
+      opacity: 1.0,
+      uniforms: {
+        u_useCategoryPalette: 0,
+        u_useBiomePalette: 0,
+        u_writeLandAux: 0,
+        u_clearLandAux: 1,
+        u_fillColor: [0.33, 0.47, 0.66, 1.0],
+      },
+    },
     {
       id: 'landmass',
       source: 'landmass',
@@ -26,17 +38,9 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
         u_useCategoryPalette: 0,
         u_useBiomePalette: 0,
         u_writeLandAux: 1,
+        u_clearLandAux: 0,
         u_fillColor: [0.965, 0.953, 0.922, 1.0],
       },
-    },
-    {
-      id: 'terrain',
-      source: 'terrain',
-      primitive: 'terrain-field',
-      stencilMode: 'test-mask',
-      visible: true,
-      opacity: 0.55,
-      fragmentShader: ATLAS_SUBTLE_RELIEF_FRAG,
     },
     {
       id: 'biomes',
@@ -44,7 +48,7 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       primitive: 'polygon',
       stencilMode: 'test-mask',
       visible: false,
-      opacity: 0.72,
+      opacity: 0.75,
       uniforms: { u_useBiomePalette: 1, u_useCategoryPalette: 0, u_fillColor: [1, 1, 1, 1] },
     },
     {
@@ -53,8 +57,17 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       primitive: 'polygon',
       stencilMode: 'test-mask',
       visible: true,
-      opacity: 0.42,
+      opacity: 0.44,
       uniforms: { u_useCategoryPalette: 1, u_useBiomePalette: 0, u_fillColor: [1, 1, 1, 1] },
+    },
+    {
+      id: 'terrain',
+      source: 'terrain',
+      primitive: 'terrain-field',
+      stencilMode: 'test-mask',
+      visible: true,
+      opacity: 0.92,
+      fragmentShader: RELIEF_HILLSHADE_FRAG,
     },
     {
       id: 'lakes',
@@ -130,6 +143,20 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       },
     },
     {
+      id: 'map-frame',
+      source: 'map-frame',
+      primitive: 'line',
+      visible: true,
+      opacity: 0.95,
+      uniforms: {
+        u_lineWidthPx: 2.2,
+        u_taperByScalarA: 0,
+        u_routeMode: 0,
+        u_strokeColor: [0.24, 0.3, 0.38, 1.0],
+        u_dashPeriod: 0,
+      },
+    },
+    {
       id: 'settlements',
       source: 'settlements',
       primitive: 'polygon',
@@ -149,10 +176,10 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
   ],
   postProcess: [
     {
-      id: 'fmg-coastal-shelf',
+      id: 'coastal-shelf',
       enabled: true,
       uniforms: { u_oceanBgColor: [0.33, 0.47, 0.66] },
-      fragmentShader: FMG_COASTAL_SHELF_FRAG,
+      fragmentShader: COASTAL_SHELF_FRAG,
     },
   ],
 };
@@ -160,6 +187,6 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
 export const BUILT_IN_STYLES: readonly MapStyleSpec[] = [
   CLEAN_ATLAS_STYLE,
   FANTASY_PARCHMENT_STYLE,
-  FMG_HEIGHTMAP_STYLE,
-  FMG_BIOMES_STYLE,
+  HYPSOMETRIC_RELIEF_STYLE,
+  BIOMES_CLIMATE_STYLE,
 ] as const;

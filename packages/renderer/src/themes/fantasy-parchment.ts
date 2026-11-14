@@ -1,6 +1,6 @@
 import type { MapStyleSpec } from '../style-spec.js';
 
-const PARCHMENT_TERRAIN_FRAG = `#version 300 es
+export const PARCHMENT_TERRAIN_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D u_terrainTex;
 uniform vec2 u_sunDir;
@@ -8,75 +8,132 @@ in vec2 v_texUv;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
+const mat2 OCT_ROT = mat2(0.80, 0.60, -0.60, 0.80);
+const mat2 OCT_ROT_T = mat2(0.80, -0.60, 0.60, 0.80);
+
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
 
-float valueNoise(vec2 p) {
+vec3 valueNoiseD(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-    u.y
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+
+  float k0 = a;
+  float k1 = b - a;
+  float k2 = c - a;
+  float k3 = a - b - c + d;
+
+  return vec3(
+    k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
+    du * (vec2(k1, k2) + k3 * u.yx)
   );
 }
 
-float ridgeMicro(vec2 p) {
-  float n = 0.0;
-  float amp = 0.5;
-  for (int i = 0; i < 3; i++) {
-    float v = 1.0 - abs(valueNoise(p) * 2.0 - 1.0);
-    n += v * v * amp;
-    p = p * 2.13 + vec2(17.1, -11.4);
-    amp *= 0.5;
-  }
-  return n;
+vec3 ridgeOctave(vec2 q) {
+  vec3 nd = valueNoiseD(q);
+  float s = nd.x * 2.0 - 1.0;
+  float absS = sqrt(s * s + 0.014);
+  float r = 1.0 - absS;
+  float ridge = r * r;
+  vec2 outTilt = (4.0 * r * s / absS) * nd.yz;
+  return vec3(ridge, outTilt);
+}
+
+vec3 erodedRidge(vec2 worldUv, vec2 demDir, float zoom) {
+  vec2 warpedUv = worldUv + demDir * 0.0015;
+
+  vec2 q0 = OCT_ROT * (warpedUv * 140.0);
+  vec3 o0 = ridgeOctave(q0);
+  vec2 t0 = OCT_ROT_T * o0.yz;
+
+  float valleyDamp1 = 0.38 + 0.62 * o0.x;
+  vec2 q1 = OCT_ROT * (q0 * 2.42857 + vec2(17.3, -11.8) + demDir * 0.28);
+  vec3 o1 = ridgeOctave(q1);
+  vec2 t1 = OCT_ROT_T * (OCT_ROT_T * o1.yz);
+
+  float valleyDamp2 = valleyDamp1 * (0.42 + 0.58 * o1.x);
+  vec2 q2 = OCT_ROT * (q1 * 2.41176 + vec2(-23.1, 19.4));
+  vec3 o2 = ridgeOctave(q2);
+  vec2 t2 = OCT_ROT_T * (OCT_ROT_T * (OCT_ROT_T * o2.yz));
+
+  float fineFade = smoothstep(2.2, 4.2, zoom);
+  vec2 q3 = OCT_ROT * (q2 * 2.29268 + vec2(31.7, 14.2));
+  vec3 o3 = ridgeOctave(q3);
+  vec2 t3 = OCT_ROT_T * (OCT_ROT_T * (OCT_ROT_T * (OCT_ROT_T * o3.yz)));
+
+  float val = o0.x * 0.45 + o1.x * 0.28 * valleyDamp1 + o2.x * 0.18 * valleyDamp2 + o3.x * 0.09 * valleyDamp2 * fineFade;
+  vec2 tilt = t0 * 0.36 + t1 * 0.27 * valleyDamp1 + t2 * 0.20 * valleyDamp2 + t3 * 0.13 * valleyDamp2 * fineFade;
+  return vec3(val, tilt);
 }
 
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
   float stepUv = 1.0 / max(texDim.x, 2.0);
-  float h = max(0.0, texture(u_terrainTex, v_texUv).r);
-  float hL = max(0.0, texture(u_terrainTex, v_texUv - vec2(stepUv, 0.0)).r);
-  float hR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r);
-  float hD = max(0.0, texture(u_terrainTex, v_texUv - vec2(0.0, stepUv)).r);
-  float hU = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r);
+  float interior = max(texDim.x - 2.0, 1.0);
+
+  float hTL = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, -stepUv)).r);
+  float hT  = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, -stepUv)).r);
+  float hTR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, -stepUv)).r);
+  float hL  = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, 0.0)).r);
+  float h   = max(0.0, texture(u_terrainTex, v_texUv).r);
+  float hR  = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r);
+  float hBL = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, stepUv)).r);
+  float hB  = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r);
+  float hBR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, stepUv)).r);
+
+  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior);
+  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior);
 
   float tileZ = u_tileCoord.x;
-  float zoomScale = exp2(max(0.0, tileZ - 4.5));
+  float zoomScale = exp2(clamp(tileZ - 4.0, -2.5, 5.5));
   vec2 tileUv = (v_texUv * texDim - 1.0) / max(texDim - 2.0, vec2(1.0));
   vec2 worldUv = (u_tileCoord.yz + tileUv) / exp2(tileZ);
 
-  // Leave lowland plains (< 350m) bright warm vellum (#f1e5c6); sculpt sepia ridges only on uplands & mountains!
-  float hillMask = smoothstep(350.0, 1150.0, h);
-  float microGain = smoothstep(5.0, 10.5, u_zoom) * hillMask * 0.34;
-  float eps = 0.00018;
-  float mX = (ridgeMicro((worldUv - vec2(eps, 0.0)) * 920.0) - ridgeMicro((worldUv + vec2(eps, 0.0)) * 920.0)) * microGain;
-  float mY = (ridgeMicro((worldUv - vec2(0.0, eps)) * 920.0) - ridgeMicro((worldUv + vec2(0.0, eps)) * 920.0)) * microGain;
+  float hillProminence = smoothstep(90.0, 850.0, h);
+  vec2 demSlope = vec2(sobelX, sobelY) * 0.000012 * zoomScale;
+  vec2 demDir = demSlope / (length(demSlope) + 0.35);
+  vec3 ridge = erodedRidge(worldUv, demDir, u_zoom);
 
-  vec3 normal = normalize(vec3((hL - hR) * 0.0032 * zoomScale + mX, (hD - hU) * 0.0032 * zoomScale + mY, 1.0));
-  float lightDot = dot(normal, normalize(vec3(u_sunDir, 0.65)));
-  float slope = 1.0 - normal.z;
+  vec3 normal = normalize(vec3(demSlope + ridge.yz * hillProminence * 0.95, 1.0));
+  vec2 sunXY = length(u_sunDir) > 0.001 ? u_sunDir : vec2(-0.65, -0.55);
+  vec3 L1 = normalize(vec3(sunXY, 0.58));
+  vec3 L2 = normalize(vec3(-sunXY.y, sunXY.x, 0.72));
 
-  vec3 sunlitVellum = vec3(0.976, 0.937, 0.835);
-  vec3 warmSepiaShadow = vec3(0.545, 0.424, 0.286);
-  vec3 ridgeInk = vec3(0.322, 0.235, 0.153);
+  float slope = clamp(1.0 - normal.z, 0.0, 1.0);
+  float flatRef = L1.z * 0.75 + L2.z * 0.25;
+  float illum = dot(normal, L1) * 0.75 + dot(normal, L2) * 0.25 - flatRef;
 
-  float litT = clamp(lightDot * 0.85 + 0.5, 0.0, 1.0);
-  vec3 hillCol = mix(warmSepiaShadow, sunlitVellum, litT);
-  hillCol = mix(hillCol, ridgeInk, clamp(slope * 1.9, 0.0, 0.42));
+  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * smoothstep(60.0, 520.0, h);
+  float highlight = clamp(illum * 1.45, 0.0, 1.0) * smoothstep(180.0, 950.0, h) * smoothstep(0.03, 0.22, slope);
+  float alpine = smoothstep(2450.0, 3250.0, h) * 0.38 * (0.35 + 0.65 * ridge.x);
 
-  float alpha = hillMask * clamp(0.28 + slope * 1.65 + (1.0 - litT) * 0.45, 0.0, 0.88) * u_layerOpacity;
-  outColor = vec4(hillCol, alpha);
-  outAux = vec4(clamp((h + 4000.0) / 9000.0, 0.0, 1.0), 1.0, slope, 1.0);
+  vec3 shadowCol = vec3(0.165, 0.110, 0.065);
+  vec3 sunCol = vec3(1.0, 0.968, 0.882);
+  vec3 snowCol = vec3(0.992, 0.976, 0.935);
+  vec3 lightCol = mix(sunCol, snowCol, clamp(alpine * 2.4, 0.0, 1.0));
+
+  float shadowA = shadow * 0.68;
+  float lightA = clamp(highlight * 0.46 + alpine * (0.42 + 0.58 * clamp(illum + 0.35, 0.0, 1.0)), 0.0, 0.68);
+
+  float totalA = lightA + shadowA * (1.0 - lightA);
+  vec3 totalRgb = totalA > 0.0001 ? (lightCol * lightA + shadowCol * shadowA * (1.0 - lightA)) / totalA : shadowCol;
+
+  outColor = vec4(totalRgb, totalA * u_layerOpacity);
+  outAux = vec4(0.0, 0.0, 0.0, 0.0);
 }
 `;
 
-const PARCHMENT_GRAIN_POSTPROCESS_FRAG = `#version 300 es
+export const PARCHMENT_GRAIN_POSTPROCESS_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D u_sceneColorTex;
 uniform sampler2D u_sceneAuxTex;
@@ -92,14 +149,14 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-float sampleLandRing(vec2 uv, vec2 px, float radiusPx) {
-  float hit = 0.0;
-  for (int i = 0; i < 12; i++) {
-    float ang = float(i) * 0.5235987756;
-    vec2 dir = vec2(cos(ang), sin(ang));
-    hit = max(hit, texture(u_sceneAuxTex, uv + dir * px * radiusPx).g);
+float sampleLandRingAvg(vec2 uv, vec2 px, float radiusPx, float phaseRad) {
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float ang = phaseRad + float(i) * 0.7853981634;
+    vec4 s = texture(u_sceneAuxTex, uv + vec2(cos(ang), sin(ang)) * px * radiusPx);
+    sum += s.g * s.a;
   }
-  return hit;
+  return sum * 0.125;
 }
 
 void main() {
@@ -107,40 +164,62 @@ void main() {
   vec4 aux = texture(u_sceneAuxTex, v_uv);
   vec3 col = scene.rgb;
 
-  // Delicate engraved sepia shoreline ripple rings in ocean pixels
-  if (aux.g < 0.5) {
-    float bgMatch = 1.0 - smoothstep(0.05, 0.18, length(col - u_oceanBaseColor));
+  // Strictly gate sepia shoreline wash & smooth ripple contours inside map bounds (aux.a > 0.5) and water (aux.g < 0.5)
+  if (aux.a > 0.5 && aux.g < 0.5) {
+    float bgMatch = 1.0 - smoothstep(0.05, 0.20, length(col - u_oceanBaseColor));
     if (bgMatch > 0.01) {
       float dpr = max(u_pixelRatio, 1.0);
       vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
-      float r1 = sampleLandRing(v_uv, px, 2.5 * dpr);
-      float r2 = sampleLandRing(v_uv, px, 5.5 * dpr);
-      float r3 = sampleLandRing(v_uv, px, 10.5 * dpr);
-      float r4 = sampleLandRing(v_uv, px, 16.5 * dpr);
 
-      // Subtle light coastal wash + fine concentric sepia wave lines
-      vec3 shallows = vec3(0.882, 0.835, 0.714);
-      vec3 waveInk = vec3(0.565, 0.478, 0.357);
-      col = mix(col, shallows, r3 * 0.42 * bgMatch);
-      float rippleLine = clamp((r1 - r2) * 0.55 + (r2 - r3) * 0.38 + (r3 - r4) * 0.25, 0.0, 1.0);
-      col = mix(col, waveInk, rippleLine * 0.42 * bgMatch);
+      float c1 = sampleLandRingAvg(v_uv, px, 2.2 * dpr, 0.0);
+      float c2 = sampleLandRingAvg(v_uv, px, 6.0 * dpr, 0.3926990817);
+      float c3 = sampleLandRingAvg(v_uv, px, 12.5 * dpr, 0.1963495408);
+
+      float coastField = clamp(c1 * 0.52 + c2 * 0.33 + c3 * 0.15, 0.0, 1.0);
+      vec3 shallows = vec3(0.898, 0.851, 0.733);
+      vec3 waveInk = vec3(0.545, 0.455, 0.333);
+
+      col = mix(col, shallows, smoothstep(0.02, 0.36, coastField) * 0.48 * bgMatch);
+      float d1 = (coastField - 0.26) / 0.055;
+      float d2 = (coastField - 0.11) / 0.042;
+      float ripple = clamp(exp(-d1 * d1) * 0.62 + exp(-d2 * d2) * 0.44, 0.0, 1.0);
+      col = mix(col, waveInk, ripple * 0.34 * bgMatch);
     }
   }
 
-  float grain = (hash12(v_uv * u_viewportSize) - 0.5) * u_grainStrength;
-  vec2 centered = v_uv - 0.5;
-  float vig = 1.0 - dot(centered, centered) * u_vignetteStrength;
-  col = clamp((col + grain) * vig, 0.0, 1.0);
+  // Apply subtle parchment paper grain & antique vignette inside drawn map sheet; keep outer desk matte clean
+  if (aux.a > 0.5) {
+    float grain = (hash12(v_uv * u_viewportSize) - 0.5) * u_grainStrength;
+    vec2 centered = v_uv - 0.5;
+    float vig = 1.0 - dot(centered, centered) * u_vignetteStrength;
+    col = clamp((col + grain) * vig, 0.0, 1.0);
+  }
+
   fragColor = vec4(col, 1.0);
 }
 `;
 
 export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
   id: 'fantasy-parchment',
-  name: 'FMG Ancient Parchment',
-  backgroundColor: [0.835, 0.78, 0.639, 1.0],
+  name: 'Ancient Parchment',
+  backgroundColor: [0.133, 0.11, 0.086, 1.0],
   globals: { u_sunDir: [-0.65, -0.55] },
   layers: [
+    {
+      id: 'map-ocean',
+      source: 'map-ocean',
+      primitive: 'polygon',
+      stencilMode: 'none',
+      visible: true,
+      opacity: 1.0,
+      uniforms: {
+        u_useCategoryPalette: 0,
+        u_useBiomePalette: 0,
+        u_writeLandAux: 0,
+        u_clearLandAux: 1,
+        u_fillColor: [0.835, 0.78, 0.639, 1.0],
+      },
+    },
     {
       id: 'landmass',
       source: 'landmass',
@@ -152,17 +231,9 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
         u_useCategoryPalette: 0,
         u_useBiomePalette: 0,
         u_writeLandAux: 1,
+        u_clearLandAux: 0,
         u_fillColor: [0.945, 0.898, 0.776, 1.0],
       },
-    },
-    {
-      id: 'terrain',
-      source: 'terrain',
-      primitive: 'terrain-field',
-      stencilMode: 'test-mask',
-      visible: true,
-      opacity: 0.82,
-      fragmentShader: PARCHMENT_TERRAIN_FRAG,
     },
     {
       id: 'biomes',
@@ -170,7 +241,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       primitive: 'polygon',
       stencilMode: 'test-mask',
       visible: false,
-      opacity: 0.45,
+      opacity: 0.48,
       uniforms: { u_useBiomePalette: 1, u_useCategoryPalette: 0, u_fillColor: [1, 1, 1, 1] },
     },
     {
@@ -179,8 +250,17 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       primitive: 'polygon',
       stencilMode: 'test-mask',
       visible: true,
-      opacity: 0.28,
+      opacity: 0.3,
       uniforms: { u_useCategoryPalette: 1, u_useBiomePalette: 0, u_fillColor: [1, 1, 1, 1] },
+    },
+    {
+      id: 'terrain',
+      source: 'terrain',
+      primitive: 'terrain-field',
+      stencilMode: 'test-mask',
+      visible: true,
+      opacity: 0.94,
+      fragmentShader: PARCHMENT_TERRAIN_FRAG,
     },
     {
       id: 'lakes',
@@ -256,6 +336,20 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       },
     },
     {
+      id: 'map-frame',
+      source: 'map-frame',
+      primitive: 'line',
+      visible: true,
+      opacity: 0.95,
+      uniforms: {
+        u_lineWidthPx: 2.2,
+        u_taperByScalarA: 0,
+        u_routeMode: 0,
+        u_strokeColor: [0.3, 0.22, 0.14, 1.0],
+        u_dashPeriod: 0,
+      },
+    },
+    {
       id: 'settlements',
       source: 'settlements',
       primitive: 'polygon',
@@ -279,7 +373,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       enabled: true,
       uniforms: {
         u_grainStrength: 0.022,
-        u_vignetteStrength: 0.28,
+        u_vignetteStrength: 0.26,
         u_oceanBaseColor: [0.835, 0.78, 0.639],
       },
       fragmentShader: PARCHMENT_GRAIN_POSTPROCESS_FRAG,

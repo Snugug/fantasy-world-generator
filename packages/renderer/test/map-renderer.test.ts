@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BIOMES_CLIMATE_STYLE,
   BUILT_IN_STYLES,
   CLEAN_ATLAS_STYLE,
   FANTASY_PARCHMENT_STYLE,
-  FMG_BIOMES_STYLE,
-  FMG_HEIGHTMAP_STYLE,
+  getDefaultShadersForPrimitive,
   getLayerShaderSource,
+  HYPSOMETRIC_RELIEF_STYLE,
   MapRenderer,
   type MapStyleSpec,
   type ShaderDiagnostic,
@@ -73,7 +74,19 @@ function createMockWebGL2() {
       s.src = src;
     },
     compileShader: () => {},
-    getShaderParameter: (s: { src: string }) => !s.src.includes('BAD_GLSL'),
+    getShaderParameter: (s: { src: string }) => {
+      if (s.src.includes('BAD_GLSL') || !s.src.trimStart().startsWith('#version 300 es')) return false;
+      let braces = 0;
+      let parens = 0;
+      for (const ch of s.src) {
+        if (ch === '{') braces++;
+        else if (ch === '}') braces--;
+        else if (ch === '(') parens++;
+        else if (ch === ')') parens--;
+        if (braces < 0 || parens < 0) return false;
+      }
+      return braces === 0 && parens === 0;
+    },
     getShaderInfoLog: () => 'ERROR: 0:9: BAD_GLSL',
     deleteShader: () => {},
     createProgram: () => ({}),
@@ -249,17 +262,104 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     renderer.destroy();
   });
 
-  it('exports all 4 FMG BUILT_IN_STYLES, introspects shaders via getLayerShaderSource, and executes hardware stencil modes', () => {
+  it('exports all 4 non-FMG BUILT_IN_STYLES with map-ocean, map-frame, hillshade overlay order, smooth coastal shelf, and 258x258 DEM upload', () => {
     expect(BUILT_IN_STYLES).toEqual([
       CLEAN_ATLAS_STYLE,
       FANTASY_PARCHMENT_STYLE,
-      FMG_HEIGHTMAP_STYLE,
-      FMG_BIOMES_STYLE,
+      HYPSOMETRIC_RELIEF_STYLE,
+      BIOMES_CLIMATE_STYLE,
     ]);
     expect(CLEAN_ATLAS_STYLE.id).toBe('clean-atlas');
+    expect(CLEAN_ATLAS_STYLE.name).toBe('Political Atlas');
     expect(FANTASY_PARCHMENT_STYLE.id).toBe('fantasy-parchment');
-    expect(FMG_HEIGHTMAP_STYLE.id).toBe('fmg-heightmap');
-    expect(FMG_BIOMES_STYLE.id).toBe('fmg-biomes');
+    expect(FANTASY_PARCHMENT_STYLE.name).toBe('Ancient Parchment');
+    expect(HYPSOMETRIC_RELIEF_STYLE.id).toBe('hypsometric-relief');
+    expect(HYPSOMETRIC_RELIEF_STYLE.name).toBe('Hypsometric Relief');
+    expect(BIOMES_CLIMATE_STYLE.id).toBe('biomes-climate');
+    expect(BIOMES_CLIMATE_STYLE.name).toBe('Biomes & Climate');
+
+    // Distinct neutral studio backdrops outside meta.bounds
+    expect(CLEAN_ATLAS_STYLE.backgroundColor).toEqual([0.082, 0.098, 0.125, 1.0]);
+    expect(HYPSOMETRIC_RELIEF_STYLE.backgroundColor).toEqual([0.082, 0.098, 0.125, 1.0]);
+    expect(BIOMES_CLIMATE_STYLE.backgroundColor).toEqual([0.082, 0.098, 0.125, 1.0]);
+    expect(FANTASY_PARCHMENT_STYLE.backgroundColor).toEqual([0.133, 0.11, 0.086, 1.0]);
+
+    for (const style of BUILT_IN_STYLES) {
+      expect(style.id).not.toMatch(/fmg/i);
+      expect(style.name).not.toMatch(/fmg/i);
+      for (const l of style.layers) {
+        expect(l.id).not.toMatch(/fmg/i);
+      }
+      for (const p of style.postProcess ?? []) {
+        expect(p.id).not.toMatch(/fmg/i);
+      }
+
+      // First layer is bounded map-ocean writing aux.g=0, aux.a=1 via u_clearLandAux: 1
+      const first = style.layers[0]!;
+      expect(first.id).toBe('map-ocean');
+      expect(first.source).toBe('map-ocean');
+      expect(first.primitive).toBe('polygon');
+      expect(first.stencilMode).toBe('none');
+      expect(first.visible).toBe(true);
+      expect(first.opacity).toBe(1.0);
+      expect(first.uniforms?.u_clearLandAux).toBe(1);
+
+      const ids = style.layers.map((l) => l.id);
+      const landmassIdx = ids.indexOf('landmass');
+      const biomesIdx = ids.indexOf('biomes');
+      const politiesIdx = ids.indexOf('polities');
+      const terrainIdx = ids.indexOf('terrain');
+      const lakesIdx = ids.indexOf('lakes');
+      const coastlinesIdx = ids.indexOf('coastlines');
+      const frameIdx = ids.indexOf('map-frame');
+      const settlementsIdx = ids.indexOf('settlements');
+      const labelsIdx = ids.indexOf('labels');
+
+      expect(landmassIdx).toBe(1);
+      expect(biomesIdx).toBeGreaterThan(landmassIdx);
+      expect(politiesIdx).toBeGreaterThan(biomesIdx);
+      // Terrain relief overlay MUST come after biomes and polities so biomes never hide relief!
+      expect(terrainIdx).toBeGreaterThan(biomesIdx);
+      expect(terrainIdx).toBeGreaterThan(politiesIdx);
+      expect(lakesIdx).toBeGreaterThan(terrainIdx);
+
+      // Crisp map-frame neatline right after coastlines, before settlements & labels
+      expect(frameIdx).toBe(coastlinesIdx + 1);
+      expect(settlementsIdx).toBeGreaterThan(frameIdx);
+      expect(labelsIdx).toBeGreaterThan(settlementsIdx);
+      const frameLayer = style.layers[frameIdx]!;
+      expect(frameLayer.source).toBe('map-frame');
+      expect(frameLayer.primitive).toBe('line');
+      expect(frameLayer.visible).toBe(true);
+      expect(frameLayer.opacity).toBe(0.95);
+      expect(frameLayer.uniforms?.u_lineWidthPx).toBe(2.2);
+
+      // High-res Sobel + multi-directional erodedRidge shader active at ALL zooms, preserving mrtAuxTex
+      const terrainShader = getLayerShaderSource(style, 'terrain');
+      expect(terrainShader?.kind).toBe('layer');
+      expect(terrainShader?.fragment).not.toContain('smoothstep(5.0, 10.5');
+      expect(terrainShader?.fragment).toContain('erodedRidge');
+      expect(terrainShader?.fragment).toContain('hTL');
+      expect(terrainShader?.fragment).toContain('L2');
+      expect(terrainShader?.fragment).toContain('outAux = vec4(0.0, 0.0, 0.0, 0.0)');
+
+      // Post-process coastal effects strictly gated inside map bounds (aux.a > 0.5 && aux.g < 0.5) with smooth averaging
+      const postPass = style.postProcess?.[0];
+      expect(postPass).toBeDefined();
+      expect(postPass!.fragmentShader).toContain('aux.a > 0.5 && aux.g < 0.5');
+      expect(postPass!.fragmentShader).not.toContain('max(hit,');
+    }
+
+    // Hypsometric Relief has dedicated hypsometric-tint layer between landmass and biomes
+    const hypsoIds = HYPSOMETRIC_RELIEF_STYLE.layers.map((l) => l.id);
+    expect(hypsoIds.indexOf('hypsometric-tint')).toBe(2);
+    const hypsoTintShader = getLayerShaderSource(HYPSOMETRIC_RELIEF_STYLE, 'hypsometric-tint');
+    expect(hypsoTintShader?.fragment).toContain('outAux = vec4(0.0, 0.0, 0.0, 0.0)');
+
+    // Default terrain-field shader also removes smoothstep(5.0, 10.5, u_zoom)
+    const defaultTerrain = getDefaultShadersForPrimitive('terrain-field');
+    expect(defaultTerrain.fragment).not.toContain('smoothstep(5.0, 10.5');
+    expect(defaultTerrain.fragment).toContain('erodedRidge');
 
     // Verify getLayerShaderSource returns layer + postProcess GLSL and null on missing IDs
     const terrainSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'terrain');
@@ -271,7 +371,7 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     expect(riversSrc?.kind).toBe('layer');
     expect(riversSrc?.vertex).toContain('u_taperByScalarA');
 
-    const postId = CLEAN_ATLAS_STYLE.postProcess?.[0]?.id ?? 'fmg-coastal-shelf';
+    const postId = CLEAN_ATLAS_STYLE.postProcess?.[0]?.id ?? 'coastal-shelf';
     const postSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, postId);
     expect(postSrc?.kind).toBe('postProcess');
     expect(postSrc?.fragment).toContain('u_sceneAuxTex');
@@ -292,7 +392,7 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(renderer.setStyle(style)).toEqual([]);
     }
 
-    // Upload both 66x66 fixture and 130x130 high-res terrain tile
+    // Upload 66x66, 130x130, and 258x258 high-res terrain tiles
     const vis = renderer.camera.visibleTiles(16)[0]!;
     renderer.uploadTile({
       coord: { z: 2, x: 0, y: 0 },
@@ -302,9 +402,20 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       symbols: {},
     });
     renderer.uploadTile({
-      coord: vis,
+      coord: { z: 2, x: 1, y: 0 },
       terrainField: new Float32Array(130 * 130 * 4),
+      polygons: {},
+      lines: {},
+      symbols: {},
+    });
+    renderer.uploadTile({
+      coord: vis,
+      terrainField: new Float32Array(258 * 258 * 4),
       polygons: {
+        'map-ocean': {
+          vertices: new Float32Array([0, 0, 1, 0, 0, 0, 200, 0, 1, 0, 0, 0, 0, 200, 1, 0, 0, 0]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
         landmass: {
           vertices: new Float32Array([0, 0, 1, 1, 0, 0, 100, 0, 1, 1, 0, 0, 0, 100, 1, 1, 0, 0]),
           indices: new Uint32Array([0, 1, 2]),
@@ -314,12 +425,18 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
           indices: new Uint32Array([0, 1, 2]),
         },
       },
-      lines: {},
+      lines: {
+        'map-frame': {
+          vertices: new Float32Array(3 * 10),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+      },
       symbols: {},
     });
     expect(mockGl.texSizes).toEqual([
       [66, 66],
       [130, 130],
+      [258, 258],
     ]);
 
     renderer.setStyle(CLEAN_ATLAS_STYLE);

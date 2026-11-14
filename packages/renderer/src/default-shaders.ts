@@ -11,6 +11,76 @@ void main() {
 }
 `;
 
+const SHARED_RELIEF_NOISE_GLSL = `
+const mat2 OCT_ROT = mat2(0.80, 0.60, -0.60, 0.80);
+const mat2 OCT_ROT_T = mat2(0.80, -0.60, 0.60, 0.80);
+
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 valueNoiseD(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+
+  float k0 = a;
+  float k1 = b - a;
+  float k2 = c - a;
+  float k3 = a - b - c + d;
+
+  return vec3(
+    k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
+    du * (vec2(k1, k2) + k3 * u.yx)
+  );
+}
+
+vec3 ridgeOctave(vec2 q) {
+  vec3 nd = valueNoiseD(q);
+  float s = nd.x * 2.0 - 1.0;
+  float absS = sqrt(s * s + 0.014);
+  float r = 1.0 - absS;
+  float ridge = r * r;
+  vec2 outTilt = (4.0 * r * s / absS) * nd.yz;
+  return vec3(ridge, outTilt);
+}
+
+vec3 erodedRidge(vec2 worldUv, vec2 demDir, float zoom) {
+  vec2 warpedUv = worldUv + demDir * 0.0015;
+
+  vec2 q0 = OCT_ROT * (warpedUv * 140.0);
+  vec3 o0 = ridgeOctave(q0);
+  vec2 t0 = OCT_ROT_T * o0.yz;
+
+  float valleyDamp1 = 0.38 + 0.62 * o0.x;
+  vec2 q1 = OCT_ROT * (q0 * 2.42857 + vec2(17.3, -11.8) + demDir * 0.28);
+  vec3 o1 = ridgeOctave(q1);
+  vec2 t1 = OCT_ROT_T * (OCT_ROT_T * o1.yz);
+
+  float valleyDamp2 = valleyDamp1 * (0.42 + 0.58 * o1.x);
+  vec2 q2 = OCT_ROT * (q1 * 2.41176 + vec2(-23.1, 19.4));
+  vec3 o2 = ridgeOctave(q2);
+  vec2 t2 = OCT_ROT_T * (OCT_ROT_T * (OCT_ROT_T * o2.yz));
+
+  float fineFade = smoothstep(2.2, 4.2, zoom);
+  vec2 q3 = OCT_ROT * (q2 * 2.29268 + vec2(31.7, 14.2));
+  vec3 o3 = ridgeOctave(q3);
+  vec2 t3 = OCT_ROT_T * (OCT_ROT_T * (OCT_ROT_T * (OCT_ROT_T * o3.yz)));
+
+  float val = o0.x * 0.45 + o1.x * 0.28 * valleyDamp1 + o2.x * 0.18 * valleyDamp2 + o3.x * 0.09 * valleyDamp2 * fineFade;
+  vec2 tilt = t0 * 0.34 + t1 * 0.26 * valleyDamp1 + t2 * 0.19 * valleyDamp2 + t3 * 0.13 * valleyDamp2 * fineFade;
+  return vec3(val, tilt);
+}
+`;
+
 export const TERRAIN_DEFAULT_FRAGMENT_GLSL = `#version 300 es
 precision highp float;
 uniform sampler2D u_terrainTex;
@@ -22,72 +92,176 @@ uniform vec2 u_sunDir;
 in vec2 v_texUv;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
-
-float hash21(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float valueNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float ridgeMicro(vec2 p) {
-  float n = 0.0;
-  float amp = 0.5;
-  for (int i = 0; i < 3; i++) {
-    float v = 1.0 - abs(valueNoise(p) * 2.0 - 1.0);
-    n += v * v * amp;
-    p = p * 2.17 + vec2(13.7, -9.2);
-    amp *= 0.5;
-  }
-  return n;
-}
-
+${SHARED_RELIEF_NOISE_GLSL}
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
   float stepUv = 1.0 / max(texDim.x, 2.0);
-  vec4 c = texture(u_terrainTex, v_texUv);
-  float h = c.r;
-  float hL = texture(u_terrainTex, v_texUv - vec2(stepUv, 0.0)).r;
-  float hR = texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r;
-  float hD = texture(u_terrainTex, v_texUv - vec2(0.0, stepUv)).r;
-  float hU = texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r;
+  float interior = max(texDim.x - 2.0, 1.0);
+
+  float hTL = texture(u_terrainTex, v_texUv + vec2(-stepUv, -stepUv)).r;
+  float hT  = texture(u_terrainTex, v_texUv + vec2(0.0, -stepUv)).r;
+  float hTR = texture(u_terrainTex, v_texUv + vec2(stepUv, -stepUv)).r;
+  float hL  = texture(u_terrainTex, v_texUv + vec2(-stepUv, 0.0)).r;
+  float hC  = texture(u_terrainTex, v_texUv).r;
+  float hR  = texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r;
+  float hBL = texture(u_terrainTex, v_texUv + vec2(-stepUv, stepUv)).r;
+  float hB  = texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r;
+  float hBR = texture(u_terrainTex, v_texUv + vec2(stepUv, stepUv)).r;
+
+  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior);
+  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior);
 
   float tileZ = u_tileCoord.x;
-  float zoomScale = exp2(max(0.0, tileZ - 4.5));
+  float zoomScale = exp2(clamp(tileZ - 4.0, -2.5, 5.5));
   vec2 tileUv = (v_texUv * texDim - 1.0) / max(texDim - 2.0, vec2(1.0));
   vec2 worldUv = (u_tileCoord.yz + tileUv) / exp2(tileZ);
 
-  float microGain = smoothstep(5.0, 10.5, u_zoom) * smoothstep(100.0, 900.0, max(h, 0.0)) * 0.28;
-  float eps = 0.00018;
-  float mX = (ridgeMicro((worldUv - vec2(eps, 0.0)) * 900.0) - ridgeMicro((worldUv + vec2(eps, 0.0)) * 900.0)) * microGain;
-  float mY = (ridgeMicro((worldUv - vec2(0.0, eps)) * 900.0) - ridgeMicro((worldUv + vec2(0.0, eps)) * 900.0)) * microGain;
+  float hPos = max(hC, 0.0);
+  float hillProminence = smoothstep(90.0, 850.0, hPos);
+  vec2 demSlope = vec2(sobelX, sobelY) * 0.000011 * zoomScale;
+  vec2 demDir = demSlope / (length(demSlope) + 0.35);
+  vec3 ridge = erodedRidge(worldUv, demDir, u_zoom);
 
-  vec3 normal = normalize(vec3((hL - hR) * 0.0028 * zoomScale + mX, (hD - hU) * 0.0028 * zoomScale + mY, 1.0));
-  vec3 light = normalize(vec3(u_sunDir, 0.78));
-  float shade = clamp(dot(normal, light) * 0.58 + 0.54, 0.45, 1.18);
-  float slope = 1.0 - normal.z;
+  vec3 normal = normalize(vec3(demSlope + ridge.yz * hillProminence * 0.85, 1.0));
+  vec2 sunXY = length(u_sunDir) > 0.001 ? u_sunDir : vec2(-0.62, -0.58);
+  vec3 L1 = normalize(vec3(sunXY, 0.58));
+  vec3 L2 = normalize(vec3(-sunXY.y, sunXY.x, 0.72));
+  float shade = clamp((dot(normal, L1) * 0.75 + dot(normal, L2) * 0.25) * 0.72 + 0.56, 0.42, 1.22);
+  float slope = clamp(1.0 - normal.z, 0.0, 1.0);
 
   vec3 col;
-  if (h < 0.0) {
-    float depthT = clamp(-h / 3200.0, 0.0, 1.0);
+  if (hC < 0.0) {
+    float depthT = clamp(-hC / 3200.0, 0.0, 1.0);
     col = mix(u_oceanShallowColor, u_oceanDeepColor, depthT);
   } else {
-    float elevT = clamp(h / 2800.0, 0.0, 1.0);
+    float elevT = clamp(hC / 2800.0, 0.0, 1.0);
     col = mix(u_landLowColor, u_landHighColor, elevT) * shade;
   }
 
   outColor = vec4(col, u_layerOpacity);
-  outAux = vec4(clamp((h + 4000.0) / 9000.0, 0.0, 1.0), h >= 0.0 ? 1.0 : 0.0, slope, 1.0);
+  outAux = vec4(clamp((hC + 4000.0) / 9000.0, 0.0, 1.0), hC >= 0.0 ? 1.0 : 0.0, slope, 1.0);
+}
+`;
+
+export const RELIEF_HILLSHADE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_terrainTex;
+uniform vec2 u_sunDir;
+in vec2 v_texUv;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAux;
+${SHARED_RELIEF_NOISE_GLSL}
+void main() {
+  vec2 texDim = vec2(textureSize(u_terrainTex, 0));
+  float stepUv = 1.0 / max(texDim.x, 2.0);
+  float interior = max(texDim.x - 2.0, 1.0);
+
+  float hTL = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, -stepUv)).r);
+  float hT  = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, -stepUv)).r);
+  float hTR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, -stepUv)).r);
+  float hL  = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, 0.0)).r);
+  float h   = max(0.0, texture(u_terrainTex, v_texUv).r);
+  float hR  = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r);
+  float hBL = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, stepUv)).r);
+  float hB  = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r);
+  float hBR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, stepUv)).r);
+
+  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior);
+  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior);
+
+  float tileZ = u_tileCoord.x;
+  float zoomScale = exp2(clamp(tileZ - 4.0, -2.5, 5.5));
+  vec2 tileUv = (v_texUv * texDim - 1.0) / max(texDim - 2.0, vec2(1.0));
+  vec2 worldUv = (u_tileCoord.yz + tileUv) / exp2(tileZ);
+
+  float hillProminence = smoothstep(90.0, 850.0, h);
+  vec2 demSlope = vec2(sobelX, sobelY) * 0.0000115 * zoomScale;
+  vec2 demDir = demSlope / (length(demSlope) + 0.35);
+  vec3 ridge = erodedRidge(worldUv, demDir, u_zoom);
+
+  vec3 normal = normalize(vec3(demSlope + ridge.yz * hillProminence * 0.92, 1.0));
+  vec2 sunXY = length(u_sunDir) > 0.001 ? u_sunDir : vec2(-0.62, -0.58);
+  vec3 L1 = normalize(vec3(sunXY, 0.58));
+  vec3 L2 = normalize(vec3(-sunXY.y, sunXY.x, 0.72));
+
+  float slope = clamp(1.0 - normal.z, 0.0, 1.0);
+  float flatRef = L1.z * 0.75 + L2.z * 0.25;
+  float illum = dot(normal, L1) * 0.75 + dot(normal, L2) * 0.25 - flatRef;
+
+  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * smoothstep(60.0, 520.0, h);
+  float highlight = clamp(illum * 1.45, 0.0, 1.0) * smoothstep(180.0, 950.0, h) * smoothstep(0.03, 0.22, slope);
+  float alpine = smoothstep(2450.0, 3250.0, h) * 0.38 * (0.35 + 0.65 * ridge.x);
+
+  vec3 shadowCol = vec3(0.055, 0.075, 0.110);
+  vec3 sunCol = vec3(1.0, 0.985, 0.930);
+  vec3 snowCol = vec3(0.98, 0.99, 1.0);
+  vec3 lightCol = mix(sunCol, snowCol, clamp(alpine * 2.4, 0.0, 1.0));
+
+  float shadowA = shadow * 0.68;
+  float lightA = clamp(highlight * 0.48 + alpine * (0.45 + 0.55 * clamp(illum + 0.35, 0.0, 1.0)), 0.0, 0.70);
+
+  float totalA = lightA + shadowA * (1.0 - lightA);
+  vec3 totalRgb = totalA > 0.0001 ? (lightCol * lightA + shadowCol * shadowA * (1.0 - lightA)) / totalA : shadowCol;
+
+  outColor = vec4(totalRgb, totalA * u_layerOpacity);
+  outAux = vec4(0.0, 0.0, 0.0, 0.0);
+}
+`;
+
+export const COASTAL_SHELF_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_sceneColorTex;
+uniform sampler2D u_sceneAuxTex;
+uniform vec3 u_oceanBgColor;
+in vec2 v_uv;
+out vec4 fragColor;
+
+float sampleLandRingAvg(vec2 uv, vec2 px, float radiusPx, float phaseRad) {
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float ang = phaseRad + float(i) * 0.7853981634;
+    vec4 s = texture(u_sceneAuxTex, uv + vec2(cos(ang), sin(ang)) * px * radiusPx);
+    sum += s.g * s.a;
+  }
+  return sum * 0.125;
+}
+
+void main() {
+  vec4 scene = texture(u_sceneColorTex, v_uv);
+  vec4 aux = texture(u_sceneAuxTex, v_uv);
+  vec3 col = scene.rgb;
+
+  // Strictly gate bathymetric coastal shelf inside map bounds (aux.a > 0.5) and water pixels (aux.g < 0.5)
+  if (aux.a > 0.5 && aux.g < 0.5) {
+    float bgMatch = 1.0 - smoothstep(0.05, 0.22, length(col - u_oceanBgColor));
+    if (bgMatch > 0.01) {
+      float dpr = max(u_pixelRatio, 1.0);
+      vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
+
+      float c1 = sampleLandRingAvg(v_uv, px, 2.2 * dpr, 0.0);
+      float c2 = sampleLandRingAvg(v_uv, px, 6.0 * dpr, 0.3926990817);
+      float c3 = sampleLandRingAvg(v_uv, px, 12.5 * dpr, 0.1963495408);
+
+      float outerBand = smoothstep(0.02, 0.36, c3);
+      float midBand = smoothstep(0.03, 0.38, c2);
+      float innerBand = smoothstep(0.04, 0.42, c1);
+      float field = clamp(c1 * 0.52 + c2 * 0.32 + c3 * 0.16, 0.0, 1.0);
+
+      vec3 outerCol = mix(u_oceanBgColor, vec3(0.46, 0.63, 0.82), 0.38);
+      vec3 midCol   = mix(u_oceanBgColor, vec3(0.56, 0.73, 0.89), 0.58);
+      vec3 innerCol = mix(u_oceanBgColor, vec3(0.70, 0.84, 0.95), 0.74);
+
+      vec3 shelfCol = col;
+      shelfCol = mix(shelfCol, outerCol, outerBand * 0.65);
+      shelfCol = mix(shelfCol, midCol, midBand * 0.68);
+      shelfCol = mix(shelfCol, innerCol, innerBand * 0.58);
+      shelfCol = mix(shelfCol, vec3(0.78, 0.90, 0.97), smoothstep(0.18, 0.55, field) * 0.25);
+
+      col = mix(col, shelfCol, bgMatch);
+    }
+  }
+
+  fragColor = vec4(col, 1.0);
 }
 `;
 
@@ -114,37 +288,37 @@ layout(location = 1) out vec4 outAux;
 
 vec3 polityColor(float rawIdx) {
   int idx = int(mod(floor(rawIdx + 0.5), 12.0));
-  if (idx == 0) return vec3(0.910, 0.612, 0.596);
-  if (idx == 1) return vec3(0.573, 0.706, 0.890);
-  if (idx == 2) return vec3(0.635, 0.820, 0.600);
-  if (idx == 3) return vec3(0.922, 0.816, 0.553);
-  if (idx == 4) return vec3(0.749, 0.647, 0.859);
-  if (idx == 5) return vec3(0.557, 0.820, 0.776);
-  if (idx == 6) return vec3(0.941, 0.702, 0.525);
-  if (idx == 7) return vec3(0.620, 0.659, 0.890);
-  if (idx == 8) return vec3(0.773, 0.859, 0.549);
-  if (idx == 9) return vec3(0.902, 0.620, 0.722);
-  if (idx == 10) return vec3(0.561, 0.780, 0.890);
-  return vec3(0.875, 0.820, 0.608);
+  if (idx == 0) return vec3(0.895, 0.620, 0.595);
+  if (idx == 1) return vec3(0.585, 0.710, 0.875);
+  if (idx == 2) return vec3(0.640, 0.795, 0.605);
+  if (idx == 3) return vec3(0.905, 0.805, 0.565);
+  if (idx == 4) return vec3(0.745, 0.655, 0.845);
+  if (idx == 5) return vec3(0.565, 0.800, 0.765);
+  if (idx == 6) return vec3(0.920, 0.705, 0.540);
+  if (idx == 7) return vec3(0.625, 0.665, 0.875);
+  if (idx == 8) return vec3(0.765, 0.835, 0.565);
+  if (idx == 9) return vec3(0.885, 0.630, 0.720);
+  if (idx == 10) return vec3(0.575, 0.775, 0.875);
+  return vec3(0.865, 0.810, 0.615);
 }
 
 vec3 biomeColor(float rawIdx) {
   int b = int(floor(rawIdx + 0.5));
-  if (b == 0) return vec3(0.275, 0.431, 0.671); // ocean
-  if (b == 1) return vec3(0.357, 0.545, 0.769); // lake
-  if (b == 2) return vec3(0.918, 0.953, 0.969); // ice
-  if (b == 3) return vec3(0.769, 0.800, 0.690); // tundra
-  if (b == 4) return vec3(0.361, 0.541, 0.388); // boreal-forest
-  if (b == 5) return vec3(0.251, 0.510, 0.349); // temperate-rainforest
-  if (b == 6) return vec3(0.431, 0.690, 0.396); // temperate-deciduous-forest
-  if (b == 7) return vec3(0.722, 0.839, 0.529); // temperate-grassland
-  if (b == 8) return vec3(0.780, 0.749, 0.490); // mediterranean-scrub
-  if (b == 9) return vec3(0.953, 0.890, 0.635); // desert
-  if (b == 10) return vec3(0.831, 0.784, 0.463); // savanna
-  if (b == 11) return vec3(0.357, 0.659, 0.322); // tropical-seasonal-forest
-  if (b == 12) return vec3(0.176, 0.510, 0.259); // tropical-rainforest
-  if (b == 13) return vec3(0.286, 0.612, 0.549); // wetland
-  return vec3(0.710, 0.686, 0.651); // alpine
+  if (b == 0) return vec3(0.285, 0.445, 0.645);  // ocean
+  if (b == 1) return vec3(0.355, 0.535, 0.735);  // lake
+  if (b == 2) return vec3(0.910, 0.945, 0.965);  // ice
+  if (b == 3) return vec3(0.735, 0.755, 0.675);  // tundra
+  if (b == 4) return vec3(0.335, 0.505, 0.395);  // boreal-forest
+  if (b == 5) return vec3(0.265, 0.495, 0.385);  // temperate-rainforest
+  if (b == 6) return vec3(0.455, 0.635, 0.420);  // temperate-deciduous-forest
+  if (b == 7) return vec3(0.715, 0.795, 0.535);  // temperate-grassland
+  if (b == 8) return vec3(0.765, 0.725, 0.505);  // mediterranean-scrub
+  if (b == 9) return vec3(0.905, 0.835, 0.635);  // desert
+  if (b == 10) return vec3(0.820, 0.765, 0.500); // savanna
+  if (b == 11) return vec3(0.365, 0.595, 0.365); // tropical-seasonal-forest
+  if (b == 12) return vec3(0.225, 0.475, 0.310); // tropical-rainforest
+  if (b == 13) return vec3(0.365, 0.575, 0.525); // wetland
+  return vec3(0.725, 0.705, 0.678);              // alpine
 }
 
 void main() {
@@ -178,7 +352,7 @@ void main() {
   float visibility = 1.0;
 
   if (u_taperByScalarA > 0.5) {
-    // FMG river tapering: ~0.30px delicate springs widening smoothly to ~1.8..2.4px estuaries at z4.5
+    // Hydrological river tapering: ~0.30px delicate springs widening smoothly to ~1.8..2.4px estuaries at z4.5
     float baseRiverPx = u_lineWidthPx * clamp(0.18 * pow(max(a_meta.z, 0.05), 0.42), 0.26, 2.35);
     float riverZoom = pow(1.32, clamp(u_zoom - 4.5, -1.5, 8.0));
     desiredWidthPx = baseRiverPx * riverZoom;
