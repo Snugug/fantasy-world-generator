@@ -408,4 +408,249 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
       expect(maxRiverVerts).toBeGreaterThanOrEqual(20);
     }
   });
+
+  it('produces self-intersection-free, non-looping, non-horizontal river polylines', () => {
+    const segmentsProperlyIntersect = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      cx: number,
+      cy: number,
+      dx: number,
+      dy: number,
+    ): boolean => {
+      const cross = (ux: number, uy: number, vx: number, vy: number) => ux * vy - uy * vx;
+      const d1 = cross(bx - ax, by - ay, cx - ax, cy - ay);
+      const d2 = cross(bx - ax, by - ay, dx - ax, dy - ay);
+      const d3 = cross(dx - cx, dy - cy, ax - cx, ay - cy);
+      const d4 = cross(dx - cx, dy - cy, bx - cx, by - cy);
+      return ((d1 > 1e-10 && d2 < -1e-10) || (d1 < -1e-10 && d2 > 1e-10)) &&
+        ((d3 > 1e-10 && d4 < -1e-10) || (d3 < -1e-10 && d4 > 1e-10));
+    };
+
+    for (const seed of [2026, 42, 303]) {
+      const meta = createWorldMeta(seed, { targetCellCount: 4000, template: 'continents' });
+      const mesh = buildMesh(meta);
+      const state: WorldState = {
+        meta,
+        mesh,
+        cells: createEmptyWorldCells(mesh.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(state);
+
+      // Flatten a broad alluvial corridor to stress-test flat-plain tie-breaking & Barnes Two-Queue Priority-Flood
+      if (seed === 303) {
+        for (let c = 0; c < mesh.cellCount; c++) {
+          if (state.cells.elevationMeters[c]! > 0) {
+            state.cells.elevationMeters[c] = 85;
+          }
+        }
+      }
+
+      generateClimateAndHydrology(state);
+      expect(state.rivers.length).toBeGreaterThan(5);
+
+      for (const river of state.rivers) {
+        const vCount = river.coordinates.length / 2;
+        // 1. Zero 360° self-intersections
+        for (let i = 0; i < vCount - 1; i++) {
+          const ax = river.coordinates[i * 2]!;
+          const ay = river.coordinates[i * 2 + 1]!;
+          const bx = river.coordinates[(i + 1) * 2]!;
+          const by = river.coordinates[(i + 1) * 2 + 1]!;
+          for (let j = i + 2; j < vCount - 1; j++) {
+            const cx = river.coordinates[j * 2]!;
+            const cy = river.coordinates[j * 2 + 1]!;
+            const dx = river.coordinates[(j + 1) * 2]!;
+            const dy = river.coordinates[(j + 1) * 2 + 1]!;
+            expect(
+              segmentsProperlyIntersect(ax, ay, bx, by, cx, cy, dx, dy),
+              `river ${river.id} self-intersects at seg ${i} vs ${j}`,
+            ).toBe(false);
+          }
+        }
+
+        // 2. Zero backward 180° folds & non-horizontal flow on multi-cell rivers
+        for (let i = 1; i < vCount - 1; i++) {
+          const ux = river.coordinates[i * 2]! - river.coordinates[(i - 1) * 2]!;
+          const uy = river.coordinates[i * 2 + 1]! - river.coordinates[(i - 1) * 2 + 1]!;
+          const vx = river.coordinates[(i + 1) * 2]! - river.coordinates[i * 2]!;
+          const vy = river.coordinates[(i + 1) * 2 + 1]! - river.coordinates[i * 2 + 1]!;
+          const lu = Math.hypot(ux, uy);
+          const lv = Math.hypot(vx, vy);
+          if (lu > 1e-6 && lv > 1e-6) {
+            const dot = (ux * vx + uy * vy) / (lu * lv);
+            expect(dot).toBeGreaterThan(-0.85);
+          }
+        }
+
+        if (vCount >= 35) {
+          let minLat = Infinity;
+          let maxLat = -Infinity;
+          for (let i = 0; i < vCount; i++) {
+            const lat = river.coordinates[i * 2 + 1]!;
+            if (lat < minLat) minLat = lat;
+            if (lat > maxLat) maxLat = lat;
+          }
+          expect(maxLat - minLat).toBeGreaterThan(0.03);
+        }
+      }
+
+      // Verify flat-plain rivers flow organically across directions rather than scanline-horizontally
+      if (seed === 303) {
+        let sumVertShare = 0;
+        for (const river of state.rivers) {
+          const nPts = river.coordinates.length / 2;
+          const dx = Math.abs(river.coordinates[(nPts - 1) * 2]! - river.coordinates[0]!);
+          const dy = Math.abs(river.coordinates[(nPts - 1) * 2 + 1]! - river.coordinates[1]!);
+          sumVertShare += dy / Math.max(1e-6, Math.hypot(dx, dy));
+        }
+        expect(sumVertShare / state.rivers.length).toBeGreaterThan(0.25);
+      }
+    }
+  });
+
+  it('applies temperatureOffsetC, subarctic/polar/summit sub-zero climate, treeline Whittaker biomes, and <4-cell speck absorption', () => {
+    // 1. temperatureOffsetC shifts unpinned temperatures accurately
+    const metaCold = createWorldMeta(808, { targetCellCount: 1500, temperatureOffsetC: -4 });
+    const metaWarm = createWorldMeta(808, { targetCellCount: 1500, temperatureOffsetC: 6 });
+    const mesh = buildMesh(metaCold);
+    const sCold: WorldState = {
+      meta: metaCold,
+      mesh,
+      cells: createEmptyWorldCells(mesh.cellCount),
+      waterbodies: [],
+      landmassPolygons: [],
+      rivers: [],
+      polities: [],
+      settlements: [],
+      routes: [],
+    };
+    const sWarm: WorldState = {
+      meta: metaWarm,
+      mesh,
+      cells: createEmptyWorldCells(mesh.cellCount),
+      waterbodies: [],
+      landmassPolygons: [],
+      rivers: [],
+      polities: [],
+      settlements: [],
+      routes: [],
+    };
+    generateTopology(sCold);
+    sWarm.cells.elevationMeters.set(sCold.cells.elevationMeters);
+    generateClimate(sCold);
+    generateClimate(sWarm);
+    expect(sWarm.cells.tempMeanC[20]! - sCold.cells.tempMeanC[20]!).toBeCloseTo(10, 2);
+
+    // 2. Subarctic & Polar worlds reach sub-zero temperatures and generate tundra & ice
+    for (const band of ['subarctic', 'polar'] as const) {
+      const metaBand = createWorldMeta(2026, { targetCellCount: 2500, template: 'continents', climateBand: band });
+      const meshBand = buildMesh(metaBand);
+      const sBand: WorldState = {
+        meta: metaBand,
+        mesh: meshBand,
+        cells: createEmptyWorldCells(meshBand.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(sBand);
+      generateClimateAndHydrology(sBand);
+      generateBiomes(sBand);
+
+      let minTemp = Infinity;
+      let coldBiomes = 0;
+      for (let c = 0; c < meshBand.cellCount; c++) {
+        if (sBand.cells.elevationMeters[c]! < 0 || sBand.cells.waterbodyId[c] !== -1) continue;
+        if (sBand.cells.tempMeanC[c]! < minTemp) minTemp = sBand.cells.tempMeanC[c]!;
+        const b = BIOMES[sBand.cells.biomeId[c]!]!;
+        if (b === 'tundra' || b === 'ice' || b === 'alpine') coldBiomes++;
+      }
+      expect(minTemp, `${band} minTemp`).toBeLessThan(0);
+      expect(coldBiomes, `${band} tundra/ice/alpine cells`).toBeGreaterThan(50);
+    }
+
+    // 3. 2,000m+ mountains NEVER receive temperate-grassland or temperate-deciduous-forest
+    for (const elev of [2000, 2400, 2900, 3400]) {
+      for (const temp of [-10, -3, 1, 5, 9, 14, 20]) {
+        for (const precip of [150, 450, 950, 1600]) {
+          const b = BIOMES[classifyWhittakerBiome(temp, precip, elev, 2, false)]!;
+          expect(b).not.toBe('temperate-grassland');
+          expect(b).not.toBe('temperate-deciduous-forest');
+        }
+      }
+    }
+    expect(BIOMES[classifyWhittakerBiome(9, 700, 1450, 2, false)]).toBe('boreal-forest');
+    expect(BIOMES[classifyWhittakerBiome(-2, 600, 3200, 1, false)]).toBe('ice');
+
+    // 4. Dry-land biome micro-specks (< 4 cells, non-summit) are absorbed
+    const metaWorld = createWorldMeta(2026, { targetCellCount: 3500, template: 'continents' });
+    const meshWorld = buildMesh(metaWorld);
+    const sWorld: WorldState = {
+      meta: metaWorld,
+      mesh: meshWorld,
+      cells: createEmptyWorldCells(meshWorld.cellCount),
+      waterbodies: [],
+      landmassPolygons: [],
+      rivers: [],
+      polities: [],
+      settlements: [],
+      routes: [],
+    };
+    generateTopology(sWorld);
+    generateClimateAndHydrology(sWorld);
+    generateBiomes(sWorld);
+
+    const visited = new Uint8Array(meshWorld.cellCount);
+    let strandedMicroSpecks = 0;
+    for (let c = 0; c < meshWorld.cellCount; c++) {
+      if (visited[c]) continue;
+      if (sWorld.cells.elevationMeters[c]! < 0 || sWorld.cells.waterbodyId[c] !== -1) continue;
+      const bId = sWorld.cells.biomeId[c]!;
+      const comp: number[] = [];
+      const bfs = [c];
+      visited[c] = 1;
+      let head = 0;
+      let hasExternalDryLand = false;
+      let minElev = Infinity;
+
+      while (head < bfs.length) {
+        const cur = bfs[head++]!;
+        comp.push(cur);
+        if (sWorld.cells.elevationMeters[cur]! < minElev) minElev = sWorld.cells.elevationMeters[cur]!;
+        const s = meshWorld.cellNeighborOffsets[cur]!;
+        const e = meshWorld.cellNeighborOffsets[cur + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = meshWorld.cellNeighborIds[i]!;
+          if (sWorld.cells.elevationMeters[nb]! < 0 || sWorld.cells.waterbodyId[nb] !== -1) continue;
+          if (sWorld.cells.biomeId[nb] === bId) {
+            if (!visited[nb]) {
+              visited[nb] = 1;
+              bfs.push(nb);
+            }
+          } else {
+            hasExternalDryLand = true;
+          }
+        }
+      }
+
+      const bName = BIOMES[bId]!;
+      const isHighSummit = (bName === 'ice' || bName === 'alpine') && minElev > 2500;
+      if (comp.length < 4 && hasExternalDryLand && !isHighSummit) {
+        strandedMicroSpecks++;
+      }
+    }
+    expect(strandedMicroSpecks).toBe(0);
+  });
 });

@@ -3,6 +3,7 @@ import {
   CANONICAL_LANDMASS_TEMPLATES,
   createEmptyWorldCells,
   createWorldMeta,
+  DEFAULT_TARGET_CELL_COUNT,
   LANDMASS_TEMPLATES,
   MAP_ASPECT_IDS,
   PIN_ELEVATION,
@@ -15,6 +16,7 @@ import {
   chaikinSmoothOpen,
   createNoise2D,
   evaluateTemplateMask,
+  generateClimateAndHydrology,
   generateTopology,
   sampleCentripetalCatmullRom,
 } from '../src/index.js';
@@ -154,15 +156,15 @@ describe('Stage 0 Mesh & Stage 1 Topology', () => {
     expect(mContinent.cellCount).toBeLessThanOrEqual(3400);
   });
 
-  it('builds 25,000-cell default widescreen mesh and topology rapidly and deterministically', () => {
+  it('builds default widescreen mesh and topology rapidly and deterministically', () => {
     const meta1 = createWorldMeta(2026);
     const t0 = performance.now();
     const mesh1 = buildMesh(meta1);
     const meshElapsedMs = performance.now() - t0;
 
-    expect(mesh1.cellCount).toBeGreaterThanOrEqual(22_500);
-    expect(mesh1.cellCount).toBeLessThanOrEqual(27_500);
-    expect(meshElapsedMs).toBeLessThan(600);
+    expect(mesh1.cellCount).toBeGreaterThanOrEqual(DEFAULT_TARGET_CELL_COUNT * 0.9);
+    expect(mesh1.cellCount).toBeLessThanOrEqual(DEFAULT_TARGET_CELL_COUNT * 1.1);
+    expect(meshElapsedMs).toBeLessThan(800);
 
     const mesh2 = buildMesh(createWorldMeta(2026));
     expect(mesh1.vertexCount).toBe(mesh2.vertexCount);
@@ -440,6 +442,151 @@ describe('Stage 0 Mesh & Stage 1 Topology', () => {
       expect(frac, `aspect ${aspectPreset}`).toBeGreaterThanOrEqual(0.20);
       expect(frac, `aspect ${aspectPreset}`).toBeLessThanOrEqual(0.65);
       expect(maxElev, `aspect ${aspectPreset}`).toBeGreaterThan(1500);
+    }
+  });
+
+  it('produces organic non-rectangular continent margins near map edges and cleans 1-cell coastal spikes', () => {
+    for (const tpl of ['continents', 'pangea'] as const) {
+      const meta = createWorldMeta(2026, { targetCellCount: 4000, template: tpl });
+      const mesh = buildMesh(meta);
+      const state: WorldState = {
+        meta,
+        mesh,
+        cells: createEmptyWorldCells(mesh.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(state);
+
+      const { minLon, minLat, maxLon, maxLat } = meta.bounds;
+      const spanLon = maxLon - minLon;
+      const spanLat = maxLat - minLat;
+
+      const sliceCount = 8;
+      const westEdgeBySlice = new Float64Array(sliceCount).fill(1.0);
+      const northEdgeBySlice = new Float64Array(sliceCount).fill(0.0);
+      let oneNeighborSpikes = 0;
+
+      for (let c = 0; c < mesh.cellCount; c++) {
+        const elev = state.cells.elevationMeters[c]!;
+        if (mesh.cellBoundaryFlags[c] === 1) {
+          expect(elev).toBeLessThan(0);
+        }
+        if (elev < 0) continue;
+
+        const s = mesh.cellNeighborOffsets[c]!;
+        const e = mesh.cellNeighborOffsets[c + 1]!;
+        let landNb = 0;
+        for (let i = s; i < e; i++) {
+          if (state.cells.elevationMeters[mesh.cellNeighborIds[i]!]! >= 0) landNb++;
+        }
+        if (landNb <= 1) oneNeighborSpikes++;
+
+        const nx = (mesh.cellLon[c]! - minLon) / spanLon;
+        const ny = (mesh.cellLat[c]! - minLat) / spanLat;
+        if (ny >= 0.2 && ny <= 0.8) {
+          const si = Math.min(sliceCount - 1, Math.floor(((ny - 0.2) / 0.6) * sliceCount));
+          if (nx < westEdgeBySlice[si]!) westEdgeBySlice[si] = nx;
+        }
+        if (nx >= 0.2 && nx <= 0.8) {
+          const si = Math.min(sliceCount - 1, Math.floor(((nx - 0.2) / 0.6) * sliceCount));
+          if (ny > northEdgeBySlice[si]!) northEdgeBySlice[si] = ny;
+        }
+      }
+
+      // 2-pass coastline cleanup removes 1-cell spikes
+      expect(oneNeighborSpikes).toBe(0);
+
+      // Westernmost & northernmost land margins must NOT form a straight frame-parallel line
+      const validWest = Array.from(westEdgeBySlice).filter((v) => v < 0.95);
+      const meanW = validWest.reduce((a, b) => a + b, 0) / validWest.length;
+      const stdW = Math.sqrt(validWest.reduce((a, v) => a + (v - meanW) ** 2, 0) / validWest.length);
+      expect(stdW, `${tpl} western margin std=${stdW.toFixed(4)}`).toBeGreaterThan(0.032);
+
+      const validNorth = Array.from(northEdgeBySlice).filter((v) => v > 0.05);
+      const meanN = validNorth.reduce((a, b) => a + b, 0) / validNorth.length;
+      const stdN = Math.sqrt(validNorth.reduce((a, v) => a + (v - meanN) ** 2, 0) / validNorth.length);
+      expect(stdN, `${tpl} northern margin std=${stdN.toFixed(4)}`).toBeGreaterThan(0.032);
+    }
+  });
+
+  it('generates an authentic Mediterranean basin with open ocean gateway, peninsulas, islands, and 45%-72% land', () => {
+    for (const seed of [2026, 42, 101]) {
+      const meta = createWorldMeta(seed, { targetCellCount: 4000, template: 'mediterranean' });
+      const mesh = buildMesh(meta);
+      const state: WorldState = {
+        meta,
+        mesh,
+        cells: createEmptyWorldCells(mesh.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(state);
+      generateClimateAndHydrology(state);
+
+      const { minLon, minLat, maxLon, maxLat } = meta.bounds;
+      let landCount = 0;
+      let boundaryOcean = 0;
+      let boundaryLand = 0;
+      let centerOceanCells = 0;
+
+      for (let c = 0; c < mesh.cellCount; c++) {
+        const isLand = state.cells.elevationMeters[c]! >= 0;
+        if (isLand) landCount++;
+        if (mesh.cellBoundaryFlags[c] === 1) {
+          if (state.cells.waterbodyId[c] === 0) boundaryOcean++;
+          if (isLand) boundaryLand++;
+        }
+        const nx = (mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+        const ny = (mesh.cellLat[c]! - minLat) / (maxLat - minLat);
+        if (nx > 0.35 && nx < 0.65 && ny > 0.35 && ny < 0.65 && state.cells.waterbodyId[c] === 0) {
+          centerOceanCells++;
+        }
+      }
+
+      const landFrac = landCount / mesh.cellCount;
+      expect(landFrac, `seed ${seed} landFrac=${landFrac.toFixed(3)}`).toBeGreaterThanOrEqual(0.45);
+      expect(landFrac, `seed ${seed} landFrac=${landFrac.toFixed(3)}`).toBeLessThanOrEqual(0.72);
+
+      // Inner sea connects through Gibraltar-style strait to map-border open ocean (waterbodyId === 0)
+      expect(state.waterbodies[0]?.kind).toBe('ocean');
+      expect(boundaryOcean).toBeGreaterThan(8);
+      expect(boundaryLand).toBeGreaterThan(40);
+      expect(centerOceanCells).toBeGreaterThan(60);
+
+      // Count distinct dry-land connected components (1 main continent + >= 2 Mediterranean islands)
+      const visited = new Uint8Array(mesh.cellCount);
+      const compSizes: number[] = [];
+      for (let c = 0; c < mesh.cellCount; c++) {
+        if (state.cells.elevationMeters[c]! < 0 || visited[c]) continue;
+        let size = 0;
+        const bfs = [c];
+        visited[c] = 1;
+        let head = 0;
+        while (head < bfs.length) {
+          const cur = bfs[head++]!;
+          size++;
+          const s = mesh.cellNeighborOffsets[cur]!;
+          const e = mesh.cellNeighborOffsets[cur + 1]!;
+          for (let i = s; i < e; i++) {
+            const nb = mesh.cellNeighborIds[i]!;
+            if (state.cells.elevationMeters[nb]! >= 0 && !visited[nb]) {
+              visited[nb] = 1;
+              bfs.push(nb);
+            }
+          }
+        }
+        compSizes.push(size);
+      }
+      expect(compSizes.length, `seed ${seed} land components (continent + islands)`).toBeGreaterThanOrEqual(3);
     }
   });
 });

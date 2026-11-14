@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   BIOMES,
+  DEFAULT_TARGET_CELL_COUNT,
   PIN_POLITY,
   validateSettlementInvariants,
+  type ManmadeWaterFeature,
   type Route,
 } from '@fantasy-maps/core';
 import {
@@ -68,10 +70,10 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     for (const r of world.routes) {
       expect(settlementIds.has(r.fromSettlementId)).toBe(true);
       expect(settlementIds.has(r.toSettlementId)).toBe(true);
-      if (r.medium === 'sea') {
-        expect(r.surface).toBeNull();
-      } else {
+      if (r.medium === 'land') {
         expect(r.surface).not.toBeNull();
+      } else {
+        expect(r.surface).toBeNull();
       }
     }
   });
@@ -246,10 +248,10 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     }
   });
 
-  it('meets full 25,000-cell default world hypsometry, river count, lake cap, curved splines, and territory invariants', () => {
+  it('meets full default world hypsometry, river count, lake cap, curved splines, and territory invariants', () => {
     const world = generateWorld({ worldSeed: 2026 });
-    expect(world.mesh.cellCount).toBeGreaterThanOrEqual(22_500);
-    expect(world.mesh.cellCount).toBeLessThanOrEqual(27_500);
+    expect(world.mesh.cellCount).toBeGreaterThanOrEqual(DEFAULT_TARGET_CELL_COUNT * 0.9);
+    expect(world.mesh.cellCount).toBeLessThanOrEqual(DEFAULT_TARGET_CELL_COUNT * 1.1);
 
     let land = 0;
     let lowlands = 0;
@@ -302,5 +304,92 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
       const pts = route.coordinates.length / 2;
       expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
     }
+  });
+
+  it('generates deterministic rail, airship, and teleportation routes and expanded settlement waterFeatures, parks, taverns, inns, rail-stations, and skyports', () => {
+    const w1 = generateWorld({ worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 });
+    const w2 = generateWorld({ worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 });
+
+    // Route determinism across all mediums
+    expect(w1.routes.map((r) => `${r.medium}:${r.fromSettlementId}->${r.toSettlementId}`)).toEqual(
+      w2.routes.map((r) => `${r.medium}:${r.fromSettlementId}->${r.toSettlementId}`),
+    );
+
+    const railRoutes = w1.routes.filter((r) => r.medium === 'rail');
+    const airshipRoutes = w1.routes.filter((r) => r.medium === 'airship');
+    const teleportRoutes = w1.routes.filter((r) => r.medium === 'teleportation');
+
+    expect(railRoutes.length).toBeGreaterThanOrEqual(3);
+    expect(airshipRoutes.length).toBeGreaterThanOrEqual(3);
+    expect(teleportRoutes.length).toBeGreaterThanOrEqual(2);
+
+    for (const r of railRoutes) {
+      expect(r.surface).toBeNull();
+      expect(r.cellPath.length).toBeGreaterThanOrEqual(2);
+      for (const cid of r.cellPath) {
+        expect(w1.cells.waterbodyId[cid]).toBe(-1);
+        expect(w1.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
+      }
+    }
+
+    for (const r of [...airshipRoutes, ...teleportRoutes]) {
+      expect(r.surface).toBeNull();
+      expect(r.cellPath.length).toBe(2);
+      expect(r.coordinates.length).toBe(40); // 20 smooth arc vertices
+    }
+
+    const railEndpoints = new Set<number>();
+    for (const r of railRoutes) {
+      railEndpoints.add(r.fromSettlementId);
+      railEndpoints.add(r.toSettlementId);
+    }
+    const airshipEndpoints = new Set<number>();
+    for (const r of airshipRoutes) {
+      airshipEndpoints.add(r.fromSettlementId);
+      airshipEndpoints.add(r.toSettlementId);
+    }
+
+    const seenWaterFeatures = new Set<ManmadeWaterFeature>();
+    let parkOrGardenCount = 0;
+    let parklandWardCount = 0;
+    let tavernCount = 0;
+    let innCount = 0;
+    let railStationCount = 0;
+    let skyportCount = 0;
+
+    for (const s of w1.settlements) {
+      expect(validateSettlementInvariants(s)).toEqual([]);
+      expect(Array.isArray(s.physicalForm.waterFeatures)).toBe(true);
+      for (const wf of s.physicalForm.waterFeatures) seenWaterFeatures.add(wf);
+
+      if (s.wards.some((w) => w.landUse === 'parkland')) parklandWardCount++;
+
+      const kinds = new Set(s.institutions.map((i) => i.kind));
+      if (kinds.has('park') || kinds.has('garden')) parkOrGardenCount++;
+      if (kinds.has('tavern')) tavernCount++;
+      if (kinds.has('inn')) innCount++;
+      if (kinds.has('rail-station')) railStationCount++;
+      if (kinds.has('skyport')) skyportCount++;
+
+      if (railEndpoints.has(s.id)) {
+        const rs = s.institutions.find((i) => i.kind === 'rail-station');
+        expect(rs).toBeDefined();
+        expect(rs!.domain).toBe('commercial');
+        expect(rs!.distribution).toBe('portal');
+      }
+      if (airshipEndpoints.has(s.id)) {
+        const sp = s.institutions.find((i) => i.kind === 'skyport');
+        expect(sp).toBeDefined();
+        expect(sp!.domain).toBe('commercial');
+      }
+    }
+
+    expect(seenWaterFeatures.size).toBeGreaterThanOrEqual(2);
+    expect(parkOrGardenCount).toBeGreaterThanOrEqual(w1.polities.length);
+    expect(parklandWardCount).toBeGreaterThanOrEqual(w1.polities.length);
+    expect(tavernCount).toBeGreaterThanOrEqual(15);
+    expect(innCount).toBeGreaterThanOrEqual(10);
+    expect(railStationCount).toBe(railEndpoints.size);
+    expect(skyportCount).toBe(airshipEndpoints.size);
   });
 });

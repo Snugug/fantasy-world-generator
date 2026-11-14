@@ -17,14 +17,17 @@ function prevailingWindVector(latDeg: number): [number, number] {
 
 export function generateClimate(state: WorldState): void {
   const { meta, mesh, cells } = state;
+  const tempOffset = meta.params.temperatureOffsetC ?? 0;
 
-  // 1. Temperature: solar insolation by latitude + -6.5°C/km elevation lapse rate
+  // 1. Temperature: solar insolation by latitude + mountain lapse rate + temperatureOffsetC
   for (let c = 0; c < mesh.cellCount; c++) {
     if ((cells.pinnedMask[c]! & PIN_CLIMATE) !== 0) continue;
     const lat = mesh.cellLat[c]!;
-    const seaLevelTemp = 28.5 * Math.cos(degToRad(lat)) - 3.5;
+    const cosLat = Math.max(0, Math.cos(degToRad(Math.abs(lat))));
+    const seaLevelTemp = -18.5 + 45.0 * Math.pow(cosLat, 1.35);
     const altKm = Math.max(0, cells.elevationMeters[c]!) / 1000;
-    cells.tempMeanC[c] = seaLevelTemp - 6.5 * altKm;
+    const highSummitCool = altKm > 2.0 ? (altKm - 2.0) * 1.2 : 0;
+    cells.tempMeanC[c] = seaLevelTemp - 6.8 * altKm - highSummitCool + tempOffset;
     cells.tempSeasonalityC[c] = 2.0 + 22.0 * Math.pow(Math.sin(degToRad(Math.abs(lat))), 1.4);
   }
 
@@ -32,7 +35,7 @@ export function generateClimate(state: WorldState): void {
   const humidity = new Float32Array(mesh.cellCount);
   for (let c = 0; c < mesh.cellCount; c++) {
     if (cells.elevationMeters[c]! < 0) {
-      const warmthFactor = Math.max(0.25, Math.min(1.4, (cells.tempMeanC[c]! + 10) / 30));
+      const warmthFactor = Math.max(0.32, Math.min(1.4, (cells.tempMeanC[c]! + 16) / 30));
       humidity[c] = 1.0 * warmthFactor;
     } else {
       humidity[c] = 0.22;

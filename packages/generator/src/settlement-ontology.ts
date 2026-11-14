@@ -4,7 +4,9 @@ import {
   offsetLonLatMeters,
   type EconomicSector,
   type Institution,
+  type ManmadeWaterFeature,
   type Polity,
+  type RouteMedium,
   type SettlementTerrainFeature,
   type WallTopology,
   type Ward,
@@ -69,10 +71,25 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
   const { meta, cells, settlements, polities, routes } = state;
   const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
 
-  // Aggregate route traffic per settlement
+  // Aggregate route traffic & transit mediums per settlement
   const overlandFlux = new Map<number, number>();
   const maritimeFlux = new Map<number, number>();
+  const connectedMediums = new Map<number, Set<RouteMedium>>();
+  const routeDegreeBySettlement = new Map<number, number>();
+
+  const registerEndpoint = (sid: number, medium: RouteMedium): void => {
+    let set = connectedMediums.get(sid);
+    if (!set) {
+      set = new Set<RouteMedium>();
+      connectedMediums.set(sid, set);
+    }
+    set.add(medium);
+    routeDegreeBySettlement.set(sid, (routeDegreeBySettlement.get(sid) ?? 0) + 1);
+  };
+
   for (const r of routes) {
+    registerEndpoint(r.fromSettlementId, r.medium);
+    registerEndpoint(r.toSettlementId, r.medium);
     const map = r.medium === 'sea' ? maritimeFlux : overlandFlux;
     map.set(r.fromSettlementId, (map.get(r.fromSettlementId) ?? 0) + r.traffic.trade);
     map.set(r.toSettlementId, (map.get(r.toSettlementId) ?? 0) + r.traffic.trade);
@@ -85,6 +102,8 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     const features = detectTerrainFeatures(state, s.cellId);
     const landTrade = overlandFlux.get(s.id) ?? 0;
     const seaTrade = maritimeFlux.get(s.id) ?? 0;
+    const mediums = connectedMediums.get(s.id) ?? new Set<RouteMedium>();
+    const routeDegree = routeDegreeBySettlement.get(s.id) ?? 0;
 
     // 1. Population scaled by tier, trade, and local fertility
     const tierBase =
@@ -98,7 +117,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     const tradeMultiplier = 1 + Math.min(0.9, (landTrade + seaTrade * 1.4) * 0.22);
     s.population = Math.round(tierBase * tradeMultiplier);
 
-    // 2. Wall topology & inequality
+    // 2. Wall topology, inequality & manmade water features
     const prosperity = Math.min(
       0.98,
       Math.max(0.18, 0.32 + (landTrade + seaTrade) * 0.12 + (s.administrativeTier === 'capital' ? 0.25 : 0)),
@@ -117,7 +136,55 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       wallTopology = 'ring-wall';
     }
 
-    s.physicalForm = { wallTopology, terrainFeatures: features };
+    const elev = cells.elevationMeters[s.cellId]!;
+    const precip = cells.precipMm[s.cellId]!;
+    const flux = cells.runoffFlux[s.cellId]!;
+    const biome = BIOMES[cells.biomeId[s.cellId]!]!;
+    const waterFeatures: ManmadeWaterFeature[] = [];
+
+    if (
+      features.includes('canals') ||
+      biome === 'wetland' ||
+      (elev < 140 &&
+        (features.includes('river-crossing') || features.includes('harbor')) &&
+        landTrade + seaTrade >= 0.85 &&
+        s.population >= 2_200)
+    ) {
+      waterFeatures.push('canal');
+    }
+    if (
+      wallTopology !== 'unwalled' &&
+      !features.includes('bluffs') &&
+      elev < 550 &&
+      (flux > 4.0 || precip > 600 || features.includes('river-crossing')) &&
+      (s.administrativeTier === 'capital' ||
+        s.administrativeTier === 'provincial' ||
+        rng.next() < 0.45)
+    ) {
+      waterFeatures.push('moat');
+    }
+    if (
+      s.population >= 6_000 &&
+      (precip < 580 ||
+        features.includes('bluffs') ||
+        (s.administrativeTier === 'capital' && precip < 800))
+    ) {
+      waterFeatures.push('aqueduct');
+    }
+    if (
+      ((elev > 400 || precip < 500) && s.population >= 2_200) ||
+      (s.population >= 9_000 && !features.includes('river-crossing'))
+    ) {
+      waterFeatures.push('reservoir');
+    }
+    if (
+      (s.administrativeTier === 'capital' && (prosperity > 0.5 || s.population >= 26_000)) ||
+      (s.administrativeTier === 'provincial' && prosperity > 0.58)
+    ) {
+      waterFeatures.push('artificial-lake');
+    }
+
+    s.physicalForm = { wallTopology, terrainFeatures: features, waterFeatures };
 
     // 3. Normalized Wealth Shares
     const rawElite = 0.02 + prosperity * 0.06;
@@ -139,7 +206,8 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     let instSeq = 1;
     const nextInstId = () => `s${s.id}-inst-${instSeq++}`;
 
-    // Civic & Regime Seats
+    // Civic & Regime Seats + Gardens & Parks
+    let parklandName: string | null = null;
     if (s.administrativeTier === 'capital') {
       const rulerSeat =
         polity?.regime === 'republic' || polity?.regime === 'oligarchy' || polity?.regime === 'confederation'
@@ -159,7 +227,28 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         { id: nextInstId(), domain: 'civic', kind: 'treasury', scale: 'standard', distribution: 'landmark', fortified: true, pinned: false },
         { id: nextInstId(), domain: 'civic', kind: 'mint', scale: 'standard', distribution: 'landmark', fortified: true, pinned: false },
         { id: nextInstId(), domain: 'civic', kind: 'courthouse', scale: 'major', distribution: 'landmark', fortified: false, pinned: false },
+        {
+          id: nextInstId(),
+          domain: 'civic',
+          kind: 'garden',
+          scale: s.population > 35_000 ? 'major' : 'standard',
+          distribution: 'compound',
+          fortified: false,
+          tag: rulerSeat === 'palace' ? 'Palace Gardens' : 'Botanical Gardens',
+          pinned: false,
+        },
+        {
+          id: nextInstId(),
+          domain: 'civic',
+          kind: 'park',
+          scale: 'major',
+          distribution: 'compound',
+          fortified: false,
+          tag: 'Grand Commons',
+          pinned: false,
+        },
       );
+      parklandName = rulerSeat === 'palace' ? 'Royal Gardens' : 'Botanical Green';
       if (s.population > 25_000) {
         institutions.push({ id: nextInstId(), domain: 'civic', kind: 'embassy', scale: 'standard', distribution: 'clustered', fortified: false, pinned: false });
       }
@@ -174,7 +263,33 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         pinned: false,
       });
       if (s.administrativeTier === 'provincial') {
-        institutions.push({ id: nextInstId(), domain: 'civic', kind: 'courthouse', scale: 'standard', distribution: 'landmark', fortified: false, pinned: false });
+        institutions.push(
+          { id: nextInstId(), domain: 'civic', kind: 'courthouse', scale: 'standard', distribution: 'landmark', fortified: false, pinned: false },
+          { id: nextInstId(), domain: 'civic', kind: 'park', scale: 'standard', distribution: 'compound', fortified: false, pinned: false },
+        );
+        if (prosperity > 0.55) {
+          institutions.push({
+            id: nextInstId(),
+            domain: 'civic',
+            kind: 'garden',
+            scale: 'standard',
+            distribution: 'landmark',
+            fortified: false,
+            pinned: false,
+          });
+        }
+        parklandName = 'Commons Park';
+      } else if (prosperity >= 0.45 && s.population >= 2_500) {
+        institutions.push({
+          id: nextInstId(),
+          domain: 'civic',
+          kind: rng.next() < 0.6 ? 'park' : 'garden',
+          scale: 'minor',
+          distribution: 'dispersed',
+          fortified: false,
+          pinned: false,
+        });
+        parklandName = 'Commons Park';
       }
     }
 
@@ -277,7 +392,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       institutions.push({ id: nextInstId(), domain: 'education', kind: 'library', scale: 'standard', distribution: 'landmark', fortified: false, pinned: false });
     }
 
-    // Commercial
+    // Commercial (Markets, Hospitality, Maritime, Rail & Skyport Hubs)
     institutions.push({
       id: nextInstId(),
       domain: 'commercial',
@@ -287,6 +402,33 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       fortified: false,
       pinned: false,
     });
+    if (s.population >= 600 || routeDegree > 0) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'tavern',
+        scale: s.population > 15_000 ? 'major' : s.population > 3_500 ? 'standard' : 'minor',
+        distribution: 'dispersed',
+        fortified: false,
+        pinned: false,
+      });
+    }
+    if (
+      mediums.has('land') ||
+      mediums.has('sea') ||
+      mediums.has('rail') ||
+      s.population >= 1_200
+    ) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'inn',
+        scale: s.population > 15_000 ? 'major' : s.population > 4_000 ? 'standard' : 'minor',
+        distribution: 'portal',
+        fortified: false,
+        pinned: false,
+      });
+    }
     if (features.includes('harbor')) {
       institutions.push(
         { id: nextInstId(), domain: 'commercial', kind: 'harbor', scale: s.population > 12_000 ? 'major' : 'standard', distribution: 'portal', fortified: false, pinned: false },
@@ -295,6 +437,28 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     }
     if (landTrade > 1.0 && s.population >= 3_000) {
       institutions.push({ id: nextInstId(), domain: 'commercial', kind: 'caravanserai', scale: 'standard', distribution: 'portal', fortified: false, pinned: false });
+    }
+    if (mediums.has('rail')) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'rail-station',
+        scale: s.administrativeTier === 'capital' ? 'major' : 'standard',
+        distribution: 'portal',
+        fortified: false,
+        pinned: false,
+      });
+    }
+    if (mediums.has('airship')) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'skyport',
+        scale: s.administrativeTier === 'capital' ? 'major' : 'standard',
+        distribution: s.administrativeTier === 'capital' ? 'landmark' : 'portal',
+        fortified: s.administrativeTier === 'capital',
+        pinned: false,
+      });
     }
 
     // 5. Wards partitioned across wealth, land use, and enclosureRank
@@ -324,9 +488,14 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     if (s.population < 2_500) {
       const center = addWard('Village Commons', 'residential', 'modest', 'sparse', wallTopology === 'unwalled' ? 0 : 1);
       addWard('Outlying Crofts', 'agrarian', 'poor', 'sparse', 0);
+      const parkWard = parklandName
+        ? addWard(parklandName, 'parkland', 'modest', 'sparse', wallTopology === 'unwalled' ? 0 : 1)
+        : undefined;
       for (const inst of institutions) {
-        inst.anchoredWardId = center.id;
-        center.institutionIds.push(inst.id);
+        const target =
+          (inst.kind === 'park' || inst.kind === 'garden') && parkWard ? parkWard : center;
+        inst.anchoredWardId = target.id;
+        target.institutionIds.push(inst.id);
       }
     } else {
       const maxEnclosure =
@@ -342,6 +511,16 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       const craftWard = addWard('Artisans Quarter', 'artisanal', 'modest', 'dense', maxEnclosure > 0 ? 1 : 0);
       const outerWard = addWard('Outer Sprawl', features.includes('harbor') ? 'maritime' : 'industrial', 'poor', 'dense', 0);
 
+      const parkWard = parklandName
+        ? addWard(
+            parklandName,
+            'parkland',
+            s.administrativeTier === 'capital' ? 'affluent' : 'modest',
+            'sparse',
+            Math.max(0, maxEnclosure - 1),
+          )
+        : undefined;
+
       let sacredOrAcademicWard: Ward | undefined;
       if (isScholarlyHub) {
         sacredOrAcademicWard = addWard('Collegiate Precinct', 'academic', 'affluent', 'moderate', Math.max(1, maxEnclosure - 1));
@@ -351,10 +530,12 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
       for (const inst of institutions) {
         let target = marketWard;
-        if (inst.domain === 'civic' || (inst.domain === 'military' && inst.kind === 'barracks')) target = highWard;
+        if ((inst.kind === 'park' || inst.kind === 'garden') && parkWard) target = parkWard;
+        else if (inst.domain === 'civic' || (inst.domain === 'military' && inst.kind === 'barracks')) target = highWard;
         else if (inst.domain === 'education' && sacredOrAcademicWard?.landUse === 'academic') target = sacredOrAcademicWard;
         else if (inst.domain === 'religious' && inst.kind === 'temple' && sacredOrAcademicWard?.landUse === 'sacred')
           target = sacredOrAcademicWard;
+        else if (inst.kind === 'skyport' && inst.distribution === 'landmark') target = highWard;
         else if (inst.distribution === 'portal' || inst.kind === 'harbor') target = outerWard;
         else if (inst.distribution === 'dispersed') target = craftWard;
 
@@ -365,8 +546,6 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
     // 6. Economic sector weights
     const rawSectors: Partial<Record<EconomicSector, number>> = {};
-    const biome = BIOMES[cells.biomeId[s.cellId]!]!;
-    const elev = cells.elevationMeters[s.cellId]!;
     rawSectors['crop-farming'] = biome.includes('grassland') || biome.includes('deciduous') ? 0.5 : 0.2;
     if (biome === 'savanna' || biome === 'mediterranean-scrub') rawSectors['livestock'] = 0.35;
     if (biome.includes('forest')) rawSectors['forestry'] = 0.4;

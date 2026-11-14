@@ -6,6 +6,8 @@ const BIOME_INDEX: Record<Biome, number> = Object.fromEntries(
 
 const OCEAN_IDX = BIOME_INDEX['ocean'];
 const LAKE_IDX = BIOME_INDEX['lake'];
+const ICE_IDX = BIOME_INDEX['ice'];
+const TUNDRA_IDX = BIOME_INDEX['tundra'];
 const ALPINE_IDX = BIOME_INDEX['alpine'];
 const WETLAND_IDX = BIOME_INDEX['wetland'];
 
@@ -18,22 +20,58 @@ export function classifyWhittakerBiome(
 ): number {
   if (elevationMeters < 0) return OCEAN_IDX;
   if (isLake) return LAKE_IDX;
-  if (tempMeanC < -6) return BIOME_INDEX['ice'];
-  if (elevationMeters > 2600 && tempMeanC < 4) return ALPINE_IDX;
-  if (tempMeanC < 0) return BIOME_INDEX['tundra'];
-  if (elevationMeters < 220 && runoffFlux > 35 && precipMm > 700) return WETLAND_IDX;
 
-  if (tempMeanC < 6) {
-    return precipMm < 320 ? BIOME_INDEX['temperate-grassland'] : BIOME_INDEX['boreal-forest'];
+  // Glacial / Polar Ice
+  if (tempMeanC < -4.5 || (elevationMeters > 3100 && tempMeanC < -1.0)) {
+    return ICE_IDX;
   }
-  if (tempMeanC < 18) {
+
+  // Above Climatic Treeline ('alpine' / 'tundra' / high-montane cloud belt)
+  if (elevationMeters > 2450 && tempMeanC < 5.5) return ALPINE_IDX;
+  if (tempMeanC < 3.5) {
+    return elevationMeters > 2350 ? ALPINE_IDX : TUNDRA_IDX;
+  }
+  if (elevationMeters >= 1750 && tempMeanC < 7.5) {
+    return elevationMeters > 2450 ? ALPINE_IDX : TUNDRA_IDX;
+  }
+  if (elevationMeters >= 1650 && tempMeanC < 7.0) {
+    return TUNDRA_IDX;
+  }
+  if (elevationMeters > 2700) {
+    return precipMm < 350 ? TUNDRA_IDX : ALPINE_IDX;
+  }
+  if (elevationMeters >= 2000) {
+    if (tempMeanC >= 9.5 && precipMm > 1400) return BIOME_INDEX['temperate-rainforest'];
+    return precipMm > 1100 ? BIOME_INDEX['boreal-forest'] : TUNDRA_IDX;
+  }
+
+  // Wetlands
+  if (elevationMeters < 180 && runoffFlux > 28 && precipMm > 500 && tempMeanC >= 3.5) {
+    return WETLAND_IDX;
+  }
+
+  // Boreal / Montane Conifer Belt
+  if (tempMeanC < 8.0) {
+    return precipMm < 280
+      ? elevationMeters >= 1100
+        ? TUNDRA_IDX
+        : BIOME_INDEX['temperate-grassland']
+      : BIOME_INDEX['boreal-forest'];
+  }
+  if (elevationMeters >= 1250 && tempMeanC < 11.5) {
+    return precipMm < 260 ? TUNDRA_IDX : BIOME_INDEX['boreal-forest'];
+  }
+
+  // Temperate (8.0 <= tempMeanC < 19.0)
+  if (tempMeanC < 19.0) {
     if (precipMm < 260) return BIOME_INDEX['desert'];
     if (precipMm < 520) return BIOME_INDEX['temperate-grassland'];
     if (precipMm < 820 && tempMeanC > 12) return BIOME_INDEX['mediterranean-scrub'];
     if (precipMm > 1800) return BIOME_INDEX['temperate-rainforest'];
     return BIOME_INDEX['temperate-deciduous-forest'];
   }
-  // Tropical / Subtropical (>= 18°C)
+
+  // Tropical / Subtropical (>= 19.0°C)
   if (precipMm < 300) return BIOME_INDEX['desert'];
   if (precipMm < 900) return BIOME_INDEX['savanna'];
   if (precipMm < 1850) return BIOME_INDEX['tropical-seasonal-forest'];
@@ -56,49 +94,129 @@ export function generateBiomes(state: WorldState): void {
     );
   }
 
-  // 2 passes of neighbor majority-vote despiking over non-pinned dry-land cells
-  const counts = new Uint8Array(BIOMES.length);
+  // 1 pass of local majority-vote boundary smoothing over non-pinned dry-land cells
+  const counts = new Uint16Array(BIOMES.length);
   const nextBiomes = new Uint8Array(n);
+  nextBiomes.set(cells.biomeId);
 
-  for (let pass = 0; pass < 2; pass++) {
+  for (let c = 0; c < n; c++) {
+    if ((cells.pinnedMask[c]! & PIN_BIOME) !== 0) continue;
+    if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+
+    const curBiome = cells.biomeId[c]!;
+    if ((curBiome === ALPINE_IDX || curBiome === ICE_IDX) && cells.elevationMeters[c]! > 2500) {
+      continue;
+    }
+
+    counts.fill(0);
+    let landNbCount = 0;
+    let sameCount = 0;
+    let bestBiome = curBiome;
+    let bestCount = 0;
+
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    for (let i = s; i < e; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb] !== -1) continue;
+      const nbBiome = cells.biomeId[nb]!;
+      if (nbBiome === OCEAN_IDX || nbBiome === LAKE_IDX) continue;
+      landNbCount++;
+      const updated = counts[nbBiome]! + 1;
+      counts[nbBiome] = updated;
+      if (nbBiome === curBiome) sameCount++;
+      if (updated > bestCount || (updated === bestCount && nbBiome < bestBiome)) {
+        bestCount = updated;
+        bestBiome = nbBiome;
+      }
+    }
+
+    if (landNbCount >= 2 && (sameCount === 0 || bestCount / landNbCount >= 0.65)) {
+      nextBiomes[c] = bestBiome;
+    }
+  }
+  cells.biomeId.set(nextBiomes);
+
+  // Connected-component micro-speck absorption (< 4 cells on dry land, preserving > 2500m summit caps & PIN_BIOME)
+  const compVisited = new Uint8Array(n);
+  const bfsQueue = new Int32Array(n);
+
+  for (let pass = 0; pass < 3; pass++) {
+    compVisited.fill(0);
     nextBiomes.set(cells.biomeId);
+    let absorbedAny = false;
 
     for (let c = 0; c < n; c++) {
-      if ((cells.pinnedMask[c]! & PIN_BIOME) !== 0) continue;
+      if (compVisited[c]) continue;
       if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
 
-      const curBiome = cells.biomeId[c]!;
-      if (curBiome === ALPINE_IDX && cells.elevationMeters[c]! > 2500) continue;
-      if (curBiome === WETLAND_IDX && cells.runoffFlux[c]! > 25) continue;
+      const compBiome = cells.biomeId[c]!;
+      let head = 0;
+      let tail = 0;
+      bfsQueue[tail++] = c;
+      compVisited[c] = 1;
+      let minCompElev = Infinity;
+      let hasUnpinned = false;
 
-      counts.fill(0);
-      let landNbCount = 0;
-      let sameCount = 0;
-      let bestBiome = curBiome;
-      let bestCount = 0;
+      while (head < tail) {
+        const cur = bfsQueue[head++]!;
+        const elev = cells.elevationMeters[cur]!;
+        if (elev < minCompElev) minCompElev = elev;
+        if ((cells.pinnedMask[cur]! & PIN_BIOME) === 0) hasUnpinned = true;
 
-      const s = mesh.cellNeighborOffsets[c]!;
-      const e = mesh.cellNeighborOffsets[c + 1]!;
-      for (let i = s; i < e; i++) {
-        const nb = mesh.cellNeighborIds[i]!;
-        const nbBiome = cells.biomeId[nb]!;
-        if (nbBiome === OCEAN_IDX || nbBiome === LAKE_IDX) continue;
-        landNbCount++;
-        const updated = (counts[nbBiome]! + 1);
-        counts[nbBiome] = updated;
-        if (nbBiome === curBiome) sameCount++;
-        if (updated > bestCount || (updated === bestCount && nbBiome < bestBiome)) {
-          bestCount = updated;
-          bestBiome = nbBiome;
+        const s = mesh.cellNeighborOffsets[cur]!;
+        const e = mesh.cellNeighborOffsets[cur + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (compVisited[nb]) continue;
+          if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb] !== -1) continue;
+          if (cells.biomeId[nb] === compBiome) {
+            compVisited[nb] = 1;
+            bfsQueue[tail++] = nb;
+          }
         }
       }
 
-      if (landNbCount < 2) continue;
-      if (sameCount === 0 || bestCount / landNbCount >= 0.6) {
-        nextBiomes[c] = bestBiome;
+      if (tail >= 4 || !hasUnpinned) continue;
+      if ((compBiome === ICE_IDX || compBiome === ALPINE_IDX) && minCompElev > 2500) continue;
+
+      counts.fill(0);
+      let bestNeighborBiome = -1;
+      let bestNeighborCount = 0;
+
+      for (let k = 0; k < tail; k++) {
+        const cur = bfsQueue[k]!;
+        const s = mesh.cellNeighborOffsets[cur]!;
+        const e = mesh.cellNeighborOffsets[cur + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb] !== -1) continue;
+          const nbBiome = cells.biomeId[nb]!;
+          if (nbBiome === compBiome || nbBiome === OCEAN_IDX || nbBiome === LAKE_IDX) continue;
+          const updated = counts[nbBiome]! + 1;
+          counts[nbBiome] = updated;
+          if (
+            updated > bestNeighborCount ||
+            (updated === bestNeighborCount && nbBiome < bestNeighborBiome)
+          ) {
+            bestNeighborCount = updated;
+            bestNeighborBiome = nbBiome;
+          }
+        }
+      }
+
+      if (bestNeighborBiome >= 0) {
+        for (let k = 0; k < tail; k++) {
+          const cur = bfsQueue[k]!;
+          if ((cells.pinnedMask[cur]! & PIN_BIOME) === 0) {
+            nextBiomes[cur] = bestNeighborBiome;
+            absorbedAny = true;
+          }
+        }
       }
     }
 
     cells.biomeId.set(nextBiomes);
+    if (!absorbedAny && pass >= 1) break;
   }
 }

@@ -54,6 +54,8 @@ export class HeightmapGenerator {
   private flipY: boolean = false;
   private hasData: boolean = false;
   private readonly warpNoise: ReturnType<typeof createNoise2D>;
+  private readonly islandLandCells: number[] = [];
+  private readonly islandMoatCells: number[] = [];
 
   constructor(mesh: MeshGraph, meta: WorldMeta, rng: Prng) {
     this.mesh = mesh;
@@ -624,16 +626,17 @@ export class HeightmapGenerator {
     for (let c = 0; c < this.mesh.cellCount; c++) {
       const x = this.rawNx[c]!;
       const y = this.rawNy[c]!;
-      const wx = x + 0.085 * this.warpNoise.fbm(x * 3.1 + 5.2, y * 3.1 - 2.4, 3);
-      const wy = y + 0.085 * this.warpNoise.fbm(x * 3.1 - 4.7, y * 3.1 + 6.8, 3);
-      const macro = this.warpNoise.fbm(wx * 5.2, wy * 5.2, 4);
-      const fine = this.warpNoise.fbm(wx * 14.0 + 11.1, wy * 14.0 - 8.3, 4);
+      const wx = x + 0.085 * this.warpNoise.fbm(x * 3.0 + 5.2, y * 3.0 - 2.4, 3);
+      const wy = y + 0.085 * this.warpNoise.fbm(x * 3.0 - 4.7, y * 3.0 + 6.8, 3);
+      const macro = this.warpNoise.fbm(wx * 4.4, wy * 4.4, 3);
+      const medFine = this.warpNoise.fbm(wx * 7.4 + 11.1, wy * 7.4 - 8.3, 3);
 
-      // Concentrate shoreline articulation near sea level (h ≈ 20) to sculpt bays, capes & islets
+      // Multi-cell bays & peninsulas near sea level (h ≈ 20) without ultra-high-frequency 1-cell sawteeth
       const distFromCoast = Math.abs(this.h[c]! - 20);
       const coastalBand = Math.exp(-(distFromCoast * distFromCoast) / 230);
       const interiorMicro = 0.22;
-      const delta = (macro * 0.72 + fine * 0.44) * amplitude * (interiorMicro + coastalBand * 0.98);
+      const fineWeight = 0.15 * (1 - 0.55 * coastalBand);
+      const delta = (macro * 0.80 + medFine * fineWeight) * amplitude * (interiorMicro + coastalBand * 0.90);
       this.h[c] = clamp(this.h[c]! + delta, 0, 100);
     }
   }
@@ -660,15 +663,15 @@ export class HeightmapGenerator {
   }
 
   /**
-   * Azgaar FMG `mask(power)` without harsh rectangular pillow corners:
-   * - `power > 0`: fades outer edges smoothly to ocean (`0`).
-   * - `power < 0`: carves an open central sea while preserving outer continental rims.
+   * Organic 2D-FBM domain-warped radial/angular ocean falloff (never an axis-aligned rectangular shelf):
+   * - `power > 0`: fades domain-warped margins smoothly to ocean (`0`) and enforces ocean on outer boundary
+   *   cells plus a narrow domain-warped irregular coastal buffer.
+   * - `power < 0`: carves an organic central sea while preserving outer continental rims.
    */
   mask(power: number): void {
     if (power === 0) return;
     this.hasData = true;
     const absPower = Math.max(0.35, Math.abs(power));
-    const invPower = 1 / absPower;
     const smooth01 = (t: number): number => {
       const c = clamp(t, 0, 1);
       return c * c * (3 - 2 * c);
@@ -677,35 +680,211 @@ export class HeightmapGenerator {
     for (let c = 0; c < this.mesh.cellCount; c++) {
       const rx = this.rawNx[c]!;
       const ry = this.rawNy[c]!;
-      const edgeAtten = clamp(16 * rx * (1 - rx) * ry * (1 - ry), 0, 1);
-      const wx = clamp(
-        rx + 0.055 * edgeAtten * this.warpNoise.fbm(rx * 3.4 + 1.9, ry * 3.4 - 2.7, 3),
-        0,
-        1,
-      );
-      const wy = clamp(
-        ry + 0.055 * edgeAtten * this.warpNoise.fbm(rx * 3.4 - 4.1, ry * 3.4 + 3.3, 3),
-        0,
-        1,
-      );
 
-      const rectFr = clamp(16 * wx * (1 - wx) * wy * (1 - wy), 0, 1);
-      const radDist = Math.hypot((wx - 0.5) * 2, (wy - 0.5) * 2);
-      const radialFade = clamp(1 - Math.pow(radDist / 1.08, 3.0), 0, 1);
-      const fr = clamp(rectFr * (0.42 + 0.58 * radialFade), 0, 1);
+      // Scale FBM (native range ~[-0.45, 0.45]) to unit [-1, 1] so 0.15 warp & angular bays have full organic amplitude
+      const fbmX = clamp(this.warpNoise.fbm(rx * 2.8 + 1.9, ry * 3.4 - 2.7, 3) * 2.5, -1, 1);
+      const fbmY = clamp(this.warpNoise.fbm(rx * 3.4 - 4.1, ry * 2.8 + 3.3, 3) * 2.5, -1, 1);
+      const warpedX = rx + fbmX * 0.15;
+      const warpedY = ry + fbmY * 0.15;
+
+      const dx = (warpedX - 0.5) * 2.0;
+      const dy = (warpedY - 0.5) * 2.0;
+      const r = Math.hypot(dx, dy);
+
+      // Continuous angular + regional FBM coastMargin so bays and headlands indent asymmetrically
+      const cosA = r > 1e-5 ? dx / r : 1.0;
+      const sinA = r > 1e-5 ? dy / r : 0.0;
+      const angularMod = clamp(
+        this.warpNoise.fbm(cosA * 2.9 + 3.1, sinA * 2.9 - 2.2, 3) * 2.4,
+        -1,
+        1,
+      );
+      const regionalMod = clamp(
+        this.warpNoise.fbm(rx * 3.4 - 6.3, ry * 3.4 + 5.1, 3) * 2.4,
+        -1,
+        1,
+      );
+      const coastMargin = clamp(0.86 + 0.30 * angularMod + 0.20 * regionalMod, 0.50, 1.22);
+
+      const normR = r / coastMargin;
+      // Exponential radial-angular falloff: preserves interior continental relief while dropping
+      // below sea level along the organic domain-warped contour well before the map frame!
+      const kRadial = Math.exp(-Math.pow(normR, 3.6) * (2.55 / absPower));
 
       if (power > 0) {
-        // Guarantee a clean ocean margin along outer edges on ocean-surrounded templates
-        const oceanRim =
-          smooth01(rx / 0.065) *
-          smooth01((1 - rx) / 0.065) *
-          smooth01(ry / 0.075) *
-          smooth01((1 - ry) / 0.075);
-        const k = Math.pow(fr, invPower) * oceanRim;
-        this.h[c] = this.h[c]! * k;
+        if (this.mesh.cellBoundaryFlags[c] === 1) {
+          this.h[c] = Math.min(this.h[c]!, 10);
+          continue;
+        }
+        const warpedEdgeDist = Math.min(warpedX, 1 - warpedX, warpedY, 1 - warpedY);
+        const rawEdgeDist = Math.min(rx, 1 - rx, ry, 1 - ry);
+        const noise01 = clamp(
+          0.5 + 2.4 * this.warpNoise.fbm(rx * 3.8 - 2.5, ry * 4.2 + 7.4, 3),
+          0,
+          1,
+        );
+        const bufferThresh = 0.024 + 0.095 * noise01;
+        const rawRim = 0.014 + 0.018 * noise01;
+
+        let nextH = this.h[c]! * kRadial;
+        if (warpedEdgeDist < bufferThresh) {
+          const t = smooth01(Math.max(0, warpedEdgeDist) / Math.max(1e-4, bufferThresh));
+          nextH = Math.min(nextH, 0.35 + 1.15 * t);
+        }
+        if (rawEdgeDist < rawRim) {
+          const tr = smooth01(Math.max(0, rawEdgeDist) / Math.max(1e-4, rawRim));
+          nextH = Math.min(nextH, 0.35 + 1.15 * tr);
+        }
+        this.h[c] = nextH;
       } else {
-        const k = 1 - Math.pow(fr, invPower);
+        const k = 1 - kRadial;
         this.h[c] = Math.max(4, this.h[c]! * clamp(k * 1.35, 0, 1));
+      }
+    }
+  }
+
+  /**
+   * Carves an authentic Mediterranean marine system: outer oceanic gulf on `tx ≈ 0`
+   * (flipped deterministically to W or E via `invert`), narrowing through a Gibraltar-like
+   * strait (`width ~0.07..0.11`) into asymmetric Western, Central/Adriatic, and Eastern/Aegean/Levantine basins.
+   */
+  carveMediterraneanBasins(straitWidth: number): void {
+    this.hasData = true;
+    const halfStrait = clamp(straitWidth * 0.5, 0.035, 0.056);
+    const smooth01 = (t: number): number => {
+      const c = clamp(t, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
+
+    for (let c = 0; c < this.mesh.cellCount; c++) {
+      const tx = this.cellNx(c);
+      const ty = this.cellNy(c);
+      const rx = this.rawNx[c]!;
+      const ry = this.rawNy[c]!;
+
+      const warpX = 0.045 * this.warpNoise.fbm(rx * 4.2 + 2.3, ry * 4.2 - 1.9, 3);
+      const warpY = 0.045 * this.warpNoise.fbm(rx * 4.2 - 5.1, ry * 4.2 + 3.7, 3);
+      const wx = tx + warpX;
+      const wy = ty + warpY;
+
+      let seaStrength = 0;
+
+      // 1. Outer Atlantic-like oceanic gulf on gateway border (tx < ~0.11, spanning ty in 0.14..0.86)
+      const gulfLimitX = 0.105 + 0.038 * this.warpNoise.fbm(ry * 3.8 + 1.1, rx * 3.8 - 2.4, 3);
+      if (ty > 0.12 && ty < 0.88 && tx < gulfLimitX + 0.05) {
+        const sX = 1 - smooth01((tx - (gulfLimitX - 0.03)) / 0.075);
+        const sY = smooth01((ty - 0.12) / 0.08) * smooth01((0.88 - ty) / 0.08);
+        seaStrength = Math.max(seaStrength, sX * sY);
+      }
+
+      // 2. Gibraltar-style gateway strait (tx in 0.04..0.29, width ~0.07..0.11)
+      if (tx >= 0.03 && tx <= 0.30) {
+        const straitCenterY =
+          0.46 +
+          0.024 * Math.sin(tx * 13.5) +
+          0.018 * this.warpNoise.fbm(tx * 5.0 + 3.3, 1.7, 2);
+        const flare = 1 + 0.55 * Math.pow((tx - 0.165) / 0.125, 2);
+        const localHalfW = halfStrait * flare;
+        const dy = Math.abs(ty - straitCenterY);
+        if (dy < localHalfW * 1.45) {
+          const s = 1 - smooth01((dy - localHalfW * 0.55) / (localHalfW * 0.9));
+          seaStrength = Math.max(seaStrength, s);
+        }
+      }
+
+      // 3. Interconnected asymmetric sub-basins
+      // 3a. Western Basin (Alboran + Balearic + Tyrrhenian)
+      const dWest = Math.hypot((wx - 0.35) / 0.135, (wy - 0.48) / 0.145);
+      seaStrength = Math.max(seaStrength, 1 - smooth01((dWest - 0.62) / 0.48));
+
+      // 3b. Central Ionian/Libyan Sea + narrow Adriatic-style gulf angling NW
+      const dCent = Math.hypot((wx - 0.51) / 0.125, (wy - 0.42) / 0.135);
+      seaStrength = Math.max(seaStrength, 1 - smooth01((dCent - 0.60) / 0.48));
+
+      const adriaticU = (wx - 0.47) * 0.78 - (wy - 0.63) * 0.62;
+      const adriaticV = (wx - 0.47) * 0.62 + (wy - 0.63) * 0.78;
+      const dAdr = Math.hypot(adriaticU / 0.052, adriaticV / 0.115);
+      seaStrength = Math.max(seaStrength, (1 - smooth01((dAdr - 0.55) / 0.5)) * 0.92);
+
+      // 3c. Eastern Levantine Basin + Aegean Gulf
+      const dEast = Math.hypot((wx - 0.72) / 0.135, (wy - 0.41) / 0.125);
+      seaStrength = Math.max(seaStrength, 1 - smooth01((dEast - 0.62) / 0.46));
+
+      const dAegean = Math.hypot((wx - 0.66) / 0.065, (wy - 0.56) / 0.095);
+      seaStrength = Math.max(seaStrength, (1 - smooth01((dAegean - 0.55) / 0.48)) * 0.92);
+
+      if (seaStrength > 0.01) {
+        const targetSeaH = 5.5 + 3.5 * (1 - seaStrength);
+        this.h[c] = this.h[c]! * (1 - seaStrength) + targetSeaH * seaStrength;
+      }
+    }
+  }
+
+  /**
+   * Stamps a multi-cell Mediterranean island (`5..9` dry-land cells) with a 1-ring marine channel
+   * guard so it stays detached from nearby peninsulas and survives coastline cleanup.
+   */
+  stampIslandCluster(tx: number, ty: number, peakH: number, targetCells: number = 6): void {
+    this.hasData = true;
+    const center = this.findCellAtNorm(tx, ty);
+    const cluster: number[] = [center];
+    const inCluster = new Set<number>([center]);
+    let head = 0;
+    while (head < cluster.length && cluster.length < targetCells) {
+      const cur = cluster[head++]!;
+      const s = this.mesh.cellNeighborOffsets[cur]!;
+      const e = this.mesh.cellNeighborOffsets[cur + 1]!;
+      for (let i = s; i < e && cluster.length < targetCells; i++) {
+        const nb = this.mesh.cellNeighborIds[i]!;
+        if (inCluster.has(nb) || this.mesh.cellBoundaryFlags[nb] === 1) continue;
+        inCluster.add(nb);
+        cluster.push(nb);
+      }
+    }
+    // Enforce surrounding marine channel around the island cluster so it never fuses to mainland
+    const moatSet = new Set<number>();
+    for (const c of cluster) {
+      this.islandLandCells.push(c);
+      const s = this.mesh.cellNeighborOffsets[c]!;
+      const e = this.mesh.cellNeighborOffsets[c + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = this.mesh.cellNeighborIds[i]!;
+        if (!inCluster.has(nb)) {
+          this.h[nb] = Math.min(this.h[nb]!, 10);
+          moatSet.add(nb);
+        }
+      }
+    }
+    for (const m of moatSet) this.islandMoatCells.push(m);
+    for (let i = 0; i < cluster.length; i++) {
+      const c = cluster[i]!;
+      const falloff = i === 0 ? 1.0 : 0.78 + this.rng.next() * 0.16;
+      this.h[c] = Math.max(26, peakH * falloff);
+    }
+  }
+
+  enforceMediterraneanGateway(straitWidth: number): void {
+    const halfStrait = clamp(straitWidth * 0.5, 0.035, 0.056);
+    for (let c = 0; c < this.mesh.cellCount; c++) {
+      const tx = this.cellNx(c);
+      const ty = this.cellNy(c);
+      if (tx <= 0.30) {
+        const straitCenterY = 0.46 + 0.024 * Math.sin(tx * 13.5);
+        if (Math.abs(ty - straitCenterY) <= halfStrait * 0.85) {
+          this.h[c] = Math.min(this.h[c]!, 11);
+        }
+      }
+      if (tx < 0.05 && ty > 0.22 && ty < 0.76) {
+        this.h[c] = Math.min(this.h[c]!, 10);
+      }
+    }
+    for (const m of this.islandMoatCells) {
+      this.h[m] = Math.min(this.h[m]!, 11);
+    }
+    const moatLookup = new Set<number>(this.islandMoatCells);
+    for (const c of this.islandLandCells) {
+      if (!moatLookup.has(c)) {
+        this.h[c] = Math.max(this.h[c]!, 26);
       }
     }
   }
@@ -837,26 +1016,48 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
     case 'mediterranean':
     case 'inland-sea': {
       gen.invert(0.5, 'xy');
-      // Broad outer continental landmass with negative central-sea mask + irregular gulfs & peninsulas
-      gen.modify('all', 28, 1.0);
-      gen.addHill(6, [34, 52], [0.06, 0.94], [0.74, 0.97]);
-      gen.addHill(6, [34, 52], [0.06, 0.94], [0.03, 0.26]);
-      gen.addHill(4, [34, 52], [0.03, 0.24], [0.20, 0.80]);
-      gen.addHill(4, [34, 52], [0.76, 0.97], [0.20, 0.80]);
-      // Peninsulas (Iberia/Italy/Greece/Anatolia style) jutting partway toward center
-      gen.addHill(4, [24, 38], [0.18, 0.82], [0.66, 0.80]);
-      gen.addHill(3, [22, 34], [0.20, 0.80], [0.20, 0.34]);
-      gen.mask(-2.4);
-      // Deep irregular central Mediterranean basin + western Gibraltar-style strait opening
-      gen.addPit(8, [34, 56], [0.28, 0.72], [0.30, 0.70]);
-      gen.addTrough(2, [18, 30], [0.24, 0.76], [0.28, 0.72]);
-      gen.addPit(3, [40, 58], [0.0, 0.22], [0.42, 0.58]);
-      gen.applyCoastalDetail(9.8);
-      gen.smooth(2.2);
-      // Hinterland mountain belts along northern (Alpine) and southern (Atlas/Taurus) rims
-      gen.addRange(2, [46, 64], [0.12, 0.88], [0.72, 0.94], true);
-      gen.addRange(1, [44, 60], [0.14, 0.88], [0.06, 0.28], true);
-      return [0.32, 0.68];
+      const straitWidth = rng.range(0.078, 0.106);
+
+      // Broad surrounding N, S, E continental landmasses + NW/SW gateway jaws
+      gen.modify('all', 26, 1.0);
+      gen.addHill(7, [30, 48], [0.16, 0.96], [0.68, 0.97]);
+      gen.addHill(7, [30, 48], [0.14, 0.96], [0.03, 0.30]);
+      gen.addHill(5, [30, 46], [0.85, 0.98], [0.22, 0.82]);
+      gen.addHill(3, [28, 42], [0.14, 0.29], [0.54, 0.76]);
+      gen.addHill(3, [28, 42], [0.13, 0.28], [0.20, 0.40]);
+
+      // Carve outer oceanic gulf, Gibraltar-like strait, and Western/Central/Eastern sub-basins
+      gen.carveMediterraneanBasins(straitWidth);
+
+      // Jutting peninsulas (Iberian lobe, boot-like central peninsula, Balkan & Anatolian lobes)
+      gen.addOneHillAtCell(gen.findCellAtNorm(0.42, 0.67), rng.range(26, 34), false);
+      gen.addOneHillAtCell(gen.findCellAtNorm(0.45, 0.59), rng.range(24, 32), false);
+      gen.addOneHillAtCell(gen.findCellAtNorm(0.61, 0.66), rng.range(25, 34), false);
+      gen.addHill(3, [26, 38], [0.74, 0.90], [0.55, 0.70]);
+
+      gen.applyCoastalDetail(8.8);
+      gen.smooth(2.1);
+
+      // Coastal & hinterland mountain arcs (Alps, Atlas, Taurus) BEFORE carving sea & stamping islands
+      gen.addRange(2, [46, 64], [0.22, 0.76], [0.74, 0.94], true);
+      gen.addRange(1, [44, 60], [0.14, 0.58], [0.06, 0.24], true);
+      gen.addRange(1, [44, 62], [0.76, 0.96], [0.58, 0.84], true);
+
+      // Re-carve marine basins/gateway so mountain flanks drop crisply into coastal cliffs, then stamp islands
+      gen.carveMediterraneanBasins(straitWidth);
+      gen.enforceMediterraneanGateway(straitWidth);
+      const islandSites: Array<[number, number, number]> = [
+        [0.31 + rng.range(-0.012, 0.012), 0.49 + rng.range(-0.012, 0.012), 6],
+        [0.39 + rng.range(-0.012, 0.012), 0.53 + rng.range(-0.012, 0.012), 7],
+        [0.50 + rng.range(-0.012, 0.012), 0.43 + rng.range(-0.012, 0.012), 7],
+        [0.67 + rng.range(-0.012, 0.012), 0.39 + rng.range(-0.012, 0.012), 6],
+        [0.78 + rng.range(-0.012, 0.012), 0.42 + rng.range(-0.012, 0.012), 6],
+      ];
+      for (const [ix, iy, sz] of islandSites) {
+        gen.stampIslandCluster(ix, iy, rng.range(30, 40), sz);
+      }
+
+      return [0.48, 0.68];
     }
 
     case 'peninsula': {
@@ -1030,8 +1231,9 @@ function calibrateSeaContour(
   const rawSeaH = interior[idx]!;
   if (rawSeaH <= 1.5) {
     const shift = 20 - rawSeaH;
+    const minShiftFloor = Math.max(0.02, rawSeaH * 0.5);
     for (let c = 0; c < n; c++) {
-      if (gen.h[c]! > 0.2) {
+      if (gen.h[c]! >= minShiftFloor) {
         gen.h[c] = clamp(gen.h[c]! + shift, 0, 99);
       }
     }
@@ -1072,25 +1274,46 @@ function fmgHeightToMeters(h: number): number {
 
 function cleanUpCoastline(gen: HeightmapGenerator, mesh: MeshGraph): void {
   const n = mesh.cellCount;
-  const next = Float32Array.from(gen.h);
-  for (let c = 0; c < n; c++) {
-    const s = mesh.cellNeighborOffsets[c]!;
-    const e = mesh.cellNeighborOffsets[c + 1]!;
-    const deg = e - s;
-    if (deg < 3) continue;
-    let landNb = 0;
-    for (let i = s; i < e; i++) {
-      if (gen.h[mesh.cellNeighborIds[i]!]! >= 20) landNb++;
+  // 2 passes removing 1-cell coastal spikes/teeth (<= 1 land neighbor) & filling 1-cell sawtooth notches
+  for (let pass = 0; pass < 2; pass++) {
+    const next = Float32Array.from(gen.h);
+    for (let c = 0; c < n; c++) {
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      const deg = e - s;
+      if (deg < 3) continue;
+      let landNb = 0;
+      for (let i = s; i < e; i++) {
+        if (gen.h[mesh.cellNeighborIds[i]!]! >= 20) landNb++;
+      }
+      const isLand = gen.h[c]! >= 20;
+      if (isLand && landNb <= 1) {
+        next[c] = 17;
+      } else if (!isLand && mesh.cellBoundaryFlags[c] !== 1 && deg >= 4 && landNb >= deg - 1) {
+        next[c] = 22;
+      }
     }
-    const isLand = gen.h[c]! >= 20;
-    // Remove isolated 1-cell coastal confetti skerries & 1-cellcoastal pinholes (Azgaar FMG cleanUp)
-    if (isLand && landNb === 0) {
-      next[c] = 16;
-    } else if (!isLand && landNb >= deg - 1 && gen.h[c]! > 14) {
-      next[c] = 21;
-    }
+    gen.h.set(next);
   }
-  gen.h.set(next);
+
+  // Final sweep ensuring cascading 1-cell tips exposed on pass 2 are also smoothed
+  for (let sweep = 0; sweep < 6; sweep++) {
+    let changed = false;
+    for (let c = 0; c < n; c++) {
+      if (gen.h[c]! < 20) continue;
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      let landNb = 0;
+      for (let i = s; i < e; i++) {
+        if (gen.h[mesh.cellNeighborIds[i]!]! >= 20) landNb++;
+      }
+      if (landNb <= 1) {
+        gen.h[c] = 17;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
 }
 
 export function generateTopology(state: WorldState): void {
@@ -1104,13 +1327,25 @@ export function generateTopology(state: WorldState): void {
   const gen = new HeightmapGenerator(mesh, meta, rng);
   const [minFrac, maxFrac] = runTemplateScript(gen, meta, rng);
   calibrateSeaContour(gen, mesh, minFrac, maxFrac, boundaryOpen);
+  if (tpl === 'mediterranean' || tpl === 'inland-sea') {
+    gen.enforceMediterraneanGateway(0.088);
+  }
+  if (!boundaryOpen) {
+    for (let c = 0; c < mesh.cellCount; c++) {
+      if (mesh.cellBoundaryFlags[c] === 1) {
+        gen.h[c] = Math.min(gen.h[c]!, 10);
+      }
+    }
+  }
   cleanUpCoastline(gen, mesh);
 
-  // Post-calibration gentle relief scaling for low-island & atoll so peaks stay gentle uplands
+  // Post-calibration relief scaling for island templates (preserves exact calibrated land/sea contour)
   if (tpl === 'low-island') {
     gen.modify('land', 3, 0.68);
   } else if (tpl === 'atoll') {
     gen.modify('land', 1, 0.48);
+  } else if (tpl === 'high-island' || tpl === 'volcano') {
+    gen.modify('land', 0, 1.12);
   }
 
   const { minLon, minLat, maxLon, maxLat } = meta.bounds;

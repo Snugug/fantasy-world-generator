@@ -388,7 +388,7 @@ function createStubSettlement(
     population: 500,
     administrativeTier,
     boundaryPolygon: [],
-    physicalForm: { wallTopology: 'unwalled', terrainFeatures: [] },
+    physicalForm: { wallTopology: 'unwalled', terrainFeatures: [], waterFeatures: [] },
     economy: {
       prosperity: 0.5,
       inequality: 0.25,

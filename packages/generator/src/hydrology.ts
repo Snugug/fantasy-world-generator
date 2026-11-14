@@ -3,12 +3,14 @@ import {
   deriveSeed,
   haversineMeters,
   PIN_ELEVATION,
+  type MeshGraph,
   type River,
   type Waterbody,
   type WorldState,
 } from '@fantasy-maps/core';
 import { generateClimate } from './climate.js';
 import { MinHeap } from './min-heap.js';
+import { createNoise2D } from './noise.js';
 import {
   sampleCentripetalCatmullRom,
   sampleCentripetalCatmullRomSpans,
@@ -143,9 +145,10 @@ function fractalDisplaceChain(
   maxLon: number,
   maxLat: number,
 ): Array<Point2D> {
-  // First round sharp 120° Voronoi cell corners before fractal + Catmull-Rom interpolation
+  // 2 passes of Chaikin corner-cutting on Voronoi coastal chains before subtle fractal + Catmull-Rom
   let cur = roundChainCorners(pts, closed, minLon, minLat, maxLon, maxLat);
-  const scales = [0.2, 0.085];
+  cur = roundChainCorners(cur, closed, minLon, minLat, maxLon, maxLat);
+  const scales = [0.095, 0.035];
 
   for (let pass = 0; pass < scales.length; pass++) {
     const scale = scales[pass]!;
@@ -307,7 +310,7 @@ function extractContourPolygons(
         maxLon,
         maxLat,
       );
-      const curved = sampleCentripetalCatmullRom(displaced, 3, true);
+      const curved = sampleCentripetalCatmullRom(displaced, 2, true);
       for (let i = 0; i < curved.length - 1; i++) {
         curved[i]![0] = clamp(curved[i]![0], minLon, maxLon);
         curved[i]![1] = clamp(curved[i]![1], minLat, maxLat);
@@ -366,7 +369,7 @@ function extractContourPolygons(
           maxLon,
           maxLat,
         );
-        const curved = sampleCentripetalCatmullRom(displaced, 3, false);
+        const curved = sampleCentripetalCatmullRom(displaced, 2, false);
         for (let k = 0; k < curved.length - 1; k++) {
           if (k === 0) {
             outPts.push([runChain[0]![0], runChain[0]![1]]);
@@ -469,10 +472,197 @@ function isDryLandAtFloat32(
   return state.cells.waterbodyId[owner] === -1 && state.cells.elevationMeters[owner]! >= 0;
 }
 
+function cleanRiverCellChain(
+  mesh: MeshGraph,
+  rawChain: number[],
+  inRiverCount: Uint8Array,
+  previouslyVisited: Uint8Array,
+  visitedRiverCell: Uint8Array,
+): number[] {
+  // 1. Excise any repeated cell cycles
+  const chain: number[] = [];
+  const indexByCell = new Map<number, number>();
+  for (const cid of rawChain) {
+    const prevIdx = indexByCell.get(cid);
+    if (prevIdx !== undefined) {
+      for (let k = prevIdx + 1; k < chain.length; k++) {
+        const dropped = chain[k]!;
+        indexByCell.delete(dropped);
+        if (previouslyVisited[dropped] === 0) visitedRiverCell[dropped] = 0;
+      }
+      chain.length = prevIdx + 1;
+    } else {
+      indexByCell.set(cid, chain.length);
+      chain.push(cid);
+    }
+  }
+
+  // 2. Shortcut acute 1-cell Voronoi triangle detours (dot < -0.15) unless confluence cell
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false;
+    let i = 1;
+    while (i < chain.length - 1) {
+      const prev = chain[i - 1]!;
+      const curr = chain[i]!;
+      const next = chain[i + 1]!;
+      if (inRiverCount[curr]! < 2 && getSharedVoronoiEdge(mesh, prev, next) !== null) {
+        const ux = mesh.cellLon[curr]! - mesh.cellLon[prev]!;
+        const uy = mesh.cellLat[curr]! - mesh.cellLat[prev]!;
+        const vx = mesh.cellLon[next]! - mesh.cellLon[curr]!;
+        const vy = mesh.cellLat[next]! - mesh.cellLat[curr]!;
+        const lu = Math.hypot(ux, uy);
+        const lv = Math.hypot(vx, vy);
+        if (lu > 1e-7 && lv > 1e-7) {
+          const dot = (ux * vx + uy * vy) / (lu * lv);
+          if (dot < -0.15) {
+            chain.splice(i, 1);
+            if (previouslyVisited[curr] === 0) visitedRiverCell[curr] = 0;
+            changed = true;
+            continue;
+          }
+        }
+      }
+      i++;
+    }
+    if (!changed) break;
+  }
+
+  return chain;
+}
+
+function computeSegmentIntersectionParam(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): number | null {
+  const rX = bx - ax;
+  const rY = by - ay;
+  const sX = dx - cx;
+  const sY = dy - cy;
+  const denom = rX * sY - rY * sX;
+  if (Math.abs(denom) <= 1e-12) return null;
+  const qpX = cx - ax;
+  const qpY = cy - ay;
+  const t = (qpX * sY - qpY * sX) / denom;
+  const u = (qpX * rY - qpY * rX) / denom;
+  if (t > -1e-7 && t < 1 + 1e-7 && u > -1e-7 && u < 1 + 1e-7) {
+    return clamp(t, 0, 1);
+  }
+  return null;
+}
+
+function sanitizeRiverPolyline(
+  state: WorldState,
+  coords: number[],
+  discharges: number[],
+  hintCell: number,
+): { coords: number[]; discharges: number[] } {
+  const pts: Array<[number, number]> = [];
+  const flux: number[] = [];
+  for (let i = 0; i < discharges.length; i++) {
+    const x = coords[i * 2]!;
+    const y = coords[i * 2 + 1]!;
+    if (pts.length > 0) {
+      const prev = pts[pts.length - 1]!;
+      if (Math.hypot(x - prev[0], y - prev[1]) < 1e-7) {
+        flux[flux.length - 1] = Math.max(flux[flux.length - 1]!, discharges[i]!);
+        continue;
+      }
+    }
+    pts.push([x, y]);
+    flux.push(discharges[i]!);
+  }
+
+  // 1. Excise any 2D self-intersecting loops
+  for (let pass = 0; pass < 4; pass++) {
+    let excised = false;
+    for (let i = 0; i < pts.length - 3 && !excised; i++) {
+      for (let j = i + 2; j < pts.length - 1; j++) {
+        const t = computeSegmentIntersectionParam(
+          pts[i]![0],
+          pts[i]![1],
+          pts[i + 1]![0],
+          pts[i + 1]![1],
+          pts[j]![0],
+          pts[j]![1],
+          pts[j + 1]![0],
+          pts[j + 1]![1],
+        );
+        if (t !== null) {
+          const ix = Math.fround(pts[i]![0] + (pts[i + 1]![0] - pts[i]![0]) * t);
+          const iy = Math.fround(pts[i]![1] + (pts[i + 1]![1] - pts[i]![1]) * t);
+          if (isDryLandAtFloat32(state, ix, iy, hintCell)) {
+            pts.splice(i + 1, j - i, [ix, iy]);
+            flux.splice(i + 1, j - i, flux[j]!);
+          } else {
+            pts.splice(i + 1, j - i);
+            flux.splice(i + 1, j - i);
+          }
+          excised = true;
+          break;
+        }
+      }
+    }
+    if (!excised) break;
+  }
+
+  // 2. Remove sharp backward reversal folds (dot <= -0.82)
+  for (let pass = 0; pass < 4; pass++) {
+    let folded = false;
+    let i = 1;
+    while (i < pts.length - 1) {
+      const ux = pts[i]![0] - pts[i - 1]![0];
+      const uy = pts[i]![1] - pts[i - 1]![1];
+      const vx = pts[i + 1]![0] - pts[i]![0];
+      const vy = pts[i + 1]![1] - pts[i]![1];
+      const lu = Math.hypot(ux, uy);
+      const lv = Math.hypot(vx, vy);
+      if (lu < 1e-7 || (lv > 1e-7 && (ux * vx + uy * vy) / (lu * lv) <= -0.82)) {
+        pts.splice(i, 1);
+        flux.splice(i, 1);
+        folded = true;
+        continue;
+      }
+      i++;
+    }
+    if (!folded) break;
+  }
+
+  // Ensure monotonic discharge and >= 5 vertices when valid dry-land span exists
+  for (let i = 1; i < flux.length; i++) {
+    if (flux[i]! < flux[i - 1]!) flux[i] = flux[i - 1]!;
+  }
+
+  while (pts.length >= 2 && pts.length < 5) {
+    let inserted = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const mx = Math.fround((pts[i]![0] + pts[i + 1]![0]) * 0.5);
+      const my = Math.fround((pts[i]![1] + pts[i + 1]![1]) * 0.5);
+      if (isDryLandAtFloat32(state, mx, my, hintCell)) {
+        pts.splice(i + 1, 0, [mx, my]);
+        flux.splice(i + 1, 0, (flux[i]! + flux[i + 1]!) * 0.5);
+        inserted = true;
+        break;
+      }
+    }
+    if (!inserted) break;
+  }
+
+  const outCoords: number[] = [];
+  for (const [x, y] of pts) outCoords.push(x, y);
+  return { coords: outCoords, discharges: flux };
+}
+
 export function generateHydrology(state: WorldState): void {
   const { meta, mesh, cells } = state;
   const hydroSeed = deriveSeed(meta.worldSeed, 'stage:hydrology');
   const rng = createPrng(hydroSeed);
+  const reliefNoise = createNoise2D(deriveSeed(hydroSeed, 'micro-relief'));
   const n = mesh.cellCount;
 
   cells.waterbodyId.fill(-1);
@@ -485,43 +675,110 @@ export function generateHydrology(state: WorldState): void {
     { id: 0, kind: 'ocean', surfaceElevationMeters: 0, polygonRings: [] },
   ];
 
-  // 2. Exact Priority-Flood minimal spill surface `filled[c]`
-  const filled = new Float32Array(n);
+  // 2. Barnes (2014) Two-Queue Priority-Flood (`openHeap` + `pitQueue`) with 0..0.35m 2D FBM micro-relief
+  const { minLon, minLat, maxLon, maxLat } = meta.bounds;
+  const spanLon = Math.max(1e-6, maxLon - minLon);
+  const spanLat = Math.max(1e-6, maxLat - minLat);
+
+  const workElev = new Float64Array(n);
+  const normX = new Float32Array(n);
+  const normY = new Float32Array(n);
+  for (let c = 0; c < n; c++) {
+    const nx = (mesh.cellLon[c]! - minLon) / spanLon;
+    const ny = (mesh.cellLat[c]! - minLat) / spanLat;
+    normX[c] = nx;
+    normY[c] = ny;
+    if (cells.waterbodyId[c] === 0) {
+      workElev[c] = cells.elevationMeters[c]!;
+    } else {
+      const fbmTie = (reliefNoise.fbm(nx * 3.4 + 2.1, ny * 3.4 - 1.7, 3) * 0.5 + 0.5) * 0.35;
+      workElev[c] = cells.elevationMeters[c]! + fbmTie;
+    }
+  }
+
+  const filled = new Float64Array(n);
+  const floodParent = new Int32Array(n);
+  floodParent.fill(-1);
   const visited = new Uint8Array(n);
-  const heap = new MinHeap();
+  const openHeap = new MinHeap();
+  const pitQueue = new Int32Array(n);
+  let pitHead = 0;
+  let pitTail = 0;
 
   let oceanSeedCount = 0;
   for (let c = 0; c < n; c++) {
     if (cells.waterbodyId[c] === 0) {
-      filled[c] = cells.elevationMeters[c]!;
+      const tie = (reliefNoise.fbm(normX[c]! * 4.7 - 3.1, normY[c]! * 4.7 + 2.9, 2) + 1) * 1e-4;
+      filled[c] = workElev[c]! + tie;
       visited[c] = 1;
-      heap.push(c, filled[c]!);
+      openHeap.push(c, filled[c]!);
       oceanSeedCount++;
     }
   }
   if (oceanSeedCount === 0) {
     for (let c = 0; c < n; c++) {
       if (mesh.cellBoundaryFlags[c] === 1) {
-        filled[c] = cells.elevationMeters[c]!;
+        const tie = (reliefNoise.fbm(normX[c]! * 4.7 - 3.1, normY[c]! * 4.7 + 2.9, 2) + 1) * 1e-4;
+        filled[c] = workElev[c]! + tie;
         visited[c] = 1;
-        heap.push(c, filled[c]!);
+        openHeap.push(c, filled[c]!);
       }
     }
   }
 
-  while (heap.size > 0) {
-    const item = heap.pop()!;
-    const c = item.id;
+  const nbBuf = new Int32Array(32);
+  while (pitHead < pitTail || openHeap.size > 0) {
+    const c = pitHead < pitTail ? pitQueue[pitHead++]! : openHeap.pop()!.id;
     const hCur = filled[c]!;
     const s = mesh.cellNeighborOffsets[c]!;
     const e = mesh.cellNeighborOffsets[c + 1]!;
+
+    // Order neighbors by micro-relief elevation so flat depressions drain toward FBM micro-valleys
+    let nbCount = 0;
     for (let i = s; i < e; i++) {
       const nb = mesh.cellNeighborIds[i]!;
       if (visited[nb]) continue;
+      if (nbCount < nbBuf.length) {
+        nbBuf[nbCount++] = nb;
+      } else {
+        visited[nb] = 1;
+        floodParent[nb] = c;
+        if (workElev[nb]! <= hCur) {
+          filled[nb] = hCur + 1.5e-4;
+          pitQueue[pitTail++] = nb;
+        } else {
+          filled[nb] = workElev[nb]!;
+          openHeap.push(nb, filled[nb]!);
+        }
+      }
+    }
+
+    for (let i = 1; i < nbCount; i++) {
+      const v = nbBuf[i]!;
+      const kv = workElev[v]!;
+      let j = i - 1;
+      while (j >= 0 && workElev[nbBuf[j]!]! > kv) {
+        nbBuf[j + 1] = nbBuf[j]!;
+        j--;
+      }
+      nbBuf[j + 1] = v;
+    }
+
+    for (let i = 0; i < nbCount; i++) {
+      const nb = nbBuf[i]!;
+      if (visited[nb]) continue;
       visited[nb] = 1;
-      const hNb = Math.max(cells.elevationMeters[nb]!, hCur + 0.01);
-      filled[nb] = hNb;
-      heap.push(nb, hNb);
+      floodParent[nb] = c;
+      const wNb = workElev[nb]!;
+      if (wNb <= hCur) {
+        const epsStep =
+          1.2e-4 + 6e-5 * (reliefNoise.noise2D(normX[nb]! * 6.3, normY[nb]! * 6.3) + 1);
+        filled[nb] = hCur + epsStep;
+        pitQueue[pitTail++] = nb;
+      } else {
+        filled[nb] = wNb;
+        openHeap.push(nb, wNb);
+      }
     }
   }
 
@@ -529,7 +786,7 @@ export function generateHydrology(state: WorldState): void {
   // and raise all minor noise pits directly to `filled[c]` as smooth alluvial plains
   const isDepressed = new Uint8Array(n);
   for (let c = 0; c < n; c++) {
-    if (cells.waterbodyId[c] !== 0 && filled[c]! - cells.elevationMeters[c]! > 0.5) {
+    if (cells.waterbodyId[c] !== 0 && filled[c]! - workElev[c]! > 0.5) {
       isDepressed[c] = 1;
     }
   }
@@ -617,7 +874,7 @@ export function generateHydrology(state: WorldState): void {
     });
   }
 
-  // Find single lowest rim pour-point `(pourLakeCell, pourExteriorCell)` for each lake
+  // Find true lowest spill sill `(pourLakeCell, pourExteriorCell)` for each lake
   for (const lake of lakeRecords) {
     let bestExtElev = Infinity;
     let bestLakeC = -1;
@@ -629,8 +886,9 @@ export function generateHydrology(state: WorldState): void {
         const nb = mesh.cellNeighborIds[i]!;
         if (cells.waterbodyId[nb] === lake.wid) continue;
         if (!getSharedVoronoiEdge(mesh, lc, nb)) continue;
-        if (filled[nb]! < bestExtElev) {
-          bestExtElev = filled[nb]!;
+        const candElev = filled[nb]! - (floodParent[lc] === nb ? 1e-3 : 0);
+        if (candElev < bestExtElev) {
+          bestExtElev = candElev;
           bestLakeC = lc;
           bestExtC = nb;
         }
@@ -640,28 +898,43 @@ export function generateHydrology(state: WorldState): void {
     lake.pourExteriorCell = bestExtC;
   }
 
-  // 4. Downhill routing & lake water balance (inflow vs evaporation)
+  // 4. Steepest-gradient downhill routing (strictly decreasing `filled`, guaranteed DAG) & lake water balance
   const downhill = new Int32Array(n);
   downhill.fill(-1);
   for (let c = 0; c < n; c++) {
     if (cells.waterbodyId[c] !== -1) continue;
+    const hC = filled[c]!;
+    const lonC = mesh.cellLon[c]!;
+    const latC = mesh.cellLat[c]!;
     const s = mesh.cellNeighborOffsets[c]!;
     const e = mesh.cellNeighborOffsets[c + 1]!;
     let bestNb = -1;
-    let bestH = filled[c]!;
+    let bestSlope = -1;
+
     for (let i = s; i < e; i++) {
       const nb = mesh.cellNeighborIds[i]!;
-      if (filled[nb]! < bestH && getSharedVoronoiEdge(mesh, c, nb) !== null) {
-        bestH = filled[nb]!;
-        bestNb = nb;
+      if (filled[nb]! < hC && getSharedVoronoiEdge(mesh, c, nb) !== null) {
+        const drop = hC - filled[nb]!;
+        const d = Math.max(1e-5, Math.hypot(mesh.cellLon[nb]! - lonC, mesh.cellLat[nb]! - latC));
+        const slope = drop / d;
+        if (slope > bestSlope) {
+          bestSlope = slope;
+          bestNb = nb;
+        }
       }
     }
     if (bestNb < 0) {
-      for (let i = s; i < e; i++) {
-        const nb = mesh.cellNeighborIds[i]!;
-        if (filled[nb]! < bestH) {
-          bestH = filled[nb]!;
-          bestNb = nb;
+      const fp = floodParent[c]!;
+      if (fp >= 0 && filled[fp]! < hC) {
+        bestNb = fp;
+      } else {
+        let bestH = hC;
+        for (let i = s; i < e; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (filled[nb]! < bestH) {
+            bestH = filled[nb]!;
+            bestNb = nb;
+          }
         }
       }
     }
@@ -688,6 +961,7 @@ export function generateHydrology(state: WorldState): void {
   drainOrder.sort((a, b) => b.key - a.key);
 
   const lakeInflow = new Float64Array(lakeRecords.length + 1);
+  const lakeOutletStartPt = new Map<number, Point2D>();
   for (const item of drainOrder) {
     if (item.kind === 'cell') {
       const c = item.id;
@@ -726,6 +1000,16 @@ export function generateHydrology(state: WorldState): void {
         const outWid = cells.waterbodyId[outCell]!;
         if (outWid === -1) {
           cells.runoffFlux[outCell] = cells.runoffFlux[outCell]! + netOutflow;
+          if (lake.pourLakeCell >= 0) {
+            const sillEdge = getSharedVoronoiEdge(mesh, lake.pourLakeCell, outCell);
+            if (sillEdge) {
+              const candLon = sillEdge.midpoint[0] * 0.88 + mesh.cellLon[outCell]! * 0.12;
+              const candLat = sillEdge.midpoint[1] * 0.88 + mesh.cellLat[outCell]! * 0.12;
+              if (isDryLandAtFloat32(state, candLon, candLat, outCell)) {
+                lakeOutletStartPt.set(outCell, [candLon, candLat]);
+              }
+            }
+          }
         } else if (outWid >= 1) {
           lakeInflow[outWid] = lakeInflow[outWid]! + netOutflow;
         }
@@ -748,13 +1032,13 @@ export function generateHydrology(state: WorldState): void {
 
   // 5. Extract meandering Catmull-Rom spline river polylines strictly on dry land (waterbodyId === -1)
   const fluxThreshold = Math.min(26, Math.max(11.5, 13.5 * Math.pow(n / 4000, -0.10)));
-  const hasUpstream = new Uint8Array(n);
+  const inRiverCount = new Uint8Array(n);
   for (let c = 0; c < n; c++) {
     if (cells.waterbodyId[c] !== -1 || cells.elevationMeters[c]! < 0) continue;
     if (cells.runoffFlux[c]! < fluxThreshold) continue;
     const dst = downhill[c]!;
     if (dst >= 0 && cells.waterbodyId[dst] === -1 && cells.runoffFlux[dst]! >= fluxThreshold) {
-      hasUpstream[dst] = 1;
+      inRiverCount[dst] = Math.min(255, inRiverCount[dst]! + 1);
     }
   }
 
@@ -764,7 +1048,7 @@ export function generateHydrology(state: WorldState): void {
       cells.waterbodyId[c] === -1 &&
       cells.elevationMeters[c]! >= 0 &&
       cells.runoffFlux[c]! >= fluxThreshold &&
-      hasUpstream[c] === 0
+      inRiverCount[c] === 0
     ) {
       sources.push(c);
     }
@@ -773,12 +1057,14 @@ export function generateHydrology(state: WorldState): void {
 
   const rivers: River[] = state.rivers.filter((r) => r.pinned);
   const visitedRiverCell = new Uint8Array(n);
+  const previouslyVisited = new Uint8Array(n);
   let nextRiverId = rivers.reduce((m, r) => Math.max(m, r.id), 0) + 1;
 
   for (const src of sources) {
     if (cells.waterbodyId[src] !== -1 || cells.elevationMeters[src]! < 0) continue;
 
-    const chain: number[] = [];
+    previouslyVisited.set(visitedRiverCell);
+    const rawChain: number[] = [];
     let cur = src;
     let mouthWid = 0;
     let terminalPt: [number, number] | null = null;
@@ -791,7 +1077,7 @@ export function generateHydrology(state: WorldState): void {
       cells.elevationMeters[cur]! >= 0 &&
       guard++ < n
     ) {
-      chain.push(cur);
+      rawChain.push(cur);
       visitedRiverCell[cur] = 1;
 
       const nxt = downhill[cur]!;
@@ -826,9 +1112,9 @@ export function generateHydrology(state: WorldState): void {
         break;
       }
 
-      if (visitedRiverCell[nxt] === 1) {
+      if (previouslyVisited[nxt] === 1) {
         // Tributary confluence: append `nxt`'s exact dry-land cell center for zero-gap join and stop
-        chain.push(nxt);
+        rawChain.push(nxt);
         mouthWid = 0;
         terminalPt = null;
         break;
@@ -837,14 +1123,49 @@ export function generateHydrology(state: WorldState): void {
       cur = nxt;
     }
 
+    const chain = cleanRiverCellChain(
+      mesh,
+      rawChain,
+      inRiverCount,
+      previouslyVisited,
+      visitedRiverCell,
+    );
+
     if (chain.length < 2 || (chain.length === 2 && terminalPt === null)) continue;
 
-    // Build meandering control points along the dry-land cell chain
+    // Build meandering control points along the cleaned dry-land cell chain with sharp-turn damping
     const controlPts: Array<Point2D> = [];
     const controlHints: number[] = [];
     const controlFlux: number[] = [];
     let runningDischarge = 0;
     const phaseSign = rng.next() < 0.5 ? 1 : -1;
+
+    const sillStart = lakeOutletStartPt.get(chain[0]!);
+    if (sillStart) {
+      runningDischarge = cells.runoffFlux[chain[0]!]!;
+      controlPts.push(sillStart);
+      controlHints.push(chain[0]!);
+      controlFlux.push(runningDischarge);
+    }
+
+    const turnCosAtNode = (idx: number): number => {
+      if (idx <= 0) return 1.0;
+      const pPrev: Point2D = [mesh.cellLon[chain[idx - 1]!]!, mesh.cellLat[chain[idx - 1]!]!];
+      const pCur: Point2D = [mesh.cellLon[chain[idx]!]!, mesh.cellLat[chain[idx]!]!];
+      const pNext: Point2D | null =
+        idx + 1 < chain.length
+          ? [mesh.cellLon[chain[idx + 1]!]!, mesh.cellLat[chain[idx + 1]!]!]
+          : terminalPt;
+      if (!pNext) return 1.0;
+      const ux = pCur[0] - pPrev[0];
+      const uy = pCur[1] - pPrev[1];
+      const vx = pNext[0] - pCur[0];
+      const vy = pNext[1] - pCur[1];
+      const lu = Math.hypot(ux, uy);
+      const lv = Math.hypot(vx, vy);
+      if (lu < 1e-7 || lv < 1e-7) return 1.0;
+      return clamp((ux * vx + uy * vy) / (lu * lv), -1, 1);
+    };
 
     for (let i = 0; i < chain.length; i++) {
       const cid = chain[i]!;
@@ -861,22 +1182,28 @@ export function generateHydrology(state: WorldState): void {
         const nLat = mesh.cellLat[nid]!;
         const edge = getSharedVoronoiEdge(mesh, cid, nid);
         const elev = cells.elevationMeters[cid]!;
-        // Wider meanders on flat alluvial plains (< 250m), tighter on steep mountain slopes
-        const meanderAmp = elev < 250 ? 0.28 : elev < 750 ? 0.17 : 0.08;
+        const baseMeanderAmp = elev < 250 ? 0.28 : elev < 750 ? 0.17 : 0.08;
+        const cosTurn = Math.min(turnCosAtNode(i), turnCosAtNode(i + 1));
+        const turnDamp = clamp((1 + cosTurn) * 0.5, 0.1, 1.0);
+        const meanderAmp = baseMeanderAmp * turnDamp;
         const side = (i % 2 === 0 ? 1 : -1) * phaseSign;
 
         let midPt: Point2D | null = null;
         if (edge) {
-          const t = clamp(0.5 + side * meanderAmp * (0.65 + 0.35 * rng.next()), 0.16, 0.84);
+          const t = clamp(0.5 + side * meanderAmp * (0.65 + 0.35 * rng.next()), 0.18, 0.82);
           const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * t;
           const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * t;
-          const candLon = ex * 0.76 + (lon + nLon) * 0.5 * 0.24;
-          const candLat = ey * 0.76 + (lat + nLat) * 0.5 * 0.24;
-          if (isDryLandAtFloat32(state, candLon, candLat, cid)) {
+          const candLon = ex * 0.72 + (lon + nLon) * 0.5 * 0.28;
+          const candLat = ey * 0.72 + (lat + nLat) * 0.5 * 0.28;
+          const segDx = nLon - lon;
+          const segDy = nLat - lat;
+          const fwd1 = (candLon - lon) * segDx + (candLat - lat) * segDy;
+          const fwd2 = (nLon - candLon) * segDx + (nLat - candLat) * segDy;
+          if (fwd1 > 0 && fwd2 > 0 && isDryLandAtFloat32(state, candLon, candLat, cid)) {
             midPt = [candLon, candLat];
           } else {
-            const safeLon = edge.midpoint[0] * 0.92 + lon * 0.08;
-            const safeLat = edge.midpoint[1] * 0.92 + lat * 0.08;
+            const safeLon = edge.midpoint[0] * 0.85 + (lon + nLon) * 0.5 * 0.15;
+            const safeLat = edge.midpoint[1] * 0.85 + (lat + nLat) * 0.5 * 0.15;
             if (isDryLandAtFloat32(state, safeLon, safeLat, cid)) {
               midPt = [safeLon, safeLat];
             }
@@ -902,6 +1229,22 @@ export function generateHydrology(state: WorldState): void {
     }
 
     if (terminalPt !== null) {
+      // Prevent backward hook at shoreline if terminalPt is behind the last cell center
+      if (controlPts.length >= 2) {
+        const pPrev = controlPts[controlPts.length - 2]!;
+        const pLast = controlPts[controlPts.length - 1]!;
+        const ux = pLast[0] - pPrev[0];
+        const uy = pLast[1] - pPrev[1];
+        const vx = terminalPt[0] - pLast[0];
+        const vy = terminalPt[1] - pLast[1];
+        const lu = Math.hypot(ux, uy);
+        const lv = Math.hypot(vx, vy);
+        if (lu > 1e-7 && lv > 1e-7 && (ux * vx + uy * vy) / (lu * lv) < -0.35) {
+          controlPts.pop();
+          controlHints.pop();
+          controlFlux.pop();
+        }
+      }
       runningDischarge = Math.max(runningDischarge, terminalFlux);
       controlPts.push([terminalPt[0], terminalPt[1]]);
       controlHints.push(chain[chain.length - 1]!);
@@ -912,8 +1255,8 @@ export function generateHydrology(state: WorldState): void {
 
     // Sample centripetal Catmull-Rom (4 subdivisions per control span) with strict per-span dry-land guard
     const spans = sampleCentripetalCatmullRomSpans(controlPts, 4);
-    const coords: number[] = [Math.fround(controlPts[0]![0]), Math.fround(controlPts[0]![1])];
-    const discharges: number[] = [controlFlux[0]!];
+    const rawCoords: number[] = [Math.fround(controlPts[0]![0]), Math.fround(controlPts[0]![1])];
+    const rawDischarges: number[] = [controlFlux[0]!];
     let curMaxDis = controlFlux[0]!;
 
     for (let k = 0; k < spans.length; k++) {
@@ -936,14 +1279,14 @@ export function generateHydrology(state: WorldState): void {
         for (let s = 1; s < span.length; s++) {
           const u = s / (span.length - 1);
           curMaxDis = Math.max(curMaxDis, f0 + (f1 - f0) * u);
-          coords.push(Math.fround(span[s]![0]), Math.fround(span[s]![1]));
-          discharges.push(curMaxDis);
+          rawCoords.push(Math.fround(span[s]![0]), Math.fround(span[s]![1]));
+          rawDischarges.push(curMaxDis);
         }
       } else if (!isMouthSpan) {
         // Fallback to verified dry-land control knot
         curMaxDis = Math.max(curMaxDis, f1);
-        coords.push(Math.fround(controlPts[k + 1]![0]), Math.fround(controlPts[k + 1]![1]));
-        discharges.push(curMaxDis);
+        rawCoords.push(Math.fround(controlPts[k + 1]![0]), Math.fround(controlPts[k + 1]![1]));
+        rawDischarges.push(curMaxDis);
       } else {
         // Safe linear subdivision inside last dry-land Voronoi cell up to shoreline `terminalPt`
         const pA = controlPts[k]!;
@@ -954,17 +1297,21 @@ export function generateHydrology(state: WorldState): void {
           const ly = pA[1] + (pB[1] - pA[1]) * u;
           if (isDryLandAtFloat32(state, lx, ly, hint)) {
             curMaxDis = Math.max(curMaxDis, f0 + (f1 - f0) * u);
-            coords.push(Math.fround(lx), Math.fround(ly));
-            discharges.push(curMaxDis);
+            rawCoords.push(Math.fround(lx), Math.fround(ly));
+            rawDischarges.push(curMaxDis);
           }
         }
         curMaxDis = Math.max(curMaxDis, f1);
-        coords.push(Math.fround(pB[0]), Math.fround(pB[1]));
-        discharges.push(curMaxDis);
+        rawCoords.push(Math.fround(pB[0]), Math.fround(pB[1]));
+        rawDischarges.push(curMaxDis);
       }
     }
 
-    if (coords.length < 4) continue;
+    const sanitized = sanitizeRiverPolyline(state, rawCoords, rawDischarges, chain[0]!);
+    const coords = sanitized.coords;
+    const discharges = sanitized.discharges;
+
+    if (discharges.length < 5) continue;
 
     let pathLenMeters = 0;
     for (let i = 0; i < coords.length - 2; i += 2) {
