@@ -5,17 +5,22 @@
   let { store }: { store: WorldStudioStore } = $props();
 
   let scale = $derived(
-    computeScaleBar(store.centerLat, store.zoom, store.summary?.meta.planetRadiusMeters),
+    computeScaleBar(
+      store.zoom,
+      120,
+      store.summary?.meta.planetRadiusMeters,
+      store.distanceUnit,
+    ),
   );
 </script>
 
-<div class="studio-panel scale-hud tabular">
+<div data-testid="scale-hud" class="studio-panel scale-hud tabular">
   <div class="scale-group">
     <span data-testid="scale-bar-label" class="scale-label">{scale.label}</span>
     <div
       data-testid="scale-bar-rule"
       class="scale-rule"
-      style:width="{scale.barWidthPx}px"
+      style:width="{scale.widthPx}px"
       aria-hidden="true"
     >
       <span class="tick tick-left"></span>
@@ -26,27 +31,22 @@
 
   <span class="divider" aria-hidden="true"></span>
 
-  <span class="zoom-readout">z{store.zoom.toFixed(1)}</span>
-
-  <span class="divider" aria-hidden="true"></span>
-
-  <span class="coord-readout">
+  <span data-testid="cursor-coords" class="coord-readout">
     {store.cursorLat.toFixed(2)}°, {store.cursorLon.toFixed(2)}°
   </span>
 </div>
 
 <style>
   .scale-hud {
-    position: absolute;
-    bottom: 12px;
-    left: 12px;
-    padding: 7px 12px;
+    align-self: flex-start;
+    pointer-events: auto;
+    padding: 6px 11px;
     font-family: var(--font-mono);
     font-size: 11.5px;
     line-height: 1.2;
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 10px;
     color: var(--text-primary);
     user-select: none;
   }
@@ -60,7 +60,7 @@
   .scale-label {
     color: var(--accent-brass);
     font-weight: 600;
-    min-width: 54px;
+    min-width: 50px;
     text-align: right;
   }
 
@@ -101,13 +101,8 @@
     background: var(--border-subtle);
   }
 
-  .zoom-readout {
-    color: var(--text-secondary);
-    min-width: 34px;
-  }
-
   .coord-readout {
     color: var(--text-secondary);
-    min-width: 118px;
+    min-width: 116px;
   }
 </style>

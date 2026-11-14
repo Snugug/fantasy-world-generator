@@ -4,92 +4,179 @@
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
+  let expanded = $state(true);
+
+  const STYLE_SWATCHES: Record<string, string> = {
+    'clean-atlas': 'linear-gradient(135deg, #5478a8 45%, #ebe4d5 45%)',
+    'fantasy-parchment': 'linear-gradient(135deg, #d5c7a3 45%, #f1e5c6 45%)',
+    'hypsometric-relief': 'linear-gradient(135deg, #3d6ba3 40%, #65af70 40%, #d2a86d 80%)',
+    'biomes-climate': 'linear-gradient(135deg, #5478a8 40%, #4e8c57 40%, #c8b26b 82%)',
+  };
 </script>
 
 <section class="studio-panel style-panel" aria-labelledby="style-panel-heading">
-  <h2 id="style-panel-heading" class="panel-title">Style &amp; Overlays</h2>
+  <button
+    type="button"
+    data-testid="toggle-style-panel"
+    class="disclosure-header"
+    aria-expanded={expanded}
+    aria-controls="style-panel-body"
+    onclick={() => (expanded = !expanded)}
+  >
+    <span id="style-panel-heading" class="panel-title">Style &amp; Overlays</span>
+    <span class="material-symbols-outlined chevron" aria-hidden="true">
+      {expanded ? 'expand_less' : 'expand_more'}
+    </span>
+  </button>
 
-  <div class="style-select-row">
-    <label for="map-style-select" class="field-label">Map Style</label>
-    <select
-      id="map-style-select"
-      name="mapStyle"
-      data-testid="style-select"
-      class="field-select"
-      value={store.activeStyle.id}
-      onchange={(e) => store.selectBuiltInStyle((e.currentTarget as HTMLSelectElement).value)}
-    >
-      {#each BUILT_IN_STYLES as s (s.id)}
-        <option value={s.id}>{s.name}</option>
-      {/each}
-    </select>
-  </div>
+  {#if expanded}
+    <div id="style-panel-body" class="panel-body">
+      <div class="section-group" role="group" aria-label="Map Style">
+        <span class="sub-heading">Map Style</span>
+        <div data-testid="style-theme-group" class="style-grid">
+          {#each BUILT_IN_STYLES as s (s.id)}
+            {@const active = store.activeStyle.id === s.id}
+            <button
+              type="button"
+              data-testid="style-option-{s.id}"
+              class="style-btn"
+              class:active
+              aria-pressed={active}
+              onclick={() => store.selectBuiltInStyle(s.id)}
+            >
+              <span
+                class="style-swatch"
+                style:background={STYLE_SWATCHES[s.id] ?? '#5478a8'}
+                aria-hidden="true"
+              ></span>
+              <span class="style-name">{s.name}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
 
-  <div class="overlays-section" role="group" aria-label="Cartographic Overlays">
-    <div class="sub-heading">Cartographic Overlays</div>
-    <div class="overlay-list">
-      {#each CARTOGRAPHIC_OVERLAYS as overlay (overlay.id)}
-        <label for={overlay.inputId} class="overlay-item">
-          <input
-            id={overlay.inputId}
-            name={overlay.inputName}
-            data-testid={overlay.testId}
-            type="checkbox"
-            checked={isOverlayChecked(store.activeStyle, overlay.id)}
-            onchange={(e) =>
-              store.toggleOverlay(overlay.id, (e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>{overlay.label}</span>
-        </label>
-      {/each}
+      <div class="section-group units-section">
+        <span class="sub-heading">Measurement Units</span>
+        <div class="units-row">
+          <div class="segmented distance-seg" role="group" aria-label="Distance Units">
+            <button
+              type="button"
+              data-testid="distance-unit-metric"
+              class="seg-btn"
+              class:active={store.distanceUnit === 'metric'}
+              aria-pressed={store.distanceUnit === 'metric'}
+              onclick={() => store.setDistanceUnit('metric')}
+            >
+              Metric (km, m)
+            </button>
+            <button
+              type="button"
+              data-testid="distance-unit-imperial"
+              class="seg-btn"
+              class:active={store.distanceUnit === 'imperial'}
+              aria-pressed={store.distanceUnit === 'imperial'}
+              onclick={() => store.setDistanceUnit('imperial')}
+            >
+              Imperial (mi, ft)
+            </button>
+          </div>
+
+          <div class="segmented temp-seg" role="group" aria-label="Temperature Units">
+            <button
+              type="button"
+              data-testid="temp-unit-celsius"
+              class="seg-btn"
+              class:active={store.tempUnit === 'celsius'}
+              aria-pressed={store.tempUnit === 'celsius'}
+              onclick={() => store.setTempUnit('celsius')}
+            >
+              °C
+            </button>
+            <button
+              type="button"
+              data-testid="temp-unit-fahrenheit"
+              class="seg-btn"
+              class:active={store.tempUnit === 'fahrenheit'}
+              aria-pressed={store.tempUnit === 'fahrenheit'}
+              onclick={() => store.setTempUnit('fahrenheit')}
+            >
+              °F
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-group overlays-section" role="group" aria-label="Cartographic Overlays">
+        <span class="sub-heading">Cartographic Overlays</span>
+        <div class="overlay-list">
+          {#each CARTOGRAPHIC_OVERLAYS as overlay (overlay.id)}
+            <label for={overlay.inputId} class="overlay-item">
+              <input
+                id={overlay.inputId}
+                name={overlay.inputName}
+                data-testid={overlay.testId}
+                type="checkbox"
+                checked={isOverlayChecked(store.activeStyle, overlay.id)}
+                onchange={(e) =>
+                  store.toggleOverlay(overlay.id, (e.currentTarget as HTMLInputElement).checked)}
+              />
+              <span class="overlay-label">{overlay.label}</span>
+            </label>
+          {/each}
+        </div>
+      </div>
     </div>
-  </div>
+  {/if}
 </section>
 
 <style>
   .style-panel {
-    width: 300px;
-    padding: 13px 14px;
+    width: 312px;
+    padding: 10px 12px;
     display: grid;
-    gap: 10px;
+    gap: 8px;
+  }
+
+  .disclosure-header {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    border: none;
+    padding: 2px 0;
+    cursor: pointer;
+    text-align: left;
   }
 
   .panel-title {
-    margin: 0;
     font-family: var(--font-display);
-    font-size: 16px;
+    font-size: 15.5px;
     font-weight: 600;
     letter-spacing: 0.01em;
     color: var(--text-primary);
   }
 
-  .style-select-row {
-    display: grid;
-    gap: 4px;
-  }
-
-  .field-label {
-    font-size: 12px;
-    font-weight: 500;
+  .chevron {
     color: var(--text-secondary);
+    font-size: 17px;
   }
 
-  .field-select {
-    width: 100%;
-    background: var(--panel-inset);
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 5px 8px;
-    font-size: 12.5px;
-    cursor: pointer;
+  .panel-body {
+    display: grid;
+    gap: 9px;
   }
 
+  .section-group {
+    display: grid;
+    gap: 5px;
+  }
+
+  .units-section,
   .overlays-section {
     border-top: 1px solid var(--border-subtle);
     padding-top: 8px;
-    display: grid;
-    gap: 5px;
   }
 
   .sub-heading {
@@ -98,17 +185,112 @@
     color: var(--text-secondary);
   }
 
+  .style-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .style-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 7px;
+    background: var(--panel-inset);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 550;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  .style-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    background: var(--panel-elevated);
+  }
+
+  .style-btn.active {
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
+    color: var(--text-primary);
+  }
+
+  .style-swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    flex-shrink: 0;
+  }
+
+  .style-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .units-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .distance-seg {
+    flex: 1;
+  }
+
+  .distance-seg .seg-btn {
+    flex: 1;
+  }
+
+  .seg-btn {
+    background: transparent;
+    color: var(--text-secondary);
+    border: none;
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .seg-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .seg-btn.active {
+    background: var(--accent-brass);
+    color: var(--accent-brass-ink);
+    font-weight: 650;
+  }
+
   .overlay-list {
     display: grid;
-    gap: 3px;
+    gap: 1.5px;
   }
 
   .overlay-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12.5px;
-    padding: 2.5px 4px;
+    gap: 7px;
+    font-size: 12px;
+    padding: 2px 4px;
     border-radius: 4px;
     cursor: pointer;
     color: var(--text-primary);
@@ -116,13 +298,18 @@
   }
 
   .overlay-item:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: rgba(255, 255, 255, 0.045);
   }
 
   .overlay-item input[type='checkbox'] {
     margin: 0;
-    width: 14px;
-    height: 14px;
+    width: 13.5px;
+    height: 13.5px;
     cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .overlay-label {
+    line-height: 1.25;
   }
 </style>

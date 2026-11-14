@@ -1,223 +1,501 @@
 <script lang="ts">
+  import type { Institution, Route, Settlement } from '@fantasy-maps/core';
+  import {
+    formatElevation,
+    formatPrecipitation,
+    formatSlugLabel,
+    formatTemperature,
+    isOverlayChecked,
+  } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
+
+  const FEATURED_INSTITUTION_KINDS = new Set<string>([
+    'palace',
+    'parliament',
+    'rail-station',
+    'skyport',
+    'harbor',
+    'park',
+    'garden',
+    'tavern',
+    'inn',
+    'university',
+    'arcane-spire',
+    'temple',
+    'market',
+    'guildhall',
+  ]);
+
+  function prioritizeInstitutions(list: readonly Institution[]): Institution[] {
+    const scaleRank: Record<string, number> = {
+      monumental: 4,
+      major: 3,
+      standard: 2,
+      minor: 1,
+    };
+    return [...list].sort((a, b) => {
+      const aFeat = FEATURED_INSTITUTION_KINDS.has(a.kind) ? 1 : 0;
+      const bFeat = FEATURED_INSTITUTION_KINDS.has(b.kind) ? 1 : 0;
+      if (aFeat !== bFeat) return bFeat - aFeat;
+      return (scaleRank[b.scale] ?? 0) - (scaleRank[a.scale] ?? 0);
+    });
+  }
+
+  function formatPhysicalForm(s: Settlement): string {
+    const parts: string[] = [formatSlugLabel(s.physicalForm.wallTopology)];
+    if (s.physicalForm.terrainFeatures.length > 0) {
+      parts.push(s.physicalForm.terrainFeatures.map(formatSlugLabel).join(', '));
+    }
+    const water = s.physicalForm.waterFeatures ?? [];
+    if (water.length > 0) {
+      parts.push(water.map(formatSlugLabel).join(', '));
+    }
+    return parts.join(' · ');
+  }
+
+  function formatRouteSummary(route: Route): { icon: string; label: string } {
+    const settlements = store.summary?.settlements ?? [];
+    const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
+    const toName = settlements.find((s) => s.id === route.toSettlementId)?.name;
+    const endpoints = fromName && toName ? ` (${fromName} – ${toName})` : '';
+
+    switch (route.medium) {
+      case 'rail':
+        return { icon: 'train', label: `Railway${endpoints}` };
+      case 'airship':
+        return { icon: 'flight', label: `Airship Skyway${endpoints}` };
+      case 'teleportation':
+        return { icon: 'auto_awesome', label: `Teleportation Link${endpoints}` };
+      case 'sea':
+        return { icon: 'sailing', label: `Sea Lane${endpoints}` };
+      case 'river':
+        return { icon: 'kayaking', label: `River Route${endpoints}` };
+      default: {
+        const surf = route.surface ? formatSlugLabel(route.surface) : 'Road';
+        return { icon: 'route', label: `${surf}${endpoints}` };
+      }
+    }
+  }
+  function isRouteOverlayActive(route: Route): boolean {
+    switch (route.medium) {
+      case 'rail':
+        return isOverlayChecked(store.activeStyle, 'trains');
+      case 'airship':
+        return isOverlayChecked(store.activeStyle, 'airships');
+      case 'teleportation':
+        return isOverlayChecked(store.activeStyle, 'teleportation');
+      default:
+        return isOverlayChecked(store.activeStyle, 'routes');
+    }
+  }
 </script>
 
-{#if store.selectedHit}
-  {@const hit = store.selectedHit}
-  <aside
-    data-testid="feature-inspector"
-    class="studio-panel studio-scroller inspector-panel"
-    aria-labelledby="inspector-heading"
-  >
-    <header class="inspector-header">
-      <h2 id="inspector-heading" class="panel-title">Feature Inspector</h2>
-      <button
-        type="button"
-        class="close-btn"
-        aria-label="Close Feature Inspector"
-        onclick={() => (store.selectedHit = null)}
-      >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M3.5 3.5 12.5 12.5M12.5 3.5 3.5 12.5"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
-    </header>
-
-    <div class="cell-telemetry tabular">
-      Cell #{hit.cellId} · {hit.biome} · {Math.round(hit.elevationMeters)} m · {hit.tempMeanC.toFixed(1)} °C · {Math.round(hit.precipMm)} mm/yr
+<aside
+  data-testid="feature-inspector"
+  aria-label="Hovered Location Telemetry"
+  class="studio-panel studio-scroller inspector-card"
+>
+  {#if store.hoveredHit}
+    {@const hit = store.hoveredHit}
+    <div class="context-line">
+      <span data-testid="inspector-biome" class="biome-tag">{formatSlugLabel(hit.biome)}</span>
+      {#if hit.polity}
+        <span class="context-sep" aria-hidden="true">·</span>
+        <span class="polity-inline">
+          <span
+            class="polity-dot"
+            style:background-color={hit.polity.colorHex}
+            aria-hidden="true"
+          ></span>
+          <strong class="polity-name">{hit.polity.name}</strong>
+          <span class="polity-regime">({hit.polity.regime})</span>
+        </span>
+      {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
+        <span class="context-sep" aria-hidden="true">·</span>
+        <span class="unclaimed-label">Open Waters</span>
+      {:else}
+        <span class="context-sep" aria-hidden="true">·</span>
+        <span class="unclaimed-label">Unclaimed Frontier</span>
+      {/if}
     </div>
 
-    {#if hit.polity}
-      <div class="polity-card">
-        <strong class="polity-name">{hit.polity.name}</strong>
-        <span class="polity-regime">({hit.polity.sovereignty} {hit.polity.regime})</span>
+    <div class="telemetry-row tabular">
+      <abbr
+        class="metric-chip"
+        title="Elevation above sea level"
+        data-testid="metric-elevation"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
+        <span>{formatElevation(hit.elevationMeters, store.distanceUnit)}</span>
+      </abbr>
+
+      <abbr
+        class="metric-chip"
+        title="Mean annual temperature"
+        data-testid="metric-temperature"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">device_thermostat</span>
+        <span>{formatTemperature(hit.tempMeanC, store.tempUnit)}</span>
+      </abbr>
+
+      <abbr
+        class="metric-chip"
+        title="Annual precipitation"
+        data-testid="metric-precipitation"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">rainy</span>
+        <span>{formatPrecipitation(hit.precipMm, store.distanceUnit)}</span>
+      </abbr>
+    </div>
+
+    {@const showRiver = Boolean(hit.river && isOverlayChecked(store.activeStyle, 'rivers'))}
+    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
+    {#if showRiver || showRoute}
+      <div class="linear-features">
+        {#if showRiver && hit.river}
+          <span class="feature-badge" data-testid="inspector-river">
+            <span class="material-symbols-outlined" aria-hidden="true">water</span>
+            <span>{hit.river.name}</span>
+          </span>
+        {/if}
+        {#if showRoute && hit.route}
+          {@const rt = formatRouteSummary(hit.route)}
+          <span class="feature-badge" data-testid="inspector-route">
+            <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
+            <span>{rt.label}</span>
+          </span>
+        {/if}
       </div>
     {/if}
 
     {#if hit.settlement}
       {@const s = hit.settlement}
-      <div class="settlement-section tabular">
-        <h3 class="settlement-name">{s.name}</h3>
-        <div class="meta-grid">
-          <div>Population: <strong>{s.population.toLocaleString()}</strong></div>
-          <div>Administrative Tier: <strong>{s.administrativeTier}</strong></div>
-          <div>
-            Enclosure: {s.physicalForm.wallTopology}{s.physicalForm.terrainFeatures.length
-              ? ` (${s.physicalForm.terrainFeatures.join(', ')})`
-              : ''}
-          </div>
-          <div>
-            Prosperity: {(s.economy.prosperity * 100).toFixed(0)}% · Inequality: {(
-              s.economy.inequality * 100
-            ).toFixed(0)}%
-          </div>
-        </div>
-
-        <h4 class="section-subtitle">Economy Sectors</h4>
-        <div class="sector-tags">
-          {#each Object.entries(s.economy.sectors) as [sec, weight] (sec)}
-            <span class="sector-chip">
-              {sec}: {((weight ?? 0) * 100).toFixed(0)}%
+      {@const settlementPolity =
+        hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
+      {@const topInstitutions = prioritizeInstitutions(s.institutions)}
+      <div class="settlement-card tabular" data-testid="inspector-settlement">
+        <div class="settlement-header">
+          <div class="settlement-title-group">
+            <span class="material-symbols-outlined city-icon" aria-hidden="true">
+              location_city
             </span>
-          {/each}
+            <strong class="settlement-name">{s.name}</strong>
+            <span class="tier-pill">{formatSlugLabel(s.administrativeTier)}</span>
+          </div>
+          <span class="pop-label">{s.population.toLocaleString('en-US')} pop.</span>
         </div>
 
-        <h4 class="section-subtitle">Institutions ({s.institutions.length})</h4>
-        <ul class="detail-list">
-          {#each s.institutions as inst (inst.id)}
-            <li>
-              <strong>{inst.kind}</strong> ({inst.scale}, {inst.distribution}{inst.fortified
-                ? ', fortified'
-                : ''}){inst.tag ? ` — ${inst.tag}` : ''}
-            </li>
-          {/each}
-        </ul>
+        {#if settlementPolity && !hit.polity}
+          <div class="settlement-polity">
+            Realm: <strong>{settlementPolity.name}</strong>
+          </div>
+        {/if}
 
-        <h4 class="section-subtitle">Wards ({s.wards.length})</h4>
-        <ul class="detail-list">
-          {#each s.wards as w (w.id)}
-            <li>
-              <strong>{w.name}</strong> — {w.landUse}, {w.wealth}, {w.density} (ring {w.enclosureRank})
-            </li>
-          {/each}
-        </ul>
+        <div class="form-line" data-testid="settlement-physical-form">
+          {formatPhysicalForm(s)}
+        </div>
+
+        <div class="wealth-row">
+          <div class="wealth-bar" title="Wealth strata: Elite / Affluent / Modest / Poor / Destitute">
+            <span
+              class="ws-elite"
+              style:width="{(s.economy.wealthShares.elite ?? 0) * 100}%"
+            ></span>
+            <span
+              class="ws-affluent"
+              style:width="{(s.economy.wealthShares.affluent ?? 0) * 100}%"
+            ></span>
+            <span
+              class="ws-modest"
+              style:width="{(s.economy.wealthShares.modest ?? 0) * 100}%"
+            ></span>
+            <span
+              class="ws-poor"
+              style:width="{(s.economy.wealthShares.poor ?? 0) * 100}%"
+            ></span>
+            <span
+              class="ws-destitute"
+              style:width="{(s.economy.wealthShares.destitute ?? 0) * 100}%"
+            ></span>
+          </div>
+          <span class="prosperity-text">
+            Prosperity {(s.economy.prosperity * 100).toFixed(0)}%
+          </span>
+        </div>
+
+        {#if s.wards.length > 0}
+          <div class="compact-group">
+            <span class="group-label">Wards ({s.wards.length}):</span>
+            <span class="group-items">
+              {s.wards
+                .slice(0, 4)
+                .map((w) => `${w.name} (${formatSlugLabel(w.landUse)})`)
+                .join(' · ')}{s.wards.length > 4 ? ` · +${s.wards.length - 4} more` : ''}
+            </span>
+          </div>
+        {/if}
+
+        {#if topInstitutions.length > 0}
+          <div class="compact-group">
+            <span class="group-label">Institutions ({s.institutions.length}):</span>
+            <div class="inst-chips">
+              {#each topInstitutions.slice(0, 6) as inst (inst.id)}
+                <span class="inst-chip">
+                  {formatSlugLabel(inst.kind)}{inst.tag ? ` (${inst.tag})` : ''}
+                </span>
+              {/each}
+              {#if topInstitutions.length > 6}
+                <span class="inst-chip more-chip">+{topInstitutions.length - 6}</span>
+              {/if}
+            </div>
+          </div>
+        {/if}
       </div>
     {/if}
-  </aside>
-{/if}
+  {:else}
+    <div class="loading-telemetry">Charting regional telemetry…</div>
+  {/if}
+</aside>
 
 <style>
-  .inspector-panel {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    width: 344px;
-    max-height: calc(100vh - 24px);
+  .inspector-card {
+    pointer-events: auto;
+    width: 340px;
+    max-width: calc(100vw - 24px);
+    max-height: 245px;
     overflow-y: auto;
-    padding: 14px 15px;
-    font-size: 12.5px;
-    line-height: 1.42;
-    z-index: 15;
+    padding: 9px 11px;
+    display: grid;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.35;
   }
 
-  .inspector-header {
+  .context-line {
     display: flex;
-    justify-content: space-between;
+    flex-wrap: wrap;
     align-items: center;
-    margin-bottom: 8px;
+    gap: 5px;
+    font-size: 12px;
   }
 
-  .panel-title {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 16px;
+  .biome-tag {
     font-weight: 600;
     color: var(--text-primary);
   }
 
-  .close-btn {
-    background: transparent;
-    color: var(--text-secondary);
-    border: 1px solid transparent;
-    border-radius: 5px;
-    width: 26px;
-    height: 26px;
+  .context-sep {
+    color: var(--text-muted);
+  }
+
+  .polity-inline {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    cursor: pointer;
+    gap: 4px;
+    min-width: 0;
   }
 
-  .close-btn:hover {
-    color: var(--text-primary);
-    background: var(--panel-elevated);
-    border-color: var(--border-subtle);
-  }
-
-  .cell-telemetry {
-    color: var(--text-secondary);
-    font-size: 11.5px;
-    margin-bottom: 9px;
-  }
-
-  .polity-card {
-    padding: 7px 9px;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    margin-bottom: 10px;
+  .polity-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    flex-shrink: 0;
   }
 
   .polity-name {
     color: var(--accent-brass);
-  }
-
-  .polity-regime {
-    color: var(--text-secondary);
-    font-size: 12px;
-    margin-left: 4px;
-  }
-
-  .settlement-section {
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 10px;
-  }
-
-  .settlement-name {
-    margin: 0 0 6px;
-    font-family: var(--font-display);
-    font-size: 16px;
-    color: var(--text-primary);
-  }
-
-  .meta-grid {
-    display: grid;
-    gap: 2.5px;
-    color: var(--text-secondary);
-  }
-
-  .meta-grid strong {
-    color: var(--text-primary);
-  }
-
-  .section-subtitle {
-    margin: 12px 0 5px;
-    font-size: 12px;
     font-weight: 600;
-    color: var(--accent-brass);
   }
 
-  .sector-tags {
+  .polity-regime,
+  .unclaimed-label {
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+
+  .telemetry-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  abbr.metric-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    text-decoration: none;
+    border-bottom: 1px dotted rgba(148, 163, 184, 0.45);
+    padding-bottom: 1px;
+    cursor: help;
+    pointer-events: auto;
+    font-variant-numeric: tabular-nums;
+  }
+
+  abbr.metric-chip .material-symbols-outlined {
+    color: var(--accent-brass);
+    font-size: 14px;
+  }
+
+  .linear-features {
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
   }
 
-  .sector-chip {
-    background: var(--panel-elevated);
-    border: 1px solid var(--border-subtle);
-    color: var(--text-primary);
+  .feature-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 2px 7px;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-subtle);
     border-radius: 4px;
     font-size: 11px;
+    color: var(--text-primary);
   }
 
-  .detail-list {
-    margin: 0;
-    padding-left: 16px;
+  .feature-badge .material-symbols-outlined {
+    font-size: 13.5px;
+    color: var(--accent-sage);
+  }
+
+  .settlement-card {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 7px;
     display: grid;
-    gap: 3px;
+    gap: 5px;
+  }
+
+  .settlement-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .settlement-title-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .city-icon {
+    color: var(--accent-brass);
+    font-size: 15px;
+  }
+
+  .settlement-name {
+    font-family: var(--font-display);
+    font-size: 14.5px;
+    color: var(--text-primary);
+  }
+
+  .tier-pill {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
+    border: 1px solid rgba(212, 180, 117, 0.35);
+    border-radius: 999px;
+    padding: 0.5px 6px;
+  }
+
+  .pop-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .settlement-polity,
+  .form-line {
+    font-size: 11px;
     color: var(--text-secondary);
   }
 
-  .detail-list strong {
+  .wealth-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .wealth-bar {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .ws-elite {
+    background: #e5c67b;
+  }
+  .ws-affluent {
+    background: #9fc08e;
+  }
+  .ws-modest {
+    background: #6c93b8;
+  }
+  .ws-poor {
+    background: #8e7968;
+  }
+  .ws-destitute {
+    background: #594b47;
+  }
+
+  .prosperity-text {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .compact-group {
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: grid;
+    gap: 3px;
+  }
+
+  .group-label {
+    font-weight: 600;
     color: var(--text-primary);
+  }
+
+  .group-items {
+    line-height: 1.3;
+  }
+
+  .inst-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .inst-chip {
+    background: var(--panel-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 10.5px;
+  }
+
+  .more-chip {
+    color: var(--text-secondary);
+  }
+
+  .loading-telemetry {
+    color: var(--text-secondary);
+    font-size: 11.5px;
   }
 </style>

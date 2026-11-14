@@ -1,69 +1,155 @@
 import {
-  degToRad,
+  CANONICAL_LANDMASS_TEMPLATES,
+  CLIMATE_BAND_IDS,
+  DEFAULT_TARGET_CELL_COUNT,
   EARTH_RADIUS_METERS,
   lonLatToMercatorNormalized,
-  type CANONICAL_LANDMASS_TEMPLATES,
+  MAP_FORMAT_IDS,
+  MAP_ORIENTATIONS,
+  MAX_MAP_WIDTH_KM,
+  MAX_MERCATOR_LAT,
+  MIN_MAP_WIDTH_KM,
+  type ClimateBandId,
+  type LandmassTemplate,
+  type MapFormatId,
+  type MapOrientation,
   type Settlement,
 } from '@fantasy-maps/core';
-import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import { BUILT_IN_STYLES, type MapStyleSpec } from '@fantasy-maps/renderer';
 
-export const SCALE_STEPS_METERS = [
-  5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000,
-  500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000,
-] as const;
+export const DISTANCE_UNITS = ['metric', 'imperial'] as const;
+export type DistanceUnit = (typeof DISTANCE_UNITS)[number];
+
+export const TEMPERATURE_UNITS = ['celsius', 'fahrenheit'] as const;
+export type TemperatureUnit = (typeof TEMPERATURE_UNITS)[number];
+
+const FEET_PER_METER = 3.28084;
+const FEET_PER_MILE = 5280;
+const MM_PER_INCH = 25.4;
+const MILES_PER_KM = 0.621371;
+
+export function formatElevation(meters: number, unit: DistanceUnit = 'metric'): string {
+  if (unit === 'imperial') {
+    const ft = Math.round(meters * FEET_PER_METER) || 0;
+    return `${ft.toLocaleString('en-US')} ft`;
+  }
+  const m = Math.round(meters) || 0;
+  return `${m.toLocaleString('en-US')} m`;
+}
+
+export function formatTemperature(celsius: number, unit: TemperatureUnit = 'celsius'): string {
+  const raw = unit === 'fahrenheit' ? (celsius * 9) / 5 + 32 : celsius;
+  const fixed = Math.abs(raw) < 0.05 ? '0.0' : raw.toFixed(1);
+  return unit === 'fahrenheit' ? `${fixed}°F` : `${fixed}°C`;
+}
+
+export function formatPrecipitation(mmPerYear: number, unit: DistanceUnit = 'metric'): string {
+  if (unit === 'imperial') {
+    const inches = Math.max(0, mmPerYear) / MM_PER_INCH;
+    return `${inches.toFixed(1)} in/yr`;
+  }
+  const mm = Math.round(Math.max(0, mmPerYear)) || 0;
+  return `${mm.toLocaleString('en-US')} mm/yr`;
+}
+
+export function formatMapWidth(km: number, unit: DistanceUnit = 'metric'): string {
+  if (unit === 'imperial') {
+    const mi = Math.round(km * MILES_PER_KM) || 0;
+    return `${mi.toLocaleString('en-US')} mi`;
+  }
+  const roundedKm = Math.round(km) || 0;
+  return `${roundedKm.toLocaleString('en-US')} km`;
+}
+
+export function formatTemperatureOffsetOption(
+  offsetC: number,
+  unit: TemperatureUnit = 'celsius',
+): string {
+  if (offsetC === 0) return 'Standard';
+  const delta = unit === 'fahrenheit' ? Math.round((offsetC * 9) / 5) : Math.round(offsetC);
+  const unitSuffix = unit === 'fahrenheit' ? '°F' : '°C';
+  if (delta < 0) return `Cool ${delta}${unitSuffix}`;
+  return `Warm +${delta}${unitSuffix}`;
+}
+
+export function formatSlugLabel(slug: string): string {
+  return slug
+    .split('-')
+    .map((part) => (part.length > 0 ? part[0]!.toUpperCase() + part.slice(1) : part))
+    .join(' ');
+}
+
+function snap125Floor(maxVal: number): number {
+  if (!(maxVal > 0)) return 1;
+  const exp = Math.floor(Math.log10(maxVal));
+  const pow10 = 10 ** exp;
+  const norm = maxVal / pow10;
+  if (norm >= 5) return 5 * pow10;
+  if (norm >= 2) return 2 * pow10;
+  return 1 * pow10;
+}
 
 export interface ScaleBarMetrics {
   metersPerPx: number;
   snappedMeters: number;
+  widthPx: number;
   barWidthPx: number;
   label: string;
+  unit: DistanceUnit;
 }
 
 export function computeScaleBar(
-  centerLat: number,
   zoom: number,
+  maxBarPx: number = 120,
   planetRadiusMeters: number = EARTH_RADIUS_METERS,
+  unit: DistanceUnit = 'metric',
 ): ScaleBarMetrics {
-  const safeLat = Math.max(-85, Math.min(85, centerLat));
-  const metersPerPx =
-    (Math.cos(degToRad(safeLat)) * 2 * Math.PI * planetRadiusMeters) / (512 * 2 ** zoom);
+  const safeZoom = Math.max(0, Math.min(22, zoom));
+  const safeMaxPx = Math.max(40, maxBarPx);
+  const metersPerPx = (2 * Math.PI * planetRadiusMeters) / (512 * 2 ** safeZoom);
+  const maxMeters = metersPerPx * safeMaxPx;
 
-  let bestMeters: number = SCALE_STEPS_METERS[0];
-  let bestInRangeScore = Number.POSITIVE_INFINITY;
-  let foundInRange = false;
-
-  for (const step of SCALE_STEPS_METERS) {
-    const px = Math.round(step / metersPerPx);
-    if (px >= 65 && px <= 145) {
-      const score = Math.abs(px - 105);
-      if (!foundInRange || score < bestInRangeScore) {
-        foundInRange = true;
-        bestInRangeScore = score;
-        bestMeters = step;
-      }
+  if (unit === 'imperial') {
+    const maxFeet = maxMeters * FEET_PER_METER;
+    if (maxFeet < FEET_PER_MILE) {
+      const snappedFeet = Math.max(1, Math.round(snap125Floor(maxFeet)));
+      const snappedMeters = snappedFeet / FEET_PER_METER;
+      const widthPx = Math.max(1, Math.round(snappedMeters / metersPerPx));
+      return {
+        metersPerPx,
+        snappedMeters,
+        widthPx,
+        barWidthPx: widthPx,
+        label: `${snappedFeet} ft`,
+        unit,
+      };
     }
+
+    const maxMiles = maxFeet / FEET_PER_MILE;
+    const snappedMiles = Math.max(1, Math.round(snap125Floor(maxMiles)));
+    const snappedMeters = (snappedMiles * FEET_PER_MILE) / FEET_PER_METER;
+    const widthPx = Math.max(1, Math.round(snappedMeters / metersPerPx));
+    return {
+      metersPerPx,
+      snappedMeters,
+      widthPx,
+      barWidthPx: widthPx,
+      label: `${snappedMiles} mi`,
+      unit,
+    };
   }
 
-  if (!foundInRange) {
-    let bestBoundaryDist = Number.POSITIVE_INFINITY;
-    for (const step of SCALE_STEPS_METERS) {
-      const px = step / metersPerPx;
-      const dist = px < 65 ? 65 - px : px > 145 ? px - 145 : 0;
-      if (dist < bestBoundaryDist) {
-        bestBoundaryDist = dist;
-        bestMeters = step;
-      }
-    }
-  }
-
-  const barWidthPx = Math.max(40, Math.round(bestMeters / metersPerPx));
-  const label = bestMeters >= 1000 ? `${bestMeters / 1000} km` : `${bestMeters} m`;
+  const snappedMeters = Math.max(1, Math.round(snap125Floor(maxMeters)));
+  const widthPx = Math.max(1, Math.round(snappedMeters / metersPerPx));
+  const label = snappedMeters >= 1000 ? `${snappedMeters / 1000} km` : `${snappedMeters} m`;
 
   return {
     metersPerPx,
-    snappedMeters: bestMeters,
-    barWidthPx,
+    snappedMeters,
+    widthPx,
+    barWidthPx: widthPx,
     label,
+    unit,
   };
 }
 
@@ -99,8 +185,20 @@ export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
   { id: 'taklamakan', label: 'Taklamakan' },
 ] as const;
 
+export type CartographicOverlayId =
+  | 'polities'
+  | 'borders'
+  | 'biomes'
+  | 'terrain'
+  | 'rivers'
+  | 'routes'
+  | 'labels'
+  | 'trains'
+  | 'airships'
+  | 'teleportation';
+
 export interface CartographicOverlayDef {
-  id: 'polities' | 'borders' | 'biomes' | 'terrain' | 'rivers' | 'routes' | 'labels';
+  id: CartographicOverlayId;
   label: string;
   inputId: string;
   inputName: string;
@@ -114,7 +212,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     label: 'Political Realms',
     inputId: 'overlay-toggle-polities',
     inputName: 'overlayPolities',
-    testId: 'layer-toggle-polities',
+    testId: 'overlay-toggle-polities',
     layerIds: ['polities'],
   },
   {
@@ -122,15 +220,15 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     label: 'Realm Borders',
     inputId: 'overlay-toggle-borders',
     inputName: 'overlayBorders',
-    testId: 'layer-toggle-borders',
+    testId: 'overlay-toggle-borders',
     layerIds: ['borders'],
   },
   {
     id: 'biomes',
-    label: 'Biome Regions',
+    label: 'Biomes',
     inputId: 'overlay-toggle-biomes',
     inputName: 'overlayBiomes',
-    testId: 'layer-toggle-biomes',
+    testId: 'overlay-toggle-biomes',
     layerIds: ['biomes'],
   },
   {
@@ -138,15 +236,15 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     label: 'Relief Shading',
     inputId: 'overlay-toggle-terrain',
     inputName: 'overlayTerrain',
-    testId: 'layer-toggle-terrain',
+    testId: 'overlay-toggle-terrain',
     layerIds: ['terrain'],
   },
   {
     id: 'rivers',
-    label: 'Rivers',
+    label: 'Rivers & Lakes',
     inputId: 'overlay-toggle-rivers',
     inputName: 'overlayRivers',
-    testId: 'layer-toggle-rivers',
+    testId: 'overlay-toggle-rivers',
     layerIds: ['rivers'],
   },
   {
@@ -154,7 +252,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     label: 'Roads & Sea Lanes',
     inputId: 'overlay-toggle-routes',
     inputName: 'overlayRoutes',
-    testId: 'layer-toggle-routes',
+    testId: 'overlay-toggle-routes',
     layerIds: ['routes'],
   },
   {
@@ -162,8 +260,32 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     label: 'Settlements & Labels',
     inputId: 'overlay-toggle-labels',
     inputName: 'overlayLabels',
-    testId: 'layer-toggle-labels',
+    testId: 'overlay-toggle-labels',
     layerIds: ['settlements', 'labels'],
+  },
+  {
+    id: 'trains',
+    label: 'Trains & Railways',
+    inputId: 'overlay-toggle-trains',
+    inputName: 'overlayTrains',
+    testId: 'overlay-toggle-trains',
+    layerIds: ['rails'],
+  },
+  {
+    id: 'airships',
+    label: 'Airship Skyways',
+    inputId: 'overlay-toggle-airships',
+    inputName: 'overlayAirships',
+    testId: 'overlay-toggle-airships',
+    layerIds: ['airships'],
+  },
+  {
+    id: 'teleportation',
+    label: 'Teleportation Circles',
+    inputId: 'overlay-toggle-teleportation',
+    inputName: 'overlayTeleportation',
+    testId: 'overlay-toggle-teleportation',
+    layerIds: ['teleportation'],
   },
 ] as const;
 
@@ -204,6 +326,207 @@ export function applyOverlayVisibility(
   return mutated;
 }
 
+export interface CameraBookmark {
+  lat: number;
+  lon: number;
+  z: number;
+}
+
+export interface StudioUrlParams {
+  seed?: number;
+  seedLocked?: boolean;
+  template?: LandmassTemplate;
+  formatId?: MapFormatId;
+  orientation?: MapOrientation;
+  mapWidthKm?: number;
+  climateBand?: ClimateBandId;
+  temperatureOffsetC?: number;
+  styleId?: string;
+  distanceUnit?: DistanceUnit;
+  tempUnit?: TemperatureUnit;
+  targetCellCount?: number;
+  camera?: CameraBookmark;
+}
+
+const VALID_TEMPLATES = new Set<string>(CANONICAL_LANDMASS_TEMPLATES);
+const VALID_FORMATS = new Set<string>(MAP_FORMAT_IDS);
+const VALID_ORIENTATIONS = new Set<string>(MAP_ORIENTATIONS);
+const VALID_CLIMATES = new Set<string>(CLIMATE_BAND_IDS);
+const VALID_STYLES = new Set<string>(BUILT_IN_STYLES.map((s) => s.id));
+const VALID_DISTANCE_UNITS = new Set<string>(DISTANCE_UNITS);
+const VALID_TEMP_UNITS = new Set<string>(TEMPERATURE_UNITS);
+
+export function parseStudioUrlParams(search: string): StudioUrlParams {
+  const raw = search.startsWith('?') ? search.slice(1) : search;
+  const params = new URLSearchParams(raw);
+  const out: StudioUrlParams = {};
+
+  const seedRaw = params.get('seed');
+  if (seedRaw !== null && /^\d+$/.test(seedRaw)) {
+    const n = Number(seedRaw);
+    if (Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff) {
+      out.seed = n >>> 0;
+    }
+  }
+
+  const lockedRaw = params.get('locked');
+  if (lockedRaw === '1' || lockedRaw === 'true') {
+    out.seedLocked = true;
+  } else if (lockedRaw === '0' || lockedRaw === 'false') {
+    out.seedLocked = false;
+  }
+
+  const tplRaw = params.get('tpl');
+  if (tplRaw && VALID_TEMPLATES.has(tplRaw)) {
+    out.template = tplRaw as LandmassTemplate;
+  }
+
+  const fmtRaw = params.get('fmt');
+  if (fmtRaw && VALID_FORMATS.has(fmtRaw)) {
+    out.formatId = fmtRaw as MapFormatId;
+  }
+
+  const orientRaw = params.get('orient');
+  if (orientRaw && VALID_ORIENTATIONS.has(orientRaw)) {
+    out.orientation = orientRaw as MapOrientation;
+  }
+
+  const widthRaw = params.get('width');
+  if (widthRaw !== null && widthRaw.trim() !== '') {
+    const w = Number(widthRaw);
+    if (Number.isFinite(w) && w >= MIN_MAP_WIDTH_KM && w <= MAX_MAP_WIDTH_KM) {
+      out.mapWidthKm = Math.round(w);
+    }
+  }
+
+  const climateRaw = params.get('climate');
+  if (climateRaw && VALID_CLIMATES.has(climateRaw)) {
+    out.climateBand = climateRaw as ClimateBandId;
+  }
+
+  const tempRaw = params.get('temp');
+  if (tempRaw !== null && tempRaw.trim() !== '') {
+    const t = Number(tempRaw);
+    if (Number.isFinite(t) && t >= -20 && t <= 20) {
+      out.temperatureOffsetC = Math.round(t * 10) / 10;
+    }
+  }
+
+  const styleRaw = params.get('style');
+  if (styleRaw && VALID_STYLES.has(styleRaw)) {
+    out.styleId = styleRaw;
+  }
+
+  const dunitRaw = params.get('dunit');
+  if (dunitRaw && VALID_DISTANCE_UNITS.has(dunitRaw)) {
+    out.distanceUnit = dunitRaw as DistanceUnit;
+  }
+
+  const tunitRaw = params.get('tunit');
+  if (tunitRaw && VALID_TEMP_UNITS.has(tunitRaw)) {
+    out.tempUnit = tunitRaw as TemperatureUnit;
+  }
+
+  const cellsRaw = params.get('cells');
+  if (cellsRaw !== null && /^\d+$/.test(cellsRaw)) {
+    const c = Number(cellsRaw);
+    if (Number.isSafeInteger(c) && c >= 1000 && c <= 200_000) {
+      out.targetCellCount = c;
+    }
+  }
+
+  const latRaw = params.get('lat');
+  const lonRaw = params.get('lon');
+  const zRaw = params.get('z');
+  if (
+    latRaw !== null &&
+    lonRaw !== null &&
+    zRaw !== null &&
+    latRaw.trim() !== '' &&
+    lonRaw.trim() !== '' &&
+    zRaw.trim() !== ''
+  ) {
+    const lat = Number(latRaw);
+    const lon = Number(lonRaw);
+    const z = Number(zRaw);
+    if (
+      Number.isFinite(lat) &&
+      lat >= -MAX_MERCATOR_LAT &&
+      lat <= MAX_MERCATOR_LAT &&
+      Number.isFinite(lon) &&
+      lon >= -180 &&
+      lon <= 180 &&
+      Number.isFinite(z) &&
+      z >= 1 &&
+      z <= 20
+    ) {
+      out.camera = { lat, lon, z };
+    }
+  }
+
+  return out;
+}
+
+export function serializeStudioUrlParams(state: StudioUrlParams): string {
+  const params = new URLSearchParams();
+
+  if (state.seed !== undefined && Number.isFinite(state.seed)) {
+    params.set('seed', String(Math.trunc(state.seed) >>> 0));
+  }
+  if (state.seedLocked) {
+    params.set('locked', '1');
+  }
+  if (state.template && VALID_TEMPLATES.has(state.template)) {
+    params.set('tpl', state.template);
+  }
+  if (state.formatId && VALID_FORMATS.has(state.formatId)) {
+    params.set('fmt', state.formatId);
+  }
+  if (state.orientation && VALID_ORIENTATIONS.has(state.orientation)) {
+    params.set('orient', state.orientation);
+  }
+  if (state.mapWidthKm !== undefined && Number.isFinite(state.mapWidthKm)) {
+    params.set('width', String(Math.round(state.mapWidthKm)));
+  }
+  if (state.climateBand && VALID_CLIMATES.has(state.climateBand)) {
+    params.set('climate', state.climateBand);
+  }
+  if (state.temperatureOffsetC !== undefined && Number.isFinite(state.temperatureOffsetC)) {
+    params.set('temp', String(state.temperatureOffsetC));
+  }
+  if (state.styleId && VALID_STYLES.has(state.styleId)) {
+    params.set('style', state.styleId);
+  }
+  if (state.distanceUnit && VALID_DISTANCE_UNITS.has(state.distanceUnit)) {
+    params.set('dunit', state.distanceUnit);
+  }
+  if (state.tempUnit && VALID_TEMP_UNITS.has(state.tempUnit)) {
+    params.set('tunit', state.tempUnit);
+  }
+  if (
+    state.targetCellCount !== undefined &&
+    Number.isFinite(state.targetCellCount) &&
+    state.targetCellCount !== DEFAULT_TARGET_CELL_COUNT
+  ) {
+    params.set('cells', String(Math.round(state.targetCellCount)));
+  }
+  if (
+    state.camera &&
+    Number.isFinite(state.camera.lat) &&
+    Number.isFinite(state.camera.lon) &&
+    Number.isFinite(state.camera.z)
+  ) {
+    const safeLat = Math.max(-MAX_MERCATOR_LAT, Math.min(MAX_MERCATOR_LAT, state.camera.lat));
+    const safeLon = Math.max(-180, Math.min(180, state.camera.lon));
+    const safeZ = Math.max(1, Math.min(20, state.camera.z));
+    params.set('lat', safeLat.toFixed(4));
+    params.set('lon', safeLon.toFixed(4));
+    params.set('z', safeZ.toFixed(2));
+  }
+
+  return params.toString();
+}
+
 export interface ScreenCameraSnapshot {
   centerLon: number;
   centerLat: number;
@@ -226,7 +549,7 @@ export function projectLonLatToScreen(
 export function pickCanvasInspectableSettlement(
   settlements: readonly Settlement[],
   camera: ScreenCameraSnapshot,
-  safeLeftPx: number = 336,
+  safeLeftPx: number = 360,
 ): Settlement | null {
   if (settlements.length === 0) return null;
   const isUnobstructed = (s: Settlement): boolean => {
@@ -241,8 +564,8 @@ export function pickCanvasInspectableSettlement(
   const capitals = settlements.filter((s) => s.administrativeTier === 'capital');
   return (
     capitals.find(isUnobstructed) ??
-    capitals[0] ??
     settlements.find(isUnobstructed) ??
+    capitals[0] ??
     settlements[0] ??
     null
   );

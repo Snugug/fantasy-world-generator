@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Fantasy Maps — Cartography Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,400,0,0"
+    />
     <link
       rel="icon"
       href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231b222c'/><path d='M6 22 L13 10 L19 18 L23 13 L27 22 Z' fill='%23d4b475'/></svg>"
@@ -18,16 +24,16 @@
         --border-subtle: #2b3444;
         --border-strong: #3d495e;
         --text-primary: #efe9dc;
-        --text-secondary: #b9b1a0;
-        --text-muted: #8b8579;
+        --text-secondary: #c4bcac;
+        --text-muted: #9d9688;
         --accent-brass: #d4b475;
         --accent-brass-strong: #e2c589;
         --accent-brass-ink: #17130c;
-        --accent-sage: #9ab88a;
-        --danger-bg: rgba(168, 66, 66, 0.2);
+        --accent-sage: #9fc08e;
+        --danger-bg: rgba(168, 66, 66, 0.22);
         --danger-border: #c45c5c;
-        --danger-text: #f3c6b6;
-        --scrollbar-thumb: #4a566d;
+        --danger-text: #f5cec0;
+        --scrollbar-thumb: #53617a;
         --scrollbar-track: #151a22;
         --font-display: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
         --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -69,35 +75,63 @@
       button:focus-visible,
       input:focus-visible,
       select:focus-visible,
-      textarea:focus-visible {
+      textarea:focus-visible,
+      [tabindex]:focus-visible {
         outline: 2px solid var(--accent-brass);
         outline-offset: 2px;
+      }
+
+      .material-symbols-outlined {
+        font-family: 'Material Symbols Outlined';
+        font-weight: normal;
+        font-style: normal;
+        font-size: 15px;
+        display: inline-block;
+        width: 1em;
+        height: 1em;
+        line-height: 1;
+        letter-spacing: normal;
+        text-transform: none;
+        white-space: nowrap;
+        word-wrap: normal;
+        direction: ltr;
+        overflow: hidden;
+        vertical-align: -0.15em;
+        user-select: none;
+        flex-shrink: 0;
+        -webkit-font-smoothing: antialiased;
       }
 
       .studio-panel {
         background: var(--panel-bg);
         border: 1px solid var(--border-subtle);
         border-radius: 10px;
-        box-shadow: 0 10px 28px rgba(5, 8, 13, 0.46);
+        box-shadow: 0 10px 28px rgba(5, 8, 13, 0.48);
         backdrop-filter: blur(8px);
       }
 
-      .studio-scroller {
-        scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      .studio-scroller::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
       }
 
-      @supports not (scrollbar-color: auto) {
-        .studio-scroller::-webkit-scrollbar {
-          width: 10px;
-          height: 10px;
-        }
-        .studio-scroller::-webkit-scrollbar-thumb {
-          background: var(--scrollbar-thumb);
-          border-radius: 5px;
-        }
-        .studio-scroller::-webkit-scrollbar-track {
-          background: var(--scrollbar-track);
-        }
+      .studio-scroller::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+
+      .studio-scroller::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      .studio-scroller::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.28);
+        border-radius: 999px;
+      }
+
+      .studio-scroller::-webkit-scrollbar-thumb:hover {
+        background: rgba(212, 180, 117, 0.55);
       }
 
       .tabular {
@@ -108,7 +142,7 @@
         -webkit-appearance: none;
         appearance: none;
         width: 100%;
-        height: 20px;
+        height: 22px;
         background: transparent;
         cursor: pointer;
         margin: 0;

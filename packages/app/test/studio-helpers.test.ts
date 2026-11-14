@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   CANONICAL_LANDMASS_TEMPLATES,
+  CLIMATE_BAND_IDS,
+  computeWorldBounds,
+  EARTH_RADIUS_METERS,
   MAP_ASPECT_IDS,
   MAP_ASPECT_PRESETS,
-  computeBoundsForAspect,
+  MAP_FORMAT_IDS,
+  resolveAspectId,
   type Settlement,
 } from '@fantasy-maps/core';
 import {
@@ -17,12 +21,19 @@ import {
   applyOverlayVisibility,
   CARTOGRAPHIC_OVERLAYS,
   computeScaleBar,
+  formatElevation,
+  formatMapWidth,
+  formatPrecipitation,
+  formatTemperature,
   isOverlayChecked,
   LANDMASS_TEMPLATE_OPTIONS,
+  parseStudioUrlParams,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
+  serializeStudioUrlParams,
   styleUsesTimeUniform,
+  type StudioUrlParams,
 } from '../src/lib/studioHelpers.js';
 
 function getHypsometricFixture(): MapStyleSpec {
@@ -48,28 +59,188 @@ function getHypsometricFixture(): MapStyleSpec {
   };
 }
 
-describe('Scale bar calculation (ScaleHud)', () => {
-  it('computes snapped 1-2-5 cartographic scale from centerLat and zoom only', () => {
-    const atCenter = computeScaleBar(41.0, 4.2);
-    expect(atCenter.label).toMatch(/^\d+ (m|km)$/);
-    expect(atCenter.barWidthPx).toBeGreaterThanOrEqual(60);
-    expect(atCenter.barWidthPx).toBeLessThanOrEqual(160);
-    expect(atCenter.barWidthPx).toBe(Math.round(atCenter.snappedMeters / atCenter.metersPerPx));
+function getStyleWithTransitFixture(): MapStyleSpec {
+  const base = structuredClone(CLEAN_ATLAS_STYLE);
+  for (const id of ['rails', 'airships', 'teleportation']) {
+    if (!base.layers.some((l) => l.id === id)) {
+      base.layers.push({
+        id,
+        source: id,
+        primitive: 'line',
+        visible: false,
+      });
+    }
+  }
+  return base;
+}
 
-    const zoomedIn = computeScaleBar(41.0, 8.5);
-    expect(zoomedIn.snappedMeters).toBeLessThan(atCenter.snappedMeters);
-    expect(zoomedIn.label).toMatch(/^\d+ (m|km)$/);
+describe('Unit formatters (Metric vs Imperial, Celsius vs Fahrenheit)', () => {
+  it('formats elevation in meters and feet', () => {
+    expect(formatElevation(1420, 'metric')).toBe('1,420 m');
+    expect(formatElevation(1420, 'imperial')).toBe('4,659 ft');
+    expect(formatElevation(0, 'metric')).toBe('0 m');
+    expect(formatElevation(0, 'imperial')).toBe('0 ft');
+    expect(formatElevation(-100, 'metric')).toBe('-100 m');
+    expect(formatElevation(-100, 'imperial')).toBe('-328 ft');
   });
 
-  it('uses clean 1-2-5 * 10^n distances across wide zoom range', () => {
-    const validSteps = new Set([
-      5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000,
-      500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000,
-    ]);
-    for (let z = 2.5; z <= 12; z += 0.35) {
-      const res = computeScaleBar(41.0, z);
-      expect(validSteps.has(res.snappedMeters)).toBe(true);
+  it('formats temperature in °C and °F to 1 decimal place', () => {
+    expect(formatTemperature(14.2, 'celsius')).toBe('14.2°C');
+    expect(formatTemperature(14.2, 'fahrenheit')).toBe('57.6°F');
+    expect(formatTemperature(0, 'celsius')).toBe('0.0°C');
+    expect(formatTemperature(0, 'fahrenheit')).toBe('32.0°F');
+    expect(formatTemperature(-5, 'fahrenheit')).toBe('23.0°F');
+  });
+
+  it('formats annual precipitation in mm/yr and in/yr', () => {
+    expect(formatPrecipitation(840, 'metric')).toBe('840 mm/yr');
+    expect(formatPrecipitation(1450, 'metric')).toBe('1,450 mm/yr');
+    expect(formatPrecipitation(840, 'imperial')).toBe('33.1 in/yr');
+    expect(formatPrecipitation(254, 'imperial')).toBe('10.0 in/yr');
+  });
+
+  it('formats map width in km and miles', () => {
+    expect(formatMapWidth(3200, 'metric')).toBe('3,200 km');
+    expect(formatMapWidth(3200, 'imperial')).toBe('1,988 mi');
+    expect(formatMapWidth(500, 'metric')).toBe('500 km');
+    expect(formatMapWidth(500, 'imperial')).toBe('311 mi');
+  });
+});
+
+describe('Scale bar calculation (ScaleHud)', () => {
+  it('computes snapped 1-2-5 metric scale from zoom-only equatorial ground resolution', () => {
+    const atOverview = computeScaleBar(4.2, 120, EARTH_RADIUS_METERS, 'metric');
+    expect(atOverview.label).toMatch(/^\d+ (m|km)$/);
+    expect(atOverview.widthPx).toBeGreaterThanOrEqual(45);
+    expect(atOverview.widthPx).toBeLessThanOrEqual(120);
+    expect(atOverview.barWidthPx).toBe(atOverview.widthPx);
+    expect(atOverview.widthPx).toBe(Math.round(atOverview.snappedMeters / atOverview.metersPerPx));
+
+    // Exact spherical equatorial resolution (zoom-only, independent of any latitude)
+    const expectedEquatorialMpp = (2 * Math.PI * EARTH_RADIUS_METERS) / (512 * 2 ** 4.2);
+    expect(atOverview.metersPerPx).toBeCloseTo(expectedEquatorialMpp, 6);
+
+    const zoomedIn = computeScaleBar(14.5, 120, EARTH_RADIUS_METERS, 'metric');
+    expect(zoomedIn.snappedMeters).toBeLessThan(1000);
+    expect(zoomedIn.label).toMatch(/^\d+ m$/);
+  });
+
+  it('uses clean 1-2-5 * 10^n distances across wide zoom range in both metric and imperial', () => {
+    const is125Step = (n: number): boolean => {
+      const exp = Math.floor(Math.log10(n) + 1e-9);
+      const mantissa = Math.round((n / 10 ** exp) * 1000) / 1000;
+      return mantissa === 1 || mantissa === 2 || mantissa === 5;
+    };
+
+    for (let z = 2.0; z <= 17.0; z += 0.45) {
+      const metric = computeScaleBar(z, 120, EARTH_RADIUS_METERS, 'metric');
+      const [mNumStr, mUnit] = metric.label.split(' ');
+      expect(['m', 'km']).toContain(mUnit);
+      expect(is125Step(Number(mNumStr))).toBe(true);
+      expect(metric.widthPx).toBeGreaterThanOrEqual(45);
+      expect(metric.widthPx).toBeLessThanOrEqual(120);
+
+      const imperial = computeScaleBar(z, 120, EARTH_RADIUS_METERS, 'imperial');
+      const [iNumStr, iUnit] = imperial.label.split(' ');
+      expect(['ft', 'mi']).toContain(iUnit);
+      const iVal = Number(iNumStr);
+      expect(is125Step(iVal)).toBe(true);
+      expect(imperial.widthPx).toBeGreaterThanOrEqual(45);
+      expect(imperial.widthPx).toBeLessThanOrEqual(120);
+
+      // Verify exact widthPx corresponds to snapped ft / mi converted back to meters
+      const expectedFeet = iUnit === 'mi' ? iVal * 5280 : iVal;
+      const expectedMeters = expectedFeet / 3.28084;
+      expect(imperial.widthPx).toBe(Math.round(expectedMeters / imperial.metersPerPx));
     }
+  });
+
+  it('switches imperial scale bar from miles at regional zoom to feet at street zoom', () => {
+    const regional = computeScaleBar(5.0, 120, EARTH_RADIUS_METERS, 'imperial');
+    expect(regional.label).toMatch(/^\d+ mi$/);
+
+    const street = computeScaleBar(15.0, 120, EARTH_RADIUS_METERS, 'imperial');
+    expect(street.label).toMatch(/^\d+ ft$/);
+  });
+});
+
+describe('URL query parameter parsing & serialization', () => {
+  it('roundtrips full studio state and camera bookmark cleanly', () => {
+    const full: StudioUrlParams = {
+      seed: 482910,
+      seedLocked: true,
+      template: 'mediterranean',
+      formatId: 'a4',
+      orientation: 'portrait',
+      mapWidthKm: 4800,
+      climateBand: 'subtropical',
+      temperatureOffsetC: -5,
+      styleId: 'fantasy-parchment',
+      distanceUnit: 'imperial',
+      tempUnit: 'fahrenheit',
+      camera: {
+        lat: 36.8421,
+        lon: -14.25,
+        z: 7.35,
+      },
+    };
+
+    const query = serializeStudioUrlParams(full);
+    expect(query).toContain('seed=482910');
+    expect(query).toContain('locked=1');
+    expect(query).toContain('tpl=mediterranean');
+    expect(query).toContain('fmt=a4');
+    expect(query).toContain('orient=portrait');
+    expect(query).toContain('width=4800');
+    expect(query).toContain('climate=subtropical');
+    expect(query).toContain('temp=-5');
+    expect(query).toContain('style=fantasy-parchment');
+    expect(query).toContain('dunit=imperial');
+    expect(query).toContain('tunit=fahrenheit');
+    expect(query).toContain('lat=36.8421');
+    expect(query).toContain('lon=-14.2500');
+    expect(query).toContain('z=7.35');
+
+    const parsed = parseStudioUrlParams(`?${query}`);
+    expect(parsed).toEqual(full);
+  });
+
+  it('omits locked=1 and camera params when unlocked and unbookmarked', () => {
+    const state: StudioUrlParams = {
+      seed: 2026,
+      seedLocked: false,
+      template: 'continents',
+      formatId: '16:9',
+      orientation: 'landscape',
+      mapWidthKm: 3200,
+      climateBand: 'temperate',
+      temperatureOffsetC: 0,
+      styleId: 'clean-atlas',
+      distanceUnit: 'metric',
+      tempUnit: 'celsius',
+    };
+    const query = serializeStudioUrlParams(state);
+    expect(query).not.toContain('locked=');
+    expect(query).not.toContain('lat=');
+    expect(query).not.toContain('lon=');
+    expect(query).not.toContain('z=');
+
+    const parsed = parseStudioUrlParams(query);
+    expect(parsed.seed).toBe(2026);
+    expect(parsed.seedLocked).toBeUndefined();
+    expect(parsed.camera).toBeUndefined();
+  });
+
+  it('gracefully ignores malformed, out-of-range, or unknown query parameters', () => {
+    const malformed =
+      '?seed=-99&tpl=atlantis&fmt=square&orient=diagonal&width=999999&climate=martian&temp=999&style=neon&dunit=furlongs&tunit=kelvin&lat=120&lon=10&z=5';
+    const parsed = parseStudioUrlParams(malformed);
+    expect(parsed).toEqual({});
+
+    // Partial camera params (missing z) should not create partial camera bookmark
+    const partialCam = parseStudioUrlParams('?seed=12345&lat=41.0000&lon=2.0000');
+    expect(partialCam.seed).toBe(12345);
+    expect(partialCam.camera).toBeUndefined();
   });
 });
 
@@ -88,42 +259,57 @@ describe('Deterministic seed rolling', () => {
   });
 });
 
-describe('Canonical landmass templates & map aspect presets', () => {
-  it('exposes all 14 canonical Azgaar landmass templates with cartographic labels', () => {
+describe('Canonical landmass templates, formats, orientations & climate bounds', () => {
+  it('exposes all 14 canonical landmass templates with cartographic labels', () => {
     expect(LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id)).toEqual([...CANONICAL_LANDMASS_TEMPLATES]);
-    expect(LANDMASS_TEMPLATE_OPTIONS.map((o) => o.label)).toEqual([
-      'Continents',
-      'Old World',
-      'Pangea',
-      'Archipelago',
-      'Shattered',
-      'Fractious',
-      'Mediterranean',
-      'Peninsula',
-      'Isthmus',
-      'High Island',
-      'Low Island',
-      'Volcano',
-      'Atoll',
-      'Taklamakan',
+    expect(MAP_FORMAT_IDS).toEqual(['16:9', '4:3', 'a4', 'letter']);
+    expect(CLIMATE_BAND_IDS).toEqual([
+      'equatorial',
+      'tropical',
+      'subtropical',
+      'temperate',
+      'subarctic',
+      'polar',
     ]);
   });
 
-  it('computes distinct geographic bounds for 16:9, A4, 4:3, and Letter aspect presets', () => {
+  it('computes distinct geographic bounds across formats, orientations, map widths, and climate bands', () => {
     expect(MAP_ASPECT_PRESETS.map((p) => p.id)).toEqual([...MAP_ASPECT_IDS]);
-    const b16x9 = computeBoundsForAspect('16:9');
-    const bA4 = computeBoundsForAspect('a4-landscape');
-    const b4x3 = computeBoundsForAspect('4:3');
-    const bPortrait = computeBoundsForAspect('a4-portrait');
+    const bLandscape = computeWorldBounds({
+      aspect: resolveAspectId('16:9', 'landscape'),
+      mapWidthKm: 3200,
+      climateBand: 'temperate',
+    });
+    const bPortrait = computeWorldBounds({
+      aspect: resolveAspectId('16:9', 'portrait'),
+      mapWidthKm: 3200,
+      climateBand: 'temperate',
+    });
+    const bTropical = computeWorldBounds({
+      aspect: '16:9',
+      mapWidthKm: 1600,
+      climateBand: 'tropical',
+    });
 
-    expect(b16x9.maxLon - b16x9.minLon).toBeGreaterThan(bA4.maxLon - bA4.minLon);
-    expect(bA4.maxLon - bA4.minLon).toBeGreaterThan(b4x3.maxLon - b4x3.minLon);
-    expect(bPortrait.maxLat - bPortrait.minLat).toBeGreaterThan(b16x9.maxLat - b16x9.minLat);
+    // Same mapWidthKm at same climateBand produces identical east-west span, while portrait has taller north-south span
+    expect(bLandscape.maxLon - bLandscape.minLon).toBeCloseTo(
+      bPortrait.maxLon - bPortrait.minLon,
+      2,
+    );
+    expect(bPortrait.maxLat - bPortrait.minLat).toBeGreaterThan(
+      bLandscape.maxLat - bLandscape.minLat,
+    );
+    expect(bLandscape.maxLon - bLandscape.minLon).toBeGreaterThan(
+      bTropical.maxLon - bTropical.minLon,
+    );
+    expect((bTropical.minLat + bTropical.maxLat) / 2).toBeLessThan(
+      (bLandscape.minLat + bLandscape.maxLat) / 2,
+    );
   });
 });
 
-describe('Cartographic overlays', () => {
-  it('exposes only meaningful cartographic overlays and never structural layers', () => {
+describe('Cartographic overlays & new transit modes', () => {
+  it('exposes cartographic overlays plus trains, airships, and teleportation while excluding structural layers', () => {
     const ids = CARTOGRAPHIC_OVERLAYS.map((o) => o.id);
     expect(ids).toEqual([
       'polities',
@@ -133,12 +319,51 @@ describe('Cartographic overlays', () => {
       'rivers',
       'routes',
       'labels',
+      'trains',
+      'airships',
+      'teleportation',
     ]);
+
+    expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'trains')).toMatchObject({
+      id: 'trains',
+      label: 'Trains & Railways',
+      testId: 'overlay-toggle-trains',
+      layerIds: ['rails'],
+    });
+    expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'airships')).toMatchObject({
+      id: 'airships',
+      label: 'Airship Skyways',
+      testId: 'overlay-toggle-airships',
+      layerIds: ['airships'],
+    });
+    expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'teleportation')).toMatchObject({
+      id: 'teleportation',
+      label: 'Teleportation Circles',
+      testId: 'overlay-toggle-teleportation',
+      layerIds: ['teleportation'],
+    });
 
     const exposedLayerIds = new Set(CARTOGRAPHIC_OVERLAYS.flatMap((o) => o.layerIds));
     for (const structural of ['map-ocean', 'ocean', 'landmass', 'lakes', 'coastlines', 'map-frame']) {
       expect(exposedLayerIds.has(structural)).toBe(false);
     }
+  });
+
+  it('keeps transit overlays unchecked by default and toggles them cleanly', () => {
+    const style = getStyleWithTransitFixture();
+    expect(isOverlayChecked(style, 'trains')).toBe(false);
+    expect(isOverlayChecked(style, 'airships')).toBe(false);
+    expect(isOverlayChecked(style, 'teleportation')).toBe(false);
+
+    expect(applyOverlayVisibility(style, 'trains', true)).toEqual(['rails']);
+    expect(isOverlayChecked(style, 'trains')).toBe(true);
+    expect(isOverlayChecked(style, 'airships')).toBe(false);
+
+    expect(applyOverlayVisibility(style, 'airships', true)).toEqual(['airships']);
+    expect(isOverlayChecked(style, 'airships')).toBe(true);
+
+    expect(applyOverlayVisibility(style, 'teleportation', true)).toEqual(['teleportation']);
+    expect(isOverlayChecked(style, 'teleportation')).toBe(true);
   });
 
   it('toggles both settlements and labels together for Settlements & Labels', () => {
@@ -164,16 +389,9 @@ describe('Cartographic overlays', () => {
   });
 });
 
-describe('GLSL Shader Studio removal & time uniform check', () => {
-  it('removes custom shader studio presets and mutators while retaining styleUsesTimeUniform', () => {
+describe('Time uniform check & canvas settlement projection helpers', () => {
+  it('retains styleUsesTimeUniform without legacy custom shader studio mutators', () => {
     expect('SHADER_PRESETS' in studioHelpers).toBe(false);
-    expect('ELEVATION_CONTOURS_GLSL' in studioHelpers).toBe(false);
-    expect('ANIMATED_SEA_SHIMMER_GLSL' in studioHelpers).toBe(false);
-    expect('ENGRAVED_COPPERPLATE_GLSL' in studioHelpers).toBe(false);
-    expect('applyCustomShaderToStyle' in studioHelpers).toBe(false);
-    expect('resetShaderTargetInStyle' in studioHelpers).toBe(false);
-    expect('resolvePostProcessTargetId' in studioHelpers).toBe(false);
-
     expect(styleUsesTimeUniform(CLEAN_ATLAS_STYLE)).toBe(false);
     const animatedStyle: MapStyleSpec = {
       ...structuredClone(CLEAN_ATLAS_STYLE),
@@ -188,9 +406,7 @@ describe('GLSL Shader Studio removal & time uniform check', () => {
     };
     expect(styleUsesTimeUniform(animatedStyle)).toBe(true);
   });
-});
 
-describe('Canvas settlement projection helpers', () => {
   it('projects (lon, lat) to exact ViewportCamera CSS screen coordinates', () => {
     const camera = new ViewportCamera({
       centerLon: 0,

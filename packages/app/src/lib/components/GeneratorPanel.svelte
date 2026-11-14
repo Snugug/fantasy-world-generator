@@ -1,11 +1,49 @@
 <script lang="ts">
-  import { LANDMASS_TEMPLATE_OPTIONS } from '../studioHelpers.js';
+  import {
+    MAP_ASPECT_PRESETS,
+    MAP_FORMAT_IDS,
+    type ClimateBandId,
+    type MapFormatId,
+  } from '@fantasy-maps/core';
+  import { formatMapWidth, formatTemperatureOffsetOption } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import TemplatePicker from './TemplatePicker.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
+  let expanded = $state(true);
+
+  const CANONICAL_TEMP_OFFSETS = [-5, 0, 5] as const;
+
+  let tempOffsetChoices = $derived.by(() => {
+    const base: number[] = [...CANONICAL_TEMP_OFFSETS];
+    if (!base.includes(store.temperatureOffsetC)) {
+      base.push(store.temperatureOffsetC);
+      base.sort((a, b) => a - b);
+    }
+    return base;
+  });
+
+  function formatCardMeta(fmt: MapFormatId) {
+    const preset =
+      MAP_ASPECT_PRESETS.find((p) => p.format === fmt && p.orientation === store.orientation) ??
+      MAP_ASPECT_PRESETS[0]!;
+    const maxW = 36;
+    const maxH = 24;
+    const scale = Math.min(maxW / preset.ratio, maxH);
+    const w = Math.max(12, Math.round(preset.ratio * scale));
+    const h = Math.max(12, Math.round(scale));
+
+    let badge = '';
+    if (fmt === '16:9') badge = store.orientation === 'landscape' ? '16:9' : '9:16';
+    else if (fmt === '4:3') badge = store.orientation === 'landscape' ? '4:3' : '3:4';
+    else if (fmt === 'a4') badge = 'A4';
+    else badge = 'Letter';
+
+    return { preset, w, h, badge };
+  }
 
   function onSeedKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !store.seedLocked) {
       e.preventDefault();
       store.generate();
     }
@@ -13,195 +51,281 @@
 </script>
 
 <section class="studio-panel generator-panel" aria-labelledby="generator-heading">
-  <header class="panel-header">
-    <h2 id="generator-heading" class="panel-title">World Atlas</h2>
-    {#if store.isGenerating}
-      <span class="status-pill">Forging…</span>
-    {/if}
-  </header>
-
   <button
     type="button"
-    data-testid="new-map-button"
-    class="primary-cta"
-    disabled={store.isGenerating}
-    onclick={() => store.generateNewMap()}
+    data-testid="toggle-generator-panel"
+    class="disclosure-header"
+    aria-expanded={expanded}
+    aria-controls="generator-panel-body"
+    onclick={() => (expanded = !expanded)}
   >
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M2.5 8a5.5 5.5 0 0 1 9.38-3.89M13.5 8a5.5 5.5 0 0 1-9.38 3.89M12.2 1.8v2.6H9.6M3.8 14.2v-2.6h2.6"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
-    <span>{store.isGenerating ? 'Forging New World…' : 'New Map'}</span>
+    <span id="generator-heading" class="panel-title">World Atlas</span>
+    <span class="header-right">
+      {#if store.isGenerating}
+        <span class="status-pill">Forging…</span>
+      {/if}
+      <span class="material-symbols-outlined chevron" aria-hidden="true">
+        {expanded ? 'expand_less' : 'expand_more'}
+      </span>
+    </span>
   </button>
 
-  <div class="controls-grid">
-    <div class="control-row seed-row">
-      <label for="world-seed-input" class="field-label">Seed</label>
-      <div class="seed-actions">
+  {#if expanded}
+    <div id="generator-panel-body" class="panel-body">
+      <div class="seed-cluster">
+        <div class="seed-bar">
+          <label for="world-seed-input" class="field-label">Seed</label>
+          <div class="seed-input-group">
+            <input
+              id="world-seed-input"
+              name="worldSeed"
+              data-testid="seed-input"
+              type="number"
+              class="field-input seed-input tabular"
+              disabled={store.seedLocked}
+              bind:value={store.worldSeed}
+              onkeydown={onSeedKeydown}
+            />
+            <button
+              type="button"
+              data-testid="seed-lock-button"
+              class="icon-btn"
+              class:locked={store.seedLocked}
+              aria-pressed={store.seedLocked}
+              aria-label={store.seedLocked ? 'Unlock seed' : 'Lock seed'}
+              title={store.seedLocked ? 'Unlock seed' : 'Lock seed'}
+              onclick={() => store.toggleSeedLock()}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">
+                {store.seedLocked ? 'lock' : 'lock_open'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="action-buttons">
+          <button
+            type="button"
+            data-testid="new-map-button"
+            class="primary-cta"
+            disabled={store.isGenerating}
+            onclick={() => store.randomizeAndGenerate()}
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">casino</span>
+            <span>{store.isGenerating ? 'Forging…' : 'New Map'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="generate-button"
+            class="secondary-btn"
+            disabled={store.isGenerating}
+            onclick={() => store.generate()}
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+            <span>Rebuild</span>
+          </button>
+        </div>
+      </div>
+
+      <TemplatePicker {store} />
+
+      <div class="dimensions-block">
+        <div class="dimensions-header">
+          <span class="field-label">Dimensions</span>
+          <div class="segmented" role="group" aria-label="Sheet Orientation">
+            <button
+              type="button"
+              data-testid="orientation-landscape"
+              class="seg-btn"
+              class:active={store.orientation === 'landscape'}
+              aria-pressed={store.orientation === 'landscape'}
+              onclick={() => store.setOrientation('landscape')}
+            >
+              Landscape
+            </button>
+            <button
+              type="button"
+              data-testid="orientation-portrait"
+              class="seg-btn"
+              class:active={store.orientation === 'portrait'}
+              aria-pressed={store.orientation === 'portrait'}
+              onclick={() => store.setOrientation('portrait')}
+            >
+              Portrait
+            </button>
+          </div>
+        </div>
+
+        <div class="format-grid" role="group" aria-label="Sheet Format">
+          {#each MAP_FORMAT_IDS as fmt (fmt)}
+            {@const meta = formatCardMeta(fmt)}
+            {@const active = store.formatId === fmt}
+            <button
+              type="button"
+              data-testid="format-card-{fmt}"
+              class="format-card"
+              class:active
+              aria-pressed={active}
+              title="{meta.preset.label} ({meta.preset.sizeLabel})"
+              onclick={() => store.setFormatId(fmt)}
+            >
+              <span class="sheet-stage" aria-hidden="true">
+                <span
+                  class="sheet-outline"
+                  style:width="{meta.w}px"
+                  style:height="{meta.h}px"
+                ></span>
+              </span>
+              <span class="format-badge tabular">{meta.badge}</span>
+              <span class="format-sub tabular">{meta.preset.sizeLabel.replaceAll(' × ', '×')}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-header">
+          <label for="map-width-slider" class="field-label">Map Width</label>
+          <span data-testid="map-width-readout" class="metric-readout tabular">
+            {formatMapWidth(store.mapWidthKm, store.distanceUnit)}
+          </span>
+        </div>
         <input
-          id="world-seed-input"
-          name="worldSeed"
-          data-testid="seed-input"
-          type="number"
-          class="field-input seed-input tabular"
-          bind:value={store.worldSeed}
-          onkeydown={onSeedKeydown}
+          id="map-width-slider"
+          name="mapWidthKm"
+          data-testid="map-width-slider"
+          type="range"
+          min="500"
+          max="12000"
+          step="100"
+          class="studio-range"
+          bind:value={store.mapWidthKm}
+          onchange={() => store.generate()}
         />
-        <button
-          type="button"
-          data-testid="load-seed-button"
-          class="secondary-btn"
-          disabled={store.isGenerating}
-          onclick={() => store.generate()}
+      </div>
+
+      <div class="climate-row">
+        <div class="climate-field">
+          <label for="climate-band-select" class="field-label">Latitude Band</label>
+          <select
+            id="climate-band-select"
+            name="climateBand"
+            data-testid="climate-band-select"
+            class="field-select"
+            value={store.climateBand}
+            onchange={(e) =>
+              store.setClimateBand((e.currentTarget as HTMLSelectElement).value as ClimateBandId)}
+          >
+            {#each store.climatePresets as band (band.id)}
+              <option value={band.id}>{band.label}</option>
+            {/each}
+          </select>
+        </div>
+
+        <div class="climate-field">
+          <label for="temp-offset-select" class="field-label">Regime</label>
+          <select
+            id="temp-offset-select"
+            name="temperatureOffsetC"
+            data-testid="temp-offset-select"
+            class="field-select tabular"
+            value={String(store.temperatureOffsetC)}
+            onchange={(e) =>
+              store.setTemperatureOffsetC(Number((e.currentTarget as HTMLSelectElement).value))}
+          >
+            {#each tempOffsetChoices as offset (offset)}
+              <option value={String(offset)}>
+                {formatTemperatureOffsetOption(offset, store.tempUnit)}
+              </option>
+            {/each}
+          </select>
+        </div>
+      </div>
+
+      {#if store.errorMessage}
+        <div class="error-banner" role="alert">{store.errorMessage}</div>
+      {/if}
+
+      {#if store.summary}
+        <div
+          data-testid="world-summary"
+          data-seed={store.summary.meta.worldSeed}
+          data-template={store.summary.meta.params.template}
+          data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
+          data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
+          data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
+          data-cells={store.summary.meta.params.targetCellCount}
+          data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
+          class="summary-footer tabular"
         >
-          Load Seed
-        </button>
-      </div>
-    </div>
-
-    <div class="control-row">
-      <label for="world-aspect-select" class="field-label">Dimensions</label>
-      <select
-        id="world-aspect-select"
-        name="aspectPreset"
-        data-testid="aspect-select"
-        class="field-select"
-        bind:value={store.aspectPreset}
-        onchange={() => store.generate()}
-      >
-        {#each store.aspectPresets as preset (preset.id)}
-          <option value={preset.id}>{preset.label}</option>
-        {/each}
-      </select>
-    </div>
-
-    <div class="control-row">
-      <label for="world-template-select" class="field-label">Template</label>
-      <select
-        id="world-template-select"
-        name="template"
-        data-testid="template-select"
-        class="field-select"
-        bind:value={store.template}
-        onchange={() => store.generate()}
-      >
-        {#each LANDMASS_TEMPLATE_OPTIONS as opt (opt.id)}
-          <option value={opt.id}>{opt.label}</option>
-        {/each}
-      </select>
-    </div>
-
-    <div class="slider-group">
-      <div class="slider-header">
-        <label for="world-cells-range" class="field-label">Mesh Detail</label>
-        <span class="cell-count tabular">{store.targetCellCount.toLocaleString()} cells</span>
-      </div>
-      <input
-        id="world-cells-range"
-        name="targetCellCount"
-        data-testid="cells-slider"
-        type="range"
-        min="10000"
-        max="60000"
-        step="5000"
-        class="studio-range"
-        bind:value={store.targetCellCount}
-        onchange={() => store.generate()}
-      />
-    </div>
-  </div>
-
-  {#if store.errorMessage}
-    <div class="error-banner" role="alert">{store.errorMessage}</div>
-  {/if}
-
-  {#if store.summary}
-    <div
-      data-testid="world-summary"
-      data-seed={store.summary.meta.worldSeed}
-      data-template={store.summary.meta.params.template}
-      data-aspect={store.summary.meta.params.aspectPreset ?? '16:9'}
-      data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
-      class="summary-footer tabular"
-    >
-      <div class="summary-stats">
-        {store.summary.polities.length} polities · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
-      </div>
-      <div class="summary-hint">Click any settlement on the map to inspect</div>
+          {store.summary.polities.length} realms · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
+        </div>
+      {/if}
     </div>
   {/if}
 </section>
 
 <style>
   .generator-panel {
-    width: 300px;
-    padding: 13px 14px;
+    width: 312px;
+    padding: 10px 12px;
     display: grid;
-    gap: 10px;
+    gap: 9px;
   }
 
-  .panel-header {
+  .disclosure-header {
+    width: 100%;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    background: transparent;
+    border: none;
+    padding: 2px 0;
+    cursor: pointer;
+    text-align: left;
   }
 
   .panel-title {
-    margin: 0;
     font-family: var(--font-display);
-    font-size: 16px;
+    font-size: 15.5px;
     font-weight: 600;
     letter-spacing: 0.01em;
     color: var(--text-primary);
+  }
+
+  .header-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .chevron {
+    color: var(--text-secondary);
+    font-size: 17px;
   }
 
   .status-pill {
     font-size: 11px;
     color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
-    border: 1px solid rgba(212, 180, 117, 0.35);
+    border: 1px solid rgba(212, 180, 117, 0.38);
     border-radius: 999px;
-    padding: 1px 8px;
+    padding: 1px 7px;
   }
 
-  .primary-cta {
-    width: 100%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    background: var(--accent-brass);
-    color: var(--accent-brass-ink);
-    border: 1px solid var(--accent-brass-strong);
-    border-radius: 6px;
-    padding: 7px 12px;
-    font-size: 13px;
-    font-weight: 650;
-    cursor: pointer;
-    transition: background-color 140ms ease, transform 100ms ease;
-  }
-
-  .primary-cta:hover:not(:disabled) {
-    background: var(--accent-brass-strong);
-  }
-
-  .primary-cta:disabled {
-    opacity: 0.65;
-    cursor: progress;
-  }
-
-  .controls-grid {
+  .panel-body {
     display: grid;
-    gap: 8px;
-    font-size: 12.5px;
+    gap: 9px;
+    font-size: 12px;
   }
 
-  .control-row {
+  .seed-cluster {
+    display: grid;
+    gap: 6px;
+  }
+
+  .seed-bar {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -210,11 +334,12 @@
 
   .field-label {
     color: var(--text-secondary);
+    font-size: 12px;
     font-weight: 500;
   }
 
-  .seed-actions {
-    display: flex;
+  .seed-input-group {
+    display: inline-flex;
     align-items: center;
     gap: 5px;
   }
@@ -226,31 +351,91 @@
     border: 1px solid var(--border-strong);
     border-radius: 5px;
     padding: 4px 7px;
-    font-size: 12.5px;
+    font-size: 12px;
   }
 
   .seed-input {
-    width: 92px;
+    width: 112px;
     font-family: var(--font-mono);
     font-size: 12px;
   }
 
-  .field-select {
-    width: 162px;
+  .seed-input:disabled {
+    opacity: 0.68;
+    cursor: not-allowed;
+    background: rgba(17, 22, 30, 0.55);
+  }
+
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--panel-elevated);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
     cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  }
+
+  .icon-btn:hover {
+    border-color: var(--accent-brass);
+    color: var(--text-primary);
+  }
+
+  .icon-btn.locked {
+    color: var(--accent-brass);
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
+  }
+
+  .action-buttons {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+
+  .primary-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--accent-brass);
+    color: var(--accent-brass-ink);
+    border: 1px solid var(--accent-brass-strong);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+
+  .primary-cta:hover:not(:disabled) {
+    background: var(--accent-brass-strong);
+  }
+
+  .primary-cta:disabled {
+    opacity: 0.65;
+    cursor: progress;
   }
 
   .secondary-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
     background: var(--panel-elevated);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 4px 8px;
+    border-radius: 6px;
+    padding: 6px 10px;
     font-size: 12px;
     font-weight: 550;
     cursor: pointer;
-    white-space: nowrap;
-    transition: border-color 140ms ease, background-color 140ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease;
   }
 
   .secondary-btn:hover:not(:disabled) {
@@ -263,9 +448,126 @@
     cursor: not-allowed;
   }
 
+  .dimensions-block {
+    display: grid;
+    gap: 6px;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 8px;
+  }
+
+  .dimensions-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .seg-btn {
+    background: transparent;
+    color: var(--text-secondary);
+    border: none;
+    border-radius: 4px;
+    padding: 2.5px 8px;
+    font-size: 11px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .seg-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .seg-btn.active {
+    background: var(--accent-brass);
+    color: var(--accent-brass-ink);
+    font-weight: 650;
+  }
+
+  .format-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .format-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 5px 3px 4px;
+    background: var(--panel-inset);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  .format-card:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    background: var(--panel-elevated);
+  }
+
+  .format-card.active {
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.13);
+    color: var(--text-primary);
+  }
+
+  .sheet-stage {
+    width: 40px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sheet-outline {
+    display: block;
+    border: 1.5px dashed var(--text-muted);
+    border-radius: 2px;
+    background: rgba(239, 233, 220, 0.05);
+    transition: width 140ms ease, height 140ms ease, border-color 120ms ease;
+  }
+
+  .format-card.active .sheet-outline {
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.18);
+  }
+
+  .format-badge {
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1.1;
+  }
+
+  .format-sub {
+    font-size: 9.5px;
+    color: var(--text-muted);
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
   .slider-group {
     display: grid;
-    gap: 3px;
+    gap: 2px;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 8px;
   }
 
   .slider-header {
@@ -274,10 +576,27 @@
     align-items: baseline;
   }
 
-  .cell-count {
+  .metric-readout {
     font-family: var(--font-mono);
     font-size: 11.5px;
-    color: var(--text-muted);
+    color: var(--accent-brass);
+    font-weight: 600;
+  }
+
+  .climate-row {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 6px;
+  }
+
+  .climate-field {
+    display: grid;
+    gap: 3px;
+  }
+
+  .climate-field .field-select {
+    width: 100%;
+    cursor: pointer;
   }
 
   .error-banner {
@@ -285,24 +604,14 @@
     border: 1px solid var(--danger-border);
     color: var(--danger-text);
     border-radius: 6px;
-    padding: 6px 8px;
-    font-size: 12px;
+    padding: 5px 8px;
+    font-size: 11.5px;
   }
 
   .summary-footer {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
-    display: grid;
-    gap: 4px;
-  }
-
-  .summary-stats {
+    padding-top: 7px;
     font-size: 11.5px;
     color: var(--accent-sage);
-  }
-
-  .summary-hint {
-    font-size: 11px;
-    color: var(--text-muted);
   }
 </style>

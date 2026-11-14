@@ -4,11 +4,15 @@
 
   let { store }: { store: WorldStudioStore } = $props();
   let canvasEl: HTMLCanvasElement;
-  let dragging = $state(false);
-  let lastX = 0;
-  let lastY = 0;
-  let downX = 0;
-  let downY = 0;
+
+  const activePointers = new Map<number, { x: number; y: number }>();
+  let isInteracting = $state(false);
+  let downClientX = 0;
+  let downClientY = 0;
+  let maxMoveDist = 0;
+  let hadMultiTouch = false;
+  let prevPinchMid: { x: number; y: number } | null = null;
+  let prevPinchDist = 0;
 
   function syncCanvasSize() {
     if (!canvasEl) return;
@@ -46,11 +50,45 @@
     return () => cancelAnimationFrame(rafId);
   });
 
+  function capturePinchBaseline() {
+    const pts = Array.from(activePointers.values());
+    if (pts.length >= 2) {
+      const p1 = pts[0]!;
+      const p2 = pts[1]!;
+      prevPinchMid = {
+        x: (p1.x + p2.x) * 0.5,
+        y: (p1.y + p2.y) * 0.5,
+      };
+      prevPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    } else {
+      prevPinchMid = null;
+      prevPinchDist = 0;
+    }
+  }
+
   function onPointerDown(e: PointerEvent) {
-    dragging = true;
-    lastX = downX = e.clientX;
-    lastY = downY = e.clientY;
-    canvasEl.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      canvasEl.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without active pointerId
+    }
+
+    if (activePointers.size === 1) {
+      isInteracting = true;
+      downClientX = e.clientX;
+      downClientY = e.clientY;
+      maxMoveDist = 0;
+      hadMultiTouch = false;
+      prevPinchMid = null;
+      prevPinchDist = 0;
+    } else if (activePointers.size >= 2) {
+      isInteracting = true;
+      hadMultiTouch = true;
+      capturePinchBaseline();
+    }
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -59,29 +97,102 @@
     const rect = canvasEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-    store.cursorLon = lon;
-    store.cursorLat = lat;
 
-    if (dragging) {
-      r.camera.panPixels(e.clientX - lastX, e.clientY - lastY);
-      lastX = e.clientX;
-      lastY = e.clientY;
-      store.syncCameraFromRenderer();
-      r.renderFrame(performance.now());
+    // Hover path (mouse moving with 0 buttons pressed)
+    if (!activePointers.has(e.pointerId)) {
+      const [lon, lat] = r.camera.screenToLonLat(sx, sy);
+      store.cursorLon = lon;
+      store.cursorLat = lat;
+      store.inspectAt(lon, lat);
+      return;
+    }
+
+    const prev = activePointers.get(e.pointerId)!;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointers.size === 1) {
+      const moveFromDown = Math.hypot(e.clientX - downClientX, e.clientY - downClientY);
+      if (moveFromDown > maxMoveDist) maxMoveDist = moveFromDown;
+
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      if (dx !== 0 || dy !== 0) {
+        r.camera.panPixels(dx, dy);
+        store.onCameraMoved();
+        r.renderFrame(performance.now());
+      }
+      const [lon, lat] = r.camera.screenToLonLat(sx, sy);
+      store.cursorLon = lon;
+      store.cursorLat = lat;
+      return;
+    }
+
+    if (activePointers.size === 2) {
+      hadMultiTouch = true;
+      const pts = Array.from(activePointers.values());
+      const p1 = pts[0]!;
+      const p2 = pts[1]!;
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+
+      if (prevPinchMid !== null && prevPinchDist > 4 && dist > 4) {
+        const dx = midX - prevPinchMid.x;
+        const dy = midY - prevPinchMid.y;
+        if (dx !== 0 || dy !== 0) {
+          r.camera.panPixels(dx, dy);
+        }
+        const zoomDelta = Math.log2(dist / prevPinchDist);
+        if (Math.abs(zoomDelta) > 1e-5) {
+          r.camera.zoomAtScreenPoint(zoomDelta, midX - rect.left, midY - rect.top);
+        }
+        store.onCameraMoved();
+        r.renderFrame(performance.now());
+      }
+
+      prevPinchMid = { x: midX, y: midY };
+      prevPinchDist = dist;
     }
   }
 
   function onPointerUp(e: PointerEvent) {
-    if (!dragging) return;
-    dragging = false;
-    canvasEl.releasePointerCapture(e.pointerId);
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) < 4) {
-      const r = store.getRenderer();
-      if (!r) return;
-      const rect = canvasEl.getBoundingClientRect();
-      const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
-      store.inspectAt(lon, lat);
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.delete(e.pointerId);
+    try {
+      canvasEl.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+
+    capturePinchBaseline();
+
+    if (activePointers.size === 0) {
+      isInteracting = false;
+      const totalDist = Math.max(
+        maxMoveDist,
+        Math.hypot(e.clientX - downClientX, e.clientY - downClientY),
+      );
+      if (!hadMultiTouch && totalDist < 6) {
+        const r = store.getRenderer();
+        if (r) {
+          const rect = canvasEl.getBoundingClientRect();
+          const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
+          store.centerAndBookmarkAt(lon, lat);
+        }
+      }
+    }
+  }
+
+  function onPointerCancel(e: PointerEvent) {
+    activePointers.delete(e.pointerId);
+    try {
+      canvasEl.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events
+    }
+    capturePinchBaseline();
+    if (activePointers.size === 0) {
+      isInteracting = false;
     }
   }
 
@@ -90,16 +201,23 @@
     const r = store.getRenderer();
     if (!r) return;
     const rect = canvasEl.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
     const delta = -e.deltaY * 0.0022;
-    r.camera.zoomAtScreenPoint(delta, e.clientX - rect.left, e.clientY - rect.top);
-    store.syncCameraFromRenderer();
+    r.camera.zoomAtScreenPoint(delta, sx, sy);
+    store.onCameraMoved();
+    const [lon, lat] = r.camera.screenToLonLat(sx, sy);
+    store.cursorLon = lon;
+    store.cursorLat = lat;
     r.renderFrame(performance.now());
   }
 </script>
 
 <canvas
   bind:this={canvasEl}
+  class="map-canvas"
   data-testid="map-canvas"
+  aria-label="Interactive fantasy world map"
   data-center-lon={store.centerLon.toFixed(4)}
   data-center-lat={store.centerLat.toFixed(4)}
   data-zoom={store.zoom.toFixed(3)}
@@ -112,7 +230,18 @@
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
+  onpointercancel={onPointerCancel}
   onwheel={onWheel}
-  style:cursor={dragging ? 'grabbing' : 'grab'}
-  style="width: 100%; height: 100%; display: block;"
+  style:cursor={isInteracting ? 'grabbing' : 'grab'}
 ></canvas>
+
+<style>
+  .map-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+</style>
