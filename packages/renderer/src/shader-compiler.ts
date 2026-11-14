@@ -57,7 +57,7 @@ function tryCompileRaw(
 }
 
 export function injectSceneHeader(glslSource: string): string {
-  if (glslSource.includes('u_tileMatrix')) return glslSource;
+  if (/uniform\s+mat4\s+u_tileMatrix\b/.test(glslSource)) return glslSource;
   if (glslSource.trimStart().startsWith('#version 300 es')) {
     return glslSource.replace(
       /#version 300 es\s*/,

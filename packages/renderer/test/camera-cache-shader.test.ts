@@ -161,7 +161,8 @@ describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
     for (const kind of ['terrain-field', 'polygon', 'line', 'symbol'] as const) {
       const def = getDefaultShadersForPrimitive(kind);
       const injected = injectSceneHeader(def.vertex);
-      expect(injected).toContain('u_tileMatrix');
+      expect(injected).toContain('uniform mat4 u_tileMatrix;');
+      expect(injectSceneHeader(injected)).toBe(injected);
       expect(SCENE_UNIFORMS_GLSL).toContain('u_layerOpacity');
       const ok = compileGuardedProgram(fakeGl, `default-${kind}`, def.vertex, def.fragment, def.vertex, def.fragment);
       expect(ok.usedFallback).toBe(false);
