@@ -4,7 +4,7 @@
 
   let { store }: { store: WorldStudioStore } = $props();
   let canvasEl: HTMLCanvasElement;
-  let dragging = false;
+  let dragging = $state(false);
   let lastX = 0;
   let lastY = 0;
   let downX = 0;
@@ -31,6 +31,20 @@
     return () => window.removeEventListener('resize', syncCanvasSize);
   });
 
+  $effect(() => {
+    if (!store.hasAnimatedShader) return;
+    let rafId = 0;
+    const tick = (nowMs: number) => {
+      const r = store.getRenderer();
+      if (r) {
+        r.renderFrame(nowMs);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  });
+
   function onPointerDown(e: PointerEvent) {
     dragging = true;
     lastX = downX = e.clientX;
@@ -52,6 +66,7 @@
       r.camera.panPixels(e.clientX - lastX, e.clientY - lastY);
       lastX = e.clientX;
       lastY = e.clientY;
+      store.syncCameraFromRenderer();
       r.renderFrame(performance.now());
     }
   }
@@ -76,7 +91,7 @@
     const rect = canvasEl.getBoundingClientRect();
     const delta = -e.deltaY * 0.0022;
     r.camera.zoomAtScreenPoint(delta, e.clientX - rect.left, e.clientY - rect.top);
-    store.zoom = r.camera.zoom;
+    store.syncCameraFromRenderer();
     r.renderFrame(performance.now());
   }
 </script>
@@ -88,5 +103,6 @@
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
   onwheel={onWheel}
-  style="width: 100%; height: 100%; display: block; cursor: grab;"
+  style:cursor={dragging ? 'grabbing' : 'grab'}
+  style="width: 100%; height: 100%; display: block;"
 ></canvas>

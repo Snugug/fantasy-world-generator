@@ -3,10 +3,157 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Fantasy Maps — WebGL2 Cartography Studio</title>
+    <title>Fantasy Maps — Cartography Studio</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231b222c'/><path d='M6 22 L13 10 L19 18 L23 13 L27 22 Z' fill='%23d4b475'/></svg>"
+    />
     <style>
-      html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; background: #141619; color: #eceff4; }
-      * { box-sizing: border-box; }
+      :root {
+        color-scheme: dark;
+        --studio-bg: #12161d;
+        --panel-bg: rgba(21, 26, 34, 0.94);
+        --panel-elevated: #1b222d;
+        --panel-inset: #11161e;
+        --border-subtle: #2b3444;
+        --border-strong: #3d495e;
+        --text-primary: #efe9dc;
+        --text-secondary: #b9b1a0;
+        --text-muted: #8b8579;
+        --accent-brass: #d4b475;
+        --accent-brass-strong: #e2c589;
+        --accent-brass-ink: #17130c;
+        --accent-sage: #9ab88a;
+        --danger-bg: rgba(168, 66, 66, 0.2);
+        --danger-border: #c45c5c;
+        --danger-text: #f3c6b6;
+        --scrollbar-thumb: #4a566d;
+        --scrollbar-track: #151a22;
+        --font-display: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+        --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      #app {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        font-family: var(--font-sans);
+        background: var(--studio-bg);
+        color: var(--text-primary);
+        accent-color: var(--accent-brass);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      ::selection {
+        background: rgba(212, 180, 117, 0.32);
+        color: #fffaf0;
+      }
+
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--accent-brass);
+        outline-offset: 2px;
+      }
+
+      .studio-panel {
+        background: var(--panel-bg);
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        box-shadow: 0 10px 28px rgba(5, 8, 13, 0.46);
+        backdrop-filter: blur(8px);
+      }
+
+      .studio-scroller {
+        scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      }
+
+      @supports not (scrollbar-color: auto) {
+        .studio-scroller::-webkit-scrollbar {
+          width: 10px;
+          height: 10px;
+        }
+        .studio-scroller::-webkit-scrollbar-thumb {
+          background: var(--scrollbar-thumb);
+          border-radius: 5px;
+        }
+        .studio-scroller::-webkit-scrollbar-track {
+          background: var(--scrollbar-track);
+        }
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      input[type='range'].studio-range {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 20px;
+        background: transparent;
+        cursor: pointer;
+        margin: 0;
+      }
+
+      input[type='range'].studio-range::-webkit-slider-runnable-track {
+        height: 5px;
+        background: #2b3444;
+        border: 1px solid #394559;
+        border-radius: 999px;
+      }
+
+      input[type='range'].studio-range::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--accent-brass);
+        border: 2px solid #151a22;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+        margin-top: -5.5px;
+        transition: transform 120ms ease, background-color 120ms ease;
+      }
+
+      input[type='range'].studio-range:hover::-webkit-slider-thumb {
+        background: var(--accent-brass-strong);
+        transform: scale(1.08);
+      }
+
+      input[type='range'].studio-range::-moz-range-track {
+        height: 5px;
+        background: #2b3444;
+        border: 1px solid #394559;
+        border-radius: 999px;
+      }
+
+      input[type='range'].studio-range::-moz-range-thumb {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--accent-brass);
+        border: 2px solid #151a22;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+      }
     </style>
   </head>
   <body>

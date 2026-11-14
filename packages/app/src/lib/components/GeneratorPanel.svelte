@@ -1,65 +1,310 @@
 <script lang="ts">
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+
   let { store }: { store: WorldStudioStore } = $props();
+
+  function onSeedKeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      store.generate();
+    }
+  }
 </script>
 
-<section style="background: rgba(20, 23, 28, 0.92); border: 1px solid #2e3440; border-radius: 8px; padding: 12px; width: 290px;">
-  <h2 style="margin: 0 0 8px; font-size: 14px; letter-spacing: 0.04em; text-transform: uppercase; color: #88c0d0;">World Generator</h2>
+<section class="studio-panel generator-panel" aria-labelledby="generator-heading">
+  <header class="panel-header">
+    <h2 id="generator-heading" class="panel-title">World Atlas</h2>
+    {#if store.isGenerating}
+      <span class="status-pill">Forging…</span>
+    {/if}
+  </header>
 
-  <div style="display: grid; gap: 8px; font-size: 13px;">
-    <label style="display: flex; justify-content: space-between; align-items: center;">
-      <span>Seed</span>
-      <input type="number" bind:value={store.worldSeed} style="width: 110px; background: #1e222a; color: #eceff4; border: 1px solid #434c5e; border-radius: 4px; padding: 3px 6px;" />
-    </label>
+  <button
+    type="button"
+    data-testid="new-map-button"
+    class="primary-cta"
+    disabled={store.isGenerating}
+    onclick={() => store.generateNewMap()}
+  >
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 8a5.5 5.5 0 0 1 9.38-3.89M13.5 8a5.5 5.5 0 0 1-9.38 3.89M12.2 1.8v2.6H9.6M3.8 14.2v-2.6h2.6"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+    <span>{store.isGenerating ? 'Forging New World…' : 'New Map'}</span>
+  </button>
 
-    <label style="display: flex; justify-content: space-between; align-items: center;">
-      <span>Template</span>
-      <select bind:value={store.template} style="background: #1e222a; color: #eceff4; border: 1px solid #434c5e; border-radius: 4px; padding: 3px 6px;">
+  <div class="controls-grid">
+    <div class="control-row seed-row">
+      <label for="world-seed-input" class="field-label">Seed</label>
+      <div class="seed-actions">
+        <input
+          id="world-seed-input"
+          name="worldSeed"
+          data-testid="seed-input"
+          type="number"
+          class="field-input seed-input tabular"
+          bind:value={store.worldSeed}
+          onkeydown={onSeedKeydown}
+        />
+        <button
+          type="button"
+          data-testid="load-seed-button"
+          class="secondary-btn"
+          disabled={store.isGenerating}
+          onclick={() => store.generate()}
+        >
+          Load Seed
+        </button>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <label for="world-template-select" class="field-label">Template</label>
+      <select
+        id="world-template-select"
+        name="template"
+        data-testid="template-select"
+        class="field-select"
+        bind:value={store.template}
+        onchange={() => store.generate()}
+      >
         <option value="continent">Continent</option>
         <option value="archipelago">Archipelago</option>
         <option value="inland-sea">Inland Sea</option>
         <option value="peninsula">Peninsula</option>
         <option value="isthmus">Isthmus</option>
       </select>
-    </label>
-
-    <label style="display: flex; justify-content: space-between; align-items: center;">
-      <span>Cells ({store.targetCellCount})</span>
-      <input type="range" min="2000" max="25000" step="1000" bind:value={store.targetCellCount} />
-    </label>
-
-    <div style="display: flex; gap: 6px;">
-      <button
-        type="button"
-        disabled={store.isGenerating}
-        onclick={() => store.generate()}
-        style="flex: 1; background: #5e81ac; color: white; border: none; border-radius: 4px; padding: 6px 10px; cursor: pointer; font-weight: 600;"
-      >
-        {store.isGenerating ? 'Generating...' : 'Generate'}
-      </button>
-      <button
-        type="button"
-        onclick={() => { store.worldSeed = Math.floor(Math.random() * 999999); store.generate(); }}
-        style="background: #3b4252; color: #eceff4; border: none; border-radius: 4px; padding: 6px 10px; cursor: pointer;"
-      >
-        Random
-      </button>
     </div>
 
-    {#if store.summary}
-      <div data-testid="world-summary" style="font-size: 12px; color: #a3be8c; padding-top: 4px; border-top: 1px solid #2e3440;">
-        {store.summary.polities.length} polities · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
-        <div style="margin-top: 6px;">
-          <button
-            type="button"
-            data-testid="inspect-first-capital"
-            onclick={() => store.inspectFirstCapital()}
-            style="width: 100%; background: #2e3440; color: #d8dee9; border: 1px solid #4c566a; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer;"
-          >
-            Jump & Inspect Capital
-          </button>
-        </div>
+    <div class="slider-group">
+      <div class="slider-header">
+        <label for="world-cells-range" class="field-label">Mesh Detail</label>
+        <span class="cell-count tabular">{store.targetCellCount.toLocaleString()} cells</span>
       </div>
-    {/if}
+      <input
+        id="world-cells-range"
+        name="targetCellCount"
+        type="range"
+        min="2000"
+        max="25000"
+        step="1000"
+        class="studio-range"
+        bind:value={store.targetCellCount}
+        onchange={() => store.generate()}
+      />
+    </div>
   </div>
+
+  {#if store.errorMessage}
+    <div class="error-banner" role="alert">{store.errorMessage}</div>
+  {/if}
+
+  {#if store.summary}
+    <div
+      data-testid="world-summary"
+      data-seed={store.summary.meta.worldSeed}
+      data-template={store.summary.meta.params.template}
+      class="summary-footer tabular"
+    >
+      <div class="summary-stats">
+        {store.summary.polities.length} polities · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
+      </div>
+      <button
+        type="button"
+        data-testid="inspect-first-capital"
+        class="inspect-btn"
+        onclick={() => store.inspectFirstCapital()}
+      >
+        Jump &amp; Inspect Capital
+      </button>
+    </div>
+  {/if}
 </section>
+
+<style>
+  .generator-panel {
+    width: 300px;
+    padding: 13px 14px;
+    display: grid;
+    gap: 10px;
+  }
+
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .panel-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text-primary);
+  }
+
+  .status-pill {
+    font-size: 11px;
+    color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
+    border: 1px solid rgba(212, 180, 117, 0.35);
+    border-radius: 999px;
+    padding: 1px 8px;
+  }
+
+  .primary-cta {
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    background: var(--accent-brass);
+    color: var(--accent-brass-ink);
+    border: 1px solid var(--accent-brass-strong);
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: background-color 140ms ease, transform 100ms ease;
+  }
+
+  .primary-cta:hover:not(:disabled) {
+    background: var(--accent-brass-strong);
+  }
+
+  .primary-cta:disabled {
+    opacity: 0.65;
+    cursor: progress;
+  }
+
+  .controls-grid {
+    display: grid;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+
+  .control-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .field-label {
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+
+  .seed-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .field-input,
+  .field-select {
+    background: var(--panel-inset);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-size: 12.5px;
+  }
+
+  .seed-input {
+    width: 92px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .field-select {
+    width: 162px;
+    cursor: pointer;
+  }
+
+  .secondary-btn {
+    background: var(--panel-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .secondary-btn:hover:not(:disabled) {
+    border-color: var(--accent-brass);
+    background: #232b39;
+  }
+
+  .secondary-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .slider-group {
+    display: grid;
+    gap: 3px;
+  }
+
+  .slider-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+
+  .cell-count {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .error-banner {
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-text);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .summary-footer {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 8px;
+    display: grid;
+    gap: 7px;
+  }
+
+  .summary-stats {
+    font-size: 11.5px;
+    color: var(--accent-sage);
+  }
+
+  .inspect-btn {
+    width: 100%;
+    background: var(--panel-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .inspect-btn:hover {
+    border-color: var(--accent-brass);
+    background: #232b39;
+  }
+</style>
