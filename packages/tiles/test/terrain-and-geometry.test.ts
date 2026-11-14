@@ -5,6 +5,8 @@ import {
   buildTerrainFieldTile,
   buildWorldGeoJsonSources,
   extrudeVtLines,
+  getCellKdIndex,
+  sampleWorldTerrainAt,
   TERRAIN_TILE_SIZE,
   triangulateVtPolygons,
 } from '../src/index.js';
@@ -84,5 +86,102 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     expect(sources.borders?.features.length).toBeGreaterThan(0);
     expect(sources.settlements?.features.length).toBe(world.settlements.length);
     expect(sources.labels?.features.length).toBe(world.settlements.length);
+  });
+
+  it('samples exact cell elevation at Voronoi cell centers without truncating kd.within results', () => {
+    const world = generateWorld({ worldSeed: 55, targetCellCount: 1600, polityCount: 4, settlementCount: 20 });
+    const kd = getCellKdIndex(world);
+    const { bounds } = world.meta;
+
+    let checkedCount = 0;
+    for (let c = 0; c < world.mesh.cellCount; c++) {
+      const lon = world.mesh.cellLon[c]!;
+      const lat = world.mesh.cellLat[c]!;
+      if (lon < bounds.minLon || lon > bounds.maxLon || lat < bounds.minLat || lat > bounds.maxLat) {
+        continue;
+      }
+      const [elev, precip, temp, landMask] = sampleWorldTerrainAt(world, kd, lon, lat);
+      const expectedElev = world.cells.elevationMeters[c]!;
+      expect(elev).toBeCloseTo(expectedElev, 4);
+      expect(precip).toBeCloseTo(world.cells.precipMm[c]!, 4);
+      expect(temp).toBeCloseTo(world.cells.tempMeanC[c]!, 4);
+      expect(landMask).toBe(expectedElev >= 0 ? 1 : 0);
+      checkedCount++;
+    }
+    expect(checkedCount).toBeGreaterThan(1000);
+  });
+
+  it('emits all frontier/lake-shore polity border segments regardless of whether nb < c or nb > c', () => {
+    const world = generateWorld({ worldSeed: 55, targetCellCount: 1600, polityCount: 4, settlementCount: 20 });
+    const { mesh, cells } = world;
+
+    // Ensure at least one unclaimed interior land cell has polity neighbors with both nb < c and nb > c
+    for (let target = Math.floor(mesh.cellCount * 0.25); target < mesh.cellCount; target++) {
+      if (cells.elevationMeters[target]! < 0 || cells.polityId[target]! === 0) continue;
+      const ns = mesh.cellNeighborOffsets[target]!;
+      const ne = mesh.cellNeighborOffsets[target + 1]!;
+      let hasLowerPolityNeighbor = false;
+      let hasHigherPolityNeighbor = false;
+      for (let i = ns; i < ne; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (cells.elevationMeters[nb]! >= 0 && cells.polityId[nb]! > 0) {
+          if (nb < target) hasLowerPolityNeighbor = true;
+          if (nb > target) hasHigherPolityNeighbor = true;
+        }
+      }
+      if (hasLowerPolityNeighbor && hasHigherPolityNeighbor) {
+        cells.polityId[target] = 0;
+        break;
+      }
+    }
+
+    let expectedFrontierCount = 0;
+    let frontierNbLessThanC = 0;
+    let frontierNbGreaterThanC = 0;
+    let expectedInterPolityCount = 0;
+
+    for (let c = 0; c < mesh.cellCount; c++) {
+      const pidA = cells.polityId[c]!;
+      if (pidA === 0 || cells.elevationMeters[c]! < 0) continue;
+      const vs = mesh.cellVertexOffsets[c]!;
+      const ve = mesh.cellVertexOffsets[c + 1]!;
+      const vSet = new Set<number>();
+      for (let k = vs; k < ve; k++) vSet.add(mesh.cellVertexIds[k]!);
+
+      const ns = mesh.cellNeighborOffsets[c]!;
+      const ne = mesh.cellNeighborOffsets[c + 1]!;
+      for (let i = ns; i < ne; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        const pidB = cells.polityId[nb]!;
+        if (pidA === pidB || cells.elevationMeters[nb]! < 0) continue;
+
+        let sharedCount = 0;
+        const nvs = mesh.cellVertexOffsets[nb]!;
+        const nve = mesh.cellVertexOffsets[nb + 1]!;
+        for (let k = nvs; k < nve; k++) {
+          if (vSet.has(mesh.cellVertexIds[k]!)) sharedCount++;
+        }
+        if (sharedCount < 2) continue;
+
+        if (pidB === 0) {
+          expectedFrontierCount++;
+          if (nb < c) frontierNbLessThanC++;
+          else frontierNbGreaterThanC++;
+        } else if (nb > c) {
+          expectedInterPolityCount++;
+        }
+      }
+    }
+
+    expect(frontierNbLessThanC).toBeGreaterThan(0);
+    expect(frontierNbGreaterThanC).toBeGreaterThan(0);
+
+    const sources = buildWorldGeoJsonSources(world);
+    const borders = sources.borders?.features ?? [];
+    const frontierBorders = borders.filter((f) => f.properties?.scalarA === 1);
+    const interPolityBorders = borders.filter((f) => f.properties?.scalarA === 2);
+
+    expect(frontierBorders.length).toBe(expectedFrontierCount);
+    expect(interPolityBorders.length).toBe(expectedInterPolityCount);
   });
 });

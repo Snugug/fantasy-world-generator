@@ -89,7 +89,7 @@ export function buildWorldGeoJsonSources(
     for (let i = ns; i < ne; i++) {
       const nb = mesh.cellNeighborIds[i]!;
       const pidB = cells.polityId[nb]!;
-      if (nb <= c || pidA === pidB || cells.elevationMeters[nb]! < 0) continue;
+      if ((pidB > 0 && nb <= c) || pidA === pidB || cells.elevationMeters[nb]! < 0) continue;
       const shared: number[] = [];
       const nvs = mesh.cellVertexOffsets[nb]!;
       const nve = mesh.cellVertexOffsets[nb + 1]!;

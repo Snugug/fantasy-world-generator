@@ -35,12 +35,35 @@ export function sampleWorldTerrainAt(
     return [-1800, 400, 12, 0];
   }
 
-  // Inverse-distance weighted interpolation across 4 nearest Voronoi cell centers for smooth sub-cell gradients
+  // Smooth compact radial-falloff IDW across Voronoi cell centers within radius r
   const span = Math.max(meta.bounds.maxLon - meta.bounds.minLon, meta.bounds.maxLat - meta.bounds.minLat);
   const r = Math.max(0.4, (span / Math.sqrt(mesh.cellCount)) * 2.6);
+  const r2 = r * r;
   const neighbors = kd.within(lon, lat, r);
 
-  if (neighbors.length === 0) {
+  let wSum = 0;
+  let elev = 0;
+  let precip = 0;
+  let temp = 0;
+  for (let i = 0; i < neighbors.length; i++) {
+    const cid = neighbors[i]!;
+    const dx = mesh.cellLon[cid]! - lon;
+    const dy = mesh.cellLat[cid]! - lat;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < 1e-10) {
+      const h = cells.elevationMeters[cid]!;
+      return [h, cells.precipMm[cid]!, cells.tempMeanC[cid]!, h >= 0 ? 1 : 0];
+    }
+    const falloff = 1 - d2 / r2;
+    if (falloff <= 0) continue;
+    const w = (falloff * falloff) / (d2 * d2);
+    wSum += w;
+    elev += cells.elevationMeters[cid]! * w;
+    precip += cells.precipMm[cid]! * w;
+    temp += cells.tempMeanC[cid]! * w;
+  }
+
+  if (wSum === 0) {
     // Fallback nearest scan
     let bestC = 0;
     let bestD = Infinity;
@@ -51,28 +74,8 @@ export function sampleWorldTerrainAt(
         bestC = c;
       }
     }
-    const elev = cells.elevationMeters[bestC]!;
-    return [elev, cells.precipMm[bestC]!, cells.tempMeanC[bestC]!, elev >= 0 ? 1 : 0];
-  }
-
-  let wSum = 0;
-  let elev = 0;
-  let precip = 0;
-  let temp = 0;
-  for (let i = 0; i < neighbors.length && i < 8; i++) {
-    const cid = neighbors[i]!;
-    const dx = mesh.cellLon[cid]! - lon;
-    const dy = mesh.cellLat[cid]! - lat;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < 1e-10) {
-      const h = cells.elevationMeters[cid]!;
-      return [h, cells.precipMm[cid]!, cells.tempMeanC[cid]!, h >= 0 ? 1 : 0];
-    }
-    const w = 1 / (d2 * d2);
-    wSum += w;
-    elev += cells.elevationMeters[cid]! * w;
-    precip += cells.precipMm[cid]! * w;
-    temp += cells.tempMeanC[cid]! * w;
+    const nearestElev = cells.elevationMeters[bestC]!;
+    return [nearestElev, cells.precipMm[bestC]!, cells.tempMeanC[bestC]!, nearestElev >= 0 ? 1 : 0];
   }
 
   const finalElev = elev / wSum;
