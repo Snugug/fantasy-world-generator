@@ -1,0 +1,15 @@
+{
+  "name": "fantasy-maps-monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "vitest run",
+    "test:e2e": "pnpm --filter @fantasy-maps/app test:e2e",
+    "dev": "pnpm --filter @fantasy-maps/app dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
