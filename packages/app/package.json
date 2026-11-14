@@ -1,0 +1,25 @@
+{
+  "name": "@fantasy-maps/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fantasy-maps/core": "workspace:*",
+    "@fantasy-maps/generator": "workspace:*",
+    "@fantasy-maps/renderer": "workspace:*",
+    "@fantasy-maps/tiles": "workspace:*",
+    "svelte": "^5.16.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@types/geojson": "^7946.0.15",
+    "vite": "^6.0.6"
+  }
+}
