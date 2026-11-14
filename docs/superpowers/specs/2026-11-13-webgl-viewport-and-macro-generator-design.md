@@ -54,8 +54,8 @@ flowchart TD
 
 ### 3.1 Spherical `(lon, lat)` Canonical Space (Region Now, Full Globe Ready)
 - All canonical positions in `WorldState` (Voronoi cell centers, polygon vertices, river/route polylines, settlement anchors, and settlement boundary polygons) are stored as **geographic `(lon, lat)` in degrees** on a sphere of configurable planetary radius (defaulting to Earth's mean radius $R = 6,371,008.8\text{ m}$).
-- **Bounded Region Mode (Sub-project 1 Default):** A generated map occupies a configurable `(minLon, minLat, maxLon, maxLat)` bounding box (e.g., an island spanning `2° × 2°` or a continent spanning `45° × 30°` placed at `25°N–55°N`).
-  - Latitude directly drives solar insolation and prevailing wind belts in `@fantasy-maps/generator`.
+- **Bounded Region Mode (Sub-project 1 Default):** A generated map occupies a configurable `(minLon, minLat, maxLon, maxLat)` bounding box computed from physical `mapWidthKm` (`400 km` regional islands up to `12,000 km` hemispheric spans), `climateBand` (`'equatorial' | 'tropical' | 'subtropical' | 'temperate' | 'subarctic' | 'polar'`), `temperatureOffsetC`, and sheet `formatId` (`'16:9' | '4:3' | 'a4' | 'letter'`) + `orientation` (`'landscape' | 'portrait'`).
+  - Latitude and `temperatureOffsetC` directly drive solar insolation, treeline/snowline elevation, and prevailing wind belts in `@fantasy-maps/generator`.
   - Spherical meter conversion gives every settlement boundary (`boundaryPolygon`) realistic physical dimensions in meters so zooming from `z4` (continent) down to `z18–z20` (city streets in Sub-project 2) preserves true physical scale.
 - **Future Full-Planet Wraparound Compatibility:** Because coordinates are already `(lon, lat)` and mesh adjacency is encapsulated behind `MeshGraph` in `@fantasy-maps/core`, expanding to `[-180°..+180°]` wraparound planets later only adds a spherical Delaunay builder (`d3-geo-voronoi`) and antimeridian tile wrapping, plus swapping the tile-to-clip matrix in `@fantasy-maps/renderer` for a 3D globe camera—zero `WorldState` migration.
 
@@ -173,7 +173,9 @@ export type CivicInstitutionKind =
   | 'mint'
   | 'embassy'
   | 'prison'
-  | 'granary';
+  | 'granary'
+  | 'park'
+  | 'garden';
 
 export type MilitaryInstitutionKind =
   | 'guardhouse'
@@ -204,7 +206,11 @@ export type CommercialInstitutionKind =
   | 'customs-house'
   | 'warehouse'
   | 'caravanserai'
-  | 'harbor';
+  | 'harbor'
+  | 'tavern'
+  | 'inn'
+  | 'rail-station'
+  | 'skyport';
 
 export type InstitutionKind =
   | CivicInstitutionKind
@@ -278,6 +284,13 @@ export type SettlementTerrainFeature =
   | 'island'
   | 'harbor';
 
+export type ManmadeWaterFeature =
+  | 'canal'
+  | 'artificial-lake'
+  | 'reservoir'
+  | 'aqueduct'
+  | 'moat';
+
 export type EconomicSector =
   // Extractive
   | 'crop-farming'
@@ -315,6 +328,7 @@ export interface Settlement {
   physicalForm: {
     wallTopology: WallTopology;
     terrainFeatures: SettlementTerrainFeature[];
+    waterFeatures: ManmadeWaterFeature[];
   };
   economy: {
     prosperity: number; // 0..1
@@ -332,9 +346,9 @@ export interface Settlement {
 #### D. Natural Ecology (`Biome`) & Transportation (`Route` / `River`)
 - **`Biome`** represents strictly natural ecological land cover (never human farmland):
   `'ocean' | 'lake' | 'ice' | 'tundra' | 'boreal-forest' | 'temperate-rainforest' | 'temperate-deciduous-forest' | 'temperate-grassland' | 'mediterranean-scrub' | 'desert' | 'savanna' | 'tropical-seasonal-forest' | 'tropical-rainforest' | 'wetland' | 'alpine'`.
-- **`Route`** separates medium, surface engineering, and traffic purpose:
+- **`Route`** separates medium, surface engineering, and traffic purpose (with `rail`, `airship`, and `teleportation` networks toggleable off by default in map styles):
   ```ts
-  export type RouteMedium = 'land' | 'river' | 'sea';
+  export type RouteMedium = 'land' | 'river' | 'sea' | 'rail' | 'airship' | 'teleportation';
   export type LandRouteSurface = 'trail' | 'unpaved-road' | 'paved-road';
 
   export interface Route {
@@ -371,15 +385,15 @@ export interface Settlement {
 Adapted from Azgaar's MIT dual-mesh algorithms into deterministic, pure TypeScript stages:
 
 1. **Stage 0 — Dual Mesh Construction (`buildMesh`):**
-   - Generates jittered/Poisson sample points across `meta.bounds`, computes initial Delaunay/Voronoi via `d3-delaunay`, runs a coarse landmass pre-pass, and re-densifies cells along coastlines and river valleys (Azgaar's `Grid` → `Pack` refinement, targeting configurable `10,000–60,000` cells) to give crisp coastlines without wasting cells in deep ocean.
+   - Generates jittered/Poisson sample points across `meta.bounds`, computes initial Delaunay/Voronoi via `d3-delaunay`, runs a coarse landmass pre-pass, and re-densifies cells along coastlines and river valleys (Azgaar's `Grid` → `Pack` refinement, defaulting to `32,000` cells internally; configurable programmatically via `targetCellCount`) to give crisp coastlines without wasting cells in deep ocean.
 2. **Stage 1 — Topology (`generateTopology`):**
-   - Applies configurable landmass templates (`continent`, `archipelago`, `isthmus`, `inland-sea`, `peninsula`) layered with multi-octave ridge/simplex noise to populate `elevationMeters` (`-4,000m..+5,000m`, sea level `0m`). Skips cells with `PIN_ELEVATION`.
+   - Applies 14 canonical FMG landmass templates (`continents`, `old-world`, `pangea`, `archipelago`, `shattered`, `fractious`, `mediterranean`, `peninsula`, `isthmus`, `high-island`, `low-island`, `volcano`, `atoll`, `taklamakan`) with organic domain-warped coastal margin falloff and multi-octave ridge/simplex noise (`-4,000m..+5,000m`, sea level `0m`). Skips cells with `PIN_ELEVATION`.
 3. **Stage 2 — Climate & Hydrology (`generateClimateAndHydrology`):**
-   - **Temperature:** Latitude insolation curve + axial seasonality + elevation lapse rate ($-6.5^\circ\text{C}/\text{km}$).
+   - **Temperature:** Latitude insolation curve + configurable `temperatureOffsetC` + axial seasonality + elevation lapse rate ($-6.5^\circ\text{C}/\text{km}$).
    - **Precipitation:** Zonal wind belts by latitude + coastal moisture pickup + upwind cell advection + orographic precipitation on windward slopes / rain shadows on leeward slopes.
-   - **Hydrology:** Priority-flood depression filling ensures every land cell drains monotonically to the sea or forms an explicit freshwater/endorheic lake basin (`waterbodyId`). Accumulates `runoffFlux` from precipitation and extracts smoothed, meandering `River` polylines with per-vertex discharge, plus smoothed landmass/lake coastline rings.
+   - **Hydrology:** Barnes two-queue Priority-Flood depression filling ensures every land cell drains naturally without flat-basin straight lines or 360° loops, accumulating `runoffFlux` and extracting smoothed, meandering `River` polylines and Chaikin-rounded landmass/lake coastline rings.
 4. **Stage 3 — Biomes (`generateBiomes`):**
-   - Maps `(tempMeanC, precipMm, elevationMeters, runoffFlux/drainage)` via Whittaker lookup into `biomeId`, skipping `PIN_BIOME` cells.
+   - Maps `(tempMeanC, precipMm, elevationMeters, runoffFlux/drainage)` via altitudinally-aware Whittaker lookup (enforcing climatic treeline/snowline belts for `boreal-forest`, `tundra`, `alpine`, and `ice`, plus `< 4`-cell connected-component speck absorption) into `biomeId`, skipping `PIN_BIOME` cells.
 5. **Stage 4 — Settlements & Polities (`generateSettlementsAndPolities`):**
    - Scores cells by agricultural carrying capacity, river confluences, natural harbors (`coastal + sheltered bay`), mineral/forest proximity, and natural passes.
    - Places initial capitals (`administrativeTier: 'capital'`) with minimum spacing, expands sovereign/vassal `Polity` territories via terrain/river/mountain-weighted Dijkstra cost (assigning `polityId` and `PolityRegime`), then places provincial seats (`'provincial'`), chartered towns (`'municipal'`), and rural villages (`'none'`).

@@ -34,7 +34,9 @@ export type CivicInstitutionKind =
   | 'mint'
   | 'embassy'
   | 'prison'
-  | 'granary';
+  | 'granary'
+  | 'park'
+  | 'garden';
 
 export type MilitaryInstitutionKind = 'guardhouse' | 'barracks' | 'armory' | 'naval-yard';
 
@@ -57,7 +59,11 @@ export type CommercialInstitutionKind =
   | 'customs-house'
   | 'warehouse'
   | 'caravanserai'
-  | 'harbor';
+  | 'harbor'
+  | 'tavern'
+  | 'inn'
+  | 'rail-station'
+  | 'skyport';
 
 export type InstitutionKind =
   | CivicInstitutionKind
@@ -124,6 +130,13 @@ export type SettlementTerrainFeature =
   | 'island'
   | 'harbor';
 
+export type ManmadeWaterFeature =
+  | 'canal'
+  | 'artificial-lake'
+  | 'reservoir'
+  | 'aqueduct'
+  | 'moat';
+
 export type EconomicSector =
   | 'crop-farming'
   | 'livestock'
@@ -158,6 +171,7 @@ export interface Settlement {
   physicalForm: {
     wallTopology: WallTopology;
     terrainFeatures: SettlementTerrainFeature[];
+    waterFeatures: ManmadeWaterFeature[];
   };
   economy: {
     prosperity: number;
@@ -191,7 +205,7 @@ export const BIOMES = [
 
 export type Biome = (typeof BIOMES)[number];
 
-export type RouteMedium = 'land' | 'river' | 'sea';
+export type RouteMedium = 'land' | 'river' | 'sea' | 'rail' | 'airship' | 'teleportation';
 export type LandRouteSurface = 'trail' | 'unpaved-road' | 'paved-road';
 
 export interface Route {

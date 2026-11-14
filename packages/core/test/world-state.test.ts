@@ -2,20 +2,29 @@ import { describe, expect, it } from 'vitest';
 import {
   BIOMES,
   CANONICAL_LANDMASS_TEMPLATES,
+  CLIMATE_BAND_IDS,
   computeBoundsForAspect,
+  computeWorldBounds,
   createDefaultGenerationParams,
   createEmptyWorldCells,
   createWorldMeta,
+  decomposeAspectId,
+  DEFAULT_MAP_WIDTH_KM,
+  DEFAULT_TARGET_CELL_COUNT,
   EARTH_RADIUS_METERS,
   GENERATOR_VERSION,
+  haversineMeters,
   LANDMASS_TEMPLATES,
   lonLatToMercatorNormalized,
   MAP_ASPECT_IDS,
   MAP_ASPECT_PRESETS,
+  MAP_FORMAT_IDS,
   PIN_BIOME,
   PIN_CLIMATE,
   PIN_ELEVATION,
   PIN_POLITY,
+  resolveAspectId,
+  type Route,
   type Settlement,
   validateSettlementInvariants,
 } from '../src/index.js';
@@ -48,10 +57,22 @@ describe('WorldCells & Settlement ontology invariants', () => {
 
   it('creates default generation params, world metadata, and canonical biome & template tables', () => {
     const defaults = createDefaultGenerationParams();
-    expect(defaults.targetCellCount).toBe(25_000);
+    expect(defaults.targetCellCount).toBe(DEFAULT_TARGET_CELL_COUNT);
+    expect(defaults.targetCellCount).toBe(32_000);
     expect(defaults.template).toBe('continents');
     expect(defaults.aspectPreset).toBe('16:9');
-    expect(defaults.bounds).toEqual(computeBoundsForAspect('16:9'));
+    expect(defaults.formatId).toBe('16:9');
+    expect(defaults.orientation).toBe('landscape');
+    expect(defaults.mapWidthKm).toBe(DEFAULT_MAP_WIDTH_KM);
+    expect(defaults.climateBand).toBe('temperate');
+    expect(defaults.temperatureOffsetC).toBe(0);
+    expect(defaults.bounds).toEqual(
+      computeWorldBounds({
+        aspect: '16:9',
+        mapWidthKm: DEFAULT_MAP_WIDTH_KM,
+        climateBand: 'temperate',
+      }),
+    );
     expect(defaults.polityCount).toBe(8);
     expect(defaults.settlementCount).toBe(80);
     expect(defaults.seaLevelOffsetMeters).toBe(0);
@@ -64,16 +85,24 @@ describe('WorldCells & Settlement ontology invariants', () => {
     expect(mercatorAspect).toBeGreaterThanOrEqual(1.70);
     expect(mercatorAspect).toBeLessThanOrEqual(1.85);
 
-    // Verify all 6 standard map sheet aspect presets (16:9, A4, 4:3, US Letter in landscape & portrait)
+    // Verify all 4 formats x 2 orientations = 8 standard map sheet aspect presets
+    expect(MAP_FORMAT_IDS).toEqual(['16:9', '4:3', 'a4', 'letter']);
     expect(MAP_ASPECT_IDS).toEqual([
       '16:9',
-      'a4-landscape',
+      '9:16',
       '4:3',
+      '3:4',
+      'a4-landscape',
+      'a4-portrait',
       'letter-landscape',
       'letter-portrait',
-      'a4-portrait',
     ]);
     for (const preset of MAP_ASPECT_PRESETS) {
+      expect(resolveAspectId(preset.format, preset.orientation)).toBe(preset.id);
+      expect(decomposeAspectId(preset.id)).toEqual({
+        format: preset.format,
+        orientation: preset.orientation,
+      });
       const b = computeBoundsForAspect(preset.id);
       const [x0, yTop] = lonLatToMercatorNormalized(b.minLon, b.maxLat);
       const [x1, yBot] = lonLatToMercatorNormalized(b.maxLon, b.minLat);
@@ -81,9 +110,46 @@ describe('WorldCells & Settlement ontology invariants', () => {
       expect(Math.abs(ratio - preset.ratio), `preset ${preset.id}`).toBeLessThan(0.01);
     }
 
-    const portraitMeta = createWorldMeta(2026, { aspectPreset: 'a4-portrait' });
+    // Verify configurable mapWidthKm and climateBand across regional to hemispheric scales
+    expect(CLIMATE_BAND_IDS).toEqual([
+      'equatorial',
+      'tropical',
+      'subtropical',
+      'temperate',
+      'subarctic',
+      'polar',
+    ]);
+    const regionalBounds = computeWorldBounds({
+      aspect: '16:9',
+      mapWidthKm: 800,
+      climateBand: 'equatorial',
+    });
+    const midLatRegional = 0.5 * (regionalBounds.minLat + regionalBounds.maxLat);
+    const regionalWidthKm =
+      haversineMeters(regionalBounds.minLon, midLatRegional, regionalBounds.maxLon, midLatRegional) /
+      1000;
+    expect(Math.abs(regionalWidthKm - 800)).toBeLessThan(15);
+
+    const subarcticBounds = computeWorldBounds({
+      aspect: '4:3',
+      mapWidthKm: 6_000,
+      climateBand: 'subarctic',
+    });
+    expect(subarcticBounds.maxLat).toBeGreaterThan(60);
+    expect(subarcticBounds.maxLat).toBeLessThan(81);
+    const [sx0, syTop] = lonLatToMercatorNormalized(subarcticBounds.minLon, subarcticBounds.maxLat);
+    const [sx1, syBot] = lonLatToMercatorNormalized(subarcticBounds.maxLon, subarcticBounds.minLat);
+    expect(Math.abs((sx1 - sx0) / (syBot - syTop) - 4 / 3)).toBeLessThan(0.01);
+
+    const portraitMeta = createWorldMeta(2026, { formatId: 'a4', orientation: 'portrait' });
     expect(portraitMeta.params.aspectPreset).toBe('a4-portrait');
-    expect(portraitMeta.bounds).toEqual(computeBoundsForAspect('a4-portrait'));
+    expect(portraitMeta.bounds).toEqual(
+      computeWorldBounds({
+        aspect: 'a4-portrait',
+        mapWidthKm: DEFAULT_MAP_WIDTH_KM,
+        climateBand: 'temperate',
+      }),
+    );
 
     expect(CANONICAL_LANDMASS_TEMPLATES).toEqual([
       'continents',
@@ -145,6 +211,7 @@ describe('WorldCells & Settlement ontology invariants', () => {
       physicalForm: {
         wallTopology: 'ward-walls',
         terrainFeatures: ['bluffs', 'harbor'],
+        waterFeatures: ['canal', 'artificial-lake'],
       },
       economy: {
         prosperity: 0.78,
@@ -184,6 +251,25 @@ describe('WorldCells & Settlement ontology invariants', () => {
           tag: 'Civic Household Gods',
           pinned: false,
         },
+        {
+          id: 'inst-3',
+          domain: 'civic',
+          kind: 'park',
+          scale: 'major',
+          distribution: 'compound',
+          fortified: false,
+          anchoredWardId: 'ward-2',
+          pinned: false,
+        },
+        {
+          id: 'inst-4',
+          domain: 'commercial',
+          kind: 'inn',
+          scale: 'standard',
+          distribution: 'portal',
+          fortified: false,
+          pinned: false,
+        },
       ],
       wards: [
         {
@@ -194,6 +280,16 @@ describe('WorldCells & Settlement ontology invariants', () => {
           density: 'moderate',
           enclosureRank: 2,
           institutionIds: ['inst-1'],
+          pinned: false,
+        },
+        {
+          id: 'ward-2',
+          name: 'Royal Gardens',
+          landUse: 'parkland',
+          wealth: 'affluent',
+          density: 'sparse',
+          enclosureRank: 1,
+          institutionIds: ['inst-3'],
           pinned: false,
         },
       ],
