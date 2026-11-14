@@ -137,4 +137,160 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(afterRoute).toBeDefined();
     expect(afterRoute.traffic.pilgrimage).toBe(0.77);
   });
+
+  it('expands sovereign polities across ~75-95% of habitable continental land', () => {
+    const world = generateWorld({
+      worldSeed: 2026,
+      targetCellCount: 4500,
+      polityCount: 8,
+      settlementCount: 60,
+    });
+
+    let habitable = 0;
+    let claimed = 0;
+    for (let c = 0; c < world.mesh.cellCount; c++) {
+      if (world.cells.elevationMeters[c]! < 0 || world.cells.waterbodyId[c] !== -1) continue;
+      if (scoreCellHabitability(world, c) > 0.15) {
+        habitable++;
+        if (world.cells.polityId[c]! > 0) claimed++;
+      }
+    }
+    expect(habitable).toBeGreaterThan(400);
+    expect(claimed / habitable).toBeGreaterThanOrEqual(0.70);
+  });
+
+  it('routes land roads strictly over dry land and sea lanes strictly over ocean with zero flying routes', () => {
+    const nearestCell = (world: ReturnType<typeof generateWorld>, lon: number, lat: number): number => {
+      let best = 0;
+      let bestDist = Infinity;
+      for (let c = 0; c < world.mesh.cellCount; c++) {
+        const dx = world.mesh.cellLon[c]! - lon;
+        const dy = world.mesh.cellLat[c]! - lat;
+        const d = dx * dx + dy * dy;
+        if (d < bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      return best;
+    };
+
+    for (const seed of [2026, 42]) {
+      const world = generateWorld({
+        worldSeed: seed,
+        targetCellCount: 4500,
+        polityCount: 7,
+        settlementCount: 55,
+      });
+
+      const settlementMap = new Map(world.settlements.map((s) => [s.id, s]));
+      const landRoutes = world.routes.filter((r) => r.medium === 'land');
+      const seaRoutes = world.routes.filter((r) => r.medium === 'sea');
+
+      expect(landRoutes.length).toBeGreaterThan(5);
+      expect(seaRoutes.length).toBeGreaterThan(0);
+
+      for (const route of landRoutes) {
+        expect(route.cellPath.length).toBeGreaterThanOrEqual(2);
+        for (const cid of route.cellPath) {
+          expect(world.cells.waterbodyId[cid]).toBe(-1);
+          expect(world.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
+        }
+        const pts = route.coordinates.length / 2;
+        for (let i = 0; i < pts - 1; i++) {
+          const x0 = route.coordinates[i * 2]!;
+          const y0 = route.coordinates[i * 2 + 1]!;
+          const x1 = route.coordinates[(i + 1) * 2]!;
+          const y1 = route.coordinates[(i + 1) * 2 + 1]!;
+          for (let s = 0; s <= 4; s++) {
+            const t = s / 4;
+            const cid = nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            expect(world.cells.waterbodyId[cid]).toBe(-1);
+            expect(world.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
+          }
+        }
+      }
+
+      for (const route of seaRoutes) {
+        const fromS = settlementMap.get(route.fromSettlementId)!;
+        const toS = settlementMap.get(route.toSettlementId)!;
+        expect(route.cellPath.length).toBeGreaterThanOrEqual(3);
+
+        // Interior cellPath cells strictly in ocean
+        for (let i = 1; i < route.cellPath.length - 1; i++) {
+          const cid = route.cellPath[i]!;
+          expect(world.cells.waterbodyId[cid]).toBe(0);
+          expect(world.cells.elevationMeters[cid]!).toBeLessThan(0);
+        }
+
+        // Sampled points along route.coordinates never cross interior land or lakes
+        const pts = route.coordinates.length / 2;
+        expect(pts).toBeGreaterThanOrEqual(4);
+        for (let i = 0; i < pts - 1; i++) {
+          const x0 = route.coordinates[i * 2]!;
+          const y0 = route.coordinates[i * 2 + 1]!;
+          const x1 = route.coordinates[(i + 1) * 2]!;
+          const y1 = route.coordinates[(i + 1) * 2 + 1]!;
+          for (let s = 0; s <= 8; s++) {
+            const t = s / 8;
+            const cid = nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            const isHarborEndpoint = cid === fromS.cellId || cid === toS.cellId;
+            if (!isHarborEndpoint) {
+              expect(world.cells.waterbodyId[cid]).toBe(0);
+              expect(world.cells.elevationMeters[cid]!).toBeLessThan(0);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('meets full 12,000-cell default world hypsometry, river count, lake cap, and territory invariants', () => {
+    const world = generateWorld({ worldSeed: 2026 });
+    expect(world.mesh.cellCount).toBeGreaterThanOrEqual(11_000);
+    expect(world.mesh.cellCount).toBeLessThanOrEqual(13_000);
+
+    let land = 0;
+    let lowlands = 0;
+    let uplands = 0;
+    let mountains = 0;
+    let maxElev = -Infinity;
+    let habitable = 0;
+    let claimed = 0;
+
+    for (let c = 0; c < world.mesh.cellCount; c++) {
+      const elev = world.cells.elevationMeters[c]!;
+      if (elev >= 0) {
+        land++;
+        if (elev <= 450) lowlands++;
+        else if (elev <= 1200) uplands++;
+        else mountains++;
+        if (elev > maxElev) maxElev = elev;
+
+        if (world.cells.waterbodyId[c] === -1 && scoreCellHabitability(world, c) > 0.15) {
+          habitable++;
+          if (world.cells.polityId[c]! > 0) claimed++;
+        }
+      }
+    }
+
+    const landFrac = land / world.mesh.cellCount;
+    expect(landFrac).toBeGreaterThanOrEqual(0.20);
+    expect(landFrac).toBeLessThanOrEqual(0.65);
+
+    expect(lowlands / land).toBeGreaterThanOrEqual(0.55);
+    expect(uplands / land).toBeGreaterThanOrEqual(0.08);
+    expect(mountains / land).toBeGreaterThanOrEqual(0.04);
+    expect(mountains / land).toBeLessThanOrEqual(0.22);
+    expect(maxElev).toBeGreaterThanOrEqual(2200);
+    expect(maxElev).toBeLessThanOrEqual(4500);
+
+    const lakes = world.waterbodies.filter((w) => w.kind !== 'ocean');
+    expect(lakes.length).toBeLessThanOrEqual(6);
+
+    expect(world.rivers.length).toBeGreaterThanOrEqual(32);
+    expect(world.rivers.length).toBeLessThanOrEqual(80);
+
+    expect(claimed / habitable).toBeGreaterThanOrEqual(0.75);
+  });
 });

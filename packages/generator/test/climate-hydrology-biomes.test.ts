@@ -165,4 +165,131 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
     expect(s1.cells.biomeId[6]).toBe(desertIdx);
     expect(s1.rivers.some((r) => r.id === 999 && r.name === 'Pinned Custom River')).toBe(true);
   });
+
+  it('prevents swiss-cheese lakes (<= 8 lakes) and produces realistic river counts on continents', () => {
+    for (const seed of [2026, 42]) {
+      const meta = createWorldMeta(seed, { targetCellCount: 8000, template: 'continent' });
+      const mesh = buildMesh(meta);
+      const state: WorldState = {
+        meta,
+        mesh,
+        cells: createEmptyWorldCells(mesh.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(state);
+      generateClimateAndHydrology(state);
+
+      const lakes = state.waterbodies.filter((w) => w.kind !== 'ocean');
+      expect(lakes.length).toBeLessThanOrEqual(8);
+
+      // Reasonable dendritic river count on an 8,000-cell continent (not ~388!)
+      expect(state.rivers.length).toBeGreaterThanOrEqual(18);
+      expect(state.rivers.length).toBeLessThanOrEqual(95);
+
+      // Every negative-elevation cell is ocean (waterbodyId === 0), no disconnected inland ocean pits
+      for (let c = 0; c < mesh.cellCount; c++) {
+        if (state.cells.elevationMeters[c]! < 0) {
+          expect(state.cells.waterbodyId[c]).toBe(0);
+        }
+      }
+
+      // Closed smooth contour rings
+      for (const ring of state.landmassPolygons) {
+        expect(ring.length).toBeGreaterThanOrEqual(4);
+        expect(ring[0]).toEqual(ring[ring.length - 1]);
+      }
+      for (const lake of lakes) {
+        for (const ring of lake.polygonRings) {
+          expect(ring.length).toBeGreaterThanOrEqual(4);
+          expect(ring[0]).toEqual(ring[ring.length - 1]);
+        }
+      }
+    }
+  });
+
+  it('never generates or routes river interior vertices inside lakes or ocean', () => {
+    const nearestCell = (state: WorldState, lon: number, lat: number): number => {
+      let best = 0;
+      let bestDist = Infinity;
+      for (let c = 0; c < state.mesh.cellCount; c++) {
+        const dx = state.mesh.cellLon[c]! - lon;
+        const dy = state.mesh.cellLat[c]! - lat;
+        const d = dx * dx + dy * dy;
+        if (d < bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      return best;
+    };
+
+    for (const seed of [2026, 42, 101]) {
+      const meta = createWorldMeta(seed, { targetCellCount: 4000, template: 'continent' });
+      const mesh = buildMesh(meta);
+      const state: WorldState = {
+        meta,
+        mesh,
+        cells: createEmptyWorldCells(mesh.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(state);
+
+      // Carve a guaranteed deep interior lake basin on seed 101 so lake-shoreline termination is always exercised
+      if (seed === 101) {
+        const { minLon, minLat, maxLon, maxLat } = meta.bounds;
+        const midLon = (minLon + maxLon) * 0.5;
+        const midLat = (minLat + maxLat) * 0.5;
+        // Find nearest high-ground interior cell and depress a 7-cell basin by 180m (keeping > 10m)
+        let center = 0;
+        let bestD = Infinity;
+        for (let c = 0; c < mesh.cellCount; c++) {
+          if (state.cells.elevationMeters[c]! > 220) {
+            const d = (mesh.cellLon[c]! - midLon) ** 2 + (mesh.cellLat[c]! - midLat) ** 2;
+            if (d < bestD) {
+              bestD = d;
+              center = c;
+            }
+          }
+        }
+        state.cells.elevationMeters[center] = 25;
+        const s = mesh.cellNeighborOffsets[center]!;
+        const e = mesh.cellNeighborOffsets[center + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (state.cells.elevationMeters[nb]! > 100) {
+            state.cells.elevationMeters[nb] = 30;
+          }
+        }
+      }
+
+      generateClimateAndHydrology(state);
+
+      if (seed === 101) {
+        expect(state.waterbodies.filter((w) => w.kind !== 'ocean').length).toBeGreaterThanOrEqual(1);
+      }
+
+      for (const river of state.rivers) {
+        const vCount = river.coordinates.length / 2;
+        expect(vCount).toBeGreaterThanOrEqual(2);
+        // Every vertex from source (0) through penultimate vertex (vCount - 2) must sit strictly on dry land
+        for (let vi = 0; vi < vCount - 1; vi++) {
+          const lon = river.coordinates[vi * 2]!;
+          const lat = river.coordinates[vi * 2 + 1]!;
+          const cid = nearestCell(state, lon, lat);
+          expect(state.cells.waterbodyId[cid]).toBe(-1);
+          expect(state.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
+        }
+      }
+    }
+  });
 });

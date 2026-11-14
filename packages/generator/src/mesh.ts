@@ -1,6 +1,11 @@
 import { Delaunay } from 'd3-delaunay';
-import { createPrng, deriveSeed, type LandmassTemplate, type MeshGraph, type WorldMeta } from '@fantasy-maps/core';
-import { createNoise2D } from './noise.js';
+import {
+  createPrng,
+  deriveSeed,
+  type LandmassTemplate,
+  type MeshGraph,
+  type WorldMeta,
+} from '@fantasy-maps/core';
 
 export function evaluateTemplateMask(
   nx: number,
@@ -18,7 +23,12 @@ export function evaluateTemplateMask(
     case 'archipelago':
       return 0.12 - 0.55 * dist * dist + 0.95 * fbmVal;
     case 'inland-sea':
-      return 0.42 - 0.95 * Math.exp(-dist * dist * 4.5) - 0.35 * Math.pow(Math.max(Math.abs(dx), Math.abs(dy)), 4) + 0.55 * fbmVal;
+      return (
+        0.42 -
+        0.95 * Math.exp(-dist * dist * 4.5) -
+        0.35 * Math.pow(Math.max(Math.abs(dx), Math.abs(dy)), 4) +
+        0.55 * fbmVal
+      );
     case 'peninsula':
       return 0.45 - 0.7 * Math.abs(dy + 0.25 * dx) - 0.35 * Math.max(0, dx - 0.3) + 0.55 * fbmVal;
     case 'isthmus': {
@@ -28,65 +38,79 @@ export function evaluateTemplateMask(
   }
 }
 
+function computePolygonCentroid(poly: Array<[number, number]>): [number, number] {
+  const n = poly.length - 1;
+  let area2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < n; i++) {
+    const [x0, y0] = poly[i]!;
+    const [x1, y1] = poly[(i + 1) % n]!;
+    const cross = x0 * y1 - x1 * y0;
+    area2 += cross;
+    cx += (x0 + x1) * cross;
+    cy += (y0 + y1) * cross;
+  }
+  if (Math.abs(area2) > 1e-12) {
+    const inv = 1 / (3 * area2);
+    return [cx * inv, cy * inv];
+  }
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < n; i++) {
+    sx += poly[i]![0];
+    sy += poly[i]![1];
+  }
+  return [sx / n, sy / n];
+}
+
 export function buildMesh(meta: WorldMeta): MeshGraph {
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:mesh'));
-  const preNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:topology-shape'));
   const { minLon, minLat, maxLon, maxLat } = meta.bounds;
   const spanLon = maxLon - minLon;
   const spanLat = maxLat - minLat;
   const aspect = spanLon / Math.max(1e-3, spanLat);
 
-  // Reserve ~82% for base jittered grid and ~18% for coastal refinement (Azgaar Grid -> Pack pattern)
-  const baseTarget = Math.max(400, Math.floor(meta.params.targetCellCount * 0.82));
-  const nyCount = Math.max(16, Math.round(Math.sqrt(baseTarget / aspect)));
-  const nxCount = Math.max(16, Math.round(nyCount * aspect));
+  // Uniform jittered grid without circular template bias (Azgaar FMG Grid -> Lloyd relaxation)
+  const target = Math.max(400, Math.round(meta.params.targetCellCount));
+  const nyCount = Math.max(16, Math.round(Math.sqrt(target / aspect)));
+  const nxCount = Math.max(16, Math.round(target / nyCount));
   const stepLon = spanLon / nxCount;
   const stepLat = spanLat / nyCount;
 
-  const coords: number[] = [];
+  const cellCount = nxCount * nyCount;
+  let pts = new Float64Array(cellCount * 2);
+  let writeIdx = 0;
   for (let iy = 0; iy < nyCount; iy++) {
     for (let ix = 0; ix < nxCount; ix++) {
-      const lon = minLon + (ix + 0.15 + rng.next() * 0.7) * stepLon;
-      const lat = minLat + (iy + 0.15 + rng.next() * 0.7) * stepLat;
-      coords.push(lon, lat);
+      pts[writeIdx++] = minLon + (ix + 0.12 + rng.next() * 0.76) * stepLon;
+      pts[writeIdx++] = minLat + (iy + 0.12 + rng.next() * 0.76) * stepLat;
+    }
+  }
 
-      const nx = (lon - minLon) / spanLon;
-      const ny = (lat - minLat) / spanLat;
-      const mask = evaluateTemplateMask(nx, ny, meta.params.template, preNoise.fbm(nx * 3.2, ny * 3.2, 4));
-      // Coastal band re-densification for crisp shorelines
-      if (Math.abs(mask) < 0.11 && coords.length / 2 < meta.params.targetCellCount * 1.15) {
-        const subLon = Math.min(maxLon - 1e-4, Math.max(minLon + 1e-4, lon + (rng.next() - 0.5) * stepLon * 0.55));
-        const subLat = Math.min(maxLat - 1e-4, Math.max(minLat + 1e-4, lat + (rng.next() - 0.5) * stepLat * 0.55));
-        coords.push(subLon, subLat);
+  // Two passes of Lloyd Voronoi relaxation for well-shaped quasi-hexagonal cells
+  const padLon = spanLon * 1e-4;
+  const padLat = spanLat * 1e-4;
+  for (let pass = 0; pass < 2; pass++) {
+    const delaunay = new Delaunay(pts);
+    const voronoi = delaunay.voronoi([minLon, minLat, maxLon, maxLat]);
+    const nextPts = new Float64Array(pts.length);
+    for (let c = 0; c < cellCount; c++) {
+      const poly = voronoi.cellPolygon(c);
+      if (!poly || poly.length < 4) {
+        nextPts[c * 2] = pts[c * 2]!;
+        nextPts[c * 2 + 1] = pts[c * 2 + 1]!;
+        continue;
       }
+      const [cx, cy] = computePolygonCentroid(poly as Array<[number, number]>);
+      nextPts[c * 2] = Math.min(maxLon - padLon, Math.max(minLon + padLon, cx));
+      nextPts[c * 2 + 1] = Math.min(maxLat - padLat, Math.max(minLat + padLat, cy));
     }
+    pts = nextPts;
   }
 
-  // One Lloyd relaxation pass to prevent sliver triangles
-  let delaunay = new Delaunay(Float64Array.from(coords));
-  let voronoi = delaunay.voronoi([minLon, minLat, maxLon, maxLat]);
-  const cellCount = coords.length / 2;
-  const relaxed = new Float64Array(coords.length);
-  for (let c = 0; c < cellCount; c++) {
-    const poly = voronoi.cellPolygon(c);
-    if (!poly || poly.length < 4) {
-      relaxed[c * 2] = coords[c * 2]!;
-      relaxed[c * 2 + 1] = coords[c * 2 + 1]!;
-      continue;
-    }
-    let sx = 0;
-    let sy = 0;
-    const n = poly.length - 1;
-    for (let i = 0; i < n; i++) {
-      sx += poly[i]![0];
-      sy += poly[i]![1];
-    }
-    relaxed[c * 2] = sx / n;
-    relaxed[c * 2 + 1] = sy / n;
-  }
-
-  delaunay = new Delaunay(relaxed);
-  voronoi = delaunay.voronoi([minLon, minLat, maxLon, maxLat]);
+  const delaunay = new Delaunay(pts);
+  const voronoi = delaunay.voronoi([minLon, minLat, maxLon, maxLat]);
 
   const cellLon = new Float32Array(cellCount);
   const cellLat = new Float32Array(cellCount);
@@ -105,8 +129,8 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
   const epsLat = spanLat * 1e-5;
 
   for (let c = 0; c < cellCount; c++) {
-    cellLon[c] = relaxed[c * 2]!;
-    cellLat[c] = relaxed[c * 2 + 1]!;
+    cellLon[c] = pts[c * 2]!;
+    cellLat[c] = pts[c * 2 + 1]!;
 
     cellVertexOffsets[c] = cellVertexList.length;
     const poly = voronoi.cellPolygon(c);

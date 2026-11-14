@@ -10,6 +10,7 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
+import { MinHeap } from './min-heap.js';
 
 const PREFIXES = [
   'Val',
@@ -97,6 +98,63 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
   return tempScore * rainScore * elevScore + riverBonus + harborBonus;
 }
 
+function terrainExpansionMultiplier(
+  state: WorldState,
+  fromCell: number,
+  toCell: number,
+  majorRiverFlux: number,
+): number {
+  const { cells } = state;
+  const elevTo = cells.elevationMeters[toCell]!;
+  const widTo = cells.waterbodyId[toCell]!;
+
+  // Allow crossing shallow coastal shelf straits or lakes at high maritime frontier cost
+  if (widTo === 0) {
+    return elevTo > -650 ? 4.4 : 11.0;
+  }
+  if (widTo >= 1) {
+    return 3.8;
+  }
+
+  const elevFrom = Math.max(0, cells.elevationMeters[fromCell]!);
+  const climb = Math.abs(elevTo - elevFrom);
+
+  // Lowland plains & rolling countryside are cheap; high mountain crests (> 1300m) form strong 3.5x..8x natural frontiers
+  let elevFactor: number;
+  if (elevTo <= 550) {
+    elevFactor = 0.85 + climb / 900;
+  } else if (elevTo <= 1300) {
+    elevFactor = 1.15 + (elevTo - 550) / 650 + climb / 750;
+  } else {
+    elevFactor = Math.min(8.0, 3.6 + (elevTo - 1300) / 360 + climb / 500);
+  }
+
+  // Biome traversability
+  const biome = BIOMES[cells.biomeId[toCell]!]!;
+  let biomeFactor = 1.0;
+  if (
+    biome === 'temperate-grassland' ||
+    biome === 'temperate-deciduous-forest' ||
+    biome === 'mediterranean-scrub' ||
+    biome === 'savanna'
+  ) {
+    biomeFactor = 0.9;
+  } else if (biome === 'desert' || biome === 'tundra' || biome === 'wetland') {
+    biomeFactor = 1.75;
+  } else if (biome === 'ice' || biome === 'alpine') {
+    biomeFactor = 3.2;
+  }
+
+  // Major river crossing acts as a natural political border (3.4x..5.5x step cost)
+  const fluxTo = cells.runoffFlux[toCell]!;
+  const riverFactor =
+    fluxTo > majorRiverFlux
+      ? Math.min(5.5, 3.2 + (fluxTo - majorRiverFlux) / (majorRiverFlux * 2))
+      : 1.0;
+
+  return elevFactor * biomeFactor * riverFactor;
+}
+
 export function generateSettlementsAndPolities(state: WorldState): void {
   const { meta, mesh, cells } = state;
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:polities'));
@@ -144,13 +202,19 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   let nextPolityId = polities.reduce((m, p) => Math.max(m, p.id), 0) + 1;
 
   // 1. Place Polity Capitals
-  const targetCapitals = Math.min(meta.params.polityCount, Math.max(1, Math.floor(candidates.length / 8)));
+  let cityStateCount = 0;
+  const targetCapitals = Math.min(
+    meta.params.polityCount,
+    Math.max(1, Math.floor(candidates.length / 8)),
+  );
   for (const c of candidates) {
     if (polities.length >= targetCapitals) break;
     const lon = mesh.cellLon[c]!;
     const lat = mesh.cellLat[c]!;
     const tooClose = placedCells.some(
-      (pc) => haversineMeters(lon, lat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) < capSpacing,
+      (pc) =>
+        haversineMeters(lon, lat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
+        capSpacing,
     );
     if (tooClose) continue;
 
@@ -158,13 +222,22 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     const pid = nextPolityId++;
     const capName = genSettlementName();
     const regime = rng.pick(REGIMES);
-    const isCityState = regime === 'oligarchy' && rng.next() < 0.25;
+    const isCityState =
+      regime === 'oligarchy' &&
+      cityStateCount === 0 &&
+      targetCapitals >= 5 &&
+      rng.next() < 0.25;
+    if (isCityState) cityStateCount++;
 
     placedCells.push(c);
-    settlements.push(createStubSettlement(sid, capName, c, lon, lat, pid, meta.worldSeed, 'capital'));
+    settlements.push(
+      createStubSettlement(sid, capName, c, lon, lat, pid, meta.worldSeed, 'capital'),
+    );
     polities.push({
       id: pid,
-      name: isCityState ? `Free City of ${capName}` : `${capName.slice(0, 4)}${rng.pick(REALM_SUFFIX)}`,
+      name: isCityState
+        ? `Free City of ${capName}`
+        : `${capName.slice(0, 4)}${rng.pick(REALM_SUFFIX)}`,
       colorHex: PALETTE[(pid - 1) % PALETTE.length]!,
       sovereignty: 'sovereign',
       suzerainPolityId: null,
@@ -185,9 +258,16 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   }
 
   // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY)
-  const bestCost = new Float32Array(n);
-  bestCost.fill(1e12);
-  const queue: Array<{ cell: number; polityId: number; cost: number }> = [];
+  const riverThreshold = Math.min(26, Math.max(9.5, 13.5 * Math.pow(n / 4000, -0.22)));
+  const majorRiverFlux = riverThreshold * 1.5;
+
+  const bestCost = new Float64Array(n);
+  bestCost.fill(1e15);
+  const ownerPolity = new Uint16Array(n);
+  const isCityStateMap = new Map<number, boolean>();
+  for (const p of polities) {
+    isCityStateMap.set(p.id, p.name.startsWith('Free City'));
+  }
 
   for (let c = 0; c < n; c++) {
     if ((cells.pinnedMask[c]! & PIN_POLITY) === 0) {
@@ -195,53 +275,52 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
+  const heap = new MinHeap();
   for (const polity of polities) {
     const cap = settlements.find((s) => s.id === polity.capitalSettlementId);
     if (!cap) continue;
+    bestCost[cap.cellId] = 0;
+    ownerPolity[cap.cellId] = polity.id;
     if ((cells.pinnedMask[cap.cellId]! & PIN_POLITY) === 0) {
       cells.polityId[cap.cellId] = polity.id;
     }
-    bestCost[cap.cellId] = 0;
-    queue.push({ cell: cap.cellId, polityId: polity.id, cost: 0 });
+    heap.push(cap.cellId, 0);
   }
 
-  while (queue.length > 0) {
-    // Pop lowest-cost entry
-    let minIdx = 0;
-    for (let i = 1; i < queue.length; i++) {
-      if (queue[i]!.cost < queue[minIdx]!.cost) minIdx = i;
-    }
-    const curr = queue[minIdx]!;
-    queue[minIdx] = queue[queue.length - 1]!;
-    queue.pop();
+  while (heap.size > 0) {
+    const top = heap.pop()!;
+    const currCell = top.id;
+    const currCost = top.key;
+    if (currCost > bestCost[currCell]! + 1e-4) continue;
 
-    if (curr.cost > bestCost[curr.cell]! + 1e-4) continue;
-    const isAutonomousCityState = polities.find((p) => p.id === curr.polityId)?.name.startsWith('Free City');
-    const maxBudget = isAutonomousCityState ? diagMeters * 0.14 : diagMeters * 0.95;
-    if (curr.cost > maxBudget) continue;
+    const pid = ownerPolity[currCell]!;
+    const maxBudget = isCityStateMap.get(pid) ? diagMeters * 0.16 : diagMeters * 2.8;
+    if (currCost > maxBudget) continue;
 
-    const s = mesh.cellNeighborOffsets[curr.cell]!;
-    const e = mesh.cellNeighborOffsets[curr.cell + 1]!;
+    const s = mesh.cellNeighborOffsets[currCell]!;
+    const e = mesh.cellNeighborOffsets[currCell + 1]!;
     for (let i = s; i < e; i++) {
       const nb = mesh.cellNeighborIds[i]!;
-      if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb]! >= 0) continue;
-      if ((cells.pinnedMask[nb]! & PIN_POLITY) !== 0) continue;
+      const isDryLand = cells.elevationMeters[nb]! >= 0 && cells.waterbodyId[nb] === -1;
+      if (isDryLand && (cells.pinnedMask[nb]! & PIN_POLITY) !== 0) continue;
 
       const stepDist = haversineMeters(
-        mesh.cellLon[curr.cell]!,
-        mesh.cellLat[curr.cell]!,
+        mesh.cellLon[currCell]!,
+        mesh.cellLat[currCell]!,
         mesh.cellLon[nb]!,
         mesh.cellLat[nb]!,
         meta.planetRadiusMeters,
       );
-      const slopePenalty = 1 + Math.abs(cells.elevationMeters[nb]! - cells.elevationMeters[curr.cell]!) / 260;
-      const riverPenalty = cells.runoffFlux[nb]! > 18 ? 1.45 : 1.0;
-      const nextCost = curr.cost + stepDist * slopePenalty * riverPenalty;
+      const mult = terrainExpansionMultiplier(state, currCell, nb, majorRiverFlux);
+      const nextCost = currCost + stepDist * mult;
 
-      if (nextCost < bestCost[nb]!) {
+      if (nextCost <= maxBudget && nextCost < bestCost[nb]!) {
         bestCost[nb] = nextCost;
-        cells.polityId[nb] = curr.polityId;
-        queue.push({ cell: nb, polityId: curr.polityId, cost: nextCost });
+        ownerPolity[nb] = pid;
+        if (isDryLand) {
+          cells.polityId[nb] = pid;
+        }
+        heap.push(nb, nextCost);
       }
     }
   }
@@ -253,7 +332,9 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     const lon = mesh.cellLon[c]!;
     const lat = mesh.cellLat[c]!;
     const tooClose = placedCells.some(
-      (pc) => haversineMeters(lon, lat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) < townSpacing,
+      (pc) =>
+        haversineMeters(lon, lat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
+        townSpacing,
     );
     if (tooClose) continue;
 
@@ -268,7 +349,18 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
 
     placedCells.push(c);
-    settlements.push(createStubSettlement(nextSettlementId++, genSettlementName(), c, lon, lat, pid, meta.worldSeed, tier));
+    settlements.push(
+      createStubSettlement(
+        nextSettlementId++,
+        genSettlementName(),
+        c,
+        lon,
+        lat,
+        pid,
+        meta.worldSeed,
+        tier,
+      ),
+    );
   }
 
   state.polities = polities;
