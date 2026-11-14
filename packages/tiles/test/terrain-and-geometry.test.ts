@@ -255,6 +255,7 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     const sources = buildWorldGeoJsonSources(world);
 
     expect(Object.keys(sources).sort()).toEqual([
+      'airships',
       'biomes',
       'borders',
       'coastlines',
@@ -264,9 +265,11 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       'map-frame',
       'map-ocean',
       'polities',
+      'rails',
       'rivers',
       'routes',
       'settlements',
+      'teleportation',
     ]);
     expect(sources['map-ocean']?.features.length).toBe(1);
     expect(sources['map-ocean']?.features[0]?.geometry.type).toBe('Polygon');
@@ -437,7 +440,82 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       if (nb < unclaimedTarget) checkedLower++;
       else checkedHigher++;
     }
-    expect(checkedLower).toBeGreaterThan(0);
+      expect(checkedLower).toBeGreaterThan(0);
     expect(checkedHigher).toBeGreaterThan(0);
+  });
+
+  it('separates rails, airships, and teleportation routes into dedicated GeoJSON & TilePipeline line sources while keeping routes strictly surface/maritime', () => {
+    const world = generateWorld({ worldSeed: 55, targetCellCount: 1600, polityCount: 4, settlementCount: 20 });
+    const s0 = world.settlements[0]!;
+    const s1 = world.settlements[1]!;
+    const coords = new Float32Array([s0.lon, s0.lat, (s0.lon + s1.lon) * 0.5, (s0.lat + s1.lat) * 0.5, s1.lon, s1.lat]);
+    const cellPath = new Uint32Array([s0.cellId, s1.cellId]);
+
+    const baseSurfaceCount = world.routes.filter(
+      (r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river',
+    ).length;
+
+    world.routes.push(
+      {
+        id: 9001,
+        medium: 'rail',
+        surface: null,
+        cellPath,
+        coordinates: coords,
+        fromSettlementId: s0.id,
+        toSettlementId: s1.id,
+        traffic: { trade: 12, administrative: 4, pilgrimage: 1, military: 2 },
+        pinned: false,
+      },
+      {
+        id: 9002,
+        medium: 'airship',
+        surface: null,
+        cellPath,
+        coordinates: coords,
+        fromSettlementId: s0.id,
+        toSettlementId: s1.id,
+        traffic: { trade: 8, administrative: 3, pilgrimage: 0, military: 1 },
+        pinned: false,
+      },
+      {
+        id: 9003,
+        medium: 'teleportation',
+        surface: null,
+        cellPath,
+        coordinates: coords,
+        fromSettlementId: s0.id,
+        toSettlementId: s1.id,
+        traffic: { trade: 5, administrative: 7, pilgrimage: 2, military: 0 },
+        pinned: false,
+      },
+    );
+
+    const sources = buildWorldGeoJsonSources(world);
+    expect(sources.routes.features.length).toBe(baseSurfaceCount);
+    expect(sources.routes.features.every((f) => Number(f.properties?.category) <= 4)).toBe(true);
+
+    const railFeat = sources.rails.features.find((f) => f.id === 9001);
+    expect(railFeat).toBeDefined();
+    expect(railFeat?.properties).toEqual({ category: 5, scalarA: 16, scalarB: 0 });
+
+    const airshipFeat = sources.airships.features.find((f) => f.id === 9002);
+    expect(airshipFeat).toBeDefined();
+    expect(airshipFeat?.properties).toEqual({ category: 6, scalarA: 11, scalarB: 0 });
+
+    const teleFeat = sources.teleportation.features.find((f) => f.id === 9003);
+    expect(teleFeat).toBeDefined();
+    expect(teleFeat?.properties).toEqual({ category: 7, scalarA: 12, scalarB: 0 });
+
+    const pipeline = new TilePipeline(world);
+    const tileCoord = lonLatToTileXY(s0.lon, s0.lat, 5);
+    const { payload } = pipeline.getTile(tileCoord);
+
+    expect(payload.lines.rails!.vertices.length).toBeGreaterThan(0);
+    expect(payload.lines.rails!.vertices[7]).toBe(5);
+    expect(payload.lines.airships!.vertices.length).toBeGreaterThan(0);
+    expect(payload.lines.airships!.vertices[7]).toBe(6);
+    expect(payload.lines.teleportation!.vertices.length).toBeGreaterThan(0);
+    expect(payload.lines.teleportation!.vertices[7]).toBe(7);
   });
 });

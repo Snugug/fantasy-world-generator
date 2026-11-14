@@ -36,6 +36,8 @@ export function layoutTileSymbols(
 
   // Approximate collision box in 0..4096 tile space (assuming ~512 CSS px/tile -> 8 tile units/px)
   const pxToTile = 8;
+  const atlasBase = atlas.baseFontSize ?? 24;
+  const atlasPad = atlasBase >= 36 ? 4 : 3;
 
   for (const f of sorted) {
     const name = String(f.tags?.name ?? '');
@@ -50,17 +52,19 @@ export function layoutTileSymbols(
     const category = Number(f.tags?.category ?? 1);
     const priority = Number(f.tags?.priority ?? category);
     const isRealmTitle = category >= 5;
+    if (isRealmTitle && tileZoom >= 8) continue;
 
     if (isRealmTitle) {
       const fontSize = 18.5;
-      const scale = fontSize / 24;
+      const scale = fontSize / atlasBase;
       const haloWidth = 2.2;
-      const tracking = 2.0 * scale;
+      const tracking = 2.0 * (fontSize / 24);
+      const fallbackAdvance = atlasBase * 0.5;
 
       const chars = Array.from(name);
       let totalAdvance = 0;
       chars.forEach((ch, idx) => {
-        totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? 12) * scale;
+        totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
         if (idx < chars.length - 1) totalAdvance += tracking;
       });
 
@@ -82,11 +86,11 @@ export function layoutTileSymbols(
       for (const ch of chars) {
         const g = atlas.glyphs[ch];
         if (!g) {
-          cursorX += 8 * scale + tracking;
+          cursorX += (atlasBase / 3) * scale + tracking;
           continue;
         }
-        const x0 = cursorX + (g.glyphLeft - 3) * scale;
-        const y0 = baselineY - (g.glyphTop + 3) * scale;
+        const x0 = cursorX + (g.glyphLeft - atlasPad) * scale;
+        const y0 = baselineY - (g.glyphTop + atlasPad) * scale;
         const x1 = x0 + g.width * scale;
         const y1 = y0 + g.height * scale;
 
@@ -138,19 +142,21 @@ export function layoutTileSymbols(
 
     if (!showLabel) continue;
 
-    const fontSize = category >= 4 ? 15.5 : category === 3 ? 13.0 : category === 2 ? 11.5 : 10.2;
-    const scale = fontSize / 24;
+    const fontSize = category >= 4 ? 15.5 : category === 3 ? 13.5 : category === 2 ? 12.2 : 11.4;
+    const scale = fontSize / atlasBase;
+    const fallbackAdvance = atlasBase * 0.5;
 
     let totalAdvance = 0;
     for (const ch of name) {
-      totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? 12) * scale;
+      totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
     }
 
     const baselineY = -(halfIcon + 3.5);
-    const halfW = (totalAdvance * 0.5 + 5) * pxToTile;
+    const zoomGrow = 1 + Math.max(0, Math.min(6, tileZoom - 4)) * 0.14;
+    const halfW = (totalAdvance * 0.5 + 5) * zoomGrow * pxToTile;
     const labelBox: BBoxItem = {
       minX: pt[0] - halfW,
-      minY: pt[1] - (halfIcon + 3.5 + fontSize + 2.0) * pxToTile,
+      minY: pt[1] - (halfIcon + 3.5 + fontSize + 2.0) * zoomGrow * pxToTile,
       maxX: pt[0] + halfW,
       maxY: pt[1] - (halfIcon + 2.5) * pxToTile,
     };
@@ -163,12 +169,12 @@ export function layoutTileSymbols(
     for (const ch of name) {
       const g = atlas.glyphs[ch];
       if (!g) {
-        cursorX += 8 * scale;
+        cursorX += (atlasBase / 3) * scale;
         continue;
       }
 
-      const x0 = cursorX + (g.glyphLeft - 3) * scale;
-      const y0 = baselineY - (g.glyphTop + 3) * scale;
+      const x0 = cursorX + (g.glyphLeft - atlasPad) * scale;
+      const y0 = baselineY - (g.glyphTop + atlasPad) * scale;
       const x1 = x0 + g.width * scale;
       const y1 = y0 + g.height * scale;
 

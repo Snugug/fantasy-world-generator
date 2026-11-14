@@ -11,6 +11,7 @@ import {
 describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipeline', () => {
   it('packs ASCII SDF glyphs plus analytical burg markers and culls overlapping label quads', () => {
     const atlas = buildSdfGlyphAtlas('ABCDEFGHWaterdeep ');
+    expect(atlas.baseFontSize).toBe(24);
     expect(atlas.width).toBeGreaterThan(0);
     expect(atlas.height).toBeGreaterThan(0);
     expect(atlas.alphaTexels.length).toBe(atlas.width * atlas.height);
@@ -57,9 +58,44 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'VALENOR'.length + (1 + 'Cap'.length) + (1 + 'Town'.length) + (1 + 'Vil'.length),
     );
 
-    // At z8 (> maxZoom 7.5): macro Realm title hides while all settlement icons & labels remain
-    const z8 = layoutTileSymbols(features, atlas, 8);
+    // At z8: macro Realm title hides (even without explicit maxZoom) while all settlement icons & labels remain
+    const featuresWithoutRealmMaxZoom = [
+      { id: 10, type: 1 as const, tags: { name: 'VALENOR', category: 5, priority: 100 }, geometry: [[500, 500]] as Array<[number, number]> },
+      ...features.slice(1),
+    ];
+    const z8 = layoutTileSymbols(featuresWithoutRealmMaxZoom, atlas, 8);
     expect(z8.indices.length / 6).toBe((1 + 'Cap'.length) + (1 + 'Town'.length) + (1 + 'Vil'.length));
+
+    // Verify upgraded settlement fontSizes (15.5, 13.5, 12.2, 11.4), baseFontSize scaling, and zoomGrow RBush collision culling
+    const customAtlas36 = { ...atlas, baseFontSize: 36 };
+    const scaled36 = layoutTileSymbols(
+      [
+        { id: 1, type: 1, tags: { name: 'Cap', category: 4 }, geometry: [[1000, 1000]] },
+        { id: 2, type: 1, tags: { name: 'Prov', category: 3 }, geometry: [[2000, 1000]] },
+        { id: 3, type: 1, tags: { name: 'Town', category: 2 }, geometry: [[1000, 2500]] },
+        { id: 4, type: 1, tags: { name: 'Vil', category: 1 }, geometry: [[2000, 2500]] },
+      ],
+      customAtlas36,
+      7,
+    );
+    const fontSizes = new Set<number>();
+    for (let i = 0; i < scaled36.vertices.length; i += 10) {
+      fontSizes.add(Number(scaled36.vertices[i + 6]!.toFixed(1)));
+    }
+    expect(fontSizes.has(15.5)).toBe(true);
+    expect(fontSizes.has(13.5)).toBe(true);
+    expect(fontSizes.has(12.2)).toBe(true);
+    expect(fontSizes.has(11.4)).toBe(true);
+
+    // Nearby settlement labels that fit at z4 get culled at z10 as zoomGrow expands RBush labelBox
+    const closePair = [
+      { id: 1, type: 1 as const, tags: { name: 'VALENOR', category: 4, priority: 40 }, geometry: [[1800, 2000]] as Array<[number, number]> },
+      { id: 2, type: 1 as const, tags: { name: 'VALENOR', category: 3, priority: 30 }, geometry: [[2450, 2000]] as Array<[number, number]> },
+    ];
+    const z4Close = layoutTileSymbols(closePair, atlas, 4);
+    const z10Close = layoutTileSymbols(closePair, atlas, 10);
+    expect(z4Close.indices.length / 6).toBe(2 * (1 + 'VALENOR'.length));
+    expect(z10Close.indices.length / 6).toBeLessThan(z4Close.indices.length / 6);
   });
 
   it('answers queryFeaturesAt in <1ms and compiles full Transferable tile payloads', () => {
@@ -108,16 +144,40 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'settlements',
     ]);
     expect(Object.keys(payload.lines).sort()).toEqual([
+      'airships',
       'borders',
       'coastlines',
       'map-frame',
+      'rails',
       'rivers',
       'routes',
+      'teleportation',
     ]);
     expect(Object.keys(payload.symbols)).toEqual(['labels']);
     expect(transferables.length).toBeGreaterThan(0);
     // Transferable ArrayBuffers must be non-empty and unique (no duplicate buffers)
     expect(new Set(transferables).size).toBe(transferables.length);
     expect(transferables.every((b) => b.byteLength > 0)).toBe(true);
+
+    // Hit-test rail/airship/teleportation routes whose curved coordinates have more vertices than cellPath
+    const c0 = world.settlements[0]!;
+    const c1 = world.settlements[1]!;
+    const midLon = (c0.lon + c1.lon) * 0.5 + 0.25;
+    const midLat = (c0.lat + c1.lat) * 0.5 + 0.25;
+    world.routes.push({
+      id: 9999,
+      medium: 'airship',
+      surface: null,
+      cellPath: new Uint32Array([c0.cellId, c1.cellId]),
+      coordinates: new Float32Array([c0.lon, c0.lat, midLon, midLat, c1.lon, c1.lat]),
+      fromSettlementId: c0.id,
+      toSettlementId: c1.id,
+      traffic: { trade: 10, administrative: 2, pilgrimage: 0, military: 0 },
+      pinned: false,
+    });
+    const spatialWithAirship = new SpatialQueryEngine(world);
+    const airHit = spatialWithAirship.queryFeaturesAt(midLon, midLat, 10);
+    expect(airHit.route?.id).toBe(9999);
+    expect(airHit.route?.medium).toBe('airship');
   });
 });

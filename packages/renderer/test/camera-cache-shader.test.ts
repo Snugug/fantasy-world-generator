@@ -89,6 +89,26 @@ describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
     expect(cam.zoom).toBeGreaterThanOrEqual(1);
     expect(cam.zoom).toBeLessThanOrEqual(18);
 
+    // centerAt updates centerLon/centerLat while preserving current zoom when zoom is omitted
+    const preservedZoom = cam.zoom;
+    cam.centerAt(14.25, -22.5);
+    expect(cam.centerLon).toBeCloseTo(14.25, 6);
+    expect(cam.centerLat).toBeCloseTo(-22.5, 6);
+    expect(cam.zoom).toBe(preservedZoom);
+
+    // centerAt with explicit zoom updates zoom and clamps lon, lat, and zoom cleanly
+    cam.centerAt(-210, 92, 11.5);
+    expect(cam.centerLon).toBe(-180);
+    expect(cam.centerLat).toBeLessThan(86);
+    expect(cam.centerLat).toBeGreaterThan(85);
+    expect(cam.zoom).toBe(11.5);
+
+    cam.centerAt(240, -92, 0.2);
+    expect(cam.centerLon).toBe(180);
+    expect(cam.zoom).toBe(1);
+    cam.centerAt(0, 0, 99);
+    expect(cam.zoom).toBe(20);
+
     // Adjacent tile scissor rects form an exact gap-free, overlap-free integer pixel partition
     const [xA, yA, wA, hA] = cam.computeTileScissorRect({ z: 4, x: 8, y: 5 }, 1440, 900);
     const [xB, yB, _wB, hB] = cam.computeTileScissorRect({ z: 4, x: 9, y: 5 }, 1440, 900);
@@ -179,5 +199,10 @@ describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
       expect(ok.usedFallback).toBe(false);
       expect(ok.diagnostic).toBeNull();
     }
+
+    // Ensure transit category checks in line shaders are gated by u_routeMode > 0.5 so polity borders (u_routeMode=0, cat=5..8) never collide
+    const lineShaders = getDefaultShadersForPrimitive('line');
+    expect(lineShaders.vertex).toContain('u_routeMode > 0.5 && cat > 4.5');
+    expect(lineShaders.fragment).toContain('u_routeMode > 0.5 && cat > 4.5');
   });
 });

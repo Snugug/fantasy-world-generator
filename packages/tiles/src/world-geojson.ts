@@ -986,9 +986,28 @@ function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
   return out;
 }
 
+export interface WorldGeoJsonCollections {
+  'map-ocean': GeoJSON.FeatureCollection;
+  landmass: GeoJSON.FeatureCollection;
+  coastlines: GeoJSON.FeatureCollection;
+  lakes: GeoJSON.FeatureCollection;
+  biomes: GeoJSON.FeatureCollection;
+  polities: GeoJSON.FeatureCollection;
+  borders: GeoJSON.FeatureCollection;
+  rivers: GeoJSON.FeatureCollection;
+  routes: GeoJSON.FeatureCollection;
+  rails: GeoJSON.FeatureCollection;
+  airships: GeoJSON.FeatureCollection;
+  teleportation: GeoJSON.FeatureCollection;
+  settlements: GeoJSON.FeatureCollection;
+  'map-frame': GeoJSON.FeatureCollection;
+  labels: GeoJSON.FeatureCollection;
+  [key: string]: GeoJSON.FeatureCollection;
+}
+
 export function buildWorldGeoJsonSources(
   state: WorldState,
-): Record<string, GeoJSON.FeatureCollection> {
+): WorldGeoJsonCollections {
   const { meta, mesh, cells } = state;
   const { bounds } = meta;
   const { minLon, minLat, maxLon, maxLat } = bounds;
@@ -1145,26 +1164,67 @@ export function buildWorldGeoJsonSources(
     geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
   }));
 
-  const routeFeatures: GeoJSON.Feature[] = state.routes.map((r) => {
-    const surfaceCat =
-      r.medium === 'sea'
-        ? 4
-        : r.surface === 'paved-road'
-          ? 3
-          : r.surface === 'unpaved-road'
-            ? 2
-            : 1;
-    return {
+  const routeFeatures: GeoJSON.Feature[] = state.routes
+    .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
+    .map((r) => {
+      const surfaceCat =
+        r.medium === 'sea'
+          ? 4
+          : r.surface === 'paved-road'
+            ? 3
+            : r.surface === 'unpaved-road'
+              ? 2
+              : 1;
+      return {
+        type: 'Feature',
+        id: r.id,
+        properties: {
+          category: surfaceCat,
+          scalarA: r.traffic.trade + r.traffic.administrative,
+          scalarB: r.medium === 'sea' ? 1 : 0,
+        },
+        geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
+      };
+    });
+
+  const railFeatures: GeoJSON.Feature[] = state.routes
+    .filter((r) => r.medium === 'rail')
+    .map((r) => ({
       type: 'Feature',
       id: r.id,
       properties: {
-        category: surfaceCat,
+        category: 5,
         scalarA: r.traffic.trade + r.traffic.administrative,
-        scalarB: r.medium === 'sea' ? 1 : 0,
+        scalarB: 0,
       },
       geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
-    };
-  });
+    }));
+
+  const airshipFeatures: GeoJSON.Feature[] = state.routes
+    .filter((r) => r.medium === 'airship')
+    .map((r) => ({
+      type: 'Feature',
+      id: r.id,
+      properties: {
+        category: 6,
+        scalarA: r.traffic.trade + r.traffic.administrative,
+        scalarB: 0,
+      },
+      geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
+    }));
+
+  const teleportationFeatures: GeoJSON.Feature[] = state.routes
+    .filter((r) => r.medium === 'teleportation')
+    .map((r) => ({
+      type: 'Feature',
+      id: r.id,
+      properties: {
+        category: 7,
+        scalarA: r.traffic.trade + r.traffic.administrative,
+        scalarB: 0,
+      },
+      geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
+    }));
 
   const settlementFootprints: GeoJSON.Feature[] = state.settlements.map((s) => ({
     type: 'Feature',
@@ -1219,6 +1279,9 @@ export function buildWorldGeoJsonSources(
     borders: { type: 'FeatureCollection', features: borderFeatures },
     rivers: { type: 'FeatureCollection', features: riverFeatures },
     routes: { type: 'FeatureCollection', features: routeFeatures },
+    rails: { type: 'FeatureCollection', features: railFeatures },
+    airships: { type: 'FeatureCollection', features: airshipFeatures },
+    teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
     settlements: { type: 'FeatureCollection', features: settlementFootprints },
     'map-frame': { type: 'FeatureCollection', features: mapFrameFeatures },
     labels: {
@@ -1227,3 +1290,5 @@ export function buildWorldGeoJsonSources(
     },
   };
 }
+
+export const buildWorldGeoJson = buildWorldGeoJsonSources;

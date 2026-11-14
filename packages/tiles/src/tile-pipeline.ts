@@ -17,7 +17,16 @@ export interface CompiledTilePayload {
 }
 
 const POLYGON_SOURCES = ['map-ocean', 'landmass', 'lakes', 'biomes', 'polities', 'settlements'] as const;
-const LINE_SOURCES = ['coastlines', 'borders', 'rivers', 'routes', 'map-frame'] as const;
+const LINE_SOURCES = [
+  'coastlines',
+  'borders',
+  'rivers',
+  'routes',
+  'rails',
+  'airships',
+  'teleportation',
+  'map-frame',
+] as const;
 const SYMBOL_SOURCES = ['labels'] as const;
 
 export class TilePipeline {

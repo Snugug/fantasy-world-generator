@@ -40,6 +40,14 @@ export class ViewportCamera {
     this.heightPx = Math.max(1, heightPx);
   }
 
+  centerAt(lon: number, lat: number, zoom?: number): void {
+    this.centerLon = Math.max(-180, Math.min(180, lon));
+    this.centerLat = clampLat(lat);
+    if (zoom !== undefined && Number.isFinite(zoom)) {
+      this.zoom = Math.max(1, Math.min(20, zoom));
+    }
+  }
+
   fitBounds(bounds: GeoBounds, paddingPx: number = 32): void {
     this.centerLon = (bounds.minLon + bounds.maxLon) * 0.5;
     this.centerLat = clampLat((bounds.minLat + bounds.maxLat) * 0.5);

@@ -245,3 +245,5 @@ export class SpatialQueryEngine {
     };
   }
 }
+
+export { SpatialQueryEngine as SpatialHitTester };

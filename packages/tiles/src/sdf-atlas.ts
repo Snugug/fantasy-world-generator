@@ -23,6 +23,7 @@ export interface SdfGlyphAtlas {
   height: number;
   alphaTexels: Uint8Array;
   glyphs: Record<string, GlyphMetrics>;
+  baseFontSize: number;
 }
 
 const DEFAULT_CHARSET =
@@ -114,10 +115,10 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
   if (typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined') {
     try {
       const candidate = new TinySDF({
-        fontSize: 24,
+        fontSize: 36,
         fontFamily: 'Georgia, serif',
-        buffer: 3,
-        radius: 8,
+        buffer: 4,
+        radius: 10,
         cutoff: 0.25,
       });
       const probe = candidate.draw('M');
@@ -185,5 +186,5 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
     };
   }
 
-  return { width, height, alphaTexels, glyphs };
+  return { width, height, alphaTexels, glyphs, baseFontSize: tinySdf ? 36 : 24 };
 }

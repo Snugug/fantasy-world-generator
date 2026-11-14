@@ -350,15 +350,28 @@ void main() {
   v_uv = a_uv;
   float desiredWidthPx = max(u_lineWidthPx, 0.25);
   float visibility = 1.0;
+  float cat = a_meta.y;
+
+  bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
+  bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
+  bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
 
   if (u_taperByScalarA > 0.5) {
     // Hydrological river tapering: ~0.30px delicate springs widening smoothly to ~1.8..2.4px estuaries at z4.5
     float baseRiverPx = u_lineWidthPx * clamp(0.18 * pow(max(a_meta.z, 0.05), 0.42), 0.26, 2.35);
     float riverZoom = pow(1.32, clamp(u_zoom - 4.5, -1.5, 8.0));
     desiredWidthPx = baseRiverPx * riverZoom;
+  } else if (isRail) {
+    float railZoom = mix(1.0, 2.3, smoothstep(3.5, 10.0, u_zoom));
+    desiredWidthPx = max(u_lineWidthPx, 1.8) * railZoom;
+  } else if (isAirship) {
+    float airZoom = mix(1.0, 2.0, smoothstep(3.5, 10.0, u_zoom));
+    desiredWidthPx = max(u_lineWidthPx, 1.6) * airZoom;
+  } else if (isTeleport) {
+    float leyZoom = mix(1.0, 2.1, smoothstep(3.5, 10.0, u_zoom));
+    desiredWidthPx = max(u_lineWidthPx, 1.7) * leyZoom;
   } else if (u_routeMode > 0.5) {
     // Route category widths: 4 = sea lane (0.95px), 3 = major road (1.45px), 2 = unpaved road (1.05px), 1 = trail (0.75px)
-    float cat = a_meta.y;
     float catWidth = cat > 3.5 ? 0.95 : (cat > 2.5 ? 1.45 : (cat > 1.5 ? 1.05 : 0.75));
     float routeZoom = pow(1.18, clamp(u_zoom - 5.0, -1.0, 6.0));
     desiredWidthPx = catWidth * max(u_lineWidthPx, 0.5) * routeZoom;
@@ -383,6 +396,7 @@ export const LINE_DEFAULT_FRAGMENT_GLSL = `#version 300 es
 precision highp float;
 uniform vec4 u_strokeColor;
 uniform vec4 u_seaStrokeColor;
+uniform vec4 u_accentColor;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
 in vec2 v_uv;
@@ -392,16 +406,63 @@ layout(location = 1) out vec4 outAux;
 void main() {
   if (v_meta.w < 0.01) discard;
   vec4 stroke = u_strokeColor;
+  float absY = abs(v_uv.y);
+  float cat = v_meta.y;
 
-  if (u_routeMode > 0.5) {
-    if (v_meta.y > 3.5) {
+  bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
+  bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
+  bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
+
+  float aa = 1.0 - smoothstep(0.55, 1.0, absY);
+
+  if (isRail) {
+    // Classic cartographic railway: dark iron/slate spine + crisp periodic cross-tie ticks
+    float period = u_dashPeriod > 0.5 ? u_dashPeriod : 36.0;
+    float phase = fract(v_uv.x / period);
+    float spine = 1.0 - smoothstep(0.28, 0.44, absY);
+    float tieDist = abs(phase - 0.5);
+    float crosstie = (1.0 - smoothstep(0.075, 0.135, tieDist)) * (1.0 - smoothstep(0.78, 0.98, absY));
+    float railMask = max(spine, crosstie);
+    if (railMask < 0.02) discard;
+    vec3 tieTint = u_accentColor.a > 0.001 ? u_accentColor.rgb : stroke.rgb * 0.82;
+    stroke.rgb = mix(stroke.rgb, tieTint, crosstie * (1.0 - spine * 0.65));
+    aa = railMask;
+  } else if (isAirship) {
+    // Aeronautical brass/cerulean-teal sky-corridor: long-dash + navigator dot cadence + outer casing
+    float period = u_dashPeriod > 0.5 ? u_dashPeriod : 64.0;
+    float phase = fract(v_uv.x / period);
+    float longDash = (1.0 - smoothstep(0.0, 0.03, abs(phase - 0.26) - 0.20)) * (1.0 - smoothstep(0.32, 0.54, absY));
+    float pipDist = length(vec2((phase - 0.74) * 3.4, v_uv.y * 0.85));
+    float pip = 1.0 - smoothstep(0.20, 0.36, pipDist);
+    float core = max(longDash, pip);
+    float casing = (1.0 - smoothstep(0.35, 0.96, absY)) * 0.28;
+    float airMask = max(core, casing);
+    if (airMask < 0.02) discard;
+    vec3 glowRgb = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.76, 0.62, 0.30);
+    stroke.rgb = mix(glowRgb, stroke.rgb, clamp(core * 1.15, 0.0, 1.0));
+    stroke.rgb = mix(stroke.rgb, glowRgb, pip * 0.55);
+    aa = airMask;
+  } else if (isTeleport) {
+    // Arcane violet/amethyst ley-arc with luminous gold sigil-pulse dashes along v_uv.x
+    float period = u_dashPeriod > 0.5 ? u_dashPeriod : 52.0;
+    float phase = fract(v_uv.x / period);
+    float aura = (1.0 - smoothstep(0.24, 0.95, absY)) * 0.42;
+    float leyCore = (1.0 - smoothstep(0.18, 0.42, absY)) * (0.55 + 0.45 * cos(phase * 6.2831853));
+    float sigilPulse = (1.0 - smoothstep(0.06, 0.16, abs(phase - 0.5))) * (1.0 - smoothstep(0.22, 0.56, absY));
+    float teleMask = max(max(aura, leyCore * 0.88), sigilPulse);
+    if (teleMask < 0.02) discard;
+    vec3 sigilGold = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.84, 0.38);
+    stroke.rgb = mix(stroke.rgb, sigilGold, clamp(sigilPulse * 0.92, 0.0, 1.0));
+    aa = teleMask;
+  } else if (u_routeMode > 0.5) {
+    if (cat > 3.5) {
       // Delicate dashed maritime sea lanes
       stroke = u_seaStrokeColor.a > 0.001 ? u_seaStrokeColor : vec4(0.88, 0.94, 1.0, 0.62);
       if (fract(v_uv.x / 26.0) > 0.48) discard;
-    } else if (v_meta.y > 2.5) {
+    } else if (cat > 2.5) {
       // Major paved roads: solid (or long dash if u_dashPeriod > 0.5)
       if (u_dashPeriod > 0.5 && fract(v_uv.x / (u_dashPeriod * 1.8)) > 0.78) discard;
-    } else if (v_meta.y > 1.5) {
+    } else if (cat > 1.5) {
       // Secondary unpaved roads: dashed
       float p = u_dashPeriod > 0.5 ? u_dashPeriod : 26.0;
       if (fract(v_uv.x / p) > 0.62) discard;
@@ -414,7 +475,6 @@ void main() {
     discard;
   }
 
-  float aa = 1.0 - smoothstep(0.55, 1.0, abs(v_uv.y));
   float alpha = stroke.a * u_layerOpacity * aa * v_meta.w;
   if (alpha < 0.01) discard;
   outColor = vec4(stroke.rgb, alpha);
@@ -433,7 +493,12 @@ void main() {
   v_uv = a_uv;
   v_sdfParams = a_sdfParams;
   vec4 anchorClip = u_tileMatrix * vec4(a_anchor, 0.0, 1.0);
-  vec2 ndcOffset = vec2(a_offset.x * 2.0 / u_viewportSize.x, -a_offset.y * 2.0 / u_viewportSize.y);
+  float isRealm = step(4.5, a_sdfParams.w);
+  float settlementScale = mix(0.96, 1.95, smoothstep(3.6, 10.5, u_zoom));
+  float realmScale = mix(0.95, 1.32, smoothstep(3.5, 7.5, u_zoom));
+  float zoomScale = mix(settlementScale, realmScale, isRealm);
+  vec2 scaledOffset = a_offset * zoomScale;
+  vec2 ndcOffset = vec2(scaledOffset.x * 2.0 / u_viewportSize.x, -scaledOffset.y * 2.0 / u_viewportSize.y);
   gl_Position = vec4(anchorClip.xy + ndcOffset * anchorClip.w, 0.0, anchorClip.w);
 }
 `;

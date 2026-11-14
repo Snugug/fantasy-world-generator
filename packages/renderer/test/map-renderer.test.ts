@@ -310,6 +310,10 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       const politiesIdx = ids.indexOf('polities');
       const terrainIdx = ids.indexOf('terrain');
       const lakesIdx = ids.indexOf('lakes');
+      const routesIdx = ids.indexOf('routes');
+      const railsIdx = ids.indexOf('rails');
+      const airshipsIdx = ids.indexOf('airships');
+      const teleportationIdx = ids.indexOf('teleportation');
       const coastlinesIdx = ids.indexOf('coastlines');
       const frameIdx = ids.indexOf('map-frame');
       const settlementsIdx = ids.indexOf('settlements');
@@ -322,6 +326,18 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(terrainIdx).toBeGreaterThan(biomesIdx);
       expect(terrainIdx).toBeGreaterThan(politiesIdx);
       expect(lakesIdx).toBeGreaterThan(terrainIdx);
+
+      // Rails, airships, and teleportation line layers appear right after routes and are hidden by default
+      expect(railsIdx).toBe(routesIdx + 1);
+      expect(airshipsIdx).toBe(routesIdx + 2);
+      expect(teleportationIdx).toBe(routesIdx + 3);
+      for (const specialId of ['rails', 'airships', 'teleportation'] as const) {
+        const specLayer = style.layers.find((l) => l.id === specialId);
+        expect(specLayer).toBeDefined();
+        expect(specLayer!.source).toBe(specialId);
+        expect(specLayer!.primitive).toBe('line');
+        expect(specLayer!.visible).toBe(false);
+      }
 
       // Crisp map-frame neatline right after coastlines, before settlements & labels
       expect(frameIdx).toBe(coastlinesIdx + 1);
@@ -360,6 +376,18 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     const defaultTerrain = getDefaultShadersForPrimitive('terrain-field');
     expect(defaultTerrain.fragment).not.toContain('smoothstep(5.0, 10.5');
     expect(defaultTerrain.fragment).toContain('erodedRidge');
+
+    // Symbol vertex shader scales settlement & realm offsets smoothly with u_zoom (without u_pixelRatio double-scaling)
+    const defaultSymbol = getDefaultShadersForPrimitive('symbol');
+    expect(defaultSymbol.vertex).toContain('settlementScale');
+    expect(defaultSymbol.vertex).toContain('smoothstep(3.6, 10.5, u_zoom)');
+    expect(defaultSymbol.vertex).not.toContain('u_pixelRatio');
+
+    // Default line shaders support railway cross-ties, airship sky-corridors, and teleportation ley-arcs
+    const defaultLine = getDefaultShadersForPrimitive('line');
+    expect(defaultLine.vertex).toContain('smoothstep(3.5, 10.0, u_zoom)');
+    expect(defaultLine.fragment).toContain('crosstie');
+    expect(defaultLine.fragment).toContain('sigilPulse');
 
     // Verify getLayerShaderSource returns layer + postProcess GLSL and null on missing IDs
     const terrainSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'terrain');
