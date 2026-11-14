@@ -1,44 +1,65 @@
-import type { LandmassTemplate, TileCoord } from '@fantasy-maps/core';
+import {
+  computeBoundsForAspect,
+  MAP_ASPECT_PRESETS,
+  type LandmassTemplate,
+  type MapAspectId,
+  type TileCoord,
+} from '@fantasy-maps/core';
 import {
   BUILT_IN_STYLES,
   CLEAN_ATLAS_STYLE,
-  getLayerShaderSource,
   MapRenderer,
   type MapStyleSpec,
-  type ShaderDiagnostic,
 } from '@fantasy-maps/renderer';
 import type { HitTestResult } from '@fantasy-maps/tiles';
 import type { WorkerRequest, WorkerResponse, WorldSummary } from '../worker/protocol.js';
 import {
-  applyCustomShaderToStyle,
   applyOverlayVisibility,
+  pickCanvasInspectableSettlement,
   pickNextWorldSeed,
-  resetShaderTargetInStyle,
+  projectLonLatToScreen,
   styleUsesTimeUniform,
 } from './studioHelpers.js';
 
 export class WorldStudioStore {
+  readonly aspectPresets = MAP_ASPECT_PRESETS;
+
   isGenerating = $state(false);
   errorMessage = $state<string | null>(null);
   worldSeed = $state(2026);
-  template = $state<LandmassTemplate>('continent');
-  targetCellCount = $state(8000);
-  polityCount = $state(7);
-  settlementCount = $state(60);
+  aspectPreset = $state<MapAspectId>('16:9');
+  template = $state<LandmassTemplate>('continents');
+  targetCellCount = $state(25000);
+  polityCount = $state(8);
+  settlementCount = $state(80);
 
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
-  shaderDiagnostics = $state<ShaderDiagnostic[]>([]);
   selectedHit = $state<HitTestResult | null>(null);
-  showShaderStudio = $state(false);
 
-  centerLon = $state(4.0);
-  centerLat = $state(46.0);
-  cursorLon = $state(4.0);
-  cursorLat = $state(46.0);
+  centerLon = $state(0.0);
+  centerLat = $state(41.0);
+  cursorLon = $state(0.0);
+  cursorLat = $state(41.0);
   zoom = $state(5.0);
+  viewportWidth = $state(1440);
+  viewportHeight = $state(900);
 
   hasAnimatedShader = $derived(styleUsesTimeUniform(this.activeStyle));
+
+  inspectableCapitalScreen = $derived.by((): [number, number] | null => {
+    if (!this.summary || this.summary.settlements.length === 0) return null;
+    const cam = {
+      centerLon: this.centerLon,
+      centerLat: this.centerLat,
+      zoom: this.zoom,
+      widthPx: this.viewportWidth,
+      heightPx: this.viewportHeight,
+    };
+    const target = pickCanvasInspectableSettlement(this.summary.settlements, cam);
+    if (!target) return null;
+    return projectLonLatToScreen(target.lon, target.lat, cam);
+  });
 
   private worker: Worker;
   private renderer: MapRenderer | null = null;
@@ -57,9 +78,6 @@ export class WorldStudioStore {
     this.renderer = new MapRenderer(canvas, {
       initialStyle: $state.snapshot(this.activeStyle) as MapStyleSpec,
       onRequestTile: (coord) => this.requestTile(coord),
-      onShaderDiagnostics: (diags) => {
-        this.shaderDiagnostics = diags;
-      },
     });
     this.syncCameraFromRenderer();
     this.generate();
@@ -70,6 +88,8 @@ export class WorldStudioStore {
     this.centerLon = this.renderer.camera.centerLon;
     this.centerLat = this.renderer.camera.centerLat;
     this.zoom = this.renderer.camera.zoom;
+    this.viewportWidth = this.renderer.camera.widthPx;
+    this.viewportHeight = this.renderer.camera.heightPx;
   }
 
   generateNewMap(): void {
@@ -92,6 +112,8 @@ export class WorldStudioStore {
       worldSeed: this.worldSeed,
       params: {
         template: this.template,
+        aspectPreset: this.aspectPreset,
+        bounds: computeBoundsForAspect(this.aspectPreset),
         targetCellCount: this.targetCellCount,
         polityCount: this.polityCount,
         settlementCount: this.settlementCount,
@@ -140,38 +162,6 @@ export class WorldStudioStore {
     this.renderer?.renderFrame(performance.now());
   }
 
-  getShaderSource(targetId: string): string {
-    const current = $state.snapshot(this.activeStyle) as MapStyleSpec;
-    return getLayerShaderSource(current, targetId)?.fragment ?? '';
-  }
-
-  applyCustomFragmentShader(targetId: string, glsl: string): void {
-    const current = $state.snapshot(this.activeStyle) as MapStyleSpec;
-    const next = applyCustomShaderToStyle(current, targetId, glsl);
-    this.activeStyle = next;
-    if (this.renderer) {
-      this.renderer.setStyle(next);
-      this.renderer.renderFrame(performance.now());
-    }
-  }
-
-  applyCustomLayerFragmentShader(layerId: string, glsl: string): void {
-    this.applyCustomFragmentShader(layerId, glsl);
-  }
-
-  resetShaderTarget(targetId: string): string {
-    const current = $state.snapshot(this.activeStyle) as MapStyleSpec;
-    const next = resetShaderTargetInStyle(current, targetId);
-    this.activeStyle = next;
-    this.shaderDiagnostics = [];
-    if (this.renderer) {
-      this.renderer.setStyle(next);
-      this.renderer.renderFrame(performance.now());
-    }
-    const resolved = getLayerShaderSource(next, targetId) ?? getLayerShaderSource(next, 'terrain');
-    return resolved?.fragment ?? '';
-  }
-
   inspectAt(lon: number, lat: number): void {
     this.post({
       type: 'hitTest',
@@ -180,21 +170,6 @@ export class WorldStudioStore {
       lat,
       zoom: this.zoom,
     });
-  }
-
-  inspectFirstCapital(): void {
-    const cap =
-      this.summary?.settlements.find((s) => s.administrativeTier === 'capital') ??
-      this.summary?.settlements[0];
-    if (!cap) return;
-    if (this.renderer) {
-      this.renderer.camera.centerLon = cap.lon;
-      this.renderer.camera.centerLat = cap.lat;
-      this.renderer.camera.zoom = 9;
-      this.syncCameraFromRenderer();
-      this.renderer.renderFrame(performance.now());
-    }
-    this.inspectAt(cap.lon, cap.lat);
   }
 
   getRenderer(): MapRenderer | null {

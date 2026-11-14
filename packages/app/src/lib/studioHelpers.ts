@@ -1,9 +1,11 @@
-import { degToRad, EARTH_RADIUS_METERS } from '@fantasy-maps/core';
 import {
-  BUILT_IN_STYLES,
-  CLEAN_ATLAS_STYLE,
-  type MapStyleSpec,
-} from '@fantasy-maps/renderer';
+  degToRad,
+  EARTH_RADIUS_METERS,
+  lonLatToMercatorNormalized,
+  type CANONICAL_LANDMASS_TEMPLATES,
+  type Settlement,
+} from '@fantasy-maps/core';
+import type { MapStyleSpec } from '@fantasy-maps/renderer';
 
 export const SCALE_STEPS_METERS = [
   5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000,
@@ -72,6 +74,30 @@ export function pickNextWorldSeed(currentSeed: number, rng: () => number = Math.
   }
   return candidate;
 }
+
+export type CanonicalLandmassTemplate = (typeof CANONICAL_LANDMASS_TEMPLATES)[number];
+
+export interface LandmassTemplateOption {
+  id: CanonicalLandmassTemplate;
+  label: string;
+}
+
+export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
+  { id: 'continents', label: 'Continents' },
+  { id: 'old-world', label: 'Old World' },
+  { id: 'pangea', label: 'Pangea' },
+  { id: 'archipelago', label: 'Archipelago' },
+  { id: 'shattered', label: 'Shattered' },
+  { id: 'fractious', label: 'Fractious' },
+  { id: 'mediterranean', label: 'Mediterranean' },
+  { id: 'peninsula', label: 'Peninsula' },
+  { id: 'isthmus', label: 'Isthmus' },
+  { id: 'high-island', label: 'High Island' },
+  { id: 'low-island', label: 'Low Island' },
+  { id: 'volcano', label: 'Volcano' },
+  { id: 'atoll', label: 'Atoll' },
+  { id: 'taklamakan', label: 'Taklamakan' },
+] as const;
 
 export interface CartographicOverlayDef {
   id: 'polities' | 'borders' | 'biomes' | 'terrain' | 'rivers' | 'routes' | 'labels';
@@ -167,7 +193,7 @@ export function applyOverlayVisibility(
     }
   }
 
-  if (overlayId === 'terrain' && style.id === 'fmg-heightmap') {
+  if (overlayId === 'terrain' && style.id === 'hypsometric-relief') {
     const landmass = style.layers.find((l) => l.id === 'landmass');
     if (landmass && landmass.visible === false) {
       landmass.visible = true;
@@ -178,260 +204,48 @@ export function applyOverlayVisibility(
   return mutated;
 }
 
-export const ELEVATION_CONTOURS_GLSL = `#version 300 es
-precision highp float;
-uniform sampler2D u_terrainTex;
-uniform vec2 u_sunDir;
-in vec2 v_texUv;
-layout(location = 0) out vec4 outColor;
-layout(location = 1) out vec4 outAux;
-
-float contourLine(float elev, float interval, float widthPx) {
-  float scaled = elev / interval;
-  float dist = abs(fract(scaled - 0.5) - 0.5);
-  float fw = max(fwidth(scaled), 1e-4);
-  return 1.0 - smoothstep(fw * (widthPx * 0.45), fw * (widthPx * 1.35), dist);
+export interface ScreenCameraSnapshot {
+  centerLon: number;
+  centerLat: number;
+  zoom: number;
+  widthPx: number;
+  heightPx: number;
 }
 
-void main() {
-  vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  float stepUv = 1.0 / max(texDim.x, 2.0);
-  float h = max(0.0, texture(u_terrainTex, v_texUv).r);
-  float hL = max(0.0, texture(u_terrainTex, v_texUv - vec2(stepUv, 0.0)).r);
-  float hR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r);
-  float hD = max(0.0, texture(u_terrainTex, v_texUv - vec2(0.0, stepUv)).r);
-  float hU = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r);
-
-  float zoomScale = exp2(max(0.0, u_tileCoord.x - 4.5));
-  vec3 normal = normalize(vec3((hL - hR) * 0.0032 * zoomScale, (hD - hU) * 0.0032 * zoomScale, 1.0));
-  float lightDot = dot(normal, normalize(vec3(u_sunDir, 0.68)));
-  float slope = 1.0 - normal.z;
-
-  vec3 lowTint = vec3(0.84, 0.89, 0.76);
-  vec3 midTint = vec3(0.91, 0.85, 0.68);
-  vec3 highTint = vec3(0.76, 0.63, 0.50);
-  float t1 = clamp(h / 950.0, 0.0, 1.0);
-  float t2 = clamp((h - 950.0) / 1600.0, 0.0, 1.0);
-  vec3 baseCol = mix(mix(lowTint, midTint, t1), highTint, t2);
-  float shade = clamp(lightDot * 0.55 + 0.62, 0.48, 1.15);
-  vec3 col = baseCol * shade;
-
-  float landFade = smoothstep(25.0, 90.0, h);
-  float minorIso = contourLine(h, 200.0, 0.9) * landFade;
-  float indexIso = contourLine(h, 1000.0, 1.5) * landFade;
-  vec3 contourInk = vec3(0.32, 0.23, 0.16);
-  col = mix(col, contourInk, clamp(minorIso * 0.34 + indexIso * 0.68, 0.0, 0.85));
-
-  float alpha = clamp(0.42 + slope * 1.1 + minorIso * 0.35 + indexIso * 0.55, 0.0, 0.94) * u_layerOpacity;
-  outColor = vec4(col, alpha);
-  outAux = vec4(clamp((h + 4000.0) / 9000.0, 0.0, 1.0), 1.0, slope, 1.0);
-}
-`;
-
-export const ANIMATED_SEA_SHIMMER_GLSL = `#version 300 es
-precision highp float;
-uniform sampler2D u_sceneColorTex;
-uniform sampler2D u_sceneAuxTex;
-in vec2 v_uv;
-out vec4 fragColor;
-
-float sampleLandRing(vec2 uv, vec2 px, float radiusPx) {
-  float hit = 0.0;
-  for (int i = 0; i < 12; i++) {
-    float ang = float(i) * 0.5235987756;
-    hit = max(hit, texture(u_sceneAuxTex, uv + vec2(cos(ang), sin(ang)) * px * radiusPx).g);
-  }
-  return hit;
+export function projectLonLatToScreen(
+  lon: number,
+  lat: number,
+  camera: ScreenCameraSnapshot,
+): [number, number] {
+  const wp = 512 * 2 ** camera.zoom;
+  const [cx, cy] = lonLatToMercatorNormalized(camera.centerLon, camera.centerLat);
+  const [nx, ny] = lonLatToMercatorNormalized(lon, lat);
+  return [(nx - cx) * wp + camera.widthPx * 0.5, (ny - cy) * wp + camera.heightPx * 0.5];
 }
 
-void main() {
-  vec4 scene = texture(u_sceneColorTex, v_uv);
-  vec4 aux = texture(u_sceneAuxTex, v_uv);
-  vec3 col = scene.rgb;
-
-  if (aux.g < 0.5) {
-    float dpr = max(u_pixelRatio, 1.0);
-    vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
-    float rNear = sampleLandRing(v_uv, px, 4.0 * dpr);
-    float rMid = sampleLandRing(v_uv, px, 11.0 * dpr);
-    float rFar = sampleLandRing(v_uv, px, 21.0 * dpr);
-
-    vec2 waveCoord = v_uv * max(u_viewportSize, vec2(1.0)) / dpr;
-    float w1 = sin(waveCoord.x * 0.075 + waveCoord.y * 0.045 - u_time * 1.85);
-    float w2 = sin(waveCoord.x * -0.052 + waveCoord.y * 0.088 + u_time * 1.35);
-    float glint = smoothstep(0.55, 0.98, 0.5 + 0.25 * (w1 + w2));
-
-    float coastPulse = 0.5 + 0.5 * sin(u_time * 2.1 - (1.0 - rMid) * 4.5);
-    float shelf = clamp(rNear * 0.36 + rMid * 0.24 * coastPulse + rFar * 0.14, 0.0, 0.72);
-    float waterLumaMask = smoothstep(0.16, 0.36, dot(col, vec3(0.299, 0.587, 0.114)));
-
-    vec3 sunlitShelf = vec3(0.62, 0.80, 0.94);
-    vec3 specularGlint = vec3(0.86, 0.94, 1.0);
-    col = mix(col, sunlitShelf, shelf * waterLumaMask);
-    col = mix(col, specularGlint, glint * 0.12 * waterLumaMask);
-  }
-
-  fragColor = vec4(col, 1.0);
-}
-`;
-
-export const ENGRAVED_COPPERPLATE_GLSL = `#version 300 es
-precision highp float;
-uniform sampler2D u_sceneColorTex;
-uniform sampler2D u_sceneAuxTex;
-in vec2 v_uv;
-out vec4 fragColor;
-
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float sampleLandRing(vec2 uv, vec2 px, float radiusPx) {
-  float hit = 0.0;
-  for (int i = 0; i < 12; i++) {
-    float ang = float(i) * 0.5235987756;
-    hit = max(hit, texture(u_sceneAuxTex, uv + vec2(cos(ang), sin(ang)) * px * radiusPx).g);
-  }
-  return hit;
-}
-
-void main() {
-  vec4 scene = texture(u_sceneColorTex, v_uv);
-  vec4 aux = texture(u_sceneAuxTex, v_uv);
-  vec3 src = scene.rgb;
-
-  float luma = dot(src, vec3(0.299, 0.587, 0.114));
-  float contrasted = smoothstep(0.06, 0.94, luma);
-  vec3 deepInk = vec3(0.165, 0.114, 0.075);
-  vec3 midSepia = vec3(0.620, 0.502, 0.357);
-  vec3 antiquePaper = vec3(0.945, 0.898, 0.796);
-  vec3 col = mix(
-    deepInk,
-    mix(midSepia, antiquePaper, smoothstep(0.32, 0.92, contrasted)),
-    smoothstep(0.0, 0.58, contrasted)
+export function pickCanvasInspectableSettlement(
+  settlements: readonly Settlement[],
+  camera: ScreenCameraSnapshot,
+  safeLeftPx: number = 336,
+): Settlement | null {
+  if (settlements.length === 0) return null;
+  const isUnobstructed = (s: Settlement): boolean => {
+    const [sx, sy] = projectLonLatToScreen(s.lon, s.lat, camera);
+    return (
+      sx >= safeLeftPx &&
+      sx <= camera.widthPx - 32 &&
+      sy >= 24 &&
+      sy <= camera.heightPx - 60
+    );
+  };
+  const capitals = settlements.filter((s) => s.administrativeTier === 'capital');
+  return (
+    capitals.find(isUnobstructed) ??
+    capitals[0] ??
+    settlements.find(isUnobstructed) ??
+    settlements[0] ??
+    null
   );
-  col = mix(col, src * vec3(1.06, 0.96, 0.80), 0.24);
-
-  if (aux.g < 0.5) {
-    float dpr = max(u_pixelRatio, 1.0);
-    vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
-    float r1 = sampleLandRing(v_uv, px, 3.0 * dpr);
-    float r2 = sampleLandRing(v_uv, px, 7.5 * dpr);
-    float r3 = sampleLandRing(v_uv, px, 13.5 * dpr);
-    float ripple = clamp((r1 - r2) * 0.65 + (r2 - r3) * 0.45, 0.0, 1.0);
-    float hachure = 0.5 + 0.5 * sin((v_uv.y * u_viewportSize.y / dpr) * 1.65);
-    col = mix(col, deepInk, ripple * 0.34 + r3 * hachure * 0.08);
-  }
-
-  float grain = (hash12(floor(v_uv * u_viewportSize)) - 0.5) * 0.032;
-  vec2 centered = v_uv - 0.5;
-  float vignette = 1.0 - dot(centered, centered) * 0.34;
-  col = clamp((col + grain) * vignette, 0.0, 1.0);
-  fragColor = vec4(col, 1.0);
-}
-`;
-
-export interface ShaderPresetDef {
-  id: 'contours' | 'shimmer' | 'sepia';
-  label: string;
-  testId: string;
-  targetKind: 'layer' | 'postProcess';
-  fixedTargetId?: string;
-  fragmentShader: string;
-}
-
-export const SHADER_PRESETS: Record<'contours' | 'shimmer' | 'sepia', ShaderPresetDef> = {
-  contours: {
-    id: 'contours',
-    label: 'Elevation Contours',
-    testId: 'shader-preset-contours',
-    targetKind: 'layer',
-    fixedTargetId: 'terrain',
-    fragmentShader: ELEVATION_CONTOURS_GLSL,
-  },
-  shimmer: {
-    id: 'shimmer',
-    label: 'Animated Sea Shimmer',
-    testId: 'shader-preset-shimmer',
-    targetKind: 'postProcess',
-    fragmentShader: ANIMATED_SEA_SHIMMER_GLSL,
-  },
-  sepia: {
-    id: 'sepia',
-    label: 'Engraved Copperplate',
-    testId: 'shader-preset-sepia',
-    targetKind: 'postProcess',
-    fragmentShader: ENGRAVED_COPPERPLATE_GLSL,
-  },
-};
-
-export function resolvePostProcessTargetId(style: MapStyleSpec): string {
-  return style.postProcess?.[0]?.id ?? 'custom-post';
-}
-
-export function applyCustomShaderToStyle(
-  style: MapStyleSpec,
-  targetId: string,
-  glsl: string,
-): MapStyleSpec {
-  const next = structuredClone(style);
-  const layer = next.layers.find((l) => l.id === targetId);
-  if (layer) {
-    layer.fragmentShader = glsl;
-    layer.visible = true;
-    return next;
-  }
-
-  next.postProcess ??= [];
-  const existingPass = next.postProcess.find((p) => p.id === targetId);
-  if (existingPass) {
-    existingPass.fragmentShader = glsl;
-    existingPass.enabled = true;
-  } else {
-    next.postProcess.push({
-      id: targetId,
-      enabled: true,
-      fragmentShader: glsl,
-    });
-  }
-  return next;
-}
-
-export function resetShaderTargetInStyle(style: MapStyleSpec, targetId: string): MapStyleSpec {
-  const preset = BUILT_IN_STYLES.find((s) => s.id === style.id) ?? CLEAN_ATLAS_STYLE;
-  const next = structuredClone(style);
-
-  const presetLayer = preset.layers.find((l) => l.id === targetId);
-  const targetLayer = next.layers.find((l) => l.id === targetId);
-  if (targetLayer && presetLayer) {
-    if (presetLayer.fragmentShader !== undefined) {
-      targetLayer.fragmentShader = presetLayer.fragmentShader;
-    } else {
-      delete targetLayer.fragmentShader;
-    }
-    if (presetLayer.vertexShader !== undefined) {
-      targetLayer.vertexShader = presetLayer.vertexShader;
-    } else {
-      delete targetLayer.vertexShader;
-    }
-    targetLayer.opacity = presetLayer.opacity;
-    return next;
-  }
-
-  const presetPass = (preset.postProcess ?? []).find((p) => p.id === targetId);
-  if (next.postProcess) {
-    const idx = next.postProcess.findIndex((p) => p.id === targetId);
-    if (idx !== -1) {
-      if (presetPass) {
-        next.postProcess[idx] = structuredClone(presetPass);
-      } else {
-        next.postProcess.splice(idx, 1);
-      }
-    }
-  }
-  return next;
 }
 
 const TIME_UNIFORM_RE = /\bu_time\b/;

@@ -20,6 +20,7 @@
     const r = store.getRenderer();
     if (r) {
       r.camera.resize(w, h);
+      store.syncCameraFromRenderer();
       r.renderFrame(performance.now());
     }
   }
@@ -99,6 +100,15 @@
 <canvas
   bind:this={canvasEl}
   data-testid="map-canvas"
+  data-center-lon={store.centerLon.toFixed(4)}
+  data-center-lat={store.centerLat.toFixed(4)}
+  data-zoom={store.zoom.toFixed(3)}
+  data-capital-screen-x={store.inspectableCapitalScreen
+    ? store.inspectableCapitalScreen[0].toFixed(2)
+    : undefined}
+  data-capital-screen-y={store.inspectableCapitalScreen
+    ? store.inspectableCapitalScreen[1].toFixed(2)
+    : undefined}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}

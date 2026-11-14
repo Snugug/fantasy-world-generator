@@ -44,26 +44,6 @@
       {/each}
     </div>
   </div>
-
-  <button
-    type="button"
-    data-testid="toggle-shader-editor"
-    class="shader-studio-btn"
-    class:active={store.showShaderStudio}
-    aria-expanded={store.showShaderStudio}
-    onclick={() => (store.showShaderStudio = !store.showShaderStudio)}
-  >
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M5.2 4.2 1.8 8l3.4 3.8M10.8 4.2 14.2 8l-3.4 3.8M9.1 2.6 6.9 13.4"
-        stroke="currentColor"
-        stroke-width="1.4"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
-    <span>{store.showShaderStudio ? 'Close GLSL Shader Studio' : 'GLSL Shader Studio'}</span>
-  </button>
 </section>
 
 <style>
@@ -144,33 +124,5 @@
     width: 14px;
     height: 14px;
     cursor: pointer;
-  }
-
-  .shader-studio-btn {
-    width: 100%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    background: var(--panel-elevated);
-    color: var(--accent-brass);
-    border: 1px solid rgba(212, 180, 117, 0.42);
-    border-radius: 6px;
-    padding: 6.5px 10px;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease;
-  }
-
-  .shader-studio-btn:hover {
-    background: #242d3b;
-    border-color: var(--accent-brass);
-  }
-
-  .shader-studio-btn.active {
-    background: rgba(212, 180, 117, 0.16);
-    border-color: var(--accent-brass);
-    color: var(--accent-brass-strong);
   }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { LANDMASS_TEMPLATE_OPTIONS } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
@@ -64,6 +65,22 @@
     </div>
 
     <div class="control-row">
+      <label for="world-aspect-select" class="field-label">Dimensions</label>
+      <select
+        id="world-aspect-select"
+        name="aspectPreset"
+        data-testid="aspect-select"
+        class="field-select"
+        bind:value={store.aspectPreset}
+        onchange={() => store.generate()}
+      >
+        {#each store.aspectPresets as preset (preset.id)}
+          <option value={preset.id}>{preset.label}</option>
+        {/each}
+      </select>
+    </div>
+
+    <div class="control-row">
       <label for="world-template-select" class="field-label">Template</label>
       <select
         id="world-template-select"
@@ -73,11 +90,9 @@
         bind:value={store.template}
         onchange={() => store.generate()}
       >
-        <option value="continent">Continent</option>
-        <option value="archipelago">Archipelago</option>
-        <option value="inland-sea">Inland Sea</option>
-        <option value="peninsula">Peninsula</option>
-        <option value="isthmus">Isthmus</option>
+        {#each LANDMASS_TEMPLATE_OPTIONS as opt (opt.id)}
+          <option value={opt.id}>{opt.label}</option>
+        {/each}
       </select>
     </div>
 
@@ -89,10 +104,11 @@
       <input
         id="world-cells-range"
         name="targetCellCount"
+        data-testid="cells-slider"
         type="range"
-        min="2000"
-        max="25000"
-        step="1000"
+        min="10000"
+        max="60000"
+        step="5000"
         class="studio-range"
         bind:value={store.targetCellCount}
         onchange={() => store.generate()}
@@ -109,19 +125,14 @@
       data-testid="world-summary"
       data-seed={store.summary.meta.worldSeed}
       data-template={store.summary.meta.params.template}
+      data-aspect={store.summary.meta.params.aspectPreset ?? '16:9'}
+      data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
       class="summary-footer tabular"
     >
       <div class="summary-stats">
         {store.summary.polities.length} polities · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
       </div>
-      <button
-        type="button"
-        data-testid="inspect-first-capital"
-        class="inspect-btn"
-        onclick={() => store.inspectFirstCapital()}
-      >
-        Jump &amp; Inspect Capital
-      </button>
+      <div class="summary-hint">Click any settlement on the map to inspect</div>
     </div>
   {/if}
 </section>
@@ -282,7 +293,7 @@
     border-top: 1px solid var(--border-subtle);
     padding-top: 8px;
     display: grid;
-    gap: 7px;
+    gap: 4px;
   }
 
   .summary-stats {
@@ -290,21 +301,8 @@
     color: var(--accent-sage);
   }
 
-  .inspect-btn {
-    width: 100%;
-    background: var(--panel-elevated);
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 5px 10px;
-    font-size: 12px;
-    font-weight: 550;
-    cursor: pointer;
-    transition: border-color 140ms ease, background-color 140ms ease;
-  }
-
-  .inspect-btn:hover {
-    border-color: var(--accent-brass);
-    background: #232b39;
+  .summary-hint {
+    font-size: 11px;
+    color: var(--text-muted);
   }
 </style>

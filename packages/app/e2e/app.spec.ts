@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-test('cartography studio: default atlas style, zero console errors, mouse-invariant scale bar, seed/template workflow, overlays, live GLSL studio, and capital inspector', async ({
+test('cartography studio: default Political Atlas, 25k cells, 14 FMG templates, aspect dimensions, overlays, real canvas settlement click inspector, and zero console errors', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
+
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
 
@@ -15,12 +17,26 @@ test('cartography studio: default atlas style, zero console errors, mouse-invari
 
   await page.goto('/');
 
-  // 1. Wait for initial world generation summary badge & verify default clean-atlas style
+  // 1. Initial load with 25,000 cells, default style 'clean-atlas' ('Political Atlas'), template 'continents', aspect '16:9'
   const summary = page.getByTestId('world-summary');
-  await expect(summary).toContainText('settlements', { timeout: 30_000 });
-  await expect(page.getByTestId('style-select')).toHaveValue('clean-atlas');
+  await expect(summary).toContainText('settlements', { timeout: 40_000 });
 
-  // Verify every form control has explicit id and name attributes (zero anonymous form fields)
+  const styleSelect = page.getByTestId('style-select');
+  await expect(styleSelect).toHaveValue('clean-atlas');
+  await expect(styleSelect.locator('option[value="clean-atlas"]')).toHaveText('Political Atlas');
+
+  const templateSelect = page.getByTestId('template-select');
+  await expect(templateSelect).toHaveValue('continents');
+  await expect(summary).toHaveAttribute('data-template', 'continents');
+
+  const aspectSelect = page.getByTestId('aspect-select');
+  await expect(aspectSelect).toHaveValue('16:9');
+  await expect(summary).toHaveAttribute('data-aspect', '16:9');
+
+  const cellsSlider = page.getByTestId('cells-slider');
+  await expect(cellsSlider).toHaveValue('25000');
+
+  // 2. Zero anonymous form controls (every input, select, textarea has explicit id and name)
   const missingFormAttrs = await page.evaluate(() => {
     const controls = Array.from(document.querySelectorAll('input, select, textarea'));
     return controls
@@ -29,17 +45,19 @@ test('cartography studio: default atlas style, zero console errors, mouse-invari
   });
   expect(missingFormAttrs).toEqual([]);
 
-  // Verify toggle-shader-editor is 100% visible in viewport on 900px desktop without scrolling
-  const shaderBtnBox = await page.getByTestId('toggle-shader-editor').boundingBox();
-  expect(shaderBtnBox).not.toBeNull();
-  expect(shaderBtnBox!.y + shaderBtnBox!.height).toBeLessThan(900);
+  // 3. Absence assertions: GLSL Shader Studio & Jump-to-Capital buttons are completely removed
+  await expect(page.locator('[data-testid="toggle-shader-editor"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="custom-glsl-input"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="inspect-first-capital"]')).toHaveCount(0);
 
   // Verify WebGL2 canvas actually rendered non-uniform cartographic pixels
   await expect
     .poll(
       async () => {
         return await page.evaluate(() => {
-          const canvas = document.querySelector('[data-testid="map-canvas"]') as HTMLCanvasElement | null;
+          const canvas = document.querySelector(
+            '[data-testid="map-canvas"]',
+          ) as HTMLCanvasElement | null;
           if (!canvas) return 0;
           window.dispatchEvent(new Event('resize'));
           const gl = canvas.getContext('webgl2');
@@ -63,57 +81,19 @@ test('cartography studio: default atlas style, zero console errors, mouse-invari
     )
     .toBeGreaterThan(2);
 
-  // 2. ScaleHud mouse-move invariance across latitude sweep, then wheel zoom update
-  const scaleLabel = page.getByTestId('scale-bar-label');
-  const scaleRule = page.getByTestId('scale-bar-rule');
-  const initialScaleText = (await scaleLabel.textContent())?.trim();
-  expect(initialScaleText).toMatch(/^\d+ (m|km)$/);
-  const initialRuleWidth = await scaleRule.evaluate((el) => (el as HTMLElement).offsetWidth);
-  expect(initialRuleWidth).toBeGreaterThanOrEqual(60);
-  expect(initialRuleWidth).toBeLessThanOrEqual(160);
+  // 4. Style names & zero-rebuild style switching
+  const styleOptionLabels = await styleSelect.locator('option').allTextContents();
+  expect(styleOptionLabels.length).toBeGreaterThanOrEqual(4);
+  for (const label of styleOptionLabels) {
+    expect(label).not.toContain('FMG');
+  }
 
-  await page.mouse.move(300, 120);
-  expect((await scaleLabel.textContent())?.trim()).toBe(initialScaleText);
-  await page.mouse.move(500, 450);
-  expect((await scaleLabel.textContent())?.trim()).toBe(initialScaleText);
-  await page.mouse.move(700, 780);
-  expect((await scaleLabel.textContent())?.trim()).toBe(initialScaleText);
-  expect(await scaleRule.evaluate((el) => (el as HTMLElement).offsetWidth)).toBe(initialRuleWidth);
-
-  // Dispatch wheel zoom on map-canvas and assert scale bar or zoom readout updates
-  await page.mouse.move(720, 450);
-  await page.mouse.wheel(0, -650);
-  await expect
-    .poll(async () => {
-      const nextText = (await scaleLabel.textContent())?.trim();
-      const nextWidth = await scaleRule.evaluate((el) => (el as HTMLElement).offsetWidth);
-      return nextText !== initialScaleText || nextWidth !== initialRuleWidth;
-    })
-    .toBe(true);
-
-  // 3. New Map & Seed / Template controls
-  const seed2026SummaryText = (await summary.textContent())?.trim();
-  const seedInput = page.getByTestId('seed-input');
-  await expect(seedInput).toHaveValue('2026');
-
-  await page.getByTestId('new-map-button').click();
-  await expect(seedInput).not.toHaveValue('2026');
-  const rolledSeed = await seedInput.inputValue();
-  await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 25_000 });
-
-  // Load Seed '2026' and verify deterministic summary matches
-  await seedInput.fill('2026');
-  await page.getByTestId('load-seed-button').click();
-  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 25_000 });
-  expect((await summary.textContent())?.trim()).toBe(seed2026SummaryText);
-
-  // Switch template-select to 'inland-sea' and verify auto-regeneration completes
-  await page.getByTestId('template-select').selectOption('inland-sea');
-  await expect(summary).toHaveAttribute('data-template', 'inland-sea', { timeout: 25_000 });
-
-  // 4. Styles & Overlays
-  const styleSelect = page.getByTestId('style-select');
-  for (const styleId of ['clean-atlas', 'fantasy-parchment', 'fmg-heightmap', 'fmg-biomes']) {
+  for (const styleId of [
+    'clean-atlas',
+    'fantasy-parchment',
+    'hypsometric-relief',
+    'biomes-climate',
+  ]) {
     await styleSelect.selectOption(styleId);
     await expect(styleSelect).toHaveValue(styleId);
   }
@@ -126,62 +106,133 @@ test('cartography studio: default atlas style, zero console errors, mouse-invari
   await politiesCheckbox.check();
   await expect(politiesCheckbox).toBeChecked();
 
-  // Ensure structural layers are never exposed as checkboxes
+  // Structural layers are never exposed as checkboxes
   await expect(page.locator('[data-testid="layer-toggle-landmass"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="layer-toggle-ocean"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="layer-toggle-map-ocean"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="layer-toggle-lakes"]')).toHaveCount(0);
   await expect(page.locator('[data-testid="layer-toggle-coastlines"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="layer-toggle-map-frame"]')).toHaveCount(0);
 
-  // 5. Live GLSL Shader Studio
-  await page.getByTestId('toggle-shader-editor').click();
-  const glslInput = page.getByTestId('custom-glsl-input');
-  await expect(glslInput).toBeVisible();
+  // 5. Real canvas click opens FeatureInspector on an actual capital settlement
+  const mapCanvas = page.getByTestId('map-canvas');
+  await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
+  let capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+  let capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+  if (capX < 336) {
+    await page.mouse.move(720, 450);
+    await page.mouse.down();
+    await page.mouse.move(1120, 450, { steps: 5 });
+    await page.mouse.up();
+    capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+    capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+  }
 
-  const initialGlsl = await glslInput.inputValue();
-  expect(initialGlsl).toContain('#version 300 es');
-  expect(initialGlsl.length).toBeGreaterThan(120);
-
-  // Verify shader-target-select still has no anonymous form controls inside modal/panel
-  const panelMissingAttrs = await page.evaluate(() => {
-    const controls = Array.from(document.querySelectorAll('input, select, textarea'));
-    return controls
-      .filter((el) => !el.getAttribute('id') || !el.getAttribute('name'))
-      .map((el) => el.outerHTML);
-  });
-  expect(panelMissingAttrs).toEqual([]);
-
-  // Click Elevation Contours preset and verify zero shader diagnostics
-  await page.getByTestId('shader-preset-contours').click();
-  await expect(page.locator('[data-testid="shader-diagnostics"]')).toHaveCount(0);
-
-  // Click Animated Sea Shimmer & Engraved Copperplate presets as well to ensure all presets compile cleanly
-  await page.getByTestId('shader-preset-shimmer').click();
-  await expect(page.locator('[data-testid="shader-diagnostics"]')).toHaveCount(0);
-  await page.getByTestId('shader-preset-sepia').click();
-  await expect(page.locator('[data-testid="shader-diagnostics"]')).toHaveCount(0);
-
-  // Fill broken GLSL, apply, verify diagnostics banner shows INVALID_IDENTIFIER, then reset and verify it disappears
-  await glslInput.fill(
-    '#version 300 es\nprecision highp float;\nvoid main() { INVALID_IDENTIFIER; }',
-  );
-  await page.getByTestId('apply-custom-glsl').click();
-  await expect(page.getByTestId('shader-diagnostics')).toContainText('INVALID_IDENTIFIER');
-
-  await page.getByTestId('reset-custom-glsl').click();
-  await expect(page.locator('[data-testid="shader-diagnostics"]')).toHaveCount(0);
-
-  // Close shader studio so right side is clear
-  await page.getByTestId('toggle-shader-editor').click();
-
-  // 6. Feature Inspector
-  await page.getByTestId('inspect-first-capital').click();
+  await mapCanvas.click({ position: { x: capX, y: capY } });
   const inspector = page.getByTestId('feature-inspector');
   await expect(inspector).toBeVisible();
   await expect(inspector).toContainText('Administrative Tier');
   await expect(inspector).toContainText('Institutions');
   await expect(inspector).toContainText('Wards');
+  await inspector.getByRole('button', { name: 'Close Feature Inspector' }).click();
+  await expect(inspector).toHaveCount(0);
 
-  // Verify zero console errors and zero uncaught page errors throughout session
+  // 6. ScaleHud mouse-move invariance across latitude sweep, then wheel zoom update
+  const scaleLabel = page.getByTestId('scale-bar-label');
+  const scaleRule = page.getByTestId('scale-bar-rule');
+  const initialScaleText = (await scaleLabel.textContent())?.trim();
+  expect(initialScaleText).toMatch(/^\d+ (m|km)$/);
+  const initialRuleWidth = await scaleRule.evaluate((el) => (el as HTMLElement).offsetWidth);
+  expect(initialRuleWidth).toBeGreaterThanOrEqual(60);
+  expect(initialRuleWidth).toBeLessThanOrEqual(160);
+
+  await page.mouse.move(420, 120);
+  expect((await scaleLabel.textContent())?.trim()).toBe(initialScaleText);
+  await page.mouse.move(650, 450);
+  expect((await scaleLabel.textContent())?.trim()).toBe(initialScaleText);
+  await page.mouse.move(900, 780);
+  expect((await scaleLabel.textContent())?.trim()).toBe(initialScaleText);
+  expect(await scaleRule.evaluate((el) => (el as HTMLElement).offsetWidth)).toBe(initialRuleWidth);
+
+  await page.mouse.move(720, 450);
+  await page.mouse.wheel(0, -650);
+  await expect
+    .poll(async () => {
+      const nextText = (await scaleLabel.textContent())?.trim();
+      const nextWidth = await scaleRule.evaluate((el) => (el as HTMLElement).offsetWidth);
+      return nextText !== initialScaleText || nextWidth !== initialRuleWidth;
+    })
+    .toBe(true);
+
+  // 7. New Map & Load Seed determinism
+  const seed2026SummaryText = (await summary.textContent())?.trim();
+  const seedInput = page.getByTestId('seed-input');
+  await expect(seedInput).toHaveValue('2026');
+
+  await page.getByTestId('new-map-button').click();
+  await expect(seedInput).not.toHaveValue('2026');
+  const rolledSeed = await seedInput.inputValue();
+  await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 40_000 });
+
+  await seedInput.fill('2026');
+  await page.getByTestId('load-seed-button').click();
+  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 40_000 });
+  expect((await summary.textContent())?.trim()).toBe(seed2026SummaryText);
+
+  // 8. Map Dimensions (16:9, A4, 4:3, Letter) options & switching
+  const aspectValues = await aspectSelect
+    .locator('option')
+    .evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value));
+  expect(aspectValues).toEqual([
+    '16:9',
+    'a4-landscape',
+    '4:3',
+    'letter-landscape',
+    'letter-portrait',
+    'a4-portrait',
+  ]);
+
+  const bounds16x9 = await summary.getAttribute('data-bounds');
+  expect(bounds16x9).toBeTruthy();
+
+  await aspectSelect.selectOption('a4-landscape');
+  await expect(summary).toHaveAttribute('data-aspect', 'a4-landscape', { timeout: 40_000 });
+  const boundsA4 = await summary.getAttribute('data-bounds');
+  expect(boundsA4).toBeTruthy();
+  expect(boundsA4).not.toBe(bounds16x9);
+
+  await aspectSelect.selectOption('4:3');
+  await expect(summary).toHaveAttribute('data-aspect', '4:3', { timeout: 40_000 });
+  const bounds4x3 = await summary.getAttribute('data-bounds');
+  expect(bounds4x3).toBeTruthy();
+  expect(bounds4x3).not.toBe(boundsA4);
+  expect(bounds4x3).not.toBe(bounds16x9);
+
+  // 9. All 14 canonical landmass templates & switching to 'mediterranean'
+  const templateValues = await templateSelect
+    .locator('option')
+    .evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value));
+  expect(templateValues).toEqual([
+    'continents',
+    'old-world',
+    'pangea',
+    'archipelago',
+    'shattered',
+    'fractious',
+    'mediterranean',
+    'peninsula',
+    'isthmus',
+    'high-island',
+    'low-island',
+    'volcano',
+    'atoll',
+    'taklamakan',
+  ]);
+
+  await templateSelect.selectOption('mediterranean');
+  await expect(summary).toHaveAttribute('data-template', 'mediterranean', { timeout: 40_000 });
+
+  // 10. Zero uncaught page errors and zero console errors throughout session
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
