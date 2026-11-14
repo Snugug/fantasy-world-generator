@@ -1,0 +1,23 @@
+{
+  "name": "@fantasy-maps/tiles",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fantasy-maps/core": "workspace:*",
+    "@mapbox/tiny-sdf": "^2.0.6",
+    "earcut": "^3.0.1",
+    "geojson-vt": "^4.0.2",
+    "kdbush": "^4.0.2",
+    "potpack": "^2.0.0",
+    "rbush": "^4.0.1"
+  },
+  "devDependencies": {
+    "@fantasy-maps/generator": "workspace:*",
+    "@types/geojson": "^7946.0.15"
+  }
+}
