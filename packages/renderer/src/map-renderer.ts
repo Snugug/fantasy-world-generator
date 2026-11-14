@@ -190,7 +190,7 @@ export class MapRenderer {
   }
 
   getStyle(): MapStyleSpec {
-    return this.style;
+    return structuredClone(this.style);
   }
 
   setStyle(nextStyle: MapStyleSpec): ShaderDiagnostic[] {

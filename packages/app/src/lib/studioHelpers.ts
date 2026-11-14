@@ -17,10 +17,14 @@ export interface ScaleBarMetrics {
   label: string;
 }
 
-export function computeScaleBar(centerLat: number, zoom: number): ScaleBarMetrics {
+export function computeScaleBar(
+  centerLat: number,
+  zoom: number,
+  planetRadiusMeters: number = EARTH_RADIUS_METERS,
+): ScaleBarMetrics {
   const safeLat = Math.max(-85, Math.min(85, centerLat));
   const metersPerPx =
-    (Math.cos(degToRad(safeLat)) * 2 * Math.PI * EARTH_RADIUS_METERS) / (512 * 2 ** zoom);
+    (Math.cos(degToRad(safeLat)) * 2 * Math.PI * planetRadiusMeters) / (512 * 2 ** zoom);
 
   let bestMeters: number = SCALE_STEPS_METERS[0];
   let bestInRangeScore = Number.POSITIVE_INFINITY;

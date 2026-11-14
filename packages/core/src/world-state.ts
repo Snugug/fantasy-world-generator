@@ -85,12 +85,14 @@ export function createDefaultGenerationParams(
   return {
     targetCellCount: 12_000,
     template: 'continent',
-    bounds: { minLon: -10, minLat: 36, maxLon: 18, maxLat: 56 },
     polityCount: 8,
     settlementCount: 80,
     seaLevelOffsetMeters: 0,
     rainfallMultiplier: 1.0,
     ...overrides,
+    bounds: overrides.bounds
+      ? { ...overrides.bounds }
+      : { minLon: -10, minLat: 36, maxLon: 18, maxLat: 56 },
   };
 }
 
@@ -136,7 +138,7 @@ export function validateSettlementInvariants(settlement: Settlement): string[] {
   }
   const shares = Object.values(settlement.economy.wealthShares);
   const sum = shares.reduce((acc, v) => acc + v, 0);
-  if (Math.abs(sum - 1.0) > 1e-3) {
+  if (!(Math.abs(sum - 1.0) <= 1e-3)) {
     errors.push(`Settlement ${settlement.id} wealthShares sum to ${sum}, expected 1.0`);
   }
   const instIds = new Set(settlement.institutions.map((i) => i.id));

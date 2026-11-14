@@ -4,7 +4,9 @@
 
   let { store }: { store: WorldStudioStore } = $props();
 
-  let scale = $derived(computeScaleBar(store.centerLat, store.zoom));
+  let scale = $derived(
+    computeScaleBar(store.centerLat, store.zoom, store.summary?.meta.planetRadiusMeters),
+  );
 </script>
 
 <div class="studio-panel scale-hud tabular">
