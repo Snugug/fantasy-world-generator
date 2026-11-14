@@ -33,9 +33,10 @@ export class TilePipeline {
           maxZoom: 16,
           indexMaxZoom: 6,
           indexMaxPoints: 50_000,
-          tolerance: 2.5,
+          tolerance: 1.5,
           extent: 4096,
           buffer: 128,
+          lineMetrics: true,
         }),
       );
     }
@@ -82,6 +83,7 @@ export class TilePipeline {
       const buf = layoutTileSymbols(
         (vtTile?.features ?? []) as unknown as VtLikeFeature[],
         this.glyphAtlas,
+        coord.z,
       );
       symbols[src] = buf;
       if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);

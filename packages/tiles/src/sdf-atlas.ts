@@ -1,6 +1,9 @@
 import TinySDF from '@mapbox/tiny-sdf';
 import potpack from 'potpack';
 
+export const BURG_ICON_CHAR = '\uE000';
+export const CAPITAL_ICON_CHAR = '\uE001';
+
 export interface GlyphMetrics {
   u0: number;
   v0: number;
@@ -48,6 +51,64 @@ function renderSyntheticFallbackGlyph(ch: string) {
   };
 }
 
+function renderAnalyticalBurgGlyph(isCapital: boolean) {
+  // Analytical 28x28 SDF cartographic burg symbols:
+  // Cutoff 0.75 (~191): values > 191 render in u_textColor (dark ink),
+  // values in ~158..185 render in u_haloColor (ivory interior / halo), < 120 discard.
+  const size = 28;
+  const center = (size - 1) * 0.5;
+  const data = new Uint8ClampedArray(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x - center;
+      const dy = y - center;
+      const r = Math.hypot(dx, dy);
+      let val = 0;
+
+      if (isCapital) {
+        // Capital emblem: 5-point inner star/dot + ivory separator ring + crisp outer stroke ring
+        const theta = Math.atan2(dy, dx);
+        const starRadius = 3.2 * (0.8 + 0.2 * Math.cos(5 * theta + Math.PI * 0.5));
+        if (r <= starRadius) {
+          const sd = starRadius - r;
+          val = Math.min(255, Math.round(192 + sd * 40));
+        } else if (r <= 5.7) {
+          val = 172;
+        } else if (r <= 8.5) {
+          const sd = 1.4 - Math.abs(r - 7.1);
+          val = Math.min(255, Math.round(191 + sd * 38));
+        } else {
+          val = Math.max(0, Math.round(191 - (r - 8.5) * 34));
+        }
+      } else {
+        // Town/city burg dot: opaque ivory interior + crisp dark ink ring + subtle outer halo
+        if (r <= 4.4) {
+          val = 172;
+        } else if (r <= 7.4) {
+          const sd = 1.5 - Math.abs(r - 5.9);
+          val = Math.min(255, Math.round(191 + sd * 38));
+        } else {
+          val = Math.max(0, Math.round(191 - (r - 7.4) * 32));
+        }
+      }
+
+      data[y * size + x] = val;
+    }
+  }
+
+  return {
+    data,
+    width: size,
+    height: size,
+    glyphWidth: 22,
+    glyphHeight: 22,
+    glyphTop: 11,
+    glyphLeft: 3,
+    glyphAdvance: 24,
+  };
+}
+
 export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
   let tinySdf: TinySDF | null = null;
   if (typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined') {
@@ -77,11 +138,20 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
     raw: ReturnType<typeof renderSyntheticFallbackGlyph>;
   }
 
-  const uniqueChars = Array.from(new Set(Array.from(charset)));
+  const uniqueChars = Array.from(
+    new Set([...Array.from(charset), BURG_ICON_CHAR, CAPITAL_ICON_CHAR]),
+  );
   const boxes: BoxItem[] = uniqueChars.map((ch) => {
-    const raw = tinySdf
-      ? (tinySdf.draw(ch) as ReturnType<typeof renderSyntheticFallbackGlyph>)
-      : renderSyntheticFallbackGlyph(ch);
+    let raw: ReturnType<typeof renderSyntheticFallbackGlyph>;
+    if (ch === BURG_ICON_CHAR) {
+      raw = renderAnalyticalBurgGlyph(false);
+    } else if (ch === CAPITAL_ICON_CHAR) {
+      raw = renderAnalyticalBurgGlyph(true);
+    } else {
+      raw = tinySdf
+        ? (tinySdf.draw(ch) as ReturnType<typeof renderSyntheticFallbackGlyph>)
+        : renderSyntheticFallbackGlyph(ch);
+    }
     return { ch, w: raw.width + 2, h: raw.height + 2, raw };
   });
 

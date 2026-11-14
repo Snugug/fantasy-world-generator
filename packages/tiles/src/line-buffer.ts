@@ -20,6 +20,11 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
     const cat = Number(f.tags?.category ?? 0);
     const scalarA = Number(f.tags?.scalarA ?? 1);
     const scalarB = Number(f.tags?.scalarB ?? 0);
+    const isTaperedRiver = Number(f.tags?.isTaperedRiver ?? 0) === 1;
+    const rawClipStart = Number(f.tags?.mapbox_clip_start ?? 0);
+    const rawClipEnd = Number(f.tags?.mapbox_clip_end ?? 1);
+    const clipStart = Number.isFinite(rawClipStart) ? rawClipStart : 0;
+    const clipEnd = Number.isFinite(rawClipEnd) ? rawClipEnd : 1;
 
     for (const rawPts of lines) {
       // Deduplicate zero-length consecutive points
@@ -31,6 +36,13 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         }
       }
       if (pts.length < 2) continue;
+
+      let totalLen = 0;
+      if (isTaperedRiver) {
+        for (let i = 1; i < pts.length; i++) {
+          totalLen += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]);
+        }
+      }
 
       let distAlong = 0;
       const startV = vCount;
@@ -67,8 +79,10 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           ex = -dirPrev[1];
           ey = dirPrev[0];
         } else if (dirPrev && dirNext) {
-          const n1x = -dirPrev[1], n1y = dirPrev[0];
-          const n2x = -dirNext[1], n2y = dirNext[0];
+          const n1x = -dirPrev[1],
+            n1y = dirPrev[0];
+          const n2x = -dirNext[1],
+            n2y = dirNext[0];
           let mx = n1x + n2x;
           let my = n1y + n2y;
           const mLen = Math.hypot(mx, my);
@@ -85,9 +99,17 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           }
         }
 
+        let vertexScalarA = scalarA;
+        if (isTaperedRiver) {
+          const tLocal = totalLen > 0 ? distAlong / totalLen : 0;
+          const tGlobal = clipStart + tLocal * (clipEnd - clipStart);
+          vertexScalarA =
+            scalarB + (scalarA - scalarB) * Math.pow(Math.max(0, Math.min(1, tGlobal)), 1.25);
+        }
+
         // Emit left (-1) and right (+1) extruded vertices
-        verts.push(curr[0], curr[1], -ex, -ey, distAlong, -1, fid, cat, scalarA, scalarB);
-        verts.push(curr[0], curr[1], ex, ey, distAlong, 1, fid, cat, scalarA, scalarB);
+        verts.push(curr[0], curr[1], -ex, -ey, distAlong, -1, fid, cat, vertexScalarA, scalarB);
+        verts.push(curr[0], curr[1], ex, ey, distAlong, 1, fid, cat, vertexScalarA, scalarB);
         vCount += 2;
       }
 

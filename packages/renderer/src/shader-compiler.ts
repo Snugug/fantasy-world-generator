@@ -1,4 +1,5 @@
-import type { ShaderDiagnostic } from './style-spec.js';
+import { getDefaultShadersForPrimitive, POSTPROCESS_VERTEX_GLSL } from './default-shaders.js';
+import type { MapStyleSpec, ShaderDiagnostic } from './style-spec.js';
 
 export const SCENE_UNIFORMS_GLSL = `
 uniform mat4 u_tileMatrix;
@@ -90,4 +91,30 @@ export function compileGuardedProgram(
     throw new Error(`Fatal: fallback shader failed to compile for ${passId}: ${fb.diagnostic?.message}`);
   }
   return { program: fb.program, usedFallback: true, diagnostic: attempt.diagnostic };
+}
+
+export function getLayerShaderSource(
+  style: MapStyleSpec,
+  targetId: string,
+): { kind: 'layer' | 'postProcess'; vertex: string; fragment: string } | null {
+  const layer = style.layers.find((l) => l.id === targetId);
+  if (layer) {
+    const defaults = getDefaultShadersForPrimitive(layer.primitive);
+    return {
+      kind: 'layer',
+      vertex: layer.vertexShader ?? defaults.vertex,
+      fragment: layer.fragmentShader ?? defaults.fragment,
+    };
+  }
+
+  const pass = (style.postProcess ?? []).find((p) => p.id === targetId);
+  if (pass) {
+    return {
+      kind: 'postProcess',
+      vertex: POSTPROCESS_VERTEX_GLSL,
+      fragment: pass.fragmentShader,
+    };
+  }
+
+  return null;
 }

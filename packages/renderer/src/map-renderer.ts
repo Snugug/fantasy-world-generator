@@ -6,7 +6,7 @@ import {
   POSTPROCESS_VERTEX_GLSL,
 } from './default-shaders.js';
 import { compileGuardedProgram } from './shader-compiler.js';
-import type { MapStyleSpec, ShaderDiagnostic, StyleLayerSpec } from './style-spec.js';
+import type { MapStyleSpec, ShaderDiagnostic, StencilMode, StyleLayerSpec } from './style-spec.js';
 import { TileGpuCache, tileKey } from './tile-cache.js';
 
 export interface RawIndexedBuffers {
@@ -48,6 +48,8 @@ export interface MapRendererOptions {
   onShaderDiagnostics?: (diagnostics: ShaderDiagnostic[]) => void;
 }
 
+const AUX_CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
+
 export class MapRenderer {
   public readonly camera: ViewportCamera;
   private gl: WebGL2RenderingContext;
@@ -63,6 +65,7 @@ export class MapRenderer {
   private mrtFbo: WebGLFramebuffer | null = null;
   private mrtColorTex: WebGLTexture | null = null;
   private mrtAuxTex: WebGLTexture | null = null;
+  private mrtDepthStencilRb: WebGLRenderbuffer | null = null;
   private pingPongFbo: WebGLFramebuffer | null = null;
   private pingPongColorTex: WebGLTexture | null = null;
   private mrtWidth = 0;
@@ -76,7 +79,11 @@ export class MapRenderer {
     private readonly canvas: HTMLCanvasElement,
     private readonly options: MapRendererOptions,
   ) {
-    const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: false });
+    const gl = canvas.getContext('webgl2', {
+      antialias: true,
+      stencil: true,
+      premultipliedAlpha: false,
+    });
     if (!gl) throw new Error('WebGL2 is required by @fantasy-maps/renderer');
     this.gl = gl;
     this.style = structuredClone(options.initialStyle);
@@ -105,12 +112,17 @@ export class MapRenderer {
       this.mrtFbo = null;
       this.mrtColorTex = null;
       this.mrtAuxTex = null;
+      this.mrtDepthStencilRb = null;
       this.pingPongFbo = null;
       this.pingPongColorTex = null;
       this.mrtWidth = 0;
       this.mrtHeight = 0;
       this.contextLost = false;
-      this.gl = this.canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: false })!;
+      this.gl = this.canvas.getContext('webgl2', {
+        antialias: true,
+        stencil: true,
+        premultipliedAlpha: false,
+      })!;
       this.initSharedGpuResources();
       const restoredDiags = this.compileActiveStyle();
       this.options.onShaderDiagnostics?.(restoredDiags);
@@ -206,7 +218,17 @@ export class MapRenderer {
     const tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, atlas.width, atlas.height, 0, gl.RED, gl.UNSIGNED_BYTE, atlas.alphaTexels);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.R8,
+      atlas.width,
+      atlas.height,
+      0,
+      gl.RED,
+      gl.UNSIGNED_BYTE,
+      atlas.alphaTexels,
+    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -225,9 +247,20 @@ export class MapRenderer {
     if (this.contextLost) return;
 
     const { gl } = this;
+    const side = Math.round(Math.sqrt(tile.terrainField.length / 4)) || 66;
     const terrainTex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, terrainTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 66, 66, 0, gl.RGBA, gl.FLOAT, tile.terrainField);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA32F,
+      side,
+      side,
+      0,
+      gl.RGBA,
+      gl.FLOAT,
+      tile.terrainField,
+    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -259,7 +292,14 @@ export class MapRenderer {
       return out;
     };
 
-    const polygons = buildMeshMap(tile.polygons, [{ size: 2, offsetBytes: 0 }, { size: 4, offsetBytes: 8 }], 24);
+    const polygons = buildMeshMap(
+      tile.polygons,
+      [
+        { size: 2, offsetBytes: 0 },
+        { size: 4, offsetBytes: 8 },
+      ],
+      24,
+    );
     const lines = buildMeshMap(
       tile.lines,
       [
@@ -290,6 +330,7 @@ export class MapRenderer {
     if (this.mrtFbo) gl.deleteFramebuffer(this.mrtFbo);
     if (this.mrtColorTex) gl.deleteTexture(this.mrtColorTex);
     if (this.mrtAuxTex) gl.deleteTexture(this.mrtAuxTex);
+    if (this.mrtDepthStencilRb) gl.deleteRenderbuffer?.(this.mrtDepthStencilRb);
     if (this.pingPongFbo) gl.deleteFramebuffer(this.pingPongFbo);
     if (this.pingPongColorTex) gl.deleteTexture(this.pingPongColorTex);
 
@@ -308,19 +349,78 @@ export class MapRenderer {
     this.mrtAuxTex = makeTex();
     this.mrtFbo = gl.createFramebuffer()!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.mrtFbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.mrtColorTex, 0);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.mrtAuxTex, 0);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.mrtColorTex,
+      0,
+    );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT1,
+      gl.TEXTURE_2D,
+      this.mrtAuxTex,
+      0,
+    );
+
+    const rb = gl.createRenderbuffer?.() ?? null;
+    if (rb) {
+      const renderbufferTarget = gl.RENDERBUFFER ?? 0x8d41;
+      const depth24Stencil8 = gl.DEPTH24_STENCIL8 ?? 0x88f0;
+      const depthStencilAttach = gl.DEPTH_STENCIL_ATTACHMENT ?? 0x821a;
+      gl.bindRenderbuffer?.(renderbufferTarget, rb);
+      gl.renderbufferStorage?.(renderbufferTarget, depth24Stencil8, width, height);
+      gl.framebufferRenderbuffer?.(gl.FRAMEBUFFER, depthStencilAttach, renderbufferTarget, rb);
+      gl.bindRenderbuffer?.(renderbufferTarget, null);
+      this.mrtDepthStencilRb = rb;
+    }
+
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
 
     this.pingPongColorTex = makeTex();
     this.pingPongFbo = gl.createFramebuffer()!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.pingPongFbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.pingPongColorTex, 0);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.pingPongColorTex,
+      0,
+    );
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.mrtWidth = width;
     this.mrtHeight = height;
+  }
+
+  private applyStencilMode(mode?: StencilMode): void {
+    const { gl } = this;
+    const stencilCap = gl.STENCIL_TEST ?? 0x0b90;
+    const always = gl.ALWAYS ?? 0x0207;
+    const equal = gl.EQUAL ?? 0x0202;
+    const keep = gl.KEEP ?? 0x1e00;
+    const replace = gl.REPLACE ?? 0x1e01;
+
+    if (mode === 'write-mask') {
+      gl.enable(stencilCap);
+      gl.stencilFunc?.(always, 1, 0xff);
+      gl.stencilOp?.(keep, keep, replace);
+      gl.stencilMask?.(0xff);
+    } else if (mode === 'clear-mask') {
+      gl.enable(stencilCap);
+      gl.stencilFunc?.(always, 0, 0xff);
+      gl.stencilOp?.(keep, keep, replace);
+      gl.stencilMask?.(0xff);
+    } else if (mode === 'test-mask') {
+      gl.enable(stencilCap);
+      gl.stencilFunc?.(equal, 1, 0xff);
+      gl.stencilOp?.(keep, keep, keep);
+      gl.stencilMask?.(0x00);
+    } else {
+      gl.disable?.(stencilCap);
+    }
   }
 
   private applyUniformMap(prog: WebGLProgram, map?: Record<string, number | number[]>): void {
@@ -376,8 +476,13 @@ export class MapRenderer {
 
     gl.viewport(0, 0, width, height);
     const bg = this.style.backgroundColor;
+    gl.stencilMask?.(0xff);
+    gl.clearStencil?.(0);
     gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | (gl.STENCIL_BUFFER_BIT ?? 0x0400));
+    if (activePostPasses.length > 0) {
+      gl.clearBufferfv?.(gl.COLOR ?? 0x1800, 1, AUX_CLEAR_ZERO);
+    }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
@@ -388,9 +493,14 @@ export class MapRenderer {
 
       const prog = this.layerPrograms.get(layer.id);
       if (!prog) continue;
+      this.applyStencilMode(layer.stencilMode);
       gl.useProgram(prog);
       gl.uniform1f(gl.getUniformLocation(prog, 'u_zoom'), this.camera.zoom);
-      gl.uniform2f(gl.getUniformLocation(prog, 'u_viewportSize'), this.camera.widthPx, this.camera.heightPx);
+      gl.uniform2f(
+        gl.getUniformLocation(prog, 'u_viewportSize'),
+        this.camera.widthPx,
+        this.camera.heightPx,
+      );
       gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelRatio'), dpr);
       gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
       gl.uniform1f(gl.getUniformLocation(prog, 'u_layerOpacity'), layer.opacity ?? 1.0);
@@ -405,7 +515,10 @@ export class MapRenderer {
       }
     }
 
+    gl.disable?.(gl.STENCIL_TEST ?? 0x0b90);
+
     if (activePostPasses.length > 0) {
+      gl.disable?.(gl.BLEND);
       let inputColorTex = this.mrtColorTex;
       for (let i = 0; i < activePostPasses.length; i++) {
         const pass = activePostPasses[i]!;
@@ -423,6 +536,7 @@ export class MapRenderer {
         gl.viewport(0, 0, width, height);
         gl.useProgram(prog);
         gl.uniform2f(gl.getUniformLocation(prog, 'u_viewportSize'), width, height);
+        gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelRatio'), dpr);
         gl.uniform1f(gl.getUniformLocation(prog, 'u_zoom'), this.camera.zoom);
         gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
         this.applyUniformMap(prog, pass.uniforms);
@@ -439,7 +553,8 @@ export class MapRenderer {
         gl.drawArrays(gl.TRIANGLES, 0, 6);
         gl.bindVertexArray(null);
 
-        inputColorTex = inputColorTex === this.mrtColorTex ? this.pingPongColorTex : this.mrtColorTex;
+        inputColorTex =
+          inputColorTex === this.mrtColorTex ? this.pingPongColorTex : this.mrtColorTex;
       }
     }
   }
@@ -510,6 +625,7 @@ export class MapRenderer {
     if (this.mrtFbo) gl.deleteFramebuffer(this.mrtFbo);
     if (this.mrtColorTex) gl.deleteTexture(this.mrtColorTex);
     if (this.mrtAuxTex) gl.deleteTexture(this.mrtAuxTex);
+    if (this.mrtDepthStencilRb) gl.deleteRenderbuffer?.(this.mrtDepthStencilRb);
     if (this.pingPongFbo) gl.deleteFramebuffer(this.pingPongFbo);
     if (this.pingPongColorTex) gl.deleteTexture(this.pingPongColorTex);
   }

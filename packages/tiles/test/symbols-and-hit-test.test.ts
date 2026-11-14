@@ -9,14 +9,16 @@ import {
 } from '../src/index.js';
 
 describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipeline', () => {
-  it('packs ASCII SDF glyphs and culls overlapping label quads', () => {
+  it('packs ASCII SDF glyphs plus analytical burg markers and culls overlapping label quads', () => {
     const atlas = buildSdfGlyphAtlas('ABCDEFGHWaterdeep ');
     expect(atlas.width).toBeGreaterThan(0);
     expect(atlas.height).toBeGreaterThan(0);
     expect(atlas.alphaTexels.length).toBe(atlas.width * atlas.height);
     expect(atlas.glyphs['W']).toBeDefined();
+    expect(atlas.glyphs['\uE000']?.width).toBe(28);
+    expect(atlas.glyphs['\uE001']?.width).toBe(28);
 
-    // Two labels at identical position: only the higher-priority one survives rbush culling
+    // Two labels at identical position: only the higher-priority capital (1 burg icon + 9 chars = 10 quads) survives rbush culling
     const symbols = layoutTileSymbols(
       [
         { id: 1, type: 1, tags: { name: 'Waterdeep', category: 4 }, geometry: [[2048, 2048]] },
@@ -25,11 +27,39 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       atlas,
     );
     expect(symbols.vertices.length % 10).toBe(0);
-    const charQuads = symbols.indices.length / 6;
-    expect(charQuads).toBe('Waterdeep'.length);
+    const totalQuads = symbols.indices.length / 6;
+    expect(totalQuads).toBe(1 + 'Waterdeep'.length);
     // Verify surviving quads carry the higher-priority category (4)
     expect(symbols.vertices[8]).toBe(4);
     expect(symbols.vertices[9]).toBe(4);
+  });
+
+  it('progressively reveals Realm titles, Capitals, Municipal towns, and Villages across zoom levels', () => {
+    const atlas = buildSdfGlyphAtlas('VALENORCapTownVil ');
+    const features = [
+      { id: 10, type: 1 as const, tags: { name: 'VALENOR', category: 5, priority: 100, minZoom: 0, maxZoom: 7.5 }, geometry: [[500, 500]] as Array<[number, number]> },
+      { id: 1, type: 1 as const, tags: { name: 'Cap', category: 4, priority: 40 }, geometry: [[1500, 1500]] as Array<[number, number]> },
+      { id: 2, type: 1 as const, tags: { name: 'Town', category: 2, priority: 20 }, geometry: [[2500, 2500]] as Array<[number, number]> },
+      { id: 3, type: 1 as const, tags: { name: 'Vil', category: 1, priority: 10 }, geometry: [[3500, 3500]] as Array<[number, number]> },
+    ];
+
+    // At z4: Realm title (7 chars) + Capital (1 icon + 3 chars) + Municipal (1 icon dot, no text) + Village (0) = 12 quads
+    const z4 = layoutTileSymbols(features, atlas, 4);
+    expect(z4.indices.length / 6).toBe('VALENOR'.length + (1 + 'Cap'.length) + 1);
+
+    // At z5: Municipal town label ('Town') + Village icon dot appear
+    const z5 = layoutTileSymbols(features, atlas, 5);
+    expect(z5.indices.length / 6).toBe('VALENOR'.length + (1 + 'Cap'.length) + (1 + 'Town'.length) + 1);
+
+    // At z7: Village label ('Vil') appears too
+    const z7 = layoutTileSymbols(features, atlas, 7);
+    expect(z7.indices.length / 6).toBe(
+      'VALENOR'.length + (1 + 'Cap'.length) + (1 + 'Town'.length) + (1 + 'Vil'.length),
+    );
+
+    // At z8 (> maxZoom 7.5): macro Realm title hides while all settlement icons & labels remain
+    const z8 = layoutTileSymbols(features, atlas, 8);
+    expect(z8.indices.length / 6).toBe((1 + 'Cap'.length) + (1 + 'Town'.length) + (1 + 'Vil'.length));
   });
 
   it('answers queryFeaturesAt in <1ms and compiles full Transferable tile payloads', () => {

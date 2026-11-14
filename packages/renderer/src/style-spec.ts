@@ -1,5 +1,7 @@
 export type PrimitiveKind = 'terrain-field' | 'polygon' | 'line' | 'symbol';
 
+export type StencilMode = 'none' | 'write-mask' | 'test-mask' | 'clear-mask';
+
 export interface MapStyleSpec {
   id: string;
   name: string;
@@ -13,6 +15,7 @@ export interface StyleLayerSpec {
   id: string;
   source: string;
   primitive: PrimitiveKind;
+  stencilMode?: StencilMode;
   minZoom?: number;
   maxZoom?: number;
   visible?: boolean;

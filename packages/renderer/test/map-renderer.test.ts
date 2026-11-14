@@ -3,6 +3,9 @@ import {
   BUILT_IN_STYLES,
   CLEAN_ATLAS_STYLE,
   FANTASY_PARCHMENT_STYLE,
+  FMG_BIOMES_STYLE,
+  FMG_HEIGHTMAP_STYLE,
+  getLayerShaderSource,
   MapRenderer,
   type MapStyleSpec,
   type ShaderDiagnostic,
@@ -13,6 +16,9 @@ function createMockWebGL2() {
   let drawArraysCalls = 0;
   let drawElementsCalls = 0;
   let uploadedTextures = 0;
+  let createdRenderbuffers = 0;
+  const texSizes: Array<[number, number]> = [];
+  const stencilOps: Array<{ func?: [number, number, number]; op?: [number, number, number]; mask?: number; enabled?: boolean }> = [];
   const uniform1fValues = new Map<string, number>();
   const listeners = new Map<string, Array<(e: Event) => void>>();
 
@@ -43,10 +49,20 @@ function createMockWebGL2() {
     TEXTURE_WRAP_S: 0x2802,
     TEXTURE_WRAP_T: 0x2803,
     BLEND: 0x0be2,
+    STENCIL_TEST: 0x0b90,
     SRC_ALPHA: 0x0302,
     ONE_MINUS_SRC_ALPHA: 0x0303,
     COLOR_BUFFER_BIT: 0x4000,
+    STENCIL_BUFFER_BIT: 0x0400,
     FRAMEBUFFER: 0x8d40,
+    RENDERBUFFER: 0x8d41,
+    DEPTH24_STENCIL8: 0x88f0,
+    DEPTH_STENCIL_ATTACHMENT: 0x821a,
+    ALWAYS: 0x0207,
+    EQUAL: 0x0202,
+    KEEP: 0x1e00,
+    REPLACE: 0x1e01,
+    COLOR: 0x1800,
     COLOR_ATTACHMENT0: 0x8ce0,
     COLOR_ATTACHMENT1: 0x8ce1,
     UNPACK_ALIGNMENT: 0x0cf5,
@@ -93,19 +109,45 @@ function createMockWebGL2() {
       return {};
     },
     bindTexture: () => {},
-    texImage2D: () => {},
+    texImage2D: (_target: number, _level: number, internalFormat: number, width: number, height: number) => {
+      if (internalFormat === 0x8814) texSizes.push([width, height]);
+    },
     texParameteri: () => {},
     activeTexture: () => {},
     deleteTexture: () => {},
     createFramebuffer: () => ({}),
     bindFramebuffer: () => {},
     framebufferTexture2D: () => {},
+    createRenderbuffer: () => {
+      createdRenderbuffers++;
+      return {};
+    },
+    bindRenderbuffer: () => {},
+    renderbufferStorage: () => {},
+    framebufferRenderbuffer: () => {},
+    deleteRenderbuffer: () => {},
     drawBuffers: () => {},
     deleteFramebuffer: () => {},
     viewport: () => {},
     clearColor: () => {},
+    clearStencil: () => {},
+    clearBufferfv: () => {},
     clear: () => {},
-    enable: () => {},
+    enable: (cap: number) => {
+      if (cap === 0x0b90) stencilOps.push({ enabled: true });
+    },
+    disable: (cap: number) => {
+      if (cap === 0x0b90) stencilOps.push({ enabled: false });
+    },
+    stencilFunc: (func: number, ref: number, mask: number) => {
+      stencilOps.push({ func: [func, ref, mask] });
+    },
+    stencilOp: (fail: number, zfail: number, zpass: number) => {
+      stencilOps.push({ op: [fail, zfail, zpass] });
+    },
+    stencilMask: (mask: number) => {
+      stencilOps.push({ mask });
+    },
     blendFunc: () => {},
     drawArrays: () => {
       drawArraysCalls++;
@@ -125,6 +167,11 @@ function createMockWebGL2() {
     get uploadedTextures() {
       return uploadedTextures;
     },
+    get createdRenderbuffers() {
+      return createdRenderbuffers;
+    },
+    texSizes,
+    stencilOps,
     uniform1fValues,
     listeners,
   };
@@ -202,18 +249,88 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     renderer.destroy();
   });
 
-  it('exports BUILT_IN_STYLES as public MapStyleSpec objects and clones active style defensively', () => {
-    expect(BUILT_IN_STYLES).toEqual([FANTASY_PARCHMENT_STYLE, CLEAN_ATLAS_STYLE]);
-    expect(FANTASY_PARCHMENT_STYLE.id).toBe('fantasy-parchment');
+  it('exports all 4 FMG BUILT_IN_STYLES, introspects shaders via getLayerShaderSource, and executes hardware stencil modes', () => {
+    expect(BUILT_IN_STYLES).toEqual([
+      CLEAN_ATLAS_STYLE,
+      FANTASY_PARCHMENT_STYLE,
+      FMG_HEIGHTMAP_STYLE,
+      FMG_BIOMES_STYLE,
+    ]);
     expect(CLEAN_ATLAS_STYLE.id).toBe('clean-atlas');
+    expect(FANTASY_PARCHMENT_STYLE.id).toBe('fantasy-parchment');
+    expect(FMG_HEIGHTMAP_STYLE.id).toBe('fmg-heightmap');
+    expect(FMG_BIOMES_STYLE.id).toBe('fmg-biomes');
+
+    // Verify getLayerShaderSource returns layer + postProcess GLSL and null on missing IDs
+    const terrainSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'terrain');
+    expect(terrainSrc?.kind).toBe('layer');
+    expect(terrainSrc?.vertex).toContain('textureSize');
+    expect(terrainSrc?.fragment).toContain('outColor');
+
+    const riversSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'rivers');
+    expect(riversSrc?.kind).toBe('layer');
+    expect(riversSrc?.vertex).toContain('u_taperByScalarA');
+
+    const postId = CLEAN_ATLAS_STYLE.postProcess?.[0]?.id ?? 'fmg-coastal-shelf';
+    const postSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, postId);
+    expect(postSrc?.kind).toBe('postProcess');
+    expect(postSrc?.fragment).toContain('u_sceneAuxTex');
+    expect(getLayerShaderSource(CLEAN_ATLAS_STYLE, 'non-existent-layer')).toBeNull();
 
     const mockGl = createMockWebGL2();
+    const diags: ShaderDiagnostic[][] = [];
     const renderer = new MapRenderer(createFakeCanvas(mockGl), {
       initialStyle: FANTASY_PARCHMENT_STYLE,
+      onShaderDiagnostics: (d) => diags.push(d),
     });
 
     expect(renderer.getStyle()).toEqual(FANTASY_PARCHMENT_STYLE);
     expect(renderer.getStyle()).not.toBe(FANTASY_PARCHMENT_STYLE);
+
+    // Compile all 4 built-in styles with zero fallback diagnostics
+    for (const style of BUILT_IN_STYLES) {
+      expect(renderer.setStyle(style)).toEqual([]);
+    }
+
+    // Upload both 66x66 fixture and 130x130 high-res terrain tile
+    const vis = renderer.camera.visibleTiles(16)[0]!;
+    renderer.uploadTile({
+      coord: { z: 2, x: 0, y: 0 },
+      terrainField: new Float32Array(66 * 66 * 4),
+      polygons: {},
+      lines: {},
+      symbols: {},
+    });
+    renderer.uploadTile({
+      coord: vis,
+      terrainField: new Float32Array(130 * 130 * 4),
+      polygons: {
+        landmass: {
+          vertices: new Float32Array([0, 0, 1, 1, 0, 0, 100, 0, 1, 1, 0, 0, 0, 100, 1, 1, 0, 0]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+        lakes: {
+          vertices: new Float32Array([0, 0, 1, 2, 0, 0, 50, 0, 1, 2, 0, 0, 0, 50, 1, 2, 0, 0]),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+      },
+      lines: {},
+      symbols: {},
+    });
+    expect(mockGl.texSizes).toEqual([
+      [66, 66],
+      [130, 130],
+    ]);
+
+    renderer.setStyle(CLEAN_ATLAS_STYLE);
+    renderer.renderFrame(16);
+
+    // Verify MRT DEPTH24_STENCIL8 renderbuffer and write-mask / test-mask / clear-mask stencil ops ran
+    expect(mockGl.createdRenderbuffers).toBeGreaterThanOrEqual(1);
+    expect(mockGl.stencilOps.some((s) => s.func?.[0] === mockGl.ALWAYS && s.func?.[1] === 1)).toBe(true);
+    expect(mockGl.stencilOps.some((s) => s.func?.[0] === mockGl.EQUAL && s.func?.[1] === 1)).toBe(true);
+    expect(mockGl.stencilOps.some((s) => s.func?.[0] === mockGl.ALWAYS && s.func?.[1] === 0)).toBe(true);
+
     renderer.destroy();
   });
 
