@@ -35,7 +35,7 @@ export class TilePipeline {
           indexMaxPoints: 50_000,
           tolerance: 1.5,
           extent: 4096,
-          buffer: 128,
+          buffer: name === 'labels' ? 512 : 128,
           lineMetrics: true,
         }),
       );
