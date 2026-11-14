@@ -12,6 +12,7 @@ import { generateRoutesAndEconomies } from './settlement-ontology.js';
 import { generateTopology } from './topology.js';
 
 export * from './noise.js';
+export * from './spline.js';
 export * from './mesh.js';
 export * from './topology.js';
 export * from './climate.js';

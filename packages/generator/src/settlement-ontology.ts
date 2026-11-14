@@ -12,6 +12,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { generateRoutes } from './routes.js';
+import { sampleCentripetalCatmullRom } from './spline.js';
 
 const DEITIES = ['Poseidon', 'Athena', 'Solarius', 'Sylvara', 'Moradin', 'Selune', 'Aureon', 'Valkyr'];
 
@@ -53,16 +54,15 @@ function buildSettlementBoundary(
   const areaSqMeters = Math.max(40_000, (population / 9500) * 1_000_000);
   const baseRadiusM = Math.sqrt(areaSqMeters / Math.PI);
   const vertices = 12;
-  const ring: Array<[number, number]> = [];
+  const controlPts: Array<[number, number]> = [];
   for (let i = 0; i < vertices; i++) {
     const angle = (i / vertices) * Math.PI * 2;
     const r = baseRadiusM * (0.86 + rngNext() * 0.28);
-    ring.push(
+    controlPts.push(
       offsetLonLatMeters(lon, lat, Math.cos(angle) * r, Math.sin(angle) * r, planetRadiusMeters),
     );
   }
-  ring.push(ring[0]!);
-  return ring;
+  return sampleCentripetalCatmullRom(controlPts, 3, true);
 }
 
 export function synthesizeSettlementOntologies(state: WorldState): void {

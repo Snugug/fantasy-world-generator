@@ -1,4 +1,9 @@
-import { EARTH_RADIUS_METERS, type GeoBounds } from './geo.js';
+import {
+  EARTH_RADIUS_METERS,
+  lonLatToMercatorNormalized,
+  mercatorNormalizedToLonLat,
+  type GeoBounds,
+} from './geo.js';
 import type { Polity, River, Route, Settlement } from './ontology.js';
 
 export const PIN_ELEVATION = 1 << 0;
@@ -6,22 +11,92 @@ export const PIN_CLIMATE = 1 << 1;
 export const PIN_BIOME = 1 << 2;
 export const PIN_POLITY = 1 << 3;
 
-export type LandmassTemplate =
-  | 'continent'
-  | 'archipelago'
-  | 'inland-sea'
-  | 'peninsula'
-  | 'isthmus';
+export const CANONICAL_LANDMASS_TEMPLATES = [
+  'continents',
+  'old-world',
+  'pangea',
+  'archipelago',
+  'shattered',
+  'fractious',
+  'mediterranean',
+  'peninsula',
+  'isthmus',
+  'high-island',
+  'low-island',
+  'volcano',
+  'atoll',
+  'taklamakan',
+] as const;
+
+export const LANDMASS_TEMPLATES = [
+  ...CANONICAL_LANDMASS_TEMPLATES,
+  'continent',
+  'inland-sea',
+] as const;
+
+export type LandmassTemplate = (typeof LANDMASS_TEMPLATES)[number];
+
+export const MAP_ASPECT_IDS = [
+  '16:9',
+  'a4-landscape',
+  '4:3',
+  'letter-landscape',
+  'letter-portrait',
+  'a4-portrait',
+] as const;
+
+export type MapAspectId = (typeof MAP_ASPECT_IDS)[number];
+
+export interface MapAspectPreset {
+  id: MapAspectId;
+  label: string;
+  ratio: number; // Mercator width / height
+}
+
+export const MAP_ASPECT_PRESETS: readonly MapAspectPreset[] = [
+  { id: '16:9', label: '16:9 Widescreen', ratio: 16 / 9 },
+  { id: 'a4-landscape', label: 'A4 Landscape', ratio: Math.SQRT2 },
+  { id: '4:3', label: '4:3 Classic Atlas', ratio: 4 / 3 },
+  { id: 'letter-landscape', label: 'Letter Landscape', ratio: 11 / 8.5 },
+  { id: 'letter-portrait', label: 'Letter Portrait', ratio: 8.5 / 11 },
+  { id: 'a4-portrait', label: 'A4 Portrait', ratio: 1 / Math.SQRT2 },
+] as const;
+
+export function computeBoundsForAspect(
+  aspect: MapAspectId | number,
+  centerLon: number = 0,
+  centerLat: number = 41,
+): GeoBounds {
+  const ratio =
+    typeof aspect === 'number'
+      ? Math.max(0.25, Math.min(4.0, aspect))
+      : (MAP_ASPECT_PRESETS.find((p) => p.id === aspect)?.ratio ?? 16 / 9);
+  const baseMercatorArea = 0.015625; // (1/8)^2 constant Mercator sheet area so cell density stays invariant
+  const spanNx = Math.sqrt(baseMercatorArea * ratio);
+  const spanNy = Math.sqrt(baseMercatorArea / ratio);
+  const [cx, cy] = lonLatToMercatorNormalized(centerLon, centerLat);
+  const [minLon, maxLat] = mercatorNormalizedToLonLat(cx - spanNx * 0.5, cy - spanNy * 0.5);
+  const [maxLon, minLat] = mercatorNormalizedToLonLat(cx + spanNx * 0.5, cy + spanNy * 0.5);
+  return {
+    minLon: Math.round(minLon * 1000) / 1000,
+    minLat: Math.round(minLat * 1000) / 1000,
+    maxLon: Math.round(maxLon * 1000) / 1000,
+    maxLat: Math.round(maxLat * 1000) / 1000,
+  };
+}
 
 export interface WorldGenerationParams {
   targetCellCount: number;
   template: LandmassTemplate;
+  aspectPreset?: MapAspectId;
   bounds: GeoBounds;
   polityCount: number;
   settlementCount: number;
   seaLevelOffsetMeters: number;
   rainfallMultiplier: number;
 }
+
+export type GenerationParams = WorldGenerationParams;
 
 export interface WorldMeta {
   worldSeed: number;
@@ -82,9 +157,11 @@ export const GENERATOR_VERSION = '0.1.0';
 export function createDefaultGenerationParams(
   overrides: Partial<WorldGenerationParams> = {},
 ): WorldGenerationParams {
+  const aspectPreset = overrides.aspectPreset ?? '16:9';
   return {
-    targetCellCount: 12_000,
-    template: 'continent',
+    targetCellCount: 25_000,
+    template: 'continents',
+    aspectPreset,
     polityCount: 8,
     settlementCount: 80,
     seaLevelOffsetMeters: 0,
@@ -92,7 +169,7 @@ export function createDefaultGenerationParams(
     ...overrides,
     bounds: overrides.bounds
       ? { ...overrides.bounds }
-      : { minLon: -10, minLat: 36, maxLon: 18, maxLat: 56 },
+      : computeBoundsForAspect(aspectPreset),
   };
 }
 

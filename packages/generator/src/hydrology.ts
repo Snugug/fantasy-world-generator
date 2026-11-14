@@ -9,6 +9,11 @@ import {
 } from '@fantasy-maps/core';
 import { generateClimate } from './climate.js';
 import { MinHeap } from './min-heap.js';
+import {
+  sampleCentripetalCatmullRom,
+  sampleCentripetalCatmullRomSpans,
+  type Point2D,
+} from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 const SYLLABLES_A = [
@@ -35,10 +40,26 @@ const SYLLABLES_A = [
 ];
 const SYLLABLES_B = ['uin', 'ar', 'en', 'is', 'on', 'ia', 'eth', 'or', 'an', 'ir', 'os', 'yn'];
 
-function edgeJitterHash(vA: number, vB: number, seed: number): number {
-  const lo = Math.min(vA, vB);
-  const hi = Math.max(vA, vB);
-  let h = (seed ^ Math.imul(lo + 1, 0x9e3779b1) ^ Math.imul(hi + 1, 0x85ebca77)) >>> 0;
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function edgeJitterHash(x0: number, y0: number, x1: number, y1: number, seed: number): number {
+  const qx0 = Math.round(x0 * 100_000) | 0;
+  const qy0 = Math.round(y0 * 100_000) | 0;
+  const qx1 = Math.round(x1 * 100_000) | 0;
+  const qy1 = Math.round(y1 * 100_000) | 0;
+  const loX = Math.min(qx0, qx1);
+  const hiX = Math.max(qx0, qx1);
+  const loY = Math.min(qy0, qy1);
+  const hiY = Math.max(qy0, qy1);
+  let h =
+    (seed ^
+      Math.imul(loX ^ 0x5bd1e995, 0x9e3779b1) ^
+      Math.imul(hiX ^ 0x27d4eb2d, 0x85ebca77) ^
+      Math.imul(loY + 17, 0xc2b2ae35) ^
+      Math.imul(hiY + 31, 0x165667b1)) >>>
+    0;
   h ^= h >>> 15;
   h = Math.imul(h, 0x2c1b3c6d);
   h ^= h >>> 12;
@@ -63,6 +84,46 @@ function isOnMapBoundary(
   );
 }
 
+function fractalDisplaceChain(
+  pts: ReadonlyArray<Point2D>,
+  closed: boolean,
+  seed: number,
+  minLon: number,
+  minLat: number,
+  maxLon: number,
+  maxLat: number,
+): Array<Point2D> {
+  const scales = [0.24, 0.11];
+  let cur: Array<Point2D> = pts.map((p) => [p[0], p[1]]);
+
+  for (let pass = 0; pass < scales.length; pass++) {
+    const scale = scales[pass]!;
+    const passSeed = (seed + pass * 0x9e3779b9) >>> 0;
+    const next: Array<Point2D> = [];
+    const segCount = closed ? cur.length : cur.length - 1;
+
+    for (let i = 0; i < segCount; i++) {
+      const p0 = cur[i]!;
+      const p1 = cur[(i + 1) % cur.length]!;
+      next.push(p0);
+
+      const dx = p1[0] - p0[0];
+      const dy = p1[1] - p0[1];
+      const jit = edgeJitterHash(p0[0], p0[1], p1[0], p1[1], passSeed) * scale;
+      const mx = clamp((p0[0] + p1[0]) * 0.5 - dy * jit, minLon, maxLon);
+      const my = clamp((p0[1] + p1[1]) * 0.5 + dx * jit, minLat, maxLat);
+      next.push([mx, my]);
+    }
+
+    if (!closed && cur.length > 0) {
+      next.push(cur[cur.length - 1]!);
+    }
+    cur = next;
+  }
+
+  return cur;
+}
+
 function extractContourPolygons(
   state: WorldState,
   isInside: (cellId: number) => boolean,
@@ -72,9 +133,11 @@ function extractContourPolygons(
   const { minLon, minLat, maxLon, maxLat } = meta.bounds;
   const epsLon = (maxLon - minLon) * 1e-4;
   const epsLat = (maxLat - minLat) * 1e-4;
+  const vStride = Math.max(134_217_728, mesh.vertexCount + 16);
 
   const nextVertex = new Map<number, number[]>();
   const startEdges: Array<[number, number]> = [];
+  const insideNeighborEdges = new Set<number>();
 
   for (let c = 0; c < mesh.cellCount; c++) {
     if (!isInside(c)) continue;
@@ -83,9 +146,9 @@ function extractContourPolygons(
     const vCount = vEnd - vStart;
     if (vCount < 3) continue;
 
+    insideNeighborEdges.clear();
     const nStart = mesh.cellNeighborOffsets[c]!;
     const nEnd = mesh.cellNeighborOffsets[c + 1]!;
-    const insideNeighborVerts = new Set<string>();
     for (let ni = nStart; ni < nEnd; ni++) {
       const nb = mesh.cellNeighborIds[ni]!;
       if (!isInside(nb)) continue;
@@ -95,28 +158,28 @@ function extractContourPolygons(
       for (let k = 0; k < nvCount; k++) {
         const a = mesh.cellVertexIds[nvS + k]!;
         const b = mesh.cellVertexIds[nvS + ((k + 1) % nvCount)]!;
-        insideNeighborVerts.add(a < b ? `${a}:${b}` : `${b}:${a}`);
+        insideNeighborEdges.add(a < b ? a * vStride + b : b * vStride + a);
       }
     }
 
     for (let k = 0; k < vCount; k++) {
       const va = mesh.cellVertexIds[vStart + k]!;
       const vb = mesh.cellVertexIds[vStart + ((k + 1) % vCount)]!;
-      const undirected = va < vb ? `${va}:${vb}` : `${vb}:${va}`;
-      if (!insideNeighborVerts.has(undirected)) {
-        const list = nextVertex.get(va) ?? [];
-        list.push(vb);
-        nextVertex.set(va, list);
+      const undirected = va < vb ? va * vStride + vb : vb * vStride + va;
+      if (!insideNeighborEdges.has(undirected)) {
+        const list = nextVertex.get(va);
+        if (list) list.push(vb);
+        else nextVertex.set(va, [vb]);
         startEdges.push([va, vb]);
       }
     }
   }
 
-  const used = new Set<string>();
+  const used = new Set<number>();
   const rings: Array<Array<[number, number]>> = [];
 
   for (const [sA, sB] of startEdges) {
-    const firstKey = `${sA}->${sB}`;
+    const firstKey = sA * vStride + sB;
     if (used.has(firstKey)) continue;
 
     const ringIds: number[] = [sA, sB];
@@ -127,61 +190,132 @@ function extractContourPolygons(
     while (curr !== sA && guard++ < mesh.vertexCount + 5) {
       const candidates = nextVertex.get(curr);
       if (!candidates) break;
-      const nxt = candidates.find((cand) => !used.has(`${curr}->${cand}`));
+      let nxt: number | undefined;
+      for (let i = 0; i < candidates.length; i++) {
+        const cand = candidates[i]!;
+        if (!used.has(curr * vStride + cand)) {
+          nxt = cand;
+          break;
+        }
+      }
       if (nxt === undefined) break;
-      used.add(`${curr}->${nxt}`);
+      used.add(curr * vStride + nxt);
       ringIds.push(nxt);
       curr = nxt;
     }
 
-    if (ringIds.length >= 4 && curr === sA) {
-      const uniqueIds = ringIds.slice(0, -1);
-      // Subdivide interior edges with deterministic organic midpoint displacement
-      let pts: Array<[number, number]> = [];
-      for (let i = 0; i < uniqueIds.length; i++) {
-        const v0 = uniqueIds[i]!;
-        const v1 = uniqueIds[(i + 1) % uniqueIds.length]!;
-        const x0 = mesh.vertexLon[v0]!;
-        const y0 = mesh.vertexLat[v0]!;
-        const x1 = mesh.vertexLon[v1]!;
-        const y1 = mesh.vertexLat[v1]!;
-        pts.push([x0, y0]);
+    if (ringIds.length < 4 || curr !== sA) continue;
 
-        const b0 = isOnMapBoundary(x0, y0, minLon, minLat, maxLon, maxLat, epsLon, epsLat);
-        const b1 = isOnMapBoundary(x1, y1, minLon, minLat, maxLon, maxLat, epsLon, epsLat);
-        if (!b0 || !b1) {
-          const dx = x1 - x0;
-          const dy = y1 - y0;
-          const jit = edgeJitterHash(v0, v1, contourSeed) * 0.24;
-          const mx = Math.min(maxLon, Math.max(minLon, (x0 + x1) * 0.5 - dy * jit));
-          const my = Math.min(maxLat, Math.max(minLat, (y0 + y1) * 0.5 + dx * jit));
-          pts.push([mx, my]);
-        }
+    const uniqueIds = ringIds.slice(0, -1);
+    const m = uniqueIds.length;
+    const rawPts: Array<Point2D> = new Array(m);
+    const onBound: boolean[] = new Array(m);
+
+    for (let i = 0; i < m; i++) {
+      const vid = uniqueIds[i]!;
+      const x = clamp(mesh.vertexLon[vid]!, minLon, maxLon);
+      const y = clamp(mesh.vertexLat[vid]!, minLat, maxLat);
+      rawPts[i] = [x, y];
+      onBound[i] = isOnMapBoundary(x, y, minLon, minLat, maxLon, maxLat, epsLon, epsLat);
+    }
+
+    const isBoundEdge: boolean[] = new Array(m);
+    let hasBoundEdge = false;
+    let hasInteriorEdge = false;
+    for (let i = 0; i < m; i++) {
+      const bEdge = onBound[i]! && onBound[(i + 1) % m]!;
+      isBoundEdge[i] = bEdge;
+      if (bEdge) hasBoundEdge = true;
+      else hasInteriorEdge = true;
+    }
+
+    if (!hasBoundEdge) {
+      // Purely interior island, continent, or lake: closed fractal + closed Catmull-Rom spline
+      const displaced = fractalDisplaceChain(
+        rawPts,
+        true,
+        contourSeed,
+        minLon,
+        minLat,
+        maxLon,
+        maxLat,
+      );
+      const curved = sampleCentripetalCatmullRom(displaced, 3, true);
+      for (let i = 0; i < curved.length - 1; i++) {
+        curved[i]![0] = clamp(curved[i]![0], minLon, maxLon);
+        curved[i]![1] = clamp(curved[i]![1], minLat, maxLat);
+      }
+      if (curved.length >= 4) {
+        curved[curved.length - 1] = [curved[0]![0], curved[0]![1]];
+        rings.push(curved);
+      }
+      continue;
+    }
+
+    if (!hasInteriorEdge) {
+      const closedBox = rawPts.map((p): [number, number] => [p[0], p[1]]);
+      closedBox.push([closedBox[0]![0], closedBox[0]![1]]);
+      rings.push(closedBox);
+      continue;
+    }
+
+    // Mixed boundary-touching landmass: rotate start to a run transition so every interior shore
+    // chain has exact boundary endpoints while boundary frame segments remain perfectly straight!
+    let startIdx = 0;
+    for (let i = 0; i < m; i++) {
+      const prevEdge = isBoundEdge[(i - 1 + m) % m]!;
+      const curEdge = isBoundEdge[i]!;
+      if (prevEdge !== curEdge) {
+        startIdx = i;
+        break;
+      }
+    }
+
+    const outPts: Array<Point2D> = [];
+    let offset = 0;
+    while (offset < m) {
+      const edgeIdx = (startIdx + offset) % m;
+      const runIsBoundary = isBoundEdge[edgeIdx]!;
+      const runChain: Array<Point2D> = [rawPts[edgeIdx]!];
+      while (offset < m && isBoundEdge[(startIdx + offset) % m] === runIsBoundary) {
+        const nextV = (startIdx + offset + 1) % m;
+        runChain.push(rawPts[nextV]!);
+        offset++;
       }
 
-      // 2 passes of Chaikin corner-cutting (preserving exact map-boundary corners)
-      for (let pass = 0; pass < 2; pass++) {
-        const nextPts: Array<[number, number]> = [];
-        const len = pts.length;
-        for (let i = 0; i < len; i++) {
-          const p0 = pts[i]!;
-          const p1 = pts[(i + 1) % len]!;
-          const b0 = isOnMapBoundary(p0[0], p0[1], minLon, minLat, maxLon, maxLat, epsLon, epsLat);
-          const b1 = isOnMapBoundary(p1[0], p1[1], minLon, minLat, maxLon, maxLat, epsLon, epsLat);
-          if (b0 && b1) {
-            nextPts.push(p0);
+      if (runIsBoundary) {
+        // Straight map-frame segment: emit exact clamped boundary vertices (excluding last, emitted by next run)
+        for (let k = 0; k < runChain.length - 1; k++) {
+          outPts.push([runChain[k]![0], runChain[k]![1]]);
+        }
+      } else {
+        // Interior shore run anchored on boundary endpoints: 2-pass fractal + open Catmull-Rom spline
+        const displaced = fractalDisplaceChain(
+          runChain,
+          false,
+          contourSeed,
+          minLon,
+          minLat,
+          maxLon,
+          maxLat,
+        );
+        const curved = sampleCentripetalCatmullRom(displaced, 3, false);
+        for (let k = 0; k < curved.length - 1; k++) {
+          if (k === 0) {
+            outPts.push([runChain[0]![0], runChain[0]![1]]);
           } else {
-            nextPts.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
-            nextPts.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
+            outPts.push([
+              clamp(curved[k]![0], minLon, maxLon),
+              clamp(curved[k]![1], minLat, maxLat),
+            ]);
           }
         }
-        pts = nextPts;
       }
+    }
 
-      if (pts.length >= 3) {
-        pts.push([pts[0]![0], pts[0]![1]]);
-        rings.push(pts);
-      }
+    if (outPts.length >= 3) {
+      outPts.push([outPts[0]![0], outPts[0]![1]]);
+      rings.push(outPts);
     }
   }
 
@@ -256,6 +390,18 @@ function floodFillOcean(state: WorldState): void {
   }
 }
 
+function isDryLandAtFloat32(
+  state: WorldState,
+  lon: number,
+  lat: number,
+  hintCell: number,
+): boolean {
+  const fx = Math.fround(lon);
+  const fy = Math.fround(lat);
+  const owner = findNearestCell(state.mesh, fx, fy, hintCell);
+  return state.cells.waterbodyId[owner] === -1 && state.cells.elevationMeters[owner]! >= 0;
+}
+
 export function generateHydrology(state: WorldState): void {
   const { meta, mesh, cells } = state;
   const hydroSeed = deriveSeed(meta.worldSeed, 'stage:hydrology');
@@ -313,7 +459,7 @@ export function generateHydrology(state: WorldState): void {
   }
 
   // 3. FMG Depression Resolution: group depressed cells, keep <= 6 genuine deep basins (>= 4 cells, >= 65m depth),
-  // and raise all minor noise pits directly to `filled[c]` as smooth alluvial plains!
+  // and raise all minor noise pits directly to `filled[c]` as smooth alluvial plains
   const isDepressed = new Uint8Array(n);
   for (let c = 0; c < n; c++) {
     if (cells.waterbodyId[c] !== 0 && filled[c]! - cells.elevationMeters[c]! > 0.5) {
@@ -443,7 +589,6 @@ export function generateHydrology(state: WorldState): void {
         bestNb = nb;
       }
     }
-    // Fallback if all shared-edge neighbors tied (only on degenerate boundary corners)
     if (bestNb < 0) {
       for (let i = s; i < e; i++) {
         const nb = mesh.cellNeighborIds[i]!;
@@ -534,8 +679,8 @@ export function generateHydrology(state: WorldState): void {
     });
   }
 
-  // 5. Extract dendritic river polylines strictly on dry land (waterbodyId === -1)
-  const fluxThreshold = Math.min(26, Math.max(9.5, 13.5 * Math.pow(n / 4000, -0.22)));
+  // 5. Extract meandering Catmull-Rom spline river polylines strictly on dry land (waterbodyId === -1)
+  const fluxThreshold = Math.min(26, Math.max(11.5, 13.5 * Math.pow(n / 4000, -0.10)));
   const hasUpstream = new Uint8Array(n);
   for (let c = 0; c < n; c++) {
     if (cells.waterbodyId[c] !== -1 || cells.elevationMeters[c]! < 0) continue;
@@ -557,7 +702,6 @@ export function generateHydrology(state: WorldState): void {
       sources.push(c);
     }
   }
-  // Trace highest-elevation mountain mainstems first so tributaries join cleanly at confluence cells
   sources.sort((a, b) => filled[b]! - filled[a]!);
 
   const rivers: River[] = state.rivers.filter((r) => r.pinned);
@@ -588,7 +732,7 @@ export function generateHydrology(state: WorldState): void {
 
       const nxtWid = cells.waterbodyId[nxt]!;
       if (nxtWid >= 1) {
-        // Lake termination: stop immediately at the exact shared Voronoi shoreline midpoint!
+        // Lake termination: stop at the shared Voronoi shoreline midpoint
         mouthWid = nxtWid;
         const edge = getSharedVoronoiEdge(mesh, cur, nxt);
         terminalPt = edge
@@ -602,7 +746,7 @@ export function generateHydrology(state: WorldState): void {
       }
 
       if (nxtWid === 0 || cells.elevationMeters[nxt]! < 0) {
-        // Ocean termination: stop immediately at the exact shared Voronoi coastline midpoint!
+        // Ocean termination: stop at the shared Voronoi coastline midpoint
         mouthWid = 0;
         const edge = getSharedVoronoiEdge(mesh, cur, nxt);
         terminalPt = edge
@@ -616,7 +760,7 @@ export function generateHydrology(state: WorldState): void {
       }
 
       if (visitedRiverCell[nxt] === 1) {
-        // Tributary confluence: append `nxt`'s exact dry-land cell center for zero-gap join and stop!
+        // Tributary confluence: append `nxt`'s exact dry-land cell center for zero-gap join and stop
         chain.push(nxt);
         mouthWid = 0;
         terminalPt = null;
@@ -628,69 +772,129 @@ export function generateHydrology(state: WorldState): void {
 
     if (chain.length < 2 || (chain.length === 2 && terminalPt === null)) continue;
 
-    const coords: number[] = [];
-    const discharges: number[] = [];
+    // Build meandering control points along the dry-land cell chain
+    const controlPts: Array<Point2D> = [];
+    const controlHints: number[] = [];
+    const controlFlux: number[] = [];
     let runningDischarge = 0;
+    const phaseSign = rng.next() < 0.5 ? 1 : -1;
 
     for (let i = 0; i < chain.length; i++) {
       const cid = chain[i]!;
       const lon = mesh.cellLon[cid]!;
       const lat = mesh.cellLat[cid]!;
       runningDischarge = Math.max(runningDischarge, cells.runoffFlux[cid]!);
-      coords.push(lon, lat);
-      discharges.push(runningDischarge);
+      controlPts.push([lon, lat]);
+      controlHints.push(cid);
+      controlFlux.push(runningDischarge);
 
       if (i < chain.length - 1) {
         const nid = chain[i + 1]!;
         const nLon = mesh.cellLon[nid]!;
         const nLat = mesh.cellLat[nid]!;
         const edge = getSharedVoronoiEdge(mesh, cid, nid);
+        const elev = cells.elevationMeters[cid]!;
+        // Wider meanders on flat alluvial plains (< 250m), tighter on steep mountain slopes
+        const meanderAmp = elev < 250 ? 0.28 : elev < 750 ? 0.17 : 0.08;
+        const side = (i % 2 === 0 ? 1 : -1) * phaseSign;
 
-        let midLon: number;
-        let midLat: number;
+        let midPt: Point2D | null = null;
         if (edge) {
-          // Meander along the shared Voronoi edge between the two dry-land cells
-          const t = 0.5 + (rng.next() - 0.5) * 0.34;
+          const t = clamp(0.5 + side * meanderAmp * (0.65 + 0.35 * rng.next()), 0.16, 0.84);
           const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * t;
           const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * t;
-          // Blend slightly toward cell-pair midpoint for smooth flow while verifying dry-land Voronoi ownership
-          const candLon = ex * 0.7 + (lon + nLon) * 0.5 * 0.3;
-          const candLat = ey * 0.7 + (lat + nLat) * 0.5 * 0.3;
-          const owner = findNearestCell(mesh, candLon, candLat, cid);
-          if (cells.waterbodyId[owner] === -1 && cells.elevationMeters[owner]! >= 0) {
-            midLon = candLon;
-            midLat = candLat;
+          const candLon = ex * 0.76 + (lon + nLon) * 0.5 * 0.24;
+          const candLat = ey * 0.76 + (lat + nLat) * 0.5 * 0.24;
+          if (isDryLandAtFloat32(state, candLon, candLat, cid)) {
+            midPt = [candLon, candLat];
           } else {
-            // Guaranteed inside dry-land Voronoi cell `cid` by convexity
-            midLon = edge.midpoint[0] * 0.94 + lon * 0.06;
-            midLat = edge.midpoint[1] * 0.94 + lat * 0.06;
+            const safeLon = edge.midpoint[0] * 0.92 + lon * 0.08;
+            const safeLat = edge.midpoint[1] * 0.92 + lat * 0.08;
+            if (isDryLandAtFloat32(state, safeLon, safeLat, cid)) {
+              midPt = [safeLon, safeLat];
+            }
           }
         } else {
           const candLon = (lon + nLon) * 0.5;
           const candLat = (lat + nLat) * 0.5;
-          const owner = findNearestCell(mesh, candLon, candLat, cid);
-          if (cells.waterbodyId[owner] === -1 && cells.elevationMeters[owner]! >= 0) {
-            midLon = candLon;
-            midLat = candLat;
-          } else {
-            continue;
+          if (isDryLandAtFloat32(state, candLon, candLat, cid)) {
+            midPt = [candLon, candLat];
           }
         }
 
-        const nextDis = Math.max(
-          runningDischarge,
-          (runningDischarge + cells.runoffFlux[nid]!) * 0.5,
-        );
-        runningDischarge = nextDis;
-        coords.push(midLon, midLat);
-        discharges.push(runningDischarge);
+        if (midPt !== null) {
+          runningDischarge = Math.max(
+            runningDischarge,
+            (runningDischarge + cells.runoffFlux[nid]!) * 0.5,
+          );
+          controlPts.push(midPt);
+          controlHints.push(cid);
+          controlFlux.push(runningDischarge);
+        }
       }
     }
 
     if (terminalPt !== null) {
       runningDischarge = Math.max(runningDischarge, terminalFlux);
-      coords.push(terminalPt[0], terminalPt[1]);
-      discharges.push(runningDischarge);
+      controlPts.push([terminalPt[0], terminalPt[1]]);
+      controlHints.push(chain[chain.length - 1]!);
+      controlFlux.push(runningDischarge);
+    }
+
+    if (controlPts.length < 2) continue;
+
+    // Sample centripetal Catmull-Rom (4 subdivisions per control span) with strict per-span dry-land guard
+    const spans = sampleCentripetalCatmullRomSpans(controlPts, 4);
+    const coords: number[] = [Math.fround(controlPts[0]![0]), Math.fround(controlPts[0]![1])];
+    const discharges: number[] = [controlFlux[0]!];
+    let curMaxDis = controlFlux[0]!;
+
+    for (let k = 0; k < spans.length; k++) {
+      const span = spans[k]!;
+      const hint = controlHints[k]!;
+      const f0 = controlFlux[k]!;
+      const f1 = Math.max(f0, controlFlux[k + 1]!);
+      const isMouthSpan = terminalPt !== null && k === spans.length - 1;
+
+      let spanDry = true;
+      const checkEnd = isMouthSpan ? span.length - 2 : span.length - 1;
+      for (let s = 1; s <= checkEnd; s++) {
+        if (!isDryLandAtFloat32(state, span[s]![0], span[s]![1], hint)) {
+          spanDry = false;
+          break;
+        }
+      }
+
+      if (spanDry) {
+        for (let s = 1; s < span.length; s++) {
+          const u = s / (span.length - 1);
+          curMaxDis = Math.max(curMaxDis, f0 + (f1 - f0) * u);
+          coords.push(Math.fround(span[s]![0]), Math.fround(span[s]![1]));
+          discharges.push(curMaxDis);
+        }
+      } else if (!isMouthSpan) {
+        // Fallback to verified dry-land control knot
+        curMaxDis = Math.max(curMaxDis, f1);
+        coords.push(Math.fround(controlPts[k + 1]![0]), Math.fround(controlPts[k + 1]![1]));
+        discharges.push(curMaxDis);
+      } else {
+        // Safe linear subdivision inside last dry-land Voronoi cell up to shoreline `terminalPt`
+        const pA = controlPts[k]!;
+        const pB = controlPts[k + 1]!;
+        for (let s = 1; s <= 3; s++) {
+          const u = (s / 4) * 0.9; // strictly inside dry-land Voronoi cell `hint`
+          const lx = pA[0] + (pB[0] - pA[0]) * u;
+          const ly = pA[1] + (pB[1] - pA[1]) * u;
+          if (isDryLandAtFloat32(state, lx, ly, hint)) {
+            curMaxDis = Math.max(curMaxDis, f0 + (f1 - f0) * u);
+            coords.push(Math.fround(lx), Math.fround(ly));
+            discharges.push(curMaxDis);
+          }
+        }
+        curMaxDis = Math.max(curMaxDis, f1);
+        coords.push(Math.fround(pB[0]), Math.fround(pB[1]));
+        discharges.push(curMaxDis);
+      }
     }
 
     if (coords.length < 4) continue;

@@ -212,7 +212,117 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
     }
   });
 
-  it('never generates or routes river interior vertices inside lakes or ocean', () => {
+  it('despikes isolated 1-cell non-pinned biome speckles while preserving PIN_BIOME and alpine peaks', () => {
+    const meta = createWorldMeta(505, { targetCellCount: 1500, template: 'continents' });
+    const mesh = buildMesh(meta);
+    const state: WorldState = {
+      meta,
+      mesh,
+      cells: createEmptyWorldCells(mesh.cellCount),
+      waterbodies: [],
+      landmassPolygons: [],
+      rivers: [],
+      polities: [],
+      settlements: [],
+      routes: [],
+    };
+    generateTopology(state);
+    generateClimateAndHydrology(state);
+
+    // Find an interior dry-land cell surrounded exclusively by dry-land neighbors
+    let targetSpeckle = -1;
+    let pinnedSpeckle = -1;
+    let alpinePeak = -1;
+    for (let c = 0; c < mesh.cellCount; c++) {
+      if (state.cells.elevationMeters[c]! < 50 || state.cells.waterbodyId[c] !== -1) continue;
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      if (e - s < 4) continue;
+      let allDry = true;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (state.cells.elevationMeters[nb]! < 50 || state.cells.waterbodyId[nb] !== -1) {
+          allDry = false;
+          break;
+        }
+      }
+      if (!allDry) continue;
+      if (targetSpeckle === -1) {
+        targetSpeckle = c;
+      } else if (
+        pinnedSpeckle === -1 &&
+        Math.hypot(mesh.cellLon[c]! - mesh.cellLon[targetSpeckle]!, mesh.cellLat[c]! - mesh.cellLat[targetSpeckle]!) > 5
+      ) {
+        pinnedSpeckle = c;
+      } else if (
+        alpinePeak === -1 &&
+        pinnedSpeckle !== -1 &&
+        Math.hypot(mesh.cellLon[c]! - mesh.cellLon[targetSpeckle]!, mesh.cellLat[c]! - mesh.cellLat[targetSpeckle]!) > 5 &&
+        Math.hypot(mesh.cellLon[c]! - mesh.cellLon[pinnedSpeckle]!, mesh.cellLat[c]! - mesh.cellLat[pinnedSpeckle]!) > 5
+      ) {
+        alpinePeak = c;
+        break;
+      }
+    }
+    expect(targetSpeckle).toBeGreaterThanOrEqual(0);
+    expect(pinnedSpeckle).toBeGreaterThanOrEqual(0);
+    expect(alpinePeak).toBeGreaterThanOrEqual(0);
+
+    const setClusterToForest = (center: number) => {
+      state.cells.elevationMeters[center] = 200;
+      state.cells.tempMeanC[center] = 11;
+      state.cells.precipMm[center] = 1050;
+      state.cells.runoffFlux[center] = 2;
+      const s = mesh.cellNeighborOffsets[center]!;
+      const e = mesh.cellNeighborOffsets[center + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        state.cells.elevationMeters[nb] = 200;
+        state.cells.tempMeanC[nb] = 11;
+        state.cells.precipMm[nb] = 1050;
+        state.cells.runoffFlux[nb] = 2;
+        const s2 = mesh.cellNeighborOffsets[nb]!;
+        const e2 = mesh.cellNeighborOffsets[nb + 1]!;
+        for (let j = s2; j < e2; j++) {
+          const nb2 = mesh.cellNeighborIds[j]!;
+          if (state.cells.elevationMeters[nb2]! >= 0 && state.cells.waterbodyId[nb2] === -1) {
+            state.cells.elevationMeters[nb2] = 200;
+            state.cells.tempMeanC[nb2] = 11;
+            state.cells.precipMm[nb2] = 1050;
+            state.cells.runoffFlux[nb2] = 2;
+          }
+        }
+      }
+    };
+
+    setClusterToForest(targetSpeckle);
+    setClusterToForest(pinnedSpeckle);
+    setClusterToForest(alpinePeak);
+
+    // Make targetSpeckle a single-cell dry desert anomaly (temp=14, precip=200) inside forest
+    state.cells.tempMeanC[targetSpeckle] = 14;
+    state.cells.precipMm[targetSpeckle] = 200;
+
+    // Make pinnedSpeckle a pinned savanna cell inside forest
+    const savannaIdx = BIOMES.indexOf('savanna');
+    state.cells.biomeId[pinnedSpeckle] = savannaIdx;
+    state.cells.pinnedMask[pinnedSpeckle] |= PIN_BIOME;
+
+    // Make alpinePeak > 2500m and cold so Whittaker classifies it as alpine despite forest foothills
+    state.cells.elevationMeters[alpinePeak] = 2900;
+    state.cells.tempMeanC[alpinePeak] = 1;
+    state.cells.precipMm[alpinePeak] = 900;
+
+    generateBiomes(state);
+
+    const deciduousIdx = BIOMES.indexOf('temperate-deciduous-forest');
+    const alpineIdx = BIOMES.indexOf('alpine');
+    expect(state.cells.biomeId[targetSpeckle]).toBe(deciduousIdx);
+    expect(state.cells.biomeId[pinnedSpeckle]).toBe(savannaIdx);
+    expect(state.cells.biomeId[alpinePeak]).toBe(alpineIdx);
+  });
+
+  it('never generates or routes river interior vertices inside lakes or ocean and produces smooth spline density', () => {
     const nearestCell = (state: WorldState, lon: number, lat: number): number => {
       let best = 0;
       let bestDist = Infinity;
@@ -229,7 +339,7 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
     };
 
     for (const seed of [2026, 42, 101]) {
-      const meta = createWorldMeta(seed, { targetCellCount: 4000, template: 'continent' });
+      const meta = createWorldMeta(seed, { targetCellCount: 4000, template: 'continents' });
       const mesh = buildMesh(meta);
       const state: WorldState = {
         meta,
@@ -249,7 +359,6 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
         const { minLon, minLat, maxLon, maxLat } = meta.bounds;
         const midLon = (minLon + maxLon) * 0.5;
         const midLat = (minLat + maxLat) * 0.5;
-        // Find nearest high-ground interior cell and depress a 7-cell basin by 180m (keeping > 10m)
         let center = 0;
         let bestD = Infinity;
         for (let c = 0; c < mesh.cellCount; c++) {
@@ -278,9 +387,15 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
         expect(state.waterbodies.filter((w) => w.kind !== 'ocean').length).toBeGreaterThanOrEqual(1);
       }
 
+      let maxRiverVerts = 0;
       for (const river of state.rivers) {
         const vCount = river.coordinates.length / 2;
-        expect(vCount).toBeGreaterThanOrEqual(2);
+        if (vCount > maxRiverVerts) maxRiverVerts = vCount;
+        expect(vCount).toBeGreaterThanOrEqual(5);
+        expect(river.dischargeAtVertex.length).toBe(vCount);
+        for (let vi = 1; vi < vCount; vi++) {
+          expect(river.dischargeAtVertex[vi]!).toBeGreaterThanOrEqual(river.dischargeAtVertex[vi - 1]!);
+        }
         // Every vertex from source (0) through penultimate vertex (vCount - 2) must sit strictly on dry land
         for (let vi = 0; vi < vCount - 1; vi++) {
           const lon = river.coordinates[vi * 2]!;
@@ -290,6 +405,7 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
           expect(state.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
         }
       }
+      expect(maxRiverVerts).toBeGreaterThanOrEqual(20);
     }
   });
 });

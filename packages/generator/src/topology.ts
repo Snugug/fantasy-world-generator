@@ -2,6 +2,7 @@ import {
   createPrng,
   deriveSeed,
   PIN_ELEVATION,
+  type LandmassTemplate,
   type MeshGraph,
   type Prng,
   type WorldMeta,
@@ -10,46 +11,31 @@ import {
 import { createNoise2D } from './noise.js';
 import { findNearestCell } from './voronoi-geom.js';
 
-const BLOB_POWER_CURVE: ReadonlyArray<[number, number]> = [
-  [1000, 0.93],
-  [2000, 0.95],
-  [5000, 0.97],
-  [10000, 0.98],
-  [20000, 0.987],
-  [50000, 0.992],
-];
+export const BOUNDARY_OPEN_TEMPLATES: ReadonlySet<LandmassTemplate> = new Set<LandmassTemplate>([
+  'old-world',
+  'mediterranean',
+  'inland-sea',
+  'peninsula',
+  'isthmus',
+  'taklamakan',
+  'fractious',
+]);
 
-const LINE_POWER_CURVE: ReadonlyArray<[number, number]> = [
-  [1000, 0.75],
-  [2000, 0.78],
-  [5000, 0.81],
-  [10000, 0.83],
-  [20000, 0.86],
-  [50000, 0.89],
-];
-
-function interpolateCurve(curve: ReadonlyArray<[number, number]>, cellCount: number): number {
-  if (cellCount <= curve[0]![0]) return curve[0]![1];
-  const last = curve[curve.length - 1]!;
-  if (cellCount >= last[0]) return last[1];
-  for (let i = 0; i < curve.length - 1; i++) {
-    const [x0, y0] = curve[i]!;
-    const [x1, y1] = curve[i + 1]!;
-    if (cellCount >= x0 && cellCount <= x1) {
-      const t = (cellCount - x0) / (x1 - x0);
-      return y0 + (y1 - y0) * t;
-    }
-  }
-  return last[1];
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
 export function getBlobPower(cellCount: number): number {
-  return interpolateCurve(BLOB_POWER_CURVE, cellCount);
+  const hopScale = Math.sqrt(5000 / Math.max(500, cellCount));
+  return Math.pow(0.968, hopScale);
 }
 
 export function getLinePower(cellCount: number): number {
-  return interpolateCurve(LINE_POWER_CURVE, cellCount);
+  const hopScale = Math.sqrt(5000 / Math.max(500, cellCount));
+  return Math.pow(0.85, hopScale);
 }
+
+const GRID_DIM = 32;
 
 export class HeightmapGenerator {
   readonly h: Float32Array;
@@ -58,38 +44,146 @@ export class HeightmapGenerator {
   private readonly rng: Prng;
   private readonly blobPower: number;
   private readonly linePower: number;
-  private readonly nx: Float32Array;
-  private readonly ny: Float32Array;
+  private readonly rawNx: Float32Array;
+  private readonly rawNy: Float32Array;
+  private readonly gridHints: Int32Array;
+  private readonly change: Float32Array;
+  private readonly stamp: Uint32Array;
+  private runId: number = 0;
+  private flipX: boolean = false;
+  private flipY: boolean = false;
+  private hasData: boolean = false;
   private readonly warpNoise: ReturnType<typeof createNoise2D>;
 
   constructor(mesh: MeshGraph, meta: WorldMeta, rng: Prng) {
     this.mesh = mesh;
     this.meta = meta;
     this.rng = rng;
-    this.h = new Float32Array(mesh.cellCount);
-    this.blobPower = getBlobPower(mesh.cellCount);
-    this.linePower = getLinePower(mesh.cellCount);
+    const n = mesh.cellCount;
+    this.h = new Float32Array(n);
+    this.change = new Float32Array(n);
+    this.stamp = new Uint32Array(n);
+    this.blobPower = getBlobPower(n);
+    this.linePower = getLinePower(n);
     this.warpNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:topology-coastal'));
 
     const { minLon, minLat, maxLon, maxLat } = meta.bounds;
     const spanLon = Math.max(1e-6, maxLon - minLon);
     const spanLat = Math.max(1e-6, maxLat - minLat);
-    this.nx = new Float32Array(mesh.cellCount);
-    this.ny = new Float32Array(mesh.cellCount);
-    for (let c = 0; c < mesh.cellCount; c++) {
-      this.nx[c] = (mesh.cellLon[c]! - minLon) / spanLon;
-      this.ny[c] = (mesh.cellLat[c]! - minLat) / spanLat;
+    this.rawNx = new Float32Array(n);
+    this.rawNy = new Float32Array(n);
+
+    this.gridHints = new Int32Array(GRID_DIM * GRID_DIM);
+    this.gridHints.fill(-1);
+
+    for (let c = 0; c < n; c++) {
+      const x = clamp((mesh.cellLon[c]! - minLon) / spanLon, 0, 1);
+      const y = clamp((mesh.cellLat[c]! - minLat) / spanLat, 0, 1);
+      this.rawNx[c] = x;
+      this.rawNy[c] = y;
+      const gx = Math.min(GRID_DIM - 1, Math.floor(x * GRID_DIM));
+      const gy = Math.min(GRID_DIM - 1, Math.floor(y * GRID_DIM));
+      const gIdx = gy * GRID_DIM + gx;
+      if (this.gridHints[gIdx] === -1) {
+        this.gridHints[gIdx] = c;
+      }
+    }
+
+    // Ensure every bucket has a valid O(1) starting cell hint
+    let lastValid = 0;
+    for (let i = 0; i < this.gridHints.length; i++) {
+      if (this.gridHints[i]! >= 0) {
+        lastValid = this.gridHints[i]!;
+      } else {
+        this.gridHints[i] = lastValid;
+      }
     }
   }
 
-  private pickCellInRange(rangeX: [number, number], rangeY: [number, number]): number {
+  private cellNx(c: number): number {
+    const x = this.rawNx[c]!;
+    return this.flipX ? 1 - x : x;
+  }
+
+  private cellNy(c: number): number {
+    const y = this.rawNy[c]!;
+    return this.flipY ? 1 - y : y;
+  }
+
+  /**
+   * Maps template normalized `(tx, ty)` in `[0..1]^2` (respecting `invert` axes) to nearest cell in O(1).
+   */
+  findCellAtNorm(tx: number, ty: number): number {
+    const rx = clamp(this.flipX ? 1 - tx : tx, 0.001, 0.999);
+    const ry = clamp(this.flipY ? 1 - ty : ty, 0.001, 0.999);
+    const gx = Math.min(GRID_DIM - 1, Math.floor(rx * GRID_DIM));
+    const gy = Math.min(GRID_DIM - 1, Math.floor(ry * GRID_DIM));
+    const hint = this.gridHints[gy * GRID_DIM + gx]!;
     const { minLon, minLat, maxLon, maxLat } = this.meta.bounds;
+    const lon = minLon + rx * (maxLon - minLon);
+    const lat = minLat + ry * (maxLat - minLat);
+    return findNearestCell(this.mesh, lon, lat, hint);
+  }
+
+  private pickCellInRange(rangeX: [number, number], rangeY: [number, number]): number {
     const tx = this.rng.range(rangeX[0], rangeX[1]);
     const ty = this.rng.range(rangeY[0], rangeY[1]);
-    const lon = minLon + tx * (maxLon - minLon);
-    const lat = minLat + ty * (maxLat - minLat);
-    const hint = this.rng.int(0, this.mesh.cellCount - 1);
-    return findNearestCell(this.mesh, lon, lat, hint);
+    return this.findCellAtNorm(tx, ty);
+  }
+
+  private nextRunId(): number {
+    this.runId += 1;
+    if (this.runId >= 0xfffffff0) {
+      this.stamp.fill(0);
+      this.runId = 1;
+    }
+    return this.runId;
+  }
+
+  invert(prob: number, axes: 'x' | 'y' | 'xy' = 'xy'): void {
+    const doX = (axes === 'x' || axes === 'xy') && this.rng.next() < prob;
+    const doY = (axes === 'y' || axes === 'xy') && this.rng.next() < prob;
+    if (!doX && !doY) return;
+
+    if (!this.hasData) {
+      if (doX) this.flipX = !this.flipX;
+      if (doY) this.flipY = !this.flipY;
+      return;
+    }
+
+    const n = this.mesh.cellCount;
+    const copy = Float32Array.from(this.h);
+    const { minLon, minLat, maxLon, maxLat } = this.meta.bounds;
+    for (let c = 0; c < n; c++) {
+      const sx = doX ? 1 - this.rawNx[c]! : this.rawNx[c]!;
+      const sy = doY ? 1 - this.rawNy[c]! : this.rawNy[c]!;
+      const gx = Math.min(GRID_DIM - 1, Math.floor(sx * GRID_DIM));
+      const gy = Math.min(GRID_DIM - 1, Math.floor(sy * GRID_DIM));
+      const src = findNearestCell(
+        this.mesh,
+        minLon + sx * (maxLon - minLon),
+        minLat + sy * (maxLat - minLat),
+        this.gridHints[gy * GRID_DIM + gx]!,
+      );
+      this.h[c] = copy[src]!;
+    }
+  }
+
+  modify(target: 'all' | 'land' | 'ocean', add: number, mult: number): void {
+    this.hasData = true;
+    const n = this.mesh.cellCount;
+    for (let c = 0; c < n; c++) {
+      const cur = this.h[c]!;
+      if (target === 'land') {
+        if (cur < 20) continue;
+        this.h[c] = clamp(20 + (cur - 20) * mult + add, 0, 100);
+      } else if (target === 'ocean') {
+        if (cur >= 20) continue;
+        this.h[c] = clamp(cur * mult + add, 0, 100);
+      } else {
+        this.h[c] = clamp(cur * mult + add, 0, 100);
+      }
+    }
   }
 
   addHill(
@@ -97,45 +191,63 @@ export class HeightmapGenerator {
     heightRange: [number, number],
     rangeX: [number, number],
     rangeY: [number, number],
+    sharpPeak: boolean = false,
   ): void {
-    const n = this.mesh.cellCount;
-    const change = new Float32Array(n);
-
+    this.hasData = true;
     for (let k = 0; k < count; k++) {
-      change.fill(0);
       const start = this.pickCellInRange(rangeX, rangeY);
-      change[start] = this.rng.range(heightRange[0], heightRange[1]);
-      const queue: number[] = [start];
+      this.addOneHillAtCell(start, this.rng.range(heightRange[0], heightRange[1]), sharpPeak);
+    }
+  }
 
-      while (queue.length > 0) {
-        // Randomized frontier pop prevents isotropic grid artifacts and grows natural peninsulas
-        const pickIdx = queue.length > 4 ? this.rng.int(0, Math.min(queue.length - 1, 7)) : 0;
-        const q = queue[pickIdx]!;
-        queue[pickIdx] = queue[queue.length - 1]!;
-        queue.pop();
+  addOneHillAtCell(start: number, peakH: number, sharpPeak: boolean = false): void {
+    this.hasData = true;
+    const id = this.nextRunId();
+    this.stamp[start] = id;
+    this.change[start] = peakH;
 
-        const curChange = change[q]!;
-        const s = this.mesh.cellNeighborOffsets[q]!;
-        const e = this.mesh.cellNeighborOffsets[q + 1]!;
-        for (let i = s; i < e; i++) {
-          const nb = this.mesh.cellNeighborIds[i]!;
-          if (change[nb]! > 0) continue;
-          const fbmBias = 1 + 0.03 * this.warpNoise.fbm(this.nx[nb]! * 4.5 + k * 1.7, this.ny[nb]! * 4.5 - k * 1.3, 3);
-          const val = Math.pow(curChange, this.blobPower) * (0.9 + this.rng.next() * 0.2) * fbmBias;
-          change[nb] = val;
-          if (val > 1.0) {
-            queue.push(nb);
-          }
+    // True Azgaar FMG FIFO BFS queue
+    const queue: number[] = [start];
+    const touched: number[] = [start];
+    let head = 0;
+
+    while (head < queue.length) {
+      const q = queue[head++]!;
+      const curChange = this.change[q]!;
+      const s = this.mesh.cellNeighborOffsets[q]!;
+      const e = this.mesh.cellNeighborOffsets[q + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = this.mesh.cellNeighborIds[i]!;
+        if (this.stamp[nb] === id) continue;
+        this.stamp[nb] = id;
+        const fbmBias =
+          1 +
+          0.035 *
+            this.warpNoise.fbm(
+              this.rawNx[nb]! * 4.8 + (id & 63) * 1.37,
+              this.rawNy[nb]! * 4.8 - (id & 63) * 1.13,
+              3,
+            );
+        const val = Math.pow(curChange, this.blobPower) * (0.9 + this.rng.next() * 0.2) * fbmBias;
+        this.change[nb] = val;
+        touched.push(nb);
+        if (val > 1.0) {
+          queue.push(nb);
         }
       }
+    }
 
-      // Softly compress overlapping hill platforms above lowland plateau height so hills widen
-      // continents into subcontinents & peninsulas rather than piling into central mountain domes.
-      for (let c = 0; c < n; c++) {
-        const delta = change[c]!;
-        if (delta <= 0) continue;
-        const cur = this.h[c]!;
-        const atten = cur > 31 ? Math.max(0.18, 1 - (cur - 31) / 36) : 1.0;
+    for (let i = 0; i < touched.length; i++) {
+      const c = touched[i]!;
+      const delta = this.change[c]!;
+      if (delta <= 0) continue;
+      const cur = this.h[c]!;
+      if (sharpPeak) {
+        this.h[c] = Math.min(100, cur + delta);
+      } else {
+        // Softly compress overlapping continental shield hills above lowland plateau height (h=35)
+        // so hills form broad subcontinents & plains while Ranges form sharp alpine peaks.
+        const atten = cur > 35 ? Math.max(0.2, 1 - (cur - 35) / 46) : 1.0;
         this.h[c] = Math.min(100, cur + delta * atten);
       }
     }
@@ -147,39 +259,39 @@ export class HeightmapGenerator {
     rangeX: [number, number],
     rangeY: [number, number],
   ): void {
-    const n = this.mesh.cellCount;
-    const change = new Float32Array(n);
-
+    this.hasData = true;
     for (let k = 0; k < count; k++) {
-      change.fill(0);
       const start = this.pickCellInRange(rangeX, rangeY);
-      change[start] = this.rng.range(heightRange[0], heightRange[1]);
+      const id = this.nextRunId();
+      this.stamp[start] = id;
+      this.change[start] = this.rng.range(heightRange[0], heightRange[1]);
+
+      // True Azgaar FMG FIFO BFS queue
       const queue: number[] = [start];
+      const touched: number[] = [start];
+      let head = 0;
 
-      while (queue.length > 0) {
-        const pickIdx = queue.length > 4 ? this.rng.int(0, Math.min(queue.length - 1, 6)) : 0;
-        const q = queue[pickIdx]!;
-        queue[pickIdx] = queue[queue.length - 1]!;
-        queue.pop();
-
-        const curChange = change[q]!;
+      while (head < queue.length) {
+        const q = queue[head++]!;
+        const curChange = this.change[q]!;
         const s = this.mesh.cellNeighborOffsets[q]!;
         const e = this.mesh.cellNeighborOffsets[q + 1]!;
         for (let i = s; i < e; i++) {
           const nb = this.mesh.cellNeighborIds[i]!;
-          if (change[nb]! > 0) continue;
+          if (this.stamp[nb] === id) continue;
+          this.stamp[nb] = id;
           const val = Math.pow(curChange, this.blobPower) * (0.9 + this.rng.next() * 0.2);
-          change[nb] = val;
+          this.change[nb] = val;
+          touched.push(nb);
           if (val > 1.0) {
             queue.push(nb);
           }
         }
       }
 
-      for (let c = 0; c < n; c++) {
-        if (change[c]! > 0) {
-          this.h[c] = Math.max(0, this.h[c]! - change[c]!);
-        }
+      for (let i = 0; i < touched.length; i++) {
+        const c = touched[i]!;
+        this.h[c] = Math.max(0, this.h[c]! - this.change[c]!);
       }
     }
   }
@@ -191,18 +303,20 @@ export class HeightmapGenerator {
     maxSpanFrac: number,
     preferLand: boolean,
   ): number[] {
-    let start = 0;
-    let end = 0;
+    let start = -1;
+    let end = -1;
 
     if (preferLand) {
       const landInBox: number[] = [];
       for (let c = 0; c < this.mesh.cellCount; c++) {
+        const x = this.cellNx(c);
+        const y = this.cellNy(c);
         if (
-          this.h[c]! >= 22 &&
-          this.nx[c]! >= rangeX[0] &&
-          this.nx[c]! <= rangeX[1] &&
-          this.ny[c]! >= rangeY[0] &&
-          this.ny[c]! <= rangeY[1]
+          this.h[c]! >= 21 &&
+          x >= rangeX[0] &&
+          x <= rangeX[1] &&
+          y >= rangeY[0] &&
+          y <= rangeY[1]
         ) {
           landInBox.push(c);
         }
@@ -211,7 +325,7 @@ export class HeightmapGenerator {
         for (let attempt = 0; attempt < 60; attempt++) {
           const cA = this.rng.pick(landInBox);
           const cB = this.rng.pick(landInBox);
-          const dist = Math.hypot(this.nx[cB]! - this.nx[cA]!, this.ny[cB]! - this.ny[cA]!);
+          const dist = Math.hypot(this.cellNx(cB) - this.cellNx(cA), this.cellNy(cB) - this.cellNy(cA));
           if (dist >= minSpanFrac && dist <= maxSpanFrac) {
             start = cA;
             end = cB;
@@ -225,50 +339,44 @@ export class HeightmapGenerator {
       }
     }
 
-    if (start === 0 && end === 0) {
-      for (let attempt = 0; attempt < 40; attempt++) {
+    if (start < 0 || end < 0) {
+      for (let attempt = 0; attempt < 45; attempt++) {
         const cA = this.pickCellInRange(rangeX, rangeY);
         const cB = this.pickCellInRange(rangeX, rangeY);
-        const dist = Math.hypot(this.nx[cB]! - this.nx[cA]!, this.ny[cB]! - this.ny[cA]!);
-        if (dist >= minSpanFrac && dist <= maxSpanFrac) {
-          start = cA;
-          end = cB;
-          break;
-        }
+        const dist = Math.hypot(this.cellNx(cB) - this.cellNx(cA), this.cellNy(cB) - this.cellNy(cA));
         start = cA;
         end = cB;
+        if (dist >= minSpanFrac && dist <= maxSpanFrac) break;
       }
     }
 
-    // Add a gentle mid-curve waypoint so tectonic spines arc naturally
-    const midX = (this.nx[start]! + this.nx[end]!) * 0.5;
-    const midY = (this.ny[start]! + this.ny[end]!) * 0.5;
-    const dx = this.nx[end]! - this.nx[start]!;
-    const dy = this.ny[end]! - this.ny[start]!;
-    const bend = (this.rng.next() - 0.5) * 0.26;
-    const wpNx = Math.min(0.92, Math.max(0.08, midX - dy * bend));
-    const wpNy = Math.min(0.92, Math.max(0.08, midY + dx * bend));
-    const { minLon, minLat, maxLon, maxLat } = this.meta.bounds;
-    const waypoint = findNearestCell(
-      this.mesh,
-      minLon + wpNx * (maxLon - minLon),
-      minLat + wpNy * (maxLat - minLat),
-      start,
-    );
+    // Curved midpoint deflection so tectonic belts and trenches arc organically
+    const sx = this.cellNx(start);
+    const sy = this.cellNy(start);
+    const ex = this.cellNx(end);
+    const ey = this.cellNy(end);
+    const midX = (sx + ex) * 0.5;
+    const midY = (sy + ey) * 0.5;
+    const dx = ex - sx;
+    const dy = ey - sy;
+    const bend = (this.rng.next() - 0.5) * 0.3;
+    const wpX = clamp(midX - dy * bend, 0.06, 0.94);
+    const wpY = clamp(midY + dx * bend, 0.06, 0.94);
+    const waypoint = this.findCellAtNorm(wpX, wpY);
 
     const walkSegment = (from: number, to: number, used: Set<number>): number[] => {
       const seg: number[] = [];
       let cur = from;
-      const tx = this.nx[to]!;
-      const ty = this.ny[to]!;
+      const tx = this.cellNx(to);
+      const ty = this.cellNy(to);
       let guard = 0;
-      const maxSteps = Math.ceil(Math.sqrt(this.mesh.cellCount) * 3);
+      const maxSteps = Math.ceil(Math.sqrt(this.mesh.cellCount) * 3.5);
 
       while (cur !== to && guard++ < maxSteps) {
         seg.push(cur);
         used.add(cur);
-        const curDist = Math.hypot(tx - this.nx[cur]!, ty - this.ny[cur]!);
-        if (curDist < 0.015) break;
+        const curDist = Math.hypot(tx - this.cellNx(cur), ty - this.cellNy(cur));
+        if (curDist < 0.012) break;
 
         const s = this.mesh.cellNeighborOffsets[cur]!;
         const e = this.mesh.cellNeighborOffsets[cur + 1]!;
@@ -277,10 +385,12 @@ export class HeightmapGenerator {
         for (let i = s; i < e; i++) {
           const nb = this.mesh.cellNeighborIds[i]!;
           if (used.has(nb) && nb !== to) continue;
-          const d = Math.hypot(tx - this.nx[nb]!, ty - this.ny[nb]!);
+          const d = Math.hypot(tx - this.cellNx(nb), ty - this.cellNy(nb));
+          // Azgaar FMG ~0.85 distance progress + random jitter
+          const progressPenalty = d > curDist * 0.98 ? 0.03 : 0;
           const waterPenalty = preferLand && this.h[nb]! < 20 ? 0.045 : 0;
-          const jitter = (this.rng.next() - 0.5) * 0.024;
-          const score = d + waterPenalty + jitter;
+          const jitter = (this.rng.next() - 0.5) * 0.026;
+          const score = d * 0.85 + progressPenalty + waterPenalty + jitter;
           if (score < bestScore) {
             bestScore = score;
             bestNb = nb;
@@ -307,60 +417,81 @@ export class HeightmapGenerator {
     rangeY: [number, number],
     preferLand: boolean = true,
   ): void {
-    const n = this.mesh.cellCount;
-    const ridgeChange = new Float32Array(n);
+    this.hasData = true;
 
     for (let k = 0; k < count; k++) {
-      const spine = this.traceJitteredSpine(rangeX, rangeY, 0.24, 0.58, preferLand);
+      const spine = this.traceJitteredSpine(rangeX, rangeY, 0.14, 0.48, preferLand);
       if (spine.length < 3) continue;
 
-      ridgeChange.fill(0);
+      const id = this.nextRunId();
       const peakBase = this.rng.range(heightRange[0], heightRange[1]);
-      const passPosA = this.rng.range(0.30, 0.48);
-      const passPosB = this.rng.range(0.60, 0.78);
-      let frontier: number[] = [];
+      const passPosA = this.rng.range(0.28, 0.48);
+      const passPosB = this.rng.range(0.58, 0.78);
+
+      const queue: number[] = [];
+      const touched: number[] = [];
 
       for (let i = 0; i < spine.length; i++) {
         const c = spine[i]!;
+        if (this.stamp[c] === id) continue;
         const u = i / Math.max(1, spine.length - 1);
-        const endTaper = Math.sin(Math.PI * Math.min(0.95, Math.max(0.05, u)));
-        const passDipA = 1 - 0.48 * Math.exp(-((u - passPosA) ** 2) / 0.0025);
-        const passDipB = 1 - 0.42 * Math.exp(-((u - passPosB) ** 2) / 0.0025);
-        const prominence = (0.88 + 0.24 * this.rng.next()) * (0.62 + 0.38 * endTaper) * passDipA * passDipB;
-        ridgeChange[c] = peakBase * prominence;
-        frontier.push(c);
-      }
+        const endTaper = Math.sin(Math.PI * clamp(u, 0.06, 0.94));
+        const passDipA = 1 - 0.44 * Math.exp(-((u - passPosA) ** 2) / 0.0028);
+        const passDipB = 1 - 0.4 * Math.exp(-((u - passPosB) ** 2) / 0.0028);
+        const ridgeMod =
+          0.78 + 0.44 * this.warpNoise.ridge(this.rawNx[c]! * 11 + k * 3.1, this.rawNy[c]! * 11 - k * 2.3, 3);
+        const prominence = (0.64 + 0.36 * endTaper) * passDipA * passDipB * ridgeMod;
 
-      // Outward foothill propagation using FMG linePower
-      let gen = 0;
-      while (frontier.length > 0 && gen++ < 9) {
-        const nextFrontier: number[] = [];
-        for (const q of frontier) {
-          const curVal = ridgeChange[q]!;
-          if (curVal <= 2.2) continue;
-          const s = this.mesh.cellNeighborOffsets[q]!;
-          const e = this.mesh.cellNeighborOffsets[q + 1]!;
-          for (let i = s; i < e; i++) {
-            const nb = this.mesh.cellNeighborIds[i]!;
-            if (ridgeChange[nb]! > 0) continue;
-            const nextVal = curVal * this.linePower * (0.85 + this.rng.next() * 0.3);
-            if (nextVal > 2.0) {
-              ridgeChange[nb] = nextVal;
-              nextFrontier.push(nb);
-            }
+        this.stamp[c] = id;
+        this.change[c] = peakBase * prominence;
+        queue.push(c);
+        touched.push(c);
+
+        // Sprout occasional lateral spur ridges (Azgaar FMG `i % 6 === 0`)
+        if (i % 6 === 0 && i > 1 && i < spine.length - 2) {
+          let spurCur = c;
+          for (let step = 0; step < 2; step++) {
+            const s = this.mesh.cellNeighborOffsets[spurCur]!;
+            const e = this.mesh.cellNeighborOffsets[spurCur + 1]!;
+            if (e <= s) break;
+            const nb = this.mesh.cellNeighborIds[this.rng.int(s, e - 1)]!;
+            if (this.stamp[nb] === id) break;
+            this.stamp[nb] = id;
+            this.change[nb] = this.change[spurCur]! * (0.72 + this.rng.next() * 0.14);
+            queue.push(nb);
+            touched.push(nb);
+            spurCur = nb;
           }
         }
-        frontier = nextFrontier;
       }
 
-      for (let c = 0; c < n; c++) {
-        const boost = ridgeChange[c]!;
+      // True FIFO BFS cross-ridge flank expansion with cell-count-invariant `linePower`
+      let head = 0;
+      while (head < queue.length) {
+        const q = queue[head++]!;
+        const curVal = this.change[q]!;
+        if (curVal <= 1.8) continue;
+        const s = this.mesh.cellNeighborOffsets[q]!;
+        const e = this.mesh.cellNeighborOffsets[q + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = this.mesh.cellNeighborIds[i]!;
+          if (this.stamp[nb] === id) continue;
+          const nextVal = Math.pow(curVal, this.linePower) * (0.88 + this.rng.next() * 0.24);
+          if (nextVal > 1.6) {
+            this.stamp[nb] = id;
+            this.change[nb] = nextVal;
+            touched.push(nb);
+            queue.push(nb);
+          }
+        }
+      }
+
+      for (let i = 0; i < touched.length; i++) {
+        const c = touched[i]!;
+        const boost = this.change[c]!;
         if (boost <= 0) continue;
-        const x = this.nx[c]!;
-        const y = this.ny[c]!;
-        const borderGuard = Math.min(1, x * (1 - x) * y * (1 - y) * 36);
-        const factor = (this.h[c]! >= 19 ? 1.0 : 0.45) * borderGuard;
-        this.h[c] = Math.min(98, this.h[c]! + boost * factor);
+        const factor = preferLand ? (this.h[c]! >= 19 ? 1.0 : 0.42) : 1.0;
+        this.h[c] = Math.min(99, this.h[c]! + boost * factor);
       }
     }
   }
@@ -371,123 +502,123 @@ export class HeightmapGenerator {
     rangeX: [number, number],
     rangeY: [number, number],
   ): void {
-    const n = this.mesh.cellCount;
-    const troughChange = new Float32Array(n);
+    this.hasData = true;
 
     for (let k = 0; k < count; k++) {
-      const spine = this.traceJitteredSpine(rangeX, rangeY, 0.18, 0.55, false);
+      const spine = this.traceJitteredSpine(rangeX, rangeY, 0.14, 0.48, false);
       if (spine.length < 3) continue;
 
-      troughChange.fill(0);
+      const id = this.nextRunId();
       const depthBase = this.rng.range(heightRange[0], heightRange[1]);
-      let frontier: number[] = [];
+      const queue: number[] = [];
+      const touched: number[] = [];
+
       for (let i = 0; i < spine.length; i++) {
         const c = spine[i]!;
+        if (this.stamp[c] === id) continue;
         const u = i / Math.max(1, spine.length - 1);
-        const taper = 0.5 + 0.5 * Math.sin(Math.PI * u);
-        troughChange[c] = depthBase * taper * (0.85 + this.rng.next() * 0.3);
-        frontier.push(c);
+        const taper = 0.52 + 0.48 * Math.sin(Math.PI * u);
+        this.stamp[c] = id;
+        this.change[c] = depthBase * taper * (0.86 + this.rng.next() * 0.28);
+        queue.push(c);
+        touched.push(c);
       }
 
-      let gen = 0;
-      while (frontier.length > 0 && gen++ < 5) {
-        const nextFrontier: number[] = [];
-        for (const q of frontier) {
-          const curVal = troughChange[q]!;
-          if (curVal <= 1.5) continue;
-          const s = this.mesh.cellNeighborOffsets[q]!;
-          const e = this.mesh.cellNeighborOffsets[q + 1]!;
-          for (let i = s; i < e; i++) {
-            const nb = this.mesh.cellNeighborIds[i]!;
-            if (troughChange[nb]! > 0) continue;
-            const nextVal = curVal * this.linePower * (0.82 + this.rng.next() * 0.28) * 0.85;
-            if (nextVal > 1.5) {
-              troughChange[nb] = nextVal;
-              nextFrontier.push(nb);
-            }
-          }
-        }
-        frontier = nextFrontier;
-      }
-
-      for (let c = 0; c < n; c++) {
-        if (troughChange[c]! > 0) {
-          this.h[c] = Math.max(0, this.h[c]! - troughChange[c]!);
-        }
-      }
-    }
-  }
-
-  addStrait(widthCells: number, direction: 'vertical' | 'horizontal'): void {
-    const { minLon, minLat, maxLon, maxLat } = this.meta.bounds;
-    const steps = Math.max(24, Math.round(Math.sqrt(this.mesh.cellCount) * 1.4));
-    let pos = this.rng.range(0.32, 0.68);
-    const spineSet = new Set<number>();
-
-    let hint = 0;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      pos = Math.min(0.84, Math.max(0.16, pos + (this.rng.next() - 0.5) * 0.06));
-      const curNx = direction === 'vertical' ? pos : t;
-      const curNy = direction === 'vertical' ? t : pos;
-      const lon = minLon + curNx * (maxLon - minLon);
-      const lat = minLat + curNy * (maxLat - minLat);
-      hint = findNearestCell(this.mesh, lon, lat, hint);
-      spineSet.add(hint);
-    }
-
-    const dist = new Int16Array(this.mesh.cellCount);
-    dist.fill(-1);
-    let frontier = Array.from(spineSet);
-    for (const c of frontier) dist[c] = 0;
-
-    for (let d = 0; d < widthCells; d++) {
-      const next: number[] = [];
-      for (const q of frontier) {
+      let head = 0;
+      while (head < queue.length) {
+        const q = queue[head++]!;
+        const curVal = this.change[q]!;
+        if (curVal <= 1.6) continue;
         const s = this.mesh.cellNeighborOffsets[q]!;
         const e = this.mesh.cellNeighborOffsets[q + 1]!;
         for (let i = s; i < e; i++) {
           const nb = this.mesh.cellNeighborIds[i]!;
-          if (dist[nb] !== -1) continue;
-          dist[nb] = d + 1;
-          next.push(nb);
+          if (this.stamp[nb] === id) continue;
+          const nextVal = Math.pow(curVal, this.linePower) * (0.82 + this.rng.next() * 0.24);
+          if (nextVal > 1.5) {
+            this.stamp[nb] = id;
+            this.change[nb] = nextVal;
+            touched.push(nb);
+            queue.push(nb);
+          }
         }
       }
-      frontier = next;
-    }
 
-    const maxD = Math.max(1, widthCells);
-    for (let c = 0; c < this.mesh.cellCount; c++) {
-      const d = dist[c]!;
-      if (d < 0) continue;
-      const strength = 1 - d / (maxD + 0.6);
-      const carved = this.h[c]! * (1 - 0.78 * strength) - 10 * strength;
+      for (let i = 0; i < touched.length; i++) {
+        const c = touched[i]!;
+        this.h[c] = Math.max(0, this.h[c]! - this.change[c]!);
+      }
+    }
+  }
+
+  /**
+   * Carves a curved S-shaped variable-width oceanic channel across the map.
+   * `widthParam` may be either a normalized span fraction (`< 1`, e.g. `0.045`) or cell count (`>= 1`).
+   */
+  addStrait(widthParam: number, direction: 'vertical' | 'horizontal'): void {
+    this.hasData = true;
+    const n = this.mesh.cellCount;
+    const gridSpan = Math.sqrt(n);
+    const baseHalfWidthFrac =
+      widthParam < 1
+        ? clamp(widthParam, 0.015, 0.18)
+        : clamp((widthParam * Math.sqrt(5000 / Math.max(500, n))) / gridSpan, 0.02, 0.14);
+
+    const baseOffset = this.rng.range(0.34, 0.66);
+    const sAmp = this.rng.range(0.06, 0.14) * (this.rng.next() < 0.5 ? 1 : -1);
+    const sPhase = this.rng.range(0, Math.PI * 2);
+    const skew = this.rng.range(-0.14, 0.14);
+
+    for (let c = 0; c < n; c++) {
+      const x = this.cellNx(c);
+      const y = this.cellNy(c);
+      const along = direction === 'vertical' ? y : x;
+      const across = direction === 'vertical' ? x : y;
+
+      const fbmWiggle = 0.045 * this.warpNoise.fbm(along * 4.2 + sPhase, 2.7, 3);
+      const center = clamp(
+        baseOffset + skew * (along - 0.5) + sAmp * Math.sin(along * Math.PI * 1.6 + sPhase) + fbmWiggle,
+        0.14,
+        0.86,
+      );
+
+      // Funnel wider toward open-ocean mouths, narrower in middle pinch
+      const mouthFlare = 1 + 0.55 * Math.pow(Math.abs(along - 0.5) * 2, 2);
+      const halfWidth = baseHalfWidthFrac * mouthFlare;
+      const dist = Math.abs(across - center);
+      if (dist >= halfWidth) continue;
+
+      const u = 1 - dist / halfWidth;
+      const strength = u * u * (3 - 2 * u);
+      const carved = this.h[c]! * (1 - 0.82 * strength) - 11 * strength;
       this.h[c] = Math.max(4, carved);
     }
   }
 
   applyCoastalDetail(amplitude: number = 9.5): void {
+    this.hasData = true;
     for (let c = 0; c < this.mesh.cellCount; c++) {
-      const x = this.nx[c]!;
-      const y = this.ny[c]!;
-      const wx = x + 0.08 * this.warpNoise.fbm(x * 3.1 + 5.2, y * 3.1 - 2.4, 3);
-      const wy = y + 0.08 * this.warpNoise.fbm(x * 3.1 - 4.7, y * 3.1 + 6.8, 3);
+      const x = this.rawNx[c]!;
+      const y = this.rawNy[c]!;
+      const wx = x + 0.085 * this.warpNoise.fbm(x * 3.1 + 5.2, y * 3.1 - 2.4, 3);
+      const wy = y + 0.085 * this.warpNoise.fbm(x * 3.1 - 4.7, y * 3.1 + 6.8, 3);
       const macro = this.warpNoise.fbm(wx * 5.2, wy * 5.2, 4);
-      const fine = this.warpNoise.fbm(wx * 13.5 + 11.1, wy * 13.5 - 8.3, 4);
+      const fine = this.warpNoise.fbm(wx * 14.0 + 11.1, wy * 14.0 - 8.3, 4);
 
       // Concentrate shoreline articulation near sea level (h ≈ 20) to sculpt bays, capes & islets
       const distFromCoast = Math.abs(this.h[c]! - 20);
-      const coastalBand = Math.exp(-(distFromCoast * distFromCoast) / 220);
+      const coastalBand = Math.exp(-(distFromCoast * distFromCoast) / 230);
       const interiorMicro = 0.22;
-      const delta = (macro * 0.72 + fine * 0.42) * amplitude * (interiorMicro + coastalBand * 0.95);
-      this.h[c] = Math.max(0, Math.min(100, this.h[c]! + delta));
+      const delta = (macro * 0.72 + fine * 0.44) * amplitude * (interiorMicro + coastalBand * 0.98);
+      this.h[c] = clamp(this.h[c]! + delta, 0, 100);
     }
   }
 
   smooth(fr: number = 2): void {
     const f = Math.max(1.05, fr);
-    const next = new Float32Array(this.mesh.cellCount);
-    for (let c = 0; c < this.mesh.cellCount; c++) {
+    const n = this.mesh.cellCount;
+    const next = new Float32Array(n);
+    for (let c = 0; c < n; c++) {
       const s = this.mesh.cellNeighborOffsets[c]!;
       const e = this.mesh.cellNeighborOffsets[c + 1]!;
       if (e <= s) {
@@ -504,145 +635,374 @@ export class HeightmapGenerator {
     this.h.set(next);
   }
 
+  /**
+   * Azgaar FMG `mask(power)` without harsh rectangular pillow corners:
+   * - `power > 0`: fades outer edges smoothly to ocean (`0`).
+   * - `power < 0`: carves an open central sea while preserving outer continental rims.
+   */
   mask(power: number): void {
-    if (power <= 0) return;
-    const invPower = 1 / power;
+    if (power === 0) return;
+    this.hasData = true;
+    const absPower = Math.max(0.35, Math.abs(power));
+    const invPower = 1 / absPower;
+
     for (let c = 0; c < this.mesh.cellCount; c++) {
-      const x = this.nx[c]!;
-      const y = this.ny[c]!;
-      const raw = Math.max(0, Math.min(1, x * (1 - x) * y * (1 - y) * 16));
-      this.h[c] = this.h[c]! * Math.pow(raw, invPower);
+      const rx = this.rawNx[c]!;
+      const ry = this.rawNy[c]!;
+      const wx = clamp(rx + 0.05 * this.warpNoise.fbm(rx * 3.4 + 1.9, ry * 3.4 - 2.7, 3), 0, 1);
+      const wy = clamp(ry + 0.05 * this.warpNoise.fbm(rx * 3.4 - 4.1, ry * 3.4 + 3.3, 3), 0, 1);
+
+      const rectFr = clamp(16 * wx * (1 - wx) * wy * (1 - wy), 0, 1);
+      const radDist = Math.hypot((wx - 0.5) * 2, (wy - 0.5) * 2);
+      const radialFade = clamp(1 - Math.pow(radDist / 1.08, 3.0), 0, 1);
+      const fr = clamp(rectFr * (0.42 + 0.58 * radialFade), 0, 1);
+
+      if (power > 0) {
+        const k = Math.pow(fr, invPower);
+        this.h[c] = this.h[c]! * k;
+      } else {
+        const k = 1 - Math.pow(fr, invPower);
+        this.h[c] = Math.max(4, this.h[c]! * clamp(k * 1.35, 0, 1));
+      }
     }
   }
 
   maskDirectional(anchorEdge: 'W' | 'E' | 'N' | 'S', power: number = 2.0): void {
+    this.hasData = true;
     const invPower = 1 / Math.max(0.5, power);
     for (let c = 0; c < this.mesh.cellCount; c++) {
-      const x = this.nx[c]!;
-      const y = this.ny[c]!;
+      const x = clamp(
+        this.cellNx(c) + 0.04 * this.warpNoise.fbm(this.rawNx[c]! * 3.2, this.rawNy[c]! * 3.2, 3),
+        0,
+        1,
+      );
+      const y = clamp(
+        this.cellNy(c) + 0.04 * this.warpNoise.fbm(this.rawNx[c]! * 3.2 + 7.1, this.rawNy[c]! * 3.2 - 5.3, 3),
+        0,
+        1,
+      );
       const fx =
         anchorEdge === 'W'
-          ? Math.min(1, (1 - x) * 2.2)
+          ? Math.min(1, (1 - x) * 2.25)
           : anchorEdge === 'E'
-            ? Math.min(1, x * 2.2)
-            : Math.min(1, x * (1 - x) * 4);
+            ? Math.min(1, x * 2.25)
+            : Math.min(1, x * (1 - x) * 4.2);
       const fy =
         anchorEdge === 'S'
-          ? Math.min(1, (1 - y) * 2.2)
+          ? Math.min(1, (1 - y) * 2.25)
           : anchorEdge === 'N'
-            ? Math.min(1, y * 2.2)
-            : Math.min(1, y * (1 - y) * 4);
-      const raw = Math.max(0, Math.min(1, fx * fy));
+            ? Math.min(1, y * 2.25)
+            : Math.min(1, y * (1 - y) * 4.2);
+      const raw = clamp(fx * fy, 0, 1);
       this.h[c] = this.h[c]! * Math.pow(raw, invPower);
     }
   }
 }
 
-function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng): void {
-  switch (meta.params.template) {
+function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng): [number, number] {
+  const tpl = meta.params.template;
+
+  switch (tpl) {
+    case 'continents':
     case 'continent': {
-      // Asymmetric multi-blob continent with peninsulas, gulfs, offshore islands & 1-2 linear ranges
-      const shiftX = rng.range(-0.08, 0.08);
-      const shiftY = rng.range(-0.07, 0.07);
-      gen.addHill(1, [54, 66], [0.36 + shiftX, 0.64 + shiftX], [0.36 + shiftY, 0.64 + shiftY]);
-      gen.addHill(6, [36, 50], [0.18, 0.82], [0.18, 0.82]);
-      gen.addHill(10, [20, 34], [0.12, 0.88], [0.12, 0.88]);
-      gen.addPit(6, [24, 42], [0.14, 0.86], [0.14, 0.86]);
-      if (rng.next() < 0.55) {
-        gen.addStrait(rng.int(1, 2), rng.next() < 0.5 ? 'vertical' : 'horizontal');
-      }
-      gen.addTrough(2, [12, 22], [0.22, 0.78], [0.22, 0.78]);
+      gen.invert(0.5, 'xy');
+      // Two distinct offset continental cores + secondary subcontinents (never a single center blob!)
+      gen.addHill(4, [40, 56], [0.14, 0.42], [0.22, 0.78]);
+      gen.addHill(4, [40, 56], [0.58, 0.86], [0.20, 0.78]);
+      gen.addHill(5, [28, 46], [0.14, 0.86], [0.16, 0.84]);
+      gen.addStrait(rng.range(0.038, 0.058), rng.next() < 0.72 ? 'vertical' : 'horizontal');
+      gen.addPit(5, [24, 42], [0.14, 0.86], [0.16, 0.84]);
+      gen.addTrough(2, [14, 24], [0.18, 0.82], [0.18, 0.82]);
       gen.applyCoastalDetail(10.5);
-      gen.smooth(2);
-      gen.mask(2.0);
-      // Add 2 distinct linear tectonic mountain chains on the masked continental platform
-      gen.addRange(2, [50, 64], [0.16, 0.84], [0.16, 0.84], true);
-      break;
+      gen.smooth(2.6);
+      gen.mask(3.0);
+      gen.addRange(4, [54, 70], [0.15, 0.85], [0.16, 0.84], true);
+      return [0.26, 0.56];
+    }
+
+    case 'old-world': {
+      gen.invert(0.5, 'xy');
+      // Broad Eurasian/Mediterranean-style continental mass spanning E/N/S borders with western ocean & peninsulas
+      gen.addHill(6, [44, 60], [0.46, 0.96], [0.10, 0.90]);
+      gen.addHill(4, [40, 56], [0.24, 0.70], [0.58, 0.94]);
+      gen.addHill(4, [38, 54], [0.26, 0.74], [0.06, 0.36]);
+      gen.addHill(5, [28, 46], [0.14, 0.52], [0.18, 0.82]);
+      // Western ocean & deep interior Mediterranean/Black seas
+      gen.addPit(6, [38, 60], [0.01, 0.20], [0.06, 0.94]);
+      gen.addPit(5, [34, 54], [0.24, 0.64], [0.34, 0.64]);
+      gen.addTrough(3, [18, 30], [0.18, 0.76], [0.24, 0.74]);
+      gen.applyCoastalDetail(10.0);
+      gen.smooth(2.4);
+      gen.addRange(3, [50, 68], [0.24, 0.90], [0.18, 0.84], true);
+      return [0.36, 0.72];
+    }
+
+    case 'pangea': {
+      gen.invert(0.5, 'xy');
+      gen.addHill(6, [42, 58], [0.18, 0.54], [0.20, 0.80]);
+      gen.addHill(6, [42, 58], [0.46, 0.82], [0.20, 0.80]);
+      gen.addHill(5, [30, 48], [0.15, 0.85], [0.18, 0.82]);
+      // Deep Tethys gulf on one flank + coastal embayments
+      gen.addPit(3, [34, 54], [0.58, 0.88], [0.36, 0.64]);
+      gen.addPit(5, [24, 42], [0.14, 0.86], [0.16, 0.84]);
+      gen.addTrough(2, [16, 26], [0.20, 0.80], [0.22, 0.78]);
+      gen.applyCoastalDetail(10.5);
+      gen.smooth(2.5);
+      gen.mask(2.9);
+      gen.addRange(4, [50, 68], [0.18, 0.82], [0.20, 0.80], true);
+      return [0.42, 0.66];
     }
 
     case 'archipelago': {
-      gen.addHill(20, [24, 42], [0.12, 0.88], [0.12, 0.88]);
-      gen.addPit(12, [18, 34], [0.10, 0.90], [0.10, 0.90]);
-      gen.addTrough(3, [16, 26], [0.15, 0.85], [0.15, 0.85]);
-      gen.applyCoastalDetail(11.0);
-      gen.smooth(2);
-      gen.addRange(rng.int(2, 3), [30, 44], [0.18, 0.82], [0.18, 0.82], false);
-      gen.mask(2.2);
-      break;
+      gen.invert(0.5, 'xy');
+      gen.addRange(3, [30, 46], [0.16, 0.84], [0.18, 0.82], false);
+      gen.addHill(24, [20, 40], [0.12, 0.88], [0.14, 0.86]);
+      gen.addPit(9, [20, 36], [0.10, 0.90], [0.12, 0.88]);
+      gen.addStrait(0.05, rng.next() < 0.5 ? 'vertical' : 'horizontal');
+      gen.applyCoastalDetail(11.5);
+      gen.smooth(2.0);
+      gen.mask(2.4);
+      return [0.09, 0.30];
     }
 
+    case 'shattered': {
+      gen.invert(0.5, 'xy');
+      gen.addHill(18, [30, 52], [0.12, 0.88], [0.14, 0.86]);
+      gen.addStrait(0.045, 'vertical');
+      gen.addStrait(0.042, 'horizontal');
+      gen.addTrough(4, [18, 30], [0.14, 0.86], [0.16, 0.84]);
+      gen.addPit(7, [24, 42], [0.12, 0.88], [0.14, 0.86]);
+      gen.applyCoastalDetail(11.0);
+      gen.smooth(2.0);
+      gen.mask(2.7);
+      gen.addRange(3, [46, 62], [0.16, 0.84], [0.18, 0.82], true);
+      return [0.18, 0.44];
+    }
+
+    case 'fractious': {
+      gen.invert(0.5, 'xy');
+      gen.addHill(18, [34, 56], [0.06, 0.94], [0.08, 0.92]);
+      gen.addTrough(5, [22, 36], [0.08, 0.92], [0.10, 0.90]);
+      gen.addPit(7, [28, 48], [0.10, 0.90], [0.12, 0.88]);
+      gen.addStrait(0.038, rng.next() < 0.5 ? 'vertical' : 'horizontal');
+      gen.applyCoastalDetail(10.5);
+      gen.smooth(2.2);
+      gen.addRange(4, [46, 64], [0.10, 0.90], [0.12, 0.88], true);
+      return [0.28, 0.58];
+    }
+
+    case 'mediterranean':
     case 'inland-sea': {
-      // Continental landmasses around N/S/E/W perimeter enclosing an irregular central sea
-      gen.addHill(5, [44, 58], [0.08, 0.92], [0.06, 0.26]);
-      gen.addHill(5, [44, 58], [0.08, 0.92], [0.74, 0.94]);
-      gen.addHill(4, [44, 58], [0.06, 0.25], [0.22, 0.78]);
-      gen.addHill(4, [44, 58], [0.75, 0.94], [0.22, 0.78]);
-      gen.addHill(6, [22, 36], [0.14, 0.86], [0.14, 0.86]);
-
-      // Carve deep irregular central sea + narrow strait opening to map edge
-      gen.addPit(8, [42, 64], [0.24, 0.76], [0.24, 0.76]);
-      gen.addTrough(2, [20, 34], [0.22, 0.78], [0.22, 0.78]);
-      const openSide = rng.pick(['W', 'E', 'N', 'S'] as const);
-      if (openSide === 'W') gen.addPit(3, [40, 56], [0.0, 0.24], [0.38, 0.62]);
-      else if (openSide === 'E') gen.addPit(3, [40, 56], [0.76, 1.0], [0.38, 0.62]);
-      else if (openSide === 'S') gen.addPit(3, [40, 56], [0.38, 0.62], [0.0, 0.24]);
-      else gen.addPit(3, [40, 56], [0.38, 0.62], [0.76, 1.0]);
-
-      gen.applyCoastalDetail(9.5);
-      gen.smooth(2);
-      gen.addRange(2, [34, 50], [0.10, 0.90], [0.10, 0.90], true);
-      break;
+      gen.invert(0.5, 'xy');
+      // Broad outer continental landmass with negative central-sea mask + irregular gulfs & peninsulas
+      gen.modify('all', 28, 1.0);
+      gen.addHill(6, [34, 52], [0.06, 0.94], [0.74, 0.97]);
+      gen.addHill(6, [34, 52], [0.06, 0.94], [0.03, 0.26]);
+      gen.addHill(4, [34, 52], [0.03, 0.24], [0.20, 0.80]);
+      gen.addHill(4, [34, 52], [0.76, 0.97], [0.20, 0.80]);
+      // Peninsulas (Iberia/Italy/Greece/Anatolia style) jutting partway toward center
+      gen.addHill(4, [24, 38], [0.18, 0.82], [0.66, 0.80]);
+      gen.addHill(3, [22, 34], [0.20, 0.80], [0.20, 0.34]);
+      gen.mask(-2.4);
+      // Deep irregular central Mediterranean basin + western Gibraltar-style strait opening
+      gen.addPit(8, [34, 56], [0.28, 0.72], [0.30, 0.70]);
+      gen.addTrough(2, [18, 30], [0.24, 0.76], [0.28, 0.72]);
+      gen.addPit(3, [40, 58], [0.0, 0.22], [0.42, 0.58]);
+      gen.applyCoastalDetail(9.8);
+      gen.smooth(2.2);
+      // Hinterland mountain belts along northern (Alpine) and southern (Atlas/Taurus) rims
+      gen.addRange(2, [46, 64], [0.12, 0.88], [0.72, 0.94], true);
+      gen.addRange(1, [44, 60], [0.14, 0.88], [0.06, 0.28], true);
+      return [0.32, 0.68];
     }
 
     case 'peninsula': {
-      const anchor = rng.pick(['W', 'E', 'N', 'S'] as const);
-      if (anchor === 'W') {
-        gen.addHill(5, [48, 62], [0.02, 0.24], [0.15, 0.85]);
-        gen.addHill(6, [36, 50], [0.20, 0.74], [0.28, 0.72]);
-        gen.addHill(5, [18, 32], [0.45, 0.88], [0.20, 0.80]);
-      } else if (anchor === 'E') {
-        gen.addHill(5, [48, 62], [0.76, 0.98], [0.15, 0.85]);
-        gen.addHill(6, [36, 50], [0.26, 0.80], [0.28, 0.72]);
-        gen.addHill(5, [18, 32], [0.12, 0.55], [0.20, 0.80]);
-      } else if (anchor === 'S') {
-        gen.addHill(5, [48, 62], [0.15, 0.85], [0.02, 0.24]);
-        gen.addHill(6, [36, 50], [0.28, 0.72], [0.20, 0.74]);
-        gen.addHill(5, [18, 32], [0.20, 0.80], [0.45, 0.88]);
+      gen.invert(0.5, 'xy');
+      const verticalAxis = rng.next() < 0.35;
+      if (!verticalAxis) {
+        gen.addHill(5, [48, 64], [0.02, 0.22], [0.14, 0.86]);
+        gen.addHill(6, [36, 52], [0.18, 0.72], [0.24, 0.76]);
+        gen.addHill(5, [20, 36], [0.38, 0.86], [0.18, 0.82]);
+        gen.addPit(7, [24, 42], [0.16, 0.86], [0.14, 0.86]);
+        gen.addTrough(2, [14, 24], [0.18, 0.82], [0.18, 0.82]);
+        gen.applyCoastalDetail(10.2);
+        gen.smooth(2.2);
+        gen.maskDirectional('W', 1.95);
+        gen.addRange(2, [44, 60], [0.08, 0.74], [0.22, 0.78], true);
       } else {
-        gen.addHill(5, [48, 62], [0.15, 0.85], [0.76, 0.98]);
-        gen.addHill(6, [36, 50], [0.28, 0.72], [0.26, 0.80]);
-        gen.addHill(5, [18, 32], [0.20, 0.80], [0.12, 0.55]);
+        gen.addHill(5, [48, 64], [0.14, 0.86], [0.02, 0.22]);
+        gen.addHill(6, [36, 52], [0.24, 0.76], [0.18, 0.72]);
+        gen.addHill(5, [20, 36], [0.18, 0.82], [0.38, 0.86]);
+        gen.addPit(7, [24, 42], [0.14, 0.86], [0.16, 0.86]);
+        gen.addTrough(2, [14, 24], [0.18, 0.82], [0.18, 0.82]);
+        gen.applyCoastalDetail(10.2);
+        gen.smooth(2.2);
+        gen.maskDirectional('S', 1.95);
+        gen.addRange(2, [44, 60], [0.22, 0.78], [0.08, 0.74], true);
       }
-      gen.addPit(7, [24, 40], [0.15, 0.85], [0.15, 0.85]);
-      gen.addTrough(2, [14, 24], [0.18, 0.82], [0.18, 0.82]);
-      gen.applyCoastalDetail(10.0);
-      gen.smooth(2);
-      gen.addRange(1, [42, 56], [0.18, 0.82], [0.18, 0.82], true);
-      gen.maskDirectional(anchor, 2.0);
-      break;
+      return [0.18, 0.56];
     }
 
     case 'isthmus': {
-      const diagNWSE = rng.next() < 0.5;
-      if (diagNWSE) {
-        // Landmasses in NW and SE corners, oceans in SW and NE
-        gen.addHill(5, [46, 60], [0.06, 0.34], [0.66, 0.94]);
-        gen.addHill(5, [46, 60], [0.66, 0.94], [0.06, 0.34]);
-        gen.addHill(5, [32, 44], [0.30, 0.70], [0.30, 0.70]);
-        gen.addPit(7, [38, 58], [0.05, 0.42], [0.05, 0.42]);
-        gen.addPit(7, [38, 58], [0.58, 0.95], [0.58, 0.95]);
-      } else {
-        // Landmasses in SW and NE corners, oceans in NW and SE
-        gen.addHill(5, [46, 60], [0.06, 0.34], [0.06, 0.34]);
-        gen.addHill(5, [46, 60], [0.66, 0.94], [0.66, 0.94]);
-        gen.addHill(5, [32, 44], [0.30, 0.70], [0.30, 0.70]);
-        gen.addPit(7, [38, 58], [0.05, 0.42], [0.58, 0.95]);
-        gen.addPit(7, [38, 58], [0.58, 0.95], [0.05, 0.42]);
+      gen.invert(0.5, 'xy');
+      // Continental anchors in NW and SE corners connected by a winding S-curved land bridge
+      gen.addHill(7, [48, 64], [0.03, 0.36], [0.60, 0.96]);
+      gen.addHill(7, [48, 64], [0.64, 0.97], [0.04, 0.40]);
+      for (let i = 0; i < 8; i++) {
+        const t = (i + 0.5) / 8;
+        const bx = clamp(0.18 + t * 0.64 + 0.07 * Math.sin(t * Math.PI * 2), 0.12, 0.88);
+        const by = clamp(0.82 - t * 0.64 + 0.07 * Math.cos(t * Math.PI * 2), 0.12, 0.88);
+        const c = gen.findCellAtNorm(bx, by);
+        gen.addOneHillAtCell(c, rng.range(36, 52), false);
       }
+      // Sculpt irregular bays along SW and NE flanking oceans
+      gen.addPit(4, [20, 36], [0.06, 0.40], [0.06, 0.40]);
+      gen.addPit(4, [20, 36], [0.60, 0.94], [0.60, 0.94]);
       gen.applyCoastalDetail(9.5);
-      gen.smooth(2);
-      gen.addRange(1, [36, 52], [0.20, 0.80], [0.20, 0.80], true);
-      break;
+      gen.smooth(2.2);
+      gen.addRange(2, [42, 60], [0.12, 0.88], [0.12, 0.88], true);
+      return [0.18, 0.52];
+    }
+
+    case 'high-island': {
+      gen.invert(0.5, 'xy');
+      // Rugged asymmetric island with flanking peninsulas, satellite islets, and highland cordillera
+      gen.addHill(5, [38, 56], [0.24, 0.54], [0.26, 0.72]);
+      gen.addHill(5, [34, 52], [0.46, 0.76], [0.28, 0.74]);
+      gen.addHill(6, [20, 36], [0.16, 0.84], [0.18, 0.82]);
+      gen.addPit(6, [22, 40], [0.16, 0.84], [0.18, 0.82]);
+      gen.addTrough(2, [14, 24], [0.20, 0.80], [0.20, 0.80]);
+      gen.applyCoastalDetail(10.8);
+      gen.smooth(2.2);
+      gen.mask(2.6);
+      gen.addRange(2, [54, 70], [0.24, 0.76], [0.26, 0.74], true);
+      return [0.17, 0.40];
+    }
+
+    case 'low-island': {
+      gen.invert(0.5, 'xy');
+      gen.addHill(5, [36, 52], [0.22, 0.54], [0.24, 0.74]);
+      gen.addHill(5, [34, 50], [0.46, 0.78], [0.26, 0.76]);
+      gen.addHill(6, [20, 34], [0.16, 0.84], [0.18, 0.82]);
+      gen.addPit(7, [22, 38], [0.18, 0.82], [0.20, 0.80]);
+      gen.addTrough(2, [12, 22], [0.20, 0.80], [0.22, 0.78]);
+      gen.applyCoastalDetail(10.5);
+      gen.smooth(2.4);
+      gen.mask(2.6);
+      gen.addRange(1, [36, 48], [0.26, 0.74], [0.28, 0.72], true);
+      return [0.17, 0.40];
+    }
+
+    case 'volcano': {
+      gen.invert(0.5, 'xy');
+      // Asymmetric volcanic island group: main rift massif + secondary island cone + lava-delta peninsulas + collapsed caldera bay
+      gen.addHill(4, [38, 54], [0.28, 0.52], [0.34, 0.66]);
+      gen.addHill(4, [30, 46], [0.54, 0.76], [0.26, 0.64]);
+      gen.addHill(5, [20, 34], [0.18, 0.82], [0.20, 0.80]);
+      // Deep Santorini/Krakatoa-style collapsed flank caldera bay & inter-island channels
+      gen.addPit(2, [38, 58], [0.42, 0.58], [0.38, 0.62]);
+      gen.addPit(5, [24, 42], [0.20, 0.80], [0.20, 0.80]);
+      gen.addTrough(2, [16, 28], [0.24, 0.76], [0.24, 0.76]);
+      gen.applyCoastalDetail(11.2);
+      gen.smooth(1.9);
+      gen.mask(2.7);
+      // Towering stratovolcano summit ridge along the main volcanic massif
+      gen.addRange(2, [58, 74], [0.28, 0.72], [0.30, 0.70], true);
+      return [0.10, 0.30];
+    }
+
+    case 'atoll': {
+      gen.invert(0.5, 'xy');
+      // Broken ring of coral/reef islands and motus surrounding a deep central marine lagoon
+      const ringCount = 24;
+      const gapA = rng.range(0, Math.PI * 2);
+      const gapB = gapA + rng.range(2.1, 3.8);
+      for (let i = 0; i < ringCount; i++) {
+        const theta = (i / ringCount) * Math.PI * 2 + rng.range(-0.08, 0.08);
+        const dA = Math.abs(Math.atan2(Math.sin(theta - gapA), Math.cos(theta - gapA)));
+        const dB = Math.abs(Math.atan2(Math.sin(theta - gapB), Math.cos(theta - gapB)));
+        if (dA < 0.24 || dB < 0.20) continue; // Reef-pass channels into lagoon!
+
+        const rx = 0.28 + rng.range(-0.04, 0.05);
+        const ry = 0.28 + rng.range(-0.04, 0.05);
+        const cx = clamp(0.5 + Math.cos(theta) * rx, 0.14, 0.86);
+        const cy = clamp(0.5 + Math.sin(theta) * ry, 0.14, 0.86);
+        gen.addOneHillAtCell(gen.findCellAtNorm(cx, cy), rng.range(24, 42), false);
+      }
+      // Deep central lagoon + reef-pass troughs
+      gen.addPit(6, [36, 56], [0.36, 0.64], [0.36, 0.64]);
+      gen.addTrough(2, [18, 30], [0.24, 0.76], [0.24, 0.76]);
+      gen.applyCoastalDetail(8.8);
+      gen.smooth(1.8);
+      gen.mask(2.5);
+      return [0.05, 0.22];
+    }
+
+    case 'taklamakan': {
+      gen.invert(0.5, 'xy');
+      // Towering perimeter mountain belts enclosing a vast arid interior Tarim-style basin,
+      // with a coastal sea margin along one corner/edge
+      gen.modify('all', 25, 1.0);
+      gen.addHill(5, [34, 52], [0.12, 0.94], [0.74, 0.96]);
+      gen.addHill(5, [34, 52], [0.12, 0.94], [0.04, 0.26]);
+      gen.addHill(4, [34, 52], [0.74, 0.96], [0.22, 0.78]);
+      gen.addHill(3, [30, 46], [0.16, 0.38], [0.26, 0.74]);
+      // Depress interior Tarim basin into flat low desert/steppe plain (just above sea level)
+      gen.addPit(6, [10, 20], [0.34, 0.68], [0.34, 0.66]);
+      // Carve western coastal sea margin so ocean advection & coastline irregularity exist
+      gen.addPit(6, [38, 58], [0.0, 0.18], [0.06, 0.94]);
+      gen.applyCoastalDetail(8.8);
+      gen.smooth(2.2);
+      gen.addRange(4, [50, 68], [0.16, 0.92], [0.10, 0.90], true);
+      return [0.52, 0.88];
+    }
+  }
+}
+
+function calibrateSeaContour(
+  gen: HeightmapGenerator,
+  mesh: MeshGraph,
+  minFrac: number,
+  maxFrac: number,
+  boundaryOpen: boolean,
+): void {
+  const n = mesh.cellCount;
+  let landCount = 0;
+  for (let c = 0; c < n; c++) {
+    if (!boundaryOpen && mesh.cellBoundaryFlags[c] === 1) continue;
+    if (gen.h[c]! >= 20) landCount++;
+  }
+  const frac = landCount / n;
+  if (frac >= minFrac && frac <= maxFrac) return;
+
+  const targetFrac = frac < minFrac ? minFrac + (maxFrac - minFrac) * 0.22 : maxFrac - (maxFrac - minFrac) * 0.22;
+  const interior: number[] = [];
+  for (let c = 0; c < n; c++) {
+    if (!boundaryOpen && mesh.cellBoundaryFlags[c] === 1) continue;
+    interior.push(gen.h[c]!);
+  }
+  if (interior.length === 0) return;
+  interior.sort((a, b) => a - b);
+  const idx = clamp(Math.floor((1 - targetFrac) * interior.length), 0, interior.length - 1);
+  const rawSeaH = interior[idx]!;
+  if (rawSeaH <= 1.5) {
+    const shift = 20 - rawSeaH;
+    for (let c = 0; c < n; c++) {
+      if (gen.h[c]! > 0.2) {
+        gen.h[c] = clamp(gen.h[c]! + shift, 0, 99);
+      }
+    }
+    return;
+  }
+  const currentSeaH = Math.max(2, rawSeaH);
+  const scale = 20 / currentSeaH;
+
+  for (let c = 0; c < n; c++) {
+    const v = gen.h[c]!;
+    if (v < currentSeaH * 1.5) {
+      gen.h[c] = clamp(v * scale, 0, 99);
+    } else {
+      gen.h[c] = clamp(v + (20 - currentSeaH) * 0.55, 0, 99);
     }
   }
 }
@@ -650,9 +1010,9 @@ function runTemplateScript(gen: HeightmapGenerator, meta: WorldMeta, rng: Prng):
 function fmgHeightToMeters(h: number): number {
   if (h >= 20) {
     const t = Math.min(1, (h - 20) / 80);
-    // Realistic hypsometric curve: broad lowland plains (5..450m), moderate foothills (450..1200m),
-    // and sharp alpine peaks (1200..4000m) only along tectonic ranges.
-    return 6 + Math.pow(t, 2.15) * 4050;
+    // Lowland-rich FMG hypsometric curve: broad plains (5..450m), foothills (450..1200m),
+    // and sharp alpine peaks (1200..4100m) along tectonic ranges.
+    return 6 + Math.pow(t, 2.2) * 4080;
   }
   const d = Math.min(1, (20 - h) / 20);
   if (d <= 0.25) {
@@ -669,33 +1029,21 @@ function fmgHeightToMeters(h: number): number {
 
 export function generateTopology(state: WorldState): void {
   const { meta, mesh, cells } = state;
+  const tpl = meta.params.template;
+  const boundaryOpen = BOUNDARY_OPEN_TEMPLATES.has(tpl);
+
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:topology'));
   const microNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:topology-detail'));
 
   const gen = new HeightmapGenerator(mesh, meta, rng);
-  runTemplateScript(gen, meta, rng);
+  const [minFrac, maxFrac] = runTemplateScript(gen, meta, rng);
+  calibrateSeaContour(gen, mesh, minFrac, maxFrac, boundaryOpen);
 
-  // Calibrate sea-level shift gently only if extreme random clustering pushed continent outside [0.24..0.58]
-  if (meta.params.template === 'continent') {
-    let landCount = 0;
-    for (let c = 0; c < mesh.cellCount; c++) {
-      if (mesh.cellBoundaryFlags[c] === 0 && gen.h[c]! >= 20) landCount++;
-    }
-    const frac = landCount / mesh.cellCount;
-    if (frac < 0.24 || frac > 0.58) {
-      const targetFrac = frac < 0.24 ? 0.28 : 0.54;
-      const sorted = Float32Array.from(gen.h).sort();
-      const thresholdIdx = Math.floor((1 - targetFrac) * mesh.cellCount);
-      const currentSeaH = Math.max(6, sorted[thresholdIdx] ?? 20);
-      const scale = 20 / currentSeaH;
-      for (let c = 0; c < mesh.cellCount; c++) {
-        if (gen.h[c]! < currentSeaH * 1.6) {
-          gen.h[c] = Math.min(98, gen.h[c]! * scale);
-        } else {
-          gen.h[c] = Math.min(98, gen.h[c]! + (20 - currentSeaH) * 0.5);
-        }
-      }
-    }
+  // Post-calibration gentle relief scaling for low-island & atoll so peaks stay gentle uplands
+  if (tpl === 'low-island') {
+    gen.modify('land', 3, 0.68);
+  } else if (tpl === 'atoll') {
+    gen.modify('land', 1, 0.48);
   }
 
   const { minLon, minLat, maxLon, maxLat } = meta.bounds;
@@ -708,19 +1056,18 @@ export function generateTopology(state: WorldState): void {
     const nx = (mesh.cellLon[c]! - minLon) / spanLon;
     const ny = (mesh.cellLat[c]! - minLat) / spanLat;
     const detail = microNoise.fbm(nx * 16.0, ny * 16.0, 3);
+    const ridgeDetail = microNoise.ridge(nx * 22.0 + 3.7, ny * 22.0 - 4.9, 3);
 
     let hVal = gen.h[c]!;
-    if (
-      mesh.cellBoundaryFlags[c] === 1 &&
-      (meta.params.template === 'continent' || meta.params.template === 'archipelago')
-    ) {
+    if (!boundaryOpen && mesh.cellBoundaryFlags[c] === 1) {
       hVal = Math.min(hVal, 12);
     }
 
     const baseMeters = fmgHeightToMeters(hVal);
+    const mountainRelief = baseMeters > 900 ? (ridgeDetail - 0.35) * 260 : 0;
     let elevMeters =
       baseMeters +
-      (baseMeters >= 0 ? detail * 28 : detail * 90) +
+      (baseMeters >= 0 ? detail * 26 + mountainRelief : detail * 90) +
       meta.params.seaLevelOffsetMeters;
 
     if (hVal >= 20 && meta.params.seaLevelOffsetMeters >= 0 && elevMeters < 5) {
@@ -729,10 +1076,7 @@ export function generateTopology(state: WorldState): void {
       elevMeters = -8;
     }
 
-    if (
-      mesh.cellBoundaryFlags[c] === 1 &&
-      (meta.params.template === 'continent' || meta.params.template === 'archipelago')
-    ) {
+    if (!boundaryOpen && mesh.cellBoundaryFlags[c] === 1) {
       elevMeters = Math.min(elevMeters, -120);
     }
 

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   BIOMES,
+  CANONICAL_LANDMASS_TEMPLATES,
+  computeBoundsForAspect,
   createDefaultGenerationParams,
   createEmptyWorldCells,
   createWorldMeta,
   EARTH_RADIUS_METERS,
   GENERATOR_VERSION,
+  LANDMASS_TEMPLATES,
+  lonLatToMercatorNormalized,
+  MAP_ASPECT_IDS,
+  MAP_ASPECT_PRESETS,
   PIN_BIOME,
   PIN_CLIMATE,
   PIN_ELEVATION,
@@ -40,14 +46,65 @@ describe('WorldCells & Settlement ontology invariants', () => {
     expect((cells.pinnedMask[5]! & PIN_POLITY) !== 0).toBe(false);
   });
 
-  it('creates default generation params, world metadata, and canonical biome table', () => {
+  it('creates default generation params, world metadata, and canonical biome & template tables', () => {
     const defaults = createDefaultGenerationParams();
-    expect(defaults.targetCellCount).toBe(12_000);
-    expect(defaults.template).toBe('continent');
+    expect(defaults.targetCellCount).toBe(25_000);
+    expect(defaults.template).toBe('continents');
+    expect(defaults.aspectPreset).toBe('16:9');
+    expect(defaults.bounds).toEqual(computeBoundsForAspect('16:9'));
     expect(defaults.polityCount).toBe(8);
     expect(defaults.settlementCount).toBe(80);
     expect(defaults.seaLevelOffsetMeters).toBe(0);
     expect(defaults.rainfallMultiplier).toBe(1.0);
+
+    // Verify widescreen ~16:9 Web Mercator aspect ratio (1.70..1.85)
+    const [mx0, myTop] = lonLatToMercatorNormalized(defaults.bounds.minLon, defaults.bounds.maxLat);
+    const [mx1, myBot] = lonLatToMercatorNormalized(defaults.bounds.maxLon, defaults.bounds.minLat);
+    const mercatorAspect = (mx1 - mx0) / (myBot - myTop);
+    expect(mercatorAspect).toBeGreaterThanOrEqual(1.70);
+    expect(mercatorAspect).toBeLessThanOrEqual(1.85);
+
+    // Verify all 6 standard map sheet aspect presets (16:9, A4, 4:3, US Letter in landscape & portrait)
+    expect(MAP_ASPECT_IDS).toEqual([
+      '16:9',
+      'a4-landscape',
+      '4:3',
+      'letter-landscape',
+      'letter-portrait',
+      'a4-portrait',
+    ]);
+    for (const preset of MAP_ASPECT_PRESETS) {
+      const b = computeBoundsForAspect(preset.id);
+      const [x0, yTop] = lonLatToMercatorNormalized(b.minLon, b.maxLat);
+      const [x1, yBot] = lonLatToMercatorNormalized(b.maxLon, b.minLat);
+      const ratio = (x1 - x0) / (yBot - yTop);
+      expect(Math.abs(ratio - preset.ratio), `preset ${preset.id}`).toBeLessThan(0.01);
+    }
+
+    const portraitMeta = createWorldMeta(2026, { aspectPreset: 'a4-portrait' });
+    expect(portraitMeta.params.aspectPreset).toBe('a4-portrait');
+    expect(portraitMeta.bounds).toEqual(computeBoundsForAspect('a4-portrait'));
+
+    expect(CANONICAL_LANDMASS_TEMPLATES).toEqual([
+      'continents',
+      'old-world',
+      'pangea',
+      'archipelago',
+      'shattered',
+      'fractious',
+      'mediterranean',
+      'peninsula',
+      'isthmus',
+      'high-island',
+      'low-island',
+      'volcano',
+      'atoll',
+      'taklamakan',
+    ]);
+    expect(CANONICAL_LANDMASS_TEMPLATES.length).toBe(14);
+    expect(LANDMASS_TEMPLATES).toContain('continent');
+    expect(LANDMASS_TEMPLATES).toContain('inland-sea');
+    expect(LANDMASS_TEMPLATES.length).toBe(16);
 
     const meta = createWorldMeta(-1, { template: 'archipelago', targetCellCount: 4_000 });
     expect(meta.worldSeed).toBe(0xffffffff);

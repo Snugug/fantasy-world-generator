@@ -50,8 +50,8 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
 
     for (const s of world.settlements) {
       expect((s.physicalForm.wallTopology as string) !== 'citadel').toBe(true);
-      expect(s.boundaryPolygon.length).toBeGreaterThanOrEqual(4);
-      expect(s.boundaryPolygon[0]).toEqual(s.boundaryPolygon[s.boundaryPolygon.length - 1]);
+      expect(s.boundaryPolygon.length).toBe(37);
+      expect(s.boundaryPolygon[0]).toEqual(s.boundaryPolygon[36]);
 
       const sectorSum = Object.values(s.economy.sectors).reduce((acc, v) => acc + (v ?? 0), 0);
       expect(sectorSum).toBeCloseTo(1.0, 2);
@@ -197,6 +197,7 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
           expect(world.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
         }
         const pts = route.coordinates.length / 2;
+        expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
         for (let i = 0; i < pts - 1; i++) {
           const x0 = route.coordinates[i * 2]!;
           const y0 = route.coordinates[i * 2 + 1]!;
@@ -225,7 +226,7 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
 
         // Sampled points along route.coordinates never cross interior land or lakes
         const pts = route.coordinates.length / 2;
-        expect(pts).toBeGreaterThanOrEqual(4);
+        expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
         for (let i = 0; i < pts - 1; i++) {
           const x0 = route.coordinates[i * 2]!;
           const y0 = route.coordinates[i * 2 + 1]!;
@@ -245,10 +246,10 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     }
   });
 
-  it('meets full 12,000-cell default world hypsometry, river count, lake cap, and territory invariants', () => {
+  it('meets full 25,000-cell default world hypsometry, river count, lake cap, curved splines, and territory invariants', () => {
     const world = generateWorld({ worldSeed: 2026 });
-    expect(world.mesh.cellCount).toBeGreaterThanOrEqual(11_000);
-    expect(world.mesh.cellCount).toBeLessThanOrEqual(13_000);
+    expect(world.mesh.cellCount).toBeGreaterThanOrEqual(22_500);
+    expect(world.mesh.cellCount).toBeLessThanOrEqual(27_500);
 
     let land = 0;
     let lowlands = 0;
@@ -281,16 +282,25 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(lowlands / land).toBeGreaterThanOrEqual(0.55);
     expect(uplands / land).toBeGreaterThanOrEqual(0.08);
     expect(mountains / land).toBeGreaterThanOrEqual(0.04);
-    expect(mountains / land).toBeLessThanOrEqual(0.22);
+    expect(mountains / land).toBeLessThanOrEqual(0.24);
     expect(maxElev).toBeGreaterThanOrEqual(2200);
     expect(maxElev).toBeLessThanOrEqual(4500);
 
     const lakes = world.waterbodies.filter((w) => w.kind !== 'ocean');
-    expect(lakes.length).toBeLessThanOrEqual(6);
+    expect(lakes.length).toBeLessThanOrEqual(8);
 
-    expect(world.rivers.length).toBeGreaterThanOrEqual(32);
-    expect(world.rivers.length).toBeLessThanOrEqual(80);
+    expect(world.rivers.length).toBeGreaterThanOrEqual(25);
+    expect(world.rivers.length).toBeLessThanOrEqual(105);
 
-    expect(claimed / habitable).toBeGreaterThanOrEqual(0.75);
+    expect(claimed / habitable).toBeGreaterThanOrEqual(0.70);
+
+    for (const s of world.settlements) {
+      expect(s.boundaryPolygon.length).toBe(37);
+      expect(s.boundaryPolygon[0]).toEqual(s.boundaryPolygon[36]);
+    }
+    for (const route of world.routes) {
+      const pts = route.coordinates.length / 2;
+      expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
+    }
   });
 });

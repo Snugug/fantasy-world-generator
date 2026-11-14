@@ -6,6 +6,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
+import { sampleCentripetalCatmullRomSpans, type Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 function isDryLandCell(state: WorldState, c: number): boolean {
@@ -18,8 +19,8 @@ function isOceanCell(state: WorldState, c: number): boolean {
 
 function segmentStaysDryLand(
   state: WorldState,
-  p0: [number, number],
-  p1: [number, number],
+  p0: Point2D,
+  p1: Point2D,
   hintCell: number,
 ): boolean {
   const x0 = Math.fround(p0[0]);
@@ -39,8 +40,8 @@ function segmentStaysDryLand(
 
 function segmentStaysOcean(
   state: WorldState,
-  p0: [number, number],
-  p1: [number, number],
+  p0: Point2D,
+  p1: Point2D,
   hintCell: number,
 ): boolean {
   const x0 = Math.fround(p0[0]);
@@ -58,32 +59,73 @@ function segmentStaysOcean(
   return true;
 }
 
-function findSafeSharedLandCrossing(
+function segmentStaysHarborOrOcean(
+  state: WorldState,
+  p0: Point2D,
+  p1: Point2D,
+  harborCellId: number,
+  hintCell: number,
+): boolean {
+  const x0 = Math.fround(p0[0]);
+  const y0 = Math.fround(p0[1]);
+  const x1 = Math.fround(p1[0]);
+  const y1 = Math.fround(p1[1]);
+  let hint = hintCell;
+  for (let s = 0; s <= 16; s++) {
+    const t = s / 16;
+    const lon = x0 + (x1 - x0) * t;
+    const lat = y0 + (y1 - y0) * t;
+    hint = findNearestCell(state.mesh, lon, lat, hint);
+    if (hint !== harborCellId && !isOceanCell(state, hint)) return false;
+  }
+  return true;
+}
+
+function findTerrainDeflectedLandCrossing(
   state: WorldState,
   u: number,
   v: number,
-  pU: [number, number],
-  pV: [number, number],
-): [number, number] | null {
-  if (segmentStaysDryLand(state, pU, pV, u)) {
-    return null; // Direct center-to-center segment is already 100% dry land
-  }
+  pU: Point2D,
+  pV: Point2D,
+): Point2D | null {
   const edge = getSharedVoronoiEdge(state.mesh, u, v);
   if (!edge) return null;
 
-  // Test candidate points along the shared Voronoi edge (away from coastal triple-junction endpoints)
-  for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
-    const cand: [number, number] = [
-      Math.fround(edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha),
-      Math.fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
+  // Deflect subtly away from whichever side of the shared Voronoi edge has steeper/higher terrain
+  const c0 = findNearestCell(state.mesh, edge.v0[0], edge.v0[1], u);
+  const c1 = findNearestCell(state.mesh, edge.v1[0], edge.v1[1], u);
+  const h0 = Math.max(0, state.cells.elevationMeters[c0]!);
+  const h1 = Math.max(0, state.cells.elevationMeters[c1]!);
+  const preferredAlpha = h0 > h1 + 40 ? 0.6 : h1 > h0 + 40 ? 0.4 : 0.5;
+
+  const alphas = [preferredAlpha, 0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85];
+  for (const alpha of alphas) {
+    const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
+    const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
+    // Blend slightly with center-to-center midpoint so consecutive anchors form gentle organic curves
+    const cand: Point2D = [
+      Math.fround(ex * 0.72 + (pU[0] + pV[0]) * 0.5 * 0.28),
+      Math.fround(ey * 0.72 + (pU[1] + pV[1]) * 0.5 * 0.28),
     ];
-    if (
-      segmentStaysDryLand(state, pU, cand, u) &&
-      segmentStaysDryLand(state, cand, pV, v)
-    ) {
+    if (segmentStaysDryLand(state, pU, cand, u) && segmentStaysDryLand(state, cand, pV, v)) {
       return cand;
     }
   }
+
+  for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const cand: Point2D = [
+      Math.fround(edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha),
+      Math.fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
+    ];
+    if (segmentStaysDryLand(state, pU, cand, u) && segmentStaysDryLand(state, cand, pV, v)) {
+      return cand;
+    }
+  }
+
+  if (segmentStaysDryLand(state, pU, pV, u)) {
+    return null;
+  }
+
   return [Math.fround(edge.midpoint[0]), Math.fround(edge.midpoint[1])];
 }
 
@@ -94,63 +136,73 @@ function buildSafeLandCoordinates(
   toSettlement: Settlement,
 ): Float32Array {
   const { mesh } = state;
-  const cellPt = (idx: number): [number, number] => {
+  const cellPt = (idx: number): Point2D => {
     if (idx === 0) return [Math.fround(fromSettlement.lon), Math.fround(fromSettlement.lat)];
-    if (idx === cellPath.length - 1) return [Math.fround(toSettlement.lon), Math.fround(toSettlement.lat)];
+    if (idx === cellPath.length - 1) {
+      return [Math.fround(toSettlement.lon), Math.fround(toSettlement.lat)];
+    }
     const c = cellPath[idx]!;
     return [mesh.cellLon[c]!, mesh.cellLat[c]!];
   };
 
-  const backbone: Array<{ pt: [number, number]; hint: number }> = [
-    { pt: cellPt(0), hint: cellPath[0]! },
-  ];
+  const anchors: Array<Point2D> = [cellPt(0)];
+  const hints: number[] = [cellPath[0]!];
 
   for (let i = 0; i < cellPath.length - 1; i++) {
     const u = cellPath[i]!;
     const v = cellPath[i + 1]!;
     const pU = cellPt(i);
     const pV = cellPt(i + 1);
-    const via = findSafeSharedLandCrossing(state, u, v, pU, pV);
+    const via = findTerrainDeflectedLandCrossing(state, u, v, pU, pV);
     if (via) {
-      backbone.push({ pt: via, hint: u });
+      anchors.push(via);
+      hints.push(u);
     }
-    backbone.push({ pt: pV, hint: v });
+    anchors.push(pV);
+    hints.push(v);
   }
 
-  if (backbone.length <= 2) {
-    return Float32Array.from(backbone.flatMap((b) => b.pt));
-  }
+  // Smooth with centripetal Catmull-Rom (4 subdivisions per anchor span -> ~8 curve samples per cell step)
+  const spans = sampleCentripetalCatmullRomSpans(anchors, 4);
+  const out: number[] = [Math.fround(anchors[0]![0]), Math.fround(anchors[0]![1])];
 
-  // Gentle 1-pass Chaikin corner-cutting where shortcuts remain strictly on dry land
-  const smoothed: Array<[number, number]> = [backbone[0]!.pt];
-  for (let i = 1; i < backbone.length - 1; i++) {
-    const prev = smoothed[smoothed.length - 1]!;
-    const curr = backbone[i]!.pt;
-    const next = backbone[i + 1]!.pt;
-    const hint = backbone[i]!.hint;
+  for (let k = 0; k < spans.length; k++) {
+    const span = spans[k]!;
+    const hint = hints[k]!;
 
-    const q0: [number, number] = [
-      Math.fround(0.75 * prev[0] + 0.25 * curr[0]),
-      Math.fround(0.75 * prev[1] + 0.25 * curr[1]),
-    ];
-    const q1: [number, number] = [
-      Math.fround(0.75 * curr[0] + 0.25 * next[0]),
-      Math.fround(0.75 * curr[1] + 0.25 * next[1]),
-    ];
+    let spanDry = true;
+    for (let s = 0; s < span.length - 1; s++) {
+      const q0: Point2D = [Math.fround(span[s]![0]), Math.fround(span[s]![1])];
+      const q1: Point2D = [Math.fround(span[s + 1]![0]), Math.fround(span[s + 1]![1])];
+      if (!segmentStaysDryLand(state, q0, q1, hint)) {
+        spanDry = false;
+        break;
+      }
+    }
 
-    if (
-      segmentStaysDryLand(state, prev, q0, hint) &&
-      segmentStaysDryLand(state, q0, q1, hint) &&
-      segmentStaysDryLand(state, q1, next, hint)
-    ) {
-      smoothed.push(q0, q1);
+    if (spanDry) {
+      for (let s = 1; s < span.length; s++) {
+        out.push(Math.fround(span[s]![0]), Math.fround(span[s]![1]));
+      }
     } else {
-      smoothed.push(curr);
+      // Safe per-span linear fallback along verified dry-land segment `[anchors[k], anchors[k+1]]`
+      const a0 = anchors[k]!;
+      const a1 = anchors[k + 1]!;
+      if (segmentStaysDryLand(state, a0, a1, hint)) {
+        for (let s = 1; s <= 4; s++) {
+          const u = s / 4;
+          out.push(
+            Math.fround(a0[0] + (a1[0] - a0[0]) * u),
+            Math.fround(a0[1] + (a1[1] - a0[1]) * u),
+          );
+        }
+      } else {
+        out.push(Math.fround(a1[0]), Math.fround(a1[1]));
+      }
     }
   }
-  smoothed.push(backbone[backbone.length - 1]!.pt);
 
-  return Float32Array.from(smoothed.flat());
+  return Float32Array.from(out);
 }
 
 function buildSafeSeaCoordinates(
@@ -166,74 +218,121 @@ function buildSafeSeaCoordinates(
   const startEdge = getSharedVoronoiEdge(mesh, fromSettlement.cellId, firstOcean);
   const endEdge = getSharedVoronoiEdge(mesh, lastOcean, toSettlement.cellId);
 
-  const firstCenter: [number, number] = [mesh.cellLon[firstOcean]!, mesh.cellLat[firstOcean]!];
-  const lastCenter: [number, number] = [mesh.cellLon[lastOcean]!, mesh.cellLat[lastOcean]!];
+  const firstCenter: Point2D = [mesh.cellLon[firstOcean]!, mesh.cellLat[firstOcean]!];
+  const lastCenter: Point2D = [mesh.cellLon[lastOcean]!, mesh.cellLat[lastOcean]!];
 
-  const startCoast: [number, number] = startEdge
+  const fromHarborPt: Point2D = startEdge
     ? [
-        startEdge.midpoint[0] * 0.96 + firstCenter[0] * 0.04,
-        startEdge.midpoint[1] * 0.96 + firstCenter[1] * 0.04,
+        Math.fround(startEdge.midpoint[0] * 0.94 + firstCenter[0] * 0.06),
+        Math.fround(startEdge.midpoint[1] * 0.94 + firstCenter[1] * 0.06),
       ]
     : firstCenter;
 
-  const endCoast: [number, number] = endEdge
+  const toHarborPt: Point2D = endEdge
     ? [
-        endEdge.midpoint[0] * 0.96 + lastCenter[0] * 0.04,
-        endEdge.midpoint[1] * 0.96 + lastCenter[1] * 0.04,
+        Math.fround(endEdge.midpoint[0] * 0.94 + lastCenter[0] * 0.06),
+        Math.fround(endEdge.midpoint[1] * 0.94 + lastCenter[1] * 0.06),
       ]
     : lastCenter;
 
-  let oceanPts: Array<{ pt: [number, number]; hint: number }> = [
-    { pt: startCoast, hint: firstOcean },
-    { pt: firstCenter, hint: firstOcean },
-  ];
+  const oceanAnchors: Array<Point2D> = [fromHarborPt, firstCenter];
+  const oceanHints: number[] = [firstOcean, firstOcean];
 
   for (let i = 0; i < oceanPath.length - 1; i++) {
     const u = oceanPath[i]!;
     const v = oceanPath[i + 1]!;
+    const pU: Point2D = [mesh.cellLon[u]!, mesh.cellLat[u]!];
+    const pV: Point2D = [mesh.cellLon[v]!, mesh.cellLat[v]!];
     const edge = getSharedVoronoiEdge(mesh, u, v);
     if (edge) {
-      oceanPts.push({ pt: edge.midpoint, hint: u });
-    }
-    oceanPts.push({ pt: [mesh.cellLon[v]!, mesh.cellLat[v]!], hint: v });
-  }
-  oceanPts.push({ pt: endCoast, hint: lastOcean });
-
-  // 2 passes of ocean-verified Chaikin corner-cutting on interior ocean waypoints
-  for (let pass = 0; pass < 2; pass++) {
-    if (oceanPts.length <= 2) break;
-    const nextOceanPts: Array<{ pt: [number, number]; hint: number }> = [oceanPts[0]!];
-    for (let i = 1; i < oceanPts.length - 1; i++) {
-      const prev = nextOceanPts[nextOceanPts.length - 1]!;
-      const curr = oceanPts[i]!;
-      const next = oceanPts[i + 1]!;
-
-      const q0: [number, number] = [
-        0.75 * prev.pt[0] + 0.25 * curr.pt[0],
-        0.75 * prev.pt[1] + 0.25 * curr.pt[1],
+      const cand: Point2D = [
+        Math.fround(edge.midpoint[0] * 0.72 + (pU[0] + pV[0]) * 0.5 * 0.28),
+        Math.fround(edge.midpoint[1] * 0.72 + (pU[1] + pV[1]) * 0.5 * 0.28),
       ];
-      const q1: [number, number] = [
-        0.75 * curr.pt[0] + 0.25 * next.pt[0],
-        0.75 * curr.pt[1] + 0.25 * next.pt[1],
-      ];
-
-      if (
-        segmentStaysOcean(state, prev.pt, q0, curr.hint) &&
-        segmentStaysOcean(state, q0, q1, curr.hint) &&
-        segmentStaysOcean(state, q1, next.pt, next.hint)
+      if (segmentStaysOcean(state, pU, cand, u) && segmentStaysOcean(state, cand, pV, v)) {
+        oceanAnchors.push(cand);
+        oceanHints.push(u);
+      } else if (
+        segmentStaysOcean(state, pU, edge.midpoint, u) &&
+        segmentStaysOcean(state, edge.midpoint, pV, v)
       ) {
-        nextOceanPts.push({ pt: q0, hint: curr.hint }, { pt: q1, hint: curr.hint });
-      } else {
-        nextOceanPts.push(curr);
+        oceanAnchors.push([Math.fround(edge.midpoint[0]), Math.fround(edge.midpoint[1])]);
+        oceanHints.push(u);
       }
     }
-    nextOceanPts.push(oceanPts[oceanPts.length - 1]!);
-    oceanPts = nextOceanPts;
+    oceanAnchors.push(pV);
+    oceanHints.push(v);
+  }
+  oceanAnchors.push(toHarborPt);
+  oceanHints.push(lastOcean);
+
+  const spans = sampleCentripetalCatmullRomSpans(oceanAnchors, 5);
+  const fullCoords: number[] = [];
+
+  const fromSettlementPt: Point2D = [
+    Math.fround(fromSettlement.lon),
+    Math.fround(fromSettlement.lat),
+  ];
+  if (
+    segmentStaysHarborOrOcean(
+      state,
+      fromSettlementPt,
+      fromHarborPt,
+      fromSettlement.cellId,
+      fromSettlement.cellId,
+    )
+  ) {
+    fullCoords.push(fromSettlementPt[0], fromSettlementPt[1]);
   }
 
-  const fullCoords: number[] = [];
-  for (const item of oceanPts) {
-    fullCoords.push(item.pt[0], item.pt[1]);
+  fullCoords.push(Math.fround(oceanAnchors[0]![0]), Math.fround(oceanAnchors[0]![1]));
+
+  for (let k = 0; k < spans.length; k++) {
+    const span = spans[k]!;
+    const hint = oceanHints[k]!;
+
+    let spanSafe = true;
+    for (let s = 0; s < span.length - 1; s++) {
+      const q0: Point2D = [Math.fround(span[s]![0]), Math.fround(span[s]![1])];
+      const q1: Point2D = [Math.fround(span[s + 1]![0]), Math.fround(span[s + 1]![1])];
+      if (!segmentStaysOcean(state, q0, q1, hint)) {
+        spanSafe = false;
+        break;
+      }
+    }
+
+    if (spanSafe) {
+      for (let s = 1; s < span.length; s++) {
+        fullCoords.push(Math.fround(span[s]![0]), Math.fround(span[s]![1]));
+      }
+    } else {
+      const a0 = oceanAnchors[k]!;
+      const a1 = oceanAnchors[k + 1]!;
+      if (segmentStaysOcean(state, a0, a1, hint)) {
+        for (let s = 1; s <= 5; s++) {
+          const u = s / 5;
+          fullCoords.push(
+            Math.fround(a0[0] + (a1[0] - a0[0]) * u),
+            Math.fround(a0[1] + (a1[1] - a0[1]) * u),
+          );
+        }
+      } else {
+        fullCoords.push(Math.fround(a1[0]), Math.fround(a1[1]));
+      }
+    }
+  }
+
+  const toSettlementPt: Point2D = [Math.fround(toSettlement.lon), Math.fround(toSettlement.lat)];
+  if (
+    segmentStaysHarborOrOcean(
+      state,
+      toHarborPt,
+      toSettlementPt,
+      toSettlement.cellId,
+      lastOcean,
+    )
+  ) {
+    fullCoords.push(toSettlementPt[0], toSettlementPt[1]);
   }
 
   return Float32Array.from(fullCoords);
@@ -493,7 +592,7 @@ export function generateRoutes(state: WorldState): void {
   let nextRouteId = routes.reduce((m, r) => Math.max(m, r.id), 0) + 1;
 
   const riverThreshold =
-    Math.min(26, Math.max(9.5, 13.5 * Math.pow(mesh.cellCount / 4000, -0.22))) * 1.5;
+    Math.min(26, Math.max(11.5, 13.5 * Math.pow(mesh.cellCount / 4000, -0.10))) * 1.5;
 
   const existingRoadEdges = new Set<string>();
   const existingSeaEdges = new Set<string>();
@@ -534,7 +633,6 @@ export function generateRoutes(state: WorldState): void {
   }
 
   // 1. Land road network with strong valley/pass trunk bundling
-  // Process capitals & provincial seats first so primary royal highways establish trunks
   const tierRank = (t: Settlement['administrativeTier']): number =>
     t === 'capital' ? 3 : t === 'provincial' ? 2 : t === 'municipal' ? 1 : 0;
   const orderedSettlements = [...settlements].sort(
@@ -608,7 +706,9 @@ export function generateRoutes(state: WorldState): void {
   }
 
   // 2. Authentic Ocean A* Sea Lanes between harbor-capable coastal settlements
-  const harbors = orderedSettlements.filter((s) => getAdjacentOceanCells(state, s.cellId).length > 0);
+  const harbors = orderedSettlements.filter(
+    (s) => getAdjacentOceanCells(state, s.cellId).length > 0,
+  );
   let seaRouteCount = 0;
   const maxSeaRoutes = 10;
 
@@ -636,7 +736,6 @@ export function generateRoutes(state: WorldState): void {
       const seaResult = findSeaPath(state, a, b, existingSeaEdges);
       if (!seaResult || seaResult.oceanPath.length === 0) continue;
 
-      // Skip absurd maritime detours around an entire continent when a short overland road already connects them
       const landDist = shortestLandNetworkDistance(landNetworkAdj, a.id, b.id);
       if (Number.isFinite(landDist) && seaResult.lengthMeters > landDist * 4.0) {
         continue;
