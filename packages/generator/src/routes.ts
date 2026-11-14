@@ -231,11 +231,10 @@ function buildSafeSeaCoordinates(
     oceanPts = nextOceanPts;
   }
 
-  const fullCoords: number[] = [fromSettlement.lon, fromSettlement.lat];
+  const fullCoords: number[] = [];
   for (const item of oceanPts) {
     fullCoords.push(item.pt[0], item.pt[1]);
   }
-  fullCoords.push(toSettlement.lon, toSettlement.lat);
 
   return Float32Array.from(fullCoords);
 }
