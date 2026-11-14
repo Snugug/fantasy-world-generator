@@ -444,8 +444,9 @@ export class MapRenderer {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
     const visibleCoords = this.camera.visibleTiles(16);
-    const resolvedTiles: Array<{ coord: TileCoord; gpu: GpuTileEntry }> = [];
-    const seenFallbackKeys = new Set<string>();
+    const resolvedSlots: Array<{ slotCoord: TileCoord; dataCoord: TileCoord; gpu: GpuTileEntry }> = [];
+    const resolvedSymbols: Array<{ coord: TileCoord; gpu: GpuTileEntry }> = [];
+    const seenSymbolKeys = new Set<string>();
 
     for (const coord of visibleCoords) {
       if (!this.tileCache.has(coord)) {
@@ -457,10 +458,15 @@ export class MapRenderer {
       }
       const resolved = this.tileCache.getOrAncestorFallback(coord);
       if (resolved) {
+        resolvedSlots.push({
+          slotCoord: coord,
+          dataCoord: resolved.coord,
+          gpu: resolved.entry,
+        });
         const rk = tileKey(resolved.coord);
-        if (!seenFallbackKeys.has(rk)) {
-          seenFallbackKeys.add(rk);
-          resolvedTiles.push({ coord: resolved.coord, gpu: resolved.entry });
+        if (!seenSymbolKeys.has(rk)) {
+          seenSymbolKeys.add(rk);
+          resolvedSymbols.push({ coord: resolved.coord, gpu: resolved.entry });
         }
       }
     }
@@ -507,14 +513,35 @@ export class MapRenderer {
       this.applyUniformMap(prog, this.style.globals);
       this.applyUniformMap(prog, layer.uniforms);
 
-      for (const { coord, gpu } of resolvedTiles) {
-        const mat = this.camera.computeTileMatrix(coord, 4096);
-        gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
-        gl.uniform3f(gl.getUniformLocation(prog, 'u_tileCoord'), coord.z, coord.x, coord.y);
-        this.drawLayerForTile(prog, layer, gpu);
+      const scissorCap = gl.SCISSOR_TEST ?? 0x0c11;
+      if (layer.primitive === 'symbol') {
+        gl.disable?.(scissorCap);
+        for (const { coord, gpu } of resolvedSymbols) {
+          const mat = this.camera.computeTileMatrix(coord, 4096);
+          gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
+          gl.uniform3f(gl.getUniformLocation(prog, 'u_tileCoord'), coord.z, coord.x, coord.y);
+          this.drawLayerForTile(prog, layer, gpu);
+        }
+      } else {
+        gl.enable?.(scissorCap);
+        for (const { slotCoord, dataCoord, gpu } of resolvedSlots) {
+          const [sx, sy, sw, sh] = this.camera.computeTileScissorRect(slotCoord, width, height);
+          if (sw <= 0 || sh <= 0) continue;
+          gl.scissor?.(sx, sy, sw, sh);
+          const mat = this.camera.computeTileMatrix(dataCoord, 4096);
+          gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
+          gl.uniform3f(
+            gl.getUniformLocation(prog, 'u_tileCoord'),
+            dataCoord.z,
+            dataCoord.x,
+            dataCoord.y,
+          );
+          this.drawLayerForTile(prog, layer, gpu);
+        }
       }
     }
 
+    gl.disable?.(gl.SCISSOR_TEST ?? 0x0c11);
     gl.disable?.(gl.STENCIL_TEST ?? 0x0b90);
 
     if (activePostPasses.length > 0) {

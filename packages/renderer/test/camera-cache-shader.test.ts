@@ -88,6 +88,17 @@ describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
     expect(cam.centerLat).toBeCloseTo(44, 5);
     expect(cam.zoom).toBeGreaterThanOrEqual(1);
     expect(cam.zoom).toBeLessThanOrEqual(18);
+
+    // Adjacent tile scissor rects form an exact gap-free, overlap-free integer pixel partition
+    const [xA, yA, wA, hA] = cam.computeTileScissorRect({ z: 4, x: 8, y: 5 }, 1440, 900);
+    const [xB, yB, _wB, hB] = cam.computeTileScissorRect({ z: 4, x: 9, y: 5 }, 1440, 900);
+    const [xC, yC, wC, hC] = cam.computeTileScissorRect({ z: 4, x: 8, y: 6 }, 1440, 900);
+    expect(xA + wA).toBe(xB);
+    expect(yA).toBe(yB);
+    expect(hA).toBe(hB);
+    expect(yC + hC).toBe(yA);
+    expect(xC).toBe(xA);
+    expect(wC).toBe(wA);
   });
 
   it('evicts least-recently-used tiles and resolves parent ancestor fallback while zooming', () => {

@@ -42,6 +42,7 @@ export function layoutTileSymbols(
     if (!name) continue;
     const pt = f.geometry[0] as [number, number] | undefined;
     if (!pt) continue;
+    const inTileBounds = pt[0] >= 0 && pt[0] < 4096 && pt[1] >= 0 && pt[1] < 4096;
 
     if (f.tags?.minZoom !== undefined && tileZoom < Number(f.tags.minZoom)) continue;
     if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
@@ -73,6 +74,7 @@ export function layoutTileSymbols(
       };
       if (collisionTree.collides(box)) continue;
       collisionTree.insert(box);
+      if (!inTileBounds) continue;
 
       let cursorX = -totalAdvance * 0.5;
       const baselineY = fontSize * 0.34;
@@ -122,7 +124,7 @@ export function layoutTileSymbols(
       collisionTree.insert(iconBox);
 
       const markerGlyph = atlas.glyphs[category >= 4 ? CAPITAL_ICON_CHAR : BURG_ICON_CHAR];
-      if (markerGlyph) {
+      if (markerGlyph && inTileBounds) {
         verts.push(
           pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, category,
           pt[0], pt[1], halfIcon, -halfIcon, markerGlyph.u1, markerGlyph.v0, iconSize, haloWidth, priority, category,
@@ -155,6 +157,7 @@ export function layoutTileSymbols(
 
     if (collisionTree.collides(labelBox)) continue;
     collisionTree.insert(labelBox);
+    if (!inTileBounds) continue;
 
     let cursorX = -totalAdvance * 0.5;
     for (const ch of name) {

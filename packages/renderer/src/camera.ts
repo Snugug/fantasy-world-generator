@@ -131,4 +131,30 @@ export class ViewportCamera {
       tx, ty, 0, 1,
     ]);
   }
+
+  computeTileScissorRect(
+    coord: TileCoord,
+    fbWidth: number,
+    fbHeight: number,
+  ): [number, number, number, number] {
+    const wp = this.worldPixels();
+    const tileScale = 2 ** coord.z;
+    const [cx, cy] = lonLatToMercatorNormalized(this.centerLon, this.centerLat);
+
+    const edgeFbX = (gridX: number): number => {
+      const screenX = (gridX / tileScale - cx) * wp + this.widthPx * 0.5;
+      return Math.round((screenX / this.widthPx) * fbWidth);
+    };
+    const edgeFbY = (gridY: number): number => {
+      const screenY = (gridY / tileScale - cy) * wp + this.heightPx * 0.5;
+      return Math.round((1 - screenY / this.heightPx) * fbHeight);
+    };
+
+    const x0 = Math.max(0, Math.min(fbWidth, edgeFbX(coord.x)));
+    const x1 = Math.max(0, Math.min(fbWidth, edgeFbX(coord.x + 1)));
+    const y0 = Math.max(0, Math.min(fbHeight, edgeFbY(coord.y + 1)));
+    const y1 = Math.max(0, Math.min(fbHeight, edgeFbY(coord.y)));
+
+    return [x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
+  }
 }

@@ -9,15 +9,11 @@ layout(location = 1) out vec4 outAux;
 
 void main() {
   float h = min(0.0, texture(u_terrainTex, v_texUv).r);
-  float depth = clamp(-h / 3400.0, 0.0, 1.0);
-
-  vec3 shelf = vec3(0.49, 0.70, 0.88);
-  vec3 midOcean = vec3(0.28, 0.49, 0.73);
-  vec3 abyss = vec3(0.18, 0.33, 0.55);
-
-  vec3 col = depth < 0.35
-    ? mix(shelf, midOcean, depth / 0.35)
-    : mix(midOcean, abyss, (depth - 0.35) / 0.65);
+  // Subtle near-shore continental shelf brightening (< 450m depth) fading smoothly into backgroundColor
+  float nearShore = 1.0 - smoothstep(0.0, 480.0, -h);
+  vec3 abyss = vec3(0.22, 0.39, 0.62);
+  vec3 shelf = vec3(0.34, 0.56, 0.78);
+  vec3 col = mix(abyss, shelf, nearShore * 0.65);
 
   outColor = vec4(col, u_layerOpacity);
   outAux = vec4(0.0, 0.0, 0.0, 0.0);
@@ -128,13 +124,16 @@ void main() {
   vec3 col = scene.rgb;
 
   if (aux.g < 0.5) {
-    // Subtle luminous turquoise-azure coastal shelf glow around islands & bays
+    // Concentric FMG bathymetric coastal shelf bands hugging actual vector coastlines & islands
     float dpr = max(u_pixelRatio, 1.0);
     vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
-    float nearLand = sampleLandRing(v_uv, px, 4.0 * dpr);
-    float midLand = sampleLandRing(v_uv, px, 11.0 * dpr);
-    float waterMask = smoothstep(0.2, 0.55, col.b - col.r * 0.5);
-    col = mix(col, vec3(0.58, 0.80, 0.94), (nearLand * 0.28 + midLand * 0.14) * waterMask);
+    float r1 = sampleLandRing(v_uv, px, 3.5 * dpr);
+    float r2 = sampleLandRing(v_uv, px, 9.0 * dpr);
+    float r3 = sampleLandRing(v_uv, px, 17.0 * dpr);
+    float r4 = sampleLandRing(v_uv, px, 27.0 * dpr);
+    float waterMask = smoothstep(0.15, 0.45, col.b - col.r * 0.5);
+    float shelfFactor = (r1 * 0.30 + r2 * 0.22 + r3 * 0.14 + r4 * 0.08) * waterMask;
+    col = mix(col, vec3(0.60, 0.82, 0.95), clamp(shelfFactor, 0.0, 0.72));
   }
 
   fragColor = vec4(col, 1.0);
