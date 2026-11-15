@@ -1,12 +1,39 @@
 import type { WorldState } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
+import {
+  generateWorld,
+  recomputeWorldClimate,
+  rescaleWorldState,
+  rotateWorldState,
+} from '@fantasy-maps/generator';
 import { SpatialQueryEngine, TilePipeline } from '@fantasy-maps/tiles';
-import type { WorkerRequest, WorkerResponse } from './protocol.js';
+import type { WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 
 let currentState: WorldState | null = null;
 let tilePipeline: TilePipeline | null = null;
 let spatialIndex: SpatialQueryEngine | null = null;
 let minActiveEpoch = 0;
+
+function postGenerated(
+  requestId: number,
+  mode: WorkerGenerationMode,
+  state: WorldState,
+  pipeline: TilePipeline,
+): void {
+  const response: WorkerResponse = {
+    type: 'generated',
+    requestId,
+    mode,
+    summary: {
+      meta: state.meta,
+      polities: state.polities,
+      settlements: state.settlements,
+      riverCount: state.rivers.length,
+      routeCount: state.routes.length,
+      glyphAtlas: pipeline.glyphAtlas,
+    },
+  };
+  self.postMessage(response);
+}
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
@@ -20,20 +47,47 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       currentState = generateWorld({ worldSeed: msg.worldSeed, ...msg.params });
       tilePipeline = new TilePipeline(currentState);
       spatialIndex = new SpatialQueryEngine(currentState);
+      postGenerated(msg.requestId, 'generate', currentState, tilePipeline);
+      return;
+    }
 
-      const response: WorkerResponse = {
-        type: 'generated',
-        requestId: msg.requestId,
-        summary: {
-          meta: currentState.meta,
-          polities: currentState.polities,
-          settlements: currentState.settlements,
-          riverCount: currentState.rivers.length,
-          routeCount: currentState.routes.length,
-          glyphAtlas: tilePipeline.glyphAtlas,
-        },
-      };
-      self.postMessage(response);
+    if (msg.type === 'rescale' || msg.type === 'recomputeClimate' || msg.type === 'rotate') {
+      if (!currentState) {
+        if (msg.type === 'rescale') {
+          currentState = generateWorld({ worldSeed: 2026, mapWidthKm: msg.mapWidthKm });
+        } else if (msg.type === 'recomputeClimate') {
+          currentState = generateWorld({
+            worldSeed: 2026,
+            climateBand: msg.climateBand,
+            temperatureOffsetC: msg.temperatureOffsetC,
+          });
+        } else {
+          currentState = generateWorld({
+            worldSeed: 2026,
+            rotationQuarterTurns: msg.quarterTurnsCw ?? 1,
+          });
+        }
+        tilePipeline = new TilePipeline(currentState);
+        spatialIndex = new SpatialQueryEngine(currentState);
+        postGenerated(msg.requestId, msg.type, currentState, tilePipeline);
+        return;
+      }
+
+      const reusableAtlas = tilePipeline?.glyphAtlas;
+      if (msg.type === 'rescale') {
+        rescaleWorldState(currentState, msg.mapWidthKm);
+      } else if (msg.type === 'recomputeClimate') {
+        recomputeWorldClimate(currentState, {
+          climateBand: msg.climateBand,
+          temperatureOffsetC: msg.temperatureOffsetC,
+        });
+      } else {
+        rotateWorldState(currentState, msg.quarterTurnsCw ?? 1);
+      }
+
+      tilePipeline = new TilePipeline(currentState, reusableAtlas);
+      spatialIndex = new SpatialQueryEngine(currentState);
+      postGenerated(msg.requestId, msg.type, currentState, tilePipeline);
       return;
     }
 

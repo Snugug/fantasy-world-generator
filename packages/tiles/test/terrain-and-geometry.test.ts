@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lonLatToTileXY } from '@fantasy-maps/core';
+import { lonLatToMercatorNormalized, lonLatToTileXY } from '@fantasy-maps/core';
 import { generateWorld } from '@fantasy-maps/generator';
 import {
   buildTerrainFieldTile,
@@ -199,14 +199,64 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     const downEndScalarA = downstreamTile.vertices[4 * 10 + 8]!;
 
     expect(upStartScalarA).toBeCloseTo(0.8, 4);
-    expect(upMidScalarA).toBeGreaterThan(upStartScalarA);
-    expect(upEndScalarA).toBeGreaterThan(upMidScalarA);
+    expect(upMidScalarA).toBeCloseTo(0.8 + (80 - 0.8) * 0.25, 4);
+    expect(upEndScalarA).toBeCloseTo(0.8 + (80 - 0.8) * 0.5, 4);
     expect(downStartScalarA).toBeCloseTo(upEndScalarA, 4);
     expect(downEndScalarA).toBeCloseTo(80, 4);
 
-    // Also verify end-to-end TilePipeline uses lineMetrics so river vertices taper upstream -> downstream
+    // Verify world-geojson splits rivers into seamless <=6-vertex sub-reaches with monotonic downstream discharge
     const world = generateWorld({ worldSeed: 55, targetCellCount: 1600, polityCount: 4, settlementCount: 20 });
     expect(world.rivers.length).toBeGreaterThan(0);
+    const sources = buildWorldGeoJsonSources(world);
+    expect(sources.rivers.features.length).toBeGreaterThan(world.rivers.length);
+
+    const reachesByRiverId = new Map<number, GeoJSON.Feature[]>();
+    for (const feat of sources.rivers.features) {
+      const rid = Number(feat.id);
+      const list = reachesByRiverId.get(rid) ?? [];
+      list.push(feat);
+      reachesByRiverId.set(rid, list);
+
+      const coords = (feat.geometry as GeoJSON.LineString).coordinates;
+      expect(coords.length).toBeGreaterThanOrEqual(2);
+      expect(coords.length).toBeLessThanOrEqual(6);
+      const scalarA = Number(feat.properties?.scalarA);
+      const scalarB = Number(feat.properties?.scalarB);
+      expect(feat.properties?.isTaperedRiver).toBe(1);
+      expect(feat.properties?.category).toBe(1);
+      expect(scalarA).toBeGreaterThanOrEqual(scalarB - 1e-6);
+    }
+
+    let checkedMultiReachRivers = 0;
+    for (const r of world.rivers) {
+      const reaches = reachesByRiverId.get(r.id) ?? [];
+      expect(reaches.length).toBeGreaterThanOrEqual(1);
+      if (reaches.length >= 2) {
+        checkedMultiReachRivers++;
+        for (let k = 0; k < reaches.length - 1; k++) {
+          const prevCoords = (reaches[k]!.geometry as GeoJSON.LineString).coordinates;
+          const nextCoords = (reaches[k + 1]!.geometry as GeoJSON.LineString).coordinates;
+          const prevEnd = prevCoords[prevCoords.length - 1]!;
+          const nextStart = nextCoords[0]!;
+          // Seamless shared endpoint coordinate and continuous discharge at confluence/reach boundary
+          expect(nextStart[0]).toBeCloseTo(prevEnd[0]!, 6);
+          expect(nextStart[1]).toBeCloseTo(prevEnd[1]!, 6);
+          expect(Number(reaches[k + 1]!.properties?.scalarB)).toBeCloseTo(
+            Number(reaches[k]!.properties?.scalarA),
+            5,
+          );
+        }
+        // Headwater discharge is strictly narrower than downstream mouth discharge on growing rivers
+        const firstB = Number(reaches[0]!.properties?.scalarB);
+        const lastA = Number(reaches[reaches.length - 1]!.properties?.scalarA);
+        if (r.dischargeAtVertex[r.dischargeAtVertex.length - 1]! > r.dischargeAtVertex[0]! + 0.1) {
+          expect(lastA).toBeGreaterThan(firstB);
+        }
+      }
+    }
+    expect(checkedMultiReachRivers).toBeGreaterThan(0);
+
+    // Also verify end-to-end TilePipeline uses lineMetrics so river vertices taper upstream -> downstream
     const pipeline = new TilePipeline(world);
     const river = world.rivers.find((r) => r.dischargeAtVertex[r.dischargeAtVertex.length - 1]! > r.dischargeAtVertex[0]! + 1) ?? world.rivers[0]!;
     const tileCoord = lonLatToTileXY(river.coordinates[0]!, river.coordinates[1]!, 4);
@@ -507,6 +557,30 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     expect(teleFeat).toBeDefined();
     expect(teleFeat?.properties).toEqual({ category: 7, scalarA: 12, scalarB: 0 });
 
+    // Teleportation also emits 28-vertex Mercator-round hub circles (category === 8) around linked settlements
+    const hubCircles = sources.teleportation.features.filter((f) => f.properties?.category === 8);
+    expect(hubCircles.length).toBeGreaterThanOrEqual(2);
+    const s0Hub = hubCircles.find((f) => f.id === 200_000 + s0.id);
+    const s1Hub = hubCircles.find((f) => f.id === 200_000 + s1.id);
+    expect(s0Hub).toBeDefined();
+    expect(s1Hub).toBeDefined();
+    expect(s0Hub?.properties).toEqual({ category: 8, scalarA: 1, scalarB: 1 });
+
+    const ringCoords = (s0Hub!.geometry as GeoJSON.LineString).coordinates;
+    expect(ringCoords.length).toBe(28);
+    expect(ringCoords[0]![0]).toBeCloseTo(ringCoords[27]![0]!, 8);
+    expect(ringCoords[0]![1]).toBeCloseTo(ringCoords[27]![1]!, 8);
+
+    // Check Web Mercator circularity around (s0.lon, s0.lat)
+    const [cx, cy] = lonLatToMercatorNormalized(s0.lon, s0.lat);
+    const mercRadii = ringCoords.slice(0, 27).map((pt) => {
+      const [px, py] = lonLatToMercatorNormalized(pt[0]!, pt[1]!);
+      return Math.hypot(px - cx, py - cy);
+    });
+    const minMercR = Math.min(...mercRadii);
+    const maxMercR = Math.max(...mercRadii);
+    expect(maxMercR / minMercR).toBeLessThan(1.005);
+
     const pipeline = new TilePipeline(world);
     const tileCoord = lonLatToTileXY(s0.lon, s0.lat, 5);
     const { payload } = pipeline.getTile(tileCoord);
@@ -517,5 +591,12 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     expect(payload.lines.airships!.vertices[7]).toBe(6);
     expect(payload.lines.teleportation!.vertices.length).toBeGreaterThan(0);
     expect(payload.lines.teleportation!.vertices[7]).toBe(7);
+    const teleCategories = new Set<number>();
+    const tv = payload.lines.teleportation!.vertices;
+    for (let i = 7; i < tv.length; i += 10) {
+      teleCategories.add(tv[i]!);
+    }
+    expect(teleCategories.has(7)).toBe(true);
+    expect(teleCategories.has(8)).toBe(true);
   });
 });

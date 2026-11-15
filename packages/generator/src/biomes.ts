@@ -62,19 +62,27 @@ export function classifyWhittakerBiome(
     return precipMm < 260 ? TUNDRA_IDX : BIOME_INDEX['boreal-forest'];
   }
 
-  // Temperate (8.0 <= tempMeanC < 19.0)
-  if (tempMeanC < 19.0) {
-    if (precipMm < 260) return BIOME_INDEX['desert'];
-    if (precipMm < 520) return BIOME_INDEX['temperate-grassland'];
-    if (precipMm < 820 && tempMeanC > 12) return BIOME_INDEX['mediterranean-scrub'];
-    if (precipMm > 1800) return BIOME_INDEX['temperate-rainforest'];
+  // Alluvial / riparian groundwater moisture bonus along perennial river corridors
+  const riparianBonus =
+    runoffFlux > 6 ? Math.min(165, (Math.sqrt(runoffFlux) - Math.sqrt(6)) * 28) : 0;
+  const effPrecip = precipMm + riparianBonus;
+
+  // Köppen-Whittaker PET aridity boundary for true desert (BW) vs semi-arid steppe/savanna (BS)
+  const desertThresholdMm = Math.min(210, 82 + 5.2 * Math.max(0, tempMeanC));
+
+  // Temperate & Cool-Subtropical (8.0 <= tempMeanC < 19.5)
+  if (tempMeanC < 19.5) {
+    if (effPrecip < desertThresholdMm) return BIOME_INDEX['desert'];
+    if (effPrecip < 500) return BIOME_INDEX['temperate-grassland'];
+    if (effPrecip < 820 && tempMeanC > 12) return BIOME_INDEX['mediterranean-scrub'];
+    if (effPrecip > 1800) return BIOME_INDEX['temperate-rainforest'];
     return BIOME_INDEX['temperate-deciduous-forest'];
   }
 
-  // Tropical / Subtropical (>= 19.0°C)
-  if (precipMm < 300) return BIOME_INDEX['desert'];
-  if (precipMm < 900) return BIOME_INDEX['savanna'];
-  if (precipMm < 1850) return BIOME_INDEX['tropical-seasonal-forest'];
+  // Warm Subtropical / Tropical (>= 19.5°C)
+  if (effPrecip < desertThresholdMm) return BIOME_INDEX['desert'];
+  if (effPrecip < 860) return BIOME_INDEX['savanna'];
+  if (effPrecip < 1780) return BIOME_INDEX['tropical-seasonal-forest'];
   return BIOME_INDEX['tropical-rainforest'];
 }
 

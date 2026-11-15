@@ -190,7 +190,6 @@ export type CartographicOverlayId =
   | 'borders'
   | 'biomes'
   | 'terrain'
-  | 'rivers'
   | 'routes'
   | 'labels'
   | 'trains'
@@ -238,14 +237,6 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayTerrain',
     testId: 'overlay-toggle-terrain',
     layerIds: ['terrain'],
-  },
-  {
-    id: 'rivers',
-    label: 'Rivers & Lakes',
-    inputId: 'overlay-toggle-rivers',
-    inputName: 'overlayRivers',
-    testId: 'overlay-toggle-rivers',
-    layerIds: ['rivers'],
   },
   {
     id: 'routes',
@@ -338,6 +329,7 @@ export interface StudioUrlParams {
   template?: LandmassTemplate;
   formatId?: MapFormatId;
   orientation?: MapOrientation;
+  rotationQuarterTurns?: 0 | 1 | 2 | 3;
   mapWidthKm?: number;
   climateBand?: ClimateBandId;
   temperatureOffsetC?: number;
@@ -389,6 +381,12 @@ export function parseStudioUrlParams(search: string): StudioUrlParams {
   const orientRaw = params.get('orient');
   if (orientRaw && VALID_ORIENTATIONS.has(orientRaw)) {
     out.orientation = orientRaw as MapOrientation;
+  }
+
+  const rotRaw = params.get('rot');
+  if (rotRaw === '0' || rotRaw === '1' || rotRaw === '2' || rotRaw === '3') {
+    out.rotationQuarterTurns = Number(rotRaw) as 0 | 1 | 2 | 3;
+    out.orientation = out.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
   }
 
   const widthRaw = params.get('width');
@@ -484,6 +482,9 @@ export function serializeStudioUrlParams(state: StudioUrlParams): string {
   }
   if (state.orientation && VALID_ORIENTATIONS.has(state.orientation)) {
     params.set('orient', state.orientation);
+  }
+  if (state.rotationQuarterTurns === 2 || state.rotationQuarterTurns === 3) {
+    params.set('rot', String(state.rotationQuarterTurns));
   }
   if (state.mapWidthKm !== undefined && Number.isFinite(state.mapWidthKm)) {
     params.set('width', String(Math.round(state.mapWidthKm)));

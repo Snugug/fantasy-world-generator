@@ -15,13 +15,16 @@
   <div class="left-rail">
     <div data-testid="left-dock" class="left-dock studio-scroller">
       <GeneratorPanel {store} />
-      <StyleAndLayersPanel {store} />
     </div>
 
     <div data-testid="bottom-left-hud" class="bottom-left-hud">
       <FeatureInspector {store} />
       <ScaleHud {store} />
     </div>
+  </div>
+
+  <div data-testid="bottom-right-dock" class="bottom-right-dock">
+    <StyleAndLayersPanel {store} />
   </div>
 </main>
 
@@ -63,6 +66,17 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    pointer-events: none;
+  }
+
+  .bottom-right-dock {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     pointer-events: none;
   }
 </style>

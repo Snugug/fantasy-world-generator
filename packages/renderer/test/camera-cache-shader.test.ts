@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { lonLatToTileLocal, lonLatToTileXY, offsetLonLatMeters } from '@fantasy-maps/core';
+import {
+  lonLatToMercatorNormalized,
+  lonLatToTileLocal,
+  lonLatToTileXY,
+  mercatorNormalizedToLonLat,
+  offsetLonLatMeters,
+} from '@fantasy-maps/core';
 import {
   compileGuardedProgram,
   getDefaultShadersForPrimitive,
@@ -8,6 +14,7 @@ import {
   TileGpuCache,
   tileKey,
   ViewportCamera,
+  type ViewportInsets,
 } from '../src/index.js';
 
 describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
@@ -88,6 +95,32 @@ describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
     expect(cam.centerLat).toBeCloseTo(44, 5);
     expect(cam.zoom).toBeGreaterThanOrEqual(1);
     expect(cam.zoom).toBeLessThanOrEqual(18);
+
+    // fitBoundsInInsets frames bounds centered inside asymmetric UI insets (e.g. open left sidebar + top bar)
+    const testBounds = { minLon: 2, minLat: 42, maxLon: 8, maxLat: 46 };
+    const insets: ViewportInsets = { top: 76, right: 24, bottom: 28, left: 364 };
+    cam.fitBoundsInInsets(testBounds, insets);
+    const availW = cam.widthPx - insets.left - insets.right;
+    const availH = cam.heightPx - insets.top - insets.bottom;
+    const visualCenterX = insets.left + availW * 0.5;
+    const visualCenterY = insets.top + availH * 0.5;
+    const [nx0, ny1] = lonLatToMercatorNormalized(testBounds.minLon, testBounds.minLat);
+    const [nx1, ny0] = lonLatToMercatorNormalized(testBounds.maxLon, testBounds.maxLat);
+    const [expectedMidLon, expectedMidLat] = mercatorNormalizedToLonLat(
+      (nx0 + nx1) * 0.5,
+      (ny0 + ny1) * 0.5,
+    );
+    const [framedMidLon, framedMidLat] = cam.screenToLonLat(visualCenterX, visualCenterY);
+    expect(framedMidLon).toBeCloseTo(expectedMidLon, 5);
+    expect(framedMidLat).toBeCloseTo(expectedMidLat, 5);
+    // Because left > right and top > bottom, viewport center is shifted west and north of bounds midpoint
+    expect(cam.centerLon).toBeLessThan(expectedMidLon);
+    expect(cam.centerLat).toBeGreaterThan(expectedMidLat);
+
+    // Symmetric default insets (24px each side) center directly on the Mercator midpoint
+    cam.fitBoundsInInsets(testBounds);
+    expect(cam.centerLon).toBeCloseTo(expectedMidLon, 5);
+    expect(cam.centerLat).toBeCloseTo(expectedMidLat, 5);
 
     // centerAt updates centerLon/centerLat while preserving current zoom when zoom is omitted
     const preservedZoom = cam.zoom;

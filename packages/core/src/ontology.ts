@@ -214,6 +214,7 @@ export interface Route {
   surface: LandRouteSurface | null;
   cellPath: Uint32Array;
   coordinates: Float32Array;
+  lengthMeters?: number;
   fromSettlementId: number;
   toSettlementId: number;
   traffic: {

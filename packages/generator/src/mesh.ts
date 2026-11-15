@@ -1,11 +1,69 @@
 import { Delaunay } from 'd3-delaunay';
 import {
   createPrng,
+  decomposeAspectId,
   deriveSeed,
+  getFormatLandscapeRatio,
+  lonLatToMercatorNormalized,
+  mercatorNormalizedToLonLat,
+  type GeoBounds,
   type LandmassTemplate,
   type MeshGraph,
   type WorldMeta,
 } from '@fantasy-maps/core';
+
+export function rotateSheetUvCw(
+  u: number,
+  v: number,
+  rot: 0 | 1 | 2 | 3,
+): [number, number] {
+  switch (rot) {
+    case 0:
+      return [u, v];
+    case 1:
+      return [v, 1 - u];
+    case 2:
+      return [1 - u, 1 - v];
+    case 3:
+      return [1 - v, u];
+  }
+}
+
+export function invertSheetUvRotation(
+  su: number,
+  sv: number,
+  rot: 0 | 1 | 2 | 3,
+): [number, number] {
+  switch (rot) {
+    case 0:
+      return [su, sv];
+    case 1:
+      return [1 - sv, su];
+    case 2:
+      return [1 - su, 1 - sv];
+    case 3:
+      return [sv, 1 - su];
+  }
+}
+
+export function projectSheetUvToBounds(
+  su: number,
+  sv: number,
+  bounds: GeoBounds,
+  nxMin: number,
+  nySouth: number,
+  spanNx: number,
+  spanNy: number,
+): [number, number] {
+  const nx = nxMin + su * spanNx;
+  const ny = nySouth + sv * spanNy;
+  let [lon, lat] = mercatorNormalizedToLonLat(nx, ny);
+  if (su <= 1e-6) lon = bounds.minLon;
+  else if (su >= 1 - 1e-6) lon = bounds.maxLon;
+  if (sv <= 1e-6) lat = bounds.minLat;
+  else if (sv >= 1 - 1e-6) lat = bounds.maxLat;
+  return [lon, lat];
+}
 
 export function evaluateTemplateMask(
   nx: number,
@@ -62,19 +120,16 @@ export function evaluateTemplateMask(
 
 export function buildMesh(meta: WorldMeta): MeshGraph {
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:mesh'));
-  const { minLon, minLat, maxLon, maxLat } = meta.bounds;
-  const spanLon = Math.max(1e-4, maxLon - minLon);
-  const spanLat = Math.max(1e-4, maxLat - minLat);
-  const midLatRad = ((minLat + maxLat) * 0.5 * Math.PI) / 180;
-  const cosMidLat = Math.max(0.15, Math.cos(midLatRad));
-  const physicalAspect = (spanLon * cosMidLat) / spanLat;
+  const formatId =
+    meta.params.formatId ?? decomposeAspectId(meta.params.aspectPreset ?? '16:9').format;
+  const R = getFormatLandscapeRatio(formatId);
 
-  // Uniform jittered grid without circular template bias (Azgaar FMG Grid -> Lloyd relaxation)
+  // Uniform jittered grid in canonical landscape sheet space [0, R] x [0, 1]
   const target = Math.max(400, Math.round(meta.params.targetCellCount));
-  const nyCount = Math.max(16, Math.round(Math.sqrt(target / physicalAspect)));
+  const nyCount = Math.max(16, Math.round(Math.sqrt(target / R)));
   const nxCount = Math.max(16, Math.round(target / nyCount));
-  const stepLon = spanLon / nxCount;
-  const stepLat = spanLat / nyCount;
+  const stepX = R / nxCount;
+  const stepY = 1 / nyCount;
 
   const cellCount = nxCount * nyCount;
   let pts = new Float64Array(cellCount * 2);
@@ -82,21 +137,21 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
   let writeIdx = 0;
   for (let iy = 0; iy < nyCount; iy++) {
     for (let ix = 0; ix < nxCount; ix++) {
-      pts[writeIdx++] = minLon + (ix + 0.12 + rng.next() * 0.76) * stepLon;
-      pts[writeIdx++] = minLat + (iy + 0.12 + rng.next() * 0.76) * stepLat;
+      pts[writeIdx++] = (ix + 0.12 + rng.next() * 0.76) * stepX;
+      pts[writeIdx++] = (iy + 0.12 + rng.next() * 0.76) * stepY;
     }
   }
 
   // 1 pass at 18k+ cells preserves organic blue-noise irregularity in half the time; 2 passes below 18k
   const relaxPasses = target >= 18_000 ? 1 : 2;
-  const minClampLon = minLon + spanLon * 1e-4;
-  const maxClampLon = maxLon - spanLon * 1e-4;
-  const minClampLat = minLat + spanLat * 1e-4;
-  const maxClampLat = maxLat - spanLat * 1e-4;
+  const minClampX = R * 1e-4;
+  const maxClampX = R * (1 - 1e-4);
+  const minClampY = 1e-4;
+  const maxClampY = 1 - 1e-4;
 
   for (let pass = 0; pass < relaxPasses; pass++) {
     const delaunay = new Delaunay(pts);
-    const voronoi = delaunay.voronoi([minLon, minLat, maxLon, maxLat]);
+    const voronoi = delaunay.voronoi([0, 0, R, 1]);
     for (let c = 0; c < cellCount; c++) {
       const poly = voronoi.cellPolygon(c);
       if (!poly || poly.length < 4) {
@@ -136,8 +191,8 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
         outX = sx / n;
         outY = sy / n;
       }
-      nextPts[c * 2] = outX < minClampLon ? minClampLon : outX > maxClampLon ? maxClampLon : outX;
-      nextPts[c * 2 + 1] = outY < minClampLat ? minClampLat : outY > maxClampLat ? maxClampLat : outY;
+      nextPts[c * 2] = outX < minClampX ? minClampX : outX > maxClampX ? maxClampX : outX;
+      nextPts[c * 2 + 1] = outY < minClampY ? minClampY : outY > maxClampY ? maxClampY : outY;
     }
     const swap = pts;
     pts = nextPts;
@@ -145,17 +200,29 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
   }
 
   const delaunay = new Delaunay(pts);
-  const voronoi = delaunay.voronoi([minLon, minLat, maxLon, maxLat]);
+  const voronoi = delaunay.voronoi([0, 0, R, 1]);
+
+  const rawRot = meta.params.rotationQuarterTurns ?? (meta.params.orientation === 'portrait' ? 1 : 0);
+  const rot = (((rawRot % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+
+  const { bounds } = meta;
+  const [nxMin, nySouth] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+  const [nxMax, nyNorth] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+  const spanNx = nxMax - nxMin;
+  const spanNy = nyNorth - nySouth;
 
   const cellLon = new Float32Array(cellCount);
   const cellLat = new Float32Array(cellCount);
+  const canonicalCellU = new Float32Array(cellCount);
+  const canonicalCellV = new Float32Array(cellCount);
   const cellBoundaryFlags = new Uint8Array(cellCount);
 
-  // Safe numeric integer vertex key in [0 .. 2^51] across any GeoBounds
+  // Deduplicate vertices in canonical [0, 1]^2 quantized space so vertexCount and CSR topology
+  // are 100% identical across mapWidthKm, climateBand, temperatureOffsetC, and rotationQuarterTurns
   const vertexKeyMap = new Map<number, number>();
-  const quantScaleX = 16_777_216 / spanLon;
-  const quantScaleY = 16_777_216 / spanLat;
+  const quantScale = 16_777_216;
   const KEY_STRIDE = 33_554_432;
+  const invR = 1 / R;
 
   const vLons: number[] = [];
   const vLats: number[] = [];
@@ -165,12 +232,16 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
   const cellNeighborOffsets = new Uint32Array(cellCount + 1);
   const cellNeighborList: number[] = [];
 
-  const epsLon = spanLon * 1e-5;
-  const epsLat = spanLat * 1e-5;
-
   for (let c = 0; c < cellCount; c++) {
-    cellLon[c] = pts[c * 2]!;
-    cellLat[c] = pts[c * 2 + 1]!;
+    const cu = pts[c * 2]! * invR;
+    const cv = pts[c * 2 + 1]!;
+    canonicalCellU[c] = cu;
+    canonicalCellV[c] = cv;
+
+    const [cSu, cSv] = rotateSheetUvCw(cu, cv, rot);
+    const [cLon, cLat] = projectSheetUvToBounds(cSu, cSv, bounds, nxMin, nySouth, spanNx, spanNy);
+    cellLon[c] = cLon;
+    cellLat[c] = cLat;
 
     cellVertexOffsets[c] = cellVertexList.length;
     const poly = voronoi.cellPolygon(c);
@@ -178,25 +249,30 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
       const ringLen = poly.length - 1;
       for (let i = 0; i < ringLen; i++) {
         const p = poly[i]!;
-        const vx = p[0]!;
-        const vy = p[1]!;
-        if (
-          Math.abs(vx - minLon) <= epsLon ||
-          Math.abs(vx - maxLon) <= epsLon ||
-          Math.abs(vy - minLat) <= epsLat ||
-          Math.abs(vy - maxLat) <= epsLat
-        ) {
+        const u = Math.max(0, Math.min(1, p[0]! * invR));
+        const v = Math.max(0, Math.min(1, p[1]!));
+        if (u <= 1e-5 || u >= 1 - 1e-5 || v <= 1e-5 || v >= 1 - 1e-5) {
           cellBoundaryFlags[c] = 1;
         }
-        const qx = Math.round((vx - minLon) * quantScaleX);
-        const qy = Math.round((vy - minLat) * quantScaleY);
+        const qx = Math.round(u * quantScale);
+        const qy = Math.round(v * quantScale);
         const key = qx * KEY_STRIDE + qy;
         let vid = vertexKeyMap.get(key);
         if (vid === undefined) {
           vid = vLons.length;
           vertexKeyMap.set(key, vid);
-          vLons.push(vx);
-          vLats.push(vy);
+          const [vSu, vSv] = rotateSheetUvCw(u, v, rot);
+          const [vLon, vLat] = projectSheetUvToBounds(
+            vSu,
+            vSv,
+            bounds,
+            nxMin,
+            nySouth,
+            spanNx,
+            spanNy,
+          );
+          vLons.push(vLon);
+          vLats.push(vLat);
         }
         cellVertexList.push(vid);
       }
@@ -222,5 +298,7 @@ export function buildMesh(meta: WorldMeta): MeshGraph {
     cellNeighborOffsets,
     cellNeighborIds: Uint32Array.from(cellNeighborList),
     cellBoundaryFlags,
+    canonicalCellU,
+    canonicalCellV,
   };
 }

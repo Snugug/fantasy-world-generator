@@ -345,6 +345,7 @@ uniform float u_lineWidthPx;
 uniform float u_taperByScalarA;
 uniform float u_routeMode;
 out vec2 v_uv;
+out vec2 v_lineMetrics;
 out vec4 v_meta;
 void main() {
   v_uv = a_uv;
@@ -357,23 +358,25 @@ void main() {
   bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
 
   if (u_taperByScalarA > 0.5) {
-    // Hydrological river tapering: ~0.30px delicate springs widening smoothly to ~1.8..2.4px estuaries at z4.5
-    float baseRiverPx = u_lineWidthPx * clamp(0.18 * pow(max(a_meta.z, 0.05), 0.42), 0.26, 2.35);
-    float riverZoom = pow(1.32, clamp(u_zoom - 4.5, -1.5, 8.0));
+    // Hydrological river tapering across the full discharge range with responsive zoom growth
+    float q = max(a_meta.z, 0.05);
+    float baseRiverPx = u_lineWidthPx * clamp(0.22 + 0.30 * pow(q, 0.42), 0.30, 5.6);
+    float riverZoom = pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0));
     desiredWidthPx = baseRiverPx * riverZoom;
   } else if (isRail) {
-    float railZoom = mix(1.0, 2.3, smoothstep(3.5, 10.0, u_zoom));
-    desiredWidthPx = max(u_lineWidthPx, 1.8) * railZoom;
+    desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isAirship) {
-    float airZoom = mix(1.0, 2.0, smoothstep(3.5, 10.0, u_zoom));
-    desiredWidthPx = max(u_lineWidthPx, 1.6) * airZoom;
+    desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isTeleport) {
-    float leyZoom = mix(1.0, 2.1, smoothstep(3.5, 10.0, u_zoom));
-    desiredWidthPx = max(u_lineWidthPx, 1.7) * leyZoom;
+    if (cat > 7.5) {
+      desiredWidthPx = max(u_lineWidthPx, 3.2) * pow(1.28, clamp(u_zoom - 4.5, -1.0, 5.5));
+    } else {
+      desiredWidthPx = max(u_lineWidthPx, 4.2) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
+    }
   } else if (u_routeMode > 0.5) {
     // Route category widths: 4 = sea lane (0.95px), 3 = major road (1.45px), 2 = unpaved road (1.05px), 1 = trail (0.75px)
     float catWidth = cat > 3.5 ? 0.95 : (cat > 2.5 ? 1.45 : (cat > 1.5 ? 1.05 : 0.75));
-    float routeZoom = pow(1.18, clamp(u_zoom - 5.0, -1.0, 6.0));
+    float routeZoom = pow(1.32, clamp(u_zoom - 4.8, -1.2, 6.5));
     desiredWidthPx = catWidth * max(u_lineWidthPx, 0.5) * routeZoom;
     if (cat < 1.5) {
       visibility = smoothstep(3.8, 5.2, u_zoom);
@@ -386,7 +389,9 @@ void main() {
   float subpixelAlpha = clamp(desiredWidthPx / max(geomWidthPx, 0.001), 0.0, 1.0) * visibility;
   v_meta = vec4(a_meta.xyz, subpixelAlpha);
 
-  float tilePerPx = 4096.0 / (512.0 * pow(2.0, fract(u_zoom)));
+  float pxPerTileUnit = (512.0 * pow(2.0, fract(u_zoom))) / 4096.0;
+  v_lineMetrics = vec2(a_uv.x * pxPerTileUnit, geomWidthPx * 0.5);
+  float tilePerPx = 1.0 / pxPerTileUnit;
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
 }
@@ -400,6 +405,7 @@ uniform vec4 u_accentColor;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
 in vec2 v_uv;
+in vec2 v_lineMetrics;
 in vec4 v_meta;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
@@ -408,6 +414,9 @@ void main() {
   vec4 stroke = u_strokeColor;
   float absY = abs(v_uv.y);
   float cat = v_meta.y;
+  float sPx = v_lineMetrics.x;
+  float halfW = max(v_lineMetrics.y, 1.5);
+  float aaY = clamp(0.65 / halfW, 0.03, 0.10);
 
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
@@ -416,63 +425,111 @@ void main() {
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
   if (isRail) {
-    // Classic cartographic railway: dark iron/slate spine + crisp periodic cross-tie ticks
-    float period = u_dashPeriod > 0.5 ? u_dashPeriod : 36.0;
-    float phase = fract(v_uv.x / period);
-    float spine = 1.0 - smoothstep(0.28, 0.44, absY);
-    float tieDist = abs(phase - 0.5);
-    float crosstie = (1.0 - smoothstep(0.075, 0.135, tieDist)) * (1.0 - smoothstep(0.78, 0.98, absY));
-    float railMask = max(spine, crosstie);
+    // High-contrast double-track + wide perpendicular sleeper cross-ties (╫—╫—╫)
+    vec3 railDark = stroke.rgb;
+    vec3 railLight = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.99, 1.0);
+
+    float spineMask = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
+    float innerBed = 1.0 - smoothstep(0.22 - aaY, 0.22 + aaY, absY);
+    float twinRail = (1.0 - innerBed) * (1.0 - smoothstep(0.48 - aaY, 0.48 + aaY, absY));
+
+    float tieDistPx = abs(mod(sPx, 10.5) - 5.25);
+    float tieWidthPx = 2.2;
+    float tieCoreHalf = tieWidthPx * 0.5;
+    float tieCaseHalf = tieCoreHalf + 0.6;
+    float crosstie = (1.0 - smoothstep(tieCoreHalf - 0.40, tieCoreHalf + 0.40, tieDistPx))
+      * (1.0 - smoothstep(0.90 - aaY, 0.90 + aaY, absY));
+    float tieMask = (1.0 - smoothstep(tieCaseHalf - 0.40, tieCaseHalf + 0.40, tieDistPx))
+      * (1.0 - smoothstep(0.96 - aaY, 0.96 + aaY, absY));
+
+    float railMask = max(spineMask, tieMask);
     if (railMask < 0.02) discard;
-    vec3 tieTint = u_accentColor.a > 0.001 ? u_accentColor.rgb : stroke.rgb * 0.82;
-    stroke.rgb = mix(stroke.rgb, tieTint, crosstie * (1.0 - spine * 0.65));
+    float darkFactor = clamp(max(twinRail * spineMask, crosstie), 0.0, 1.0);
+    stroke.rgb = mix(railLight, railDark, darkFactor);
     aa = railMask;
   } else if (isAirship) {
-    // Aeronautical brass/cerulean-teal sky-corridor: long-dash + navigator dot cadence + outer casing
-    float period = u_dashPeriod > 0.5 ? u_dashPeriod : 64.0;
-    float phase = fract(v_uv.x / period);
-    float longDash = (1.0 - smoothstep(0.0, 0.03, abs(phase - 0.26) - 0.20)) * (1.0 - smoothstep(0.32, 0.54, absY));
-    float pipDist = length(vec2((phase - 0.74) * 3.4, v_uv.y * 0.85));
-    float pip = 1.0 - smoothstep(0.20, 0.36, pipDist);
-    float core = max(longDash, pip);
-    float casing = (1.0 - smoothstep(0.35, 0.96, absY)) * 0.28;
-    float airMask = max(core, casing);
+    // High-contrast white-cased royal cobalt corridor bar + navigator diamond (━━ ◆ ━━)
+    float localX = mod(sPx, 24.0);
+    float barDistX = abs(localX - 7.75);
+    float barCore = (1.0 - smoothstep(5.75 - 0.42, 5.75 + 0.42, barDistX))
+      * (1.0 - smoothstep(0.34 - aaY, 0.34 + aaY, absY));
+    float barMask = (1.0 - smoothstep(6.35 - 0.42, 6.35 + 0.42, barDistX))
+      * (1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY));
+
+    float manhattan = abs(localX - 19.0) / 3.4 + absY / 0.92;
+    float diaCore = 1.0 - smoothstep(0.68 - 0.08, 0.68 + 0.08, manhattan);
+    float diaMask = 1.0 - smoothstep(1.0 - 0.08, 1.0 + 0.08, manhattan);
+
+    float airMask = max(barMask, diaMask);
     if (airMask < 0.02) discard;
-    vec3 glowRgb = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.76, 0.62, 0.30);
-    stroke.rgb = mix(glowRgb, stroke.rgb, clamp(core * 1.15, 0.0, 1.0));
-    stroke.rgb = mix(stroke.rgb, glowRgb, pip * 0.55);
+    vec3 airCasing = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.97, 0.99, 1.0);
+    vec3 diaTint = mix(stroke.rgb, vec3(0.05, 0.52, 0.92), 0.25);
+    vec3 coreCol = mix(stroke.rgb, diaTint, clamp(diaCore, 0.0, 1.0));
+    stroke.rgb = mix(airCasing, coreCol, clamp(max(barCore, diaCore), 0.0, 1.0));
     aa = airMask;
   } else if (isTeleport) {
-    // Arcane violet/amethyst ley-arc with luminous gold sigil-pulse dashes along v_uv.x
-    float period = u_dashPeriod > 0.5 ? u_dashPeriod : 52.0;
-    float phase = fract(v_uv.x / period);
-    float aura = (1.0 - smoothstep(0.24, 0.95, absY)) * 0.42;
-    float leyCore = (1.0 - smoothstep(0.18, 0.42, absY)) * (0.55 + 0.45 * cos(phase * 6.2831853));
-    float sigilPulse = (1.0 - smoothstep(0.06, 0.16, abs(phase - 0.5))) * (1.0 - smoothstep(0.22, 0.56, absY));
-    float teleMask = max(max(aura, leyCore * 0.88), sigilPulse);
-    if (teleMask < 0.02) discard;
-    vec3 sigilGold = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.84, 0.38);
-    stroke.rgb = mix(stroke.rgb, sigilGold, clamp(sigilPulse * 0.92, 0.0, 1.0));
-    aa = teleMask;
+    // High-contrast royal magenta + luminous pale-gold/ivory ring-and-bead ley chain (◯ · ◯) & hub sigil circles
+    vec3 teleAccent = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(1.0, 0.96, 0.76);
+    if (cat > 7.5) {
+      float hubMask = 1.0 - smoothstep(0.74 - aaY, 0.74 + aaY, absY);
+      float hubCore = 1.0 - smoothstep(0.36 - aaY, 0.36 + aaY, absY);
+      float runeDist = abs(mod(sPx, 9.0) - 4.5);
+      float runeNotch = (1.0 - smoothstep(0.75, 1.45, runeDist))
+        * (1.0 - smoothstep(0.86 - aaY, 0.96, absY));
+      float sigilMask = max(hubMask, runeNotch);
+      if (sigilMask < 0.02) discard;
+      stroke.rgb = mix(teleAccent, stroke.rgb, clamp(hubCore * (1.0 - runeNotch * 0.55), 0.0, 1.0));
+      aa = sigilMask;
+    } else {
+      float localX = mod(sPx, 18.0);
+      float dRing = length(vec2(localX - 5.5, v_uv.y * halfW));
+      float R = min(halfW * 0.86, 4.9);
+      float r = R * 0.68;
+      float ringAa = min(0.42, R * 0.11);
+      float ringBandDist = abs(dRing - r);
+      float ringMask = 1.0 - smoothstep(0.32 * R - ringAa, 0.32 * R + ringAa, ringBandDist);
+      float ringCore = 1.0 - smoothstep(0.17 * R - ringAa * 0.8, 0.17 * R + ringAa * 0.8, ringBandDist);
+
+      float dDot = length(vec2(localX - 13.8, v_uv.y * halfW));
+      float beadR = min(halfW * 0.46, 2.5);
+      float dotAa = min(0.40, beadR * 0.22);
+      float dotMask = 1.0 - smoothstep(beadR - dotAa, beadR + dotAa, dDot);
+      float dotCore = 1.0 - smoothstep(beadR * 0.58 - dotAa * 0.8, beadR * 0.58 + dotAa * 0.8, dDot);
+
+      float teleMask = max(ringMask, dotMask);
+      if (teleMask < 0.02) discard;
+      stroke.rgb = mix(teleAccent, stroke.rgb, clamp(max(ringCore, dotCore), 0.0, 1.0));
+      aa = teleMask;
+    }
   } else if (u_routeMode > 0.5) {
     if (cat > 3.5) {
-      // Delicate dashed maritime sea lanes
+      // Delicate dashed maritime sea lanes (12px screen-pixel period)
       stroke = u_seaStrokeColor.a > 0.001 ? u_seaStrokeColor : vec4(0.88, 0.94, 1.0, 0.62);
-      if (fract(v_uv.x / 26.0) > 0.48) discard;
+      if (fract(sPx / 12.0) > 0.48) discard;
     } else if (cat > 2.5) {
       // Major paved roads: solid (or long dash if u_dashPeriod > 0.5)
-      if (u_dashPeriod > 0.5 && fract(v_uv.x / (u_dashPeriod * 1.8)) > 0.78) discard;
+      if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 1.8)) > 0.78) discard;
     } else if (cat > 1.5) {
-      // Secondary unpaved roads: dashed
-      float p = u_dashPeriod > 0.5 ? u_dashPeriod : 26.0;
-      if (fract(v_uv.x / p) > 0.62) discard;
+      // Secondary unpaved roads: 11px screen-pixel period
+      float p = u_dashPeriod > 0.5 ? u_dashPeriod : 11.0;
+      if (fract(sPx / p) > 0.62) discard;
     } else {
-      // Minor trails: fine dash
-      float p = u_dashPeriod > 0.5 ? u_dashPeriod * 0.75 : 18.0;
-      if (fract(v_uv.x / p) > 0.50) discard;
+      // Minor trails: 7px screen-pixel period
+      float p = u_dashPeriod > 0.5 ? u_dashPeriod * 0.75 : 7.0;
+      if (fract(sPx / p) > 0.50) discard;
     }
-  } else if (u_dashPeriod > 0.5 && fract(v_uv.x / u_dashPeriod) > 0.58) {
+  } else if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 0.5)) > 0.58) {
     discard;
+  } else if (v_lineMetrics.y > 2.2 && u_routeMode < 0.5 && u_dashPeriod < 0.5 && v_meta.y < 1.5) {
+    // Wide zoomed-in river channels: subtle deeper thalweg center & crisp anti-aliased bank edge
+    float wideBlend = clamp((v_lineMetrics.y - 2.2) / 2.0, 0.0, 1.0);
+    float thalweg = 1.0 - smoothstep(0.0, 0.50, absY);
+    float bankShade = smoothstep(0.68, 0.90, absY);
+    vec3 channelCol = mix(stroke.rgb * 1.05, stroke.rgb * 0.83, thalweg);
+    channelCol = mix(channelCol, stroke.rgb * 0.76, bankShade * 0.40);
+    stroke.rgb = mix(stroke.rgb, channelCol, wideBlend);
+    float bankAa = 1.0 - smoothstep(0.78, 1.0, absY);
+    aa = mix(aa, bankAa, wideBlend);
   }
 
   float alpha = stroke.a * u_layerOpacity * aa * v_meta.w;

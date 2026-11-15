@@ -103,8 +103,7 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         if (isTaperedRiver) {
           const tLocal = totalLen > 0 ? distAlong / totalLen : 0;
           const tGlobal = clipStart + tLocal * (clipEnd - clipStart);
-          vertexScalarA =
-            scalarB + (scalarA - scalarB) * Math.pow(Math.max(0, Math.min(1, tGlobal)), 1.25);
+          vertexScalarA = scalarB + (scalarA - scalarB) * Math.max(0, Math.min(1, tGlobal));
         }
 
         // Emit left (-1) and right (+1) extruded vertices

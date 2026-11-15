@@ -94,11 +94,13 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
     expect(BIOMES[classifyWhittakerBiome(12, 900, 80, 50, false)]).toBe('wetland');
     expect(BIOMES[classifyWhittakerBiome(4, 250, 300, 1, false)]).toBe('temperate-grassland');
     expect(BIOMES[classifyWhittakerBiome(4, 600, 300, 1, false)]).toBe('boreal-forest');
-    expect(BIOMES[classifyWhittakerBiome(14, 200, 300, 1, false)]).toBe('desert');
+    expect(BIOMES[classifyWhittakerBiome(14, 110, 300, 1, false)]).toBe('desert');
+    expect(BIOMES[classifyWhittakerBiome(13.3, 234, 300, 1, false)]).toBe('temperate-grassland');
     expect(BIOMES[classifyWhittakerBiome(15, 650, 300, 1, false)]).toBe('mediterranean-scrub');
     expect(BIOMES[classifyWhittakerBiome(11, 2000, 300, 5, false)]).toBe('temperate-rainforest');
     expect(BIOMES[classifyWhittakerBiome(11, 950, 300, 5, false)]).toBe('temperate-deciduous-forest');
-    expect(BIOMES[classifyWhittakerBiome(24, 200, 200, 1, false)]).toBe('desert');
+    expect(BIOMES[classifyWhittakerBiome(24, 150, 200, 1, false)]).toBe('desert');
+    expect(BIOMES[classifyWhittakerBiome(24, 280, 200, 1, false)]).toBe('savanna');
     expect(BIOMES[classifyWhittakerBiome(24, 600, 200, 2, false)]).toBe('savanna');
     expect(BIOMES[classifyWhittakerBiome(24, 1400, 200, 5, false)]).toBe('tropical-seasonal-forest');
     expect(BIOMES[classifyWhittakerBiome(26, 2400, 100, 10, false)]).toBe('tropical-rainforest');
@@ -652,5 +654,100 @@ describe('Stage 2 Climate/Hydrology & Stage 3 Biomes', () => {
       }
     }
     expect(strandedMicroSpecks).toBe(0);
+  });
+
+  it('prevents desert over-representation on subtropical, tropical, and equatorial Old World & Continents while keeping Taklamakan rain-shadow desert', () => {
+    const cases = [
+      { template: 'old-world' as const, band: 'subtropical' as const, cells: 8000, maxDesert: 0.25 },
+      { template: 'old-world' as const, band: 'subtropical-south' as const, cells: 4000, maxDesert: 0.25 },
+      { template: 'old-world' as const, band: 'tropical' as const, cells: 4000, maxDesert: 0.14 },
+      { template: 'old-world' as const, band: 'equatorial' as const, cells: 4000, maxDesert: 0.05 },
+      { template: 'continents' as const, band: 'subtropical' as const, cells: 4000, maxDesert: 0.22 },
+      { template: 'continents' as const, band: 'equatorial' as const, cells: 4000, maxDesert: 0.04 },
+    ];
+
+    for (const { template, band, cells, maxDesert } of cases) {
+      const meta = createWorldMeta(2026, {
+        targetCellCount: cells,
+        template,
+        climateBand: band,
+      });
+      const mesh = buildMesh(meta);
+      const state: WorldState = {
+        meta,
+        mesh,
+        cells: createEmptyWorldCells(mesh.cellCount),
+        waterbodies: [],
+        landmassPolygons: [],
+        rivers: [],
+        polities: [],
+        settlements: [],
+        routes: [],
+      };
+      generateTopology(state);
+      generateClimateAndHydrology(state);
+      generateBiomes(state);
+
+      let dryLand = 0;
+      let desertCount = 0;
+      let vegetatedCount = 0;
+      for (let c = 0; c < mesh.cellCount; c++) {
+        if (state.cells.elevationMeters[c]! < 0 || state.cells.waterbodyId[c] !== -1) continue;
+        dryLand++;
+        const b = BIOMES[state.cells.biomeId[c]!]!;
+        if (b === 'desert') desertCount++;
+        if (
+          b === 'temperate-grassland' ||
+          b === 'mediterranean-scrub' ||
+          b === 'temperate-deciduous-forest' ||
+          b === 'savanna' ||
+          b === 'tropical-seasonal-forest' ||
+          b === 'tropical-rainforest'
+        ) {
+          vegetatedCount++;
+        }
+      }
+
+      const desertShare = desertCount / Math.max(1, dryLand);
+      const vegShare = vegetatedCount / Math.max(1, dryLand);
+      expect(
+        desertShare,
+        `${template} @ ${band} desertShare=${desertShare.toFixed(3)}`,
+      ).toBeLessThanOrEqual(maxDesert);
+      expect(
+        vegShare,
+        `${template} @ ${band} vegShare=${vegShare.toFixed(3)}`,
+      ).toBeGreaterThan(0.55);
+    }
+
+    // Conversely, Taklamakan's enclosed rain-shadow basin MUST contain genuine interior desert
+    const takMeta = createWorldMeta(2026, {
+      targetCellCount: 4000,
+      template: 'taklamakan',
+      climateBand: 'temperate',
+    });
+    const takMesh = buildMesh(takMeta);
+    const takState: WorldState = {
+      meta: takMeta,
+      mesh: takMesh,
+      cells: createEmptyWorldCells(takMesh.cellCount),
+      waterbodies: [],
+      landmassPolygons: [],
+      rivers: [],
+      polities: [],
+      settlements: [],
+      routes: [],
+    };
+    generateTopology(takState);
+    generateClimateAndHydrology(takState);
+    generateBiomes(takState);
+
+    let takDesert = 0;
+    for (let c = 0; c < takMesh.cellCount; c++) {
+      if (takState.cells.elevationMeters[c]! >= 0 && takState.cells.waterbodyId[c] === -1) {
+        if (BIOMES[takState.cells.biomeId[c]!] === 'desert') takDesert++;
+      }
+    }
+    expect(takDesert).toBeGreaterThan(150);
   });
 });

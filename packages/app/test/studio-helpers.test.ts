@@ -264,12 +264,17 @@ describe('Canonical landmass templates, formats, orientations & climate bounds',
     expect(LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id)).toEqual([...CANONICAL_LANDMASS_TEMPLATES]);
     expect(MAP_FORMAT_IDS).toEqual(['16:9', '4:3', 'a4', 'letter']);
     expect(CLIMATE_BAND_IDS).toEqual([
-      'equatorial',
-      'tropical',
-      'subtropical',
-      'temperate',
-      'subarctic',
       'polar',
+      'subarctic',
+      'temperate',
+      'subtropical',
+      'tropical',
+      'equatorial',
+      'tropical-south',
+      'subtropical-south',
+      'temperate-south',
+      'subantarctic',
+      'polar-south',
     ]);
   });
 
@@ -309,14 +314,13 @@ describe('Canonical landmass templates, formats, orientations & climate bounds',
 });
 
 describe('Cartographic overlays & new transit modes', () => {
-  it('exposes cartographic overlays plus trains, airships, and teleportation while excluding structural layers', () => {
+  it('exposes cartographic overlays plus trains, airships, and teleportation while excluding structural layers (including rivers & lakes)', () => {
     const ids = CARTOGRAPHIC_OVERLAYS.map((o) => o.id);
     expect(ids).toEqual([
       'polities',
       'borders',
       'biomes',
       'terrain',
-      'rivers',
       'routes',
       'labels',
       'trains',
@@ -344,7 +348,15 @@ describe('Cartographic overlays & new transit modes', () => {
     });
 
     const exposedLayerIds = new Set(CARTOGRAPHIC_OVERLAYS.flatMap((o) => o.layerIds));
-    for (const structural of ['map-ocean', 'ocean', 'landmass', 'lakes', 'coastlines', 'map-frame']) {
+    for (const structural of [
+      'map-ocean',
+      'ocean',
+      'landmass',
+      'lakes',
+      'rivers',
+      'coastlines',
+      'map-frame',
+    ]) {
       expect(exposedLayerIds.has(structural)).toBe(false);
     }
   });

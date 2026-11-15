@@ -78,6 +78,7 @@
       }
     }
   }
+
   function isRouteOverlayActive(route: Route): boolean {
     switch (route.medium) {
       case 'rail':
@@ -89,6 +90,17 @@
       default:
         return isOverlayChecked(store.activeStyle, 'routes');
     }
+  }
+
+  function formatLandformHint(biome: string, elevationMeters: number): string {
+    if (biome === 'lake') return 'Inland Waters';
+    if (biome === 'ocean') {
+      return elevationMeters > -250 ? 'Continental Shelf' : 'Deep Ocean Basin';
+    }
+    if (elevationMeters >= 2400) return 'Alpine Highland';
+    if (elevationMeters >= 900) return 'Upland Hills';
+    if (elevationMeters < 140) return 'Coastal Lowland';
+    return 'Interior Plains';
   }
 </script>
 
@@ -110,7 +122,6 @@
             aria-hidden="true"
           ></span>
           <strong class="polity-name">{hit.polity.name}</strong>
-          <span class="polity-regime">({hit.polity.regime})</span>
         </span>
       {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
         <span class="context-sep" aria-hidden="true">·</span>
@@ -150,25 +161,30 @@
       </abbr>
     </div>
 
-    {@const showRiver = Boolean(hit.river && isOverlayChecked(store.activeStyle, 'rivers'))}
+    {@const showRiver = Boolean(hit.river)}
     {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
-    {#if showRiver || showRoute}
-      <div class="linear-features">
+    <div class="linear-features-slot" data-testid="inspector-linear-slot">
+      {#if showRiver || showRoute}
         {#if showRiver && hit.river}
           <span class="feature-badge" data-testid="inspector-river">
             <span class="material-symbols-outlined" aria-hidden="true">water</span>
-            <span>{hit.river.name}</span>
+            <span class="badge-label">{hit.river.name}</span>
           </span>
         {/if}
         {#if showRoute && hit.route}
           {@const rt = formatRouteSummary(hit.route)}
           <span class="feature-badge" data-testid="inspector-route">
             <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
-            <span>{rt.label}</span>
+            <span class="badge-label">{rt.label}</span>
           </span>
         {/if}
-      </div>
-    {/if}
+      {:else}
+        <span class="landform-hint">
+          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
+          <span>{formatLandformHint(hit.biome, hit.elevationMeters)}</span>
+        </span>
+      {/if}
+    </div>
 
     {#if hit.settlement}
       {@const s = hit.settlement}
@@ -264,7 +280,7 @@
     pointer-events: auto;
     width: 340px;
     max-width: calc(100vw - 24px);
-    max-height: 245px;
+    max-height: 255px;
     overflow-y: auto;
     padding: 9px 11px;
     display: grid;
@@ -274,20 +290,25 @@
   }
 
   .context-line {
+    height: 18px;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 5px;
     font-size: 12px;
+    overflow: hidden;
+    white-space: nowrap;
   }
 
   .biome-tag {
     font-weight: 600;
     color: var(--text-primary);
+    flex-shrink: 0;
   }
 
   .context-sep {
     color: var(--text-muted);
+    flex-shrink: 0;
   }
 
   .polity-inline {
@@ -295,6 +316,7 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
+    overflow: hidden;
   }
 
   .polity-dot {
@@ -308,19 +330,27 @@
   .polity-name {
     color: var(--accent-brass);
     font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .polity-regime,
   .unclaimed-label {
     color: var(--text-secondary);
     font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .telemetry-row {
+    height: 19px;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 10px;
+    overflow: hidden;
+    white-space: nowrap;
   }
 
   abbr.metric-chip {
@@ -336,6 +366,7 @@
     cursor: help;
     pointer-events: auto;
     font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
 
   abbr.metric-chip .material-symbols-outlined {
@@ -343,27 +374,57 @@
     font-size: 14px;
   }
 
-  .linear-features {
+  .linear-features-slot {
+    height: 22px;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 5px;
+    overflow: hidden;
   }
 
   .feature-badge {
+    height: 22px;
+    min-width: 0;
+    flex: 0 1 auto;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 7px;
+    padding: 0 7px;
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
     font-size: 11px;
     color: var(--text-primary);
+    overflow: hidden;
+    white-space: nowrap;
   }
 
   .feature-badge .material-symbols-outlined {
     font-size: 13.5px;
     color: var(--accent-sage);
+    flex-shrink: 0;
+  }
+
+  .badge-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .landform-hint {
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .landform-hint .material-symbols-outlined {
+    font-size: 13.5px;
+    color: var(--text-muted);
   }
 
   .settlement-card {
@@ -495,6 +556,9 @@
   }
 
   .loading-telemetry {
+    min-height: 71px;
+    display: flex;
+    align-items: center;
     color: var(--text-secondary);
     font-size: 11.5px;
   }

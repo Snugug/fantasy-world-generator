@@ -210,6 +210,59 @@ function buildSafeLandCoordinates(
   return Float32Array.from(out);
 }
 
+function findSafeOceanCrossing(
+  state: WorldState,
+  u: number,
+  v: number,
+): Point2D | 'direct' | null {
+  const { mesh } = state;
+  const pU: Point2D = [mesh.cellLon[u]!, mesh.cellLat[u]!];
+  const pV: Point2D = [mesh.cellLon[v]!, mesh.cellLat[v]!];
+  const edge = getSharedVoronoiEdge(mesh, u, v);
+  if (!edge) return null;
+
+  for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
+    const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
+    const blended: Point2D = [
+      Math.fround(ex * 0.72 + (pU[0] + pV[0]) * 0.5 * 0.28),
+      Math.fround(ey * 0.72 + (pU[1] + pV[1]) * 0.5 * 0.28),
+    ];
+    if (segmentStaysOcean(state, pU, blended, u) && segmentStaysOcean(state, blended, pV, v)) {
+      return blended;
+    }
+    const raw: Point2D = [Math.fround(ex), Math.fround(ey)];
+    if (segmentStaysOcean(state, pU, raw, u) && segmentStaysOcean(state, raw, pV, v)) {
+      return raw;
+    }
+  }
+
+  if (segmentStaysOcean(state, pU, pV, u)) {
+    return 'direct';
+  }
+  return null;
+}
+
+function pickSafeHarborPoint(
+  state: WorldState,
+  oceanCell: number,
+  edge: ReturnType<typeof getSharedVoronoiEdge>,
+): Point2D {
+  const { mesh } = state;
+  const center: Point2D = [mesh.cellLon[oceanCell]!, mesh.cellLat[oceanCell]!];
+  if (!edge) return center;
+  for (const wEdge of [0.9, 0.78, 0.65, 0.5, 0.35, 0.2]) {
+    const cand: Point2D = [
+      Math.fround(edge.midpoint[0] * wEdge + center[0] * (1 - wEdge)),
+      Math.fround(edge.midpoint[1] * wEdge + center[1] * (1 - wEdge)),
+    ];
+    if (segmentStaysOcean(state, cand, center, oceanCell)) {
+      return cand;
+    }
+  }
+  return center;
+}
+
 function buildSafeSeaCoordinates(
   state: WorldState,
   oceanPath: number[],
@@ -226,50 +279,34 @@ function buildSafeSeaCoordinates(
   const firstCenter: Point2D = [mesh.cellLon[firstOcean]!, mesh.cellLat[firstOcean]!];
   const lastCenter: Point2D = [mesh.cellLon[lastOcean]!, mesh.cellLat[lastOcean]!];
 
-  const fromHarborPt: Point2D = startEdge
-    ? [
-        Math.fround(startEdge.midpoint[0] * 0.94 + firstCenter[0] * 0.06),
-        Math.fround(startEdge.midpoint[1] * 0.94 + firstCenter[1] * 0.06),
-      ]
-    : firstCenter;
+  const fromHarborPt = pickSafeHarborPoint(state, firstOcean, startEdge);
+  const toHarborPt = pickSafeHarborPoint(state, lastOcean, endEdge);
 
-  const toHarborPt: Point2D = endEdge
-    ? [
-        Math.fround(endEdge.midpoint[0] * 0.94 + lastCenter[0] * 0.06),
-        Math.fround(endEdge.midpoint[1] * 0.94 + lastCenter[1] * 0.06),
-      ]
-    : lastCenter;
-
-  const oceanAnchors: Array<Point2D> = [fromHarborPt, firstCenter];
-  const oceanHints: number[] = [firstOcean, firstOcean];
+  const oceanAnchors: Array<Point2D> = [];
+  const oceanHints: number[] = [];
+  if (fromHarborPt[0] !== firstCenter[0] || fromHarborPt[1] !== firstCenter[1]) {
+    oceanAnchors.push(fromHarborPt);
+    oceanHints.push(firstOcean);
+  }
+  oceanAnchors.push(firstCenter);
+  oceanHints.push(firstOcean);
 
   for (let i = 0; i < oceanPath.length - 1; i++) {
     const u = oceanPath[i]!;
     const v = oceanPath[i + 1]!;
-    const pU: Point2D = [mesh.cellLon[u]!, mesh.cellLat[u]!];
     const pV: Point2D = [mesh.cellLon[v]!, mesh.cellLat[v]!];
-    const edge = getSharedVoronoiEdge(mesh, u, v);
-    if (edge) {
-      const cand: Point2D = [
-        Math.fround(edge.midpoint[0] * 0.72 + (pU[0] + pV[0]) * 0.5 * 0.28),
-        Math.fround(edge.midpoint[1] * 0.72 + (pU[1] + pV[1]) * 0.5 * 0.28),
-      ];
-      if (segmentStaysOcean(state, pU, cand, u) && segmentStaysOcean(state, cand, pV, v)) {
-        oceanAnchors.push(cand);
-        oceanHints.push(u);
-      } else if (
-        segmentStaysOcean(state, pU, edge.midpoint, u) &&
-        segmentStaysOcean(state, edge.midpoint, pV, v)
-      ) {
-        oceanAnchors.push([Math.fround(edge.midpoint[0]), Math.fround(edge.midpoint[1])]);
-        oceanHints.push(u);
-      }
+    const crossing = findSafeOceanCrossing(state, u, v);
+    if (crossing && crossing !== 'direct') {
+      oceanAnchors.push(crossing);
+      oceanHints.push(u);
     }
     oceanAnchors.push(pV);
     oceanHints.push(v);
   }
-  oceanAnchors.push(toHarborPt);
-  oceanHints.push(lastOcean);
+  if (toHarborPt[0] !== lastCenter[0] || toHarborPt[1] !== lastCenter[1]) {
+    oceanAnchors.push(toHarborPt);
+    oceanHints.push(lastOcean);
+  }
 
   const spans = sampleCentripetalCatmullRomSpans(oceanAnchors, 5);
   const fullCoords: number[] = [];
@@ -517,7 +554,7 @@ function findSeaPath(
       const nb = mesh.cellNeighborIds[i]!;
       if (closed[nb]) continue;
       if (!isOceanCell(state, nb)) continue;
-      if (!getSharedVoronoiEdge(mesh, cur, nb)) continue;
+      if (!findSafeOceanCrossing(state, cur, nb)) continue;
 
       const dist = haversineMeters(
         mesh.cellLon[cur]!,
@@ -551,7 +588,7 @@ function findSeaPath(
   return null;
 }
 
-function polylineLengthMeters(coords: Float32Array, radiusMeters: number): number {
+export function polylineLengthMeters(coords: Float32Array, radiusMeters: number): number {
   let sum = 0;
   for (let i = 0; i < coords.length - 2; i += 2) {
     sum += haversineMeters(
@@ -778,6 +815,9 @@ export function generateRoutes(state: WorldState): void {
   };
 
   for (const r of routes) {
+    if (r.lengthMeters === undefined) {
+      r.lengthMeters = polylineLengthMeters(r.coordinates, meta.planetRadiusMeters);
+    }
     connectedPairs.add(pairKeyFor(r.medium, r.fromSettlementId, r.toSettlementId));
     if (r.medium === 'land') {
       for (let i = 0; i < r.cellPath.length - 1; i++) {
@@ -1155,5 +1195,10 @@ export function generateRoutes(state: WorldState): void {
     }
   }
 
+  for (const r of routes) {
+    if (r.lengthMeters === undefined) {
+      r.lengthMeters = polylineLengthMeters(r.coordinates, meta.planetRadiusMeters);
+    }
+  }
   state.routes = routes;
 }

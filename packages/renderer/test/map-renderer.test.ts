@@ -89,10 +89,23 @@ function createMockWebGL2() {
     },
     getShaderInfoLog: () => 'ERROR: 0:9: BAD_GLSL',
     deleteShader: () => {},
-    createProgram: () => ({}),
-    attachShader: () => {},
+    createProgram: () => ({ shaders: [] as Array<{ src: string }> }),
+    attachShader: (prog: { shaders: Array<{ src: string }> }, sh: { src: string }) => {
+      prog.shaders.push(sh);
+    },
     linkProgram: () => {},
-    getProgramParameter: () => true,
+    getProgramParameter: (prog: { shaders: Array<{ src: string }> }) => {
+      if (prog.shaders.length !== 2) return true;
+      const [vs, fs] = prog.shaders;
+      const vertOuts = new Map<string, string>();
+      for (const m of vs!.src.matchAll(/^\s*out\s+(\w+)\s+(\w+)\s*;/gm)) {
+        vertOuts.set(m[2]!, m[1]!);
+      }
+      for (const m of fs!.src.matchAll(/^\s*in\s+(\w+)\s+(\w+)\s*;/gm)) {
+        if (vertOuts.get(m[2]!) !== m[1]!) return false;
+      }
+      return true;
+    },
     getProgramInfoLog: () => '',
     deleteProgram: () => {},
     useProgram: () => {},
@@ -327,7 +340,7 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(terrainIdx).toBeGreaterThan(politiesIdx);
       expect(lakesIdx).toBeGreaterThan(terrainIdx);
 
-      // Rails, airships, and teleportation line layers appear right after routes and are hidden by default
+      // Rails, airships, and teleportation line layers appear right after routes, use high-contrast accessible palettes, and are hidden by default
       expect(railsIdx).toBe(routesIdx + 1);
       expect(airshipsIdx).toBe(routesIdx + 2);
       expect(teleportationIdx).toBe(routesIdx + 3);
@@ -337,7 +350,14 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
         expect(specLayer!.source).toBe(specialId);
         expect(specLayer!.primitive).toBe('line');
         expect(specLayer!.visible).toBe(false);
+        expect(Number(specLayer!.uniforms?.u_lineWidthPx)).toBeGreaterThanOrEqual(3.8);
       }
+      expect(style.layers[railsIdx]!.uniforms?.u_strokeColor).toEqual([0.07, 0.09, 0.12, 0.98]);
+      expect(style.layers[railsIdx]!.uniforms?.u_accentColor).toEqual([0.98, 0.99, 1.0, 0.98]);
+      expect(style.layers[airshipsIdx]!.uniforms?.u_strokeColor).toEqual([0.0, 0.35, 0.74, 0.98]);
+      expect(style.layers[airshipsIdx]!.uniforms?.u_accentColor).toEqual([0.97, 0.99, 1.0, 0.98]);
+      expect(style.layers[teleportationIdx]!.uniforms?.u_strokeColor).toEqual([0.72, 0.0, 0.45, 0.98]);
+      expect(style.layers[teleportationIdx]!.uniforms?.u_accentColor).toEqual([1.0, 0.96, 0.76, 0.98]);
 
       // Crisp map-frame neatline right after coastlines, before settlements & labels
       expect(frameIdx).toBe(coastlinesIdx + 1);
@@ -383,11 +403,17 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     expect(defaultSymbol.vertex).toContain('smoothstep(3.6, 10.5, u_zoom)');
     expect(defaultSymbol.vertex).not.toContain('u_pixelRatio');
 
-    // Default line shaders support railway cross-ties, airship sky-corridors, and teleportation ley-arcs
+    // Default line shaders support zoom-responsive river channels, continuous screen-pixel metrics, railway cross-ties, airship diamonds, and teleportation ring-and-bead chains
     const defaultLine = getDefaultShadersForPrimitive('line');
-    expect(defaultLine.vertex).toContain('smoothstep(3.5, 10.0, u_zoom)');
+    expect(defaultLine.vertex).toContain('pxPerTileUnit');
+    expect(defaultLine.vertex).toContain('v_lineMetrics');
+    expect(defaultLine.vertex).toContain('pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0))');
+    expect(defaultLine.fragment).toContain('v_lineMetrics');
+    expect(defaultLine.fragment).toContain('smoothstep(0.78, 1.0, absY)');
     expect(defaultLine.fragment).toContain('crosstie');
-    expect(defaultLine.fragment).toContain('sigilPulse');
+    expect(defaultLine.fragment).toContain('manhattan');
+    expect(defaultLine.fragment).toContain('dRing');
+    expect(defaultLine.fragment).toContain('dDot');
 
     // Verify getLayerShaderSource returns layer + postProcess GLSL and null on missing IDs
     const terrainSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'terrain');

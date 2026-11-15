@@ -13,6 +13,7 @@ import {
   DEFAULT_TARGET_CELL_COUNT,
   EARTH_RADIUS_METERS,
   GENERATOR_VERSION,
+  getFormatLandscapeRatio,
   haversineMeters,
   LANDMASS_TEMPLATES,
   lonLatToMercatorNormalized,
@@ -110,15 +111,27 @@ describe('WorldCells & Settlement ontology invariants', () => {
       expect(Math.abs(ratio - preset.ratio), `preset ${preset.id}`).toBeLessThan(0.01);
     }
 
-    // Verify configurable mapWidthKm and climateBand across regional to hemispheric scales
+    // Verify configurable mapWidthKm and climateBand across regional to hemispheric scales (N & S)
     expect(CLIMATE_BAND_IDS).toEqual([
-      'equatorial',
-      'tropical',
-      'subtropical',
-      'temperate',
-      'subarctic',
       'polar',
+      'subarctic',
+      'temperate',
+      'subtropical',
+      'tropical',
+      'equatorial',
+      'tropical-south',
+      'subtropical-south',
+      'temperate-south',
+      'subantarctic',
+      'polar-south',
     ]);
+    const southTemperateBounds = computeWorldBounds({
+      aspect: '16:9',
+      mapWidthKm: 3200,
+      climateBand: 'temperate-south',
+    });
+    expect(southTemperateBounds.maxLat).toBeLessThan(-25);
+    expect(southTemperateBounds.minLat).toBeLessThan(-45);
     const regionalBounds = computeWorldBounds({
       aspect: '16:9',
       mapWidthKm: 800,
@@ -143,6 +156,7 @@ describe('WorldCells & Settlement ontology invariants', () => {
 
     const portraitMeta = createWorldMeta(2026, { formatId: 'a4', orientation: 'portrait' });
     expect(portraitMeta.params.aspectPreset).toBe('a4-portrait');
+    expect(portraitMeta.params.rotationQuarterTurns).toBe(1);
     expect(portraitMeta.bounds).toEqual(
       computeWorldBounds({
         aspect: 'a4-portrait',
@@ -150,6 +164,29 @@ describe('WorldCells & Settlement ontology invariants', () => {
         climateBand: 'temperate',
       }),
     );
+
+    // Verify getFormatLandscapeRatio and rotationQuarterTurns <-> orientation <-> aspectPreset consistency
+    expect(getFormatLandscapeRatio('16:9')).toBeCloseTo(16 / 9, 10);
+    expect(getFormatLandscapeRatio('4:3')).toBeCloseTo(4 / 3, 10);
+    expect(getFormatLandscapeRatio('a4')).toBeCloseTo(Math.SQRT2, 10);
+    expect(getFormatLandscapeRatio('letter')).toBeCloseTo(11 / 8.5, 10);
+    expect(defaults.rotationQuarterTurns).toBe(0);
+
+    const rot1 = createDefaultGenerationParams({ formatId: 'letter', rotationQuarterTurns: 1 });
+    expect(rot1.orientation).toBe('portrait');
+    expect(rot1.aspectPreset).toBe('letter-portrait');
+    expect(rot1.rotationQuarterTurns).toBe(1);
+
+    const rot2 = createDefaultGenerationParams({ formatId: '4:3', rotationQuarterTurns: 2 });
+    expect(rot2.orientation).toBe('landscape');
+    expect(rot2.aspectPreset).toBe('4:3');
+    expect(rot2.rotationQuarterTurns).toBe(2);
+
+    const rot3 = createDefaultGenerationParams({ aspectPreset: 'a4-landscape', rotationQuarterTurns: 3 });
+    expect(rot3.formatId).toBe('a4');
+    expect(rot3.orientation).toBe('portrait');
+    expect(rot3.aspectPreset).toBe('a4-portrait');
+    expect(rot3.rotationQuarterTurns).toBe(3);
 
     expect(CANONICAL_LANDMASS_TEMPLATES).toEqual([
       'continents',

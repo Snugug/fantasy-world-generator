@@ -14,6 +14,13 @@ export interface CameraState {
   heightPx: number;
 }
 
+export interface ViewportInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 const TILE_PX = 512;
 
 export class ViewportCamera {
@@ -60,6 +67,32 @@ export class ViewportCamera {
     const zX = Math.log2(availW / (TILE_PX * spanX));
     const zY = Math.log2(availH / (TILE_PX * spanY));
     this.zoom = Math.max(1, Math.min(18, Math.min(zX, zY)));
+  }
+
+  fitBoundsInInsets(bounds: GeoBounds, insets: Partial<ViewportInsets> = {}): void {
+    const top = Math.max(0, insets.top ?? 24);
+    const right = Math.max(0, insets.right ?? 24);
+    const bottom = Math.max(0, insets.bottom ?? 24);
+    const left = Math.max(0, insets.left ?? 24);
+    const availW = Math.max(64, this.widthPx - left - right);
+    const availH = Math.max(64, this.heightPx - top - bottom);
+
+    const [nx0, ny1] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+    const [nx1, ny0] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+    const spanX = Math.max(1e-6, Math.abs(nx1 - nx0));
+    const spanY = Math.max(1e-6, Math.abs(ny1 - ny0));
+    const zX = Math.log2(availW / (TILE_PX * spanX));
+    const zY = Math.log2(availH / (TILE_PX * spanY));
+    this.zoom = Math.max(1, Math.min(18, Math.min(zX, zY)));
+
+    const midNx = (nx0 + nx1) * 0.5;
+    const midNy = (ny0 + ny1) * 0.5;
+    const worldPx = TILE_PX * 2 ** this.zoom;
+    const centerNx = Math.min(1, Math.max(0, midNx - ((left - right) * 0.5) / worldPx));
+    const centerNy = Math.min(1 - 1e-7, Math.max(1e-7, midNy - ((top - bottom) * 0.5) / worldPx));
+    const [lon, lat] = mercatorNormalizedToLonLat(centerNx, centerNy);
+    this.centerLon = Math.max(-180, Math.min(180, lon));
+    this.centerLat = clampLat(lat);
   }
 
   panPixels(dxPx: number, dyPx: number): void {

@@ -10,7 +10,6 @@
   import TemplatePicker from './TemplatePicker.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
-  let expanded = $state(true);
 
   const CANONICAL_TEMP_OFFSETS = [-5, 0, 5] as const;
 
@@ -45,32 +44,31 @@
   function onSeedKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter' && !store.seedLocked) {
       e.preventDefault();
-      store.generate();
+      store.commitSeed();
     }
   }
 </script>
 
-<section class="studio-panel generator-panel" aria-labelledby="generator-heading">
-  <button
-    type="button"
-    data-testid="toggle-generator-panel"
-    class="disclosure-header"
-    aria-expanded={expanded}
-    aria-controls="generator-panel-body"
-    onclick={() => (expanded = !expanded)}
-  >
-    <span id="generator-heading" class="panel-title">World Atlas</span>
-    <span class="header-right">
-      {#if store.isGenerating}
-        <span class="status-pill">Forging…</span>
-      {/if}
-      <span class="material-symbols-outlined chevron" aria-hidden="true">
-        {expanded ? 'expand_less' : 'expand_more'}
+{#if store.atlasExpanded}
+  <section class="studio-panel generator-panel" aria-labelledby="generator-heading">
+    <button
+      type="button"
+      data-testid="toggle-generator-panel"
+      class="disclosure-header"
+      aria-expanded="true"
+      aria-controls="generator-panel-body"
+      title="Collapse World Atlas"
+      onclick={() => (store.atlasExpanded = false)}
+    >
+      <span id="generator-heading" class="panel-title">World Atlas</span>
+      <span class="header-right">
+        {#if store.isGenerating}
+          <span class="status-pill">Forging…</span>
+        {/if}
+        <span class="material-symbols-outlined chevron" aria-hidden="true">chevron_left</span>
       </span>
-    </span>
-  </button>
+    </button>
 
-  {#if expanded}
     <div id="generator-panel-body" class="panel-body">
       <div class="seed-cluster">
         <div class="seed-bar">
@@ -85,6 +83,7 @@
               disabled={store.seedLocked}
               bind:value={store.worldSeed}
               onkeydown={onSeedKeydown}
+              onchange={() => store.commitSeed()}
             />
             <button
               type="button"
@@ -103,28 +102,16 @@
           </div>
         </div>
 
-        <div class="action-buttons">
-          <button
-            type="button"
-            data-testid="new-map-button"
-            class="primary-cta"
-            disabled={store.isGenerating}
-            onclick={() => store.randomizeAndGenerate()}
-          >
-            <span class="material-symbols-outlined" aria-hidden="true">casino</span>
-            <span>{store.isGenerating ? 'Forging…' : 'New Map'}</span>
-          </button>
-          <button
-            type="button"
-            data-testid="generate-button"
-            class="secondary-btn"
-            disabled={store.isGenerating}
-            onclick={() => store.generate()}
-          >
-            <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
-            <span>Rebuild</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          data-testid="new-map-button"
+          class="primary-cta"
+          disabled={store.isGenerating}
+          onclick={() => store.randomizeAndGenerate()}
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">casino</span>
+          <span>{store.isGenerating ? 'Forging…' : 'New Map'}</span>
+        </button>
       </div>
 
       <TemplatePicker {store} />
@@ -132,28 +119,17 @@
       <div class="dimensions-block">
         <div class="dimensions-header">
           <span class="field-label">Dimensions</span>
-          <div class="segmented" role="group" aria-label="Sheet Orientation">
-            <button
-              type="button"
-              data-testid="orientation-landscape"
-              class="seg-btn"
-              class:active={store.orientation === 'landscape'}
-              aria-pressed={store.orientation === 'landscape'}
-              onclick={() => store.setOrientation('landscape')}
-            >
-              Landscape
-            </button>
-            <button
-              type="button"
-              data-testid="orientation-portrait"
-              class="seg-btn"
-              class:active={store.orientation === 'portrait'}
-              aria-pressed={store.orientation === 'portrait'}
-              onclick={() => store.setOrientation('portrait')}
-            >
-              Portrait
-            </button>
-          </div>
+          <button
+            type="button"
+            data-testid="rotate-map-button"
+            class="rotate-btn"
+            disabled={store.isGenerating}
+            title="Rotate map 90° clockwise"
+            onclick={() => store.rotateMap()}
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
+            <span>Rotate</span>
+          </button>
         </div>
 
         <div class="format-grid" role="group" aria-label="Sheet Format">
@@ -200,7 +176,7 @@
           step="100"
           class="studio-range"
           bind:value={store.mapWidthKm}
-          onchange={() => store.generate()}
+          onchange={() => store.setMapWidthKm(store.mapWidthKm)}
         />
       </div>
 
@@ -252,6 +228,7 @@
           data-seed={store.summary.meta.worldSeed}
           data-template={store.summary.meta.params.template}
           data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
+          data-rotation={store.summary.meta.params.rotationQuarterTurns ?? store.rotationQuarterTurns}
           data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
           data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
           data-cells={store.summary.meta.params.targetCellCount}
@@ -262,8 +239,36 @@
         </div>
       {/if}
     </div>
+  </section>
+{:else}
+  <button
+    type="button"
+    data-testid="toggle-generator-panel"
+    class="studio-panel atlas-collapsed-btn"
+    aria-expanded="false"
+    aria-label="Open World Atlas"
+    title="Open World Atlas"
+    onclick={() => (store.atlasExpanded = true)}
+  >
+    <span class="material-symbols-outlined" aria-hidden="true">explore</span>
+  </button>
+  {#if store.summary}
+    <div
+      hidden
+      data-testid="world-summary"
+      data-seed={store.summary.meta.worldSeed}
+      data-template={store.summary.meta.params.template}
+      data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
+      data-rotation={store.summary.meta.params.rotationQuarterTurns ?? store.rotationQuarterTurns}
+      data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
+      data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
+      data-cells={store.summary.meta.params.targetCellCount}
+      data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
+    >
+      {store.summary.polities.length} realms · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
+    </div>
   {/if}
-</section>
+{/if}
 
 <style>
   .generator-panel {
@@ -271,6 +276,28 @@
     padding: 10px 12px;
     display: grid;
     gap: 9px;
+  }
+
+  .atlas-collapsed-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  .atlas-collapsed-btn:hover {
+    border-color: var(--accent-brass);
+    color: var(--accent-brass);
+    background: var(--panel-elevated);
+  }
+
+  .atlas-collapsed-btn .material-symbols-outlined {
+    font-size: 20px;
   }
 
   .disclosure-header {
@@ -302,7 +329,7 @@
 
   .chevron {
     color: var(--text-secondary);
-    font-size: 17px;
+    font-size: 18px;
   }
 
   .status-pill {
@@ -391,13 +418,8 @@
     background: rgba(212, 180, 117, 0.14);
   }
 
-  .action-buttons {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 6px;
-  }
-
   .primary-cta {
+    width: 100%;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -422,32 +444,6 @@
     cursor: progress;
   }
 
-  .secondary-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    background: var(--panel-elevated);
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-    font-weight: 550;
-    cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease;
-  }
-
-  .secondary-btn:hover:not(:disabled) {
-    border-color: var(--accent-brass);
-    background: #232b39;
-  }
-
-  .secondary-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
   .dimensions-block {
     display: grid;
     gap: 6px;
@@ -462,35 +458,34 @@
     gap: 8px;
   }
 
-  .segmented {
+  .rotate-btn {
     display: inline-flex;
-    background: var(--panel-inset);
+    align-items: center;
+    gap: 4px;
+    background: var(--panel-elevated);
+    color: var(--text-primary);
     border: 1px solid var(--border-strong);
     border-radius: 6px;
-    padding: 2px;
-    gap: 2px;
-  }
-
-  .seg-btn {
-    background: transparent;
-    color: var(--text-secondary);
-    border: none;
-    border-radius: 4px;
-    padding: 2.5px 8px;
-    font-size: 11px;
-    font-weight: 550;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    font-weight: 580;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
   }
 
-  .seg-btn:hover {
-    color: var(--text-primary);
+  .rotate-btn .material-symbols-outlined {
+    font-size: 15px;
+    color: var(--accent-brass);
   }
 
-  .seg-btn.active {
-    background: var(--accent-brass);
-    color: var(--accent-brass-ink);
-    font-weight: 650;
+  .rotate-btn:hover:not(:disabled) {
+    border-color: var(--accent-brass);
+    background: #232b39;
+  }
+
+  .rotate-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .format-grid {

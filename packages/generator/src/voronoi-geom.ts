@@ -49,8 +49,8 @@ export function getSharedVoronoiEdge(
 }
 
 /**
- * Exact 2D Voronoi nearest-site lookup via greedy Delaunay walk from `hintCell`.
- * By convexity of Voronoi cells, greedy walk on the Delaunay graph has no local minima.
+ * Exact 2D Euclidean `(lon, lat)` nearest-site lookup via greedy Delaunay walk from `hintCell`,
+ * with 2-ring verification at convergence to handle Mercator/latitude aspect stretch across obtuse triangles.
  */
 export function findNearestCell(
   mesh: MeshGraph,
@@ -77,6 +77,27 @@ export function findNearestCell(
         bestDist = d;
         cur = nb;
         improved = true;
+      }
+    }
+    if (improved) continue;
+
+    // Check 2-hop neighbors in case latitude aspect stretch flipped a Delaunay diagonal in (lon, lat)
+    for (let i = s; i < e && !improved; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      const s2 = mesh.cellNeighborOffsets[nb]!;
+      const e2 = mesh.cellNeighborOffsets[nb + 1]!;
+      for (let j = s2; j < e2; j++) {
+        const nb2 = mesh.cellNeighborIds[j]!;
+        if (nb2 === cur) continue;
+        const ndx = mesh.cellLon[nb2]! - lon;
+        const ndy = mesh.cellLat[nb2]! - lat;
+        const d = ndx * ndx + ndy * ndy;
+        if (d < bestDist - 1e-14) {
+          bestDist = d;
+          cur = nb2;
+          improved = true;
+          break;
+        }
       }
     }
     if (!improved) break;

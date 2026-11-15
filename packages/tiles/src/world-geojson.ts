@@ -1151,18 +1151,33 @@ export function buildWorldGeoJsonSources(
     });
   }
 
-  const riverFeatures: GeoJSON.Feature[] = state.rivers.map((r) => ({
-    type: 'Feature',
-    id: r.id,
-    properties: {
-      category: 1,
-      scalarA: r.dischargeAtVertex[r.dischargeAtVertex.length - 1] ?? 12,
-      scalarB: r.dischargeAtVertex[0] ?? 0.6,
-      isTaperedRiver: 1,
-      name: r.name,
-    },
-    geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
-  }));
+  const maxRiverReachVertices = 6;
+  const riverReachStep = maxRiverReachVertices - 1;
+  const riverFeatures: GeoJSON.Feature[] = [];
+  for (const r of state.rivers) {
+    const pts = flatCoordsToLine(r.coordinates);
+    if (pts.length < 2) continue;
+    for (let startIdx = 0; startIdx < pts.length - 1; startIdx += riverReachStep) {
+      const endIdx = Math.min(pts.length - 1, startIdx + riverReachStep);
+      const scalarB = r.dischargeAtVertex[startIdx] ?? 0.6;
+      const scalarA = r.dischargeAtVertex[endIdx] ?? scalarB;
+      riverFeatures.push({
+        type: 'Feature',
+        id: r.id,
+        properties: {
+          category: 1,
+          scalarA,
+          scalarB,
+          isTaperedRiver: 1,
+          name: r.name,
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: pts.slice(startIdx, endIdx + 1),
+        },
+      });
+    }
+  }
 
   const routeFeatures: GeoJSON.Feature[] = state.routes
     .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
@@ -1213,9 +1228,13 @@ export function buildWorldGeoJsonSources(
       geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
     }));
 
-  const teleportationFeatures: GeoJSON.Feature[] = state.routes
-    .filter((r) => r.medium === 'teleportation')
-    .map((r) => ({
+  const teleportHubIds = new Set<number>();
+  const teleportationFeatures: GeoJSON.Feature[] = [];
+  for (const r of state.routes) {
+    if (r.medium !== 'teleportation') continue;
+    teleportHubIds.add(r.fromSettlementId);
+    teleportHubIds.add(r.toSettlementId);
+    teleportationFeatures.push({
       type: 'Feature',
       id: r.id,
       properties: {
@@ -1224,7 +1243,34 @@ export function buildWorldGeoJsonSources(
         scalarB: 0,
       },
       geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
-    }));
+    });
+  }
+
+  if (teleportHubIds.size > 0) {
+    const hubRingSegments = 27; // 27 segments + 1 closing vertex = 28-vertex closed LineString
+    const radiusLat = 0.012 * (maxLat - minLat);
+    for (const s of state.settlements) {
+      if (!teleportHubIds.has(s.id)) continue;
+      const cosLat = Math.max(0.15, Math.cos((s.lat * Math.PI) / 180));
+      const radiusLon = radiusLat / cosLat;
+      const ringCoords: Array<Point2D> = [];
+      for (let k = 0; k < hubRingSegments; k++) {
+        const theta = (k / hubRingSegments) * Math.PI * 2;
+        ringCoords.push([s.lon + radiusLon * Math.cos(theta), s.lat + radiusLat * Math.sin(theta)]);
+      }
+      ringCoords.push([ringCoords[0]![0], ringCoords[0]![1]]);
+      teleportationFeatures.push({
+        type: 'Feature',
+        id: 200_000 + s.id,
+        properties: {
+          category: 8,
+          scalarA: 1,
+          scalarB: 1,
+        },
+        geometry: { type: 'LineString', coordinates: ringCoords },
+      });
+    }
+  }
 
   const settlementFootprints: GeoJSON.Feature[] = state.settlements.map((s) => ({
     type: 'Feature',

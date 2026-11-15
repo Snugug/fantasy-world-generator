@@ -1,13 +1,25 @@
 import {
+  computeWorldBounds,
   createEmptyWorldCells,
   createWorldMeta,
+  decomposeAspectId,
+  DEFAULT_MAP_WIDTH_KM,
+  lonLatToMercatorNormalized,
+  MAX_MAP_WIDTH_KM,
+  MIN_MAP_WIDTH_KM,
+  resolveAspectId,
+  type ClimateBandId,
+  type GeoBounds,
+  type MapOrientation,
   type WorldGenerationParams,
   type WorldState,
 } from '@fantasy-maps/core';
 import { generateBiomes } from './biomes.js';
+import { generateClimate } from './climate.js';
 import { generateClimateAndHydrology } from './hydrology.js';
-import { buildMesh } from './mesh.js';
+import { buildMesh, projectSheetUvToBounds, rotateSheetUvCw } from './mesh.js';
 import { generateSettlementsAndPolities } from './polities.js';
+import { polylineLengthMeters } from './routes.js';
 import { generateRoutesAndEconomies } from './settlement-ontology.js';
 import { generateTopology } from './topology.js';
 
@@ -45,5 +57,257 @@ export function generateWorld(
   generateBiomes(state);
   generateSettlementsAndPolities(state);
   generateRoutesAndEconomies(state);
+  return state;
+}
+
+function boundsEqual(a: GeoBounds, b: GeoBounds): boolean {
+  return (
+    a.minLon === b.minLon &&
+    a.minLat === b.minLat &&
+    a.maxLon === b.maxLon &&
+    a.maxLat === b.maxLat
+  );
+}
+
+function remapWorldGeometry(
+  state: WorldState,
+  oldBounds: GeoBounds,
+  newBounds: GeoBounds,
+  quarterTurnsCw: 0 | 1 | 2 | 3,
+): void {
+  const [oldNxMin, oldNySouth] = lonLatToMercatorNormalized(oldBounds.minLon, oldBounds.minLat);
+  const [oldNxMax, oldNyNorth] = lonLatToMercatorNormalized(oldBounds.maxLon, oldBounds.maxLat);
+  const oldSpanNx = oldNxMax - oldNxMin;
+  const oldSpanNy = oldNyNorth - oldNySouth;
+
+  const [newNxMin, newNySouth] = lonLatToMercatorNormalized(newBounds.minLon, newBounds.minLat);
+  const [newNxMax, newNyNorth] = lonLatToMercatorNormalized(newBounds.maxLon, newBounds.maxLat);
+  const newSpanNx = newNxMax - newNxMin;
+  const newSpanNy = newNyNorth - newNySouth;
+
+  const oldEpsLon = Math.abs(oldBounds.maxLon - oldBounds.minLon) * 1e-5;
+  const oldEpsLat = Math.abs(oldBounds.maxLat - oldBounds.minLat) * 1e-5;
+
+  const remapPoint = (lon: number, lat: number): [number, number] => {
+    const [nx, ny] = lonLatToMercatorNormalized(lon, lat);
+    let su = Math.abs(oldSpanNx) > 1e-12 ? (nx - oldNxMin) / oldSpanNx : 0.5;
+    let sv = Math.abs(oldSpanNy) > 1e-12 ? (ny - oldNySouth) / oldSpanNy : 0.5;
+
+    if (Math.abs(lon - oldBounds.minLon) <= oldEpsLon) su = 0;
+    else if (Math.abs(lon - oldBounds.maxLon) <= oldEpsLon) su = 1;
+    if (Math.abs(lat - oldBounds.minLat) <= oldEpsLat) sv = 0;
+    else if (Math.abs(lat - oldBounds.maxLat) <= oldEpsLat) sv = 1;
+
+    const [su2, sv2] = rotateSheetUvCw(su, sv, quarterTurnsCw);
+    return projectSheetUvToBounds(
+      su2,
+      sv2,
+      newBounds,
+      newNxMin,
+      newNySouth,
+      newSpanNx,
+      newSpanNy,
+    );
+  };
+
+  const { mesh } = state;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    const [lon, lat] = remapPoint(mesh.cellLon[c]!, mesh.cellLat[c]!);
+    mesh.cellLon[c] = lon;
+    mesh.cellLat[c] = lat;
+  }
+
+  for (let v = 0; v < mesh.vertexCount; v++) {
+    const [lon, lat] = remapPoint(mesh.vertexLon[v]!, mesh.vertexLat[v]!);
+    mesh.vertexLon[v] = lon;
+    mesh.vertexLat[v] = lat;
+  }
+
+  for (const ring of state.landmassPolygons) {
+    for (let i = 0; i < ring.length; i++) {
+      const pt = ring[i]!;
+      const [lon, lat] = remapPoint(pt[0], pt[1]);
+      pt[0] = lon;
+      pt[1] = lat;
+    }
+  }
+
+  for (const wb of state.waterbodies) {
+    for (const ring of wb.polygonRings) {
+      for (let i = 0; i < ring.length; i++) {
+        const pt = ring[i]!;
+        const [lon, lat] = remapPoint(pt[0], pt[1]);
+        pt[0] = lon;
+        pt[1] = lat;
+      }
+    }
+  }
+
+  for (const river of state.rivers) {
+    const coords = river.coordinates;
+    for (let i = 0; i < coords.length - 1; i += 2) {
+      const [lon, lat] = remapPoint(coords[i]!, coords[i + 1]!);
+      coords[i] = lon;
+      coords[i + 1] = lat;
+    }
+  }
+
+  for (const s of state.settlements) {
+    const [sLon, sLat] = remapPoint(s.lon, s.lat);
+    s.lon = sLon;
+    s.lat = sLat;
+    for (let i = 0; i < s.boundaryPolygon.length; i++) {
+      const pt = s.boundaryPolygon[i]!;
+      const [lon, lat] = remapPoint(pt[0], pt[1]);
+      pt[0] = lon;
+      pt[1] = lat;
+    }
+  }
+
+  const radius = state.meta.planetRadiusMeters;
+  for (const route of state.routes) {
+    const coords = route.coordinates;
+    for (let i = 0; i < coords.length - 1; i += 2) {
+      const [lon, lat] = remapPoint(coords[i]!, coords[i + 1]!);
+      coords[i] = lon;
+      coords[i + 1] = lat;
+    }
+    route.lengthMeters = polylineLengthMeters(coords, radius);
+  }
+}
+
+/**
+ * Non-destructively rescales `state` to a new physical `mapWidthKm`, remapping all geometry
+ * into the new Mercator bounds and recomputing route lengths while preserving 100% of
+ * elevations, landmasses, biomes, polities, settlements, rivers, and routes.
+ */
+export function rescaleWorldState(state: WorldState, mapWidthKm: number): WorldState {
+  const oldBounds: GeoBounds = { ...state.meta.bounds };
+  const clampedWidthKm = Math.max(MIN_MAP_WIDTH_KM, Math.min(MAX_MAP_WIDTH_KM, mapWidthKm));
+  const formatId =
+    state.meta.params.formatId ??
+    decomposeAspectId(state.meta.params.aspectPreset ?? '16:9').format;
+  const orientation =
+    state.meta.params.orientation ??
+    decomposeAspectId(state.meta.params.aspectPreset ?? '16:9').orientation;
+  const aspectPreset =
+    state.meta.params.aspectPreset ?? resolveAspectId(formatId, orientation);
+  const climateBand = state.meta.params.climateBand ?? 'temperate';
+
+  const newBounds = computeWorldBounds({
+    aspect: aspectPreset,
+    mapWidthKm: clampedWidthKm,
+    climateBand,
+    planetRadiusMeters: state.meta.planetRadiusMeters,
+  });
+
+  state.meta.params.mapWidthKm = clampedWidthKm;
+  state.meta.params.aspectPreset = aspectPreset;
+  state.meta.params.bounds = { ...newBounds };
+  state.meta.bounds = { ...newBounds };
+
+  if (!boundsEqual(oldBounds, newBounds)) {
+    remapWorldGeometry(state, oldBounds, newBounds, 0);
+  } else {
+    for (const route of state.routes) {
+      route.lengthMeters = polylineLengthMeters(route.coordinates, state.meta.planetRadiusMeters);
+    }
+  }
+  return state;
+}
+
+/**
+ * Non-destructively updates `climateBand` and/or `temperatureOffsetC`, remapping all geometry
+ * to the new latitude band's Mercator box and recomputing ONLY climate and Whittaker biomes
+ * while preserving 100% of landmass shapes, elevations, lakes, rivers, polities, settlements, and routes.
+ */
+export function recomputeWorldClimate(
+  state: WorldState,
+  updates: { climateBand?: ClimateBandId; temperatureOffsetC?: number },
+): WorldState {
+  const oldBounds: GeoBounds = { ...state.meta.bounds };
+  if (updates.climateBand !== undefined) {
+    state.meta.params.climateBand = updates.climateBand;
+  }
+  if (updates.temperatureOffsetC !== undefined) {
+    state.meta.params.temperatureOffsetC = updates.temperatureOffsetC;
+  }
+
+  const formatId =
+    state.meta.params.formatId ??
+    decomposeAspectId(state.meta.params.aspectPreset ?? '16:9').format;
+  const orientation =
+    state.meta.params.orientation ??
+    decomposeAspectId(state.meta.params.aspectPreset ?? '16:9').orientation;
+  const aspectPreset =
+    state.meta.params.aspectPreset ?? resolveAspectId(formatId, orientation);
+  const mapWidthKm = state.meta.params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
+  const climateBand = state.meta.params.climateBand ?? 'temperate';
+
+  const newBounds = computeWorldBounds({
+    aspect: aspectPreset,
+    mapWidthKm,
+    climateBand,
+    planetRadiusMeters: state.meta.planetRadiusMeters,
+  });
+
+  state.meta.params.aspectPreset = aspectPreset;
+  state.meta.params.bounds = { ...newBounds };
+  state.meta.bounds = { ...newBounds };
+
+  if (!boundsEqual(oldBounds, newBounds)) {
+    remapWorldGeometry(state, oldBounds, newBounds, 0);
+  } else {
+    for (const route of state.routes) {
+      if (route.lengthMeters === undefined) {
+        route.lengthMeters = polylineLengthMeters(route.coordinates, state.meta.planetRadiusMeters);
+      }
+    }
+  }
+
+  generateClimate(state);
+  generateBiomes(state);
+  return state;
+}
+
+/**
+ * Non-destructively rotates `state` by `quarterTurnsCw` 90° clockwise turns in Mercator sheet space,
+ * flipping `orientation` and `aspectPreset` between landscape and portrait as needed while leaving
+ * elevations, waterbodies, biomes, climate, polities, settlements, rivers, and routes intact.
+ */
+export function rotateWorldState(
+  state: WorldState,
+  quarterTurnsCw: 1 | 2 | 3 = 1,
+): WorldState {
+  const oldBounds: GeoBounds = { ...state.meta.bounds };
+  const prevRot =
+    state.meta.params.rotationQuarterTurns ??
+    (state.meta.params.orientation === 'portrait' ? 1 : 0);
+  const turns = (((quarterTurnsCw % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+  const rot = ((prevRot + turns) % 4) as 0 | 1 | 2 | 3;
+
+  const formatId =
+    state.meta.params.formatId ??
+    decomposeAspectId(state.meta.params.aspectPreset ?? '16:9').format;
+  const orientation: MapOrientation = rot % 2 === 1 ? 'portrait' : 'landscape';
+  const aspectPreset = resolveAspectId(formatId, orientation);
+  const mapWidthKm = state.meta.params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
+  const climateBand = state.meta.params.climateBand ?? 'temperate';
+
+  const newBounds = computeWorldBounds({
+    aspect: aspectPreset,
+    mapWidthKm,
+    climateBand,
+    planetRadiusMeters: state.meta.planetRadiusMeters,
+  });
+
+  state.meta.params.formatId = formatId;
+  state.meta.params.rotationQuarterTurns = rot;
+  state.meta.params.orientation = orientation;
+  state.meta.params.aspectPreset = aspectPreset;
+  state.meta.params.bounds = { ...newBounds };
+  state.meta.bounds = { ...newBounds };
+
+  remapWorldGeometry(state, oldBounds, newBounds, turns);
   return state;
 }

@@ -1,8 +1,25 @@
-import type { Polity, Settlement, TileCoord, WorldGenerationParams, WorldMeta } from '@fantasy-maps/core';
+import type {
+  ClimateBandId,
+  Polity,
+  Settlement,
+  TileCoord,
+  WorldGenerationParams,
+  WorldMeta,
+} from '@fantasy-maps/core';
 import type { CompiledTilePayload, HitTestResult, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+
+export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' | 'rotate';
 
 export type WorkerRequest =
   | { type: 'generate'; requestId: number; worldSeed: number; params: Partial<WorldGenerationParams> }
+  | { type: 'rescale'; requestId: number; mapWidthKm: number }
+  | {
+      type: 'recomputeClimate';
+      requestId: number;
+      climateBand: ClimateBandId;
+      temperatureOffsetC: number;
+    }
+  | { type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 }
   | { type: 'requestTile'; requestId: number; epoch: number; coord: TileCoord }
   | { type: 'cancelBelowZoom'; minEpoch: number }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number };
@@ -17,7 +34,7 @@ export interface WorldSummary {
 }
 
 export type WorkerResponse =
-  | { type: 'generated'; requestId: number; summary: WorldSummary }
+  | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode }
   | { type: 'tile'; requestId: number; epoch: number; payload: CompiledTilePayload }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | { type: 'error'; requestId: number; message: string };

@@ -4,9 +4,14 @@ import {
   computeWorldBounds,
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
+  lonLatToMercatorNormalized,
   MAP_ASPECT_PRESETS,
+  MAX_MAP_WIDTH_KM,
+  mercatorNormalizedToLonLat,
+  MIN_MAP_WIDTH_KM,
   resolveAspectId,
   type ClimateBandId,
+  type GeoBounds,
   type LandmassTemplate,
   type MapFormatId,
   type MapOrientation,
@@ -17,6 +22,7 @@ import {
   CLEAN_ATLAS_STYLE,
   MapRenderer,
   type MapStyleSpec,
+  type ViewportInsets,
 } from '@fantasy-maps/renderer';
 import type { HitTestResult } from '@fantasy-maps/tiles';
 import type { WorkerRequest, WorkerResponse, WorldSummary } from '../worker/protocol.js';
@@ -40,11 +46,15 @@ export class WorldStudioStore {
   isGenerating = $state(false);
   errorMessage = $state<string | null>(null);
 
+  atlasExpanded = $state(typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
+  layersExpanded = $state(false);
+
   worldSeed = $state(2026);
   seedLocked = $state(false);
   template = $state<LandmassTemplate>('continents');
   formatId = $state<MapFormatId>('16:9');
   orientation = $state<MapOrientation>('landscape');
+  rotationQuarterTurns = $state<0 | 1 | 2 | 3>(0);
   aspectPreset = $derived(resolveAspectId(this.formatId, this.orientation));
 
   mapWidthKm = $state(DEFAULT_MAP_WIDTH_KM);
@@ -81,7 +91,8 @@ export class WorldStudioStore {
       widthPx: this.viewportWidth,
       heightPx: this.viewportHeight,
     };
-    const target = pickCanvasInspectableSettlement(this.summary.settlements, cam, 360);
+    const safeLeft = this.atlasExpanded ? 344 : 28;
+    const target = pickCanvasInspectableSettlement(this.summary.settlements, cam, safeLeft);
     if (!target) return null;
     return projectLonLatToScreen(target.lon, target.lat, cam);
   });
@@ -119,7 +130,13 @@ export class WorldStudioStore {
     if (parsed.seedLocked !== undefined) this.seedLocked = parsed.seedLocked;
     if (parsed.template !== undefined) this.template = parsed.template;
     if (parsed.formatId !== undefined) this.formatId = parsed.formatId;
-    if (parsed.orientation !== undefined) this.orientation = parsed.orientation;
+    if (parsed.rotationQuarterTurns !== undefined) {
+      this.rotationQuarterTurns = parsed.rotationQuarterTurns;
+      this.orientation = parsed.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+    } else if (parsed.orientation !== undefined) {
+      this.orientation = parsed.orientation;
+      this.rotationQuarterTurns = parsed.orientation === 'portrait' ? 1 : 0;
+    }
     if (parsed.mapWidthKm !== undefined) this.mapWidthKm = parsed.mapWidthKm;
     if (parsed.climateBand !== undefined) this.climateBand = parsed.climateBand;
     if (parsed.temperatureOffsetC !== undefined) this.temperatureOffsetC = parsed.temperatureOffsetC;
@@ -143,6 +160,18 @@ export class WorldStudioStore {
       this.cursorLat = parsed.camera.lat;
       this.zoom = parsed.camera.z;
     }
+  }
+
+  computeVisibleInsets(): ViewportInsets {
+    if (this.viewportWidth < 768) {
+      return { top: 56, right: 16, bottom: 136, left: 16 };
+    }
+    return {
+      top: 24,
+      right: this.layersExpanded ? 332 : 28,
+      bottom: this.atlasExpanded ? 56 : 140,
+      left: this.atlasExpanded ? 360 : 28,
+    };
   }
 
   attachCanvas(canvas: HTMLCanvasElement): void {
@@ -186,6 +215,8 @@ export class WorldStudioStore {
     if (!this.seedLocked) {
       this.worldSeed = pickNextWorldSeed(this.worldSeed);
     }
+    this.pendingInitialCamera = null;
+    this.hasCameraBookmark = false;
     this.generate();
   }
 
@@ -193,32 +224,105 @@ export class WorldStudioStore {
     this.randomizeAndGenerate();
   }
 
+  commitSeed(): void {
+    if (this.seedLocked) return;
+    const parsedSeed = Number(this.worldSeed);
+    const normalized =
+      Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
+    this.worldSeed = normalized;
+    if (this.summary && this.summary.meta.worldSeed === normalized && !this.isGenerating) {
+      return;
+    }
+    this.pendingInitialCamera = null;
+    this.hasCameraBookmark = false;
+    this.generate();
+  }
+
   setTemplate(tpl: LandmassTemplate): void {
     if (this.template === tpl && this.summary) return;
     this.template = tpl;
+    this.pendingInitialCamera = null;
+    this.hasCameraBookmark = false;
     this.generate();
   }
 
   setFormatId(fmt: MapFormatId): void {
     if (this.formatId === fmt && this.summary) return;
     this.formatId = fmt;
+    this.pendingInitialCamera = null;
+    this.hasCameraBookmark = false;
     this.generate();
   }
 
-  setOrientation(orient: MapOrientation): void {
-    if (this.orientation === orient && this.summary) return;
-    this.orientation = orient;
-    this.generate();
+  rotateMap(): void {
+    this.rotationQuarterTurns = ((this.rotationQuarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
+    this.orientation = this.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+    this.pendingInitialCamera = null;
+    this.hasCameraBookmark = false;
+
+    if (!this.summary) {
+      this.generate();
+      return;
+    }
+
+    this.preparePipelineTransition();
+    this.post({
+      type: 'rotate',
+      requestId: this.nextRequestId++,
+      quarterTurnsCw: 1,
+    });
+  }
+
+  setMapWidthKm(widthKm: number): void {
+    const clamped = Math.round(
+      Math.max(MIN_MAP_WIDTH_KM, Math.min(MAX_MAP_WIDTH_KM, Number(widthKm) || DEFAULT_MAP_WIDTH_KM)),
+    );
+    this.mapWidthKm = clamped;
+    if (!this.summary) {
+      this.generate();
+      return;
+    }
+
+    this.preparePipelineTransition();
+    this.post({
+      type: 'rescale',
+      requestId: this.nextRequestId++,
+      mapWidthKm: clamped,
+    });
   }
 
   setClimateBand(band: ClimateBandId): void {
+    if (this.climateBand === band && this.summary) return;
     this.climateBand = band;
-    this.generate();
+    if (!this.summary) {
+      this.generate();
+      return;
+    }
+
+    this.preparePipelineTransition();
+    this.post({
+      type: 'recomputeClimate',
+      requestId: this.nextRequestId++,
+      climateBand: this.climateBand,
+      temperatureOffsetC: this.temperatureOffsetC,
+    });
   }
 
   setTemperatureOffsetC(offsetC: number): void {
+    if (this.temperatureOffsetC === offsetC && this.summary) return;
     this.temperatureOffsetC = offsetC;
-    this.generate();
+    if (!this.summary) {
+      this.generate();
+      return;
+    }
+
+    this.preparePipelineTransition();
+    this.post({
+      type: 'recomputeClimate',
+      requestId: this.nextRequestId++,
+      climateBand: this.climateBand,
+      temperatureOffsetC: this.temperatureOffsetC,
+    });
   }
 
   setDistanceUnit(unit: DistanceUnit): void {
@@ -231,6 +335,18 @@ export class WorldStudioStore {
     this.syncUrlState();
   }
 
+  private preparePipelineTransition(): void {
+    this.hitTestInFlight = false;
+    this.pendingHitCoords = null;
+    this.tileRequestQueue = [];
+    this.queuedTileKeys.clear();
+    this.inFlightTiles = 0;
+    this.isGenerating = true;
+    this.errorMessage = null;
+    this.tileEpoch++;
+    this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
+  }
+
   generate(): void {
     const parsedSeed = Number(this.worldSeed);
     this.worldSeed =
@@ -240,14 +356,7 @@ export class WorldStudioStore {
       this.hasCameraBookmark = false;
     }
 
-    this.hitTestInFlight = false;
-    this.pendingHitCoords = null;
-    this.tileRequestQueue = [];
-    this.queuedTileKeys.clear();
-    this.inFlightTiles = 0;
-    this.isGenerating = true;
-    this.errorMessage = null;
-    this.tileEpoch++;
+    this.preparePipelineTransition();
 
     const bounds = computeWorldBounds({
       aspect: this.aspectPreset,
@@ -255,7 +364,6 @@ export class WorldStudioStore {
       climateBand: this.climateBand,
     });
 
-    this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
     this.post({
       type: 'generate',
       requestId: this.nextRequestId++,
@@ -265,6 +373,7 @@ export class WorldStudioStore {
         aspectPreset: this.aspectPreset,
         formatId: this.formatId,
         orientation: this.orientation,
+        rotationQuarterTurns: this.rotationQuarterTurns,
         mapWidthKm: this.mapWidthKm,
         climateBand: this.climateBand,
         temperatureOffsetC: this.temperatureOffsetC,
@@ -389,6 +498,37 @@ export class WorldStudioStore {
     this.syncUrlState();
   }
 
+  private remapCameraAcrossBounds(oldBounds: GeoBounds, newBounds: GeoBounds): void {
+    if (!this.renderer) return;
+    const [oldNx0, oldNy1] = lonLatToMercatorNormalized(oldBounds.minLon, oldBounds.minLat);
+    const [oldNx1, oldNy0] = lonLatToMercatorNormalized(oldBounds.maxLon, oldBounds.maxLat);
+    const [newNx0, newNy1] = lonLatToMercatorNormalized(newBounds.minLon, newBounds.minLat);
+    const [newNx1, newNy0] = lonLatToMercatorNormalized(newBounds.maxLon, newBounds.maxLat);
+
+    const oldSpanX = Math.max(1e-9, oldNx1 - oldNx0);
+    const oldSpanY = Math.max(1e-9, oldNy1 - oldNy0);
+    const newSpanX = Math.max(1e-9, newNx1 - newNx0);
+    const newSpanY = Math.max(1e-9, newNy1 - newNy0);
+
+    const [camNx, camNy] = lonLatToMercatorNormalized(
+      this.renderer.camera.centerLon,
+      this.renderer.camera.centerLat,
+    );
+    const relU = (camNx - oldNx0) / oldSpanX;
+    const relV = (camNy - oldNy0) / oldSpanY;
+
+    const nextNx = Math.min(1, Math.max(0, newNx0 + relU * newSpanX));
+    const nextNy = Math.min(1 - 1e-7, Math.max(1e-7, newNy0 + relV * newSpanY));
+    const [nextLon, nextLat] = mercatorNormalizedToLonLat(nextNx, nextNy);
+    const zoomDelta = Math.log2(oldSpanX / newSpanX);
+
+    this.renderer.camera.centerAt(
+      nextLon,
+      nextLat,
+      Math.max(1, Math.min(20, this.renderer.camera.zoom + zoomDelta)),
+    );
+  }
+
   private scheduleUrlSync(): void {
     if (typeof window === 'undefined') return;
     if (this.urlSyncTimer !== null) {
@@ -412,6 +552,7 @@ export class WorldStudioStore {
       template: this.template,
       formatId: this.formatId,
       orientation: this.orientation,
+      rotationQuarterTurns: this.rotationQuarterTurns,
       mapWidthKm: this.mapWidthKm,
       climateBand: this.climateBand,
       temperatureOffsetC: this.temperatureOffsetC,
@@ -448,31 +589,50 @@ export class WorldStudioStore {
     }
 
     if (msg.type === 'generated') {
+      const prevBounds = this.summary ? { ...this.summary.meta.bounds } : null;
       this.isGenerating = false;
       this.summary = msg.summary;
+
+      if (msg.summary.meta.params.rotationQuarterTurns !== undefined) {
+        this.rotationQuarterTurns = msg.summary.meta.params.rotationQuarterTurns;
+      }
+      if (msg.summary.meta.params.orientation !== undefined) {
+        this.orientation = msg.summary.meta.params.orientation;
+      }
+
       if (this.renderer) {
         this.renderer.clearTiles();
         this.renderer.uploadGlyphAtlas(msg.summary.glyphAtlas);
-        if (this.pendingInitialCamera) {
+
+        const isNonDestructiveReframe =
+          (msg.mode === 'rescale' || msg.mode === 'recomputeClimate') && prevBounds !== null;
+
+        if (isNonDestructiveReframe && prevBounds) {
+          this.remapCameraAcrossBounds(prevBounds, msg.summary.meta.bounds);
+        } else if (this.pendingInitialCamera) {
           const cam = this.pendingInitialCamera;
           this.pendingInitialCamera = null;
           this.renderer.camera.centerLon = cam.lon;
           this.renderer.camera.centerLat = clampLat(cam.lat);
           this.renderer.camera.zoom = cam.z;
         } else {
-          this.renderer.camera.fitBounds(msg.summary.meta.bounds, 24);
+          this.hasCameraBookmark = false;
+          this.renderer.camera.fitBoundsInInsets(
+            msg.summary.meta.bounds,
+            this.computeVisibleInsets(),
+          );
         }
         this.syncCameraFromRenderer();
       }
 
-      const initialHover = this.pendingHitCoords ?? {
+      const hoverTarget = this.pendingHitCoords ?? {
         lon: this.centerLon,
         lat: this.centerLat,
       };
       this.pendingHitCoords = null;
-      this.cursorLon = initialHover.lon;
-      this.cursorLat = initialHover.lat;
-      this.inspectAt(initialHover.lon, initialHover.lat);
+      this.cursorLon = hoverTarget.lon;
+      this.cursorLat = hoverTarget.lat;
+      this.inspectAt(hoverTarget.lon, hoverTarget.lat);
 
       if (this.renderer) {
         this.renderer.renderFrame(performance.now());

@@ -81,6 +81,19 @@ export const MAP_ASPECT_PRESETS: readonly MapAspectPreset[] = [
   { id: 'letter-portrait', format: 'letter', orientation: 'portrait', label: 'Letter Portrait', sizeLabel: '8.5 × 11 in', ratio: 8.5 / 11 },
 ] as const;
 
+export function getFormatLandscapeRatio(formatId: MapFormatId): number {
+  switch (formatId) {
+    case '16:9':
+      return 16 / 9;
+    case '4:3':
+      return 4 / 3;
+    case 'a4':
+      return Math.SQRT2;
+    case 'letter':
+      return 11 / 8.5;
+  }
+}
+
 export function resolveAspectId(
   format: MapFormatId,
   orientation: MapOrientation,
@@ -102,12 +115,17 @@ export function decomposeAspectId(aspect: MapAspectId): {
 }
 
 export const CLIMATE_BAND_IDS = [
-  'equatorial',
-  'tropical',
-  'subtropical',
-  'temperate',
-  'subarctic',
   'polar',
+  'subarctic',
+  'temperate',
+  'subtropical',
+  'tropical',
+  'equatorial',
+  'tropical-south',
+  'subtropical-south',
+  'temperate-south',
+  'subantarctic',
+  'polar-south',
 ] as const;
 
 export type ClimateBandId = (typeof CLIMATE_BAND_IDS)[number];
@@ -119,12 +137,17 @@ export interface ClimateBandPreset {
 }
 
 export const CLIMATE_BAND_PRESETS: readonly ClimateBandPreset[] = [
-  { id: 'equatorial', label: 'Equatorial (0°)', centerLat: 0 },
-  { id: 'tropical', label: 'Tropical (16°N)', centerLat: 16 },
-  { id: 'subtropical', label: 'Subtropical (28°N)', centerLat: 28 },
-  { id: 'temperate', label: 'Temperate (41°N)', centerLat: 41 },
-  { id: 'subarctic', label: 'Subarctic (57°N)', centerLat: 57 },
   { id: 'polar', label: 'Polar (68°N)', centerLat: 68 },
+  { id: 'subarctic', label: 'Subarctic (57°N)', centerLat: 57 },
+  { id: 'temperate', label: 'Temperate (41°N)', centerLat: 41 },
+  { id: 'subtropical', label: 'Subtropical (28°N)', centerLat: 28 },
+  { id: 'tropical', label: 'Tropical (16°N)', centerLat: 16 },
+  { id: 'equatorial', label: 'Equatorial (0°)', centerLat: 0 },
+  { id: 'tropical-south', label: 'Tropical (16°S)', centerLat: -16 },
+  { id: 'subtropical-south', label: 'Subtropical (28°S)', centerLat: -28 },
+  { id: 'temperate-south', label: 'Temperate (41°S)', centerLat: -41 },
+  { id: 'subantarctic', label: 'Subantarctic (57°S)', centerLat: -57 },
+  { id: 'polar-south', label: 'Polar (68°S)', centerLat: -68 },
 ] as const;
 
 export function getClimateBandCenterLat(band: ClimateBandId): number {
@@ -214,6 +237,7 @@ export interface WorldGenerationParams {
   aspectPreset?: MapAspectId;
   formatId?: MapFormatId;
   orientation?: MapOrientation;
+  rotationQuarterTurns?: 0 | 1 | 2 | 3;
   mapWidthKm?: number;
   climateBand?: ClimateBandId;
   temperatureOffsetC?: number;
@@ -246,6 +270,8 @@ export interface MeshGraph {
   cellNeighborOffsets: Uint32Array;
   cellNeighborIds: Uint32Array;
   cellBoundaryFlags: Uint8Array;
+  canonicalCellU?: Float32Array;
+  canonicalCellV?: Float32Array;
 }
 
 export interface WorldCells {
@@ -301,6 +327,15 @@ export function createDefaultGenerationParams(
     aspectPreset = overrides.aspectPreset ?? '16:9';
   }
 
+  let rotationQuarterTurns: 0 | 1 | 2 | 3;
+  if (overrides.rotationQuarterTurns !== undefined) {
+    rotationQuarterTurns = (((overrides.rotationQuarterTurns % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+    orientation = rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+    aspectPreset = resolveAspectId(formatId, orientation);
+  } else {
+    rotationQuarterTurns = orientation === 'portrait' ? 1 : 0;
+  }
+
   const mapWidthKm = overrides.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
   const climateBand = overrides.climateBand ?? 'temperate';
   const temperatureOffsetC = overrides.temperatureOffsetC ?? 0;
@@ -326,6 +361,7 @@ export function createDefaultGenerationParams(
     aspectPreset,
     formatId,
     orientation,
+    rotationQuarterTurns,
     mapWidthKm,
     climateBand,
     temperatureOffsetC,

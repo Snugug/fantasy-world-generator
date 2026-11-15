@@ -4,7 +4,6 @@
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
-  let expanded = $state(true);
 
   const STYLE_SWATCHES: Record<string, string> = {
     'clean-atlas': 'linear-gradient(135deg, #5478a8 45%, #ebe4d5 45%)',
@@ -14,22 +13,27 @@
   };
 </script>
 
-<section class="studio-panel style-panel" aria-labelledby="style-panel-heading">
-  <button
-    type="button"
-    data-testid="toggle-style-panel"
-    class="disclosure-header"
-    aria-expanded={expanded}
-    aria-controls="style-panel-body"
-    onclick={() => (expanded = !expanded)}
+{#if store.layersExpanded}
+  <section
+    class="studio-panel studio-scroller style-panel"
+    aria-labelledby="style-panel-heading"
   >
-    <span id="style-panel-heading" class="panel-title">Style &amp; Overlays</span>
-    <span class="material-symbols-outlined chevron" aria-hidden="true">
-      {expanded ? 'expand_less' : 'expand_more'}
-    </span>
-  </button>
+    <button
+      type="button"
+      data-testid="toggle-style-panel"
+      class="disclosure-header"
+      aria-expanded="true"
+      aria-controls="style-panel-body"
+      title="Collapse Style & Overlays"
+      onclick={() => (store.layersExpanded = false)}
+    >
+      <span class="header-title-group">
+        <span class="material-symbols-outlined header-icon" aria-hidden="true">layers</span>
+        <span id="style-panel-heading" class="panel-title">Style &amp; Overlays</span>
+      </span>
+      <span class="material-symbols-outlined chevron" aria-hidden="true">expand_more</span>
+    </button>
 
-  {#if expanded}
     <div id="style-panel-body" class="panel-body">
       <div class="section-group" role="group" aria-label="Map Style">
         <span class="sub-heading">Map Style</span>
@@ -126,15 +130,54 @@
         </div>
       </div>
     </div>
-  {/if}
-</section>
+  </section>
+{:else}
+  <button
+    type="button"
+    data-testid="toggle-style-panel"
+    class="studio-panel layers-fab"
+    aria-expanded="false"
+    aria-label="Open Style & Overlays"
+    title="Style & Overlays"
+    onclick={() => (store.layersExpanded = true)}
+  >
+    <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+  </button>
+{/if}
 
 <style>
   .style-panel {
-    width: 312px;
+    pointer-events: auto;
+    width: 308px;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
     padding: 10px 12px;
     display: grid;
     gap: 8px;
+  }
+
+  .layers-fab {
+    pointer-events: auto;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  .layers-fab .material-symbols-outlined {
+    font-size: 20px;
+  }
+
+  .layers-fab:hover {
+    border-color: var(--accent-brass);
+    color: var(--accent-brass);
+    background: var(--panel-elevated);
   }
 
   .disclosure-header {
@@ -150,6 +193,17 @@
     text-align: left;
   }
 
+  .header-title-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .header-icon {
+    font-size: 17px;
+    color: var(--accent-brass);
+  }
+
   .panel-title {
     font-family: var(--font-display);
     font-size: 15.5px;
@@ -160,7 +214,7 @@
 
   .chevron {
     color: var(--text-secondary);
-    font-size: 17px;
+    font-size: 18px;
   }
 
   .panel-body {

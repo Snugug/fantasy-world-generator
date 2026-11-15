@@ -3,6 +3,8 @@ import {
   BIOMES,
   DEFAULT_TARGET_CELL_COUNT,
   PIN_POLITY,
+  haversineMeters,
+  lonLatToMercatorNormalized,
   validateSettlementInvariants,
   type ManmadeWaterFeature,
   type Route,
@@ -12,6 +14,9 @@ import {
   generateRoutesAndEconomies,
   generateSettlementsAndPolities,
   generateWorld,
+  recomputeWorldClimate,
+  rescaleWorldState,
+  rotateWorldState,
   scoreCellHabitability,
   synthesizeSettlementOntologies,
 } from '../src/index.js';
@@ -391,5 +396,152 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(innCount).toBeGreaterThanOrEqual(10);
     expect(railStationCount).toBe(railEndpoints.size);
     expect(skyportCount).toBe(airshipEndpoints.size);
+  });
+
+  it('preserves elevationMeters 100% identically across rescaleWorldState, recomputeWorldClimate, and rotateWorldState while updating bounds, biomes, route lengths, and 90°-CW coordinates', () => {
+    const world = generateWorld({
+      worldSeed: 2026,
+      targetCellCount: 2800,
+      formatId: '16:9',
+      orientation: 'landscape',
+      mapWidthKm: 1600,
+      climateBand: 'temperate',
+      temperatureOffsetC: 0,
+      polityCount: 5,
+      settlementCount: 35,
+    });
+
+    const origElev = Float32Array.from(world.cells.elevationMeters);
+    const origWaterbodyIds = Int32Array.from(world.cells.waterbodyId);
+    const origPolityIds = Uint16Array.from(world.cells.polityId);
+    const origSettlementNames = world.settlements.map((s) => s.name);
+    const origRouteLengths = world.routes.map((r) => r.lengthMeters ?? 0);
+    expect(origRouteLengths.every((len) => len > 0)).toBe(true);
+
+    const sheetUvOf = (bounds: typeof world.meta.bounds, lon: number, lat: number): [number, number] => {
+      const [nxMin, nySouth] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+      const [nxMax, nyNorth] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+      const [nx, ny] = lonLatToMercatorNormalized(lon, lat);
+      return [(nx - nxMin) / (nxMax - nxMin), (ny - nySouth) / (nyNorth - nySouth)];
+    };
+
+    const s0 = world.settlements[0]!;
+    const [su0, sv0] = sheetUvOf(world.meta.bounds, s0.lon, s0.lat);
+
+    // 1. rescaleWorldState: double physical scale (1600km -> 3200km)
+    rescaleWorldState(world, 3200);
+    expect(world.meta.params.mapWidthKm).toBe(3200);
+    expect(world.cells.elevationMeters).toEqual(origElev);
+    expect(world.cells.waterbodyId).toEqual(origWaterbodyIds);
+    expect(world.cells.polityId).toEqual(origPolityIds);
+    expect(world.settlements.map((s) => s.name)).toEqual(origSettlementNames);
+
+    const [suRescaled, svRescaled] = sheetUvOf(world.meta.bounds, world.settlements[0]!.lon, world.settlements[0]!.lat);
+    expect(suRescaled).toBeCloseTo(su0, 5);
+    expect(svRescaled).toBeCloseTo(sv0, 5);
+
+    // Route lengths scale up roughly 2x and match haversineMeters along remapped coordinates
+    for (let i = 0; i < world.routes.length; i++) {
+      const r = world.routes[i]!;
+      expect(r.lengthMeters).toBeDefined();
+      expect(r.lengthMeters!).toBeGreaterThan(origRouteLengths[i]! * 1.75);
+      expect(r.lengthMeters!).toBeLessThan(origRouteLengths[i]! * 2.25);
+
+      let expectedLen = 0;
+      const n = r.coordinates.length / 2;
+      for (let k = 0; k < n - 1; k++) {
+        expectedLen += haversineMeters(
+          r.coordinates[k * 2]!,
+          r.coordinates[k * 2 + 1]!,
+          r.coordinates[(k + 1) * 2]!,
+          r.coordinates[(k + 1) * 2 + 1]!,
+          world.meta.planetRadiusMeters,
+        );
+      }
+      expect(r.lengthMeters!).toBeCloseTo(expectedLen, 2);
+    }
+
+    // 2. recomputeWorldClimate: shift to polar + -6C offset
+    const meanTempBefore =
+      world.cells.tempMeanC.reduce((acc, v) => acc + v, 0) / world.mesh.cellCount;
+    const biomeSnapBefore = Uint8Array.from(world.cells.biomeId);
+
+    recomputeWorldClimate(world, { climateBand: 'polar', temperatureOffsetC: -6 });
+    expect(world.meta.params.climateBand).toBe('polar');
+    expect(world.meta.params.temperatureOffsetC).toBe(-6);
+    expect(world.cells.elevationMeters).toEqual(origElev);
+    expect(world.cells.waterbodyId).toEqual(origWaterbodyIds);
+    expect(world.cells.polityId).toEqual(origPolityIds);
+    expect(world.settlements.map((s) => s.name)).toEqual(origSettlementNames);
+
+    const meanTempAfter =
+      world.cells.tempMeanC.reduce((acc, v) => acc + v, 0) / world.mesh.cellCount;
+    expect(meanTempAfter).toBeLessThan(meanTempBefore - 12);
+    expect(world.cells.biomeId).not.toEqual(biomeSnapBefore);
+
+    const [suPolar, svPolar] = sheetUvOf(world.meta.bounds, world.settlements[0]!.lon, world.settlements[0]!.lat);
+    expect(suPolar).toBeCloseTo(su0, 5);
+    expect(svPolar).toBeCloseTo(sv0, 5);
+
+    // 3. rotateWorldState: 90° clockwise (landscape -> portrait), then +270° back to 0
+    const biomesPolar = Uint8Array.from(world.cells.biomeId);
+    const tempsPolar = Float32Array.from(world.cells.tempMeanC);
+
+    rotateWorldState(world, 1);
+    expect(world.meta.params.rotationQuarterTurns).toBe(1);
+    expect(world.meta.params.orientation).toBe('portrait');
+    expect(world.meta.params.aspectPreset).toBe('9:16');
+    expect(world.cells.elevationMeters).toEqual(origElev);
+    expect(world.cells.waterbodyId).toEqual(origWaterbodyIds);
+    expect(world.cells.biomeId).toEqual(biomesPolar);
+    expect(world.cells.tempMeanC).toEqual(tempsPolar);
+
+    const [suRot1, svRot1] = sheetUvOf(world.meta.bounds, world.settlements[0]!.lon, world.settlements[0]!.lat);
+    expect(suRot1).toBeCloseTo(sv0, 4);
+    expect(svRot1).toBeCloseTo(1 - su0, 4);
+
+    // Check mesh cell & settlement boundary polygon rotated identically
+    const [cellSu1, cellSv1] = sheetUvOf(
+      world.meta.bounds,
+      world.mesh.cellLon[s0.cellId]!,
+      world.mesh.cellLat[s0.cellId]!,
+    );
+    expect(Math.hypot(cellSu1 - suRot1, cellSv1 - svRot1)).toBeLessThan(0.05);
+    expect(world.settlements[0]!.boundaryPolygon[0]).toEqual(world.settlements[0]!.boundaryPolygon[36]);
+
+    // Rotate 3 more quarter turns back to 0 (landscape)
+    rotateWorldState(world, 3);
+    expect(world.meta.params.rotationQuarterTurns).toBe(0);
+    expect(world.meta.params.orientation).toBe('landscape');
+    expect(world.meta.params.aspectPreset).toBe('16:9');
+    expect(world.cells.elevationMeters).toEqual(origElev);
+
+    const [suRot4, svRot4] = sheetUvOf(world.meta.bounds, world.settlements[0]!.lon, world.settlements[0]!.lat);
+    expect(suRot4).toBeCloseTo(su0, 4);
+    expect(svRot4).toBeCloseTo(sv0, 4);
+  });
+
+  it('drains Taklamakan endorheic basin into a compact terminal salt lake with dry interior plains and oasis settlements', () => {
+    const tak = generateWorld({
+      worldSeed: 2026,
+      targetCellCount: 4000,
+      template: 'taklamakan',
+      polityCount: 5,
+      settlementCount: 40,
+    });
+    let lakeCells = 0;
+    let dryLowlandBasin = 0;
+    for (let c = 0; c < tak.mesh.cellCount; c++) {
+      if (tak.cells.waterbodyId[c]! > 0) lakeCells++;
+      else if (tak.cells.waterbodyId[c] === -1 && tak.cells.elevationMeters[c]! < 1000) {
+        dryLowlandBasin++;
+      }
+    }
+    expect(lakeCells).toBeGreaterThan(0);
+    expect(lakeCells / tak.mesh.cellCount).toBeLessThan(0.08);
+    expect(dryLowlandBasin / tak.mesh.cellCount).toBeGreaterThan(0.25);
+    expect(tak.settlements.length).toBeGreaterThan(10);
+    expect(tak.polities.length).toBeGreaterThan(1);
+    expect(tak.rivers.length).toBeGreaterThan(10);
   });
 });
