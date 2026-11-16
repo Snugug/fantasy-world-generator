@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  MemoryBackend,
+  SliceRegistry,
+  type PersistenceBackend,
+  type StoredRecord,
+} from '../src/lib/persistence/index';
+
+interface Prefs {
+  n: number;
+}
+const def = { key: 'prefs', version: 1, defaults: (): Prefs => ({ n: 0 }) };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('SliceRegistry', () => {
+  it('returns defaults before and without hydration', () => {
+    const slice = new SliceRegistry(new MemoryBackend()).define(def);
+    expect(slice.value).toEqual({ n: 0 });
+  });
+
+  it('round-trips a value through flush and a fresh registry hydrate', async () => {
+    const backend = new MemoryBackend();
+    const a = new SliceRegistry(backend).define(def);
+    a.set({ n: 7 });
+    await a.flush();
+    const reg = new SliceRegistry(backend);
+    const b = reg.define(def);
+    await reg.hydrate();
+    expect(b.value).toEqual({ n: 7 });
+  });
+
+  it('debounces writes: 5 sets within 250ms -> 1 backend write with last value', async () => {
+    const backend = new MemoryBackend();
+    const spy = vi.spyOn(backend, 'write');
+    const slice = new SliceRegistry(backend).define(def);
+    for (let i = 1; i <= 5; i++) {
+      slice.set({ n: i });
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][1].value).toEqual({ n: 5 });
+  });
+
+  it('migrates older version via migrate()', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('prefs', { version: 0, savedAt: 1, value: { old: 3 } });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define({
+      ...def,
+      migrate: (stored: unknown, from: number) =>
+        from === 0 ? { n: (stored as { old: number }).old } : undefined,
+    });
+    await reg.hydrate();
+    expect(slice.value).toEqual({ n: 3 });
+  });
+
+  it('drops to defaults when migrate returns undefined', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('prefs', { version: 0, savedAt: 1, value: { old: 3 } });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define({ ...def, migrate: () => undefined });
+    await reg.hydrate();
+    expect(slice.value).toEqual({ n: 0 });
+  });
+
+  it('rejects record failing validate()', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('prefs', { version: 1, savedAt: 1, value: { n: 'bad' } });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define({
+      ...def,
+      validate: (v: unknown): v is Prefs => typeof (v as Prefs)?.n === 'number',
+    });
+    await reg.hydrate();
+    expect(slice.value).toEqual({ n: 0 });
+  });
+
+  it('registry falls back to defaults when backend throws', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing: PersistenceBackend = {
+      readAll: () => Promise.reject(new Error('nope')),
+      write: () => Promise.reject(new Error('nope')),
+      remove: () => Promise.reject(new Error('nope')),
+    };
+    const reg = new SliceRegistry(failing);
+    const slice = reg.define(def);
+    await expect(reg.hydrate()).resolves.toBeUndefined();
+    expect(() => slice.set({ n: 2 })).not.toThrow();
+    await slice.flush();
+    expect(slice.value).toEqual({ n: 2 });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrate times out to defaults and ignores late result', async () => {
+    let release!: (m: Map<string, StoredRecord>) => void;
+    const slow: PersistenceBackend = {
+      readAll: () => new Promise((r) => (release = r)),
+      write: async () => {},
+      remove: async () => {},
+    };
+    const reg = new SliceRegistry(slow);
+    const slice = reg.define(def);
+    const done = reg.hydrate(300);
+    await vi.advanceTimersByTimeAsync(300);
+    await done;
+    slice.set({ n: 9 });
+    release(new Map([['prefs', { version: 1, savedAt: 1, value: { n: 1 } }]]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slice.value).toEqual({ n: 9 });
+  });
+
+  it('throws on duplicate slice key', () => {
+    const reg = new SliceRegistry(new MemoryBackend());
+    reg.define(def);
+    expect(() => reg.define(def)).toThrow();
+  });
+
+  it('subscribe fires on set and unsubscribe stops it', () => {
+    const slice = new SliceRegistry(new MemoryBackend()).define(def);
+    const fn = vi.fn();
+    const off = slice.subscribe(fn);
+    slice.set({ n: 1 });
+    expect(fn).toHaveBeenCalledWith({ n: 1 });
+    off();
+    slice.set({ n: 2 });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('update clones before mutating and reset restores defaults', () => {
+    const slice = new SliceRegistry(new MemoryBackend()).define(def);
+    const before = slice.value;
+    slice.update((d) => {
+      d.n = 4;
+    });
+    expect(before).toEqual({ n: 0 });
+    expect(slice.value).toEqual({ n: 4 });
+    slice.reset();
+    expect(slice.value).toEqual({ n: 0 });
+  });
+});
