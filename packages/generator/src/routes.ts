@@ -265,6 +265,20 @@ function findSafeOceanCrossing(
   return null;
 }
 
+/**
+ * `findSafeOceanCrossing(state, u, v) !== null` for half-edge `he` (u → v), cached in
+ * `cache` (0 = unknown, 1 = safe, -1 = not). The answer depends only on the mesh and cell
+ * water flags, which do not change while routes are generated.
+ */
+function hasSafeOceanCrossing(state: WorldState, cache: Int8Array, he: number, u: number, v: number): boolean {
+  let c = cache[he]!;
+  if (c === 0) {
+    c = findSafeOceanCrossing(state, u, v) ? 1 : -1;
+    cache[he] = c;
+  }
+  return c > 0;
+}
+
 function pickSafeHarborPoint(
   state: WorldState,
   oceanCell: number,
@@ -996,6 +1010,7 @@ function findSeaPath(
   fromSettlement: Settlement,
   toSettlement: Settlement,
   existingSeaEdges: Set<string>,
+  safeOceanHalfEdge: Int8Array,
 ): { oceanPath: number[]; lengthMeters: number } | null {
   const { meta, mesh, cells } = state;
   const startOceans = getAdjacentOceanCells(state, fromSettlement.cellId);
@@ -1060,7 +1075,7 @@ function findSeaPath(
       const nb = mesh.cellNeighborIds[i]!;
       if (closed[nb]) continue;
       if (!isOceanCell(state, nb)) continue;
-      if (!findSafeOceanCrossing(state, cur, nb)) continue;
+      if (!hasSafeOceanCrossing(state, safeOceanHalfEdge, i, cur, nb)) continue;
 
       const dist = haversineMeters(
         mesh.cellLon[cur]!,
@@ -1837,6 +1852,7 @@ export function generateRoutes(state: WorldState): void {
   };
 
   // 2A. Group harbors by connected ocean basin so EVERY port on an ocean basin joins the maritime network!
+  const safeOceanHalfEdge = new Int8Array(mesh.cellNeighborIds.length);
   const oceanComp = new Int32Array(mesh.cellCount).fill(-1);
   let nextOceanComp = 0;
   for (let c = 0; c < mesh.cellCount; c++) {
@@ -1850,7 +1866,11 @@ export function generateRoutes(state: WorldState): void {
       const e = mesh.cellNeighborOffsets[cur + 1]!;
       for (let k = s; k < e; k++) {
         const nb = mesh.cellNeighborIds[k]!;
-        if (oceanComp[nb] === -1 && isOceanCell(state, nb) && findSafeOceanCrossing(state, cur, nb)) {
+        if (
+          oceanComp[nb] === -1 &&
+          isOceanCell(state, nb) &&
+          hasSafeOceanCrossing(state, safeOceanHalfEdge, k, cur, nb)
+        ) {
           oceanComp[nb] = ocId;
           oq.push(nb);
         }
@@ -1898,7 +1918,7 @@ export function generateRoutes(state: WorldState): void {
 
       let bridged = false;
       for (const { src, dst } of bridgeCands.slice(0, 4)) {
-        const seaResult = findSeaPath(state, src, dst, existingSeaEdges);
+        const seaResult = findSeaPath(state, src, dst, existingSeaEdges, safeOceanHalfEdge);
         if (seaResult && seaResult.oceanPath.length > 0) {
           emitSeaRoute(src, dst, seaResult);
           inSeaTree.add(dst.id);
@@ -1935,7 +1955,7 @@ export function generateRoutes(state: WorldState): void {
       const seaKey = pairKeyFor('sea', a.id, b.id);
       if (connectedPairs.has(seaKey)) continue;
 
-      const seaResult = findSeaPath(state, a, b, existingSeaEdges);
+      const seaResult = findSeaPath(state, a, b, existingSeaEdges, safeOceanHalfEdge);
       if (!seaResult || seaResult.oceanPath.length === 0) continue;
 
       const existingSeaDist = shortestLandNetworkDistance(seaNetworkAdj, a.id, b.id);
@@ -2051,7 +2071,7 @@ export function generateRoutes(state: WorldState): void {
         for (const { h } of nearestPorts) {
           const rKey = pairKeyFor('river', s.id, h.id);
           if (connectedPairs.has(rKey)) break;
-          const seaLeg = findSeaPath(state, virtualMouthSettlement, h, existingSeaEdges);
+          const seaLeg = findSeaPath(state, virtualMouthSettlement, h, existingSeaEdges, safeOceanHalfEdge);
           if (!seaLeg || seaLeg.oceanPath.length === 0) continue;
 
           for (let k = 0; k < seaLeg.oceanPath.length - 1; k++) {
