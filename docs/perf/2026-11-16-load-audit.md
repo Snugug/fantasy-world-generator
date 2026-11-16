@@ -158,18 +158,18 @@ curve segments.
 
 Ranked by measured cost on time to map (desktop cold load, 23.95 s).
 
-| # | Hotspot | Measured cost | Fix | Task | Expected gain |
-|---:|---|---:|---|---|---|
-| 1 | `wouldCrossExisting` linear scans (rail + road) | ≈50% of routes-economies ≈ **9.9 s** | Uniform-grid spatial hash of built segments in `RailNetwork` / the road network: add each segment to every bucket its bbox overlaps when it is appended. Query only buckets the candidate edge's bbox overlaps, de-duplicating by segment index. Keep the endpoint-sharing skip and `segmentsProperlyCross2D` exactly as they are. The result is a pure "does any segment cross" boolean, so visiting fewer non-candidate segments cannot change output. | 12 | −8 to −9 s (routes-economies ≈ 19.9 → ≈ 11 s) |
-| 2 | `findNearestCell` from route sampling | ≈12% ≈ **2.4 s** | Memoise lookups per route-generation pass. `segmentStaysOcean` and `findSafeOceanCrossing` probe the same (lon, lat) samples, and ±eps probes, many times. Cache the cell keyed on the exact float pair (and the `Math.fround` pair for rail), only where the hint provably cannot change the answer (the function returns the exact global nearest after its grid verification, with deterministic tie-break). Otherwise pass a better hint. The golden test is the arbiter. | 12 | −1 to −2 s |
-| 3 | `crossesBuiltCurves` linear scan | ≈11% ≈ **2.2 s** | Same grid index over `CurveSeg`s (append-only list). | 12 | −1.5 to −2 s |
-| 4 | Restore replay rebuilds tiles for every intermediate edit | **≈3.7 s** per 9-edit restore (≈0.4 s per edit) | Worker skips `new TilePipeline` / `new SpatialQueryEngine` (and the `generated` post) for replay steps whose result is not shown. Either the store marks intermediate replay requests (`replay: true` on the posted edit, so the worker defers the build until the last one) or the worker builds lazily on the first `requestTile` / `hitTest` after a pipeline request. Keep the change additive in `world.worker.ts`. | 11 | −3.5 s on restore with 9 edits; scales with edit count |
-| 5 | Generation starts late: mount + `TemplatePicker` previews + shader compile run before `generate` is posted | **582 ms** nav → `generate-posted`; `TemplatePicker` ≈ 290 ms of main thread (traced), shader link ≈ 74 ms (traced) | (a) Post `generate` from the store constructor / right after hydrate, before mount and `attachCanvas`. `attachCanvas` then only applies an already-arrived summary and camera. (b) Lazy-load `TemplatePicker` previews: dynamic `import()` of the preview renderer, rendered after first paint (idle callback) or in the worker. This also takes generator + d3-delaunay (≈53 kB raw, ≈21% of the main chunk) off the critical path. | 11 | −450 to −500 ms on time to map (desktop); main chunk −≈53 kB raw |
-| 6 | Worker script fetched only after main JS has run | 1.05 s on Slow 4G cold (≈0 on localhost) | `<link rel="modulepreload">` (or create the `Worker` in `main.ts` before hydrate) so the worker chunk downloads in parallel with the main chunk. Comes for free if 5(a) creates the worker earliest. | 11 | up to −1 s on slow networks |
-| 7 | Material Symbols full font | 333 kB woff2, 2.42 s on Slow 4G; render-blocking cross-origin CSS | Request only the used glyphs with `&icon_names=` (sorted list of every icon name in `src/`, including names built in script such as route-type icons), add `&display=block`, and `<link rel="preload" as="style">` the CSS. Self-host the subset if the API can't serve it. Not on the time-to-map path, but it is the largest download and delays icons and FCP on mobile. | 11 | −≈320 kB; icons ≈2 s sooner on Slow 4G; part of the 437 ms render-blocking estimate |
-| 8 | First tiles after `generated` | **822 ms** | Worker is saturated in this window: 6 back-to-back tile jobs cover ≈99% of the 1.2 s traced window; terrain rasterisation (`terrain-tile.ts`) is 65% of it. Raising `MAX_CONCURRENT_TILE_REQUESTS` would not help. A viewport-first order at the target zoom might bring the first visible paint forward by one or two tiles. | 11 (optional) | ≤ 0.3 s; skip if Task 11's re-measure shows no change |
-| 9 | tile-pipeline + spatial-index construction | 552 + 166 ms (3%) | Below the ~10% stop threshold. | — | skip |
-| 10 | mesh, topology, climate-hydrology, biomes, settlements-polities | 413 / 385 / 415 / 21 / 120 ms (each < 2%) | Below the ~10% stop threshold. | — | skip |
+| # | Hotspot | Path | Measured cost | Fix | Task | Expected gain |
+|---:|---|---|---:|---|---|---|
+| 1 | `wouldCrossExisting` linear scans (rail + road) | cold + restore | ≈50% of routes-economies ≈ **9.9 s** | Uniform-grid spatial hash of built segments in `RailNetwork` / the road network: add each segment to every bucket its bbox overlaps when it is appended. Query only buckets the candidate edge's bbox overlaps, de-duplicating by segment index. Keep the endpoint-sharing skip and `segmentsProperlyCross2D` exactly as they are. The result is a pure "does any segment cross" boolean, so visiting fewer non-candidate segments cannot change output. | 12 | −8 to −9 s (routes-economies ≈ 19.9 → ≈ 11 s) |
+| 2 | `findNearestCell` from route sampling | cold + restore | ≈12% ≈ **2.4 s** | Memoise lookups per route-generation pass. `segmentStaysOcean` and `findSafeOceanCrossing` probe the same (lon, lat) samples, and ±eps probes, many times. Cache the cell keyed on the exact float pair (and the `Math.fround` pair for rail), only where the hint provably cannot change the answer (the function returns the exact global nearest after its grid verification, with deterministic tie-break). Otherwise pass a better hint. The golden test is the arbiter. | 12 | −1 to −2 s |
+| 3 | `crossesBuiltCurves` linear scan | cold + restore | ≈11% ≈ **2.2 s** | Same grid index over `CurveSeg`s (append-only list). | 12 | −1.5 to −2 s |
+| 4 | Restore replay rebuilds tiles for every intermediate edit | restore | **≈3.7 s** per 9-edit restore (≈0.4 s per edit) | Worker skips `new TilePipeline` / `new SpatialQueryEngine` (and the `generated` post) for replay steps whose result is not shown. Either the store marks intermediate replay requests (`replay: true` on the posted edit, so the worker defers the build until the last one) or the worker builds lazily on the first `requestTile` / `hitTest` after a pipeline request. Keep the change additive in `world.worker.ts`. | 11 | −3.5 s on restore with 9 edits; scales with edit count |
+| 5 | Generation starts late: mount + `TemplatePicker` previews + shader compile run before `generate` is posted | cold | **582 ms** nav → `generate-posted`; `TemplatePicker` ≈ 290 ms of main thread (traced), shader link ≈ 74 ms (traced) | (a) Post `generate` from the store constructor / right after hydrate, before mount and `attachCanvas`. `attachCanvas` then only applies an already-arrived summary and camera. (b) Lazy-load `TemplatePicker` previews: dynamic `import()` of the preview renderer, rendered after first paint (idle callback) or in the worker. This also takes generator + d3-delaunay (≈53 kB raw, ≈21% of the main chunk) off the critical path. | 11 | −450 to −500 ms on time to map (desktop); main chunk −≈53 kB raw |
+| 6 | Worker script fetched only after main JS has run | slow-network | 1.05 s on Slow 4G cold (≈0 on localhost) | `<link rel="modulepreload">` (or create the `Worker` in `main.ts` before hydrate) so the worker chunk downloads in parallel with the main chunk. Comes for free if 5(a) creates the worker earliest. | 11 | up to −1 s on slow networks |
+| 7 | Material Symbols full font | slow-network | 333 kB woff2, 2.42 s on Slow 4G; render-blocking cross-origin CSS | Request only the used glyphs with `&icon_names=` (sorted list of every icon name in `src/`, including names built in script such as route-type icons), add `&display=block`, and `<link rel="preload" as="style">` the CSS. Self-host the subset if the API can't serve it. Not on the time-to-map path, but it is the largest download and delays icons and FCP on mobile. | 11 | −≈320 kB; icons ≈2 s sooner on Slow 4G; part of the 437 ms render-blocking estimate |
+| 8 | First tiles after `generated` | cold | **822 ms** | Worker is saturated in this window: 6 back-to-back tile jobs cover ≈99% of the 1.2 s traced window; terrain rasterisation (`terrain-tile.ts`) is 65% of it. Raising `MAX_CONCURRENT_TILE_REQUESTS` would not help. A viewport-first order at the target zoom might bring the first visible paint forward by one or two tiles. | 11 (optional) | ≤ 0.3 s; skip if Task 11's re-measure shows no change |
+| 9 | tile-pipeline + spatial-index construction | cold + restore | 552 + 166 ms (3%) | Below the ~10% stop threshold. | — | skip |
+| 10 | mesh, topology, climate-hydrology, biomes, settlements-polities | cold + restore | 413 / 385 / 415 / 21 / 120 ms (each < 2%) | Below the ~10% stop threshold. | — | skip |
 
 ### Expected result
 
@@ -185,6 +185,162 @@ Ranked by measured cost on time to map (desktop cold load, 23.95 s).
 Change only performance characteristics. Keep the PRNG draw order, the floating-point
 accumulation order, and the order in which A* sees neighbours. `golden-determinism.test.ts` must
 pass unchanged after every change.
+
+## After Task 11 (app side, hotspots #4–#8)
+
+### Method
+
+Same build and browser as the baseline (`vite build`, served by `vite preview`, Chrome 157 via the
+DevTools MCP, 1440×900). Each build was served from its own directory and port, so before and
+after could be measured side by side in the same window.
+
+- **Cold desktop:** before every run an init script deleted the `fantasy-maps-studio` IndexedDB
+  before any app script ran (`deleteDatabase` → `success` on every run). No throttling. 3 runs per
+  build, all in one quiet window (other sessions' test runs had finished), medians below.
+- **Slow network:** a fresh isolated browser context per run (cold HTTP cache and empty IndexedDB),
+  DevTools "Slow 4G", 3 runs per build.
+- **Restore:** one session with 9 recorded edits (5 climate changes and 4 rotations, alternating),
+  then 3 reloads without clearing IndexedDB.
+- The machine was shared and generation time swings by several seconds between runs
+  (routes-economies 15–20 s in the quiet window). `fm:first-tiles` therefore moves mostly with
+  generation noise. To compare the app's own overhead, the table also gives
+  **time-to-map overhead** = `fm:first-tiles` − the sum of the worker-reported stage durations
+  (mesh … spatial-index): the part of time to map that is not the worker computing.
+
+### Decisions
+
+| # | Path | Decision | Change |
+|---:|---|---|---|
+| 5 | cold | **Applied** (2 commits) | (b) `perf(app): render template previews lazily, off the mount path`; (a) `perf(app): post generate from the store constructor` |
+| 8 | cold | **Skipped** | none; see below |
+| 4 | restore | **Applied** | `perf(app): build tiles once per restore, not once per replayed edit` |
+| 6 | slow-network | **Skipped** | none; see below |
+| 7 | slow-network | **Applied** | `perf(app): request only the Material Symbols glyphs the app uses` |
+
+### #5 Generation start (cold)
+
+Two causes, both measured. Chrome starts a dedicated worker only after the main thread is idle,
+so any main-thread long task between `new Worker()` and the end of mount delays the worker itself,
+not just the `generate` message:
+
+1. `TemplatePicker` rendered all 14 previews synchronously during mount. They now render from a
+   dynamically imported chunk, one per idle callback, after the worker's first reply. The main
+   chunk drops from 249.1 to 196.1 kB raw (77.2 → 58.5 kB gzip); the previews chunk is 55.2 kB.
+2. `generate` was posted from `attachCanvas`, after mount and after the WebGL setup. The store now
+   posts it (or the restore replay) from its constructor, which runs right after hydrate.
+   `MapViewport` attaches the canvas once the worker has replied (1 s fallback), so the WebGL
+   setup no longer blocks the worker's start. A world that finishes before the canvas exists is
+   kept and applied by `attachCanvas`.
+
+Tried and dropped: creating the worker in `main.ts` before hydrate. It made no difference
+(`worker-ready` 194 vs 183 ms, 1 run each) because the worker still waits for the main thread to
+go idle after mount.
+
+| Metric (median of 3, ms) | Baseline | + lazy previews | + generate in constructor |
+|---|---:|---:|---:|
+| `fm:mounted` | 285 | 82 | 107 |
+| `fm:generate-posted` | 375 | 174 | **83** |
+| `fm:worker-ready` (worker running) | 403 | 198 | **130** |
+| first-contentful-paint | 428 | 236 | **160** |
+| time-to-map overhead | 1175 | 994 | **943** |
+| `fm:first-tiles` − `fm:generated` | 773 | 789 | 789 |
+| `fm:first-tiles` (generation noise dominates) | 18900 | 18683 | 18739 |
+
+Runs: baseline `worker-ready` 348 / 412 / 403, overhead 1130 / 1327 / 1175; lazy previews 200 /
+198 / 196, overhead 981 / 1049 / 994; constructor 102 / 145 / 130, overhead 943 / 943 / 919.
+
+Result: the worker starts ≈270 ms earlier and time-to-map overhead falls by ≈230 ms. That is below
+the audit's −450 to −500 ms estimate, because this window's baseline mount took 285 ms rather than
+the audit's 446 ms; the delay that remains is mostly hydrate plus worker boot.
+
+### #8 First tiles (cold): skipped
+
+The renderer requests only `camera.visibleTiles(z)` at the camera's zoom (`map-renderer.ts`
+`renderFrame`), so every queued tile already intersects the viewport at the target zoom. A
+"viewport-first" order cannot remove work, and `fm:first-tiles` waits for the whole queue. The
+audit's trace shows the worker busy for ≈99% of this window, so raising
+`MAX_CONCURRENT_TILE_REQUESTS` would only queue more work in the worker. Re-measured
+`fm:first-tiles` − `fm:generated` medians: 773 ms (baseline), 789 and 789 ms after the other
+fixes, so the window is unchanged and stays at about one worker's worth of tile work. No change
+made.
+
+### #4 Restore replay (restore)
+
+The edit count: the audit's restore session had **9** edits (5 climate, 4 rotate). With 9 edits the
+worker built tiles and the spatial index **10** times (base generate + each edit), and only the last
+build was shown, so **9** builds were wasted (the audit's "8 intermediate edits" missed the base
+generate's build). Re-measured below with the same 9-edit mix.
+
+Fix: `replaySteps` (`persistence/replay.ts`) marks every step but the last with `deferBuild`. The
+worker still applies every step in order (so the world is identical), skips `TilePipeline` and
+`SpatialQueryEngine` for deferred steps, drops the stale ones, keeps the glyph atlas, and replies
+`replayed`. The store treats `replayed` like an intermediate `generated`.
+
+**Target (checkable):** exactly one `fm:stage:tile-pipeline` and one `fm:stage:spatial-index`
+measure per restore for any edit count (`performance.getEntriesByName('fm:stage:tile-pipeline')
+.length === 1` after a restore). `test/replay-steps.test.ts` checks the same for 1, 2, 9 and 64
+edits.
+
+| Metric (9-edit restore, median of 3) | Before | After |
+|---|---:|---:|
+| tile-pipeline builds | 10 | **1** |
+| spatial-index builds | 10 | **1** |
+| replay cost (`fm:generated` − routes-economies end), ms | 5657 | **2168** |
+| `fm:first-tiles` − routes-economies end, ms | 6515 | **3174** |
+
+Runs: replay cost 5503 / 5657 / 5710 before, 1640 / 2168 / 2402 after. The world is the same:
+before and after both restore "8 realms · 51 settlements · 67 rivers" with bounds
+`-16.297,-35.773,16.297,-19.624`, matching the pre-reload session. The rest of the replay cost is
+the edits themselves (climate ≈150–300 ms × 5, remap ≈45–100 ms × 4) plus the one build.
+
+### #6 Worker download (slow network): skipped
+
+Tried `<link rel="modulepreload" as="worker">` for the worker chunk (a build plugin). Chrome
+downloads it in parallel, but on Slow 4G both chunks share the same bandwidth, so the main chunk
+arrives later:
+
+| Slow 4G, fresh context (median of 3, ms) | No preload | Preload |
+|---|---:|---:|
+| `fm:boot` (main chunk ran) | 1582 | 1927 (+345) |
+| `fm:worker-ready` | 2963 | 2594 (−369) |
+| first-contentful-paint | 2058 (2 runs) | 2196 (2 runs) |
+
+The preload moves the worker ≈0.37 s earlier on a ≈17–20 s generation (≈2%) but delays the UI shell
+by ≈0.35 s. `fetchpriority="low"` made no difference (`worker-ready` 2546, `boot` 1889). Under
+`vite preview` (`Cache-Control: no-cache`) the worker also revalidates the preloaded response,
+which costs one round trip. Not applied: the UI shell matters more than 2% of time to map. With
+immutable caching on a real host the trade-off may change, so it is worth re-checking after
+deployment.
+
+### #7 Material Symbols subset (slow network)
+
+`index.html` now requests `&icon_names=<29 names>&display=block`. The list is generated by
+`node scripts/icon-names.mjs`, which reads every `material-symbols-outlined` element in `src/`,
+including names chosen in script (`{open ? 'expand_less' : 'expand_more'}`, `{rt.icon}` via the
+file's `icon: '…'` properties, `{STATUS_ICON[status]}` via that object). It throws on an icon
+expression it cannot resolve. `test/icon-names.test.ts` fails if `index.html`'s list differs from
+the generated one. The script found 29 names; the audit's estimate of 23 missed `check_circle`,
+`expand_less`, `location_city`, `lock`, `lock_open`, `progress_activity` and
+`radio_button_unchecked`. In the browser all 29 render as ligatures (canvas `measureText` 20 px
+wide at 20 px) and an unlisted name (`home`) does not (80 px), so the subset is complete.
+
+Not applied: `<link rel="preload" as="style">` for the font CSS. The stylesheet is already in
+`<head>`; the trace shows it requested at 11 ms, together with the main chunk, so a preload could
+not start it earlier.
+
+| Slow 4G, fresh context (median of 3) | Full font | Subset |
+|---|---:|---:|
+| woff2 size | 333,064 B | **4,608 B** |
+| icon font loaded (ms) | 4822 | **2484** |
+| first-contentful-paint (ms) | 1964 | 1872 |
+
+### Summary
+
+| Path | Before | After |
+|---|---|---|
+| cold, desktop | worker running at 403 ms; overhead 1175 ms | worker running at 130 ms; overhead 943 ms; main chunk −53 kB |
+| restore (9 edits) | 10 tile/index builds; replay 5.66 s | 1 build; replay 2.17 s |
+| slow network | icon font 333 kB, loaded at 4.8 s | 4.6 kB, loaded at 2.5 s |
 
 ## Reproduce
 
