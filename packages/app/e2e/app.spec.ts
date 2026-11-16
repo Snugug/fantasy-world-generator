@@ -371,6 +371,10 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     await expect(page.getByTestId(`template-option-${tpl}`)).toBeVisible();
     const previewImg = page.getByTestId(`template-preview-${tpl}`);
     await expect(previewImg).toBeVisible();
+    // Previews render lazily in idle time; wait for the image to load before checking size.
+    await expect
+      .poll(() => previewImg.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
     const dims = await previewImg.evaluate((el) => {
       const img = el as HTMLImageElement;
       return { w: img.naturalWidth, h: img.naturalHeight };

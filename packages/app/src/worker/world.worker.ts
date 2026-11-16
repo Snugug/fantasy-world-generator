@@ -9,7 +9,6 @@ import {
   invalidateWorldTerrainCache,
   SpatialQueryEngine,
   TilePipeline,
-  type SdfGlyphAtlas,
 } from '@fantasy-maps/tiles';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 
@@ -73,15 +72,11 @@ function postGenerated(
   self.postMessage(response);
 }
 
-/** Glyph atlas kept across `deferBuild` steps, which drop the stale tile pipeline. */
-let deferredAtlas: SdfGlyphAtlas | undefined;
-
 /**
  * A restore-replay step whose world is not shown: skip the tile pipeline and the
- * spatial index (the last step builds them) and drop the ones for the old world.
+ * spatial index (the last step builds them) and drop any built for an older world.
  */
 function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
-  deferredAtlas = tilePipeline?.glyphAtlas ?? deferredAtlas;
   tilePipeline = null;
   spatialIndex = null;
   const response: WorkerResponse = { type: 'replayed', requestId, mode };
@@ -128,7 +123,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         return;
       }
 
-      const reusableAtlas = tilePipeline?.glyphAtlas ?? deferredAtlas;
+      const reusableAtlas = tilePipeline?.glyphAtlas;
       const state = currentState;
       timed(msg.requestId, msg.type === 'recomputeClimate' ? 'climate' : 'remap', () => {
         if (msg.type === 'rescale') {

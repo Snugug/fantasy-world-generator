@@ -52,6 +52,7 @@ export function loadTemplatePreviews(
     else pending.push(id);
   }
   let stopped = false;
+  let warned = false;
   let cancelScheduled: () => void = () => {};
   if (pending.length === 0) return () => {};
 
@@ -61,7 +62,14 @@ export function loadTemplatePreviews(
     if (id === undefined) return;
     let url = cache.get(id);
     if (url === undefined) {
-      url = render(id, PREVIEW_WIDTH, PREVIEW_HEIGHT, PREVIEW_SEED);
+      // A failed preview leaves its thumbnail empty; it must not stop the others.
+      try {
+        url = render(id, PREVIEW_WIDTH, PREVIEW_HEIGHT, PREVIEW_SEED);
+      } catch (err) {
+        if (!warned) console.warn(`[template-previews] preview "${id}" failed to render`, err);
+        warned = true;
+        url = '';
+      }
       if (url) cache.set(id, url);
     }
     if (url) onReady(id, url);

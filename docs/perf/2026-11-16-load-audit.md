@@ -216,6 +216,7 @@ after could be measured side by side in the same window.
 | 4 | restore | **Applied** | `perf(app): build tiles once per restore, not once per replayed edit` |
 | 6 | slow-network | **Skipped** | none; see below |
 | 7 | slow-network | **Applied** | `perf(app): request only the Material Symbols glyphs the app uses` |
+| — | cold | **Skipped**: lazy-loading `BiomeInfoPopover` (brief candidate) | none. Building without it shrinks the main chunk by only 2.0 kB raw / 0.34 kB gzip (196.66 → 194.65 kB raw, 58.69 → 58.35 kB gzip), and it renders a static list, so a dynamic `import()` would cost an extra request for no measurable gain |
 
 ### #5 Generation start (cold)
 
@@ -273,8 +274,7 @@ generate's build). Re-measured below with the same 9-edit mix.
 
 Fix: `replaySteps` (`persistence/replay.ts`) marks every step but the last with `deferBuild`. The
 worker still applies every step in order (so the world is identical), skips `TilePipeline` and
-`SpatialQueryEngine` for deferred steps, drops the stale ones, keeps the glyph atlas, and replies
-`replayed`. The store treats `replayed` like an intermediate `generated`.
+`SpatialQueryEngine` for deferred steps and replies `replayed`. The store treats `replayed` like an intermediate `generated`.
 
 **Target (checkable):** exactly one `fm:stage:tile-pipeline` and one `fm:stage:spatial-index`
 measure per restore for any edit count (`performance.getEntriesByName('fm:stage:tile-pipeline')

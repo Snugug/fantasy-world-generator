@@ -78,6 +78,35 @@ describe('loadTemplatePreviews', () => {
     expect(ready).toEqual(['pangea', 'atoll']);
   });
 
+  it('skips a preview whose render throws, warns once, and renders the rest', async () => {
+    const tasks: Array<() => void> = [];
+    const ready: string[] = [];
+    const warnings: unknown[][] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => void warnings.push(args);
+    try {
+      loadTemplatePreviews(['pangea', 'atoll', 'volcano'], (id) => ready.push(id), {
+        loadRenderer: async () => (id) => {
+          if (id !== 'volcano') throw new Error(`boom ${id}`);
+          return `data:${id}`;
+        },
+        scheduleIdle: (task) => {
+          tasks.push(task);
+          return () => {};
+        },
+      });
+      for (let i = 0; i < 5 && tasks.length > 0; i++) {
+        tasks.shift()!();
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+    } finally {
+      console.warn = warn;
+    }
+    expect(ready).toEqual(['volcano']);
+    expect(warnings).toHaveLength(1);
+  });
+
   it('stops rendering once cancelled', async () => {
     const f = fakeDeps();
     const stop = loadTemplatePreviews(['pangea', 'atoll', 'volcano'], () => {}, f.deps);
