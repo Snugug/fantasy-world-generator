@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test';
 
-test('cartography studio: 32k cells, hypsometric template previews, compact FMG atlas & bottom-right layers, non-destructive scale/climate/rotate, zero hover layout shift, and URL persistence', async ({
+test('cartography studio: 32k cells, hypsometric template previews, compact FMG atlas & bottom-right layers, non-destructive scale/climate/rotate, zero hover layout shift, and IndexedDB session persistence', async ({
   page,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(600_000);
 
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
@@ -23,7 +23,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   // 1. Initial load: 32,000 cells, default 'continents' 16:9, NO Rebuild button, NO cells slider
   const summary = page.getByTestId('world-summary');
-  await expect(summary).toContainText('settlements', { timeout: 45_000 });
+  await expect(summary).toContainText('settlements', { timeout: 90_000 });
   await expect(summary).toHaveAttribute('data-cells', '32000');
   await expect(summary).toHaveAttribute('data-template', 'continents');
   await expect(summary).toHaveAttribute('data-aspect', '16:9');
@@ -79,6 +79,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   // 4. WebGL2 canvas rendered non-uniform cartographic pixels & enforces touch-action: none
   const mapCanvas = page.getByTestId('map-canvas');
+  // The loading overlay stays up until the first tiles render.
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
   const touchAction = await mapCanvas.evaluate((el) => getComputedStyle(el).touchAction);
   expect(touchAction).toBe('none');
 
@@ -108,7 +110,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
           return uniqueColors.size;
         });
       },
-      { timeout: 15_000 },
+      // Swiftshader can keep the main thread busy for tens of seconds after the first tiles render.
+      { timeout: 90_000 },
     )
     .toBeGreaterThan(2);
 
@@ -230,7 +233,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await toggleStyleBtn.click();
   await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'false');
 
-  // 8. Hover & Click-to-Center on a capital settlement + URL ?lat=&lon=&z= reload persistence
+  // 8. Hover & Click-to-Center on a capital settlement + IndexedDB camera reload persistence
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
   let capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
   let capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
@@ -253,17 +256,15 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   const zoomBeforeClick = await mapCanvas.getAttribute('data-zoom');
   await mapCanvas.click({ position: { x: capX, y: capY } });
 
-  await expect.poll(() => page.url()).toContain('lat=');
-  await expect.poll(() => page.url()).toContain('lon=');
-  await expect.poll(() => page.url()).toContain('z=');
-
   const bookmarkedLon = Number(await mapCanvas.getAttribute('data-center-lon'));
   const bookmarkedLat = Number(await mapCanvas.getAttribute('data-center-lat'));
   const bookmarkedZoom = Number(await mapCanvas.getAttribute('data-zoom'));
   expect(bookmarkedZoom).toBeCloseTo(Number(zoomBeforeClick), 2);
 
+  // Let the 250ms debounced save land before reloading.
+  await page.waitForTimeout(400);
   await page.reload();
-  await expect(summary).toContainText('settlements', { timeout: 45_000 });
+  await expect(summary).toContainText('settlements', { timeout: 90_000 });
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(bookmarkedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(bookmarkedLat, 3);
   expect(Number(await mapCanvas.getAttribute('data-zoom'))).toBeCloseTo(bookmarkedZoom, 1);
@@ -280,16 +281,33 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeLessThan(-20);
 
   await page.getByTestId('temp-offset-select').selectOption('-5');
-  await expect.poll(() => page.url()).toContain('temp=-5');
   expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(summary).toContainText('settlements', { timeout: 90_000 });
+  await expect(page.getByTestId('temp-offset-select')).toHaveValue('-5');
+  await expect(summary).toHaveAttribute('data-climate', 'temperate-south');
+  // A reload regenerates from the saved settings, so rotate is compared against the reloaded world.
+  const reloadedSummaryText = (await summary.textContent())?.trim();
 
   await page.getByTestId('rotate-map-button').click();
   await expect(summary).toHaveAttribute('data-aspect', '9:16', { timeout: 25_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect((await summary.textContent())?.trim()).toBe(reloadedSummaryText);
 
-  // Rotate clears stale camera bookmark and centers rotated map in visible area
-  expect(page.url()).not.toContain('lat=');
+  // Rotate fits the camera to the rotated bounds and saves it; a reload restores that fit.
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  await expect
+    .poll(async () => Number(await mapCanvas.getAttribute('data-center-lat')))
+    .not.toBeNaN();
+  const rotatedLon = Number(await mapCanvas.getAttribute('data-center-lon'));
+  const rotatedLat = Number(await mapCanvas.getAttribute('data-center-lat'));
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(summary).toContainText('settlements', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-rotation', '1');
+  expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
+  expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 
   // 10. Seed Lock + New Map (clears camera bookmark & centers visible area)
   const seedInput = page.getByTestId('seed-input');
@@ -301,7 +319,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   await page.getByTestId('new-map-button').click();
   await expect(seedInput).toHaveValue('2026');
-  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 45_000 });
+  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 90_000 });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   await seedLockBtn.click();
   await expect(seedLockBtn).toHaveAttribute('aria-pressed', 'false');
@@ -309,11 +328,13 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await page.getByTestId('new-map-button').click();
   await expect(seedInput).not.toHaveValue('2026');
   const rolledSeed = await seedInput.inputValue();
-  await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 45_000 });
+  await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   // 11. Zero-layout-shift Top-Layer TemplatePicker popover + hypsometric previews for all 14 templates
   await page.getByTestId('format-card-a4').click();
-  await expect(summary).toHaveAttribute('data-aspect', 'a4-portrait', { timeout: 45_000 });
+  await expect(summary).toHaveAttribute('data-aspect', 'a4-portrait', { timeout: 90_000 });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   const dockBoxBeforePicker = await page.getByTestId('left-dock').boundingBox();
   const fmtBoxBeforePicker = await page.getByTestId('format-card-a4').boundingBox();
@@ -356,7 +377,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     expect(dims).toEqual({ w: 96, h: 54 });
   }
   await page.getByTestId('template-option-mediterranean').click();
-  await expect(summary).toHaveAttribute('data-template', 'mediterranean', { timeout: 45_000 });
+  await expect(summary).toHaveAttribute('data-template', 'mediterranean', { timeout: 90_000 });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   // 12. Zoom + pan + hover over landmass never misreports "Ocean"
   await page.mouse.move(760, 460);
@@ -421,4 +443,5 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   // 14. Zero uncaught page errors and zero console errors throughout session
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+  expect(new URL(page.url()).search).toBe('');
 });
