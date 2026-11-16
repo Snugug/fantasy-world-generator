@@ -266,34 +266,57 @@ function buildSafeLandCoordinates(
   return Float32Array.from(out);
 }
 
+const oceanCrossingCache = new WeakMap<
+  WorldState,
+  Map<string, Point2D | 'direct' | null>
+>();
+
 function findSafeOceanCrossing(
   state: WorldState,
   u: number,
   v: number,
 ): Point2D | 'direct' | null {
+  let cache = oceanCrossingCache.get(state);
+  if (!cache) {
+    cache = new Map<string, Point2D | 'direct' | null>();
+    oceanCrossingCache.set(state, cache);
+  }
+  const lo = Math.min(u, v);
+  const hi = Math.max(u, v);
+  const key = `${lo}:${hi}`;
+  if (cache.has(key)) {
+    return cache.get(key)!;
+  }
+
   const { mesh } = state;
-  const pU: Point2D = [mesh.cellLon[u]!, mesh.cellLat[u]!];
-  const pV: Point2D = [mesh.cellLon[v]!, mesh.cellLat[v]!];
-  const edge = getSharedVoronoiEdge(mesh, u, v);
-  if (!edge) return null;
+  const pLo: Point2D = [mesh.cellLon[lo]!, mesh.cellLat[lo]!];
+  const pHi: Point2D = [mesh.cellLon[hi]!, mesh.cellLat[hi]!];
+  const edge = getSharedVoronoiEdge(mesh, lo, hi);
+  if (!edge) {
+    cache.set(key, null);
+    return null;
+  }
 
   for (const alpha of [0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85, 0.08, 0.92]) {
     const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
     const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
     const blended: Point2D = [
-      Math.fround(ex * 0.72 + (pU[0] + pV[0]) * 0.5 * 0.28),
-      Math.fround(ey * 0.72 + (pU[1] + pV[1]) * 0.5 * 0.28),
+      Math.fround(ex * 0.72 + (pLo[0] + pHi[0]) * 0.5 * 0.28),
+      Math.fround(ey * 0.72 + (pLo[1] + pHi[1]) * 0.5 * 0.28),
     ];
-    if (segmentStaysOcean(state, pU, blended, u) && segmentStaysOcean(state, blended, pV, v)) {
+    if (segmentStaysOcean(state, pLo, blended, lo) && segmentStaysOcean(state, blended, pHi, hi)) {
+      cache.set(key, blended);
       return blended;
     }
     const raw: Point2D = [Math.fround(ex), Math.fround(ey)];
-    if (segmentStaysOcean(state, pU, raw, u) && segmentStaysOcean(state, raw, pV, v)) {
+    if (segmentStaysOcean(state, pLo, raw, lo) && segmentStaysOcean(state, raw, pHi, hi)) {
+      cache.set(key, raw);
       return raw;
     }
   }
 
-  if (segmentStaysOcean(state, pU, pV, u)) {
+  if (segmentStaysOcean(state, pLo, pHi, lo)) {
+    cache.set(key, 'direct');
     return 'direct';
   }
 
@@ -303,12 +326,14 @@ function findSafeOceanCrossing(
       Math.fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
     ];
     if (
-      segmentStaysOceanUnbuffered(state, pU, raw, u) &&
-      segmentStaysOceanUnbuffered(state, raw, pV, v)
+      segmentStaysOceanUnbuffered(state, pLo, raw, lo) &&
+      segmentStaysOceanUnbuffered(state, raw, pHi, hi)
     ) {
+      cache.set(key, raw);
       return raw;
     }
   }
+  cache.set(key, null);
   return null;
 }
 

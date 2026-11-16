@@ -1,6 +1,7 @@
 import {
   BIOMES,
   createPrng,
+  DEFAULT_MAP_WIDTH_KM,
   deriveSeed,
   haversineMeters,
   PIN_CULTURE,
@@ -166,12 +167,14 @@ export function computeAutoSettlementCount(
     state.meta.params.polityCount,
     Math.max(1, Math.floor(habitableCellCount / 8)),
   );
-  const scaleFactor = Math.pow(Math.max(1000, state.mesh.cellCount) / 10_000, 0.8);
-  const raw = Math.round(habitableCellCount / 42 / scaleFactor);
+  const meshScale = Math.pow(Math.max(1000, state.mesh.cellCount) / 10_000, 0.8);
+  const mapWidthKm = state.meta.params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
+  const widthScale = Math.pow(Math.max(400, mapWidthKm) / DEFAULT_MAP_WIDTH_KM, 0.65);
+  const raw = Math.round((habitableCellCount / 30 / meshScale) * widthScale);
   const minCount = Math.min(habitableCellCount, Math.max(targetCapitals * 2, 16));
   const maxCount = Math.min(
     habitableCellCount,
-    Math.min(160, Math.max(24, Math.floor(habitableCellCount * 0.65))),
+    Math.min(480, Math.max(24, Math.floor(habitableCellCount * 0.65))),
   );
   const clampedMax = Math.max(minCount, maxCount);
   return Math.max(minCount, Math.min(clampedMax, raw));
@@ -621,7 +624,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
-  for (const factor of [1.0, 0.72, 0.50, 0.32, 0.18]) {
+  for (const factor of [1.0, 0.72, 0.50, 0.32, 0.18, 0.10]) {
     if (settlements.length >= targetSettlementCount) break;
     const spacing = baseTownSpacing * factor;
     for (const c of candidates) {

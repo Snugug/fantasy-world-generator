@@ -253,18 +253,30 @@ describe('Culture Spread, Majority Rule & Adaptive Burgs (Track 1D)', () => {
     }
   });
 
-  it('scales settlementCount reliably to 85, 110, and auto without stalling at ~52 and sets valid settlement.cultureId', () => {
-    // Verify computeAutoSettlementCount for default 32k scale worlds (~10k-15k habitable cells)
+  it('scales settlementCount reliably to 85, 110, and scale-aware auto without stalling at ~52 and sets valid settlement.cultureId', () => {
+    // Verify computeAutoSettlementCount across regional (600km), continental (3200km), and hemispheric (12000km) scales on 32k mesh
+    const mockRegional = {
+      meta: createWorldMeta(2026, { targetCellCount: 32000, polityCount: 8, mapWidthKm: 600 }),
+      mesh: { cellCount: 32000 },
+    } as WorldState;
     const mock32k = {
       meta: createWorldMeta(2026, { targetCellCount: 32000, polityCount: 8 }),
       mesh: { cellCount: 32000 },
     } as WorldState;
-    const autoLow = computeAutoSettlementCount(mock32k, 10_000);
+    const mockHemispheric = {
+      meta: createWorldMeta(2026, { targetCellCount: 32000, polityCount: 8, mapWidthKm: 12_000 }),
+      mesh: { cellCount: 32000 },
+    } as WorldState;
+    const autoRegional = computeAutoSettlementCount(mockRegional, 12_000);
     const autoMid = computeAutoSettlementCount(mock32k, 12_000);
-    const autoHigh = computeAutoSettlementCount(mock32k, 14_500);
-    expect(autoLow).toBeGreaterThanOrEqual(85);
-    expect(autoMid).toBeGreaterThanOrEqual(95);
-    expect(autoHigh).toBeLessThanOrEqual(160);
+    const autoHigh = computeAutoSettlementCount(mockHemispheric, 12_000);
+    expect(autoRegional).toBeLessThan(90);
+    expect(autoMid).toBeGreaterThanOrEqual(130);
+    expect(autoMid).toBeLessThanOrEqual(220);
+    expect(autoHigh).toBeGreaterThanOrEqual(300);
+    expect(autoHigh).toBeLessThanOrEqual(480);
+    expect(autoHigh).toBeGreaterThan(autoMid);
+    expect(autoMid).toBeGreaterThan(autoRegional);
 
     for (const seed of SEEDS) {
       for (const requested of [85, 110, 'auto'] as const) {
