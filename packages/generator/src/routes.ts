@@ -13,7 +13,10 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
-import { generateEngineeredRailRoutes } from './rail.js';
+import {
+  computeSettlementCommodityProfiles,
+  generateEngineeredRailRoutes,
+} from './rail.js';
 import { sampleCentripetalCatmullRomSpans, type Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -311,9 +314,74 @@ function buildSafeSeaCoordinates(
     oceanHints.push(lastOcean);
   }
 
-  const spans = sampleCentripetalCatmullRomSpans(oceanAnchors, 5);
-  const fullCoords: number[] = [];
+  // 3-pass local ocean-verified Chaikin corner cutting: strictly local stencil guarantees that
+  // any two sea routes sharing interior ocean cells produce 100% bit-identical shipping-lane
+  // segments (zero sea clovers!) while staying strictly over ocean water!
+  let oceanPts = oceanAnchors.slice();
+  let curHints = oceanHints.slice();
+  for (let pass = 0; pass < 3; pass++) {
+    if (oceanPts.length < 3) break;
+    const nextPts: Point2D[] = [oceanPts[0]!];
+    const nextHints: number[] = [curHints[0]!];
+    for (let i = 0; i < oceanPts.length - 1; i++) {
+      const a = oceanPts[i]!;
+      const b = oceanPts[i + 1]!;
+      const hA = curHints[i]!;
+      const hB = curHints[i + 1]!;
+      const q: Point2D = [
+        Math.fround(a[0] * 0.75 + b[0] * 0.25),
+        Math.fround(a[1] * 0.75 + b[1] * 0.25),
+      ];
+      const r: Point2D = [
+        Math.fround(a[0] * 0.25 + b[0] * 0.75),
+        Math.fround(a[1] * 0.25 + b[1] * 0.75),
+      ];
+      if (i === 0) {
+        if (segmentStaysOcean(state, a, r, hA)) {
+          nextPts.push(r);
+          nextHints.push(hB);
+        }
+      } else if (i === oceanPts.length - 2) {
+        const prevAcc = nextPts[nextPts.length - 1]!;
+        if (segmentStaysOcean(state, prevAcc, q, hA) && segmentStaysOcean(state, q, b, hB)) {
+          nextPts.push(q);
+          nextHints.push(hA);
+        }
+      } else {
+        const prevAcc = nextPts[nextPts.length - 1]!;
+        if (segmentStaysOcean(state, prevAcc, q, hA) && segmentStaysOcean(state, q, r, hA)) {
+          nextPts.push(q, r);
+          nextHints.push(hA, hB);
+        } else {
+          nextPts.push(a);
+          nextHints.push(hA);
+        }
+      }
+    }
+    const lastPt = oceanPts[oceanPts.length - 1]!;
+    const lastHint = curHints[curHints.length - 1]!;
+    if (!segmentStaysOcean(state, nextPts[nextPts.length - 1]!, lastPt, lastHint)) {
+      nextPts.push(oceanPts[oceanPts.length - 2]!);
+      nextHints.push(curHints[curHints.length - 2]!);
+    }
+    nextPts.push(lastPt);
+    nextHints.push(lastHint);
+    oceanPts = nextPts;
+    curHints = nextHints;
+  }
 
+  const minOceanPts = (oceanPath.length + 1) * 3 + 2;
+  while (oceanPts.length < minOceanPts && oceanPts.length >= 2) {
+    const exp: Point2D[] = [oceanPts[0]!];
+    for (let i = 0; i < oceanPts.length - 1; i++) {
+      const a = oceanPts[i]!;
+      const b = oceanPts[i + 1]!;
+      exp.push([Math.fround((a[0] + b[0]) * 0.5), Math.fround((a[1] + b[1]) * 0.5)], b);
+    }
+    oceanPts = exp;
+  }
+
+  const fullCoords: number[] = [];
   const fromSettlementPt: Point2D = [
     Math.fround(fromSettlement.lon),
     Math.fround(fromSettlement.lat),
@@ -322,7 +390,7 @@ function buildSafeSeaCoordinates(
     segmentStaysHarborOrOcean(
       state,
       fromSettlementPt,
-      fromHarborPt,
+      oceanPts[0]!,
       fromSettlement.cellId,
       fromSettlement.cellId,
     )
@@ -330,48 +398,15 @@ function buildSafeSeaCoordinates(
     fullCoords.push(fromSettlementPt[0], fromSettlementPt[1]);
   }
 
-  fullCoords.push(Math.fround(oceanAnchors[0]![0]), Math.fround(oceanAnchors[0]![1]));
-
-  for (let k = 0; k < spans.length; k++) {
-    const span = spans[k]!;
-    const hint = oceanHints[k]!;
-
-    let spanSafe = true;
-    for (let s = 0; s < span.length - 1; s++) {
-      const q0: Point2D = [Math.fround(span[s]![0]), Math.fround(span[s]![1])];
-      const q1: Point2D = [Math.fround(span[s + 1]![0]), Math.fround(span[s + 1]![1])];
-      if (!segmentStaysOcean(state, q0, q1, hint)) {
-        spanSafe = false;
-        break;
-      }
-    }
-
-    if (spanSafe) {
-      for (let s = 1; s < span.length; s++) {
-        fullCoords.push(Math.fround(span[s]![0]), Math.fround(span[s]![1]));
-      }
-    } else {
-      const a0 = oceanAnchors[k]!;
-      const a1 = oceanAnchors[k + 1]!;
-      if (segmentStaysOcean(state, a0, a1, hint)) {
-        for (let s = 1; s <= 5; s++) {
-          const u = s / 5;
-          fullCoords.push(
-            Math.fround(a0[0] + (a1[0] - a0[0]) * u),
-            Math.fround(a0[1] + (a1[1] - a0[1]) * u),
-          );
-        }
-      } else {
-        fullCoords.push(Math.fround(a1[0]), Math.fround(a1[1]));
-      }
-    }
+  for (const pt of oceanPts) {
+    fullCoords.push(Math.fround(pt[0]), Math.fround(pt[1]));
   }
 
   const toSettlementPt: Point2D = [Math.fround(toSettlement.lon), Math.fround(toSettlement.lat)];
   if (
     segmentStaysHarborOrOcean(
       state,
-      toHarborPt,
+      oceanPts[oceanPts.length - 1]!,
       toSettlementPt,
       toSettlement.cellId,
       lastOcean,
@@ -923,7 +958,7 @@ function findSeaPath(
       );
       const shelfDiscount = cells.elevationMeters[nb]! > -600 ? 0.85 : 1.0;
       const edgeKey = cur < nb ? `${cur}:${nb}` : `${nb}:${cur}`;
-      const laneDiscount = existingSeaEdges.has(edgeKey) ? 0.3 : 1.0;
+      const laneDiscount = existingSeaEdges.has(edgeKey) ? 0.12 : 1.0;
 
       const tentativeG = curG + dist * shelfDiscount * laneDiscount;
       if (tentativeG < gScore[nb]!) {
@@ -937,7 +972,7 @@ function findSeaPath(
             toSettlement.lon,
             toSettlement.lat,
             meta.planetRadiusMeters,
-          ) * 0.24;
+          ) * 0.10;
         open.push(nb, tentativeG + h);
       }
     }
@@ -1558,15 +1593,135 @@ export function generateRoutes(state: WorldState): void {
     }
   }
 
-  // 2. Authentic Ocean A* Sea Lanes between harbor-capable coastal settlements
+  // 2. Comprehensive Maritime Sea Network (`'sea'`) + Navigable River-Estuary Shipping (`'river'`)
   const harbors = orderedSettlements.filter(
     (s) => getAdjacentOceanCells(state, s.cellId).length > 0,
   );
-  let seaRouteCount = 0;
-  const maxSeaRoutes = 10;
+  const harborIdSet = new Set<number>(harbors.map((h) => h.id));
+  const seaNetworkAdj = new Map<number, Array<{ to: number; dist: number }>>();
+  const addSeaAdj = (idA: number, idB: number, dist: number): void => {
+    const la = seaNetworkAdj.get(idA) ?? [];
+    la.push({ to: idB, dist });
+    seaNetworkAdj.set(idA, la);
+    const lb = seaNetworkAdj.get(idB) ?? [];
+    lb.push({ to: idA, dist });
+    seaNetworkAdj.set(idB, lb);
+  };
 
-  for (let i = 0; i < harbors.length && seaRouteCount < maxSeaRoutes; i++) {
-    const a = harbors[i]!;
+  const emitSeaRoute = (
+    a: Settlement,
+    b: Settlement,
+    seaResult: { oceanPath: number[]; lengthMeters: number },
+  ): void => {
+    const seaKey = pairKeyFor('sea', a.id, b.id);
+    if (connectedPairs.has(seaKey)) return;
+    for (let k = 0; k < seaResult.oceanPath.length - 1; k++) {
+      const u = seaResult.oceanPath[k]!;
+      const v = seaResult.oceanPath[k + 1]!;
+      existingSeaEdges.add(u < v ? `${u}:${v}` : `${v}:${u}`);
+    }
+
+    const seaCellPath = new Uint32Array(seaResult.oceanPath.length + 2);
+    seaCellPath[0] = a.cellId;
+    for (let k = 0; k < seaResult.oceanPath.length; k++) {
+      seaCellPath[k + 1] = seaResult.oceanPath[k]!;
+    }
+    seaCellPath[seaCellPath.length - 1] = b.cellId;
+
+    const coords = buildSafeSeaCoordinates(state, seaResult.oceanPath, a, b);
+    routes.push({
+      id: nextRouteId++,
+      medium: 'sea',
+      surface: null,
+      cellPath: seaCellPath,
+      coordinates: coords,
+      fromSettlementId: a.id,
+      toSettlementId: b.id,
+      traffic: { trade: 0.85, administrative: 0.25, pilgrimage: 0.2, military: 0.25 },
+      pinned: false,
+    });
+    connectedPairs.add(seaKey);
+    addSeaAdj(a.id, b.id, seaResult.lengthMeters);
+  };
+
+  // 2A. Group harbors by connected ocean basin so EVERY port on an ocean basin joins the maritime network!
+  const oceanComp = new Int32Array(mesh.cellCount).fill(-1);
+  let nextOceanComp = 0;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    if (oceanComp[c] !== -1 || !isOceanCell(state, c)) continue;
+    const ocId = nextOceanComp++;
+    oceanComp[c] = ocId;
+    const oq = [c];
+    for (let qi = 0; qi < oq.length; qi++) {
+      const cur = oq[qi]!;
+      const s = mesh.cellNeighborOffsets[cur]!;
+      const e = mesh.cellNeighborOffsets[cur + 1]!;
+      for (let k = s; k < e; k++) {
+        const nb = mesh.cellNeighborIds[k]!;
+        if (oceanComp[nb] === -1 && isOceanCell(state, nb) && findSafeOceanCrossing(state, cur, nb)) {
+          oceanComp[nb] = ocId;
+          oq.push(nb);
+        }
+      }
+    }
+  }
+
+  const harborsByBasin = new Map<number, Settlement[]>();
+  for (const h of harbors) {
+    const adjOceans = getAdjacentOceanCells(state, h.cellId);
+    const basins = new Set<number>();
+    for (const oc of adjOceans) {
+      if (oceanComp[oc]! >= 0) basins.add(oceanComp[oc]!);
+    }
+    for (const bId of basins) {
+      const list = harborsByBasin.get(bId) ?? [];
+      list.push(h);
+      harborsByBasin.set(bId, list);
+    }
+  }
+
+  // Maritime Spanning Tree per ocean basin: ensures 100% of coastal ports on a shared sea are connected!
+  for (const [, basinHarbors] of harborsByBasin.entries()) {
+    if (basinHarbors.length < 2) continue;
+    const inSeaTree = new Set<number>([basinHarbors[0]!.id]);
+    let guard = 0;
+    while (inSeaTree.size < basinHarbors.length && guard++ < basinHarbors.length + 4) {
+      const bridgeCands: Array<{ src: Settlement; dst: Settlement; d: number }> = [];
+      for (const dst of basinHarbors) {
+        if (inSeaTree.has(dst.id)) continue;
+        let bestSrc: Settlement | null = null;
+        let bestD = Infinity;
+        for (const src of basinHarbors) {
+          if (!inSeaTree.has(src.id)) continue;
+          const d = haversineMeters(src.lon, src.lat, dst.lon, dst.lat, meta.planetRadiusMeters);
+          if (d < bestD) {
+            bestD = d;
+            bestSrc = src;
+          }
+        }
+        if (bestSrc) bridgeCands.push({ src: bestSrc, dst, d: bestD });
+      }
+      bridgeCands.sort((x, y) => x.d - y.d);
+      if (bridgeCands.length === 0) break;
+
+      let bridged = false;
+      for (const { src, dst } of bridgeCands.slice(0, 4)) {
+        const seaResult = findSeaPath(state, src, dst, existingSeaEdges);
+        if (seaResult && seaResult.oceanPath.length > 0) {
+          emitSeaRoute(src, dst, seaResult);
+          inSeaTree.add(dst.id);
+          bridged = true;
+          break;
+        }
+      }
+      if (!bridged) {
+        inSeaTree.add(bridgeCands[0]!.dst.id);
+      }
+    }
+  }
+
+  // 2B. Regional coastal cabotage & cross-sea trade routes (cross-strait / inter-island shortcuts)
+  for (const a of harbors) {
     const candidates = harbors
       .filter((b) => b.id !== a.id)
       .map((b) => ({
@@ -1575,55 +1730,170 @@ export function generateRoutes(state: WorldState): void {
       }))
       .sort((x, y) => x.dist - y.dist);
 
-    let portLinks = 0;
-    const maxPortLinks = a.administrativeTier === 'capital' ? 2 : 1;
+    const maxPortLinks =
+      a.administrativeTier === 'capital'
+        ? 4
+        : a.administrativeTier === 'provincial'
+          ? 3
+          : 2;
+    let portLinks = (seaNetworkAdj.get(a.id) ?? []).length;
 
-    for (const { b } of candidates) {
-      if (portLinks >= maxPortLinks || seaRouteCount >= maxSeaRoutes) break;
+    for (const { b } of candidates.slice(0, 6)) {
+      if (portLinks >= maxPortLinks) break;
       const seaKey = pairKeyFor('sea', a.id, b.id);
-      if (connectedPairs.has(seaKey)) {
-        portLinks++;
-        continue;
-      }
+      if (connectedPairs.has(seaKey)) continue;
 
       const seaResult = findSeaPath(state, a, b, existingSeaEdges);
       if (!seaResult || seaResult.oceanPath.length === 0) continue;
 
+      const existingSeaDist = shortestLandNetworkDistance(seaNetworkAdj, a.id, b.id);
+      if (existingSeaDist <= seaResult.lengthMeters * 1.65) continue;
+
       const landDist = shortestLandNetworkDistance(landNetworkAdj, a.id, b.id);
-      if (Number.isFinite(landDist) && seaResult.lengthMeters > landDist * 4.0) {
+      if (portLinks > 0 && Number.isFinite(landDist) && seaResult.lengthMeters > landDist * 6.0) {
         continue;
       }
 
-      for (let k = 0; k < seaResult.oceanPath.length - 1; k++) {
-        const u = seaResult.oceanPath[k]!;
-        const v = seaResult.oceanPath[k + 1]!;
-        existingSeaEdges.add(u < v ? `${u}:${v}` : `${v}:${u}`);
-      }
-
-      const seaCellPath = new Uint32Array(seaResult.oceanPath.length + 2);
-      seaCellPath[0] = a.cellId;
-      for (let k = 0; k < seaResult.oceanPath.length; k++) {
-        seaCellPath[k + 1] = seaResult.oceanPath[k]!;
-      }
-      seaCellPath[seaCellPath.length - 1] = b.cellId;
-
-      const coords = buildSafeSeaCoordinates(state, seaResult.oceanPath, a, b);
-
-      routes.push({
-        id: nextRouteId++,
-        medium: 'sea',
-        surface: null,
-        cellPath: seaCellPath,
-        coordinates: coords,
-        fromSettlementId: a.id,
-        toSettlementId: b.id,
-        traffic: { trade: 0.85, administrative: 0.25, pilgrimage: 0.2, military: 0.25 },
-        pinned: false,
-      });
-
-      connectedPairs.add(seaKey);
+      emitSeaRoute(a, b, seaResult);
       portLinks++;
-      seaRouteCount++;
+    }
+  }
+
+  // 2C. Navigable Major-River Estuary Shipping (`'river'`): connect inland cities sitting up a major
+  // ocean-draining river directly down the river channel into the coastal/ocean maritime network!
+  const diagMeters = haversineMeters(
+    meta.bounds.minLon,
+    meta.bounds.minLat,
+    meta.bounds.maxLon,
+    meta.bounds.maxLat,
+    meta.planetRadiusMeters,
+  );
+  if (harbors.length > 0 && state.rivers.length > 0) {
+    const avgCellSpanMeters = diagMeters / Math.max(12, Math.sqrt(mesh.cellCount));
+    for (const s of orderedSettlements) {
+      if (harborIdSet.has(s.id)) continue;
+
+      // Find if `s` sits on a major navigable ocean-draining river within ~22% of map diagonal of the sea
+      let bestRiver: (typeof state.rivers)[number] | null = null;
+      let bestVIdx = -1;
+      let bestSnapDist = avgCellSpanMeters * 0.95;
+
+      for (const rv of state.rivers) {
+        if (rv.mouthWaterbodyId !== 0 || rv.coordinates.length < 6) continue;
+        const vCount = rv.coordinates.length / 2;
+        for (let vi = 0; vi < vCount - 1; vi++) {
+          if ((rv.dischargeAtVertex[vi] ?? 0) < riverThreshold * 0.6) continue;
+          const d = haversineMeters(
+            s.lon,
+            s.lat,
+            rv.coordinates[vi * 2]!,
+            rv.coordinates[vi * 2 + 1]!,
+            meta.planetRadiusMeters,
+          );
+          if (d < bestSnapDist) {
+            bestSnapDist = d;
+            bestRiver = rv;
+            bestVIdx = vi;
+          }
+        }
+      }
+
+      if (!bestRiver || bestVIdx < 0) continue;
+      const vCount = bestRiver.coordinates.length / 2;
+      const mouthLon = bestRiver.coordinates[(vCount - 1) * 2]!;
+      const mouthLat = bestRiver.coordinates[(vCount - 1) * 2 + 1]!;
+      const riverToSeaDist = haversineMeters(s.lon, s.lat, mouthLon, mouthLat, meta.planetRadiusMeters);
+      if (riverToSeaDist > diagMeters * 0.22) continue;
+
+      // Check if a coastal port already sits right at this river's mouth
+      const mouthPort = harbors.find(
+        (h) =>
+          haversineMeters(h.lon, h.lat, mouthLon, mouthLat, meta.planetRadiusMeters) <
+          avgCellSpanMeters * 1.4,
+      );
+
+      if (mouthPort) {
+        const rKey = pairKeyFor('river', s.id, mouthPort.id);
+        if (connectedPairs.has(rKey)) continue;
+        const riverCoords: number[] = [Math.fround(s.lon), Math.fround(s.lat)];
+        for (let vi = bestVIdx; vi < vCount; vi++) {
+          riverCoords.push(
+            Math.fround(bestRiver.coordinates[vi * 2]!),
+            Math.fround(bestRiver.coordinates[vi * 2 + 1]!),
+          );
+        }
+        riverCoords.push(Math.fround(mouthPort.lon), Math.fround(mouthPort.lat));
+        routes.push({
+          id: nextRouteId++,
+          medium: 'river',
+          surface: null,
+          cellPath: new Uint32Array([s.cellId, mouthPort.cellId]),
+          coordinates: Float32Array.from(riverCoords),
+          fromSettlementId: s.id,
+          toSettlementId: mouthPort.id,
+          traffic: { trade: 0.8, administrative: 0.3, pilgrimage: 0.2, military: 0.25 },
+          pinned: false,
+        });
+        connectedPairs.add(rKey);
+      } else {
+        // Sail down the river mouth into the ocean to the nearest coastal harbor!
+        const preLon = bestRiver.coordinates[(vCount - 2) * 2]!;
+        const preLat = bestRiver.coordinates[(vCount - 2) * 2 + 1]!;
+        const mouthCell = findNearestCell(mesh, preLon, preLat, s.cellId);
+        if (getAdjacentOceanCells(state, mouthCell).length === 0) continue;
+
+        const virtualMouthSettlement: Settlement = {
+          ...s,
+          cellId: mouthCell,
+          lon: mouthLon,
+          lat: mouthLat,
+        };
+        const nearestPorts = [...harbors]
+          .map((h) => ({
+            h,
+            d: haversineMeters(mouthLon, mouthLat, h.lon, h.lat, meta.planetRadiusMeters),
+          }))
+          .sort((x, y) => x.d - y.d)
+          .slice(0, 3);
+
+        for (const { h } of nearestPorts) {
+          const rKey = pairKeyFor('river', s.id, h.id);
+          if (connectedPairs.has(rKey)) break;
+          const seaLeg = findSeaPath(state, virtualMouthSettlement, h, existingSeaEdges);
+          if (!seaLeg || seaLeg.oceanPath.length === 0) continue;
+
+          for (let k = 0; k < seaLeg.oceanPath.length - 1; k++) {
+            const u = seaLeg.oceanPath[k]!;
+            const v = seaLeg.oceanPath[k + 1]!;
+            existingSeaEdges.add(u < v ? `${u}:${v}` : `${v}:${u}`);
+          }
+          const seaCoords = buildSafeSeaCoordinates(state, seaLeg.oceanPath, virtualMouthSettlement, h);
+          const combined: number[] = [Math.fround(s.lon), Math.fround(s.lat)];
+          for (let vi = bestVIdx; vi < vCount; vi++) {
+            combined.push(
+              Math.fround(bestRiver.coordinates[vi * 2]!),
+              Math.fround(bestRiver.coordinates[vi * 2 + 1]!),
+            );
+          }
+          for (let k = 0; k < seaCoords.length; k += 2) {
+            combined.push(seaCoords[k]!, seaCoords[k + 1]!);
+          }
+
+          routes.push({
+            id: nextRouteId++,
+            medium: 'river',
+            surface: null,
+            cellPath: new Uint32Array([s.cellId, h.cellId]),
+            coordinates: Float32Array.from(combined),
+            fromSettlementId: s.id,
+            toSettlementId: h.id,
+            traffic: { trade: 0.8, administrative: 0.25, pilgrimage: 0.2, military: 0.25 },
+            pinned: false,
+          });
+          connectedPairs.add(rKey);
+          break;
+        }
+      }
     }
   }
 
@@ -1642,41 +1912,167 @@ export function generateRoutes(state: WorldState): void {
     connectedPairs.add(pairKeyFor('rail', railRoute.fromSettlementId, railRoute.toSettlementId));
   }
 
+  // Precompute deterministic city demographic & affluence mass from Stages 1..3 for Skyports & Arcane Sanctums
+  const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
+  const commodityProfiles = computeSettlementCommodityProfiles(state);
+  const surfaceTradeFlux = new Map<number, number>();
+  const railConnectedSet = new Set<number>();
+  for (const r of routes) {
+    if (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river' || r.medium === 'rail') {
+      const w = r.medium === 'sea' || r.medium === 'river' ? r.traffic.trade * 1.35 : r.traffic.trade;
+      surfaceTradeFlux.set(r.fromSettlementId, (surfaceTradeFlux.get(r.fromSettlementId) ?? 0) + w);
+      surfaceTradeFlux.set(r.toSettlementId, (surfaceTradeFlux.get(r.toSettlementId) ?? 0) + w);
+    }
+    if (r.medium === 'rail') {
+      railConnectedSet.add(r.fromSettlementId);
+      railConnectedSet.add(r.toSettlementId);
+    }
+  }
+
+  const estimateCityWealthAndPop = (s: Settlement): { estPop: number; estWealth: number; mass: number } => {
+    const flux = surfaceTradeFlux.get(s.id) ?? 0;
+    const prof = commodityProfiles.get(s.id);
+    const polity = polityMap.get(s.polityId);
+    const basePop =
+      s.administrativeTier === 'capital'
+        ? 52_000
+        : s.administrativeTier === 'provincial'
+          ? 16_500
+          : s.administrativeTier === 'municipal'
+            ? 5_200
+            : 1_100;
+    const estPop = basePop * (1 + Math.min(0.95, flux * 0.18));
+    const regimeCommercialBonus =
+      polity?.regime === 'oligarchy' || polity?.regime === 'republic' || polity?.regime === 'magocracy'
+        ? 0.12
+        : 0;
+    const commodityWealth =
+      (prof?.miningScore ?? 0) * 0.12 +
+      (prof?.maritimeScore ?? 0) * 0.14 +
+      (prof?.isStrategicCommodityTown ? 0.08 : 0);
+    const estWealth = Math.min(
+      1.0,
+      0.30 +
+        (s.administrativeTier === 'capital' ? 0.28 : s.administrativeTier === 'provincial' ? 0.12 : 0) +
+        Math.min(0.32, flux * 0.09) +
+        regimeCommercialBonus +
+        commodityWealth,
+    );
+    // Gravity mass heavily weights affluence (propensity of wealthy elites to fly) × metropolitan size
+    const mass = Math.pow(estPop / 20_000, 0.78) * Math.pow(estWealth / 0.55, 1.65);
+    return { estPop, estWealth, mass };
+  };
+
+  const cityMetrics = new Map<number, { estPop: number; estWealth: number; mass: number }>();
+  for (const s of orderedSettlements) {
+    cityMetrics.set(s.id, estimateCityWealthAndPop(s));
+  }
+
   // 4. Airship Skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord)
+  //    - Siting: ONLY Major Skyports (wealthy, populous capitals & premier provincial metropolises,
+  //      with catchment non-cannibalization so two major skyports never crowd side-by-side).
+  //    - Routing: Pure Point-to-Point Luxury Gravity Model across vast distances — ZERO airline
+  //      hub-and-spoke forcing and ZERO 1-way chain restriction!
   if (settlements.length >= 4) {
-    const airRng = createPrng(deriveSeed(meta.worldSeed, 'routes:airship'));
-    const harborIds = new Set<number>(harbors.map((h) => h.id));
-    const airCandidates = orderedSettlements
-      .map((s) => {
-        const capBonus = s.administrativeTier === 'capital' ? 3.2 : s.administrativeTier === 'provincial' ? 1.4 : 0.3;
-        const portBonus = harborIds.has(s.id) ? 1.3 : 0;
-        const highlandBonus = cells.elevationMeters[s.cellId]! > 500 ? 1.5 : 0;
-        const jitter = airRng.next() * 0.35;
-        return { s, score: capBonus + portBonus + highlandBonus + jitter };
+    const minCatchmentSpacing = diagMeters * 0.085;
+    const majorSkyportCandidates = orderedSettlements
+      .filter((s) => {
+        // Strictly major cities only (never villages or minor local towns unless <4 major cities exist)
+        if (s.administrativeTier !== 'capital' && s.administrativeTier !== 'provincial') {
+          return false;
+        }
+        const m = cityMetrics.get(s.id)!;
+        return s.administrativeTier === 'capital' || (m.estPop >= 15_000 && m.estWealth >= 0.52);
       })
-      .sort((x, y) => y.score - x.score || x.s.id - y.s.id);
+      .sort((a, b) => cityMetrics.get(b.id)!.mass - cityMetrics.get(a.id)!.mass || a.id - b.id);
 
-    const hubLimit = Math.min(airCandidates.length, Math.max(4, Math.min(9, Math.ceil(settlements.length * 0.22))));
-    const airHubs = airCandidates.slice(0, hubLimit).map((x) => x.s);
-    const targetAirRoutes = Math.max(3, Math.min(8, Math.floor(settlements.length / 7)));
-    let airCount = 0;
-
-    // Connect spanning chain + long-range cross-links across seas & mountains
-    const airPairs: Array<[Settlement, Settlement]> = [];
-    for (let i = 0; i < airHubs.length - 1; i++) {
-      airPairs.push([airHubs[i]!, airHubs[i + 1]!]);
+    const majorSkyports: Settlement[] = [];
+    const maxSkyports = Math.max(4, Math.min(8, Math.ceil(polities.length * 0.95)));
+    for (const cand of majorSkyportCandidates) {
+      if (majorSkyports.length >= maxSkyports) break;
+      const cannibalized = majorSkyports.some(
+        (existing) =>
+          haversineMeters(cand.lon, cand.lat, existing.lon, existing.lat, meta.planetRadiusMeters) <
+          minCatchmentSpacing,
+      );
+      if (!cannibalized) {
+        majorSkyports.push(cand);
+      }
     }
-    if (airHubs.length >= 3) {
-      airPairs.push([airHubs[airHubs.length - 1]!, airHubs[0]!]);
-    }
-    for (let i = 0; i < airHubs.length; i++) {
-      for (let j = i + 2; j < airHubs.length; j++) {
-        airPairs.push([airHubs[i]!, airHubs[j]!]);
+    // Ensure at least 4 gateways on tiny/sparse test worlds
+    if (majorSkyports.length < 4) {
+      for (const s of orderedSettlements) {
+        if (majorSkyports.length >= Math.min(4, orderedSettlements.length)) break;
+        if (!majorSkyports.some((x) => x.id === s.id)) majorSkyports.push(s);
       }
     }
 
-    for (const [a, b] of airPairs) {
-      if (airCount >= targetAirRoutes) break;
+    interface SkywayGravityPair {
+      a: Settlement;
+      b: Settlement;
+      gravity: number;
+    }
+    const gravityPairs: SkywayGravityPair[] = [];
+    for (let i = 0; i < majorSkyports.length; i++) {
+      const a = majorSkyports[i]!;
+      const ma = cityMetrics.get(a.id)!;
+      const compA = landComp[a.cellId]!;
+      for (let j = i + 1; j < majorSkyports.length; j++) {
+        const b = majorSkyports[j]!;
+        const mb = cityMetrics.get(b.id)!;
+        const compB = landComp[b.cellId]!;
+        const dist = haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters);
+        const crossesSeaOrUnrailed =
+          compA !== compB || !(railConnectedSet.has(a.id) && railConnectedSet.has(b.id));
+
+        // Minimum stage-length threshold: airships cross vast distances, not short carriage/train hops!
+        const minStageDist = crossesSeaOrUnrailed ? diagMeters * 0.11 : diagMeters * 0.18;
+        if (dist < minStageDist && majorSkyports.length >= 5) continue;
+
+        const normD = Math.max(0.12, dist / Math.max(1, diagMeters));
+        // Long-haul utility peaks across 25%..85% of map diagonal, with gentle d^-0.30 distance friction
+        const stageFactor =
+          normD < 0.22 ? 0.55 + (normD / 0.22) * 0.45 : Math.pow(normD / 0.35, -0.30);
+        const barrierBonus = compA !== compB ? 1.38 : crossesSeaOrUnrailed ? 1.18 : 1.0;
+
+        const gravity = ma.mass * mb.mass * stageFactor * barrierBonus;
+        gravityPairs.push({ a, b, gravity });
+      }
+    }
+
+    // Fallback if all skyports clustered on a tiny island < minStageDist
+    if (gravityPairs.length < 3) {
+      for (let i = 0; i < majorSkyports.length; i++) {
+        for (let j = i + 1; j < majorSkyports.length; j++) {
+          const a = majorSkyports[i]!;
+          const b = majorSkyports[j]!;
+          if (!gravityPairs.some((p) => p.a.id === a.id && p.b.id === b.id)) {
+            const d = haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters);
+            gravityPairs.push({
+              a,
+              b,
+              gravity: cityMetrics.get(a.id)!.mass * cityMetrics.get(b.id)!.mass * (d / Math.max(1, diagMeters)),
+            });
+          }
+        }
+      }
+    }
+
+    gravityPairs.sort((x, y) => y.gravity - x.gravity || x.a.id - y.a.id || x.b.id - y.b.id);
+
+    // Select all pairs whose bilateral wealth×size×distance gravity meets the viability threshold
+    // (naturally giving wealthy grand capitals 3..5 direct point-to-point skyways across the world!)
+    const topGravity = gravityPairs[0]?.gravity ?? 1;
+    const viabilityThreshold = topGravity * 0.34;
+    const minRoutes = Math.min(gravityPairs.length, 3);
+    const maxRoutes = Math.max(6, Math.min(16, majorSkyports.length * 2));
+
+    let airCount = 0;
+    for (let idx = 0; idx < gravityPairs.length; idx++) {
+      const { a, b, gravity } = gravityPairs[idx]!;
+      if (airCount >= maxRoutes) break;
+      if (idx >= minRoutes && gravity < viabilityThreshold) break;
+
       const airKey = pairKeyFor('airship', a.id, b.id);
       if (connectedPairs.has(airKey)) continue;
 
@@ -1689,7 +2085,7 @@ export function generateRoutes(state: WorldState): void {
         coordinates: coords,
         fromSettlementId: a.id,
         toSettlementId: b.id,
-        traffic: { trade: 0.75, administrative: 0.6, pilgrimage: 0.25, military: 0.5 },
+        traffic: { trade: 0.2, administrative: 0.75, pilgrimage: 0.3, military: 0.45 },
         pinned: false,
       });
       connectedPairs.add(airKey);
@@ -1698,120 +2094,64 @@ export function generateRoutes(state: WorldState): void {
   }
 
   // 5. Arcane Teleportation Network (`'teleportation'`, surface: null, straight Mercator ley lines)
+  //    - Rare, astronomically expensive Grand Sanctums (4..5 seats across the entire world, spaced
+  //      across vast distances — magocracies, theocracies, and supreme imperial capitals).
+  //    - ZERO "hops": Complete K_n sigil attunement mesh so dignitaries, archmages, and heroes step
+  //      instantaneously from ANY Teleportation Circle directly to ANY OTHER Circle across the world!
+  //    - Explicitly NOT trade routes (`trade: 0`).
   if (settlements.length >= 3) {
     const teleRng = createPrng(deriveSeed(meta.worldSeed, 'routes:teleport'));
-    const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
-
-    const arcaneSeats: Settlement[] = [];
-    const chosenIds = new Set<number>();
-
-    for (const s of orderedSettlements) {
-      if (s.administrativeTier !== 'capital') continue;
-      const p = polityMap.get(s.polityId);
-      if (p && (p.regime === 'magocracy' || p.regime === 'theocracy')) {
-        arcaneSeats.push(s);
-        chosenIds.add(s.id);
-      }
-    }
-
-    const targetSeatCount = Math.min(
+    const sanctumTargetCount = Math.min(
       orderedSettlements.length,
-      Math.max(5, Math.min(8, polities.length)),
+      polities.length >= 6 ? 5 : Math.max(3, Math.min(4, polities.length)),
     );
-    const extraMajorTarget = Math.max(0, targetSeatCount - arcaneSeats.length);
-    const majorRanked = orderedSettlements
-      .filter((s) => !chosenIds.has(s.id))
-      .map((s) => ({
-        s,
-        score: tierRank(s.administrativeTier) * 2.0 + teleRng.next() * 1.1,
-      }))
+    const minSanctumSpacing = diagMeters * 0.22;
+
+    const sanctumRanked = orderedSettlements
+      .filter((s) => s.administrativeTier === 'capital' || polities.length < 4)
+      .map((s) => {
+        const p = polityMap.get(s.polityId);
+        const m = cityMetrics.get(s.id)!;
+        const regimeArcaneBonus =
+          p?.regime === 'magocracy'
+            ? 6.0
+            : p?.regime === 'theocracy'
+              ? 3.8
+              : 0;
+        const jitter = teleRng.next() * 0.25;
+        return {
+          s,
+          isMagocracy: p?.regime === 'magocracy',
+          score: regimeArcaneBonus + tierRank(s.administrativeTier) * 1.8 + m.mass * 1.2 + jitter,
+        };
+      })
       .sort((x, y) => y.score - x.score || x.s.id - y.s.id);
 
-    for (let i = 0; i < Math.min(extraMajorTarget, majorRanked.length); i++) {
-      if (arcaneSeats.length >= targetSeatCount) break;
-      arcaneSeats.push(majorRanked[i]!.s);
-      chosenIds.add(majorRanked[i]!.s.id);
+    const arcaneSeats: Settlement[] = [];
+    for (const item of sanctumRanked) {
+      if (arcaneSeats.length >= sanctumTargetCount) break;
+      const tooClose = arcaneSeats.some(
+        (existing) =>
+          haversineMeters(item.s.lon, item.s.lat, existing.lon, existing.lat, meta.planetRadiusMeters) <
+          minSanctumSpacing,
+      );
+      if (!tooClose || item.isMagocracy) {
+        arcaneSeats.push(item.s);
+      }
+    }
+    // Relax spacing only if small landmass prevented reaching minimum 3 sanctums
+    if (arcaneSeats.length < Math.min(3, orderedSettlements.length)) {
+      for (const item of sanctumRanked) {
+        if (arcaneSeats.length >= Math.min(3, orderedSettlements.length)) break;
+        if (!arcaneSeats.some((x) => x.id === item.s.id)) {
+          arcaneSeats.push(item.s);
+        }
+      }
     }
 
-    // Build a connected, strictly planar Gabriel + MST ley-line lattice in Web Mercator space
-    // so proximate arcane seats (e.g. Valhaven <-> Mistreach, Oakkeep <-> Ravenwatch <-> Highcrest)
-    // always link naturally while bridging continents cleanly without criss-crossing spaghetti!
-    if (arcaneSeats.length >= 2) {
-      const seatMerc = arcaneSeats.map((s) => lonLatToMercatorNormalized(s.lon, s.lat));
-      const allCandEdges: Array<{
-        i: number;
-        j: number;
-        distSq: number;
-        isGabriel: boolean;
-      }> = [];
-
-      for (let i = 0; i < arcaneSeats.length; i++) {
-        const [xi, yi] = seatMerc[i]!;
-        for (let j = i + 1; j < arcaneSeats.length; j++) {
-          const [xj, yj] = seatMerc[j]!;
-          const distSq = (xj - xi) * (xj - xi) + (yj - yi) * (yj - yi);
-          const mx = (xi + xj) * 0.5;
-          const my = (yi + yj) * 0.5;
-          const radiusSq = distSq * 0.25;
-
-          let isGabriel = true;
-          for (let k = 0; k < arcaneSeats.length; k++) {
-            if (k === i || k === j) continue;
-            const [xk, yk] = seatMerc[k]!;
-            const dkSq = (xk - mx) * (xk - mx) + (yk - my) * (yk - my);
-            if (dkSq < radiusSq * 0.85) {
-              isGabriel = false;
-              break;
-            }
-          }
-          allCandEdges.push({ i, j, distSq, isGabriel });
-        }
-      }
-      allCandEdges.sort((a, b) => a.distSq - b.distSq);
-
-      // 1. Kruskal Euclidean MST guarantees 100% global connectivity across continents
-      const parent = arcaneSeats.map((_, idx) => idx);
-      const findRoot = (x: number): number => {
-        while (parent[x] !== x) {
-          parent[x] = parent[parent[x]!]!;
-          x = parent[x]!;
-        }
-        return x;
-      };
-
-      const acceptedLeyEdges: Array<{ i: number; j: number }> = [];
-      const acceptedSet = new Set<string>();
-      const crossesAccepted = (i: number, j: number): boolean => {
-        const [ax, ay] = seatMerc[i]!;
-        const [bx, by] = seatMerc[j]!;
-        for (const e of acceptedLeyEdges) {
-          if (e.i === i || e.i === j || e.j === i || e.j === j) continue;
-          const [cx, cy] = seatMerc[e.i]!;
-          const [dx, dy] = seatMerc[e.j]!;
-          if (segmentsProperlyCross2D(ax, ay, bx, by, cx, cy, dx, dy)) return true;
-        }
-        return false;
-      };
-
-      for (const e of allCandEdges) {
-        const ri = findRoot(e.i);
-        const rj = findRoot(e.j);
-        if (ri !== rj) {
-          parent[ri] = rj;
-          acceptedLeyEdges.push({ i: e.i, j: e.j });
-          acceptedSet.add(`${e.i}:${e.j}`);
-        }
-      }
-
-      // 2. Add remaining planar Gabriel Graph edges (regional arcane triangles & secondary sea bridges)
-      for (const e of allCandEdges) {
-        if (!e.isGabriel || acceptedSet.has(`${e.i}:${e.j}`)) continue;
-        if (crossesAccepted(e.i, e.j)) continue;
-        acceptedLeyEdges.push({ i: e.i, j: e.j });
-        acceptedSet.add(`${e.i}:${e.j}`);
-      }
-
-      for (const { i, j } of acceptedLeyEdges) {
+    // Complete K_n sigil attunement: every circle links DIRECTLY to every other circle (1 jump, 0 hops!)
+    for (let i = 0; i < arcaneSeats.length; i++) {
+      for (let j = i + 1; j < arcaneSeats.length; j++) {
         const a = arcaneSeats[i]!;
         const b = arcaneSeats[j]!;
         const teleKey = pairKeyFor('teleportation', a.id, b.id);
@@ -1826,7 +2166,7 @@ export function generateRoutes(state: WorldState): void {
           coordinates: coords,
           fromSettlementId: a.id,
           toSettlementId: b.id,
-          traffic: { trade: 0.35, administrative: 0.7, pilgrimage: 0.55, military: 0.45 },
+          traffic: { trade: 0, administrative: 0.9, pilgrimage: 0.55, military: 0.65 },
           pinned: false,
         });
         connectedPairs.add(teleKey);

@@ -1186,12 +1186,13 @@ export function buildWorldGeoJsonSources(
   // (King's Road `paved-road` 3 -> `unpaved-road` 2 -> `trail` 1) so shared paved highways
   // render once without overlapping dashed unpaved lines on top!
   const seenLandSegments = new Set<string>();
+  const seenSeaSegments = new Set<string>();
   const routeFeatures: GeoJSON.Feature[] = [];
   const landSeaRiverRoutes = state.routes
     .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
     .map((r) => {
       const surfaceCat =
-        r.medium === 'sea'
+        r.medium === 'sea' || r.medium === 'river'
           ? 4
           : r.surface === 'paved-road'
             ? 3
@@ -1206,20 +1207,9 @@ export function buildWorldGeoJsonSources(
     const pts = flatCoordsToLine(r.coordinates);
     if (pts.length < 2) continue;
     const scalarA = r.traffic.trade + r.traffic.administrative;
-
-    if (r.medium === 'sea' || r.medium === 'river') {
-      routeFeatures.push({
-        type: 'Feature',
-        id: r.id,
-        properties: {
-          category: surfaceCat,
-          scalarA,
-          scalarB: r.medium === 'sea' ? 1 : 0,
-        },
-        geometry: { type: 'LineString', coordinates: pts },
-      });
-      continue;
-    }
+    const isMaritime = r.medium === 'sea' || r.medium === 'river';
+    const seenSet = isMaritime ? seenSeaSegments : seenLandSegments;
+    const scalarB = isMaritime ? 1 : 0;
 
     let run: Array<Point2D> = [];
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1229,18 +1219,18 @@ export function buildWorldGeoJsonSources(
       const kb = quantPt(b);
       if (ka === kb) continue;
       const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-      if (seenLandSegments.has(segKey)) {
+      if (seenSet.has(segKey)) {
         if (run.length >= 2) {
           routeFeatures.push({
             type: 'Feature',
             id: r.id,
-            properties: { category: surfaceCat, scalarA, scalarB: 0 },
+            properties: { category: surfaceCat, scalarA, scalarB },
             geometry: { type: 'LineString', coordinates: run },
           });
         }
         run = [];
       } else {
-        seenLandSegments.add(segKey);
+        seenSet.add(segKey);
         if (run.length === 0) {
           run.push(a, b);
         } else {
@@ -1252,7 +1242,7 @@ export function buildWorldGeoJsonSources(
       routeFeatures.push({
         type: 'Feature',
         id: r.id,
-        properties: { category: surfaceCat, scalarA, scalarB: 0 },
+        properties: { category: surfaceCat, scalarA, scalarB },
         geometry: { type: 'LineString', coordinates: run },
       });
     }

@@ -11,6 +11,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
+import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 const PREFIXES = [
   'Val',
@@ -70,15 +71,126 @@ const REGIMES: readonly PolityRegime[] = [
   'confederation',
 ];
 
-function isCoastalLandCell(state: WorldState, c: number): boolean {
+function countAdjacentOceanCells(state: WorldState, c: number): number {
   const { mesh, cells } = state;
-  if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c]! >= 0) return false;
+  if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c]! >= 0) return 0;
+  let count = 0;
   const s = mesh.cellNeighborOffsets[c]!;
   const e = mesh.cellNeighborOffsets[c + 1]!;
   for (let i = s; i < e; i++) {
-    if (cells.waterbodyId[mesh.cellNeighborIds[i]!] === 0) return true;
+    if (cells.waterbodyId[mesh.cellNeighborIds[i]!] === 0) count++;
   }
-  return false;
+  return count;
+}
+
+function isCoastalLandCell(state: WorldState, c: number): boolean {
+  return countAdjacentOceanCells(state, c) > 0;
+}
+
+function pointInRing(lon: number, lat: number, ring: ReadonlyArray<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i]![0];
+    const yi = ring[i]![1];
+    const xj = ring[j]![0];
+    const yj = ring[j]![1];
+    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function isOnRenderedDryLand(state: WorldState, lon: number, lat: number): boolean {
+  if (state.landmassPolygons.length === 0) return true;
+  let parity = 0;
+  for (const ring of state.landmassPolygons) {
+    if (pointInRing(lon, lat, ring)) parity ^= 1;
+  }
+  if (parity !== 1) return false;
+  for (const wb of state.waterbodies) {
+    if (wb.kind === 'ocean') continue;
+    let lakeParity = 0;
+    for (const ring of wb.polygonRings) {
+      if (pointInRing(lon, lat, ring)) lakeParity ^= 1;
+    }
+    if (lakeParity === 1) return false;
+  }
+  return true;
+}
+
+function resolveSettlementAnchor(
+  state: WorldState,
+  c: number,
+  riverMouthByCell: ReadonlyMap<number, [number, number]>,
+): [number, number] {
+  const { mesh, cells } = state;
+  const cx = mesh.cellLon[c]!;
+  const cy = mesh.cellLat[c]!;
+  if (!isCoastalLandCell(state, c)) {
+    return [cx, cy];
+  }
+
+  // 1. If an ocean-draining river mouths through cell `c`, snap right onto the estuary waterfront!
+  const mouth = riverMouthByCell.get(c);
+  if (mouth) {
+    for (const alpha of [0.84, 0.74, 0.64, 0.52, 0.40, 0.28]) {
+      const lx = Math.fround(cx + (mouth[0] - cx) * alpha);
+      const ly = Math.fround(cy + (mouth[1] - cy) * alpha);
+      if (findNearestCell(mesh, lx, ly, c) === c && isOnRenderedDryLand(state, lx, ly)) {
+        return [lx, ly];
+      }
+    }
+  }
+
+  // 2. FMG-style haven/shoreline snap: pick the best sheltered coastal edge & snap onto the waterfront
+  const s = mesh.cellNeighborOffsets[c]!;
+  const e = mesh.cellNeighborOffsets[c + 1]!;
+  let bestTarget: [number, number] | null = null;
+  let bestHavenScore = -Infinity;
+
+  for (let i = s; i < e; i++) {
+    const nb = mesh.cellNeighborIds[i]!;
+    if (cells.waterbodyId[nb] !== 0) continue;
+    const edge = getSharedVoronoiEdge(mesh, c, nb);
+    if (!edge) continue;
+    const edgeSpan = Math.hypot(edge.v1[0] - edge.v0[0], edge.v1[1] - edge.v0[1]);
+    // Prefer shallower sheltered shelf havens with generous waterfront span
+    const depthScore = cells.elevationMeters[nb]! > -450 ? 1.35 : 1.0;
+    const score = edgeSpan * depthScore;
+    if (score > bestHavenScore) {
+      bestHavenScore = score;
+      bestTarget = [edge.midpoint[0], edge.midpoint[1]];
+    }
+  }
+
+  if (bestTarget) {
+    // Refine toward the exact rendered coastline vertex near `bestTarget` if available
+    let shoreTarget = bestTarget;
+    let bestD2 = Math.hypot(bestTarget[0] - cx, bestTarget[1] - cy) ** 2 * 0.65;
+    for (const ring of state.landmassPolygons) {
+      for (let i = 0; i < ring.length; i++) {
+        const pt = ring[i]!;
+        const dx = pt[0] - bestTarget[0];
+        const dy = pt[1] - bestTarget[1];
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          shoreTarget = pt;
+        }
+      }
+    }
+
+    for (const alpha of [0.84, 0.74, 0.64, 0.52, 0.40, 0.28]) {
+      const lx = Math.fround(cx + (shoreTarget[0] - cx) * alpha);
+      const ly = Math.fround(cy + (shoreTarget[1] - cy) * alpha);
+      if (findNearestCell(mesh, lx, ly, c) === c && isOnRenderedDryLand(state, lx, ly)) {
+        return [lx, ly];
+      }
+    }
+  }
+
+  return [cx, cy];
 }
 
 export function scoreCellHabitability(state: WorldState, c: number): number {
@@ -93,9 +205,18 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
   const rainScore = Math.max(0.1, Math.min(1.2, cells.precipMm[c]! / 900));
   const elevScore = elev < 600 ? 1.0 : Math.max(0.15, 1 - (elev - 600) / 2400);
   const riverBonus = Math.min(0.85, cells.runoffFlux[c]! / 28);
-  const harborBonus = isCoastalLandCell(state, c) ? 0.55 : 0;
 
-  return tempScore * rainScore * elevScore + riverBonus + harborBonus;
+  const oceanNeighbors = countAdjacentOceanCells(state, c);
+  // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract major ports!
+  const harborBonus =
+    oceanNeighbors === 1 || oceanNeighbors === 2
+      ? 0.82
+      : oceanNeighbors >= 3
+        ? 0.60
+        : 0;
+  const estuaryBonus = oceanNeighbors > 0 && cells.runoffFlux[c]! >= 9 ? 0.46 : 0;
+
+  return tempScore * rainScore * elevScore + riverBonus + harborBonus + estuaryBonus;
 }
 
 function terrainExpansionMultiplier(
@@ -201,6 +322,21 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   let nextSettlementId = settlements.reduce((m, s) => Math.max(m, s.id), 0) + 1;
   let nextPolityId = polities.reduce((m, p) => Math.max(m, p.id), 0) + 1;
 
+  // Map coastal cells that host an ocean river mouth -> exact mouth coordinates for estuary snapping
+  const riverMouthByCell = new Map<number, [number, number]>();
+  for (const river of state.rivers) {
+    if (river.mouthWaterbodyId !== 0 || river.coordinates.length < 4) continue;
+    const len = river.coordinates.length;
+    const mx = river.coordinates[len - 2]!;
+    const my = river.coordinates[len - 1]!;
+    const px = river.coordinates[len - 4]!;
+    const py = river.coordinates[len - 3]!;
+    const cPre = findNearestCell(mesh, px, py, 0);
+    if (isCoastalLandCell(state, cPre) && !riverMouthByCell.has(cPre)) {
+      riverMouthByCell.set(cPre, [mx, my]);
+    }
+  }
+
   // 1. Place Polity Capitals
   let cityStateCount = 0;
   const targetCapitals = Math.min(
@@ -209,15 +345,16 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   );
   for (const c of candidates) {
     if (polities.length >= targetCapitals) break;
-    const lon = mesh.cellLon[c]!;
-    const lat = mesh.cellLat[c]!;
+    const cLon = mesh.cellLon[c]!;
+    const cLat = mesh.cellLat[c]!;
     const tooClose = placedCells.some(
       (pc) =>
-        haversineMeters(lon, lat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
+        haversineMeters(cLon, cLat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
         capSpacing,
     );
     if (tooClose) continue;
 
+    const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
     const sid = nextSettlementId++;
     const pid = nextPolityId++;
     const capName = genSettlementName();
@@ -325,19 +462,20 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
-  // 3. Place secondary settlements (provincial -> municipal -> none)
+  // 3. Place secondary settlements (provincial -> municipal -> none), snapping coastal ports to shore
   const provincialCountByPolity = new Map<number, number>();
   for (const c of candidates) {
     if (settlements.length >= meta.params.settlementCount) break;
-    const lon = mesh.cellLon[c]!;
-    const lat = mesh.cellLat[c]!;
+    const cLon = mesh.cellLon[c]!;
+    const cLat = mesh.cellLat[c]!;
     const tooClose = placedCells.some(
       (pc) =>
-        haversineMeters(lon, lat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
+        haversineMeters(cLon, cLat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
         townSpacing,
     );
     if (tooClose) continue;
 
+    const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
     const pid = cells.polityId[c]!;
     const provCount = provincialCountByPolity.get(pid) ?? 0;
     let tier: AdministrativeTier = 'none';

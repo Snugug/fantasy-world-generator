@@ -244,7 +244,7 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       // 3. Zero non-shared mid-span crossings across the entire rendered rail network
       const uniqueSegs = new Map<
         string,
-        { a: [number, number]; b: [number, number] }
+        { a: [number, number]; b: [number, number]; info: string }
       >();
       const qKey = (p: [number, number]): string =>
         `${Math.round(p[0] * 1e6)}:${Math.round(p[1] * 1e6)}`;
@@ -258,22 +258,28 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
           const kb = qKey(b);
           const edgeKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
           if (!uniqueSegs.has(edgeKey)) {
-            uniqueSegs.set(edgeKey, { a, b });
+            uniqueSegs.set(edgeKey, {
+              a,
+              b,
+              info: `r${r.id}(${r.fromSettlementId}->${r.toSettlementId})[${i}/${pts.length - 1}]`,
+            });
           }
         }
       }
       const segList = [...uniqueSegs.values()];
-      let properCrossings = 0;
+      const crossingDetails: string[] = [];
       for (let i = 0; i < segList.length; i++) {
         const s1 = segList[i]!;
         for (let j = i + 1; j < segList.length; j++) {
           const s2 = segList[j]!;
           if (segmentsProperlyCross(s1.a, s1.b, s2.a, s2.b)) {
-            properCrossings++;
+            crossingDetails.push(
+              `seed=${seed} ${s1.info} (${s1.a[0].toFixed(6)},${s1.a[1].toFixed(6)}->${s1.b[0].toFixed(6)},${s1.b[1].toFixed(6)}) X ${s2.info} (${s2.a[0].toFixed(6)},${s2.a[1].toFixed(6)}->${s2.b[0].toFixed(6)},${s2.b[1].toFixed(6)})`,
+            );
           }
         }
       }
-      expect(properCrossings).toBe(0);
+      expect(crossingDetails).toEqual([]);
     }
   });
 
@@ -312,7 +318,7 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     expect(connectedStrategic.length / strategicNonCapitals.length).toBeGreaterThanOrEqual(0.5);
   });
 
-  it('resolves Ravenwatch switchbacks, road clovers, and regional Gabriel ley lines on shattered seed 215935', () => {
+  it('builds smooth rails, shared King’s Roads, comprehensive sea/estuary lanes, point-to-point gravity skyways, and zero-hop K_n teleportation meshes', () => {
     const bounds = computeWorldBounds({
       aspect: '16:9',
       mapWidthKm: 12000,
@@ -332,40 +338,69 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       polityCount: 8,
       settlementCount: 80,
     });
+    const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
 
-    // 1. Every rail route (including around Ravenwatch) has smooth <= 14° vertex deflections & 0 crossings
+    // 1. Every rail route has smooth <= 14° vertex deflections & 0 crossings
     const railRoutes = world.routes.filter((r) => r.medium === 'rail');
     for (const r of railRoutes) {
       const pts = toMercatorPolyline(r.coordinates);
       for (let i = 1; i < pts.length - 1; i++) {
-        expect(segmentDeflectionDeg(pts[i - 1]!, pts[i]!, pts[i + 1]!)).toBeLessThanOrEqual(14.0);
+        expect(
+          segmentDeflectionDeg(pts[i - 1]!, pts[i]!, pts[i + 1]!),
+          `r${r.id}(${r.fromSettlementId}->${r.toSettlementId})[${i}/${pts.length - 1}]`,
+        ).toBeLessThanOrEqual(14.0);
       }
     }
 
-    // 2. Teleportation circles link proximate regional seats (Valhaven <-> Mistreach, Oakkeep <-> Ravenwatch <-> Highcrest)
-    const byName = new Map(world.settlements.map((s) => [s.name, s]));
-    const teleSet = new Set(
-      world.routes
-        .filter((r) => r.medium === 'teleportation')
-        .map((r) => {
-          const lo = Math.min(r.fromSettlementId, r.toSettlementId);
-          const hi = Math.max(r.fromSettlementId, r.toSettlementId);
-          return `${lo}:${hi}`;
-        }),
-    );
-    const hasTeleLink = (n1: string, n2: string): boolean => {
-      const s1 = byName.get(n1);
-      const s2 = byName.get(n2);
-      if (!s1 || !s2) return true;
-      const lo = Math.min(s1.id, s2.id);
-      const hi = Math.max(s1.id, s2.id);
-      return teleSet.has(`${lo}:${hi}`);
-    };
-    expect(hasTeleLink('Valhaven', 'Mistreach')).toBe(true);
-    expect(hasTeleLink('Oakkeep', 'Ravenwatch')).toBe(true);
-    expect(hasTeleLink('Highcrest', 'Ravenwatch')).toBe(true);
+    // 2. Teleportation circles form a rare, zero-hop complete graph (K_n) with 0 bulk trade traffic
+    const teleRoutes = world.routes.filter((r) => r.medium === 'teleportation');
+    const teleNodes = new Set<number>();
+    for (const r of teleRoutes) {
+      expect(r.traffic.trade).toBe(0);
+      teleNodes.add(r.fromSettlementId);
+      teleNodes.add(r.toSettlementId);
+    }
+    expect(teleNodes.size).toBeGreaterThanOrEqual(3);
+    expect(teleNodes.size).toBeLessThanOrEqual(5);
+    // Complete K_n graph: every circle reaches every other circle in 1 instantaneous jump (zero hops!)
+    expect(teleRoutes.length).toBe((teleNodes.size * (teleNodes.size - 1)) / 2);
 
-    // 3. Shared King's Road land network has both paved-road trunks and unpaved/trail branches, with 0 non-shared road crossings
+    // 3. Airships serve ONLY Major Skyports (capitals / premier provincial metropolises) via point-to-point
+    //    wealth × size × distance gravity (wealthy capitals sustain >= 3 direct skyways, not a 1-way chain!)
+    const airRoutes = world.routes.filter((r) => r.medium === 'airship');
+    const airDegree = new Map<number, number>();
+    for (const r of airRoutes) {
+      const sa = settlementById.get(r.fromSettlementId)!;
+      const sb = settlementById.get(r.toSettlementId)!;
+      expect(['capital', 'provincial']).toContain(sa.administrativeTier);
+      expect(['capital', 'provincial']).toContain(sb.administrativeTier);
+      airDegree.set(sa.id, (airDegree.get(sa.id) ?? 0) + 1);
+      airDegree.set(sb.id, (airDegree.get(sb.id) ?? 0) + 1);
+    }
+    const maxAirDeg = Math.max(...airDegree.values());
+    expect(maxAirDeg).toBeGreaterThanOrEqual(3);
+
+    // 4. Sea & river-estuary routes connect nearly all ocean-bordering harbor settlements
+    const coastalSettlements = world.settlements.filter((s) => {
+      const start = world.mesh.cellNeighborOffsets[s.cellId]!;
+      const end = world.mesh.cellNeighborOffsets[s.cellId + 1]!;
+      for (let i = start; i < end; i++) {
+        if (world.cells.waterbodyId[world.mesh.cellNeighborIds[i]!] === 0) return true;
+      }
+      return false;
+    });
+    expect(coastalSettlements.length).toBeGreaterThanOrEqual(12);
+    const maritimeLinked = new Set<number>();
+    for (const r of world.routes) {
+      if (r.medium === 'sea' || r.medium === 'river') {
+        maritimeLinked.add(r.fromSettlementId);
+        maritimeLinked.add(r.toSettlementId);
+      }
+    }
+    const connectedPortCount = coastalSettlements.filter((s) => maritimeLinked.has(s.id)).length;
+    expect(connectedPortCount / coastalSettlements.length).toBeGreaterThanOrEqual(0.85);
+
+    // 5. Shared King's Road land network has both paved-road trunks and unpaved/trail branches
     const landRoutes = world.routes.filter((r) => r.medium === 'land');
     expect(landRoutes.some((r) => r.surface === 'paved-road')).toBe(true);
     expect(

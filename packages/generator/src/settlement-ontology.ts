@@ -104,7 +104,8 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         (railDegreeBySettlement.get(r.toSettlementId) ?? 0) + 1,
       );
     }
-    const map = r.medium === 'sea' ? maritimeFlux : overlandFlux;
+    if (r.medium === 'teleportation') continue;
+    const map = r.medium === 'sea' || r.medium === 'river' ? maritimeFlux : overlandFlux;
     map.set(r.fromSettlementId, (map.get(r.fromSettlementId) ?? 0) + r.traffic.trade);
     map.set(r.toSettlementId, (map.get(r.toSettlementId) ?? 0) + r.traffic.trade);
   }
@@ -443,9 +444,18 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         pinned: false,
       });
     }
-    if (features.includes('harbor')) {
+    if (features.includes('harbor') || mediums.has('river')) {
       institutions.push(
-        { id: nextInstId(), domain: 'commercial', kind: 'harbor', scale: s.population > 12_000 ? 'major' : 'standard', distribution: 'portal', fortified: false, pinned: false },
+        {
+          id: nextInstId(),
+          domain: 'commercial',
+          kind: 'harbor',
+          scale: s.population > 12_000 ? 'major' : 'standard',
+          distribution: 'portal',
+          fortified: false,
+          tag: !features.includes('harbor') ? 'River Port & Estuary Wharves' : undefined,
+          pinned: false,
+        },
         { id: nextInstId(), domain: 'commercial', kind: 'customs-house', scale: 'standard', distribution: 'portal', fortified: false, pinned: false },
       );
     }

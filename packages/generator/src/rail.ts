@@ -980,11 +980,11 @@ function dryLandChaikinSmooth(
       const prev = cur[i - 1]!;
       const mid = cur[i]!;
       const next = cur[i + 1]!;
-      let chosenAlpha = 0.02;
+      let chosenAlpha = 0;
       let chosenCR = mid.hintCell;
       let chosenCQ = mid.hintCell;
 
-      for (const candAlpha of [0.25, 0.17, 0.11, 0.06, 0.03, 0.015]) {
+      for (const candAlpha of [0.25, 0.17, 0.11, 0.06, 0.03, 0.015, 0.007, 0.003]) {
         const rx = mid.x + (prev.x - mid.x) * candAlpha;
         const ry = mid.y + (prev.y - mid.y) * candAlpha;
         const qx = mid.x + (next.x - mid.x) * candAlpha;
@@ -1003,6 +1003,18 @@ function dryLandChaikinSmooth(
           break;
         }
       }
+      if (chosenAlpha === 0) {
+        for (const fbAlpha of [0.02, 0.01, 0.005]) {
+          const rx = mid.x + (prev.x - mid.x) * fbAlpha;
+          const ry = mid.y + (prev.y - mid.y) * fbAlpha;
+          const qx = mid.x + (next.x - mid.x) * fbAlpha;
+          const qy = mid.y + (next.y - mid.y) * fbAlpha;
+          if (!crossesBuiltCurves(rx, ry, qx, qy, builtSegs)) {
+            chosenAlpha = fbAlpha;
+            break;
+          }
+        }
+      }
       alphaAtVertex[i] = chosenAlpha;
       cellR[i] = chosenCR;
       cellQ[i] = chosenCQ;
@@ -1014,19 +1026,25 @@ function dryLandChaikinSmooth(
       const p1 = cur[i + 1]!;
       if (i > 0) {
         const a0 = alphaAtVertex[i]!;
-        nextPts.push({
-          x: p0.x + (p1.x - p0.x) * a0,
-          y: p0.y + (p1.y - p0.y) * a0,
-          hintCell: cellQ[i]! >= 0 ? cellQ[i]! : p0.hintCell,
-        });
+        if (a0 > 0) {
+          nextPts.push({
+            x: p0.x + (p1.x - p0.x) * a0,
+            y: p0.y + (p1.y - p0.y) * a0,
+            hintCell: cellQ[i]! >= 0 ? cellQ[i]! : p0.hintCell,
+          });
+        } else {
+          nextPts.push({ ...p0 });
+        }
       }
       if (i < m - 2) {
         const a1 = alphaAtVertex[i + 1]!;
-        nextPts.push({
-          x: p1.x + (p0.x - p1.x) * a1,
-          y: p1.y + (p0.y - p1.y) * a1,
-          hintCell: cellR[i + 1]! >= 0 ? cellR[i + 1]! : p1.hintCell,
-        });
+        if (a1 > 0) {
+          nextPts.push({
+            x: p1.x + (p0.x - p1.x) * a1,
+            y: p1.y + (p0.y - p1.y) * a1,
+            hintCell: cellR[i + 1]! >= 0 ? cellR[i + 1]! : p1.hintCell,
+          });
+        }
       }
     }
     nextPts.push({ ...cur[m - 1]! });
@@ -1047,10 +1065,11 @@ function roundResidualCornersMercator(
     let hadSharp = false;
     const refined: MercPoint[] = [smoothed[0]!];
     for (let i = 1; i < smoothed.length - 1; i++) {
+      const prevRef = refined[refined.length - 1]!;
       const a = smoothed[i - 1]!;
       const b = smoothed[i]!;
       const c = smoothed[i + 1]!;
-      const deflDeg = deflectionDeg3(a.x, a.y, b.x, b.y, c.x, c.y);
+      const deflDeg = deflectionDeg3(prevRef.x, prevRef.y, b.x, b.y, c.x, c.y);
       if (deflDeg > maxAllowedDeg) {
         let rounded = false;
         for (const alpha of [0.32, 0.24, 0.17, 0.11, 0.07, 0.04, 0.02, 0.008]) {
@@ -1063,7 +1082,9 @@ function roundResidualCornersMercator(
           if (
             c1 >= 0 &&
             c2 >= 0 &&
+            !crossesBuiltCurves(prevRef.x, prevRef.y, q1x, q1y, builtSegs) &&
             !crossesBuiltCurves(q1x, q1y, q2x, q2y, builtSegs) &&
+            !crossesBuiltCurves(q2x, q2y, c.x, c.y, builtSegs) &&
             mercSegmentStaysDryLand(state, q1x, q1y, q2x, q2y, c1, 8)
           ) {
             refined.push(
@@ -1106,16 +1127,21 @@ function buildSmoothChainMercator(
     const pCurr: MercPoint = { x: nodeNx[c]!, y: nodeNy[c]!, hintCell: c };
     if (i > 0) {
       const prev = raw[raw.length - 1]!;
-      if (!mercSegmentStaysDryLand(state, prev.x, prev.y, pCurr.x, pCurr.y, prev.hintCell, 12)) {
+      if (
+        !mercSegmentStaysDryLand(state, prev.x, prev.y, pCurr.x, pCurr.y, prev.hintCell, 12) ||
+        crossesBuiltCurves(prev.x, prev.y, pCurr.x, pCurr.y, builtSegs)
+      ) {
         const edge = getSharedVoronoiEdge(mesh, cellChain[i - 1]!, c);
         if (edge) {
-          for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+          for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
             const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
             const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
             const [mx, my] = lonLatToMercatorNormalized(ex, ey);
             const cMid = mercPointDryCell(state, mx, my, prev.hintCell);
             if (
               cMid >= 0 &&
+              !crossesBuiltCurves(prev.x, prev.y, mx, my, builtSegs) &&
+              !crossesBuiltCurves(mx, my, pCurr.x, pCurr.y, builtSegs) &&
               mercSegmentStaysDryLand(state, prev.x, prev.y, mx, my, prev.hintCell, 10) &&
               mercSegmentStaysDryLand(state, mx, my, pCurr.x, pCurr.y, c, 10)
             ) {
@@ -1174,11 +1200,14 @@ function buildSmoothChainMercator(
       }
     }
     if (!addedStart) {
-      withHandles.push({
-        x: p0.x + startTangent[0] * segLen * 0.002,
-        y: p0.y + startTangent[1] * segLen * 0.002,
-        hintCell: p0.hintCell,
-      });
+      const hx = p0.x + startTangent[0] * segLen * 0.0015;
+      const hy = p0.y + startTangent[1] * segLen * 0.0015;
+      if (
+        !crossesBuiltCurves(p0.x, p0.y, hx, hy, builtSegs) &&
+        !crossesBuiltCurves(hx, hy, p1.x, p1.y, builtSegs)
+      ) {
+        withHandles.push({ x: hx, y: hy, hintCell: p0.hintCell });
+      }
     }
   }
 
@@ -1208,11 +1237,14 @@ function buildSmoothChainMercator(
       }
     }
     if (!addedEnd) {
-      withHandles.push({
-        x: pLast.x - endTangent[0] * segLen * 0.002,
-        y: pLast.y - endTangent[1] * segLen * 0.002,
-        hintCell: pLast.hintCell,
-      });
+      const hx = pLast.x - endTangent[0] * segLen * 0.0015;
+      const hy = pLast.y - endTangent[1] * segLen * 0.0015;
+      if (
+        !crossesBuiltCurves(pPrev.x, pPrev.y, hx, hy, builtSegs) &&
+        !crossesBuiltCurves(hx, hy, pLast.x, pLast.y, builtSegs)
+      ) {
+        withHandles.push({ x: hx, y: hy, hintCell: pLast.hintCell });
+      }
     }
   }
   withHandles.push(raw[raw.length - 1]!);
@@ -1224,7 +1256,7 @@ function buildSmoothChainMercator(
     builtSegs,
   );
 
-  const minTargetCount = Math.max(8, (cellChain.length - 1) * 5 + 2);
+  const minTargetCount = Math.max(10, (cellChain.length - 1) * 5 + 3);
   let result =
     smoothed.length <= minTargetCount * 2
       ? smoothed
@@ -1236,12 +1268,21 @@ function buildSmoothChainMercator(
             const curr = smoothed[i]!;
             const next = smoothed[i + 1]!;
             const defl = deflectionDeg3(prev.x, prev.y, curr.x, curr.y, next.x, next.y);
-            if (i % stride === 0 || defl > 2.0) {
+            if (
+              i % stride === 0 ||
+              defl > 2.0 ||
+              crossesBuiltCurves(prev.x, prev.y, next.x, next.y, builtSegs)
+            ) {
               compact.push(curr);
             }
           }
-          compact.push(smoothed[smoothed.length - 2]!, smoothed[smoothed.length - 1]!);
-          return roundResidualCornersMercator(state, compact, 9.8);
+          const penultimate = smoothed[smoothed.length - 2]!;
+          const prevBeforePen = compact[compact.length - 1]!;
+          if (crossesBuiltCurves(prevBeforePen.x, prevBeforePen.y, penultimate.x, penultimate.y, builtSegs)) {
+            return smoothed;
+          }
+          compact.push(penultimate, smoothed[smoothed.length - 1]!);
+          return roundResidualCornersMercator(state, compact, 9.8, builtSegs);
         })();
 
   while (result.length < minTargetCount && result.length >= 2) {
@@ -1285,20 +1326,26 @@ function buildCubicTurnoutArcMercator(
     let allDry = true;
 
     for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
+      // Cosine-eased parameter clusters points near switch heels p0 (t=0) and p1 (t=1)
+      // so the turnout departs and merges tangentially (< 1° heel deflection) without ever moving p0 or p1!
+      const t = s === steps ? 1 : 0.5 * (1 - Math.cos((Math.PI * s) / steps));
       const u = 1 - t;
       const x =
-        u * u * u * p0.x +
-        3 * u * u * t * c1x +
-        3 * u * t * t * c2x +
-        t * t * t * p1.x;
+        s === steps
+          ? p1.x
+          : u * u * u * p0.x +
+            3 * u * u * t * c1x +
+            3 * u * t * t * c2x +
+            t * t * t * p1.x;
       const y =
-        u * u * u * p0.y +
-        3 * u * u * t * c1y +
-        3 * u * t * t * c2y +
-        t * t * t * p1.y;
+        s === steps
+          ? p1.y
+          : u * u * u * p0.y +
+            3 * u * u * t * c1y +
+            3 * u * t * t * c2y +
+            t * t * t * p1.y;
       const prev = pts[pts.length - 1]!;
-      const cPt = mercPointDryCell(state, x, y, prev.hintCell);
+      const cPt = s === steps ? p1.hintCell : mercPointDryCell(state, x, y, prev.hintCell);
       if (
         cPt < 0 ||
         crossesBuiltCurves(prev.x, prev.y, x, y, builtSegs) ||
@@ -1312,7 +1359,7 @@ function buildCubicTurnoutArcMercator(
 
     if (!allDry) continue;
 
-    // Check EVERY vertex including switch heels at p0 and p1!
+    // Check EVERY vertex including switch heels at p0 and p1 (keeping p0 and p1 strictly pinned!)
     let maxDefl = Math.max(
       deflectionDeg3(prevBeforeP0.x, prevBeforeP0.y, p0.x, p0.y, pts[1]!.x, pts[1]!.y),
       deflectionDeg3(
@@ -1336,14 +1383,28 @@ function buildCubicTurnoutArcMercator(
       if (defl > maxDefl) maxDefl = defl;
     }
     if (maxDefl <= 10.5) return pts;
-    const locallyRounded = roundResidualCornersMercator(
-      state,
-      [prevBeforeP0, ...pts, nextAfterP1],
-      9.8,
-      builtSegs,
-    );
-    if (locallyRounded.length >= 4) {
-      let roundedMax = 0;
+
+    // Round ONLY interior arc vertices so endpoints p0 and p1 remain exact shared trunk vertices!
+    const locallyRounded = roundResidualCornersMercator(state, pts, 9.8, builtSegs);
+    if (locallyRounded.length >= 3) {
+      let roundedMax = Math.max(
+        deflectionDeg3(
+          prevBeforeP0.x,
+          prevBeforeP0.y,
+          locallyRounded[0]!.x,
+          locallyRounded[0]!.y,
+          locallyRounded[1]!.x,
+          locallyRounded[1]!.y,
+        ),
+        deflectionDeg3(
+          locallyRounded[locallyRounded.length - 2]!.x,
+          locallyRounded[locallyRounded.length - 2]!.y,
+          locallyRounded[locallyRounded.length - 1]!.x,
+          locallyRounded[locallyRounded.length - 1]!.y,
+          nextAfterP1.x,
+          nextAfterP1.y,
+        ),
+      );
       for (let i = 1; i < locallyRounded.length - 1; i++) {
         const d = deflectionDeg3(
           locallyRounded[i - 1]!.x,
@@ -1356,7 +1417,7 @@ function buildCubicTurnoutArcMercator(
         if (d > roundedMax) roundedMax = d;
       }
       if (roundedMax <= 12.5) {
-        return locallyRounded.slice(1, locallyRounded.length - 1);
+        return locallyRounded;
       }
     }
   }
@@ -1413,7 +1474,7 @@ function spliceSmoothTurnoutMercator(
     return Math.min(ptsFromJunction.length - 2, 1);
   };
 
-  for (const armScale of [1.0, 0.72, 0.48, 0.28]) {
+  for (const armScale of [1.0, 0.72, 0.48, 0.28, 0.16, 0.08]) {
     const targetArm = maxArm * armScale;
     const idxW0 = pickIndexBackByArc(targetArm);
     const fwd = pickIndexFwdByArc(targetArm);
@@ -1442,19 +1503,23 @@ function spliceSmoothTurnoutMercator(
     }
   }
 
-  // Tight coastal junction fallback: round the local junction collar and verify <= 12.5° deflection
-  const backN = Math.min(4, ptsToJunction.length - 1);
-  const fwdN = Math.min(4, ptsFromJunction.length - 1);
+  // Tight coastal junction fallback: round ONLY the immediate vertex jPt between pinned trunk vertices
+  // ptsToJunction[last-2] and ptsFromJunction[1] so no shared trunk chord is ever split mid-segment!
   const collarInput: MercPoint[] = [
-    ...ptsToJunction.slice(ptsToJunction.length - 1 - backN, ptsToJunction.length - 1),
+    ptsToJunction[ptsToJunction.length - 2]!,
     jPt,
-    ...ptsFromJunction.slice(1, 1 + fwdN),
+    ptsFromJunction[1]!,
   ];
   const collar = roundResidualCornersMercator(state, collarInput, 9.2, builtSegs);
+  for (let i = 0; i < collar.length - 1; i++) {
+    if (crossesBuiltCurves(collar[i]!.x, collar[i]!.y, collar[i + 1]!.x, collar[i + 1]!.y, builtSegs)) {
+      return null;
+    }
+  }
   const candidate = [
-    ...ptsToJunction.slice(0, ptsToJunction.length - 1 - backN),
+    ...ptsToJunction.slice(0, ptsToJunction.length - 2),
     ...collar,
-    ...ptsFromJunction.slice(1 + fwdN),
+    ...ptsFromJunction.slice(2),
   ];
   for (let i = 1; i < candidate.length - 1; i++) {
     if (
@@ -1477,21 +1542,19 @@ function mercPointsToLonLatFloat32(
   pts: ReadonlyArray<MercPoint>,
   exactStart: Point2D,
   exactEnd: Point2D,
-  minPointCount: number,
+  settlementByCell: ReadonlyMap<number, Settlement>,
+  nodeNx: Float64Array,
+  nodeNy: Float64Array,
 ): Float32Array {
   let working = pts.slice();
-  if (working.length < minPointCount && working.length >= 4) {
-    // Subdivide ONLY interior mid-span points (never touching endpoint neighbor [1] or [last-2]!)
-    while (working.length < minPointCount) {
-      const expanded: MercPoint[] = [working[0]!, working[1]!];
-      for (let i = 1; i < working.length - 2; i++) {
-        const a = working[i]!;
-        const b = working[i + 1]!;
-        expanded.push({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, hintCell: a.hintCell }, b);
-      }
-      expanded.push(working[working.length - 1]!);
-      working = expanded;
+  while (working.length < 4 && working.length >= 2) {
+    const expanded: MercPoint[] = [working[0]!];
+    for (let i = 0; i < working.length - 1; i++) {
+      const a = working[i]!;
+      const b = working[i + 1]!;
+      expanded.push({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, hintCell: a.hintCell }, b);
     }
+    working = expanded;
   }
 
   const out = new Float32Array(working.length * 2);
@@ -1503,9 +1566,20 @@ function mercPointsToLonLatFloat32(
       out[i * 2] = Math.fround(exactEnd[0]);
       out[i * 2 + 1] = Math.fround(exactEnd[1]);
     } else {
-      const [lon, lat] = mercatorNormalizedToLonLat(working[i]!.x, working[i]!.y);
-      out[i * 2] = Math.fround(lon);
-      out[i * 2 + 1] = Math.fround(lat);
+      const p = working[i]!;
+      const s = settlementByCell.get(p.hintCell);
+      if (
+        s &&
+        Math.abs(p.x - nodeNx[p.hintCell]!) < 1e-12 &&
+        Math.abs(p.y - nodeNy[p.hintCell]!) < 1e-12
+      ) {
+        out[i * 2] = Math.fround(s.lon);
+        out[i * 2 + 1] = Math.fround(s.lat);
+      } else {
+        const [lon, lat] = mercatorNormalizedToLonLat(p.x, p.y);
+        out[i * 2] = Math.fround(lon);
+        out[i * 2 + 1] = Math.fround(lat);
+      }
     }
   }
   return out;
@@ -2068,9 +2142,9 @@ export function generateEngineeredRailRoutes(
   const spliceSharedStationThroat = (
     parentFromStation: ReadonlyArray<MercPoint>,
     branchFromStation: ReadonlyArray<MercPoint>,
-  ): MercPoint[] => {
+  ): MercPoint[] | null => {
     if (parentFromStation.length < 6 || branchFromStation.length < 6) {
-      return branchFromStation.slice();
+      return null;
     }
     for (const frac of [0.18, 0.12, 0.07]) {
       const wIdx = Math.max(
@@ -2109,9 +2183,7 @@ export function generateEngineeredRailRoutes(
         return [...parentFromStation.slice(0, wIdx), ...arc, ...branchFromStation.slice(fwd + 1)];
       }
     }
-    // If terrain/water prevents a clean throat splice, keep the smooth `branchFromStation` radial curve
-    // (which already departs `stationPt` along `parentLeave` with <= 9.8° deflection everywhere!)
-    return branchFromStation.slice();
+    return null;
   };
 
   const chainVisiting = new Set<number>();
@@ -2124,25 +2196,32 @@ export function generateEngineeredRailRoutes(
     const parentEnd = stationThroatParent.get(`${ch.id}:${ch.v}`);
     if (parentEnd) ensureChainSmoothed(parentEnd);
 
-    const startLeave = chainTangentLeavingNode.get(`${ch.id}:${ch.u}`) ?? null;
-    const endLeave = chainTangentLeavingNode.get(`${ch.id}:${ch.v}`) ?? null;
-    const endInto: [number, number] | null = endLeave ? [-endLeave[0], -endLeave[1]] : null;
+    let effStartLeave = chainTangentLeavingNode.get(`${ch.id}:${ch.u}`) ?? null;
+    let effEndLeave = chainTangentLeavingNode.get(`${ch.id}:${ch.v}`) ?? null;
+    const endInto: [number, number] | null = effEndLeave ? [-effEndLeave[0], -effEndLeave[1]] : null;
     let pts = buildSmoothChainMercator(
       state,
       ch.cells,
       nodeNx,
       nodeNy,
-      startLeave,
+      effStartLeave,
       endInto,
       builtCurveSegs,
     );
 
+    let needRebuild = false;
     if (parentStart && parentStart.smoothedMerc) {
       const parentPts =
         parentStart.u === ch.u
           ? parentStart.smoothedMerc
           : parentStart.smoothedMerc.slice().reverse();
-      pts = spliceSharedStationThroat(parentPts, pts);
+      const spliced = spliceSharedStationThroat(parentPts, pts);
+      if (spliced) {
+        pts = spliced;
+      } else {
+        effStartLeave = ch.dirAtU;
+        needRebuild = true;
+      }
     }
 
     if (parentEnd && parentEnd.smoothedMerc) {
@@ -2150,7 +2229,28 @@ export function generateEngineeredRailRoutes(
         parentEnd.u === ch.v
           ? parentEnd.smoothedMerc
           : parentEnd.smoothedMerc.slice().reverse();
-      pts = spliceSharedStationThroat(parentPtsFromV, pts.slice().reverse()).reverse();
+      const spliced = spliceSharedStationThroat(parentPtsFromV, pts.slice().reverse());
+      if (spliced) {
+        pts = spliced.reverse();
+      } else {
+        effEndLeave = ch.dirAtV;
+        needRebuild = true;
+      }
+    }
+
+    if (needRebuild) {
+      const naturalEndInto: [number, number] | null = effEndLeave
+        ? [-effEndLeave[0], -effEndLeave[1]]
+        : null;
+      pts = buildSmoothChainMercator(
+        state,
+        ch.cells,
+        nodeNx,
+        nodeNy,
+        effStartLeave,
+        naturalEndInto,
+        builtCurveSegs,
+      );
     }
 
     ch.smoothedMerc = pts;
@@ -2456,12 +2556,13 @@ export function generateEngineeredRailRoutes(
   const outRoutes: Route[] = [];
   let nextId = startRouteId;
   for (const spec of specs) {
-    const minPts = (spec.cellPath.length - 1) * 3 + 2;
     const coords = mercPointsToLonLatFloat32(
       spec.mercPts,
       [spec.fromSettlement.lon, spec.fromSettlement.lat],
       [spec.toSettlement.lon, spec.toSettlement.lat],
-      minPts,
+      settlementByCell,
+      nodeNx,
+      nodeNy,
     );
     const samePolity =
       spec.fromSettlement.polityId > 0 &&
