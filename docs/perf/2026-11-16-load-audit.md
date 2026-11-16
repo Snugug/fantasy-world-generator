@@ -485,7 +485,7 @@ average was 4.9 at the end. The medians include that noise, so they are conserva
 | spatial-index | 137, 167, 183, 245, 202 | 166 | **183** |
 | first-tiles (`first-tiles` − `generated`) | 897, 1305, 1315, 1335, 1241 | 822 | **1305** |
 | climate (9-edit restore, 5 samples) | 142, 112, 96, 93, 92 | 181 | **96** |
-| remap (9-edit restore, 4 samples) | 48, 29, 28, 27 | 54 | **28** |
+| remap (9-edit restore, 4 samples) | 48, 29, 28, 27 | 54 | **29** |
 
 The mesh … settlements stages are about 45% faster than the baseline's browser numbers even though
 Task 12 did not touch them: the baseline browser runs were taken while parallel vitest runs loaded
@@ -521,8 +521,8 @@ climate (`subtropical-south`) in the panel.
 | `fm:first-tiles` | 7602 | 6785 | 8750 | **7602** | n/a |
 
 The icon font is the 4.6 kB subset (baseline 333 kB, loaded at 2.42–4.82 s depending on the
-measurement). Slow 4G time to map is 7.6 s, about 1.5 s above desktop: the extra time is the
-worker and main chunk download: generation cannot start until the worker is running at ≈2.7 s.
+measurement). Slow 4G time to map (7.6 s median) is within noise of desktop (7.5 s): generation is the
+bottleneck, and runs ranged 6.8–8.8 s on Slow 4G. The network only delays the start (worker running at 2.7 s vs 75 ms).
 
 ### Summary: before → after
 

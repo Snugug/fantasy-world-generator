@@ -38,7 +38,7 @@ export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
   biomes: 11,
   'settlements-polities': 68,
   'routes-economies': 4478,
-  remap: 28,
+  remap: 29,
   climate: 96,
   'tile-pipeline': 694,
   'spatial-index': 183,
