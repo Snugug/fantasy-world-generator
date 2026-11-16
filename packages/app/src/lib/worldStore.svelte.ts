@@ -60,6 +60,7 @@ import {
   worldRecipeSlice,
   worldSettingsSlice,
 } from './persistence/slices/index.js';
+import { replaySteps } from './persistence/replay.js';
 import {
   generateRequestFor,
   planRestore,
@@ -277,9 +278,10 @@ export class WorldStudioStore {
       this.generate();
       return;
     }
-    this.postPipeline(generateRequestFor(plan.base), false);
+    const [base, ...edits] = replaySteps(plan);
+    this.postPipeline(base, false);
     // Posted now so the worker applies them before anything the user does next.
-    for (const edit of plan.edits) {
+    for (const edit of edits) {
       const requestId = this.nextRequestId++;
       this.replayRequestIds.push(requestId);
       this.post({ ...edit, requestId });
@@ -714,7 +716,7 @@ export class WorldStudioStore {
       return;
     }
 
-    if (msg.type === 'generated') {
+    if (msg.type === 'generated' || msg.type === 'replayed') {
       if (msg.requestId !== this.activePipelineRequestId) return;
       const nextReplay = this.replayRequestIds.shift();
       if (nextReplay !== undefined) {
@@ -723,6 +725,8 @@ export class WorldStudioStore {
         if (this.progress) this.progress = { ...this.progress, requestId: nextReplay };
         return;
       }
+      // Only non-final replay steps defer their build, so a final step always sends `generated`.
+      if (msg.type === 'replayed') return;
       if (!this.renderer) {
         this.generatedBeforeCanvas = msg;
         return;

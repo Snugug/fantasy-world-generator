@@ -9,6 +9,7 @@ import {
   invalidateWorldTerrainCache,
   SpatialQueryEngine,
   TilePipeline,
+  type SdfGlyphAtlas,
 } from '@fantasy-maps/tiles';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 
@@ -72,6 +73,21 @@ function postGenerated(
   self.postMessage(response);
 }
 
+/** Glyph atlas kept across `deferBuild` steps, which drop the stale tile pipeline. */
+let deferredAtlas: SdfGlyphAtlas | undefined;
+
+/**
+ * A restore-replay step whose world is not shown: skip the tile pipeline and the
+ * spatial index (the last step builds them) and drop the ones for the old world.
+ */
+function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
+  deferredAtlas = tilePipeline?.glyphAtlas ?? deferredAtlas;
+  tilePipeline = null;
+  spatialIndex = null;
+  const response: WorkerResponse = { type: 'replayed', requestId, mode };
+  self.postMessage(response);
+}
+
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
   try {
@@ -83,6 +99,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     if (msg.type === 'generate') {
       const state = generateWithProgress(msg.requestId, { worldSeed: msg.worldSeed, ...msg.params });
       currentState = state;
+      if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
       tilePipeline = timed(msg.requestId, 'tile-pipeline', () => new TilePipeline(state));
       spatialIndex = timed(msg.requestId, 'spatial-index', () => new SpatialQueryEngine(state));
       postGenerated(msg.requestId, 'generate', currentState, tilePipeline);
@@ -111,7 +128,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         return;
       }
 
-      const reusableAtlas = tilePipeline?.glyphAtlas;
+      const reusableAtlas = tilePipeline?.glyphAtlas ?? deferredAtlas;
       const state = currentState;
       timed(msg.requestId, msg.type === 'recomputeClimate' ? 'climate' : 'remap', () => {
         if (msg.type === 'rescale') {
@@ -126,6 +143,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         }
       });
       invalidateWorldTerrainCache(state);
+      if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
 
       tilePipeline = timed(
         msg.requestId,

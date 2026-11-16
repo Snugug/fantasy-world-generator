@@ -78,7 +78,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 
 It is a separate slice, not a v2 of `world.settings`, so each validator checks one shape and `world.settings` needs no migration.
 
-`recipe.ts` holds the logic. `worldStore.postPipeline` records every request (`recordPipelineRequest`): a generate starts a new recipe, and an edit is appended. On restore, `planRestore` uses the recipe only if it validates and replaying its edits on `base` reaches the saved `world.settings`. The store then posts `generate(base)` and every edit at once and keeps them in one full-mode overlay run. Otherwise it generates from `world.settings`.
+`recipe.ts` holds the logic. `worldStore.postPipeline` records every request (`recordPipelineRequest`): a generate starts a new recipe, and an edit is appended. On restore, `planRestore` uses the recipe only if it validates and replaying its edits on `base` reaches the saved `world.settings`. The store then posts `generate(base)` and every edit at once (`replaySteps` in `replay.ts`) and keeps them in one full-mode overlay run. Every step but the last carries `deferBuild`, so the worker applies it, skips the tile pipeline and spatial index, and replies `replayed`; only the shown world is built. Otherwise it generates from `world.settings`.
 
 Edits are never merged. The generator's in-place edits are not bit-exact when combined: rotate 1 + rotate 1 differs from rotate 2, and two climate or width edits differ from the last one alone. To keep the list bounded, a recipe that would exceed `MAX_RECIPE_EDITS` (64) is dropped (`null`). Restore then falls back to generating from the settings until the next full generate.
 

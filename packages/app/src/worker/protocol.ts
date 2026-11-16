@@ -19,16 +19,29 @@ export type LoadStage =
 
 export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' | 'rotate';
 
+/**
+ * Set on restore-replay steps whose world is not shown: the worker applies the step
+ * but skips building tiles and the spatial index, and replies `replayed`.
+ */
+interface DeferBuild {
+  deferBuild?: true;
+}
+
 export type WorkerRequest =
-  | { type: 'generate'; requestId: number; worldSeed: number; params: Partial<WorldGenerationParams> }
-  | { type: 'rescale'; requestId: number; mapWidthKm: number }
-  | {
+  | ({
+      type: 'generate';
+      requestId: number;
+      worldSeed: number;
+      params: Partial<WorldGenerationParams>;
+    } & DeferBuild)
+  | ({ type: 'rescale'; requestId: number; mapWidthKm: number } & DeferBuild)
+  | ({
       type: 'recomputeClimate';
       requestId: number;
       climateBand: ClimateBandId;
       temperatureOffsetC: number;
-    }
-  | { type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 }
+    } & DeferBuild)
+  | ({ type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 } & DeferBuild)
   | { type: 'requestTile'; requestId: number; epoch: number; coord: TileCoord }
   | { type: 'cancelBelowZoom'; minEpoch: number }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number };
@@ -44,6 +57,8 @@ export interface WorldSummary {
 
 export type WorkerResponse =
   | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode }
+  /** A `deferBuild` step was applied; its world is not built for display. */
+  | { type: 'replayed'; requestId: number; mode: WorkerGenerationMode }
   | { type: 'tile'; requestId: number; epoch: number; payload: CompiledTilePayload }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | {
