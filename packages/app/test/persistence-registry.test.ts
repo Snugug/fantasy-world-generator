@@ -146,4 +146,67 @@ describe('SliceRegistry', () => {
     slice.reset();
     expect(slice.value).toEqual({ n: 0 });
   });
+
+  it('set before hydrate wins and is what gets persisted', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('prefs', { version: 1, savedAt: 1, value: { n: 1 } });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(def);
+    slice.set({ n: 5 });
+    await reg.hydrate();
+    expect(slice.value).toEqual({ n: 5 });
+    await reg.flushAll();
+    expect(backend.records.get('prefs')?.value).toEqual({ n: 5 });
+  });
+
+  it('flushAll during an in-flight write resolves after it lands, with latest value', async () => {
+    let finish!: () => void;
+    const writes: unknown[] = [];
+    const backend: PersistenceBackend = {
+      readAll: async () => new Map(),
+      write: (_k, rec) =>
+        new Promise<void>((r) => {
+          writes.push(rec.value);
+          finish = () => r();
+        }),
+      remove: async () => {},
+    };
+    const slice = new SliceRegistry(backend).define(def);
+    slice.set({ n: 1 });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(writes).toEqual([{ n: 1 }]);
+    slice.set({ n: 2 });
+    let done = false;
+    const p = slice.flush().then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(false);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(done).toBe(false);
+    finish();
+    await p;
+    expect(done).toBe(true);
+  });
+
+  it('a throwing subscriber does not stop other slices hydrating', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const backend = new MemoryBackend();
+    backend.records.set('a', { version: 1, savedAt: 1, value: { n: 1 } });
+    backend.records.set('b', { version: 1, savedAt: 1, value: { n: 2 } });
+    const reg = new SliceRegistry(backend);
+    const a = reg.define({ ...def, key: 'a' });
+    const b = reg.define({ ...def, key: 'b' });
+    a.subscribe(() => {
+      throw new Error('boom');
+    });
+    await reg.hydrate();
+    expect(a.value).toEqual({ n: 1 });
+    expect(b.value).toEqual({ n: 2 });
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+  });
 });

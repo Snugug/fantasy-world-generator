@@ -30,6 +30,8 @@ interface SliceInternal {
 export class SliceRegistry {
   private slices = new Map<string, SliceInternal>();
   private warned = false;
+  /** Pending hydrate; slice writes wait on it so stored data is never clobbered. */
+  private gate: Promise<void> | null = null;
 
   constructor(private backend: PersistenceBackend) {}
 
@@ -45,6 +47,8 @@ export class SliceRegistry {
     let value = def.defaults();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let dirty = false;
+    let touched = false;
+    let inflight: Promise<void> | null = null;
     const listeners = new Set<(v: T) => void>();
     const notify = () => {
       for (const fn of [...listeners]) fn(value);
@@ -55,17 +59,25 @@ export class SliceRegistry {
         clearTimeout(timer);
         timer = null;
       }
+      if (this.gate) await this.gate;
+      while (inflight) await inflight;
       if (!dirty) return;
       dirty = false;
-      try {
-        await this.backend.write(def.key, { version: def.version, savedAt: Date.now(), value });
-      } catch (err) {
-        this.warn(err);
-      }
+      const p = (async () => {
+        try {
+          await this.backend.write(def.key, { version: def.version, savedAt: Date.now(), value });
+        } catch (err) {
+          this.warn(err);
+        }
+      })();
+      inflight = p;
+      await p;
+      if (inflight === p) inflight = null;
     };
 
     const set = (next: T): void => {
       value = next;
+      touched = true;
       notify();
       dirty = true;
       if (timer !== null) clearTimeout(timer);
@@ -97,6 +109,7 @@ export class SliceRegistry {
 
     this.slices.set(def.key, {
       apply: (record) => {
+        if (touched) return;
         let next: T | undefined;
         try {
           if (record.version === def.version) {
@@ -110,7 +123,11 @@ export class SliceRegistry {
         }
         if (next === undefined) return;
         value = next;
-        notify();
+        try {
+          notify();
+        } catch (err) {
+          console.error('[persistence] subscriber threw during hydrate', err);
+        }
       },
       flush,
     });
@@ -126,7 +143,13 @@ export class SliceRegistry {
       .readAll(keys)
       .then((records) => {
         if (timedOut) return;
-        for (const [key, record] of records) this.slices.get(key)?.apply(record);
+        for (const [key, record] of records) {
+          try {
+            this.slices.get(key)?.apply(record);
+          } catch (err) {
+            console.error('[persistence] failed to apply slice', key, err);
+          }
+        }
       })
       .catch((err) => this.warn(err));
     const timeout = new Promise<void>((resolve) => {
@@ -135,8 +158,10 @@ export class SliceRegistry {
         resolve();
       }, timeoutMs);
     });
-    await Promise.race([read, timeout]);
-    clearTimeout(timer);
+    const settled = Promise.race([read, timeout]).then(() => clearTimeout(timer));
+    this.gate = settled;
+    await settled;
+    if (this.gate === settled) this.gate = null;
   }
 
   async flushAll(): Promise<void> {
