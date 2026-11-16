@@ -164,6 +164,12 @@ export class WorldStudioStore {
   private replayRequestIds: number[] = [];
   private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
   private workerReadyMarked = false;
+  private resolveWorkerStarted: () => void = () => {};
+  /**
+   * Resolves on the worker's first reply. Chrome needs an idle main thread to start
+   * a worker, so optional main-thread work (template previews) waits for this.
+   */
+  readonly workerStarted = new Promise<void>((resolve) => (this.resolveWorkerStarted = resolve));
 
   constructor() {
     this.init();
@@ -671,6 +677,7 @@ export class WorldStudioStore {
       // First reply of any kind: the worker module has loaded and is running.
       this.workerReadyMarked = true;
       markLoad('worker-ready');
+      this.resolveWorkerStarted();
     }
     if (msg.type === 'progress') {
       markLoad(`stage:${msg.stage}:${msg.phase}`);

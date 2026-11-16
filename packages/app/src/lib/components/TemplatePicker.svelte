@@ -1,41 +1,30 @@
-<script module lang="ts">
-  import { renderTemplatePreviewRgba } from '@fantasy-maps/generator';
-  import type { CanonicalLandmassTemplate } from '../studioHelpers.js';
-
-  const PREVIEW_WIDTH = 96;
-  const PREVIEW_HEIGHT = 54;
-  const PREVIEW_SEED = 2026;
-  const previewUrlCache = new Map<CanonicalLandmassTemplate, string>();
-
-  function getTemplatePreviewUrl(id: CanonicalLandmassTemplate): string {
-    const cached = previewUrlCache.get(id);
-    if (cached) return cached;
-    if (typeof document === 'undefined') return '';
-
-    const canvas = document.createElement('canvas');
-    canvas.width = PREVIEW_WIDTH;
-    canvas.height = PREVIEW_HEIGHT;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-
-    const rgba = renderTemplatePreviewRgba(id, PREVIEW_WIDTH, PREVIEW_HEIGHT, PREVIEW_SEED);
-    const imgData = ctx.createImageData(PREVIEW_WIDTH, PREVIEW_HEIGHT);
-    imgData.data.set(rgba);
-    ctx.putImageData(imgData, 0, 0);
-
-    const url = canvas.toDataURL('image/png');
-    previewUrlCache.set(id, url);
-    return url;
-  }
-</script>
-
 <script lang="ts">
   import { onMount } from 'svelte';
   import { uiPanelsSlice } from '../persistence/slices/index.js';
-  import { LANDMASS_TEMPLATE_OPTIONS } from '../studioHelpers.js';
+  import { LANDMASS_TEMPLATE_OPTIONS, type CanonicalLandmassTemplate } from '../studioHelpers.js';
+  import { loadTemplatePreviews, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../template-previews.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
+
+  // Rendered in idle time once the world worker is running, so they neither block
+  // first paint nor delay the worker's start (see template-previews.ts).
+  let previewUrls = $state<Partial<Record<CanonicalLandmassTemplate, string>>>({});
+  onMount(() => {
+    let stop: (() => void) | null = null;
+    let unmounted = false;
+    void store.workerStarted.then(() => {
+      if (unmounted) return;
+      stop = loadTemplatePreviews(
+        [activeOption.id, ...LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id)],
+        (id, url) => (previewUrls[id] = url),
+      );
+    });
+    return () => {
+      unmounted = true;
+      stop?.();
+    };
+  });
 
   let open = $state(false);
   let focusedIndex = $state(0);
@@ -176,7 +165,7 @@
     >
       <img
         class="tpl-thumb"
-        src={getTemplatePreviewUrl(activeOption.id)}
+        src={previewUrls[activeOption.id]}
         alt=""
         width={PREVIEW_WIDTH}
         height={PREVIEW_HEIGHT}
@@ -218,7 +207,7 @@
         <img
           class="tpl-thumb"
           data-testid="template-preview-{opt.id}"
-          src={getTemplatePreviewUrl(opt.id)}
+          src={previewUrls[opt.id]}
           alt=""
           width={PREVIEW_WIDTH}
           height={PREVIEW_HEIGHT}
