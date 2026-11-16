@@ -8,6 +8,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
+import { segmentGridForNodes, type SegmentGrid } from './segment-grid.js';
 import { scoreCellHabitability } from './polities.js';
 import type { Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
@@ -279,6 +280,9 @@ function isDryLandCell(state: WorldState, c: number): boolean {
   return state.cells.elevationMeters[c]! >= 0 && state.cells.waterbodyId[c] === -1;
 }
 
+/** Rail segment grid cell size, in mean node spacings. */
+const RAIL_SEGMENT_GRID_FACTOR = 2;
+
 function edgeKey(u: number, v: number): string {
   return u < v ? `${u}:${v}` : `${v}:${u}`;
 }
@@ -473,22 +477,14 @@ function precomputeHalfEdgeMetrics(
   return { origin, validDry, distMeters, staticMultiplier, rawSlope };
 }
 
-interface RailSegmentMerc {
-  u: number;
-  v: number;
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
-}
-
 class PlanarRailGraphState {
   readonly edges = new Set<string>();
   readonly nodes = new Set<number>();
   readonly nearRailCell: Uint8Array;
   readonly railRingDist: Uint8Array;
   readonly nearRailNodeCount: Uint8Array;
-  readonly segments: RailSegmentMerc[] = [];
+  /** Built rail segments, indexed for the crossing test. */
+  readonly segments: SegmentGrid;
   readonly nodeNeighbors = new Map<number, Set<number>>();
 
   constructor(
@@ -500,6 +496,7 @@ class PlanarRailGraphState {
     this.nearRailCell = new Uint8Array(state.mesh.cellCount);
     this.railRingDist = new Uint8Array(state.mesh.cellCount).fill(255);
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
+    this.segments = segmentGridForNodes(nodeNx, nodeNy, RAIL_SEGMENT_GRID_FACTOR, segmentsProperlyCross2D);
   }
 
   addPath(cellPath: ReadonlyArray<number>): void {
@@ -534,14 +531,7 @@ class PlanarRailGraphState {
       const key = edgeKey(u, v);
       if (this.edges.has(key)) continue;
       this.edges.add(key);
-      this.segments.push({
-        u,
-        v,
-        ax: this.nodeNx[u]!,
-        ay: this.nodeNy[u]!,
-        bx: this.nodeNx[v]!,
-        by: this.nodeNy[v]!,
-      });
+      this.segments.add(this.nodeNx[u]!, this.nodeNy[u]!, this.nodeNx[v]!, this.nodeNy[v]!, u, v);
       let setU = this.nodeNeighbors.get(u);
       if (!setU) {
         setU = new Set<number>();
@@ -559,18 +549,7 @@ class PlanarRailGraphState {
 
   wouldCrossExisting(u: number, v: number): boolean {
     if (this.edges.has(edgeKey(u, v))) return false;
-    const ax = this.nodeNx[u]!;
-    const ay = this.nodeNy[u]!;
-    const bx = this.nodeNx[v]!;
-    const by = this.nodeNy[v]!;
-    for (let i = 0; i < this.segments.length; i++) {
-      const seg = this.segments[i]!;
-      if (seg.u === u || seg.u === v || seg.v === u || seg.v === v) continue;
-      if (segmentsProperlyCross2D(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)) {
-        return true;
-      }
-    }
-    return false;
+    return this.segments.crossesAny(this.nodeNx[u]!, this.nodeNy[u]!, this.nodeNx[v]!, this.nodeNy[v]!, u, v);
   }
 
   violatesStationSector(stationCell: number, targetNeighborCell: number): boolean {

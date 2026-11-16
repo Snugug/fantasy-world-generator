@@ -13,6 +13,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
+import { segmentGridForNodes, type SegmentGrid } from './segment-grid.js';
 import {
   computeSettlementCommodityProfiles,
   generateEngineeredRailRoutes,
@@ -433,6 +434,9 @@ function buildSafeSeaCoordinates(
   return Float32Array.from(fullCoords);
 }
 
+/** Road segment grid cell size, in mean node spacings. */
+const ROAD_SEGMENT_GRID_FACTOR = 2;
+
 function roadEdgeKey(u: number, v: number): string {
   return u < v ? `${u}:${v}` : `${v}:${u}`;
 }
@@ -483,7 +487,8 @@ class PlanarRoadGraphState {
   readonly nearRoadNodeCount: Uint8Array;
   readonly dryHalfEdge: Int8Array;
   readonly nodeNeighbors = new Map<number, Set<number>>();
-  readonly segments: Array<{ u: number; v: number; ax: number; ay: number; bx: number; by: number }> = [];
+  /** Built road segments, indexed for the crossing test. */
+  readonly segments: SegmentGrid;
 
   constructor(
     private readonly state: WorldState,
@@ -492,6 +497,7 @@ class PlanarRoadGraphState {
   ) {
     this.nearRoadNodeCount = new Uint8Array(state.mesh.cellCount);
     this.dryHalfEdge = new Int8Array(state.mesh.cellNeighborIds.length);
+    this.segments = segmentGridForNodes(nodeNx, nodeNy, ROAD_SEGMENT_GRID_FACTOR, segmentsProperlyCross2D);
   }
 
   addPath(cellPath: ReadonlyArray<number>): void {
@@ -514,14 +520,7 @@ class PlanarRoadGraphState {
       const key = roadEdgeKey(u, v);
       if (this.edges.has(key)) continue;
       this.edges.add(key);
-      this.segments.push({
-        u,
-        v,
-        ax: this.nodeNx[u]!,
-        ay: this.nodeNy[u]!,
-        bx: this.nodeNx[v]!,
-        by: this.nodeNy[v]!,
-      });
+      this.segments.add(this.nodeNx[u]!, this.nodeNy[u]!, this.nodeNx[v]!, this.nodeNy[v]!, u, v);
       let setU = this.nodeNeighbors.get(u);
       if (!setU) {
         setU = new Set<number>();
@@ -539,17 +538,7 @@ class PlanarRoadGraphState {
 
   wouldCrossExisting(u: number, v: number): boolean {
     if (this.edges.has(roadEdgeKey(u, v))) return false;
-    const ax = this.nodeNx[u]!;
-    const ay = this.nodeNy[u]!;
-    const bx = this.nodeNx[v]!;
-    const by = this.nodeNy[v]!;
-    for (const seg of this.segments) {
-      if (seg.u === u || seg.u === v || seg.v === u || seg.v === v) continue;
-      if (segmentsProperlyCross2D(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)) {
-        return true;
-      }
-    }
-    return false;
+    return this.segments.crossesAny(this.nodeNx[u]!, this.nodeNy[u]!, this.nodeNx[v]!, this.nodeNy[v]!, u, v);
   }
 
   private findShortExistingSubpath(startC: number, goalC: number, maxHops: number): number[] | null {
