@@ -337,10 +337,33 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
       }
     }
 
-    for (const r of [...airshipRoutes, ...teleportRoutes]) {
+    for (const r of airshipRoutes) {
       expect(r.surface).toBeNull();
       expect(r.cellPath.length).toBe(2);
-      expect(r.coordinates.length).toBe(40); // 20 smooth arc vertices
+      expect(r.coordinates.length).toBe(40); // 20 smooth bowed arc vertices
+    }
+
+    for (const r of teleportRoutes) {
+      expect(r.surface).toBeNull();
+      expect(r.cellPath.length).toBe(2);
+      expect(r.coordinates.length).toBeGreaterThanOrEqual(4);
+      const vCount = r.coordinates.length / 2;
+      const [nx0, ny0] = lonLatToMercatorNormalized(r.coordinates[0]!, r.coordinates[1]!);
+      const [nx1, ny1] = lonLatToMercatorNormalized(
+        r.coordinates[(vCount - 1) * 2]!,
+        r.coordinates[(vCount - 1) * 2 + 1]!,
+      );
+      const chordLen = Math.hypot(nx1 - nx0, ny1 - ny0);
+      expect(chordLen).toBeGreaterThan(0);
+      for (let i = 1; i < vCount - 1; i++) {
+        const [nxi, nyi] = lonLatToMercatorNormalized(
+          r.coordinates[i * 2]!,
+          r.coordinates[i * 2 + 1]!,
+        );
+        const perpDist =
+          Math.abs((nx1 - nx0) * (nyi - ny0) - (ny1 - ny0) * (nxi - nx0)) / chordLen;
+        expect(perpDist / chordLen).toBeLessThan(1e-5);
+      }
     }
 
     const railEndpoints = new Set<number>();

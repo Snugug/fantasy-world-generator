@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BiomeInfoPopover from './lib/components/BiomeInfoPopover.svelte';
   import FeatureInspector from './lib/components/FeatureInspector.svelte';
   import GeneratorPanel from './lib/components/GeneratorPanel.svelte';
   import MapViewport from './lib/components/MapViewport.svelte';
@@ -21,6 +22,10 @@
       <FeatureInspector {store} />
       <ScaleHud {store} />
     </div>
+  </div>
+
+  <div data-testid="top-right-dock" class="top-right-dock">
+    <BiomeInfoPopover />
   </div>
 
   <div data-testid="bottom-right-dock" class="bottom-right-dock">
@@ -66,6 +71,17 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    pointer-events: none;
+  }
+
+  .top-right-dock {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     pointer-events: none;
   }
 

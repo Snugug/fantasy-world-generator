@@ -5,18 +5,45 @@ import { mercatorNormalizedToLonLat, type TileCoord, type WorldState } from '@fa
 export const TERRAIN_TILE_INNER = 256;
 export const TERRAIN_TILE_SIZE = TERRAIN_TILE_INNER + 2; // 258x258 with 1px neighbor skirt
 
-const indexCache = new WeakMap<WorldState, KDBush>();
+interface StampedKdEntry {
+  stamp: string;
+  index: KDBush;
+}
+
+const indexCache = new WeakMap<WorldState, StampedKdEntry>();
+
+function computeCoordStamp(state: WorldState): string {
+  const { meta, mesh } = state;
+  const { minLon, minLat, maxLon, maxLat } = meta.bounds;
+  const n = mesh.cellCount;
+  const last = Math.max(0, n - 1);
+  const mid = n >>> 1;
+  return `${n}:${minLon}:${minLat}:${maxLon}:${maxLat}:${mesh.cellLon[0] ?? 0}:${mesh.cellLat[0] ?? 0}:${mesh.cellLon[mid] ?? 0}:${mesh.cellLat[mid] ?? 0}:${mesh.cellLon[last] ?? 0}:${mesh.cellLat[last] ?? 0}`;
+}
+
+function computeTerrainStamp(state: WorldState): string {
+  const { cells, mesh } = state;
+  const mid = mesh.cellCount >>> 1;
+  return `${computeCoordStamp(state)}:${cells.elevationMeters[0] ?? 0}:${cells.tempMeanC[0] ?? 0}:${cells.precipMm[0] ?? 0}:${cells.tempMeanC[mid] ?? 0}:${cells.precipMm[mid] ?? 0}`;
+}
+
+export function invalidateWorldTerrainCache(state: WorldState): void {
+  indexCache.delete(state);
+  terrainCache.delete(state);
+}
 
 export function getCellKdIndex(state: WorldState): KDBush {
-  let idx = indexCache.get(state);
-  if (!idx) {
-    idx = new KDBush(state.mesh.cellCount);
-    for (let c = 0; c < state.mesh.cellCount; c++) {
-      idx.add(state.mesh.cellLon[c]!, state.mesh.cellLat[c]!);
-    }
-    idx.finish();
-    indexCache.set(state, idx);
+  const stamp = computeCoordStamp(state);
+  const existing = indexCache.get(state);
+  if (existing && existing.stamp === stamp) {
+    return existing.index;
   }
+  const idx = new KDBush(state.mesh.cellCount);
+  for (let c = 0; c < state.mesh.cellCount; c++) {
+    idx.add(state.mesh.cellLon[c]!, state.mesh.cellLat[c]!);
+  }
+  idx.finish();
+  indexCache.set(state, { stamp, index: idx });
   return idx;
 }
 
@@ -42,7 +69,12 @@ interface CachedDelaunayTerrain {
   lastTri: number;
 }
 
-const terrainCache = new WeakMap<WorldState, CachedDelaunayTerrain>();
+interface StampedTerrainEntry {
+  stamp: string;
+  terrain: CachedDelaunayTerrain;
+}
+
+const terrainCache = new WeakMap<WorldState, StampedTerrainEntry>();
 
 function sampleGhostShepard(
   state: WorldState,
@@ -96,8 +128,9 @@ function sampleGhostShepard(
 }
 
 function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunayTerrain {
-  let cached = terrainCache.get(state);
-  if (cached) return cached;
+  const stamp = computeTerrainStamp(state);
+  const existing = terrainCache.get(state);
+  if (existing && existing.stamp === stamp) return existing.terrain;
 
   const { meta, mesh, cells } = state;
   const n = mesh.cellCount;
@@ -241,7 +274,7 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
     }
   }
 
-  cached = {
+  const cached: CachedDelaunayTerrain = {
     realCellCount: n,
     totalSiteCount,
     pts,
@@ -257,7 +290,7 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
     lastCell: 0,
     lastTri: 0,
   };
-  terrainCache.set(state, cached);
+  terrainCache.set(state, { stamp, terrain: cached });
   return cached;
 }
 

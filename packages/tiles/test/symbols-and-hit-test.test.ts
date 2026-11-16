@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { lonLatToTileXY } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
+import {
+  generateWorld,
+  recomputeWorldClimate,
+  rescaleWorldState,
+  rotateWorldState,
+} from '@fantasy-maps/generator';
 import {
   buildSdfGlyphAtlas,
+  buildTerrainFieldTile,
+  groupRingsIntoPolygons,
   layoutTileSymbols,
   SpatialQueryEngine,
   TilePipeline,
@@ -179,5 +186,138 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     const airHit = spatialWithAirship.queryFeaturesAt(midLon, midLat, 10);
     expect(airHit.route?.id).toBe(9999);
     expect(airHit.route?.medium).toBe('airship');
+  });
+
+  it('never misreports dry landmasses as ocean after in-place rescale, climate shift, and rotation', () => {
+    const world = generateWorld({
+      worldSeed: 908626,
+      template: 'old-world',
+      formatId: '16:9',
+      orientation: 'landscape',
+      mapWidthKm: 1600,
+      climateBand: 'temperate',
+      targetCellCount: 2500,
+      polityCount: 6,
+      settlementCount: 40,
+    });
+
+    // Warm up WeakMap caches before in-place transforms (simulates live worker session)
+    const initialSpatial = new SpatialQueryEngine(world);
+    initialSpatial.queryFeaturesAt(world.settlements[0]!.lon, world.settlements[0]!.lat, 6);
+    const initTile = lonLatToTileXY(world.settlements[0]!.lon, world.settlements[0]!.lat, 5);
+    buildTerrainFieldTile(world, initTile);
+
+    // Mutate WorldState in-place just like Map Width + Latitude Band + Rotate in the Studio UI
+    rescaleWorldState(world, 6600);
+    recomputeWorldClimate(world, { climateBand: 'subtropical', temperatureOffsetC: 0 });
+    rotateWorldState(world, 1);
+    rotateWorldState(world, 1);
+
+    const postSpatial = new SpatialQueryEngine(world);
+    for (const s of world.settlements) {
+      const hit = postSpatial.queryFeaturesAt(s.lon, s.lat, 8);
+      expect(hit.biome).not.toBe('ocean');
+      expect(hit.elevationMeters).toBeGreaterThanOrEqual(0);
+    }
+
+    // Check every dry-land cell center across the entire rescaled/shifted/rotated continent
+    for (let c = 0; c < world.mesh.cellCount; c++) {
+      if (world.cells.elevationMeters[c]! >= 0 && world.cells.waterbodyId[c] === -1) {
+        const hit = postSpatial.queryFeaturesAt(world.mesh.cellLon[c]!, world.mesh.cellLat[c]!, 9);
+        expect(hit.biome).not.toBe('ocean');
+        expect(hit.elevationMeters).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('aligns coastal & high-latitude queryFeaturesAt strictly with rendered landmass and lake polygons', () => {
+    const pointInRing = (px: number, py: number, ring: ReadonlyArray<[number, number]>): boolean => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i]![0];
+        const yi = ring[i]![1];
+        const xj = ring[j]![0];
+        const yj = ring[j]![1];
+        const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    };
+    const inGroupedPolys = (
+      px: number,
+      py: number,
+      polys: ReadonlyArray<ReadonlyArray<ReadonlyArray<[number, number]>>>,
+    ): boolean => {
+      for (const rings of polys) {
+        if (rings.length === 0 || !pointInRing(px, py, rings[0]!)) continue;
+        let inHole = false;
+        for (let h = 1; h < rings.length; h++) {
+          if (pointInRing(px, py, rings[h]!)) {
+            inHole = true;
+            break;
+          }
+        }
+        if (!inHole) return true;
+      }
+      return false;
+    };
+
+    const world = generateWorld({
+      worldSeed: 404,
+      template: 'mediterranean',
+      climateBand: 'subarctic',
+      mapWidthKm: 3200,
+      targetCellCount: 2600,
+      polityCount: 5,
+      settlementCount: 30,
+    });
+    const spatial = new SpatialQueryEngine(world);
+    const landPolys = groupRingsIntoPolygons(world.landmassPolygons);
+    const lakePolys = world.waterbodies
+      .filter((w) => w.kind !== 'ocean')
+      .flatMap((w) => groupRingsIntoPolygons(w.polygonRings));
+
+    // Probe points slightly inward along coastal landmass rings (where zoomed coastal hover happens)
+    let coastalLandSamples = 0;
+    for (const poly of landPolys) {
+      const outer = poly[0]!;
+      for (let i = 0; i < outer.length - 1; i += 3) {
+        const a = outer[i]!;
+        const b = outer[i + 1]!;
+        const mx = (a[0] + b[0]) * 0.5;
+        const my = (a[1] + b[1]) * 0.5;
+        // Normal pointing inward for CCW outer ring: (-dy, dx)
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-6) continue;
+        const eps = Math.min(0.012, len * 0.25);
+        const tx = mx - (dy / len) * eps;
+        const ty = my + (dx / len) * eps;
+        if (
+          tx <= world.meta.bounds.minLon + 1e-4 ||
+          tx >= world.meta.bounds.maxLon - 1e-4 ||
+          ty <= world.meta.bounds.minLat + 1e-4 ||
+          ty >= world.meta.bounds.maxLat - 1e-4
+        ) {
+          continue;
+        }
+        if (inGroupedPolys(tx, ty, landPolys) && !inGroupedPolys(tx, ty, lakePolys)) {
+          coastalLandSamples++;
+          const hit = spatial.queryFeaturesAt(tx, ty, 9);
+          expect(hit.biome).not.toBe('ocean');
+          expect(hit.elevationMeters).toBeGreaterThanOrEqual(0);
+        }
+      }
+    }
+    expect(coastalLandSamples).toBeGreaterThan(25);
+
+    // Out-of-bounds queries outside map frame must report ocean, never clamp onto border land
+    const outHit = spatial.queryFeaturesAt(
+      world.meta.bounds.minLon - 2.0,
+      (world.meta.bounds.minLat + world.meta.bounds.maxLat) * 0.5,
+      6,
+    );
+    expect(outHit.biome).toBe('ocean');
   });
 });

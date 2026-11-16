@@ -1,7 +1,9 @@
 /// <reference path="./vendor-types.d.ts" />
+import KDBush from 'kdbush';
 import RBush from 'rbush';
 import {
   BIOMES,
+  lonLatToMercatorNormalized,
   type Biome,
   type Polity,
   type River,
@@ -9,7 +11,7 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
-import { getCellKdIndex } from './terrain-tile.js';
+import { groupRingsIntoPolygons } from './world-geojson.js';
 
 export interface HitTestResult {
   lon: number;
@@ -64,7 +66,52 @@ function pointInRing(px: number, py: number, ring: ReadonlyArray<[number, number
   return inside;
 }
 
+function pointInPolygonRings(
+  px: number,
+  py: number,
+  rings: ReadonlyArray<ReadonlyArray<[number, number]>>,
+): boolean {
+  if (rings.length === 0 || !pointInRing(px, py, rings[0]!)) return false;
+  for (let h = 1; h < rings.length; h++) {
+    if (pointInRing(px, py, rings[h]!)) return false;
+  }
+  return true;
+}
+
+function buildPolygonTree(
+  polygons: ReadonlyArray<ReadonlyArray<ReadonlyArray<[number, number]>>>,
+): RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>> {
+  const tree = new RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>();
+  const items: Array<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>> = [];
+  for (const polyRings of polygons) {
+    const outer = polyRings[0];
+    if (!outer || outer.length < 3) continue;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of outer) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+    items.push({ minX, minY, maxX, maxY, entity: polyRings });
+  }
+  tree.load(items);
+  return tree;
+}
+
 export class SpatialQueryEngine {
+  private readonly mercatorKd: KDBush;
+  private readonly cellNx: Float64Array;
+  private readonly cellNy: Float64Array;
+  private readonly mercatorSearchRadius: number;
+  private readonly hasLandmassPolygons: boolean;
+  private readonly landmassTree: RBush<
+    IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>
+  >;
+  private readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
   private readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
   private readonly riverSegmentTree = new RBush<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
@@ -73,17 +120,40 @@ export class SpatialQueryEngine {
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
   private readonly polityById = new Map<number, Polity>();
-  private readonly cellSearchRadius: number;
 
   constructor(private readonly state: WorldState) {
-    const span = Math.max(
-      state.meta.bounds.maxLon - state.meta.bounds.minLon,
-      state.meta.bounds.maxLat - state.meta.bounds.minLat,
+    const { mesh, meta } = state;
+    const cellCount = mesh.cellCount;
+    this.cellNx = new Float64Array(cellCount);
+    this.cellNy = new Float64Array(cellCount);
+    this.mercatorKd = new KDBush(Math.max(1, cellCount));
+    for (let c = 0; c < cellCount; c++) {
+      const [nx, ny] = lonLatToMercatorNormalized(mesh.cellLon[c]!, mesh.cellLat[c]!);
+      this.cellNx[c] = nx;
+      this.cellNy[c] = ny;
+      this.mercatorKd.add(nx, ny);
+    }
+    if (cellCount === 0) {
+      this.mercatorKd.add(0.5, 0.5);
+    }
+    this.mercatorKd.finish();
+
+    const [nxMin, nyNorth] = lonLatToMercatorNormalized(meta.bounds.minLon, meta.bounds.maxLat);
+    const [nxMax, nySouth] = lonLatToMercatorNormalized(meta.bounds.maxLon, meta.bounds.minLat);
+    const mercSpan = Math.max(Math.abs(nxMax - nxMin), Math.abs(nySouth - nyNorth));
+    this.mercatorSearchRadius = Math.max(
+      1e-3,
+      (mercSpan / Math.sqrt(Math.max(1, cellCount))) * 2.8,
     );
-    this.cellSearchRadius = Math.max(
-      1.5,
-      (span / Math.sqrt(Math.max(1, state.mesh.cellCount))) * 2.6,
-    );
+
+    const groupedLand = groupRingsIntoPolygons(state.landmassPolygons);
+    this.hasLandmassPolygons = groupedLand.length > 0;
+    this.landmassTree = buildPolygonTree(groupedLand);
+
+    const groupedLakes = state.waterbodies
+      .filter((w) => w.kind !== 'ocean')
+      .flatMap((w) => groupRingsIntoPolygons(w.polygonRings));
+    this.lakeTree = buildPolygonTree(groupedLakes);
 
     for (const p of state.polities) this.polityById.set(p.id, p);
 
@@ -149,19 +219,64 @@ export class SpatialQueryEngine {
     this.routeSegmentTree.load(rtItems);
   }
 
-  queryFeaturesAt(lon: number, lat: number, zoom: number): HitTestResult {
-    const { mesh, cells } = this.state;
-    const kd = getCellKdIndex(this.state);
-    const degTol = Math.max(0.015, 2.5 / 2 ** Math.min(12, Math.max(2, zoom)));
+  private isPointInTree(
+    lon: number,
+    lat: number,
+    tree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>,
+  ): boolean {
+    const candidates = tree.search({ minX: lon, minY: lat, maxX: lon, maxY: lat });
+    for (let i = 0; i < candidates.length; i++) {
+      if (pointInPolygonRings(lon, lat, candidates[i]!.entity)) return true;
+    }
+    return false;
+  }
 
-    // Nearest Voronoi cell
+  private findClosestMatchingCell(
+    qNx: number,
+    qNy: number,
+    predicate: (cid: number) => boolean,
+  ): number {
+    const { mesh } = this.state;
+    const near = this.mercatorKd.within(qNx, qNy, this.mercatorSearchRadius * 3.5);
+    let bestId = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < near.length; i++) {
+      const cid = near[i]!;
+      if (cid >= mesh.cellCount || !predicate(cid)) continue;
+      const d = (this.cellNx[cid]! - qNx) ** 2 + (this.cellNy[cid]! - qNy) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        bestId = cid;
+      }
+    }
+    if (bestId >= 0) return bestId;
+
+    for (let cid = 0; cid < mesh.cellCount; cid++) {
+      if (!predicate(cid)) continue;
+      const d = (this.cellNx[cid]! - qNx) ** 2 + (this.cellNy[cid]! - qNy) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        bestId = cid;
+      }
+    }
+    return bestId;
+  }
+
+  queryFeaturesAt(lon: number, lat: number, zoom: number): HitTestResult {
+    const { meta, mesh, cells } = this.state;
+    const { bounds } = meta;
+    const degTol = Math.max(0.015, 2.5 / 2 ** Math.min(12, Math.max(2, zoom)));
+    const [qNx, qNy] = lonLatToMercatorNormalized(lon, lat);
+
+    // Nearest Voronoi cell in isotropic Web Mercator space (matching mesh.ts & screen pixels)
     let cellId = 0;
-    const nearCells = kd.within(lon, lat, this.cellSearchRadius);
+    const nearCells = this.mercatorKd.within(qNx, qNy, this.mercatorSearchRadius);
     let bestD = Infinity;
     if (nearCells.length > 0) {
       for (let i = 0; i < nearCells.length; i++) {
         const cid = nearCells[i]!;
-        const d = (mesh.cellLon[cid]! - lon) ** 2 + (mesh.cellLat[cid]! - lat) ** 2;
+        if (cid >= mesh.cellCount) continue;
+        const d = (this.cellNx[cid]! - qNx) ** 2 + (this.cellNy[cid]! - qNy) ** 2;
         if (d < bestD) {
           bestD = d;
           cellId = cid;
@@ -169,10 +284,84 @@ export class SpatialQueryEngine {
       }
     } else {
       for (let cid = 0; cid < mesh.cellCount; cid++) {
-        const d = (mesh.cellLon[cid]! - lon) ** 2 + (mesh.cellLat[cid]! - lat) ** 2;
+        const d = (this.cellNx[cid]! - qNx) ** 2 + (this.cellNy[cid]! - qNy) ** 2;
         if (d < bestD) {
           bestD = d;
           cellId = cid;
+        }
+      }
+    }
+
+    const inBounds =
+      lon >= bounds.minLon &&
+      lon <= bounds.maxLon &&
+      lat >= bounds.minLat &&
+      lat <= bounds.maxLat;
+
+    if (!inBounds) {
+      const oceanCell = this.findClosestMatchingCell(
+        qNx,
+        qNy,
+        (c) => cells.elevationMeters[c]! < 0,
+      );
+      const refId = oceanCell >= 0 ? oceanCell : cellId;
+      return {
+        lon,
+        lat,
+        cellId: refId,
+        elevationMeters:
+          oceanCell >= 0 ? cells.elevationMeters[oceanCell]! : Math.min(-200, cells.elevationMeters[cellId]!),
+        tempMeanC: cells.tempMeanC[refId]!,
+        precipMm: cells.precipMm[refId]!,
+        biome: 'ocean',
+        polity: null,
+        settlement: null,
+        river: null,
+        route: null,
+      };
+    }
+
+    // Reconcile cellId strictly with the rendered WebGL2 landmass / lake / ocean stencil masks
+    let surfaceOverrideBiome: Biome | null = null;
+    if (this.hasLandmassPolygons) {
+      const inLake = this.isPointInTree(lon, lat, this.lakeTree);
+      const inDryLand = !inLake && this.isPointInTree(lon, lat, this.landmassTree);
+
+      if (inDryLand) {
+        if (cells.elevationMeters[cellId]! < 0 || cells.waterbodyId[cellId] !== -1) {
+          const dryCid = this.findClosestMatchingCell(
+            qNx,
+            qNy,
+            (c) => cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1,
+          );
+          if (dryCid >= 0) cellId = dryCid;
+        }
+      } else if (inLake) {
+        if (cells.elevationMeters[cellId]! < 0 || cells.waterbodyId[cellId] === -1) {
+          const lakeCid = this.findClosestMatchingCell(
+            qNx,
+            qNy,
+            (c) => cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] !== -1,
+          );
+          if (lakeCid >= 0) {
+            cellId = lakeCid;
+          } else {
+            surfaceOverrideBiome = 'lake';
+          }
+        }
+      } else {
+        // Point is over rendered map-ocean outside all landmass rings
+        if (cells.elevationMeters[cellId]! >= 0) {
+          const oceanCid = this.findClosestMatchingCell(
+            qNx,
+            qNy,
+            (c) => cells.elevationMeters[c]! < 0,
+          );
+          if (oceanCid >= 0) {
+            cellId = oceanCid;
+          } else {
+            surfaceOverrideBiome = 'ocean';
+          }
         }
       }
     }
@@ -193,6 +382,16 @@ export class SpatialQueryEngine {
         bestSDist = d;
         bestSettlement = item.entity;
       }
+    }
+
+    // Ensure settlement hits on coastal ports always reflect the settlement's dry-land cell
+    if (
+      bestSettlement &&
+      bestSettlement.cellId < mesh.cellCount &&
+      (cells.elevationMeters[cellId]! < 0 || surfaceOverrideBiome === 'ocean')
+    ) {
+      cellId = bestSettlement.cellId;
+      surfaceOverrideBiome = null;
     }
 
     // River & Route hit
@@ -229,15 +428,19 @@ export class SpatialQueryEngine {
       }
     }
 
-    const pid = cells.polityId[cellId]!;
+    const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
+    const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
     return {
       lon,
       lat,
       cellId,
-      elevationMeters: cells.elevationMeters[cellId]!,
+      elevationMeters:
+        surfaceOverrideBiome === 'ocean'
+          ? Math.min(-50, cells.elevationMeters[cellId]!)
+          : cells.elevationMeters[cellId]!,
       tempMeanC: cells.tempMeanC[cellId]!,
       precipMm: cells.precipMm[cellId]!,
-      biome: BIOMES[cells.biomeId[cellId]!]!,
+      biome: resolvedBiome,
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
       settlement: bestSettlement,
       river: bestRiver,

@@ -107,6 +107,7 @@ export class WorldStudioStore {
   private urlSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   private hitTestInFlight = false;
+  private minValidHitRequestId = 0;
   private pendingHitCoords: { lon: number; lat: number } | null = null;
   private tileRequestQueue: TileCoord[] = [];
   private queuedTileKeys = new Set<string>();
@@ -337,6 +338,7 @@ export class WorldStudioStore {
 
   private preparePipelineTransition(): void {
     this.hitTestInFlight = false;
+    this.minValidHitRequestId = this.nextRequestId;
     this.pendingHitCoords = null;
     this.tileRequestQueue = [];
     this.queuedTileKeys.clear();
@@ -653,7 +655,9 @@ export class WorldStudioStore {
     }
 
     if (msg.type === 'hitResult') {
-      this.hoveredHit = msg.result;
+      if (msg.requestId >= this.minValidHitRequestId) {
+        this.hoveredHit = msg.result;
+      }
       this.hitTestInFlight = false;
       if (this.pendingHitCoords && this.summary) {
         const next = this.pendingHitCoords;

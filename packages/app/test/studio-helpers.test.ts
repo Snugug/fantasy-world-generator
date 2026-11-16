@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BIOMES,
   CANONICAL_LANDMASS_TEMPLATES,
   CLIMATE_BAND_IDS,
   computeWorldBounds,
@@ -446,5 +447,16 @@ describe('Time uniform check & canvas settlement projection helpers', () => {
 
     const picked = pickCanvasInspectableSettlement(fakeSettlements, camera, 336);
     expect(picked?.name).toBe('Clearhaven');
+  });
+
+  it('documents every canonical biome with a swatch and concise one-sentence description', () => {
+    expect(studioHelpers.BIOME_GUIDE_ENTRIES.map((b) => b.id)).toEqual([...BIOMES]);
+    for (const entry of studioHelpers.BIOME_GUIDE_ENTRIES) {
+      expect(entry.label.length).toBeGreaterThan(2);
+      expect(entry.swatchHex).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(entry.description.endsWith('.')).toBe(true);
+      expect(entry.description.length).toBeGreaterThanOrEqual(40);
+      expect(entry.description.length).toBeLessThanOrEqual(140);
+    }
   });
 });

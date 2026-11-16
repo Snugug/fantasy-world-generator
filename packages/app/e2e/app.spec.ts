@@ -358,7 +358,67 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await page.getByTestId('template-option-mediterranean').click();
   await expect(summary).toHaveAttribute('data-template', 'mediterranean', { timeout: 45_000 });
 
-  // 12. Zero uncaught page errors and zero console errors throughout session
+  // 12. Zoom + pan + hover over landmass never misreports "Ocean"
+  await page.mouse.move(760, 460);
+  await page.mouse.wheel(0, -450);
+  await page.mouse.down();
+  await page.mouse.move(680, 420, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => Number(await mapCanvas.getAttribute('data-capital-screen-x')))
+    .not.toBeNaN();
+  const postZoomCapX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+  const postZoomCapY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+  if (
+    postZoomCapX > 360 &&
+    postZoomCapX < 1400 &&
+    postZoomCapY > 50 &&
+    postZoomCapY < 850
+  ) {
+    await mapCanvas.hover({ position: { x: postZoomCapX, y: postZoomCapY } });
+    await expect(inspector.getByTestId('inspector-biome')).not.toHaveText('Ocean');
+  }
+
+  // 13. Top-right Biome Guide info button (38×38px) & Top-Layer CSS-Anchor popover
+  const biomeInfoBtn = page.getByTestId('biome-info-button');
+  await expect(biomeInfoBtn).toBeVisible();
+  const infoBtnBox = await biomeInfoBtn.boundingBox();
+  expect(infoBtnBox).not.toBeNull();
+  expect(infoBtnBox!.width).toBeCloseTo(38, 1);
+  expect(infoBtnBox!.height).toBeCloseTo(38, 1);
+  expect(infoBtnBox!.x + infoBtnBox!.width).toBeGreaterThanOrEqual(1410);
+  expect(infoBtnBox!.y).toBeLessThanOrEqual(24);
+
+  const hudBeforeInfo = await page.getByTestId('bottom-left-hud').boundingBox();
+  await biomeInfoBtn.click();
+  const biomePopover = page.getByTestId('biome-info-popover');
+  await expect(biomePopover).toBeVisible();
+  const hudDuringInfo = await page.getByTestId('bottom-left-hud').boundingBox();
+  expect(Math.abs(hudDuringInfo!.y - hudBeforeInfo!.y)).toBeLessThanOrEqual(0.5);
+
+  for (const biomeId of [
+    'ocean',
+    'lake',
+    'ice',
+    'tundra',
+    'boreal-forest',
+    'temperate-rainforest',
+    'temperate-deciduous-forest',
+    'temperate-grassland',
+    'mediterranean-scrub',
+    'desert',
+    'savanna',
+    'tropical-seasonal-forest',
+    'tropical-rainforest',
+    'wetland',
+    'alpine',
+  ]) {
+    await expect(page.getByTestId(`biome-guide-item-${biomeId}`)).toBeVisible();
+  }
+  await page.getByTestId('close-biome-info').click();
+  await expect(biomePopover).toBeHidden();
+
+  // 14. Zero uncaught page errors and zero console errors throughout session
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });

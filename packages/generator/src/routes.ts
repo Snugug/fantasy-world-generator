@@ -2,6 +2,8 @@ import {
   createPrng,
   deriveSeed,
   haversineMeters,
+  lonLatToMercatorNormalized,
+  mercatorNormalizedToLonLat,
   type GeoBounds,
   type LandRouteSurface,
   type Polity,
@@ -785,6 +787,39 @@ function buildBowedArcCoordinates(
   return out;
 }
 
+function buildStraightLineCoordinates(
+  fromSettlement: Settlement,
+  toSettlement: Settlement,
+  vertexCount: number = 16,
+): Float32Array {
+  const x0 = Math.fround(fromSettlement.lon);
+  const y0 = Math.fround(fromSettlement.lat);
+  const x1 = Math.fround(toSettlement.lon);
+  const y1 = Math.fround(toSettlement.lat);
+  const [nx0, ny0] = lonLatToMercatorNormalized(x0, y0);
+  const [nx1, ny1] = lonLatToMercatorNormalized(x1, y1);
+
+  const count = Math.max(2, vertexCount);
+  const out = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    if (i === 0) {
+      out[0] = x0;
+      out[1] = y0;
+    } else if (i === count - 1) {
+      out[i * 2] = x1;
+      out[i * 2 + 1] = y1;
+    } else {
+      const t = i / (count - 1);
+      const nx = nx0 + (nx1 - nx0) * t;
+      const ny = ny0 + (ny1 - ny0) * t;
+      const [lon, lat] = mercatorNormalizedToLonLat(nx, ny);
+      out[i * 2] = Math.fround(lon);
+      out[i * 2 + 1] = Math.fround(lat);
+    }
+  }
+  return out;
+}
+
 export function generateRoutes(state: WorldState): void {
   const { meta, mesh, cells, settlements, polities } = state;
   const routes: Route[] = state.routes.filter((r) => r.pinned);
@@ -1131,7 +1166,7 @@ export function generateRoutes(state: WorldState): void {
     }
   }
 
-  // 5. Arcane Teleportation Network (`'teleportation'`, surface: null, 20-vertex bowed arcs -10% of chord)
+  // 5. Arcane Teleportation Network (`'teleportation'`, surface: null, straight Mercator ley lines)
   if (settlements.length >= 3) {
     const teleRng = createPrng(deriveSeed(meta.worldSeed, 'routes:teleport'));
     const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
@@ -1178,7 +1213,7 @@ export function generateRoutes(state: WorldState): void {
       const teleKey = pairKeyFor('teleportation', a.id, b.id);
       if (connectedPairs.has(teleKey)) continue;
 
-      const coords = buildBowedArcCoordinates(a, b, -0.1, meta.bounds, 20);
+      const coords = buildStraightLineCoordinates(a, b, 16);
       routes.push({
         id: nextRouteId++,
         medium: 'teleportation',

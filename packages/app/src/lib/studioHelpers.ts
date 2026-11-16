@@ -1,4 +1,5 @@
 import {
+  BIOMES,
   CANONICAL_LANDMASS_TEMPLATES,
   CLIMATE_BAND_IDS,
   DEFAULT_TARGET_CELL_COUNT,
@@ -9,6 +10,7 @@ import {
   MAX_MAP_WIDTH_KM,
   MAX_MERCATOR_LAT,
   MIN_MAP_WIDTH_KM,
+  type Biome,
   type ClimateBandId,
   type LandmassTemplate,
   type MapFormatId,
@@ -573,6 +575,98 @@ export function pickCanvasInspectableSettlement(
 }
 
 const TIME_UNIFORM_RE = /\bu_time\b/;
+
+export interface BiomeGuideEntry {
+  id: Biome;
+  label: string;
+  swatchHex: string;
+  description: string;
+}
+
+const BIOME_METADATA: Record<Biome, { swatchHex: string; description: string }> = {
+  ocean: {
+    swatchHex: '#4971a5',
+    description:
+      'Open marine waters shaped by continental shelves, deep basins, and wind-driven currents.',
+  },
+  lake: {
+    swatchHex: '#5b88bb',
+    description:
+      'Inland freshwater or endorheic salt basins fed by surrounding upland watersheds.',
+  },
+  ice: {
+    swatchHex: '#e8f1f6',
+    description:
+      'Permanent glaciers and polar ice caps locked in year-round sub-zero temperatures.',
+  },
+  tundra: {
+    swatchHex: '#bbc1ac',
+    description:
+      'Treeless subpolar plains of mosses, sedges, and dwarf shrubs underlain by permafrost.',
+  },
+  'boreal-forest': {
+    swatchHex: '#558165',
+    description:
+      'Cold high-latitude taiga of spruce, fir, and pine adapted to long snowy winters.',
+  },
+  'temperate-rainforest': {
+    swatchHex: '#447e62',
+    description:
+      'Cool, mist-shrouded coastal conifer and broadleaf forests drenched by heavy onshore rain.',
+  },
+  'temperate-deciduous-forest': {
+    swatchHex: '#74a26b',
+    description:
+      'Mid-latitude broadleaf woodlands of oak, beech, and maple with four distinct seasons.',
+  },
+  'temperate-grassland': {
+    swatchHex: '#b6cb88',
+    description:
+      'Fertile continental prairies and steppes where seasonal moisture favors grasses over trees.',
+  },
+  'mediterranean-scrub': {
+    swatchHex: '#c3b981',
+    description:
+      'Sunlit coastal chaparral and olive-oak woodlands adapted to mild wet winters and dry summers.',
+  },
+  desert: {
+    swatchHex: '#e7d5a2',
+    description:
+      'Arid rain-shadow basins and subtropical ergs where evaporation far exceeds scarce rainfall.',
+  },
+  savanna: {
+    swatchHex: '#d1c380',
+    description:
+      'Warm tropical grasslands dotted with drought-hardy trees across alternating wet and dry seasons.',
+  },
+  'tropical-seasonal-forest': {
+    swatchHex: '#5d985d',
+    description:
+      'Monsoon woodlands whose canopy flushes in heavy summer rains and thins through the dry season.',
+  },
+  'tropical-rainforest': {
+    swatchHex: '#39794f',
+    description:
+      'Dense, multi-layered equatorial jungle sustained by year-round warmth and abundant rainfall.',
+  },
+  wetland: {
+    swatchHex: '#5d9386',
+    description:
+      'Waterlogged floodplains, deltas, and marshes saturated by slow drainage and high river runoff.',
+  },
+  alpine: {
+    swatchHex: '#b9b4ad',
+    description:
+      'Wind-scoured high-altitude crags and meadows rising above the mountain treeline.',
+  },
+};
+
+export const BIOME_GUIDE_ENTRIES: readonly BiomeGuideEntry[] = BIOMES.map((id) => ({
+  id,
+  label: formatSlugLabel(id),
+  swatchHex: BIOME_METADATA[id].swatchHex,
+  description: BIOME_METADATA[id].description,
+}));
 
 export function styleUsesTimeUniform(style: MapStyleSpec): boolean {
   for (const layer of style.layers) {

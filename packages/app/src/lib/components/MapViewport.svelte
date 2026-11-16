@@ -124,6 +124,7 @@
       const [lon, lat] = r.camera.screenToLonLat(sx, sy);
       store.cursorLon = lon;
       store.cursorLat = lat;
+      store.inspectAt(lon, lat);
       return;
     }
 
@@ -172,12 +173,16 @@
         maxMoveDist,
         Math.hypot(e.clientX - downClientX, e.clientY - downClientY),
       );
-      if (!hadMultiTouch && totalDist < 6) {
-        const r = store.getRenderer();
-        if (r) {
-          const rect = canvasEl.getBoundingClientRect();
-          const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
+      const r = store.getRenderer();
+      if (r) {
+        const rect = canvasEl.getBoundingClientRect();
+        const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
+        if (!hadMultiTouch && totalDist < 6) {
           store.centerAndBookmarkAt(lon, lat);
+        } else {
+          store.cursorLon = lon;
+          store.cursorLat = lat;
+          store.inspectAt(lon, lat);
         }
       }
     }
@@ -209,6 +214,7 @@
     const [lon, lat] = r.camera.screenToLonLat(sx, sy);
     store.cursorLon = lon;
     store.cursorLat = lat;
+    store.inspectAt(lon, lat);
     r.renderFrame(performance.now());
   }
 </script>

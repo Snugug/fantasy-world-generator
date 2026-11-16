@@ -5,7 +5,11 @@ import {
   rescaleWorldState,
   rotateWorldState,
 } from '@fantasy-maps/generator';
-import { SpatialQueryEngine, TilePipeline } from '@fantasy-maps/tiles';
+import {
+  invalidateWorldTerrainCache,
+  SpatialQueryEngine,
+  TilePipeline,
+} from '@fantasy-maps/tiles';
 import type { WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 
 let currentState: WorldState | null = null;
@@ -84,6 +88,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       } else {
         rotateWorldState(currentState, msg.quarterTurnsCw ?? 1);
       }
+      invalidateWorldTerrainCache(currentState);
 
       tilePipeline = new TilePipeline(currentState, reusableAtlas);
       spatialIndex = new SpatialQueryEngine(currentState);
