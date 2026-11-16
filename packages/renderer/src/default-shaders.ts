@@ -369,9 +369,9 @@ void main() {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isTeleport) {
     if (cat > 7.5) {
-      desiredWidthPx = max(u_lineWidthPx, 3.2) * pow(1.28, clamp(u_zoom - 4.5, -1.0, 5.5));
+      desiredWidthPx = max(u_lineWidthPx, 3.4) * pow(1.26, clamp(u_zoom - 4.5, -0.8, 5.5));
     } else {
-      desiredWidthPx = max(u_lineWidthPx, 4.2) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
+      desiredWidthPx = max(u_lineWidthPx * 0.72, 2.8) * pow(1.22, clamp(u_zoom - 4.5, -0.7, 5.5));
     }
   } else if (u_routeMode > 0.5) {
     // Route category widths: 4 = sea lane (0.95px), 3 = major road (1.45px), 2 = unpaved road (1.05px), 1 = trail (0.75px)
@@ -481,25 +481,26 @@ void main() {
       stroke.rgb = mix(teleAccent, stroke.rgb, clamp(hubCore * (1.0 - runeNotch * 0.55), 0.0, 1.0));
       aa = sigilMask;
     } else {
-      float localX = mod(sPx, 18.0);
-      float dRing = length(vec2(localX - 5.5, v_uv.y * halfW));
-      float R = min(halfW * 0.86, 4.9);
-      float r = R * 0.68;
-      float ringAa = min(0.42, R * 0.11);
-      float ringBandDist = abs(dRing - r);
-      float ringMask = 1.0 - smoothstep(0.32 * R - ringAa, 0.32 * R + ringAa, ringBandDist);
-      float ringCore = 1.0 - smoothstep(0.17 * R - ringAa * 0.8, 0.17 * R + ringAa * 0.8, ringBandDist);
+      // Continuous luminous arcane ley filament + pale-gold-cased royal-magenta pulse bars & sigil stars (━━✦━━)
+      float localX = mod(sPx, 20.0);
+      float filament = (1.0 - smoothstep(0.24 - aaY, 0.24 + aaY, absY)) * 0.46;
 
-      float dDot = length(vec2(localX - 13.8, v_uv.y * halfW));
-      float beadR = min(halfW * 0.46, 2.5);
-      float dotAa = min(0.40, beadR * 0.22);
-      float dotMask = 1.0 - smoothstep(beadR - dotAa, beadR + dotAa, dDot);
-      float dotCore = 1.0 - smoothstep(beadR * 0.58 - dotAa * 0.8, beadR * 0.58 + dotAa * 0.8, dDot);
+      float barDistX = abs(localX - 6.6);
+      float barCore = (1.0 - smoothstep(4.6 - 0.40, 4.6 + 0.40, barDistX))
+        * (1.0 - smoothstep(0.32 - aaY, 0.32 + aaY, absY));
+      float barMask = (1.0 - smoothstep(5.15 - 0.40, 5.15 + 0.40, barDistX))
+        * (1.0 - smoothstep(0.58 - aaY, 0.58 + aaY, absY));
 
-      float teleMask = max(ringMask, dotMask);
+      float sigilManhattan = abs(localX - 15.6) / 2.7 + absY / 0.84;
+      float sigilCore = 1.0 - smoothstep(0.64 - 0.08, 0.64 + 0.08, sigilManhattan);
+      float sigilMask = 1.0 - smoothstep(0.98 - 0.08, 0.98 + 0.08, sigilManhattan);
+
+      float teleMask = max(filament, max(barMask, sigilMask));
       if (teleMask < 0.02) discard;
-      stroke.rgb = mix(teleAccent, stroke.rgb, clamp(max(ringCore, dotCore), 0.0, 1.0));
-      aa = teleMask;
+      float coreWeight = clamp(max(filament * 0.85, max(barCore, sigilCore)), 0.0, 1.0);
+      vec3 runeTint = mix(stroke.rgb, vec3(0.88, 0.14, 0.62), clamp(sigilCore, 0.0, 1.0) * 0.35);
+      stroke.rgb = mix(teleAccent, runeTint, coreWeight);
+      aa = teleMask * 0.88;
     }
   } else if (u_routeMode > 0.5) {
     if (cat > 3.5) {

@@ -340,7 +340,8 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     });
     const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
 
-    // 1. Every rail route has smooth <= 14° vertex deflections & 0 crossings
+    // 1. Every rail route has smooth <= 14° vertex deflections & detours around steep mountain ranges
+    //    (never running consecutive cells > 1650m through high alpine massifs!)
     const railRoutes = world.routes.filter((r) => r.medium === 'rail');
     for (const r of railRoutes) {
       const pts = toMercatorPolyline(r.coordinates);
@@ -350,23 +351,80 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
           `r${r.id}(${r.fromSettlementId}->${r.toSettlementId})[${i}/${pts.length - 1}]`,
         ).toBeLessThanOrEqual(14.0);
       }
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        const elA = world.cells.elevationMeters[r.cellPath[k]!]!;
+        const elB = world.cells.elevationMeters[r.cellPath[k + 1]!]!;
+        expect(elA > 1650 && elB > 1650).toBe(false);
+      }
     }
 
-    // 2. Teleportation circles form a rare, zero-hop complete graph (K_n) with 0 bulk trade traffic
+    // 2. Teleportation circles: EVERY polity capital has a Teleportation Circle connecting it directly
+    //    to all other capitals in a zero-hop complete graph (K_n) with 0 bulk trade traffic!
+    const capitals = world.settlements.filter((s) => s.administrativeTier === 'capital');
     const teleRoutes = world.routes.filter((r) => r.medium === 'teleportation');
     const teleNodes = new Set<number>();
+    const teleDegree = new Map<number, number>();
     for (const r of teleRoutes) {
       expect(r.traffic.trade).toBe(0);
       teleNodes.add(r.fromSettlementId);
       teleNodes.add(r.toSettlementId);
+      teleDegree.set(r.fromSettlementId, (teleDegree.get(r.fromSettlementId) ?? 0) + 1);
+      teleDegree.set(r.toSettlementId, (teleDegree.get(r.toSettlementId) ?? 0) + 1);
     }
-    expect(teleNodes.size).toBeGreaterThanOrEqual(3);
-    expect(teleNodes.size).toBeLessThanOrEqual(5);
-    // Complete K_n graph: every circle reaches every other circle in 1 instantaneous jump (zero hops!)
+    for (const cap of capitals) {
+      expect(teleNodes.has(cap.id)).toBe(true);
+      expect(teleDegree.get(cap.id)).toBe(teleNodes.size - 1);
+    }
     expect(teleRoutes.length).toBe((teleNodes.size * (teleNodes.size - 1)) / 2);
 
-    // 3. Airships serve ONLY Major Skyports (capitals / premier provincial metropolises) via point-to-point
-    //    wealth × size × distance gravity (wealthy capitals sustain >= 3 direct skyways, not a 1-way chain!)
+    // 3. Organic 5-Tier Transport Hierarchy:
+    //    dirt/trail -> paved-road -> railway -> skyway -> teleportation circle
+    const pavedCityIds = new Set<number>();
+    const landRoutes = world.routes.filter((r) => r.medium === 'land');
+    for (const r of landRoutes) {
+      if (r.surface === 'paved-road') {
+        pavedCityIds.add(r.fromSettlementId);
+        pavedCityIds.add(r.toSettlementId);
+      }
+    }
+    expect(pavedCityIds.size).toBeGreaterThanOrEqual(capitals.length);
+
+    // Count physical rail cell-graph degree at every rail-served settlement:
+    // Any degree-1 rail terminal MUST have a paved road (unpaved towns can only be degree>=2 waystations!)
+    const railCellNeighbors = new Map<number, Set<number>>();
+    const railCityIds = new Set<number>();
+    for (const r of railRoutes) {
+      railCityIds.add(r.fromSettlementId);
+      railCityIds.add(r.toSettlementId);
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        const u = r.cellPath[k]!;
+        const v = r.cellPath[k + 1]!;
+        let su = railCellNeighbors.get(u);
+        if (!su) {
+          su = new Set<number>();
+          railCellNeighbors.set(u, su);
+        }
+        su.add(v);
+        let sv = railCellNeighbors.get(v);
+        if (!sv) {
+          sv = new Set<number>();
+          railCellNeighbors.set(v, sv);
+        }
+        sv.add(u);
+      }
+    }
+    for (const sid of railCityIds) {
+      const s = settlementById.get(sid)!;
+      const physDeg = railCellNeighbors.get(s.cellId)?.size ?? 0;
+      if (physDeg <= 1) {
+        expect(
+          pavedCityIds.has(sid),
+          `degree-1 rail terminal ${s.name} (${sid}) must have a paved road`,
+        ).toBe(true);
+      }
+    }
+
+    // 4. Airships serve ONLY Major Skyports sitting atop the paved+rail (or island port) hierarchy
     const airRoutes = world.routes.filter((r) => r.medium === 'airship');
     const airDegree = new Map<number, number>();
     for (const r of airRoutes) {
@@ -380,7 +438,7 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     const maxAirDeg = Math.max(...airDegree.values());
     expect(maxAirDeg).toBeGreaterThanOrEqual(3);
 
-    // 4. Sea & river-estuary routes connect nearly all ocean-bordering harbor settlements
+    // 5. Sea & river-estuary routes connect nearly all ocean-bordering harbor settlements
     const coastalSettlements = world.settlements.filter((s) => {
       const start = world.mesh.cellNeighborOffsets[s.cellId]!;
       const end = world.mesh.cellNeighborOffsets[s.cellId + 1]!;
@@ -400,11 +458,34 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     const connectedPortCount = coastalSettlements.filter((s) => maritimeLinked.has(s.id)).length;
     expect(connectedPortCount / coastalSettlements.length).toBeGreaterThanOrEqual(0.85);
 
-    // 5. Shared King's Road land network has both paved-road trunks and unpaved/trail branches
-    const landRoutes = world.routes.filter((r) => r.medium === 'land');
+    // 6. Shared King's Road land network has both paved-road trunks and unpaved/trail branches
     expect(landRoutes.some((r) => r.surface === 'paved-road')).toBe(true);
     expect(
       landRoutes.some((r) => r.surface === 'unpaved-road' || r.surface === 'trail'),
     ).toBe(true);
+  });
+
+  it('produces 100% bit-identical deterministic road, sea, rail, skyway, and teleportation routes across runs', () => {
+    const cfg = {
+      worldSeed: 215935,
+      template: 'shattered' as const,
+      targetCellCount: 4000,
+      polityCount: 8,
+      settlementCount: 65,
+    };
+    const a = generateWorld(cfg);
+    const b = generateWorld(cfg);
+    expect(a.routes.length).toBe(b.routes.length);
+    for (let i = 0; i < a.routes.length; i++) {
+      const ra = a.routes[i]!;
+      const rb = b.routes[i]!;
+      expect(ra.id).toBe(rb.id);
+      expect(ra.medium).toBe(rb.medium);
+      expect(ra.surface).toBe(rb.surface);
+      expect(ra.fromSettlementId).toBe(rb.fromSettlementId);
+      expect(ra.toSettlementId).toBe(rb.toSettlementId);
+      expect(Array.from(ra.cellPath)).toEqual(Array.from(rb.cellPath));
+      expect(Array.from(ra.coordinates)).toEqual(Array.from(rb.coordinates));
+    }
   });
 });

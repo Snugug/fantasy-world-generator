@@ -29,10 +29,12 @@ import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 export const RAILWAY_ENGINEERING_RULES = {
   rulingGradient: 0.022,
   curveGradeCompensationFactor: 0.85,
-  summitTunnelCapElevMeters: 1850,
+  maxPassElevMeters: 1650,
+  maxBaseTunnelElevMeters: 2200,
   politicalBorderPenalty: 1.0,
-  sharedTrackCostMultiplier: 0.08,
-  parallelCorridorPenalty: 22.0,
+  sharedTrackCostMultiplier: 0.035,
+  parallelCorridorPenalty: 32.0,
+  pavedRoadCorridorBonus: 0.72,
   minCapitalDivergenceDeg: 34,
   minStationDivergenceDeg: 50,
   maxRunningDeflectionDeg: 96,
@@ -389,6 +391,7 @@ interface HalfEdgeMetrics {
 function precomputeHalfEdgeMetrics(
   state: WorldState,
   riverThreshold: number,
+  pavedRoadEdges?: ReadonlySet<string>,
 ): HalfEdgeMetrics {
   const { meta, mesh, cells } = state;
   const total = mesh.cellNeighborIds.length;
@@ -397,6 +400,8 @@ function precomputeHalfEdgeMetrics(
   const distMeters = new Float32Array(total);
   const staticMultiplier = new Float32Array(total);
   const rawSlope = new Float32Array(total);
+  const iceBiomeIdx = BIOMES.indexOf('ice');
+  const alpineBiomeIdx = BIOMES.indexOf('alpine');
 
   for (let u = 0; u < mesh.cellCount; u++) {
     const uDry = isDryLandCell(state, u);
@@ -407,7 +412,15 @@ function precomputeHalfEdgeMetrics(
       const v = mesh.cellNeighborIds[he]!;
       if (!uDry || !isDryLandCell(state, v)) continue;
       if (!getSharedVoronoiEdge(mesh, u, v)) continue;
-      validDry[he] = 1;
+
+      const uIce = cells.biomeId[u] === iceBiomeIdx;
+      const vIce = cells.biomeId[v] === iceBiomeIdx;
+      if (uIce || vIce) continue;
+
+      const rawElev = Math.max(cells.elevationMeters[u]!, cells.elevationMeters[v]!);
+      if (rawElev > 2800) continue;
+      // 1 = standard civil pass/base-tunnel envelope (<= 2200m); 2 = emergency continental-divide saddle only
+      validDry[he] = rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters ? 1 : 2;
 
       const dist = haversineMeters(
         mesh.cellLon[u]!,
@@ -417,26 +430,42 @@ function precomputeHalfEdgeMetrics(
         meta.planetRadiusMeters,
       );
       distMeters[he] = dist;
-      rawSlope[he] =
-        Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) / Math.max(120, dist);
 
-      const rawElev = Math.max(cells.elevationMeters[u]!, cells.elevationMeters[v]!);
-      const cappedElev = Math.min(rawElev, RAILWAY_ENGINEERING_RULES.summitTunnelCapElevMeters);
-      const tunnelSurcharge =
-        rawElev > RAILWAY_ENGINEERING_RULES.summitTunnelCapElevMeters
-          ? (rawElev - RAILWAY_ENGINEERING_RULES.summitTunnelCapElevMeters) * 0.0012
-          : 0;
-      const elevPenalty =
-        cappedElev > 600 ? 1 + Math.pow((cappedElev - 600) / 340, 2.0) + tunnelSurcharge : 1.0;
+      // Normalize horizontal run to <= 36 km so 150 km macro Voronoi cells on continental maps
+      // never disguise a 2,000m mountain wall as a gentle 1.3% grade!
+      const effectiveRun = Math.max(120, Math.min(dist, 36_000));
+      rawSlope[he] = Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) / effectiveRun;
 
+      let elevPenalty = 1.0;
+      if (rawElev <= 500) {
+        elevPenalty = 1.0;
+      } else if (rawElev <= 1150) {
+        elevPenalty = 1 + Math.pow((rawElev - 500) / 205, 2.2);
+      } else if (rawElev <= RAILWAY_ENGINEERING_RULES.maxPassElevMeters) {
+        elevPenalty = 9.5 + Math.pow((rawElev - 1150) / 88, 2.45);
+      } else if (rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters) {
+        // Single-cell narrow base-tunnel saddle (consecutive >1650m cells are forbidden in Pass 1!)
+        elevPenalty = 145 + Math.pow((rawElev - RAILWAY_ENGINEERING_RULES.maxPassElevMeters) / 75, 2.5);
+      } else {
+        elevPenalty =
+          420 + Math.pow((rawElev - RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters) / 70, 2.6);
+      }
+
+      const alpinePenalty =
+        cells.biomeId[u] === alpineBiomeIdx || cells.biomeId[v] === alpineBiomeIdx ? 4.2 : 1.0;
       const valleyBonus =
-        cells.runoffFlux[v]! > 3.0 && cells.runoffFlux[v]! <= riverThreshold ? 0.8 : 1.0;
+        cells.runoffFlux[v]! > 3.0 && cells.runoffFlux[v]! <= riverThreshold ? 0.76 : 1.0;
       const bridgePenalty = cells.runoffFlux[v]! > riverThreshold ? 2.15 : 1.0;
+      const pavedCorridorBonus = pavedRoadEdges?.has(edgeKey(u, v))
+        ? RAILWAY_ENGINEERING_RULES.pavedRoadCorridorBonus
+        : 1.0;
 
       staticMultiplier[he] =
         elevPenalty *
+        alpinePenalty *
         valleyBonus *
         bridgePenalty *
+        pavedCorridorBonus *
         RAILWAY_ENGINEERING_RULES.politicalBorderPenalty;
     }
   }
@@ -457,6 +486,7 @@ class PlanarRailGraphState {
   readonly edges = new Set<string>();
   readonly nodes = new Set<number>();
   readonly nearRailCell: Uint8Array;
+  readonly railRingDist: Uint8Array;
   readonly nearRailNodeCount: Uint8Array;
   readonly segments: RailSegmentMerc[] = [];
   readonly nodeNeighbors = new Map<number, Set<number>>();
@@ -468,6 +498,7 @@ class PlanarRailGraphState {
     private readonly capitalCells: ReadonlySet<number>,
   ) {
     this.nearRailCell = new Uint8Array(state.mesh.cellCount);
+    this.railRingDist = new Uint8Array(state.mesh.cellCount).fill(255);
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
   }
 
@@ -478,13 +509,21 @@ class PlanarRailGraphState {
       const isNewNode = !this.nodes.has(c);
       this.nodes.add(c);
       this.nearRailCell[c] = 1;
+      this.railRingDist[c] = 0;
       const s = mesh.cellNeighborOffsets[c]!;
       const e = mesh.cellNeighborOffsets[c + 1]!;
       for (let k = s; k < e; k++) {
         const nb = mesh.cellNeighborIds[k]!;
         this.nearRailCell[nb] = 1;
+        if (this.railRingDist[nb]! > 1) this.railRingDist[nb] = 1;
         if (isNewNode && this.nearRailNodeCount[nb]! < 255) {
           this.nearRailNodeCount[nb]!++;
+        }
+        const s2 = mesh.cellNeighborOffsets[nb]!;
+        const e2 = mesh.cellNeighborOffsets[nb + 1]!;
+        for (let k2 = s2; k2 < e2; k2++) {
+          const nb2 = mesh.cellNeighborIds[k2]!;
+          if (this.railRingDist[nb2]! > 2) this.railRingDist[nb2] = 2;
         }
       }
     }
@@ -609,10 +648,10 @@ class PlanarRailGraphState {
         i++;
         continue;
       }
-      // Scan forward along unbuilt interior cells until we hit another existing rail node (up to 7 hops)
+      // Scan forward along unbuilt interior cells until we hit another existing rail node (up to 16 hops)
       let j = i + 1;
       let hasNewSettlement = false;
-      while (j < cellPath.length && !this.nodes.has(cellPath[j]!) && j - i <= 7) {
+      while (j < cellPath.length && !this.nodes.has(cellPath[j]!) && j - i <= 16) {
         if (settlementCells.has(cellPath[j]!)) {
           hasNewSettlement = true;
           break;
@@ -622,10 +661,10 @@ class PlanarRailGraphState {
       if (
         !hasNewSettlement &&
         j < cellPath.length &&
-        j - i <= 7 &&
+        j - i <= 16 &&
         this.nodes.has(cellPath[j]!)
       ) {
-        const existingSub = this.findShortExistingSubpath(u, cellPath[j]!, (j - i) + 3);
+        const existingSub = this.findShortExistingSubpath(u, cellPath[j]!, (j - i) + 6);
         if (existingSub && existingSub.length >= 2) {
           let chordLen = 0;
           for (let k = i; k < j; k++) {
@@ -647,7 +686,7 @@ class PlanarRailGraphState {
               meta.planetRadiusMeters,
             );
           }
-          if (existLen <= chordLen * 1.95) {
+          if (existLen <= chordLen * 2.15) {
             for (let k = 1; k < existingSub.length - 1; k++) {
               out.push(existingSub[k]!);
             }
@@ -675,8 +714,9 @@ function findEngineeredRailPath(
   railState: PlanarRailGraphState,
   settlementCells: Set<number>,
   relaxedTurnPass: boolean = false,
+  allowEmergencyDivide: boolean = false,
 ): EngineeredPathResult | null {
-  const { meta, mesh } = state;
+  const { meta, mesh, cells } = state;
   if (startCell === goalCell) return null;
   if (!isDryLandCell(state, startCell) || !isDryLandCell(state, goalCell)) return null;
 
@@ -685,6 +725,7 @@ function findEngineeredRailPath(
   const cameFrom = new Int32Array(totalHalfEdges).fill(-1);
   const closed = new Uint8Array(totalHalfEdges);
   const { origin, validDry, distMeters, staticMultiplier, rawSlope } = heMetrics;
+  const maxValidCode = relaxedTurnPass && allowEmergencyDivide ? 2 : 1;
 
   const open = new MinHeap();
   const goalLon = mesh.cellLon[goalCell]!;
@@ -699,14 +740,14 @@ function findEngineeredRailPath(
       (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * Math.sin(turnAngleRad * 0.5));
     const overRuling = Math.max(0, compSlope - RAILWAY_ENGINEERING_RULES.rulingGradient);
     const gradePenalty =
-      1 + Math.pow(compSlope / 0.015, 2.0) + Math.pow(overRuling / 0.009, 3.0) * 0.42;
+      1 + Math.pow(compSlope / 0.013, 2.1) + Math.pow(overRuling / 0.007, 3.2) * 0.65;
 
     const isSharedEdge = railState.edges.has(edgeKey(u, v));
     if (isSharedEdge) {
       // Track, bridges, and earthworks are already built — pay operational haulage cost only!
       return (
         distMeters[he]! *
-        (1 + compSlope * 6.0) *
+        (1 + compSlope * 4.5) *
         RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier
       );
     }
@@ -720,7 +761,7 @@ function findEngineeredRailPath(
 
     let corridorFactor = 1.0;
     if (railState.nodes.has(u) && railState.nodes.has(v)) {
-      corridorFactor = 36.0;
+      corridorFactor = 55.0;
     } else if (
       (!railState.nodes.has(v) && railState.nearRailNodeCount[v]! >= 2) ||
       (!railState.nodes.has(u) && railState.nearRailNodeCount[u]! >= 2) ||
@@ -730,6 +771,15 @@ function findEngineeredRailPath(
         !railState.nodes.has(v))
     ) {
       corridorFactor = RAILWAY_ENGINEERING_RULES.parallelCorridorPenalty;
+    } else if (
+      u !== startCell &&
+      v !== goalCell &&
+      !railState.nodes.has(u) &&
+      !railState.nodes.has(v) &&
+      (railState.railRingDist[u]! <= 2 || railState.railRingDist[v]! <= 2)
+    ) {
+      // 2-ring anti-parallel buffer: strongly discourage building a second parallel mainline 2 cells away!
+      corridorFactor = 11.5;
     }
 
     const throughStation =
@@ -748,7 +798,8 @@ function findEngineeredRailPath(
   const s0 = mesh.cellNeighborOffsets[startCell]!;
   const e0 = mesh.cellNeighborOffsets[startCell + 1]!;
   for (let he = s0; he < e0; he++) {
-    if (!validDry[he]) continue;
+    const vd = validDry[he]!;
+    if (vd === 0 || vd > maxValidCode) continue;
     const nb = mesh.cellNeighborIds[he]!;
     if (railState.violatesStationSector(startCell, nb)) continue;
     if (railState.wouldCrossExisting(startCell, nb)) continue;
@@ -800,9 +851,22 @@ function findEngineeredRailPath(
     const s = mesh.cellNeighborOffsets[cur]!;
     const e = mesh.cellNeighborOffsets[cur + 1]!;
     for (let heOut = s; heOut < e; heOut++) {
-      if (!validDry[heOut] || closed[heOut]) continue;
+      const vdOut = validDry[heOut]!;
+      if (vdOut === 0 || vdOut > maxValidCode || closed[heOut]) continue;
       const nb = mesh.cellNeighborIds[heOut]!;
       if (nb === prev) continue;
+
+      const outShared = railState.edges.has(edgeKey(cur, nb));
+
+      // Ban multi-hundred-mile mountain tunnels: a >1650m base-tunnel saddle may NEVER span consecutive unshared cells!
+      if (
+        !outShared &&
+        !(relaxedTurnPass && allowEmergencyDivide) &&
+        cells.elevationMeters[cur]! > RAILWAY_ENGINEERING_RULES.maxPassElevMeters &&
+        cells.elevationMeters[nb]! > RAILWAY_ENGINEERING_RULES.maxPassElevMeters
+      ) {
+        continue;
+      }
 
       const v2x = nodeNx[nb]! - nodeNx[cur]!;
       const v2y = nodeNy[nb]! - nodeNy[cur]!;
@@ -812,7 +876,6 @@ function findEngineeredRailPath(
         cosTurn = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
       }
 
-      const outShared = railState.edges.has(edgeKey(cur, nb));
       const bothShared = inShared && outShared;
       const curIsStation = settlementCells.has(cur);
       const isTurnoutTransition = inShared !== outShared && railState.nodes.has(cur);
@@ -889,6 +952,7 @@ function findEngineeredRailPath(
       railState,
       settlementCells,
       true,
+      allowEmergencyDivide,
     );
   }
   return null;
@@ -1591,6 +1655,8 @@ export function generateEngineeredRailRoutes(
   riverThreshold: number,
   startRouteId: number,
   existingPinnedRailRoutes: ReadonlyArray<Route>,
+  pavedRoadSettlementIds?: ReadonlySet<number>,
+  pavedRoadEdges?: ReadonlySet<string>,
 ): Route[] {
   const { meta, mesh, cells } = state;
   if (orderedSettlements.length < 2) return [];
@@ -1618,18 +1684,27 @@ export function generateEngineeredRailRoutes(
   const capitalCells = new Set<number>(capitals.map((s) => s.cellId));
   const commodityProfiles = computeSettlementCommodityProfiles(state);
 
-  const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold);
+  const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold, pavedRoadEdges);
   const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
   for (const r of existingPinnedRailRoutes) {
     railGraph.addPath(Array.from(r.cellPath));
   }
 
-  const provincials = orderedSettlements.filter((s) => s.administrativeTier === 'provincial');
+  // Strict Transport Hierarchy: an intentional railway terminal / hub / feeder endpoint MUST
+  // already be served by a `'paved-road'` (unpaved/dirt-road towns only get a train station if
+  // they sit as an intermediate waystation directly along a railway between paved-road cities!).
+  const hasPavedFilter = Boolean(pavedRoadSettlementIds && pavedRoadSettlementIds.size >= 2);
+  const isPavedEligible = (s: Settlement): boolean =>
+    !hasPavedFilter || pavedRoadSettlementIds!.has(s.id);
+
+  const provincials = orderedSettlements.filter(
+    (s) => s.administrativeTier === 'provincial' && isPavedEligible(s),
+  );
   const strategicCommodityTowns = orderedSettlements.filter(
-    (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown === true,
+    (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown === true && isPavedEligible(s),
   );
   const municipalCandidates = orderedSettlements
-    .filter((s) => s.administrativeTier === 'municipal')
+    .filter((s) => s.administrativeTier === 'municipal' && isPavedEligible(s))
     .map((s) => {
       const prof = commodityProfiles.get(s.id);
       const commodityBonus = prof
@@ -1648,15 +1723,15 @@ export function generateEngineeredRailRoutes(
     .map((x) => x.s);
 
   const hubIdSet = new Set<number>([
-    ...capitals.map((s) => s.id),
+    ...capitals.filter(isPavedEligible).map((s) => s.id),
     ...provincials.map((s) => s.id),
     ...strategicCommodityTowns.map((s) => s.id),
     ...municipalCandidates.map((s) => s.id),
   ]);
-  if (hubIdSet.size < 8) {
+  if (hubIdSet.size < 6) {
     for (const s of orderedSettlements) {
-      if (hubIdSet.size >= Math.min(8, orderedSettlements.length)) break;
-      hubIdSet.add(s.id);
+      if (hubIdSet.size >= Math.min(6, orderedSettlements.length)) break;
+      if (isPavedEligible(s)) hubIdSet.add(s.id);
     }
   }
 
@@ -1678,7 +1753,7 @@ export function generateEngineeredRailRoutes(
     connectedHubIds.add(r.toSettlementId);
   }
 
-  for (const [, compHubs] of hubsByComp.entries()) {
+  for (const [compId, compHubs] of hubsByComp.entries()) {
     if (compHubs.length < 2) continue;
 
     const compCapitals = compHubs.filter((s) => s.administrativeTier === 'capital');
@@ -1750,6 +1825,7 @@ export function generateEngineeredRailRoutes(
 
         let bestRes: EngineeredPathResult | null = null;
         let bestTarget: Settlement | null = null;
+        // First try strict non-divide mountain routing across top candidate bridges
         for (const { src, target } of candidateBridges.slice(0, 4)) {
           const res = findEngineeredRailPath(
             state,
@@ -1758,6 +1834,8 @@ export function generateEngineeredRailRoutes(
             target.cellId,
             railGraph,
             settlementCells,
+            false,
+            false,
           );
           if (res && (!bestRes || res.cost < bestRes.cost)) {
             bestRes = res;
@@ -1765,8 +1843,10 @@ export function generateEngineeredRailRoutes(
           }
         }
 
+        // Only if an enclosed continental ring (e.g. Taklamakan) blocks all <=2200m passes,
+        // allow a narrow continental-divide saddle crossing on the Continental Capital Trunk!
         if (!bestRes) {
-          for (const { src, target } of candidateBridges.slice(4)) {
+          for (const { src, target } of candidateBridges) {
             const res = findEngineeredRailPath(
               state,
               heMetrics,
@@ -1774,6 +1854,8 @@ export function generateEngineeredRailRoutes(
               target.cellId,
               railGraph,
               settlementCells,
+              false,
+              true,
             );
             if (res) {
               bestRes = res;
@@ -1837,11 +1919,13 @@ export function generateEngineeredRailRoutes(
           return Infinity;
         };
 
+        const maxChords = compCapitals.length >= 5 ? 2 : 1;
         let chordsAdded = 0;
         for (const { a, b, geoDist } of crossPairs.slice(0, 4)) {
-          if (chordsAdded >= 2) break;
+          if (chordsAdded >= maxChords) break;
           const existingDist = currentRailCellDist(a.cellId, b.cellId);
-          if (existingDist <= geoDist * 1.9) continue;
+          // Only build a cross-border loop when existing rail detours > 2.65x (prevents redundant double-tracking!)
+          if (existingDist <= geoDist * 2.65) continue;
           const res = findEngineeredRailPath(
             state,
             heMetrics,
@@ -1849,6 +1933,8 @@ export function generateEngineeredRailRoutes(
             b.cellId,
             railGraph,
             settlementCells,
+            false,
+            false,
           );
           if (!res) continue;
           const cleanChordPath = railGraph.collapseShortBypassChords(res.path, settlementCells);
@@ -1860,8 +1946,8 @@ export function generateEngineeredRailRoutes(
       }
     }
 
-    // Tier 2: European-Style Capital Radial Hub Spokes (connecting capitals directly to domestic
-    // provincial seats, ports, and #1 grain/lumber/mining commodity towns where geography permits)
+    // Tier 2: European-Style Capital Radial Hub Spokes (connecting capitals to domestic
+    // paved-road provincial seats, ports, and #1 grain/lumber/mining commodity towns)
     for (const cap of compCapitals) {
       const domesticSpokeTargets = compHubs
         .filter(
@@ -1893,6 +1979,8 @@ export function generateEngineeredRailRoutes(
           cap.cellId,
           railGraph,
           settlementCells,
+          false,
+          false,
         );
         if (!res) continue;
         const cleanSpoke = railGraph.collapseShortBypassChords(res.path, settlementCells);
@@ -1905,7 +1993,7 @@ export function generateEngineeredRailRoutes(
       }
     }
 
-    // Tier 3: Strategic Commodity Towns & Regional Feeders (prioritizing grain/lumber/mining hubs!)
+    // Tier 3: Strategic Commodity Towns & Regional Feeders (all strictly paved-road cities!)
     const orderedFeeders = [...compHubs].sort((a, b) => {
       const pa = commodityProfiles.get(a.id)?.isStrategicCommodityTown ? 1 : 0;
       const pb = commodityProfiles.get(b.id)?.isStrategicCommodityTown ? 1 : 0;
@@ -1919,26 +2007,30 @@ export function generateEngineeredRailRoutes(
       (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown,
     ).length;
     const feederLimit = Math.min(
-      10,
-      Math.max(4 + Math.min(3, strategicCountOnComp), Math.floor(compHubs.length * 0.52)),
+      9,
+      Math.max(3 + Math.min(3, strategicCountOnComp), Math.floor(compHubs.length * 0.48)),
     );
     let feedersAdded = 0;
     for (const feeder of orderedFeeders) {
       if (feedersAdded >= feederLimit) break;
       if (connectedHubIds.has(feeder.id) || railGraph.nodes.has(feeder.cellId)) continue;
 
-      const anchorCandidates = compHubs
-        .filter(
-          (h) => h.id !== feeder.id && (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)),
-        )
+      // Include ANY station already on the rail network on this landmass (even waystations!) so feeders
+      // branch cleanly from the nearest mainline station instead of laying long parallel tracks!
+      const allActiveStations = orderedSettlements.filter(
+        (h) =>
+          h.id !== feeder.id &&
+          landComp[h.cellId] === compId &&
+          (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)),
+      );
+      const anchorCandidates = allActiveStations
         .map((h) => {
           const rawD = haversineMeters(feeder.lon, feeder.lat, h.lon, h.lat, meta.planetRadiusMeters);
-          // Favor connecting into the polity's own Capital Hub or a major port/capital when comparably close
           const hubBias =
             h.administrativeTier === 'capital' && h.polityId === feeder.polityId
-              ? 0.76
+              ? 0.82
               : h.administrativeTier === 'capital'
-                ? 0.88
+                ? 0.90
                 : 1.0;
           return { h, d: rawD * hubBias };
         })
@@ -1954,6 +2046,8 @@ export function generateEngineeredRailRoutes(
           h.cellId,
           railGraph,
           settlementCells,
+          false,
+          false,
         );
         if (res && (!bestFeeder || res.cost < bestFeeder.cost)) {
           bestFeeder = res;

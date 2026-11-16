@@ -412,8 +412,8 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     expect(defaultLine.fragment).toContain('smoothstep(0.78, 1.0, absY)');
     expect(defaultLine.fragment).toContain('crosstie');
     expect(defaultLine.fragment).toContain('manhattan');
-    expect(defaultLine.fragment).toContain('dRing');
-    expect(defaultLine.fragment).toContain('dDot');
+    expect(defaultLine.fragment).toContain('filament');
+    expect(defaultLine.fragment).toContain('sigilManhattan');
 
     // Verify getLayerShaderSource returns layer + postProcess GLSL and null on missing IDs
     const terrainSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'terrain');

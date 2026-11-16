@@ -213,7 +213,10 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
           for (let s = 0; s <= 4; s++) {
             const t = s / 4;
             const cid = nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-            expect(world.cells.waterbodyId[cid]).toBe(-1);
+            expect(
+              world.cells.waterbodyId[cid],
+              `seed=${seed} route=${route.id} surface=${route.surface} cellPath=[${Array.from(route.cellPath).join(',')}] pt=${i}/${pts} s=${s} cid=${cid} elev=${world.cells.elevationMeters[cid]}`,
+            ).toBe(-1);
             expect(world.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
           }
         }

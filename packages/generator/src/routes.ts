@@ -38,13 +38,24 @@ function segmentStaysDryLand(
   const y0 = Math.fround(p0[1]);
   const x1 = Math.fround(p1[0]);
   const y1 = Math.fround(p1[1]);
+  const eps = 2.5e-5; // ~2.5m shoreline clearance so Float32 midpoint rounding never crosses into water
   let hint = hintCell;
   for (let s = 0; s <= 16; s++) {
     const t = s / 16;
-    const lon = x0 + (x1 - x0) * t;
-    const lat = y0 + (y1 - y0) * t;
+    const lon = Math.fround(x0 + (x1 - x0) * t);
+    const lat = Math.fround(y0 + (y1 - y0) * t);
     hint = findNearestCell(state.mesh, lon, lat, hint);
     if (!isDryLandCell(state, hint)) return false;
+    if (s === 4 || s === 8 || s === 12) {
+      if (
+        !isDryLandCell(state, findNearestCell(state.mesh, lon + eps, lat, hint)) ||
+        !isDryLandCell(state, findNearestCell(state.mesh, lon - eps, lat, hint)) ||
+        !isDryLandCell(state, findNearestCell(state.mesh, lon, lat + eps, hint)) ||
+        !isDryLandCell(state, findNearestCell(state.mesh, lon, lat - eps, hint))
+      ) {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -102,12 +113,14 @@ function findTerrainDeflectedLandCrossing(
   const edge = getSharedVoronoiEdge(state.mesh, u, v);
   if (!edge) return null;
 
-  // Deflect subtly away from whichever side of the shared Voronoi edge has steeper/higher terrain
+  // Deflect away from water circumcenters first, then away from steeper/higher terrain
   const c0 = findNearestCell(state.mesh, edge.v0[0], edge.v0[1], u);
   const c1 = findNearestCell(state.mesh, edge.v1[0], edge.v1[1], u);
-  const h0 = Math.max(0, state.cells.elevationMeters[c0]!);
-  const h1 = Math.max(0, state.cells.elevationMeters[c1]!);
-  const preferredAlpha = h0 > h1 + 40 ? 0.6 : h1 > h0 + 40 ? 0.4 : 0.5;
+  const dry0 = isDryLandCell(state, c0);
+  const dry1 = isDryLandCell(state, c1);
+  const h0 = dry0 ? Math.max(0, state.cells.elevationMeters[c0]!) : 99_999;
+  const h1 = dry1 ? Math.max(0, state.cells.elevationMeters[c1]!) : 99_999;
+  const preferredAlpha = h0 > h1 + 40 ? 0.64 : h1 > h0 + 40 ? 0.36 : 0.5;
 
   const alphas = [preferredAlpha, 0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85];
   for (const alpha of alphas) {
@@ -164,10 +177,12 @@ function buildSafeLandCoordinates(
     const v = cellPath[i + 1]!;
     const pU = cellPt(i);
     const pV = cellPt(i + 1);
-    const via = findTerrainDeflectedLandCrossing(state, u, v, pU, pV);
-    if (via) {
-      anchors.push(via);
-      hints.push(u);
+    const waypoints = computeDryStepWaypoints(state, u, v, pU, pV);
+    if (waypoints) {
+      for (const wp of waypoints) {
+        anchors.push(wp.pt);
+        hints.push(wp.hint);
+      }
     }
     anchors.push(pV);
     hints.push(v);
@@ -466,6 +481,7 @@ class PlanarRoadGraphState {
   readonly edges = new Set<string>();
   readonly nodes = new Set<number>();
   readonly nearRoadNodeCount: Uint8Array;
+  readonly dryHalfEdge: Int8Array;
   readonly nodeNeighbors = new Map<number, Set<number>>();
   readonly segments: Array<{ u: number; v: number; ax: number; ay: number; bx: number; by: number }> = [];
 
@@ -475,6 +491,7 @@ class PlanarRoadGraphState {
     readonly nodeNy: Float64Array,
   ) {
     this.nearRoadNodeCount = new Uint8Array(state.mesh.cellCount);
+    this.dryHalfEdge = new Int8Array(state.mesh.cellNeighborIds.length);
   }
 
   addPath(cellPath: ReadonlyArray<number>): void {
@@ -635,12 +652,106 @@ class PlanarRoadGraphState {
   }
 }
 
+function computeDryStepWaypoints(
+  state: WorldState,
+  u: number,
+  v: number,
+  pU: Point2D,
+  pV: Point2D,
+): Array<{ pt: Point2D; hint: number }> | null {
+  // Canonicalize cell pair order so (u -> v) and (v -> u) ALWAYS produce the exact same dry crossing!
+  if (u > v) {
+    const rev = computeDryStepWaypoints(state, v, u, pV, pU);
+    if (!rev) return null;
+    return rev.slice().reverse();
+  }
+
+  const { mesh } = state;
+  const edge = getSharedVoronoiEdge(mesh, u, v);
+  if (!edge) return null;
+
+  const via = findTerrainDeflectedLandCrossing(state, u, v, pU, pV);
+  if (
+    via &&
+    segmentStaysDryLand(state, pU, via, u) &&
+    segmentStaysDryLand(state, via, pU, u) &&
+    segmentStaysDryLand(state, via, pV, v) &&
+    segmentStaysDryLand(state, pV, via, v)
+  ) {
+    return [{ pt: via, hint: u }];
+  }
+  if (segmentStaysDryLand(state, pU, pV, u) && segmentStaysDryLand(state, pV, pU, v)) {
+    return [];
+  }
+
+  const cU: Point2D = [Math.fround(mesh.cellLon[u]!), Math.fround(mesh.cellLat[u]!)];
+  const cV: Point2D = [Math.fround(mesh.cellLon[v]!), Math.fround(mesh.cellLat[v]!)];
+  const useCU =
+    Math.hypot(cU[0] - pU[0], cU[1] - pU[1]) > 1e-5 &&
+    segmentStaysDryLand(state, pU, cU, u) &&
+    segmentStaysDryLand(state, cU, pU, u);
+  const useCV =
+    Math.hypot(cV[0] - pV[0], cV[1] - pV[1]) > 1e-5 &&
+    segmentStaysDryLand(state, cV, pV, v) &&
+    segmentStaysDryLand(state, pV, cV, v);
+  const startA = useCU ? cU : pU;
+  const endB = useCV ? cV : pV;
+
+  if (segmentStaysDryLand(state, startA, endB, u) && segmentStaysDryLand(state, endB, startA, v)) {
+    const out: Array<{ pt: Point2D; hint: number }> = [];
+    if (useCU) out.push({ pt: cU, hint: u });
+    if (useCV) out.push({ pt: cV, hint: v });
+    return out;
+  }
+
+  for (const alpha of [
+    0.5, 0.45, 0.55, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78, 0.14, 0.86, 0.08, 0.92,
+  ]) {
+    const cand: Point2D = [
+      Math.fround(edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha),
+      Math.fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
+    ];
+    if (
+      segmentStaysDryLand(state, startA, cand, u) &&
+      segmentStaysDryLand(state, cand, startA, u) &&
+      segmentStaysDryLand(state, cand, endB, v) &&
+      segmentStaysDryLand(state, endB, cand, v)
+    ) {
+      const out: Array<{ pt: Point2D; hint: number }> = [];
+      if (useCU) out.push({ pt: cU, hint: u });
+      out.push({ pt: cand, hint: u });
+      if (useCV) out.push({ pt: cV, hint: v });
+      return out;
+    }
+  }
+  return null;
+}
+
+function hasDryCellCrossing(
+  state: WorldState,
+  u: number,
+  v: number,
+  settlementByCell: ReadonlyMap<number, Settlement>,
+): boolean {
+  const { mesh } = state;
+  const sU = settlementByCell.get(u);
+  const sV = settlementByCell.get(v);
+  const pU: Point2D = sU
+    ? [Math.fround(sU.lon), Math.fround(sU.lat)]
+    : [Math.fround(mesh.cellLon[u]!), Math.fround(mesh.cellLat[u]!)];
+  const pV: Point2D = sV
+    ? [Math.fround(sV.lon), Math.fround(sV.lat)]
+    : [Math.fround(mesh.cellLon[v]!), Math.fround(mesh.cellLat[v]!)];
+  return computeDryStepWaypoints(state, u, v, pU, pV) !== null;
+}
+
 function findLandPath(
   state: WorldState,
   startCell: number,
   goalCell: number,
   roadGraph: PlanarRoadGraphState,
   settlementCells: ReadonlySet<number>,
+  settlementByCell: ReadonlyMap<number, Settlement>,
   riverThreshold: number,
 ): number[] | null {
   const { meta, mesh, cells } = state;
@@ -687,7 +798,12 @@ function findLandPath(
       const nb = mesh.cellNeighborIds[i]!;
       if (closed[nb]) continue;
       if (!isDryLandCell(state, nb)) continue;
-      if (!getSharedVoronoiEdge(mesh, cur, nb)) continue;
+      let dc = roadGraph.dryHalfEdge[i]!;
+      if (dc === 0) {
+        dc = hasDryCellCrossing(state, cur, nb, settlementByCell) ? 1 : -1;
+        roadGraph.dryHalfEdge[i] = dc;
+      }
+      if (dc < 0) continue;
       if (roadGraph.wouldCrossExisting(cur, nb)) continue;
 
       const dist = haversineMeters(
@@ -697,19 +813,21 @@ function findLandPath(
         mesh.cellLat[nb]!,
         meta.planetRadiusMeters,
       );
-      const slope =
-        Math.abs(cells.elevationMeters[nb]! - cells.elevationMeters[cur]!) / Math.max(100, dist);
+      const effectiveRun = Math.max(120, Math.min(dist, 38_000));
+      const slope = Math.abs(cells.elevationMeters[nb]! - cells.elevationMeters[cur]!) / effectiveRun;
       const eKey = roadEdgeKey(cur, nb);
       const isShared = roadGraph.edges.has(eKey);
 
       let stepCost: number;
       if (isShared) {
         // Paved/maintained King's Road already exists — travelers reuse it at tiny marginal cost!
-        stepCost = dist * (1 + slope * 16) * 0.06;
+        stepCost = dist * (1 + slope * 14) * 0.055;
       } else {
         const elev = Math.max(cells.elevationMeters[cur]!, cells.elevationMeters[nb]!);
-        const elevPenalty = elev > 700 ? 1 + Math.pow((elev - 700) / 300, 2.4) : 1.0;
-        const slopePenalty = 1 + slope * 160;
+        const nbBiome = BIOMES[cells.biomeId[nb]!]!;
+        const biomePenalty = nbBiome === 'ice' ? 40.0 : nbBiome === 'alpine' ? 5.5 : 1.0;
+        const elevPenalty = elev > 650 ? 1 + Math.pow((elev - 650) / 250, 2.5) : 1.0;
+        const slopePenalty = 1 + slope * 185;
         const riverPenalty = cells.runoffFlux[nb]! > riverThreshold ? 3.2 : 1.0;
         const borderPenalty = cells.polityId[nb] !== cells.polityId[cur] ? 1.15 : 1.0;
         const parallelPenalty =
@@ -726,6 +844,7 @@ function findLandPath(
             : 1.0;
         stepCost =
           dist *
+          biomePenalty *
           elevPenalty *
           slopePenalty *
           riverPenalty *
@@ -774,23 +893,19 @@ function smoothSingleRoadChainCoords(
     const v = chainCells[i + 1]!;
     const pU = pts[pts.length - 1]!;
     const pV = nodePt(v);
-    const via = findTerrainDeflectedLandCrossing(state, u, v, pU, pV);
-    if (via) {
-      pts.push(via);
-      hints.push(u);
-    } else if (!segmentStaysDryLand(state, pU, pV, u)) {
-      const edge = getSharedVoronoiEdge(mesh, u, v);
-      if (edge) {
-        pts.push([Math.fround(edge.midpoint[0]), Math.fround(edge.midpoint[1])]);
-        hints.push(u);
+    const waypoints = computeDryStepWaypoints(state, u, v, pU, pV);
+    if (waypoints) {
+      for (const wp of waypoints) {
+        pts.push(wp.pt);
+        hints.push(wp.hint);
       }
     }
     pts.push(pV);
     hints.push(v);
   }
 
-  // 3-pass dry-land-verified Chaikin corner cutting: smooth organic road alignment with ZERO
-  // Catmull-Rom overshoot loops and 100% shared geometry across all routes using this chain!
+  // 3-pass dry-land-verified Chaikin corner cutting: inductive invariant guarantees that
+  // every segment in `nextPts` AND `(nextPts[last], pts[i+1])` stays strictly on dry land!
   for (let pass = 0; pass < 3; pass++) {
     if (pts.length < 3) break;
     const nextPts: Point2D[] = [pts[0]!];
@@ -811,7 +926,10 @@ function smoothSingleRoadChainCoords(
       ];
 
       if (i === 0) {
-        if (segmentStaysDryLand(state, a, r, hA)) {
+        if (
+          segmentStaysDryLand(state, a, r, hA) &&
+          segmentStaysDryLand(state, r, b, hB)
+        ) {
           nextPts.push(r);
           nextHints.push(hB);
         }
@@ -821,14 +939,18 @@ function smoothSingleRoadChainCoords(
           segmentStaysDryLand(state, prevAccepted, q, hA) &&
           segmentStaysDryLand(state, q, b, hB)
         ) {
-          nextPts.push(q);
-          nextHints.push(hA);
+          nextPts.push(q, b);
+          nextHints.push(hA, hB);
+        } else {
+          nextPts.push(a, b);
+          nextHints.push(hA, hB);
         }
       } else {
         const prevAccepted = nextPts[nextPts.length - 1]!;
         if (
           segmentStaysDryLand(state, prevAccepted, q, hA) &&
-          segmentStaysDryLand(state, q, r, hA)
+          segmentStaysDryLand(state, q, r, hA) &&
+          segmentStaysDryLand(state, r, b, hB)
         ) {
           nextPts.push(q, r);
           nextHints.push(hA, hB);
@@ -839,26 +961,28 @@ function smoothSingleRoadChainCoords(
       }
     }
 
-    const lastPt = pts[pts.length - 1]!;
-    const lastHint = hints[hints.length - 1]!;
-    if (!segmentStaysDryLand(state, nextPts[nextPts.length - 1]!, lastPt, lastHint)) {
-      nextPts.push(pts[pts.length - 2]!);
-      nextHints.push(hints[hints.length - 2]!);
-    }
-    nextPts.push(lastPt);
-    nextHints.push(lastHint);
     pts = nextPts;
     hints = nextHints;
   }
 
   const minCount = (chainCells.length - 1) * 4 + 1;
-  while (pts.length < minCount && pts.length >= 2) {
+  let subGuard = 0;
+  while (pts.length < minCount && pts.length >= 2 && subGuard++ < 4) {
     const exp: Point2D[] = [pts[0]!];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
-      exp.push([Math.fround((a[0] + b[0]) * 0.5), Math.fround((a[1] + b[1]) * 0.5)], b);
+      const mid: Point2D = [Math.fround((a[0] + b[0]) * 0.5), Math.fround((a[1] + b[1]) * 0.5)];
+      if (
+        segmentStaysDryLand(state, a, mid, chainCells[0]!) &&
+        segmentStaysDryLand(state, mid, b, chainCells[0]!)
+      ) {
+        exp.push(mid, b);
+      } else {
+        exp.push(b);
+      }
     }
+    if (exp.length === pts.length) break;
     pts = exp;
   }
   return pts;
@@ -1266,13 +1390,32 @@ export function generateRoutes(state: WorldState): void {
     return Infinity;
   };
 
+  const commodityProfiles = computeSettlementCommodityProfiles(state);
+  const pavedRoadSettlementIds = new Set<number>();
+  const pavedRoadEdges = new Set<string>();
+  for (const r of routes) {
+    if (r.medium === 'land' && r.surface === 'paved-road') {
+      pavedRoadSettlementIds.add(r.fromSettlementId);
+      pavedRoadSettlementIds.add(r.toSettlementId);
+      for (let i = 0; i < r.cellPath.length - 1; i++) {
+        pavedRoadEdges.add(roadEdgeKey(r.cellPath[i]!, r.cellPath[i + 1]!));
+      }
+    }
+  }
+
   for (const [, compSetts] of settlementsByComp.entries()) {
     if (compSetts.length < 2) continue;
 
-    // Tier 1A: King's Road Trunk MST across Capitals & Provincial seats on this landmass
-    const royalNodes = compSetts.filter(
-      (s) => s.administrativeTier === 'capital' || s.administrativeTier === 'provincial',
-    );
+    // Tier 1A: King's Road / Turnpike Trunk MST across Capitals, Provincial seats,
+    // Major Ports, and Strategic Bulk-Commodity Towns (grain, timber, mining) on this landmass
+    const royalNodes = compSetts.filter((s) => {
+      if (s.administrativeTier === 'capital' || s.administrativeTier === 'provincial') return true;
+      if (s.administrativeTier === 'none') return false;
+      if (commodityProfiles.get(s.id)?.isStrategicCommodityTown) return true;
+      if (getAdjacentOceanCells(state, s.cellId).length > 0) return true;
+      return false;
+    });
+    const royalNodeIdSet = new Set<number>(royalNodes.map((s) => s.id));
     if (royalNodes.length >= 2) {
       const inRoyalTree = new Set<number>([royalNodes[0]!.id]);
       let guard = 0;
@@ -1295,6 +1438,7 @@ export function generateRoutes(state: WorldState): void {
           bestPair.dst.cellId,
           roadGraph,
           settlementCells,
+          settlementByCell,
           riverThreshold,
         );
         inRoyalTree.add(bestPair.dst.id);
@@ -1302,7 +1446,7 @@ export function generateRoutes(state: WorldState): void {
           registerLandCorridor(path, true);
           for (const cid of path) {
             const s = settlementByCell.get(cid);
-            if (s && (s.administrativeTier === 'capital' || s.administrativeTier === 'provincial')) {
+            if (s && royalNodeIdSet.has(s.id)) {
               inRoyalTree.add(s.id);
             }
           }
@@ -1328,7 +1472,15 @@ export function generateRoutes(state: WorldState): void {
       for (const { a, b, d } of royalChords.slice(0, 5)) {
         if (addedRoyalChords >= 2) break;
         if (shortestGraphRoadMeters(a.cellId, b.cellId) <= d * 2.05) continue;
-        const path = findLandPath(state, a.cellId, b.cellId, roadGraph, settlementCells, riverThreshold);
+        const path = findLandPath(
+          state,
+          a.cellId,
+          b.cellId,
+          roadGraph,
+          settlementCells,
+          settlementByCell,
+          riverThreshold,
+        );
         if (path && path.length >= 2) {
           registerLandCorridor(path, true);
           addedRoyalChords++;
@@ -1358,6 +1510,7 @@ export function generateRoutes(state: WorldState): void {
             onRoadTarget.b.cellId,
             roadGraph,
             settlementCells,
+            settlementByCell,
             riverThreshold,
           );
           if (path && path.length >= 2) {
@@ -1372,7 +1525,15 @@ export function generateRoutes(state: WorldState): void {
       for (const { b, dist } of neighbors.slice(0, maxShortcutChecks)) {
         const existingRoad = shortestGraphRoadMeters(a.cellId, b.cellId);
         if (existingRoad <= dist * 2.25) continue;
-        const path = findLandPath(state, a.cellId, b.cellId, roadGraph, settlementCells, riverThreshold);
+        const path = findLandPath(
+          state,
+          a.cellId,
+          b.cellId,
+          roadGraph,
+          settlementCells,
+          settlementByCell,
+          riverThreshold,
+        );
         if (path && path.length >= 2) {
           const isMajor = tierRank(a.administrativeTier) >= 2 && tierRank(b.administrativeTier) >= 2;
           registerLandCorridor(path, isMajor);
@@ -1527,14 +1688,27 @@ export function generateRoutes(state: WorldState): void {
         }
       }
 
+      let hasIce = false;
+      for (let i = 0; i < subCells.length; i++) {
+        if (BIOMES[cells.biomeId[subCells[i]!]!] === 'ice') {
+          hasIce = true;
+          break;
+        }
+      }
       const edgeCount = Math.max(1, subCells.length - 1);
-      const realisticToPave = maxElev <= 1350 && maxSlope <= 0.072 && !hasAlpineOrIce;
       const isKingHighway =
         isRoyalCorridor ||
-        kingEdgeFrac / edgeCount >= 0.6 ||
-        (heavyUseEdges / edgeCount >= 0.65 &&
+        kingEdgeFrac / edgeCount >= 0.55 ||
+        (heavyUseEdges / edgeCount >= 0.62 &&
           a.administrativeTier !== 'none' &&
           b.administrativeTier !== 'none');
+      // Standard paving ceiling 1450m; Imperial/Royal Highway pass paving up to 1800m (non-glacier)
+      const realisticToPave =
+        !hasIce &&
+        ((maxElev <= 1450 && maxSlope <= 0.082 && !hasAlpineOrIce) ||
+          (isKingHighway &&
+            maxElev <= 1800 &&
+            !(a.administrativeTier === 'none' && b.administrativeTier === 'none')));
 
       if (isKingHighway && realisticToPave) {
         return 'paved-road';
@@ -1543,13 +1717,14 @@ export function generateRoutes(state: WorldState): void {
         hasAlpineOrIce ||
         maxElev > 1600 ||
         (a.administrativeTier === 'none' && b.administrativeTier === 'none') ||
-        (a.administrativeTier === 'none' || b.administrativeTier === 'none') && !isKingHighway
+        ((a.administrativeTier === 'none' || b.administrativeTier === 'none') && !isKingHighway)
       ) {
         return 'trail';
       }
       return 'unpaved-road';
     };
 
+    const newlyEmittedLandRoutes: Route[] = [];
     for (const { cells: corr, isRoyalTrunk } of rawLandCorridors) {
       let segStart = 0;
       for (let i = 1; i < corr.length; i++) {
@@ -1567,8 +1742,15 @@ export function generateRoutes(state: WorldState): void {
               addLandAdj(a.id, b.id, roadLen);
 
               const isPaved = surface === 'paved-road';
+              if (isPaved) {
+                pavedRoadSettlementIds.add(a.id);
+                pavedRoadSettlementIds.add(b.id);
+                for (let k = 0; k < subCells.length - 1; k++) {
+                  pavedRoadEdges.add(roadEdgeKey(subCells[k]!, subCells[k + 1]!));
+                }
+              }
               const samePolity = a.polityId > 0 && a.polityId === b.polityId;
-              routes.push({
+              const landRoute: Route = {
                 id: nextRouteId++,
                 medium: 'land',
                 surface,
@@ -1583,11 +1765,32 @@ export function generateRoutes(state: WorldState): void {
                   military: isPaved ? 0.55 : 0.18,
                 },
                 pinned: false,
-              });
+              };
+              routes.push(landRoute);
+              newlyEmittedLandRoutes.push(landRoute);
               connectedPairs.add(pairKey);
             }
           }
           segStart = i;
+        }
+      }
+    }
+
+    // Ensure every sovereign capital on a multi-settlement landmass anchors at least one Imperial Paved Road
+    // (e.g. a highland basin capital) so the paved -> rail -> skyway -> teleportation hierarchy holds cleanly!
+    for (const s of orderedSettlements) {
+      if (s.administrativeTier !== 'capital' || pavedRoadSettlementIds.has(s.id)) continue;
+      const bestIncident = newlyEmittedLandRoutes
+        .filter((r) => r.fromSettlementId === s.id || r.toSettlementId === s.id)
+        .sort((x, y) => x.cellPath.length - y.cellPath.length || x.id - y.id)[0];
+      if (bestIncident) {
+        bestIncident.surface = 'paved-road';
+        bestIncident.traffic.trade = 0.85;
+        bestIncident.traffic.military = 0.55;
+        pavedRoadSettlementIds.add(bestIncident.fromSettlementId);
+        pavedRoadSettlementIds.add(bestIncident.toSettlementId);
+        for (let k = 0; k < bestIncident.cellPath.length - 1; k++) {
+          pavedRoadEdges.add(roadEdgeKey(bestIncident.cellPath[k]!, bestIncident.cellPath[k + 1]!));
         }
       }
     }
@@ -1898,6 +2101,8 @@ export function generateRoutes(state: WorldState): void {
   }
 
   // 3. Civil-Engineered Mainland Rail Network (`'rail'`, surface: null)
+  //    Strictly built atop the Paved Road hierarchy: intentional terminals/spokes/feeders MUST
+  //    have a `'paved-road'` connection; dirt-road towns only get a stop as an en-route waystation!
   const pinnedRailRoutes = routes.filter((r) => r.medium === 'rail');
   const synthesizedRails = generateEngineeredRailRoutes(
     state,
@@ -1905,6 +2110,8 @@ export function generateRoutes(state: WorldState): void {
     riverThreshold,
     nextRouteId,
     pinnedRailRoutes,
+    pavedRoadSettlementIds,
+    pavedRoadEdges,
   );
   for (const railRoute of synthesizedRails) {
     routes.push(railRoute);
@@ -1914,9 +2121,9 @@ export function generateRoutes(state: WorldState): void {
 
   // Precompute deterministic city demographic & affluence mass from Stages 1..3 for Skyports & Arcane Sanctums
   const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
-  const commodityProfiles = computeSettlementCommodityProfiles(state);
   const surfaceTradeFlux = new Map<number, number>();
   const railConnectedSet = new Set<number>();
+  const maritimeConnectedSet = new Set<number>();
   for (const r of routes) {
     if (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river' || r.medium === 'rail') {
       const w = r.medium === 'sea' || r.medium === 'river' ? r.traffic.trade * 1.35 : r.traffic.trade;
@@ -1926,6 +2133,17 @@ export function generateRoutes(state: WorldState): void {
     if (r.medium === 'rail') {
       railConnectedSet.add(r.fromSettlementId);
       railConnectedSet.add(r.toSettlementId);
+    }
+    if (r.medium === 'sea' || r.medium === 'river') {
+      maritimeConnectedSet.add(r.fromSettlementId);
+      maritimeConnectedSet.add(r.toSettlementId);
+    }
+  }
+
+  const landmassesWithRail = new Set<number>();
+  for (const s of orderedSettlements) {
+    if (railConnectedSet.has(s.id) && landComp[s.cellId]! >= 0) {
+      landmassesWithRail.add(landComp[s.cellId]!);
     }
   }
 
@@ -1969,25 +2187,40 @@ export function generateRoutes(state: WorldState): void {
   }
 
   // 4. Airship Skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord)
-  //    - Siting: ONLY Major Skyports (wealthy, populous capitals & premier provincial metropolises,
-  //      with catchment non-cannibalization so two major skyports never crowd side-by-side).
+  //    - Strict Transport Hierarchy: Major Skyports ONLY on cities that already have Paved Road + Railway
+  //      (or Paved Road / Sea Port on isolated single-city islands where no mainland rail exists).
   //    - Routing: Pure Point-to-Point Luxury Gravity Model across vast distances — ZERO airline
   //      hub-and-spoke forcing and ZERO 1-way chain restriction!
+  const skyportConnectedSet = new Set<number>();
+  for (const r of routes) {
+    if (r.medium === 'airship') {
+      skyportConnectedSet.add(r.fromSettlementId);
+      skyportConnectedSet.add(r.toSettlementId);
+    }
+  }
   if (settlements.length >= 4) {
     const minCatchmentSpacing = diagMeters * 0.085;
+    const meetsSkyportHierarchy = (s: Settlement): boolean => {
+      const comp = landComp[s.cellId]!;
+      if (landmassesWithRail.has(comp)) {
+        return railConnectedSet.has(s.id) && pavedRoadSettlementIds.has(s.id);
+      }
+      return pavedRoadSettlementIds.has(s.id) || maritimeConnectedSet.has(s.id);
+    };
+
     const majorSkyportCandidates = orderedSettlements
       .filter((s) => {
-        // Strictly major cities only (never villages or minor local towns unless <4 major cities exist)
         if (s.administrativeTier !== 'capital' && s.administrativeTier !== 'provincial') {
           return false;
         }
+        if (!meetsSkyportHierarchy(s)) return false;
         const m = cityMetrics.get(s.id)!;
         return s.administrativeTier === 'capital' || (m.estPop >= 15_000 && m.estWealth >= 0.52);
       })
       .sort((a, b) => cityMetrics.get(b.id)!.mass - cityMetrics.get(a.id)!.mass || a.id - b.id);
 
     const majorSkyports: Settlement[] = [];
-    const maxSkyports = Math.max(4, Math.min(8, Math.ceil(polities.length * 0.95)));
+    const maxSkyports = Math.max(4, Math.min(9, Math.ceil(polities.length * 1.05)));
     for (const cand of majorSkyportCandidates) {
       if (majorSkyports.length >= maxSkyports) break;
       const cannibalized = majorSkyports.some(
@@ -1999,9 +2232,12 @@ export function generateRoutes(state: WorldState): void {
         majorSkyports.push(cand);
       }
     }
-    // Ensure at least 4 gateways on tiny/sparse test worlds
+    // Ensure at least 4 gateways on tiny/sparse test worlds (preferring rail/paved cities first)
     if (majorSkyports.length < 4) {
-      for (const s of orderedSettlements) {
+      const hierarchyFallback = orderedSettlements.filter(
+        (s) => meetsSkyportHierarchy(s) || s.administrativeTier === 'capital',
+      );
+      for (const s of [...hierarchyFallback, ...orderedSettlements]) {
         if (majorSkyports.length >= Math.min(4, orderedSettlements.length)) break;
         if (!majorSkyports.some((x) => x.id === s.id)) majorSkyports.push(s);
       }
@@ -2065,7 +2301,7 @@ export function generateRoutes(state: WorldState): void {
     const topGravity = gravityPairs[0]?.gravity ?? 1;
     const viabilityThreshold = topGravity * 0.34;
     const minRoutes = Math.min(gravityPairs.length, 3);
-    const maxRoutes = Math.max(6, Math.min(16, majorSkyports.length * 2));
+    const maxRoutes = Math.max(6, Math.min(18, majorSkyports.length * 2));
 
     let airCount = 0;
     for (let idx = 0; idx < gravityPairs.length; idx++) {
@@ -2089,67 +2325,36 @@ export function generateRoutes(state: WorldState): void {
         pinned: false,
       });
       connectedPairs.add(airKey);
+      skyportConnectedSet.add(a.id);
+      skyportConnectedSet.add(b.id);
       airCount++;
     }
   }
 
   // 5. Arcane Teleportation Network (`'teleportation'`, surface: null, straight Mercator ley lines)
-  //    - Rare, astronomically expensive Grand Sanctums (4..5 seats across the entire world, spaced
-  //      across vast distances — magocracies, theocracies, and supreme imperial capitals).
-  //    - ZERO "hops": Complete K_n sigil attunement mesh so dignitaries, archmages, and heroes step
-  //      instantaneously from ANY Teleportation Circle directly to ANY OTHER Circle across the world!
+  //    - Apex of the Transport Hierarchy: EVERY sovereign polity capital receives a Teleportation Circle,
+  //      connecting it directly to all other capitals (zero 1-connection stubs, zero multi-hop chains!).
+  //    - Non-capital additions (only on tiny <3-polity worlds) MUST come from existing Major Skyports.
   //    - Explicitly NOT trade routes (`trade: 0`).
   if (settlements.length >= 3) {
-    const teleRng = createPrng(deriveSeed(meta.worldSeed, 'routes:teleport'));
-    const sanctumTargetCount = Math.min(
-      orderedSettlements.length,
-      polities.length >= 6 ? 5 : Math.max(3, Math.min(4, polities.length)),
+    const arcaneSeats: Settlement[] = orderedSettlements.filter(
+      (s) => s.administrativeTier === 'capital',
     );
-    const minSanctumSpacing = diagMeters * 0.22;
-
-    const sanctumRanked = orderedSettlements
-      .filter((s) => s.administrativeTier === 'capital' || polities.length < 4)
-      .map((s) => {
-        const p = polityMap.get(s.polityId);
-        const m = cityMetrics.get(s.id)!;
-        const regimeArcaneBonus =
-          p?.regime === 'magocracy'
-            ? 6.0
-            : p?.regime === 'theocracy'
-              ? 3.8
-              : 0;
-        const jitter = teleRng.next() * 0.25;
-        return {
-          s,
-          isMagocracy: p?.regime === 'magocracy',
-          score: regimeArcaneBonus + tierRank(s.administrativeTier) * 1.8 + m.mass * 1.2 + jitter,
-        };
-      })
-      .sort((x, y) => y.score - x.score || x.s.id - y.s.id);
-
-    const arcaneSeats: Settlement[] = [];
-    for (const item of sanctumRanked) {
-      if (arcaneSeats.length >= sanctumTargetCount) break;
-      const tooClose = arcaneSeats.some(
-        (existing) =>
-          haversineMeters(item.s.lon, item.s.lat, existing.lon, existing.lat, meta.planetRadiusMeters) <
-          minSanctumSpacing,
-      );
-      if (!tooClose || item.isMagocracy) {
-        arcaneSeats.push(item.s);
-      }
-    }
-    // Relax spacing only if small landmass prevented reaching minimum 3 sanctums
+    // On tiny <3-polity worlds, supplement strictly from top Major Skyport / rail cities
     if (arcaneSeats.length < Math.min(3, orderedSettlements.length)) {
-      for (const item of sanctumRanked) {
+      const skyportRanked = orderedSettlements
+        .filter((s) => skyportConnectedSet.has(s.id) || railConnectedSet.has(s.id))
+        .sort((a, b) => cityMetrics.get(b.id)!.mass - cityMetrics.get(a.id)!.mass || a.id - b.id);
+      for (const s of [...skyportRanked, ...orderedSettlements]) {
         if (arcaneSeats.length >= Math.min(3, orderedSettlements.length)) break;
-        if (!arcaneSeats.some((x) => x.id === item.s.id)) {
-          arcaneSeats.push(item.s);
+        if (!arcaneSeats.some((x) => x.id === s.id)) {
+          arcaneSeats.push(s);
         }
       }
     }
 
-    // Complete K_n sigil attunement: every circle links DIRECTLY to every other circle (1 jump, 0 hops!)
+    // Complete K_n sigil attunement across all Capital Teleportation Circles:
+    // Every circle connects DIRECTLY via straight Mercator ley line to every other circle (1 jump, 0 hops!)
     for (let i = 0; i < arcaneSeats.length; i++) {
       for (let j = i + 1; j < arcaneSeats.length; j++) {
         const a = arcaneSeats[i]!;
