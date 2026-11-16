@@ -297,7 +297,9 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     meta.planetRadiusMeters,
   );
   const capSpacing = diagMeters / Math.max(3, meta.params.polityCount * 1.35);
-  const townSpacing = diagMeters / Math.max(12, Math.sqrt(meta.params.settlementCount) * 2.1);
+  const targetSettlementCount =
+    meta.params.settlementCount === 'auto' ? 80 : meta.params.settlementCount;
+  const townSpacing = diagMeters / Math.max(12, Math.sqrt(targetSettlementCount) * 2.1);
 
   const placedCells: number[] = [];
   const settlements: Settlement[] = state.settlements.filter((s) => s.pinned);
@@ -380,6 +382,8 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       suzerainPolityId: null,
       regime,
       capitalSettlementId: sid,
+      dominantCultureId: 0,
+      stateReligionId: null,
       pinned: false,
     });
   }
@@ -465,7 +469,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   // 3. Place secondary settlements (provincial -> municipal -> none), snapping coastal ports to shore
   const provincialCountByPolity = new Map<number, number>();
   for (const c of candidates) {
-    if (settlements.length >= meta.params.settlementCount) break;
+    if (settlements.length >= targetSettlementCount) break;
     const cLon = mesh.cellLon[c]!;
     const cLat = mesh.cellLat[c]!;
     const tooClose = placedCells.some(
@@ -522,6 +526,8 @@ function createStubSettlement(
     lon,
     lat,
     polityId,
+    cultureId: 0,
+    religionShares: {},
     citySeed: deriveSeed(worldSeed, `settlement:${id}`),
     population: 500,
     administrativeTier,
@@ -532,6 +538,10 @@ function createStubSettlement(
       inequality: 0.25,
       wealthShares: { destitute: 0.1, poor: 0.35, modest: 0.35, affluent: 0.15, elite: 0.05 },
       sectors: {},
+      production: {},
+      demand: {},
+      surplusDeficit: {},
+      tradeThroughput: 0,
     },
     institutions: [],
     wards: [],
