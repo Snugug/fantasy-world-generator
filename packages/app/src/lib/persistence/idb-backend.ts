@@ -4,9 +4,14 @@ const DB_NAME = 'fantasy-maps-studio';
 const DB_VERSION = 1;
 const STORE = 'slices';
 
-/** IndexedDB backend. Opens lazily, once; every failure surfaces as a rejection. */
+/**
+ * IndexedDB backend. Opens lazily, once; every failure surfaces as a rejection.
+ * Once open, a call creates, fills and commits its transaction synchronously, so a
+ * write started in a pagehide handler commits before the page unloads.
+ */
 export class IdbBackend implements PersistenceBackend {
   private dbPromise: Promise<IDBDatabase> | null = null;
+  private db: IDBDatabase | null = null;
 
   private open(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
@@ -16,7 +21,10 @@ export class IdbBackend implements PersistenceBackend {
           req.onupgradeneeded = () => {
             if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
           };
-          req.onsuccess = () => resolve(req.result);
+          req.onsuccess = () => {
+            this.db = req.result;
+            resolve(req.result);
+          };
           req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
           req.onblocked = () => reject(new Error('IndexedDB open blocked'));
         } catch (err) {
@@ -27,15 +35,25 @@ export class IdbBackend implements PersistenceBackend {
     return this.dbPromise;
   }
 
-  private async run<R>(
+  private run<R>(
     mode: IDBTransactionMode,
     fn: (store: IDBObjectStore) => IDBRequest<R>[],
   ): Promise<R[]> {
-    const db = await this.open();
+    if (this.db) return this.runOn(this.db, mode, fn);
+    return this.open().then((db) => this.runOn(db, mode, fn));
+  }
+
+  private runOn<R>(
+    db: IDBDatabase,
+    mode: IDBTransactionMode,
+    fn: (store: IDBObjectStore) => IDBRequest<R>[],
+  ): Promise<R[]> {
     return new Promise<R[]>((resolve, reject) => {
       try {
         const tx = db.transaction(STORE, mode);
         const reqs = fn(tx.objectStore(STORE));
+        // Commit now: auto-commit waits for the task to end, and an unload aborts it first.
+        tx.commit?.();
         tx.oncomplete = () => resolve(reqs.map((r) => r.result));
         tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));

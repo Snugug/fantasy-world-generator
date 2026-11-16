@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  IdbBackend,
   MemoryBackend,
   SliceRegistry,
   type PersistenceBackend,
@@ -208,5 +209,67 @@ describe('SliceRegistry', () => {
     expect(b.value).toEqual({ n: 2 });
     expect(warn).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalled();
+  });
+
+  it('flushAll issues the backend write synchronously when a debounced value is pending', () => {
+    // pagehide handlers cannot await: the write must start inside the handler.
+    const backend = new MemoryBackend();
+    const spy = vi.spyOn(backend, 'write');
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(def);
+    slice.set({ n: 3 });
+    void reg.flushAll();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][1].value).toEqual({ n: 3 });
+  });
+});
+
+/** Minimal synchronous stand-in for the IndexedDB API; records the calls the backend makes. */
+function stubIndexedDb(): string[] {
+  const calls: string[] = [];
+  const request = <R>(result: R) => ({ result });
+  const db = {
+    objectStoreNames: { contains: () => true },
+    transaction: () => {
+      calls.push('transaction');
+      const tx: Record<string, unknown> & { oncomplete?: () => void } = {
+        objectStore: () => ({
+          get: () => (calls.push('get'), request(undefined)),
+          put: () => (calls.push('put'), request(undefined)),
+          delete: () => (calls.push('delete'), request(undefined)),
+        }),
+        commit: () => calls.push('commit'),
+      };
+      queueMicrotask(() => tx.oncomplete?.());
+      return tx;
+    },
+  };
+  vi.stubGlobal('indexedDB', {
+    open: () => {
+      const req: { result?: unknown; onsuccess?: () => void } = {};
+      queueMicrotask(() => {
+        req.result = db;
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  });
+  return calls;
+}
+
+describe('IdbBackend', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('issues and commits a write synchronously once the connection is open', async () => {
+    // A page unload aborts a transaction that has not committed, so a pagehide flush must
+    // create, fill and commit its transaction before the handler returns.
+    const calls = stubIndexedDb();
+    const backend = new IdbBackend();
+    await backend.readAll(['prefs']); // hydrate opens the connection at boot
+    calls.length = 0;
+    void backend.write('prefs', { version: 1, savedAt: 1, value: { n: 1 } });
+    expect([...calls]).toEqual(['transaction', 'put', 'commit']);
   });
 });

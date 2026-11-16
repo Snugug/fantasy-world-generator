@@ -1,0 +1,103 @@
+import { computeWorldBounds, resolveAspectId } from '@fantasy-maps/core';
+import type { WorkerGenerationMode, WorkerRequest } from '../../worker/protocol';
+import {
+  isWorldRecipe,
+  MAX_RECIPE_EDITS,
+  type RecipeEdit,
+  type WorldRecipe,
+} from './slices/world-recipe';
+import { worldFingerprint, type WorldSettings } from './slices/world-settings';
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** A pipeline request as the store builds it, before it gets a requestId. */
+export type PipelineRequestBody = DistributiveOmit<
+  Extract<WorkerRequest, { type: WorkerGenerationMode }>,
+  'requestId'
+>;
+type GenerateRequest = Extract<PipelineRequestBody, { type: 'generate' }>;
+
+/** The full generate request for `s`. */
+export function generateRequestFor(s: WorldSettings): GenerateRequest {
+  const aspectPreset = resolveAspectId(s.formatId, s.orientation);
+  return {
+    type: 'generate',
+    worldSeed: s.seed,
+    params: {
+      template: s.template,
+      aspectPreset,
+      formatId: s.formatId,
+      orientation: s.orientation,
+      rotationQuarterTurns: s.rotationQuarterTurns,
+      mapWidthKm: s.mapWidthKm,
+      climateBand: s.climateBand,
+      temperatureOffsetC: s.temperatureOffsetC,
+      bounds: computeWorldBounds({
+        aspect: aspectPreset,
+        mapWidthKm: s.mapWidthKm,
+        climateBand: s.climateBand,
+      }),
+      targetCellCount: s.targetCellCount,
+      polityCount: s.polityCount,
+      settlementCount: s.settlementCount,
+    },
+  };
+}
+
+function toEdit(req: Exclude<PipelineRequestBody, { type: 'generate' }>): RecipeEdit {
+  switch (req.type) {
+    case 'recomputeClimate':
+      return {
+        type: 'recomputeClimate',
+        climateBand: req.climateBand,
+        temperatureOffsetC: req.temperatureOffsetC,
+      };
+    case 'rescale':
+      return { type: 'rescale', mapWidthKm: req.mapWidthKm };
+    case 'rotate':
+      return { type: 'rotate', quarterTurnsCw: req.quarterTurnsCw ?? 1 };
+  }
+}
+
+/**
+ * The recipe after `req` is posted. A generate starts a new recipe from `settings`
+ * (the settings it was built from). Edits are appended unmerged: the generator's
+ * in-place edits are not bit-exact when combined (e.g. rotate 1 + rotate 1 differs
+ * from rotate 2), so merging would restore a different world. Past
+ * MAX_RECIPE_EDITS, or with no known base, there is no recipe.
+ */
+export function recordPipelineRequest(
+  recipe: WorldRecipe | null,
+  req: PipelineRequestBody,
+  settings: WorldSettings,
+): WorldRecipe | null {
+  if (req.type === 'generate') return { base: structuredClone(settings), edits: [] };
+  if (!recipe || recipe.edits.length >= MAX_RECIPE_EDITS) return null;
+  return { base: recipe.base, edits: [...recipe.edits, toEdit(req)] };
+}
+
+/** The settings the world has after applying `edits` to `base`. */
+function settingsAfter(base: WorldSettings, edits: readonly RecipeEdit[]): WorldSettings {
+  const s = { ...base };
+  for (const e of edits) {
+    if (e.type === 'recomputeClimate') {
+      s.climateBand = e.climateBand;
+      s.temperatureOffsetC = e.temperatureOffsetC;
+    } else if (e.type === 'rescale') {
+      s.mapWidthKm = e.mapWidthKm;
+    } else {
+      s.rotationQuarterTurns = ((s.rotationQuarterTurns + e.quarterTurnsCw) % 4) as 0 | 1 | 2 | 3;
+      s.orientation = s.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+    }
+  }
+  return s;
+}
+
+/**
+ * The recipe to replay on restore, or null to regenerate from `settings`.
+ * A recipe is used only if it is valid and replaying it reaches `settings`.
+ */
+export function planRestore(recipe: WorldRecipe | null, settings: WorldSettings): WorldRecipe | null {
+  if (!isWorldRecipe(recipe)) return null;
+  const reached = worldFingerprint(settingsAfter(recipe.base, recipe.edits));
+  return reached === worldFingerprint(settings) ? recipe : null;
+}

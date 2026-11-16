@@ -287,13 +287,13 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(summary).toContainText('settlements', { timeout: 90_000 });
   await expect(page.getByTestId('temp-offset-select')).toHaveValue('-5');
   await expect(summary).toHaveAttribute('data-climate', 'temperate-south');
-  // A reload regenerates from the saved settings, so rotate is compared against the reloaded world.
-  const reloadedSummaryText = (await summary.textContent())?.trim();
+  // The reload replays the climate edits, so it is the same world as before the reload.
+  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
 
   await page.getByTestId('rotate-map-button').click();
   await expect(summary).toHaveAttribute('data-aspect', '9:16', { timeout: 25_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
-  expect((await summary.textContent())?.trim()).toBe(reloadedSummaryText);
+  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
 
   // Rotate fits the camera to the rotated bounds and saves it; a reload restores that fit.
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
@@ -306,6 +306,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await page.reload();
   await expect(summary).toContainText('settlements', { timeout: 90_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
+  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 

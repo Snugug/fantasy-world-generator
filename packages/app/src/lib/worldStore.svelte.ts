@@ -1,7 +1,6 @@
 import {
   clampLat,
   CLIMATE_BAND_PRESETS,
-  computeWorldBounds,
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   lonLatToMercatorNormalized,
@@ -57,8 +56,10 @@ import {
   uiUnitsSlice,
   viewCameraSlice,
   viewStyleSlice,
+  worldRecipeSlice,
   worldSettingsSlice,
 } from './persistence/slices/index.js';
+import { generateRequestFor, planRestore, recordPipelineRequest } from './persistence/recipe.js';
 import {
   loadStyleWithOverrides,
   mirrorStudioToSlices,
@@ -153,6 +154,8 @@ export class WorldStudioStore {
   private activePipelineRequestId = 0;
   private lastPipelineRequest: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null = null;
   private firstTilesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** requestIds of restore-replay edits already posted after the restore generate, in order. */
+  private replayRequestIds: number[] = [];
   private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
 
   constructor() {
@@ -240,7 +243,26 @@ export class WorldStudioStore {
       );
     }
     this.syncCameraFromRenderer();
-    this.generate();
+    this.restoreWorld();
+  }
+
+  /**
+   * Rebuilds the saved world: generate from the recipe base, then replay its edits
+   * in the same overlay run. Without a usable recipe, generates from the settings.
+   */
+  private restoreWorld(): void {
+    const plan = planRestore(worldRecipeSlice.value, worldSettingsOf(this));
+    if (!plan || plan.edits.length === 0) {
+      this.generate();
+      return;
+    }
+    this.postPipeline(generateRequestFor(plan.base), false);
+    // Posted now so the worker applies them before anything the user does next.
+    for (const edit of plan.edits) {
+      const requestId = this.nextRequestId++;
+      this.replayRequestIds.push(requestId);
+      this.post({ ...edit, requestId });
+    }
   }
 
   syncCameraFromRenderer(): void {
@@ -367,7 +389,14 @@ export class WorldStudioStore {
   /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
   private postPipeline(
     req: DistributiveOmit<Extract<WorkerRequest, { type: WorkerGenerationMode }>, 'requestId'>,
+    record = true,
   ): void {
+    if (record) {
+      worldRecipeSlice.set(
+        recordPipelineRequest(worldRecipeSlice.value, req, worldSettingsOf(this)),
+      );
+    }
+    this.replayRequestIds = [];
     this.preparePipelineTransition();
     const requestId = this.nextRequestId++;
     const full = { ...req, requestId } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
@@ -473,30 +502,7 @@ export class WorldStudioStore {
     this.worldSeed =
       Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
 
-    const bounds = computeWorldBounds({
-      aspect: this.aspectPreset,
-      mapWidthKm: this.mapWidthKm,
-      climateBand: this.climateBand,
-    });
-
-    this.postPipeline({
-      type: 'generate',
-      worldSeed: this.worldSeed,
-      params: {
-        template: this.template,
-        aspectPreset: this.aspectPreset,
-        formatId: this.formatId,
-        orientation: this.orientation,
-        rotationQuarterTurns: this.rotationQuarterTurns,
-        mapWidthKm: this.mapWidthKm,
-        climateBand: this.climateBand,
-        temperatureOffsetC: this.temperatureOffsetC,
-        bounds,
-        targetCellCount: this.targetCellCount,
-        polityCount: this.polityCount,
-        settlementCount: this.settlementCount,
-      },
-    });
+    this.postPipeline(generateRequestFor(worldSettingsOf(this)));
   }
 
   private requestTile(coord: TileCoord): void {
@@ -664,6 +670,7 @@ export class WorldStudioStore {
     if (msg.type === 'error') {
       // A superseded pipeline request failing must not end the one still running.
       if (this.isGenerating && msg.requestId !== this.activePipelineRequestId) return;
+      if (msg.requestId === this.activePipelineRequestId) this.replayRequestIds = [];
       if (this.progress && msg.requestId === this.activePipelineRequestId) {
         this.clearFirstTilesTimer();
         this.progress = failProgress(this.progress, msg.message);
@@ -678,6 +685,13 @@ export class WorldStudioStore {
 
     if (msg.type === 'generated') {
       if (msg.requestId !== this.activePipelineRequestId) return;
+      const nextReplay = this.replayRequestIds.shift();
+      if (nextReplay !== undefined) {
+        // Intermediate restore step: keep the same overlay run going for the next edit.
+        this.activePipelineRequestId = nextReplay;
+        if (this.progress) this.progress = { ...this.progress, requestId: nextReplay };
+        return;
+      }
       const prevBounds = this.summary ? { ...this.summary.meta.bounds } : null;
       this.isGenerating = false;
       this.summary = msg.summary;

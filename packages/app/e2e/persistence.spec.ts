@@ -80,9 +80,6 @@ test('restores panels, popover, units, style, overlays and world settings after 
 });
 
 test('change setting then reload immediately restores it', async ({ page }) => {
-  // Known app gap: the pagehide flush does not land in IndexedDB before a reload in headless
-  // Chromium (the record is absent even 60ms after the change; it lands with a 500ms wait).
-  test.fixme(true, 'pagehide flush is not durable across an immediate reload');
   test.setTimeout(180_000);
   await page.goto('/');
   await waitForWorld(page);
@@ -95,6 +92,30 @@ test('change setting then reload immediately restores it', async ({ page }) => {
   });
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
+});
+
+test('reload restores the edited world, not a fresh generate from the final settings', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto('/');
+  await waitForWorld(page);
+
+  const summary = page.getByTestId('world-summary');
+  await page.getByTestId('climate-band-select').selectOption('subarctic');
+  await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: READY_TIMEOUT });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
+  const before = (await summary.textContent())?.trim();
+  const boundsBefore = await summary.getAttribute('data-bounds');
+
+  // Let the 250ms debounced save land.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await waitForWorld(page);
+
+  await expect(summary).toHaveAttribute('data-climate', 'subarctic');
+  expect((await summary.textContent())?.trim()).toBe(before);
+  await expect(summary).toHaveAttribute('data-bounds', boundsBefore!);
 });
 
 test('per-style overlay toggles survive style switching', async ({ page }) => {

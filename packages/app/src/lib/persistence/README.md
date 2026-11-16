@@ -68,6 +68,20 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 - Read with `reactiveSlice(slice).current` (read-only, reactive). It subscribes only while an effect reads it and cleans up automatically, so it is safe in components and at module scope.
 - Write with `slice.set(...)` / `slice.update(...)`, never by assigning to `.current`.
 
+## World recipe (`world.recipe`)
+
+`world.settings` holds the current settings, which the UI reads. It is not enough to rebuild the world: climate, width and rotation changes edit the current world in place, so a fresh generate from the final settings gives a different world. `world.recipe` (version 1, `slices/world-recipe.ts`) stores how the on-screen world was made:
+
+- `base`: the settings of the last full `generate`.
+- `edits`: the in-place edits since then, in order, with the worker payloads: `{type:'recomputeClimate', climateBand, temperatureOffsetC}`, `{type:'rescale', mapWidthKm}`, `{type:'rotate', quarterTurnsCw}`.
+- `null` (the default) means no recipe.
+
+It is a separate slice, not a v2 of `world.settings`, so each validator checks one shape and `world.settings` needs no migration.
+
+`recipe.ts` holds the logic. `worldStore.postPipeline` records every request (`recordPipelineRequest`): a generate starts a new recipe, and an edit is appended. On restore, `planRestore` uses the recipe only if it validates and replaying its edits on `base` reaches the saved `world.settings`. The store then posts `generate(base)` and every edit at once and keeps them in one full-mode overlay run. Otherwise it generates from `world.settings`.
+
+Edits are never merged. The generator's in-place edits are not bit-exact when combined: rotate 1 + rotate 1 differs from rotate 2, and two climate or width edits differ from the last one alone. To keep the list bounded, a recipe that would exceed `MAX_RECIPE_EDITS` (64) is dropped (`null`). Restore then falls back to generating from the settings until the next full generate.
+
 ## Pending migration: `world.settings.settlementCount`
 
 Once Wave 0 lands, `settlementCount` must also accept `'auto'`. Do that by bumping the `world.settings` slice to `version: 2`, widening `isWorldSettings`, and adding a `migrate(stored, 1)` that returns the stored v1 value unchanged (numbers stay valid). Not implemented yet.
