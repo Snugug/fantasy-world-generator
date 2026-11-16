@@ -82,6 +82,15 @@ export class IdbBackend implements PersistenceBackend {
   }
 }
 
+/**
+ * IndexedDB when the context has it, memory otherwise. Storage-blocked and sandboxed
+ * contexts throw from the `indexedDB` getter itself; that must not break module load.
+ */
 export function createDefaultBackend(): PersistenceBackend {
-  return typeof indexedDB !== 'undefined' ? new IdbBackend() : new MemoryBackend();
+  try {
+    if (typeof indexedDB !== 'undefined') return new IdbBackend();
+  } catch (err) {
+    console.warn('[persistence] storage unavailable, using defaults for this session', err);
+  }
+  return new MemoryBackend();
 }

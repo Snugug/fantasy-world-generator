@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createDefaultBackend,
   IdbBackend,
   MemoryBackend,
   SliceRegistry,
@@ -271,5 +272,40 @@ describe('IdbBackend', () => {
     calls.length = 0;
     void backend.write('prefs', { version: 1, savedAt: 1, value: { n: 1 } });
     expect([...calls]).toEqual(['transaction', 'put', 'commit']);
+  });
+});
+
+describe('createDefaultBackend', () => {
+  afterEach(() => {
+    delete (globalThis as { indexedDB?: unknown }).indexedDB;
+  });
+
+  it('falls back to memory and warns once when reading indexedDB throws', async () => {
+    // Storage-blocked and sandboxed contexts throw a SecurityError from the getter.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.defineProperty(globalThis, 'indexedDB', {
+      get() {
+        throw new Error('SecurityError');
+      },
+      configurable: true,
+    });
+    const backend = createDefaultBackend();
+    expect(backend).toBeInstanceOf(MemoryBackend);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('[persistence]');
+
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(def);
+    await reg.hydrate();
+    slice.set({ n: 2 });
+    await slice.flush();
+    expect(slice.value).toEqual({ n: 2 });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses memory without warning when indexedDB is absent', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(createDefaultBackend()).toBeInstanceOf(MemoryBackend);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

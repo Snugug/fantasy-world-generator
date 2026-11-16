@@ -178,24 +178,50 @@ test('compact overlay on climate change', async ({ page }) => {
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
 });
 
-test('loads with defaults when IndexedDB is unavailable', async ({ page }) => {
-  test.setTimeout(180_000);
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+const IDB_FAILURES: { name: string; init: () => void }[] = [
+  {
+    name: 'reading indexedDB throws',
+    // In Chromium `indexedDB` is an own property of `window`, so stub it there.
+    init: () => {
+      Object.defineProperty(window, 'indexedDB', {
+        get() {
+          throw new DOMException('IndexedDB blocked', 'SecurityError');
+        },
+        configurable: true,
+      });
+    },
+  },
+  {
+    name: 'indexedDB.open throws',
+    init: () => {
+      IDBFactory.prototype.open = () => {
+        throw new DOMException('IndexedDB blocked', 'SecurityError');
+      };
+    },
+  },
+];
 
-  await page.addInitScript(() => {
-    Object.defineProperty(Window.prototype, 'indexedDB', {
-      get() {
-        throw new Error('IndexedDB unavailable');
-      },
-      configurable: true,
+for (const failure of IDB_FAILURES) {
+  test(`loads with defaults when ${failure.name}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    const pageErrors: string[] = [];
+    const persistenceWarnings: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning' && msg.text().includes('[persistence]')) {
+        persistenceWarnings.push(msg.text());
+      }
     });
-  });
-  await page.goto('/');
 
-  const summary = page.getByTestId('world-summary');
-  await expect(summary).toContainText('settlements', { timeout: READY_TIMEOUT });
-  await expect(summary).toHaveAttribute('data-template', 'continents');
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
-  expect(pageErrors).toEqual([]);
-});
+    await page.addInitScript(failure.init);
+    await page.goto('/');
+
+    const summary = page.getByTestId('world-summary');
+    await expect(summary).toContainText('settlements', { timeout: READY_TIMEOUT });
+    await expect(summary).toHaveAttribute('data-template', 'continents');
+    await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
+    expect(pageErrors).toEqual([]);
+    // The persistence layer reached its memory fallback and said so exactly once.
+    expect(persistenceWarnings).toHaveLength(1);
+  });
+}
