@@ -6,7 +6,16 @@ import type {
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
+import type { GenerationStage } from '@fantasy-maps/generator';
 import type { CompiledTilePayload, HitTestResult, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+
+export type LoadStage =
+  | GenerationStage
+  | 'remap'
+  | 'climate'
+  | 'tile-pipeline'
+  | 'spatial-index'
+  | 'first-tiles';
 
 export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' | 'rotate';
 
@@ -37,4 +46,11 @@ export type WorkerResponse =
   | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode }
   | { type: 'tile'; requestId: number; epoch: number; payload: CompiledTilePayload }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
+  | {
+      type: 'progress';
+      requestId: number;
+      stage: LoadStage;
+      phase: 'start' | 'end';
+      elapsedMs: number;
+    }
   | { type: 'error'; requestId: number; message: string };

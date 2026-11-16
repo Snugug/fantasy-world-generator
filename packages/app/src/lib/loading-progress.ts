@@ -1,0 +1,173 @@
+import { GENERATION_STAGES } from '@fantasy-maps/generator';
+import type { LoadStage, WorkerGenerationMode } from '../worker/protocol';
+import type { StageTimings } from './persistence/slices/perf-stage-timings';
+
+export const STAGE_LABELS: Record<LoadStage, string> = {
+  mesh: 'Laying the mesh',
+  topology: 'Raising terrain',
+  'climate-hydrology': 'Running climate & rivers',
+  biomes: 'Painting biomes',
+  'settlements-polities': 'Founding realms',
+  'routes-economies': 'Building roads & trade',
+  remap: 'Reshaping the map',
+  climate: 'Recomputing climate',
+  'tile-pipeline': 'Preparing map tiles',
+  'spatial-index': 'Indexing features',
+  'first-tiles': 'Drawing the map',
+};
+
+const TAIL_STAGES: LoadStage[] = ['tile-pipeline', 'spatial-index', 'first-tiles'];
+
+export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
+  const head: LoadStage[] =
+    mode === 'generate'
+      ? [...GENERATION_STAGES]
+      : mode === 'recomputeClimate'
+        ? ['climate']
+        : ['remap'];
+  return [...head, ...TAIL_STAGES];
+}
+
+// Provisional relative weights (ms, ~32k-cell world). Task 10 replaces these with measured medians.
+export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
+  mesh: 1500,
+  topology: 2000,
+  'climate-hydrology': 3000,
+  biomes: 1500,
+  'settlements-polities': 2000,
+  'routes-economies': 2000,
+  remap: 300,
+  climate: 1500,
+  'tile-pipeline': 800,
+  'spatial-index': 300,
+  'first-tiles': 1000,
+};
+
+// Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).
+export function cellBucket(targetCellCount: number): string {
+  const thousands = Math.max(1, targetCellCount / 1000);
+  return `${2 ** Math.round(Math.log2(thousands))}k`;
+}
+
+export interface ProgressState {
+  requestId: number;
+  mode: WorkerGenerationMode;
+  stages: LoadStage[];
+  current: LoadStage | null;
+  done: Set<LoadStage>;
+  percent: number;
+  etaMs: number | null;
+  error: string | null;
+  startedAt: number;
+  /** Expected duration per stage. */
+  weights: Record<LoadStage, number>;
+  /** Measured duration of each completed stage. */
+  actualMs: Partial<Record<LoadStage, number>>;
+  /** Whether weights come from recorded history (ETA is only shown then). */
+  hasHistory: boolean;
+}
+
+export function startProgress(
+  requestId: number,
+  mode: WorkerGenerationMode,
+  weights: Record<LoadStage, number>,
+  now: number,
+  hasHistory = false,
+): ProgressState {
+  return {
+    requestId,
+    mode,
+    stages: stagesForMode(mode),
+    current: null,
+    done: new Set(),
+    percent: 0,
+    etaMs: null,
+    error: null,
+    startedAt: now,
+    weights,
+    actualMs: {},
+    hasHistory,
+  };
+}
+
+export function applyProgress(
+  s: ProgressState,
+  ev: { requestId: number; stage: LoadStage; phase: 'start' | 'end'; elapsedMs: number },
+  _now: number,
+): ProgressState {
+  if (ev.requestId !== s.requestId || !s.stages.includes(ev.stage)) return s;
+
+  const done = new Set(s.done);
+  const actualMs = { ...s.actualMs };
+  let current: LoadStage | null = null;
+  // Events only mark boundaries, so the in-stage fraction is 0 until the stage ends.
+  const elapsedInStage = 0;
+  if (ev.phase === 'start') {
+    current = ev.stage;
+  } else {
+    done.add(ev.stage);
+    actualMs[ev.stage] = ev.elapsedMs;
+  }
+
+  const total = s.stages.reduce((sum, st) => sum + s.weights[st], 0);
+  let doneWeight = 0;
+  let doneActual = 0;
+  for (const st of done) {
+    doneWeight += s.weights[st];
+    doneActual += actualMs[st] ?? s.weights[st];
+  }
+  const currentWeight = current ? s.weights[current] : 0;
+  const currentFraction = current ? Math.min(0.95, elapsedInStage / currentWeight) : 0;
+  const percent = Math.max(
+    s.percent,
+    Math.min(100, ((doneWeight + currentWeight * currentFraction) / total) * 100),
+  );
+
+  let etaMs: number | null = null;
+  if (s.hasHistory) {
+    const ratio = doneWeight > 0 ? doneActual / doneWeight : 1;
+    const remaining = total - doneWeight - currentWeight * currentFraction;
+    etaMs = Math.max(0, remaining * ratio);
+  }
+  return { ...s, current, done, actualMs, percent, etaMs };
+}
+
+export function failProgress(s: ProgressState, message: string): ProgressState {
+  return { ...s, error: message, etaMs: null };
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+export function weightsFromTimings(
+  t: StageTimings,
+  bucket: string,
+): { weights: Record<LoadStage, number>; hasHistory: boolean } {
+  const weights = { ...DEFAULT_STAGE_WEIGHTS_MS };
+  const stages = t.samples[bucket] ?? {};
+  let hasHistory = false;
+  for (const stage of Object.keys(weights) as LoadStage[]) {
+    const samples = stages[stage];
+    if (samples && samples.length > 0) {
+      weights[stage] = median(samples);
+      hasHistory = true;
+    }
+  }
+  return { weights, hasHistory };
+}
+
+export function recordTimings(
+  t: StageTimings,
+  bucket: string,
+  durations: Partial<Record<LoadStage, number>>,
+): StageTimings {
+  const stages = { ...(t.samples[bucket] ?? {}) };
+  for (const [stage, ms] of Object.entries(durations)) {
+    if (ms === undefined) continue;
+    stages[stage] = [...(stages[stage] ?? []), ms].slice(-5);
+  }
+  return { samples: { ...t.samples, [bucket]: stages } };
+}

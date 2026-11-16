@@ -10,12 +10,45 @@ import {
   SpatialQueryEngine,
   TilePipeline,
 } from '@fantasy-maps/tiles';
-import type { WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
+import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 
 let currentState: WorldState | null = null;
 let tilePipeline: TilePipeline | null = null;
 let spatialIndex: SpatialQueryEngine | null = null;
 let minActiveEpoch = 0;
+
+function timed<T>(requestId: number, stage: LoadStage, run: () => T): T {
+  const post = (phase: 'start' | 'end', elapsedMs: number) => {
+    const response: WorkerResponse = { type: 'progress', requestId, stage, phase, elapsedMs };
+    self.postMessage(response);
+  };
+  const t0 = performance.now();
+  post('start', 0);
+  const result = run();
+  post('end', performance.now() - t0);
+  return result;
+}
+
+function generateWithProgress(
+  requestId: number,
+  options: Parameters<typeof generateWorld>[0],
+): WorldState {
+  const starts = new Map<LoadStage, number>();
+  return generateWorld(options, {
+    onProgress: (e) => {
+      const now = performance.now();
+      if (e.phase === 'start') starts.set(e.stage, now);
+      const response: WorkerResponse = {
+        type: 'progress',
+        requestId,
+        stage: e.stage,
+        phase: e.phase,
+        elapsedMs: e.phase === 'start' ? 0 : now - (starts.get(e.stage) ?? now),
+      };
+      self.postMessage(response);
+    },
+  });
+}
 
 function postGenerated(
   requestId: number,
@@ -48,9 +81,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === 'generate') {
-      currentState = generateWorld({ worldSeed: msg.worldSeed, ...msg.params });
-      tilePipeline = new TilePipeline(currentState);
-      spatialIndex = new SpatialQueryEngine(currentState);
+      const state = generateWithProgress(msg.requestId, { worldSeed: msg.worldSeed, ...msg.params });
+      currentState = state;
+      tilePipeline = timed(msg.requestId, 'tile-pipeline', () => new TilePipeline(state));
+      spatialIndex = timed(msg.requestId, 'spatial-index', () => new SpatialQueryEngine(state));
       postGenerated(msg.requestId, 'generate', currentState, tilePipeline);
       return;
     }
@@ -78,20 +112,27 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       const reusableAtlas = tilePipeline?.glyphAtlas;
-      if (msg.type === 'rescale') {
-        rescaleWorldState(currentState, msg.mapWidthKm);
-      } else if (msg.type === 'recomputeClimate') {
-        recomputeWorldClimate(currentState, {
-          climateBand: msg.climateBand,
-          temperatureOffsetC: msg.temperatureOffsetC,
-        });
-      } else {
-        rotateWorldState(currentState, msg.quarterTurnsCw ?? 1);
-      }
-      invalidateWorldTerrainCache(currentState);
+      const state = currentState;
+      timed(msg.requestId, msg.type === 'recomputeClimate' ? 'climate' : 'remap', () => {
+        if (msg.type === 'rescale') {
+          rescaleWorldState(state, msg.mapWidthKm);
+        } else if (msg.type === 'recomputeClimate') {
+          recomputeWorldClimate(state, {
+            climateBand: msg.climateBand,
+            temperatureOffsetC: msg.temperatureOffsetC,
+          });
+        } else {
+          rotateWorldState(state, msg.quarterTurnsCw ?? 1);
+        }
+      });
+      invalidateWorldTerrainCache(state);
 
-      tilePipeline = new TilePipeline(currentState, reusableAtlas);
-      spatialIndex = new SpatialQueryEngine(currentState);
+      tilePipeline = timed(
+        msg.requestId,
+        'tile-pipeline',
+        () => new TilePipeline(state, reusableAtlas),
+      );
+      spatialIndex = timed(msg.requestId, 'spatial-index', () => new SpatialQueryEngine(state));
       postGenerated(msg.requestId, msg.type, currentState, tilePipeline);
       return;
     }
