@@ -11,7 +11,7 @@
 This specification covers **Sub-project 1** of a five-part fantasy cartography platform inspired by Azgaar's Fantasy Map Generator (MIT), redesigned from the ground up around a lightweight WebGL2 vector/terrain tile engine, seamless multi-scale zoom from continent (`z0`) to street level (`z20`), interactive hand-editing, compact client-side storage, and a zero-generator embeddable viewer:
 
 1. **Sub-project 1 (This Spec): WebGL2 Tiled Viewport, Custom Style/Shader Spec & Macro World Generator** — Foundational monorepo architecture, authoritative columnar `WorldState`, macro procedural generation (topology, climate, hydrology, biomes, polities, routes, and settlements with rich economic/institutional/ward ontologies), on-demand Worker tile pipeline, WebGL2 renderer with public per-layer & post-process GLSL shader spec, and Svelte 5 inspector/generator shell.
-2. **Sub-project 2: Seamless Street-Level Settlements** — Lazy deterministic synthesis (and copy-on-edit materialization) of bounded cities, towns, and villages inside the shared coordinate system, driven by each settlement's macro ontology, `wards[]`, `institutions[]`, `physicalForm`, and incoming macro routes.
+2. **Sub-project 2: Seamless Street-Level Settlements** — Lazy deterministic synthesis (and copy-on-edit materialization) of bounded cities, towns, and villages inside the shared coordinate system, driven by each settlement's macro ontology, `wards[]`, `institutions[]`, `physicalForm`, incoming macro routes, and its local culture's **architectural style** and religious composition (see §10). There is no separate "city builder" mode: streets are the same continuous zoom as the world map.
 3. **Sub-project 3: Interactive Hand-Editing Suite** — Terrain/climate brushes, polity border painting, vector route editing, settlement ontology/boundary editing, and street/building manipulation with `pinned` feature preservation during partial regeneration.
 4. **Sub-project 4: Compact Binary Persistence & Browser Storage** — Columnar binary serialization (~300 KB editor saves; ~1.5 MB fully baked snapshots) and IndexedDB workspace persistence.
 5. **Sub-project 5: Play-Optimized Embed Viewer & View Print Export** — Standalone, read-only ~40 KB gzipped WebGL2 embed bundle (shipping zero generator code) plus crisp `<svg>` and high-DPI PNG export of the current viewport.
@@ -405,6 +405,7 @@ Adapted from Azgaar's MIT dual-mesh algorithms into deterministic, pure TypeScri
      - `institutions[]` (e.g., capitals spawn regime-appropriate seats like `palace` or `parliament` + `chancellery`/`treasury`/`mint`/`barracks`; polytheistic/theocratic centers spawn `temple` + `dispersed` `shrine`s; scholarly centers spawn `university`/`library`/`arcane-spire`; gateways/ports spawn `portal` `customs-house`/`caravanserai`/`harbor`).
      - `physicalForm` (`wallTopology` + `terrainFeatures` detected from local elevation bluffs, river crossings, islands, and bays).
      - `wards[]` partitioned across `enclosureRank` and `WealthStratum` (producing realistic inner-to-extramural wealth gradients), plus a physical `boundaryPolygon` scaled to population density and terrain constraints.
+   - **Revised 2026-11-16 (see §10.6):** Routes are no longer built entirely before the economy. Stage 5 becomes King's Roads → production/demand → goods-flow trade routes → economy/ontology synthesis from resulting throughput, iterated a small fixed number of passes.
 
 ---
 
@@ -525,3 +526,119 @@ Scoped strictly to Sub-project 1 exploration, generation, styling, and inspectio
    - `earcut` polygon buffers and polyline extrusions contain zero `NaN`/`Infinity` values and valid index bounds.
 4. **End-to-End Browser & WebGL Smoke Tests (`Playwright`):**
    - Generates a world in-browser, pans/zooms from continent (`z4`) to settlement boundary (`z15`), toggles layers and switches between `Fantasy Parchment` and `Clean Atlas` in a single frame, injects a broken custom GLSL snippet to verify graceful fallback + error reporting, and clicks a settlement to verify Inspector rendering.
+
+---
+
+## 10. Additional Requirements: Peoples, Religion, Economy & Atlas (added 2026-11-16)
+
+These requirements extend the spec above. They will be divided into implementation phases later; nothing here implies an order. Where a requirement says "builder's call," the detail is left to whoever plans it.
+
+### 10.1 World Atlas Generation Controls
+- The **World Atlas** flyout exposes:
+  - **Number of states** (`polityCount`).
+  - **Number of burgs** (`settlementCount`), defaulting to **Auto**, with an option to enter a manual number. Auto derives the count from habitable land, following FMG's approach (`populatedCells / 5 / (cellCount / 10000)^0.8`, tuned to this mesh). The current fixed 8 states / ~52 settlements reads as barren.
+- Placement must actually reach the requested or auto count. Today the fixed `townSpacing` in `polities.ts` caps a request of 80 at ~52; spacing must adapt to the target count and available land.
+- Remove the "`N` realms · `N` settlements · `N` rivers" summary line from both the expanded and the collapsed World Atlas.
+
+### 10.2 Labels & Layers
+- **All non-capital burgs appear at the same zoom level.** Capitals may appear earlier. The current tier/population priority (`world-geojson.ts`) must not stagger burg visibility by size. How overlapping labels are resolved at that shared zoom is the builder's call, but it must not reintroduce tier-ordered staggering.
+- **Country labels and city labels are separate layers** with independent visibility toggles in the layer panel. (Today both share one symbol source; country labels also hard-cut at `maxZoom: 7.5`.)
+
+### 10.3 Cultures & Architectural Styles
+- **`Culture` is its own entity, independent of `Polity`.** Cultures spread across cells (each cell gets a `cultureId`) and can cross borders, so a conquered province or border town can differ from its ruling state. A settlement's *local* culture comes from its cell.
+- Culture spread follows FMG's model: a culture type (e.g., naval, highland, river, lake, nomadic, hunting, generic) derived from its origin cell, an expansionism value, and a cost-bounded flood fill whose costs depend on biome, elevation, water, rivers and type.
+- **Editing a country** lets the user set its dominant culture's **architectural style** and **name stems**, plus the country's **state religion** (§10.5). Changes re-run downstream spread while respecting pins.
+- **Architectural styles** (initial set, extensible):
+  - `greco-roman` (forum, amphitheater, aqueduct, theater, baths, castrum grid)
+  - `medieval-european`
+  - `nomadic`
+  - `polynesian`
+  - `egyptian-mesopotamian`
+  - `east-asian` (Chinese / Japanese / Korean)
+  - `mesoamerican`
+- **Magic-punk is not an architectural style.** Magic shows up through institutions (`arcane-spire`, `skyport`, teleport circles) and world transport technology (§10.7), which any culture can have.
+- Each style defines, for Sub-project 2 street synthesis:
+  - its ward list and per-ward placement scoring (distance to centre, plaza, wall, water, etc.);
+  - its street-network pattern (e.g., oriented grid, axial symmetry, radial/concentric, organic terrain-following, hierarchical dead-end tree);
+  - its signature institutions. This requires new `InstitutionKind` values (e.g., amphitheater, aqueduct, bathhouse, ziggurat, pagoda, ball court, marae).
+- **Style rules are written in-house from published academic models**, because no off-the-shelf generator covers these styles. Examples: shape grammars for Islamic medina layouts, Vitruvian/castrum grid studies, Chang'an axial planning, and Mesoamerican ceremonial-centre studies. Each style's rules must cite their sources in code or docs.
+- **Nomadic** settlements render as seasonal camps and caravan grounds, with a permanent market town where they trade, rather than fixed walled towns. (Default; open to revision.)
+
+### 10.4 Languages & Naming (FMG parity)
+- A library of **namebases**: real-world-inspired and fantasy word lists. Each culture is assigned one, and its stems are user-editable.
+- Names are generated with **Markov syllable chains** per namebase, with per-base minimum/maximum length and allowed repeated letters.
+- Per-namebase **state-name suffix rules** (e.g., "-tlan", "-guk", "-land", default "-ia") plus **government-form titles** (Kingdom, Khaganate, Most Serene Republic, etc.).
+- The local namebase is used for burgs, states, rivers, provinces, points of interest, and supreme deities. Lesser deities use FMG-style templates.
+- Replaces the current single global `PREFIXES`/`ROOTS` list.
+- **Non-goal for now:** meaningful languages (phonology, dictionaries, translatable place names). Possible future work.
+
+### 10.5 Religions
+- **`Religion` is its own entity.** Fields include name, form (e.g., polytheism, monotheism, dualism, pantheism, non-theism), deities, founding centre settlement, expansionism, colour, and pinned. A religion may also be a cult.
+- There is no single "folk religion" per culture. **A settlement's religion is a composition**: shares of several religions summing to `1.0`. The shares are shaped by:
+  - the state religion of its polity;
+  - its local culture;
+  - trade contact (traffic on connected routes);
+  - pilgrimage to holy sites;
+  - distance from each religion's centre;
+  - prior rule, where known.
+- **Spread follows trade and travel routes.** Movement along roads and sea lanes is far cheaper than overland or open sea; FMG's cost pattern (road ≈ 1, sea route ≈ 50 vs. open sea ≈ 500) is the reference. Interaction strength between settlements scales with population and route traffic.
+- The composition drives religious institutions (e.g., temples/shrines per faith with `tag` = religion/deity) and sacred ward placement. A 60/30/10 city has institutions and quarters to match.
+
+### 10.6 Economy & Two-Tier Roads
+- **Resources come from the land.** Each cell yields goods from its biome, terrain, minerals, coast and rivers (e.g., grain, timber, ore, stone, fish, salt, wool).
+- **Settlements produce and consume.** Production comes from the hinterland plus crafts/institutions. Demand comes from population and wealth. The result is a surplus or deficit per good.
+- **Roads are built in two tiers:**
+  1. **King's Roads:** the core state network connecting major population centres. This is roughly what `routes.ts` does today.
+  2. **Trade routes:** goods flow from surplus to deficit over the existing network plus the cost of building new road. A producer's volume can justify adding or upgrading a road to a settlement that its size alone would not warrant (e.g., a small town that is the region's main timber producer gets a paved road). Includes river and sea trade.
+- **Trade throughput feeds the economy.** It drives each settlement's `prosperity`, `wealthShares`, `sectors`, institutions (customs houses, warehouses, caravanserais, markets) and wards. Break-of-bulk points (ports, confluences, crossings, junctions) grow richer and larger.
+- **Generation order changes.** Settlement placement, King's Roads, economy and trade routes iterate a small fixed number of passes instead of routes being built first. This revises §5 Stage 5.
+
+### 10.7 Transport Technology (World-Level)
+- **Rail, airships and teleportation circles are global world-generation toggles,** not map layer toggles.
+- Changing a toggle recalculates which settlements receive the infrastructure (`rail-station`, `skyport`, teleport-circle institution) and rebuilds the corresponding route networks.
+- **A city's tech level is derived from the institutions it has.** It is shown in the inspector, not set directly.
+- Style layers continue to render these networks, but whether they exist is decided by the world toggles.
+
+### 10.8 Points of Interest
+- New `PointOfInterest` entity, e.g., ruins, shrines, mines, battlefields, landmarks, inns, springs.
+- POIs are both **generated** and **hand-placed**. All are editable and pinnable, and named from the local namebase.
+- The editing UI belongs to Sub-project 3, but the data model and generation are part of this scope.
+
+### 10.9 Heraldry (Nice-to-Have)
+- Armoria-style coats of arms per state (tinctures, ordinaries, charges, shield shapes by culture).
+- Burgs inherit from their state's arms, with a kinship factor.
+
+### 10.10 Data Model Additions (Sketch)
+Illustrative only; final shapes are the builder's call within §4's authoritative-state and `pinned` contracts.
+```ts
+// WorldCells additions
+cultureId: Uint16Array;
+
+// New entities
+interface Culture { id; name; namebaseId; architecturalStyle; cultureType; expansionism; colorHex; originCellId; pinned }
+interface Religion { id; name; form; deities; centerSettlementId; expansionism; colorHex; isCult; pinned }
+interface Namebase { id; name; words: string[]; minLength; maxLength; repeatableLetters; stateSuffixRules }
+interface PointOfInterest { id; kind; name; lon; lat; cellId; generated: boolean; pinned }
+
+// Polity additions
+dominantCultureId; stateReligionId; coatOfArms?
+
+// Settlement additions
+cultureId; religionShares: Record<religionId, number>; // sums to 1.0
+techLevel (derived from institutions)
+
+// WorldGenerationParams additions
+polityCount; settlementCount: number | 'auto'; transportTech: { rail; airship; teleportation }
+```
+
+### 10.11 Testing Additions
+- Determinism: culture spread, religion compositions, namebase output and trade routes are byte-identical for the same seed and params.
+- Invariants: every land cell has a valid `cultureId`; every settlement's `religionShares` sums to `1.0`; auto/manual burg counts are reached within tolerance; trade-route upgrades only occur where flow volume justifies them; toggling a transport technology adds or removes only that technology's institutions and routes.
+
+### 10.12 Out of Scope (For Now)
+Diplomacy and wars, event zones (invasions, plagues, disasters), military units, history/timeline simulation, and meaningful (dictionary-based) languages.
+
+### 10.13 Research Suggestions (Not Yet Agreed)
+Surfaced while surveying FMG and other generators; recorded here for later discussion, not requirements:
+- Religion lineage and heresies seeded at the weak edges of a religion's reach (as FMG does).
+- Biome/climate preferences when placing culture origins (FMG's per-culture "sort" functions, e.g., island cultures on tropical coasts).
