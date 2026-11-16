@@ -53,8 +53,9 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 
 ```svelte
 <script lang="ts">
-  import { reactiveSlice } from '../lib/persistence/svelte.svelte';
-  import { panelPrefs } from '../lib/persistence/slices/panel-prefs';
+  // Illustrative paths: this component lives in packages/app/src/
+  import { reactiveSlice } from './lib/persistence/svelte.svelte';
+  import { panelPrefs } from './lib/persistence/slices/panel-prefs';
 
   const prefs = reactiveSlice(panelPrefs);
 </script>
@@ -64,5 +65,5 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 </button>
 ```
 
-- Read with `reactiveSlice(slice).current` (read-only, reactive). Call it once per component or module.
+- Read with `reactiveSlice(slice).current` (read-only, reactive). It subscribes only while an effect reads it and cleans up automatically, so it is safe in components and at module scope.
 - Write with `slice.set(...)` / `slice.update(...)`, never by assigning to `.current`.
