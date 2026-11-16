@@ -485,6 +485,8 @@ class PlanarRailGraphState {
   readonly nearRailCell: Uint8Array;
   readonly railRingDist: Uint8Array;
   readonly nearRailNodeCount: Uint8Array;
+  /** 1 for every mesh half-edge (u → v) whose edge {u, v} is in `edges`. */
+  readonly builtHalfEdge: Uint8Array;
   /** Built rail segments, indexed for the crossing test. */
   readonly segments: SegmentGrid;
   readonly nodeNeighbors = new Map<number, Set<number>>();
@@ -498,6 +500,7 @@ class PlanarRailGraphState {
     this.nearRailCell = new Uint8Array(state.mesh.cellCount);
     this.railRingDist = new Uint8Array(state.mesh.cellCount).fill(255);
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
+    this.builtHalfEdge = new Uint8Array(state.mesh.cellNeighborIds.length);
     this.segments = segmentGridForNodes(nodeNx, nodeNy, RAIL_SEGMENT_GRID_FACTOR, segmentsProperlyCross2D);
   }
 
@@ -533,6 +536,8 @@ class PlanarRailGraphState {
       const key = edgeKey(u, v);
       if (this.edges.has(key)) continue;
       this.edges.add(key);
+      this.markBuiltHalfEdges(u, v);
+      this.markBuiltHalfEdges(v, u);
       this.segments.add(this.nodeNx[u]!, this.nodeNy[u]!, this.nodeNx[v]!, this.nodeNy[v]!, u, v);
       let setU = this.nodeNeighbors.get(u);
       if (!setU) {
@@ -549,8 +554,17 @@ class PlanarRailGraphState {
     }
   }
 
-  wouldCrossExisting(u: number, v: number): boolean {
-    if (this.edges.has(edgeKey(u, v))) return false;
+  private markBuiltHalfEdges(u: number, v: number): void {
+    const { mesh } = this.state;
+    const e = mesh.cellNeighborOffsets[u + 1]!;
+    for (let he = mesh.cellNeighborOffsets[u]!; he < e; he++) {
+      if (mesh.cellNeighborIds[he] === v) this.builtHalfEdge[he] = 1;
+    }
+  }
+
+  /** Whether mesh half-edge `he` (u → v) would properly cross a built segment it does not share an end with. */
+  wouldCrossExisting(he: number, u: number, v: number): boolean {
+    if (this.builtHalfEdge[he] === 1) return false;
     return this.segments.crossesAny(this.nodeNx[u]!, this.nodeNy[u]!, this.nodeNx[v]!, this.nodeNy[v]!, u, v);
   }
 
@@ -723,7 +737,7 @@ function findEngineeredRailPath(
     const gradePenalty =
       1 + Math.pow(compSlope / 0.013, 2.1) + Math.pow(overRuling / 0.007, 3.2) * 0.65;
 
-    const isSharedEdge = railState.edges.has(edgeKey(u, v));
+    const isSharedEdge = railState.builtHalfEdge[he] === 1;
     if (isSharedEdge) {
       // Track, bridges, and earthworks are already built — pay operational haulage cost only!
       return (
@@ -783,7 +797,7 @@ function findEngineeredRailPath(
     if (vd === 0 || vd > maxValidCode) continue;
     const nb = mesh.cellNeighborIds[he]!;
     if (railState.violatesStationSector(startCell, nb)) continue;
-    if (railState.wouldCrossExisting(startCell, nb)) continue;
+    if (railState.wouldCrossExisting(he, startCell, nb)) continue;
     if (nb === goalCell && railState.violatesStationSector(goalCell, startCell)) continue;
 
     const stepCost = computeStepCost(he, startCell, nb, 0);
@@ -827,7 +841,7 @@ function findEngineeredRailPath(
     const v1x = nodeNx[cur]! - nodeNx[prev]!;
     const v1y = nodeNy[cur]! - nodeNy[prev]!;
     const l1 = Math.hypot(v1x, v1y);
-    const inShared = railState.edges.has(edgeKey(prev, cur));
+    const inShared = railState.builtHalfEdge[heIn] === 1;
 
     const s = mesh.cellNeighborOffsets[cur]!;
     const e = mesh.cellNeighborOffsets[cur + 1]!;
@@ -837,7 +851,7 @@ function findEngineeredRailPath(
       const nb = mesh.cellNeighborIds[heOut]!;
       if (nb === prev) continue;
 
-      const outShared = railState.edges.has(edgeKey(cur, nb));
+      const outShared = railState.builtHalfEdge[heOut] === 1;
 
       // Ban multi-hundred-mile mountain tunnels: a >1650m base-tunnel saddle may NEVER span consecutive unshared cells!
       if (
@@ -904,7 +918,7 @@ function findEngineeredRailPath(
       if (nb === goalCell && !outShared && railState.violatesStationSector(goalCell, cur)) {
         continue;
       }
-      if (railState.wouldCrossExisting(cur, nb)) continue;
+      if (railState.wouldCrossExisting(heOut, cur, nb)) continue;
 
       const turnAngleRad = Math.acos(cosTurn);
       const tentativeG = curG + computeStepCost(heOut, cur, nb, turnAngleRad);
