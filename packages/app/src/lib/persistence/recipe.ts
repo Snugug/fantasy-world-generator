@@ -75,6 +75,20 @@ export function recordPipelineRequest(
   return { base: recipe.base, edits: [...recipe.edits, toEdit(req)] };
 }
 
+/**
+ * What retrying the failed request `last` posts. A failed edit is reposted as is and
+ * not recorded again: it joined the recipe when it was first posted. Null means retry
+ * with a full generate (nothing to retry, a failed generate, or a rotate, which is
+ * relative and so is retried as a generate with the target settings).
+ */
+export function retryRequest(
+  last: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null,
+): { req: PipelineRequestBody; record: false } | null {
+  if (!last || last.type === 'generate' || last.type === 'rotate') return null;
+  const { requestId: _ignored, ...req } = last;
+  return { req, record: false };
+}
+
 /** The settings the world has after applying `edits` to `base`. */
 function settingsAfter(base: WorldSettings, edits: readonly RecipeEdit[]): WorldSettings {
   const s = { ...base };

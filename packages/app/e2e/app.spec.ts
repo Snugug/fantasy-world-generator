@@ -185,7 +185,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     [820, 380],
     [900, 460],
     [980, 300],
-  ]) {
+  ] as [number, number][]) {
     await page.mouse.move(mx, my);
     await page.waitForTimeout(35);
     const hasSettlement = (await page.locator('[data-testid="inspector-settlement"]').count()) > 0;

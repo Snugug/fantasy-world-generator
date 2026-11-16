@@ -59,7 +59,12 @@ import {
   worldRecipeSlice,
   worldSettingsSlice,
 } from './persistence/slices/index.js';
-import { generateRequestFor, planRestore, recordPipelineRequest } from './persistence/recipe.js';
+import {
+  generateRequestFor,
+  planRestore,
+  recordPipelineRequest,
+  retryRequest,
+} from './persistence/recipe.js';
 import {
   loadStyleWithOverrides,
   mirrorStudioToSlices,
@@ -412,14 +417,12 @@ export class WorldStudioStore {
 
   /** Re-posts the last pipeline request (after an error). */
   retryGeneration(): void {
-    const last = this.lastPipelineRequest;
-    // Rotation is relative, so a failed rotate is retried as a full generate with the target params.
-    if (!last || last.type === 'generate' || last.type === 'rotate') {
+    const retry = retryRequest(this.lastPipelineRequest);
+    if (!retry) {
       this.generate();
       return;
     }
-    const { requestId: _ignored, ...req } = last;
-    this.postPipeline(req);
+    this.postPipeline(retry.req, retry.record);
   }
 
   /** Hides a failed loading overlay without retrying. */

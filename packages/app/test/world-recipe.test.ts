@@ -4,6 +4,7 @@ import {
   generateRequestFor,
   planRestore,
   recordPipelineRequest,
+  retryRequest,
 } from '../src/lib/persistence/recipe';
 import {
   isWorldRecipe,
@@ -86,6 +87,25 @@ describe('recordPipelineRequest', () => {
     };
     expect(isWorldRecipe(full)).toBe(true);
     expect(recordPipelineRequest(full, { type: 'rotate', quarterTurnsCw: 1 }, s)).toBeNull();
+  });
+});
+
+describe('retryRequest', () => {
+  it('a retried edit is reposted unrecorded, so the recipe holds it once', () => {
+    const s = base();
+    const edit = { type: 'rescale', mapWidthKm: 6000 } as const;
+    // First post records the edit; the worker then fails it.
+    let recipe = recordPipelineRequest({ base: s, edits: [] }, edit, s);
+    const retry = retryRequest({ ...edit, requestId: 5 });
+    expect(retry).toEqual({ req: edit, record: false });
+    if (retry?.record) recipe = recordPipelineRequest(recipe, retry.req, s);
+    expect(recipe?.edits).toEqual([edit]);
+  });
+
+  it('a failed generate or rotate (or nothing) is retried as a full generate', () => {
+    expect(retryRequest(null)).toBeNull();
+    expect(retryRequest({ ...generateReq(base()), requestId: 1 })).toBeNull();
+    expect(retryRequest({ type: 'rotate', quarterTurnsCw: 1, requestId: 2 })).toBeNull();
   });
 });
 
