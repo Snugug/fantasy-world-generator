@@ -444,3 +444,112 @@ pnpm --filter @fantasy-maps/app build && pnpm --filter @fantasy-maps/app preview
 #   performance.getEntriesByType('mark').filter(m => m.name.startsWith('fm:'))
 #   performance.getEntriesByType('measure').filter(m => m.name.startsWith('fm:stage:'))
 ```
+
+## After (Task 13): final browser measurements
+
+### Method
+
+Same as the baseline: `pnpm --filter @fantasy-maps/app build` (via `pnpm build`), `vite preview` on
+:4173, Chrome 157 desktop 1440×900 through the DevTools MCP, isolated browser context, no
+throttling, `fantasy-maps-studio` IndexedDB deleted by an init script before every cold load (each
+run shows a full generate, so no restore was involved). 5 cold loads, medians. Before measuring,
+`pnpm test` (249 tests, golden hashes included) and `pnpm test:e2e` (8 tests) had passed and no
+other test run of this repo was active. Another session's dev server was open on :4317 and run 1
+(quiet) is visibly faster than runs 2–5 (routes-economies 3287 ms vs 4468–5099 ms); the load
+average was 4.9 at the end. The medians include that noise, so they are conservative.
+
+### Cold load, desktop (5 runs, ms from navigation start)
+
+| Metric | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 | Baseline median | **After median** |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `fm:boot` | 39 | 34 | 37 | 35 | 39 | 45 | **37** |
+| `fm:hydrated` | 41 | 37 | 43 | 40 | 45 | 59 | **41** |
+| `fm:mounted` | 60 | 48 | 54 | 51 | 61 | 446 | **54** |
+| `fm:generate-posted` | 46 | 40 | 46 | 43 | 50 | 582 | **46** |
+| `fm:worker-ready` | 88 | 68 | 75 | 72 | 77 | 635 (generate-posted + worker boot 53) | **75** |
+| `fm:generated` | 4739 | 6038 | 6211 | 6874 | 6471 | 23128 | **6211** |
+| **`fm:first-tiles` (time to map)** | 5636 | 7343 | 7526 | 8209 | 7712 | 23950 | **7526** |
+| first-contentful-paint | 132 | 112 | 120 | 124 | 120 | 672 | **120** |
+
+### Per-stage durations (browser, worker-measured ms)
+
+| Stage | Runs | Baseline median | **After median** |
+|---|---|---:|---:|
+| mesh | 211, 226, 234, 223, 205 | 413 | **223** |
+| topology | 212, 205, 243, 208, 248 | 385 | **212** |
+| climate-hydrology | 208, 228, 219, 199, 246 | 415 | **219** |
+| biomes | 9, 13, 11, 11, 15 | 21 | **11** |
+| settlements-polities | 61, 68, 75, 75, 66 | 120 | **68** |
+| **routes-economies** | 3287, 4478, 4468, 5099, 4581 | 19873 | **4478** |
+| tile-pipeline | 516, 575, 694, 731, 823 | 552 | **694** |
+| spatial-index | 137, 167, 183, 245, 202 | 166 | **183** |
+| first-tiles (`first-tiles` − `generated`) | 897, 1305, 1315, 1335, 1241 | 822 | **1305** |
+| climate (9-edit restore, 5 samples) | 142, 112, 96, 93, 92 | 181 | **96** |
+| remap (9-edit restore, 4 samples) | 48, 29, 28, 27 | 54 | **28** |
+
+The mesh … settlements stages are about 45% faster than the baseline's browser numbers even though
+Task 12 did not touch them: the baseline browser runs were taken while parallel vitest runs loaded
+the machine, this window had none of those. The tile-pipeline, spatial-index and first-tiles
+stages are slower than the baseline's medians (they are code Task 12 did not change), and both
+are within this window's run-to-run spread; their share of time to map has grown because the generator stages shrank. All 11
+values are now `DEFAULT_STAGE_WEIGHTS_MS` in `packages/app/src/lib/loading-progress.ts`.
+
+### Restore with replay (9 edits: 5 climate, 4 rotations; 3 reloads, ms)
+
+| Metric | Run 1 | Run 2 | Run 3 | **Median** | Baseline (1 run) |
+|---|---:|---:|---:|---:|---:|
+| routes-economies end | 3288 | 4434 | 6929 | | 20085 |
+| `fm:generated` | 4438 | 6655 | 8662 | **6655** | 25175 |
+| `fm:first-tiles` | 5068 | 7629 | 9709 | **7629** | 25656 |
+| replay cost (`generated` − routes end) | 1150 | 2221 | 1733 | **1733** | 5090 |
+| `first-tiles` − routes end | 1780 | 3195 | 2780 | **2780** | 5571 |
+
+Run 3 shows `routes-economies` ending at 6.9 s, the machine was busy. Every restore ran exactly
+1 `tile-pipeline` build (checked on run 3 with 9 replayed edit stage entries). Run 1 (quiet):
+the 9 edits cost 5 × climate (142, 112, 96, 93, 92) + 4 × remap (48, 29, 28, 27) ms, then one
+tile-pipeline (373) and one spatial-index (105) build. The restored session showed the edited
+climate (`subtropical-south`) in the panel.
+
+### Slow 4G, cold context (3 runs, fresh isolated context each)
+
+| Metric (ms) | Run 1 | Run 2 | Run 3 | **Median** | Task 11 "after" |
+|---|---:|---:|---:|---:|---:|
+| `fm:boot` (main chunk ran) | 1553 | 1540 | 1547 | **1547** | 1582 (no preload) |
+| `fm:worker-ready` | 2744 | 2697 | 2706 | **2706** | 2963 (no preload) |
+| first-contentful-paint | 1692 | 1644 | 1644 | **1644** | 1872 |
+| icon font (4.6 kB subset) loaded | n/a | 2249 | 2264 | **≈2256** | 2484 |
+| `fm:first-tiles` | 7602 | 6785 | 8750 | **7602** | n/a |
+
+The icon font is the 4.6 kB subset (baseline 333 kB, loaded at 2.42–4.82 s depending on the
+measurement). Slow 4G time to map is 7.6 s, about 1.5 s above desktop: the extra time is the
+worker and main chunk download: generation cannot start until the worker is running at ≈2.7 s.
+
+### Summary: before → after
+
+| Path | Before (baseline) | After (Task 13) |
+|---|---:|---:|
+| **Time to map, cold desktop (`fm:first-tiles`, median of 5)** | **23.95 s** | **7.53 s** (−69%) |
+| `fm:generated` | 23.13 s | 6.21 s |
+| routes-economies | 19.87 s | 4.48 s |
+| generation start (`fm:generate-posted`) | 582 ms | 46 ms |
+| first-contentful-paint | 672 ms | 120 ms |
+| restore, 9 edits (`fm:first-tiles`) | 25.66 s (replay 5.09 s) | 7.63 s (replay 1.73 s) |
+| Slow 4G: worker running / icon font loaded | 2963 ms (Task 11 baseline) / 4.8 s | 2706 ms / ≈2.26 s |
+| main chunk (gzip) | 77.2 kB | 59.8 kB |
+
+The Task 12 estimate was 11–13 s time to map; the measured 7.5 s is better, partly because the
+machine was less loaded than during the baseline. Compared with the quietest run alone (run 1:
+5.64 s), the gain is 4.2×. routes-economies is still the largest stage (59% of time to map) but
+no longer dominant; tile-pipeline + spatial-index + first-tiles (≈2.2 s, 29%) are now the next
+cost if more work is wanted.
+
+### Visual check (Chrome, desktop)
+
+Screenshots are in `.superpowers/sdd/2026-11-16-session-persistence-and-loading/`:
+`task-13-fresh-overlay.png` (full "Forging your world" overlay, 56%, atlas panel dimmed behind),
+`task-13-fresh-map.png` (map, panel and telemetry after load, overlay gone),
+`task-13-climate-compact-overlay.png` (compact "Redrawing the map" overlay after changing the
+latitude band; the panel stays usable),
+`task-13-reload-restoring.png` and `task-13-reload-restored.png` (reload with the atlas collapsed
+and the tropical climate: the panel is collapsed in every animation frame sampled during load,
+and the restored map and tropical-desert telemetry match the edited state).

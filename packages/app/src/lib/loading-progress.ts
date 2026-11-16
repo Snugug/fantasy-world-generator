@@ -30,20 +30,19 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
 
 // Measured medians (ms) of 5 cold loads of the default 32k-cell world, production build,
 // desktop Chrome (docs/perf/2026-11-16-load-audit.md). climate/remap: medians of in-app edits.
-// Generator stages (mesh … routes-economies) are those browser medians scaled by the node bench
-// ratio after/before Task 12 per stage ("After Task 12" in the audit); app stages are unchanged.
+// All values are browser medians measured after Tasks 11 and 12 ("After (Task 13)" in the audit).
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 372,
-  topology: 338,
-  'climate-hydrology': 374,
-  biomes: 21,
-  'settlements-polities': 132,
-  'routes-economies': 3267,
-  remap: 54,
-  climate: 181,
-  'tile-pipeline': 552,
-  'spatial-index': 166,
-  'first-tiles': 822,
+  mesh: 223,
+  topology: 212,
+  'climate-hydrology': 219,
+  biomes: 11,
+  'settlements-polities': 68,
+  'routes-economies': 4478,
+  remap: 28,
+  climate: 96,
+  'tile-pipeline': 694,
+  'spatial-index': 183,
+  'first-tiles': 1305,
 };
 
 // Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).
