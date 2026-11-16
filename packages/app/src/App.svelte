@@ -9,28 +9,34 @@
   import { WorldStudioStore } from './lib/worldStore.svelte.js';
 
   const store = new WorldStudioStore();
+
+  // The full (generate) loading overlay is modal: the studio behind it is inert. The
+  // compact overlay of an in-place edit is not.
+  const studioInert = $derived(store.progress?.mode === 'generate');
 </script>
 
 <main class="studio-shell">
-  <MapViewport {store} />
+  <div class="studio-content" data-testid="studio-content" inert={studioInert}>
+    <MapViewport {store} />
 
-  <div class="left-rail">
-    <div data-testid="left-dock" class="left-dock studio-scroller">
-      <GeneratorPanel {store} />
+    <div class="left-rail">
+      <div data-testid="left-dock" class="left-dock studio-scroller">
+        <GeneratorPanel {store} />
+      </div>
+
+      <div data-testid="bottom-left-hud" class="bottom-left-hud">
+        <FeatureInspector {store} />
+        <ScaleHud {store} />
+      </div>
     </div>
 
-    <div data-testid="bottom-left-hud" class="bottom-left-hud">
-      <FeatureInspector {store} />
-      <ScaleHud {store} />
+    <div data-testid="top-right-dock" class="top-right-dock">
+      <BiomeInfoPopover {store} />
     </div>
-  </div>
 
-  <div data-testid="top-right-dock" class="top-right-dock">
-    <BiomeInfoPopover />
-  </div>
-
-  <div data-testid="bottom-right-dock" class="bottom-right-dock">
-    <StyleAndLayersPanel {store} />
+    <div data-testid="bottom-right-dock" class="bottom-right-dock">
+      <StyleAndLayersPanel {store} />
+    </div>
   </div>
 
   <LoadingOverlay {store} />
@@ -42,6 +48,11 @@
     width: 100vw;
     height: 100vh;
     overflow: hidden;
+  }
+
+  /* Wrapper only so the studio can be made inert; it adds no box. */
+  .studio-content {
+    display: contents;
   }
 
   .left-rail {

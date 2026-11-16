@@ -28,7 +28,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 });
 ```
 
-2. Add `import './<feature>';` to `slices/index.ts`. Slices must be defined at module top level and imported there so they register before `registry.hydrate()` in `main.ts`. Defining a duplicate key throws.
+2. Add `import './<feature>';` to `slices/index.ts`. Slices must be defined at module top level and imported there so they register before `registry.hydrate()` in `main.ts`; a slice defined after hydrate keeps its defaults and logs a one-time warning. Defining a duplicate key throws.
 
 ## Rules
 

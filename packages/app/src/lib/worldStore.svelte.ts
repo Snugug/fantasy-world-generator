@@ -17,7 +17,6 @@ import {
   type TileCoord,
 } from '@fantasy-maps/core';
 import {
-  BUILT_IN_STYLES,
   CLEAN_ATLAS_STYLE,
   MapRenderer,
   type MapStyleSpec,
@@ -67,6 +66,7 @@ import {
   planRestore,
   recordPipelineRequest,
   retryRequest,
+  type PipelineRequestBody,
 } from './persistence/recipe.js';
 import {
   loadStyleWithOverrides,
@@ -74,8 +74,6 @@ import {
   recordLayerVisibility,
   worldSettingsOf,
 } from './persistence/studio-session.svelte.js';
-
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export class WorldStudioStore {
   readonly aspectPresets = MAP_ASPECT_PRESETS;
@@ -414,7 +412,7 @@ export class WorldStudioStore {
 
   /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
   private postPipeline(
-    req: DistributiveOmit<Extract<WorkerRequest, { type: WorkerGenerationMode }>, 'requestId'>,
+    req: PipelineRequestBody,
     record = true,
   ): void {
     if (record) {

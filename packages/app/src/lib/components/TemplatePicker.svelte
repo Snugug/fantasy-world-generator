@@ -85,24 +85,34 @@
     }
   }
 
-  // Both popovers are popover="auto", so only one can be open. This restores
-  // after BiomeInfoPopover's onMount (microtask) and so wins if both were saved open.
-  onMount(() => {
-    if (!uiPanelsSlice.value.templatePickerOpen) return;
+  // Restore a saved-open picker once loading is over: popovers sit in the top layer, above
+  // the loading backdrop. Both popovers are popover="auto", so only one can be open; this
+  // restores after BiomeInfoPopover's (microtask) and so wins if both were saved open.
+  // A restore does not move focus.
+  let restorePending = uiPanelsSlice.value.templatePickerOpen;
+  let restoring = false;
+  $effect(() => {
+    if (!restorePending || store.progress !== null || !popoverEl) return;
+    restorePending = false;
+    const el = popoverEl;
     queueMicrotask(() => {
-      if (popoverEl && !popoverEl.matches(':popover-open')) popoverEl.showPopover();
+      if (el.matches(':popover-open')) return;
+      restoring = true;
+      el.showPopover();
     });
   });
 
   function onPopoverToggle(e: Event) {
     const nextOpen = (e as ToggleEvent).newState === 'open';
+    const restored = restoring;
+    restoring = false;
     open = nextOpen;
     if (uiPanelsSlice.value.templatePickerOpen !== nextOpen) {
       uiPanelsSlice.update((p) => {
         p.templatePickerOpen = nextOpen;
       });
     }
-    if (nextOpen) {
+    if (nextOpen && !restored) {
       focusedIndex = activeIndex;
       requestAnimationFrame(() => focusOptionAt(activeIndex));
     }

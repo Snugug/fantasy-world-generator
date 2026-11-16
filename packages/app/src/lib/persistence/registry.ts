@@ -30,6 +30,8 @@ interface SliceInternal {
 export class SliceRegistry {
   private slices = new Map<string, SliceInternal>();
   private warned = false;
+  private hydrateStarted = false;
+  private warnedLateDefine = false;
   /** Pending hydrate; slice writes wait on it so stored data is never clobbered. */
   private gate: Promise<void> | null = null;
 
@@ -43,6 +45,12 @@ export class SliceRegistry {
 
   define<T>(def: SliceDefinition<T>): PersistedSlice<T> {
     if (this.slices.has(def.key)) throw new Error(`Duplicate persisted slice key: ${def.key}`);
+    if (this.hydrateStarted && !this.warnedLateDefine) {
+      this.warnedLateDefine = true;
+      console.warn(
+        `[persistence] slice "${def.key}" was defined after hydrate and will keep its defaults; import it from slices/index`,
+      );
+    }
 
     let value = def.defaults();
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -78,10 +86,11 @@ export class SliceRegistry {
     const set = (next: T): void => {
       value = next;
       touched = true;
-      notify();
+      // Schedule the save before notifying, so a throwing subscriber cannot skip it.
       dirty = true;
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => void flush(), def.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+      notify();
     };
 
     const slice: PersistedSlice<T> = {
@@ -135,6 +144,7 @@ export class SliceRegistry {
   }
 
   async hydrate(timeoutMs = 300): Promise<void> {
+    this.hydrateStarted = true;
     const keys = [...this.slices.keys()];
     if (keys.length === 0) return;
     let timedOut = false;

@@ -33,6 +33,12 @@
     return () => clearInterval(id);
   });
 
+  // Move focus to Retry when the error state appears; runs once per appearance of the button.
+  let retryEl: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    retryEl?.focus();
+  });
+
   function stageStatus(stage: LoadStage): keyof typeof STATUS_ICON {
     if (!progress) return 'pending';
     if (progress.done.has(stage)) return 'done';
@@ -100,6 +106,7 @@
             type="button"
             class="retry-btn"
             data-testid="loading-retry"
+            bind:this={retryEl}
             onclick={() => store.retryGeneration()}
           >
             <span class="material-symbols-outlined" aria-hidden="true">refresh</span>

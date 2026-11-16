@@ -1,15 +1,20 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { uiPanelsSlice } from '../persistence/slices/index.js';
   import { BIOME_GUIDE_ENTRIES } from '../studioHelpers.js';
+  import type { WorldStudioStore } from '../worldStore.svelte.js';
+
+  let { store }: { store: WorldStudioStore } = $props();
 
   let open = $state(false);
   let popoverEl: HTMLDivElement | undefined = $state();
 
-  onMount(() => {
-    if (uiPanelsSlice.value.biomeGuideOpen && !popoverEl?.matches(':popover-open')) {
-      popoverEl?.showPopover();
-    }
+  // Restore a saved-open guide once loading is over: popovers sit in the top layer,
+  // above the loading backdrop.
+  let restorePending = uiPanelsSlice.value.biomeGuideOpen;
+  $effect(() => {
+    if (!restorePending || store.progress !== null || !popoverEl) return;
+    restorePending = false;
+    if (!popoverEl.matches(':popover-open')) popoverEl.showPopover();
   });
 
   function onPopoverToggle(e: Event) {

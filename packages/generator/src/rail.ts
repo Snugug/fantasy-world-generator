@@ -386,6 +386,9 @@ function segmentsProperlyCross2D(
   return true;
 }
 
+/** Internal: exported only so tests can check the SegmentGrid contract (see segment-grid.ts). */
+export { segmentsProperlyCross2D as railSegmentsProperlyCross2D };
+
 interface HalfEdgeMetrics {
   origin: Int32Array;
   validDry: Uint8Array;

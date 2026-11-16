@@ -10,6 +10,17 @@ async function waitForWorld(page: Page): Promise<void> {
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
 }
 
+/**
+ * Whether the popover is open, checked atomically with the loading backdrop; null if the
+ * backdrop had already gone (nothing to check).
+ */
+async function popoverOpenWhileLoading(page: Page, testId: string): Promise<boolean | null> {
+  return page.evaluate((id) => {
+    if (!document.querySelector('[data-testid="loading-backdrop"]')) return null;
+    return document.querySelector(`[data-testid="${id}"]`)?.matches(':popover-open') ?? false;
+  }, testId);
+}
+
 test('restores panels, popover, units, style, overlays and world settings after reload', async ({
   page,
 }) => {
@@ -54,9 +65,10 @@ test('restores panels, popover, units, style, overlays and world settings after 
   // Let the 250ms debounced save land.
   await page.waitForTimeout(500);
   await page.reload();
-  await expect(page.getByTestId('world-summary')).toContainText('settlements', {
-    timeout: READY_TIMEOUT,
-  });
+  // A saved-open popover waits for the loading overlay: it would sit above the backdrop.
+  await expect(page.getByTestId('loading-backdrop')).toBeVisible();
+  expect(await popoverOpenWhileLoading(page, 'biome-info-popover')).not.toBe(true);
+  await waitForWorld(page);
 
   await expect(page.getByTestId('toggle-generator-panel')).toHaveAttribute(
     'aria-expanded',
@@ -154,12 +166,15 @@ test('loading overlay shows stages and progress then hides', async ({ page }) =>
   await expect(overlay.getByRole('list', { name: 'Loading stages' }).locator('li').first()).toBeVisible();
   await expect(overlay.locator('.current-stage')).toHaveText(/\S+/);
   await expect(overlay.locator('progress')).toHaveCount(1);
+  // The full overlay is modal.
+  await expect(page.getByTestId('studio-content')).toHaveAttribute('inert', '');
 
   await expect(page.getByTestId('world-summary')).toContainText('settlements', {
     timeout: READY_TIMEOUT,
   });
   await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
   await expect(page.getByTestId('loading-backdrop')).toHaveCount(0);
+  await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert');
 });
 
 test('compact overlay on climate change', async ({ page }) => {
@@ -173,6 +188,8 @@ test('compact overlay on climate change', async ({ page }) => {
   await expect(overlay).toBeVisible({ timeout: 15_000 });
   await expect(overlay).toHaveAttribute('data-mode', 'recomputeClimate');
   await expect(page.getByTestId('loading-backdrop')).toHaveCount(0);
+  // The compact overlay leaves the studio usable.
+  await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert');
 
   await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
@@ -194,12 +211,66 @@ test('a worker that fails to load shows the error state, and Retry recovers', as
   await expect(retry).toBeVisible({ timeout: READY_TIMEOUT });
   await expect(overlay.locator('.error-message')).toContainText('world worker');
   expect(aborted).toBe(true);
+  // Focus moves to Retry, the studio stays inert, and the overlay is the only alert.
+  await expect(retry).toBeFocused();
+  await expect(page.getByTestId('studio-content')).toHaveAttribute('inert', '');
+  await expect(page.locator('.error-banner')).toHaveCount(0);
 
   await retry.click();
   await expect(page.getByTestId('world-summary')).toContainText('settlements', {
     timeout: READY_TIMEOUT,
   });
   await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
+});
+
+test('a saved-open template picker reopens after loading without taking focus', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await waitForWorld(page);
+
+  const listbox = page.getByTestId('template-picker-listbox');
+  await page.getByTestId('template-picker-trigger').click();
+  await expect(listbox).toBeVisible();
+  // Let the 250ms debounced save land.
+  await page.waitForTimeout(500);
+  await page.reload();
+
+  await expect(page.getByTestId('loading-backdrop')).toBeVisible();
+  expect(await popoverOpenWhileLoading(page, 'template-picker-listbox')).not.toBe(true);
+  await waitForWorld(page);
+  await expect(listbox).toBeVisible();
+  // Give a deferred focus move (rAF) time to happen before checking it did not.
+  await page.waitForTimeout(300);
+  expect(
+    await listbox.evaluate((el) => el.contains(document.activeElement)),
+  ).toBe(false);
+});
+
+test('a typed but uncommitted seed is not saved', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await waitForWorld(page);
+
+  const seed = page.getByTestId('seed-input');
+  await expect(seed).toHaveValue('2026');
+  await seed.fill('4242'); // input events only: no blur, no Enter
+  // Let a 250ms debounced save land, if one was (wrongly) scheduled.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await waitForWorld(page);
+
+  await expect(seed).toHaveValue('2026');
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '2026');
+
+  // Committing with Enter still generates and saves.
+  await seed.fill('4242');
+  await seed.press('Enter');
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '4242', {
+    timeout: READY_TIMEOUT,
+  });
+  await expect(seed).toHaveValue('4242');
 });
 
 const IDB_FAILURES: { name: string; init: () => void }[] = [

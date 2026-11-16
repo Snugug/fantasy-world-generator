@@ -41,10 +41,21 @@
     return { preset, w, h, badge };
   }
 
+  // What the user has typed but not committed (blur/Enter). Kept out of the store so an
+  // uncommitted seed is never persisted or used for generation.
+  let seedDraft = $state<string | null>(null);
+
+  function commitSeedDraft() {
+    if (seedDraft === null) return;
+    store.worldSeed = Number(seedDraft);
+    seedDraft = null;
+    store.commitSeed();
+  }
+
   function onSeedKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter' && !store.seedLocked) {
       e.preventDefault();
-      store.commitSeed();
+      commitSeedDraft();
     }
   }
 </script>
@@ -78,9 +89,10 @@
               type="number"
               class="field-input seed-input tabular"
               disabled={store.seedLocked}
-              bind:value={store.worldSeed}
+              value={seedDraft ?? store.worldSeed}
+              oninput={(e) => (seedDraft = e.currentTarget.value)}
               onkeydown={onSeedKeydown}
-              onchange={() => store.commitSeed()}
+              onchange={commitSeedDraft}
             />
             <button
               type="button"
@@ -215,7 +227,8 @@
         </div>
       </div>
 
-      {#if store.errorMessage}
+      <!-- The loading overlay shows the error while it is up; one alert at a time. -->
+      {#if store.errorMessage && !store.progress?.error}
         <div class="error-banner" role="alert">{store.errorMessage}</div>
       {/if}
 

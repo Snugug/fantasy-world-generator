@@ -212,6 +212,30 @@ describe('SliceRegistry', () => {
     expect(error).toHaveBeenCalled();
   });
 
+  it('a throwing subscriber on set does not stop the value being persisted', async () => {
+    const backend = new MemoryBackend();
+    const slice = new SliceRegistry(backend).define(def);
+    slice.subscribe(() => {
+      throw new Error('boom');
+    });
+    expect(() => slice.set({ n: 4 })).toThrow('boom');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(backend.records.get('prefs')?.value).toEqual({ n: 4 });
+  });
+
+  it('warns once when a slice is defined after hydrate has run', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reg = new SliceRegistry(new MemoryBackend());
+    reg.define(def);
+    await reg.hydrate();
+    expect(warn).not.toHaveBeenCalled();
+    reg.define({ ...def, key: 'late-a' });
+    reg.define({ ...def, key: 'late-b' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('[persistence]');
+    expect(warn.mock.calls[0].join(' ')).toContain('late-a');
+  });
+
   it('flushAll issues the backend write synchronously when a debounced value is pending', () => {
     // pagehide handlers cannot await: the write must start inside the handler.
     const backend = new MemoryBackend();

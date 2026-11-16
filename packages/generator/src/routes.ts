@@ -495,6 +495,9 @@ function segmentsProperlyCross2D(
   return (o1 > 0) !== (o2 > 0) && (o3 > 0) !== (o4 > 0);
 }
 
+/** Internal: exported only so tests can check the SegmentGrid contract (see segment-grid.ts). */
+export { segmentsProperlyCross2D as roadSegmentsProperlyCross2D };
+
 class PlanarRoadGraphState {
   readonly edges = new Set<string>();
   readonly nodes = new Set<number>();
