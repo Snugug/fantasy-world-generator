@@ -67,3 +67,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 
 - Read with `reactiveSlice(slice).current` (read-only, reactive). It subscribes only while an effect reads it and cleans up automatically, so it is safe in components and at module scope.
 - Write with `slice.set(...)` / `slice.update(...)`, never by assigning to `.current`.
+
+## Pending migration: `world.settings.settlementCount`
+
+Once Wave 0 lands, `settlementCount` must also accept `'auto'`. Do that by bumping the `world.settings` slice to `version: 2`, widening `isWorldSettings`, and adding a `migrate(stored, 1)` that returns the stored v1 value unchanged (numbers stay valid). Not implemented yet.
