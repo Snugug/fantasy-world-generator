@@ -31,6 +31,7 @@ export * from './climate.js';
 export * from './hydrology.js';
 export * from './biomes.js';
 export * from './polities.js';
+export * from './rail.js';
 export * from './routes.js';
 export * from './settlement-ontology.js';
 

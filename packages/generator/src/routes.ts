@@ -12,7 +12,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
-import { scoreCellHabitability } from './polities.js';
+import { generateEngineeredRailRoutes } from './rail.js';
 import { sampleCentripetalCatmullRomSpans, type Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -630,100 +630,6 @@ function shortestLandNetworkDistance(
   return Infinity;
 }
 
-function findRailPath(
-  state: WorldState,
-  startCell: number,
-  goalCell: number,
-  existingRailEdges: Set<string>,
-  riverThreshold: number,
-): number[] | null {
-  const { meta, mesh, cells } = state;
-  if (!isDryLandCell(state, startCell) || !isDryLandCell(state, goalCell)) return null;
-  if (startCell === goalCell) return null;
-
-  const n = mesh.cellCount;
-  const gScore = new Float64Array(n);
-  gScore.fill(Infinity);
-  const cameFrom = new Int32Array(n);
-  cameFrom.fill(-1);
-  const closed = new Uint8Array(n);
-
-  gScore[startCell] = 0;
-  const open = new MinHeap();
-  open.push(startCell, 0);
-
-  const goalLon = mesh.cellLon[goalCell]!;
-  const goalLat = mesh.cellLat[goalCell]!;
-
-  while (open.size > 0) {
-    const top = open.pop()!;
-    const cur = top.id;
-
-    if (cur === goalCell) {
-      const path = [goalCell];
-      let step = goalCell;
-      while (cameFrom[step] !== -1) {
-        step = cameFrom[step]!;
-        path.push(step);
-      }
-      path.reverse();
-      return path;
-    }
-
-    if (closed[cur]) continue;
-    closed[cur] = 1;
-
-    const curG = gScore[cur]!;
-    const s = mesh.cellNeighborOffsets[cur]!;
-    const e = mesh.cellNeighborOffsets[cur + 1]!;
-
-    for (let i = s; i < e; i++) {
-      const nb = mesh.cellNeighborIds[i]!;
-      if (closed[nb]) continue;
-      if (!isDryLandCell(state, nb)) continue;
-      if (!getSharedVoronoiEdge(mesh, cur, nb)) continue;
-
-      const dist = haversineMeters(
-        mesh.cellLon[cur]!,
-        mesh.cellLat[cur]!,
-        mesh.cellLon[nb]!,
-        mesh.cellLat[nb]!,
-        meta.planetRadiusMeters,
-      );
-      const elev = Math.max(cells.elevationMeters[cur]!, cells.elevationMeters[nb]!);
-      const elevPenalty = elev > 650 ? 1 + Math.pow((elev - 650) / 260, 2.5) : 1.0;
-      const slope =
-        Math.abs(cells.elevationMeters[nb]! - cells.elevationMeters[cur]!) / Math.max(100, dist);
-      // Heavy quadratic grade penalty `1 + (slope * 18)^2` + valley corridor preference
-      const gradePenalty = (1 + Math.pow(slope * 18, 2)) * (1 + Math.pow(slope * 160, 2) * 0.35);
-      const valleyBonus =
-        cells.runoffFlux[nb]! > 3.5 && cells.runoffFlux[nb]! <= riverThreshold ? 0.84 : 1.0;
-      const bridgePenalty = cells.runoffFlux[nb]! > riverThreshold ? 2.6 : 1.0;
-      const edgeKey = cur < nb ? `${cur}:${nb}` : `${nb}:${cur}`;
-      const trunkDiscount = existingRailEdges.has(edgeKey) ? 0.25 : 1.0;
-
-      const tentativeG =
-        curG +
-        dist * elevPenalty * gradePenalty * valleyBonus * bridgePenalty * trunkDiscount;
-      if (tentativeG < gScore[nb]!) {
-        cameFrom[nb] = cur;
-        gScore[nb] = tentativeG;
-        const h =
-          haversineMeters(
-            mesh.cellLon[nb]!,
-            mesh.cellLat[nb]!,
-            goalLon,
-            goalLat,
-            meta.planetRadiusMeters,
-          ) * 0.2;
-        open.push(nb, tentativeG + h);
-      }
-    }
-  }
-
-  return null;
-}
-
 function buildBowedArcCoordinates(
   fromSettlement: Settlement,
   toSettlement: Settlement,
@@ -830,7 +736,6 @@ export function generateRoutes(state: WorldState): void {
 
   const existingRoadEdges = new Set<string>();
   const existingSeaEdges = new Set<string>();
-  const existingRailEdges = new Set<string>();
   const connectedPairs = new Set<string>();
   const landNetworkAdj = new Map<number, Array<{ to: number; dist: number }>>();
 
@@ -870,12 +775,6 @@ export function generateRoutes(state: WorldState): void {
         const u = r.cellPath[i]!;
         const v = r.cellPath[i + 1]!;
         existingSeaEdges.add(u < v ? `${u}:${v}` : `${v}:${u}`);
-      }
-    } else if (r.medium === 'rail') {
-      for (let i = 0; i < r.cellPath.length - 1; i++) {
-        const u = r.cellPath[i]!;
-        const v = r.cellPath[i + 1]!;
-        existingRailEdges.add(u < v ? `${u}:${v}` : `${v}:${u}`);
       }
     }
   }
@@ -1022,93 +921,19 @@ export function generateRoutes(state: WorldState): void {
     }
   }
 
-  // 3. Mainland Rail Network (`'rail'`, surface: null) with heavy grade penalty (`1 + (slope * 18)^2`)
-  const majorRailHubs = orderedSettlements.filter(
-    (s) => s.administrativeTier === 'capital' || s.administrativeTier === 'provincial',
+  // 3. Civil-Engineered Mainland Rail Network (`'rail'`, surface: null)
+  const pinnedRailRoutes = routes.filter((r) => r.medium === 'rail');
+  const synthesizedRails = generateEngineeredRailRoutes(
+    state,
+    orderedSettlements,
+    riverThreshold,
+    nextRouteId,
+    pinnedRailRoutes,
   );
-  const municipalCandidates = orderedSettlements
-    .filter((s) => s.administrativeTier === 'municipal')
-    .map((s) => {
-      const elev = cells.elevationMeters[s.cellId]!;
-      const miningBonus = elev > 480 ? 0.35 : 0;
-      const riverBonus = Math.min(0.35, cells.runoffFlux[s.cellId]! / 35);
-      const popScore = s.population > 500 ? s.population / 18_000 : 0;
-      return {
-        s,
-        score: scoreCellHabitability(state, s.cellId) + miningBonus + riverBonus + popScore,
-      };
-    })
-    .sort((x, y) => y.score - x.score || x.s.id - y.s.id)
-    .slice(0, 6)
-    .map((x) => x.s);
-
-  const railHubSet = new Set<number>([
-    ...majorRailHubs.map((s) => s.id),
-    ...municipalCandidates.map((s) => s.id),
-  ]);
-  if (railHubSet.size < 8) {
-    for (const s of orderedSettlements) {
-      if (railHubSet.size >= Math.min(8, orderedSettlements.length)) break;
-      railHubSet.add(s.id);
-    }
-  }
-  const railHubs = orderedSettlements.filter((s) => railHubSet.has(s.id));
-
-  let railRouteCount = 0;
-  const maxRailRoutes = 14;
-  for (let i = 0; i < railHubs.length && railRouteCount < maxRailRoutes; i++) {
-    const a = railHubs[i]!;
-    const candidates = railHubs
-      .filter((b) => b.id !== a.id)
-      .map((b) => ({
-        b,
-        dist: haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters),
-      }))
-      .sort((x, y) => x.dist - y.dist);
-
-    const maxHubLinks = a.administrativeTier === 'capital' ? 2 : 1;
-    let built = 0;
-
-    for (const { b } of candidates) {
-      if (built >= maxHubLinks || railRouteCount >= maxRailRoutes) break;
-      const railKey = pairKeyFor('rail', a.id, b.id);
-      if (connectedPairs.has(railKey)) {
-        built++;
-        continue;
-      }
-
-      const cellPath = findRailPath(state, a.cellId, b.cellId, existingRailEdges, riverThreshold);
-      if (!cellPath || cellPath.length < 2) continue;
-
-      for (let k = 0; k < cellPath.length - 1; k++) {
-        const u = cellPath[k]!;
-        const v = cellPath[k + 1]!;
-        existingRailEdges.add(u < v ? `${u}:${v}` : `${v}:${u}`);
-      }
-
-      const coords = buildSafeLandCoordinates(state, cellPath, a, b);
-      const samePolity = a.polityId > 0 && a.polityId === b.polityId;
-      routes.push({
-        id: nextRouteId++,
-        medium: 'rail',
-        surface: null,
-        cellPath: Uint32Array.from(cellPath),
-        coordinates: coords,
-        fromSettlementId: a.id,
-        toSettlementId: b.id,
-        traffic: {
-          trade: 0.9,
-          administrative: samePolity ? 0.8 : 0.25,
-          pilgrimage: 0.2,
-          military: 0.65,
-        },
-        pinned: false,
-      });
-
-      connectedPairs.add(railKey);
-      built++;
-      railRouteCount++;
-    }
+  for (const railRoute of synthesizedRails) {
+    routes.push(railRoute);
+    nextRouteId = Math.max(nextRouteId, railRoute.id + 1);
+    connectedPairs.add(pairKeyFor('rail', railRoute.fromSettlementId, railRoute.toSettlementId));
   }
 
   // 4. Airship Skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord)

@@ -1202,18 +1202,52 @@ export function buildWorldGeoJsonSources(
       };
     });
 
-  const railFeatures: GeoJSON.Feature[] = state.routes
-    .filter((r) => r.medium === 'rail')
-    .map((r) => ({
-      type: 'Feature',
-      id: r.id,
-      properties: {
-        category: 5,
-        scalarA: r.traffic.trade + r.traffic.administrative,
-        scalarB: 0,
-      },
-      geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
-    }));
+  const seenRailSegments = new Set<string>();
+  const quantPt = (p: Point2D): string =>
+    `${Math.round(p[0] * 1e5)}:${Math.round(p[1] * 1e5)}`;
+  const railFeatures: GeoJSON.Feature[] = [];
+  for (const r of state.routes) {
+    if (r.medium !== 'rail') continue;
+    const pts = flatCoordsToLine(r.coordinates);
+    if (pts.length < 2) continue;
+    const scalarA = r.traffic.trade + r.traffic.administrative;
+    let run: Array<Point2D> = [];
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      const ka = quantPt(a);
+      const kb = quantPt(b);
+      if (ka === kb) continue;
+      const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      if (seenRailSegments.has(segKey)) {
+        if (run.length >= 2) {
+          railFeatures.push({
+            type: 'Feature',
+            id: r.id,
+            properties: { category: 5, scalarA, scalarB: 0 },
+            geometry: { type: 'LineString', coordinates: run },
+          });
+        }
+        run = [];
+      } else {
+        seenRailSegments.add(segKey);
+        if (run.length === 0) {
+          run.push(a, b);
+        } else {
+          run.push(b);
+        }
+      }
+    }
+    if (run.length >= 2) {
+      railFeatures.push({
+        type: 'Feature',
+        id: r.id,
+        properties: { category: 5, scalarA, scalarB: 0 },
+        geometry: { type: 'LineString', coordinates: run },
+      });
+    }
+  }
 
   const airshipFeatures: GeoJSON.Feature[] = state.routes
     .filter((r) => r.medium === 'airship')

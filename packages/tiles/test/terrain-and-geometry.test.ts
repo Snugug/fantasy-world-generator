@@ -598,5 +598,20 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     }
     expect(teleCategories.has(7)).toBe(true);
     expect(teleCategories.has(8)).toBe(true);
+
+    // Verify deduplication of shared physical rail segments so sleeper cross-ties never overdraw out-of-phase
+    const seenGeoRailSegs = new Set<string>();
+    const qPt = (p: number[]) => `${Math.round(p[0]! * 1e5)}:${Math.round(p[1]! * 1e5)}`;
+    for (const f of sources.rails.features) {
+      const line = (f.geometry as GeoJSON.LineString).coordinates;
+      for (let i = 0; i < line.length - 1; i++) {
+        const ka = qPt(line[i]!);
+        const kb = qPt(line[i + 1]!);
+        if (ka === kb) continue;
+        const sk = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+        expect(seenGeoRailSegs.has(sk)).toBe(false);
+        seenGeoRailSegs.add(sk);
+      }
+    }
   });
 });
