@@ -405,7 +405,7 @@ Adapted from Azgaar's MIT dual-mesh algorithms into deterministic, pure TypeScri
      - `institutions[]` (e.g., capitals spawn regime-appropriate seats like `palace` or `parliament` + `chancellery`/`treasury`/`mint`/`barracks`; polytheistic/theocratic centers spawn `temple` + `dispersed` `shrine`s; scholarly centers spawn `university`/`library`/`arcane-spire`; gateways/ports spawn `portal` `customs-house`/`caravanserai`/`harbor`).
      - `physicalForm` (`wallTopology` + `terrainFeatures` detected from local elevation bluffs, river crossings, islands, and bays).
      - `wards[]` partitioned across `enclosureRank` and `WealthStratum` (producing realistic inner-to-extramural wealth gradients), plus a physical `boundaryPolygon` scaled to population density and terrain constraints.
-   - **Revised 2026-11-16 (see §10.6):** Routes are no longer built entirely before the economy. Stage 5 becomes King's Roads → production/demand → goods-flow trade routes → economy/ontology synthesis from resulting throughput, iterated a small fixed number of passes.
+   - **Revised 2026-11-16 (see §10.6):** Commodity production profiles already precede routing, and King's Roads already exist. The remaining change is to add demand and goods-flow trade routes: King's Roads → production/demand → goods-flow trade routes → economy/ontology synthesis from resulting throughput, iterated a small fixed number of passes.
 
 ---
 
@@ -585,16 +585,20 @@ These requirements extend the spec above. They will be divided into implementati
 - The composition drives religious institutions (e.g., temples/shrines per faith with `tag` = religion/deity) and sacred ward placement. A 60/30/10 city has institutions and quarters to match.
 
 ### 10.6 Economy & Two-Tier Roads
-- **Resources come from the land.** Each cell yields goods from its biome, terrain, minerals, coast and rivers (e.g., grain, timber, ore, stone, fish, salt, wool).
-- **Settlements produce and consume.** Production comes from the hinterland plus crafts/institutions. Demand comes from population and wealth. The result is a surplus or deficit per good.
-- **Roads are built in two tiers:**
-  1. **King's Roads:** the core state network connecting major population centres. This is roughly what `routes.ts` does today.
-  2. **Trade routes:** goods flow from surplus to deficit over the existing network plus the cost of building new road. A producer's volume can justify adding or upgrading a road to a settlement that its size alone would not warrant (e.g., a small town that is the region's main timber producer gets a paved road). Includes river and sea trade.
-- **Trade throughput feeds the economy.** It drives each settlement's `prosperity`, `wealthShares`, `sectors`, institutions (customs houses, warehouses, caravanserais, markets) and wards. Break-of-bulk points (ports, confluences, crossings, junctions) grow richer and larger.
-- **Generation order changes.** Settlement placement, King's Roads, economy and trade routes iterate a small fixed number of passes instead of routes being built first. This revises §5 Stage 5.
+**Already implemented** (commits `e2edb39`, `6b875dd`, `2eefde5`):
+- `computeSettlementCommodityProfiles` (`rail.ts`) scores each settlement's 2-ring hinterland for grain, timber, mining, livestock and maritime output. It flags strategic commodity towns plus polity-top and continental-top producers.
+- **King's Roads** (`routes.ts`, "Via Regia"). Tier 1A is a paved trunk MST across capitals, provincial seats, ports and strategic commodity towns, with inter-capital highway loops. Tier 1B adds unpaved regional branches and genuine shortcuts. Strategic commodity towns therefore already get paved roads regardless of size.
+- Rail commodity spurs to strategic commodity towns; sea and river lanes.
+- Commodity-driven institutions (e.g., granaries, warehouses for top producers) and commodity wealth in `settlement-ontology.ts`.
+
+**New requirements (building on the above):**
+- **Demand side.** Settlements consume goods based on population and wealth, giving a surplus or deficit per good. Today only production is scored. Extend the goods list beyond the current five where useful (e.g., stone, fish, salt, wool).
+- **Goods-flow trade routes.** Goods flow from surplus to deficit over the existing King's Road, river and sea network plus the cost of new road. Where flow volume justifies it, a road is added or upgraded. This replaces the current "strategic commodity town" flag with a volume-driven rule, and the resulting traffic sets `Route.traffic.trade`.
+- **Trade throughput feeds the economy.** Throughput drives each settlement's `prosperity`, `wealthShares`, `sectors`, institutions (customs houses, warehouses, caravanserais, markets) and wards. Break-of-bulk points (ports, confluences, crossings, junctions) grow richer and larger.
+- **Iteration.** Settlement placement, King's Roads, economy and trade routes iterate a small fixed number of passes so that trade-driven growth can feed back into demand and routes. This revises §5 Stage 5.
 
 ### 10.7 Transport Technology (World-Level)
-- **Rail, airships and teleportation circles are global world-generation toggles,** not map layer toggles.
+- **Rail, airships and teleportation circles are global world-generation toggles,** not map layer toggles. Today all three networks are always generated and are shown or hidden only by the overlay toggles in `studioHelpers.ts`.
 - Changing a toggle recalculates which settlements receive the infrastructure (`rail-station`, `skyport`, teleport-circle institution) and rebuilds the corresponding route networks.
 - **A city's tech level is derived from the institutions it has.** It is shown in the inspector, not set directly.
 - Style layers continue to render these networks, but whether they exist is decided by the world toggles.
