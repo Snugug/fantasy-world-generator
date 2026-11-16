@@ -54,6 +54,8 @@ export interface ProgressState {
   mode: WorkerGenerationMode;
   stages: LoadStage[];
   current: LoadStage | null;
+  /** Clock time the current stage started; null when no stage is running. */
+  currentStartedAt: number | null;
   done: Set<LoadStage>;
   percent: number;
   etaMs: number | null;
@@ -79,6 +81,7 @@ export function startProgress(
     mode,
     stages: stagesForMode(mode),
     current: null,
+    currentStartedAt: null,
     done: new Set(),
     percent: 0,
     etaMs: null,
@@ -90,34 +93,19 @@ export function startProgress(
   };
 }
 
-export function applyProgress(
-  s: ProgressState,
-  ev: { requestId: number; stage: LoadStage; phase: 'start' | 'end'; elapsedMs: number },
-  _now: number,
-): ProgressState {
-  if (ev.requestId !== s.requestId || !s.stages.includes(ev.stage)) return s;
-
-  const done = new Set(s.done);
-  const actualMs = { ...s.actualMs };
-  let current: LoadStage | null = null;
-  // Events only mark boundaries, so the in-stage fraction is 0 until the stage ends.
-  const elapsedInStage = 0;
-  if (ev.phase === 'start') {
-    current = ev.stage;
-  } else {
-    done.add(ev.stage);
-    actualMs[ev.stage] = ev.elapsedMs;
-  }
-
-  const total = s.stages.reduce((sum, st) => sum + s.weights[st], 0);
+function computeProgress(s: ProgressState, now: number): ProgressState {
+  const weightOf = (st: LoadStage) => Math.max(1, s.weights[st]);
+  const total = s.stages.reduce((sum, st) => sum + weightOf(st), 0);
   let doneWeight = 0;
   let doneActual = 0;
-  for (const st of done) {
-    doneWeight += s.weights[st];
-    doneActual += actualMs[st] ?? s.weights[st];
+  for (const st of s.done) {
+    doneWeight += weightOf(st);
+    doneActual += s.actualMs[st] ?? weightOf(st);
   }
-  const currentWeight = current ? s.weights[current] : 0;
-  const currentFraction = current ? Math.min(0.95, elapsedInStage / currentWeight) : 0;
+  const currentWeight = s.current ? weightOf(s.current) : 0;
+  const elapsedInStage =
+    s.current && s.currentStartedAt !== null ? Math.max(0, now - s.currentStartedAt) : 0;
+  const currentFraction = s.current ? Math.min(0.95, elapsedInStage / currentWeight) : 0;
   const percent = Math.max(
     s.percent,
     Math.min(100, ((doneWeight + currentWeight * currentFraction) / total) * 100),
@@ -129,7 +117,35 @@ export function applyProgress(
     const remaining = total - doneWeight - currentWeight * currentFraction;
     etaMs = Math.max(0, remaining * ratio);
   }
-  return { ...s, current, done, actualMs, percent, etaMs };
+  if (percent === s.percent && etaMs === s.etaMs) return s;
+  return { ...s, percent, etaMs };
+}
+
+export function applyProgress(
+  s: ProgressState,
+  ev: { requestId: number; stage: LoadStage; phase: 'start' | 'end'; elapsedMs: number },
+  now: number,
+): ProgressState {
+  if (ev.requestId !== s.requestId || !s.stages.includes(ev.stage)) return s;
+
+  const done = new Set(s.done);
+  const actualMs = { ...s.actualMs };
+  let current: LoadStage | null = null;
+  let currentStartedAt: number | null = null;
+  if (ev.phase === 'start') {
+    current = ev.stage;
+    currentStartedAt = now;
+  } else {
+    done.add(ev.stage);
+    actualMs[ev.stage] = ev.elapsedMs;
+  }
+  return computeProgress({ ...s, current, currentStartedAt, done, actualMs }, now);
+}
+
+/** Advance percent/ETA with the clock between worker events. Returns `s` when nothing changes. */
+export function tickProgress(s: ProgressState, now: number): ProgressState {
+  if (s.error !== null || s.current === null) return s;
+  return computeProgress(s, now);
 }
 
 export function failProgress(s: ProgressState, message: string): ProgressState {
@@ -152,7 +168,7 @@ export function weightsFromTimings(
   for (const stage of Object.keys(weights) as LoadStage[]) {
     const samples = stages[stage];
     if (samples && samples.length > 0) {
-      weights[stage] = median(samples);
+      weights[stage] = Math.max(1, median(samples));
       hasHistory = true;
     }
   }

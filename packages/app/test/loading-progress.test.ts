@@ -7,6 +7,7 @@ import {
   recordTimings,
   startProgress,
   stagesForMode,
+  tickProgress,
   weightsFromTimings,
 } from '../src/lib/loading-progress';
 
@@ -97,5 +98,79 @@ describe('loading-progress', () => {
     expect(cellBucket(30000)).toBe('32k');
     expect(cellBucket(8000)).toBe('8k');
     expect(cellBucket(500)).toBe('1k');
+  });
+
+  const W = DEFAULT_STAGE_WEIGHTS_MS;
+  const ev = (requestId: number, stage: any, phase: 'start' | 'end', elapsedMs = 0) => ({
+    requestId,
+    stage,
+    phase,
+    elapsedMs,
+  });
+
+  it('tickProgress advances percent within a stage and caps at 0.95 of the stage', () => {
+    let s = startProgress(1, 'generate', W, 0);
+    s = applyProgress(s, ev(1, 'mesh', 'start'), 1000);
+    const base = s.percent;
+    const half = tickProgress(s, 1000 + W.mesh / 2);
+    const capped = tickProgress(s, 1000 + W.mesh * 10);
+    const total = s.stages.reduce((a, st) => a + W[st], 0);
+    expect(half.percent).toBeGreaterThan(base);
+    expect(half.percent).toBeLessThan(capped.percent);
+    expect(capped.percent).toBeCloseTo(((W.mesh * 0.95) / total) * 100);
+  });
+
+  it('tickProgress moves etaMs down between events when history exists', () => {
+    let s = startProgress(1, 'generate', W, 0, true);
+    s = applyProgress(s, ev(1, 'mesh', 'start'), 1000);
+    const later = tickProgress(s, 1000 + W.mesh / 2);
+    expect(later.etaMs!).toBeLessThan(s.etaMs!);
+  });
+
+  it('tickProgress returns the same object when nothing changes', () => {
+    const idle = startProgress(1, 'generate', W, 0, true);
+    expect(tickProgress(idle, 500)).toBe(idle);
+    const failed = failProgress(applyProgress(idle, ev(1, 'mesh', 'start'), 0), 'x');
+    expect(tickProgress(failed, 900)).toBe(failed);
+  });
+
+  it('percent never decreases', () => {
+    let s = startProgress(1, 'generate', W, 0);
+    s = applyProgress(s, ev(1, 'mesh', 'start'), 0);
+    const high = tickProgress(s, W.mesh * 10);
+    const resent = applyProgress(high, ev(1, 'mesh', 'start'), W.mesh * 10);
+    expect(resent.percent).toBeGreaterThanOrEqual(high.percent);
+    const back = tickProgress(resent, 0);
+    expect(back.percent).toBeGreaterThanOrEqual(high.percent);
+  });
+
+  it('zero-weight stages never produce NaN', () => {
+    const t = { samples: { '32k': { mesh: [0, 0, 0], topology: [0] } } };
+    const { weights } = weightsFromTimings(t, '32k');
+    let s = startProgress(1, 'generate', weights, 0, true);
+    s = applyProgress(s, ev(1, 'mesh', 'start'), 0);
+    s = tickProgress(s, 50);
+    expect(Number.isFinite(s.percent)).toBe(true);
+    s = applyProgress(s, ev(1, 'mesh', 'end', 0), 60);
+    s = applyProgress(s, ev(1, 'topology', 'start'), 60);
+    s = tickProgress(s, 100);
+    expect(Number.isFinite(s.percent)).toBe(true);
+    expect(Number.isFinite(s.etaMs!)).toBe(true);
+    const zeros = Object.fromEntries(Object.keys(W).map((k) => [k, 0])) as typeof W;
+    const z = tickProgress(
+      applyProgress(startProgress(1, 'generate', zeros, 0, true), ev(1, 'mesh', 'start'), 0),
+      10,
+    );
+    expect(Number.isFinite(z.percent)).toBe(true);
+  });
+
+  it('ETA scales by actual/expected ratio', () => {
+    const base = startProgress(1, 'generate', W, 0, true);
+    const eta = (factor: number) => {
+      let s = applyProgress(base, ev(1, 'mesh', 'start'), 0);
+      s = applyProgress(s, ev(1, 'mesh', 'end', W.mesh * factor), 0);
+      return s.etaMs!;
+    };
+    expect(eta(2) / eta(1)).toBeCloseTo(2);
   });
 });
