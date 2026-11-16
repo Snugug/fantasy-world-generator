@@ -342,6 +342,99 @@ not start it earlier.
 | restore (9 edits) | 10 tile/index builds; replay 5.66 s | 1 build; replay 2.17 s |
 | slow network | icon font 333 kB, loaded at 4.8 s | 4.6 kB, loaded at 2.5 s |
 
+## After Task 12 (generator hot path, hotspots #1–#3 and one more)
+
+### Method
+
+- **Node bench:** `pnpm vitest bench --run packages/generator/test/bench` (5 measured runs of
+  `generateWorld({ worldSeed: 2026 })`, per-stage medians), run once on the baseline commit and
+  once after each kept change. Same machine, same Node 26, quieter than the audit's browser runs.
+- **Profiles:** `node --cpu-prof` on an esbuild bundle of a script that calls
+  `generateWorld({ worldSeed: 2026 })` once, taken before each change. Function times below are
+  inclusive and overlap (callers include callees), so they do not add up.
+- **Output check:** every change was checked first with `hashWorldState` of the seed-2026 world
+  (`563a6fb1…` before and after every change), then with
+  `golden-determinism.test.ts` (fixture untouched) and the full `pnpm test`.
+
+### Changes
+
+| # | Commit | What | routes-economies (node bench median) |
+|---:|---|---|---:|
+| — | baseline | | 15932 ms |
+| 1 | `perf(generator): routes-economies grid-index rail and road crossing checks` | New `segment-grid.ts`: an append-only uniform grid of built segments (cell = 2 × mean node spacing over the node bbox, ≤ 512 × 512). `wouldCrossExisting` (rail and road) tests only segments in the buckets the candidate edge's bbox overlaps. | 6338 ms |
+| 2 | `perf(generator): routes-economies cache safe ocean crossings per half-edge` | Replaces the audit's `findNearestCell` memo (dropped, see below). `findSeaPath` and the ocean-component flood ask `findSafeOceanCrossing(u, v)` for the same half-edges on every sea search; its truthiness is now cached per half-edge for the pass (`Int8Array`, like the existing `dryHalfEdge` cache for land). | 5007 ms |
+| 3 | `perf(generator): routes-economies grid-index built rail curve crossing checks` | `crossesBuiltCurves` uses the same grid over the smoothed `CurveSeg`s. | 3051 ms |
+| — | `perf(generator): routes-economies flag built rail edges per half-edge in rail A*` | Stop-rule pass. Rail A* checked `edges.has(edgeKey(a, b))` (a string build + Set lookup) 3–4 times per relaxation. `PlanarRailGraphState` now also keeps a `Uint8Array` flag per mesh half-edge, set for both directions whenever an edge enters `edges`; the A* loop, `computeStepCost` and `wouldCrossExisting` read the flag. | 2619 ms |
+
+Why the grid is exact: both `segmentsProperlyCross2D` versions return false when the two
+bounding boxes are disjoint (inclusive test). Bucket indices come from a monotone, clamped map of
+x and y, so two boxes that overlap, even only on a boundary, share at least one bucket. The
+query box is also padded by 1e-6 (more than the 1e-8 endpoint epsilon). Segments with
+non-finite coordinates or that cover more than 64 buckets go to a list that every query tests,
+and a query covering more than 64 buckets scans every segment. Every caller (`wouldCrossExisting`
+×2, `crossesBuiltCurves`) only asks "does any segment cross?": no side effects, no count and no
+use of which segment crossed. So the order in which candidates are tested cannot change the
+result, and the endpoint-sharing skip and the crossing tests are unchanged.
+`test/segment-grid.test.ts` compares the grid with a linear scan on 3000 random queries,
+including segments snapped to bucket boundaries and segments outside the grid bounds.
+
+### Before / after (node bench medians, ms)
+
+| Stage | Before | After | After / before |
+|---|---:|---:|---:|
+| mesh | 141 | 127 | 0.90 |
+| topology | 189 | 166 | 0.88 |
+| climate-hydrology | 161 | 145 | 0.90 |
+| biomes | 4 | 4 | 1.00 |
+| settlements-polities | 58 | 64 | 1.10 |
+| **routes-economies** | **15932** | **2619** | **0.164** |
+| total | 16443 | 3103 | 0.189 |
+
+Only routes-economies code changed. The other stages move by run-to-run noise (±10%).
+
+Profile after the last change (one profiled run, routes-economies ≈ 2.7 s): rail A*
+(`findEngineeredRailPath`) ≈ 0.9 s inclusive, `findNearestCell` ≈ 0.8 s spread over five callers
+(none above ≈ 0.25 s), `hasDryCellCrossing` ≈ 0.6 s (already cached per half-edge: this is the
+first evaluation of each one), `findSeaPath` ≈ 0.36 s. The crossing checks are now ≈ 0.2 s in
+total (`crossesAny` ≈ 0.15 s, rail `wouldCrossExisting` ≈ 0.19 s inclusive).
+
+### Tried and dropped
+
+- **#2 as written: memoise `findNearestCell`.** Instrumented first: 24.2 M calls per world, 4.9 M
+  distinct `(lon, lat, hint)` triples and 4.7 M distinct `(lon, lat)` pairs. The result depends on
+  the hint in principle (the walk start decides near-ties within 1e-14), so only a triple key is
+  exact. An unbounded map would hold ≈ 5 M entries in the worker; a direct-mapped cache of 2^20
+  triples (≈ 24 MB) hit only 51% and made routes-economies **slower** (≈ 7.0 s vs ≈ 5.0 s per
+  run), although output was identical. Dropped. Caching one level up (`findSafeOceanCrossing` per
+  half-edge, change 2) removes most of the repeated lookups instead.
+- **`Uint8Array` node flags in rail A*** (replacing `railState.nodes.has` in the A* loop and
+  `computeStepCost`). Output identical, gain ≈ 2% of routes-economies (median of 3 runs 2062 vs
+  2107 ms). Below the ≈ 5% stop threshold; dropped.
+- Not tried, each below ≈ 5% of routes-economies in the last profile: the remaining string
+  `edgeKey` lookup in rail A* (only the hijack check), `getCellSpatialGrid`'s per-call cache
+  check in `findNearestCell` (≈ 0.08 s), and `MinHeap.pop` (≈ 0.1 s). `hasDryCellCrossing` and
+  the remaining `findNearestCell` calls are first evaluations; removing them would need a
+  different sampling scheme, which changes output.
+
+### Progress weights
+
+`DEFAULT_STAGE_WEIGHTS_MS` (`packages/app/src/lib/loading-progress.ts`): each generator stage's
+browser median from the baseline × that stage's node bench ratio after / before (table above),
+rounded. App-side stages (tile-pipeline, spatial-index, first-tiles, climate, remap) are
+unchanged. Task 13 replaces these with browser measurements.
+
+| Stage | Baseline browser median | × ratio | New weight |
+|---|---:|---:|---:|
+| mesh | 413 | 0.90 | 372 |
+| topology | 385 | 0.88 | 338 |
+| climate-hydrology | 415 | 0.90 | 374 |
+| biomes | 21 | 1.00 | 21 |
+| settlements-polities | 120 | 1.10 | 132 |
+| routes-economies | 19873 | 0.164 | 3267 |
+
+Expected in the browser (Task 13 to confirm): routes-economies ≈ 19.9 s → ≈ 3.3 s, time to map
+≈ 24 s → ≈ 7–8 s.
+
 ## Reproduce
 
 ```sh
