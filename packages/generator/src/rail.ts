@@ -8,7 +8,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
-import { segmentGridForNodes, type SegmentGrid } from './segment-grid.js';
+import { SegmentGrid, segmentGridForNodes } from './segment-grid.js';
 import { scoreCellHabitability } from './polities.js';
 import type { Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
@@ -282,6 +282,8 @@ function isDryLandCell(state: WorldState, c: number): boolean {
 
 /** Rail segment grid cell size, in mean node spacings. */
 const RAIL_SEGMENT_GRID_FACTOR = 2;
+/** Built-curve grid cell size, in mean node spacings. */
+const CURVE_SEGMENT_GRID_FACTOR = 2;
 
 function edgeKey(u: number, v: number): string {
   return u < v ? `${u}:${v}` : `${v}:${u}`;
@@ -970,35 +972,19 @@ interface MercPoint {
   hintCell: number;
 }
 
-interface CurveSeg {
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
+/** Smoothed curve segments already built (append-only), indexed for the crossing test. */
+type CurveSegs = SegmentGrid;
+
+/** Shared empty index for callers that check against no built curves. Never appended to. */
+const NO_CURVE_SEGS: CurveSegs = new SegmentGrid(0, 0, 1, 1, 1, segmentsProperlyCross2D);
+
+function crossesBuiltCurves(ax: number, ay: number, bx: number, by: number, built: CurveSegs): boolean {
+  return built.crossesAny(ax, ay, bx, by);
 }
 
-function crossesBuiltCurves(
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  built: ReadonlyArray<CurveSeg>,
-): boolean {
-  for (let i = 0; i < built.length; i++) {
-    const s = built[i]!;
-    if (segmentsProperlyCross2D(ax, ay, bx, by, s.ax, s.ay, s.bx, s.by)) return true;
-  }
-  return false;
-}
-
-function appendCurveSegs(pts: ReadonlyArray<MercPoint>, out: CurveSeg[]): void {
+function appendCurveSegs(pts: ReadonlyArray<MercPoint>, out: CurveSegs): void {
   for (let i = 0; i < pts.length - 1; i++) {
-    out.push({
-      ax: pts[i]!.x,
-      ay: pts[i]!.y,
-      bx: pts[i + 1]!.x,
-      by: pts[i + 1]!.y,
-    });
+    out.add(pts[i]!.x, pts[i]!.y, pts[i + 1]!.x, pts[i + 1]!.y);
   }
 }
 
@@ -1006,7 +992,7 @@ function dryLandChaikinSmooth(
   state: WorldState,
   anchors: ReadonlyArray<MercPoint>,
   passes: number = 4,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
+  builtSegs: CurveSegs = NO_CURVE_SEGS,
 ): MercPoint[] {
   if (anchors.length <= 2) return anchors.map((p) => ({ ...p }));
   let cur: MercPoint[] = anchors.map((p) => ({ ...p }));
@@ -1101,7 +1087,7 @@ function roundResidualCornersMercator(
   state: WorldState,
   pts: ReadonlyArray<MercPoint>,
   maxAllowedDeg: number = 9.8,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
+  builtSegs: CurveSegs = NO_CURVE_SEGS,
 ): MercPoint[] {
   let smoothed = pts.slice();
   for (let pass = 0; pass < 10; pass++) {
@@ -1160,7 +1146,7 @@ function buildSmoothChainMercator(
   nodeNy: Float64Array,
   startTangent: [number, number] | null,
   endTangent: [number, number] | null,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
+  builtSegs: CurveSegs = NO_CURVE_SEGS,
 ): MercPoint[] {
   const { mesh } = state;
   const raw: MercPoint[] = [];
@@ -1350,7 +1336,7 @@ function buildCubicTurnoutArcMercator(
   dir1: [number, number],
   nextAfterP1: MercPoint,
   steps: number = 28,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
+  builtSegs: CurveSegs = NO_CURVE_SEGS,
 ): MercPoint[] | null {
   const leg0 = Math.hypot(junctionPt.x - p0.x, junctionPt.y - p0.y);
   const leg1 = Math.hypot(p1.x - junctionPt.x, p1.y - junctionPt.y);
@@ -1472,7 +1458,7 @@ function spliceSmoothTurnoutMercator(
   state: WorldState,
   ptsToJunction: ReadonlyArray<MercPoint>,
   ptsFromJunction: ReadonlyArray<MercPoint>,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
+  builtSegs: CurveSegs = NO_CURVE_SEGS,
 ): MercPoint[] | null {
   if (ptsToJunction.length < 4 || ptsFromJunction.length < 4) return null;
   const jPt = ptsFromJunction[0]!;
@@ -2211,7 +2197,12 @@ export function generateEngineeredRailRoutes(
     }
   }
 
-  const builtCurveSegs: CurveSeg[] = [];
+  const builtCurveSegs: CurveSegs = segmentGridForNodes(
+    nodeNx,
+    nodeNy,
+    CURVE_SEGMENT_GRID_FACTOR,
+    segmentsProperlyCross2D,
+  );
   const spliceSharedStationThroat = (
     parentFromStation: ReadonlyArray<MercPoint>,
     branchFromStation: ReadonlyArray<MercPoint>,
