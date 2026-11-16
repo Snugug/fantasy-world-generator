@@ -318,6 +318,68 @@ function mercPointDryCell(
   return isDryLandCell(state, c) ? c : -1;
 }
 
+interface RailDryCache {
+  stamp: string;
+  deepDry: Uint8Array;
+}
+
+const railDryCacheMap = new WeakMap<WorldState, RailDryCache>();
+
+function getRailDeepDry(state: WorldState): Uint8Array {
+  const { mesh, cells } = state;
+  const n = mesh.cellCount;
+  const last = Math.max(0, n - 1);
+  const stamp = `${n}:${mesh.cellLon[0] ?? 0}:${mesh.cellLat[0] ?? 0}:${mesh.cellLon[last] ?? 0}:${mesh.cellLat[last] ?? 0}:${cells.waterbodyId[0] ?? -2}:${cells.waterbodyId[last] ?? -2}`;
+  const cached = railDryCacheMap.get(state);
+  if (cached && cached.stamp === stamp) {
+    return cached.deepDry;
+  }
+
+  const dry1Ring = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    if (mesh.cellBoundaryFlags[c] !== 0 || !isDryLandCell(state, c)) continue;
+    let ok = true;
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    for (let i = s; i < e; i++) {
+      if (!isDryLandCell(state, mesh.cellNeighborIds[i]!)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) dry1Ring[c] = 1;
+  }
+
+  const deepDry = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    if (dry1Ring[c] !== 1) continue;
+    let ok = true;
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    for (let i = s; i < e; i++) {
+      if (dry1Ring[mesh.cellNeighborIds[i]!] !== 1) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) deepDry[c] = 1;
+  }
+
+  railDryCacheMap.set(state, { stamp, deepDry });
+  return deepDry;
+}
+
+function areCellsEqualOrNeighbors(state: WorldState, a: number, b: number): boolean {
+  if (a === b) return true;
+  const { mesh } = state;
+  const s = mesh.cellNeighborOffsets[a]!;
+  const e = mesh.cellNeighborOffsets[a + 1]!;
+  for (let i = s; i < e; i++) {
+    if (mesh.cellNeighborIds[i] === b) return true;
+  }
+  return false;
+}
+
 function mercSegmentStaysDryLand(
   state: WorldState,
   ax: number,
@@ -327,6 +389,16 @@ function mercSegmentStaysDryLand(
   hintCell: number,
   samples: number = 14,
 ): boolean {
+  const deepDry = getRailDeepDry(state);
+  if (deepDry[hintCell] === 1) {
+    const cStart = mercPointDryCell(state, ax, ay, hintCell);
+    if (cStart >= 0 && deepDry[cStart] === 1) {
+      const cEnd = mercPointDryCell(state, bx, by, cStart);
+      if (cEnd >= 0 && areCellsEqualOrNeighbors(state, cStart, cEnd)) {
+        return true;
+      }
+    }
+  }
   let hint = hintCell;
   for (let s = 0; s <= samples; s++) {
     const t = s / samples;
@@ -482,6 +554,8 @@ interface RailSegmentMerc {
   by: number;
 }
 
+const RAIL_GRID_SIZE = 64;
+
 class PlanarRailGraphState {
   readonly edges = new Set<string>();
   readonly nodes = new Set<number>();
@@ -490,6 +564,13 @@ class PlanarRailGraphState {
   readonly nearRailNodeCount: Uint8Array;
   readonly segments: RailSegmentMerc[] = [];
   readonly nodeNeighbors = new Map<number, Set<number>>();
+  private readonly segBuckets: number[][];
+  private readonly minNx: number;
+  private readonly minNy: number;
+  private readonly invSpanNx: number;
+  private readonly invSpanNy: number;
+  private segSeenTick = new Int32Array(256);
+  private checkTick = 0;
 
   constructor(
     private readonly state: WorldState,
@@ -500,6 +581,24 @@ class PlanarRailGraphState {
     this.nearRailCell = new Uint8Array(state.mesh.cellCount);
     this.railRingDist = new Uint8Array(state.mesh.cellCount).fill(255);
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
+    this.segBuckets = Array.from({ length: RAIL_GRID_SIZE * RAIL_GRID_SIZE }, () => []);
+    const { bounds } = state.meta;
+    const [nx0, ny0] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+    const [nx1, ny1] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+    this.minNx = Math.min(nx0, nx1);
+    this.minNy = Math.min(ny0, ny1);
+    this.invSpanNx = RAIL_GRID_SIZE / Math.max(1e-6, Math.abs(nx1 - nx0));
+    this.invSpanNy = RAIL_GRID_SIZE / Math.max(1e-6, Math.abs(ny1 - ny0));
+  }
+
+  private bucketX(nx: number): number {
+    const bx = Math.floor((nx - this.minNx) * this.invSpanNx);
+    return bx < 0 ? 0 : bx >= RAIL_GRID_SIZE ? RAIL_GRID_SIZE - 1 : bx;
+  }
+
+  private bucketY(ny: number): number {
+    const by = Math.floor((ny - this.minNy) * this.invSpanNy);
+    return by < 0 ? 0 : by >= RAIL_GRID_SIZE ? RAIL_GRID_SIZE - 1 : by;
   }
 
   addPath(cellPath: ReadonlyArray<number>): void {
@@ -534,14 +633,27 @@ class PlanarRailGraphState {
       const key = edgeKey(u, v);
       if (this.edges.has(key)) continue;
       this.edges.add(key);
-      this.segments.push({
-        u,
-        v,
-        ax: this.nodeNx[u]!,
-        ay: this.nodeNy[u]!,
-        bx: this.nodeNx[v]!,
-        by: this.nodeNy[v]!,
-      });
+      const ax = this.nodeNx[u]!;
+      const ay = this.nodeNy[u]!;
+      const bx = this.nodeNx[v]!;
+      const by = this.nodeNy[v]!;
+      const segIdx = this.segments.length;
+      this.segments.push({ u, v, ax, ay, bx, by });
+      if (segIdx >= this.segSeenTick.length) {
+        const nextTick = new Int32Array(this.segSeenTick.length * 2);
+        nextTick.set(this.segSeenTick);
+        this.segSeenTick = nextTick;
+      }
+      const x0 = this.bucketX(ax < bx ? ax : bx);
+      const x1 = this.bucketX(ax > bx ? ax : bx);
+      const y0 = this.bucketY(ay < by ? ay : by);
+      const y1 = this.bucketY(ay > by ? ay : by);
+      for (let byCell = y0; byCell <= y1; byCell++) {
+        const rowOffset = byCell * RAIL_GRID_SIZE;
+        for (let bxCell = x0; bxCell <= x1; bxCell++) {
+          this.segBuckets[rowOffset + bxCell]!.push(segIdx);
+        }
+      }
       let setU = this.nodeNeighbors.get(u);
       if (!setU) {
         setU = new Set<number>();
@@ -563,11 +675,25 @@ class PlanarRailGraphState {
     const ay = this.nodeNy[u]!;
     const bx = this.nodeNx[v]!;
     const by = this.nodeNy[v]!;
-    for (let i = 0; i < this.segments.length; i++) {
-      const seg = this.segments[i]!;
-      if (seg.u === u || seg.u === v || seg.v === u || seg.v === v) continue;
-      if (segmentsProperlyCross2D(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)) {
-        return true;
+    const x0 = this.bucketX(ax < bx ? ax : bx);
+    const x1 = this.bucketX(ax > bx ? ax : bx);
+    const y0 = this.bucketY(ay < by ? ay : by);
+    const y1 = this.bucketY(ay > by ? ay : by);
+    const tick = ++this.checkTick;
+    for (let byCell = y0; byCell <= y1; byCell++) {
+      const rowOffset = byCell * RAIL_GRID_SIZE;
+      for (let bxCell = x0; bxCell <= x1; bxCell++) {
+        const bucket = this.segBuckets[rowOffset + bxCell]!;
+        for (let i = 0; i < bucket.length; i++) {
+          const segIdx = bucket[i]!;
+          if (this.segSeenTick[segIdx] === tick) continue;
+          this.segSeenTick[segIdx] = tick;
+          const seg = this.segments[segIdx]!;
+          if (seg.u === u || seg.u === v || seg.v === u || seg.v === v) continue;
+          if (segmentsProperlyCross2D(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)) {
+            return true;
+          }
+        }
       }
     }
     return false;
@@ -706,6 +832,24 @@ interface EngineeredPathResult {
   cost: number;
 }
 
+interface RailSearchScratch {
+  gScore: Float64Array;
+  cameFrom: Int32Array;
+  closed: Uint8Array;
+  stamp: Uint32Array;
+  gen: number;
+}
+
+function createRailSearchScratch(totalHalfEdges: number): RailSearchScratch {
+  return {
+    gScore: new Float64Array(totalHalfEdges),
+    cameFrom: new Int32Array(totalHalfEdges),
+    closed: new Uint8Array(totalHalfEdges),
+    stamp: new Uint32Array(totalHalfEdges),
+    gen: 0,
+  };
+}
+
 function findEngineeredRailPath(
   state: WorldState,
   heMetrics: HalfEdgeMetrics,
@@ -715,21 +859,25 @@ function findEngineeredRailPath(
   settlementCells: Set<number>,
   relaxedTurnPass: boolean = false,
   allowEmergencyDivide: boolean = false,
+  scratch?: RailSearchScratch,
 ): EngineeredPathResult | null {
   const { meta, mesh, cells } = state;
   if (startCell === goalCell) return null;
   if (!isDryLandCell(state, startCell) || !isDryLandCell(state, goalCell)) return null;
 
   const totalHalfEdges = mesh.cellNeighborIds.length;
-  const gScore = new Float64Array(totalHalfEdges).fill(Infinity);
-  const cameFrom = new Int32Array(totalHalfEdges).fill(-1);
-  const closed = new Uint8Array(totalHalfEdges);
+  const activeScratch = scratch ?? createRailSearchScratch(totalHalfEdges);
+  activeScratch.gen++;
+  const gen = activeScratch.gen;
+  const { gScore, cameFrom, closed, stamp } = activeScratch;
   const { origin, validDry, distMeters, staticMultiplier, rawSlope } = heMetrics;
   const maxValidCode = relaxedTurnPass && allowEmergencyDivide ? 2 : 1;
 
   const open = new MinHeap();
   const goalLon = mesh.cellLon[goalCell]!;
   const goalLat = mesh.cellLat[goalCell]!;
+  const cosGoalLat = Math.cos(goalLat * DEG_TO_RAD);
+  const heuristicDegToMeters = DEG_TO_RAD * meta.planetRadiusMeters * 0.94;
   const { nodeNx, nodeNy } = railState;
   const heuristicScale =
     railState.edges.size > 0 ? RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier : 0.62;
@@ -806,15 +954,14 @@ function findEngineeredRailPath(
     if (nb === goalCell && railState.violatesStationSector(goalCell, startCell)) continue;
 
     const stepCost = computeStepCost(he, startCell, nb, 0);
+    stamp[he] = gen;
+    closed[he] = 0;
+    cameFrom[he] = -1;
     gScore[he] = stepCost;
     const h =
-      haversineMeters(
-        mesh.cellLon[nb]!,
-        mesh.cellLat[nb]!,
-        goalLon,
-        goalLat,
-        meta.planetRadiusMeters,
-      ) * heuristicScale;
+      Math.hypot((mesh.cellLon[nb]! - goalLon) * cosGoalLat, mesh.cellLat[nb]! - goalLat) *
+      heuristicDegToMeters *
+      heuristicScale;
     open.push(he, stepCost + h);
   }
 
@@ -825,7 +972,8 @@ function findEngineeredRailPath(
   while (open.size > 0) {
     const top = open.pop()!;
     const heIn = top.id;
-    if (closed[heIn]) continue;
+    if (stamp[heIn] === gen && closed[heIn]) continue;
+    stamp[heIn] = gen;
     closed[heIn] = 1;
 
     const prev = origin[heIn]!;
@@ -837,7 +985,7 @@ function findEngineeredRailPath(
       let stepHe = heIn;
       while (stepHe !== -1) {
         rev.push(origin[stepHe]!);
-        stepHe = cameFrom[stepHe]!;
+        stepHe = stamp[stepHe] === gen ? cameFrom[stepHe]! : -1;
       }
       rev.reverse();
       return { path: rev, cost: curG };
@@ -852,7 +1000,8 @@ function findEngineeredRailPath(
     const e = mesh.cellNeighborOffsets[cur + 1]!;
     for (let heOut = s; heOut < e; heOut++) {
       const vdOut = validDry[heOut]!;
-      if (vdOut === 0 || vdOut > maxValidCode || closed[heOut]) continue;
+      if (vdOut === 0 || vdOut > maxValidCode) continue;
+      if (stamp[heOut] === gen && closed[heOut]) continue;
       const nb = mesh.cellNeighborIds[heOut]!;
       if (nb === prev) continue;
 
@@ -927,17 +1076,16 @@ function findEngineeredRailPath(
 
       const turnAngleRad = Math.acos(cosTurn);
       const tentativeG = curG + computeStepCost(heOut, cur, nb, turnAngleRad);
-      if (tentativeG < gScore[heOut]!) {
+      const bestOutG = stamp[heOut] === gen ? gScore[heOut]! : Infinity;
+      if (tentativeG < bestOutG) {
+        stamp[heOut] = gen;
+        closed[heOut] = 0;
         cameFrom[heOut] = heIn;
         gScore[heOut] = tentativeG;
         const h =
-          haversineMeters(
-            mesh.cellLon[nb]!,
-            mesh.cellLat[nb]!,
-            goalLon,
-            goalLat,
-            meta.planetRadiusMeters,
-          ) * heuristicScale;
+          Math.hypot((mesh.cellLon[nb]! - goalLon) * cosGoalLat, mesh.cellLat[nb]! - goalLat) *
+          heuristicDegToMeters *
+          heuristicScale;
         open.push(heOut, tentativeG + h);
       }
     }
@@ -953,6 +1101,7 @@ function findEngineeredRailPath(
       settlementCells,
       true,
       allowEmergencyDivide,
+      activeScratch,
     );
   }
   return null;
@@ -998,6 +1147,84 @@ interface CurveSeg {
   by: number;
 }
 
+const CURVE_GRID_SIZE = 128;
+
+class CurveSegSpatialGrid {
+  private readonly buckets: number[][];
+  private readonly minNx: number;
+  private readonly minNy: number;
+  private readonly invSpanNx: number;
+  private readonly invSpanNy: number;
+  private seenTick = new Int32Array(512);
+  private checkTick = 0;
+
+  constructor(private readonly state: WorldState, private readonly segs: CurveSeg[]) {
+    this.buckets = Array.from({ length: CURVE_GRID_SIZE * CURVE_GRID_SIZE }, () => []);
+    const { bounds } = state.meta;
+    const [nx0, ny0] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+    const [nx1, ny1] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+    this.minNx = Math.min(nx0, nx1);
+    this.minNy = Math.min(ny0, ny1);
+    this.invSpanNx = CURVE_GRID_SIZE / Math.max(1e-6, Math.abs(nx1 - nx0));
+    this.invSpanNy = CURVE_GRID_SIZE / Math.max(1e-6, Math.abs(ny1 - ny0));
+  }
+
+  private bucketX(nx: number): number {
+    const bx = Math.floor((nx - this.minNx) * this.invSpanNx);
+    return bx < 0 ? 0 : bx >= CURVE_GRID_SIZE ? CURVE_GRID_SIZE - 1 : bx;
+  }
+
+  private bucketY(ny: number): number {
+    const by = Math.floor((ny - this.minNy) * this.invSpanNy);
+    return by < 0 ? 0 : by >= CURVE_GRID_SIZE ? CURVE_GRID_SIZE - 1 : by;
+  }
+
+  indexSegment(segIdx: number): void {
+    const s = this.segs[segIdx]!;
+    if (segIdx >= this.seenTick.length) {
+      const next = new Int32Array(this.seenTick.length * 2);
+      next.set(this.seenTick);
+      this.seenTick = next;
+    }
+    const x0 = this.bucketX(s.ax < s.bx ? s.ax : s.bx);
+    const x1 = this.bucketX(s.ax > s.bx ? s.ax : s.bx);
+    const y0 = this.bucketY(s.ay < s.by ? s.ay : s.by);
+    const y1 = this.bucketY(s.ay > s.by ? s.ay : s.by);
+    for (let by = y0; by <= y1; by++) {
+      const rowOffset = by * CURVE_GRID_SIZE;
+      for (let bx = x0; bx <= x1; bx++) {
+        this.buckets[rowOffset + bx]!.push(segIdx);
+      }
+    }
+  }
+
+  crosses(ax: number, ay: number, bx: number, by: number): boolean {
+    const x0 = this.bucketX(ax < bx ? ax : bx);
+    const x1 = this.bucketX(ax > bx ? ax : bx);
+    const y0 = this.bucketY(ay < by ? ay : by);
+    const y1 = this.bucketY(ay > by ? ay : by);
+    const tick = ++this.checkTick;
+    for (let byCell = y0; byCell <= y1; byCell++) {
+      const rowOffset = byCell * CURVE_GRID_SIZE;
+      for (let bxCell = x0; bxCell <= x1; bxCell++) {
+        const bucket = this.buckets[rowOffset + bxCell]!;
+        for (let i = 0; i < bucket.length; i++) {
+          const segIdx = bucket[i]!;
+          if (this.seenTick[segIdx] === tick) continue;
+          this.seenTick[segIdx] = tick;
+          const s = this.segs[segIdx]!;
+          if (segmentsProperlyCross2D(ax, ay, bx, by, s.ax, s.ay, s.bx, s.by)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+}
+
+const curveSegGridMap = new WeakMap<ReadonlyArray<CurveSeg>, CurveSegSpatialGrid>();
+
 function crossesBuiltCurves(
   ax: number,
   ay: number,
@@ -1005,6 +1232,10 @@ function crossesBuiltCurves(
   by: number,
   built: ReadonlyArray<CurveSeg>,
 ): boolean {
+  const grid = curveSegGridMap.get(built);
+  if (grid) {
+    return grid.crosses(ax, ay, bx, by);
+  }
   for (let i = 0; i < built.length; i++) {
     const s = built[i]!;
     if (segmentsProperlyCross2D(ax, ay, bx, by, s.ax, s.ay, s.bx, s.by)) return true;
@@ -1013,13 +1244,16 @@ function crossesBuiltCurves(
 }
 
 function appendCurveSegs(pts: ReadonlyArray<MercPoint>, out: CurveSeg[]): void {
+  const grid = curveSegGridMap.get(out);
   for (let i = 0; i < pts.length - 1; i++) {
+    const idx = out.length;
     out.push({
       ax: pts[i]!.x,
       ay: pts[i]!.y,
       bx: pts[i + 1]!.x,
       by: pts[i + 1]!.y,
     });
+    grid?.indexSegment(idx);
   }
 }
 
@@ -1132,11 +1366,11 @@ function pruneFloat32MicroStepsMercator(
 ): MercPoint[] {
   if (pts.length <= 6) return pts.slice();
   const working = pts.slice();
+  const snapped = working.map((p) => snapMercToFloat32(p.x, p.y));
   const blocked = new Set<number>();
   while (working.length > 6) {
     let bestIdx = -1;
     let bestScore = Infinity;
-    const snapped = working.map((p) => snapMercToFloat32(p.x, p.y));
     for (let i = 1; i < working.length - 1; i++) {
       if (blocked.has(i)) continue;
       const prev = snapped[i - 1]!;
@@ -1174,6 +1408,7 @@ function pruneFloat32MicroStepsMercator(
       continue;
     }
     working.splice(bestIdx, 1);
+    snapped.splice(bestIdx, 1);
     blocked.clear();
   }
   return working;
@@ -1746,6 +1981,7 @@ export function generateEngineeredRailRoutes(
   const commodityProfiles = computeSettlementCommodityProfiles(state);
 
   const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold, pavedRoadEdges);
+  const railScratch = createRailSearchScratch(mesh.cellNeighborIds.length);
   const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
   for (const r of existingPinnedRailRoutes) {
     railGraph.addPath(Array.from(r.cellPath));
@@ -1897,6 +2133,7 @@ export function generateEngineeredRailRoutes(
             settlementCells,
             false,
             false,
+            railScratch,
           );
           if (res && (!bestRes || res.cost < bestRes.cost)) {
             bestRes = res;
@@ -1917,6 +2154,7 @@ export function generateEngineeredRailRoutes(
               settlementCells,
               false,
               true,
+              railScratch,
             );
             if (res) {
               bestRes = res;
@@ -1996,6 +2234,7 @@ export function generateEngineeredRailRoutes(
             settlementCells,
             false,
             false,
+            railScratch,
           );
           if (!res) continue;
           const cleanChordPath = railGraph.collapseShortBypassChords(res.path, settlementCells);
@@ -2042,6 +2281,7 @@ export function generateEngineeredRailRoutes(
           settlementCells,
           false,
           false,
+          railScratch,
         );
         if (!res) continue;
         const cleanSpoke = railGraph.collapseShortBypassChords(res.path, settlementCells);
@@ -2109,6 +2349,7 @@ export function generateEngineeredRailRoutes(
           settlementCells,
           false,
           false,
+          railScratch,
         );
         if (res && (!bestFeeder || res.cost < bestFeeder.cost)) {
           bestFeeder = res;
@@ -2294,6 +2535,7 @@ export function generateEngineeredRailRoutes(
   }
 
   const builtCurveSegs: CurveSeg[] = [];
+  curveSegGridMap.set(builtCurveSegs, new CurveSegSpatialGrid(state, builtCurveSegs));
   const spliceSharedStationThroat = (
     parentFromStation: ReadonlyArray<MercPoint>,
     branchFromStation: ReadonlyArray<MercPoint>,

@@ -195,22 +195,46 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
   const biome = BIOMES[cells.biomeId[c]!]!;
   if (biome === 'ice' || biome === 'alpine') return 0.02;
 
-  const tempScore = Math.max(0.05, 1 - Math.abs(cells.tempMeanC[c]! - 14) / 22);
-  const rainScore = Math.max(0.1, Math.min(1.2, cells.precipMm[c]! / 900));
+  const temp = cells.tempMeanC[c]!;
+  const tempScore =
+    temp >= 9 && temp <= 24
+      ? 1.0
+      : temp < 9
+        ? Math.max(0.05, 1 - (9 - temp) / 22)
+        : Math.max(0.08, 1 - (temp - 24) / 18);
+
+  const precip = cells.precipMm[c]!;
+  const rainScore =
+    precip >= 500 && precip <= 1500
+      ? 0.95 + ((precip - 500) / 1000) * 0.1
+      : precip < 500
+        ? Math.max(0.08, (precip / 500) * 0.95)
+        : Math.max(0.72, 1.05 - ((precip - 1500) / 2500) * 0.33);
+
   const elevScore = elev < 600 ? 1.0 : Math.max(0.15, 1 - (elev - 600) / 2400);
-  const riverBonus = Math.min(0.85, cells.runoffFlux[c]! / 28);
+  const arableBonus =
+    elev < 600 &&
+    (biome === 'temperate-grassland' ||
+      biome === 'savanna' ||
+      biome === 'temperate-deciduous-forest' ||
+      biome === 'mediterranean-scrub' ||
+      biome === 'tropical-seasonal-forest')
+      ? 0.18
+      : 0;
+  const riverBonus = Math.min(0.45, cells.runoffFlux[c]! / 30);
 
   const oceanNeighbors = countAdjacentOceanCells(state, c);
-  // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract major ports!
+  // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract major ports
+  // without starving fertile agricultural plains/savannas inland.
   const harborBonus =
     oceanNeighbors === 1 || oceanNeighbors === 2
-      ? 0.82
+      ? 0.5
       : oceanNeighbors >= 3
-        ? 0.60
+        ? 0.34
         : 0;
-  const estuaryBonus = oceanNeighbors > 0 && cells.runoffFlux[c]! >= 9 ? 0.46 : 0;
+  const estuaryBonus = oceanNeighbors > 0 && cells.runoffFlux[c]! >= 9 ? 0.3 : 0;
 
-  return tempScore * rainScore * elevScore + riverBonus + harborBonus + estuaryBonus;
+  return tempScore * rainScore * elevScore + arableBonus + riverBonus + harborBonus + estuaryBonus;
 }
 
 export function isCellTooClose(

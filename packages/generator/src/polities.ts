@@ -167,14 +167,15 @@ export function computeAutoSettlementCount(
     state.meta.params.polityCount,
     Math.max(1, Math.floor(habitableCellCount / 8)),
   );
-  const meshScale = Math.pow(Math.max(1000, state.mesh.cellCount) / 10_000, 0.8);
+  const landFrac = habitableCellCount / Math.max(1, state.mesh.cellCount);
+  const meshResFactor = Math.pow(Math.max(1000, state.mesh.cellCount) / 32_000, 0.45);
   const mapWidthKm = state.meta.params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
-  const widthScale = Math.pow(Math.max(400, mapWidthKm) / DEFAULT_MAP_WIDTH_KM, 0.65);
-  const raw = Math.round((habitableCellCount / 30 / meshScale) * widthScale);
+  const widthScale = Math.pow(Math.max(400, mapWidthKm) / DEFAULT_MAP_WIDTH_KM, 0.75);
+  const raw = Math.round(860 * landFrac * meshResFactor * widthScale);
   const minCount = Math.min(habitableCellCount, Math.max(targetCapitals * 2, 16));
   const maxCount = Math.min(
     habitableCellCount,
-    Math.min(480, Math.max(24, Math.floor(habitableCellCount * 0.65))),
+    Math.min(850, Math.max(24, Math.floor(habitableCellCount * 0.65))),
   );
   const clampedMax = Math.max(minCount, maxCount);
   return Math.max(minCount, Math.min(clampedMax, raw));
@@ -612,58 +613,95 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   }
 
   // 3. Place secondary settlements (provincial -> municipal -> none) with adaptive landmass spacing
+  //    AND dedicated Christaller agricultural market-town distribution across fertile inland plains/savannas
   const habitableAreaFrac = Math.sqrt(Math.max(0.06, candidates.length / Math.max(1, n)));
   const baseTownSpacing =
     (diagMeters * habitableAreaFrac) /
     Math.max(8, Math.sqrt(Math.max(1, targetSettlementCount)) * 1.85);
 
   const provincialCountByPolity = new Map<number, number>();
+  let municipalCount = 0;
   for (const s of settlements) {
     if (s.administrativeTier === 'provincial') {
       provincialCountByPolity.set(s.polityId, (provincialCountByPolity.get(s.polityId) ?? 0) + 1);
+    } else if (s.administrativeTier === 'municipal') {
+      municipalCount++;
+    }
+  }
+  const maxProvincialsPerPolity = Math.min(
+    4,
+    Math.max(2, Math.round((targetSettlementCount / Math.max(1, polities.length)) * 0.07)),
+  );
+  const maxMunicipalsTotal = Math.max(polities.length * 3, Math.round(targetSettlementCount * 0.34));
+
+  const placeCandidateBurg = (c: number): void => {
+    const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
+    const pid = cells.polityId[c]!;
+    const provCount = provincialCountByPolity.get(pid) ?? 0;
+    let tier: AdministrativeTier = 'none';
+    if (pid > 0 && provCount < maxProvincialsPerPolity && scores[c]! > 0.72) {
+      tier = 'provincial';
+      provincialCountByPolity.set(pid, provCount + 1);
+    } else if (municipalCount < maxMunicipalsTotal && scores[c]! > 0.62) {
+      tier = 'municipal';
+      municipalCount++;
+    }
+
+    const burgCultureId = cells.cultureId[c]!;
+    const burgNamebase = resolveCultureNamebase(
+      burgCultureId > 0 ? burgCultureId : (state.cultures[0]?.id ?? 0),
+    );
+    const burgName = generateBurgName(burgNamebase, rng, usedSettlementNames);
+
+    placedCells.push(c);
+    placedCellSet.add(c);
+    settlements.push(
+      createStubSettlement(
+        nextSettlementId++,
+        burgName,
+        c,
+        lon,
+        lat,
+        pid,
+        burgCultureId,
+        meta.worldSeed,
+        tier,
+      ),
+    );
+  };
+
+  // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
+  if (settlements.length < targetSettlementCount) {
+    const spacing0 = baseTownSpacing * 0.95;
+    for (const c of candidates) {
+      if (settlements.length >= targetSettlementCount) break;
+      if (placedCellSet.has(c)) continue;
+      if (isCellTooClose(mesh, c, placedCells, spacing0, meta.planetRadiusMeters)) continue;
+      placeCandidateBurg(c);
     }
   }
 
-  for (const factor of [1.0, 0.72, 0.50, 0.32, 0.18, 0.10]) {
+  const hinterlandCap = Math.floor(targetSettlementCount * 0.78);
+  if (settlements.length < hinterlandCap) {
+    const marketSpacing = baseTownSpacing * 0.74;
+    for (const c of candidates) {
+      if (settlements.length >= hinterlandCap) break;
+      if (placedCellSet.has(c)) continue;
+      if (scores[c]! < 0.78 || cells.runoffFlux[c]! >= 8 || isCoastalLandCell(state, c)) continue;
+      if (isCellTooClose(mesh, c, placedCells, marketSpacing, meta.planetRadiusMeters)) continue;
+      placeCandidateBurg(c);
+    }
+  }
+
+  // Stage 3B: Relax spacing to fill out exact targetSettlementCount
+  for (const factor of [0.72, 0.52, 0.36, 0.22, 0.12, 0.06]) {
     if (settlements.length >= targetSettlementCount) break;
     const spacing = baseTownSpacing * factor;
     for (const c of candidates) {
       if (settlements.length >= targetSettlementCount) break;
       if (placedCellSet.has(c)) continue;
       if (isCellTooClose(mesh, c, placedCells, spacing, meta.planetRadiusMeters)) continue;
-
-      const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
-      const pid = cells.polityId[c]!;
-      const provCount = provincialCountByPolity.get(pid) ?? 0;
-      let tier: AdministrativeTier = 'none';
-      if (pid > 0 && provCount < 2 && scores[c]! > 0.55) {
-        tier = 'provincial';
-        provincialCountByPolity.set(pid, provCount + 1);
-      } else if (scores[c]! > 0.4) {
-        tier = 'municipal';
-      }
-
-      const burgCultureId = cells.cultureId[c]!;
-      const burgNamebase = resolveCultureNamebase(
-        burgCultureId > 0 ? burgCultureId : (state.cultures[0]?.id ?? 0),
-      );
-      const burgName = generateBurgName(burgNamebase, rng, usedSettlementNames);
-
-      placedCells.push(c);
-      placedCellSet.add(c);
-      settlements.push(
-        createStubSettlement(
-          nextSettlementId++,
-          burgName,
-          c,
-          lon,
-          lat,
-          pid,
-          burgCultureId,
-          meta.worldSeed,
-          tier,
-        ),
-      );
+      placeCandidateBurg(c);
     }
   }
 

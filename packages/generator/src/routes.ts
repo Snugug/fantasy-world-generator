@@ -60,6 +60,16 @@ function segmentStaysDryLand(
   return true;
 }
 
+function areMeshNeighborsOrEqual(mesh: WorldState['mesh'], a: number, b: number): boolean {
+  if (a === b) return true;
+  const s = mesh.cellNeighborOffsets[a]!;
+  const e = mesh.cellNeighborOffsets[a + 1]!;
+  for (let i = s; i < e; i++) {
+    if (mesh.cellNeighborIds[i] === b) return true;
+  }
+  return false;
+}
+
 function segmentStaysOceanUnbuffered(
   state: WorldState,
   p0: Point2D,
@@ -70,7 +80,17 @@ function segmentStaysOceanUnbuffered(
   const y0 = Math.fround(p0[1]);
   const x1 = Math.fround(p1[0]);
   const y1 = Math.fround(p1[1]);
-  const steps = Math.max(24, Math.min(160, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.0015)));
+  const spatial = getRouteSpatialCache(state);
+  if (spatial.deepOcean[hintCell] === 1) {
+    const cStart = findNearestCell(state.mesh, x0, y0, hintCell);
+    if (spatial.deepOcean[cStart] === 1) {
+      const cEnd = findNearestCell(state.mesh, x1, y1, cStart);
+      if (spatial.deepOcean[cEnd] === 1 && areMeshNeighborsOrEqual(state.mesh, cStart, cEnd)) {
+        return true;
+      }
+    }
+  }
+  const steps = 48;
   let hint = hintCell;
   for (let s = 0; s <= steps; s++) {
     const t = s / steps;
@@ -92,8 +112,18 @@ function segmentStaysOcean(
   const y0 = Math.fround(p0[1]);
   const x1 = Math.fround(p1[0]);
   const y1 = Math.fround(p1[1]);
+  const spatial = getRouteSpatialCache(state);
+  if (spatial.deepOcean[hintCell] === 1) {
+    const cStart = findNearestCell(state.mesh, x0, y0, hintCell);
+    if (spatial.deepOcean[cStart] === 1) {
+      const cEnd = findNearestCell(state.mesh, x1, y1, cStart);
+      if (spatial.deepOcean[cEnd] === 1 && areMeshNeighborsOrEqual(state.mesh, cStart, cEnd)) {
+        return true;
+      }
+    }
+  }
   const eps = 2.5e-5; // ~2.5m shoreline clearance so Float32 midpoint rounding never grazes coastal cells
-  const steps = Math.max(24, Math.min(160, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.0015)));
+  const steps = 48;
   let hint = hintCell;
   for (let s = 0; s <= steps; s++) {
     const t = s / steps;
@@ -101,7 +131,7 @@ function segmentStaysOcean(
     const lat = Math.fround(y0 + (y1 - y0) * t);
     hint = findNearestCell(state.mesh, lon, lat, hint);
     if (!isOceanCell(state, hint)) return false;
-    if (s > 0 && s < steps && (s % 4 === 0 || s >= steps - 3)) {
+    if (s > 0 && s < steps && (s % 2 === 0 || s >= steps - 3)) {
       if (
         !isOceanCell(state, findNearestCell(state.mesh, lon + eps, lat, hint)) ||
         !isOceanCell(state, findNearestCell(state.mesh, lon - eps, lat, hint)) ||
@@ -126,7 +156,7 @@ function segmentStaysHarborOrOcean(
   const y0 = Math.fround(p0[1]);
   const x1 = Math.fround(p1[0]);
   const y1 = Math.fround(p1[1]);
-  const steps = Math.max(24, Math.min(128, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.002)));
+  const steps = 40;
   let hint = hintCell;
   for (let s = 0; s <= steps; s++) {
     const t = s / steps;
@@ -266,21 +296,138 @@ function buildSafeLandCoordinates(
   return Float32Array.from(out);
 }
 
-const oceanCrossingCache = new WeakMap<
-  WorldState,
-  Map<string, Point2D | 'direct' | null>
->();
+const DEG_TO_RAD = Math.PI / 180;
+
+interface RouteSearchScratch {
+  gScore: Float64Array;
+  rawMeters: Float64Array;
+  cameFrom: Int32Array;
+  closed: Uint8Array;
+  stamp: Uint32Array;
+  gen: number;
+}
+
+function createRouteSearchScratch(cellCount: number): RouteSearchScratch {
+  return {
+    gScore: new Float64Array(cellCount),
+    rawMeters: new Float64Array(cellCount),
+    cameFrom: new Int32Array(cellCount),
+    closed: new Uint8Array(cellCount),
+    stamp: new Uint32Array(cellCount),
+    gen: 0,
+  };
+}
+
+interface RouteSpatialCache {
+  stamp: string;
+  oceanCrossings: Map<string, Point2D | 'direct' | null>;
+  deepOcean: Uint8Array;
+  deepDry: Uint8Array;
+  halfEdgeDistMeters: Float32Array;
+}
+
+const routeSpatialCache = new WeakMap<WorldState, RouteSpatialCache>();
+
+function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
+  const { meta, mesh, cells } = state;
+  const n = mesh.cellCount;
+  const last = Math.max(0, n - 1);
+  const stamp = `${n}:${mesh.cellLon[0] ?? 0}:${mesh.cellLat[0] ?? 0}:${mesh.cellLon[last] ?? 0}:${mesh.cellLat[last] ?? 0}:${cells.waterbodyId[0] ?? -2}:${cells.waterbodyId[last] ?? -2}`;
+  const cached = routeSpatialCache.get(state);
+  if (cached && cached.stamp === stamp) {
+    return cached;
+  }
+
+  const ocean1Ring = new Uint8Array(n);
+  const dry1Ring = new Uint8Array(n);
+  const halfEdgeDistMeters = new Float32Array(mesh.cellNeighborIds.length);
+  for (let c = 0; c < n; c++) {
+    const lonC = mesh.cellLon[c]!;
+    const latC = mesh.cellLat[c]!;
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    for (let i = s; i < e; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      halfEdgeDistMeters[i] = haversineMeters(
+        lonC,
+        latC,
+        mesh.cellLon[nb]!,
+        mesh.cellLat[nb]!,
+        meta.planetRadiusMeters,
+      );
+    }
+
+    if (mesh.cellBoundaryFlags[c] !== 0) continue;
+    if (isOceanCell(state, c)) {
+      let ok = true;
+      for (let i = s; i < e; i++) {
+        if (!isOceanCell(state, mesh.cellNeighborIds[i]!)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) ocean1Ring[c] = 1;
+    } else if (isDryLandCell(state, c)) {
+      let ok = true;
+      for (let i = s; i < e; i++) {
+        if (!isDryLandCell(state, mesh.cellNeighborIds[i]!)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) dry1Ring[c] = 1;
+    }
+  }
+
+  const deepOcean = new Uint8Array(n);
+  const deepDry = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    if (ocean1Ring[c] === 1) {
+      let ok = true;
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      for (let i = s; i < e; i++) {
+        if (ocean1Ring[mesh.cellNeighborIds[i]!] !== 1) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) deepOcean[c] = 1;
+    } else if (dry1Ring[c] === 1) {
+      let ok = true;
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      for (let i = s; i < e; i++) {
+        if (dry1Ring[mesh.cellNeighborIds[i]!] !== 1) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) deepDry[c] = 1;
+    }
+  }
+
+  const built: RouteSpatialCache = {
+    stamp,
+    oceanCrossings: new Map(),
+    deepOcean,
+    deepDry,
+    halfEdgeDistMeters,
+  };
+  routeSpatialCache.set(state, built);
+  return built;
+}
 
 function findSafeOceanCrossing(
   state: WorldState,
   u: number,
   v: number,
 ): Point2D | 'direct' | null {
-  let cache = oceanCrossingCache.get(state);
-  if (!cache) {
-    cache = new Map<string, Point2D | 'direct' | null>();
-    oceanCrossingCache.set(state, cache);
+  const spatial = getRouteSpatialCache(state);
+  if (spatial.deepOcean[u] === 1 && spatial.deepOcean[v] === 1) {
+    return 'direct';
   }
+  const cache = spatial.oceanCrossings;
   const lo = Math.min(u, v);
   const hi = Math.max(u, v);
   const key = `${lo}:${hi}`;
@@ -558,6 +705,8 @@ function segmentsProperlyCross2D(
   return (o1 > 0) !== (o2 > 0) && (o3 > 0) !== (o4 > 0);
 }
 
+const ROAD_GRID_SIZE = 64;
+
 class PlanarRoadGraphState {
   readonly edges = new Set<string>();
   readonly nodes = new Set<number>();
@@ -565,6 +714,13 @@ class PlanarRoadGraphState {
   readonly dryHalfEdge: Int8Array;
   readonly nodeNeighbors = new Map<number, Set<number>>();
   readonly segments: Array<{ u: number; v: number; ax: number; ay: number; bx: number; by: number }> = [];
+  private readonly segBuckets: number[][];
+  private readonly minNx: number;
+  private readonly minNy: number;
+  private readonly invSpanNx: number;
+  private readonly invSpanNy: number;
+  private segSeenTick = new Int32Array(256);
+  private checkTick = 0;
 
   constructor(
     private readonly state: WorldState,
@@ -573,6 +729,26 @@ class PlanarRoadGraphState {
   ) {
     this.nearRoadNodeCount = new Uint8Array(state.mesh.cellCount);
     this.dryHalfEdge = new Int8Array(state.mesh.cellNeighborIds.length);
+    this.segBuckets = Array.from({ length: ROAD_GRID_SIZE * ROAD_GRID_SIZE }, () => []);
+    const { bounds } = state.meta;
+    const [nx0, ny0] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
+    const [nx1, ny1] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
+    this.minNx = Math.min(nx0, nx1);
+    this.minNy = Math.min(ny0, ny1);
+    const spanX = Math.max(1e-6, Math.abs(nx1 - nx0));
+    const spanY = Math.max(1e-6, Math.abs(ny1 - ny0));
+    this.invSpanNx = ROAD_GRID_SIZE / spanX;
+    this.invSpanNy = ROAD_GRID_SIZE / spanY;
+  }
+
+  private bucketCoordX(nx: number): number {
+    const bx = Math.floor((nx - this.minNx) * this.invSpanNx);
+    return bx < 0 ? 0 : bx >= ROAD_GRID_SIZE ? ROAD_GRID_SIZE - 1 : bx;
+  }
+
+  private bucketCoordY(ny: number): number {
+    const by = Math.floor((ny - this.minNy) * this.invSpanNy);
+    return by < 0 ? 0 : by >= ROAD_GRID_SIZE ? ROAD_GRID_SIZE - 1 : by;
   }
 
   addPath(cellPath: ReadonlyArray<number>): void {
@@ -595,14 +771,27 @@ class PlanarRoadGraphState {
       const key = roadEdgeKey(u, v);
       if (this.edges.has(key)) continue;
       this.edges.add(key);
-      this.segments.push({
-        u,
-        v,
-        ax: this.nodeNx[u]!,
-        ay: this.nodeNy[u]!,
-        bx: this.nodeNx[v]!,
-        by: this.nodeNy[v]!,
-      });
+      const ax = this.nodeNx[u]!;
+      const ay = this.nodeNy[u]!;
+      const bx = this.nodeNx[v]!;
+      const by = this.nodeNy[v]!;
+      const segIdx = this.segments.length;
+      this.segments.push({ u, v, ax, ay, bx, by });
+      if (segIdx >= this.segSeenTick.length) {
+        const nextTick = new Int32Array(this.segSeenTick.length * 2);
+        nextTick.set(this.segSeenTick);
+        this.segSeenTick = nextTick;
+      }
+      const x0 = this.bucketCoordX(ax < bx ? ax : bx);
+      const x1 = this.bucketCoordX(ax > bx ? ax : bx);
+      const y0 = this.bucketCoordY(ay < by ? ay : by);
+      const y1 = this.bucketCoordY(ay > by ? ay : by);
+      for (let byCell = y0; byCell <= y1; byCell++) {
+        const rowOffset = byCell * ROAD_GRID_SIZE;
+        for (let bxCell = x0; bxCell <= x1; bxCell++) {
+          this.segBuckets[rowOffset + bxCell]!.push(segIdx);
+        }
+      }
       let setU = this.nodeNeighbors.get(u);
       if (!setU) {
         setU = new Set<number>();
@@ -624,10 +813,25 @@ class PlanarRoadGraphState {
     const ay = this.nodeNy[u]!;
     const bx = this.nodeNx[v]!;
     const by = this.nodeNy[v]!;
-    for (const seg of this.segments) {
-      if (seg.u === u || seg.u === v || seg.v === u || seg.v === v) continue;
-      if (segmentsProperlyCross2D(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)) {
-        return true;
+    const x0 = this.bucketCoordX(ax < bx ? ax : bx);
+    const x1 = this.bucketCoordX(ax > bx ? ax : bx);
+    const y0 = this.bucketCoordY(ay < by ? ay : by);
+    const y1 = this.bucketCoordY(ay > by ? ay : by);
+    const tick = ++this.checkTick;
+    for (let byCell = y0; byCell <= y1; byCell++) {
+      const rowOffset = byCell * ROAD_GRID_SIZE;
+      for (let bxCell = x0; bxCell <= x1; bxCell++) {
+        const bucket = this.segBuckets[rowOffset + bxCell]!;
+        for (let i = 0; i < bucket.length; i++) {
+          const segIdx = bucket[i]!;
+          if (this.segSeenTick[segIdx] === tick) continue;
+          this.segSeenTick[segIdx] = tick;
+          const seg = this.segments[segIdx]!;
+          if (seg.u === u || seg.u === v || seg.v === u || seg.v === v) continue;
+          if (segmentsProperlyCross2D(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)) {
+            return true;
+          }
+        }
       }
     }
     return false;
@@ -814,6 +1018,15 @@ function hasDryCellCrossing(
   v: number,
   settlementByCell: ReadonlyMap<number, Settlement>,
 ): boolean {
+  const spatial = getRouteSpatialCache(state);
+  if (
+    spatial.deepDry[u] === 1 &&
+    spatial.deepDry[v] === 1 &&
+    !settlementByCell.has(u) &&
+    !settlementByCell.has(v)
+  ) {
+    return true;
+  }
   const { mesh } = state;
   const sU = settlementByCell.get(u);
   const sV = settlementByCell.get(v);
@@ -834,28 +1047,41 @@ function findLandPath(
   settlementCells: ReadonlySet<number>,
   settlementByCell: ReadonlyMap<number, Settlement>,
   riverThreshold: number,
-): number[] | null {
+  preferredPolityId: number = 0,
+  maxCost: number = Infinity,
+  scratch?: RouteSearchScratch,
+): { path: number[]; cost: number } | null {
   const { meta, mesh, cells } = state;
   if (!isDryLandCell(state, startCell) || !isDryLandCell(state, goalCell)) return null;
   if (startCell === goalCell) return null;
 
+  const spatial = getRouteSpatialCache(state);
   const n = mesh.cellCount;
-  const gScore = new Float64Array(n);
-  gScore.fill(Infinity);
-  const cameFrom = new Int32Array(n);
-  cameFrom.fill(-1);
-  const closed = new Uint8Array(n);
+  const activeScratch = scratch ?? createRouteSearchScratch(n);
+  const gen = ++activeScratch.gen;
+  const { gScore, cameFrom, closed, stamp } = activeScratch;
 
+  stamp[startCell] = gen;
   gScore[startCell] = 0;
+  cameFrom[startCell] = -1;
+  closed[startCell] = 0;
+
   const open = new MinHeap();
   open.push(startCell, 0);
 
   const goalLon = mesh.cellLon[goalCell]!;
   const goalLat = mesh.cellLat[goalCell]!;
+  const cosMinLat = Math.min(
+    Math.cos(mesh.cellLat[startCell]! * DEG_TO_RAD),
+    Math.cos(goalLat * DEG_TO_RAD),
+  );
+  const heuristicFactor = DEG_TO_RAD * meta.planetRadiusMeters * 0.9 * 0.052;
 
   while (open.size > 0) {
     const top = open.pop()!;
     const cur = top.id;
+    const curG = gScore[cur]!;
+    if (curG > maxCost) continue;
 
     if (cur === goalCell) {
       const path = [goalCell];
@@ -865,19 +1091,22 @@ function findLandPath(
         path.push(step);
       }
       path.reverse();
-      return roadGraph.collapseShortBypassChords(path, settlementCells);
+      return {
+        path: roadGraph.collapseShortBypassChords(path, settlementCells),
+        cost: curG,
+      };
     }
 
-    if (closed[cur]) continue;
+    if (stamp[cur] === gen && closed[cur]) continue;
+    stamp[cur] = gen;
     closed[cur] = 1;
 
-    const curG = gScore[cur]!;
     const s = mesh.cellNeighborOffsets[cur]!;
     const e = mesh.cellNeighborOffsets[cur + 1]!;
 
     for (let i = s; i < e; i++) {
       const nb = mesh.cellNeighborIds[i]!;
-      if (closed[nb]) continue;
+      if (stamp[nb] === gen && closed[nb]) continue;
       if (!isDryLandCell(state, nb)) continue;
       let dc = roadGraph.dryHalfEdge[i]!;
       if (dc === 0) {
@@ -887,13 +1116,7 @@ function findLandPath(
       if (dc < 0) continue;
       if (roadGraph.wouldCrossExisting(cur, nb)) continue;
 
-      const dist = haversineMeters(
-        mesh.cellLon[cur]!,
-        mesh.cellLat[cur]!,
-        mesh.cellLon[nb]!,
-        mesh.cellLat[nb]!,
-        meta.planetRadiusMeters,
-      );
+      const dist = spatial.halfEdgeDistMeters[i]!;
       const effectiveRun = Math.max(120, Math.min(dist, 38_000));
       const slope = Math.abs(cells.elevationMeters[nb]! - cells.elevationMeters[cur]!) / effectiveRun;
       const eKey = roadEdgeKey(cur, nb);
@@ -910,7 +1133,14 @@ function findLandPath(
         const elevPenalty = elev > 650 ? 1 + Math.pow((elev - 650) / 250, 2.5) : 1.0;
         const slopePenalty = 1 + slope * 185;
         const riverPenalty = cells.runoffFlux[nb]! > riverThreshold ? 3.2 : 1.0;
-        const borderPenalty = cells.polityId[nb] !== cells.polityId[cur] ? 1.15 : 1.0;
+        const borderPenalty =
+          preferredPolityId > 0
+            ? cells.polityId[nb] !== preferredPolityId
+              ? 3.4
+              : 1.0
+            : cells.polityId[nb] !== cells.polityId[cur]
+              ? 1.15
+              : 1.0;
         const parallelPenalty =
           roadGraph.nodes.has(cur) && roadGraph.nodes.has(nb)
             ? 28.0
@@ -935,17 +1165,16 @@ function findLandPath(
       }
 
       const tentativeG = curG + stepCost;
-      if (tentativeG < gScore[nb]!) {
+      if (tentativeG > maxCost) continue;
+      const bestNbG = stamp[nb] === gen ? gScore[nb]! : Infinity;
+      if (tentativeG < bestNbG) {
+        stamp[nb] = gen;
+        closed[nb] = 0;
         cameFrom[nb] = cur;
         gScore[nb] = tentativeG;
         const h =
-          haversineMeters(
-            mesh.cellLon[nb]!,
-            mesh.cellLat[nb]!,
-            goalLon,
-            goalLat,
-            meta.planetRadiusMeters,
-          ) * 0.06;
+          Math.hypot((mesh.cellLon[nb]! - goalLon) * cosMinLat, mesh.cellLat[nb]! - goalLat) *
+          heuristicFactor;
         open.push(nb, tentativeG + h);
       }
     }
@@ -1088,21 +1317,26 @@ function findSeaPath(
   fromSettlement: Settlement,
   toSettlement: Settlement,
   existingSeaEdges: Set<string>,
+  maxMeters: number = Infinity,
+  scratch?: RouteSearchScratch,
 ): { oceanPath: number[]; lengthMeters: number } | null {
   const { meta, mesh, cells } = state;
   const startOceans = getAdjacentOceanCells(state, fromSettlement.cellId);
   const goalOceans = getAdjacentOceanCells(state, toSettlement.cellId);
   if (startOceans.length === 0 || goalOceans.length === 0) return null;
 
+  const spatial = getRouteSpatialCache(state);
   const goalSet = new Set<number>(goalOceans);
   const n = mesh.cellCount;
-  const gScore = new Float64Array(n);
-  gScore.fill(Infinity);
-  const rawMeters = new Float64Array(n);
-  rawMeters.fill(Infinity);
-  const cameFrom = new Int32Array(n);
-  cameFrom.fill(-1);
-  const closed = new Uint8Array(n);
+  const activeScratch = scratch ?? createRouteSearchScratch(n);
+  const gen = ++activeScratch.gen;
+  const { gScore, rawMeters, cameFrom, closed, stamp } = activeScratch;
+
+  const cosMinLat = Math.min(
+    Math.cos(fromSettlement.lat * DEG_TO_RAD),
+    Math.cos(toSettlement.lat * DEG_TO_RAD),
+  );
+  const heuristicFactor = DEG_TO_RAD * meta.planetRadiusMeters * 0.9 * 0.10;
 
   const open = new MinHeap();
   for (const sc of startOceans) {
@@ -1113,6 +1347,10 @@ function findSeaPath(
       mesh.cellLat[sc]!,
       meta.planetRadiusMeters,
     );
+    if (entryDist > maxMeters) continue;
+    stamp[sc] = gen;
+    closed[sc] = 0;
+    cameFrom[sc] = -1;
     gScore[sc] = entryDist * 0.5;
     rawMeters[sc] = entryDist;
     open.push(sc, gScore[sc]!);
@@ -1140,7 +1378,8 @@ function findSeaPath(
       return { oceanPath, lengthMeters: rawMeters[cur]! + exitDist };
     }
 
-    if (closed[cur]) continue;
+    if (stamp[cur] === gen && closed[cur]) continue;
+    stamp[cur] = gen;
     closed[cur] = 1;
 
     const curG = gScore[cur]!;
@@ -1150,34 +1389,29 @@ function findSeaPath(
 
     for (let i = s; i < e; i++) {
       const nb = mesh.cellNeighborIds[i]!;
-      if (closed[nb]) continue;
+      if (stamp[nb] === gen && closed[nb]) continue;
       if (!isOceanCell(state, nb)) continue;
       if (!findSafeOceanCrossing(state, cur, nb)) continue;
 
-      const dist = haversineMeters(
-        mesh.cellLon[cur]!,
-        mesh.cellLat[cur]!,
-        mesh.cellLon[nb]!,
-        mesh.cellLat[nb]!,
-        meta.planetRadiusMeters,
-      );
+      const dist = spatial.halfEdgeDistMeters[i]!;
+      if (curM + dist > maxMeters) continue;
       const shelfDiscount = cells.elevationMeters[nb]! > -600 ? 0.85 : 1.0;
       const edgeKey = cur < nb ? `${cur}:${nb}` : `${nb}:${cur}`;
       const laneDiscount = existingSeaEdges.has(edgeKey) ? 0.12 : 1.0;
 
       const tentativeG = curG + dist * shelfDiscount * laneDiscount;
-      if (tentativeG < gScore[nb]!) {
+      const bestNbG = stamp[nb] === gen ? gScore[nb]! : Infinity;
+      if (tentativeG < bestNbG) {
+        stamp[nb] = gen;
+        closed[nb] = 0;
         cameFrom[nb] = cur;
         gScore[nb] = tentativeG;
         rawMeters[nb] = curM + dist;
         const h =
-          haversineMeters(
-            mesh.cellLon[nb]!,
-            mesh.cellLat[nb]!,
-            toSettlement.lon,
-            toSettlement.lat,
-            meta.planetRadiusMeters,
-          ) * 0.10;
+          Math.hypot(
+            (mesh.cellLon[nb]! - toSettlement.lon) * cosMinLat,
+            mesh.cellLat[nb]! - toSettlement.lat,
+          ) * heuristicFactor;
         open.push(nb, tentativeG + h);
       }
     }
@@ -1346,6 +1580,7 @@ export function generateRoutes(state: WorldState): void {
     roadNodeNy[c] = ny;
   }
 
+  const routeScratch = createRouteSearchScratch(mesh.cellCount);
   const roadGraph = new PlanarRoadGraphState(state, roadNodeNx, roadNodeNy);
   const existingSeaEdges = new Set<string>();
   const connectedPairs = new Set<string>();
@@ -1441,13 +1676,26 @@ export function generateRoutes(state: WorldState): void {
     }
   };
 
-  const shortestGraphRoadMeters = (startC: number, goalC: number): number => {
+  const landDiagMeters = haversineMeters(
+    meta.bounds.minLon,
+    meta.bounds.minLat,
+    meta.bounds.maxLon,
+    meta.bounds.maxLat,
+    meta.planetRadiusMeters,
+  );
+
+  const shortestGraphRoadMeters = (
+    startC: number,
+    goalC: number,
+    maxMeters: number = Infinity,
+  ): number => {
     if (!roadGraph.nodes.has(startC) || !roadGraph.nodes.has(goalC)) return Infinity;
     const distMap = new Map<number, number>([[startC, 0]]);
     const pq = new MinHeap();
     pq.push(startC, 0);
     while (pq.size > 0) {
       const top = pq.pop()!;
+      if (top.key > maxMeters) return Infinity;
       if (top.id === goalC) return top.key;
       if (top.key > (distMap.get(top.id) ?? Infinity) + 1e-3) continue;
       const nbs = roadGraph.nodeNeighbors.get(top.id);
@@ -1462,7 +1710,46 @@ export function generateRoutes(state: WorldState): void {
             mesh.cellLat[nb]!,
             meta.planetRadiusMeters,
           );
-        if (d < (distMap.get(nb) ?? Infinity)) {
+        if (d <= maxMeters && d < (distMap.get(nb) ?? Infinity)) {
+          distMap.set(nb, d);
+          pq.push(nb, d);
+        }
+      }
+    }
+    return Infinity;
+  };
+
+  const shortestDomesticGraphRoadMeters = (
+    startC: number,
+    goalC: number,
+    polityId: number,
+    maxMeters: number = Infinity,
+  ): number => {
+    if (!roadGraph.nodes.has(startC) || !roadGraph.nodes.has(goalC)) return Infinity;
+    const distMap = new Map<number, number>([[startC, 0]]);
+    const pq = new MinHeap();
+    pq.push(startC, 0);
+    while (pq.size > 0) {
+      const top = pq.pop()!;
+      if (top.key > maxMeters) return Infinity;
+      if (top.id === goalC) return top.key;
+      if (top.key > (distMap.get(top.id) ?? Infinity) + 1e-3) continue;
+      const nbs = roadGraph.nodeNeighbors.get(top.id);
+      if (!nbs) continue;
+      for (const nb of nbs) {
+        const inPolity =
+          cells.polityId[nb] === polityId || settlementByCell.get(nb)?.polityId === polityId;
+        if (!inPolity) continue;
+        const d =
+          top.key +
+          haversineMeters(
+            mesh.cellLon[top.id]!,
+            mesh.cellLat[top.id]!,
+            mesh.cellLon[nb]!,
+            mesh.cellLat[nb]!,
+            meta.planetRadiusMeters,
+          );
+        if (d <= maxMeters && d < (distMap.get(nb) ?? Infinity)) {
           distMap.set(nb, d);
           pq.push(nb, d);
         }
@@ -1513,7 +1800,7 @@ export function generateRoutes(state: WorldState): void {
           }
         }
         if (!bestPair) break;
-        const path = findLandPath(
+        const found = findLandPath(
           state,
           bestPair.src.cellId,
           bestPair.dst.cellId,
@@ -1521,11 +1808,14 @@ export function generateRoutes(state: WorldState): void {
           settlementCells,
           settlementByCell,
           riverThreshold,
+          0,
+          Infinity,
+          routeScratch,
         );
         inRoyalTree.add(bestPair.dst.id);
-        if (path && path.length >= 2) {
-          registerLandCorridor(path, true);
-          for (const cid of path) {
+        if (found && found.path.length >= 2) {
+          registerLandCorridor(found.path, true);
+          for (const cid of found.path) {
             const s = settlementByCell.get(cid);
             if (s && royalNodeIdSet.has(s.id)) {
               inRoyalTree.add(s.id);
@@ -1552,8 +1842,8 @@ export function generateRoutes(state: WorldState): void {
       let addedRoyalChords = 0;
       for (const { a, b, d } of royalChords.slice(0, 5)) {
         if (addedRoyalChords >= 2) break;
-        if (shortestGraphRoadMeters(a.cellId, b.cellId) <= d * 2.05) continue;
-        const path = findLandPath(
+        if (shortestGraphRoadMeters(a.cellId, b.cellId, d * 2.05) <= d * 2.05) continue;
+        const found = findLandPath(
           state,
           a.cellId,
           b.cellId,
@@ -1561,65 +1851,191 @@ export function generateRoutes(state: WorldState): void {
           settlementCells,
           settlementByCell,
           riverThreshold,
+          0,
+          Infinity,
+          routeScratch,
         );
-        if (path && path.length >= 2) {
-          registerLandCorridor(path, true);
+        if (found && found.path.length >= 2) {
+          registerLandCorridor(found.path, true);
           addedRoyalChords++;
         }
       }
     }
 
-    // Tier 1B: Connect remaining towns/villages into the King's Road network + genuine unpaved shortcuts
+    // Tier 1A-Domestic: Ensure each polity's settlements on this landmass connect domestically
+    // without stranding river valleys into foreign-only links!
+    const settlementsByPolity = new Map<number, Settlement[]>();
+    for (const s of compSetts) {
+      if (s.polityId <= 0) continue;
+      const list = settlementsByPolity.get(s.polityId) ?? [];
+      list.push(s);
+      settlementsByPolity.set(s.polityId, list);
+    }
+    for (const [pid, pSetts] of settlementsByPolity.entries()) {
+      if (pSetts.length < 2) continue;
+      const cap = pSetts.find((s) => s.administrativeTier === 'capital') ?? pSetts[0]!;
+      const pSettsById = new Set<number>(pSetts.map((s) => s.id));
+      const inDomesticTree = new Set<number>([cap.id]);
+      let domGuard = 0;
+      while (inDomesticTree.size < pSetts.length && domGuard++ < pSetts.length + 4) {
+        let bestPair: { src: Settlement; dst: Settlement; dist: number } | null = null;
+        for (const dst of pSetts) {
+          if (inDomesticTree.has(dst.id)) continue;
+          for (const src of pSetts) {
+            if (!inDomesticTree.has(src.id)) continue;
+            const d = haversineMeters(src.lon, src.lat, dst.lon, dst.lat, meta.planetRadiusMeters);
+            if (!bestPair || d < bestPair.dist) {
+              bestPair = { src, dst, dist: d };
+            }
+          }
+        }
+        if (!bestPair) break;
+        const { src, dst, dist } = bestPair;
+        inDomesticTree.add(dst.id);
+        if (
+          shortestDomesticGraphRoadMeters(src.cellId, dst.cellId, pid, dist * 2.4) <=
+          dist * 2.4
+        ) {
+          continue;
+        }
+        const isEligible =
+          tierRank(src.administrativeTier) >= 1 ||
+          tierRank(dst.administrativeTier) >= 1 ||
+          dist <= landDiagMeters * 0.28;
+        if (!isEligible) continue;
+        const found = findLandPath(
+          state,
+          src.cellId,
+          dst.cellId,
+          roadGraph,
+          settlementCells,
+          settlementByCell,
+          riverThreshold,
+          pid,
+          dist * 3.8,
+          routeScratch,
+        );
+        if (found && found.path.length >= 2 && found.cost <= dist * 3.8) {
+          const isMajor =
+            tierRank(src.administrativeTier) >= 2 && tierRank(dst.administrativeTier) >= 2;
+          registerLandCorridor(found.path, isMajor);
+          for (const cid of found.path) {
+            const onPath = settlementByCell.get(cid);
+            if (onPath && pSettsById.has(onPath.id)) {
+              inDomesticTree.add(onPath.id);
+            }
+          }
+        }
+      }
+    }
+
+    // Tier 1B: Attach any isolated village/town onto the road network + Gabriel Graph cross-valley shortcuts
+    const neighborLists = new Map<number, Array<{ b: Settlement; dist: number }>>();
     for (const a of compSetts) {
-      const neighbors = compSetts
+      const list = compSetts
         .filter((b) => b.id !== a.id)
         .map((b) => ({
           b,
           dist: haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters),
         }))
         .sort((x, y) => x.dist - y.dist);
+      neighborLists.set(a.id, list);
 
-      const isAlreadyOnRoad = roadGraph.nodes.has(a.cellId);
-      if (!isAlreadyOnRoad) {
-        // Connect first to nearest settlement already on the road network (or nearest neighbor if empty)
-        const onRoadTarget =
-          neighbors.find((n) => roadGraph.nodes.has(n.b.cellId)) ?? neighbors[0];
-        if (onRoadTarget) {
-          const path = findLandPath(
+      if (!roadGraph.nodes.has(a.cellId)) {
+        const onRoadCandidates = list.filter((entry) => roadGraph.nodes.has(entry.b.cellId));
+        let target = onRoadCandidates[0] ?? list[0];
+        if (target && a.polityId > 0 && target.b.polityId !== a.polityId) {
+          const domestic = onRoadCandidates.find(
+            (entry) => entry.b.polityId === a.polityId && entry.dist <= target!.dist * 1.35,
+          );
+          if (domestic) target = domestic;
+        }
+        if (target) {
+          const samePol = a.polityId > 0 && a.polityId === target.b.polityId;
+          const found = findLandPath(
             state,
             a.cellId,
-            onRoadTarget.b.cellId,
+            target.b.cellId,
             roadGraph,
             settlementCells,
             settlementByCell,
             riverThreshold,
+            samePol ? a.polityId : 0,
+            Infinity,
+            routeScratch,
           );
-          if (path && path.length >= 2) {
-            const isMajor = tierRank(a.administrativeTier) >= 2 && tierRank(onRoadTarget.b.administrativeTier) >= 2;
-            registerLandCorridor(path, isMajor);
+          if (found && found.path.length >= 2) {
+            const isMajor =
+              tierRank(a.administrativeTier) >= 2 && tierRank(target.b.administrativeTier) >= 2;
+            registerLandCorridor(found.path, isMajor);
           }
         }
       }
+    }
 
-      // Optional single overland/mountain shortcut ONLY if existing road detours > 2.25x straight-line distance
-      const maxShortcutChecks = a.administrativeTier === 'none' ? 1 : 2;
-      for (const { b, dist } of neighbors.slice(0, maxShortcutChecks)) {
-        const existingRoad = shortestGraphRoadMeters(a.cellId, b.cellId);
-        if (existingRoad <= dist * 2.25) continue;
-        const path = findLandPath(
-          state,
-          a.cellId,
-          b.cellId,
-          roadGraph,
-          settlementCells,
-          settlementByCell,
-          riverThreshold,
-        );
-        if (path && path.length >= 2) {
-          const isMajor = tierRank(a.administrativeTier) >= 2 && tierRank(b.administrativeTier) >= 2;
-          registerLandCorridor(path, isMajor);
-          break;
+    // Extract sparse planar-friendly Gabriel edges across neighboring valley/savanna towns
+    const gabrielEdges: Array<{ a: Settlement; b: Settlement; dist: number }> = [];
+    const cosSqById = new Map<number, number>();
+    for (const s of compSetts) {
+      const c = Math.cos((s.lat * Math.PI) / 180);
+      cosSqById.set(s.id, c * c);
+    }
+    const maxGabrielDist = landDiagMeters * 0.2;
+    for (const a of compSetts) {
+      const nbsA = neighborLists.get(a.id) ?? [];
+      const localNbs = nbsA.slice(0, 20);
+      const checkCandidates = nbsA.slice(0, 14);
+      const cosSqA = cosSqById.get(a.id) ?? 1;
+      for (const { b, dist } of checkCandidates) {
+        if (a.id >= b.id || dist > maxGabrielDist) continue;
+        const midCosSq = ((cosSqA + (cosSqById.get(b.id) ?? cosSqA)) * 0.5);
+        const abDx = b.lon - a.lon;
+        const abDy = b.lat - a.lat;
+        const d2AB = abDx * abDx * midCosSq + abDy * abDy;
+        const threshold = d2AB * 0.94;
+        let blocked = false;
+        for (let k = 0; k < localNbs.length; k++) {
+          const c = localNbs[k]!.b;
+          if (c.id === b.id) continue;
+          const acDx = c.lon - a.lon;
+          const acDy = c.lat - a.lat;
+          const d2AC = acDx * acDx * midCosSq + acDy * acDy;
+          const cbDx = b.lon - c.lon;
+          const cbDy = b.lat - c.lat;
+          const d2CB = cbDx * cbDx * midCosSq + cbDy * cbDy;
+          if (d2AC + d2CB < threshold) {
+            blocked = true;
+            break;
+          }
         }
+        if (!blocked) {
+          gabrielEdges.push({ a, b, dist });
+        }
+      }
+    }
+
+    gabrielEdges.sort((x, y) => x.dist - y.dist);
+    for (const { a, b, dist } of gabrielEdges) {
+      const samePolity = a.polityId > 0 && a.polityId === b.polityId;
+      const detourThreshold = samePolity ? 1.68 : 1.95;
+      const maxExisting = dist * detourThreshold;
+      if (shortestGraphRoadMeters(a.cellId, b.cellId, maxExisting) <= maxExisting) continue;
+      const found = findLandPath(
+        state,
+        a.cellId,
+        b.cellId,
+        roadGraph,
+        settlementCells,
+        settlementByCell,
+        riverThreshold,
+        samePolity ? a.polityId : 0,
+        dist * 3.1,
+        routeScratch,
+      );
+      if (found && found.path.length >= 2 && found.cost <= dist * 3.1) {
+        const isMajor =
+          tierRank(a.administrativeTier) >= 2 && tierRank(b.administrativeTier) >= 2;
+        registerLandCorridor(found.path, isMajor);
       }
     }
   }
@@ -1990,7 +2406,7 @@ export function generateRoutes(state: WorldState): void {
 
       let bridged = false;
       for (const { src, dst } of bridgeCands.slice(0, 4)) {
-        const seaResult = findSeaPath(state, src, dst, existingSeaEdges);
+        const seaResult = findSeaPath(state, src, dst, existingSeaEdges, Infinity, routeScratch);
         if (seaResult && seaResult.oceanPath.length > 0) {
           emitSeaRoute(src, dst, seaResult);
           inSeaTree.add(dst.id);
@@ -2004,8 +2420,9 @@ export function generateRoutes(state: WorldState): void {
     }
   }
 
-  // 2B. Regional coastal cabotage & cross-sea trade routes (cross-strait / inter-island shortcuts)
+  // 2B. Regional coastal cabotage & cross-sea trade routes (non-village harbors; villages join via 2A MST)
   for (const a of harbors) {
+    if (a.administrativeTier === 'none') continue;
     const candidates = harbors
       .filter((b) => b.id !== a.id)
       .map((b) => ({
@@ -2022,12 +2439,12 @@ export function generateRoutes(state: WorldState): void {
           : 2;
     let portLinks = (seaNetworkAdj.get(a.id) ?? []).length;
 
-    for (const { b } of candidates.slice(0, 6)) {
+    for (const { b, dist: candDist } of candidates.slice(0, 4)) {
       if (portLinks >= maxPortLinks) break;
       const seaKey = pairKeyFor('sea', a.id, b.id);
       if (connectedPairs.has(seaKey)) continue;
 
-      const seaResult = findSeaPath(state, a, b, existingSeaEdges);
+      const seaResult = findSeaPath(state, a, b, existingSeaEdges, candDist * 3.2, routeScratch);
       if (!seaResult || seaResult.oceanPath.length === 0) continue;
 
       const existingSeaDist = shortestLandNetworkDistance(seaNetworkAdj, a.id, b.id);
@@ -2140,10 +2557,10 @@ export function generateRoutes(state: WorldState): void {
           .sort((x, y) => x.d - y.d)
           .slice(0, 3);
 
-        for (const { h } of nearestPorts) {
+        for (const { h, d } of nearestPorts) {
           const rKey = pairKeyFor('river', s.id, h.id);
           if (connectedPairs.has(rKey)) break;
-          const seaLeg = findSeaPath(state, virtualMouthSettlement, h, existingSeaEdges);
+          const seaLeg = findSeaPath(state, virtualMouthSettlement, h, existingSeaEdges, d * 3.5, routeScratch);
           if (!seaLeg || seaLeg.oceanPath.length === 0) continue;
 
           for (let k = 0; k < seaLeg.oceanPath.length - 1; k++) {

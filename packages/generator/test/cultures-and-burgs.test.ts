@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BIOMES,
   ARCHITECTURAL_STYLES,
   FANTASY_ARCHITECTURAL_STYLES,
   HISTORICAL_ARCHITECTURAL_STYLES,
@@ -14,6 +15,7 @@ import {
   generateClimateAndHydrology,
   generateTopology,
   generateWorld,
+  rescaleWorldState,
 } from '../src/index.js';
 import { generateCultures } from '../src/cultures.js';
 import { getNamebasesForStyle } from '../src/namebases.js';
@@ -270,13 +272,44 @@ describe('Culture Spread, Majority Rule & Adaptive Burgs (Track 1D)', () => {
     const autoRegional = computeAutoSettlementCount(mockRegional, 12_000);
     const autoMid = computeAutoSettlementCount(mock32k, 12_000);
     const autoHigh = computeAutoSettlementCount(mockHemispheric, 12_000);
-    expect(autoRegional).toBeLessThan(90);
-    expect(autoMid).toBeGreaterThanOrEqual(130);
-    expect(autoMid).toBeLessThanOrEqual(220);
-    expect(autoHigh).toBeGreaterThanOrEqual(300);
-    expect(autoHigh).toBeLessThanOrEqual(480);
+    expect(autoRegional).toBeLessThan(120);
+    expect(autoMid).toBeGreaterThanOrEqual(240);
+    expect(autoMid).toBeLessThanOrEqual(400);
+    expect(autoHigh).toBeGreaterThanOrEqual(550);
+    expect(autoHigh).toBeLessThanOrEqual(850);
     expect(autoHigh).toBeGreaterThan(autoMid);
     expect(autoMid).toBeGreaterThan(autoRegional);
+
+    // Rescaling an 'auto' world increases settlements while keeping terrain elevations intact
+    const autoWorld = generateWorld({
+      worldSeed: 2026,
+      targetCellCount: 2800,
+      mapWidthKm: 1600,
+      polityCount: 6,
+      settlementCount: 'auto',
+    });
+    const smallCount = autoWorld.settlements.length;
+    const origElev = Float32Array.from(autoWorld.cells.elevationMeters);
+    rescaleWorldState(autoWorld, 12_000);
+    expect(autoWorld.cells.elevationMeters).toEqual(origElev);
+    expect(autoWorld.settlements.length).toBeGreaterThan(smallCount);
+
+    // Temperate/subtropical savanna cells (70F / 25" rain) score high habitability and receive inland towns
+    const savCell = Array.from({ length: autoWorld.mesh.cellCount }, (_, i) => i).find(
+      (c) => autoWorld.cells.waterbodyId[c] === -1 && autoWorld.cells.elevationMeters[c]! >= 0 && autoWorld.cells.elevationMeters[c]! < 500,
+    );
+    if (savCell !== undefined) {
+      const origBiome = autoWorld.cells.biomeId[savCell]!;
+      const origTemp = autoWorld.cells.tempMeanC[savCell]!;
+      const origPrecip = autoWorld.cells.precipMm[savCell]!;
+      autoWorld.cells.biomeId[savCell] = BIOMES.indexOf('savanna');
+      autoWorld.cells.tempMeanC[savCell] = 21;
+      autoWorld.cells.precipMm[savCell] = 635;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThan(0.9);
+      autoWorld.cells.biomeId[savCell] = origBiome;
+      autoWorld.cells.tempMeanC[savCell] = origTemp;
+      autoWorld.cells.precipMm[savCell] = origPrecip;
+    }
 
     for (const seed of SEEDS) {
       for (const requested of [85, 110, 'auto'] as const) {
