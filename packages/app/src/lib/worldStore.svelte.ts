@@ -25,7 +25,22 @@ import {
   type ViewportInsets,
 } from '@fantasy-maps/renderer';
 import type { HitTestResult } from '@fantasy-maps/tiles';
-import type { WorkerRequest, WorkerResponse, WorldSummary } from '../worker/protocol.js';
+import type {
+  WorkerGenerationMode,
+  WorkerRequest,
+  WorkerResponse,
+  WorldSummary,
+} from '../worker/protocol.js';
+import {
+  applyProgress,
+  cellBucket,
+  failProgress,
+  recordTimings,
+  startProgress,
+  tickProgress,
+  weightsFromTimings,
+  type ProgressState,
+} from './loading-progress.js';
 import {
   applyOverlayVisibility,
   pickCanvasInspectableSettlement,
@@ -37,6 +52,7 @@ import {
 } from './studioHelpers.js';
 import { renderedWorldFingerprint, resolveInitialCamera } from './persistence/camera-restore.js';
 import {
+  perfStageTimingsSlice,
   uiPanelsSlice,
   uiUnitsSlice,
   viewCameraSlice,
@@ -50,12 +66,18 @@ import {
   worldSettingsOf,
 } from './persistence/studio-session.svelte.js';
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 export class WorldStudioStore {
   readonly aspectPresets = MAP_ASPECT_PRESETS;
   readonly climatePresets = CLIMATE_BAND_PRESETS;
 
   isGenerating = $state(false);
   errorMessage = $state<string | null>(null);
+
+  /** Loading progress of the latest pipeline request; null when nothing is loading. */
+  progress = $state.raw<ProgressState | null>(null);
+  loadingVisible = $derived(this.progress !== null);
 
   atlasExpanded = $state(typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
   layersExpanded = $state(false);
@@ -126,6 +148,12 @@ export class WorldStudioStore {
   private queuedTileKeys = new Set<string>();
   private inFlightTiles = 0;
   private static readonly MAX_CONCURRENT_TILE_REQUESTS = 2;
+
+  /** requestId of the latest generate/rescale/climate/rotate; older pipeline replies are ignored. */
+  private activePipelineRequestId = 0;
+  private lastPipelineRequest: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null = null;
+  private firstTilesTimer: ReturnType<typeof setTimeout> | null = null;
+  private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
 
   constructor() {
     this.init();
@@ -282,12 +310,7 @@ export class WorldStudioStore {
       return;
     }
 
-    this.preparePipelineTransition();
-    this.post({
-      type: 'rotate',
-      requestId: this.nextRequestId++,
-      quarterTurnsCw: 1,
-    });
+    this.postPipeline({ type: 'rotate', quarterTurnsCw: 1 });
   }
 
   setMapWidthKm(widthKm: number): void {
@@ -300,12 +323,7 @@ export class WorldStudioStore {
       return;
     }
 
-    this.preparePipelineTransition();
-    this.post({
-      type: 'rescale',
-      requestId: this.nextRequestId++,
-      mapWidthKm: clamped,
-    });
+    this.postPipeline({ type: 'rescale', mapWidthKm: clamped });
   }
 
   setClimateBand(band: ClimateBandId): void {
@@ -316,10 +334,8 @@ export class WorldStudioStore {
       return;
     }
 
-    this.preparePipelineTransition();
-    this.post({
+    this.postPipeline({
       type: 'recomputeClimate',
-      requestId: this.nextRequestId++,
       climateBand: this.climateBand,
       temperatureOffsetC: this.temperatureOffsetC,
     });
@@ -333,10 +349,8 @@ export class WorldStudioStore {
       return;
     }
 
-    this.preparePipelineTransition();
-    this.post({
+    this.postPipeline({
       type: 'recomputeClimate',
-      requestId: this.nextRequestId++,
       climateBand: this.climateBand,
       temperatureOffsetC: this.temperatureOffsetC,
     });
@@ -350,7 +364,98 @@ export class WorldStudioStore {
     this.tempUnit = unit;
   }
 
+  /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
+  private postPipeline(
+    req: DistributiveOmit<Extract<WorkerRequest, { type: WorkerGenerationMode }>, 'requestId'>,
+  ): void {
+    this.preparePipelineTransition();
+    const requestId = this.nextRequestId++;
+    const full = { ...req, requestId } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
+    this.activePipelineRequestId = requestId;
+    this.lastPipelineRequest = full;
+    const { weights, hasHistory } = weightsFromTimings(
+      perfStageTimingsSlice.value,
+      cellBucket(this.targetCellCount),
+    );
+    this.progress = startProgress(requestId, req.type, weights, performance.now(), hasHistory);
+    this.post(full);
+  }
+
+  /** Re-posts the last pipeline request (after an error). */
+  retryGeneration(): void {
+    const last = this.lastPipelineRequest;
+    // Rotation is relative, so a failed rotate is retried as a full generate with the target params.
+    if (!last || last.type === 'generate' || last.type === 'rotate') {
+      this.generate();
+      return;
+    }
+    const { requestId: _ignored, ...req } = last;
+    this.postPipeline(req);
+  }
+
+  /** Hides a failed loading overlay without retrying. */
+  dismissProgress(): void {
+    this.clearFirstTilesTimer();
+    this.progress = null;
+  }
+
+  /** Advances the progress bar with the clock between worker events. */
+  tickProgress(): void {
+    if (!this.progress) return;
+    const next = tickProgress(this.progress, performance.now());
+    if (next !== this.progress) this.progress = next;
+  }
+
+  private clearFirstTilesTimer(): void {
+    if (this.firstTilesTimer !== null) {
+      clearTimeout(this.firstTilesTimer);
+      this.firstTilesTimer = null;
+    }
+  }
+
+  private startFirstTiles(): void {
+    if (!this.progress) return;
+    const requestId = this.progress.requestId;
+    this.progress = applyProgress(
+      this.progress,
+      { requestId, stage: 'first-tiles', phase: 'start', elapsedMs: 0 },
+      performance.now(),
+    );
+    this.clearFirstTilesTimer();
+    this.firstTilesTimer = setTimeout(
+      () => this.finishFirstTiles(true),
+      WorldStudioStore.FIRST_TILES_TIMEOUT_MS,
+    );
+    this.maybeFinishFirstTiles();
+  }
+
+  private maybeFinishFirstTiles(): void {
+    if (this.firstTilesTimer === null) return;
+    if (this.tileRequestQueue.length === 0 && this.inFlightTiles === 0) this.finishFirstTiles(false);
+  }
+
+  private finishFirstTiles(timedOut: boolean): void {
+    this.clearFirstTilesTimer();
+    const p = this.progress;
+    if (!p || p.error !== null) return;
+    const now = performance.now();
+    const elapsedMs = p.currentStartedAt !== null ? now - p.currentStartedAt : 0;
+    const done = applyProgress(
+      p,
+      { requestId: p.requestId, stage: 'first-tiles', phase: 'end', elapsedMs },
+      now,
+    );
+    const durations = { ...done.actualMs };
+    // A timeout is not a real measurement; keep it out of the ETA history.
+    if (timedOut) delete durations['first-tiles'];
+    perfStageTimingsSlice.set(
+      recordTimings(perfStageTimingsSlice.value, cellBucket(this.targetCellCount), durations),
+    );
+    this.progress = null;
+  }
+
   private preparePipelineTransition(): void {
+    this.clearFirstTilesTimer();
     this.hitTestInFlight = false;
     this.minValidHitRequestId = this.nextRequestId;
     this.pendingHitCoords = null;
@@ -368,17 +473,14 @@ export class WorldStudioStore {
     this.worldSeed =
       Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
 
-    this.preparePipelineTransition();
-
     const bounds = computeWorldBounds({
       aspect: this.aspectPreset,
       mapWidthKm: this.mapWidthKm,
       climateBand: this.climateBand,
     });
 
-    this.post({
+    this.postPipeline({
       type: 'generate',
-      requestId: this.nextRequestId++,
       worldSeed: this.worldSeed,
       params: {
         template: this.template,
@@ -552,15 +654,30 @@ export class WorldStudioStore {
   }
 
   private handleWorkerMessage(msg: WorkerResponse): void {
+    if (msg.type === 'progress') {
+      if (this.progress && msg.requestId === this.activePipelineRequestId) {
+        this.progress = applyProgress(this.progress, msg, performance.now());
+      }
+      return;
+    }
+
     if (msg.type === 'error') {
+      // A superseded pipeline request failing must not end the one still running.
+      if (this.isGenerating && msg.requestId !== this.activePipelineRequestId) return;
+      if (this.progress && msg.requestId === this.activePipelineRequestId) {
+        this.clearFirstTilesTimer();
+        this.progress = failProgress(this.progress, msg.message);
+      }
       this.isGenerating = false;
       this.hitTestInFlight = false;
       this.inFlightTiles = 0;
       this.errorMessage = msg.message;
+      this.maybeFinishFirstTiles();
       return;
     }
 
     if (msg.type === 'generated') {
+      if (msg.requestId !== this.activePipelineRequestId) return;
       const prevBounds = this.summary ? { ...this.summary.meta.bounds } : null;
       this.isGenerating = false;
       this.summary = msg.summary;
@@ -610,6 +727,7 @@ export class WorldStudioStore {
       }
       this.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, worldSettingsOf(this));
       this.saveCamera();
+      this.startFirstTiles();
       return;
     }
 
@@ -621,6 +739,7 @@ export class WorldStudioStore {
         this.renderer.renderFrame(performance.now());
       }
       this.pumpTileQueue();
+      this.maybeFinishFirstTiles();
       return;
     }
 

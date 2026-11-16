@@ -2,6 +2,7 @@
   import BiomeInfoPopover from './lib/components/BiomeInfoPopover.svelte';
   import FeatureInspector from './lib/components/FeatureInspector.svelte';
   import GeneratorPanel from './lib/components/GeneratorPanel.svelte';
+  import LoadingOverlay from './lib/components/LoadingOverlay.svelte';
   import MapViewport from './lib/components/MapViewport.svelte';
   import ScaleHud from './lib/components/ScaleHud.svelte';
   import StyleAndLayersPanel from './lib/components/StyleAndLayersPanel.svelte';
@@ -31,6 +32,8 @@
   <div data-testid="bottom-right-dock" class="bottom-right-dock">
     <StyleAndLayersPanel {store} />
   </div>
+
+  <LoadingOverlay {store} />
 </main>
 
 <style>

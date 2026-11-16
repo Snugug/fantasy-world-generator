@@ -62,9 +62,6 @@
     >
       <span id="generator-heading" class="panel-title">World Atlas</span>
       <span class="header-right">
-        {#if store.isGenerating}
-          <span class="status-pill">Forging…</span>
-        {/if}
         <span class="material-symbols-outlined chevron" aria-hidden="true">chevron_left</span>
       </span>
     </button>
@@ -330,15 +327,6 @@
   .chevron {
     color: var(--text-secondary);
     font-size: 18px;
-  }
-
-  .status-pill {
-    font-size: 11px;
-    color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.14);
-    border: 1px solid rgba(212, 180, 117, 0.38);
-    border-radius: 999px;
-    padding: 1px 7px;
   }
 
   .panel-body {
