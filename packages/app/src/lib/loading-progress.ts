@@ -28,19 +28,20 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
   return [...head, ...TAIL_STAGES];
 }
 
-// Provisional relative weights (ms, ~32k-cell world). Task 10 replaces these with measured medians.
+// Measured medians (ms) of 5 cold loads of the default 32k-cell world, production build,
+// desktop Chrome (docs/perf/2026-11-16-load-audit.md). climate/remap: medians of in-app edits.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 1500,
-  topology: 2000,
-  'climate-hydrology': 3000,
-  biomes: 1500,
-  'settlements-polities': 2000,
-  'routes-economies': 2000,
-  remap: 300,
-  climate: 1500,
-  'tile-pipeline': 800,
-  'spatial-index': 300,
-  'first-tiles': 1000,
+  mesh: 413,
+  topology: 385,
+  'climate-hydrology': 415,
+  biomes: 21,
+  'settlements-polities': 120,
+  'routes-economies': 19873,
+  remap: 54,
+  climate: 181,
+  'tile-pipeline': 552,
+  'spatial-index': 166,
+  'first-tiles': 822,
 };
 
 // Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).

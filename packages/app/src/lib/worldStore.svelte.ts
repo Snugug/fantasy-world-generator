@@ -40,6 +40,7 @@ import {
   weightsFromTimings,
   type ProgressState,
 } from './loading-progress.js';
+import { markLoad, measureLoad } from './perf-marks.js';
 import {
   applyOverlayVisibility,
   pickCanvasInspectableSettlement,
@@ -162,6 +163,7 @@ export class WorldStudioStore {
   /** requestIds of restore-replay edits already posted after the restore generate, in order. */
   private replayRequestIds: number[] = [];
   private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
+  private workerReadyMarked = false;
 
   constructor() {
     this.init();
@@ -413,6 +415,7 @@ export class WorldStudioStore {
     );
     this.progress = startProgress(requestId, req.type, weights, performance.now(), hasHistory);
     this.post(full);
+    if (req.type === 'generate') markLoad('generate-posted');
   }
 
   /** Re-posts the last pipeline request (after an error). */
@@ -480,6 +483,7 @@ export class WorldStudioStore {
     const durations = { ...done.actualMs };
     // A timeout is not a real measurement; keep it out of the ETA history.
     if (timedOut) delete durations['first-tiles'];
+    else markLoad('first-tiles');
     perfStageTimingsSlice.set(
       recordTimings(perfStageTimingsSlice.value, cellBucket(this.targetCellCount), durations),
     );
@@ -663,7 +667,16 @@ export class WorldStudioStore {
   }
 
   private handleWorkerMessage(msg: WorkerResponse): void {
+    if (!this.workerReadyMarked) {
+      // First reply of any kind: the worker module has loaded and is running.
+      this.workerReadyMarked = true;
+      markLoad('worker-ready');
+    }
     if (msg.type === 'progress') {
+      markLoad(`stage:${msg.stage}:${msg.phase}`);
+      if (msg.phase === 'end') {
+        measureLoad(`stage:${msg.stage}`, `stage:${msg.stage}:start`, `stage:${msg.stage}:end`);
+      }
       if (this.progress && msg.requestId === this.activePipelineRequestId) {
         this.progress = applyProgress(this.progress, msg, performance.now());
       }
@@ -695,6 +708,7 @@ export class WorldStudioStore {
         if (this.progress) this.progress = { ...this.progress, requestId: nextReplay };
         return;
       }
+      markLoad('generated');
       const prevBounds = this.summary ? { ...this.summary.meta.bounds } : null;
       this.isGenerating = false;
       this.summary = msg.summary;
