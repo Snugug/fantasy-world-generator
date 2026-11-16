@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from 'vitest';
+import { WorkerHost, type WorkerLike } from '../src/lib/worker-host';
+import type { WorkerRequest, WorkerResponse } from '../src/worker/protocol';
+
+class FakeWorker implements WorkerLike {
+  onmessage: ((ev: MessageEvent<WorkerResponse>) => void) | null = null;
+  onerror: ((ev: ErrorEvent) => void) | null = null;
+  onmessageerror: ((ev: MessageEvent) => void) | null = null;
+  posted: WorkerRequest[] = [];
+  terminated = false;
+  postMessage(req: WorkerRequest): void {
+    this.posted.push(req);
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+  reply(msg: WorkerResponse): void {
+    this.onmessage?.({ data: msg } as MessageEvent<WorkerResponse>);
+  }
+  fail(ev: Partial<ErrorEvent> = {}): Event {
+    const event = { preventDefault: vi.fn(), ...ev } as unknown as ErrorEvent;
+    this.onerror?.(event);
+    return event;
+  }
+}
+
+const hit: WorkerRequest = { type: 'hitTest', requestId: 1, lon: 0, lat: 0, zoom: 1 };
+const reply: WorkerResponse = { type: 'error', requestId: 1, message: 'x' };
+
+function setup() {
+  const workers: FakeWorker[] = [];
+  const onMessage = vi.fn();
+  const onCrash = vi.fn();
+  const host = new WorkerHost(
+    () => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w;
+    },
+    { onMessage, onCrash },
+  );
+  return { host, workers, onMessage, onCrash };
+}
+
+describe('WorkerHost', () => {
+  it('spawns a worker, forwards replies and posts requests', () => {
+    const { host, workers, onMessage } = setup();
+    expect(workers).toHaveLength(1);
+    host.post(hit);
+    expect(workers[0]!.posted).toEqual([hit]);
+    workers[0]!.reply(reply);
+    expect(onMessage).toHaveBeenCalledWith(reply);
+  });
+
+  it('reports a crash once, with the error message, and handles the event', () => {
+    const { host, workers, onCrash } = setup();
+    const ev = workers[0]!.fail({ message: 'out of memory' });
+    workers[0]!.fail();
+    expect(onCrash).toHaveBeenCalledTimes(1);
+    expect(onCrash.mock.calls[0]![0]).toContain('out of memory');
+    expect(ev.preventDefault).toHaveBeenCalled();
+    expect(host.crashed).toBe(true);
+  });
+
+  it('reports a script load failure (a plain error event) as a crash', () => {
+    const { workers, onCrash } = setup();
+    workers[0]!.fail();
+    expect(onCrash).toHaveBeenCalledWith(expect.stringMatching(/world worker/i));
+  });
+
+  it('treats an unreadable message as a crash', () => {
+    const { workers, onCrash } = setup();
+    workers[0]!.onmessageerror?.({} as MessageEvent);
+    expect(onCrash).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops posts while crashed', () => {
+    const { host, workers } = setup();
+    workers[0]!.fail();
+    host.post(hit);
+    expect(workers[0]!.posted).toEqual([]);
+  });
+
+  it('restartIfCrashed is a no-op for a live worker', () => {
+    const { host, workers } = setup();
+    expect(host.restartIfCrashed()).toBe(false);
+    expect(workers).toHaveLength(1);
+    expect(workers[0]!.terminated).toBe(false);
+  });
+
+  it('restartIfCrashed terminates the dead worker and wires a fresh one', () => {
+    const { host, workers, onMessage, onCrash } = setup();
+    workers[0]!.fail();
+    expect(host.restartIfCrashed()).toBe(true);
+    expect(workers).toHaveLength(2);
+    expect(workers[0]!.terminated).toBe(true);
+    expect(host.crashed).toBe(false);
+
+    host.post(hit);
+    expect(workers[1]!.posted).toEqual([hit]);
+    workers[1]!.reply(reply);
+    expect(onMessage).toHaveBeenCalledTimes(1);
+
+    // The fresh worker's own crash is reported again.
+    workers[1]!.fail();
+    expect(onCrash).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores late events from a replaced worker', () => {
+    const { host, workers, onMessage, onCrash } = setup();
+    workers[0]!.fail();
+    host.restartIfCrashed();
+    workers[0]!.reply(reply);
+    workers[0]!.fail();
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(onCrash).toHaveBeenCalledTimes(1);
+  });
+});

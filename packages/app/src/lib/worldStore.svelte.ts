@@ -41,6 +41,7 @@ import {
   type ProgressState,
 } from './loading-progress.js';
 import { markLoad, measureLoad } from './perf-marks.js';
+import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
   pickCanvasInspectableSettlement,
@@ -138,7 +139,7 @@ export class WorldStudioStore {
     return projectLonLatToScreen(target.lon, target.lat, cam);
   });
 
-  private worker: Worker;
+  private worker: WorkerHost;
   private renderer: MapRenderer | null = null;
   private nextRequestId = 1;
   private tileEpoch = 1;
@@ -177,11 +178,13 @@ export class WorldStudioStore {
   constructor() {
     this.init();
     mirrorStudioToSlices(this, this.atlasViewportDefault);
-    this.worker = new Worker(new URL('../worker/world.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) =>
-      this.handleWorkerMessage(ev.data);
+    this.worker = new WorkerHost(
+      () => new Worker(new URL('../worker/world.worker.ts', import.meta.url), { type: 'module' }),
+      {
+        onMessage: (msg) => this.handleWorkerMessage(msg),
+        onCrash: (message) => this.handleWorkerCrash(message),
+      },
+    );
     // Start now so generation overlaps mount and WebGL setup; attachCanvas applies the result.
     this.restoreWorld();
   }
@@ -419,6 +422,11 @@ export class WorldStudioStore {
         recordPipelineRequest(worldRecipeSlice.value, req, worldSettingsOf(this)),
       );
     }
+    // A fresh worker has no world to edit: rebuild it from the recipe, which holds this edit.
+    if (this.worker.restartIfCrashed() && req.type !== 'generate') {
+      this.restoreWorld();
+      return;
+    }
     this.replayRequestIds = [];
     this.preparePipelineTransition();
     const requestId = this.nextRequestId++;
@@ -436,6 +444,11 @@ export class WorldStudioStore {
 
   /** Re-posts the last pipeline request (after an error). */
   retryGeneration(): void {
+    // A crashed worker lost its world: rebuild the recorded one (postPipeline restarts the worker).
+    if (this.worker.crashed) {
+      this.restoreWorld();
+      return;
+    }
     const retry = retryRequest(this.lastPipelineRequest);
     if (!retry) {
       this.generate();
@@ -679,7 +692,19 @@ export class WorldStudioStore {
   }
 
   private post(req: WorkerRequest): void {
-    this.worker.postMessage(req);
+    this.worker.post(req);
+  }
+
+  /** The worker died mid-request: show the error state (Retry restarts it) instead of hanging. */
+  private handleWorkerCrash(message: string): void {
+    this.resolveWorkerStarted();
+    this.replayRequestIds = [];
+    this.clearFirstTilesTimer();
+    if (this.progress) this.progress = failProgress(this.progress, message);
+    this.isGenerating = false;
+    this.hitTestInFlight = false;
+    this.inFlightTiles = 0;
+    this.errorMessage = message;
   }
 
   private handleWorkerMessage(msg: WorkerResponse): void {

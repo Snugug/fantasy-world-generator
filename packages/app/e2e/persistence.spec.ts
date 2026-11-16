@@ -178,6 +178,30 @@ test('compact overlay on climate change', async ({ page }) => {
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
 });
 
+test('a worker that fails to load shows the error state, and Retry recovers', async ({ page }) => {
+  test.setTimeout(180_000);
+  // Abort the worker script on its first load only.
+  let aborted = false;
+  await page.route('**/world.worker*', async (route) => {
+    if (aborted) return route.continue();
+    aborted = true;
+    await route.abort();
+  });
+  await page.goto('/');
+
+  const overlay = page.getByTestId('loading-overlay');
+  const retry = page.getByTestId('loading-retry');
+  await expect(retry).toBeVisible({ timeout: READY_TIMEOUT });
+  await expect(overlay.locator('.error-message')).toContainText('world worker');
+  expect(aborted).toBe(true);
+
+  await retry.click();
+  await expect(page.getByTestId('world-summary')).toContainText('settlements', {
+    timeout: READY_TIMEOUT,
+  });
+  await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
+});
+
 const IDB_FAILURES: { name: string; init: () => void }[] = [
   {
     name: 'reading indexedDB throws',
