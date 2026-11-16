@@ -1,11 +1,24 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { uiPanelsSlice } from '../persistence/slices/index.js';
   import { BIOME_GUIDE_ENTRIES } from '../studioHelpers.js';
 
   let open = $state(false);
   let popoverEl: HTMLDivElement | undefined = $state();
 
+  onMount(() => {
+    if (uiPanelsSlice.value.biomeGuideOpen && !popoverEl?.matches(':popover-open')) {
+      popoverEl?.showPopover();
+    }
+  });
+
   function onPopoverToggle(e: Event) {
     open = (e as ToggleEvent).newState === 'open';
+    if (uiPanelsSlice.value.biomeGuideOpen !== open) {
+      uiPanelsSlice.update((p) => {
+        p.biomeGuideOpen = open;
+      });
+    }
   }
 
   function closePopover() {

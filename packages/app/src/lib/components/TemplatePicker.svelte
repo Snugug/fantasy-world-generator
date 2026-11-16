@@ -30,6 +30,8 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { uiPanelsSlice } from '../persistence/slices/index.js';
   import { LANDMASS_TEMPLATE_OPTIONS } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
@@ -94,9 +96,23 @@
     }
   }
 
+  // Both popovers are popover="auto", so only one can be open. This restores
+  // after BiomeInfoPopover's onMount (microtask) and so wins if both were saved open.
+  onMount(() => {
+    if (!uiPanelsSlice.value.templatePickerOpen) return;
+    queueMicrotask(() => {
+      if (popoverEl && !popoverEl.matches(':popover-open')) popoverEl.showPopover();
+    });
+  });
+
   function onPopoverToggle(e: Event) {
     const nextOpen = (e as ToggleEvent).newState === 'open';
     open = nextOpen;
+    if (uiPanelsSlice.value.templatePickerOpen !== nextOpen) {
+      uiPanelsSlice.update((p) => {
+        p.templatePickerOpen = nextOpen;
+      });
+    }
     if (nextOpen) {
       focusedIndex = activeIndex;
       requestAnimationFrame(() => focusOptionAt(activeIndex));

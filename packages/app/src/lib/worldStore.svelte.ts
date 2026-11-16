@@ -28,16 +28,27 @@ import type { HitTestResult } from '@fantasy-maps/tiles';
 import type { WorkerRequest, WorkerResponse, WorldSummary } from '../worker/protocol.js';
 import {
   applyOverlayVisibility,
-  parseStudioUrlParams,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
-  serializeStudioUrlParams,
   styleUsesTimeUniform,
-  type CameraBookmark,
   type DistanceUnit,
   type TemperatureUnit,
 } from './studioHelpers.js';
+import { renderedWorldFingerprint, resolveInitialCamera } from './persistence/camera-restore.js';
+import {
+  uiPanelsSlice,
+  uiUnitsSlice,
+  viewCameraSlice,
+  viewStyleSlice,
+  worldSettingsSlice,
+} from './persistence/slices/index.js';
+import {
+  loadStyleWithOverrides,
+  mirrorStudioToSlices,
+  recordLayerVisibility,
+  worldSettingsOf,
+} from './persistence/studio-session.svelte.js';
 
 export class WorldStudioStore {
   readonly aspectPresets = MAP_ASPECT_PRESETS;
@@ -102,9 +113,11 @@ export class WorldStudioStore {
   private nextRequestId = 1;
   private tileEpoch = 1;
 
-  private pendingInitialCamera: CameraBookmark | null = null;
-  private hasCameraBookmark = false;
-  private urlSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
+  /** Fingerprint of the world currently on screen; null until the first world arrives. */
+  private renderedFingerprint: string | null = null;
+  /** Viewport-derived atlas default, used until the user toggles the atlas panel. */
+  private atlasViewportDefault = true;
 
   private hitTestInFlight = false;
   private minValidHitRequestId = 0;
@@ -116,6 +129,7 @@ export class WorldStudioStore {
 
   constructor() {
     this.init();
+    mirrorStudioToSlices(this, this.atlasViewportDefault);
     this.worker = new Worker(new URL('../worker/world.worker.ts', import.meta.url), {
       type: 'module',
     });
@@ -125,42 +139,52 @@ export class WorldStudioStore {
 
   init(): void {
     if (typeof window === 'undefined') return;
-    const parsed = parseStudioUrlParams(window.location.search);
 
-    if (parsed.seed !== undefined) this.worldSeed = parsed.seed;
-    if (parsed.seedLocked !== undefined) this.seedLocked = parsed.seedLocked;
-    if (parsed.template !== undefined) this.template = parsed.template;
-    if (parsed.formatId !== undefined) this.formatId = parsed.formatId;
-    if (parsed.rotationQuarterTurns !== undefined) {
-      this.rotationQuarterTurns = parsed.rotationQuarterTurns;
-      this.orientation = parsed.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
-    } else if (parsed.orientation !== undefined) {
-      this.orientation = parsed.orientation;
-      this.rotationQuarterTurns = parsed.orientation === 'portrait' ? 1 : 0;
-    }
-    if (parsed.mapWidthKm !== undefined) this.mapWidthKm = parsed.mapWidthKm;
-    if (parsed.climateBand !== undefined) this.climateBand = parsed.climateBand;
-    if (parsed.temperatureOffsetC !== undefined) this.temperatureOffsetC = parsed.temperatureOffsetC;
-    if (parsed.distanceUnit !== undefined) this.distanceUnit = parsed.distanceUnit;
-    if (parsed.tempUnit !== undefined) this.tempUnit = parsed.tempUnit;
-    if (parsed.targetCellCount !== undefined) this.targetCellCount = parsed.targetCellCount;
+    const world = worldSettingsSlice.value;
+    this.worldSeed = world.seed;
+    this.seedLocked = world.seedLocked;
+    this.template = world.template;
+    this.formatId = world.formatId;
+    this.orientation = world.orientation;
+    this.rotationQuarterTurns = world.rotationQuarterTurns;
+    this.mapWidthKm = world.mapWidthKm;
+    this.climateBand = world.climateBand;
+    this.temperatureOffsetC = world.temperatureOffsetC;
+    this.targetCellCount = world.targetCellCount;
+    this.polityCount = world.polityCount;
+    this.settlementCount = world.settlementCount;
 
-    if (parsed.styleId !== undefined) {
-      const preset = BUILT_IN_STYLES.find((s) => s.id === parsed.styleId);
-      if (preset) {
-        this.activeStyle = structuredClone(preset);
-      }
-    }
+    const units = uiUnitsSlice.value;
+    this.distanceUnit = units.distanceUnit;
+    this.tempUnit = units.tempUnit;
 
-    if (parsed.camera) {
-      this.pendingInitialCamera = { ...parsed.camera };
-      this.hasCameraBookmark = true;
-      this.centerLon = parsed.camera.lon;
-      this.centerLat = parsed.camera.lat;
-      this.cursorLon = parsed.camera.lon;
-      this.cursorLat = parsed.camera.lat;
-      this.zoom = parsed.camera.z;
+    const panels = uiPanelsSlice.value;
+    this.atlasViewportDefault = window.innerWidth >= 768;
+    this.atlasExpanded = panels.atlasExpanded ?? this.atlasViewportDefault;
+    this.layersExpanded = panels.layersExpanded;
+
+    this.activeStyle = loadStyleWithOverrides(viewStyleSlice.value.activeStyleId) ?? this.activeStyle;
+
+    const camera = resolveInitialCamera(viewCameraSlice.value, world);
+    if (camera) {
+      this.pendingInitialCamera = camera;
+      this.centerLon = camera.lon;
+      this.centerLat = camera.lat;
+      this.cursorLon = camera.lon;
+      this.cursorLat = camera.lat;
+      this.zoom = camera.zoom;
     }
+  }
+
+  /** Saves the on-screen camera against the world it belongs to. */
+  private saveCamera(): void {
+    if (this.renderedFingerprint === null || this.isGenerating) return;
+    viewCameraSlice.set({
+      lon: this.centerLon,
+      lat: this.centerLat,
+      zoom: this.zoom,
+      worldFingerprint: this.renderedFingerprint,
+    });
   }
 
   computeVisibleInsets(): ViewportInsets {
@@ -184,7 +208,7 @@ export class WorldStudioStore {
       this.renderer.camera.centerAt(
         this.pendingInitialCamera.lon,
         this.pendingInitialCamera.lat,
-        this.pendingInitialCamera.z,
+        this.pendingInitialCamera.zoom,
       );
     }
     this.syncCameraFromRenderer();
@@ -202,14 +226,11 @@ export class WorldStudioStore {
 
   onCameraMoved(): void {
     this.syncCameraFromRenderer();
-    if (this.hasCameraBookmark) {
-      this.scheduleUrlSync();
-    }
+    this.saveCamera();
   }
 
   toggleSeedLock(): void {
     this.seedLocked = !this.seedLocked;
-    this.syncUrlState();
   }
 
   randomizeAndGenerate(): void {
@@ -217,7 +238,6 @@ export class WorldStudioStore {
       this.worldSeed = pickNextWorldSeed(this.worldSeed);
     }
     this.pendingInitialCamera = null;
-    this.hasCameraBookmark = false;
     this.generate();
   }
 
@@ -235,7 +255,6 @@ export class WorldStudioStore {
       return;
     }
     this.pendingInitialCamera = null;
-    this.hasCameraBookmark = false;
     this.generate();
   }
 
@@ -243,7 +262,6 @@ export class WorldStudioStore {
     if (this.template === tpl && this.summary) return;
     this.template = tpl;
     this.pendingInitialCamera = null;
-    this.hasCameraBookmark = false;
     this.generate();
   }
 
@@ -251,7 +269,6 @@ export class WorldStudioStore {
     if (this.formatId === fmt && this.summary) return;
     this.formatId = fmt;
     this.pendingInitialCamera = null;
-    this.hasCameraBookmark = false;
     this.generate();
   }
 
@@ -259,7 +276,6 @@ export class WorldStudioStore {
     this.rotationQuarterTurns = ((this.rotationQuarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
     this.orientation = this.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
     this.pendingInitialCamera = null;
-    this.hasCameraBookmark = false;
 
     if (!this.summary) {
       this.generate();
@@ -328,12 +344,10 @@ export class WorldStudioStore {
 
   setDistanceUnit(unit: DistanceUnit): void {
     this.distanceUnit = unit;
-    this.syncUrlState();
   }
 
   setTempUnit(unit: TemperatureUnit): void {
     this.tempUnit = unit;
-    this.syncUrlState();
   }
 
   private preparePipelineTransition(): void {
@@ -353,10 +367,6 @@ export class WorldStudioStore {
     const parsedSeed = Number(this.worldSeed);
     this.worldSeed =
       Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
-
-    if (!this.pendingInitialCamera) {
-      this.hasCameraBookmark = false;
-    }
 
     this.preparePipelineTransition();
 
@@ -426,19 +436,21 @@ export class WorldStudioStore {
   }
 
   selectBuiltInStyle(styleId: string): void {
-    const preset = BUILT_IN_STYLES.find((s) => s.id === styleId);
-    if (!preset) return;
-    const next = structuredClone(preset);
+    const next = loadStyleWithOverrides(styleId);
+    if (!next) return;
     this.activeStyle = next;
+    viewStyleSlice.update((v) => {
+      v.activeStyleId = styleId;
+    });
     if (this.renderer) {
       this.renderer.setStyle(next);
       this.renderer.renderFrame(performance.now());
     }
-    this.syncUrlState();
   }
 
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
+    recordLayerVisibility(this.activeStyle, mutatedLayerIds);
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
         const layer = this.activeStyle.layers.find((l) => l.id === lid);
@@ -454,6 +466,7 @@ export class WorldStudioStore {
     const layer = this.activeStyle.layers.find((l) => l.id === layerId);
     if (!layer) return;
     layer.visible = visible;
+    recordLayerVisibility(this.activeStyle, [layerId]);
     this.renderer?.setLayerVisibility(layerId, visible);
     this.renderer?.renderFrame(performance.now());
   }
@@ -495,9 +508,8 @@ export class WorldStudioStore {
     }
     this.cursorLon = safeLon;
     this.cursorLat = safeLat;
-    this.hasCameraBookmark = true;
     this.inspectAt(safeLon, safeLat);
-    this.syncUrlState();
+    this.saveCamera();
   }
 
   private remapCameraAcrossBounds(oldBounds: GeoBounds, newBounds: GeoBounds): void {
@@ -529,48 +541,6 @@ export class WorldStudioStore {
       nextLat,
       Math.max(1, Math.min(20, this.renderer.camera.zoom + zoomDelta)),
     );
-  }
-
-  private scheduleUrlSync(): void {
-    if (typeof window === 'undefined') return;
-    if (this.urlSyncTimer !== null) {
-      clearTimeout(this.urlSyncTimer);
-    }
-    this.urlSyncTimer = setTimeout(() => {
-      this.urlSyncTimer = null;
-      this.syncUrlState();
-    }, 150);
-  }
-
-  syncUrlState(): void {
-    if (typeof window === 'undefined') return;
-    if (this.urlSyncTimer !== null) {
-      clearTimeout(this.urlSyncTimer);
-      this.urlSyncTimer = null;
-    }
-    const serialized = serializeStudioUrlParams({
-      seed: this.worldSeed,
-      seedLocked: this.seedLocked,
-      template: this.template,
-      formatId: this.formatId,
-      orientation: this.orientation,
-      rotationQuarterTurns: this.rotationQuarterTurns,
-      mapWidthKm: this.mapWidthKm,
-      climateBand: this.climateBand,
-      temperatureOffsetC: this.temperatureOffsetC,
-      styleId: this.activeStyle.id,
-      distanceUnit: this.distanceUnit,
-      tempUnit: this.tempUnit,
-      targetCellCount: this.targetCellCount,
-      camera: this.hasCameraBookmark
-        ? {
-            lat: this.centerLat,
-            lon: this.centerLon,
-            z: this.zoom,
-          }
-        : undefined,
-    });
-    window.history.replaceState(null, '', `?${serialized}`);
   }
 
   getRenderer(): MapRenderer | null {
@@ -616,9 +586,8 @@ export class WorldStudioStore {
           this.pendingInitialCamera = null;
           this.renderer.camera.centerLon = cam.lon;
           this.renderer.camera.centerLat = clampLat(cam.lat);
-          this.renderer.camera.zoom = cam.z;
+          this.renderer.camera.zoom = cam.zoom;
         } else {
-          this.hasCameraBookmark = false;
           this.renderer.camera.fitBoundsInInsets(
             msg.summary.meta.bounds,
             this.computeVisibleInsets(),
@@ -639,7 +608,8 @@ export class WorldStudioStore {
       if (this.renderer) {
         this.renderer.renderFrame(performance.now());
       }
-      this.syncUrlState();
+      this.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, worldSettingsOf(this));
+      this.saveCamera();
       return;
     }
 

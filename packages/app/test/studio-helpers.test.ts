@@ -28,13 +28,10 @@ import {
   formatTemperature,
   isOverlayChecked,
   LANDMASS_TEMPLATE_OPTIONS,
-  parseStudioUrlParams,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
-  serializeStudioUrlParams,
   styleUsesTimeUniform,
-  type StudioUrlParams,
 } from '../src/lib/studioHelpers.js';
 
 function getHypsometricFixture(): MapStyleSpec {
@@ -162,86 +159,6 @@ describe('Scale bar calculation (ScaleHud)', () => {
 
     const street = computeScaleBar(15.0, 120, EARTH_RADIUS_METERS, 'imperial');
     expect(street.label).toMatch(/^\d+ ft$/);
-  });
-});
-
-describe('URL query parameter parsing & serialization', () => {
-  it('roundtrips full studio state and camera bookmark cleanly', () => {
-    const full: StudioUrlParams = {
-      seed: 482910,
-      seedLocked: true,
-      template: 'mediterranean',
-      formatId: 'a4',
-      orientation: 'portrait',
-      mapWidthKm: 4800,
-      climateBand: 'subtropical',
-      temperatureOffsetC: -5,
-      styleId: 'fantasy-parchment',
-      distanceUnit: 'imperial',
-      tempUnit: 'fahrenheit',
-      camera: {
-        lat: 36.8421,
-        lon: -14.25,
-        z: 7.35,
-      },
-    };
-
-    const query = serializeStudioUrlParams(full);
-    expect(query).toContain('seed=482910');
-    expect(query).toContain('locked=1');
-    expect(query).toContain('tpl=mediterranean');
-    expect(query).toContain('fmt=a4');
-    expect(query).toContain('orient=portrait');
-    expect(query).toContain('width=4800');
-    expect(query).toContain('climate=subtropical');
-    expect(query).toContain('temp=-5');
-    expect(query).toContain('style=fantasy-parchment');
-    expect(query).toContain('dunit=imperial');
-    expect(query).toContain('tunit=fahrenheit');
-    expect(query).toContain('lat=36.8421');
-    expect(query).toContain('lon=-14.2500');
-    expect(query).toContain('z=7.35');
-
-    const parsed = parseStudioUrlParams(`?${query}`);
-    expect(parsed).toEqual(full);
-  });
-
-  it('omits locked=1 and camera params when unlocked and unbookmarked', () => {
-    const state: StudioUrlParams = {
-      seed: 2026,
-      seedLocked: false,
-      template: 'continents',
-      formatId: '16:9',
-      orientation: 'landscape',
-      mapWidthKm: 3200,
-      climateBand: 'temperate',
-      temperatureOffsetC: 0,
-      styleId: 'clean-atlas',
-      distanceUnit: 'metric',
-      tempUnit: 'celsius',
-    };
-    const query = serializeStudioUrlParams(state);
-    expect(query).not.toContain('locked=');
-    expect(query).not.toContain('lat=');
-    expect(query).not.toContain('lon=');
-    expect(query).not.toContain('z=');
-
-    const parsed = parseStudioUrlParams(query);
-    expect(parsed.seed).toBe(2026);
-    expect(parsed.seedLocked).toBeUndefined();
-    expect(parsed.camera).toBeUndefined();
-  });
-
-  it('gracefully ignores malformed, out-of-range, or unknown query parameters', () => {
-    const malformed =
-      '?seed=-99&tpl=atlantis&fmt=square&orient=diagonal&width=999999&climate=martian&temp=999&style=neon&dunit=furlongs&tunit=kelvin&lat=120&lon=10&z=5';
-    const parsed = parseStudioUrlParams(malformed);
-    expect(parsed).toEqual({});
-
-    // Partial camera params (missing z) should not create partial camera bookmark
-    const partialCam = parseStudioUrlParams('?seed=12345&lat=41.0000&lon=2.0000');
-    expect(partialCam.seed).toBe(12345);
-    expect(partialCam.camera).toBeUndefined();
   });
 });
 
