@@ -35,12 +35,49 @@ export * from './rail.js';
 export * from './routes.js';
 export * from './settlement-ontology.js';
 
+export type GenerationStage =
+  | 'mesh'
+  | 'topology'
+  | 'climate-hydrology'
+  | 'biomes'
+  | 'settlements-polities'
+  | 'routes-economies';
+
+export const GENERATION_STAGES: readonly GenerationStage[] = [
+  'mesh',
+  'topology',
+  'climate-hydrology',
+  'biomes',
+  'settlements-polities',
+  'routes-economies',
+];
+
+export interface GenerationProgressEvent {
+  stage: GenerationStage;
+  index: number;
+  total: number;
+  phase: 'start' | 'end';
+}
+
+export interface GenerateWorldOptions {
+  onProgress?: (e: GenerationProgressEvent) => void;
+}
+
 export function generateWorld(
   options: Partial<WorldGenerationParams> & { worldSeed: number },
+  hooks?: GenerateWorldOptions,
 ): WorldState {
   const { worldSeed, ...paramOverrides } = options;
+  const total = GENERATION_STAGES.length;
+  const stage = <T>(name: GenerationStage, run: () => T): T => {
+    const index = GENERATION_STAGES.indexOf(name);
+    hooks?.onProgress?.({ stage: name, index, total, phase: 'start' });
+    const result = run();
+    hooks?.onProgress?.({ stage: name, index, total, phase: 'end' });
+    return result;
+  };
   const meta = createWorldMeta(worldSeed, paramOverrides);
-  const mesh = buildMesh(meta);
+  const mesh = stage('mesh', () => buildMesh(meta));
   const state: WorldState = {
     meta,
     mesh,
@@ -53,11 +90,11 @@ export function generateWorld(
     routes: [],
   };
 
-  generateTopology(state);
-  generateClimateAndHydrology(state);
-  generateBiomes(state);
-  generateSettlementsAndPolities(state);
-  generateRoutesAndEconomies(state);
+  stage('topology', () => generateTopology(state));
+  stage('climate-hydrology', () => generateClimateAndHydrology(state));
+  stage('biomes', () => generateBiomes(state));
+  stage('settlements-polities', () => generateSettlementsAndPolities(state));
+  stage('routes-economies', () => generateRoutesAndEconomies(state));
   return state;
 }
 
