@@ -253,8 +253,16 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
       uniforms: { u_useCategoryPalette: 0, u_useBiomePalette: 0, u_fillColor: [0.25, 0.23, 0.22, 1.0] },
     },
     {
-      id: 'labels',
-      source: 'labels',
+      id: 'country-labels',
+      source: 'country-labels',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.11, 0.13, 0.18, 1.0], u_haloColor: [0.98, 0.98, 0.96, 0.94] },
+    },
+    {
+      id: 'city-labels',
+      source: 'city-labels',
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,

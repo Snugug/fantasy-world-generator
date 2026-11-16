@@ -17,9 +17,11 @@ import {
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
   EARTH_RADIUS_METERS,
+  FANTASY_ARCHITECTURAL_STYLES,
   GENERATOR_VERSION,
   getFormatLandscapeRatio,
   haversineMeters,
+  HISTORICAL_ARCHITECTURAL_STYLES,
   LANDMASS_TEMPLATES,
   lonLatToMercatorNormalized,
   MANUFACTURED_TRADE_GOODS,
@@ -476,7 +478,20 @@ describe('WorldCells & Settlement ontology invariants', () => {
     );
   });
 
-  it('defines all 18 global architectural styles, 7 culture types, and Culture/Polity extensions', () => {
+  it('defines all 18 historical + 9 fantasy architectural styles (27 total), 7 culture types, and Culture/Polity extensions', () => {
+    expect(HISTORICAL_ARCHITECTURAL_STYLES.length).toBe(18);
+    expect(FANTASY_ARCHITECTURAL_STYLES).toEqual([
+      'subterranean-hold',
+      'hillside-burrow',
+      'sylvan-canopy',
+      'xianxia-celestial',
+      'naga-amphibious',
+      'cyclopean-primordial',
+      'insectoid-hive',
+      'living-flora',
+      'clockwork-automaton',
+    ]);
+    expect(FANTASY_ARCHITECTURAL_STYLES.length).toBe(9);
     expect(ARCHITECTURAL_STYLES).toEqual([
       'greco-roman',
       'medieval-european',
@@ -496,8 +511,17 @@ describe('WorldCells & Settlement ontology invariants', () => {
       'maya',
       'andean',
       'polynesian',
+      'subterranean-hold',
+      'hillside-burrow',
+      'sylvan-canopy',
+      'xianxia-celestial',
+      'naga-amphibious',
+      'cyclopean-primordial',
+      'insectoid-hive',
+      'living-flora',
+      'clockwork-automaton',
     ]);
-    expect(ARCHITECTURAL_STYLES.length).toBe(18);
+    expect(ARCHITECTURAL_STYLES.length).toBe(27);
 
     expect(CULTURE_TYPES).toEqual([
       'naval',
@@ -713,14 +737,26 @@ describe('WorldCells & Settlement ontology invariants', () => {
     expect(resolveSettlementScaleBand(14_000)).toBe('city');
     expect(resolveSettlementScaleBand(36_000)).toBe('metropolis');
 
-    // Villages across all 18 styles default to unwalled
+    // Villages across all 27 styles default to unwalled
     for (const style of ARCHITECTURAL_STYLES) {
       expect(resolveStyleDefaultWallTopology(style, 'village')).toBe('unwalled');
     }
 
-    // Forest-garden Maya & Polynesian settlements stay unwalled even at metropolis scale
+    // Forest-garden Maya, Polynesian & organic/sylvan/burrow/naga styles stay unwalled at metropolis scale
     expect(resolveStyleDefaultWallTopology('maya', 'metropolis', { administrativeTier: 'capital' })).toBe('unwalled');
     expect(resolveStyleDefaultWallTopology('polynesian', 'metropolis', { administrativeTier: 'capital' })).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('hillside-burrow', 'metropolis')).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('sylvan-canopy', 'metropolis')).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('naga-amphibious', 'metropolis')).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('living-flora', 'town')).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('living-flora', 'city')).toBe('ring-wall');
+    expect(resolveStyleDefaultWallTopology('insectoid-hive', 'town')).toBe('ring-wall');
+    expect(resolveStyleDefaultWallTopology('insectoid-hive', 'metropolis')).toBe('concentric-rings');
+    expect(resolveStyleDefaultWallTopology('clockwork-automaton', 'town')).toBe('ring-wall');
+    expect(resolveStyleDefaultWallTopology('clockwork-automaton', 'metropolis')).toBe('concentric-rings');
+    expect(resolveStyleDefaultWallTopology('subterranean-hold', 'city')).toBe('ward-walls');
+    expect(resolveStyleDefaultWallTopology('xianxia-celestial', 'city')).toBe('ward-walls');
+    expect(resolveStyleDefaultWallTopology('cyclopean-primordial', 'metropolis')).toBe('concentric-rings');
 
     // Nomadic settlements only gain ward-walls (baliq core) as capital city/metropolis
     expect(resolveStyleDefaultWallTopology('nomadic', 'town')).toBe('unwalled');
@@ -761,6 +797,21 @@ describe('WorldCells & Settlement ontology invariants', () => {
     expect(resolveInstitutionLabel('temple', 'puebloan', 'monumental')).toBe('Great Kiva');
     expect(resolveInstitutionLabel('shrine', 'polynesian', 'minor')).toBe('Family Marae');
     expect(resolveInstitutionLabel('temple', 'polynesian', 'major')).toBe('Tapu Marae / Heiau');
+
+    // Fantasy & non-human style labels (including insectoid-hive, living-flora & clockwork-automaton)
+    expect(resolveInstitutionLabel('temple', 'subterranean-hold', 'monumental')).toBe('Ancestral Greatvault Temple');
+    expect(resolveInstitutionLabel('plaza', 'hillside-burrow')).toBe('Shire Party Field');
+    expect(resolveInstitutionLabel('palace', 'sylvan-canopy')).toBe('Patriarch Canopy Crown-Hall');
+    expect(resolveInstitutionLabel('plaza', 'xianxia-celestial')).toBe('Eight-Trigram Bagua Terrace');
+    expect(resolveInstitutionLabel('harbor', 'naga-amphibious')).toBe('Submerged Tidal Pens');
+    expect(resolveInstitutionLabel('temple', 'cyclopean-primordial', 'major')).toBe('Titan Brass Ziggurat');
+    expect(resolveInstitutionLabel('temple', 'insectoid-hive', 'major')).toBe('Queen Spire Cathedral');
+    expect(resolveInstitutionLabel('granary', 'insectoid-hive')).toBe('Fungus-Garden Silos');
+    expect(resolveInstitutionLabel('temple', 'living-flora', 'major')).toBe('World-Root Conservatory');
+    expect(resolveInstitutionLabel('racecourse', 'living-flora')).toBe('Pollinator Glideway');
+    expect(resolveInstitutionLabel('temple', 'clockwork-automaton', 'major')).toBe('Prime Clockwork Cathedral');
+    expect(resolveInstitutionLabel('palace', 'clockwork-automaton')).toBe('Prime Directive Core');
+    expect(resolveInstitutionLabel('plaza', 'clockwork-automaton')).toBe('Central Gear-Hub Concourse');
   });
 
   it('defines 9 raw and 7 manufactured trade goods with valid input and sector metadata', () => {

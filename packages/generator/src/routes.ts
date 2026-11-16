@@ -60,6 +60,28 @@ function segmentStaysDryLand(
   return true;
 }
 
+function segmentStaysOceanUnbuffered(
+  state: WorldState,
+  p0: Point2D,
+  p1: Point2D,
+  hintCell: number,
+): boolean {
+  const x0 = Math.fround(p0[0]);
+  const y0 = Math.fround(p0[1]);
+  const x1 = Math.fround(p1[0]);
+  const y1 = Math.fround(p1[1]);
+  const steps = Math.max(24, Math.min(160, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.0015)));
+  let hint = hintCell;
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const lon = Math.fround(x0 + (x1 - x0) * t);
+    const lat = Math.fround(y0 + (y1 - y0) * t);
+    hint = findNearestCell(state.mesh, lon, lat, hint);
+    if (!isOceanCell(state, hint)) return false;
+  }
+  return true;
+}
+
 function segmentStaysOcean(
   state: WorldState,
   p0: Point2D,
@@ -70,13 +92,25 @@ function segmentStaysOcean(
   const y0 = Math.fround(p0[1]);
   const x1 = Math.fround(p1[0]);
   const y1 = Math.fround(p1[1]);
+  const eps = 2.5e-5; // ~2.5m shoreline clearance so Float32 midpoint rounding never grazes coastal cells
+  const steps = Math.max(24, Math.min(160, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.0015)));
   let hint = hintCell;
-  for (let s = 0; s <= 16; s++) {
-    const t = s / 16;
-    const lon = x0 + (x1 - x0) * t;
-    const lat = y0 + (y1 - y0) * t;
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const lon = Math.fround(x0 + (x1 - x0) * t);
+    const lat = Math.fround(y0 + (y1 - y0) * t);
     hint = findNearestCell(state.mesh, lon, lat, hint);
     if (!isOceanCell(state, hint)) return false;
+    if (s > 0 && s < steps && (s % 4 === 0 || s >= steps - 3)) {
+      if (
+        !isOceanCell(state, findNearestCell(state.mesh, lon + eps, lat, hint)) ||
+        !isOceanCell(state, findNearestCell(state.mesh, lon - eps, lat, hint)) ||
+        !isOceanCell(state, findNearestCell(state.mesh, lon, lat + eps, hint)) ||
+        !isOceanCell(state, findNearestCell(state.mesh, lon, lat - eps, hint))
+      ) {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -92,11 +126,12 @@ function segmentStaysHarborOrOcean(
   const y0 = Math.fround(p0[1]);
   const x1 = Math.fround(p1[0]);
   const y1 = Math.fround(p1[1]);
+  const steps = Math.max(24, Math.min(128, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.002)));
   let hint = hintCell;
-  for (let s = 0; s <= 16; s++) {
-    const t = s / 16;
-    const lon = x0 + (x1 - x0) * t;
-    const lat = y0 + (y1 - y0) * t;
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const lon = Math.fround(x0 + (x1 - x0) * t);
+    const lat = Math.fround(y0 + (y1 - y0) * t);
     hint = findNearestCell(state.mesh, lon, lat, hint);
     if (hint !== harborCellId && !isOceanCell(state, hint)) return false;
   }
@@ -242,7 +277,7 @@ function findSafeOceanCrossing(
   const edge = getSharedVoronoiEdge(mesh, u, v);
   if (!edge) return null;
 
-  for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+  for (const alpha of [0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85, 0.08, 0.92]) {
     const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
     const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
     const blended: Point2D = [
@@ -260,6 +295,19 @@ function findSafeOceanCrossing(
 
   if (segmentStaysOcean(state, pU, pV, u)) {
     return 'direct';
+  }
+
+  for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const raw: Point2D = [
+      Math.fround(edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha),
+      Math.fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
+    ];
+    if (
+      segmentStaysOceanUnbuffered(state, pU, raw, u) &&
+      segmentStaysOceanUnbuffered(state, raw, pV, v)
+    ) {
+      return raw;
+    }
   }
   return null;
 }
@@ -361,6 +409,9 @@ function buildSafeSeaCoordinates(
         if (segmentStaysOcean(state, prevAcc, q, hA) && segmentStaysOcean(state, q, b, hB)) {
           nextPts.push(q);
           nextHints.push(hA);
+        } else {
+          nextPts.push(a);
+          nextHints.push(hA);
         }
       } else {
         const prevAcc = nextPts[nextPts.length - 1]!;
@@ -375,8 +426,13 @@ function buildSafeSeaCoordinates(
     }
     const lastPt = oceanPts[oceanPts.length - 1]!;
     const lastHint = curHints[curHints.length - 1]!;
-    if (!segmentStaysOcean(state, nextPts[nextPts.length - 1]!, lastPt, lastHint)) {
-      nextPts.push(oceanPts[oceanPts.length - 2]!);
+    const fallbackPrev = oceanPts[oceanPts.length - 2]!;
+    const tailPt = nextPts[nextPts.length - 1]!;
+    if (
+      (tailPt[0] !== fallbackPrev[0] || tailPt[1] !== fallbackPrev[1]) &&
+      !segmentStaysOcean(state, tailPt, lastPt, lastHint)
+    ) {
+      nextPts.push(fallbackPrev);
       nextHints.push(curHints[curHints.length - 2]!);
     }
     nextPts.push(lastPt);

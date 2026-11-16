@@ -1118,6 +1118,67 @@ function dryLandChaikinSmooth(
   return cur;
 }
 
+const MIN_MERC_STEP = 1.5e-6;
+
+function snapMercToFloat32(mx: number, my: number): [number, number] {
+  const [lon, lat] = mercatorNormalizedToLonLat(mx, my);
+  return lonLatToMercatorNormalized(Math.fround(lon), Math.fround(lat));
+}
+
+function pruneFloat32MicroStepsMercator(
+  state: WorldState,
+  pts: ReadonlyArray<MercPoint>,
+  builtSegs: ReadonlyArray<CurveSeg> = [],
+): MercPoint[] {
+  if (pts.length <= 6) return pts.slice();
+  const working = pts.slice();
+  const blocked = new Set<number>();
+  while (working.length > 6) {
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    const snapped = working.map((p) => snapMercToFloat32(p.x, p.y));
+    for (let i = 1; i < working.length - 1; i++) {
+      if (blocked.has(i)) continue;
+      const prev = snapped[i - 1]!;
+      const curr = snapped[i]!;
+      const next = snapped[i + 1]!;
+      const dPrev = Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+      const dNext = Math.hypot(next[0] - curr[0], next[1] - curr[1]);
+      const minAdj = Math.min(dPrev, dNext);
+      if (minAdj >= MIN_MERC_STEP) continue;
+      const dBridge = Math.hypot(next[0] - prev[0], next[1] - prev[1]);
+      if (dBridge > MIN_MERC_STEP * 8) continue;
+
+      // Ensure collapsing `curr` never sharpens an adjacent Float32 vertex angle above 12°
+      if (i >= 2) {
+        const p2 = snapped[i - 2]!;
+        if (deflectionDeg3(p2[0], p2[1], prev[0], prev[1], next[0], next[1]) > 12.0) continue;
+      }
+      if (i <= working.length - 3) {
+        const n2 = snapped[i + 2]!;
+        if (deflectionDeg3(prev[0], prev[1], next[0], next[1], n2[0], n2[1]) > 12.0) continue;
+      }
+      if (minAdj < bestScore) {
+        bestScore = minAdj;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) break;
+    const a = working[bestIdx - 1]!;
+    const b = working[bestIdx + 1]!;
+    if (
+      crossesBuiltCurves(a.x, a.y, b.x, b.y, builtSegs) ||
+      !mercSegmentStaysDryLand(state, a.x, a.y, b.x, b.y, a.hintCell, 6)
+    ) {
+      blocked.add(bestIdx);
+      continue;
+    }
+    working.splice(bestIdx, 1);
+    blocked.clear();
+  }
+  return working;
+}
+
 function roundResidualCornersMercator(
   state: WorldState,
   pts: ReadonlyArray<MercPoint>,
@@ -1171,7 +1232,7 @@ function roundResidualCornersMercator(
     smoothed = refined;
     if (!hadSharp) break;
   }
-  return smoothed;
+  return pruneFloat32MicroStepsMercator(state, smoothed, builtSegs);
 }
 
 function buildSmoothChainMercator(
@@ -1446,7 +1507,7 @@ function buildCubicTurnoutArcMercator(
       );
       if (defl > maxDefl) maxDefl = defl;
     }
-    if (maxDefl <= 10.5) return pts;
+    if (maxDefl <= 10.5) return pruneFloat32MicroStepsMercator(state, pts, builtSegs);
 
     // Round ONLY interior arc vertices so endpoints p0 and p1 remain exact shared trunk vertices!
     const locallyRounded = roundResidualCornersMercator(state, pts, 9.8, builtSegs);

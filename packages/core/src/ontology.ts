@@ -1,4 +1,4 @@
-export const ARCHITECTURAL_STYLES = [
+export const HISTORICAL_ARCHITECTURAL_STYLES = [
   'greco-roman',
   'medieval-european',
   'norse-scandinavian',
@@ -17,6 +17,23 @@ export const ARCHITECTURAL_STYLES = [
   'maya',
   'andean',
   'polynesian',
+] as const;
+
+export const FANTASY_ARCHITECTURAL_STYLES = [
+  'subterranean-hold',
+  'hillside-burrow',
+  'sylvan-canopy',
+  'xianxia-celestial',
+  'naga-amphibious',
+  'cyclopean-primordial',
+  'insectoid-hive',
+  'living-flora',
+  'clockwork-automaton',
+] as const;
+
+export const ARCHITECTURAL_STYLES = [
+  ...HISTORICAL_ARCHITECTURAL_STYLES,
+  ...FANTASY_ARCHITECTURAL_STYLES,
 ] as const;
 
 export type ArchitecturalStyle = (typeof ARCHITECTURAL_STYLES)[number];
@@ -303,7 +320,10 @@ export type WallMaterial =
   | 'mudbrick'
   | 'dry-stone'
   | 'ashlar-masonry'
-  | 'roomblock-perimeter';
+  | 'roomblock-perimeter'
+  | 'chitin-resin'
+  | 'living-thorn'
+  | 'brass-lattice';
 
 /** Maps population and administrative tier into a coarse settlement scale band. */
 export function resolveSettlementScaleBand(
@@ -329,7 +349,31 @@ export function resolveStyleDefaultWallTopology(
   options: { administrativeTier?: AdministrativeTier; inequality?: number; hasBluffs?: boolean } = {},
 ): WallTopology {
   if (scaleBand === 'village') return 'unwalled';
-  if (style === 'maya' || style === 'polynesian') return 'unwalled';
+  if (style === 'clockwork-automaton') {
+    return scaleBand === 'town' ? 'ring-wall' : 'concentric-rings';
+  }
+  if (
+    style === 'maya' ||
+    style === 'polynesian' ||
+    style === 'hillside-burrow' ||
+    style === 'sylvan-canopy' ||
+    style === 'naga-amphibious'
+  ) {
+    return 'unwalled';
+  }
+  if (style === 'living-flora') {
+    return scaleBand === 'town' ? 'unwalled' : 'ring-wall';
+  }
+  if (style === 'xianxia-celestial') {
+    return scaleBand === 'town' ? 'unwalled' : 'ward-walls';
+  }
+  if (style === 'cyclopean-primordial') {
+    return scaleBand === 'town' ? 'ring-wall' : 'concentric-rings';
+  }
+  if (style === 'insectoid-hive') {
+    if (scaleBand === 'town') return 'ring-wall';
+    return scaleBand === 'city' ? 'ward-walls' : 'concentric-rings';
+  }
   if (style === 'nomadic') {
     return (scaleBand === 'city' || scaleBand === 'metropolis') && options.administrativeTier === 'capital'
       ? 'ward-walls'
@@ -340,6 +384,11 @@ export function resolveStyleDefaultWallTopology(
   const hasSeatOrBluffs =
     (options.administrativeTier !== undefined && options.administrativeTier !== 'none') ||
     Boolean(options.hasBluffs);
+
+  if (style === 'subterranean-hold') {
+    if (scaleBand === 'town') return hasSeatOrBluffs ? 'ring-wall' : 'unwalled';
+    return scaleBand === 'city' ? 'ward-walls' : 'concentric-rings';
+  }
 
   if (
     style === 'central-mexican' ||
@@ -391,6 +440,15 @@ const SACRED_LABELS: Readonly<Record<ArchitecturalStyle, readonly [string, strin
   maya: ['Lineage Altar', 'Stepped Shrine', 'Triadic Pyramid'],
   andean: ['Huaca Shrine', 'Sun Shrine', 'Coricancha & Ushnu'],
   polynesian: ['Family Marae', 'Village Marae', 'Tapu Marae / Heiau'],
+  'subterranean-hold': ['Delving Ancestor Cairn', 'Rune Pillar Vault', 'Ancestral Greatvault Temple'],
+  'hillside-burrow': ['Hearth Shrine', 'Garden Stone Circle', 'Midsummer Green Sanctuary'],
+  'sylvan-canopy': ['Sapling Spirit Bough', 'Glade Grove Shrine', 'Heart-Tree Sanctuary'],
+  'xianxia-celestial': ['Waystone Hermit Shrine', 'Daoist Cliff Pavilions', 'Celestial Jade Guan'],
+  'naga-amphibious': ['Reef Lotus Shrine', 'Tidal Pearl Temple', 'Submerged Dragon-Palace Shrine'],
+  'cyclopean-primordial': ['Monolith Altar', 'Obsidian Stepped Sanctuary', 'Titan Brass Ziggurat'],
+  'insectoid-hive': ['Pheromone Cyst', 'Resin Brood Chapel', 'Queen Spire Cathedral'],
+  'living-flora': ['Seedling Bower', 'Bloom Canopy Shrine', 'World-Root Conservatory'],
+  'clockwork-automaton': ['Axiom Pylon', 'Harmonic Calibration Hall', 'Prime Clockwork Cathedral'],
 };
 
 const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<ArchitecturalStyle, string>>>> = {
@@ -403,6 +461,14 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'east-asian': 'Imperial Jiju Polo Field',
     nomadic: 'Naadam Racecourse',
     polynesian: 'Hōlua Sled Course',
+    'hillside-burrow': 'Pony Meadow Track',
+    'sylvan-canopy': 'Canopy Flight Run',
+    'xianxia-celestial': 'Flying-Sword Trials Course',
+    'naga-amphibious': 'Tidal Boat-Race Channel',
+    'cyclopean-primordial': 'Colossal Chariot Course',
+    'insectoid-hive': 'Drone Swarms Corridor',
+    'living-flora': 'Pollinator Glideway',
+    'clockwork-automaton': 'Precision Vector Circuit',
   },
   arena: {
     'greco-roman': 'Amphitheater',
@@ -411,6 +477,11 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     maya: 'Pitz Ball-Court',
     'south-asian': 'Akhara Wrestling Arena',
     mississippian: 'Chunkey Yard',
+    'subterranean-hold': 'Proving Pit',
+    'xianxia-celestial': 'Martial Dao Ring',
+    'cyclopean-primordial': 'Brazen Pit Arena',
+    'insectoid-hive': 'Chitin Duel Ring',
+    'clockwork-automaton': 'Kinematic Proving Grid',
   },
   theater: {
     'greco-roman': 'Stone Theater',
@@ -419,6 +490,10 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'south-asian': 'Rangamandapa Pavilion',
     'islamic-persianate': 'Tekyeh Stage',
     'west-african': 'Griot Praise-Court',
+    'hillside-burrow': 'Lantern Story-Hollow',
+    'sylvan-canopy': 'Silver-Bough Amphitheater',
+    'naga-amphibious': 'Floating Coral Stage',
+    'clockwork-automaton': 'Harmonic Resonance Auditorium',
   },
   bathhouse: {
     'greco-roman': 'Thermae Baths',
@@ -427,6 +502,11 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'central-mexican': 'Temazcal',
     maya: 'Zumpul-Che Steamhouse',
     'east-asian': 'Tangchi Bathhouse',
+    'subterranean-hold': 'Geothermal Vent Baths',
+    'xianxia-celestial': 'Hot-Spring Jade Pool',
+    'naga-amphibious': 'Bioluminescent Tidal Baths',
+    'living-flora': 'Warm-Dew Sap Basins',
+    'clockwork-automaton': 'Coolant & Oil Immersion Bays',
   },
   waterworks: {
     'greco-roman': 'Arcade Aqueduct',
@@ -437,6 +517,13 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     maya: 'Aguada Reservoir',
     puebloan: 'Check-Dam Cistern',
     'east-southern-african': 'Coral Cistern',
+    'subterranean-hold': 'Deep Sump Cistern & Forge-Race',
+    'hillside-burrow': 'Millpond & Creek Leat',
+    'naga-amphibious': 'Tidal Lock & Kelp Weirs',
+    'cyclopean-primordial': 'Basalt Magma-Channel Aqueduct',
+    'insectoid-hive': 'Condensation Spire Wells',
+    'living-flora': 'Root-Vascular Reservoir',
+    'clockwork-automaton': 'Pressurized Conduit Mainspring',
   },
   citadel: {
     'greco-roman': 'Arx Praetorium',
@@ -448,6 +535,12 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'east-southern-african': 'Hill Acropolis Enclosure',
     mississippian: 'Bastioned Palisade',
     andean: 'Pukara Fortress',
+    'subterranean-hold': 'Surface Bastion Gatehouse',
+    'xianxia-celestial': 'Cliff-Gate Martial Bastion',
+    'cyclopean-primordial': 'Obsidian Bastion',
+    'insectoid-hive': 'Mandible Soldier Spire',
+    'living-flora': 'Ironwood Thorn-Bastion',
+    'clockwork-automaton': 'Interlocking Bastion Ring',
   },
   plaza: {
     'greco-roman': 'Forum',
@@ -461,6 +554,15 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'central-mexican': 'Sacred Precinct',
     maya: 'Great Plaza',
     andean: 'Haukaypata Plaza',
+    'subterranean-hold': 'Light-Well Gate Court',
+    'hillside-burrow': 'Shire Party Field',
+    'sylvan-canopy': 'Heart-Glade Basin',
+    'xianxia-celestial': 'Eight-Trigram Bagua Terrace',
+    'naga-amphibious': 'Flooded Lotus Court',
+    'cyclopean-primordial': 'Astral Brass Concourse',
+    'insectoid-hive': 'Waggle-Dance Pheromone Plaza',
+    'living-flora': 'Sun-Canopy Pollination Court',
+    'clockwork-automaton': 'Central Gear-Hub Concourse',
   },
   palace: {
     'greco-roman': 'Imperial Palace',
@@ -474,6 +576,15 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     puebloan: 'Great House',
     maya: 'Central Acropolis Palace',
     andean: 'Palace Kancha',
+    'subterranean-hold': 'Thane Vault-Hall',
+    'hillside-burrow': 'Great Multi-Smial Manor',
+    'sylvan-canopy': 'Patriarch Canopy Crown-Hall',
+    'xianxia-celestial': 'Immortal Patriarch Pavilion',
+    'naga-amphibious': 'Nāga Pearl-Reef Palace',
+    'cyclopean-primordial': 'Brazen Brass Citadels-Seat',
+    'insectoid-hive': 'Royal Brood-Chamber Spire',
+    'living-flora': 'Mother-Tree Bloom Sanctuary',
+    'clockwork-automaton': 'Prime Directive Core',
   },
   'town-hall': {
     'greco-roman': 'Basilica Curia',
@@ -481,6 +592,12 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'norse-scandinavian': 'Chieftain Hall',
     mississippian: 'Council Hall',
     andean: 'Kallanka Hall',
+    'subterranean-hold': 'Guild Assay Hall',
+    'hillside-burrow': 'Shirriff Moot-Burrow',
+    'sylvan-canopy': 'Steward Bough-Platform',
+    'insectoid-hive': 'Pheromone Relay Chamber',
+    'living-flora': 'Mycelial Council Node',
+    'clockwork-automaton': 'Sector Regulator Spire',
   },
   parliament: {
     'greco-roman': 'Senate Bouleuterion',
@@ -488,6 +605,11 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'eastern-slavic': 'Boyar Duma',
     mississippian: 'Grand Council Rotunda',
     puebloan: 'Clan Council House',
+    'hillside-burrow': 'Great Green-Moot',
+    'sylvan-canopy': 'Circle of Seasons',
+    'insectoid-hive': 'Caste Swarm-Conclave',
+    'living-flora': 'Symbiotic Synod Grove',
+    'clockwork-automaton': 'Consensus Calculation Matrix',
   },
   market: {
     'greco-roman': 'Macellum Market',
@@ -498,12 +620,21 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     nomadic: 'Horse Market',
     'central-mexican': 'Tianquiztli Market',
     maya: 'Market Plaza',
+    'subterranean-hold': 'Gate-Court Ore Exchange',
+    'hillside-burrow': 'Hillside Produce Green',
+    'naga-amphibious': 'Reef Pearl Exchange',
+    'insectoid-hive': 'Resin & Amber Exchange',
+    'living-flora': 'Seed, Sap & Nectar Exchange',
+    'clockwork-automaton': 'Standardized Allocation Exchange',
   },
   harbor: {
     'greco-roman': 'Harbor Quays',
     'norse-scandinavian': 'Naust Boathouses',
     'east-southern-african': 'Swahili Dhow Quay',
     polynesian: 'Halau Canoe Sheds',
+    'naga-amphibious': 'Submerged Tidal Pens',
+    'living-flora': 'Driftwood Root-Jetties',
+    'clockwork-automaton': 'Lock-Gate Barge Dock',
   },
   granary: {
     'greco-roman': 'Horreum Granary',
@@ -511,22 +642,37 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     'west-african': 'Ksar Storehouses',
     puebloan: 'Adobe Storehouses',
     andean: 'Hillside Qullqa',
+    'hillside-burrow': 'Hillside Root-Cellars',
+    'insectoid-hive': 'Fungus-Garden Silos',
+    'living-flora': 'Nectar & Seed Bulb Vaults',
+    'clockwork-automaton': 'Fuel & Parts Accumulator',
   },
   university: {
     'islamic-persianate': 'Madrasa',
     'west-african': 'Sankore Madrasa',
     'east-asian': 'Imperial Examination Hall',
     'central-mexican': 'Calmecac Academy',
+    'subterranean-hold': 'Deep Metallurgy Guild-School',
+    'sylvan-canopy': 'Lore-Singer Academy',
+    'xianxia-celestial': 'Sect Pill & Talisman Pavilion',
+    'cyclopean-primordial': 'Geomantic Stone Archive',
+    'living-flora': 'Botanical Lore Conservatory',
+    'clockwork-automaton': 'Logic & Theorem Engine-Hall',
   },
   observatory: {
     mississippian: 'Solar Woodhenge',
     maya: 'E-Group Observatory',
     'islamic-persianate': 'Zij Observatory',
+    'xianxia-celestial': 'Peak Star-Gazing Terrace',
+    'cyclopean-primordial': 'Colossal Ocular Obelisk',
+    'living-flora': 'Heliotropic Bloom Dial',
+    'clockwork-automaton': 'Astrometric Orrery Spire',
   },
   caravanserai: {
     'islamic-persianate': 'Caravanserai',
     'west-african': 'Trans-Saharan Funduq',
     'east-asian': 'Post-Relay Station',
+    'subterranean-hold': 'Gate-Court Pack-Staging Hall',
   },
 };
 

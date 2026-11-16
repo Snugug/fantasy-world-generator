@@ -404,8 +404,16 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       uniforms: { u_useCategoryPalette: 0, u_useBiomePalette: 0, u_fillColor: [0.29, 0.2, 0.14, 1.0] },
     },
     {
-      id: 'labels',
-      source: 'labels',
+      id: 'country-labels',
+      source: 'country-labels',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.16, 0.11, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+    },
+    {
+      id: 'city-labels',
+      source: 'city-labels',
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,

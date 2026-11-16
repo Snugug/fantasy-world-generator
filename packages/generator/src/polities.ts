@@ -3,52 +3,28 @@ import {
   createPrng,
   deriveSeed,
   haversineMeters,
+  PIN_CULTURE,
   PIN_POLITY,
   type AdministrativeTier,
+  type Namebase,
   type Polity,
   type PolityRegime,
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
+import {
+  countAdjacentOceanCells,
+  generateCultures,
+  isCellTooClose,
+  scoreCellHabitability,
+} from './cultures.js';
 import { MinHeap } from './min-heap.js';
+import { cloneBuiltInNamebases, getBuiltInNamebase } from './namebases.js';
+import { generateBurgName, generatePolityName, generateRiverName } from './naming.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
-const PREFIXES = [
-  'Val',
-  'grim',
-  'Silver',
-  'High',
-  'Storm',
-  'Oak',
-  'Deep',
-  'Sun',
-  'Frost',
-  'Iron',
-  'raven',
-  'Black',
-  'Gold',
-  'Mist',
-  'Red',
-  'White',
-];
-const ROOTS = [
-  'water',
-  'gate',
-  'haven',
-  'keep',
-  'ford',
-  'spire',
-  'reach',
-  'port',
-  'watch',
-  'dale',
-  'crest',
-  'hold',
-  'bridge',
-  'march',
-  'fall',
-];
-const REALM_SUFFIX = ['ia', 'land', 'gard', 'mark', 'dor', 'vale', 'reach', 'heim'];
+export { scoreCellHabitability };
+
 const PALETTE = [
   '#c94a4a',
   '#3b7ea1',
@@ -70,18 +46,6 @@ const REGIMES: readonly PolityRegime[] = [
   'stratocracy',
   'confederation',
 ];
-
-function countAdjacentOceanCells(state: WorldState, c: number): number {
-  const { mesh, cells } = state;
-  if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c]! >= 0) return 0;
-  let count = 0;
-  const s = mesh.cellNeighborOffsets[c]!;
-  const e = mesh.cellNeighborOffsets[c + 1]!;
-  for (let i = s; i < e; i++) {
-    if (cells.waterbodyId[mesh.cellNeighborIds[i]!] === 0) count++;
-  }
-  return count;
-}
 
 function isCoastalLandCell(state: WorldState, c: number): boolean {
   return countAdjacentOceanCells(state, c) > 0;
@@ -193,30 +157,24 @@ function resolveSettlementAnchor(
   return [cx, cy];
 }
 
-export function scoreCellHabitability(state: WorldState, c: number): number {
-  const { cells } = state;
-  const elev = cells.elevationMeters[c]!;
-  if (elev < 0 || cells.waterbodyId[c]! >= 0) return 0;
-
-  const biome = BIOMES[cells.biomeId[c]!]!;
-  if (biome === 'ice' || biome === 'alpine') return 0.02;
-
-  const tempScore = Math.max(0.05, 1 - Math.abs(cells.tempMeanC[c]! - 14) / 22);
-  const rainScore = Math.max(0.1, Math.min(1.2, cells.precipMm[c]! / 900));
-  const elevScore = elev < 600 ? 1.0 : Math.max(0.15, 1 - (elev - 600) / 2400);
-  const riverBonus = Math.min(0.85, cells.runoffFlux[c]! / 28);
-
-  const oceanNeighbors = countAdjacentOceanCells(state, c);
-  // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract major ports!
-  const harborBonus =
-    oceanNeighbors === 1 || oceanNeighbors === 2
-      ? 0.82
-      : oceanNeighbors >= 3
-        ? 0.60
-        : 0;
-  const estuaryBonus = oceanNeighbors > 0 && cells.runoffFlux[c]! >= 9 ? 0.46 : 0;
-
-  return tempScore * rainScore * elevScore + riverBonus + harborBonus + estuaryBonus;
+export function computeAutoSettlementCount(
+  state: WorldState,
+  habitableCellCount: number,
+): number {
+  if (habitableCellCount <= 0) return 0;
+  const targetCapitals = Math.min(
+    state.meta.params.polityCount,
+    Math.max(1, Math.floor(habitableCellCount / 8)),
+  );
+  const scaleFactor = Math.pow(Math.max(1000, state.mesh.cellCount) / 10_000, 0.8);
+  const raw = Math.round(habitableCellCount / 42 / scaleFactor);
+  const minCount = Math.min(habitableCellCount, Math.max(targetCapitals * 2, 16));
+  const maxCount = Math.min(
+    habitableCellCount,
+    Math.min(160, Math.max(24, Math.floor(habitableCellCount * 0.65))),
+  );
+  const clampedMax = Math.max(minCount, maxCount);
+  return Math.max(minCount, Math.min(clampedMax, raw));
 }
 
 function terrainExpansionMultiplier(
@@ -276,10 +234,112 @@ function terrainExpansionMultiplier(
   return elevFactor * biomeFactor * riverFactor;
 }
 
+function enforcePolityCultureMajority(
+  state: WorldState,
+  polities: readonly Polity[],
+  settlements: readonly Settlement[],
+  bestCost: Float64Array,
+): void {
+  const { mesh, cells } = state;
+  const n = mesh.cellCount;
+  const validCultureIds = new Set<number>(state.cultures.map((c) => c.id));
+  if (validCultureIds.size === 0) return;
+
+  const settlementById = new Map<number, Settlement>(settlements.map((s) => [s.id, s]));
+  const claimedByPolity = new Map<number, number[]>();
+
+  for (let c = 0; c < n; c++) {
+    if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+    const pid = cells.polityId[c]!;
+    if (pid <= 0) continue;
+    let list = claimedByPolity.get(pid);
+    if (!list) {
+      list = [];
+      claimedByPolity.set(pid, list);
+    }
+    list.push(c);
+  }
+
+  for (const p of polities) {
+    if (p.pinned) continue;
+    const claimed = claimedByPolity.get(p.id);
+    if (!claimed || claimed.length === 0) continue;
+
+    const cultureCounts = new Map<number, number>();
+    let pluralityCultureId = 0;
+    let pluralityCount = 0;
+    for (const c of claimed) {
+      const cid = cells.cultureId[c]!;
+      if (cid <= 0) continue;
+      const next = (cultureCounts.get(cid) ?? 0) + 1;
+      cultureCounts.set(cid, next);
+      if (next > pluralityCount || (next === pluralityCount && cid < pluralityCultureId)) {
+        pluralityCount = next;
+        pluralityCultureId = cid;
+      }
+    }
+
+    if (p.dominantCultureId <= 0 || !validCultureIds.has(p.dominantCultureId)) {
+      const cap = settlementById.get(p.capitalSettlementId);
+      const capCulture = cap ? cells.cultureId[cap.cellId]! : 0;
+      if (capCulture > 0 && validCultureIds.has(capCulture)) {
+        p.dominantCultureId = capCulture;
+      } else if (pluralityCultureId > 0 && validCultureIds.has(pluralityCultureId)) {
+        p.dominantCultureId = pluralityCultureId;
+      }
+    }
+
+    const domId = p.dominantCultureId;
+    if (domId <= 0) continue;
+
+    const total = claimed.length;
+    const domCount = cultureCounts.get(domId) ?? 0;
+    if (domCount * 2 <= total) {
+      const targetCount = Math.min(total, Math.floor(total * 0.54) + 1);
+      const flippable = claimed.filter(
+        (c) => cells.cultureId[c] !== domId && (cells.pinnedMask[c]! & PIN_CULTURE) === 0,
+      );
+      flippable.sort((a, b) =>
+        bestCost[a]! !== bestCost[b]! ? bestCost[a]! - bestCost[b]! : a - b,
+      );
+      const toFlip = Math.min(flippable.length, targetCount - domCount);
+      for (let i = 0; i < toFlip; i++) {
+        cells.cultureId[flippable[i]!] = domId;
+      }
+      if (
+        (domCount + toFlip) * 2 <= total &&
+        pluralityCultureId > 0 &&
+        validCultureIds.has(pluralityCultureId) &&
+        pluralityCount * 2 > total
+      ) {
+        p.dominantCultureId = pluralityCultureId;
+      }
+    }
+  }
+}
+
 export function generateSettlementsAndPolities(state: WorldState): void {
+  if (state.namebases.length === 0) {
+    state.namebases = cloneBuiltInNamebases();
+  }
+  if (state.cultures.length === 0) {
+    generateCultures(state);
+  }
+
   const { meta, mesh, cells } = state;
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:polities'));
   const n = mesh.cellCount;
+
+  const namebaseById = new Map<string, Namebase>(state.namebases.map((nb) => [nb.id, nb]));
+  const cultureById = new Map(state.cultures.map((c) => [c.id, c]));
+  const resolveCultureNamebase = (cultureId: number): Namebase => {
+    const nbId = cultureById.get(cultureId)?.namebaseId;
+    if (nbId) {
+      const match = namebaseById.get(nbId);
+      if (match) return match;
+    }
+    return namebaseById.get('medieval-romance') ?? getBuiltInNamebase(nbId ?? 'medieval-romance');
+  };
 
   const scores = new Float32Array(n);
   const candidates: number[] = [];
@@ -287,7 +347,10 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     scores[c] = scoreCellHabitability(state, c);
     if (scores[c]! > 0.12) candidates.push(c);
   }
-  candidates.sort((a, b) => scores[b]! - scores[a]!);
+  candidates.sort((a, b) => {
+    const diff = scores[b]! - scores[a]!;
+    return diff !== 0 ? diff : a - b;
+  });
 
   const diagMeters = haversineMeters(
     meta.bounds.minLon,
@@ -298,28 +361,22 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   );
   const capSpacing = diagMeters / Math.max(3, meta.params.polityCount * 1.35);
   const targetSettlementCount =
-    meta.params.settlementCount === 'auto' ? 80 : meta.params.settlementCount;
-  const townSpacing = diagMeters / Math.max(12, Math.sqrt(targetSettlementCount) * 2.1);
+    meta.params.settlementCount === 'auto'
+      ? computeAutoSettlementCount(state, candidates.length)
+      : Math.min(candidates.length, Math.max(0, Math.round(meta.params.settlementCount)));
 
   const placedCells: number[] = [];
+  const placedCellSet = new Set<number>();
   const settlements: Settlement[] = state.settlements.filter((s) => s.pinned);
   const polities: Polity[] = state.polities.filter((p) => p.pinned);
 
-  for (const s of settlements) placedCells.push(s.cellId);
+  for (const s of settlements) {
+    placedCells.push(s.cellId);
+    placedCellSet.add(s.cellId);
+  }
 
-  const usedNames = new Set<string>(settlements.map((s) => s.name));
-  const genSettlementName = (): string => {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const p = rng.pick(PREFIXES);
-      const r = rng.pick(ROOTS);
-      const name = p[0]!.toUpperCase() + p.slice(1) + r;
-      if (!usedNames.has(name)) {
-        usedNames.add(name);
-        return name;
-      }
-    }
-    return `Haven-${usedNames.size + 1}`;
-  };
+  const usedSettlementNames = new Set<string>(settlements.map((s) => s.name));
+  const usedPolityNames = new Set<string>(polities.map((p) => p.name));
 
   let nextSettlementId = settlements.reduce((m, s) => Math.max(m, s.id), 0) + 1;
   let nextPolityId = polities.reduce((m, p) => Math.max(m, p.id), 0) + 1;
@@ -339,27 +396,43 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
-  // 1. Place Polity Capitals
+  // 1. Place Polity Capitals, anchored in distinct cultural heartlands where possible
   let cityStateCount = 0;
   const targetCapitals = Math.min(
     meta.params.polityCount,
     Math.max(1, Math.floor(candidates.length / 8)),
   );
-  for (const c of candidates) {
-    if (polities.length >= targetCapitals) break;
-    const cLon = mesh.cellLon[c]!;
-    const cLat = mesh.cellLat[c]!;
-    const tooClose = placedCells.some(
-      (pc) =>
-        haversineMeters(cLon, cLat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
-        capSpacing,
-    );
-    if (tooClose) continue;
+  const usedCapitalCultures = new Set<number>();
+  for (const p of polities) {
+    if (p.dominantCultureId > 0) {
+      usedCapitalCultures.add(p.dominantCultureId);
+    } else {
+      const cap = settlements.find((s) => s.id === p.capitalSettlementId);
+      if (cap && cells.cultureId[cap.cellId]! > 0) {
+        usedCapitalCultures.add(cells.cultureId[cap.cellId]!);
+      }
+    }
+  }
+
+  const tryPlaceCapital = (
+    c: number,
+    spacing: number,
+    requireDistinctCulture: boolean,
+  ): boolean => {
+    if (placedCellSet.has(c)) return false;
+    const cellCulture = cells.cultureId[c]!;
+    if (requireDistinctCulture && (cellCulture <= 0 || usedCapitalCultures.has(cellCulture))) {
+      return false;
+    }
+    if (isCellTooClose(mesh, c, placedCells, spacing, meta.planetRadiusMeters)) return false;
 
     const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
     const sid = nextSettlementId++;
     const pid = nextPolityId++;
-    const capName = genSettlementName();
+    const dominantCultureId =
+      cellCulture > 0 ? cellCulture : (state.cultures[0]?.id ?? 0);
+    const capNamebase = resolveCultureNamebase(dominantCultureId);
+    const capName = generateBurgName(capNamebase, rng, usedSettlementNames);
     const regime = rng.pick(REGIMES);
     const isCityState =
       regime === 'oligarchy' &&
@@ -368,24 +441,50 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       rng.next() < 0.25;
     if (isCityState) cityStateCount++;
 
+    if (dominantCultureId > 0) {
+      usedCapitalCultures.add(dominantCultureId);
+    }
+
+    const { name: polityName } = generatePolityName(capNamebase, regime, capName, rng, {
+      isCityState,
+      usedNames: usedPolityNames,
+    });
+
     placedCells.push(c);
+    placedCellSet.add(c);
     settlements.push(
-      createStubSettlement(sid, capName, c, lon, lat, pid, meta.worldSeed, 'capital'),
+      createStubSettlement(sid, capName, c, lon, lat, pid, cellCulture, meta.worldSeed, 'capital'),
     );
     polities.push({
       id: pid,
-      name: isCityState
-        ? `Free City of ${capName}`
-        : `${capName.slice(0, 4)}${rng.pick(REALM_SUFFIX)}`,
+      name: polityName,
       colorHex: PALETTE[(pid - 1) % PALETTE.length]!,
       sovereignty: 'sovereign',
       suzerainPolityId: null,
       regime,
       capitalSettlementId: sid,
-      dominantCultureId: 0,
+      dominantCultureId,
       stateReligionId: null,
       pinned: false,
     });
+    return true;
+  };
+
+  for (const c of candidates) {
+    if (polities.length >= targetCapitals) break;
+    tryPlaceCapital(c, capSpacing, true);
+  }
+  if (polities.length < targetCapitals) {
+    for (const c of candidates) {
+      if (polities.length >= targetCapitals) break;
+      tryPlaceCapital(c, capSpacing, false);
+    }
+  }
+  if (polities.length < targetCapitals) {
+    for (const c of candidates) {
+      if (polities.length >= targetCapitals) break;
+      tryPlaceCapital(c, capSpacing * 0.6, false);
+    }
   }
 
   // Optional vassal relation when >= 5 polities exist
@@ -398,7 +497,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
-  // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY)
+  // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
   const riverThreshold = Math.min(26, Math.max(9.5, 13.5 * Math.pow(n / 4000, -0.22)));
   const majorRiverFlux = riverThreshold * 1.5;
 
@@ -406,8 +505,10 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   bestCost.fill(1e15);
   const ownerPolity = new Uint16Array(n);
   const isCityStateMap = new Map<number, boolean>();
+  const dominantCultureByPolity = new Map<number, number>();
   for (const p of polities) {
     isCityStateMap.set(p.id, p.name.startsWith('Free City'));
+    dominantCultureByPolity.set(p.id, p.dominantCultureId);
   }
 
   for (let c = 0; c < n; c++) {
@@ -435,9 +536,10 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     if (currCost > bestCost[currCell]! + 1e-4) continue;
 
     const pid = ownerPolity[currCell]!;
-    const maxBudget = isCityStateMap.get(pid) ? diagMeters * 0.16 : diagMeters * 2.8;
+    const maxBudget = isCityStateMap.get(pid) ? diagMeters * 0.16 : diagMeters * 3.1;
     if (currCost > maxBudget) continue;
 
+    const domCulture = dominantCultureByPolity.get(pid) ?? 0;
     const s = mesh.cellNeighborOffsets[currCell]!;
     const e = mesh.cellNeighborOffsets[currCell + 1]!;
     for (let i = s; i < e; i++) {
@@ -452,7 +554,13 @@ export function generateSettlementsAndPolities(state: WorldState): void {
         mesh.cellLat[nb]!,
         meta.planetRadiusMeters,
       );
-      const mult = terrainExpansionMultiplier(state, currCell, nb, majorRiverFlux);
+      let mult = terrainExpansionMultiplier(state, currCell, nb, majorRiverFlux);
+      if (isDryLand && domCulture > 0) {
+        const nbCulture = cells.cultureId[nb]!;
+        if (nbCulture > 0) {
+          mult *= nbCulture === domCulture ? 0.90 : 1.42;
+        }
+      }
       const nextCost = currCost + stepDist * mult;
 
       if (nextCost <= maxBudget && nextCost < bestCost[nb]!) {
@@ -466,43 +574,100 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
-  // 3. Place secondary settlements (provincial -> municipal -> none), snapping coastal ports to shore
-  const provincialCountByPolity = new Map<number, number>();
-  for (const c of candidates) {
-    if (settlements.length >= targetSettlementCount) break;
-    const cLon = mesh.cellLon[c]!;
-    const cLat = mesh.cellLat[c]!;
-    const tooClose = placedCells.some(
-      (pc) =>
-        haversineMeters(cLon, cLat, mesh.cellLon[pc]!, mesh.cellLat[pc]!, meta.planetRadiusMeters) <
-        townSpacing,
-    );
-    if (tooClose) continue;
+  // Enforce > 50% primary culture share per unpinned polity around its capital core
+  enforcePolityCultureMajority(state, polities, settlements, bestCost);
 
-    const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
-    const pid = cells.polityId[c]!;
-    const provCount = provincialCountByPolity.get(pid) ?? 0;
-    let tier: AdministrativeTier = 'none';
-    if (pid > 0 && provCount < 2 && scores[c]! > 0.55) {
-      tier = 'provincial';
-      provincialCountByPolity.set(pid, provCount + 1);
-    } else if (scores[c]! > 0.4) {
-      tier = 'municipal';
+  // Assign culturally matched Markov river names post-culture spread using a decoupled PRNG
+  const riverRng = createPrng(deriveSeed(meta.worldSeed, 'stage:river-names'));
+  const usedRiverNames = new Set<string>(
+    state.rivers.filter((r) => r.pinned).map((r) => r.name),
+  );
+  for (const river of state.rivers) {
+    if (river.pinned || river.coordinates.length < 2) continue;
+    const sampleIdx = river.coordinates.length >= 4 ? river.coordinates.length - 4 : 0;
+    const riverCell = findNearestCell(
+      mesh,
+      river.coordinates[sampleIdx]!,
+      river.coordinates[sampleIdx + 1]!,
+      0,
+    );
+    let cultureId = cells.cultureId[riverCell]!;
+    if (cultureId <= 0) {
+      const midIdx = Math.floor(river.coordinates.length / 4) * 2;
+      const midCell = findNearestCell(
+        mesh,
+        river.coordinates[midIdx]!,
+        river.coordinates[midIdx + 1]!,
+        riverCell,
+      );
+      cultureId = cells.cultureId[midCell]!;
     }
+    if (cultureId <= 0) {
+      cultureId = state.cultures[0]?.id ?? 0;
+    }
+    river.name = generateRiverName(resolveCultureNamebase(cultureId), riverRng, usedRiverNames);
+  }
 
-    placedCells.push(c);
-    settlements.push(
-      createStubSettlement(
-        nextSettlementId++,
-        genSettlementName(),
-        c,
-        lon,
-        lat,
-        pid,
-        meta.worldSeed,
-        tier,
-      ),
-    );
+  // 3. Place secondary settlements (provincial -> municipal -> none) with adaptive landmass spacing
+  const habitableAreaFrac = Math.sqrt(Math.max(0.06, candidates.length / Math.max(1, n)));
+  const baseTownSpacing =
+    (diagMeters * habitableAreaFrac) /
+    Math.max(8, Math.sqrt(Math.max(1, targetSettlementCount)) * 1.85);
+
+  const provincialCountByPolity = new Map<number, number>();
+  for (const s of settlements) {
+    if (s.administrativeTier === 'provincial') {
+      provincialCountByPolity.set(s.polityId, (provincialCountByPolity.get(s.polityId) ?? 0) + 1);
+    }
+  }
+
+  for (const factor of [1.0, 0.72, 0.50, 0.32, 0.18]) {
+    if (settlements.length >= targetSettlementCount) break;
+    const spacing = baseTownSpacing * factor;
+    for (const c of candidates) {
+      if (settlements.length >= targetSettlementCount) break;
+      if (placedCellSet.has(c)) continue;
+      if (isCellTooClose(mesh, c, placedCells, spacing, meta.planetRadiusMeters)) continue;
+
+      const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
+      const pid = cells.polityId[c]!;
+      const provCount = provincialCountByPolity.get(pid) ?? 0;
+      let tier: AdministrativeTier = 'none';
+      if (pid > 0 && provCount < 2 && scores[c]! > 0.55) {
+        tier = 'provincial';
+        provincialCountByPolity.set(pid, provCount + 1);
+      } else if (scores[c]! > 0.4) {
+        tier = 'municipal';
+      }
+
+      const burgCultureId = cells.cultureId[c]!;
+      const burgNamebase = resolveCultureNamebase(
+        burgCultureId > 0 ? burgCultureId : (state.cultures[0]?.id ?? 0),
+      );
+      const burgName = generateBurgName(burgNamebase, rng, usedSettlementNames);
+
+      placedCells.push(c);
+      placedCellSet.add(c);
+      settlements.push(
+        createStubSettlement(
+          nextSettlementId++,
+          burgName,
+          c,
+          lon,
+          lat,
+          pid,
+          burgCultureId,
+          meta.worldSeed,
+          tier,
+        ),
+      );
+    }
+  }
+
+  for (const s of settlements) {
+    if (!s.pinned || s.cultureId === 0) {
+      s.cultureId = cells.cultureId[s.cellId]!;
+    }
   }
 
   state.polities = polities;
@@ -516,6 +681,7 @@ function createStubSettlement(
   lon: number,
   lat: number,
   polityId: number,
+  cultureId: number,
   worldSeed: number,
   administrativeTier: AdministrativeTier,
 ): Settlement {
@@ -526,7 +692,7 @@ function createStubSettlement(
     lon,
     lat,
     polityId,
-    cultureId: 0,
+    cultureId,
     religionShares: {},
     citySeed: deriveSeed(worldSeed, `settlement:${id}`),
     population: 500,

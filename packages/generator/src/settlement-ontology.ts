@@ -2,6 +2,10 @@ import {
   BIOMES,
   createPrng,
   offsetLonLatMeters,
+  resolveSettlementScaleBand,
+  resolveStyleDefaultWallTopology,
+  type ArchitecturalStyle,
+  type Culture,
   type EconomicSector,
   type Institution,
   type ManmadeWaterFeature,
@@ -13,6 +17,7 @@ import {
   type WealthStratum,
   type WorldState,
 } from '@fantasy-maps/core';
+import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { generateRoutes } from './routes.js';
 import { sampleCentripetalCatmullRom } from './spline.js';
@@ -71,6 +76,7 @@ function buildSettlementBoundary(
 export function synthesizeSettlementOntologies(state: WorldState): void {
   const { meta, cells, settlements, polities, routes } = state;
   const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
+  const cultureById = new Map<number, Culture>(state.cultures.map((c) => [c.id, c]));
 
   // Aggregate route traffic & transit mediums per settlement
   const overlandFlux = new Map<number, number>();
@@ -133,23 +139,26 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     s.population = Math.round(tierBase * tradeMultiplier);
 
     // 2. Wall topology, inequality & manmade water features
+    const style: ArchitecturalStyle =
+      cultureById.get(s.cultureId)?.architecturalStyle ?? 'medieval-european';
+    const styleSpec = getArchitecturalStyleSpec(style);
     const prosperity = Math.min(
       0.98,
       Math.max(0.18, 0.32 + (landTrade + seaTrade) * 0.12 + (s.administrativeTier === 'capital' ? 0.25 : 0)),
     );
-    const inequality = Math.min(
-      0.9,
-      Math.max(0.15, 0.2 + (s.population > 25_000 ? 0.32 : s.population > 8_000 ? 0.18 : 0.04) + rng.next() * 0.15),
-    );
+    const rawInequality =
+      0.2 +
+      (s.population > 25_000 ? 0.32 : s.population > 8_000 ? 0.18 : 0.04) +
+      rng.next() * 0.15 +
+      styleSpec.inequalityModifier;
+    const inequality = Math.min(0.92, Math.max(0.08, rawInequality));
 
-    let wallTopology: WallTopology = 'unwalled';
-    if (s.population >= 35_000 && inequality > 0.58 && polity?.regime === 'monarchy') {
-      wallTopology = 'concentric-rings';
-    } else if (s.population >= 14_000) {
-      wallTopology = 'ward-walls';
-    } else if (s.population >= 3_200 || s.administrativeTier !== 'none') {
-      wallTopology = 'ring-wall';
-    }
+    const scaleBand = resolveSettlementScaleBand(s.population, s.administrativeTier);
+    const wallTopology: WallTopology = resolveStyleDefaultWallTopology(style, scaleBand, {
+      administrativeTier: s.administrativeTier,
+      inequality,
+      hasBluffs: features.includes('bluffs'),
+    });
 
     const elev = cells.elevationMeters[s.cellId]!;
     const precip = cells.precipMm[s.cellId]!;
@@ -575,7 +584,8 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         'sparse',
         maxEnclosure,
       );
-      const marketWard = addWard('Trades & Market Ward', 'commercial', 'affluent', 'moderate', Math.max(1, maxEnclosure - 1));
+      const subWardEnclosure = maxEnclosure > 0 ? Math.max(1, maxEnclosure - 1) : 0;
+      const marketWard = addWard('Trades & Market Ward', 'commercial', 'affluent', 'moderate', subWardEnclosure);
       const craftWard = addWard('Artisans Quarter', 'artisanal', 'modest', 'dense', maxEnclosure > 0 ? 1 : 0);
       const outerWard = addWard('Outer Sprawl', features.includes('harbor') ? 'maritime' : 'industrial', 'poor', 'dense', 0);
 
@@ -591,7 +601,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
       let sacredOrAcademicWard: Ward | undefined;
       if (isScholarlyHub) {
-        sacredOrAcademicWard = addWard('Collegiate Precinct', 'academic', 'affluent', 'moderate', Math.max(1, maxEnclosure - 1));
+        sacredOrAcademicWard = addWard('Collegiate Precinct', 'academic', 'affluent', 'moderate', subWardEnclosure);
       } else if (s.population > 12_000) {
         sacredOrAcademicWard = addWard('Temple Precinct', 'sacred', 'affluent', 'moderate', maxEnclosure);
       }

@@ -54,10 +54,10 @@ Execution is structured into **5 dependency waves** matching [Spec §10](file://
 ```mermaid
 flowchart TD
     W0["Wave 0 [COMPLETED - Gate]<br/>Core Schema & Ontology Seam<br/>(@fantasy-maps/core)"]
-    T1A["Wave 1 Track 1A [PARALLEL]<br/>Markov Namebases (§10.4)"]
-    T1B["Wave 1 Track 1B [PARALLEL]<br/>18 Academic Architectural Styles (§10.3)"]
-    T1C["Wave 1 Track 1C [PARALLEL]<br/>Split Labels & Uniform Burg Zoom (§10.2)"]
-    T1D["Wave 1 Track 1D [PARALLEL]<br/>Culture Spread & Auto Burgs (§10.1, §10.3)"]
+    T1A["Wave 1 Track 1A [COMPLETED]<br/>40 Markov Namebases (§10.4)"]
+    T1B["Wave 1 Track 1B [COMPLETED]<br/>27 Tile-Anchored Architectural Styles (§10.3)"]
+    T1C["Wave 1 Track 1C [COMPLETED]<br/>Split Labels & Uniform Burg Zoom (§10.2)"]
+    T1D["Wave 1 Track 1D [COMPLETED]<br/>Culture Spread & Auto Burgs (§10.1, §10.3)"]
     T2A["Wave 2 Track 2A [PARALLEL]<br/>Raw+Mfg Demand/Trade Economy & Tech (§10.6, §10.7)"]
     T2B["Wave 2 Track 2B [PARALLEL]<br/>Religions & Route Spread (§10.5)"]
     T2C["Wave 2 Track 2C [PARALLEL]<br/>Atlas, Layer & Inspector UI (§10.1-10.3, §10.7)"]
@@ -92,31 +92,31 @@ flowchart TD
 
 ---
 
-### Wave 1 — 4 Concurrent Disjoint Tracks (Unlocked!)
+### Wave 1 — 4 Concurrent Disjoint Tracks *(Completed on `feat/wave-1`)*
 
 #### Track 1A: `[PARALLEL — Wave 1, Track 1A]` Languages, Word Lists & Markov Namebase Engine (§10.4)
-- **File ownership (exclusive):** `packages/generator/src/namebases.ts` (new), `packages/generator/src/naming.ts` (new), `packages/generator/test/naming.test.ts` (new)
-- [ ] Build curated real-world-inspired & fantasy `Namebase` word lists covering the expanded global cultural archetypes (Greco-Roman, Medieval European, Norse, Slavic, Arabic/Persianate, Egyptian/Mesopotamian, South Asian, Southeast Asian, East Asian, Steppe Nomadic, West/East-Southern African, Mississippian/Puebloan, Mesoamerican, Andean, Polynesian, plus fantasy baselines) with user-editable stem arrays.
-- [ ] Implement deterministic Markov syllable-chain name generator honoring per-base `minLength`, `maxLength`, and `repeatableLetters`.
-- [ ] Implement per-namebase state-name suffix rules (`-tlan`, `-guk`, `-land`, default `-ia`), government-form title templates (`Kingdom`, `Khaganate`, `Most Serene Republic`, etc.), and supreme/lesser deity naming generators replacing the global `PREFIXES`/`ROOTS` list.
+- **File ownership (exclusive):** [namebases.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/namebases.ts), [naming.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/naming.ts), [naming.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/naming.test.ts)
+- [x] Build 40 curated ancient (`sanskrit`, `ancient-hebrew`, `classical-arabic`, `akkadian-sumerian`, `ancient-egyptian`, `classical-greek`, `classical-latin`, `classical-nahuatl`, `classic-mayan`, `imperial-quechua`, etc.), global historical, and Tolkien/classic fantasy (`sylvan-elven`, `high-elvish`, `khuzdul-dwarven`, `black-orcish`, `draconic`, `shire-halfling`, `goblinoid`, `underdark-drow`, `giant-jotun`, `celestial-empyrean`, `infernal-abyssal`, `axiomatic-modron`, `xianxia-immortal`, `abyssal-naga`, `primordial-titan`, `chitin-hive`, `verdant-flora`) `Namebase` word lists covering all 27 styles with user-editable stem arrays.
+- [x] Implement deterministic Markov syllable-chain name generator honoring per-base `minLength`, `maxLength`, and `repeatableLetters`.
+- [x] Implement per-namebase state-name suffix rules (`-tlan`, `-guk`, `-land`, default `-ia`), government-form title templates (`Kingdom`, `Khaganate`, `Most Serene Republic`, etc.), and supreme/lesser deity naming generators replacing the global `PREFIXES`/`ROOTS` list.
 
-#### Track 1B: `[PARALLEL — Wave 1, Track 1B]` Academic Architectural Style Rules & Urban Grammars (§10.3)
-- **File ownership (exclusive):** `packages/generator/src/architectural-styles.ts` (new), `packages/generator/test/architectural-styles.test.ts` (new)
-- [ ] Codify from cited academic sources declarative specs for all **18 `ArchitecturalStyle` traditions** (`greco-roman`, `medieval-european`, `norse-scandinavian`, `eastern-slavic`, `islamic-persianate`, `egyptian-mesopotamian`, `south-asian`, `southeast-asian`, `east-asian`, `nomadic`, `west-african`, `east-southern-african`, `mississippian`, `puebloan`, `central-mexican`, `maya`, `andean`, `polynesian`):
+#### Track 1B: `[PARALLEL — Wave 1, Track 1B]` Tile-Anchored Architectural Style Rules & Urban Grammars (§10.3)
+- **File ownership (exclusive):** [architectural-styles.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/architectural-styles.ts), [architectural-styles.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/architectural-styles.test.ts)
+- [x] Codify declarative specs for all **27 `ArchitecturalStyle` traditions** (`18` historical cited + `9` fantasy/non-human including `subterranean-hold`, `hillside-burrow`, `sylvan-canopy`, `xianxia-celestial`, `naga-amphibious`, `cyclopean-primordial`, `insectoid-hive`, `living-flora`, `clockwork-automaton`) for seamless `z14..z20` in-map `(lon, lat)` tile rendering inside `Settlement.boundaryPolygon`:
+  - Tile-anchoring rules: incoming route attachment, shoreline/river conformance, elevation contour behavior, footprint scale multipliers, and subterranean layers.
   - Ward lists and per-ward spatial placement scoring rules (distance to center, plaza, wall, water).
   - Multi-scale degradation & terrain-feature rules across `SETTLEMENT_SCALE_BANDS` (`village` -> `town` -> `city` -> `metropolis`) and site features (`harbor`, `river-crossing`, `bluffs`, `canals`, `wetland`/arid waterworks).
-  - Street-network pattern specs (for Sub-project 2 synthesis, confirming magic shows via institutions/tech rather than a separate style).
-  - Normalized signature `InstitutionKind` rules and localized names (`resolveInstitutionLabel`) per architectural style with inline academic citations.
+  - Normalized signature `InstitutionKind` rules and localized names (`resolveInstitutionLabel`) per architectural style with inline citations.
 
 #### Track 1C: `[PARALLEL — Wave 1, Track 1C]` Uniform Burg Label Zoom & Country/City Layer Split (§10.2)
-- **File ownership (exclusive):** [world-geojson.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/world-geojson.ts), [symbol-buffer.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/symbol-buffer.ts), [tile-pipeline.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/tile-pipeline.ts), [themes/*.ts](file:///home/snugug/Development/fantasy-maps/packages/renderer/src/themes/clean-atlas.ts), [symbols-and-hit-test.test.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/test/symbols-and-hit-test.test.ts)
-- [ ] Split `country-labels` and `city-labels` into distinct tile symbol sources and independent `StyleLayerSpec` entries across all 4 themes (`clean-atlas`, `fantasy-parchment`, `hypsometric-relief`, `biomes-climate`), removing the `maxZoom: 7.5` hard cutoff on country labels.
-- [ ] Make **all non-capital burgs appear at the same zoom level** (capitals may appear earlier), removing population/tier-staggered `minZoom` and priority staggering in `world-geojson.ts` while resolving overlaps symmetrically at that shared zoom.
+- **File ownership (exclusive):** [world-geojson.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/world-geojson.ts), [symbol-buffer.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/symbol-buffer.ts), [tile-pipeline.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/tile-pipeline.ts), [themes/*.ts](file:///home/snugug/Development/fantasy-maps/packages/renderer/src/themes/clean-atlas.ts), [studioHelpers.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/studioHelpers.ts), [symbols-and-hit-test.test.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/test/symbols-and-hit-test.test.ts)
+- [x] Split `country-labels` and `city-labels` into distinct tile symbol sources and independent `StyleLayerSpec` entries across all 4 themes (`clean-atlas`, `fantasy-parchment`, `hypsometric-relief`, `biomes-climate`), removing the `maxZoom: 7.5` hard cutoff on country labels.
+- [x] Make **all non-capital burgs appear at the same zoom level** (capitals may appear earlier), removing population/tier-staggered `minZoom` and priority staggering in `world-geojson.ts` while resolving overlaps symmetrically at that shared zoom.
 
 #### Track 1D: `[PARALLEL — Wave 1, Track 1D]` Culture Spread Engine & Adaptive `Auto`/Manual Burg Placement (§10.1, §10.3)
-- **File ownership (exclusive):** `packages/generator/src/cultures.ts` (new), [polities.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/polities.ts), `packages/generator/test/cultures-and-burgs.test.ts` (new)
-- [ ] Implement `generateCultures` in `cultures.ts`: seed independent `Culture` entities, assign origin-cell `CultureType` (`naval`, `highland`, `river`, `lake`, `nomadic`, `hunting`, `generic`) + `expansionism` + one of the 18 `ArchitecturalStyle`s + `namebaseId`, and run FMG-style biome/elevation/water/river cost-bounded flood fill into `WorldCells.cultureId` (crossing polity borders and respecting `PIN_CULTURE`).
-- [ ] Implement `settlementCount: 'auto' | number` in `polities.ts`: compute `auto` from habitable cells (`populatedCells / 5 / (cellCount / 10000)^0.8`, tuned to mesh) and replace the fixed `townSpacing` cap (~52 burgs) with target-adaptive spacing so placement reliably hits requested counts like 80+.
+- **File ownership (exclusive):** [cultures.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/cultures.ts), [polities.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/polities.ts), [cultures-and-burgs.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/cultures-and-burgs.test.ts)
+- [x] Implement `generateCultures` in `cultures.ts`: seed independent `Culture` entities from the combined 27 historical+fantasy pool, assign origin-cell `CultureType` (`naval`, `highland`, `river`, `lake`, `nomadic`, `hunting`, `generic`) + `expansionism` + `ArchitecturalStyle` + `namebaseId`, and run FMG-style biome/elevation/water/river cost-bounded flood fill into `WorldCells.cultureId` (crossing polity borders and respecting `PIN_CULTURE`), while enforcing the `> 50%` primary-culture majority invariant in `polities.ts`.
+- [x] Implement `settlementCount: 'auto' | number` in `polities.ts`: compute `auto` from habitable cells (`habitableCells / 42 / (cellCount / 10000)^0.8`, tuned to mesh) and replace the fixed `townSpacing` cap (~52 burgs) with target-adaptive spacing so placement reliably hits requested counts like 80+.
 
 ---
 

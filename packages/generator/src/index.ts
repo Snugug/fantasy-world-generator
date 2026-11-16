@@ -18,6 +18,7 @@ import { generateBiomes } from './biomes.js';
 import { generateClimate } from './climate.js';
 import { generateClimateAndHydrology } from './hydrology.js';
 import { buildMesh, projectSheetUvToBounds, rotateSheetUvCw } from './mesh.js';
+import { cloneBuiltInNamebases } from './namebases.js';
 import { generateSettlementsAndPolities } from './polities.js';
 import { polylineLengthMeters } from './routes.js';
 import { generateRoutesAndEconomies } from './settlement-ontology.js';
@@ -30,6 +31,10 @@ export * from './topology.js';
 export * from './climate.js';
 export * from './hydrology.js';
 export * from './biomes.js';
+export * from './namebases.js';
+export * from './naming.js';
+export * from './architectural-styles.js';
+export * from './cultures.js';
 export * from './polities.js';
 export * from './rail.js';
 export * from './routes.js';
@@ -50,7 +55,7 @@ export function generateWorld(
     rivers: [],
     cultures: [],
     religions: [],
-    namebases: [],
+    namebases: cloneBuiltInNamebases(),
     polities: [],
     settlements: [],
     routes: [],

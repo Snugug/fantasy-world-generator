@@ -54,7 +54,8 @@ function getHypsometricFixture(): MapStyleSpec {
       { id: 'rivers', source: 'rivers', primitive: 'line', visible: true },
       { id: 'coastlines', source: 'coastlines', primitive: 'line', visible: true },
       { id: 'settlements', source: 'settlements', primitive: 'polygon', visible: true },
-      { id: 'labels', source: 'labels', primitive: 'symbol', visible: true },
+      { id: 'country-labels', source: 'country-labels', primitive: 'symbol', visible: true },
+      { id: 'city-labels', source: 'city-labels', primitive: 'symbol', visible: true },
       { id: 'map-frame', source: 'map-frame', primitive: 'line', visible: true },
     ],
   };
@@ -323,11 +324,29 @@ describe('Cartographic overlays & new transit modes', () => {
       'biomes',
       'terrain',
       'routes',
-      'labels',
+      'country-labels',
+      'city-labels',
       'trains',
       'airships',
       'teleportation',
     ]);
+
+    expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'country-labels')).toMatchObject({
+      id: 'country-labels',
+      label: 'Country Labels',
+      inputId: 'overlay-toggle-country-labels',
+      inputName: 'overlayCountryLabels',
+      testId: 'overlay-toggle-country-labels',
+      layerIds: ['country-labels'],
+    });
+    expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'city-labels')).toMatchObject({
+      id: 'city-labels',
+      label: 'City Labels',
+      inputId: 'overlay-toggle-city-labels',
+      inputName: 'overlayCityLabels',
+      testId: 'overlay-toggle-city-labels',
+      layerIds: ['settlements', 'city-labels'],
+    });
 
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'trains')).toMatchObject({
       id: 'trains',
@@ -379,15 +398,24 @@ describe('Cartographic overlays & new transit modes', () => {
     expect(isOverlayChecked(style, 'teleportation')).toBe(true);
   });
 
-  it('toggles both settlements and labels together for Settlements & Labels', () => {
+  it('toggles Country Labels and City Labels independently (with City Labels gating settlements + city-labels)', () => {
     const style = structuredClone(CLEAN_ATLAS_STYLE);
-    expect(isOverlayChecked(style, 'labels')).toBe(true);
+    expect(isOverlayChecked(style, 'country-labels')).toBe(true);
+    expect(isOverlayChecked(style, 'city-labels')).toBe(true);
 
-    const changed = applyOverlayVisibility(style, 'labels', false);
-    expect(changed).toEqual(['settlements', 'labels']);
+    const countryChanged = applyOverlayVisibility(style, 'country-labels', false);
+    expect(countryChanged).toEqual(['country-labels']);
+    expect(style.layers.find((l) => l.id === 'country-labels')?.visible).toBe(false);
+    expect(style.layers.find((l) => l.id === 'city-labels')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'settlements')?.visible).toBe(true);
+    expect(isOverlayChecked(style, 'country-labels')).toBe(false);
+    expect(isOverlayChecked(style, 'city-labels')).toBe(true);
+
+    const cityChanged = applyOverlayVisibility(style, 'city-labels', false);
+    expect(cityChanged).toEqual(['settlements', 'city-labels']);
     expect(style.layers.find((l) => l.id === 'settlements')?.visible).toBe(false);
-    expect(style.layers.find((l) => l.id === 'labels')?.visible).toBe(false);
-    expect(isOverlayChecked(style, 'labels')).toBe(false);
+    expect(style.layers.find((l) => l.id === 'city-labels')?.visible).toBe(false);
+    expect(isOverlayChecked(style, 'city-labels')).toBe(false);
   });
 
   it('ensures landmass stays visible when toggling Relief Shading on hypsometric-relief', () => {

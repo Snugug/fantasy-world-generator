@@ -193,7 +193,8 @@ export type CartographicOverlayId =
   | 'biomes'
   | 'terrain'
   | 'routes'
-  | 'labels'
+  | 'country-labels'
+  | 'city-labels'
   | 'trains'
   | 'airships'
   | 'teleportation';
@@ -249,12 +250,20 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     layerIds: ['routes'],
   },
   {
-    id: 'labels',
-    label: 'Settlements & Labels',
-    inputId: 'overlay-toggle-labels',
-    inputName: 'overlayLabels',
-    testId: 'overlay-toggle-labels',
-    layerIds: ['settlements', 'labels'],
+    id: 'country-labels',
+    label: 'Country Labels',
+    inputId: 'overlay-toggle-country-labels',
+    inputName: 'overlayCountryLabels',
+    testId: 'overlay-toggle-country-labels',
+    layerIds: ['country-labels'],
+  },
+  {
+    id: 'city-labels',
+    label: 'City Labels',
+    inputId: 'overlay-toggle-city-labels',
+    inputName: 'overlayCityLabels',
+    testId: 'overlay-toggle-city-labels',
+    layerIds: ['settlements', 'city-labels'],
   },
   {
     id: 'trains',

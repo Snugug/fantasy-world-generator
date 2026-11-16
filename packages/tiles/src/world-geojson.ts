@@ -974,7 +974,6 @@ function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
         category: 5,
         priority: 100,
         minZoom: 0,
-        maxZoom: 7.5,
       },
       geometry: {
         type: 'Point',
@@ -1001,7 +1000,8 @@ export interface WorldGeoJsonCollections {
   teleportation: GeoJSON.FeatureCollection;
   settlements: GeoJSON.FeatureCollection;
   'map-frame': GeoJSON.FeatureCollection;
-  labels: GeoJSON.FeatureCollection;
+  'country-labels': GeoJSON.FeatureCollection;
+  'city-labels': GeoJSON.FeatureCollection;
   [key: string]: GeoJSON.FeatureCollection;
 }
 
@@ -1369,14 +1369,18 @@ export function buildWorldGeoJsonSources(
   }));
 
   const settlementPoints: GeoJSON.Feature[] = state.settlements.map((s) => {
-    const category =
-      s.administrativeTier === 'capital'
-        ? 4
-        : s.administrativeTier === 'provincial'
-          ? 3
-          : s.administrativeTier === 'municipal'
-            ? 2
-            : 1;
+    const isCapital = s.administrativeTier === 'capital';
+    const category = isCapital
+      ? 4
+      : s.administrativeTier === 'provincial'
+        ? 3
+        : s.administrativeTier === 'municipal'
+          ? 2
+          : 1;
+    const minZoom = isCapital ? 0 : 4;
+    const priority = isCapital
+      ? 40
+      : 20 + ((Math.imul(s.id, 2654435761) >>> 0) / 4294967296) * 0.99;
     return {
       type: 'Feature',
       id: s.id,
@@ -1385,7 +1389,8 @@ export function buildWorldGeoJsonSources(
         tier: s.administrativeTier,
         population: s.population,
         category,
-        priority: category * 10 + Math.min(9, Math.log10(Math.max(1, s.population))),
+        minZoom,
+        priority,
       },
       geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
     };
@@ -1408,9 +1413,13 @@ export function buildWorldGeoJsonSources(
     teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
     settlements: { type: 'FeatureCollection', features: settlementFootprints },
     'map-frame': { type: 'FeatureCollection', features: mapFrameFeatures },
-    labels: {
+    'country-labels': {
       type: 'FeatureCollection',
-      features: [...polityLabelPoints, ...settlementPoints],
+      features: polityLabelPoints,
+    },
+    'city-labels': {
+      type: 'FeatureCollection',
+      features: settlementPoints,
     },
   };
 }

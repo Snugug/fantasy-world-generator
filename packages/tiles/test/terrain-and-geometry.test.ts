@@ -308,8 +308,9 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       'airships',
       'biomes',
       'borders',
+      'city-labels',
       'coastlines',
-      'labels',
+      'country-labels',
       'lakes',
       'landmass',
       'map-frame',
@@ -388,12 +389,51 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       ),
     ).toBe(true);
 
-    const settlementLabels = (sources.labels?.features ?? []).filter((f) => Number(f.properties?.category) <= 4);
-    const realmLabels = (sources.labels?.features ?? []).filter((f) => Number(f.properties?.category) === 5);
-    expect(settlementLabels.length).toBe(world.settlements.length);
-    expect(realmLabels.length).toBeGreaterThan(0);
-    expect(realmLabels[0]?.properties?.priority).toBe(100);
-    expect(realmLabels[0]?.properties?.maxZoom).toBe(7.5);
+    const cityLabels = sources['city-labels']?.features ?? [];
+    const countryLabels = sources['country-labels']?.features ?? [];
+    expect(cityLabels.length).toBe(world.settlements.length);
+    expect(countryLabels.length).toBeGreaterThan(0);
+    for (const rl of countryLabels) {
+      expect(rl.properties?.category).toBe(5);
+      expect(rl.properties?.priority).toBe(100);
+      expect(rl.properties?.minZoom).toBe(0);
+      expect(rl.properties?.maxZoom).toBeUndefined();
+    }
+
+    const capitals = cityLabels.filter((f) => f.properties?.tier === 'capital');
+    const nonCapitals = cityLabels.filter((f) => f.properties?.tier !== 'capital');
+    expect(capitals.length).toBeGreaterThan(0);
+    expect(nonCapitals.length).toBeGreaterThan(0);
+    for (const cap of capitals) {
+      expect(cap.properties?.category).toBe(4);
+      expect(cap.properties?.minZoom).toBe(0);
+      expect(cap.properties?.priority).toBe(40);
+    }
+    for (const nc of nonCapitals) {
+      const id = Number(nc.id);
+      const expectedPriority = 20 + ((Math.imul(id, 2654435761) >>> 0) / 4294967296) * 0.99;
+      expect(Number(nc.properties?.category)).toBeLessThanOrEqual(3);
+      expect(nc.properties?.minZoom).toBe(4);
+      expect(nc.properties?.priority).toBeCloseTo(expectedPriority, 10);
+    }
+
+    // Verify all non-capital tiers (provincial/3, municipal/2, none/1) share uniform minZoom=4 and identical id-hash priority independent of tier/population
+    const probeBase = world.settlements.find((s) => s.administrativeTier !== 'capital') ?? world.settlements[0]!;
+    const variantWorld = {
+      ...world,
+      settlements: [
+        { ...probeBase, id: 777, administrativeTier: 'provincial' as const, population: 25_000 },
+        { ...probeBase, id: 777, administrativeTier: 'municipal' as const, population: 4_000 },
+        { ...probeBase, id: 777, administrativeTier: 'none' as const, population: 350 },
+      ],
+    };
+    const variantCities = buildWorldGeoJsonSources(variantWorld)['city-labels']!.features;
+    expect(variantCities.map((f) => f.properties?.category)).toEqual([3, 2, 1]);
+    expect(variantCities.map((f) => f.properties?.minZoom)).toEqual([4, 4, 4]);
+    const expected777Priority = 20 + ((Math.imul(777, 2654435761) >>> 0) / 4294967296) * 0.99;
+    expect(variantCities[0]?.properties?.priority).toBeCloseTo(expected777Priority, 12);
+    expect(variantCities[1]?.properties?.priority).toBe(variantCities[0]?.properties?.priority);
+    expect(variantCities[2]?.properties?.priority).toBe(variantCities[0]?.properties?.priority);
   });
 
   it('samples exact cell elevation at Voronoi cell centers without truncating kd.within results', () => {
