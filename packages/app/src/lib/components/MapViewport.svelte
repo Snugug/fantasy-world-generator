@@ -31,9 +31,22 @@
 
   onMount(() => {
     syncCanvasSize();
-    store.attachCanvas(canvasEl);
+    // WebGL setup is a main-thread long task, and Chrome starts the world worker only
+    // once the main thread is idle, so attach after the worker is running (or 1s).
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      store.attachCanvas(canvasEl);
+    };
+    void store.workerStarted.then(attach);
+    const fallback = setTimeout(attach, 1000);
     window.addEventListener('resize', syncCanvasSize);
-    return () => window.removeEventListener('resize', syncCanvasSize);
+    return () => {
+      attached = true;
+      clearTimeout(fallback);
+      window.removeEventListener('resize', syncCanvasSize);
+    };
   });
 
   $effect(() => {

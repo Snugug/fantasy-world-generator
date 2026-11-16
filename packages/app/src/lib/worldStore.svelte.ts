@@ -164,6 +164,8 @@ export class WorldStudioStore {
   private replayRequestIds: number[] = [];
   private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
   private workerReadyMarked = false;
+  /** A world that finished before the canvas was attached; attachCanvas applies it. */
+  private generatedBeforeCanvas: Extract<WorkerResponse, { type: 'generated' }> | null = null;
   private resolveWorkerStarted: () => void = () => {};
   /**
    * Resolves on the worker's first reply. Chrome needs an idle main thread to start
@@ -179,6 +181,8 @@ export class WorldStudioStore {
     });
     this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) =>
       this.handleWorkerMessage(ev.data);
+    // Start now so generation overlaps mount and WebGL setup; attachCanvas applies the result.
+    this.restoreWorld();
   }
 
   init(): void {
@@ -256,7 +260,11 @@ export class WorldStudioStore {
       );
     }
     this.syncCameraFromRenderer();
-    this.restoreWorld();
+    const early = this.generatedBeforeCanvas;
+    if (early) {
+      this.generatedBeforeCanvas = null;
+      this.handleWorkerMessage(early);
+    }
   }
 
   /**
@@ -713,6 +721,10 @@ export class WorldStudioStore {
         // Intermediate restore step: keep the same overlay run going for the next edit.
         this.activePipelineRequestId = nextReplay;
         if (this.progress) this.progress = { ...this.progress, requestId: nextReplay };
+        return;
+      }
+      if (!this.renderer) {
+        this.generatedBeforeCanvas = msg;
         return;
       }
       markLoad('generated');
