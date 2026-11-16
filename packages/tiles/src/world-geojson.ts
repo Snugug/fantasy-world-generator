@@ -1179,7 +1179,15 @@ export function buildWorldGeoJsonSources(
     }
   }
 
-  const routeFeatures: GeoJSON.Feature[] = state.routes
+  const quantPt = (p: Point2D): string =>
+    `${Math.round(p[0] * 1e5)}:${Math.round(p[1] * 1e5)}`;
+
+  // Deduplicate shared physical land-road segments in surface-priority order
+  // (King's Road `paved-road` 3 -> `unpaved-road` 2 -> `trail` 1) so shared paved highways
+  // render once without overlapping dashed unpaved lines on top!
+  const seenLandSegments = new Set<string>();
+  const routeFeatures: GeoJSON.Feature[] = [];
+  const landSeaRiverRoutes = state.routes
     .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
     .map((r) => {
       const surfaceCat =
@@ -1190,21 +1198,67 @@ export function buildWorldGeoJsonSources(
             : r.surface === 'unpaved-road'
               ? 2
               : 1;
-      return {
+      return { r, surfaceCat };
+    })
+    .sort((a, b) => b.surfaceCat - a.surfaceCat || a.r.id - b.r.id);
+
+  for (const { r, surfaceCat } of landSeaRiverRoutes) {
+    const pts = flatCoordsToLine(r.coordinates);
+    if (pts.length < 2) continue;
+    const scalarA = r.traffic.trade + r.traffic.administrative;
+
+    if (r.medium === 'sea' || r.medium === 'river') {
+      routeFeatures.push({
         type: 'Feature',
         id: r.id,
         properties: {
           category: surfaceCat,
-          scalarA: r.traffic.trade + r.traffic.administrative,
+          scalarA,
           scalarB: r.medium === 'sea' ? 1 : 0,
         },
-        geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
-      };
-    });
+        geometry: { type: 'LineString', coordinates: pts },
+      });
+      continue;
+    }
+
+    let run: Array<Point2D> = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      const ka = quantPt(a);
+      const kb = quantPt(b);
+      if (ka === kb) continue;
+      const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      if (seenLandSegments.has(segKey)) {
+        if (run.length >= 2) {
+          routeFeatures.push({
+            type: 'Feature',
+            id: r.id,
+            properties: { category: surfaceCat, scalarA, scalarB: 0 },
+            geometry: { type: 'LineString', coordinates: run },
+          });
+        }
+        run = [];
+      } else {
+        seenLandSegments.add(segKey);
+        if (run.length === 0) {
+          run.push(a, b);
+        } else {
+          run.push(b);
+        }
+      }
+    }
+    if (run.length >= 2) {
+      routeFeatures.push({
+        type: 'Feature',
+        id: r.id,
+        properties: { category: surfaceCat, scalarA, scalarB: 0 },
+        geometry: { type: 'LineString', coordinates: run },
+      });
+    }
+  }
 
   const seenRailSegments = new Set<string>();
-  const quantPt = (p: Point2D): string =>
-    `${Math.round(p[0] * 1e5)}:${Math.round(p[1] * 1e5)}`;
   const railFeatures: GeoJSON.Feature[] = [];
   for (const r of state.routes) {
     if (r.medium !== 'rail') continue;

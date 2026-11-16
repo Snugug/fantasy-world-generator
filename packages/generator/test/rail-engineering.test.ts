@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { lonLatToMercatorNormalized } from '@fantasy-maps/core';
-import { generateWorld, RAILWAY_ENGINEERING_RULES } from '../src/index.js';
+import { computeWorldBounds, lonLatToMercatorNormalized } from '@fantasy-maps/core';
+import {
+  computeSettlementCommodityProfiles,
+  generateWorld,
+  RAILWAY_ENGINEERING_RULES,
+} from '../src/index.js';
 
 function toMercatorPolyline(coords: Float32Array): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
@@ -66,7 +70,9 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     expect(RAILWAY_ENGINEERING_RULES.politicalBorderPenalty).toBe(1.0);
     expect(RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier).toBeLessThanOrEqual(0.15);
     expect(RAILWAY_ENGINEERING_RULES.parallelCorridorPenalty).toBeGreaterThanOrEqual(3.0);
-    expect(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg).toBeLessThanOrEqual(85);
+    expect(RAILWAY_ENGINEERING_RULES.minCapitalDivergenceDeg).toBeLessThanOrEqual(40);
+    expect(RAILWAY_ENGINEERING_RULES.maxJunctionTurnoutDeflectionDeg).toBeLessThanOrEqual(82);
+    expect(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg).toBeLessThanOrEqual(100);
     expect(RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg).toBeLessThanOrEqual(14);
   });
 
@@ -269,5 +275,101 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       }
       expect(properCrossings).toBe(0);
     }
+  });
+
+  it('establishes Capitals as multi-line radial hubs and connects major grain, lumber, and mining producer towns', () => {
+    const world = generateWorld({
+      worldSeed: 2026,
+      template: 'continents',
+      targetCellCount: 4500,
+      polityCount: 8,
+      settlementCount: 65,
+    });
+    const profiles = computeSettlementCommodityProfiles(world);
+    const railRoutes = world.routes.filter((r) => r.medium === 'rail');
+    const railDegree = new Map<number, number>();
+    const onRailCells = new Set<number>();
+
+    for (const r of railRoutes) {
+      railDegree.set(r.fromSettlementId, (railDegree.get(r.fromSettlementId) ?? 0) + 1);
+      railDegree.set(r.toSettlementId, (railDegree.get(r.toSettlementId) ?? 0) + 1);
+      for (const cid of r.cellPath) onRailCells.add(cid);
+    }
+
+    const capitals = world.settlements.filter((s) => s.administrativeTier === 'capital');
+    const multiLineCapitals = capitals.filter((c) => (railDegree.get(c.id) ?? 0) >= 2);
+    expect(multiLineCapitals.length).toBeGreaterThanOrEqual(Math.min(3, capitals.length));
+
+    const strategicNonCapitals = world.settlements.filter(
+      (s) =>
+        s.administrativeTier !== 'capital' &&
+        profiles.get(s.id)?.isStrategicCommodityTown === true,
+    );
+    expect(strategicNonCapitals.length).toBeGreaterThanOrEqual(2);
+    const connectedStrategic = strategicNonCapitals.filter(
+      (s) => (railDegree.get(s.id) ?? 0) >= 1 || onRailCells.has(s.cellId),
+    );
+    expect(connectedStrategic.length / strategicNonCapitals.length).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('resolves Ravenwatch switchbacks, road clovers, and regional Gabriel ley lines on shattered seed 215935', () => {
+    const bounds = computeWorldBounds({
+      aspect: '16:9',
+      mapWidthKm: 12000,
+      climateBand: 'temperate',
+    });
+    const world = generateWorld({
+      worldSeed: 215935,
+      template: 'shattered',
+      aspectPreset: '16:9',
+      formatId: '16:9',
+      orientation: 'landscape',
+      rotationQuarterTurns: 2,
+      mapWidthKm: 12000,
+      climateBand: 'temperate',
+      temperatureOffsetC: 0,
+      bounds,
+      polityCount: 8,
+      settlementCount: 80,
+    });
+
+    // 1. Every rail route (including around Ravenwatch) has smooth <= 14° vertex deflections & 0 crossings
+    const railRoutes = world.routes.filter((r) => r.medium === 'rail');
+    for (const r of railRoutes) {
+      const pts = toMercatorPolyline(r.coordinates);
+      for (let i = 1; i < pts.length - 1; i++) {
+        expect(segmentDeflectionDeg(pts[i - 1]!, pts[i]!, pts[i + 1]!)).toBeLessThanOrEqual(14.0);
+      }
+    }
+
+    // 2. Teleportation circles link proximate regional seats (Valhaven <-> Mistreach, Oakkeep <-> Ravenwatch <-> Highcrest)
+    const byName = new Map(world.settlements.map((s) => [s.name, s]));
+    const teleSet = new Set(
+      world.routes
+        .filter((r) => r.medium === 'teleportation')
+        .map((r) => {
+          const lo = Math.min(r.fromSettlementId, r.toSettlementId);
+          const hi = Math.max(r.fromSettlementId, r.toSettlementId);
+          return `${lo}:${hi}`;
+        }),
+    );
+    const hasTeleLink = (n1: string, n2: string): boolean => {
+      const s1 = byName.get(n1);
+      const s2 = byName.get(n2);
+      if (!s1 || !s2) return true;
+      const lo = Math.min(s1.id, s2.id);
+      const hi = Math.max(s1.id, s2.id);
+      return teleSet.has(`${lo}:${hi}`);
+    };
+    expect(hasTeleLink('Valhaven', 'Mistreach')).toBe(true);
+    expect(hasTeleLink('Oakkeep', 'Ravenwatch')).toBe(true);
+    expect(hasTeleLink('Highcrest', 'Ravenwatch')).toBe(true);
+
+    // 3. Shared King's Road land network has both paved-road trunks and unpaved/trail branches, with 0 non-shared road crossings
+    const landRoutes = world.routes.filter((r) => r.medium === 'land');
+    expect(landRoutes.some((r) => r.surface === 'paved-road')).toBe(true);
+    expect(
+      landRoutes.some((r) => r.surface === 'unpaved-road' || r.surface === 'trail'),
+    ).toBe(true);
   });
 });

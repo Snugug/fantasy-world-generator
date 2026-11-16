@@ -1,4 +1,5 @@
 import {
+  BIOMES,
   haversineMeters,
   lonLatToMercatorNormalized,
   mercatorNormalizedToLonLat,
@@ -15,14 +16,15 @@ import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
  * Codified civil-engineering alignment & network topology rules for mainland railways:
  * 1. Vertical alignment: strict ruling gradient (2.2%) with flange curve-grade compensation
  *    and summit-tunnel capping so trunk lines thread valleys and pierce mountain passes.
- * 2. Political neutrality: zero border penalty (1.0x) — continental trunk MST connects all
- *    polity capitals sharing a landmass across political frontiers.
- * 3. Track sharing & anti-parallel right-of-way: 0.08x marginal cost on existing rail edges,
- *    4.2x penalty on redundant adjacent parallel corridors, 52° minimum station divergence
- *    sector, and strict planarity (zero mid-span crossings).
- * 4. Horizontal kinematics: edge-based turn-constrained A*, continuous station platform
- *    throat tangents, sweeping tangent-continuous cubic Bezier wyes (Δ) at countryside
- *    junctions, and dry-land-verified corner-cutting spline fairing with zero angled corners.
+ * 2. Political neutrality & European hub-and-spoke hierarchy: zero border penalty (1.0x) —
+ *    continental trunk MST connects all polity capitals across frontiers, capitals act as
+ *    multi-line radial central/terminus hubs (34° sector), and major grain, lumber, and ore
+ *    producing towns attract dedicated freight/regional rail infrastructure.
+ * 3. Track sharing & anti-parallel right-of-way: 0.08x operational cost on existing rail edges,
+ *    22.0x penalty on redundant adjacent parallel corridors, and strict planarity.
+ * 4. Horizontal kinematics: edge-based turn-constrained A* banning countryside switchbacks
+ *    (<= 78° forward turnout limit), continuous station platform throat tangents, sweeping
+ *    cubic Bezier wyes (Δ / Y-forks), and dry-land-verified spline fairing (<= 12° per vertex).
  */
 export const RAILWAY_ENGINEERING_RULES = {
   rulingGradient: 0.022,
@@ -31,9 +33,10 @@ export const RAILWAY_ENGINEERING_RULES = {
   politicalBorderPenalty: 1.0,
   sharedTrackCostMultiplier: 0.08,
   parallelCorridorPenalty: 22.0,
-  minStationDivergenceDeg: 52,
-  maxRunningDeflectionDeg: 80,
-  maxJunctionTurnoutDeflectionDeg: 112,
+  minCapitalDivergenceDeg: 34,
+  minStationDivergenceDeg: 50,
+  maxRunningDeflectionDeg: 96,
+  maxJunctionTurnoutDeflectionDeg: 78,
   maxRenderedVertexDeflectionDeg: 12,
 } as const;
 
@@ -42,9 +45,233 @@ const COS_MAX_RUNNING = Math.cos(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionD
 const COS_MAX_JUNCTION = Math.cos(
   RAILWAY_ENGINEERING_RULES.maxJunctionTurnoutDeflectionDeg * DEG_TO_RAD,
 );
+const COS_MIN_CAPITAL_SECTOR = Math.cos(
+  RAILWAY_ENGINEERING_RULES.minCapitalDivergenceDeg * DEG_TO_RAD,
+);
 const COS_MIN_STATION_SECTOR = Math.cos(
   RAILWAY_ENGINEERING_RULES.minStationDivergenceDeg * DEG_TO_RAD,
 );
+
+export interface SettlementCommodityProfile {
+  settlementId: number;
+  grainScore: number;
+  timberScore: number;
+  miningScore: number;
+  livestockScore: number;
+  maritimeScore: number;
+  isPolityTopGrain: boolean;
+  isPolityTopTimber: boolean;
+  isPolityTopMining: boolean;
+  isContinentalTopProducer: boolean;
+  isStrategicCommodityTown: boolean;
+  dominantCommodity: 'grain' | 'timber' | 'mining' | null;
+}
+
+/**
+ * Evaluates each settlement's 2-ring Voronoi hinterland for primary bulk commodity output
+ * (breadbasket grain, forest timber/lumber, mountain ore/coal, livestock, and maritime freight)
+ * and flags polity-level and continental-level commodity leaders that attract rail freight lines.
+ */
+export function computeSettlementCommodityProfiles(
+  state: WorldState,
+): Map<number, SettlementCommodityProfile> {
+  const { mesh, cells, settlements } = state;
+  const landComp = computeDryLandComponents(state);
+  const profiles = new Map<number, SettlementCommodityProfile>();
+
+  for (const s of settlements) {
+    const c0 = s.cellId;
+    const comp0 = landComp[c0]!;
+    // Collect 2-ring dry-land Voronoi hinterland on the same landmass
+    const ring = new Set<number>([c0]);
+    const s1 = mesh.cellNeighborOffsets[c0]!;
+    const e1 = mesh.cellNeighborOffsets[c0 + 1]!;
+    let coastalEdges = 0;
+    for (let i = s1; i < e1; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      if (cells.waterbodyId[nb] === 0) coastalEdges++;
+      if (landComp[nb] === comp0 && comp0 >= 0) {
+        ring.add(nb);
+        const s2 = mesh.cellNeighborOffsets[nb]!;
+        const e2 = mesh.cellNeighborOffsets[nb + 1]!;
+        for (let j = s2; j < e2; j++) {
+          const nb2 = mesh.cellNeighborIds[j]!;
+          if (landComp[nb2] === comp0) ring.add(nb2);
+        }
+      }
+    }
+
+    let grainAcc = 0;
+    let timberAcc = 0;
+    let miningAcc = 0;
+    let livestockAcc = 0;
+    let weightSum = 0;
+
+    for (const c of ring) {
+      const w = c === c0 ? 2.2 : 1.0;
+      weightSum += w;
+      const biome = BIOMES[cells.biomeId[c]!]!;
+      const elev = Math.max(0, cells.elevationMeters[c]!);
+      const temp = cells.tempMeanC[c]!;
+      const precip = cells.precipMm[c]!;
+      const flux = cells.runoffFlux[c]!;
+
+      // Local topographic relief across immediate neighbors
+      let maxDiff = 0;
+      const cs = mesh.cellNeighborOffsets[c]!;
+      const ce = mesh.cellNeighborOffsets[c + 1]!;
+      for (let k = cs; k < ce; k++) {
+        const cnb = mesh.cellNeighborIds[k]!;
+        if (cells.elevationMeters[cnb]! >= 0) {
+          maxDiff = Math.max(maxDiff, Math.abs(elev - cells.elevationMeters[cnb]!));
+        }
+      }
+
+      // 1. Grain / Breadbasket fertility: flat arable plains, temperate/warm temps, rain or river irrigation
+      const biomeGrain =
+        biome === 'temperate-grassland'
+          ? 1.0
+          : biome === 'temperate-deciduous-forest'
+            ? 0.78
+            : biome === 'savanna' || biome === 'mediterranean-scrub'
+              ? 0.68
+              : biome === 'tropical-seasonal-forest'
+                ? 0.65
+                : 0.08;
+      const flatBonus = elev < 380 && maxDiff < 180 ? 1.0 : elev < 650 ? 0.55 : 0.1;
+      const climateBonus =
+        temp >= 6 && temp <= 26 && (precip >= 360 || flux >= 10) ? 1.0 : 0.35;
+      const alluvialBonus = Math.min(0.28, flux / 45);
+      grainAcc += w * Math.min(1.25, biomeGrain * flatBonus * climateBonus + alluvialBonus);
+
+      // 2. Timber / Lumber output: dense forest biomes + river log-drive / sawmill waterpower
+      const biomeTimber =
+        biome === 'temperate-rainforest' || biome === 'boreal-forest'
+          ? 1.05
+          : biome === 'temperate-deciduous-forest' || biome === 'tropical-rainforest'
+            ? 0.88
+            : biome === 'tropical-seasonal-forest'
+              ? 0.72
+              : 0.0;
+      const logDriveBonus = biomeTimber > 0 ? Math.min(0.25, flux / 50) : 0;
+      timberAcc += w * (biomeTimber + logDriveBonus);
+
+      // 3. Mining / Ore & Coal output: upland/mountainous hinterland or steep mineralized escarpments
+      const elevOre = elev > 950 ? 1.05 : elev > 550 ? 0.78 : elev > 340 ? 0.35 : 0;
+      const reliefOre = maxDiff > 340 ? 0.55 : maxDiff > 200 ? 0.32 : 0;
+      miningAcc += w * Math.min(1.25, elevOre + reliefOre);
+
+      // 4. Pastoral / Livestock output
+      const biomePasture =
+        biome === 'savanna' || biome === 'temperate-grassland'
+          ? 0.85
+          : biome === 'mediterranean-scrub'
+            ? 0.75
+            : biome === 'tundra'
+              ? 0.35
+              : 0.12;
+      livestockAcc += w * biomePasture;
+    }
+
+    const invW = 1 / Math.max(1, weightSum);
+    const grainScore = grainAcc * invW;
+    const timberScore = timberAcc * invW;
+    const miningScore = miningAcc * invW;
+    const livestockScore = livestockAcc * invW;
+    const maritimeScore = coastalEdges > 0 ? Math.min(1.0, 0.55 + coastalEdges * 0.15) : 0;
+
+    let dominantCommodity: 'grain' | 'timber' | 'mining' | null = null;
+    const topVal = Math.max(grainScore, timberScore, miningScore);
+    if (topVal >= 0.42) {
+      if (miningScore === topVal) dominantCommodity = 'mining';
+      else if (timberScore === topVal) dominantCommodity = 'timber';
+      else dominantCommodity = 'grain';
+    }
+
+    profiles.set(s.id, {
+      settlementId: s.id,
+      grainScore,
+      timberScore,
+      miningScore,
+      livestockScore,
+      maritimeScore,
+      isPolityTopGrain: false,
+      isPolityTopTimber: false,
+      isPolityTopMining: false,
+      isContinentalTopProducer: false,
+      isStrategicCommodityTown: false,
+      dominantCommodity,
+    });
+  }
+
+  // Polity-level #1 breadbasket, lumber, and mining producers
+  const byPolity = new Map<number, Settlement[]>();
+  const byComp = new Map<number, Settlement[]>();
+  for (const s of settlements) {
+    if (s.polityId > 0) {
+      const list = byPolity.get(s.polityId) ?? [];
+      list.push(s);
+      byPolity.set(s.polityId, list);
+    }
+    const comp = landComp[s.cellId]!;
+    if (comp >= 0) {
+      const clist = byComp.get(comp) ?? [];
+      clist.push(s);
+      byComp.set(comp, clist);
+    }
+  }
+
+  for (const [, pList] of byPolity.entries()) {
+    if (pList.length < 2) continue;
+    let bestG: SettlementCommodityProfile | null = null;
+    let bestT: SettlementCommodityProfile | null = null;
+    let bestM: SettlementCommodityProfile | null = null;
+    for (const s of pList) {
+      const p = profiles.get(s.id)!;
+      if (p.grainScore >= 0.44 && (!bestG || p.grainScore > bestG.grainScore)) bestG = p;
+      if (p.timberScore >= 0.44 && (!bestT || p.timberScore > bestT.timberScore)) bestT = p;
+      if (p.miningScore >= 0.44 && (!bestM || p.miningScore > bestM.miningScore)) bestM = p;
+    }
+    if (bestG) bestG.isPolityTopGrain = true;
+    if (bestT) bestT.isPolityTopTimber = true;
+    if (bestM) bestM.isPolityTopMining = true;
+  }
+
+  // Continental-level top grain, lumber, and mining producers on major landmasses
+  for (const [, cList] of byComp.entries()) {
+    if (cList.length < 3) continue;
+    const topK = cList.length >= 12 ? 2 : 1;
+    const gSorted = [...cList]
+      .map((s) => profiles.get(s.id)!)
+      .filter((p) => p.grainScore >= 0.48)
+      .sort((a, b) => b.grainScore - a.grainScore);
+    const tSorted = [...cList]
+      .map((s) => profiles.get(s.id)!)
+      .filter((p) => p.timberScore >= 0.48)
+      .sort((a, b) => b.timberScore - a.timberScore);
+    const mSorted = [...cList]
+      .map((s) => profiles.get(s.id)!)
+      .filter((p) => p.miningScore >= 0.46)
+      .sort((a, b) => b.miningScore - a.miningScore);
+    for (const p of [
+      ...gSorted.slice(0, topK),
+      ...tSorted.slice(0, topK),
+      ...mSorted.slice(0, topK),
+    ]) {
+      p.isContinentalTopProducer = true;
+    }
+  }
+
+  for (const p of profiles.values()) {
+    p.isStrategicCommodityTown =
+      p.isPolityTopGrain ||
+      p.isPolityTopTimber ||
+      p.isPolityTopMining ||
+      p.isContinentalTopProducer;
+  }
+
+  return profiles;
+}
 
 function isDryLandCell(state: WorldState, c: number): boolean {
   return state.cells.elevationMeters[c]! >= 0 && state.cells.waterbodyId[c] === -1;
@@ -238,6 +465,7 @@ class PlanarRailGraphState {
     private readonly state: WorldState,
     readonly nodeNx: Float64Array,
     readonly nodeNy: Float64Array,
+    private readonly capitalCells: ReadonlySet<number>,
   ) {
     this.nearRailCell = new Uint8Array(state.mesh.cellCount);
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
@@ -317,13 +545,16 @@ class PlanarRailGraphState {
     const dLen = Math.hypot(dx, dy);
     if (dLen < 1e-12) return false;
 
+    const maxCos = this.capitalCells.has(stationCell)
+      ? COS_MIN_CAPITAL_SECTOR
+      : COS_MIN_STATION_SECTOR;
     for (const nb of existing) {
       const ex = this.nodeNx[nb]! - sx;
       const ey = this.nodeNy[nb]! - sy;
       const eLen = Math.hypot(ex, ey);
       if (eLen < 1e-12) continue;
       const cos = (dx * ex + dy * ey) / (dLen * eLen);
-      if (cos > COS_MIN_STATION_SECTOR) {
+      if (cos > maxCos) {
         return true;
       }
     }
@@ -536,7 +767,9 @@ function findEngineeredRailPath(
     open.push(he, stepCost + h);
   }
 
-  const cosRelaxedLimit = Math.cos(124 * DEG_TO_RAD);
+  const cosRelaxedRunning = Math.cos(104 * DEG_TO_RAD);
+  const cosCountrysideSharedMax = Math.cos(94 * DEG_TO_RAD);
+  const cosNearStationHijack = Math.cos(54 * DEG_TO_RAD);
 
   while (open.size > 0) {
     const top = open.pop()!;
@@ -581,17 +814,47 @@ function findEngineeredRailPath(
 
       const outShared = railState.edges.has(edgeKey(cur, nb));
       const bothShared = inShared && outShared;
+      const curIsStation = settlementCells.has(cur);
       const isTurnoutTransition = inShared !== outShared && railState.nodes.has(cur);
-      const minCos =
-        bothShared || relaxedTurnPass
-          ? cosRelaxedLimit
-          : isTurnoutTransition
-            ? COS_MAX_JUNCTION
-            : COS_MAX_RUNNING;
+
+      // Forbid 1-cell switchback spikes on unshared or countryside transitions
+      if (!curIsStation) {
+        const dPrevNb = Math.hypot(nodeNx[nb]! - nodeNx[prev]!, nodeNy[nb]! - nodeNy[prev]!);
+        if (!bothShared && dPrevNb < 0.90 * Math.max(l1, l2)) continue;
+      }
+
+      // Countryside turnouts must ALWAYS merge forward (<= 78°), never double back at a hairpin!
+      const minCos = curIsStation
+        ? cosRelaxedRunning
+        : isTurnoutTransition
+          ? COS_MAX_JUNCTION
+          : bothShared
+            ? cosCountrysideSharedMax
+            : relaxedTurnPass
+              ? cosRelaxedRunning
+              : COS_MAX_RUNNING;
 
       if (cosTurn < minCos) continue;
 
-      if (settlementCells.has(cur) && !outShared && railState.violatesStationSector(cur, nb)) {
+      // Prevent hijacking onto an outbound rail edge 1 cell outside `goalCell` at a sharp bend
+      // instead of entering `goalCell` (especially Capital Hub stations) directly!
+      if (
+        !relaxedTurnPass &&
+        !inShared &&
+        nb !== goalCell &&
+        !settlementCells.has(nb) &&
+        railState.edges.has(edgeKey(nb, goalCell))
+      ) {
+        const gvx = nodeNx[goalCell]! - nodeNx[nb]!;
+        const gvy = nodeNy[goalCell]! - nodeNy[nb]!;
+        const gl = Math.hypot(gvx, gvy);
+        if (l2 > 1e-12 && gl > 1e-12) {
+          const cosIntoGoal = (v2x * gvx + v2y * gvy) / (l2 * gl);
+          if (cosIntoGoal < cosNearStationHijack) continue;
+        }
+      }
+
+      if (curIsStation && !outShared && railState.violatesStationSector(cur, nb)) {
         continue;
       }
       if (nb === goalCell && !outShared && railState.violatesStationSector(goalCell, cur)) {
@@ -780,7 +1043,7 @@ function roundResidualCornersMercator(
   builtSegs: ReadonlyArray<CurveSeg> = [],
 ): MercPoint[] {
   let smoothed = pts.slice();
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 10; pass++) {
     let hadSharp = false;
     const refined: MercPoint[] = [smoothed[0]!];
     for (let i = 1; i < smoothed.length - 1; i++) {
@@ -790,7 +1053,7 @@ function roundResidualCornersMercator(
       const deflDeg = deflectionDeg3(a.x, a.y, b.x, b.y, c.x, c.y);
       if (deflDeg > maxAllowedDeg) {
         let rounded = false;
-        for (const alpha of [0.32, 0.22, 0.14, 0.08, 0.04, 0.015]) {
+        for (const alpha of [0.32, 0.24, 0.17, 0.11, 0.07, 0.04, 0.02, 0.008]) {
           const q1x = b.x + (a.x - b.x) * alpha;
           const q1y = b.y + (a.y - b.y) * alpha;
           const q2x = b.x + (c.x - b.x) * alpha;
@@ -1171,7 +1434,7 @@ function spliceSmoothTurnoutMercator(
       w1,
       dirW1,
       w1Next,
-      28,
+      36,
       builtSegs,
     );
     if (arc) {
@@ -1179,25 +1442,35 @@ function spliceSmoothTurnoutMercator(
     }
   }
 
-  // Tight coastal junction fallback: round only the immediate 3-point junction collar,
-  // preserving 100% bit-exact shared trunk & branch endpoints!
-  const collar = roundResidualCornersMercator(
-    state,
-    [
-      ptsToJunction[ptsToJunction.length - 3]!,
-      ptsToJunction[ptsToJunction.length - 2]!,
-      jPt,
-      ptsFromJunction[1]!,
-      ptsFromJunction[2]!,
-    ],
-    9.5,
-    builtSegs,
-  );
-  return [
-    ...ptsToJunction.slice(0, ptsToJunction.length - 3),
-    ...collar,
-    ...ptsFromJunction.slice(3),
+  // Tight coastal junction fallback: round the local junction collar and verify <= 12.5° deflection
+  const backN = Math.min(4, ptsToJunction.length - 1);
+  const fwdN = Math.min(4, ptsFromJunction.length - 1);
+  const collarInput: MercPoint[] = [
+    ...ptsToJunction.slice(ptsToJunction.length - 1 - backN, ptsToJunction.length - 1),
+    jPt,
+    ...ptsFromJunction.slice(1, 1 + fwdN),
   ];
+  const collar = roundResidualCornersMercator(state, collarInput, 9.2, builtSegs);
+  const candidate = [
+    ...ptsToJunction.slice(0, ptsToJunction.length - 1 - backN),
+    ...collar,
+    ...ptsFromJunction.slice(1 + fwdN),
+  ];
+  for (let i = 1; i < candidate.length - 1; i++) {
+    if (
+      deflectionDeg3(
+        candidate[i - 1]!.x,
+        candidate[i - 1]!.y,
+        candidate[i]!.x,
+        candidate[i]!.y,
+        candidate[i + 1]!.x,
+        candidate[i + 1]!.y,
+      ) > 12.5
+    ) {
+      return null;
+    }
+  }
+  return candidate;
 }
 
 function mercPointsToLonLatFloat32(
@@ -1267,33 +1540,43 @@ export function generateEngineeredRailRoutes(
     nodeNy[c] = ny;
   }
 
+  const capitals = orderedSettlements.filter((s) => s.administrativeTier === 'capital');
+  const capitalCells = new Set<number>(capitals.map((s) => s.cellId));
+  const commodityProfiles = computeSettlementCommodityProfiles(state);
+
   const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold);
-  const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy);
+  const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
   for (const r of existingPinnedRailRoutes) {
     railGraph.addPath(Array.from(r.cellPath));
   }
 
-  const capitals = orderedSettlements.filter((s) => s.administrativeTier === 'capital');
   const provincials = orderedSettlements.filter((s) => s.administrativeTier === 'provincial');
+  const strategicCommodityTowns = orderedSettlements.filter(
+    (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown === true,
+  );
   const municipalCandidates = orderedSettlements
     .filter((s) => s.administrativeTier === 'municipal')
     .map((s) => {
-      const elev = cells.elevationMeters[s.cellId]!;
-      const miningBonus = elev > 480 ? 0.38 : 0;
+      const prof = commodityProfiles.get(s.id);
+      const commodityBonus = prof
+        ? Math.max(prof.grainScore, prof.timberScore, prof.miningScore) * 0.65 +
+          prof.maritimeScore * 0.28
+        : 0;
       const riverBonus = Math.min(0.35, cells.runoffFlux[s.cellId]! / 35);
       const popScore = s.population > 500 ? s.population / 18_000 : 0;
       return {
         s,
-        score: scoreCellHabitability(state, s.cellId) + miningBonus + riverBonus + popScore,
+        score: scoreCellHabitability(state, s.cellId) + commodityBonus + riverBonus + popScore,
       };
     })
     .sort((x, y) => y.score - x.score || x.s.id - y.s.id)
-    .slice(0, 6)
+    .slice(0, 7)
     .map((x) => x.s);
 
   const hubIdSet = new Set<number>([
     ...capitals.map((s) => s.id),
     ...provincials.map((s) => s.id),
+    ...strategicCommodityTowns.map((s) => s.id),
     ...municipalCandidates.map((s) => s.id),
   ]);
   if (hubIdSet.size < 8) {
@@ -1335,6 +1618,14 @@ export function generateEngineeredRailRoutes(
       }
     }
 
+    const markAllPathSettlements = (path: ReadonlyArray<number>): void => {
+      for (const cid of path) {
+        const s = settlementByCell.get(cid);
+        if (s) connectedHubIds.add(s.id);
+      }
+    };
+
+    // Tier 1: Continental Inter-Capital Trunk MST + Cross-Border Chords
     if (trunkTerminals.length >= 2) {
       const inTree = new Set<number>([trunkTerminals[0]!.id]);
       const markPathSettlements = (path: ReadonlyArray<number>): void => {
@@ -1349,7 +1640,6 @@ export function generateEngineeredRailRoutes(
 
       let guard = 0;
       while (inTree.size < trunkTerminals.length && guard++ < trunkTerminals.length + 4) {
-        // Evaluate top candidate bridge pairs sorted by Euclidean distance first
         const candidateBridges: Array<{ src: Settlement; target: Settlement; geoDist: number }> =
           [];
         for (const target of trunkTerminals) {
@@ -1401,7 +1691,6 @@ export function generateEngineeredRailRoutes(
           }
         }
 
-        // If top-4 geo bridges all failed (rare isthmus), fall back to full scan
         if (!bestRes) {
           for (const { src, target } of candidateBridges.slice(4)) {
             const res = findEngineeredRailPath(
@@ -1497,9 +1786,70 @@ export function generateEngineeredRailRoutes(
       }
     }
 
-    const feederLimit = Math.min(7, Math.max(3, Math.floor(compHubs.length * 0.38)));
+    // Tier 2: European-Style Capital Radial Hub Spokes (connecting capitals directly to domestic
+    // provincial seats, ports, and #1 grain/lumber/mining commodity towns where geography permits)
+    for (const cap of compCapitals) {
+      const domesticSpokeTargets = compHubs
+        .filter(
+          (h) =>
+            h.id !== cap.id &&
+            h.polityId === cap.polityId &&
+            !connectedHubIds.has(h.id) &&
+            !railGraph.nodes.has(h.cellId),
+        )
+        .map((h) => {
+          const prof = commodityProfiles.get(h.id);
+          const econWeight =
+            (h.administrativeTier === 'provincial' ? 1.5 : 0.7) +
+            (prof?.isStrategicCommodityTown ? 1.4 : 0) +
+            (prof?.maritimeScore ?? 0) * 0.6;
+          const dist = haversineMeters(cap.lon, cap.lat, h.lon, h.lat, meta.planetRadiusMeters);
+          return { h, dist, priority: econWeight / Math.max(40_000, dist) };
+        })
+        .sort((a, b) => b.priority - a.priority || a.h.id - b.h.id);
+
+      let spokesForCap = 0;
+      for (const { h } of domesticSpokeTargets) {
+        if (spokesForCap >= 2) break;
+        if (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)) continue;
+        const res = findEngineeredRailPath(
+          state,
+          heMetrics,
+          h.cellId,
+          cap.cellId,
+          railGraph,
+          settlementCells,
+        );
+        if (!res) continue;
+        const cleanSpoke = railGraph.collapseShortBypassChords(res.path, settlementCells);
+        railGraph.addPath(cleanSpoke);
+        rawCorridors.push(cleanSpoke);
+        connectedHubIds.add(h.id);
+        connectedHubIds.add(cap.id);
+        markAllPathSettlements(cleanSpoke);
+        spokesForCap++;
+      }
+    }
+
+    // Tier 3: Strategic Commodity Towns & Regional Feeders (prioritizing grain/lumber/mining hubs!)
+    const orderedFeeders = [...compHubs].sort((a, b) => {
+      const pa = commodityProfiles.get(a.id)?.isStrategicCommodityTown ? 1 : 0;
+      const pb = commodityProfiles.get(b.id)?.isStrategicCommodityTown ? 1 : 0;
+      if (pb !== pa) return pb - pa;
+      const ta = a.administrativeTier === 'provincial' ? 2 : a.administrativeTier === 'municipal' ? 1 : 0;
+      const tb = b.administrativeTier === 'provincial' ? 2 : b.administrativeTier === 'municipal' ? 1 : 0;
+      return tb - ta || a.id - b.id;
+    });
+
+    const strategicCountOnComp = orderedFeeders.filter(
+      (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown,
+    ).length;
+    const feederLimit = Math.min(
+      10,
+      Math.max(4 + Math.min(3, strategicCountOnComp), Math.floor(compHubs.length * 0.52)),
+    );
     let feedersAdded = 0;
-    for (const feeder of compHubs) {
+    for (const feeder of orderedFeeders) {
       if (feedersAdded >= feederLimit) break;
       if (connectedHubIds.has(feeder.id) || railGraph.nodes.has(feeder.cellId)) continue;
 
@@ -1507,12 +1857,19 @@ export function generateEngineeredRailRoutes(
         .filter(
           (h) => h.id !== feeder.id && (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)),
         )
-        .map((h) => ({
-          h,
-          d: haversineMeters(feeder.lon, feeder.lat, h.lon, h.lat, meta.planetRadiusMeters),
-        }))
+        .map((h) => {
+          const rawD = haversineMeters(feeder.lon, feeder.lat, h.lon, h.lat, meta.planetRadiusMeters);
+          // Favor connecting into the polity's own Capital Hub or a major port/capital when comparably close
+          const hubBias =
+            h.administrativeTier === 'capital' && h.polityId === feeder.polityId
+              ? 0.76
+              : h.administrativeTier === 'capital'
+                ? 0.88
+                : 1.0;
+          return { h, d: rawD * hubBias };
+        })
         .sort((a, b) => a.d - b.d)
-        .slice(0, 2);
+        .slice(0, 3);
 
       let bestFeeder: EngineeredPathResult | null = null;
       for (const { h } of anchorCandidates) {
@@ -1536,10 +1893,7 @@ export function generateEngineeredRailRoutes(
         railGraph.addPath(cleanFeederPath);
         rawCorridors.push(cleanFeederPath);
         connectedHubIds.add(feeder.id);
-        for (const cid of cleanFeederPath) {
-          const s = settlementByCell.get(cid);
-          if (s) connectedHubIds.add(s.id);
-        }
+        markAllPathSettlements(cleanFeederPath);
         feedersAdded++;
       }
     }
@@ -1696,10 +2050,16 @@ export function generateEngineeredRailRoutes(
         if (chOther.id === chA.id || chOther.id === chB.id) continue;
         const uO = outwardDirOfChainAt(chOther, node);
         const dotAxis = uO[0] * axis[0] + uO[1] * axis[1];
-        const parent = dotAxis >= 0 ? chB : chA;
-        const parentLeave = dotAxis >= 0 ? leaveB : leaveA;
-        chainTangentLeavingNode.set(`${chOther.id}:${node}`, parentLeave);
-        stationThroatParent.set(`${chOther.id}:${node}`, parent);
+        // If `chOther` leaves within <68° of either station throat, share that throat;
+        // if it radiates near-perpendicularly (a 3rd radial arm of a Capital Hub!), depart smoothly along `uO`!
+        if (Math.abs(dotAxis) > 0.38) {
+          const parent = dotAxis >= 0 ? chB : chA;
+          const parentLeave = dotAxis >= 0 ? leaveB : leaveA;
+          chainTangentLeavingNode.set(`${chOther.id}:${node}`, parentLeave);
+          stationThroatParent.set(`${chOther.id}:${node}`, parent);
+        } else {
+          chainTangentLeavingNode.set(`${chOther.id}:${node}`, uO);
+        }
       }
     }
   }
@@ -1712,15 +2072,14 @@ export function generateEngineeredRailRoutes(
     if (parentFromStation.length < 6 || branchFromStation.length < 6) {
       return branchFromStation.slice();
     }
-    const stationPt = parentFromStation[0]!;
-    for (const frac of [0.20, 0.13, 0.08]) {
+    for (const frac of [0.18, 0.12, 0.07]) {
       const wIdx = Math.max(
         2,
-        Math.min(parentFromStation.length - 3, Math.min(10, Math.floor(parentFromStation.length * frac))),
+        Math.min(parentFromStation.length - 3, Math.min(9, Math.floor(parentFromStation.length * frac))),
       );
       const fwd = Math.max(
         wIdx + 1,
-        Math.min(branchFromStation.length - 3, Math.min(14, Math.floor(branchFromStation.length * (frac + 0.08)))),
+        Math.min(branchFromStation.length - 3, Math.min(14, Math.floor(branchFromStation.length * (frac + 0.09)))),
       );
       if (fwd >= branchFromStation.length - 1) continue;
       const w0 = parentFromStation[wIdx]!;
@@ -1729,39 +2088,30 @@ export function generateEngineeredRailRoutes(
       const w1 = branchFromStation[fwd]!;
       const w1Next = branchFromStation[fwd + 1]!;
       const dirW1 = unitVec(w1Next.x - w1.x, w1Next.y - w1.y);
+      const midThroat: MercPoint = {
+        x: (w0.x + w1.x) * 0.5,
+        y: (w0.y + w1.y) * 0.5,
+        hintCell: w0.hintCell,
+      };
       const arc = buildCubicTurnoutArcMercator(
         state,
         w0Prev,
         w0,
         dirW0,
-        stationPt,
+        midThroat,
         w1,
         dirW1,
         w1Next,
-        24,
+        30,
         builtCurveSegs,
       );
       if (arc) {
         return [...parentFromStation.slice(0, wIdx), ...arc, ...branchFromStation.slice(fwd + 1)];
       }
     }
-    // Coastal throat fallback: share exact first 3 throat points, then smoothly round outward
-    const collar = roundResidualCornersMercator(
-      state,
-      [
-        parentFromStation[1]!,
-        parentFromStation[2]!,
-        branchFromStation[3]!,
-        branchFromStation[4]!,
-      ],
-      9.5,
-      builtCurveSegs,
-    );
-    return [
-      parentFromStation[0]!,
-      ...collar,
-      ...branchFromStation.slice(5),
-    ];
+    // If terrain/water prevents a clean throat splice, keep the smooth `branchFromStation` radial curve
+    // (which already departs `stationPt` along `parentLeave` with <= 9.8° deflection everywhere!)
+    return branchFromStation.slice();
   };
 
   const chainVisiting = new Set<number>();
@@ -1943,13 +2293,16 @@ export function generateEngineeredRailRoutes(
     sB: Settlement,
     cellPath: number[],
     mercPts: MercPoint[],
+    turnoutKey?: string,
   ): void => {
     if (sA.id === sB.id || cellPath.length < 2 || mercPts.length < 2) return;
     const lo = Math.min(sA.id, sB.id);
     const hi = Math.max(sA.id, sB.id);
-    const key = `${lo}:${hi}`;
+    const key = turnoutKey ? `${lo}:${hi}:${turnoutKey}` : `${lo}:${hi}`;
     if (emittedPairs.has(key)) return;
+    if (!turnoutKey && emittedPairs.has(`${lo}:${hi}`)) return;
     emittedPairs.add(key);
+    emittedPairs.add(`${lo}:${hi}`);
     specs.push({ fromSettlement: sA, toSettlement: sB, cellPath, mercPts });
   };
 
@@ -1973,7 +2326,10 @@ export function generateEngineeredRailRoutes(
     const ptsAtoJ = endA.ptsFromJunction.slice().reverse();
     const ptsJtoB = endB.ptsFromJunction;
     const mainPts = [...ptsAtoJ, ...ptsJtoB.slice(1)];
-    addSpec(endA.settlement, endB.settlement, mainCells, mainPts);
+    addSpec(endA.settlement, endB.settlement, mainCells, mainPts, `main:${jNode}`);
+
+    const dirMainA = outwardDirOfChainAt(mainA, jNode);
+    const dirMainB = outwardDirOfChainAt(mainB, jNode);
 
     const inc = incidentChainsByNode.get(jNode) ?? [];
     for (const branchCh of inc) {
@@ -1981,62 +2337,53 @@ export function generateEngineeredRailRoutes(
       const endC = traceToSettlement(branchCh, jNode);
       if (!endC) continue;
 
+      const dirBranch = outwardDirOfChainAt(branchCh, jNode);
+      // Forward cosine of train traveling A -> jNode -> C and B -> jNode -> C
+      const cosTurnAC = -(dirMainA[0] * dirBranch[0] + dirMainA[1] * dirBranch[1]);
+      const cosTurnBC = -(dirMainB[0] * dirBranch[0] + dirMainB[1] * dirBranch[1]);
+
+      // Build dual triangular wye (Δ) when perpendicular/moderate (both <= ~96° deflection),
+      // or clean single-direction Y-fork when one side would fold back into an acute hairpin!
+      const allowAC = cosTurnAC >= -0.11 || cosTurnAC >= cosTurnBC;
+      const allowBC = cosTurnBC >= -0.11 || cosTurnBC > cosTurnAC;
+
       const ptsJtoC = endC.ptsFromJunction;
-      const cellsAC = [
-        ...endA.cellsFromJunction.slice().reverse(),
-        ...endC.cellsFromJunction.slice(1),
-      ];
-      const wyeAC = spliceSmoothTurnoutMercator(state, ptsAtoJ, ptsJtoC, builtCurveSegs);
-      if (wyeAC) {
-        appendCurveSegs(wyeAC, builtCurveSegs);
-        addSpec(endA.settlement, endC.settlement, cellsAC, wyeAC);
-      } else {
-        const startT = resolveStationLeaveTangent(cellsAC[0]!, cellsAC[1]!);
-        const endLeave = resolveStationLeaveTangent(
-          cellsAC[cellsAC.length - 1]!,
-          cellsAC[cellsAC.length - 2]!,
-        );
-        const endInto: [number, number] | null = endLeave ? [-endLeave[0], -endLeave[1]] : null;
-        const smoothAC = buildSmoothChainMercator(
-          state,
-          cellsAC,
-          nodeNx,
-          nodeNy,
-          startT,
-          endInto,
-          builtCurveSegs,
-        );
-        appendCurveSegs(smoothAC, builtCurveSegs);
-        addSpec(endA.settlement, endC.settlement, cellsAC, smoothAC);
+
+      if (allowAC && endA.settlement.id !== endC.settlement.id) {
+        const cellsAC = [
+          ...endA.cellsFromJunction.slice().reverse(),
+          ...endC.cellsFromJunction.slice(1),
+        ];
+        const wyeAC = spliceSmoothTurnoutMercator(state, ptsAtoJ, ptsJtoC, builtCurveSegs);
+        if (wyeAC) {
+          appendCurveSegs(wyeAC, builtCurveSegs);
+          addSpec(
+            endA.settlement,
+            endC.settlement,
+            cellsAC,
+            wyeAC,
+            `wye:${jNode}:${mainA.id}:${branchCh.id}`,
+          );
+        }
       }
 
-      const ptsBtoJ = ptsJtoB.slice().reverse();
-      const cellsBC = [
-        ...endB.cellsFromJunction.slice().reverse(),
-        ...endC.cellsFromJunction.slice(1),
-      ];
-      const wyeBC = spliceSmoothTurnoutMercator(state, ptsBtoJ, ptsJtoC, builtCurveSegs);
-      if (wyeBC) {
-        appendCurveSegs(wyeBC, builtCurveSegs);
-        addSpec(endB.settlement, endC.settlement, cellsBC, wyeBC);
-      } else {
-        const startT = resolveStationLeaveTangent(cellsBC[0]!, cellsBC[1]!);
-        const endLeave = resolveStationLeaveTangent(
-          cellsBC[cellsBC.length - 1]!,
-          cellsBC[cellsBC.length - 2]!,
-        );
-        const endInto: [number, number] | null = endLeave ? [-endLeave[0], -endLeave[1]] : null;
-        const smoothBC = buildSmoothChainMercator(
-          state,
-          cellsBC,
-          nodeNx,
-          nodeNy,
-          startT,
-          endInto,
-          builtCurveSegs,
-        );
-        appendCurveSegs(smoothBC, builtCurveSegs);
-        addSpec(endB.settlement, endC.settlement, cellsBC, smoothBC);
+      if (allowBC && endB.settlement.id !== endC.settlement.id) {
+        const ptsBtoJ = ptsJtoB.slice().reverse();
+        const cellsBC = [
+          ...endB.cellsFromJunction.slice().reverse(),
+          ...endC.cellsFromJunction.slice(1),
+        ];
+        const wyeBC = spliceSmoothTurnoutMercator(state, ptsBtoJ, ptsJtoC, builtCurveSegs);
+        if (wyeBC) {
+          appendCurveSegs(wyeBC, builtCurveSegs);
+          addSpec(
+            endB.settlement,
+            endC.settlement,
+            cellsBC,
+            wyeBC,
+            `wye:${jNode}:${mainB.id}:${branchCh.id}`,
+          );
+        }
       }
     }
   }

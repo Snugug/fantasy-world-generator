@@ -501,9 +501,7 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     const coords = new Float32Array([s0.lon, s0.lat, (s0.lon + s1.lon) * 0.5, (s0.lat + s1.lat) * 0.5, s1.lon, s1.lat]);
     const cellPath = new Uint32Array([s0.cellId, s1.cellId]);
 
-    const baseSurfaceCount = world.routes.filter(
-      (r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river',
-    ).length;
+    const baseSurfaceCount = buildWorldGeoJsonSources(world).routes.features.length;
 
     world.routes.push(
       {

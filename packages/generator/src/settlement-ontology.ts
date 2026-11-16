@@ -13,6 +13,7 @@ import {
   type WealthStratum,
   type WorldState,
 } from '@fantasy-maps/core';
+import { computeSettlementCommodityProfiles } from './rail.js';
 import { generateRoutes } from './routes.js';
 import { sampleCentripetalCatmullRom } from './spline.js';
 
@@ -87,9 +88,22 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     routeDegreeBySettlement.set(sid, (routeDegreeBySettlement.get(sid) ?? 0) + 1);
   };
 
+  const commodityProfiles = computeSettlementCommodityProfiles(state);
+  const railDegreeBySettlement = new Map<number, number>();
+
   for (const r of routes) {
     registerEndpoint(r.fromSettlementId, r.medium);
     registerEndpoint(r.toSettlementId, r.medium);
+    if (r.medium === 'rail') {
+      railDegreeBySettlement.set(
+        r.fromSettlementId,
+        (railDegreeBySettlement.get(r.fromSettlementId) ?? 0) + 1,
+      );
+      railDegreeBySettlement.set(
+        r.toSettlementId,
+        (railDegreeBySettlement.get(r.toSettlementId) ?? 0) + 1,
+      );
+    }
     const map = r.medium === 'sea' ? maritimeFlux : overlandFlux;
     map.set(r.fromSettlementId, (map.get(r.fromSettlementId) ?? 0) + r.traffic.trade);
     map.set(r.toSettlementId, (map.get(r.toSettlementId) ?? 0) + r.traffic.trade);
@@ -438,14 +452,58 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     if (landTrade > 1.0 && s.population >= 3_000) {
       institutions.push({ id: nextInstId(), domain: 'commercial', kind: 'caravanserai', scale: 'standard', distribution: 'portal', fortified: false, pinned: false });
     }
+    const commodity = commodityProfiles.get(s.id);
+    const railDegree = railDegreeBySettlement.get(s.id) ?? 0;
+
+    if (commodity?.isPolityTopGrain || (commodity?.isContinentalTopProducer && commodity.dominantCommodity === 'grain')) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'civic',
+        kind: 'granary',
+        scale: commodity.isContinentalTopProducer ? 'major' : 'standard',
+        distribution: 'compound',
+        fortified: false,
+        tag: 'Regional Grain Elevators',
+        pinned: false,
+      });
+    } else if (
+      commodity?.isPolityTopTimber ||
+      commodity?.isPolityTopMining ||
+      commodity?.isContinentalTopProducer
+    ) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'warehouse',
+        scale: commodity.isContinentalTopProducer ? 'major' : 'standard',
+        distribution: 'portal',
+        fortified: false,
+        tag:
+          commodity.dominantCommodity === 'mining'
+            ? 'Ore & Coal Freight Depot'
+            : 'Timber & Lumber Yards',
+        pinned: false,
+      });
+    }
     if (mediums.has('rail')) {
       institutions.push({
         id: nextInstId(),
         domain: 'commercial',
         kind: 'rail-station',
-        scale: s.administrativeTier === 'capital' ? 'major' : 'standard',
+        scale:
+          s.administrativeTier === 'capital' && railDegree >= 3
+            ? 'monumental'
+            : s.administrativeTier === 'capital'
+              ? 'major'
+              : 'standard',
         distribution: 'portal',
         fortified: false,
+        tag:
+          s.administrativeTier === 'capital'
+            ? 'Grand Central Terminus'
+            : commodity?.isStrategicCommodityTown
+              ? 'Freight & Passenger Junction'
+              : undefined,
         pinned: false,
       });
     }
@@ -544,14 +602,28 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       }
     }
 
-    // 6. Economic sector weights
+    // 6. Economic sector weights informed by 2-ring hinterland commodity production
     const rawSectors: Partial<Record<EconomicSector, number>> = {};
-    rawSectors['crop-farming'] = biome.includes('grassland') || biome.includes('deciduous') ? 0.5 : 0.2;
-    if (biome === 'savanna' || biome === 'mediterranean-scrub') rawSectors['livestock'] = 0.35;
-    if (biome.includes('forest')) rawSectors['forestry'] = 0.4;
-    if (elev > 700) {
-      rawSectors['mining'] = 0.45;
-      rawSectors['metallurgy'] = 0.3;
+    const gScore = commodity?.grainScore ?? (biome.includes('grassland') || biome.includes('deciduous') ? 0.5 : 0.2);
+    rawSectors['crop-farming'] = Math.max(
+      0.12,
+      gScore * 0.65 + (commodity?.isPolityTopGrain ? 0.22 : 0),
+    );
+    if ((commodity?.livestockScore ?? 0) >= 0.45 || biome === 'savanna' || biome === 'mediterranean-scrub') {
+      rawSectors['livestock'] = Math.max(0.28, (commodity?.livestockScore ?? 0.5) * 0.48);
+    }
+    if ((commodity?.timberScore ?? 0) >= 0.32 || biome.includes('forest')) {
+      rawSectors['forestry'] = Math.max(
+        0.3,
+        (commodity?.timberScore ?? 0.5) * 0.62 + (commodity?.isPolityTopTimber ? 0.22 : 0),
+      );
+    }
+    if ((commodity?.miningScore ?? 0) >= 0.36 || elev > 700) {
+      rawSectors['mining'] = Math.max(
+        0.32,
+        (commodity?.miningScore ?? 0.55) * 0.65 + (commodity?.isPolityTopMining ? 0.22 : 0),
+      );
+      rawSectors['metallurgy'] = Math.max(0.22, (commodity?.miningScore ?? 0.5) * 0.42);
     }
     if (features.includes('harbor')) {
       rawSectors['fishing'] = 0.25;
