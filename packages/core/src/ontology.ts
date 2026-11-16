@@ -13,7 +13,8 @@ export const ARCHITECTURAL_STYLES = [
   'east-southern-african',
   'mississippian',
   'puebloan',
-  'mesoamerican',
+  'central-mexican',
+  'maya',
   'andean',
   'polynesian',
 ] as const;
@@ -135,54 +136,21 @@ export type CivicInstitutionKind =
   | 'granary'
   | 'park'
   | 'garden'
-  | 'forum'
-  | 'basilica'
-  | 'amphitheater'
+  | 'plaza'
+  | 'racecourse'
+  | 'arena'
   | 'theater'
   | 'bathhouse'
-  | 'aqueduct'
-  | 'stepwell'
-  | 'baray'
-  | 'cistern'
-  | 'ball-court'
-  | 'drum-tower'
-  | 'mead-hall'
-  | 'thingstead'
-  | 'ordu-pavilion'
-  | 'kallanka'
-  | 'qullqa'
-  | 'council-hall'
-  | 'great-house'
-  | 'stone-enclosure';
+  | 'waterworks';
 
 export type MilitaryInstitutionKind =
   | 'guardhouse'
   | 'barracks'
   | 'armory'
   | 'naval-yard'
-  | 'keep'
-  | 'kremlin'
-  | 'ring-fort'
-  | 'earthwork-citadel';
+  | 'citadel';
 
-export type ReligiousInstitutionKind =
-  | 'shrine'
-  | 'temple'
-  | 'monastery'
-  | 'necropolis'
-  | 'ziggurat'
-  | 'pylon-temple'
-  | 'pagoda'
-  | 'stupa'
-  | 'gopuram'
-  | 'temple-mountain'
-  | 'pyramid-temple'
-  | 'marae'
-  | 'kiva'
-  | 'ushnu'
-  | 'platform-mound'
-  | 'woodhenge'
-  | 'adobe-sanctuary';
+export type ReligiousInstitutionKind = 'shrine' | 'temple' | 'monastery' | 'necropolis';
 
 export type EducationInstitutionKind =
   | 'school'
@@ -192,9 +160,7 @@ export type EducationInstitutionKind =
   | 'academy'
   | 'university'
   | 'observatory'
-  | 'arcane-spire'
-  | 'madrasa'
-  | 'examination-hall';
+  | 'arcane-spire';
 
 export type CommercialInstitutionKind =
   | 'market'
@@ -206,15 +172,10 @@ export type CommercialInstitutionKind =
   | 'harbor'
   | 'tavern'
   | 'inn'
+  | 'manufactory'
   | 'rail-station'
   | 'skyport'
-  | 'teleportation-circle'
-  | 'bazaar'
-  | 'torg'
-  | 'water-market'
-  | 'horse-market'
-  | 'boathouse'
-  | 'manufactory';
+  | 'teleportation-circle';
 
 export type InstitutionKind =
   | CivicInstitutionKind
@@ -238,8 +199,6 @@ export type SettlementTechLevel = (typeof SETTLEMENT_TECH_LEVELS)[number];
 const SCHOLARLY_TECH_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
   'university',
   'academy',
-  'madrasa',
-  'examination-hall',
   'observatory',
   'archive',
 ]);
@@ -250,14 +209,9 @@ const CRAFT_GUILD_TECH_KINDS: ReadonlySet<InstitutionKind> = new Set<Institution
   'mint',
   'bank',
   'naval-yard',
-  'aqueduct',
-  'stepwell',
-  'baray',
-  'cistern',
+  'waterworks',
   'courthouse',
   'chancellery',
-  'bazaar',
-  'torg',
   'caravanserai',
 ]);
 
@@ -338,6 +292,267 @@ export interface Ward {
 }
 
 export type WallTopology = 'unwalled' | 'ring-wall' | 'ward-walls' | 'concentric-rings';
+
+export const SETTLEMENT_SCALE_BANDS = ['village', 'town', 'city', 'metropolis'] as const;
+export type SettlementScaleBand = (typeof SETTLEMENT_SCALE_BANDS)[number];
+
+export type WallMaterial =
+  | 'none'
+  | 'palisade'
+  | 'earthwork'
+  | 'mudbrick'
+  | 'dry-stone'
+  | 'ashlar-masonry'
+  | 'roomblock-perimeter';
+
+/** Maps population and administrative tier into a coarse settlement scale band. */
+export function resolveSettlementScaleBand(
+  population: number,
+  administrativeTier: AdministrativeTier = 'none',
+): SettlementScaleBand {
+  if (population >= 28_000 || (administrativeTier === 'capital' && population >= 18_000)) {
+    return 'metropolis';
+  }
+  if (population >= 10_000 || administrativeTier === 'provincial' || administrativeTier === 'capital') {
+    return 'city';
+  }
+  if (population >= 2_500 || administrativeTier === 'municipal') {
+    return 'town';
+  }
+  return 'village';
+}
+
+/** Resolves default settlement fortification topology from style, scale band, and site traits. */
+export function resolveStyleDefaultWallTopology(
+  style: ArchitecturalStyle,
+  scaleBand: SettlementScaleBand,
+  options: { administrativeTier?: AdministrativeTier; inequality?: number; hasBluffs?: boolean } = {},
+): WallTopology {
+  if (scaleBand === 'village') return 'unwalled';
+  if (style === 'maya' || style === 'polynesian') return 'unwalled';
+  if (style === 'nomadic') {
+    return (scaleBand === 'city' || scaleBand === 'metropolis') && options.administrativeTier === 'capital'
+      ? 'ward-walls'
+      : 'unwalled';
+  }
+  if (style === 'puebloan') return 'ring-wall';
+
+  const hasSeatOrBluffs =
+    (options.administrativeTier !== undefined && options.administrativeTier !== 'none') ||
+    Boolean(options.hasBluffs);
+
+  if (
+    style === 'central-mexican' ||
+    style === 'andean' ||
+    style === 'southeast-asian' ||
+    style === 'east-southern-african'
+  ) {
+    if (scaleBand === 'town') return style === 'andean' && options.hasBluffs ? 'ward-walls' : 'unwalled';
+    if (scaleBand === 'city') return 'ward-walls';
+    return style === 'southeast-asian' && (options.inequality ?? 0) > 0.58 ? 'concentric-rings' : 'ward-walls';
+  }
+
+  if (style === 'mississippian' || style === 'norse-scandinavian') {
+    return scaleBand === 'town' && !hasSeatOrBluffs ? 'unwalled' : 'ring-wall';
+  }
+
+  if (scaleBand === 'town') return hasSeatOrBluffs ? 'ring-wall' : 'unwalled';
+  if (scaleBand === 'city') {
+    return style === 'greco-roman' || style === 'medieval-european' ? 'ring-wall' : 'ward-walls';
+  }
+  if (
+    (options.inequality ?? 0) > 0.55 ||
+    style === 'south-asian' ||
+    style === 'eastern-slavic' ||
+    style === 'west-african' ||
+    style === 'medieval-european'
+  ) {
+    return 'concentric-rings';
+  }
+  return 'ward-walls';
+}
+
+const SACRED_LABELS: Readonly<Record<ArchitecturalStyle, readonly [string, string, string]>> = {
+  'greco-roman': ['Household Lararium', 'Peripteral Temple', 'Capitoline Temple'],
+  'medieval-european': ['Wayside Chapel', 'Parish Church', 'Cathedral'],
+  'norse-scandinavian': ['Hörgr Cairn', 'Timber Hof', 'Great Hof Sanctuary'],
+  'eastern-slavic': ['Wooden Chapel', 'Timber Parish Church', 'Sobor Cathedral'],
+  'islamic-persianate': ['Neighborhood Masjid', 'Mosque', 'Friday Mosque'],
+  'egyptian-mesopotamian': ['Household Chapel', 'Mudbrick Temple', 'Ziggurat & Pylon Temple'],
+  'south-asian': ['Village Shrine', 'Mandapa Temple', 'Gopuram Temple'],
+  'southeast-asian': ['Spirit House', 'Vihara', 'Temple-Mountain'],
+  'east-asian': ['Ancestral Shrine', 'Courtyard Temple', 'Pagoda Temple'],
+  nomadic: ['Ovoo Cairn', 'Sacred Ger Shrine', 'Khanate Monastic Temple'],
+  'west-african': ['Ancestral Shrine', 'Mud-Pillar Sanctuary', 'Great Adobe Sanctuary'],
+  'east-southern-african': ['Lineage Altar', 'Stone Shrine', 'Conical Tower Sanctuary'],
+  mississippian: ['Ancestor Shrine', 'Mound Sanctuary', 'Platform Mound'],
+  puebloan: ['Clan Kiva', 'Kiva', 'Great Kiva'],
+  'central-mexican': ['Calpulli Shrine', 'Teocalli', 'Huey Teocalli Twin-Pyramid'],
+  maya: ['Lineage Altar', 'Stepped Shrine', 'Triadic Pyramid'],
+  andean: ['Huaca Shrine', 'Sun Shrine', 'Coricancha & Ushnu'],
+  polynesian: ['Family Marae', 'Village Marae', 'Tapu Marae / Heiau'],
+};
+
+const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<ArchitecturalStyle, string>>>> = {
+  racecourse: {
+    'greco-roman': 'Circus / Hippodrome',
+    'medieval-european': 'Tournament Lists',
+    'norse-scandinavian': 'Skeid Horse-Track',
+    'islamic-persianate': 'Polo Maidan',
+    'southeast-asian': 'Elephant Terrace',
+    'east-asian': 'Imperial Jiju Polo Field',
+    nomadic: 'Naadam Racecourse',
+    polynesian: 'Hōlua Sled Course',
+  },
+  arena: {
+    'greco-roman': 'Amphitheater',
+    'medieval-european': 'Jousting Ring',
+    'central-mexican': 'Tlachtli Ball-Court',
+    maya: 'Pitz Ball-Court',
+    'south-asian': 'Akhara Wrestling Arena',
+    mississippian: 'Chunkey Yard',
+  },
+  theater: {
+    'greco-roman': 'Stone Theater',
+    'medieval-european': 'Pageant Stage',
+    'east-asian': 'Wazi & Goulan Playhouses',
+    'south-asian': 'Rangamandapa Pavilion',
+    'islamic-persianate': 'Tekyeh Stage',
+    'west-african': 'Griot Praise-Court',
+  },
+  bathhouse: {
+    'greco-roman': 'Thermae Baths',
+    'islamic-persianate': 'Hammam',
+    'eastern-slavic': 'Banya Steamhouse',
+    'central-mexican': 'Temazcal',
+    maya: 'Zumpul-Che Steamhouse',
+    'east-asian': 'Tangchi Bathhouse',
+  },
+  waterworks: {
+    'greco-roman': 'Arcade Aqueduct',
+    'islamic-persianate': 'Qanat & Cistern',
+    'south-asian': 'Stepwell (Vav)',
+    'southeast-asian': 'Hydraulic Baray',
+    'central-mexican': 'Dike & Canal Aqueduct',
+    maya: 'Aguada Reservoir',
+    puebloan: 'Check-Dam Cistern',
+    'east-southern-african': 'Coral Cistern',
+  },
+  citadel: {
+    'greco-roman': 'Arx Praetorium',
+    'medieval-european': 'Stone Keep',
+    'norse-scandinavian': 'Trelleborg Ring-Fort',
+    'eastern-slavic': 'Detinets Kremlin',
+    'islamic-persianate': 'Arg / Kasbah',
+    'west-african': 'Birni Earthwork Citadel',
+    'east-southern-african': 'Hill Acropolis Enclosure',
+    mississippian: 'Bastioned Palisade',
+    andean: 'Pukara Fortress',
+  },
+  plaza: {
+    'greco-roman': 'Forum',
+    'medieval-european': 'Market Square',
+    'norse-scandinavian': 'Thing Field',
+    'eastern-slavic': 'Veche Square',
+    'islamic-persianate': 'Maidan',
+    'south-asian': 'Mandala Courtyard',
+    mississippian: 'Grand Plaza',
+    puebloan: 'Central Plaza',
+    'central-mexican': 'Sacred Precinct',
+    maya: 'Great Plaza',
+    andean: 'Haukaypata Plaza',
+  },
+  palace: {
+    'greco-roman': 'Imperial Palace',
+    'norse-scandinavian': 'Jarl Mead-Hall',
+    'eastern-slavic': 'Knyaz Terem',
+    'islamic-persianate': 'Royal Diwan',
+    'east-asian': 'Palace-City',
+    nomadic: 'Royal Ordu Pavilion',
+    'west-african': 'Oba / Emir Palace',
+    'east-southern-african': 'Great Stone Enclosure',
+    puebloan: 'Great House',
+    maya: 'Central Acropolis Palace',
+    andean: 'Palace Kancha',
+  },
+  'town-hall': {
+    'greco-roman': 'Basilica Curia',
+    'medieval-european': 'Guild Town Hall',
+    'norse-scandinavian': 'Chieftain Hall',
+    mississippian: 'Council Hall',
+    andean: 'Kallanka Hall',
+  },
+  parliament: {
+    'greco-roman': 'Senate Bouleuterion',
+    'norse-scandinavian': 'Thingstead Assembly',
+    'eastern-slavic': 'Boyar Duma',
+    mississippian: 'Grand Council Rotunda',
+    puebloan: 'Clan Council House',
+  },
+  market: {
+    'greco-roman': 'Macellum Market',
+    'eastern-slavic': 'Torg River Market',
+    'islamic-persianate': 'Vaulted Souq / Bazaar',
+    'south-asian': 'Chauk Bazaar',
+    'southeast-asian': 'Floating Water Market',
+    nomadic: 'Horse Market',
+    'central-mexican': 'Tianquiztli Market',
+    maya: 'Market Plaza',
+  },
+  harbor: {
+    'greco-roman': 'Harbor Quays',
+    'norse-scandinavian': 'Naust Boathouses',
+    'east-southern-african': 'Swahili Dhow Quay',
+    polynesian: 'Halau Canoe Sheds',
+  },
+  granary: {
+    'greco-roman': 'Horreum Granary',
+    'egyptian-mesopotamian': 'Vaulted Granary',
+    'west-african': 'Ksar Storehouses',
+    puebloan: 'Adobe Storehouses',
+    andean: 'Hillside Qullqa',
+  },
+  university: {
+    'islamic-persianate': 'Madrasa',
+    'west-african': 'Sankore Madrasa',
+    'east-asian': 'Imperial Examination Hall',
+    'central-mexican': 'Calmecac Academy',
+  },
+  observatory: {
+    mississippian: 'Solar Woodhenge',
+    maya: 'E-Group Observatory',
+    'islamic-persianate': 'Zij Observatory',
+  },
+  caravanserai: {
+    'islamic-persianate': 'Caravanserai',
+    'west-african': 'Trans-Saharan Funduq',
+    'east-asian': 'Post-Relay Station',
+  },
+};
+
+function formatDefaultInstitutionKind(kind: InstitutionKind): string {
+  return kind
+    .split('-')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/** Resolves a canonical InstitutionKind to a culture- and scale-appropriate label. */
+export function resolveInstitutionLabel(
+  kind: InstitutionKind,
+  style: ArchitecturalStyle,
+  scale: InstitutionScale = 'standard',
+): string {
+  if (kind === 'shrine' || kind === 'temple') {
+    const triad = SACRED_LABELS[style];
+    if (kind === 'shrine') {
+      return scale === 'minor' ? triad[0] : triad[1];
+    }
+    return scale === 'major' || scale === 'monumental' ? triad[2] : triad[1];
+  }
+  const byStyle = INSTITUTION_STYLE_LABELS[kind]?.[style];
+  return byStyle ?? formatDefaultInstitutionKind(kind);
+}
 
 export type SettlementTerrainFeature =
   | 'bluffs'

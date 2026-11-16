@@ -55,7 +55,7 @@ Execution is structured into **5 dependency waves** matching [Spec §10](file://
 flowchart TD
     W0["Wave 0 [COMPLETED - Gate]<br/>Core Schema & Ontology Seam<br/>(@fantasy-maps/core)"]
     T1A["Wave 1 Track 1A [PARALLEL]<br/>Markov Namebases (§10.4)"]
-    T1B["Wave 1 Track 1B [PARALLEL]<br/>17 Academic Architectural Styles (§10.3)"]
+    T1B["Wave 1 Track 1B [PARALLEL]<br/>18 Academic Architectural Styles (§10.3)"]
     T1C["Wave 1 Track 1C [PARALLEL]<br/>Split Labels & Uniform Burg Zoom (§10.2)"]
     T1D["Wave 1 Track 1D [PARALLEL]<br/>Culture Spread & Auto Burgs (§10.1, §10.3)"]
     T2A["Wave 2 Track 2A [PARALLEL]<br/>Raw+Mfg Demand/Trade Economy & Tech (§10.6, §10.7)"]
@@ -83,10 +83,10 @@ flowchart TD
 *Completed in isolated worktree `.worktrees/wave-0-core-ontology` (`feat/wave-0-core-ontology`). Non-blocking POIs (§10.8) and Armoria Heraldry (§10.9) were intentionally moved out of Wave 0 into Wave 4.*
 
 - **File ownership:** [ontology.ts](file:///home/snugug/Development/fantasy-maps/packages/core/src/ontology.ts), [world-state.ts](file:///home/snugug/Development/fantasy-maps/packages/core/src/world-state.ts), [index.ts](file:///home/snugug/Development/fantasy-maps/packages/core/src/index.ts), [world-state.test.ts](file:///home/snugug/Development/fantasy-maps/packages/core/test/world-state.test.ts), plus downstream strict-type alignment in `packages/generator` (`polities.ts`, `settlement-ontology.ts`, `index.ts`, `topology.ts`, `mesh-and-topology.test.ts`, `climate-hydrology-biomes.test.ts`).
-- [x] Add all 17 global `ArchitecturalStyle` values (`ARCHITECTURAL_STYLES`: `greco-roman`, `medieval-european`, `norse-scandinavian`, `eastern-slavic`, `islamic-persianate`, `egyptian-mesopotamian`, `south-asian`, `southeast-asian`, `east-asian`, `nomadic`, `west-african`, `east-southern-african`, `mississippian`, `puebloan`, `mesoamerican`, `andean`, `polynesian`), `CultureType` (`CULTURE_TYPES`), `Culture` interface, `PIN_CULTURE`, and `WorldCells.cultureId: Uint16Array`.
+- [x] Add all 18 global `ArchitecturalStyle` values (`ARCHITECTURAL_STYLES`: `greco-roman`, `medieval-european`, `norse-scandinavian`, `eastern-slavic`, `islamic-persianate`, `egyptian-mesopotamian`, `south-asian`, `southeast-asian`, `east-asian`, `nomadic`, `west-african`, `east-southern-african`, `mississippian`, `puebloan`, `central-mexican`, `maya`, `andean`, `polynesian`), `CultureType` (`CULTURE_TYPES`), `Culture` interface, `PIN_CULTURE`, and `WorldCells.cultureId: Uint16Array`.
 - [x] Add `Namebase` & `StateSuffixRule` interfaces (`id`, `name`, `architecturalStyleHint?`, `words`, `minLength`, `maxLength`, `repeatableLetters`, `stateSuffixRules`, `regimeTitles`, `pinned?`).
 - [x] Add `ReligionForm` (`RELIGION_FORMS`: `'polytheism' | 'monotheism' | 'dualism' | 'pantheism' | 'non-theism'`), `Deity`, and `Religion` interface (`id`, `name`, `form`, `deities`, `centerSettlementId`, `originCultureId?`, `expansionism`, `colorHex`, `isCult`, `pinned`).
-- [x] Extend `InstitutionKind` across all 5 domains with global architectural signature buildings (`forum`, `basilica`, `amphitheater`, `theater`, `bathhouse`, `aqueduct`, `stepwell`, `baray`, `cistern`, `ball-court`, `drum-tower`, `mead-hall`, `thingstead`, `ordu-pavilion`, `kallanka`, `qullqa`, `council-hall`, `great-house`, `stone-enclosure`, `keep`, `kremlin`, `ring-fort`, `earthwork-citadel`, `ziggurat`, `pylon-temple`, `pagoda`, `stupa`, `gopuram`, `temple-mountain`, `pyramid-temple`, `marae`, `kiva`, `ushnu`, `platform-mound`, `woodhenge`, `adobe-sanctuary`, `madrasa`, `examination-hall`, `bazaar`, `torg`, `water-market`, `horse-market`, `boathouse`, `manufactory`) plus `'teleportation-circle'`, and implement pure `computeSettlementTechLevel(institutions)` across 7 tiers (`SETTLEMENT_TECH_LEVELS`).
+- [x] Normalize `InstitutionKind` across all 5 domains to 48 canonical functional concepts (including `plaza`, `racecourse`, `arena`, `theater`, `bathhouse`, `waterworks`, `citadel`, `manufactory`, `teleportation-circle`), implement `resolveInstitutionLabel(kind, architecturalStyle, scale)` for culture- and size-specific skins, add `SETTLEMENT_SCALE_BANDS`, `WallMaterial`, `resolveSettlementScaleBand`, and `resolveStyleDefaultWallTopology`, and implement `computeSettlementTechLevel(institutions)` across 7 tiers (`SETTLEMENT_TECH_LEVELS`).
 - [x] Add 9 raw commodities (`RAW_TRADE_GOODS`: `grain`, `fish`, `livestock`, `salt`, `timber`, `stone`, `ore`, `wool`, `spices`) + 7 manufactured goods (`MANUFACTURED_TRADE_GOODS`: `textiles`, `metalware`, `pottery`, `leatherwork`, `spirits`, `glassware`, `paper`) with `TRADE_GOOD_SPECS` metadata (`inputs`, `primarySector`, `valueToWeight`) and `SettlementEconomy` (`production`, `demand`, `surplusDeficit`, `tradeThroughput`).
 - [x] Extend `Polity` (`dominantCultureId`, `stateReligionId`), `Settlement` (`cultureId`, `religionShares`), `WorldState` (`cultures`, `religions`, `namebases`), `createEmptyWorldState`, and `WorldGenerationParams` (`settlementCount: number | 'auto'` defaulting to `'auto'`, `transportTech: { rail, airship, teleportation }`), updating `validateSettlementInvariants` and unit tests (`94/94` passing, `pnpm build` green).
 
@@ -102,10 +102,11 @@ flowchart TD
 
 #### Track 1B: `[PARALLEL — Wave 1, Track 1B]` Academic Architectural Style Rules & Urban Grammars (§10.3)
 - **File ownership (exclusive):** `packages/generator/src/architectural-styles.ts` (new), `packages/generator/test/architectural-styles.test.ts` (new)
-- [ ] Codify from cited academic sources declarative specs for all **17 `ArchitecturalStyle` traditions** (`greco-roman`, `medieval-european`, `norse-scandinavian`, `eastern-slavic`, `islamic-persianate`, `egyptian-mesopotamian`, `south-asian`, `southeast-asian`, `east-asian`, `nomadic`, `west-african`, `east-southern-african`, `mississippian`, `puebloan`, `mesoamerican`, `andean`, `polynesian`):
+- [ ] Codify from cited academic sources declarative specs for all **18 `ArchitecturalStyle` traditions** (`greco-roman`, `medieval-european`, `norse-scandinavian`, `eastern-slavic`, `islamic-persianate`, `egyptian-mesopotamian`, `south-asian`, `southeast-asian`, `east-asian`, `nomadic`, `west-african`, `east-southern-african`, `mississippian`, `puebloan`, `central-mexican`, `maya`, `andean`, `polynesian`):
   - Ward lists and per-ward spatial placement scoring rules (distance to center, plaza, wall, water).
+  - Multi-scale degradation & terrain-feature rules across `SETTLEMENT_SCALE_BANDS` (`village` -> `town` -> `city` -> `metropolis`) and site features (`harbor`, `river-crossing`, `bluffs`, `canals`, `wetland`/arid waterworks).
   - Street-network pattern specs (for Sub-project 2 synthesis, confirming magic shows via institutions/tech rather than a separate style).
-  - Signature `InstitutionKind` rules per architectural style with inline academic citations.
+  - Normalized signature `InstitutionKind` rules and localized names (`resolveInstitutionLabel`) per architectural style with inline academic citations.
 
 #### Track 1C: `[PARALLEL — Wave 1, Track 1C]` Uniform Burg Label Zoom & Country/City Layer Split (§10.2)
 - **File ownership (exclusive):** [world-geojson.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/world-geojson.ts), [symbol-buffer.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/symbol-buffer.ts), [tile-pipeline.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/tile-pipeline.ts), [themes/*.ts](file:///home/snugug/Development/fantasy-maps/packages/renderer/src/themes/clean-atlas.ts), [symbols-and-hit-test.test.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/test/symbols-and-hit-test.test.ts)
@@ -114,7 +115,7 @@ flowchart TD
 
 #### Track 1D: `[PARALLEL — Wave 1, Track 1D]` Culture Spread Engine & Adaptive `Auto`/Manual Burg Placement (§10.1, §10.3)
 - **File ownership (exclusive):** `packages/generator/src/cultures.ts` (new), [polities.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/polities.ts), `packages/generator/test/cultures-and-burgs.test.ts` (new)
-- [ ] Implement `generateCultures` in `cultures.ts`: seed independent `Culture` entities, assign origin-cell `CultureType` (`naval`, `highland`, `river`, `lake`, `nomadic`, `hunting`, `generic`) + `expansionism` + one of the 17 `ArchitecturalStyle`s + `namebaseId`, and run FMG-style biome/elevation/water/river cost-bounded flood fill into `WorldCells.cultureId` (crossing polity borders and respecting `PIN_CULTURE`).
+- [ ] Implement `generateCultures` in `cultures.ts`: seed independent `Culture` entities, assign origin-cell `CultureType` (`naval`, `highland`, `river`, `lake`, `nomadic`, `hunting`, `generic`) + `expansionism` + one of the 18 `ArchitecturalStyle`s + `namebaseId`, and run FMG-style biome/elevation/water/river cost-bounded flood fill into `WorldCells.cultureId` (crossing polity borders and respecting `PIN_CULTURE`).
 - [ ] Implement `settlementCount: 'auto' | number` in `polities.ts`: compute `auto` from habitable cells (`populatedCells / 5 / (cellCount / 10000)^0.8`, tuned to mesh) and replace the fixed `townSpacing` cap (~52 burgs) with target-adaptive spacing so placement reliably hits requested counts like 80+.
 
 ---
@@ -176,7 +177,7 @@ flowchart TD
 
 ### Sub-project 2: Seamless Street-Level Settlements (`z14..z20`)
 - [ ] **`[SEQUENTIAL — Gate]` Street/Block Copy-on-Edit Seam (`@fantasy-maps/core`)** — Replace `realizedGeometry: null` placeholder with deterministic lazy micro-geometry synthesis + `Int16` materialized copy-on-edit contract.
-- [ ] **`[PARALLEL — SP2, Track A]` Architectural Street & Building Generators (`@fantasy-maps/generator`)** — Procedural street/parcel/building synthesis driven by Wave 1's **17 academic architectural grammars**, `wards[]`, `institutions[]`, `physicalForm`, incoming macro routes, and nomadic seasonal camps.
+- [ ] **`[PARALLEL — SP2, Track A]` Architectural Street & Building Generators (`@fantasy-maps/generator`)** — Procedural street/parcel/building synthesis driven by Wave 1's **18 academic architectural grammars** across scale bands (`village`–`metropolis`), site terrain features, `wards[]`, `institutions[]`, `physicalForm`, incoming macro routes, and nomadic seasonal camps.
 - [ ] **`[PARALLEL — SP2, Track B]` High-Zoom Street/Building Shaders & Hit-Testing (`@fantasy-maps/tiles`, `@fantasy-maps/renderer`)** — Zoom `z14..z20` ward walls, gates, bridges, rooftops, sacred precincts, and `<1ms` building/ward hit-testing.
 
 ### Sub-project 3: Interactive Hand-Editing Suite *(Can run in **`[PARALLEL]`** with Sub-project 4 after Sub-project 2)*

@@ -34,6 +34,10 @@ import {
   RAW_TRADE_GOODS,
   RELIGION_FORMS,
   resolveAspectId,
+  resolveInstitutionLabel,
+  resolveSettlementScaleBand,
+  resolveStyleDefaultWallTopology,
+  SETTLEMENT_SCALE_BANDS,
   SETTLEMENT_TECH_LEVELS,
   TRADE_GOOD_SPECS,
   TRADE_GOODS,
@@ -472,7 +476,7 @@ describe('WorldCells & Settlement ontology invariants', () => {
     );
   });
 
-  it('defines all 17 global architectural styles, 7 culture types, and Culture/Polity extensions', () => {
+  it('defines all 18 global architectural styles, 7 culture types, and Culture/Polity extensions', () => {
     expect(ARCHITECTURAL_STYLES).toEqual([
       'greco-roman',
       'medieval-european',
@@ -488,11 +492,12 @@ describe('WorldCells & Settlement ontology invariants', () => {
       'east-southern-african',
       'mississippian',
       'puebloan',
-      'mesoamerican',
+      'central-mexican',
+      'maya',
       'andean',
       'polynesian',
     ]);
-    expect(ARCHITECTURAL_STYLES.length).toBe(17);
+    expect(ARCHITECTURAL_STYLES.length).toBe(18);
 
     expect(CULTURE_TYPES).toEqual([
       'naval',
@@ -582,7 +587,7 @@ describe('WorldCells & Settlement ontology invariants', () => {
     expect(religion.deities[0]!.rank).toBe('supreme');
   });
 
-  it('computes derived SettlementTechLevel across all 7 tiers and accepts global signature institutions', () => {
+  it('computes derived SettlementTechLevel across all 7 tiers and accepts all 48 normalized institutions', () => {
     expect(SETTLEMENT_TECH_LEVELS).toEqual([
       'agrarian',
       'craft-guild',
@@ -593,70 +598,87 @@ describe('WorldCells & Settlement ontology invariants', () => {
       'arcane-nexus',
     ]);
 
-    const signatureKinds: InstitutionKind[] = [
-      'forum',
-      'basilica',
-      'amphitheater',
+    const normalizedKinds: InstitutionKind[] = [
+      // Civic (18)
+      'palace',
+      'parliament',
+      'town-hall',
+      'chancellery',
+      'courthouse',
+      'treasury',
+      'mint',
+      'embassy',
+      'prison',
+      'granary',
+      'park',
+      'garden',
+      'plaza',
+      'racecourse',
+      'arena',
       'theater',
       'bathhouse',
-      'aqueduct',
-      'stepwell',
-      'baray',
-      'cistern',
-      'ball-court',
-      'drum-tower',
-      'mead-hall',
-      'thingstead',
-      'ordu-pavilion',
-      'kallanka',
-      'qullqa',
-      'council-hall',
-      'great-house',
-      'stone-enclosure',
-      'keep',
-      'kremlin',
-      'ring-fort',
-      'earthwork-citadel',
-      'ziggurat',
-      'pylon-temple',
-      'pagoda',
-      'stupa',
-      'gopuram',
-      'temple-mountain',
-      'pyramid-temple',
-      'marae',
-      'kiva',
-      'ushnu',
-      'platform-mound',
-      'woodhenge',
-      'adobe-sanctuary',
-      'madrasa',
-      'examination-hall',
-      'teleportation-circle',
-      'bazaar',
-      'torg',
-      'water-market',
-      'horse-market',
-      'boathouse',
+      'waterworks',
+      // Military (5)
+      'guardhouse',
+      'barracks',
+      'armory',
+      'naval-yard',
+      'citadel',
+      // Religious (4)
+      'shrine',
+      'temple',
+      'monastery',
+      'necropolis',
+      // Education (8)
+      'school',
+      'scriptorium',
+      'library',
+      'archive',
+      'academy',
+      'university',
+      'observatory',
+      'arcane-spire',
+      // Commercial (13)
+      'market',
+      'guildhall',
+      'bank',
+      'customs-house',
+      'warehouse',
+      'caravanserai',
+      'harbor',
+      'tavern',
+      'inn',
       'manufactory',
+      'rail-station',
+      'skyport',
+      'teleportation-circle',
     ];
-    expect(signatureKinds.length).toBeGreaterThanOrEqual(45);
+    expect(normalizedKinds.length).toBe(48);
 
     expect(computeSettlementTechLevel([])).toBe('agrarian');
     expect(
-      computeSettlementTechLevel([{ kind: 'shrine' }, { kind: 'tavern' }, { kind: 'inn' }]),
+      computeSettlementTechLevel([
+        { kind: 'shrine' },
+        { kind: 'racecourse' },
+        { kind: 'arena' },
+        { kind: 'theater' },
+        { kind: 'bathhouse' },
+        { kind: 'plaza' },
+        { kind: 'tavern' },
+        { kind: 'inn' },
+      ]),
     ).toBe('agrarian');
 
     // manufactory alone is proto-industrial craft-guild, NOT rail-era industrial
     expect(computeSettlementTechLevel([{ kind: 'manufactory' }])).toBe('craft-guild');
     expect(computeSettlementTechLevel([{ kind: 'guildhall' }])).toBe('craft-guild');
-    expect(computeSettlementTechLevel([{ kind: 'stepwell' }])).toBe('craft-guild');
-    expect(computeSettlementTechLevel([{ kind: 'bazaar' }])).toBe('craft-guild');
+    expect(computeSettlementTechLevel([{ kind: 'waterworks' }])).toBe('craft-guild');
+    expect(computeSettlementTechLevel([{ kind: 'caravanserai' }])).toBe('craft-guild');
 
     expect(computeSettlementTechLevel([{ kind: 'university' }])).toBe('scholarly');
-    expect(computeSettlementTechLevel([{ kind: 'madrasa' }])).toBe('scholarly');
-    expect(computeSettlementTechLevel([{ kind: 'examination-hall' }])).toBe('scholarly');
+    expect(computeSettlementTechLevel([{ kind: 'academy' }])).toBe('scholarly');
     expect(computeSettlementTechLevel([{ kind: 'observatory' }])).toBe('scholarly');
+    expect(computeSettlementTechLevel([{ kind: 'archive' }])).toBe('scholarly');
 
     expect(
       computeSettlementTechLevel([{ kind: 'university' }, { kind: 'arcane-spire' }]),
@@ -681,6 +703,64 @@ describe('WorldCells & Settlement ontology invariants', () => {
         { kind: 'teleportation-circle' },
       ]),
     ).toBe('arcane-nexus');
+  });
+
+  it('resolves settlement scale bands, style default walls, and localized institution labels across sizes', () => {
+    expect(SETTLEMENT_SCALE_BANDS).toEqual(['village', 'town', 'city', 'metropolis']);
+
+    expect(resolveSettlementScaleBand(450)).toBe('village');
+    expect(resolveSettlementScaleBand(3_500)).toBe('town');
+    expect(resolveSettlementScaleBand(14_000)).toBe('city');
+    expect(resolveSettlementScaleBand(36_000)).toBe('metropolis');
+
+    // Villages across all 18 styles default to unwalled
+    for (const style of ARCHITECTURAL_STYLES) {
+      expect(resolveStyleDefaultWallTopology(style, 'village')).toBe('unwalled');
+    }
+
+    // Forest-garden Maya & Polynesian settlements stay unwalled even at metropolis scale
+    expect(resolveStyleDefaultWallTopology('maya', 'metropolis', { administrativeTier: 'capital' })).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('polynesian', 'metropolis', { administrativeTier: 'capital' })).toBe('unwalled');
+
+    // Nomadic settlements only gain ward-walls (baliq core) as capital city/metropolis
+    expect(resolveStyleDefaultWallTopology('nomadic', 'town')).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('nomadic', 'city', { administrativeTier: 'none' })).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('nomadic', 'city', { administrativeTier: 'capital' })).toBe('ward-walls');
+
+    // Peaceful non-seat towns default to unwalled (unless bluffs/puebloan) while cities/metropolises fortify
+    expect(resolveStyleDefaultWallTopology('central-mexican', 'town', { administrativeTier: 'none' })).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('greco-roman', 'town', { administrativeTier: 'none' })).toBe('unwalled');
+    expect(resolveStyleDefaultWallTopology('greco-roman', 'town', { administrativeTier: 'municipal' })).toBe('ring-wall');
+    expect(resolveStyleDefaultWallTopology('greco-roman', 'city')).toBe('ring-wall');
+    expect(resolveStyleDefaultWallTopology('medieval-european', 'metropolis')).toBe('concentric-rings');
+    expect(resolveStyleDefaultWallTopology('puebloan', 'town')).toBe('ring-wall');
+
+    // Cross-cultural entertainment, hydraulic & fortification labels
+    expect(resolveInstitutionLabel('racecourse', 'greco-roman')).toBe('Circus / Hippodrome');
+    expect(resolveInstitutionLabel('racecourse', 'islamic-persianate')).toBe('Polo Maidan');
+    expect(resolveInstitutionLabel('racecourse', 'medieval-european')).toBe('Tournament Lists');
+    expect(resolveInstitutionLabel('racecourse', 'southeast-asian')).toBe('Elephant Terrace');
+    expect(resolveInstitutionLabel('racecourse', 'east-asian')).toBe('Imperial Jiju Polo Field');
+    expect(resolveInstitutionLabel('arena', 'greco-roman')).toBe('Amphitheater');
+    expect(resolveInstitutionLabel('arena', 'central-mexican')).toBe('Tlachtli Ball-Court');
+    expect(resolveInstitutionLabel('arena', 'maya')).toBe('Pitz Ball-Court');
+    expect(resolveInstitutionLabel('arena', 'south-asian')).toBe('Akhara Wrestling Arena');
+    expect(resolveInstitutionLabel('theater', 'east-asian')).toBe('Wazi & Goulan Playhouses');
+    expect(resolveInstitutionLabel('theater', 'south-asian')).toBe('Rangamandapa Pavilion');
+    expect(resolveInstitutionLabel('bathhouse', 'islamic-persianate')).toBe('Hammam');
+    expect(resolveInstitutionLabel('bathhouse', 'central-mexican')).toBe('Temazcal');
+    expect(resolveInstitutionLabel('waterworks', 'greco-roman')).toBe('Arcade Aqueduct');
+    expect(resolveInstitutionLabel('waterworks', 'maya')).toBe('Aguada Reservoir');
+    expect(resolveInstitutionLabel('citadel', 'eastern-slavic')).toBe('Detinets Kremlin');
+
+    // Scale-sensitive sacred monument labels
+    expect(resolveInstitutionLabel('shrine', 'medieval-european', 'minor')).toBe('Wayside Chapel');
+    expect(resolveInstitutionLabel('temple', 'medieval-european', 'standard')).toBe('Parish Church');
+    expect(resolveInstitutionLabel('temple', 'medieval-european', 'major')).toBe('Cathedral');
+    expect(resolveInstitutionLabel('shrine', 'puebloan', 'minor')).toBe('Clan Kiva');
+    expect(resolveInstitutionLabel('temple', 'puebloan', 'monumental')).toBe('Great Kiva');
+    expect(resolveInstitutionLabel('shrine', 'polynesian', 'minor')).toBe('Family Marae');
+    expect(resolveInstitutionLabel('temple', 'polynesian', 'major')).toBe('Tapu Marae / Heiau');
   });
 
   it('defines 9 raw and 7 manufactured trade goods with valid input and sector metadata', () => {
