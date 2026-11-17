@@ -1,0 +1,209 @@
+# Fantasy Maps — Master Project TODO & Parallel Execution Roadmap
+
+> **Authoritative Design Specification:** [2026-11-13-webgl-viewport-and-macro-generator-design.md](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-13-webgl-viewport-and-macro-generator-design.md)  
+> Previously, only an internal session checklist existed (`task.md` in agent scratch storage). This file is the canonical on-disk checklist for completed work, **Sub-project 1 (§10)** additions, and **Sub-projects 2–5**.
+
+## Legend & Parallelism Rules
+
+- `[x]` **Completed & verified** (baseline through commit `2eefde5` / spec revision `28df581`, plus **Wave 0** on `feat/wave-0-core-ontology`)
+- `[ ]` **Remaining work**
+- **`[PARALLEL — Wave N, Track X]`** — Independent work stream that can run concurrently with every other track in **Wave N**. Tracks in the same wave have **disjoint file ownership** so parallel agents/worktrees/branches can execute simultaneously with zero merge conflicts.
+- **`[SEQUENTIAL — Gate]`** — Shared contract or final integration step that unlocks the next parallel wave or merges a completed wave.
+
+---
+
+## Part 1 — Completed Milestones (Sub-project 1 Baseline + FMG Fidelity, Climate & Transit Engineering)
+
+*All items below are implemented, built, and verified through commit `2eefde5` (`89/89` unit tests across 11 suites + Playwright WebGL2 E2E passing).*
+
+- [x] **Monorepo, Spherical Geo Math & Authoritative `WorldState` (`@fantasy-maps/core`)** — `8a8df20`, `370fd23`
+  - Spherical `(lon, lat)` & Web Mercator coordinate conversion, haversine distance, configurable `planetRadiusMeters`.
+  - Scoped `sfc32` PRNG (`deriveSeed(parentSeed, scopeKey)`) guaranteeing cross-stage determinism.
+  - `MeshGraph` CSR dual mesh topology, `WorldCells` typed arrays, cell-level `pinnedMask` bitflags (`PIN_ELEVATION`, `PIN_CLIMATE`, `PIN_BIOME`, `PIN_POLITY`) and entity `pinned` flags.
+  - Orthogonal `Polity`, `Settlement`, `Institution`, `Ward`, `Route`, and `River` ontology schemas, 11 pole-to-pole latitude bands (`68°N..68°S`), and 4 print/screen formats (`16:9`, `4:3`, `A4`, `Letter`) × landscape/portrait orientations.
+- [x] **Dual Mesh, 14 FMG Templates, Physical Climate, Hydrology & Biomes (`@fantasy-maps/generator`)** — `df9391d`, `12d0f87`, `370fd23`, `2eefde5`
+  - 32,000-cell coastal/valley-densified Voronoi/Delaunay mesh (`mesh.ts`) + cached $\lceil\sqrt{N}\rceil \times \lceil\sqrt{N}\rceil$ exact spatial grid lookup (`voronoi-geom.ts`).
+  - All 14 canonical Azgaar FMG heightmap templates (`topology.ts`: organic margins, `Mediterranean` crooked ocean strait, `Taklamakan` endorheic basin & Lop-Nur terminal salt lake, `Atoll`, etc.).
+  - Mesh-resolution-invariant 2D atmospheric advection + ITCZ/monsoon/eddy dispersion + Foehn rain-shadow precipitation solver (`climate.ts`).
+  - Barnes two-queue Priority-Flood depression filling and Chaikin-smoothed meandering rivers with vertex discharge tapering (`hydrology.ts`).
+  - Köppen-Whittaker PET aridity, riparian corridor moisture, treeline/snowline belts, and speck cleanup (`biomes.ts`).
+- [x] **Initial Polities, Harbor Snapping, 6-Tier Organic Transport Hierarchy & Settlement Ontologies (`@fantasy-maps/generator`)** — `e2edb39`, `1af4fed`, `6b875dd`, `2eefde5`
+  - Shoreline/estuary harbor snapping & initial settlement placement (`polities.ts`) and 2-ring commodity production scoring (`grain`, `timber`, `mining`, `livestock`, `maritime` in `rail.ts`).
+  - Full 6-tier organic transport hierarchy (`trail` → `unpaved-road` → `paved-road` → `rail` → `airship` → `teleportation`):
+    - Shared planar *King's Roads* (`Via Regia`) paved trunk MST + unpaved regional branches/shortcuts + inductive dry-land Chaikin smoothing (`routes.ts`).
+    - Ocean-basin Maritime Spanning Trees + navigable river-estuary shipping lanes (`routes.ts`).
+    - Engineered cross-border planar railways with ruling grades, alpine/glacier avoidance, 2-ring anti-parallel buffers, shared mainlines, tangent wyes, capital terminus hubs, commodity spurs, and paved-road hierarchy gating (`rail.ts`).
+    - Wealth × size × distance Gravity Airship Skyways connecting Major Skyports only (`routes.ts`).
+    - Complete capital-to-capital straight-line Teleportation Circle mesh (`traffic.trade = 0`) + multi-link qualifying metropolises (`routes.ts`).
+  - Initial `Settlement` ontology synthesis (`wards`, `institutions` including `rail-station`/`skyport`/`granary`/`warehouse`/`park`/`tavern`/`inn`, `physicalForm`, `boundaryPolygon`, `economy`).
+- [x] **Dynamic GPU Tile Pipeline & Spatial Hit-Testing (`@fantasy-maps/tiles`)** — `90514ad`, `3072210`, `70e7c55`
+  - `258×258` $C^1$ Hermite skirted `terrain-field` tiles, border-free Chaikin coastlines & smooth polygon `earcut` triangulation, MapLibre-style miter/bevel line extrusion with tapered river discharge.
+  - `tiny-sdf` + `potpack` SDF glyph quads (`512` tile buffer), zoom-scaled up to 36px city labels, and `<1ms` `rbush`/`kdbush` hit-testing aligned across transforms.
+- [x] **WebGL2 Viewport, Public GLSL Shader Spec & 4 Built-in Themes (`@fantasy-maps/renderer`)** — `77126e8`, `3072210`, `2eefde5`
+  - Float64-relative `u_tileMatrix` across `z0..z20`, 256-tile LRU quadtree cache with parent/child fallback, public `MapStyleSpec` (`layers[]` + `postProcess[]`), GLSL error isolation, and WebGL2 context-loss recovery.
+  - 4 built-in themes (`clean-atlas`, `fantasy-parchment`, `hypsometric-relief`, `biomes-climate`) with all-zoom Sobel ridge shading, map neatlines, and accessible transit shaders (`╫—╫—╫` rail, `━━ ◆ ━━` skyways, continuous luminous filament + sigil Teleportation Circles).
+- [x] **Svelte 5 Cartography Studio UI/UX & Verification (`@fantasy-maps/app`)** — `c6d8b11`, `370fd23`, `70e7c55`, `2eefde5`
+  - Worker RPC coordinator, Top-Layer CSS Anchor Positioned `TemplatePicker` with spectral hypsometric previews, non-destructive `Map Width` / `Latitude Band` / `Regime` / `Rotate` controls, compact `38×38px` collapsible panels, zero-layout-shift `FeatureInspector`, `Biome Guide` popover, spherical `ScaleHud` (metric/imperial + °C/°F), multi-touch gestures, and URL query state persistence *(URL state since removed; replaced by IndexedDB session persistence below)*.
+- [x] **Session Persistence, Loading Experience & Load Performance (`@fantasy-maps/app`, `@fantasy-maps/generator`)** — branch `worktree-session-persistence-loading` ([spec](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-16-session-persistence-and-loading-design.md), [audit](file:///home/snugug/Development/fantasy-maps/docs/perf/2026-11-16-load-audit.md))
+  - Full studio session in IndexedDB (`fantasy-maps-studio` / `slices`) via a versioned slice registry: `world.settings` (v2, `settlementCount: number | 'auto'`), `world.recipe` (v2, base generate + ordered in-place edits replayed on reload), `view.camera`, `view.style` (per-style layer overrides), `ui.panels` (open/closed panels & popovers), `ui.units`, `perf.stageTimings`. URL query state removed entirely.
+  - **Hook for other agents:** add a slice with `defineSlice` / `reactiveSlice` in `packages/app/src/lib/persistence/slices/` — see [persistence README](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/persistence/README.md). Any change that alters generator output for the same inputs must bump `world.recipe`'s version.
+  - Generator `onProgress` stage hook, worker progress messages, full-screen "Forging your world" / compact "Redrawing the map" `LoadingOverlay` with stage checklist, weighted progress bar, ETA, Retry/Dismiss, and worker-crash recovery.
+  - Golden SHA-256 world-hash test (`packages/generator/test/golden-determinism.test.ts`) guarding output-identical perf work; built-rail half-edge flags; Material Symbols subset; time to map ≈24 s → ≈7 s (desktop).
+- [ ] **Session persistence follow-ups (`@fantasy-maps/app`)**
+  - [ ] Hydrate timeout (300 ms): a slow IndexedDB open starts with defaults and can overwrite the saved session.
+  - [ ] Retrying a failed replay edit regenerates from settings instead of the edited world.
+  - [ ] Multi-tab: two tabs overwrite each other's slices (no `BroadcastChannel`/locking).
+  - [ ] Unit tests for the store ignoring stale worker replies.
+  - [ ] `WorkerHost` edge cases: messages from a crashed worker are applied until replaced; a throwing `Worker` constructor leaves the host inconsistent; a crash while idle shows no Retry.
+  - [ ] Add `svelte-check` (no type checking of `.svelte` files today).
+  - [ ] Perf: `segmentStaysOcean` (sea-lane checks via `findNearestCell`) is now ≈27% of generation time; needs a cheaper *exact* ocean-segment test (memoization measured at 10% hit rate).
+
+---
+
+## Part 2 — Sub-project 1 (§10: Peoples, Religion, Economy, Transport Tech, Atlas & Deferred POIs/Heraldry)
+
+Execution is structured into **5 dependency waves** matching [Spec §10](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-13-webgl-viewport-and-macro-generator-design.md#L532-L674). Tracks inside Wave 1 (**4 concurrent agents**), Wave 2 (**3 concurrent agents**), and deferred Wave 4 (**2 concurrent agents**) modify completely disjoint files.
+
+```mermaid
+flowchart TD
+    W0["Wave 0 [COMPLETED - Gate]<br/>Core Schema & Ontology Seam<br/>(@fantasy-maps/core)"]
+    T1A["Wave 1 Track 1A [COMPLETED]<br/>40 Markov Namebases (§10.4)"]
+    T1B["Wave 1 Track 1B [COMPLETED]<br/>27 Tile-Anchored Architectural Styles (§10.3)"]
+    T1C["Wave 1 Track 1C [COMPLETED]<br/>Split Labels & Uniform Burg Zoom (§10.2)"]
+    T1D["Wave 1 Track 1D [COMPLETED]<br/>Culture Spread & Auto Burgs (§10.1, §10.3)"]
+    T2A["Wave 2 Track 2A [PARALLEL]<br/>Raw+Mfg Demand/Trade Economy & Tech (§10.6, §10.7)"]
+    T2B["Wave 2 Track 2B [PARALLEL]<br/>Religions & Route Spread (§10.5)"]
+    T2C["Wave 2 Track 2C [PARALLEL]<br/>Atlas, Layer & Inspector UI (§10.1-10.3, §10.7)"]
+    W3["Wave 3 [SEQUENTIAL - Gate]<br/>Pipeline Wiring & §10.11 Verification"]
+    W4G["Wave 4 Gate [SEQUENTIAL]<br/>Core POI & CoatOfArms Schema Seam"]
+    T4A["Wave 4 Track 4A [PARALLEL]<br/>Procedural POIs (§10.8)"]
+    T4B["Wave 4 Track 4B [PARALLEL]<br/>Armoria Heraldry (§10.9)"]
+    W4I["Wave 4 Integration<br/>Tile POIs & Inspector Hookup"]
+
+    W0 --> T1A & T1B & T1C & T1D
+    T1A --> T2B & T2C
+    T1B --> T2A & T2C
+    T1C --> T2C
+    T1D --> T2A & T2B & T2C
+    T2A & T2B & T2C --> W3
+    W3 --> W4G
+    W4G --> T4A & T4B
+    T4A & T4B --> W4I
+```
+
+### Wave 0 — `[SEQUENTIAL — Gate]` Shared Core Schema & Ontology Seam (§10.3–10.7, §10.10)
+
+*Completed in isolated worktree `.worktrees/wave-0-core-ontology` (`feat/wave-0-core-ontology`). Non-blocking POIs (§10.8) and Armoria Heraldry (§10.9) were intentionally moved out of Wave 0 into Wave 4.*
+
+- **File ownership:** [ontology.ts](file:///home/snugug/Development/fantasy-maps/packages/core/src/ontology.ts), [world-state.ts](file:///home/snugug/Development/fantasy-maps/packages/core/src/world-state.ts), [index.ts](file:///home/snugug/Development/fantasy-maps/packages/core/src/index.ts), [world-state.test.ts](file:///home/snugug/Development/fantasy-maps/packages/core/test/world-state.test.ts), plus downstream strict-type alignment in `packages/generator` (`polities.ts`, `settlement-ontology.ts`, `index.ts`, `topology.ts`, `mesh-and-topology.test.ts`, `climate-hydrology-biomes.test.ts`).
+- [x] Add all 18 global `ArchitecturalStyle` values (`ARCHITECTURAL_STYLES`: `greco-roman`, `medieval-european`, `norse-scandinavian`, `eastern-slavic`, `islamic-persianate`, `egyptian-mesopotamian`, `south-asian`, `southeast-asian`, `east-asian`, `nomadic`, `west-african`, `east-southern-african`, `mississippian`, `puebloan`, `central-mexican`, `maya`, `andean`, `polynesian`), `CultureType` (`CULTURE_TYPES`), `Culture` interface, `PIN_CULTURE`, and `WorldCells.cultureId: Uint16Array`.
+- [x] Add `Namebase` & `StateSuffixRule` interfaces (`id`, `name`, `architecturalStyleHint?`, `words`, `minLength`, `maxLength`, `repeatableLetters`, `stateSuffixRules`, `regimeTitles`, `pinned?`).
+- [x] Add `ReligionForm` (`RELIGION_FORMS`: `'polytheism' | 'monotheism' | 'dualism' | 'pantheism' | 'non-theism'`), `Deity`, and `Religion` interface (`id`, `name`, `form`, `deities`, `centerSettlementId`, `originCultureId?`, `expansionism`, `colorHex`, `isCult`, `pinned`).
+- [x] Normalize `InstitutionKind` across all 5 domains to 48 canonical functional concepts (including `plaza`, `racecourse`, `arena`, `theater`, `bathhouse`, `waterworks`, `citadel`, `manufactory`, `teleportation-circle`), implement `resolveInstitutionLabel(kind, architecturalStyle, scale)` for culture- and size-specific skins, add `SETTLEMENT_SCALE_BANDS`, `WallMaterial`, `resolveSettlementScaleBand`, and `resolveStyleDefaultWallTopology`, and implement `computeSettlementTechLevel(institutions)` across 7 tiers (`SETTLEMENT_TECH_LEVELS`).
+- [x] Add 9 raw commodities (`RAW_TRADE_GOODS`: `grain`, `fish`, `livestock`, `salt`, `timber`, `stone`, `ore`, `wool`, `spices`) + 7 manufactured goods (`MANUFACTURED_TRADE_GOODS`: `textiles`, `metalware`, `pottery`, `leatherwork`, `spirits`, `glassware`, `paper`) with `TRADE_GOOD_SPECS` metadata (`inputs`, `primarySector`, `valueToWeight`) and `SettlementEconomy` (`production`, `demand`, `surplusDeficit`, `tradeThroughput`).
+- [x] Extend `Polity` (`dominantCultureId`, `stateReligionId`), `Settlement` (`cultureId`, `religionShares`), `WorldState` (`cultures`, `religions`, `namebases`), `createEmptyWorldState`, and `WorldGenerationParams` (`settlementCount: number | 'auto'` defaulting to `'auto'`, `transportTech: { rail, airship, teleportation }`), updating `validateSettlementInvariants` and unit tests (`94/94` passing, `pnpm build` green).
+
+---
+
+### Wave 1 — 4 Concurrent Disjoint Tracks *(Completed on `feat/wave-1`)*
+
+#### Track 1A: `[PARALLEL — Wave 1, Track 1A]` Languages, Word Lists & Markov Namebase Engine (§10.4)
+- **File ownership (exclusive):** [namebases.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/namebases.ts), [naming.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/naming.ts), [naming.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/naming.test.ts)
+- [x] Build 40 curated ancient (`sanskrit`, `ancient-hebrew`, `classical-arabic`, `akkadian-sumerian`, `ancient-egyptian`, `classical-greek`, `classical-latin`, `classical-nahuatl`, `classic-mayan`, `imperial-quechua`, etc.), global historical, and Tolkien/classic fantasy (`sylvan-elven`, `high-elvish`, `khuzdul-dwarven`, `black-orcish`, `draconic`, `shire-halfling`, `goblinoid`, `underdark-drow`, `giant-jotun`, `celestial-empyrean`, `infernal-abyssal`, `axiomatic-modron`, `xianxia-immortal`, `abyssal-naga`, `primordial-titan`, `chitin-hive`, `verdant-flora`) `Namebase` word lists covering all 27 styles with user-editable stem arrays.
+- [x] Implement deterministic Markov syllable-chain name generator honoring per-base `minLength`, `maxLength`, and `repeatableLetters`.
+- [x] Implement per-namebase state-name suffix rules (`-tlan`, `-guk`, `-land`, default `-ia`), government-form title templates (`Kingdom`, `Khaganate`, `Most Serene Republic`, etc.), and supreme/lesser deity naming generators replacing the global `PREFIXES`/`ROOTS` list.
+
+#### Track 1B: `[PARALLEL — Wave 1, Track 1B]` Tile-Anchored Architectural Style Rules & Urban Grammars (§10.3)
+- **File ownership (exclusive):** [architectural-styles.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/architectural-styles.ts), [architectural-styles.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/architectural-styles.test.ts)
+- [x] Codify declarative specs for all **27 `ArchitecturalStyle` traditions** (`18` historical cited + `9` fantasy/non-human including `subterranean-hold`, `hillside-burrow`, `sylvan-canopy`, `xianxia-celestial`, `naga-amphibious`, `cyclopean-primordial`, `insectoid-hive`, `living-flora`, `clockwork-automaton`) for seamless `z14..z20` in-map `(lon, lat)` tile rendering inside `Settlement.boundaryPolygon`:
+  - Tile-anchoring rules: incoming route attachment, shoreline/river conformance, elevation contour behavior, footprint scale multipliers, and subterranean layers.
+  - Ward lists and per-ward spatial placement scoring rules (distance to center, plaza, wall, water).
+  - Multi-scale degradation & terrain-feature rules across `SETTLEMENT_SCALE_BANDS` (`village` -> `town` -> `city` -> `metropolis`) and site features (`harbor`, `river-crossing`, `bluffs`, `canals`, `wetland`/arid waterworks).
+  - Normalized signature `InstitutionKind` rules and localized names (`resolveInstitutionLabel`) per architectural style with inline citations.
+
+#### Track 1C: `[PARALLEL — Wave 1, Track 1C]` Uniform Burg Label Zoom & Country/City Layer Split (§10.2)
+- **File ownership (exclusive):** [world-geojson.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/world-geojson.ts), [symbol-buffer.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/symbol-buffer.ts), [tile-pipeline.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/src/tile-pipeline.ts), [themes/*.ts](file:///home/snugug/Development/fantasy-maps/packages/renderer/src/themes/clean-atlas.ts), [studioHelpers.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/studioHelpers.ts), [symbols-and-hit-test.test.ts](file:///home/snugug/Development/fantasy-maps/packages/tiles/test/symbols-and-hit-test.test.ts)
+- [x] Split `country-labels` and `city-labels` into distinct tile symbol sources and independent `StyleLayerSpec` entries across all 4 themes (`clean-atlas`, `fantasy-parchment`, `hypsometric-relief`, `biomes-climate`), removing the `maxZoom: 7.5` hard cutoff on country labels.
+- [x] Make **all non-capital burgs appear at the same zoom level** (capitals may appear earlier), removing population/tier-staggered `minZoom` and priority staggering in `world-geojson.ts` while resolving overlaps symmetrically at that shared zoom.
+
+#### Track 1D: `[PARALLEL — Wave 1, Track 1D]` Culture Spread Engine & Adaptive `Auto`/Manual Burg Placement (§10.1, §10.3)
+- **File ownership (exclusive):** [cultures.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/cultures.ts), [polities.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/polities.ts), [cultures-and-burgs.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/cultures-and-burgs.test.ts)
+- [x] Implement `generateCultures` in `cultures.ts`: seed independent `Culture` entities from the combined 27 historical+fantasy pool, assign origin-cell `CultureType` (`naval`, `highland`, `river`, `lake`, `nomadic`, `hunting`, `generic`) + `expansionism` + `ArchitecturalStyle` + `namebaseId`, and run FMG-style biome/elevation/water/river cost-bounded flood fill into `WorldCells.cultureId` (crossing polity borders and respecting `PIN_CULTURE`), while enforcing the `> 50%` primary-culture majority invariant in `polities.ts`.
+- [x] Implement `settlementCount: 'auto' | number` in `polities.ts`: compute `auto` from habitable cells (`habitableCells / 42 / (cellCount / 10000)^0.8`, tuned to mesh) and replace the fixed `townSpacing` cap (~52 burgs) with target-adaptive spacing so placement reliably hits requested counts like 80+.
+
+---
+
+### Wave 2 — 3 Concurrent Disjoint Tracks (After Wave 1)
+
+#### Track 2A: `[PARALLEL — Wave 2, Track 2A]` Demand & Goods-Flow Trade Economy (Raw + Manufactured), Multi-Pass Stage 5 & World Transport Tech (§10.6, §10.7)
+- **Depends on:** Wave 0 + Track 1B
+- **File ownership (exclusive):** `packages/generator/src/economy-trade.ts` (new), [routes.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/routes.ts), [rail.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/rail.ts), [settlement-ontology.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/settlement-ontology.ts), [rail-engineering.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/rail-engineering.test.ts)
+- [ ] Add production & demand scoring across all **16 `TRADE_GOODS`** (9 raw commodities + 7 manufactured goods via `TRADE_GOOD_SPECS` raw-input conversion in urban `manufactory` / `guildhall` workshops) to populate `Settlement.economy.production`, `demand`, and `surplusDeficit`.
+- [ ] Route goods flow from surplus to deficit over King's Roads, river lanes, sea lanes, and candidate new links (weighting value-to-weight tiers `bulk`/`medium`/`high`); add/upgrade paved roads strictly where flow volume justifies them (replacing the static `isStrategicCommodityTown` flag) and drive `Route.traffic.trade` from actual flow.
+- [ ] Feed `economy.tradeThroughput` (amplifying break-of-bulk ports, confluences, crossings, junctions) into `prosperity`, `wealthShares`, `sectors`, commercial institutions (`customs-house`, `warehouse`, `caravanserai`, `market`, `manufactory`, `guildhall`), and `wards`; iterate King's Roads → production/demand → goods-flow routes → economy/ontology across a fixed small number of passes.
+- [ ] Gate `rail`, `airship`, and `teleportation` route generation and `rail-station`/`skyport`/`teleportation-circle` institutions on `params.transportTech`, plus selective rebuild entrypoints when toggles change without disturbing unrelated networks.
+
+#### Track 2B: `[PARALLEL — Wave 2, Track 2B]` Religions, Route-Weighted Spread & Multi-Faith Composition (§10.5)
+- **Depends on:** Wave 0 + Tracks 1A, 1D
+- **File ownership (exclusive):** `packages/generator/src/religions.ts` (new), `packages/generator/test/religions.test.ts` (new)
+- [ ] Generate `Religion` entities (`polytheism`, `monotheism`, `dualism`, `pantheism`, `non-theism`, `isCult`), founding holy centers, `expansionism`, and Namebase-derived supreme/lesser deities.
+- [ ] Compute per-settlement `religionShares` summing to `1.0` weighted by polity state religion, local culture, trade contact (`Route.traffic`), pilgrimage affinity, and FMG-calibrated route costs (`road ≈ 1`, `sea route ≈ 50`, `open sea ≈ 500`), including selective recomputation from edited polity/culture pins.
+
+#### Track 2C: `[PARALLEL — Wave 2, Track 2C]` World Atlas Controls, Split Label Toggles, Country Culture/Religion Hooks & Inspector UI (§10.1, §10.2, §10.3, §10.7)
+- **Depends on:** Wave 0 + Tracks 1C, 1D
+- **File ownership (exclusive):** [GeneratorPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/GeneratorPanel.svelte), [StyleAndLayersPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/StyleAndLayersPanel.svelte), [FeatureInspector.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/FeatureInspector.svelte), [studioHelpers.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/studioHelpers.ts), [worldStore.svelte.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/worldStore.svelte.ts), [protocol.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/worker/protocol.ts), [studio-helpers.test.ts](file:///home/snugug/Development/fantasy-maps/packages/app/test/studio-helpers.test.ts)
+- [ ] Expose **Number of states** (`polityCount`), **Number of burgs** (`settlementCount`, defaulting to **Auto** with manual override), and **World Transport Technology** toggles (`Rail`, `Airships`, `Teleportation Circles`) in `GeneratorPanel.svelte`, persisted via the IndexedDB `world.settings` slice (`packages/app/src/lib/persistence/slices/world-settings.ts`; `settlementCount: number | 'auto'` is already supported — new fields such as `transportTech` need a slice version bump + `migrate`, and a `world.recipe` version bump).
+- [ ] Remove the `"N realms · N settlements · N rivers"` summary line from both expanded and collapsed `World Atlas` (updating `world-summary` assertions later in Wave 3).
+- [ ] Replace combined label toggle with independent **Country Labels** and **City Labels** layer toggles in `StyleAndLayersPanel.svelte` (keeping style layer toggles separate from world-level transport tech existence).
+- [ ] Update `FeatureInspector.svelte` & Worker protocol to display settlement derived `computeSettlementTechLevel(settlement.institutions)`, local `Culture` & `ArchitecturalStyle`, `religionShares` composition, and trade `surplusDeficit`/`tradeThroughput`; add polity edit controls for dominant culture `architecturalStyle`, name stems, and `stateReligionId` triggering downstream spread regeneration while respecting pins.
+
+---
+
+### Wave 3 — `[SEQUENTIAL — Gate]` Pipeline Wiring & End-to-End Verification (§10.11)
+
+- **File ownership:** [index.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/src/index.ts), [world.worker.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/worker/world.worker.ts), [world-generation.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/world-generation.test.ts), [app.spec.ts](file:///home/snugug/Development/fantasy-maps/packages/app/e2e/app.spec.ts)
+- [ ] Wire full Stage 0..5 pipeline and selective re-run entrypoints (`cultures`, `religions`, multi-pass `economy-trade` ↔ `routes`, `namebases`) in `packages/generator/src/index.ts` and `world.worker.ts`.
+- [ ] Feed local `Namebase` naming into polities, burgs, rivers, provinces, and deities; drive nomadic seasonal camps vs. permanent trade towns and style-signature/religion-proportional institutions + sacred wards in `settlement-ontology.ts`.
+- [ ] Add §10.11 verification tests: byte-exact determinism across cultures/religions/namebases/trade routes, 100% land `cultureId` validity, `religionShares` sum `=== 1.0`, Auto/manual burg count tolerance, flow-volume road upgrades, and isolated `transportTech` toggle behavior.
+- [ ] Update [app.spec.ts](file:///home/snugug/Development/fantasy-maps/packages/app/e2e/app.spec.ts) for removed summary line, Auto/manual burgs, transport tech toggles, split country/city label layers, and inspector telemetry; run `pnpm build`, `pnpm test`, `pnpm test:e2e`, and visual browser check.
+
+---
+
+### Wave 4 — `[DEFERRED / NON-BLOCKING]` Points of Interest (§10.8) & Armoria Heraldry (§10.9)
+
+*Intentionally deferred out of Wave 0–3 so non-blocking surface additions never delay core culture/naming/religion/economy delivery.*
+
+- **`[SEQUENTIAL — Wave 4 Gate]` Core POI & Heraldry Schema Seam (`@fantasy-maps/core`)**
+  - [ ] Add `PointOfInterest` & `PoiKind` (`'ruins' | 'shrine' | 'mine' | 'battlefield' | 'landmark' | 'inn' | 'spring'`) with `generated` & `pinned` onto `WorldState.pois`, plus optional `CoatOfArms` schema onto `Polity` and `Settlement`.
+- **`[PARALLEL — Wave 4, Track 4A]` Procedural Points of Interest (`packages/generator/src/pois.ts`)**
+  - [ ] Deterministically generate macro `PointOfInterest` markers across terrain/historical/road contexts, named from the local cell's `Namebase`, with `generated: true` and `pinned` preservation.
+- **`[PARALLEL — Wave 4, Track 4B]` Armoria-Style Heraldry Generator (`packages/generator/src/heraldry.ts`, `CoatOfArmsSvg.svelte`)**
+  - [ ] Generate deterministic Armoria-style state coats of arms (tinctures honoring rule of tincture, divisions, ordinaries, charges, culturally matched shield shapes) and burg arms inherited with kinship variation + standalone SVG renderer component.
+- **`[SEQUENTIAL — Wave 4 Integration]` Tile POI Indexing & Inspector Hookup**
+  - [ ] Index `PointOfInterest` features into `@fantasy-maps/tiles` (`world-geojson.ts`, `spatial-index.ts`) and display POIs + `CoatOfArmsSvg` inside `FeatureInspector.svelte`, with E2E & visual verification.
+
+---
+
+## Part 3 — Future Multi-Phase Roadmap (Sub-projects 2–5)
+
+*See [Spec §1](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-13-webgl-viewport-and-macro-generator-design.md#L11-L18).*
+
+### Sub-project 2: Seamless Street-Level Settlements (`z14..z20`)
+- [ ] **`[SEQUENTIAL — Gate]` Street/Block Copy-on-Edit Seam (`@fantasy-maps/core`)** — Replace `realizedGeometry: null` placeholder with deterministic lazy micro-geometry synthesis + `Int16` materialized copy-on-edit contract.
+- [ ] **`[PARALLEL — SP2, Track A]` Architectural Street & Building Generators (`@fantasy-maps/generator`)** — Procedural street/parcel/building synthesis driven by Wave 1's **18 academic architectural grammars** across scale bands (`village`–`metropolis`), site terrain features, `wards[]`, `institutions[]`, `physicalForm`, incoming macro routes, and nomadic seasonal camps.
+- [ ] **`[PARALLEL — SP2, Track B]` High-Zoom Street/Building Shaders & Hit-Testing (`@fantasy-maps/tiles`, `@fantasy-maps/renderer`)** — Zoom `z14..z20` ward walls, gates, bridges, rooftops, sacred precincts, and `<1ms` building/ward hit-testing.
+
+### Sub-project 3: Interactive Hand-Editing Suite *(Can run in **`[PARALLEL]`** with Sub-project 4 after Sub-project 2)*
+- [ ] **`[PARALLEL — SP3, Track A]` Terrain, Climate & Biome Brushes** — Interactive sculpting respecting and toggling `PIN_ELEVATION`, `PIN_CLIMATE`, `PIN_BIOME` with selective downstream hydrology/biome recompute.
+- [ ] **`[PARALLEL — SP3, Track B]` Polity, Culture & Religion Editors** — Border painting (`PIN_POLITY`, `PIN_CULTURE`) and full country/culture/religion drawer.
+- [ ] **`[PARALLEL — SP3, Track C]` Vector Route, POI & Settlement Ontology Editors** — Spline route dragging/pinning, POI placement/editing (`generated: false`, `pinned`), and settlement boundary/ward/institution/street editing.
+
+### Sub-project 4: Compact Binary Persistence & Browser Storage *(Can run in **`[PARALLEL]`** with Sub-project 3)*
+- [ ] **`[PARALLEL — SP4, Track A]` Columnar Binary Codec (`@fantasy-maps/core`)** — Compact binary serializer/deserializer (~300 KB editor saves with seeds/pins; ~1.5 MB fully baked snapshots).
+- [ ] **`[PARALLEL — SP4, Track B]` Workspace Persistence (`@fantasy-maps/app`)** — Multi-project library and file import/export.
+  - [x] Session autosave (settings, edit recipe, camera, style, panels, units) in IndexedDB — see Part 1, *Session Persistence, Loading Experience & Load Performance*.
+  - [ ] World saves stored in **OPFS** so they save/load like files on disk, with pointers/index kept in IndexedDB; needs save/load UI/UX.
+
+### Sub-project 5: Play-Optimized Embed Viewer & View Print Export *(Sequential after Sub-project 4 baked format)*
+- [ ] **`[PARALLEL — SP5, Track A]` Standalone Embed Bundle (`@fantasy-maps/embed`)** — Read-only ~40 KB gzipped WebGL2 viewer shipping zero generator or editor code.
+- [ ] **`[PARALLEL — SP5, Track B]` Viewport `<svg>` & High-DPI PNG Print Export** — Crisp vector SVG and print-resolution PNG export matching sheet format (`16:9`, `4:3`, `A4`, `Letter`) and active `MapStyleSpec`.

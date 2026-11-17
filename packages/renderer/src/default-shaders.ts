@@ -374,12 +374,14 @@ void main() {
       desiredWidthPx = max(u_lineWidthPx * 0.72, 2.8) * pow(1.22, clamp(u_zoom - 4.5, -0.7, 5.5));
     }
   } else if (u_routeMode > 0.5) {
-    // Route category widths: 4 = sea lane (0.95px), 3 = major road (1.45px), 2 = unpaved road (1.05px), 1 = trail (0.75px)
-    float catWidth = cat > 3.5 ? 0.95 : (cat > 2.5 ? 1.45 : (cat > 1.5 ? 1.05 : 0.75));
-    float routeZoom = pow(1.32, clamp(u_zoom - 4.8, -1.2, 6.5));
+    // Route category widths: 4 = sea lane, 3 = paved highway, 2 = unpaved road, 1 = trail
+    float catWidth = cat > 3.5 ? 0.95 : (cat > 2.5 ? 2.65 : (cat > 1.5 ? 1.12 : 0.70));
+    float routeZoom = pow(1.30, clamp(u_zoom - 4.8, -1.1, 6.5));
     desiredWidthPx = catWidth * max(u_lineWidthPx, 0.5) * routeZoom;
     if (cat < 1.5) {
-      visibility = smoothstep(3.8, 5.2, u_zoom);
+      visibility = smoothstep(4.1, 5.5, u_zoom);
+    } else if (cat < 2.5) {
+      visibility = smoothstep(2.6, 3.6, u_zoom);
     }
   }
 
@@ -508,16 +510,26 @@ void main() {
       stroke = u_seaStrokeColor.a > 0.001 ? u_seaStrokeColor : vec4(0.88, 0.94, 1.0, 0.62);
       if (fract(sPx / 12.0) > 0.48) discard;
     } else if (cat > 2.5) {
-      // Major paved roads: solid (or long dash if u_dashPeriod > 0.5)
+      // Major paved highways: dark umber outer kerbs framing warm amber-terracotta roadway
       if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 1.8)) > 0.78) discard;
+      float casingMask = 1.0 - smoothstep(0.84 - aaY, 0.98, absY);
+      float coreMask = 1.0 - smoothstep(0.48 - aaY, 0.48 + aaY, absY);
+      if (casingMask < 0.02) discard;
+      vec3 kerbCol = vec3(0.26, 0.13, 0.06);
+      vec3 roadFill = mix(stroke.rgb, vec3(0.94, 0.60, 0.22), 0.72);
+      stroke.rgb = mix(kerbCol, roadFill, clamp(coreMask, 0.0, 1.0));
+      stroke.a = max(stroke.a, 0.96);
+      aa = casingMask;
     } else if (cat > 1.5) {
       // Secondary unpaved roads: 11px screen-pixel period
       float p = u_dashPeriod > 0.5 ? u_dashPeriod : 11.0;
-      if (fract(sPx / p) > 0.62) discard;
+      if (fract(sPx / p) > 0.60) discard;
+      stroke.a *= 0.85;
     } else {
-      // Minor trails: 7px screen-pixel period
-      float p = u_dashPeriod > 0.5 ? u_dashPeriod * 0.75 : 7.0;
-      if (fract(sPx / p) > 0.50) discard;
+      // Minor trails: 6.5px screen-pixel period
+      float p = u_dashPeriod > 0.5 ? u_dashPeriod * 0.75 : 6.5;
+      if (fract(sPx / p) > 0.45) discard;
+      stroke.a *= 0.66;
     }
   } else if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 0.5)) > 0.58) {
     discard;

@@ -82,6 +82,7 @@ It is a separate slice, not a v2 of `world.settings`, so each validator checks o
 
 Edits are never merged. The generator's in-place edits are not bit-exact when combined: rotate 1 + rotate 1 differs from rotate 2, and two climate or width edits differ from the last one alone. To keep the list bounded, a recipe that would exceed `MAX_RECIPE_EDITS` (64) is dropped (`null`). Restore then falls back to generating from the settings until the next full generate.
 
-## Pending migration: `world.settings.settlementCount`
+## Slice versions
 
-Once Wave 0 lands, `settlementCount` must also accept `'auto'`. Do that by bumping the `world.settings` slice to `version: 2`, widening `isWorldSettings`, and adding a `migrate(stored, 1)` that returns the stored v1 value unchanged (numbers stay valid). Not implemented yet.
+- `world.settings` v2: `settlementCount` is `number | 'auto'` (default `'auto'`, matching the generator). `migrate(stored, 1)` keeps every v1 field and sets `settlementCount: 'auto'`: v1 could only hold the old fixed default (80), never a user choice.
+- `world.recipe` v2: bumped when the Wave 1 merge changed generator output. A v1 recipe cannot replay to the world it recorded, so it has no migration; it hydrates to `null` and restore generates from `world.settings`. Bump this slice's version again whenever generator output changes for the same inputs.

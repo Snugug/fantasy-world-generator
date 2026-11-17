@@ -1,3 +1,117 @@
+export const HISTORICAL_ARCHITECTURAL_STYLES = [
+  'greco-roman',
+  'medieval-european',
+  'norse-scandinavian',
+  'eastern-slavic',
+  'islamic-persianate',
+  'egyptian-mesopotamian',
+  'south-asian',
+  'southeast-asian',
+  'east-asian',
+  'nomadic',
+  'west-african',
+  'east-southern-african',
+  'mississippian',
+  'puebloan',
+  'central-mexican',
+  'maya',
+  'andean',
+  'polynesian',
+] as const;
+
+export const FANTASY_ARCHITECTURAL_STYLES = [
+  'subterranean-hold',
+  'hillside-burrow',
+  'sylvan-canopy',
+  'xianxia-celestial',
+  'naga-amphibious',
+  'cyclopean-primordial',
+  'insectoid-hive',
+  'living-flora',
+  'clockwork-automaton',
+] as const;
+
+export const ARCHITECTURAL_STYLES = [
+  ...HISTORICAL_ARCHITECTURAL_STYLES,
+  ...FANTASY_ARCHITECTURAL_STYLES,
+] as const;
+
+export type ArchitecturalStyle = (typeof ARCHITECTURAL_STYLES)[number];
+
+export const CULTURE_TYPES = [
+  'naval',
+  'highland',
+  'river',
+  'lake',
+  'nomadic',
+  'hunting',
+  'generic',
+] as const;
+
+export type CultureType = (typeof CULTURE_TYPES)[number];
+
+export interface Culture {
+  id: number;
+  name: string;
+  namebaseId: string;
+  architecturalStyle: ArchitecturalStyle;
+  cultureType: CultureType;
+  expansionism: number;
+  colorHex: string;
+  originCellId: number;
+  pinned: boolean;
+}
+
+export interface StateSuffixRule {
+  suffix: string;
+  weight?: number;
+  regimes?: PolityRegime[];
+}
+
+export interface Namebase {
+  id: string;
+  name: string;
+  architecturalStyleHint?: ArchitecturalStyle;
+  words: string[];
+  minLength: number;
+  maxLength: number;
+  repeatableLetters: string;
+  stateSuffixRules: StateSuffixRule[];
+  regimeTitles: Partial<Record<PolityRegime, string[]>>;
+  pinned?: boolean;
+}
+
+export const RELIGION_FORMS = [
+  'polytheism',
+  'monotheism',
+  'dualism',
+  'pantheism',
+  'non-theism',
+] as const;
+
+export type ReligionForm = (typeof RELIGION_FORMS)[number];
+
+export interface Deity {
+  id: string;
+  name: string;
+  epithet?: string;
+  sphere: string;
+  rank: 'supreme' | 'lesser';
+}
+
+export interface Religion {
+  id: number;
+  name: string;
+  form: ReligionForm;
+  deities: Deity[];
+  centerSettlementId: number;
+  originCultureId?: number;
+  expansionism: number;
+  colorHex: string;
+  isCult: boolean;
+  pinned: boolean;
+}
+
 export type PolitySovereignty = 'sovereign' | 'vassal';
 
 export type PolityRegime =
@@ -17,6 +131,8 @@ export interface Polity {
   suzerainPolityId: number | null;
   regime: PolityRegime;
   capitalSettlementId: number;
+  dominantCultureId: number;
+  stateReligionId: number | null;
   pinned: boolean;
 }
 
@@ -36,9 +152,20 @@ export type CivicInstitutionKind =
   | 'prison'
   | 'granary'
   | 'park'
-  | 'garden';
+  | 'garden'
+  | 'plaza'
+  | 'racecourse'
+  | 'arena'
+  | 'theater'
+  | 'bathhouse'
+  | 'waterworks';
 
-export type MilitaryInstitutionKind = 'guardhouse' | 'barracks' | 'armory' | 'naval-yard';
+export type MilitaryInstitutionKind =
+  | 'guardhouse'
+  | 'barracks'
+  | 'armory'
+  | 'naval-yard'
+  | 'citadel';
 
 export type ReligiousInstitutionKind = 'shrine' | 'temple' | 'monastery' | 'necropolis';
 
@@ -62,8 +189,10 @@ export type CommercialInstitutionKind =
   | 'harbor'
   | 'tavern'
   | 'inn'
+  | 'manufactory'
   | 'rail-station'
-  | 'skyport';
+  | 'skyport'
+  | 'teleportation-circle';
 
 export type InstitutionKind =
   | CivicInstitutionKind
@@ -71,6 +200,64 @@ export type InstitutionKind =
   | ReligiousInstitutionKind
   | EducationInstitutionKind
   | CommercialInstitutionKind;
+
+export const SETTLEMENT_TECH_LEVELS = [
+  'agrarian',
+  'craft-guild',
+  'scholarly',
+  'arcane',
+  'industrial',
+  'aeronautical',
+  'arcane-nexus',
+] as const;
+
+export type SettlementTechLevel = (typeof SETTLEMENT_TECH_LEVELS)[number];
+
+const SCHOLARLY_TECH_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
+  'university',
+  'academy',
+  'observatory',
+  'archive',
+]);
+
+const CRAFT_GUILD_TECH_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
+  'guildhall',
+  'manufactory',
+  'mint',
+  'bank',
+  'naval-yard',
+  'waterworks',
+  'courthouse',
+  'chancellery',
+  'caravanserai',
+]);
+
+/** Derives a settlement's technological/magical capability tier from its present institutions. */
+export function computeSettlementTechLevel(
+  institutions: readonly Pick<Institution, 'kind'>[],
+): SettlementTechLevel {
+  let hasSkyport = false;
+  let hasRail = false;
+  let hasArcaneSpire = false;
+  let hasScholarly = false;
+  let hasCraftGuild = false;
+
+  for (const inst of institutions) {
+    if (inst.kind === 'teleportation-circle') return 'arcane-nexus';
+    if (inst.kind === 'skyport') hasSkyport = true;
+    else if (inst.kind === 'rail-station') hasRail = true;
+    else if (inst.kind === 'arcane-spire') hasArcaneSpire = true;
+    else if (SCHOLARLY_TECH_KINDS.has(inst.kind)) hasScholarly = true;
+    else if (CRAFT_GUILD_TECH_KINDS.has(inst.kind)) hasCraftGuild = true;
+  }
+
+  if (hasSkyport) return 'aeronautical';
+  if (hasRail) return 'industrial';
+  if (hasArcaneSpire) return 'arcane';
+  if (hasScholarly) return 'scholarly';
+  if (hasCraftGuild) return 'craft-guild';
+  return 'agrarian';
+}
 
 export type InstitutionScale = 'minor' | 'standard' | 'major' | 'monumental';
 
@@ -123,6 +310,396 @@ export interface Ward {
 
 export type WallTopology = 'unwalled' | 'ring-wall' | 'ward-walls' | 'concentric-rings';
 
+export const SETTLEMENT_SCALE_BANDS = ['village', 'town', 'city', 'metropolis'] as const;
+export type SettlementScaleBand = (typeof SETTLEMENT_SCALE_BANDS)[number];
+
+export type WallMaterial =
+  | 'none'
+  | 'palisade'
+  | 'earthwork'
+  | 'mudbrick'
+  | 'dry-stone'
+  | 'ashlar-masonry'
+  | 'roomblock-perimeter'
+  | 'chitin-resin'
+  | 'living-thorn'
+  | 'brass-lattice';
+
+/** Maps population and administrative tier into a coarse settlement scale band. */
+export function resolveSettlementScaleBand(
+  population: number,
+  administrativeTier: AdministrativeTier = 'none',
+): SettlementScaleBand {
+  if (population >= 28_000 || (administrativeTier === 'capital' && population >= 18_000)) {
+    return 'metropolis';
+  }
+  if (population >= 10_000 || administrativeTier === 'provincial' || administrativeTier === 'capital') {
+    return 'city';
+  }
+  if (population >= 2_500 || administrativeTier === 'municipal') {
+    return 'town';
+  }
+  return 'village';
+}
+
+/** Resolves default settlement fortification topology from style, scale band, and site traits. */
+export function resolveStyleDefaultWallTopology(
+  style: ArchitecturalStyle,
+  scaleBand: SettlementScaleBand,
+  options: { administrativeTier?: AdministrativeTier; inequality?: number; hasBluffs?: boolean } = {},
+): WallTopology {
+  if (scaleBand === 'village') return 'unwalled';
+  if (style === 'clockwork-automaton') {
+    return scaleBand === 'town' ? 'ring-wall' : 'concentric-rings';
+  }
+  if (
+    style === 'maya' ||
+    style === 'polynesian' ||
+    style === 'hillside-burrow' ||
+    style === 'sylvan-canopy' ||
+    style === 'naga-amphibious'
+  ) {
+    return 'unwalled';
+  }
+  if (style === 'living-flora') {
+    return scaleBand === 'town' ? 'unwalled' : 'ring-wall';
+  }
+  if (style === 'xianxia-celestial') {
+    return scaleBand === 'town' ? 'unwalled' : 'ward-walls';
+  }
+  if (style === 'cyclopean-primordial') {
+    return scaleBand === 'town' ? 'ring-wall' : 'concentric-rings';
+  }
+  if (style === 'insectoid-hive') {
+    if (scaleBand === 'town') return 'ring-wall';
+    return scaleBand === 'city' ? 'ward-walls' : 'concentric-rings';
+  }
+  if (style === 'nomadic') {
+    return (scaleBand === 'city' || scaleBand === 'metropolis') && options.administrativeTier === 'capital'
+      ? 'ward-walls'
+      : 'unwalled';
+  }
+  if (style === 'puebloan') return 'ring-wall';
+
+  const hasSeatOrBluffs =
+    (options.administrativeTier !== undefined && options.administrativeTier !== 'none') ||
+    Boolean(options.hasBluffs);
+
+  if (style === 'subterranean-hold') {
+    if (scaleBand === 'town') return hasSeatOrBluffs ? 'ring-wall' : 'unwalled';
+    return scaleBand === 'city' ? 'ward-walls' : 'concentric-rings';
+  }
+
+  if (
+    style === 'central-mexican' ||
+    style === 'andean' ||
+    style === 'southeast-asian' ||
+    style === 'east-southern-african'
+  ) {
+    if (scaleBand === 'town') return style === 'andean' && options.hasBluffs ? 'ward-walls' : 'unwalled';
+    if (scaleBand === 'city') return 'ward-walls';
+    return style === 'southeast-asian' && (options.inequality ?? 0) > 0.58 ? 'concentric-rings' : 'ward-walls';
+  }
+
+  if (style === 'mississippian' || style === 'norse-scandinavian') {
+    return scaleBand === 'town' && !hasSeatOrBluffs ? 'unwalled' : 'ring-wall';
+  }
+
+  if (scaleBand === 'town') return hasSeatOrBluffs ? 'ring-wall' : 'unwalled';
+  if (scaleBand === 'city') {
+    return style === 'greco-roman' || style === 'medieval-european' ? 'ring-wall' : 'ward-walls';
+  }
+  if (
+    (options.inequality ?? 0) > 0.55 ||
+    style === 'south-asian' ||
+    style === 'eastern-slavic' ||
+    style === 'west-african' ||
+    style === 'medieval-european'
+  ) {
+    return 'concentric-rings';
+  }
+  return 'ward-walls';
+}
+
+const SACRED_LABELS: Readonly<Record<ArchitecturalStyle, readonly [string, string, string]>> = {
+  'greco-roman': ['Household Lararium', 'Peripteral Temple', 'Capitoline Temple'],
+  'medieval-european': ['Wayside Chapel', 'Parish Church', 'Cathedral'],
+  'norse-scandinavian': ['Hörgr Cairn', 'Timber Hof', 'Great Hof Sanctuary'],
+  'eastern-slavic': ['Wooden Chapel', 'Timber Parish Church', 'Sobor Cathedral'],
+  'islamic-persianate': ['Neighborhood Masjid', 'Mosque', 'Friday Mosque'],
+  'egyptian-mesopotamian': ['Household Chapel', 'Mudbrick Temple', 'Ziggurat & Pylon Temple'],
+  'south-asian': ['Village Shrine', 'Mandapa Temple', 'Gopuram Temple'],
+  'southeast-asian': ['Spirit House', 'Vihara', 'Temple-Mountain'],
+  'east-asian': ['Ancestral Shrine', 'Courtyard Temple', 'Pagoda Temple'],
+  nomadic: ['Ovoo Cairn', 'Sacred Ger Shrine', 'Khanate Monastic Temple'],
+  'west-african': ['Ancestral Shrine', 'Mud-Pillar Sanctuary', 'Great Adobe Sanctuary'],
+  'east-southern-african': ['Lineage Altar', 'Stone Shrine', 'Conical Tower Sanctuary'],
+  mississippian: ['Ancestor Shrine', 'Mound Sanctuary', 'Platform Mound'],
+  puebloan: ['Clan Kiva', 'Kiva', 'Great Kiva'],
+  'central-mexican': ['Calpulli Shrine', 'Teocalli', 'Huey Teocalli Twin-Pyramid'],
+  maya: ['Lineage Altar', 'Stepped Shrine', 'Triadic Pyramid'],
+  andean: ['Huaca Shrine', 'Sun Shrine', 'Coricancha & Ushnu'],
+  polynesian: ['Family Marae', 'Village Marae', 'Tapu Marae / Heiau'],
+  'subterranean-hold': ['Delving Ancestor Cairn', 'Rune Pillar Vault', 'Ancestral Greatvault Temple'],
+  'hillside-burrow': ['Hearth Shrine', 'Garden Stone Circle', 'Midsummer Green Sanctuary'],
+  'sylvan-canopy': ['Sapling Spirit Bough', 'Glade Grove Shrine', 'Heart-Tree Sanctuary'],
+  'xianxia-celestial': ['Waystone Hermit Shrine', 'Daoist Cliff Pavilions', 'Celestial Jade Guan'],
+  'naga-amphibious': ['Reef Lotus Shrine', 'Tidal Pearl Temple', 'Submerged Dragon-Palace Shrine'],
+  'cyclopean-primordial': ['Monolith Altar', 'Obsidian Stepped Sanctuary', 'Titan Brass Ziggurat'],
+  'insectoid-hive': ['Pheromone Cyst', 'Resin Brood Chapel', 'Queen Spire Cathedral'],
+  'living-flora': ['Seedling Bower', 'Bloom Canopy Shrine', 'World-Root Conservatory'],
+  'clockwork-automaton': ['Axiom Pylon', 'Harmonic Calibration Hall', 'Prime Clockwork Cathedral'],
+};
+
+const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<ArchitecturalStyle, string>>>> = {
+  racecourse: {
+    'greco-roman': 'Circus / Hippodrome',
+    'medieval-european': 'Tournament Lists',
+    'norse-scandinavian': 'Skeid Horse-Track',
+    'islamic-persianate': 'Polo Maidan',
+    'southeast-asian': 'Elephant Terrace',
+    'east-asian': 'Imperial Jiju Polo Field',
+    nomadic: 'Naadam Racecourse',
+    polynesian: 'Hōlua Sled Course',
+    'hillside-burrow': 'Pony Meadow Track',
+    'sylvan-canopy': 'Canopy Flight Run',
+    'xianxia-celestial': 'Flying-Sword Trials Course',
+    'naga-amphibious': 'Tidal Boat-Race Channel',
+    'cyclopean-primordial': 'Colossal Chariot Course',
+    'insectoid-hive': 'Drone Swarms Corridor',
+    'living-flora': 'Pollinator Glideway',
+    'clockwork-automaton': 'Precision Vector Circuit',
+  },
+  arena: {
+    'greco-roman': 'Amphitheater',
+    'medieval-european': 'Jousting Ring',
+    'central-mexican': 'Tlachtli Ball-Court',
+    maya: 'Pitz Ball-Court',
+    'south-asian': 'Akhara Wrestling Arena',
+    mississippian: 'Chunkey Yard',
+    'subterranean-hold': 'Proving Pit',
+    'xianxia-celestial': 'Martial Dao Ring',
+    'cyclopean-primordial': 'Brazen Pit Arena',
+    'insectoid-hive': 'Chitin Duel Ring',
+    'clockwork-automaton': 'Kinematic Proving Grid',
+  },
+  theater: {
+    'greco-roman': 'Stone Theater',
+    'medieval-european': 'Pageant Stage',
+    'east-asian': 'Wazi & Goulan Playhouses',
+    'south-asian': 'Rangamandapa Pavilion',
+    'islamic-persianate': 'Tekyeh Stage',
+    'west-african': 'Griot Praise-Court',
+    'hillside-burrow': 'Lantern Story-Hollow',
+    'sylvan-canopy': 'Silver-Bough Amphitheater',
+    'naga-amphibious': 'Floating Coral Stage',
+    'clockwork-automaton': 'Harmonic Resonance Auditorium',
+  },
+  bathhouse: {
+    'greco-roman': 'Thermae Baths',
+    'islamic-persianate': 'Hammam',
+    'eastern-slavic': 'Banya Steamhouse',
+    'central-mexican': 'Temazcal',
+    maya: 'Zumpul-Che Steamhouse',
+    'east-asian': 'Tangchi Bathhouse',
+    'subterranean-hold': 'Geothermal Vent Baths',
+    'xianxia-celestial': 'Hot-Spring Jade Pool',
+    'naga-amphibious': 'Bioluminescent Tidal Baths',
+    'living-flora': 'Warm-Dew Sap Basins',
+    'clockwork-automaton': 'Coolant & Oil Immersion Bays',
+  },
+  waterworks: {
+    'greco-roman': 'Arcade Aqueduct',
+    'islamic-persianate': 'Qanat & Cistern',
+    'south-asian': 'Stepwell (Vav)',
+    'southeast-asian': 'Hydraulic Baray',
+    'central-mexican': 'Dike & Canal Aqueduct',
+    maya: 'Aguada Reservoir',
+    puebloan: 'Check-Dam Cistern',
+    'east-southern-african': 'Coral Cistern',
+    'subterranean-hold': 'Deep Sump Cistern & Forge-Race',
+    'hillside-burrow': 'Millpond & Creek Leat',
+    'naga-amphibious': 'Tidal Lock & Kelp Weirs',
+    'cyclopean-primordial': 'Basalt Magma-Channel Aqueduct',
+    'insectoid-hive': 'Condensation Spire Wells',
+    'living-flora': 'Root-Vascular Reservoir',
+    'clockwork-automaton': 'Pressurized Conduit Mainspring',
+  },
+  citadel: {
+    'greco-roman': 'Arx Praetorium',
+    'medieval-european': 'Stone Keep',
+    'norse-scandinavian': 'Trelleborg Ring-Fort',
+    'eastern-slavic': 'Detinets Kremlin',
+    'islamic-persianate': 'Arg / Kasbah',
+    'west-african': 'Birni Earthwork Citadel',
+    'east-southern-african': 'Hill Acropolis Enclosure',
+    mississippian: 'Bastioned Palisade',
+    andean: 'Pukara Fortress',
+    'subterranean-hold': 'Surface Bastion Gatehouse',
+    'xianxia-celestial': 'Cliff-Gate Martial Bastion',
+    'cyclopean-primordial': 'Obsidian Bastion',
+    'insectoid-hive': 'Mandible Soldier Spire',
+    'living-flora': 'Ironwood Thorn-Bastion',
+    'clockwork-automaton': 'Interlocking Bastion Ring',
+  },
+  plaza: {
+    'greco-roman': 'Forum',
+    'medieval-european': 'Market Square',
+    'norse-scandinavian': 'Thing Field',
+    'eastern-slavic': 'Veche Square',
+    'islamic-persianate': 'Maidan',
+    'south-asian': 'Mandala Courtyard',
+    mississippian: 'Grand Plaza',
+    puebloan: 'Central Plaza',
+    'central-mexican': 'Sacred Precinct',
+    maya: 'Great Plaza',
+    andean: 'Haukaypata Plaza',
+    'subterranean-hold': 'Light-Well Gate Court',
+    'hillside-burrow': 'Shire Party Field',
+    'sylvan-canopy': 'Heart-Glade Basin',
+    'xianxia-celestial': 'Eight-Trigram Bagua Terrace',
+    'naga-amphibious': 'Flooded Lotus Court',
+    'cyclopean-primordial': 'Astral Brass Concourse',
+    'insectoid-hive': 'Waggle-Dance Pheromone Plaza',
+    'living-flora': 'Sun-Canopy Pollination Court',
+    'clockwork-automaton': 'Central Gear-Hub Concourse',
+  },
+  palace: {
+    'greco-roman': 'Imperial Palace',
+    'norse-scandinavian': 'Jarl Mead-Hall',
+    'eastern-slavic': 'Knyaz Terem',
+    'islamic-persianate': 'Royal Diwan',
+    'east-asian': 'Palace-City',
+    nomadic: 'Royal Ordu Pavilion',
+    'west-african': 'Oba / Emir Palace',
+    'east-southern-african': 'Great Stone Enclosure',
+    puebloan: 'Great House',
+    maya: 'Central Acropolis Palace',
+    andean: 'Palace Kancha',
+    'subterranean-hold': 'Thane Vault-Hall',
+    'hillside-burrow': 'Great Multi-Smial Manor',
+    'sylvan-canopy': 'Patriarch Canopy Crown-Hall',
+    'xianxia-celestial': 'Immortal Patriarch Pavilion',
+    'naga-amphibious': 'Nāga Pearl-Reef Palace',
+    'cyclopean-primordial': 'Brazen Brass Citadels-Seat',
+    'insectoid-hive': 'Royal Brood-Chamber Spire',
+    'living-flora': 'Mother-Tree Bloom Sanctuary',
+    'clockwork-automaton': 'Prime Directive Core',
+  },
+  'town-hall': {
+    'greco-roman': 'Basilica Curia',
+    'medieval-european': 'Guild Town Hall',
+    'norse-scandinavian': 'Chieftain Hall',
+    mississippian: 'Council Hall',
+    andean: 'Kallanka Hall',
+    'subterranean-hold': 'Guild Assay Hall',
+    'hillside-burrow': 'Shirriff Moot-Burrow',
+    'sylvan-canopy': 'Steward Bough-Platform',
+    'insectoid-hive': 'Pheromone Relay Chamber',
+    'living-flora': 'Mycelial Council Node',
+    'clockwork-automaton': 'Sector Regulator Spire',
+  },
+  parliament: {
+    'greco-roman': 'Senate Bouleuterion',
+    'norse-scandinavian': 'Thingstead Assembly',
+    'eastern-slavic': 'Boyar Duma',
+    mississippian: 'Grand Council Rotunda',
+    puebloan: 'Clan Council House',
+    'hillside-burrow': 'Great Green-Moot',
+    'sylvan-canopy': 'Circle of Seasons',
+    'insectoid-hive': 'Caste Swarm-Conclave',
+    'living-flora': 'Symbiotic Synod Grove',
+    'clockwork-automaton': 'Consensus Calculation Matrix',
+  },
+  market: {
+    'greco-roman': 'Macellum Market',
+    'eastern-slavic': 'Torg River Market',
+    'islamic-persianate': 'Vaulted Souq / Bazaar',
+    'south-asian': 'Chauk Bazaar',
+    'southeast-asian': 'Floating Water Market',
+    nomadic: 'Horse Market',
+    'central-mexican': 'Tianquiztli Market',
+    maya: 'Market Plaza',
+    'subterranean-hold': 'Gate-Court Ore Exchange',
+    'hillside-burrow': 'Hillside Produce Green',
+    'naga-amphibious': 'Reef Pearl Exchange',
+    'insectoid-hive': 'Resin & Amber Exchange',
+    'living-flora': 'Seed, Sap & Nectar Exchange',
+    'clockwork-automaton': 'Standardized Allocation Exchange',
+  },
+  harbor: {
+    'greco-roman': 'Harbor Quays',
+    'norse-scandinavian': 'Naust Boathouses',
+    'east-southern-african': 'Swahili Dhow Quay',
+    polynesian: 'Halau Canoe Sheds',
+    'naga-amphibious': 'Submerged Tidal Pens',
+    'living-flora': 'Driftwood Root-Jetties',
+    'clockwork-automaton': 'Lock-Gate Barge Dock',
+  },
+  granary: {
+    'greco-roman': 'Horreum Granary',
+    'egyptian-mesopotamian': 'Vaulted Granary',
+    'west-african': 'Ksar Storehouses',
+    puebloan: 'Adobe Storehouses',
+    andean: 'Hillside Qullqa',
+    'hillside-burrow': 'Hillside Root-Cellars',
+    'insectoid-hive': 'Fungus-Garden Silos',
+    'living-flora': 'Nectar & Seed Bulb Vaults',
+    'clockwork-automaton': 'Fuel & Parts Accumulator',
+  },
+  university: {
+    'islamic-persianate': 'Madrasa',
+    'west-african': 'Sankore Madrasa',
+    'east-asian': 'Imperial Examination Hall',
+    'central-mexican': 'Calmecac Academy',
+    'subterranean-hold': 'Deep Metallurgy Guild-School',
+    'sylvan-canopy': 'Lore-Singer Academy',
+    'xianxia-celestial': 'Sect Pill & Talisman Pavilion',
+    'cyclopean-primordial': 'Geomantic Stone Archive',
+    'living-flora': 'Botanical Lore Conservatory',
+    'clockwork-automaton': 'Logic & Theorem Engine-Hall',
+  },
+  observatory: {
+    mississippian: 'Solar Woodhenge',
+    maya: 'E-Group Observatory',
+    'islamic-persianate': 'Zij Observatory',
+    'xianxia-celestial': 'Peak Star-Gazing Terrace',
+    'cyclopean-primordial': 'Colossal Ocular Obelisk',
+    'living-flora': 'Heliotropic Bloom Dial',
+    'clockwork-automaton': 'Astrometric Orrery Spire',
+  },
+  caravanserai: {
+    'islamic-persianate': 'Caravanserai',
+    'west-african': 'Trans-Saharan Funduq',
+    'east-asian': 'Post-Relay Station',
+    'subterranean-hold': 'Gate-Court Pack-Staging Hall',
+  },
+};
+
+function formatDefaultInstitutionKind(kind: InstitutionKind): string {
+  return kind
+    .split('-')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/** Resolves a canonical InstitutionKind to a culture- and scale-appropriate label. */
+export function resolveInstitutionLabel(
+  kind: InstitutionKind,
+  style: ArchitecturalStyle,
+  scale: InstitutionScale = 'standard',
+): string {
+  if (kind === 'shrine' || kind === 'temple') {
+    const triad = SACRED_LABELS[style];
+    if (kind === 'shrine') {
+      return scale === 'minor' ? triad[0] : triad[1];
+    }
+    return scale === 'major' || scale === 'monumental' ? triad[2] : triad[1];
+  }
+  const byStyle = INSTITUTION_STYLE_LABELS[kind]?.[style];
+  return byStyle ?? formatDefaultInstitutionKind(kind);
+}
+
 export type SettlementTerrainFeature =
   | 'bluffs'
   | 'river-crossing'
@@ -157,6 +734,73 @@ export type EconomicSector =
   | 'scholarship'
   | 'garrison';
 
+export const RAW_TRADE_GOODS = [
+  'grain',
+  'fish',
+  'livestock',
+  'salt',
+  'timber',
+  'stone',
+  'ore',
+  'wool',
+  'spices',
+] as const;
+
+export const MANUFACTURED_TRADE_GOODS = [
+  'textiles',
+  'metalware',
+  'pottery',
+  'leatherwork',
+  'spirits',
+  'glassware',
+  'paper',
+] as const;
+
+export const TRADE_GOODS = [...RAW_TRADE_GOODS, ...MANUFACTURED_TRADE_GOODS] as const;
+
+export type RawTradeGood = (typeof RAW_TRADE_GOODS)[number];
+export type ManufacturedTradeGood = (typeof MANUFACTURED_TRADE_GOODS)[number];
+export type TradeGood = (typeof TRADE_GOODS)[number];
+export type TradeGoodCategory = 'raw' | 'manufactured';
+
+export interface TradeGoodSpec {
+  id: TradeGood;
+  category: TradeGoodCategory;
+  inputs: readonly RawTradeGood[];
+  primarySector: EconomicSector;
+  valueToWeight: 'bulk' | 'medium' | 'high';
+}
+
+export const TRADE_GOOD_SPECS: Readonly<Record<TradeGood, TradeGoodSpec>> = {
+  grain: { id: 'grain', category: 'raw', inputs: [], primarySector: 'crop-farming', valueToWeight: 'bulk' },
+  fish: { id: 'fish', category: 'raw', inputs: [], primarySector: 'fishing', valueToWeight: 'bulk' },
+  livestock: { id: 'livestock', category: 'raw', inputs: [], primarySector: 'livestock', valueToWeight: 'medium' },
+  salt: { id: 'salt', category: 'raw', inputs: [], primarySector: 'mining', valueToWeight: 'medium' },
+  timber: { id: 'timber', category: 'raw', inputs: [], primarySector: 'forestry', valueToWeight: 'bulk' },
+  stone: { id: 'stone', category: 'raw', inputs: [], primarySector: 'quarrying', valueToWeight: 'bulk' },
+  ore: { id: 'ore', category: 'raw', inputs: [], primarySector: 'mining', valueToWeight: 'bulk' },
+  wool: { id: 'wool', category: 'raw', inputs: [], primarySector: 'livestock', valueToWeight: 'medium' },
+  spices: { id: 'spices', category: 'raw', inputs: [], primarySector: 'crop-farming', valueToWeight: 'high' },
+  textiles: { id: 'textiles', category: 'manufactured', inputs: ['wool'], primarySector: 'textiles', valueToWeight: 'high' },
+  metalware: { id: 'metalware', category: 'manufactured', inputs: ['ore', 'timber'], primarySector: 'metallurgy', valueToWeight: 'high' },
+  pottery: { id: 'pottery', category: 'manufactured', inputs: [], primarySector: 'craftwork', valueToWeight: 'medium' },
+  leatherwork: { id: 'leatherwork', category: 'manufactured', inputs: ['livestock', 'salt'], primarySector: 'craftwork', valueToWeight: 'medium' },
+  spirits: { id: 'spirits', category: 'manufactured', inputs: ['grain'], primarySector: 'craftwork', valueToWeight: 'medium' },
+  glassware: { id: 'glassware', category: 'manufactured', inputs: ['stone', 'timber'], primarySector: 'craftwork', valueToWeight: 'high' },
+  paper: { id: 'paper', category: 'manufactured', inputs: ['timber'], primarySector: 'scholarship', valueToWeight: 'high' },
+};
+
+export interface SettlementEconomy {
+  prosperity: number;
+  inequality: number;
+  wealthShares: Record<WealthStratum, number>;
+  sectors: Partial<Record<EconomicSector, number>>;
+  production: Partial<Record<TradeGood, number>>;
+  demand: Partial<Record<TradeGood, number>>;
+  surplusDeficit: Partial<Record<TradeGood, number>>;
+  tradeThroughput: number;
+}
+
 export interface Settlement {
   id: number;
   name: string;
@@ -164,6 +808,8 @@ export interface Settlement {
   lon: number;
   lat: number;
   polityId: number;
+  cultureId: number;
+  religionShares: Record<number, number>;
   citySeed: number;
   population: number;
   administrativeTier: AdministrativeTier;
@@ -173,12 +819,7 @@ export interface Settlement {
     terrainFeatures: SettlementTerrainFeature[];
     waterFeatures: ManmadeWaterFeature[];
   };
-  economy: {
-    prosperity: number;
-    inequality: number;
-    wealthShares: Record<WealthStratum, number>;
-    sectors: Partial<Record<EconomicSector, number>>;
-  };
+  economy: SettlementEconomy;
   institutions: Institution[];
   wards: Ward[];
   realizedGeometry: null;

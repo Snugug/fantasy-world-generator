@@ -15,8 +15,10 @@ import {
   viewStyleSlice,
   worldFingerprint,
   worldSettingsSlice,
+  worldSettingsSliceDef,
   type WorldSettings,
 } from '../src/lib/persistence/slices/index';
+import { MemoryBackend, SliceRegistry } from '../src/lib/persistence/index';
 
 type Case = [name: string, patch: Record<string, unknown>];
 
@@ -68,7 +70,8 @@ table(
     ['polityCount zero', { polityCount: 0 }],
     ['polityCount fractional', { polityCount: 2.5 }],
     ['settlementCount zero', { settlementCount: 0 }],
-    ['settlementCount string', { settlementCount: 'auto' }],
+    ['settlementCount fractional', { settlementCount: 2.5 }],
+    ['settlementCount unknown string', { settlementCount: 'many' }],
   ],
 );
 
@@ -88,8 +91,33 @@ describe('world.settings extras', () => {
       climateBand: 'temperate',
       temperatureOffsetC: 0,
       polityCount: 8,
-      settlementCount: 80,
+      settlementCount: 'auto',
     });
+  });
+  it('accepts auto or a positive integer settlement count', () => {
+    expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 'auto' })).toBe(true);
+    expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 120 })).toBe(true);
+  });
+  it('migrates v1 settings to auto settlements and keeps everything else', async () => {
+    const backend = new MemoryBackend();
+    const v1 = { ...worldSettingsSlice.value, seed: 77, polityCount: 5, settlementCount: 80 };
+    backend.records.set('world.settings', { version: 1, savedAt: 1, value: v1 });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldSettingsSliceDef);
+    await reg.hydrate();
+    expect(slice.value).toEqual({ ...v1, settlementCount: 'auto' });
+  });
+  it('drops an invalid v1 record to defaults', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('world.settings', {
+      version: 1,
+      savedAt: 1,
+      value: { ...worldSettingsSlice.value, seed: -1, settlementCount: 80 },
+    });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldSettingsSliceDef);
+    await reg.hydrate();
+    expect(slice.value).toEqual(worldSettingsSliceDef.defaults());
   });
 });
 

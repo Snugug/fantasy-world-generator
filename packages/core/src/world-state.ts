@@ -5,12 +5,21 @@ import {
   mercatorNormalizedToLonLat,
   type GeoBounds,
 } from './geo.js';
-import type { Polity, River, Route, Settlement } from './ontology.js';
+import type {
+  Culture,
+  Namebase,
+  Polity,
+  Religion,
+  River,
+  Route,
+  Settlement,
+} from './ontology.js';
 
 export const PIN_ELEVATION = 1 << 0;
 export const PIN_CLIMATE = 1 << 1;
 export const PIN_BIOME = 1 << 2;
 export const PIN_POLITY = 1 << 3;
+export const PIN_CULTURE = 1 << 4;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -231,6 +240,20 @@ export function computeBoundsForAspect(
   };
 }
 
+export type SettlementCountParam = number | 'auto';
+
+export interface TransportTechParams {
+  rail: boolean;
+  airship: boolean;
+  teleportation: boolean;
+}
+
+export const DEFAULT_TRANSPORT_TECH: Readonly<TransportTechParams> = {
+  rail: true,
+  airship: true,
+  teleportation: true,
+};
+
 export interface WorldGenerationParams {
   targetCellCount: number;
   template: LandmassTemplate;
@@ -243,7 +266,8 @@ export interface WorldGenerationParams {
   temperatureOffsetC?: number;
   bounds: GeoBounds;
   polityCount: number;
-  settlementCount: number;
+  settlementCount: SettlementCountParam;
+  transportTech: TransportTechParams;
   seaLevelOffsetMeters: number;
   rainfallMultiplier: number;
 }
@@ -284,6 +308,7 @@ export interface WorldCells {
   biomeId: Uint8Array;
   polityId: Uint16Array;
   provinceId: Uint16Array;
+  cultureId: Uint16Array;
   pinnedMask: Uint8Array;
 }
 
@@ -301,6 +326,9 @@ export interface WorldState {
   waterbodies: Waterbody[];
   landmassPolygons: Array<Array<[number, number]>>;
   rivers: River[];
+  cultures: Culture[];
+  religions: Religion[];
+  namebases: Namebase[];
   polities: Polity[];
   settlements: Settlement[];
   routes: Route[];
@@ -354,10 +382,14 @@ export function createDefaultGenerationParams(
     targetCellCount: DEFAULT_TARGET_CELL_COUNT,
     template: 'continents',
     polityCount: 8,
-    settlementCount: 80,
+    settlementCount: 'auto',
     seaLevelOffsetMeters: 0,
     rainfallMultiplier: 1.0,
     ...overrides,
+    transportTech: {
+      ...DEFAULT_TRANSPORT_TECH,
+      ...overrides.transportTech,
+    },
     aspectPreset,
     formatId,
     orientation,
@@ -397,11 +429,32 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     biomeId: new Uint8Array(cellCount),
     polityId: new Uint16Array(cellCount),
     provinceId: new Uint16Array(cellCount),
+    cultureId: new Uint16Array(cellCount),
     pinnedMask: new Uint8Array(cellCount),
   };
 }
 
-export function validateSettlementInvariants(settlement: Settlement): string[] {
+export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldState {
+  return {
+    meta,
+    mesh,
+    cells: createEmptyWorldCells(mesh.cellCount),
+    waterbodies: [],
+    landmassPolygons: [],
+    rivers: [],
+    cultures: [],
+    religions: [],
+    namebases: [],
+    polities: [],
+    settlements: [],
+    routes: [],
+  };
+}
+
+export function validateSettlementInvariants(
+  settlement: Settlement,
+  options: { requireReligionShares?: boolean } = {},
+): string[] {
   const errors: string[] = [];
   if (settlement.population <= 0) {
     errors.push(`Settlement ${settlement.id} has non-positive population`);
@@ -414,6 +467,55 @@ export function validateSettlementInvariants(settlement: Settlement): string[] {
   if (!(Math.abs(sum - 1.0) <= 1e-3)) {
     errors.push(`Settlement ${settlement.id} wealthShares sum to ${sum}, expected 1.0`);
   }
+
+  const relEntries = Object.entries(settlement.religionShares);
+  if (options.requireReligionShares && relEntries.length === 0) {
+    errors.push(`Settlement ${settlement.id} has empty religionShares`);
+  } else if (relEntries.length > 0) {
+    let relSum = 0;
+    for (const [rid, val] of relEntries) {
+      if (!(Number.isFinite(val) && val >= 0)) {
+        errors.push(`Settlement ${settlement.id} has invalid religion share for religion ${rid}: ${val}`);
+      }
+      relSum += val;
+    }
+    if (!(Math.abs(relSum - 1.0) <= 1e-3)) {
+      errors.push(`Settlement ${settlement.id} religionShares sum to ${relSum}, expected 1.0`);
+    }
+  }
+
+  const { tradeThroughput, production, demand, surplusDeficit } = settlement.economy;
+  if (!(Number.isFinite(tradeThroughput) && tradeThroughput >= 0)) {
+    errors.push(`Settlement ${settlement.id} has invalid tradeThroughput: ${tradeThroughput}`);
+  }
+  for (const [good, val] of Object.entries(production)) {
+    if (val !== undefined && !(Number.isFinite(val) && val >= 0)) {
+      errors.push(`Settlement ${settlement.id} has invalid production for ${good}: ${val}`);
+    }
+  }
+  for (const [good, val] of Object.entries(demand)) {
+    if (val !== undefined && !(Number.isFinite(val) && val >= 0)) {
+      errors.push(`Settlement ${settlement.id} has invalid demand for ${good}: ${val}`);
+    }
+  }
+  for (const [good, bal] of Object.entries(surplusDeficit)) {
+    if (bal === undefined) continue;
+    if (!Number.isFinite(bal)) {
+      errors.push(`Settlement ${settlement.id} has invalid surplusDeficit for ${good}: ${bal}`);
+      continue;
+    }
+    const prod = (production as Record<string, number | undefined>)[good];
+    const dem = (demand as Record<string, number | undefined>)[good];
+    if (prod !== undefined && dem !== undefined) {
+      const expected = prod - dem;
+      if (Math.abs(bal - expected) > 1e-3) {
+        errors.push(
+          `Settlement ${settlement.id} surplusDeficit for ${good} is ${bal}, expected ${expected}`,
+        );
+      }
+    }
+  }
+
   const instIds = new Set(settlement.institutions.map((i) => i.id));
   const wardIds = new Set(settlement.wards.map((w) => w.id));
   for (const inst of settlement.institutions) {

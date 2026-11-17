@@ -211,8 +211,16 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       uniforms: { u_useCategoryPalette: 0, u_useBiomePalette: 0, u_fillColor: [0.28, 0.25, 0.22, 1.0] },
     },
     {
-      id: 'labels',
-      source: 'labels',
+      id: 'country-labels',
+      source: 'country-labels',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.13, 0.15, 0.2, 1.0], u_haloColor: [0.98, 0.97, 0.95, 0.94] },
+    },
+    {
+      id: 'city-labels',
+      source: 'city-labels',
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,

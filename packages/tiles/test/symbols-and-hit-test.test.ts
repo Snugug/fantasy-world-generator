@@ -42,36 +42,54 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     expect(symbols.vertices[9]).toBe(4);
   });
 
-  it('progressively reveals Realm titles, Capitals, Municipal towns, and Villages across zoom levels', () => {
-    const atlas = buildSdfGlyphAtlas('VALENORCapTownVil ');
+  it('reveals Realm titles across all zooms, Capitals at z0+, and all non-capital burgs uniformly at z4+', () => {
+    const atlas = buildSdfGlyphAtlas('VALENORCapProvTownVil ');
     const features = [
-      { id: 10, type: 1 as const, tags: { name: 'VALENOR', category: 5, priority: 100, minZoom: 0, maxZoom: 7.5 }, geometry: [[500, 500]] as Array<[number, number]> },
-      { id: 1, type: 1 as const, tags: { name: 'Cap', category: 4, priority: 40 }, geometry: [[1500, 1500]] as Array<[number, number]> },
-      { id: 2, type: 1 as const, tags: { name: 'Town', category: 2, priority: 20 }, geometry: [[2500, 2500]] as Array<[number, number]> },
-      { id: 3, type: 1 as const, tags: { name: 'Vil', category: 1, priority: 10 }, geometry: [[3500, 3500]] as Array<[number, number]> },
+      { id: 10, type: 1 as const, tags: { name: 'VALENOR', category: 5, priority: 100, minZoom: 0 }, geometry: [[500, 500]] as Array<[number, number]> },
+      { id: 1, type: 1 as const, tags: { name: 'Cap', category: 4, priority: 40, minZoom: 0 }, geometry: [[1500, 1500]] as Array<[number, number]> },
+      { id: 2, type: 1 as const, tags: { name: 'Prov', category: 3, priority: 20.5, minZoom: 4 }, geometry: [[2500, 1500]] as Array<[number, number]> },
+      { id: 3, type: 1 as const, tags: { name: 'Town', category: 2, priority: 20.3, minZoom: 4 }, geometry: [[1500, 2500]] as Array<[number, number]> },
+      { id: 4, type: 1 as const, tags: { name: 'Vil', category: 1, priority: 20.1, minZoom: 4 }, geometry: [[3500, 3500]] as Array<[number, number]> },
     ];
 
-    // At z4: Realm title (7 chars) + Capital (1 icon + 3 chars) + Municipal (1 icon dot, no text) + Village (0) = 12 quads
+    // At z3: Realm title (7 chars) + Capital (1 icon + 3 chars) render; ALL non-capital burgs stay hidden
+    const z3 = layoutTileSymbols(features, atlas, 3);
+    expect(z3.indices.length / 6).toBe('VALENOR'.length + (1 + 'Cap'.length));
+
+    // At z4: ALL non-capital burgs (provincial, municipal, none) appear together with both icon AND text label
+    const expectedAllZ4Quads =
+      'VALENOR'.length +
+      (1 + 'Cap'.length) +
+      (1 + 'Prov'.length) +
+      (1 + 'Town'.length) +
+      (1 + 'Vil'.length);
     const z4 = layoutTileSymbols(features, atlas, 4);
-    expect(z4.indices.length / 6).toBe('VALENOR'.length + (1 + 'Cap'.length) + 1);
+    expect(z4.indices.length / 6).toBe(expectedAllZ4Quads);
 
-    // At z5: Municipal town label ('Town') + Village icon dot appear
-    const z5 = layoutTileSymbols(features, atlas, 5);
-    expect(z5.indices.length / 6).toBe('VALENOR'.length + (1 + 'Cap'.length) + (1 + 'Town'.length) + 1);
+    // At z8 & z12: Realm title remains visible alongside all settlements when maxZoom is omitted
+    const z8 = layoutTileSymbols(features, atlas, 8);
+    expect(z8.indices.length / 6).toBe(expectedAllZ4Quads);
+    const z12 = layoutTileSymbols(features, atlas, 12);
+    expect(z12.indices.length / 6).toBe(expectedAllZ4Quads);
 
-    // At z7: Village label ('Vil') appears too
-    const z7 = layoutTileSymbols(features, atlas, 7);
-    expect(z7.indices.length / 6).toBe(
-      'VALENOR'.length + (1 + 'Cap'.length) + (1 + 'Town'.length) + (1 + 'Vil'.length),
+    // Omitting minZoom tags falls back to uniform defaults (0 for realm & capital, 4 for all non-capital burgs)
+    const featuresWithoutMinZoom = features.map((f) => {
+      const { minZoom: _minZoom, ...restTags } = f.tags;
+      return { ...f, tags: restTags };
+    });
+    expect(layoutTileSymbols(featuresWithoutMinZoom, atlas, 3).indices.length / 6).toBe(
+      'VALENOR'.length + (1 + 'Cap'.length),
     );
+    expect(layoutTileSymbols(featuresWithoutMinZoom, atlas, 4).indices.length / 6).toBe(expectedAllZ4Quads);
 
-    // At z8: macro Realm title hides (even without explicit maxZoom) while all settlement icons & labels remain
-    const featuresWithoutRealmMaxZoom = [
-      { id: 10, type: 1 as const, tags: { name: 'VALENOR', category: 5, priority: 100 }, geometry: [[500, 500]] as Array<[number, number]> },
+    // Explicit maxZoom tag on a feature is still respected
+    const featuresWithRealmMaxZoom = [
+      { ...features[0]!, tags: { ...features[0]!.tags, maxZoom: 7.5 } },
       ...features.slice(1),
     ];
-    const z8 = layoutTileSymbols(featuresWithoutRealmMaxZoom, atlas, 8);
-    expect(z8.indices.length / 6).toBe((1 + 'Cap'.length) + (1 + 'Town'.length) + (1 + 'Vil'.length));
+    expect(layoutTileSymbols(featuresWithRealmMaxZoom, atlas, 8).indices.length / 6).toBe(
+      expectedAllZ4Quads - 'VALENOR'.length,
+    );
 
     // Verify upgraded settlement fontSizes (15.5, 13.5, 12.2, 11.4), baseFontSize scaling, and zoomGrow RBush collision culling
     const customAtlas36 = { ...atlas, baseFontSize: 36 };
@@ -97,7 +115,7 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     // Nearby settlement labels that fit at z4 get culled at z10 as zoomGrow expands RBush labelBox
     const closePair = [
       { id: 1, type: 1 as const, tags: { name: 'VALENOR', category: 4, priority: 40 }, geometry: [[1800, 2000]] as Array<[number, number]> },
-      { id: 2, type: 1 as const, tags: { name: 'VALENOR', category: 3, priority: 30 }, geometry: [[2450, 2000]] as Array<[number, number]> },
+      { id: 2, type: 1 as const, tags: { name: 'VALENOR', category: 3, priority: 20.5 }, geometry: [[2450, 2000]] as Array<[number, number]> },
     ];
     const z4Close = layoutTileSymbols(closePair, atlas, 4);
     const z10Close = layoutTileSymbols(closePair, atlas, 10);
@@ -160,7 +178,11 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'routes',
       'teleportation',
     ]);
-    expect(Object.keys(payload.symbols)).toEqual(['labels']);
+    expect(Object.keys(payload.symbols).sort()).toEqual(['city-labels', 'country-labels']);
+    const z8Coord = lonLatToTileXY(targetCity.lon, targetCity.lat, 8);
+    const { payload: z8Payload } = pipeline.getTile(z8Coord);
+    expect(Object.keys(z8Payload.symbols).sort()).toEqual(['city-labels', 'country-labels']);
+    expect(z8Payload.symbols['city-labels']!.vertices.length).toBeGreaterThan(0);
     expect(transferables.length).toBeGreaterThan(0);
     // Transferable ArrayBuffers must be non-empty and unique (no duplicate buffers)
     expect(new Set(transferables).size).toBe(transferables.length);

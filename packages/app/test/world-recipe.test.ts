@@ -195,7 +195,7 @@ describe('world.recipe slice', () => {
   it('a corrupt stored recipe hydrates to no recipe, and restore falls back', async () => {
     const backend = new MemoryBackend();
     backend.records.set('world.recipe', {
-      version: 1,
+      version: worldRecipeSliceDef.version,
       savedAt: 1,
       value: { base: base(), edits: [{ type: 'rescale', mapWidthKm: 'wide' }] },
     });
@@ -204,6 +204,22 @@ describe('world.recipe slice', () => {
     await reg.hydrate();
     expect(slice.value).toBeNull();
     expect(planRestore(slice.value, base())).toBeNull();
+  });
+});
+
+describe('world.recipe v1', () => {
+  it('a v1 recipe (made by an older generator) hydrates to no recipe, so restore regenerates', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('world.recipe', {
+      version: 1,
+      savedAt: 1,
+      value: { base: { ...base(), settlementCount: 80 }, edits: [climate('subarctic')] },
+    });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldRecipeSliceDef);
+    await reg.hydrate();
+    expect(worldRecipeSliceDef.version).toBe(2);
+    expect(slice.value).toBeNull();
   });
 });
 

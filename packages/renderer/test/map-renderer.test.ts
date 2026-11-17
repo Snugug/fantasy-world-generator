@@ -330,7 +330,8 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       const coastlinesIdx = ids.indexOf('coastlines');
       const frameIdx = ids.indexOf('map-frame');
       const settlementsIdx = ids.indexOf('settlements');
-      const labelsIdx = ids.indexOf('labels');
+      const countryLabelsIdx = ids.indexOf('country-labels');
+      const cityLabelsIdx = ids.indexOf('city-labels');
 
       expect(landmassIdx).toBe(1);
       expect(biomesIdx).toBeGreaterThan(landmassIdx);
@@ -359,10 +360,21 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(style.layers[teleportationIdx]!.uniforms?.u_strokeColor).toEqual([0.72, 0.0, 0.45, 0.98]);
       expect(style.layers[teleportationIdx]!.uniforms?.u_accentColor).toEqual([1.0, 0.96, 0.76, 0.98]);
 
-      // Crisp map-frame neatline right after coastlines, before settlements & labels
+      // Crisp map-frame neatline right after coastlines, before settlements & country/city labels
       expect(frameIdx).toBe(coastlinesIdx + 1);
       expect(settlementsIdx).toBeGreaterThan(frameIdx);
-      expect(labelsIdx).toBeGreaterThan(settlementsIdx);
+      expect(countryLabelsIdx).toBeGreaterThan(settlementsIdx);
+      expect(cityLabelsIdx).toBeGreaterThan(countryLabelsIdx);
+      for (const lblId of ['country-labels', 'city-labels'] as const) {
+        const lblLayer = style.layers.find((l) => l.id === lblId);
+        expect(lblLayer).toBeDefined();
+        expect(lblLayer!.source).toBe(lblId);
+        expect(lblLayer!.primitive).toBe('symbol');
+        expect(lblLayer!.visible).toBe(true);
+        expect(lblLayer!.opacity).toBe(1.0);
+        expect(lblLayer!.uniforms?.u_textColor).toBeDefined();
+        expect(lblLayer!.uniforms?.u_haloColor).toBeDefined();
+      }
       const frameLayer = style.layers[frameIdx]!;
       expect(frameLayer.source).toBe('map-frame');
       expect(frameLayer.primitive).toBe('line');
@@ -555,7 +567,11 @@ void main() { fragColor = texture(u_sceneColorTex, v_uv); }`,
         },
       },
       symbols: {
-        labels: {
+        'country-labels': {
+          vertices: new Float32Array(3 * 10),
+          indices: new Uint32Array([0, 1, 2]),
+        },
+        'city-labels': {
           vertices: new Float32Array(3 * 10),
           indices: new Uint32Array([0, 1, 2]),
         },
@@ -566,9 +582,14 @@ void main() { fragColor = texture(u_sceneColorTex, v_uv); }`,
     expect(renderer.getStyle().layers.find((l) => l.id === 'rivers')?.opacity).toBe(1);
     renderer.setLayerOpacity('rivers', -0.4);
     expect(renderer.getStyle().layers.find((l) => l.id === 'rivers')?.opacity).toBe(0);
-    renderer.setLayerVisibility('labels', false);
-    expect(renderer.getStyle().layers.find((l) => l.id === 'labels')?.visible).toBe(false);
-    renderer.setLayerVisibility('labels', true);
+    renderer.setLayerVisibility('country-labels', false);
+    expect(renderer.getStyle().layers.find((l) => l.id === 'country-labels')?.visible).toBe(false);
+    expect(renderer.getStyle().layers.find((l) => l.id === 'city-labels')?.visible).toBe(true);
+    renderer.setLayerVisibility('country-labels', true);
+    renderer.setLayerVisibility('city-labels', false);
+    expect(renderer.getStyle().layers.find((l) => l.id === 'city-labels')?.visible).toBe(false);
+    expect(renderer.getStyle().layers.find((l) => l.id === 'country-labels')?.visible).toBe(true);
+    renderer.setLayerVisibility('city-labels', true);
 
     const drawsBefore = mockGl.drawElementsCalls;
     renderer.renderFrame(64);

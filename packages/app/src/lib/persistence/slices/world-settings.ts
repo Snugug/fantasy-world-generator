@@ -11,8 +11,9 @@ import {
   type LandmassTemplate,
   type MapFormatId,
   type MapOrientation,
+  type SettlementCountParam,
 } from '@fantasy-maps/core';
-import { defineSlice } from '../registry';
+import { defineSlice, type SliceDefinition } from '../registry';
 
 export interface WorldSettings {
   seed: number;
@@ -26,7 +27,7 @@ export interface WorldSettings {
   temperatureOffsetC: number;
   targetCellCount: number;
   polityCount: number;
-  settlementCount: number;
+  settlementCount: SettlementCountParam;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -62,12 +63,22 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
     return false;
   }
   if (!isInt(v.targetCellCount, 1000, 200_000)) return false;
-  return isPositiveInt(v.polityCount) && isPositiveInt(v.settlementCount);
+  return isPositiveInt(v.polityCount) && (v.settlementCount === 'auto' || isPositiveInt(v.settlementCount));
 }
 
-export const worldSettingsSlice = defineSlice<WorldSettings>({
+/**
+ * v1 stored a numeric settlementCount that could only ever be the old fixed default (80); the
+ * generator now defaults to 'auto', so v1 records keep every other field and switch to 'auto'.
+ */
+function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettings | undefined {
+  if (fromVersion !== 1 || typeof stored !== 'object' || stored === null) return undefined;
+  const next = { ...(stored as Record<string, unknown>), settlementCount: 'auto' };
+  return isWorldSettings(next) ? next : undefined;
+}
+
+export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
   key: 'world.settings',
-  version: 1,
+  version: 2,
   defaults: () => ({
     seed: 2026,
     seedLocked: false,
@@ -80,10 +91,13 @@ export const worldSettingsSlice = defineSlice<WorldSettings>({
     temperatureOffsetC: 0,
     targetCellCount: DEFAULT_TARGET_CELL_COUNT,
     polityCount: 8,
-    settlementCount: 80,
+    settlementCount: 'auto',
   }),
+  migrate: migrateWorldSettings,
   validate: isWorldSettings,
-});
+};
+
+export const worldSettingsSlice = defineSlice(worldSettingsSliceDef);
 
 /** Identifies the world a saved camera belongs to; excludes fields that do not change geometry. */
 export function worldFingerprint(s: WorldSettings): string {

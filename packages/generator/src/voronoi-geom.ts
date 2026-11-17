@@ -61,6 +61,7 @@ interface CellSpatialGrid {
   rows: number;
   bucketOffsets: Uint32Array;
   bucketCells: Uint32Array;
+  safeRadiusSq: Float32Array;
 }
 
 const gridCache = new WeakMap<MeshGraph, CellSpatialGrid>();
@@ -92,7 +93,7 @@ function getCellSpatialGrid(mesh: MeshGraph): CellSpatialGrid {
     if (y > maxLat) maxLat = y;
   }
 
-  const side = Math.max(16, Math.min(256, Math.ceil(Math.sqrt(Math.max(1, n)))));
+  const side = Math.max(16, Math.min(512, Math.ceil(Math.sqrt(Math.max(1, n) * 2))));
   const cols = side;
   const rows = side;
   const spanLon = Math.max(1e-6, maxLon - minLon);
@@ -122,6 +123,47 @@ function getCellSpatialGrid(mesh: MeshGraph): CellSpatialGrid {
     cursor[idx]!++;
   }
 
+  // Exact triangle-inequality fast-path threshold per cell: if dist(q, c)^2 <= safeRadiusSq[c],
+  // then dist(q, c) < 0.5 * dist(c, nearestOtherSite) so `c` is mathematically the global nearest site.
+  const safeRadiusSq = new Float32Array(n);
+  for (let c = 0; c < n; c++) {
+    const cx = mesh.cellLon[c]!;
+    const cy = mesh.cellLat[c]!;
+    let minD2 = Infinity;
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    for (let i = s; i < e; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      const dx = mesh.cellLon[nb]! - cx;
+      const dy = mesh.cellLat[nb]! - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < minD2) minD2 = d2;
+    }
+    const bx = Math.max(0, Math.min(cols - 1, Math.floor((cx - minLon) * invStepLon)));
+    const by = Math.max(0, Math.min(rows - 1, Math.floor((cy - minLat) * invStepLat)));
+    const x0 = Math.max(0, bx - 1);
+    const x1 = Math.min(cols - 1, bx + 1);
+    const y0 = Math.max(0, by - 1);
+    const y1 = Math.min(rows - 1, by + 1);
+    for (let ny = y0; ny <= y1; ny++) {
+      const rBase = ny * cols;
+      for (let nx = x0; nx <= x1; nx++) {
+        const b = rBase + nx;
+        const bs = bucketOffsets[b]!;
+        const be = bucketOffsets[b + 1]!;
+        for (let k = bs; k < be; k++) {
+          const cid = bucketCells[k]!;
+          if (cid === c) continue;
+          const dx = mesh.cellLon[cid]! - cx;
+          const dy = mesh.cellLat[cid]! - cy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < minD2) minD2 = d2;
+        }
+      }
+    }
+    safeRadiusSq[c] = Number.isFinite(minD2) ? minD2 * 0.249 : 0;
+  }
+
   const built: CellSpatialGrid = {
     lon0: n > 0 ? mesh.cellLon[0]! : 0,
     lat0: n > 0 ? mesh.cellLat[0]! : 0,
@@ -135,6 +177,7 @@ function getCellSpatialGrid(mesh: MeshGraph): CellSpatialGrid {
     rows,
     bucketOffsets,
     bucketCells,
+    safeRadiusSq,
   };
   gridCache.set(mesh, built);
   return built;
@@ -142,7 +185,8 @@ function getCellSpatialGrid(mesh: MeshGraph): CellSpatialGrid {
 
 /**
  * Exact 2D Euclidean `(lon, lat)` nearest-site lookup: seeds upper bound via fast greedy walk
- * from `hintCell`, then verifies exact global minimum across all spatial grid buckets within `sqrt(bestDist)`.
+ * from `hintCell`, uses exact triangle-inequality fast path when inside `safeRadiusSq`, and otherwise
+ * verifies exact global minimum across all spatial grid buckets within `sqrt(bestDist)`.
  */
 export function findNearestCell(
   mesh: MeshGraph,
@@ -177,6 +221,9 @@ export function findNearestCell(
   }
 
   const grid = getCellSpatialGrid(mesh);
+  if (bestDist <= grid.safeRadiusSq[cur]!) {
+    return cur;
+  }
   const rad = Math.sqrt(bestDist) + 1e-7;
   const minBx = Math.max(0, Math.min(grid.cols - 1, Math.floor((lon - rad - grid.minLon) * grid.invStepLon)));
   const maxBx = Math.max(0, Math.min(grid.cols - 1, Math.floor((lon + rad - grid.minLon) * grid.invStepLon)));

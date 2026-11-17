@@ -27,7 +27,7 @@ const LINE_SOURCES = [
   'teleportation',
   'map-frame',
 ] as const;
-const SYMBOL_SOURCES = ['labels'] as const;
+const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
 
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
@@ -44,7 +44,7 @@ export class TilePipeline {
           indexMaxPoints: 200_000,
           tolerance: 0.25,
           extent: 4096,
-          buffer: name === 'labels' ? 1024 : 128,
+          buffer: name === 'country-labels' || name === 'city-labels' ? 1024 : 128,
           lineMetrics: true,
         }),
       );

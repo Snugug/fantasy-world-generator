@@ -14,6 +14,7 @@ import {
   type LandmassTemplate,
   type MapFormatId,
   type MapOrientation,
+  type SettlementCountParam,
   type TileCoord,
 } from '@fantasy-maps/core';
 import {
@@ -106,7 +107,7 @@ export class WorldStudioStore {
 
   targetCellCount = $state(DEFAULT_TARGET_CELL_COUNT);
   polityCount = $state(8);
-  settlementCount = $state(80);
+  settlementCount = $state<SettlementCountParam>('auto');
 
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));

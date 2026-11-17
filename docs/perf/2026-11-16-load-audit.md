@@ -545,7 +545,7 @@ cost if more work is wanted.
 
 ### Visual check (Chrome, desktop)
 
-Screenshots are in `.superpowers/sdd/2026-11-16-session-persistence-and-loading/`:
+Screenshots were taken in the (since deleted, git-ignored) SDD workspace:
 `task-13-fresh-overlay.png` (full "Forging your world" overlay, 56%, atlas panel dimmed behind),
 `task-13-fresh-map.png` (map, panel and telemetry after load, overlay gone),
 `task-13-climate-compact-overlay.png` (compact "Redrawing the map" overlay after changing the
@@ -553,3 +553,45 @@ latitude band; the panel stays usable),
 `task-13-reload-restoring.png` and `task-13-reload-restored.png` (reload with the atlas collapsed
 and the tropical climate: the panel is collapsed in every animation frame sampled during load,
 and the restored map and tropical-desert telemetry match the edited state).
+
+## After merging main (Wave 0 + Wave 1, 2026-11-17)
+
+Main landed Wave 0/1 (cultures, namebases, auto settlement count, Urquhart road hierarchy,
+interior highways) with its own route speedups. It changed generator output and both
+`routes.ts` and `rail.ts` conflicted with this branch.
+
+### Resolution
+
+- Main independently added bucket grids for rail and road crossing checks and for built rail
+  curves (64×64 / 128×128 over the map bounds, bbox bucketing then the exact cross test),
+  per-edge memoized `findSafeOceanCrossing`, and shared A* scratch. These cover hotspots #1–#2
+  of Task 12, so main's versions were taken and this branch's `segment-grid.ts`, its tests and
+  the per-half-edge safe-ocean cache were removed.
+- Kept from Task 12: the built-rail half-edge flags (`PlanarRailGraphState.builtHalfEdge`), which
+  replace `edges.has(edgeKey(…))` string lookups in rail A*. Main does not have an equivalent.
+- Golden hashes were re-recorded on main's unmodified generator (main's `index.ts` and `rail.ts`
+  swapped in, recorded, re-run stable), then the merged code was checked against them: all six
+  cases identical. Per the spec, the baseline is "the pre-change code", which is now main.
+- `world.settings` v2 (`settlementCount: number | 'auto'`, default `'auto'`, v1 migrates to
+  `'auto'`) and `world.recipe` v2 (v1 recipes dropped; output changed) — see the persistence README.
+
+### Measurements (node bench, 5 runs, medians, ms)
+
+| routes-economies | total generateWorld |
+|---|---|
+| main's `rail.ts`: 4148 | 4682 |
+| merged (built-half-edge flags): **3500** | **4152** |
+
+Browser, cold desktop, 5 reloads: time to map median **6.98 s** (5.27–7.41), routes-economies
+**4356 ms** (3132–4670). Pre-merge: 7.53 s / 4478 ms. Stage weights in `loading-progress.ts`
+are within ≈3% and were left as is.
+
+### Profile after the merge (node, 6 worlds)
+
+`segmentStaysOcean` is now the largest cost (≈27% of self time, via `findNearestCell`): half
+from `findSafeOceanCrossing` (already memoized per edge) and half from the sea-lane Chaikin
+passes in `buildSafeSeaCoordinates`. A hint-keyed memo of the sampled walk was tried and
+dropped: 10% hit rate (5.4k hits / 46.5k misses on continents-2026). A memo keyed on endpoints
+only is not exact, because `findNearestCell`'s 1e-14 tie tolerance can make the answer depend
+on the hint cell. Further gains here need a cheaper exact ocean-segment test, not caching.
+

@@ -18,6 +18,7 @@ import { generateBiomes } from './biomes.js';
 import { generateClimate } from './climate.js';
 import { generateClimateAndHydrology } from './hydrology.js';
 import { buildMesh, projectSheetUvToBounds, rotateSheetUvCw } from './mesh.js';
+import { cloneBuiltInNamebases } from './namebases.js';
 import { generateSettlementsAndPolities } from './polities.js';
 import { polylineLengthMeters } from './routes.js';
 import { generateRoutesAndEconomies } from './settlement-ontology.js';
@@ -30,6 +31,10 @@ export * from './topology.js';
 export * from './climate.js';
 export * from './hydrology.js';
 export * from './biomes.js';
+export * from './namebases.js';
+export * from './naming.js';
+export * from './architectural-styles.js';
+export * from './cultures.js';
 export * from './polities.js';
 export * from './rail.js';
 export * from './routes.js';
@@ -85,6 +90,9 @@ export function generateWorld(
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    cultures: [],
+    religions: [],
+    namebases: cloneBuiltInNamebases(),
     polities: [],
     settlements: [],
     routes: [],
@@ -221,6 +229,7 @@ function remapWorldGeometry(
  */
 export function rescaleWorldState(state: WorldState, mapWidthKm: number): WorldState {
   const oldBounds: GeoBounds = { ...state.meta.bounds };
+  const prevWidthKm = state.meta.params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
   const clampedWidthKm = Math.max(MIN_MAP_WIDTH_KM, Math.min(MAX_MAP_WIDTH_KM, mapWidthKm));
   const formatId =
     state.meta.params.formatId ??
@@ -250,6 +259,11 @@ export function rescaleWorldState(state: WorldState, mapWidthKm: number): WorldS
     for (const route of state.routes) {
       route.lengthMeters = polylineLengthMeters(route.coordinates, state.meta.planetRadiusMeters);
     }
+  }
+
+  if (state.meta.params.settlementCount === 'auto' && Math.abs(clampedWidthKm - prevWidthKm) >= 1) {
+    generateSettlementsAndPolities(state);
+    generateRoutesAndEconomies(state);
   }
   return state;
 }

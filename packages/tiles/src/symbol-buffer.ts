@@ -46,13 +46,17 @@ export function layoutTileSymbols(
     if (!pt) continue;
     const inTileBounds = pt[0] >= 0 && pt[0] < 4096 && pt[1] >= 0 && pt[1] < 4096;
 
-    if (f.tags?.minZoom !== undefined && tileZoom < Number(f.tags.minZoom)) continue;
-    if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
-
     const category = Number(f.tags?.category ?? 1);
     const priority = Number(f.tags?.priority ?? category);
     const isRealmTitle = category >= 5;
-    if (isRealmTitle && tileZoom >= 8) continue;
+    const minZoom =
+      f.tags?.minZoom !== undefined
+        ? Number(f.tags.minZoom)
+        : isRealmTitle || category >= 4
+          ? 0
+          : 4;
+    if (tileZoom < minZoom) continue;
+    if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
 
     if (isRealmTitle) {
       const fontSize = 18.5;
@@ -107,40 +111,32 @@ export function layoutTileSymbols(
       continue;
     }
 
-    // Settlement burg markers & progressive zoom text labels (categories 1..4)
-    const showIcon = category >= 3 ? true : category === 2 ? tileZoom >= 4 : tileZoom >= 5;
-    const showLabel = category >= 3 ? true : category === 2 ? tileZoom >= 5 : tileZoom >= 7;
-    if (!showIcon && !showLabel) continue;
-
+    // Settlement burg markers & text labels (categories 1..4) rendered together once tileZoom >= minZoom
     const iconSize = category >= 4 ? 13.0 : category === 3 ? 10.0 : category === 2 ? 8.0 : 6.8;
     const halfIcon = iconSize * 0.5;
     const haloWidth = category >= 3 ? 1.85 : 1.4;
 
-    if (showIcon) {
-      const iconPad = (halfIcon + 1.5) * pxToTile;
-      const iconBox: BBoxItem = {
-        minX: pt[0] - iconPad,
-        minY: pt[1] - iconPad,
-        maxX: pt[0] + iconPad,
-        maxY: pt[1] + iconPad,
-      };
-      if (collisionTree.collides(iconBox)) continue;
-      collisionTree.insert(iconBox);
+    const iconPad = (halfIcon + 1.5) * pxToTile;
+    const iconBox: BBoxItem = {
+      minX: pt[0] - iconPad,
+      minY: pt[1] - iconPad,
+      maxX: pt[0] + iconPad,
+      maxY: pt[1] + iconPad,
+    };
+    if (collisionTree.collides(iconBox)) continue;
+    collisionTree.insert(iconBox);
 
-      const markerGlyph = atlas.glyphs[category >= 4 ? CAPITAL_ICON_CHAR : BURG_ICON_CHAR];
-      if (markerGlyph && inTileBounds) {
-        verts.push(
-          pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, category,
-          pt[0], pt[1], halfIcon, -halfIcon, markerGlyph.u1, markerGlyph.v0, iconSize, haloWidth, priority, category,
-          pt[0], pt[1], halfIcon, halfIcon, markerGlyph.u1, markerGlyph.v1, iconSize, haloWidth, priority, category,
-          pt[0], pt[1], -halfIcon, halfIcon, markerGlyph.u0, markerGlyph.v1, iconSize, haloWidth, priority, category,
-        );
-        indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
-        vBase += 4;
-      }
+    const markerGlyph = atlas.glyphs[category >= 4 ? CAPITAL_ICON_CHAR : BURG_ICON_CHAR];
+    if (markerGlyph && inTileBounds) {
+      verts.push(
+        pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, category,
+        pt[0], pt[1], halfIcon, -halfIcon, markerGlyph.u1, markerGlyph.v0, iconSize, haloWidth, priority, category,
+        pt[0], pt[1], halfIcon, halfIcon, markerGlyph.u1, markerGlyph.v1, iconSize, haloWidth, priority, category,
+        pt[0], pt[1], -halfIcon, halfIcon, markerGlyph.u0, markerGlyph.v1, iconSize, haloWidth, priority, category,
+      );
+      indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
+      vBase += 4;
     }
-
-    if (!showLabel) continue;
 
     const fontSize = category >= 4 ? 15.5 : category === 3 ? 13.5 : category === 2 ? 12.2 : 11.4;
     const scale = fontSize / atlasBase;

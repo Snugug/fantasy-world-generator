@@ -548,24 +548,48 @@ These requirements extend the spec above. They will be divided into implementati
 - **`Culture` is its own entity, independent of `Polity`.** Cultures spread across cells (each cell gets a `cultureId`) and can cross borders, so a conquered province or border town can differ from its ruling state. A settlement's *local* culture comes from its cell.
 - Culture spread follows FMG's model: a culture type (e.g., naval, highland, river, lake, nomadic, hunting, generic) derived from its origin cell, an expansionism value, and a cost-bounded flood fill whose costs depend on biome, elevation, water, rivers and type.
 - **Editing a country** lets the user set its dominant culture's **architectural style** and **name stems**, plus the country's **state religion** (§10.5). Changes re-run downstream spread while respecting pins.
-- **Architectural styles** (initial set, extensible):
-  - `greco-roman` (forum, amphitheater, aqueduct, theater, baths, castrum grid)
-  - `medieval-european`
-  - `nomadic`
-  - `polynesian`
-  - `egyptian-mesopotamian`
-  - `east-asian` (Chinese / Japanese / Korean)
-  - `mesoamerican`
-- **Magic-punk is not an architectural style.** Magic shows up through institutions (`arcane-spire`, `skyport`, teleport circles) and world transport technology (§10.7), which any culture can have.
+- **Architectural styles** (**27 global + fantasy traditions** via `ARCHITECTURAL_STYLES = [...HISTORICAL_ARCHITECTURAL_STYLES, ...FANTASY_ARCHITECTURAL_STYLES]`, with canonical `InstitutionKind` concepts localized per culture and settlement scale via `resolveInstitutionLabel`, all anchored directly to world-tile routes, shorelines, rivers, and contours for seamless `z14..z20` synthesis):
+  1. `greco-roman`: Hippodamian/castrum *cardo–decumanus* grid & *insulae* blocks around a central *forum*, scaled from unwalled farmstead hamlets to monumental cities (`plaza` Forum, `town-hall` Basilica, `arena` Amphitheater, `racecourse` Circus/Hippodrome, `theater` Theater, `bathhouse` Thermae, `waterworks` Aqueduct; Vitruvius; Ward-Perkins 1974).
+  2. `medieval-european`: Angerdorf greens in villages scaling up to Conzenian burgage-plot ribbons along radial market roads and stone walls (`citadel` Keep, `guildhall`, `town-hall`, `monastery`, `racecourse` Tournament Lists; Conzen 1960; Lilley 2002).
+  3. `norse-scandinavian`: Coastal *kaupang* beachhead plot strips & boathouse coves scaling up to circular *trelleborg* ring-fortresses (`palace`/`town-hall` Mead-Hall, `parliament` Thingstead, `harbor` Boathouse, `citadel` Ring-Fort, `racecourse` Skeid Track; Skre 2007; Roesdahl & Sindbæk 2014).
+  4. `eastern-slavic`: Wooden pogost river hamlets scaling up to bipartite/tripartite river-promontory *kremlin* citadels + radial merchant *posad* around *torg* + *sloboda* suburbs (`citadel` Kremlin, `market` Torg, `bathhouse` Banya, `monastery`; Tikhomirov 1959; Brumfield 1993).
+  5. `islamic-persianate`: Oasis courtyard clusters & rural caravanserai stops scaling up to hierarchical *sharia* -> *mahalla* -> dead-end *darb* cul-de-sac grammars, vaulted *bazaar* spines, *chahar-bagh* gardens, and *maidan* squares (`market` Bazaar, `university` Madrasa, `caravanserai`, `bathhouse` Hammam, `waterworks` Qanat/Cistern, `racecourse` Polo Maidan; Bianca 2000; Hakim 1986; Duarte & Beirão).
+  6. `egyptian-mesopotamian`: Floodplain mudbrick mound villages scaling up to walled *temenos* palace-temple precincts with *ziggurat* or axial *pylon-temple* processional ways (`temple` Ziggurat/Pylon Temple, `granary`, `palace`, `scriptorium`; Oppenheim 1964; Kemp 2006).
+  7. `south-asian`: Crossroads village tank/shrine clusters scaling up to *Vastu Purusha Mandala* orthogonal/concentric *prakara* rings, *rajapatha* chariot axes, guild/caste *pada* wards, *gopuram* gates, and *stepwells* (`temple` Gopuram/Stupa, `waterworks` Stepwell, `arena` Akhara, `theater` Rangamandapa, `monastery`, `market` Bazaar; Dutt 1925; Michell 1993).
+  8. `southeast-asian`: Stilt-river hamlet/kampungs scaling up to moated cosmic *mandala* state centers (`temple` Temple-Mountain, `waterworks` Hydraulic Baray, `racecourse` Elephant Terrace, `market` Floating Water Market; Fletcher et al. 2008; Wheatley 1983; Reid 1993).
+  9. `east-asian`: Canal/market rural *cun* clusters scaling up to *Kaogongji* cardinal grids, North–South imperial axes, walled *li-fang* / *chō* wards, and *jōkamachi* castle-town variants (`temple` Pagoda, `university` Examination Hall, `palace` Palace-City, `theater` Wazi/Goulan, `racecourse` Imperial Jiju Polo, `garden`; Steinhardt 1990; Xiong 2000).
+  10. `nomadic`: Seasonal circular *kuriyen* felt-tent (*ger*/*yurt*) ring-camps around a lineage or *ordu* camp, plus permanent walled *baliq* trade-route capitals (`palace` Ordu Pavilion, `market` Horse Market, `racecourse` Naadam Track, `caravanserai`, `shrine`; Bemmann et al. 2010; Allsen 1997).
+  11. `west-african`: Rural compound clusters scaling up to radial Yoruba/Benin *aafin* palace + *oja* market nexus enclosed by *eredo*/*birni* linear earthworks and Sudano-Sahelian *toron* adobe towns (`palace`, `citadel` Birni Earthwork, `temple` Adobe Sanctuary, `theater` Griot Praise-Court, `caravanserai`, `market`; Mabogunje 1962; Prussin 1986; Connah 2015).
+  12. `east-southern-african`: Stone cattle kraals scaling up to curvilinear unmortared granite *dzimbabwe* royal enclosures + coastal Swahili coral-rag *mitaa* merchant ports (`palace` Great Stone Enclosure, `harbor` Swahili Dhow Quay, `waterworks` Cistern; Pikirayi 2001; Wynne-Jones & Fleisher 2016).
+  13. `mississippian`: Riparian hamlets scaling up to flat-topped earthen *platform-mound* pyramids around swept cardinal Grand Plazas, solar *woodhenge* circles, and bastioned palisades (`temple` Platform Mound, `town-hall` Council Hall, `observatory` Woodhenge, `arena` Chunkey Yard, `granary`; Pauketat 2004; Birch 2012).
+  14. `puebloan`: Unit-pueblo canyon clusters scaling up to contiguous terraced sandstone/adobe *great-house* roomblocks framing plazas with subterranean *kiva* / Great Kiva chambers and Chacoan roads (`temple` Great Kiva, `palace` Great House, `waterworks` Check-Dam Cistern; Lekson 1986; Fowles 2013).
+  15. `central-mexican`: Orthogonal *calpulli* courtyard towns scaling up to astronomical axial avenues, walled *coatepantli* Sacred Precincts (`temple` Twin-Shrine Teocalli, `arena` Tlachtli Ball-Court, `bathhouse` Temazcal, `university` Calmecac, `market` Tianquiztli), and wetland *chinampa* canal belts where lakes/wetlands exist (omitted on arid highland sites) (M.E. Smith 2007; Calnek 1972; Millon 1973).
+  16. `maya`: Unwalled across all tiers — low-density agro-urban forest-garden *solar* patio groups linked by raised white-stucco *sacbeob* between polycentric limestone plazas (`temple` Triadic Pyramid, `palace` Central Acropolis, `arena` Pitz Ball-Court, `observatory` E-Group, `waterworks` Karst Aguada Reservoirs; Canuto et al. 2018; Isendahl & Fletcher 2013).
+  17. `andean`: Terrace farming ayllu clusters scaling up to modular ashlar *kancha* courtyard blocks around trapezoidal plazas with stepped *ushnu* platforms, *kallanka* halls & breezy hillside *qullqa* storehouses (`plaza` Haukaypata & Ushnu, `town-hall` Kallanka, `granary` Qullqa; Gasparini & Margolies 1980; Moore 1996).
+  18. `polynesian`: Unwalled across all tiers — ridge-to-reef *ahupuaʻa* coastal-valley garden & taro dispersal anchored by stone *marae*/*heiau* platforms, coastal *halau* canoe sheds, and slope *hōlua* courses (`temple` Marae/Heiau, `harbor` Halau Canoe Sheds, `racecourse` Hōlua Slope; Kirch 2000, 2010; Green 1986).
+  19. `subterranean-hold` *(Fantasy)*: Mountain/bluff-anchored delves (Dwarven *Khazad*, Norse *Svartálfar*, rock-hewn *Ellora*): fortified Surface Bastion Gatehouse, light-well shaft courts, and dashed subterranean vaulted forge/hall arteries extending into highland cliff terrain (`temple` Ancestral Greatvault Temple, `waterworks` Deep Sump Cistern).
+  20. `hillside-burrow` *(Fantasy)*: Unwalled communal extended-family *smial* turf burrows hugging gentle terrain contours around shared Shire greens, inns, and garden plots (`plaza` Shire Party Field, `granary` Hillside Root-Cellars).
+  21. `sylvan-canopy` *(Fantasy)*: Unwalled arboreal tree-platforms and living-root bridges threading intact forest canopy around a Heart-Glade Basin (Sylvan Elves, *Yaksha* banyan groves, *Kodama* sacred woods).
+  22. `xianxia-celestial` *(Fantasy — East Asian Mythic)*: Crag-top Daoist *Xian* sect pavilions perched across steep peaks connected by narrow chasm bridges around circular *Bagua* array terraces.
+  23. `naga-amphibious` *(Fantasy — South/SE Asian & West African Mythic)*: Shoreline- and wetland-straddling lotus/coral courts (*Nāga* / *Ryūgū-jō* / *Olokun*) with submerged tidal channels extending across land–water boundaries (`palace` Pearl-Reef Palace, `harbor` Submerged Tidal Pens).
+  24. `cyclopean-primordial` *(Fantasy — MENA / Vedic / Nordic Mythic)*: Overscaled (`3x–4x` footprint) octagonal basalt/brass monolith avenues and astral obelisk rings (Djinn *Iram*, *Asura* Lanka, *Jötunn* citadels).
+  25. `insectoid-hive` *(Fantasy — Insectoid)*: Eusocial chitin-resin spires, Voronoi brood-cell hexagons, fungus-garden silos, and waggle-dance pheromone plazas scaling from fortified ring-mounds to concentric brood cathedrals.
+  26. `living-flora` *(Fantasy — Plant-Based)*: Bio-grown phyllotactic spiral seed/bloom chambers linked by vascular leaf-vein avenues, sap-basins, mycelial council nodes, and living ironwood thorn perimeters in cities.
+  27. `clockwork-automaton` *(Fantasy — Modron / Automaton)*: Robotic, hyper-geometric prime-gear concentric rings, exact radial vectors, interlocking brass-lattice walls, standardized uniform wards, and subterranean mainspring conduit layers (`palace` Prime Directive Core, `temple` Prime Clockwork Cathedral, `plaza` Central Gear-Hub Concourse; Mayr 1986; Price 1974).
+- **Primary Polity Culture Majority Rule:** Culture generation pulls from the combined historical + fantasy pool matched to geography; states anchor capitals in distinct heartlands, pay foreign-culture border expansion costs, and strictly maintain a `> 50%` majority of claimed land for `polity.dominantCultureId` while allowing border minorities.
+- **Magic-punk is not an architectural style.** Magic shows up through institutions (`arcane-spire`, `skyport`, `teleportation-circle`) and world transport technology (§10.7), which any culture can have.
+- **Settlement Scale & Site-Feature Adaptation Rules:**
+  - Every architectural grammar scales across 4 `SETTLEMENT_SCALE_BANDS` (`village` `<2.5k`, `town` `2.5k–10k`, `city` `10k–28k`, `metropolis` `28k+`, via `resolveSettlementScaleBand`) and respects `resolveStyleDefaultWallTopology` — villages are unwalled across all 27 styles; `maya`, `polynesian`, `hillside-burrow`, `sylvan-canopy`, and `naga-amphibious` remain unwalled even as metropolises; peaceful non-seat towns default to unwalled in most styles.
+  - Waterworks, maritime yards, and topographic morphology gate on `terrainFeatures`, `waterFeatures`, and `Biome` (e.g., *chinampas* only when `canals`/`wetland`; *aguadas*/*stepwells*/*qanats* matched to rainfall & bluffs; harbors/boathouses only on coasts/rivers).
 - Each style defines, for Sub-project 2 street synthesis:
   - its ward list and per-ward placement scoring (distance to centre, plaza, wall, water, etc.);
-  - its street-network pattern (e.g., oriented grid, axial symmetry, radial/concentric, organic terrain-following, hierarchical dead-end tree);
-  - its signature institutions. This requires new `InstitutionKind` values (e.g., amphitheater, aqueduct, bathhouse, ziggurat, pagoda, ball court, marae).
-- **Style rules are written in-house from published academic models**, because no off-the-shelf generator covers these styles. Examples: shape grammars for Islamic medina layouts, Vitruvian/castrum grid studies, Chang'an axial planning, and Mesoamerican ceremonial-centre studies. Each style's rules must cite their sources in code or docs.
-- **Nomadic** settlements render as seasonal camps and caravan grounds, with a permanent market town where they trade, rather than fixed walled towns. (Default; open to revision.)
+  - its street-network pattern and tile-anchoring rules (incoming route snapping, shoreline/river conformance, elevation contour behavior);
+  - its normalized signature `InstitutionKind` rules and localized names across all 5 domains (`civic`, `military`, `religious`, `education`, `commercial`).
+- **Style rules are written in-house from published academic and mythic/architectural models**, because no off-the-shelf generator covers all 27 traditions. Each style's rules must cite their sources in code or docs.
+- **Nomadic** settlements render as seasonal camps and caravan grounds, with a permanent market town or inner *baliq* ward-wall only for trade hubs / capitals. (Default; open to revision.)
 
 ### 10.4 Languages & Naming (FMG parity)
-- A library of **namebases**: real-world-inspired and fantasy word lists. Each culture is assigned one, and its stems are user-editable.
+- A library of **40 namebases**: curated ancient (`sanskrit`, `ancient-hebrew`, `classical-arabic`, `classical-greek`, `classical-latin`, `akkadian-sumerian`, `ancient-egyptian`, `classical-nahuatl`, `classic-mayan`, `imperial-quechua`, etc.), global historical, and Tolkien/classic fantasy (`sylvan-elven`, `high-elvish`, `khuzdul-dwarven`, `black-orcish`, `draconic`, `shire-halfling`, `goblinoid`, `underdark-drow`, `giant-jotun`, `celestial-empyrean`, `infernal-abyssal`, `axiomatic-modron`, `xianxia-immortal`, `abyssal-naga`, `primordial-titan`, `chitin-hive`, `verdant-flora`) word lists. Each culture is assigned one, and its stems are user-editable.
 - Names are generated with **Markov syllable chains** per namebase, with per-base minimum/maximum length and allowed repeated letters.
 - Per-namebase **state-name suffix rules** (e.g., "-tlan", "-guk", "-land", default "-ia") plus **government-form titles** (Kingdom, Khaganate, Most Serene Republic, etc.).
 - The local namebase is used for burgs, states, rivers, provinces, points of interest, and supreme deities. Lesser deities use FMG-style templates.
@@ -592,9 +616,10 @@ These requirements extend the spec above. They will be divided into implementati
 - Commodity-driven institutions (e.g., granaries, warehouses for top producers) and commodity wealth in `settlement-ontology.ts`.
 
 **New requirements (building on the above):**
-- **Demand side.** Settlements consume goods based on population and wealth, giving a surplus or deficit per good. Today only production is scored. Extend the goods list beyond the current five where useful (e.g., stone, fish, salt, wool).
-- **Goods-flow trade routes.** Goods flow from surplus to deficit over the existing King's Road, river and sea network plus the cost of new road. Where flow volume justifies it, a road is added or upgraded. This replaces the current "strategic commodity town" flag with a volume-driven rule, and the resulting traffic sets `Route.traffic.trade`.
-- **Trade throughput feeds the economy.** Throughput drives each settlement's `prosperity`, `wealthShares`, `sectors`, institutions (customs houses, warehouses, caravanserais, markets) and wards. Break-of-bulk points (ports, confluences, crossings, junctions) grow richer and larger.
+- **Extended raw & manufactured trade goods (`TRADE_GOODS`, `TRADE_GOOD_SPECS`).** Expand beyond the initial five raw commodities to **9 raw commodities** (`grain`, `fish`, `livestock`, `salt`, `timber`, `stone`, `ore`, `wool`, `spices`) and **7 period-authentic manufactured goods** (`textiles`, `metalware`, `pottery`, `leatherwork`, `spirits`, `glassware`, `paper`). Each good declares its raw-input dependencies (`inputs`), `primarySector`, and `valueToWeight` tier (`bulk | medium | high`), linking rural extraction to urban workshops (`manufactory`, `guildhall`).
+- **Demand side.** Settlements consume both raw inputs and finished goods based on population, wealth, and artisan/workshop sectors, giving a per-good `production`, `demand`, and `surplusDeficit`. Today only production is scored.
+- **Goods-flow trade routes.** Goods flow from surplus to deficit over the existing King's Road, river and sea network plus the cost of new road (with higher value-to-weight manufactured goods justifying longer-distance caravan and sea exchange). Where flow volume justifies it, a road is added or upgraded. This replaces the current "strategic commodity town" flag with a volume-driven rule, and the resulting traffic sets `Route.traffic.trade`.
+- **Trade throughput feeds the economy.** Throughput (`economy.tradeThroughput`) drives each settlement's `prosperity`, `wealthShares`, `sectors`, institutions (`customs-house`, `warehouse`, `caravanserai`, `market`, `manufactory`, `guildhall`) and wards. Break-of-bulk points (ports, confluences, crossings, junctions) grow richer and larger.
 - **Iteration.** Settlement placement, King's Roads, economy and trade routes iterate a small fixed number of passes so that trade-driven growth can feed back into demand and routes. This revises §5 Stage 5.
 
 ### 10.7 Transport Technology (World-Level)
@@ -612,27 +637,48 @@ These requirements extend the spec above. They will be divided into implementati
 - Armoria-style coats of arms per state (tinctures, ordinaries, charges, shield shapes by culture).
 - Burgs inherit from their state's arms, with a kinship factor.
 
-### 10.10 Data Model Additions (Sketch)
-Illustrative only; final shapes are the builder's call within §4's authoritative-state and `pinned` contracts.
+### 10.10 Data Model Additions (Implemented in Wave 0; POI & Heraldry Deferred to Wave 4)
+Final shapes in `@fantasy-maps/core` within §4's authoritative-state and `pinned` contracts (`PointOfInterest` from §10.8 and `CoatOfArms` from §10.9 are non-blocking and deferred to **Wave 4**):
 ```ts
 // WorldCells additions
-cultureId: Uint16Array;
+cultureId: Uint16Array; // + PIN_CULTURE = 1 << 4
 
-// New entities
+// New entities (Wave 0 + Wave 1 pre-fanout fantasy styles)
+type ArchitecturalStyle =
+  | 'greco-roman' | 'medieval-european' | 'norse-scandinavian' | 'eastern-slavic'
+  | 'islamic-persianate' | 'egyptian-mesopotamian' | 'south-asian' | 'southeast-asian'
+  | 'east-asian' | 'nomadic' | 'west-african' | 'east-southern-african'
+  | 'mississippian' | 'puebloan' | 'central-mexican' | 'maya' | 'andean' | 'polynesian'
+  | 'subterranean-hold' | 'hillside-burrow' | 'sylvan-canopy' | 'xianxia-celestial'
+  | 'naga-amphibious' | 'cyclopean-primordial' | 'insectoid-hive' | 'living-flora'
+  | 'clockwork-automaton';
+type SettlementScaleBand = 'village' | 'town' | 'city' | 'metropolis';
+type WallMaterial = 'none' | 'palisade' | 'earthwork' | 'mudbrick' | 'dry-stone' | 'ashlar-masonry' | 'roomblock-perimeter' | 'chitin-resin' | 'living-thorn' | 'brass-lattice';
+type TradeGood =
+  | 'grain' | 'fish' | 'livestock' | 'salt' | 'timber' | 'stone' | 'ore' | 'wool' | 'spices'
+  | 'textiles' | 'metalware' | 'pottery' | 'leatherwork' | 'spirits' | 'glassware' | 'paper';
 interface Culture { id; name; namebaseId; architecturalStyle; cultureType; expansionism; colorHex; originCellId; pinned }
-interface Religion { id; name; form; deities; centerSettlementId; expansionism; colorHex; isCult; pinned }
-interface Namebase { id; name; words: string[]; minLength; maxLength; repeatableLetters; stateSuffixRules }
-interface PointOfInterest { id; kind; name; lon; lat; cellId; generated: boolean; pinned }
+interface Religion { id; name; form; deities; centerSettlementId; originCultureId?; expansionism; colorHex; isCult; pinned }
+interface Namebase { id; name; architecturalStyleHint?; words: string[]; minLength; maxLength; repeatableLetters; stateSuffixRules; regimeTitles; pinned? }
 
 // Polity additions
-dominantCultureId; stateReligionId; coatOfArms?
+dominantCultureId: number; stateReligionId: number | null;
 
-// Settlement additions
-cultureId; religionShares: Record<religionId, number>; // sums to 1.0
-techLevel (derived from institutions)
+// Settlement additions & pure scale/label/tech helpers
+cultureId: number;
+religionShares: Record<number, number>; // sums to 1.0 when populated
+economy: { prosperity; inequality; wealthShares; sectors; production; demand; surplusDeficit; tradeThroughput };
+computeSettlementTechLevel(institutions): 'agrarian' | 'craft-guild' | 'scholarly' | 'arcane' | 'industrial' | 'aeronautical' | 'arcane-nexus';
+resolveSettlementScaleBand(population, administrativeTier?): SettlementScaleBand;
+resolveStyleDefaultWallTopology(style, scaleBand, options?): WallTopology;
+resolveInstitutionLabel(kind, architecturalStyle, scale?): string; // maps 48 normalized functional kinds to culture- & scale-accurate labels
 
 // WorldGenerationParams additions
-polityCount; settlementCount: number | 'auto'; transportTech: { rail; airship; teleportation }
+polityCount: number; settlementCount: number | 'auto'; transportTech: { rail: boolean; airship: boolean; teleportation: boolean };
+
+// Deferred to Wave 4 (non-blocking)
+// interface PointOfInterest { id; kind; name; lon; lat; cellId; generated: boolean; pinned }
+// CoatOfArms on Polity / Settlement
 ```
 
 ### 10.11 Testing Additions
