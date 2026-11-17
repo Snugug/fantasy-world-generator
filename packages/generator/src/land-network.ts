@@ -86,8 +86,10 @@ export function halfEdgeGrade(state: WorldState, u: number, v: number, halfEdgeI
 }
 
 /**
- * Per-metre travel cost for a trail stepping from `u` into `v`. Never Infinity on dry land.
- * `context.roadGraph` enables the reuse discount; `context.goalCell` is exempt from the summit factor.
+ * Per-metre travel cost for a trail stepping from `u` into `v`. Never Infinity on dry land unless
+ * `context.forbidIceAndSummits` is set, which forbids stepping into an ice or summit (peakClass 4)
+ * cell other than the goal. `context.roadGraph` enables the reuse discount; `context.goalCell` is
+ * exempt from the summit factor and from the ban.
  */
 export function trailCostPerMeter(
   state: WorldState,
@@ -95,10 +97,17 @@ export function trailCostPerMeter(
   v: number,
   halfEdgeIndex: number,
   riverThreshold: number,
-  context: { roadGraph?: PlanarRoadGraphState; goalCell?: number } = {},
+  context: { roadGraph?: PlanarRoadGraphState; goalCell?: number; forbidIceAndSummits?: boolean } = {},
 ): number {
   const { cells } = state;
   const spatial = getRouteSpatialCache(state);
+  if (
+    context.forbidIceAndSummits &&
+    v !== context.goalCell &&
+    (cells.biomeId[v] === ICE_BIOME || spatial.peakClass[v] === 4)
+  ) {
+    return Infinity;
+  }
   const grade = halfEdgeGrade(state, u, v, halfEdgeIndex);
   const effElev = spatial.halfEdgeEffElev[halfEdgeIndex]!;
   const biomeId = cells.biomeId[v]!;
@@ -283,19 +292,24 @@ export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNe
 
   const scratch: RouteSearchScratch = createRouteSearchScratch(mesh.cellCount);
 
-  const tryLink = (from: Settlement, to: Settlement): boolean => {
-    const goalCell = to.cellId;
-    const context = { roadGraph, goalCell };
-    const spatial = getRouteSpatialCache(state);
-    const found = findMeshPath(
+  const spatial = getRouteSpatialCache(state);
+  const pathTrail = (from: Settlement, to: Settlement, forbidIceAndSummits: boolean) => {
+    const context = { roadGraph, goalCell: to.cellId, forbidIceAndSummits };
+    return findMeshPath(
       state,
       from.cellId,
-      goalCell,
+      to.cellId,
       roadGraph,
       (u, v, i) =>
         trailCostPerMeter(state, u, v, i, riverThreshold, context) * spatial.halfEdgeDistMeters[i]!,
       { minCostPerMeter: TRAIL_REUSE_FACTOR, scratch },
     );
+  };
+
+  // Phase 1 keeps off ice and summit cells; phase 2 (finite costs) runs only when no such path
+  // exists in the network, whether terrain or the no-crossing rule is what blocks phase 1.
+  const tryLink = (from: Settlement, to: Settlement): boolean => {
+    const found = pathTrail(from, to, true) ?? pathTrail(from, to, false);
     if (!found) return false;
     roadGraph.addPath(found.path);
     for (let i = 0; i < found.path.length - 1; i++) {

@@ -11,6 +11,7 @@ import {
   computeDryLandComponents,
   findMeshPath,
   getRouteSpatialCache,
+  hasDryCellCrossing,
   isDryLandCell,
   riverThresholdFor,
   roadEdgeKey,
@@ -22,6 +23,7 @@ import {
   halfEdgeGrade,
   type LandNetwork,
 } from '../src/land-network.js';
+import { findNearestCell } from '../src/voronoi-geom.js';
 
 function nodeNx(state: WorldState): Float64Array {
   const out = new Float64Array(state.mesh.cellCount);
@@ -128,9 +130,13 @@ function isIceOrSummit(state: WorldState, c: number): boolean {
   return isIce(state, c) || getRouteSpatialCache(state).peakClass[c] === 4;
 }
 
-/** BFS over dry mesh neighbours that never enters an ice or summit cell (endpoints exempt). */
+/**
+ * BFS over dry mesh neighbours with a dry crossing (the steps `findMeshPath` allows) that never
+ * enters an ice or summit cell (endpoints exempt). Planarity is not modelled.
+ */
 function hasPathAvoidingIceAndSummits(state: WorldState, from: number, to: number): boolean {
   const { mesh } = state;
+  const noSettlements = new Map<number, Settlement>();
   const seen = new Uint8Array(mesh.cellCount);
   seen[from] = 1;
   const queue = [from];
@@ -141,9 +147,24 @@ function hasPathAvoidingIceAndSummits(state: WorldState, from: number, to: numbe
       const nb = mesh.cellNeighborIds[i]!;
       if (seen[nb] || !isDryLandCell(state, nb)) continue;
       if (nb !== to && isIceOrSummit(state, nb)) continue;
+      if (!hasDryCellCrossing(state, c, nb, noSettlements)) continue;
       seen[nb] = 1;
       queue.push(nb);
     }
+  }
+  return false;
+}
+
+/** True when the straight lon/lat line between two cells passes over an ice or summit cell. */
+function straightLineHitsIceOrSummit(state: WorldState, a: number, b: number): boolean {
+  const { mesh } = state;
+  let hint = a;
+  for (let k = 1; k < 50; k++) {
+    const t = k / 50;
+    const lon = mesh.cellLon[a]! + (mesh.cellLon[b]! - mesh.cellLon[a]!) * t;
+    const lat = mesh.cellLat[a]! + (mesh.cellLat[b]! - mesh.cellLat[a]!) * t;
+    hint = findNearestCell(mesh, lon, lat, hint);
+    if (hint !== a && hint !== b && isIceOrSummit(state, hint)) return true;
   }
   return false;
 }
@@ -250,6 +271,34 @@ describe('land-network trail web', () => {
 });
 
 describe('land-network edge cases', () => {
+  it('case (a): on a frozen world, trails that cross ice or summits have no way round them', () => {
+    const state = generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -5 });
+    const net = buildTrailWeb(state, riverThresholdFor(state));
+    const crossing = net.links.filter((l) => l.cells.slice(1, -1).some((c) => isIceOrSummit(state, c)));
+    expect(crossing.length).toBeGreaterThan(0);
+    for (const link of crossing) {
+      expect(
+        hasPathAvoidingIceAndSummits(state, link.cells[0]!, link.cells.at(-1)!),
+        `link ${link.id}`,
+      ).toBe(false);
+    }
+  }, 300_000);
+
+  it('case (b): trails go round ice and summit cells that lie on the straight line between settlements', () => {
+    const state = generateWorld({ worldSeed: 2026, template: 'pangea' });
+    const net = buildTrailWeb(state, riverThresholdFor(state));
+    const blockedLine = net.links.filter((l) =>
+      straightLineHitsIceOrSummit(state, l.cells[0]!, l.cells.at(-1)!),
+    );
+    const avoidable = blockedLine.filter((l) =>
+      hasPathAvoidingIceAndSummits(state, l.cells[0]!, l.cells.at(-1)!),
+    );
+    expect(avoidable.length).toBeGreaterThan(0);
+    for (const link of avoidable) {
+      expect(link.cells.slice(1, -1).some((c) => isIceOrSummit(state, c)), `link ${link.id}`).toBe(false);
+    }
+  }, 300_000);
+
   it('gives a lone-island settlement no link', () => {
     const state = generateWorld({ worldSeed: 1, template: 'shattered' });
     const lone = settlementsByLandmass(state).filter((g) => g.length === 1).map((g) => g[0]!.id);
