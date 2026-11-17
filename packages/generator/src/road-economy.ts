@@ -556,6 +556,8 @@ export function runRoadEconomy(
   const base = computeBasePopulations(state);
   const borderPairs = borderingCapitalPairs(state);
   const linksById = [...net.links].sort((a, b) => a.id - b.id);
+  // Link end points never change (an upgrade moves a link's cells, not its settlements).
+  const neighbourPairs = linksById.map((l) => [l.fromSettlementId, l.toSettlementId] as const);
 
   const population = new Map<number, number>();
   for (const s of settlements) population.set(s.id, s.pinned ? s.population : base.get(s.id)!);
@@ -584,7 +586,7 @@ export function runRoadEconomy(
     let transport = transportFor();
     const matrix = settlementCostMatrix(transport.graph, settlementIds);
     const index = new Map(settlementIds.map((id, i) => [id, i]));
-    pairs = buildDemand(econ, (a, b) => matrix[index.get(a)!]![index.get(b)!]!, borderPairs);
+    pairs = buildDemand(econ, (a, b) => matrix[index.get(a)!]![index.get(b)!]!, borderPairs, neighbourPairs);
     let assignment = assignTraffic(transport.graph, pairs);
 
     // Cart roads: heaviest links first, each applied at once so later searches see it.

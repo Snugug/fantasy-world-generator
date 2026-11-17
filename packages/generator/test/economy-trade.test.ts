@@ -45,6 +45,9 @@ import {
   settlementCostMatrix,
   BORDER_CAPITAL_TONNES_PER_CAPITA,
   MARKET_TONNES_PER_CAPITA,
+  MODE_COST_PER_TONNE_KM,
+  PORT_TRANSFER_COST,
+  NEIGHBOUR_TONNES_PER_CAPITA,
   STATE_TIER_MULT,
   STATE_TONNES_PER_CAPITA,
   type DemandPair,
@@ -158,15 +161,30 @@ describe('transport graph, demand and traffic', () => {
     const r = assignTraffic(graph, pairs);
     expect(r.edgeTraffic[0]!.goods).toBe(0);
     expect(r.edgeTraffic[1]!.goods).toBe(1000);
-    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(16, 6);
+    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(200 * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
   });
-  it('charges a transfer when changing between land and water', () => {
+  it('a short coastal hop goes by land and a long one by sea, under the same constants', () => {
+    // Break-even trail length: L = 2 * PORT_TRANSFER_COST / (trail - sea), with sea and trail the same length.
+    const breakEven = (2 * PORT_TRANSFER_COST) / (MODE_COST_PER_TONNE_KM.trail - MODE_COST_PER_TONNE_KM.sea);
+    for (const [km, byLand] of [[breakEven * 0.5, true], [breakEven * 2, false]] as const) {
+      const graph = g(2, [
+        { a: 0, b: 1, lengthKm: km, mode: 'trail' },
+        { a: 0, b: 1, lengthKm: km, mode: 'sea' },
+      ]);
+      const r = assignTraffic(graph, [{ fromId: 1, toId: 2, tonnes: 100, cls: 'market' }]);
+      expect(r.edgeTraffic[0]!.market, `${km} km`).toBe(byLand ? 100 : 0);
+      expect(r.edgeTraffic[1]!.market, `${km} km`).toBe(byLand ? 0 : 100);
+      const cost = settlementCostMatrix(graph, [1, 2])[0]![1]!;
+      expect(cost).toBeCloseTo(byLand ? km : km * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
+    }
+  });
+  it('charges a transfer at every boundary between land and water, including both ends', () => {
     const graph = g(3, [
       { a: 0, b: 1, lengthKm: 10, mode: 'trail' },
       { a: 1, b: 2, lengthKm: 100, mode: 'sea' },
     ]);
     const m = settlementCostMatrix(graph, [1, 2, 3]);
-    expect(m[0]![2]).toBeCloseTo(10 * 1 + 40 + 100 * 0.08, 6);
+    expect(m[0]![2]).toBeCloseTo(10 * MODE_COST_PER_TONNE_KM.trail + PORT_TRANSFER_COST + 100 * MODE_COST_PER_TONNE_KM.sea + PORT_TRANSFER_COST, 6);
     expect(m[0]![2]).toBeCloseTo(m[2]![0]!, 6);
   });
   it('ships a good cheapest-first and never beyond its reach', () => {
@@ -262,6 +280,18 @@ describe('transport graph, demand and traffic', () => {
     expect(state).toContainEqual({ fromId: 1, toId: 5, tonnes: BORDER_CAPITAL_TONNES_PER_CAPITA * 30_000, cls: 'state' });
     expect(state.some((p) => p.fromId === 1 && p.toId !== 5)).toBe(false);
     expect(state.some((p) => p.fromId === 5 && p.toId !== 1)).toBe(false);
+  });
+  it('every neighbour pair trades market tonnage in proportion to the smaller population, once per pair', () => {
+    const s = [econ(1, {}, 'none', 800), econ(2, {}, 'none', 1_500), econ(3, {}, 'municipal', 4_000), econ(4, {}, 'none', 600)];
+    const cost = (a: number, b: number) => (a === 4 || b === 4 ? Number.POSITIVE_INFINITY : Math.abs(a - b) * 10);
+    const market = buildDemand(s, cost, [], [[2, 1], [1, 2], [2, 3], [3, 4], [1, 99]]).filter((p) => p.cls === 'market');
+    expect(market).toEqual([
+      { fromId: 1, toId: 3, tonnes: MARKET_TONNES_PER_CAPITA * 800, cls: 'market' },
+      { fromId: 2, toId: 3, tonnes: MARKET_TONNES_PER_CAPITA * 1_500, cls: 'market' },
+      { fromId: 1, toId: 2, tonnes: NEIGHBOUR_TONNES_PER_CAPITA * 800, cls: 'market' },
+      { fromId: 2, toId: 3, tonnes: NEIGHBOUR_TONNES_PER_CAPITA * 1_500, cls: 'market' },
+    ]);
+    expect(NEIGHBOUR_TONNES_PER_CAPITA).toBeGreaterThan(0);
   });
   it('market pairing skips unreachable partners', () => {
     const s = [econ(1, {}, 'provincial', 10_000), econ(2, {}, 'provincial', 10_000), econ(3, {}, 'none', 500)];
