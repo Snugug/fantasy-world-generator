@@ -546,3 +546,101 @@ export function assignTraffic(graph: TransportGraph, pairs: readonly DemandPair[
   }
   return { edgeTraffic, throughput, arrivals };
 }
+
+// ---- Upgrade arithmetic and paving budgets ----
+
+/** Paving weights state traffic this many times over, since the state moves what it must move. */
+export const STATE_TRAFFIC_PREMIUM = 8;
+/** Paving budget in cost units per (person x prosperity). */
+export const PAVING_BUDGET_PER_CAPITA = 10;
+
+export interface UpgradeCandidate {
+  linkId: number;
+  tier: 'unpaved-road' | 'paved-road';
+  /** Yearly: weighted traffic x current travel cost. */
+  statusQuoCost: number;
+  /** Yearly: weighted traffic x travel cost on the new line. */
+  newTravelCost: number;
+  /** Yearly build and upkeep, keyed by polityId (0 = unclaimed). */
+  buildCostByPolity: Map<number, number>;
+}
+export interface UpgradeDecision extends UpgradeCandidate {
+  built: boolean;
+  reason: 'pays' | 'does-not-pay' | 'no-budget' | 'unclaimed-land';
+}
+
+/** Weighted tonnes used in benefit: paved counts state traffic x STATE_TRAFFIC_PREMIUM. */
+export function weightedTraffic(t: TrafficByClass, tier: 'unpaved-road' | 'paved-road'): number {
+  return t.market + t.goods + t.state * (tier === 'paved-road' ? STATE_TRAFFIC_PREMIUM : 1);
+}
+
+function totalBuildCost(c: UpgradeCandidate): number {
+  let sum = 0;
+  for (const v of c.buildCostByPolity.values()) sum += v;
+  return sum;
+}
+function benefitOf(c: UpgradeCandidate): number {
+  return c.statusQuoCost - c.newTravelCost;
+}
+
+/** Cart roads: built iff statusQuoCost - newTravelCost >= total build cost. */
+export function decideCartUpgrades(cands: readonly UpgradeCandidate[]): UpgradeDecision[] {
+  return cands.map((c) =>
+    benefitOf(c) >= totalBuildCost(c)
+      ? { ...c, built: true, reason: 'pays' as const }
+      : { ...c, built: false, reason: 'does-not-pay' as const },
+  );
+}
+
+/**
+ * Paved: must pay as above; then funded in descending benefit / cost (ties by linkId), each polity
+ * paying its own share; built only if every polity on it can pay. Any cost on polity 0 is
+ * 'unclaimed-land'. Budgets are decremented in place. Decisions are returned in input order.
+ */
+export function decidePavedUpgrades(
+  cands: readonly UpgradeCandidate[],
+  budget: Map<number, number>,
+): UpgradeDecision[] {
+  const decisions: UpgradeDecision[] = cands.map((c) => ({ ...c, built: false, reason: 'does-not-pay' as const }));
+  const ratio = (c: UpgradeCandidate): number => {
+    const cost = totalBuildCost(c);
+    const benefit = benefitOf(c);
+    return cost > 0 ? benefit / cost : benefit > 0 ? Number.POSITIVE_INFINITY : 0;
+  };
+  const order = cands
+    .map((c, i) => ({ i, linkId: c.linkId, r: ratio(c) }))
+    .sort((a, b) => (a.r === b.r ? a.linkId - b.linkId || a.i - b.i : b.r > a.r ? 1 : -1));
+  for (const { i } of order) {
+    const c = cands[i]!;
+    const d = decisions[i]!;
+    if (benefitOf(c) < totalBuildCost(c)) continue;
+    if (c.buildCostByPolity.has(0)) {
+      d.reason = 'unclaimed-land';
+      continue;
+    }
+    const shares = [...c.buildCostByPolity.entries()].sort((a, b) => a[0] - b[0]);
+    if (shares.some(([id, v]) => (budget.get(id) ?? 0) < v)) {
+      d.reason = 'no-budget';
+      continue;
+    }
+    for (const [id, v] of shares) budget.set(id, (budget.get(id) ?? 0) - v);
+    d.built = true;
+    d.reason = 'pays';
+  }
+  return decisions;
+}
+
+/** Paving budget per polity: PAVING_BUDGET_PER_CAPITA x sum(population x prosperity). Polity 0 gets none. */
+export function pavingBudgets(
+  settlements: readonly EconSettlement[],
+  prosperity: ReadonlyMap<number, number>,
+): Map<number, number> {
+  const sums = new Map<number, number>();
+  for (const s of settlements) {
+    if (s.polityId === 0) continue;
+    sums.set(s.polityId, (sums.get(s.polityId) ?? 0) + s.population * (prosperity.get(s.id) ?? DEFAULT_PROSPERITY));
+  }
+  const out = new Map<number, number>();
+  for (const [id, sum] of sums) out.set(id, PAVING_BUDGET_PER_CAPITA * sum);
+  return out;
+}

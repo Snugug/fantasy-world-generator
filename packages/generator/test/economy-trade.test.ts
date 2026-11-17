@@ -12,6 +12,12 @@ import {
   TONNES_PER_WORKSHOP_WORKER,
   WORKSHOP_SHARE,
   assignTraffic,
+  decideCartUpgrades,
+  decidePavedUpgrades,
+  pavingBudgets,
+  weightedTraffic,
+  PAVING_BUDGET_PER_CAPITA,
+  type UpgradeCandidate,
   buildDemand,
   settlementCostMatrix,
   BORDER_CAPITAL_TONNES_PER_CAPITA,
@@ -239,5 +245,86 @@ describe('transport graph, demand and traffic', () => {
     const cost = (a: number, b: number) => (a === 3 && b === 2 ? 70 : Number.POSITIVE_INFINITY);
     const m = buildDemand(s, cost, []).filter((p) => p.cls === 'market');
     expect(m).toEqual([{ fromId: 3, toId: 2, tonnes: MARKET_TONNES_PER_CAPITA * 500, cls: 'market' }]);
+  });
+});
+
+describe('upgrade arithmetic and paving budgets', () => {
+  const cart = (saving: number, build: number): UpgradeCandidate => ({
+    linkId: 1,
+    tier: 'unpaved-road',
+    statusQuoCost: 1000,
+    newTravelCost: 1000 - saving,
+    buildCostByPolity: new Map([[1, build]]),
+  });
+  const paved = (linkId: number, benefit: number, build: Map<number, number>): UpgradeCandidate => ({
+    linkId,
+    tier: 'paved-road',
+    statusQuoCost: 10_000,
+    newTravelCost: 10_000 - benefit,
+    buildCostByPolity: build,
+  });
+  it('upgrades exactly when the saving covers the build cost', () => {
+    expect(decideCartUpgrades([cart(400, 400)])[0]!.built).toBe(true);
+    expect(decideCartUpgrades([cart(399, 400)])[0]).toMatchObject({ built: false, reason: 'does-not-pay' });
+  });
+  it('a polity with no budget paves nothing', () => {
+    const cand = paved(1, 8000, new Map([[1, 500]]));
+    expect(decidePavedUpgrades([cand], new Map([[1, 0]]))[0]).toMatchObject({ built: false, reason: 'no-budget' });
+  });
+  it('funds the best benefit-to-cost ratio first and returns input order', () => {
+    const low = paved(1, 2000, new Map([[1, 400]])); // ratio 5
+    const high = paved(2, 3000, new Map([[1, 300]])); // ratio 10
+    const budget = new Map([[1, 450]]);
+    const out = decidePavedUpgrades([low, high], budget);
+    expect(out.map((d) => d.linkId)).toEqual([1, 2]);
+    expect(out[0]).toMatchObject({ built: false, reason: 'no-budget' });
+    expect(out[1]).toMatchObject({ built: true, reason: 'pays' });
+    expect(budget.get(1)).toBe(150);
+  });
+  it('breaks equal ratios by linkId', () => {
+    const a = paved(7, 2000, new Map([[1, 400]]));
+    const b = paved(3, 2000, new Map([[1, 400]]));
+    const out = decidePavedUpgrades([a, b], new Map([[1, 400]]));
+    expect(out[0]).toMatchObject({ linkId: 7, built: false, reason: 'no-budget' });
+    expect(out[1]).toMatchObject({ linkId: 3, built: true });
+  });
+  it('does not pave unclaimed land', () => {
+    const cand = paved(1, 8000, new Map([[1, 100], [0, 50]]));
+    const budget = new Map([[1, 1000]]);
+    expect(decidePavedUpgrades([cand], budget)[0]).toMatchObject({ built: false, reason: 'unclaimed-land' });
+    expect(budget.get(1)).toBe(1000);
+  });
+  it('a paved candidate that does not pay is rejected before budget checks', () => {
+    const cand = paved(1, 100, new Map([[1, 500]]));
+    expect(decidePavedUpgrades([cand], new Map([[1, 0]]))[0]).toMatchObject({ built: false, reason: 'does-not-pay' });
+  });
+  it('every polity on a link pays its own share, and an unaffordable share blocks the link', () => {
+    const cand = paved(1, 5000, new Map([[1, 100], [2, 300]]));
+    const budget = new Map([[1, 1000], [2, 200]]);
+    expect(decidePavedUpgrades([cand], budget)[0]).toMatchObject({ built: false, reason: 'no-budget' });
+    expect(budget).toEqual(new Map([[1, 1000], [2, 200]]));
+    const budget2 = new Map([[1, 1000], [2, 300]]);
+    expect(decidePavedUpgrades([cand], budget2)[0]).toMatchObject({ built: true, reason: 'pays' });
+    expect(budget2).toEqual(new Map([[1, 900], [2, 0]]));
+  });
+  it('zero-cost candidates with positive benefit are funded first', () => {
+    const free = paved(2, 10, new Map([[1, 0]]));
+    const dear = paved(1, 5000, new Map([[1, 100]]));
+    const out = decidePavedUpgrades([dear, free], new Map([[1, 100]]));
+    expect(out[0]).toMatchObject({ built: true });
+    expect(out[1]).toMatchObject({ built: true });
+  });
+  it('state traffic counts at a premium for paving only', () => {
+    const t = { market: 10, goods: 20, state: 5 };
+    expect(weightedTraffic(t, 'unpaved-road')).toBe(35);
+    expect(weightedTraffic(t, 'paved-road')).toBe(30 + 5 * 8);
+  });
+  it('budgets scale with population times prosperity and skip unclaimed settlements', () => {
+    const s = [econ(1, {}, 'provincial', 1000), econ(2, {}, 'none', 200), econ(3, {}, 'none', 400)];
+    s[1]!.polityId = 1;
+    s[2]!.polityId = 0;
+    const b = pavingBudgets(s, new Map([[1, 1]]));
+    expect(b.get(1)).toBe(PAVING_BUDGET_PER_CAPITA * (1000 * 1 + 200 * DEFAULT_PROSPERITY));
+    expect(b.has(0)).toBe(false);
   });
 });
