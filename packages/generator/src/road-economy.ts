@@ -11,6 +11,7 @@ import {
 } from './land-network.js';
 import {
   MODE_COST_PER_TONNE_KM,
+  SURFACE_CHANGE_COST,
   assignTraffic,
   buildDemand,
   computeBasePopulations,
@@ -48,17 +49,29 @@ import {
 
 /** Demand → assignment → cart upgrades → paved upgrades → growth, this many times (design §6.1). */
 export const ECONOMY_PASSES = 3;
+/**
+ * Paving is a long-lived state investment made on established traffic: the paved step runs only from
+ * this pass index on (ruling 14). Cart upgrades run in every pass.
+ */
+export const FIRST_PAVING_PASS = 1;
 /** An upgrade search may wander at most this many times the link's current length. */
 export const UPGRADE_SEARCH_BOUND_RATIO = 2.5;
 /** Population = base × (1 + min(TRADE_GROWTH_CAP, throughput / (base × TRADE_GROWTH_THROUGHPUT_PER_BASE))). */
 export const TRADE_GROWTH_CAP = 0.9;
 export const TRADE_GROWTH_THROUGHPUT_PER_BASE = 2;
-/** Prosperity = clamp(MIN, MAX, BASE + RANGE × tph / (tph + HALF)), tph = throughput per head. */
+/**
+ * Prosperity follows income per head (ruling 15): clamp(MIN, MAX, BASE + RANGE × iph / (iph + HALF)),
+ * iph = (Σ production[g] × GOOD_VALUE[valueToWeight(g)] + TRADE_MARGIN × throughput) / population.
+ */
 export const PROSPERITY_MIN = 0.18;
 export const PROSPERITY_MAX = 0.98;
 export const PROSPERITY_BASE = 0.3;
 export const PROSPERITY_RANGE = 0.5;
-export const PROSPERITY_HALF_THROUGHPUT_PER_HEAD = 3;
+export const PROSPERITY_HALF_INCOME_PER_HEAD = 3;
+/** Value of a tonne produced, in bulk-tonne units, by value-to-weight class. */
+export const GOOD_VALUE: Readonly<Record<'bulk' | 'medium' | 'high', number>> = { bulk: 1, medium: 3, high: 10 };
+/** Income per tonne of throughput handled (carriage, brokerage, lodging), in bulk-tonne units. */
+export const TRADE_MARGIN = 0.5;
 
 /** Order of land surfaces, lowest first; upgrades only ever raise an edge's rank. */
 export const SURFACE_RANK: Readonly<Record<RoadSurface, number>> = { trail: 0, 'unpaved-road': 1, 'paved-road': 2 };
@@ -113,7 +126,23 @@ function scratchFor(state: WorldState): RouteSearchScratch {
   return s;
 }
 
-/** Length (km) and per-tonne travel cost of a link along its current cells and surfaces. */
+/** Per-tonne break-of-load cost between two consecutive land surfaces (0 when equal). */
+function surfaceChange(a: RoadSurface, b: RoadSurface): number {
+  if (a === b) return 0;
+  return a === 'trail' || b === 'trail' ? SURFACE_CHANGE_COST.trailRoad : SURFACE_CHANGE_COST.cartPaved;
+}
+
+/** Per-tonne break-of-load cost of every surface change along a run of edge surfaces (ruling 13a). */
+export function surfaceChangesPerTonne(surfaces: readonly RoadSurface[]): number {
+  let sum = 0;
+  for (let k = 1; k < surfaces.length; k++) sum += surfaceChange(surfaces[k - 1]!, surfaces[k]!);
+  return sum;
+}
+
+/**
+ * Length (km) and per-tonne travel cost of a link along its current cells and surfaces; `perTonne`
+ * includes the break-of-load cost of each surface change within the link.
+ */
 function linkCurrentCost(
   state: WorldState,
   net: LandNetwork,
@@ -124,17 +153,18 @@ function linkCurrentCost(
   const goal = link.cells[link.cells.length - 1]!;
   let lengthKm = 0;
   let perTonne = 0;
+  const surfaces: RoadSurface[] = [];
   for (let k = 0; k < link.cells.length - 1; k++) {
     const u = link.cells[k]!;
     const v = link.cells[k + 1]!;
     const i = halfEdgeIndex(state, u, v);
     const km = dist[i]! / 1000;
+    const surface = surfaceOf(net, u, v);
+    surfaces.push(surface);
     lengthKm += km;
-    perTonne += perTonneCost(surfaceOf(net, u, v), km, () =>
-      trailTerrainFactor(state, net, u, v, i, riverThreshold, goal),
-    );
+    perTonne += perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal));
   }
-  return { lengthKm, perTonne };
+  return { lengthKm, perTonne: perTonne + surfaceChangesPerTonne(surfaces) };
 }
 
 // ---------------------------------------------------------------------------
@@ -335,34 +365,69 @@ export function findUpgradeLine(
   );
   if (!found) return null;
 
-  const builtEdges: Array<[number, number]> = [];
-  const buildCostByPolity = new Map<number, number>();
-  let newTravelCost = 0;
+  // Two variants of the found line (ruling 13b): the per-edge optimum the search chose, and
+  // build-through, which builds every edge it can. Each pays break-of-load at its surface changes
+  // (ruling 13a); the cheaper total (build + travel + changes) wins, the per-edge optimum on ties.
+  interface EdgeEval {
+    u: number;
+    v: number;
+    surface: RoadSurface;
+    leave: number;
+    build: number;
+    buildCost: number;
+    km: number;
+  }
+  const evals: EdgeEval[] = [];
   for (let k = 0; k < found.path.length - 1; k++) {
     const u = found.path[k]!;
     const v = found.path[k + 1]!;
     const i = halfEdgeIndex(state, u, v);
     const o = options(u, v, i);
-    if (o.build < o.leave) {
-      const bc = buildCost(state, u, v, i, tier, riverThreshold);
-      builtEdges.push([u, v]);
-      const polity = state.cells.polityId[v]!;
-      buildCostByPolity.set(polity, (buildCostByPolity.get(polity) ?? 0) + bc);
-      newTravelCost += W * (dist[i]! / 1000) * MODE_COST_PER_TONNE_KM[tier];
-    } else {
-      newTravelCost += o.leave;
-    }
+    evals.push({
+      u,
+      v,
+      surface: surfaceOf(net, u, v),
+      leave: o.leave,
+      build: o.build,
+      buildCost: Number.isFinite(o.build) ? buildCost(state, u, v, i, tier, riverThreshold) : Infinity,
+      km: dist[i]! / 1000,
+    });
   }
+  const variant = (buildIt: (e: EdgeEval) => boolean) => {
+    const builtEdges: Array<[number, number]> = [];
+    const buildCostByPolity = new Map<number, number>();
+    const surfaces: RoadSurface[] = [];
+    let travel = 0;
+    let build = 0;
+    for (const e of evals) {
+      if (buildIt(e)) {
+        builtEdges.push([e.u, e.v]);
+        const polity = state.cells.polityId[e.v]!;
+        buildCostByPolity.set(polity, (buildCostByPolity.get(polity) ?? 0) + e.buildCost);
+        build += e.buildCost;
+        travel += W * e.km * MODE_COST_PER_TONNE_KM[tier];
+        surfaces.push(tier);
+      } else {
+        travel += e.leave;
+        surfaces.push(e.surface);
+      }
+    }
+    travel += W * surfaceChangesPerTonne(surfaces);
+    return { builtEdges, buildCostByPolity, travel, total: build + travel };
+  };
+  const perEdge = variant((e) => e.build < e.leave);
+  const through = variant((e) => Number.isFinite(e.build));
+  const chosen = through.total < perEdge.total ? through : perEdge;
 
   return {
     cells: found.path,
-    builtEdges,
+    builtEdges: chosen.builtEdges,
     candidate: {
       linkId: link.id,
       tier,
       statusQuoCost: W * current.perTonne,
-      newTravelCost,
-      buildCostByPolity,
+      newTravelCost: chosen.travel,
+      buildCostByPolity: chosen.buildCostByPolity,
     },
   };
 }
@@ -372,12 +437,15 @@ export function findUpgradeLine(
 // ---------------------------------------------------------------------------
 
 /**
- * Per cell, the lowest weighted tonnage at which building some half-edge into it at `tier` is cheaper
- * than leaving it as trail: min over half-edges u→c of buildCost / (km × (F − tier mode)), F being the
+ * Per cell, the lowest weighted tonnage at which building some half-edge into it at `tier` could be
+ * cheaper than leaving it as trail: min over half-edges u→c of buildCost / (km × (F − tier mode) +
+ * 2 × the largest surface-change cost), since building one edge removes at most the two surface
+ * changes at its ends (so this bounds the build-through variant too); F being the
  * trail terrain factor (≥ 1, no reuse discount, no goal exemption, so never lower than the search sees).
  * A cell a new trail may not enter (ice, summit) but a road may is 0. An edge already at a better
  * surface than trail has a higher break-even than this, so the value is a lower bound for every edge.
  */
+const MAX_CHANGE_COST = Math.max(SURFACE_CHANGE_COST.trailRoad, SURFACE_CHANGE_COST.cartPaved);
 const breakEvenByState = new WeakMap<WorldState, Map<string, Float64Array>>();
 function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road', riverThreshold: number): Float64Array {
   let byKey = breakEvenByState.get(state);
@@ -398,9 +466,10 @@ function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road',
       const bc = buildCost(state, u, v, i, tier, riverThreshold);
       if (!Number.isFinite(bc)) continue;
       const km = dist[i]! / 1000;
+      // Building an edge can also remove at most the two surface changes at its ends.
       const w = isTrailForbiddenCell(state, v)
         ? 0
-        : bc / (km * Math.max(1e-12, trailCostPerMeter(state, u, v, i, riverThreshold) - tierMode));
+        : bc / (km * (trailCostPerMeter(state, u, v, i, riverThreshold) - tierMode) + 2 * MAX_CHANGE_COST);
       if (w < out[v]!) out[v] = w;
     }
   }
@@ -454,9 +523,10 @@ function regionBreakEven(
 }
 
 /**
- * True when no line the search for `link` could find builds any edge: every edge it may reach costs
- * more to build at `tier` than to leave at `weightedTonnes`, so the search would choose "leave" on all
- * of them. This is exact, not an estimate: skipping such a link changes no decision.
+ * True when no line the search for `link` could find builds any edge in either variant: on every edge
+ * it may reach, building at `tier` costs more than leaving it even after crediting the two surface
+ * changes the build could remove, so the per-edge optimum builds nothing and build-through costs more
+ * than it. Exact, not an estimate: skipping such a link changes no decision.
  */
 export function noEdgeCanPay(
   state: WorldState,
@@ -665,10 +735,21 @@ export function runPavedStep(
 
 const clamp = (lo: number, hi: number, x: number): number => Math.min(hi, Math.max(lo, x));
 
-/** Prosperity from throughput per head (see PROSPERITY_*); 0 people count as 0 t per head. */
-export function prosperityFromThroughput(throughput: number, population: number): number {
-  const tph = population > 0 ? throughput / population : 0;
-  const lift = (PROSPERITY_RANGE * tph) / (tph + PROSPERITY_HALF_THROUGHPUT_PER_HEAD);
+/** Income per head (see PROSPERITY_*), from a settlement's own fields; 0 people earn 0 per head. */
+export function incomePerHead(production: GoodTonnes, throughput: number, population: number): number {
+  if (!(population > 0)) return 0;
+  let value = TRADE_MARGIN * throughput;
+  for (const g of TRADE_GOODS) value += (production[g] ?? 0) * GOOD_VALUE[TRADE_GOOD_SPECS[g].valueToWeight];
+  return value / population;
+}
+
+/**
+ * The single prosperity function: used by the road economy's growth loop and by the settlement
+ * ontology (settlement-commerce.ts), which recomputes it from settlement fields, so it is idempotent.
+ */
+export function prosperityFromIncome(production: GoodTonnes, throughput: number, population: number): number {
+  const iph = incomePerHead(production, throughput, population);
+  const lift = (PROSPERITY_RANGE * iph) / (iph + PROSPERITY_HALF_INCOME_PER_HEAD);
   return clamp(PROSPERITY_MIN, PROSPERITY_MAX, PROSPERITY_BASE + lift);
 }
 
@@ -733,9 +814,11 @@ export function runRoadEconomy(
     for (const link of linksById) {
       pavedWeight.set(link.id, weightedTraffic(linkTraffic(state, link, transport, assignment), 'paved-road'));
     }
-    const paved = runPavedStep(state, net, pavedWeight, pavingBudgets(econ, prosperity), committedPaving, riverThreshold);
-    searches += paved.searches;
-    decisions.push(...paved.decisions);
+    if (pass >= FIRST_PAVING_PASS) {
+      const paved = runPavedStep(state, net, pavedWeight, pavingBudgets(econ, prosperity), committedPaving, riverThreshold);
+      searches += paved.searches;
+      decisions.push(...paved.decisions);
+    }
 
     // Growth from the throughput of the post-cart assignment; next pass's workshop inputs.
     const nextPopulation = new Map<number, number>();
@@ -748,7 +831,7 @@ export function runRoadEconomy(
         ? s.population
         : b * (1 + Math.min(TRADE_GROWTH_CAP, thr / (b * TRADE_GROWTH_THROUGHPUT_PER_BASE)));
       nextPopulation.set(s.id, pop);
-      nextProsperity.set(s.id, prosperityFromThroughput(thr, pop));
+      nextProsperity.set(s.id, prosperityFromIncome(goods.get(s.id)!.production, thr, pop));
       const inputs: GoodTonnes = {};
       const production = goods.get(s.id)!.production;
       for (const g of RAW_GOODS) {

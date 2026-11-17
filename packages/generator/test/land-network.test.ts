@@ -29,8 +29,10 @@ import {
   type LandNetwork,
   type RoadSurface,
 } from '../src/land-network.js';
+import { SURFACE_CHANGE_COST } from '../src/economy-trade.js';
 import {
   ECONOMY_PASSES,
+  FIRST_PAVING_PASS,
   SURFACE_RANK,
   UPGRADE_SEARCH_BOUND_RATIO,
   findUpgradeLine,
@@ -846,6 +848,94 @@ describe('land-network upgrade gate', () => {
   );
 });
 
+describe('land-network break of load (ruling 13)', () => {
+  /** A flat two-settlement link with biome bands across the whole map at the given x-fractions. */
+  function bandedLink(bands: ReadonlyArray<readonly [number, number, string]>): {
+    state: WorldState;
+    net: LandNetwork;
+    link: LandLink;
+    biomeOf: (c: number) => string;
+  } {
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.8, 0.5],
+    ]);
+    const { minLon, maxLon } = state.meta.bounds;
+    for (let c = 0; c < state.mesh.cellCount; c++) {
+      const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+      for (const [lo, hi, biome] of bands) if (fx >= lo && fx < hi) state.cells.biomeId[c] = BIOMES.indexOf(biome);
+    }
+    const link = addTrailLink(state, net, 0, 1);
+    return { state, net, link, biomeOf: (c) => BIOMES[state.cells.biomeId[c]!]! };
+  }
+  const edgesWhere = (state: WorldState, cells: readonly number[], pick: (v: number) => boolean) =>
+    cells.slice(1).flatMap((v, k) => (pick(v) ? [{ u: cells[k]!, v, i: halfEdgeOf(state, cells[k]!, v) }] : []));
+  const cartMode = 0.5;
+  const repack = SURFACE_CHANGE_COST.trailRoad;
+
+  it('an isolated good stretch between two worse stretches does not pay where the same stretch built end to end does', () => {
+    // Just above alpine break-even: a cart road pays per km only on alpine ground (trail ×3), and only
+    // a little, not on flat grass.
+    const W = (1.05 * BUILD_COST_PER_KM['unpaved-road']) / (TRAIL_BIOME_FACTOR.alpine - cartMode);
+    const middle = bandedLink([[0.48, 0.52, 'alpine']]);
+    const alpineEdges = edgesWhere(middle.state, middle.link.cells, (v) => middle.biomeOf(v) === 'alpine');
+    expect(alpineEdges.length).toBeGreaterThan(0);
+    let gain = 0;
+    for (const { u, v, i } of alpineEdges) {
+      const km = halfEdgeMeters(middle.state, i) / 1000;
+      gain += W * km * (TRAIL_BIOME_FACTOR.alpine - cartMode) - buildCost(middle.state, u, v, i, 'unpaved-road', 1e9);
+    }
+    // Precondition: the stretch pays on its own per km, but not after the two repacks at its ends.
+    expect(gain).toBeGreaterThan(0);
+    expect(gain).toBeLessThan(2 * repack * W);
+    const isolated = runCartStep(middle.state, middle.net, new Map([[middle.link.id, W]]), 1e9);
+    expect(isolated.decisions.some((d) => d.built)).toBe(false);
+    expect([...middle.net.surfaceOfEdge.values()].every((sf) => sf === 'trail')).toBe(true);
+
+    // The whole link alpine: the same per-km gain end to end, no repack, so it is built throughout.
+    const whole = bandedLink([[0, 1, 'alpine']]);
+    const built = runCartStep(whole.state, whole.net, new Map([[whole.link.id, W]]), 1e9);
+    expect(built.decisions.some((d) => d.built)).toBe(true);
+    for (const k of edgeKeysOf(whole.link.cells)) expect(whole.net.surfaceOfEdge.get(k), k).toBe('unpaved-road');
+  }, 300_000);
+
+  it('builds through a slightly dear stretch when that saves two repacks', () => {
+    // W pays per km on grass (×1) but not in the forest band (build ×BUILD_FOREST_FACTOR).
+    const W = 380;
+    const { state, net, link, biomeOf } = bandedLink([[0.48, 0.52, 'temperate-deciduous-forest']]);
+    const forest = edgesWhere(state, link.cells, (v) => biomeOf(v) === 'temperate-deciduous-forest');
+    expect(forest.length).toBeGreaterThan(0);
+    let loss = 0;
+    for (const { u, v, i } of forest) {
+      const km = halfEdgeMeters(state, i) / 1000;
+      const net1 = W * km * (1 - cartMode) - buildCost(state, u, v, i, 'unpaved-road', 1e9);
+      expect(net1, 'forest edge does not pay on its own').toBeLessThan(0);
+      loss -= net1;
+    }
+    expect(loss).toBeLessThan(2 * repack * W);
+    const line = findUpgradeLine(state, net, link, 'unpaved-road', W, 1e9)!;
+    expect(line.builtEdges.length).toBe(line.cells.length - 1);
+  }, 300_000);
+
+  it('does not build through a dear stretch when an unbuildable stretch keeps the repacks anyway', () => {
+    // Same forest band, followed by an ice band no road may cross: building the forest saves no repack.
+    const W = 380;
+    const { state, net, link, biomeOf } = bandedLink([
+      [0.46, 0.5, 'temperate-deciduous-forest'],
+      [0.5, 0.53, 'ice'],
+    ]);
+    expect(link.cells.some((c) => biomeOf(c) === 'ice')).toBe(true);
+    const line = findUpgradeLine(state, net, link, 'unpaved-road', W, 1e9)!;
+    expect(line.builtEdges.length).toBeGreaterThan(0);
+    const built = new Set(line.builtEdges.map(([u, v]) => roadEdgeKey(u, v)));
+    for (let k = 0; k < line.cells.length - 1; k++) {
+      const v = line.cells[k + 1]!;
+      if (biomeOf(v) === 'temperate-deciduous-forest') expect(built.has(roadEdgeKey(line.cells[k]!, v)), `forest ${k}`).toBe(false);
+      if (biomeOf(v) === 'ice') expect(built.has(roadEdgeKey(line.cells[k]!, v)), `ice ${k}`).toBe(false);
+    }
+  }, 300_000);
+});
+
 describe('land-network road economy', () => {
   it('every built decision has benefit at least cost', () => {
     const r = runFor(2026);
@@ -881,6 +971,15 @@ describe('land-network road economy', () => {
       expect(halfEdgeGrade(state, v, u, halfEdgeOf(state, v, u)), key).toBeLessThanOrEqual(RULING_GRADE[surface]);
     }
     expect(roads).toBeGreaterThan(0);
+  }, 600_000);
+
+  it.each(ECONOMY_WORLDS)('states pave only from FIRST_PAVING_PASS on, on established traffic (seed %i %s)', (seed, template) => {
+    const { result: r, snapshots } = economyRun(seed, template);
+    expect(FIRST_PAVING_PASS).toBeGreaterThanOrEqual(1);
+    for (let p = 0; p < FIRST_PAVING_PASS; p++) {
+      expect([...snapshots[p]!.values()].filter((sf) => sf === 'paved-road').length, `pass ${p}`).toBe(0);
+    }
+    expect([...r.net.surfaceOfEdge.values()]).toContain('paved-road');
   }, 600_000);
 
   it.each(ECONOMY_WORLDS)('upgrades are never undone between passes (seed %i %s)', (seed, template) => {

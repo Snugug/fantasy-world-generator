@@ -263,6 +263,12 @@ export const MODE_COST_PER_TONNE_KM: Readonly<Record<TransportMode, number>> = {
  * Sets the distance below which neighbours walk rather than sail.
  */
 export const PORT_TRANSFER_COST = 60;
+/**
+ * Per tonne, break of load where a land journey changes road surface: a load is sized for the worst
+ * road it must travel, so goods are re-packed where the surface changes. Trail↔road is a full repack
+ * between pack animals and wagons; cart↔paved a partial re-load. Ends of a journey pay nothing.
+ */
+export const SURFACE_CHANGE_COST = { trailRoad: 15, cartPaved: 6 } as const;
 /** Maximum delivered cost per tonne a good may travel, by value-to-weight class. */
 export const REACH_COST: Readonly<Record<'bulk' | 'medium' | 'high', number>> = {
   bulk: 150,
@@ -334,38 +340,61 @@ function buildAdjacency(graph: TransportGraph): Adjacency {
   return { byNode };
 }
 
+/** Surface class of a transport edge: 0 trail, 1 cart road, 2 paved road, 3 water. */
+const CLASS_OF_MODE: Readonly<Record<TransportMode, number>> = {
+  trail: 0,
+  'unpaved-road': 1,
+  'paved-road': 2,
+  river: 3,
+  sea: 3,
+};
+const WATER_CLASS = 3;
+const CLASSES = 4;
+
+/**
+ * Per-tonne cost of arriving on class `a` and leaving on class `b`: nothing for the same class,
+ * PORT_TRANSFER_COST between land and water, SURFACE_CHANGE_COST between land surfaces.
+ */
+function classChangeCost(a: number, b: number): number {
+  if (a === b) return 0;
+  if (a === WATER_CLASS || b === WATER_CLASS) return PORT_TRANSFER_COST;
+  return a === 0 || b === 0 ? SURFACE_CHANGE_COST.trailRoad : SURFACE_CHANGE_COST.cartPaved;
+}
+
 interface ShortestPaths {
-  /** Indexed by state = node * 2 + (arrived by water ? 1 : 0). */
+  /** Indexed by state = node * 4 + class of the arriving edge (see CLASS_OF_MODE). */
   dist: Float64Array;
   prevState: Int32Array;
   prevEdge: Int32Array;
 }
 
 /**
- * Dijkstra over (node, last-leg-was-water) states. Goods start in the settlement, on land, so only
- * the land start state is free; every change of medium, including boarding at the origin, adds
- * PORT_TRANSFER_COST. Unloading at the destination is charged by `bestEnd`.
+ * Dijkstra over (node, class of the arriving edge) states. Goods start in the settlement, on land,
+ * on whatever land surface the first leg uses, so the three land start states are free; boarding a
+ * ship at the origin and every later change of class pay `classChangeCost`. Unloading at the
+ * destination is charged by `bestEnd`.
  */
 function shortestPaths(graph: TransportGraph, adj: Adjacency, source: number): ShortestPaths {
-  const n = graph.nodeCount * 2;
+  const n = graph.nodeCount * CLASSES;
   const dist = new Float64Array(n).fill(Infinity);
   const prevState = new Int32Array(n).fill(-1);
   const prevEdge = new Int32Array(n).fill(-1);
   const heap = new MinHeap();
-  dist[source * 2] = 0;
-  heap.push(source * 2, 0);
+  for (let c = 0; c < WATER_CLASS; c++) {
+    dist[source * CLASSES + c] = 0;
+    heap.push(source * CLASSES + c, 0);
+  }
   for (let top = heap.pop(); top; top = heap.pop()) {
     const { id: state, key } = top;
     if (key > dist[state]!) continue;
-    const node = state >> 1;
-    const water = (state & 1) === 1;
+    const node = (state / CLASSES) | 0;
+    const cls = state - node * CLASSES;
     for (const eid of adj.byNode[node]!) {
       const e = graph.edges[eid]!;
       const other = e.a === node ? e.b : e.a;
-      const edgeWater = isWater(e.mode);
-      const next = other * 2 + (edgeWater ? 1 : 0);
-      const step = e.lengthKm * MODE_COST_PER_TONNE_KM[e.mode] + (edgeWater === water ? 0 : PORT_TRANSFER_COST);
-      const nd = key + step;
+      const edgeCls = CLASS_OF_MODE[e.mode];
+      const next = other * CLASSES + edgeCls;
+      const nd = key + e.lengthKm * MODE_COST_PER_TONNE_KM[e.mode] + classChangeCost(cls, edgeCls);
       if (nd < dist[next]!) {
         dist[next] = nd;
         prevState[next] = state;
@@ -379,18 +408,27 @@ function shortestPaths(graph: TransportGraph, adj: Adjacency, source: number): S
 
 /**
  * Cheapest way to finish at `node` with the goods back on land: arriving by water pays
- * PORT_TRANSFER_COST for unloading at the quay. Returns the arrival state and the total cost.
+ * PORT_TRANSFER_COST for unloading at the quay; arriving on any land surface pays nothing more.
+ * Returns the arrival state (lowest class on ties) and the total cost.
  */
 function bestEnd(sp: ShortestPaths, node: number): { state: number; cost: number } {
-  const land = sp.dist[node * 2]!;
-  const water = sp.dist[node * 2 + 1]! + PORT_TRANSFER_COST;
-  return water < land ? { state: node * 2 + 1, cost: water } : { state: node * 2, cost: land };
+  let state = node * CLASSES;
+  let cost = sp.dist[state]!;
+  for (let c = 1; c < CLASSES; c++) {
+    const v = sp.dist[node * CLASSES + c]! + (c === WATER_CLASS ? PORT_TRANSFER_COST : 0);
+    if (v < cost) {
+      cost = v;
+      state = node * CLASSES + c;
+    }
+  }
+  return { state, cost };
 }
 
 /**
  * cost[i][j] = cheapest per-tonne cost between settlements (Infinity if unreachable), indexed by
  * position in `settlementIds`. Every boundary between land and water, including loading at the origin
- * and unloading at the destination, adds PORT_TRANSFER_COST.
+ * and unloading at the destination, adds PORT_TRANSFER_COST; every change of land surface mid-journey
+ * adds SURFACE_CHANGE_COST.
  */
 export function settlementCostMatrix(graph: TransportGraph, settlementIds: readonly number[]): Float64Array[] {
   const adj = buildAdjacency(graph);

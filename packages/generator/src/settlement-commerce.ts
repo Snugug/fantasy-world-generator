@@ -1,5 +1,5 @@
 import { MANUFACTURED_TRADE_GOODS, type Settlement, type WorldState } from '@fantasy-maps/core';
-import { prosperityFromThroughput } from './road-economy.js';
+import { prosperityFromIncome } from './road-economy.js';
 import { polylineLengthMeters } from './routes.js';
 
 // ---------------------------------------------------------------------------
@@ -115,11 +115,11 @@ export function throughputPerHead(s: Settlement): number {
 }
 
 /**
- * Final prosperity: the road economy's throughput-per-head prosperity plus the capital bonus,
- * clamped. Derived from `tradeThroughput` and `population` every time, so it is idempotent.
+ * Final prosperity: the road economy's income-per-head prosperity plus the capital bonus, clamped.
+ * Derived from `production`, `tradeThroughput` and `population` every time, so it is idempotent.
  */
 export function settlementProsperity(s: Settlement): number {
-  const base = prosperityFromThroughput(s.economy.tradeThroughput, s.population);
+  const base = prosperityFromIncome(s.economy.production, s.economy.tradeThroughput, s.population);
   const bonus = s.administrativeTier === 'capital' ? CAPITAL_PROSPERITY_BONUS : 0;
   return Math.min(SETTLEMENT_PROSPERITY_MAX, Math.max(SETTLEMENT_PROSPERITY_MIN, base + bonus));
 }

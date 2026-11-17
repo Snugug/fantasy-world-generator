@@ -12,7 +12,14 @@ import {
 import { describe, expect, it } from 'vitest';
 import { generateWorld, rebuildTransportNetworks, synthesizeSettlementOntologies } from '../src/index.js';
 import { getRoadEconomy } from '../src/land-routes.js';
-import { prosperityFromThroughput } from '../src/road-economy.js';
+import {
+  GOOD_VALUE,
+  PROSPERITY_MAX,
+  PROSPERITY_MIN,
+  TRADE_MARGIN,
+  incomePerHead,
+  prosperityFromIncome,
+} from '../src/road-economy.js';
 import {
   CAPITAL_PROSPERITY_BONUS,
   CARAVANSERAI_MIN_THROUGHPUT,
@@ -21,6 +28,8 @@ import {
   GUILDHALL_MIN_GOODS,
   MANUFACTORY_MIN_OUTPUT,
   MARKET_MIN_THROUGHPUT_PER_HEAD,
+  SETTLEMENT_PROSPERITY_MAX,
+  SETTLEMENT_PROSPERITY_MIN,
   WAREHOUSE_MIN_THROUGHPUT,
 } from '../src/settlement-commerce.js';
 import { hashWorldState } from './helpers/hash-world.js';
@@ -47,6 +56,7 @@ import {
   MARKET_TONNES_PER_CAPITA,
   MODE_COST_PER_TONNE_KM,
   PORT_TRANSFER_COST,
+  SURFACE_CHANGE_COST,
   NEIGHBOUR_TONNES_PER_CAPITA,
   STATE_TIER_MULT,
   STATE_TONNES_PER_CAPITA,
@@ -177,6 +187,48 @@ describe('transport graph, demand and traffic', () => {
       const cost = settlementCostMatrix(graph, [1, 2])[0]![1]!;
       expect(cost).toBeCloseTo(byLand ? km : km * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
     }
+  });
+  it('assignment prefers a slightly longer all-cart path over one that alternates surfaces', () => {
+    // A: cart 10 km, trail 2 km, cart 10 km (two repacks). B: one cart road 26 km.
+    const graph = g(4, [
+      { a: 0, b: 1, lengthKm: 10, mode: 'unpaved-road' },
+      { a: 1, b: 2, lengthKm: 2, mode: 'trail' },
+      { a: 2, b: 3, lengthKm: 10, mode: 'unpaved-road' },
+      { a: 0, b: 3, lengthKm: 26, mode: 'unpaved-road' },
+    ]);
+    const cart = MODE_COST_PER_TONNE_KM['unpaved-road'];
+    const alternating = 20 * cart + 2 * MODE_COST_PER_TONNE_KM.trail;
+    // Precondition: without repacking, the alternating path is cheaper.
+    expect(alternating).toBeLessThan(26 * cart);
+    const r = assignTraffic(graph, [{ fromId: 1, toId: 4, tonnes: 100, cls: 'goods', good: 'grain' }]);
+    expect(r.edgeTraffic[3]!.goods).toBe(100);
+    expect(r.edgeTraffic[1]!.goods).toBe(0);
+    expect(settlementCostMatrix(graph, [1, 2, 3, 4])[0]![3]).toBeCloseTo(26 * cart, 6);
+    // Reaching the middle of A from 1 pays one repack, at the trail.
+    expect(settlementCostMatrix(graph, [1, 2, 3, 4])[0]![2]).toBeCloseTo(
+      Math.min(10 * cart + 2 + SURFACE_CHANGE_COST.trailRoad, 26 * cart + 10 * cart),
+      6,
+    );
+  });
+  it('a journey starts and ends in a settlement with no land-surface change charged at the ends', () => {
+    const graph = g(2, [{ a: 0, b: 1, lengthKm: 30, mode: 'paved-road' }]);
+    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(30 * MODE_COST_PER_TONNE_KM['paved-road'], 6);
+  });
+  it('charges the partial re-load between cart and paved, and the full repack between trail and road', () => {
+    expect(SURFACE_CHANGE_COST.cartPaved).toBeLessThan(SURFACE_CHANGE_COST.trailRoad);
+    expect(SURFACE_CHANGE_COST.trailRoad).toBeLessThan(PORT_TRANSFER_COST);
+    const graph = g(4, [
+      { a: 0, b: 1, lengthKm: 10, mode: 'paved-road' },
+      { a: 1, b: 2, lengthKm: 10, mode: 'unpaved-road' },
+      { a: 2, b: 3, lengthKm: 10, mode: 'trail' },
+    ]);
+    const m = settlementCostMatrix(graph, [1, 2, 3, 4]);
+    const expected =
+      10 * (MODE_COST_PER_TONNE_KM['paved-road'] + MODE_COST_PER_TONNE_KM['unpaved-road'] + MODE_COST_PER_TONNE_KM.trail) +
+      SURFACE_CHANGE_COST.cartPaved +
+      SURFACE_CHANGE_COST.trailRoad;
+    expect(m[0]![3]).toBeCloseTo(expected, 6);
+    expect(m[3]![0]).toBeCloseTo(expected, 6);
   });
   it('charges a transfer at every boundary between land and water, including both ends', () => {
     const graph = g(3, [
@@ -382,6 +434,36 @@ describe('upgrade arithmetic and paving budgets', () => {
   });
 });
 
+describe('prosperity from income per head (ruling 15)', () => {
+  it('values production by value-to-weight and adds a margin on throughput', () => {
+    const production = { grain: 600, textiles: 50, spices: 2 };
+    const expected =
+      (600 * GOOD_VALUE[TRADE_GOOD_SPECS.grain.valueToWeight] +
+        50 * GOOD_VALUE[TRADE_GOOD_SPECS.textiles.valueToWeight] +
+        2 * GOOD_VALUE[TRADE_GOOD_SPECS.spices.valueToWeight] +
+        TRADE_MARGIN * 1_000) /
+      2_000;
+    expect(incomePerHead(production, 1_000, 2_000)).toBeCloseTo(expected, 12);
+    expect(incomePerHead(production, 1_000, 0)).toBe(0);
+  });
+  it('a town with manufactured output is more prosperous than a village of equal throughput per head', () => {
+    // Same population, same throughput, same tonnes produced; the town's are worked goods.
+    const village = prosperityFromIncome({ grain: 1_200 }, 2_000, 2_000);
+    const town = prosperityFromIncome({ grain: 600, textiles: 300, metalware: 300 }, 2_000, 2_000);
+    expect(TRADE_GOOD_SPECS.textiles.valueToWeight).not.toBe('bulk');
+    expect(town).toBeGreaterThan(village);
+  });
+  it('rises with income and stays within its clamps', () => {
+    const lo = prosperityFromIncome({}, 0, 1_000);
+    const mid = prosperityFromIncome({ grain: 500 }, 500, 1_000);
+    const hi = prosperityFromIncome({ spices: 1e9 }, 1e9, 1_000);
+    expect(lo).toBeLessThan(mid);
+    expect(mid).toBeLessThan(hi);
+    expect(hi).toBeLessThanOrEqual(PROSPERITY_MAX);
+    expect(lo).toBeGreaterThanOrEqual(PROSPERITY_MIN);
+  });
+});
+
 describe('economy feeds the settlement ontology', () => {
   const w = generateWorld({ worldSeed: 2026 });
   const has = (s: Settlement, kind: InstitutionKind) => s.institutions.some((i) => i.kind === kind);
@@ -455,11 +537,12 @@ describe('economy feeds the settlement ontology', () => {
     }
   }, 120_000);
 
-  it('prosperity is throughput-per-head prosperity plus the capital bonus, clamped', () => {
+  it('prosperity is income-per-head prosperity plus the capital bonus, clamped', () => {
     expect(w.settlements.some((s) => s.administrativeTier === 'capital')).toBe(true);
     for (const s of w.settlements) {
       const bonus = s.administrativeTier === 'capital' ? CAPITAL_PROSPERITY_BONUS : 0;
-      const expected = Math.min(0.98, Math.max(0.18, prosperityFromThroughput(s.economy.tradeThroughput, s.population) + bonus));
+      const base = prosperityFromIncome(s.economy.production, s.economy.tradeThroughput, s.population);
+      const expected = Math.min(SETTLEMENT_PROSPERITY_MAX, Math.max(SETTLEMENT_PROSPERITY_MIN, base + bonus));
       expect(s.economy.prosperity, `settlement ${s.id}`).toBeCloseTo(expected, 12);
     }
   });
