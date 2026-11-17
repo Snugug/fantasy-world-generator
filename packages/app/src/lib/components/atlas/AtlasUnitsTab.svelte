@@ -1,8 +1,8 @@
 <script lang="ts">
   import {
-    displayToKmh,
     formatSpeedUnit,
     kmhToDisplay,
+    parseSpeedDraft,
     TRAVEL_MODE_LABELS,
     TRAVEL_MODES,
     type TravelMode,
@@ -18,9 +18,9 @@
     const raw = drafts[mode];
     delete drafts[mode];
     if (raw === undefined) return;
-    const v = Number(raw);
-    if (raw.trim() === '' || !Number.isFinite(v) || v <= 0) return;
-    store.setTravelSpeedKmh(mode, displayToKmh(v, store.distanceUnit));
+    const kmh = parseSpeedDraft(raw, store.distanceUnit);
+    if (kmh === null) return; // invalid or out of range → revert
+    store.setTravelSpeedKmh(mode, kmh);
   }
 </script>
 

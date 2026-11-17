@@ -36,6 +36,7 @@ import {
   MAX_TRAVEL_SPEED_KMH,
   MIN_TRAVEL_SPEED_KMH,
   parseCountDraft,
+  parseSpeedDraft,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
@@ -477,4 +478,30 @@ describe('parseCountDraft', () => {
   it.each(['', '0', '65', '2.5', 'abc', '-3'])('rejects %s', (d) =>
     expect(parseCountDraft(d, 1, 64)).toBeNull(),
   );
+});
+
+describe('parseSpeedDraft', () => {
+  it.each([
+    ['60', 60],
+    [' 12.5 ', 12.5],
+    ['0.1', 0.1],
+    ['2000', 2000],
+  ])('accepts metric %s', (d, kmh) => expect(parseSpeedDraft(d, 'metric')).toBe(kmh));
+
+  it('converts imperial input to km/h', () => {
+    expect(parseSpeedDraft('100', 'imperial')).toBeCloseTo(160.9344, 6);
+  });
+
+  it.each(['', '   ', 'abc', '0', '-5', '0.05', '2000.1', '99999', 'Infinity', 'NaN'])(
+    'rejects metric %j',
+    (d) => expect(parseSpeedDraft(d, 'metric')).toBeNull(),
+  );
+
+  it('applies the range after conversion to km/h', () => {
+    // 1300 mph ≈ 2092 km/h → out of range; 1200 mph ≈ 1931 km/h → in range.
+    expect(parseSpeedDraft('1300', 'imperial')).toBeNull();
+    expect(parseSpeedDraft('1200', 'imperial')).toBeCloseTo(1200 * 1.609344, 6);
+    // 0.06 mph ≈ 0.0966 km/h → below the 0.1 km/h floor.
+    expect(parseSpeedDraft('0.06', 'imperial')).toBeNull();
+  });
 });

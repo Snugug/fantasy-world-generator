@@ -517,6 +517,21 @@ export function formatSpeedUnit(unit: DistanceUnit): 'km/h' | 'mph' {
   return unit === 'imperial' ? 'mph' : 'km/h';
 }
 
+/**
+ * Parse a travel-speed draft typed in the given display unit. Returns km/h,
+ * or null when the draft is not a finite number or falls outside
+ * [MIN_TRAVEL_SPEED_KMH, MAX_TRAVEL_SPEED_KMH] after conversion (spec §4:
+ * invalid input reverts rather than clamping).
+ */
+export function parseSpeedDraft(draft: string, unit: DistanceUnit): number | null {
+  const t = draft.trim();
+  if (t === '') return null;
+  const v = Number(t);
+  if (!Number.isFinite(v)) return null;
+  const kmh = displayToKmh(v, unit);
+  return kmh >= MIN_TRAVEL_SPEED_KMH && kmh <= MAX_TRAVEL_SPEED_KMH ? kmh : null;
+}
+
 export function parseCountDraft(draft: string, min: number, max: number): number | null {
   const t = draft.trim();
   if (!/^\d+$/.test(t)) return null;

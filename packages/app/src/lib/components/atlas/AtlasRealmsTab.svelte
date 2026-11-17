@@ -93,6 +93,7 @@
         <input
           id="settlement-count-auto"
           data-testid="settlement-count-auto"
+          aria-label="Auto burg count"
           type="checkbox"
           role="switch"
           class="switch"
