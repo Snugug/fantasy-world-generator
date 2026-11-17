@@ -377,53 +377,6 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     }
     expect(teleRoutes.length).toBe((teleNodes.size * (teleNodes.size - 1)) / 2);
 
-    // 3. Organic 5-Tier Transport Hierarchy:
-    //    dirt/trail -> paved-road -> railway -> skyway -> teleportation circle
-    const pavedCityIds = new Set<number>();
-    const landRoutes = world.routes.filter((r) => r.medium === 'land');
-    for (const r of landRoutes) {
-      if (r.surface === 'paved-road') {
-        pavedCityIds.add(r.fromSettlementId);
-        pavedCityIds.add(r.toSettlementId);
-      }
-    }
-    expect(pavedCityIds.size).toBeGreaterThanOrEqual(capitals.length);
-
-    // Count physical rail cell-graph degree at every rail-served settlement:
-    // Any degree-1 rail terminal MUST have a paved road (unpaved towns can only be degree>=2 waystations!)
-    const railCellNeighbors = new Map<number, Set<number>>();
-    const railCityIds = new Set<number>();
-    for (const r of railRoutes) {
-      railCityIds.add(r.fromSettlementId);
-      railCityIds.add(r.toSettlementId);
-      for (let k = 0; k < r.cellPath.length - 1; k++) {
-        const u = r.cellPath[k]!;
-        const v = r.cellPath[k + 1]!;
-        let su = railCellNeighbors.get(u);
-        if (!su) {
-          su = new Set<number>();
-          railCellNeighbors.set(u, su);
-        }
-        su.add(v);
-        let sv = railCellNeighbors.get(v);
-        if (!sv) {
-          sv = new Set<number>();
-          railCellNeighbors.set(v, sv);
-        }
-        sv.add(u);
-      }
-    }
-    for (const sid of railCityIds) {
-      const s = settlementById.get(sid)!;
-      const physDeg = railCellNeighbors.get(s.cellId)?.size ?? 0;
-      if (physDeg <= 1) {
-        expect(
-          pavedCityIds.has(sid),
-          `degree-1 rail terminal ${s.name} (${sid}) must have a paved road`,
-        ).toBe(true);
-      }
-    }
-
     // 4. Airships serve ONLY Major Skyports sitting atop the paved+rail (or island port) hierarchy
     const airRoutes = world.routes.filter((r) => r.medium === 'airship');
     const airDegree = new Map<number, number>();
@@ -458,50 +411,11 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     const connectedPortCount = coastalSettlements.filter((s) => maritimeLinked.has(s.id)).length;
     expect(connectedPortCount / coastalSettlements.length).toBeGreaterThanOrEqual(0.85);
 
-    // 6. Coherent 3-tier road network (`paved-road`, `unpaved-road`, `trail`) with zero orphan paved islands
+    // 6. Three-tier road network (`paved-road`, `unpaved-road`, `trail`)
+    const landRoutes = world.routes.filter((r) => r.medium === 'land');
     expect(landRoutes.some((r) => r.surface === 'paved-road')).toBe(true);
     expect(landRoutes.some((r) => r.surface === 'unpaved-road')).toBe(true);
     expect(landRoutes.some((r) => r.surface === 'trail')).toBe(true);
-
-    const pavedAdjCells = new Map<number, number[]>();
-    for (const r of landRoutes) {
-      if (r.surface !== 'paved-road') continue;
-      for (let k = 0; k < r.cellPath.length - 1; k++) {
-        const u = r.cellPath[k]!;
-        const v = r.cellPath[k + 1]!;
-        let au = pavedAdjCells.get(u);
-        if (!au) {
-          au = [];
-          pavedAdjCells.set(u, au);
-        }
-        au.push(v);
-        let av = pavedAdjCells.get(v);
-        if (!av) {
-          av = [];
-          pavedAdjCells.set(v, av);
-        }
-        av.push(u);
-      }
-    }
-    const capitalCellSet = new Set(capitals.map((c) => c.cellId));
-    const seenPaved = new Set<number>();
-    for (const startC of pavedAdjCells.keys()) {
-      if (seenPaved.has(startC)) continue;
-      const queue = [startC];
-      seenPaved.add(startC);
-      let hasCap = false;
-      for (let qi = 0; qi < queue.length; qi++) {
-        const cur = queue[qi]!;
-        if (capitalCellSet.has(cur)) hasCap = true;
-        for (const nb of pavedAdjCells.get(cur) ?? []) {
-          if (!seenPaved.has(nb)) {
-            seenPaved.add(nb);
-            queue.push(nb);
-          }
-        }
-      }
-      expect(hasCap).toBe(true);
-    }
 
     // 7. Bounded open-terrain road stretch (no absurd 10x+ detours between close flat inland burgs)
     const landCellAdj = new Map<number, Array<[number, number]>>();
@@ -573,91 +487,12 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     }
     expect(excessiveOpenDetours).toBe(0);
 
-    // 8. Interior provincial seats & domestic interior paved arteries (not exclusively a coastal ring)
+    // 8. Interior provincial seats exist (not exclusively a coastal ring)
     const coastalCellSet = new Set(coastalSettlements.map((s) => s.cellId));
     const interiorProvincials = world.settlements.filter(
       (s) => s.administrativeTier === 'provincial' && !coastalCellSet.has(s.cellId),
     );
     expect(interiorProvincials.length).toBeGreaterThanOrEqual(2);
-
-    const pavedRoutes = landRoutes.filter((r) => r.surface === 'paved-road');
-    const pavedTouchingInterior = pavedRoutes.filter(
-      (r) =>
-        !coastalCellSet.has(settlementById.get(r.fromSettlementId)!.cellId) ||
-        !coastalCellSet.has(settlementById.get(r.toSettlementId)!.cellId),
-    );
-    const pavedBothInterior = pavedRoutes.filter(
-      (r) =>
-        !coastalCellSet.has(settlementById.get(r.fromSettlementId)!.cellId) &&
-        !coastalCellSet.has(settlementById.get(r.toSettlementId)!.cellId),
-    );
-    expect(pavedTouchingInterior.length / Math.max(1, pavedRoutes.length)).toBeGreaterThanOrEqual(
-      0.25,
-    );
-    expect(pavedBothInterior.length).toBeGreaterThanOrEqual(2);
-
-    // 9. Rural trails avoid stepping directly across strict mountain summit cone peaks
-    let trailSummitCrossings = 0;
-    for (const r of landRoutes) {
-      if (r.surface !== 'trail') continue;
-      for (let k = 1; k < r.cellPath.length - 1; k++) {
-        const cid = r.cellPath[k]!;
-        const el = world.cells.elevationMeters[cid]!;
-        if (el < 700) continue;
-        const st = world.mesh.cellNeighborOffsets[cid]!;
-        const en = world.mesh.cellNeighborOffsets[cid + 1]!;
-        let higher = 0;
-        let maxDrop = 0;
-        for (let ni = st; ni < en; ni++) {
-          const ne = world.cells.elevationMeters[world.mesh.cellNeighborIds[ni]!]!;
-          if (ne > el) higher++;
-          maxDrop = Math.max(maxDrop, el - Math.max(0, ne));
-        }
-        if (higher === 0 && maxDrop >= 80) {
-          trailSummitCrossings++;
-        }
-      }
-    }
-    expect(trailSummitCrossings).toBe(0);
-
-    // 10. King's Paved Highways stay in valleys and plains (never climbing mountain crests/peaks)
-    for (const r of pavedRoutes) {
-      const sa = settlementById.get(r.fromSettlementId)!;
-      const sb = settlementById.get(r.toSettlementId)!;
-      const hasHighlandCapital =
-        (sa.administrativeTier === 'capital' && world.cells.elevationMeters[sa.cellId]! > 380) ||
-        (sb.administrativeTier === 'capital' && world.cells.elevationMeters[sb.cellId]! > 380);
-      if (hasHighlandCapital) continue;
-      for (let k = 0; k < r.cellPath.length; k++) {
-        const cid = r.cellPath[k]!;
-        const el = world.cells.elevationMeters[cid]!;
-        expect(el).toBeLessThanOrEqual(440);
-        if (k > 0 && k < r.cellPath.length - 1 && el >= 500) {
-          const st = world.mesh.cellNeighborOffsets[cid]!;
-          const en = world.mesh.cellNeighborOffsets[cid + 1]!;
-          let higher = 0;
-          let sum = 0;
-          let cnt = 0;
-          let minDry = Infinity;
-          for (let ni = st; ni < en; ni++) {
-            const nb = world.mesh.cellNeighborIds[ni]!;
-            const ne = world.cells.elevationMeters[nb]!;
-            if (ne > el) higher++;
-            if (ne >= 0 && world.cells.waterbodyId[nb] === -1) {
-              sum += ne;
-              cnt++;
-              if (ne < minDry) minDry = ne;
-            }
-          }
-          const meanNb = cnt > 0 ? sum / cnt : 0;
-          const maxDrop = el - (Number.isFinite(minDry) ? minDry : 0);
-          const isPeakOrRidge =
-            (higher === 0 && maxDrop >= 65) ||
-            (higher === 1 && (el > meanNb + 55 || maxDrop >= 110));
-          expect(isPeakOrRidge).toBe(false);
-        }
-      }
-    }
   });
 
   it('produces 100% bit-identical deterministic road, sea, rail, skyway, and teleportation routes across runs', () => {

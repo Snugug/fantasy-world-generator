@@ -277,15 +277,23 @@ export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNe
   const icePhase2LinkIds: number[] = [];
   const joined = new CellUnion(mesh.cellCount);
 
+  // A pinned route may hop between cells that are not mesh neighbours (hand-made routes); such a
+  // hop has no half-edge to cost, so only its mesh steps join the network.
+  const isMeshStep = (u: number, v: number): boolean => {
+    for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+      if (mesh.cellNeighborIds[i] === v) return true;
+    }
+    return false;
+  };
   for (const r of state.routes) {
     if (!r.pinned || r.medium !== 'land') continue;
     const cellPath = Array.from(r.cellPath);
-    roadGraph.addPath(cellPath);
     const surface: RoadSurface = r.surface ?? 'trail';
     for (let i = 0; i < cellPath.length - 1; i++) {
       const u = cellPath[i]!;
       const v = cellPath[i + 1]!;
-      if (u === v) continue;
+      if (u === v || !isMeshStep(u, v)) continue;
+      roadGraph.addPath([u, v]);
       const key = roadEdgeKey(u, v);
       surfaceOfEdge.set(key, surface);
       pinnedEdges.add(key);

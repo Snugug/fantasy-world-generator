@@ -872,3 +872,266 @@ describe('land-network road economy', () => {
     expect([...second.population.entries()]).toEqual([...first.population.entries()]);
   }, 600_000);
 });
+
+// ---------------------------------------------------------------------------
+// Whole-world land routes (Task 7)
+// ---------------------------------------------------------------------------
+
+/** land-routes.ts is imported lazily so the rest of this file runs while it does not exist. */
+const landRoutes = () => import('../src/land-routes.js');
+
+const ROUTE_WORLDS: ReadonlyArray<[number, 'continents' | 'archipelago' | 'shattered']> = [
+  [2026, 'continents'],
+  [7, 'archipelago'],
+  [215935, 'shattered'],
+];
+const routeWorlds = new Map<string, WorldState>();
+function routeWorld(seed: number, template: 'continents' | 'archipelago' | 'shattered'): WorldState {
+  const key = `${seed}:${template}`;
+  let w = routeWorlds.get(key);
+  if (!w) {
+    w = generateWorld({ worldSeed: seed, template });
+    routeWorlds.set(key, w);
+  }
+  return w;
+}
+
+const pairKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(a, b)}`;
+
+describe('land-network emitted land routes', () => {
+  it.each(ROUTE_WORLDS)('all settlements on a multi-settlement landmass are connected by land routes (seed %i %s)', (seed, template) => {
+    const w = routeWorld(seed, template);
+    const parent = new Map<number, number>();
+    const find = (c: number): number => {
+      let r = c;
+      while ((parent.get(r) ?? r) !== r) r = parent.get(r)!;
+      return r;
+    };
+    const union = (a: number, b: number): void => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb));
+    };
+    for (const r of w.routes) {
+      if (r.medium !== 'land') continue;
+      for (let k = 0; k < r.cellPath.length - 1; k++) union(r.cellPath[k]!, r.cellPath[k + 1]!);
+    }
+    let multi = 0;
+    for (const group of settlementsByLandmass(w)) {
+      if (new Set(group.map((s) => s.cellId)).size < 2) continue;
+      multi++;
+      const root = find(group[0]!.cellId);
+      for (const s of group) expect(find(s.cellId), `settlement ${s.id}`).toBe(root);
+    }
+    expect(multi).toBeGreaterThan(0);
+  }, 600_000);
+
+  it.each(ROUTE_WORLDS)('land routes stay on dry land and have a non-null surface (seed %i %s)', (seed, template) => {
+    const w = routeWorld(seed, template);
+    const land = w.routes.filter((r) => r.medium === 'land');
+    expect(land.length).toBeGreaterThan(0);
+    for (const r of land) {
+      expect(r.surface, `route ${r.id}`).not.toBeNull();
+      expect(r.cellPath.length, `route ${r.id}`).toBeGreaterThanOrEqual(2);
+      for (const c of r.cellPath) expect(isDryLandCell(w, c), `route ${r.id} cell ${c}`).toBe(true);
+    }
+  }, 600_000);
+
+  it('several routes may share a settlement pair, and their cell paths chain end to end', () => {
+    let sharedPairs = 0;
+    let chainedPairs = 0;
+    for (const [seed, template] of ROUTE_WORLDS) {
+      const w = routeWorld(seed, template);
+      const byId = new Map(w.settlements.map((s) => [s.id, s]));
+      const settlementCells = new Set(w.settlements.map((s) => s.cellId));
+      const land = w.routes.filter((r) => r.medium === 'land');
+
+      // No route ends in mid-air: every end is a settlement or lies on another land route.
+      const routesThrough = new Map<number, number>();
+      for (const r of land) {
+        for (const c of new Set(r.cellPath)) routesThrough.set(c, (routesThrough.get(c) ?? 0) + 1);
+      }
+      for (const r of land) {
+        for (const c of [r.cellPath[0]!, r.cellPath.at(-1)!]) {
+          if (settlementCells.has(c)) continue;
+          expect(routesThrough.get(c)!, `route ${r.id} end ${c}`).toBeGreaterThanOrEqual(2);
+        }
+      }
+
+      const groups = new Map<string, typeof land>();
+      for (const r of land) {
+        const key = pairKey(r.fromSettlementId, r.toSettlementId);
+        groups.set(key, [...(groups.get(key) ?? []), r]);
+      }
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        sharedPairs++;
+        // Walk from one settlement's cell, taking the route that starts where the last one ended.
+        const from = byId.get(group[0]!.fromSettlementId)!.cellId;
+        const to = byId.get(group[0]!.toSettlementId)!.cellId;
+        const left = [...group];
+        const surfaces: Array<string | null> = [];
+        let at = from;
+        while (left.length > 0) {
+          const i = left.findIndex((r) => r.cellPath[0] === at || r.cellPath.at(-1) === at);
+          if (i < 0) break;
+          const r = left.splice(i, 1)[0]!;
+          at = r.cellPath[0] === at ? r.cellPath.at(-1)! : r.cellPath[0]!;
+          surfaces.push(r.surface);
+        }
+        if (left.length === 0 && at === to) {
+          chainedPairs++;
+          for (let k = 1; k < surfaces.length; k++) expect(surfaces[k]).not.toBe(surfaces[k - 1]);
+        }
+      }
+    }
+    expect(sharedPairs).toBeGreaterThan(0);
+    expect(chainedPairs).toBeGreaterThan(0);
+  }, 600_000);
+
+  it.each(ROUTE_WORLDS)('route traffic is finite and within 0..1 (seed %i %s)', (seed, template) => {
+    const w = routeWorld(seed, template);
+    for (const r of w.routes) {
+      for (const v of Object.values(r.traffic)) {
+        expect(Number.isFinite(v), `route ${r.id}`).toBe(true);
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
+      }
+    }
+  }, 600_000);
+
+  it('a world with no trade yields zero traffic, not NaN', async () => {
+    const { scaleTraffic } = await landRoutes();
+    expect(scaleTraffic(0, 0)).toBe(0);
+    expect(scaleTraffic(5, 0)).toBe(0);
+    expect(scaleTraffic(0, 10)).toBe(0);
+    expect(scaleTraffic(10, 10)).toBe(1);
+    expect(scaleTraffic(20, 10)).toBe(1);
+    expect(scaleTraffic(3, 10)).toBeCloseTo(Math.log1p(3) / Math.log1p(10), 12);
+  });
+
+  it('land trade and administrative traffic are the log-scaled length-weighted tonnage of the route (seed 2026)', async () => {
+    const { getRoadEconomy, scaleTraffic } = await landRoutes();
+    const w = routeWorld(2026, 'continents');
+    const economy = getRoadEconomy(w)!;
+    expect(economy).toBeDefined();
+    const dist = getRouteSpatialCache(w).halfEdgeDistMeters;
+    const land = w.routes.filter((r) => r.medium === 'land' && !r.pinned);
+    const tonnage = land.map((r) => {
+      let m = 0;
+      let market = 0;
+      let goods = 0;
+      let state = 0;
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        const len = dist[halfEdgeOf(w, r.cellPath[k]!, r.cellPath[k + 1]!)]!;
+        const t = economy.edgeTraffic.get(roadEdgeKey(r.cellPath[k]!, r.cellPath[k + 1]!)) ?? { market: 0, goods: 0, state: 0 };
+        m += len;
+        market += t.market * len;
+        goods += t.goods * len;
+        state += t.state * len;
+      }
+      return { market: market / m, goods: goods / m, state: state / m };
+    });
+    const max = Math.max(...tonnage.map((t) => t.market + t.goods + t.state));
+    expect(max).toBeGreaterThan(0);
+    land.forEach((r, i) => {
+      const t = tonnage[i]!;
+      expect(r.traffic.trade, `route ${r.id}`).toBeCloseTo(scaleTraffic(t.market + t.goods, max), 9);
+      expect(r.traffic.administrative, `route ${r.id}`).toBeCloseTo(scaleTraffic(t.state, max), 9);
+    });
+    expect(new Set(land.map((r) => r.traffic.trade)).size).toBeGreaterThan(3);
+  }, 600_000);
+
+  it('a pinned paved route and a pinned trail keep their exact cellPath and surface', async () => {
+    const w = generateWorld({ worldSeed: 2026, template: 'continents' });
+    const road = w.routes.find((r) => r.medium === 'land' && (r.surface === 'paved-road' || r.surface === 'unpaved-road'))!;
+    const trail = w.routes.find((r) => r.medium === 'land' && r.surface === 'trail')!;
+    expect(road).toBeDefined();
+    expect(trail).toBeDefined();
+    road.pinned = true;
+    trail.pinned = true;
+    const before = [road, trail].map((r) => ({
+      id: r.id,
+      surface: r.surface,
+      cellPath: Array.from(r.cellPath),
+      coordinates: Array.from(r.coordinates),
+    }));
+    const { generateRoutesAndEconomies } = await import('../src/settlement-ontology.js');
+    generateRoutesAndEconomies(w);
+    const pinnedEdges = new Set<string>();
+    for (const b of before) {
+      const after = w.routes.find((r) => r.id === b.id)!;
+      expect(after, `route ${b.id}`).toBeDefined();
+      expect(after.pinned).toBe(true);
+      expect(after.surface).toBe(b.surface);
+      expect(Array.from(after.cellPath)).toEqual(b.cellPath);
+      expect(Array.from(after.coordinates)).toEqual(b.coordinates);
+      for (let k = 0; k < b.cellPath.length - 1; k++) pinnedEdges.add(roadEdgeKey(b.cellPath[k]!, b.cellPath[k + 1]!));
+    }
+    // Pinned edges are not emitted a second time by a generated route.
+    for (const r of w.routes) {
+      if (r.medium !== 'land' || r.pinned) continue;
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        expect(pinnedEdges.has(roadEdgeKey(r.cellPath[k]!, r.cellPath[k + 1]!)), `route ${r.id}`).toBe(false);
+      }
+    }
+  }, 600_000);
+
+  it('a two-settlement world generates', () => {
+    const w = generateWorld({ worldSeed: 3, polityCount: 1, settlementCount: 2 });
+    expect(w.settlements.length).toBeLessThanOrEqual(2);
+    for (const r of w.routes) expect(r.lengthMeters).toBeGreaterThanOrEqual(0);
+  }, 600_000);
+
+  it('surface and traffic are identical across two runs', () => {
+    const first = routeWorld(7, 'archipelago');
+    const second = generateWorld({ worldSeed: 7, template: 'archipelago' });
+    const view = (w: WorldState) =>
+      w.routes.map((r) => ({
+        id: r.id,
+        medium: r.medium,
+        surface: r.surface,
+        from: r.fromSettlementId,
+        to: r.toSettlementId,
+        cellPath: Array.from(r.cellPath),
+        traffic: r.traffic,
+      }));
+    expect(view(second)).toEqual(view(first));
+    const economy = (w: WorldState) =>
+      w.settlements.map((s) => ({ id: s.id, population: s.population, economy: s.economy }));
+    expect(economy(second)).toEqual(economy(first));
+  }, 600_000);
+
+  it('roadComponents joins settlements over unpaved and paved routes only, labelled by the smallest settlement id', async () => {
+    const { roadComponents } = await landRoutes();
+    const w = routeWorld(2026, 'continents');
+    const comps = roadComponents(w);
+    const roadCells = new Set<number>();
+    for (const r of w.routes) {
+      if (r.medium !== 'land' || (r.surface !== 'unpaved-road' && r.surface !== 'paved-road')) continue;
+      for (const c of r.cellPath) roadCells.add(c);
+      const a = w.settlements.find((s) => s.cellId === r.cellPath[0]);
+      const b = w.settlements.find((s) => s.cellId === r.cellPath.at(-1));
+      if (a && b) expect(comps.get(a.id)).toBe(comps.get(b.id));
+    }
+    expect(comps.size).toBeGreaterThan(0);
+    for (const s of w.settlements) expect(comps.has(s.id), `settlement ${s.id}`).toBe(roadCells.has(s.cellId));
+    for (const [id, comp] of comps) {
+      expect(comp).toBeLessThanOrEqual(id);
+      expect(comps.get(comp)).toBe(comp);
+    }
+  }, 600_000);
+
+  it('writes production, demand, surplusDeficit and tradeThroughput onto every unpinned settlement (seed 2026)', async () => {
+    const { getRoadEconomy } = await landRoutes();
+    const w = routeWorld(2026, 'continents');
+    const economy = getRoadEconomy(w)!;
+    for (const s of w.settlements) {
+      const goods = economy.goods.get(s.id)!;
+      expect(s.economy.production).toEqual(goods.production);
+      expect(s.economy.demand).toEqual(goods.demand);
+      expect(s.economy.surplusDeficit).toEqual(goods.surplusDeficit);
+      expect(s.economy.tradeThroughput).toBe(economy.throughput.get(s.id) ?? 0);
+    }
+  }, 600_000);
+});

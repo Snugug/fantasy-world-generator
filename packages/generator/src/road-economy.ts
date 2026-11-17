@@ -35,6 +35,7 @@ import {
   createRouteSearchScratch,
   findMeshPath,
   getRouteSpatialCache,
+  halfEdgeIndex,
   riverThresholdFor,
   roadEdgeKey,
   type RouteSearchScratch,
@@ -72,14 +73,6 @@ export interface WaterLane {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
-
-function halfEdgeIndex(state: WorldState, u: number, v: number): number {
-  const { mesh } = state;
-  for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
-    if (mesh.cellNeighborIds[i] === v) return i;
-  }
-  throw new Error(`road-economy: cells ${u} and ${v} are not mesh neighbours`);
-}
 
 /**
  * Trail travel cost per metre stepping u → v relative to flat open ground (≥ 1). The flat value of

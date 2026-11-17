@@ -672,10 +672,10 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       inequality,
       wealthShares,
       sectors: normalizedSectors,
-      production: {},
-      demand: {},
-      surplusDeficit: {},
-      tradeThroughput: 0,
+      production: s.economy.production,
+      demand: s.economy.demand,
+      surplusDeficit: s.economy.surplusDeficit,
+      tradeThroughput: s.economy.tradeThroughput,
     };
     s.institutions = institutions;
     s.wards = wards;

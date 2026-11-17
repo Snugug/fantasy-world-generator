@@ -428,6 +428,15 @@ export function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
 }
 
 
+/** Index into `mesh.cellNeighborIds` of the half-edge u → v; throws when u and v are not neighbours. */
+export function halfEdgeIndex(state: WorldState, u: number, v: number): number {
+  const { mesh } = state;
+  for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+    if (mesh.cellNeighborIds[i] === v) return i;
+  }
+  throw new Error(`road-graph: cells ${u} and ${v} are not mesh neighbours`);
+}
+
 export function roadEdgeKey(u: number, v: number): string {
   return u < v ? `${u}:${v}` : `${v}:${u}`;
 }
