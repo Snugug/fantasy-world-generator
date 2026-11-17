@@ -1219,6 +1219,40 @@ describe('land-network emitted land routes', () => {
     }
   }, 600_000);
 
+  it('a whole world in which no pair trades generates with every traffic value finite and zero, not NaN', async () => {
+    // Every settlement pinned at population 0: no market, neighbour, state or goods pair has tonnage.
+    const w = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 40 });
+    for (const s of w.settlements) {
+      s.pinned = true;
+      s.population = 0;
+    }
+    const { generateRoutesAndEconomies } = await import('../src/settlement-ontology.js');
+    generateRoutesAndEconomies(w);
+    const { getRoadEconomy } = await landRoutes();
+    const economy = getRoadEconomy(w)!;
+    for (const t of [...economy.edgeTraffic.values(), ...economy.laneTraffic.values()]) {
+      expect(t).toEqual({ market: 0, goods: 0, state: 0 });
+    }
+    for (const v of economy.throughput.values()) expect(v).toBe(0);
+    const surface = w.routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
+    // Precondition: the world still has land and water routes to carry nothing.
+    expect(surface.some((r) => r.medium === 'land')).toBe(true);
+    expect(surface.some((r) => r.medium !== 'land')).toBe(true);
+    for (const r of w.routes) {
+      for (const v of Object.values(r.traffic)) expect(Number.isFinite(v), `route ${r.id}`).toBe(true);
+    }
+    for (const r of surface) {
+      expect(r.traffic.trade, `route ${r.id}`).toBe(0);
+      expect(r.traffic.administrative, `route ${r.id}`).toBe(0);
+    }
+    // No traffic, so nothing was upgraded.
+    expect(w.routes.filter((r) => r.medium === 'land' && !r.pinned).every((r) => r.surface === 'trail')).toBe(true);
+    for (const s of w.settlements) {
+      expect(Number.isFinite(s.economy.prosperity), `settlement ${s.id}`).toBe(true);
+      for (const v of Object.values(s.economy.sectors)) expect(Number.isFinite(v), `settlement ${s.id}`).toBe(true);
+    }
+  }, 600_000);
+
   it('a world with no trade yields zero traffic, not NaN', async () => {
     const { scaleTraffic } = await landRoutes();
     expect(scaleTraffic(0, 0)).toBe(0);
@@ -1229,7 +1263,7 @@ describe('land-network emitted land routes', () => {
     expect(scaleTraffic(3, 10)).toBeCloseTo(Math.log1p(3) / Math.log1p(10), 12);
   });
 
-  it('land trade and administrative traffic are the log-scaled length-weighted tonnage of the route (seed 2026)', async () => {
+  it('land and water trade and administrative traffic are log-scaled tonnage against the busiest route of either kind (seed 2026)', async () => {
     const { getRoadEconomy, scaleTraffic } = await landRoutes();
     const w = routeWorld(2026, 'continents');
     const economy = getRoadEconomy(w)!;
@@ -1251,7 +1285,9 @@ describe('land-network emitted land routes', () => {
       }
       return { market: market / m, goods: goods / m, state: state / m };
     });
-    const max = Math.max(...tonnage.map((t) => t.market + t.goods + t.state));
+    // One scale for the world: the busiest route of either kind, land piece or water lane, by total tonnage.
+    const laneTotals = [...economy.laneTraffic.values()].map((t) => t.market + t.goods + t.state);
+    const max = Math.max(...tonnage.map((t) => t.market + t.goods + t.state), ...laneTotals);
     expect(max).toBeGreaterThan(0);
     land.forEach((r, i) => {
       const t = tonnage[i]!;
@@ -1259,6 +1295,16 @@ describe('land-network emitted land routes', () => {
       expect(r.traffic.administrative, `route ${r.id}`).toBeCloseTo(scaleTraffic(t.state, max), 9);
     });
     expect(new Set(land.map((r) => r.traffic.trade)).size).toBeGreaterThan(3);
+    // Sea and river lanes: trade from market + goods, administrative from state, on the same scale.
+    const water = w.routes.filter((r) => (r.medium === 'sea' || r.medium === 'river') && !r.pinned);
+    expect(water.length).toBeGreaterThan(0);
+    for (const r of water) {
+      const key = `${r.medium}:${Math.min(r.fromSettlementId, r.toSettlementId)}-${Math.max(r.fromSettlementId, r.toSettlementId)}`;
+      const t = economy.laneTraffic.get(key) ?? { market: 0, goods: 0, state: 0 };
+      expect(r.traffic.trade, `lane ${r.id}`).toBeCloseTo(scaleTraffic(t.market + t.goods, max), 9);
+      expect(r.traffic.administrative, `lane ${r.id}`).toBeCloseTo(scaleTraffic(t.state, max), 9);
+    }
+    expect(water.some((r) => r.traffic.administrative > 0)).toBe(true);
   }, 600_000);
 
   it('a pinned paved route and a pinned trail keep their exact cellPath and surface', async () => {

@@ -880,13 +880,13 @@ export function generateRoutes(state: WorldState): void {
   const roadEconomy = runRoadEconomy(state, landNetwork, waterLanes, riverThreshold);
   recordRoadEconomy(state, roadEconomy);
 
-  // Land routes with surface and traffic (§6.8); water lanes take their trade traffic the same way.
-  const landRoutes = emitLandRoutes(state, roadEconomy, nextRouteId);
-  for (const r of landRoutes) {
+  // Land routes with surface and traffic (§6.8); water lanes take trade and administrative traffic on the same scale.
+  const land = emitLandRoutes(state, roadEconomy, nextRouteId);
+  for (const r of land.routes) {
     routes.push(r);
     nextRouteId = Math.max(nextRouteId, r.id + 1);
   }
-  applyWaterLaneTraffic(routes, roadEconomy);
+  applyWaterLaneTraffic(routes, roadEconomy, land.busiestTonnes);
 
   // Rail, airships and teleportation follow the roads and the transport-tech toggles (§6.9).
   generateTransportNetworks(state, routes, 'rail');

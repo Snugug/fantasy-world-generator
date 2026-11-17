@@ -59,14 +59,24 @@ export function scaleTraffic(tonnes: number, maxTonnes: number): number {
 const laneKey = (mode: 'sea' | 'river', a: number, b: number): string =>
   `${mode}:${Math.min(a, b)}-${Math.max(a, b)}`;
 
-/** Sets `traffic.trade` on unpinned sea and river routes from their lane's market + goods tonnage. */
-export function applyWaterLaneTraffic(routes: readonly Route[], result: RoadEconomyResult): void {
+/** Total tonnage (market + goods + state) of the busiest water lane. */
+function busiestLaneTonnes(result: RoadEconomyResult): number {
   let max = 0;
-  for (const t of result.laneTraffic.values()) max = Math.max(max, t.market + t.goods);
+  for (const t of result.laneTraffic.values()) max = Math.max(max, t.market + t.goods + t.state);
+  return max;
+}
+
+/**
+ * Sets `traffic.trade` (market + goods) and `traffic.administrative` (state) on unpinned sea and
+ * river routes from their lane's tonnage, log-scaled against `busiestTonnes`: the total tonnage of
+ * the world's busiest route of either kind, as `emitLandRoutes` returns it.
+ */
+export function applyWaterLaneTraffic(routes: readonly Route[], result: RoadEconomyResult, busiestTonnes: number): void {
   for (const r of routes) {
     if (r.pinned || (r.medium !== 'sea' && r.medium !== 'river')) continue;
     const t = result.laneTraffic.get(laneKey(r.medium, r.fromSettlementId, r.toSettlementId));
-    r.traffic.trade = scaleTraffic(t ? t.market + t.goods : 0, max);
+    r.traffic.trade = scaleTraffic(t ? t.market + t.goods : 0, busiestTonnes);
+    r.traffic.administrative = scaleTraffic(t ? t.state : 0, busiestTonnes);
   }
 }
 
@@ -373,10 +383,15 @@ function orphanPieces(
  * edge shared by several links is emitted once, by the lowest link id; pinned edges are not
  * emitted. Network edges on no link (trail abandoned by an upgrade) are emitted too. Geometry comes
  * from the shared-chain smoothing. traffic.trade / .administrative are the route's length-weighted
- * market + goods and state tonnage, log-scaled against the busiest land route's total tonnage.
- * `lengthMeters` is left for the caller.
+ * market + goods and state tonnage, log-scaled against `busiestTonnes`: the largest total tonnage
+ * (market + goods + state) of any emitted land route or any water lane, which is returned so the
+ * water lanes use the same scale (`applyWaterLaneTraffic`). `lengthMeters` is left for the caller.
  */
-export function emitLandRoutes(state: WorldState, result: RoadEconomyResult, nextRouteId: number): Route[] {
+export function emitLandRoutes(
+  state: WorldState,
+  result: RoadEconomyResult,
+  nextRouteId: number,
+): { routes: Route[]; busiestTonnes: number } {
   const { net } = result;
   const settlementByCell = new Map<number, Settlement>();
   const settlementIdAtCell = new Map<number, number>();
@@ -475,10 +490,10 @@ export function emitLandRoutes(state: WorldState, result: RoadEconomyResult, nex
     }
     return acc;
   });
-  let maxTonnes = 0;
+  let maxTonnes = busiestLaneTonnes(result);
   for (const t of tonnage) maxTonnes = Math.max(maxTonnes, t.market + t.goods + t.state);
 
-  return pieces.map((piece, i) => {
+  const routes = pieces.map((piece, i): Route => {
     const t = tonnage[i]!;
     const coords =
       assembleRoadCoords(state, chainByEdge, settlementByCell, piece.cells) ??
@@ -500,4 +515,5 @@ export function emitLandRoutes(state: WorldState, result: RoadEconomyResult, nex
       pinned: false,
     };
   });
+  return { routes, busiestTonnes: maxTonnes };
 }
