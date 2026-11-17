@@ -7,11 +7,8 @@ import {
   type TradeGood,
   type WorldState,
 } from '@fantasy-maps/core';
-import {
-  collectSettlementHinterland,
-  computeDryLandComponents,
-  computeSettlementCommodityProfiles,
-} from './rail.js';
+import { computeSettlementCommodityProfiles } from './rail.js';
+import { collectSettlementHinterland, computeDryLandComponents } from './road-graph.js';
 
 export type GoodTonnes = Partial<Record<TradeGood, number>>;
 
@@ -30,6 +27,8 @@ export const BASE_POPULATION_RANGE: Readonly<Record<AdministrativeTier, readonly
 };
 export const POPULATION_FOOD_WEIGHT = 0.7;
 export const POPULATION_SEED_WEIGHT = 0.3;
+/** Weights of grain, maritime and livestock hinterland scores in the 0..1 food score. */
+export const FOOD_SCORE_WEIGHTS = { grain: 0.75, maritime: 0.25, livestock: 0.1 } as const;
 
 /** Annual consumption in tonnes per head. */
 export const DEMAND_TONNES_PER_CAPITA: Readonly<Record<TradeGood, number>> = {
@@ -110,8 +109,8 @@ interface HinterlandScores {
 
 function computeHinterlandScores(state: WorldState): Map<number, HinterlandScores> {
   const { mesh, cells, settlements } = state;
-  const profiles = computeSettlementCommodityProfiles(state);
   const landComp = computeDryLandComponents(state);
+  const profiles = computeSettlementCommodityProfiles(state, landComp);
   const out = new Map<number, HinterlandScores>();
 
   for (const s of settlements) {
@@ -150,7 +149,9 @@ function computeHinterlandScores(state: WorldState): Map<number, HinterlandScore
       wool: WOOL_LIVESTOCK_FRACTION * (woolAcc / n),
       spices: spiceShare / n,
     };
-    const food = Math.min(1, Math.max(0, 0.75 * p.grainScore + 0.25 * p.maritimeScore + 0.1 * p.livestockScore));
+    const food = Math.min(1, Math.max(0, FOOD_SCORE_WEIGHTS.grain * p.grainScore +
+          FOOD_SCORE_WEIGHTS.maritime * p.maritimeScore +
+          FOOD_SCORE_WEIGHTS.livestock * p.livestockScore));
     out.set(s.id, { scores, food });
   }
   return out;
