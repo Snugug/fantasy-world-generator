@@ -474,9 +474,29 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     return true;
   };
 
-  for (const c of candidates) {
-    if (polities.length >= targetCapitals) break;
-    tryPlaceCapital(c, capSpacing, true);
+  while (polities.length < targetCapitals) {
+    let placed = false;
+    if (polities.length % 3 === 1) {
+      for (const c of candidates) {
+        if (
+          !isCoastalLandCell(state, c) &&
+          scores[c]! >= 0.95 &&
+          tryPlaceCapital(c, capSpacing, true)
+        ) {
+          placed = true;
+          break;
+        }
+      }
+    }
+    if (!placed) {
+      for (const c of candidates) {
+        if (tryPlaceCapital(c, capSpacing, true)) {
+          placed = true;
+          break;
+        }
+      }
+    }
+    if (!placed) break;
   }
   if (polities.length < targetCapitals) {
     for (const c of candidates) {
@@ -629,19 +649,45 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
   const maxProvincialsPerPolity = Math.min(
-    4,
-    Math.max(2, Math.round((targetSettlementCount / Math.max(1, polities.length)) * 0.07)),
+    6,
+    Math.max(3, Math.round((targetSettlementCount / Math.max(1, polities.length)) * 0.085)),
   );
   const maxMunicipalsTotal = Math.max(polities.length * 3, Math.round(targetSettlementCount * 0.34));
+
+  const capitalBySettlementId = new Map<number, Settlement>(settlements.map((s) => [s.id, s]));
+  const capitalIsCoastalByPolity = new Map<number, boolean>();
+  for (const p of polities) {
+    const cap = capitalBySettlementId.get(p.capitalSettlementId);
+    if (cap) {
+      capitalIsCoastalByPolity.set(p.id, isCoastalLandCell(state, cap.cellId));
+    }
+  }
+  const coastalProvCountByPolity = new Map<number, number>();
+  for (const s of settlements) {
+    if (s.administrativeTier === 'provincial' && isCoastalLandCell(state, s.cellId)) {
+      coastalProvCountByPolity.set(s.polityId, (coastalProvCountByPolity.get(s.polityId) ?? 0) + 1);
+    }
+  }
 
   const placeCandidateBurg = (c: number): void => {
     const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
     const pid = cells.polityId[c]!;
     const provCount = provincialCountByPolity.get(pid) ?? 0;
+    const cIsCoastal = isCoastalLandCell(state, c);
+    const coastalProvCount = coastalProvCountByPolity.get(pid) ?? 0;
+    const maxCoastalProv = capitalIsCoastalByPolity.get(pid) ? 1 : 2;
     let tier: AdministrativeTier = 'none';
-    if (pid > 0 && provCount < maxProvincialsPerPolity && scores[c]! > 0.65) {
+    if (
+      pid > 0 &&
+      provCount < maxProvincialsPerPolity &&
+      scores[c]! > 0.65 &&
+      (!cIsCoastal || coastalProvCount < maxCoastalProv)
+    ) {
       tier = 'provincial';
       provincialCountByPolity.set(pid, provCount + 1);
+      if (cIsCoastal) {
+        coastalProvCountByPolity.set(pid, coastalProvCount + 1);
+      }
     } else if (municipalCount < maxMunicipalsTotal && scores[c]! > 0.52) {
       tier = 'municipal';
       municipalCount++;
@@ -702,6 +748,99 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       if (placedCellSet.has(c)) continue;
       if (isCellTooClose(mesh, c, placedCells, spacing, meta.planetRadiusMeters)) continue;
       placeCandidateBurg(c);
+    }
+  }
+
+  // Guarantee major interior river/savanna/agricultural towns achieve `'provincial'` status
+  // so kingdoms aren't governed exclusively from coastal ports.
+  const settlementsByPolityId = new Map<number, Settlement[]>();
+  for (const s of settlements) {
+    if (s.polityId <= 0) continue;
+    let list = settlementsByPolityId.get(s.polityId);
+    if (!list) {
+      list = [];
+      settlementsByPolityId.set(s.polityId, list);
+    }
+    list.push(s);
+  }
+  for (const p of polities) {
+    const pSetts = settlementsByPolityId.get(p.id);
+    if (!pSetts || pSetts.length < 3) continue;
+    const existingMajor = pSetts.filter(
+      (s) => s.administrativeTier === 'capital' || s.administrativeTier === 'provincial',
+    );
+    let provCount = existingMajor.filter((s) => s.administrativeTier === 'provincial').length;
+    const desiredTotalProv = Math.min(
+      maxProvincialsPerPolity,
+      Math.max(2, Math.round(pSetts.length * 0.09)),
+    );
+    if (provCount >= desiredTotalProv) continue;
+
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let sumLon = 0;
+    let sumLat = 0;
+    for (const s of pSetts) {
+      if (s.lon < minLon) minLon = s.lon;
+      if (s.lon > maxLon) maxLon = s.lon;
+      if (s.lat < minLat) minLat = s.lat;
+      if (s.lat > maxLat) maxLat = s.lat;
+      sumLon += s.lon;
+      sumLat += s.lat;
+    }
+    const centLon = sumLon / pSetts.length;
+    const centLat = sumLat / pSetts.length;
+    const politySpanMeters = haversineMeters(
+      minLon,
+      minLat,
+      maxLon,
+      maxLat,
+      meta.planetRadiusMeters,
+    );
+    const heartlandBonus = (s: Settlement): number => {
+      if (politySpanMeters < 1000) return 0;
+      const dCent = haversineMeters(s.lon, s.lat, centLon, centLat, meta.planetRadiusMeters);
+      return Math.max(0, 1 - dCent / (politySpanMeters * 0.45)) * 0.32;
+    };
+
+    const inlandCands = pSetts
+      .filter(
+        (s) =>
+          !s.pinned &&
+          s.administrativeTier !== 'capital' &&
+          s.administrativeTier !== 'provincial' &&
+          !isCoastalLandCell(state, s.cellId),
+      )
+      .sort((x, y) => {
+        const sx =
+          scores[x.cellId]! +
+          Math.min(0.35, cells.runoffFlux[x.cellId]! / 24) -
+          (cells.elevationMeters[x.cellId]! > 650 ? 0.15 : 0) +
+          heartlandBonus(x);
+        const sy =
+          scores[y.cellId]! +
+          Math.min(0.35, cells.runoffFlux[y.cellId]! / 24) -
+          (cells.elevationMeters[y.cellId]! > 650 ? 0.15 : 0) +
+          heartlandBonus(y);
+        return sy - sx || x.id - y.id;
+      });
+
+    const targetSep = Math.max(baseTownSpacing * 1.15, politySpanMeters * 0.22);
+    for (const spacingMult of [1.0, 0.68, 0.42]) {
+      const minSep = targetSep * spacingMult;
+      for (const cand of inlandCands) {
+        if (provCount >= desiredTotalProv) break;
+        if (cand.administrativeTier === 'provincial') continue;
+        const tooClose = existingMajor.some(
+          (m) => haversineMeters(cand.lon, cand.lat, m.lon, m.lat, meta.planetRadiusMeters) < minSep,
+        );
+        if (tooClose) continue;
+        cand.administrativeTier = 'provincial';
+        existingMajor.push(cand);
+        provCount++;
+      }
     }
   }
 

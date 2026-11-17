@@ -572,6 +572,53 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       }
     }
     expect(excessiveOpenDetours).toBe(0);
+
+    // 8. Interior provincial seats & domestic interior paved arteries (not exclusively a coastal ring)
+    const coastalCellSet = new Set(coastalSettlements.map((s) => s.cellId));
+    const interiorProvincials = world.settlements.filter(
+      (s) => s.administrativeTier === 'provincial' && !coastalCellSet.has(s.cellId),
+    );
+    expect(interiorProvincials.length).toBeGreaterThanOrEqual(2);
+
+    const pavedRoutes = landRoutes.filter((r) => r.surface === 'paved-road');
+    const pavedTouchingInterior = pavedRoutes.filter(
+      (r) =>
+        !coastalCellSet.has(settlementById.get(r.fromSettlementId)!.cellId) ||
+        !coastalCellSet.has(settlementById.get(r.toSettlementId)!.cellId),
+    );
+    const pavedBothInterior = pavedRoutes.filter(
+      (r) =>
+        !coastalCellSet.has(settlementById.get(r.fromSettlementId)!.cellId) &&
+        !coastalCellSet.has(settlementById.get(r.toSettlementId)!.cellId),
+    );
+    expect(pavedTouchingInterior.length / Math.max(1, pavedRoutes.length)).toBeGreaterThanOrEqual(
+      0.25,
+    );
+    expect(pavedBothInterior.length).toBeGreaterThanOrEqual(2);
+
+    // 9. Rural trails avoid stepping directly across strict mountain summit cone peaks
+    let trailSummitCrossings = 0;
+    for (const r of landRoutes) {
+      if (r.surface !== 'trail') continue;
+      for (let k = 1; k < r.cellPath.length - 1; k++) {
+        const cid = r.cellPath[k]!;
+        const el = world.cells.elevationMeters[cid]!;
+        if (el < 700) continue;
+        const st = world.mesh.cellNeighborOffsets[cid]!;
+        const en = world.mesh.cellNeighborOffsets[cid + 1]!;
+        let higher = 0;
+        let maxDrop = 0;
+        for (let ni = st; ni < en; ni++) {
+          const ne = world.cells.elevationMeters[world.mesh.cellNeighborIds[ni]!]!;
+          if (ne > el) higher++;
+          maxDrop = Math.max(maxDrop, el - Math.max(0, ne));
+        }
+        if (higher === 0 && maxDrop >= 80) {
+          trailSummitCrossings++;
+        }
+      }
+    }
+    expect(trailSummitCrossings).toBe(0);
   });
 
   it('produces 100% bit-identical deterministic road, sea, rail, skyway, and teleportation routes across runs', () => {

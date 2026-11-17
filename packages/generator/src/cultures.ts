@@ -188,7 +188,7 @@ function inspectCellNeighborhood(state: WorldState, c: number): CellNeighborhood
 }
 
 export function scoreCellHabitability(state: WorldState, c: number): number {
-  const { cells } = state;
+  const { mesh, cells } = state;
   const elev = cells.elevationMeters[c]!;
   if (elev < 0 || cells.waterbodyId[c]! >= 0) return 0;
 
@@ -218,7 +218,32 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
         ? Math.max(0.08, (effectiveWaterMm / 350) * 0.95)
         : Math.max(0.75, 1.05 - ((effectiveWaterMm - 1800) / 2600) * 0.3);
 
-  const elevScore = elev < 750 ? 1.0 : Math.max(0.15, 1 - (elev - 750) / 2300);
+  let elevScore = elev < 750 ? 1.0 : Math.max(0.15, 1 - (elev - 750) / 2300);
+  if (elev >= 500) {
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    let higherCount = 0;
+    let minNbElev = Infinity;
+    let maxNbElev = 0;
+    let maxRelief = 0;
+    for (let i = s; i < e; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      const nbElev = cells.elevationMeters[nb]!;
+      if (nbElev > elev) higherCount++;
+      if (nbElev > maxNbElev) maxNbElev = nbElev;
+      const nbDry = nbElev >= 0 && cells.waterbodyId[nb] === -1 ? nbElev : 0;
+      if (nbDry < minNbElev) minNbElev = nbDry;
+      maxRelief = Math.max(maxRelief, Math.abs(elev - Math.max(0, nbElev)));
+    }
+    const maxDrop = elev - (Number.isFinite(minNbElev) ? minNbElev : 0);
+    if (higherCount === 0 && maxDrop >= 65) {
+      elevScore *= 0.22;
+    } else if (higherCount <= 1 && maxDrop >= 95) {
+      elevScore *= 0.42;
+    } else if (maxRelief > 300 || maxNbElev >= 820) {
+      elevScore *= 0.55;
+    }
+  }
 
   let biomeFactor = 0.85;
   let arableBonus = 0;
@@ -247,25 +272,28 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
     arableBonus = flux >= 10 && elev < 750 ? 0.12 : 0;
   }
 
-  const riverBonus = Math.min(0.42, flux / 32);
+  const riverBonus = Math.min(0.42, flux / 30);
 
   const oceanNeighbors = countAdjacentOceanCells(state, c);
-  // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract major ports
-  // without starving fertile agricultural plains, boreal valleys, or savannas inland.
+  // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract ports
+  // while allowing inland river confluences and fertile valleys to rank as major regional seats.
   const harborBonus =
     oceanNeighbors === 1 || oceanNeighbors === 2
-      ? 0.48
+      ? 0.36
       : oceanNeighbors >= 3
-        ? 0.32
+        ? 0.22
         : 0;
-  const estuaryBonus = oceanNeighbors > 0 && flux >= 9 ? 0.28 : 0;
+  const estuaryBonus = oceanNeighbors > 0 && flux >= 9 ? 0.24 : 0;
+  const inlandConfluenceBonus =
+    oceanNeighbors === 0 && flux >= 9 ? Math.min(0.26, 0.08 + Math.sqrt(flux) * 0.032) : 0;
 
   return (
     tempScore * waterScore * elevScore * biomeFactor +
     arableBonus +
     riverBonus +
     harborBonus +
-    estuaryBonus
+    estuaryBonus +
+    inlandConfluenceBonus
   );
 }
 
