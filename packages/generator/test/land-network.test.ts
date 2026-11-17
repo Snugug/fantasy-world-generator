@@ -29,8 +29,10 @@ import {
 } from '../src/land-network.js';
 import {
   ECONOMY_PASSES,
+  SURFACE_RANK,
   UPGRADE_SEARCH_BOUND_RATIO,
   findUpgradeLine,
+  runPavedStep,
   runRoadEconomy,
   type RoadEconomyResult,
   type WaterLane,
@@ -364,8 +366,6 @@ describe('land-network edge cases', () => {
 // Upgrade line search and the three-pass loop (Task 6)
 // ---------------------------------------------------------------------------
 
-const SURFACE_RANK: Record<RoadSurface, number> = { trail: 0, 'unpaved-road': 1, 'paved-road': 2 };
-
 function halfEdgeOf(state: WorldState, u: number, v: number): number {
   const { mesh } = state;
   for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
@@ -525,6 +525,71 @@ const sum = (xs: Iterable<number>): number => {
   return t;
 };
 
+/**
+ * The ridge-world mesh made entirely flat, dry grassland at 50 m held by polity 1, with one
+ * settlement at each `[lonFraction, latFraction]` of the bounds and an empty network. Cells for which
+ * `ice(lonFraction, latFraction)` holds are ice instead.
+ */
+function flatWorld(
+  points: ReadonlyArray<readonly [number, number]>,
+  ice: (fx: number, fy: number) => boolean = () => false,
+): { state: WorldState; net: LandNetwork } {
+  ridgeBase ??= generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4000, settlementCount: 30 });
+  const base = ridgeBase;
+  const { mesh } = base;
+  const n = mesh.cellCount;
+  const { minLon, maxLon, minLat, maxLat } = base.meta.bounds;
+  const state: WorldState = {
+    ...base,
+    cells: {
+      ...base.cells,
+      elevationMeters: new Float32Array(n).fill(50),
+      waterbodyId: new Int32Array(n).fill(-1),
+      biomeId: Uint8Array.from({ length: n }, (_, c) =>
+        BIOMES.indexOf(
+          ice((mesh.cellLon[c]! - minLon) / (maxLon - minLon), (mesh.cellLat[c]! - minLat) / (maxLat - minLat))
+            ? 'ice'
+            : 'temperate-grassland',
+        ),
+      ),
+      runoffFlux: new Float32Array(n),
+      polityId: new Uint16Array(n).fill(1),
+    },
+    routes: [],
+  };
+  const template = base.settlements[0]!;
+  state.settlements = points.map(([fx, fy], id) => {
+    const cellId = findNearestCell(mesh, minLon + fx * (maxLon - minLon), minLat + fy * (maxLat - minLat));
+    return { ...template, id, cellId, lon: mesh.cellLon[cellId]!, lat: mesh.cellLat[cellId]!, polityId: 1, pinned: false };
+  });
+  const roadGraph = new PlanarRoadGraphState(state, nodeNx(state), nodeNy(state));
+  return { state, net: { roadGraph, links: [], surfaceOfEdge: new Map(), pinnedEdges: new Set(), icePhase2LinkIds: [] } };
+}
+
+/** Adds a trail link between two settlements, preferring existing trail (half cost) so links share stretches. */
+function addTrailLink(state: WorldState, net: LandNetwork, fromId: number, toId: number): LandLink {
+  const a = state.settlements[fromId]!.cellId;
+  const b = state.settlements[toId]!.cellId;
+  const found = findMeshPath(
+    state,
+    a,
+    b,
+    net.roadGraph,
+    (u, v, i) => halfEdgeMeters(state, i) * (net.roadGraph.edges.has(roadEdgeKey(u, v)) ? 0.5 : 1),
+    { minCostPerMeter: 0.5 },
+  )!;
+  net.roadGraph.addPath(found.path);
+  for (let k = 0; k < found.path.length - 1; k++) {
+    const key = roadEdgeKey(found.path[k]!, found.path[k + 1]!);
+    if (!net.surfaceOfEdge.has(key)) net.surfaceOfEdge.set(key, 'trail');
+  }
+  const link: LandLink = { id: net.links.length, fromSettlementId: fromId, toSettlementId: toId, cells: found.path };
+  net.links.push(link);
+  return link;
+}
+
+const edgeKeysOf = (cells: readonly number[]): string[] => cells.slice(1).map((c, k) => roadEdgeKey(cells[k]!, c));
+
 describe('land-network upgrade line search', () => {
   it('a link across a steep pass comes out road–trail–road', () => {
     const { state, net, link } = ridgeWorld();
@@ -561,6 +626,51 @@ describe('land-network upgrade line search', () => {
     const oldKeys = new Set(link.cells.slice(1).map((c, k) => roadEdgeKey(link.cells[k]!, c)));
     expect(line.cells.slice(1).some((c, k) => !oldKeys.has(roadEdgeKey(line.cells[k]!, c)))).toBe(true);
   }, 300_000);
+  it('never lays new trail into an ice cell when the existing trail already offers a way across', () => {
+    // An ice band runs north–south across the whole map. The existing trail was forced across it at
+    // one place, well north of the straight line between the settlements.
+    const crossing = (fy: number): boolean => Math.abs(fy - 0.8) < 0.03;
+    const { state, net } = flatWorld(
+      [
+        [0.3, 0.5],
+        [0.7, 0.5],
+      ],
+      (fx) => Math.abs(fx - 0.5) < 0.02,
+    );
+    const { minLat, maxLat } = state.meta.bounds;
+    const fyOf = (c: number): number => (state.mesh.cellLat[c]! - minLat) / (maxLat - minLat);
+    const a = state.settlements[0]!.cellId;
+    const b = state.settlements[1]!.cellId;
+    const trail = findMeshPath(
+      state,
+      a,
+      b,
+      net.roadGraph,
+      (_u, v, i) => (isIce(state, v) && !crossing(fyOf(v)) ? Infinity : halfEdgeMeters(state, i)),
+      { minCostPerMeter: 1 },
+    )!;
+    net.roadGraph.addPath(trail.path);
+    for (const k of edgeKeysOf(trail.path)) net.surfaceOfEdge.set(k, 'trail');
+    const link: LandLink = { id: 0, fromSettlementId: 0, toSettlementId: 1, cells: trail.path };
+    net.links.push(link);
+    // Precondition: the trail does cross ice, and the band has no ice-free gap a new line could use.
+    expect(trail.path.some((c) => isIce(state, c))).toBe(true);
+    const iceFree = findMeshPath(state, a, b, net.roadGraph, (_u, v, i) => (isIce(state, v) ? Infinity : halfEdgeMeters(state, i)), {
+      minCostPerMeter: 1,
+    });
+    expect(iceFree).toBeNull();
+
+    const line = findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)!;
+    expect(line).not.toBeNull();
+    expect(line.builtEdges.length).toBeGreaterThan(0);
+    for (let k = 0; k < line.cells.length - 1; k++) {
+      const u = line.cells[k]!;
+      const v = line.cells[k + 1]!;
+      if (net.roadGraph.edges.has(roadEdgeKey(u, v)) || v === b) continue;
+      expect(isIce(state, v), `new edge ${u}->${v}`).toBe(false);
+    }
+  }, 300_000);
+
   it('charges each newly built edge to the polity holding its destination cell', () => {
     const { state, net, link } = ridgeWorld({ gap: true, splitPolities: true });
     const line = findUpgradeLine(state, net, link, 'paved-road', 500_000, 1e9)!;
@@ -574,6 +684,80 @@ describe('land-network upgrade line search', () => {
     expect([...expected.keys()].sort()).toEqual([1, 2]);
     for (const [polity, cost] of expected) expect(line.candidate.buildCostByPolity.get(polity)).toBeCloseTo(cost, 6);
     expect(line.candidate.buildCostByPolity.size).toBe(2);
+  }, 300_000);
+});
+
+describe('land-network paved step', () => {
+  const W = 1_000_000;
+
+  it('spends each polity budget once across calls: committed paving is subtracted, never refunded', () => {
+    // Two separate links in polity 1, far apart.
+    const { state, net } = flatWorld([
+      [0.2, 0.25],
+      [0.45, 0.25],
+      [0.55, 0.75],
+      [0.8, 0.75],
+    ]);
+    addTrailLink(state, net, 0, 1);
+    addTrailLink(state, net, 2, 3);
+    const [l0, l1] = net.links as [LandLink, LandLink];
+    expect(edgeKeysOf(l0.cells).some((k) => edgeKeysOf(l1.cells).includes(k))).toBe(false);
+    const cost = (link: LandLink): number =>
+      sum(findUpgradeLine(state, net, link, 'paved-road', W, 1e9)!.candidate.buildCostByPolity.values());
+    const c0 = cost(l0);
+    const c1 = cost(l1);
+    const budget = Math.max(c0, c1) * 1.01;
+    // Precondition: either link alone fits the budget, both together do not.
+    expect(budget).toBeLessThan(c0 + c1);
+    const weights = new Map([
+      [0, W],
+      [1, W],
+    ]);
+    const budgets = new Map([[1, budget]]);
+
+    const committed = new Map<number, number>();
+    const first = runPavedStep(state, net, weights, budgets, committed, 1e9);
+    expect(first.decisions.map((d) => d.reason).sort()).toEqual(['no-budget', 'pays']);
+    const funded = first.decisions.find((d) => d.built)!;
+    const refused = first.decisions.find((d) => !d.built)!;
+    expect(committed.get(1)).toBeCloseTo(sum(funded.buildCostByPolity.values()), 6);
+
+    // Same committed map: the refused link still cannot be funded.
+    const again = runPavedStep(state, net, weights, budgets, committed, 1e9);
+    const retry = again.decisions.find((d) => d.linkId === refused.linkId)!;
+    expect(retry.reason).toBe('no-budget');
+    expect(again.decisions.some((d) => d.built)).toBe(false);
+
+    // A fresh committed map (nothing spent yet) funds it.
+    const later = runPavedStep(state, net, weights, budgets, new Map(), 1e9);
+    expect(later.decisions.find((d) => d.linkId === refused.linkId)!.built).toBe(true);
+  }, 300_000);
+
+  it('re-searches each candidate against the roads funded before it', () => {
+    // Settlement 1 sits between 0 and 2, so link 0–2 reuses the trail of link 0–1.
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.45, 0.5],
+      [0.7, 0.5],
+    ]);
+    addTrailLink(state, net, 0, 1);
+    addTrailLink(state, net, 0, 2);
+    const [short, long] = net.links as [LandLink, LandLink];
+    const shared = edgeKeysOf(long.cells).filter((k) => edgeKeysOf(short.cells).includes(k));
+    // Precondition: the two links share a stretch that paving may build.
+    expect(shared.length).toBeGreaterThan(0);
+    const firstLookShort = findUpgradeLine(state, net, short, 'paved-road', W, 1e9)!;
+    const builtShort = new Set(firstLookShort.builtEdges.map(([u, v]) => roadEdgeKey(u, v)));
+    expect(shared.some((k) => builtShort.has(k))).toBe(true);
+
+    const committed = new Map<number, number>();
+    const result = runPavedStep(state, net, new Map([[0, W], [1, W]]), new Map([[1, 1e12]]), committed, 1e9);
+    expect(result.decisions.length).toBe(2);
+    expect(result.decisions[0]!.built).toBe(true);
+    const second = result.decisions[1]!;
+    const firstLook = result.firstLook.find((c) => c.linkId === second.linkId)!;
+    // The second candidate's re-search sees the first's paving, so it builds less.
+    expect(sum(second.buildCostByPolity.values())).toBeLessThan(sum(firstLook.buildCostByPolity.values()) - 1e-6);
   }, 300_000);
 });
 
@@ -658,6 +842,24 @@ describe('land-network road economy', () => {
       const [lo, hi] = ids.split('-').map(Number) as [number, number];
       expect(['river', 'sea']).toContain(mode);
       expect(lo).toBeLessThanOrEqual(hi);
+    }
+  }, 600_000);
+
+  it('lays no new trail onto ice or summit cells the trail web did not already cross', () => {
+    const state = generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -5 });
+    const threshold = riverThresholdFor(state);
+    const net = buildTrailWeb(state, threshold);
+    const touches = (key: string): boolean => {
+      const [u, v] = key.split(':').map(Number) as [number, number];
+      return isIceOrSummit(state, u) || isIceOrSummit(state, v);
+    };
+    const before = new Set(net.surfaceOfEdge.keys());
+    // Precondition: the trail web itself meets ice or summits on this world.
+    expect([...before].some(touches)).toBe(true);
+    const r = runRoadEconomy(state, net, waterLanesOf(state), threshold);
+    expect(r.decisions.some((d) => d.built)).toBe(true);
+    for (const [key, surface] of r.net.surfaceOfEdge) {
+      if (surface === 'trail' && touches(key)) expect(before.has(key), key).toBe(true);
     }
   }, 600_000);
 

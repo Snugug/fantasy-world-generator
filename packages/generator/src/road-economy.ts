@@ -58,7 +58,8 @@ export const PROSPERITY_BASE = 0.3;
 export const PROSPERITY_RANGE = 0.5;
 export const PROSPERITY_HALF_THROUGHPUT_PER_HEAD = 3;
 
-const SURFACE_RANK: Readonly<Record<RoadSurface, number>> = { trail: 0, 'unpaved-road': 1, 'paved-road': 2 };
+/** Order of land surfaces, lowest first; upgrades only ever raise an edge's rank. */
+export const SURFACE_RANK: Readonly<Record<RoadSurface, number>> = { trail: 0, 'unpaved-road': 1, 'paved-road': 2 };
 const RAW_GOODS = TRADE_GOODS.filter((g) => TRADE_GOOD_SPECS[g].category === 'raw');
 
 export interface WaterLane {
@@ -93,9 +94,11 @@ function trailTerrainFactor(
   i: number,
   riverThreshold: number,
   goalCell: number,
+  forbidIceAndSummits = false,
 ): number {
   const flat = net.roadGraph.edges.has(roadEdgeKey(u, v)) ? TRAIL_REUSE_FACTOR : 1;
-  return trailCostPerMeter(state, u, v, i, riverThreshold, { roadGraph: net.roadGraph, goalCell }) / flat;
+  const context = { roadGraph: net.roadGraph, goalCell, forbidIceAndSummits };
+  return trailCostPerMeter(state, u, v, i, riverThreshold, context) / flat;
 }
 
 /** Per-tonne cost of one mesh edge at a surface: km × mode cost, × terrain factor on a trail. */
@@ -294,12 +297,18 @@ export function findUpgradeLine(
   const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
   const W = weightedTonnes;
 
-  /** Yearly cost of leaving the edge as it is, and of building it at `tier` (Infinity if not allowed). */
+  /**
+   * Yearly cost of leaving the edge as it is, and of building it at `tier` (Infinity if not allowed).
+   * Leaving an edge that is not yet in the network lays new trail, which may not step into an ice or
+   * summit cell other than the goal; edges already in the network keep their surface and cost.
+   */
   const options = (u: number, v: number, i: number): { leave: number; build: number } => {
     const key = roadEdgeKey(u, v);
     const surface = net.surfaceOfEdge.get(key) ?? 'trail';
     const km = dist[i]! / 1000;
-    const leave = W * perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal));
+    const newTrail = !net.roadGraph.edges.has(key);
+    const leave =
+      W * perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal, newTrail));
     if (SURFACE_RANK[surface] >= SURFACE_RANK[tier] || net.pinnedEdges.has(key)) return { leave, build: Infinity };
     const bc = buildCost(state, u, v, i, tier, riverThreshold);
     return { leave, build: bc + W * km * MODE_COST_PER_TONNE_KM[tier] };
@@ -383,6 +392,11 @@ function applyUpgradeLine(
 // The three-pass loop
 // ---------------------------------------------------------------------------
 
+/**
+ * `population` and `prosperity` come from the last pass's post-cart assignment (the one the paved
+ * step also uses); `throughput`, `edgeTraffic` and `laneTraffic` come from the final assignment
+ * over the final surfaces, so `throughput` can differ slightly from what grew `population`.
+ */
 export interface RoadEconomyResult {
   net: LandNetwork;
   population: Map<number, number>;
@@ -456,7 +470,12 @@ function linkTraffic(
   return out;
 }
 
-/** Pre-search filter: true when the saving per km at `weightedTonnes` cannot repay even a flat-ground build. */
+/**
+ * Pre-search filter: true when `weightedTonnes` × (the link's whole-length average current cost per
+ * tonne-km − the tier's) is below the flat-ground build cost over the link's length. A heuristic on the
+ * whole-link average, not a strict bound: a line that leaves the link, or a short steep stretch, could
+ * still pay where this says it cannot.
+ */
 function cannotPay(
   state: WorldState,
   net: LandNetwork,
@@ -467,6 +486,60 @@ function cannotPay(
 ): boolean {
   const { lengthKm, perTonne } = linkCurrentCost(state, net, link, riverThreshold);
   return weightedTonnes * (perTonne - lengthKm * MODE_COST_PER_TONNE_KM[tier]) < lengthKm * BUILD_COST_PER_KM[tier];
+}
+
+export interface PavedStepResult {
+  /** Decisions in funding order. */
+  decisions: UpgradeDecision[];
+  /** First-look candidates, in link id order, from which the funding order was taken. */
+  firstLook: UpgradeCandidate[];
+  searches: number;
+}
+
+/**
+ * One pass's paved step (§6.6, rulings 2–3). Each polity may spend `budgets` (this pass's
+ * `pavingBudgets`) minus what `committed` says it has already spent on paving earlier in the run,
+ * never below 0. Every link with a weight in `weightByLink` that could pay gets a first-look line; the
+ * candidates are funded in `pavedFundingOrder`, each one re-searched against the network as it now
+ * stands and decided alone. Built lines are applied to `net` and their cost added to `committed`.
+ */
+export function runPavedStep(
+  state: WorldState,
+  net: LandNetwork,
+  weightByLink: ReadonlyMap<number, number>,
+  budgets: ReadonlyMap<number, number>,
+  committed: Map<number, number>,
+  riverThreshold: number,
+): PavedStepResult {
+  const available = new Map<number, number>();
+  for (const [id, v] of budgets) available.set(id, Math.max(0, v - (committed.get(id) ?? 0)));
+  const links = [...net.links].sort((a, b) => a.id - b.id);
+  const linkById = new Map(links.map((l) => [l.id, l]));
+  let searches = 0;
+
+  const firstLook: UpgradeCandidate[] = [];
+  for (const link of links) {
+    const w = weightByLink.get(link.id) ?? 0;
+    if (cannotPay(state, net, link, 'paved-road', w, riverThreshold)) continue;
+    searches++;
+    const line = findUpgradeLine(state, net, link, 'paved-road', w, riverThreshold);
+    if (!line || line.builtEdges.length === 0) continue;
+    firstLook.push(line.candidate);
+  }
+
+  const decisions: UpgradeDecision[] = [];
+  for (const i of pavedFundingOrder(firstLook)) {
+    const link = linkById.get(firstLook[i]!.linkId)!;
+    searches++;
+    const line = findUpgradeLine(state, net, link, 'paved-road', weightByLink.get(link.id)!, riverThreshold);
+    if (!line || line.builtEdges.length === 0) continue;
+    const d = decidePavedUpgrades([line.candidate], available)[0]!;
+    decisions.push(d);
+    if (!d.built) continue;
+    applyUpgradeLine(net, link, line, 'paved-road');
+    for (const [polity, cost] of d.buildCostByPolity) committed.set(polity, (committed.get(polity) ?? 0) + cost);
+  }
+  return { decisions, firstLook, searches };
 }
 
 const clamp = (lo: number, hi: number, x: number): number => Math.min(hi, Math.max(lo, x));
@@ -483,7 +556,6 @@ export function runRoadEconomy(
   const base = computeBasePopulations(state);
   const borderPairs = borderingCapitalPairs(state);
   const linksById = [...net.links].sort((a, b) => a.id - b.id);
-  const linkById = new Map(linksById.map((l) => [l.id, l]));
 
   const population = new Map<number, number>();
   for (const s of settlements) population.set(s.id, s.pinned ? s.population : base.get(s.id)!);
@@ -532,33 +604,13 @@ export function runRoadEconomy(
     // Re-assign over the new cart roads, then paved roads within each polity's remaining budget.
     transport = transportFor();
     assignment = assignTraffic(transport.graph, pairs);
-    const budgets = pavingBudgets(econ, prosperity);
-    for (const [id, v] of budgets) budgets.set(id, Math.max(0, v - (committedPaving.get(id) ?? 0)));
-
-    const weightOf = new Map<number, number>();
-    const firstLook: UpgradeCandidate[] = [];
+    const pavedWeight = new Map<number, number>();
     for (const link of linksById) {
-      const w = weightedTraffic(linkTraffic(state, link, transport, assignment), 'paved-road');
-      if (cannotPay(state, net, link, 'paved-road', w, riverThreshold)) continue;
-      searches++;
-      const line = findUpgradeLine(state, net, link, 'paved-road', w, riverThreshold);
-      if (!line || line.builtEdges.length === 0) continue;
-      weightOf.set(link.id, w);
-      firstLook.push(line.candidate);
+      pavedWeight.set(link.id, weightedTraffic(linkTraffic(state, link, transport, assignment), 'paved-road'));
     }
-    for (const i of pavedFundingOrder(firstLook)) {
-      const link = linkById.get(firstLook[i]!.linkId)!;
-      searches++;
-      const line = findUpgradeLine(state, net, link, 'paved-road', weightOf.get(link.id)!, riverThreshold);
-      if (!line || line.builtEdges.length === 0) continue;
-      const d = decidePavedUpgrades([line.candidate], budgets)[0]!;
-      decisions.push(d);
-      if (!d.built) continue;
-      applyUpgradeLine(net, link, line, 'paved-road');
-      for (const [polity, cost] of d.buildCostByPolity) {
-        committedPaving.set(polity, (committedPaving.get(polity) ?? 0) + cost);
-      }
-    }
+    const paved = runPavedStep(state, net, pavedWeight, pavingBudgets(econ, prosperity), committedPaving, riverThreshold);
+    searches += paved.searches;
+    decisions.push(...paved.decisions);
 
     // Growth from the throughput of the post-cart assignment; next pass's workshop inputs.
     const nextPopulation = new Map<number, number>();
