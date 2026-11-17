@@ -1,0 +1,383 @@
+# Wave 2A — Trade Economy and Traffic-Driven Road Hierarchy
+
+**Date:** 2026-11-17
+**Track:** Wave 2, Track 2A (`TODO.md`), spec §10.6 and §10.7 of
+`2026-11-13-webgl-viewport-and-macro-generator-design.md`
+**Status:** approved by the owner 2026-11-17
+
+Items marked **(my call)** were decided by the author, not by the project owner. Everything else was either
+requested or confirmed in conversation.
+
+## 1. Intent
+
+Track 2A adds a demand-and-goods-flow economy across 16 trade goods, feeds trade throughput back into
+settlements, and makes rail, airships and teleportation world-level toggles.
+
+The owner added a second goal: the land-road baseline has to be replaced, because the roads have no logic
+behind them. Its history is a coastal ring with no interior roads, then paved roads over mountain peaks, and
+now a network that reads as random. Each tier (`trail`, `unpaved-road`, `paved-road`) must exist for a
+stated, realistic economic reason, with terrain and cost deciding where a better road stops.
+
+The two goals are one piece of work. The economy produces the traffic; the traffic decides the roads.
+
+## 2. Why the current baseline fails
+
+Findings from reading `packages/generator/src/routes.ts` (land section, roughly lines 2330–3560):
+
+- **Paving follows rank.** Only "arterial" corridors can be paved, and arterials come from a hand-picked hub
+  list per polity: capital, inland provincial seats, the top port, up to two commodity towns.
+- **Roads are built blind.** Every settlement has `population: 500` when routes run. The real population is
+  computed afterwards, from road traffic.
+- **Traffic is assigned from the surface,** as constants (paved = 0.85 trade, unpaved = 0.45, trail = 0.25),
+  so it carries no information.
+- **Past complaints became patches.** Coast-to-coast links are penalised 1.65× to break the ring. Peak
+  avoidance is spread over six places with different elevation caps. A late pass then force-paves a route to
+  every capital with no terrain check, and another demotes paved routes that are not attached to a capital.
+
+Azgaar's Fantasy Map Generator (`src/model/economy/routes-generator.ts`, read 2026-11-17) is simpler and
+worth borrowing from, but it does not solve this:
+
+- Main roads are an Urquhart graph (Delaunay minus the longest edge of each triangle) over capitals only, per
+  landmass. Trails are the same graph over all burgs.
+- One path cost: distance² × height (1–3×, rising with elevation) × a small habitability term × 0.5 on cells
+  that already carry a route × 3 on cells without a burg.
+- Tier is decided by "is it a capital". Its newer economy only reads the finished network to price carriage
+  (water at 0.2× land, a transfer cost at ports).
+
+We take the Urquhart base layer, the single reuse discount and the water-price idea. We do not take
+rank-decides-tier.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+
+- Every land route's surface is the outcome of a cost/benefit decision that can be stated in numbers.
+- `Route.traffic.trade` and `Route.traffic.administrative` come from assigned traffic.
+- `Settlement.economy.production`, `demand`, `surplusDeficit` and `tradeThroughput` are populated for all
+  16 `TRADE_GOODS`.
+- Throughput drives population, prosperity, sectors, commercial institutions and wards.
+- `params.transportTech` decides whether rail, airship and teleportation networks and their institutions
+  exist.
+- Output stays deterministic for a given seed and parameters.
+
+**Non-goals**
+
+- Redesigning how sea lanes and river lanes are laid out. They keep their current generation; only their
+  traffic values change.
+- Carrying goods by rail, airship or teleportation in the traffic model.
+- Prices, money, taxes, or a simulation over time. This is one steady-state year.
+- Any UI. Track 2C owns the inspector and toggles.
+
+**Anti-goals** (failure even if the code works)
+
+- Paved roads over summits or along high ridges.
+- A paved ring following the coast while the interior has none.
+- A road tier that exists because of a settlement's rank alone.
+- Rules added to hide a symptom. If a result looks wrong, the traffic or cost model gets fixed.
+
+## 4. The economic model behind the tiers
+
+Three kinds of traffic exist, all measured in tonnes per year:
+
+| Class | Who travels | Between |
+|---|---|---|
+| Market | Villagers and small producers with what they can carry or drive | Each untiered settlement and its cheapest-to-reach market town; each market town and its cheapest-to-reach seat or capital |
+| Goods | Merchants and carters | Settlements with a surplus of a good and settlements with a deficit of it |
+| State | Tax in kind, couriers, officials, garrison supply | Each tiered settlement and its polity's capital; capitals of polities that share a border |
+
+Each mode has a cost to move one tonne one kilometre. Reference ratios, to be calibrated by the builder:
+
+| Mode | Relative cost per tonne-km | Reason |
+|---|---|---|
+| Trail (foot, pack animal) | 1.0 | A pack animal carries about an eighth of a tonne |
+| Unpaved cart road | 0.5 | A draught animal pulls several times what it can carry, but mud closes the road part of the year |
+| Paved road | 0.33 | All-weather, heavier loads, faster |
+| River lane | 0.15 | |
+| Sea lane | 0.08 | |
+
+Changing between land and water costs a fixed transfer charge at a port or river landing.
+
+From that, each tier has a reason:
+
+- **Trail.** Free. A trail forms wherever neighbours walk to each other and to market. Every settlement has
+  one. This is the lowest order of a central-place system: the day's walk to market.
+- **Unpaved cart road.** Built locally, by the people who use it, when the yearly tonnage saved by using
+  carts instead of pack animals repays grading, drainage and fords or bridges. In practice this links market
+  towns to each other and to their regional centre, and links mines, quarries and forests to the nearest
+  port, river landing or city, because bulk goods cannot move far without wheels.
+- **Paved road.** Built by a state, out of its budget, when trade plus state traffic repays a much larger
+  construction cost. In practice this links a capital to its richest seats and ports, and neighbouring
+  capitals where trade between them is heavy. States value their own traffic above its tonnage, because a
+  paved road moves armies and couriers in all seasons; state traffic therefore counts at a premium in the
+  paved decision. Poor states can afford little or none.
+
+These "in practice" outcomes are expected results, not rules. Nothing in the algorithm names a tier of city.
+
+Two consequences the owner has accepted:
+
+- A poor or mountain-locked polity may have no paved road.
+- A road may change surface partway: paved in the lowlands, a cart road or a trail over a pass.
+
+Water explains the old coastal ring. Bulk goods between two ports go by sea at a fraction of the cost, so the
+coast road between them carries little and stays minor. No coast penalty is needed.
+
+## 5. Approaches considered
+
+- **A. Traffic-assigned network (chosen by the owner).** Lay a trail web, estimate traffic, send it down the
+  cheapest paths over land and water, upgrade where traffic repays the cost, repeat. Replaces most of the
+  land section of `routes.ts`. Every tier has a number behind it.
+- **B. Rank-shaped network, economic surface.** Keep nested graphs (capitals, then towns, then everything)
+  and let traffic decide only the surface. Smaller change, but rank still decides which places are linked.
+- **C. Keep the current passes, swap the classifier.** Cheapest. Keeps the hub lists, coast penalty and
+  stacked peak rules that caused the complaint.
+
+The owner amended A in one respect: terrain cannot be a single formula. It matters differently to each tier
+(§6.5), and a better road may need a different line from the trail it replaces.
+
+## 6. Design
+
+### 6.1 Stage order
+
+`generateRoutesAndEconomies` becomes:
+
+1. Base population and raw production (§6.2).
+2. Trail web (§6.4).
+3. Sea lanes and river lanes, generated as today.
+4. Three passes of: demand → traffic assignment → cart-road upgrades → paved upgrades → population and
+   production update (§6.3, §6.6, §6.7).
+5. Emit land `Route`s with surface and traffic (§6.8).
+6. Rail, airships, teleportation, each gated by `params.transportTech` (§6.9).
+7. Settlement ontology synthesis, reading throughput (§6.10).
+
+The pass count is fixed at three **(my call)**. Upgrades are never undone within a run, which keeps the
+result stable and deterministic.
+
+### 6.2 Population and production
+
+Population stops being a placeholder.
+
+- **Base population** is computed before any road exists, from the food the settlement's two-ring
+  hinterland can produce and from its administrative tier. Tier keeps population inside today's ranges
+  (capital 22,000–85,000; provincial 8,000–24,000; municipal 2,200–9,000; untiered 250–2,100) so
+  `SETTLEMENT_SCALE_BANDS` behave as before; hinterland quality and the settlement's own seeded PRNG place it
+  within the range **(my call)**.
+- **After each pass,** population is the base multiplied by a trade factor derived from throughput, capped
+  as today at +90%.
+
+Production and demand, per settlement, per good, in tonnes per year:
+
+- **Raw goods** (`grain`, `fish`, `livestock`, `salt`, `timber`, `stone`, `ore`, `wool`, `spices`) come
+  from the hinterland's cells — biome, elevation, river flux, coast — scaled by available labour. This
+  extends `computeSettlementCommodityProfiles`, which already scores grain, timber, mining, livestock and
+  maritime output.
+- **Manufactured goods** (`textiles`, `metalware`, `pottery`, `leatherwork`, `spirits`, `glassware`,
+  `paper`) are made in towns. Capacity rises with population and tier, and output is limited by the inputs
+  available: local production plus what arrived in the previous pass. In the first pass only local inputs
+  count.
+- **Demand** is a per-person basket scaled by population and prosperity, plus the raw inputs the
+  settlement's workshops consume.
+- `surplusDeficit = production − demand`.
+
+The per-good hinterland rules and coefficients are left to the builder (§8).
+
+### 6.3 Demand between settlements
+
+- **Market traffic:** tonnage proportional to the smaller settlement's population.
+- **State traffic:** tonnage proportional to the subordinate settlement's population, with a multiplier by
+  tier. Between bordering capitals, a small amount proportional to the smaller capital.
+- **Goods traffic:** for each good, pair surpluses with deficits cheapest-delivered-cost first, shipping as
+  much as both sides allow, until either runs out or the delivered cost passes the good's reach. Reach
+  depends on `valueToWeight`: `bulk` goods travel a short costed distance, `medium` further, `high` much
+  further. This is why spices and glassware cross continents and stone does not.
+
+Delivered cost is measured over the current network of trails, roads, river lanes and sea lanes, with the
+per-mode costs of §4 and the port transfer charge.
+
+### 6.4 Trail web
+
+Per landmass:
+
+- Build the Urquhart graph over all settlements. Add a Delaunay edge where the Urquhart path between its two
+  ends is more than twice the direct distance **(my call)**.
+- Path each edge over the mesh with the trail cost (§6.5). Cells that already carry a trail are discounted,
+  so trails merge. Paths must not cross an existing path except at a shared cell; the existing
+  `PlanarRoadGraphState` enforces this.
+- A settlement that is the only one on its landmass gets no trail.
+- **Connectivity wins for trails (my call).** Every settlement on a multi-settlement landmass must end up
+  on the trail web. Trails therefore have no hard exclusion on land: ice and summit cells carry a very high
+  cost, so a trail uses them only when no other land path exists. If a settlement's Urquhart and Delaunay
+  edges all fail the no-crossing rule, further nearest-neighbour edges are tried in distance order until it
+  connects. Cart and paved roads keep their hard limits (§6.5).
+
+Each pathed edge is a **link**: a connection between two neighbouring settlements. Links are the unit that
+upgrades are decided for.
+
+### 6.5 Terrain, per tier
+
+Terrain enters twice: what it costs to travel, and what it costs to build. Each tier has one continuous cost
+function; there are no per-call elevation caps and no separate arterial variant.
+
+| Tier | Travel | Build |
+|---|---|---|
+| Trail | Cost grows with total climb and with altitude. Tolerates steep grades. Ice and summit cells are passable only at a very high cost (§6.4). Because climb is paid for, trails cross ranges at saddles. | Free |
+| Cart road | Hard ruling grade (reference 8%). A steeper edge cannot be a cart road. | Rises with slope, wetland and forest; a lump cost per river crossing, growing with river flux |
+| Paved road | Hard ruling grade (reference 6%). | As for cart roads, several times higher, and rising faster with slope |
+
+Grade is measured on the existing half-edge effective elevation in `getRouteSpatialCache`, which approximates
+the height a road actually has to reach between two cells.
+
+### 6.6 Upgrading a link
+
+For each tier in turn (cart road, then paved), and for each link whose traffic could plausibly repay the
+cheapest possible build:
+
+1. Take the link's traffic: the length-weighted mean of the assigned traffic along its current path
+   **(my call)**.
+2. Search the mesh between the link's two settlements for the line that minimises
+   `yearly build-and-upkeep cost + traffic × travel cost`. For each edge the search may either build it at
+   the target tier, if the ruling grade allows, or leave it at whatever surface it has now and pay that
+   surface's travel cost with no build cost. Edges already at the target tier or better cost nothing to
+   build. The line may leave the old trail.
+3. Compare the result with the yearly travel cost of leaving the link as it is. If the new line is cheaper,
+   build it. Edges left unimproved along it stay at their lower surface; this is how a road becomes a trail
+   over a pass.
+4. The old trail remains where the new line left it.
+
+Additional rules for paved roads:
+
+- State traffic is multiplied by a premium when computing the benefit.
+- Each polity pays for the edges inside its territory out of a budget proportional to the sum of its
+  settlements' population × prosperity. Candidates are funded in order of benefit-to-cost ratio until the
+  budget runs out.
+- Edges on land no polity holds are not paved.
+
+Cart roads need no budget: users build them wherever they pay.
+
+### 6.7 Traffic assignment
+
+After demand is computed, each origin–destination tonnage is sent down its cheapest path over the combined
+land and water network. Assignment is all-or-nothing per pair **(my call)**; there is no congestion.
+Per-edge traffic is kept by class.
+
+Settlement throughput is the tonnage that starts, ends or changes mode at the settlement, plus a share of
+what passes through. Mode changes weigh most, so ports, river landings and the foot of a pass grow.
+
+### 6.8 Emitting routes
+
+- One land `Route` per maximal run of a single surface between two consecutive settlements on a link. A
+  link that is paved, then unpaved, then paved between the same two settlements yields three `Route`s with
+  the same `fromSettlementId` and `toSettlementId`.
+- **Contract change:** several land routes may now share a settlement pair. `Route` itself is unchanged.
+  This must be noted in `TODO.md` for Tracks 2B and 2C.
+- `traffic.trade` and `traffic.administrative` are the route's goods-plus-market and state tonnage, mapped
+  to 0–1 on a log scale against the busiest route in the world **(my call)**, so existing consumers that
+  expect that range keep working. Sea and river lanes get `traffic.trade` the same way.
+- `traffic.pilgrimage` and `traffic.military` stay as the ontology sets them today.
+- Pinned land routes are kept exactly, and are seeded into the network at their surface before the trail web
+  is built.
+- Geometry smoothing over shared chains is kept as it is.
+
+### 6.9 Transport technology
+
+- `params.transportTech.rail`, `.airship` and `.teleportation` decide whether each network is generated.
+  When one is off, no route of that medium and no `rail-station`, `skyport` or `teleportation-circle`
+  institution exists.
+- **Rail** (owner's rule): two settlements may be joined by rail only if a road path of unpaved or better,
+  with no trail segment, connects them. Implemented as connected components of the graph of unpaved and
+  paved edges; rail terminals and spurs must stay within one component. This replaces the paved-served
+  requirement.
+- **Skyport** (owner's rule): only at a settlement that has a rail station.
+  - With rail switched off and airships on, the skyport requirement falls back to the same road rule: the
+    settlement must share a road component with at least one other settlement **(my call)**.
+  - The current fallbacks that hand skyports to capitals or sea-connected settlements regardless are
+    removed, so a world can have fewer than four skyports, or none **(my call, following the rule
+    strictly)**.
+- **Rail commodity spurs** go to the largest net exporters of bulk goods by tonnage, replacing
+  `isStrategicCommodityTown`.
+- **Selective rebuild:** one exported entry point per network removes that medium's unpinned routes,
+  regenerates them from the existing land network, and re-runs institution synthesis for the settlements
+  affected.
+  - The networks form a chain: roads → rail → airships → teleportation (teleportation only where it fills
+    seats from rail or skyport cities, as today). Rebuilding a network also rebuilds everything downstream
+    of it, because the skyport rule reads rail stations. Everything upstream, including all roads, is left
+    untouched **(my call, following from the owner's skyport rule)**.
+  - A selective rebuild must give the same world as a fresh generation with the same toggles.
+
+### 6.10 Economy and ontology
+
+`settlement-ontology.ts` reads `economy.tradeThroughput` in place of summed route traffic:
+
+- `prosperity`, `wealthShares` and `sectors` rise with throughput per head.
+- `customs-house`, `warehouse`, `caravanserai`, `market`, `manufactory` and `guildhall` are granted by
+  throughput, by mode changes handled, and by manufactured output, not by tier alone.
+- Wards follow the institutions as they do now.
+
+## 7. Constraints
+
+- **File ownership** (from `TODO.md`): `economy-trade.ts` (new), `routes.ts`, `rail.ts`,
+  `settlement-ontology.ts`, `rail-engineering.test.ts`. A new `economy-trade.test.ts` is added.
+- **Outside ownership, permitted by the owner (2026-11-17):**
+  - the golden hashes in `packages/generator/test/fixtures/golden-world-hashes.json` are re-recorded;
+  - `world.recipe`'s version in `packages/app/src/lib/persistence/slices/world-recipe.ts` is bumped,
+    because generator output changes;
+  - `packages/generator/test/world-generation.test.ts` (Wave 3's file) is edited to relax the rail and
+    airship minimums.
+- **`TODO.md`** is updated when the work lands.
+- **Speed:** world generation takes about 7 s on desktop. The routes stage should add at most 1.5 s on the
+  default world **(my call)**. This is a target, not a hard limit. Plan for demand and assignment to run on
+  a contracted graph of links, and for upgrade searches to be bounded. If the target is still missed, the
+  order of retreat is: first restrict each upgrade search to cells within the link's detour allowance of the
+  straight line between its ends; then report the measured time to the owner. The pass count stays at
+  three.
+- Pure TypeScript, deterministic, no new dependencies.
+
+## 8. Left to the builder
+
+- All coefficients: per-mode costs, port transfer charge, build and upkeep costs, grade limits, reach per
+  `valueToWeight`, the state premium, the budget share, per-person demand baskets, hinterland yield rules
+  for each raw good.
+- How `routes.ts` is split up. The land section is being replaced; moving it into its own module is welcome.
+- The structure of the decision record used by tests (below).
+
+Calibrate against these targets on the six golden worlds:
+
+- Total length: trails > cart roads > paved roads, in at least five of six.
+- Most polities with a lowland capital have some paved road; some polities have none.
+- Paved roads whose cells are mostly coastal are a minority of paved length.
+- Most worlds have a rail network joining several capitals; a world with poor road links may have little
+  or none.
+
+## 9. Verification
+
+The road assertions in `rail-engineering.test.ts` that encode the old model are removed: every capital has a
+paved road, every paved component contains a capital, the fixed 440 m paved cap, the interior-paved quotas,
+and every rail terminal is paved-served.
+
+The owner also chose to relax the rail and airship minimums, which belong to the old model: at least 6
+rail routes with every polity on a landmass in one rail network, at least 3 capitals as multi-line rail
+hubs, at least 50% of strategic commodity towns on rail (`rail-engineering.test.ts`), and at least 3 rail
+and 3 airship routes on a 50-settlement world (`world-generation.test.ts`). Rail and airship coverage is
+now a calibration target (§8), and the tests assert the rules of §6.9 on whatever networks exist.
+
+New and kept checks:
+
+- **Decision functions, on small hand-built graphs:**
+  - a link is upgraded exactly when traffic × saving exceeds build cost;
+  - bulk goods between two ports go by sea and the coast link stays a trail;
+  - a link across a steep pass comes out road–trail–road;
+  - a polity with no budget paves nothing.
+- **Whole-world invariants:**
+  - all settlements on a multi-settlement landmass are connected by land;
+  - no cart-road or paved edge crosses ice or exceeds its ruling grade;
+  - a trail crosses an ice or summit cell only where removing those cells would disconnect its two ends
+    (replaces the unconditional summit test);
+  - land routes stay on dry land (kept);
+  - every upgraded link's recorded benefit is at least its recorded cost;
+  - surface, traffic and economy are identical across two runs.
+- **Economy:** for every good, world shipments do not exceed world surplus; `surplusDeficit` equals
+  `production − demand`; throughput is zero for a settlement with no routes.
+- **Transport tech:** each toggle off yields no routes or institutions of that kind; every rail route joins
+  settlements in one road component; every skyport settlement has a rail station when rail is on;
+  rebuilding one network leaves the hash of every upstream route unchanged and matches a fresh generation
+  with the same toggles.
+- **Speed:** stage timing recorded before and after.
