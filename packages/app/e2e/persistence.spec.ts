@@ -1,14 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForWorld } from './helpers.js';
 
 const READY_TIMEOUT = 60_000;
-
-/** Wait until the world is generated and the loading overlay is gone. */
-async function waitForWorld(page: Page): Promise<void> {
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
-    timeout: READY_TIMEOUT,
-  });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
-}
 
 /**
  * Whether the popover is open, checked atomically with the loading backdrop; null if the

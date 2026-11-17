@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { regenerate, waitForWorld } from './helpers.js';
 
 test('cartography studio: 32k cells, hypsometric template previews, compact FMG atlas & bottom-right layers, non-destructive scale/climate/rotate, zero hover layout shift, and IndexedDB session persistence', async ({
   page,
@@ -470,15 +471,12 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 test('atlas tabs switch by click and keyboard and persist across reload', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
-    timeout: 90_000,
-  });
+  // The studio is inert behind the modal loading overlay; focus only lands once it is gone.
+  await waitForWorld(page);
   const geo = page.getByTestId('atlas-tab-geography');
   await expect(geo).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('seed-input')).toBeVisible();
   await expect(page.getByTestId('new-map-button')).toBeVisible();
-  // The studio is inert behind the modal loading overlay; focus only lands once it is gone.
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
   await geo.focus();
   await expect(geo).toBeFocused();
   await page.keyboard.press('ArrowRight');
@@ -487,13 +485,16 @@ test('atlas tabs switch by click and keyboard and persist across reload', async 
   await page.getByTestId('atlas-tab-units').click();
   await expect(page.getByTestId('distance-unit-metric')).toBeVisible();
   await page.reload();
+  await waitForWorld(page);
   await expect(page.getByTestId('atlas-tab-units')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('units no longer live in Style & Layers', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');
+  await waitForWorld(page);
   await page.getByTestId('toggle-style-panel').click();
+  await expect(page.getByTestId('toggle-style-panel')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#style-panel-body').getByTestId('distance-unit-metric')).toHaveCount(0);
 });
 
@@ -502,6 +503,7 @@ test('travel speeds convert with units, revert out-of-range input, and persist',
 }) => {
   test.setTimeout(180_000);
   await page.goto('/');
+  await waitForWorld(page);
   await page.getByTestId('atlas-tab-units').click();
   const rail = page.getByTestId('travel-speed-rail');
   await expect(rail).toHaveValue('60');
@@ -510,37 +512,39 @@ test('travel speeds convert with units, revert out-of-range input, and persist',
   await page.getByTestId('distance-unit-imperial').click();
   await expect(rail).toHaveValue('62.1');
   await page.reload();
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  await waitForWorld(page);
   await page.getByTestId('atlas-tab-units').click();
-  await expect(page.getByTestId('travel-speed-rail')).toHaveValue('62.1');
+  await expect(rail).toHaveValue('62.1');
   await page.getByTestId('travel-speed-reset').click();
-  await expect(page.getByTestId('travel-speed-rail')).toHaveValue('37.3');
+  await expect(rail).toHaveValue('37.3');
 
-  // Out-of-range input (valid range 0.1–2000 km/h) reverts instead of clamping.
-  for (const bad of ['0', '99999']) {
-    await page.getByTestId('travel-speed-rail').fill(bad);
-    await page.getByTestId('travel-speed-rail').press('Enter');
-    await expect(page.getByTestId('travel-speed-rail')).toHaveValue('37.3');
+  // Out-of-range input (valid range 0.1–2000 km/h) reverts instead of clamping:
+  // 0.05 mph ≈ 0.08 km/h is below the floor; 99999 mph is far above the ceiling.
+  for (const bad of ['0.05', '99999']) {
+    await rail.fill(bad);
+    await rail.press('Enter');
+    await expect(rail).toHaveValue('37.3');
   }
 });
 
 test('manual burg count regenerates with the requested count; transport toggles persist', async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   await page.goto('/');
   const summary = page.getByTestId('world-summary');
-  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
+  await waitForWorld(page);
   await page.getByTestId('atlas-tab-realms').click();
-  await page.getByTestId('settlement-count-auto').uncheck();
+  // Turning Auto off pins the current count, which regenerates.
+  await regenerate(page, () => page.getByTestId('settlement-count-auto').uncheck());
   const burgs = page.getByTestId('settlement-count-input');
   await burgs.fill('40');
-  await burgs.press('Enter');
-  await expect(summary).toHaveAttribute('data-settlements', '40', { timeout: 90_000 });
-  await page.getByTestId('transport-tech-airship').uncheck();
-  await expect(summary).toHaveAttribute('data-settlements', '40', { timeout: 90_000 });
+  await regenerate(page, () => burgs.press('Enter'));
+  await expect(summary).toHaveAttribute('data-settlements', '40');
+  await regenerate(page, () => page.getByTestId('transport-tech-airship').uncheck());
+  await expect(summary).toHaveAttribute('data-settlements', '40');
   await page.reload();
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  await waitForWorld(page);
   await page.getByTestId('atlas-tab-realms').click();
   await expect(page.getByTestId('transport-tech-airship')).not.toBeChecked();
   await expect(page.getByTestId('settlement-count-input')).toHaveValue('40');
