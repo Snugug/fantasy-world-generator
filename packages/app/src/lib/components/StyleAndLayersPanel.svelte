@@ -59,57 +59,6 @@
         </div>
       </div>
 
-      <div class="section-group units-section">
-        <span class="sub-heading">Measurement Units</span>
-        <div class="units-row">
-          <div class="segmented distance-seg" role="group" aria-label="Distance Units">
-            <button
-              type="button"
-              data-testid="distance-unit-metric"
-              class="seg-btn"
-              class:active={store.distanceUnit === 'metric'}
-              aria-pressed={store.distanceUnit === 'metric'}
-              onclick={() => store.setDistanceUnit('metric')}
-            >
-              Metric (km, m)
-            </button>
-            <button
-              type="button"
-              data-testid="distance-unit-imperial"
-              class="seg-btn"
-              class:active={store.distanceUnit === 'imperial'}
-              aria-pressed={store.distanceUnit === 'imperial'}
-              onclick={() => store.setDistanceUnit('imperial')}
-            >
-              Imperial (mi, ft)
-            </button>
-          </div>
-
-          <div class="segmented temp-seg" role="group" aria-label="Temperature Units">
-            <button
-              type="button"
-              data-testid="temp-unit-celsius"
-              class="seg-btn"
-              class:active={store.tempUnit === 'celsius'}
-              aria-pressed={store.tempUnit === 'celsius'}
-              onclick={() => store.setTempUnit('celsius')}
-            >
-              °C
-            </button>
-            <button
-              type="button"
-              data-testid="temp-unit-fahrenheit"
-              class="seg-btn"
-              class:active={store.tempUnit === 'fahrenheit'}
-              aria-pressed={store.tempUnit === 'fahrenheit'}
-              onclick={() => store.setTempUnit('fahrenheit')}
-            >
-              °F
-            </button>
-          </div>
-        </div>
-      </div>
-
       <div class="section-group overlays-section" role="group" aria-label="Cartographic Overlays">
         <span class="sub-heading">Cartographic Overlays</span>
         <div class="overlay-list">
@@ -227,7 +176,6 @@
     gap: 5px;
   }
 
-  .units-section,
   .overlays-section {
     border-top: 1px solid var(--border-subtle);
     padding-top: 8px;
@@ -285,53 +233,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .units-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 5px;
-  }
-
-  .segmented {
-    display: inline-flex;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 2px;
-    gap: 2px;
-  }
-
-  .distance-seg {
-    flex: 1;
-  }
-
-  .distance-seg .seg-btn {
-    flex: 1;
-  }
-
-  .seg-btn {
-    background: transparent;
-    color: var(--text-secondary);
-    border: none;
-    border-radius: 4px;
-    padding: 3px 6px;
-    font-size: 10.5px;
-    font-weight: 550;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-
-  .seg-btn:hover {
-    color: var(--text-primary);
-  }
-
-  .seg-btn.active {
-    background: var(--accent-brass);
-    color: var(--accent-brass-ink);
-    font-weight: 650;
   }
 
   .overlay-list {

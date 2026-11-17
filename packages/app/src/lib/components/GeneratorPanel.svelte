@@ -1,62 +1,42 @@
 <script lang="ts">
-  import {
-    MAP_ASPECT_PRESETS,
-    MAP_FORMAT_IDS,
-    type ClimateBandId,
-    type MapFormatId,
-  } from '@fantasy-maps/core';
-  import { formatMapWidth, formatTemperatureOffsetOption } from '../studioHelpers.js';
+  import type { AtlasTab } from '../slices/ui-panels.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
-  import TemplatePicker from './TemplatePicker.svelte';
+  import AtlasGeographyTab from './atlas/AtlasGeographyTab.svelte';
+  import AtlasRealmsTab from './atlas/AtlasRealmsTab.svelte';
+  import AtlasUnitsTab from './atlas/AtlasUnitsTab.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
-  const CANONICAL_TEMP_OFFSETS = [-5, 0, 5] as const;
+  const ATLAS_TAB_DEFS: readonly { id: AtlasTab; label: string; icon: string }[] = [
+    { id: 'geography', label: 'Geography', icon: 'public' },
+    { id: 'realms', label: 'Realms', icon: 'castle' },
+    { id: 'units', label: 'Units', icon: 'straighten' },
+  ];
 
-  let tempOffsetChoices = $derived.by(() => {
-    const base: number[] = [...CANONICAL_TEMP_OFFSETS];
-    if (!base.includes(store.temperatureOffsetC)) {
-      base.push(store.temperatureOffsetC);
-      base.sort((a, b) => a - b);
+  function onTabKeydown(e: KeyboardEvent) {
+    const i = ATLAS_TAB_DEFS.findIndex((t) => t.id === store.atlasTab);
+    const n = ATLAS_TAB_DEFS.length;
+    let next: number;
+    switch (e.key) {
+      case 'ArrowRight':
+        next = (i + 1) % n;
+        break;
+      case 'ArrowLeft':
+        next = (i - 1 + n) % n;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = n - 1;
+        break;
+      default:
+        return;
     }
-    return base;
-  });
-
-  function formatCardMeta(fmt: MapFormatId) {
-    const preset =
-      MAP_ASPECT_PRESETS.find((p) => p.format === fmt && p.orientation === store.orientation) ??
-      MAP_ASPECT_PRESETS[0]!;
-    const maxW = 36;
-    const maxH = 24;
-    const scale = Math.min(maxW / preset.ratio, maxH);
-    const w = Math.max(12, Math.round(preset.ratio * scale));
-    const h = Math.max(12, Math.round(scale));
-
-    let badge = '';
-    if (fmt === '16:9') badge = store.orientation === 'landscape' ? '16:9' : '9:16';
-    else if (fmt === '4:3') badge = store.orientation === 'landscape' ? '4:3' : '3:4';
-    else if (fmt === 'a4') badge = 'A4';
-    else badge = 'Letter';
-
-    return { preset, w, h, badge };
-  }
-
-  // What the user has typed but not committed (blur/Enter). Kept out of the store so an
-  // uncommitted seed is never persisted or used for generation.
-  let seedDraft = $state<string | null>(null);
-
-  function commitSeedDraft() {
-    if (seedDraft === null) return;
-    store.worldSeed = Number(seedDraft);
-    seedDraft = null;
-    store.commitSeed();
-  }
-
-  function onSeedKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !store.seedLocked) {
-      e.preventDefault();
-      commitSeedDraft();
-    }
+    e.preventDefault();
+    const id = ATLAS_TAB_DEFS[next]!.id;
+    store.atlasTab = id;
+    document.getElementById(`atlas-tab-${id}`)?.focus();
   }
 </script>
 
@@ -77,176 +57,44 @@
       </span>
     </button>
 
-    <div id="generator-panel-body" class="panel-body">
-      <div class="seed-cluster">
-        <div class="seed-bar">
-          <label for="world-seed-input" class="field-label">Seed</label>
-          <div class="seed-input-group">
-            <input
-              id="world-seed-input"
-              name="worldSeed"
-              data-testid="seed-input"
-              type="number"
-              class="field-input seed-input tabular"
-              disabled={store.seedLocked}
-              value={seedDraft ?? store.worldSeed}
-              oninput={(e) => (seedDraft = e.currentTarget.value)}
-              onkeydown={onSeedKeydown}
-              onchange={commitSeedDraft}
-            />
-            <button
-              type="button"
-              data-testid="seed-lock-button"
-              class="icon-btn"
-              class:locked={store.seedLocked}
-              aria-pressed={store.seedLocked}
-              aria-label={store.seedLocked ? 'Unlock seed' : 'Lock seed'}
-              title={store.seedLocked ? 'Unlock seed' : 'Lock seed'}
-              onclick={() => store.toggleSeedLock()}
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">
-                {store.seedLocked ? 'lock' : 'lock_open'}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          data-testid="new-map-button"
-          class="primary-cta"
-          disabled={store.isGenerating}
-          onclick={() => store.randomizeAndGenerate()}
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">casino</span>
-          <span>{store.isGenerating ? 'Forging…' : 'New Map'}</span>
-        </button>
-      </div>
-
-      <TemplatePicker {store} />
-
-      <div class="dimensions-block">
-        <div class="dimensions-header">
-          <span class="field-label">Dimensions</span>
+    <div id="generator-panel-body" class="atlas-body">
+      <div class="atlas-tabs" role="tablist" aria-label="World Atlas sections">
+        {#each ATLAS_TAB_DEFS as t (t.id)}
           <button
             type="button"
-            data-testid="rotate-map-button"
-            class="rotate-btn"
-            disabled={store.isGenerating}
-            title="Rotate map 90° clockwise"
-            onclick={() => store.rotateMap()}
+            role="tab"
+            id="atlas-tab-{t.id}"
+            data-testid="atlas-tab-{t.id}"
+            class="atlas-tab"
+            aria-selected={store.atlasTab === t.id}
+            aria-controls="atlas-tabpanel"
+            tabindex={store.atlasTab === t.id ? 0 : -1}
+            onclick={() => (store.atlasTab = t.id)}
+            onkeydown={onTabKeydown}
           >
-            <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
-            <span>Rotate</span>
+            <span class="material-symbols-outlined" aria-hidden="true">{t.icon}</span>{t.label}
           </button>
-        </div>
-
-        <div class="format-grid" role="group" aria-label="Sheet Format">
-          {#each MAP_FORMAT_IDS as fmt (fmt)}
-            {@const meta = formatCardMeta(fmt)}
-            {@const active = store.formatId === fmt}
-            <button
-              type="button"
-              data-testid="format-card-{fmt}"
-              class="format-card"
-              class:active
-              aria-pressed={active}
-              title="{meta.preset.label} ({meta.preset.sizeLabel})"
-              onclick={() => store.setFormatId(fmt)}
-            >
-              <span class="sheet-stage" aria-hidden="true">
-                <span
-                  class="sheet-outline"
-                  style:width="{meta.w}px"
-                  style:height="{meta.h}px"
-                ></span>
-              </span>
-              <span class="format-badge tabular">{meta.badge}</span>
-              <span class="format-sub tabular">{meta.preset.sizeLabel.replaceAll(' × ', '×')}</span>
-            </button>
-          {/each}
-        </div>
+        {/each}
       </div>
 
-      <div class="slider-group">
-        <div class="slider-header">
-          <label for="map-width-slider" class="field-label">Map Width</label>
-          <span data-testid="map-width-readout" class="metric-readout tabular">
-            {formatMapWidth(store.mapWidthKm, store.distanceUnit)}
-          </span>
-        </div>
-        <input
-          id="map-width-slider"
-          name="mapWidthKm"
-          data-testid="map-width-slider"
-          type="range"
-          min="500"
-          max="12000"
-          step="100"
-          class="studio-range"
-          bind:value={store.mapWidthKm}
-          onchange={() => store.setMapWidthKm(store.mapWidthKm)}
-        />
-      </div>
-
-      <div class="climate-row">
-        <div class="climate-field">
-          <label for="climate-band-select" class="field-label">Latitude Band</label>
-          <select
-            id="climate-band-select"
-            name="climateBand"
-            data-testid="climate-band-select"
-            class="field-select"
-            value={store.climateBand}
-            onchange={(e) =>
-              store.setClimateBand((e.currentTarget as HTMLSelectElement).value as ClimateBandId)}
-          >
-            {#each store.climatePresets as band (band.id)}
-              <option value={band.id}>{band.label}</option>
-            {/each}
-          </select>
-        </div>
-
-        <div class="climate-field">
-          <label for="temp-offset-select" class="field-label">Regime</label>
-          <select
-            id="temp-offset-select"
-            name="temperatureOffsetC"
-            data-testid="temp-offset-select"
-            class="field-select tabular"
-            value={String(store.temperatureOffsetC)}
-            onchange={(e) =>
-              store.setTemperatureOffsetC(Number((e.currentTarget as HTMLSelectElement).value))}
-          >
-            {#each tempOffsetChoices as offset (offset)}
-              <option value={String(offset)}>
-                {formatTemperatureOffsetOption(offset, store.tempUnit)}
-              </option>
-            {/each}
-          </select>
-        </div>
+      <div
+        id="atlas-tabpanel"
+        role="tabpanel"
+        aria-labelledby="atlas-tab-{store.atlasTab}"
+        class="panel-body"
+      >
+        {#if store.atlasTab === 'geography'}
+          <AtlasGeographyTab {store} />
+        {:else if store.atlasTab === 'realms'}
+          <AtlasRealmsTab {store} />
+        {:else}
+          <AtlasUnitsTab {store} />
+        {/if}
       </div>
 
       <!-- The loading overlay shows the error while it is up; one alert at a time. -->
       {#if store.errorMessage && !store.progress?.error}
         <div class="error-banner" role="alert">{store.errorMessage}</div>
-      {/if}
-
-      {#if store.summary}
-        <div
-          data-testid="world-summary"
-          data-seed={store.summary.meta.worldSeed}
-          data-template={store.summary.meta.params.template}
-          data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
-          data-rotation={store.summary.meta.params.rotationQuarterTurns ?? store.rotationQuarterTurns}
-          data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
-          data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
-          data-cells={store.summary.meta.params.targetCellCount}
-          data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
-          class="summary-footer tabular"
-        >
-          {store.summary.polities.length} realms · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
-        </div>
       {/if}
     </div>
   </section>
@@ -262,22 +110,25 @@
   >
     <span class="material-symbols-outlined" aria-hidden="true">explore</span>
   </button>
-  {#if store.summary}
-    <div
-      hidden
-      data-testid="world-summary"
-      data-seed={store.summary.meta.worldSeed}
-      data-template={store.summary.meta.params.template}
-      data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
-      data-rotation={store.summary.meta.params.rotationQuarterTurns ?? store.rotationQuarterTurns}
-      data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
-      data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
-      data-cells={store.summary.meta.params.targetCellCount}
-      data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
-    >
-      {store.summary.polities.length} realms · {store.summary.settlements.length} settlements · {store.summary.riverCount} rivers
-    </div>
-  {/if}
+{/if}
+
+<!-- Machine-readable world facts for E2E; rendered once, never visible. -->
+{#if store.summary}
+  <div
+    hidden
+    data-testid="world-summary"
+    data-seed={store.summary.meta.worldSeed}
+    data-template={store.summary.meta.params.template}
+    data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
+    data-rotation={store.summary.meta.params.rotationQuarterTurns ?? store.rotationQuarterTurns}
+    data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
+    data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
+    data-cells={store.summary.meta.params.targetCellCount}
+    data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
+    data-polities={store.summary.polities.length}
+    data-settlements={store.summary.settlements.length}
+    data-rivers={store.summary.riverCount}
+  ></div>
 {/if}
 
 <style>
@@ -348,251 +199,61 @@
     font-size: 12px;
   }
 
-  .seed-cluster {
+  .atlas-body {
     display: grid;
-    gap: 6px;
+    gap: 9px;
   }
 
-  .seed-bar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .field-label {
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 500;
-  }
-
-  .seed-input-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .field-input,
-  .field-select {
+  .atlas-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    padding: 2px;
     background: var(--panel-inset);
-    color: var(--text-primary);
     border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 4px 7px;
-    font-size: 12px;
+    border-radius: 7px;
   }
 
-  .seed-input {
-    width: 112px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-
-  .seed-input:disabled {
-    opacity: 0.68;
-    cursor: not-allowed;
-    background: rgba(17, 22, 30, 0.55);
-  }
-
-  .icon-btn {
-    width: 28px;
-    height: 28px;
+  .atlas-tab {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--panel-elevated);
-    color: var(--text-secondary);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    cursor: pointer;
-    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
-  }
-
-  .icon-btn:hover {
-    border-color: var(--accent-brass);
-    color: var(--text-primary);
-  }
-
-  .icon-btn.locked {
-    color: var(--accent-brass);
-    border-color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.14);
-  }
-
-  .primary-cta {
-    width: 100%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    background: var(--accent-brass);
-    color: var(--accent-brass-ink);
-    border: 1px solid var(--accent-brass-strong);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12.5px;
-    font-weight: 650;
-    cursor: pointer;
-    transition: background-color 120ms ease;
-  }
-
-  .primary-cta:hover:not(:disabled) {
-    background: var(--accent-brass-strong);
-  }
-
-  .primary-cta:disabled {
-    opacity: 0.65;
-    cursor: progress;
-  }
-
-  .dimensions-block {
-    display: grid;
-    gap: 6px;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
-  }
-
-  .dimensions-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .rotate-btn {
-    display: inline-flex;
-    align-items: center;
     gap: 4px;
-    background: var(--panel-elevated);
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 3px 9px;
-    font-size: 11.5px;
-    font-weight: 580;
-    cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
-  }
-
-  .rotate-btn .material-symbols-outlined {
-    font-size: 15px;
-    color: var(--accent-brass);
-  }
-
-  .rotate-btn:hover:not(:disabled) {
-    border-color: var(--accent-brass);
-    background: #232b39;
-  }
-
-  .rotate-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  .format-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
-  }
-
-  .format-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    padding: 5px 3px 4px;
-    background: var(--panel-inset);
+    min-width: 0;
+    padding: 4px 4px;
+    background: transparent;
     color: var(--text-secondary);
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
+    border: none;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 560;
+    white-space: nowrap;
     cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
   }
 
-  .format-card:hover {
-    border-color: var(--border-strong);
+  .atlas-tab .material-symbols-outlined {
+    font-size: 15px;
+  }
+
+  .atlas-tab:hover {
     color: var(--text-primary);
     background: var(--panel-elevated);
   }
 
-  .format-card.active {
-    border-color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.13);
+  .atlas-tab[aria-selected='true'] {
+    background: rgba(212, 180, 117, 0.16);
     color: var(--text-primary);
+    box-shadow: inset 0 0 0 1px var(--accent-brass);
   }
 
-  .sheet-stage {
-    width: 40px;
-    height: 26px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .sheet-outline {
-    display: block;
-    border: 1.5px dashed var(--text-muted);
-    border-radius: 2px;
-    background: rgba(239, 233, 220, 0.05);
-    transition: width 140ms ease, height 140ms ease, border-color 120ms ease;
-  }
-
-  .format-card.active .sheet-outline {
-    border-color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.18);
-  }
-
-  .format-badge {
-    font-size: 11px;
-    font-weight: 650;
-    line-height: 1.1;
-  }
-
-  .format-sub {
-    font-size: 9.5px;
-    color: var(--text-muted);
-    line-height: 1.1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
-
-  .slider-group {
-    display: grid;
-    gap: 2px;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
-  }
-
-  .slider-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-  }
-
-  .metric-readout {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
+  .atlas-tab[aria-selected='true'] .material-symbols-outlined {
     color: var(--accent-brass);
-    font-weight: 600;
   }
 
-  .climate-row {
-    display: grid;
-    grid-template-columns: 1.25fr 1fr;
-    gap: 6px;
-  }
-
-  .climate-field {
-    display: grid;
-    gap: 3px;
-  }
-
-  .climate-field .field-select {
-    width: 100%;
-    cursor: pointer;
+  .atlas-tab:focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 1px;
   }
 
   .error-banner {
@@ -604,10 +265,120 @@
     font-size: 11.5px;
   }
 
-  .summary-footer {
+  /* Shared control styles used by every tab body (atlas/*.svelte). */
+  .generator-panel :global(.section-group) {
+    display: grid;
+    gap: 5px;
+  }
+
+  .generator-panel :global(.section-group + .section-group) {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 7px;
-    font-size: 11.5px;
-    color: var(--accent-sage);
+    padding-top: 8px;
+  }
+
+  .generator-panel :global(.field-label) {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .generator-panel :global(.field-input),
+  .generator-panel :global(.field-select) {
+    background: var(--panel-inset);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+
+  .generator-panel :global(.segmented) {
+    display: inline-flex;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .generator-panel :global(.seg-btn) {
+    background: transparent;
+    color: var(--text-secondary);
+    border: none;
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .generator-panel :global(.seg-btn:hover) {
+    color: var(--text-primary);
+  }
+
+  .generator-panel :global(.seg-btn.active) {
+    background: var(--accent-brass);
+    color: var(--accent-brass-ink);
+    font-weight: 650;
+  }
+
+  /* A label row with a trailing on/off switch (input[type=checkbox][role=switch].switch). */
+  .generator-panel :global(.switch-row) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 0;
+    font-size: 12px;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .generator-panel :global(.switch) {
+    appearance: none;
+    flex-shrink: 0;
+    position: relative;
+    width: 28px;
+    height: 16px;
+    margin: 0;
+    border-radius: 999px;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-strong);
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .generator-panel :global(.switch::after) {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: transform 120ms ease, background-color 120ms ease;
+  }
+
+  .generator-panel :global(.switch:checked) {
+    background: var(--accent-brass);
+    border-color: var(--accent-brass-strong);
+  }
+
+  .generator-panel :global(.switch:checked::after) {
+    transform: translateX(12px);
+    background: var(--accent-brass-ink);
+  }
+
+  .generator-panel :global(.switch:focus-visible) {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+  }
+
+  .generator-panel :global(.switch:disabled) {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 </style>
