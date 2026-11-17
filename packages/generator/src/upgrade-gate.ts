@@ -12,7 +12,7 @@ import { getRouteSpatialCache } from './road-graph.js';
  * 2 × the largest surface-change cost), since building one edge removes at most the two surface
  * changes at its ends (so this bounds the build-through variant too); F being the
  * trail terrain factor (≥ 1, no reuse discount, no goal exemption, so never lower than the search sees).
- * A cell a new trail may not enter (ice, summit) but a road may is 0. An edge already at a better
+ * A cell a new trail may not touch (ice, summit), or next to one, that a road may enter is 0. An edge already at a better
  * surface than trail has a higher break-even than this, so the value is a lower bound for every edge.
  */
 const MAX_CHANGE_COST = Math.max(SURFACE_CHANGE_COST.trailRoad, SURFACE_CHANGE_COST.cartPaved);
@@ -41,11 +41,12 @@ function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road',
       const bc = buildCost(state, u, v, i, tier, riverThreshold);
       if (!Number.isFinite(bc)) continue;
       const km = dist[i]! / 1000;
-      // Building an edge can also remove at most the two surface changes at its ends. A cell a new
-      // trail may not enter (ice is unbuildable anyway, so this means a summit) has break-even 0 on
-      // purpose: an existing trail into a summit cell pays TRAIL_SUMMIT_FACTOR, which makes it slow,
-      // but a graded road within the ruling grade does not, so building there can pay at any tonnage.
-      const w = isTrailForbiddenCell(state, v)
+      // Building an edge can also remove at most the two surface changes at its ends. An edge into or
+      // out of a cell a new trail may not touch (ice is unbuildable anyway, so this means a summit)
+      // has break-even 0 on purpose: an existing trail over a summit cell pays TRAIL_SUMMIT_FACTOR,
+      // which makes it slow, and new trail may not be laid there at all, while a graded road within
+      // the ruling grade pays neither, so building there can pay at any tonnage.
+      const w = isTrailForbiddenCell(state, v) || isTrailForbiddenCell(state, u)
         ? 0
         : bc / (km * (trailCostPerMeter(state, u, v, i, riverThreshold) - tierMode) + 2 * MAX_CHANGE_COST);
       if (w < out[v]!) out[v] = w;

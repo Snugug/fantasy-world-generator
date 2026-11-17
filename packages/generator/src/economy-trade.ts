@@ -750,6 +750,8 @@ export interface UpgradeCandidate {
   newTravelCost: number;
   /** Yearly build and upkeep, keyed by polityId (0 = unclaimed). */
   buildCostByPolity: Map<number, number>;
+  /** The mesh edges [u, v] the line builds at `tier` (each charged to the polity holding v). */
+  builtEdges?: ReadonlyArray<readonly [number, number]>;
 }
 export interface UpgradeDecision extends UpgradeCandidate {
   built: boolean;

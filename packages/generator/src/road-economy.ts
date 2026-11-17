@@ -4,6 +4,7 @@ import {
   TRAIL_REUSE_FACTOR,
   buildCost,
   isBuildableAt,
+  isTrailForbiddenCell,
   trailCostPerMeter,
   type LandLink,
   type LandNetwork,
@@ -326,8 +327,10 @@ export function findUpgradeLine(
 
   /**
    * Yearly cost of leaving the edge as it is, and of building it at `tier` (Infinity if not allowed).
-   * Leaving an edge that is not yet in the network lays new trail, which may not step into an ice or
-   * summit cell other than the goal; edges already in the network keep their surface and cost.
+   * Leaving an edge that is not yet in the network lays new trail, which may not touch an ice or
+   * summit cell other than the line's own start and goal, at either end (stepping out of one the
+   * line reached over existing trail counts too); edges already in the network keep their surface
+   * and cost.
    */
   const options = (u: number, v: number, i: number): { leave: number; build: number } => {
     const key = roadEdgeKey(u, v);
@@ -335,7 +338,9 @@ export function findUpgradeLine(
     const km = dist[i]! / 1000;
     const newTrail = !net.roadGraph.edges.has(key);
     const leave =
-      W * perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal, newTrail));
+      newTrail && u !== start && isTrailForbiddenCell(state, u)
+        ? Infinity
+        : W * perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal, newTrail));
     if (SURFACE_RANK[surface] >= SURFACE_RANK[tier] || net.pinnedEdges.has(key)) return { leave, build: Infinity };
     // §6.6: edges on land no polity holds are not paved; they stay at their surface on this line.
     if (!isBuildableAt(state, v, tier)) return { leave, build: Infinity };
@@ -433,6 +438,7 @@ export function findUpgradeLine(
       statusQuoCost: W * current.perTonne,
       newTravelCost: chosen.travel,
       buildCostByPolity: chosen.buildCostByPolity,
+      builtEdges: chosen.builtEdges,
     },
   };
 }
