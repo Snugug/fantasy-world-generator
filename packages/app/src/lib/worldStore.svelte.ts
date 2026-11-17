@@ -3,6 +3,7 @@ import {
   CLIMATE_BAND_PRESETS,
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
+  DEFAULT_TRANSPORT_TECH,
   lonLatToMercatorNormalized,
   MAP_ASPECT_PRESETS,
   MAX_MAP_WIDTH_KM,
@@ -16,6 +17,7 @@ import {
   type MapOrientation,
   type SettlementCountParam,
   type TileCoord,
+  type TransportTechParams,
 } from '@fantasy-maps/core';
 import {
   CLEAN_ATLAS_STYLE,
@@ -108,6 +110,7 @@ export class WorldStudioStore {
   targetCellCount = $state(DEFAULT_TARGET_CELL_COUNT);
   polityCount = $state(8);
   settlementCount = $state<SettlementCountParam>('auto');
+  transportTech = $state<TransportTechParams>({ ...DEFAULT_TRANSPORT_TECH });
 
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
@@ -204,6 +207,7 @@ export class WorldStudioStore {
     this.targetCellCount = world.targetCellCount;
     this.polityCount = world.polityCount;
     this.settlementCount = world.settlementCount;
+    this.transportTech = { ...world.transportTech };
 
     const units = uiUnitsSlice.value;
     this.distanceUnit = units.distanceUnit;

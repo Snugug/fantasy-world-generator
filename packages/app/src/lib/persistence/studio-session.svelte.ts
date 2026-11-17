@@ -25,6 +25,7 @@ export function worldSettingsOf(store: WorldStudioStore): WorldSettings {
     targetCellCount: store.targetCellCount,
     polityCount: store.polityCount,
     settlementCount: store.settlementCount,
+    transportTech: { ...store.transportTech },
   };
 }
 

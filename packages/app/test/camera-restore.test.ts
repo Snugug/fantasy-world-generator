@@ -52,6 +52,7 @@ describe('renderedWorldFingerprint', () => {
       targetCellCount: s.targetCellCount,
       polityCount: s.polityCount,
       settlementCount: s.settlementCount,
+      transportTech: { ...s.transportTech },
       bounds,
       seaLevelOffsetMeters: 0,
       rainfallMultiplier: 1,
@@ -60,7 +61,12 @@ describe('renderedWorldFingerprint', () => {
 
   it('fingerprints the world that was generated, not newer store settings', () => {
     const generated = settings();
-    const storeNow: WorldSettings = { ...generated, climateBand: 'subantarctic', seed: 99 };
+    const storeNow: WorldSettings = {
+      ...generated,
+      climateBand: 'subantarctic',
+      seed: 99,
+      transportTech: { ...generated.transportTech, airship: !generated.transportTech.airship },
+    };
     expect(renderedWorldFingerprint(meta(generated), storeNow)).toBe(worldFingerprint(generated));
   });
 

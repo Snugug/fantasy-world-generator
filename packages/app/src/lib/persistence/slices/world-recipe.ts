@@ -1,5 +1,6 @@
 import {
   CLIMATE_BAND_IDS,
+  DEFAULT_TRANSPORT_TECH,
   MAX_MAP_WIDTH_KM,
   MIN_MAP_WIDTH_KM,
   type ClimateBandId,
@@ -64,11 +65,22 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * `null` means "no recipe": restore regenerates from world.settings.
  * v2: generator output changed (Wave 1) and settlementCount gained 'auto'. A v1 recipe can no longer
  * replay to the world it recorded, so it has no migration and hydrates to `null`.
+ * v3: base gained transportTech; generator output unchanged, so v2 recipes migrate (their base gains
+ * the default transportTech).
  */
+export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
+  if (fromVersion !== 2) return undefined;
+  if (stored === null) return null;
+  if (!isObject(stored) || !isObject(stored.base)) return undefined;
+  const next = { ...stored, base: { ...stored.base, transportTech: { ...DEFAULT_TRANSPORT_TECH } } };
+  return isWorldRecipe(next) ? next : undefined;
+}
+
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 2,
+  version: 3,
   defaults: () => null,
+  migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),
 };
 

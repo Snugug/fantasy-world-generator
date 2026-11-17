@@ -6,3 +6,4 @@ export * from './ui-panels';
 export * from './ui-units';
 export * from './perf-stage-timings';
 export * from './world-recipe';
+export * from './ui-travel-speeds';

@@ -9,6 +9,7 @@ import {
 import {
   isWorldRecipe,
   MAX_RECIPE_EDITS,
+  migrateWorldRecipe,
   worldRecipeSliceDef,
   worldSettingsSlice,
   type RecipeEdit,
@@ -218,8 +219,37 @@ describe('world.recipe v1', () => {
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldRecipeSliceDef);
     await reg.hydrate();
-    expect(worldRecipeSliceDef.version).toBe(2);
     expect(slice.value).toBeNull();
+  });
+  it('migrateWorldRecipe has no v1 migration', () => {
+    expect(migrateWorldRecipe({ base: base(), edits: [] }, 1)).toBeUndefined();
+  });
+});
+
+describe('world.recipe v2', () => {
+  const v2Base = (): Record<string, unknown> => {
+    const { transportTech: _omit, ...rest } = base();
+    return rest;
+  };
+  it('migrates a v2 recipe by adding default transport tech to its base', () => {
+    const edits: RecipeEdit[] = [{ type: 'rotate', quarterTurnsCw: 1 }];
+    expect(migrateWorldRecipe({ base: v2Base(), edits }, 2)).toEqual({
+      base: { ...v2Base(), transportTech: { rail: true, airship: true, teleportation: true } },
+      edits,
+    });
+  });
+  it('keeps a stored null recipe as null', () => {
+    expect(migrateWorldRecipe(null, 2)).toBeNull();
+  });
+  it('hydrates a stored v2 recipe through the slice', async () => {
+    const backend = new MemoryBackend();
+    const edits: RecipeEdit[] = [{ type: 'rotate', quarterTurnsCw: 1 }];
+    backend.records.set('world.recipe', { version: 2, savedAt: 1, value: { base: v2Base(), edits } });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldRecipeSliceDef);
+    await reg.hydrate();
+    expect(worldRecipeSliceDef.version).toBe(3);
+    expect(slice.value).toEqual({ base: base(), edits });
   });
 });
 
@@ -243,5 +273,9 @@ describe('generateRequestFor', () => {
     });
     expect(req.params.bounds).toBeDefined();
     expect(req.params.aspectPreset).toBeDefined();
+  });
+  it('passes transport tech through', () => {
+    const s = { ...base(), transportTech: { rail: false, airship: true, teleportation: false } };
+    expect(generateRequestFor(s).params.transportTech).toEqual(s.transportTech);
   });
 });
