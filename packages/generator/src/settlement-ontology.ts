@@ -21,6 +21,7 @@ import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { generateRoutes, polylineLengthMeters } from './routes.js';
 import {
+  MANUFACTORY_MAJOR_OUTPUT,
   commercialGrants,
   computeSettlementTradeContexts,
   manufacturedOutput,
@@ -36,9 +37,6 @@ import {
 } from './transport-networks.js';
 
 export type { TransportNetwork };
-
-/** A manufactory is `major` from this many tonnes of manufactured output a year. */
-const MANUFACTORY_MAJOR_OUTPUT = 2_000;
 
 const DEITIES = ['Poseidon', 'Athena', 'Solarius', 'Sylvara', 'Moradin', 'Selune', 'Aureon', 'Valkyr'];
 

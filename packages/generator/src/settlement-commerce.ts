@@ -16,18 +16,20 @@ export const SETTLEMENT_PROSPERITY_MAX = 0.98;
  */
 export const TRADE_FLUX_PER_THROUGHPUT_PER_HEAD = 4.5;
 /** `market` when throughput per head (t/person/year) reaches this. */
-export const MARKET_MIN_THROUGHPUT_PER_HEAD = 0.5;
+export const MARKET_MIN_THROUGHPUT_PER_HEAD = 0.1;
 /** `warehouse` when throughput (t/year) reaches this. */
-export const WAREHOUSE_MIN_THROUGHPUT = 2_000;
+export const WAREHOUSE_MIN_THROUGHPUT = 10_000;
 /** `customs-house` when a mode change or polity border is handled and throughput reaches this. */
-export const CUSTOMS_HOUSE_MIN_THROUGHPUT = 2_000;
+export const CUSTOMS_HOUSE_MIN_THROUGHPUT = 6_000;
 /** `caravanserai` when through traffic (throughput) reaches this and no water route is served. */
-export const CARAVANSERAI_MIN_THROUGHPUT = 1_500;
+export const CARAVANSERAI_MIN_THROUGHPUT = 4_000;
 /** `manufactory` when manufactured output (t/year, all manufactured goods) reaches this. */
-export const MANUFACTORY_MIN_OUTPUT = 400;
+export const MANUFACTORY_MIN_OUTPUT = 1_500;
+/** A manufactory is `major` from this many tonnes of manufactured output a year. */
+export const MANUFACTORY_MAJOR_OUTPUT = 5_000;
 /** `guildhall` when at least GUILDHALL_MIN_GOODS manufactured goods each exceed GUILDHALL_GOOD_MIN_TONNES. */
 export const GUILDHALL_MIN_GOODS = 3;
-export const GUILDHALL_GOOD_MIN_TONNES = 100;
+export const GUILDHALL_GOOD_MIN_TONNES = 400;
 
 // ---------------------------------------------------------------------------
 // Per-settlement trade context from land, sea and river routes only

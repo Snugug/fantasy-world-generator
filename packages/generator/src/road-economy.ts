@@ -67,11 +67,11 @@ export const PROSPERITY_MIN = 0.18;
 export const PROSPERITY_MAX = 0.98;
 export const PROSPERITY_BASE = 0.3;
 export const PROSPERITY_RANGE = 0.5;
-export const PROSPERITY_HALF_INCOME_PER_HEAD = 3;
+export const PROSPERITY_HALF_INCOME_PER_HEAD = 1.5;
 /** Value of a tonne produced, in bulk-tonne units, by value-to-weight class. */
-export const GOOD_VALUE: Readonly<Record<'bulk' | 'medium' | 'high', number>> = { bulk: 1, medium: 3, high: 10 };
+export const GOOD_VALUE: Readonly<Record<'bulk' | 'medium' | 'high', number>> = { bulk: 1, medium: 4, high: 25 };
 /** Income per tonne of throughput handled (carriage, brokerage, lodging), in bulk-tonne units. */
-export const TRADE_MARGIN = 0.5;
+export const TRADE_MARGIN = 0.25;
 
 /** Order of land surfaces, lowest first; upgrades only ever raise an edge's rank. */
 export const SURFACE_RANK: Readonly<Record<RoadSurface, number>> = { trail: 0, 'unpaved-road': 1, 'paved-road': 2 };
@@ -446,12 +446,16 @@ export function findUpgradeLine(
  * surface than trail has a higher break-even than this, so the value is a lower bound for every edge.
  */
 const MAX_CHANGE_COST = Math.max(SURFACE_CHANGE_COST.trailRoad, SURFACE_CHANGE_COST.cartPaved);
-const breakEvenByState = new WeakMap<WorldState, Map<string, Float64Array>>();
+// These caches hang off the route spatial cache, which is rebuilt whenever the mesh geometry changes
+// (rescale and rotate remap a state in place and regenerate its routes).
+type SpatialKey = ReturnType<typeof getRouteSpatialCache>;
+const breakEvenByState = new WeakMap<SpatialKey, Map<string, Float64Array>>();
 function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road', riverThreshold: number): Float64Array {
-  let byKey = breakEvenByState.get(state);
+  const spatialKey = getRouteSpatialCache(state);
+  let byKey = breakEvenByState.get(spatialKey);
   if (!byKey) {
     byKey = new Map();
-    breakEvenByState.set(state, byKey);
+    breakEvenByState.set(spatialKey, byKey);
   }
   const key = `${tier}:${riverThreshold}`;
   let out = byKey.get(key);
@@ -482,7 +486,32 @@ function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road',
  * dist(start, c) + 0.985 × dist(c, goal) ≤ the search's raw-length bound (findMeshPath's own prune),
  * with a little slack for float rounding. Cached per link, tier and bound.
  */
-const regionByState = new WeakMap<WorldState, Map<string, number>>();
+const regionByState = new WeakMap<SpatialKey, Map<string, number>>();
+const latIndexByState = new WeakMap<SpatialKey, { cells: Int32Array; lat: Float64Array }>();
+/** Cell ids sorted by latitude (ties by id), with their latitudes, for band scans. */
+function cellsByLatitude(state: WorldState): { cells: Int32Array; lat: Float64Array } {
+  const spatialKey = getRouteSpatialCache(state);
+  let idx = latIndexByState.get(spatialKey);
+  if (idx) return idx;
+  const { mesh } = state;
+  const order = Array.from({ length: mesh.cellCount }, (_, c) => c).sort(
+    (a, b) => mesh.cellLat[a]! - mesh.cellLat[b]! || a - b,
+  );
+  idx = { cells: Int32Array.from(order), lat: Float64Array.from(order, (c) => mesh.cellLat[c]!) };
+  latIndexByState.set(spatialKey, idx);
+  return idx;
+}
+/** First index whose value is ≥ x in an ascending array. */
+function lowerBound(arr: Float64Array, x: number): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid]! < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 function regionBreakEven(
   state: WorldState,
   link: LandLink,
@@ -490,10 +519,11 @@ function regionBreakEven(
   maxRawMeters: number,
   riverThreshold: number,
 ): number {
-  let cache = regionByState.get(state);
+  const spatialKey = getRouteSpatialCache(state);
+  let cache = regionByState.get(spatialKey);
   if (!cache) {
     cache = new Map();
-    regionByState.set(state, cache);
+    regionByState.set(spatialKey, cache);
   }
   const start = link.cells[0]!;
   const goal = link.cells[link.cells.length - 1]!;
@@ -509,11 +539,14 @@ function regionBreakEven(
   const gLat = mesh.cellLat[goal]!;
   const latSpanDeg = ((limit / R) * 180) / Math.PI;
   const be = breakEvenTonnes(state, tier, riverThreshold);
+  const byLat = cellsByLatitude(state);
   let min = Infinity;
-  for (let c = 0; c < mesh.cellCount; c++) {
+  // Only cells within the latitude band can be within `limit` of the start.
+  for (let k = lowerBound(byLat.lat, sLat - latSpanDeg); k < byLat.lat.length; k++) {
+    const lat = byLat.lat[k]!;
+    if (lat > sLat + latSpanDeg) break;
+    const c = byLat.cells[k]!;
     if (be[c]! >= min) continue;
-    const lat = mesh.cellLat[c]!;
-    if (Math.abs(lat - sLat) > latSpanDeg) continue;
     const lon = mesh.cellLon[c]!;
     const d = haversineMeters(sLon, sLat, lon, lat, R) + 0.985 * haversineMeters(lon, lat, gLon, gLat, R);
     if (d <= limit) min = be[c]!;

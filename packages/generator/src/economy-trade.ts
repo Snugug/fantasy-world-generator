@@ -93,11 +93,11 @@ const WOOL_PASTURE: Readonly<Record<string, number>> = {
 
 export const WORKSHOP_SHARE: Readonly<Record<AdministrativeTier, number>> = {
   none: 0,
-  municipal: 0.04,
-  provincial: 0.07,
-  capital: 0.09,
+  municipal: 0.1,
+  provincial: 0.12,
+  capital: 0.15,
 };
-export const TONNES_PER_WORKSHOP_WORKER = 0.5;
+export const TONNES_PER_WORKSHOP_WORKER = 1.5;
 export const INPUT_TONNES_PER_OUTPUT = 1.5;
 
 const MANUFACTURED_GOODS = TRADE_GOODS.filter((g) => TRADE_GOOD_SPECS[g].category === 'manufactured');
