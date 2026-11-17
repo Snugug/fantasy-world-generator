@@ -46,22 +46,29 @@ import { markLoad, measureLoad } from './perf-marks.js';
 import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
+  DEFAULT_TRAVEL_SPEEDS_KMH,
+  MAX_TRAVEL_SPEED_KMH,
+  MIN_TRAVEL_SPEED_KMH,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
   styleUsesTimeUniform,
   type DistanceUnit,
   type TemperatureUnit,
+  type TravelMode,
+  type TravelSpeedsKmh,
 } from './studioHelpers.js';
 import { renderedWorldFingerprint, resolveInitialCamera } from './persistence/camera-restore.js';
 import {
   perfStageTimingsSlice,
   uiPanelsSlice,
+  uiTravelSpeedsSlice,
   uiUnitsSlice,
   viewCameraSlice,
   viewStyleSlice,
   worldRecipeSlice,
   worldSettingsSlice,
+  type AtlasTab,
 } from './persistence/slices/index.js';
 import { replaySteps } from './persistence/replay.js';
 import {
@@ -91,6 +98,7 @@ export class WorldStudioStore {
 
   atlasExpanded = $state(typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
   layersExpanded = $state(false);
+  atlasTab = $state<AtlasTab>('geography');
 
   worldSeed = $state(2026);
   seedLocked = $state(false);
@@ -106,6 +114,7 @@ export class WorldStudioStore {
 
   distanceUnit = $state<DistanceUnit>('metric');
   tempUnit = $state<TemperatureUnit>('celsius');
+  travelSpeedsKmh = $state<TravelSpeedsKmh>({ ...DEFAULT_TRAVEL_SPEEDS_KMH });
 
   targetCellCount = $state(DEFAULT_TARGET_CELL_COUNT);
   polityCount = $state(8);
@@ -212,11 +221,13 @@ export class WorldStudioStore {
     const units = uiUnitsSlice.value;
     this.distanceUnit = units.distanceUnit;
     this.tempUnit = units.tempUnit;
+    this.travelSpeedsKmh = { ...uiTravelSpeedsSlice.value };
 
     const panels = uiPanelsSlice.value;
     this.atlasViewportDefault = window.innerWidth >= 768;
     this.atlasExpanded = panels.atlasExpanded ?? this.atlasViewportDefault;
     this.layersExpanded = panels.layersExpanded;
+    this.atlasTab = panels.atlasTab;
 
     this.activeStyle = loadStyleWithOverrides(viewStyleSlice.value.activeStyleId) ?? this.activeStyle;
 
@@ -413,6 +424,33 @@ export class WorldStudioStore {
 
   setTempUnit(unit: TemperatureUnit): void {
     this.tempUnit = unit;
+  }
+
+  setPolityCount(n: number): void {
+    if (this.polityCount === n && this.summary) return;
+    this.polityCount = n;
+    this.generate();
+  }
+
+  setSettlementCount(c: SettlementCountParam): void {
+    if (this.settlementCount === c && this.summary) return;
+    this.settlementCount = c;
+    this.generate();
+  }
+
+  setTransportTech(mode: keyof TransportTechParams, on: boolean): void {
+    if (this.transportTech[mode] === on && this.summary) return;
+    this.transportTech = { ...this.transportTech, [mode]: on };
+    this.generate();
+  }
+
+  setTravelSpeedKmh(mode: TravelMode, kmh: number): void {
+    const v = Math.min(MAX_TRAVEL_SPEED_KMH, Math.max(MIN_TRAVEL_SPEED_KMH, kmh));
+    this.travelSpeedsKmh = { ...this.travelSpeedsKmh, [mode]: v };
+  }
+
+  resetTravelSpeeds(): void {
+    this.travelSpeedsKmh = { ...DEFAULT_TRAVEL_SPEEDS_KMH };
   }
 
   /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */

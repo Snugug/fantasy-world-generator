@@ -4,6 +4,7 @@ import {
   applyStyleOverrides,
   isWorldSettings,
   uiPanelsSlice,
+  uiTravelSpeedsSlice,
   uiUnitsSlice,
   viewStyleSlice,
   worldSettingsSlice,
@@ -52,15 +53,26 @@ export function mirrorStudioToSlices(store: WorldStudioStore, atlasViewportDefau
       }
     });
     $effect(() => {
-      const { atlasExpanded, layersExpanded } = store;
+      const { atlasExpanded, layersExpanded, atlasTab } = store;
       const cur = uiPanelsSlice.value;
       const atlas =
         cur.atlasExpanded === null && atlasExpanded === atlasViewportDefault ? null : atlasExpanded;
-      if (cur.atlasExpanded !== atlas || cur.layersExpanded !== layersExpanded) {
+      if (
+        cur.atlasExpanded !== atlas ||
+        cur.layersExpanded !== layersExpanded ||
+        cur.atlasTab !== atlasTab
+      ) {
         uiPanelsSlice.update((p) => {
           p.atlasExpanded = atlas;
           p.layersExpanded = layersExpanded;
+          p.atlasTab = atlasTab;
         });
+      }
+    });
+    $effect(() => {
+      const next = $state.snapshot(store.travelSpeedsKmh);
+      if (JSON.stringify(next) !== JSON.stringify(uiTravelSpeedsSlice.value)) {
+        uiTravelSpeedsSlice.set({ ...next });
       }
     });
   });
