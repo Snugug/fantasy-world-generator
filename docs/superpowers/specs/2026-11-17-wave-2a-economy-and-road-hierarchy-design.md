@@ -272,6 +272,11 @@ what passes through. Mode changes weigh most, so ports, river landings and the f
 - `traffic.trade` and `traffic.administrative` are the route's goods-plus-market and state tonnage, mapped
   to 0–1 on a log scale against the busiest route in the world **(my call)**, so existing consumers that
   expect that range keep working. Sea and river lanes get `traffic.trade` the same way.
+  *As built (final fix pass):* the scale is `log1p(t) / log1p(max)`, where `max` is the total tonnage
+  (market + goods + state) of the single busiest route of either kind, land route piece or sea/river lane.
+  A land route's `trade` is its length-weighted market + goods tonnage and `administrative` its state
+  tonnage; a sea or river lane's `trade` is its market + goods tonnage and `administrative` its state
+  tonnage. Pinned routes are not rewritten.
 - `traffic.pilgrimage` and `traffic.military` stay as the ontology sets them today.
 - Pinned land routes are kept exactly, and are seeded into the network at their surface before the trail web
   is built.
@@ -395,3 +400,11 @@ New and kept checks:
 - **`roadComponents` defines rail eligibility.** Rail eligibility is a union-find over cart-or-better land routes, derivable from `state` alone so rebuilds work after a rescale or clone.
 - **Teleportation circles** are granted to teleport route endpoints (§10.7 of the parent spec), which the generator had never done.
 - **The pre-search gate is an exact break-even test.** A link is skipped only when no edge its search may reach could be built more cheaply than left, crediting the surface changes a build could remove. The whole-link average filter hid upgrades that paid on a short hard stretch.
+- **Final fix pass (whole-branch review), model changes:**
+  - **Market traffic goes by land (A).** Market and neighbour pairs are assigned over land whenever a land path exists, and by water only when none does; goods and state traffic still choose by cost. The market cost matrix (used to choose market towns and size market tonnage) is the land cost where one exists. Reason: villagers do not charter ships to visit the next town, and routing them by sea left harbour capitals with no land traffic and no road.
+  - **Market tonnage falls with delivered cost (B).** Market and neighbour tonnage are multiplied by `1 / (1 + (cost / MARKET_REFERENCE_COST)^MARKET_DECAY_EXPONENT)` (150, 2), and a market pair that is also a link neighbour pair is one pair at the larger tonnage. Reason: with tonnage proportional to population alone, length cancelled out of the cart decision, and the double count inflated village–town links.
+  - **Bordering-capital traffic uses both capitals (C).** State tonnage between bordering capitals is `BORDER_CAPITAL_TONNES_PER_CAPITA × sqrt(popA × popB)`, calibrated to 0.08. Reason: the old 0.005 × the smaller population (about 300 t) could not repay a paved trunk. Joining capitals also needed the land route to win the traffic and paving to survive mixed terrain, so `PORT_TRANSFER_COST` went 60 → 150 (every capital is a harbour, and at 60 their state traffic went by sea) and `SURFACE_CHANGE_COST.cartPaved` 6 → 3 (a re-load charge weighted by the state premium at every pass that cannot be paved made long trunks never pay). There is no capital or continuity rule.
+  - **Unclaimed land blocks only its own edges (D).** A paved upgrade line treats edges into land no polity holds as unbuildable and leaves them at their surface; the rest of the line is evaluated normally, as §6.6 says. Previously one such edge rejected the whole line.
+  - **New trail may not leave an ice or summit cell either.** An upgrade line could reach such a cell over existing trail and leave it by new trail; leaving by new trail now costs Infinity (the line's start and goal excepted), so the §9 rule holds.
+  - **One traffic scale for land and water**, and water `administrative` from lane state tonnage (see §6.8).
+  - **Skyports with rail off** need a road component holding at least one other settlement, as §6.9 says; skyport ranking uses real population × 0.75 instead of per-tier constants.
