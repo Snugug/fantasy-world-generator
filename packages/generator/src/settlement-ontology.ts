@@ -20,6 +20,14 @@ import {
 import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { generateRoutes, polylineLengthMeters } from './routes.js';
+import {
+  commercialGrants,
+  computeSettlementTradeContexts,
+  manufacturedOutput,
+  settlementProsperity,
+  settlementTradeFlux,
+  topManufacturerIds,
+} from './settlement-commerce.js';
 import { sampleCentripetalCatmullRom } from './spline.js';
 import {
   generateTransportNetworks,
@@ -28,6 +36,9 @@ import {
 } from './transport-networks.js';
 
 export type { TransportNetwork };
+
+/** A manufactory is `major` from this many tonnes of manufactured output a year. */
+const MANUFACTORY_MAJOR_OUTPUT = 2_000;
 
 const DEITIES = ['Poseidon', 'Athena', 'Solarius', 'Sylvara', 'Moradin', 'Selune', 'Aureon', 'Valkyr'];
 
@@ -85,9 +96,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
   const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
   const cultureById = new Map<number, Culture>(state.cultures.map((c) => [c.id, c]));
 
-  // Aggregate route traffic & transit mediums per settlement
-  const overlandFlux = new Map<number, number>();
-  const maritimeFlux = new Map<number, number>();
+  // Transit mediums per settlement (institutions only); trade flux comes from throughput below
   const connectedMediums = new Map<number, Set<RouteMedium>>();
   const routeDegreeBySettlement = new Map<number, number>();
 
@@ -117,42 +126,30 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         (railDegreeBySettlement.get(r.toSettlementId) ?? 0) + 1,
       );
     }
-    if (r.medium === 'teleportation') continue;
-    const map = r.medium === 'sea' || r.medium === 'river' ? maritimeFlux : overlandFlux;
-    map.set(r.fromSettlementId, (map.get(r.fromSettlementId) ?? 0) + r.traffic.trade);
-    map.set(r.toSettlementId, (map.get(r.toSettlementId) ?? 0) + r.traffic.trade);
   }
+
+  // Land, sea and river routes only: nothing below that feeds sectors reads a transit network.
+  const tradeContexts = computeSettlementTradeContexts(state);
+  const topManufacturers = topManufacturerIds(state);
 
   for (const s of settlements) {
     if (s.pinned) continue;
     const rng = createPrng(s.citySeed);
     const polity = polityMap.get(s.polityId);
     const features = detectTerrainFeatures(state, s.cellId);
-    const landTrade = overlandFlux.get(s.id) ?? 0;
-    const seaTrade = maritimeFlux.get(s.id) ?? 0;
+    const tradeContext = tradeContexts.get(s.id)!;
+    const { landTrade, seaTrade } = settlementTradeFlux(s, tradeContext);
+    const grants = commercialGrants(s, tradeContext, topManufacturers);
     const mediums = connectedMediums.get(s.id) ?? new Set<RouteMedium>();
     const routeDegree = routeDegreeBySettlement.get(s.id) ?? 0;
 
-    // 1. Population scaled by tier, trade, and local fertility
-    const tierBase =
-      s.administrativeTier === 'capital'
-        ? rng.int(22_000, 85_000)
-        : s.administrativeTier === 'provincial'
-          ? rng.int(8_000, 24_000)
-          : s.administrativeTier === 'municipal'
-            ? rng.int(2_200, 9_000)
-            : rng.int(250, 2_100);
-    const tradeMultiplier = 1 + Math.min(0.9, (landTrade + seaTrade * 1.4) * 0.22);
-    s.population = Math.round(tierBase * tradeMultiplier);
+    // 1. Population is the road economy's (base from hinterland and tier, grown by throughput).
 
     // 2. Wall topology, inequality & manmade water features
     const style: ArchitecturalStyle =
       cultureById.get(s.cultureId)?.architecturalStyle ?? 'medieval-european';
     const styleSpec = getArchitecturalStyleSpec(style);
-    const prosperity = Math.min(
-      0.98,
-      Math.max(0.18, 0.32 + (landTrade + seaTrade) * 0.12 + (s.administrativeTier === 'capital' ? 0.25 : 0)),
-    );
+    const prosperity = settlementProsperity(s);
     const rawInequality =
       0.2 +
       (s.population > 25_000 ? 0.32 : s.population > 8_000 ? 0.18 : 0.04) +
@@ -424,15 +421,17 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     }
 
     // Commercial (Markets, Hospitality, Maritime, Rail & Skyport Hubs)
-    institutions.push({
-      id: nextInstId(),
-      domain: 'commercial',
-      kind: 'market',
-      scale: s.population > 20_000 ? 'major' : s.population > 4_000 ? 'standard' : 'minor',
-      distribution: s.population > 15_000 ? 'hierarchical' : 'landmark',
-      fortified: false,
-      pinned: false,
-    });
+    if (grants.market) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'market',
+        scale: s.population > 20_000 ? 'major' : s.population > 4_000 ? 'standard' : 'minor',
+        distribution: s.population > 15_000 ? 'hierarchical' : 'landmark',
+        fortified: false,
+        pinned: false,
+      });
+    }
     if (s.population >= 600 || routeDegree > 0) {
       institutions.push({
         id: nextInstId(),
@@ -461,22 +460,36 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       });
     }
     if (features.includes('harbor') || mediums.has('river')) {
-      institutions.push(
-        {
-          id: nextInstId(),
-          domain: 'commercial',
-          kind: 'harbor',
-          scale: s.population > 12_000 ? 'major' : 'standard',
-          distribution: 'portal',
-          fortified: false,
-          tag: !features.includes('harbor') ? 'River Port & Estuary Wharves' : undefined,
-          pinned: false,
-        },
-        { id: nextInstId(), domain: 'commercial', kind: 'customs-house', scale: 'standard', distribution: 'portal', fortified: false, pinned: false },
-      );
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'harbor',
+        scale: s.population > 12_000 ? 'major' : 'standard',
+        distribution: 'portal',
+        fortified: false,
+        tag: !features.includes('harbor') ? 'River Port & Estuary Wharves' : undefined,
+        pinned: false,
+      });
     }
-    if (landTrade > 1.0 && s.population >= 3_000) {
+    if (grants.customsHouse) {
+      institutions.push({ id: nextInstId(), domain: 'commercial', kind: 'customs-house', scale: 'standard', distribution: 'portal', fortified: false, pinned: false });
+    }
+    if (grants.caravanserai) {
       institutions.push({ id: nextInstId(), domain: 'commercial', kind: 'caravanserai', scale: 'standard', distribution: 'portal', fortified: false, pinned: false });
+    }
+    if (grants.manufactory) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'manufactory',
+        scale: manufacturedOutput(s) >= MANUFACTORY_MAJOR_OUTPUT ? 'major' : 'standard',
+        distribution: 'clustered',
+        fortified: false,
+        pinned: false,
+      });
+    }
+    if (grants.guildhall) {
+      institutions.push({ id: nextInstId(), domain: 'commercial', kind: 'guildhall', scale: 'standard', distribution: 'landmark', fortified: false, pinned: false });
     }
     const commodity = commodityProfiles.get(s.id);
     const railDegree = railDegreeBySettlement.get(s.id) ?? 0;
@@ -492,22 +505,21 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         tag: 'Regional Grain Elevators',
         pinned: false,
       });
-    } else if (
-      commodity?.isPolityTopTimber ||
-      commodity?.isPolityTopMining ||
-      commodity?.isContinentalTopProducer
-    ) {
+    }
+    if (grants.warehouse) {
       institutions.push({
         id: nextInstId(),
         domain: 'commercial',
         kind: 'warehouse',
-        scale: commodity.isContinentalTopProducer ? 'major' : 'standard',
+        scale: commodity?.isContinentalTopProducer ? 'major' : 'standard',
         distribution: 'portal',
         fortified: false,
         tag:
-          commodity.dominantCommodity === 'mining'
+          commodity?.dominantCommodity === 'mining'
             ? 'Ore & Coal Freight Depot'
-            : 'Timber & Lumber Yards',
+            : commodity?.dominantCommodity === 'timber'
+              ? 'Timber & Lumber Yards'
+              : undefined,
         pinned: false,
       });
     }
@@ -726,9 +738,9 @@ export function generateRoutesAndEconomies(state: WorldState): void {
  * (rail -> airship -> teleportation), regenerates those enabled in
  * `state.meta.params.transportTech`, and re-synthesises settlement institutions.
  * Land, sea and river routes are not regenerated, and pinned routes of any medium are kept;
- * the ontology re-run still rewrites every unpinned route's pilgrimage and military traffic.
- * The result is meant to equal a fresh `generateWorld` with the same parameters (rail reads
- * `s.population`, which the ontology overwrites until it takes population from the economy).
+ * the ontology re-run rewrites unpinned routes' pilgrimage and military traffic from sectors that
+ * read no transit network, so upstream routes come out unchanged. The result equals a fresh
+ * `generateWorld` with the same parameters.
  */
 export function rebuildTransportNetworks(state: WorldState, from: TransportNetwork): void {
   const rebuilt = new Set<string>(TRANSPORT_NETWORK_ORDER.slice(TRANSPORT_NETWORK_ORDER.indexOf(from)));

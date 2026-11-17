@@ -537,6 +537,13 @@ export function runPavedStep(
 
 const clamp = (lo: number, hi: number, x: number): number => Math.min(hi, Math.max(lo, x));
 
+/** Prosperity from throughput per head (see PROSPERITY_*); 0 people count as 0 t per head. */
+export function prosperityFromThroughput(throughput: number, population: number): number {
+  const tph = population > 0 ? throughput / population : 0;
+  const lift = (PROSPERITY_RANGE * tph) / (tph + PROSPERITY_HALF_THROUGHPUT_PER_HEAD);
+  return clamp(PROSPERITY_MIN, PROSPERITY_MAX, PROSPERITY_BASE + lift);
+}
+
 export function runRoadEconomy(
   state: WorldState,
   net: LandNetwork,
@@ -616,9 +623,7 @@ export function runRoadEconomy(
         ? s.population
         : b * (1 + Math.min(TRADE_GROWTH_CAP, thr / (b * TRADE_GROWTH_THROUGHPUT_PER_BASE)));
       nextPopulation.set(s.id, pop);
-      const tph = pop > 0 ? thr / pop : 0;
-      const lift = (PROSPERITY_RANGE * tph) / (tph + PROSPERITY_HALF_THROUGHPUT_PER_HEAD);
-      nextProsperity.set(s.id, clamp(PROSPERITY_MIN, PROSPERITY_MAX, PROSPERITY_BASE + lift));
+      nextProsperity.set(s.id, prosperityFromThroughput(thr, pop));
       const inputs: GoodTonnes = {};
       const production = goods.get(s.id)!.production;
       for (const g of RAW_GOODS) {
