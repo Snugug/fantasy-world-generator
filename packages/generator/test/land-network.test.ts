@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   BIOMES,
+  haversineMeters,
   lonLatToMercatorNormalized,
   type Settlement,
   type WorldState,
@@ -22,9 +23,20 @@ import {
   buildCost,
   buildTrailWeb,
   halfEdgeGrade,
+  type LandLink,
   type LandNetwork,
+  type RoadSurface,
 } from '../src/land-network.js';
+import {
+  ECONOMY_PASSES,
+  UPGRADE_SEARCH_BOUND_RATIO,
+  findUpgradeLine,
+  runRoadEconomy,
+  type RoadEconomyResult,
+  type WaterLane,
+} from '../src/road-economy.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
+import { hashWorldState } from './helpers/hash-world.js';
 
 function nodeNx(state: WorldState): Float64Array {
   const out = new Float64Array(state.mesh.cellCount);
@@ -346,4 +358,315 @@ describe('land-network edge cases', () => {
       if (group.length > 1) expect(isConnectedOver(net, group)).toBe(true);
     }
   }, 300_000);
+});
+
+// ---------------------------------------------------------------------------
+// Upgrade line search and the three-pass loop (Task 6)
+// ---------------------------------------------------------------------------
+
+const SURFACE_RANK: Record<RoadSurface, number> = { trail: 0, 'unpaved-road': 1, 'paved-road': 2 };
+
+function halfEdgeOf(state: WorldState, u: number, v: number): number {
+  const { mesh } = state;
+  for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+    if (mesh.cellNeighborIds[i] === v) return i;
+  }
+  throw new Error(`cells ${u} and ${v} are not neighbours`);
+}
+
+function pathMeters(state: WorldState, cells: readonly number[]): number {
+  let m = 0;
+  for (let k = 0; k < cells.length - 1; k++) m += halfEdgeMeters(state, halfEdgeOf(state, cells[k]!, cells[k + 1]!));
+  return m;
+}
+
+function overCartGrade(state: WorldState, u: number, v: number): boolean {
+  return halfEdgeGrade(state, u, v, halfEdgeOf(state, u, v)) > RULING_GRADE['unpaved-road'];
+}
+
+let ridgeBase: WorldState | undefined;
+
+/**
+ * A real mesh turned into flat, dry grassland at 50 m, held by one polity, with a ridge band at
+ * 1500 m running north–south across the whole map between two settlements. With `gap`, part of the
+ * band is left flat: a gentle valley off the straight line. The link's trail runs straight over the
+ * ridge. With `splitPolities`, cells east of the ridge's centre line belong to polity 2.
+ */
+function ridgeWorld(opts: { gap?: boolean; splitPolities?: boolean } = {}): { state: WorldState; net: LandNetwork; link: LandLink } {
+  ridgeBase ??= generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4000, settlementCount: 30 });
+  const base = ridgeBase;
+  const { mesh } = base;
+  const { minLon, maxLon, minLat, maxLat } = base.meta.bounds;
+  const lonSpan = maxLon - minLon;
+  const latSpan = maxLat - minLat;
+  const midLon = minLon + lonSpan / 2;
+  const midLat = minLat + latSpan / 2;
+  const grass = BIOMES.indexOf('temperate-grassland');
+  const n = mesh.cellCount;
+  const elevationMeters = new Float32Array(n).fill(50);
+  const polityId = new Uint16Array(n).fill(1);
+  for (let c = 0; c < n; c++) {
+    if (opts.splitPolities && mesh.cellLon[c]! >= midLon) polityId[c] = 2;
+    const inBand = Math.abs(mesh.cellLon[c]! - midLon) < 0.05 * lonSpan;
+    const inGap = opts.gap === true && Math.abs(mesh.cellLat[c]! - (midLat + 0.15 * latSpan)) < 0.06 * latSpan;
+    if (inBand && !inGap) elevationMeters[c] = 1500;
+  }
+  const state: WorldState = {
+    ...base,
+    cells: {
+      ...base.cells,
+      elevationMeters,
+      waterbodyId: new Int32Array(n).fill(-1),
+      biomeId: new Uint8Array(n).fill(grass),
+      runoffFlux: new Float32Array(n),
+      polityId,
+    },
+    routes: [],
+  };
+  const a = findNearestCell(state.mesh, minLon + 0.3 * lonSpan, midLat);
+  const b = findNearestCell(state.mesh, minLon + 0.7 * lonSpan, midLat);
+  const template = base.settlements[0]!;
+  state.settlements = [a, b].map((cellId, id) => ({
+    ...template,
+    id,
+    cellId,
+    lon: mesh.cellLon[cellId]!,
+    lat: mesh.cellLat[cellId]!,
+    polityId: 1,
+    pinned: false,
+  }));
+  const roadGraph = new PlanarRoadGraphState(state, nodeNx(state), nodeNy(state));
+  const trail = findMeshPath(state, a, b, roadGraph, (_u, _v, i) => halfEdgeMeters(state, i), { minCostPerMeter: 1 })!;
+  roadGraph.addPath(trail.path);
+  const surfaceOfEdge = new Map<string, RoadSurface>();
+  for (let k = 0; k < trail.path.length - 1; k++) surfaceOfEdge.set(roadEdgeKey(trail.path[k]!, trail.path[k + 1]!), 'trail');
+  const link: LandLink = { id: 0, fromSettlementId: 0, toSettlementId: 1, cells: trail.path };
+  return { state, net: { roadGraph, links: [link], surfaceOfEdge, pinnedEdges: new Set(), icePhase2LinkIds: [] }, link };
+}
+
+/** Cheapest dry path from the link's start to its end using only edges buildable at `tier`, within the search bound. */
+function buildableOnlyPath(state: WorldState, net: LandNetwork, link: LandLink, tier: 'unpaved-road' | 'paved-road'): number[] | null {
+  const found = findMeshPath(
+    state,
+    link.cells[0]!,
+    link.cells.at(-1)!,
+    net.roadGraph,
+    (u, v, i) => (Number.isFinite(buildCost(state, u, v, i, tier, 1e9)) ? halfEdgeMeters(state, i) : Infinity),
+    { minCostPerMeter: 1, maxRawMeters: UPGRADE_SEARCH_BOUND_RATIO * pathMeters(state, link.cells) },
+  );
+  return found?.path ?? null;
+}
+
+/** Surface of each edge of the line once built: the built tier where built, 'trail' elsewhere (fresh trail-only network). */
+function surfacesAlong(line: NonNullable<ReturnType<typeof findUpgradeLine>>, tier: RoadSurface = 'unpaved-road'): RoadSurface[] {
+  const built = new Set(line.builtEdges.map(([u, v]) => roadEdgeKey(u, v)));
+  const out: RoadSurface[] = [];
+  for (let k = 0; k < line.cells.length - 1; k++) out.push(built.has(roadEdgeKey(line.cells[k]!, line.cells[k + 1]!)) ? tier : 'trail');
+  return out;
+}
+
+function polylineMeters(state: WorldState, coords: Float32Array): number {
+  let m = 0;
+  for (let k = 0; k + 3 < coords.length; k += 2) {
+    m += haversineMeters(coords[k]!, coords[k + 1]!, coords[k + 2]!, coords[k + 3]!, state.meta.planetRadiusMeters);
+  }
+  return m;
+}
+
+function waterLanesOf(state: WorldState): WaterLane[] {
+  return state.routes
+    .filter((r) => r.medium === 'sea' || r.medium === 'river')
+    .map((r) => ({
+      fromSettlementId: r.fromSettlementId,
+      toSettlementId: r.toSettlementId,
+      lengthKm: (r.lengthMeters ?? polylineMeters(state, r.coordinates)) / 1000,
+      mode: r.medium as 'sea' | 'river',
+    }));
+}
+
+interface EconomyRun {
+  state: WorldState;
+  result: RoadEconomyResult;
+  snapshots: Array<Map<string, RoadSurface>>;
+  stateHashBefore: string;
+  stateHashAfter: string;
+}
+type Template = 'continents' | 'pangea';
+function runEconomy(seed: number, template: Template): EconomyRun {
+  const state = generateWorld({ worldSeed: seed, template });
+  const threshold = riverThresholdFor(state);
+  const snapshots: Array<Map<string, RoadSurface>> = [];
+  const net = buildTrailWeb(state, threshold);
+  const stateHashBefore = hashWorldState(state);
+  const result = runRoadEconomy(state, net, waterLanesOf(state), threshold, (_pass, n) =>
+    snapshots.push(new Map(n.surfaceOfEdge)),
+  );
+  return { state, result, snapshots, stateHashBefore, stateHashAfter: hashWorldState(state) };
+}
+const economyRuns = new Map<string, EconomyRun>();
+function economyRun(seed: number, template: Template = 'continents'): EconomyRun {
+  const key = `${seed}:${template}`;
+  let run = economyRuns.get(key);
+  if (!run) {
+    run = runEconomy(seed, template);
+    economyRuns.set(key, run);
+  }
+  return run;
+}
+/** Seed 2026 continents builds cart roads only at current constants; seed 1 pangea also paves. */
+const ECONOMY_WORLDS: ReadonlyArray<[number, Template]> = [
+  [2026, 'continents'],
+  [1, 'pangea'],
+];
+const runFor = (seed: number): RoadEconomyResult => economyRun(seed).result;
+const sum = (xs: Iterable<number>): number => {
+  let t = 0;
+  for (const x of xs) t += x;
+  return t;
+};
+
+describe('land-network upgrade line search', () => {
+  it('a link across a steep pass comes out road–trail–road', () => {
+    const { state, net, link } = ridgeWorld();
+    // Precondition: the trail climbs over-grade edges and no buildable line exists within the bound.
+    expect(link.cells.slice(1).some((c, k) => overCartGrade(state, link.cells[k]!, c))).toBe(true);
+    expect(buildableOnlyPath(state, net, link, 'unpaved-road')).toBeNull();
+
+    const line = findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)!;
+    expect(line).not.toBeNull();
+    const surf = surfacesAlong(line);
+    expect(surf[0]).toBe('unpaved-road');
+    expect(surf.at(-1)).toBe('unpaved-road');
+    expect(surf).toContain('trail');
+    // Unbuilt edges are exactly the ones a cart road cannot take.
+    line.cells.slice(1).forEach((c, k) => {
+      expect(surf[k] === 'trail', `edge ${k}`).toBe(overCartGrade(state, line.cells[k]!, c));
+    });
+    expect(line.candidate.statusQuoCost).toBeGreaterThan(line.candidate.newTravelCost);
+  }, 300_000);
+
+  it('with a gentle way round, the cart road leaves the trail and takes the valley', () => {
+    const { state, net, link } = ridgeWorld({ gap: true });
+    // Precondition: the straight trail crosses over-grade edges, and an all-buildable line exists within the bound.
+    expect(link.cells.slice(1).some((c, k) => overCartGrade(state, link.cells[k]!, c))).toBe(true);
+    expect(buildableOnlyPath(state, net, link, 'unpaved-road')).not.toBeNull();
+
+    const line = findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)!;
+    expect(line).not.toBeNull();
+    for (let k = 0; k < line.cells.length - 1; k++) {
+      expect(overCartGrade(state, line.cells[k]!, line.cells[k + 1]!), `edge ${k}`).toBe(false);
+    }
+    expect(line.builtEdges.length).toBe(line.cells.length - 1);
+    expect(surfacesAlong(line).every((s) => s === 'unpaved-road')).toBe(true);
+    const oldKeys = new Set(link.cells.slice(1).map((c, k) => roadEdgeKey(link.cells[k]!, c)));
+    expect(line.cells.slice(1).some((c, k) => !oldKeys.has(roadEdgeKey(line.cells[k]!, c)))).toBe(true);
+  }, 300_000);
+  it('charges each newly built edge to the polity holding its destination cell', () => {
+    const { state, net, link } = ridgeWorld({ gap: true, splitPolities: true });
+    const line = findUpgradeLine(state, net, link, 'paved-road', 500_000, 1e9)!;
+    expect(line).not.toBeNull();
+    expect(line.builtEdges.length).toBeGreaterThan(0);
+    const expected = new Map<number, number>();
+    for (const [u, v] of line.builtEdges) {
+      const polity = state.cells.polityId[v]!;
+      expected.set(polity, (expected.get(polity) ?? 0) + buildCost(state, u, v, halfEdgeOf(state, u, v), 'paved-road', 1e9));
+    }
+    expect([...expected.keys()].sort()).toEqual([1, 2]);
+    for (const [polity, cost] of expected) expect(line.candidate.buildCostByPolity.get(polity)).toBeCloseTo(cost, 6);
+    expect(line.candidate.buildCostByPolity.size).toBe(2);
+  }, 300_000);
+});
+
+describe('land-network road economy', () => {
+  it('every built decision has benefit at least cost', () => {
+    const r = runFor(2026);
+    const built = r.decisions.filter((d) => d.built);
+    expect(built.length).toBeGreaterThan(0);
+    for (const d of built) {
+      expect(d.statusQuoCost - d.newTravelCost).toBeGreaterThanOrEqual(sum(d.buildCostByPolity.values()) - 1e-6);
+    }
+  }, 600_000);
+
+  it('builds both cart and paved roads on a world rich enough to pave', () => {
+    const { result: r } = economyRun(1, 'pangea');
+    const built = r.decisions.filter((d) => d.built);
+    expect(built.some((d) => d.tier === 'unpaved-road')).toBe(true);
+    expect(built.some((d) => d.tier === 'paved-road')).toBe(true);
+    for (const d of built) {
+      expect(d.statusQuoCost - d.newTravelCost).toBeGreaterThanOrEqual(sum(d.buildCostByPolity.values()) - 1e-6);
+      if (d.tier === 'paved-road') expect(d.buildCostByPolity.has(0)).toBe(false);
+    }
+    expect([...r.net.surfaceOfEdge.values()]).toContain('paved-road');
+  }, 600_000);
+
+  it.each(ECONOMY_WORLDS)('no cart or paved edge is on ice or over its ruling grade (seed %i %s)', (seed, template) => {
+    const { state, result: r } = economyRun(seed, template);
+    const ice = BIOMES.indexOf('ice');
+    let roads = 0;
+    for (const [key, surface] of r.net.surfaceOfEdge) {
+      if (surface === 'trail' || r.net.pinnedEdges.has(key)) continue;
+      roads++;
+      const [u, v] = key.split(':').map(Number) as [number, number];
+      expect(state.cells.biomeId[u] === ice || state.cells.biomeId[v] === ice, key).toBe(false);
+      expect(halfEdgeGrade(state, u, v, halfEdgeOf(state, u, v)), key).toBeLessThanOrEqual(RULING_GRADE[surface]);
+      expect(halfEdgeGrade(state, v, u, halfEdgeOf(state, v, u)), key).toBeLessThanOrEqual(RULING_GRADE[surface]);
+    }
+    expect(roads).toBeGreaterThan(0);
+  }, 600_000);
+
+  it.each(ECONOMY_WORLDS)('upgrades are never undone between passes (seed %i %s)', (seed, template) => {
+    const { result: r, snapshots } = economyRun(seed, template);
+    expect(snapshots.length).toBe(ECONOMY_PASSES);
+    const sequence = [...snapshots, r.net.surfaceOfEdge];
+    for (let p = 1; p < sequence.length; p++) {
+      for (const [key, before] of sequence[p - 1]!) {
+        const after = sequence[p]!.get(key);
+        expect(after, key).toBeDefined();
+        expect(SURFACE_RANK[after!], key).toBeGreaterThanOrEqual(SURFACE_RANK[before]);
+      }
+    }
+  }, 600_000);
+
+  it.each(ECONOMY_WORLDS)('every link still joins its settlements over the road graph (seed %i %s)', (seed, template) => {
+    const { state, result: r } = economyRun(seed, template);
+    const byId = new Map(state.settlements.map((s) => [s.id, s]));
+    for (const link of r.net.links) {
+      expect(link.cells[0]).toBe(byId.get(link.fromSettlementId)!.cellId);
+      expect(link.cells.at(-1)).toBe(byId.get(link.toSettlementId)!.cellId);
+      for (let k = 0; k < link.cells.length - 1; k++) {
+        const key = roadEdgeKey(link.cells[k]!, link.cells[k + 1]!);
+        expect(r.net.roadGraph.edges.has(key), key).toBe(true);
+        expect(r.edgeTraffic.has(key), key).toBe(true);
+      }
+    }
+  }, 600_000);
+
+  it('returns population, prosperity, goods and throughput for every settlement without touching state', () => {
+    const { state, result: r, stateHashBefore, stateHashAfter } = economyRun(2026);
+    expect(stateHashAfter).toBe(stateHashBefore);
+    for (const s of state.settlements) {
+      expect(r.population.get(s.id), `population ${s.id}`).toBeGreaterThan(0);
+      const p = r.prosperity.get(s.id)!;
+      expect(p).toBeGreaterThanOrEqual(0.18);
+      expect(p).toBeLessThanOrEqual(0.98);
+      expect(r.goods.has(s.id)).toBe(true);
+    }
+    expect([...r.throughput.values()].some((t) => t > 0)).toBe(true);
+    expect(r.laneTraffic.size).toBeGreaterThan(0);
+    for (const key of r.laneTraffic.keys()) {
+      const [mode, ids] = key.split(':') as [string, string];
+      const [lo, hi] = ids.split('-').map(Number) as [number, number];
+      expect(['river', 'sea']).toContain(mode);
+      expect(lo).toBeLessThanOrEqual(hi);
+    }
+  }, 600_000);
+
+  it('is deterministic', () => {
+    const first = economyRun(2026).result;
+    const second = runEconomy(2026, 'continents').result;
+    expect(second.decisions).toEqual(first.decisions);
+    expect([...second.net.surfaceOfEdge.entries()]).toEqual([...first.net.surfaceOfEdge.entries()]);
+    expect(second.net.links).toEqual(first.net.links);
+    expect([...second.population.entries()]).toEqual([...first.population.entries()]);
+  }, 600_000);
 });

@@ -592,6 +592,19 @@ export function decideCartUpgrades(cands: readonly UpgradeCandidate[]): UpgradeD
   );
 }
 
+/** Indices of `cands` in the order paving funds them: descending benefit / cost, ties by linkId, then index. */
+export function pavedFundingOrder(cands: readonly UpgradeCandidate[]): number[] {
+  const ratio = (c: UpgradeCandidate): number => {
+    const cost = totalBuildCost(c);
+    const benefit = benefitOf(c);
+    return cost > 0 ? benefit / cost : benefit > 0 ? Number.POSITIVE_INFINITY : 0;
+  };
+  return cands
+    .map((c, i) => ({ i, linkId: c.linkId, r: ratio(c) }))
+    .sort((a, b) => (a.r === b.r ? a.linkId - b.linkId || a.i - b.i : b.r > a.r ? 1 : -1))
+    .map(({ i }) => i);
+}
+
 /**
  * Paved: must pay as above; then funded in descending benefit / cost (ties by linkId), each polity
  * paying its own share; built only if every polity on it can pay. Any cost on polity 0 is
@@ -602,15 +615,7 @@ export function decidePavedUpgrades(
   budget: Map<number, number>,
 ): UpgradeDecision[] {
   const decisions: UpgradeDecision[] = cands.map((c) => ({ ...c, built: false, reason: 'does-not-pay' as const }));
-  const ratio = (c: UpgradeCandidate): number => {
-    const cost = totalBuildCost(c);
-    const benefit = benefitOf(c);
-    return cost > 0 ? benefit / cost : benefit > 0 ? Number.POSITIVE_INFINITY : 0;
-  };
-  const order = cands
-    .map((c, i) => ({ i, linkId: c.linkId, r: ratio(c) }))
-    .sort((a, b) => (a.r === b.r ? a.linkId - b.linkId || a.i - b.i : b.r > a.r ? 1 : -1));
-  for (const { i } of order) {
+  for (const i of pavedFundingOrder(cands)) {
     const c = cands[i]!;
     const d = decisions[i]!;
     if (benefitOf(c) < totalBuildCost(c)) continue;
