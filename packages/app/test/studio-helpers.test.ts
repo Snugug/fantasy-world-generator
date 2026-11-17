@@ -22,16 +22,26 @@ import {
   applyOverlayVisibility,
   CARTOGRAPHIC_OVERLAYS,
   computeScaleBar,
+  DEFAULT_TRAVEL_SPEEDS_KMH,
+  displayToKmh,
   formatElevation,
   formatMapWidth,
   formatPrecipitation,
+  formatSpeedUnit,
   formatTemperature,
   isOverlayChecked,
+  KM_PER_MILE,
+  kmhToDisplay,
   LANDMASS_TEMPLATE_OPTIONS,
+  MAX_TRAVEL_SPEED_KMH,
+  MIN_TRAVEL_SPEED_KMH,
+  parseCountDraft,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
   styleUsesTimeUniform,
+  TRAVEL_MODE_LABELS,
+  TRAVEL_MODES,
 } from '../src/lib/studioHelpers.js';
 
 function getHypsometricFixture(): MapStyleSpec {
@@ -404,4 +414,67 @@ describe('Time uniform check & canvas settlement projection helpers', () => {
       expect(entry.description.length).toBeLessThanOrEqual(140);
     }
   });
+});
+
+describe('travel speeds', () => {
+  it('lists the seven modes in display order with defaults', () => {
+    expect(TRAVEL_MODES).toEqual([
+      'sea',
+      'river',
+      'trail',
+      'unpaved-road',
+      'paved-road',
+      'rail',
+      'airship',
+    ]);
+    expect(DEFAULT_TRAVEL_SPEEDS_KMH).toEqual({
+      sea: 9,
+      river: 6,
+      trail: 4,
+      'unpaved-road': 5,
+      'paved-road': 7,
+      rail: 60,
+      airship: 90,
+    });
+    expect(TRAVEL_MODE_LABELS).toEqual({
+      sea: 'Sea',
+      river: 'River',
+      trail: 'Trail',
+      'unpaved-road': 'Unpaved road',
+      'paved-road': 'Paved road',
+      rail: 'Rail',
+      airship: 'Airship',
+    });
+    expect(MIN_TRAVEL_SPEED_KMH).toBe(0.1);
+    expect(MAX_TRAVEL_SPEED_KMH).toBe(2000);
+    expect(KM_PER_MILE).toBe(1.609344);
+  });
+
+  it('converts km/h to the display unit rounded to 1 dp', () => {
+    expect(kmhToDisplay(60, 'metric')).toBe(60);
+    expect(kmhToDisplay(60, 'imperial')).toBe(37.3);
+  });
+
+  it('converts display values back to km/h', () => {
+    expect(displayToKmh(10, 'metric')).toBe(10);
+    expect(displayToKmh(10, 'imperial')).toBeCloseTo(16.09344, 5);
+  });
+
+  it('names the speed unit', () => {
+    expect(formatSpeedUnit('metric')).toBe('km/h');
+    expect(formatSpeedUnit('imperial')).toBe('mph');
+  });
+});
+
+describe('parseCountDraft', () => {
+  it.each([
+    ['12', 12],
+    [' 7 ', 7],
+    ['1', 1],
+    ['64', 64],
+  ])('accepts %s', (d, n) => expect(parseCountDraft(d, 1, 64)).toBe(n));
+
+  it.each(['', '0', '65', '2.5', 'abc', '-3'])('rejects %s', (d) =>
+    expect(parseCountDraft(d, 1, 64)).toBeNull(),
+  );
 });

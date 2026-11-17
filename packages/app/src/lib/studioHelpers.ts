@@ -467,3 +467,59 @@ export function styleUsesTimeUniform(style: MapStyleSpec): boolean {
   }
   return false;
 }
+
+export const TRAVEL_MODES = [
+  'sea',
+  'river',
+  'trail',
+  'unpaved-road',
+  'paved-road',
+  'rail',
+  'airship',
+] as const;
+export type TravelMode = (typeof TRAVEL_MODES)[number];
+export type TravelSpeedsKmh = Record<TravelMode, number>;
+
+export const TRAVEL_MODE_LABELS: Record<TravelMode, string> = {
+  sea: 'Sea',
+  river: 'River',
+  trail: 'Trail',
+  'unpaved-road': 'Unpaved road',
+  'paved-road': 'Paved road',
+  rail: 'Rail',
+  airship: 'Airship',
+};
+
+export const DEFAULT_TRAVEL_SPEEDS_KMH: Readonly<TravelSpeedsKmh> = Object.freeze({
+  sea: 9,
+  river: 6,
+  trail: 4,
+  'unpaved-road': 5,
+  'paved-road': 7,
+  rail: 60,
+  airship: 90,
+});
+
+export const MIN_TRAVEL_SPEED_KMH = 0.1;
+export const MAX_TRAVEL_SPEED_KMH = 2000;
+export const KM_PER_MILE = 1.609344;
+
+export function kmhToDisplay(kmh: number, unit: DistanceUnit): number {
+  const v = unit === 'imperial' ? kmh / KM_PER_MILE : kmh;
+  return Math.round(v * 10) / 10;
+}
+
+export function displayToKmh(value: number, unit: DistanceUnit): number {
+  return unit === 'imperial' ? value * KM_PER_MILE : value;
+}
+
+export function formatSpeedUnit(unit: DistanceUnit): 'km/h' | 'mph' {
+  return unit === 'imperial' ? 'mph' : 'km/h';
+}
+
+export function parseCountDraft(draft: string, min: number, max: number): number | null {
+  const t = draft.trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return n >= min && n <= max ? n : null;
+}
