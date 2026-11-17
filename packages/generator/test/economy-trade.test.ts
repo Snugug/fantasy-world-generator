@@ -167,15 +167,17 @@ function econ(
 
 describe('transport graph, demand and traffic', () => {
   it('bulk goods between two ports go by sea, not the coast trail', () => {
+    // Beyond the land/sea break-even, 2 × PORT_TRANSFER_COST / (trail − sea), for equal lengths.
+    const km = (4 * PORT_TRANSFER_COST) / (MODE_COST_PER_TONNE_KM.trail - MODE_COST_PER_TONNE_KM.sea);
     const graph = g(2, [
-      { a: 0, b: 1, lengthKm: 200, mode: 'trail' },
-      { a: 0, b: 1, lengthKm: 200, mode: 'sea' },
+      { a: 0, b: 1, lengthKm: km, mode: 'trail' },
+      { a: 0, b: 1, lengthKm: km, mode: 'sea' },
     ]);
     const pairs: DemandPair[] = [{ fromId: 1, toId: 2, tonnes: 1000, cls: 'goods', good: 'grain' }];
     const r = assignTraffic(graph, pairs);
     expect(r.edgeTraffic[0]!.goods).toBe(0);
     expect(r.edgeTraffic[1]!.goods).toBe(1000);
-    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(200 * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
+    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(km * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
   });
   it('goods take a short coastal hop by land and a long one by sea, under the same constants', () => {
     // Break-even trail length: L = 2 * PORT_TRANSFER_COST / (trail - sea), with sea and trail the same length.

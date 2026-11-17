@@ -268,13 +268,13 @@ export const MODE_COST_PER_TONNE_KM: Readonly<Record<TransportMode, number>> = {
  * including loading at the origin and unloading at the destination (goods start and end on land).
  * Sets the distance below which neighbours walk rather than sail.
  */
-export const PORT_TRANSFER_COST = 60;
+export const PORT_TRANSFER_COST = 150;
 /**
  * Per tonne, break of load where a land journey changes road surface: a load is sized for the worst
  * road it must travel, so goods are re-packed where the surface changes. Trail↔road is a full repack
  * between pack animals and wagons; cart↔paved a partial re-load. Ends of a journey pay nothing.
  */
-export const SURFACE_CHANGE_COST = { trailRoad: 15, cartPaved: 6 } as const;
+export const SURFACE_CHANGE_COST = { trailRoad: 15, cartPaved: 3 } as const;
 /** Maximum delivered cost per tonne a good may travel, by value-to-weight class. */
 export const REACH_COST: Readonly<Record<'bulk' | 'medium' | 'high', number>> = {
   bulk: 150,
@@ -300,13 +300,13 @@ export const NEIGHBOUR_TONNES_PER_CAPITA = 0.06;
  */
 export const MARKET_REFERENCE_COST = 150;
 export const MARKET_DECAY_EXPONENT = 2;
-export const STATE_TONNES_PER_CAPITA = 0.02;
+export const STATE_TONNES_PER_CAPITA = 0.015;
 export const STATE_TIER_MULT = { capital: 0, provincial: 3, municipal: 1.5, none: 1 } as const;
 /**
  * State traffic between the capitals of bordering polities (couriers, embassies, tribute, garrison
  * exchange), tonnes per head of the geometric mean of the two capitals' populations.
  */
-export const BORDER_CAPITAL_TONNES_PER_CAPITA = 0.005;
+export const BORDER_CAPITAL_TONNES_PER_CAPITA = 0.08;
 /** Share of tonnes passing straight through a settlement that count toward its throughput. */
 export const PASS_THROUGH_THROUGHPUT_SHARE = 0.25;
 /** Weight of tonnes switching between land and water at a settlement in its throughput. */
@@ -739,7 +739,7 @@ export function assignTraffic(
 /** Paving weights state traffic this many times over, since the state moves what it must move. */
 export const STATE_TRAFFIC_PREMIUM = 8;
 /** Paving budget in cost units per (person x prosperity). */
-export const PAVING_BUDGET_PER_CAPITA = 10;
+export const PAVING_BUDGET_PER_CAPITA = 20;
 
 export interface UpgradeCandidate {
   linkId: number;

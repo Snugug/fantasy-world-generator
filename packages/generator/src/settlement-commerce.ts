@@ -15,8 +15,12 @@ export const SETTLEMENT_PROSPERITY_MAX = 0.98;
  * × this, so a median market town lands near the old per-route `traffic.trade` sums.
  */
 export const TRADE_FLUX_PER_THROUGHPUT_PER_HEAD = 4.5;
-/** `market` when throughput per head (t/person/year) reaches this. */
-export const MARKET_MIN_THROUGHPUT_PER_HEAD = 0.1;
+/**
+ * `market` when throughput per head (t/person/year) reaches this. Since market traffic goes by land
+ * and falls with distance, throughput per head no longer differs much by tier; 0.12 keeps a market
+ * in most towns while some villages, chiefly remote ones, go without.
+ */
+export const MARKET_MIN_THROUGHPUT_PER_HEAD = 0.12;
 /** `warehouse` when throughput (t/year) reaches this. */
 export const WAREHOUSE_MIN_THROUGHPUT = 10_000;
 /** `customs-house` when a mode change or polity border is handled and throughput reaches this. */

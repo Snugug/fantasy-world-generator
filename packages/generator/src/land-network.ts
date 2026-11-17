@@ -27,7 +27,7 @@ export type RoadSurface = 'trail' | 'unpaved-road' | 'paved-road';
  */
 export const RULING_GRADE = { 'unpaved-road': 0.008, 'paved-road': 0.0047 } as const;
 /** Yearly build + upkeep cost per km on flat, dry, open ground. */
-export const BUILD_COST_PER_KM = { 'unpaved-road': 180, 'paved-road': 1000 } as const;
+export const BUILD_COST_PER_KM = { 'unpaved-road': 330, 'paved-road': 1300 } as const;
 
 /** Run clamp (metres) used by `halfEdgeGrade`. */
 export const GRADE_MIN_RUN_METERS = 120;
