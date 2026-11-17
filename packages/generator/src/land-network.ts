@@ -27,7 +27,7 @@ export type RoadSurface = 'trail' | 'unpaved-road' | 'paved-road';
  */
 export const RULING_GRADE = { 'unpaved-road': 0.008, 'paved-road': 0.0047 } as const;
 /** Yearly build + upkeep cost per km on flat, dry, open ground. */
-export const BUILD_COST_PER_KM = { 'unpaved-road': 400, 'paved-road': 4000 } as const;
+export const BUILD_COST_PER_KM = { 'unpaved-road': 180, 'paved-road': 1000 } as const;
 
 /** Run clamp (metres) used by `halfEdgeGrade`. */
 export const GRADE_MIN_RUN_METERS = 120;
@@ -49,10 +49,10 @@ export const TRAIL_FORD_FACTOR = 1.8;
 export const TRAIL_REUSE_FACTOR = 0.5;
 
 /** Build-cost curvature on grade: cost x (1 + k (grade / ruling)^2). */
-export const BUILD_GRADE_CURVATURE = { 'unpaved-road': 3, 'paved-road': 6 } as const;
+export const BUILD_GRADE_CURVATURE = { 'unpaved-road': 1, 'paved-road': 1.5 } as const;
 /** Build terrain multipliers on the destination cell; any other biome is 1. */
-export const BUILD_WETLAND_FACTOR = 2.5;
-export const BUILD_FOREST_FACTOR = 1.4;
+export const BUILD_WETLAND_FACTOR = 1.3;
+export const BUILD_FOREST_FACTOR = 1.1;
 /** River crossing lump: BASE x BUILD_COST_PER_KM[tier] / REFERENCE_PER_KM x min(MAX_RATIO, flux / threshold). */
 export const RIVER_CROSSING_BASE_COST = 20;
 export const RIVER_CROSSING_REFERENCE_PER_KM = 400;

@@ -262,7 +262,7 @@ export const MODE_COST_PER_TONNE_KM: Readonly<Record<TransportMode, number>> = {
  * including loading at the origin and unloading at the destination (goods start and end on land).
  * Sets the distance below which neighbours walk rather than sail.
  */
-export const PORT_TRANSFER_COST = 40;
+export const PORT_TRANSFER_COST = 60;
 /** Maximum delivered cost per tonne a good may travel, by value-to-weight class. */
 export const REACH_COST: Readonly<Record<'bulk' | 'medium' | 'high', number>> = {
   bulk: 150,
@@ -274,7 +274,7 @@ export const MARKET_TONNES_PER_CAPITA = 0.05;
  * Local market traffic between the two settlements at the ends of every trail-web link: neighbours
  * walking to each other (design §4), tonnes per head of the smaller of the two.
  */
-export const NEIGHBOUR_TONNES_PER_CAPITA = 0.05;
+export const NEIGHBOUR_TONNES_PER_CAPITA = 0.06;
 export const STATE_TONNES_PER_CAPITA = 0.02;
 export const STATE_TIER_MULT = { capital: 0, provincial: 3, municipal: 1.5, none: 1 } as const;
 export const BORDER_CAPITAL_TONNES_PER_CAPITA = 0.005;
