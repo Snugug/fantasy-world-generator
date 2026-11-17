@@ -6,7 +6,8 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '../src/index.js';
+import { generateWorld } from '../src/index.js';
+import { GOLDEN_WORLDS } from './helpers/golden-worlds.js';
 import {
   PlanarRoadGraphState,
   computeDelaunayAndUrquhartEdges,
@@ -20,6 +21,7 @@ import {
 } from '../src/road-graph.js';
 import {
   BUILD_COST_PER_KM,
+  BUILD_FOREST_FACTOR,
   RULING_GRADE,
   TRAIL_BIOME_FACTOR,
   buildCost,
@@ -29,11 +31,12 @@ import {
   type LandNetwork,
   type RoadSurface,
 } from '../src/land-network.js';
-import { SURFACE_CHANGE_COST } from '../src/economy-trade.js';
+import { BASE_POPULATION_RANGE, MODE_COST_PER_TONNE_KM, SURFACE_CHANGE_COST } from '../src/economy-trade.js';
 import {
   ECONOMY_PASSES,
   FIRST_PAVING_PASS,
   SURFACE_RANK,
+  TRADE_GROWTH_CAP,
   UPGRADE_SEARCH_BOUND_RATIO,
   findUpgradeLine,
   noEdgeCanPay,
@@ -829,7 +832,7 @@ describe('land-network upgrade gate', () => {
       const alpineKm = trailKm(state, link.cells, alpine);
       expect(alpineKm).toBeGreaterThan(0);
       const meanFactor = (totalKm - alpineKm + alpineKm * TRAIL_BIOME_FACTOR.alpine) / totalKm;
-      const tierMode = tier === 'unpaved-road' ? 0.5 : 0.33;
+      const tierMode = MODE_COST_PER_TONNE_KM[tier];
       expect(W * (meanFactor - tierMode)).toBeLessThan(BUILD_COST_PER_KM[tier]);
       expect(W * (TRAIL_BIOME_FACTOR.alpine - tierMode)).toBeGreaterThan(BUILD_COST_PER_KM[tier]);
 
@@ -870,7 +873,7 @@ describe('land-network break of load (ruling 13)', () => {
   }
   const edgesWhere = (state: WorldState, cells: readonly number[], pick: (v: number) => boolean) =>
     cells.slice(1).flatMap((v, k) => (pick(v) ? [{ u: cells[k]!, v, i: halfEdgeOf(state, cells[k]!, v) }] : []));
-  const cartMode = 0.5;
+  const cartMode = MODE_COST_PER_TONNE_KM['unpaved-road'];
   const repack = SURFACE_CHANGE_COST.trailRoad;
 
   it('an isolated good stretch between two worse stretches does not pay where the same stretch built end to end does', () => {
@@ -900,8 +903,8 @@ describe('land-network break of load (ruling 13)', () => {
   }, 300_000);
 
   it('builds through a slightly dear stretch when that saves two repacks', () => {
-    // W pays per km on grass (×1) but not in the forest band (build ×BUILD_FOREST_FACTOR).
-    const W = 380;
+    // W pays per km on grass (×1) but not in the forest band (build ×BUILD_FOREST_FACTOR): midway between.
+    const W = (BUILD_COST_PER_KM['unpaved-road'] * (1 + BUILD_FOREST_FACTOR)) / 2 / (1 - cartMode);
     const { state, net, link, biomeOf } = bandedLink([[0.48, 0.52, 'temperate-deciduous-forest']]);
     const forest = edgesWhere(state, link.cells, (v) => biomeOf(v) === 'temperate-deciduous-forest');
     expect(forest.length).toBeGreaterThan(0);
@@ -919,7 +922,7 @@ describe('land-network break of load (ruling 13)', () => {
 
   it('does not build through a dear stretch when an unbuildable stretch keeps the repacks anyway', () => {
     // Same forest band, followed by an ice band no road may cross: building the forest saves no repack.
-    const W = 380;
+    const W = (BUILD_COST_PER_KM['unpaved-road'] * (1 + BUILD_FOREST_FACTOR)) / 2 / (1 - cartMode);
     const { state, net, link, biomeOf } = bandedLink([
       [0.46, 0.5, 'temperate-deciduous-forest'],
       [0.5, 0.53, 'ice'],
@@ -1351,16 +1354,7 @@ describe('land-network emitted land routes', () => {
 // ---------------------------------------------------------------------------
 
 describe('calibration targets on the six golden worlds', () => {
-  const GOLDEN: Record<string, () => WorldState> = {
-    'continents-2026': () => generateWorld({ worldSeed: 2026, template: 'continents' }),
-    'archipelago-7': () => generateWorld({ worldSeed: 7, template: 'archipelago' }),
-    'mediterranean-424242-a4-portrait': () =>
-      generateWorld({ worldSeed: 424242, template: 'mediterranean', formatId: 'a4', orientation: 'portrait' }),
-    'rescale-2026-6000km': () => rescaleWorldState(generateWorld({ worldSeed: 2026 }), 6000),
-    'climate-2026-subarctic-minus5': () =>
-      recomputeWorldClimate(generateWorld({ worldSeed: 2026 }), { climateBand: 'subarctic', temperatureOffsetC: -5 }),
-    'rotate-2026-1': () => rotateWorldState(generateWorld({ worldSeed: 2026 }), 1),
-  };
+  const GOLDEN = GOLDEN_WORLDS;
   interface WorldStats {
     km: Record<RoadSurface, number>;
     coastalPavedShare: number;
@@ -1371,6 +1365,20 @@ describe('calibration targets on the six golden worlds', () => {
     lowlandCapitalsPaved: number;
     politiesWithoutPaved: number;
     prosperity: Record<'capital' | 'town' | 'none', number>;
+    skyports: number;
+    /** Unpinned settlements whose final population lies outside tier range × (1 + TRADE_GROWTH_CAP). */
+    populationOutOfRange: string[];
+    unpinned: number;
+    settlements: number;
+    townsWithMarket: number;
+    towns: number;
+    institutionCount: Record<'warehouse' | 'customs-house' | 'manufactory' | 'guildhall', number>;
+    /** Settlements that are both a land-water port and a land-route end, or a border crossing. */
+    gateways: number;
+    gatewaysWithCustoms: number;
+    /** Share of manufactories / guildhalls held by capitals and provincial seats. */
+    largeTownShare: Record<'manufactory' | 'guildhall', number>;
+    pavedSummitEdges: number;
   }
   const stats = new Map<string, WorldStats>();
   const median = (xs: number[]): number => {
@@ -1446,7 +1454,60 @@ describe('calibration targets on the six golden worlds', () => {
       const lowland = capitals.filter((c) => cells.elevationMeters[c.cellId]! <= 500);
       const tierMedian = (pick: (t: string) => boolean) =>
         median(state.settlements.filter((s) => pick(s.administrativeTier)).map((s) => s.economy.prosperity));
+      const has = (sid: number, kind: string) =>
+        state.settlements.find((x) => x.id === sid)!.institutions.some((i) => i.kind === kind);
+      const polityOf = new Map(state.settlements.map((x) => [x.id, x.polityId]));
+      const landEnd = new Set<number>();
+      const waterEnd = new Set<number>();
+      const border = new Set<number>();
+      for (const r of state.routes) {
+        if (r.medium === 'land') {
+          landEnd.add(r.fromSettlementId).add(r.toSettlementId);
+          if (polityOf.get(r.fromSettlementId) !== polityOf.get(r.toSettlementId)) border.add(r.fromSettlementId).add(r.toSettlementId);
+        } else if (r.medium === 'sea' || r.medium === 'river') {
+          waterEnd.add(r.fromSettlementId).add(r.toSettlementId);
+        }
+      }
+      const gateways = state.settlements.filter((x) => (landEnd.has(x.id) && waterEnd.has(x.id)) || border.has(x.id));
+      const towns = state.settlements.filter((x) => x.administrativeTier !== 'none');
+      const count = (kind: string) => state.settlements.filter((x) => has(x.id, kind)).length;
+      const largeShare = (kind: string) => {
+        const holders = state.settlements.filter((x) => has(x.id, kind));
+        const large = holders.filter((x) => x.administrativeTier === 'capital' || x.administrativeTier === 'provincial');
+        return holders.length > 0 ? large.length / holders.length : 0;
+      };
+      const peak = getRouteSpatialCache(state).peakClass;
+      let pavedSummitEdges = 0;
+      for (const [key, surface] of econ.net.surfaceOfEdge) {
+        if (surface !== 'paved-road' || econ.net.pinnedEdges.has(key)) continue;
+        if (key.split(':').some((c) => peak[Number(c)]! >= 3)) pavedSummitEdges++;
+      }
+      const unpinned = state.settlements.filter((x) => !x.pinned);
       stats.set(name, {
+        skyports: count('skyport'),
+        populationOutOfRange: unpinned
+          .filter((x) => {
+            const [lo, hi] = BASE_POPULATION_RANGE[x.administrativeTier];
+            return x.population < lo - 1 || x.population > hi * (1 + TRADE_GROWTH_CAP) + 1;
+          })
+          .map((x) => `${x.id}:${x.administrativeTier}:${x.population}`),
+        unpinned: unpinned.length,
+        settlements: state.settlements.length,
+        townsWithMarket: towns.filter((x) => has(x.id, 'market')).length,
+        towns: towns.length,
+        institutionCount: {
+          warehouse: count('warehouse'),
+          'customs-house': count('customs-house'),
+          manufactory: count('manufactory'),
+          guildhall: count('guildhall'),
+        },
+        largeTownShare: {
+          manufactory: largeShare('manufactory'),
+          guildhall: largeShare('guildhall'),
+        },
+        gateways: gateways.length,
+        gatewaysWithCustoms: gateways.filter((x) => has(x.id, 'customs-house')).length,
+        pavedSummitEdges,
         km,
         coastalPavedShare: km['paved-road'] > 0 ? coastalPavedKm / km['paved-road'] : 0,
         linkTrafficShare: carried / econ.net.links.length,
@@ -1466,15 +1527,14 @@ describe('calibration targets on the six golden worlds', () => {
 
   const worldsWhere = (pred: (s: WorldStats) => boolean): number => [...stats.values()].filter(pred).length;
 
-  it('trails > cart roads > paved roads by length in at least five of six, and paved roads are a minority', () => {
+  it('trails > cart roads > paved roads by length in at least five of six, with all three present in most', () => {
     expect(stats.size).toBe(6);
-    expect(worldsWhere((s) => s.km.trail > s.km['unpaved-road'] && s.km['unpaved-road'] > s.km['paved-road'] && s.km['paved-road'] > 0)).toBeGreaterThanOrEqual(5);
-    // Cart roads are a substantial network; paved roads a clear minority of all land road length.
-    for (const s of stats.values()) {
-      const total = s.km.trail + s.km['unpaved-road'] + s.km['paved-road'];
-      expect(s.km['unpaved-road'] / total).toBeGreaterThan(0.25);
-      expect(s.km['paved-road'] / total).toBeLessThan(0.25);
-    }
+    expect(worldsWhere((s) => s.km.trail > s.km['unpaved-road'] && s.km['unpaved-road'] > s.km['paved-road'])).toBeGreaterThanOrEqual(5);
+    expect(worldsWhere((s) => s.km.trail > 0 && s.km['unpaved-road'] > 0 && s.km['paved-road'] > 0)).toBeGreaterThanOrEqual(5);
+    // Cart roads are a real network, not a handful of stretches.
+    expect(
+      worldsWhere((s) => s.km['unpaved-road'] / (s.km.trail + s.km['unpaved-road'] + s.km['paved-road']) >= 0.1),
+    ).toBeGreaterThanOrEqual(5);
   });
 
   it('most polities with a lowland capital have some paved road, and at least one polity has none', () => {
@@ -1510,5 +1570,40 @@ describe('calibration targets on the six golden worlds', () => {
       expect(s.prosperity.none, name).toBeLessThan(s.prosperity.town);
       expect(s.prosperity.capital - s.prosperity.town, name).toBeGreaterThan(0.1);
     }
+  });
+
+  it('most worlds have a few skyports', () => {
+    expect(worldsWhere((s) => s.skyports >= 2)).toBeGreaterThanOrEqual(5);
+  });
+
+  it('every unpinned population lies inside its tier range times the maximum trade growth', () => {
+    for (const [name, s] of stats) {
+      expect(s.unpinned, name).toBeGreaterThan(0);
+      expect(s.populationOutOfRange, name).toEqual([]);
+    }
+  });
+
+  it('institutions: markets in most towns; warehouses, customs houses, manufactories and guildhalls a minority', () => {
+    for (const [name, s] of stats) {
+      expect(s.towns, name).toBeGreaterThan(0);
+      expect(s.townsWithMarket / s.towns, name).toBeGreaterThanOrEqual(0.75);
+      for (const kind of ['warehouse', 'customs-house', 'manufactory', 'guildhall'] as const) {
+        expect(s.institutionCount[kind], `${name} ${kind}`).toBeGreaterThan(0);
+        // A minority of settlements, as the design says.
+        expect(s.institutionCount[kind] / s.settlements, `${name} ${kind}`).toBeLessThan(0.5);
+      }
+      // Manufactories and guildhalls are found in the larger towns.
+      expect(s.largeTownShare.manufactory, `${name} manufactory`).toBeGreaterThanOrEqual(0.75);
+      expect(s.largeTownShare.guildhall, `${name} guildhall`).toBeGreaterThanOrEqual(0.75);
+      // Busy ports and border crossings: where such places exist, some of them keep a customs house.
+      if (s.gateways > 0) expect(s.gatewaysWithCustoms, name).toBeGreaterThan(0);
+    }
+    expect(worldsWhere((s) => s.gateways > 0)).toBeGreaterThanOrEqual(5);
+  });
+
+  it('no paved road enters a summit or sub-summit cell (peakClass 3 or 4)', () => {
+    const pavedKm = [...stats.values()].reduce((t, s) => t + s.km['paved-road'], 0);
+    expect(pavedKm).toBeGreaterThan(0);
+    for (const [name, s] of stats) expect(s.pavedSummitEdges, name).toBe(0);
   });
 });

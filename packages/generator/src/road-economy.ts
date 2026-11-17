@@ -843,11 +843,11 @@ export function runRoadEconomy(
     // Re-assign over the new cart roads, then paved roads within each polity's remaining budget.
     transport = transportFor();
     assignment = assignTraffic(transport.graph, pairs);
-    const pavedWeight = new Map<number, number>();
-    for (const link of linksById) {
-      pavedWeight.set(link.id, weightedTraffic(linkTraffic(state, link, transport, assignment), 'paved-road'));
-    }
     if (pass >= FIRST_PAVING_PASS) {
+      const pavedWeight = new Map<number, number>();
+      for (const link of linksById) {
+        pavedWeight.set(link.id, weightedTraffic(linkTraffic(state, link, transport, assignment), 'paved-road'));
+      }
       const paved = runPavedStep(state, net, pavedWeight, pavingBudgets(econ, prosperity), committedPaving, riverThreshold);
       searches += paved.searches;
       decisions.push(...paved.decisions);
