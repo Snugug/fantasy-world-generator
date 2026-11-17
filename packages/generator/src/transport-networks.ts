@@ -58,8 +58,8 @@ function endpointsOf(routes: readonly Route[], medium: Route['medium']): Set<num
 
 /**
  * Deterministic metropolitan size, affluence and gravity mass for skyport and teleportation
- * ranking. Trade flux is the settlement's economy throughput (land routes are split into
- * single-surface pieces, so a per-route sum would double-count).
+ * ranking. Trade flux is the settlement's economy throughput divided by the world's largest
+ * (land routes are split into single-surface pieces, so a per-route sum would double-count).
  */
 function computeCityMetrics(
   state: WorldState,
@@ -68,9 +68,12 @@ function computeCityMetrics(
 ): Map<number, CityMetrics> {
   const polityMap = new Map<number, Polity>(state.polities.map((p) => [p.id, p]));
   const commodityProfiles = computeSettlementCommodityProfiles(state, landComp);
+  // Throughput is in tonnes; normalise by the world maximum so the flux terms keep a 0..1 range.
+  let maxThroughput = 0;
+  for (const s of orderedSettlements) maxThroughput = Math.max(maxThroughput, s.economy.tradeThroughput);
   const out = new Map<number, CityMetrics>();
   for (const s of orderedSettlements) {
-    const flux = s.economy.tradeThroughput;
+    const flux = maxThroughput > 0 ? s.economy.tradeThroughput / maxThroughput : 0;
     const prof = commodityProfiles.get(s.id);
     const polity = polityMap.get(s.polityId);
     const basePop =

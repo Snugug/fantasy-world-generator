@@ -544,6 +544,17 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         pinned: false,
       });
     }
+    if (mediums.has('teleportation')) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'teleportation-circle',
+        scale: s.administrativeTier === 'capital' ? 'major' : 'standard',
+        distribution: s.administrativeTier === 'capital' ? 'landmark' : 'portal',
+        fortified: s.administrativeTier === 'capital',
+        pinned: false,
+      });
+    }
 
     // 5. Wards partitioned across wealth, land use, and enclosureRank
     const wards: Ward[] = [];
@@ -620,7 +631,11 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         else if (inst.domain === 'education' && sacredOrAcademicWard?.landUse === 'academic') target = sacredOrAcademicWard;
         else if (inst.domain === 'religious' && inst.kind === 'temple' && sacredOrAcademicWard?.landUse === 'sacred')
           target = sacredOrAcademicWard;
-        else if (inst.kind === 'skyport' && inst.distribution === 'landmark') target = highWard;
+        else if (
+          (inst.kind === 'skyport' || inst.kind === 'teleportation-circle') &&
+          inst.distribution === 'landmark'
+        )
+          target = highWard;
         else if (inst.distribution === 'portal' || inst.kind === 'harbor') target = outerWard;
         else if (inst.distribution === 'dispersed') target = craftWard;
 

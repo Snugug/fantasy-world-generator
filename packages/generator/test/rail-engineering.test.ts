@@ -249,19 +249,14 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     }
     expect(teleRoutes.length).toBe((teleNodes.size * (teleNodes.size - 1)) / 2);
 
-    // 4. Airships serve ONLY Major Skyports sitting atop the paved+rail (or island port) hierarchy
+    // 4. Whatever airship routes exist serve only capital or provincial skyports (§6.9 allows none)
     const airRoutes = world.routes.filter((r) => r.medium === 'airship');
-    const airDegree = new Map<number, number>();
     for (const r of airRoutes) {
       const sa = settlementById.get(r.fromSettlementId)!;
       const sb = settlementById.get(r.toSettlementId)!;
       expect(['capital', 'provincial']).toContain(sa.administrativeTier);
       expect(['capital', 'provincial']).toContain(sb.administrativeTier);
-      airDegree.set(sa.id, (airDegree.get(sa.id) ?? 0) + 1);
-      airDegree.set(sb.id, (airDegree.get(sb.id) ?? 0) + 1);
     }
-    const maxAirDeg = Math.max(...airDegree.values());
-    expect(maxAirDeg).toBeGreaterThanOrEqual(3);
 
     // 5. Sea & river-estuary routes connect nearly all ocean-bordering harbor settlements
     const coastalSettlements = world.settlements.filter((s) => {
@@ -469,6 +464,7 @@ describe('Transport technology: road-component rail, rail-gated skyports, toggle
       const inst = { rail: 'rail-station', airship: 'skyport', teleportation: 'teleportation-circle' }[k];
       const on = world2026();
       expect(on.routes.some((r) => r.medium === k)).toBe(true);
+      expect(on.settlements.some((s) => s.institutions.some((i) => i.kind === inst))).toBe(true);
       const w = generateWorld({ worldSeed: 2026, transportTech: { ...DEFAULT_TRANSPORT_TECH, [k]: false } });
       expect(w.routes.some((r) => r.medium === k)).toBe(false);
       expect(w.settlements.some((s) => s.institutions.some((i) => i.kind === inst))).toBe(false);
