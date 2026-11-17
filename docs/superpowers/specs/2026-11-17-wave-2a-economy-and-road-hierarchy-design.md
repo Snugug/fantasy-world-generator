@@ -381,3 +381,17 @@ New and kept checks:
   rebuilding one network leaves the hash of every upstream route unchanged and matches a fresh generation
   with the same toggles.
 - **Speed:** stage timing recorded before and after.
+
+## 10. Amendments made during implementation (2026-11-17)
+
+- **Grade is a mesh-scale ruggedness measure.** Cells are tens of km across, so `halfEdgeGrade` is far below real road grades. The ruling grades and the trail grade factor were set from its measured distribution, not 8% / 6%.
+- **Trails avoid ice and summits exactly.** Two-phase pathing: a trail first searches with ice and summit cells forbidden, and only if no path exists does it search again at finite cost, so §6.4's "only when no other land path exists" holds exactly.
+- **Neighbour traffic on every link.** Each trail-web link carries local market tonnage between its two end settlements, proportional to the smaller population, because §4 says trails form where neighbours walk to each other and the market pairs alone left most links empty.
+- **Port transfer at both ends of a water journey.** Goods start and end on land, so loading at the origin and unloading at the destination are charged as well as mid-journey changes. Without this, short coastal hops always went by boat.
+- **Break of load at surface changes, and the build-through variant.** A load is sized for the worst road it travels, so each change of land surface costs a repack (trail↔road) or re-load (cart↔paved), in traffic assignment and in upgrade evaluation. Each upgrade line is evaluated both as the per-edge optimum and as built end to end, and the cheaper is chosen. Otherwise paving came out as short stubs on the cheapest edges.
+- **Paving from the second pass.** Paving is a long-lived state investment made on established traffic. Pass 0 paving, decided before any cart road or growth, was stranded when trade settled.
+- **Prosperity from income per head.** Production is valued by value-to-weight class and a trade margin is added per tonne handled, instead of tonnage per head, which made bulk-shipping villages richer than towns.
+- **Paving funding.** Candidates are funded in benefit/cost order, each re-searched against the roads funded before it, and polity budgets persist across passes (committed spending is never refunded).
+- **`roadComponents` defines rail eligibility.** Rail eligibility is a union-find over cart-or-better land routes, derivable from `state` alone so rebuilds work after a rescale or clone.
+- **Teleportation circles** are granted to teleport route endpoints (§10.7 of the parent spec), which the generator had never done.
+- **The pre-search gate is an exact break-even test.** A link is skipped only when no edge its search may reach could be built more cheaply than left, crediting the surface changes a build could remove. The whole-link average filter hid upgrades that paid on a short hard stretch.

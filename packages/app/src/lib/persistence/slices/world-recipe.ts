@@ -64,10 +64,12 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * `null` means "no recipe": restore regenerates from world.settings.
  * v2: generator output changed (Wave 1) and settlementCount gained 'auto'. A v1 recipe can no longer
  * replay to the world it recorded, so it has no migration and hydrates to `null`.
+ * v3: generator output changed again (Wave 2A traffic-driven roads and trade economy). As with v2, an
+ * older recipe cannot replay to the world it recorded, so it has no migration and hydrates to `null`.
  */
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 2,
+  version: 3,
   defaults: () => null,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),
 };

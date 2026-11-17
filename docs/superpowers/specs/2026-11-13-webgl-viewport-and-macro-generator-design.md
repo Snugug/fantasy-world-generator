@@ -609,6 +609,8 @@ These requirements extend the spec above. They will be divided into implementati
 - The composition drives religious institutions (e.g., temples/shrines per faith with `tag` = religion/deity) and sacred ward placement. A 60/30/10 city has institutions and quarters to match.
 
 ### 10.6 Economy & Two-Tier Roads
+> **Note (2026-11-17):** the "Already implemented" King's Roads description below is superseded by `docs/superpowers/specs/2026-11-17-wave-2a-economy-and-road-hierarchy-design.md`, which replaced rank-driven roads with a traffic-driven hierarchy.
+
 **Already implemented** (commits `e2edb39`, `6b875dd`, `2eefde5`):
 - `computeSettlementCommodityProfiles` (`rail.ts`) scores each settlement's 2-ring hinterland for grain, timber, mining, livestock and maritime output. It flags strategic commodity towns plus polity-top and continental-top producers.
 - **King's Roads** (`routes.ts`, "Via Regia"). Tier 1A is a paved trunk MST across capitals, provincial seats, ports and strategic commodity towns, with inter-capital highway loops. Tier 1B adds unpaved regional branches and genuine shortcuts. Strategic commodity towns therefore already get paved roads regardless of size.
