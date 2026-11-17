@@ -1,0 +1,386 @@
+import {
+  BIOMES,
+  haversineMeters,
+  lonLatToMercatorNormalized,
+  type Settlement,
+  type WorldState,
+} from '@fantasy-maps/core';
+import { MinHeap } from './min-heap.js';
+import {
+  PlanarRoadGraphState,
+  computeDelaunayAndUrquhartEdges,
+  computeDryLandComponents,
+  createRouteSearchScratch,
+  findMeshPath,
+  getRouteSpatialCache,
+  roadEdgeKey,
+  type RouteSearchScratch,
+  type SettlementEdge,
+} from './road-graph.js';
+
+export type RoadSurface = 'trail' | 'unpaved-road' | 'paved-road';
+
+/**
+ * Hard ruling grade per buildable tier, in the mesh-scale ruggedness units of `halfEdgeGrade`.
+ * Measured on seed 2026 `continents` (dry, non-ice half-edges): about 15% exceed the cart-road
+ * limit (p85 = 0.0080) and about 25% exceed the paved limit (p75 = 0.0047).
+ */
+export const RULING_GRADE = { 'unpaved-road': 0.008, 'paved-road': 0.0047 } as const;
+/** Yearly build + upkeep cost per km on flat, dry, open ground. */
+export const BUILD_COST_PER_KM = { 'unpaved-road': 400, 'paved-road': 4000 } as const;
+
+/** Run clamp (metres) used by `halfEdgeGrade`. */
+export const GRADE_MIN_RUN_METERS = 120;
+export const GRADE_MAX_RUN_METERS = 38_000;
+
+/** Trail grade factor: chosen so the p90 grade on seed 2026 (0.0113) costs about 3x flat ground. */
+export const TRAIL_GRADE_FACTOR = 180;
+/** Altitude below which trails pay nothing extra, and the metres over it that add one more 1x. */
+export const TRAIL_ALTITUDE_FREE_METERS = 300;
+export const TRAIL_ALTITUDE_SCALE_METERS = 1500;
+/** Trail biome multipliers on the destination cell; any other biome is 1. */
+export const TRAIL_BIOME_FACTOR = { ice: 60, alpine: 3, wetland: 1.6 } as const;
+/** Trail multiplier for entering a summit (peakClass 4) or sub-summit (peakClass 3) cell. */
+export const TRAIL_SUMMIT_FACTOR = 20;
+export const TRAIL_SUB_SUMMIT_FACTOR = 6;
+/** Trail multiplier for fording into a river cell. */
+export const TRAIL_FORD_FACTOR = 1.8;
+/** Trail multiplier on an edge that already carries a road; also the lowest possible cost per metre. */
+export const TRAIL_REUSE_FACTOR = 0.5;
+
+/** Build-cost curvature on grade: cost x (1 + k (grade / ruling)^2). */
+export const BUILD_GRADE_CURVATURE = { 'unpaved-road': 3, 'paved-road': 6 } as const;
+/** Build terrain multipliers on the destination cell; any other biome is 1. */
+export const BUILD_WETLAND_FACTOR = 2.5;
+export const BUILD_FOREST_FACTOR = 1.4;
+/** River crossing lump: BASE x BUILD_COST_PER_KM[tier] / REFERENCE_PER_KM x min(MAX_RATIO, flux / threshold). */
+export const RIVER_CROSSING_BASE_COST = 20;
+export const RIVER_CROSSING_REFERENCE_PER_KM = 400;
+export const RIVER_CROSSING_MAX_FLUX_RATIO = 5;
+
+/** A Delaunay edge joins the trail candidates when the Urquhart path between its ends is longer than this x direct. */
+export const DELAUNAY_DETOUR_RATIO = 2;
+
+const ICE_BIOME = BIOMES.indexOf('ice');
+const ALPINE_BIOME = BIOMES.indexOf('alpine');
+const WETLAND_BIOME = BIOMES.indexOf('wetland');
+const FOREST_BIOMES = new Set<number>(
+  BIOMES.flatMap((b, i) => (b.includes('forest') ? [i] : [])),
+);
+
+/**
+ * Mesh-scale ruggedness of a half-edge: the climb plus descent over the half-edge's effective
+ * crossing height, divided by the clamped run. A plain slope gives rise/run; a ridge between two
+ * level cells counts both the climb and the descent.
+ */
+export function halfEdgeGrade(state: WorldState, u: number, v: number, halfEdgeIndex: number): number {
+  const spatial = getRouteSpatialCache(state);
+  const eff = spatial.halfEdgeEffElev[halfEdgeIndex]!;
+  const elevU = Math.max(0, spatial.cellVisualElev[u]!);
+  const elevV = Math.max(0, spatial.cellVisualElev[v]!);
+  const run = Math.min(
+    GRADE_MAX_RUN_METERS,
+    Math.max(GRADE_MIN_RUN_METERS, spatial.halfEdgeDistMeters[halfEdgeIndex]!),
+  );
+  return (Math.max(0, eff - elevU) + Math.max(0, eff - elevV)) / run;
+}
+
+/**
+ * Per-metre travel cost for a trail stepping from `u` into `v`. Never Infinity on dry land.
+ * `context.roadGraph` enables the reuse discount; `context.goalCell` is exempt from the summit factor.
+ */
+export function trailCostPerMeter(
+  state: WorldState,
+  u: number,
+  v: number,
+  halfEdgeIndex: number,
+  riverThreshold: number,
+  context: { roadGraph?: PlanarRoadGraphState; goalCell?: number } = {},
+): number {
+  const { cells } = state;
+  const spatial = getRouteSpatialCache(state);
+  const grade = halfEdgeGrade(state, u, v, halfEdgeIndex);
+  const effElev = spatial.halfEdgeEffElev[halfEdgeIndex]!;
+  const biomeId = cells.biomeId[v]!;
+  const biome =
+    biomeId === ICE_BIOME
+      ? TRAIL_BIOME_FACTOR.ice
+      : biomeId === ALPINE_BIOME
+        ? TRAIL_BIOME_FACTOR.alpine
+        : biomeId === WETLAND_BIOME
+          ? TRAIL_BIOME_FACTOR.wetland
+          : 1;
+  const peak = v === context.goalCell ? 0 : spatial.peakClass[v]!;
+  const summit = peak === 4 ? TRAIL_SUMMIT_FACTOR : peak === 3 ? TRAIL_SUB_SUMMIT_FACTOR : 1;
+  const ford = cells.runoffFlux[v]! > riverThreshold ? TRAIL_FORD_FACTOR : 1;
+  const reuse = context.roadGraph?.edges.has(roadEdgeKey(u, v)) ? TRAIL_REUSE_FACTOR : 1;
+  return (
+    (1 + TRAIL_GRADE_FACTOR * grade) *
+    (1 + Math.max(0, effElev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS) *
+    biome *
+    summit *
+    ford *
+    reuse
+  );
+}
+
+/** Yearly cost to build this edge at `tier`, or Infinity if over the ruling grade or on ice. */
+export function buildCost(
+  state: WorldState,
+  u: number,
+  v: number,
+  halfEdgeIndex: number,
+  tier: 'unpaved-road' | 'paved-road',
+  riverThreshold: number,
+): number {
+  const { cells } = state;
+  if (cells.biomeId[u] === ICE_BIOME || cells.biomeId[v] === ICE_BIOME) return Infinity;
+  const grade = halfEdgeGrade(state, u, v, halfEdgeIndex);
+  const ruling = RULING_GRADE[tier];
+  if (grade > ruling) return Infinity;
+  const lengthKm = getRouteSpatialCache(state).halfEdgeDistMeters[halfEdgeIndex]! / 1000;
+  const biomeId = cells.biomeId[v]!;
+  const terrain =
+    biomeId === WETLAND_BIOME ? BUILD_WETLAND_FACTOR : FOREST_BIOMES.has(biomeId) ? BUILD_FOREST_FACTOR : 1;
+  const flux = cells.runoffFlux[v]!;
+  const crossing =
+    flux > riverThreshold
+      ? ((RIVER_CROSSING_BASE_COST * BUILD_COST_PER_KM[tier]) / RIVER_CROSSING_REFERENCE_PER_KM) *
+        Math.min(RIVER_CROSSING_MAX_FLUX_RATIO, flux / riverThreshold)
+      : 0;
+  const gradeRatio = grade / ruling;
+  return (
+    lengthKm *
+      BUILD_COST_PER_KM[tier] *
+      (1 + BUILD_GRADE_CURVATURE[tier] * gradeRatio * gradeRatio) *
+      terrain +
+    crossing
+  );
+}
+
+export interface LandLink {
+  id: number;
+  fromSettlementId: number;
+  toSettlementId: number;
+  cells: number[];
+}
+
+export interface LandNetwork {
+  roadGraph: PlanarRoadGraphState;
+  links: LandLink[];
+  /** key = roadEdgeKey(u, v) */
+  surfaceOfEdge: Map<string, RoadSurface>;
+  pinnedEdges: Set<string>;
+}
+
+/** Union-find over mesh cells, tracking which cells the road network has joined. */
+class CellUnion {
+  private readonly parent: Int32Array;
+  constructor(n: number) {
+    this.parent = new Int32Array(n);
+    for (let i = 0; i < n; i++) this.parent[i] = i;
+  }
+  find(c: number): number {
+    let r = c;
+    while (this.parent[r] !== r) r = this.parent[r]!;
+    while (this.parent[c] !== r) {
+      const next = this.parent[c]!;
+      this.parent[c] = r;
+      c = next;
+    }
+    return r;
+  }
+  union(a: number, b: number): void {
+    const ra = this.find(a);
+    const rb = this.find(b);
+    if (ra === rb) return;
+    if (ra < rb) this.parent[rb] = ra;
+    else this.parent[ra] = rb;
+  }
+}
+
+/** Shortest Urquhart-graph distance (haversine-weighted) between every pair that needs it. */
+function urquhartDistances(
+  nodes: readonly Settlement[],
+  urquhart: readonly SettlementEdge[],
+): (fromId: number, toId: number) => number {
+  const index = new Map<number, number>();
+  nodes.forEach((s, i) => index.set(s.id, i));
+  const adj: Array<Array<{ to: number; dist: number }>> = nodes.map(() => []);
+  for (const e of urquhart) {
+    const a = index.get(e.a.id)!;
+    const b = index.get(e.b.id)!;
+    adj[a]!.push({ to: b, dist: e.dist });
+    adj[b]!.push({ to: a, dist: e.dist });
+  }
+  const rows = new Map<number, Float64Array>();
+  return (fromId, toId) => {
+    const from = index.get(fromId)!;
+    let row = rows.get(from);
+    if (!row) {
+      row = new Float64Array(nodes.length).fill(Infinity);
+      row[from] = 0;
+      const heap = new MinHeap();
+      heap.push(from, 0);
+      while (heap.size > 0) {
+        const { id, key } = heap.pop()!;
+        if (key > row[id]!) continue;
+        for (const { to, dist } of adj[id]!) {
+          const d = key + dist;
+          if (d < row[to]!) {
+            row[to] = d;
+            heap.push(to, d);
+          }
+        }
+      }
+      rows.set(from, row);
+    }
+    return row[index.get(toId)!]!;
+  };
+}
+
+/** Seeds pinned land routes at their surface, then builds the trail web per landmass (§6.4). */
+export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNetwork {
+  const { mesh, meta } = state;
+  const settlements = state.settlements;
+
+  const settlementByCell = new Map<number, Settlement>();
+  for (const s of settlements) {
+    if (!settlementByCell.has(s.cellId)) settlementByCell.set(s.cellId, s);
+  }
+  const nodeNx = new Float64Array(mesh.cellCount);
+  const nodeNy = new Float64Array(mesh.cellCount);
+  for (let c = 0; c < mesh.cellCount; c++) {
+    const s = settlementByCell.get(c);
+    const [nx, ny] = s
+      ? lonLatToMercatorNormalized(s.lon, s.lat)
+      : lonLatToMercatorNormalized(mesh.cellLon[c]!, mesh.cellLat[c]!);
+    nodeNx[c] = nx;
+    nodeNy[c] = ny;
+  }
+
+  const roadGraph = new PlanarRoadGraphState(state, nodeNx, nodeNy);
+  const links: LandLink[] = [];
+  const surfaceOfEdge = new Map<string, RoadSurface>();
+  const pinnedEdges = new Set<string>();
+  const joined = new CellUnion(mesh.cellCount);
+
+  for (const r of state.routes) {
+    if (!r.pinned || r.medium !== 'land') continue;
+    const cellPath = Array.from(r.cellPath);
+    roadGraph.addPath(cellPath);
+    const surface: RoadSurface = r.surface ?? 'trail';
+    for (let i = 0; i < cellPath.length - 1; i++) {
+      const u = cellPath[i]!;
+      const v = cellPath[i + 1]!;
+      if (u === v) continue;
+      const key = roadEdgeKey(u, v);
+      surfaceOfEdge.set(key, surface);
+      pinnedEdges.add(key);
+      joined.union(u, v);
+    }
+  }
+
+  const scratch: RouteSearchScratch = createRouteSearchScratch(mesh.cellCount);
+
+  const tryLink = (from: Settlement, to: Settlement): boolean => {
+    const goalCell = to.cellId;
+    const context = { roadGraph, goalCell };
+    const spatial = getRouteSpatialCache(state);
+    const found = findMeshPath(
+      state,
+      from.cellId,
+      goalCell,
+      roadGraph,
+      (u, v, i) =>
+        trailCostPerMeter(state, u, v, i, riverThreshold, context) * spatial.halfEdgeDistMeters[i]!,
+      { minCostPerMeter: TRAIL_REUSE_FACTOR, scratch },
+    );
+    if (!found) return false;
+    roadGraph.addPath(found.path);
+    for (let i = 0; i < found.path.length - 1; i++) {
+      const u = found.path[i]!;
+      const v = found.path[i + 1]!;
+      const key = roadEdgeKey(u, v);
+      if (!surfaceOfEdge.has(key)) surfaceOfEdge.set(key, 'trail');
+      joined.union(u, v);
+    }
+    links.push({ id: links.length, fromSettlementId: from.id, toSettlementId: to.id, cells: found.path });
+    return true;
+  };
+
+  // One node per occupied dry cell (lowest settlement id), grouped by landmass.
+  const landComp = computeDryLandComponents(state);
+  const nodesByComp = new Map<number, Settlement[]>();
+  const nodeCells = new Set<number>();
+  for (const s of [...settlements].sort((a, b) => a.id - b.id)) {
+    const comp = landComp[s.cellId]!;
+    if (comp < 0 || nodeCells.has(s.cellId)) continue;
+    nodeCells.add(s.cellId);
+    const list = nodesByComp.get(comp) ?? [];
+    list.push(s);
+    nodesByComp.set(comp, list);
+  }
+
+  const comps = [...nodesByComp.keys()].sort((a, b) => a - b);
+  for (const comp of comps) {
+    const nodes = nodesByComp.get(comp)!;
+    if (nodes.length < 2) continue;
+
+    // Candidate edges, decided before any pathing.
+    const { urquhart, delaunay } = computeDelaunayAndUrquhartEdges(nodes, meta.planetRadiusMeters);
+    const urquhartKeys = new Set(urquhart.map((e) => `${e.a.id}:${e.b.id}`));
+    const urqDist = urquhartDistances(nodes, urquhart);
+    const candidates: SettlementEdge[] = [...urquhart];
+    for (const e of delaunay) {
+      if (urquhartKeys.has(`${e.a.id}:${e.b.id}`)) continue;
+      if (urqDist(e.a.id, e.b.id) > DELAUNAY_DETOUR_RATIO * e.dist) candidates.push(e);
+    }
+    candidates.sort((x, y) => x.dist - y.dist || x.a.id - y.a.id || x.b.id - y.b.id);
+    for (const e of candidates) tryLink(e.a, e.b);
+
+    // Connectivity fallback: a settlement off the web (outside the component holding the most
+    // settlements) tries its nearest settlements in other components, in distance order, until one
+    // connects. Passes repeat until the landmass is whole or a pass merges nothing.
+    const webRoot = (): number => {
+      const counts = new Map<number, number>();
+      for (const s of nodes) {
+        const r = joined.find(s.cellId);
+        counts.set(r, (counts.get(r) ?? 0) + 1);
+      }
+      let best = -1;
+      let bestCount = 0;
+      for (const s of nodes) {
+        const r = joined.find(s.cellId);
+        const n = counts.get(r)!;
+        if (n > bestCount) {
+          best = r;
+          bestCount = n;
+        }
+      }
+      return bestCount === nodes.length ? -1 : best;
+    };
+    let merged = true;
+    while (merged) {
+      merged = false;
+      for (const s of nodes) {
+        const root = webRoot();
+        if (root === -1) break;
+        if (joined.find(s.cellId) === root) continue;
+        const others = nodes
+          .filter((t) => t.id !== s.id)
+          .map((t) => ({ t, d: haversineMeters(s.lon, s.lat, t.lon, t.lat, meta.planetRadiusMeters) }))
+          .sort((x, y) => x.d - y.d || x.t.id - y.t.id);
+        for (const { t } of others) {
+          if (joined.find(t.cellId) === joined.find(s.cellId)) continue;
+          if (tryLink(s, t)) {
+            merged = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return { roadGraph, links, surfaceOfEdge, pinnedEdges };
+}

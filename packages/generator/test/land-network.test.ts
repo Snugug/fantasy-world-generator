@@ -1,12 +1,27 @@
-import { describe, expect, it } from 'vitest';
-import { lonLatToMercatorNormalized, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  BIOMES,
+  lonLatToMercatorNormalized,
+  type Settlement,
+  type WorldState,
+} from '@fantasy-maps/core';
 import { generateWorld } from '../src/index.js';
 import {
   PlanarRoadGraphState,
+  computeDryLandComponents,
   findMeshPath,
   getRouteSpatialCache,
   isDryLandCell,
+  riverThresholdFor,
+  roadEdgeKey,
 } from '../src/road-graph.js';
+import {
+  RULING_GRADE,
+  buildCost,
+  buildTrailWeb,
+  halfEdgeGrade,
+  type LandNetwork,
+} from '../src/land-network.js';
 
 function nodeNx(state: WorldState): Float64Array {
   const out = new Float64Array(state.mesh.cellCount);
@@ -68,4 +83,210 @@ describe('road-graph findMeshPath', () => {
     });
     expect(blocked).toBeNull();
   });
+});
+
+/** Settlements grouped by dry landmass, each group sorted by id; groups in landmass-id order. */
+function settlementsByLandmass(state: WorldState): Settlement[][] {
+  const comp = computeDryLandComponents(state);
+  const groups = new Map<number, Settlement[]>();
+  for (const s of [...state.settlements].sort((a, b) => a.id - b.id)) {
+    const c = comp[s.cellId]!;
+    if (c < 0) continue;
+    const list = groups.get(c) ?? [];
+    list.push(s);
+    groups.set(c, list);
+  }
+  return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+}
+
+/** True when every settlement in `group` is reachable from the first over the network's edges. */
+function isConnectedOver(net: LandNetwork, group: readonly Settlement[]): boolean {
+  const adj = new Map<number, number[]>();
+  for (const key of net.surfaceOfEdge.keys()) {
+    const [u, v] = key.split(':').map(Number) as [number, number];
+    (adj.get(u) ?? adj.set(u, []).get(u)!).push(v);
+    (adj.get(v) ?? adj.set(v, []).get(v)!).push(u);
+  }
+  const start = group[0]!.cellId;
+  const seen = new Set<number>([start]);
+  const queue = [start];
+  for (let q = 0; q < queue.length; q++) {
+    for (const nb of adj.get(queue[q]!) ?? []) {
+      if (seen.has(nb)) continue;
+      seen.add(nb);
+      queue.push(nb);
+    }
+  }
+  return group.every((s) => seen.has(s.cellId));
+}
+
+function isIce(state: WorldState, c: number): boolean {
+  return BIOMES[state.cells.biomeId[c]!] === 'ice';
+}
+
+function isIceOrSummit(state: WorldState, c: number): boolean {
+  return isIce(state, c) || getRouteSpatialCache(state).peakClass[c] === 4;
+}
+
+/** BFS over dry mesh neighbours that never enters an ice or summit cell (endpoints exempt). */
+function hasPathAvoidingIceAndSummits(state: WorldState, from: number, to: number): boolean {
+  const { mesh } = state;
+  const seen = new Uint8Array(mesh.cellCount);
+  seen[from] = 1;
+  const queue = [from];
+  for (let q = 0; q < queue.length; q++) {
+    const c = queue[q]!;
+    if (c === to) return true;
+    for (let i = mesh.cellNeighborOffsets[c]!; i < mesh.cellNeighborOffsets[c + 1]!; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      if (seen[nb] || !isDryLandCell(state, nb)) continue;
+      if (nb !== to && isIceOrSummit(state, nb)) continue;
+      seen[nb] = 1;
+      queue.push(nb);
+    }
+  }
+  return false;
+}
+
+function linkEdgeKeys(net: LandNetwork): string[] {
+  const keys: string[] = [];
+  for (const link of net.links) {
+    for (let i = 0; i < link.cells.length - 1; i++) keys.push(roadEdgeKey(link.cells[i]!, link.cells[i + 1]!));
+  }
+  return keys;
+}
+
+describe('land-network trail web', () => {
+  let state: WorldState;
+  let net: LandNetwork;
+  beforeAll(() => {
+    state = generateWorld({ worldSeed: 2026, template: 'continents' });
+    net = buildTrailWeb(state, riverThresholdFor(state));
+  }, 300_000);
+
+  it('connects every settlement on a multi-settlement landmass', () => {
+    let multi = 0;
+    for (const group of settlementsByLandmass(state)) {
+      if (group.length < 2) continue;
+      multi++;
+      expect(isConnectedOver(net, group), `landmass of settlement ${group[0]!.id}`).toBe(true);
+    }
+    expect(multi).toBeGreaterThan(0);
+  });
+
+  it('gives each link ids in creation order and a dry path between its two settlements', () => {
+    expect(net.links.length).toBeGreaterThan(0);
+    const byId = new Map(state.settlements.map((s) => [s.id, s]));
+    net.links.forEach((link, i) => {
+      expect(link.id).toBe(i);
+      expect(link.cells[0]).toBe(byId.get(link.fromSettlementId)!.cellId);
+      expect(link.cells.at(-1)).toBe(byId.get(link.toSettlementId)!.cellId);
+      for (const c of link.cells) expect(isDryLandCell(state, c)).toBe(true);
+    });
+  });
+
+  it('marks every link edge as a trail when nothing is pinned', () => {
+    expect(net.pinnedEdges.size).toBe(0);
+    const keys = linkEdgeKeys(net);
+    for (const key of keys) {
+      expect(net.surfaceOfEdge.get(key)).toBe('trail');
+      expect(net.roadGraph.edges.has(key)).toBe(true);
+    }
+    expect(net.surfaceOfEdge.size).toBe(new Set(keys).size);
+  });
+
+  it('a trail touches an ice or summit cell only when there is no other way', () => {
+    for (const link of net.links) {
+      if (link.cells.slice(1, -1).some((c) => isIceOrSummit(state, c))) {
+        expect(
+          hasPathAvoidingIceAndSummits(state, link.cells[0]!, link.cells.at(-1)!),
+          `link ${link.id}`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('buildCost forbids edges over the ruling grade and on ice', () => {
+    const { mesh } = state;
+    const threshold = riverThresholdFor(state);
+    let overGrade = 0;
+    let onIce = 0;
+    let finite = 0;
+    for (let u = 0; u < mesh.cellCount; u++) {
+      if (!isDryLandCell(state, u)) continue;
+      for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+        const v = mesh.cellNeighborIds[i]!;
+        if (!isDryLandCell(state, v)) continue;
+        const grade = halfEdgeGrade(state, u, v, i);
+        const unpaved = buildCost(state, u, v, i, 'unpaved-road', threshold);
+        const paved = buildCost(state, u, v, i, 'paved-road', threshold);
+        if (isIce(state, u) || isIce(state, v)) {
+          onIce++;
+          expect(unpaved).toBe(Infinity);
+          expect(paved).toBe(Infinity);
+          continue;
+        }
+        if (grade > RULING_GRADE['unpaved-road']) {
+          overGrade++;
+          expect(unpaved).toBe(Infinity);
+        } else {
+          expect(Number.isFinite(unpaved)).toBe(true);
+          finite++;
+        }
+        if (grade > RULING_GRADE['paved-road']) expect(paved).toBe(Infinity);
+        else expect(paved).toBeGreaterThan(unpaved);
+      }
+    }
+    expect(overGrade).toBeGreaterThan(0);
+    expect(onIce).toBeGreaterThan(0);
+    expect(finite).toBeGreaterThan(0);
+  });
+
+  it('is deterministic', () => {
+    const again = buildTrailWeb(state, riverThresholdFor(state));
+    expect(again.links).toEqual(net.links);
+    expect([...again.surfaceOfEdge.entries()]).toEqual([...net.surfaceOfEdge.entries()]);
+  }, 300_000);
+});
+
+describe('land-network edge cases', () => {
+  it('gives a lone-island settlement no link', () => {
+    const state = generateWorld({ worldSeed: 1, template: 'shattered' });
+    const lone = settlementsByLandmass(state).filter((g) => g.length === 1).map((g) => g[0]!.id);
+    expect(lone.length).toBeGreaterThan(0);
+    const net = buildTrailWeb(state, riverThresholdFor(state));
+    for (const link of net.links) {
+      expect(lone).not.toContain(link.fromSettlementId);
+      expect(lone).not.toContain(link.toSettlementId);
+    }
+  }, 300_000);
+
+  it('handles a one-settlement world', () => {
+    const tiny = generateWorld({ worldSeed: 5, template: 'low-island', polityCount: 1, settlementCount: 1 });
+    expect(tiny.settlements.length).toBe(1);
+    expect(buildTrailWeb(tiny, riverThresholdFor(tiny)).links).toEqual([]);
+  }, 300_000);
+
+  it('seeds a pinned land route at its surface and keeps it out of the trail set', () => {
+    const base = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 30 });
+    const route = base.routes.find((r) => r.medium === 'land' && r.cellPath.length > 2)!;
+    expect(route).toBeDefined();
+    const state: WorldState = {
+      ...base,
+      routes: [{ ...route, pinned: true, surface: 'paved-road' }],
+    };
+    const net = buildTrailWeb(state, riverThresholdFor(state));
+    const pinnedKeys = new Set<string>();
+    for (let i = 0; i < route.cellPath.length - 1; i++) {
+      pinnedKeys.add(roadEdgeKey(route.cellPath[i]!, route.cellPath[i + 1]!));
+    }
+    expect(net.pinnedEdges).toEqual(pinnedKeys);
+    for (const key of pinnedKeys) expect(net.surfaceOfEdge.get(key)).toBe('paved-road');
+    for (const key of linkEdgeKeys(net)) {
+      expect(net.surfaceOfEdge.get(key)).toBe(pinnedKeys.has(key) ? 'paved-road' : 'trail');
+    }
+    for (const group of settlementsByLandmass(state)) {
+      if (group.length > 1) expect(isConnectedOver(net, group)).toBe(true);
+    }
+  }, 300_000);
 });
