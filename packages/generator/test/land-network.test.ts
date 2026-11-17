@@ -1102,6 +1102,24 @@ describe('land-network emitted land routes', () => {
     expect(economy(second)).toEqual(economy(first));
   }, 600_000);
 
+  it.each(ROUTE_WORLDS)('every network edge, abandoned trail included, is on exactly one land route (seed %i %s)', async (seed, template) => {
+    const { getRoadEconomy } = await landRoutes();
+    const w = routeWorld(seed, template);
+    const { net } = getRoadEconomy(w)!;
+    const onLink = new Set(linkEdgeKeys(net));
+    const count = new Map<string, number>();
+    for (const r of w.routes) {
+      if (r.medium !== 'land') continue;
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        const key = roadEdgeKey(r.cellPath[k]!, r.cellPath[k + 1]!);
+        count.set(key, (count.get(key) ?? 0) + 1);
+      }
+    }
+    for (const key of net.roadGraph.edges) expect(count.get(key), key).toBe(1);
+    for (const key of count.keys()) expect(net.roadGraph.edges.has(key), key).toBe(true);
+    if (seed === 2026) expect([...net.roadGraph.edges].some((key) => !onLink.has(key))).toBe(true);
+  }, 600_000);
+
   it('roadComponents joins settlements over unpaved and paved routes only, labelled by the smallest settlement id', async () => {
     const { roadComponents } = await landRoutes();
     const w = routeWorld(2026, 'continents');
