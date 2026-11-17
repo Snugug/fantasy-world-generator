@@ -54,6 +54,37 @@ const COS_MIN_STATION_SECTOR = Math.cos(
   RAILWAY_ENGINEERING_RULES.minStationDivergenceDeg * DEG_TO_RAD,
 );
 
+/**
+ * Two-ring dry-land Voronoi hinterland of a settlement cell on the same landmass, plus the
+ * count of its immediate neighbours that are open ocean.
+ */
+export function collectSettlementHinterland(
+  state: WorldState,
+  landComp: Int32Array,
+  c0: number,
+): { ring: Set<number>; coastalEdges: number } {
+  const { mesh, cells } = state;
+  const comp0 = landComp[c0]!;
+  const ring = new Set<number>([c0]);
+  const s1 = mesh.cellNeighborOffsets[c0]!;
+  const e1 = mesh.cellNeighborOffsets[c0 + 1]!;
+  let coastalEdges = 0;
+  for (let i = s1; i < e1; i++) {
+    const nb = mesh.cellNeighborIds[i]!;
+    if (cells.waterbodyId[nb] === 0) coastalEdges++;
+    if (landComp[nb] === comp0 && comp0 >= 0) {
+      ring.add(nb);
+      const s2 = mesh.cellNeighborOffsets[nb]!;
+      const e2 = mesh.cellNeighborOffsets[nb + 1]!;
+      for (let j = s2; j < e2; j++) {
+        const nb2 = mesh.cellNeighborIds[j]!;
+        if (landComp[nb2] === comp0) ring.add(nb2);
+      }
+    }
+  }
+  return { ring, coastalEdges };
+}
+
 export interface SettlementCommodityProfile {
   settlementId: number;
   grainScore: number;
@@ -83,25 +114,7 @@ export function computeSettlementCommodityProfiles(
 
   for (const s of settlements) {
     const c0 = s.cellId;
-    const comp0 = landComp[c0]!;
-    // Collect 2-ring dry-land Voronoi hinterland on the same landmass
-    const ring = new Set<number>([c0]);
-    const s1 = mesh.cellNeighborOffsets[c0]!;
-    const e1 = mesh.cellNeighborOffsets[c0 + 1]!;
-    let coastalEdges = 0;
-    for (let i = s1; i < e1; i++) {
-      const nb = mesh.cellNeighborIds[i]!;
-      if (cells.waterbodyId[nb] === 0) coastalEdges++;
-      if (landComp[nb] === comp0 && comp0 >= 0) {
-        ring.add(nb);
-        const s2 = mesh.cellNeighborOffsets[nb]!;
-        const e2 = mesh.cellNeighborOffsets[nb + 1]!;
-        for (let j = s2; j < e2; j++) {
-          const nb2 = mesh.cellNeighborIds[j]!;
-          if (landComp[nb2] === comp0) ring.add(nb2);
-        }
-      }
-    }
+    const { ring, coastalEdges } = collectSettlementHinterland(state, landComp, c0);
 
     let grainAcc = 0;
     let timberAcc = 0;
@@ -1125,7 +1138,7 @@ function findEngineeredRailPath(
   return null;
 }
 
-function computeDryLandComponents(state: WorldState): Int32Array {
+export function computeDryLandComponents(state: WorldState): Int32Array {
   const { mesh } = state;
   const n = mesh.cellCount;
   const comp = new Int32Array(n).fill(-1);
