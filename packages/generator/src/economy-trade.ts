@@ -8,6 +8,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { computeSettlementCommodityProfiles } from './rail.js';
+import { MinHeap } from './min-heap.js';
 import { collectSettlementHinterland, computeDryLandComponents } from './road-graph.js';
 
 export type GoodTonnes = Partial<Record<TradeGood, number>>;
@@ -241,4 +242,307 @@ export function computeProductionAndDemand(
     result.set(s.id, { production, demand, surplusDeficit });
   }
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Transport graph, demand pairs and traffic assignment
+// ---------------------------------------------------------------------------
+
+export type TransportMode = 'trail' | 'unpaved-road' | 'paved-road' | 'river' | 'sea';
+/** Cost per tonne per km of each mode, in trail-km equivalents. */
+export const MODE_COST_PER_TONNE_KM: Readonly<Record<TransportMode, number>> = {
+  trail: 1,
+  'unpaved-road': 0.5,
+  'paved-road': 0.33,
+  river: 0.15,
+  sea: 0.08,
+};
+/** Per tonne, charged when a journey switches between a land mode and a water mode mid-way. */
+export const PORT_TRANSFER_COST = 40;
+/** Maximum delivered cost per tonne a good may travel, by value-to-weight class. */
+export const REACH_COST: Readonly<Record<'bulk' | 'medium' | 'high', number>> = {
+  bulk: 150,
+  medium: 500,
+  high: 2500,
+};
+export const MARKET_TONNES_PER_CAPITA = 0.05;
+export const STATE_TONNES_PER_CAPITA = 0.02;
+export const STATE_TIER_MULT = { capital: 0, provincial: 3, municipal: 1.5, none: 1 } as const;
+export const BORDER_CAPITAL_TONNES_PER_CAPITA = 0.005;
+/** Share of tonnes passing straight through a settlement that count toward its throughput. */
+export const PASS_THROUGH_THROUGHPUT_SHARE = 0.25;
+/** Weight of tonnes switching between land and water at a settlement in its throughput. */
+export const MODE_CHANGE_THROUGHPUT_WEIGHT = 2;
+/** Shipments and demand below this many tonnes are dropped. */
+export const MIN_SHIPMENT_TONNES = 1e-9;
+
+export interface TransportEdge {
+  id: number;
+  a: number;
+  b: number;
+  lengthKm: number;
+  mode: TransportMode;
+}
+/** Nodes are dense indices. Settlements and road junctions are nodes. */
+export interface TransportGraph {
+  nodeCount: number;
+  edges: TransportEdge[];
+  nodeOfSettlement: Map<number, number>;
+}
+export interface TrafficByClass {
+  market: number;
+  goods: number;
+  state: number;
+}
+export interface EconSettlement {
+  id: number;
+  polityId: number;
+  tier: AdministrativeTier;
+  population: number;
+  goods: SettlementGoods;
+}
+export interface DemandPair {
+  fromId: number;
+  toId: number;
+  tonnes: number;
+  cls: keyof TrafficByClass;
+  good?: TradeGood;
+}
+
+const isWater = (mode: TransportMode): boolean => mode === 'river' || mode === 'sea';
+
+interface Adjacency {
+  /** Per node, edge ids ascending. */
+  byNode: number[][];
+}
+
+function buildAdjacency(graph: TransportGraph): Adjacency {
+  const byNode: number[][] = Array.from({ length: graph.nodeCount }, () => []);
+  for (const e of graph.edges) {
+    byNode[e.a]!.push(e.id);
+    if (e.b !== e.a) byNode[e.b]!.push(e.id);
+  }
+  return { byNode };
+}
+
+interface ShortestPaths {
+  /** Indexed by state = node * 2 + (arrived by water ? 1 : 0). */
+  dist: Float64Array;
+  prevState: Int32Array;
+  prevEdge: Int32Array;
+}
+
+/**
+ * Dijkstra over (node, last-leg-was-water) states. Both start states cost zero, so a journey may begin
+ * in either medium for free; each later change of medium adds PORT_TRANSFER_COST.
+ */
+function shortestPaths(graph: TransportGraph, adj: Adjacency, source: number): ShortestPaths {
+  const n = graph.nodeCount * 2;
+  const dist = new Float64Array(n).fill(Infinity);
+  const prevState = new Int32Array(n).fill(-1);
+  const prevEdge = new Int32Array(n).fill(-1);
+  const heap = new MinHeap();
+  for (const s of [source * 2, source * 2 + 1]) {
+    dist[s] = 0;
+    heap.push(s, 0);
+  }
+  for (let top = heap.pop(); top; top = heap.pop()) {
+    const { id: state, key } = top;
+    if (key > dist[state]!) continue;
+    const node = state >> 1;
+    const water = (state & 1) === 1;
+    for (const eid of adj.byNode[node]!) {
+      const e = graph.edges[eid]!;
+      const other = e.a === node ? e.b : e.a;
+      const edgeWater = isWater(e.mode);
+      const next = other * 2 + (edgeWater ? 1 : 0);
+      const step = e.lengthKm * MODE_COST_PER_TONNE_KM[e.mode] + (edgeWater === water ? 0 : PORT_TRANSFER_COST);
+      const nd = key + step;
+      if (nd < dist[next]!) {
+        dist[next] = nd;
+        prevState[next] = state;
+        prevEdge[next] = eid;
+        heap.push(next, nd);
+      }
+    }
+  }
+  return { dist, prevState, prevEdge };
+}
+
+function bestEndState(sp: ShortestPaths, node: number): number {
+  const land = sp.dist[node * 2]!;
+  const water = sp.dist[node * 2 + 1]!;
+  return water < land ? node * 2 + 1 : node * 2;
+}
+
+/**
+ * cost[i][j] = cheapest per-tonne cost between settlements (Infinity if unreachable), indexed by
+ * position in `settlementIds`. Changing between a land mode and a water mode adds PORT_TRANSFER_COST.
+ */
+export function settlementCostMatrix(graph: TransportGraph, settlementIds: readonly number[]): Float64Array[] {
+  const adj = buildAdjacency(graph);
+  const nodes = settlementIds.map((id) => graph.nodeOfSettlement.get(id));
+  return nodes.map((from, i) => {
+    const row = new Float64Array(settlementIds.length).fill(Infinity);
+    if (from === undefined) return row;
+    const sp = shortestPaths(graph, adj, from);
+    nodes.forEach((to, j) => {
+      if (to === undefined) return;
+      row[j] = i === j ? 0 : sp.dist[bestEndState(sp, to)]!;
+    });
+    return row;
+  });
+}
+
+export function buildDemand(
+  settlements: readonly EconSettlement[],
+  cost: (fromId: number, toId: number) => number,
+  borderingCapitalPairs: ReadonlyArray<readonly [number, number]>,
+): DemandPair[] {
+  const sorted = [...settlements].sort((a, b) => a.id - b.id);
+  const pairs: DemandPair[] = [];
+
+  // Market: smallest tier pairs with the cheapest reachable settlement of the next tier up.
+  const nearest = (from: EconSettlement, eligible: (s: EconSettlement) => boolean): EconSettlement | undefined => {
+    let best: EconSettlement | undefined;
+    let bestCost = Infinity;
+    for (const o of sorted) {
+      if (o.id === from.id || !eligible(o)) continue;
+      const c = cost(from.id, o.id);
+      if (Number.isFinite(c) && c < bestCost) {
+        best = o;
+        bestCost = c;
+      }
+    }
+    return best;
+  };
+  for (const s of sorted) {
+    let partner: EconSettlement | undefined;
+    if (s.tier === 'none') partner = nearest(s, (o) => o.tier !== 'none');
+    else if (s.tier === 'municipal') partner = nearest(s, (o) => o.tier === 'provincial' || o.tier === 'capital');
+    if (!partner) continue;
+    const tonnes = MARKET_TONNES_PER_CAPITA * Math.min(s.population, partner.population);
+    if (tonnes > MIN_SHIPMENT_TONNES) pairs.push({ fromId: s.id, toId: partner.id, tonnes, cls: 'market' });
+  }
+
+  // State: every non-capital settlement owes its polity capital; bordering capitals trade a little.
+  const capitalOfPolity = new Map<number, EconSettlement>();
+  for (const s of sorted) if (s.tier === 'capital' && !capitalOfPolity.has(s.polityId)) capitalOfPolity.set(s.polityId, s);
+  for (const s of sorted) {
+    if (s.tier === 'capital') continue;
+    const capital = capitalOfPolity.get(s.polityId);
+    if (!capital) continue;
+    const tonnes = STATE_TONNES_PER_CAPITA * STATE_TIER_MULT[s.tier] * s.population;
+    if (tonnes > MIN_SHIPMENT_TONNES) pairs.push({ fromId: s.id, toId: capital.id, tonnes, cls: 'state' });
+  }
+  const byId = new Map(sorted.map((s) => [s.id, s]));
+  for (const [a, b] of borderingCapitalPairs) {
+    const sa = byId.get(a);
+    const sb = byId.get(b);
+    if (!sa || !sb) continue;
+    const tonnes = BORDER_CAPITAL_TONNES_PER_CAPITA * Math.min(sa.population, sb.population);
+    if (tonnes > MIN_SHIPMENT_TONNES) pairs.push({ fromId: a, toId: b, tonnes, cls: 'state' });
+  }
+
+  // Goods: cheapest delivered cost first, within the good's reach.
+  for (const good of TRADE_GOODS) {
+    const reach = REACH_COST[TRADE_GOOD_SPECS[good].valueToWeight];
+    const remaining = new Map<number, number>();
+    for (const s of sorted) {
+      const v = s.goods.surplusDeficit[good] ?? 0;
+      if (Math.abs(v) > MIN_SHIPMENT_TONNES) remaining.set(s.id, v);
+    }
+    const candidates: { from: number; to: number; cost: number }[] = [];
+    for (const f of sorted) {
+      if ((remaining.get(f.id) ?? 0) <= 0) continue;
+      for (const t of sorted) {
+        if ((remaining.get(t.id) ?? 0) >= 0) continue;
+        const c = cost(f.id, t.id);
+        if (Number.isFinite(c) && c <= reach) candidates.push({ from: f.id, to: t.id, cost: c });
+      }
+    }
+    candidates.sort((x, y) => x.cost - y.cost || x.from - y.from || x.to - y.to);
+    for (const c of candidates) {
+      const tonnes = Math.min(remaining.get(c.from)!, -remaining.get(c.to)!);
+      if (tonnes <= MIN_SHIPMENT_TONNES) continue;
+      remaining.set(c.from, remaining.get(c.from)! - tonnes);
+      remaining.set(c.to, remaining.get(c.to)! + tonnes);
+      pairs.push({ fromId: c.from, toId: c.to, tonnes, cls: 'goods', good });
+    }
+  }
+  return pairs;
+}
+
+export interface AssignmentResult {
+  /** Indexed by TransportEdge.id. */
+  edgeTraffic: TrafficByClass[];
+  /** Settlement id -> tonnes per year. */
+  throughput: Map<number, number>;
+  /** Settlement id -> goods received. */
+  arrivals: Map<number, GoodTonnes>;
+}
+
+/** All-or-nothing assignment of every pair onto its cheapest path; no congestion. */
+export function assignTraffic(graph: TransportGraph, pairs: readonly DemandPair[]): AssignmentResult {
+  const adj = buildAdjacency(graph);
+  const edgeTraffic: TrafficByClass[] = graph.edges.map(() => ({ market: 0, goods: 0, state: 0 }));
+  const throughput = new Map<number, number>();
+  const arrivals = new Map<number, GoodTonnes>();
+  const add = (id: number | undefined, v: number): void => {
+    if (id !== undefined) throughput.set(id, (throughput.get(id) ?? 0) + v);
+  };
+  // Lowest settlement id wins when several share a node.
+  const settlementAtNode = new Map<number, number>();
+  for (const id of [...graph.nodeOfSettlement.keys()].sort((a, b) => a - b)) {
+    const node = graph.nodeOfSettlement.get(id)!;
+    if (!settlementAtNode.has(node)) settlementAtNode.set(node, id);
+  }
+
+  const cache = new Map<number, ShortestPaths>();
+  const pathsFrom = (node: number): ShortestPaths => {
+    let sp = cache.get(node);
+    if (!sp) {
+      sp = shortestPaths(graph, adj, node);
+      cache.set(node, sp);
+    }
+    return sp;
+  };
+
+  for (const pair of pairs) {
+    if (pair.fromId === pair.toId || !(pair.tonnes > 0)) continue;
+    const from = graph.nodeOfSettlement.get(pair.fromId);
+    const to = graph.nodeOfSettlement.get(pair.toId);
+    if (from === undefined || to === undefined) continue;
+    const sp = pathsFrom(from);
+    let state = bestEndState(sp, to);
+    if (!Number.isFinite(sp.dist[state]!)) continue;
+
+    // Walk back from the destination, collecting the edges and the node between each pair of them.
+    const edgesBack: number[] = [];
+    while (sp.prevState[state]! >= 0) {
+      edgesBack.push(sp.prevEdge[state]!);
+      state = sp.prevState[state]!;
+    }
+    edgesBack.reverse();
+    for (const eid of edgesBack) edgeTraffic[eid]![pair.cls] += pair.tonnes;
+
+    add(pair.fromId, pair.tonnes);
+    add(pair.toId, pair.tonnes);
+    let node = from;
+    for (let i = 0; i < edgesBack.length - 1; i++) {
+      const e = graph.edges[edgesBack[i]!]!;
+      node = e.a === node ? e.b : e.a;
+      const changes = isWater(e.mode) !== isWater(graph.edges[edgesBack[i + 1]!]!.mode);
+      add(
+        settlementAtNode.get(node),
+        pair.tonnes * (changes ? MODE_CHANGE_THROUGHPUT_WEIGHT : PASS_THROUGH_THROUGHPUT_SHARE),
+      );
+    }
+    if (pair.good !== undefined) {
+      const got = arrivals.get(pair.toId) ?? {};
+      got[pair.good] = (got[pair.good] ?? 0) + pair.tonnes;
+      arrivals.set(pair.toId, got);
+    }
+  }
+  return { edgeTraffic, throughput, arrivals };
 }
