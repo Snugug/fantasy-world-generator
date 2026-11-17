@@ -389,6 +389,8 @@ interface ShortestPaths {
   dist: Float64Array;
   prevState: Int32Array;
   prevEdge: Int32Array;
+  /** 1 where the best path to the state uses a water edge. */
+  usedWater: Uint8Array;
 }
 
 /**
@@ -402,6 +404,7 @@ function shortestPaths(graph: TransportGraph, adj: Adjacency, source: number, la
   const dist = new Float64Array(n).fill(Infinity);
   const prevState = new Int32Array(n).fill(-1);
   const prevEdge = new Int32Array(n).fill(-1);
+  const usedWater = new Uint8Array(n);
   const heap = new MinHeap();
   for (let c = 0; c < WATER_CLASS; c++) {
     dist[source * CLASSES + c] = 0;
@@ -423,11 +426,12 @@ function shortestPaths(graph: TransportGraph, adj: Adjacency, source: number, la
         dist[next] = nd;
         prevState[next] = state;
         prevEdge[next] = eid;
+        usedWater[next] = edgeCls === WATER_CLASS ? 1 : usedWater[state]!;
         heap.push(next, nd);
       }
     }
   }
-  return { dist, prevState, prevEdge };
+  return { dist, prevState, prevEdge, usedWater };
 }
 
 /**
@@ -475,7 +479,9 @@ export class TransportPaths {
 /**
  * The search a pair of class `cls` is routed by, and its arrival at `to`: market-class traffic
  * (villagers and small producers, design §4) goes over land whenever a land path exists and by water
- * only when none does; goods and state traffic take the cheapest of land and water.
+ * only when none does; goods and state traffic take the cheapest of land and water. When the cheapest
+ * path over land and water uses no water it is also the cheapest land path, so the land-only search
+ * runs only when it does.
  */
 function routeFor(
   paths: TransportPaths,
@@ -483,13 +489,12 @@ function routeFor(
   from: number,
   to: number,
 ): { sp: ShortestPaths; end: { state: number; cost: number } } {
-  if (cls === 'market') {
-    const land = paths.from(from, true);
-    const end = bestEnd(land, to);
-    if (Number.isFinite(end.cost)) return { sp: land, end };
-  }
   const sp = paths.from(from, false);
-  return { sp, end: bestEnd(sp, to) };
+  const end = bestEnd(sp, to);
+  if (cls !== 'market' || !Number.isFinite(end.cost) || sp.usedWater[end.state] === 0) return { sp, end };
+  const land = paths.from(from, true);
+  const byLand = bestEnd(land, to);
+  return Number.isFinite(byLand.cost) ? { sp: land, end: byLand } : { sp, end };
 }
 
 /**
@@ -517,7 +522,8 @@ export function settlementCostMatrices(
     market.push(m);
     if (from === undefined) return;
     const all = paths.from(from, false);
-    const land = paths.from(from, true);
+    // The land-only search runs only if some cheapest path from here uses water (see routeFor).
+    let land: ShortestPaths | undefined;
     nodes.forEach((to, j) => {
       if (to === undefined) return;
       if (i === j) {
@@ -525,9 +531,15 @@ export function settlementCostMatrices(
         m[j] = 0;
         return;
       }
-      g[j] = bestEnd(all, to).cost;
+      const end = bestEnd(all, to);
+      g[j] = end.cost;
+      if (!Number.isFinite(end.cost) || all.usedWater[end.state] === 0) {
+        m[j] = end.cost;
+        return;
+      }
+      land ??= paths.from(from, true);
       const byLand = bestEnd(land, to).cost;
-      m[j] = Number.isFinite(byLand) ? byLand : g[j]!;
+      m[j] = Number.isFinite(byLand) ? byLand : end.cost;
     });
   });
   return { goods, market };
