@@ -639,10 +639,10 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     const pid = cells.polityId[c]!;
     const provCount = provincialCountByPolity.get(pid) ?? 0;
     let tier: AdministrativeTier = 'none';
-    if (pid > 0 && provCount < maxProvincialsPerPolity && scores[c]! > 0.72) {
+    if (pid > 0 && provCount < maxProvincialsPerPolity && scores[c]! > 0.65) {
       tier = 'provincial';
       provincialCountByPolity.set(pid, provCount + 1);
-    } else if (municipalCount < maxMunicipalsTotal && scores[c]! > 0.62) {
+    } else if (municipalCount < maxMunicipalsTotal && scores[c]! > 0.52) {
       tier = 'municipal';
       municipalCount++;
     }
@@ -687,7 +687,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     for (const c of candidates) {
       if (settlements.length >= hinterlandCap) break;
       if (placedCellSet.has(c)) continue;
-      if (scores[c]! < 0.78 || cells.runoffFlux[c]! >= 8 || isCoastalLandCell(state, c)) continue;
+      if (scores[c]! < 0.58 || cells.runoffFlux[c]! >= 8 || isCoastalLandCell(state, c)) continue;
       if (isCellTooClose(mesh, c, placedCells, marketSpacing, meta.planetRadiusMeters)) continue;
       placeCandidateBurg(c);
     }

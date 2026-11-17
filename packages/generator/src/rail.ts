@@ -1246,13 +1246,11 @@ function crossesBuiltCurves(
 function appendCurveSegs(pts: ReadonlyArray<MercPoint>, out: CurveSeg[]): void {
   const grid = curveSegGridMap.get(out);
   for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, ay] = snapMercToFloat32(pts[i]!.x, pts[i]!.y);
+    const [bx, by] = snapMercToFloat32(pts[i + 1]!.x, pts[i + 1]!.y);
+    if (Math.hypot(bx - ax, by - ay) < 1e-9) continue;
     const idx = out.length;
-    out.push({
-      ax: pts[i]!.x,
-      ay: pts[i]!.y,
-      bx: pts[i + 1]!.x,
-      by: pts[i + 1]!.y,
-    });
+    out.push({ ax, ay, bx, by });
     grid?.indexSegment(idx);
   }
 }
@@ -1433,18 +1431,24 @@ function roundResidualCornersMercator(
       if (deflDeg > maxAllowedDeg) {
         let rounded = false;
         for (const alpha of [0.32, 0.24, 0.17, 0.11, 0.07, 0.04, 0.02, 0.008]) {
-          const q1x = b.x + (a.x - b.x) * alpha;
-          const q1y = b.y + (a.y - b.y) * alpha;
-          const q2x = b.x + (c.x - b.x) * alpha;
-          const q2y = b.y + (c.y - b.y) * alpha;
+          const [q1x, q1y] = snapMercToFloat32(
+            b.x + (a.x - b.x) * alpha,
+            b.y + (a.y - b.y) * alpha,
+          );
+          const [q2x, q2y] = snapMercToFloat32(
+            b.x + (c.x - b.x) * alpha,
+            b.y + (c.y - b.y) * alpha,
+          );
+          const [prevSx, prevSy] = snapMercToFloat32(prevRef.x, prevRef.y);
+          const [csx, csy] = snapMercToFloat32(c.x, c.y);
           const c1 = mercPointDryCell(state, q1x, q1y, b.hintCell);
           const c2 = mercPointDryCell(state, q2x, q2y, b.hintCell);
           if (
             c1 >= 0 &&
             c2 >= 0 &&
-            !crossesBuiltCurves(prevRef.x, prevRef.y, q1x, q1y, builtSegs) &&
+            !crossesBuiltCurves(prevSx, prevSy, q1x, q1y, builtSegs) &&
             !crossesBuiltCurves(q1x, q1y, q2x, q2y, builtSegs) &&
-            !crossesBuiltCurves(q2x, q2y, c.x, c.y, builtSegs) &&
+            !crossesBuiltCurves(q2x, q2y, csx, csy, builtSegs) &&
             mercSegmentStaysDryLand(state, q1x, q1y, q2x, q2y, c1, 8)
           ) {
             refined.push(
@@ -1705,16 +1709,23 @@ function buildCubicTurnoutArcMercator(
             3 * u * t * t * c2y +
             t * t * t * p1.y;
       const prev = pts[pts.length - 1]!;
-      const cPt = s === steps ? p1.hintCell : mercPointDryCell(state, x, y, prev.hintCell);
+      const [prevSx, prevSy] = snapMercToFloat32(prev.x, prev.y);
+      const [sx, sy] = snapMercToFloat32(x, y);
+      if (s < steps && Math.hypot(sx - prevSx, sy - prevSy) < 1e-8) {
+        continue;
+      }
+      const nextX = s === steps ? p1.x : sx;
+      const nextY = s === steps ? p1.y : sy;
+      const cPt = s === steps ? p1.hintCell : mercPointDryCell(state, nextX, nextY, prev.hintCell);
       if (
         cPt < 0 ||
-        crossesBuiltCurves(prev.x, prev.y, x, y, builtSegs) ||
-        !mercSegmentStaysDryLand(state, prev.x, prev.y, x, y, prev.hintCell, 6)
+        crossesBuiltCurves(prevSx, prevSy, sx, sy, builtSegs) ||
+        !mercSegmentStaysDryLand(state, prev.x, prev.y, nextX, nextY, prev.hintCell, 6)
       ) {
         allDry = false;
         break;
       }
-      pts.push({ x, y, hintCell: cPt });
+      pts.push({ x: nextX, y: nextY, hintCell: cPt });
     }
 
     if (!allDry) continue;

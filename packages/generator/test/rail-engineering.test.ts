@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeWorldBounds, lonLatToMercatorNormalized } from '@fantasy-maps/core';
+import { computeWorldBounds, haversineMeters, lonLatToMercatorNormalized } from '@fantasy-maps/core';
 import {
   computeSettlementCommodityProfiles,
   generateWorld,
@@ -458,11 +458,120 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     const connectedPortCount = coastalSettlements.filter((s) => maritimeLinked.has(s.id)).length;
     expect(connectedPortCount / coastalSettlements.length).toBeGreaterThanOrEqual(0.85);
 
-    // 6. Shared King's Road land network has both paved-road trunks and unpaved/trail branches
+    // 6. Coherent 3-tier road network (`paved-road`, `unpaved-road`, `trail`) with zero orphan paved islands
     expect(landRoutes.some((r) => r.surface === 'paved-road')).toBe(true);
-    expect(
-      landRoutes.some((r) => r.surface === 'unpaved-road' || r.surface === 'trail'),
-    ).toBe(true);
+    expect(landRoutes.some((r) => r.surface === 'unpaved-road')).toBe(true);
+    expect(landRoutes.some((r) => r.surface === 'trail')).toBe(true);
+
+    const pavedAdjCells = new Map<number, number[]>();
+    for (const r of landRoutes) {
+      if (r.surface !== 'paved-road') continue;
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        const u = r.cellPath[k]!;
+        const v = r.cellPath[k + 1]!;
+        let au = pavedAdjCells.get(u);
+        if (!au) {
+          au = [];
+          pavedAdjCells.set(u, au);
+        }
+        au.push(v);
+        let av = pavedAdjCells.get(v);
+        if (!av) {
+          av = [];
+          pavedAdjCells.set(v, av);
+        }
+        av.push(u);
+      }
+    }
+    const capitalCellSet = new Set(capitals.map((c) => c.cellId));
+    const seenPaved = new Set<number>();
+    for (const startC of pavedAdjCells.keys()) {
+      if (seenPaved.has(startC)) continue;
+      const queue = [startC];
+      seenPaved.add(startC);
+      let hasCap = false;
+      for (let qi = 0; qi < queue.length; qi++) {
+        const cur = queue[qi]!;
+        if (capitalCellSet.has(cur)) hasCap = true;
+        for (const nb of pavedAdjCells.get(cur) ?? []) {
+          if (!seenPaved.has(nb)) {
+            seenPaved.add(nb);
+            queue.push(nb);
+          }
+        }
+      }
+      expect(hasCap).toBe(true);
+    }
+
+    // 7. Bounded open-terrain road stretch (no absurd 10x+ detours between close flat inland burgs)
+    const landCellAdj = new Map<number, Array<[number, number]>>();
+    for (const r of landRoutes) {
+      for (let k = 0; k < r.cellPath.length - 1; k++) {
+        const u = r.cellPath[k]!;
+        const v = r.cellPath[k + 1]!;
+        const d = haversineMeters(
+          world.mesh.cellLon[u]!,
+          world.mesh.cellLat[u]!,
+          world.mesh.cellLon[v]!,
+          world.mesh.cellLat[v]!,
+          world.meta.planetRadiusMeters,
+        );
+        let lu = landCellAdj.get(u);
+        if (!lu) {
+          lu = [];
+          landCellAdj.set(u, lu);
+        }
+        lu.push([v, d]);
+        let lv = landCellAdj.get(v);
+        if (!lv) {
+          lv = [];
+          landCellAdj.set(v, lv);
+        }
+        lv.push([u, d]);
+      }
+    }
+    const isInlandLowland = (c: number): boolean => {
+      if (world.cells.elevationMeters[c]! > 600) return false;
+      const s = world.mesh.cellNeighborOffsets[c]!;
+      const e = world.mesh.cellNeighborOffsets[c + 1]!;
+      for (let k = s; k < e; k++) {
+        if (world.cells.waterbodyId[world.mesh.cellNeighborIds[k]!]! === 0) return false;
+      }
+      return true;
+    };
+    let excessiveOpenDetours = 0;
+    for (let i = 0; i < world.settlements.length; i++) {
+      const a = world.settlements[i]!;
+      if (!isInlandLowland(a.cellId) || !landCellAdj.has(a.cellId)) continue;
+      const distMap = new Map<number, number>([[a.cellId, 0]]);
+      const q: Array<[number, number]> = [[a.cellId, 0]];
+      while (q.length > 0) {
+        let bi = 0;
+        for (let k = 1; k < q.length; k++) if (q[k]![1] < q[bi]![1]) bi = k;
+        const [u, ud] = q[bi]!;
+        q[bi] = q[q.length - 1]!;
+        q.pop();
+        if (ud > (distMap.get(u) ?? Infinity) || ud > 2_000_000) continue;
+        for (const [v, wgt] of landCellAdj.get(u) ?? []) {
+          const nd = ud + wgt;
+          if (nd < (distMap.get(v) ?? Infinity)) {
+            distMap.set(v, nd);
+            q.push([v, nd]);
+          }
+        }
+      }
+      for (let j = i + 1; j < world.settlements.length; j++) {
+        const b = world.settlements[j]!;
+        if (!isInlandLowland(b.cellId)) continue;
+        const d = haversineMeters(a.lon, a.lat, b.lon, b.lat, world.meta.planetRadiusMeters);
+        if (d > 200_000) continue;
+        const rd = distMap.get(b.cellId) ?? Infinity;
+        if (rd < Infinity && rd / d > 4.5) {
+          excessiveOpenDetours++;
+        }
+      }
+    }
+    expect(excessiveOpenDetours).toBe(0);
   });
 
   it('produces 100% bit-identical deterministic road, sea, rail, skyway, and teleportation routes across runs', () => {

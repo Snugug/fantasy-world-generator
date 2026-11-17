@@ -197,44 +197,76 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
 
   const temp = cells.tempMeanC[c]!;
   const tempScore =
-    temp >= 9 && temp <= 24
+    temp >= 2 && temp <= 28
       ? 1.0
-      : temp < 9
-        ? Math.max(0.05, 1 - (9 - temp) / 22)
-        : Math.max(0.08, 1 - (temp - 24) / 18);
+      : temp >= -10 && temp < 2
+        ? 0.68 + ((temp + 10) / 12) * 0.32
+        : temp > 28 && temp <= 30
+          ? 0.9 + ((30 - temp) / 2) * 0.1
+          : temp < -10
+            ? Math.max(0.05, 0.68 * (1 - (-10 - temp) / 16))
+            : Math.max(0.08, 0.9 * (1 - (temp - 30) / 14));
 
   const precip = cells.precipMm[c]!;
-  const rainScore =
-    precip >= 500 && precip <= 1500
-      ? 0.95 + ((precip - 500) / 1000) * 0.1
-      : precip < 500
-        ? Math.max(0.08, (precip / 500) * 0.95)
-        : Math.max(0.72, 1.05 - ((precip - 1500) / 2500) * 0.33);
+  const flux = Math.max(0, cells.runoffFlux[c]!);
+  const alluvialMm = flux > 1 ? Math.min(600, Math.sqrt(flux) * 70) : 0;
+  const effectiveWaterMm = precip + alluvialMm;
+  const waterScore =
+    effectiveWaterMm >= 350 && effectiveWaterMm <= 1800
+      ? 0.95 + ((effectiveWaterMm - 350) / 1450) * 0.1
+      : effectiveWaterMm < 350
+        ? Math.max(0.08, (effectiveWaterMm / 350) * 0.95)
+        : Math.max(0.75, 1.05 - ((effectiveWaterMm - 1800) / 2600) * 0.3);
 
-  const elevScore = elev < 600 ? 1.0 : Math.max(0.15, 1 - (elev - 600) / 2400);
-  const arableBonus =
-    elev < 600 &&
-    (biome === 'temperate-grassland' ||
-      biome === 'savanna' ||
-      biome === 'temperate-deciduous-forest' ||
-      biome === 'mediterranean-scrub' ||
-      biome === 'tropical-seasonal-forest')
-      ? 0.18
-      : 0;
-  const riverBonus = Math.min(0.45, cells.runoffFlux[c]! / 30);
+  const elevScore = elev < 750 ? 1.0 : Math.max(0.15, 1 - (elev - 750) / 2300);
+
+  let biomeFactor = 0.85;
+  let arableBonus = 0;
+  if (
+    biome === 'temperate-deciduous-forest' ||
+    biome === 'temperate-grassland' ||
+    biome === 'mediterranean-scrub' ||
+    biome === 'savanna' ||
+    biome === 'tropical-seasonal-forest'
+  ) {
+    biomeFactor = 1.0;
+    arableBonus = elev < 750 ? 0.16 : 0.06;
+  } else if (
+    biome === 'boreal-forest' ||
+    biome === 'tropical-rainforest' ||
+    biome === 'temperate-rainforest'
+  ) {
+    biomeFactor = 0.9;
+    arableBonus = elev < 750 ? 0.08 : 0;
+  } else if (biome === 'wetland') {
+    biomeFactor = 0.72;
+  } else if (biome === 'tundra') {
+    biomeFactor = 0.55;
+  } else if (biome === 'desert') {
+    biomeFactor = flux >= 6 ? 0.95 : 0.45;
+    arableBonus = flux >= 10 && elev < 750 ? 0.12 : 0;
+  }
+
+  const riverBonus = Math.min(0.42, flux / 32);
 
   const oceanNeighbors = countAdjacentOceanCells(state, c);
   // Sheltered bays/coves (1..2 ocean neighbors = FMG haven) and river-mouth estuaries attract major ports
-  // without starving fertile agricultural plains/savannas inland.
+  // without starving fertile agricultural plains, boreal valleys, or savannas inland.
   const harborBonus =
     oceanNeighbors === 1 || oceanNeighbors === 2
-      ? 0.5
+      ? 0.48
       : oceanNeighbors >= 3
-        ? 0.34
+        ? 0.32
         : 0;
-  const estuaryBonus = oceanNeighbors > 0 && cells.runoffFlux[c]! >= 9 ? 0.3 : 0;
+  const estuaryBonus = oceanNeighbors > 0 && flux >= 9 ? 0.28 : 0;
 
-  return tempScore * rainScore * elevScore + arableBonus + riverBonus + harborBonus + estuaryBonus;
+  return (
+    tempScore * waterScore * elevScore * biomeFactor +
+    arableBonus +
+    riverBonus +
+    harborBonus +
+    estuaryBonus
+  );
 }
 
 export function isCellTooClose(

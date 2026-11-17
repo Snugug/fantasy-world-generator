@@ -294,21 +294,72 @@ describe('Culture Spread, Majority Rule & Adaptive Burgs (Track 1D)', () => {
     expect(autoWorld.cells.elevationMeters).toEqual(origElev);
     expect(autoWorld.settlements.length).toBeGreaterThan(smallCount);
 
-    // Temperate/subtropical savanna cells (70F / 25" rain) score high habitability and receive inland towns
-    const savCell = Array.from({ length: autoWorld.mesh.cellCount }, (_, i) => i).find(
-      (c) => autoWorld.cells.waterbodyId[c] === -1 && autoWorld.cells.elevationMeters[c]! >= 0 && autoWorld.cells.elevationMeters[c]! < 500,
-    );
+    // Habitability spans cold-continental (-10°C) through hot tropical/savanna (30°C) and arid rivers
+    const savCell = Array.from({ length: autoWorld.mesh.cellCount }, (_, i) => i).find((c) => {
+      if (
+        autoWorld.cells.waterbodyId[c] !== -1 ||
+        autoWorld.cells.elevationMeters[c]! < 0 ||
+        autoWorld.cells.elevationMeters[c]! >= 500
+      ) {
+        return false;
+      }
+      const s = autoWorld.mesh.cellNeighborOffsets[c]!;
+      const e = autoWorld.mesh.cellNeighborOffsets[c + 1]!;
+      for (let k = s; k < e; k++) {
+        if (autoWorld.cells.waterbodyId[autoWorld.mesh.cellNeighborIds[k]!] === 0) return false;
+      }
+      return true;
+    });
     if (savCell !== undefined) {
       const origBiome = autoWorld.cells.biomeId[savCell]!;
       const origTemp = autoWorld.cells.tempMeanC[savCell]!;
       const origPrecip = autoWorld.cells.precipMm[savCell]!;
+      const origFlux = autoWorld.cells.runoffFlux[savCell]!;
+
+      // Cold-continental (-8°C, 600mm, boreal-forest)
+      autoWorld.cells.biomeId[savCell] = BIOMES.indexOf('boreal-forest');
+      autoWorld.cells.tempMeanC[savCell] = -8;
+      autoWorld.cells.precipMm[savCell] = 600;
+      autoWorld.cells.runoffFlux[savCell] = 2;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThanOrEqual(0.65);
+
+      // Cool-temperate (+6°C, 600mm, temperate-deciduous-forest)
+      autoWorld.cells.biomeId[savCell] = BIOMES.indexOf('temperate-deciduous-forest');
+      autoWorld.cells.tempMeanC[savCell] = 6;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThanOrEqual(0.9);
+
+      // Warm savanna (21°C / 70°F, 418mm)
       autoWorld.cells.biomeId[savCell] = BIOMES.indexOf('savanna');
       autoWorld.cells.tempMeanC[savCell] = 21;
-      autoWorld.cells.precipMm[savCell] = 635;
-      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThan(0.9);
+      autoWorld.cells.precipMm[savCell] = 418;
+      autoWorld.cells.runoffFlux[savCell] = 0;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThanOrEqual(0.9);
+
+      // Hot tropical (28.5°C and 30°C, 1100mm)
+      autoWorld.cells.biomeId[savCell] = BIOMES.indexOf('tropical-seasonal-forest');
+      autoWorld.cells.precipMm[savCell] = 1100;
+      autoWorld.cells.tempMeanC[savCell] = 28.5;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThanOrEqual(0.9);
+      autoWorld.cells.tempMeanC[savCell] = 30;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThanOrEqual(0.9);
+
+      // Arid alluvial river valley (27°C, 90mm rain, strong runoffFlux = 36)
+      autoWorld.cells.biomeId[savCell] = BIOMES.indexOf('desert');
+      autoWorld.cells.tempMeanC[savCell] = 27;
+      autoWorld.cells.precipMm[savCell] = 90;
+      autoWorld.cells.runoffFlux[savCell] = 36;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeGreaterThanOrEqual(0.9);
+
+      // Hyper-arid waterless desert (36°C, 40mm, runoffFlux = 0) stays unsuitable
+      autoWorld.cells.tempMeanC[savCell] = 36;
+      autoWorld.cells.precipMm[savCell] = 40;
+      autoWorld.cells.runoffFlux[savCell] = 0;
+      expect(scoreCellHabitability(autoWorld, savCell)).toBeLessThan(0.25);
+
       autoWorld.cells.biomeId[savCell] = origBiome;
       autoWorld.cells.tempMeanC[savCell] = origTemp;
       autoWorld.cells.precipMm[savCell] = origPrecip;
+      autoWorld.cells.runoffFlux[savCell] = origFlux;
     }
 
     for (const seed of SEEDS) {
