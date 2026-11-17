@@ -23,7 +23,14 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   // 1. Initial load: 32,000 cells, default 'continents' 16:9, NO Rebuild button, NO cells slider
   const summary = page.getByTestId('world-summary');
-  await expect(summary).toContainText('settlements', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
+  // Realm/settlement/river counts identify "the same world" across non-destructive edits.
+  const worldCounts = async () =>
+    (
+      await Promise.all(
+        ['data-polities', 'data-settlements', 'data-rivers'].map((a) => summary.getAttribute(a)),
+      )
+    ).join(',');
   await expect(summary).toHaveAttribute('data-cells', '32000');
   await expect(summary).toHaveAttribute('data-template', 'continents');
   await expect(summary).toHaveAttribute('data-aspect', '16:9');
@@ -216,18 +223,24 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(page.getByTestId('metric-precipitation')).toContainText(' mm/yr');
   await expect(page.getByTestId('map-width-readout')).toHaveText('3,200 km');
 
+  await page.getByTestId('atlas-tab-units').click();
   await page.getByTestId('distance-unit-imperial').click();
   await expect(page.getByTestId('metric-elevation')).toContainText(' ft');
   await expect(page.getByTestId('metric-precipitation')).toContainText(' in/yr');
-  await expect(page.getByTestId('map-width-readout')).toHaveText('1,988 mi');
   await expect(page.getByTestId('scale-bar-label')).toHaveText(/^\d+ (ft|mi)$/);
 
   await page.getByTestId('temp-unit-fahrenheit').click();
   await expect(page.getByTestId('metric-temperature')).toContainText('°F');
 
+  // The map width readout lives in the Geography tab.
+  await page.getByTestId('atlas-tab-geography').click();
+  await expect(page.getByTestId('map-width-readout')).toHaveText('1,988 mi');
+
+  await page.getByTestId('atlas-tab-units').click();
   await page.getByTestId('distance-unit-metric').click();
   await page.getByTestId('temp-unit-celsius').click();
   await expect(page.getByTestId('scale-bar-label')).toHaveText(/^\d+ (m|km)$/);
+  await page.getByTestId('atlas-tab-geography').click();
 
   // Collapse Style & Overlays back to bottom-right Layers button
   await toggleStyleBtn.click();
@@ -264,36 +277,38 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   // Let the 250ms debounced save land before reloading.
   await page.waitForTimeout(400);
   await page.reload();
-  await expect(summary).toContainText('settlements', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(bookmarkedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(bookmarkedLat, 3);
   expect(Number(await mapCanvas.getAttribute('data-zoom'))).toBeCloseTo(bookmarkedZoom, 1);
 
   // 9. Non-destructive Climate (including Southern Hemisphere!), Regime, and 90° CW Rotate
-  const initialSummaryText = (await summary.textContent())?.trim();
+  await page.getByTestId('atlas-tab-geography').click();
+  const initialCounts = await worldCounts();
+  expect(initialCounts).toMatch(/^\d+,\d+,\d+$/);
   await page.getByTestId('climate-band-select').selectOption('subarctic');
   await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: 25_000 });
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect(await worldCounts()).toBe(initialCounts);
 
   await page.getByTestId('climate-band-select').selectOption('temperate-south');
   await expect(summary).toHaveAttribute('data-climate', 'temperate-south', { timeout: 25_000 });
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect(await worldCounts()).toBe(initialCounts);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeLessThan(-20);
 
   await page.getByTestId('temp-offset-select').selectOption('-5');
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect(await worldCounts()).toBe(initialCounts);
   await page.waitForTimeout(400);
   await page.reload();
-  await expect(summary).toContainText('settlements', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
   await expect(page.getByTestId('temp-offset-select')).toHaveValue('-5');
   await expect(summary).toHaveAttribute('data-climate', 'temperate-south');
   // The reload replays the climate edits, so it is the same world as before the reload.
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect(await worldCounts()).toBe(initialCounts);
 
   await page.getByTestId('rotate-map-button').click();
   await expect(summary).toHaveAttribute('data-aspect', '9:16', { timeout: 25_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect(await worldCounts()).toBe(initialCounts);
 
   // Rotate fits the camera to the rotated bounds and saves it; a reload restores that fit.
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
@@ -304,13 +319,14 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   const rotatedLat = Number(await mapCanvas.getAttribute('data-center-lat'));
   await page.waitForTimeout(400);
   await page.reload();
-  await expect(summary).toContainText('settlements', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
-  expect((await summary.textContent())?.trim()).toBe(initialSummaryText);
+  expect(await worldCounts()).toBe(initialCounts);
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 
   // 10. Seed Lock + New Map (clears camera bookmark & centers visible area)
+  await page.getByTestId('atlas-tab-geography').click();
   const seedInput = page.getByTestId('seed-input');
   const seedLockBtn = page.getByTestId('seed-lock-button');
   await expect(seedInput).toHaveValue('2026');
@@ -449,4 +465,83 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
   expect(new URL(page.url()).search).toBe('');
+});
+
+test('atlas tabs switch by click and keyboard and persist across reload', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
+    timeout: 90_000,
+  });
+  const geo = page.getByTestId('atlas-tab-geography');
+  await expect(geo).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('seed-input')).toBeVisible();
+  await expect(page.getByTestId('new-map-button')).toBeVisible();
+  // The studio is inert behind the modal loading overlay; focus only lands once it is gone.
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  await geo.focus();
+  await expect(geo).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('atlas-tab-realms')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('atlas-tab-realms')).toBeFocused();
+  await page.getByTestId('atlas-tab-units').click();
+  await expect(page.getByTestId('distance-unit-metric')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('atlas-tab-units')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('units no longer live in Style & Layers', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await page.getByTestId('toggle-style-panel').click();
+  await expect(page.locator('#style-panel-body').getByTestId('distance-unit-metric')).toHaveCount(0);
+});
+
+test('travel speeds convert with units, revert out-of-range input, and persist', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await page.getByTestId('atlas-tab-units').click();
+  const rail = page.getByTestId('travel-speed-rail');
+  await expect(rail).toHaveValue('60');
+  await rail.fill('100');
+  await rail.press('Enter');
+  await page.getByTestId('distance-unit-imperial').click();
+  await expect(rail).toHaveValue('62.1');
+  await page.reload();
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  await page.getByTestId('atlas-tab-units').click();
+  await expect(page.getByTestId('travel-speed-rail')).toHaveValue('62.1');
+  await page.getByTestId('travel-speed-reset').click();
+  await expect(page.getByTestId('travel-speed-rail')).toHaveValue('37.3');
+
+  // Out-of-range input (valid range 0.1–2000 km/h) reverts instead of clamping.
+  for (const bad of ['0', '99999']) {
+    await page.getByTestId('travel-speed-rail').fill(bad);
+    await page.getByTestId('travel-speed-rail').press('Enter');
+    await expect(page.getByTestId('travel-speed-rail')).toHaveValue('37.3');
+  }
+});
+
+test('manual burg count regenerates with the requested count; transport toggles persist', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto('/');
+  const summary = page.getByTestId('world-summary');
+  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
+  await page.getByTestId('atlas-tab-realms').click();
+  await page.getByTestId('settlement-count-auto').uncheck();
+  const burgs = page.getByTestId('settlement-count-input');
+  await burgs.fill('40');
+  await burgs.press('Enter');
+  await expect(summary).toHaveAttribute('data-settlements', '40', { timeout: 90_000 });
+  await page.getByTestId('transport-tech-airship').uncheck();
+  await expect(summary).toHaveAttribute('data-settlements', '40', { timeout: 90_000 });
+  await page.reload();
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  await page.getByTestId('atlas-tab-realms').click();
+  await expect(page.getByTestId('transport-tech-airship')).not.toBeChecked();
+  await expect(page.getByTestId('settlement-count-input')).toHaveValue('40');
 });
