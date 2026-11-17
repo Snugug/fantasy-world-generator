@@ -426,22 +426,30 @@ export class WorldStudioStore {
     this.tempUnit = unit;
   }
 
+  /** Regenerates the world while keeping the user's current camera when a world is already loaded. */
+  private regenerateKeepingCamera(): void {
+    if (this.summary) {
+      this.pendingInitialCamera = { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom };
+    }
+    this.generate();
+  }
+
   setPolityCount(n: number): void {
     if (this.polityCount === n && this.summary) return;
     this.polityCount = n;
-    this.generate();
+    this.regenerateKeepingCamera();
   }
 
   setSettlementCount(c: SettlementCountParam): void {
     if (this.settlementCount === c && this.summary) return;
     this.settlementCount = c;
-    this.generate();
+    this.regenerateKeepingCamera();
   }
 
   setTransportTech(mode: keyof TransportTechParams, on: boolean): void {
     if (this.transportTech[mode] === on && this.summary) return;
     this.transportTech = { ...this.transportTech, [mode]: on };
-    this.generate();
+    this.regenerateKeepingCamera();
   }
 
   setTravelSpeedKmh(mode: TravelMode, kmh: number): void {
