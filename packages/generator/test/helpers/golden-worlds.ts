@@ -1,7 +1,7 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '../../src/index.js';
 
-/** The six golden worlds: hashed by golden-determinism, measured by the calibration targets. */
+/** The six golden worlds hashed by golden-determinism. Keys and parameters are fixed. */
 export const GOLDEN_WORLDS: Readonly<Record<string, () => WorldState>> = {
   'continents-2026': () => generateWorld({ worldSeed: 2026, template: 'continents' }),
   'archipelago-7': () => generateWorld({ worldSeed: 7, template: 'archipelago' }),
@@ -11,4 +11,18 @@ export const GOLDEN_WORLDS: Readonly<Record<string, () => WorldState>> = {
   'climate-2026-subarctic-minus5': () =>
     recomputeWorldClimate(generateWorld({ worldSeed: 2026 }), { climateBand: 'subarctic', temperatureOffsetC: -5 }),
   'rotate-2026-1': () => rotateWorldState(generateWorld({ worldSeed: 2026 }), 1),
+};
+
+/**
+ * Six worlds with genuinely different road networks, for the calibration targets (design §8). The
+ * golden set carries continents-2026 three times (itself, a climate variant and a rotation), which
+ * share one network, so it is not used for "n of six" targets.
+ */
+export const CALIBRATION_WORLDS: Readonly<Record<string, () => WorldState>> = {
+  'continents-2026': GOLDEN_WORLDS['continents-2026']!,
+  'archipelago-7': GOLDEN_WORLDS['archipelago-7']!,
+  'mediterranean-424242-a4-portrait': GOLDEN_WORLDS['mediterranean-424242-a4-portrait']!,
+  'rescale-2026-6000km': GOLDEN_WORLDS['rescale-2026-6000km']!,
+  'pangea-1': () => generateWorld({ worldSeed: 1, template: 'pangea' }),
+  'shattered-215935': () => generateWorld({ worldSeed: 215935, template: 'shattered' }),
 };
