@@ -474,12 +474,25 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     return true;
   };
 
+  const maxNeighborElev = (c: number): number => {
+    const s = mesh.cellNeighborOffsets[c]!;
+    const e = mesh.cellNeighborOffsets[c + 1]!;
+    let m = cells.elevationMeters[c]!;
+    for (let i = s; i < e; i++) {
+      const ne = cells.elevationMeters[mesh.cellNeighborIds[i]!]!;
+      if (ne > m) m = ne;
+    }
+    return m;
+  };
+
   while (polities.length < targetCapitals) {
     let placed = false;
     if (polities.length % 3 === 1) {
       for (const c of candidates) {
         if (
           !isCoastalLandCell(state, c) &&
+          cells.elevationMeters[c]! <= 350 &&
+          maxNeighborElev(c) <= 500 &&
           scores[c]! >= 0.95 &&
           tryPlaceCapital(c, capSpacing, true)
         ) {
@@ -805,7 +818,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       return Math.max(0, 1 - dCent / (politySpanMeters * 0.45)) * 0.32;
     };
 
-    const inlandCands = pSetts
+    const inlandAll = pSetts
       .filter(
         (s) =>
           !s.pinned &&
@@ -817,30 +830,44 @@ export function generateSettlementsAndPolities(state: WorldState): void {
         const sx =
           scores[x.cellId]! +
           Math.min(0.35, cells.runoffFlux[x.cellId]! / 24) -
-          (cells.elevationMeters[x.cellId]! > 650 ? 0.15 : 0) +
+          (cells.elevationMeters[x.cellId]! > 500 ? 0.25 : 0) +
           heartlandBonus(x);
         const sy =
           scores[y.cellId]! +
           Math.min(0.35, cells.runoffFlux[y.cellId]! / 24) -
-          (cells.elevationMeters[y.cellId]! > 650 ? 0.15 : 0) +
+          (cells.elevationMeters[y.cellId]! > 500 ? 0.25 : 0) +
           heartlandBonus(y);
         return sy - sx || x.id - y.id;
       });
+    const lowlandInland = inlandAll.filter(
+      (s) => cells.elevationMeters[s.cellId]! <= 380 && maxNeighborElev(s.cellId) <= 560,
+    );
+    const uplandFallback = inlandAll.filter(
+      (s) => !(cells.elevationMeters[s.cellId]! <= 380 && maxNeighborElev(s.cellId) <= 560),
+    );
 
     const targetSep = Math.max(baseTownSpacing * 1.15, politySpanMeters * 0.22);
-    for (const spacingMult of [1.0, 0.68, 0.42]) {
-      const minSep = targetSep * spacingMult;
-      for (const cand of inlandCands) {
-        if (provCount >= desiredTotalProv) break;
-        if (cand.administrativeTier === 'provincial') continue;
-        const tooClose = existingMajor.some(
-          (m) => haversineMeters(cand.lon, cand.lat, m.lon, m.lat, meta.planetRadiusMeters) < minSep,
-        );
-        if (tooClose) continue;
-        cand.administrativeTier = 'provincial';
-        existingMajor.push(cand);
-        provCount++;
+    const promoteFromPool = (pool: Settlement[], limit: number): void => {
+      for (const spacingMult of [1.0, 0.68, 0.42]) {
+        const minSep = targetSep * spacingMult;
+        for (const cand of pool) {
+          if (provCount >= limit) break;
+          if (cand.administrativeTier === 'provincial') continue;
+          const tooClose = existingMajor.some(
+            (m) =>
+              haversineMeters(cand.lon, cand.lat, m.lon, m.lat, meta.planetRadiusMeters) < minSep,
+          );
+          if (tooClose) continue;
+          cand.administrativeTier = 'provincial';
+          existingMajor.push(cand);
+          provCount++;
+        }
       }
+    };
+    promoteFromPool(lowlandInland, desiredTotalProv);
+    const minFallbackProv = Math.min(2, desiredTotalProv);
+    if (provCount < minFallbackProv) {
+      promoteFromPool(uplandFallback, minFallbackProv);
     }
   }
 

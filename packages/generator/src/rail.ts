@@ -225,10 +225,12 @@ export function computeSettlementCommodityProfiles(
 
   for (const [, pList] of byPolity.entries()) {
     if (pList.length < 2) continue;
+    const townPool = pList.filter((s) => s.administrativeTier !== 'none');
+    const pool = townPool.length >= 2 ? townPool : pList;
     let bestG: SettlementCommodityProfile | null = null;
     let bestT: SettlementCommodityProfile | null = null;
     let bestM: SettlementCommodityProfile | null = null;
-    for (const s of pList) {
+    for (const s of pool) {
       const p = profiles.get(s.id)!;
       if (p.grainScore >= 0.44 && (!bestG || p.grainScore > bestG.grainScore)) bestG = p;
       if (p.timberScore >= 0.44 && (!bestT || p.timberScore > bestT.timberScore)) bestT = p;
@@ -242,16 +244,18 @@ export function computeSettlementCommodityProfiles(
   // Continental-level top grain, lumber, and mining producers on major landmasses
   for (const [, cList] of byComp.entries()) {
     if (cList.length < 3) continue;
+    const cTownPool = cList.filter((s) => s.administrativeTier !== 'none');
+    const cPool = cTownPool.length >= 3 ? cTownPool : cList;
     const topK = cList.length >= 12 ? 2 : 1;
-    const gSorted = [...cList]
+    const gSorted = [...cPool]
       .map((s) => profiles.get(s.id)!)
       .filter((p) => p.grainScore >= 0.48)
       .sort((a, b) => b.grainScore - a.grainScore);
-    const tSorted = [...cList]
+    const tSorted = [...cPool]
       .map((s) => profiles.get(s.id)!)
       .filter((p) => p.timberScore >= 0.48)
       .sort((a, b) => b.timberScore - a.timberScore);
-    const mSorted = [...cList]
+    const mSorted = [...cPool]
       .map((s) => profiles.get(s.id)!)
       .filter((p) => p.miningScore >= 0.46)
       .sort((a, b) => b.miningScore - a.miningScore);

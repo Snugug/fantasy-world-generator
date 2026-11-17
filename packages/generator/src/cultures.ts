@@ -236,12 +236,12 @@ export function scoreCellHabitability(state: WorldState, c: number): number {
       maxRelief = Math.max(maxRelief, Math.abs(elev - Math.max(0, nbElev)));
     }
     const maxDrop = elev - (Number.isFinite(minNbElev) ? minNbElev : 0);
-    if (higherCount === 0 && maxDrop >= 65) {
-      elevScore *= 0.22;
-    } else if (higherCount <= 1 && maxDrop >= 95) {
-      elevScore *= 0.42;
-    } else if (maxRelief > 300 || maxNbElev >= 820) {
-      elevScore *= 0.55;
+    if (higherCount === 0 && maxDrop >= 60) {
+      elevScore *= 0.14;
+    } else if (higherCount <= 1 && maxDrop >= 90) {
+      elevScore *= 0.28;
+    } else if (maxRelief > 260 || maxNbElev >= 760 || elev >= 620) {
+      elevScore *= 0.34;
     }
   }
 

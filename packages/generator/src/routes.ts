@@ -342,6 +342,7 @@ interface RouteSpatialCache {
   deepDry: Uint8Array;
   isCoastalLand: Uint8Array;
   peakClass: Uint8Array;
+  cellVisualElev: Float32Array;
   halfEdgeDistMeters: Float32Array;
   halfEdgeEffElev: Float32Array;
 }
@@ -362,6 +363,7 @@ function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
   const dry1Ring = new Uint8Array(n);
   const isCoastalLand = new Uint8Array(n);
   const peakClass = new Uint8Array(n);
+  const cellVisualElev = new Float32Array(n);
   const halfEdgeDistMeters = new Float32Array(mesh.cellNeighborIds.length);
   for (let c = 0; c < n; c++) {
     const lonC = mesh.cellLon[c]!;
@@ -385,6 +387,7 @@ function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
       let drySum = 0;
       let dryCnt = 0;
       let minDryNbElev = Infinity;
+      let maxDryNbElev = Math.max(0, elev);
       for (let i = s; i < e; i++) {
         const nb = mesh.cellNeighborIds[i]!;
         if (cells.waterbodyId[nb] === 0) {
@@ -396,8 +399,10 @@ function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
           drySum += nbElev;
           dryCnt++;
           if (nbElev < minDryNbElev) minDryNbElev = nbElev;
+          if (nbElev > maxDryNbElev) maxDryNbElev = nbElev;
         }
       }
+      cellVisualElev[c] = Math.max(elev, elev * 0.82 + maxDryNbElev * 0.18);
       if (elev >= 500) {
         const meanNbElev = dryCnt > 0 ? drySum / dryCnt : 0;
         const maxDrop = elev - (Number.isFinite(minDryNbElev) ? minDryNbElev : 0);
@@ -438,13 +443,13 @@ function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
   const halfEdgeEffElev = new Float32Array(mesh.cellNeighborIds.length);
   for (let c = 0; c < n; c++) {
     if (!isDryLandCell(state, c)) continue;
-    const elevC = Math.max(0, cells.elevationMeters[c]!);
+    const visC = cellVisualElev[c]!;
     const s = mesh.cellNeighborOffsets[c]!;
     const e = mesh.cellNeighborOffsets[c + 1]!;
     for (let i = s; i < e; i++) {
       const nb = mesh.cellNeighborIds[i]!;
       if (!isDryLandCell(state, nb)) continue;
-      const baseE = Math.max(elevC, cells.elevationMeters[nb]!);
+      const baseE = Math.max(visC, cellVisualElev[nb]!);
       let maxFlank = baseE;
       let minFlank = baseE;
       const sNb = mesh.cellNeighborOffsets[nb]!;
@@ -464,7 +469,7 @@ function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
         if (wElev > maxFlank) maxFlank = wElev;
         if (wElev < minFlank) minFlank = wElev;
       }
-      halfEdgeEffElev[i] = Math.max(baseE, baseE * 0.62 + maxFlank * 0.26 + minFlank * 0.12);
+      halfEdgeEffElev[i] = Math.max(baseE, baseE * 0.65 + maxFlank * 0.25 + minFlank * 0.1);
     }
   }
 
@@ -503,6 +508,7 @@ function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
     deepDry,
     isCoastalLand,
     peakClass,
+    cellVisualElev,
     halfEdgeDistMeters,
     halfEdgeEffElev,
   };
@@ -1294,6 +1300,7 @@ function findLandPath(
   maxRawMeters: number = Infinity,
   sharedEdgeCostFactor: number = 0.08,
   coastalPenaltyFactor: number = 1.0,
+  isArterialSearch: boolean = false,
 ): { path: number[]; cost: number; rawMeters: number } | null {
   const { meta, mesh, cells } = state;
   if (!isDryLandCell(state, startCell) || !isDryLandCell(state, goalCell)) return null;
@@ -1403,17 +1410,34 @@ function findLandPath(
         const effElev = spatial.halfEdgeEffElev[i]!;
         const nbBiome = BIOMES[cells.biomeId[nb]!]!;
         const biomePenalty = nbBiome === 'ice' ? 40.0 : nbBiome === 'alpine' ? 5.0 : 1.0;
-        const elevPenalty =
-          effElev <= 460
+        const elevPenalty = isArterialSearch
+          ? effElev <= 220
             ? 1.0
-            : effElev <= 920
-              ? 1.0 + Math.pow((effElev - 460) / 300, 1.65) * 1.65
-              : effElev <= 1500
-                ? 4.34 + Math.pow((effElev - 920) / 260, 1.85) * 3.4
-                : 19.3 + Math.pow((effElev - 1500) / 240, 2.1) * 7.0;
+            : effElev <= 420
+              ? 1.0 + Math.pow((effElev - 220) / 200, 1.5) * 2.5
+              : effElev <= 780
+                ? 3.5 + Math.pow((effElev - 420) / 200, 1.85) * 7.5
+                : 26.0 + Math.pow((effElev - 780) / 200, 2.1) * 14.0
+          : effElev <= 250
+            ? 1.0
+            : effElev <= 480
+              ? 1.0 + Math.pow((effElev - 250) / 230, 1.55) * 1.4
+              : effElev <= 900
+                ? 2.4 + Math.pow((effElev - 480) / 240, 1.8) * 3.8
+                : 13.0 + Math.pow((effElev - 900) / 240, 2.0) * 8.0;
         const pClass = nb === goalCell ? 0 : spatial.peakClass[nb]!;
         const summitPenalty =
-          pClass === 4 ? 7.5 : pClass === 3 ? 3.1 : pClass === 1 ? 0.86 : 1.0;
+          pClass === 4
+            ? isArterialSearch
+              ? 18.0
+              : 8.5
+            : pClass === 3
+              ? isArterialSearch
+                ? 8.0
+                : 3.4
+              : pClass === 1
+                ? 0.86
+                : 1.0;
         const slopePenalty = slope <= 0.008 ? 1 + slope * 40 : 1.32 + (slope - 0.008) * 175;
         const riverPenalty = cells.runoffFlux[nb]! > riverThreshold ? 2.6 : 1.0;
         const borderPenalty =
@@ -2106,14 +2130,22 @@ export function generateRoutes(state: WorldState): void {
 
   const inspectPathTerrain = (
     path: ReadonlyArray<number>,
-  ): { maxElev: number; excessClimb: number; summitHits: number } => {
+  ): {
+    maxElev: number;
+    maxRawCellElev: number;
+    excessClimb: number;
+    summitHits: number;
+    ridgeHits: number;
+  } => {
     const baseElev = Math.max(
       0,
       cells.elevationMeters[path[0]!]!,
       cells.elevationMeters[path[path.length - 1]!]!,
     );
     let maxElev = baseElev;
+    let maxRawCellElev = baseElev;
     let summitHits = 0;
+    let ridgeHits = 0;
 
     for (let k = 0; k < path.length - 1; k++) {
       const u = path[k]!;
@@ -2132,19 +2164,27 @@ export function generateRoutes(state: WorldState): void {
     for (let idx = 1; idx < path.length - 1; idx++) {
       const c = path[idx]!;
       const el = cells.elevationMeters[c]!;
+      const visEl = routeSpatial.cellVisualElev[c]!;
+      if (el > maxRawCellElev) maxRawCellElev = el;
       if (el > maxElev) maxElev = el;
+      if (visEl > maxElev) maxElev = visEl;
       if (!settlementCells.has(c)) {
         const pc = routeSpatial.peakClass[c]!;
         if (pc === 4 || (pc === 3 && el >= 780)) {
           summitHits++;
+        }
+        if (pc >= 3 || el > 430) {
+          ridgeHits++;
         }
       }
     }
 
     return {
       maxElev,
+      maxRawCellElev,
       excessClimb: Math.max(0, maxElev - baseElev),
       summitHits,
+      ridgeHits,
     };
   };
 
@@ -2160,6 +2200,7 @@ export function generateRoutes(state: WorldState): void {
     allowSummitCross: boolean = false,
     coastalPenaltyFactor: number = 1.0,
     maxAbsElevMeters: number = Infinity,
+    isArterialSearch: boolean = false,
   ): { path: number[]; cost: number; rawMeters: number } | null => {
     let found = findLandPath(
       state,
@@ -2175,6 +2216,7 @@ export function generateRoutes(state: WorldState): void {
       dist * maxRawStretch,
       0.65,
       coastalPenaltyFactor,
+      isArterialSearch,
     );
     if (
       preferredPolityId > 0 &&
@@ -2194,6 +2236,7 @@ export function generateRoutes(state: WorldState): void {
         dist * maxRawStretch,
         0.65,
         coastalPenaltyFactor,
+        isArterialSearch,
       );
       if (alt && (!found || alt.rawMeters < found.rawMeters)) {
         found = alt;
@@ -2329,6 +2372,12 @@ export function generateRoutes(state: WorldState): void {
       settlementsByPolity.set(s.polityId, list);
     }
 
+    const ARTERIAL_COAST_PENALTY = 1.18;
+    const isLowlandArterialEligible = (s: Settlement): boolean =>
+      s.administrativeTier !== 'none' &&
+      cells.elevationMeters[s.cellId]! <= 360 &&
+      routeSpatial.cellVisualElev[s.cellId]! <= 430;
+
     const polityArterialHubs = new Map<number, Settlement[]>();
     for (const [pid, pSetts] of settlementsByPolity.entries()) {
       const cap = pSetts.find((s) => s.administrativeTier === 'capital');
@@ -2371,16 +2420,26 @@ export function generateRoutes(state: WorldState): void {
         return Math.max(0, 1 - dCent / (politySpanMeters * 0.45)) * 0.4;
       };
 
-      const inlandPool = pSetts
-        .filter((s) => s.id !== anchor!.id && routeSpatial.isCoastalLand[s.cellId] === 0)
+      const nonAnchor = pSetts.filter((s) => s.id !== anchor!.id);
+      const lowlandEligible = nonAnchor.filter((s) => isLowlandArterialEligible(s));
+      const fallbackPool = nonAnchor
+        .filter((s) => s.administrativeTier !== 'none')
+        .sort(
+          (x, y) =>
+            cells.elevationMeters[x.cellId]! - cells.elevationMeters[y.cellId]! || x.id - y.id,
+        );
+      const eligiblePool = lowlandEligible.length >= 2 ? lowlandEligible : fallbackPool;
+
+      const inlandPool = eligiblePool
+        .filter((s) => routeSpatial.isCoastalLand[s.cellId] === 0)
         .sort(
           (x, y) =>
             scoreUrbanImportance(y) +
             centralityScore(y) -
             (scoreUrbanImportance(x) + centralityScore(x)) || x.id - y.id,
         );
-      const coastalPool = pSetts
-        .filter((s) => s.id !== anchor!.id && routeSpatial.isCoastalLand[s.cellId] === 1)
+      const coastalPool = eligiblePool
+        .filter((s) => routeSpatial.isCoastalLand[s.cellId] === 1)
         .sort((x, y) => scoreUrbanImportance(y) - scoreUrbanImportance(x) || x.id - y.id);
 
       const domesticHubs: Settlement[] = [];
@@ -2427,10 +2486,9 @@ export function generateRoutes(state: WorldState): void {
         (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown === true,
       ).length;
       if (existingStrategicCount < 2) {
-        const strategicExtras = pSetts
+        const strategicExtras = eligiblePool
           .filter(
             (s) =>
-              s.id !== anchor!.id &&
               !chosenIds.has(s.id) &&
               commodityProfiles.get(s.id)?.isStrategicCommodityTown === true,
           )
@@ -2458,7 +2516,9 @@ export function generateRoutes(state: WorldState): void {
         if (nearest) domesticHubs.push(nearest.s);
       }
 
-      // Connect [anchor, ...domesticHubs] via Capital-Rooted Domestic Arterial Tree
+      const polityPavedElevCap = Math.max(450, routeSpatial.cellVisualElev[anchor.cellId]! + 160);
+
+      // Connect [anchor, ...domesticHubs] via Capital-Rooted Lowland/Valley Arterial Tree
       const linkedHubs: Settlement[] = [anchor];
       const unlinked = new Set<Settlement>(domesticHubs);
       let hubGuard = 0;
@@ -2486,7 +2546,7 @@ export function generateRoutes(state: WorldState): void {
           continue;
         }
         const firstSpoke = linkedHubs.length === 1 && !arterialNodes.has(anchor.cellId);
-        const spokeMaxRaw = firstSpoke ? Infinity : dist * 2.85;
+        const spokeMaxRaw = firstSpoke ? Infinity : dist * 3.4;
         const spokeSharedFactor = firstSpoke ? 0.08 : 0.25;
         let found = findLandPath(
           state,
@@ -2501,9 +2561,10 @@ export function generateRoutes(state: WorldState): void {
           routeScratch,
           spokeMaxRaw,
           spokeSharedFactor,
-          2.25,
+          ARTERIAL_COAST_PENALTY,
+          true,
         );
-        if (!found || found.rawMeters > dist * 2.9) {
+        if (!found || found.rawMeters > dist * 3.45) {
           const alt = findLandPath(
             state,
             src.cellId,
@@ -2517,21 +2578,27 @@ export function generateRoutes(state: WorldState): void {
             routeScratch,
             spokeMaxRaw,
             spokeSharedFactor,
-            2.25,
+            ARTERIAL_COAST_PENALTY,
+            true,
           );
           if (alt && (!found || alt.rawMeters < found.rawMeters)) {
             found = alt;
           }
         }
         if (found && found.path.length >= 2) {
-          registerLandCorridor(found.path, 'arterial');
-          linkedHubs.push(dst);
-          for (const cid of found.path) {
-            const onPath = settlementByCell.get(cid);
-            if (onPath && unlinked.has(onPath)) {
-              unlinked.delete(onPath);
-              linkedHubs.push(onPath);
+          const terr = inspectPathTerrain(found.path);
+          if (terr.maxElev <= polityPavedElevCap && terr.summitHits === 0) {
+            registerLandCorridor(found.path, 'arterial');
+            linkedHubs.push(dst);
+            for (const cid of found.path) {
+              const onPath = settlementByCell.get(cid);
+              if (onPath && unlinked.has(onPath)) {
+                unlinked.delete(onPath);
+                linkedHubs.push(onPath);
+              }
             }
+          } else {
+            registerLandCorridor(found.path, 'secondary');
           }
         }
       }
@@ -2558,12 +2625,14 @@ export function generateRoutes(state: WorldState): void {
             b.cellId,
             dist,
             pid,
-            4.6,
-            2.25,
-            2.25,
-            560,
+            4.8,
+            2.6,
+            2.6,
+            260,
             false,
-            2.25,
+            ARTERIAL_COAST_PENALTY,
+            polityPavedElevCap,
+            true,
           );
           if (found) {
             registerLandCorridor(found.path, 'arterial');
@@ -2597,6 +2666,10 @@ export function generateRoutes(state: WorldState): void {
           0,
           Infinity,
           routeScratch,
+          Infinity,
+          0.08,
+          ARTERIAL_COAST_PENALTY,
+          true,
         );
         if (found && found.path.length >= 2) {
           registerLandCorridor(found.path, 'arterial');
@@ -2609,7 +2682,12 @@ export function generateRoutes(state: WorldState): void {
     const seenGroupPids = new Set<number>();
     for (const [pid, hubs] of polityArterialHubs.entries()) {
       if (hubs.length === 0) continue;
-      polityGroups.push({ pid, root: hubs[0]!, hubs });
+      const lowHubs = hubs.filter((h) => cells.elevationMeters[h.cellId]! <= 380);
+      polityGroups.push({
+        pid,
+        root: hubs[0]!,
+        hubs: lowHubs.length > 0 ? lowHubs : [hubs[0]!],
+      });
       seenGroupPids.add(pid);
     }
     if (compCapitals.length >= 1) {
@@ -2617,7 +2695,12 @@ export function generateRoutes(state: WorldState): void {
         if (seenGroupPids.has(pid)) continue;
         const provs = pSetts.filter((s) => tierRank(s.administrativeTier) >= 2);
         if (provs.length === 0) continue;
-        polityGroups.push({ pid, root: provs[0]!, hubs: provs.slice(0, 3) });
+        const lowProvs = provs.filter((h) => cells.elevationMeters[h.cellId]! <= 380);
+        polityGroups.push({
+          pid,
+          root: provs[0]!,
+          hubs: (lowProvs.length > 0 ? lowProvs : provs).slice(0, 3),
+        });
         seenGroupPids.add(pid);
       }
     }
@@ -2626,13 +2709,13 @@ export function generateRoutes(state: WorldState): void {
       const inTreePids = new Set<number>([polityGroups[0]!.pid]);
       let trunkGuard = 0;
       while (inTreePids.size < polityGroups.length && trunkGuard++ < polityGroups.length + 4) {
-        let bestPair: {
+        const bridgeCands: Array<{
           src: Settlement;
           dst: Settlement;
           dstPid: number;
           dist: number;
           score: number;
-        } | null = null;
+        }> = [];
         for (const gOut of polityGroups) {
           if (inTreePids.has(gOut.pid)) continue;
           for (const gIn of polityGroups) {
@@ -2653,36 +2736,77 @@ export function generateRoutes(state: WorldState): void {
                   routeSpatial.isCoastalLand[src.cellId] === 0 &&
                   routeSpatial.isCoastalLand[dst.cellId] === 0;
                 const score = d * (bothCoast ? 1.65 : bothInland ? 0.8 : 0.95);
-                if (!bestPair || score < bestPair.score) {
-                  bestPair = { src, dst, dstPid: gOut.pid, dist: d, score };
-                }
+                bridgeCands.push({ src, dst, dstPid: gOut.pid, dist: d, score });
               }
             }
           }
         }
-        if (!bestPair) break;
-        const { src, dst, dstPid, dist } = bestPair;
-        inTreePids.add(dstPid);
-        if (shortestEdgeSetMeters(src.cellId, dst.cellId, arterialEdges, dist * 1.65) <= dist * 1.65) {
+        bridgeCands.sort((x, y) => x.score - y.score);
+        if (bridgeCands.length === 0) break;
+
+        let bestBridge: {
+          src: Settlement;
+          dst: Settlement;
+          dstPid: number;
+          found: NonNullable<ReturnType<typeof findLandPath>>;
+        } | null = null;
+        let bestBridgeCost = Infinity;
+        let connectedShortcutPid: number | null = null;
+
+        for (const cand of bridgeCands.slice(0, 6)) {
+          if (
+            shortestEdgeSetMeters(
+              cand.src.cellId,
+              cand.dst.cellId,
+              arterialEdges,
+              cand.dist * 1.65,
+            ) <=
+            cand.dist * 1.65
+          ) {
+            connectedShortcutPid = cand.dstPid;
+            break;
+          }
+          const found = findLandPath(
+            state,
+            cand.src.cellId,
+            cand.dst.cellId,
+            roadGraph,
+            settlementCells,
+            settlementByCell,
+            riverThreshold,
+            0,
+            bestBridgeCost,
+            routeScratch,
+            Infinity,
+            0.22,
+            ARTERIAL_COAST_PENALTY,
+            true,
+          );
+          if (found && found.path.length >= 2 && found.cost < bestBridgeCost) {
+            bestBridgeCost = found.cost;
+            bestBridge = { src: cand.src, dst: cand.dst, dstPid: cand.dstPid, found };
+          }
+        }
+
+        if (connectedShortcutPid !== null) {
+          inTreePids.add(connectedShortcutPid);
           continue;
         }
-        const found = findLandPath(
-          state,
-          src.cellId,
-          dst.cellId,
-          roadGraph,
-          settlementCells,
-          settlementByCell,
-          riverThreshold,
-          0,
-          Infinity,
-          routeScratch,
-          Infinity,
-          0.22,
-          2.25,
+        if (!bestBridge) {
+          inTreePids.add(bridgeCands[0]!.dstPid);
+          continue;
+        }
+        inTreePids.add(bestBridge.dstPid);
+        const terr = inspectPathTerrain(bestBridge.found.path);
+        const bridgeCap = Math.max(
+          460,
+          routeSpatial.cellVisualElev[bestBridge.src.cellId]! + 160,
+          routeSpatial.cellVisualElev[bestBridge.dst.cellId]! + 160,
         );
-        if (found && found.path.length >= 2) {
-          registerLandCorridor(found.path, 'arterial');
+        if (terr.maxElev <= bridgeCap && terr.summitHits === 0) {
+          registerLandCorridor(bestBridge.found.path, 'arterial');
+        } else {
+          registerLandCorridor(bestBridge.found.path, 'secondary');
         }
       }
 
@@ -2753,12 +2877,14 @@ export function generateRoutes(state: WorldState): void {
           chosen.hB.cellId,
           chosen.dist,
           0,
-          5.0,
-          2.35,
+          4.8,
+          2.6,
           undefined,
-          680,
+          260,
           false,
-          2.25,
+          ARTERIAL_COAST_PENALTY,
+          450,
+          true,
         );
         if (found) {
           registerLandCorridor(found.path, 'arterial');
@@ -3104,7 +3230,9 @@ export function generateRoutes(state: WorldState): void {
       b: Settlement,
       corridorTier: CorridorTier,
     ): LandRouteSurface => {
-      let maxElev = 0;
+      let maxCellElev = 0;
+      let maxVisElev = 0;
+      let peakOrRidgeHits = 0;
       let hasAlpine = false;
       let hasIce = false;
       let arterialCount = 0;
@@ -3114,12 +3242,31 @@ export function generateRoutes(state: WorldState): void {
       for (let i = 0; i < subCells.length; i++) {
         const c = subCells[i]!;
         const el = cells.elevationMeters[c]!;
-        if (el > maxElev) maxElev = el;
+        const visEl = routeSpatial.cellVisualElev[c]!;
+        if (el > maxCellElev) maxCellElev = el;
+        if (visEl > maxVisElev) maxVisElev = visEl;
+        if (
+          i > 0 &&
+          i < subCells.length - 1 &&
+          !settlementCells.has(c) &&
+          routeSpatial.peakClass[c]! >= 3
+        ) {
+          peakOrRidgeHits++;
+        }
         const biome = BIOMES[cells.biomeId[c]!]!;
         if (biome === 'ice') hasIce = true;
         else if (biome === 'alpine') hasAlpine = true;
         if (i < subCells.length - 1) {
           const nb = subCells[i + 1]!;
+          const s = mesh.cellNeighborOffsets[c]!;
+          const e = mesh.cellNeighborOffsets[c + 1]!;
+          for (let ni = s; ni < e; ni++) {
+            if (mesh.cellNeighborIds[ni] === nb) {
+              const effE = routeSpatial.halfEdgeEffElev[ni]!;
+              if (effE > maxVisElev) maxVisElev = effE;
+              break;
+            }
+          }
           const ek = roadEdgeKey(c, nb);
           if (arterialEdges.has(ek)) {
             arterialCount++;
@@ -3136,12 +3283,29 @@ export function generateRoutes(state: WorldState): void {
       const secondaryFrac = secondaryCount / edgeCount;
       const collectorFrac = localCollectorCount / edgeCount;
 
-      if (corridorTier === 'arterial' && !hasIce && maxElev <= 2050 && arterialFrac >= 0.7) {
+      const endpointCapElev = Math.max(
+        a.administrativeTier === 'capital' ? routeSpatial.cellVisualElev[a.cellId]! : 0,
+        b.administrativeTier === 'capital' ? routeSpatial.cellVisualElev[b.cellId]! : 0,
+      );
+      const maxAllowedPavedVisElev = Math.max(460, endpointCapElev + 160);
+      const maxAllowedPavedCellElev = Math.max(410, endpointCapElev + 130);
+
+      if (
+        corridorTier === 'arterial' &&
+        !hasIce &&
+        !hasAlpine &&
+        peakOrRidgeHits === 0 &&
+        maxCellElev <= maxAllowedPavedCellElev &&
+        maxVisElev <= maxAllowedPavedVisElev &&
+        arterialFrac >= 0.7
+      ) {
         return 'paved-road';
       }
       if (
         !hasIce &&
-        !(hasAlpine && maxElev > 1750) &&
+        !(hasAlpine && maxCellElev > 1750) &&
+        maxVisElev <= 720 &&
+        !(peakOrRidgeHits > 0 && maxCellElev > 550) &&
         (corridorTier === 'arterial' ||
           corridorTier === 'secondary' ||
           secondaryFrac >= 0.55 ||
@@ -3245,18 +3409,31 @@ export function generateRoutes(state: WorldState): void {
       for (const c of r.cellPath) currentPavedCells.add(c);
     };
 
+    const routeMaxVisualElev = (r: Route): number => {
+      let m = 0;
+      for (const c of r.cellPath) {
+        const ve = routeSpatial.cellVisualElev[c]!;
+        if (ve > m) m = ve;
+      }
+      return m;
+    };
+
     for (const cap of orderedSettlements) {
       if (cap.administrativeTier !== 'capital') continue;
       const comp = landComp[cap.cellId]!;
       if (comp < 0 || (settlementsByComp.get(comp)?.length ?? 0) < 2) continue;
       if (currentPavedCells.has(cap.cellId)) continue;
 
-      // BFS along emitted land routes from `cap.id` to nearest paved settlement (or nearest incident non-ice route)
+      // Lowest-elevation path search from `cap.id` to nearest paved settlement (or lowest incident route)
       const prevRoute = new Map<number, Route | null>([[cap.id, null]]);
-      const bfsQ: number[] = [cap.id];
+      const bestKeyMap = new Map<number, number>([[cap.id, 0]]);
+      const capPq = new MinHeap();
+      capPq.push(cap.id, 0);
       let targetSid = -1;
-      for (let qi = 0; qi < bfsQ.length; qi++) {
-        const sid = bfsQ[qi]!;
+      while (capPq.size > 0) {
+        const top = capPq.pop()!;
+        const sid = top.id;
+        if (top.key > (bestKeyMap.get(sid) ?? Infinity) + 1e-6) continue;
         if (sid !== cap.id) {
           const st = settlementByIdLocal.get(sid);
           if (st && currentPavedCells.has(st.cellId)) {
@@ -3264,10 +3441,11 @@ export function generateRoutes(state: WorldState): void {
             break;
           }
         }
+        const curMaxVis = Math.floor(top.key / 100);
+        const curHops = top.key % 100;
         const inc = landRoutesBySettlement.get(sid) ?? [];
         for (const r of inc) {
           const otherId = r.fromSettlementId === sid ? r.toSettlementId : r.fromSettlementId;
-          if (prevRoute.has(otherId)) continue;
           let onIce = false;
           for (const c of r.cellPath) {
             if (BIOMES[cells.biomeId[c]!] === 'ice') {
@@ -3276,8 +3454,13 @@ export function generateRoutes(state: WorldState): void {
             }
           }
           if (onIce) continue;
-          prevRoute.set(otherId, r);
-          bfsQ.push(otherId);
+          const nextMaxVis = Math.max(curMaxVis, Math.round(routeMaxVisualElev(r)));
+          const nextKey = nextMaxVis * 100 + Math.min(99, curHops + 1);
+          if (nextKey < (bestKeyMap.get(otherId) ?? Infinity)) {
+            bestKeyMap.set(otherId, nextKey);
+            prevRoute.set(otherId, r);
+            capPq.push(otherId, nextKey);
+          }
         }
       }
       if (targetSid !== -1) {
@@ -3290,8 +3473,13 @@ export function generateRoutes(state: WorldState): void {
         }
       } else {
         const inc = (landRoutesBySettlement.get(cap.id) ?? [])
-          .slice()
-          .sort((x, y) => x.cellPath.length - y.cellPath.length || x.id - y.id)[0];
+          .filter((r) => r.cellPath.every((c) => BIOMES[cells.biomeId[c]!] !== 'ice'))
+          .sort(
+            (x, y) =>
+              routeMaxVisualElev(x) - routeMaxVisualElev(y) ||
+              x.cellPath.length - y.cellPath.length ||
+              x.id - y.id,
+          )[0];
         if (inc) promoteRouteToPaved(inc);
       }
     }

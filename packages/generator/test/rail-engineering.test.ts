@@ -619,6 +619,45 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       }
     }
     expect(trailSummitCrossings).toBe(0);
+
+    // 10. King's Paved Highways stay in valleys and plains (never climbing mountain crests/peaks)
+    for (const r of pavedRoutes) {
+      const sa = settlementById.get(r.fromSettlementId)!;
+      const sb = settlementById.get(r.toSettlementId)!;
+      const hasHighlandCapital =
+        (sa.administrativeTier === 'capital' && world.cells.elevationMeters[sa.cellId]! > 380) ||
+        (sb.administrativeTier === 'capital' && world.cells.elevationMeters[sb.cellId]! > 380);
+      if (hasHighlandCapital) continue;
+      for (let k = 0; k < r.cellPath.length; k++) {
+        const cid = r.cellPath[k]!;
+        const el = world.cells.elevationMeters[cid]!;
+        expect(el).toBeLessThanOrEqual(440);
+        if (k > 0 && k < r.cellPath.length - 1 && el >= 500) {
+          const st = world.mesh.cellNeighborOffsets[cid]!;
+          const en = world.mesh.cellNeighborOffsets[cid + 1]!;
+          let higher = 0;
+          let sum = 0;
+          let cnt = 0;
+          let minDry = Infinity;
+          for (let ni = st; ni < en; ni++) {
+            const nb = world.mesh.cellNeighborIds[ni]!;
+            const ne = world.cells.elevationMeters[nb]!;
+            if (ne > el) higher++;
+            if (ne >= 0 && world.cells.waterbodyId[nb] === -1) {
+              sum += ne;
+              cnt++;
+              if (ne < minDry) minDry = ne;
+            }
+          }
+          const meanNb = cnt > 0 ? sum / cnt : 0;
+          const maxDrop = el - (Number.isFinite(minDry) ? minDry : 0);
+          const isPeakOrRidge =
+            (higher === 0 && maxDrop >= 65) ||
+            (higher === 1 && (el > meanNb + 55 || maxDrop >= 110));
+          expect(isPeakOrRidge).toBe(false);
+        }
+      }
+    }
   });
 
   it('produces 100% bit-identical deterministic road, sea, rail, skyway, and teleportation routes across runs', () => {
