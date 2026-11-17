@@ -85,4 +85,4 @@ Edits are never merged. The generator's in-place edits are not bit-exact when co
 ## Slice versions
 
 - `world.settings` v2: `settlementCount` is `number | 'auto'` (default `'auto'`, matching the generator). `migrate(stored, 1)` keeps every v1 field and sets `settlementCount: 'auto'`: v1 could only hold the old fixed default (80), never a user choice.
-- `world.recipe` v2: bumped when the Wave 1 merge changed generator output. A v1 recipe cannot replay to the world it recorded, so it has no migration; it hydrates to `null` and restore generates from `world.settings`. Bump this slice's version again whenever generator output changes for the same inputs.
+- `world.recipe` v3: bumped to v2 when the Wave 1 merge changed generator output, and to v3 when the Wave 2A road economy did. An older recipe cannot replay to the world it recorded, so it has no migration; it hydrates to `null` and restore generates from `world.settings`. Bump this slice's version again whenever generator output changes for the same inputs.
