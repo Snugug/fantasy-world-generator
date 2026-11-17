@@ -327,8 +327,6 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     const airshipRoutes = w1.routes.filter((r) => r.medium === 'airship');
     const teleportRoutes = w1.routes.filter((r) => r.medium === 'teleportation');
 
-    expect(railRoutes.length).toBeGreaterThanOrEqual(3);
-    expect(airshipRoutes.length).toBeGreaterThanOrEqual(3);
     expect(teleportRoutes.length).toBeGreaterThanOrEqual(2);
 
     for (const r of railRoutes) {

@@ -862,6 +862,7 @@ function findEngineeredRailPath(
   relaxedTurnPass: boolean = false,
   allowEmergencyDivide: boolean = false,
   scratch?: RailSearchScratch,
+  blockedCell?: Uint8Array,
 ): EngineeredPathResult | null {
   const { meta, mesh, cells } = state;
   if (startCell === goalCell) return null;
@@ -951,6 +952,7 @@ function findEngineeredRailPath(
     const vd = validDry[he]!;
     if (vd === 0 || vd > maxValidCode) continue;
     const nb = mesh.cellNeighborIds[he]!;
+    if (blockedCell?.[nb] === 1) continue;
     if (railState.violatesStationSector(startCell, nb)) continue;
     if (railState.wouldCrossExisting(he, startCell, nb)) continue;
     if (nb === goalCell && railState.violatesStationSector(goalCell, startCell)) continue;
@@ -1006,6 +1008,7 @@ function findEngineeredRailPath(
       if (stamp[heOut] === gen && closed[heOut]) continue;
       const nb = mesh.cellNeighborIds[heOut]!;
       if (nb === prev) continue;
+      if (blockedCell?.[nb] === 1) continue;
 
       const outShared = railState.builtHalfEdge[heOut] === 1;
 
@@ -1104,6 +1107,7 @@ function findEngineeredRailPath(
       true,
       allowEmergencyDivide,
       activeScratch,
+      blockedCell,
     );
   }
   return null;
@@ -1931,13 +1935,52 @@ function mercPointsToLonLatFloat32(
   return out;
 }
 
+/** Raw goods whose surplus makes a settlement a bulk exporter that attracts a rail spur. */
+const BULK_EXPORT_GOODS = ['grain', 'timber', 'stone', 'ore'] as const;
+/** Share of a landmass's settlements, ranked by bulk surplus, counted as bulk exporters. */
+const BULK_EXPORTER_SHARE = 0.15;
+
+/**
+ * Settlements whose summed positive `surplusDeficit` over grain, timber, stone and ore is above 0
+ * and in the top 15% of their landmass (ranked by that sum, ties by lower id; at least one per
+ * landmass with any exporter). Reads only the state.
+ */
+function bulkExporterIds(state: WorldState, landComp: Int32Array): Set<number> {
+  const byLandmass = new Map<number, Array<{ id: number; tonnes: number }>>();
+  for (const s of state.settlements) {
+    const comp = landComp[s.cellId]!;
+    if (comp < 0) continue;
+    let tonnes = 0;
+    for (const g of BULK_EXPORT_GOODS) tonnes += Math.max(0, s.economy.surplusDeficit[g] ?? 0);
+    let list = byLandmass.get(comp);
+    if (!list) {
+      list = [];
+      byLandmass.set(comp, list);
+    }
+    list.push({ id: s.id, tonnes });
+  }
+  const out = new Set<number>();
+  for (const list of byLandmass.values()) {
+    const quota = Math.max(1, Math.floor(list.length * BULK_EXPORTER_SHARE));
+    const ranked = list.filter((e) => e.tonnes > 0).sort((a, b) => b.tonnes - a.tonnes || a.id - b.id);
+    for (const e of ranked.slice(0, quota)) out.add(e.id);
+  }
+  return out;
+}
+
+/**
+ * Rail follows the roads (design §6.9): a settlement may be a terminal, hub, waystation or spur
+ * end only if it is in `roadComponentOf` (settlement id → road component over unpaved-or-better
+ * land routes), and every emitted route's two ends share a component. Corridors are built per
+ * road component and may not enter another component's settlements or track.
+ */
 export function generateEngineeredRailRoutes(
   state: WorldState,
   orderedSettlements: ReadonlyArray<Settlement>,
   riverThreshold: number,
   startRouteId: number,
   existingPinnedRailRoutes: ReadonlyArray<Route>,
-  pavedRoadSettlementIds?: ReadonlySet<number>,
+  roadComponentOf: ReadonlyMap<number, number>,
   pavedRoadEdges?: ReadonlySet<string>,
 ): Route[] {
   const { meta, mesh, cells } = state;
@@ -1969,25 +2012,30 @@ export function generateEngineeredRailRoutes(
   const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold, pavedRoadEdges);
   const railScratch = createRailSearchScratch(mesh.cellNeighborIds.length);
   const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
+  // Road component that owns each rail cell: -1 none yet, -2 a pinned line no component owns.
+  const railOwner = new Int32Array(mesh.cellCount).fill(-1);
+  const claimRailCells = (path: Iterable<number>, owner: number): void => {
+    for (const c of path) if (railOwner[c] === -1) railOwner[c] = owner;
+  };
   for (const r of existingPinnedRailRoutes) {
     railGraph.addPath(Array.from(r.cellPath));
+    const compA = roadComponentOf.get(r.fromSettlementId);
+    const compB = roadComponentOf.get(r.toSettlementId);
+    claimRailCells(r.cellPath, compA !== undefined && compA === compB ? compA : -2);
   }
 
-  // Strict Transport Hierarchy: an intentional railway terminal / hub / feeder endpoint MUST
-  // already be served by a `'paved-road'` (unpaved/dirt-road towns only get a train station if
-  // they sit as an intermediate waystation directly along a railway between paved-road cities!).
-  const hasPavedFilter = Boolean(pavedRoadSettlementIds && pavedRoadSettlementIds.size >= 2);
-  const isPavedEligible = (s: Settlement): boolean =>
-    !hasPavedFilter || pavedRoadSettlementIds!.has(s.id);
+  // Rail follows the roads: terminals, hubs, waystations and spur ends must be on a road component.
+  const isRoadServed = (s: Settlement): boolean => roadComponentOf.has(s.id);
+  const landComp = computeDryLandComponents(state);
+  const bulkExporters = bulkExporterIds(state, landComp);
+  const isBulkExporter = (s: Settlement): boolean => bulkExporters.has(s.id);
 
   const provincials = orderedSettlements.filter(
-    (s) => s.administrativeTier === 'provincial' && isPavedEligible(s),
+    (s) => s.administrativeTier === 'provincial' && isRoadServed(s),
   );
-  const strategicCommodityTowns = orderedSettlements.filter(
-    (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown === true && isPavedEligible(s),
-  );
+  const bulkExporterTowns = orderedSettlements.filter((s) => isBulkExporter(s) && isRoadServed(s));
   const municipalCandidates = orderedSettlements
-    .filter((s) => s.administrativeTier === 'municipal' && isPavedEligible(s))
+    .filter((s) => s.administrativeTier === 'municipal' && isRoadServed(s))
     .map((s) => {
       const prof = commodityProfiles.get(s.id);
       const commodityBonus = prof
@@ -2006,24 +2054,23 @@ export function generateEngineeredRailRoutes(
     .map((x) => x.s);
 
   const hubIdSet = new Set<number>([
-    ...capitals.filter(isPavedEligible).map((s) => s.id),
+    ...capitals.filter(isRoadServed).map((s) => s.id),
     ...provincials.map((s) => s.id),
-    ...strategicCommodityTowns.map((s) => s.id),
+    ...bulkExporterTowns.map((s) => s.id),
     ...municipalCandidates.map((s) => s.id),
   ]);
   if (hubIdSet.size < 6) {
     for (const s of orderedSettlements) {
       if (hubIdSet.size >= Math.min(6, orderedSettlements.length)) break;
-      if (isPavedEligible(s)) hubIdSet.add(s.id);
+      if (isRoadServed(s)) hubIdSet.add(s.id);
     }
   }
 
-  const landComp = computeDryLandComponents(state);
+  // Hubs grouped by road component: no corridor may join two components.
   const hubsByComp = new Map<number, Settlement[]>();
   for (const s of orderedSettlements) {
     if (!hubIdSet.has(s.id)) continue;
-    const comp = landComp[s.cellId]!;
-    if (comp < 0) continue;
+    const comp = roadComponentOf.get(s.id)!;
     const list = hubsByComp.get(comp) ?? [];
     list.push(s);
     hubsByComp.set(comp, list);
@@ -2036,8 +2083,18 @@ export function generateEngineeredRailRoutes(
     connectedHubIds.add(r.toSettlementId);
   }
 
+  const blocked = new Uint8Array(mesh.cellCount);
   for (const [compId, compHubs] of hubsByComp.entries()) {
     if (compHubs.length < 2) continue;
+
+    // Another component's settlements and track are off limits to this component's corridors.
+    blocked.fill(0);
+    for (const [cell, s] of settlementByCell) {
+      if (roadComponentOf.get(s.id) !== compId) blocked[cell] = 1;
+    }
+    for (const c of railGraph.nodes) {
+      if (railOwner[c] !== -1 && railOwner[c] !== compId) blocked[c] = 1;
+    }
 
     const compCapitals = compHubs.filter((s) => s.administrativeTier === 'capital');
     const trunkTerminals: Settlement[] = [...compCapitals];
@@ -2120,6 +2177,7 @@ export function generateEngineeredRailRoutes(
             false,
             false,
             railScratch,
+            blocked,
           );
           if (res && (!bestRes || res.cost < bestRes.cost)) {
             bestRes = res;
@@ -2141,6 +2199,7 @@ export function generateEngineeredRailRoutes(
               false,
               true,
               railScratch,
+              blocked,
             );
             if (res) {
               bestRes = res;
@@ -2153,6 +2212,7 @@ export function generateEngineeredRailRoutes(
         if (!bestRes || !bestTarget) break;
         const cleanTrunkPath = railGraph.collapseShortBypassChords(bestRes.path, settlementCells);
         railGraph.addPath(cleanTrunkPath);
+        claimRailCells(cleanTrunkPath, compId);
         rawCorridors.push(cleanTrunkPath);
         inTree.add(bestTarget.id);
         markPathSettlements(cleanTrunkPath);
@@ -2221,10 +2281,12 @@ export function generateEngineeredRailRoutes(
             false,
             false,
             railScratch,
+            blocked,
           );
           if (!res) continue;
           const cleanChordPath = railGraph.collapseShortBypassChords(res.path, settlementCells);
           railGraph.addPath(cleanChordPath);
+          claimRailCells(cleanChordPath, compId);
           rawCorridors.push(cleanChordPath);
           markPathSettlements(cleanChordPath);
           chordsAdded++;
@@ -2247,7 +2309,7 @@ export function generateEngineeredRailRoutes(
           const prof = commodityProfiles.get(h.id);
           const econWeight =
             (h.administrativeTier === 'provincial' ? 1.5 : 0.7) +
-            (prof?.isStrategicCommodityTown ? 1.4 : 0) +
+            (isBulkExporter(h) ? 1.4 : 0) +
             (prof?.maritimeScore ?? 0) * 0.6;
           const dist = haversineMeters(cap.lon, cap.lat, h.lon, h.lat, meta.planetRadiusMeters);
           return { h, dist, priority: econWeight / Math.max(40_000, dist) };
@@ -2268,10 +2330,12 @@ export function generateEngineeredRailRoutes(
           false,
           false,
           railScratch,
+          blocked,
         );
         if (!res) continue;
         const cleanSpoke = railGraph.collapseShortBypassChords(res.path, settlementCells);
         railGraph.addPath(cleanSpoke);
+        claimRailCells(cleanSpoke, compId);
         rawCorridors.push(cleanSpoke);
         connectedHubIds.add(h.id);
         connectedHubIds.add(cap.id);
@@ -2280,19 +2344,17 @@ export function generateEngineeredRailRoutes(
       }
     }
 
-    // Tier 3: Strategic Commodity Towns & Regional Feeders (all strictly paved-road cities!)
+    // Tier 3: bulk-exporter spurs & regional feeders (all on this road component)
     const orderedFeeders = [...compHubs].sort((a, b) => {
-      const pa = commodityProfiles.get(a.id)?.isStrategicCommodityTown ? 1 : 0;
-      const pb = commodityProfiles.get(b.id)?.isStrategicCommodityTown ? 1 : 0;
+      const pa = isBulkExporter(a) ? 1 : 0;
+      const pb = isBulkExporter(b) ? 1 : 0;
       if (pb !== pa) return pb - pa;
       const ta = a.administrativeTier === 'provincial' ? 2 : a.administrativeTier === 'municipal' ? 1 : 0;
       const tb = b.administrativeTier === 'provincial' ? 2 : b.administrativeTier === 'municipal' ? 1 : 0;
       return tb - ta || a.id - b.id;
     });
 
-    const strategicCountOnComp = orderedFeeders.filter(
-      (s) => commodityProfiles.get(s.id)?.isStrategicCommodityTown,
-    ).length;
+    const strategicCountOnComp = orderedFeeders.filter(isBulkExporter).length;
     const feederLimit = Math.min(
       9,
       Math.max(3 + Math.min(3, strategicCountOnComp), Math.floor(compHubs.length * 0.48)),
@@ -2307,7 +2369,7 @@ export function generateEngineeredRailRoutes(
       const allActiveStations = orderedSettlements.filter(
         (h) =>
           h.id !== feeder.id &&
-          landComp[h.cellId] === compId &&
+          roadComponentOf.get(h.id) === compId &&
           (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)),
       );
       const anchorCandidates = allActiveStations
@@ -2336,6 +2398,7 @@ export function generateEngineeredRailRoutes(
           false,
           false,
           railScratch,
+          blocked,
         );
         if (res && (!bestFeeder || res.cost < bestFeeder.cost)) {
           bestFeeder = res;
@@ -2347,6 +2410,7 @@ export function generateEngineeredRailRoutes(
           settlementCells,
         );
         railGraph.addPath(cleanFeederPath);
+        claimRailCells(cleanFeederPath, compId);
         rawCorridors.push(cleanFeederPath);
         connectedHubIds.add(feeder.id);
         markAllPathSettlements(cleanFeederPath);
@@ -2779,6 +2843,8 @@ export function generateEngineeredRailRoutes(
     turnoutKey?: string,
   ): void => {
     if (sA.id === sB.id || cellPath.length < 2 || mercPts.length < 2) return;
+    const compA = roadComponentOf.get(sA.id);
+    if (compA === undefined || compA !== roadComponentOf.get(sB.id)) return;
     const lo = Math.min(sA.id, sB.id);
     const hi = Math.max(sA.id, sB.id);
     const key = turnoutKey ? `${lo}:${hi}:${turnoutKey}` : `${lo}:${hi}`;

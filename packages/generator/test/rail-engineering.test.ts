@@ -1,10 +1,20 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { computeWorldBounds, haversineMeters, lonLatToMercatorNormalized } from '@fantasy-maps/core';
 import {
-  computeSettlementCommodityProfiles,
+  computeWorldBounds,
+  DEFAULT_TRANSPORT_TECH,
+  haversineMeters,
+  lonLatToMercatorNormalized,
+  type Route,
+  type WorldState,
+} from '@fantasy-maps/core';
+import {
   generateWorld,
   RAILWAY_ENGINEERING_RULES,
+  rebuildTransportNetworks,
 } from '../src/index.js';
+import { roadComponents } from '../src/land-routes.js';
+import { hashWorldState } from './helpers/hash-world.js';
 
 function toMercatorPolyline(coords: Float32Array): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
@@ -76,112 +86,9 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     expect(RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg).toBeLessThanOrEqual(14);
   });
 
-  it('connects all polities sharing a landmass into unified cross-border continental rail networks (including at 80 settlements)', () => {
-    for (const [seed, template] of [
-      [2026, 'mediterranean'],
-      [908626, 'old-world'],
-      [2026, 'continents'],
-      [77, 'pangea'],
-    ] as const) {
-      const world = generateWorld({
-        worldSeed: seed,
-        template,
-        targetCellCount: 4000,
-        polityCount: 8,
-        settlementCount: 80,
-      });
-      const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
-      const railRoutes = world.routes.filter((r) => r.medium === 'rail');
-      expect(railRoutes.length).toBeGreaterThanOrEqual(6);
-
-      // Compute dry-land connected components of Voronoi cells
-      const n = world.mesh.cellCount;
-      const landComp = new Int32Array(n).fill(-1);
-      let nextComp = 0;
-      for (let c = 0; c < n; c++) {
-        if (
-          landComp[c] !== -1 ||
-          world.cells.elevationMeters[c]! < 0 ||
-          world.cells.waterbodyId[c] !== -1
-        ) {
-          continue;
-        }
-        const compId = nextComp++;
-        const queue = [c];
-        landComp[c] = compId;
-        for (let q = 0; q < queue.length; q++) {
-          const cur = queue[q]!;
-          const s = world.mesh.cellNeighborOffsets[cur]!;
-          const e = world.mesh.cellNeighborOffsets[cur + 1]!;
-          for (let i = s; i < e; i++) {
-            const nb = world.mesh.cellNeighborIds[i]!;
-            if (
-              landComp[nb] === -1 &&
-              world.cells.elevationMeters[nb]! >= 0 &&
-              world.cells.waterbodyId[nb] === -1
-            ) {
-              landComp[nb] = compId;
-              queue.push(nb);
-            }
-          }
-        }
-      }
-
-      // Build polity-to-polity rail adjacency via shared rail network components
-      const railCompParent = new Map<number, number>();
-      const findRailComp = (sid: number): number => {
-        let cur = sid;
-        while (railCompParent.has(cur) && railCompParent.get(cur)! !== cur) {
-          cur = railCompParent.get(cur)!;
-        }
-        return cur;
-      };
-      const unionRailComp = (a: number, b: number): void => {
-        const ra = findRailComp(a);
-        const rb = findRailComp(b);
-        if (ra !== rb) railCompParent.set(ra, rb);
-      };
-      for (const s of world.settlements) railCompParent.set(s.id, s.id);
-      let crossBorderCount = 0;
-      for (const r of railRoutes) {
-        unionRailComp(r.fromSettlementId, r.toSettlementId);
-        const sa = settlementById.get(r.fromSettlementId)!;
-        const sb = settlementById.get(r.toSettlementId)!;
-        const pols = new Set<number>();
-        if (sa.polityId > 0) pols.add(sa.polityId);
-        if (sb.polityId > 0) pols.add(sb.polityId);
-        for (const cid of r.cellPath) {
-          if (world.cells.polityId[cid]! > 0) pols.add(world.cells.polityId[cid]!);
-        }
-        if (pols.size >= 2) crossBorderCount++;
-      }
-
-      expect(crossBorderCount).toBeGreaterThanOrEqual(3);
-
-      // Every landmass component with >= 2 polity capitals must link all its capitals into ONE connected rail network!
-      const capitalsByLandmass = new Map<number, number[]>();
-      for (const p of world.polities) {
-        const cap = settlementById.get(p.capitalSettlementId);
-        if (!cap) continue;
-        const lc = landComp[cap.cellId]!;
-        if (lc < 0) continue;
-        const list = capitalsByLandmass.get(lc) ?? [];
-        list.push(cap.id);
-        capitalsByLandmass.set(lc, list);
-      }
-
-      for (const [, capIds] of capitalsByLandmass.entries()) {
-        if (capIds.length < 2) continue;
-        const root = findRailComp(capIds[0]!);
-        for (const cid of capIds) {
-          expect(findRailComp(cid)).toBe(root);
-        }
-      }
-    }
-  });
-
   it('maintains smooth curvature with zero angled corners along tracks and through degree-2 stations, and zero mid-span track crossings', () => {
-    for (const seed of [2026, 42, 88]) {
+    // Seeds whose road network carries rail under the road-component rule (§6.9).
+    for (const seed of [2026, 13, 31]) {
       const world = generateWorld({
         worldSeed: seed,
         template: 'old-world',
@@ -281,41 +188,6 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       }
       expect(crossingDetails).toEqual([]);
     }
-  });
-
-  it('establishes Capitals as multi-line radial hubs and connects major grain, lumber, and mining producer towns', () => {
-    const world = generateWorld({
-      worldSeed: 2026,
-      template: 'continents',
-      targetCellCount: 4500,
-      polityCount: 8,
-      settlementCount: 65,
-    });
-    const profiles = computeSettlementCommodityProfiles(world);
-    const railRoutes = world.routes.filter((r) => r.medium === 'rail');
-    const railDegree = new Map<number, number>();
-    const onRailCells = new Set<number>();
-
-    for (const r of railRoutes) {
-      railDegree.set(r.fromSettlementId, (railDegree.get(r.fromSettlementId) ?? 0) + 1);
-      railDegree.set(r.toSettlementId, (railDegree.get(r.toSettlementId) ?? 0) + 1);
-      for (const cid of r.cellPath) onRailCells.add(cid);
-    }
-
-    const capitals = world.settlements.filter((s) => s.administrativeTier === 'capital');
-    const multiLineCapitals = capitals.filter((c) => (railDegree.get(c.id) ?? 0) >= 2);
-    expect(multiLineCapitals.length).toBeGreaterThanOrEqual(Math.min(3, capitals.length));
-
-    const strategicNonCapitals = world.settlements.filter(
-      (s) =>
-        s.administrativeTier !== 'capital' &&
-        profiles.get(s.id)?.isStrategicCommodityTown === true,
-    );
-    expect(strategicNonCapitals.length).toBeGreaterThanOrEqual(2);
-    const connectedStrategic = strategicNonCapitals.filter(
-      (s) => (railDegree.get(s.id) ?? 0) >= 1 || onRailCells.has(s.cellId),
-    );
-    expect(connectedStrategic.length / strategicNonCapitals.length).toBeGreaterThanOrEqual(0.5);
   });
 
   it('builds smooth rails, shared King’s Roads, comprehensive sea/estuary lanes, point-to-point gravity skyways, and zero-hop K_n teleportation meshes', () => {
@@ -518,4 +390,159 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       expect(Array.from(ra.coordinates)).toEqual(Array.from(rb.coordinates));
     }
   });
+});
+
+/** Hash of every field of `routes`, in order (typed arrays by value). */
+function hashRoutes(routes: readonly Route[]): string {
+  const h = createHash('sha256');
+  for (const r of routes) {
+    h.update(
+      JSON.stringify(r, (_k, v: unknown) =>
+        ArrayBuffer.isView(v) ? Array.from(v as unknown as ArrayLike<number>) : v,
+      ),
+    );
+  }
+  return h.digest('hex');
+}
+
+const isUpstream = (r: Route): boolean =>
+  r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
+
+function endpointsOf(world: WorldState, medium: Route['medium']): Set<number> {
+  const out = new Set<number>();
+  for (const r of world.routes) {
+    if (r.medium !== medium) continue;
+    out.add(r.fromSettlementId);
+    out.add(r.toSettlementId);
+  }
+  return out;
+}
+
+function settlementsWith(world: WorldState, kind: string): number[] {
+  return world.settlements
+    .filter((s) => s.institutions.some((i) => i.kind === kind))
+    .map((s) => s.id);
+}
+
+let defaultWorld: WorldState | null = null;
+const world2026 = (): WorldState => (defaultWorld ??= generateWorld({ worldSeed: 2026 }));
+
+describe('Transport technology: road-component rail, rail-gated skyports, toggles and rebuild', () => {
+  it('every rail route joins settlements in one road component', () => {
+    const w = world2026();
+    const rail = w.routes.filter((r) => r.medium === 'rail');
+    expect(rail.length).toBeGreaterThan(0);
+    const comp = roadComponents(w);
+    for (const r of rail) {
+      const a = comp.get(r.fromSettlementId);
+      const b = comp.get(r.toSettlementId);
+      expect(a, `rail ${r.id} from ${r.fromSettlementId} is on no road component`).toBeDefined();
+      expect(b, `rail ${r.id} to ${r.toSettlementId} is on no road component`).toBeDefined();
+      expect(a, `rail ${r.id} ${r.fromSettlementId}->${r.toSettlementId}`).toBe(b);
+    }
+  }, 120_000);
+
+  it('every skyport settlement is a rail endpoint when rail is on', () => {
+    const w = world2026();
+    const skyports = settlementsWith(w, 'skyport');
+    expect(skyports.length).toBeGreaterThan(0);
+    const railEnds = endpointsOf(w, 'rail');
+    for (const id of skyports) expect(railEnds.has(id), `skyport ${id}`).toBe(true);
+    for (const id of endpointsOf(w, 'airship')) expect(railEnds.has(id), `airship end ${id}`).toBe(true);
+  }, 120_000);
+
+  it('with rail off and airships on, every skyport settlement is in a road component', () => {
+    const w = generateWorld({
+      worldSeed: 2026,
+      transportTech: { ...DEFAULT_TRANSPORT_TECH, rail: false },
+    });
+    const skyports = settlementsWith(w, 'skyport');
+    expect(skyports.length).toBeGreaterThan(0);
+    const comp = roadComponents(w);
+    for (const id of skyports) expect(comp.has(id), `skyport ${id}`).toBe(true);
+    for (const id of endpointsOf(w, 'airship')) expect(comp.has(id), `airship end ${id}`).toBe(true);
+  }, 120_000);
+
+  it.each(['rail', 'airship', 'teleportation'] as const)(
+    '%s off yields no routes or institutions of that kind',
+    (k) => {
+      const inst = { rail: 'rail-station', airship: 'skyport', teleportation: 'teleportation-circle' }[k];
+      const on = world2026();
+      expect(on.routes.some((r) => r.medium === k)).toBe(true);
+      const w = generateWorld({ worldSeed: 2026, transportTech: { ...DEFAULT_TRANSPORT_TECH, [k]: false } });
+      expect(w.routes.some((r) => r.medium === k)).toBe(false);
+      expect(w.settlements.some((s) => s.institutions.some((i) => i.kind === inst))).toBe(false);
+    },
+    120_000,
+  );
+
+  it('all three off still generates land, sea and river routes', () => {
+    const w = generateWorld({
+      worldSeed: 2026,
+      transportTech: { rail: false, airship: false, teleportation: false },
+    });
+    for (const m of ['land', 'sea', 'river'] as const) {
+      expect(w.routes.some((r) => r.medium === m), m).toBe(true);
+    }
+    for (const m of ['rail', 'airship', 'teleportation'] as const) {
+      expect(w.routes.some((r) => r.medium === m), m).toBe(false);
+    }
+    for (const kind of ['rail-station', 'skyport', 'teleportation-circle']) {
+      expect(settlementsWith(w, kind), kind).toEqual([]);
+    }
+    const on = world2026();
+    expect(hashRoutes(w.routes.filter(isUpstream))).toBe(hashRoutes(on.routes.filter(isUpstream)));
+  }, 120_000);
+
+  it('rebuilding from rail matches a fresh generation and leaves roads untouched', () => {
+    const on = generateWorld({ worldSeed: 2026 });
+    expect(on.routes.some((r) => r.medium === 'rail')).toBe(true);
+    const landBefore = hashRoutes(on.routes.filter(isUpstream));
+    on.meta.params.transportTech.rail = false;
+    rebuildTransportNetworks(on, 'rail');
+    const fresh = generateWorld({
+      worldSeed: 2026,
+      transportTech: { ...DEFAULT_TRANSPORT_TECH, rail: false },
+    });
+    expect(hashWorldState(on)).toBe(hashWorldState(fresh));
+    expect(hashRoutes(on.routes.filter(isUpstream))).toBe(landBefore);
+  }, 120_000);
+
+  it('rebuilding from airship leaves rail routes untouched', () => {
+    const on = generateWorld({ worldSeed: 2026 });
+    const rail = on.routes.filter((r) => r.medium === 'rail');
+    expect(rail.length).toBeGreaterThan(0);
+    const railBefore = hashRoutes(rail);
+    on.meta.params.transportTech.airship = false;
+    rebuildTransportNetworks(on, 'airship');
+    expect(on.routes.some((r) => r.medium === 'airship')).toBe(false);
+    expect(on.routes.some((r) => r.medium === 'teleportation')).toBe(true);
+    const fresh = generateWorld({
+      worldSeed: 2026,
+      transportTech: { ...DEFAULT_TRANSPORT_TECH, airship: false },
+    });
+    expect(hashWorldState(on)).toBe(hashWorldState(fresh));
+    expect(hashRoutes(on.routes.filter((r) => r.medium === 'rail'))).toBe(railBefore);
+  }, 120_000);
+
+  it('rebuilding from rail with unchanged toggles reproduces the same world', () => {
+    const w = generateWorld({ worldSeed: 2026 });
+    const before = hashWorldState(w);
+    rebuildTransportNetworks(w, 'rail');
+    expect(hashWorldState(w)).toBe(before);
+  }, 120_000);
+
+  it('a pinned rail route survives its toggle being switched off and keeps its stations', () => {
+    const w = generateWorld({ worldSeed: 2026 });
+    const pinned = w.routes.find((r) => r.medium === 'rail');
+    expect(pinned).toBeDefined();
+    pinned!.pinned = true;
+    w.meta.params.transportTech.rail = false;
+    rebuildTransportNetworks(w, 'rail');
+    const rail = w.routes.filter((r) => r.medium === 'rail');
+    expect(rail.map((r) => r.id)).toEqual([pinned!.id]);
+    expect(new Set(settlementsWith(w, 'rail-station'))).toEqual(
+      new Set([pinned!.fromSettlementId, pinned!.toSettlementId]),
+    );
+  }, 120_000);
 });

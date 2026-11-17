@@ -1,0 +1,460 @@
+import {
+  DEFAULT_TRANSPORT_TECH,
+  haversineMeters,
+  lonLatToMercatorNormalized,
+  mercatorNormalizedToLonLat,
+  type GeoBounds,
+  type Polity,
+  type Route,
+  type Settlement,
+  type TransportTechParams,
+  type WorldState,
+} from '@fantasy-maps/core';
+import { roadComponents } from './land-routes.js';
+import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes } from './rail.js';
+import { computeDryLandComponents, riverThresholdFor, roadEdgeKey } from './road-graph.js';
+
+/** The networks above the roads, in dependency order (design §6.9). */
+export type TransportNetwork = 'rail' | 'airship' | 'teleportation';
+
+export const TRANSPORT_NETWORK_ORDER: readonly TransportNetwork[] = ['rail', 'airship', 'teleportation'];
+
+interface CityMetrics {
+  estPop: number;
+  estWealth: number;
+  mass: number;
+}
+
+/** Everything the three network stages read, derived from the state and the land/water routes. */
+interface TransportContext {
+  tech: TransportTechParams;
+  orderedSettlements: Settlement[];
+  landComp: Int32Array;
+  /** Settlement id → road component over unpaved-or-better land routes. */
+  roadComponentOf: Map<number, number>;
+  diagMeters: number;
+  cityMetrics: Map<number, CityMetrics>;
+  nextRouteId: number;
+}
+
+const pairKey = (idA: number, idB: number): string =>
+  `${Math.min(idA, idB)}-${Math.max(idA, idB)}`;
+
+function pairsOf(routes: readonly Route[], medium: Route['medium']): Set<string> {
+  const out = new Set<string>();
+  for (const r of routes) if (r.medium === medium) out.add(pairKey(r.fromSettlementId, r.toSettlementId));
+  return out;
+}
+
+function endpointsOf(routes: readonly Route[], medium: Route['medium']): Set<number> {
+  const out = new Set<number>();
+  for (const r of routes) {
+    if (r.medium !== medium) continue;
+    out.add(r.fromSettlementId);
+    out.add(r.toSettlementId);
+  }
+  return out;
+}
+
+/**
+ * Deterministic metropolitan size, affluence and gravity mass for skyport and teleportation
+ * ranking. Trade flux is the settlement's economy throughput (land routes are split into
+ * single-surface pieces, so a per-route sum would double-count).
+ */
+function computeCityMetrics(
+  state: WorldState,
+  orderedSettlements: readonly Settlement[],
+  landComp: Int32Array,
+): Map<number, CityMetrics> {
+  const polityMap = new Map<number, Polity>(state.polities.map((p) => [p.id, p]));
+  const commodityProfiles = computeSettlementCommodityProfiles(state, landComp);
+  const out = new Map<number, CityMetrics>();
+  for (const s of orderedSettlements) {
+    const flux = s.economy.tradeThroughput;
+    const prof = commodityProfiles.get(s.id);
+    const polity = polityMap.get(s.polityId);
+    const basePop =
+      s.administrativeTier === 'capital'
+        ? 52_000
+        : s.administrativeTier === 'provincial'
+          ? 16_500
+          : s.administrativeTier === 'municipal'
+            ? 5_200
+            : 1_100;
+    const estPop = basePop * (1 + Math.min(0.95, flux * 0.18));
+    const regimeCommercialBonus =
+      polity?.regime === 'oligarchy' || polity?.regime === 'republic' || polity?.regime === 'magocracy'
+        ? 0.12
+        : 0;
+    const commodityWealth =
+      (prof?.miningScore ?? 0) * 0.12 +
+      (prof?.maritimeScore ?? 0) * 0.14 +
+      (prof?.isStrategicCommodityTown ? 0.08 : 0);
+    const estWealth = Math.min(
+      1.0,
+      0.30 +
+        (s.administrativeTier === 'capital' ? 0.28 : s.administrativeTier === 'provincial' ? 0.12 : 0) +
+        Math.min(0.32, flux * 0.09) +
+        regimeCommercialBonus +
+        commodityWealth,
+    );
+    // Gravity mass heavily weights affluence (propensity of wealthy elites to fly) × metropolitan size
+    const mass = Math.pow(estPop / 20_000, 0.78) * Math.pow(estWealth / 0.55, 1.65);
+    out.set(s.id, { estPop, estWealth, mass });
+  }
+  return out;
+}
+
+function buildBowedArcCoordinates(
+  fromSettlement: Settlement,
+  toSettlement: Settlement,
+  bowFraction: number,
+  bounds: GeoBounds,
+  vertexCount: number = 20,
+): Float32Array {
+  const x0 = fromSettlement.lon;
+  const y0 = fromSettlement.lat;
+  const x1 = toSettlement.lon;
+  const y1 = toSettlement.lat;
+
+  // Canonicalize chord orientation by settlement ID so reverse direction traces identical arc
+  const canonDx =
+    fromSettlement.id < toSettlement.id ? x1 - x0 : x0 - x1;
+  const canonDy =
+    fromSettlement.id < toSettlement.id ? y1 - y0 : y0 - y1;
+
+  const mx = (x0 + x1) * 0.5;
+  const my = (y0 + y1) * 0.5;
+
+  let offX = 2 * bowFraction * -canonDy;
+  let offY = 2 * bowFraction * canonDx;
+
+  // Keep quadratic Bezier midpoint (`mx + 0.5 * offX`, `my + 0.5 * offY`) strictly inside map bounds
+  const marginLon = (bounds.maxLon - bounds.minLon) * 0.015;
+  const marginLat = (bounds.maxLat - bounds.minLat) * 0.015;
+  const apexX = mx + offX * 0.5;
+  const apexY = my + offY * 0.5;
+  if (
+    apexX < bounds.minLon + marginLon ||
+    apexX > bounds.maxLon - marginLon ||
+    apexY < bounds.minLat + marginLat ||
+    apexY > bounds.maxLat - marginLat
+  ) {
+    offX = -offX;
+    offY = -offY;
+  }
+
+  const cx = mx + offX;
+  const cy = my + offY;
+  const count = Math.max(4, vertexCount);
+  const out = new Float32Array(count * 2);
+
+  for (let i = 0; i < count; i++) {
+    if (i === 0) {
+      out[0] = Math.fround(x0);
+      out[1] = Math.fround(y0);
+    } else if (i === count - 1) {
+      out[i * 2] = Math.fround(x1);
+      out[i * 2 + 1] = Math.fround(y1);
+    } else {
+      const t = i / (count - 1);
+      const u = 1 - t;
+      const px = u * u * x0 + 2 * u * t * cx + t * t * x1;
+      const py = u * u * y0 + 2 * u * t * cy + t * t * y1;
+      out[i * 2] = Math.fround(Math.max(bounds.minLon, Math.min(bounds.maxLon, px)));
+      out[i * 2 + 1] = Math.fround(Math.max(bounds.minLat, Math.min(bounds.maxLat, py)));
+    }
+  }
+  return out;
+}
+
+function buildStraightLineCoordinates(
+  fromSettlement: Settlement,
+  toSettlement: Settlement,
+  vertexCount: number = 16,
+): Float32Array {
+  const x0 = Math.fround(fromSettlement.lon);
+  const y0 = Math.fround(fromSettlement.lat);
+  const x1 = Math.fround(toSettlement.lon);
+  const y1 = Math.fround(toSettlement.lat);
+  const [nx0, ny0] = lonLatToMercatorNormalized(x0, y0);
+  const [nx1, ny1] = lonLatToMercatorNormalized(x1, y1);
+
+  const count = Math.max(2, vertexCount);
+  const out = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    if (i === 0) {
+      out[0] = x0;
+      out[1] = y0;
+    } else if (i === count - 1) {
+      out[i * 2] = x1;
+      out[i * 2 + 1] = y1;
+    } else {
+      const t = i / (count - 1);
+      const nx = nx0 + (nx1 - nx0) * t;
+      const ny = ny0 + (ny1 - ny0) * t;
+      const [lon, lat] = mercatorNormalizedToLonLat(nx, ny);
+      out[i * 2] = Math.fround(lon);
+      out[i * 2 + 1] = Math.fround(lat);
+    }
+  }
+  return out;
+}
+
+/** Civil-engineered mainland rail (`'rail'`, surface: null), confined to road components (§6.9). */
+function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportContext): void {
+  const pavedRoadEdges = new Set<string>();
+  for (const r of routes) {
+    if (r.medium !== 'land' || r.surface !== 'paved-road') continue;
+    for (let k = 0; k < r.cellPath.length - 1; k++) {
+      pavedRoadEdges.add(roadEdgeKey(r.cellPath[k]!, r.cellPath[k + 1]!));
+    }
+  }
+  const pinnedRailRoutes = routes.filter((r) => r.medium === 'rail');
+  const synthesizedRails = generateEngineeredRailRoutes(
+    state,
+    ctx.orderedSettlements,
+    riverThresholdFor(state),
+    ctx.nextRouteId,
+    pinnedRailRoutes,
+    ctx.roadComponentOf,
+    pavedRoadEdges,
+  );
+  for (const railRoute of synthesizedRails) {
+    routes.push(railRoute);
+    ctx.nextRouteId = Math.max(ctx.nextRouteId, railRoute.id + 1);
+  }
+}
+
+/**
+ * Airship skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord).
+ * - Skyports (owner's rule, §6.9): only at a settlement with a rail station; with rail switched
+ *   off, only at a settlement on a road component. No fallback hands skyports out otherwise.
+ * - Routing: pure point-to-point luxury gravity model across vast distances.
+ */
+function generateAirshipNetwork(state: WorldState, routes: Route[], ctx: TransportContext): void {
+  const { meta, settlements, polities } = state;
+  if (settlements.length < 4) return;
+  const { orderedSettlements, landComp, diagMeters, cityMetrics } = ctx;
+  const railConnectedSet = endpointsOf(routes, 'rail');
+  const connectedPairs = pairsOf(routes, 'airship');
+
+  const minCatchmentSpacing = diagMeters * 0.085;
+  const meetsSkyportHierarchy = (s: Settlement): boolean =>
+    ctx.tech.rail ? railConnectedSet.has(s.id) : ctx.roadComponentOf.has(s.id);
+
+  const majorSkyportCandidates = orderedSettlements
+    .filter((s) => {
+      if (s.administrativeTier !== 'capital' && s.administrativeTier !== 'provincial') {
+        return false;
+      }
+      if (!meetsSkyportHierarchy(s)) return false;
+      const m = cityMetrics.get(s.id)!;
+      return s.administrativeTier === 'capital' || (m.estPop >= 15_000 && m.estWealth >= 0.52);
+    })
+    .sort((a, b) => cityMetrics.get(b.id)!.mass - cityMetrics.get(a.id)!.mass || a.id - b.id);
+
+  const majorSkyports: Settlement[] = [];
+  const maxSkyports = Math.max(4, Math.min(9, Math.ceil(polities.length * 1.05)));
+  for (const cand of majorSkyportCandidates) {
+    if (majorSkyports.length >= maxSkyports) break;
+    const cannibalized = majorSkyports.some(
+      (existing) =>
+        haversineMeters(cand.lon, cand.lat, existing.lon, existing.lat, meta.planetRadiusMeters) <
+        minCatchmentSpacing,
+    );
+    if (!cannibalized) {
+      majorSkyports.push(cand);
+    }
+  }
+
+  interface SkywayGravityPair {
+    a: Settlement;
+    b: Settlement;
+    gravity: number;
+  }
+  const gravityPairs: SkywayGravityPair[] = [];
+  for (let i = 0; i < majorSkyports.length; i++) {
+    const a = majorSkyports[i]!;
+    const ma = cityMetrics.get(a.id)!;
+    const compA = landComp[a.cellId]!;
+    for (let j = i + 1; j < majorSkyports.length; j++) {
+      const b = majorSkyports[j]!;
+      const mb = cityMetrics.get(b.id)!;
+      const compB = landComp[b.cellId]!;
+      const dist = haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters);
+      const crossesSeaOrUnrailed =
+        compA !== compB || !(railConnectedSet.has(a.id) && railConnectedSet.has(b.id));
+
+      // Minimum stage-length threshold: airships cross vast distances, not short carriage/train hops!
+      const minStageDist = crossesSeaOrUnrailed ? diagMeters * 0.11 : diagMeters * 0.18;
+      if (dist < minStageDist && majorSkyports.length >= 5) continue;
+
+      const normD = Math.max(0.12, dist / Math.max(1, diagMeters));
+      // Long-haul utility peaks across 25%..85% of map diagonal, with gentle d^-0.30 distance friction
+      const stageFactor =
+        normD < 0.22 ? 0.55 + (normD / 0.22) * 0.45 : Math.pow(normD / 0.35, -0.30);
+      const barrierBonus = compA !== compB ? 1.38 : crossesSeaOrUnrailed ? 1.18 : 1.0;
+
+      const gravity = ma.mass * mb.mass * stageFactor * barrierBonus;
+      gravityPairs.push({ a, b, gravity });
+    }
+  }
+
+  // Fallback if all skyports clustered on a tiny island < minStageDist
+  if (gravityPairs.length < 3) {
+    for (let i = 0; i < majorSkyports.length; i++) {
+      for (let j = i + 1; j < majorSkyports.length; j++) {
+        const a = majorSkyports[i]!;
+        const b = majorSkyports[j]!;
+        if (!gravityPairs.some((p) => p.a.id === a.id && p.b.id === b.id)) {
+          const d = haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters);
+          gravityPairs.push({
+            a,
+            b,
+            gravity: cityMetrics.get(a.id)!.mass * cityMetrics.get(b.id)!.mass * (d / Math.max(1, diagMeters)),
+          });
+        }
+      }
+    }
+  }
+
+  gravityPairs.sort((x, y) => y.gravity - x.gravity || x.a.id - y.a.id || x.b.id - y.b.id);
+
+  // Select all pairs whose bilateral wealth×size×distance gravity meets the viability threshold
+  const topGravity = gravityPairs[0]?.gravity ?? 1;
+  const viabilityThreshold = topGravity * 0.34;
+  const minRoutes = Math.min(gravityPairs.length, 3);
+  const maxRoutes = Math.max(6, Math.min(18, majorSkyports.length * 2));
+
+  let airCount = 0;
+  for (let idx = 0; idx < gravityPairs.length; idx++) {
+    const { a, b, gravity } = gravityPairs[idx]!;
+    if (airCount >= maxRoutes) break;
+    if (idx >= minRoutes && gravity < viabilityThreshold) break;
+
+    const airKey = pairKey(a.id, b.id);
+    if (connectedPairs.has(airKey)) continue;
+
+    const coords = buildBowedArcCoordinates(a, b, 0.08, meta.bounds, 20);
+    routes.push({
+      id: ctx.nextRouteId++,
+      medium: 'airship',
+      surface: null,
+      cellPath: new Uint32Array([a.cellId, b.cellId]),
+      coordinates: coords,
+      fromSettlementId: a.id,
+      toSettlementId: b.id,
+      traffic: { trade: 0.2, administrative: 0.75, pilgrimage: 0.3, military: 0.45 },
+      pinned: false,
+    });
+    connectedPairs.add(airKey);
+    airCount++;
+  }
+}
+
+/**
+ * Arcane teleportation (`'teleportation'`, surface: null, straight Mercator ley lines).
+ * - Every polity capital receives a circle connected directly to every other capital (K_n).
+ * - Non-capital additions (only on tiny <3-polity worlds) come from skyport / rail cities first.
+ * - Explicitly NOT trade routes (`trade: 0`).
+ */
+function generateTeleportationNetwork(
+  state: WorldState,
+  routes: Route[],
+  ctx: TransportContext,
+): void {
+  if (state.settlements.length < 3) return;
+  const { orderedSettlements, cityMetrics } = ctx;
+  const railConnectedSet = endpointsOf(routes, 'rail');
+  const skyportConnectedSet = endpointsOf(routes, 'airship');
+  const connectedPairs = pairsOf(routes, 'teleportation');
+
+  const arcaneSeats: Settlement[] = orderedSettlements.filter(
+    (s) => s.administrativeTier === 'capital',
+  );
+  // On tiny <3-polity worlds, supplement strictly from top Major Skyport / rail cities
+  if (arcaneSeats.length < Math.min(3, orderedSettlements.length)) {
+    const skyportRanked = orderedSettlements
+      .filter((s) => skyportConnectedSet.has(s.id) || railConnectedSet.has(s.id))
+      .sort((a, b) => cityMetrics.get(b.id)!.mass - cityMetrics.get(a.id)!.mass || a.id - b.id);
+    for (const s of [...skyportRanked, ...orderedSettlements]) {
+      if (arcaneSeats.length >= Math.min(3, orderedSettlements.length)) break;
+      if (!arcaneSeats.some((x) => x.id === s.id)) {
+        arcaneSeats.push(s);
+      }
+    }
+  }
+
+  // Every circle connects directly via straight Mercator ley line to every other circle
+  for (let i = 0; i < arcaneSeats.length; i++) {
+    for (let j = i + 1; j < arcaneSeats.length; j++) {
+      const a = arcaneSeats[i]!;
+      const b = arcaneSeats[j]!;
+      const teleKey = pairKey(a.id, b.id);
+      if (connectedPairs.has(teleKey)) continue;
+
+      const coords = buildStraightLineCoordinates(a, b, 16);
+      routes.push({
+        id: ctx.nextRouteId++,
+        medium: 'teleportation',
+        surface: null,
+        cellPath: new Uint32Array([a.cellId, b.cellId]),
+        coordinates: coords,
+        fromSettlementId: a.id,
+        toSettlementId: b.id,
+        traffic: { trade: 0, administrative: 0.9, pilgrimage: 0.55, military: 0.65 },
+        pinned: false,
+      });
+      connectedPairs.add(teleKey);
+    }
+  }
+}
+
+const STAGES: Record<
+  TransportNetwork,
+  (state: WorldState, routes: Route[], ctx: TransportContext) => void
+> = {
+  rail: generateRailNetwork,
+  airship: generateAirshipNetwork,
+  teleportation: generateTeleportationNetwork,
+};
+
+/**
+ * Appends to `routes` the unpinned routes of `from` and of every network downstream of it whose
+ * `transportTech` toggle is on. `routes` must already hold the land, sea and river routes and
+ * every pinned route, and no unpinned route of `from` or later. Ids continue from the largest id
+ * in `routes`; everything is derived from the state and `routes`, so a fresh generation and a
+ * rebuild over the same settlements produce the same routes.
+ */
+export function generateTransportNetworks(
+  state: WorldState,
+  routes: Route[],
+  from: TransportNetwork,
+): void {
+  const tierRank = (t: Settlement['administrativeTier']): number =>
+    t === 'capital' ? 3 : t === 'provincial' ? 2 : t === 'municipal' ? 1 : 0;
+  const orderedSettlements = [...state.settlements].sort(
+    (a, b) => tierRank(b.administrativeTier) - tierRank(a.administrativeTier) || a.id - b.id,
+  );
+  const landComp = computeDryLandComponents(state);
+  const { bounds, planetRadiusMeters } = state.meta;
+  const ctx: TransportContext = {
+    tech: state.meta.params.transportTech ?? DEFAULT_TRANSPORT_TECH,
+    orderedSettlements,
+    landComp,
+    roadComponentOf: roadComponents(state, routes),
+    diagMeters: haversineMeters(
+      bounds.minLon,
+      bounds.minLat,
+      bounds.maxLon,
+      bounds.maxLat,
+      planetRadiusMeters,
+    ),
+    cityMetrics: computeCityMetrics(state, orderedSettlements, landComp),
+    nextRouteId: routes.reduce((m, r) => Math.max(m, r.id), 0) + 1,
+  };
+  for (const network of TRANSPORT_NETWORK_ORDER.slice(TRANSPORT_NETWORK_ORDER.indexOf(from))) {
+    if (ctx.tech[network]) STAGES[network](state, routes, ctx);
+  }
+}

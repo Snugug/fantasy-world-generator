@@ -19,8 +19,15 @@ import {
 } from '@fantasy-maps/core';
 import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
-import { generateRoutes } from './routes.js';
+import { generateRoutes, polylineLengthMeters } from './routes.js';
 import { sampleCentripetalCatmullRom } from './spline.js';
+import {
+  generateTransportNetworks,
+  TRANSPORT_NETWORK_ORDER,
+  type TransportNetwork,
+} from './transport-networks.js';
+
+export type { TransportNetwork };
 
 const DEITIES = ['Poseidon', 'Athena', 'Solarius', 'Sylvara', 'Moradin', 'Selune', 'Aureon', 'Valkyr'];
 
@@ -696,5 +703,27 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
 export function generateRoutesAndEconomies(state: WorldState): void {
   generateRoutes(state);
+  synthesizeSettlementOntologies(state);
+}
+
+/**
+ * Removes the unpinned routes of `from` and of every network downstream of it
+ * (rail -> airship -> teleportation), regenerates those enabled in
+ * `state.meta.params.transportTech`, and re-synthesises settlement institutions.
+ * Land, sea and river routes are not regenerated, and pinned routes of any medium are kept;
+ * the ontology re-run still rewrites every unpinned route's pilgrimage and military traffic.
+ * The result is meant to equal a fresh `generateWorld` with the same parameters (rail reads
+ * `s.population`, which the ontology overwrites until it takes population from the economy).
+ */
+export function rebuildTransportNetworks(state: WorldState, from: TransportNetwork): void {
+  const rebuilt = new Set<string>(TRANSPORT_NETWORK_ORDER.slice(TRANSPORT_NETWORK_ORDER.indexOf(from)));
+  const routes = state.routes.filter((r) => r.pinned || !rebuilt.has(r.medium));
+  generateTransportNetworks(state, routes, from);
+  for (const r of routes) {
+    if (r.lengthMeters === undefined) {
+      r.lengthMeters = polylineLengthMeters(r.coordinates, state.meta.planetRadiusMeters);
+    }
+  }
+  state.routes = routes;
   synthesizeSettlementOntologies(state);
 }
