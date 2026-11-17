@@ -19,7 +19,9 @@ import {
   roadEdgeKey,
 } from '../src/road-graph.js';
 import {
+  BUILD_COST_PER_KM,
   RULING_GRADE,
+  TRAIL_BIOME_FACTOR,
   buildCost,
   buildTrailWeb,
   halfEdgeGrade,
@@ -32,6 +34,8 @@ import {
   SURFACE_RANK,
   UPGRADE_SEARCH_BOUND_RATIO,
   findUpgradeLine,
+  noEdgeCanPay,
+  runCartStep,
   runPavedStep,
   runRoadEconomy,
   type RoadEconomyResult,
@@ -759,6 +763,87 @@ describe('land-network paved step', () => {
     // The second candidate's re-search sees the first's paving, so it builds less.
     expect(sum(second.buildCostByPolity.values())).toBeLessThan(sum(firstLook.buildCostByPolity.values()) - 1e-6);
   }, 300_000);
+});
+
+describe('land-network upgrade gate', () => {
+  /**
+   * A long flat link with a short alpine stretch in the middle (trail cost ×3 there, build cost
+   * as on flat ground). At W = the tier's flat build cost per km, upgrading pays only on the alpine
+   * stretch; averaged over the whole link it does not.
+   */
+  function alpineStretch(): { state: WorldState; net: LandNetwork; link: LandLink; alpine: (c: number) => boolean } {
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.8, 0.5],
+    ]);
+    const { minLon, maxLon } = state.meta.bounds;
+    const alpineId = BIOMES.indexOf('alpine');
+    for (let c = 0; c < state.mesh.cellCount; c++) {
+      const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+      if (Math.abs(fx - 0.5) < 0.03) state.cells.biomeId[c] = alpineId;
+    }
+    const link = addTrailLink(state, net, 0, 1);
+    return { state, net, link, alpine: (c) => state.cells.biomeId[c] === alpineId };
+  }
+  const trailKm = (state: WorldState, cells: readonly number[], pick: (v: number) => boolean): number => {
+    let km = 0;
+    for (let k = 0; k < cells.length - 1; k++) {
+      if (pick(cells[k + 1]!)) km += halfEdgeMeters(state, halfEdgeOf(state, cells[k]!, cells[k + 1]!)) / 1000;
+    }
+    return km;
+  };
+
+  it('the gate is exact: a link it skips would build nothing if searched (seed 2026)', () => {
+    const { state, result: r } = economyRun(2026);
+    const threshold = riverThresholdFor(state);
+    let skipped = 0;
+    let searched = 0;
+    for (const tier of ['unpaved-road', 'paved-road'] as const) {
+      for (const w of [30, 300, 3_000]) {
+        for (const link of r.net.links) {
+          if (!noEdgeCanPay(state, r.net, link, tier, w, threshold)) {
+            searched++;
+            continue;
+          }
+          skipped++;
+          const line = findUpgradeLine(state, r.net, link, tier, w, threshold);
+          expect(line?.builtEdges.length ?? 0, `link ${link.id} ${tier} W=${w}`).toBe(0);
+        }
+      }
+    }
+    // Non-vacuous: the gate both skips and passes links at these weights.
+    expect(skipped).toBeGreaterThan(100);
+    expect(searched).toBeGreaterThan(10);
+  }, 600_000);
+
+  it.each(['unpaved-road', 'paved-road'] as const)(
+    'searches and builds a %s where only a short hard stretch of the link pays',
+    (tier) => {
+      const { state, net, link, alpine } = alpineStretch();
+      const W = BUILD_COST_PER_KM[tier];
+      // Precondition: over the whole link, the mean trail saving per km is below the flat build cost
+      // (the old whole-link filter skipped this link) while on the alpine stretch it is above.
+      const totalKm = trailKm(state, link.cells, () => true);
+      const alpineKm = trailKm(state, link.cells, alpine);
+      expect(alpineKm).toBeGreaterThan(0);
+      const meanFactor = (totalKm - alpineKm + alpineKm * TRAIL_BIOME_FACTOR.alpine) / totalKm;
+      const tierMode = tier === 'unpaved-road' ? 0.5 : 0.33;
+      expect(W * (meanFactor - tierMode)).toBeLessThan(BUILD_COST_PER_KM[tier]);
+      expect(W * (TRAIL_BIOME_FACTOR.alpine - tierMode)).toBeGreaterThan(BUILD_COST_PER_KM[tier]);
+
+      const weights = new Map([[link.id, W]]);
+      const decisions =
+        tier === 'unpaved-road'
+          ? runCartStep(state, net, weights, 1e9).decisions
+          : runPavedStep(state, net, weights, new Map([[1, 1e12]]), new Map(), 1e9).decisions;
+      expect(decisions.some((d) => d.built)).toBe(true);
+      const built = [...net.surfaceOfEdge].filter(([, s]) => s === tier).map(([k]) => k.split(':').map(Number) as [number, number]);
+      expect(built.length).toBeGreaterThan(0);
+      // Only the hard stretch is built; the flat approaches stay trail.
+      for (const [u, v] of built) expect(alpine(u) || alpine(v), `${u}:${v}`).toBe(true);
+    },
+    300_000,
+  );
 });
 
 describe('land-network road economy', () => {

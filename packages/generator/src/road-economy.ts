@@ -1,8 +1,9 @@
-import { TRADE_GOOD_SPECS, TRADE_GOODS, type WorldState } from '@fantasy-maps/core';
+import { TRADE_GOOD_SPECS, TRADE_GOODS, haversineMeters, type WorldState } from '@fantasy-maps/core';
 import {
   BUILD_COST_PER_KM,
   TRAIL_REUSE_FACTOR,
   buildCost,
+  isTrailForbiddenCell,
   trailCostPerMeter,
   type LandLink,
   type LandNetwork,
@@ -307,9 +308,14 @@ export function findUpgradeLine(
     return { leave, build: bc + W * km * MODE_COST_PER_TONNE_KM[tier] };
   };
 
-  // Lower bound per metre: every option costs at least W × (cheapest land mode reachable here) per km.
-  let cheapestMode = MODE_COST_PER_TONNE_KM[tier];
-  for (const s of net.surfaceOfEdge.values()) cheapestMode = Math.min(cheapestMode, MODE_COST_PER_TONNE_KM[s]);
+  // Lower bound per km of any edge: leaving it costs at least W × (cheapest surface in the network,
+  // trail terrain factors being ≥ 1); building it costs at least the flat build cost plus W × tier.
+  let cheapestLeave = MODE_COST_PER_TONNE_KM.trail;
+  for (const s of net.surfaceOfEdge.values()) {
+    if (MODE_COST_PER_TONNE_KM[s] < cheapestLeave) cheapestLeave = MODE_COST_PER_TONNE_KM[s];
+    if (s === 'paved-road') break;
+  }
+  const minPerKm = Math.min(W * cheapestLeave, BUILD_COST_PER_KM[tier] + W * MODE_COST_PER_TONNE_KM[tier]);
 
   const current = linkCurrentCost(state, net, link, riverThreshold);
   const found = findMeshPath(
@@ -322,7 +328,7 @@ export function findUpgradeLine(
       return Math.min(o.leave, o.build);
     },
     {
-      minCostPerMeter: (W * cheapestMode) / 1000,
+      minCostPerMeter: minPerKm / 1000,
       maxRawMeters: UPGRADE_SEARCH_BOUND_RATIO * current.lengthKm * 1000,
       scratch: scratchFor(state),
     },
@@ -359,6 +365,110 @@ export function findUpgradeLine(
       buildCostByPolity,
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Upgrade gate: a true bound, not a heuristic
+// ---------------------------------------------------------------------------
+
+/**
+ * Per cell, the lowest weighted tonnage at which building some half-edge into it at `tier` is cheaper
+ * than leaving it as trail: min over half-edges u→c of buildCost / (km × (F − tier mode)), F being the
+ * trail terrain factor (≥ 1, no reuse discount, no goal exemption, so never lower than the search sees).
+ * A cell a new trail may not enter (ice, summit) but a road may is 0. An edge already at a better
+ * surface than trail has a higher break-even than this, so the value is a lower bound for every edge.
+ */
+const breakEvenByState = new WeakMap<WorldState, Map<string, Float64Array>>();
+function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road', riverThreshold: number): Float64Array {
+  let byKey = breakEvenByState.get(state);
+  if (!byKey) {
+    byKey = new Map();
+    breakEvenByState.set(state, byKey);
+  }
+  const key = `${tier}:${riverThreshold}`;
+  let out = byKey.get(key);
+  if (out) return out;
+  const { mesh } = state;
+  const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
+  out = new Float64Array(mesh.cellCount).fill(Infinity);
+  const tierMode = MODE_COST_PER_TONNE_KM[tier];
+  for (let u = 0; u < mesh.cellCount; u++) {
+    for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+      const v = mesh.cellNeighborIds[i]!;
+      const bc = buildCost(state, u, v, i, tier, riverThreshold);
+      if (!Number.isFinite(bc)) continue;
+      const km = dist[i]! / 1000;
+      const w = isTrailForbiddenCell(state, v)
+        ? 0
+        : bc / (km * Math.max(1e-12, trailCostPerMeter(state, u, v, i, riverThreshold) - tierMode));
+      if (w < out[v]!) out[v] = w;
+    }
+  }
+  byKey.set(key, out);
+  return out;
+}
+
+/**
+ * The lowest break-even tonnage of any cell an upgrade search for `link` may reach: the cells c with
+ * dist(start, c) + 0.985 × dist(c, goal) ≤ the search's raw-length bound (findMeshPath's own prune),
+ * with a little slack for float rounding. Cached per link, tier and bound.
+ */
+const regionByState = new WeakMap<WorldState, Map<string, number>>();
+function regionBreakEven(
+  state: WorldState,
+  link: LandLink,
+  tier: 'unpaved-road' | 'paved-road',
+  maxRawMeters: number,
+  riverThreshold: number,
+): number {
+  let cache = regionByState.get(state);
+  if (!cache) {
+    cache = new Map();
+    regionByState.set(state, cache);
+  }
+  const start = link.cells[0]!;
+  const goal = link.cells[link.cells.length - 1]!;
+  const key = `${start}:${goal}:${tier}:${maxRawMeters}:${riverThreshold}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const { mesh, meta } = state;
+  const R = meta.planetRadiusMeters;
+  const limit = maxRawMeters * 1.001 + 1;
+  const sLon = mesh.cellLon[start]!;
+  const sLat = mesh.cellLat[start]!;
+  const gLon = mesh.cellLon[goal]!;
+  const gLat = mesh.cellLat[goal]!;
+  const latSpanDeg = ((limit / R) * 180) / Math.PI;
+  const be = breakEvenTonnes(state, tier, riverThreshold);
+  let min = Infinity;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    if (be[c]! >= min) continue;
+    const lat = mesh.cellLat[c]!;
+    if (Math.abs(lat - sLat) > latSpanDeg) continue;
+    const lon = mesh.cellLon[c]!;
+    const d = haversineMeters(sLon, sLat, lon, lat, R) + 0.985 * haversineMeters(lon, lat, gLon, gLat, R);
+    if (d <= limit) min = be[c]!;
+  }
+  cache.set(key, min);
+  return min;
+}
+
+/**
+ * True when no line the search for `link` could find builds any edge: every edge it may reach costs
+ * more to build at `tier` than to leave at `weightedTonnes`, so the search would choose "leave" on all
+ * of them. This is exact, not an estimate: skipping such a link changes no decision.
+ */
+export function noEdgeCanPay(
+  state: WorldState,
+  net: LandNetwork,
+  link: LandLink,
+  tier: 'unpaved-road' | 'paved-road',
+  weightedTonnes: number,
+  riverThreshold: number,
+): boolean {
+  if (!(weightedTonnes > 0)) return true;
+  const maxRaw = UPGRADE_SEARCH_BOUND_RATIO * linkCurrentCost(state, net, link, riverThreshold).lengthKm * 1000;
+  return weightedTonnes <= regionBreakEven(state, link, tier, maxRaw, riverThreshold);
 }
 
 /** §6.6 steps 3–4: add the line, raise built edges to `tier` (never lowering, never pinned), move the link. */
@@ -463,22 +573,39 @@ function linkTraffic(
   return out;
 }
 
+export interface CartStepResult {
+  /** Decisions in search order (heaviest link first, ties by link id). */
+  decisions: UpgradeDecision[];
+  searches: number;
+}
+
 /**
- * Pre-search filter: true when `weightedTonnes` × (the link's whole-length average current cost per
- * tonne-km − the tier's) is below the flat-ground build cost over the link's length. A heuristic on the
- * whole-link average, not a strict bound: a line that leaves the link, or a short steep stretch, could
- * still pay where this says it cannot.
+ * One pass's cart-road step (§6.6). Links with weight are searched heaviest first (ties by id); each
+ * line that pays is applied at once, so later searches see it. A link is skipped only when
+ * `noEdgeCanPay` proves the search would build nothing; a line may pay on a short hard stretch, so
+ * no whole-link estimate is used.
  */
-function cannotPay(
+export function runCartStep(
   state: WorldState,
   net: LandNetwork,
-  link: LandLink,
-  tier: 'unpaved-road' | 'paved-road',
-  weightedTonnes: number,
+  weightByLink: ReadonlyMap<number, number>,
   riverThreshold: number,
-): boolean {
-  const { lengthKm, perTonne } = linkCurrentCost(state, net, link, riverThreshold);
-  return weightedTonnes * (perTonne - lengthKm * MODE_COST_PER_TONNE_KM[tier]) < lengthKm * BUILD_COST_PER_KM[tier];
+): CartStepResult {
+  const order = [...net.links]
+    .map((link) => ({ link, w: weightByLink.get(link.id) ?? 0 }))
+    .filter(({ link, w }) => !noEdgeCanPay(state, net, link, 'unpaved-road', w, riverThreshold))
+    .sort((a, b) => b.w - a.w || a.link.id - b.link.id);
+  const decisions: UpgradeDecision[] = [];
+  let searches = 0;
+  for (const { link, w } of order) {
+    searches++;
+    const line = findUpgradeLine(state, net, link, 'unpaved-road', w, riverThreshold);
+    if (!line || line.builtEdges.length === 0) continue;
+    const d = decideCartUpgrades([line.candidate])[0]!;
+    decisions.push(d);
+    if (d.built) applyUpgradeLine(net, link, line, 'unpaved-road');
+  }
+  return { decisions, searches };
 }
 
 export interface PavedStepResult {
@@ -492,9 +619,10 @@ export interface PavedStepResult {
 /**
  * One pass's paved step (§6.6, rulings 2–3). Each polity may spend `budgets` (this pass's
  * `pavingBudgets`) minus what `committed` says it has already spent on paving earlier in the run,
- * never below 0. Every link with a weight in `weightByLink` that could pay gets a first-look line; the
+ * never below 0. Every weighted link whose search could build an edge gets a first-look line; the
  * candidates are funded in `pavedFundingOrder`, each one re-searched against the network as it now
  * stands and decided alone. Built lines are applied to `net` and their cost added to `committed`.
+ * A link gets no first look only when `noEdgeCanPay` proves its search would build nothing.
  */
 export function runPavedStep(
   state: WorldState,
@@ -513,7 +641,7 @@ export function runPavedStep(
   const firstLook: UpgradeCandidate[] = [];
   for (const link of links) {
     const w = weightByLink.get(link.id) ?? 0;
-    if (cannotPay(state, net, link, 'paved-road', w, riverThreshold)) continue;
+    if (noEdgeCanPay(state, net, link, 'paved-road', w, riverThreshold)) continue;
     searches++;
     const line = findUpgradeLine(state, net, link, 'paved-road', w, riverThreshold);
     if (!line || line.builtEdges.length === 0) continue;
@@ -590,18 +718,13 @@ export function runRoadEconomy(
     let assignment = assignTraffic(transport.graph, pairs);
 
     // Cart roads: heaviest links first, each applied at once so later searches see it.
-    const cartOrder = linksById
-      .map((link) => ({ link, w: weightedTraffic(linkTraffic(state, link, transport, assignment), 'unpaved-road') }))
-      .sort((a, b) => b.w - a.w || a.link.id - b.link.id);
-    for (const { link, w } of cartOrder) {
-      if (cannotPay(state, net, link, 'unpaved-road', w, riverThreshold)) continue;
-      searches++;
-      const line = findUpgradeLine(state, net, link, 'unpaved-road', w, riverThreshold);
-      if (!line || line.builtEdges.length === 0) continue;
-      const d = decideCartUpgrades([line.candidate])[0]!;
-      decisions.push(d);
-      if (d.built) applyUpgradeLine(net, link, line, 'unpaved-road');
+    const cartWeight = new Map<number, number>();
+    for (const link of linksById) {
+      cartWeight.set(link.id, weightedTraffic(linkTraffic(state, link, transport, assignment), 'unpaved-road'));
     }
+    const cart = runCartStep(state, net, cartWeight, riverThreshold);
+    searches += cart.searches;
+    decisions.push(...cart.decisions);
 
     // Re-assign over the new cart roads, then paved roads within each polity's remaining budget.
     transport = transportFor();

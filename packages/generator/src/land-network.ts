@@ -85,6 +85,11 @@ export function halfEdgeGrade(state: WorldState, u: number, v: number, halfEdgeI
   return (Math.max(0, eff - elevU) + Math.max(0, eff - elevV)) / run;
 }
 
+/** True for a cell a new trail may enter only as a last resort: ice, or a summit (peakClass 4). */
+export function isTrailForbiddenCell(state: WorldState, c: number): boolean {
+  return state.cells.biomeId[c] === ICE_BIOME || getRouteSpatialCache(state).peakClass[c] === 4;
+}
+
 /**
  * Per-metre travel cost for a trail stepping from `u` into `v`. Never Infinity on dry land unless
  * `context.forbidIceAndSummits` is set, which forbids stepping into an ice or summit (peakClass 4)
@@ -104,7 +109,7 @@ export function trailCostPerMeter(
   if (
     context.forbidIceAndSummits &&
     v !== context.goalCell &&
-    (cells.biomeId[v] === ICE_BIOME || spatial.peakClass[v] === 4)
+    isTrailForbiddenCell(state, v)
   ) {
     return Infinity;
   }

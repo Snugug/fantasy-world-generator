@@ -248,6 +248,8 @@ export function createRouteSearchScratch(cellCount: number): RouteSearchScratch 
 
 export interface RouteSpatialCache {
   stamp: string;
+  /** The values `stamp` is built from, compared without building the string on every call. */
+  stampValues: readonly number[];
   oceanCrossings: Map<string, Point2D | 'direct' | null>;
   deepOcean: Uint8Array;
   deepDry: Uint8Array;
@@ -264,11 +266,31 @@ export function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
   const { meta, mesh, cells } = state;
   const n = mesh.cellCount;
   const last = Math.max(0, n - 1);
-  const stamp = `${n}:${mesh.cellLon[0] ?? 0}:${mesh.cellLat[0] ?? 0}:${mesh.cellLon[last] ?? 0}:${mesh.cellLat[last] ?? 0}:${cells.waterbodyId[0] ?? -2}:${cells.waterbodyId[last] ?? -2}`;
   const cached = routeSpatialCache.get(state);
-  if (cached && cached.stamp === stamp) {
-    return cached;
+  if (cached) {
+    const sv = cached.stampValues;
+    if (
+      sv[0] === n &&
+      Object.is(sv[1], mesh.cellLon[0] ?? 0) &&
+      Object.is(sv[2], mesh.cellLat[0] ?? 0) &&
+      Object.is(sv[3], mesh.cellLon[last] ?? 0) &&
+      Object.is(sv[4], mesh.cellLat[last] ?? 0) &&
+      Object.is(sv[5], cells.waterbodyId[0] ?? -2) &&
+      Object.is(sv[6], cells.waterbodyId[last] ?? -2)
+    ) {
+      return cached;
+    }
   }
+  const stampValues = [
+    n,
+    mesh.cellLon[0] ?? 0,
+    mesh.cellLat[0] ?? 0,
+    mesh.cellLon[last] ?? 0,
+    mesh.cellLat[last] ?? 0,
+    cells.waterbodyId[0] ?? -2,
+    cells.waterbodyId[last] ?? -2,
+  ];
+  const stamp = stampValues.join(':');
 
   const ocean1Ring = new Uint8Array(n);
   const dry1Ring = new Uint8Array(n);
@@ -414,6 +436,7 @@ export function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
 
   const built: RouteSpatialCache = {
     stamp,
+    stampValues,
     oceanCrossings: new Map(),
     deepOcean,
     deepDry,
