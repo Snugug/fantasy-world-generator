@@ -699,6 +699,38 @@ describe('land-network upgrade line search', () => {
 describe('land-network paved step', () => {
   const W = 1_000_000;
 
+  it('leaves only the edges on unclaimed land unpaved and paves the rest of the line (fix ruling D)', () => {
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.8, 0.5],
+    ]);
+    // A strip of land no polity holds runs north–south across the whole map between the two.
+    const { minLon, maxLon } = state.meta.bounds;
+    const unclaimed = (c: number): boolean => state.cells.polityId[c] === 0;
+    for (let c = 0; c < state.mesh.cellCount; c++) {
+      if (Math.abs((state.mesh.cellLon[c]! - minLon) / (maxLon - minLon) - 0.5) < 0.03) state.cells.polityId[c] = 0;
+    }
+    const link = addTrailLink(state, net, 0, 1);
+    // Precondition: the link has to cross the strip.
+    expect(link.cells.some(unclaimed)).toBe(true);
+
+    const line = findUpgradeLine(state, net, link, 'paved-road', W, 1e9)!;
+    expect(line.builtEdges.length).toBeGreaterThan(0);
+    for (const [, v] of line.builtEdges) expect(unclaimed(v), `built into ${v}`).toBe(false);
+    expect(line.candidate.buildCostByPolity.has(0)).toBe(false);
+
+    const step = runPavedStep(state, net, new Map([[link.id, W]]), new Map([[1, 1e12]]), new Map(), 1e9);
+    expect(step.decisions.map((d) => d.reason)).toEqual(['pays']);
+    let paved = 0;
+    for (let k = 0; k < link.cells.length - 1; k++) {
+      const v = link.cells[k + 1]!;
+      const surface = net.surfaceOfEdge.get(roadEdgeKey(link.cells[k]!, v));
+      if (unclaimed(v)) expect(surface, `edge into unclaimed ${v}`).toBe('trail');
+      else if (surface === 'paved-road') paved++;
+    }
+    expect(paved).toBeGreaterThan(0);
+  }, 300_000);
+
   it('spends each polity budget once across calls: committed paving is subtracted, never refunded', () => {
     // Two separate links in polity 1, far apart.
     const { state, net } = flatWorld([

@@ -20,7 +20,8 @@ import {
   decidePavedUpgrades,
   pavedFundingOrder,
   pavingBudgets,
-  settlementCostMatrix,
+  settlementCostMatrices,
+  TransportPaths,
   weightedTraffic,
   type AssignmentResult,
   type DemandPair,
@@ -124,6 +125,15 @@ function scratchFor(state: WorldState): RouteSearchScratch {
     scratchByState.set(state, s);
   }
   return s;
+}
+
+/**
+ * Whether an edge into cell `v` may be built at `tier` by anyone: a paved road is a state's work and
+ * each edge is paid for by the polity holding its destination cell, so an edge into land no polity
+ * holds (polityId 0) is never paved (§6.6). Cart roads are built by their users anywhere.
+ */
+function isBuildableAt(state: WorldState, v: number, tier: 'unpaved-road' | 'paved-road'): boolean {
+  return tier !== 'paved-road' || state.cells.polityId[v] !== 0;
 }
 
 /** Per-tonne break-of-load cost between two consecutive land surfaces (0 when equal). */
@@ -334,6 +344,8 @@ export function findUpgradeLine(
     const leave =
       W * perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal, newTrail));
     if (SURFACE_RANK[surface] >= SURFACE_RANK[tier] || net.pinnedEdges.has(key)) return { leave, build: Infinity };
+    // §6.6: edges on land no polity holds are not paved; they stay at their surface on this line.
+    if (!isBuildableAt(state, v, tier)) return { leave, build: Infinity };
     const bc = buildCost(state, u, v, i, tier, riverThreshold);
     return { leave, build: bc + W * km * MODE_COST_PER_TONNE_KM[tier] };
   };
@@ -467,10 +479,14 @@ function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road',
   for (let u = 0; u < mesh.cellCount; u++) {
     for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
       const v = mesh.cellNeighborIds[i]!;
+      if (!isBuildableAt(state, v, tier)) continue;
       const bc = buildCost(state, u, v, i, tier, riverThreshold);
       if (!Number.isFinite(bc)) continue;
       const km = dist[i]! / 1000;
-      // Building an edge can also remove at most the two surface changes at its ends.
+      // Building an edge can also remove at most the two surface changes at its ends. A cell a new
+      // trail may not enter (ice is unbuildable anyway, so this means a summit) has break-even 0 on
+      // purpose: an existing trail into a summit cell pays TRAIL_SUMMIT_FACTOR, which makes it slow,
+      // but a graded road within the ruling grade does not, so building there can pay at any tonnage.
       const w = isTrailForbiddenCell(state, v)
         ? 0
         : bc / (km * (trailCostPerMeter(state, u, v, i, riverThreshold) - tierMode) + 2 * MAX_CHANGE_COST);
@@ -824,12 +840,20 @@ export function runRoadEconomy(
       goods: goods.get(s.id)!,
     }));
 
-    // Demand and assignment over the network as it stands.
+    // Demand and assignment over the network as it stands; the cost matrices and the assignment
+    // share one set of searches.
     let transport = transportFor();
-    const matrix = settlementCostMatrix(transport.graph, settlementIds);
+    const paths = new TransportPaths(transport.graph);
+    const matrices = settlementCostMatrices(transport.graph, settlementIds, paths);
     const index = new Map(settlementIds.map((id, i) => [id, i]));
-    pairs = buildDemand(econ, (a, b) => matrix[index.get(a)!]![index.get(b)!]!, borderPairs, neighbourPairs);
-    let assignment = assignTraffic(transport.graph, pairs);
+    pairs = buildDemand(
+      econ,
+      (a, b) => matrices.goods[index.get(a)!]![index.get(b)!]!,
+      borderPairs,
+      neighbourPairs,
+      (a, b) => matrices.market[index.get(a)!]![index.get(b)!]!,
+    );
+    let assignment = assignTraffic(transport.graph, pairs, paths);
 
     // Cart roads: heaviest links first, each applied at once so later searches see it.
     const cartWeight = new Map<number, number>();
