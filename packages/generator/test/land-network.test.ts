@@ -8,6 +8,7 @@ import {
 import { generateWorld } from '../src/index.js';
 import {
   PlanarRoadGraphState,
+  computeDelaunayAndUrquhartEdges,
   computeDryLandComponents,
   findMeshPath,
   getRouteSpatialCache,
@@ -216,17 +217,6 @@ describe('land-network trail web', () => {
     expect(net.surfaceOfEdge.size).toBe(new Set(keys).size);
   });
 
-  it('a trail touches an ice or summit cell only when there is no other way', () => {
-    for (const link of net.links) {
-      if (link.cells.slice(1, -1).some((c) => isIceOrSummit(state, c))) {
-        expect(
-          hasPathAvoidingIceAndSummits(state, link.cells[0]!, link.cells.at(-1)!),
-          `link ${link.id}`,
-        ).toBe(false);
-      }
-    }
-  });
-
   it('buildCost forbids edges over the ruling grade and on ice', () => {
     const { mesh } = state;
     const threshold = riverThresholdFor(state);
@@ -275,13 +265,14 @@ describe('land-network edge cases', () => {
     const state = generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -5 });
     const net = buildTrailWeb(state, riverThresholdFor(state));
     const crossing = net.links.filter((l) => l.cells.slice(1, -1).some((c) => isIceOrSummit(state, c)));
-    expect(crossing.length).toBeGreaterThan(0);
-    for (const link of crossing) {
-      expect(
-        hasPathAvoidingIceAndSummits(state, link.cells[0]!, link.cells.at(-1)!),
-        `link ${link.id}`,
-      ).toBe(false);
-    }
+    // Every crossing link fell back to phase 2: either no ice-free dry path exists, or the
+    // no-crossing rule blocked all of them (the BFS helper does not model planarity).
+    const phase2 = new Set(net.icePhase2LinkIds);
+    for (const link of crossing) expect(phase2.has(link.id), `link ${link.id}`).toBe(true);
+    const terrainForced = crossing.filter(
+      (l) => !hasPathAvoidingIceAndSummits(state, l.cells[0]!, l.cells.at(-1)!),
+    );
+    expect(terrainForced.length).toBeGreaterThan(0);
   }, 300_000);
 
   it('case (b): trails go round ice and summit cells that lie on the straight line between settlements', () => {
@@ -318,7 +309,22 @@ describe('land-network edge cases', () => {
 
   it('seeds a pinned land route at its surface and keeps it out of the trail set', () => {
     const base = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 30 });
-    const route = base.routes.find((r) => r.medium === 'land' && r.cellPath.length > 2)!;
+    // Pin a route between two Urquhart neighbours, so the trail web has a link joining the same
+    // pair and the reuse discount draws it onto the pinned edges.
+    const urquhartPairs = new Set<string>();
+    for (const group of settlementsByLandmass(base)) {
+      for (const e of computeDelaunayAndUrquhartEdges(group, base.meta.planetRadiusMeters).urquhart) {
+        urquhartPairs.add(`${e.a.id}:${e.b.id}`);
+      }
+    }
+    const route = base.routes.find(
+      (r) =>
+        r.medium === 'land' &&
+        r.cellPath.length > 2 &&
+        urquhartPairs.has(
+          `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`,
+        ),
+    )!;
     expect(route).toBeDefined();
     const state: WorldState = {
       ...base,
@@ -331,7 +337,9 @@ describe('land-network edge cases', () => {
     }
     expect(net.pinnedEdges).toEqual(pinnedKeys);
     for (const key of pinnedKeys) expect(net.surfaceOfEdge.get(key)).toBe('paved-road');
-    for (const key of linkEdgeKeys(net)) {
+    const keys = linkEdgeKeys(net);
+    expect(keys.some((k) => pinnedKeys.has(k))).toBe(true);
+    for (const key of keys) {
       expect(net.surfaceOfEdge.get(key)).toBe(pinnedKeys.has(key) ? 'paved-road' : 'trail');
     }
     for (const group of settlementsByLandmass(state)) {

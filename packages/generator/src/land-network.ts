@@ -180,6 +180,8 @@ export interface LandNetwork {
   /** key = roadEdgeKey(u, v) */
   surfaceOfEdge: Map<string, RoadSurface>;
   pinnedEdges: Set<string>;
+  /** Ids of links that could not avoid ice and summit cells and were pathed at finite cost (phase 2). */
+  icePhase2LinkIds: number[];
 }
 
 /** Union-find over mesh cells, tracking which cells the road network has joined. */
@@ -272,6 +274,7 @@ export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNe
   const links: LandLink[] = [];
   const surfaceOfEdge = new Map<string, RoadSurface>();
   const pinnedEdges = new Set<string>();
+  const icePhase2LinkIds: number[] = [];
   const joined = new CellUnion(mesh.cellCount);
 
   for (const r of state.routes) {
@@ -309,8 +312,12 @@ export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNe
   // Phase 1 keeps off ice and summit cells; phase 2 (finite costs) runs only when no such path
   // exists in the network, whether terrain or the no-crossing rule is what blocks phase 1.
   const tryLink = (from: Settlement, to: Settlement): boolean => {
-    const found = pathTrail(from, to, true) ?? pathTrail(from, to, false);
-    if (!found) return false;
+    let found = pathTrail(from, to, true);
+    if (!found) {
+      found = pathTrail(from, to, false);
+      if (!found) return false;
+      icePhase2LinkIds.push(links.length);
+    }
     roadGraph.addPath(found.path);
     for (let i = 0; i < found.path.length - 1; i++) {
       const u = found.path[i]!;
@@ -396,5 +403,5 @@ export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNe
     }
   }
 
-  return { roadGraph, links, surfaceOfEdge, pinnedEdges };
+  return { roadGraph, links, surfaceOfEdge, pinnedEdges, icePhase2LinkIds };
 }
