@@ -103,12 +103,16 @@ export const INPUT_TONNES_PER_OUTPUT = 1.5;
 const MANUFACTURED_GOODS = TRADE_GOODS.filter((g) => TRADE_GOOD_SPECS[g].category === 'manufactured');
 const RAW_GOODS = TRADE_GOODS.filter((g) => TRADE_GOOD_SPECS[g].category === 'raw');
 
-interface HinterlandScores {
+export interface HinterlandScores {
   scores: Partial<Record<TradeGood, number>>;
   food: number;
 }
 
-function computeHinterlandScores(state: WorldState): Map<number, HinterlandScores> {
+/**
+ * Per settlement, the 0..1 hinterland score of each raw good and the food score. Depends only on the
+ * terrain and the settlements' cells, so one run of the road economy computes it once.
+ */
+export function computeHinterlandScores(state: WorldState): Map<number, HinterlandScores> {
   const { mesh, cells, settlements } = state;
   const landComp = computeDryLandComponents(state);
   const profiles = computeSettlementCommodityProfiles(state, landComp);
@@ -162,8 +166,10 @@ function computeHinterlandScores(state: WorldState): Map<number, HinterlandScore
  * Base population before any road exists. Position in the tier range =
  * 0.7 * food score + 0.3 * the settlement's own seeded draw. Pinned settlements keep theirs.
  */
-export function computeBasePopulations(state: WorldState): Map<number, number> {
-  const hinterland = computeHinterlandScores(state);
+export function computeBasePopulations(
+  state: WorldState,
+  hinterland: ReadonlyMap<number, HinterlandScores> = computeHinterlandScores(state),
+): Map<number, number> {
   const pop = new Map<number, number>();
   for (const s of state.settlements) {
     if (s.pinned) {
@@ -191,8 +197,8 @@ export function computeProductionAndDemand(
   population: ReadonlyMap<number, number>,
   prosperity: ReadonlyMap<number, number>,
   inputsAvailable: ReadonlyMap<number, GoodTonnes>,
+  hinterland: ReadonlyMap<number, HinterlandScores> = computeHinterlandScores(state),
 ): Map<number, SettlementGoods> {
-  const hinterland = computeHinterlandScores(state);
   const result = new Map<number, SettlementGoods>();
   const firstPass = inputsAvailable.size === 0;
 

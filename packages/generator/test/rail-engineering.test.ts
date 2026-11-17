@@ -14,6 +14,13 @@ import {
   rebuildTransportNetworks,
 } from '../src/index.js';
 import { roadComponents } from '../src/land-routes.js';
+import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
+import {
+  SKYPORT_POPULATION_SCALE,
+  computeCityMetrics,
+  sharesRoadComponentWithAnother,
+} from '../src/transport-networks.js';
+import { computeDryLandComponents } from '../src/road-graph.js';
 import { hashWorldState } from './helpers/hash-world.js';
 
 function toMercatorPolyline(coords: Float32Array): Array<[number, number]> {
@@ -451,7 +458,7 @@ describe('Transport technology: road-component rail, rail-gated skyports, toggle
     for (const id of endpointsOf(w, 'airship')) expect(railEnds.has(id), `airship end ${id}`).toBe(true);
   }, 120_000);
 
-  it('with rail off and airships on, every skyport settlement is in a road component', () => {
+  it('with rail off and airships on, every skyport settlement shares a road component with another settlement', () => {
     const w = generateWorld({
       worldSeed: 2026,
       transportTech: { ...DEFAULT_TRANSPORT_TECH, rail: false },
@@ -459,8 +466,64 @@ describe('Transport technology: road-component rail, rail-gated skyports, toggle
     const skyports = settlementsWith(w, 'skyport');
     expect(skyports.length).toBeGreaterThan(0);
     const comp = roadComponents(w);
-    for (const id of skyports) expect(comp.has(id), `skyport ${id}`).toBe(true);
-    for (const id of endpointsOf(w, 'airship')) expect(comp.has(id), `airship end ${id}`).toBe(true);
+    const size = new Map<number, number>();
+    for (const c of comp.values()) size.set(c, (size.get(c) ?? 0) + 1);
+    for (const id of [...skyports, ...endpointsOf(w, 'airship')]) {
+      expect(comp.has(id), `settlement ${id}`).toBe(true);
+      expect(size.get(comp.get(id)!)!, `settlement ${id}`).toBeGreaterThanOrEqual(2);
+    }
+  }, 120_000);
+
+  it('the rail-off skyport rule needs a road component holding at least two settlements', () => {
+    // 1 and 2 share component 1; 3 is alone on its component; 4 is on no road at all.
+    const eligible = sharesRoadComponentWithAnother(new Map([[1, 1], [2, 1], [3, 3]]));
+    expect([1, 2, 3, 4].map(eligible)).toEqual([true, true, false, false]);
+  });
+
+  it('skyport ranking uses each settlement\'s real population, not a constant per tier', () => {
+    const w = world2026();
+    const ordered = [...w.settlements].sort((a, b) => a.id - b.id);
+    const metrics = computeCityMetrics(w, ordered, computeDryLandComponents(w));
+    for (const s of ordered) {
+      expect(metrics.get(s.id)!.estPop, `settlement ${s.id}`).toBeCloseTo(s.population * SKYPORT_POPULATION_SCALE, 6);
+    }
+    // Within one tier the estimate varies with population.
+    const provincial = ordered.filter((s) => s.administrativeTier === 'provincial');
+    expect(new Set(provincial.map((s) => metrics.get(s.id)!.estPop)).size).toBeGreaterThan(1);
+  }, 120_000);
+
+  it('rail commodity spurs go to the top share of positive bulk exporters per landmass, ties to the lower id', () => {
+    const w = world2026();
+    const landComp = computeDryLandComponents(w);
+    const counts = new Map<number, number>();
+    for (const s of w.settlements) if (landComp[s.cellId]! >= 0) counts.set(landComp[s.cellId]!, (counts.get(landComp[s.cellId]!) ?? 0) + 1);
+    const [landmass, n] = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]!;
+    const quota = Math.max(1, Math.floor(n * BULK_EXPORTER_SHARE));
+    const onLand = w.settlements.filter((s) => landComp[s.cellId] === landmass).sort((a, b) => a.id - b.id);
+    // Precondition: room for quota - 1 clear exporters, a tied pair and a deficit-only settlement.
+    expect(quota).toBeGreaterThanOrEqual(2);
+    expect(onLand.length).toBeGreaterThanOrEqual(quota + 3);
+    // Every settlement starts with a bulk deficit (not an exporter).
+    const state: WorldState = {
+      ...w,
+      settlements: w.settlements.map((s) => ({ ...s, economy: { ...s.economy, surplusDeficit: { grain: -5 } } })),
+    };
+    const byId = new Map(state.settlements.map((s) => [s.id, s]));
+    const set = (id: number, sd: Record<string, number>) => (byId.get(id)!.economy.surplusDeficit = sd);
+    const clear = onLand.slice(0, quota - 1);
+    // The first clear exporter has 1000 t of positive bulk goods and a larger timber deficit: only
+    // positive surpluses count, so it still ranks first.
+    set(clear[0]!.id, { grain: 900, ore: 100, timber: -2_000 });
+    clear.slice(1).forEach((s, k) => set(s.id, { ore: 500 + k }));
+    // Two tied at 300 t compete for the last place: the lower id wins.
+    const [tieLow, tieHigh, deficitOnly] = [onLand[quota + 1]!, onLand[quota]!, onLand[quota + 2]!].sort((a, b) => a.id - b.id);
+    set(tieLow!.id, { stone: 300 });
+    set(tieHigh!.id, { timber: 300 });
+    set(deficitOnly!.id, { grain: -50, ore: 0 });
+    const out = [...bulkExporterIds(state, landComp)].sort((a, b) => a - b);
+    expect(out).toEqual([...clear.map((s) => s.id), tieLow!.id].sort((a, b) => a - b));
+    expect(out).not.toContain(tieHigh!.id);
+    expect(out).not.toContain(deficitOnly!.id);
   }, 120_000);
 
   it.each(['rail', 'airship', 'teleportation'] as const)(

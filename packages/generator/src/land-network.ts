@@ -40,7 +40,13 @@ export const TRAIL_ALTITUDE_FREE_METERS = 300;
 export const TRAIL_ALTITUDE_SCALE_METERS = 1500;
 /** Trail biome multipliers on the destination cell; any other biome is 1. */
 export const TRAIL_BIOME_FACTOR = { ice: 60, alpine: 3, wetland: 1.6 } as const;
-/** Trail multiplier for entering a summit (peakClass 4) or sub-summit (peakClass 3) cell. */
+/**
+ * Trail multiplier for entering a summit (peakClass 4) or sub-summit (peakClass 3) cell. Trails only,
+ * on purpose: a trail over a local top is slow, scrambling up and down it, while a cart or paved road
+ * within its ruling grade has been graded through and pays just its mode cost. So upgrading looks more
+ * worthwhile on these cells than elsewhere; that is intended, not a bug (the upgrade gate's break-even
+ * of 0 on summit cells follows from the same reasoning).
+ */
 export const TRAIL_SUMMIT_FACTOR = 20;
 export const TRAIL_SUB_SUMMIT_FACTOR = 6;
 /** Trail multiplier for fording into a river cell. */
@@ -170,6 +176,15 @@ export function buildCost(
       terrain +
     crossing
   );
+}
+
+/**
+ * Whether an edge into cell `v` may be built at `tier` by anyone: a paved road is a state's work and
+ * each edge is paid for by the polity holding its destination cell, so an edge into land no polity
+ * holds (polityId 0) is never paved (§6.6). Cart roads are built by their users anywhere.
+ */
+export function isBuildableAt(state: WorldState, v: number, tier: 'unpaved-road' | 'paved-road'): boolean {
+  return tier !== 'paved-road' || state.cells.polityId[v] !== 0;
 }
 
 export interface LandLink {

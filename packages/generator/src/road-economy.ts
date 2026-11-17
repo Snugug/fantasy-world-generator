@@ -1,9 +1,9 @@
-import { TRADE_GOOD_SPECS, TRADE_GOODS, haversineMeters, type WorldState } from '@fantasy-maps/core';
+import { TRADE_GOOD_SPECS, TRADE_GOODS, type WorldState } from '@fantasy-maps/core';
 import {
   BUILD_COST_PER_KM,
   TRAIL_REUSE_FACTOR,
   buildCost,
-  isTrailForbiddenCell,
+  isBuildableAt,
   trailCostPerMeter,
   type LandLink,
   type LandNetwork,
@@ -22,6 +22,7 @@ import {
   pavingBudgets,
   settlementCostMatrices,
   TransportPaths,
+  computeHinterlandScores,
   weightedTraffic,
   type AssignmentResult,
   type DemandPair,
@@ -43,6 +44,7 @@ import {
   roadEdgeKey,
   type RouteSearchScratch,
 } from './road-graph.js';
+import { regionBreakEven } from './upgrade-gate.js';
 
 // ---------------------------------------------------------------------------
 // Constants (Task 10 calibrates these)
@@ -125,15 +127,6 @@ function scratchFor(state: WorldState): RouteSearchScratch {
     scratchByState.set(state, s);
   }
   return s;
-}
-
-/**
- * Whether an edge into cell `v` may be built at `tier` by anyone: a paved road is a state's work and
- * each edge is paid for by the polity holding its destination cell, so an edge into land no polity
- * holds (polityId 0) is never paved (§6.6). Cart roads are built by their users anywhere.
- */
-function isBuildableAt(state: WorldState, v: number, tier: 'unpaved-road' | 'paved-road'): boolean {
-  return tier !== 'paved-road' || state.cells.polityId[v] !== 0;
 }
 
 /** Per-tonne break-of-load cost between two consecutive land surfaces (0 when equal). */
@@ -449,129 +442,6 @@ export function findUpgradeLine(
 // ---------------------------------------------------------------------------
 
 /**
- * Per cell, the lowest weighted tonnage at which building some half-edge into it at `tier` could be
- * cheaper than leaving it as trail: min over half-edges u→c of buildCost / (km × (F − tier mode) +
- * 2 × the largest surface-change cost), since building one edge removes at most the two surface
- * changes at its ends (so this bounds the build-through variant too); F being the
- * trail terrain factor (≥ 1, no reuse discount, no goal exemption, so never lower than the search sees).
- * A cell a new trail may not enter (ice, summit) but a road may is 0. An edge already at a better
- * surface than trail has a higher break-even than this, so the value is a lower bound for every edge.
- */
-const MAX_CHANGE_COST = Math.max(SURFACE_CHANGE_COST.trailRoad, SURFACE_CHANGE_COST.cartPaved);
-// These caches hang off the route spatial cache, which is rebuilt whenever the mesh geometry changes
-// (rescale and rotate remap a state in place and regenerate its routes).
-type SpatialKey = ReturnType<typeof getRouteSpatialCache>;
-const breakEvenByState = new WeakMap<SpatialKey, Map<string, Float64Array>>();
-function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road', riverThreshold: number): Float64Array {
-  const spatialKey = getRouteSpatialCache(state);
-  let byKey = breakEvenByState.get(spatialKey);
-  if (!byKey) {
-    byKey = new Map();
-    breakEvenByState.set(spatialKey, byKey);
-  }
-  const key = `${tier}:${riverThreshold}`;
-  let out = byKey.get(key);
-  if (out) return out;
-  const { mesh } = state;
-  const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
-  out = new Float64Array(mesh.cellCount).fill(Infinity);
-  const tierMode = MODE_COST_PER_TONNE_KM[tier];
-  for (let u = 0; u < mesh.cellCount; u++) {
-    for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
-      const v = mesh.cellNeighborIds[i]!;
-      if (!isBuildableAt(state, v, tier)) continue;
-      const bc = buildCost(state, u, v, i, tier, riverThreshold);
-      if (!Number.isFinite(bc)) continue;
-      const km = dist[i]! / 1000;
-      // Building an edge can also remove at most the two surface changes at its ends. A cell a new
-      // trail may not enter (ice is unbuildable anyway, so this means a summit) has break-even 0 on
-      // purpose: an existing trail into a summit cell pays TRAIL_SUMMIT_FACTOR, which makes it slow,
-      // but a graded road within the ruling grade does not, so building there can pay at any tonnage.
-      const w = isTrailForbiddenCell(state, v)
-        ? 0
-        : bc / (km * (trailCostPerMeter(state, u, v, i, riverThreshold) - tierMode) + 2 * MAX_CHANGE_COST);
-      if (w < out[v]!) out[v] = w;
-    }
-  }
-  byKey.set(key, out);
-  return out;
-}
-
-/**
- * The lowest break-even tonnage of any cell an upgrade search for `link` may reach: the cells c with
- * dist(start, c) + 0.985 × dist(c, goal) ≤ the search's raw-length bound (findMeshPath's own prune),
- * with a little slack for float rounding. Cached per link, tier and bound.
- */
-const regionByState = new WeakMap<SpatialKey, Map<string, number>>();
-const latIndexByState = new WeakMap<SpatialKey, { cells: Int32Array; lat: Float64Array }>();
-/** Cell ids sorted by latitude (ties by id), with their latitudes, for band scans. */
-function cellsByLatitude(state: WorldState): { cells: Int32Array; lat: Float64Array } {
-  const spatialKey = getRouteSpatialCache(state);
-  let idx = latIndexByState.get(spatialKey);
-  if (idx) return idx;
-  const { mesh } = state;
-  const order = Array.from({ length: mesh.cellCount }, (_, c) => c).sort(
-    (a, b) => mesh.cellLat[a]! - mesh.cellLat[b]! || a - b,
-  );
-  idx = { cells: Int32Array.from(order), lat: Float64Array.from(order, (c) => mesh.cellLat[c]!) };
-  latIndexByState.set(spatialKey, idx);
-  return idx;
-}
-/** First index whose value is ≥ x in an ascending array. */
-function lowerBound(arr: Float64Array, x: number): number {
-  let lo = 0;
-  let hi = arr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (arr[mid]! < x) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-function regionBreakEven(
-  state: WorldState,
-  link: LandLink,
-  tier: 'unpaved-road' | 'paved-road',
-  maxRawMeters: number,
-  riverThreshold: number,
-): number {
-  const spatialKey = getRouteSpatialCache(state);
-  let cache = regionByState.get(spatialKey);
-  if (!cache) {
-    cache = new Map();
-    regionByState.set(spatialKey, cache);
-  }
-  const start = link.cells[0]!;
-  const goal = link.cells[link.cells.length - 1]!;
-  const key = `${start}:${goal}:${tier}:${maxRawMeters}:${riverThreshold}`;
-  const hit = cache.get(key);
-  if (hit !== undefined) return hit;
-  const { mesh, meta } = state;
-  const R = meta.planetRadiusMeters;
-  const limit = maxRawMeters * 1.001 + 1;
-  const sLon = mesh.cellLon[start]!;
-  const sLat = mesh.cellLat[start]!;
-  const gLon = mesh.cellLon[goal]!;
-  const gLat = mesh.cellLat[goal]!;
-  const latSpanDeg = ((limit / R) * 180) / Math.PI;
-  const be = breakEvenTonnes(state, tier, riverThreshold);
-  const byLat = cellsByLatitude(state);
-  let min = Infinity;
-  // Only cells within the latitude band can be within `limit` of the start.
-  for (let k = lowerBound(byLat.lat, sLat - latSpanDeg); k < byLat.lat.length; k++) {
-    const lat = byLat.lat[k]!;
-    if (lat > sLat + latSpanDeg) break;
-    const c = byLat.cells[k]!;
-    if (be[c]! >= min) continue;
-    const lon = mesh.cellLon[c]!;
-    const d = haversineMeters(sLon, sLat, lon, lat, R) + 0.985 * haversineMeters(lon, lat, gLon, gLat, R);
-    if (d <= limit) min = be[c]!;
-  }
-  cache.set(key, min);
-  return min;
-}
-
-/**
  * True when no line the search for `link` could find builds any edge in either variant: on every edge
  * it may reach, building at `tier` costs more than leaving it even after crediting the two surface
  * changes the build could remove, so the per-edge optimum builds nothing and build-through costs more
@@ -811,7 +681,9 @@ export function runRoadEconomy(
 ): RoadEconomyResult {
   const settlements = [...state.settlements].sort((a, b) => a.id - b.id);
   const settlementIds = settlements.map((s) => s.id);
-  const base = computeBasePopulations(state);
+  // Terrain-only: computed once per run.
+  const hinterland = computeHinterlandScores(state);
+  const base = computeBasePopulations(state, hinterland);
   const borderPairs = borderingCapitalPairs(state);
   const linksById = [...net.links].sort((a, b) => a.id - b.id);
   // Link end points never change (an upgrade moves a link's cells, not its settlements).
@@ -831,7 +703,7 @@ export function runRoadEconomy(
 
   for (let pass = 0; pass < ECONOMY_PASSES; pass++) {
     let searches = 0;
-    goods = computeProductionAndDemand(state, population, prosperity, inputsAvailable);
+    goods = computeProductionAndDemand(state, population, prosperity, inputsAvailable, hinterland);
     const econ: EconSettlement[] = settlements.map((s) => ({
       id: s.id,
       polityId: s.polityId,

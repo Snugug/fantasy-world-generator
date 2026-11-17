@@ -885,7 +885,6 @@ export function generateRoutes(state: WorldState): void {
   for (const r of landRoutes) {
     routes.push(r);
     nextRouteId = Math.max(nextRouteId, r.id + 1);
-    connectedPairs.add(pairKeyFor('land', r.fromSettlementId, r.toSettlementId));
   }
   applyWaterLaneTraffic(routes, roadEconomy);
 

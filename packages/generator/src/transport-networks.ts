@@ -57,11 +57,20 @@ function endpointsOf(routes: readonly Route[], medium: Route['medium']): Set<num
 }
 
 /**
- * Deterministic metropolitan size, affluence and gravity mass for skyport and teleportation
- * ranking. Trade flux is the settlement's economy throughput divided by the world's largest
- * (land routes are split into single-surface pieces, so a per-route sum would double-count).
+ * Metropolitan size used in skyport and teleportation ranking: the settlement's real population
+ * times this. 0.75 maps the median final capital population (about 70,000) onto the 52,000 the
+ * ranking used per capital when population was a placeholder, so the size term and the 15,000
+ * threshold for provincial skyports keep their old range.
  */
-function computeCityMetrics(
+export const SKYPORT_POPULATION_SCALE = 0.75;
+
+/**
+ * Deterministic metropolitan size, affluence and gravity mass for skyport and teleportation
+ * ranking. Size is the real population (rescaled, see SKYPORT_POPULATION_SCALE). Trade flux is the
+ * settlement's economy throughput divided by the world's largest (land routes are split into
+ * single-surface pieces, so a per-route sum would double-count).
+ */
+export function computeCityMetrics(
   state: WorldState,
   orderedSettlements: readonly Settlement[],
   landComp: Int32Array,
@@ -76,15 +85,8 @@ function computeCityMetrics(
     const flux = maxThroughput > 0 ? s.economy.tradeThroughput / maxThroughput : 0;
     const prof = commodityProfiles.get(s.id);
     const polity = polityMap.get(s.polityId);
-    const basePop =
-      s.administrativeTier === 'capital'
-        ? 52_000
-        : s.administrativeTier === 'provincial'
-          ? 16_500
-          : s.administrativeTier === 'municipal'
-            ? 5_200
-            : 1_100;
-    const estPop = basePop * (1 + Math.min(0.95, flux * 0.18));
+    // Real population already includes growth from trade, so throughput enters only the wealth term.
+    const estPop = s.population * SKYPORT_POPULATION_SCALE;
     const regimeCommercialBonus =
       polity?.regime === 'oligarchy' || polity?.regime === 'republic' || polity?.regime === 'magocracy'
         ? 0.12
@@ -230,9 +232,25 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
 }
 
 /**
+ * The rail-off skyport rule (§6.9): a settlement qualifies when it shares a road component (cart or
+ * better, `roadComponents`) with at least one other settlement.
+ */
+export function sharesRoadComponentWithAnother(
+  roadComponentOf: ReadonlyMap<number, number>,
+): (settlementId: number) => boolean {
+  const size = new Map<number, number>();
+  for (const comp of roadComponentOf.values()) size.set(comp, (size.get(comp) ?? 0) + 1);
+  return (id) => {
+    const comp = roadComponentOf.get(id);
+    return comp !== undefined && (size.get(comp) ?? 0) >= 2;
+  };
+}
+
+/**
  * Airship skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord).
  * - Skyports (owner's rule, §6.9): only at a settlement with a rail station; with rail switched
- *   off, only at a settlement on a road component. No fallback hands skyports out otherwise.
+ *   off, only at a settlement sharing a road component with at least one other settlement. No
+ *   fallback hands skyports out otherwise.
  * - Routing: pure point-to-point luxury gravity model across vast distances.
  */
 function generateAirshipNetwork(state: WorldState, routes: Route[], ctx: TransportContext): void {
@@ -243,8 +261,9 @@ function generateAirshipNetwork(state: WorldState, routes: Route[], ctx: Transpo
   const connectedPairs = pairsOf(routes, 'airship');
 
   const minCatchmentSpacing = diagMeters * 0.085;
+  const onSharedRoad = sharesRoadComponentWithAnother(ctx.roadComponentOf);
   const meetsSkyportHierarchy = (s: Settlement): boolean =>
-    ctx.tech.rail ? railConnectedSet.has(s.id) : ctx.roadComponentOf.has(s.id);
+    ctx.tech.rail ? railConnectedSet.has(s.id) : onSharedRoad(s.id);
 
   const majorSkyportCandidates = orderedSettlements
     .filter((s) => {
