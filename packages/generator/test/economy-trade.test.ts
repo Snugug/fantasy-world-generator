@@ -56,6 +56,7 @@ import {
   MARKET_TONNES_PER_CAPITA,
   MODE_COST_PER_TONNE_KM,
   PORT_TRANSFER_COST,
+  REACH_COST,
   SURFACE_CHANGE_COST,
   NEIGHBOUR_TONNES_PER_CAPITA,
   STATE_TIER_MULT,
@@ -105,7 +106,7 @@ describe('production and demand', () => {
     const one = (id: number, inputs: GoodTonnes) =>
       computeProductionAndDemand(state, pop, new Map(), new Map([[id, inputs]])).get(id)!;
     const capShare = (id: number) =>
-      (pop.get(id)! * WORKSHOP_SHARE[state.settlements.find((s) => s.id === id)!.administrativeTier] * TONNES_PER_WORKSHOP_WORKER) / 7;
+      (pop.get(id)! * WORKSHOP_SHARE[state.settlements.find((s) => s.id === id)!.administrativeTier] * TONNES_PER_WORKSHOP_WORKER) / MANUFACTURED_TRADE_GOODS.length;
 
     it('output is positive and limited by the scarcest input', () => {
       const r = one(town.id, { ore: 1e9, timber: 30 });
@@ -241,7 +242,8 @@ describe('transport graph, demand and traffic', () => {
   });
   it('ships a good cheapest-first and never beyond its reach', () => {
     const s = [econ(1, { grain: +500 }), econ(2, { grain: -300 }), econ(3, { grain: -300 })];
-    const cost = (a: number, b: number) => (a === 1 && b === 2 ? 50 : a === 1 && b === 3 ? 400 : Infinity);
+    const cost = (a: number, b: number) =>
+      a === 1 && b === 2 ? REACH_COST.bulk / 3 : a === 1 && b === 3 ? REACH_COST.bulk * 2.5 : Infinity;
     const goods = buildDemand(s, cost, []).filter((p) => p.cls === 'goods');
     expect(goods).toEqual([{ fromId: 1, toId: 2, tonnes: 300, cls: 'goods', good: 'grain' }]);
   });
@@ -268,7 +270,7 @@ describe('transport graph, demand and traffic', () => {
       expect(shipped).toBeLessThanOrEqual(deficit + 1e-6);
     }
     for (const p of pairs) expect(cost(p.fromId, p.toId)).toBeLessThanOrEqual(
-      { bulk: 150, medium: 500, high: 2500 }[TRADE_GOOD_SPECS[p.good!].valueToWeight],
+      REACH_COST[TRADE_GOOD_SPECS[p.good!].valueToWeight],
     );
   });
   it('skips unreachable settlements without NaN', () => {

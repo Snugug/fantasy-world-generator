@@ -1,4 +1,4 @@
-import { type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { haversineMeters, type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { type TrafficByClass } from './economy-trade.js';
 import { type LandNetwork, type RoadSurface } from './land-network.js';
 import { MinHeap } from './min-heap.js';
@@ -296,13 +296,14 @@ function nearestSettlementOverNetwork(
  * Network edges that belong to no link and are not pinned (trail left behind when an upgrade line
  * rerouted a link), cut into chains at settlements, junctions and surface changes. Each chain is
  * attributed to the nearest settlement over the network from each end (the far end excluding the
- * near end's settlement).
+ * near end's settlement); see the body for the unreachable cases.
  */
 function orphanPieces(
   net: LandNetwork,
   owned: ReadonlySet<string>,
   settlementIdAtCell: ReadonlyMap<number, number>,
   surfaceOf: (key: string) => RoadSurface,
+  nearestOtherSettlement: (id: number) => number | undefined,
 ): Piece[] {
   const orphanAdj = new Map<number, number[]>();
   for (const key of [...net.roadGraph.edges].sort()) {
@@ -348,11 +349,23 @@ function orphanPieces(
     for (const nb of orphanAdj.get(c)!) if (!visited.has(roadEdgeKey(c, nb))) walk(c, nb);
   }
 
-  return chains.map((cells) => {
-    const from = nearestSettlementOverNetwork(net, settlementIdAtCell, cells[0]!, -1)!;
-    const to = nearestSettlementOverNetwork(net, settlementIdAtCell, cells[cells.length - 1]!, from) ?? from;
-    return { cells, surface: surfaceOf(roadEdgeKey(cells[0]!, cells[1]!)), fromSettlementId: from, toSettlementId: to };
-  });
+  const pieces: Piece[] = [];
+  for (const cells of chains) {
+    const from = nearestSettlementOverNetwork(net, settlementIdAtCell, cells[0]!, -1);
+    // A chain whose network component holds no settlement is unreachable from every settlement and
+    // is not emitted. (Abandoned trail always shares a component with the link that left it, so
+    // this does not happen in practice.)
+    if (from === undefined) continue;
+    // The far end goes to the nearest other settlement over the network; if `from` is the only one
+    // it can reach, to the nearest other settlement by distance. Never a route from a settlement to
+    // itself: with no other settlement in the world the chain is not emitted.
+    const to =
+      nearestSettlementOverNetwork(net, settlementIdAtCell, cells[cells.length - 1]!, from) ??
+      nearestOtherSettlement(from);
+    if (to === undefined || to === from) continue;
+    pieces.push({ cells, surface: surfaceOf(roadEdgeKey(cells[0]!, cells[1]!)), fromSettlementId: from, toSettlementId: to });
+  }
+  return pieces;
 }
 
 /**
@@ -422,7 +435,19 @@ export function emitLandRoutes(state: WorldState, result: RoadEconomyResult, nex
     }
     flush(n - 1);
   }
-  pieces.push(...orphanPieces(net, new Set(ownerOf.keys()), settlementIdAtCell, surfaceOf));
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const nearestOtherSettlement = (id: number): number | undefined => {
+    const a = byId.get(id);
+    if (!a) return undefined;
+    let best: { id: number; d: number } | undefined;
+    for (const b of state.settlements) {
+      if (b.id === id) continue;
+      const d = haversineMeters(a.lon, a.lat, b.lon, b.lat, state.meta.planetRadiusMeters);
+      if (!best || d < best.d || (d === best.d && b.id < best.id)) best = { id: b.id, d };
+    }
+    return best?.id;
+  };
+  pieces.push(...orphanPieces(net, new Set(ownerOf.keys()), settlementIdAtCell, surfaceOf, nearestOtherSettlement));
 
   // Geometry: chains break wherever the emitted route changes, so every piece is whole chains.
   const classOfEdge = (key: string): string =>

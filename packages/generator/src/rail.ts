@@ -2843,6 +2843,8 @@ export function generateEngineeredRailRoutes(
     turnoutKey?: string,
   ): void => {
     if (sA.id === sB.id || cellPath.length < 2 || mercPts.length < 2) return;
+    // Should be unreachable: every rail chain is pathed inside one road component, so its two ends
+    // always share it. Kept as a last guard so a rail route can never break the §6.9 road rule.
     const compA = roadComponentOf.get(sA.id);
     if (compA === undefined || compA !== roadComponentOf.get(sB.id)) return;
     const lo = Math.min(sA.id, sB.id);

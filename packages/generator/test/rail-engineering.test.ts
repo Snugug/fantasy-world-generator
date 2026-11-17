@@ -284,7 +284,9 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     expect(landRoutes.some((r) => r.surface === 'unpaved-road')).toBe(true);
     expect(landRoutes.some((r) => r.surface === 'trail')).toBe(true);
 
-    // 7. Bounded open-terrain road stretch (no absurd 10x+ detours between close flat inland burgs)
+    // 7. Bounded open-terrain road stretch: no absurd detour over the land network between inland
+    //    lowland settlements within 600 km of each other. Measured at Task 10: 32 pairs, max 2.38x,
+    //    p95 1.94x; the limit is 3x, and the check must see at least 10 pairs to mean anything.
     const landCellAdj = new Map<number, Array<[number, number]>>();
     for (const r of landRoutes) {
       for (let k = 0; k < r.cellPath.length - 1; k++) {
@@ -321,6 +323,7 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       return true;
     };
     let excessiveOpenDetours = 0;
+    let checkedPairs = 0;
     for (let i = 0; i < world.settlements.length; i++) {
       const a = world.settlements[i]!;
       if (!isInlandLowland(a.cellId) || !landCellAdj.has(a.cellId)) continue;
@@ -345,13 +348,15 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
         const b = world.settlements[j]!;
         if (!isInlandLowland(b.cellId)) continue;
         const d = haversineMeters(a.lon, a.lat, b.lon, b.lat, world.meta.planetRadiusMeters);
-        if (d > 200_000) continue;
+        if (d > 600_000) continue;
         const rd = distMap.get(b.cellId) ?? Infinity;
-        if (rd < Infinity && rd / d > 4.5) {
+        if (rd < Infinity) checkedPairs++;
+        if (rd < Infinity && rd / d > 3) {
           excessiveOpenDetours++;
         }
       }
     }
+    expect(checkedPairs).toBeGreaterThanOrEqual(10);
     expect(excessiveOpenDetours).toBe(0);
 
     // 8. Interior provincial seats exist (not exclusively a coastal ring)
