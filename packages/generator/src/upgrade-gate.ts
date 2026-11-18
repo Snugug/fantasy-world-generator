@@ -1,6 +1,6 @@
 import { haversineMeters, type WorldState } from '@fantasy-maps/core';
 import { MODE_COST_PER_TONNE_KM, SURFACE_CHANGE_COST } from './economy-trade.js';
-import { buildCost, isBuildableAt, isTrailForbiddenCell, trailCostPerMeter, type LandLink } from './land-network.js';
+import { buildCost, isTrailForbiddenCell, trailCostPerMeter, type LandLink } from './land-network.js';
 import { getRouteSpatialCache } from './road-graph.js';
 
 // The exact pre-search gate of the upgrade steps (see `noEdgeCanPay` in road-economy.ts): per-cell
@@ -37,7 +37,6 @@ function breakEvenTonnes(state: WorldState, tier: 'unpaved-road' | 'paved-road',
   for (let u = 0; u < mesh.cellCount; u++) {
     for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
       const v = mesh.cellNeighborIds[i]!;
-      if (!isBuildableAt(state, v, tier)) continue;
       const bc = buildCost(state, u, v, i, tier, riverThreshold);
       if (!Number.isFinite(bc)) continue;
       const km = dist[i]! / 1000;

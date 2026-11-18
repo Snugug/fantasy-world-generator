@@ -22,11 +22,14 @@ import {
 import {
   BUILD_COST_PER_KM,
   BUILD_FOREST_FACTOR,
-  RULING_GRADE,
+  MAX_GRADE,
+  RISE_AND_FALL_KM_PER_METER,
+  SWITCHBACK_GRADE,
   TRAIL_BIOME_FACTOR,
   buildCost,
   buildTrailWeb,
   halfEdgeGrade,
+  roadEffectiveKm,
   type LandLink,
   type LandNetwork,
   type RoadSurface,
@@ -247,40 +250,43 @@ describe('land-network trail web', () => {
     expect(net.surfaceOfEdge.size).toBe(new Set(keys).size);
   });
 
-  it('buildCost forbids edges over the ruling grade and on ice', () => {
+  it('buildCost is Infinity exactly on ice and over the absolute grade limit, and finite well above the old ruling grades', () => {
     const { mesh } = state;
     const threshold = riverThresholdFor(state);
-    let overGrade = 0;
     let onIce = 0;
-    let finite = 0;
+    const over = { 'unpaved-road': 0, 'paved-road': 0 };
+    // Edges steeper than the old hard cutoffs (0.008 cart, 0.0047 paved) that may now be built.
+    const steepButBuildable = { 'unpaved-road': 0, 'paved-road': 0 };
     for (let u = 0; u < mesh.cellCount; u++) {
       if (!isDryLandCell(state, u)) continue;
       for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
         const v = mesh.cellNeighborIds[i]!;
         if (!isDryLandCell(state, v)) continue;
         const grade = halfEdgeGrade(state, u, v, i);
-        const unpaved = buildCost(state, u, v, i, 'unpaved-road', threshold);
-        const paved = buildCost(state, u, v, i, 'paved-road', threshold);
-        if (isIce(state, u) || isIce(state, v)) {
-          onIce++;
-          expect(unpaved).toBe(Infinity);
-          expect(paved).toBe(Infinity);
-          continue;
+        const ice = isIce(state, u) || isIce(state, v);
+        if (ice) onIce++;
+        for (const tier of ['unpaved-road', 'paved-road'] as const) {
+          const cost = buildCost(state, u, v, i, tier, threshold);
+          if (ice || grade > MAX_GRADE[tier]) {
+            if (!ice) over[tier]++;
+            expect(cost, `${u}->${v} ${tier}`).toBe(Infinity);
+            continue;
+          }
+          expect(Number.isFinite(cost), `${u}->${v} ${tier}`).toBe(true);
+          if (grade > (tier === 'paved-road' ? 0.0047 : 0.008)) steepButBuildable[tier]++;
         }
-        if (grade > RULING_GRADE['unpaved-road']) {
-          overGrade++;
-          expect(unpaved).toBe(Infinity);
-        } else {
-          expect(Number.isFinite(unpaved)).toBe(true);
-          finite++;
+        if (!ice && grade <= MAX_GRADE['paved-road']) {
+          expect(buildCost(state, u, v, i, 'paved-road', threshold)).toBeGreaterThan(
+            buildCost(state, u, v, i, 'unpaved-road', threshold),
+          );
         }
-        if (grade > RULING_GRADE['paved-road']) expect(paved).toBe(Infinity);
-        else expect(paved).toBeGreaterThan(unpaved);
       }
     }
-    expect(overGrade).toBeGreaterThan(0);
     expect(onIce).toBeGreaterThan(0);
-    expect(finite).toBeGreaterThan(0);
+    expect(over['paved-road']).toBeGreaterThan(0);
+    expect(over['unpaved-road']).toBeGreaterThan(0);
+    expect(steepButBuildable['paved-road']).toBeGreaterThan(over['paved-road']);
+    expect(steepButBuildable['unpaved-road']).toBeGreaterThan(over['unpaved-road']);
   });
 
   it('is deterministic', () => {
@@ -397,7 +403,7 @@ function pathMeters(state: WorldState, cells: readonly number[]): number {
 }
 
 function overCartGrade(state: WorldState, u: number, v: number): boolean {
-  return halfEdgeGrade(state, u, v, halfEdgeOf(state, u, v)) > RULING_GRADE['unpaved-road'];
+  return halfEdgeGrade(state, u, v, halfEdgeOf(state, u, v)) > MAX_GRADE['unpaved-road'];
 }
 
 let ridgeBase: WorldState | undefined;
@@ -582,6 +588,26 @@ function flatWorld(
   return { state, net: { roadGraph, links: [], surfaceOfEdge: new Map(), pinnedEdges: new Set(), icePhase2LinkIds: [] } };
 }
 
+/**
+ * The flat world with elevation `elevAt(lonFraction, latFraction)` metres on every cell (still dry
+ * grassland held by polity 1), the given settlements, and an empty network.
+ */
+function terrainWorld(
+  points: ReadonlyArray<readonly [number, number]>,
+  elevAt: (fx: number, fy: number) => number,
+): { state: WorldState; net: LandNetwork } {
+  const { state, net } = flatWorld(points);
+  const { mesh } = state;
+  const { minLon, maxLon, minLat, maxLat } = state.meta.bounds;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    state.cells.elevationMeters[c] = elevAt(
+      (mesh.cellLon[c]! - minLon) / (maxLon - minLon),
+      (mesh.cellLat[c]! - minLat) / (maxLat - minLat),
+    );
+  }
+  return { state, net };
+}
+
 /** Adds a trail link between two settlements, preferring existing trail (half cost) so links share stretches. */
 function addTrailLink(state: WorldState, net: LandNetwork, fromId: number, toId: number): LandLink {
   const a = state.settlements[fromId]!.cellId;
@@ -605,6 +631,104 @@ function addTrailLink(state: WorldState, net: LandNetwork, fromId: number, toId:
 }
 
 const edgeKeysOf = (cells: readonly number[]): string[] => cells.slice(1).map((c, k) => roadEdgeKey(cells[k]!, c));
+
+describe('road grade cost (rework B)', () => {
+  const tiers = ['unpaved-road', 'paved-road'] as const;
+  /** The edge from the cell at (0.4, 0.5) towards the band at x ≥ 0.5: the first step of a straight line east. */
+  function bandWorld(height: number): WorldState {
+    return terrainWorld([[0.3, 0.5], [0.7, 0.5]], (fx) => (fx >= 0.5 && fx < 0.56 ? 50 + height : 50)).state;
+  }
+  /** The edge where a straight line east from (0.4, 0.5) first steps up onto the band. */
+  const bandEdge = (() => {
+    let edge: [number, number] | undefined;
+    return (): [number, number] => {
+      if (edge) return edge;
+      const state = bandWorld(100);
+      const { mesh } = state;
+      const { minLon, maxLon, minLat, maxLat } = state.meta.bounds;
+      const at = (fx: number) => findNearestCell(mesh, minLon + fx * (maxLon - minLon), minLat + 0.5 * (maxLat - minLat));
+      const graph = new PlanarRoadGraphState(state, nodeNx(state), nodeNy(state));
+      const { path } = findMeshPath(state, at(0.4), at(0.6), graph, (_u, _v, i) => halfEdgeMeters(state, i), { minCostPerMeter: 1 })!;
+      const k = path.findIndex((c) => state.cells.elevationMeters[c]! > 100);
+      edge = [path[k - 1]!, path[k]!];
+      return edge;
+    };
+  })();
+  function stepIntoBand(height: number): { state: WorldState; u: number; v: number; i: number } {
+    const state = bandWorld(height);
+    const [u, v] = bandEdge();
+    return { state, u, v, i: halfEdgeOf(state, u, v) };
+  }
+
+  it('build cost and road travel length rise steeply with grade, up to the absolute limit and no further', () => {
+    const heights = [0, 60, 150, 300, 600, 1200, 2400];
+    const steps = heights.map(stepIntoBand);
+    const grades = steps.map(({ state, u, v, i }) => halfEdgeGrade(state, u, v, i));
+    for (let k = 1; k < grades.length; k++) expect(grades[k]!).toBeGreaterThan(grades[k - 1]!);
+    for (const tier of tiers) {
+      // Non-vacuous: both buildable steep steps and an unbuildable cliff are in the set.
+      expect(grades.some((g) => g > SWITCHBACK_GRADE[tier] && g <= MAX_GRADE[tier]), tier).toBe(true);
+      expect(grades.at(-1)!, tier).toBeGreaterThan(MAX_GRADE[tier]);
+      let prevBuild = 0;
+      let prevKm = 0;
+      let prevMarginal = 0;
+      steps.forEach(({ state, u, v, i }, k) => {
+        const build = buildCost(state, u, v, i, tier, 1e9);
+        const km = roadEffectiveKm(state, u, v, i, tier);
+        expect(km, `${tier} h=${heights[k]}`).toBeGreaterThan(prevKm);
+        if (grades[k]! > MAX_GRADE[tier]) {
+          expect(build, `${tier} h=${heights[k]}`).toBe(Infinity);
+          return;
+        }
+        expect(build, `${tier} h=${heights[k]}`).toBeGreaterThan(prevBuild);
+        if (k > 0) {
+          // Steeply: each extra unit of grade costs more than the last (convex in grade).
+          const marginal = (build - prevBuild) / (grades[k]! - grades[k - 1]!);
+          expect(marginal, `${tier} h=${heights[k]}`).toBeGreaterThan(prevMarginal);
+          prevMarginal = marginal;
+        }
+        prevBuild = build;
+        prevKm = km;
+      });
+      // On the flat a road is its plain length.
+      const flat = steps[0]!;
+      expect(roadEffectiveKm(flat.state, flat.u, flat.v, flat.i, tier)).toBeCloseTo(halfEdgeMeters(flat.state, flat.i) / 1000, 6);
+    }
+  }, 300_000);
+
+  it('a long steady climb is not free: rise and fall is charged on every metre climbed, in build and in travel', () => {
+    const line = (H: number) => {
+      // A ramp rising H metres from west to east, gentle on every edge.
+      const { state, net } = terrainWorld([[0.2, 0.5], [0.8, 0.5]], (fx) => 50 + H * fx);
+      return { state, link: addTrailLink(state, net, 0, 1) };
+    };
+    const flat = line(0);
+    const ramp = line(1500);
+    expect(ramp.link.cells).toEqual(flat.link.cells);
+    const cells = flat.link.cells;
+    const vis = getRouteSpatialCache(ramp.state).cellVisualElev;
+    let climb = 0;
+    for (let k = 0; k < cells.length - 1; k++) climb += Math.abs(vis[cells[k + 1]!]! - vis[cells[k]!]!);
+    // Precondition: a real climb, at a grade that the old model priced as nearly flat.
+    expect(climb).toBeGreaterThan(500);
+    for (let k = 0; k < cells.length - 1; k++) {
+      const i = halfEdgeOf(ramp.state, cells[k]!, cells[k + 1]!);
+      expect(halfEdgeGrade(ramp.state, cells[k]!, cells[k + 1]!, i)).toBeLessThan(SWITCHBACK_GRADE['paved-road']);
+    }
+    for (const tier of tiers) {
+      let dKm = 0;
+      let dBuild = 0;
+      for (let k = 0; k < cells.length - 1; k++) {
+        const [u, v] = [cells[k]!, cells[k + 1]!];
+        const i = halfEdgeOf(flat.state, u, v);
+        dKm += roadEffectiveKm(ramp.state, u, v, i, tier) - roadEffectiveKm(flat.state, u, v, i, tier);
+        dBuild += buildCost(ramp.state, u, v, i, tier, 1e9) - buildCost(flat.state, u, v, i, tier, 1e9);
+      }
+      expect(dKm, tier).toBeGreaterThanOrEqual(RISE_AND_FALL_KM_PER_METER * climb * (1 - 1e-6));
+      expect(dBuild, tier).toBeGreaterThanOrEqual(RISE_AND_FALL_KM_PER_METER * climb * BUILD_COST_PER_KM[tier] * (1 - 1e-6));
+    }
+  }, 300_000);
+});
 
 describe('land-network upgrade line search', () => {
   it('a link across a steep pass comes out road–trail–road', () => {
@@ -1026,7 +1150,7 @@ describe('land-network road economy', () => {
     expect([...r.net.surfaceOfEdge.values()]).toContain('paved-road');
   }, 600_000);
 
-  it.each(ECONOMY_WORLDS)('no cart or paved edge is on ice or over its ruling grade (seed %i %s)', (seed, template) => {
+  it.each(ECONOMY_WORLDS)('no cart or paved edge is on ice or over its absolute grade limit (seed %i %s)', (seed, template) => {
     const { state, result: r } = economyRun(seed, template);
     const ice = BIOMES.indexOf('ice');
     let roads = 0;
@@ -1035,8 +1159,8 @@ describe('land-network road economy', () => {
       roads++;
       const [u, v] = key.split(':').map(Number) as [number, number];
       expect(state.cells.biomeId[u] === ice || state.cells.biomeId[v] === ice, key).toBe(false);
-      expect(halfEdgeGrade(state, u, v, halfEdgeOf(state, u, v)), key).toBeLessThanOrEqual(RULING_GRADE[surface]);
-      expect(halfEdgeGrade(state, v, u, halfEdgeOf(state, v, u)), key).toBeLessThanOrEqual(RULING_GRADE[surface]);
+      expect(halfEdgeGrade(state, u, v, halfEdgeOf(state, u, v)), key).toBeLessThanOrEqual(MAX_GRADE[surface]);
+      expect(halfEdgeGrade(state, v, u, halfEdgeOf(state, v, u)), key).toBeLessThanOrEqual(MAX_GRADE[surface]);
     }
     expect(roads).toBeGreaterThan(0);
   }, 600_000);

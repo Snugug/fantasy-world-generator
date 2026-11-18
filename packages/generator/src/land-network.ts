@@ -21,11 +21,28 @@ import {
 export type RoadSurface = 'trail' | 'unpaved-road' | 'paved-road';
 
 /**
- * Hard ruling grade per buildable tier, in the mesh-scale ruggedness units of `halfEdgeGrade`.
- * Measured on seed 2026 `continents` (dry, non-ice half-edges): about 15% exceed the cart-road
- * limit (p85 = 0.0080) and about 25% exceed the paved limit (p75 = 0.0047).
+ * Absolute grade limit per buildable tier, in the mesh-scale ruggedness units of `halfEdgeGrade`:
+ * above it an edge cannot be built at that tier however much traffic it would carry (a cliff is a
+ * cliff). Measured on seed 2026 `continents` (dry, non-ice half-edges): p98 = 0.031 and
+ * p99.5 = 0.052, so about 2% of edges are too steep to pave and well under 1% too steep for a cart road.
+ * Below the limit steepness is a cost (`roadEffectiveKm`, `buildCost`), not a cutoff.
  */
-export const RULING_GRADE = { 'unpaved-road': 0.008, 'paved-road': 0.0047 } as const;
+export const MAX_GRADE = { 'unpaved-road': 0.05, 'paved-road': 0.03 } as const;
+/**
+ * Switchback grade per tier. A road gains height by switchbacks, so on grade g its length is
+ * sqrt(1 + (g / SWITCHBACK_GRADE)^2) times the edge's: about 1.4x at the switchback grade, rising
+ * almost linearly beyond it. A paved road keeps a gentler gradient than a cart track, so its
+ * switchback grade is lower. At the p95 grade on seed 2026 (0.019) a paved edge costs about 6x a
+ * flat one to build (with rise and fall) and a cart edge about 4x.
+ */
+export const SWITCHBACK_GRADE = { 'unpaved-road': 0.012, 'paved-road': 0.008 } as const;
+/**
+ * Rise and fall: every metre a road climbs or descends counts as this many km of level road, in
+ * build cost (earthworks, drainage, retaining) and in travel (haulage against gravity). Road and
+ * railway location engineering has priced rise and fall since at least Wellington (1887); here one
+ * metre is worth 40 m of level road, so a 600 m climb adds 24 km.
+ */
+export const RISE_AND_FALL_KM_PER_METER = 0.04;
 /** Yearly build + upkeep cost per km on flat, dry, open ground. */
 export const BUILD_COST_PER_KM = { 'unpaved-road': 330, 'paved-road': 1300 } as const;
 
@@ -43,9 +60,8 @@ export const TRAIL_BIOME_FACTOR = { ice: 60, alpine: 3, wetland: 1.6 } as const;
 /**
  * Trail multiplier for entering a summit (peakClass 4) or sub-summit (peakClass 3) cell. Trails only,
  * on purpose: a trail over a local top is slow, scrambling up and down it, while a cart or paved road
- * within its ruling grade has been graded through and pays just its mode cost. So upgrading looks more
- * worthwhile on these cells than elsewhere; that is intended, not a bug (the upgrade gate's break-even
- * of 0 on summit cells follows from the same reasoning).
+ * has been graded through and pays its effective length (`roadEffectiveKm`). So upgrading looks more
+ * worthwhile on these cells than elsewhere; that is intended, not a bug.
  */
 export const TRAIL_SUMMIT_FACTOR = 20;
 export const TRAIL_SUB_SUMMIT_FACTOR = 6;
@@ -54,8 +70,6 @@ export const TRAIL_FORD_FACTOR = 1.8;
 /** Trail multiplier on an edge that already carries a road; also the lowest possible cost per metre. */
 export const TRAIL_REUSE_FACTOR = 0.5;
 
-/** Build-cost curvature on grade: cost x (1 + k (grade / ruling)^2). */
-export const BUILD_GRADE_CURVATURE = { 'unpaved-road': 1, 'paved-road': 1.5 } as const;
 /** Build terrain multipliers on the destination cell; any other biome is 1. */
 export const BUILD_WETLAND_FACTOR = 1.3;
 export const BUILD_FOREST_FACTOR = 1.1;
@@ -75,20 +89,55 @@ const FOREST_BIOMES = new Set<number>(
 );
 
 /**
- * Mesh-scale ruggedness of a half-edge: the climb plus descent over the half-edge's effective
- * crossing height, divided by the clamped run. A plain slope gives rise/run; a ridge between two
- * level cells counts both the climb and the descent.
+ * Climb plus descent (metres) over a half-edge's effective crossing height: a plain slope gives its
+ * rise, a ridge between two level cells counts both the climb and the descent.
  */
-export function halfEdgeGrade(state: WorldState, u: number, v: number, halfEdgeIndex: number): number {
+export function halfEdgeRiseFallMeters(state: WorldState, u: number, v: number, halfEdgeIndex: number): number {
   const spatial = getRouteSpatialCache(state);
   const eff = spatial.halfEdgeEffElev[halfEdgeIndex]!;
   const elevU = Math.max(0, spatial.cellVisualElev[u]!);
   const elevV = Math.max(0, spatial.cellVisualElev[v]!);
+  return Math.max(0, eff - elevU) + Math.max(0, eff - elevV);
+}
+
+/**
+ * Mesh-scale ruggedness of a half-edge: `halfEdgeRiseFallMeters` divided by the clamped run. A plain
+ * slope gives rise/run; a ridge between two level cells counts both the climb and the descent.
+ */
+export function halfEdgeGrade(state: WorldState, u: number, v: number, halfEdgeIndex: number): number {
   const run = Math.min(
     GRADE_MAX_RUN_METERS,
-    Math.max(GRADE_MIN_RUN_METERS, spatial.halfEdgeDistMeters[halfEdgeIndex]!),
+    Math.max(GRADE_MIN_RUN_METERS, getRouteSpatialCache(state).halfEdgeDistMeters[halfEdgeIndex]!),
   );
-  return (Math.max(0, eff - elevU) + Math.max(0, eff - elevV)) / run;
+  return halfEdgeRiseFallMeters(state, u, v, halfEdgeIndex) / run;
+}
+
+/** Switchback lengthening of a road at `tier` on `grade`: sqrt(1 + (grade / SWITCHBACK_GRADE)^2), 1 on the flat. */
+export function switchbackFactor(grade: number, tier: 'unpaved-road' | 'paved-road'): number {
+  const r = grade / SWITCHBACK_GRADE[tier];
+  return Math.sqrt(1 + r * r);
+}
+
+/**
+ * Effective length (km) of a road at `tier` along a half-edge: its length lengthened by switchbacks,
+ * plus RISE_AND_FALL_KM_PER_METER for every metre of climb and descent. A road's travel cost per
+ * tonne is this times its mode cost, and its build cost scales with it (`buildCost`), so both rise
+ * with grade and lines prefer to go round high ground. Finite at any grade: a road that exists (a
+ * pinned one, say) can always be travelled.
+ */
+export function roadEffectiveKm(
+  state: WorldState,
+  u: number,
+  v: number,
+  halfEdgeIndex: number,
+  tier: 'unpaved-road' | 'paved-road',
+): number {
+  const km = getRouteSpatialCache(state).halfEdgeDistMeters[halfEdgeIndex]! / 1000;
+  const grade = halfEdgeGrade(state, u, v, halfEdgeIndex);
+  return (
+    km * switchbackFactor(grade, tier) +
+    RISE_AND_FALL_KM_PER_METER * halfEdgeRiseFallMeters(state, u, v, halfEdgeIndex)
+  );
 }
 
 /** True for a cell a new trail may enter only as a last resort: ice, or a summit (peakClass 4). */
@@ -144,7 +193,11 @@ export function trailCostPerMeter(
   );
 }
 
-/** Yearly cost to build this edge at `tier`, or Infinity if over the ruling grade or on ice. */
+/**
+ * Yearly cost to build this edge at `tier`: `roadEffectiveKm` x BUILD_COST_PER_KM x the switchback
+ * factor again (work on a side slope: cuttings, retaining, drainage) x terrain, plus a river
+ * crossing lump. Infinity on ice or over MAX_GRADE[tier]. Who may build where is not decided here.
+ */
 export function buildCost(
   state: WorldState,
   u: number,
@@ -156,9 +209,7 @@ export function buildCost(
   const { cells } = state;
   if (cells.biomeId[u] === ICE_BIOME || cells.biomeId[v] === ICE_BIOME) return Infinity;
   const grade = halfEdgeGrade(state, u, v, halfEdgeIndex);
-  const ruling = RULING_GRADE[tier];
-  if (grade > ruling) return Infinity;
-  const lengthKm = getRouteSpatialCache(state).halfEdgeDistMeters[halfEdgeIndex]! / 1000;
+  if (grade > MAX_GRADE[tier]) return Infinity;
   const biomeId = cells.biomeId[v]!;
   const terrain =
     biomeId === WETLAND_BIOME ? BUILD_WETLAND_FACTOR : FOREST_BIOMES.has(biomeId) ? BUILD_FOREST_FACTOR : 1;
@@ -168,23 +219,13 @@ export function buildCost(
       ? ((RIVER_CROSSING_BASE_COST * BUILD_COST_PER_KM[tier]) / RIVER_CROSSING_REFERENCE_PER_KM) *
         Math.min(RIVER_CROSSING_MAX_FLUX_RATIO, flux / riverThreshold)
       : 0;
-  const gradeRatio = grade / ruling;
   return (
-    lengthKm *
+    roadEffectiveKm(state, u, v, halfEdgeIndex, tier) *
       BUILD_COST_PER_KM[tier] *
-      (1 + BUILD_GRADE_CURVATURE[tier] * gradeRatio * gradeRatio) *
+      switchbackFactor(grade, tier) *
       terrain +
     crossing
   );
-}
-
-/**
- * Whether an edge into cell `v` may be built at `tier` by anyone: a paved road is a state's work and
- * each edge is paid for by the polity holding its destination cell, so an edge into land no polity
- * holds (polityId 0) is never paved (§6.6). Cart roads are built by their users anywhere.
- */
-export function isBuildableAt(state: WorldState, v: number, tier: 'unpaved-road' | 'paved-road'): boolean {
-  return tier !== 'paved-road' || state.cells.polityId[v] !== 0;
 }
 
 export interface LandLink {

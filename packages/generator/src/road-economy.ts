@@ -3,8 +3,8 @@ import {
   BUILD_COST_PER_KM,
   TRAIL_REUSE_FACTOR,
   buildCost,
-  isBuildableAt,
   isTrailForbiddenCell,
+  roadEffectiveKm,
   trailCostPerMeter,
   type LandLink,
   type LandNetwork,
@@ -112,9 +112,22 @@ function trailTerrainFactor(
   return trailCostPerMeter(state, u, v, i, riverThreshold, context) / flat;
 }
 
-/** Per-tonne cost of one mesh edge at a surface: km × mode cost, × terrain factor on a trail. */
-function perTonneCost(surface: RoadSurface, lengthKm: number, trailFactor: () => number): number {
-  return lengthKm * MODE_COST_PER_TONNE_KM[surface] * (surface === 'trail' ? trailFactor() : 1);
+/**
+ * Per-tonne cost of one mesh edge at a surface: on a trail, km × trail terrain factor × mode cost; on
+ * a road, the road's effective length (switchbacks plus rise and fall, `roadEffectiveKm`) × mode cost.
+ */
+function perTonneCost(
+  state: WorldState,
+  u: number,
+  v: number,
+  i: number,
+  surface: RoadSurface,
+  trailFactor: () => number,
+): number {
+  if (surface === 'trail') {
+    return (getRouteSpatialCache(state).halfEdgeDistMeters[i]! / 1000) * MODE_COST_PER_TONNE_KM.trail * trailFactor();
+  }
+  return roadEffectiveKm(state, u, v, i, surface) * MODE_COST_PER_TONNE_KM[surface];
 }
 
 const surfaceOf = (net: LandNetwork, u: number, v: number): RoadSurface =>
@@ -166,7 +179,7 @@ function linkCurrentCost(
     const surface = surfaceOf(net, u, v);
     surfaces.push(surface);
     lengthKm += km;
-    perTonne += perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal));
+    perTonne += perTonneCost(state, u, v, i, surface, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal));
   }
   return { lengthKm, perTonne: perTonne + surfaceChangesPerTonne(surfaces) };
 }
@@ -228,8 +241,8 @@ function buildTransport(
   // Symmetric trail factor for an undirected chain: the mean of both directions, each heading to its chain end.
   const chainEdgeKm = (u: number, v: number, surface: RoadSurface, start: number, end: number): number => {
     const i = halfEdgeIndex(state, u, v);
+    if (surface !== 'trail') return roadEffectiveKm(state, u, v, i, surface);
     const km = dist[i]! / 1000;
-    if (surface !== 'trail') return km;
     const j = halfEdgeIndex(state, v, u);
     const fwd = trailTerrainFactor(state, net, u, v, i, riverThreshold, end);
     const back = trailTerrainFactor(state, net, v, u, j, riverThreshold, start);
@@ -340,12 +353,10 @@ export function findUpgradeLine(
     const leave =
       newTrail && u !== start && isTrailForbiddenCell(state, u)
         ? Infinity
-        : W * perTonneCost(surface, km, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal, newTrail));
+        : W * perTonneCost(state, u, v, i, surface, () => trailTerrainFactor(state, net, u, v, i, riverThreshold, goal, newTrail));
     if (SURFACE_RANK[surface] >= SURFACE_RANK[tier] || net.pinnedEdges.has(key)) return { leave, build: Infinity };
-    // §6.6: edges on land no polity holds are not paved; they stay at their surface on this line.
-    if (!isBuildableAt(state, v, tier)) return { leave, build: Infinity };
     const bc = buildCost(state, u, v, i, tier, riverThreshold);
-    return { leave, build: bc + W * km * MODE_COST_PER_TONNE_KM[tier] };
+    return { leave, build: bc + W * roadEffectiveKm(state, u, v, i, tier) * MODE_COST_PER_TONNE_KM[tier] };
   };
 
   // Lower bound per km of any edge: leaving it costs at least W × (cheapest surface in the network,
@@ -385,7 +396,7 @@ export function findUpgradeLine(
     leave: number;
     build: number;
     buildCost: number;
-    km: number;
+    roadKm: number;
   }
   const evals: EdgeEval[] = [];
   for (let k = 0; k < found.path.length - 1; k++) {
@@ -400,7 +411,7 @@ export function findUpgradeLine(
       leave: o.leave,
       build: o.build,
       buildCost: Number.isFinite(o.build) ? buildCost(state, u, v, i, tier, riverThreshold) : Infinity,
-      km: dist[i]! / 1000,
+      roadKm: roadEffectiveKm(state, u, v, i, tier),
     });
   }
   const variant = (buildIt: (e: EdgeEval) => boolean) => {
@@ -415,7 +426,7 @@ export function findUpgradeLine(
         const polity = state.cells.polityId[e.v]!;
         buildCostByPolity.set(polity, (buildCostByPolity.get(polity) ?? 0) + e.buildCost);
         build += e.buildCost;
-        travel += W * e.km * MODE_COST_PER_TONNE_KM[tier];
+        travel += W * e.roadKm * MODE_COST_PER_TONNE_KM[tier];
         surfaces.push(tier);
       } else {
         travel += e.leave;
