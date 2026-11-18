@@ -855,6 +855,13 @@ export interface Route {
   surface: LandRouteSurface | null;
   cellPath: Uint32Array;
   coordinates: Float32Array;
+  /**
+   * Underground stretches of the route, as inclusive index ranges into the points of
+   * `coordinates` (point `k` is `coordinates[2k], coordinates[2k + 1]`). `[a, b]` with `a < b`
+   * means the track from point `a` to point `b` runs in a tunnel; `a` and `b` are the portals.
+   * Absent or empty means no tunnel. Only meaningful for `medium: 'rail'`.
+   */
+  tunnelSpans?: ReadonlyArray<readonly [number, number]>;
   lengthMeters?: number;
   fromSettlementId: number;
   toSettlementId: number;
