@@ -33,7 +33,7 @@ export const MAX_GRADE = { 'unpaved-road': 0.05, 'paved-road': 0.03 } as const;
  * sqrt(1 + (g / SWITCHBACK_GRADE)^2) times the edge's: about 1.4x at the switchback grade, rising
  * almost linearly beyond it. A paved road keeps a gentler gradient than a cart track, so its
  * switchback grade is lower (cart 0.012 is about the p90 grade on seed 2026, paved 0.005 about p75). Calibrated so that one steep step barely moves the traffic at which a link is
- * paved, while a link that is steep for half its length needs about 3.5x that traffic (test
+ * paved (about 1.15x), while a link that is steep for half its length needs about 3x that traffic (test
  * 'rework B calibration').
  */
 export const SWITCHBACK_GRADE = { 'unpaved-road': 0.012, 'paved-road': 0.005 } as const;
@@ -41,9 +41,9 @@ export const SWITCHBACK_GRADE = { 'unpaved-road': 0.012, 'paved-road': 0.005 } a
  * Rise and fall: every metre a road climbs or descends counts as this many km of level road, in
  * build cost (earthworks, drainage, retaining) and in travel (haulage against gravity). Road and
  * railway location engineering has priced rise and fall since at least Wellington (1887); here one
- * metre is worth 40 m of level road, so a 600 m climb adds 24 km.
+ * metre is worth 80 m of level road, so a 600 m climb adds 48 km.
  */
-export const RISE_AND_FALL_KM_PER_METER = 0.04;
+export const RISE_AND_FALL_KM_PER_METER = 0.08;
 /**
  * Yearly build + upkeep cost per km on flat, dry, open ground. Cart 550 since the roads rework (was
  * 330): with whole-link upgrades a cart road covers its whole link, and at 330 most links on the
