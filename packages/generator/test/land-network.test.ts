@@ -6,7 +6,7 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld } from '../src/index.js';
+import { generateWorld, rebuildTransportNetworks } from '../src/index.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import {
   PlanarRoadGraphState,
@@ -1835,13 +1835,18 @@ describe('calibration targets on six independent worlds', () => {
         if (all) carried++;
         if (roadLen > 0.5 * len) roadLinks++;
       }
-      // Capitals in the largest rail network.
+      // Capitals in the largest rail network, in a mature railway age: how much rail a world has is
+      // capped against its paved road by `railMaturity`, and at the default (mid) maturity a
+      // polity's allowance is about one line between two capitals.
+      const mature = structuredClone(state);
+      mature.meta.params.transportTech.railMaturity = 1;
+      rebuildTransportNetworks(mature, 'rail');
       const railParent = new Map<number, number>();
       const rf = (x: number): number => {
         while (railParent.get(x) !== x) x = railParent.get(x)!;
         return x;
       };
-      for (const r of state.routes) {
+      for (const r of mature.routes) {
         if (r.medium !== 'rail') continue;
         for (const id of [r.fromSettlementId, r.toSettlementId]) if (!railParent.has(id)) railParent.set(id, id);
         railParent.set(rf(r.fromSettlementId), rf(r.toSettlementId));
@@ -2260,7 +2265,7 @@ describe('calibration targets on six independent worlds', () => {
     for (const [name, s] of stats) expect(s.linkTrafficShare, name).toBeGreaterThanOrEqual(0.8);
   });
 
-  it('most worlds have a rail network joining several capitals', () => {
+  it('in a mature railway age most worlds have a rail network joining several capitals', () => {
     expect(worldsWhere((s) => s.railCapitals >= 3)).toBeGreaterThanOrEqual(4);
   });
 
