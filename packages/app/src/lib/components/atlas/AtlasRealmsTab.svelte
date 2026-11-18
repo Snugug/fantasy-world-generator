@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SettlementCountParam } from '@fantasy-maps/core';
   import { parseCountDraft } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
   import AirshipIcon from '../AirshipIcon.svelte';
@@ -12,11 +13,21 @@
   ] as const;
 
   const MAX_POLITIES = 64;
-  const MAX_BURGS = 500;
+  const AUTO_BURGS_SLIDER_MAX = 1000;
 
   // Uncommitted typing; committed on Enter/change, invalid drafts revert to the stored value.
   let polityDraft = $state<string | null>(null);
-  let burgDraft = $state<string | null>(null);
+  let burgSliderDraft = $state<number | null>(null);
+
+  const committedBurgSlider = $derived(
+    store.settlementCount === 'auto'
+      ? AUTO_BURGS_SLIDER_MAX
+      : Math.min(AUTO_BURGS_SLIDER_MAX - 1, Math.max(1, store.settlementCount)),
+  );
+  const activeBurgSlider = $derived(burgSliderDraft ?? committedBurgSlider);
+  const burgReadout = $derived(
+    activeBurgSlider >= AUTO_BURGS_SLIDER_MAX ? 'Auto' : String(activeBurgSlider),
+  );
 
   function commitPolity() {
     if (polityDraft === null) return;
@@ -25,20 +36,11 @@
     if (n !== null) store.setPolityCount(n);
   }
 
-  function commitBurgs() {
-    if (burgDraft === null) return;
-    const n = parseCountDraft(burgDraft, 1, MAX_BURGS);
-    burgDraft = null;
-    if (n !== null) store.setSettlementCount(n);
-  }
-
-  function toggleAuto(on: boolean) {
-    burgDraft = null;
-    store.setSettlementCount(
-      on
-        ? 'auto'
-        : Math.min(MAX_BURGS, Math.max(1, store.summary?.settlements.length ?? 80)),
-    );
+  function commitBurgSlider(rawVal: number) {
+    burgSliderDraft = null;
+    const next: SettlementCountParam =
+      rawVal >= AUTO_BURGS_SLIDER_MAX ? 'auto' : Math.max(1, Math.round(rawVal));
+    store.setSettlementCount(next);
   }
 
   const enterCommits = (commit: () => void) => (e: KeyboardEvent) => {
@@ -69,43 +71,28 @@
     />
   </div>
 
-  <div class="field-row">
-    <span id="burgs-label" class="field-label">Burgs</span>
-    <span class="burgs-controls">
-      {#if store.settlementCount !== 'auto'}
-        <input
-          id="settlement-count-input"
-          name="settlementCount"
-          data-testid="settlement-count-input"
-          type="number"
-          min="1"
-          max={MAX_BURGS}
-          step="1"
-          aria-labelledby="burgs-label"
-          class="field-input count-input tabular"
-          value={burgDraft ?? store.settlementCount}
-          disabled={store.isGenerating}
-          oninput={(e) => (burgDraft = e.currentTarget.value)}
-          onkeydown={enterCommits(commitBurgs)}
-          onchange={commitBurgs}
-        />
-      {/if}
-      <label class="auto-switch" for="settlement-count-auto">
-        <input
-          id="settlement-count-auto"
-          name="settlementCountAuto"
-          data-testid="settlement-count-auto"
-          aria-label="Auto burg count"
-          type="checkbox"
-          role="switch"
-          class="switch"
-          checked={store.settlementCount === 'auto'}
-          disabled={store.isGenerating}
-          onchange={(e) => toggleAuto(e.currentTarget.checked)}
-        />
-        <span>Auto</span>
-      </label>
-    </span>
+  <div class="slider-group">
+    <div class="slider-header">
+      <label for="settlement-count-input" class="field-label">Burgs</label>
+      <span data-testid="settlement-count-readout" class="metric-readout tabular">
+        {burgReadout}
+      </span>
+    </div>
+    <input
+      id="settlement-count-input"
+      name="settlementCount"
+      data-testid="settlement-count-input"
+      type="range"
+      min="1"
+      max={AUTO_BURGS_SLIDER_MAX}
+      step="1"
+      aria-valuetext={burgReadout}
+      class="studio-range"
+      disabled={store.isGenerating}
+      value={activeBurgSlider}
+      oninput={(e) => (burgSliderDraft = Number(e.currentTarget.value))}
+      onchange={(e) => commitBurgSlider(Number(e.currentTarget.value))}
+    />
   </div>
 </div>
 
@@ -143,12 +130,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    min-height: 34px;
+    gap: 0.5rem;
+    min-height: 2rem;
   }
 
   .count-input {
-    width: 78px;
+    width: 5rem;
     font-family: var(--font-mono);
   }
 
@@ -157,35 +144,32 @@
     cursor: not-allowed;
   }
 
-  .burgs-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  .slider-group {
+    display: grid;
+    gap: 0.25rem;
+    padding-top: 0.25rem;
   }
 
-  .auto-switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--text-secondary);
-    cursor: pointer;
+  .slider-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
   }
 
   .tech-list {
     display: grid;
-    gap: 2px;
+    gap: 0.25rem;
   }
 
   .tech-label {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 0.5rem;
   }
 
   .tech-icon,
   .tech-label :global(.airship-icon) {
-    font-size: 20px;
     color: var(--accent-brass);
   }
 </style>

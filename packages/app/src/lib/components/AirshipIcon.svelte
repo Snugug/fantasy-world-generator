@@ -4,8 +4,6 @@
 
 <svg
   class="airship-icon {className}"
-  width="1em"
-  height="1em"
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
@@ -23,9 +21,10 @@
 
 <style>
   .airship-icon {
-    font-size: 20px;
+    width: 1.25rem;
+    height: 1.25rem;
     display: inline-block;
     flex-shrink: 0;
-    vertical-align: -0.15em;
+    vertical-align: middle;
   }
 </style>

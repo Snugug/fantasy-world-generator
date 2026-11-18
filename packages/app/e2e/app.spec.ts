@@ -187,10 +187,11 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(page.getByTestId('metric-temperature')).toBeVisible();
   await expect(page.getByTestId('metric-precipitation')).toBeVisible();
 
-  // Sweep mouse across 12 diverse canvas points (ocean, plains, rivers, routes) excluding settlements,
-  // verifying zero regime labels and 0px height/position shift on FeatureInspector!
+  // Sweep mouse across diverse canvas points (ocean, plains, rivers, routes) excluding settlements,
+  // verifying zero regime labels and 0px height/position/telemetry-column shift on FeatureInspector!
   let baseInspectorHeight: number | null = null;
   let baseInspectorY: number | null = null;
+  let baseMetricX: [number, number, number] | null = null;
   for (const [mx, my] of [
     [450, 220],
     [540, 320],
@@ -207,6 +208,19 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     expect(text).not.toMatch(/\((monarchy|republic|theocracy|oligarchy|tribal|federation|empire)\)/i);
     expect(text).not.toContain('Feature Inspector');
     expect(text).not.toContain('Cell #');
+    const elevBox = await page.getByTestId('metric-elevation').boundingBox();
+    const tempBox = await page.getByTestId('metric-temperature').boundingBox();
+    const precipBox = await page.getByTestId('metric-precipitation').boundingBox();
+    expect(elevBox).not.toBeNull();
+    expect(tempBox).not.toBeNull();
+    expect(precipBox).not.toBeNull();
+    if (baseMetricX === null) {
+      baseMetricX = [elevBox!.x, tempBox!.x, precipBox!.x];
+    } else {
+      expect(Math.abs(elevBox!.x - baseMetricX[0])).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(tempBox!.x - baseMetricX[1])).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(precipBox!.x - baseMetricX[2])).toBeLessThanOrEqual(0.5);
+    }
     if (!hasSettlement) {
       const box = await inspector.boundingBox();
       expect(box).not.toBeNull();
@@ -423,13 +437,13 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     await expect(inspector.getByTestId('inspector-biome')).not.toHaveText('Ocean');
   }
 
-  // 13. Top-right Biome Guide info button (38×38px) & Top-Layer CSS-Anchor popover
+  // 13. Top-right Biome Guide info button (2.5rem = 40px) & Top-Layer CSS-Anchor popover
   const biomeInfoBtn = page.getByTestId('biome-info-button');
   await expect(biomeInfoBtn).toBeVisible();
   const infoBtnBox = await biomeInfoBtn.boundingBox();
   expect(infoBtnBox).not.toBeNull();
-  expect(infoBtnBox!.width).toBeCloseTo(38, 1);
-  expect(infoBtnBox!.height).toBeCloseTo(38, 1);
+  expect(infoBtnBox!.width).toBeCloseTo(40, 1);
+  expect(infoBtnBox!.height).toBeCloseTo(40, 1);
   expect(infoBtnBox!.x + infoBtnBox!.width).toBeGreaterThanOrEqual(1410);
   expect(infoBtnBox!.y).toBeLessThanOrEqual(24);
 
@@ -538,13 +552,13 @@ test('manual burg count regenerates with the requested count; transport toggles 
   await page.getByTestId('toggle-style-panel').click();
   await expect(page.getByTestId('overlay-toggle-airships')).toBeVisible();
   await page.getByTestId('atlas-tab-realms').click();
-  // Turning Auto off pins the current count, which regenerates.
-  await regenerate(page, () => page.getByTestId('settlement-count-auto').uncheck());
   const burgs = page.getByTestId('settlement-count-input');
   await expect(burgs).toBeVisible();
+  await expect(burgs).toHaveValue('1000');
+  await expect(page.getByTestId('settlement-count-readout')).toHaveText('Auto');
   await expectNoAnonymousFormControls(page);
-  await burgs.fill('40');
-  await regenerate(page, () => burgs.press('Enter'));
+  await regenerate(page, () => burgs.fill('40'));
+  await expect(page.getByTestId('settlement-count-readout')).toHaveText('40');
   await expect(summary).toHaveAttribute('data-settlements', '40');
   await regenerate(page, () => page.getByTestId('transport-tech-airship').uncheck());
   await expect(summary).toHaveAttribute('data-settlements', '40');

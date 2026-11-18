@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flushSync } from 'svelte';
   import { BUILT_IN_STYLES } from '@fantasy-maps/renderer';
   import { getVisibleOverlays, isOverlayChecked } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
@@ -11,30 +12,73 @@
     'hypsometric-relief': 'linear-gradient(135deg, #3d6ba3 40%, #65af70 40%, #d2a86d 80%)',
     'biomes-climate': 'linear-gradient(135deg, #5478a8 40%, #4e8c57 40%, #c8b26b 82%)',
   };
+
+  let vtActive = $state(false);
+  let vtToken = 0;
+
+  function toggleStylePanel() {
+    const next = !store.layersExpanded;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const startVT = (
+      document as Document & { startViewTransition?: (cb: () => void) => ViewTransition }
+    ).startViewTransition;
+    if (reduced || typeof startVT !== 'function') {
+      store.layersExpanded = next;
+      return;
+    }
+    const token = ++vtToken;
+    flushSync(() => {
+      vtActive = true;
+    });
+    const vt = startVT.call(document, () => {
+      flushSync(() => {
+        store.layersExpanded = next;
+      });
+    });
+    vt.ready.catch(() => {});
+    vt.finished.finally(() => {
+      if (vtToken === token) vtActive = false;
+    });
+  }
 </script>
 
-{#if store.layersExpanded}
-  <section
-    class="studio-panel studio-scroller style-panel"
-    aria-labelledby="style-panel-heading"
-  >
-    <button
-      type="button"
-      data-testid="toggle-style-panel"
-      class="disclosure-header"
-      aria-expanded="true"
-      aria-controls="style-panel-body"
-      title="Collapse Style & Overlays"
-      onclick={() => (store.layersExpanded = false)}
-    >
-      <span class="header-title-group">
-        <span class="material-symbols-outlined header-icon" aria-hidden="true">layers</span>
-        <span id="style-panel-heading" class="panel-title">Style &amp; Overlays</span>
-      </span>
-      <span class="material-symbols-outlined chevron" aria-hidden="true">expand_more</span>
-    </button>
+<section
+  class="style-shell"
+  class:collapsed={!store.layersExpanded}
+  class:vt-active={vtActive}
+  aria-label="Style & Overlays"
+>
+  <div class="panel-surface studio-panel" aria-hidden="true"></div>
 
-    <div id="style-panel-body" class="panel-body">
+  <button
+    type="button"
+    data-testid="toggle-style-panel"
+    class="disclosure-header"
+    aria-expanded={store.layersExpanded}
+    aria-controls={store.layersExpanded ? 'style-panel-body' : undefined}
+    aria-label={store.layersExpanded ? 'Collapse Style & Overlays' : 'Open Style & Overlays'}
+    title={store.layersExpanded ? 'Collapse Style & Overlays' : 'Style & Overlays'}
+    onclick={toggleStylePanel}
+  >
+    <span class="header-title-group">
+      <span class="material-symbols-outlined header-icon" aria-hidden="true">layers</span>
+      {#if store.layersExpanded}
+        <span id="style-panel-heading" class="panel-title">
+          Style &amp; Overlays
+        </span>
+      {/if}
+    </span>
+    {#if store.layersExpanded}
+      <span class="material-symbols-outlined chevron" aria-hidden="true">
+        expand_more
+      </span>
+    {/if}
+  </button>
+
+  {#if store.layersExpanded}
+    <div id="style-panel-body" class="panel-body studio-scroller">
       <div class="section-group" role="group" aria-label="Style">
         <span class="sub-heading">Style</span>
         <div data-testid="style-theme-group" class="style-grid">
@@ -79,110 +123,133 @@
         </div>
       </div>
     </div>
-  </section>
-{:else}
-  <button
-    type="button"
-    data-testid="toggle-style-panel"
-    class="studio-panel layers-fab"
-    aria-expanded="false"
-    aria-label="Open Style & Overlays"
-    title="Style & Overlays"
-    onclick={() => (store.layersExpanded = true)}
-  >
-    <span class="material-symbols-outlined" aria-hidden="true">layers</span>
-  </button>
-{/if}
+  {/if}
+</section>
 
 <style>
-  .style-panel {
+  .style-shell {
     pointer-events: auto;
-    width: 332px;
-    max-width: calc(100vw - 24px);
-    max-height: calc(100vh - 24px);
-    overflow-y: auto;
-    padding: 12px 14px;
-    display: grid;
-    gap: 10px;
+    position: relative;
+    isolation: isolate;
+    width: 21rem;
+    max-width: 100%;
+    max-height: 100%;
+    padding: 0.75rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
   }
 
-  .layers-fab {
-    pointer-events: auto;
-    width: 38px;
-    height: 38px;
+  .style-shell.collapsed {
+    width: 2.5rem;
+    height: 2.5rem;
     padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-primary);
-    cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+    display: block;
   }
 
-  .layers-fab .material-symbols-outlined {
-    font-size: 20px;
+  .panel-surface {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    transition: border-color 120ms ease, background-color 120ms ease;
   }
 
-  .layers-fab:hover {
+  .style-shell.collapsed:hover .panel-surface {
     border-color: var(--accent-brass);
-    color: var(--accent-brass);
     background: var(--panel-elevated);
+  }
+
+  .style-shell.vt-active .panel-surface {
+    view-transition-name: layers-surface;
+  }
+
+  .style-shell.vt-active .header-icon {
+    view-transition-name: layers-icon;
+  }
+
+  .style-shell.vt-active .panel-title {
+    view-transition-name: layers-title;
+  }
+
+  .style-shell.vt-active .chevron {
+    view-transition-name: layers-chevron;
+  }
+
+  .style-shell.vt-active .panel-body {
+    view-transition-name: layers-body;
   }
 
   .disclosure-header {
     width: 100%;
+    min-height: 1.75rem;
+    flex-shrink: 0;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
     background: transparent;
     border: none;
-    padding: 2px 0;
+    border-radius: 0.5rem;
+    padding: 0;
     cursor: pointer;
     text-align: left;
+  }
+
+  .style-shell.collapsed .disclosure-header {
+    height: 100%;
+    justify-content: center;
   }
 
   .header-title-group {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 0.5rem;
   }
 
   .header-icon {
-    font-size: 20px;
+    color: var(--accent-brass);
+    transition: color 120ms ease;
+  }
+
+  .style-shell.collapsed .header-icon {
+    color: var(--text-primary);
+  }
+
+  .style-shell.collapsed:hover .header-icon {
     color: var(--accent-brass);
   }
 
   .panel-title {
     font-family: var(--font-display);
-    font-size: 17px;
+    font-size: 1.25rem;
     font-weight: 600;
-    letter-spacing: 0.01em;
     color: var(--text-primary);
   }
 
   .chevron {
     color: var(--text-secondary);
-    font-size: 20px;
   }
 
   .panel-body {
+    min-height: 0;
+    overflow-y: auto;
     display: grid;
-    gap: 11px;
+    gap: 0.75rem;
   }
 
   .section-group {
     display: grid;
-    gap: 7px;
+    gap: 0.5rem;
   }
 
   .overlays-section {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 10px;
+    padding-top: 0.75rem;
   }
 
   .sub-heading {
-    font-size: 13px;
+    font-size: 0.75rem;
     font-weight: 600;
     color: var(--text-secondary);
   }
@@ -190,19 +257,19 @@
   .style-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: 0.5rem;
   }
 
   .style-btn {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 6px 8px;
+    gap: 0.5rem;
+    padding: 0.5rem;
     background: var(--panel-inset);
     color: var(--text-secondary);
     border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    font-size: 13px;
+    border-radius: 4px;
+    font-size: 0.75rem;
     font-weight: 550;
     cursor: pointer;
     text-align: left;
@@ -222,8 +289,8 @@
   }
 
   .style-swatch {
-    width: 13px;
-    height: 13px;
+    width: 0.75rem;
+    height: 0.75rem;
     border-radius: 3px;
     border: 1px solid rgba(255, 255, 255, 0.22);
     flex-shrink: 0;
@@ -237,15 +304,15 @@
 
   .overlay-list {
     display: grid;
-    gap: 2px;
+    gap: 0.25rem;
   }
 
   .overlay-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 13.5px;
-    padding: 3px 5px;
+    gap: 0.5rem;
+    font-size: 1rem;
+    padding: 0.25rem;
     border-radius: 4px;
     cursor: pointer;
     color: var(--text-primary);
@@ -258,8 +325,8 @@
 
   .overlay-item input[type='checkbox'] {
     margin: 0;
-    width: 15px;
-    height: 15px;
+    width: 1rem;
+    height: 1rem;
     cursor: pointer;
     flex-shrink: 0;
   }

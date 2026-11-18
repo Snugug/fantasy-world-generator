@@ -240,27 +240,27 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .field-label {
     color: var(--text-secondary);
-    font-size: 13.5px;
+    font-size: 1rem;
     font-weight: 500;
   }
 
   .picker-trigger {
     flex: 1;
-    max-width: 224px;
-    min-height: 34px;
+    max-width: 13.5rem;
+    min-height: 2.25rem;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
     background: var(--panel-inset);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 5px 8px 5px 6px;
+    border-radius: 4px;
+    padding: 0.25rem 0.5rem;
     cursor: pointer;
     text-align: left;
     transition: border-color 120ms ease, background-color 120ms ease;
@@ -272,8 +272,8 @@
   }
 
   .picker-trigger .tpl-thumb {
-    width: 48px;
-    height: 27px;
+    width: 3rem;
+    height: 1.75rem;
     display: block;
     object-fit: cover;
     border-radius: 3px;
@@ -283,7 +283,7 @@
 
   .trigger-name {
     flex: 1;
-    font-size: 13.5px;
+    font-size: 1rem;
     font-weight: 550;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -295,17 +295,18 @@
   }
 
   .picker-popover {
+    position: fixed;
     inset: auto;
-    margin: 6px 0 0 0;
+    margin: 0.5rem 0 0 0;
     position-anchor: --template-picker-anchor;
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-    width: 348px;
-    max-width: calc(100vw - 16px);
-    max-height: min(520px, calc(100vh - 156px));
-    padding: 8px;
+    width: 22rem;
+    max-width: calc(100% - 1.5rem);
+    max-height: min(32rem, calc(100% - 9rem));
+    padding: 0.5rem;
     border: 1px solid var(--border-strong);
-    border-radius: 9px;
+    border-radius: 0.5rem;
     overflow-y: auto;
     color: var(--text-primary);
   }
@@ -313,19 +314,19 @@
   .picker-popover:popover-open {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
+    gap: 0.5rem;
   }
 
   .gallery-card {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 5px;
-    padding: 6px;
+    gap: 0.25rem;
+    padding: 0.5rem;
     background: var(--panel-elevated);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
-    border-radius: 6px;
+    border-radius: 4px;
     cursor: pointer;
     text-align: left;
     transition: border-color 120ms ease, background-color 120ms ease;
@@ -355,11 +356,11 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .card-label {
-    font-size: 12.5px;
+    font-size: 0.75rem;
     font-weight: 560;
     line-height: 1.15;
     overflow: hidden;
@@ -373,7 +374,7 @@
   }
 
   .active-check {
-    font-size: 20px;
+    font-size: 1.25rem;
     color: var(--accent-brass);
     flex-shrink: 0;
   }

@@ -285,24 +285,25 @@
 <style>
   .inspector-card {
     pointer-events: auto;
-    width: 360px;
-    max-width: calc(100vw - 24px);
-    max-height: 280px;
+    width: 22.5rem;
+    max-width: 100%;
+    max-height: 17.5rem;
     overflow-y: auto;
-    padding: 11px 13px;
+    scrollbar-gutter: stable;
+    padding: 0.75rem;
     display: grid;
-    gap: 7px;
-    font-size: 13.5px;
+    gap: 0.5rem;
+    font-size: 0.75rem;
     line-height: 1.35;
   }
 
   .context-line {
-    height: 20px;
+    height: 1.25rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 6px;
-    font-size: 13.5px;
+    gap: 0.5rem;
+    font-size: 1rem;
     overflow: hidden;
     white-space: nowrap;
   }
@@ -321,14 +322,14 @@
   .polity-inline {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 0.25rem;
     min-width: 0;
     overflow: hidden;
   }
 
   .polity-dot {
-    width: 9px;
-    height: 9px;
+    width: 0.5rem;
+    height: 0.5rem;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.35);
     flex-shrink: 0;
@@ -344,64 +345,65 @@
 
   .unclaimed-label {
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: 0.75rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .telemetry-row {
-    height: 24px;
-    display: flex;
-    flex-wrap: nowrap;
+    width: 100%;
+    height: 1.75rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 1px solid var(--border-subtle);
+    display: grid;
+    grid-template-columns: 7rem 5.5rem 1fr;
     align-items: center;
-    gap: 12px;
     overflow: hidden;
     white-space: nowrap;
   }
 
   abbr.metric-chip {
+    justify-self: start;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 0.25rem;
     color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.75rem;
     text-decoration: none;
-    border-bottom: 1px dotted rgba(148, 163, 184, 0.45);
-    padding-bottom: 1px;
+    border: none;
     cursor: help;
     pointer-events: auto;
     font-variant-numeric: tabular-nums;
-    flex-shrink: 0;
   }
 
   abbr.metric-chip .material-symbols-outlined {
     color: var(--accent-brass);
-    font-size: 20px;
   }
 
   .linear-features-slot {
-    height: 26px;
+    height: 1.75rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 6px;
+    gap: 0.5rem;
     overflow: hidden;
   }
 
   .feature-badge {
-    height: 26px;
+    height: 1.75rem;
     min-width: 0;
     flex: 0 1 auto;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 0 8px;
+    gap: 0.25rem;
+    padding: 0 0.5rem;
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
-    font-size: 12.5px;
+    font-size: 0.75rem;
     color: var(--text-primary);
     overflow: hidden;
     white-space: nowrap;
@@ -409,7 +411,6 @@
 
   .feature-badge .material-symbols-outlined,
   .feature-badge :global(.airship-icon) {
-    font-size: 20px;
     color: var(--accent-sage);
     flex-shrink: 0;
   }
@@ -421,85 +422,83 @@
   }
 
   .landform-hint {
-    height: 26px;
+    height: 1.75rem;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 0.25rem;
     color: var(--text-muted);
-    font-size: 12.5px;
+    font-size: 0.75rem;
     white-space: nowrap;
   }
 
   .landform-hint .material-symbols-outlined {
-    font-size: 20px;
     color: var(--text-muted);
   }
 
   .settlement-card {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
+    padding-top: 0.5rem;
     display: grid;
-    gap: 6px;
+    gap: 0.5rem;
   }
 
   .settlement-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .settlement-title-group {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 0.5rem;
     flex-wrap: wrap;
   }
 
   .city-icon {
     color: var(--accent-brass);
-    font-size: 20px;
   }
 
   .settlement-name {
     font-family: var(--font-display);
-    font-size: 16px;
+    font-size: 1rem;
     color: var(--text-primary);
   }
 
   .tier-pill {
-    font-size: 11.5px;
+    font-size: 0.75rem;
     font-weight: 600;
     color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
     border: 1px solid rgba(212, 180, 117, 0.35);
-    border-radius: 999px;
-    padding: 1px 7px;
+    border-radius: 99rem;
+    padding: 0 0.5rem;
   }
 
   .pop-label {
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .settlement-polity,
   .form-line {
-    font-size: 12.5px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
   }
 
   .wealth-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .wealth-bar {
     flex: 1;
-    height: 6px;
-    border-radius: 999px;
+    height: 0.5rem;
+    border-radius: 99rem;
     overflow: hidden;
     display: flex;
     background: var(--panel-inset);
@@ -523,16 +522,16 @@
   }
 
   .prosperity-text {
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .compact-group {
-    font-size: 12.5px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
     display: grid;
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .group-label {
@@ -547,7 +546,7 @@
   .inst-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 0.25rem;
   }
 
   .inst-chip {
@@ -555,8 +554,8 @@
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 4px;
-    padding: 2px 7px;
-    font-size: 12px;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.75rem;
   }
 
   .more-chip {
@@ -564,10 +563,10 @@
   }
 
   .loading-telemetry {
-    min-height: 76px;
+    min-height: 5.75rem;
     display: flex;
     align-items: center;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: 0.75rem;
   }
 </style>

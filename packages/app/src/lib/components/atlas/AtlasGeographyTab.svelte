@@ -26,11 +26,11 @@
     const preset =
       MAP_ASPECT_PRESETS.find((p) => p.format === fmt && p.orientation === store.orientation) ??
       MAP_ASPECT_PRESETS[0]!;
-    const maxW = 40;
-    const maxH = 26;
-    const scale = Math.min(maxW / preset.ratio, maxH);
-    const w = Math.max(12, Math.round(preset.ratio * scale));
-    const h = Math.max(12, Math.round(scale));
+    const stageRatio = 2.75 / 1.75;
+    const wPct =
+      preset.ratio >= stageRatio ? 100 : Math.max(30, Math.round((preset.ratio / stageRatio) * 100));
+    const hPct =
+      preset.ratio >= stageRatio ? Math.max(30, Math.round((stageRatio / preset.ratio) * 100)) : 100;
 
     let badge = '';
     if (fmt === '16:9') badge = store.orientation === 'landscape' ? '16:9' : '9:16';
@@ -38,7 +38,7 @@
     else if (fmt === 'a4') badge = 'A4';
     else badge = 'Letter';
 
-    return { preset, w, h, badge };
+    return { preset, wPct, hPct, badge };
   }
 
   // What the user has typed but not committed (blur/Enter). Kept out of the store so an
@@ -129,8 +129,8 @@
         <span class="sheet-stage" aria-hidden="true">
           <span
             class="sheet-outline"
-            style:width="{meta.w}px"
-            style:height="{meta.h}px"
+            style:width="{meta.wPct}%"
+            style:height="{meta.hPct}%"
           ></span>
         </span>
         <span class="format-badge tabular">{meta.badge}</span>
@@ -203,19 +203,19 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .seed-input-group {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .seed-input {
-    width: 124px;
+    width: 8rem;
     font-family: var(--font-mono);
-    font-size: 13.5px;
+    font-size: 1rem;
   }
 
   .seed-input:disabled {
@@ -225,22 +225,22 @@
 
   .dimensions-block {
     display: grid;
-    gap: 8px;
+    gap: 0.5rem;
     border-top: 1px solid var(--border-subtle);
-    padding-top: 10px;
+    padding-top: 0.75rem;
   }
 
   .dimensions-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .format-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
+    gap: 0.5rem;
   }
 
   .format-card {
@@ -248,12 +248,12 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    padding: 6px 4px 5px;
+    gap: 0.25rem;
+    padding: 0.5rem 0.25rem;
     background: var(--panel-inset);
     color: var(--text-secondary);
     border: 1px solid var(--border-subtle);
-    border-radius: 6px;
+    border-radius: 4px;
     cursor: pointer;
     transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
   }
@@ -271,8 +271,8 @@
   }
 
   .sheet-stage {
-    width: 44px;
-    height: 28px;
+    width: 2.75rem;
+    height: 1.75rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -283,7 +283,7 @@
     border: 1.5px dashed var(--text-muted);
     border-radius: 2px;
     background: rgba(239, 233, 220, 0.05);
-    transition: width 140ms ease, height 140ms ease, border-color 120ms ease;
+    transition: border-color 120ms ease;
   }
 
   .format-card.active .sheet-outline {
@@ -292,16 +292,16 @@
   }
 
   .format-badge {
-    font-size: 12.5px;
+    font-size: 0.75rem;
     font-weight: 650;
     line-height: 1.1;
   }
 
   .slider-group {
     display: grid;
-    gap: 4px;
+    gap: 0.25rem;
     border-top: 1px solid var(--border-subtle);
-    padding-top: 10px;
+    padding-top: 0.75rem;
   }
 
   .slider-header {
@@ -310,27 +310,23 @@
     align-items: baseline;
   }
 
-  .metric-readout {
-    font-family: var(--font-mono);
-    font-size: 13px;
-    color: var(--accent-brass);
-    font-weight: 600;
-  }
-
   .climate-row {
     display: grid;
-    grid-template-columns: 1.25fr 1fr;
-    gap: 8px;
+    grid-template-columns: 3fr 2fr;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 0.75rem;
   }
 
   .climate-field {
+    min-width: 0;
     display: grid;
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .climate-field .field-select {
     width: 100%;
+    font-size: 0.75rem;
     cursor: pointer;
   }
-
 </style>

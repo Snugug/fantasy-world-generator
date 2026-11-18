@@ -125,7 +125,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 0.5rem;
   }
 
   .distance-seg {
@@ -140,37 +140,37 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .speed-grid {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 6px 8px;
+    gap: 0.5rem;
     align-items: center;
   }
 
   .speed-label {
-    font-size: 13.5px;
+    font-size: 1rem;
     color: var(--text-primary);
   }
 
   .speed-input-group {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 0.5rem;
   }
 
   .speed-input {
-    width: 76px;
-    padding: 4px 7px;
+    width: 5rem;
+    padding: 0.25rem 0.5rem;
     font-family: var(--font-mono);
     text-align: right;
   }
 
   .speed-unit {
-    width: 34px;
-    font-size: 12.5px;
+    width: 2.25rem;
+    font-size: 0.75rem;
     color: var(--text-muted);
   }
 </style>
