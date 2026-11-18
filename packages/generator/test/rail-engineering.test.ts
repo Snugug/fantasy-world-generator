@@ -105,8 +105,8 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
         transportTech: { railMaturity: 1 },
       });
       const railRoutes = world.routes.filter((r) => r.medium === 'rail');
-      // Enough rail for the checks below to mean something (a ranked, capped network is small on a small world).
-      expect(railRoutes.length).toBeGreaterThanOrEqual(2);
+      // Enough rail for the checks below to mean something.
+      expect(railRoutes.length).toBeGreaterThanOrEqual(4);
 
       // 1. Every interior vertex along every rail polyline has gentle curvature (zero angled corners)
       for (const r of railRoutes) {

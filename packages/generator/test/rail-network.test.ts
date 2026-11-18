@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Route, WorldState } from '@fantasy-maps/core';
 import { rebuildTransportNetworks } from '../src/index.js';
-import { bulkExporterIds } from '../src/bulk-exporters.js';
-import { computeDryLandComponents } from '../src/road-graph.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 
 /**
  * The rail network is a set of lines through stations (rail rework, design §10):
  * stations are existing settlements, one route per stretch of track between two consecutive
- * stations, tracks meet only at stations, lines call at the towns they pass, and each landmass has
- * one network plus any standalone bulk lines (a bulk exporter to a port or river port).
+ * stations, tracks meet only at stations, and lines call at the towns they pass. (Which pieces a
+ * network may be in is in rail-economics.test.ts: one grows from every capital, and they join later.)
  */
 
 const cache = new Map<string, WorldState>();
@@ -43,16 +41,6 @@ function trackNeighbours(rail: readonly Route[]): Map<number, Set<number>> {
 function stationsOf(rail: readonly Route[]): Set<number> {
   const out = new Set<number>();
   for (const r of rail) {
-    out.add(r.fromSettlementId);
-    out.add(r.toSettlementId);
-  }
-  return out;
-}
-
-function waterPorts(w: WorldState): Set<number> {
-  const out = new Set<number>();
-  for (const r of w.routes) {
-    if (r.medium !== 'sea' && r.medium !== 'river') continue;
     out.add(r.fromSettlementId);
     out.add(r.toSettlementId);
   }
@@ -108,55 +96,6 @@ describe('rail network: lines through stations', () => {
     expect(bad).toEqual([]);
   }, 300_000);
 
-  it.each(names)('%s: each landmass has one rail network; any other piece is a bulk exporter line to a port', (name) => {
-    const w = world(name);
-    const rail = railOf(w);
-    const landComp = computeDryLandComponents(w);
-    const exporters = bulkExporterIds(w, landComp);
-    const ports = waterPorts(w);
-    const byId = new Map(w.settlements.map((s) => [s.id, s]));
-    const parent = new Map<number, number>();
-    const find = (x: number): number => {
-      let p = parent.get(x) ?? x;
-      if (p !== x) {
-        p = find(p);
-        parent.set(x, p);
-      }
-      return p;
-    };
-    const degree = new Map<number, number>();
-    for (const r of rail) {
-      parent.set(find(r.fromSettlementId), find(r.toSettlementId));
-      degree.set(r.fromSettlementId, (degree.get(r.fromSettlementId) ?? 0) + 1);
-      degree.set(r.toSettlementId, (degree.get(r.toSettlementId) ?? 0) + 1);
-    }
-    const pieces = new Map<number, number[]>();
-    for (const id of degree.keys()) {
-      const root = find(id);
-      const list = pieces.get(root) ?? [];
-      list.push(id);
-      pieces.set(root, list);
-    }
-    const networksPerLandmass = new Map<number, string[]>();
-    for (const stations of pieces.values()) {
-      const ends = stations.filter((id) => degree.get(id) === 1);
-      const isBulkLine =
-        stations.every((id) => degree.get(id)! <= 2) &&
-        ends.length === 2 &&
-        ends.some((id) => exporters.has(id)) &&
-        ends.some((id) => ports.has(id)) &&
-        ends.every((id) => exporters.has(id) || ports.has(id));
-      if (isBulkLine) continue;
-      const land = landComp[byId.get(stations[0]!)!.cellId]!;
-      const list = networksPerLandmass.get(land) ?? [];
-      list.push(stations.map((id) => byId.get(id)!.name).join(' – '));
-      networksPerLandmass.set(land, list);
-    }
-    for (const [land, list] of networksPerLandmass) {
-      expect(list, `landmass ${land} has ${list.length} rail networks`).toHaveLength(1);
-    }
-  }, 300_000);
-
   it.each(names)('%s: a settlement next to the track is a station on it (a line calls or stays clear)', (name) => {
     const w = world(name);
     const rail = railOf(w);
@@ -177,6 +116,24 @@ describe('rail network: lines through stations', () => {
     expect(passedBy).toEqual([]);
   }, 300_000);
 
+});
+
+describe('rail network: paved road is all rail reads of a road', () => {
+  it('with the same paved roads, changing which other roads are cart roads and which are trails does not change where rail goes', () => {
+    const w = structuredClone(world('continents-2026'));
+    const before = railOf(w).map((r) => [r.fromSettlementId, r.toSettlementId, Array.from(r.cellPath)]);
+    expect(before.length).toBeGreaterThan(0);
+    let swapped = 0;
+    for (const r of w.routes) {
+      if (r.medium !== 'land' || r.surface === 'paved-road') continue;
+      r.surface = r.surface === 'trail' ? 'unpaved-road' : 'trail';
+      swapped++;
+    }
+    expect(swapped).toBeGreaterThan(0);
+    rebuildTransportNetworks(w, 'rail');
+    const after = railOf(w).map((r) => [r.fromSettlementId, r.toSettlementId, Array.from(r.cellPath)]);
+    expect(after).toEqual(before);
+  }, 300_000);
 });
 
 describe('rail network: pinned routes', () => {
