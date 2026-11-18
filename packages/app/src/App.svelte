@@ -30,12 +30,14 @@
       </div>
     </div>
 
-    <div data-testid="top-right-dock" class="top-right-dock">
-      <BiomeInfoPopover {store} />
-    </div>
+    <div class="right-rail">
+      <div data-testid="top-right-dock" class="top-right-dock">
+        <BiomeInfoPopover {store} />
+      </div>
 
-    <div data-testid="bottom-right-dock" class="bottom-right-dock">
-      <StyleAndLayersPanel {store} />
+      <div data-testid="bottom-right-dock" class="bottom-right-dock">
+        <StyleAndLayersPanel {store} />
+      </div>
     </div>
   </div>
 
@@ -91,11 +93,26 @@
     pointer-events: none;
   }
 
-  .top-right-dock {
+  .right-rail {
     position: absolute;
     top: 0.75rem;
     right: 0.75rem;
+    bottom: 0.75rem;
+    left: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 0.75rem;
     z-index: 25;
+    pointer-events: none;
+  }
+
+  .top-right-dock,
+  .bottom-right-dock {
+    min-height: 0;
+    max-width: 100%;
+    flex: 0 1 auto;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -103,16 +120,6 @@
   }
 
   .bottom-right-dock {
-    position: absolute;
-    top: 0.75rem;
-    left: 0.75rem;
-    right: 0.75rem;
-    bottom: 0.75rem;
-    z-index: 25;
-    display: flex;
-    flex-direction: column;
     justify-content: flex-end;
-    align-items: flex-end;
-    pointer-events: none;
   }
 </style>

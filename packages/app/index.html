@@ -10,7 +10,7 @@
          test/icon-names.test.ts fails when it is out of date. -->
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,200,0,200&icon_names=autorenew,blur_circular,castle,check,check_circle,chevron_left,close,device_thermostat,elevation,error,expand_less,expand_more,explore,info,kayaking,landscape,layers,location_city,progress_activity,public,radio_button_unchecked,rainy,refresh,restart_alt,rotate_90_degrees_cw,route,sailing,straighten,train,water&display=block"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,200,0,200&icon_names=autorenew,blur_circular,castle,check,check_circle,device_thermostat,elevation,error,expand_less,expand_more,explore,info,kayaking,landscape,layers,location_city,progress_activity,public,radio_button_unchecked,rainy,refresh,restart_alt,rotate_90_degrees_cw,route,sailing,straighten,train,water&display=block"
     />
     <link
       rel="icon"
@@ -205,73 +205,6 @@
         background: var(--accent-brass);
         border: 2px solid #151a22;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-      }
-
-      /* Shared-element View Transitions for Atlas & Style panels */
-      ::view-transition {
-        pointer-events: none;
-      }
-
-      ::view-transition-group(atlas-surface),
-      ::view-transition-group(atlas-icon),
-      ::view-transition-group(layers-surface),
-      ::view-transition-group(layers-icon) {
-        animation-duration: 240ms;
-        animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-      }
-
-      ::view-transition-old(atlas-surface),
-      ::view-transition-new(atlas-surface),
-      ::view-transition-old(layers-surface),
-      ::view-transition-new(layers-surface) {
-        width: 100%;
-        height: 100%;
-      }
-
-      ::view-transition-old(atlas-title),
-      ::view-transition-old(atlas-chevron),
-      ::view-transition-old(atlas-body),
-      ::view-transition-old(layers-title),
-      ::view-transition-old(layers-chevron),
-      ::view-transition-old(layers-body) {
-        animation: panel-content-out 110ms ease-out both;
-      }
-
-      ::view-transition-new(atlas-title),
-      ::view-transition-new(atlas-chevron),
-      ::view-transition-new(atlas-body),
-      ::view-transition-new(layers-title),
-      ::view-transition-new(layers-chevron),
-      ::view-transition-new(layers-body) {
-        animation: panel-content-in 200ms 40ms cubic-bezier(0.16, 1, 0.3, 1) both;
-      }
-
-      @keyframes panel-content-in {
-        from {
-          opacity: 0;
-          transform: translateY(-0.25rem);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
-      }
-
-      @keyframes panel-content-out {
-        from {
-          opacity: 1;
-        }
-        to {
-          opacity: 0;
-        }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        ::view-transition-group(*),
-        ::view-transition-old(*),
-        ::view-transition-new(*) {
-          animation: none !important;
-        }
       }
     </style>
   </head>

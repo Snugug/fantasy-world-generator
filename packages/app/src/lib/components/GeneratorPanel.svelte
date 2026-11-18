@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { untrack } from 'svelte';
+  import { createCornerPanelTransition } from '../panelTransition.js';
   import type { AtlasTab } from '../persistence/slices/ui-panels.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import AtlasGeographyTab from './atlas/AtlasGeographyTab.svelte';
@@ -14,34 +15,35 @@
     { id: 'units', label: 'Units', icon: 'straighten' },
   ];
 
-  let vtActive = $state(false);
-  let vtToken = 0;
+  let showContent = $state(untrack(() => store.atlasExpanded));
+
+  let shellEl: HTMLElement | undefined = $state();
+  let surfaceEl: HTMLElement | undefined = $state();
+  let clipEl: HTMLElement | undefined = $state();
+  let toggleBtnEl: HTMLButtonElement | undefined = $state();
+  let titleEl: HTMLElement | undefined = $state();
+  let bodyEl: HTMLElement | undefined = $state();
+
+  const panelTx = createCornerPanelTransition('top-left');
+
+  $effect(() => {
+    if (store.atlasExpanded && !showContent) showContent = true;
+    else if (!store.atlasExpanded && showContent && !panelTx.isClosing) showContent = false;
+  });
 
   function toggleAtlas() {
-    const next = !store.atlasExpanded;
-    const reduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const startVT = (
-      document as Document & { startViewTransition?: (cb: () => void) => ViewTransition }
-    ).startViewTransition;
-    if (reduced || typeof startVT !== 'function') {
-      store.atlasExpanded = next;
-      return;
-    }
-    const token = ++vtToken;
-    flushSync(() => {
-      vtActive = true;
-    });
-    const vt = startVT.call(document, () => {
-      flushSync(() => {
-        store.atlasExpanded = next;
-      });
-    });
-    vt.ready.catch(() => {});
-    vt.finished.finally(() => {
-      if (vtToken === token) vtActive = false;
-    });
+    panelTx.toggle(
+      !store.atlasExpanded,
+      {
+        shellEl,
+        surfaceEl,
+        clipEl,
+        toggleBtnEl,
+        fadeEls: () => [titleEl, bodyEl],
+      },
+      (v) => (store.atlasExpanded = v),
+      (v) => (showContent = v),
+    );
   }
 
   function onTabKeydown(e: KeyboardEvent) {
@@ -72,78 +74,77 @@
 </script>
 
 <section
+  bind:this={shellEl}
   class="generator-shell"
-  class:collapsed={!store.atlasExpanded}
-  class:vt-active={vtActive}
+  class:collapsed={!showContent}
   aria-label="Atlas"
 >
-  <div class="panel-surface studio-panel" aria-hidden="true"></div>
+  <div bind:this={surfaceEl} class="panel-surface studio-panel" aria-hidden="true"></div>
 
-  <button
-    type="button"
-    data-testid="toggle-generator-panel"
-    class="disclosure-header"
-    aria-expanded={store.atlasExpanded}
-    aria-controls={store.atlasExpanded ? 'generator-panel-body' : undefined}
-    aria-label={store.atlasExpanded ? 'Collapse Atlas' : 'Open Atlas'}
-    title={store.atlasExpanded ? 'Collapse Atlas' : 'Open Atlas'}
-    onclick={toggleAtlas}
-  >
-    <span class="header-title-group">
-      <span class="material-symbols-outlined atlas-brand-icon" aria-hidden="true">explore</span>
-      {#if store.atlasExpanded}
-        <span id="generator-heading" class="panel-title">Atlas</span>
-      {/if}
-    </span>
-    {#if store.atlasExpanded}
-      <span class="material-symbols-outlined chevron" aria-hidden="true">
-        chevron_left
-      </span>
-    {/if}
-  </button>
-
-  {#if store.atlasExpanded}
-    <div id="generator-panel-body" class="atlas-body">
-      <div class="atlas-tabs" role="tablist" aria-label="Atlas sections">
-        {#each ATLAS_TAB_DEFS as t (t.id)}
-          <button
-            type="button"
-            role="tab"
-            id="atlas-tab-{t.id}"
-            data-testid="atlas-tab-{t.id}"
-            class="atlas-tab"
-            aria-selected={store.atlasTab === t.id}
-            aria-controls="atlas-tabpanel"
-            tabindex={store.atlasTab === t.id ? 0 : -1}
-            onclick={() => (store.atlasTab = t.id)}
-            onkeydown={onTabKeydown}
-          >
-            <span class="material-symbols-outlined" aria-hidden="true">{t.icon}</span>{t.label}
-          </button>
-        {/each}
-      </div>
-
-      <div
-        id="atlas-tabpanel"
-        role="tabpanel"
-        aria-labelledby="atlas-tab-{store.atlasTab}"
-        class="panel-body"
+  <div bind:this={clipEl} class="panel-clip">
+    <div class="panel-bar">
+      <button
+        bind:this={toggleBtnEl}
+        type="button"
+        data-testid="toggle-generator-panel"
+        class="corner-toggle"
+        class:active={store.atlasExpanded}
+        aria-expanded={store.atlasExpanded}
+        aria-controls={showContent ? 'generator-panel-body' : undefined}
+        aria-label={store.atlasExpanded ? 'Collapse Atlas' : 'Open Atlas'}
+        title={store.atlasExpanded ? 'Collapse Atlas' : 'Open Atlas'}
+        onclick={toggleAtlas}
       >
-        {#if store.atlasTab === 'geography'}
-          <AtlasGeographyTab {store} />
-        {:else if store.atlasTab === 'realms'}
-          <AtlasRealmsTab {store} />
-        {:else}
-          <AtlasUnitsTab {store} />
-        {/if}
-      </div>
-
-      <!-- The loading overlay shows the error while it is up; one alert at a time. -->
-      {#if store.errorMessage && !store.progress?.error}
-        <div class="error-banner" role="alert">{store.errorMessage}</div>
+        <span class="material-symbols-outlined" aria-hidden="true">explore</span>
+      </button>
+      {#if showContent}
+        <span bind:this={titleEl} id="generator-heading" class="panel-title">Atlas</span>
       {/if}
     </div>
-  {/if}
+
+    {#if showContent}
+      <div bind:this={bodyEl} id="generator-panel-body" class="atlas-body">
+        <div class="atlas-tabs" role="tablist" aria-label="Atlas sections">
+          {#each ATLAS_TAB_DEFS as t (t.id)}
+            <button
+              type="button"
+              role="tab"
+              id="atlas-tab-{t.id}"
+              data-testid="atlas-tab-{t.id}"
+              class="atlas-tab"
+              aria-selected={store.atlasTab === t.id}
+              aria-controls="atlas-tabpanel"
+              tabindex={store.atlasTab === t.id ? 0 : -1}
+              onclick={() => (store.atlasTab = t.id)}
+              onkeydown={onTabKeydown}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">{t.icon}</span>{t.label}
+            </button>
+          {/each}
+        </div>
+
+        <div
+          id="atlas-tabpanel"
+          role="tabpanel"
+          aria-labelledby="atlas-tab-{store.atlasTab}"
+          class="panel-sections"
+        >
+          {#if store.atlasTab === 'geography'}
+            <AtlasGeographyTab {store} />
+          {:else if store.atlasTab === 'realms'}
+            <AtlasRealmsTab {store} />
+          {:else}
+            <AtlasUnitsTab {store} />
+          {/if}
+        </div>
+
+        <!-- The loading overlay shows the error while it is up; one alert at a time. -->
+        {#if store.errorMessage && !store.progress?.error}
+          <div class="error-banner" role="alert">{store.errorMessage}</div>
+        {/if}
+      </div>
+    {/if}
+  </div>
 </section>
 
 <!-- Machine-readable world facts for E2E; rendered once, never visible. -->
@@ -169,23 +170,20 @@
   .generator-shell {
     position: relative;
     isolation: isolate;
-    width: 22rem;
+    width: 20rem;
     max-width: 100%;
-    padding: 0.75rem 1rem;
-    display: grid;
-    gap: 0.75rem;
   }
 
   .generator-shell.collapsed {
-    width: 2.5rem;
-    height: 2.5rem;
-    padding: 0;
-    display: block;
+    width: auto;
   }
 
   .panel-surface {
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
     z-index: -1;
     pointer-events: none;
     transition: border-color 120ms ease, background-color 120ms ease;
@@ -196,85 +194,52 @@
     background: var(--panel-elevated);
   }
 
-  .generator-shell.vt-active .panel-surface {
-    view-transition-name: atlas-surface;
-  }
-
-  .generator-shell.vt-active .atlas-brand-icon {
-    view-transition-name: atlas-icon;
-  }
-
-  .generator-shell.vt-active .panel-title {
-    view-transition-name: atlas-title;
-  }
-
-  .generator-shell.vt-active .chevron {
-    view-transition-name: atlas-chevron;
-  }
-
-  .generator-shell.vt-active .atlas-body {
-    view-transition-name: atlas-body;
-  }
-
-  .disclosure-header {
-    width: 100%;
-    min-height: 1.75rem;
+  .panel-clip {
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
+  }
+
+  .panel-bar {
+    display: flex;
     align-items: center;
-    gap: 0.5rem;
-    background: transparent;
-    border: none;
-    border-radius: 0.5rem;
-    padding: 0;
-    cursor: pointer;
-    text-align: left;
+    gap: 0.25rem;
   }
 
-  .generator-shell.collapsed .disclosure-header {
-    height: 100%;
-    justify-content: center;
-  }
-
-  .header-title-group {
+  .corner-toggle {
+    padding: 0.5rem;
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-  }
-
-  .atlas-brand-icon {
-    color: var(--accent-brass);
+    justify-content: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    flex-shrink: 0;
     transition: color 120ms ease;
   }
 
-  .generator-shell.collapsed .atlas-brand-icon {
-    color: var(--text-primary);
-  }
-
-  .generator-shell.collapsed:hover .atlas-brand-icon {
+  .corner-toggle.active,
+  .corner-toggle:hover {
     color: var(--accent-brass);
   }
 
   .panel-title {
     font-family: var(--font-display);
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .chevron {
-    color: var(--text-secondary);
-  }
-
-  .panel-body {
-    display: grid;
-    gap: 0.75rem;
     font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--text-primary);
+    padding-right: 0.75rem;
+    user-select: none;
   }
 
   .atlas-body {
+    border-top: 1px solid var(--border-subtle);
+    padding: 0.75rem;
     display: grid;
     gap: 0.75rem;
+    font-size: 0.75rem;
   }
 
   .atlas-tabs {
@@ -299,7 +264,7 @@
     border: none;
     border-radius: 4px;
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 400;
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 120ms ease, color 120ms ease;
@@ -313,6 +278,7 @@
   .atlas-tab[aria-selected='true'] {
     background: rgba(212, 180, 117, 0.16);
     color: var(--text-primary);
+    font-weight: 500;
     box-shadow: inset 0 0 0 1px var(--accent-brass);
   }
 
@@ -323,6 +289,11 @@
   .atlas-tab:focus-visible {
     outline: 2px solid var(--accent-brass);
     outline-offset: 1px;
+  }
+
+  .panel-sections {
+    display: grid;
+    gap: 0;
   }
 
   .error-banner {
@@ -338,24 +309,32 @@
   .generator-shell :global(.section-group) {
     display: grid;
     gap: 0.5rem;
+    padding: 0.75rem 0;
+  }
+
+  .generator-shell :global(.section-group:first-child) {
+    padding-top: 0;
+  }
+
+  .generator-shell :global(.section-group:last-child) {
+    padding-bottom: 0;
   }
 
   .generator-shell :global(.section-group + .section-group) {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
   }
 
   .generator-shell :global(.field-label) {
     color: var(--text-secondary);
-    font-size: 1rem;
-    font-weight: 500;
+    font-size: 0.75rem;
+    font-weight: 400;
   }
 
   .generator-shell :global(.metric-readout) {
     font-family: var(--font-mono);
     font-size: 0.75rem;
+    font-weight: 400;
     color: var(--accent-brass);
-    font-weight: 600;
   }
 
   .generator-shell :global(:where(.field-input, .field-select)) {
@@ -364,14 +343,13 @@
     border: 1px solid var(--border-strong);
     border-radius: 4px;
     padding: 0.25rem 0.5rem;
-    min-height: 2rem;
-    font-size: 1rem;
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.25;
   }
 
   .generator-shell :global(.icon-btn) {
-    width: 1.75rem;
-    height: 1.75rem;
-    padding: 0;
+    padding: 0.25rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -414,7 +392,7 @@
     border-radius: 4px;
     padding: 0.25rem 0.5rem;
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 400;
     cursor: pointer;
     white-space: nowrap;
     transition: background-color 120ms ease, color 120ms ease;
@@ -427,7 +405,7 @@
   .generator-shell :global(.seg-btn.active) {
     background: var(--accent-brass);
     color: var(--accent-brass-ink);
-    font-weight: 650;
+    font-weight: 500;
   }
 
   /* A label row with a trailing on/off switch (input[type=checkbox][role=switch].switch). */
@@ -437,7 +415,8 @@
     justify-content: space-between;
     gap: 0.5rem;
     padding: 0.25rem 0;
-    font-size: 1rem;
+    font-size: 0.75rem;
+    font-weight: 400;
     color: var(--text-primary);
     cursor: pointer;
   }

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { untrack } from 'svelte';
   import { BUILT_IN_STYLES } from '@fantasy-maps/renderer';
+  import { createCornerPanelTransition } from '../panelTransition.js';
   import { getVisibleOverlays, isOverlayChecked } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
@@ -13,117 +14,117 @@
     'biomes-climate': 'linear-gradient(135deg, #5478a8 40%, #4e8c57 40%, #c8b26b 82%)',
   };
 
-  let vtActive = $state(false);
-  let vtToken = 0;
+  let showContent = $state(untrack(() => store.layersExpanded));
+
+  let shellEl: HTMLElement | undefined = $state();
+  let surfaceEl: HTMLElement | undefined = $state();
+  let clipEl: HTMLElement | undefined = $state();
+  let toggleBtnEl: HTMLButtonElement | undefined = $state();
+  let titleEl: HTMLElement | undefined = $state();
+  let bodyEl: HTMLElement | undefined = $state();
+
+  const panelTx = createCornerPanelTransition('bottom-right');
+
+  $effect(() => {
+    if (store.layersExpanded && !showContent) showContent = true;
+    else if (!store.layersExpanded && showContent && !panelTx.isClosing) showContent = false;
+  });
 
   function toggleStylePanel() {
-    const next = !store.layersExpanded;
-    const reduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const startVT = (
-      document as Document & { startViewTransition?: (cb: () => void) => ViewTransition }
-    ).startViewTransition;
-    if (reduced || typeof startVT !== 'function') {
-      store.layersExpanded = next;
-      return;
-    }
-    const token = ++vtToken;
-    flushSync(() => {
-      vtActive = true;
-    });
-    const vt = startVT.call(document, () => {
-      flushSync(() => {
-        store.layersExpanded = next;
-      });
-    });
-    vt.ready.catch(() => {});
-    vt.finished.finally(() => {
-      if (vtToken === token) vtActive = false;
-    });
+    panelTx.toggle(
+      !store.layersExpanded,
+      {
+        shellEl,
+        surfaceEl,
+        clipEl,
+        toggleBtnEl,
+        fadeEls: () => [titleEl, bodyEl],
+      },
+      (v) => (store.layersExpanded = v),
+      (v) => (showContent = v),
+    );
   }
 </script>
 
 <section
+  bind:this={shellEl}
   class="style-shell"
-  class:collapsed={!store.layersExpanded}
-  class:vt-active={vtActive}
+  class:collapsed={!showContent}
   aria-label="Style & Overlays"
 >
-  <div class="panel-surface studio-panel" aria-hidden="true"></div>
+  <div bind:this={surfaceEl} class="panel-surface studio-panel" aria-hidden="true"></div>
 
-  <button
-    type="button"
-    data-testid="toggle-style-panel"
-    class="disclosure-header"
-    aria-expanded={store.layersExpanded}
-    aria-controls={store.layersExpanded ? 'style-panel-body' : undefined}
-    aria-label={store.layersExpanded ? 'Collapse Style & Overlays' : 'Open Style & Overlays'}
-    title={store.layersExpanded ? 'Collapse Style & Overlays' : 'Style & Overlays'}
-    onclick={toggleStylePanel}
-  >
-    <span class="header-title-group">
-      <span class="material-symbols-outlined header-icon" aria-hidden="true">layers</span>
-      {#if store.layersExpanded}
-        <span id="style-panel-heading" class="panel-title">
+  <div bind:this={clipEl} class="panel-clip">
+    {#if showContent}
+      <div bind:this={bodyEl} id="style-panel-body" class="panel-body studio-scroller">
+        <div class="section-group" role="group" aria-label="Style">
+          <span class="sub-heading">Style</span>
+          <div data-testid="style-theme-group" class="style-grid">
+            {#each BUILT_IN_STYLES as s (s.id)}
+              {@const active = store.activeStyle.id === s.id}
+              <button
+                type="button"
+                data-testid="style-option-{s.id}"
+                class="style-btn"
+                class:active
+                aria-pressed={active}
+                onclick={() => store.selectBuiltInStyle(s.id)}
+              >
+                <span
+                  class="style-swatch"
+                  style:background={STYLE_SWATCHES[s.id] ?? '#5478a8'}
+                  aria-hidden="true"
+                ></span>
+                <span class="style-name">{s.name}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="section-group" role="group" aria-label="Overlays">
+          <span class="sub-heading">Overlays</span>
+          <div class="overlay-list">
+            {#each getVisibleOverlays(store.transportTech) as overlay (overlay.id)}
+              <label for={overlay.inputId} class="overlay-item">
+                <input
+                  id={overlay.inputId}
+                  name={overlay.inputName}
+                  data-testid={overlay.testId}
+                  type="checkbox"
+                  checked={isOverlayChecked(store.activeStyle, overlay.id)}
+                  onchange={(e) =>
+                    store.toggleOverlay(overlay.id, (e.currentTarget as HTMLInputElement).checked)}
+                />
+                <span class="overlay-label">{overlay.label}</span>
+              </label>
+            {/each}
+          </div>
+        </div>
+      </div>
+    {/if}
+
+    <div class="panel-bar">
+      {#if showContent}
+        <span bind:this={titleEl} id="style-panel-heading" class="panel-title">
           Style &amp; Overlays
         </span>
       {/if}
-    </span>
-    {#if store.layersExpanded}
-      <span class="material-symbols-outlined chevron" aria-hidden="true">
-        expand_more
-      </span>
-    {/if}
-  </button>
-
-  {#if store.layersExpanded}
-    <div id="style-panel-body" class="panel-body studio-scroller">
-      <div class="section-group" role="group" aria-label="Style">
-        <span class="sub-heading">Style</span>
-        <div data-testid="style-theme-group" class="style-grid">
-          {#each BUILT_IN_STYLES as s (s.id)}
-            {@const active = store.activeStyle.id === s.id}
-            <button
-              type="button"
-              data-testid="style-option-{s.id}"
-              class="style-btn"
-              class:active
-              aria-pressed={active}
-              onclick={() => store.selectBuiltInStyle(s.id)}
-            >
-              <span
-                class="style-swatch"
-                style:background={STYLE_SWATCHES[s.id] ?? '#5478a8'}
-                aria-hidden="true"
-              ></span>
-              <span class="style-name">{s.name}</span>
-            </button>
-          {/each}
-        </div>
-      </div>
-
-      <div class="section-group overlays-section" role="group" aria-label="Overlays">
-        <span class="sub-heading">Overlays</span>
-        <div class="overlay-list">
-          {#each getVisibleOverlays(store.transportTech) as overlay (overlay.id)}
-            <label for={overlay.inputId} class="overlay-item">
-              <input
-                id={overlay.inputId}
-                name={overlay.inputName}
-                data-testid={overlay.testId}
-                type="checkbox"
-                checked={isOverlayChecked(store.activeStyle, overlay.id)}
-                onchange={(e) =>
-                  store.toggleOverlay(overlay.id, (e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span class="overlay-label">{overlay.label}</span>
-            </label>
-          {/each}
-        </div>
-      </div>
+      <button
+        bind:this={toggleBtnEl}
+        type="button"
+        data-testid="toggle-style-panel"
+        class="corner-toggle"
+        class:active={store.layersExpanded}
+        aria-expanded={store.layersExpanded}
+        aria-controls={showContent ? 'style-panel-body' : undefined}
+        aria-label={store.layersExpanded ? 'Collapse Style & Overlays' : 'Open Style & Overlays'}
+        title={store.layersExpanded ? 'Collapse Style & Overlays' : 'Style & Overlays'}
+        onclick={toggleStylePanel}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+      </button>
     </div>
-  {/if}
+  </div>
 </section>
 
 <style>
@@ -131,25 +132,23 @@
     pointer-events: auto;
     position: relative;
     isolation: isolate;
-    width: 21rem;
+    width: 19rem;
     max-width: 100%;
     max-height: 100%;
-    padding: 0.75rem 1rem;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
   }
 
   .style-shell.collapsed {
-    width: 2.5rem;
-    height: 2.5rem;
-    padding: 0;
-    display: block;
+    width: auto;
   }
 
   .panel-surface {
     position: absolute;
-    inset: 0;
+    bottom: 0;
+    right: 0;
+    width: 100%;
+    height: 100%;
     z-index: -1;
     pointer-events: none;
     transition: border-color 120ms ease, background-color 120ms ease;
@@ -160,97 +159,84 @@
     background: var(--panel-elevated);
   }
 
-  .style-shell.vt-active .panel-surface {
-    view-transition-name: layers-surface;
-  }
-
-  .style-shell.vt-active .header-icon {
-    view-transition-name: layers-icon;
-  }
-
-  .style-shell.vt-active .panel-title {
-    view-transition-name: layers-title;
-  }
-
-  .style-shell.vt-active .chevron {
-    view-transition-name: layers-chevron;
-  }
-
-  .style-shell.vt-active .panel-body {
-    view-transition-name: layers-body;
-  }
-
-  .disclosure-header {
-    width: 100%;
-    min-height: 1.75rem;
-    flex-shrink: 0;
+  .panel-clip {
+    min-height: 0;
+    max-height: 100%;
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-    background: transparent;
-    border: none;
-    border-radius: 0.5rem;
-    padding: 0;
-    cursor: pointer;
-    text-align: left;
-  }
-
-  .style-shell.collapsed .disclosure-header {
-    height: 100%;
-    justify-content: center;
-  }
-
-  .header-title-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .header-icon {
-    color: var(--accent-brass);
-    transition: color 120ms ease;
-  }
-
-  .style-shell.collapsed .header-icon {
-    color: var(--text-primary);
-  }
-
-  .style-shell.collapsed:hover .header-icon {
-    color: var(--accent-brass);
-  }
-
-  .panel-title {
-    font-family: var(--font-display);
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .chevron {
-    color: var(--text-secondary);
+    flex-direction: column;
   }
 
   .panel-body {
     min-height: 0;
     overflow-y: auto;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.75rem;
     display: grid;
-    gap: 0.75rem;
+    gap: 0;
   }
 
   .section-group {
     display: grid;
     gap: 0.5rem;
+    padding: 0.75rem 0;
   }
 
-  .overlays-section {
+  .section-group:first-child {
+    padding-top: 0;
+  }
+
+  .section-group:last-child {
+    padding-bottom: 0;
+  }
+
+  .section-group + .section-group {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
+  }
+
+  .panel-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem;
+  }
+
+  .style-shell:not(.collapsed) .panel-bar {
+    justify-content: space-between;
+    padding-left: 0.75rem;
+  }
+
+  .corner-toggle {
+    padding: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color 120ms ease;
+  }
+
+  .corner-toggle.active,
+  .corner-toggle:hover {
+    color: var(--accent-brass);
+  }
+
+  .panel-title {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--text-primary);
+    user-select: none;
   }
 
   .sub-heading {
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 400;
     color: var(--text-secondary);
   }
 
@@ -270,7 +256,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
     font-size: 0.75rem;
-    font-weight: 550;
+    font-weight: 400;
     cursor: pointer;
     text-align: left;
     transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
@@ -286,6 +272,7 @@
     border-color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
     color: var(--text-primary);
+    font-weight: 500;
   }
 
   .style-swatch {
@@ -311,7 +298,8 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-size: 1rem;
+    font-size: 0.75rem;
+    font-weight: 400;
     padding: 0.25rem;
     border-radius: 4px;
     cursor: pointer;

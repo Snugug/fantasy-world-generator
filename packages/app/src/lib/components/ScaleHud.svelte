@@ -60,7 +60,7 @@
 
   .scale-label {
     color: var(--accent-brass);
-    font-weight: 600;
+    font-weight: 500;
     min-width: 3.5rem;
     text-align: right;
   }

@@ -245,14 +245,13 @@
 
   .field-label {
     color: var(--text-secondary);
-    font-size: 1rem;
-    font-weight: 500;
+    font-size: 0.75rem;
+    font-weight: 400;
   }
 
   .picker-trigger {
     flex: 1;
-    max-width: 13.5rem;
-    min-height: 2.25rem;
+    max-width: 12.5rem;
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -272,8 +271,8 @@
   }
 
   .picker-trigger .tpl-thumb {
-    width: 3rem;
-    height: 1.75rem;
+    width: 2.5rem;
+    height: 1.5rem;
     display: block;
     object-fit: cover;
     border-radius: 3px;
@@ -283,8 +282,8 @@
 
   .trigger-name {
     flex: 1;
-    font-size: 1rem;
-    font-weight: 550;
+    font-size: 0.75rem;
+    font-weight: 400;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -301,7 +300,7 @@
     position-anchor: --template-picker-anchor;
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-    width: 22rem;
+    width: 20rem;
     max-width: calc(100% - 1.5rem);
     max-height: min(32rem, calc(100% - 9rem));
     padding: 0.5rem;
@@ -361,7 +360,7 @@
 
   .card-label {
     font-size: 0.75rem;
-    font-weight: 560;
+    font-weight: 400;
     line-height: 1.15;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -369,7 +368,7 @@
   }
 
   .gallery-card.active .card-label {
-    font-weight: 700;
+    font-weight: 500;
     color: var(--accent-brass);
   }
 

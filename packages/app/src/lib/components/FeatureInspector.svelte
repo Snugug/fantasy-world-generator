@@ -124,7 +124,7 @@
             style:background-color={hit.polity.colorHex}
             aria-hidden="true"
           ></span>
-          <strong class="polity-name">{hit.polity.name}</strong>
+          <span class="polity-name">{hit.polity.name}</span>
         </span>
       {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
         <span class="context-sep" aria-hidden="true">·</span>
@@ -204,7 +204,7 @@
             <span class="material-symbols-outlined city-icon" aria-hidden="true">
               location_city
             </span>
-            <strong class="settlement-name">{s.name}</strong>
+            <span class="settlement-name">{s.name}</span>
             <span class="tier-pill">{formatSlugLabel(s.administrativeTier)}</span>
           </div>
           <span class="pop-label">{s.population.toLocaleString('en-US')} pop.</span>
@@ -212,7 +212,7 @@
 
         {#if settlementPolity && !hit.polity}
           <div class="settlement-polity">
-            Realm: <strong>{settlementPolity.name}</strong>
+            Realm: <span class="polity-name">{settlementPolity.name}</span>
           </div>
         {/if}
 
@@ -285,31 +285,37 @@
 <style>
   .inspector-card {
     pointer-events: auto;
-    width: 22.5rem;
+    width: 22rem;
     max-width: 100%;
     max-height: 17.5rem;
     overflow-y: auto;
     scrollbar-gutter: stable;
     padding: 0.75rem;
-    display: grid;
-    gap: 0.5rem;
+    display: flex;
+    flex-direction: column;
     font-size: 0.75rem;
     line-height: 1.35;
   }
 
+  .inspector-card > * {
+    flex-shrink: 0;
+  }
+
   .context-line {
-    height: 1.25rem;
+    padding-bottom: 0.5rem;
     display: flex;
     flex-wrap: nowrap;
-    align-items: center;
+    align-items: baseline;
     gap: 0.5rem;
-    font-size: 1rem;
+    font-size: 0.75rem;
     overflow: hidden;
     white-space: nowrap;
   }
 
   .biome-tag {
-    font-weight: 600;
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 500;
     color: var(--text-primary);
     flex-shrink: 0;
   }
@@ -337,7 +343,7 @@
 
   .polity-name {
     color: var(--accent-brass);
-    font-weight: 600;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -353,8 +359,7 @@
 
   .telemetry-row {
     width: 100%;
-    height: 1.75rem;
-    padding-bottom: 0.25rem;
+    padding-bottom: 0.5rem;
     border-bottom: 1px solid var(--border-subtle);
     display: grid;
     grid-template-columns: 7rem 5.5rem 1fr;
@@ -384,7 +389,8 @@
   }
 
   .linear-features-slot {
-    height: 1.75rem;
+    padding-top: 0.5rem;
+    height: 2.25rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -436,6 +442,7 @@
   }
 
   .settlement-card {
+    margin-top: 0.5rem;
     border-top: 1px solid var(--border-subtle);
     padding-top: 0.5rem;
     display: grid;
@@ -463,12 +470,13 @@
   .settlement-name {
     font-family: var(--font-display);
     font-size: 1rem;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
   .tier-pill {
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 400;
     color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
     border: 1px solid rgba(212, 180, 117, 0.35);
@@ -535,7 +543,7 @@
   }
 
   .group-label {
-    font-weight: 600;
+    font-weight: 400;
     color: var(--text-primary);
   }
 
@@ -563,7 +571,7 @@
   }
 
   .loading-telemetry {
-    min-height: 5.75rem;
+    padding: 1.75rem 0;
     display: flex;
     align-items: center;
     color: var(--text-secondary);

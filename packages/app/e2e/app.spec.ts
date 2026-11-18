@@ -437,13 +437,13 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     await expect(inspector.getByTestId('inspector-biome')).not.toHaveText('Ocean');
   }
 
-  // 13. Top-right Biome Guide info button (2.5rem = 40px) & Top-Layer CSS-Anchor popover
+  // 13. Top-right Biome Guide info button (38×38px) & corner-expanding panel
   const biomeInfoBtn = page.getByTestId('biome-info-button');
   await expect(biomeInfoBtn).toBeVisible();
   const infoBtnBox = await biomeInfoBtn.boundingBox();
   expect(infoBtnBox).not.toBeNull();
-  expect(infoBtnBox!.width).toBeCloseTo(40, 1);
-  expect(infoBtnBox!.height).toBeCloseTo(40, 1);
+  expect(infoBtnBox!.width).toBeCloseTo(38, 1);
+  expect(infoBtnBox!.height).toBeCloseTo(38, 1);
   expect(infoBtnBox!.x + infoBtnBox!.width).toBeGreaterThanOrEqual(1410);
   expect(infoBtnBox!.y).toBeLessThanOrEqual(24);
 
@@ -473,7 +473,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   ]) {
     await expect(page.getByTestId(`biome-guide-item-${biomeId}`)).toBeVisible();
   }
-  await page.getByTestId('close-biome-info').click();
+  await biomeInfoBtn.click();
   await expect(biomePopover).toBeHidden();
 
   // 14. Zero uncaught page errors and zero console errors throughout session

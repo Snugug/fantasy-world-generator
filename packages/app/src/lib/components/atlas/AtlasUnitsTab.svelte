@@ -151,7 +151,8 @@
   }
 
   .speed-label {
-    font-size: 1rem;
+    font-size: 0.75rem;
+    font-weight: 400;
     color: var(--text-primary);
   }
 
@@ -162,7 +163,7 @@
   }
 
   .speed-input {
-    width: 5rem;
+    width: 4.5rem;
     padding: 0.25rem 0.5rem;
     font-family: var(--font-mono);
     text-align: right;
@@ -171,6 +172,7 @@
   .speed-unit {
     width: 2.25rem;
     font-size: 0.75rem;
+    font-weight: 400;
     color: var(--text-muted);
   }
 </style>

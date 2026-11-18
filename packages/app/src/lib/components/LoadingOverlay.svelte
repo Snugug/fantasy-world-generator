@@ -217,7 +217,7 @@
     margin: 0;
     font-family: var(--font-display);
     font-size: 1.25rem;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
@@ -317,7 +317,7 @@
 
   .stage.current {
     color: var(--text-primary);
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .stage.current .stage-icon {
@@ -362,7 +362,7 @@
   .percent {
     min-width: 2.5rem;
     text-align: right;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
@@ -385,7 +385,7 @@
     padding: 0.5rem 1rem;
     border-radius: 0.5rem;
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
   }
 

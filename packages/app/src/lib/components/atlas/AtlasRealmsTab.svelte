@@ -131,11 +131,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    min-height: 2rem;
   }
 
   .count-input {
-    width: 5rem;
+    width: 4.5rem;
     font-family: var(--font-mono);
   }
 
@@ -147,7 +146,6 @@
   .slider-group {
     display: grid;
     gap: 0.25rem;
-    padding-top: 0.25rem;
   }
 
   .slider-header {

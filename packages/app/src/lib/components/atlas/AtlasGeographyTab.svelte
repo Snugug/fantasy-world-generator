@@ -65,38 +65,40 @@
   }
 </script>
 
-<div class="seed-bar">
-  <label for="world-seed-input" class="field-label">Seed</label>
-  <div class="seed-input-group">
-    <input
-      id="world-seed-input"
-      name="worldSeed"
-      data-testid="seed-input"
-      type="number"
-      class="field-input seed-input tabular"
-      disabled={store.isGenerating}
-      value={seedDraft ?? store.worldSeed}
-      oninput={(e) => (seedDraft = e.currentTarget.value)}
-      onkeydown={onSeedKeydown}
-      onchange={commitSeedDraft}
-    />
-    <button
-      type="button"
-      data-testid="new-map-button"
-      class="icon-btn"
-      disabled={store.isGenerating}
-      aria-label="Randomize and generate"
-      title="Randomize and generate"
-      onclick={onRandomizeClick}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">autorenew</span>
-    </button>
+<div class="section-group">
+  <div class="seed-bar">
+    <label for="world-seed-input" class="field-label">Seed</label>
+    <div class="seed-input-group">
+      <input
+        id="world-seed-input"
+        name="worldSeed"
+        data-testid="seed-input"
+        type="number"
+        class="field-input seed-input tabular"
+        disabled={store.isGenerating}
+        value={seedDraft ?? store.worldSeed}
+        oninput={(e) => (seedDraft = e.currentTarget.value)}
+        onkeydown={onSeedKeydown}
+        onchange={commitSeedDraft}
+      />
+      <button
+        type="button"
+        data-testid="new-map-button"
+        class="icon-btn"
+        disabled={store.isGenerating}
+        aria-label="Randomize and generate"
+        title="Randomize and generate"
+        onclick={onRandomizeClick}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">autorenew</span>
+      </button>
+    </div>
   </div>
+
+  <TemplatePicker {store} />
 </div>
 
-<TemplatePicker {store} />
-
-<div class="dimensions-block">
+<div class="section-group">
   <div class="dimensions-header">
     <span class="field-label">Dimensions</span>
     <button
@@ -139,7 +141,7 @@
   </div>
 </div>
 
-<div class="slider-group">
+<div class="section-group slider-stack">
   <div class="slider-header">
     <label for="map-width-slider" class="field-label">Width</label>
     <span data-testid="map-width-readout" class="metric-readout tabular">
@@ -160,41 +162,43 @@
   />
 </div>
 
-<div class="climate-row">
-  <div class="climate-field">
-    <label for="climate-band-select" class="field-label">Latitude</label>
-    <select
-      id="climate-band-select"
-      name="climateBand"
-      data-testid="climate-band-select"
-      class="field-select"
-      value={store.climateBand}
-      onchange={(e) =>
-        store.setClimateBand((e.currentTarget as HTMLSelectElement).value as ClimateBandId)}
-    >
-      {#each store.climatePresets as band (band.id)}
-        <option value={band.id}>{band.label}</option>
-      {/each}
-    </select>
-  </div>
+<div class="section-group">
+  <div class="climate-row">
+    <div class="climate-field">
+      <label for="climate-band-select" class="field-label">Latitude</label>
+      <select
+        id="climate-band-select"
+        name="climateBand"
+        data-testid="climate-band-select"
+        class="field-select"
+        value={store.climateBand}
+        onchange={(e) =>
+          store.setClimateBand((e.currentTarget as HTMLSelectElement).value as ClimateBandId)}
+      >
+        {#each store.climatePresets as band (band.id)}
+          <option value={band.id}>{band.label}</option>
+        {/each}
+      </select>
+    </div>
 
-  <div class="climate-field">
-    <label for="temp-offset-select" class="field-label">Regime</label>
-    <select
-      id="temp-offset-select"
-      name="temperatureOffsetC"
-      data-testid="temp-offset-select"
-      class="field-select tabular"
-      value={String(store.temperatureOffsetC)}
-      onchange={(e) =>
-        store.setTemperatureOffsetC(Number((e.currentTarget as HTMLSelectElement).value))}
-    >
-      {#each tempOffsetChoices as offset (offset)}
-        <option value={String(offset)}>
-          {formatTemperatureOffsetOption(offset, store.tempUnit)}
-        </option>
-      {/each}
-    </select>
+    <div class="climate-field">
+      <label for="temp-offset-select" class="field-label">Regime</label>
+      <select
+        id="temp-offset-select"
+        name="temperatureOffsetC"
+        data-testid="temp-offset-select"
+        class="field-select tabular"
+        value={String(store.temperatureOffsetC)}
+        onchange={(e) =>
+          store.setTemperatureOffsetC(Number((e.currentTarget as HTMLSelectElement).value))}
+      >
+        {#each tempOffsetChoices as offset (offset)}
+          <option value={String(offset)}>
+            {formatTemperatureOffsetOption(offset, store.tempUnit)}
+          </option>
+        {/each}
+      </select>
+    </div>
   </div>
 </div>
 
@@ -213,21 +217,13 @@
   }
 
   .seed-input {
-    width: 8rem;
+    width: 7rem;
     font-family: var(--font-mono);
-    font-size: 1rem;
   }
 
   .seed-input:disabled {
     opacity: 0.65;
     cursor: progress;
-  }
-
-  .dimensions-block {
-    display: grid;
-    gap: 0.5rem;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
   }
 
   .dimensions-header {
@@ -293,15 +289,16 @@
 
   .format-badge {
     font-size: 0.75rem;
-    font-weight: 650;
+    font-weight: 400;
     line-height: 1.1;
   }
 
-  .slider-group {
-    display: grid;
+  .format-card.active .format-badge {
+    font-weight: 500;
+  }
+
+  .slider-stack {
     gap: 0.25rem;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
   }
 
   .slider-header {
@@ -314,8 +311,6 @@
     display: grid;
     grid-template-columns: 3fr 2fr;
     gap: 0.5rem;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
   }
 
   .climate-field {
@@ -326,7 +321,6 @@
 
   .climate-field .field-select {
     width: 100%;
-    font-size: 0.75rem;
     cursor: pointer;
   }
 </style>
