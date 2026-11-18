@@ -113,13 +113,13 @@
     <button
       type="button"
       data-testid="rotate-map-button"
-      class="rotate-btn"
+      class="icon-btn"
       disabled={store.isGenerating}
+      aria-label="Rotate map 90° clockwise"
       title="Rotate map 90° clockwise"
       onclick={() => store.rotateMap()}
     >
       <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
-      <span>Rotate</span>
     </button>
   </div>
 
@@ -133,7 +133,8 @@
         class="format-card"
         class:active
         aria-pressed={active}
-        title="{meta.preset.label} ({meta.preset.sizeLabel})"
+        aria-label={meta.preset.label}
+        title={meta.preset.label}
         onclick={() => store.setFormatId(fmt)}
       >
         <span class="sheet-stage" aria-hidden="true">
@@ -144,7 +145,6 @@
           ></span>
         </span>
         <span class="format-badge tabular">{meta.badge}</span>
-        <span class="format-sub tabular">{meta.preset.sizeLabel.replaceAll(' × ', '×')}</span>
       </button>
     {/each}
   </div>
@@ -152,7 +152,7 @@
 
 <div class="slider-group">
   <div class="slider-header">
-    <label for="map-width-slider" class="field-label">Map Width</label>
+    <label for="map-width-slider" class="field-label">Width</label>
     <span data-testid="map-width-readout" class="metric-readout tabular">
       {formatMapWidth(store.mapWidthKm, store.distanceUnit)}
     </span>
@@ -173,7 +173,7 @@
 
 <div class="climate-row">
   <div class="climate-field">
-    <label for="climate-band-select" class="field-label">Latitude Band</label>
+    <label for="climate-band-select" class="field-label">Latitude</label>
     <select
       id="climate-band-select"
       name="climateBand"
@@ -240,31 +240,6 @@
     background: rgba(17, 22, 30, 0.55);
   }
 
-  .icon-btn {
-    width: 28px;
-    height: 28px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--panel-elevated);
-    color: var(--text-secondary);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    cursor: pointer;
-    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
-  }
-
-  .icon-btn:hover {
-    border-color: var(--accent-brass);
-    color: var(--text-primary);
-  }
-
-  .icon-btn.locked {
-    color: var(--accent-brass);
-    border-color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.14);
-  }
-
   .primary-cta {
     width: 100%;
     display: inline-flex;
@@ -303,36 +278,6 @@
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-  }
-
-  .rotate-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: var(--panel-elevated);
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 3px 9px;
-    font-size: 11.5px;
-    font-weight: 580;
-    cursor: pointer;
-    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
-  }
-
-  .rotate-btn .material-symbols-outlined {
-    font-size: 15px;
-    color: var(--accent-brass);
-  }
-
-  .rotate-btn:hover:not(:disabled) {
-    border-color: var(--accent-brass);
-    background: #232b39;
-  }
-
-  .rotate-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   .format-grid {
@@ -393,16 +338,6 @@
     font-size: 11px;
     font-weight: 650;
     line-height: 1.1;
-  }
-
-  .format-sub {
-    font-size: 9.5px;
-    color: var(--text-muted);
-    line-height: 1.1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
   }
 
   .slider-group {

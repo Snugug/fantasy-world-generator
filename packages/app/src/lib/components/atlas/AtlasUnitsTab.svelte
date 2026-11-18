@@ -25,7 +25,6 @@
 </script>
 
 <div class="section-group">
-  <span class="field-label">Measurement units</span>
   <div class="units-row">
     <div class="segmented distance-seg" role="group" aria-label="Distance Units">
       <button
@@ -36,7 +35,7 @@
         aria-pressed={store.distanceUnit === 'metric'}
         onclick={() => store.setDistanceUnit('metric')}
       >
-        Metric (km, m)
+        Metric
       </button>
       <button
         type="button"
@@ -46,7 +45,7 @@
         aria-pressed={store.distanceUnit === 'imperial'}
         onclick={() => store.setDistanceUnit('imperial')}
       >
-        Imperial (mi, ft)
+        Imperial
       </button>
     </div>
 
@@ -77,17 +76,19 @@
 
 <div class="section-group" role="group" aria-labelledby="travel-speeds-heading">
   <div class="section-header">
-    <span id="travel-speeds-heading" class="field-label">Travel speeds</span>
+    <span id="travel-speeds-heading" class="field-label">Speeds</span>
     <button
       type="button"
-      class="text-btn"
+      class="icon-btn"
       data-testid="travel-speed-reset"
+      aria-label="Reset speeds"
+      title="Reset speeds"
       onclick={() => {
         drafts = {};
         store.resetTravelSpeeds();
       }}
     >
-      Reset to defaults
+      <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
     </button>
   </div>
   <div class="speed-grid">
@@ -99,8 +100,9 @@
           name="travelSpeed-{mode}"
           data-testid="travel-speed-{mode}"
           type="number"
-          min="0.1"
-          step="0.1"
+          min="1"
+          step="1"
+          inputmode="numeric"
           class="field-input speed-input tabular"
           value={drafts[mode] ?? kmhToDisplay(store.travelSpeedsKmh[mode], store.distanceUnit)}
           oninput={(e) => (drafts[mode] = e.currentTarget.value)}
@@ -139,22 +141,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-  }
-
-  .text-btn {
-    background: transparent;
-    border: none;
-    padding: 2px 4px;
-    border-radius: 4px;
-    color: var(--accent-brass);
-    font-size: 11px;
-    font-weight: 560;
-    cursor: pointer;
-  }
-
-  .text-btn:hover {
-    color: var(--accent-brass-strong);
-    text-decoration: underline;
   }
 
   .speed-grid {

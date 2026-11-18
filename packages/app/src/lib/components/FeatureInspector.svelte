@@ -8,6 +8,7 @@
     isOverlayChecked,
   } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import AirshipIcon from './AirshipIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
@@ -55,7 +56,7 @@
     return parts.join(' · ');
   }
 
-  function formatRouteSummary(route: Route): { icon: string; label: string } {
+  function formatRouteSummary(route: Route): { icon: string | null; label: string } {
     const settlements = store.summary?.settlements ?? [];
     const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
     const toName = settlements.find((s) => s.id === route.toSettlementId)?.name;
@@ -65,9 +66,9 @@
       case 'rail':
         return { icon: 'train', label: `Railway${endpoints}` };
       case 'airship':
-        return { icon: 'flight', label: `Airship Skyway${endpoints}` };
+        return { icon: null, label: `Airship Skyway${endpoints}` };
       case 'teleportation':
-        return { icon: 'auto_awesome', label: `Teleportation Link${endpoints}` };
+        return { icon: 'blur_circular', label: `Teleportation Link${endpoints}` };
       case 'sea':
         return { icon: 'sailing', label: `Sea Lane${endpoints}` };
       case 'river':
@@ -82,11 +83,13 @@
   function isRouteOverlayActive(route: Route): boolean {
     switch (route.medium) {
       case 'rail':
-        return isOverlayChecked(store.activeStyle, 'trains');
+        return store.transportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
       case 'airship':
-        return isOverlayChecked(store.activeStyle, 'airships');
+        return store.transportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
       case 'teleportation':
-        return isOverlayChecked(store.activeStyle, 'teleportation');
+        return (
+          store.transportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
+        );
       default:
         return isOverlayChecked(store.activeStyle, 'routes');
     }
@@ -174,7 +177,11 @@
         {#if showRoute && hit.route}
           {@const rt = formatRouteSummary(hit.route)}
           <span class="feature-badge" data-testid="inspector-route">
-            <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
+            {#if rt.icon === null}
+              <AirshipIcon />
+            {:else}
+              <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
+            {/if}
             <span class="badge-label">{rt.label}</span>
           </span>
         {/if}
@@ -344,7 +351,7 @@
   }
 
   .telemetry-row {
-    height: 19px;
+    height: 22px;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -371,11 +378,11 @@
 
   abbr.metric-chip .material-symbols-outlined {
     color: var(--accent-brass);
-    font-size: 14px;
+    font-size: 20px;
   }
 
   .linear-features-slot {
-    height: 22px;
+    height: 24px;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -384,7 +391,7 @@
   }
 
   .feature-badge {
-    height: 22px;
+    height: 24px;
     min-width: 0;
     flex: 0 1 auto;
     display: inline-flex;
@@ -400,8 +407,9 @@
     white-space: nowrap;
   }
 
-  .feature-badge .material-symbols-outlined {
-    font-size: 13.5px;
+  .feature-badge .material-symbols-outlined,
+  .feature-badge :global(.airship-icon) {
+    font-size: 20px;
     color: var(--accent-sage);
     flex-shrink: 0;
   }
@@ -413,7 +421,7 @@
   }
 
   .landform-hint {
-    height: 22px;
+    height: 24px;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -423,7 +431,7 @@
   }
 
   .landform-hint .material-symbols-outlined {
-    font-size: 13.5px;
+    font-size: 20px;
     color: var(--text-muted);
   }
 
@@ -450,7 +458,7 @@
 
   .city-icon {
     color: var(--accent-brass);
-    font-size: 15px;
+    font-size: 20px;
   }
 
   .settlement-name {

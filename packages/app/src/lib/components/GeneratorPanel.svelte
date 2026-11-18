@@ -48,17 +48,17 @@
       class="disclosure-header"
       aria-expanded="true"
       aria-controls="generator-panel-body"
-      title="Collapse World Atlas"
+      title="Collapse Atlas"
       onclick={() => (store.atlasExpanded = false)}
     >
-      <span id="generator-heading" class="panel-title">World Atlas</span>
+      <span id="generator-heading" class="panel-title">Atlas</span>
       <span class="header-right">
         <span class="material-symbols-outlined chevron" aria-hidden="true">chevron_left</span>
       </span>
     </button>
 
     <div id="generator-panel-body" class="atlas-body">
-      <div class="atlas-tabs" role="tablist" aria-label="World Atlas sections">
+      <div class="atlas-tabs" role="tablist" aria-label="Atlas sections">
         {#each ATLAS_TAB_DEFS as t (t.id)}
           <button
             type="button"
@@ -104,8 +104,8 @@
     data-testid="toggle-generator-panel"
     class="studio-panel atlas-collapsed-btn"
     aria-expanded="false"
-    aria-label="Open World Atlas"
-    title="Open World Atlas"
+    aria-label="Open Atlas"
+    title="Open Atlas"
     onclick={() => (store.atlasExpanded = true)}
   >
     <span class="material-symbols-outlined" aria-hidden="true">explore</span>
@@ -190,7 +190,7 @@
 
   .chevron {
     color: var(--text-secondary);
-    font-size: 18px;
+    font-size: 20px;
   }
 
   .panel-body {
@@ -218,9 +218,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3.5px;
     min-width: 0;
-    padding: 4px 4px;
+    padding: 4px 3px;
     background: transparent;
     color: var(--text-secondary);
     border: none;
@@ -233,7 +233,7 @@
   }
 
   .atlas-tab .material-symbols-outlined {
-    font-size: 15px;
+    font-size: 20px;
   }
 
   .atlas-tab:hover {
@@ -282,14 +282,44 @@
     font-weight: 500;
   }
 
-  .generator-panel :global(.field-input),
-  .generator-panel :global(.field-select) {
+  .generator-panel :global(:where(.field-input, .field-select)) {
     background: var(--panel-inset);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
     border-radius: 5px;
     padding: 4px 7px;
     font-size: 12px;
+  }
+
+  .generator-panel :global(.icon-btn) {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--panel-elevated);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    cursor: pointer;
+    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  }
+
+  .generator-panel :global(.icon-btn:hover:not(:disabled)) {
+    border-color: var(--accent-brass);
+    color: var(--text-primary);
+  }
+
+  .generator-panel :global(.icon-btn:disabled) {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .generator-panel :global(.icon-btn.locked) {
+    color: var(--accent-brass);
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
   }
 
   .generator-panel :global(.segmented) {

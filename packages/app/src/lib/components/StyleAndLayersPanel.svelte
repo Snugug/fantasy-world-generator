@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BUILT_IN_STYLES } from '@fantasy-maps/renderer';
-  import { CARTOGRAPHIC_OVERLAYS, isOverlayChecked } from '../studioHelpers.js';
+  import { getVisibleOverlays, isOverlayChecked } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
 
   let { store }: { store: WorldStudioStore } = $props();
@@ -35,8 +35,8 @@
     </button>
 
     <div id="style-panel-body" class="panel-body">
-      <div class="section-group" role="group" aria-label="Map Style">
-        <span class="sub-heading">Map Style</span>
+      <div class="section-group" role="group" aria-label="Style">
+        <span class="sub-heading">Style</span>
         <div data-testid="style-theme-group" class="style-grid">
           {#each BUILT_IN_STYLES as s (s.id)}
             {@const active = store.activeStyle.id === s.id}
@@ -59,10 +59,10 @@
         </div>
       </div>
 
-      <div class="section-group overlays-section" role="group" aria-label="Cartographic Overlays">
-        <span class="sub-heading">Cartographic Overlays</span>
+      <div class="section-group overlays-section" role="group" aria-label="Overlays">
+        <span class="sub-heading">Overlays</span>
         <div class="overlay-list">
-          {#each CARTOGRAPHIC_OVERLAYS as overlay (overlay.id)}
+          {#each getVisibleOverlays(store.transportTech) as overlay (overlay.id)}
             <label for={overlay.inputId} class="overlay-item">
               <input
                 id={overlay.inputId}
@@ -149,7 +149,7 @@
   }
 
   .header-icon {
-    font-size: 17px;
+    font-size: 20px;
     color: var(--accent-brass);
   }
 
@@ -163,7 +163,7 @@
 
   .chevron {
     color: var(--text-secondary);
-    font-size: 18px;
+    font-size: 20px;
   }
 
   .panel-body {

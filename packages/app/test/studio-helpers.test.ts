@@ -20,15 +20,18 @@ import {
 import * as studioHelpers from '../src/lib/studioHelpers.js';
 import {
   applyOverlayVisibility,
+  applyTransportTechToStyle,
   CARTOGRAPHIC_OVERLAYS,
   computeScaleBar,
   DEFAULT_TRAVEL_SPEEDS_KMH,
   displayToKmh,
+  effectiveLayerVisibility,
   formatElevation,
   formatMapWidth,
   formatPrecipitation,
   formatSpeedUnit,
   formatTemperature,
+  getVisibleOverlays,
   isOverlayChecked,
   KM_PER_MILE,
   kmhToDisplay,
@@ -278,19 +281,19 @@ describe('Cartographic overlays & new transit modes', () => {
 
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'trains')).toMatchObject({
       id: 'trains',
-      label: 'Trains & Railways',
+      label: 'Rail',
       testId: 'overlay-toggle-trains',
       layerIds: ['rails'],
     });
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'airships')).toMatchObject({
       id: 'airships',
-      label: 'Airship Skyways',
+      label: 'Airships',
       testId: 'overlay-toggle-airships',
       layerIds: ['airships'],
     });
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'teleportation')).toMatchObject({
       id: 'teleportation',
-      label: 'Teleportation Circles',
+      label: 'Teleportation',
       testId: 'overlay-toggle-teleportation',
       layerIds: ['teleportation'],
     });
@@ -355,6 +358,36 @@ describe('Cartographic overlays & new transit modes', () => {
     expect(style.layers.find((l) => l.id === 'terrain')?.visible).toBe(false);
     expect(style.layers.find((l) => l.id === 'landmass')?.visible).toBe(true);
     expect(mutated).toContain('landmass');
+  });
+
+  it('filters transit overlays and forces disabled transport layers hidden without mutating style', () => {
+    const visible = getVisibleOverlays({ rail: true, airship: false, teleportation: false }).map(
+      (o) => o.id,
+    );
+    expect(visible).toContain('trains');
+    expect(visible).not.toContain('airships');
+    expect(visible).not.toContain('teleportation');
+    expect(visible).toContain('routes');
+
+    const tech = { rail: true, airship: false, teleportation: false };
+    expect(effectiveLayerVisibility('rails', true, tech)).toBe(true);
+    expect(effectiveLayerVisibility('rails', false, tech)).toBe(false);
+    expect(effectiveLayerVisibility('airships', true, tech)).toBe(false);
+    expect(effectiveLayerVisibility('teleportation', true, tech)).toBe(false);
+    expect(effectiveLayerVisibility('routes', true, tech)).toBe(true);
+
+    const style = getStyleWithTransitFixture();
+    applyOverlayVisibility(style, 'trains', true);
+    applyOverlayVisibility(style, 'airships', true);
+    applyOverlayVisibility(style, 'teleportation', true);
+
+    const effective = applyTransportTechToStyle(style, tech);
+    expect(effective.layers.find((l) => l.id === 'rails')?.visible).toBe(true);
+    expect(effective.layers.find((l) => l.id === 'airships')?.visible).toBe(false);
+    expect(effective.layers.find((l) => l.id === 'teleportation')?.visible).toBe(false);
+    // Saved preference on the source style stays intact when re-enabled later.
+    expect(style.layers.find((l) => l.id === 'airships')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'teleportation')?.visible).toBe(true);
   });
 });
 
@@ -441,19 +474,21 @@ describe('travel speeds', () => {
       sea: 'Sea',
       river: 'River',
       trail: 'Trail',
-      'unpaved-road': 'Unpaved road',
-      'paved-road': 'Paved road',
+      'unpaved-road': 'Unpaved',
+      'paved-road': 'Paved',
       rail: 'Rail',
       airship: 'Airship',
     });
-    expect(MIN_TRAVEL_SPEED_KMH).toBe(0.1);
+    expect(MIN_TRAVEL_SPEED_KMH).toBe(1);
     expect(MAX_TRAVEL_SPEED_KMH).toBe(2000);
     expect(KM_PER_MILE).toBe(1.609344);
   });
 
-  it('converts km/h to the display unit rounded to 1 dp', () => {
+  it('converts km/h to the display unit rounded to nearest integer', () => {
     expect(kmhToDisplay(60, 'metric')).toBe(60);
-    expect(kmhToDisplay(60, 'imperial')).toBe(37.3);
+    expect(kmhToDisplay(12.6, 'metric')).toBe(13);
+    expect(kmhToDisplay(60, 'imperial')).toBe(37);
+    expect(kmhToDisplay(1, 'imperial')).toBe(1);
   });
 
   it('converts display values back to km/h', () => {
@@ -483,8 +518,8 @@ describe('parseCountDraft', () => {
 describe('parseSpeedDraft', () => {
   it.each([
     ['60', 60],
-    [' 12.5 ', 12.5],
-    ['0.1', 0.1],
+    [' 12.6 ', 13],
+    ['1', 1],
     ['2000', 2000],
   ])('accepts metric %s', (d, kmh) => expect(parseSpeedDraft(d, 'metric')).toBe(kmh));
 
@@ -492,16 +527,16 @@ describe('parseSpeedDraft', () => {
     expect(parseSpeedDraft('100', 'imperial')).toBeCloseTo(160.9344, 6);
   });
 
-  it.each(['', '   ', 'abc', '0', '-5', '0.05', '2000.1', '99999', 'Infinity', 'NaN'])(
+  it.each(['', '   ', 'abc', '0', '-5', '0.4', '2000.6', '99999', 'Infinity', 'NaN'])(
     'rejects metric %j',
     (d) => expect(parseSpeedDraft(d, 'metric')).toBeNull(),
   );
 
-  it('applies the range after conversion to km/h', () => {
+  it('applies the range after rounding and conversion to km/h', () => {
     // 1300 mph ≈ 2092 km/h → out of range; 1200 mph ≈ 1931 km/h → in range.
     expect(parseSpeedDraft('1300', 'imperial')).toBeNull();
     expect(parseSpeedDraft('1200', 'imperial')).toBeCloseTo(1200 * 1.609344, 6);
-    // 0.06 mph ≈ 0.0966 km/h → below the 0.1 km/h floor.
-    expect(parseSpeedDraft('0.06', 'imperial')).toBeNull();
+    // 0.4 mph rounds to 0 < 1 → rejected.
+    expect(parseSpeedDraft('0.4', 'imperial')).toBeNull();
   });
 });

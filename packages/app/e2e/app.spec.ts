@@ -517,20 +517,20 @@ test('travel speeds convert with units, revert out-of-range input, and persist',
   await rail.fill('100');
   await rail.press('Enter');
   await page.getByTestId('distance-unit-imperial').click();
-  await expect(rail).toHaveValue('62.1');
+  await expect(rail).toHaveValue('62');
   await page.reload();
   await waitForWorld(page);
   await page.getByTestId('atlas-tab-units').click();
-  await expect(rail).toHaveValue('62.1');
+  await expect(rail).toHaveValue('62');
   await page.getByTestId('travel-speed-reset').click();
-  await expect(rail).toHaveValue('37.3');
+  await expect(rail).toHaveValue('37');
 
-  // Out-of-range input (valid range 0.1–2000 km/h) reverts instead of clamping:
-  // 0.05 mph ≈ 0.08 km/h is below the floor; 99999 mph is far above the ceiling.
-  for (const bad of ['0.05', '99999']) {
+  // Out-of-range input (valid range 1–2000 km/h, integer display) reverts instead of clamping:
+  // 0.4 mph rounds to 0 < 1; 99999 mph is far above the ceiling.
+  for (const bad of ['0.4', '99999']) {
     await rail.fill(bad);
     await rail.press('Enter');
-    await expect(rail).toHaveValue('37.3');
+    await expect(rail).toHaveValue('37');
   }
 });
 
@@ -541,6 +541,8 @@ test('manual burg count regenerates with the requested count; transport toggles 
   await page.goto('/');
   const summary = page.getByTestId('world-summary');
   await waitForWorld(page);
+  await page.getByTestId('toggle-style-panel').click();
+  await expect(page.getByTestId('overlay-toggle-airships')).toBeVisible();
   await page.getByTestId('atlas-tab-realms').click();
   // Turning Auto off pins the current count, which regenerates.
   await regenerate(page, () => page.getByTestId('settlement-count-auto').uncheck());
@@ -552,9 +554,14 @@ test('manual burg count regenerates with the requested count; transport toggles 
   await expect(summary).toHaveAttribute('data-settlements', '40');
   await regenerate(page, () => page.getByTestId('transport-tech-airship').uncheck());
   await expect(summary).toHaveAttribute('data-settlements', '40');
+  await expect(page.getByTestId('overlay-toggle-airships')).toHaveCount(0);
+  await expect(page.getByTestId('overlay-toggle-trains')).toBeVisible();
+  await expect(page.getByTestId('overlay-toggle-teleportation')).toBeVisible();
   await page.reload();
   await waitForWorld(page);
   await page.getByTestId('atlas-tab-realms').click();
   await expect(page.getByTestId('transport-tech-airship')).not.toBeChecked();
   await expect(page.getByTestId('settlement-count-input')).toHaveValue('40');
+  await expect(page.getByTestId('overlay-toggle-airships')).toHaveCount(0);
+  await expect(page.getByTestId('overlay-toggle-trains')).toBeVisible();
 });

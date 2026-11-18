@@ -151,8 +151,8 @@
   }
 
   .close-btn {
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     display: inline-flex;
     align-items: center;
@@ -166,7 +166,7 @@
   }
 
   .close-btn .material-symbols-outlined {
-    font-size: 17px;
+    font-size: 20px;
   }
 
   .close-btn:hover {

@@ -247,8 +247,8 @@
   }
 
   .compact .spinner {
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
   }
 
   .spinner-ring {
@@ -267,7 +267,7 @@
   }
 
   .compact .spinner-glyph {
-    font-size: 16px;
+    font-size: 20px;
   }
 
   .error-icon {
@@ -301,7 +301,7 @@
   }
 
   .stage-icon {
-    font-size: 16px;
+    font-size: 20px;
   }
 
   .stage.done {

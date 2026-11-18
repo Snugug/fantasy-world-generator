@@ -46,7 +46,9 @@ import { markLoad, measureLoad } from './perf-marks.js';
 import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
+  applyTransportTechToStyle,
   DEFAULT_TRAVEL_SPEEDS_KMH,
+  effectiveLayerVisibility,
   MAX_TRAVEL_SPEED_KMH,
   MIN_TRAVEL_SPEED_KMH,
   pickCanvasInspectableSettlement,
@@ -267,7 +269,10 @@ export class WorldStudioStore {
 
   attachCanvas(canvas: HTMLCanvasElement): void {
     this.renderer = new MapRenderer(canvas, {
-      initialStyle: $state.snapshot(this.activeStyle) as MapStyleSpec,
+      initialStyle: applyTransportTechToStyle(
+        $state.snapshot(this.activeStyle) as MapStyleSpec,
+        this.transportTech,
+      ),
       onRequestTile: (coord) => this.requestTile(coord),
     });
     if (this.pendingInitialCamera) {
@@ -449,7 +454,19 @@ export class WorldStudioStore {
   setTransportTech(mode: keyof TransportTechParams, on: boolean): void {
     if (this.transportTech[mode] === on && this.summary) return;
     this.transportTech = { ...this.transportTech, [mode]: on };
+    this.syncRendererTransportLayers();
     this.regenerateKeepingCamera();
+  }
+
+  private syncRendererTransportLayers(): void {
+    if (!this.renderer) return;
+    for (const layer of this.activeStyle.layers) {
+      this.renderer.setLayerVisibility(
+        layer.id,
+        effectiveLayerVisibility(layer.id, layer.visible !== false, this.transportTech),
+      );
+    }
+    this.renderer.renderFrame(performance.now());
   }
 
   setTravelSpeedKmh(mode: TravelMode, kmh: number): void {
@@ -637,7 +654,7 @@ export class WorldStudioStore {
       v.activeStyleId = styleId;
     });
     if (this.renderer) {
-      this.renderer.setStyle(next);
+      this.renderer.setStyle(applyTransportTechToStyle(next, this.transportTech));
       this.renderer.renderFrame(performance.now());
     }
   }
@@ -649,7 +666,10 @@ export class WorldStudioStore {
       for (const lid of mutatedLayerIds) {
         const layer = this.activeStyle.layers.find((l) => l.id === lid);
         if (layer) {
-          this.renderer.setLayerVisibility(lid, layer.visible !== false);
+          this.renderer.setLayerVisibility(
+            lid,
+            effectiveLayerVisibility(lid, layer.visible !== false, this.transportTech),
+          );
         }
       }
       this.renderer.renderFrame(performance.now());
@@ -661,7 +681,10 @@ export class WorldStudioStore {
     if (!layer) return;
     layer.visible = visible;
     recordLayerVisibility(this.activeStyle, [layerId]);
-    this.renderer?.setLayerVisibility(layerId, visible);
+    this.renderer?.setLayerVisibility(
+      layerId,
+      effectiveLayerVisibility(layerId, visible, this.transportTech),
+    );
     this.renderer?.renderFrame(performance.now());
   }
 

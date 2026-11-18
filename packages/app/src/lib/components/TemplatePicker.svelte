@@ -372,7 +372,7 @@
   }
 
   .active-check {
-    font-size: 14px;
+    font-size: 20px;
     color: var(--accent-brass);
     flex-shrink: 0;
   }

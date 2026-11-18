@@ -1,13 +1,14 @@
 <script lang="ts">
   import { parseCountDraft } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
+  import AirshipIcon from '../AirshipIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
   const TECH = [
     { key: 'rail', label: 'Rail', icon: 'train' },
-    { key: 'airship', label: 'Airships', icon: 'flight' },
-    { key: 'teleportation', label: 'Teleportation Circles', icon: 'blur_circular' },
+    { key: 'airship', label: 'Airships', icon: null },
+    { key: 'teleportation', label: 'Teleportation', icon: 'blur_circular' },
   ] as const;
 
   const MAX_POLITIES = 64;
@@ -50,7 +51,7 @@
 
 <div class="section-group">
   <div class="field-row">
-    <label for="polity-count-input" class="field-label">Number of states</label>
+    <label for="polity-count-input" class="field-label">States</label>
     <input
       id="polity-count-input"
       name="polityCount"
@@ -108,13 +109,17 @@
   </div>
 </div>
 
-<div class="section-group" role="group" aria-label="Transport technology">
-  <span class="field-label" aria-hidden="true">Transport technology</span>
+<div class="section-group" role="group" aria-label="Transport">
+  <span class="field-label" aria-hidden="true">Transport</span>
   <div class="tech-list">
     {#each TECH as t (t.key)}
       <label class="switch-row" for="transport-tech-{t.key}">
         <span class="tech-label">
-          <span class="material-symbols-outlined tech-icon" aria-hidden="true">{t.icon}</span>
+          {#if t.icon === null}
+            <AirshipIcon class="tech-icon" />
+          {:else}
+            <span class="material-symbols-outlined tech-icon" aria-hidden="true">{t.icon}</span>
+          {/if}
           {t.label}
         </span>
         <input
@@ -132,8 +137,6 @@
     {/each}
   </div>
 </div>
-
-<p class="hint">Changing these regenerates the map with the current seed.</p>
 
 <style>
   .field-row {
@@ -180,15 +183,9 @@
     gap: 6px;
   }
 
-  .tech-icon {
-    font-size: 16px;
+  .tech-icon,
+  .tech-label :global(.airship-icon) {
+    font-size: 20px;
     color: var(--accent-brass);
-  }
-
-  .hint {
-    margin: 0;
-    font-size: 11px;
-    color: var(--text-muted);
-    line-height: 1.35;
   }
 </style>
