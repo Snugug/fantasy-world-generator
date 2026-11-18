@@ -11,6 +11,7 @@ import {
   type ClimateBandId,
   type GeoBounds,
   type MapOrientation,
+  type WorldGenerationOverrides,
   type WorldGenerationParams,
   type WorldState,
 } from '@fantasy-maps/core';
@@ -69,7 +70,7 @@ export interface GenerateWorldOptions {
 }
 
 export function generateWorld(
-  options: Partial<WorldGenerationParams> & { worldSeed: number },
+  options: WorldGenerationOverrides & { worldSeed: number },
   hooks?: GenerateWorldOptions,
 ): WorldState {
   const { worldSeed, ...paramOverrides } = options;

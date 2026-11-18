@@ -246,12 +246,26 @@ export interface TransportTechParams {
   rail: boolean;
   airship: boolean;
   teleportation: boolean;
+  /** Whether a railway may tunnel through ground too steep to climb in the open. */
+  railTunnels: boolean;
+  /**
+   * How far the railway age has run, 0 (rail is new) to 1 (mature). It sets how much main-line
+   * rail a polity has against its paved road, and how long a tunnel can be.
+   */
+  railMaturity: number;
 }
 
 export const DEFAULT_TRANSPORT_TECH: Readonly<TransportTechParams> = {
   rail: true,
   airship: true,
   teleportation: true,
+  railTunnels: true,
+  railMaturity: 0.5,
+};
+
+/** Overrides for generation parameters; a partial `transportTech` keeps the other defaults. */
+export type WorldGenerationOverrides = Partial<Omit<WorldGenerationParams, 'transportTech'>> & {
+  transportTech?: Partial<TransportTechParams>;
 };
 
 export interface WorldGenerationParams {
@@ -337,7 +351,7 @@ export interface WorldState {
 export const GENERATOR_VERSION = '0.1.0';
 
 export function createDefaultGenerationParams(
-  overrides: Partial<WorldGenerationParams> = {},
+  overrides: WorldGenerationOverrides = {},
   planetRadiusMeters: number = EARTH_RADIUS_METERS,
 ): WorldGenerationParams {
   let formatId: MapFormatId = overrides.formatId ?? '16:9';
@@ -403,7 +417,7 @@ export function createDefaultGenerationParams(
 
 export function createWorldMeta(
   worldSeed: number,
-  overrides: Partial<WorldGenerationParams> = {},
+  overrides: WorldGenerationOverrides = {},
   planetRadiusMeters: number = EARTH_RADIUS_METERS,
 ): WorldMeta {
   const params = createDefaultGenerationParams(overrides, planetRadiusMeters);

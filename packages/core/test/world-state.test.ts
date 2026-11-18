@@ -108,7 +108,7 @@ describe('WorldCells & Settlement ontology invariants', () => {
     );
     expect(defaults.polityCount).toBe(8);
     expect(defaults.settlementCount).toBe('auto');
-    expect(defaults.transportTech).toEqual({ rail: true, airship: true, teleportation: true });
+    expect(defaults.transportTech).toEqual({ rail: true, airship: true, teleportation: true, railTunnels: true, railMaturity: 0.5 });
     expect(defaults.seaLevelOffsetMeters).toBe(0);
     expect(defaults.rainfallMultiplier).toBe(1.0);
 
@@ -122,7 +122,15 @@ describe('WorldCells & Settlement ontology invariants', () => {
       transportTech: { rail: false, airship: true, teleportation: false },
     });
     expect(manual.settlementCount).toBe(64);
-    expect(manual.transportTech).toEqual({ rail: false, airship: true, teleportation: false });
+    // A partial transportTech override keeps the other defaults.
+    expect(manual.transportTech).toEqual({ rail: false, airship: true, teleportation: false, railTunnels: true, railMaturity: 0.5 });
+    expect(createDefaultGenerationParams({ transportTech: { railMaturity: 1 } }).transportTech).toEqual({
+      rail: true,
+      airship: true,
+      teleportation: true,
+      railTunnels: true,
+      railMaturity: 1,
+    });
 
     // Verify widescreen ~16:9 Web Mercator aspect ratio (1.70..1.85)
     const [mx0, myTop] = lonLatToMercatorNormalized(defaults.bounds.minLon, defaults.bounds.maxLat);
