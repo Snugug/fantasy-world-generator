@@ -22,6 +22,7 @@ import {
 } from '../src/transport-networks.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
 import { hashWorldState } from './helpers/hash-world.js';
+import { measureThroughRunning } from './helpers/rail-geometry.js';
 
 function toMercatorPolyline(coords: Float32Array): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
@@ -92,7 +93,7 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     expect(RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg).toBeLessThanOrEqual(14);
   });
 
-  it('maintains smooth curvature with zero angled corners along tracks and through degree-2 stations, and zero mid-span track crossings', () => {
+  it('maintains smooth curvature with zero angled corners along tracks and straight through stations, and zero mid-span track crossings', () => {
     // Seeds whose road network carries rail under the road-component rule (§6.9).
     for (const seed of [2026, 13, 31]) {
       const world = generateWorld({
@@ -115,53 +116,13 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
         }
       }
 
-      // 2. Station track geometry: at a station with two tracks on opposite sides (their first track
-      //    cells at least 120° apart seen from the settlement), a train runs through and the line passes
-      //    smoothly (<= 18°). Tracks meeting at a sharper angle make a reversing station (trains stop
-      //    and reverse there, rail rework §10), which is not a through-running curve.
-      const incidentBySettlement = new Map<number, typeof railRoutes>();
-      for (const r of railRoutes) {
-        const listA = incidentBySettlement.get(r.fromSettlementId) ?? [];
-        listA.push(r);
-        incidentBySettlement.set(r.fromSettlementId, listA);
-        const listB = incidentBySettlement.get(r.toSettlementId) ?? [];
-        listB.push(r);
-        incidentBySettlement.set(r.toSettlementId, listB);
-      }
-
-      for (const [sid, inc] of incidentBySettlement.entries()) {
-        const distinctNeighbors: Array<[number, number]> = [];
-        let stationPt: [number, number] | null = null;
-        for (const r of inc) {
-          const poly = toMercatorPolyline(r.coordinates);
-          const dep = r.fromSettlementId === sid ? poly : [...poly].reverse();
-          stationPt = dep[0]!;
-          const nb = dep[1]!;
-          if (!distinctNeighbors.some((p) => Math.hypot(p[0] - nb[0], p[1] - nb[1]) < 1e-6)) {
-            distinctNeighbors.push(nb);
-          }
-        }
-        const station = world.settlements.find((x) => x.id === sid)!;
-        const firstCells = inc.map((r) => (r.fromSettlementId === sid ? r.cellPath[1]! : r.cellPath[r.cellPath.length - 2]!));
-        let opposite = false;
-        if (firstCells.length === 2) {
-          const [ca, cb] = firstCells.map((c) => lonLatToMercatorNormalized(world.mesh.cellLon[c]!, world.mesh.cellLat[c]!));
-          const o = lonLatToMercatorNormalized(station.lon, station.lat);
-          const ax = ca![0] - o[0], ay = ca![1] - o[1], bx = cb![0] - o[0], by = cb![1] - o[1];
-          opposite = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by)) <= -0.5;
-        }
-        if (stationPt && distinctNeighbors.length === 2 && opposite) {
-          // Arriving from distinctNeighbors[0] -> stationPt -> departing to distinctNeighbors[1]
-          const throughDefl = segmentDeflectionDeg(
-            distinctNeighbors[0]!,
-            stationPt,
-            distinctNeighbors[1]!,
-          );
-          expect(
-            throughDefl,
-            `seed=${seed} sid=${sid} inc=${inc.map((r) => `${r.id}:${r.fromSettlementId}->${r.toSettlementId}`).join(',')}`,
-          ).toBeLessThanOrEqual(18);
-        }
+      // 2. A station is a vertex of the line like any other: where two tracks meet at a station they
+      //    carry straight on within the open-country limit per vertex, and at a junction every track
+      //    has an onward track (only a capital may be a terminus).
+      const through = measureThroughRunning(world, RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg);
+      expect(through.corners, `seed=${seed}`).toEqual([]);
+      for (const [sid, list] of through.unpartnered) {
+        expect(world.settlements.find((x) => x.id === sid)!.administrativeTier, `seed=${seed} ${list.join('; ')}`).toBe('capital');
       }
 
       // 3. Zero non-shared mid-span crossings across the entire rendered rail network
