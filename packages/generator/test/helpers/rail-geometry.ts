@@ -86,20 +86,37 @@ export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughR
   return { corners, unpartnered, deadEnds };
 }
 
-/** Rail cell steps steeper than `ruling` whose cells both lie at or below `tunnelAboveMeters`. */
-export function stepsOverRulingGradient(w: WorldState, ruling: number, tunnelAboveMeters: number): string[] {
+/**
+ * Rail cell steps steeper than `ruling` that are not in a tunnel: the point of the route's drawn
+ * line nearest the step's higher cell is not a point of any of the route's tunnel spans.
+ */
+export function stepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: number): string[] {
   const { mesh, cells } = w;
+  const R = w.meta.planetRadiusMeters;
   const out: string[] = [];
   for (const r of railOf(w)) {
+    const spans = r.tunnelSpans ?? [];
     for (let i = 0; i + 1 < r.cellPath.length; i++) {
       const u = r.cellPath[i]!;
       const v = r.cellPath[i + 1]!;
       const eu = cells.elevationMeters[u]!;
       const ev = cells.elevationMeters[v]!;
-      if (Math.max(eu, ev) > tunnelAboveMeters) continue;
-      const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, w.meta.planetRadiusMeters);
+      const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
       const grade = Math.abs(ev - eu) / run;
-      if (grade > ruling) out.push(`route ${r.id} step ${u}→${v}: ${(grade * 100).toFixed(2)}%`);
+      if (grade <= ruling) continue;
+      const high = ev >= eu ? v : u;
+      let nearest = 0;
+      let best = Infinity;
+      for (let k = 0; k < r.coordinates.length / 2; k++) {
+        const d = haversineMeters(r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, mesh.cellLon[high]!, mesh.cellLat[high]!, R);
+        if (d < best) {
+          best = d;
+          nearest = k;
+        }
+      }
+      if (!spans.some(([a, b]) => nearest >= a - 1 && nearest <= b + 1)) {
+        out.push(`route ${r.id} step ${u}→${v}: ${(grade * 100).toFixed(2)}% in the open`);
+      }
     }
   }
   return out;

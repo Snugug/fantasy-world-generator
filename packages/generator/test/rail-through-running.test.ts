@@ -7,7 +7,7 @@ import {
   measureThroughRunning,
   railOf,
   routesRevisitingACell,
-  stepsOverRulingGradient,
+  stepsOverRulingGradientOutsideTunnels,
 } from './helpers/rail-geometry.js';
 
 /**
@@ -16,7 +16,7 @@ import {
  * other, so the tangents of the tracks that continue each other there may turn no more than the
  * open-country limit per vertex. A new line joins the network along an existing track or carries on
  * from the end of one; tracks may meet at any angle only at a capital terminus, at most one capital
- * in six. The ruling gradient is a limit outside the summit-tunnel envelope.
+ * in six. The ruling gradient is a limit outside tunnels (`Route.tunnelSpans`).
  */
 
 const LIMIT_DEG = RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg;
@@ -57,10 +57,8 @@ describe('rail: lines run straight through stations', () => {
     expect(termini.length, `termini: ${termini.join(', ')}`).toBeLessThanOrEqual(Math.floor(railCapitals / 6));
   }, 300_000);
 
-  it.each(names)('%s: no rail step outside a summit tunnel is steeper than the ruling gradient', (name) => {
-    expect(
-      stepsOverRulingGradient(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient, RAILWAY_ENGINEERING_RULES.maxPassElevMeters),
-    ).toEqual([]);
+  it.each(names)('%s: no rail step outside a tunnel is steeper than the ruling gradient', (name) => {
+    expect(stepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
   }, 300_000);
 
   it.each(names)('%s: rail geometry never crosses itself or another route, and no route visits a cell twice', (name) => {

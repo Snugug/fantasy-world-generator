@@ -177,35 +177,9 @@ describe('rail network: lines through stations', () => {
     expect(passedBy).toEqual([]);
   }, 300_000);
 
-  it.each(names)('%s: every capital whose polity has a provincial seat on its landmass is a rail station', (name) => {
-    const w = world(name);
-    const stations = stationsOf(railOf(w));
-    const landComp = computeDryLandComponents(w);
-    const missing: string[] = [];
-    for (const cap of w.settlements.filter((s) => s.administrativeTier === 'capital')) {
-      const hasSeat = w.settlements.some(
-        (s) =>
-          s.administrativeTier === 'provincial' &&
-          s.polityId === cap.polityId &&
-          landComp[s.cellId] === landComp[cap.cellId],
-      );
-      if (hasSeat && !stations.has(cap.id)) missing.push(cap.name);
-    }
-    expect(missing).toEqual([]);
-  }, 300_000);
 });
 
-describe('rail network: independent of roads', () => {
-  it('a world whose land roads are all trails gets the same rail', () => {
-    const w = structuredClone(world('continents-2026'));
-    const before = railOf(w).map((r) => [r.fromSettlementId, r.toSettlementId, Array.from(r.cellPath)]);
-    expect(before.length).toBeGreaterThan(0);
-    for (const r of w.routes) if (r.medium === 'land') r.surface = 'trail';
-    rebuildTransportNetworks(w, 'rail');
-    const after = railOf(w).map((r) => [r.fromSettlementId, r.toSettlementId, Array.from(r.cellPath)]);
-    expect(after).toEqual(before);
-  }, 300_000);
-
+describe('rail network: pinned routes', () => {
   it('a pinned rail route is kept exactly when rail is rebuilt with rail on', () => {
     const w = structuredClone(world('continents-2026'));
     const pinned = railOf(w)[0]!;

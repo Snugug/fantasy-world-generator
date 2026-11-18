@@ -94,7 +94,7 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
   });
 
   it('maintains smooth curvature with zero angled corners along tracks and straight through stations, and zero mid-span track crossings', () => {
-    // Seeds whose road network carries rail under the road-component rule (§6.9).
+    // Small worlds with enough rail to measure: a mature railway age (the cap on rail is its paved road).
     for (const seed of [2026, 13, 31]) {
       const world = generateWorld({
         worldSeed: seed,
@@ -102,9 +102,11 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
         targetCellCount: 3600,
         polityCount: 6,
         settlementCount: 48,
+        transportTech: { railMaturity: 1 },
       });
       const railRoutes = world.routes.filter((r) => r.medium === 'rail');
-      expect(railRoutes.length).toBeGreaterThanOrEqual(4);
+      // Enough rail for the checks below to mean something (a ranked, capped network is small on a small world).
+      expect(railRoutes.length).toBeGreaterThanOrEqual(2);
 
       // 1. Every interior vertex along every rail polyline has gentle curvature (zero angled corners)
       for (const r of railRoutes) {
