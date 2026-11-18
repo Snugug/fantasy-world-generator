@@ -653,3 +653,98 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     }
   });
 });
+
+describe('Rail tunnels', () => {
+  // A straight 7-point rail route far from every generated rail, so no segment is shared.
+  const railRoute = (id: number, tunnelSpans?: ReadonlyArray<readonly [number, number]>) => {
+    const pts: number[] = [];
+    for (let k = 0; k < 7; k++) pts.push(170 + k * 0.5, -60 + k * 0.25);
+    return {
+      id,
+      medium: 'rail' as const,
+      surface: null,
+      cellPath: new Uint32Array([0, 1]),
+      coordinates: new Float32Array(pts),
+      fromSettlementId: 0,
+      toSettlementId: 1,
+      traffic: { trade: 3, administrative: 2, pilgrimage: 0, military: 0 },
+      pinned: false,
+      ...(tunnelSpans ? { tunnelSpans } : {}),
+    };
+  };
+  const world = generateWorld({ worldSeed: 55, targetCellCount: 1600, polityCount: 4, settlementCount: 20 });
+  const featuresOf = (id: number, route: ReturnType<typeof railRoute>) => {
+    const w = { ...world, routes: [...world.routes, route] };
+    return buildWorldGeoJsonSources(w).rails.features.filter((f) => f.id === id);
+  };
+  const coordsOf = (f: GeoJSON.Feature) => (f.geometry as GeoJSON.LineString).coordinates;
+  const pt = (k: number) => [Math.fround(170 + k * 0.5), Math.fround(-60 + k * 0.25)];
+
+  it('draws a route without tunnel spans as one open feature, exactly as before', () => {
+    for (const spans of [undefined, []] as const) {
+      const feats = featuresOf(9101, railRoute(9101, spans));
+      expect(feats).toHaveLength(1);
+      expect(feats[0]!.properties).toEqual({ category: 5, scalarA: 5, scalarB: 0 });
+      expect(coordsOf(feats[0]!)).toEqual([0, 1, 2, 3, 4, 5, 6].map(pt));
+    }
+  });
+
+  it('marks exactly the spanned stretch as tunnel, with a portal at each end, and the rest as open', () => {
+    const feats = featuresOf(9102, railRoute(9102, [[2, 4]]));
+    expect(feats.map((f) => f.properties)).toEqual([
+      { category: 5, scalarA: 5, scalarB: 0 },
+      { category: 5, scalarA: 5, scalarB: 1, tunnel: 1, portalStart: 1, portalEnd: 1 },
+      { category: 5, scalarA: 5, scalarB: 0 },
+    ]);
+    expect(feats.map(coordsOf)).toEqual([
+      [0, 1, 2].map(pt),
+      [2, 3, 4].map(pt),
+      [4, 5, 6].map(pt),
+    ]);
+  });
+
+  it('handles tunnels that start at the first point or end at the last, and several spans', () => {
+    const feats = featuresOf(9103, railRoute(9103, [[0, 1], [3, 4], [5, 6]]));
+    expect(feats.map((f) => [f.properties?.tunnel ?? 0, coordsOf(f)])).toEqual([
+      [1, [0, 1].map(pt)],
+      [0, [1, 2, 3].map(pt)],
+      [1, [3, 4].map(pt)],
+      [0, [4, 5].map(pt)],
+      [1, [5, 6].map(pt)],
+    ]);
+  });
+
+  it('carries tunnel and portal flags into the rail line buffer: scalarB = 1 + portalStart + 2 * portalEnd', () => {
+    const v = extrudeVtLines([
+      {
+        type: 2,
+        id: 7,
+        tags: { category: 5, scalarA: 5, scalarB: 1, tunnel: 1, portalStart: 1, portalEnd: 1, mapbox_clip_start: 0, mapbox_clip_end: 1 },
+        geometry: [[[0, 0], [100, 0], [300, 0]]],
+      },
+      {
+        // Clipped at a tile edge at its start: that end is not a portal.
+        type: 2,
+        id: 8,
+        tags: { category: 5, scalarA: 5, scalarB: 1, tunnel: 1, portalStart: 1, portalEnd: 1, mapbox_clip_start: 0.4, mapbox_clip_end: 1 },
+        geometry: [[[0, 10], [50, 10]]],
+      },
+      {
+        type: 2,
+        id: 9,
+        tags: { category: 5, scalarA: 5, scalarB: 0, mapbox_clip_start: 0, mapbox_clip_end: 1 },
+        geometry: [[[0, 20], [50, 20]]],
+      },
+    ]).vertices;
+    const at = (vertex: number, field: number) => v[vertex * 10 + field];
+    // Tunnel feature 7: both portals -> scalarB 4; scalarA per vertex is the distance left to the end.
+    expect([0, 1, 2, 3, 4, 5].map((i) => at(i, 9))).toEqual([4, 4, 4, 4, 4, 4]);
+    expect([0, 1, 2, 3, 4, 5].map((i) => at(i, 8))).toEqual([300, 300, 200, 200, 0, 0]);
+    // Feature 8: start clipped away, end is the portal -> 1 + 0 + 2.
+    expect(at(6, 9)).toBe(3);
+    expect(at(6, 8)).toBe(50);
+    // Open rail is untouched.
+    expect([10, 11].map((i) => at(i, 9))).toEqual([0, 0]);
+    expect([10, 11].map((i) => at(i, 8))).toEqual([5, 5]);
+  });
+});

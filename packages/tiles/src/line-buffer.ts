@@ -25,6 +25,15 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
     const rawClipEnd = Number(f.tags?.mapbox_clip_end ?? 1);
     const clipStart = Number.isFinite(rawClipStart) ? rawClipStart : 0;
     const clipEnd = Number.isFinite(rawClipEnd) ? rawClipEnd : 1;
+    // Rail tunnels: scalarB = 1 + (start is a portal) + 2 * (end is a portal), where an end the
+    // tile clipped away is not a portal; scalarA per vertex becomes the distance left to the end
+    // of the piece, so the shader can draw the far portal tick.
+    const isTunnel = Number(f.tags?.tunnel ?? 0) === 1;
+    const tunnelCode = isTunnel
+      ? 1 +
+        (Number(f.tags?.portalStart ?? 0) === 1 && clipStart <= 1e-9 ? 1 : 0) +
+        (Number(f.tags?.portalEnd ?? 0) === 1 && clipEnd >= 1 - 1e-9 ? 2 : 0)
+      : 0;
 
     for (const rawPts of lines) {
       // Deduplicate zero-length consecutive points
@@ -38,7 +47,7 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
       if (pts.length < 2) continue;
 
       let totalLen = 0;
-      if (isTaperedRiver) {
+      if (isTaperedRiver || isTunnel) {
         for (let i = 1; i < pts.length; i++) {
           totalLen += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]);
         }
@@ -105,10 +114,15 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           const tGlobal = clipStart + tLocal * (clipEnd - clipStart);
           vertexScalarA = scalarB + (scalarA - scalarB) * Math.max(0, Math.min(1, tGlobal));
         }
+        let vertexScalarB = scalarB;
+        if (isTunnel) {
+          vertexScalarA = Math.max(0, totalLen - distAlong);
+          vertexScalarB = tunnelCode;
+        }
 
         // Emit left (-1) and right (+1) extruded vertices
-        verts.push(curr[0], curr[1], -ex, -ey, distAlong, -1, fid, cat, vertexScalarA, scalarB);
-        verts.push(curr[0], curr[1], ex, ey, distAlong, 1, fid, cat, vertexScalarA, scalarB);
+        verts.push(curr[0], curr[1], -ex, -ey, distAlong, -1, fid, cat, vertexScalarA, vertexScalarB);
+        verts.push(curr[0], curr[1], ex, ey, distAlong, 1, fid, cat, vertexScalarA, vertexScalarB);
         vCount += 2;
       }
 

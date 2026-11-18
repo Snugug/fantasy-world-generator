@@ -1255,7 +1255,42 @@ export function buildWorldGeoJsonSources(
     const pts = flatCoordsToLine(r.coordinates);
     if (pts.length < 2) continue;
     const scalarA = r.traffic.trade + r.traffic.administrative;
+    // Segment i (point i to point i + 1) is underground when a span [a, b] has a <= i < b.
+    // Portals are the span end points a and b.
+    const tunnelSeg = new Uint8Array(pts.length);
+    const portal = new Uint8Array(pts.length);
+    for (const [a, b] of r.tunnelSpans ?? []) {
+      const lo = Math.max(0, Math.min(a, b));
+      const hi = Math.min(pts.length - 1, Math.max(a, b));
+      if (hi <= lo) continue;
+      for (let i = lo; i < hi; i++) tunnelSeg[i] = 1;
+      portal[lo] = 1;
+      portal[hi] = 1;
+    }
     let run: Array<Point2D> = [];
+    let runTunnel = 0;
+    let runStartIdx = 0;
+    let runEndIdx = 0;
+    const flush = () => {
+      if (run.length >= 2) {
+        railFeatures.push({
+          type: 'Feature',
+          id: r.id,
+          properties: runTunnel
+            ? {
+                category: 5,
+                scalarA,
+                scalarB: 1,
+                tunnel: 1,
+                portalStart: portal[runStartIdx]!,
+                portalEnd: portal[runEndIdx]!,
+              }
+            : { category: 5, scalarA, scalarB: 0 },
+          geometry: { type: 'LineString', coordinates: run },
+        });
+      }
+      run = [];
+    };
 
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i]!;
@@ -1265,32 +1300,22 @@ export function buildWorldGeoJsonSources(
       if (ka === kb) continue;
       const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
       if (seenRailSegments.has(segKey)) {
-        if (run.length >= 2) {
-          railFeatures.push({
-            type: 'Feature',
-            id: r.id,
-            properties: { category: 5, scalarA, scalarB: 0 },
-            geometry: { type: 'LineString', coordinates: run },
-          });
-        }
-        run = [];
+        flush();
       } else {
         seenRailSegments.add(segKey);
+        const segTunnel = tunnelSeg[i]!;
+        if (run.length > 0 && segTunnel !== runTunnel) flush();
         if (run.length === 0) {
           run.push(a, b);
+          runTunnel = segTunnel;
+          runStartIdx = i;
         } else {
           run.push(b);
         }
+        runEndIdx = i + 1;
       }
     }
-    if (run.length >= 2) {
-      railFeatures.push({
-        type: 'Feature',
-        id: r.id,
-        properties: { category: 5, scalarA, scalarB: 0 },
-        geometry: { type: 'LineString', coordinates: run },
-      });
-    }
+    flush();
   }
 
   const airshipFeatures: GeoJSON.Feature[] = state.routes
