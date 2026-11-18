@@ -295,3 +295,176 @@ export function roundaboutNeighbours(w: WorldState, maxStraightKm: number, limit
   }
   return out;
 }
+
+/** A local plane around a point, km: x east, y north. */
+function planeAround(w: WorldState, lon0: number, lat0: number): (lon: number, lat: number) => Vec {
+  const R = w.meta.planetRadiusMeters / 1000;
+  const cos = Math.cos((lat0 * Math.PI) / 180);
+  return (lon, lat) => [(((lon - lon0) * Math.PI) / 180) * R * cos, (((lat - lat0) * Math.PI) / 180) * R];
+}
+
+/** Rail distance, km, from station `from` to every station it reaches, over the stretches as drawn. */
+function railKmFrom(rail: readonly Route[], from: number): Map<number, number> {
+  const links = new Map<number, Array<[number, number]>>();
+  for (const r of rail) {
+    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, r.lengthMeters / 1000]);
+    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, r.lengthMeters / 1000]);
+  }
+  const best = new Map<number, number>([[from, 0]]);
+  const done = new Set<number>();
+  for (;;) {
+    let u = -1;
+    let d = Infinity;
+    for (const [id, km] of best) if (!done.has(id) && km < d) (d = km), (u = id);
+    if (u < 0) break;
+    done.add(u);
+    for (const [v, km] of links.get(u) ?? []) if ((best.get(v) ?? Infinity) > d + km) best.set(v, d + km);
+  }
+  return best;
+}
+
+/**
+ * Local track density, the direct measure of spaghetti (rail round 5). Around every station, in a
+ * disc of `radiusKm`: the track drawn inside the disc is at most `limit` times what joining the
+ * disc's stations needs, which is the minimum spanning tree of the stations inside the disc with
+ * each pair's distance measured along the actual lines (rail km), plus one line straight across the
+ * disc (2 × radius), which a station on a through line has however few stations lie near it. A
+ * through line with its calls, or a junction of three lines, is within the limit; five lines out
+ * of one station, or a tangle of lines with few stations between them, is not.
+ */
+export function localTrackDensity(w: WorldState, radiusKm: number, limit: number): string[] {
+  const rail = railOf(w);
+  const byId = new Map(w.settlements.map((s) => [s.id, s]));
+  const stationIds = [...new Set(rail.flatMap((r) => [r.fromSettlementId, r.toSettlementId]))].sort((a, b) => a - b);
+  const fromCache = new Map<number, Map<number, number>>();
+  const railKm = (id: number): Map<number, number> => fromCache.get(id) ?? fromCache.set(id, railKmFrom(rail, id)).get(id)!;
+  const out: string[] = [];
+  for (const cid of stationIds) {
+    const c = byId.get(cid)!;
+    const xy = planeAround(w, c.lon, c.lat);
+    const inside = stationIds.filter((id) => {
+      const p = xy(byId.get(id)!.lon, byId.get(id)!.lat);
+      return Math.hypot(p[0], p[1]) <= radiusKm;
+    });
+    let track = 0;
+    for (const r of rail) {
+      for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
+        const a = xy(r.coordinates[i]!, r.coordinates[i + 1]!);
+        const b = xy(r.coordinates[i + 2]!, r.coordinates[i + 3]!);
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const qa = dx * dx + dy * dy;
+        if (qa < 1e-12) continue;
+        const qb = 2 * (a[0] * dx + a[1] * dy);
+        const qc = a[0] * a[0] + a[1] * a[1] - radiusKm * radiusKm;
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc <= 0) continue;
+        const t0 = Math.max(0, (-qb - Math.sqrt(disc)) / (2 * qa));
+        const t1 = Math.min(1, (-qb + Math.sqrt(disc)) / (2 * qa));
+        if (t1 > t0) track += Math.sqrt(qa) * (t1 - t0);
+      }
+    }
+    // Prim over the stations inside, distances along the lines (pairs not joined by rail add nothing).
+    let mst = 0;
+    const inTree = new Set<number>([inside[0]!]);
+    const best = new Map<number, number>();
+    let last = inside[0]!;
+    while (inTree.size < inside.length) {
+      const fromLast = railKm(last);
+      for (const id of inside) if (!inTree.has(id)) best.set(id, Math.min(best.get(id) ?? Infinity, fromLast.get(id) ?? Infinity));
+      let next = -1;
+      let d = Infinity;
+      for (const id of inside) if (!inTree.has(id) && (next < 0 || best.get(id)! < d)) (next = id), (d = best.get(id)!);
+      if (Number.isFinite(d)) mst += d;
+      inTree.add(next);
+      last = next;
+    }
+    const allowed = limit * (mst + 2 * radiusKm);
+    if (track > allowed + 1e-6) {
+      out.push(`${c.name}: ${Math.round(track)} km of track within ${radiusKm} km, ${inside.length} stations (allowed ${Math.round(allowed)} km)`);
+    }
+  }
+  return out;
+}
+
+/** Cycles of the rail network, stations joined by stretches, shorter than `minKm` of track: one entry per stretch on such a cycle. */
+export function shortRings(w: WorldState, minKm: number): string[] {
+  const rail = railOf(w);
+  const out: string[] = [];
+  for (const r of rail) {
+    const others = rail.filter((o) => o !== r);
+    const around = railKmFrom(others, r.fromSettlementId).get(r.toSettlementId);
+    if (around === undefined) continue;
+    const ring = around + r.lengthMeters / 1000;
+    if (ring < minKm) out.push(`${nameOf(w, r.fromSettlementId)} – ${nameOf(w, r.toSettlementId)} is on a ring of ${Math.round(ring)} km`);
+  }
+  return out.sort();
+}
+
+/** Distance, km, from point p to segment ab in the plane. */
+function pointSegmentKm(p: Vec, a: Vec, b: Vec): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const q = dx * dx + dy * dy;
+  const t = q < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / q));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/** Least distance, km, from the point (lon, lat) to any drawn rail line. */
+export function kmToRail(w: WorldState, lon: number, lat: number, rail: readonly Route[] = railOf(w)): number {
+  const xy = planeAround(w, lon, lat);
+  let best = Infinity;
+  for (const r of rail) {
+    let prev = xy(r.coordinates[0]!, r.coordinates[1]!);
+    for (let i = 2; i + 1 < r.coordinates.length; i += 2) {
+      const cur = xy(r.coordinates[i]!, r.coordinates[i + 1]!);
+      best = Math.min(best, pointSegmentKm([0, 0], prev, cur));
+      prev = cur;
+    }
+  }
+  return best;
+}
+
+/** A seat (capital or provincial) or a town of `minPopulation` or more. */
+export const isCallingPlace = (s: { administrativeTier: string; population: number }, minPopulation = 5_000): boolean =>
+  s.administrativeTier === 'capital' || s.administrativeTier === 'provincial' || s.population >= minPopulation;
+
+/** Seats and towns of 5,000 or more that are not stations and lie within `withinKm` of a drawn rail line. */
+export function townsPassedBy(w: WorldState, withinKm: number): string[] {
+  const rail = railOf(w);
+  const stations = new Set(rail.flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
+  const out: string[] = [];
+  for (const s of w.settlements) {
+    if (stations.has(s.id) || !isCallingPlace(s)) continue;
+    const km = kmToRail(w, s.lon, s.lat, rail);
+    if (km < withinKm) out.push(`${s.name} (${s.administrativeTier}, ${s.population}) is ${km.toFixed(1)} km from the line`);
+  }
+  return out.sort();
+}
+
+/**
+ * Stations a train can reach from `from` without reversing: it leaves along any track, and at each
+ * station runs on along a track that continues the one it came in on within `limitDeg`.
+ */
+export function reachableWithoutReversing(w: WorldState, from: number, limitDeg: number): Set<number> {
+  const tracks = tracksByStation(railOf(w));
+  const reached = new Set<number>([from]);
+  const seen = new Set<string>();
+  const queue: Array<{ at: number; via: Route }> = [];
+  const depart = (station: number, route: Route): void => {
+    const key = `${station}:${route.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const next = route.fromSettlementId === station ? route.toSettlementId : route.fromSettlementId;
+    reached.add(next);
+    queue.push({ at: next, via: route });
+  };
+  for (const t of tracks.get(from) ?? []) depart(from, t.route);
+  for (let i = 0; i < queue.length; i++) {
+    const { at, via } = queue[i]!;
+    const list = tracks.get(at) ?? [];
+    const inTangent = list.find((t) => t.route === via)!.tangent;
+    for (const t of list) if (t.route !== via && deflectionDeg(inTangent, t.tangent) <= limitDeg) depart(at, t.route);
+  }
+  return reached;
+}

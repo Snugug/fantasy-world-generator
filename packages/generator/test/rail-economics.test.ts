@@ -16,7 +16,6 @@ import {
   tunnelMetersOfStep,
 } from '../src/rail-economics.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
-import { STATION_FEEDER_METERS } from '../src/transport-networks.js';
 import { railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worlds.js';
@@ -27,7 +26,7 @@ import { OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worl
  * its paved road set by `railMaturity`; a network grows from every capital whose polity has paved
  * road and the networks join later; a line that ends somewhere ends at a place that is a reason
  * for a line; rail carries trade; a step too steep for the open air is in a tunnel no longer than
- * the cap; towns near a station have a cart road to it.
+ * the cap. (The roads to stations are in rail-plan.test.ts.)
  */
 
 describe('rail economics: the rules as numbers', () => {
@@ -274,18 +273,12 @@ const CAPITALS_WITHOUT_RAIL_AT_DEFAULT: Readonly<Record<string, Readonly<Record<
       "its island's share of rail at the default is 148 km (163 km with the tenth over), and the nearest place a line from it could end, Syra, is 164 km away in a straight line",
   },
 };
-/** Pairs of bordering capitals that both have rail in a mature railway age and are not joined, by world, each with its reason. */
-const NO_JOIN_FOUND = 'the planner found no join within its rules in two attempts (it has not been shown that the ground forbids one)';
 /**
- * These are open defects, not ground that forbids a line: each pair is listed so the test holds the
- * rest of the rule, and comes off the list when the planner joins it.
+ * Pairs of bordering capitals that both have rail in a mature railway age and are not joined, by
+ * world. A pair is listed only where it is shown that no line within the grade and tunnel rules
+ * joins them (rail round 5: bordering capitals are joined unless the terrain forbids it).
  */
-const BORDERING_CAPITALS_NOT_JOINED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'continents-2026': { 'Tirilmar – Goslar': NO_JOIN_FOUND },
-  'mediterranean-424242-a4-portrait': { 'Babwe – Verna': NO_JOIN_FOUND, 'Syra – Smolots': NO_JOIN_FOUND },
-  'rescale-2026-6000km': { 'Dahlia – Izbov': NO_JOIN_FOUND },
-  'pangea-1': { 'Eufaulicowas – Yaraia': NO_JOIN_FOUND, 'Nokostyub – Yaraia': NO_JOIN_FOUND, 'Yaraia – Mael': NO_JOIN_FOUND },
-};
+const BORDERING_CAPITALS_NOT_JOINED: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 /** Seats with no station while a place under 5,000 of their polity ends a line, by world, each with why no line can reach the seat. */
 const SEATS_OUT_OF_REACH: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
@@ -514,59 +507,6 @@ describe('rail economics: tunnels', () => {
     for (const r of railOf(w)) {
       expect(r.tunnelSpans ?? []).toEqual([]);
       expect(steepSteps(w, r)).toEqual([]);
-    }
-  }, 600_000);
-});
-
-describe('rail economics: roads answer the railway', () => {
-  it('a station draws cart roads from 30 km of path around it: two mesh steps, the distance goods worth hauling come to a railhead', () => {
-    expect(STATION_FEEDER_METERS).toBe(30_000);
-  });
-
-
-  it.each(names)('%s: every settlement within 30 km of a station along the land network has a cart road or better to it', (name) => {
-    for (const m of [0.5, 1]) {
-      const w = world(name, m);
-      const stationIds = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
-      const next = new Map<number, Array<[number, number, boolean]>>();
-      for (const r of w.routes) {
-        if (r.medium !== 'land') continue;
-        for (let i = 0; i + 1 < r.cellPath.length; i++) {
-          const u = r.cellPath[i]!;
-          const v = r.cellPath[i + 1]!;
-          const metres = stepKm(w, u, v) * 1000;
-          (next.get(u) ?? next.set(u, []).get(u)!).push([v, metres, r.surface !== 'trail']);
-          (next.get(v) ?? next.set(v, []).get(v)!).push([u, metres, r.surface !== 'trail']);
-        }
-      }
-      /** Cells within the catchment of `from` along the land network, by cart road or better only if asked. */
-      const within = (from: number, cartOnly: boolean): Set<number> => {
-        const metres = new Map<number, number>([[from, 0]]);
-        const queue = [from];
-        for (let i = 0; i < queue.length; i++) {
-          const u = queue[i]!;
-          for (const [v, d, cart] of next.get(u) ?? []) {
-            if (cartOnly && !cart) continue;
-            const total = metres.get(u)! + d;
-            if (total > STATION_FEEDER_METERS || (metres.get(v) ?? Infinity) <= total) continue;
-            metres.set(v, total);
-            queue.push(v);
-          }
-        }
-        return new Set(metres.keys());
-      };
-      const atCell = new Map(w.settlements.map((s) => [s.cellId, s]));
-      const bad: string[] = [];
-      for (const station of w.settlements) {
-        if (!stationIds.has(station.id)) continue;
-        const byCart = within(station.cellId, true);
-        for (const cell of within(station.cellId, false)) {
-          const town = atCell.get(cell);
-          if (!town || town.id === station.id) continue;
-          if (!byCart.has(cell)) bad.push(`${town.name} has no cart road of 30 km or less to the station at ${station.name} (maturity ${m})`);
-        }
-      }
-      expect(bad).toEqual([]);
     }
   }, 600_000);
 });

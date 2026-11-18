@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import { type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { RAILWAY_ENGINEERING_RULES, rebuildTransportNetworks } from '../src/index.js';
+import { bulkExporterIds } from '../src/bulk-exporters.js';
+import { computeDryLandComponents } from '../src/road-graph.js';
+import {
+  localTrackDensity,
+  railOf,
+  reachableWithoutReversing,
+  roundaboutNeighbours,
+  shortRings,
+  townsPassedBy,
+} from './helpers/rail-geometry.js';
+import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
+
+/**
+ * The mature railway is planned top-down and built in order (design §10, rail round 5): trunks
+ * between capitals and the largest cities, calling at the towns they pass, then branches and
+ * secondary lines; `railMaturity` shows how far down that list a world has built. Measured on the
+ * six calibration worlds and the owner's world, at the default and in a mature railway age.
+ */
+
+const names = Object.keys(RAIL_WORLDS);
+const MATURITIES = [0.5, 1];
+
+/** Radius of the disc around each station in which track is weighed against what its stations need. */
+const DENSITY_RADIUS_KM = 80;
+const DENSITY_LIMIT = 1.5;
+const MIN_RING_KM = 250;
+const NEIGHBOUR_KM = 150;
+const NEIGHBOUR_DETOUR = 2;
+const PASS_BY_KM = 20;
+
+/** Seats and towns a line may pass within 20 km of without calling because the grade forbids the call, by world, each with its reason. */
+const PASS_BY_FORCED: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+
+describe('rail plan: no spaghetti', () => {
+  it.each(names)('%s: within 80 km of any station there is at most 1.5 times the track its stations need', (name) => {
+    for (const m of MATURITIES) expect(localTrackDensity(railWorld(name, m), DENSITY_RADIUS_KM, DENSITY_LIMIT), `maturity ${m}`).toEqual([]);
+  }, 900_000);
+
+  it.each(names)('%s: no ring of the rail network is shorter than 250 km of track', (name) => {
+    for (const m of MATURITIES) expect(shortRings(railWorld(name, m), MIN_RING_KM), `maturity ${m}`).toEqual([]);
+  }, 900_000);
+
+  it.each(names)('%s: two stations under 150 km apart on one network are no more than twice that apart by rail', (name) => {
+    for (const m of MATURITIES) {
+      expect(roundaboutNeighbours(railWorld(name, m), NEIGHBOUR_KM, NEIGHBOUR_DETOUR), `maturity ${m}`).toEqual([]);
+    }
+  }, 900_000);
+});
+
+describe('rail plan: lines call at the towns they pass', () => {
+  it.each(names)('%s: no line passes within 20 km of a seat or a town of 5,000 or more without calling there', (name) => {
+    const forced = PASS_BY_FORCED[name] ?? {};
+    for (const m of MATURITIES) {
+      const passed = townsPassedBy(railWorld(name, m), PASS_BY_KM).filter((line) => !(line.split(' (')[0]! in forced));
+      expect(passed, `maturity ${m}`).toEqual([]);
+    }
+  }, 900_000);
+});
+
+/** A stretch by its two stations and its cells, the same whichever way it is read. */
+const stretchKey = (r: Route): string => {
+  const cells = Array.from(r.cellPath);
+  const forward = r.fromSettlementId < r.toSettlementId;
+  return `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}:${(forward ? cells : cells.reverse()).join(',')}`;
+};
+
+describe('rail plan: maturity is a build order', () => {
+  it.each(names)('%s: the rail of a less mature railway age is part of the rail of a more mature one', (name) => {
+    const ages = [0, 0.25, 0.5, 0.75, 1];
+    for (let i = 0; i + 1 < ages.length; i++) {
+      const lower = railOf(railWorld(name, ages[i]!)).map(stretchKey);
+      const higher = new Set(railOf(railWorld(name, ages[i + 1]!)).map(stretchKey));
+      expect(lower.filter((k) => !higher.has(k)), `maturity ${ages[i]} in ${ages[i + 1]}`).toEqual([]);
+    }
+  }, 900_000);
+});
+
+const isCapital = (s: Settlement): boolean => s.administrativeTier === 'capital';
+
+describe('rail plan: capitals are on trunks', () => {
+  it.each(names)('%s: from a capital on a network with another capital, a train reaches another capital without reversing', (name) => {
+    for (const m of MATURITIES) {
+      const w = railWorld(name, m);
+      const byId = new Map(w.settlements.map((s) => [s.id, s]));
+      const bad: string[] = [];
+      for (const piece of railPieces(railOf(w))) {
+        const caps = piece.filter((id) => isCapital(byId.get(id)!));
+        if (caps.length < 2) continue;
+        for (const id of caps) {
+          const reach = reachableWithoutReversing(w, id, RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg);
+          if (!caps.some((o) => o !== id && reach.has(o))) bad.push(`${byId.get(id)!.name} (maturity ${m})`);
+        }
+      }
+      expect(bad).toEqual([]);
+    }
+  }, 900_000);
+});
+
+function waterPorts(w: WorldState): Set<number> {
+  const out = new Set<number>();
+  for (const r of w.routes) {
+    if (r.medium !== 'sea' && r.medium !== 'river') continue;
+    out.add(r.fromSettlementId);
+    out.add(r.toSettlementId);
+  }
+  return out;
+}
+
+describe('rail plan: no ping-pong lines', () => {
+  it.each(names)('%s: no line of two stations stands alone unless it is a bulk exporter\'s line to the water of 50 km or less', (name) => {
+    for (const m of MATURITIES) {
+      const w = railWorld(name, m);
+      const rail = railOf(w);
+      const byId = new Map(w.settlements.map((s) => [s.id, s]));
+      const exporters = bulkExporterIds(w, computeDryLandComponents(w));
+      const ports = waterPorts(w);
+      const bad: string[] = [];
+      for (const piece of railPieces(rail)) {
+        if (piece.length !== 2) continue;
+        const [a, b] = piece as [number, number];
+        const km = rail.filter((r) => piece.includes(r.fromSettlementId)).reduce((t, r) => t + r.lengthMeters / 1000, 0);
+        const bulk = (exporters.has(a) && ports.has(b)) || (exporters.has(b) && ports.has(a));
+        if (!bulk || km > 50) bad.push(`${byId.get(a)!.name} – ${byId.get(b)!.name}, ${Math.round(km)} km (maturity ${m})`);
+      }
+      expect(bad).toEqual([]);
+    }
+  }, 900_000);
+});
+
+describe('rail plan: roads answer the railway', () => {
+  it.each(names)('%s: the road from a station to each of its neighbouring settlements is a cart road or better', (name) => {
+    for (const m of MATURITIES) {
+      const w = railWorld(name, m);
+      const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
+      const byId = new Map(w.settlements.map((s) => [s.id, s]));
+      const bad = w.routes
+        .filter((r) => r.medium === 'land' && r.surface === 'trail' && !r.pinned)
+        .filter((r) => stations.has(r.fromSettlementId) || stations.has(r.toSettlementId))
+        .map((r) => `${byId.get(r.fromSettlementId)!.name} – ${byId.get(r.toSettlementId)!.name} (maturity ${m})`);
+      expect(bad).toEqual([]);
+    }
+  }, 900_000);
+
+  it.each(names)('%s: no road is paved for a station: the paved roads are those of the world without rail', (name) => {
+    const w = railWorld(name, 1);
+    const off = structuredClone(w);
+    off.meta.params.transportTech.rail = false;
+    rebuildTransportNetworks(off, 'rail');
+    const paved = (x: WorldState): number[] =>
+      x.routes.filter((r) => r.medium === 'land' && r.surface === 'paved-road').map((r) => r.id).sort((a, b) => a - b);
+    expect(paved(w)).toEqual(paved(off));
+  }, 900_000);
+});
