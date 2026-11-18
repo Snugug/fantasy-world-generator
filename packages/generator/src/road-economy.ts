@@ -18,7 +18,6 @@ import {
   computeProductionAndDemand,
   decideCartUpgrades,
   decidePavedUpgrades,
-  pavedFundingOrder,
   pavingBudgets,
   settlementCostMatrices,
   TransportPaths,
@@ -39,6 +38,8 @@ import { MinHeap } from './min-heap.js';
 import {
   computeDryLandComponents,
   createRouteSearchScratch,
+  hasDryCellCrossing,
+  isDryLandCell,
   findMeshPath,
   getRouteSpatialCache,
   halfEdgeIndex,
@@ -60,6 +61,25 @@ export const ECONOMY_PASSES = 3;
 export const FIRST_PAVING_PASS = 1;
 /** An upgrade search may wander at most this many times the link's current length. */
 export const UPGRADE_SEARCH_BOUND_RATIO = 2.5;
+/**
+ * A link is not upgraded to a tier while its two ends are already joined by road of that tier or
+ * better no longer than this times the link's own line: its traffic rides that road (fix round 1).
+ * The same ratio decides when a stretch is given up for other road (`consolidateRedundantRoads`).
+ * Tuned by looking at continents-2026: at 1.25 and 1.5 thin triangles of paved road (two lines two or
+ * three cells apart, each to a different village) remained south of Dahlia; at 1.75 they are gone.
+ */
+export const REDUNDANT_DETOUR_RATIO = 1.75;
+/**
+ * In the upgrade line search (not in the decision), travel on existing road at the tier or better
+ * counts at this share of its cost, so a line takes existing road whenever that is a detour of up to
+ * 1 / REUSE_TRAVEL_SHARE (25%), before counting the build cost it also saves.
+ */
+export const REUSE_TRAVEL_SHARE = 0.8;
+/**
+ * In the upgrade line search (not in the decision), a step into a settlement cell on the way counts
+ * at this share of its cost, so a line goes through a town it passes rather than skirting it by a cell.
+ */
+export const SETTLEMENT_PULL_SHARE = 0.8;
 /** Population = base × (1 + min(TRADE_GROWTH_CAP, throughput / (base × TRADE_GROWTH_THROUGHPUT_PER_BASE))). */
 export const TRADE_GROWTH_CAP = 0.9;
 export const TRADE_GROWTH_THROUGHPUT_PER_BASE = 2;
@@ -360,6 +380,187 @@ function linkIsAtLeast(net: LandNetwork, link: LandLink, tier: RoadSurface): boo
 }
 
 /**
+ * Length (km) of the shortest path between cells a and b over network edges at `tier` or better, or
+ * Infinity when there is none no longer than `maxKm`.
+ */
+function roadPathKm(state: WorldState, net: LandNetwork, a: number, b: number, tier: RoadSurface, maxKm: number): number {
+  const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
+  const best = new Map<number, number>([[a, 0]]);
+  const heap = new MinHeap();
+  heap.push(a, 0);
+  while (heap.size > 0) {
+    const { id: c, key } = heap.pop()!;
+    if (key > best.get(c)!) continue;
+    if (c === b) return key;
+    for (const nb of net.roadGraph.nodeNeighbors.get(c) ?? []) {
+      if (SURFACE_RANK[surfaceOf(net, c, nb)] < SURFACE_RANK[tier]) continue;
+      const d = key + dist[halfEdgeIndex(state, c, nb)]! / 1000;
+      if (d > maxKm || d >= (best.get(nb) ?? Infinity)) continue;
+      best.set(nb, d);
+      heap.push(nb, d);
+    }
+  }
+  return Infinity;
+}
+
+/**
+ * True when the link's two ends are joined by road at `tier` or better no longer than
+ * REDUNDANT_DETOUR_RATIO times the link's current line: building the link at `tier` would duplicate it.
+ */
+export function endsJoinedByRoad(state: WorldState, net: LandNetwork, link: LandLink, tier: RoadSurface): boolean {
+  const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
+  let km = 0;
+  for (let k = 0; k < link.cells.length - 1; k++) km += dist[halfEdgeIndex(state, link.cells[k]!, link.cells[k + 1]!)]! / 1000;
+  const a = link.cells[0]!;
+  const b = link.cells[link.cells.length - 1]!;
+  return Number.isFinite(roadPathKm(state, net, a, b, tier, REDUNDANT_DETOUR_RATIO * km * (1 + 1e-12)));
+}
+
+/**
+ * Cheapest per-tonne cost between cells a and b over the network as it stands (any edges, their
+ * current surfaces, break of load at surface changes), or Infinity above `bound`. The traffic on a
+ * link can always take this path instead, so it is the link's true status quo.
+ */
+function networkPerTonne(
+  state: WorldState,
+  net: LandNetwork,
+  a: number,
+  b: number,
+  riverThreshold: number,
+  bound: number,
+): number {
+  // State = cell * 3 + rank of the surface arrived on; the start has no surface yet (any is free).
+  const best = new Map<number, number>();
+  const heap = new MinHeap();
+  for (let r = 0; r < 3; r++) {
+    best.set(a * 3 + r, 0);
+    heap.push(a * 3 + r, 0);
+  }
+  const RANKED: RoadSurface[] = ['trail', 'unpaved-road', 'paved-road'];
+  while (heap.size > 0) {
+    const { id, key } = heap.pop()!;
+    if (key > best.get(id)!) continue;
+    const c = (id / 3) | 0;
+    const rank = id - c * 3;
+    if (c === b) return key;
+    for (const nb of net.roadGraph.nodeNeighbors.get(c) ?? []) {
+      const surface = surfaceOf(net, c, nb);
+      const i = halfEdgeIndex(state, c, nb);
+      const step =
+        perTonneCost(state, c, nb, i, surface, () => trailTerrainFactor(state, net, c, nb, i, riverThreshold, b)) +
+        (c === a ? 0 : surfaceChange(RANKED[rank]!, surface));
+      const d = key + step;
+      const next = nb * 3 + SURFACE_RANK[surface];
+      if (d > bound || d >= (best.get(next) ?? Infinity)) continue;
+      best.set(next, d);
+      heap.push(next, d);
+    }
+  }
+  return Infinity;
+}
+
+/** Mesh half-edge index from u to v, or -1 when they are not neighbours. */
+function meshStep(state: WorldState, u: number, v: number): number {
+  const { mesh } = state;
+  for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+    if (mesh.cellNeighborIds[i] === v) return i;
+  }
+  return -1;
+}
+
+/**
+ * Fix round 1, rule 2: a line that passes next to a settlement cell without entering it is bent
+ * through it. For each settlement off the line (in cell order), the stretch of line around the cells
+ * next to it, widened by up to three steps, is replaced by legs of at most three steps into and out of
+ * the settlement's cell, smallest window first. `windowTier` gives the tier of the stretch being
+ * replaced (null: leave it); every new step must be a dry mesh step that `buildable` allows at that
+ * tier and that crosses no existing road, and is returned in `raised` with the tier. Ends never move.
+ */
+function throughTownsOnTheWay(
+  state: WorldState,
+  net: LandNetwork,
+  path: readonly number[],
+  settlementCells: ReadonlySet<number>,
+  buildable: (u: number, v: number, i: number, tier: RoadSurface) => boolean,
+  windowTier: (p: readonly number[], a: number, b: number) => RoadSurface | null,
+): { path: number[]; raised: Map<string, RoadSurface> } {
+  const { mesh } = state;
+  let p = path.slice();
+  const raised = new Map<string, RoadSurface>();
+  let tier: RoadSurface = 'trail';
+  const ok = (u: number, v: number): boolean => {
+    const i = meshStep(state, u, v);
+    if (i < 0 || !isDryLandCell(state, v)) return false;
+    if (net.roadGraph.edges.has(roadEdgeKey(u, v))) return buildable(u, v, i, tier);
+    if (!hasDryCellCrossing(state, u, v, new Map())) return false;
+    return !net.roadGraph.wouldCrossExisting(u, v) && buildable(u, v, i, tier);
+  };
+  const near = new Set<number>();
+  for (const c of p) {
+    for (let i = mesh.cellNeighborOffsets[c]!; i < mesh.cellNeighborOffsets[c + 1]!; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      if (settlementCells.has(nb)) near.add(nb);
+    }
+  }
+  /** Shortest mesh path of at most three steps from `from` to `to` over allowed steps, avoiding `avoid` and other towns. */
+  const leg = (from: number, to: number, avoid: ReadonlySet<number>): number[] | null => {
+    let frontier: number[][] = [[from]];
+    const seen = new Set<number>([from]);
+    for (let depth = 0; depth < 3; depth++) {
+      const next: number[][] = [];
+      for (const route of frontier) {
+        const c = route[route.length - 1]!;
+        for (let i = mesh.cellNeighborOffsets[c]!; i < mesh.cellNeighborOffsets[c + 1]!; i++) {
+          const x = mesh.cellNeighborIds[i]!;
+          if (x === to) {
+            if (ok(c, to)) return [...route, to];
+            continue;
+          }
+          if (seen.has(x) || avoid.has(x) || settlementCells.has(x) || !ok(c, x)) continue;
+          seen.add(x);
+          next.push([...route, x]);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  };
+  for (const town of [...near].sort((a, b) => a - b)) {
+    if (p.includes(town)) continue;
+    const adjacent: number[] = [];
+    p.forEach((c, k) => {
+      if (meshStep(state, c, town) >= 0) adjacent.push(k);
+    });
+    if (adjacent.length === 0) continue;
+    const first = adjacent[0]!;
+    const last = adjacent[adjacent.length - 1]!;
+    // Smallest window [a, b] around the town's neighbours on the line that can be rerouted through it.
+    let done = false;
+    for (let widen = 0; widen <= 3 && !done; widen++) {
+      for (let da = 0; da <= widen && !done; da++) {
+        const a = first - da;
+        const b = last + (widen - da);
+        if (a < 0 || b > p.length - 1 || a === b) continue;
+        const t = windowTier(p, a, b);
+        if (t === null) continue;
+        tier = t;
+        const avoid = new Set(p);
+        const inLeg = leg(p[a]!, town, avoid);
+        if (!inLeg) continue;
+        for (const c of inLeg) avoid.add(c);
+        const outLeg = leg(town, p[b]!, avoid);
+        if (!outLeg) continue;
+        const legCells = [...inLeg, ...outLeg.slice(1)];
+        for (let q = 0; q < legCells.length - 1; q++) raised.set(roadEdgeKey(legCells[q]!, legCells[q + 1]!), tier);
+        p = [...p.slice(0, a), ...inLeg, ...outLeg.slice(1, -1), ...p.slice(b)];
+        done = true;
+      }
+    }
+  }
+  return { path: p, raised };
+}
+
+/**
  * §6.6 step 2, whole link. Finds the line between the link's two end cells that minimises yearly
  * build cost + weightedTonnes × travel cost when every edge of it ends up at `tier` or better: an edge
  * already at `tier` or better is travelled as it is, every other edge is built at `tier` (Infinity
@@ -386,17 +587,32 @@ export function findUpgradeLine(
   const W = Math.max(0, weightedTonnes);
   if (!(W > 0) && !force) return null;
   if (linkIsAtLeast(net, link, tier)) return null;
+  // Rule 1 (fix round 1): the ends are already joined by road of this tier within a modest detour.
+  if (endsJoinedByRoad(state, net, link, tier)) return null;
 
   /** Build cost (0 when already at `tier` or better) and per-tonne travel cost of an edge on the upgraded line. */
-  const onLine = (u: number, v: number, i: number): { build: number; perTonne: number; surface: RoadSurface } => {
+  const onLine = (
+    u: number,
+    v: number,
+    i: number,
+  ): { existing: boolean; build: number; searchBuild: number; perTonne: number; surface: RoadSurface } => {
     const key = roadEdgeKey(u, v);
     const surface = net.surfaceOfEdge.get(key);
     if (surface !== undefined && SURFACE_RANK[surface] >= SURFACE_RANK[tier]) {
-      return { build: 0, perTonne: perTonneCost(state, u, v, i, surface, () => 1), surface };
+      return { existing: true, build: 0, searchBuild: 0, perTonne: perTonneCost(state, u, v, i, surface, () => 1), surface };
     }
-    if (net.pinnedEdges.has(key)) return { build: Infinity, perTonne: Infinity, surface: surface ?? 'trail' };
+    if (net.pinnedEdges.has(key)) {
+      return { existing: false, build: Infinity, searchBuild: Infinity, perTonne: Infinity, surface: surface ?? 'trail' };
+    }
+    // An existing road below `tier`: the decision pays the full build cost, but the search counts
+    // only what the higher tier adds, so a line follows the old road rather than running beside it
+    // (fix round 1, rule 2).
+    const onRoad = surface !== undefined && surface !== 'trail';
+    const full = buildCost(state, u, v, i, tier, riverThreshold);
     return {
-      build: buildCost(state, u, v, i, tier, riverThreshold),
+      existing: onRoad,
+      build: full,
+      searchBuild: onRoad ? Math.max(0, full - buildCost(state, u, v, i, surface, riverThreshold)) : full,
       perTonne: perTonneCost(state, u, v, i, tier, () => 1),
       surface: tier,
     };
@@ -411,7 +627,11 @@ export function findUpgradeLine(
   }
 
   const current = linkCurrentCost(state, net, link, riverThreshold);
-  const statusQuo = W * current.perTonne;
+  // Traffic can already take the cheapest way between the ends over the network, not only the link.
+  const statusQuo =
+    W * Math.min(current.perTonne, networkPerTonne(state, net, start, goal, riverThreshold, current.perTonne));
+  // Not cached: rescale and rotate remap a state's cells in place.
+  const settlementCells = new Set(state.settlements.map((s) => s.cellId));
   const found = findMeshPath(
     state,
     start,
@@ -419,25 +639,36 @@ export function findUpgradeLine(
     net.roadGraph,
     (u, v, i) => {
       const e = onLine(u, v, i);
-      return e.build + W * e.perTonne;
+      // Search objective only: existing road counts at REUSE_TRAVEL_SHARE, and a step into a town on
+      // the way at SETTLEMENT_PULL_SHARE. Both lower the cost, so the maxCost prune stays sound.
+      const cost = e.searchBuild + W * e.perTonne * (e.existing ? REUSE_TRAVEL_SHARE : 1);
+      return v !== goal && settlementCells.has(v) ? cost * SETTLEMENT_PULL_SHARE : cost;
     },
     {
-      minCostPerMeter: cheapestPerKm / 1000,
+      minCostPerMeter: (cheapestPerKm * REUSE_TRAVEL_SHARE * SETTLEMENT_PULL_SHARE) / 1000,
       maxRawMeters: UPGRADE_SEARCH_BOUND_RATIO * current.lengthKm * 1000,
       maxCost: force ? Infinity : statusQuo * (1 + 1e-9),
       scratch: scratchFor(state),
     },
   );
   if (!found) return null;
+  const path = throughTownsOnTheWay(
+    state,
+    net,
+    found.path,
+    settlementCells,
+    (u, v, i) => Number.isFinite(onLine(u, v, i).build),
+    () => tier,
+  ).path;
 
   const ends = endPolities(state, link);
   const builtEdges: Array<[number, number]> = [];
   const buildCostByPolity = new Map<number, number>();
   const surfaces: RoadSurface[] = [];
   let travel = 0;
-  for (let k = 0; k < found.path.length - 1; k++) {
-    const u = found.path[k]!;
-    const v = found.path[k + 1]!;
+  for (let k = 0; k < path.length - 1; k++) {
+    const u = path[k]!;
+    const v = path[k + 1]!;
     const e = onLine(u, v, halfEdgeIndex(state, u, v));
     travel += W * e.perTonne;
     surfaces.push(e.surface);
@@ -449,7 +680,7 @@ export function findUpgradeLine(
   travel += W * surfaceChangesPerTonne(surfaces);
 
   return {
-    cells: found.path,
+    cells: path,
     builtEdges,
     candidate: {
       linkId: link.id,
@@ -464,8 +695,38 @@ export function findUpgradeLine(
 }
 
 /**
+ * Road keeps its surface only while a link that needs it uses it: each edge in `keys` falls to the best
+ * of the lowest surfaces of the links whose lines use it (trail when none does), never rising. A
+ * shared stretch carries the best tier of the links using it, and nothing more.
+ */
+function settleSurfaces(net: LandNetwork, keys: Iterable<string>): void {
+  const wanted = new Map<string, number>();
+  for (const key of keys) if (!net.pinnedEdges.has(key)) wanted.set(key, 0);
+  if (wanted.size === 0) return;
+  for (const link of net.links) {
+    let lowest = 2;
+    let touches = false;
+    for (let k = 0; k < link.cells.length - 1; k++) {
+      const key = roadEdgeKey(link.cells[k]!, link.cells[k + 1]!);
+      lowest = Math.min(lowest, SURFACE_RANK[net.surfaceOfEdge.get(key) ?? 'trail']);
+      if (wanted.has(key)) touches = true;
+    }
+    if (!touches) continue;
+    for (let k = 0; k < link.cells.length - 1; k++) {
+      const key = roadEdgeKey(link.cells[k]!, link.cells[k + 1]!);
+      if (wanted.has(key) && lowest > wanted.get(key)!) wanted.set(key, lowest);
+    }
+  }
+  const RANKED: RoadSurface[] = ['trail', 'unpaved-road', 'paved-road'];
+  for (const [key, rank] of wanted) {
+    if (SURFACE_RANK[net.surfaceOfEdge.get(key) ?? 'trail'] > rank) net.surfaceOfEdge.set(key, RANKED[rank]!);
+  }
+}
+
+/**
  * §6.6 steps 3–4: add the line, raise every edge of it below `tier` to `tier` (pinned edges never
- * change; a line never holds a pinned edge below `tier`), and move the link onto it.
+ * change; a line never holds a pinned edge below `tier`), and move the link onto it. Road on the old
+ * line falls back to what the links still using it need (`settleSurfaces`).
  */
 function applyUpgradeLine(
   net: LandNetwork,
@@ -479,7 +740,11 @@ function applyUpgradeLine(
     if (net.pinnedEdges.has(key)) continue;
     if (SURFACE_RANK[net.surfaceOfEdge.get(key) ?? 'trail'] < SURFACE_RANK[tier]) net.surfaceOfEdge.set(key, tier);
   }
+  const old = link.cells;
   link.cells = line.cells.slice();
+  // Road a reroute leaves behind gets upkeep only from links that still need it (build costs are
+  // yearly build + upkeep), so it never stands beside its replacement.
+  settleSurfaces(net, old.slice(1).map((c, k) => roadEdgeKey(old[k]!, c)));
 }
 
 // ---------------------------------------------------------------------------
@@ -567,15 +832,73 @@ function linkTraffic(
 }
 
 export interface CartStepResult {
-  /** Decisions in search order (heaviest link first, ties by link id). */
+  /** Decisions in the order they were made (best benefit per cost first). */
   decisions: UpgradeDecision[];
   searches: number;
 }
 
+/** Benefit per unit of build cost of a candidate (Infinity for a free line that saves anything). */
+function benefitPerCost(c: UpgradeCandidate): number {
+  let cost = 0;
+  for (const v of c.buildCostByPolity.values()) cost += v;
+  const benefit = c.statusQuoCost - c.newTravelCost;
+  return cost > 0 ? benefit / cost : benefit > 0 ? Number.POSITIVE_INFINITY : 0;
+}
+
+type UpgradeLine = NonNullable<ReturnType<typeof findUpgradeLine>>;
+
+/**
+ * Lazy greedy order (fix round 1, rule 3): repeatedly take the eligible candidate with the highest
+ * benefit per cost (ties by link id). If the network has changed since it was searched, search it
+ * again first, and decide it only if it still ranks first; otherwise put it back with its new ratio.
+ * `decide` returns true when it built the line. Each link is decided at most once per call.
+ */
+function greedyUpgrades(
+  state: WorldState,
+  net: LandNetwork,
+  first: ReadonlyArray<{ link: LandLink; w: number; line: UpgradeLine }>,
+  tier: 'unpaved-road' | 'paved-road',
+  riverThreshold: number,
+  eligible: (link: LandLink) => boolean,
+  decide: (link: LandLink, line: UpgradeLine) => boolean,
+): number {
+  let version = 0;
+  let searches = 0;
+  const pool = first.map((c) => ({ ...c, ratio: benefitPerCost(c.line.candidate), version: 0 }));
+  const better = (x: (typeof pool)[number], y: (typeof pool)[number]): boolean =>
+    x.ratio > y.ratio || (x.ratio === y.ratio && x.link.id < y.link.id);
+  for (;;) {
+    let bestIdx = -1;
+    for (let k = 0; k < pool.length; k++) {
+      if (!eligible(pool[k]!.link)) continue;
+      if (bestIdx < 0 || better(pool[k]!, pool[bestIdx]!)) bestIdx = k;
+    }
+    if (bestIdx < 0) break;
+    const c = pool[bestIdx]!;
+    if (c.version !== version) {
+      searches++;
+      const line = findUpgradeLine(state, net, c.link, tier, c.w, riverThreshold);
+      if (!line) {
+        pool.splice(bestIdx, 1);
+        continue;
+      }
+      c.line = line;
+      c.ratio = benefitPerCost(line.candidate);
+      c.version = version;
+      // Still first among the eligible? Otherwise look again.
+      if (pool.some((o) => o !== c && eligible(o.link) && better(o, c))) continue;
+    }
+    pool.splice(bestIdx, 1);
+    if (decide(c.link, c.line)) version++;
+  }
+  return searches;
+}
+
 /**
  * One pass's cart-road step (§6.6). Every link with weight that is not yet cart road or better
- * throughout is searched, heaviest first (ties by id); the decision is one yes/no for the whole link,
- * and a line that pays is applied at once, so later searches see it.
+ * throughout gets a first-look line; candidates are then decided in lazy greedy order of benefit per
+ * cost (`greedyUpgrades`), each one yes/no for the whole link, and a line that pays is applied at
+ * once, so later candidates see it.
  */
 export function runCartStep(
   state: WorldState,
@@ -583,28 +906,30 @@ export function runCartStep(
   weightByLink: ReadonlyMap<number, number>,
   riverThreshold: number,
 ): CartStepResult {
-  const order = [...net.links]
-    .map((link) => ({ link, w: weightByLink.get(link.id) ?? 0 }))
-    .filter(({ w }) => w > 0)
-    .sort((a, b) => b.w - a.w || a.link.id - b.link.id);
-  const decisions: UpgradeDecision[] = [];
+  const links = [...net.links].sort((a, b) => a.id - b.id);
   let searches = 0;
-  for (const { link, w } of order) {
-    if (linkIsAtLeast(net, link, 'unpaved-road')) continue;
+  const first: Array<{ link: LandLink; w: number; line: UpgradeLine }> = [];
+  for (const link of links) {
+    const w = weightByLink.get(link.id) ?? 0;
+    if (!(w > 0) || linkIsAtLeast(net, link, 'unpaved-road')) continue;
     searches++;
     const line = findUpgradeLine(state, net, link, 'unpaved-road', w, riverThreshold);
-    if (!line) continue;
+    if (line) first.push({ link, w, line });
+  }
+  const decisions: UpgradeDecision[] = [];
+  searches += greedyUpgrades(state, net, first, 'unpaved-road', riverThreshold, () => true, (link, line) => {
     const d = decideCartUpgrades([line.candidate])[0]!;
     decisions.push(d);
     if (d.built) applyUpgradeLine(net, link, line, 'unpaved-road');
-  }
+    return d.built;
+  });
   return { decisions, searches };
 }
 
 export interface PavedStepResult {
-  /** Decisions in funding order. */
+  /** Decisions in the order they were made. */
   decisions: UpgradeDecision[];
-  /** First-look candidates, in link id order, from which the funding order was taken. */
+  /** First-look candidates, in link id order. */
   firstLook: UpgradeCandidate[];
   searches: number;
 }
@@ -623,14 +948,13 @@ function onPavedRoad(net: LandNetwork, cell: number): boolean {
 }
 
 /**
- * One pass's paved step (§6.6, rulings 2–3, rework D). Each polity may spend `budgets` (this pass's
- * `pavingBudgets`) minus what `committed` says it has already spent on paving earlier in the run,
- * never below 0. Every weighted link not yet paved throughout gets a first-look line; the candidates
- * are funded in `pavedFundingOrder`, but a link may be paved only while one of its end settlements is
- * a capital or provincial seat or already on a paved road (paving grows outward from the state's
- * seats). After each link is paved the order is scanned again from the top, so links it made eligible
- * are funded in the same pass. Each candidate is re-searched against the network as it now stands and
- * decided alone; built lines are applied to `net` and what each polity paid is added to `committed`.
+ * One pass's paved step (§6.6, rulings 2–3, rework D, fix round 1). Each polity may spend `budgets`
+ * (this pass's `pavingBudgets`) minus what `committed` says it has already spent on paving earlier in
+ * the run, never below 0. Every weighted link not yet paved throughout gets a first-look line. The
+ * candidates are decided in lazy greedy order of benefit per cost (`greedyUpgrades`), but a link may
+ * be paved only while one of its end settlements is a capital or provincial seat or already on a
+ * paved road (paving grows outward from the state's seats), so later links see the trunks paved
+ * first. Built lines are applied to `net` and what each polity paid is added to `committed`.
  */
 export function runPavedStep(
   state: WorldState,
@@ -643,18 +967,18 @@ export function runPavedStep(
   const available = new Map<number, number>();
   for (const [id, v] of budgets) available.set(id, Math.max(0, v - (committed.get(id) ?? 0)));
   const links = [...net.links].sort((a, b) => a.id - b.id);
-  const linkById = new Map(links.map((l) => [l.id, l]));
   const settlementById = new Map(state.settlements.map((s) => [s.id, s]));
   let searches = 0;
 
-  const firstLook: UpgradeCandidate[] = [];
+  const first: Array<{ link: LandLink; w: number; line: UpgradeLine }> = [];
   for (const link of links) {
     const w = weightByLink.get(link.id) ?? 0;
     if (!(w > 0) || linkIsAtLeast(net, link, 'paved-road')) continue;
     searches++;
     const line = findUpgradeLine(state, net, link, 'paved-road', w, riverThreshold);
-    if (line) firstLook.push(line.candidate);
+    if (line) first.push({ link, w, line });
   }
+  const firstLook = first.map((c) => c.line.candidate);
 
   const eligible = (link: LandLink): boolean => {
     for (const id of [link.fromSettlementId, link.toSettlementId]) {
@@ -665,25 +989,265 @@ export function runPavedStep(
   };
 
   const decisions: UpgradeDecision[] = [];
-  const order = pavedFundingOrder(firstLook);
-  const tried = new Uint8Array(firstLook.length);
-  for (;;) {
-    const i = order.find((j) => !tried[j] && eligible(linkById.get(firstLook[j]!.linkId)!));
-    if (i === undefined) break;
-    tried[i] = 1;
-    const link = linkById.get(firstLook[i]!.linkId)!;
-    searches++;
-    const line = findUpgradeLine(state, net, link, 'paved-road', weightByLink.get(link.id)!, riverThreshold);
-    if (!line) continue;
+  searches += greedyUpgrades(state, net, first, 'paved-road', riverThreshold, eligible, (link, line) => {
     const d = decidePavedUpgrades([line.candidate], available)[0]!;
     decisions.push(d);
-    if (!d.built) continue;
+    if (!d.built) return false;
     applyUpgradeLine(net, link, line, 'paved-road');
     for (const [polity, cost] of d.paidByPolity ?? d.buildCostByPolity) {
       committed.set(polity, (committed.get(polity) ?? 0) + cost);
     }
-  }
+    return true;
+  });
   return { decisions, firstLook, searches };
+}
+
+/** The path with every loop cut out: from the first visit of a cell straight on from its last visit. */
+function withoutLoops(path: readonly number[]): number[] {
+  const out: number[] = [];
+  const at = new Map<number, number>();
+  for (const c of path) {
+    const seen = at.get(c);
+    if (seen !== undefined) {
+      for (const dropped of out.splice(seen + 1)) at.delete(dropped);
+      continue;
+    }
+    at.set(c, out.length);
+    out.push(c);
+  }
+  return out;
+}
+
+/**
+ * Fix round 1, rule 1 after the fact: a later line can make a stretch of an earlier one redundant.
+ * Link lines are cut at settlement cells and where the surface or the lowest-id link using an edge
+ * changes (as emitted routes are). A road stretch whose ends are joined by other road of its surface or better no longer than
+ * REDUNDANT_DETOUR_RATIO times the stretch is given up: every link running all of it moves onto the
+ * other road and what no link uses any more goes back to trail (no one pays its upkeep). The other road may include cart road
+ * that can be raised to the stretch's surface; it is raised (paving the existing road instead of
+ * keeping a parallel one; this is not charged to any budget). Repeats until nothing changes.
+ * Returns the number of stretches given up.
+ */
+export function consolidateRedundantRoads(state: WorldState, net: LandNetwork, riverThreshold: number): number {
+  const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
+  const settlementCells = new Set(state.settlements.map((s) => s.cellId));
+  const km = (u: number, v: number): number => dist[halfEdgeIndex(state, u, v)]! / 1000;
+  let removed = 0;
+  for (let changed = true; changed; ) {
+    changed = false;
+    // Edges on some link line, their users, and each cell's degree over them.
+    const usersOf = new Map<string, Set<number>>();
+    for (const link of net.links) {
+      for (let k = 0; k < link.cells.length - 1; k++) {
+        const u = link.cells[k]!;
+        const v = link.cells[k + 1]!;
+        const key = roadEdgeKey(u, v);
+        (usersOf.get(key) ?? usersOf.set(key, new Set()).get(key)!).add(link.id);
+      }
+    }
+    const linkById = new Map(net.links.map((l) => [l.id, l]));
+    for (const link of [...net.links].sort((x, y) => x.id - y.id)) {
+      const cells = link.cells;
+      const userKey = (k: number): string => {
+        const key = roadEdgeKey(cells[k]!, cells[k + 1]!);
+        return `${net.surfaceOfEdge.get(key) ?? 'trail'}|${Math.min(...usersOf.get(key)!)}`;
+      };
+      const isBreak = (k: number): boolean =>
+        k === 0 ||
+        k === cells.length - 1 ||
+        settlementCells.has(cells[k]!) ||
+        userKey(k - 1) !== userKey(k);
+      let start = 0;
+      for (let k = 1; k < cells.length && !changed; k++) {
+        if (!isBreak(k)) continue;
+        const a = start;
+        start = k;
+        const stretch = cells.slice(a, k + 1);
+        const keys = stretch.slice(1).map((c, j) => roadEdgeKey(stretch[j]!, c));
+        const surface = net.surfaceOfEdge.get(keys[0]!) ?? 'trail';
+        if (surface === 'trail') continue;
+        if (keys.some((key) => net.pinnedEdges.has(key))) continue;
+        let len = 0;
+        for (let j = 0; j < stretch.length - 1; j++) len += km(stretch[j]!, stretch[j + 1]!);
+        const own = new Set(keys);
+        const from = stretch[0]!;
+        const to = stretch[stretch.length - 1]!;
+        if (from === to) continue;
+        const limit = REDUNDANT_DETOUR_RATIO * len * (1 + 1e-12);
+        const best = new Map<number, number>([[from, 0]]);
+        const prev = new Map<number, number>();
+        const heap = new MinHeap();
+        heap.push(from, 0);
+        let reached = false;
+        while (heap.size > 0) {
+          const { id: c, key } = heap.pop()!;
+          if (key > best.get(c)!) continue;
+          if (c === to) {
+            reached = true;
+            break;
+          }
+          for (const nb of net.roadGraph.nodeNeighbors.get(c) ?? []) {
+            const ek = roadEdgeKey(c, nb);
+            const sf = net.surfaceOfEdge.get(ek) ?? 'trail';
+            if (own.has(ek) || sf === 'trail' || net.pinnedEdges.has(ek)) continue;
+            // Cart road may stand in for a paved stretch if it could be paved: the links move onto it
+            // and it is paved (not charged: it replaces a road the state already keeps).
+            if (SURFACE_RANK[sf] < SURFACE_RANK[surface]) {
+              if (!Number.isFinite(buildCost(state, c, nb, halfEdgeIndex(state, c, nb), surface, riverThreshold))) continue;
+            }
+            const d = key + km(c, nb);
+            if (d > limit || d >= (best.get(nb) ?? Infinity)) continue;
+            best.set(nb, d);
+            prev.set(nb, c);
+            heap.push(nb, d);
+          }
+        }
+        if (!reached) continue;
+        const alt = [to];
+        while (alt[alt.length - 1] !== from) alt.push(prev.get(alt[alt.length - 1]!)!);
+        alt.reverse();
+        // Rule 2 comes first: never move a line onto road that passes next to a town without entering it.
+        const onAlt = new Set(alt);
+        const skirts = alt.slice(1, -1).some((c) => {
+          for (let q = state.mesh.cellNeighborOffsets[c]!; q < state.mesh.cellNeighborOffsets[c + 1]!; q++) {
+            const nb = state.mesh.cellNeighborIds[q]!;
+            if (settlementCells.has(nb) && !onAlt.has(nb)) return true;
+          }
+          return false;
+        });
+        if (skirts) continue;
+        /** True when `town` has an edge of the stretch's surface or better used by a link other than `except` (and not in the stretch). */
+        const spurStays = (town: number, except: number): boolean => {
+          for (const nb of net.roadGraph.nodeNeighbors.get(town) ?? []) {
+            const ek = roadEdgeKey(town, nb);
+            if (own.has(ek) || SURFACE_RANK[net.surfaceOfEdge.get(ek) ?? 'trail'] < SURFACE_RANK[surface]) continue;
+            const users = usersOf.get(ek);
+            if (users && [...users].some((id) => id !== except)) return true;
+          }
+          return false;
+        };
+        const allPaved = (line: readonly number[]): boolean =>
+          line.slice(1).every((c, q) => {
+            const ek = roadEdgeKey(line[q]!, c);
+            return (own.has(ek) ? surface : surfaceOf(net, line[q]!, c)) === 'paved-road' || (alt.includes(line[q]!) && alt.includes(c) && surface === 'paved-road');
+          });
+        const passesNext = (line: readonly number[], town: number): boolean =>
+          line.slice(1, -1).some((c) => meshStep(state, c, town) >= 0);
+        // Every link running a whole stretch moves onto the other road. A line that would then visit
+        // a cell twice drops the loop between the two visits, so it stays a simple path.
+        const planMoves = (
+          give: readonly number[],
+          take: readonly number[],
+        ): Array<{ user: LandLink; cells: number[] }> | null => {
+          const giveKeys = give.slice(1).map((c, q) => roadEdgeKey(give[q]!, c));
+          const users = usersOf.get(giveKeys[0]!);
+          if (!users) return null;
+          const whole = [...users].filter((id) => giveKeys.every((key) => usersOf.get(key)?.has(id)));
+          if (whole.length === 0) return null;
+          const out: Array<{ user: LandLink; cells: number[] }> = [];
+          for (const id of whole.sort((x, y) => x - y)) {
+            const user = linkById.get(id)!;
+            const i = user.cells.indexOf(give[0]!);
+            const j = user.cells.indexOf(give[give.length - 1]!);
+            if (i < 0 || j < 0 || Math.abs(i - j) !== give.length - 1) return null;
+            const lo = Math.min(i, j);
+            const hi = Math.max(i, j);
+            const middle = i < j ? take : [...take].reverse();
+            const moved = withoutLoops([...user.cells.slice(0, lo), ...middle, ...user.cells.slice(hi + 1)]);
+            // A line keeps every town it went through (rule 2), unless the town stays on road by a
+            // spur another link still uses and the moved line does not then pass next to it paved.
+            const kept = new Set(moved);
+            const dropped = user.cells.filter((c) => settlementCells.has(c) && !kept.has(c));
+            if (dropped.some((town) => !spurStays(town, user.id) || (allPaved(moved) && passesNext(moved, town)))) return null;
+            out.push({ user, cells: moved });
+          }
+          return out;
+        };
+        let moves = planMoves(stretch, alt);
+        let take: readonly number[] = alt;
+        let give: readonly string[] = keys;
+        if (!moves) {
+          // The stretch goes through a town the other road skirts: keep the stretch and give up the
+          // other road instead, when it is one stretch of the same surface run by whole links.
+          const altKeys = alt.slice(1).map((c, q) => roadEdgeKey(alt[q]!, c));
+          const sameSurface = altKeys.every((key) => net.surfaceOfEdge.get(key) === surface && !net.pinnedEdges.has(key));
+          const reverse = sameSurface ? planMoves(alt, stretch) : null;
+          if (!reverse) continue;
+          moves = reverse;
+          take = stretch;
+          give = altKeys;
+        }
+        for (let q = 0; q < take.length - 1; q++) {
+          const ek = roadEdgeKey(take[q]!, take[q + 1]!);
+          if (SURFACE_RANK[net.surfaceOfEdge.get(ek) ?? 'trail'] < SURFACE_RANK[surface]) net.surfaceOfEdge.set(ek, surface);
+        }
+        const before = new Set<string>(give);
+        for (const m of moves) {
+          for (let q = 0; q < m.user.cells.length - 1; q++) before.add(roadEdgeKey(m.user.cells[q]!, m.user.cells[q + 1]!));
+          m.user.cells = m.cells;
+        }
+        settleSurfaces(net, before);
+        removed++;
+        changed = true;
+      }
+      if (changed) break;
+    }
+  }
+  return removed;
+}
+
+/**
+ * Fix round 1, rule 2 after the fact: a town that gained road after a line was built beside it. Every
+ * stretch of road on a link line is bent through the towns it passes next to (`throughTownsOnTheWay`);
+ * the new steps are raised to the lowest surface of the stretch they replace (only where that is
+ * buildable) and road no link uses any more goes back to trail. Not charged to any budget: the bends
+ * are a few cells. Returns the number of lines bent.
+ */
+export function bendLinesThroughTowns(state: WorldState, net: LandNetwork, riverThreshold: number): number {
+  const settlementCells = new Set(state.settlements.map((s) => s.cellId));
+  let bent = 0;
+  for (const link of [...net.links].sort((a, b) => a.id - b.id)) {
+    // Only stretches of road are bent; the legs take the lowest surface of the stretch they replace.
+    const windowTier = (p: readonly number[], a: number, b: number): RoadSurface | null => {
+      let t: RoadSurface = 'paved-road';
+      for (let k = a; k < b; k++) {
+        const key = roadEdgeKey(p[k]!, p[k + 1]!);
+        if (net.pinnedEdges.has(key)) return null;
+        const sf = net.surfaceOfEdge.get(key) ?? 'trail';
+        if (SURFACE_RANK[sf] < SURFACE_RANK[t]) t = sf;
+      }
+      return t === 'trail' ? null : t;
+    };
+    const { path: cells, raised } = throughTownsOnTheWay(
+      state,
+      net,
+      link.cells,
+      settlementCells,
+      (u, v, i, t) =>
+        t !== 'trail' &&
+        (SURFACE_RANK[surfaceOf(net, u, v)] >= SURFACE_RANK[t] || Number.isFinite(buildCost(state, u, v, i, t, riverThreshold))),
+      windowTier,
+    );
+    if (raised.size === 0) continue;
+    const before = link.cells;
+    net.roadGraph.addPath(cells);
+    for (const [key, t] of raised) {
+      if (SURFACE_RANK[net.surfaceOfEdge.get(key) ?? 'trail'] < SURFACE_RANK[t]) net.surfaceOfEdge.set(key, t);
+    }
+    link.cells = cells;
+    settleSurfaces(net, before.slice(1).map((c, k) => roadEdgeKey(before[k]!, c)));
+    bent++;
+  }
+  return bent;
+}
+
+/** Bends lines through towns and gives up redundant stretches, alternately, until neither changes anything (at most 8 rounds). */
+export function tidyRoads(state: WorldState, net: LandNetwork, riverThreshold: number): void {
+  for (let round = 0; round < 8; round++) {
+    const bent = bendLinesThroughTowns(state, net, riverThreshold);
+    const removed = consolidateRedundantRoads(state, net, riverThreshold);
+    if (bent + removed === 0) return;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -798,7 +1362,7 @@ export function buildPostRoads(
     for (let c = b.cellId; c !== a.cellId; c = via.get(c)!.from) path.push(via.get(c)!.link);
     path.reverse();
     for (const link of path) {
-      if (linkIsAtLeast(net, link, 'unpaved-road')) continue;
+      if (linkIsAtLeast(net, link, 'unpaved-road') || endsJoinedByRoad(state, net, link, 'unpaved-road')) continue;
       const w = Math.max(1, weightByLink.get(link.id) ?? 0);
       const line = findUpgradeLine(state, net, link, 'unpaved-road', w, riverThreshold, true);
       if (!line) {
@@ -912,6 +1476,8 @@ export function runRoadEconomy(
       decisions.push(...paved.decisions);
     }
 
+    tidyRoads(state, net, riverThreshold);
+
     // Growth from the throughput of the post-cart assignment; next pass's workshop inputs.
     const nextPopulation = new Map<number, number>();
     const nextProsperity = new Map<number, number>();
@@ -946,6 +1512,7 @@ export function runRoadEconomy(
 
   // The post road between bordering capitals, then the final assignment over the final surfaces.
   const postRoads = buildPostRoads(state, net, lanes, lastCartWeight, riverThreshold);
+  tidyRoads(state, net, riverThreshold);
   const transport = transportFor();
   const assignment = assignTraffic(transport.graph, pairs);
   const edgeTraffic = new Map<string, TrafficByClass>();

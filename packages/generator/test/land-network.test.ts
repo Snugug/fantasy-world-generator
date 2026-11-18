@@ -42,6 +42,7 @@ import {
   TRADE_GROWTH_CAP,
   UPGRADE_SEARCH_BOUND_RATIO,
   buildPostRoads,
+  endsJoinedByRoad,
   findUpgradeLine,
   runCartStep,
   runPavedStep,
@@ -49,6 +50,7 @@ import {
   type RoadEconomyResult,
   type WaterLane,
 } from '../src/road-economy.js';
+import { MinHeap } from '../src/min-heap.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
 import { hashWorldState } from './helpers/hash-world.js';
 
@@ -1088,6 +1090,98 @@ describe('paving grows outward from the seats (rework D)', () => {
   }, 300_000);
 });
 
+describe('no duplicate roads (fix round 1)', () => {
+  const W = 1_000_000;
+  const pave = (state: WorldState, net: LandNetwork, weights: Map<number, number>) =>
+    runPavedStep(state, net, weights, new Map([[1, 1e15]]), new Map(), 1e9);
+  const pavedKeys = (net: LandNetwork) => new Set([...net.surfaceOfEdge].filter(([, sf]) => sf === 'paved-road').map(([k]) => k));
+
+  it('rule 1: a link whose ends are already joined by paved road within the detour is not paved; its traffic rides that road', () => {
+    // A and C with B a little off the straight line between them: A–B–C is under 75% longer than A–C.
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.5, 0.56],
+      [0.8, 0.5],
+    ]);
+    const ab = addTrailLink(state, net, 0, 1);
+    const bc = addTrailLink(state, net, 1, 2);
+    pave(state, net, new Map([[ab.id, W], [bc.id, W]]));
+    expect(surfacesOn(net, ab.cells).every((sf) => sf === 'paved-road')).toBe(true);
+    expect(surfacesOn(net, bc.cells).every((sf) => sf === 'paved-road')).toBe(true);
+    // A direct trail from A to C that keeps off the road through B.
+    const road = new Set([...edgeKeysOf(ab.cells), ...edgeKeysOf(bc.cells)]);
+    const direct = findMeshPath(
+      state,
+      state.settlements[0]!.cellId,
+      state.settlements[2]!.cellId,
+      net.roadGraph,
+      (u, v, i) => (road.has(roadEdgeKey(u, v)) || v === state.settlements[1]!.cellId ? Infinity : halfEdgeMeters(state, i)),
+      { minCostPerMeter: 1 },
+    )!;
+    net.roadGraph.addPath(direct.path);
+    for (const k of edgeKeysOf(direct.path)) if (!net.surfaceOfEdge.has(k)) net.surfaceOfEdge.set(k, 'trail');
+    const ac: LandLink = { id: net.links.length, fromSettlementId: 0, toSettlementId: 2, cells: direct.path };
+    net.links.push(ac);
+    // Precondition: the direct link is its own line, not the road through B.
+    expect(ac.cells).not.toContain(state.settlements[1]!.cellId);
+    expect(endsJoinedByRoad(state, net, ac, 'paved-road')).toBe(true);
+    expect(findUpgradeLine(state, net, ac, 'paved-road', 10 * W, 1e9)).toBeNull();
+    const before = pavedKeys(net);
+    pave(state, net, new Map([[ac.id, 10 * W]]));
+    expect(pavedKeys(net)).toEqual(before);
+  }, 300_000);
+
+  it('rule 2: a line takes existing road of its tier for a small detour and goes through a town it passes', () => {
+    // An existing paved road runs from A to B; C lies just beyond B, a little off the line A–B.
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.55, 0.5],
+      [0.75, 0.53],
+    ]);
+    const ab = addTrailLink(state, net, 0, 1);
+    pave(state, net, new Map([[ab.id, W]]));
+    const roadAB = new Set(edgeKeysOf(ab.cells));
+    // A trail from A to C that does not use the road.
+    const { mesh } = state;
+    const a = state.settlements[0]!.cellId;
+    const c = state.settlements[2]!.cellId;
+    const trail = findMeshPath(state, a, c, net.roadGraph, (u, v, i) => (roadAB.has(roadEdgeKey(u, v)) ? Infinity : halfEdgeMeters(state, i)), {
+      minCostPerMeter: 1,
+    })!;
+    net.roadGraph.addPath(trail.path);
+    for (const k of edgeKeysOf(trail.path)) if (!net.surfaceOfEdge.has(k)) net.surfaceOfEdge.set(k, 'trail');
+    const ac: LandLink = { id: net.links.length, fromSettlementId: 0, toSettlementId: 2, cells: trail.path };
+    net.links.push(ac);
+    expect(mesh.cellCount).toBeGreaterThan(0);
+    const line = findUpgradeLine(state, net, ac, 'paved-road', W, 1e9)!;
+    expect(line).not.toBeNull();
+    const lineKeys = new Set(edgeKeysOf(line.cells));
+    // Most of the existing road is reused, and the line goes through B rather than past it.
+    const reused = [...roadAB].filter((k) => lineKeys.has(k)).length;
+    expect(reused / roadAB.size).toBeGreaterThan(0.8);
+    expect(line.cells).toContain(state.settlements[1]!.cellId);
+  }, 300_000);
+
+  it('rule 3: trunks are decided first, so a later link sees them and is not duplicated, whatever the link ids', () => {
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.5, 0.56],
+      [0.8, 0.5],
+    ]);
+    // The direct link A–C comes first by id and carries less than the two links through B.
+    const ac = addTrailLink(state, net, 0, 2);
+    const ab = addTrailLink(state, net, 0, 1);
+    const bc = addTrailLink(state, net, 1, 2);
+    const step = pave(state, net, new Map([[ac.id, W], [ab.id, 3 * W], [bc.id, 3 * W]]));
+    expect(step.decisions.filter((d) => d.built).map((d) => d.linkId).sort()).toEqual([ab.id, bc.id].sort());
+    expect(surfacesOn(net, ab.cells).every((sf) => sf === 'paved-road')).toBe(true);
+    expect(surfacesOn(net, bc.cells).every((sf) => sf === 'paved-road')).toBe(true);
+    // Nothing paved apart from the trunk through B.
+    const trunk = new Set([...edgeKeysOf(ab.cells), ...edgeKeysOf(bc.cells)]);
+    for (const k of pavedKeys(net)) expect(trunk.has(k), k).toBe(true);
+  }, 300_000);
+});
+
 describe('post roads between bordering capitals (rework E)', () => {
   /** Two capitals of polities 1 (west) and 2 (east) that share a border, joined by one trail link carrying nothing. */
   function capitals(ice = false) {
@@ -1140,8 +1234,8 @@ describe('post roads between bordering capitals (rework E)', () => {
  * Checks every built decision against an independent recomputation from terrain and the final
  * network: its recorded build cost equals the sum of `buildCost` over the edges it built, charged per
  * polity to the cell each edge enters (to the end settlements' polities on unclaimed land); every
- * built edge is at that tier or better in the final network; and the recorded benefit covers the
- * recomputed cost.
+ * built edge is at that tier or better in the final network unless no link that needs it uses it any
+ * more; and the recorded benefit covers the recomputed cost.
  */
 function expectBuiltDecisionsAccountFor(state: WorldState, r: RoadEconomyResult): number {
   const threshold = riverThresholdFor(state);
@@ -1158,8 +1252,15 @@ function expectBuiltDecisionsAccountFor(state: WorldState, r: RoadEconomyResult)
       const holder = state.cells.polityId[v]!;
       const payers = holder !== 0 ? [holder] : ends.length > 0 ? ends : [0];
       for (const p of payers) byPolity.set(p, (byPolity.get(p) ?? 0) + cost / payers.length);
+      // Built road stays unless every link that needed it has moved off it (fix round 1).
       const final = r.net.surfaceOfEdge.get(roadEdgeKey(u, v));
-      expect(SURFACE_RANK[final ?? 'trail'], `link ${d.linkId} edge ${u}:${v}`).toBeGreaterThanOrEqual(SURFACE_RANK[d.tier]);
+      if (SURFACE_RANK[final ?? 'trail'] < SURFACE_RANK[d.tier]) {
+        const neededBy = r.net.links.filter((l) => {
+          const keys = l.cells.slice(1).map((c, k) => roadEdgeKey(l.cells[k]!, c));
+          return keys.includes(roadEdgeKey(u, v)) && keys.every((key) => SURFACE_RANK[r.net.surfaceOfEdge.get(key) ?? 'trail'] >= SURFACE_RANK[d.tier]);
+        });
+        expect(neededBy.map((l) => l.id), `link ${d.linkId} edge ${u}:${v}`).toEqual([]);
+      }
     }
     expect([...d.buildCostByPolity.keys()].sort()).toEqual([...byPolity.keys()].sort());
     for (const [polity, cost] of byPolity) {
@@ -1210,17 +1311,22 @@ describe('land-network road economy', () => {
     expect([...r.net.surfaceOfEdge.values()]).toContain('paved-road');
   }, 600_000);
 
-  it.each(ECONOMY_WORLDS)('upgrades are never undone between passes (seed %i %s)', (seed, template) => {
+  it.each(ECONOMY_WORLDS)('road is kept only where a link needs it: each edge carries the best lowest surface of the links using it (seed %i %s)', (seed, template) => {
     const { result: r, snapshots } = economyRun(seed, template);
     expect(snapshots.length).toBe(ECONOMY_PASSES);
-    const sequence = [...snapshots, r.net.surfaceOfEdge];
-    for (let p = 1; p < sequence.length; p++) {
-      for (const [key, before] of sequence[p - 1]!) {
-        const after = sequence[p]!.get(key);
-        expect(after, key).toBeDefined();
-        expect(SURFACE_RANK[after!], key).toBeGreaterThanOrEqual(SURFACE_RANK[before]);
-      }
+    const need = new Map<string, number>();
+    for (const link of r.net.links) {
+      const keys = link.cells.slice(1).map((c, k) => roadEdgeKey(link.cells[k]!, c));
+      const lowest = Math.min(...keys.map((key) => SURFACE_RANK[r.net.surfaceOfEdge.get(key) ?? 'trail']));
+      for (const key of keys) need.set(key, Math.max(need.get(key) ?? 0, lowest));
     }
+    let roads = 0;
+    for (const [key, surface] of r.net.surfaceOfEdge) {
+      if (r.net.pinnedEdges.has(key)) continue;
+      if (surface !== 'trail') roads++;
+      expect(SURFACE_RANK[surface], key).toBe(need.get(key) ?? 0);
+    }
+    expect(roads).toBeGreaterThan(0);
   }, 600_000);
 
   it.each(ECONOMY_WORLDS)('every link still joins its settlements over the road graph (seed %i %s)', (seed, template) => {
@@ -1650,6 +1756,11 @@ describe('calibration targets on six independent worlds', () => {
     largeTownShare: Record<'manufactory' | 'guildhall', number>;
     /** Rework checks: lists of offenders, each expected empty. */
     pavedEndsLoose: string[];
+    /** Routes whose ends stay joined, within 25% of the route's length, by other road of its class. */
+    redundantPaved: string[];
+    redundantCartOrBetter: string[];
+    /** Paved link lines that pass next to a settlement on paved road without entering it. */
+    pavedSkirting: string[];
     pavedComponentsWithoutSeat: string[];
     linkSurfaceChangesOffJunction: string[];
     roadEdgesOverLimitOrOnIce: string[];
@@ -1812,6 +1923,74 @@ describe('calibration targets on six independent worlds', () => {
           linkSurfaceChangesOffJunction.push(`link ${link.id} at ${c}: ${sf(k - 1)} -> ${sf(k)}`);
         }
       }
+      // 7. No redundant road: removing a route leaves its ends unjoined by road of its class, or joined
+      // only by a path more than 25% longer than the route.
+      const edgeKm = (u: number, v: number) => dist[halfEdgeOf(state, u, v)]! / 1000;
+      const redundant = (pick: (r: (typeof landRoutes)[number]) => boolean): string[] => {
+        const chosen = landRoutes.filter(pick);
+        const adjOf = new Map<number, Array<{ to: number; km: number; route: number }>>();
+        for (const r of chosen) {
+          for (let k = 0; k < r.cellPath.length - 1; k++) {
+            const u = r.cellPath[k]!;
+            const v = r.cellPath[k + 1]!;
+            const km = edgeKm(u, v);
+            (adjOf.get(u) ?? adjOf.set(u, []).get(u)!).push({ to: v, km, route: r.id });
+            (adjOf.get(v) ?? adjOf.set(v, []).get(v)!).push({ to: u, km, route: r.id });
+          }
+        }
+        const out: string[] = [];
+        for (const r of chosen) {
+          let len = 0;
+          for (let k = 0; k < r.cellPath.length - 1; k++) len += edgeKm(r.cellPath[k]!, r.cellPath[k + 1]!);
+          const a = r.cellPath[0]!;
+          const b = r.cellPath[r.cellPath.length - 1]!;
+          if (a === b) continue;
+          const limit = 1.25 * len;
+          const d = new Map<number, number>([[a, 0]]);
+          const heap = new MinHeap();
+          heap.push(a, 0);
+          let found = Infinity;
+          while (heap.size > 0) {
+            const { id: c, key } = heap.pop()!;
+            if (key > d.get(c)! || key > limit) continue;
+            if (c === b) {
+              found = key;
+              break;
+            }
+            for (const e of adjOf.get(c) ?? []) {
+              if (e.route === r.id) continue;
+              const nd = key + e.km;
+              if (nd < (d.get(e.to) ?? Infinity) && nd <= limit) {
+                d.set(e.to, nd);
+                heap.push(e.to, nd);
+              }
+            }
+          }
+          if (found <= limit) out.push(`route ${r.id} (${r.surface}, ${Math.round(len)} km) has a ${Math.round(found)} km alternative`);
+        }
+        return out;
+      };
+      const redundantPaved = redundant((r) => r.surface === 'paved-road');
+      const redundantCartOrBetter = redundant((r) => r.surface !== 'trail');
+      // 8. A paved link line that passes next to a settlement on paved road goes through it.
+      const pavedCells = new Set<number>();
+      for (const r of pavedRoutes) for (const c of r.cellPath) pavedCells.add(c);
+      const settlementAt = new Map(state.settlements.map((x) => [x.cellId, x]));
+      const pavedSkirting: string[] = [];
+      for (const link of econ.net.links) {
+        const allPaved = link.cells.slice(1).every((c, k) => econ.net.surfaceOfEdge.get(roadEdgeKey(link.cells[k]!, c)) === 'paved-road');
+        if (!allPaved) continue;
+        const onLine = new Set(link.cells);
+        const ends = new Set([link.cells[0]!, link.cells[link.cells.length - 1]!]);
+        for (const c of link.cells) {
+          if (ends.has(c)) continue;
+          for (let i = mesh.cellNeighborOffsets[c]!; i < mesh.cellNeighborOffsets[c + 1]!; i++) {
+            const nb = mesh.cellNeighborIds[i]!;
+            const x = settlementAt.get(nb);
+            if (x && pavedCells.has(nb) && !onLine.has(nb)) pavedSkirting.push(`link ${link.id} skirts ${x.name} at ${c}`);
+          }
+        }
+      }
       // 4. No paved edge over the paved limit; no road edge touching ice.
       const iceId = BIOMES.indexOf('ice');
       const roadEdgesOverLimitOrOnIce: string[] = [];
@@ -1906,6 +2085,9 @@ describe('calibration targets on six independent worlds', () => {
         gatewaysWithCustoms: gateways.filter((x) => has(x.id, 'customs-house')).length,
         largeTownShare: { manufactory: largeShare('manufactory'), guildhall: largeShare('guildhall') },
         pavedEndsLoose,
+        redundantPaved,
+        redundantCartOrBetter,
+        pavedSkirting,
         pavedComponentsWithoutSeat,
         linkSurfaceChangesOffJunction,
         roadEdgesOverLimitOrOnIce,
@@ -1950,6 +2132,18 @@ describe('calibration targets on six independent worlds', () => {
 
   it('every paved route ends at a settlement or where another paved route passes (rework 1)', () => {
     for (const [name, s] of stats) expect(s.pavedEndsLoose, name).toEqual([]);
+  });
+
+  it('no paved route is redundant: without it its ends are unjoined by paved road or only by a path over 25% longer (fix 1)', () => {
+    for (const [name, s] of stats) expect(s.redundantPaved, name).toEqual([]);
+  });
+
+  it('no cart-or-better route is redundant in the same sense (fix 1)', () => {
+    for (const [name, s] of stats) expect(s.redundantCartOrBetter, name).toEqual([]);
+  });
+
+  it('a paved line passing next to a settlement on paved road goes through it (fix 1)', () => {
+    for (const [name, s] of stats) expect(s.pavedSkirting, name).toEqual([]);
   });
 
   it('every paved component holds at least two settlements and a capital or provincial seat (rework 2)', () => {
