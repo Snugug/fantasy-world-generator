@@ -1,10 +1,9 @@
 import {
   BIOMES,
-  haversineMeters,
-  lonLatToMercatorNormalized,
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
+import { haversineMeters, lonLatToMercatorNormalized } from './det-geo.js';
 import { MinHeap } from './min-heap.js';
 import {
   PlanarRoadGraphState,

@@ -1,4 +1,6 @@
-import { haversineMeters, type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { haversineMeters } from './det-geo.js';
+import { detCos } from './det-math.js';
 import { buildTrailWeb } from './land-network.js';
 import { applyWaterLaneTraffic, emitLandRoutes, recordRoadEconomy } from './land-routes.js';
 import { MinHeap } from './min-heap.js';
@@ -371,8 +373,8 @@ function findSeaPath(
   const { gScore, rawMeters, cameFrom, closed, stamp } = activeScratch;
 
   const cosMinLat = Math.min(
-    Math.cos(fromSettlement.lat * DEG_TO_RAD),
-    Math.cos(toSettlement.lat * DEG_TO_RAD),
+    detCos(fromSettlement.lat * DEG_TO_RAD),
+    detCos(toSettlement.lat * DEG_TO_RAD),
   );
   const heuristicFactor = DEG_TO_RAD * meta.planetRadiusMeters * 0.9 * 0.10;
 

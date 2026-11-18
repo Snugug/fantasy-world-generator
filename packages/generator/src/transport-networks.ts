@@ -1,8 +1,5 @@
 import {
   DEFAULT_TRANSPORT_TECH,
-  haversineMeters,
-  lonLatToMercatorNormalized,
-  mercatorNormalizedToLonLat,
   type GeoBounds,
   type Polity,
   type Route,
@@ -10,6 +7,7 @@ import {
   type TransportTechParams,
   type WorldState,
 } from '@fantasy-maps/core';
+import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { roadComponents } from './land-routes.js';
 import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes } from './rail.js';
 import { computeDryLandComponents, riverThresholdFor, roadEdgeKey } from './road-graph.js';

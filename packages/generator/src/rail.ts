@@ -1,12 +1,11 @@
 import {
   BIOMES,
-  haversineMeters,
-  lonLatToMercatorNormalized,
-  mercatorNormalizedToLonLat,
   type Route,
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
+import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
+import { detAcos, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
 import { scoreCellHabitability } from './polities.js';
 import { bulkExporterIds } from './bulk-exporters.js';
@@ -45,14 +44,14 @@ export const RAILWAY_ENGINEERING_RULES = {
 } as const;
 
 const DEG_TO_RAD = Math.PI / 180;
-const COS_MAX_RUNNING = Math.cos(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg * DEG_TO_RAD);
-const COS_MAX_JUNCTION = Math.cos(
+const COS_MAX_RUNNING = detCos(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg * DEG_TO_RAD);
+const COS_MAX_JUNCTION = detCos(
   RAILWAY_ENGINEERING_RULES.maxJunctionTurnoutDeflectionDeg * DEG_TO_RAD,
 );
-const COS_MIN_CAPITAL_SECTOR = Math.cos(
+const COS_MIN_CAPITAL_SECTOR = detCos(
   RAILWAY_ENGINEERING_RULES.minCapitalDivergenceDeg * DEG_TO_RAD,
 );
-const COS_MIN_STATION_SECTOR = Math.cos(
+const COS_MIN_STATION_SECTOR = detCos(
   RAILWAY_ENGINEERING_RULES.minStationDivergenceDeg * DEG_TO_RAD,
 );
 
@@ -293,7 +292,7 @@ function deflectionDeg3(
   const l2 = Math.hypot(v2x, v2y);
   if (l1 < 1e-11 || l2 < 1e-11) return 0;
   const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
-  return Math.acos(cos) / DEG_TO_RAD;
+  return detAcos(cos) / DEG_TO_RAD;
 }
 
 function mercPointDryCell(
@@ -880,7 +879,7 @@ function findEngineeredRailPath(
   const open = new MinHeap();
   const goalLon = mesh.cellLon[goalCell]!;
   const goalLat = mesh.cellLat[goalCell]!;
-  const cosGoalLat = Math.cos(goalLat * DEG_TO_RAD);
+  const cosGoalLat = detCos(goalLat * DEG_TO_RAD);
   const heuristicDegToMeters = DEG_TO_RAD * meta.planetRadiusMeters * 0.94;
   const { nodeNx, nodeNy } = railState;
   const heuristicScale =
@@ -889,7 +888,7 @@ function findEngineeredRailPath(
   const computeStepCost = (he: number, u: number, v: number, turnAngleRad: number): number => {
     const compSlope =
       rawSlope[he]! *
-      (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * Math.sin(turnAngleRad * 0.5));
+      (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * detSin(turnAngleRad * 0.5));
     const overRuling = Math.max(0, compSlope - RAILWAY_ENGINEERING_RULES.rulingGradient);
     const gradePenalty =
       1 + Math.pow(compSlope / 0.013, 2.1) + Math.pow(overRuling / 0.007, 3.2) * 0.65;
@@ -970,9 +969,9 @@ function findEngineeredRailPath(
     open.push(he, stepCost + h);
   }
 
-  const cosRelaxedRunning = Math.cos(104 * DEG_TO_RAD);
-  const cosCountrysideSharedMax = Math.cos(94 * DEG_TO_RAD);
-  const cosNearStationHijack = Math.cos(54 * DEG_TO_RAD);
+  const cosRelaxedRunning = detCos(104 * DEG_TO_RAD);
+  const cosCountrysideSharedMax = detCos(94 * DEG_TO_RAD);
+  const cosNearStationHijack = detCos(54 * DEG_TO_RAD);
 
   while (open.size > 0) {
     const top = open.pop()!;
@@ -1080,7 +1079,7 @@ function findEngineeredRailPath(
       }
       if (railState.wouldCrossExisting(heOut, cur, nb)) continue;
 
-      const turnAngleRad = Math.acos(cosTurn);
+      const turnAngleRad = detAcos(cosTurn);
       const tentativeG = curG + computeStepCost(heOut, cur, nb, turnAngleRad);
       const bestOutG = stamp[heOut] === gen ? gScore[heOut]! : Infinity;
       if (tentativeG < bestOutG) {
@@ -1672,7 +1671,7 @@ function buildCubicTurnoutArcMercator(
     for (let s = 1; s <= steps; s++) {
       // Cosine-eased parameter clusters points near switch heels p0 (t=0) and p1 (t=1)
       // so the turnout departs and merges tangentially (< 1° heel deflection) without ever moving p0 or p1!
-      const t = s === steps ? 1 : 0.5 * (1 - Math.cos((Math.PI * s) / steps));
+      const t = s === steps ? 1 : 0.5 * (1 - detCos((Math.PI * s) / steps));
       const u = 1 - t;
       const x =
         s === steps

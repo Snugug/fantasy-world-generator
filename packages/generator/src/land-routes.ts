@@ -1,4 +1,6 @@
-import { haversineMeters, type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { haversineMeters } from './det-geo.js';
+import { detLog1p } from './det-math.js';
 import { type TrafficByClass } from './economy-trade.js';
 import { type LandNetwork, type RoadSurface } from './land-network.js';
 import { MinHeap } from './min-heap.js';
@@ -52,7 +54,7 @@ export function recordRoadEconomy(state: WorldState, result: RoadEconomyResult):
 /** log1p(tonnes) / log1p(maxTonnes), clamped to 0..1; 0 when maxTonnes is 0. */
 export function scaleTraffic(tonnes: number, maxTonnes: number): number {
   if (!(maxTonnes > 0)) return 0;
-  const v = Math.log1p(Math.max(0, tonnes)) / Math.log1p(maxTonnes);
+  const v = detLog1p(Math.max(0, tonnes)) / detLog1p(maxTonnes);
   return Math.min(1, Math.max(0, v));
 }
 

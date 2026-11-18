@@ -1,7 +1,6 @@
 import {
   BIOMES,
   createPrng,
-  offsetLonLatMeters,
   resolveSettlementScaleBand,
   resolveStyleDefaultWallTopology,
   type ArchitecturalStyle,
@@ -17,6 +16,8 @@ import {
   type WealthStratum,
   type WorldState,
 } from '@fantasy-maps/core';
+import { offsetLonLatMeters } from './det-geo.js';
+import { detCos, detSin } from './det-math.js';
 import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { generateRoutes, polylineLengthMeters } from './routes.js';
@@ -83,7 +84,7 @@ function buildSettlementBoundary(
     const angle = (i / vertices) * Math.PI * 2;
     const r = baseRadiusM * (0.86 + rngNext() * 0.28);
     controlPts.push(
-      offsetLonLatMeters(lon, lat, Math.cos(angle) * r, Math.sin(angle) * r, planetRadiusMeters),
+      offsetLonLatMeters(lon, lat, detCos(angle) * r, detSin(angle) * r, planetRadiusMeters),
     );
   }
   return sampleCentripetalCatmullRom(controlPts, 3, true);

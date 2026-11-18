@@ -1,9 +1,9 @@
 import {
-  haversineMeters,
-  lonLatToMercatorNormalized,
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
+import { haversineMeters, lonLatToMercatorNormalized } from './det-geo.js';
+import { detCos } from './det-math.js';
 import { Delaunay } from 'd3-delaunay';
 import { MinHeap } from './min-heap.js';
 import { sampleCentripetalCatmullRomSpans, type Point2D } from './spline.js';
@@ -545,7 +545,7 @@ export function computeDelaunayAndUrquhartEdges(
 
   let latSum = 0;
   for (let i = 0; i < count; i++) latSum += nodes[i]!.lat;
-  const cosLat = Math.max(0.15, Math.cos((latSum / count) * DEG_TO_RAD));
+  const cosLat = Math.max(0.15, detCos((latSum / count) * DEG_TO_RAD));
 
   const del = Delaunay.from(
     nodes,
@@ -1208,7 +1208,7 @@ export function findMeshPath(
       const tentativeG = curG + stepCost;
       const bestNbG = stamp[nb] === gen ? gScore[nb]! : Infinity;
       if (tentativeG < bestNbG) {
-        const cosUpper = Math.cos(
+        const cosUpper = detCos(
           Math.min(89.9, Math.max(Math.abs(nbLat), Math.abs(goalLat))) * DEG_TO_RAD,
         );
         const h = Math.hypot((nbLon - goalLon) * cosUpper, nbLat - goalLat) * heuristicFactor;
