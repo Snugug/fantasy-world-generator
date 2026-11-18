@@ -225,21 +225,12 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
   upgradeStationFeeders(state, routes);
 }
 
-/**
- * A settlement within this many metres of a station, along the land network, has a cart road or
- * better to it no longer than this. Mesh cells are 13 to 15 km apart, so this is two steps; the
- * research's measured average haul to a railhead was 12 to 19 km, with goods worth it hauled
- * farther, to about 30 km (its outer limit was about 64 km).
- */
-export const STATION_FEEDER_METERS = 30_000;
-
 const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
 
 /**
- * Roads answer the railway (design §10, rail rounds 3 and 4): every settlement within
- * STATION_FEEDER_METERS of a station, measured along the land network, that has no cart road or
- * better to it within that distance gets the trails on its shortest way there made cart roads,
- * each trail route on the way whole. Nothing is paved for a station.
+ * Roads answer the railway (design §10, rail round 5): from each station, the road to each of its
+ * neighbouring settlements in the road graph (every land route with the station at one end) is at
+ * least a cart road; a trail there is made one. Nothing is paved for a station.
  *
  * An upgraded route keeps its id and moves to the end of `routes`, after the rail routes: a land
  * route that comes after a rail, airship or teleportation route is a station feeder, which is how
@@ -248,78 +239,12 @@ const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 
 export function upgradeStationFeeders(state: WorldState, routes: Route[]): void {
   const stationIds = endpointsOf(routes, 'rail');
   if (stationIds.size === 0) return;
-  const { mesh, meta } = state;
-  const stepMeters = (u: number, v: number): number =>
-    haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters);
-  // Land network by cell: [neighbour cell, metres, route].
-  const next = new Map<number, Array<[number, number, Route]>>();
-  const link = (u: number, v: number, m: number, r: Route): void => {
-    let list = next.get(u);
-    if (!list) next.set(u, (list = []));
-    list.push([v, m, r]);
-  };
-  for (const r of routes) {
-    if (r.medium !== 'land') continue;
-    for (let i = 0; i + 1 < r.cellPath.length; i++) {
-      const u = r.cellPath[i]!;
-      const v = r.cellPath[i + 1]!;
-      const m = stepMeters(u, v);
-      link(u, v, m, r);
-      link(v, u, m, r);
-    }
-  }
-  const settlementAtCell = new Map<number, Settlement>();
-  for (const s of [...state.settlements].sort((a, b) => a.id - b.id)) {
-    if (!settlementAtCell.has(s.cellId)) settlementAtCell.set(s.cellId, s);
-  }
   const upgraded = new Set<Route>();
-  const stationsInOrder = [...state.settlements].filter((s) => stationIds.has(s.id)).sort((a, b) => a.id - b.id);
-  /** Cells within STATION_FEEDER_METERS of `from` along the land network (cart road or better only, if asked), nearest first. */
-  const reach = (from: number, cartOnly: boolean): { order: number[]; via: Map<number, [number, Route]> } => {
-    const meters = new Map<number, number>([[from, 0]]);
-    const via = new Map<number, [number, Route]>();
-    const done = new Set<number>();
-    const order: number[] = [];
-    for (;;) {
-      let u = -1;
-      let d = Infinity;
-      for (const [c, m] of meters) {
-        if (!done.has(c) && (m < d || (m === d && c < u))) {
-          d = m;
-          u = c;
-        }
-      }
-      if (u < 0) break;
-      done.add(u);
-      order.push(u);
-      for (const [v, m, r] of next.get(u) ?? []) {
-        if (cartOnly && r.surface === 'trail') continue;
-        const total = d + m;
-        if (total > STATION_FEEDER_METERS || (meters.get(v) ?? Infinity) <= total) continue;
-        meters.set(v, total);
-        via.set(v, [u, r]);
-      }
-    }
-    return { order, via };
-  };
-  for (const station of stationsInOrder) {
-    const all = reach(station.cellId, false);
-    let byCart = new Set(reach(station.cellId, true).order);
-    for (const c of all.order) {
-      const town = settlementAtCell.get(c);
-      if (!town || town.id === station.id || byCart.has(c)) continue;
-      let changed = false;
-      for (let at = c; at !== station.cellId; ) {
-        const [before, r] = all.via.get(at)!;
-        if (r.surface === 'trail' && !r.pinned) {
-          r.surface = 'unpaved-road';
-          upgraded.add(r);
-          changed = true;
-        }
-        at = before;
-      }
-      if (changed) byCart = new Set(reach(station.cellId, true).order);
-    }
+  for (const r of routes) {
+    if (r.medium !== 'land' || r.surface !== 'trail' || r.pinned) continue;
+    if (!stationIds.has(r.fromSettlementId) && !stationIds.has(r.toSettlementId)) continue;
+    r.surface = 'unpaved-road';
+    upgraded.add(r);
   }
   if (upgraded.size === 0) return;
   const kept = routes.filter((r) => !upgraded.has(r));
