@@ -10,7 +10,7 @@ import {
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { roadComponents } from './land-routes.js';
 import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes } from './rail.js';
-import { computeDryLandComponents, riverThresholdFor, roadEdgeKey } from './road-graph.js';
+import { computeDryLandComponents, riverThresholdFor } from './road-graph.js';
 
 /** The networks above the roads, in dependency order (design §6.9). */
 export type TransportNetwork = 'rail' | 'airship' | 'teleportation';
@@ -28,7 +28,7 @@ interface TransportContext {
   tech: TransportTechParams;
   orderedSettlements: Settlement[];
   landComp: Int32Array;
-  /** Settlement id → road component over unpaved-or-better land routes. */
+  /** Settlement id → road component over unpaved-or-better land routes (rail-off skyport rule only). */
   roadComponentOf: Map<number, number>;
   diagMeters: number;
   cityMetrics: Map<number, CityMetrics>;
@@ -204,24 +204,17 @@ function buildStraightLineCoordinates(
   return out;
 }
 
-/** Civil-engineered mainland rail (`'rail'`, surface: null), confined to road components (§6.9). */
+/** Civil-engineered mainland rail (`'rail'`, surface: null): lines through stations, independent of roads (§6.9). */
 function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportContext): void {
-  const pavedRoadEdges = new Set<string>();
-  for (const r of routes) {
-    if (r.medium !== 'land' || r.surface !== 'paved-road') continue;
-    for (let k = 0; k < r.cellPath.length - 1; k++) {
-      pavedRoadEdges.add(roadEdgeKey(r.cellPath[k]!, r.cellPath[k + 1]!));
-    }
-  }
   const pinnedRailRoutes = routes.filter((r) => r.medium === 'rail');
+  const waterPorts = new Set<number>([...endpointsOf(routes, 'sea'), ...endpointsOf(routes, 'river')]);
   const synthesizedRails = generateEngineeredRailRoutes(
     state,
     ctx.orderedSettlements,
     riverThresholdFor(state),
     ctx.nextRouteId,
     pinnedRailRoutes,
-    ctx.roadComponentOf,
-    pavedRoadEdges,
+    waterPorts,
   );
   for (const railRoute of synthesizedRails) {
     routes.push(railRoute);

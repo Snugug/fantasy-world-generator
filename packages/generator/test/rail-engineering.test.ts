@@ -88,7 +88,6 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     expect(RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier).toBeLessThanOrEqual(0.15);
     expect(RAILWAY_ENGINEERING_RULES.parallelCorridorPenalty).toBeGreaterThanOrEqual(3.0);
     expect(RAILWAY_ENGINEERING_RULES.minCapitalDivergenceDeg).toBeLessThanOrEqual(40);
-    expect(RAILWAY_ENGINEERING_RULES.maxJunctionTurnoutDeflectionDeg).toBeLessThanOrEqual(82);
     expect(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg).toBeLessThanOrEqual(100);
     expect(RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg).toBeLessThanOrEqual(14);
   });
@@ -116,9 +115,10 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
         }
       }
 
-      // 2. Station track geometry:
-      //    - If two routes share the exact same physical branch into `sid` (physical degree 1), they must overlap bit-exactly (~180°).
-      //    - If `sid` has 2 distinct physical tracks (physical degree 2 through-station), they must pass smoothly through `sid` (<= 18°).
+      // 2. Station track geometry: at a station with two tracks on opposite sides (their first track
+      //    cells at least 120° apart seen from the settlement), a train runs through and the line passes
+      //    smoothly (<= 18°). Tracks meeting at a sharper angle make a reversing station (trains stop
+      //    and reverse there, rail rework §10), which is not a through-running curve.
       const incidentBySettlement = new Map<number, typeof railRoutes>();
       for (const r of railRoutes) {
         const listA = incidentBySettlement.get(r.fromSettlementId) ?? [];
@@ -141,7 +141,16 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
             distinctNeighbors.push(nb);
           }
         }
-        if (stationPt && distinctNeighbors.length === 2) {
+        const station = world.settlements.find((x) => x.id === sid)!;
+        const firstCells = inc.map((r) => (r.fromSettlementId === sid ? r.cellPath[1]! : r.cellPath[r.cellPath.length - 2]!));
+        let opposite = false;
+        if (firstCells.length === 2) {
+          const [ca, cb] = firstCells.map((c) => lonLatToMercatorNormalized(world.mesh.cellLon[c]!, world.mesh.cellLat[c]!));
+          const o = lonLatToMercatorNormalized(station.lon, station.lat);
+          const ax = ca![0] - o[0], ay = ca![1] - o[1], bx = cb![0] - o[0], by = cb![1] - o[1];
+          opposite = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by)) <= -0.5;
+        }
+        if (stationPt && distinctNeighbors.length === 2 && opposite) {
           // Arriving from distinctNeighbors[0] -> stationPt -> departing to distinctNeighbors[1]
           const throughDefl = segmentDeflectionDeg(
             distinctNeighbors[0]!,
@@ -434,21 +443,7 @@ function settlementsWith(world: WorldState, kind: string): number[] {
 let defaultWorld: WorldState | null = null;
 const world2026 = (): WorldState => (defaultWorld ??= generateWorld({ worldSeed: 2026 }));
 
-describe('Transport technology: road-component rail, rail-gated skyports, toggles and rebuild', () => {
-  it('every rail route joins settlements in one road component', () => {
-    const w = world2026();
-    const rail = w.routes.filter((r) => r.medium === 'rail');
-    expect(rail.length).toBeGreaterThan(0);
-    const comp = roadComponents(w);
-    for (const r of rail) {
-      const a = comp.get(r.fromSettlementId);
-      const b = comp.get(r.toSettlementId);
-      expect(a, `rail ${r.id} from ${r.fromSettlementId} is on no road component`).toBeDefined();
-      expect(b, `rail ${r.id} to ${r.toSettlementId} is on no road component`).toBeDefined();
-      expect(a, `rail ${r.id} ${r.fromSettlementId}->${r.toSettlementId}`).toBe(b);
-    }
-  }, 120_000);
-
+describe('Transport technology: rail-gated skyports, toggles and rebuild', () => {
   it('every skyport settlement is a rail endpoint when rail is on', () => {
     const w = world2026();
     const skyports = settlementsWith(w, 'skyport');

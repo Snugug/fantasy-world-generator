@@ -7,25 +7,20 @@ import {
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { detAcos, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
-import { scoreCellHabitability } from './polities.js';
-import { bulkExporterIds } from './bulk-exporters.js';
+import { BULK_EXPORT_GOODS, bulkExporterIds } from './bulk-exporters.js';
 import { collectSettlementHinterland, computeDryLandComponents } from './road-graph.js';
 import type { Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 /**
- * Codified civil-engineering alignment & network topology rules for mainland railways:
+ * Codified civil-engineering alignment rules for mainland railways:
  * 1. Vertical alignment: strict ruling gradient (2.2%) with flange curve-grade compensation
- *    and summit-tunnel capping so trunk lines thread valleys and pierce mountain passes.
- * 2. Political neutrality & European hub-and-spoke hierarchy: zero border penalty (1.0x) —
- *    continental trunk MST connects all polity capitals across frontiers, capitals act as
- *    multi-line radial central/terminus hubs (34° sector), and major grain, lumber, and ore
- *    producing towns attract dedicated freight/regional rail infrastructure.
- * 3. Track sharing & anti-parallel right-of-way: 0.08x operational cost on existing rail edges,
- *    22.0x penalty on redundant adjacent parallel corridors, and strict planarity.
- * 4. Horizontal kinematics: edge-based turn-constrained A* banning countryside switchbacks
- *    (<= 78° forward turnout limit), continuous station platform throat tangents, sweeping
- *    cubic Bezier wyes (Δ / Y-forks), and dry-land-verified spline fairing (<= 12° per vertex).
+ *    and summit-tunnel capping so lines thread valleys and pierce mountain passes.
+ * 2. Political neutrality: zero border penalty (1.0x); capitals keep a 34° sector between lines.
+ * 3. Track sharing & anti-parallel right-of-way: cheap running on existing track, a penalty on
+ *    adjacent parallel corridors, and strict planarity. Tracks meet only at stations.
+ * 4. Horizontal kinematics: edge-based turn-constrained A* banning countryside switchbacks,
+ *    continuous station tangents, and dry-land-verified spline fairing (<= 12° per vertex).
  */
 export const RAILWAY_ENGINEERING_RULES = {
   rulingGradient: 0.022,
@@ -35,19 +30,14 @@ export const RAILWAY_ENGINEERING_RULES = {
   politicalBorderPenalty: 1.0,
   sharedTrackCostMultiplier: 0.035,
   parallelCorridorPenalty: 32.0,
-  pavedRoadCorridorBonus: 0.72,
   minCapitalDivergenceDeg: 34,
   minStationDivergenceDeg: 50,
   maxRunningDeflectionDeg: 96,
-  maxJunctionTurnoutDeflectionDeg: 78,
   maxRenderedVertexDeflectionDeg: 12,
 } as const;
 
 const DEG_TO_RAD = Math.PI / 180;
 const COS_MAX_RUNNING = detCos(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg * DEG_TO_RAD);
-const COS_MAX_JUNCTION = detCos(
-  RAILWAY_ENGINEERING_RULES.maxJunctionTurnoutDeflectionDeg * DEG_TO_RAD,
-);
 const COS_MIN_CAPITAL_SECTOR = detCos(
   RAILWAY_ENGINEERING_RULES.minCapitalDivergenceDeg * DEG_TO_RAD,
 );
@@ -448,11 +438,7 @@ interface HalfEdgeMetrics {
   rawSlope: Float32Array;
 }
 
-function precomputeHalfEdgeMetrics(
-  state: WorldState,
-  riverThreshold: number,
-  pavedRoadEdges?: ReadonlySet<string>,
-): HalfEdgeMetrics {
+function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): HalfEdgeMetrics {
   const { meta, mesh, cells } = state;
   const total = mesh.cellNeighborIds.length;
   const origin = new Int32Array(total);
@@ -516,16 +502,12 @@ function precomputeHalfEdgeMetrics(
       const valleyBonus =
         cells.runoffFlux[v]! > 3.0 && cells.runoffFlux[v]! <= riverThreshold ? 0.76 : 1.0;
       const bridgePenalty = cells.runoffFlux[v]! > riverThreshold ? 2.15 : 1.0;
-      const pavedCorridorBonus = pavedRoadEdges?.has(edgeKey(u, v))
-        ? RAILWAY_ENGINEERING_RULES.pavedRoadCorridorBonus
-        : 1.0;
 
       staticMultiplier[he] =
         elevPenalty *
         alpinePenalty *
         valleyBonus *
         bridgePenalty *
-        pavedCorridorBonus *
         RAILWAY_ENGINEERING_RULES.politicalBorderPenalty;
     }
   }
@@ -553,6 +535,8 @@ class PlanarRailGraphState {
   /** 1 for every mesh half-edge (u → v) whose edge {u, v} is in `edges`. */
   readonly builtHalfEdge: Uint8Array;
   readonly segments: RailSegmentMerc[] = [];
+  /** 1 within two cells of a station or a search's end station: lines converge there, so no parallel-corridor penalty. */
+  readonly stationRing: Uint8Array;
   readonly nodeNeighbors = new Map<number, Set<number>>();
   private readonly segBuckets: number[][];
   private readonly minNx: number;
@@ -572,6 +556,7 @@ class PlanarRailGraphState {
     this.railRingDist = new Uint8Array(state.mesh.cellCount).fill(255);
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
     this.builtHalfEdge = new Uint8Array(state.mesh.cellNeighborIds.length);
+    this.stationRing = new Uint8Array(state.mesh.cellCount);
     this.segBuckets = Array.from({ length: RAIL_GRID_SIZE * RAIL_GRID_SIZE }, () => []);
     const { bounds } = state.meta;
     const [nx0, ny0] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
@@ -662,6 +647,32 @@ class PlanarRailGraphState {
     }
   }
 
+  /** Cells within two cells of `cell`. */
+  ringOf(cell: number): number[] {
+    const { mesh } = this.state;
+    const out = [cell];
+    const seen = new Set<number>(out);
+    for (let hop = 0, from = 0; hop < 2; hop++) {
+      const to = out.length;
+      for (let i = from; i < to; i++) {
+        const c = out[i]!;
+        for (let k = mesh.cellNeighborOffsets[c]!; k < mesh.cellNeighborOffsets[c + 1]!; k++) {
+          const nb = mesh.cellNeighborIds[k]!;
+          if (!seen.has(nb)) {
+            seen.add(nb);
+            out.push(nb);
+          }
+        }
+      }
+      from = to;
+    }
+    return out;
+  }
+
+  markStation(cell: number): void {
+    for (const c of this.ringOf(cell)) this.stationRing[c] = 1;
+  }
+
   private markBuiltHalfEdges(u: number, v: number): void {
     const { mesh } = this.state;
     const e = mesh.cellNeighborOffsets[u + 1]!;
@@ -728,105 +739,6 @@ class PlanarRailGraphState {
     return false;
   }
 
-  private findShortExistingSubpath(startC: number, goalC: number, maxHops: number): number[] | null {
-    if (!this.nodes.has(startC) || !this.nodes.has(goalC)) return null;
-    const prevMap = new Map<number, number>([[startC, -1]]);
-    const depthMap = new Map<number, number>([[startC, 0]]);
-    const queue: number[] = [startC];
-    for (let q = 0; q < queue.length; q++) {
-      const cur = queue[q]!;
-      const depth = depthMap.get(cur)!;
-      if (cur === goalC) {
-        const rev: number[] = [goalC];
-        let p = prevMap.get(goalC)!;
-        while (p !== -1) {
-          rev.push(p);
-          p = prevMap.get(p)!;
-        }
-        rev.reverse();
-        return rev;
-      }
-      if (depth >= maxHops) continue;
-      const nbs = this.nodeNeighbors.get(cur);
-      if (!nbs) continue;
-      for (const nb of nbs) {
-        if (!prevMap.has(nb)) {
-          prevMap.set(nb, cur);
-          depthMap.set(nb, depth + 1);
-          queue.push(nb);
-        }
-      }
-    }
-    return null;
-  }
-
-  collapseShortBypassChords(
-    cellPath: ReadonlyArray<number>,
-    settlementCells: ReadonlySet<number>,
-  ): number[] {
-    if (this.edges.size === 0 || cellPath.length < 3) return cellPath.slice();
-    const { mesh, meta } = this.state;
-    const out: number[] = [];
-    let i = 0;
-    while (i < cellPath.length) {
-      const u = cellPath[i]!;
-      out.push(u);
-      if (i === cellPath.length - 1) break;
-      if (!this.nodes.has(u) || this.edges.has(edgeKey(u, cellPath[i + 1]!))) {
-        i++;
-        continue;
-      }
-      // Scan forward along unbuilt interior cells until we hit another existing rail node (up to 16 hops)
-      let j = i + 1;
-      let hasNewSettlement = false;
-      while (j < cellPath.length && !this.nodes.has(cellPath[j]!) && j - i <= 16) {
-        if (settlementCells.has(cellPath[j]!)) {
-          hasNewSettlement = true;
-          break;
-        }
-        j++;
-      }
-      if (
-        !hasNewSettlement &&
-        j < cellPath.length &&
-        j - i <= 16 &&
-        this.nodes.has(cellPath[j]!)
-      ) {
-        const existingSub = this.findShortExistingSubpath(u, cellPath[j]!, (j - i) + 6);
-        if (existingSub && existingSub.length >= 2) {
-          let chordLen = 0;
-          for (let k = i; k < j; k++) {
-            chordLen += haversineMeters(
-              mesh.cellLon[cellPath[k]!]!,
-              mesh.cellLat[cellPath[k]!]!,
-              mesh.cellLon[cellPath[k + 1]!]!,
-              mesh.cellLat[cellPath[k + 1]!]!,
-              meta.planetRadiusMeters,
-            );
-          }
-          let existLen = 0;
-          for (let k = 0; k < existingSub.length - 1; k++) {
-            existLen += haversineMeters(
-              mesh.cellLon[existingSub[k]!]!,
-              mesh.cellLat[existingSub[k]!]!,
-              mesh.cellLon[existingSub[k + 1]!]!,
-              mesh.cellLat[existingSub[k + 1]!]!,
-              meta.planetRadiusMeters,
-            );
-          }
-          if (existLen <= chordLen * 2.15) {
-            for (let k = 1; k < existingSub.length - 1; k++) {
-              out.push(existingSub[k]!);
-            }
-            i = j;
-            continue;
-          }
-        }
-      }
-      i++;
-    }
-    return out;
-  }
 }
 
 interface EngineeredPathResult {
@@ -885,6 +797,8 @@ function findEngineeredRailPath(
   const heuristicScale =
     railState.edges.size > 0 ? RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier : 0.62;
 
+  const endRing = new Set<number>([...railState.ringOf(startCell), ...railState.ringOf(goalCell)]);
+  const nearStation = (c: number): boolean => railState.stationRing[c] === 1 || endRing.has(c);
   const computeStepCost = (he: number, u: number, v: number, turnAngleRad: number): number => {
     const compSlope =
       rawSlope[he]! *
@@ -913,6 +827,8 @@ function findEngineeredRailPath(
     let corridorFactor = 1.0;
     if (railState.nodes.has(u) && railState.nodes.has(v)) {
       corridorFactor = 55.0;
+    } else if (nearStation(u) && nearStation(v)) {
+      corridorFactor = 1.0;
     } else if (
       (!railState.nodes.has(v) && railState.nearRailNodeCount[v]! >= 2) ||
       (!railState.nodes.has(u) && railState.nearRailNodeCount[u]! >= 2) ||
@@ -953,6 +869,13 @@ function findEngineeredRailPath(
     if (vd === 0 || vd > maxValidCode) continue;
     const nb = mesh.cellNeighborIds[he]!;
     if (blockedCell?.[nb] === 1) continue;
+    if (
+      railState.builtHalfEdge[he] !== 1 &&
+      railState.nodes.has(nb) &&
+      !settlementCells.has(nb)
+    ) {
+      continue;
+    }
     if (railState.violatesStationSector(startCell, nb)) continue;
     if (railState.wouldCrossExisting(he, startCell, nb)) continue;
     if (nb === goalCell && railState.violatesStationSector(goalCell, startCell)) continue;
@@ -971,7 +894,6 @@ function findEngineeredRailPath(
 
   const cosRelaxedRunning = detCos(104 * DEG_TO_RAD);
   const cosCountrysideSharedMax = detCos(94 * DEG_TO_RAD);
-  const cosNearStationHijack = detCos(54 * DEG_TO_RAD);
 
   while (open.size > 0) {
     const top = open.pop()!;
@@ -1032,7 +954,13 @@ function findEngineeredRailPath(
 
       const bothShared = inShared && outShared;
       const curIsStation = settlementCells.has(cur);
-      const isTurnoutTransition = inShared !== outShared && railState.nodes.has(cur);
+
+      // Tracks meet only at stations: new track may not touch existing track outside a settlement,
+      // and a line rides existing track on and off only at a station.
+      if (!outShared) {
+        if (railState.nodes.has(nb) && !settlementCells.has(nb)) continue;
+        if (inShared && !curIsStation) continue;
+      }
 
       // Forbid 1-cell switchback spikes on unshared or countryside transitions
       if (!curIsStation) {
@@ -1043,33 +971,13 @@ function findEngineeredRailPath(
       // Countryside turnouts must ALWAYS merge forward (<= 78°), never double back at a hairpin!
       const minCos = curIsStation
         ? cosRelaxedRunning
-        : isTurnoutTransition
-          ? COS_MAX_JUNCTION
-          : bothShared
-            ? cosCountrysideSharedMax
-            : relaxedTurnPass
-              ? cosRelaxedRunning
-              : COS_MAX_RUNNING;
+        : bothShared
+          ? cosCountrysideSharedMax
+          : relaxedTurnPass
+            ? cosRelaxedRunning
+            : COS_MAX_RUNNING;
 
       if (cosTurn < minCos) continue;
-
-      // Prevent hijacking onto an outbound rail edge 1 cell outside `goalCell` at a sharp bend
-      // instead of entering `goalCell` (especially Capital Hub stations) directly!
-      if (
-        !relaxedTurnPass &&
-        !inShared &&
-        nb !== goalCell &&
-        !settlementCells.has(nb) &&
-        railState.edges.has(edgeKey(nb, goalCell))
-      ) {
-        const gvx = nodeNx[goalCell]! - nodeNx[nb]!;
-        const gvy = nodeNy[goalCell]! - nodeNy[nb]!;
-        const gl = Math.hypot(gvx, gvy);
-        if (l2 > 1e-12 && gl > 1e-12) {
-          const cosIntoGoal = (v2x * gvx + v2y * gvy) / (l2 * gl);
-          if (cosIntoGoal < cosNearStationHijack) continue;
-        }
-      }
 
       if (curIsStation && !outShared && railState.violatesStationSector(cur, nb)) {
         continue;
@@ -1640,254 +1548,6 @@ function buildSmoothChainMercator(
   return result;
 }
 
-function buildCubicTurnoutArcMercator(
-  state: WorldState,
-  prevBeforeP0: MercPoint,
-  p0: MercPoint,
-  dir0: [number, number],
-  junctionPt: MercPoint,
-  p1: MercPoint,
-  dir1: [number, number],
-  nextAfterP1: MercPoint,
-  steps: number = 28,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
-): MercPoint[] | null {
-  const leg0 = Math.hypot(junctionPt.x - p0.x, junctionPt.y - p0.y);
-  const leg1 = Math.hypot(p1.x - junctionPt.x, p1.y - junctionPt.y);
-  const chord = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-  if (chord < 1e-9 || leg0 < 1e-9 || leg1 < 1e-9) return null;
-
-  for (const scale of [0.58, 0.45, 0.34, 0.24, 0.16]) {
-    const h0 = leg0 * scale;
-    const h1 = leg1 * scale;
-    const c1x = p0.x + dir0[0] * h0;
-    const c1y = p0.y + dir0[1] * h0;
-    const c2x = p1.x - dir1[0] * h1;
-    const c2y = p1.y - dir1[1] * h1;
-
-    const pts: MercPoint[] = [{ ...p0 }];
-    let allDry = true;
-
-    for (let s = 1; s <= steps; s++) {
-      // Cosine-eased parameter clusters points near switch heels p0 (t=0) and p1 (t=1)
-      // so the turnout departs and merges tangentially (< 1° heel deflection) without ever moving p0 or p1!
-      const t = s === steps ? 1 : 0.5 * (1 - detCos((Math.PI * s) / steps));
-      const u = 1 - t;
-      const x =
-        s === steps
-          ? p1.x
-          : u * u * u * p0.x +
-            3 * u * u * t * c1x +
-            3 * u * t * t * c2x +
-            t * t * t * p1.x;
-      const y =
-        s === steps
-          ? p1.y
-          : u * u * u * p0.y +
-            3 * u * u * t * c1y +
-            3 * u * t * t * c2y +
-            t * t * t * p1.y;
-      const prev = pts[pts.length - 1]!;
-      const [prevSx, prevSy] = snapMercToFloat32(prev.x, prev.y);
-      const [sx, sy] = snapMercToFloat32(x, y);
-      if (s < steps && Math.hypot(sx - prevSx, sy - prevSy) < 1e-8) {
-        continue;
-      }
-      const nextX = s === steps ? p1.x : sx;
-      const nextY = s === steps ? p1.y : sy;
-      const cPt = s === steps ? p1.hintCell : mercPointDryCell(state, nextX, nextY, prev.hintCell);
-      if (
-        cPt < 0 ||
-        crossesBuiltCurves(prevSx, prevSy, sx, sy, builtSegs) ||
-        !mercSegmentStaysDryLand(state, prev.x, prev.y, nextX, nextY, prev.hintCell, 6)
-      ) {
-        allDry = false;
-        break;
-      }
-      pts.push({ x: nextX, y: nextY, hintCell: cPt });
-    }
-
-    if (!allDry) continue;
-
-    // Check EVERY vertex including switch heels at p0 and p1 (keeping p0 and p1 strictly pinned!)
-    let maxDefl = Math.max(
-      deflectionDeg3(prevBeforeP0.x, prevBeforeP0.y, p0.x, p0.y, pts[1]!.x, pts[1]!.y),
-      deflectionDeg3(
-        pts[pts.length - 2]!.x,
-        pts[pts.length - 2]!.y,
-        p1.x,
-        p1.y,
-        nextAfterP1.x,
-        nextAfterP1.y,
-      ),
-    );
-    for (let i = 1; i < pts.length - 1; i++) {
-      const defl = deflectionDeg3(
-        pts[i - 1]!.x,
-        pts[i - 1]!.y,
-        pts[i]!.x,
-        pts[i]!.y,
-        pts[i + 1]!.x,
-        pts[i + 1]!.y,
-      );
-      if (defl > maxDefl) maxDefl = defl;
-    }
-    if (maxDefl <= 10.5) return pruneFloat32MicroStepsMercator(state, pts, builtSegs);
-
-    // Round ONLY interior arc vertices so endpoints p0 and p1 remain exact shared trunk vertices!
-    const locallyRounded = roundResidualCornersMercator(state, pts, 9.8, builtSegs);
-    if (locallyRounded.length >= 3) {
-      let roundedMax = Math.max(
-        deflectionDeg3(
-          prevBeforeP0.x,
-          prevBeforeP0.y,
-          locallyRounded[0]!.x,
-          locallyRounded[0]!.y,
-          locallyRounded[1]!.x,
-          locallyRounded[1]!.y,
-        ),
-        deflectionDeg3(
-          locallyRounded[locallyRounded.length - 2]!.x,
-          locallyRounded[locallyRounded.length - 2]!.y,
-          locallyRounded[locallyRounded.length - 1]!.x,
-          locallyRounded[locallyRounded.length - 1]!.y,
-          nextAfterP1.x,
-          nextAfterP1.y,
-        ),
-      );
-      for (let i = 1; i < locallyRounded.length - 1; i++) {
-        const d = deflectionDeg3(
-          locallyRounded[i - 1]!.x,
-          locallyRounded[i - 1]!.y,
-          locallyRounded[i]!.x,
-          locallyRounded[i]!.y,
-          locallyRounded[i + 1]!.x,
-          locallyRounded[i + 1]!.y,
-        );
-        if (d > roundedMax) roundedMax = d;
-      }
-      if (roundedMax <= 12.5) {
-        return locallyRounded;
-      }
-    }
-  }
-
-  return null;
-}
-
-function spliceSmoothTurnoutMercator(
-  state: WorldState,
-  ptsToJunction: ReadonlyArray<MercPoint>,
-  ptsFromJunction: ReadonlyArray<MercPoint>,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
-): MercPoint[] | null {
-  if (ptsToJunction.length < 4 || ptsFromJunction.length < 4) return null;
-  const jPt = ptsFromJunction[0]!;
-
-  let totalToLen = 0;
-  for (let i = 0; i < ptsToJunction.length - 1; i++) {
-    totalToLen += Math.hypot(
-      ptsToJunction[i + 1]!.x - ptsToJunction[i]!.x,
-      ptsToJunction[i + 1]!.y - ptsToJunction[i]!.y,
-    );
-  }
-  let totalFromLen = 0;
-  for (let i = 0; i < ptsFromJunction.length - 1; i++) {
-    totalFromLen += Math.hypot(
-      ptsFromJunction[i + 1]!.x - ptsFromJunction[i]!.x,
-      ptsFromJunction[i + 1]!.y - ptsFromJunction[i]!.y,
-    );
-  }
-  const maxArm = Math.min(totalToLen * 0.44, totalFromLen * 0.44, 0.018);
-
-  const pickIndexBackByArc = (targetDist: number): number => {
-    let acc = 0;
-    for (let i = ptsToJunction.length - 1; i >= 2; i--) {
-      acc += Math.hypot(
-        ptsToJunction[i]!.x - ptsToJunction[i - 1]!.x,
-        ptsToJunction[i]!.y - ptsToJunction[i - 1]!.y,
-      );
-      if (acc >= targetDist) return i - 1;
-    }
-    return Math.max(1, ptsToJunction.length - 2);
-  };
-
-  const pickIndexFwdByArc = (targetDist: number): number => {
-    let acc = 0;
-    for (let i = 0; i < ptsFromJunction.length - 2; i++) {
-      acc += Math.hypot(
-        ptsFromJunction[i + 1]!.x - ptsFromJunction[i]!.x,
-        ptsFromJunction[i + 1]!.y - ptsFromJunction[i]!.y,
-      );
-      if (acc >= targetDist) return i + 1;
-    }
-    return Math.min(ptsFromJunction.length - 2, 1);
-  };
-
-  for (const armScale of [1.0, 0.72, 0.48, 0.28, 0.16, 0.08]) {
-    const targetArm = maxArm * armScale;
-    const idxW0 = pickIndexBackByArc(targetArm);
-    const fwd = pickIndexFwdByArc(targetArm);
-    const w0 = ptsToJunction[idxW0]!;
-    const w0Prev = ptsToJunction[idxW0 - 1]!;
-    const dirW0 = unitVec(w0.x - w0Prev.x, w0.y - w0Prev.y);
-
-    const w1 = ptsFromJunction[fwd]!;
-    const w1Next = ptsFromJunction[fwd + 1]!;
-    const dirW1 = unitVec(w1Next.x - w1.x, w1Next.y - w1.y);
-
-    const arc = buildCubicTurnoutArcMercator(
-      state,
-      w0Prev,
-      w0,
-      dirW0,
-      jPt,
-      w1,
-      dirW1,
-      w1Next,
-      36,
-      builtSegs,
-    );
-    if (arc) {
-      return [...ptsToJunction.slice(0, idxW0), ...arc, ...ptsFromJunction.slice(fwd + 1)];
-    }
-  }
-
-  // Tight coastal junction fallback: round ONLY the immediate vertex jPt between pinned trunk vertices
-  // ptsToJunction[last-2] and ptsFromJunction[1] so no shared trunk chord is ever split mid-segment!
-  const collarInput: MercPoint[] = [
-    ptsToJunction[ptsToJunction.length - 2]!,
-    jPt,
-    ptsFromJunction[1]!,
-  ];
-  const collar = roundResidualCornersMercator(state, collarInput, 9.2, builtSegs);
-  for (let i = 0; i < collar.length - 1; i++) {
-    if (crossesBuiltCurves(collar[i]!.x, collar[i]!.y, collar[i + 1]!.x, collar[i + 1]!.y, builtSegs)) {
-      return null;
-    }
-  }
-  const candidate = [
-    ...ptsToJunction.slice(0, ptsToJunction.length - 2),
-    ...collar,
-    ...ptsFromJunction.slice(2),
-  ];
-  for (let i = 1; i < candidate.length - 1; i++) {
-    if (
-      deflectionDeg3(
-        candidate[i - 1]!.x,
-        candidate[i - 1]!.y,
-        candidate[i]!.x,
-        candidate[i]!.y,
-        candidate[i + 1]!.x,
-        candidate[i + 1]!.y,
-      ) > 12.5
-    ) {
-      return null;
-    }
-  }
-  return candidate;
-}
-
 function mercPointsToLonLatFloat32(
   pts: ReadonlyArray<MercPoint>,
   exactStart: Point2D,
@@ -1936,10 +1596,48 @@ function mercPointsToLonLatFloat32(
 }
 
 /**
- * Rail follows the roads (design §6.9): a settlement may be a terminal, hub, waystation or spur
- * end only if it is in `roadComponentOf` (settlement id → road component over unpaved-or-better
- * land routes), and every emitted route's two ends share a component. Corridors are built per
- * road component and may not enter another component's settlements or track.
+ * How much rail a world gets and where its lines go (rail rework, design §10). Rail is built only
+ * when `transportTech.rail` is on; these limits set how much each polity builds.
+ */
+export const RAIL_NETWORK_RULES = {
+  /** A polity builds rail on a landmass only if its settlements there hold at least this many people. */
+  minPolityPopulation: 40_000,
+  /** Besides provincial seats, municipal towns at least this large are trunk destinations. */
+  largeTownPopulation: 10_000,
+  /** Most trunk destinations (E.2) per polity per landmass, by gravity. */
+  maxTrunkTargetsPerPolity: 6,
+  /** Most ports (E.3) per polity per landmass, largest first. */
+  maxPortsPerPolity: 2,
+  /** A frontier town lies within this many cells of a bordering polity's land. */
+  frontierHops: 3,
+  /** A bulk line (E.1) runs to a port no farther than this, straight-line metres. */
+  maxBulkLineMeters: 160_000,
+  /** A bulk line whose nearest station is within this many straight-line metres of the network is tied into it. */
+  bulkTieInMeters: 320_000,
+  /** Extra length a line accepts to call at a town on the way, per town, as a share of the direct line. */
+  detourAllowance: { none: 0.1, municipal: 0.15, provincial: 0.25, capital: 0.35 },
+  /** Most extra length a line accepts for all its calls together, as a share of the direct line. */
+  maxTotalDetour: 0.45,
+  /** A line that would leave a terminus back beside its only track is costed this much more when choosing where it starts. */
+  terminusHairpinCostFactor: 1.6,
+  /** Most towns a line adds as calls between its two destinations. */
+  maxCallsPerLine: 6,
+} as const;
+
+/**
+ * Rail network as lines through stations (rail rework, design §10).
+ * - Stations are existing settlements. A settlement whose cell the track passes is a station, and
+ *   one route is emitted per stretch of track between two consecutive stations.
+ * - Tracks join or part only at a station: new track may meet existing track only at a settlement
+ *   cell, and outside settlements every track cell has exactly two track neighbours.
+ * - Lines are planned in order: bulk exporters to the nearest port or river port (may stand alone);
+ *   each capital (or, on a landmass without its capital, its largest port) to its polity's large
+ *   settlements by gravity; to its ports and frontier towns; bordering networks joined at their
+ *   nearest stations; finally any remaining pieces on a landmass joined, so each landmass has one
+ *   network plus standalone bulk lines. Every non-bulk line starts at a station on the network.
+ * - A line calls at towns near its course when the detour is small, and never passes a town in the
+ *   next cell without calling there.
+ * Rail does not read roads.
  */
 export function generateEngineeredRailRoutes(
   state: WorldState,
@@ -1947,19 +1645,19 @@ export function generateEngineeredRailRoutes(
   riverThreshold: number,
   startRouteId: number,
   existingPinnedRailRoutes: ReadonlyArray<Route>,
-  roadComponentOf: ReadonlyMap<number, number>,
-  pavedRoadEdges?: ReadonlySet<string>,
+  waterPortIds: ReadonlySet<number>,
 ): Route[] {
   const { meta, mesh, cells } = state;
   if (orderedSettlements.length < 2) return [];
+  const R = meta.planetRadiusMeters;
 
   const settlementByCell = new Map<number, Settlement>();
   for (const s of orderedSettlements) {
-    if (!settlementByCell.has(s.cellId)) {
-      settlementByCell.set(s.cellId, s);
-    }
+    if (!settlementByCell.has(s.cellId)) settlementByCell.set(s.cellId, s);
   }
   const settlementCells = new Set<number>(settlementByCell.keys());
+  // Only the settlement that owns its cell can be a station.
+  const stationable = orderedSettlements.filter((s) => settlementByCell.get(s.cellId) === s);
 
   const nodeNx = new Float64Array(mesh.cellCount);
   const nodeNy = new Float64Array(mesh.cellCount);
@@ -1972,1036 +1670,786 @@ export function generateEngineeredRailRoutes(
     nodeNy[c] = ny;
   }
 
-  const capitals = orderedSettlements.filter((s) => s.administrativeTier === 'capital');
+  const capitals = stationable.filter((s) => s.administrativeTier === 'capital');
   const capitalCells = new Set<number>(capitals.map((s) => s.cellId));
-  const commodityProfiles = computeSettlementCommodityProfiles(state);
-
-  const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold, pavedRoadEdges);
+  const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold);
   const railScratch = createRailSearchScratch(mesh.cellNeighborIds.length);
   const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
-  // Road component that owns each rail cell: -1 none yet, -2 a pinned line no component owns.
-  const railOwner = new Int32Array(mesh.cellCount).fill(-1);
-  const claimRailCells = (path: Iterable<number>, owner: number): void => {
-    for (const c of path) if (railOwner[c] === -1) railOwner[c] = owner;
-  };
-  for (const r of existingPinnedRailRoutes) {
-    railGraph.addPath(Array.from(r.cellPath));
-    const compA = roadComponentOf.get(r.fromSettlementId);
-    const compB = roadComponentOf.get(r.toSettlementId);
-    claimRailCells(r.cellPath, compA !== undefined && compA === compB ? compA : -2);
-  }
-
-  // Rail follows the roads: terminals, hubs, waystations and spur ends must be on a road component.
-  const isRoadServed = (s: Settlement): boolean => roadComponentOf.has(s.id);
   const landComp = computeDryLandComponents(state);
-  const bulkExporters = bulkExporterIds(state, landComp);
-  const isBulkExporter = (s: Settlement): boolean => bulkExporters.has(s.id);
+  const dist = (a: Settlement, b: Settlement): number => haversineMeters(a.lon, a.lat, b.lon, b.lat, R);
 
-  const provincials = orderedSettlements.filter(
-    (s) => s.administrativeTier === 'provincial' && isRoadServed(s),
-  );
-  const bulkExporterTowns = orderedSettlements.filter((s) => isBulkExporter(s) && isRoadServed(s));
-  const municipalCandidates = orderedSettlements
-    .filter((s) => s.administrativeTier === 'municipal' && isRoadServed(s))
-    .map((s) => {
-      const prof = commodityProfiles.get(s.id);
-      const commodityBonus = prof
-        ? Math.max(prof.grainScore, prof.timberScore, prof.miningScore) * 0.65 +
-          prof.maritimeScore * 0.28
-        : 0;
-      const riverBonus = Math.min(0.35, cells.runoffFlux[s.cellId]! / 35);
-      const popScore = s.population > 500 ? s.population / 18_000 : 0;
-      return {
-        s,
-        score: scoreCellHabitability(state, s.cellId) + commodityBonus + riverBonus + popScore,
-      };
-    })
-    .sort((x, y) => y.score - x.score || x.s.id - y.s.id)
-    .slice(0, 7)
-    .map((x) => x.s);
-
-  const hubIdSet = new Set<number>([
-    ...capitals.filter(isRoadServed).map((s) => s.id),
-    ...provincials.map((s) => s.id),
-    ...bulkExporterTowns.map((s) => s.id),
-    ...municipalCandidates.map((s) => s.id),
-  ]);
-  if (hubIdSet.size < 6) {
-    for (const s of orderedSettlements) {
-      if (hubIdSet.size >= Math.min(6, orderedSettlements.length)) break;
-      if (isRoadServed(s)) hubIdSet.add(s.id);
+  // Stations joined by track: union-find over settlement ids; a piece is "network" once it holds a seed.
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    let root = x;
+    while ((parent.get(root) ?? root) !== root) root = parent.get(root)!;
+    let cur = x;
+    while (cur !== root) {
+      const next = parent.get(cur) ?? cur;
+      parent.set(cur, root);
+      cur = next;
     }
-  }
+    return root;
+  };
+  const seedRoot = new Set<number>();
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    const [keep, drop] = ra < rb ? [ra, rb] : [rb, ra];
+    parent.set(drop, keep);
+    if (seedRoot.has(drop)) {
+      seedRoot.delete(drop);
+      seedRoot.add(keep);
+    }
+  };
+  const isNetwork = (id: number): boolean => seedRoot.has(find(id));
+  const stations = new Set<number>();
 
-  // Hubs grouped by road component: no corridor may join two components.
-  const hubsByComp = new Map<number, Settlement[]>();
-  for (const s of orderedSettlements) {
-    if (!hubIdSet.has(s.id)) continue;
-    const comp = roadComponentOf.get(s.id)!;
-    const list = hubsByComp.get(comp) ?? [];
-    list.push(s);
-    hubsByComp.set(comp, list);
-  }
+  // Track between two consecutive stations, keyed by unordered station pair, cells low id → high id.
+  const chainByPair = new Map<string, number[]>();
+  const pairKeyOf = (a: number, b: number): string => `${Math.min(a, b)}:${Math.max(a, b)}`;
+  const splitAtStations = (path: ReadonlyArray<number>): number[][] => {
+    const out: number[][] = [];
+    let start = -1;
+    for (let i = 0; i < path.length; i++) {
+      if (!settlementCells.has(path[i]!)) continue;
+      if (start >= 0 && i > start) out.push(path.slice(start, i + 1));
+      start = i;
+    }
+    return out;
+  };
+  const registerPath = (path: ReadonlyArray<number>): void => {
+    for (const c of path) {
+      const s = settlementByCell.get(c);
+      if (s) {
+        stations.add(s.id);
+        railGraph.markStation(c);
+      }
+    }
+    for (const seg of splitAtStations(path)) {
+      const a = settlementByCell.get(seg[0]!)!;
+      const b = settlementByCell.get(seg[seg.length - 1]!)!;
+      if (a.id === b.id) continue;
+      const key = pairKeyOf(a.id, b.id);
+      if (!chainByPair.has(key)) chainByPair.set(key, a.id < b.id ? seg.slice() : seg.slice().reverse());
+      union(a.id, b.id);
+    }
+  };
 
-  const rawCorridors: number[][] = [];
-  const connectedHubIds = new Set<number>();
+  const pinnedEdges = new Set<string>();
   for (const r of existingPinnedRailRoutes) {
-    connectedHubIds.add(r.fromSettlementId);
-    connectedHubIds.add(r.toSettlementId);
+    const path = Array.from(r.cellPath);
+    railGraph.addPath(path);
+    for (let i = 0; i + 1 < path.length; i++) pinnedEdges.add(edgeKey(path[i]!, path[i + 1]!));
+    registerPath(path);
+    stations.add(r.fromSettlementId);
+    stations.add(r.toSettlementId);
+    union(r.fromSettlementId, r.toSettlementId);
   }
 
-  const blocked = new Uint8Array(mesh.cellCount);
-  for (const [compId, compHubs] of hubsByComp.entries()) {
-    if (compHubs.length < 2) continue;
-
-    // Another component's settlements and track are off limits to this component's corridors.
-    blocked.fill(0);
-    for (const [cell, s] of settlementByCell) {
-      if (roadComponentOf.get(s.id) !== compId) blocked[cell] = 1;
+  const halfEdgeOf = (u: number, v: number): number => {
+    const e = mesh.cellNeighborOffsets[u + 1]!;
+    for (let he = mesh.cellNeighborOffsets[u]!; he < e; he++) {
+      if (mesh.cellNeighborIds[he] === v) return he;
     }
-    for (const c of railGraph.nodes) {
-      if (railOwner[c] !== -1 && railOwner[c] !== compId) blocked[c] = 1;
-    }
+    return -1;
+  };
+  const isNeighbour = (u: number, v: number): boolean => halfEdgeOf(u, v) >= 0;
+  /** A new track edge u → v: dry, within the pass envelope, and crossing no built track. */
+  const canLayEdge = (u: number, v: number): boolean => {
+    const he = halfEdgeOf(u, v);
+    if (he < 0) return false;
+    const vd = heMetrics.validDry[he]!;
+    if (vd !== 1) return false;
+    return !railGraph.wouldCrossExisting(he, u, v);
+  };
 
-    const compCapitals = compHubs.filter((s) => s.administrativeTier === 'capital');
-    const trunkTerminals: Settlement[] = [...compCapitals];
-    if (trunkTerminals.length < Math.min(4, compHubs.length)) {
-      for (const s of compHubs) {
-        if (trunkTerminals.length >= Math.min(5, compHubs.length)) break;
-        if (!trunkTerminals.some((t) => t.id === s.id)) {
-          trunkTerminals.push(s);
+  const avoid = new Uint8Array(mesh.cellCount);
+  const routeLeg = (a: number, b: number, emergency: boolean): EngineeredPathResult | null => {
+    let res = findEngineeredRailPath(state, heMetrics, a, b, railGraph, settlementCells, false, false, railScratch, avoid);
+    if (!res && emergency) {
+      res = findEngineeredRailPath(state, heMetrics, a, b, railGraph, settlementCells, false, true, railScratch, avoid);
+    }
+    return res;
+  };
+
+  const removeLoops = (path: ReadonlyArray<number>): number[] => {
+    const out: number[] = [];
+    const at = new Map<number, number>();
+    for (const c of path) {
+      const k = at.get(c);
+      if (k !== undefined) {
+        for (let i = k + 1; i < out.length; i++) at.delete(out[i]!);
+        out.length = k + 1;
+        continue;
+      }
+      at.set(c, out.length);
+      out.push(c);
+    }
+    return out;
+  };
+
+  /** Stretches between two stations that already have track between them ride that track. */
+  const reuseStationPairs = (path: ReadonlyArray<number>): number[] => {
+    const out: number[] = [path[0]!];
+    let start = 0;
+    for (let i = 1; i < path.length; i++) {
+      if (!settlementCells.has(path[i]!) && i !== path.length - 1) continue;
+      const seg = path.slice(start, i + 1);
+      const a = settlementByCell.get(seg[0]!);
+      const b = settlementByCell.get(seg[seg.length - 1]!);
+      let use = seg;
+      if (a && b && a.id !== b.id) {
+        const chain = chainByPair.get(pairKeyOf(a.id, b.id));
+        if (chain) use = a.id < b.id ? chain : chain.slice().reverse();
+      } else if (a && b && a.id === b.id) {
+        use = [seg[0]!];
+      }
+      for (let k = 1; k < use.length; k++) out.push(use[k]!);
+      start = i;
+    }
+    return out;
+  };
+
+  /**
+   * A line never runs in the cell next to a town without calling there: route it through the town
+   * when the two cells either side of it are its neighbours. Returns the settlement it could not
+   * fit, if any.
+   */
+  const callAtAdjacentTowns = (pathIn: ReadonlyArray<number>): { path: number[]; failed: Settlement | null } => {
+    let path = pathIn.slice();
+    for (let guard = 0; guard < 64; guard++) {
+      const onPath = new Set(path);
+      let fix: Settlement | null = null;
+      let lo = -1;
+      let hi = -1;
+      for (let i = 0; i < path.length && !fix; i++) {
+        const c = path[i]!;
+        if (railGraph.nodes.has(c) && !settlementCells.has(c)) continue; // existing track is already clear
+        const e = mesh.cellNeighborOffsets[c + 1]!;
+        for (let k = mesh.cellNeighborOffsets[c]!; k < e; k++) {
+          const nb = mesh.cellNeighborIds[k]!;
+          const s = settlementByCell.get(nb);
+          if (!s || onPath.has(nb) || railGraph.nodes.has(nb)) continue;
+          fix = s;
+          break;
         }
       }
-    }
-
-    const markAllPathSettlements = (path: ReadonlyArray<number>): void => {
-      for (const cid of path) {
-        const s = settlementByCell.get(cid);
-        if (s) connectedHubIds.add(s.id);
+      if (!fix) return { path, failed: null };
+      for (let i = 0; i < path.length; i++) {
+        if (!isNeighbour(path[i]!, fix.cellId)) continue;
+        if (lo < 0) lo = i;
+        hi = i;
       }
-    };
-
-    // Tier 1: Continental Inter-Capital Trunk MST + Cross-Border Chords
-    if (trunkTerminals.length >= 2) {
-      const inTree = new Set<number>([trunkTerminals[0]!.id]);
-      const markPathSettlements = (path: ReadonlyArray<number>): void => {
-        for (const cid of path) {
-          const s = settlementByCell.get(cid);
-          if (s && trunkTerminals.some((t) => t.id === s.id)) {
-            inTree.add(s.id);
-          }
-          if (s) connectedHubIds.add(s.id);
-        }
+      const x = fix.cellId;
+      const removedHasStation = (a: number, b: number): boolean => {
+        for (let k = a; k <= b; k++) if (settlementCells.has(path[k]!)) return true;
+        return false;
       };
-
-      let guard = 0;
-      while (inTree.size < trunkTerminals.length && guard++ < trunkTerminals.length + 4) {
-        const candidateBridges: Array<{ src: Settlement; target: Settlement; geoDist: number }> =
-          [];
-        for (const target of trunkTerminals) {
-          if (inTree.has(target.id)) continue;
-          let bestSrc: Settlement | null = null;
-          let secondSrc: Settlement | null = null;
-          let bestD = Infinity;
-          let secondD = Infinity;
-          for (const src of trunkTerminals) {
-            if (!inTree.has(src.id)) continue;
-            const d = haversineMeters(
-              src.lon,
-              src.lat,
-              target.lon,
-              target.lat,
-              meta.planetRadiusMeters,
-            );
-            if (d < bestD) {
-              secondD = bestD;
-              secondSrc = bestSrc;
-              bestD = d;
-              bestSrc = src;
-            } else if (d < secondD) {
-              secondD = d;
-              secondSrc = src;
-            }
-          }
-          if (bestSrc) candidateBridges.push({ src: bestSrc, target, geoDist: bestD });
-          if (secondSrc && secondD < bestD * 1.3) {
-            candidateBridges.push({ src: secondSrc, target, geoDist: secondD });
-          }
+      let next: number[] | null = null;
+      if (hi > lo && !removedHasStation(lo + 1, hi - 1) && canLayEdge(path[lo]!, x) && canLayEdge(x, path[hi]!)) {
+        next = [...path.slice(0, lo + 1), x, ...path.slice(hi)];
+      } else if (hi === lo) {
+        const c = path[lo]!;
+        const prev = lo > 0 ? path[lo - 1]! : -1;
+        const nxt = lo + 1 < path.length ? path[lo + 1]! : -1;
+        if (!settlementCells.has(c) && prev >= 0 && nxt >= 0 && isNeighbour(prev, x) && isNeighbour(x, nxt) && canLayEdge(prev, x) && canLayEdge(x, nxt)) {
+          next = [...path.slice(0, lo), x, ...path.slice(lo + 1)];
+        } else if (nxt >= 0 && isNeighbour(x, nxt) && canLayEdge(c, x) && canLayEdge(x, nxt)) {
+          next = [...path.slice(0, lo + 1), x, ...path.slice(lo + 1)];
+        } else if (prev >= 0 && isNeighbour(prev, x) && canLayEdge(prev, x) && canLayEdge(x, c)) {
+          next = [...path.slice(0, lo), x, ...path.slice(lo)];
         }
-        candidateBridges.sort((a, b) => a.geoDist - b.geoDist);
-
-        let bestRes: EngineeredPathResult | null = null;
-        let bestTarget: Settlement | null = null;
-        // First try strict non-divide mountain routing across top candidate bridges
-        for (const { src, target } of candidateBridges.slice(0, 4)) {
-          const res = findEngineeredRailPath(
-            state,
-            heMetrics,
-            src.cellId,
-            target.cellId,
-            railGraph,
-            settlementCells,
-            false,
-            false,
-            railScratch,
-            blocked,
-          );
-          if (res && (!bestRes || res.cost < bestRes.cost)) {
-            bestRes = res;
-            bestTarget = target;
-          }
-        }
-
-        // Only if an enclosed continental ring (e.g. Taklamakan) blocks all <=2200m passes,
-        // allow a narrow continental-divide saddle crossing on the Continental Capital Trunk!
-        if (!bestRes) {
-          for (const { src, target } of candidateBridges) {
-            const res = findEngineeredRailPath(
-              state,
-              heMetrics,
-              src.cellId,
-              target.cellId,
-              railGraph,
-              settlementCells,
-              false,
-              true,
-              railScratch,
-              blocked,
-            );
-            if (res) {
-              bestRes = res;
-              bestTarget = target;
-              break;
-            }
-          }
-        }
-
-        if (!bestRes || !bestTarget) break;
-        const cleanTrunkPath = railGraph.collapseShortBypassChords(bestRes.path, settlementCells);
-        railGraph.addPath(cleanTrunkPath);
-        claimRailCells(cleanTrunkPath, compId);
-        rawCorridors.push(cleanTrunkPath);
-        inTree.add(bestTarget.id);
-        markPathSettlements(cleanTrunkPath);
       }
+      if (!next) return { path, failed: fix };
+      path = removeLoops(next);
+    }
+    return { path, failed: null };
+  };
 
-      if (compCapitals.length >= 3) {
-        const crossPairs: Array<{ a: Settlement; b: Settlement; geoDist: number }> = [];
-        for (let i = 0; i < compCapitals.length; i++) {
-          for (let j = i + 1; j < compCapitals.length; j++) {
-            const a = compCapitals[i]!;
-            const b = compCapitals[j]!;
-            if (a.polityId === b.polityId) continue;
-            crossPairs.push({
-              a,
-              b,
-              geoDist: haversineMeters(a.lon, a.lat, b.lon, b.lat, meta.planetRadiusMeters),
-            });
+  const segCrossesAny = (path: ReadonlyArray<number>, others: ReadonlyArray<ReadonlyArray<number>>): boolean => {
+    for (let i = 0; i + 1 < path.length; i++) {
+      const u = path[i]!;
+      const v = path[i + 1]!;
+      for (const o of others) {
+        for (let k = 0; k + 1 < o.length; k++) {
+          const a = o[k]!;
+          const b = o[k + 1]!;
+          if (a === u || a === v || b === u || b === v) continue;
+          if (segmentsProperlyCross2D(nodeNx[u]!, nodeNy[u]!, nodeNx[v]!, nodeNy[v]!, nodeNx[a]!, nodeNy[a]!, nodeNx[b]!, nodeNy[b]!)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const allowanceOf = (s: Settlement): number => RAIL_NETWORK_RULES.detourAllowance[s.administrativeTier];
+
+  /**
+   * Towns near the direct path from `a` to `b` worth a call, in order along it (D). A call adds
+   * about twice the town's distance from the path; it is worth it while that stays within the
+   * town's allowance (a share of the path length, larger for larger towns) and all calls together
+   * stay within maxTotalDetour.
+   */
+  const chooseCalls = (a: Settlement, b: Settlement, path: ReadonlyArray<number>): Settlement[] => {
+    let L = 0;
+    for (let i = 0; i + 1 < path.length; i++) {
+      L += haversineMeters(mesh.cellLon[path[i]!]!, mesh.cellLat[path[i]!]!, mesh.cellLon[path[i + 1]!]!, mesh.cellLat[path[i + 1]!]!, R);
+    }
+    if (L < 1 || path.length < 3) return [];
+    const land = landComp[a.cellId];
+    const onPath = new Set(path);
+    const cands: Array<{ s: Settlement; at: number; extra: number; near: boolean }> = [];
+    for (const s of stationable) {
+      if (s.id === a.id || s.id === b.id || landComp[s.cellId] !== land || railGraph.nodes.has(s.cellId)) continue;
+      if (onPath.has(s.cellId)) continue;
+      const maxExtra = Math.max(allowanceOf(s) * L, 0);
+      let best = Infinity;
+      let at = -1;
+      for (let i = 1; i + 1 < path.length; i++) {
+        const c = path[i]!;
+        const d = haversineMeters(s.lon, s.lat, mesh.cellLon[c]!, mesh.cellLat[c]!, R);
+        if (d < best) {
+          best = d;
+          at = i;
+        }
+      }
+      const extra = 2 * best;
+      // A town within two cells of the line always gets a call: passing that close without a station reads wrong.
+      const near = railGraph.ringOf(s.cellId).some((c) => onPath.has(c));
+      if (at < 0 || (!near && extra > maxExtra)) continue;
+      cands.push({ s, at, extra: near ? 0 : extra, near });
+    }
+    cands.sort(
+      (p, q) =>
+        Number(q.near) - Number(p.near) ||
+        allowanceOf(q.s) - allowanceOf(p.s) ||
+        q.s.population - p.s.population ||
+        p.s.id - q.s.id,
+    );
+    const chosen: Array<{ s: Settlement; at: number }> = [];
+    let extraTotal = 0;
+    for (const c of cands) {
+      if (chosen.length >= RAIL_NETWORK_RULES.maxCallsPerLine) break;
+      if (extraTotal + c.extra > RAIL_NETWORK_RULES.maxTotalDetour * L) continue;
+      extraTotal += c.extra;
+      chosen.push(c);
+    }
+    chosen.sort((p, q) => p.at - q.at || p.s.id - q.s.id);
+    return chosen.map((c) => c.s);
+  };
+
+  /**
+   * Plans a line from station `a` to `b`, calling at towns on the way. Returns the cell path or null.
+   * `direct` may carry an already computed direct path from `a` to `b`.
+   */
+  const planLine = (
+    a: Settlement,
+    b: Settlement,
+    opts: { calls: boolean; emergency: boolean },
+    directIn?: EngineeredPathResult | null,
+  ): number[] | null => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const direct = attempt === 0 && directIn !== undefined ? directIn : routeLeg(a.cellId, b.cellId, opts.emergency);
+      if (!direct) break;
+      let path = direct.path;
+      const calls = opts.calls ? chooseCalls(a, b, direct.path) : [];
+      if (calls.length > 0) {
+        const way = [a, ...calls, b];
+        const legs: number[][] = [];
+        let cost = 0;
+        const blockedNow: number[] = [];
+        let ok = true;
+        for (let i = 0; i + 1 < way.length; i++) {
+          const leg = routeLeg(way[i]!.cellId, way[i + 1]!.cellId, opts.emergency);
+          if (!leg || segCrossesAny(leg.path, legs)) {
+            ok = false;
+            break;
+          }
+          legs.push(leg.path);
+          cost += leg.cost;
+          for (const c of leg.path) {
+            if (!settlementCells.has(c) && avoid[c] === 0) {
+              avoid[c] = 1;
+              blockedNow.push(c);
+            }
           }
         }
-        crossPairs.sort((x, y) => x.geoDist - y.geoDist);
+        for (const c of blockedNow) avoid[c] = 0;
+        let allow = 0;
+        for (const s of calls) allow += allowanceOf(s);
+        if (ok && cost <= direct.cost * (1 + Math.min(allow, RAIL_NETWORK_RULES.maxTotalDetour) + 0.15)) {
+          path = [legs[0]![0]!];
+          for (const leg of legs) for (let k = 1; k < leg.length; k++) path.push(leg[k]!);
+        }
+      }
+      path = reuseStationPairs(removeLoops(path));
+      const called = callAtAdjacentTowns(path);
+      if (!called.failed) return reuseStationPairs(removeLoops(called.path));
+      // The town could not be fitted onto the line: keep the line clear of it and plan again.
+      const x = called.failed.cellId;
+      const e = mesh.cellNeighborOffsets[x + 1]!;
+      for (let k = mesh.cellNeighborOffsets[x]!; k < e; k++) {
+        const nb = mesh.cellNeighborIds[k]!;
+        if (!settlementCells.has(nb)) avoidPersistent.push(nb);
+        if (!settlementCells.has(nb)) avoid[nb] = 1;
+      }
+    }
+    return null;
+  };
+  const avoidPersistent: number[] = [];
+  const clearAvoid = (): void => {
+    for (const c of avoidPersistent) avoid[c] = 0;
+    avoidPersistent.length = 0;
+  };
 
-        const currentRailCellDist = (startC: number, goalC: number): number => {
-          if (!railGraph.nodes.has(startC) || !railGraph.nodes.has(goalC)) return Infinity;
-          const distMap = new Map<number, number>([[startC, 0]]);
-          const pq = new MinHeap();
-          pq.push(startC, 0);
-          while (pq.size > 0) {
-            const top = pq.pop()!;
-            if (top.id === goalC) return top.key;
-            if (top.key > (distMap.get(top.id) ?? Infinity) + 1e-3) continue;
-            const nbs = railGraph.nodeNeighbors.get(top.id);
-            if (!nbs) continue;
-            for (const nb of nbs) {
-              const d =
-                top.key +
-                haversineMeters(
-                  mesh.cellLon[top.id]!,
-                  mesh.cellLat[top.id]!,
-                  mesh.cellLon[nb]!,
-                  mesh.cellLat[nb]!,
-                  meta.planetRadiusMeters,
-                );
-              if (d < (distMap.get(nb) ?? Infinity)) {
-                distMap.set(nb, d);
-                pq.push(nb, d);
+  const commit = (path: ReadonlyArray<number>): void => {
+    railGraph.addPath(path);
+    registerPath(path);
+  };
+
+  /** Plans and lays a line from the best network station to `target` (F). */
+  const lineFromNetwork = (root: number, origin: Settlement, target: Settlement): boolean => {
+    const land = landComp[target.cellId];
+    const pool = stationable.filter(
+      (s) => s.id !== target.id && landComp[s.cellId] === land && find(s.id) === root && (stations.has(s.id) || s.id === origin.id),
+    );
+    if (pool.length === 0) return false;
+    const dOT = dist(origin, target);
+    const ranked = pool
+      .map((s) => {
+        const dST = dist(s, target);
+        return { s, score: dST + 0.25 * Math.max(0, dist(origin, s) + dST - dOT) };
+      })
+      .sort((p, q) => p.score - q.score || p.s.id - q.s.id)
+      .slice(0, 3);
+    let best: { s: Settlement; res: EngineeredPathResult; score: number } | null = null;
+    for (const { s, score } of ranked) {
+      const res = routeLeg(s.cellId, target.cellId, false);
+      if (!res) continue;
+      let total = res.cost * (1 + (score - dist(s, target)) / Math.max(1, dist(s, target) + 1));
+      // Branching back out of a terminus beside its only track makes a hairpin: prefer another station.
+      const tracks = railGraph.nodeNeighbors.get(s.cellId);
+      if (tracks && tracks.size === 1) {
+        const [only] = tracks;
+        const ex = nodeNx[only!]! - nodeNx[s.cellId]!;
+        const ey = nodeNy[only!]! - nodeNy[s.cellId]!;
+        const tx = nodeNx[target.cellId]! - nodeNx[s.cellId]!;
+        const ty = nodeNy[target.cellId]! - nodeNy[s.cellId]!;
+        const l = Math.hypot(ex, ey) * Math.hypot(tx, ty);
+        if (l > 0 && (ex * tx + ey * ty) / l > 0) total *= RAIL_NETWORK_RULES.terminusHairpinCostFactor;
+      }
+      if (!best || total < best.score) best = { s, res, score: total };
+    }
+    if (!best) return false;
+    const path = planLine(best.s, target, { calls: true, emergency: false }, best.res);
+    clearAvoid();
+    if (!path || path.length < 2) return false;
+    commit(path);
+    return true;
+  };
+
+  // ---- E.1: bulk exporters to the nearest port or river port on their landmass (may stand alone).
+  const bulkIds = bulkExporterIds(state, landComp);
+  const bulkTonnes = (s: Settlement): number => {
+    let t = 0;
+    for (const g of BULK_EXPORT_GOODS) t += Math.max(0, s.economy.surplusDeficit[g] ?? 0);
+    return t;
+  };
+  const ports = stationable.filter((s) => waterPortIds.has(s.id));
+  const exporters = stationable
+    .filter((s) => bulkIds.has(s.id) && !waterPortIds.has(s.id))
+    .sort((p, q) => bulkTonnes(q) - bulkTonnes(p) || p.id - q.id);
+  for (const ex of exporters) {
+    if (stations.has(ex.id)) continue;
+    let port: Settlement | null = null;
+    let bestD: number = RAIL_NETWORK_RULES.maxBulkLineMeters;
+    for (const p of ports) {
+      if (landComp[p.cellId] !== landComp[ex.cellId]) continue;
+      const d = dist(ex, p);
+      if (d < bestD) {
+        bestD = d;
+        port = p;
+      }
+    }
+    if (!port) continue;
+    const path = planLine(ex, port, { calls: false, emergency: false });
+    clearAvoid();
+    if (path && path.length >= 2) commit(path);
+  }
+
+  // ---- Seeds: each polity's capital; on a landmass without its capital, its largest port.
+  interface PolitySeed {
+    polityId: number;
+    land: number;
+    seed: Settlement;
+    members: Settlement[];
+  }
+  const groups = new Map<string, Settlement[]>();
+  for (const s of stationable) {
+    const land = landComp[s.cellId]!;
+    if (land < 0 || s.polityId <= 0) continue;
+    const key = `${s.polityId}:${land}`;
+    const list = groups.get(key) ?? [];
+    list.push(s);
+    groups.set(key, list);
+  }
+  const seeds: PolitySeed[] = [];
+  for (const members of groups.values()) {
+    let pop = 0;
+    for (const s of members) pop += s.population;
+    if (pop < RAIL_NETWORK_RULES.minPolityPopulation) continue;
+    const cap = members.find((s) => s.administrativeTier === 'capital');
+    const seed =
+      cap ??
+      members
+        .filter((s) => waterPortIds.has(s.id))
+        .sort((p, q) => q.population - p.population || p.id - q.id)[0];
+    if (!seed) continue;
+    seeds.push({ polityId: seed.polityId, land: landComp[seed.cellId]!, seed, members });
+  }
+  seeds.sort((p, q) => q.seed.population - p.seed.population || p.seed.id - q.seed.id);
+  for (const ps of seeds) seedRoot.add(find(ps.seed.id));
+
+  const lineTo = (ps: PolitySeed, target: Settlement): void => {
+    if (isNetwork(target.id) && find(target.id) === find(ps.seed.id)) return;
+    lineFromNetwork(find(ps.seed.id), ps.seed, target);
+  };
+
+  // ---- E.2: capital to its polity's large settlements, by gravity (population product over distance squared).
+  for (const ps of seeds) {
+    const targets = ps.members
+      .filter(
+        (s) =>
+          s.id !== ps.seed.id &&
+          (s.administrativeTier === 'provincial' ||
+            s.administrativeTier === 'capital' ||
+            (s.administrativeTier === 'municipal' && s.population >= RAIL_NETWORK_RULES.largeTownPopulation)),
+      )
+      .map((s) => {
+        const d = Math.max(1_000, dist(ps.seed, s)) / 1_000;
+        return { s, g: (ps.seed.population * s.population) / (d * d) };
+      })
+      .sort((p, q) => q.g - p.g || p.s.id - q.s.id)
+      .slice(0, RAIL_NETWORK_RULES.maxTrunkTargetsPerPolity);
+    for (const { s } of targets) lineTo(ps, s);
+  }
+
+  // ---- E.3: capital to its ports and to its frontier towns facing each bordering polity.
+  const polityOfCell = cells.polityId;
+  const facing = (s: Settlement): Set<number> => {
+    const out = new Set<number>();
+    const seen = new Set<number>([s.cellId]);
+    let frontier = [s.cellId];
+    for (let hop = 0; hop < RAIL_NETWORK_RULES.frontierHops; hop++) {
+      const next: number[] = [];
+      for (const c of frontier) {
+        const e = mesh.cellNeighborOffsets[c + 1]!;
+        for (let k = mesh.cellNeighborOffsets[c]!; k < e; k++) {
+          const nb = mesh.cellNeighborIds[k]!;
+          if (seen.has(nb) || landComp[nb] !== landComp[s.cellId]) continue;
+          seen.add(nb);
+          next.push(nb);
+          const p = polityOfCell[nb]!;
+          if (p > 0 && p !== s.polityId) out.add(p);
+        }
+      }
+      frontier = next;
+    }
+    return out;
+  };
+  for (const ps of seeds) {
+    const portTargets = ps.members
+      .filter((s) => s.id !== ps.seed.id && waterPortIds.has(s.id) && s.administrativeTier !== 'none')
+      .sort((p, q) => q.population - p.population || p.id - q.id)
+      .slice(0, RAIL_NETWORK_RULES.maxPortsPerPolity);
+    for (const s of portTargets) lineTo(ps, s);
+    const bestFacing = new Map<number, Settlement>();
+    for (const s of ps.members) {
+      if (s.id === ps.seed.id || s.administrativeTier === 'none') continue;
+      for (const q of facing(s)) {
+        const cur = bestFacing.get(q);
+        if (!cur || s.population > cur.population || (s.population === cur.population && s.id < cur.id)) {
+          bestFacing.set(q, s);
+        }
+      }
+    }
+    for (const q of [...bestFacing.keys()].sort((x, y) => x - y)) lineTo(ps, bestFacing.get(q)!);
+  }
+
+  /** Joins two network pieces at their nearest stations; true if laid. */
+  const joinPieces = (rootA: number, rootB: number, land: number, emergency: boolean): boolean => {
+    const inA = stationable.filter((s) => landComp[s.cellId] === land && stations.has(s.id) && find(s.id) === rootA);
+    const inB = stationable.filter((s) => landComp[s.cellId] === land && stations.has(s.id) && find(s.id) === rootB);
+    // A seed without track yet is its own piece's only station.
+    for (const ps of seeds) {
+      if (ps.land !== land) continue;
+      if (find(ps.seed.id) === rootA && !inA.includes(ps.seed)) inA.push(ps.seed);
+      if (find(ps.seed.id) === rootB && !inB.includes(ps.seed)) inB.push(ps.seed);
+    }
+    const pairs: Array<{ a: Settlement; b: Settlement; d: number }> = [];
+    for (const a of inA) for (const b of inB) pairs.push({ a, b, d: dist(a, b) });
+    pairs.sort((p, q) => p.d - q.d || p.a.id - q.a.id || p.b.id - q.b.id);
+    for (const { a, b } of pairs.slice(0, 4)) {
+      const path = planLine(a, b, { calls: true, emergency }, undefined);
+      clearAvoid();
+      if (!path || path.length < 2) continue;
+      commit(path);
+      if (find(a.id) === find(b.id)) return true;
+    }
+    return false;
+  };
+
+  // ---- E.4: bordering polities' networks joined at the stations nearest each other, last.
+  const borders = new Set<string>();
+  for (let u = 0; u < mesh.cellCount; u++) {
+    const pu = polityOfCell[u]!;
+    if (pu <= 0 || landComp[u]! < 0) continue;
+    const e = mesh.cellNeighborOffsets[u + 1]!;
+    for (let k = mesh.cellNeighborOffsets[u]!; k < e; k++) {
+      const v = mesh.cellNeighborIds[k]!;
+      const pv = polityOfCell[v]!;
+      if (pv > 0 && pv !== pu && landComp[v] === landComp[u]) borders.add(`${Math.min(pu, pv)}:${Math.max(pu, pv)}:${landComp[u]}`);
+    }
+  }
+  const borderPairs: Array<{ a: PolitySeed; b: PolitySeed; d: number }> = [];
+  for (let i = 0; i < seeds.length; i++) {
+    for (let j = i + 1; j < seeds.length; j++) {
+      const a = seeds[i]!;
+      const b = seeds[j]!;
+      if (a.land !== b.land) continue;
+      if (!borders.has(`${Math.min(a.polityId, b.polityId)}:${Math.max(a.polityId, b.polityId)}:${a.land}`)) continue;
+      borderPairs.push({ a, b, d: dist(a.seed, b.seed) });
+    }
+  }
+  borderPairs.sort((p, q) => p.d - q.d || p.a.seed.id - q.a.seed.id || p.b.seed.id - q.b.seed.id);
+  for (const { a, b } of borderPairs) {
+    const ra = find(a.seed.id);
+    const rb = find(b.seed.id);
+    if (ra !== rb) joinPieces(ra, rb, a.land, false);
+  }
+
+  // ---- F: one network per landmass. Join the nearest remaining network pieces until one is left.
+  const lands = [...new Set(seeds.map((s) => s.land))].sort((x, y) => x - y);
+  for (const land of lands) {
+    const failed = new Set<string>();
+    for (let guard = 0; guard < 32; guard++) {
+      const roots = [...new Set(seeds.filter((s) => s.land === land).map((s) => find(s.seed.id)))].sort((x, y) => x - y);
+      if (roots.length < 2) break;
+      // Nearest pair of pieces by their closest stations.
+      const members = new Map<number, Settlement[]>();
+      for (const s of stationable) {
+        if (landComp[s.cellId] !== land) continue;
+        const r = find(s.id);
+        if (!roots.includes(r)) continue;
+        if (!stations.has(s.id) && !seeds.some((ps) => ps.seed.id === s.id)) continue;
+        const list = members.get(r) ?? [];
+        list.push(s);
+        members.set(r, list);
+      }
+      let bestPair: [number, number] | null = null;
+      let bestD = Infinity;
+      for (let i = 0; i < roots.length; i++) {
+        for (let j = i + 1; j < roots.length; j++) {
+          if (failed.has(`${roots[i]}:${roots[j]}`)) continue;
+          for (const a of members.get(roots[i]!) ?? []) {
+            for (const b of members.get(roots[j]!) ?? []) {
+              const d = dist(a, b);
+              if (d < bestD) {
+                bestD = d;
+                bestPair = [roots[i]!, roots[j]!];
               }
             }
           }
-          return Infinity;
-        };
-
-        const maxChords = compCapitals.length >= 5 ? 2 : 1;
-        let chordsAdded = 0;
-        for (const { a, b, geoDist } of crossPairs.slice(0, 4)) {
-          if (chordsAdded >= maxChords) break;
-          const existingDist = currentRailCellDist(a.cellId, b.cellId);
-          // Only build a cross-border loop when existing rail detours > 2.65x (prevents redundant double-tracking!)
-          if (existingDist <= geoDist * 2.65) continue;
-          const res = findEngineeredRailPath(
-            state,
-            heMetrics,
-            a.cellId,
-            b.cellId,
-            railGraph,
-            settlementCells,
-            false,
-            false,
-            railScratch,
-            blocked,
-          );
-          if (!res) continue;
-          const cleanChordPath = railGraph.collapseShortBypassChords(res.path, settlementCells);
-          railGraph.addPath(cleanChordPath);
-          claimRailCells(cleanChordPath, compId);
-          rawCorridors.push(cleanChordPath);
-          markPathSettlements(cleanChordPath);
-          chordsAdded++;
         }
       }
+      if (!bestPair) break;
+      if (!joinPieces(bestPair[0], bestPair[1], land, true)) failed.add(`${bestPair[0]}:${bestPair[1]}`);
     }
+  }
 
-    // Tier 2: European-Style Capital Radial Hub Spokes (connecting capitals to domestic
-    // paved-road provincial seats, ports, and #1 grain/lumber/mining commodity towns)
-    for (const cap of compCapitals) {
-      const domesticSpokeTargets = compHubs
-        .filter(
-          (h) =>
-            h.id !== cap.id &&
-            h.polityId === cap.polityId &&
-            !connectedHubIds.has(h.id) &&
-            !railGraph.nodes.has(h.cellId),
-        )
-        .map((h) => {
-          const prof = commodityProfiles.get(h.id);
-          const econWeight =
-            (h.administrativeTier === 'provincial' ? 1.5 : 0.7) +
-            (isBulkExporter(h) ? 1.4 : 0) +
-            (prof?.maritimeScore ?? 0) * 0.6;
-          const dist = haversineMeters(cap.lon, cap.lat, h.lon, h.lat, meta.planetRadiusMeters);
-          return { h, dist, priority: econWeight / Math.max(40_000, dist) };
-        })
-        .sort((a, b) => b.priority - a.priority || a.h.id - b.h.id);
-
-      let spokesForCap = 0;
-      for (const { h } of domesticSpokeTargets) {
-        if (spokesForCap >= 2) break;
-        if (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)) continue;
-        const res = findEngineeredRailPath(
-          state,
-          heMetrics,
-          h.cellId,
-          cap.cellId,
-          railGraph,
-          settlementCells,
-          false,
-          false,
-          railScratch,
-          blocked,
-        );
-        if (!res) continue;
-        const cleanSpoke = railGraph.collapseShortBypassChords(res.path, settlementCells);
-        railGraph.addPath(cleanSpoke);
-        claimRailCells(cleanSpoke, compId);
-        rawCorridors.push(cleanSpoke);
-        connectedHubIds.add(h.id);
-        connectedHubIds.add(cap.id);
-        markAllPathSettlements(cleanSpoke);
-        spokesForCap++;
-      }
-    }
-
-    // Tier 3: bulk-exporter spurs & regional feeders (all on this road component)
-    const orderedFeeders = [...compHubs].sort((a, b) => {
-      const pa = isBulkExporter(a) ? 1 : 0;
-      const pb = isBulkExporter(b) ? 1 : 0;
-      if (pb !== pa) return pb - pa;
-      const ta = a.administrativeTier === 'provincial' ? 2 : a.administrativeTier === 'municipal' ? 1 : 0;
-      const tb = b.administrativeTier === 'provincial' ? 2 : b.administrativeTier === 'municipal' ? 1 : 0;
-      return tb - ta || a.id - b.id;
-    });
-
-    const strategicCountOnComp = orderedFeeders.filter(isBulkExporter).length;
-    const feederLimit = Math.min(
-      9,
-      Math.max(3 + Math.min(3, strategicCountOnComp), Math.floor(compHubs.length * 0.48)),
-    );
-    let feedersAdded = 0;
-    for (const feeder of orderedFeeders) {
-      if (feedersAdded >= feederLimit) break;
-      if (connectedHubIds.has(feeder.id) || railGraph.nodes.has(feeder.cellId)) continue;
-
-      // Include ANY station already on the rail network on this landmass (even waystations!) so feeders
-      // branch cleanly from the nearest mainline station instead of laying long parallel tracks!
-      const allActiveStations = orderedSettlements.filter(
-        (h) =>
-          h.id !== feeder.id &&
-          roadComponentOf.get(h.id) === compId &&
-          (connectedHubIds.has(h.id) || railGraph.nodes.has(h.cellId)),
-      );
-      const anchorCandidates = allActiveStations
-        .map((h) => {
-          const rawD = haversineMeters(feeder.lon, feeder.lat, h.lon, h.lat, meta.planetRadiusMeters);
-          const hubBias =
-            h.administrativeTier === 'capital' && h.polityId === feeder.polityId
-              ? 0.82
-              : h.administrativeTier === 'capital'
-                ? 0.90
-                : 1.0;
-          return { h, d: rawD * hubBias };
-        })
-        .sort((a, b) => a.d - b.d)
-        .slice(0, 3);
-
-      let bestFeeder: EngineeredPathResult | null = null;
-      for (const { h } of anchorCandidates) {
-        const res = findEngineeredRailPath(
-          state,
-          heMetrics,
-          feeder.cellId,
-          h.cellId,
-          railGraph,
-          settlementCells,
-          false,
-          false,
-          railScratch,
-          blocked,
-        );
-        if (res && (!bestFeeder || res.cost < bestFeeder.cost)) {
-          bestFeeder = res;
+  // ---- Bulk lines near the network are tied into it at their nearest stations (trunks absorb the
+  // first lines); a bulk line stays standalone only where the network cannot reach it.
+  for (const land of lands) {
+    const netRoot = find(seeds.find((ps) => ps.land === land)!.seed.id);
+    const loose = [
+      ...new Set(
+        stationable
+          .filter((s) => landComp[s.cellId] === land && stations.has(s.id) && !isNetwork(s.id))
+          .map((s) => find(s.id)),
+      ),
+    ].sort((x, y) => x - y);
+    for (const root of loose) {
+      if (find(root) !== root || isNetwork(root)) continue;
+      let near = Infinity;
+      for (const a of stationable) {
+        if (landComp[a.cellId] !== land || !stations.has(a.id) || find(a.id) !== root) continue;
+        for (const b of stationable) {
+          if (landComp[b.cellId] !== land || find(b.id) !== find(netRoot)) continue;
+          if (!stations.has(b.id) && !seeds.some((ps) => ps.seed.id === b.id)) continue;
+          near = Math.min(near, dist(a, b));
         }
       }
-      if (bestFeeder) {
-        const cleanFeederPath = railGraph.collapseShortBypassChords(
-          bestFeeder.path,
-          settlementCells,
-        );
-        railGraph.addPath(cleanFeederPath);
-        claimRailCells(cleanFeederPath, compId);
-        rawCorridors.push(cleanFeederPath);
-        connectedHubIds.add(feeder.id);
-        markAllPathSettlements(cleanFeederPath);
-        feedersAdded++;
-      }
+      if (near <= RAIL_NETWORK_RULES.bulkTieInMeters) joinPieces(find(netRoot), root, land, false);
     }
   }
 
   if (railGraph.edges.size === 0) return [];
+  return emitStationToStationRoutes(
+    state,
+    railGraph,
+    settlementByCell,
+    nodeNx,
+    nodeNy,
+    pinnedEdges,
+    existingPinnedRailRoutes,
+    startRouteId,
+  );
+}
 
-  const isTopoNode = new Set<number>();
-  for (const [cell, nbs] of railGraph.nodeNeighbors.entries()) {
-    if (nbs.size !== 2 || settlementByCell.has(cell)) {
-      isTopoNode.add(cell);
-    }
-  }
-
-  interface ElementaryChain {
-    id: number;
+/** One rail route per stretch of track between two consecutive stations, smoothed. */
+function emitStationToStationRoutes(
+  state: WorldState,
+  railGraph: PlanarRailGraphState,
+  settlementByCell: ReadonlyMap<number, Settlement>,
+  nodeNx: Float64Array,
+  nodeNy: Float64Array,
+  pinnedEdges: ReadonlySet<string>,
+  existingPinnedRailRoutes: ReadonlyArray<Route>,
+  startRouteId: number,
+): Route[] {
+  interface Chain {
     u: number;
     v: number;
     cells: number[];
     dirAtU: [number, number];
     dirAtV: [number, number];
-    smoothedMerc?: MercPoint[];
   }
-
-  const chains: ElementaryChain[] = [];
-  const visitedUndirectedEdges = new Set<string>();
-  const incidentChainsByNode = new Map<number, ElementaryChain[]>();
-
-  const sortedTopoNodes = [...isTopoNode].sort((a, b) => a - b);
-  for (const startNode of sortedTopoNodes) {
-    const nbs = [...(railGraph.nodeNeighbors.get(startNode) ?? [])].sort((a, b) => a - b);
-    for (const firstStep of nbs) {
-      const firstKey = edgeKey(startNode, firstStep);
-      if (visitedUndirectedEdges.has(firstKey)) continue;
-
-      const chainCells: number[] = [startNode, firstStep];
-      visitedUndirectedEdges.add(firstKey);
-      let prev = startNode;
-      let curr = firstStep;
-
-      while (!isTopoNode.has(curr)) {
-        const currNbs = railGraph.nodeNeighbors.get(curr);
-        if (!currNbs) break;
+  const chains: Chain[] = [];
+  const visited = new Set<string>();
+  const nodes = [...railGraph.nodeNeighbors.keys()]
+    .filter((c) => settlementByCell.has(c) || railGraph.nodeNeighbors.get(c)!.size !== 2)
+    .sort((a, b) => a - b);
+  const isStop = new Set(nodes);
+  for (const start of nodes) {
+    const nbs = [...railGraph.nodeNeighbors.get(start)!].sort((a, b) => a - b);
+    for (const first of nbs) {
+      if (visited.has(edgeKey(start, first))) continue;
+      visited.add(edgeKey(start, first));
+      const cellsOut = [start, first];
+      let prev = start;
+      let cur = first;
+      while (!isStop.has(cur)) {
         let next = -1;
-        for (const cand of currNbs) {
-          if (cand !== prev && !visitedUndirectedEdges.has(edgeKey(curr, cand))) {
+        for (const cand of railGraph.nodeNeighbors.get(cur)!) {
+          if (cand !== prev && !visited.has(edgeKey(cur, cand))) {
             next = cand;
             break;
           }
         }
         if (next === -1) break;
-        visitedUndirectedEdges.add(edgeKey(curr, next));
-        chainCells.push(next);
-        prev = curr;
-        curr = next;
+        visited.add(edgeKey(cur, next));
+        cellsOut.push(next);
+        prev = cur;
+        cur = next;
       }
-
-      const endNode = chainCells[chainCells.length - 1]!;
-      const c1 = chainCells[1]!;
-      const cPenult = chainCells[chainCells.length - 2]!;
-      const ch: ElementaryChain = {
-        id: chains.length,
-        u: startNode,
-        v: endNode,
-        cells: chainCells,
-        dirAtU: unitVec(nodeNx[c1]! - nodeNx[startNode]!, nodeNy[c1]! - nodeNy[startNode]!),
-        dirAtV: unitVec(nodeNx[cPenult]! - nodeNx[endNode]!, nodeNy[cPenult]! - nodeNy[endNode]!),
-      };
-      chains.push(ch);
-
-      const listU = incidentChainsByNode.get(startNode) ?? [];
-      listU.push(ch);
-      incidentChainsByNode.set(startNode, listU);
-      const listV = incidentChainsByNode.get(endNode) ?? [];
-      listV.push(ch);
-      incidentChainsByNode.set(endNode, listV);
+      const end = cellsOut[cellsOut.length - 1]!;
+      const c1 = cellsOut[1]!;
+      const cp = cellsOut[cellsOut.length - 2]!;
+      chains.push({
+        u: start,
+        v: end,
+        cells: cellsOut,
+        dirAtU: unitVec(nodeNx[c1]! - nodeNx[start]!, nodeNy[c1]! - nodeNy[start]!),
+        dirAtV: unitVec(nodeNx[cp]! - nodeNx[end]!, nodeNy[cp]! - nodeNy[end]!),
+      });
     }
   }
 
-  const outwardDirOfChainAt = (ch: ElementaryChain, node: number): [number, number] =>
-    ch.u === node ? ch.dirAtU : ch.dirAtV;
-
-  const chainTangentLeavingNode = new Map<string, [number, number]>();
-  const nodeAxisByCell = new Map<number, [number, number]>();
-  const mainlinePairByJunction = new Map<number, [ElementaryChain, ElementaryChain]>();
-
-  const resolveStationLeaveTangent = (
-    stationCell: number,
-    nextCell: number,
-  ): [number, number] | null => {
-    const axis = nodeAxisByCell.get(stationCell);
-    if (!axis) return null;
-    const dir = unitVec(nodeNx[nextCell]! - nodeNx[stationCell]!, nodeNy[nextCell]! - nodeNy[stationCell]!);
-    const dot = dir[0] * axis[0] + dir[1] * axis[1];
-    const sign = dot >= 0 ? 1 : -1;
-    return [axis[0] * sign, axis[1] * sign];
-  };
-
-  // Map "chainId:stationNode" -> trunk chain whose station throat `chainId` shares at degree>=3 stations
-  const stationThroatParent = new Map<string, ElementaryChain>();
-
-  for (const [node, inc] of incidentChainsByNode.entries()) {
-    if (inc.length <= 1) continue;
-
-    let bestPair: [ElementaryChain, ElementaryChain] = [inc[0]!, inc[1]!];
+  // A through line keeps one axis at a station: the two most opposite tracks share it.
+  const incident = new Map<number, Array<{ ch: Chain; dir: [number, number]; atU: boolean }>>();
+  for (const ch of chains) {
+    for (const atU of [true, false]) {
+      const node = atU ? ch.u : ch.v;
+      const list = incident.get(node) ?? [];
+      list.push({ ch, dir: atU ? ch.dirAtU : ch.dirAtV, atU });
+      incident.set(node, list);
+    }
+  }
+  const leave = new Map<Chain, { atU: [number, number] | null; atV: [number, number] | null }>();
+  for (const ch of chains) leave.set(ch, { atU: null, atV: null });
+  for (const node of [...incident.keys()].sort((a, b) => a - b)) {
+    const inc = incident.get(node)!;
+    if (inc.length < 2) continue;
+    let bi = 0;
+    let bj = 1;
     let minDot = Infinity;
     for (let i = 0; i < inc.length; i++) {
-      const d1 = outwardDirOfChainAt(inc[i]!, node);
       for (let j = i + 1; j < inc.length; j++) {
-        const d2 = outwardDirOfChainAt(inc[j]!, node);
-        const dot = d1[0] * d2[0] + d1[1] * d2[1];
-        if (dot < minDot) {
-          minDot = dot;
-          bestPair = [inc[i]!, inc[j]!];
+        const d = inc[i]!.dir[0] * inc[j]!.dir[0] + inc[i]!.dir[1] * inc[j]!.dir[1];
+        if (d < minDot) {
+          minDot = d;
+          bi = i;
+          bj = j;
         }
       }
     }
-
-    const [chA, chB] = bestPair;
-    const uA = outwardDirOfChainAt(chA, node);
-    const uB = outwardDirOfChainAt(chB, node);
-
-    // If all incident tracks at a settlement depart within a single <75.5° sector (acute Y-throat, e.g. coastal/peninsula terminal),
-    // share a single station throat along their bisector instead of forcing an S-hook back toward water/hills!
-    if (settlementByCell.has(node) && minDot > 0.25) {
-      const throatDir = unitVec(uA[0] + uB[0], uA[1] + uB[1]);
-      nodeAxisByCell.set(node, throatDir);
-      chainTangentLeavingNode.set(`${chA.id}:${node}`, throatDir);
-      for (const chOther of inc) {
-        if (chOther.id === chA.id) continue;
-        chainTangentLeavingNode.set(`${chOther.id}:${node}`, throatDir);
-        stationThroatParent.set(`${chOther.id}:${node}`, chA);
-      }
-      continue;
-    }
-
-    let axis = unitVec(uB[0] - uA[0], uB[1] - uA[1]);
-    if (Math.hypot(uB[0] - uA[0], uB[1] - uA[1]) < 1e-6) {
-      axis = [-uA[1], uA[0]];
-    }
-    nodeAxisByCell.set(node, axis);
-
-    if (!settlementByCell.has(node) && inc.length >= 3) {
-      mainlinePairByJunction.set(node, [chA, chB]);
-    }
-
-    const leaveA: [number, number] = [-axis[0], -axis[1]];
-    const leaveB: [number, number] = [axis[0], axis[1]];
-    chainTangentLeavingNode.set(`${chA.id}:${node}`, leaveA);
-    chainTangentLeavingNode.set(`${chB.id}:${node}`, leaveB);
-
-    if (settlementByCell.has(node) && inc.length >= 3) {
-      for (const chOther of inc) {
-        if (chOther.id === chA.id || chOther.id === chB.id) continue;
-        const uO = outwardDirOfChainAt(chOther, node);
-        const dotAxis = uO[0] * axis[0] + uO[1] * axis[1];
-        // If `chOther` leaves within <68° of either station throat, share that throat;
-        // if it radiates near-perpendicularly (a 3rd radial arm of a Capital Hub!), depart smoothly along `uO`!
-        if (Math.abs(dotAxis) > 0.38) {
-          const parent = dotAxis >= 0 ? chB : chA;
-          const parentLeave = dotAxis >= 0 ? leaveB : leaveA;
-          chainTangentLeavingNode.set(`${chOther.id}:${node}`, parentLeave);
-          stationThroatParent.set(`${chOther.id}:${node}`, parent);
-        } else {
-          chainTangentLeavingNode.set(`${chOther.id}:${node}`, uO);
-        }
-      }
-    }
+    // Tracks meeting at less than 120° make a reversing station: each keeps its own direction.
+    if (minDot > -0.5) continue;
+    const A = inc[bi]!;
+    const B = inc[bj]!;
+    let axis = unitVec(B.dir[0] - A.dir[0], B.dir[1] - A.dir[1]);
+    if (Math.hypot(B.dir[0] - A.dir[0], B.dir[1] - A.dir[1]) < 1e-6) axis = [-A.dir[1], A.dir[0]];
+    const set = (e: { ch: Chain; atU: boolean }, t: [number, number]): void => {
+      const l = leave.get(e.ch)!;
+      if (e.atU) l.atU = t;
+      else l.atV = t;
+    };
+    set(A, [-axis[0], -axis[1]]);
+    set(B, axis);
   }
 
   const builtCurveSegs: CurveSeg[] = [];
   curveSegGridMap.set(builtCurveSegs, new CurveSegSpatialGrid(state, builtCurveSegs));
-  const spliceSharedStationThroat = (
-    parentFromStation: ReadonlyArray<MercPoint>,
-    branchFromStation: ReadonlyArray<MercPoint>,
-  ): MercPoint[] | null => {
-    if (parentFromStation.length < 6 || branchFromStation.length < 6) {
-      return null;
-    }
-    for (const frac of [0.18, 0.12, 0.07]) {
-      const wIdx = Math.max(
-        2,
-        Math.min(parentFromStation.length - 3, Math.min(9, Math.floor(parentFromStation.length * frac))),
-      );
-      const fwd = Math.max(
-        wIdx + 1,
-        Math.min(branchFromStation.length - 3, Math.min(14, Math.floor(branchFromStation.length * (frac + 0.09)))),
-      );
-      if (fwd >= branchFromStation.length - 1) continue;
-      const w0 = parentFromStation[wIdx]!;
-      const w0Prev = parentFromStation[wIdx - 1]!;
-      const dirW0 = unitVec(w0.x - w0Prev.x, w0.y - w0Prev.y);
-      const w1 = branchFromStation[fwd]!;
-      const w1Next = branchFromStation[fwd + 1]!;
-      const dirW1 = unitVec(w1Next.x - w1.x, w1Next.y - w1.y);
-      const midThroat: MercPoint = {
-        x: (w0.x + w1.x) * 0.5,
-        y: (w0.y + w1.y) * 0.5,
-        hintCell: w0.hintCell,
-      };
-      const arc = buildCubicTurnoutArcMercator(
-        state,
-        w0Prev,
-        w0,
-        dirW0,
-        midThroat,
-        w1,
-        dirW1,
-        w1Next,
-        30,
-        builtCurveSegs,
-      );
-      if (arc) {
-        return [...parentFromStation.slice(0, wIdx), ...arc, ...branchFromStation.slice(fwd + 1)];
-      }
-    }
-    return null;
-  };
-
-  const chainVisiting = new Set<number>();
-  const ensureChainSmoothed = (ch: ElementaryChain): void => {
-    if (ch.smoothedMerc || chainVisiting.has(ch.id)) return;
-    chainVisiting.add(ch.id);
-
-    const parentStart = stationThroatParent.get(`${ch.id}:${ch.u}`);
-    if (parentStart) ensureChainSmoothed(parentStart);
-    const parentEnd = stationThroatParent.get(`${ch.id}:${ch.v}`);
-    if (parentEnd) ensureChainSmoothed(parentEnd);
-
-    let effStartLeave = chainTangentLeavingNode.get(`${ch.id}:${ch.u}`) ?? null;
-    let effEndLeave = chainTangentLeavingNode.get(`${ch.id}:${ch.v}`) ?? null;
-    const endInto: [number, number] | null = effEndLeave ? [-effEndLeave[0], -effEndLeave[1]] : null;
-    let pts = buildSmoothChainMercator(
-      state,
-      ch.cells,
-      nodeNx,
-      nodeNy,
-      effStartLeave,
-      endInto,
-      builtCurveSegs,
-    );
-
-    let needRebuild = false;
-    if (parentStart && parentStart.smoothedMerc) {
-      const parentPts =
-        parentStart.u === ch.u
-          ? parentStart.smoothedMerc
-          : parentStart.smoothedMerc.slice().reverse();
-      const spliced = spliceSharedStationThroat(parentPts, pts);
-      if (spliced) {
-        pts = spliced;
-      } else {
-        effStartLeave = ch.dirAtU;
-        needRebuild = true;
-      }
-    }
-
-    if (parentEnd && parentEnd.smoothedMerc) {
-      const parentPtsFromV =
-        parentEnd.u === ch.v
-          ? parentEnd.smoothedMerc
-          : parentEnd.smoothedMerc.slice().reverse();
-      const spliced = spliceSharedStationThroat(parentPtsFromV, pts.slice().reverse());
-      if (spliced) {
-        pts = spliced.reverse();
-      } else {
-        effEndLeave = ch.dirAtV;
-        needRebuild = true;
-      }
-    }
-
-    if (needRebuild) {
-      const naturalEndInto: [number, number] | null = effEndLeave
-        ? [-effEndLeave[0], -effEndLeave[1]]
-        : null;
-      pts = buildSmoothChainMercator(
-        state,
-        ch.cells,
-        nodeNx,
-        nodeNy,
-        effStartLeave,
-        naturalEndInto,
-        builtCurveSegs,
-      );
-    }
-
-    ch.smoothedMerc = pts;
-    appendCurveSegs(pts, builtCurveSegs);
-    chainVisiting.delete(ch.id);
-  };
-
-  const primaryChains = chains.filter(
-    (ch) => !stationThroatParent.has(`${ch.id}:${ch.u}`) && !stationThroatParent.has(`${ch.id}:${ch.v}`),
-  );
-  const secondaryChains = chains.filter(
-    (ch) => stationThroatParent.has(`${ch.id}:${ch.u}`) || stationThroatParent.has(`${ch.id}:${ch.v}`),
-  );
-  for (const ch of [...primaryChains, ...secondaryChains]) {
-    ensureChainSmoothed(ch);
-  }
-
-  const chainByUndirectedEdge = new Map<string, ElementaryChain>();
-  for (const ch of chains) {
-    for (let i = 0; i < ch.cells.length - 1; i++) {
-      chainByUndirectedEdge.set(edgeKey(ch.cells[i]!, ch.cells[i + 1]!), ch);
-    }
-  }
-
-  const getOrientedChain = (
-    ch: ElementaryChain,
-    fromNode: number,
-  ): { cells: number[]; pts: MercPoint[] } => {
-    if (ch.u === fromNode) {
-      return { cells: ch.cells.slice(), pts: ch.smoothedMerc!.slice() };
-    }
-    return { cells: ch.cells.slice().reverse(), pts: ch.smoothedMerc!.slice().reverse() };
-  };
-
-  const traceToSettlement = (
-    startChain: ElementaryChain,
-    fromJunction: number,
-  ): { settlement: Settlement; cellsFromJunction: number[]; ptsFromJunction: MercPoint[] } | null => {
-    const visitedNodes = new Set<number>([fromJunction]);
-    let curChain = startChain;
-    let curFrom = fromJunction;
-    const accCells: number[] = [fromJunction];
-    let accPts: MercPoint[] = [];
-
-    for (let step = 0; step < 12; step++) {
-      const oriented = getOrientedChain(curChain, curFrom);
-      for (let i = 1; i < oriented.cells.length; i++) accCells.push(oriented.cells[i]!);
-      if (accPts.length === 0) {
-        accPts = oriented.pts.slice();
-      } else {
-        // Check if join at curFrom is smooth; if curChain entered a chained junction on a branch, splice turnout!
-        const prevPt = accPts[accPts.length - 2]!;
-        const joinPt = accPts[accPts.length - 1]!;
-        const nextPt = oriented.pts[1]!;
-        const joinDefl = deflectionDeg3(
-          prevPt.x,
-          prevPt.y,
-          joinPt.x,
-          joinPt.y,
-          nextPt.x,
-          nextPt.y,
-        );
-        if (joinDefl <= 10.5) {
-          for (let i = 1; i < oriented.pts.length; i++) accPts.push(oriented.pts[i]!);
-        } else {
-          const spliced = spliceSmoothTurnoutMercator(state, accPts, oriented.pts, builtCurveSegs);
-          if (spliced) {
-            appendCurveSegs(spliced, builtCurveSegs);
-            accPts = spliced;
-          } else {
-            const startT = resolveStationLeaveTangent(accCells[0]!, accCells[1]!);
-            const endLeave = resolveStationLeaveTangent(
-              accCells[accCells.length - 1]!,
-              accCells[accCells.length - 2]!,
-            );
-            const endInto: [number, number] | null = endLeave
-              ? [-endLeave[0], -endLeave[1]]
-              : null;
-            accPts = buildSmoothChainMercator(
-              state,
-              accCells,
-              nodeNx,
-              nodeNy,
-              startT,
-              endInto,
-              builtCurveSegs,
-            );
-            appendCurveSegs(accPts, builtCurveSegs);
-          }
-        }
-      }
-
-      const nextNode = curChain.u === curFrom ? curChain.v : curChain.u;
-      const s = settlementByCell.get(nextNode);
-      if (s) {
-        return { settlement: s, cellsFromJunction: accCells, ptsFromJunction: accPts };
-      }
-      if (visitedNodes.has(nextNode)) break;
-      visitedNodes.add(nextNode);
-
-      const mlPair = mainlinePairByJunction.get(nextNode);
-      if (!mlPair) break;
-      let nextMain: ElementaryChain;
-      if (mlPair[0].id === curChain.id) {
-        nextMain = mlPair[1];
-      } else if (mlPair[1].id === curChain.id) {
-        nextMain = mlPair[0];
-      } else {
-        // Choose whichever mainline leg makes the gentler forward angle with curChain!
-        const inDir = outwardDirOfChainAt(curChain, nextNode);
-        const d0 = outwardDirOfChainAt(mlPair[0], nextNode);
-        const d1 = outwardDirOfChainAt(mlPair[1], nextNode);
-        const dot0 = -(inDir[0] * d0[0] + inDir[1] * d0[1]);
-        const dot1 = -(inDir[0] * d1[0] + inDir[1] * d1[1]);
-        nextMain = dot0 >= dot1 ? mlPair[0] : mlPair[1];
-      }
-      curChain = nextMain;
-      curFrom = nextNode;
-    }
-    return null;
-  };
-
-  interface SynthesizedRailSpec {
-    fromSettlement: Settlement;
-    toSettlement: Settlement;
-    cellPath: number[];
-    mercPts: MercPoint[];
-  }
-
-  const specs: SynthesizedRailSpec[] = [];
   const emittedPairs = new Set<string>();
   for (const r of existingPinnedRailRoutes) {
-    const lo = Math.min(r.fromSettlementId, r.toSettlementId);
-    const hi = Math.max(r.fromSettlementId, r.toSettlementId);
-    emittedPairs.add(`${lo}:${hi}`);
+    emittedPairs.add(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
   }
-
-  const addSpec = (
-    sA: Settlement,
-    sB: Settlement,
-    cellPath: number[],
-    mercPts: MercPoint[],
-    turnoutKey?: string,
-  ): void => {
-    if (sA.id === sB.id || cellPath.length < 2 || mercPts.length < 2) return;
-    // Should be unreachable: every rail chain is pathed inside one road component, so its two ends
-    // always share it. Kept as a last guard so a rail route can never break the §6.9 road rule.
-    const compA = roadComponentOf.get(sA.id);
-    if (compA === undefined || compA !== roadComponentOf.get(sB.id)) return;
-    const lo = Math.min(sA.id, sB.id);
-    const hi = Math.max(sA.id, sB.id);
-    const key = turnoutKey ? `${lo}:${hi}:${turnoutKey}` : `${lo}:${hi}`;
-    if (emittedPairs.has(key)) return;
-    if (!turnoutKey && emittedPairs.has(`${lo}:${hi}`)) return;
-    emittedPairs.add(key);
-    emittedPairs.add(`${lo}:${hi}`);
-    specs.push({ fromSettlement: sA, toSettlement: sB, cellPath, mercPts });
-  };
-
+  const out: Route[] = [];
+  let nextId = startRouteId;
   for (const ch of chains) {
     const sU = settlementByCell.get(ch.u);
     const sV = settlementByCell.get(ch.v);
-    if (sU && sV) {
-      addSpec(sU, sV, ch.cells, ch.smoothedMerc!);
-    }
-  }
-
-  for (const [jNode, [mainA, mainB]] of mainlinePairByJunction.entries()) {
-    const endA = traceToSettlement(mainA, jNode);
-    const endB = traceToSettlement(mainB, jNode);
-    if (!endA || !endB) continue;
-
-    const mainCells = [
-      ...endA.cellsFromJunction.slice().reverse(),
-      ...endB.cellsFromJunction.slice(1),
-    ];
-    const ptsAtoJ = endA.ptsFromJunction.slice().reverse();
-    const ptsJtoB = endB.ptsFromJunction;
-    const mainPts = [...ptsAtoJ, ...ptsJtoB.slice(1)];
-    addSpec(endA.settlement, endB.settlement, mainCells, mainPts, `main:${jNode}`);
-
-    const dirMainA = outwardDirOfChainAt(mainA, jNode);
-    const dirMainB = outwardDirOfChainAt(mainB, jNode);
-
-    const inc = incidentChainsByNode.get(jNode) ?? [];
-    for (const branchCh of inc) {
-      if (branchCh.id === mainA.id || branchCh.id === mainB.id) continue;
-      const endC = traceToSettlement(branchCh, jNode);
-      if (!endC) continue;
-
-      const dirBranch = outwardDirOfChainAt(branchCh, jNode);
-      // Forward cosine of train traveling A -> jNode -> C and B -> jNode -> C
-      const cosTurnAC = -(dirMainA[0] * dirBranch[0] + dirMainA[1] * dirBranch[1]);
-      const cosTurnBC = -(dirMainB[0] * dirBranch[0] + dirMainB[1] * dirBranch[1]);
-
-      // Build dual triangular wye (Δ) when perpendicular/moderate (both <= ~96° deflection),
-      // or clean single-direction Y-fork when one side would fold back into an acute hairpin!
-      const allowAC = cosTurnAC >= -0.11 || cosTurnAC >= cosTurnBC;
-      const allowBC = cosTurnBC >= -0.11 || cosTurnBC > cosTurnAC;
-
-      const ptsJtoC = endC.ptsFromJunction;
-
-      if (allowAC && endA.settlement.id !== endC.settlement.id) {
-        const cellsAC = [
-          ...endA.cellsFromJunction.slice().reverse(),
-          ...endC.cellsFromJunction.slice(1),
-        ];
-        const wyeAC = spliceSmoothTurnoutMercator(state, ptsAtoJ, ptsJtoC, builtCurveSegs);
-        if (wyeAC) {
-          appendCurveSegs(wyeAC, builtCurveSegs);
-          addSpec(
-            endA.settlement,
-            endC.settlement,
-            cellsAC,
-            wyeAC,
-            `wye:${jNode}:${mainA.id}:${branchCh.id}`,
-          );
-        }
-      }
-
-      if (allowBC && endB.settlement.id !== endC.settlement.id) {
-        const ptsBtoJ = ptsJtoB.slice().reverse();
-        const cellsBC = [
-          ...endB.cellsFromJunction.slice().reverse(),
-          ...endC.cellsFromJunction.slice(1),
-        ];
-        const wyeBC = spliceSmoothTurnoutMercator(state, ptsBtoJ, ptsJtoC, builtCurveSegs);
-        if (wyeBC) {
-          appendCurveSegs(wyeBC, builtCurveSegs);
-          addSpec(
-            endB.settlement,
-            endC.settlement,
-            cellsBC,
-            wyeBC,
-            `wye:${jNode}:${mainB.id}:${branchCh.id}`,
-          );
-        }
+    if (!sU || !sV || sU.id === sV.id) continue;
+    let allPinned = true;
+    for (let i = 0; i + 1 < ch.cells.length; i++) {
+      if (!pinnedEdges.has(edgeKey(ch.cells[i]!, ch.cells[i + 1]!))) {
+        allPinned = false;
+        break;
       }
     }
-  }
-
-  const assemblePathFromBuiltChains = (subCells: ReadonlyArray<number>): MercPoint[] | null => {
-    if (subCells.length < 2) return null;
-    let accPts: MercPoint[] = [];
-    let idx = 0;
-    while (idx < subCells.length - 1) {
-      const ch = chainByUndirectedEdge.get(edgeKey(subCells[idx]!, subCells[idx + 1]!));
-      if (!ch || !ch.smoothedMerc) return null;
-      const oriented = getOrientedChain(ch, subCells[idx]!);
-      const stepCount = oriented.cells.length - 1;
-      if (stepCount < 1 || idx + stepCount >= subCells.length) return null;
-      for (let k = 1; k <= stepCount; k++) {
-        if (subCells[idx + k] !== oriented.cells[k]) return null;
-      }
-
-      if (accPts.length === 0) {
-        accPts = oriented.pts.slice();
-      } else {
-        const prevPt = accPts[accPts.length - 2]!;
-        const joinPt = accPts[accPts.length - 1]!;
-        const nextPt = oriented.pts[1]!;
-        const joinDefl = deflectionDeg3(
-          prevPt.x,
-          prevPt.y,
-          joinPt.x,
-          joinPt.y,
-          nextPt.x,
-          nextPt.y,
-        );
-        if (joinDefl <= 10.5) {
-          for (let i = 1; i < oriented.pts.length; i++) accPts.push(oriented.pts[i]!);
-        } else {
-          const spliced = spliceSmoothTurnoutMercator(state, accPts, oriented.pts, builtCurveSegs);
-          if (!spliced) return null;
-          appendCurveSegs(spliced, builtCurveSegs);
-          accPts = spliced;
-        }
-      }
-      idx += stepCount;
-    }
-    return accPts.length >= 2 ? accPts : null;
-  };
-
-  for (const corr of rawCorridors) {
-    let segStart = 0;
-    for (let i = 1; i < corr.length; i++) {
-      const sMid = settlementByCell.get(corr[i]!);
-      if (sMid || i === corr.length - 1) {
-        const subCells = corr.slice(segStart, i + 1);
-        const a = settlementByCell.get(subCells[0]!);
-        const b = settlementByCell.get(subCells[subCells.length - 1]!);
-        if (a && b && a.id !== b.id) {
-          const lo = Math.min(a.id, b.id);
-          const hi = Math.max(a.id, b.id);
-          if (!emittedPairs.has(`${lo}:${hi}`)) {
-            const assembled = assemblePathFromBuiltChains(subCells);
-            if (assembled) {
-              addSpec(a, b, subCells, assembled);
-            }
-          }
-        }
-        segStart = i;
-      }
-    }
-  }
-
-  const outRoutes: Route[] = [];
-  let nextId = startRouteId;
-  for (const spec of specs) {
-    const coords = mercPointsToLonLatFloat32(
-      spec.mercPts,
-      [spec.fromSettlement.lon, spec.fromSettlement.lat],
-      [spec.toSettlement.lon, spec.toSettlement.lat],
-      settlementByCell,
-      nodeNx,
-      nodeNy,
-    );
-    const samePolity =
-      spec.fromSettlement.polityId > 0 &&
-      spec.fromSettlement.polityId === spec.toSettlement.polityId;
-    outRoutes.push({
+    if (allPinned) continue;
+    const key = `${Math.min(sU.id, sV.id)}:${Math.max(sU.id, sV.id)}`;
+    if (emittedPairs.has(key)) continue;
+    emittedPairs.add(key);
+    const l = leave.get(ch)!;
+    const endInto: [number, number] | null = l.atV ? [-l.atV[0], -l.atV[1]] : null;
+    const pts = buildSmoothChainMercator(state, ch.cells, nodeNx, nodeNy, l.atU, endInto, builtCurveSegs);
+    appendCurveSegs(pts, builtCurveSegs);
+    const coords = mercPointsToLonLatFloat32(pts, [sU.lon, sU.lat], [sV.lon, sV.lat], settlementByCell, nodeNx, nodeNy);
+    const samePolity = sU.polityId > 0 && sU.polityId === sV.polityId;
+    out.push({
       id: nextId++,
       medium: 'rail',
       surface: null,
-      cellPath: Uint32Array.from(spec.cellPath),
+      cellPath: Uint32Array.from(ch.cells),
       coordinates: coords,
-      fromSettlementId: spec.fromSettlement.id,
-      toSettlementId: spec.toSettlement.id,
-      traffic: {
-        trade: 0.92,
-        administrative: samePolity ? 0.8 : 0.45,
-        pilgrimage: 0.25,
-        military: 0.65,
-      },
+      fromSettlementId: sU.id,
+      toSettlementId: sV.id,
+      traffic: { trade: 0.92, administrative: samePolity ? 0.8 : 0.45, pilgrimage: 0.25, military: 0.65 },
       pinned: false,
     });
   }
-
-  return outRoutes;
+  return out;
 }
