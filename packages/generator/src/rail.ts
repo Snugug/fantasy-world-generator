@@ -1929,14 +1929,16 @@ export const RAIL_NETWORK_RULES = {
   maxStretchDetour: 1.4,
   /** New track does not run within two cells of other track that is more than this many cells away along the track, away from stations. */
   parallelApartCells: 6,
+  /** A line with calls is preferred to the same line without while it scores at least this share of it. */
+  callScoreShare: 0.85,
   /** A new line may start from one of this many stations nearest its destination. */
   maxAttachStations: 12,
   /** A line is laid only if it would carry at least this many tonnes a year per kilometre-of-level-line of its cost. */
   scoreFloor: 5,
   /** A line not yet planned is ranked as if it ran this many times the straight distance over level ground. */
   estimateDetour: 1.15,
-  /** A candidate line that could not be laid is looked at again, once more track is down, at most this many times. */
-  maxLineAttempts: 2,
+  /** A candidate line that could not be laid is planned this many times in all (it is not looked at again as the network grows). */
+  maxLineAttempts: 1,
   /** Two stations nearer than this, straight-line metres... */
   gapCloseMeters: 150_000,
   /** ...are candidates for a link when the journey between them by rail is more than this many times the straight line... */
@@ -1954,7 +1956,7 @@ export const RAIL_NETWORK_RULES = {
   /** ... the straight distance between two cells of the line is at least this share of the track between them. */
   minApproachChordToArc: 0.62,
   /** Most towns a line adds as calls between its two destinations. */
-  maxCallsPerLine: 6,
+  maxCallsPerLine: 3,
 } as const;
 
 export type RailLineKind = 'bulk' | 'main' | 'link';
@@ -2499,6 +2501,8 @@ export function generateEngineeredRailRoutes(
     at: number;
     /** 0 is the call most worth making. */
     rank: number;
+    /** Metres from the town to the nearest point of the direct course. */
+    offMeters: number;
   }
 
   /** Whether `s` has traffic with either end of a line of `lineMeters` that rail would carry for less than it pays today. */
@@ -2533,7 +2537,7 @@ export function generateEngineeredRailRoutes(
     if (L < 1 || path.length < 3) return [];
     const land = landComp[a.cellId];
     const onPath = new Set(path);
-    const cands: Array<{ s: Settlement; at: number; extra: number; near: boolean }> = [];
+    const cands: Array<{ s: Settlement; at: number; extra: number; near: boolean; off: number }> = [];
     for (const s of stationable) {
       if (s.id === a.id || s.id === b.id || landComp[s.cellId] !== land || railGraph.nodes.has(s.cellId)) continue;
       if (onPath.has(s.cellId) || corridor[s.cellId] !== 1) continue;
@@ -2552,9 +2556,11 @@ export function generateEngineeredRailRoutes(
       // A town within two cells of the line always gets a call: passing that close without a station reads wrong.
       const near = mustCall.has(s.id) || railGraph.ringOf(s.cellId).some((c) => onPath.has(c));
       if (at < 0 || (!near && extra > maxExtra)) continue;
-      // A call off the line's course must have something to send by rail to a station of the line.
-      if (!near && !mustCall.has(s.id) && !wouldShipByRail(s, a, b, L)) continue;
-      cands.push({ s, at, extra: near ? 0 : extra, near });
+      // A call must have something to send by rail to an end of the line (a town the line passes
+      // in the next cell is a station whatever it sends: see callAtAdjacentTowns).
+      const seatOnTheWay = near && (s.administrativeTier === 'provincial' || s.administrativeTier === 'capital');
+      if (!mustCall.has(s.id) && !seatOnTheWay && !wouldShipByRail(s, a, b, L)) continue;
+      cands.push({ s, at, extra: near ? 0 : extra, near, off: best });
     }
     cands.sort(
       (p, q) =>
@@ -2570,7 +2576,7 @@ export function generateEngineeredRailRoutes(
       if (chosen.length >= RAIL_NETWORK_RULES.maxCallsPerLine) break;
       if (extraTotal + c.extra > RAIL_NETWORK_RULES.maxTotalDetour * L) continue;
       extraTotal += c.extra;
-      chosen.push({ s: c.s, at: c.at, rank: chosen.length });
+      chosen.push({ s: c.s, at: c.at, rank: chosen.length, offMeters: c.off });
     }
     chosen.sort((p, q) => p.at - q.at || p.s.id - q.s.id);
     return chosen;
@@ -2631,6 +2637,8 @@ export function generateEngineeredRailRoutes(
   const worthPlanning = (path: ReadonlyArray<number>, emergency: boolean): boolean =>
     !lineDefect(path, emergency) || townHookedAt(path, emergency) !== null;
 
+  /** Set by planLine: the same line without its optional calls, when that is a sound line too. */
+  let plainOfLastPlan: number[] | null = null;
   const avoidPersistent: number[] = [];
   const clearAvoid = (): void => {
     for (const c of avoidPersistent) avoid[c] = 0;
@@ -2649,6 +2657,7 @@ export function generateEngineeredRailRoutes(
     opts: { calls: boolean; emergency: boolean; partnersAt?: ReadonlyMap<number, ReadonlySet<number>> },
     directIn?: EngineeredPathResult | null,
   ): number[] | null => {
+    plainOfLastPlan = null;
     let corridor: Uint8Array | undefined;
     let withoutCalls: number[] | null = null;
     // Towns the line came to pass in the next cell: made calls first, kept clear of if that fails.
@@ -2693,33 +2702,28 @@ export function generateEngineeredRailRoutes(
       let calls = opts.calls || mustCall.size > 0 ? chooseCalls(a, b, direct.path, corridor, mustCall) : [];
       if (!opts.calls) calls = calls.filter((c) => mustCall.has(c.s.id));
       const tried = new Set(mustCall);
-      // Each call must be possible on its own before the line is searched through all of them.
       const budgetFor = (allow: number): number =>
         direct.cost * (1 + Math.min(allow, RAIL_NETWORK_RULES.maxTotalDetour) + 0.15);
-      let gaveUpMustCall = false;
-      calls = calls.filter((c) => {
-        if (calls.length === 1 && !mustCall.has(c.s.id)) return true;
-        // A town the line must call at or keep clear of is not a matter of cost.
-        const alone = routeThrough(
-          [a, c.s, b],
-          opts.emergency,
-          opts.partnersAt,
-          mustCall.has(c.s.id) ? Infinity : budgetFor(allowanceOf(c.s)),
-          corridor,
-        );
-        if (!('stalledAt' in alone)) return true;
-        if (mustCall.has(c.s.id)) {
-          keepClearOf(c.s);
-          gaveUpMustCall = true;
-        }
-        return false;
-      });
-      if (gaveUpMustCall) continue;
+      // When there are several, each optional call must be possible on its own before the line is
+      // searched through all of them.
+      if (calls.length > 2) {
+        const stepMeters = pathMeters(direct.path) / Math.max(1, direct.path.length - 1);
+        calls = calls.filter((c) => {
+          if (mustCall.has(c.s.id)) return true;
+          // The search for one call keeps as near the direct course as the call lies.
+          const near = corridorAround(direct.path, Math.min(RAIL_NETWORK_RULES.maxCorridorCells, Math.ceil(c.offMeters / stepMeters) + 2));
+          return !('stalledAt' in routeThrough([a, c.s, b], opts.emergency, opts.partnersAt, budgetFor(allowanceOf(c.s)), near));
+        });
+      }
       for (let guard = 0; calls.length > 0 && guard < 12; guard++) {
         let allow = 0;
         for (const c of calls) allow += allowanceOf(c.s);
         const budget = calls.some((c) => mustCall.has(c.s.id)) ? Infinity : budgetFor(allow);
-        const through = routeThrough([a, ...calls.map((c) => c.s), b], opts.emergency, opts.partnersAt, budget, corridor);
+        // The search keeps as near the direct course as the farthest call lies.
+        const stepLength = pathMeters(direct.path) / Math.max(1, direct.path.length - 1);
+        const reach = calls.reduce((m, c) => Math.max(m, Math.ceil(c.offMeters / stepLength) + 2), 3);
+        const band = reach >= RAIL_NETWORK_RULES.maxCorridorCells ? corridor : corridorAround(direct.path, reach);
+        const through = routeThrough([a, ...calls.map((c) => c.s), b], opts.emergency, opts.partnersAt, budget, band);
         let drop = -1;
         if ('stalledAt' in through) {
           // Drop the call the line could not get to within the budget; if it was the far end, the call before it.
@@ -2747,7 +2751,9 @@ export function generateEngineeredRailRoutes(
         calls = calls.filter((_, i) => i !== drop);
       }
       let unfitted: Settlement | null = null;
-      for (const option of [withCalls, direct.path]) {
+      let plain: number[] | null = null;
+      let calling: number[] | null = null;
+      for (const option of [direct.path, withCalls]) {
         if (!option) continue;
         const called = callAtAdjacentTowns(reuseStationPairs(removeLoops(option)), opts.emergency);
         if (called.failed) {
@@ -2756,11 +2762,16 @@ export function generateEngineeredRailRoutes(
         }
         const path = reuseStationPairs(removeLoops(called.path));
         if (lineDefect(path, opts.emergency)) continue;
-        if (option === withCalls || !unfitted) return path;
-        // The line with its calls passed a town it could not fit. Keep this line as the fallback
-        // and plan again clear of that town before giving the calls up.
-        withoutCalls ??= path;
+        if (option === withCalls) calling = path;
+        else plain = path;
       }
+      if (calling || (plain && !unfitted)) {
+        plainOfLastPlan = plain;
+        return calling ?? plain;
+      }
+      // The line with its calls passed a town it could not fit. Keep the plain line as the fallback
+      // and plan again with that town before giving the calls up.
+      if (plain) withoutCalls ??= plain;
       if (!unfitted) {
         if (mustCall.size < tried.size) continue; // a town was given up as a call: plan again clear of it
         // The line winds past a town on its way: plan again clear of that town.
@@ -2780,6 +2791,7 @@ export function generateEngineeredRailRoutes(
     }
     // A town the line was allowed to bend through but does not call at keeps the usual limit.
     if (!withoutCalls) for (const c of bentHere) bentThrough.delete(c);
+    plainOfLastPlan = withoutCalls;
     return withoutCalls;
   };
 
@@ -2888,12 +2900,17 @@ export function generateEngineeredRailRoutes(
         if (!res || !worthPlanning(reuseStationPairs(removeLoops(res.path)), false)) continue;
         // The line as it lies, and (for the best join only) with calls at towns near its course:
         // whichever would carry more per kilometre of its cost.
-        const plain = planLine(from, target, { calls: false, emergency: false, partnersAt }, res);
-        clearAvoid();
-        const calling = plannedWithCalls ? null : planLine(from, target, { calls: true, emergency: false, partnersAt }, res);
+        const calling = planLine(from, target, { calls: !plannedWithCalls, emergency: false, partnersAt }, res);
+        const plain = plainOfLastPlan;
         plannedWithCalls = true;
         clearAvoid();
-        const path = plain && calling ? (assess(calling).score > assess(plain).score ? calling : plain) : (plain ?? calling);
+        // The line with its calls is taken unless it scores clearly worse than the line without.
+        const path =
+          plain && calling && plain !== calling
+            ? assess(calling).score >= RAIL_NETWORK_RULES.callScoreShare * assess(plain).score
+              ? calling
+              : plain
+            : (calling ?? plain);
         if (!path || path.length < 2) continue;
         railGraph.startCos = STATION_START_COS_TIERS[0];
         return path;
@@ -3138,7 +3155,12 @@ export function generateEngineeredRailRoutes(
     clearAvoid();
     if (!path || path.length < 2) continue;
     const a = assess(path);
-    // What the line is for is the exporter's surplus, all of it bound for the water.
+    // What the line is for is the exporter's surplus, all of it bound for the water. The line is
+    // worth laying only if it takes that to the port for less than the road does today.
+    if (railJourneyCost(a.km) >= economy.presentCost(ex.id, port.id)) {
+      report.skipped.push({ targetId: ex.id, why: 'bulk line no cheaper than the road to the port', score: 0 });
+      continue;
+    }
     a.tonnes = Math.max(a.tonnes, bulkTonnes(ex));
     a.score = lineScore(a.tonnes, a.costKm);
     if (a.score < RAIL_NETWORK_RULES.scoreFloor) {

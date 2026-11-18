@@ -137,6 +137,8 @@ export interface RailEconomy {
   pairs: RailDemandPair[];
   /** Settlement id → indices into `pairs`. */
   pairsOf: Map<number, number[]>;
+  /** What a tonne pays today between two settlements by the cheapest of road, river and sea (Infinity if no way). */
+  presentCost: (fromId: number, toId: number) => number;
   /** Tonnes a year on the busiest land route or water lane, by the same assignment (the scale of `Route.traffic`). */
   busiestTonnes: number;
 }
@@ -232,7 +234,12 @@ export function buildRailEconomy(state: WorldState, routes: readonly Route[]): R
     for (const i of list) t += pairs[i]!.tonnes;
     if (t > busiestTonnes) busiestTonnes = t;
   }
-  return { pairs, pairsOf, busiestTonnes };
+  const presentCost = (a: number, b: number): number => {
+    const i = index.get(a);
+    const j = index.get(b);
+    return i === undefined || j === undefined ? Infinity : matrices.goods[i]![j]!;
+  };
+  return { pairs, pairsOf, presentCost, busiestTonnes };
 }
 
 /** Paved road length, km, by `${polityId}:${landmass}`, each route step counted to the polity of the cell it leaves. */
