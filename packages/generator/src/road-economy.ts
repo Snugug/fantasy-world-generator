@@ -35,7 +35,9 @@ import {
   type UpgradeCandidate,
   type UpgradeDecision,
 } from './economy-trade.js';
+import { MinHeap } from './min-heap.js';
 import {
+  computeDryLandComponents,
   createRouteSearchScratch,
   findMeshPath,
   getRouteSpatialCache,
@@ -500,6 +502,8 @@ export interface RoadEconomyResult {
   /** key = `${mode}:${lowSettlementId}-${highSettlementId}` */
   laneTraffic: Map<string, TrafficByClass>;
   decisions: UpgradeDecision[];
+  /** The post-road step after the passes (rework E): one entry per bordering capital pair it looked at. */
+  postRoads: PostRoadPair[];
   /** Number of upgrade line searches run in each pass. */
   searchesPerPass: number[];
 }
@@ -682,6 +686,133 @@ export function runPavedStep(
   return { decisions, firstLook, searches };
 }
 
+// ---------------------------------------------------------------------------
+// Post roads between bordering capitals (rework E)
+// ---------------------------------------------------------------------------
+
+export interface PostRoadPair {
+  /** Settlement ids of the two capitals, low id first. */
+  capitals: [number, number];
+  /**
+   * 'road': already joined by cart road or better; 'water': both ports on one sea or river lane
+   * network; 'built': links upgraded and now joined; 'blocked': some link on the path could not be
+   * built as a cart road at all (absolute grade limit, ice) and was left as trail; 'no-land-path':
+   * the trail web does not join them.
+   */
+  status: 'road' | 'water' | 'built' | 'blocked' | 'no-land-path';
+  /** Links raised to cart road by this step. */
+  builtLinkIds: number[];
+  /** Links on the path that no cart road line could be found for. */
+  blockedLinkIds: number[];
+}
+
+/** True when cells a and b are joined over network edges of cart road or better. */
+function joinedByRoad(net: LandNetwork, a: number, b: number): boolean {
+  const seen = new Set<number>([a]);
+  const queue = [a];
+  for (let q = 0; q < queue.length; q++) {
+    const c = queue[q]!;
+    if (c === b) return true;
+    for (const nb of net.roadGraph.nodeNeighbors.get(c) ?? []) {
+      if (seen.has(nb) || surfaceOf(net, c, nb) === 'trail') continue;
+      seen.add(nb);
+      queue.push(nb);
+    }
+  }
+  return false;
+}
+
+/**
+ * Rework E, the post road: a builder rule, not an economic decision. For each pair of bordering
+ * capitals on one landmass that are neither joined by a continuous cart-or-better road nor both ports
+ * on one water-lane network, every link of the cheapest land path between them over the trail web
+ * (by current per-tonne cost) that is not yet cart road throughout is raised to cart road as a whole
+ * link, at any cost and outside any budget. A link no cart road line can be found for stays as it is
+ * and the pair is recorded as 'blocked'. Paved joins still come only from traffic.
+ */
+export function buildPostRoads(
+  state: WorldState,
+  net: LandNetwork,
+  lanes: readonly WaterLane[],
+  weightByLink: ReadonlyMap<number, number>,
+  riverThreshold: number,
+): PostRoadPair[] {
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const landComp = computeDryLandComponents(state);
+  // Water-lane networks: union-find over settlement ids.
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    while (parent.get(x)! !== x) x = parent.get(x)!;
+    return x;
+  };
+  for (const lane of lanes) {
+    for (const id of [lane.fromSettlementId, lane.toSettlementId]) if (!parent.has(id)) parent.set(id, id);
+    const ra = find(lane.fromSettlementId);
+    const rb = find(lane.toSettlementId);
+    if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb));
+  }
+  const links = [...net.links].sort((a, b) => a.id - b.id);
+  const out: PostRoadPair[] = [];
+  for (const [ida, idb] of borderingCapitalPairs(state)) {
+    const a = byId.get(ida)!;
+    const b = byId.get(idb)!;
+    if (landComp[a.cellId]! < 0 || landComp[a.cellId] !== landComp[b.cellId]) continue;
+    const entry: PostRoadPair = { capitals: [ida, idb], status: 'road', builtLinkIds: [], blockedLinkIds: [] };
+    out.push(entry);
+    if (joinedByRoad(net, a.cellId, b.cellId)) continue;
+    if (parent.has(ida) && parent.has(idb) && find(ida) === find(idb)) {
+      entry.status = 'water';
+      continue;
+    }
+    // Cheapest path over trail-web links between the two capital cells.
+    const adj = new Map<number, Array<{ to: number; link: LandLink; cost: number }>>();
+    for (const link of links) {
+      const u = link.cells[0]!;
+      const v = link.cells[link.cells.length - 1]!;
+      const cost = linkCurrentCost(state, net, link, riverThreshold).perTonne;
+      (adj.get(u) ?? adj.set(u, []).get(u)!).push({ to: v, link, cost });
+      (adj.get(v) ?? adj.set(v, []).get(v)!).push({ to: u, link, cost });
+    }
+    const dist = new Map<number, number>([[a.cellId, 0]]);
+    const via = new Map<number, { from: number; link: LandLink }>();
+    const heap = new MinHeap();
+    heap.push(a.cellId, 0);
+    while (heap.size > 0) {
+      const { id: c, key } = heap.pop()!;
+      if (key > dist.get(c)!) continue;
+      if (c === b.cellId) break;
+      for (const { to, link, cost } of adj.get(c) ?? []) {
+        const d = key + cost;
+        if (d < (dist.get(to) ?? Infinity)) {
+          dist.set(to, d);
+          via.set(to, { from: c, link });
+          heap.push(to, d);
+        }
+      }
+    }
+    if (!dist.has(b.cellId)) {
+      entry.status = 'no-land-path';
+      continue;
+    }
+    const path: LandLink[] = [];
+    for (let c = b.cellId; c !== a.cellId; c = via.get(c)!.from) path.push(via.get(c)!.link);
+    path.reverse();
+    for (const link of path) {
+      if (linkIsAtLeast(net, link, 'unpaved-road')) continue;
+      const w = Math.max(1, weightByLink.get(link.id) ?? 0);
+      const line = findUpgradeLine(state, net, link, 'unpaved-road', w, riverThreshold, true);
+      if (!line) {
+        entry.blockedLinkIds.push(link.id);
+        continue;
+      }
+      applyUpgradeLine(net, link, line, 'unpaved-road');
+      entry.builtLinkIds.push(link.id);
+    }
+    entry.status = entry.blockedLinkIds.length > 0 ? 'blocked' : 'built';
+  }
+  return out;
+}
+
 const clamp = (lo: number, hi: number, x: number): number => Math.min(hi, Math.max(lo, x));
 
 /** Income per head (see PROSPERITY_*), from a settlement's own fields; 0 people earn 0 per head. */
@@ -728,6 +859,7 @@ export function runRoadEconomy(
   const committedPaving = new Map<number, number>();
   const decisions: UpgradeDecision[] = [];
   const searchesPerPass: number[] = [];
+  let lastCartWeight: ReadonlyMap<number, number> = new Map();
 
   const transportFor = (): TransportBuild => buildTransport(net, state, lanes, riverThreshold);
 
@@ -759,6 +891,7 @@ export function runRoadEconomy(
 
     // Cart roads: heaviest links first, each applied at once so later searches see it.
     const cartWeight = new Map<number, number>();
+    lastCartWeight = cartWeight;
     for (const link of linksById) {
       cartWeight.set(link.id, weightedTraffic(linkTraffic(state, link, transport, assignment), 'unpaved-road'));
     }
@@ -811,7 +944,8 @@ export function runRoadEconomy(
     onPass?.(pass, net);
   }
 
-  // Final assignment so traffic matches the final surfaces.
+  // The post road between bordering capitals, then the final assignment over the final surfaces.
+  const postRoads = buildPostRoads(state, net, lanes, lastCartWeight, riverThreshold);
   const transport = transportFor();
   const assignment = assignTraffic(transport.graph, pairs);
   const edgeTraffic = new Map<string, TrafficByClass>();
@@ -840,6 +974,7 @@ export function runRoadEconomy(
     edgeTraffic,
     laneTraffic,
     decisions,
+    postRoads,
     searchesPerPass,
   };
 }

@@ -47,6 +47,7 @@ import {
   SURFACE_RANK,
   TRADE_GROWTH_CAP,
   UPGRADE_SEARCH_BOUND_RATIO,
+  buildPostRoads,
   findUpgradeLine,
   runCartStep,
   runPavedStep,
@@ -1099,6 +1100,54 @@ describe('paving grows outward from the seats (rework D)', () => {
       [1, true],
     ]);
     for (const link of net.links) expect(surfacesOn(net, link.cells).every((sf) => sf === 'paved-road')).toBe(true);
+  }, 300_000);
+});
+
+describe('post roads between bordering capitals (rework E)', () => {
+  /** Two capitals of polities 1 (west) and 2 (east) that share a border, joined by one trail link carrying nothing. */
+  function capitals(ice = false) {
+    const { state, net } = flatWorld(
+      [
+        [0.3, 0.5],
+        [0.7, 0.5],
+      ],
+      ice ? (fx) => Math.abs(fx - 0.6) < 0.02 : undefined,
+    );
+    const { minLon, maxLon } = state.meta.bounds;
+    for (let c = 0; c < state.mesh.cellCount; c++) {
+      if ((state.mesh.cellLon[c]! - minLon) / (maxLon - minLon) > 0.5) state.cells.polityId[c] = 2;
+    }
+    state.settlements[0]!.administrativeTier = 'capital';
+    state.settlements[1]!.administrativeTier = 'capital';
+    state.settlements[1]!.polityId = 2;
+    const link = addTrailLink(state, net, 0, 1);
+    return { state, net, link };
+  }
+
+  it('joins two bordering capitals by cart road even when no traffic would pay for it', () => {
+    const { state, net, link } = capitals();
+    // Precondition: on its traffic (none) the link is never upgraded.
+    expect(runCartStep(state, net, new Map([[link.id, 0]]), 1e9).decisions).toEqual([]);
+    const pairs = buildPostRoads(state, net, [], new Map(), 1e9);
+    expect(pairs).toEqual([{ capitals: [0, 1], status: 'built', builtLinkIds: [link.id], blockedLinkIds: [] }]);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'unpaved-road')).toBe(true);
+    // Run again: already joined, nothing more is built.
+    expect(buildPostRoads(state, net, [], new Map(), 1e9)[0]!.status).toBe('road');
+  }, 300_000);
+
+  it('leaves a link no cart road can be built on as trail and records the pair as blocked', () => {
+    const { state, net, link } = capitals(true);
+    expect(link.cells.some((c) => isIce(state, c))).toBe(true);
+    const pairs = buildPostRoads(state, net, [], new Map(), 1e9);
+    expect(pairs).toEqual([{ capitals: [0, 1], status: 'blocked', builtLinkIds: [], blockedLinkIds: [link.id] }]);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'trail')).toBe(true);
+  }, 300_000);
+
+  it('builds nothing between two capitals that are ports on one lane network', () => {
+    const { state, net, link } = capitals();
+    const lanes: WaterLane[] = [{ fromSettlementId: 0, toSettlementId: 1, lengthKm: 100, mode: 'sea' }];
+    expect(buildPostRoads(state, net, lanes, new Map(), 1e9)[0]!.status).toBe('water');
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'trail')).toBe(true);
   }, 300_000);
 });
 
