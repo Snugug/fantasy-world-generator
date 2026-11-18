@@ -1604,7 +1604,7 @@ export const RAIL_NETWORK_RULES = {
   minPolityPopulation: 40_000,
   /** Besides provincial seats, municipal towns at least this large are trunk destinations. */
   largeTownPopulation: 10_000,
-  /** Most trunk destinations (E.2) per polity per landmass, by gravity. */
+  /** Most trunk destinations (E.2) per polity per landmass, by gravity; provincial seats are always destinations. */
   maxTrunkTargetsPerPolity: 6,
   /** Most ports (E.3) per polity per landmass, largest first. */
   maxPortsPerPolity: 2,
@@ -2131,9 +2131,16 @@ export function generateEngineeredRailRoutes(
         const d = Math.max(1_000, dist(ps.seed, s)) / 1_000;
         return { s, g: (ps.seed.population * s.population) / (d * d) };
       })
-      .sort((p, q) => q.g - p.g || p.s.id - q.s.id)
-      .slice(0, RAIL_NETWORK_RULES.maxTrunkTargetsPerPolity);
-    for (const { s } of targets) lineTo(ps, s);
+      .sort((p, q) => q.g - p.g || p.s.id - q.s.id);
+    // Every provincial seat is a destination; large towns fill the rest up to the limit.
+    let towns = Math.max(0, RAIL_NETWORK_RULES.maxTrunkTargetsPerPolity - targets.filter((t) => t.s.administrativeTier !== 'municipal').length);
+    for (const { s } of targets) {
+      if (s.administrativeTier === 'municipal') {
+        if (towns === 0) continue;
+        towns--;
+      }
+      lineTo(ps, s);
+    }
   }
 
   // ---- E.3: capital to its ports and to its frontier towns facing each bordering polity.
