@@ -347,6 +347,7 @@ uniform float u_routeMode;
 out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
+out vec2 v_tunnel;
 void main() {
   v_uv = a_uv;
   float desiredWidthPx = max(u_lineWidthPx, 0.25);
@@ -365,6 +366,8 @@ void main() {
     desiredWidthPx = baseRiverPx * riverZoom;
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
+    // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
+    if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
   } else if (isAirship) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isTeleport) {
@@ -393,6 +396,8 @@ void main() {
 
   float pxPerTileUnit = (512.0 * pow(2.0, fract(u_zoom))) / 4096.0;
   v_lineMetrics = vec2(a_uv.x * pxPerTileUnit, geomWidthPx * 0.5);
+  // Rail tunnels (tiles line-buffer): scalarB = tunnel code, scalarA = tile units left to the piece end
+  v_tunnel = vec2(a_meta.w, a_meta.z * pxPerTileUnit);
   float tilePerPx = 1.0 / pxPerTileUnit;
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
@@ -409,6 +414,7 @@ uniform float u_routeMode;
 in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
+in vec2 v_tunnel;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
@@ -426,7 +432,34 @@ void main() {
 
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
-  if (isRail) {
+  if (isRail && v_tunnel.x > 0.5) {
+    // Railway tunnel: the track continues as a lighter dashed line through the hill, with a
+    // solid tick across the line at each portal (code = 1 + start portal + 2 * end portal).
+    // The vertex shader widens tunnel quads 1.8x, so absY 0.34 is the open track's half width.
+    vec3 railDark = stroke.rgb;
+    vec3 railLight = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.99, 1.0);
+    float code = floor(v_tunnel.x + 0.5) - 1.0;
+    float hasStart = mod(code, 2.0);
+    float hasEnd = step(1.5, code);
+    float tickLenPx = 2.6;
+    float startTick = hasStart * (1.0 - smoothstep(tickLenPx - 0.45, tickLenPx + 0.45, sPx));
+    float endTick = hasEnd * (1.0 - smoothstep(tickLenPx - 0.45, tickLenPx + 0.45, v_tunnel.y));
+    float portalTick = max(startTick, endTick) * (1.0 - smoothstep(0.92 - aaY, 0.92 + aaY, absY));
+
+    float dashPx = 9.0;
+    float dashPhase = mod(sPx - tickLenPx - 2.0, dashPx);
+    float tunnelDash = (1.0 - smoothstep(dashPx * 0.58 - 0.5, dashPx * 0.58 + 0.5, dashPhase))
+      * smoothstep(0.0, 0.5, dashPhase);
+    float dashCasing = tunnelDash * (1.0 - smoothstep(0.38 - aaY, 0.38 + aaY, absY));
+    float dashCore = tunnelDash * (1.0 - smoothstep(0.25 - aaY, 0.25 + aaY, absY));
+
+    float tunnelMask = max(dashCasing, portalTick);
+    if (tunnelMask < 0.02) discard;
+    vec3 dashCol = mix(railDark, railLight, 0.38);
+    stroke.rgb = mix(railLight, dashCol, clamp(dashCore, 0.0, 1.0));
+    stroke.rgb = mix(stroke.rgb, railDark, clamp(portalTick, 0.0, 1.0));
+    aa = tunnelMask;
+  } else if (isRail) {
     // High-contrast double-track + wide perpendicular sleeper cross-ties (╫—╫—╫)
     vec3 railDark = stroke.rgb;
     vec3 railLight = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.99, 1.0);

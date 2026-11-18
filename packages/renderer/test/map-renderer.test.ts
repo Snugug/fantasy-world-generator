@@ -427,6 +427,29 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     expect(defaultLine.fragment).toContain('filament');
     expect(defaultLine.fragment).toContain('sigilManhattan');
 
+    // Rail tunnels: the vertex shader hands the fragment the tunnel code (scalarB = 1 + start
+    // portal + 2 * end portal) and the distance left to the piece end (scalarA, in tile units)
+    // in screen pixels; the fragment draws a lighter dashed core and a tick at each portal.
+    expect(defaultLine.vertex).toContain('out vec2 v_tunnel;');
+    expect(defaultLine.vertex).toContain('v_tunnel = vec2(a_meta.w, a_meta.z * pxPerTileUnit);');
+    // Only tunnel pieces (scalarB > 0.5) are widened, so portal ticks stand past the track.
+    expect(defaultLine.vertex).toContain('if (a_meta.w > 0.5) desiredWidthPx *= 1.8;');
+    expect(defaultLine.fragment).toContain('in vec2 v_tunnel;');
+    expect(defaultLine.fragment).toContain('if (isRail && v_tunnel.x > 0.5)');
+    expect(defaultLine.fragment).toContain('portalTick');
+    expect(defaultLine.fragment).toContain('tunnelDash');
+    // Open rail keeps its cross-tie drawing, in a branch the tunnel test comes before.
+    expect(defaultLine.fragment.indexOf('if (isRail && v_tunnel.x > 0.5)')).toBeLessThan(
+      defaultLine.fragment.indexOf('} else if (isRail) {'),
+    );
+    // Every style draws rails with the default line shaders, so tunnels show in all of them.
+    expect(BUILT_IN_STYLES.length).toBeGreaterThanOrEqual(4);
+    for (const style of BUILT_IN_STYLES) {
+      const rails = style.layers.find((l) => l.id === 'rails');
+      expect(rails?.fragmentShader).toBeUndefined();
+      expect(rails?.vertexShader).toBeUndefined();
+    }
+
     // Verify getLayerShaderSource returns layer + postProcess GLSL and null on missing IDs
     const terrainSrc = getLayerShaderSource(CLEAN_ATLAS_STYLE, 'terrain');
     expect(terrainSrc?.kind).toBe('layer');
