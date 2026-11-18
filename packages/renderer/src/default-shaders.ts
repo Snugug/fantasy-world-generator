@@ -367,7 +367,7 @@ void main() {
     desiredWidthPx = baseRiverPx * riverZoom;
   } else if (isBorder) {
     float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
-    desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.20, clamp(u_zoom - 4.5, -0.8, 5.0));
+    desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isAirship) {
@@ -434,31 +434,20 @@ void main() {
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
   if (isBorder) {
-    // High-contrast light-cased carmine-plum sovereignty dash-dot chain (━━━ · ━━━)
-    float period = u_dashPeriod > 4.0 ? u_dashPeriod : 22.0;
-    float localX = mod(sPx, period);
-    float dashCenter = period * 0.295;
-    float dashHalfLen = period * 0.225;
-    float dotCenter = period * 0.795;
+    // Continuous muted ink boundary with a subtle feathered ambient halo (no dashes or striping)
+    float coreMask = 1.0 - smoothstep(0.38 - aaY, 0.38 + aaY, absY);
+    float haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.6);
+    vec3 haloRgb = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.97, 0.96, 0.93);
+    float haloBaseA = u_accentColor.a > 0.001 ? u_accentColor.a : 0.44;
 
-    float ribbonMask = 1.0 - smoothstep(0.84 - aaY, 0.98, absY);
-    if (ribbonMask < 0.02) discard;
+    float coreA = u_strokeColor.a * coreMask;
+    float haloA = haloBaseA * haloFalloff * (1.0 - coreMask);
+    float outA = coreA + haloA;
+    if (outA < 0.01) discard;
 
-    float dashCore = (1.0 - smoothstep(dashHalfLen - 0.55, dashHalfLen + 0.55, abs(localX - dashCenter)))
-      * (1.0 - smoothstep(0.46 - aaY, 0.46 + aaY, absY));
-
-    float trueHalfW = max(v_lineMetrics.y, 0.75);
-    float dyPx = v_uv.y * trueHalfW;
-    float dotRadPx = clamp(trueHalfW * 0.48, 0.80, 2.40);
-    float dotDistPx = length(vec2(localX - dotCenter, dyPx));
-    float dotCore = 1.0 - smoothstep(dotRadPx - 0.45, dotRadPx + 0.45, dotDistPx);
-
-    float coreMask = clamp(max(dashCore, dotCore), 0.0, 1.0);
-    vec3 borderHalo = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.99, 0.98, 0.95);
-    float haloAlpha = u_accentColor.a > 0.001 ? u_accentColor.a : 0.92;
-    stroke.rgb = mix(borderHalo, u_strokeColor.rgb, coreMask);
-    stroke.a = mix(haloAlpha, u_strokeColor.a, coreMask);
-    aa = ribbonMask;
+    stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / outA;
+    stroke.a = outA;
+    aa = 1.0;
   } else if (isRail) {
     // High-contrast double-track + wide perpendicular sleeper cross-ties (╫—╫—╫)
     vec3 railDark = stroke.rgb;

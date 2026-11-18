@@ -284,12 +284,13 @@
   }
 
   .overlay-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
   }
 
   .overlay-pill {
+    min-width: 0;
     padding: 0.25rem 0.5rem;
     background: var(--panel-inset);
     color: var(--text-muted);
@@ -298,6 +299,10 @@
     font-size: 0.75rem;
     font-weight: 400;
     line-height: 1.25;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     cursor: pointer;
     user-select: none;
     transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
