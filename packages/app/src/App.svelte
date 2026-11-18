@@ -85,6 +85,7 @@
   }
 
   .bottom-left-hud {
+    width: 22.5rem;
     max-width: 100%;
     flex-shrink: 0;
     display: flex;

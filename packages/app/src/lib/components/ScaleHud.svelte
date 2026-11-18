@@ -39,7 +39,7 @@
 
 <style>
   .scale-hud {
-    align-self: flex-start;
+    width: 100%;
     pointer-events: auto;
     padding: 0.5rem 0.75rem;
     font-family: var(--font-mono);

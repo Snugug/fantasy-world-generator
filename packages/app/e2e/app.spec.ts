@@ -187,8 +187,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(page.getByTestId('metric-temperature')).toBeVisible();
   await expect(page.getByTestId('metric-precipitation')).toBeVisible();
 
-  // Sweep mouse across diverse canvas points (ocean, plains, rivers, routes) excluding settlements
-  // and linear river/route badges, verifying zero regime labels and 0px height/position/telemetry-column shift!
+  // Sweep mouse across diverse canvas points (ocean, plains, rivers, routes) excluding settlements,
+  // verifying zero regime labels and 0px height/position/telemetry-column shift!
   let baseInspectorHeight: number | null = null;
   let baseInspectorY: number | null = null;
   let baseMetricX: [number, number, number] | null = null;
@@ -203,10 +203,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   ] as [number, number][]) {
     await page.mouse.move(mx, my);
     await page.waitForTimeout(35);
-    const hasExtraCardRow =
-      (await page
-        .locator('[data-testid="inspector-settlement"], [data-testid="inspector-linear-slot"]')
-        .count()) > 0;
+    const hasSettlement = (await page.locator('[data-testid="inspector-settlement"]').count()) > 0;
     const text = (await inspector.textContent()) ?? '';
     expect(text).not.toMatch(/\((monarchy|republic|theocracy|oligarchy|tribal|federation|empire)\)/i);
     expect(text).not.toContain('Feature Inspector');
@@ -224,7 +221,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
       expect(Math.abs(tempBox!.x - baseMetricX[1])).toBeLessThanOrEqual(0.5);
       expect(Math.abs(precipBox!.x - baseMetricX[2])).toBeLessThanOrEqual(0.5);
     }
-    if (!hasExtraCardRow) {
+    if (!hasSettlement) {
       const box = await inspector.boundingBox();
       expect(box).not.toBeNull();
       if (baseInspectorHeight === null) {

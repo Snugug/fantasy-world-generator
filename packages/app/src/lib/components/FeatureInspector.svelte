@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Institution, Route, Settlement } from '@fantasy-maps/core';
   import {
+    BIOME_GUIDE_ENTRIES,
     formatElevation,
     formatPrecipitation,
     formatSlugLabel,
@@ -11,6 +12,10 @@
   import AirshipIcon from './AirshipIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
+
+  const BIOME_SWATCH_BY_ID: Record<string, string> = Object.fromEntries(
+    BIOME_GUIDE_ENTRIES.map((b) => [b.id, b.swatchHex]),
+  );
 
   const FEATURED_INSTITUTION_KINDS = new Set<string>([
     'palace',
@@ -103,25 +108,63 @@
 >
   {#if store.hoveredHit}
     {@const hit = store.hoveredHit}
-    <div class="context-line">
-      <span data-testid="inspector-biome" class="biome-tag">{formatSlugLabel(hit.biome)}</span>
-      {#if hit.polity}
-        <span class="context-sep" aria-hidden="true">·</span>
-        <span class="polity-inline">
+    {@const showRiver = Boolean(hit.river)}
+    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
+    <div class="context-stack">
+      <div class="context-row">
+        {#if hit.polity}
+          <span class="polity-inline">
+            <span
+              class="polity-dot"
+              style:background-color={hit.polity.colorHex}
+              aria-hidden="true"
+            ></span>
+            <span class="polity-name">{hit.polity.name}</span>
+          </span>
+        {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
+          <span class="polity-inline">
+            <span class="polity-dot unclaimed-dot" aria-hidden="true"></span>
+            <span class="unclaimed-label">Open Waters</span>
+          </span>
+        {:else}
+          <span class="polity-inline">
+            <span class="polity-dot unclaimed-dot" aria-hidden="true"></span>
+            <span class="unclaimed-label">Unclaimed Frontier</span>
+          </span>
+        {/if}
+
+        {#if showRoute && hit.route}
+          {@const rt = formatRouteSummary(hit.route)}
+          <span class="context-sep" aria-hidden="true">·</span>
+          <span class="inline-feature" data-testid="inspector-route">
+            {#if rt.icon === null}
+              <AirshipIcon />
+            {:else}
+              <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
+            {/if}
+            <span class="badge-label">{rt.label}</span>
+          </span>
+        {/if}
+      </div>
+
+      <div class="context-row">
+        <span class="biome-inline">
           <span
-            class="polity-dot"
-            style:background-color={hit.polity.colorHex}
+            class="biome-swatch"
+            style:background-color={BIOME_SWATCH_BY_ID[hit.biome] ?? '#74a26b'}
             aria-hidden="true"
           ></span>
-          <span class="polity-name">{hit.polity.name}</span>
+          <span data-testid="inspector-biome" class="biome-tag">{formatSlugLabel(hit.biome)}</span>
         </span>
-      {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
-        <span class="context-sep" aria-hidden="true">·</span>
-        <span class="unclaimed-label">Open Waters</span>
-      {:else}
-        <span class="context-sep" aria-hidden="true">·</span>
-        <span class="unclaimed-label">Unclaimed Frontier</span>
-      {/if}
+
+        {#if showRiver && hit.river}
+          <span class="context-sep" aria-hidden="true">·</span>
+          <span class="inline-feature" data-testid="inspector-river">
+            <span class="material-symbols-outlined" aria-hidden="true">water</span>
+            <span class="badge-label">{hit.river.name}</span>
+          </span>
+        {/if}
+      </div>
     </div>
 
     <div class="telemetry-row tabular">
@@ -152,30 +195,6 @@
         <span>{formatPrecipitation(hit.precipMm, store.distanceUnit)}</span>
       </abbr>
     </div>
-
-    {@const showRiver = Boolean(hit.river)}
-    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
-    {#if showRiver || showRoute}
-      <div class="linear-features-slot" data-testid="inspector-linear-slot">
-        {#if showRiver && hit.river}
-          <span class="feature-badge" data-testid="inspector-river">
-            <span class="material-symbols-outlined" aria-hidden="true">water</span>
-            <span class="badge-label">{hit.river.name}</span>
-          </span>
-        {/if}
-        {#if showRoute && hit.route}
-          {@const rt = formatRouteSummary(hit.route)}
-          <span class="feature-badge" data-testid="inspector-route">
-            {#if rt.icon === null}
-              <AirshipIcon />
-            {:else}
-              <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
-            {/if}
-            <span class="badge-label">{rt.label}</span>
-          </span>
-        {/if}
-      </div>
-    {/if}
 
     {#if hit.settlement}
       {@const s = hit.settlement}
@@ -269,8 +288,7 @@
 <style>
   .inspector-card {
     pointer-events: auto;
-    width: 22rem;
-    max-width: 100%;
+    width: 100%;
     max-height: 17.5rem;
     overflow-y: auto;
     scrollbar-gutter: stable;
@@ -285,8 +303,14 @@
     flex-shrink: 0;
   }
 
-  .context-line {
-    padding-bottom: 0.5rem;
+  .context-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .context-row {
+    height: 1.25rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -296,26 +320,14 @@
     white-space: nowrap;
   }
 
-  .biome-tag {
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .context-sep {
-    color: var(--text-muted);
-    flex-shrink: 0;
-  }
-
-  .polity-inline {
+  .polity-inline,
+  .biome-inline {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: 0.5rem;
     min-width: 0;
-    overflow: hidden;
+    flex-shrink: 0;
+    max-width: 100%;
   }
 
   .polity-dot {
@@ -323,6 +335,19 @@
     height: 0.5rem;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.35);
+    flex-shrink: 0;
+  }
+
+  .unclaimed-dot {
+    background: rgba(196, 188, 172, 0.28);
+    border-color: rgba(196, 188, 172, 0.45);
+  }
+
+  .biome-swatch {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
     flex-shrink: 0;
   }
 
@@ -342,8 +367,49 @@
     white-space: nowrap;
   }
 
+  .biome-tag {
+    font-size: 0.75rem;
+    font-weight: 400;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .context-sep {
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .inline-feature {
+    min-width: 0;
+    flex: 0 1 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .inline-feature .material-symbols-outlined,
+  .inline-feature :global(.airship-icon) {
+    color: var(--accent-sage);
+    flex-shrink: 0;
+  }
+
+  .badge-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .telemetry-row {
     width: 100%;
+    margin-top: 0.5rem;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 0.5rem;
     display: grid;
     grid-template-columns: 6.25rem 5.5rem 1fr;
     align-items: center;
@@ -369,45 +435,6 @@
 
   abbr.metric-chip .material-symbols-outlined {
     color: var(--accent-brass);
-  }
-
-  .linear-features-slot {
-    margin-top: 0.5rem;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.5rem;
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 0.5rem;
-    overflow: hidden;
-  }
-
-  .feature-badge {
-    min-width: 0;
-    flex: 0 1 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.25rem 0.5rem;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    font-size: 0.75rem;
-    color: var(--text-primary);
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  .feature-badge .material-symbols-outlined,
-  .feature-badge :global(.airship-icon) {
-    color: var(--accent-sage);
-    flex-shrink: 0;
-  }
-
-  .badge-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .settlement-card {
@@ -540,7 +567,8 @@
   }
 
   .loading-telemetry {
-    padding: 0.5rem 0;
+    height: 5rem;
+    padding: 0;
     display: flex;
     align-items: center;
     color: var(--text-secondary);
