@@ -1761,6 +1761,9 @@ describe('calibration targets on six independent worlds', () => {
     redundantCartOrBetter: string[];
     /** Paved link lines that pass next to a settlement on paved road without entering it. */
     pavedSkirting: string[];
+    /** Small loops: a road route and the other road of its class between its ends, together shorter than the loop perimeter, with no settlement inside. */
+    smallPavedLoops: string[];
+    smallCartOrBetterLoops: string[];
     pavedComponentsWithoutSeat: string[];
     linkSurfaceChangesOffJunction: string[];
     roadEdgesOverLimitOrOnIce: string[];
@@ -1991,6 +1994,83 @@ describe('calibration targets on six independent worlds', () => {
           }
         }
       }
+      // 9. No small loops (fix round 2): a route and the shortest other road of its class between its
+      // ends form a cycle; a cycle shorter than 7 median mesh edges round is two roads a cell or two
+      // apart, and is allowed only if a settlement lies strictly inside it.
+      const dryEdges: number[] = [];
+      for (let u = 0; u < mesh.cellCount; u++) {
+        if (!isDryLandCell(state, u)) continue;
+        for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+          if (isDryLandCell(state, mesh.cellNeighborIds[i]!)) dryEdges.push(dist[i]!);
+        }
+      }
+      dryEdges.sort((x, y) => x - y);
+      const perimeter = (7 * dryEdges[dryEdges.length >> 1]!) / 1000;
+      const insideCycle = (cycle: readonly number[], lon: number, lat: number): boolean => {
+        let inside = false;
+        for (let i = 0, j = cycle.length - 1; i < cycle.length; j = i++) {
+          const xi = mesh.cellLon[cycle[i]!]!;
+          const yi = mesh.cellLat[cycle[i]!]!;
+          const xj = mesh.cellLon[cycle[j]!]!;
+          const yj = mesh.cellLat[cycle[j]!]!;
+          if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+        }
+        return inside;
+      };
+      const smallLoops = (pick: (r: (typeof landRoutes)[number]) => boolean): string[] => {
+        const chosen = landRoutes.filter(pick);
+        const adjOf = new Map<number, Array<{ to: number; km: number; route: number }>>();
+        for (const r of chosen) {
+          for (let k = 0; k < r.cellPath.length - 1; k++) {
+            const u = r.cellPath[k]!;
+            const v = r.cellPath[k + 1]!;
+            const km = edgeKm(u, v);
+            (adjOf.get(u) ?? adjOf.set(u, []).get(u)!).push({ to: v, km, route: r.id });
+            (adjOf.get(v) ?? adjOf.set(v, []).get(v)!).push({ to: u, km, route: r.id });
+          }
+        }
+        const out: string[] = [];
+        for (const r of chosen) {
+          const path = Array.from(r.cellPath);
+          let len = 0;
+          for (let k = 0; k < path.length - 1; k++) len += edgeKm(path[k]!, path[k + 1]!);
+          const a = path[0]!;
+          const b = path[path.length - 1]!;
+          if (a === b || len >= perimeter) continue;
+          const d = new Map<number, number>([[a, 0]]);
+          const prev = new Map<number, number>();
+          const heap = new MinHeap();
+          heap.push(a, 0);
+          let found = Infinity;
+          while (heap.size > 0) {
+            const { id: c, key } = heap.pop()!;
+            if (key > d.get(c)! || key + len >= perimeter) continue;
+            if (c === b) {
+              found = key;
+              break;
+            }
+            for (const e of adjOf.get(c) ?? []) {
+              if (e.route === r.id) continue;
+              const nd = key + e.km;
+              if (nd < (d.get(e.to) ?? Infinity)) {
+                d.set(e.to, nd);
+                prev.set(e.to, c);
+                heap.push(e.to, nd);
+              }
+            }
+          }
+          if (!(found + len < perimeter)) continue;
+          const alt = [b];
+          while (alt[alt.length - 1] !== a) alt.push(prev.get(alt[alt.length - 1]!)!);
+          const cycle = [...path, ...alt.slice(1, -1)];
+          const onCycle = new Set(cycle);
+          if (state.settlements.some((x) => !onCycle.has(x.cellId) && insideCycle(cycle, x.lon, x.lat))) continue;
+          out.push(`route ${r.id} (${r.surface}, ${len.toFixed(1)} km) closes a ${(len + found).toFixed(0)} km loop (limit ${perimeter.toFixed(0)} km)`);
+        }
+        return out;
+      };
+      const smallPavedLoops = smallLoops((r) => r.surface === 'paved-road');
+      const smallCartOrBetterLoops = smallLoops((r) => r.surface !== 'trail');
       // 4. No paved edge over the paved limit; no road edge touching ice.
       const iceId = BIOMES.indexOf('ice');
       const roadEdgesOverLimitOrOnIce: string[] = [];
@@ -2088,6 +2168,8 @@ describe('calibration targets on six independent worlds', () => {
         redundantPaved,
         redundantCartOrBetter,
         pavedSkirting,
+        smallPavedLoops,
+        smallCartOrBetterLoops,
         pavedComponentsWithoutSeat,
         linkSurfaceChangesOffJunction,
         roadEdgesOverLimitOrOnIce,
@@ -2140,6 +2222,14 @@ describe('calibration targets on six independent worlds', () => {
 
   it('no cart-or-better route is redundant in the same sense (fix 1)', () => {
     for (const [name, s] of stats) expect(s.redundantCartOrBetter, name).toEqual([]);
+  });
+
+  it('no small paved loop: no paved route and the other paved road between its ends make a loop under 7 median edges round with no settlement inside (fix 2)', () => {
+    for (const [name, s] of stats) expect(s.smallPavedLoops, name).toEqual([]);
+  });
+
+  it('no small cart-or-better loop in the same sense (fix 2)', () => {
+    for (const [name, s] of stats) expect(s.smallCartOrBetterLoops, name).toEqual([]);
   });
 
   it('a paved line passing next to a settlement on paved road goes through it (fix 1)', () => {

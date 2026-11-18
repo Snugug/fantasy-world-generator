@@ -1241,12 +1241,146 @@ export function bendLinesThroughTowns(state: WorldState, net: LandNetwork, river
   return bent;
 }
 
-/** Bends lines through towns and gives up redundant stretches, alternately, until neither changes anything (at most 8 rounds). */
+/**
+ * A loop of road shorter than this many median mesh edges round is a small loop: two roads a cell or
+ * two apart (fix round 2). About 105 km on seed 2026 continents.
+ */
+export const SMALL_LOOP_EDGES = 7;
+
+const medianEdgeKmByCache = new WeakMap<object, number>();
+/** Median length (km) of a half-edge between two dry land cells. */
+function medianDryEdgeKm(state: WorldState): number {
+  const spatial = getRouteSpatialCache(state);
+  const hit = medianEdgeKmByCache.get(spatial);
+  if (hit !== undefined) return hit;
+  const { mesh } = state;
+  const all: number[] = [];
+  for (let u = 0; u < mesh.cellCount; u++) {
+    if (!isDryLandCell(state, u)) continue;
+    for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+      if (isDryLandCell(state, mesh.cellNeighborIds[i]!)) all.push(spatial.halfEdgeDistMeters[i]!);
+    }
+  }
+  all.sort((x, y) => x - y);
+  const km = all.length > 0 ? all[all.length >> 1]! / 1000 : 0;
+  medianEdgeKmByCache.set(spatial, km);
+  return km;
+}
+
+/**
+ * Fix round 2: a link gives up a run of road only it uses when the run's ends are joined by other
+ * road of the link's own (lowest) surface or better, and the link with the run replaced by that road
+ * is no longer than REDUNDANT_DETOUR_RATIO times its line (rule 1, decided again now that the other
+ * road exists). So that a long link is never sent far round to save a short run, the other road must
+ * also be within REDUNDANT_DETOUR_RATIO of the run, or close a small loop with it (shorter than
+ * SMALL_LOOP_EDGES median edges round). A town on the run must keep road of that surface by another
+ * link. Returns the number of runs given up.
+ */
+export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): number {
+  const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
+  const settlementCells = new Set(state.settlements.map((s) => s.cellId));
+  const km = (u: number, v: number): number => dist[halfEdgeIndex(state, u, v)]! / 1000;
+  const smallLoopKm = SMALL_LOOP_EDGES * medianDryEdgeKm(state);
+  let moved = 0;
+  for (const link of [...net.links].sort((a, b) => a.id - b.id)) {
+    for (let again = true; again; ) {
+      again = false;
+      const usersOf = new Map<string, Set<number>>();
+      for (const l of net.links) {
+        for (let k = 0; k < l.cells.length - 1; k++) {
+          const key = roadEdgeKey(l.cells[k]!, l.cells[k + 1]!);
+          (usersOf.get(key) ?? usersOf.set(key, new Set()).get(key)!).add(l.id);
+        }
+      }
+      const cells = link.cells;
+      const keys = cells.slice(1).map((c, k) => roadEdgeKey(cells[k]!, c));
+      if (keys.some((key) => net.pinnedEdges.has(key))) break;
+      let tier: RoadSurface = 'paved-road';
+      for (const key of keys) {
+        const sf = net.surfaceOfEdge.get(key) ?? 'trail';
+        if (SURFACE_RANK[sf] < SURFACE_RANK[tier]) tier = sf;
+      }
+      if (tier === 'trail') break;
+      let lineKm = 0;
+      for (let k = 0; k < cells.length - 1; k++) lineKm += km(cells[k]!, cells[k + 1]!);
+      // Maximal runs of edges only this link uses.
+      for (let k = 0; k < keys.length && !again; ) {
+        if (usersOf.get(keys[k]!)!.size !== 1) {
+          k++;
+          continue;
+        }
+        let e = k;
+        while (e + 1 < keys.length && usersOf.get(keys[e + 1]!)!.size === 1) e++;
+        const runKeys = new Set(keys.slice(k, e + 1));
+        const from = cells[k]!;
+        const to = cells[e + 1]!;
+        let runKm = 0;
+        for (let q = k; q <= e; q++) runKm += km(cells[q]!, cells[q + 1]!);
+        const altLimit = Math.max(REDUNDANT_DETOUR_RATIO * runKm, smallLoopKm - runKm, 0);
+        const linkLimit = REDUNDANT_DETOUR_RATIO * lineKm - (lineKm - runKm);
+        const limit = Math.min(altLimit, linkLimit) * (1 + 1e-12);
+        const start = k;
+        k = e + 1;
+        if (!(limit > 0) || from === to) continue;
+        const best = new Map<number, number>([[from, 0]]);
+        const prev = new Map<number, number>();
+        const heap = new MinHeap();
+        heap.push(from, 0);
+        let reached = false;
+        while (heap.size > 0) {
+          const { id: c, key } = heap.pop()!;
+          if (key > best.get(c)!) continue;
+          if (c === to) {
+            reached = true;
+            break;
+          }
+          for (const nb of net.roadGraph.nodeNeighbors.get(c) ?? []) {
+            const ek = roadEdgeKey(c, nb);
+            if (runKeys.has(ek) || SURFACE_RANK[net.surfaceOfEdge.get(ek) ?? 'trail'] < SURFACE_RANK[tier]) continue;
+            const d = key + km(c, nb);
+            if (d > limit || d >= (best.get(nb) ?? Infinity)) continue;
+            best.set(nb, d);
+            prev.set(nb, c);
+            heap.push(nb, d);
+          }
+        }
+        if (!reached) continue;
+        const alt = [to];
+        while (alt[alt.length - 1] !== from) alt.push(prev.get(alt[alt.length - 1]!)!);
+        alt.reverse();
+        const next = withoutLoops([...cells.slice(0, start), ...alt, ...cells.slice(e + 2)]);
+        // Towns the run went through keep road of the link's surface through another link.
+        const kept = new Set(next);
+        const stranded = cells.slice(start + 1, e + 1).some((town) => {
+          if (!settlementCells.has(town) || kept.has(town)) return false;
+          for (const nb of net.roadGraph.nodeNeighbors.get(town) ?? []) {
+            const ek = roadEdgeKey(town, nb);
+            if (runKeys.has(ek) || SURFACE_RANK[net.surfaceOfEdge.get(ek) ?? 'trail'] < SURFACE_RANK[tier]) continue;
+            if ([...(usersOf.get(ek) ?? [])].some((id) => id !== link.id)) return false;
+          }
+          return true;
+        });
+        if (stranded || next[0] !== cells[0] || next[next.length - 1] !== cells[cells.length - 1]) continue;
+        link.cells = next;
+        settleSurfaces(net, keys);
+        moved++;
+        again = true;
+      }
+    }
+  }
+  return moved;
+}
+
+/**
+ * Bends lines through towns, gives up redundant stretches and moves links onto existing road, in turn,
+ * until none of them changes anything (at most 8 rounds).
+ */
 export function tidyRoads(state: WorldState, net: LandNetwork, riverThreshold: number): void {
   for (let round = 0; round < 8; round++) {
     const bent = bendLinesThroughTowns(state, net, riverThreshold);
     const removed = consolidateRedundantRoads(state, net, riverThreshold);
-    if (bent + removed === 0) return;
+    const rerouted = rerouteOntoExistingRoad(state, net);
+    if (bent + removed + rerouted === 0) return;
   }
 }
 
