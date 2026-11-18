@@ -94,6 +94,17 @@
         return isOverlayChecked(store.activeStyle, 'routes');
     }
   }
+
+  function formatLandformHint(biome: string, elevationMeters: number): string {
+    if (biome === 'lake') return 'Inland Waters';
+    if (biome === 'ocean') {
+      return elevationMeters > -250 ? 'Continental Shelf' : 'Deep Ocean Basin';
+    }
+    if (elevationMeters >= 2400) return 'Alpine Highland';
+    if (elevationMeters >= 900) return 'Upland Hills';
+    if (elevationMeters < 140) return 'Coastal Lowland';
+    return 'Interior Plains';
+  }
 </script>
 
 <aside
@@ -175,7 +186,10 @@
           </span>
         {/if}
       {:else}
-        <span class="empty-linear-hint">No river or route</span>
+        <span class="landform-hint">
+          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
+          <span>{formatLandformHint(hit.biome, hit.elevationMeters)}</span>
+        </span>
       {/if}
     </div>
 
@@ -287,8 +301,7 @@
   }
 
   .context-line {
-    height: 1.25rem;
-    margin-bottom: 0.5rem;
+    padding-bottom: 0.5rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -412,13 +425,18 @@
     white-space: nowrap;
   }
 
-  .empty-linear-hint {
+  .landform-hint {
     height: 1.75rem;
     display: inline-flex;
     align-items: center;
+    gap: 0.25rem;
     color: var(--text-muted);
     font-size: 0.75rem;
     white-space: nowrap;
+  }
+
+  .landform-hint .material-symbols-outlined {
+    color: var(--text-muted);
   }
 
   .settlement-card {
@@ -551,8 +569,7 @@
   }
 
   .loading-telemetry {
-    height: 5.75rem;
-    padding: 0;
+    padding: 1.75rem 0;
     display: flex;
     align-items: center;
     color: var(--text-secondary);
