@@ -73,7 +73,7 @@ flowchart TD
     T1D["Wave 1 Track 1D [COMPLETED]<br/>Culture Spread & Auto Burgs (§10.1, §10.3)"]
     T2A["Wave 2 Track 2A [PARALLEL]<br/>Raw+Mfg Demand/Trade Economy & Tech (§10.6, §10.7)"]
     T2B["Wave 2 Track 2B [PARALLEL]<br/>Religions & Route Spread (§10.5)"]
-    T2C["Wave 2 Track 2C [PARALLEL]<br/>Tabbed Atlas, Realms & Units UI (§10.1, §10.7)"]
+    T2C["Wave 2 Track 2C [COMPLETED]<br/>Tabbed Atlas, Realms & Units UI (§10.1, §10.7)"]
     T2D["Wave 2 Track 2D [DEFERRED]<br/>Inspector Telemetry, Polity Edits, Per-Country Tech"]
     W3["Wave 3 [SEQUENTIAL - Gate]<br/>Pipeline Wiring & §10.11 Verification"]
     W4G["Wave 4 Gate [SEQUENTIAL]<br/>Core POI & CoatOfArms Schema Seam"]
@@ -153,7 +153,7 @@ flowchart TD
 
 #### Track 2C: `[PARALLEL — Wave 2, Track 2C]` Tabbed World Atlas, Realm Controls & Units Tab (§10.1, §10.7)
 - **Depends on:** Wave 0 + Tracks 1C, 1D
-- **Spec:** [2026-11-17-atlas-tabs-design.md](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-17-atlas-tabs-design.md) — worktree `.worktrees/wave-2c-atlas-ui` (`feat/wave-2c-atlas-ui`)
+- **Spec:** [2026-11-17-atlas-tabs-design.md](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-17-atlas-tabs-design.md) — merged to `main` (branch `feat/wave-2c-atlas-ui`)
 - **File ownership (exclusive):** [GeneratorPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/GeneratorPanel.svelte), `packages/app/src/lib/components/atlas/*` (new), [StyleAndLayersPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/StyleAndLayersPanel.svelte), [studioHelpers.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/studioHelpers.ts), [worldStore.svelte.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/worldStore.svelte.ts), `packages/app/src/lib/persistence/slices/*`, [studio-helpers.test.ts](file:///home/snugug/Development/fantasy-maps/packages/app/test/studio-helpers.test.ts), [app.spec.ts](file:///home/snugug/Development/fantasy-maps/packages/app/e2e/app.spec.ts)
 - [x] Split the World Atlas into accessible **Geography · Realms · Units** tabs (active tab persisted in `ui.panels` v2); Geography holds Seed/lock/New Map, template, dimensions, map width, latitude band and regime.
 - [x] Realms tab: **Number of states** (`polityCount`), **Burgs** (`settlementCount`, **Auto** with manual override), and world-level **Transport Technology** toggles (`Rail`, `Airships`, `Teleportation Circles`); `world.settings` v3 (+`transportTech`, with `migrate`) and `world.recipe` v3 (migrating `base`).
