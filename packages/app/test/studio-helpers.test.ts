@@ -32,6 +32,7 @@ import {
   formatSpeedUnit,
   formatTemperature,
   getVisibleOverlays,
+  getVisibleTravelModes,
   isOverlayChecked,
   KM_PER_MILE,
   kmhToDisplay,
@@ -388,6 +389,11 @@ describe('Cartographic overlays & new transit modes', () => {
     // Saved preference on the source style stays intact when re-enabled later.
     expect(style.layers.find((l) => l.id === 'airships')?.visible).toBe(true);
     expect(style.layers.find((l) => l.id === 'teleportation')?.visible).toBe(true);
+
+    const visibleModes = getVisibleTravelModes(tech);
+    expect(visibleModes).toContain('rail');
+    expect(visibleModes).not.toContain('airship');
+    expect(visibleModes).toContain('sea');
   });
 });
 

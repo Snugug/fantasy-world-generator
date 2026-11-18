@@ -137,11 +137,6 @@ describe('planRestore', () => {
     expect(planRestore(recipe, final)).toEqual(recipe);
   });
 
-  it('ignores seedLocked differences', () => {
-    const s = base();
-    expect(planRestore({ base: s, edits: [] }, { ...s, seedLocked: !s.seedLocked })).not.toBeNull();
-  });
-
   it('falls back when the replay would not reach the saved settings', () => {
     const s = base();
     const recipe: WorldRecipe = { base: s, edits: [climate('subarctic')] };

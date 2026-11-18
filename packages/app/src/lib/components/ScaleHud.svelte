@@ -40,9 +40,9 @@
   .scale-hud {
     align-self: flex-start;
     pointer-events: auto;
-    padding: 6px 11px;
+    padding: 7px 12px;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12.5px;
     line-height: 1.2;
     display: flex;
     align-items: center;
@@ -66,7 +66,7 @@
 
   .scale-rule {
     position: relative;
-    height: 7px;
+    height: 8px;
     border-bottom: 2px solid var(--text-primary);
     box-sizing: border-box;
   }
@@ -80,29 +80,29 @@
 
   .tick-left {
     left: 0;
-    height: 7px;
+    height: 8px;
   }
 
   .tick-mid {
     left: 50%;
     transform: translateX(-50%);
-    height: 4px;
+    height: 5px;
     background: var(--text-secondary);
   }
 
   .tick-right {
     right: 0;
-    height: 7px;
+    height: 8px;
   }
 
   .divider {
     width: 1px;
-    height: 13px;
+    height: 14px;
     background: var(--border-subtle);
   }
 
   .coord-readout {
     color: var(--text-secondary);
-    min-width: 116px;
+    min-width: 124px;
   }
 </style>

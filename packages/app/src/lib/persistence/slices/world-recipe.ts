@@ -72,7 +72,8 @@ export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldR
   if (fromVersion !== 2) return undefined;
   if (stored === null) return null;
   if (!isObject(stored) || !isObject(stored.base)) return undefined;
-  const next = { ...stored, base: { ...stored.base, transportTech: { ...DEFAULT_TRANSPORT_TECH } } };
+  const { seedLocked: _omitSeedLocked, ...baseRest } = stored.base;
+  const next = { ...stored, base: { ...baseRest, transportTech: { ...DEFAULT_TRANSPORT_TECH } } };
   return isWorldRecipe(next) ? next : undefined;
 }
 

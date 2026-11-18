@@ -285,24 +285,24 @@
 <style>
   .inspector-card {
     pointer-events: auto;
-    width: 340px;
+    width: 360px;
     max-width: calc(100vw - 24px);
-    max-height: 255px;
+    max-height: 280px;
     overflow-y: auto;
-    padding: 9px 11px;
+    padding: 11px 13px;
     display: grid;
-    gap: 6px;
-    font-size: 12px;
+    gap: 7px;
+    font-size: 13.5px;
     line-height: 1.35;
   }
 
   .context-line {
-    height: 18px;
+    height: 20px;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 5px;
-    font-size: 12px;
+    gap: 6px;
+    font-size: 13.5px;
     overflow: hidden;
     white-space: nowrap;
   }
@@ -321,14 +321,14 @@
   .polity-inline {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
     overflow: hidden;
   }
 
   .polity-dot {
-    width: 8px;
-    height: 8px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.35);
     flex-shrink: 0;
@@ -344,18 +344,18 @@
 
   .unclaimed-label {
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: 13px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .telemetry-row {
-    height: 22px;
+    height: 24px;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     overflow: hidden;
     white-space: nowrap;
   }
@@ -363,10 +363,10 @@
   abbr.metric-chip {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 13px;
     text-decoration: none;
     border-bottom: 1px dotted rgba(148, 163, 184, 0.45);
     padding-bottom: 1px;
@@ -382,26 +382,26 @@
   }
 
   .linear-features-slot {
-    height: 24px;
+    height: 26px;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     overflow: hidden;
   }
 
   .feature-badge {
-    height: 24px;
+    height: 26px;
     min-width: 0;
     flex: 0 1 auto;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 7px;
+    gap: 5px;
+    padding: 0 8px;
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
-    font-size: 11px;
+    font-size: 12.5px;
     color: var(--text-primary);
     overflow: hidden;
     white-space: nowrap;
@@ -421,12 +421,12 @@
   }
 
   .landform-hint {
-    height: 24px;
+    height: 26px;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 12.5px;
     white-space: nowrap;
   }
 
@@ -437,9 +437,9 @@
 
   .settlement-card {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 7px;
+    padding-top: 8px;
     display: grid;
-    gap: 5px;
+    gap: 6px;
   }
 
   .settlement-header {
@@ -452,7 +452,7 @@
   .settlement-title-group {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     flex-wrap: wrap;
   }
 
@@ -463,30 +463,30 @@
 
   .settlement-name {
     font-family: var(--font-display);
-    font-size: 14.5px;
+    font-size: 16px;
     color: var(--text-primary);
   }
 
   .tier-pill {
-    font-size: 10px;
+    font-size: 11.5px;
     font-weight: 600;
     color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
     border: 1px solid rgba(212, 180, 117, 0.35);
     border-radius: 999px;
-    padding: 0.5px 6px;
+    padding: 1px 7px;
   }
 
   .pop-label {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12.5px;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .settlement-polity,
   .form-line {
-    font-size: 11px;
+    font-size: 12.5px;
     color: var(--text-secondary);
   }
 
@@ -498,7 +498,7 @@
 
   .wealth-bar {
     flex: 1;
-    height: 5px;
+    height: 6px;
     border-radius: 999px;
     overflow: hidden;
     display: flex;
@@ -523,16 +523,16 @@
   }
 
   .prosperity-text {
-    font-size: 10.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .compact-group {
-    font-size: 11px;
+    font-size: 12.5px;
     color: var(--text-secondary);
     display: grid;
-    gap: 3px;
+    gap: 4px;
   }
 
   .group-label {
@@ -547,7 +547,7 @@
   .inst-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 5px;
   }
 
   .inst-chip {
@@ -555,8 +555,8 @@
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 4px;
-    padding: 1px 6px;
-    font-size: 10.5px;
+    padding: 2px 7px;
+    font-size: 12px;
   }
 
   .more-chip {
@@ -564,10 +564,10 @@
   }
 
   .loading-telemetry {
-    min-height: 71px;
+    min-height: 76px;
     display: flex;
     align-items: center;
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: 13px;
   }
 </style>

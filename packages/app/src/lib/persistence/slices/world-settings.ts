@@ -19,7 +19,6 @@ import { defineSlice, type SliceDefinition } from '../registry';
 
 export interface WorldSettings {
   seed: number;
-  seedLocked: boolean;
   template: LandmassTemplate;
   formatId: MapFormatId;
   orientation: MapOrientation;
@@ -47,7 +46,6 @@ const isTransportTech = (v: unknown): v is TransportTechParams =>
 export function isWorldSettings(v: unknown): v is WorldSettings {
   if (!isObject(v)) return false;
   if (!isInt(v.seed, 0, 0xffffffff)) return false;
-  if (typeof v.seedLocked !== 'boolean') return false;
   if (!(CANONICAL_LANDMASS_TEMPLATES as readonly unknown[]).includes(v.template)) return false;
   if (!(MAP_FORMAT_IDS as readonly unknown[]).includes(v.formatId)) return false;
   if (!(MAP_ORIENTATIONS as readonly unknown[]).includes(v.orientation)) return false;
@@ -82,7 +80,8 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
  */
 function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettings | undefined {
   if (!isObject(stored) || (fromVersion !== 1 && fromVersion !== 2)) return undefined;
-  const next: Record<string, unknown> = { ...stored, transportTech: { ...DEFAULT_TRANSPORT_TECH } };
+  const { seedLocked: _omitSeedLocked, ...rest } = stored;
+  const next: Record<string, unknown> = { ...rest, transportTech: { ...DEFAULT_TRANSPORT_TECH } };
   if (fromVersion === 1) next.settlementCount = 'auto';
   return isWorldSettings(next) ? next : undefined;
 }
@@ -92,7 +91,6 @@ export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
   version: 3,
   defaults: () => ({
     seed: 2026,
-    seedLocked: false,
     template: 'continents',
     formatId: '16:9',
     orientation: 'landscape',

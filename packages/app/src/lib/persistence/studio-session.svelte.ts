@@ -15,7 +15,6 @@ import {
 export function worldSettingsOf(store: WorldStudioStore): WorldSettings {
   return {
     seed: store.worldSeed,
-    seedLocked: store.seedLocked,
     template: store.template,
     formatId: store.formatId,
     orientation: store.orientation,

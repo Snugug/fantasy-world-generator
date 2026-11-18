@@ -144,11 +144,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 28px;
+    min-height: 34px;
   }
 
   .count-input {
-    width: 72px;
+    width: 78px;
     font-family: var(--font-mono);
   }
 
@@ -166,21 +166,21 @@
   .auto-switch {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
+    gap: 6px;
+    font-size: 13px;
     color: var(--text-secondary);
     cursor: pointer;
   }
 
   .tech-list {
     display: grid;
-    gap: 1px;
+    gap: 2px;
   }
 
   .tech-label {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
   }
 
   .tech-icon,

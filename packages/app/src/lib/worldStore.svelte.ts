@@ -103,7 +103,6 @@ export class WorldStudioStore {
   atlasTab = $state<AtlasTab>('geography');
 
   worldSeed = $state(2026);
-  seedLocked = $state(false);
   template = $state<LandmassTemplate>('continents');
   formatId = $state<MapFormatId>('16:9');
   orientation = $state<MapOrientation>('landscape');
@@ -146,7 +145,7 @@ export class WorldStudioStore {
       widthPx: this.viewportWidth,
       heightPx: this.viewportHeight,
     };
-    const safeLeft = this.atlasExpanded ? 344 : 28;
+    const safeLeft = this.atlasExpanded ? 368 : 28;
     const target = pickCanvasInspectableSettlement(this.summary.settlements, cam, safeLeft);
     if (!target) return null;
     return projectLonLatToScreen(target.lon, target.lat, cam);
@@ -207,7 +206,6 @@ export class WorldStudioStore {
 
     const world = worldSettingsSlice.value;
     this.worldSeed = world.seed;
-    this.seedLocked = world.seedLocked;
     this.template = world.template;
     this.formatId = world.formatId;
     this.orientation = world.orientation;
@@ -261,9 +259,9 @@ export class WorldStudioStore {
     }
     return {
       top: 24,
-      right: this.layersExpanded ? 332 : 28,
+      right: this.layersExpanded ? 356 : 28,
       bottom: this.atlasExpanded ? 56 : 140,
-      left: this.atlasExpanded ? 360 : 28,
+      left: this.atlasExpanded ? 380 : 28,
     };
   }
 
@@ -324,14 +322,8 @@ export class WorldStudioStore {
     this.saveCamera();
   }
 
-  toggleSeedLock(): void {
-    this.seedLocked = !this.seedLocked;
-  }
-
   randomizeAndGenerate(): void {
-    if (!this.seedLocked) {
-      this.worldSeed = pickNextWorldSeed(this.worldSeed);
-    }
+    this.worldSeed = pickNextWorldSeed(this.worldSeed);
     this.pendingInitialCamera = null;
     this.generate();
   }
@@ -341,7 +333,6 @@ export class WorldStudioStore {
   }
 
   commitSeed(): void {
-    if (this.seedLocked) return;
     const parsedSeed = Number(this.worldSeed);
     const normalized =
       Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;

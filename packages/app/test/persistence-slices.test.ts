@@ -56,7 +56,6 @@ table(
     ['seed negative', { seed: -1 }],
     ['seed above uint32', { seed: 0x1_0000_0000 }],
     ['seed fractional', { seed: 1.5 }],
-    ['seedLocked non-boolean', { seedLocked: 1 }],
     ['unknown template', { template: 'nope' }],
     ['unknown format', { formatId: '7:3' }],
     ['unknown orientation', { orientation: 'diagonal' }],
@@ -110,24 +109,34 @@ describe('world.settings extras', () => {
     const { transportTech: _omit, ...rest } = worldSettingsSlice.value;
     return rest;
   };
-  it('migrates v1 settings to auto settlements and default transport tech, keeping everything else', async () => {
+  it('migrates v1 settings to auto settlements and default transport tech, stripping legacy seedLocked', async () => {
     const backend = new MemoryBackend();
-    const v1 = { ...withoutTech(), seed: 77, polityCount: 5, settlementCount: 80 };
-    backend.records.set('world.settings', { version: 1, savedAt: 1, value: v1 });
+    const v1Base = { ...withoutTech(), seed: 77, polityCount: 5, settlementCount: 80 };
+    backend.records.set('world.settings', {
+      version: 1,
+      savedAt: 1,
+      value: { ...v1Base, seedLocked: true },
+    });
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
-    expect(slice.value).toEqual({ ...v1, settlementCount: 'auto', transportTech: allTech });
+    expect(slice.value).toEqual({ ...v1Base, settlementCount: 'auto', transportTech: allTech });
+    expect('seedLocked' in slice.value).toBe(false);
   });
-  it('migrates v2 settings to default transport tech, keeping everything else', async () => {
+  it('migrates v2 settings to default transport tech, stripping legacy seedLocked', async () => {
     const backend = new MemoryBackend();
-    const v2 = { ...withoutTech(), seed: 91, polityCount: 4, settlementCount: 120 };
-    backend.records.set('world.settings', { version: 2, savedAt: 1, value: v2 });
+    const v2Base = { ...withoutTech(), seed: 91, polityCount: 4, settlementCount: 120 };
+    backend.records.set('world.settings', {
+      version: 2,
+      savedAt: 1,
+      value: { ...v2Base, seedLocked: true },
+    });
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
     expect(worldSettingsSliceDef.version).toBe(3);
-    expect(slice.value).toEqual({ ...v2, transportTech: allTech });
+    expect(slice.value).toEqual({ ...v2Base, transportTech: allTech });
+    expect('seedLocked' in slice.value).toBe(false);
   });
   it('defaults transport tech to all enabled', () => {
     expect(worldSettingsSlice.value.transportTech).toEqual(allTech);
@@ -164,8 +173,7 @@ describe('worldFingerprint', () => {
   it.each(Object.entries(changes))('differs when %s changes', (_k, patch) => {
     expect(worldFingerprint({ ...base, ...patch })).not.toBe(worldFingerprint(base));
   });
-  it('ignores seedLocked and orientation', () => {
-    expect(worldFingerprint({ ...base, seedLocked: true })).toBe(worldFingerprint(base));
+  it('ignores orientation', () => {
     expect(worldFingerprint({ ...base, orientation: 'portrait' })).toBe(worldFingerprint(base));
   });
 });

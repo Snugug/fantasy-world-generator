@@ -118,9 +118,9 @@
     position-anchor: --biome-info-anchor;
     position-area: block-end span-inline-start;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-    width: min(360px, calc(100vw - 24px));
+    width: min(380px, calc(100vw - 24px));
     max-height: min(560px, calc(100vh - 116px));
-    padding: 11px 13px 12px;
+    padding: 12px 14px 13px;
     border: 1px solid var(--border-strong);
     border-radius: 10px;
     overflow-y: auto;
@@ -129,7 +129,7 @@
 
   .biome-popover:popover-open {
     display: grid;
-    gap: 9px;
+    gap: 10px;
   }
 
   .popover-header {
@@ -137,14 +137,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding-bottom: 6px;
+    padding-bottom: 7px;
     border-bottom: 1px solid var(--border-subtle);
   }
 
   .popover-title {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 15.5px;
+    font-size: 17px;
     font-weight: 600;
     letter-spacing: 0.01em;
     color: var(--text-primary);
@@ -158,11 +158,11 @@
     align-items: center;
     justify-content: center;
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 6px;
+    border: none;
+    border-radius: 5px;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+    transition: color 120ms ease;
   }
 
   .close-btn .material-symbols-outlined {
@@ -170,9 +170,13 @@
   }
 
   .close-btn:hover {
-    color: var(--text-primary);
-    background: var(--panel-inset);
-    border-color: var(--border-subtle);
+    color: var(--accent-brass);
+  }
+
+  .close-btn:focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+    color: var(--accent-brass);
   }
 
   .biome-list {
@@ -200,15 +204,15 @@
   }
 
   .biome-swatch {
-    width: 11px;
-    height: 11px;
+    width: 13px;
+    height: 13px;
     border-radius: 3px;
     border: 1px solid rgba(255, 255, 255, 0.24);
     flex-shrink: 0;
   }
 
   .biome-name {
-    font-size: 12.5px;
+    font-size: 14px;
     font-weight: 600;
     color: var(--text-primary);
     line-height: 1.25;
@@ -216,8 +220,8 @@
 
   .biome-desc {
     margin: 0;
-    padding-left: 18px;
-    font-size: 11.75px;
+    padding-left: 20px;
+    font-size: 13px;
     line-height: 1.42;
     color: var(--text-secondary);
     max-width: 65ch;

@@ -26,8 +26,8 @@
     const preset =
       MAP_ASPECT_PRESETS.find((p) => p.format === fmt && p.orientation === store.orientation) ??
       MAP_ASPECT_PRESETS[0]!;
-    const maxW = 36;
-    const maxH = 24;
+    const maxW = 40;
+    const maxH = 26;
     const scale = Math.min(maxW / preset.ratio, maxH);
     const w = Math.max(12, Math.round(preset.ratio * scale));
     const h = Math.max(12, Math.round(scale));
@@ -53,56 +53,45 @@
   }
 
   function onSeedKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !store.seedLocked) {
+    if (e.key === 'Enter') {
       e.preventDefault();
       commitSeedDraft();
     }
   }
+
+  function onRandomizeClick() {
+    seedDraft = null;
+    store.randomizeAndGenerate();
+  }
 </script>
 
-<div class="seed-cluster">
-  <div class="seed-bar">
-    <label for="world-seed-input" class="field-label">Seed</label>
-    <div class="seed-input-group">
-      <input
-        id="world-seed-input"
-        name="worldSeed"
-        data-testid="seed-input"
-        type="number"
-        class="field-input seed-input tabular"
-        disabled={store.seedLocked}
-        value={seedDraft ?? store.worldSeed}
-        oninput={(e) => (seedDraft = e.currentTarget.value)}
-        onkeydown={onSeedKeydown}
-        onchange={commitSeedDraft}
-      />
-      <button
-        type="button"
-        data-testid="seed-lock-button"
-        class="icon-btn"
-        class:locked={store.seedLocked}
-        aria-pressed={store.seedLocked}
-        aria-label={store.seedLocked ? 'Unlock seed' : 'Lock seed'}
-        title={store.seedLocked ? 'Unlock seed' : 'Lock seed'}
-        onclick={() => store.toggleSeedLock()}
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">
-          {store.seedLocked ? 'lock' : 'lock_open'}
-        </span>
-      </button>
-    </div>
+<div class="seed-bar">
+  <label for="world-seed-input" class="field-label">Seed</label>
+  <div class="seed-input-group">
+    <input
+      id="world-seed-input"
+      name="worldSeed"
+      data-testid="seed-input"
+      type="number"
+      class="field-input seed-input tabular"
+      disabled={store.isGenerating}
+      value={seedDraft ?? store.worldSeed}
+      oninput={(e) => (seedDraft = e.currentTarget.value)}
+      onkeydown={onSeedKeydown}
+      onchange={commitSeedDraft}
+    />
+    <button
+      type="button"
+      data-testid="new-map-button"
+      class="icon-btn"
+      disabled={store.isGenerating}
+      aria-label="Randomize and generate"
+      title="Randomize and generate"
+      onclick={onRandomizeClick}
+    >
+      <span class="material-symbols-outlined" aria-hidden="true">autorenew</span>
+    </button>
   </div>
-
-  <button
-    type="button"
-    data-testid="new-map-button"
-    class="primary-cta"
-    disabled={store.isGenerating}
-    onclick={() => store.randomizeAndGenerate()}
-  >
-    <span class="material-symbols-outlined" aria-hidden="true">casino</span>
-    <span>{store.isGenerating ? 'Forging…' : 'New Map'}</span>
-  </button>
 </div>
 
 <TemplatePicker {store} />
@@ -210,11 +199,6 @@
 </div>
 
 <style>
-  .seed-cluster {
-    display: grid;
-    gap: 6px;
-  }
-
   .seed-bar {
     display: flex;
     justify-content: space-between;
@@ -225,52 +209,25 @@
   .seed-input-group {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
   }
 
   .seed-input {
-    width: 112px;
+    width: 124px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 13.5px;
   }
 
   .seed-input:disabled {
-    opacity: 0.68;
-    cursor: not-allowed;
-    background: rgba(17, 22, 30, 0.55);
-  }
-
-  .primary-cta {
-    width: 100%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    background: var(--accent-brass);
-    color: var(--accent-brass-ink);
-    border: 1px solid var(--accent-brass-strong);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12.5px;
-    font-weight: 650;
-    cursor: pointer;
-    transition: background-color 120ms ease;
-  }
-
-  .primary-cta:hover:not(:disabled) {
-    background: var(--accent-brass-strong);
-  }
-
-  .primary-cta:disabled {
     opacity: 0.65;
     cursor: progress;
   }
 
   .dimensions-block {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
+    padding-top: 10px;
   }
 
   .dimensions-header {
@@ -283,7 +240,7 @@
   .format-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
+    gap: 6px;
   }
 
   .format-card {
@@ -291,8 +248,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    padding: 5px 3px 4px;
+    gap: 3px;
+    padding: 6px 4px 5px;
     background: var(--panel-inset);
     color: var(--text-secondary);
     border: 1px solid var(--border-subtle);
@@ -314,8 +271,8 @@
   }
 
   .sheet-stage {
-    width: 40px;
-    height: 26px;
+    width: 44px;
+    height: 28px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -335,16 +292,16 @@
   }
 
   .format-badge {
-    font-size: 11px;
+    font-size: 12.5px;
     font-weight: 650;
     line-height: 1.1;
   }
 
   .slider-group {
     display: grid;
-    gap: 2px;
+    gap: 4px;
     border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
+    padding-top: 10px;
   }
 
   .slider-header {
@@ -355,7 +312,7 @@
 
   .metric-readout {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 13px;
     color: var(--accent-brass);
     font-weight: 600;
   }
@@ -363,12 +320,12 @@
   .climate-row {
     display: grid;
     grid-template-columns: 1.25fr 1fr;
-    gap: 6px;
+    gap: 8px;
   }
 
   .climate-field {
     display: grid;
-    gap: 3px;
+    gap: 4px;
   }
 
   .climate-field .field-select {

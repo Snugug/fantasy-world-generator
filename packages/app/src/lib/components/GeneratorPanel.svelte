@@ -133,10 +133,11 @@
 
 <style>
   .generator-panel {
-    width: 312px;
-    padding: 10px 12px;
+    width: 336px;
+    max-width: calc(100vw - 24px);
+    padding: 12px 14px;
     display: grid;
-    gap: 9px;
+    gap: 11px;
   }
 
   .atlas-collapsed-btn {
@@ -176,7 +177,7 @@
 
   .panel-title {
     font-family: var(--font-display);
-    font-size: 15.5px;
+    font-size: 17px;
     font-weight: 600;
     letter-spacing: 0.01em;
     color: var(--text-primary);
@@ -195,20 +196,20 @@
 
   .panel-body {
     display: grid;
-    gap: 9px;
-    font-size: 12px;
+    gap: 11px;
+    font-size: 13.5px;
   }
 
   .atlas-body {
     display: grid;
-    gap: 9px;
+    gap: 11px;
   }
 
   .atlas-tabs {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 2px;
-    padding: 2px;
+    gap: 3px;
+    padding: 3px;
     background: var(--panel-inset);
     border: 1px solid var(--border-strong);
     border-radius: 7px;
@@ -218,14 +219,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3.5px;
+    gap: 5px;
     min-width: 0;
-    padding: 4px 3px;
+    padding: 6px 4px;
     background: transparent;
     color: var(--text-secondary);
     border: none;
     border-radius: 5px;
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 560;
     white-space: nowrap;
     cursor: pointer;
@@ -261,24 +262,24 @@
     border: 1px solid var(--danger-border);
     color: var(--danger-text);
     border-radius: 6px;
-    padding: 5px 8px;
-    font-size: 11.5px;
+    padding: 7px 10px;
+    font-size: 13px;
   }
 
   /* Shared control styles used by every tab body (atlas/*.svelte). */
   .generator-panel :global(.section-group) {
     display: grid;
-    gap: 5px;
+    gap: 7px;
   }
 
   .generator-panel :global(.section-group + .section-group) {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
+    padding-top: 10px;
   }
 
   .generator-panel :global(.field-label) {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 13.5px;
     font-weight: 500;
   }
 
@@ -287,8 +288,9 @@
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
     border-radius: 5px;
-    padding: 4px 7px;
-    font-size: 12px;
+    padding: 5px 8px;
+    min-height: 32px;
+    font-size: 13.5px;
   }
 
   .generator-panel :global(.icon-btn) {
@@ -298,28 +300,27 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--panel-elevated);
+    background: transparent;
     color: var(--text-secondary);
-    border: 1px solid var(--border-strong);
+    border: none;
     border-radius: 5px;
     cursor: pointer;
-    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+    transition: color 120ms ease;
   }
 
   .generator-panel :global(.icon-btn:hover:not(:disabled)) {
-    border-color: var(--accent-brass);
-    color: var(--text-primary);
+    color: var(--accent-brass);
+  }
+
+  .generator-panel :global(.icon-btn:focus-visible) {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+    color: var(--accent-brass);
   }
 
   .generator-panel :global(.icon-btn:disabled) {
-    opacity: 0.55;
+    opacity: 0.45;
     cursor: not-allowed;
-  }
-
-  .generator-panel :global(.icon-btn.locked) {
-    color: var(--accent-brass);
-    border-color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.14);
   }
 
   .generator-panel :global(.segmented) {
@@ -336,8 +337,8 @@
     color: var(--text-secondary);
     border: none;
     border-radius: 4px;
-    padding: 3px 6px;
-    font-size: 10.5px;
+    padding: 5px 8px;
+    font-size: 13px;
     font-weight: 550;
     cursor: pointer;
     white-space: nowrap;
@@ -360,8 +361,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 3px 0;
-    font-size: 12px;
+    padding: 4px 0;
+    font-size: 13.5px;
     color: var(--text-primary);
     cursor: pointer;
   }
@@ -370,8 +371,8 @@
     appearance: none;
     flex-shrink: 0;
     position: relative;
-    width: 28px;
-    height: 16px;
+    width: 34px;
+    height: 20px;
     margin: 0;
     border-radius: 999px;
     background: var(--panel-inset);
@@ -385,8 +386,8 @@
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 10px;
-    height: 10px;
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
     background: var(--text-muted);
     transition: transform 120ms ease, background-color 120ms ease;
@@ -398,7 +399,7 @@
   }
 
   .generator-panel :global(.switch:checked::after) {
-    transform: translateX(12px);
+    transform: translateX(14px);
     background: var(--accent-brass-ink);
   }
 

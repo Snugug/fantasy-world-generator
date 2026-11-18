@@ -1,10 +1,10 @@
 <script lang="ts">
   import {
     formatSpeedUnit,
+    getVisibleTravelModes,
     kmhToDisplay,
     parseSpeedDraft,
     TRAVEL_MODE_LABELS,
-    TRAVEL_MODES,
     type TravelMode,
   } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
@@ -92,7 +92,7 @@
     </button>
   </div>
   <div class="speed-grid">
-    {#each TRAVEL_MODES as mode (mode)}
+    {#each getVisibleTravelModes(store.transportTech) as mode (mode)}
       <label for="travel-speed-{mode}" class="speed-label">{TRAVEL_MODE_LABELS[mode]}</label>
       <span class="speed-input-group">
         <input
@@ -125,7 +125,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 5px;
+    gap: 6px;
   }
 
   .distance-seg {
@@ -146,31 +146,31 @@
   .speed-grid {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 4px 8px;
+    gap: 6px 8px;
     align-items: center;
   }
 
   .speed-label {
-    font-size: 12px;
+    font-size: 13.5px;
     color: var(--text-primary);
   }
 
   .speed-input-group {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
   }
 
   .speed-input {
-    width: 72px;
-    padding: 3px 6px;
+    width: 76px;
+    padding: 4px 7px;
     font-family: var(--font-mono);
     text-align: right;
   }
 
   .speed-unit {
-    width: 30px;
-    font-size: 11px;
+    width: 34px;
+    font-size: 12.5px;
     color: var(--text-muted);
   }
 </style>

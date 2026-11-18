@@ -97,13 +97,13 @@
 <style>
   .style-panel {
     pointer-events: auto;
-    width: 308px;
+    width: 332px;
     max-width: calc(100vw - 24px);
     max-height: calc(100vh - 24px);
     overflow-y: auto;
-    padding: 10px 12px;
+    padding: 12px 14px;
     display: grid;
-    gap: 8px;
+    gap: 10px;
   }
 
   .layers-fab {
@@ -145,7 +145,7 @@
   .header-title-group {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
   }
 
   .header-icon {
@@ -155,7 +155,7 @@
 
   .panel-title {
     font-family: var(--font-display);
-    font-size: 15.5px;
+    font-size: 17px;
     font-weight: 600;
     letter-spacing: 0.01em;
     color: var(--text-primary);
@@ -168,21 +168,21 @@
 
   .panel-body {
     display: grid;
-    gap: 9px;
+    gap: 11px;
   }
 
   .section-group {
     display: grid;
-    gap: 5px;
+    gap: 7px;
   }
 
   .overlays-section {
     border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
+    padding-top: 10px;
   }
 
   .sub-heading {
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--text-secondary);
   }
@@ -190,19 +190,19 @@
   .style-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+    gap: 6px;
   }
 
   .style-btn {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 7px;
+    gap: 7px;
+    padding: 6px 8px;
     background: var(--panel-inset);
     color: var(--text-secondary);
     border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 550;
     cursor: pointer;
     text-align: left;
@@ -222,8 +222,8 @@
   }
 
   .style-swatch {
-    width: 11px;
-    height: 11px;
+    width: 13px;
+    height: 13px;
     border-radius: 3px;
     border: 1px solid rgba(255, 255, 255, 0.22);
     flex-shrink: 0;
@@ -237,15 +237,15 @@
 
   .overlay-list {
     display: grid;
-    gap: 1.5px;
+    gap: 2px;
   }
 
   .overlay-item {
     display: flex;
     align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    padding: 2px 4px;
+    gap: 8px;
+    font-size: 13.5px;
+    padding: 3px 5px;
     border-radius: 4px;
     cursor: pointer;
     color: var(--text-primary);
@@ -258,8 +258,8 @@
 
   .overlay-item input[type='checkbox'] {
     margin: 0;
-    width: 13.5px;
-    height: 13.5px;
+    width: 15px;
+    height: 15px;
     cursor: pointer;
     flex-shrink: 0;
   }

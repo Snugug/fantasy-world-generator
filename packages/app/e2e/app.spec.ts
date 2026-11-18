@@ -332,27 +332,21 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 
-  // 10. Seed Lock + New Map (clears camera bookmark & centers visible area)
+  // 10. New Map button randomizes seed & typing a seed deterministically regenerates
   await page.getByTestId('atlas-tab-geography').click();
+  await expect(page.getByTestId('seed-lock-button')).toHaveCount(0);
   const seedInput = page.getByTestId('seed-input');
-  const seedLockBtn = page.getByTestId('seed-lock-button');
   await expect(seedInput).toHaveValue('2026');
-  await seedLockBtn.click();
-  await expect(seedLockBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(seedInput).toBeDisabled();
 
-  await page.getByTestId('new-map-button').click();
-  await expect(seedInput).toHaveValue('2026');
-  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 90_000 });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
-
-  await seedLockBtn.click();
-  await expect(seedLockBtn).toHaveAttribute('aria-pressed', 'false');
-  await expect(seedInput).toBeEnabled();
   await page.getByTestId('new-map-button').click();
   await expect(seedInput).not.toHaveValue('2026');
   const rolledSeed = await seedInput.inputValue();
   await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+
+  await seedInput.fill('2026');
+  await seedInput.press('Enter');
+  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 90_000 });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   // 11. Zero-layout-shift Top-Layer TemplatePicker popover + hypsometric previews for all 14 templates
@@ -557,8 +551,13 @@ test('manual burg count regenerates with the requested count; transport toggles 
   await expect(page.getByTestId('overlay-toggle-airships')).toHaveCount(0);
   await expect(page.getByTestId('overlay-toggle-trains')).toBeVisible();
   await expect(page.getByTestId('overlay-toggle-teleportation')).toBeVisible();
+  await page.getByTestId('atlas-tab-units').click();
+  await expect(page.getByTestId('travel-speed-airship')).toHaveCount(0);
+  await expect(page.getByTestId('travel-speed-rail')).toBeVisible();
   await page.reload();
   await waitForWorld(page);
+  await expect(page.getByTestId('travel-speed-airship')).toHaveCount(0);
+  await expect(page.getByTestId('travel-speed-rail')).toBeVisible();
   await page.getByTestId('atlas-tab-realms').click();
   await expect(page.getByTestId('transport-tech-airship')).not.toBeChecked();
   await expect(page.getByTestId('settlement-count-input')).toHaveValue('40');

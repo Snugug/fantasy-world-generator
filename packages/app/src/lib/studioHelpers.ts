@@ -524,6 +524,22 @@ export const TRAVEL_MODES = [
 export type TravelMode = (typeof TRAVEL_MODES)[number];
 export type TravelSpeedsKmh = Record<TravelMode, number>;
 
+export const TRAVEL_MODE_TRANSPORT_TECH_KEY: Partial<
+  Record<TravelMode, keyof TransportTechParams>
+> = {
+  rail: 'rail',
+  airship: 'airship',
+};
+
+export function getVisibleTravelModes(
+  transportTech: TransportTechParams,
+): readonly TravelMode[] {
+  return TRAVEL_MODES.filter((m) => {
+    const key = TRAVEL_MODE_TRANSPORT_TECH_KEY[m];
+    return key === undefined || transportTech[key];
+  });
+}
+
 export const TRAVEL_MODE_LABELS: Record<TravelMode, string> = {
   sea: 'Sea',
   river: 'River',
