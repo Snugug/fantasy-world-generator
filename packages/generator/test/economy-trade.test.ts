@@ -540,6 +540,18 @@ describe('upgrade arithmetic and paving budgets', () => {
     expect(decidePavedUpgrades([cand], budget2)[0]).toMatchObject({ built: true, reason: 'pays' });
     expect(budget2).toEqual(new Map([[1, 900], [2, 0]]));
   });
+  it('on a cross-border link the other end polity pays what its neighbour cannot (rework D)', () => {
+    const cand = { ...paved(1, 5000, new Map([[1, 100], [2, 300]])), endPolityIds: [1, 2] };
+    const budget = new Map([[1, 1000], [2, 200]]);
+    const d = decidePavedUpgrades([cand], budget)[0]!;
+    expect(d).toMatchObject({ built: true, reason: 'pays' });
+    expect(d.paidByPolity).toEqual(new Map([[1, 200], [2, 200]]));
+    expect(budget).toEqual(new Map([[1, 800], [2, 0]]));
+    // Not enough between them: nothing is spent.
+    const short = new Map([[1, 150], [2, 200]]);
+    expect(decidePavedUpgrades([cand], short)[0]).toMatchObject({ built: false, reason: 'no-budget' });
+    expect(short).toEqual(new Map([[1, 150], [2, 200]]));
+  });
   it('zero-cost candidates with positive benefit are funded first', () => {
     const free = paved(2, 10, new Map([[1, 0]]));
     const dear = paved(1, 5000, new Map([[1, 100]]));

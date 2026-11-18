@@ -32,10 +32,11 @@ export const MAX_GRADE = { 'unpaved-road': 0.05, 'paved-road': 0.03 } as const;
  * Switchback grade per tier. A road gains height by switchbacks, so on grade g its length is
  * sqrt(1 + (g / SWITCHBACK_GRADE)^2) times the edge's: about 1.4x at the switchback grade, rising
  * almost linearly beyond it. A paved road keeps a gentler gradient than a cart track, so its
- * switchback grade is lower. At the p95 grade on seed 2026 (0.019) a paved edge costs about 6x a
- * flat one to build (with rise and fall) and a cart edge about 4x.
+ * switchback grade is lower (cart 0.012 is about the p90 grade on seed 2026, paved 0.005 about p75). Calibrated so that one steep step barely moves the traffic at which a link is
+ * paved, while a link that is steep for half its length needs about 3.5x that traffic (test
+ * 'rework B calibration').
  */
-export const SWITCHBACK_GRADE = { 'unpaved-road': 0.012, 'paved-road': 0.008 } as const;
+export const SWITCHBACK_GRADE = { 'unpaved-road': 0.012, 'paved-road': 0.005 } as const;
 /**
  * Rise and fall: every metre a road climbs or descends counts as this many km of level road, in
  * build cost (earthworks, drainage, retaining) and in travel (haulage against gravity). Road and

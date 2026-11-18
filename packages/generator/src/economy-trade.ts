@@ -760,14 +760,22 @@ export interface UpgradeCandidate {
   statusQuoCost: number;
   /** Yearly: weighted traffic x travel cost on the new line. */
   newTravelCost: number;
-  /** Yearly build and upkeep, keyed by polityId (0 = unclaimed). */
+  /**
+   * Yearly build and upkeep, keyed by polityId: each edge's cost goes to the polity holding the cell
+   * it enters, or on unclaimed land to the end settlements' polities (`chargeBuildCost`); polity 0 only
+   * when both ends are unclaimed.
+   */
   buildCostByPolity: Map<number, number>;
-  /** The mesh edges [u, v] the line builds at `tier` (each charged to the polity holding v). */
+  /** The mesh edges [u, v] the line builds at `tier`. */
   builtEdges?: ReadonlyArray<readonly [number, number]>;
+  /** Polities of the link's end settlements (non-zero, ascending): they may cover a paving shortfall. */
+  endPolityIds?: readonly number[];
 }
 export interface UpgradeDecision extends UpgradeCandidate {
   built: boolean;
   reason: 'pays' | 'does-not-pay' | 'no-budget' | 'unclaimed-land';
+  /** Paved and built: what each polity actually paid (shares plus any shortfall it covered). */
+  paidByPolity?: Map<number, number>;
 }
 
 /** Weighted tonnes used in benefit: paved counts state traffic x STATE_TRAFFIC_PREMIUM. */
@@ -808,8 +816,11 @@ export function pavedFundingOrder(cands: readonly UpgradeCandidate[]): number[] 
 
 /**
  * Paved: must pay as above; then funded in descending benefit / cost (ties by linkId), each polity
- * paying its own share; built only if every polity on it can pay. Any cost on polity 0 is
- * 'unclaimed-land'. Budgets are decremented in place. Decisions are returned in input order.
+ * paying its own share. Where a polity's budget cannot cover its share, the link's end polities
+ * (`endPolityIds`, ascending) may pay the shortfall from what they have left after their own shares
+ * (a cross-border link's other polity pays what its neighbour cannot); built only if the whole cost
+ * is covered. Any cost on polity 0 is 'unclaimed-land'. Budgets are decremented in place and each
+ * built decision records `paidByPolity`. Decisions are returned in input order.
  */
 export function decidePavedUpgrades(
   cands: readonly UpgradeCandidate[],
@@ -820,18 +831,34 @@ export function decidePavedUpgrades(
     const c = cands[i]!;
     const d = decisions[i]!;
     if (benefitOf(c) < totalBuildCost(c)) continue;
-    if (c.buildCostByPolity.has(0)) {
+    if ((c.buildCostByPolity.get(0) ?? 0) > 0) {
       d.reason = 'unclaimed-land';
       continue;
     }
     const shares = [...c.buildCostByPolity.entries()].sort((a, b) => a[0] - b[0]);
-    if (shares.some(([id, v]) => (budget.get(id) ?? 0) < v)) {
+    const paid = new Map<number, number>();
+    let shortfall = 0;
+    for (const [id, v] of shares) {
+      const p = Math.min(v, Math.max(0, budget.get(id) ?? 0));
+      paid.set(id, p);
+      shortfall += v - p;
+    }
+    for (const id of c.endPolityIds ?? []) {
+      if (!(shortfall > 0)) break;
+      const spare = Math.max(0, budget.get(id) ?? 0) - (paid.get(id) ?? 0);
+      const take = Math.min(spare, shortfall);
+      if (take <= 0) continue;
+      paid.set(id, (paid.get(id) ?? 0) + take);
+      shortfall -= take;
+    }
+    if (shortfall > 1e-9 * Math.max(1, totalBuildCost(c))) {
       d.reason = 'no-budget';
       continue;
     }
-    for (const [id, v] of shares) budget.set(id, (budget.get(id) ?? 0) - v);
+    for (const [id, v] of paid) budget.set(id, (budget.get(id) ?? 0) - v);
     d.built = true;
     d.reason = 'pays';
+    d.paidByPolity = paid;
   }
   return decisions;
 }

@@ -1130,9 +1130,12 @@ export function findMeshPath(
   goalCell: number,
   roadGraph: PlanarRoadGraphState,
   edgeCost: (u: number, v: number, halfEdgeIndex: number) => number,
-  opts: { minCostPerMeter: number; maxRawMeters?: number; scratch?: RouteSearchScratch },
+  opts: { minCostPerMeter: number; maxRawMeters?: number; maxCost?: number; scratch?: RouteSearchScratch },
 ): MeshPathResult | null {
   const { meta, mesh } = state;
+  // With `maxCost`, a step is dropped when its cost so far plus the (admissible) heuristic exceeds it,
+  // so the search returns null when no path costs at most `maxCost`.
+  const maxCost = opts.maxCost ?? Infinity;
   if (!isDryLandCell(state, startCell) || !isDryLandCell(state, goalCell)) return null;
   if (startCell === goalCell) return null;
 
@@ -1205,15 +1208,16 @@ export function findMeshPath(
       const tentativeG = curG + stepCost;
       const bestNbG = stamp[nb] === gen ? gScore[nb]! : Infinity;
       if (tentativeG < bestNbG) {
+        const cosUpper = Math.cos(
+          Math.min(89.9, Math.max(Math.abs(nbLat), Math.abs(goalLat))) * DEG_TO_RAD,
+        );
+        const h = Math.hypot((nbLon - goalLon) * cosUpper, nbLat - goalLat) * heuristicFactor;
+        if (tentativeG + h > maxCost) continue;
         stamp[nb] = gen;
         closed[nb] = 0;
         cameFrom[nb] = cur;
         gScore[nb] = tentativeG;
         scratchRawMeters[nb] = tentativeRaw;
-        const cosUpper = Math.cos(
-          Math.min(89.9, Math.max(Math.abs(nbLat), Math.abs(goalLat))) * DEG_TO_RAD,
-        );
-        const h = Math.hypot((nbLon - goalLon) * cosUpper, nbLat - goalLat) * heuristicFactor;
         open.push(nb, tentativeG + h);
       }
     }

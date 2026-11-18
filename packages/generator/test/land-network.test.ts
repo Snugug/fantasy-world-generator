@@ -48,7 +48,6 @@ import {
   TRADE_GROWTH_CAP,
   UPGRADE_SEARCH_BOUND_RATIO,
   findUpgradeLine,
-  noEdgeCanPay,
   runCartStep,
   runPavedStep,
   runRoadEconomy,
@@ -410,7 +409,7 @@ let ridgeBase: WorldState | undefined;
 
 /**
  * A real mesh turned into flat, dry grassland at 50 m, held by one polity, with a ridge band at
- * 1500 m running north–south across the whole map between two settlements. With `gap`, part of the
+ * 3000 m running north–south across the whole map between two settlements. With `gap`, part of the
  * band is left flat: a gentle valley off the straight line. The link's trail runs straight over the
  * ridge. With `splitPolities`, cells east of the ridge's centre line belong to polity 2.
  */
@@ -431,7 +430,7 @@ function ridgeWorld(opts: { gap?: boolean; splitPolities?: boolean } = {}): { st
     if (opts.splitPolities && mesh.cellLon[c]! >= midLon) polityId[c] = 2;
     const inBand = Math.abs(mesh.cellLon[c]! - midLon) < 0.05 * lonSpan;
     const inGap = opts.gap === true && Math.abs(mesh.cellLat[c]! - (midLat + 0.15 * latSpan)) < 0.06 * latSpan;
-    if (inBand && !inGap) elevationMeters[c] = 1500;
+    if (inBand && !inGap) elevationMeters[c] = 3000;
   }
   const state: WorldState = {
     ...base,
@@ -455,6 +454,7 @@ function ridgeWorld(opts: { gap?: boolean; splitPolities?: boolean } = {}): { st
     lon: mesh.cellLon[cellId]!,
     lat: mesh.cellLat[cellId]!,
     polityId: 1,
+    administrativeTier: 'provincial' as const,
     pinned: false,
   }));
   const roadGraph = new PlanarRoadGraphState(state, nodeNx(state), nodeNy(state));
@@ -549,7 +549,7 @@ const sum = (xs: Iterable<number>): number => {
 
 /**
  * The ridge-world mesh made entirely flat, dry grassland at 50 m held by polity 1, with one
- * settlement at each `[lonFraction, latFraction]` of the bounds and an empty network. Cells for which
+ * provincial seat at each `[lonFraction, latFraction]` of the bounds and an empty network. Cells for which
  * `ice(lonFraction, latFraction)` holds are ice instead.
  */
 function flatWorld(
@@ -582,7 +582,16 @@ function flatWorld(
   const template = base.settlements[0]!;
   state.settlements = points.map(([fx, fy], id) => {
     const cellId = findNearestCell(mesh, minLon + fx * (maxLon - minLon), minLat + fy * (maxLat - minLat));
-    return { ...template, id, cellId, lon: mesh.cellLon[cellId]!, lat: mesh.cellLat[cellId]!, polityId: 1, pinned: false };
+    return {
+      ...template,
+      id,
+      cellId,
+      lon: mesh.cellLon[cellId]!,
+      lat: mesh.cellLat[cellId]!,
+      polityId: 1,
+      administrativeTier: 'provincial' as const,
+      pinned: false,
+    };
   });
   const roadGraph = new PlanarRoadGraphState(state, nodeNx(state), nodeNy(state));
   return { state, net: { roadGraph, links: [], surfaceOfEdge: new Map(), pinnedEdges: new Set(), icePhase2LinkIds: [] } };
@@ -730,46 +739,39 @@ describe('road grade cost (rework B)', () => {
   }, 300_000);
 });
 
-describe('land-network upgrade line search', () => {
-  it('a link across a steep pass comes out road–trail–road', () => {
-    const { state, net, link } = ridgeWorld();
-    // Precondition: the trail climbs over-grade edges and no buildable line exists within the bound.
-    expect(link.cells.slice(1).some((c, k) => overCartGrade(state, link.cells[k]!, c))).toBe(true);
-    expect(buildableOnlyPath(state, net, link, 'unpaved-road')).toBeNull();
+/** Surface of every edge along `cells` in `net` ('trail' where unset). */
+const surfacesOn = (net: LandNetwork, cells: readonly number[]): RoadSurface[] =>
+  cells.slice(1).map((c, k) => net.surfaceOfEdge.get(roadEdgeKey(cells[k]!, c)) ?? 'trail');
 
-    const line = findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)!;
-    expect(line).not.toBeNull();
-    const surf = surfacesAlong(line);
-    expect(surf[0]).toBe('unpaved-road');
-    expect(surf.at(-1)).toBe('unpaved-road');
-    expect(surf).toContain('trail');
-    // Unbuilt edges are exactly the ones a cart road cannot take.
-    line.cells.slice(1).forEach((c, k) => {
-      expect(surf[k] === 'trail', `edge ${k}`).toBe(overCartGrade(state, line.cells[k]!, c));
-    });
-    expect(line.candidate.statusQuoCost).toBeGreaterThan(line.candidate.newTravelCost);
-  }, 300_000);
-
-  it('with a gentle way round, the cart road leaves the trail and takes the valley', () => {
+describe('land-network whole-link upgrades (rework A)', () => {
+  it('a line is built at the tier end to end: every edge of it ends up at the tier', () => {
     const { state, net, link } = ridgeWorld({ gap: true });
-    // Precondition: the straight trail crosses over-grade edges, and an all-buildable line exists within the bound.
+    // Precondition: the straight trail crosses edges no cart road may take; a buildable way round exists.
     expect(link.cells.slice(1).some((c, k) => overCartGrade(state, link.cells[k]!, c))).toBe(true);
     expect(buildableOnlyPath(state, net, link, 'unpaved-road')).not.toBeNull();
 
     const line = findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)!;
     expect(line).not.toBeNull();
+    expect(line.builtEdges.length).toBe(line.cells.length - 1);
     for (let k = 0; k < line.cells.length - 1; k++) {
       expect(overCartGrade(state, line.cells[k]!, line.cells[k + 1]!), `edge ${k}`).toBe(false);
     }
-    expect(line.builtEdges.length).toBe(line.cells.length - 1);
-    expect(surfacesAlong(line).every((s) => s === 'unpaved-road')).toBe(true);
-    const oldKeys = new Set(link.cells.slice(1).map((c, k) => roadEdgeKey(link.cells[k]!, c)));
-    expect(line.cells.slice(1).some((c, k) => !oldKeys.has(roadEdgeKey(line.cells[k]!, c)))).toBe(true);
+    const oldKeys = new Set(edgeKeysOf(link.cells));
+    expect(edgeKeysOf(line.cells).some((k) => !oldKeys.has(k))).toBe(true);
+    runCartStep(state, net, new Map([[link.id, 50_000]]), 1e9);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'unpaved-road')).toBe(true);
   }, 300_000);
-  it('never lays new trail into an ice cell when the existing trail already offers a way across', () => {
-    // An ice band runs north–south across the whole map. The existing trail was forced across it at
-    // one place, well north of the straight line between the settlements.
-    const crossing = (fy: number): boolean => Math.abs(fy - 0.8) < 0.03;
+
+  it('a link across a ridge no road can climb, with no way round, stays trail as a whole', () => {
+    const { state, net, link } = ridgeWorld();
+    expect(buildableOnlyPath(state, net, link, 'unpaved-road')).toBeNull();
+    expect(findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)).toBeNull();
+    const step = runCartStep(state, net, new Map([[link.id, 50_000]]), 1e9);
+    expect(step.decisions.some((d) => d.built)).toBe(false);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'trail')).toBe(true);
+  }, 300_000);
+
+  it('a link that has to cross ice cannot be upgraded and stays trail throughout', () => {
     const { state, net } = flatWorld(
       [
         [0.3, 0.5],
@@ -777,45 +779,100 @@ describe('land-network upgrade line search', () => {
       ],
       (fx) => Math.abs(fx - 0.5) < 0.02,
     );
-    const { minLat, maxLat } = state.meta.bounds;
-    const fyOf = (c: number): number => (state.mesh.cellLat[c]! - minLat) / (maxLat - minLat);
-    const a = state.settlements[0]!.cellId;
-    const b = state.settlements[1]!.cellId;
-    const trail = findMeshPath(
-      state,
-      a,
-      b,
-      net.roadGraph,
-      (_u, v, i) => (isIce(state, v) && !crossing(fyOf(v)) ? Infinity : halfEdgeMeters(state, i)),
-      { minCostPerMeter: 1 },
-    )!;
-    net.roadGraph.addPath(trail.path);
-    for (const k of edgeKeysOf(trail.path)) net.surfaceOfEdge.set(k, 'trail');
-    const link: LandLink = { id: 0, fromSettlementId: 0, toSettlementId: 1, cells: trail.path };
-    net.links.push(link);
-    // Precondition: the trail does cross ice, and the band has no ice-free gap a new line could use.
-    expect(trail.path.some((c) => isIce(state, c))).toBe(true);
-    const iceFree = findMeshPath(state, a, b, net.roadGraph, (_u, v, i) => (isIce(state, v) ? Infinity : halfEdgeMeters(state, i)), {
-      minCostPerMeter: 1,
-    });
-    expect(iceFree).toBeNull();
-
-    const line = findUpgradeLine(state, net, link, 'unpaved-road', 50_000, 1e9)!;
-    expect(line).not.toBeNull();
-    expect(line.builtEdges.length).toBeGreaterThan(0);
-    for (let k = 0; k < line.cells.length - 1; k++) {
-      const u = line.cells[k]!;
-      const v = line.cells[k + 1]!;
-      if (net.roadGraph.edges.has(roadEdgeKey(u, v)) || v === b) continue;
-      expect(isIce(state, v), `new edge ${u}->${v}`).toBe(false);
+    const link = addTrailLink(state, net, 0, 1);
+    expect(link.cells.some((c) => isIce(state, c))).toBe(true);
+    for (const tier of ['unpaved-road', 'paved-road'] as const) {
+      expect(findUpgradeLine(state, net, link, tier, 1e7, 1e9), tier).toBeNull();
     }
+    runCartStep(state, net, new Map([[link.id, 1e7]]), 1e9);
+    runPavedStep(state, net, new Map([[link.id, 1e7]]), new Map([[1, 1e15]]), new Map(), 1e9);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'trail')).toBe(true);
+  }, 300_000);
+
+  it.each(['unpaved-road', 'paved-road'] as const)(
+    'a short hard stretch is never upgraded alone: at any traffic the %s covers the whole link or none of it',
+    (tier) => {
+      let builtSome = false;
+      let builtNone = false;
+      for (const factor of [0.5, 1, 1.5, 2, 4, 8]) {
+        // A long flat link with a short alpine stretch in the middle (trail cost x3 there).
+        const { state, net } = flatWorld([
+          [0.2, 0.5],
+          [0.8, 0.5],
+        ]);
+        const { minLon, maxLon } = state.meta.bounds;
+        for (let c = 0; c < state.mesh.cellCount; c++) {
+          const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+          if (Math.abs(fx - 0.5) < 0.03) state.cells.biomeId[c] = BIOMES.indexOf('alpine');
+        }
+        const link = addTrailLink(state, net, 0, 1);
+        const W = factor * BUILD_COST_PER_KM[tier];
+        const weights = new Map([[link.id, W]]);
+        if (tier === 'unpaved-road') runCartStep(state, net, weights, 1e9);
+        else runPavedStep(state, net, weights, new Map([[1, 1e15]]), new Map(), 1e9);
+        const surfaces = surfacesOn(net, link.cells);
+        const atTier = surfaces.filter((sf) => sf === tier).length;
+        expect([0, surfaces.length], `W = ${factor} x build cost per km`).toContain(atTier);
+        if (atTier > 0) builtSome = true;
+        else builtNone = true;
+      }
+      // Non-vacuous: some traffic builds the link and some does not.
+      expect(builtSome).toBe(true);
+      expect(builtNone).toBe(true);
+    },
+    300_000,
+  );
+
+  it('one dear stretch inside a link that pays is built through', () => {
+    // Pays per km on grass but not in the forest band (build x BUILD_FOREST_FACTOR): midway between.
+    const cartMode = MODE_COST_PER_TONNE_KM['unpaved-road'];
+    const W = (BUILD_COST_PER_KM['unpaved-road'] * (1 + BUILD_FOREST_FACTOR)) / 2 / (1 - cartMode);
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.8, 0.5],
+    ]);
+    const { minLon, maxLon } = state.meta.bounds;
+    const forest = BIOMES.indexOf('temperate-deciduous-forest');
+    for (let c = 0; c < state.mesh.cellCount; c++) {
+      const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+      if (fx >= 0.48 && fx < 0.52) state.cells.biomeId[c] = forest;
+    }
+    const link = addTrailLink(state, net, 0, 1);
+    expect(link.cells.some((c) => state.cells.biomeId[c] === forest)).toBe(true);
+    const step = runCartStep(state, net, new Map([[link.id, W]]), 1e9);
+    expect(step.decisions.map((d) => d.reason)).toEqual(['pays']);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'unpaved-road')).toBe(true);
+  }, 300_000);
+
+  it('an isolated good stretch between two worse stretches is not built where the same ground end to end is', () => {
+    const cartMode = MODE_COST_PER_TONNE_KM['unpaved-road'];
+    // Just above alpine break-even: a cart road pays per km only on alpine ground (trail x3).
+    const W = (1.05 * BUILD_COST_PER_KM['unpaved-road']) / (TRAIL_BIOME_FACTOR.alpine - cartMode);
+    const banded = (lo: number, hi: number) => {
+      const { state, net } = flatWorld([
+        [0.2, 0.5],
+        [0.8, 0.5],
+      ]);
+      const { minLon, maxLon } = state.meta.bounds;
+      for (let c = 0; c < state.mesh.cellCount; c++) {
+        const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+        if (fx >= lo && fx < hi) state.cells.biomeId[c] = BIOMES.indexOf('alpine');
+      }
+      return { state, net, link: addTrailLink(state, net, 0, 1) };
+    };
+    const middle = banded(0.48, 0.52);
+    runCartStep(middle.state, middle.net, new Map([[middle.link.id, W]]), 1e9);
+    expect([...middle.net.surfaceOfEdge.values()].every((sf) => sf === 'trail')).toBe(true);
+    const whole = banded(0, 1);
+    runCartStep(whole.state, whole.net, new Map([[whole.link.id, W]]), 1e9);
+    expect(surfacesOn(whole.net, whole.link.cells).every((sf) => sf === 'unpaved-road')).toBe(true);
   }, 300_000);
 
   it('charges each newly built edge to the polity holding its destination cell', () => {
     const { state, net, link } = ridgeWorld({ gap: true, splitPolities: true });
     const line = findUpgradeLine(state, net, link, 'paved-road', 500_000, 1e9)!;
     expect(line).not.toBeNull();
-    expect(line.builtEdges.length).toBeGreaterThan(0);
+    expect(line.builtEdges.length).toBe(line.cells.length - 1);
     const expected = new Map<number, number>();
     for (const [u, v] of line.builtEdges) {
       const polity = state.cells.polityId[v]!;
@@ -827,39 +884,118 @@ describe('land-network upgrade line search', () => {
   }, 300_000);
 });
 
+describe('rework B calibration: steepness is a cost', () => {
+  const tri = (x: number): number => 1 - Math.abs((((x % 2) + 2) % 2) - 1);
+  /** A two-seat link from x = 0.2 to 0.8 over `elev(fx)`; cart then paved step at weight W, as a pass runs them. */
+  function upgradeAt(elev: (fx: number) => number, W: number): { state: WorldState; net: LandNetwork; link: LandLink } {
+    const { state, net } = terrainWorld(
+      [
+        [0.2, 0.5],
+        [0.8, 0.5],
+      ],
+      elev,
+    );
+    const link = addTrailLink(state, net, 0, 1);
+    const weights = new Map([[link.id, W]]);
+    runCartStep(state, net, weights, 1e9);
+    runPavedStep(state, net, weights, new Map([[1, 1e15]]), new Map(), 1e9);
+    return { state, net, link };
+  }
+  const flat = () => 50;
+  /** One narrow ridge 600 m high across the line: one or two steep steps in a gentle link. */
+  const oneStep = (fx: number) => (fx >= 0.5 && fx < 0.515 ? 650 : 50);
+  /** Ridges and valleys swinging 600 m over the middle half of the line: steep for about half its length. */
+  const mountains = (fx: number) => (fx > 0.25 && fx < 0.75 ? 300 + 600 * tri((fx - 0.25) / 0.012) : 50);
+  const steepShare = (state: WorldState, cells: readonly number[]): number =>
+    cells.slice(1).filter((c, k) => halfEdgeGrade(state, cells[k]!, c, halfEdgeOf(state, cells[k]!, c)) > SWITCHBACK_GRADE['paved-road'])
+      .length / (cells.length - 1);
+
+  /** Smallest weight (to 2%) at which the flat link is paved. */
+  let flatBreakEven = 0;
+  beforeAll(() => {
+    let lo = 1_000;
+    let hi = 100_000;
+    while (hi / lo > 1.02) {
+      const mid = Math.sqrt(lo * hi);
+      const { net, link } = upgradeAt(flat, mid);
+      if (surfacesOn(net, link.cells).every((sf) => sf === 'paved-road')) hi = mid;
+      else lo = mid;
+    }
+    flatBreakEven = hi;
+  }, 600_000);
+
+  it('a single steep step inside an otherwise gentle link is paved through at twice the flat break-even traffic', () => {
+    const { state, net, link } = upgradeAt(oneStep, 2 * flatBreakEven);
+    const share = steepShare(state, link.cells);
+    expect(share).toBeGreaterThan(0);
+    expect(share).toBeLessThan(0.1);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'paved-road')).toBe(true);
+  }, 300_000);
+
+  it('a link steep for about half its length is not paved at that traffic: it gets a cart road', () => {
+    const { state, net, link } = upgradeAt(mountains, 2 * flatBreakEven);
+    expect(steepShare(state, link.cells)).toBeGreaterThan(0.35);
+    const surfaces = surfacesOn(net, link.cells);
+    expect(surfaces).not.toContain('paved-road');
+    expect(surfaces.every((sf) => sf === 'unpaved-road')).toBe(true);
+  }, 300_000);
+});
+
 describe('land-network paved step', () => {
   const W = 1_000_000;
 
-  it('leaves only the edges on unclaimed land unpaved and paves the rest of the line (fix ruling D)', () => {
+  it('paves edges into unclaimed land and charges them to the end settlements\' polities (rework C)', () => {
     const { state, net } = flatWorld([
       [0.2, 0.5],
       [0.8, 0.5],
     ]);
-    // A strip of land no polity holds runs north–south across the whole map between the two.
+    // A strip of land no polity holds runs north–south across the whole map between the two; east of
+    // it is polity 2, which holds the eastern settlement.
     const { minLon, maxLon } = state.meta.bounds;
     const unclaimed = (c: number): boolean => state.cells.polityId[c] === 0;
+    for (let c = 0; c < state.mesh.cellCount; c++) {
+      const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
+      if (Math.abs(fx - 0.5) < 0.03) state.cells.polityId[c] = 0;
+      else if (fx > 0.5) state.cells.polityId[c] = 2;
+    }
+    state.settlements[1]!.polityId = 2;
+    const link = addTrailLink(state, net, 0, 1);
+    expect(link.cells.some(unclaimed)).toBe(true);
+
+    const line = findUpgradeLine(state, net, link, 'paved-road', W, 1e9)!;
+    expect(line.builtEdges.length).toBe(line.cells.length - 1);
+    const expected = new Map<number, number>();
+    for (const [u, v] of line.builtEdges) {
+      const cost = buildCost(state, u, v, halfEdgeOf(state, u, v), 'paved-road', 1e9);
+      const holder = state.cells.polityId[v]!;
+      if (holder === 0) {
+        expected.set(1, (expected.get(1) ?? 0) + cost / 2);
+        expected.set(2, (expected.get(2) ?? 0) + cost / 2);
+      } else expected.set(holder, (expected.get(holder) ?? 0) + cost);
+    }
+    expect([...line.candidate.buildCostByPolity.keys()].sort()).toEqual([1, 2]);
+    for (const [polity, cost] of expected) expect(line.candidate.buildCostByPolity.get(polity)!).toBeCloseTo(cost, 6);
+
+    const step = runPavedStep(state, net, new Map([[link.id, W]]), new Map([[1, 1e12], [2, 1e12]]), new Map(), 1e9);
+    expect(step.decisions.map((d) => d.reason)).toEqual(['pays']);
+    expect(surfacesOn(net, link.cells).every((sf) => sf === 'paved-road')).toBe(true);
+  }, 300_000);
+
+  it('unclaimed land on a link between two settlements of one polity is charged to that polity alone', () => {
+    const { state, net } = flatWorld([
+      [0.2, 0.5],
+      [0.8, 0.5],
+    ]);
+    const { minLon, maxLon } = state.meta.bounds;
     for (let c = 0; c < state.mesh.cellCount; c++) {
       if (Math.abs((state.mesh.cellLon[c]! - minLon) / (maxLon - minLon) - 0.5) < 0.03) state.cells.polityId[c] = 0;
     }
     const link = addTrailLink(state, net, 0, 1);
-    // Precondition: the link has to cross the strip.
-    expect(link.cells.some(unclaimed)).toBe(true);
-
     const line = findUpgradeLine(state, net, link, 'paved-road', W, 1e9)!;
-    expect(line.builtEdges.length).toBeGreaterThan(0);
-    for (const [, v] of line.builtEdges) expect(unclaimed(v), `built into ${v}`).toBe(false);
-    expect(line.candidate.buildCostByPolity.has(0)).toBe(false);
-
-    const step = runPavedStep(state, net, new Map([[link.id, W]]), new Map([[1, 1e12]]), new Map(), 1e9);
-    expect(step.decisions.map((d) => d.reason)).toEqual(['pays']);
-    let paved = 0;
-    for (let k = 0; k < link.cells.length - 1; k++) {
-      const v = link.cells[k + 1]!;
-      const surface = net.surfaceOfEdge.get(roadEdgeKey(link.cells[k]!, v));
-      if (unclaimed(v)) expect(surface, `edge into unclaimed ${v}`).toBe('trail');
-      else if (surface === 'paved-road') paved++;
-    }
-    expect(paved).toBeGreaterThan(0);
+    let total = 0;
+    for (const [u, v] of line.builtEdges) total += buildCost(state, u, v, halfEdgeOf(state, u, v), 'paved-road', 1e9);
+    expect([...line.candidate.buildCostByPolity.keys()]).toEqual([1]);
+    expect(line.candidate.buildCostByPolity.get(1)!).toBeCloseTo(total, 6);
   }, 300_000);
 
   it('spends each polity budget once across calls: committed paving is subtracted, never refunded', () => {
@@ -916,11 +1052,7 @@ describe('land-network paved step', () => {
     addTrailLink(state, net, 0, 2);
     const [short, long] = net.links as [LandLink, LandLink];
     const shared = edgeKeysOf(long.cells).filter((k) => edgeKeysOf(short.cells).includes(k));
-    // Precondition: the two links share a stretch that paving may build.
     expect(shared.length).toBeGreaterThan(0);
-    const firstLookShort = findUpgradeLine(state, net, short, 'paved-road', W, 1e9)!;
-    const builtShort = new Set(firstLookShort.builtEdges.map(([u, v]) => roadEdgeKey(u, v)));
-    expect(shared.some((k) => builtShort.has(k))).toBe(true);
 
     const committed = new Map<number, number>();
     const result = runPavedStep(state, net, new Map([[0, W], [1, W]]), new Map([[1, 1e12]]), committed, 1e9);
@@ -933,195 +1065,65 @@ describe('land-network paved step', () => {
   }, 300_000);
 });
 
-describe('land-network upgrade gate', () => {
-  /**
-   * A long flat link with a short alpine stretch in the middle (trail cost ×3 there, build cost
-   * as on flat ground). At W = the tier's flat build cost per km, upgrading pays only on the alpine
-   * stretch; averaged over the whole link it does not.
-   */
-  function alpineStretch(): { state: WorldState; net: LandNetwork; link: LandLink; alpine: (c: number) => boolean } {
+describe('paving grows outward from the seats (rework D)', () => {
+  const W = 1_000_000;
+  /** Three settlements in a row, linked 0–1 and 1–2, with the given tiers. */
+  function row(tiers: ReadonlyArray<'capital' | 'provincial' | 'municipal' | 'none'>) {
     const { state, net } = flatWorld([
-      [0.2, 0.5],
-      [0.8, 0.5],
+      [0.15, 0.5],
+      [0.45, 0.5],
+      [0.75, 0.5],
     ]);
-    const { minLon, maxLon } = state.meta.bounds;
-    const alpineId = BIOMES.indexOf('alpine');
-    for (let c = 0; c < state.mesh.cellCount; c++) {
-      const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
-      if (Math.abs(fx - 0.5) < 0.03) state.cells.biomeId[c] = alpineId;
-    }
-    const link = addTrailLink(state, net, 0, 1);
-    return { state, net, link, alpine: (c) => state.cells.biomeId[c] === alpineId };
+    tiers.forEach((t, i) => (state.settlements[i]!.administrativeTier = t));
+    addTrailLink(state, net, 0, 1);
+    addTrailLink(state, net, 1, 2);
+    return { state, net };
   }
-  const trailKm = (state: WorldState, cells: readonly number[], pick: (v: number) => boolean): number => {
-    let km = 0;
-    for (let k = 0; k < cells.length - 1; k++) {
-      if (pick(cells[k + 1]!)) km += halfEdgeMeters(state, halfEdgeOf(state, cells[k]!, cells[k + 1]!)) / 1000;
-    }
-    return km;
-  };
 
-  it('the gate is exact: a link it skips would build nothing if searched (seed 2026)', () => {
-    const { state, result: r } = economyRun(2026);
-    const threshold = riverThresholdFor(state);
-    let skipped = 0;
-    let searched = 0;
-    for (const tier of ['unpaved-road', 'paved-road'] as const) {
-      for (const w of [30, 300, 3_000]) {
-        for (const link of r.net.links) {
-          if (!noEdgeCanPay(state, r.net, link, tier, w, threshold)) {
-            searched++;
-            continue;
-          }
-          skipped++;
-          const line = findUpgradeLine(state, r.net, link, tier, w, threshold);
-          expect(line?.builtEdges.length ?? 0, `link ${link.id} ${tier} W=${w}`).toBe(0);
-        }
-      }
-    }
-    // Non-vacuous: the gate both skips and passes links at these weights.
-    expect(skipped).toBeGreaterThan(100);
-    expect(searched).toBeGreaterThan(10);
-  }, 600_000);
-
-  it.each(['unpaved-road', 'paved-road'] as const)(
-    'searches and builds a %s where only a short hard stretch of the link pays',
-    (tier) => {
-      const { state, net, link, alpine } = alpineStretch();
-      const W = BUILD_COST_PER_KM[tier];
-      // Precondition: over the whole link, the mean trail saving per km is below the flat build cost
-      // (the old whole-link filter skipped this link) while on the alpine stretch it is above.
-      const totalKm = trailKm(state, link.cells, () => true);
-      const alpineKm = trailKm(state, link.cells, alpine);
-      expect(alpineKm).toBeGreaterThan(0);
-      const meanFactor = (totalKm - alpineKm + alpineKm * TRAIL_BIOME_FACTOR.alpine) / totalKm;
-      const tierMode = MODE_COST_PER_TONNE_KM[tier];
-      expect(W * (meanFactor - tierMode)).toBeLessThan(BUILD_COST_PER_KM[tier]);
-      expect(W * (TRAIL_BIOME_FACTOR.alpine - tierMode)).toBeGreaterThan(BUILD_COST_PER_KM[tier]);
-
-      const weights = new Map([[link.id, W]]);
-      const decisions =
-        tier === 'unpaved-road'
-          ? runCartStep(state, net, weights, 1e9).decisions
-          : runPavedStep(state, net, weights, new Map([[1, 1e12]]), new Map(), 1e9).decisions;
-      expect(decisions.some((d) => d.built)).toBe(true);
-      const built = [...net.surfaceOfEdge].filter(([, s]) => s === tier).map(([k]) => k.split(':').map(Number) as [number, number]);
-      expect(built.length).toBeGreaterThan(0);
-      // Only the hard stretch is built; the flat approaches stay trail.
-      for (const [u, v] of built) expect(alpine(u) || alpine(v), `${u}:${v}`).toBe(true);
-    },
-    300_000,
-  );
-});
-
-describe('land-network break of load (ruling 13)', () => {
-  /** A flat two-settlement link with biome bands across the whole map at the given x-fractions. */
-  function bandedLink(bands: ReadonlyArray<readonly [number, number, string]>): {
-    state: WorldState;
-    net: LandNetwork;
-    link: LandLink;
-    biomeOf: (c: number) => string;
-  } {
-    const { state, net } = flatWorld([
-      [0.2, 0.5],
-      [0.8, 0.5],
-    ]);
-    const { minLon, maxLon } = state.meta.bounds;
-    for (let c = 0; c < state.mesh.cellCount; c++) {
-      const fx = (state.mesh.cellLon[c]! - minLon) / (maxLon - minLon);
-      for (const [lo, hi, biome] of bands) if (fx >= lo && fx < hi) state.cells.biomeId[c] = BIOMES.indexOf(biome);
-    }
-    const link = addTrailLink(state, net, 0, 1);
-    return { state, net, link, biomeOf: (c) => BIOMES[state.cells.biomeId[c]!]! };
-  }
-  const edgesWhere = (state: WorldState, cells: readonly number[], pick: (v: number) => boolean) =>
-    cells.slice(1).flatMap((v, k) => (pick(v) ? [{ u: cells[k]!, v, i: halfEdgeOf(state, cells[k]!, v) }] : []));
-  const cartMode = MODE_COST_PER_TONNE_KM['unpaved-road'];
-  const repack = SURFACE_CHANGE_COST.trailRoad;
-
-  it('an isolated good stretch between two worse stretches does not pay where the same stretch built end to end does', () => {
-    // Just above alpine break-even: a cart road pays per km only on alpine ground (trail ×3), and only
-    // a little, not on flat grass.
-    const W = (1.05 * BUILD_COST_PER_KM['unpaved-road']) / (TRAIL_BIOME_FACTOR.alpine - cartMode);
-    const middle = bandedLink([[0.48, 0.52, 'alpine']]);
-    const alpineEdges = edgesWhere(middle.state, middle.link.cells, (v) => middle.biomeOf(v) === 'alpine');
-    expect(alpineEdges.length).toBeGreaterThan(0);
-    let gain = 0;
-    for (const { u, v, i } of alpineEdges) {
-      const km = halfEdgeMeters(middle.state, i) / 1000;
-      gain += W * km * (TRAIL_BIOME_FACTOR.alpine - cartMode) - buildCost(middle.state, u, v, i, 'unpaved-road', 1e9);
-    }
-    // Precondition: the stretch pays on its own per km, but not after the two repacks at its ends.
-    expect(gain).toBeGreaterThan(0);
-    expect(gain).toBeLessThan(2 * repack * W);
-    const isolated = runCartStep(middle.state, middle.net, new Map([[middle.link.id, W]]), 1e9);
-    expect(isolated.decisions.some((d) => d.built)).toBe(false);
-    expect([...middle.net.surfaceOfEdge.values()].every((sf) => sf === 'trail')).toBe(true);
-
-    // The whole link alpine: the same per-km gain end to end, no repack, so it is built throughout.
-    const whole = bandedLink([[0, 1, 'alpine']]);
-    const built = runCartStep(whole.state, whole.net, new Map([[whole.link.id, W]]), 1e9);
-    expect(built.decisions.some((d) => d.built)).toBe(true);
-    for (const k of edgeKeysOf(whole.link.cells)) expect(whole.net.surfaceOfEdge.get(k), k).toBe('unpaved-road');
+  it('a link between two towns that are not seats and not on a paved road is not paved, however much it carries', () => {
+    const { state, net } = row(['none', 'municipal', 'none']);
+    const step = runPavedStep(state, net, new Map([[0, W], [1, W]]), new Map([[1, 1e15]]), new Map(), 1e9);
+    // Both links would pay: they had first looks, and were never funded.
+    expect(step.firstLook.length).toBe(2);
+    expect(step.decisions).toEqual([]);
+    expect([...net.surfaceOfEdge.values()]).not.toContain('paved-road');
   }, 300_000);
 
-  it('builds through a slightly dear stretch when that saves two repacks', () => {
-    // W pays per km on grass (×1) but not in the forest band (build ×BUILD_FOREST_FACTOR): midway between.
-    const W = (BUILD_COST_PER_KM['unpaved-road'] * (1 + BUILD_FOREST_FACTOR)) / 2 / (1 - cartMode);
-    const { state, net, link, biomeOf } = bandedLink([[0.48, 0.52, 'temperate-deciduous-forest']]);
-    const forest = edgesWhere(state, link.cells, (v) => biomeOf(v) === 'temperate-deciduous-forest');
-    expect(forest.length).toBeGreaterThan(0);
-    let loss = 0;
-    for (const { u, v, i } of forest) {
-      const km = halfEdgeMeters(state, i) / 1000;
-      const net1 = W * km * (1 - cartMode) - buildCost(state, u, v, i, 'unpaved-road', 1e9);
-      expect(net1, 'forest edge does not pay on its own').toBeLessThan(0);
-      loss -= net1;
-    }
-    expect(loss).toBeLessThan(2 * repack * W);
-    const line = findUpgradeLine(state, net, link, 'unpaved-road', W, 1e9)!;
-    expect(line.builtEdges.length).toBe(line.cells.length - 1);
-  }, 300_000);
-
-  it('does not build through a dear stretch when an unbuildable stretch keeps the repacks anyway', () => {
-    // Same forest band, followed by an ice band no road may cross: building the forest saves no repack.
-    const W = (BUILD_COST_PER_KM['unpaved-road'] * (1 + BUILD_FOREST_FACTOR)) / 2 / (1 - cartMode);
-    const { state, net, link, biomeOf } = bandedLink([
-      [0.46, 0.5, 'temperate-deciduous-forest'],
-      [0.5, 0.53, 'ice'],
+  it('paving chains out from a seat within one pass, whatever the funding order', () => {
+    // The far link (1–2) carries more, so it comes first in the funding order, but it touches no seat
+    // until the near link (0–1) from the provincial seat is paved.
+    const { state, net } = row(['provincial', 'none', 'none']);
+    const step = runPavedStep(state, net, new Map([[0, W], [1, 4 * W]]), new Map([[1, 1e15]]), new Map(), 1e9);
+    expect(step.decisions.map((d) => [d.linkId, d.built])).toEqual([
+      [0, true],
+      [1, true],
     ]);
-    expect(link.cells.some((c) => biomeOf(c) === 'ice')).toBe(true);
-    const line = findUpgradeLine(state, net, link, 'unpaved-road', W, 1e9)!;
-    expect(line.builtEdges.length).toBeGreaterThan(0);
-    const built = new Set(line.builtEdges.map(([u, v]) => roadEdgeKey(u, v)));
-    for (let k = 0; k < line.cells.length - 1; k++) {
-      const v = line.cells[k + 1]!;
-      if (biomeOf(v) === 'temperate-deciduous-forest') expect(built.has(roadEdgeKey(line.cells[k]!, v)), `forest ${k}`).toBe(false);
-      if (biomeOf(v) === 'ice') expect(built.has(roadEdgeKey(line.cells[k]!, v)), `ice ${k}`).toBe(false);
-    }
+    for (const link of net.links) expect(surfacesOn(net, link.cells).every((sf) => sf === 'paved-road')).toBe(true);
   }, 300_000);
 });
 
 /**
  * Checks every built decision against an independent recomputation from terrain and the final
  * network: its recorded build cost equals the sum of `buildCost` over the edges it built, charged per
- * polity to the cell each edge enters; every built edge is buildable at its tier (claimed land for
- * paving) and is at that tier or better in the final network; and the recorded benefit covers the
+ * polity to the cell each edge enters (to the end settlements' polities on unclaimed land); every
+ * built edge is at that tier or better in the final network; and the recorded benefit covers the
  * recomputed cost.
  */
 function expectBuiltDecisionsAccountFor(state: WorldState, r: RoadEconomyResult): number {
   const threshold = riverThresholdFor(state);
   const built = r.decisions.filter((d) => d.built);
+  const linkById = new Map(r.net.links.map((l) => [l.id, l]));
+  const polityOf = new Map(state.settlements.map((s) => [s.id, s.polityId]));
   for (const d of built) {
-    const edges = d.builtEdges ?? [];
-    expect(edges.length, `link ${d.linkId}`).toBeGreaterThan(0);
+    const link = linkById.get(d.linkId)!;
+    const ends = [...new Set([polityOf.get(link.fromSettlementId)!, polityOf.get(link.toSettlementId)!].filter((p) => p !== 0))];
     const byPolity = new Map<number, number>();
-    for (const [u, v] of edges) {
+    for (const [u, v] of d.builtEdges ?? []) {
       const cost = buildCost(state, u, v, halfEdgeOf(state, u, v), d.tier, threshold);
       expect(Number.isFinite(cost), `link ${d.linkId} edge ${u}:${v}`).toBe(true);
-      const polity = state.cells.polityId[v]!;
-      if (d.tier === 'paved-road') expect(polity, `link ${d.linkId} paved into unclaimed ${v}`).not.toBe(0);
-      byPolity.set(polity, (byPolity.get(polity) ?? 0) + cost);
+      const holder = state.cells.polityId[v]!;
+      const payers = holder !== 0 ? [holder] : ends.length > 0 ? ends : [0];
+      for (const p of payers) byPolity.set(p, (byPolity.get(p) ?? 0) + cost / payers.length);
       const final = r.net.surfaceOfEdge.get(roadEdgeKey(u, v));
       expect(SURFACE_RANK[final ?? 'trail'], `link ${d.linkId} edge ${u}:${v}`).toBeGreaterThanOrEqual(SURFACE_RANK[d.tier]);
     }
