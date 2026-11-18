@@ -58,7 +58,6 @@
     {#if showContent}
       <div bind:this={bodyEl} id="style-panel-body" class="panel-body studio-scroller">
         <div class="section-group" role="group" aria-label="Style">
-          <span class="sub-heading">Style</span>
           <div data-testid="style-theme-group" class="style-grid">
             {#each BUILT_IN_STYLES as s (s.id)}
               {@const active = store.activeStyle.id === s.id}
@@ -66,7 +65,6 @@
                 type="button"
                 data-testid="style-option-{s.id}"
                 class="style-btn"
-                class:active
                 aria-pressed={active}
                 onclick={() => store.selectBuiltInStyle(s.id)}
               >
@@ -82,21 +80,18 @@
         </div>
 
         <div class="section-group" role="group" aria-label="Overlays">
-          <span class="sub-heading">Overlays</span>
-          <div class="overlay-list">
+          <div class="overlay-pills">
             {#each getVisibleOverlays(store.transportTech) as overlay (overlay.id)}
-              <label for={overlay.inputId} class="overlay-item">
-                <input
-                  id={overlay.inputId}
-                  name={overlay.inputName}
-                  data-testid={overlay.testId}
-                  type="checkbox"
-                  checked={isOverlayChecked(store.activeStyle, overlay.id)}
-                  onchange={(e) =>
-                    store.toggleOverlay(overlay.id, (e.currentTarget as HTMLInputElement).checked)}
-                />
-                <span class="overlay-label">{overlay.label}</span>
-              </label>
+              {@const active = isOverlayChecked(store.activeStyle, overlay.id)}
+              <button
+                type="button"
+                data-testid={overlay.testId}
+                class="overlay-pill"
+                aria-pressed={active}
+                onclick={() => store.toggleOverlay(overlay.id, !active)}
+              >
+                {overlay.label}
+              </button>
             {/each}
           </div>
         </div>
@@ -177,7 +172,6 @@
 
   .section-group {
     display: grid;
-    gap: 0.5rem;
     padding: 0.75rem 0;
   }
 
@@ -234,12 +228,6 @@
     user-select: none;
   }
 
-  .sub-heading {
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--text-secondary);
-  }
-
   .style-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -262,17 +250,23 @@
     transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
   }
 
-  .style-btn:hover {
-    border-color: var(--border-strong);
-    color: var(--text-primary);
-    background: var(--panel-elevated);
-  }
-
-  .style-btn.active {
+  .style-btn[aria-pressed='true'] {
     border-color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
     color: var(--text-primary);
-    font-weight: 500;
+  }
+
+  @media (hover: hover) {
+    .style-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+      background: var(--panel-elevated);
+    }
+
+    .style-btn[aria-pressed='true']:hover {
+      border-color: var(--accent-brass-strong);
+      background: rgba(212, 180, 117, 0.22);
+    }
   }
 
   .style-swatch {
@@ -289,37 +283,42 @@
     white-space: nowrap;
   }
 
-  .overlay-list {
-    display: grid;
+  .overlay-pills {
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
   }
 
-  .overlay-item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
+  .overlay-pill {
+    padding: 0.25rem 0.5rem;
+    background: var(--panel-inset);
+    color: var(--text-muted);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
     font-size: 0.75rem;
     font-weight: 400;
-    padding: 0.25rem;
-    border-radius: 4px;
-    cursor: pointer;
-    color: var(--text-primary);
-    transition: background-color 120ms ease;
-  }
-
-  .overlay-item:hover {
-    background: rgba(255, 255, 255, 0.045);
-  }
-
-  .overlay-item input[type='checkbox'] {
-    margin: 0;
-    width: 1rem;
-    height: 1rem;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  .overlay-label {
     line-height: 1.25;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  .overlay-pill[aria-pressed='true'] {
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.18);
+    color: var(--text-primary);
+  }
+
+  @media (hover: hover) {
+    .overlay-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+      background: var(--panel-elevated);
+    }
+
+    .overlay-pill[aria-pressed='true']:hover {
+      border-color: var(--accent-brass-strong);
+      background: rgba(212, 180, 117, 0.26);
+    }
   }
 </style>

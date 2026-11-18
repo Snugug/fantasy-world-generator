@@ -86,7 +86,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     'aria-pressed',
     'true',
   );
-  await expect(page.getByTestId('style-option-clean-atlas')).toContainText('Political Atlas');
+  await expect(page.getByTestId('style-option-clean-atlas')).toContainText('Political');
 
   // 3. Zero anonymous form controls (every input, select, textarea has explicit id and name)
   await expectNoAnonymousFormControls(page);
@@ -144,26 +144,26 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   }
   await page.getByTestId('style-option-clean-atlas').click();
 
-  const politiesCheckbox = page.getByTestId('overlay-toggle-polities');
-  await expect(politiesCheckbox).toBeChecked();
-  await politiesCheckbox.uncheck();
-  await expect(politiesCheckbox).not.toBeChecked();
-  await politiesCheckbox.check();
-  await expect(politiesCheckbox).toBeChecked();
+  const politiesPill = page.getByTestId('overlay-toggle-polities');
+  await expect(politiesPill).toHaveAttribute('aria-pressed', 'true');
+  await politiesPill.click();
+  await expect(politiesPill).toHaveAttribute('aria-pressed', 'false');
+  await politiesPill.click();
+  await expect(politiesPill).toHaveAttribute('aria-pressed', 'true');
 
-  const trainsCheckbox = page.getByTestId('overlay-toggle-trains');
-  const airshipsCheckbox = page.getByTestId('overlay-toggle-airships');
-  const teleportCheckbox = page.getByTestId('overlay-toggle-teleportation');
-  await expect(trainsCheckbox).not.toBeChecked();
-  await expect(airshipsCheckbox).not.toBeChecked();
-  await expect(teleportCheckbox).not.toBeChecked();
+  const trainsPill = page.getByTestId('overlay-toggle-trains');
+  const airshipsPill = page.getByTestId('overlay-toggle-airships');
+  const teleportPill = page.getByTestId('overlay-toggle-teleportation');
+  await expect(trainsPill).toHaveAttribute('aria-pressed', 'false');
+  await expect(airshipsPill).toHaveAttribute('aria-pressed', 'false');
+  await expect(teleportPill).toHaveAttribute('aria-pressed', 'false');
 
-  await trainsCheckbox.check();
-  await airshipsCheckbox.check();
-  await teleportCheckbox.check();
-  await expect(trainsCheckbox).toBeChecked();
-  await expect(airshipsCheckbox).toBeChecked();
-  await expect(teleportCheckbox).toBeChecked();
+  await trainsPill.click();
+  await airshipsPill.click();
+  await teleportPill.click();
+  await expect(trainsPill).toHaveAttribute('aria-pressed', 'true');
+  await expect(airshipsPill).toHaveAttribute('aria-pressed', 'true');
+  await expect(teleportPill).toHaveAttribute('aria-pressed', 'true');
 
   for (const structural of [
     'rivers',
@@ -187,8 +187,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(page.getByTestId('metric-temperature')).toBeVisible();
   await expect(page.getByTestId('metric-precipitation')).toBeVisible();
 
-  // Sweep mouse across diverse canvas points (ocean, plains, rivers, routes) excluding settlements,
-  // verifying zero regime labels and 0px height/position/telemetry-column shift on FeatureInspector!
+  // Sweep mouse across diverse canvas points (ocean, plains, rivers, routes) excluding settlements
+  // and linear river/route badges, verifying zero regime labels and 0px height/position/telemetry-column shift!
   let baseInspectorHeight: number | null = null;
   let baseInspectorY: number | null = null;
   let baseMetricX: [number, number, number] | null = null;
@@ -203,7 +203,10 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   ] as [number, number][]) {
     await page.mouse.move(mx, my);
     await page.waitForTimeout(35);
-    const hasSettlement = (await page.locator('[data-testid="inspector-settlement"]').count()) > 0;
+    const hasExtraCardRow =
+      (await page
+        .locator('[data-testid="inspector-settlement"], [data-testid="inspector-linear-slot"]')
+        .count()) > 0;
     const text = (await inspector.textContent()) ?? '';
     expect(text).not.toMatch(/\((monarchy|republic|theocracy|oligarchy|tribal|federation|empire)\)/i);
     expect(text).not.toContain('Feature Inspector');
@@ -221,7 +224,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
       expect(Math.abs(tempBox!.x - baseMetricX[1])).toBeLessThanOrEqual(0.5);
       expect(Math.abs(precipBox!.x - baseMetricX[2])).toBeLessThanOrEqual(0.5);
     }
-    if (!hasSettlement) {
+    if (!hasExtraCardRow) {
       const box = await inspector.boundingBox();
       expect(box).not.toBeNull();
       if (baseInspectorHeight === null) {
@@ -234,9 +237,9 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     }
   }
 
-  await trainsCheckbox.uncheck();
-  await airshipsCheckbox.uncheck();
-  await teleportCheckbox.uncheck();
+  await trainsPill.click();
+  await airshipsPill.click();
+  await teleportPill.click();
 
   // 7. Independent Unit Switches (Metric <-> Imperial, °C <-> °F)
   await expect(page.getByTestId('metric-elevation')).toContainText(' m');

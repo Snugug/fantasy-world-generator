@@ -344,6 +344,7 @@ layout(location = 3) in vec4 a_meta;
 uniform float u_lineWidthPx;
 uniform float u_taperByScalarA;
 uniform float u_routeMode;
+uniform float u_borderMode;
 out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
@@ -353,6 +354,7 @@ void main() {
   float visibility = 1.0;
   float cat = a_meta.y;
 
+  bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
@@ -363,6 +365,9 @@ void main() {
     float baseRiverPx = u_lineWidthPx * clamp(0.22 + 0.30 * pow(q, 0.42), 0.30, 5.6);
     float riverZoom = pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0));
     desiredWidthPx = baseRiverPx * riverZoom;
+  } else if (isBorder) {
+    float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
+    desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.20, clamp(u_zoom - 4.5, -0.8, 5.0));
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isAirship) {
@@ -406,6 +411,7 @@ uniform vec4 u_seaStrokeColor;
 uniform vec4 u_accentColor;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
+uniform float u_borderMode;
 in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
@@ -420,13 +426,40 @@ void main() {
   float halfW = max(v_lineMetrics.y, 1.5);
   float aaY = clamp(0.65 / halfW, 0.03, 0.10);
 
+  bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
 
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
-  if (isRail) {
+  if (isBorder) {
+    // High-contrast light-cased carmine-plum sovereignty dash-dot chain (━━━ · ━━━)
+    float period = u_dashPeriod > 4.0 ? u_dashPeriod : 22.0;
+    float localX = mod(sPx, period);
+    float dashCenter = period * 0.295;
+    float dashHalfLen = period * 0.225;
+    float dotCenter = period * 0.795;
+
+    float ribbonMask = 1.0 - smoothstep(0.84 - aaY, 0.98, absY);
+    if (ribbonMask < 0.02) discard;
+
+    float dashCore = (1.0 - smoothstep(dashHalfLen - 0.55, dashHalfLen + 0.55, abs(localX - dashCenter)))
+      * (1.0 - smoothstep(0.46 - aaY, 0.46 + aaY, absY));
+
+    float trueHalfW = max(v_lineMetrics.y, 0.75);
+    float dyPx = v_uv.y * trueHalfW;
+    float dotRadPx = clamp(trueHalfW * 0.48, 0.80, 2.40);
+    float dotDistPx = length(vec2(localX - dotCenter, dyPx));
+    float dotCore = 1.0 - smoothstep(dotRadPx - 0.45, dotRadPx + 0.45, dotDistPx);
+
+    float coreMask = clamp(max(dashCore, dotCore), 0.0, 1.0);
+    vec3 borderHalo = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.99, 0.98, 0.95);
+    float haloAlpha = u_accentColor.a > 0.001 ? u_accentColor.a : 0.92;
+    stroke.rgb = mix(borderHalo, u_strokeColor.rgb, coreMask);
+    stroke.a = mix(haloAlpha, u_strokeColor.a, coreMask);
+    aa = ribbonMask;
+  } else if (isRail) {
     // High-contrast double-track + wide perpendicular sleeper cross-ties (╫—╫—╫)
     vec3 railDark = stroke.rgb;
     vec3 railLight = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.99, 1.0);

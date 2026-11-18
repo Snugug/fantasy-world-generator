@@ -201,7 +201,7 @@ void main() {
 
 export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
   id: 'fantasy-parchment',
-  name: 'Ancient Parchment',
+  name: 'Parchment',
   backgroundColor: [0.133, 0.11, 0.086, 1.0],
   globals: { u_sunDir: [-0.65, -0.55] },
   layers: [
@@ -297,13 +297,15 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       primitive: 'line',
       stencilMode: 'test-mask',
       visible: true,
-      opacity: 0.82,
+      opacity: 0.92,
       uniforms: {
-        u_lineWidthPx: 1.85,
+        u_lineWidthPx: 3.2,
         u_taperByScalarA: 0,
         u_routeMode: 0,
-        u_strokeColor: [0.5, 0.2, 0.17, 0.88],
-        u_dashPeriod: 24,
+        u_borderMode: 1,
+        u_strokeColor: [0.48, 0.1, 0.14, 0.96],
+        u_accentColor: [0.97, 0.93, 0.82, 0.9],
+        u_dashPeriod: 22,
       },
     },
     {

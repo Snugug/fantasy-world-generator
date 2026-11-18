@@ -51,9 +51,9 @@ test('restores panels, popover, units, style, overlays and world settings after 
   );
 
   const polities = page.getByTestId('overlay-toggle-polities');
-  await expect(polities).toBeChecked();
-  await polities.uncheck();
-  await expect(polities).not.toBeChecked();
+  await expect(polities).toHaveAttribute('aria-pressed', 'true');
+  await polities.click();
+  await expect(polities).toHaveAttribute('aria-pressed', 'false');
 
   await page.getByTestId('biome-info-button').click();
   await expect(page.getByTestId('biome-info-popover')).toBeVisible();
@@ -75,11 +75,11 @@ test('restores panels, popover, units, style, overlays and world settings after 
     'aria-pressed',
     'true',
   );
-  await expect(page.getByTestId('overlay-toggle-polities')).not.toBeChecked();
+  await expect(page.getByTestId('overlay-toggle-polities')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('biome-info-popover')).toBeVisible();
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
 
-  await page.getByTestId('close-biome-info').click();
+  await page.getByTestId('biome-info-button').click();
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
   await page.getByTestId('toggle-generator-panel').click();
   await expect(page.getByTestId('atlas-tab-units')).toHaveAttribute('aria-selected', 'true');
@@ -140,10 +140,10 @@ test('per-style overlay toggles survive style switching', async ({ page }) => {
 
   await page.getByTestId('toggle-style-panel').click();
   const polities = page.getByTestId('overlay-toggle-polities');
-  await expect(polities).toBeChecked();
+  await expect(polities).toHaveAttribute('aria-pressed', 'true');
 
-  await polities.uncheck();
-  await expect(polities).not.toBeChecked();
+  await polities.click();
+  await expect(polities).toHaveAttribute('aria-pressed', 'false');
 
   await page.getByTestId('style-option-fantasy-parchment').click();
   await expect(page.getByTestId('style-option-fantasy-parchment')).toHaveAttribute(
@@ -155,7 +155,7 @@ test('per-style overlay toggles survive style switching', async ({ page }) => {
     'aria-pressed',
     'true',
   );
-  await expect(polities).not.toBeChecked();
+  await expect(polities).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('loading overlay shows stages and progress then hides', async ({ page }) => {

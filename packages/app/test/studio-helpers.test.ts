@@ -56,7 +56,7 @@ function getHypsometricFixture(): MapStyleSpec {
   }
   return {
     id: 'hypsometric-relief',
-    name: 'Hypsometric Relief',
+    name: 'Topographic',
     backgroundColor: [0.22, 0.39, 0.62, 1.0],
     layers: [
       { id: 'map-ocean', source: 'map-bounds', primitive: 'polygon', visible: true },
