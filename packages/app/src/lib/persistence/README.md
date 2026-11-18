@@ -70,7 +70,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 
 ## World recipe (`world.recipe`)
 
-`world.settings` holds the current settings, which the UI reads. It is not enough to rebuild the world: climate, width and rotation changes edit the current world in place, so a fresh generate from the final settings gives a different world. `world.recipe` (version 1, `slices/world-recipe.ts`) stores how the on-screen world was made:
+`world.settings` holds the current settings, which the UI reads. It is not enough to rebuild the world: climate, width and rotation changes edit the current world in place, so a fresh generate from the final settings gives a different world. `world.recipe` (version 4, `slices/world-recipe.ts`) stores how the on-screen world was made:
 
 - `base`: the settings of the last full `generate`.
 - `edits`: the in-place edits since then, in order, with the worker payloads: `{type:'recomputeClimate', climateBand, temperatureOffsetC}`, `{type:'rescale', mapWidthKm}`, `{type:'rotate', quarterTurnsCw}`.
@@ -85,4 +85,4 @@ Edits are never merged. The generator's in-place edits are not bit-exact when co
 ## Slice versions
 
 - `world.settings` v2: `settlementCount` is `number | 'auto'` (default `'auto'`, matching the generator). `migrate(stored, 1)` keeps every v1 field and sets `settlementCount: 'auto'`: v1 could only hold the old fixed default (80), never a user choice.
-- `world.recipe` v3: bumped to v2 when the Wave 1 merge changed generator output, and to v3 when the Wave 2A road economy did. An older recipe cannot replay to the world it recorded, so it has no migration; it hydrates to `null` and restore generates from `world.settings`. Bump this slice's version again whenever generator output changes for the same inputs.
+- `world.recipe` v4: bumped to v2 when the Wave 1 merge changed generator output, to v3 when the Wave 2A road economy did, and to v4 when the Wave 2A road rework (whole-link upgrades, graded road cost) did. An older recipe cannot replay to the world it recorded, so it has no migration; it hydrates to `null` and restore generates from `world.settings`. Bump this slice's version again whenever generator output changes for the same inputs.

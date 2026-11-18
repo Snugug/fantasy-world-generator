@@ -44,8 +44,12 @@ export const SWITCHBACK_GRADE = { 'unpaved-road': 0.012, 'paved-road': 0.005 } a
  * metre is worth 40 m of level road, so a 600 m climb adds 24 km.
  */
 export const RISE_AND_FALL_KM_PER_METER = 0.04;
-/** Yearly build + upkeep cost per km on flat, dry, open ground. */
-export const BUILD_COST_PER_KM = { 'unpaved-road': 330, 'paved-road': 1300 } as const;
+/**
+ * Yearly build + upkeep cost per km on flat, dry, open ground. Cart 550 since the roads rework (was
+ * 330): with whole-link upgrades a cart road covers its whole link, and at 330 most links on the
+ * island worlds became cart road.
+ */
+export const BUILD_COST_PER_KM = { 'unpaved-road': 550, 'paved-road': 1300 } as const;
 
 /** Run clamp (metres) used by `halfEdgeGrade`. */
 export const GRADE_MIN_RUN_METERS = 120;

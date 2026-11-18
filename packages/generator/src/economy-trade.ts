@@ -304,9 +304,11 @@ export const STATE_TONNES_PER_CAPITA = 0.015;
 export const STATE_TIER_MULT = { capital: 0, provincial: 3, municipal: 1.5, none: 1 } as const;
 /**
  * State traffic between the capitals of bordering polities (couriers, embassies, tribute, garrison
- * exchange), tonnes per head of the geometric mean of the two capitals' populations.
+ * exchange), tonnes per head of the geometric mean of the two capitals' populations. Raised from
+ * 0.08 to 0.2 with whole-link paving (roads rework): a capital-to-capital line is now paved only
+ * where every link of it pays on its own traffic.
  */
-export const BORDER_CAPITAL_TONNES_PER_CAPITA = 0.08;
+export const BORDER_CAPITAL_TONNES_PER_CAPITA = 0.2;
 /** Share of tonnes passing straight through a settlement that count toward its throughput. */
 export const PASS_THROUGH_THROUGHPUT_SHARE = 0.25;
 /** Weight of tonnes switching between land and water at a settlement in its throughput. */
@@ -750,8 +752,12 @@ export function assignTraffic(
 
 /** Paving weights state traffic this many times over, since the state moves what it must move. */
 export const STATE_TRAFFIC_PREMIUM = 8;
-/** Paving budget in cost units per (person x prosperity). */
-export const PAVING_BUDGET_PER_CAPITA = 20;
+/**
+ * Paving budget in cost units per (person x prosperity). 13 since the roads rework (was 20): whole
+ * links fill the gaps the piecemeal model left, so the same budget paved far more road (over 40% of
+ * land route length on archipelago-7).
+ */
+export const PAVING_BUDGET_PER_CAPITA = 13;
 
 export interface UpgradeCandidate {
   linkId: number;

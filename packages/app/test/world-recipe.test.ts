@@ -218,7 +218,7 @@ describe('world.recipe v1', () => {
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldRecipeSliceDef);
     await reg.hydrate();
-    expect(worldRecipeSliceDef.version).toBe(3);
+    expect(worldRecipeSliceDef.version).toBe(4);
     expect(slice.value).toBeNull();
   });
 });
