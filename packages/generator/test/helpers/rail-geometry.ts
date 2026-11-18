@@ -153,3 +153,128 @@ export function routesRevisitingACell(w: WorldState): string[] {
   }
   return out;
 }
+
+/** Whether a reader can trace each line end to end at a glance: three measures of wandering track. */
+
+const stationKm = (w: WorldState, a: number, b: number): number => {
+  const sa = w.settlements.find((s) => s.id === a)!;
+  const sb = w.settlements.find((s) => s.id === b)!;
+  return haversineMeters(sa.lon, sa.lat, sb.lon, sb.lat, w.meta.planetRadiusMeters) / 1000;
+};
+
+const nameOf = (w: WorldState, id: number): string => w.settlements.find((s) => s.id === id)!.name;
+
+/** Stretches between two consecutive stations longer than `limit` times the straight distance between them. */
+export function windingStretches(w: WorldState, limit: number): string[] {
+  const out: string[] = [];
+  for (const r of railOf(w)) {
+    const ratio = r.lengthMeters / 1000 / Math.max(1e-6, stationKm(w, r.fromSettlementId, r.toSettlementId));
+    if (ratio > limit) out.push(`${nameOf(w, r.fromSettlementId)} – ${nameOf(w, r.toSettlementId)}: ${ratio.toFixed(2)} × straight`);
+  }
+  return out.sort();
+}
+
+function trackGraph(w: WorldState): Map<number, Set<number>> {
+  const track = new Map<number, Set<number>>();
+  const link = (u: number, v: number): void => {
+    let s = track.get(u);
+    if (!s) track.set(u, (s = new Set()));
+    s.add(v);
+  };
+  for (const r of railOf(w)) {
+    for (let i = 0; i + 1 < r.cellPath.length; i++) {
+      link(r.cellPath[i]!, r.cellPath[i + 1]!);
+      link(r.cellPath[i + 1]!, r.cellPath[i]!);
+    }
+  }
+  return track;
+}
+
+function within(start: number, steps: number, neighbours: (c: number) => Iterable<number>): Set<number> {
+  const seen = new Set<number>([start]);
+  let frontier = [start];
+  for (let i = 0; i < steps; i++) {
+    const next: number[] = [];
+    for (const c of frontier) {
+      for (const nb of neighbours(c)) {
+        if (seen.has(nb)) continue;
+        seen.add(nb);
+        next.push(nb);
+      }
+    }
+    frontier = next;
+  }
+  return seen;
+}
+
+/**
+ * Near-parallel running: pairs of track cells within `nearCells` cells of each other on the mesh
+ * that are more than `apartCells` cells apart along the track, neither within `nearCells` of a station.
+ */
+export function nearParallelRunning(w: WorldState, nearCells = 2, apartCells = 6): string[] {
+  const { mesh } = w;
+  const track = trackGraph(w);
+  const meshNeighbours = function* (c: number): Iterable<number> {
+    for (let k = mesh.cellNeighborOffsets[c]!; k < mesh.cellNeighborOffsets[c + 1]!; k++) yield mesh.cellNeighborIds[k]!;
+  };
+  const stationIds = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
+  const byStations = new Set<number>();
+  for (const s of w.settlements) {
+    if (stationIds.has(s.id)) for (const c of within(s.cellId, nearCells, meshNeighbours)) byStations.add(c);
+  }
+  const out: string[] = [];
+  for (const c of track.keys()) {
+    if (byStations.has(c)) continue;
+    const near = within(c, nearCells, meshNeighbours);
+    const along = within(c, apartCells, (x) => track.get(x) ?? []);
+    for (const o of near) {
+      if (o > c && track.has(o) && !along.has(o) && !byStations.has(o)) out.push(`track cells ${c} and ${o}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pairs of stations on one network less than `maxStraightKm` apart whose journey by rail is more
+ * than `limit` times the straight distance.
+ */
+export function roundaboutNeighbours(w: WorldState, maxStraightKm: number, limit: number): string[] {
+  const links = new Map<number, Array<[number, number]>>();
+  const link = (a: number, b: number, km: number): void => {
+    let l = links.get(a);
+    if (!l) links.set(a, (l = []));
+    l.push([b, km]);
+  };
+  for (const r of railOf(w)) {
+    link(r.fromSettlementId, r.toSettlementId, r.lengthMeters / 1000);
+    link(r.toSettlementId, r.fromSettlementId, r.lengthMeters / 1000);
+  }
+  const ids = [...links.keys()].sort((a, b) => a - b);
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const best = new Map<number, number>([[ids[i]!, 0]]);
+    const done = new Set<number>();
+    for (;;) {
+      let u = -1;
+      let d = Infinity;
+      for (const [id, km] of best) {
+        if (!done.has(id) && km < d) {
+          d = km;
+          u = id;
+        }
+      }
+      if (u < 0) break;
+      done.add(u);
+      for (const [v, km] of links.get(u)!) if ((best.get(v) ?? Infinity) > d + km) best.set(v, d + km);
+    }
+    for (let j = i + 1; j < ids.length; j++) {
+      const byRail = best.get(ids[j]!);
+      if (byRail === undefined) continue;
+      const straight = stationKm(w, ids[i]!, ids[j]!);
+      if (straight < maxStraightKm && byRail / straight > limit) {
+        out.push(`${nameOf(w, ids[i]!)} ~ ${nameOf(w, ids[j]!)}: ${Math.round(byRail)} km by rail, ${Math.round(straight)} km straight`);
+      }
+    }
+  }
+  return out;
+}
