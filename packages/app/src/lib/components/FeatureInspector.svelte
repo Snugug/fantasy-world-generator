@@ -345,7 +345,7 @@
   .telemetry-row {
     width: 100%;
     display: grid;
-    grid-template-columns: 7rem 5.5rem 1fr;
+    grid-template-columns: 6.25rem 5.5rem 1fr;
     align-items: center;
     overflow: hidden;
     white-space: nowrap;
