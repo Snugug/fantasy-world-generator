@@ -28,13 +28,25 @@ export const RAIL_ECONOMICS = {
     [1, 1.0],
   ] as ReadonlyArray<readonly [number, number]>,
   /**
-   * Cost per tonne per km by rail, in the trail-km equivalents of MODE_COST_PER_TONNE_KM: a third
-   * of a paved road's 0.33 (a train hauls what dozens of wagons do), above the sea's 0.08 and just
-   * under a river's 0.15 (a barge needs no track).
+   * Cost per tonne per km by rail, in the trail-km equivalents of MODE_COST_PER_TONNE_KM: a tenth
+   * of wagon haulage (the research's only rate evidence), wagons costing 0.33 on paved road and
+   * 0.5 on cart road. Round 3 used 0.11, a third of paved road, and with it rail lost almost every
+   * haul under 150 km.
    */
-  costPerTonneKm: 0.11,
-  /** Per tonne, loading or unloading at a station: a tenth of the quay's 150 (wagon to truck at a siding). */
-  stationTransferCost: 15,
+  costPerTonneKm: 0.04,
+  /**
+   * Per tonne, loading or unloading at a station. A road journey pays nothing at its ends, so this
+   * is all rail is charged that the road is not: about half a full repack between pack animals
+   * and wagons (SURFACE_CHANGE_COST.trailRoad, 15). Round 3 charged 15 at each end, which alone
+   * was more than the whole road cost of a typical 70 km haul on paved road (about 25).
+   */
+  stationTransferCost: 8,
+  /**
+   * How sharply traffic chooses between rail and the way it goes today: the share by rail is
+   * 1 / (1 + (rail cost ÷ present cost)^4). Equal costs split the traffic evenly; rail at half
+   * the cost takes sixteen parts in seventeen.
+   */
+  modeChoiceExponent: 4,
   /**
    * Cost of a kilometre of line by ground, in kilometres of level line: the ratio in which
    * construction was subsidised for level, foothill and mountain ground (recommendation 6).
@@ -118,6 +130,15 @@ export function lineScore(tonnes: number, costKm: number): number {
   return costKm > 0 ? tonnes / costKm : 0;
 }
 
+/** Share of a pair's traffic that goes by rail when rail costs `railCost` a tonne and the pair pays `presentCost` today. */
+export function shareByRail(railCost: number, presentCost: number): number {
+  if (!(presentCost > 0)) return 0;
+  if (!Number.isFinite(presentCost)) return 1;
+  const ratio = railCost / presentCost;
+  const squared = ratio * ratio;
+  return 1 / (1 + squared * squared);
+}
+
 /** Per-tonne cost of a journey of `railKm` by rail, station to station. */
 export function railJourneyCost(railKm: number): number {
   return 2 * RAIL_ECONOMICS.stationTransferCost + RAIL_ECONOMICS.costPerTonneKm * railKm;
@@ -181,7 +202,9 @@ export function buildRailEconomy(state: WorldState, routes: readonly Route[]): R
     if (r.medium === 'land' && r.surface) {
       const a = nodeAt(r.cellPath[0]!);
       const b = nodeAt(r.cellPath[r.cellPath.length - 1]!);
-      if (a !== b) edges.push({ id: edges.length, a, b, lengthKm: lengthKm(r), mode: r.surface });
+      // Paved or not is all rail reads of a road's surface: a cart road and a trail are both taken
+      // as cart road, so which unpaved roads were upgraded does not move the railway.
+      if (a !== b) edges.push({ id: edges.length, a, b, lengthKm: lengthKm(r), mode: r.surface === 'paved-road' ? 'paved-road' : 'unpaved-road' });
       const lo = Math.min(r.fromSettlementId, r.toSettlementId);
       const hi = Math.max(r.fromSettlementId, r.toSettlementId);
       if (lo !== hi && !neighbourKeys.has(`${lo}:${hi}`)) {
