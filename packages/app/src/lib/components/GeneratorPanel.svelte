@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AtlasTab } from '../slices/ui-panels.js';
+  import type { AtlasTab } from '../persistence/slices/ui-panels.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import AtlasGeographyTab from './atlas/AtlasGeographyTab.svelte';
   import AtlasRealmsTab from './atlas/AtlasRealmsTab.svelte';

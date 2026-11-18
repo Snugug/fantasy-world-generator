@@ -453,6 +453,7 @@ export class WorldStudioStore {
   }
 
   setTravelSpeedKmh(mode: TravelMode, kmh: number): void {
+    if (!Number.isFinite(kmh)) return;
     const v = Math.min(MAX_TRAVEL_SPEED_KMH, Math.max(MIN_TRAVEL_SPEED_KMH, kmh));
     this.travelSpeedsKmh = { ...this.travelSpeedsKmh, [mode]: v };
   }

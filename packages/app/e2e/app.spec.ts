@@ -1,7 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { regenerate, waitForWorld } from './helpers.js';
 
 test.describe.configure({ timeout: 180_000 });
+
+async function expectNoAnonymousFormControls(page: Page): Promise<void> {
+  const missingFormAttrs = await page.evaluate(() => {
+    const controls = Array.from(document.querySelectorAll('input, select, textarea'));
+    return controls
+      .filter((el) => !el.getAttribute('id') || !el.getAttribute('name'))
+      .map((el) => el.outerHTML);
+  });
+  expect(missingFormAttrs).toEqual([]);
+}
 
 test('cartography studio: 32k cells, hypsometric template previews, compact FMG atlas & bottom-right layers, non-destructive scale/climate/rotate, zero hover layout shift, and IndexedDB session persistence', async ({
   page,
@@ -79,13 +89,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(page.getByTestId('style-option-clean-atlas')).toContainText('Political Atlas');
 
   // 3. Zero anonymous form controls (every input, select, textarea has explicit id and name)
-  const missingFormAttrs = await page.evaluate(() => {
-    const controls = Array.from(document.querySelectorAll('input, select, textarea'));
-    return controls
-      .filter((el) => !el.getAttribute('id') || !el.getAttribute('name'))
-      .map((el) => el.outerHTML);
-  });
-  expect(missingFormAttrs).toEqual([]);
+  await expectNoAnonymousFormControls(page);
 
   // 4. WebGL2 canvas rendered non-uniform cartographic pixels & enforces touch-action: none
   const mapCanvas = page.getByTestId('map-canvas');
@@ -507,6 +511,7 @@ test('travel speeds convert with units, revert out-of-range input, and persist',
   await page.goto('/');
   await waitForWorld(page);
   await page.getByTestId('atlas-tab-units').click();
+  await expectNoAnonymousFormControls(page);
   const rail = page.getByTestId('travel-speed-rail');
   await expect(rail).toHaveValue('60');
   await rail.fill('100');
@@ -540,6 +545,8 @@ test('manual burg count regenerates with the requested count; transport toggles 
   // Turning Auto off pins the current count, which regenerates.
   await regenerate(page, () => page.getByTestId('settlement-count-auto').uncheck());
   const burgs = page.getByTestId('settlement-count-input');
+  await expect(burgs).toBeVisible();
+  await expectNoAnonymousFormControls(page);
   await burgs.fill('40');
   await regenerate(page, () => burgs.press('Enter'));
   await expect(summary).toHaveAttribute('data-settlements', '40');

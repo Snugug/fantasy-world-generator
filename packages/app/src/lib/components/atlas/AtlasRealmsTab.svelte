@@ -92,6 +92,7 @@
       <label class="auto-switch" for="settlement-count-auto">
         <input
           id="settlement-count-auto"
+          name="settlementCountAuto"
           data-testid="settlement-count-auto"
           aria-label="Auto burg count"
           type="checkbox"
@@ -118,6 +119,7 @@
         </span>
         <input
           id="transport-tech-{t.key}"
+          name="transportTech-{t.key}"
           data-testid="transport-tech-{t.key}"
           type="checkbox"
           role="switch"
