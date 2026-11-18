@@ -774,7 +774,7 @@ export interface RoadEconomyResult {
 }
 
 /** Capitals of polities that share a border (adjacent cells with different non-zero polityIds), low id first. */
-function borderingCapitalPairs(state: WorldState): Array<[number, number]> {
+export function borderingCapitalPairs(state: WorldState): Array<[number, number]> {
   const { mesh, cells } = state;
   const borders = new Set<string>();
   for (let u = 0; u < mesh.cellCount; u++) {

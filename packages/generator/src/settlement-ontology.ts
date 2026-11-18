@@ -33,6 +33,7 @@ import {
 import { sampleCentripetalCatmullRom } from './spline.js';
 import {
   generateTransportNetworks,
+  restoreStationFeeders,
   TRANSPORT_NETWORK_ORDER,
   type TransportNetwork,
 } from './transport-networks.js';
@@ -743,6 +744,9 @@ export function generateRoutesAndEconomies(state: WorldState): void {
  */
 export function rebuildTransportNetworks(state: WorldState, from: TransportNetwork): void {
   const rebuilt = new Set<string>(TRANSPORT_NETWORK_ORDER.slice(TRANSPORT_NETWORK_ORDER.indexOf(from)));
+  // Cart roads made for stations go back to trail before rail is planned again (they are made anew
+  // if rail is still on), so the roads rail reads are the roads as built without it.
+  if (from === 'rail') restoreStationFeeders(state.routes);
   const routes = state.routes.filter((r) => r.pinned || !rebuilt.has(r.medium));
   generateTransportNetworks(state, routes, from);
   for (const r of routes) {

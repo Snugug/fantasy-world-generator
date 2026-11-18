@@ -2,12 +2,27 @@ import {
   BIOMES,
   type Route,
   type Settlement,
+  type TransportTechParams,
   type WorldState,
 } from '@fantasy-maps/core';
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { detAcos, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
 import { BULK_EXPORT_GOODS, bulkExporterIds } from './bulk-exporters.js';
+import type { TrafficByClass } from './economy-trade.js';
+import { scaleTraffic } from './land-routes.js';
+import {
+  buildRailEconomy,
+  lineScore,
+  pavedKmByPolityLand,
+  RAIL_ECONOMICS,
+  railJourneyCost,
+  railShare,
+  terrainCostFactor,
+  tunnelCapMeters,
+  tunnelCostFactor,
+  tunnelMetersOfStep,
+} from './rail-economics.js';
 import { collectSettlementHinterland, computeDryLandComponents } from './road-graph.js';
 import type { Point2D } from './spline.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
@@ -47,6 +62,8 @@ export const RAILWAY_ENGINEERING_RULES = {
   /** ...except that a line may start from a station's track at up to the open-country limit when no station lets it start straighter. */
   maxStationStartDeflectionDeg: 96,
   stationCurveReferenceDeg: 40,
+  /** Two stretches out of one station run to stations whose bearings from it differ by at least this. */
+  sideBySideDeg: 30,
   maxRenderedVertexDeflectionDeg: 12,
 } as const;
 
@@ -65,6 +82,9 @@ const STATION_START_COS_TIERS = [
   detCos(RAILWAY_ENGINEERING_RULES.maxStationStartDeflectionDeg * DEG_TO_RAD),
 ] as const;
 const COS_RELAXED_RUNNING = detCos(104 * DEG_TO_RAD);
+/** Least a metre of new track costs in the search, as a share of its length (valley and station discounts together). */
+const NEW_TRACK_HEURISTIC_SCALE = 0.39;
+const COS_SIDE_BY_SIDE = detCos(RAILWAY_ENGINEERING_RULES.sideBySideDeg * DEG_TO_RAD);
 /** The curve cost reaches at this turn through a station what it reaches at 60° in open country. */
 const STATION_CURVE_REFERENCE_RAD = RAILWAY_ENGINEERING_RULES.stationCurveReferenceDeg * DEG_TO_RAD;
 
@@ -460,6 +480,20 @@ interface HalfEdgeMetrics {
   distMeters: Float32Array;
   staticMultiplier: Float32Array;
   rawSlope: Float32Array;
+  /** 1 where the step's own grade (rise over its length) is over the ruling gradient: buildable only as tunnel. */
+  steep: Uint8Array;
+}
+
+/** Tunnelling, per half-edge, for a world with `railTunnels` on. */
+interface TunnelRules {
+  /** Metres of the step that run underground (0 unless the step is steep). */
+  meters: Float32Array;
+  /** Longest single tunnel allowed where the step lies. */
+  capMeters: Float32Array;
+  /** Cost of a metre of that tunnel, in metres of level line. */
+  costPerMeter: Float32Array;
+  /** Grade the track holds on a tunnelled step. */
+  grade: number;
 }
 
 function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): HalfEdgeMetrics {
@@ -470,6 +504,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): H
   const distMeters = new Float32Array(total);
   const staticMultiplier = new Float32Array(total);
   const rawSlope = new Float32Array(total);
+  const steep = new Uint8Array(total);
   const iceBiomeIdx = BIOMES.indexOf('ice');
   const alpineBiomeIdx = BIOMES.indexOf('alpine');
 
@@ -505,6 +540,9 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): H
       // never disguise a 2,000m mountain wall as a gentle 1.3% grade!
       const effectiveRun = Math.max(120, Math.min(dist, 36_000));
       rawSlope[he] = Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) / effectiveRun;
+      if (Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) / Math.max(1, dist) > RAILWAY_ENGINEERING_RULES.rulingGradient) {
+        steep[he] = 1;
+      }
 
       let elevPenalty = 1.0;
       if (rawElev <= 500) {
@@ -536,7 +574,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): H
     }
   }
 
-  return { origin, validDry, distMeters, staticMultiplier, rawSlope };
+  return { origin, validDry, distMeters, staticMultiplier, rawSlope, steep };
 }
 
 interface RailSegmentMerc {
@@ -899,21 +937,35 @@ interface RailSearchOptions {
   corridor?: Uint8Array;
   /** Station cells new track may run through at up to the open-country limit (see `bentThrough`). */
   bentThrough?: ReadonlySet<number>;
+  /** Tunnelling rules; absent when the world builds no tunnels. */
+  tunnel?: TunnelRules;
   /** Give up once the cheapest line left to try would cost more than this. */
   maxCost?: number;
 }
 
-/** Whether new track on half-edge `he`, entered with a turn of `turnAngleRad`, is over the ruling gradient outside a summit tunnel. */
-function overRulingGradient(
-  state: WorldState,
+/**
+ * Whether new track cannot be laid on half-edge `he`, entered with a turn of `turnAngleRad` from
+ * half-edge `heIn` (-1 at a start). In the open the curve-compensated grade may not pass the
+ * ruling gradient. A step whose own grade is over it can only be tunnelled: where tunnels are
+ * allowed, and the tunnel, together with the one on the step before, is within the length cap.
+ */
+function gradeForbids(
   heMetrics: HalfEdgeMetrics,
+  tunnel: TunnelRules | undefined,
   he: number,
-  u: number,
-  v: number,
+  heIn: number,
   turnAngleRad: number,
 ): boolean {
-  const { elevationMeters } = state.cells;
-  if (Math.max(elevationMeters[u]!, elevationMeters[v]!) > RAILWAY_ENGINEERING_RULES.maxPassElevMeters) return false;
+  if (heMetrics.steep[he] === 1) {
+    if (!tunnel) return true;
+    let meters = tunnel.meters[he]!;
+    let cap = tunnel.capMeters[he]!;
+    if (heIn >= 0 && heMetrics.steep[heIn] === 1) {
+      meters += tunnel.meters[heIn]!;
+      cap = Math.min(cap, tunnel.capMeters[heIn]!);
+    }
+    return meters > cap;
+  }
   const compSlope =
     heMetrics.rawSlope[he]! *
     (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * detSin(turnAngleRad * 0.5));
@@ -954,7 +1006,7 @@ function findEngineeredRailPath(
   const maxValidCode = relaxedTurnPass && allowEmergencyDivide ? 2 : 1;
 
   const open = new MinHeap();
-  const cosGoalLat = detCos(mesh.cellLat[goalCell]! * DEG_TO_RAD);
+  const cosGoalLat = detCos(mesh.cellLat[goals ? startCell : goalCell]! * DEG_TO_RAD);
   const heuristicDegToMeters = DEG_TO_RAD * meta.planetRadiusMeters * 0.94;
   const degreesBetween = (a: number, b: number): number =>
     Math.hypot((mesh.cellLon[a]! - mesh.cellLon[b]!) * cosGoalLat, mesh.cellLat[a]! - mesh.cellLat[b]!);
@@ -962,20 +1014,49 @@ function findEngineeredRailPath(
   const beyondTarget = new Float64Array(targetCount);
   for (let i = targetCount - 2; i >= 0; i--) beyondTarget[i] = beyondTarget[i + 1]! + degreesBetween(targets[i]!, targets[i + 1]!);
   const { nodeNx, nodeNy } = railState;
-  const heuristicScale =
-    railState.edges.size > 0 ? RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier : 0.62;
+  // Riding track already laid costs next to nothing, so in general little can be promised about
+  // the cost left. A search kept to a corridor is for new track along it: there the cheapest rate
+  // of new track is promised (a way that rides existing track instead may be missed).
+  const heuristicScale = corridor
+    ? NEW_TRACK_HEURISTIC_SCALE
+    : railState.edges.size > 0
+      ? RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier
+      : 0.62;
 
+  // With a set of goals the search is new track only, so what is left costs at least the
+  // straight way to the nearest of them at the cheapest rate new track is laid.
+  const goalCells = goals ? [...goals.keys()] : [];
   const heuristic = (cell: number, behind: number): number =>
-    behind >= targetCount
+    goals
+      ? goalHeuristic(cell)
+      : behind >= targetCount
       ? 0
       : (degreesBetween(cell, targets[behind]!) + beyondTarget[behind]!) * heuristicDegToMeters * heuristicScale;
+  const goalHeuristic = (cell: number): number => {
+    let best = Infinity;
+    const lon = mesh.cellLon[cell]!;
+    const lat = mesh.cellLat[cell]!;
+    for (let i = 0; i < goalCells.length; i++) {
+      const g = goalCells[i]!;
+      const dx = (lon - mesh.cellLon[g]!) * cosGoalLat;
+      const dy = lat - mesh.cellLat[g]!;
+      const d = dx * dx + dy * dy;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best) * heuristicDegToMeters * NEW_TRACK_HEURISTIC_SCALE;
+  };
   const endRing = new Set<number>(railState.ringOf(startCell));
   for (const c of targets) for (const r of railState.ringOf(c)) endRing.add(r);
   const nearStation = (c: number): boolean => railState.stationRing[c] === 1 || endRing.has(c);
+  const { steep } = heMetrics;
+  const tunnel = opts.tunnel;
   const computeStepCost = (he: number, u: number, v: number, turnAngleRad: number, atStation: boolean = false): number => {
-    const compSlope =
-      rawSlope[he]! *
-      (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * detSin(turnAngleRad * 0.5));
+    // A tunnelled step holds the tunnel grade; the tunnel takes the rest of the height.
+    const tunnelled = steep[he] === 1 && tunnel !== undefined && railState.builtHalfEdge[he] !== 1;
+    const compSlope = tunnelled
+      ? tunnel.grade
+      : rawSlope[he]! *
+        (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * detSin(turnAngleRad * 0.5));
     const overOnset = Math.max(0, compSlope - RAILWAY_ENGINEERING_RULES.steepGradeOnset);
     const gradePenalty =
       1 + Math.pow(compSlope / 0.013, 2.1) + Math.pow(overOnset / 0.007, 3.2) * 0.65;
@@ -1027,11 +1108,14 @@ function findEngineeredRailPath(
     const stationSnap = throughStation ? 0.52 : 1.0;
     // Every metre climbed or descended costs as much as this many metres of level track, so a line
     // goes round high ground rather than up and over it when the way round is not much longer.
+    const under = tunnelled ? tunnel.meters[he]! : 0;
     const climb =
-      Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) *
+      (tunnelled ? tunnel.grade * distMeters[he]! : Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!)) *
       RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
     return (
-      (distMeters[he]! * staticMultiplier[he]! * gradePenalty * curvePenalty + climb) *
+      ((distMeters[he]! - under) * staticMultiplier[he]! * gradePenalty * curvePenalty +
+        under * (tunnelled ? tunnel.costPerMeter[he]! : 0) +
+        climb) *
       corridorFactor *
       stationSnap
     );
@@ -1064,7 +1148,7 @@ function findEngineeredRailPath(
       ) {
         continue;
       }
-      if (overRulingGradient(state, heMetrics, he, startCell, nb, turnAngleRad)) continue;
+      if (gradeForbids(heMetrics, opts.tunnel, he, -1, turnAngleRad)) continue;
       if (railState.wouldCrossExisting(he, startCell, nb)) continue;
     }
 
@@ -1186,7 +1270,7 @@ function findEngineeredRailPath(
         ) {
           continue;
         }
-        if (overRulingGradient(state, heMetrics, heOut, cur, nb, turnAngleRad)) continue;
+        if (gradeForbids(heMetrics, opts.tunnel, heOut, inShared ? -1 : heIn, turnAngleRad)) continue;
       }
       if (railState.wouldCrossExisting(heOut, cur, nb)) continue;
 
@@ -1845,9 +1929,17 @@ export const RAIL_NETWORK_RULES = {
   maxStretchDetour: 1.4,
   /** New track does not run within two cells of other track that is more than this many cells away along the track, away from stations. */
   parallelApartCells: 6,
-  /** Two ends of lines nearer than this, straight-line metres... */
+  /** A new line may start from one of this many stations nearest its destination. */
+  maxAttachStations: 12,
+  /** A line is laid only if it would carry at least this many tonnes a year per kilometre-of-level-line of its cost. */
+  scoreFloor: 5,
+  /** A line not yet planned is ranked as if it ran this many times the straight distance over level ground. */
+  estimateDetour: 1.15,
+  /** A candidate line that could not be laid is looked at again, once more track is down, at most this many times. */
+  maxLineAttempts: 2,
+  /** Two stations nearer than this, straight-line metres... */
   gapCloseMeters: 150_000,
-  /** ...are joined when the journey between them by rail is more than this many times the straight line... */
+  /** ...are candidates for a link when the journey between them by rail is more than this many times the straight line... */
   gapDetourRatio: 2,
   /** ...by new track no longer than this many times the straight line. */
   maxGapLineDetour: 1.6,
@@ -1865,12 +1957,22 @@ export const RAIL_NETWORK_RULES = {
   maxCallsPerLine: 6,
 } as const;
 
-/** What the last rail plan for a world could not build within the rules. */
+export type RailLineKind = 'bulk' | 'main' | 'link';
+
+/** What the last rail plan for a world built and what it left out, for reports and tests. */
 export interface RailPlanReport {
-  /** Settlement ids of destinations no line could reach within the limits; they get no rail. */
-  unreached: number[];
-  /** Pairs of settlement ids standing for two pieces of network on one landmass that could not be joined. */
-  unjoined: Array<[number, number]>;
+  /** Main-line rail a polity may have on a landmass, km, by `${polityId}:${landmass}`. */
+  capKm: Record<string, number>;
+  /** Main-line rail counted against each polity (see `chargeOf`), km, by the same key. */
+  chargedKm: Record<string, number>;
+  /** Lines in the order they were laid, with what each costs and would carry. */
+  lines: Array<{ kind: RailLineKind; stationIds: number[]; km: number; costKm: number; tonnes: number; score: number }>;
+  /** Lines considered and not laid, with the reason and the score they had. */
+  skipped: Array<{ targetId: number; why: string; score: number }>;
+  /** Stations of bulk lines (outside the cap). */
+  bulkStationIds: number[];
+  /** Pairs of stations near each other and far apart by rail that no link was laid between. */
+  gapsLeft: Array<{ aId: number; bId: number; straightKm: number; railKm: number; why: string; score: number }>;
 }
 
 const railPlanReports = new WeakMap<WorldState, RailPlanReport>();
@@ -1902,9 +2004,11 @@ export function generateEngineeredRailRoutes(
   startRouteId: number,
   existingPinnedRailRoutes: ReadonlyArray<Route>,
   waterPortIds: ReadonlySet<number>,
+  baseRoutes: ReadonlyArray<Route>,
+  tech: TransportTechParams,
 ): Route[] {
   const { meta, mesh, cells } = state;
-  const report: RailPlanReport = { unreached: [], unjoined: [] };
+  const report: RailPlanReport = { capKm: {}, chargedKm: {}, lines: [], skipped: [], bulkStationIds: [], gapsLeft: [] };
   railPlanReports.set(state, report);
   if (orderedSettlements.length < 2) return [];
   const R = meta.planetRadiusMeters;
@@ -1931,6 +2035,42 @@ export function generateEngineeredRailRoutes(
   const capitals = stationable.filter((s) => s.administrativeTier === 'capital');
   const capitalCells = new Set<number>(capitals.map((s) => s.cellId));
   const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold);
+  const settlementById = new Map(orderedSettlements.map((s) => [s.id, s]));
+
+  // Tunnels: a step too steep to climb in the open may be tunnelled. The track holds the tunnel
+  // grade from the foot of the step and runs under the part of it the ground has risen past.
+  const tunnelGrade = RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient;
+  const tunnellerCultures = new Set(
+    state.cultures.filter((c) => RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle)).map((c) => c.id),
+  );
+  const tunnellerPolities = new Set(state.polities.filter((p) => tunnellerCultures.has(p.dominantCultureId)).map((p) => p.id));
+  /** Ground a tunnel is driven through: 1 sound rock, 2 wet (heavy rain), 3 water-bearing (a river over it). */
+  const groundFactor = (u: number, v: number): number => {
+    if (cells.runoffFlux[u]! > riverThreshold || cells.runoffFlux[v]! > riverThreshold) return 3;
+    return cells.precipMm[u]! > RAIL_ECONOMICS.wetGroundPrecipMm || cells.precipMm[v]! > RAIL_ECONOMICS.wetGroundPrecipMm ? 2 : 1;
+  };
+  let tunnelRules: TunnelRules | undefined;
+  if (tech.railTunnels) {
+    const total = mesh.cellNeighborIds.length;
+    tunnelRules = { meters: new Float32Array(total), capMeters: new Float32Array(total), costPerMeter: new Float32Array(total), grade: tunnelGrade };
+    for (let he = 0; he < total; he++) {
+      if (heMetrics.steep[he] !== 1) continue;
+      const u = heMetrics.origin[he]!;
+      const v = mesh.cellNeighborIds[he]!;
+      const tunneller = tunnellerPolities.has(cells.polityId[u]!) || tunnellerPolities.has(cells.polityId[v]!);
+      tunnelRules.meters[he] = tunnelMetersOfStep(cells.elevationMeters[v]! - cells.elevationMeters[u]!, heMetrics.distMeters[he]!, tunnelGrade);
+      tunnelRules.capMeters[he] = tunnelCapMeters(tech.railMaturity, tunneller);
+      tunnelRules.costPerMeter[he] = tunnelCostFactor(groundFactor(u, v), tunneller);
+    }
+  }
+  const tunnelMetersOfHalfEdge = (u: number, v: number): number => {
+    const he = halfEdgeOf(u, v);
+    return he >= 0 && tunnelRules && heMetrics.steep[he] === 1 ? tunnelRules.meters[he]! : 0;
+  };
+  const tunnelCostOfStep = (u: number, v: number): number => {
+    const he = halfEdgeOf(u, v);
+    return he >= 0 && tunnelRules ? tunnelRules.costPerMeter[he]! : 0;
+  };
   const railScratch = createRailSearchScratch(mesh.cellNeighborIds.length);
   const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
   const landComp = computeDryLandComponents(state);
@@ -2045,6 +2185,7 @@ export function generateEngineeredRailRoutes(
     how.scratch = railScratch;
     how.blockedCell = avoid;
     how.bentThrough = bentThrough;
+    how.tunnel = tunnelRules;
     let res = findEngineeredRailPath(state, heMetrics, a, b, railGraph, settlementCells, how);
     if (!res && emergency) {
       how.allowEmergencyDivide = true;
@@ -2128,6 +2269,16 @@ export function generateEngineeredRailRoutes(
   };
 
   const HOOK = 'hooks near a station';
+  /** Stations joined to `id` by one stretch of track. */
+  const joinedStations = (id: number): number[] => {
+    const out: number[] = [];
+    for (const key of chainByPair.keys()) {
+      const [lo, hi] = key.split(':').map(Number) as [number, number];
+      if (lo === id) out.push(hi);
+      else if (hi === id) out.push(lo);
+    }
+    return out;
+  };
   const cellMeters = (u: number, v: number): number =>
     haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
   const meshRing2 = (c: number): number[] => railGraph.ringOf(c);
@@ -2155,6 +2306,31 @@ export function generateEngineeredRailRoutes(
         }
         from = i;
         meters = 0;
+      }
+    }
+    // Two lines side by side out of one station: a new stretch may not head for a station that
+    // lies within sideBySideDeg of the bearing of a station already joined to this one. Such a
+    // place is reached by a branch farther along the existing line.
+    {
+      const stops: number[] = [];
+      for (let i = 0; i < n; i++) if (settlementCells.has(path[i]!)) stops.push(i);
+      const bearing = (from: number, to: number): [number, number] =>
+        unitVec(nodeNx[to]! - nodeNx[from]!, nodeNy[to]! - nodeNy[from]!);
+      for (let k = 0; k + 1 < stops.length; k++) {
+        if (shared[stops[k]!]) continue;
+        for (const [here, there] of [
+          [stops[k]!, stops[k + 1]!],
+          [stops[k + 1]!, stops[k]!],
+        ] as const) {
+          const station = settlementByCell.get(path[here]!)!;
+          const toward = bearing(path[here]!, path[there]!);
+          for (const otherId of joinedStations(station.id)) {
+            const other = settlementById.get(otherId);
+            if (!other || other.cellId === path[there]) continue;
+            const b = bearing(path[here]!, other.cellId);
+            if (toward[0] * b[0] + toward[1] * b[1] > COS_SIDE_BY_SIDE) return { why: 'leaves beside another line', at: here };
+          }
+        }
       }
     }
     // Running beside other track.
@@ -2239,7 +2415,8 @@ export function generateEngineeredRailRoutes(
       }
       if (settlementCells.has(v) && railGraph.admitNewTrack(v, u) === REFUSED) return { why: 'does not fit the station', at: i + 1 };
       if (i > 0 && !shared[i - 1]) cosTurn = cosOfTurn(path[i - 1]!, u, v);
-      if (overRulingGradient(state, heMetrics, he, u, v, detAcos(cosTurn))) return { why: 'over the ruling gradient', at: i };
+      const heBefore = i > 0 && !shared[i - 1] ? halfEdgeOf(path[i - 1]!, u) : -1;
+      if (gradeForbids(heMetrics, tunnelRules, he, heBefore, detAcos(cosTurn))) return { why: 'over the ruling gradient', at: i };
     }
     for (let i = 0; i + 1 < n; ) {
       if (shared[i]) {
@@ -2324,6 +2501,18 @@ export function generateEngineeredRailRoutes(
     rank: number;
   }
 
+  /** Whether `s` has traffic with either end of a line of `lineMeters` that rail would carry for less than it pays today. */
+  const wouldShipByRail = (s: Settlement, a: Settlement, b: Settlement, lineMeters: number): boolean => {
+    for (const i of economy.pairsOf.get(s.id) ?? []) {
+      const p = economy.pairs[i]!;
+      const other = p.a === s.id ? p.b : p.a;
+      if (other !== a.id && other !== b.id) continue;
+      const end = other === a.id ? a : b;
+      if (railJourneyCost(Math.min(lineMeters, RAIL_NETWORK_RULES.estimateDetour * dist(s, end)) / 1000) < p.presentCost) return true;
+    }
+    return false;
+  };
+
   /**
    * Towns near the direct path from `a` to `b` worth a call, in order along it (D). A call adds
    * about twice the town's distance from the path; it is worth it while that stays within the
@@ -2363,6 +2552,8 @@ export function generateEngineeredRailRoutes(
       // A town within two cells of the line always gets a call: passing that close without a station reads wrong.
       const near = mustCall.has(s.id) || railGraph.ringOf(s.cellId).some((c) => onPath.has(c));
       if (at < 0 || (!near && extra > maxExtra)) continue;
+      // A call off the line's course must have something to send by rail to a station of the line.
+      if (!near && !mustCall.has(s.id) && !wouldShipByRail(s, a, b, L)) continue;
       cands.push({ s, at, extra: near ? 0 : extra, near });
     }
     cands.sort(
@@ -2648,75 +2839,277 @@ export function generateEngineeredRailRoutes(
   };
 
   /**
-   * Plans and lays a line from the network to `target` (F). New track is searched outwards from
-   * the target until it reaches a station of the network it can run into along the track already
-   * there: carrying on from the end of a line, or joining a through station as the continuation of
-   * a track that leads towards `origin`. A station costs a quarter of the detour it makes from
-   * `origin`. The straightest joins are tried first; when none exists, a track that leads away
-   * from the origin may be continued, then the start limit is loosened.
+   * Plans a line from one of `pool` (stations of the network) to `target`, without laying it. New
+   * track is searched outwards from the target until it reaches a station of the pool it can run
+   * into along the track already there: carrying on from the end of a line, or joining a through
+   * station as the continuation of a track that leads towards `origin`. A station costs a quarter
+   * of the detour it makes from `origin`. The straightest joins are tried first; when none
+   * exists, a track that leads away from the origin may be continued, then the start limit is
+   * loosened. A join that would make a hook is set aside and the next best tried.
    */
-  const lineFromNetwork = (root: number, origin: Settlement, target: Settlement): boolean => {
-    // Nothing has been laid since this target was last found out of reach: it still is.
-    if (unreachedAt.get(target.id) === railGraph.edges.size) return false;
-    unreachedAt.set(target.id, railGraph.edges.size);
-    if (attachLine(root, origin, target)) return true;
-    if (!report.unreached.includes(target.id)) report.unreached.push(target.id);
-    return false;
-  };
-  const attachLine = (root: number, origin: Settlement, target: Settlement): boolean => {
-    const land = landComp[target.cellId];
-    const pool = stationable.filter(
-      (s) => s.id !== target.id && landComp[s.cellId] === land && find(s.id) === root && (stations.has(s.id) || s.id === origin.id),
-    );
-    if (pool.length === 0) return false;
+  const attachLine = (pool: ReadonlyArray<Settlement>, origin: Settlement, target: Settlement): number[] | null => {
+    if (pool.length === 0) return null;
     const dOT = dist(origin, target);
+    // The stations a line to the target could sensibly start from: the nearest dozen.
     const goals = new Map<number, number>();
-    for (const s of pool) {
-      goals.set(s.cellId, RAIL_NETWORK_RULES.attachDetourWeight * Math.max(0, dist(origin, s) + dist(s, target) - dOT));
+    const nearest = pool
+      .filter((s) => s.id !== target.id)
+      .map((s) => ({ s, d: dist(s, target) }))
+      .sort((p, q) => p.d - q.d || p.s.id - q.s.id)
+      .slice(0, RAIL_NETWORK_RULES.maxAttachStations);
+    for (const { s, d } of nearest) {
+      goals.set(s.cellId, RAIL_NETWORK_RULES.attachDetourWeight * Math.max(0, dist(origin, s) + d - dOT));
     }
+    if (goals.size === 0) return null;
     const toward = tracksTowardOrigin(hopsFrom(origin));
-    // The loosest search prices the cheapest line the network could send: no line then, no rail
-    // for the target; and no stricter join is worth searching beyond a multiple of that price.
-    railGraph.startCos = LOOSEST_START_COS;
-    const loosest = routeLeg(target.cellId, -1, false, { goals });
-    if (!loosest) {
+    const reset = (): null => {
       railGraph.startCos = STATION_START_COS_TIERS[0];
-      return false;
-    }
-    const budget = (loosest.cost + goals.get(loosest.path[loosest.path.length - 1]!)!) * RAIL_NETWORK_RULES.attachSearchBudget;
+      return null;
+    };
+    // The first search that finds a way prices the line; no later, looser join is worth searching
+    // beyond a multiple of that price.
+    let budget = Infinity;
     let plannedWithCalls = false;
     for (const [startCos, towardOrigin] of START_ATTEMPTS) {
       if (!towardOrigin && toward.size === 0) continue; // the same search as the one before
       railGraph.startCos = startCos;
       const partnersAt = towardOrigin ? toward : undefined;
-      // A join that would make a hook is not used: the station is set aside and the next best tried.
       const open = new Map(goals);
       for (let retry = 0; retry < RAIL_NETWORK_RULES.maxJoinRetries && open.size > 0; retry++) {
-        const out =
-          retry === 0 && startCos === LOOSEST_START_COS && !towardOrigin
-            ? loosest
-            : routeLeg(target.cellId, -1, false, { goals: open, partnersAt, maxCost: budget });
+        const out = routeLeg(target.cellId, -1, false, { goals: open, partnersAt, maxCost: budget });
         if (!out) break;
+        if (budget === Infinity) {
+          budget = (out.cost + goals.get(out.path[out.path.length - 1]!)!) * RAIL_NETWORK_RULES.attachSearchBudget;
+        }
         // Run the line the right way round, from the station found, keeping to the course found.
         const from = settlementByCell.get(out.path[out.path.length - 1]!)!;
         open.delete(from.cellId);
         const res = routeLeg(from.cellId, target.cellId, false, { partnersAt, corridor: corridorAround(out.path, 3) });
         if (!res || !worthPlanning(reuseStationPairs(removeLoops(res.path)), false)) continue;
-        // Calls are planned for the best join only; a later join is laid plain.
-        const path = planLine(from, target, { calls: !plannedWithCalls, emergency: false, partnersAt }, res);
+        // The line as it lies, and (for the best join only) with calls at towns near its course:
+        // whichever would carry more per kilometre of its cost.
+        const plain = planLine(from, target, { calls: false, emergency: false, partnersAt }, res);
+        clearAvoid();
+        const calling = plannedWithCalls ? null : planLine(from, target, { calls: true, emergency: false, partnersAt }, res);
         plannedWithCalls = true;
         clearAvoid();
+        const path = plain && calling ? (assess(calling).score > assess(plain).score ? calling : plain) : (plain ?? calling);
         if (!path || path.length < 2) continue;
-        commit(path);
         railGraph.startCos = STATION_START_COS_TIERS[0];
-        return true;
+        return path;
       }
     }
-    railGraph.startCos = STATION_START_COS_TIERS[0];
-    return false;
+    return reset();
   };
 
-  // ---- E.1: bulk exporters to the nearest port or river port on their landmass (may stand alone).
+  // ---------------------------------------------------------------------------------------------
+  // What the railway is for (rail round 3): how much each polity may build, what each line would
+  // carry, and what it would cost.
+  // ---------------------------------------------------------------------------------------------
+  const economy = buildRailEconomy(state, baseRoutes);
+  const share = railShare(tech.railMaturity);
+  const pavedKm = pavedKmByPolityLand(state, baseRoutes, landComp, cellMeters);
+  const usedKm = new Map<string, number>();
+  const capKeyOf = (cell: number): string | null => {
+    const polity = cells.polityId[cell]!;
+    return polity > 0 ? `${polity}:${landComp[cell]}` : null;
+  };
+  for (const [key, km] of pavedKm) report.capKm[key] = share * km;
+
+  const pathMeters = (path: ReadonlyArray<number>): number => {
+    let m = 0;
+    for (let i = 0; i + 1 < path.length; i++) m += cellMeters(path[i]!, path[i + 1]!);
+    return m;
+  };
+  /** Station id → [station id, metres of track] for every stretch laid, plus `extra` stretches. */
+  const railLinks = (extra: ReadonlyArray<ReadonlyArray<number>> = []): Map<number, Array<[number, number]>> => {
+    const links = new Map<number, Array<[number, number]>>();
+    const add = (a: number, b: number, m: number): void => {
+      (links.get(a) ?? links.set(a, []).get(a)!).push([b, m]);
+      (links.get(b) ?? links.set(b, []).get(b)!).push([a, m]);
+    };
+    for (const [key, chain] of chainByPair) {
+      const [lo, hi] = key.split(':').map(Number) as [number, number];
+      add(lo, hi, pathMeters(chain));
+    }
+    for (const seg of extra) {
+      const a = settlementByCell.get(seg[0]!)!;
+      const b = settlementByCell.get(seg[seg.length - 1]!)!;
+      if (a.id !== b.id && !chainByPair.has(pairKeyOf(a.id, b.id))) add(a.id, b.id, pathMeters(seg));
+    }
+    return links;
+  };
+  /** Metres by rail from station `from` to every station it reaches, and the station before each on the way. */
+  const railMetersOver = (
+    links: ReadonlyMap<number, ReadonlyArray<readonly [number, number]>>,
+    from: number,
+  ): { meters: Map<number, number>; via: Map<number, number> } => {
+    const meters = new Map<number, number>([[from, 0]]);
+    const via = new Map<number, number>();
+    const done = new Set<number>();
+    for (;;) {
+      let u = -1;
+      let d = Infinity;
+      for (const [id, m] of meters) {
+        if (!done.has(id) && (m < d || (m === d && id < u))) {
+          d = m;
+          u = id;
+        }
+      }
+      if (u < 0) break;
+      done.add(u);
+      for (const [v, m] of links.get(u) ?? []) {
+        if ((meters.get(v) ?? Infinity) > d + m) {
+          meters.set(v, d + m);
+          via.set(v, u);
+        }
+      }
+    }
+    return { meters, via };
+  };
+  // Rail distances over the network as laid, kept until more track is laid.
+  let linksAsLaid: Map<number, Array<[number, number]>> | null = null;
+  const metersAsLaid = new Map<number, Map<number, number>>();
+  let laidAt = -1;
+  const railMetersFrom = (from: number): Map<number, number> => {
+    if (laidAt !== railGraph.edges.size) {
+      laidAt = railGraph.edges.size;
+      linksAsLaid = null;
+      metersAsLaid.clear();
+    }
+    let m = metersAsLaid.get(from);
+    if (!m) {
+      linksAsLaid ??= railLinks();
+      m = railMetersOver(linksAsLaid, from).meters;
+      metersAsLaid.set(from, m);
+    }
+    return m;
+  };
+
+  interface Assessment {
+    /** Kilometres of new track, and the same by `${polity}:${landmass}` of the ground it lies on. */
+    km: number;
+    kmByCap: Map<string, number>;
+    /** Cost in kilometres of level line. */
+    costKm: number;
+    /** Tonnes a year the line would carry that do not go by rail today. */
+    tonnes: number;
+    score: number;
+  }
+  /**
+   * What laying `path` would cost and carry. Cost: each kilometre of new track times its ground
+   * (level 1, foothill 2, mountain 3), tunnel at the tunnel rate. Tonnes: every demand pair between
+   * two stations that the line newly joins by rail, or joins by a shorter way, and that rail then
+   * carries for less than the pair pays today.
+   */
+  const assess = (path: ReadonlyArray<number>): Assessment => {
+    let km = 0;
+    let costKm = 0;
+    const kmByCap = new Map<string, number>();
+    for (let i = 0; i + 1 < path.length; i++) {
+      const u = path[i]!;
+      const v = path[i + 1]!;
+      if (railGraph.edges.has(edgeKey(u, v))) continue;
+      const meters = cellMeters(u, v);
+      const rise = Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!);
+      const under = tunnelMetersOfHalfEdge(u, v);
+      km += meters / 1000;
+      costKm += ((meters - under) / 1000) * terrainCostFactor(Math.min(rise / meters, tunnelGrade)) + (under / 1000) * tunnelCostOfStep(u, v);
+      const key = capKeyOf(u);
+      if (key) kmByCap.set(key, (kmByCap.get(key) ?? 0) + meters / 1000);
+    }
+    // Stations before and after: every pair of them whose journey by rail gets shorter.
+    const stretches = splitAtStations(path);
+    const after = railLinks(stretches);
+    const touched = new Set<number>();
+    for (const c of path) {
+      const s = settlementByCell.get(c);
+      if (s) touched.add(s.id);
+    }
+    let tonnes = 0;
+    const counted = new Set<number>();
+    for (const id of [...touched].sort((x, y) => x - y)) {
+      const before = stations.has(id) ? railMetersFrom(id) : null;
+      const now = railMetersOver(after, id).meters;
+      // Every station whose distance from this one changed has its pairs with all others re-priced
+      // below; here, this station's own pairs.
+      for (const i of economy.pairsOf.get(id) ?? []) {
+        if (counted.has(i)) continue;
+        const p = economy.pairs[i]!;
+        const other = p.a === id ? p.b : p.a;
+        const mNow = now.get(other);
+        if (mNow === undefined) continue;
+        const mBefore = before?.get(other);
+        if (mBefore !== undefined && mNow >= mBefore) continue;
+        counted.add(i);
+        const cost = railJourneyCost(mNow / 1000);
+        const was = mBefore === undefined ? p.presentCost : Math.min(p.presentCost, railJourneyCost(mBefore / 1000));
+        if (cost < was) tonnes += p.tonnes;
+      }
+    }
+    // A line that joins two pieces, or closes a gap, also shortens journeys between stations it
+    // does not touch: those that pass over it.
+    const ends = [...touched].filter((id) => stations.has(id));
+    if (ends.length >= 2) {
+      const a = ends[0]!;
+      const b = ends[ends.length - 1]!;
+      const fromA = railMetersOver(after, a).meters;
+      const fromB = railMetersOver(after, b).meters;
+      const oldA = railMetersFrom(a);
+      const oldB = railMetersFrom(b);
+      const nearA = [...oldA.keys()].filter((id) => !touched.has(id));
+      const nearB = new Set([...oldB.keys()].filter((id) => !touched.has(id)));
+      for (const i of nearA) {
+        for (const pi of economy.pairsOf.get(i) ?? []) {
+          if (counted.has(pi)) continue;
+          const p = economy.pairs[pi]!;
+          const j = p.a === i ? p.b : p.a;
+          if (!nearB.has(j)) continue;
+          const mNow = Math.min(fromA.get(i)! + fromA.get(j)!, fromB.get(i)! + fromB.get(j)!, oldA.get(i)! + fromA.get(b)! + oldB.get(j)!);
+          const mBefore = railMetersFrom(i).get(j);
+          if (mBefore !== undefined && mNow >= mBefore) continue;
+          counted.add(pi);
+          const cost = railJourneyCost(mNow / 1000);
+          const was = mBefore === undefined ? p.presentCost : Math.min(p.presentCost, railJourneyCost(mBefore / 1000));
+          if (cost < was) tonnes += p.tonnes;
+        }
+      }
+    }
+    return { km, kmByCap, costKm, tonnes, score: lineScore(tonnes, costKm) };
+  };
+  /**
+   * A main line counts against the polities of the two stations it joins: a line within one polity
+   * against that polity, a line from one polity's station to another's against both, in proportion
+   * to what each has left of its allowance. (Counting track against the polity whose ground it
+   * crosses would let one polity's trunk use up the allowance of a neighbour it only passes
+   * through.) Null when the two together have too little left for the whole line.
+   */
+  const leftOf = (s: Settlement): number => {
+    const key = `${s.polityId}:${landComp[s.cellId]}`;
+    return Math.max(0, share * (pavedKm.get(key) ?? 0) - (usedKm.get(key) ?? 0));
+  };
+  const chargeOf = (a: Assessment, from: Settlement, to: Settlement): Map<string, number> | null => {
+    const keyOf = (s: Settlement): string => `${s.polityId}:${landComp[s.cellId]}`;
+    if (keyOf(from) === keyOf(to)) return a.km <= leftOf(to) + 1e-6 ? new Map([[keyOf(to), a.km]]) : null;
+    const left = leftOf(from) + leftOf(to);
+    if (a.km > left + 1e-6 || !(left > 0)) return null;
+    return new Map([
+      [keyOf(from), (a.km * leftOf(from)) / left],
+      [keyOf(to), (a.km * leftOf(to)) / left],
+    ]);
+  };
+  const lay = (path: ReadonlyArray<number>, a: Assessment, kind: RailLineKind, charge: ReadonlyMap<string, number> = new Map()): void => {
+    const names = path.filter((c) => settlementCells.has(c)).map((c) => settlementByCell.get(c)!.id);
+    for (const [key, km] of charge) {
+      usedKm.set(key, (usedKm.get(key) ?? 0) + km);
+      report.chargedKm[key] = usedKm.get(key)!;
+    }
+    report.lines.push({ kind, stationIds: names, km: a.km, costKm: a.costKm, tonnes: a.tonnes, score: a.score });
+    commit(path);
+  };
+
+  // ---- Bulk exporters to the nearest port or river port on their landmass. Outside the cap, but
+  // each must repay its cost on what the exporter ships.
   const bulkIds = bulkExporterIds(state, landComp);
   const bulkTonnes = (s: Settlement): number => {
     let t = 0;
@@ -2739,11 +3132,21 @@ export function generateEngineeredRailRoutes(
         port = p;
       }
     }
-    if (!port) continue;
+    // A port that is already the end of another exporter's line is left to that line.
+    if (!port || stations.has(port.id)) continue;
     const path = planLine(ex, port, { calls: false, emergency: false });
     clearAvoid();
-    if (path && path.length >= 2) commit(path);
-    else report.unreached.push(ex.id);
+    if (!path || path.length < 2) continue;
+    const a = assess(path);
+    // What the line is for is the exporter's surplus, all of it bound for the water.
+    a.tonnes = Math.max(a.tonnes, bulkTonnes(ex));
+    a.score = lineScore(a.tonnes, a.costKm);
+    if (a.score < RAIL_NETWORK_RULES.scoreFloor) {
+      report.skipped.push({ targetId: ex.id, why: 'bulk line below the floor', score: a.score });
+      continue;
+    }
+    lay(path, a, 'bulk');
+    report.bulkStationIds.push(ex.id, port.id);
   }
 
   // ---- Seeds: each polity's capital; on a landmass without its capital, its largest port.
@@ -2763,10 +3166,13 @@ export function generateEngineeredRailRoutes(
     groups.set(key, list);
   }
   const seeds: PolitySeed[] = [];
-  for (const members of groups.values()) {
+  const seedOfGroup = new Map<string, PolitySeed>();
+  for (const [key, members] of groups) {
     let pop = 0;
     for (const s of members) pop += s.population;
     if (pop < RAIL_NETWORK_RULES.minPolityPopulation) continue;
+    // No paved road, no main line.
+    if (!(share * (pavedKm.get(key) ?? 0) > 0)) continue;
     const cap = members.find((s) => s.administrativeTier === 'capital');
     const seed =
       cap ??
@@ -2774,16 +3180,17 @@ export function generateEngineeredRailRoutes(
         .filter((s) => waterPortIds.has(s.id))
         .sort((p, q) => q.population - p.population || p.id - q.id)[0];
     if (!seed) continue;
-    seeds.push({ polityId: seed.polityId, land: landComp[seed.cellId]!, seed, members });
+    const ps = { polityId: seed.polityId, land: landComp[seed.cellId]!, seed, members };
+    seeds.push(ps);
+    seedOfGroup.set(key, ps);
   }
   seeds.sort((p, q) => q.seed.population - p.seed.population || p.seed.id - q.seed.id);
-  for (const ps of seeds) seedRoot.add(find(ps.seed.id));
 
   /**
    * A seed's station is laid out before its first line: along the neighbour direction that best
-   * fits the bearings of the polity's towns (each weighted by population over distance), provided
-   * track can also leave the other way. Its lines then leave from the two ends of that axis
-   * instead of the first line fixing an axis the rest must bend into.
+   * fits the bearings of the places it trades with (each weighted by the tonnes between them),
+   * provided track can also leave the other way. Its lines then leave from the two ends of that
+   * axis instead of the first line fixing an axis the rest must bend into.
    */
   const planSeedAxis = (ps: PolitySeed): void => {
     const c = ps.seed.cellId;
@@ -2800,11 +3207,13 @@ export function generateEngineeredRailRoutes(
     for (const d of dirs) {
       if (!dirs.some((o) => -(o[0] * d[0] + o[1] * d[1]) >= COS_MAX_STATION)) continue;
       let score = 0;
-      for (const s of ps.members) {
-        if (s.id === ps.seed.id || s.administrativeTier === 'none') continue;
-        const u = unitVec(nodeNx[s.cellId]! - nodeNx[c]!, nodeNy[s.cellId]! - nodeNy[c]!);
+      for (const i of economy.pairsOf.get(ps.seed.id) ?? []) {
+        const p = economy.pairs[i]!;
+        const other = settlementById.get(p.a === ps.seed.id ? p.b : p.a);
+        if (!other || landComp[other.cellId] !== ps.land) continue;
+        const u = unitVec(nodeNx[other.cellId]! - nodeNx[c]!, nodeNy[other.cellId]! - nodeNy[c]!);
         const along = u[0] * d[0] + u[1] * d[1];
-        score += (s.population / Math.max(20_000, dist(ps.seed, s))) * along * along;
+        score += p.tonnes * along * along;
       }
       if (score > bestScore) {
         bestScore = score;
@@ -2815,312 +3224,148 @@ export function generateEngineeredRailRoutes(
   };
   for (const ps of seeds) planSeedAxis(ps);
 
-  const lineTo = (ps: PolitySeed, target: Settlement): void => {
-    if (isNetwork(target.id) && find(target.id) === find(ps.seed.id)) return;
-    lineFromNetwork(find(ps.seed.id), ps.seed, target);
-  };
-
-  // ---- E.2: capital to its polity's large settlements, by gravity (population product over distance squared).
-  for (const ps of seeds) {
-    const targets = ps.members
-      .filter(
-        (s) =>
-          s.id !== ps.seed.id &&
-          (s.administrativeTier === 'provincial' ||
-            s.administrativeTier === 'capital' ||
-            (s.administrativeTier === 'municipal' && s.population >= RAIL_NETWORK_RULES.largeTownPopulation)),
-      )
-      .map((s) => {
-        const d = Math.max(1_000, dist(ps.seed, s)) / 1_000;
-        return { s, g: (ps.seed.population * s.population) / (d * d) };
-      })
-      .sort((p, q) => q.g - p.g || p.s.id - q.s.id);
-    // Every provincial seat is a destination; large towns fill the rest up to the limit.
-    let towns = Math.max(0, RAIL_NETWORK_RULES.maxTrunkTargetsPerPolity - targets.filter((t) => t.s.administrativeTier !== 'municipal').length);
-    for (const { s } of targets) {
-      if (s.administrativeTier === 'municipal') {
-        if (towns === 0) continue;
-        towns--;
-      }
-      lineTo(ps, s);
-    }
-  }
-
-  // ---- E.3: capital to its ports and to its frontier towns facing each bordering polity. Laid
-  // after bordering networks are joined (E.4): while each polity has only its trunk lines there is
-  // room to join them, and a port or frontier line then starts from the joined network instead of
-  // walling one polity's network off from the next.
-  const polityOfCell = cells.polityId;
-  const facing = (s: Settlement): Set<number> => {
-    const out = new Set<number>();
-    const seen = new Set<number>([s.cellId]);
-    let frontier = [s.cellId];
-    for (let hop = 0; hop < RAIL_NETWORK_RULES.frontierHops; hop++) {
-      const next: number[] = [];
-      for (const c of frontier) {
-        const e = mesh.cellNeighborOffsets[c + 1]!;
-        for (let k = mesh.cellNeighborOffsets[c]!; k < e; k++) {
-          const nb = mesh.cellNeighborIds[k]!;
-          if (seen.has(nb) || landComp[nb] !== landComp[s.cellId]) continue;
-          seen.add(nb);
-          next.push(nb);
-          const p = polityOfCell[nb]!;
-          if (p > 0 && p !== s.polityId) out.add(p);
-        }
-      }
-      frontier = next;
-    }
-    return out;
-  };
-  const layPortAndFrontierLines = (): void => {
-    for (const ps of seeds) {
-    const portTargets = ps.members
-      .filter((s) => s.id !== ps.seed.id && waterPortIds.has(s.id) && s.administrativeTier !== 'none')
-      .sort((p, q) => q.population - p.population || p.id - q.id)
-      .slice(0, RAIL_NETWORK_RULES.maxPortsPerPolity);
-    for (const s of portTargets) lineTo(ps, s);
-    const bestFacing = new Map<number, Settlement>();
-    for (const s of ps.members) {
-      if (s.id === ps.seed.id || s.administrativeTier === 'none') continue;
-      for (const q of facing(s)) {
-        const cur = bestFacing.get(q);
-        if (!cur || s.population > cur.population || (s.population === cur.population && s.id < cur.id)) {
-          bestFacing.set(q, s);
-        }
-      }
-    }
-    for (const q of [...bestFacing.keys()].sort((x, y) => x - y)) lineTo(ps, bestFacing.get(q)!);
-    }
-  };
-
-  /** Joins two network pieces at their nearest stations; true if laid. */
-  const joinPieces = (rootA: number, rootB: number, land: number, emergency: boolean): boolean =>
-    joinPiecesOnce(rootA, rootB, land, emergency);
-  const joinPiecesOnce = (rootA: number, rootB: number, land: number, emergency: boolean): boolean => {
-    const inA = stationable.filter((s) => landComp[s.cellId] === land && stations.has(s.id) && find(s.id) === rootA);
-    const inB = stationable.filter((s) => landComp[s.cellId] === land && stations.has(s.id) && find(s.id) === rootB);
-    // A seed without track yet is its own piece's only station.
-    for (const ps of seeds) {
-      if (ps.land !== land) continue;
-      if (find(ps.seed.id) === rootA && !inA.includes(ps.seed)) inA.push(ps.seed);
-      if (find(ps.seed.id) === rootB && !inB.includes(ps.seed)) inB.push(ps.seed);
-    }
-    // New track is searched outwards from the smaller piece's stations, nearest the other piece
-    // first, until it reaches a station of the other piece it can run into. A join that would make
-    // a hook is not used: that station is set aside and the next best tried.
-    return inA.length <= inB.length
-      ? joinFrom(inA, inB, emergency) || joinFrom(inB, inA, emergency)
-      : joinFrom(inB, inA, emergency) || joinFrom(inA, inB, emergency);
-  };
-  const joinFrom = (fromPiece: Settlement[], toPiece: Settlement[], emergency: boolean): boolean => {
-    const starts = fromPiece
-      .map((s) => ({ s, d: toPiece.reduce((best, t) => Math.min(best, dist(s, t)), Infinity) }))
-      .sort((p, q) => p.d - q.d || p.s.id - q.s.id)
-      .slice(0, RAIL_NETWORK_RULES.maxJoinCandidates);
-    // The nearest stations may all be walled in. A search that rides the piece's own track finds
-    // where the cheapest way out of it leaves: that station is tried first.
-    if (starts.length > 0) {
-      const nearest = toPiece.reduce((best, t) => (dist(starts[0]!.s, t) < dist(starts[0]!.s, best) ? t : best), toPiece[0]!);
-      railGraph.startCos = LOOSEST_START_COS;
-      const ride = routeLeg(starts[0]!.s.cellId, nearest.cellId, emergency);
-      railGraph.startCos = STATION_START_COS_TIERS[0];
-      if (ride) {
-        let leaves = 0;
-        while (leaves + 1 < ride.path.length && railGraph.edges.has(edgeKey(ride.path[leaves]!, ride.path[leaves + 1]!))) leaves++;
-        const exit = settlementByCell.get(ride.path[leaves]!);
-        if (exit && fromPiece.includes(exit) && !starts.some((x) => x.s.id === exit.id)) starts.unshift({ s: exit, d: 0 });
-      }
-    }
-    let plannedWithCalls = false;
-    for (const startCos of STATION_START_COS_TIERS) {
-      railGraph.startCos = startCos;
-      for (const { s } of starts) {
-        const open = new Map<number, number>(toPiece.map((t) => [t.cellId, 0]));
-        for (let retry = 0; retry < RAIL_NETWORK_RULES.maxJoinRetries && open.size > 0; retry++) {
-          const out = routeLeg(s.cellId, -1, emergency, { goals: open });
-          if (!out) break;
-          const to = settlementByCell.get(out.path[out.path.length - 1]!)!;
-          open.delete(to.cellId);
-          const sound = worthPlanning(reuseStationPairs(removeLoops(out.path)), emergency);
-          const path = sound ? planLine(s, to, { calls: !plannedWithCalls, emergency }, out) : null;
-          if (sound) plannedWithCalls = true;
-          clearAvoid();
-          if (!path || path.length < 2) continue;
-          commit(path);
-          railGraph.startCos = STATION_START_COS_TIERS[0];
-          if (find(s.id) === find(to.id)) return true;
-          railGraph.startCos = startCos;
-        }
-      }
-    }
-    railGraph.startCos = STATION_START_COS_TIERS[0];
-    return false;
-  };
-
-  // ---- E.4: bordering polities' networks joined at the stations nearest each other.
-  const borders = new Set<string>();
-  for (let u = 0; u < mesh.cellCount; u++) {
-    const pu = polityOfCell[u]!;
-    if (pu <= 0 || landComp[u]! < 0) continue;
-    const e = mesh.cellNeighborOffsets[u + 1]!;
-    for (let k = mesh.cellNeighborOffsets[u]!; k < e; k++) {
-      const v = mesh.cellNeighborIds[k]!;
-      const pv = polityOfCell[v]!;
-      if (pv > 0 && pv !== pu && landComp[v] === landComp[u]) borders.add(`${Math.min(pu, pv)}:${Math.max(pu, pv)}:${landComp[u]}`);
-    }
-  }
-  const borderPairs: Array<{ a: PolitySeed; b: PolitySeed; d: number }> = [];
-  for (let i = 0; i < seeds.length; i++) {
-    for (let j = i + 1; j < seeds.length; j++) {
-      const a = seeds[i]!;
-      const b = seeds[j]!;
-      if (a.land !== b.land) continue;
-      if (!borders.has(`${Math.min(a.polityId, b.polityId)}:${Math.max(a.polityId, b.polityId)}:${a.land}`)) continue;
-      borderPairs.push({ a, b, d: dist(a.seed, b.seed) });
-    }
-  }
-  borderPairs.sort((p, q) => p.d - q.d || p.a.seed.id - q.a.seed.id || p.b.seed.id - q.b.seed.id);
-  for (const { a, b } of borderPairs) {
-    const ra = find(a.seed.id);
-    const rb = find(b.seed.id);
-    if (ra !== rb) joinPieces(ra, rb, a.land, false);
-  }
-
-  layPortAndFrontierLines();
-
-  // ---- F: one network per landmass. Join the nearest remaining network pieces until one is left.
+  // ---- Main lines, best first. On each landmass one network grows from its best-scoring line;
+  // every later line starts at a station of that network. A line's end is a place that is itself
+  // a reason for a line: a capital, a provincial seat, a port or a bulk exporter. Other towns are
+  // served as calls on the way. Each line is laid whole or not at all: it must fit what is left of
+  // the cap of every polity whose ground it lies on, and score at least the floor.
+  const isLineEnd = (s: Settlement): boolean =>
+    s.administrativeTier === 'capital' ||
+    s.administrativeTier === 'provincial' ||
+    bulkIds.has(s.id) ||
+    (waterPortIds.has(s.id) && s.administrativeTier !== 'none');
+  const tracksAt = (s: Settlement): number => railGraph.nodeNeighbors.get(s.cellId)?.size ?? 0;
   const lands = [...new Set(seeds.map((s) => s.land))].sort((x, y) => x - y);
   for (const land of lands) {
-    const failed = new Set<string>();
-    for (let guard = 0; guard < 32; guard++) {
-      const roots = [...new Set(seeds.filter((s) => s.land === land).map((s) => find(s.seed.id)))].sort((x, y) => x - y);
-      if (roots.length < 2) break;
-      // Nearest pair of pieces by their closest stations.
-      const members = new Map<number, Settlement[]>();
-      for (const s of stationable) {
-        if (landComp[s.cellId] !== land) continue;
-        const r = find(s.id);
-        if (!roots.includes(r)) continue;
-        if (!stations.has(s.id) && !seeds.some((ps) => ps.seed.id === s.id)) continue;
-        const list = members.get(r) ?? [];
-        list.push(s);
-        members.set(r, list);
-      }
-      let bestPair: [number, number] | null = null;
-      let bestD = Infinity;
-      for (let i = 0; i < roots.length; i++) {
-        for (let j = i + 1; j < roots.length; j++) {
-          if (failed.has(`${roots[i]}:${roots[j]}`)) continue;
-          for (const a of members.get(roots[i]!) ?? []) {
-            for (const b of members.get(roots[j]!) ?? []) {
-              const d = dist(a, b);
-              if (d < bestD) {
-                bestD = d;
-                bestPair = [roots[i]!, roots[j]!];
-              }
-            }
+    const landSeeds = seeds.filter((s) => s.land === land);
+    let anchor: Settlement | null = null; // any station of the landmass's network
+    const onNetwork = (s: Settlement): boolean => anchor !== null && stations.has(s.id) && find(s.id) === find(anchor.id);
+    const attempts = new Map<string, { at: number; n: number }>();
+    for (let guard = 0; guard < 400; guard++) {
+      const network = anchor ? stationable.filter((s) => landComp[s.cellId] === land && onNetwork(s)) : [];
+      // Candidates: [origin, target, pool].
+      const cands: Array<{ origin: Settlement; target: Settlement; pool: Settlement[]; est: number; key: string }> = [];
+      const estimate = (origin: Settlement, target: Settlement, pool: ReadonlyArray<Settlement>): number => {
+        let from = pool[0]!;
+        for (const s of pool) if (dist(s, target) < dist(from, target)) from = s;
+        const meters = RAIL_NETWORK_RULES.estimateDetour * dist(from, target);
+        const onward = stations.has(from.id) ? railMetersFrom(from.id) : null;
+        let tonnes = 0;
+        for (const i of economy.pairsOf.get(target.id) ?? []) {
+          const p = economy.pairs[i]!;
+          const other = p.a === target.id ? p.b : p.a;
+          const beyond = other === from.id ? 0 : onward?.get(other);
+          if (beyond === undefined) continue;
+          if (railJourneyCost((meters + beyond) / 1000) < p.presentCost) tonnes += p.tonnes;
+        }
+        return lineScore(tonnes, meters / 1000);
+      };
+      const consider = (origin: Settlement, target: Settlement, pool: Settlement[]): void => {
+        const key = `${origin.id}>${target.id}`;
+        const tried = attempts.get(key);
+        if (tried && (tried.at === railGraph.edges.size || tried.n >= RAIL_NETWORK_RULES.maxLineAttempts)) return;
+        if (pool.length === 0) return;
+        // Not worth planning: even a straight line from the nearest station would not fit what its
+        // two polities have left.
+        let near = pool[0]!;
+        for (const s of pool) if (dist(s, target) < dist(near, target)) near = s;
+        const room = near.polityId === target.polityId ? leftOf(target) : leftOf(near) + leftOf(target);
+        if (dist(near, target) / 1000 > room) return;
+        const est = estimate(origin, target, pool);
+        if (est >= RAIL_NETWORK_RULES.scoreFloor) cands.push({ origin, target, pool, est, key });
+      };
+      for (const ps of landSeeds) {
+        if (!anchor) {
+          // No network yet: any seed to any line end of its own polity, or to another seed.
+          for (const t of ps.members) if (t.id !== ps.seed.id && isLineEnd(t)) consider(ps.seed, t, [ps.seed]);
+          for (const other of landSeeds) if (other.seed.id > ps.seed.id) consider(ps.seed, other.seed, [ps.seed]);
+        } else {
+          // The network reaches into a polity at whichever of its line ends scores best; once its
+          // capital is on the network, its lines are measured from the capital.
+          const origin = onNetwork(ps.seed) ? ps.seed : null;
+          for (const t of ps.members) {
+            if (!isLineEnd(t) || onNetwork(t)) continue;
+            consider(origin ?? t, t, network);
           }
         }
       }
-      if (!bestPair) break;
-      if (!joinPieces(bestPair[0], bestPair[1], land, true)) {
-        failed.add(`${bestPair[0]}:${bestPair[1]}`);
-        report.unjoined.push([bestPair[0], bestPair[1]]);
+      if ((globalThis as any).__railDebug) console.error('ROUND', guard, 'land', land, 'seeds', landSeeds.length, 'network', network.length, 'cands', cands.length, cands.slice(0, 3).map((c) => `${c.origin.name}>${c.target.name} ${c.est.toFixed(1)}`).join(', '));
+      if (cands.length === 0) break;
+      cands.sort((p, q) => q.est - p.est || p.origin.id - q.origin.id || p.target.id - q.target.id);
+      const c = cands[0]!;
+      const tried = attempts.get(c.key) ?? { at: -1, n: 0 };
+      attempts.set(c.key, { at: railGraph.edges.size, n: tried.n + 1 });
+      // A capital's lines radiate from it: while it has fewer than two tracks, a line of its
+      // polity starts there if it can.
+      const seedPs = seedOfGroup.get(`${c.origin.polityId}:${land}`);
+      const fromSeedFirst = seedPs && seedPs.seed.id === c.origin.id && c.target.id !== c.origin.id && tracksAt(c.origin) < 2 && c.pool.length > 1;
+      let path: number[] | null = null;
+      if (c.target.id === c.origin.id) {
+        // Reaching a capital: the line runs from the network to it; the detour is measured from the nearest station.
+        let near = c.pool[0]!;
+        for (const s of c.pool) if (dist(s, c.target) < dist(near, c.target)) near = s;
+        path = attachLine(c.pool, near, c.target);
+      } else {
+        if (fromSeedFirst) path = attachLine([c.origin], c.origin, c.target);
+        path ??= attachLine(c.pool, c.origin, c.target);
       }
+      if (!path) {
+        report.skipped.push({ targetId: c.target.id, why: 'no line within the rules', score: c.est });
+        continue;
+      }
+      const a = assess(path);
+      if (a.score < RAIL_NETWORK_RULES.scoreFloor) {
+        report.skipped.push({ targetId: c.target.id, why: 'below the floor', score: a.score });
+        continue;
+      }
+      const charge = chargeOf(a, settlementByCell.get(path[0]!)!, c.target);
+      if (!charge) {
+        report.skipped.push({ targetId: c.target.id, why: `over the cap (${Math.round(a.km)} km from ${settlementByCell.get(path[0]!)!.name}; ${Math.round(leftOf(settlementByCell.get(path[0]!)!))} + ${Math.round(leftOf(c.target))} km left)`, score: a.score });
+        continue;
+      }
+      lay(path, a, 'main', charge);
+      anchor ??= settlementByCell.get(path[0]!)!;
     }
   }
 
-  // ---- Bulk lines near the network are tied into it at their nearest stations (trunks absorb the
-  // first lines); a bulk line stays standalone only where the network cannot reach it.
-  for (const land of lands) {
-    const netRoot = find(seeds.find((ps) => ps.land === land)!.seed.id);
-    const loose = [
-      ...new Set(
-        stationable
-          .filter((s) => landComp[s.cellId] === land && stations.has(s.id) && !isNetwork(s.id))
-          .map((s) => find(s.id)),
-      ),
-    ].sort((x, y) => x - y);
-    for (const root of loose) {
-      if (find(root) !== root || isNetwork(root)) continue;
-      let near = Infinity;
-      for (const a of stationable) {
-        if (landComp[a.cellId] !== land || !stations.has(a.id) || find(a.id) !== root) continue;
-        for (const b of stationable) {
-          if (landComp[b.cellId] !== land || find(b.id) !== find(netRoot)) continue;
-          if (!stations.has(b.id) && !seeds.some((ps) => ps.seed.id === b.id)) continue;
-          near = Math.min(near, dist(a, b));
-        }
-      }
-      if (near <= RAIL_NETWORK_RULES.bulkTieInMeters) joinPieces(find(netRoot), root, land, false);
-    }
-  }
-
-  // ---- Two lines that end near each other are made one: two ends of lines nearer than
-  // gapCloseMeters whose journey by rail is more than gapDetourRatio times the straight distance
-  // are joined by new track alone, each line carrying straight on, nearest pairs first, where such
-  // a line exists that is no roundabout itself. (Joining stations that are not ends of lines the
-  // same way was tried and rejected: it adds a junction at each and tangles the network.)
-  const pathMeters = (path: ReadonlyArray<number>): number => {
-    let m = 0;
-    for (let i = 0; i + 1 < path.length; i++) {
-      m += haversineMeters(mesh.cellLon[path[i]!]!, mesh.cellLat[path[i]!]!, mesh.cellLon[path[i + 1]!]!, mesh.cellLat[path[i + 1]!]!, R);
-    }
-    return m;
-  };
-  const railMetersFrom = (from: Settlement): Map<number, number> => {
-    const links = new Map<number, Array<[number, number]>>();
-    for (const [key, chain] of chainByPair) {
-      const [lo, hi] = key.split(':').map(Number) as [number, number];
-      const m = pathMeters(chain);
-      (links.get(lo) ?? links.set(lo, []).get(lo)!).push([hi, m]);
-      (links.get(hi) ?? links.set(hi, []).get(hi)!).push([lo, m]);
-    }
-    const best = new Map<number, number>([[from.id, 0]]);
-    const done = new Set<number>();
-    for (;;) {
-      let u = -1;
-      let d = Infinity;
-      for (const [id, m] of best) {
-        if (!done.has(id) && (m < d || (m === d && id < u))) {
-          d = m;
-          u = id;
-        }
-      }
-      if (u < 0) break;
-      done.add(u);
-      for (const [v, m] of links.get(u) ?? []) if ((best.get(v) ?? Infinity) > d + m) best.set(v, d + m);
-    }
-    return best;
-  };
+  // ---- Links between stations that are near each other but far apart by rail, ranked like any
+  // other line: two stations nearer than gapCloseMeters whose journey by rail is more than
+  // gapDetourRatio times the straight distance are joined by new track alone where the link scores
+  // at least the floor, fits the cap, and is no roundabout itself.
   /** Cells no farther from `a` and `b` together than a line of the longest allowed detour could reach. */
   const gapCorridor = (a: Settlement, b: Settlement): Uint8Array => {
     const mask = new Uint8Array(mesh.cellCount);
     const reach = RAIL_NETWORK_RULES.maxGapLineDetour * dist(a, b);
-    for (let c = 0; c < mesh.cellCount; c++) {
-      if (landComp[c] !== landComp[a.cellId]) continue;
-      const lon = mesh.cellLon[c]!;
-      const lat = mesh.cellLat[c]!;
-      if (haversineMeters(a.lon, a.lat, lon, lat, R) + haversineMeters(lon, lat, b.lon, b.lat, R) <= reach) mask[c] = 1;
-    }
+    const queue = [a.cellId];
     mask[a.cellId] = 1;
+    for (let i = 0; i < queue.length; i++) {
+      const c = queue[i]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      for (let k = mesh.cellNeighborOffsets[c]!; k < e; k++) {
+        const nb = mesh.cellNeighborIds[k]!;
+        if (mask[nb] === 1) continue;
+        const lon = mesh.cellLon[nb]!;
+        const lat = mesh.cellLat[nb]!;
+        if (haversineMeters(a.lon, a.lat, lon, lat, R) + haversineMeters(lon, lat, b.lon, b.lat, R) > reach) continue;
+        mask[nb] = 1;
+        queue.push(nb);
+      }
+    }
     mask[b.cellId] = 1;
     return mask;
   };
   const gapTried = new Set<string>();
   for (let guard = 0; guard < 256; guard++) {
     const gaps: Array<{ a: Settlement; b: Settlement; d: number }> = [];
-    // Only ends of lines: joining two of them makes one through line and no new junction.
-    const onNetwork = stationable.filter(
-      (s) => stations.has(s.id) && isNetwork(s.id) && railGraph.nodeNeighbors.get(s.cellId)?.size === 1,
-    );
-    for (const a of onNetwork) {
+    const onRail = stationable.filter((s) => stations.has(s.id));
+    for (const a of onRail) {
       let byRail: Map<number, number> | null = null;
-      for (const b of onNetwork) {
+      for (const b of onRail) {
         if (b.id <= a.id || landComp[b.cellId] !== landComp[a.cellId] || gapTried.has(`${a.id}:${b.id}`)) continue;
+        if (find(a.id) !== find(b.id)) continue;
         const d = dist(a, b);
         if (d >= RAIL_NETWORK_RULES.gapCloseMeters) continue;
-        byRail ??= railMetersFrom(a);
+        byRail ??= railMetersFrom(a.id);
         if ((byRail.get(b.id) ?? Infinity) <= RAIL_NETWORK_RULES.gapDetourRatio * d) continue;
         gaps.push({ a, b, d });
       }
@@ -3140,15 +3385,56 @@ export function generateEngineeredRailRoutes(
         if (path) break;
       }
       railGraph.startCos = STATION_START_COS_TIERS[0];
-      if (!path || path.length < 2) continue;
+      const gap = { aId: a.id, bId: b.id, straightKm: d / 1000, railKm: (railMetersFrom(a.id).get(b.id) ?? Infinity) / 1000 };
+      if (!path || path.length < 2) {
+        report.gapsLeft.push({ ...gap, why: 'no line within the rules', score: 0 });
+        continue;
+      }
       let ridesTrack = false;
       for (let i = 0; i + 1 < path.length && !ridesTrack; i++) ridesTrack = railGraph.edges.has(edgeKey(path[i]!, path[i + 1]!));
-      if (ridesTrack || pathMeters(path) > RAIL_NETWORK_RULES.maxGapLineDetour * d) continue;
-      commit(path);
+      if (ridesTrack || pathMeters(path) > RAIL_NETWORK_RULES.maxGapLineDetour * d) {
+        report.gapsLeft.push({ ...gap, why: 'the link would be a roundabout itself', score: 0 });
+        continue;
+      }
+      const assessed = assess(path);
+      if (assessed.score < RAIL_NETWORK_RULES.scoreFloor) {
+        report.gapsLeft.push({ ...gap, why: 'below the floor', score: assessed.score });
+        continue;
+      }
+      const charge = chargeOf(assessed, a, b);
+      if (!charge) {
+        report.gapsLeft.push({ ...gap, why: 'over the cap', score: assessed.score });
+        continue;
+      }
+      lay(path, assessed, 'link', charge);
       laid = true;
       break;
     }
     if (!laid) break;
+  }
+
+  // ---- What each stretch carries: every demand pair between two stations goes by rail when rail
+  // costs less than the pair pays today, over the shortest way by rail.
+  const chainTraffic = new Map<string, TrafficByClass>();
+  {
+    const links = railLinks();
+    for (const from of [...links.keys()].sort((x, y) => x - y)) {
+      let search: { meters: Map<number, number>; via: Map<number, number> } | null = null;
+      for (const i of economy.pairsOf.get(from) ?? []) {
+        const p = economy.pairs[i]!;
+        if (p.a !== from || !links.has(p.b)) continue;
+        search ??= railMetersOver(links, from);
+        const meters = search.meters.get(p.b);
+        if (meters === undefined || railJourneyCost(meters / 1000) >= p.presentCost) continue;
+        for (let at = p.b; at !== from; ) {
+          const before = search.via.get(at)!;
+          const key = pairKeyOf(before, at);
+          const t = chainTraffic.get(key) ?? chainTraffic.set(key, { market: 0, goods: 0, state: 0 }).get(key)!;
+          t[p.cls] += p.tonnes;
+          at = before;
+        }
+      }
+    }
   }
 
   if (railGraph.edges.size === 0) return [];
@@ -3161,7 +3447,97 @@ export function generateEngineeredRailRoutes(
     pinnedEdges,
     existingPinnedRailRoutes,
     startRouteId,
+    chainTraffic,
+    economy.busiestTonnes,
+    tunnelMetersOfHalfEdge,
   );
+}
+
+/**
+ * Marks the tunnels of a route on its drawn geometry. A tunnelled step runs underground for its
+ * tunnel length up to the higher of its two cells; tunnels on steps either side of a summit are one
+ * tunnel. Each tunnel is placed by distance along the drawn line, ending at the point of the line
+ * nearest that cell, and a vertex is put at each portal, so a span is exactly its tunnel's length.
+ */
+function withTunnelSpans(
+  state: WorldState,
+  drawn: Float32Array,
+  cellChain: ReadonlyArray<number>,
+  tunnelMetersOfHalfEdge: (u: number, v: number) => number,
+): { coords: Float32Array; spans: Array<[number, number]> } {
+  const { mesh, cells, meta } = state;
+  const steps: Array<{ high: number; meters: number; before: boolean }> = [];
+  for (let i = 0; i + 1 < cellChain.length; i++) {
+    const u = cellChain[i]!;
+    const v = cellChain[i + 1]!;
+    const meters = tunnelMetersOfHalfEdge(u, v);
+    if (!(meters > 0)) continue;
+    const upward = cells.elevationMeters[v]! >= cells.elevationMeters[u]!;
+    // Climbing: the tunnel ends at the far (higher) cell; descending: it starts at the near one.
+    steps.push({ high: upward ? v : u, meters, before: upward });
+  }
+  if (steps.length === 0) return { coords: drawn, spans: [] };
+  const n = drawn.length / 2;
+  const along = new Float64Array(n);
+  for (let k = 1; k < n; k++) {
+    along[k] =
+      along[k - 1]! +
+      haversineMeters(drawn[2 * k - 2]!, drawn[2 * k - 1]!, drawn[2 * k]!, drawn[2 * k + 1]!, meta.planetRadiusMeters);
+  }
+  const total = along[n - 1]!;
+  const nearestAlong = (cell: number): number => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let k = 0; k < n; k++) {
+      const d = haversineMeters(drawn[2 * k]!, drawn[2 * k + 1]!, mesh.cellLon[cell]!, mesh.cellLat[cell]!, meta.planetRadiusMeters);
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    return along[best]!;
+  };
+  const intervals: Array<[number, number]> = [];
+  for (const step of steps) {
+    const at = nearestAlong(step.high);
+    const from = Math.max(0, step.before ? at - step.meters : at);
+    const to = Math.min(total, step.before ? at : at + step.meters);
+    if (to - from < 1) continue;
+    const last = intervals[intervals.length - 1];
+    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+    else intervals.push([from, to]);
+  }
+  if (intervals.length === 0) return { coords: drawn, spans: [] };
+  // Rebuild the line with a vertex at every portal.
+  const cuts = intervals.flat();
+  const out: number[] = [];
+  const indexOfCut: number[] = [];
+  let c = 0;
+  for (let k = 0; k < n; k++) {
+    while (c < cuts.length && cuts[c]! <= along[k]! + 1e-6) {
+      if (Math.abs(cuts[c]! - along[k]!) <= 1e-6 || k === 0) {
+        indexOfCut.push(out.length / 2);
+      } else {
+        const t = (cuts[c]! - along[k - 1]!) / (along[k]! - along[k - 1]!);
+        indexOfCut.push(out.length / 2);
+        out.push(
+          Math.fround(drawn[2 * k - 2]! + (drawn[2 * k]! - drawn[2 * k - 2]!) * t),
+          Math.fround(drawn[2 * k - 1]! + (drawn[2 * k + 1]! - drawn[2 * k - 1]!) * t),
+        );
+      }
+      c++;
+    }
+    out.push(drawn[2 * k]!, drawn[2 * k + 1]!);
+  }
+  while (c < cuts.length) {
+    indexOfCut.push(out.length / 2 - 1);
+    c++;
+  }
+  const spans: Array<[number, number]> = [];
+  for (let i = 0; i + 1 < indexOfCut.length; i += 2) {
+    if (indexOfCut[i + 1]! > indexOfCut[i]!) spans.push([indexOfCut[i]!, indexOfCut[i + 1]!]);
+  }
+  return { coords: Float32Array.from(out), spans };
 }
 
 /** One rail route per stretch of track between two consecutive stations, smoothed. */
@@ -3174,6 +3550,9 @@ function emitStationToStationRoutes(
   pinnedEdges: ReadonlySet<string>,
   existingPinnedRailRoutes: ReadonlyArray<Route>,
   startRouteId: number,
+  chainTraffic: ReadonlyMap<string, TrafficByClass>,
+  busiestTonnes: number,
+  tunnelMetersOfHalfEdge: (u: number, v: number) => number,
 ): Route[] {
   interface Chain {
     u: number;
@@ -3276,17 +3655,25 @@ function emitStationToStationRoutes(
       throatSpan.get(throatKey(ch.v, firstV)) ?? Infinity,
     );
     appendCurveSegs(pts, builtCurveSegs);
-    const coords = mercPointsToLonLatFloat32(pts, [sU.lon, sU.lat], [sV.lon, sV.lat], settlementByCell, nodeNx, nodeNy);
-    const samePolity = sU.polityId > 0 && sU.polityId === sV.polityId;
+    const drawn = mercPointsToLonLatFloat32(pts, [sU.lon, sU.lat], [sV.lon, sV.lat], settlementByCell, nodeNx, nodeNy);
+    const { coords, spans } = withTunnelSpans(state, drawn, ch.cells, tunnelMetersOfHalfEdge);
+    const carried = chainTraffic.get(`${Math.min(sU.id, sV.id)}:${Math.max(sU.id, sV.id)}`);
     out.push({
       id: nextId++,
       medium: 'rail',
       surface: null,
       cellPath: Uint32Array.from(ch.cells),
       coordinates: coords,
+      ...(spans.length > 0 ? { tunnelSpans: spans } : {}),
       fromSettlementId: sU.id,
       toSettlementId: sV.id,
-      traffic: { trade: 0.92, administrative: samePolity ? 0.8 : 0.45, pilgrimage: 0.25, military: 0.65 },
+      // Trade and state tonnage on the scale of land routes; the other two are set by the ontology.
+      traffic: {
+        trade: scaleTraffic((carried?.market ?? 0) + (carried?.goods ?? 0), busiestTonnes),
+        administrative: scaleTraffic(carried?.state ?? 0, busiestTonnes),
+        pilgrimage: 0.25,
+        military: 0.65,
+      },
       pinned: false,
     });
   }

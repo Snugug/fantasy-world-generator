@@ -215,11 +215,128 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
     ctx.nextRouteId,
     pinnedRailRoutes,
     waterPorts,
+    routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river'),
+    ctx.tech,
   );
   for (const railRoute of synthesizedRails) {
     routes.push(railRoute);
     ctx.nextRouteId = Math.max(ctx.nextRouteId, railRoute.id + 1);
   }
+  upgradeStationFeeders(state, routes);
+}
+
+/** A settlement within this many metres of a station, by the land network, is joined to it by cart road or better. */
+export const STATION_FEEDER_METERS = 15_000;
+
+const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
+
+/**
+ * Roads answer the railway (design §10, rail round 3): every settlement within
+ * STATION_FEEDER_METERS of a station, measured along the land network, that has no cart road or
+ * better to it gets the trail between them made a cart road, each trail route on the way whole.
+ * Nothing is paved for a station.
+ *
+ * An upgraded route keeps its id and moves to the end of `routes`, after the rail routes: a land
+ * route that comes after a rail, airship or teleportation route is a station feeder, which is how
+ * `restoreStationFeeders` finds them again when rail is rebuilt or switched off.
+ */
+export function upgradeStationFeeders(state: WorldState, routes: Route[]): void {
+  const stationIds = endpointsOf(routes, 'rail');
+  if (stationIds.size === 0) return;
+  const { mesh, meta } = state;
+  const stepMeters = (u: number, v: number): number =>
+    haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters);
+  // Land network by cell: [neighbour cell, metres, route].
+  const next = new Map<number, Array<[number, number, Route]>>();
+  const link = (u: number, v: number, m: number, r: Route): void => {
+    let list = next.get(u);
+    if (!list) next.set(u, (list = []));
+    list.push([v, m, r]);
+  };
+  for (const r of routes) {
+    if (r.medium !== 'land') continue;
+    for (let i = 0; i + 1 < r.cellPath.length; i++) {
+      const u = r.cellPath[i]!;
+      const v = r.cellPath[i + 1]!;
+      const m = stepMeters(u, v);
+      link(u, v, m, r);
+      link(v, u, m, r);
+    }
+  }
+  const settlementAtCell = new Map<number, Settlement>();
+  for (const s of [...state.settlements].sort((a, b) => a.id - b.id)) {
+    if (!settlementAtCell.has(s.cellId)) settlementAtCell.set(s.cellId, s);
+  }
+  const upgraded = new Set<Route>();
+  const stationsInOrder = [...state.settlements].filter((s) => stationIds.has(s.id)).sort((a, b) => a.id - b.id);
+  for (const station of stationsInOrder) {
+    // Cells within reach of the station along the land network, nearest first.
+    const meters = new Map<number, number>([[station.cellId, 0]]);
+    const via = new Map<number, [number, Route]>();
+    const done = new Set<number>();
+    const reached: number[] = [];
+    for (;;) {
+      let u = -1;
+      let d = Infinity;
+      for (const [c, m] of meters) {
+        if (!done.has(c) && (m < d || (m === d && c < u))) {
+          d = m;
+          u = c;
+        }
+      }
+      if (u < 0) break;
+      done.add(u);
+      reached.push(u);
+      for (const [v, m, r] of next.get(u) ?? []) {
+        const total = d + m;
+        if (total > STATION_FEEDER_METERS || (meters.get(v) ?? Infinity) <= total) continue;
+        meters.set(v, total);
+        via.set(v, [u, r]);
+      }
+    }
+    for (const c of reached) {
+      const town = settlementAtCell.get(c);
+      if (!town || town.id === station.id) continue;
+      // Already joined by cart road or better?
+      const component = roadComponents(state, routes);
+      if (component.get(town.id) !== undefined && component.get(town.id) === component.get(station.id)) continue;
+      for (let at = c; at !== station.cellId; ) {
+        const [before, r] = via.get(at)!;
+        if (r.surface === 'trail' && !r.pinned) {
+          r.surface = 'unpaved-road';
+          upgraded.add(r);
+        }
+        at = before;
+      }
+    }
+  }
+  if (upgraded.size === 0) return;
+  const kept = routes.filter((r) => !upgraded.has(r));
+  const feeders = routes.filter((r) => upgraded.has(r));
+  routes.length = 0;
+  routes.push(...kept, ...feeders);
+}
+
+/**
+ * Undoes `upgradeStationFeeders`: every unpinned land route that comes after a rail, airship or
+ * teleportation route is a trail again and goes back to its place by id among the land, sea and
+ * river routes. Call before rail is rebuilt.
+ */
+export function restoreStationFeeders(routes: Route[]): void {
+  const firstNetwork = routes.findIndex((r) => !isBaseMedium(r));
+  if (firstNetwork < 0) return;
+  let moved = false;
+  for (let i = firstNetwork; i < routes.length; i++) {
+    const r = routes[i]!;
+    if (r.medium !== 'land' || r.pinned) continue;
+    r.surface = 'trail';
+    moved = true;
+  }
+  if (!moved) return;
+  const base = routes.filter((r) => isBaseMedium(r)).sort((a, b) => a.id - b.id);
+  const rest = routes.filter((r) => !isBaseMedium(r));
+  routes.length = 0;
+  routes.push(...base, ...rest);
 }
 
 /**
@@ -453,7 +570,8 @@ export function generateTransportNetworks(
   const landComp = computeDryLandComponents(state);
   const { bounds, planetRadiusMeters } = state.meta;
   const ctx: TransportContext = {
-    tech: state.meta.params.transportTech ?? DEFAULT_TRANSPORT_TECH,
+    // A world saved before a setting existed takes its default.
+    tech: { ...DEFAULT_TRANSPORT_TECH, ...state.meta.params.transportTech },
     orderedSettlements,
     landComp,
     roadComponentOf: roadComponents(state, routes),
