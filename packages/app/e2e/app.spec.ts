@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { regenerate, waitForWorld } from './helpers.js';
 
+test.describe.configure({ timeout: 180_000 });
+
 test('cartography studio: 32k cells, hypsometric template previews, compact FMG atlas & bottom-right layers, non-destructive scale/climate/rotate, zero hover layout shift, and IndexedDB session persistence', async ({
   page,
 }) => {

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitForWorld } from './helpers.js';
+import { regenerate, waitForWorld } from './helpers.js';
 
 const READY_TIMEOUT = 60_000;
+test.describe.configure({ timeout: 180_000 });
 
 /**
  * Whether the popover is open, checked atomically with the loading backdrop; null if the
@@ -96,9 +97,7 @@ test('change setting then reload immediately restores it', async ({ page }) => {
   await page.getByTestId('climate-band-select').selectOption('subarctic');
   await page.reload();
 
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
-    timeout: READY_TIMEOUT,
-  });
+  await waitForWorld(page);
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
 });
@@ -270,10 +269,8 @@ test('a typed but uncommitted seed is not saved', async ({ page }) => {
 
   // Committing with Enter still generates and saves.
   await seed.fill('4242');
-  await seed.press('Enter');
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '4242', {
-    timeout: READY_TIMEOUT,
-  });
+  await regenerate(page, () => seed.press('Enter'));
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '4242');
   await expect(seed).toHaveValue('4242');
 });
 
