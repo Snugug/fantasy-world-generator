@@ -18,6 +18,7 @@ import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
 import {
   SKYPORT_POPULATION_SCALE,
   computeCityMetrics,
+  restoreStationFeeders,
   sharesRoadComponentWithAnother,
 } from '../src/transport-networks.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
@@ -387,6 +388,16 @@ function hashRoutes(routes: readonly Route[]): string {
 const isUpstream = (r: Route): boolean =>
   r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
 
+/**
+ * A world's routes with the station feeders undone: the roads as they were before rail (rail
+ * round 5 makes every trail from a station to a neighbouring settlement a cart road).
+ */
+function routesWithoutFeeders(world: WorldState): Route[] {
+  const routes = structuredClone(world.routes);
+  restoreStationFeeders(routes);
+  return routes;
+}
+
 function endpointsOf(world: WorldState, medium: Route['medium']): Set<number> {
   const out = new Set<number>();
   for (const r of world.routes) {
@@ -513,13 +524,13 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
       expect(settlementsWith(w, kind), kind).toEqual([]);
     }
     const on = world2026();
-    expect(hashRoutes(w.routes.filter(isUpstream))).toBe(hashRoutes(on.routes.filter(isUpstream)));
+    expect(hashRoutes(w.routes.filter(isUpstream))).toBe(hashRoutes(routesWithoutFeeders(on).filter(isUpstream)));
   }, 120_000);
 
   it('rebuilding from rail matches a fresh generation and leaves roads untouched', () => {
     const on = generateWorld({ worldSeed: 2026 });
     expect(on.routes.some((r) => r.medium === 'rail')).toBe(true);
-    const landBefore = hashRoutes(on.routes.filter(isUpstream));
+    const landBefore = hashRoutes(routesWithoutFeeders(on).filter(isUpstream));
     on.meta.params.transportTech.rail = false;
     rebuildTransportNetworks(on, 'rail');
     const fresh = generateWorld({
