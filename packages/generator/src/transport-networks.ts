@@ -9,7 +9,9 @@ import {
 } from '@fantasy-maps/core';
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { roadComponents } from './land-routes.js';
-import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes } from './rail.js';
+import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes, railFeederTonnesFor } from './rail.js';
+import { decideCartUpgrades, MODE_COST_PER_TONNE_KM } from './economy-trade.js';
+import { buildCost } from './land-network.js';
 import { computeDryLandComponents, riverThresholdFor } from './road-graph.js';
 
 /** The networks above the roads, in dependency order (design §6.9). */
@@ -228,9 +230,12 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
 const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
 
 /**
- * Roads answer the railway (design §10, rail round 5): from each station, the road to each of its
- * neighbouring settlements in the road graph (every land route with the station at one end) is at
- * least a cart road; a trail there is made one. Nothing is paved for a station.
+ * Roads answer the railway (design §10, rail round 5 fix 1): a station adds traffic to the roads
+ * to its neighbouring settlements in the road graph (every land route with the station at one end):
+ * the goods the neighbour would send or receive by rail through the station
+ * (`railFeederTonnesFor`). The road economy's cart rule then decides (`decideCartUpgrades`): a
+ * trail becomes a cart road when that traffic's yearly saving, trail against cart haulage over the
+ * route, pays the yearly cost of building it. Nothing is paved for a station.
  *
  * An upgraded route keeps its id and moves to the end of `routes`, after the rail routes: a land
  * route that comes after a rail, airship or teleportation route is a station feeder, which is how
@@ -239,10 +244,40 @@ const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 
 export function upgradeStationFeeders(state: WorldState, routes: Route[]): void {
   const stationIds = endpointsOf(routes, 'rail');
   if (stationIds.size === 0) return;
+  const tonnesThrough = railFeederTonnesFor(state);
+  const riverThreshold = riverThresholdFor(state);
+  const { mesh, meta } = state;
   const upgraded = new Set<Route>();
   for (const r of routes) {
     if (r.medium !== 'land' || r.surface !== 'trail' || r.pinned) continue;
-    if (!stationIds.has(r.fromSettlementId) && !stationIds.has(r.toSettlementId)) continue;
+    const ends: Array<[number, number]> = [];
+    if (stationIds.has(r.fromSettlementId)) ends.push([r.fromSettlementId, r.toSettlementId]);
+    if (stationIds.has(r.toSettlementId)) ends.push([r.toSettlementId, r.fromSettlementId]);
+    if (ends.length === 0) continue;
+    let km = 0;
+    let build = 0;
+    for (let i = 0; i + 1 < r.cellPath.length; i++) {
+      const u = r.cellPath[i]!;
+      const v = r.cellPath[i + 1]!;
+      km += haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters) / 1000;
+      let he = -1;
+      for (let k = mesh.cellNeighborOffsets[u]!; k < mesh.cellNeighborOffsets[u + 1]!; k++) if (mesh.cellNeighborIds[k] === v) he = k;
+      build += he >= 0 ? buildCost(state, u, v, he, 'unpaved-road', riverThreshold) : Infinity;
+    }
+    // The goods pay the trail to the station before they go by rail.
+    let tonnes = 0;
+    for (const [station, other] of ends) tonnes += tonnesThrough(station, other, km * MODE_COST_PER_TONNE_KM.trail);
+    if (!(tonnes > 0)) continue;
+    const [decision] = decideCartUpgrades([
+      {
+        linkId: r.id,
+        tier: 'unpaved-road',
+        statusQuoCost: tonnes * km * MODE_COST_PER_TONNE_KM.trail,
+        newTravelCost: tonnes * km * MODE_COST_PER_TONNE_KM['unpaved-road'],
+        buildCostByPolity: new Map([[0, build]]),
+      },
+    ]);
+    if (!decision!.built) continue;
     r.surface = 'unpaved-road';
     upgraded.add(r);
   }

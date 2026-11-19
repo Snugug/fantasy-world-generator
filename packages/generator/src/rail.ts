@@ -1957,15 +1957,17 @@ export const RAIL_PLAN_RULES = {
   majorPopulation: 20_000,
   /** A line calls at every seat, and every town at least this large, that lies within callKm of it. */
   callPopulation: 5_000,
-  callKm: 20,
+  callKm: 30,
   /** callKm as planned on the line through cell centres: the drawn line cuts corners, so the plan keeps a margin. */
-  callPlanKm: 24,
+  callPlanKm: 34,
   /** In choosing the trunks, a way to or from a capital counts as this share of its cost (each capital end). */
   capitalTrunkFactor: 0.75,
   /** Most items of one line taken together where one alone would leave near stations far apart by rail. */
   groupItems: 4,
   /** Trunks beyond those that join every major place are laid while the landmass's rail stays within this share of its mature share. */
   optionalTrunkShare: 0.85,
+  /** An extra trunk is laid only where the way by rail between its two places is over this many times its own estimated length. */
+  extraTrunkDetour: 1.6,
   /** A capital with one trunk tries this many of the next places by build cost for its second. */
   secondTrunkTries: 3,
   /** A line also calls, where it can, at smaller places within callKm of it that lie this near either of its ends, km. */
@@ -2039,6 +2041,18 @@ export interface RailPlanReport {
 }
 
 const railPlanReports = new WeakMap<WorldState, RailPlanReport>();
+/** By world: tonnes a year a settlement would send or receive by rail through a given station (see `railFeederTonnesFor`). */
+const railFeederTonnes = new WeakMap<WorldState, (stationId: number, settlementId: number, legCost: number) => number>();
+
+/**
+ * Tonnes a year that settlement `settlementId` would send to, or receive from, other stations by
+ * rail through station `stationId`, for the rail last planned for `state`: each of its demand pairs
+ * with a station other than this one, times the share rail wins when the journey costs `legCost`
+ * per tonne by road to the station plus the journey by rail from it. 0 when no rail was planned.
+ */
+export function railFeederTonnesFor(state: WorldState): (stationId: number, settlementId: number, legCost: number) => number {
+  return railFeederTonnes.get(state) ?? (() => 0);
+}
 
 /** The report of the last rail plan made for `state`, if rail was planned for it. */
 export function railPlanReportFor(state: WorldState): RailPlanReport | undefined {
@@ -3446,6 +3460,12 @@ export function generateEngineeredRailRoutes(
       for (const e of edges.filter((x) => x.rng).sort(byValue)) {
         // A trunk runs longer than the cheapest way it was chosen by; room is left for the joins.
         if ((kmOnLand.get(land) ?? 0) + RULES.estimateDetour * cheapKm(e) > RULES.optionalTrunkShare * capKm) continue;
+        // An extra trunk earns its place only where the way by rail between its two places is much
+        // longer than the trunk would be: it is not laid to add a second way round.
+        const pa = majors[e.i]!;
+        const pb = majors[e.j]!;
+        const byRail = stations.has(pa.id) && stations.has(pb.id) ? railMetersFrom(pa.id).get(pb.id) : undefined;
+        if (byRail !== undefined && byRail <= RULES.extraTrunkDetour * RULES.estimateDetour * pathMeters(e.cheap)) continue;
         tryEdge(e);
       }
       // Places still apart (a trunk of the tree could not be laid): the cheapest other edge between them.
@@ -3882,10 +3902,13 @@ export function generateEngineeredRailRoutes(
           const lastIds = rest[rest.length - 1]!.ids;
           const endB = lastIds[lastIds.length - 1]!;
           const merges = built.has(endA) && built.has(endB) && !pieceOfBuilt(endA).has(endB);
+          // The first line on a landmass is its shortest first item out of a capital, so even a young
+          // railway age has something to build.
+          const firstOnLand = built.size === 0;
           const key: [number, number, number, number] = [
             needs,
             givesCapital ? 0 : joinsCapitals.has(line) ? (merges ? 1 : 2) : rest[0]!.trunk ? 3 : 4,
-            cost > 0 ? -flow / cost : 0,
+            firstOnLand ? group.reduce((t, g) => t + g.km, 0) : cost > 0 ? -flow / cost : 0,
             line,
           ];
           const better =
@@ -3979,7 +4002,28 @@ export function generateEngineeredRailRoutes(
     else builtGraph.settleAxis(cell);
   }
 
-  const chainTraffic = trafficOver(railLinks());
+  const builtLinks = railLinks();
+  const chainTraffic = trafficOver(builtLinks);
+  {
+    const fromStation = new Map<number, Map<number, number>>();
+    railFeederTonnes.set(state, (stationId, settlementId, legCost) => {
+      if (!builtLinks.has(stationId)) return 0;
+      let by = fromStation.get(stationId);
+      if (!by) fromStation.set(stationId, (by = railMetersOver(builtLinks, stationId).meters));
+      let tonnes = 0;
+      for (const i of economy.pairsOf.get(settlementId) ?? []) {
+        const p = economy.pairs[i]!;
+        const other = p.a === settlementId ? p.b : p.a;
+        const m = other === stationId ? undefined : by.get(other);
+        if (m === undefined) continue;
+        // Goods whose way today already runs through the station town are on this road already:
+        // only those the railway brings onto it count.
+        if (legCost + economy.presentCost(stationId, other) <= p.presentCost * 1.02) continue;
+        tonnes += p.tonnes * shareByRail(legCost + railJourneyCost(m / 1000), p.presentCost);
+      }
+      return tonnes;
+    });
+  }
 
   if (builtGraph.edges.size === 0) return [];
   return emitStationToStationRoutes(
