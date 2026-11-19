@@ -52,6 +52,8 @@ export function tracksByStation(rail: readonly Route[]): Map<number, StationTrac
 export interface ThroughRunning {
   /** Stations with exactly two tracks whose tangents turn more than `limitDeg`. */
   corners: string[];
+  /** Ids of those stations, in the same order. */
+  cornerIds: number[];
   /** Tracks, at stations with three or more, that no other track continues within `limitDeg`, by station id. */
   unpartnered: Map<number, string[]>;
   deadEnds: number[];
@@ -60,6 +62,7 @@ export interface ThroughRunning {
 export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughRunning {
   const byId = new Map(w.settlements.map((s) => [s.id, s]));
   const corners: string[] = [];
+  const cornerIds: number[] = [];
   const unpartnered = new Map<number, string[]>();
   const deadEnds: number[] = [];
   for (const [id, tracks] of tracksByStation(railOf(w))) {
@@ -68,7 +71,10 @@ export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughR
       deadEnds.push(id);
     } else if (tracks.length === 2) {
       const turn = deflectionDeg(tracks[0]!.tangent, tracks[1]!.tangent);
-      if (turn > limitDeg) corners.push(`${name}: its two tracks turn ${turn.toFixed(1)}°`);
+      if (turn > limitDeg) {
+        corners.push(`${name}: its two tracks turn ${turn.toFixed(1)}°`);
+        cornerIds.push(id);
+      }
     } else {
       for (let i = 0; i < tracks.length; i++) {
         let best = 180;
@@ -83,7 +89,7 @@ export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughR
       }
     }
   }
-  return { corners, unpartnered, deadEnds };
+  return { corners, cornerIds, unpartnered, deadEnds };
 }
 
 /**

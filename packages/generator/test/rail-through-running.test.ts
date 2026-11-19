@@ -16,7 +16,9 @@ import {
  * other, so the tangents of the tracks that continue each other there may turn no more than the
  * open-country limit per vertex. A new line joins the network along an existing track or carries on
  * from the end of one; tracks may meet at any angle only at a capital terminus, at most one capital
- * in six. The ruling gradient is a limit outside tunnels (`Route.tunnelSpans`).
+ * in six, or at a head-on terminus at a capital where two lines both end (owner ruling, 2026-11-18),
+ * at most one capital in six rounded up. The ruling gradient is a limit outside tunnels
+ * (`Route.tunnelSpans`).
  */
 
 const LIMIT_DEG = RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg;
@@ -34,8 +36,21 @@ const world = (name: string): WorldState => {
 const names = Object.keys(CALIBRATION_WORLDS);
 
 describe('rail: lines run straight through stations', () => {
-  it.each(names)('%s: at a station with two tracks the line carries straight on', (name) => {
-    expect(measureThroughRunning(world(name), LIMIT_DEG).corners).toEqual([]);
+  // Owner ruling (2026-11-18): a capital where two lines both end is a head-on terminus, a truly
+  // separate line and a change of trains, the one exception to the continuous line: allowed only at
+  // capitals, at most one capital in six per world, rounded up. Nowhere else may such a station bend.
+  it.each(names)('%s: at a station with two tracks the line carries straight on, except at a head-on terminus at a capital, at most one capital in six', (name) => {
+    const w = world(name);
+    const byId = new Map(w.settlements.map((s) => [s.id, s]));
+    const { corners, cornerIds } = measureThroughRunning(w, LIMIT_DEG);
+    const headOn = cornerIds.filter((id) => byId.get(id)!.administrativeTier === 'capital');
+    expect(corners.filter((_, i) => !headOn.includes(cornerIds[i]!))).toEqual([]);
+    const railCapitals = new Set(
+      railOf(w)
+        .flatMap((r) => [r.fromSettlementId, r.toSettlementId])
+        .filter((id) => byId.get(id)!.administrativeTier === 'capital'),
+    ).size;
+    expect(headOn.length, `head-on termini: ${headOn.map((id) => byId.get(id)!.name).join(', ')}`).toBeLessThanOrEqual(Math.ceil(railCapitals / 6));
   }, 300_000);
 
   it.each(names)('%s: at a junction every track has an onward track; only a capital may be a terminus, at most one capital in six', (name) => {
