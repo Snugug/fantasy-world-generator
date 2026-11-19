@@ -11,6 +11,7 @@ import {
   shortRings,
   townsPassedBy,
 } from './helpers/rail-geometry.js';
+import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
 
 /**
@@ -29,9 +30,10 @@ const DENSITY_LIMIT = 1.5;
 const MIN_RING_KM = 250;
 const NEIGHBOUR_KM = 150;
 const NEIGHBOUR_DETOUR = 2;
-const PASS_BY_KM = 20;
+/** Rail round 5 fix 1 (ruling D): a seat or town of 5,000 or more within 30 km of a line is a call. */
+const PASS_BY_KM = 30;
 
-/** Seats and towns a line may pass within 20 km of without calling because the grade forbids the call, by world, each with its reason. */
+/** Seats and towns a line may pass within 30 km of without calling because the grade forbids the call, by world, each with its reason. */
 const PASS_BY_FORCED: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
 describe('rail plan: no spaghetti', () => {
@@ -51,7 +53,7 @@ describe('rail plan: no spaghetti', () => {
 });
 
 describe('rail plan: lines call at the towns they pass', () => {
-  it.each(names)('%s: no line passes within 20 km of a seat or a town of 5,000 or more without calling there', (name) => {
+  it.each(names)('%s: no line passes within 30 km of a seat or a town of 5,000 or more without calling there', (name) => {
     const forced = PASS_BY_FORCED[name] ?? {};
     for (const m of MATURITIES) {
       const passed = townsPassedBy(railWorld(name, m), PASS_BY_KM).filter((line) => !(line.split(' (')[0]! in forced));
@@ -131,26 +133,43 @@ describe('rail plan: no ping-pong lines', () => {
 });
 
 describe('rail plan: roads answer the railway', () => {
-  it.each(names)('%s: the road from a station to each of its neighbouring settlements is a cart road or better', (name) => {
+  const cartKm = (x: WorldState): number =>
+    x.routes.filter((r) => r.medium === 'land' && r.surface === 'unpaved-road').reduce((t, r) => t + r.lengthMeters / 1000, 0);
+  const withoutRail = (w: WorldState): WorldState => {
+    const off = structuredClone(w);
+    off.meta.params.transportTech.rail = false;
+    rebuildTransportNetworks(off, 'rail');
+    return off;
+  };
+
+  it.each(Object.keys(CALIBRATION_WORLDS))('%s: cart road with rail is within a tenth of cart road without it', (name) => {
     for (const m of MATURITIES) {
       const w = railWorld(name, m);
-      const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
-      const byId = new Map(w.settlements.map((s) => [s.id, s]));
-      const bad = w.routes
-        .filter((r) => r.medium === 'land' && r.surface === 'trail' && !r.pinned)
-        .filter((r) => stations.has(r.fromSettlementId) || stations.has(r.toSettlementId))
-        .map((r) => `${byId.get(r.fromSettlementId)!.name} – ${byId.get(r.toSettlementId)!.name} (maturity ${m})`);
-      expect(bad).toEqual([]);
+      const off = cartKm(withoutRail(w));
+      expect(Math.abs(cartKm(w) - off), `maturity ${m}`).toBeLessThanOrEqual(0.1 * off);
     }
+  }, 900_000);
+
+  it('somewhere across the calibration worlds a road out of a station town is made a cart road by the station', () => {
+    let upgraded = 0;
+    for (const name of Object.keys(CALIBRATION_WORLDS)) {
+      const w = railWorld(name, 1);
+      const off = withoutRail(w);
+      const before = new Map(off.routes.filter((r) => r.medium === 'land').map((r) => [r.id, r.surface]));
+      const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
+      for (const r of w.routes) {
+        if (r.medium !== 'land' || r.surface !== 'unpaved-road' || before.get(r.id) !== 'trail') continue;
+        expect(stations.has(r.fromSettlementId) || stations.has(r.toSettlementId), `route ${r.id} on ${name}`).toBe(true);
+        upgraded++;
+      }
+    }
+    expect(upgraded).toBeGreaterThan(0);
   }, 900_000);
 
   it.each(names)('%s: no road is paved for a station: the paved roads are those of the world without rail', (name) => {
     const w = railWorld(name, 1);
-    const off = structuredClone(w);
-    off.meta.params.transportTech.rail = false;
-    rebuildTransportNetworks(off, 'rail');
     const paved = (x: WorldState): number[] =>
       x.routes.filter((r) => r.medium === 'land' && r.surface === 'paved-road').map((r) => r.id).sort((a, b) => a - b);
-    expect(paved(w)).toEqual(paved(off));
+    expect(paved(w)).toEqual(paved(withoutRail(w)));
   }, 900_000);
 });

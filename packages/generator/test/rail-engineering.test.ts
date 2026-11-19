@@ -390,9 +390,16 @@ const isUpstream = (r: Route): boolean =>
 
 /**
  * A world's routes with the station feeders undone: the roads as they were before rail (rail
- * round 5 makes every trail from a station to a neighbouring settlement a cart road).
+ * round 5 fix 1: a station's traffic may make a trail to a neighbouring settlement a cart road).
+ * Checks that every feeder is a road out of a station town.
  */
 function routesWithoutFeeders(world: WorldState): Route[] {
+  // The feeders are the land routes after the first rail, airship or teleportation route; each has a station at one end.
+  const stations = endpointsOf(world, 'rail');
+  const firstNetwork = world.routes.findIndex((r) => !isUpstream(r));
+  for (const r of firstNetwork < 0 ? [] : world.routes.slice(firstNetwork)) {
+    if (r.medium === 'land') expect(stations.has(r.fromSettlementId) || stations.has(r.toSettlementId), `feeder ${r.id}`).toBe(true);
+  }
   const routes = structuredClone(world.routes);
   restoreStationFeeders(routes);
   return routes;
