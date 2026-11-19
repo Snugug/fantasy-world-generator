@@ -255,7 +255,7 @@ export function nearParallelRunning(w: WorldState, nearCells = 2, apartCells = 6
  * Pairs of stations on one network less than `maxStraightKm` apart whose journey by rail is more
  * than `limit` times the straight distance.
  */
-export function roundaboutNeighbours(w: WorldState, maxStraightKm: number, limit: number): string[] {
+export function roundaboutNeighbours(w: WorldState, maxStraightKm: number, limit: number, focus?: (stationId: number) => boolean): string[] {
   const links = new Map<number, Array<[number, number]>>();
   const link = (a: number, b: number, km: number): void => {
     let l = links.get(a);
@@ -286,7 +286,7 @@ export function roundaboutNeighbours(w: WorldState, maxStraightKm: number, limit
     }
     for (let j = i + 1; j < ids.length; j++) {
       const byRail = best.get(ids[j]!);
-      if (byRail === undefined) continue;
+      if (byRail === undefined || (focus && !(focus(ids[i]!) && focus(ids[j]!)))) continue;
       const straight = stationKm(w, ids[i]!, ids[j]!);
       if (straight < maxStraightKm && byRail / straight > limit) {
         out.push(`${nameOf(w, ids[i]!)} ~ ${nameOf(w, ids[j]!)}: ${Math.round(byRail)} km by rail, ${Math.round(straight)} km straight`);
@@ -387,11 +387,79 @@ export function localTrackDensity(w: WorldState, radiusKm: number, limit: number
   return out;
 }
 
+/**
+ * Local track density with what a junction needs (rail round 5 fix 2, chosen against the labelled
+ * fixtures in test/fixtures/rail-shapes). Around every station, in a disc of `radiusKm`: the track
+ * drawn inside the disc is at most `limit` times what the disc needs, which is the minimum spanning
+ * tree of the stations inside it, each pair's distance measured along the actual lines (rail km),
+ * plus one radius for each track at the centre station (at least two: a through line crosses the
+ * disc). A through line, a tangent three-way junction or a four-way crossing is within the limit;
+ * lines wound round each other with few stations between them are not. `focus`, when given, picks
+ * the centre stations weighed (a fixture cut from a world is weighed only where it is whole).
+ */
+export function junctionTrackDensity(w: WorldState, radiusKm: number, limit: number, focus?: (stationId: number) => boolean): string[] {
+  const rail = railOf(w);
+  const byId = new Map(w.settlements.map((s) => [s.id, s]));
+  const tracksAt = new Map<number, number>();
+  for (const r of rail) for (const id of [r.fromSettlementId, r.toSettlementId]) tracksAt.set(id, (tracksAt.get(id) ?? 0) + 1);
+  const stationIds = [...tracksAt.keys()].sort((a, b) => a - b);
+  const fromCache = new Map<number, Map<number, number>>();
+  const railKm = (id: number): Map<number, number> => fromCache.get(id) ?? fromCache.set(id, railKmFrom(rail, id)).get(id)!;
+  const out: string[] = [];
+  for (const cid of stationIds) {
+    if (focus && !focus(cid)) continue;
+    const c = byId.get(cid)!;
+    const xy = planeAround(w, c.lon, c.lat);
+    const inside = stationIds.filter((id) => {
+      const p = xy(byId.get(id)!.lon, byId.get(id)!.lat);
+      return Math.hypot(p[0], p[1]) <= radiusKm;
+    });
+    let track = 0;
+    for (const r of rail) {
+      for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
+        const a = xy(r.coordinates[i]!, r.coordinates[i + 1]!);
+        const b = xy(r.coordinates[i + 2]!, r.coordinates[i + 3]!);
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const qa = dx * dx + dy * dy;
+        if (qa < 1e-12) continue;
+        const qb = 2 * (a[0] * dx + a[1] * dy);
+        const qc = a[0] * a[0] + a[1] * a[1] - radiusKm * radiusKm;
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc <= 0) continue;
+        const t0 = Math.max(0, (-qb - Math.sqrt(disc)) / (2 * qa));
+        const t1 = Math.min(1, (-qb + Math.sqrt(disc)) / (2 * qa));
+        if (t1 > t0) track += Math.sqrt(qa) * (t1 - t0);
+      }
+    }
+    let mst = 0;
+    const inTree = new Set<number>([inside[0]!]);
+    const best = new Map<number, number>();
+    let last = inside[0]!;
+    while (inTree.size < inside.length) {
+      const fromLast = railKm(last);
+      for (const id of inside) if (!inTree.has(id)) best.set(id, Math.min(best.get(id) ?? Infinity, fromLast.get(id) ?? Infinity));
+      let next = -1;
+      let d = Infinity;
+      for (const id of inside) if (!inTree.has(id) && (next < 0 || best.get(id)! < d)) (next = id), (d = best.get(id)!);
+      if (Number.isFinite(d)) mst += d;
+      inTree.add(next);
+      last = next;
+    }
+    const allowed = limit * (mst + radiusKm * Math.max(2, tracksAt.get(cid)!));
+    if (track > allowed + 1e-6) {
+      out.push(`${c.name}: ${Math.round(track)} km of track within ${radiusKm} km, ${inside.length} stations, ${tracksAt.get(cid)} tracks (allowed ${Math.round(allowed)} km)`);
+    }
+  }
+  return out;
+}
+
 /** Cycles of the rail network, stations joined by stretches, shorter than `minKm` of track: one entry per stretch on such a cycle. */
-export function shortRings(w: WorldState, minKm: number): string[] {
+export function shortRings(w: WorldState, minKm: number, focus?: (stationId: number) => boolean): string[] {
   const rail = railOf(w);
   const out: string[] = [];
   for (const r of rail) {
+    if (focus && !(focus(r.fromSettlementId) && focus(r.toSettlementId))) continue;
     const others = rail.filter((o) => o !== r);
     const around = railKmFrom(others, r.fromSettlementId).get(r.toSettlementId);
     if (around === undefined) continue;

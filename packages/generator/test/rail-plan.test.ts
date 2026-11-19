@@ -4,7 +4,7 @@ import { RAILWAY_ENGINEERING_RULES, rebuildTransportNetworks } from '../src/inde
 import { bulkExporterIds } from '../src/bulk-exporters.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
 import {
-  localTrackDensity,
+  junctionTrackDensity,
   railOf,
   reachableWithoutReversing,
   roundaboutNeighbours,
@@ -12,6 +12,7 @@ import {
   townsPassedBy,
 } from './helpers/rail-geometry.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
+import { RAIL_SHAPE_LIMITS } from './helpers/rail-shapes.js';
 import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
 
 /**
@@ -24,12 +25,11 @@ import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
 const names = Object.keys(RAIL_WORLDS);
 const MATURITIES = [0.5, 1];
 
-/** Radius of the disc around each station in which track is weighed against what its stations need. */
-const DENSITY_RADIUS_KM = 80;
-const DENSITY_LIMIT = 1.5;
-const MIN_RING_KM = 250;
-const NEIGHBOUR_KM = 150;
-const NEIGHBOUR_DETOUR = 2;
+/**
+ * The spaghetti measure, fitted to labelled examples (rail round 5 fix 2, rail-shapes.test.ts): local
+ * density with what a junction needs, the neighbour detour, the far-round detour and short rings.
+ */
+const L = RAIL_SHAPE_LIMITS;
 /** Rail round 5 fix 1 (ruling D): a seat or town of 5,000 or more within 30 km of a line is a call. */
 const PASS_BY_KM = 30;
 
@@ -37,17 +37,23 @@ const PASS_BY_KM = 30;
 const PASS_BY_FORCED: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
 describe('rail plan: no spaghetti', () => {
-  it.each(names)('%s: within 80 km of any station there is at most 1.5 times the track its stations need', (name) => {
-    for (const m of MATURITIES) expect(localTrackDensity(railWorld(name, m), DENSITY_RADIUS_KM, DENSITY_LIMIT), `maturity ${m}`).toEqual([]);
+  it.each(names)('%s: within 80 km of any station there is at most 1.5 times the track its stations and its own tracks need', (name) => {
+    for (const m of MATURITIES) expect(junctionTrackDensity(railWorld(name, m), L.densityKm, L.density), `maturity ${m}`).toEqual([]);
   }, 900_000);
 
   it.each(names)('%s: no ring of the rail network is shorter than 250 km of track', (name) => {
-    for (const m of MATURITIES) expect(shortRings(railWorld(name, m), MIN_RING_KM), `maturity ${m}`).toEqual([]);
+    for (const m of MATURITIES) expect(shortRings(railWorld(name, m), L.minRingKm), `maturity ${m}`).toEqual([]);
   }, 900_000);
 
   it.each(names)('%s: two stations under 150 km apart on one network are no more than twice that apart by rail', (name) => {
     for (const m of MATURITIES) {
-      expect(roundaboutNeighbours(railWorld(name, m), NEIGHBOUR_KM, NEIGHBOUR_DETOUR), `maturity ${m}`).toEqual([]);
+      expect(roundaboutNeighbours(railWorld(name, m), L.neighbourKm, L.neighbourDetour), `maturity ${m}`).toEqual([]);
+    }
+  }, 900_000);
+
+  it.each(names)('%s: two stations under 220 km apart on one network are no more than three times that apart by rail (no lattice, no U)', (name) => {
+    for (const m of MATURITIES) {
+      expect(roundaboutNeighbours(railWorld(name, m), L.farKm, L.farDetour), `maturity ${m}`).toEqual([]);
     }
   }, 900_000);
 });
