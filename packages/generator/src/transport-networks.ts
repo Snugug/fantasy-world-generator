@@ -7,6 +7,7 @@ import {
   type TransportTechParams,
   type WorldState,
 } from '@fantasy-maps/core';
+import { MinHeap } from './min-heap.js';
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { roadComponents } from './land-routes.js';
 import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes, railFeederTonnesFor } from './rail.js';
@@ -248,6 +249,89 @@ export function upgradeStationFeeders(state: WorldState, routes: Route[]): void 
   const riverThreshold = riverThresholdFor(state);
   const { mesh, meta } = state;
   const upgraded = new Set<Route>();
+  // The cart-or-better road graph, to keep station feeders from making a road redundant or closing
+  // a small loop (the road network's own rules, land-network invariants 7 and the loop rule).
+  const stepKm = (u: number, v: number): number =>
+    haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters) / 1000;
+  const steps: number[] = [];
+  for (const r of routes) if (r.medium === 'land') for (let i = 0; i + 1 < r.cellPath.length; i++) steps.push(stepKm(r.cellPath[i]!, r.cellPath[i + 1]!));
+  steps.sort((x, y) => x - y);
+  const perimeter = steps.length > 0 ? 7 * 1.15 * steps[steps.length >> 1]! : 0;
+  const cartAdj = new Map<number, Array<{ to: number; km: number; route: number }>>();
+  const addToCart = (r: Route): void => {
+    for (let k = 0; k + 1 < r.cellPath.length; k++) {
+      const u = r.cellPath[k]!;
+      const v = r.cellPath[k + 1]!;
+      const km = stepKm(u, v);
+      (cartAdj.get(u) ?? cartAdj.set(u, []).get(u)!).push({ to: v, km, route: r.id });
+      (cartAdj.get(v) ?? cartAdj.set(v, []).get(v)!).push({ to: u, km, route: r.id });
+    }
+  };
+  for (const r of routes) if (r.medium === 'land' && r.surface !== 'trail') addToCart(r);
+  const routeKm = (r: Route): number => {
+    let km = 0;
+    for (let k = 0; k + 1 < r.cellPath.length; k++) km += stepKm(r.cellPath[k]!, r.cellPath[k + 1]!);
+    return km;
+  };
+  /** Shortest cart-or-better way from a to b avoiding route `skip` (and using `extra`), up to `limit` km; with the routes on it. */
+  const cartWay = (a: number, b: number, skip: number, limit: number, extra: Route | null): { km: number; routes: number[] } => {
+    const d = new Map<number, number>([[a, 0]]);
+    const via = new Map<number, { from: number; route: number }>();
+    const heap = new MinHeap();
+    heap.push(a, 0);
+    const extraAdj = new Map<number, Array<{ to: number; km: number; route: number }>>();
+    if (extra) {
+      for (let k = 0; k + 1 < extra.cellPath.length; k++) {
+        const u = extra.cellPath[k]!;
+        const v = extra.cellPath[k + 1]!;
+        const km = stepKm(u, v);
+        (extraAdj.get(u) ?? extraAdj.set(u, []).get(u)!).push({ to: v, km, route: extra.id });
+        (extraAdj.get(v) ?? extraAdj.set(v, []).get(v)!).push({ to: u, km, route: extra.id });
+      }
+    }
+    while (heap.size > 0) {
+      const { id: c, key } = heap.pop()!;
+      if (key > d.get(c)! || key > limit) continue;
+      if (c === b) {
+        const rs: number[] = [];
+        for (let x = b; x !== a; x = via.get(x)!.from) rs.push(via.get(x)!.route);
+        return { km: key, routes: [...new Set(rs)] };
+      }
+      for (const e of [...(cartAdj.get(c) ?? []), ...(extraAdj.get(c) ?? [])]) {
+        if (e.route === skip) continue;
+        const nd = key + e.km;
+        if (nd < (d.get(e.to) ?? Infinity) && nd <= limit) {
+          d.set(e.to, nd);
+          via.set(e.to, { from: c, route: e.route });
+          heap.push(e.to, nd);
+        }
+      }
+    }
+    return { km: Infinity, routes: [] };
+  };
+  const byId = new Map(routes.map((r) => [r.id, r]));
+  /** Whether making `r` a cart road keeps every cart-or-better road needed and closes no small loop. */
+  const feederFits = (r: Route): boolean => {
+    const a = r.cellPath[0]!;
+    const b = r.cellPath[r.cellPath.length - 1]!;
+    const len = routeKm(r);
+    const way = cartWay(a, b, r.id, Math.max(1.25 * len, perimeter), null);
+    if (way.km <= 1.25 * len || way.km + len < perimeter) return false;
+    // Nor may it make a road on the way it parallels redundant.
+    const wide = cartWay(a, b, r.id, 4 * len + perimeter, null);
+    for (const id of wide.routes) {
+      const e = byId.get(id)!;
+      const elen = routeKm(e);
+      const alt = cartWay(e.cellPath[0]!, e.cellPath[e.cellPath.length - 1]!, e.id, 1.25 * elen, r);
+      if (alt.km <= 1.25 * elen) return false;
+    }
+    return true;
+  };
+  // Station feeders stay a small part of the cart roads: at most a twelfth more than without rail.
+  let cartKm = 0;
+  for (const r of routes) if (r.medium === 'land' && r.surface === 'unpaved-road') cartKm += routeKm(r);
+  let feederBudget = cartKm / 12;
+  const candidates: Array<{ r: Route; tonnes: number }> = [];
   for (const r of routes) {
     if (r.medium !== 'land' || r.surface !== 'trail' || r.pinned) continue;
     const ends: Array<[number, number]> = [];
@@ -278,7 +362,16 @@ export function upgradeStationFeeders(state: WorldState, routes: Route[]): void 
       },
     ]);
     if (!decision!.built) continue;
+    candidates.push({ r, tonnes });
+  }
+  // Busiest first, while they fit the road network's rules and the budget.
+  candidates.sort((x, y) => y.tonnes - x.tonnes || x.r.id - y.r.id);
+  for (const { r } of candidates) {
+    const km = routeKm(r);
+    if (km > feederBudget || !feederFits(r)) continue;
+    feederBudget -= km;
     r.surface = 'unpaved-road';
+    addToCart(r);
     upgraded.add(r);
   }
   if (upgraded.size === 0) return;
