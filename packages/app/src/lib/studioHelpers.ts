@@ -1,11 +1,15 @@
 import {
   BIOMES,
+  DEFAULT_TRAVEL_SPEEDS_KMH,
+  TRAVEL_MODES,
   CANONICAL_LANDMASS_TEMPLATES,
   EARTH_RADIUS_METERS,
   lonLatToMercatorNormalized,
   type Biome,
   type Settlement,
   type TransportTechParams,
+  type TravelMode,
+  type TravelSpeedsKmh,
 } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
 
@@ -515,17 +519,7 @@ export function styleUsesTimeUniform(style: MapStyleSpec): boolean {
   return false;
 }
 
-export const TRAVEL_MODES = [
-  'sea',
-  'river',
-  'trail',
-  'unpaved-road',
-  'paved-road',
-  'rail',
-  'airship',
-] as const;
-export type TravelMode = (typeof TRAVEL_MODES)[number];
-export type TravelSpeedsKmh = Record<TravelMode, number>;
+export { TRAVEL_MODES, type TravelMode, type TravelSpeedsKmh };
 
 export const TRAVEL_MODE_TRANSPORT_TECH_KEY: Partial<
   Record<TravelMode, keyof TransportTechParams>
@@ -553,15 +547,7 @@ export const TRAVEL_MODE_LABELS: Record<TravelMode, string> = {
   airship: 'Airship',
 };
 
-export const DEFAULT_TRAVEL_SPEEDS_KMH: Readonly<TravelSpeedsKmh> = Object.freeze({
-  sea: 9,
-  river: 6,
-  trail: 4,
-  'unpaved-road': 5,
-  'paved-road': 7,
-  rail: 60,
-  airship: 90,
-});
+export { DEFAULT_TRAVEL_SPEEDS_KMH };
 
 export const MIN_TRAVEL_SPEED_KMH = 1;
 export const MAX_TRAVEL_SPEED_KMH = 2000;

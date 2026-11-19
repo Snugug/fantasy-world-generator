@@ -263,6 +263,25 @@ export const DEFAULT_TRANSPORT_TECH: Readonly<TransportTechParams> = {
   railMaturity: 0.5,
 };
 
+/** The ways of travel whose speed the world knows, slowest surface first. */
+export const TRAVEL_MODES = ['sea', 'river', 'trail', 'unpaved-road', 'paved-road', 'rail', 'airship'] as const;
+export type TravelMode = (typeof TRAVEL_MODES)[number];
+export type TravelSpeedsKmh = Record<TravelMode, number>;
+
+/**
+ * Default travel speeds, km/h. The generator plans with these fixed defaults (owner ruling
+ * 2026-11-19), so a world does not change when someone edits the speeds shown in the app.
+ */
+export const DEFAULT_TRAVEL_SPEEDS_KMH: Readonly<TravelSpeedsKmh> = Object.freeze({
+  sea: 9,
+  river: 6,
+  trail: 4,
+  'unpaved-road': 5,
+  'paved-road': 7,
+  rail: 60,
+  airship: 90,
+});
+
 /** Overrides for generation parameters; a partial `transportTech` keeps the other defaults. */
 export type WorldGenerationOverrides = Partial<Omit<WorldGenerationParams, 'transportTech'>> & {
   transportTech?: Partial<TransportTechParams>;
