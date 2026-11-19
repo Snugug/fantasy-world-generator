@@ -479,5 +479,19 @@ New and kept checks:
   - **Build order.** Each planned line is cut at the stations where a line may end (a seat, or a port town or bulk exporter of 5,000 or more); each piece is an item. Lines are built whole from the end that joins what is built: first a line that gives a capital its first rail; then lines on the way between two bordering capitals over the network's minimum spanning tree (those that join two built pieces first); then other trunks; then the rest; each group by mature traffic per unit of cost. An item is taken only when it touches built track (or holds a capital, or is a short bulk line), leaves no station with two or more tracks all at one end, makes no place under 5,000 the end of a line while a seat of its polity has no station, and leaves near stations near by rail (up to four items of a line are taken together where one alone would not). A new piece is built to at least three stations as one unit, or not at all. `railMaturity` builds, on each landmass, the units in order while the next fits `railShare(railMaturity)` × paved (a tenth over at most) and its tunnels fit that maturity's cap (the plan is made with the tunnels of maturity 1). So a lower maturity's rail is a first part of a higher one's.
   - **Roads answer the railway.** From each station, every trail to a neighbouring settlement in the road graph (a land route with the station at one end) becomes a cart road. Nothing is paved for a station. The 30 km catchment is gone.
   - **Measured.** See `rail-round5-report.md`. Owner's world: no rail at maturity 0 (the first unit is longer than 5% of paved), 0.48 of paved at the default, 0.98 at maturity 1.
+  - **Fix 2 (2026-11-18).** Owner rulings:
+    - A capital where two lines both end is a head-on terminus: a separate line and a change of trains. It is allowed only at capitals, at most one capital in six per world, rounded up (`PlanarRailGraphState.headOn`). It is used where a second through trunk cannot be laid.
+    - The spaghetti measure was rebuilt against labelled fixtures (`test/fixtures/rail-shapes`): four shapes the owner rejected and five clean ones. A shape is spaghetti if any of these holds:
+      - local density: within 80 km of a station, more than 1.5 × (the spanning tree of the stations in the disc, measured along the lines, plus one radius for each track at the centre);
+      - neighbour detour: two stations under 150 km apart are more than 2× that apart by rail;
+      - far round: two stations under 220 km apart are more than 3× that apart by rail;
+      - a ring shorter than 250 km.
+
+    Planner changes:
+    - After the trunks, and again after the branches, pieces holding capitals of bordering polities are joined.
+    - A capital's first rail is built only as far as that capital, and to at least three stations, shortest first.
+    - Planned lines meeting end to end at a station other than a capital are built as one line.
+
+    Report: `rail-round5-fix2-report.md`.
   - **Open.** See TODO.md, "Open (round 5)".
 
