@@ -9,6 +9,7 @@ import {
 import {
   isWorldRecipe,
   MAX_RECIPE_EDITS,
+  migrateWorldRecipe,
   worldRecipeSliceDef,
   worldSettingsSlice,
   type RecipeEdit,
@@ -136,11 +137,6 @@ describe('planRestore', () => {
     expect(planRestore(recipe, final)).toEqual(recipe);
   });
 
-  it('ignores seedLocked differences', () => {
-    const s = base();
-    expect(planRestore({ base: s, edits: [] }, { ...s, seedLocked: !s.seedLocked })).not.toBeNull();
-  });
-
   it('falls back when the replay would not reach the saved settings', () => {
     const s = base();
     const recipe: WorldRecipe = { base: s, edits: [climate('subarctic')] };
@@ -218,7 +214,23 @@ describe('world.recipe v1', () => {
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldRecipeSliceDef);
     await reg.hydrate();
-    expect(worldRecipeSliceDef.version).toBe(4);
+    expect(slice.value).toBeNull();
+  });
+  it('migrateWorldRecipe has no v1 migration', () => {
+    expect(migrateWorldRecipe({ base: base(), edits: [] }, 1)).toBeUndefined();
+  });
+});
+
+describe('world.recipe before v5', () => {
+  // v2 (Wave 1), v3 on main (transportTech added), v3 and v4 on the Wave 2A branch: all were recorded by
+  // a generator whose output has since changed, so none can replay to the world it recorded.
+  it.each([2, 3, 4])('a stored v%i recipe hydrates to no recipe, so restore regenerates', async (version) => {
+    const backend = new MemoryBackend();
+    const edits: RecipeEdit[] = [{ type: 'rotate', quarterTurnsCw: 1 }];
+    backend.records.set('world.recipe', { version, savedAt: 1, value: { base: base(), edits } });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldRecipeSliceDef);
+    await reg.hydrate();
     expect(slice.value).toBeNull();
   });
 });
@@ -243,5 +255,9 @@ describe('generateRequestFor', () => {
     });
     expect(req.params.bounds).toBeDefined();
     expect(req.params.aspectPreset).toBeDefined();
+  });
+  it('passes transport tech through', () => {
+    const s = { ...base(), transportTech: { rail: false, airship: true, teleportation: false } };
+    expect(generateRequestFor(s).params.transportTech).toEqual(s.transportTech);
   });
 });

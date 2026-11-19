@@ -8,6 +8,7 @@
     isOverlayChecked,
   } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import AirshipIcon from './AirshipIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
@@ -55,7 +56,7 @@
     return parts.join(' · ');
   }
 
-  function formatRouteSummary(route: Route): { icon: string; label: string } {
+  function formatRouteSummary(route: Route): { icon: string | null; label: string } {
     const settlements = store.summary?.settlements ?? [];
     const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
     const toName = settlements.find((s) => s.id === route.toSettlementId)?.name;
@@ -65,9 +66,9 @@
       case 'rail':
         return { icon: 'train', label: `Railway${endpoints}` };
       case 'airship':
-        return { icon: 'flight', label: `Airship Skyway${endpoints}` };
+        return { icon: null, label: `Airship Skyway${endpoints}` };
       case 'teleportation':
-        return { icon: 'auto_awesome', label: `Teleportation Link${endpoints}` };
+        return { icon: 'blur_circular', label: `Teleportation Link${endpoints}` };
       case 'sea':
         return { icon: 'sailing', label: `Sea Lane${endpoints}` };
       case 'river':
@@ -82,11 +83,13 @@
   function isRouteOverlayActive(route: Route): boolean {
     switch (route.medium) {
       case 'rail':
-        return isOverlayChecked(store.activeStyle, 'trains');
+        return store.transportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
       case 'airship':
-        return isOverlayChecked(store.activeStyle, 'airships');
+        return store.transportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
       case 'teleportation':
-        return isOverlayChecked(store.activeStyle, 'teleportation');
+        return (
+          store.transportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
+        );
       default:
         return isOverlayChecked(store.activeStyle, 'routes');
     }
@@ -121,7 +124,7 @@
             style:background-color={hit.polity.colorHex}
             aria-hidden="true"
           ></span>
-          <strong class="polity-name">{hit.polity.name}</strong>
+          <span class="polity-name">{hit.polity.name}</span>
         </span>
       {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
         <span class="context-sep" aria-hidden="true">·</span>
@@ -174,7 +177,11 @@
         {#if showRoute && hit.route}
           {@const rt = formatRouteSummary(hit.route)}
           <span class="feature-badge" data-testid="inspector-route">
-            <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
+            {#if rt.icon === null}
+              <AirshipIcon />
+            {:else}
+              <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
+            {/if}
             <span class="badge-label">{rt.label}</span>
           </span>
         {/if}
@@ -197,7 +204,7 @@
             <span class="material-symbols-outlined city-icon" aria-hidden="true">
               location_city
             </span>
-            <strong class="settlement-name">{s.name}</strong>
+            <span class="settlement-name">{s.name}</span>
             <span class="tier-pill">{formatSlugLabel(s.administrativeTier)}</span>
           </div>
           <span class="pop-label">{s.population.toLocaleString('en-US')} pop.</span>
@@ -205,7 +212,7 @@
 
         {#if settlementPolity && !hit.polity}
           <div class="settlement-polity">
-            Realm: <strong>{settlementPolity.name}</strong>
+            Realm: <span class="polity-name">{settlementPolity.name}</span>
           </div>
         {/if}
 
@@ -277,31 +284,36 @@
 
 <style>
   .inspector-card {
-    pointer-events: auto;
-    width: 340px;
-    max-width: calc(100vw - 24px);
-    max-height: 255px;
+    width: 100%;
+    max-height: 17.5rem;
     overflow-y: auto;
-    padding: 9px 11px;
-    display: grid;
-    gap: 6px;
-    font-size: 12px;
+    scrollbar-gutter: stable;
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    font-size: 0.75rem;
     line-height: 1.35;
+    pointer-events: auto;
+  }
+
+  .inspector-card > * {
+    flex-shrink: 0;
   }
 
   .context-line {
-    height: 18px;
+    padding-bottom: 0.5rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 5px;
-    font-size: 12px;
+    gap: 0.5rem;
+    font-size: 0.75rem;
     overflow: hidden;
     white-space: nowrap;
   }
 
   .biome-tag {
-    font-weight: 600;
+    font-size: 0.75rem;
+    font-weight: 400;
     color: var(--text-primary);
     flex-shrink: 0;
   }
@@ -314,14 +326,14 @@
   .polity-inline {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 0.25rem;
     min-width: 0;
     overflow: hidden;
   }
 
   .polity-dot {
-    width: 8px;
-    height: 8px;
+    width: 0.5rem;
+    height: 0.5rem;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.35);
     flex-shrink: 0;
@@ -329,7 +341,7 @@
 
   .polity-name {
     color: var(--accent-brass);
-    font-weight: 600;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -337,71 +349,72 @@
 
   .unclaimed-label {
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: 0.75rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .telemetry-row {
-    height: 19px;
-    display: flex;
-    flex-wrap: nowrap;
+    width: 100%;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    display: grid;
+    grid-template-columns: 6.25rem 5.5rem 1fr;
     align-items: center;
-    gap: 10px;
     overflow: hidden;
     white-space: nowrap;
   }
 
   abbr.metric-chip {
+    justify-self: start;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 0.25rem;
     color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 0.75rem;
     text-decoration: none;
-    border-bottom: 1px dotted rgba(148, 163, 184, 0.45);
-    padding-bottom: 1px;
+    border: none;
     cursor: help;
     pointer-events: auto;
     font-variant-numeric: tabular-nums;
-    flex-shrink: 0;
   }
 
   abbr.metric-chip .material-symbols-outlined {
     color: var(--accent-brass);
-    font-size: 14px;
   }
 
   .linear-features-slot {
-    height: 22px;
+    padding-top: 0.5rem;
+    height: 2.25rem;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 5px;
+    gap: 0.5rem;
     overflow: hidden;
   }
 
   .feature-badge {
-    height: 22px;
+    height: 1.75rem;
     min-width: 0;
     flex: 0 1 auto;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 7px;
+    gap: 0.25rem;
+    padding: 0 0.5rem;
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
-    font-size: 11px;
+    font-size: 0.75rem;
     color: var(--text-primary);
     overflow: hidden;
     white-space: nowrap;
   }
 
-  .feature-badge .material-symbols-outlined {
-    font-size: 13.5px;
+  .feature-badge .material-symbols-outlined,
+  .feature-badge :global(.airship-icon) {
     color: var(--accent-sage);
     flex-shrink: 0;
   }
@@ -413,85 +426,85 @@
   }
 
   .landform-hint {
-    height: 22px;
+    height: 1.75rem;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 0.25rem;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 0.75rem;
     white-space: nowrap;
   }
 
   .landform-hint .material-symbols-outlined {
-    font-size: 13.5px;
     color: var(--text-muted);
   }
 
   .settlement-card {
+    margin-top: 0.5rem;
     border-top: 1px solid var(--border-subtle);
-    padding-top: 7px;
+    padding-top: 0.5rem;
     display: grid;
-    gap: 5px;
+    gap: 0.5rem;
   }
 
   .settlement-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .settlement-title-group {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 0.5rem;
     flex-wrap: wrap;
   }
 
   .city-icon {
     color: var(--accent-brass);
-    font-size: 15px;
   }
 
   .settlement-name {
     font-family: var(--font-display);
-    font-size: 14.5px;
+    font-size: 1rem;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
   .tier-pill {
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 0.75rem;
+    font-weight: 400;
     color: var(--accent-brass);
     background: rgba(212, 180, 117, 0.14);
     border: 1px solid rgba(212, 180, 117, 0.35);
-    border-radius: 999px;
-    padding: 0.5px 6px;
+    border-radius: 99rem;
+    padding: 0 0.5rem;
   }
 
   .pop-label {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .settlement-polity,
   .form-line {
-    font-size: 11px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
   }
 
   .wealth-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .wealth-bar {
     flex: 1;
-    height: 5px;
-    border-radius: 999px;
+    height: 0.5rem;
+    border-radius: 99rem;
     overflow: hidden;
     display: flex;
     background: var(--panel-inset);
@@ -515,20 +528,20 @@
   }
 
   .prosperity-text {
-    font-size: 10.5px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .compact-group {
-    font-size: 11px;
+    font-size: 0.75rem;
     color: var(--text-secondary);
     display: grid;
-    gap: 3px;
+    gap: 0.25rem;
   }
 
   .group-label {
-    font-weight: 600;
+    font-weight: 400;
     color: var(--text-primary);
   }
 
@@ -539,7 +552,7 @@
   .inst-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .inst-chip {
@@ -547,8 +560,8 @@
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 4px;
-    padding: 1px 6px;
-    font-size: 10.5px;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.75rem;
   }
 
   .more-chip {
@@ -556,10 +569,10 @@
   }
 
   .loading-telemetry {
-    min-height: 71px;
+    padding: 1.75rem 0;
     display: flex;
     align-items: center;
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: 0.75rem;
   }
 </style>

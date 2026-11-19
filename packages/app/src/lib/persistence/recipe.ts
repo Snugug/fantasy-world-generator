@@ -39,6 +39,7 @@ export function generateRequestFor(s: WorldSettings): GenerateRequest {
       targetCellCount: s.targetCellCount,
       polityCount: s.polityCount,
       settlementCount: s.settlementCount,
+      transportTech: { ...s.transportTech },
     },
   };
 }

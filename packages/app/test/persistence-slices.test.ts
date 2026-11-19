@@ -7,17 +7,22 @@ import {
   isViewCamera,
   isViewStyle,
   isWorldSettings,
+  isTravelSpeeds,
   applyStyleOverrides,
   perfStageTimingsSlice,
   uiPanelsSlice,
+  uiPanelsSliceDef,
+  uiTravelSpeedsSlice,
   uiUnitsSlice,
   viewCameraSlice,
   viewStyleSlice,
   worldFingerprint,
   worldSettingsSlice,
   worldSettingsSliceDef,
+  ATLAS_TABS,
   type WorldSettings,
 } from '../src/lib/persistence/slices/index';
+import { DEFAULT_TRAVEL_SPEEDS_KMH } from '../src/lib/studioHelpers';
 import { MemoryBackend, SliceRegistry } from '../src/lib/persistence/index';
 
 type Case = [name: string, patch: Record<string, unknown>];
@@ -51,7 +56,6 @@ table(
     ['seed negative', { seed: -1 }],
     ['seed above uint32', { seed: 0x1_0000_0000 }],
     ['seed fractional', { seed: 1.5 }],
-    ['seedLocked non-boolean', { seedLocked: 1 }],
     ['unknown template', { template: 'nope' }],
     ['unknown format', { formatId: '7:3' }],
     ['unknown orientation', { orientation: 'diagonal' }],
@@ -72,6 +76,8 @@ table(
     ['settlementCount zero', { settlementCount: 0 }],
     ['settlementCount fractional', { settlementCount: 2.5 }],
     ['settlementCount unknown string', { settlementCount: 'many' }],
+    ['transportTech missing', { transportTech: undefined }],
+    ['transportTech non-boolean', { transportTech: { rail: 1, airship: true, teleportation: true } }],
   ],
 );
 
@@ -98,14 +104,42 @@ describe('world.settings extras', () => {
     expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 'auto' })).toBe(true);
     expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 120 })).toBe(true);
   });
-  it('migrates v1 settings to auto settlements and keeps everything else', async () => {
+  const allTech = { rail: true, airship: true, teleportation: true, railTunnels: true, railMaturity: 0.5 };
+  const withoutTech = (): Record<string, unknown> => {
+    const { transportTech: _omit, ...rest } = worldSettingsSlice.value;
+    return rest;
+  };
+  it('migrates v1 settings to auto settlements and default transport tech, stripping legacy seedLocked', async () => {
     const backend = new MemoryBackend();
-    const v1 = { ...worldSettingsSlice.value, seed: 77, polityCount: 5, settlementCount: 80 };
-    backend.records.set('world.settings', { version: 1, savedAt: 1, value: v1 });
+    const v1Base = { ...withoutTech(), seed: 77, polityCount: 5, settlementCount: 80 };
+    backend.records.set('world.settings', {
+      version: 1,
+      savedAt: 1,
+      value: { ...v1Base, seedLocked: true },
+    });
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
-    expect(slice.value).toEqual({ ...v1, settlementCount: 'auto' });
+    expect(slice.value).toEqual({ ...v1Base, settlementCount: 'auto', transportTech: allTech });
+    expect('seedLocked' in slice.value).toBe(false);
+  });
+  it('migrates v2 settings to default transport tech, stripping legacy seedLocked', async () => {
+    const backend = new MemoryBackend();
+    const v2Base = { ...withoutTech(), seed: 91, polityCount: 4, settlementCount: 120 };
+    backend.records.set('world.settings', {
+      version: 2,
+      savedAt: 1,
+      value: { ...v2Base, seedLocked: true },
+    });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldSettingsSliceDef);
+    await reg.hydrate();
+    expect(worldSettingsSliceDef.version).toBe(3);
+    expect(slice.value).toEqual({ ...v2Base, transportTech: allTech });
+    expect('seedLocked' in slice.value).toBe(false);
+  });
+  it('defaults transport tech to all enabled', () => {
+    expect(worldSettingsSlice.value.transportTech).toEqual(allTech);
   });
   it('drops an invalid v1 record to defaults', async () => {
     const backend = new MemoryBackend();
@@ -134,12 +168,12 @@ describe('worldFingerprint', () => {
     targetCellCount: { targetCellCount: 5000 },
     polityCount: { polityCount: 3 },
     settlementCount: { settlementCount: 5 },
+    transportTech: { transportTech: { ...base.transportTech, rail: !base.transportTech.rail } },
   };
   it.each(Object.entries(changes))('differs when %s changes', (_k, patch) => {
     expect(worldFingerprint({ ...base, ...patch })).not.toBe(worldFingerprint(base));
   });
-  it('ignores seedLocked and orientation', () => {
-    expect(worldFingerprint({ ...base, seedLocked: true })).toBe(worldFingerprint(base));
+  it('ignores orientation', () => {
     expect(worldFingerprint({ ...base, orientation: 'portrait' })).toBe(worldFingerprint(base));
   });
 });
@@ -181,6 +215,7 @@ table(
     ['layersExpanded non-boolean', { layersExpanded: 0 }],
     ['biomeGuideOpen non-boolean', { biomeGuideOpen: null }],
     ['templatePickerOpen non-boolean', { templatePickerOpen: 'x' }],
+    ['unknown atlasTab', { atlasTab: 'politics' }],
   ],
 );
 
@@ -189,6 +224,36 @@ describe('ui.panels extras', () => {
     for (const atlasExpanded of [true, false, null]) {
       expect(isUiPanels({ ...uiPanelsSlice.value, atlasExpanded })).toBe(true);
     }
+  });
+  it('defaults to the geography tab and accepts every atlas tab', () => {
+    expect(uiPanelsSlice.value.atlasTab).toBe('geography');
+    expect(ATLAS_TABS).toEqual(['geography', 'realms', 'units']);
+    for (const atlasTab of ATLAS_TABS) {
+      expect(isUiPanels({ ...uiPanelsSlice.value, atlasTab })).toBe(true);
+    }
+  });
+  it('migrates a v1 record to the geography tab, keeping everything else', async () => {
+    const backend = new MemoryBackend();
+    const v1 = { atlasExpanded: false, layersExpanded: true, biomeGuideOpen: false, templatePickerOpen: false };
+    backend.records.set('ui.panels', { version: 1, savedAt: 1, value: v1 });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(uiPanelsSliceDef);
+    await reg.hydrate();
+    expect(uiPanelsSliceDef.version).toBe(2);
+    expect(slice.value).toEqual({ ...v1, atlasTab: 'geography' });
+  });
+});
+
+table('ui.travelSpeeds', isTravelSpeeds, () => uiTravelSpeedsSlice.value, [
+  ['sea zero', { sea: 0 }],
+  ['rail too fast', { rail: 5000 }],
+  ['airship NaN', { airship: Number.NaN }],
+  ['missing trail', { trail: undefined }],
+]);
+
+describe('ui.travelSpeeds extras', () => {
+  it('defaults to the default travel speeds', () => {
+    expect(uiTravelSpeedsSlice.value).toEqual(DEFAULT_TRAVEL_SPEEDS_KMH);
   });
 });
 

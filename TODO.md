@@ -73,7 +73,8 @@ flowchart TD
     T1D["Wave 1 Track 1D [COMPLETED]<br/>Culture Spread & Auto Burgs (§10.1, §10.3)"]
     T2A["Wave 2 Track 2A [PARALLEL]<br/>Raw+Mfg Demand/Trade Economy & Tech (§10.6, §10.7)"]
     T2B["Wave 2 Track 2B [PARALLEL]<br/>Religions & Route Spread (§10.5)"]
-    T2C["Wave 2 Track 2C [PARALLEL]<br/>Atlas, Layer & Inspector UI (§10.1-10.3, §10.7)"]
+    T2C["Wave 2 Track 2C [COMPLETED]<br/>Tabbed Atlas, Realms & Units UI (§10.1, §10.7)"]
+    T2D["Wave 2 Track 2D [DEFERRED]<br/>Inspector Telemetry, Polity Edits, Per-Country Tech"]
     W3["Wave 3 [SEQUENTIAL - Gate]<br/>Pipeline Wiring & §10.11 Verification"]
     W4G["Wave 4 Gate [SEQUENTIAL]<br/>Core POI & CoatOfArms Schema Seam"]
     T4A["Wave 4 Track 4A [PARALLEL]<br/>Procedural POIs (§10.8)"]
@@ -85,6 +86,7 @@ flowchart TD
     T1B --> T2A & T2C
     T1C --> T2C
     T1D --> T2A & T2B & T2C
+    T2A & T2B & T2C --> T2D
     T2A & T2B & T2C --> W3
     W3 --> W4G
     W4G --> T4A & T4B
@@ -207,13 +209,23 @@ flowchart TD
 - [ ] Generate `Religion` entities (`polytheism`, `monotheism`, `dualism`, `pantheism`, `non-theism`, `isCult`), founding holy centers, `expansionism`, and Namebase-derived supreme/lesser deities.
 - [ ] Compute per-settlement `religionShares` summing to `1.0` weighted by polity state religion, local culture, trade contact (`Route.traffic`), pilgrimage affinity, and FMG-calibrated route costs (`road ≈ 1`, `sea route ≈ 50`, `open sea ≈ 500`), including selective recomputation from edited polity/culture pins.
 
-#### Track 2C: `[PARALLEL — Wave 2, Track 2C]` World Atlas Controls, Split Label Toggles, Country Culture/Religion Hooks & Inspector UI (§10.1, §10.2, §10.3, §10.7)
+#### Track 2C: `[PARALLEL — Wave 2, Track 2C]` Tabbed World Atlas, Realm Controls & Units Tab (§10.1, §10.7)
 - **Depends on:** Wave 0 + Tracks 1C, 1D
-- **File ownership (exclusive):** [GeneratorPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/GeneratorPanel.svelte), [StyleAndLayersPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/StyleAndLayersPanel.svelte), [FeatureInspector.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/FeatureInspector.svelte), [studioHelpers.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/studioHelpers.ts), [worldStore.svelte.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/worldStore.svelte.ts), [protocol.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/worker/protocol.ts), [studio-helpers.test.ts](file:///home/snugug/Development/fantasy-maps/packages/app/test/studio-helpers.test.ts)
-- [ ] Expose **Number of states** (`polityCount`), **Number of burgs** (`settlementCount`, defaulting to **Auto** with manual override), and **World Transport Technology** toggles (`Rail`, `Airships`, `Teleportation Circles`) in `GeneratorPanel.svelte`, persisted via the IndexedDB `world.settings` slice (`packages/app/src/lib/persistence/slices/world-settings.ts`; `settlementCount: number | 'auto'` is already supported — new fields such as `transportTech` need a slice version bump + `migrate`, and a `world.recipe` version bump).
-- [ ] Remove the `"N realms · N settlements · N rivers"` summary line from both expanded and collapsed `World Atlas` (updating `world-summary` assertions later in Wave 3).
-- [ ] Replace combined label toggle with independent **Country Labels** and **City Labels** layer toggles in `StyleAndLayersPanel.svelte` (keeping style layer toggles separate from world-level transport tech existence).
-- [ ] Update `FeatureInspector.svelte` & Worker protocol to display settlement derived `computeSettlementTechLevel(settlement.institutions)`, local `Culture` & `ArchitecturalStyle`, `religionShares` composition, and trade `surplusDeficit`/`tradeThroughput`; add polity edit controls for dominant culture `architecturalStyle`, name stems, and `stateReligionId` triggering downstream spread regeneration while respecting pins.
+- **Spec:** [2026-11-17-atlas-tabs-design.md](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-17-atlas-tabs-design.md) — merged to `main` (branch `feat/wave-2c-atlas-ui`)
+- **File ownership (exclusive):** [GeneratorPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/GeneratorPanel.svelte), `packages/app/src/lib/components/atlas/*` (new), [StyleAndLayersPanel.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/StyleAndLayersPanel.svelte), [studioHelpers.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/studioHelpers.ts), [worldStore.svelte.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/worldStore.svelte.ts), `packages/app/src/lib/persistence/slices/*`, [studio-helpers.test.ts](file:///home/snugug/Development/fantasy-maps/packages/app/test/studio-helpers.test.ts), [app.spec.ts](file:///home/snugug/Development/fantasy-maps/packages/app/e2e/app.spec.ts)
+- [x] Split the World Atlas into accessible **Geography · Realms · Units** tabs (active tab persisted in `ui.panels` v2); Geography holds Seed/lock/New Map, template, dimensions, map width, latitude band and regime.
+- [x] Realms tab: **Number of states** (`polityCount`), **Burgs** (`settlementCount`, **Auto** with manual override), and world-level **Transport Technology** toggles (`Rail`, `Airships`, `Teleportation Circles`); `world.settings` v3 (+`transportTech`, with `migrate`) and `world.recipe` v3 (migrating `base`).
+- [x] Units tab: move distance & temperature units out of `StyleAndLayersPanel.svelte`; add editable per-mode **travel speeds** (sea, river, trail, unpaved, paved, rail, airship) in km/h or mph, stored in a new `ui.travelSpeeds` slice (not consumed yet).
+- [x] Remove the `"N realms · N settlements · N rivers"` summary text from both expanded and collapsed `World Atlas` (keeping the hidden `world-summary` data element) and update E2E assertions.
+- [x] ~~Replace combined label toggle with independent **Country Labels** and **City Labels** layer toggles~~ — already delivered by Track 1C.
+
+#### Track 2D: `[DEFERRED — after 2A/2B]` Feature Inspector Telemetry, Polity Editing, Per-Country Tech & Travel Speed Usage (§10.3, §10.5–10.7)
+- **Depends on:** Tracks 2A, 2B, 2C
+- **File ownership:** [FeatureInspector.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/FeatureInspector.svelte), [protocol.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/worker/protocol.ts), [world.worker.ts](file:///home/snugug/Development/fantasy-maps/packages/app/src/worker/world.worker.ts) (coordinate with Wave 3), plus core/generator files for per-country tech
+- [ ] Add `cultures` (and later `religions`) to `WorldSummary`; show settlement `computeSettlementTechLevel(settlement.institutions)`, local `Culture` & `ArchitecturalStyle`, `religionShares` composition, and trade `surplusDeficit`/`tradeThroughput` in `FeatureInspector.svelte`.
+- [ ] Polity edit controls for dominant culture `architecturalStyle`, name stems, and `stateReligionId`, triggering downstream spread regeneration while respecting pins.
+- [ ] Per-country transport technology (core `Polity` schema + generator gating in `rail.ts`/`routes.ts`), surfaced in the Atlas Realms tab.
+- [ ] Use `ui.travelSpeeds` (e.g. scale-bar travel time, settlement-to-settlement travel time, route planner).
 
 ---
 

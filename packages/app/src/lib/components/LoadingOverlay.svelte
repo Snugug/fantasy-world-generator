@@ -139,7 +139,7 @@
     background:
       radial-gradient(ellipse at center, rgba(18, 22, 29, 0.55) 0%, rgba(8, 10, 14, 0.88) 75%),
       rgba(10, 13, 18, 0.5);
-    backdrop-filter: blur(3px);
+    backdrop-filter: blur(0.25rem);
   }
 
   .loading-anchor {
@@ -147,7 +147,8 @@
     z-index: 101;
     left: 50%;
     transform: translateX(-50%);
-    width: min(380px, calc(100vw - 32px));
+    width: 24rem;
+    max-width: calc(100% - 2rem);
     pointer-events: none;
   }
 
@@ -157,19 +158,20 @@
   }
 
   .loading-anchor.compact {
-    top: 12px;
-    width: min(320px, calc(100vw - 32px));
+    top: 0.75rem;
+    width: 20rem;
+    max-width: calc(100% - 2rem);
   }
 
   .loading-card {
     pointer-events: auto;
     position: relative;
     display: grid;
-    gap: 14px;
-    padding: 20px 22px 18px;
+    gap: 1rem;
+    padding: 1.25rem 1.5rem;
     border-color: rgba(212, 180, 117, 0.42);
     box-shadow:
-      0 18px 48px rgba(3, 5, 9, 0.62),
+      0 1rem 3rem rgba(3, 5, 9, 0.62),
       inset 0 0 0 1px rgba(212, 180, 117, 0.08);
   }
 
@@ -178,11 +180,11 @@
     content: '';
     position: absolute;
     top: 0;
-    left: 18px;
-    right: 18px;
-    height: 2px;
-    border-radius: 0 0 2px 2px;
-    background: linear-gradient(90deg, transparent, var(--accent-brass), transparent);
+    left: 1rem;
+    right: 1rem;
+    height: 0;
+    border-top: 2px solid transparent;
+    border-image: linear-gradient(90deg, transparent, var(--accent-brass), transparent) 1;
     opacity: 0.8;
   }
 
@@ -191,48 +193,47 @@
   }
 
   .loading-card.has-error::before {
-    background: linear-gradient(90deg, transparent, var(--danger-border), transparent);
+    border-image: linear-gradient(90deg, transparent, var(--danger-border), transparent) 1;
   }
 
   .compact .loading-card {
-    gap: 10px;
-    padding: 14px 16px 12px;
+    gap: 0.75rem;
+    padding: 1rem;
   }
 
   .loading-head {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 0.75rem;
   }
 
   .head-text {
     min-width: 0;
     display: grid;
-    gap: 3px;
+    gap: 0.25rem;
   }
 
   .loading-title {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 21px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    font-size: 1.25rem;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
   .compact .loading-title {
-    font-size: 16px;
+    font-size: 1rem;
   }
 
   .current-stage {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 0.75rem;
     color: var(--accent-brass);
   }
 
   .error-message {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 0.75rem;
     color: var(--danger-text);
     overflow-wrap: anywhere;
   }
@@ -240,15 +241,15 @@
   .spinner {
     position: relative;
     flex-shrink: 0;
-    width: 44px;
-    height: 44px;
+    width: 2.75rem;
+    height: 2.75rem;
     display: grid;
     place-items: center;
   }
 
   .compact .spinner {
-    width: 32px;
-    height: 32px;
+    width: 2.25rem;
+    height: 2.25rem;
   }
 
   .spinner-ring {
@@ -262,46 +263,48 @@
   }
 
   .spinner-glyph {
-    font-size: 22px;
+    font-size: 1.25rem;
     color: var(--accent-brass);
   }
 
   .compact .spinner-glyph {
-    font-size: 16px;
+    font-size: 1.25rem;
   }
 
   .error-icon {
-    font-size: 36px;
+    font-size: 2.25rem;
+    width: 2.25rem;
+    height: 2.25rem;
     color: var(--danger-border);
   }
 
   .stage-list {
     list-style: none;
     margin: 0;
-    padding: 10px 12px;
+    padding: 0.75rem;
     display: grid;
-    gap: 6px;
+    gap: 0.5rem;
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: 0.5rem;
   }
 
   .compact .stage-list {
-    padding: 8px 10px;
-    gap: 4px;
+    padding: 0.5rem 0.75rem;
+    gap: 0.25rem;
   }
 
   .stage {
     display: flex;
     align-items: center;
-    gap: 9px;
-    font-size: 12.5px;
+    gap: 0.5rem;
+    font-size: 0.75rem;
     color: var(--text-muted);
     transition: color 160ms ease;
   }
 
   .stage-icon {
-    font-size: 16px;
+    font-size: 1.25rem;
   }
 
   .stage.done {
@@ -314,7 +317,7 @@
 
   .stage.current {
     color: var(--text-primary);
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .stage.current .stage-icon {
@@ -325,42 +328,41 @@
   .progress-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: 12px;
+    gap: 0.75rem;
+    font-size: 0.75rem;
   }
 
   .progress-bar {
     flex: 1;
     min-width: 0;
-    height: 8px;
+    height: 0.5rem;
     appearance: none;
     -webkit-appearance: none;
     border: 1px solid var(--border-strong);
-    border-radius: 999px;
+    border-radius: 99rem;
     background: var(--panel-inset);
     overflow: hidden;
   }
 
   .progress-bar::-webkit-progress-bar {
     background: var(--panel-inset);
-    border-radius: 999px;
+    border-radius: 99rem;
   }
 
   .progress-bar::-webkit-progress-value {
     background: linear-gradient(90deg, #a98a52, var(--accent-brass) 60%, var(--accent-brass-strong));
-    border-radius: 999px;
-    transition: width 120ms linear;
+    border-radius: 99rem;
   }
 
   .progress-bar::-moz-progress-bar {
     background: linear-gradient(90deg, #a98a52, var(--accent-brass) 60%, var(--accent-brass-strong));
-    border-radius: 999px;
+    border-radius: 99rem;
   }
 
   .percent {
-    min-width: 3.2ch;
+    min-width: 2.5rem;
     text-align: right;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
@@ -372,18 +374,18 @@
   .error-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .retry-btn,
   .ghost-btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 14px;
-    border-radius: 7px;
-    font-size: 12.5px;
-    font-weight: 600;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
     cursor: pointer;
   }
 
@@ -418,10 +420,6 @@
     .spinner-ring,
     .stage.current .stage-icon {
       animation: none;
-    }
-
-    .progress-bar::-webkit-progress-value {
-      transition: none;
     }
   }
 </style>

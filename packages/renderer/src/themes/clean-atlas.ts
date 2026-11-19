@@ -6,7 +6,7 @@ import { HYPSOMETRIC_RELIEF_STYLE } from './hypsometric-relief.js';
 
 export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
   id: 'clean-atlas',
-  name: 'Political Atlas',
+  name: 'Political',
   backgroundColor: [0.082, 0.098, 0.125, 1.0],
   globals: {
     u_sunDir: [-0.62, -0.58],
@@ -104,13 +104,15 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       primitive: 'line',
       stencilMode: 'test-mask',
       visible: true,
-      opacity: 0.85,
+      opacity: 0.92,
       uniforms: {
-        u_lineWidthPx: 1.8,
+        u_lineWidthPx: 3.4,
         u_taperByScalarA: 0,
         u_routeMode: 0,
-        u_strokeColor: [0.42, 0.18, 0.2, 0.88],
-        u_dashPeriod: 20,
+        u_borderMode: 1,
+        u_strokeColor: [0.28, 0.16, 0.22, 0.94],
+        u_accentColor: [0.97, 0.96, 0.93, 0.42],
+        u_dashPeriod: 0,
       },
     },
     {

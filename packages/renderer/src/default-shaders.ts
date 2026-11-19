@@ -344,6 +344,7 @@ layout(location = 3) in vec4 a_meta;
 uniform float u_lineWidthPx;
 uniform float u_taperByScalarA;
 uniform float u_routeMode;
+uniform float u_borderMode;
 out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
@@ -354,6 +355,7 @@ void main() {
   float visibility = 1.0;
   float cat = a_meta.y;
 
+  bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
@@ -364,6 +366,9 @@ void main() {
     float baseRiverPx = u_lineWidthPx * clamp(0.22 + 0.30 * pow(q, 0.42), 0.30, 5.6);
     float riverZoom = pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0));
     desiredWidthPx = baseRiverPx * riverZoom;
+  } else if (isBorder) {
+    float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
+    desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
     // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
@@ -411,6 +416,7 @@ uniform vec4 u_seaStrokeColor;
 uniform vec4 u_accentColor;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
+uniform float u_borderMode;
 in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
@@ -426,13 +432,29 @@ void main() {
   float halfW = max(v_lineMetrics.y, 1.5);
   float aaY = clamp(0.65 / halfW, 0.03, 0.10);
 
+  bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
 
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
-  if (isRail && v_tunnel.x > 0.5) {
+  if (isBorder) {
+    // Continuous muted ink boundary with a subtle feathered ambient halo (no dashes or striping)
+    float coreMask = 1.0 - smoothstep(0.38 - aaY, 0.38 + aaY, absY);
+    float haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.6);
+    vec3 haloRgb = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.97, 0.96, 0.93);
+    float haloBaseA = u_accentColor.a > 0.001 ? u_accentColor.a : 0.44;
+
+    float coreA = u_strokeColor.a * coreMask;
+    float haloA = haloBaseA * haloFalloff * (1.0 - coreMask);
+    float outA = coreA + haloA;
+    if (outA < 0.01) discard;
+
+    stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / outA;
+    stroke.a = outA;
+    aa = 1.0;
+  } else if (isRail && v_tunnel.x > 0.5) {
     // Railway tunnel: the track continues as a lighter dashed line through the hill, with a
     // solid tick across the line at each portal (code = 1 + start portal + 2 * end portal).
     // The vertex shader widens tunnel quads 1.8x, so absY 0.34 is the open track's half width.

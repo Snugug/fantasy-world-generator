@@ -5,6 +5,7 @@ import {
   lonLatToMercatorNormalized,
   type Biome,
   type Settlement,
+  type TransportTechParams,
 } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
 
@@ -200,7 +201,7 @@ export interface CartographicOverlayDef {
 export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   {
     id: 'polities',
-    label: 'Political Realms',
+    label: 'Realms',
     inputId: 'overlay-toggle-polities',
     inputName: 'overlayPolities',
     testId: 'overlay-toggle-polities',
@@ -208,7 +209,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   },
   {
     id: 'borders',
-    label: 'Realm Borders',
+    label: 'Borders',
     inputId: 'overlay-toggle-borders',
     inputName: 'overlayBorders',
     testId: 'overlay-toggle-borders',
@@ -224,7 +225,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   },
   {
     id: 'terrain',
-    label: 'Relief Shading',
+    label: 'Relief',
     inputId: 'overlay-toggle-terrain',
     inputName: 'overlayTerrain',
     testId: 'overlay-toggle-terrain',
@@ -232,7 +233,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   },
   {
     id: 'routes',
-    label: 'Roads & Sea Lanes',
+    label: 'Routes',
     inputId: 'overlay-toggle-routes',
     inputName: 'overlayRoutes',
     testId: 'overlay-toggle-routes',
@@ -256,7 +257,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   },
   {
     id: 'trains',
-    label: 'Trains & Railways',
+    label: 'Rail',
     inputId: 'overlay-toggle-trains',
     inputName: 'overlayTrains',
     testId: 'overlay-toggle-trains',
@@ -264,7 +265,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   },
   {
     id: 'airships',
-    label: 'Airship Skyways',
+    label: 'Airships',
     inputId: 'overlay-toggle-airships',
     inputName: 'overlayAirships',
     testId: 'overlay-toggle-airships',
@@ -272,13 +273,59 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   },
   {
     id: 'teleportation',
-    label: 'Teleportation Circles',
+    label: 'Teleportation',
     inputId: 'overlay-toggle-teleportation',
     inputName: 'overlayTeleportation',
     testId: 'overlay-toggle-teleportation',
     layerIds: ['teleportation'],
   },
 ] as const;
+
+export const OVERLAY_TRANSPORT_TECH_KEY: Partial<
+  Record<CartographicOverlayId, keyof TransportTechParams>
+> = {
+  trains: 'rail',
+  airships: 'airship',
+  teleportation: 'teleportation',
+};
+
+export function getVisibleOverlays(
+  transportTech: TransportTechParams,
+): readonly CartographicOverlayDef[] {
+  return CARTOGRAPHIC_OVERLAYS.filter((o) => {
+    const key = OVERLAY_TRANSPORT_TECH_KEY[o.id];
+    return key === undefined || transportTech[key];
+  });
+}
+
+/** The on/off switches of transport tech (rail maturity and tunnels are settings, not switches). */
+type TransportTechSwitch = 'rail' | 'airship' | 'teleportation';
+
+export const LAYER_TRANSPORT_TECH_KEY: Partial<Record<string, TransportTechSwitch>> = {
+  rails: 'rail',
+  airships: 'airship',
+  teleportation: 'teleportation',
+};
+
+export function effectiveLayerVisibility(
+  layerId: string,
+  styleVisible: boolean,
+  transportTech: TransportTechParams,
+): boolean {
+  const key = LAYER_TRANSPORT_TECH_KEY[layerId];
+  return (key === undefined || transportTech[key]) && styleVisible;
+}
+
+export function applyTransportTechToStyle(
+  style: MapStyleSpec,
+  transportTech: TransportTechParams,
+): MapStyleSpec {
+  const cloned = structuredClone(style);
+  for (const layer of cloned.layers) {
+    layer.visible = effectiveLayerVisibility(layer.id, layer.visible !== false, transportTech);
+  }
+  return cloned;
+}
 
 export function isOverlayChecked(style: MapStyleSpec, overlayId: string): boolean {
   const def = CARTOGRAPHIC_OVERLAYS.find((o) => o.id === overlayId);
@@ -466,4 +513,93 @@ export function styleUsesTimeUniform(style: MapStyleSpec): boolean {
     if (TIME_UNIFORM_RE.test(pass.fragmentShader)) return true;
   }
   return false;
+}
+
+export const TRAVEL_MODES = [
+  'sea',
+  'river',
+  'trail',
+  'unpaved-road',
+  'paved-road',
+  'rail',
+  'airship',
+] as const;
+export type TravelMode = (typeof TRAVEL_MODES)[number];
+export type TravelSpeedsKmh = Record<TravelMode, number>;
+
+export const TRAVEL_MODE_TRANSPORT_TECH_KEY: Partial<
+  Record<TravelMode, keyof TransportTechParams>
+> = {
+  rail: 'rail',
+  airship: 'airship',
+};
+
+export function getVisibleTravelModes(
+  transportTech: TransportTechParams,
+): readonly TravelMode[] {
+  return TRAVEL_MODES.filter((m) => {
+    const key = TRAVEL_MODE_TRANSPORT_TECH_KEY[m];
+    return key === undefined || transportTech[key];
+  });
+}
+
+export const TRAVEL_MODE_LABELS: Record<TravelMode, string> = {
+  sea: 'Sea',
+  river: 'River',
+  trail: 'Trail',
+  'unpaved-road': 'Unpaved',
+  'paved-road': 'Paved',
+  rail: 'Rail',
+  airship: 'Airship',
+};
+
+export const DEFAULT_TRAVEL_SPEEDS_KMH: Readonly<TravelSpeedsKmh> = Object.freeze({
+  sea: 9,
+  river: 6,
+  trail: 4,
+  'unpaved-road': 5,
+  'paved-road': 7,
+  rail: 60,
+  airship: 90,
+});
+
+export const MIN_TRAVEL_SPEED_KMH = 1;
+export const MAX_TRAVEL_SPEED_KMH = 2000;
+export const KM_PER_MILE = 1.609344;
+
+export function kmhToDisplay(kmh: number, unit: DistanceUnit): number {
+  const v = unit === 'imperial' ? kmh / KM_PER_MILE : kmh;
+  return Math.max(1, Math.round(v));
+}
+
+export function displayToKmh(value: number, unit: DistanceUnit): number {
+  return unit === 'imperial' ? value * KM_PER_MILE : value;
+}
+
+export function formatSpeedUnit(unit: DistanceUnit): 'km/h' | 'mph' {
+  return unit === 'imperial' ? 'mph' : 'km/h';
+}
+
+/**
+ * Parse a travel-speed draft typed in the given display unit, rounding to the
+ * nearest integer speed. Returns km/h, or null when the draft is not a finite
+ * number, rounds below 1, or falls outside [MIN_TRAVEL_SPEED_KMH, MAX_TRAVEL_SPEED_KMH]
+ * after conversion (spec §4: invalid input reverts rather than clamping).
+ */
+export function parseSpeedDraft(draft: string, unit: DistanceUnit): number | null {
+  const t = draft.trim();
+  if (t === '') return null;
+  const v = Number(t);
+  if (!Number.isFinite(v)) return null;
+  const rounded = Math.round(v);
+  if (rounded < 1) return null;
+  const kmh = displayToKmh(rounded, unit);
+  return kmh >= MIN_TRAVEL_SPEED_KMH && kmh <= MAX_TRAVEL_SPEED_KMH ? kmh : null;
+}
+
+export function parseCountDraft(draft: string, min: number, max: number): number | null {
+  const t = draft.trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return n >= min && n <= max ? n : null;
 }

@@ -3,6 +3,7 @@ import {
   CLIMATE_BAND_IDS,
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
+  DEFAULT_TRANSPORT_TECH,
   MAP_FORMAT_IDS,
   MAP_ORIENTATIONS,
   MAX_MAP_WIDTH_KM,
@@ -12,12 +13,12 @@ import {
   type MapFormatId,
   type MapOrientation,
   type SettlementCountParam,
+  type TransportTechParams,
 } from '@fantasy-maps/core';
 import { defineSlice, type SliceDefinition } from '../registry';
 
 export interface WorldSettings {
   seed: number;
-  seedLocked: boolean;
   template: LandmassTemplate;
   formatId: MapFormatId;
   orientation: MapOrientation;
@@ -28,6 +29,7 @@ export interface WorldSettings {
   targetCellCount: number;
   polityCount: number;
   settlementCount: SettlementCountParam;
+  transportTech: TransportTechParams;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -35,11 +37,15 @@ const isInt = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 const isPositiveInt = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+const isTransportTech = (v: unknown): v is TransportTechParams =>
+  isObject(v) &&
+  typeof v.rail === 'boolean' &&
+  typeof v.airship === 'boolean' &&
+  typeof v.teleportation === 'boolean';
 
 export function isWorldSettings(v: unknown): v is WorldSettings {
   if (!isObject(v)) return false;
   if (!isInt(v.seed, 0, 0xffffffff)) return false;
-  if (typeof v.seedLocked !== 'boolean') return false;
   if (!(CANONICAL_LANDMASS_TEMPLATES as readonly unknown[]).includes(v.template)) return false;
   if (!(MAP_FORMAT_IDS as readonly unknown[]).includes(v.formatId)) return false;
   if (!(MAP_ORIENTATIONS as readonly unknown[]).includes(v.orientation)) return false;
@@ -63,25 +69,28 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
     return false;
   }
   if (!isInt(v.targetCellCount, 1000, 200_000)) return false;
+  if (!isTransportTech(v.transportTech)) return false;
   return isPositiveInt(v.polityCount) && (v.settlementCount === 'auto' || isPositiveInt(v.settlementCount));
 }
 
 /**
- * v1 stored a numeric settlementCount that could only ever be the old fixed default (80); the
+ * v2: v1 stored a numeric settlementCount that could only ever be the old fixed default (80); the
  * generator now defaults to 'auto', so v1 records keep every other field and switch to 'auto'.
+ * v3: added transportTech; v1 and v2 records gain the default (everything enabled).
  */
 function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettings | undefined {
-  if (fromVersion !== 1 || typeof stored !== 'object' || stored === null) return undefined;
-  const next = { ...(stored as Record<string, unknown>), settlementCount: 'auto' };
+  if (!isObject(stored) || (fromVersion !== 1 && fromVersion !== 2)) return undefined;
+  const { seedLocked: _omitSeedLocked, ...rest } = stored;
+  const next: Record<string, unknown> = { ...rest, transportTech: { ...DEFAULT_TRANSPORT_TECH } };
+  if (fromVersion === 1) next.settlementCount = 'auto';
   return isWorldSettings(next) ? next : undefined;
 }
 
 export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
   key: 'world.settings',
-  version: 2,
+  version: 3,
   defaults: () => ({
     seed: 2026,
-    seedLocked: false,
     template: 'continents',
     formatId: '16:9',
     orientation: 'landscape',
@@ -92,6 +101,7 @@ export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
     targetCellCount: DEFAULT_TARGET_CELL_COUNT,
     polityCount: 8,
     settlementCount: 'auto',
+    transportTech: { ...DEFAULT_TRANSPORT_TECH },
   }),
   migrate: migrateWorldSettings,
   validate: isWorldSettings,
@@ -112,5 +122,8 @@ export function worldFingerprint(s: WorldSettings): string {
     s.targetCellCount,
     s.polityCount,
     s.settlementCount,
+    s.transportTech.rail,
+    s.transportTech.airship,
+    s.transportTech.teleportation,
   ]);
 }

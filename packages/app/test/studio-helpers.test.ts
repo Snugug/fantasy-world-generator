@@ -20,18 +20,33 @@ import {
 import * as studioHelpers from '../src/lib/studioHelpers.js';
 import {
   applyOverlayVisibility,
+  applyTransportTechToStyle,
   CARTOGRAPHIC_OVERLAYS,
   computeScaleBar,
+  DEFAULT_TRAVEL_SPEEDS_KMH,
+  displayToKmh,
+  effectiveLayerVisibility,
   formatElevation,
   formatMapWidth,
   formatPrecipitation,
+  formatSpeedUnit,
   formatTemperature,
+  getVisibleOverlays,
+  getVisibleTravelModes,
   isOverlayChecked,
+  KM_PER_MILE,
+  kmhToDisplay,
   LANDMASS_TEMPLATE_OPTIONS,
+  MAX_TRAVEL_SPEED_KMH,
+  MIN_TRAVEL_SPEED_KMH,
+  parseCountDraft,
+  parseSpeedDraft,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
   styleUsesTimeUniform,
+  TRAVEL_MODE_LABELS,
+  TRAVEL_MODES,
 } from '../src/lib/studioHelpers.js';
 
 function getHypsometricFixture(): MapStyleSpec {
@@ -41,7 +56,7 @@ function getHypsometricFixture(): MapStyleSpec {
   }
   return {
     id: 'hypsometric-relief',
-    name: 'Hypsometric Relief',
+    name: 'Topographic',
     backgroundColor: [0.22, 0.39, 0.62, 1.0],
     layers: [
       { id: 'map-ocean', source: 'map-bounds', primitive: 'polygon', visible: true },
@@ -267,19 +282,19 @@ describe('Cartographic overlays & new transit modes', () => {
 
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'trains')).toMatchObject({
       id: 'trains',
-      label: 'Trains & Railways',
+      label: 'Rail',
       testId: 'overlay-toggle-trains',
       layerIds: ['rails'],
     });
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'airships')).toMatchObject({
       id: 'airships',
-      label: 'Airship Skyways',
+      label: 'Airships',
       testId: 'overlay-toggle-airships',
       layerIds: ['airships'],
     });
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'teleportation')).toMatchObject({
       id: 'teleportation',
-      label: 'Teleportation Circles',
+      label: 'Teleportation',
       testId: 'overlay-toggle-teleportation',
       layerIds: ['teleportation'],
     });
@@ -345,6 +360,41 @@ describe('Cartographic overlays & new transit modes', () => {
     expect(style.layers.find((l) => l.id === 'landmass')?.visible).toBe(true);
     expect(mutated).toContain('landmass');
   });
+
+  it('filters transit overlays and forces disabled transport layers hidden without mutating style', () => {
+    const visible = getVisibleOverlays({ rail: true, airship: false, teleportation: false }).map(
+      (o) => o.id,
+    );
+    expect(visible).toContain('trains');
+    expect(visible).not.toContain('airships');
+    expect(visible).not.toContain('teleportation');
+    expect(visible).toContain('routes');
+
+    const tech = { rail: true, airship: false, teleportation: false };
+    expect(effectiveLayerVisibility('rails', true, tech)).toBe(true);
+    expect(effectiveLayerVisibility('rails', false, tech)).toBe(false);
+    expect(effectiveLayerVisibility('airships', true, tech)).toBe(false);
+    expect(effectiveLayerVisibility('teleportation', true, tech)).toBe(false);
+    expect(effectiveLayerVisibility('routes', true, tech)).toBe(true);
+
+    const style = getStyleWithTransitFixture();
+    applyOverlayVisibility(style, 'trains', true);
+    applyOverlayVisibility(style, 'airships', true);
+    applyOverlayVisibility(style, 'teleportation', true);
+
+    const effective = applyTransportTechToStyle(style, tech);
+    expect(effective.layers.find((l) => l.id === 'rails')?.visible).toBe(true);
+    expect(effective.layers.find((l) => l.id === 'airships')?.visible).toBe(false);
+    expect(effective.layers.find((l) => l.id === 'teleportation')?.visible).toBe(false);
+    // Saved preference on the source style stays intact when re-enabled later.
+    expect(style.layers.find((l) => l.id === 'airships')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'teleportation')?.visible).toBe(true);
+
+    const visibleModes = getVisibleTravelModes(tech);
+    expect(visibleModes).toContain('rail');
+    expect(visibleModes).not.toContain('airship');
+    expect(visibleModes).toContain('sea');
+  });
 });
 
 describe('Time uniform check & canvas settlement projection helpers', () => {
@@ -403,5 +453,96 @@ describe('Time uniform check & canvas settlement projection helpers', () => {
       expect(entry.description.length).toBeGreaterThanOrEqual(40);
       expect(entry.description.length).toBeLessThanOrEqual(140);
     }
+  });
+});
+
+describe('travel speeds', () => {
+  it('lists the seven modes in display order with defaults', () => {
+    expect(TRAVEL_MODES).toEqual([
+      'sea',
+      'river',
+      'trail',
+      'unpaved-road',
+      'paved-road',
+      'rail',
+      'airship',
+    ]);
+    expect(DEFAULT_TRAVEL_SPEEDS_KMH).toEqual({
+      sea: 9,
+      river: 6,
+      trail: 4,
+      'unpaved-road': 5,
+      'paved-road': 7,
+      rail: 60,
+      airship: 90,
+    });
+    expect(TRAVEL_MODE_LABELS).toEqual({
+      sea: 'Sea',
+      river: 'River',
+      trail: 'Trail',
+      'unpaved-road': 'Unpaved',
+      'paved-road': 'Paved',
+      rail: 'Rail',
+      airship: 'Airship',
+    });
+    expect(MIN_TRAVEL_SPEED_KMH).toBe(1);
+    expect(MAX_TRAVEL_SPEED_KMH).toBe(2000);
+    expect(KM_PER_MILE).toBe(1.609344);
+  });
+
+  it('converts km/h to the display unit rounded to nearest integer', () => {
+    expect(kmhToDisplay(60, 'metric')).toBe(60);
+    expect(kmhToDisplay(12.6, 'metric')).toBe(13);
+    expect(kmhToDisplay(60, 'imperial')).toBe(37);
+    expect(kmhToDisplay(1, 'imperial')).toBe(1);
+  });
+
+  it('converts display values back to km/h', () => {
+    expect(displayToKmh(10, 'metric')).toBe(10);
+    expect(displayToKmh(10, 'imperial')).toBeCloseTo(16.09344, 5);
+  });
+
+  it('names the speed unit', () => {
+    expect(formatSpeedUnit('metric')).toBe('km/h');
+    expect(formatSpeedUnit('imperial')).toBe('mph');
+  });
+});
+
+describe('parseCountDraft', () => {
+  it.each([
+    ['12', 12],
+    [' 7 ', 7],
+    ['1', 1],
+    ['64', 64],
+  ])('accepts %s', (d, n) => expect(parseCountDraft(d, 1, 64)).toBe(n));
+
+  it.each(['', '0', '65', '2.5', 'abc', '-3'])('rejects %s', (d) =>
+    expect(parseCountDraft(d, 1, 64)).toBeNull(),
+  );
+});
+
+describe('parseSpeedDraft', () => {
+  it.each([
+    ['60', 60],
+    [' 12.6 ', 13],
+    ['1', 1],
+    ['2000', 2000],
+  ])('accepts metric %s', (d, kmh) => expect(parseSpeedDraft(d, 'metric')).toBe(kmh));
+
+  it('converts imperial input to km/h', () => {
+    expect(parseSpeedDraft('100', 'imperial')).toBeCloseTo(160.9344, 6);
+  });
+
+  it.each(['', '   ', 'abc', '0', '-5', '0.4', '2000.6', '99999', 'Infinity', 'NaN'])(
+    'rejects metric %j',
+    (d) => expect(parseSpeedDraft(d, 'metric')).toBeNull(),
+  );
+
+  it('applies the range after rounding and conversion to km/h', () => {
+    // 1300 mph ≈ 2092 km/h → out of range; 1200 mph ≈ 1931 km/h → in range.
+    expect(parseSpeedDraft('1300', 'imperial')).toBeNull();
+    expect(parseSpeedDraft('1200', 'imperial')).toBeCloseTo(1200 * 1.609344, 6);
+    // 0.4 mph rounds to 0 < 1 → rejected.
+    expect(parseSpeedDraft('0.4', 'imperial')).toBeNull();
   });
 });

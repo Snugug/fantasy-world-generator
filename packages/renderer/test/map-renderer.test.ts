@@ -283,13 +283,13 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       BIOMES_CLIMATE_STYLE,
     ]);
     expect(CLEAN_ATLAS_STYLE.id).toBe('clean-atlas');
-    expect(CLEAN_ATLAS_STYLE.name).toBe('Political Atlas');
+    expect(CLEAN_ATLAS_STYLE.name).toBe('Political');
     expect(FANTASY_PARCHMENT_STYLE.id).toBe('fantasy-parchment');
-    expect(FANTASY_PARCHMENT_STYLE.name).toBe('Ancient Parchment');
+    expect(FANTASY_PARCHMENT_STYLE.name).toBe('Parchment');
     expect(HYPSOMETRIC_RELIEF_STYLE.id).toBe('hypsometric-relief');
-    expect(HYPSOMETRIC_RELIEF_STYLE.name).toBe('Hypsometric Relief');
+    expect(HYPSOMETRIC_RELIEF_STYLE.name).toBe('Topographic');
     expect(BIOMES_CLIMATE_STYLE.id).toBe('biomes-climate');
-    expect(BIOMES_CLIMATE_STYLE.name).toBe('Biomes & Climate');
+    expect(BIOMES_CLIMATE_STYLE.name).toBe('Biomes');
 
     // Distinct neutral studio backdrops outside meta.bounds
     expect(CLEAN_ATLAS_STYLE.backgroundColor).toEqual([0.082, 0.098, 0.125, 1.0]);
@@ -340,6 +340,12 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(terrainIdx).toBeGreaterThan(biomesIdx);
       expect(terrainIdx).toBeGreaterThan(politiesIdx);
       expect(lakesIdx).toBeGreaterThan(terrainIdx);
+
+      const bordersLayer = style.layers.find((l) => l.id === 'borders');
+      expect(bordersLayer).toBeDefined();
+      expect(bordersLayer!.uniforms?.u_borderMode).toBe(1);
+      expect(Number(bordersLayer!.uniforms?.u_lineWidthPx)).toBeGreaterThanOrEqual(3.2);
+      expect(bordersLayer!.uniforms?.u_accentColor).toBeDefined();
 
       // Rails, airships, and teleportation line layers appear right after routes, use high-contrast accessible palettes, and are hidden by default
       expect(railsIdx).toBe(routesIdx + 1);
@@ -417,6 +423,8 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
 
     // Default line shaders support zoom-responsive river channels, continuous screen-pixel metrics, railway cross-ties, airship diamonds, and teleportation ring-and-bead chains
     const defaultLine = getDefaultShadersForPrimitive('line');
+    expect(defaultLine.vertex).toContain('u_borderMode');
+    expect(defaultLine.fragment).toContain('u_borderMode');
     expect(defaultLine.vertex).toContain('pxPerTileUnit');
     expect(defaultLine.vertex).toContain('v_lineMetrics');
     expect(defaultLine.vertex).toContain('pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0))');

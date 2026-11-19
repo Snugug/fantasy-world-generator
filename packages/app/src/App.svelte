@@ -30,12 +30,14 @@
       </div>
     </div>
 
-    <div data-testid="top-right-dock" class="top-right-dock">
-      <BiomeInfoPopover {store} />
-    </div>
+    <div class="right-rail">
+      <div data-testid="top-right-dock" class="top-right-dock">
+        <BiomeInfoPopover {store} />
+      </div>
 
-    <div data-testid="bottom-right-dock" class="bottom-right-dock">
-      <StyleAndLayersPanel {store} />
+      <div data-testid="bottom-right-dock" class="bottom-right-dock">
+        <StyleAndLayersPanel {store} />
+      </div>
     </div>
   </div>
 
@@ -45,8 +47,8 @@
 <style>
   .studio-shell {
     position: relative;
-    width: 100vw;
-    height: 100vh;
+    width: 100%;
+    height: 100%;
     overflow: hidden;
   }
 
@@ -57,42 +59,61 @@
 
   .left-rail {
     position: absolute;
-    top: 12px;
-    bottom: 12px;
-    left: 12px;
+    top: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    left: 0.75rem;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 10px;
+    gap: 0.75rem;
     z-index: 20;
     pointer-events: none;
   }
 
   .left-dock {
     min-height: 0;
+    max-width: 100%;
     flex: 0 1 auto;
     overflow-y: auto;
     overflow-x: hidden;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0.5rem;
     pointer-events: auto;
   }
 
   .bottom-left-hud {
+    width: 22.5rem;
+    max-width: 100%;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 0.5rem;
     pointer-events: none;
   }
 
-  .top-right-dock {
+  .right-rail {
     position: absolute;
-    top: 12px;
-    right: 12px;
+    top: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    left: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 0.75rem;
     z-index: 25;
+    pointer-events: none;
+  }
+
+  .top-right-dock,
+  .bottom-right-dock {
+    min-height: 0;
+    max-width: 100%;
+    flex: 0 1 auto;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -100,13 +121,6 @@
   }
 
   .bottom-right-dock {
-    position: absolute;
-    right: 12px;
-    bottom: 12px;
-    z-index: 25;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    pointer-events: none;
+    justify-content: flex-end;
   }
 </style>

@@ -3,7 +3,7 @@ import type { MapStyleSpec } from '../style-spec.js';
 
 export const BIOMES_CLIMATE_STYLE: MapStyleSpec = {
   id: 'biomes-climate',
-  name: 'Biomes & Climate',
+  name: 'Biomes',
   backgroundColor: [0.082, 0.098, 0.125, 1.0],
   globals: { u_sunDir: [-0.62, -0.58] },
   layers: [
@@ -99,13 +99,15 @@ export const BIOMES_CLIMATE_STYLE: MapStyleSpec = {
       primitive: 'line',
       stencilMode: 'test-mask',
       visible: false,
-      opacity: 0.82,
+      opacity: 0.95,
       uniforms: {
-        u_lineWidthPx: 1.8,
+        u_lineWidthPx: 3.4,
         u_taperByScalarA: 0,
         u_routeMode: 0,
-        u_strokeColor: [0.42, 0.18, 0.2, 0.88],
-        u_dashPeriod: 20,
+        u_borderMode: 1,
+        u_strokeColor: [0.2, 0.11, 0.18, 0.96],
+        u_accentColor: [0.96, 0.95, 0.91, 0.56],
+        u_dashPeriod: 0,
       },
     },
     {

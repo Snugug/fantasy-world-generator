@@ -41,7 +41,7 @@ void main() {
 
 export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
   id: 'hypsometric-relief',
-  name: 'Hypsometric Relief',
+  name: 'Topographic',
   backgroundColor: [0.082, 0.098, 0.125, 1.0],
   globals: { u_sunDir: [-0.62, -0.58] },
   layers: [
@@ -146,13 +146,15 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
       primitive: 'line',
       stencilMode: 'test-mask',
       visible: false,
-      opacity: 0.78,
+      opacity: 0.94,
       uniforms: {
-        u_lineWidthPx: 1.7,
+        u_lineWidthPx: 3.4,
         u_taperByScalarA: 0,
         u_routeMode: 0,
-        u_strokeColor: [0.42, 0.18, 0.2, 0.85],
-        u_dashPeriod: 20,
+        u_borderMode: 1,
+        u_strokeColor: [0.24, 0.13, 0.2, 0.95],
+        u_accentColor: [0.97, 0.96, 0.93, 0.54],
+        u_dashPeriod: 0,
       },
     },
     {

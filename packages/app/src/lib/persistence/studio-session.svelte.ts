@@ -4,6 +4,7 @@ import {
   applyStyleOverrides,
   isWorldSettings,
   uiPanelsSlice,
+  uiTravelSpeedsSlice,
   uiUnitsSlice,
   viewStyleSlice,
   worldSettingsSlice,
@@ -14,7 +15,6 @@ import {
 export function worldSettingsOf(store: WorldStudioStore): WorldSettings {
   return {
     seed: store.worldSeed,
-    seedLocked: store.seedLocked,
     template: store.template,
     formatId: store.formatId,
     orientation: store.orientation,
@@ -25,6 +25,7 @@ export function worldSettingsOf(store: WorldStudioStore): WorldSettings {
     targetCellCount: store.targetCellCount,
     polityCount: store.polityCount,
     settlementCount: store.settlementCount,
+    transportTech: { ...store.transportTech },
   };
 }
 
@@ -51,15 +52,26 @@ export function mirrorStudioToSlices(store: WorldStudioStore, atlasViewportDefau
       }
     });
     $effect(() => {
-      const { atlasExpanded, layersExpanded } = store;
+      const { atlasExpanded, layersExpanded, atlasTab } = store;
       const cur = uiPanelsSlice.value;
       const atlas =
         cur.atlasExpanded === null && atlasExpanded === atlasViewportDefault ? null : atlasExpanded;
-      if (cur.atlasExpanded !== atlas || cur.layersExpanded !== layersExpanded) {
+      if (
+        cur.atlasExpanded !== atlas ||
+        cur.layersExpanded !== layersExpanded ||
+        cur.atlasTab !== atlasTab
+      ) {
         uiPanelsSlice.update((p) => {
           p.atlasExpanded = atlas;
           p.layersExpanded = layersExpanded;
+          p.atlasTab = atlasTab;
         });
+      }
+    });
+    $effect(() => {
+      const next = $state.snapshot(store.travelSpeedsKmh);
+      if (JSON.stringify(next) !== JSON.stringify(uiTravelSpeedsSlice.value)) {
+        uiTravelSpeedsSlice.set({ ...next });
       }
     });
   });

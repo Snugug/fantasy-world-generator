@@ -17,15 +17,16 @@
 <div data-testid="scale-hud" class="studio-panel scale-hud tabular">
   <div class="scale-group">
     <span data-testid="scale-bar-label" class="scale-label">{scale.label}</span>
-    <div
-      data-testid="scale-bar-rule"
-      class="scale-rule"
-      style:width="{scale.widthPx}px"
-      aria-hidden="true"
-    >
-      <span class="tick tick-left"></span>
-      <span class="tick tick-mid"></span>
-      <span class="tick tick-right"></span>
+    <div class="scale-rule-slot" aria-hidden="true">
+      <div
+        data-testid="scale-bar-rule"
+        class="scale-rule"
+        style:width="{((scale.widthPx / 120) * 100).toFixed(2)}%"
+      >
+        <span class="tick tick-left"></span>
+        <span class="tick tick-mid"></span>
+        <span class="tick tick-right"></span>
+      </div>
     </div>
   </div>
 
@@ -38,15 +39,15 @@
 
 <style>
   .scale-hud {
-    align-self: flex-start;
+    width: 100%;
     pointer-events: auto;
-    padding: 6px 11px;
+    padding: 0.5rem 0.75rem;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 0.75rem;
     line-height: 1.2;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 0.75rem;
     color: var(--text-primary);
     user-select: none;
   }
@@ -54,19 +55,25 @@
   .scale-group {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .scale-label {
     color: var(--accent-brass);
-    font-weight: 600;
-    min-width: 50px;
+    font-weight: 500;
+    min-width: 3.5rem;
     text-align: right;
+  }
+
+  .scale-rule-slot {
+    width: 7.5rem;
+    display: flex;
+    align-items: flex-end;
   }
 
   .scale-rule {
     position: relative;
-    height: 7px;
+    height: 0.5rem;
     border-bottom: 2px solid var(--text-primary);
     box-sizing: border-box;
   }
@@ -74,35 +81,35 @@
   .tick {
     position: absolute;
     bottom: 0;
-    width: 1.5px;
-    background: var(--text-primary);
+    width: 0;
+    border-left: 1.5px solid var(--text-primary);
   }
 
   .tick-left {
     left: 0;
-    height: 7px;
+    height: 100%;
   }
 
   .tick-mid {
     left: 50%;
     transform: translateX(-50%);
-    height: 4px;
-    background: var(--text-secondary);
+    height: 50%;
+    border-left-color: var(--text-secondary);
   }
 
   .tick-right {
     right: 0;
-    height: 7px;
+    height: 100%;
   }
 
   .divider {
-    width: 1px;
-    height: 13px;
-    background: var(--border-subtle);
+    width: 0;
+    height: 1rem;
+    border-left: 1px solid var(--border-subtle);
   }
 
   .coord-readout {
     color: var(--text-secondary);
-    min-width: 116px;
+    min-width: 7.75rem;
   }
 </style>

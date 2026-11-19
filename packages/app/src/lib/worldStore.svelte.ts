@@ -3,6 +3,7 @@ import {
   CLIMATE_BAND_PRESETS,
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
+  DEFAULT_TRANSPORT_TECH,
   lonLatToMercatorNormalized,
   MAP_ASPECT_PRESETS,
   MAX_MAP_WIDTH_KM,
@@ -16,6 +17,7 @@ import {
   type MapOrientation,
   type SettlementCountParam,
   type TileCoord,
+  type TransportTechParams,
 } from '@fantasy-maps/core';
 import {
   CLEAN_ATLAS_STYLE,
@@ -44,22 +46,31 @@ import { markLoad, measureLoad } from './perf-marks.js';
 import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
+  applyTransportTechToStyle,
+  DEFAULT_TRAVEL_SPEEDS_KMH,
+  effectiveLayerVisibility,
+  MAX_TRAVEL_SPEED_KMH,
+  MIN_TRAVEL_SPEED_KMH,
   pickCanvasInspectableSettlement,
   pickNextWorldSeed,
   projectLonLatToScreen,
   styleUsesTimeUniform,
   type DistanceUnit,
   type TemperatureUnit,
+  type TravelMode,
+  type TravelSpeedsKmh,
 } from './studioHelpers.js';
 import { renderedWorldFingerprint, resolveInitialCamera } from './persistence/camera-restore.js';
 import {
   perfStageTimingsSlice,
   uiPanelsSlice,
+  uiTravelSpeedsSlice,
   uiUnitsSlice,
   viewCameraSlice,
   viewStyleSlice,
   worldRecipeSlice,
   worldSettingsSlice,
+  type AtlasTab,
 } from './persistence/slices/index.js';
 import { replaySteps } from './persistence/replay.js';
 import {
@@ -89,9 +100,9 @@ export class WorldStudioStore {
 
   atlasExpanded = $state(typeof window !== 'undefined' ? window.innerWidth >= 768 : true);
   layersExpanded = $state(false);
+  atlasTab = $state<AtlasTab>('geography');
 
   worldSeed = $state(2026);
-  seedLocked = $state(false);
   template = $state<LandmassTemplate>('continents');
   formatId = $state<MapFormatId>('16:9');
   orientation = $state<MapOrientation>('landscape');
@@ -104,10 +115,12 @@ export class WorldStudioStore {
 
   distanceUnit = $state<DistanceUnit>('metric');
   tempUnit = $state<TemperatureUnit>('celsius');
+  travelSpeedsKmh = $state<TravelSpeedsKmh>({ ...DEFAULT_TRAVEL_SPEEDS_KMH });
 
   targetCellCount = $state(DEFAULT_TARGET_CELL_COUNT);
   polityCount = $state(8);
   settlementCount = $state<SettlementCountParam>('auto');
+  transportTech = $state<TransportTechParams>({ ...DEFAULT_TRANSPORT_TECH });
 
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
@@ -132,7 +145,7 @@ export class WorldStudioStore {
       widthPx: this.viewportWidth,
       heightPx: this.viewportHeight,
     };
-    const safeLeft = this.atlasExpanded ? 344 : 28;
+    const safeLeft = this.atlasExpanded ? 368 : 28;
     const target = pickCanvasInspectableSettlement(this.summary.settlements, cam, safeLeft);
     if (!target) return null;
     return projectLonLatToScreen(target.lon, target.lat, cam);
@@ -193,7 +206,6 @@ export class WorldStudioStore {
 
     const world = worldSettingsSlice.value;
     this.worldSeed = world.seed;
-    this.seedLocked = world.seedLocked;
     this.template = world.template;
     this.formatId = world.formatId;
     this.orientation = world.orientation;
@@ -204,15 +216,18 @@ export class WorldStudioStore {
     this.targetCellCount = world.targetCellCount;
     this.polityCount = world.polityCount;
     this.settlementCount = world.settlementCount;
+    this.transportTech = { ...world.transportTech };
 
     const units = uiUnitsSlice.value;
     this.distanceUnit = units.distanceUnit;
     this.tempUnit = units.tempUnit;
+    this.travelSpeedsKmh = { ...uiTravelSpeedsSlice.value };
 
     const panels = uiPanelsSlice.value;
     this.atlasViewportDefault = window.innerWidth >= 768;
     this.atlasExpanded = panels.atlasExpanded ?? this.atlasViewportDefault;
     this.layersExpanded = panels.layersExpanded;
+    this.atlasTab = panels.atlasTab;
 
     this.activeStyle = loadStyleWithOverrides(viewStyleSlice.value.activeStyleId) ?? this.activeStyle;
 
@@ -244,15 +259,18 @@ export class WorldStudioStore {
     }
     return {
       top: 24,
-      right: this.layersExpanded ? 332 : 28,
+      right: this.layersExpanded ? 356 : 28,
       bottom: this.atlasExpanded ? 56 : 140,
-      left: this.atlasExpanded ? 360 : 28,
+      left: this.atlasExpanded ? 380 : 28,
     };
   }
 
   attachCanvas(canvas: HTMLCanvasElement): void {
     this.renderer = new MapRenderer(canvas, {
-      initialStyle: $state.snapshot(this.activeStyle) as MapStyleSpec,
+      initialStyle: applyTransportTechToStyle(
+        $state.snapshot(this.activeStyle) as MapStyleSpec,
+        this.transportTech,
+      ),
       onRequestTile: (coord) => this.requestTile(coord),
     });
     if (this.pendingInitialCamera) {
@@ -304,14 +322,8 @@ export class WorldStudioStore {
     this.saveCamera();
   }
 
-  toggleSeedLock(): void {
-    this.seedLocked = !this.seedLocked;
-  }
-
   randomizeAndGenerate(): void {
-    if (!this.seedLocked) {
-      this.worldSeed = pickNextWorldSeed(this.worldSeed);
-    }
+    this.worldSeed = pickNextWorldSeed(this.worldSeed);
     this.pendingInitialCamera = null;
     this.generate();
   }
@@ -321,7 +333,6 @@ export class WorldStudioStore {
   }
 
   commitSeed(): void {
-    if (this.seedLocked) return;
     const parsedSeed = Number(this.worldSeed);
     const normalized =
       Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
@@ -409,6 +420,54 @@ export class WorldStudioStore {
 
   setTempUnit(unit: TemperatureUnit): void {
     this.tempUnit = unit;
+  }
+
+  /** Regenerates the world while keeping the user's current camera when a world is already loaded. */
+  private regenerateKeepingCamera(): void {
+    if (this.summary) {
+      this.pendingInitialCamera = { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom };
+    }
+    this.generate();
+  }
+
+  setPolityCount(n: number): void {
+    if (this.polityCount === n && this.summary) return;
+    this.polityCount = n;
+    this.regenerateKeepingCamera();
+  }
+
+  setSettlementCount(c: SettlementCountParam): void {
+    if (this.settlementCount === c && this.summary) return;
+    this.settlementCount = c;
+    this.regenerateKeepingCamera();
+  }
+
+  setTransportTech(mode: keyof TransportTechParams, on: boolean): void {
+    if (this.transportTech[mode] === on && this.summary) return;
+    this.transportTech = { ...this.transportTech, [mode]: on };
+    this.syncRendererTransportLayers();
+    this.regenerateKeepingCamera();
+  }
+
+  private syncRendererTransportLayers(): void {
+    if (!this.renderer) return;
+    for (const layer of this.activeStyle.layers) {
+      this.renderer.setLayerVisibility(
+        layer.id,
+        effectiveLayerVisibility(layer.id, layer.visible !== false, this.transportTech),
+      );
+    }
+    this.renderer.renderFrame(performance.now());
+  }
+
+  setTravelSpeedKmh(mode: TravelMode, kmh: number): void {
+    if (!Number.isFinite(kmh)) return;
+    const v = Math.min(MAX_TRAVEL_SPEED_KMH, Math.max(MIN_TRAVEL_SPEED_KMH, kmh));
+    this.travelSpeedsKmh = { ...this.travelSpeedsKmh, [mode]: v };
+  }
+
+  resetTravelSpeeds(): void {
+    this.travelSpeedsKmh = { ...DEFAULT_TRAVEL_SPEEDS_KMH };
   }
 
   /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
@@ -586,7 +645,7 @@ export class WorldStudioStore {
       v.activeStyleId = styleId;
     });
     if (this.renderer) {
-      this.renderer.setStyle(next);
+      this.renderer.setStyle(applyTransportTechToStyle(next, this.transportTech));
       this.renderer.renderFrame(performance.now());
     }
   }
@@ -598,7 +657,10 @@ export class WorldStudioStore {
       for (const lid of mutatedLayerIds) {
         const layer = this.activeStyle.layers.find((l) => l.id === lid);
         if (layer) {
-          this.renderer.setLayerVisibility(lid, layer.visible !== false);
+          this.renderer.setLayerVisibility(
+            lid,
+            effectiveLayerVisibility(lid, layer.visible !== false, this.transportTech),
+          );
         }
       }
       this.renderer.renderFrame(performance.now());
@@ -610,7 +672,10 @@ export class WorldStudioStore {
     if (!layer) return;
     layer.visible = visible;
     recordLayerVisibility(this.activeStyle, [layerId]);
-    this.renderer?.setLayerVisibility(layerId, visible);
+    this.renderer?.setLayerVisibility(
+      layerId,
+      effectiveLayerVisibility(layerId, visible, this.transportTech),
+    );
     this.renderer?.renderFrame(performance.now());
   }
 

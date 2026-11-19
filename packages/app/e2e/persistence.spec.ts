@@ -1,14 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { regenerate, waitForWorld } from './helpers.js';
 
 const READY_TIMEOUT = 60_000;
-
-/** Wait until the world is generated and the loading overlay is gone. */
-async function waitForWorld(page: Page): Promise<void> {
-  await expect(page.getByTestId('world-summary')).toContainText('settlements', {
-    timeout: READY_TIMEOUT,
-  });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
-}
+test.describe.configure({ timeout: 180_000 });
 
 /**
  * Whether the popover is open, checked atomically with the loading backdrop; null if the
@@ -38,6 +32,13 @@ test('restores panels, popover, units, style, overlays and world settings after 
   });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
 
+  // Units live in the atlas Units tab; the active tab persists too.
+  await page.getByTestId('atlas-tab-units').click();
+  await page.getByTestId('distance-unit-imperial').click();
+  await page.getByTestId('temp-unit-fahrenheit').click();
+  await expect(page.getByTestId('distance-unit-imperial')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('temp-unit-fahrenheit')).toHaveAttribute('aria-pressed', 'true');
+
   await atlasToggle.click();
   await expect(atlasToggle).toHaveAttribute('aria-expanded', 'false');
   await layersToggle.click();
@@ -50,14 +51,9 @@ test('restores panels, popover, units, style, overlays and world settings after 
   );
 
   const polities = page.getByTestId('overlay-toggle-polities');
-  await expect(polities).toBeChecked();
-  await polities.uncheck();
-  await expect(polities).not.toBeChecked();
-
-  await page.getByTestId('distance-unit-imperial').click();
-  await page.getByTestId('temp-unit-fahrenheit').click();
-  await expect(page.getByTestId('distance-unit-imperial')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('temp-unit-fahrenheit')).toHaveAttribute('aria-pressed', 'true');
+  await expect(polities).toHaveAttribute('aria-pressed', 'true');
+  await polities.click();
+  await expect(polities).toHaveAttribute('aria-pressed', 'false');
 
   await page.getByTestId('biome-info-button').click();
   await expect(page.getByTestId('biome-info-popover')).toBeVisible();
@@ -79,15 +75,17 @@ test('restores panels, popover, units, style, overlays and world settings after 
     'aria-pressed',
     'true',
   );
-  await expect(page.getByTestId('overlay-toggle-polities')).not.toBeChecked();
-  await expect(page.getByTestId('distance-unit-imperial')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('temp-unit-fahrenheit')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('overlay-toggle-polities')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('biome-info-popover')).toBeVisible();
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
 
-  await page.getByTestId('close-biome-info').click();
+  await page.getByTestId('biome-info-button').click();
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
   await page.getByTestId('toggle-generator-panel').click();
+  await expect(page.getByTestId('atlas-tab-units')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('distance-unit-imperial')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('temp-unit-fahrenheit')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('atlas-tab-geography').click();
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
 });
 
@@ -99,9 +97,7 @@ test('change setting then reload immediately restores it', async ({ page }) => {
   await page.getByTestId('climate-band-select').selectOption('subarctic');
   await page.reload();
 
-  await expect(page.getByTestId('world-summary')).toContainText('settlements', {
-    timeout: READY_TIMEOUT,
-  });
+  await waitForWorld(page);
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
 });
@@ -117,7 +113,14 @@ test('reload restores the edited world, not a fresh generate from the final sett
   await page.getByTestId('climate-band-select').selectOption('subarctic');
   await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: READY_TIMEOUT });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
-  const before = (await summary.textContent())?.trim();
+  const counts = async () =>
+    (
+      await Promise.all(
+        ['data-polities', 'data-settlements', 'data-rivers'].map((a) => summary.getAttribute(a)),
+      )
+    ).join(',');
+  const before = await counts();
+  expect(before).toMatch(/^\d+,\d+,\d+$/);
   const boundsBefore = await summary.getAttribute('data-bounds');
 
   // Let the 250ms debounced save land.
@@ -126,7 +129,7 @@ test('reload restores the edited world, not a fresh generate from the final sett
   await waitForWorld(page);
 
   await expect(summary).toHaveAttribute('data-climate', 'subarctic');
-  expect((await summary.textContent())?.trim()).toBe(before);
+  expect(await counts()).toBe(before);
   await expect(summary).toHaveAttribute('data-bounds', boundsBefore!);
 });
 
@@ -137,10 +140,10 @@ test('per-style overlay toggles survive style switching', async ({ page }) => {
 
   await page.getByTestId('toggle-style-panel').click();
   const polities = page.getByTestId('overlay-toggle-polities');
-  await expect(polities).toBeChecked();
+  await expect(polities).toHaveAttribute('aria-pressed', 'true');
 
-  await polities.uncheck();
-  await expect(polities).not.toBeChecked();
+  await polities.click();
+  await expect(polities).toHaveAttribute('aria-pressed', 'false');
 
   await page.getByTestId('style-option-fantasy-parchment').click();
   await expect(page.getByTestId('style-option-fantasy-parchment')).toHaveAttribute(
@@ -152,7 +155,7 @@ test('per-style overlay toggles survive style switching', async ({ page }) => {
     'aria-pressed',
     'true',
   );
-  await expect(polities).not.toBeChecked();
+  await expect(polities).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('loading overlay shows stages and progress then hides', async ({ page }) => {
@@ -169,7 +172,7 @@ test('loading overlay shows stages and progress then hides', async ({ page }) =>
   // The full overlay is modal.
   await expect(page.getByTestId('studio-content')).toHaveAttribute('inert', '');
 
-  await expect(page.getByTestId('world-summary')).toContainText('settlements', {
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
     timeout: READY_TIMEOUT,
   });
   await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
@@ -217,7 +220,7 @@ test('a worker that fails to load shows the error state, and Retry recovers', as
   await expect(page.locator('.error-banner')).toHaveCount(0);
 
   await retry.click();
-  await expect(page.getByTestId('world-summary')).toContainText('settlements', {
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
     timeout: READY_TIMEOUT,
   });
   await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
@@ -266,10 +269,8 @@ test('a typed but uncommitted seed is not saved', async ({ page }) => {
 
   // Committing with Enter still generates and saves.
   await seed.fill('4242');
-  await seed.press('Enter');
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '4242', {
-    timeout: READY_TIMEOUT,
-  });
+  await regenerate(page, () => seed.press('Enter'));
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '4242');
   await expect(seed).toHaveValue('4242');
 });
 
@@ -312,7 +313,7 @@ for (const failure of IDB_FAILURES) {
     await page.goto('/');
 
     const summary = page.getByTestId('world-summary');
-    await expect(summary).toContainText('settlements', { timeout: READY_TIMEOUT });
+    await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: READY_TIMEOUT });
     await expect(summary).toHaveAttribute('data-template', 'continents');
     await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
     expect(pageErrors).toEqual([]);

@@ -64,15 +64,21 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * `null` means "no recipe": restore regenerates from world.settings.
  * v2: generator output changed (Wave 1) and settlementCount gained 'auto'. A v1 recipe can no longer
  * replay to the world it recorded, so it has no migration and hydrates to `null`.
- * v3: generator output changed again (Wave 2A traffic-driven roads and trade economy). As with v2, an
- * older recipe cannot replay to the world it recorded, so it has no migration and hydrates to `null`.
- * v4: generator output changed again (Wave 2A road rework: whole-link upgrades, graded road cost,
- * paving from the seats, post roads). Same handling as v2 and v3.
+ * v3 on main: base gained transportTech; generator output unchanged, so v2 recipes migrated.
+ * v3 and v4 on the Wave 2A branch: generator output changed (traffic-driven roads and trade economy,
+ * then the road rework). Both lines of v3 exist in stored data and mean different things.
+ * v5: the merge of the two. Base has transportTech and generator output changed (Wave 2A roads and
+ * rail), so no older recipe can replay to the world it recorded: none migrates, all hydrate to `null`.
  */
+export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): WorldRecipe | null | undefined {
+  return undefined;
+}
+
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 4,
+  version: 5,
   defaults: () => null,
+  migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),
 };
 
