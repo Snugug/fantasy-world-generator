@@ -339,6 +339,20 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       },
     },
     {
+      id: 'rail-services',
+      source: 'rail-services',
+      primitive: 'line',
+      visible: false,
+      opacity: 0.95,
+      uniforms: {
+        u_lineWidthPx: 3.0,
+        u_taperByScalarA: 0,
+        u_routeMode: 5,
+        u_strokeColor: [0.1, 0.1, 0.1, 1.0],
+        u_dashPeriod: 0,
+      },
+    },
+    {
       id: 'airships',
       source: 'airships',
       primitive: 'line',

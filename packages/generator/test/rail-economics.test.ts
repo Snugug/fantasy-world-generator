@@ -15,7 +15,7 @@ import {
   tunnelCostFactor,
   tunnelMetersOfStep,
 } from '../src/rail-economics.js';
-import { computeDryLandComponents } from '../src/road-graph.js';
+import { computeDryLandComponents, isDryLandCell } from '../src/road-graph.js';
 import { railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worlds.js';
@@ -94,7 +94,11 @@ describe('rail economics: what goes by rail', () => {
 
 /** The calibration worlds; the owner's world is continents-2026 with the app's options spelled out, and is measured where the brief names it. */
 const names = Object.keys(CALIBRATION_WORLDS);
-const MATURITIES = [0, 0.5, 1];
+/**
+ * Owner ruling 2026-11-19: one network first, the default railway age. The build-order steps (0,
+ * 0.25, 0.75, 1) were not the owner's and are parked with the maturity tests, which are skipped.
+ */
+const MATURITIES = [0.5];
 
 function waterPorts(w: WorldState): Set<number> {
   const out = new Set<number>();
@@ -128,24 +132,16 @@ const total = (m: ReadonlyMap<number, number>): number => [...m.values()].reduce
 /** The share of paved road that rail is to reach, as a band, at the default and in a mature railway age. */
 const AMOUNT_BANDS: ReadonlyArray<{ maturity: number; min: number; max: number }> = [
   { maturity: 0.5, min: 0.4, max: 0.55 },
-  { maturity: 1, min: 0.85, max: 1.1 },
 ];
 /** Worlds that cannot reach a band, `${world}|${maturity}`, each with its reason. */
 const SHORT_OF_SHARE: Readonly<Record<string, string>> = {};
 
 describe('rail economics: how much rail', () => {
-  it.each(names)('%s: on every landmass rail, bulk lines included, is at most a tenth over its share of the paved road there, at every maturity', (name) => {
-    for (const m of MATURITIES) {
-      const w = world(name, m);
-      const landComp = computeDryLandComponents(w);
-      const paved = kmByLand(w, landComp, (r) => r.medium === 'land' && r.surface === 'paved-road');
-      for (const [land, km] of kmByLand(w, landComp, (r) => r.medium === 'rail')) {
-        expect(km, `${name} maturity ${m} landmass ${land}`).toBeLessThanOrEqual(1.1 * railShare(m) * (paved.get(land) ?? 0) + 1e-6);
-      }
-    }
-  }, 600_000);
+  // Retired 2026-11-19 (owner): "at most a tenth over its share of the paved road" was not an owner
+  // ruling. Rail is about half of paved road; where the network rail earns is larger, more road is
+  // paved instead of rail being cut back (rail-plan.test.ts, roads answer the railway).
 
-  it.each(names)('%s: rail reaches its amount: 0.4 to 0.55 of paved road at the default, 0.85 to 1.1 in a mature railway age', (name) => {
+  it.each(names)('%s: rail is about half the paved road: 0.4 to 0.55 of it at the default, paved road counted with what rail made paved', (name) => {
     for (const band of AMOUNT_BANDS) {
       const w = world(name, band.maturity);
       const landComp = computeDryLandComponents(w);
@@ -163,8 +159,9 @@ describe('rail economics: how much rail', () => {
     }
   }, 600_000);
 
-  it.each(names)('%s: there is more rail the more mature the railway age', (name) => {
-    const km = MATURITIES.map((m) => railOf(world(name, m)).reduce((t, r) => t + (r.lengthMeters ?? 0), 0));
+  // Parked by owner ruling 2026-11-19 (one network first); not deleted.
+  it.skip.each(names)('%s: there is more rail the more mature the railway age', (name) => {
+    const km = [0, 0.5, 1].map((m) => railOf(world(name, m)).reduce((t, r) => t + (r.lengthMeters ?? 0), 0));
     expect(km[1]!).toBeGreaterThanOrEqual(km[0]!);
     expect(km[2]!).toBeGreaterThanOrEqual(km[1]!);
     expect(km[2]!).toBeGreaterThan(km[0]!);
@@ -223,7 +220,7 @@ describe('rail economics: which lines', () => {
   }, 600_000);
 
   it.each(names)('%s: rail routes carry the traffic assigned to them, not a constant', (name) => {
-    const rail = railOf(world(name, 1));
+    const rail = railOf(world(name, 0.5));
     for (const r of rail) {
       expect(r.traffic.trade).toBeGreaterThanOrEqual(0);
       expect(r.traffic.trade).toBeLessThanOrEqual(1);
@@ -318,8 +315,8 @@ describe('rail economics: networks grow from every capital and join later', () =
     expect(Object.keys(listed).filter((n) => !without.includes(n))).toEqual([]);
   }, 600_000);
 
-  it.each(names)('%s: in a mature railway age the capitals of bordering polities that both have rail are on one network', (name) => {
-    const w = world(name, 1);
+  it.each(names)('%s: the capitals of bordering polities that both have rail are on one network', (name) => {
+    const w = world(name, 0.5);
     const landComp = computeDryLandComponents(w);
     const pieceOf = new Map<number, number>();
     railPieces(railOf(w)).forEach((piece, i) => piece.forEach((id) => pieceOf.set(id, i)));
@@ -424,7 +421,7 @@ describe('rail economics: networks grow from every capital and join later', () =
 
 describe('rail economics: rail carries trade', () => {
   it.each(names)('%s: a stretch between two towns of 20,000 or more that trade with each other carries trade', (name) => {
-    for (const m of [0.5, 1]) {
+    for (const m of MATURITIES) {
       const w = world(name, m);
       const byId = new Map<number, Settlement>(w.settlements.map((s) => [s.id, s]));
       const economy = buildRailEconomy(w, baseRoutes(w));
@@ -442,8 +439,8 @@ describe('rail economics: rail carries trade', () => {
     }
   }, 600_000);
 
-  it('on the owner\'s world in a mature railway age nine stretches in ten carry trade', () => {
-    const rail = railOf(world(OWNER_WORLD, 1));
+  it('on the owner\'s world nine stretches in ten carry trade', () => {
+    const rail = railOf(world(OWNER_WORLD, 0.5));
     expect(rail.filter((r) => r.traffic.trade > 0).length).toBeGreaterThanOrEqual(0.9 * rail.length);
   }, 600_000);
 });
@@ -461,7 +458,13 @@ function steepSteps(w: WorldState, r: Route): Array<{ high: number }> {
   const out: Array<{ high: number }> = [];
   for (let i = 0; i + 1 < r.cellPath.length; i++) {
     const u = r.cellPath[i]!;
-    const v = r.cellPath[i + 1]!;
+    let v = r.cellPath[i + 1]!;
+    // A bridge (owner, 2026-11-19) spans a water cell straight: its grade is from the land before to the land after.
+    if (!isDryLandCell(w, u)) continue;
+    if (!isDryLandCell(w, v)) {
+      if (i + 2 >= r.cellPath.length) continue;
+      v = r.cellPath[i + 2]!;
+    }
     const eu = w.cells.elevationMeters[u]!;
     const ev = w.cells.elevationMeters[v]!;
     if (Math.abs(ev - eu) / (stepKm(w, u, v) * 1000) > RAILWAY_ENGINEERING_RULES.rulingGradient) out.push({ high: ev >= eu ? v : u });

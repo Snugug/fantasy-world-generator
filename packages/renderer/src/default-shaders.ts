@@ -358,7 +358,9 @@ void main() {
   bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
-  bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
+  bool isTeleport = (u_routeMode > 3.5 && u_routeMode < 4.5) || (u_routeMode > 0.5 && u_routeMode < 4.5 && cat > 6.5);
+  // Train services (route mode 5): scalarA = service index (its colour), scalarB = slot beside the others on a shared stretch
+  bool isService = u_routeMode > 4.5;
 
   if (u_taperByScalarA > 0.5) {
     // Hydrological river tapering across the full discharge range with responsive zoom growth
@@ -369,6 +371,8 @@ void main() {
   } else if (isBorder) {
     float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
     desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
+  } else if (isService) {
+    desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
     // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
@@ -405,6 +409,11 @@ void main() {
   v_tunnel = vec2(a_meta.w, a_meta.z * pxPerTileUnit);
   float tilePerPx = 1.0 / pxPerTileUnit;
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
+  if (isService) {
+    // Services sharing a stretch are drawn side by side: the centre line moves along the normal by its slot.
+    vec2 normal = a_extrude * a_uv.y;
+    offsetPos += normal * (a_meta.w * geomWidthPx * 1.15 * tilePerPx);
+  }
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
 }
 `;
@@ -435,7 +444,9 @@ void main() {
   bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
-  bool isTeleport = u_routeMode > 3.5 || (u_routeMode > 0.5 && cat > 6.5);
+  bool isTeleport = (u_routeMode > 3.5 && u_routeMode < 4.5) || (u_routeMode > 0.5 && u_routeMode < 4.5 && cat > 6.5);
+  // Train services (route mode 5): scalarA = service index (its colour), scalarB = slot beside the others on a shared stretch
+  bool isService = u_routeMode > 4.5;
 
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
@@ -454,6 +465,17 @@ void main() {
     stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / outA;
     stroke.a = outA;
     aa = 1.0;
+  } else if (isService) {
+    // One colour per service from a fixed palette, with a thin light casing. No blue (it reads as
+    // water) and one dark colour only (owner, 2026-11-19: black and dark purple looked alike).
+    int k = int(mod(floor(v_meta.z + 0.5), 10.0));
+    vec3 palette[10] = vec3[10](
+      vec3(0.85, 0.11, 0.11), vec3(0.96, 0.52, 0.04), vec3(0.85, 0.72, 0.00), vec3(0.13, 0.59, 0.20), vec3(0.62, 0.85, 0.10),
+      vec3(0.89, 0.13, 0.62), vec3(0.58, 0.29, 0.84), vec3(0.08, 0.08, 0.08), vec3(0.99, 0.60, 0.72), vec3(0.00, 0.80, 0.80));
+    float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
+    stroke.rgb = mix(vec3(0.98, 0.98, 0.96), palette[k], core);
+    stroke.a = 0.95;
+    aa = 1.0 - smoothstep(0.86, 1.0, absY);
   } else if (isRail && v_tunnel.x > 0.5) {
     // Railway tunnel: the track continues as a lighter dashed line through the hill, with a
     // solid tick across the line at each portal (code = 1 + start portal + 2 * end portal).

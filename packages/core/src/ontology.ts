@@ -862,6 +862,19 @@ export interface Route {
    * Absent or empty means no tunnel. Only meaningful for `medium: 'rail'`.
    */
   tunnelSpans?: ReadonlyArray<readonly [number, number]>;
+  /**
+   * For a land route the railway upgraded (a station feeder made a cart road, or a road paved to
+   * keep up with rail), the surface it had without rail; switching rail off or rebuilding it puts
+   * that surface back. Absent on every other route (owner ruling 2026-11-19).
+   */
+  surfaceBeforeRail?: 'trail' | 'unpaved-road';
+  /**
+   * For a rail stretch laid partly over other stretches' track (a triangle's chord stretch runs on
+   * each line's track out to the chord), inclusive index ranges into the points of `coordinates`
+   * that run on another stretch's track; the rest is track of its own. Track is counted once: a
+   * measure of how much track there is skips these spans. Absent or empty means all its own.
+   */
+  sharedSpans?: ReadonlyArray<readonly [number, number]>;
   lengthMeters?: number;
   fromSettlementId: number;
   toSettlementId: number;
@@ -872,6 +885,12 @@ export interface Route {
     military: number;
   };
   pinned: boolean;
+}
+
+/** Whether segment `i` of a route (point i to point i + 1) runs on another stretch's track (`Route.sharedSpans`). */
+export function isSharedSegment(route: Pick<Route, 'sharedSpans'>, i: number): boolean {
+  for (const [a, b] of route.sharedSpans ?? []) if (i >= Math.min(a, b) && i < Math.max(a, b)) return true;
+  return false;
 }
 
 export interface River {

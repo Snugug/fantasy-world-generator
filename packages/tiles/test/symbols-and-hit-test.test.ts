@@ -173,6 +173,7 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'borders',
       'coastlines',
       'map-frame',
+      'rail-services',
       'rails',
       'rivers',
       'routes',

@@ -365,6 +365,18 @@ export interface WorldState {
   polities: Polity[];
   settlements: Settlement[];
   routes: Route[];
+  /** Train services over the rail routes, when rail is on (owner request 2026-11-19). */
+  railServices?: RailService[];
+}
+
+/**
+ * A train service: its trains call at `stationIds` in order, running over the rail routes
+ * `routeIds` (one per stretch between consecutive stations). Several services may share a route.
+ */
+export interface RailService {
+  id: number;
+  stationIds: number[];
+  routeIds: number[];
 }
 
 export const GENERATOR_VERSION = '0.1.0';

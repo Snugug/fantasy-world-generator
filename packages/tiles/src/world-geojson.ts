@@ -996,6 +996,7 @@ export interface WorldGeoJsonCollections {
   rivers: GeoJSON.FeatureCollection;
   routes: GeoJSON.FeatureCollection;
   rails: GeoJSON.FeatureCollection;
+  'rail-services': GeoJSON.FeatureCollection;
   airships: GeoJSON.FeatureCollection;
   teleportation: GeoJSON.FeatureCollection;
   settlements: GeoJSON.FeatureCollection;
@@ -1318,6 +1319,104 @@ export function buildWorldGeoJsonSources(
     flush();
   }
 
+  // Train services: one piece per service per stretch it runs over, with the service's index (its
+  // colour) and its slot among the services sharing that stretch (drawn side by side).
+  const railServiceFeatures: GeoJSON.Feature[] = [];
+  {
+    const byRoute = new Map<number, number[]>();
+    for (const sv of state.railServices ?? []) for (const id of sv.routeIds) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
+    const routeById = new Map(state.routes.map((r) => [r.id, r]));
+    // Colours: services that share a station or a stretch never share a colour (greedy, most
+    // entangled first), so every service can be followed through the ten-colour palette.
+    const services = state.railServices ?? [];
+    const meets = new Map<number, Set<number>>(services.map((sv) => [sv.id, new Set<number>()]));
+    const atStation = new Map<number, number[]>();
+    for (const sv of services) for (const st of sv.stationIds) (atStation.get(st) ?? atStation.set(st, []).get(st)!).push(sv.id);
+    for (const r of state.routes) {
+      if (r.medium !== 'rail') continue;
+      for (const st of [r.fromSettlementId, r.toSettlementId]) {
+        const list = atStation.get(st);
+        if (list) for (const id of byRoute.get(r.id) ?? []) if (!list.includes(id)) list.push(id);
+      }
+    }
+    for (const group of [...atStation.values(), ...byRoute.values()])
+      for (const a of group) for (const b of group) if (a !== b) meets.get(a)?.add(b);
+    // The palette as the renderer draws it (default-shaders.ts, service lines), to pick for each
+    // service the free colour least like those of the services it meets (owner, 2026-11-19:
+    // neighbouring lines must be easy to tell apart).
+    const PALETTE: ReadonlyArray<readonly [number, number, number]> = [
+      [0.85, 0.11, 0.11], [0.96, 0.52, 0.04], [0.85, 0.72, 0.0], [0.13, 0.59, 0.2], [0.62, 0.85, 0.1],
+      [0.89, 0.13, 0.62], [0.58, 0.29, 0.84], [0.08, 0.08, 0.08], [0.99, 0.6, 0.72], [0.0, 0.8, 0.8],
+    ];
+    const apart = (a: number, b: number): number => Math.hypot(PALETTE[a]![0] - PALETTE[b]![0], PALETTE[a]![1] - PALETTE[b]![1], PALETTE[a]![2] - PALETTE[b]![2]);
+    const colour = new Map<number, number>();
+    for (const sv of [...services].sort((x, y) => meets.get(y.id)!.size - meets.get(x.id)!.size || x.id - y.id)) {
+      const near = [...meets.get(sv.id)!].map((o) => colour.get(o)).filter((c): c is number => c !== undefined);
+      const used = new Array<number>(PALETTE.length).fill(0);
+      for (const c of colour.values()) used[c]!++;
+      // Free colours first; of those, the one furthest from every neighbour's, then the least used.
+      let best = -1;
+      let bestKey: [number, number, number] = [0, 0, 0];
+      for (let k = 0; k < PALETTE.length; k++) {
+        const free = near.includes(k) ? 0 : 1;
+        const gap = near.length > 0 ? Math.min(...near.map((c) => apart(k, c))) : 1;
+        const key: [number, number, number] = [free, gap, -used[k]!];
+        if (best === -1 || key[0] > bestKey[0] || (key[0] === bestKey[0] && (key[1] > bestKey[1] + 1e-9 || (Math.abs(key[1] - bestKey[1]) <= 1e-9 && key[2] > bestKey[2])))) {
+          best = k;
+          bestKey = key;
+        }
+      }
+      colour.set(sv.id, best);
+    }
+    // Lanes: services on a stretch are drawn side by side in one order (by service id) along the
+    // whole of a line (owner, 2026-11-19), so each stretch is drawn in the direction the services
+    // through it run: stretches a service runs from one onto the next point the same way.
+    const flip = new Map<number, boolean>();
+    const links = new Map<number, Array<{ to: number; odd: boolean }>>();
+    for (const sv of services) {
+      for (let k = 0; k + 1 < sv.routeIds.length; k++) {
+        const a = routeById.get(sv.routeIds[k]!);
+        const b = routeById.get(sv.routeIds[k + 1]!);
+        if (!a || !b) continue;
+        const v = [a.fromSettlementId, a.toSettlementId].find((x) => x === b.fromSettlementId || x === b.toSettlementId);
+        if (v === undefined) continue;
+        // a runs into v and b out of v when drawn: a flipped xor b flipped must make up for how they are stored.
+        const odd = (a.toSettlementId === v) !== (b.fromSettlementId === v);
+        (links.get(a.id) ?? links.set(a.id, []).get(a.id)!).push({ to: b.id, odd });
+        (links.get(b.id) ?? links.set(b.id, []).get(b.id)!).push({ to: a.id, odd });
+      }
+    }
+    for (const start of [...byRoute.keys()].sort((x, y) => x - y)) {
+      if (flip.has(start)) continue;
+      flip.set(start, false);
+      const queue = [start];
+      while (queue.length > 0) {
+        const r = queue.shift()!;
+        for (const { to, odd } of links.get(r) ?? []) {
+          if (flip.has(to)) continue;
+          flip.set(to, flip.get(r)! !== odd);
+          queue.push(to);
+        }
+      }
+    }
+    for (const [id, svs] of byRoute) {
+      const r = routeById.get(id);
+      if (!r) continue;
+      const pts = flatCoordsToLine(r.coordinates);
+      if (pts.length < 2) continue;
+      if (flip.get(id)) pts.reverse();
+      svs.sort((a, b) => a - b);
+      svs.forEach((sv, k) => {
+        railServiceFeatures.push({
+          type: 'Feature',
+          id: sv,
+          properties: { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: k - (svs.length - 1) / 2, serviceId: sv },
+          geometry: { type: 'LineString', coordinates: pts },
+        });
+      });
+    }
+  }
+
   const airshipFeatures: GeoJSON.Feature[] = state.routes
     .filter((r) => r.medium === 'airship')
     .map((r) => ({
@@ -1434,6 +1533,7 @@ export function buildWorldGeoJsonSources(
     rivers: { type: 'FeatureCollection', features: riverFeatures },
     routes: { type: 'FeatureCollection', features: routeFeatures },
     rails: { type: 'FeatureCollection', features: railFeatures },
+    'rail-services': { type: 'FeatureCollection', features: railServiceFeatures },
     airships: { type: 'FeatureCollection', features: airshipFeatures },
     teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
     settlements: { type: 'FeatureCollection', features: settlementFootprints },

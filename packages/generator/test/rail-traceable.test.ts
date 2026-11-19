@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { nearParallelRunning, windingStretches } from './helpers/rail-geometry.js';
+import { nearParallelRunning, railOf, windingStretches } from './helpers/rail-geometry.js';
+import { bowKm, straightLineIsOpen } from './helpers/transit.js';
 import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
 
 /**
@@ -18,8 +19,17 @@ const MAX_STRETCH_DETOUR = 1.4;
 const FORCED_DETOURS: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
 const names = Object.keys(RAIL_WORLDS);
-/** The default, and a mature railway age, where there is the most rail for the measures to bite on. */
-const MATURITIES = [0.5, 1];
+/** The default railway age: one network first (owner ruling 2026-11-19). */
+const MATURITIES = [0.5];
+
+/**
+ * Rail runs straight (owner, 2026-11-19: "Rail lines in the real world run in straight lines to
+ * maintain speed"; arcs are a defect). Where the straight line between two stations is open ground,
+ * the drawn line keeps within this of it: the larger of 3 km, room for the curve onto a station's
+ * axis, and 4% of the distance (an arc bowed that far turns about 18 degrees end to end). Tuning
+ * values, not sourced figures.
+ */
+const STRAIGHT_BOW = { minKm: 3, share: 0.04 };
 
 describe('rail: each line can be traced at a glance', () => {
   it.each(names)('%s: no stretch between two stations wanders, except where the ground forces it', (name) => {
@@ -32,6 +42,24 @@ describe('rail: each line can be traced at a glance', () => {
     }
     // A listed stretch that no longer winds is taken off the list.
     expect(Object.keys(forced).filter((stretch) => !wandering.has(stretch))).toEqual([]);
+  }, 600_000);
+
+  it.each(names)('%s: a stretch whose straight line is open ground is drawn straight, not in an arc', (name) => {
+    for (const m of MATURITIES) {
+      const w = railWorld(name, m);
+      const rail = railOf(w);
+      const byId = new Map(w.settlements.map((s) => [s.id, s]));
+      const bowed: string[] = [];
+      for (const r of rail) {
+        if (!straightLineIsOpen(w, r, rail)) continue;
+        const a = byId.get(r.fromSettlementId)!;
+        const b = byId.get(r.toSettlementId)!;
+        const chordKm = Math.hypot((b.lon - a.lon) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * ((Math.PI / 180) * w.meta.planetRadiusMeters) / 1000;
+        const bow = bowKm(w, r);
+        if (bow > Math.max(STRAIGHT_BOW.minKm, STRAIGHT_BOW.share * chordKm)) bowed.push(`${a.name} – ${b.name}: bowed ${bow.toFixed(1)} km off a ${Math.round(chordKm)} km straight line`);
+      }
+      expect(bowed, `maturity ${m}`).toEqual([]);
+    }
   }, 600_000);
 
   it.each(names)('%s: no two tracks run beside each other away from stations', (name) => {

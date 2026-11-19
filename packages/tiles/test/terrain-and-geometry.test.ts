@@ -316,6 +316,7 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       'map-frame',
       'map-ocean',
       'polities',
+      'rail-services',
       'rails',
       'rivers',
       'routes',

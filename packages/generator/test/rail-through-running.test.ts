@@ -8,6 +8,7 @@ import {
   railOf,
   routesRevisitingACell,
   stepsOverRulingGradientOutsideTunnels,
+  drawnStepsOverRulingGradientOutsideTunnels,
 } from './helpers/rail-geometry.js';
 
 /**
@@ -74,6 +75,11 @@ describe('rail: lines run straight through stations', () => {
 
   it.each(names)('%s: no rail step outside a tunnel is steeper than the ruling gradient', (name) => {
     expect(stepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
+  }, 300_000);
+
+  // Owner, 2026-11-19: the line as drawn is the railway; it may not climb steeper than the plan allows.
+  it.each(names)('%s: the drawn line climbs no step steeper than the ruling gradient outside a tunnel', (name) => {
+    expect(drawnStepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
   }, 300_000);
 
   it.each(names)('%s: rail geometry never crosses itself or another route, and no route visits a cell twice', (name) => {

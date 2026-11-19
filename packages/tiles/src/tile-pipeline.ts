@@ -23,6 +23,7 @@ const LINE_SOURCES = [
   'rivers',
   'routes',
   'rails',
+  'rail-services',
   'airships',
   'teleportation',
   'map-frame',

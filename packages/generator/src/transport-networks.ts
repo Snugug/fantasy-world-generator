@@ -1,5 +1,6 @@
 import {
   DEFAULT_TRANSPORT_TECH,
+  isSharedSegment,
   type GeoBounds,
   type Polity,
   type Route,
@@ -226,6 +227,7 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
     ctx.nextRouteId = Math.max(ctx.nextRouteId, railRoute.id + 1);
   }
   upgradeStationFeeders(state, routes);
+  paveForRail(state, routes);
 }
 
 const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
@@ -370,37 +372,84 @@ export function upgradeStationFeeders(state: WorldState, routes: Route[]): void 
     const km = routeKm(r);
     if (km > feederBudget || !feederFits(r)) continue;
     feederBudget -= km;
+    r.surfaceBeforeRail = 'trail';
     r.surface = 'unpaved-road';
     addToCart(r);
     upgraded.add(r);
   }
-  if (upgraded.size === 0) return;
-  const kept = routes.filter((r) => !upgraded.has(r));
-  const feeders = routes.filter((r) => upgraded.has(r));
-  routes.length = 0;
-  routes.push(...kept, ...feeders);
+}
+
+/** Rail a landmass has, as a share of its paved road (owner ruling 2026-11-19: about half). */
+export const RAIL_SHARE_OF_PAVED = 0.5;
+
+/**
+ * Roads keep up with the railway (owner ruling 2026-11-19): where a landmass has more rail than
+ * half its paved road, more of its roads are paved until rail is half the paved road again, rather
+ * than less rail laid. Roads between two stations go first, then roads out of a station, then the
+ * rest, each busiest first. Every road paved without rail stays paved. A paved road remembers its
+ * surface before rail in `surfaceBeforeRail`.
+ */
+export function paveForRail(state: WorldState, routes: Route[]): void {
+  const { mesh, meta } = state;
+  const land = computeDryLandComponents(state);
+  const stepKm = (u: number, v: number): number =>
+    haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters) / 1000;
+  const kmByLand = (keep: (r: Route) => boolean): Map<number, number> => {
+    const out = new Map<number, number>();
+    for (const r of routes) {
+      if (!keep(r)) continue;
+      if (r.sharedSpans && r.sharedSpans.length > 0) {
+        // A chord stretch: only its own track counts (the rest is another stretch's, counted there).
+        let m = 0;
+        for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
+          if (isSharedSegment(r, i / 2)) continue;
+          m += haversineMeters(r.coordinates[i]!, r.coordinates[i + 1]!, r.coordinates[i + 2]!, r.coordinates[i + 3]!, meta.planetRadiusMeters);
+        }
+        const l = land[r.cellPath[0]!]!;
+        out.set(l, (out.get(l) ?? 0) + m / 1000);
+        continue;
+      }
+      for (let i = 0; i + 1 < r.cellPath.length; i++) {
+        const l = land[r.cellPath[i]!]!;
+        out.set(l, (out.get(l) ?? 0) + stepKm(r.cellPath[i]!, r.cellPath[i + 1]!));
+      }
+    }
+    return out;
+  };
+  const rail = kmByLand((r) => r.medium === 'rail');
+  if (rail.size === 0) return;
+  const paved = kmByLand((r) => r.medium === 'land' && r.surface === 'paved-road');
+  const stations = endpointsOf(routes, 'rail');
+  const routeKm = (r: Route): number => {
+    let km = 0;
+    for (let i = 0; i + 1 < r.cellPath.length; i++) km += stepKm(r.cellPath[i]!, r.cellPath[i + 1]!);
+    return km;
+  };
+  const rank = (r: Route): number => (stations.has(r.fromSettlementId) ? 1 : 0) + (stations.has(r.toSettlementId) ? 1 : 0);
+  const busy = (r: Route): number => r.traffic.trade + r.traffic.administrative;
+  const candidates = routes
+    .filter((r) => r.medium === 'land' && !r.pinned && (r.surface === 'trail' || r.surface === 'unpaved-road') && r.cellPath.length >= 2)
+    .sort((x, y) => rank(y) - rank(x) || busy(y) - busy(x) || x.id - y.id);
+  for (const r of candidates) {
+    const l = land[r.cellPath[0]!]!;
+    const need = (rail.get(l) ?? 0) / RAIL_SHARE_OF_PAVED;
+    if ((paved.get(l) ?? 0) >= need) continue;
+    r.surfaceBeforeRail ??= r.surface as 'trail' | 'unpaved-road';
+    r.surface = 'paved-road';
+    paved.set(l, (paved.get(l) ?? 0) + routeKm(r));
+  }
 }
 
 /**
- * Undoes `upgradeStationFeeders`: every unpinned land route that comes after a rail, airship or
- * teleportation route is a trail again and goes back to its place by id among the land, sea and
- * river routes. Call before rail is rebuilt.
+ * Undoes `upgradeStationFeeders` and `paveForRail`: every land route the railway upgraded gets back
+ * the surface it had without rail. Call before rail is rebuilt.
  */
 export function restoreStationFeeders(routes: Route[]): void {
-  const firstNetwork = routes.findIndex((r) => !isBaseMedium(r));
-  if (firstNetwork < 0) return;
-  let moved = false;
-  for (let i = firstNetwork; i < routes.length; i++) {
-    const r = routes[i]!;
-    if (r.medium !== 'land' || r.pinned) continue;
-    r.surface = 'trail';
-    moved = true;
+  for (const r of routes) {
+    if (r.medium !== 'land' || r.surfaceBeforeRail === undefined) continue;
+    r.surface = r.surfaceBeforeRail;
+    delete r.surfaceBeforeRail;
   }
-  if (!moved) return;
-  const base = routes.filter((r) => isBaseMedium(r)).sort((a, b) => a.id - b.id);
-  const rest = routes.filter((r) => !isBaseMedium(r));
-  routes.length = 0;
-  routes.push(...base, ...rest);
 }
 
 /**
@@ -650,6 +699,8 @@ export function generateTransportNetworks(
     nextRouteId: routes.reduce((m, r) => Math.max(m, r.id), 0) + 1,
   };
   for (const network of TRANSPORT_NETWORK_ORDER.slice(TRANSPORT_NETWORK_ORDER.indexOf(from))) {
+    // Train services are made with the rail; none when rail is off.
+    if (network === 'rail') state.railServices = [];
     if (ctx.tech[network]) STAGES[network](state, routes, ctx);
   }
 }

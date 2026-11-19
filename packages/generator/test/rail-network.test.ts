@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Route, WorldState } from '@fantasy-maps/core';
+import type { Route, Settlement, WorldState } from '@fantasy-maps/core';
 import { rebuildTransportNetworks } from '../src/index.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 
@@ -49,6 +49,21 @@ function stationsOf(rail: readonly Route[]): Set<number> {
 
 const names = Object.keys(CALIBRATION_WORLDS);
 
+/**
+ * The junction a triangle's chord stretch bypasses: a station it passes that is the far end of a
+ * stretch from each of its two stations (the two lines the chord joins), and only for a stretch that
+ * marks the track it shares (`sharedSpans`). Undefined for every other stretch.
+ */
+function chordJunction(r: Route, rail: readonly Route[], byId: ReadonlyMap<number, Settlement>): number | undefined {
+  if (!r.sharedSpans || r.sharedSpans.length === 0) return undefined;
+  const meets = (a: number, b: number): boolean => rail.some((o) => (o.fromSettlementId === a && o.toSettlementId === b) || (o.fromSettlementId === b && o.toSettlementId === a));
+  for (let i = 1; i + 1 < r.cellPath.length; i++) {
+    const s = [...byId.values()].find((x) => x.cellId === r.cellPath[i]);
+    if (s && meets(s.id, r.fromSettlementId) && meets(s.id, r.toSettlementId)) return s.cellId;
+  }
+  return undefined;
+}
+
 describe('rail network: lines through stations', () => {
   it.each(names)('%s: tracks join or part only at a settlement (no fork in open country)', (name) => {
     const w = world(name);
@@ -60,17 +75,23 @@ describe('rail network: lines through stations', () => {
     expect(forks).toEqual([]);
   }, 300_000);
 
-  it.each(names)('%s: every rail route runs from its station to the next, passing no settlement between', (name) => {
+  // Owner ruling 2026-11-19: a triangle at a junction is wanted, and trains share track outside
+  // stations. A triangle's chord stretch runs from the station beyond the junction on one line to
+  // the one beyond it on the other, on those lines' track either side of the chord: it passes the
+  // junction it bypasses and no other settlement, and shares track only with those two lines.
+  it.each(names)('%s: every rail route runs from its station to the next, passing no settlement between (a triangle chord passes only its junction)', (name) => {
     const w = world(name);
     const byId = new Map(w.settlements.map((s) => [s.id, s]));
     const settlementCells = new Set(w.settlements.map((s) => s.cellId));
+    const rail = railOf(w);
     const bad: string[] = [];
-    for (const r of railOf(w)) {
+    for (const r of rail) {
       const p = r.cellPath;
       if (p[0] !== byId.get(r.fromSettlementId)!.cellId) bad.push(`route ${r.id} does not start at its station`);
       if (p[p.length - 1] !== byId.get(r.toSettlementId)!.cellId) bad.push(`route ${r.id} does not end at its station`);
+      const junction = chordJunction(r, rail, byId);
       for (let i = 1; i + 1 < p.length; i++) {
-        if (settlementCells.has(p[i]!)) bad.push(`route ${r.id} passes settlement cell ${p[i]}`);
+        if (settlementCells.has(p[i]!) && p[i] !== junction) bad.push(`route ${r.id} passes settlement cell ${p[i]}`);
       }
     }
     expect(bad).toEqual([]);
@@ -82,15 +103,35 @@ describe('rail network: lines through stations', () => {
     const pairs = new Map<string, number>();
     const cellOwner = new Map<number, number>();
     const bad: string[] = [];
-    for (const r of railOf(w)) {
+    const rail = railOf(w);
+    const byId = new Map(w.settlements.map((s) => [s.id, s]));
+    for (const r of rail) {
       const key = `${Math.min(r.fromSettlementId, r.toSettlementId)}-${Math.max(r.fromSettlementId, r.toSettlementId)}`;
       if (pairs.has(key)) bad.push(`routes ${pairs.get(key)} and ${r.id} both join ${key}`);
       pairs.set(key, r.id);
+      // A triangle's chord stretch shares track with the two lines it joins (checked below).
+      if (chordJunction(r, rail, byId) !== undefined) continue;
       for (const c of r.cellPath) {
         if (settlementCells.has(c)) continue;
         const owner = cellOwner.get(c);
         if (owner !== undefined && owner !== r.id) bad.push(`cell ${c} is on routes ${owner} and ${r.id}`);
         cellOwner.set(c, r.id);
+      }
+    }
+    // Each chord stretch's track off the chord is its two lines' track and no other route's.
+    for (const r of rail) {
+      const j = chordJunction(r, rail, byId);
+      if (j === undefined) continue;
+      const jId = w.settlements.find((s) => s.cellId === j)!.id;
+      const lines = new Set(
+        rail
+          .filter((o) => o !== r && [o.fromSettlementId, o.toSettlementId].includes(jId) && [o.fromSettlementId, o.toSettlementId].some((x) => x === r.fromSettlementId || x === r.toSettlementId))
+          .map((o) => o.id),
+      );
+      for (const c of r.cellPath) {
+        if (settlementCells.has(c)) continue;
+        const owner = cellOwner.get(c);
+        if (owner !== undefined && !lines.has(owner)) bad.push(`cell ${c} is on routes ${owner} and chord ${r.id}`);
       }
     }
     expect(bad).toEqual([]);

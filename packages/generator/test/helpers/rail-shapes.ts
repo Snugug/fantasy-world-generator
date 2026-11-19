@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { haversineMeters, type WorldState } from '@fantasy-maps/core';
-import { junctionTrackDensity, roundaboutNeighbours, shortRings } from './rail-geometry.js';
+import { RAILWAY_ENGINEERING_RULES } from '../../src/index.js';
+import { junctionTrackDensity, linesStoppingShort, shortRings, throughRunningDetours } from './rail-geometry.js';
 
 /**
  * The spaghetti measure (rail round 5 fix 2). It was chosen against labelled examples, the
@@ -9,19 +10,27 @@ import { junctionTrackDensity, roundaboutNeighbours, shortRings } from './rail-g
  * of these holds:
  * - local density: within 80 km of a station the track drawn is more than 1.5 times what the disc
  *   needs (the stations' spanning tree along the lines, plus one radius per track at the centre);
- * - neighbour detour: two stations under 150 km apart are more than twice that apart by rail;
- * - far round: two stations under 220 km apart are more than three times that apart by rail (lines
- *   that come near each other and meet only far round: a lattice or a U);
- * - a ring of the network shorter than 250 km of track.
+ * - a ring of the network shorter than 250 km of track;
+ * - a line that wanders back: two stations a train links without reversing that are under 150 km
+ *   apart and more than twice that apart along the run, or under 220 km apart and more than three
+ *   times (a U or a lattice);
+ * - a line that stops short: it ends heading within 30 degrees of a station under 220 km ahead that
+ *   is more than three times that far by rail (round 5's lattice: dead-end lines pointing at lines
+ *   they never meet; owner 2026-11-19, still spaghetti).
+ * Round 5 fix 2 weighed those two detours for every pair of stations. Owner ruling 2026-11-19: that
+ * came from the road standard and outlaws normal branching. The tips of two branches are near by road
+ * and far by rail, and a train links them only by reversing at the junction (New Jersey's Ridgewood
+ * and Westwood); the road serves them, so such pairs are not weighed.
  */
 export const RAIL_SHAPE_LIMITS = {
   densityKm: 80,
   density: 1.5,
+  minRingKm: 250,
   neighbourKm: 150,
   neighbourDetour: 2,
   farKm: 220,
   farDetour: 3,
-  minRingKm: 250,
+  stopShortConeDeg: 30,
 } as const;
 
 /** Every spaghetti defect of the rail in `w`, each named by its measure; `focus` picks the stations weighed. */
@@ -29,9 +38,10 @@ export function railShapeDefects(w: WorldState, focus?: (stationId: number) => b
   const L = RAIL_SHAPE_LIMITS;
   return [
     ...junctionTrackDensity(w, L.densityKm, L.density, focus).map((d) => `density: ${d}`),
-    ...roundaboutNeighbours(w, L.neighbourKm, L.neighbourDetour, focus).map((d) => `neighbour detour: ${d}`),
-    ...roundaboutNeighbours(w, L.farKm, L.farDetour, focus).map((d) => `far round: ${d}`),
     ...shortRings(w, L.minRingKm, focus).map((d) => `short ring: ${d}`),
+    ...throughRunningDetours(w, L.neighbourKm, L.neighbourDetour, RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg, focus).map((d) => `neighbour detour: ${d}`),
+    ...throughRunningDetours(w, L.farKm, L.farDetour, RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg, focus).map((d) => `far round: ${d}`),
+    ...linesStoppingShort(w, L.farKm, L.farDetour, L.stopShortConeDeg, focus).map((d) => `stops short: ${d}`),
   ];
 }
 

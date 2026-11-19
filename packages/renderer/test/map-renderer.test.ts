@@ -347,10 +347,13 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(Number(bordersLayer!.uniforms?.u_lineWidthPx)).toBeGreaterThanOrEqual(3.2);
       expect(bordersLayer!.uniforms?.u_accentColor).toBeDefined();
 
-      // Rails, airships, and teleportation line layers appear right after routes, use high-contrast accessible palettes, and are hidden by default
+      // Rails, the train services drawn over them (owner, 2026-11-19: the Train Routes layer),
+      // airships, and teleportation line layers appear right after routes, use high-contrast
+      // accessible palettes, and are hidden by default
       expect(railsIdx).toBe(routesIdx + 1);
-      expect(airshipsIdx).toBe(routesIdx + 2);
-      expect(teleportationIdx).toBe(routesIdx + 3);
+      expect(style.layers.findIndex((l) => l.id === 'rail-services')).toBe(routesIdx + 2);
+      expect(airshipsIdx).toBe(routesIdx + 3);
+      expect(teleportationIdx).toBe(routesIdx + 4);
       for (const specialId of ['rails', 'airships', 'teleportation'] as const) {
         const specLayer = style.layers.find((l) => l.id === specialId);
         expect(specLayer).toBeDefined();

@@ -5,12 +5,16 @@ import { bulkExporterIds } from '../src/bulk-exporters.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
 import {
   junctionTrackDensity,
+  linesStoppingShort,
   railOf,
   reachableWithoutReversing,
   roundaboutNeighbours,
   shortRings,
+  throughRunningDetours,
   townsPassedBy,
 } from './helpers/rail-geometry.js';
+import { railStretchesSavingNoTime } from './helpers/transit.js';
+import { buildRailEconomy } from '../src/rail-economics.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { RAIL_SHAPE_LIMITS } from './helpers/rail-shapes.js';
 import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
@@ -23,13 +27,16 @@ import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
  */
 
 const names = Object.keys(RAIL_WORLDS);
-const MATURITIES = [0.5, 1];
+/** One network first, the default railway age (owner ruling 2026-11-19). */
+const MATURITIES = [0.5];
 
 /**
  * The spaghetti measure, fitted to labelled examples (rail round 5 fix 2, rail-shapes.test.ts): local
  * density with what a junction needs, the neighbour detour, the far-round detour and short rings.
  */
 const L = RAIL_SHAPE_LIMITS;
+/** A train runs straight on through a station within this (the drawn-line limit). */
+const THROUGH_DEG = RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg;
 /** Rail round 5 fix 1 (ruling D): a seat or town of 5,000 or more within 30 km of a line is a call. */
 const PASS_BY_KM = 30;
 
@@ -45,15 +52,24 @@ describe('rail plan: no spaghetti', () => {
     for (const m of MATURITIES) expect(shortRings(railWorld(name, m), L.minRingKm), `maturity ${m}`).toEqual([]);
   }, 900_000);
 
-  it.each(names)('%s: two stations under 150 km apart on one network are no more than twice that apart by rail', (name) => {
+  // Owner ruling 2026-11-19: the tips of two branches are near by road and far by rail, which is
+  // normal (New Jersey's Ridgewood and Westwood); only stations a train links without reversing are
+  // weighed, and a line may not stop short of another it points at.
+  it.each(names)('%s: two stations under 150 km apart that a train links without reversing are no more than twice that apart along the run', (name) => {
     for (const m of MATURITIES) {
-      expect(roundaboutNeighbours(railWorld(name, m), L.neighbourKm, L.neighbourDetour), `maturity ${m}`).toEqual([]);
+      expect(throughRunningDetours(railWorld(name, m), L.neighbourKm, L.neighbourDetour, THROUGH_DEG), `maturity ${m}`).toEqual([]);
     }
   }, 900_000);
 
-  it.each(names)('%s: two stations under 220 km apart on one network are no more than three times that apart by rail (no lattice, no U)', (name) => {
+  it.each(names)('%s: two stations under 220 km apart that a train links without reversing are no more than three times that apart along the run (no lattice, no U)', (name) => {
     for (const m of MATURITIES) {
-      expect(roundaboutNeighbours(railWorld(name, m), L.farKm, L.farDetour), `maturity ${m}`).toEqual([]);
+      expect(throughRunningDetours(railWorld(name, m), L.farKm, L.farDetour, THROUGH_DEG), `maturity ${m}`).toEqual([]);
+    }
+  }, 900_000);
+
+  it.each(names)('%s: no line stops short, ending pointed at a station under 220 km ahead that is three times that by rail', (name) => {
+    for (const m of MATURITIES) {
+      expect(linesStoppingShort(railWorld(name, m), L.farKm, L.farDetour, L.stopShortConeDeg), `maturity ${m}`).toEqual([]);
     }
   }, 900_000);
 });
@@ -75,8 +91,9 @@ const stretchKey = (r: Route): string => {
   return `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}:${(forward ? cells : cells.reverse()).join(',')}`;
 };
 
+// Parked by owner ruling 2026-11-19 (one network first); not deleted.
 describe('rail plan: maturity is a build order', () => {
-  it.each(names)('%s: the rail of a less mature railway age is part of the rail of a more mature one', (name) => {
+  it.skip.each(names)('%s: the rail of a less mature railway age is part of the rail of a more mature one', (name) => {
     const ages = [0, 0.25, 0.5, 0.75, 1];
     for (let i = 0; i + 1 < ages.length; i++) {
       const lower = railOf(railWorld(name, ages[i]!)).map(stretchKey);
@@ -159,7 +176,7 @@ describe('rail plan: roads answer the railway', () => {
   it('somewhere across the calibration worlds a road out of a station town is made a cart road by the station', () => {
     let upgraded = 0;
     for (const name of Object.keys(CALIBRATION_WORLDS)) {
-      const w = railWorld(name, 1);
+      const w = railWorld(name, 0.5);
       const off = withoutRail(w);
       const before = new Map(off.routes.filter((r) => r.medium === 'land').map((r) => [r.id, r.surface]));
       const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
@@ -172,10 +189,26 @@ describe('rail plan: roads answer the railway', () => {
     expect(upgraded).toBeGreaterThan(0);
   }, 900_000);
 
-  it.each(names)('%s: no road is paved for a station: the paved roads are those of the world without rail', (name) => {
-    const w = railWorld(name, 1);
+  // Owner ruling 2026-11-19: the paved roads start as those of the world without rail; where the
+  // network rail earns is more than about half the paved road, more road is paved, not less rail laid.
+  it.each(names)('%s: every road paved in the world without rail is paved with rail too', (name) => {
+    const w = railWorld(name, 0.5);
     const paved = (x: WorldState): number[] =>
       x.routes.filter((r) => r.medium === 'land' && r.surface === 'paved-road').map((r) => r.id).sort((a, b) => a - b);
-    expect(paved(w)).toEqual(paved(withoutRail(w)));
+    const withRail = new Set(paved(w));
+    expect(paved(withoutRail(w)).filter((id) => !withRail.has(id))).toEqual([]);
+  }, 900_000);
+});
+
+describe('rail plan: rail is part of one transport system', () => {
+  // Owner ruling 2026-11-19: rail is judged by travel time with the roads and the water, at the
+  // default speeds (sea 9, river 6, trail 4, cart road 5, paved road 7, rail 60 km/h).
+  it.each(names)('%s: every stretch of rail is on the fastest journey of two places that trade, and makes it faster than by road and water alone', (name) => {
+    const w = railWorld(name, 0.5);
+    const base = w.routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
+    const pairs = buildRailEconomy(w, base).pairs;
+    const byId = new Map(w.settlements.map((s) => [s.id, s]));
+    const idle = railStretchesSavingNoTime(w, pairs).map((r) => `${byId.get(r.fromSettlementId)!.name} – ${byId.get(r.toSettlementId)!.name}`);
+    expect(idle).toEqual([]);
   }, 900_000);
 });

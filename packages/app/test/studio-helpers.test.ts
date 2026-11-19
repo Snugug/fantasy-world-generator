@@ -259,6 +259,8 @@ describe('Cartographic overlays & new transit modes', () => {
       'country-labels',
       'city-labels',
       'trains',
+      // Owner, 2026-11-19: a Train Routes layer showing the services over the rail.
+      'train-routes',
       'airships',
       'teleportation',
     ]);

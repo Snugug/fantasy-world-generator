@@ -1,4 +1,6 @@
-import { haversineMeters, lonLatToMercatorNormalized, type Route, type WorldState } from '@fantasy-maps/core';
+import { findNearestCell } from '../../src/voronoi-geom.js';
+import { isDryLandCell } from '../../src/road-graph.js';
+import { haversineMeters, isSharedSegment, lonLatToMercatorNormalized, type Route, type WorldState } from '@fantasy-maps/core';
 
 /** Measurements on the rail geometry the app draws (route `coordinates`) and on its cell steps. */
 
@@ -104,7 +106,13 @@ export function stepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: num
     const spans = r.tunnelSpans ?? [];
     for (let i = 0; i + 1 < r.cellPath.length; i++) {
       const u = r.cellPath[i]!;
-      const v = r.cellPath[i + 1]!;
+      let v = r.cellPath[i + 1]!;
+      // A bridge (owner, 2026-11-19) spans a water cell straight: its grade is from the land before to the land after.
+      if (!isDryLandCell(w, u)) continue;
+      if (!isDryLandCell(w, v)) {
+        if (i + 2 >= r.cellPath.length) continue;
+        v = r.cellPath[i + 2]!;
+      }
       const eu = cells.elevationMeters[u]!;
       const ev = cells.elevationMeters[v]!;
       const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
@@ -123,6 +131,46 @@ export function stepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: num
       if (!spans.some(([a, b]) => nearest >= a - 1 && nearest <= b + 1)) {
         out.push(`route ${r.id} step ${u}→${v}: ${(grade * 100).toFixed(2)}% in the open`);
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * The same rule on the line as drawn (owner, 2026-11-19: the drawn track is the railway). Walking
+ * each route's drawn points, every time the line passes from one cell into another the grade
+ * between the two cells' centres is at most `ruling`, or the line between the two centres has a
+ * tunnel.
+ * Track a chord stretch shares with another stretch is that stretch's and is not walked twice.
+ */
+export function drawnStepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: number): string[] {
+  const { mesh, cells } = w;
+  const R = w.meta.planetRadiusMeters;
+  const out: string[] = [];
+  for (const r of railOf(w)) {
+    const n = r.coordinates.length / 2;
+    const along = [0];
+    for (let k = 1; k < n; k++) along.push(along[k - 1]! + haversineMeters(r.coordinates[2 * k - 2]!, r.coordinates[2 * k - 1]!, r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, R));
+    // Tunnels as stretches of the drawn line, metres along it.
+    const tunnels = (r.tunnelSpans ?? []).map(([a, b]) => [along[Math.min(a, b)]!, along[Math.max(a, b)]!] as const);
+    let prev = findNearestCell(mesh, r.coordinates[0]!, r.coordinates[1]!, r.cellPath[0]!);
+    for (let k = 1; k < n; k++) {
+      const c = findNearestCell(mesh, r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, prev);
+      if (c === prev) continue;
+      const u = prev;
+      prev = c;
+      if (isSharedSegment(r, k - 1)) continue;
+      // A bridge's span over water is weighed on the cell path, land to land.
+      if (!isDryLandCell(w, u) || !isDryLandCell(w, c)) continue;
+      const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[c]!, mesh.cellLat[c]!, R);
+      const grade = Math.abs(cells.elevationMeters[c]! - cells.elevationMeters[u]!) / Math.max(1, run);
+      if (grade <= ruling) continue;
+      // The step runs from one cell's centre to the other's, the line crossing between them half
+      // way: it is built only with a tunnel somewhere on that part of the line (the open approach
+      // to the portal climbs at the tunnel grade).
+      const at = (along[k - 1]! + along[k]!) / 2;
+      if (tunnels.some(([a, b]) => a < at + run / 2 && b > at - run / 2)) continue;
+      out.push(`route ${r.id} drawn point ${k}: ${u}→${c} ${(grade * 100).toFixed(2)}% in the open`);
     }
   }
   return out;
@@ -355,6 +403,8 @@ export function localTrackDensity(w: WorldState, radiusKm: number, limit: number
     let track = 0;
     for (const r of rail) {
       for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
+        // Track is counted once: a chord stretch's run on another stretch's track is that stretch's.
+        if (isSharedSegment(r, i / 2)) continue;
         const a = xy(r.coordinates[i]!, r.coordinates[i + 1]!);
         const b = xy(r.coordinates[i + 2]!, r.coordinates[i + 3]!);
         const dx = b[0] - a[0];
@@ -423,6 +473,8 @@ export function junctionTrackDensity(w: WorldState, radiusKm: number, limit: num
     let track = 0;
     for (const r of rail) {
       for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
+        // Track is counted once: a chord stretch's run on another stretch's track is that stretch's.
+        if (isSharedSegment(r, i / 2)) continue;
         const a = xy(r.coordinates[i]!, r.coordinates[i + 1]!);
         const b = xy(r.coordinates[i + 2]!, r.coordinates[i + 3]!);
         const dx = b[0] - a[0];
@@ -541,4 +593,139 @@ export function reachableWithoutReversing(w: WorldState, from: number, limitDeg:
     for (const t of list) if (t.route !== via && deflectionDeg(inTangent, t.tangent) <= limitDeg) depart(at, t.route);
   }
   return reached;
+}
+
+/**
+ * Stations under `maxStraightKm` apart that a train links without reversing (each station it passes
+ * carries it straight on within `limitDeg`) and that are more than `limit` times that apart along
+ * the shortest run between them, which may change trains at a central station or turn at an end
+ * station as journeys do (owner, 2026-11-19): a line that wanders back on itself, a U or a lattice.
+ * Stations a train can
+ * only link by reversing at a junction (the tips of two branches) are not weighed: the road serves
+ * them (owner ruling 2026-11-19).
+ */
+export function throughRunningDetours(w: WorldState, maxStraightKm: number, limit: number, limitDeg: number, focus?: (stationId: number) => boolean): string[] {
+  const tracks = tracksByStation(railOf(w));
+  const ids = [...tracks.keys()].sort((a, b) => a - b);
+  const turnsAt = stationsTrainsTurnAt(w, tracks, limitDeg);
+  const out: string[] = [];
+  for (const from of ids) {
+    // Pairs weighed: those a train links without reversing. Their distance: the shortest run, which
+    // may change trains at a central station or turn at an end station (owner, 2026-11-19).
+    const linked = runKm(tracks, from, limitDeg, () => false);
+    const best = runKm(tracks, from, limitDeg, (at) => turnsAt.has(at));
+    for (const [to] of linked) {
+      if (to <= from || (focus && !(focus(from) && focus(to)))) continue;
+      const byRail = best.get(to)!;
+      const straight = stationKm(w, from, to);
+      if (straight < maxStraightKm && byRail / straight > limit) {
+        out.push(`${nameOf(w, from)} ~ ${nameOf(w, to)}: ${Math.round(byRail)} km by rail, ${Math.round(straight)} km straight`);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Stations where a journey may turn back: central stations, where passengers change trains (a
+ * capital, or a provincial seat or port town of 20,000 or more, the planner's major places), and end
+ * stations, where trains reverse (no two of its tracks carry straight on within `limitDeg`).
+ */
+export function stationsTrainsTurnAt(w: WorldState, tracks: Map<number, StationTrack[]>, limitDeg: number): Set<number> {
+  const ports = new Set<number>();
+  for (const r of w.routes) if (r.medium === 'sea') ports.add(r.fromSettlementId).add(r.toSettlementId);
+  const byId = new Map(w.settlements.map((s) => [s.id, s]));
+  const out = new Set<number>();
+  for (const [id, list] of tracks) {
+    const s = byId.get(id)!;
+    const central = s.administrativeTier === 'capital' || (s.population >= 20_000 && (s.administrativeTier === 'provincial' || ports.has(id)));
+    let through = false;
+    for (let i = 0; i < list.length && !through; i++)
+      for (let j = i + 1; j < list.length; j++) if (deflectionDeg(list[i]!.tangent, list[j]!.tangent) <= limitDeg) through = true;
+    if (central || (list.length >= 2 && !through)) out.add(id);
+  }
+  return out;
+}
+
+/** Shortest run from `from` by rail km: straight on through stations within `limitDeg`, or any way on where `turns`. */
+function runKm(tracks: Map<number, StationTrack[]>, from: number, limitDeg: number, turns: (at: number) => boolean): Map<number, number> {
+  const best = new Map<number, number>();
+  const seen = new Map<string, number>();
+  const heap: Array<{ km: number; at: number; via: Route }> = [];
+  const push = (km: number, at: number, via: Route): void => {
+    const key = `${at}:${via.id}`;
+    if ((seen.get(key) ?? Infinity) <= km) return;
+    seen.set(key, km);
+    heap.push({ km, at, via });
+  };
+  for (const t of tracks.get(from) ?? []) {
+    const next = t.route.fromSettlementId === from ? t.route.toSettlementId : t.route.fromSettlementId;
+    push(t.route.lengthMeters / 1000, next, t.route);
+  }
+  while (heap.length > 0) {
+    let k = 0;
+    for (let i = 1; i < heap.length; i++) if (heap[i]!.km < heap[k]!.km) k = i;
+    const { km, at, via } = heap.splice(k, 1)[0]!;
+    if ((seen.get(`${at}:${via.id}`) ?? Infinity) < km) continue;
+    if (km < (best.get(at) ?? Infinity)) best.set(at, km);
+    const list = tracks.get(at) ?? [];
+    const inTangent = list.find((t) => t.route === via)!.tangent;
+    const free = turns(at);
+    for (const t of list) {
+      if (t.route === via || (!free && deflectionDeg(inTangent, t.tangent) > limitDeg)) continue;
+      const next = t.route.fromSettlementId === at ? t.route.toSettlementId : t.route.fromSettlementId;
+      push(km + t.route.lengthMeters / 1000, next, t.route);
+    }
+  }
+  return best;
+}
+
+/**
+ * Lines that stop short of another: a station at the end of a line whose track, carried on past
+ * it, heads within `coneDeg` of a station under `maxStraightKm` ahead that is more than `limit`
+ * times that far by rail (or not joined at all on the same network). Round 5's lattice ended lines
+ * pointing at others they never met (owner, 2026-11-19: still spaghetti); a fan of branches from a
+ * hub ends pointing outward, with the other branches to the side.
+ */
+export function linesStoppingShort(w: WorldState, maxStraightKm: number, limit: number, coneDeg: number, focus?: (stationId: number) => boolean): string[] {
+  const rail = railOf(w);
+  const tracks = tracksByStation(rail);
+  const byId = new Map(w.settlements.map((s) => [s.id, s]));
+  const links = new Map<number, Array<[number, number]>>();
+  for (const r of rail) {
+    for (const [a, b] of [[r.fromSettlementId, r.toSettlementId], [r.toSettlementId, r.fromSettlementId]] as const) {
+      (links.get(a) ?? links.set(a, []).get(a)!).push([b, r.lengthMeters / 1000]);
+    }
+  }
+  const R = w.meta.planetRadiusMeters / 1000;
+  const out: string[] = [];
+  for (const [id, list] of [...tracks].sort((p, q) => p[0] - q[0])) {
+    if (list.length !== 1 || (focus && !focus(id))) continue;
+    const me = byId.get(id)!;
+    // The track's tangent at the station points along the track; carried on past the end is the other way.
+    const ahead: Vec = [-list[0]!.tangent[0], -list[0]!.tangent[1]];
+    const best = new Map<number, number>([[id, 0]]);
+    const done = new Set<number>();
+    for (;;) {
+      let u = -1;
+      let d = Infinity;
+      for (const [k, km] of best) if (!done.has(k) && km < d) (d = km), (u = k);
+      if (u < 0) break;
+      done.add(u);
+      for (const [v, km] of links.get(u) ?? []) if ((best.get(v) ?? Infinity) > d + km) best.set(v, d + km);
+    }
+    const cos = Math.cos((me.lat * Math.PI) / 180);
+    for (const [o, byRail] of best) {
+      if (o === id || (focus && !focus(o))) continue;
+      const s = byId.get(o)!;
+      const v: Vec = [(((s.lon - me.lon) * Math.PI) / 180) * R * cos, (((s.lat - me.lat) * Math.PI) / 180) * R];
+      const straight = Math.hypot(v[0], v[1]);
+      if (straight >= maxStraightKm || byRail <= limit * straight) continue;
+      const offDeg = (Math.acos(Math.max(-1, Math.min(1, (ahead[0] * v[0] + ahead[1] * v[1]) / straight))) * 180) / Math.PI;
+      if (offDeg <= coneDeg) {
+        out.push(`${me.name} ends heading at ${s.name}: ${Math.round(straight)} km ahead, ${Math.round(byRail)} km by rail`);
+      }
+    }
+  }
+  return out;
 }

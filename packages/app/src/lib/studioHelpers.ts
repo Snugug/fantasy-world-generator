@@ -190,6 +190,7 @@ export type CartographicOverlayId =
   | 'country-labels'
   | 'city-labels'
   | 'trains'
+  | 'train-routes'
   | 'airships'
   | 'teleportation';
 
@@ -268,6 +269,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     layerIds: ['rails'],
   },
   {
+    id: 'train-routes',
+    label: 'Train Routes',
+    inputId: 'overlay-toggle-train-routes',
+    inputName: 'overlayTrainRoutes',
+    testId: 'overlay-toggle-train-routes',
+    layerIds: ['rail-services'],
+  },
+  {
     id: 'airships',
     label: 'Airships',
     inputId: 'overlay-toggle-airships',
@@ -289,6 +298,7 @@ export const OVERLAY_TRANSPORT_TECH_KEY: Partial<
   Record<CartographicOverlayId, keyof TransportTechParams>
 > = {
   trains: 'rail',
+  'train-routes': 'rail',
   airships: 'airship',
   teleportation: 'teleportation',
 };
@@ -307,6 +317,7 @@ type TransportTechSwitch = 'rail' | 'airship' | 'teleportation';
 
 export const LAYER_TRANSPORT_TECH_KEY: Partial<Record<string, TransportTechSwitch>> = {
   rails: 'rail',
+  'rail-services': 'rail',
   airships: 'airship',
   teleportation: 'teleportation',
 };
