@@ -12,9 +12,9 @@ import { haversineMeters, type RailService, type Route, type WorldState } from '
  * first:
  *  1. At every station the tracks are paired: a track carries on into the one nearest straight
  *     ahead, within THROUGH_RUNNING_MAX_TURN_DEG; a track with no such partner ends its line there.
- *     At a station with two tracks the drawn track decides (the line goes the one way it can); at a
- *     junction the lines' headings some way out decide, as the eye reads them, so a line runs
- *     straight across a junction and one meeting another at about a right angle ends there.
+ *     The drawn track must carry on (trains reverse at the end of a line, never in its middle) and,
+ *     at a junction, the lines' headings some way out too, as the eye reads them, so a line meeting
+ *     another at about a right angle ends there.
  *  2. A line is a chain of pairings; each is one service.
  *  3. A line shorter than SERVICE_LENGTH_RULES.minStations has the pairing at its end changed, to
  *     the next straightest track within the limit (or, at an end station, any: trains reverse there),
@@ -39,6 +39,8 @@ export const SERVICE_LENGTH_RULES = {
 export const THROUGH_RUNNING_MAX_TURN_DEG = 60;
 /** How far out a line's heading is read at a junction, km (past the station throat). */
 const HEADING_SIGHT_KM = 15;
+/** A chord's pairing counts this many degrees worse than the direct track's (it is the secondary way). */
+const CHORD_RANK_DEG = 15;
 
 interface Stretch {
   route: Route;
@@ -85,7 +87,18 @@ export function deriveRailServices(
     const [x, y] = legs.length >= 3 ? [le.far, lf.far] : [le.dir, lf.dir];
     return 180 - Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
   };
-  const runsOn = (v: number, e: number, f: number): boolean => e !== f && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG;
+  const isChord = (s: number): boolean => (stretches[s]!.route.sharedSpans?.length ?? 0) > 0;
+  /** Degrees the drawn track turns from `e` into `f` at `v`, as it leaves the station. */
+  const trackDeg = (v: number, e: number, f: number): number => {
+    const legs = legsAt.get(v)!;
+    const a = legs.find((l) => l.s === e)!.dir;
+    const b = legs.find((l) => l.s === f)!.dir;
+    return 180 - Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
+  };
+  // A line carries on only where the track does (owner, 2026-11-19: trains reverse at the end of a
+  // line, never in its middle) and, at a junction, where the lines also run on as the eye reads them.
+  const runsOn = (v: number, e: number, f: number): boolean =>
+    e !== f && trackDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG;
   /** An end station: no two of its tracks carry on into each other (trains reverse there). */
   const isEndStation = (v: number): boolean => {
     const legs = legsAt.get(v)!;
@@ -153,7 +166,9 @@ export function deriveRailServices(
   for (const v of stationIds) {
     const legs = legsAt.get(v)!;
     const pairs: Array<[number, number, number]> = [];
-    for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) pairs.push([turnDeg(v, x.s, y.s), x.s, y.s]);
+    // A triangle's chord is the secondary way (R2): it loses a near tie with the direct track.
+    const rank = (e: number, f: number): number => turnDeg(v, e, f) + (isChord(e) || isChord(f) ? CHORD_RANK_DEG : 0);
+    for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) pairs.push([rank(x.s, y.s), x.s, y.s]);
     pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
     for (const [, e, f] of pairs) if (partner[slot(e, v)] === -1 && partner[slot(f, v)] === -1) pair(v, e, f);
   }
@@ -207,16 +222,14 @@ export function deriveRailServices(
       ];
       for (const [v, e] of ends) {
         if (partner[slot(e, v)] !== -1) continue;
-        const reverse = isEndStation(v);
         const all = legsAt
           .get(v)!
           .map((l) => l.s)
           .filter((f) => f !== e && !line.stretches.includes(f))
           .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y);
-        // Within the turn limit, or reversing at an end station. A branch that meets every other
-        // track at about a right angle keeps its own shuttle to the junction (R8; owner: a line
-        // meeting another at a right angle ends there).
-        const options = all.filter((f) => runsOn(v, e, f) || reverse);
+        // Within the turn limit only (owner, 2026-11-19: reversing at an end station onto a chord
+        // drew a Y, Jiuhuque and Leim). A branch with no partner runs through on step 5.
+        const options = all.filter((f) => runsOn(v, e, f));
         for (const f of options) {
           const g = unpair(v, f);
           pair(v, e, f);
@@ -234,7 +247,7 @@ export function deriveRailServices(
     if (!improved) break;
   }
 
-  // ---- 4. Lines over the caps: cut at the hub nearest the middle, keeping both parts long enough.
+  // ---- 4. Lines over the caps: cut at the hub where they bend most, keeping both parts long enough.
   for (let round = 0; round < stretches.length; round++) {
     let cut = false;
     for (const line of readLines()) {
@@ -243,9 +256,17 @@ export function deriveRailServices(
       const n = line.stations.length;
       if (n <= caps.stations && km <= caps.km) continue;
       const min = SERVICE_LENGTH_RULES.minStations;
+      // Where the line bends most among its hubs (a line ends best where it turns: Suzdal), then
+      // nearest the middle.
+      const bend = (i: number): number => turnDeg(line.stations[i]!, line.stretches[i - 1]!, line.stretches[i]!);
       const at = [...Array(n).keys()]
         .filter((i) => i >= min - 1 && i <= n - min)
-        .sort((i, j) => Number(hubs.has(line.stations[j]!)) - Number(hubs.has(line.stations[i]!)) || Math.abs(i - (n - 1) / 2) - Math.abs(j - (n - 1) / 2))[0];
+        .sort(
+          (i, j) =>
+            Number(hubs.has(line.stations[j]!)) - Number(hubs.has(line.stations[i]!)) ||
+            Math.round(bend(j) / 10) - Math.round(bend(i) / 10) ||
+            Math.abs(i - (n - 1) / 2) - Math.abs(j - (n - 1) / 2),
+        )[0];
       if (at === undefined) continue;
       unpair(line.stations[at]!, line.stretches[at - 1]!);
       cut = true;
@@ -254,7 +275,69 @@ export function deriveRailServices(
     if (!cut) break;
   }
 
-  return readLines().map((l, id) => ({ id, stationIds: l.stations, routeIds: l.stretches.map((s) => stretches[s]!.route.id) }));
+  // ---- 5. A branch still short runs its trains through the junction onto the line it meets (R8:
+  // through running), by the way the junction's track is laid (the drawn track carries on), along
+  // that line to the next hub that brings it to the minimum. That line keeps its own service too:
+  // the branch shares its track only as far as it needs (owner, 2026-11-19: no shuttles).
+  const drawnDeg = trackDeg;
+
+  // Where a short line's way on by the junction's track is the free end of another line, the two
+  // are one line: joined, not overlaid.
+  for (let joined = true; joined; ) {
+    joined = false;
+    for (const line of readLines()) {
+      if (new Set(line.stations).size >= SERVICE_LENGTH_RULES.minStations) continue;
+      for (const side of [0, 1] as const) {
+        const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
+        const e = side === 1 ? line.stretches[line.stretches.length - 1]! : line.stretches[0]!;
+        if (partner[slot(e, v)] !== -1) continue;
+        const free = legsAt
+          .get(v)!
+          .map((l) => l.s)
+          .filter((f) => f !== e && !line.stretches.includes(f) && partner[slot(f, v)] === -1 && drawnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG)
+          .sort((x, y) => drawnDeg(v, e, x) - drawnDeg(v, e, y) || x - y)[0];
+        if (free === undefined) continue;
+        pair(v, e, free);
+        joined = true;
+        break;
+      }
+      if (joined) break;
+    }
+  }
+  const services: Line[] = [];
+  for (const line of readLines()) {
+    if (new Set(line.stations).size >= SERVICE_LENGTH_RULES.minStations) {
+      services.push(line);
+      continue;
+    }
+    let best: Line | null = null;
+    for (const side of [0, 1] as const) {
+      const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
+      const e = side === 1 ? line.stretches[line.stretches.length - 1]! : line.stretches[0]!;
+      const onto = legsAt
+        .get(v)!
+        .map((l) => l.s)
+        .filter((f) => f !== e && !line.stretches.includes(f) && drawnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG)
+        .sort((x, y) => drawnDeg(v, e, x) - drawnDeg(v, e, y) || x - y)[0];
+      if (onto === undefined) continue;
+      const ext: Line = side === 1 ? { stations: [...line.stations], stretches: [...line.stretches] } : { stations: [...line.stations].reverse(), stretches: [...line.stretches].reverse() };
+      let s = onto;
+      let at = v;
+      while (s >= 0 && !ext.stretches.includes(s)) {
+        const nextAt = otherEnd(s, at);
+        if (ext.stations.includes(nextAt)) break;
+        ext.stretches.push(s);
+        ext.stations.push(nextAt);
+        at = nextAt;
+        if (ext.stations.length >= SERVICE_LENGTH_RULES.minStations && hubs.has(at)) break;
+        s = partner[slot(s, at)]!;
+      }
+      if (ext.stations.length > line.stations.length && (!best || ext.stations.length < best.stations.length)) best = ext;
+    }
+    services.push(best ?? line);
+  }
+
+  return services.map((l, id) => ({ id, stationIds: l.stations, routeIds: l.stretches.map((s) => stretches[s]!.route.id) }));
 }
 
 /** Unit direction (east, north) in which the drawn track leaves the station at (lon, lat), `km` out. */

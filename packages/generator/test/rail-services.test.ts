@@ -9,7 +9,8 @@ import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
  * two-stop services but a branch's shuttle; lines read as the map reader reads them, carrying
  * straight on (Thal on the Pakanaskia line, Quang–Xuzhou–Changzi), ending where they meet another
  * at about a right angle (Dahlia's line at Kunhuanche), never stacked several deep on one track
- * ("four lines between Jiuquang and Xuzhou"). Values below are those rules, not the code's — a wrong
+ * ("four lines between Jiuquang and Xuzhou"), reversing only at the end of a line, never in its
+ * middle. Values below are those rules, not the code's — a wrong
  * implementation must fail these, not have them rewritten to match it.
  */
 
@@ -65,12 +66,14 @@ function endStations(w: WorldState): Set<number> {
 }
 
 describe('rail services', () => {
-  it.each(names)('%s: every stretch of track is on exactly one service (lines are not stacked)', (name) => {
+  // R16: a trunk carries two to four services; owner, 2026-11-19: four on one stretch is too many
+  // ("four lines between Jiuquang and Xuzhou"), and none is no service.
+  it.each(names)('%s: every stretch of track has a service, and none more than three', (name) => {
     const w = railWorld(name);
     const count = new Map<number, number>();
     for (const s of w.railServices ?? []) for (const id of s.routeIds) count.set(id, (count.get(id) ?? 0) + 1);
     const bad = railOf(w)
-      .filter((r) => count.get(r.id) !== 1)
+      .filter((r) => !count.get(r.id) || count.get(r.id)! > 3)
       .map((r) => `${nameOf(w, r.fromSettlementId)}–${nameOf(w, r.toSettlementId)}: ${count.get(r.id) ?? 0} services`);
     expect(bad).toEqual([]);
   }, 900_000);
@@ -133,20 +136,26 @@ describe('rail services', () => {
     expect(bad).toEqual([]);
   }, 900_000);
 
-  it.each(names)('%s: a service carries straight on through its stations, turning at most 60°, except reversing at an end station', (name) => {
+  // Owner, 2026-11-19: trains reverse at the end of a line, never in its middle; a line carries
+  // straight on; a branch with no straight way on runs its trains through its junction onto the
+  // line it meets (no shuttles), by the junction's track.
+  it.each(names)('%s: a service never reverses in its middle, and turns more than 60° only where a branch runs through its junction', (name) => {
     const w = railWorld(name);
     const routeById = new Map(railOf(w).map((r) => [r.id, r]));
     const tracks = tracksByStation(railOf(w));
-    const ends = endStations(w);
     const bad: string[] = [];
     for (const s of w.railServices ?? []) {
+      const n = s.stationIds.length;
       for (let k = 0; k + 1 < s.routeIds.length; k++) {
         const a = routeById.get(s.routeIds[k]!)!;
         const b = routeById.get(s.routeIds[k + 1]!)!;
         const at = s.stationIds[k + 1]!;
-        if (ends.has(at)) continue;
+        const line = s.stationIds.map((id) => nameOf(w, id)).join('–');
+        const drawn = deflectionDeg(heading(w, a, at, 0.5), heading(w, b, at, 0.5));
+        if (drawn > THROUGH_TURN_DEG) bad.push(`${nameOf(w, at)}: reverses (${drawn.toFixed(0)}° on the track) in ${line}`);
         const turn = turnAt(w, at, a, b, tracks.get(at)!.length);
-        if (turn > THROUGH_TURN_DEG) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° in ${s.stationIds.map((id) => nameOf(w, id)).join('–')}`);
+        const branchJunction = k + 1 < MIN_STATIONS - 1 || n - 1 - (k + 1) < MIN_STATIONS - 1;
+        if (turn > THROUGH_TURN_DEG && !branchJunction) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° in ${line}`);
       }
     }
     expect(bad).toEqual([]);
