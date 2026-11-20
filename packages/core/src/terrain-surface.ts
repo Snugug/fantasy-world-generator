@@ -261,3 +261,89 @@ export function surfaceElevationInTriangle(
   }
   return rawElev;
 }
+
+/** Each cell's reach for the smooth ground: this many times the distance to its farthest neighbour. */
+const GROUND_REACH_FACTOR = 1.1;
+/** Rings of neighbours around the nearest cell searched for cells whose reach covers a point. */
+const GROUND_CANDIDATE_RINGS = 3;
+
+/** Per-cell data of the smooth ground: slopes (see computeCellElevationGradients) and reach (degrees). */
+export interface GroundField {
+  gradLon: Float32Array;
+  gradLat: Float32Array;
+  reach: Float32Array;
+}
+
+export function computeGroundField(state: WorldState): GroundField {
+  const { mesh } = state;
+  const { gradLon, gradLat } = computeCellElevationGradients(state);
+  const reach = new Float32Array(mesh.cellCount);
+  for (let c = 0; c < mesh.cellCount; c++) {
+    let far = 0;
+    for (let i = mesh.cellNeighborOffsets[c]!; i < mesh.cellNeighborOffsets[c + 1]!; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      far = Math.max(far, Math.hypot(mesh.cellLon[nb]! - mesh.cellLon[c]!, mesh.cellLat[nb]! - mesh.cellLat[c]!));
+    }
+    reach[c] = Math.max(1e-6, far * GROUND_REACH_FACTOR);
+  }
+  return { gradLon, gradLat, reach };
+}
+
+/**
+ * Elevation of the ground at (lon, lat), metres: Renka's modified Shepard method. Each cell within
+ * GROUND_CANDIDATE_RINGS rings of `nearestCell` contributes its plane (elevation and limited slope) with the
+ * Franke–Little weight ((R − d)₊ / (R·d))², R its own reach, so the ground passes through every
+ * cell's elevation, is smooth everywhere, and has no triangle facets or starbursts (owner,
+ * 2026-11-20: the relief must show what is really there). Land stays above sea level where the
+ * nearby cells are mostly land (the coastal shelf).
+ */
+export function smoothGroundElevation(state: WorldState, field: GroundField, nearestCell: number, lon: number, lat: number): number {
+  const { mesh, cells } = state;
+  const seen = new Set<number>([nearestCell]);
+  let ring = [nearestCell];
+  // Every cell whose reach can cover the point, whichever cell it lies nearest: the same set from
+  // either side of a cell edge, so the ground has no step there.
+  for (let r = 0; r < GROUND_CANDIDATE_RINGS; r++) {
+    const next: number[] = [];
+    for (const c of ring) {
+      for (let i = mesh.cellNeighborOffsets[c]!; i < mesh.cellNeighborOffsets[c + 1]!; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (!seen.has(nb)) {
+          seen.add(nb);
+          next.push(nb);
+        }
+      }
+    }
+    ring = next;
+  }
+  let wSum = 0;
+  let hSum = 0;
+  let landW = 0;
+  let landH = 0;
+  for (const c of seen) {
+    const dx = lon - mesh.cellLon[c]!;
+    const dy = lat - mesh.cellLat[c]!;
+    const d = Math.hypot(dx, dy);
+    const h0 = cells.elevationMeters[c]!;
+    if (d < 1e-9) return h0;
+    const R = field.reach[c]!;
+    if (d >= R) continue;
+    const t = (R - d) / (R * d);
+    const w = t * t;
+    const plane = h0 + field.gradLon[c]! * dx + field.gradLat[c]! * dy;
+    wSum += w;
+    hSum += w * plane;
+    if (h0 >= 0) {
+      landW += w;
+      landH += w * Math.max(0, plane);
+    }
+  }
+  if (wSum <= 0) return cells.elevationMeters[nearestCell]!;
+  const raw = hSum / wSum;
+  const landShare = landW / wSum;
+  if (landShare <= 0.3) return raw;
+  const landAvg = landW > 0 ? landH / landW : 0;
+  const coastalFloor = landShare > 0.42 ? landAvg * ((landShare - 0.42) / 0.58) : 0;
+  const shelfBlend = smoothstep01((landShare - 0.3) / 0.16);
+  return raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
+}

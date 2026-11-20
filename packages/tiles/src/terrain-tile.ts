@@ -2,6 +2,9 @@ import { Delaunay } from 'd3-delaunay';
 import KDBush from 'kdbush';
 import {
   computeCellElevationGradients,
+  computeGroundField,
+  smoothGroundElevation,
+  type GroundField,
   findSurfaceTriangle,
   mercatorNormalizedToLonLat,
   siteStartTriangles,
@@ -66,6 +69,8 @@ interface CachedDelaunayTerrain {
   gradLat: Float32Array;
   delaunay: Delaunay<Float64Array>;
   siteStartTri: Int32Array;
+  /** The smooth ground's per-cell data (core terrain-surface). */
+  ground: GroundField;
   avgSpacing: number;
   decayScale: number;
   lastCell: number;
@@ -218,6 +223,7 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
     gradLat,
     delaunay,
     siteStartTri,
+    ground: computeGroundField(state),
     avgSpacing,
     decayScale,
     lastCell: 0,
@@ -283,6 +289,22 @@ export function sampleWorldTerrainAt(
     }
 
     finalElev = surfaceElevationInTriangle(pts, elev, gradLon, gradLat, a, b, c, rawWa, rawWb, rawWc, lon, lat);
+    // Inside the map the ground is the smooth one the railway reads too (no triangle facets); beyond
+    // its edge the fade to the deep sea starts from that ground at the nearest point of the edge.
+    {
+      const qLon = Math.min(meta.bounds.maxLon, Math.max(meta.bounds.minLon, lon));
+      const qLat = Math.min(meta.bounds.maxLat, Math.max(meta.bounds.minLat, lat));
+      let near = cache.delaunay.find(qLon, qLat, cache.lastCell);
+      if (near >= realCellCount) {
+        const ids = kd.within(qLon, qLat, cache.avgSpacing * 3);
+        let best = Infinity;
+        for (const id of ids) {
+          const d = (pts[id * 2]! - qLon) ** 2 + (pts[id * 2 + 1]! - qLat) ** 2;
+          if (d < best) (best = d), (near = id);
+        }
+      } else cache.lastCell = near;
+      if (near < realCellCount) finalElev = smoothGroundElevation(state, cache.ground, near, qLon, qLat);
+    }
     const cwa = Math.max(0, rawWa);
     const cwb = Math.max(0, rawWb);
     const cwc = Math.max(0, rawWc);

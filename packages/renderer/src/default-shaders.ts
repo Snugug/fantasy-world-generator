@@ -25,24 +25,35 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  float stepUv = 1.0 / max(texDim.x, 2.0);
   float interior = max(texDim.x - 2.0, 1.0);
+  // Neighbour samples on texel centres inside the texture (its skirt included), the slope divided by
+  // their true spacing: at a tile's edge the outer sample would otherwise clamp half a texel short
+  // and the slope read a quarter too gentle, drawing a seam along every tile edge.
+  vec2 tcPx = v_texUv * texDim;
+  float uL = max(tcPx.x - 1.0, 0.5) / texDim.x;
+  float uR = min(tcPx.x + 1.0, texDim.x - 0.5) / texDim.x;
+  float vT = max(tcPx.y - 1.0, 0.5) / texDim.y;
+  float vB = min(tcPx.y + 1.0, texDim.y - 0.5) / texDim.y;
+  float spanX = max((uR - uL) * texDim.x, 1e-3);
+  float spanY = max((vB - vT) * texDim.y, 1e-3);
 
-  float hTL = texture(u_terrainTex, v_texUv + vec2(-stepUv, -stepUv)).r;
-  float hT  = texture(u_terrainTex, v_texUv + vec2(0.0, -stepUv)).r;
-  float hTR = texture(u_terrainTex, v_texUv + vec2(stepUv, -stepUv)).r;
-  float hL  = texture(u_terrainTex, v_texUv + vec2(-stepUv, 0.0)).r;
+  float hTL = texture(u_terrainTex, vec2(uL, vT)).r;
+  float hT  = texture(u_terrainTex, vec2(v_texUv.x, vT)).r;
+  float hTR = texture(u_terrainTex, vec2(uR, vT)).r;
+  float hL  = texture(u_terrainTex, vec2(uL, v_texUv.y)).r;
   float hC  = texture(u_terrainTex, v_texUv).r;
-  float hR  = texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r;
-  float hBL = texture(u_terrainTex, v_texUv + vec2(-stepUv, stepUv)).r;
-  float hB  = texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r;
-  float hBR = texture(u_terrainTex, v_texUv + vec2(stepUv, stepUv)).r;
+  float hR  = texture(u_terrainTex, vec2(uR, v_texUv.y)).r;
+  float hBL = texture(u_terrainTex, vec2(uL, vB)).r;
+  float hB  = texture(u_terrainTex, vec2(v_texUv.x, vB)).r;
+  float hBR = texture(u_terrainTex, vec2(uR, vB)).r;
 
-  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior);
-  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior);
+  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior) * (2.0 / spanX);
+  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior) * (2.0 / spanY);
 
   float tileZ = u_tileCoord.x;
-  float zoomScale = exp2(clamp(tileZ - 4.0, -2.5, 5.5));
+  // Elevation change per texel to slope: texels halve with each zoom, unclamped so the relief is
+  // the ground's true steepness at every zoom (owner, 2026-11-20: relief must be accurate).
+  float zoomScale = exp2(tileZ - 4.0);
 
   vec2 demSlope = vec2(sobelX, sobelY) * 0.000011 * zoomScale;
 
@@ -77,24 +88,35 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  float stepUv = 1.0 / max(texDim.x, 2.0);
   float interior = max(texDim.x - 2.0, 1.0);
+  // Neighbour samples on texel centres inside the texture (its skirt included), the slope divided by
+  // their true spacing: at a tile's edge the outer sample would otherwise clamp half a texel short
+  // and the slope read a quarter too gentle, drawing a seam along every tile edge.
+  vec2 tcPx = v_texUv * texDim;
+  float uL = max(tcPx.x - 1.0, 0.5) / texDim.x;
+  float uR = min(tcPx.x + 1.0, texDim.x - 0.5) / texDim.x;
+  float vT = max(tcPx.y - 1.0, 0.5) / texDim.y;
+  float vB = min(tcPx.y + 1.0, texDim.y - 0.5) / texDim.y;
+  float spanX = max((uR - uL) * texDim.x, 1e-3);
+  float spanY = max((vB - vT) * texDim.y, 1e-3);
 
-  float hTL = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, -stepUv)).r);
-  float hT  = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, -stepUv)).r);
-  float hTR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, -stepUv)).r);
-  float hL  = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, 0.0)).r);
+  float hTL = max(0.0, texture(u_terrainTex, vec2(uL, vT)).r);
+  float hT  = max(0.0, texture(u_terrainTex, vec2(v_texUv.x, vT)).r);
+  float hTR = max(0.0, texture(u_terrainTex, vec2(uR, vT)).r);
+  float hL  = max(0.0, texture(u_terrainTex, vec2(uL, v_texUv.y)).r);
   float h   = max(0.0, texture(u_terrainTex, v_texUv).r);
-  float hR  = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, 0.0)).r);
-  float hBL = max(0.0, texture(u_terrainTex, v_texUv + vec2(-stepUv, stepUv)).r);
-  float hB  = max(0.0, texture(u_terrainTex, v_texUv + vec2(0.0, stepUv)).r);
-  float hBR = max(0.0, texture(u_terrainTex, v_texUv + vec2(stepUv, stepUv)).r);
+  float hR  = max(0.0, texture(u_terrainTex, vec2(uR, v_texUv.y)).r);
+  float hBL = max(0.0, texture(u_terrainTex, vec2(uL, vB)).r);
+  float hB  = max(0.0, texture(u_terrainTex, vec2(v_texUv.x, vB)).r);
+  float hBR = max(0.0, texture(u_terrainTex, vec2(uR, vB)).r);
 
-  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior);
-  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior);
+  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior) * (2.0 / spanX);
+  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior) * (2.0 / spanY);
 
   float tileZ = u_tileCoord.x;
-  float zoomScale = exp2(clamp(tileZ - 4.0, -2.5, 5.5));
+  // Elevation change per texel to slope: texels halve with each zoom, unclamped so the relief is
+  // the ground's true steepness at every zoom (owner, 2026-11-20: relief must be accurate).
+  float zoomScale = exp2(tileZ - 4.0);
 
   vec2 demSlope = vec2(sobelX, sobelY) * 0.0000115 * zoomScale;
 
