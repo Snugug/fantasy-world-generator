@@ -179,7 +179,30 @@ export function deriveRailServices(
     const rank = (e: number, f: number): number => turnDeg(v, e, f) + (isChord(e) || isChord(f) ? CHORD_RANK_DEG : 0);
     for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) pairs.push([rank(x.s, y.s), x.s, y.s]);
     pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
-    for (const [, e, f] of pairs) if (partner[slot(e, v)] === -1 && partner[slot(f, v)] === -1) pair(v, e, f);
+    // The pairing that carries the most lines on through the station, then the straightest (a
+    // crossing pairs both its lines: owner, 2026-11-19, Bixian; the straightest pair first would
+    // leave the other two ends with nothing).
+    let best: Array<[number, number, number]> = [];
+    let bestTurn = Infinity;
+    const search = (k: number, used: Set<number>, chosen: Array<[number, number, number]>, turn: number): void => {
+      if (chosen.length > best.length || (chosen.length === best.length && turn < bestTurn - 1e-9)) {
+        best = chosen.slice();
+        bestTurn = turn;
+      }
+      for (let i = k; i < pairs.length; i++) {
+        const [t, e, f] = pairs[i]!;
+        if (used.has(e) || used.has(f)) continue;
+        used.add(e).add(f);
+        chosen.push(pairs[i]!);
+        search(i + 1, used, chosen, turn + t);
+        chosen.pop();
+        used.delete(e);
+        used.delete(f);
+      }
+    };
+    if (pairs.length <= 12) search(0, new Set(), [], 0);
+    else best = pairs.filter((p, i) => pairs.slice(0, i).every((q) => q[1] !== p[1] && q[2] !== p[2] && q[1] !== p[2] && q[2] !== p[1]));
+    for (const [, e, f] of best) pair(v, e, f);
   }
 
   // ---- 2. Lines: chains of pairings, from each free end (and round each ring, from a hub).

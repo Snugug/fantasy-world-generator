@@ -480,7 +480,8 @@ describe('rail economics: tunnels', () => {
         w.cultures.filter((c) => RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle)).map((c) => c.id),
       );
       const anyTunneller = w.polities.some((p) => tunnellers.has(p.dominantCultureId));
-      const capKm = tunnelCapMeters(m, anyTunneller) / 1000;
+      // Owner, 2026-11-19: a cap is about its length — 5.1 km at the 5 km default "is fine" (5% over).
+      const capKm = (tunnelCapMeters(m, anyTunneller) / 1000) * 1.05;
       for (const r of railOf(w)) {
         const spans = r.tunnelSpans ?? [];
         for (const [a, b] of spans) {

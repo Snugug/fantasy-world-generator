@@ -161,6 +161,13 @@ export function junctionTriangleChords(
         // Through running already: the drawn track runs on at the station (as the services read it).
         if (meetDeg(heading(a, 0.5), heading(b, 0.5)) >= JUNCTION_TRIANGLE_RULES.throughMinDeg) continue;
         if (meetAt(a, b) < JUNCTION_TRIANGLE_RULES.minMeetDeg) continue;
+        // A Y, not a T: both lines run straight on into the station's third line (as the services
+        // read a junction, 15 km out), so trains from each carry on there and a passenger between
+        // them changes at the station (owner, 2026-11-20, Chenyanlun: "they should transfer at
+        // Chen" to the Qing line; a chord there turned hard and skipped the station).
+        const third = legs[3 - i - j]!;
+        const runsInto = (x: Leg): boolean => meetDeg(heading(x, 15), heading(third, 15)) >= JUNCTION_TRIANGLE_RULES.throughMinDeg;
+        if (runsInto(a) && runsInto(b)) continue;
         // The chord leaves each line tangentially, a few km out (further where the lines still run
         // together), and turns from one onto the other through the corner their tangents make: a
         // curve in the wedge between them that crosses no track, theirs included.
@@ -179,6 +186,10 @@ export function junctionTriangleChords(
           // Outward tangents of each line where the chord meets it.
           const ta = unit([a.km[ka + 1]![0] - a.km[ka - 1]![0], a.km[ka + 1]![1] - a.km[ka - 1]![1]]);
           const tb = unit([b.km[kb + 1]![0] - b.km[kb - 1]![0], b.km[kb + 1]![1] - b.km[kb - 1]![1]]);
+          // The tracks themselves must part at minMeetDeg where the chord leaves them: narrower, and
+          // the chord is a hairpin however the far stations lie (Chenyanlun: stations 60° apart, the
+          // tracks 40°, a 140° chord). Further out, where they part wider, it may be laid.
+          if (meetDeg(Math.atan2(ta[1], ta[0]), Math.atan2(tb[1], tb[0])) < JUNCTION_TRIANGLE_RULES.minMeetDeg) continue;
           // C = P - s·ta = Q - t·tb with s, t > 0: the corner the curve turns through.
           const det = -ta[0] * tb[1] + ta[1] * tb[0];
           if (Math.abs(det) < 1e-6) continue;

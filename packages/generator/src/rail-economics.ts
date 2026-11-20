@@ -62,6 +62,11 @@ export const RAIL_ECONOMICS = {
   surfaceUpkeepShare: 0.5,
   /** Grade inside a tunnel, as a share of the ruling gradient. */
   tunnelGradeShare: 0.8,
+  /**
+   * A cap is "about" its length: a tunnel this share over it is still built (owner, 2026-11-19:
+   * Bixian–Tianming's 5.1 km at the 5 km default "is fine").
+   */
+  tunnelCapTolerance: 0.05,
   /** Longest single tunnel, km, by `railMaturity`. */
   tunnelCapKmByMaturity: [
     [0, 1],

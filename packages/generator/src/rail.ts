@@ -2250,7 +2250,7 @@ export function generateEngineeredRailRoutes(
       const tunneller = tunnellerPolities.has(cells.polityId[u]!) || tunnellerPolities.has(cells.polityId[v]!);
       tunnelRules.meters[he] = tunnelMetersOfStep(cells.elevationMeters[v]! - cells.elevationMeters[u]!, heMetrics.distMeters[he]!, tunnelGrade);
       // The mature network is planned once, with the tunnels of a mature railway age; a maturity builds an item only once its tunnels fit that maturity's cap.
-      tunnelRules.capMeters[he] = tunnelCapMeters(tech.railMaturity, tunneller);
+      tunnelRules.capMeters[he] = tunnelCapMeters(tech.railMaturity, tunneller) * (1 + RAIL_ECONOMICS.tunnelCapTolerance);
       if (tunneller) tunnellerHalfEdge[he] = 1;
       tunnelRules.costPerMeter[he] = tunnelCostFactor(groundFactor(u, v), tunneller);
     }
@@ -3734,6 +3734,8 @@ export function generateEngineeredRailRoutes(
   railGraph.startCos = STATION_START_COS_TIERS[1];
   const report2 = report;
   const linePaths: Array<{ path: number[]; kind: RailLineKind; trunk: boolean; land: number }> = [];
+  /** Stations a line crosses across their axis: the ways its tracks leave them. */
+  const crossingTangent = new Map<number, Array<[number, number]>>();
   const lay = (path: number[], kind: RailLineKind, trunk: boolean): void => {
     layPlanned(path, kind);
     linePaths.push({ path, kind, trunk, land: landComp[path[0]!]! });
@@ -4223,6 +4225,26 @@ export function generateEngineeredRailRoutes(
     }
     return true;
   };
+  /** Which track rule a straight piece breaks first (pieceOk's reasons), for reports. */
+  const pieceWhy = (cellsP: ReadonlyArray<number>, own: ReadonlySet<number>, land: number, g: PlanarRailGraphState): string => {
+    for (let k = 1; k < cellsP.length; k++) {
+      const u = cellsP[k - 1]!;
+      const v = cellsP[k]!;
+      const he = halfEdgeOf(u, v);
+      const name = settlementByCell.get(v)?.name ?? `cell ${v}`;
+      if (he < 0) return 'a gap';
+      if (landComp[v] !== land || heMetrics.validDry[he] !== 1) return `off dry land at ${name}`;
+      if (heMetrics.steep[he] === 1) return `too steep at ${name}`;
+      if (g.wouldCrossExisting(he, u, v)) return `crosses track at ${name}`;
+      if (k < cellsP.length - 1) {
+        if (settlementCells.has(v)) return `through ${name}`;
+        if (g.nodes.has(v)) return `onto other track at ${name}`;
+        if (own.has(v)) return 'over itself';
+        if (g.railRingDist[v]! <= 2 && g.stationRing[v] !== 1) return `beside other track at ${name}`;
+      }
+    }
+    return 'next to a town';
+  };
   /**
    * Whether a step from station cell `st` to `nb` may leave it, `prev` being the line's own cell on
    * the station's other side (or -1). The line carries straight on from its own track there, within
@@ -4678,6 +4700,185 @@ export function generateEngineeredRailRoutes(
     } else railGraph.headOn.delete(c.cellId);
   }
 
+  // ---- Run on: a line ending pointed (within stopShortConeDeg) at a station under farKm ahead that
+  // it does not reach runs on to it, straight, where the extension keeps every rule (owner,
+  // 2026-11-19: Jingxianyuji–Bixian ended pointed at Tianming, 87 km on; the straight run, with its
+  // tunnel, is the line). Nearest first; lines laid stay as they are.
+  {
+    const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+    const tried = new Set<string>();
+    for (const l of linePaths.slice()) {
+      const st = l.path.filter((c) => settlementCells.has(c));
+      if (st.length < 2) continue;
+      // The way the line heads at its end: from the station before it (its cells zigzag).
+      for (const [endCell, from] of [
+        [st[0]!, st[1]!],
+        [st[st.length - 1]!, st[st.length - 2]!],
+      ] as const) {
+        const me = settlementByCell.get(endCell)!;
+        if ((railGraph.nodeNeighbors.get(endCell)?.size ?? 0) !== 1) continue;
+        const ahead = dirOf(from, endCell);
+        const targets = onLandStations(landComp[endCell]!)
+          .filter((t) => t.id !== me.id && dist(me, t) < RULES.farKm * 1000 && dot(ahead, dirOf(endCell, t.cellId)) >= coneCos)
+          .sort((x, y) => dist(me, x) - dist(me, y) || x.id - y.id);
+        const t = targets[0];
+        if (!t) continue;
+        const key = pairKeyOf(me.id, t.id);
+        if (tried.has(key) || railGraph.edges.has(edgeKey(endCell, t.cellId))) continue;
+        tried.add(key);
+        let r = routeLine([me, t], gapCorridor(me, t));
+        if (!r.path) r = routeLine([me, t], null);
+        if (!r.path) {
+          report.skipped.push({ targetId: t.id, why: `run on ${me.name}–${t.name}: ${r.why}`, score: 0 });
+          continue;
+        }
+        const why = rulesHold(r.path);
+        if (why) {
+          report.skipped.push({ targetId: t.id, why: `run on ${me.name}–${t.name}: ${why}`, score: 0 });
+          continue;
+        }
+        layLine(r.path, 'main');
+      }
+    }
+  }
+
+  // ---- Straight through a sharp meeting (owner, 2026-11-19: remove Feixianshan–Jingxianyuji; run
+  // Feixianshan–Huashan–Bixian–Yingzixiangz straight, crossing Jingxianyuji–Bixian–Tianming at
+  // Bixian). Where two lines meet end to end at a station J and a train would turn back there (by
+  // where the stations stand), the leg from the station before, A, into J is taken up, and a line
+  // runs straight from A to the station beyond, C, calling at the towns it passes and carrying on
+  // straight to the station it then points at, crossing any line at a station on its way. Laid only
+  // where every piece keeps the track rules against every other line.
+  {
+    const graphWithout = (skip: number, cutPath: number[] | null): PlanarRailGraphState => {
+      const g = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
+      for (const r of existingPinnedRailRoutes) g.addPath(Array.from(r.cellPath));
+      linePaths.forEach((l, k) => {
+        const path = k === skip ? cutPath : l.path;
+        if (!path || path.length < 2) return;
+        for (const c of path) if (settlementCells.has(c)) g.markStation(c);
+        g.addPath(path);
+      });
+      for (const [cell, axis] of railGraph.stationAxis) g.stationAxis.set(cell, axis);
+      for (const cell of railGraph.headOn) g.headOn.add(cell);
+      g.startCos = railGraph.startCos;
+      return g;
+    };
+    const stationsOfPath = (path: ReadonlyArray<number>): number[] => path.filter((c) => settlementCells.has(c));
+    const endsAt = new Map<number, Array<{ line: number; prev: number }>>();
+    linePaths.forEach((l, li) => {
+      const st = stationsOfPath(l.path);
+      if (st.length < 2) return;
+      (endsAt.get(st[0]!) ?? endsAt.set(st[0]!, []).get(st[0]!)!).push({ line: li, prev: st[1]! });
+      (endsAt.get(st[st.length - 1]!) ?? endsAt.set(st[st.length - 1]!, []).get(st[st.length - 1]!)!).push({ line: li, prev: st[st.length - 2]! });
+    });
+    const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+    const turnCos = MAX_STATION_TURN_COS;
+    for (const [j, list] of [...endsAt].sort((x, y) => x[0] - y[0])) {
+      // A capital or other major place is where lines meet and passengers change: its legs stay.
+      const sj = settlementByCell.get(j)!;
+      if (sj.administrativeTier === 'capital' || (sj.population >= RULES.majorPopulation && (sj.administrativeTier === 'provincial' || waterPortIds.has(sj.id)))) continue;
+      let done = false;
+      for (let p = 0; p < list.length && !done; p++) {
+        for (let q = 0; q < list.length && !done; q++) {
+          if (p === q || list[p]!.line === list[q]!.line) continue;
+          const A = list[p]!.prev;
+          const C = list[q]!.prev;
+          if (A === C || dot(dirOf(A, j), dirOf(j, C)) >= 0) continue;
+          // The leg A–J is the end of line p: taken up, line p ends at A, which it runs on through.
+          const line = linePaths[list[p]!.line]!;
+          const st = stationsOfPath(line.path);
+          if (st.length < 3) continue;
+          const atStart = st[0] === j;
+          const iA = line.path.indexOf(A);
+          const cut = atStart ? line.path.slice(iA) : line.path.slice(0, iA + 1);
+          const beforeA = atStart ? cut[1]! : cut[cut.length - 2]!;
+          const g = graphWithout(list[p]!.line, cut);
+          const land = landComp[A]!;
+          // Carry straight on past C to the station it points at.
+          const ahead = dirOf(A, C);
+          const beyond = onLandStations(land)
+            .filter((t) => t.cellId !== j && t.cellId !== C && t.cellId !== A && dist(settlementByCell.get(C)!, t) < RULES.farKm * 1000 && dot(ahead, dirOf(C, t.cellId)) >= coneCos)
+            .sort((x, y) => dist(settlementByCell.get(C)!, x) - dist(settlementByCell.get(C)!, y) || x.id - y.id)[0];
+          for (const stopsTry of beyond ? [[A, C, beyond.cellId], [A, C]] : [[A, C]]) {
+            const stops = stopsTry.slice();
+            let path: number[] | null = null;
+            let lastWhy = 'no straight run';
+            for (let guard = 0; guard < 8 && !path; guard++) {
+              const pieces: number[][] = [];
+              let blocked: number | null = null;
+              let failed = false;
+              for (let k = 0; k + 1 < stops.length && !failed && blocked === null; k++) {
+                const r = rasterLine(stops[k]!, stops[k + 1]!, 0);
+                if (!r) {
+                  failed = true;
+                  break;
+                }
+                // A town the straight run passes through or beside becomes a call.
+                for (let i = 1; i + 1 < r.length && blocked === null; i++) {
+                  if (settlementCells.has(r[i]!) && !stationCellsAll.has(r[i]!)) blocked = r[i]!;
+                  for (let he = mesh.cellNeighborOffsets[r[i]!]!; he < mesh.cellNeighborOffsets[r[i]! + 1]! && blocked === null; he++) {
+                    const nb = mesh.cellNeighborIds[he]!;
+                    if (settlementCells.has(nb) && !stationCellsAll.has(nb) && !stops.includes(nb)) blocked = nb;
+                  }
+                }
+                pieces.push(r);
+              }
+              if (failed) break;
+              if (blocked !== null) {
+                // Insert the town between the stops either side of it, by distance along A→end.
+                const along = (c: number): number => dot(dirOf(A, c), dirOf(A, stops[stops.length - 1]!)) * cellMeters(A, c);
+                const at = stops.findIndex((x, k) => k > 0 && along(x) > along(blocked!));
+                stops.splice(at < 0 ? stops.length - 1 : at, 0, blocked);
+                continue;
+              }
+              const full = [stops[0]!];
+              for (const r of pieces) full.push(...r.slice(1));
+              if (new Set(full).size !== full.length) break;
+              const own = new Set<number>();
+              let why = '';
+              // The line's calls are its stations (a town beside it is a call, not an obstacle).
+              const added = stops.filter((c) => !stationCellsAll.has(c));
+              for (const c of added) stationCellsAll.add(c);
+              pieces.forEach((r, k) => {
+                if (!why && !pieceOk(r, own, land, g)) why = `piece ${settlementByCell.get(stops[k]!)!.name}–${settlementByCell.get(stops[k + 1]!)!.name}: ${pieceWhy(r, own, land, g)}`;
+              });
+              // Straight on from line p through A, and straight through every call and crossing.
+              const st2 = stationsOfPath(full);
+              const via = (c: number): number => full.indexOf(c);
+              if (!why && dot(dirOf(beforeA, A), dirOf(A, full[1]!)) < turnCos) why = `turns at ${settlementByCell.get(A)!.name}`;
+              for (let k = 1; !why && k + 1 < st2.length; k++) {
+                const c = st2[k]!;
+                if (dot(dirOf(full[via(c) - 1]!, c), dirOf(c, full[via(c) + 1]!)) < turnCos) why = `turns at ${settlementByCell.get(c)!.name}`;
+              }
+              if (!why) path = full;
+              else {
+                for (const c of added) stationCellsAll.delete(c);
+                lastWhy = why;
+                break;
+              }
+            }
+            if (!path) {
+              report.skipped.push({ targetId: settlementByCell.get(C)!.id, why: `straight through ${settlementByCell.get(j)!.name}: ${stops.map((c) => settlementByCell.get(c)!.name).join('–')}: ${lastWhy}`, score: 0 });
+              continue;
+            }
+            line.path = cut;
+            linePaths.push({ path, kind: 'main', trunk: false, land });
+            for (const c of path) if (settlementCells.has(c)) stationCellsAll.add(c);
+            // A station the line crosses: its tracks leave along the line, not the station's axis.
+            const st3 = stationsOfPath(path);
+            for (let k = 1; k + 1 < st3.length; k++) {
+              const c = st3[k]!;
+              (crossingTangent.get(c) ?? crossingTangent.set(c, []).get(c)!).push(dirOf(c, st3[k + 1]!), dirOf(c, st3[k - 1]!));
+            }
+            done = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   // ---- Straight track: with the network and its stations laid out, each line is pulled tight
   // against every other line as it stands, keeping every station's layout.
   stationCellsAll = new Set<number>();
@@ -4764,6 +4965,7 @@ export function generateEngineeredRailRoutes(
     chainTraffic,
     economy.busiestTonnes,
     tunnelMetersOfCells,
+    crossingTangent,
   );
   // Train services are read off the finished track, not off the planning steps.
   // Triangles where lines meet at a wide angle (owner ruling 2026-11-19).
@@ -4884,6 +5086,8 @@ function emitStationToStationRoutes(
   chainTraffic: ReadonlyMap<string, TrafficByClass>,
   busiestTonnes: number,
   tunnelMetersOfCells: (u: number, v: number) => number,
+  /** Stations a line crosses across their axis: the ways its tracks leave (they keep their own line). */
+  crossingTangent: ReadonlyMap<number, ReadonlyArray<[number, number]>> = new Map(),
 ): Route[] {
   interface Chain {
     u: number;
@@ -4981,14 +5185,30 @@ function emitStationToStationRoutes(
     for (const [first, sd] of side) sideByStart.set(`${station}:${first}`, sd);
   }
   const sideOfStart = (station: number, first: number): number => sideByStart.get(`${station}:${first}`) ?? railGraph.sideOf(station, first);
+  /** The crossing line's way out at `station` that a track towards `first` follows, if any. */
+  const crossingAt = (station: number, first: number): [number, number] | null => {
+    const ways = crossingTangent.get(station);
+    if (!ways) return null;
+    const d = railGraph.dirFrom(station, first);
+    let best: [number, number] | null = null;
+    let bestDot = Math.cos((40 * Math.PI) / 180);
+    for (const w of ways) {
+      const k = w[0] * d[0] + w[1] * d[1];
+      if (k > bestDot) (bestDot = k), (best = w);
+    }
+    return best;
+  };
   const tangentAt = (station: number, first: number): [number, number] | null => {
+    const crossing = crossingAt(station, first);
+    if (crossing) return crossing;
     const axis = railGraph.stationAxis.get(station);
     if (!axis) return null;
     const side = sideOfStart(station, first);
     return [axis[0] * side, axis[1] * side];
   };
   const throatSpan = new Map<string, number>();
-  const throatKey = (station: number, first: number): string => `${station}:${sideOfStart(station, first)}`;
+  const throatKey = (station: number, first: number): string =>
+    crossingAt(station, first) ? `${station}:x${first}` : `${station}:${sideOfStart(station, first)}`;
   for (const [station, nbs] of railGraph.nodeNeighbors) {
     if (!railGraph.stationAxis.has(station)) continue;
     for (const nb of nbs) {
