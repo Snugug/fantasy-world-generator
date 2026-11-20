@@ -133,16 +133,34 @@ export function junctionTriangleChords(
     const cos = Math.cos((s.lat * Math.PI) / 180);
     const R = state.meta.planetRadiusMeters / 1000;
     const toLonLat = (p: [number, number]): [number, number] => [s.lon + (p[0] / (R * cos)) * (180 / Math.PI), s.lat + (p[1] / R) * (180 / Math.PI)];
-    for (let i = 0; i < legs.length; i++) {
-      for (let j = i + 1; j < legs.length; j++) {
+    // The lines' meeting as the map shows it: the bearings to the stations at their far ends (the
+    // track near a station can leave along the station's axis and swing round further out).
+    const bearing = (leg: Leg): [number, number] => {
+      const f = byId.get(leg.far)!;
+      const v: [number, number] = [(f.lon - s.lon) * cos, f.lat - s.lat];
+      const l = Math.hypot(v[0], v[1]) || 1;
+      return [v[0] / l, v[1] / l];
+    };
+    const meetAt = (a: Leg, b: Leg): number => {
+      const x = bearing(a);
+      const y = bearing(b);
+      return Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
+    };
+    // Where two pairs qualify, the chord goes to the lines meeting nearest a right angle (owner,
+    // 2026-11-19: a small triangle where lines come in at almost 90°; Pukhov towards Puts).
+    const order: Array<[number, number]> = [];
+    for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++) order.push([i, j]);
+    order.sort((p, q) => Math.abs(meetAt(legs[p[0]]!, legs[p[1]]!) - 90) - Math.abs(meetAt(legs[q[0]]!, legs[q[1]]!) - 90) || p[0] - q[0] || p[1] - q[1]);
+    for (const [i, j] of order) {
+      {
         const a = legs[i]!;
         const b = legs[j]!;
         if (laidHere || a.far === b.far || joined.has(key(a.far, b.far))) continue;
         // A chord between two dead-end branches carries no train on past either end: none.
         if ((legsAt.get(a.far)?.length ?? 0) <= 1 && (legsAt.get(b.far)?.length ?? 0) <= 1) continue;
-        // Through running already: the drawn track leaves on opposite sides.
-        if (meetDeg(heading(a, 2), heading(b, 2)) >= JUNCTION_TRIANGLE_RULES.throughMinDeg) continue;
-        if (meetDeg(heading(a, 15), heading(b, 15)) < JUNCTION_TRIANGLE_RULES.minMeetDeg) continue;
+        // Through running already: the drawn track runs on at the station (as the services read it).
+        if (meetDeg(heading(a, 0.5), heading(b, 0.5)) >= JUNCTION_TRIANGLE_RULES.throughMinDeg) continue;
+        if (meetAt(a, b) < JUNCTION_TRIANGLE_RULES.minMeetDeg) continue;
         // The chord leaves each line tangentially, a few km out (further where the lines still run
         // together), and turns from one onto the other through the corner their tangents make: a
         // curve in the wedge between them that crosses no track, theirs included.

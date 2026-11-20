@@ -23,6 +23,8 @@ import { haversineMeters, type RailService, type Route, type WorldState } from '
  *     than the limit at a station with two tracks ends there where both parts keep the minimum.
  *  5. A short line whose end meets the free end of another, the track and the line running on, is
  *     joined to it.
+ *  5b. Two short branches are one line through the track between them, where a train runs through
+ *     every station on the way without reversing (Kang to Abilley), shortest first.
  *  6. A branch still short runs its trains through onto the line it joins smoothly, the same way,
  *     to the next hub that brings it to the minimum; one meeting at a right or acute angle does not
  *     (owner: services may share track when each is a meaningful line running the same way).
@@ -334,21 +336,109 @@ export function deriveRailServices(
       if (joined) break;
     }
   }
+  // ---- 5b. Two short branches are one line through the track between them, where a train runs
+  // through every station on the way without reversing (owner, 2026-11-19: Kang to Abilley is one
+  // line, not two shuttles; services may share track when each is a meaningful line running the
+  // same way). Pairs are taken shortest first, within the caps.
+  const stubs = readLines().filter((l) => new Set(l.stations).size < SERVICE_LENGTH_RULES.minStations && !l.stretches.every(isChord));
+  const stubEnds: Array<{ stub: number; v: number; e: number }> = [];
+  stubs.forEach((l, i) => {
+    for (const [v, e] of [
+      [l.stations[0]!, l.stretches[0]!],
+      [l.stations[l.stations.length - 1]!, l.stretches[l.stretches.length - 1]!],
+    ] as const) {
+      if (partner[slot(e, v)] === -1 && legsAt.get(v)!.length > 1) stubEnds.push({ stub: i, v, e });
+    }
+  });
+  interface Link {
+    a: number;
+    b: number;
+    km: number;
+    stations: number[];
+    stretches: number[];
+  }
+  const links: Link[] = [];
+  for (const from of stubEnds) {
+    // Shortest run from this end, over (stretch, station) states, through every station without reversing.
+    const best = new Map<string, { km: number; prev: string | null; s: number; at: number }>();
+    const heap: Array<[number, string]> = [];
+    const caps = capsAt(from.v);
+    for (const l of legsAt.get(from.v)!) {
+      if (l.s === from.e || stubs[from.stub]!.stretches.includes(l.s) || trackDeg(from.v, from.e, l.s) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
+      const at = otherEnd(l.s, from.v);
+      const key = `${l.s}@${at}`;
+      best.set(key, { km: stretches[l.s]!.km, prev: null, s: l.s, at });
+      heap.push([stretches[l.s]!.km, key]);
+    }
+    while (heap.length > 0) {
+      heap.sort((x, y) => x[0] - y[0]);
+      const [km, key] = heap.shift()!;
+      const cur = best.get(key)!;
+      if (km > cur.km || km > caps.km) continue;
+      for (const to of stubEnds) {
+        if (to.stub === from.stub || to.v !== cur.at || trackDeg(cur.at, cur.s, to.e) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
+        const path: number[] = [];
+        for (let k: string | null = key; k; k = best.get(k)!.prev) path.push(best.get(k)!.s);
+        path.reverse();
+        const st: number[] = [from.v];
+        for (const s of path) st.push(otherEnd(s, st[st.length - 1]!));
+        links.push({ a: stubEnds.indexOf(from), b: stubEnds.indexOf(to), km, stations: st, stretches: path });
+      }
+      for (const l of legsAt.get(cur.at)!) {
+        if (l.s === cur.s || trackDeg(cur.at, cur.s, l.s) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
+        const at = otherEnd(l.s, cur.at);
+        if (at === from.v) continue;
+        const nk = `${l.s}@${at}`;
+        const nkm = km + stretches[l.s]!.km;
+        if (nkm < (best.get(nk)?.km ?? Infinity)) {
+          best.set(nk, { km: nkm, prev: key, s: l.s, at });
+          heap.push([nkm, nk]);
+        }
+      }
+    }
+  }
+  links.sort((x, y) => x.km - y.km || x.a - y.a || x.b - y.b);
+  const usedStub = new Set<number>();
+  const paired: Line[] = [];
+  for (const k of links) {
+    const A = stubEnds[k.a]!;
+    const B = stubEnds[k.b]!;
+    if (usedStub.has(A.stub) || usedStub.has(B.stub)) continue;
+    const la = stubs[A.stub]!;
+    const lb = stubs[B.stub]!;
+    const aIds = la.stations[la.stations.length - 1] === A.v ? la : { stations: [...la.stations].reverse(), stretches: [...la.stretches].reverse() };
+    const bIds = lb.stations[0] === B.v ? lb : { stations: [...lb.stations].reverse(), stretches: [...lb.stretches].reverse() };
+    const stations = [...aIds.stations, ...k.stations.slice(1), ...bIds.stations.slice(1)];
+    if (new Set(stations).size !== stations.length) continue;
+    const caps = capsAt(A.v);
+    if (stations.length > caps.stations) continue;
+    usedStub.add(A.stub);
+    usedStub.add(B.stub);
+    paired.push({ stations, stretches: [...aIds.stretches, ...k.stretches, ...bIds.stretches] });
+  }
+  const pairedStretchKey = new Set(stubs.filter((_, i) => usedStub.has(i)).map((l) => l.stretches.join(',')));
+
   // ---- 6. A branch still short runs its trains through onto the line it joins, where the join is
   // smooth (the track and the line run on: within the limit both ways), along that line in the same
   // direction to the next hub that brings it to the minimum (owner, 2026-11-19: several services
   // may share track, when each is a meaningful line running the same way through the shared part;
   // a branch meeting at a right or acute angle gets none).
-  const services: Line[] = [];
+  // Stations a line of the minimum length or more calls at.
+  const longLineAt = new Set<number>();
+  for (const l of [...paired, ...readLines()]) if (new Set(l.stations).size >= SERVICE_LENGTH_RULES.minStations) for (const v of l.stations) longLineAt.add(v);
+  const services: Line[] = [...paired];
   for (const line of readLines()) {
+    if (pairedStretchKey.has(line.stretches.join(','))) continue;
     if (new Set(line.stations).size >= SERVICE_LENGTH_RULES.minStations) {
       services.push(line);
       continue;
     }
-    // A triangle's chord is secondary track (R2): used by a line that pairs onto it, it is never a
-    // line of its own made up to length over another (owner, 2026-11-19: Leim–Menbornborms–
-    // Suvarvarak turned the corner at the triangle).
-    if (line.stretches.every(isChord)) continue;
+    // A triangle's chord is secondary track (R2): used by a line that pairs onto it, it is not a line
+    // of its own made up to length over another where its stations have lines already (owner,
+    // 2026-11-19: Leim–Menbornborms–Suvarvarak turned the corner at the triangle)…
+    // …unless the station it serves would otherwise have only a shuttle (Peng: the chord is how its
+    // trains run on without turning at Yunhanlun).
+    if (line.stretches.every(isChord) && line.stations.every((v) => longLineAt.has(v))) continue;
     let best: Line | null = null;
     for (const side of [0, 1] as const) {
       const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
@@ -390,6 +480,16 @@ export function deriveRailServices(
       if (reached && (!best || ext.stations.length < best.stations.length)) best = ext;
     }
     services.push(best ?? line);
+  }
+
+  // No short line all of whose stations a line of the minimum serves already: the other side of a
+  // triangle (Pukhov–Suzdal, Yunhanlun–Peng) carries no shuttle beside them (owner, 2026-11-19: a
+  // hint of a shuttle at Suzdal).
+  const servedByLong = new Set<number>();
+  for (const l of services) if (new Set(l.stations).size >= SERVICE_LENGTH_RULES.minStations) for (const v of l.stations) servedByLong.add(v);
+  for (let i = services.length - 1; i >= 0; i--) {
+    const l = services[i]!;
+    if (new Set(l.stations).size < SERVICE_LENGTH_RULES.minStations && l.stations.every((v) => servedByLong.has(v))) services.splice(i, 1);
   }
 
   return services.map((l, id) => ({ id, stationIds: l.stations, routeIds: l.stretches.map((s) => stretches[s]!.route.id) }));

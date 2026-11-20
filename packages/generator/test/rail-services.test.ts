@@ -68,13 +68,15 @@ function endStations(w: WorldState): Set<number> {
 describe('rail services', () => {
   // R16: a trunk carries two to four services; owner, 2026-11-19: four on one stretch is too many
   // ("four lines between Jiuquang and Xuzhou"), and none is no service.
-  it.each(names)('%s: every stretch of track but a triangle chord has a service, and none more than three', (name) => {
+  it.each(names)('%s: every stretch of track has a service unless lines serve both its stations, and none more than three', (name) => {
     const w = railWorld(name);
     const count = new Map<number, number>();
     for (const s of w.railServices ?? []) for (const id of s.routeIds) count.set(id, (count.get(id) ?? 0) + 1);
+    const longAt = new Set((w.railServices ?? []).filter((s) => new Set(s.stationIds).size >= MIN_STATIONS).flatMap((s) => s.stationIds));
     const bad = railOf(w)
-      // A triangle's chord is secondary track: it may carry no line of its own.
-      .filter((r) => (!count.get(r.id) && !(r.sharedSpans && r.sharedSpans.length > 0)) || count.get(r.id)! > 3)
+      // A stretch both of whose stations a line of four stations or more serves may carry no line of
+      // its own (a triangle's chord or other side; owner, 2026-11-19: no shuttle beside a line).
+      .filter((r) => (!count.get(r.id) && !(longAt.has(r.fromSettlementId) && longAt.has(r.toSettlementId))) || count.get(r.id)! > 3)
       .map((r) => `${nameOf(w, r.fromSettlementId)}–${nameOf(w, r.toSettlementId)}: ${count.get(r.id) ?? 0} services`);
     expect(bad).toEqual([]);
   }, 900_000);
@@ -140,7 +142,7 @@ describe('rail services', () => {
   // Owner, 2026-11-19: trains reverse at the end of a line, never in its middle; a line carries
   // straight on where it has the choice (a junction), and ends where it meets another at about a
   // right angle; services sharing track run the same way through it.
-  it.each(names)('%s: a service never reverses in its middle, and at a junction carries on only within 60° as the line runs', (name) => {
+  it.each(names)('%s: a service never reverses in its middle, and at a junction carries on within 60° as the line runs but where a branch joins it', (name) => {
     const w = railWorld(name);
     const routeById = new Map(railOf(w).map((r) => [r.id, r]));
     const tracks = tracksByStation(railOf(w));
@@ -155,7 +157,11 @@ describe('rail services', () => {
         if (drawn > THROUGH_TURN_DEG) bad.push(`${nameOf(w, at)}: reverses (${drawn.toFixed(0)}° on the track) in ${line}`);
         const n = tracks.get(at)!.length;
         const turn = turnAt(w, at, a, b, n);
-        if (n >= 3 && turn > THROUGH_TURN_DEG) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° at a junction in ${line}`);
+        // Owner, 2026-11-19 (Kang to Abilley is one line, not two shuttles): a branch with no
+        // straight way on runs as part of a line, turning at its own junction — within the first or
+        // last three stations of the line, where a branch meets it.
+        const branchJunction = k + 1 < MIN_STATIONS - 1 || s.stationIds.length - 1 - (k + 1) < MIN_STATIONS - 1;
+        if (n >= 3 && turn > THROUGH_TURN_DEG && !branchJunction) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° at a junction in ${line}`);
       }
     }
     expect(bad).toEqual([]);
