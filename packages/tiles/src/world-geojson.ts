@@ -1405,21 +1405,67 @@ export function buildWorldGeoJsonSources(
         }
       }
     }
+    // A triangle's chord stretch runs on its two lines' track either side of the chord (its
+    // sharedSpans). There its services take lanes beside those of the line whose track it is, in
+    // that line's direction, so lines sharing track show side by side (owner, 2026-11-19); only
+    // the chord's own curve is drawn as its own.
+    const pairKey = (a: number, b: number): string => (a < b ? `${a}:${b}` : `${b}:${a}`);
+    const railByPair = new Map<string, number>();
+    for (const r of state.routes) if (r.medium === 'rail' && !(r.sharedSpans && r.sharedSpans.length)) railByPair.set(pairKey(r.fromSettlementId, r.toSettlementId), r.id);
+    const cellToSettlement = new Map(state.settlements.map((st) => [st.cellId, st.id]));
+    /** For each line route: the chord services riding on it, with the chord's points that lie on it. */
+    const riders = new Map<number, Array<{ sv: number; pts: Point2D[] }>>();
+    const ownPart = new Map<number, Point2D[]>();
     for (const [id, svs] of byRoute) {
       const r = routeById.get(id);
+      if (!r || !r.sharedSpans || r.sharedSpans.length < 2) continue;
+      let junction = -1;
+      for (let i = 1; i + 1 < r.cellPath.length && junction < 0; i++) {
+        const st = cellToSettlement.get(r.cellPath[i]!);
+        if (st !== undefined && railByPair.has(pairKey(r.fromSettlementId, st)) && railByPair.has(pairKey(st, r.toSettlementId))) junction = st;
+      }
+      if (junction < 0) continue;
+      const all = flatCoordsToLine(r.coordinates);
+      const [s0, s1] = [...r.sharedSpans].sort((x, y) => x[0] - y[0]);
+      const legs: Array<[number, Point2D[]]> = [
+        [railByPair.get(pairKey(r.fromSettlementId, junction))!, all.slice(s0![0], s0![1] + 1)],
+        [railByPair.get(pairKey(junction, r.toSettlementId))!, all.slice(s1![0], s1![1] + 1)],
+      ];
+      for (const [leg, legPts] of legs) for (const sv of svs) (riders.get(leg) ?? riders.set(leg, []).get(leg)!).push({ sv, pts: legPts });
+      ownPart.set(id, all.slice(s0![1], s1![0] + 1));
+    }
+    const sameWay = (pts: Point2D[], along: Point2D[]): Point2D[] => {
+      // Orient `pts` (a run of `along`'s points) the way `along` runs.
+      const first = along.findIndex((p) => p[0] === pts[0]![0] && p[1] === pts[0]![1]);
+      const last = along.findIndex((p) => p[0] === pts[pts.length - 1]![0] && p[1] === pts[pts.length - 1]![1]);
+      return first >= 0 && last >= 0 && first > last ? [...pts].reverse() : pts;
+    };
+    const emit = (sv: number, slot: number, coords: Point2D[]): void => {
+      if (coords.length < 2) return;
+      railServiceFeatures.push({
+        type: 'Feature',
+        id: sv,
+        properties: { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv },
+        geometry: { type: 'LineString', coordinates: coords },
+      });
+    };
+    const lineIds = new Set([...byRoute.keys(), ...riders.keys()]);
+    for (const id of [...lineIds].sort((a, b) => a - b)) {
+      const r = routeById.get(id);
       if (!r) continue;
-      const pts = flatCoordsToLine(r.coordinates);
+      const pts = ownPart.get(id) ?? flatCoordsToLine(r.coordinates);
       if (pts.length < 2) continue;
       if (flip.get(id)) pts.reverse();
-      svs.sort((a, b) => a - b);
-      svs.forEach((sv, k) => {
-        railServiceFeatures.push({
-          type: 'Feature',
-          id: sv,
-          properties: { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: k - (svs.length - 1) / 2, serviceId: sv },
-          geometry: { type: 'LineString', coordinates: pts },
-        });
-      });
+      const own = [...(byRoute.get(id) ?? [])];
+      const ride = riders.get(id) ?? [];
+      const lanes = [...new Set([...own, ...ride.map((x) => x.sv)])].sort((a, b) => a - b);
+      const slotOf = (sv: number): number => lanes.indexOf(sv) - (lanes.length - 1) / 2;
+      if (ownPart.has(id)) {
+        own.sort((a, b) => a - b).forEach((sv, k) => emit(sv, k - (own.length - 1) / 2, pts));
+        continue;
+      }
+      for (const sv of own) emit(sv, slotOf(sv), pts);
+      for (const x of ride) emit(x.sv, slotOf(x.sv), sameWay(x.pts, pts));
     }
   }
 

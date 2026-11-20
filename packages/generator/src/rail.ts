@@ -4242,6 +4242,45 @@ export function generateEngineeredRailRoutes(
     if (tracks && tracks.size > 0) return admit(st, nb, g) !== REFUSED;
     return true;
   };
+  /**
+   * A line that doubles back at a station (turning more than a right angle there, by where the
+   * stations stand) to call at a place on no other line runs straight past instead, where a
+   * straight piece from the station before to the station after keeps every rule (owner,
+   * 2026-11-19: the Elen–Tianming link ran from Aniqual down to Amana and back up to Aniquet).
+   */
+  const skipDetours = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
+    let cur = path.slice();
+    const land = landComp[cur[0]!]!;
+    for (let guard = 0; guard < 16; guard++) {
+      const segs = splitAtStations(cur);
+      let changed = false;
+      for (let i = 0; i + 1 < segs.length && !changed; i++) {
+        const A = segs[i]![0]!;
+        const B = segs[i]![segs[i]!.length - 1]!;
+        const C = segs[i + 1]![segs[i + 1]!.length - 1]!;
+        if (g.nodes.has(B)) continue;
+        if (dot(dirOf(A, B), dirOf(B, C)) >= 0) continue;
+        const r = rasterLine(A, C, 0);
+        if (!r) continue;
+        const before = segs.slice(0, i).flatMap((sg, k) => (k === 0 ? sg : sg.slice(1)));
+        const after = segs.slice(i + 2).flatMap((sg) => sg.slice(1));
+        const own = new Set([...before, ...after]);
+        own.delete(A);
+        own.delete(C);
+        if (!pieceOk(r, own, land, g)) continue;
+        const intoA = before.length >= 2 ? before[before.length - 2]! : -1;
+        const outC = after.length >= 1 ? after[0]! : -1;
+        if (!leavesStation(A, r[1]!, intoA, g)) continue;
+        if (!leavesStation(C, r[r.length - 2]!, outC, g)) continue;
+        const next = [...(before.length ? before : [A]), ...r.slice(1), ...after];
+        if (new Set(next).size !== next.length) continue;
+        cur = next;
+        changed = true;
+      }
+      if (!changed) break;
+    }
+    return cur;
+  };
   const pullTight = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
     const land = landComp[path[0]!]!;
     const out: number[] = [path[0]!];
@@ -4655,7 +4694,7 @@ export function generateEngineeredRailRoutes(
     for (const [cell, axis] of railGraph.stationAxis) g.stationAxis.set(cell, axis);
     for (const cell of railGraph.headOn) g.headOn.add(cell);
     g.startCos = railGraph.startCos;
-    linePaths[li]!.path = pullTight(linePaths[li]!.path, g);
+    linePaths[li]!.path = pullTight(skipDetours(linePaths[li]!.path, g), g);
   }
 
   // ---- What is built: the whole plan (one network; maturity is parked).
