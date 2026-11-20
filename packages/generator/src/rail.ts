@@ -602,7 +602,7 @@ interface TunnelRules {
   grade: number;
 }
 
-function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): HalfEdgeMetrics {
+function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, barred: ReadonlySet<number> = new Set()): HalfEdgeMetrics {
   const { meta, mesh, cells } = state;
   const total = mesh.cellNeighborIds.length;
   const origin = new Int32Array(total);
@@ -623,6 +623,8 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number): H
       const v = mesh.cellNeighborIds[he]!;
       if (!uDry || !isDryLandCell(state, v)) continue;
       if (!getSharedVoronoiEdge(mesh, u, v)) continue;
+      // A step the drawn line could not keep within the ruling grade on the ground (see generateEngineeredRailRoutes).
+      if (barred.has(he)) continue;
 
       const uIce = cells.biomeId[u] === iceBiomeIdx;
       const vIce = cells.biomeId[v] === iceBiomeIdx;
@@ -2286,6 +2288,130 @@ export function generateEngineeredRailRoutes(
   baseRoutes: ReadonlyArray<Route>,
   tech: TransportTechParams,
 ): Route[] {
+  // The planner reads a step's grade between cell centres; the line is drawn on the ground the map
+  // shows, where a step's fall can bunch into a few km (owner, 2026-11-20: grades are what the map
+  // shows, ruling grade 3%). So each plan is drawn and measured on that ground, and a step where the
+  // drawn line climbs too fast is barred and the network planned again, until none does. Each round
+  // bars at least one more step, so it ends.
+  const barred = new Set<number>();
+  const plan = (): Route[] =>
+    planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred);
+  let out = plan();
+  for (let round = 0; round < MAX_GRADE_REPLANS; round++) {
+    const fresh = stepsTooSteepAsDrawn(state, out).filter((he) => !barred.has(he));
+    if (fresh.length === 0) break;
+    for (const he of fresh) {
+      barred.add(he);
+      const twin = twinHalfEdge(state, he);
+      if (twin >= 0) barred.add(twin);
+    }
+    out = plan();
+  }
+  return out;
+}
+
+/** Most times the network is planned again for steps too steep as drawn (each round bars at least one). */
+const MAX_GRADE_REPLANS = 6;
+
+function twinHalfEdge(state: WorldState, he: number): number {
+  const { mesh } = state;
+  let u = -1;
+  // The half-edge's origin: the cell whose neighbour range holds it.
+  let lo = 0;
+  let hi = mesh.cellCount - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (mesh.cellNeighborOffsets[mid]! <= he) {
+      u = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  const v = mesh.cellNeighborIds[he]!;
+  for (let k = mesh.cellNeighborOffsets[v]!; k < mesh.cellNeighborOffsets[v + 1]!; k++) if (mesh.cellNeighborIds[k] === u) return k;
+  return -1;
+}
+
+/**
+ * For each drawn line that climbs faster than the ruling gradient on the ground the map shows
+ * (earthworks allowed, over 2–30 km, outside its tunnels; the measure the drawing is held to), the
+ * half-edge of its planned step with the greatest fall where it does so.
+ */
+function stepsTooSteepAsDrawn(state: WorldState, routes: ReadonlyArray<Route>): number[] {
+  const { mesh, cells } = state;
+  const R = state.meta.planetRadiusMeters;
+  const out: number[] = [];
+  for (const r of routes) {
+    const path = r.cellPath;
+    if (!path || path.length < 2) continue;
+    const c = r.coordinates;
+    const n = c.length / 2;
+    const tunnels = r.tunnelSpans ?? [];
+    const inTunnel = (k: number): boolean => tunnels.some(([a, b]) => k >= Math.min(a, b) && k <= Math.max(a, b));
+    const h: number[] = [];
+    const at: number[] = [];
+    const ok: boolean[] = [];
+    const cellAt: number[] = [];
+    let hint = path[0]!;
+    for (let k = 0; k < n; k++) {
+      const seg = k === 0 ? 0 : haversineMeters(c[2 * k - 2]!, c[2 * k - 1]!, c[2 * k]!, c[2 * k + 1]!, R);
+      const steps = k === 0 ? 1 : Math.max(1, Math.ceil(seg / 1000));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const lon = k === 0 ? c[0]! : c[2 * k - 2]! + (c[2 * k]! - c[2 * k - 2]!) * t;
+        const lat = k === 0 ? c[1]! : c[2 * k - 1]! + (c[2 * k + 1]! - c[2 * k - 1]!) * t;
+        at.push(k === 0 ? 0 : at[at.length - 1]! + seg / steps);
+        h.push(Math.max(0, groundElevationAt(state, lon, lat)));
+        ok.push(k === 0 ? !inTunnel(0) : !inTunnel(k - 1) && !inTunnel(k));
+        hint = findNearestCell(mesh, Math.fround(lon), Math.fround(lat), hint);
+        cellAt.push(hint);
+      }
+    }
+    let worst = 0;
+    let wi = -1;
+    let wj = -1;
+    for (let i = 0; i < h.length; i++) {
+      if (!ok[i]) continue;
+      for (let j = i + 1; j < h.length && ok[j]; j++) {
+        const run = at[j]! - at[i]!;
+        if (run > 30_000) break;
+        if (run < 2000) continue;
+        const g = Math.max(0, Math.abs(h[j]! - h[i]!) - 2 * EARTHWORKS_METERS) / run;
+        if (g > worst) (worst = g), (wi = i), (wj = j);
+      }
+    }
+    if (worst <= RAILWAY_ENGINEERING_RULES.rulingGradient) continue;
+    const near = new Set<number>(cellAt.slice(wi, wj + 1));
+    let best = -1;
+    let bestFall = -1;
+    for (let i = 0; i + 1 < path.length; i++) {
+      const u = path[i]!;
+      const v = path[i + 1]!;
+      if (!near.has(u) && !near.has(v)) continue;
+      const fall = Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!);
+      if (fall <= bestFall) continue;
+      for (let k = mesh.cellNeighborOffsets[u]!; k < mesh.cellNeighborOffsets[u + 1]!; k++) {
+        if (mesh.cellNeighborIds[k] === v) {
+          best = k;
+          bestFall = fall;
+        }
+      }
+    }
+    if (best >= 0) out.push(best);
+  }
+  return out;
+}
+
+function planEngineeredRailRoutes(
+  state: WorldState,
+  orderedSettlements: ReadonlyArray<Settlement>,
+  riverThreshold: number,
+  startRouteId: number,
+  existingPinnedRailRoutes: ReadonlyArray<Route>,
+  waterPortIds: ReadonlySet<number>,
+  baseRoutes: ReadonlyArray<Route>,
+  tech: TransportTechParams,
+  barred: ReadonlySet<number>,
+): Route[] {
   const { meta, mesh, cells } = state;
   const report: RailPlanReport = { capKm: {}, chargedKm: {}, planned: [], lines: [], skipped: [], bulkStationIds: [], gapsLeft: [], order: [] };
   railPlanReports.set(state, report);
@@ -2313,7 +2439,7 @@ export function generateEngineeredRailRoutes(
 
   const capitals = stationable.filter((s) => s.administrativeTier === 'capital');
   const capitalCells = new Set<number>(capitals.map((s) => s.cellId));
-  const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold);
+  const heMetrics = precomputeHalfEdgeMetrics(state, riverThreshold, barred);
   const settlementById = new Map(orderedSettlements.map((s) => [s.id, s]));
 
   // Tunnels: a step too steep to climb in the open may be tunnelled. The track holds the tunnel
