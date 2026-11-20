@@ -4897,22 +4897,49 @@ function emitStationToStationRoutes(
   const sideByStart = new Map<string, number>();
   const SIDE_SIGHT_M = 30_000;
   const { mesh, meta } = state;
-  const sideAlong = (station: number, cellsOut: ReadonlyArray<number>): void => {
-    const axis = railGraph.stationAxis.get(station);
-    if (!axis || cellsOut.length < 2) return;
-    let far = cellsOut[cellsOut.length - 1]!;
+  /** The cell some way out along `cellsOut` (from a station): where the line is heading. */
+  const sightCell = (station: number, cellsOut: ReadonlyArray<number>): number => {
     for (const c of cellsOut) {
-      if (haversineMeters(mesh.cellLon[station]!, mesh.cellLat[station]!, mesh.cellLon[c]!, mesh.cellLat[c]!, meta.planetRadiusMeters) >= SIDE_SIGHT_M) {
-        far = c;
-        break;
-      }
+      if (haversineMeters(mesh.cellLon[station]!, mesh.cellLat[station]!, mesh.cellLon[c]!, mesh.cellLat[c]!, meta.planetRadiusMeters) >= SIDE_SIGHT_M) return c;
     }
-    const d = railGraph.dirFrom(station, far);
-    sideByStart.set(`${station}:${cellsOut[1]}`, d[0] * axis[0] + d[1] * axis[1] >= 0 ? 1 : -1);
+    return cellsOut[cellsOut.length - 1]!;
+  };
+  const legsOut = new Map<number, Array<{ first: number; d: [number, number] }>>();
+  const addLeg = (station: number, cellsOut: ReadonlyArray<number>): void => {
+    if (!railGraph.stationAxis.has(station) || cellsOut.length < 2) return;
+    (legsOut.get(station) ?? legsOut.set(station, []).get(station)!).push({ first: cellsOut[1]!, d: railGraph.dirFrom(station, sightCell(station, cellsOut)) });
   };
   for (const ch of chains) {
-    sideAlong(ch.u, ch.cells);
-    sideAlong(ch.v, [...ch.cells].reverse());
+    addLeg(ch.u, ch.cells);
+    addLeg(ch.v, [...ch.cells].reverse());
+  }
+  // A track heading well off the axis leaves by the end it heads for. One heading nearly across
+  // the axis (within 30° of square to it) could leave by either: it leaves by the end opposite the
+  // track it lines up with best, so the line the map shows straightest is straight on the track
+  // (owner, 2026-11-19: Quang–Xuzhou–Changzi; Pinsk–Ugano–Grod; Pakanaskia–Okintelle–Thal).
+  const ACROSS = 0.5;
+  for (const [station, legs] of legsOut) {
+    const axis = railGraph.stationAxis.get(station)!;
+    const along = (d: [number, number]): number => d[0] * axis[0] + d[1] * axis[1];
+    const side = new Map<number, number>();
+    for (const l of legs) if (Math.abs(along(l.d)) >= ACROSS) side.set(l.first, along(l.d) >= 0 ? 1 : -1);
+    for (const l of legs) {
+      if (side.has(l.first)) continue;
+      let partner: { first: number; d: [number, number] } | null = null;
+      let best = -Infinity;
+      for (const o of legs) {
+        if (o === l) continue;
+        const straight = -(l.d[0] * o.d[0] + l.d[1] * o.d[1]);
+        if (straight > best) (best = straight), (partner = o);
+      }
+      if (partner && side.has(partner.first)) side.set(l.first, -side.get(partner.first)!);
+      else {
+        const own = along(l.d) >= 0 ? 1 : -1;
+        side.set(l.first, own);
+        if (partner) side.set(partner.first, -own);
+      }
+    }
+    for (const [first, sd] of side) sideByStart.set(`${station}:${first}`, sd);
   }
   const sideOfStart = (station: number, first: number): number => sideByStart.get(`${station}:${first}`) ?? railGraph.sideOf(station, first);
   const tangentAt = (station: number, first: number): [number, number] | null => {
