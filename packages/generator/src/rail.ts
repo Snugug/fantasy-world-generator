@@ -4223,15 +4223,24 @@ export function generateEngineeredRailRoutes(
     }
     return true;
   };
-  /** Whether a step from station cell `st` to `nb` may leave it: onto its tracks, and straight on from `prev` (the line's own last cell into it, or -1). */
+  /**
+   * Whether a step from station cell `st` to `nb` may leave it, `prev` being the line's own cell on
+   * the station's other side (or -1). The line carries straight on from its own track there, within
+   * the station turn, and runs along no other line's track; only a line that ends at the station
+   * must carry on from a track already there. (Straightening a line, `g` holds every line but its
+   * own: asking it to continue another line's track kept a line through a junction from running
+   * straight, and drew it in an arc.)
+   */
   const leavesStation = (st: number, nb: number, prev: number, g: PlanarRailGraphState): boolean => {
     const tracks = g.nodeNeighbors.get(st);
-    if (tracks && tracks.size > 0) {
-      // Onto its tracks as the search allows (startCos): the drawn line still leaves along the
-      // station's axis and parts from the other track after one handle length.
-      if (admit(st, nb, g) === REFUSED) return false;
+    if (tracks && tracks.has(nb)) return false;
+    if (tracks) {
+      const d = dirOf(st, nb);
+      for (const t of tracks) if (dot(d, dirOf(st, t)) > COS_OWN_CELL) return false;
     }
-    return prev < 0 || dot(dirOf(prev, st), dirOf(st, nb)) >= MAX_STATION_TURN_COS;
+    if (prev >= 0) return dot(dirOf(prev, st), dirOf(st, nb)) >= MAX_STATION_TURN_COS;
+    if (tracks && tracks.size > 0) return admit(st, nb, g) !== REFUSED;
+    return true;
   };
   const pullTight = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
     const land = landComp[path[0]!]!;
@@ -4254,7 +4263,7 @@ export function generateEngineeredRailRoutes(
       const fits = (r: ReadonlyArray<number>, i: number, j: number, pulledSoFar: ReadonlyArray<number>): boolean => {
         if (!pieceOk(r, new Set([...own, ...pulledSoFar]), land, g)) return false;
         if (i === 0 && !leavesStation(seg[0]!, r[1]!, intoStart, g)) return false;
-        if (j === n && !leavesStation(seg[n]!, r[r.length - 2]!, -1, g)) return false;
+        if (j === n && !leavesStation(seg[n]!, r[r.length - 2]!, si + 1 < segs.length ? segs[si + 1]![1]! : -1, g)) return false;
         if (j === n && nextAfter >= 0 && dot(dirOf(r[r.length - 2]!, seg[n]!), dirOf(seg[n]!, nextAfter)) < MAX_STATION_TURN_COS) return false;
         return true;
       };
