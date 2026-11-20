@@ -98,8 +98,42 @@ describe('ground profile of a piece of line', () => {
     const higherEnd = Math.max(h[0]!, h[h.length - 1]!);
     const aboveHigherEnd = h.filter((v) => v > higherEnd).length * step;
     const tunnel = profile(p).tunnelMeters;
+    const last = h.length - 1;
+    let under = 0;
+    for (let i = 0; i <= last; i++) {
+      const track = Math.min(h[0]! + TUNNEL_GRADE * i * step, h[last]! + TUNNEL_GRADE * (last - i) * step);
+      if (h[i]! > track) under++;
+    }
     expect(tunnel).toBeGreaterThan(0);
     expect(tunnel).toBeLessThan(aboveHigherEnd);
+    expect(tunnel).toBeCloseTo(under * step, 3);
+  });
+
+  it('sustained grade is the steepest rise or fall over 2 to 30 km, less the earthworks at both ends', () => {
+    const p = candidates(20, 97).reduce((best, c) => {
+      const r = (x: Piece) => Math.max(...sample(x).h) - Math.min(...sample(x).h);
+      return r(c) > r(best) ? c : best;
+    });
+    const { h, step } = sample(p);
+    let expected = 0;
+    for (let i = 0; i < h.length; i++) {
+      for (let j = i + 1; j < h.length; j++) {
+        const run = (j - i) * step;
+        if (run < 2000 || run > 30000) continue;
+        expected = Math.max(expected, (Math.abs(h[j]! - h[i]!) - 2 * EARTHWORKS) / run);
+      }
+    }
+    expect(expected).toBeGreaterThan(0.005);
+    expect(profile(p).sustainedGrade).toBeCloseTo(expected, 6);
+  });
+
+  it('a flat piece has no sustained grade, the earthworks swallow its rise', () => {
+    const p = candidates(20, 31).find((c) => {
+      const { h } = sample(c);
+      return Math.max(...h) > 5 && Math.max(...h) - Math.min(...h) < 2 * EARTHWORKS;
+    })!;
+    expect(p).toBeDefined();
+    expect(profile(p).sustainedGrade).toBe(0);
   });
 
   it('a piece shorter than 2 km has no sustained grade', () => {
