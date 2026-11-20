@@ -9,7 +9,7 @@ import {
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { detAcos, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
-import { deriveRailServices } from './rail-services.js';
+import { deriveRailServices, THROUGH_RUNNING_MAX_TURN_DEG } from './rail-services.js';
 import { junctionTriangleChords } from './rail-triangles.js';
 import { BULK_EXPORT_GOODS, bulkExporterIds } from './bulk-exporters.js';
 import type { TrafficByClass } from './economy-trade.js';
@@ -3734,8 +3734,8 @@ export function generateEngineeredRailRoutes(
   railGraph.startCos = STATION_START_COS_TIERS[1];
   const report2 = report;
   const linePaths: Array<{ path: number[]; kind: RailLineKind; trunk: boolean; land: number }> = [];
-  /** Stations a line crosses across their axis: the ways its tracks leave them. */
-  const crossingTangent = new Map<number, Array<[number, number]>>();
+  /** Stations a line crosses across their axis: the way its track to each neighbouring station (by cell) leaves. */
+  const crossingTangent = new Map<number, Array<{ far: number; dir: [number, number] }>>();
   const lay = (path: number[], kind: RailLineKind, trunk: boolean): void => {
     layPlanned(path, kind);
     linePaths.push({ path, kind, trunk, land: landComp[path[0]!]! });
@@ -4345,9 +4345,19 @@ export function generateEngineeredRailRoutes(
       // Where the line goes on from this stretch's end: the next stretch is pulled straight too, so
       // its direction is toward its far station, not along its old first cell.
       const nextAfter = si + 1 < segs.length ? segs[si + 1]![segs[si + 1]!.length - 1]! : -1;
+      // Calling places near the stretch that it does not pass already: pulled tight, it may not come
+      // within calling distance of one without calling there (the planner's rule; owner standard: a
+      // line passing a town of 5,000 within 30 km calls).
+      const reachKm = cellMeters(seg[0]!, seg[n]!) / 1000 + RULES.majorCallKm + cellKm;
+      const callLimit = (x: Settlement): number =>
+        x.administrativeTier === 'capital' || (x.population >= RULES.majorPopulation && (x.administrativeTier === 'provincial' || waterPortIds.has(x.id))) ? RULES.majorCallKm : RULES.callPlanKm;
+      const watch = (settlementsOnLand.get(land) ?? []).filter(
+        (x) => isCallingPlace(x) && !stationCellsAll.has(x.cellId) && dist(x, settlementByCell.get(seg[0]!)!) / 1000 < reachKm && kmToPath(x.lon, x.lat, seg) >= callLimit(x),
+      );
       /** A straight piece from seg[i] to seg[j] that keeps the station rules at whichever ends are stations. */
       const fits = (r: ReadonlyArray<number>, i: number, j: number, pulledSoFar: ReadonlyArray<number>): boolean => {
         if (!pieceOk(r, new Set([...own, ...pulledSoFar]), land, g)) return false;
+        if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) return false;
         if (i === 0 && !leavesStation(seg[0]!, r[1]!, intoStart, g)) return false;
         if (j === n && !leavesStation(seg[n]!, r[r.length - 2]!, si + 1 < segs.length ? segs[si + 1]![1]! : -1, g)) return false;
         if (j === n && nextAfter >= 0 && dot(dirOf(r[r.length - 2]!, seg[n]!), dirOf(seg[n]!, nextAfter)) < MAX_STATION_TURN_COS) return false;
@@ -4810,7 +4820,8 @@ export function generateEngineeredRailRoutes(
           if (p === q || list[p]!.line === list[q]!.line) continue;
           const A = list[p]!.prev;
           const C = list[q]!.prev;
-          if (A === C || dot(dirOf(A, j), dirOf(j, C)) >= 0) continue;
+          // A turn no train carries on through (over the through-running limit).
+          if (A === C || dot(dirOf(A, j), dirOf(j, C)) >= Math.cos((THROUGH_RUNNING_MAX_TURN_DEG * Math.PI) / 180)) continue;
           // The leg A–J is the end of line p: taken up, line p ends at A, which it runs on through.
           const line = linePaths[list[p]!.line]!;
           const st = stationsOfPath(line.path);
@@ -4821,12 +4832,33 @@ export function generateEngineeredRailRoutes(
           const beforeA = atStart ? cut[1]! : cut[cut.length - 2]!;
           const g = graphWithout(list[p]!.line, cut);
           const land = landComp[A]!;
-          // Carry straight on past C to the station it points at.
-          const ahead = dirOf(A, C);
-          const beyond = onLandStations(land)
-            .filter((t) => t.cellId !== j && t.cellId !== C && t.cellId !== A && dist(settlementByCell.get(C)!, t) < RULES.farKm * 1000 && dot(ahead, dirOf(C, t.cellId)) >= coneCos)
-            .sort((x, y) => dist(settlementByCell.get(C)!, x) - dist(settlementByCell.get(C)!, y) || x.id - y.id)[0];
-          for (const stopsTry of beyond ? [[A, C, beyond.cellId], [A, C]] : [[A, C]]) {
+          /** The nearest station straight ahead of `from` heading `dir`, other than `skip`. */
+          const aheadOf = (from: number, dir: [number, number], skip: number[]): number | null =>
+            onLandStations(land)
+              .filter((t) => !skip.includes(t.cellId) && t.cellId !== from && dist(settlementByCell.get(from)!, t) < RULES.farKm * 1000 && dot(dir, dirOf(from, t.cellId)) >= coneCos)
+              .sort((x, y) => dist(settlementByCell.get(from)!, x) - dist(settlementByCell.get(from)!, y) || x.id - y.id)[0]?.cellId ?? null;
+          // Two straight ways: where the lines turn back, A runs straight to C past J (carrying on
+          // past C to the station it points at); where they meet at about a right angle, C's line
+          // runs on through J to the station straight ahead, and on again (owner, 2026-11-20:
+          // Orcus–Derdahlingk–Dewlemagnol–Petara, the black line ending at Elvanthorcu).
+          const tries: Array<{ start: number; before: number; stops: number[] }> = [];
+          if (dot(dirOf(A, j), dirOf(j, C)) < 0) {
+            const beyond = aheadOf(C, dirOf(A, C), [j, A]);
+            if (beyond !== null) tries.push({ start: A, before: beforeA, stops: [A, C, beyond] });
+            tries.push({ start: A, before: beforeA, stops: [A, C] });
+          }
+          {
+            const lq = linePaths[list[q]!.line]!.path;
+            const ij = lq.indexOf(j);
+            const beforeJ = lq[ij === 0 ? 1 : ij - 1]!;
+            const t1 = aheadOf(j, dirOf(C, j), [A, C]);
+            if (t1 !== null) {
+              const t2 = aheadOf(t1, dirOf(j, t1), [A, C, j]);
+              if (t2 !== null) tries.push({ start: j, before: beforeJ, stops: [j, t1, t2] });
+              tries.push({ start: j, before: beforeJ, stops: [j, t1] });
+            }
+          }
+          for (const { start, before, stops: stopsTry } of tries) {
             const stops = stopsTry.slice();
             let path: number[] | null = null;
             let lastWhy = 'no straight run';
@@ -4853,7 +4885,7 @@ export function generateEngineeredRailRoutes(
               if (failed) break;
               if (blocked !== null) {
                 // Insert the town between the stops either side of it, by distance along A→end.
-                const along = (c: number): number => dot(dirOf(A, c), dirOf(A, stops[stops.length - 1]!)) * cellMeters(A, c);
+                const along = (c: number): number => dot(dirOf(start, c), dirOf(start, stops[stops.length - 1]!)) * cellMeters(start, c);
                 const at = stops.findIndex((x, k) => k > 0 && along(x) > along(blocked!));
                 stops.splice(at < 0 ? stops.length - 1 : at, 0, blocked);
                 continue;
@@ -4867,12 +4899,35 @@ export function generateEngineeredRailRoutes(
               const added = stops.filter((c) => !stationCellsAll.has(c));
               for (const c of added) stationCellsAll.add(c);
               pieces.forEach((r, k) => {
-                if (!why && !pieceOk(r, own, land, g)) why = `piece ${settlementByCell.get(stops[k]!)!.name}–${settlementByCell.get(stops[k + 1]!)!.name}: ${pieceWhy(r, own, land, g)}`;
+                if (why) return;
+                const own0 = new Set(own);
+                if (pieceOk(r, own, land, g)) return;
+                // The straight cells collide (a crossing station's approach cell is another line's):
+                // the planner's own route for the piece, held to the same rules.
+                const a = settlementByCell.get(stops[k]!)!;
+                const b = settlementByCell.get(stops[k + 1]!)!;
+                let alt = routeLine([a, b], gapCorridor(a, b)).path;
+                if (!alt) alt = routeLine([a, b], null).path;
+                own.clear();
+                for (const c of own0) own.add(c);
+                if (alt && pieceOk(alt, own, land, g)) {
+                  pieces[k] = alt;
+                  return;
+                }
+                own.clear();
+                for (const c of own0) own.add(c);
+                pieceOk(r, own, land, g);
+                why = `piece ${a.name}–${b.name}: ${pieceWhy(r, own0, land, g)}`;
               });
+              if (!why) {
+                full.length = 1;
+                for (const r of pieces) full.push(...r.slice(1));
+                if (new Set(full).size !== full.length) why = 'runs over itself';
+              }
               // Straight on from line p through A, and straight through every call and crossing.
               const st2 = stationsOfPath(full);
               const via = (c: number): number => full.indexOf(c);
-              if (!why && dot(dirOf(beforeA, A), dirOf(A, full[1]!)) < turnCos) why = `turns at ${settlementByCell.get(A)!.name}`;
+              if (!why && dot(dirOf(before, start), dirOf(start, full[1]!)) < turnCos) why = `turns at ${settlementByCell.get(start)!.name}`;
               for (let k = 1; !why && k + 1 < st2.length; k++) {
                 const c = st2[k]!;
                 if (dot(dirOf(full[via(c) - 1]!, c), dirOf(c, full[via(c) + 1]!)) < turnCos) why = `turns at ${settlementByCell.get(c)!.name}`;
@@ -4895,7 +4950,7 @@ export function generateEngineeredRailRoutes(
             const st3 = stationsOfPath(path);
             for (let k = 1; k + 1 < st3.length; k++) {
               const c = st3[k]!;
-              (crossingTangent.get(c) ?? crossingTangent.set(c, []).get(c)!).push(dirOf(c, st3[k + 1]!), dirOf(c, st3[k - 1]!));
+              (crossingTangent.get(c) ?? crossingTangent.set(c, []).get(c)!).push({ far: st3[k + 1]!, dir: dirOf(c, st3[k + 1]!) }, { far: st3[k - 1]!, dir: dirOf(c, st3[k - 1]!) });
             }
             done = true;
             break;
@@ -5112,8 +5167,8 @@ function emitStationToStationRoutes(
   chainTraffic: ReadonlyMap<string, TrafficByClass>,
   busiestTonnes: number,
   tunnelMetersOfCells: (u: number, v: number) => number,
-  /** Stations a line crosses across their axis: the ways its tracks leave (they keep their own line). */
-  crossingTangent: ReadonlyMap<number, ReadonlyArray<[number, number]>> = new Map(),
+  /** Stations a line crosses across their axis: the way its track to each neighbouring station leaves (they keep their own line). */
+  crossingTangent: ReadonlyMap<number, ReadonlyArray<{ far: number; dir: [number, number] }>> = new Map(),
 ): Route[] {
   interface Chain {
     u: number;
@@ -5211,19 +5266,18 @@ function emitStationToStationRoutes(
     for (const [first, sd] of side) sideByStart.set(`${station}:${first}`, sd);
   }
   const sideOfStart = (station: number, first: number): number => sideByStart.get(`${station}:${first}`) ?? railGraph.sideOf(station, first);
-  /** The crossing line's way out at `station` that a track towards `first` follows, if any. */
-  const crossingAt = (station: number, first: number): [number, number] | null => {
-    const ways = crossingTangent.get(station);
-    if (!ways) return null;
-    const d = railGraph.dirFrom(station, first);
-    let best: [number, number] | null = null;
-    let bestDot = Math.cos((40 * Math.PI) / 180);
-    for (const w of ways) {
-      const k = w[0] * d[0] + w[1] * d[1];
-      if (k > bestDot) (bestDot = k), (best = w);
+  /** The crossing line's way out at `station` for its track whose first cell is `first`, if any (found by the station at the track's far end). */
+  const crossingByFirst = new Map<string, [number, number]>();
+  for (const ch of chains) {
+    for (const [st, first, far] of [
+      [ch.u, ch.cells[1]!, ch.v],
+      [ch.v, ch.cells[ch.cells.length - 2]!, ch.u],
+    ] as const) {
+      const way = crossingTangent.get(st)?.find((w) => w.far === far);
+      if (way) crossingByFirst.set(`${st}:${first}`, way.dir);
     }
-    return best;
-  };
+  }
+  const crossingAt = (station: number, first: number): [number, number] | null => crossingByFirst.get(`${station}:${first}`) ?? null;
   const tangentAt = (station: number, first: number): [number, number] | null => {
     const crossing = crossingAt(station, first);
     if (crossing) return crossing;

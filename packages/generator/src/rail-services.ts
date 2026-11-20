@@ -387,6 +387,48 @@ export function deriveRailServices(
       if (joined) break;
     }
   }
+  // ---- 5c. A line ends at the more important terminus: where its last stretch runs from a junction
+  // to a lesser place while a seat's branch, with no line of its own, leaves the same junction
+  // within a branch's turn, the line goes to the seat (owner, 2026-11-20: the Grov line should run
+  // to Yanovgorskol, a provincial seat on a spur, not on to Pukhov; research: termini at the places
+  // of most demand). The lesser branch is then a branch like any other.
+  const TIER_RANK: Record<string, number> = { capital: 3, provincial: 2, municipal: 1 };
+  const weight = (id: number): [number, number] => [TIER_RANK[byId.get(id)!.administrativeTier] ?? 0, popOf(id)];
+  const moreImportant = (x: number, y: number): boolean => {
+    const [tx, px] = weight(x);
+    const [ty, py] = weight(y);
+    return tx > ty || (tx === ty && px > py);
+  };
+  for (let round = 0; round < stretches.length; round++) {
+    let moved = false;
+    const lines = readLines();
+    for (const line of lines) {
+      if (moved || new Set(line.stations).size < SERVICE_LENGTH_RULES.minStations) continue;
+      for (const side of [0, 1] as const) {
+        if (moved) break;
+        const n = line.stations.length;
+        const term = side === 0 ? line.stations[0]! : line.stations[n - 1]!;
+        const j = side === 0 ? line.stations[1]! : line.stations[n - 2]!;
+        const last = side === 0 ? line.stretches[0]! : line.stretches[n - 2]!;
+        const into = side === 0 ? line.stretches[1]! : line.stretches[n - 3]!;
+        for (const stub of lines) {
+          if (stub === line || stub.stretches.length !== 1 || (TIER_RANK[byId.get(stub.stations[0] === j ? stub.stations[1]! : stub.stations[0]!)!.administrativeTier] ?? 0) < 2) continue;
+          const b = stub.stretches[0]!;
+          if (!stub.stations.includes(j) || partner[slot(b, j)] !== -1) continue;
+          const seat = otherEnd(b, j);
+          if (legsAt.get(seat)!.length !== 1 || !moreImportant(seat, term)) continue;
+          if (trackDeg(j, into, b) > THROUGH_RUNNING_MAX_TURN_DEG || turnDeg(j, into, b) > BRANCH_JOIN_MAX_TURN_DEG) continue;
+          unpair(j, into);
+          pair(j, into, b);
+          void last;
+          moved = true;
+          break;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
   // ---- 5b. Two short branches are one line through the track between them, where a train runs
   // through every station on the way without reversing (owner, 2026-11-19: Kang to Abilley is one
   // line, not two shuttles; services may share track when each is a meaningful line running the
