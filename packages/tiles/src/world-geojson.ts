@@ -999,8 +999,6 @@ export interface WorldGeoJsonCollections {
   'rail-services': GeoJSON.FeatureCollection;
   /** Outlines of the land cells (the grid the generator reasons on). */
   cells: GeoJSON.FeatureCollection;
-  /** Each land cell's elevation in metres, at its centre. */
-  'cell-labels': GeoJSON.FeatureCollection;
   airships: GeoJSON.FeatureCollection;
   teleportation: GeoJSON.FeatureCollection;
   settlements: GeoJSON.FeatureCollection;
@@ -1577,10 +1575,8 @@ export function buildWorldGeoJsonSources(
   });
 
   const polityLabelPoints = buildPolityRealmLabels(state);
-  // The cell grid with each land cell's elevation (owner, 2026-11-20: "a cell overlay with numbers so
-  // I can see what you're seeing").
+  // The cell grid the generator reasons on, outlines only (owner, 2026-11-20).
   const cellFeatures: GeoJSON.Feature[] = [];
-  const cellLabelFeatures: GeoJSON.Feature[] = [];
   {
     const { mesh, cells } = state;
     for (let c = 0; c < mesh.cellCount; c++) {
@@ -1593,12 +1589,6 @@ export function buildWorldGeoJsonSources(
       if (ring.length < 3) continue;
       ring.push(ring[0]!);
       cellFeatures.push({ type: 'Feature', id: c + 1, properties: { category: 0, cell: c }, geometry: { type: 'LineString', coordinates: ring } });
-      cellLabelFeatures.push({
-        type: 'Feature',
-        id: c + 1,
-        properties: { name: String(Math.round(cells.elevationMeters[c]!)), category: 1, priority: 1, minZoom: 8, cell: c },
-        geometry: { type: 'Point', coordinates: [mesh.cellLon[c]!, mesh.cellLat[c]!] },
-      });
     }
   }
 
@@ -1616,7 +1606,6 @@ export function buildWorldGeoJsonSources(
     rails: { type: 'FeatureCollection', features: railFeatures },
     'rail-services': { type: 'FeatureCollection', features: railServiceFeatures },
     cells: { type: 'FeatureCollection', features: cellFeatures },
-    'cell-labels': { type: 'FeatureCollection', features: cellLabelFeatures },
     airships: { type: 'FeatureCollection', features: airshipFeatures },
     teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
     settlements: { type: 'FeatureCollection', features: settlementFootprints },

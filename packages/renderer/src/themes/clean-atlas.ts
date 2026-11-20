@@ -250,15 +250,6 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       },
     },
     {
-      id: 'cell-labels',
-      source: 'cell-labels',
-      primitive: 'symbol',
-      visible: false,
-      minZoom: 8,
-      opacity: 1.0,
-      uniforms: { u_textColor: [0.45, 0.08, 0.36, 1.0], u_haloColor: [0.99, 0.98, 0.96, 0.95] },
-    },
-    {
       id: 'city-labels',
       source: 'city-labels',
       primitive: 'symbol',

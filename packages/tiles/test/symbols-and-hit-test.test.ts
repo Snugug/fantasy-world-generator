@@ -180,10 +180,10 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'routes',
       'teleportation',
     ]);
-    expect(Object.keys(payload.symbols).sort()).toEqual(['cell-labels', 'city-labels', 'country-labels']);
+    expect(Object.keys(payload.symbols).sort()).toEqual(['city-labels', 'country-labels']);
     const z8Coord = lonLatToTileXY(targetCity.lon, targetCity.lat, 8);
     const { payload: z8Payload } = pipeline.getTile(z8Coord);
-    expect(Object.keys(z8Payload.symbols).sort()).toEqual(['cell-labels', 'city-labels', 'country-labels']);
+    expect(Object.keys(z8Payload.symbols).sort()).toEqual(['city-labels', 'country-labels']);
     expect(z8Payload.symbols['city-labels']!.vertices.length).toBeGreaterThan(0);
     expect(transferables.length).toBeGreaterThan(0);
     // Transferable ArrayBuffers must be non-empty and unique (no duplicate buffers)

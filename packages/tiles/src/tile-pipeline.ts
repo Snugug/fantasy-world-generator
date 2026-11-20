@@ -29,7 +29,7 @@ const LINE_SOURCES = [
   'teleportation',
   'map-frame',
 ] as const;
-const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'cell-labels'] as const;
+const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
 
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();

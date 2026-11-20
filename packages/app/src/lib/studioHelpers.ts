@@ -299,7 +299,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputId: 'overlay-toggle-cells',
     inputName: 'overlayCells',
     testId: 'overlay-toggle-cells',
-    layerIds: ['cells', 'cell-labels'],
+    layerIds: ['cells'],
   },
 ] as const;
 
