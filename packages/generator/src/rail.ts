@@ -2293,24 +2293,68 @@ export function generateEngineeredRailRoutes(
   // shows, ruling grade 3%). So each plan is drawn and measured on that ground, and a step where the
   // drawn line climbs too fast is barred and the network planned again, until none does. Each round
   // bars at least one more step, so it ends.
+  // Likewise a spur dropped for leaving its line at more than a right angle: its first step is
+  // barred so the next plan may join that town where a train can run on, or leave it off. A seat
+  // (capital or provincial) whose spur was dropped, that no plan then joins another way and that a
+  // line passes within two cells of keeps its spur: a line laid beside a seat calls there or keeps
+  // clear of it, and the plan laid that line with the seat served.
   const barred = new Set<number>();
-  const plan = (): Route[] =>
-    planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred);
+  const exempt = new Set<number>();
+  const stepsOf = new Map<number, number[]>();
+  let spurSteps: SpurStep[] = [];
+  const plan = (): Route[] => {
+    spurSteps = [];
+    return planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred, spurSteps, exempt);
+  };
+  const served = (routes: ReadonlyArray<Route>): Set<number> => {
+    const ids = new Set<number>();
+    for (const r of [...existingPinnedRailRoutes, ...routes]) ids.add(r.fromSettlementId).add(r.toSettlementId);
+    return ids;
+  };
+  const bar = (he: number, on: boolean): void => {
+    const twin = twinHalfEdge(state, he);
+    for (const x of twin >= 0 ? [he, twin] : [he]) (on ? barred.add(x) : barred.delete(x));
+  };
+  const byId = new Map(orderedSettlements.map((x) => [x.id, x]));
+  /** Whether a line runs within two cells of settlement `id`. */
+  const passedBeside = (id: number, routes: ReadonlyArray<Route>): boolean => {
+    const { mesh } = state;
+    const c = byId.get(id)!.cellId;
+    const near = new Set<number>([c]);
+    for (const ring of [0, 1]) {
+      void ring;
+      for (const u of [...near]) for (let k = mesh.cellNeighborOffsets[u]!; k < mesh.cellNeighborOffsets[u + 1]!; k++) near.add(mesh.cellNeighborIds[k]!);
+    }
+    return [...existingPinnedRailRoutes, ...routes].some((r) => r.cellPath?.some((x) => near.has(x)));
+  };
   let out = plan();
+  const seat = new Set(orderedSettlements.filter((x) => x.administrativeTier === 'capital' || x.administrativeTier === 'provincial').map((x) => x.id));
   for (let round = 0; round < MAX_GRADE_REPLANS; round++) {
-    const fresh = stepsTooSteepAsDrawn(state, out).filter((he) => !barred.has(he));
-    if (fresh.length === 0) break;
-    for (const he of fresh) {
-      barred.add(he);
-      const twin = twinHalfEdge(state, he);
-      if (twin >= 0) barred.add(twin);
+    for (const { end, he } of spurSteps) (stepsOf.get(end) ?? stepsOf.set(end, []).get(end)!).push(he);
+    const fresh = [...stepsTooSteepAsDrawn(state, out), ...spurSteps.map((x) => x.he)].filter((he) => !barred.has(he));
+    if (fresh.length > 0) {
+      for (const he of fresh) bar(he, true);
+    } else {
+      const now = served(out);
+      const lost = [...stepsOf.keys()].filter((id) => seat.has(id) && !now.has(id) && !exempt.has(id) && passedBeside(id, out));
+      if (lost.length === 0) break;
+      for (const id of lost) {
+        exempt.add(id);
+        for (const he of stepsOf.get(id)!) bar(he, false);
+      }
     }
     out = plan();
   }
   return out;
 }
 
-/** Most times the network is planned again for steps too steep as drawn (each round bars at least one). */
+/** A spur's first step off its junction, and the town it led to. */
+interface SpurStep {
+  end: number;
+  he: number;
+}
+
+/** Most times the network is planned again for steps barred (each round bars at least one). */
 const MAX_GRADE_REPLANS = 6;
 
 function twinHalfEdge(state: WorldState, he: number): number {
@@ -2411,6 +2455,8 @@ function planEngineeredRailRoutes(
   baseRoutes: ReadonlyArray<Route>,
   tech: TransportTechParams,
   barred: ReadonlySet<number>,
+  spurSteps: SpurStep[],
+  spurExempt: ReadonlySet<number>,
 ): Route[] {
   const { meta, mesh, cells } = state;
   const report: RailPlanReport = { capKm: {}, chargedKm: {}, planned: [], lines: [], skipped: [], bulkStationIds: [], gapsLeft: [], order: [] };
@@ -5278,13 +5324,19 @@ function planEngineeredRailRoutes(
     throughDeg: RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg,
   });
   emitted.push(...chords);
-  // A spur no line can run onto (after the triangles: a chord is a way on): a stretch off a line to a dead end where a train off it would turn more than
+  // A spur no line can run onto: a stretch off a line to a dead end where a train off it would turn more than
   // a right angle onto every other track at its junction, read as the drawn tracks leave it 15 km out
   // (as the services read a junction). A line would end at a corner or turn back onto it (owner,
   // 2026-11-20: Wintella's spur at 113–116°, "agreed"; Amana's at right angles to the line it ended).
+  // A triangle's curve does not make a spur a way on: Pukhov's spur ran at right angles off the
+  // coast line at Suzdal with a triangle to Puts, "the same 90 degree turn terminus that Amana was";
+  // nor does a junction with one other track (Kashaalassha's line turned 102° at Nerelagia) (owner,
+  // 2026-11-20). A spur dropped takes its triangle's curves with it.
   {
+    const chordSet = new Set<Route>(chords);
     const routesAt = new Map<number, Route[]>();
     for (const r of [...existingPinnedRailRoutes, ...emitted]) {
+      if (chordSet.has(r)) continue;
       for (const id of [r.fromSettlementId, r.toSettlementId]) (routesAt.get(id) ?? routesAt.set(id, []).get(id)!).push(r);
     }
     const headingAt = (r: Route, id: number, km: number): [number, number] => {
@@ -5304,19 +5356,27 @@ function planEngineeredRailRoutes(
     };
     const drop = new Set<Route>();
     for (const r of emitted) {
+      if (chordSet.has(r)) continue;
       for (const [end, j] of [
         [r.fromSettlementId, r.toSettlementId],
         [r.toSettlementId, r.fromSettlementId],
       ] as const) {
-        if ((routesAt.get(end)?.length ?? 0) !== 1) continue;
+        if ((routesAt.get(end)?.length ?? 0) !== 1 || spurExempt.has(end)) continue;
         const others = (routesAt.get(j) ?? []).filter((x) => x !== r && !drop.has(x));
-        // A spur off a line: its junction has through track (two other tracks or more).
-        if (others.length < 2) continue;
+        if (others.length < 1) continue;
         const mine = headingAt(r, j, 15);
         // Carrying on from the spur into track x turns 180° less the angle between them.
         if (others.some((x) => { const h = headingAt(x, j, 15); return mine[0] * h[0] + mine[1] * h[1] <= 0; })) continue;
         report.skipped.push({ targetId: end, why: `spur ${settlementById.get(j)!.name}–${settlementById.get(end)!.name}: every way on turns over a right angle`, score: 0 });
         drop.add(r);
+        // Its first step off the junction, so the next plan may join the town some other way.
+        const path = r.cellPath;
+        const jCell = settlementById.get(j)!.cellId;
+        if (path && path.length >= 2) {
+          const [a, b] = path[0] === jCell ? [path[0]!, path[1]!] : [path[path.length - 1]!, path[path.length - 2]!];
+          for (let k = mesh.cellNeighborOffsets[a]!; k < mesh.cellNeighborOffsets[a + 1]!; k++) if (mesh.cellNeighborIds[k] === b) spurSteps.push({ end, he: k });
+        }
+        for (const x of chords) if (x.fromSettlementId === end || x.toSettlementId === end) drop.add(x);
       }
     }
     for (let i = emitted.length - 1; i >= 0; i--) if (drop.has(emitted[i]!)) emitted.splice(i, 1);
