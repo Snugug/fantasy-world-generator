@@ -4842,7 +4842,6 @@ export function generateEngineeredRailRoutes(
         [st[st.length - 1]!, st[st.length - 2]!],
       ] as const) {
         const me = settlementByCell.get(endCell)!;
-        if (/Yanov|Grod|Wintella/.test(me.name)) report.skipped.push({ targetId: me.id, why: `DBG ${me.name} nbs ${railGraph.nodeNeighbors.get(endCell)?.size} ` + onLandStations(landComp[endCell]!).filter((t) => /Ederva|Lyug|Terpuk|Hedel/.test(t.name)).map((t) => `${t.name} ${(dist(me, t) / 1000).toFixed(0)}km cone ${(Math.acos(dot(dirOf(from, endCell), dirOf(endCell, t.cellId))) * 180 / Math.PI).toFixed(0)}`).join(', '), score: 0 });
         if ((railGraph.nodeNeighbors.get(endCell)?.size ?? 0) !== 1) continue;
         const ahead = dirOf(from, endCell);
         const targets = onLandStations(landComp[endCell]!)
@@ -5153,6 +5152,49 @@ export function generateEngineeredRailRoutes(
     throughDeg: RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg,
   });
   emitted.push(...chords);
+  // A spur no line can run onto (after the triangles: a chord is a way on): a stretch off a line to a dead end where a train off it would turn more than
+  // a right angle onto every other track at its junction, read as the drawn tracks leave it 15 km out
+  // (as the services read a junction). A line would end at a corner or turn back onto it (owner,
+  // 2026-11-20: Wintella's spur at 113–116°, "agreed"; Amana's at right angles to the line it ended).
+  {
+    const routesAt = new Map<number, Route[]>();
+    for (const r of [...existingPinnedRailRoutes, ...emitted]) {
+      for (const id of [r.fromSettlementId, r.toSettlementId]) (routesAt.get(id) ?? routesAt.set(id, []).get(id)!).push(r);
+    }
+    const headingAt = (r: Route, id: number, km: number): [number, number] => {
+      const st = settlementById.get(id)!;
+      const c = r.coordinates;
+      const n = c.length / 2;
+      const fwd = (c[0]! - st.lon) ** 2 + (c[1]! - st.lat) ** 2 <= (c[2 * n - 2]! - st.lon) ** 2 + (c[2 * n - 1]! - st.lat) ** 2;
+      const cos = Math.cos((st.lat * Math.PI) / 180);
+      let v: [number, number] = [0, 0];
+      for (let k = 1; k < n; k++) {
+        const i = fwd ? k : n - 1 - k;
+        v = [(c[2 * i]! - st.lon) * cos, c[2 * i + 1]! - st.lat];
+        if (Math.hypot(v[0], v[1]) * 111 >= km) break;
+      }
+      const l = Math.hypot(v[0], v[1]) || 1;
+      return [v[0] / l, v[1] / l];
+    };
+    const drop = new Set<Route>();
+    for (const r of emitted) {
+      for (const [end, j] of [
+        [r.fromSettlementId, r.toSettlementId],
+        [r.toSettlementId, r.fromSettlementId],
+      ] as const) {
+        if ((routesAt.get(end)?.length ?? 0) !== 1) continue;
+        const others = (routesAt.get(j) ?? []).filter((x) => x !== r && !drop.has(x));
+        // A spur off a line: its junction has through track (two other tracks or more).
+        if (others.length < 2) continue;
+        const mine = headingAt(r, j, 15);
+        // Carrying on from the spur into track x turns 180° less the angle between them.
+        if (others.some((x) => { const h = headingAt(x, j, 15); return mine[0] * h[0] + mine[1] * h[1] <= 0; })) continue;
+        report.skipped.push({ targetId: end, why: `spur ${settlementById.get(j)!.name}–${settlementById.get(end)!.name}: every way on turns over a right angle`, score: 0 });
+        drop.add(r);
+      }
+    }
+    for (let i = emitted.length - 1; i >= 0; i--) if (drop.has(emitted[i]!)) emitted.splice(i, 1);
+  }
   state.railServices = deriveRailServices(state, [...existingPinnedRailRoutes, ...emitted], waterPortIds);
   return emitted;
 }
