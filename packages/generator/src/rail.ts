@@ -4133,6 +4133,10 @@ export function generateEngineeredRailRoutes(
       if (list.length !== 1) continue;
       const me = settlementById.get(id)!;
       if (!touched.some((t) => dist(settlementById.get(t)!, me) < RULES.farKm * 1000 * 2)) continue;
+      // Only an end this path makes: a path only shortens rail distances, so a stop-short at an end
+      // it leaves alone is not its doing (and one excused below must not block every later line
+      // near it: Changzi's end at Natchillicoo cost Kang, Quang and Pakanaskia their rail).
+      if (!path.includes(me.cellId)) continue;
       const nb = list[0]![0];
       const pc = pathSide.has(`${id}>${nb}`) ? splitAtStations(path).find((seg) => seg[0] === me.cellId || seg[seg.length - 1] === me.cellId) : undefined;
       let first: number;
@@ -4148,6 +4152,10 @@ export function generateEngineeredRailRoutes(
         const so = settlementById.get(o)!;
         const d = dist(me, so);
         if (d >= RULES.farKm * 1000 || m <= RULES.farDetour * d) continue;
+        // A station this path makes (it had no track): the line pointed at it runs on to it once it
+        // is laid (the run-on step); refusing would block the link that lets it (owner, 2026-11-20:
+        // Hedelkovara–Ederva refused for Yanovgorskol's end, Yanovgorskol–Ederva for Grod's).
+        if (!railGraph.nodeNeighbors.has(so.cellId) && path.includes(so.cellId)) continue;
         if (dot(ahead, dirOf(me.cellId, so.cellId)) >= Math.cos((RULES.stopShortConeDeg * Math.PI) / 180)) {
           neighboursWhy = `${me.name} ends heading at ${so.name}`;
           return false;
@@ -4280,8 +4288,25 @@ export function generateEngineeredRailRoutes(
         const A = segs[i]![0]!;
         const B = segs[i]![segs[i]!.length - 1]!;
         const C = segs[i + 1]![segs[i + 1]!.length - 1]!;
-        if (g.nodes.has(B)) continue;
+        // B on another line stays served by it (owner, 2026-11-20: the Elen line dipped to Amana and
+        // back again once Amana had its own leg to Pelenoron) — where that line still reaches this
+        // one without it, so nothing hanging off B is cut off.
         if (dot(dirOf(A, B), dirOf(B, C)) >= 0) continue;
+        if (g.nodes.has(B)) {
+          const mine = new Set(cur);
+          mine.delete(B);
+          const seen = new Set([B]);
+          const stack = [B];
+          let reaches = false;
+          while (stack.length && !reaches) {
+            const u = stack.pop()!;
+            for (const w of g.nodeNeighbors.get(u) ?? []) {
+              if (mine.has(w)) reaches = true;
+              if (!seen.has(w)) seen.add(w), stack.push(w);
+            }
+          }
+          if (!reaches) continue;
+        }
         const r = rasterLine(A, C, 0);
         if (!r) continue;
         const before = segs.slice(0, i).flatMap((sg, k) => (k === 0 ? sg : sg.slice(1)));
@@ -4716,6 +4741,7 @@ export function generateEngineeredRailRoutes(
         [st[st.length - 1]!, st[st.length - 2]!],
       ] as const) {
         const me = settlementByCell.get(endCell)!;
+        if (/Yanov|Grod|Wintella/.test(me.name)) report.skipped.push({ targetId: me.id, why: `DBG ${me.name} nbs ${railGraph.nodeNeighbors.get(endCell)?.size} ` + onLandStations(landComp[endCell]!).filter((t) => /Ederva|Lyug|Terpuk|Hedel/.test(t.name)).map((t) => `${t.name} ${(dist(me, t) / 1000).toFixed(0)}km cone ${(Math.acos(dot(dirOf(from, endCell), dirOf(endCell, t.cellId))) * 180 / Math.PI).toFixed(0)}`).join(', '), score: 0 });
         if ((railGraph.nodeNeighbors.get(endCell)?.size ?? 0) !== 1) continue;
         const ahead = dirOf(from, endCell);
         const targets = onLandStations(landComp[endCell]!)

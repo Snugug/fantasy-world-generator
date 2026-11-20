@@ -48,6 +48,8 @@ export const THROUGH_RUNNING_MAX_TURN_DEG = 60;
 const HEADING_SIGHT_KM = 15;
 /** A chord's pairing counts this many degrees worse than the direct track's (it is the secondary way). */
 const CHORD_RANK_DEG = 15;
+/** A branch joining a line turns at most this far at the junction (a right angle: owner rulings, Kang 89° yes, Wintella 116° no). */
+const BRANCH_JOIN_MAX_TURN_DEG = 90;
 
 interface Stretch {
   route: Route;
@@ -115,6 +117,25 @@ export function deriveRailServices(
     return true;
   };
   const stationIds = [...legsAt.keys()].sort((x, y) => x - y);
+  /** Whether stretches meet at stations `x` and `y`. */
+  const joined = (x: number, y: number): boolean => legsAt.get(x)!.some((l) => otherEnd(l.s, x) === y);
+  /**
+   * Whether direct track `f` out of `v` runs into its triangle's junction (a chord out of `v` passes
+   * it) where a line from `f` could only end: every way on there is one a straighter through line
+   * already takes.
+   */
+  const deadEndsBesideChord = (v: number, f: number): boolean => {
+    if (isChord(f)) return false;
+    const j = otherEnd(f, v);
+    if (!legsAt.get(v)!.some((l) => isChord(l.s) && joined(j, otherEnd(l.s, v)))) return false;
+    const at = legsAt.get(j)!;
+    return !at.some(
+      (l) => l.s !== f && runsOn(j, f, l.s) && !at.some((o) => o.s !== f && o.s !== l.s && runsOn(j, l.s, o.s) && turnDeg(j, l.s, o.s) < turnDeg(j, f, l.s)),
+    );
+  };
+  /** Chord `c` out of `v` is the way on: the direct track beside it dead-ends at the junction. */
+  const chordIsWayOn = (v: number, c: number): boolean =>
+    isChord(c) && legsAt.get(v)!.some((l) => deadEndsBesideChord(v, l.s) && joined(otherEnd(l.s, v), otherEnd(c, v)));
 
   // Hubs, where a line too long is best cut: junctions, end stations, capitals and the biggest
   // towns (about √n of them), and ports.
@@ -175,8 +196,13 @@ export function deriveRailServices(
   for (const v of stationIds) {
     const legs = legsAt.get(v)!;
     const pairs: Array<[number, number, number]> = [];
-    // A triangle's chord is the secondary way (R2): it loses a near tie with the direct track.
-    const rank = (e: number, f: number): number => turnDeg(v, e, f) + (isChord(e) || isChord(f) ? CHORD_RANK_DEG : 0);
+    // A triangle's chord is the secondary way (R2): it loses a near tie with the direct track — but
+    // where the direct track runs into its triangle's junction and the line could only end there,
+    // the chord is the way on, and the direct track loses the tie (owner, 2026-11-20: the Elen line
+    // ended at Amana beside the idle chord on to Aniquet; the Abilley line at Chaoxian beside the
+    // chord to Jing).
+    const handicap = (x: number): number => (deadEndsBesideChord(v, x) || (isChord(x) && !chordIsWayOn(v, x)) ? CHORD_RANK_DEG : 0);
+    const rank = (e: number, f: number): number => turnDeg(v, e, f) + Math.max(handicap(e), handicap(f));
     for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) pairs.push([rank(x.s, y.s), x.s, y.s]);
     pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
     // The pairing that carries the most lines on through the station, then the straightest (a
@@ -267,6 +293,8 @@ export function deriveRailServices(
           // (owner, 2026-11-19: Kunhuanche–Jiuquang–Wuwei, not Kang onto Wuwei).
           const held = partner[slot(f, v)]!;
           if (held >= 0 && turnDeg(v, f, held) < turnDeg(v, e, f)) continue;
+          // Nor a chord that is the way on, by the direct track that dead-ends beside it.
+          if (held >= 0 && deadEndsBesideChord(v, e) && chordIsWayOn(v, held)) continue;
           const g = unpair(v, f);
           pair(v, e, f);
           if (shortfall(readLines()) < before) {
@@ -363,7 +391,15 @@ export function deriveRailServices(
   // through every station on the way without reversing (owner, 2026-11-19: Kang to Abilley is one
   // line, not two shuttles; services may share track when each is a meaningful line running the
   // same way). Pairs are taken shortest first, within the caps.
-  const stubs = readLines().filter((l) => new Set(l.stations).size < SERVICE_LENGTH_RULES.minStations && !l.stretches.every(isChord));
+  // A direct stretch whose chord carries the line on (it dead-ends beside the chord) is the
+  // triangle's spare side, as a chord is when unused: no branch to make a line of (owner,
+  // 2026-11-20: Aniquet–Tiao, spare once the Elen line ran on over the chord, became a line turning
+  // 69° at Tiao onto Qing's).
+  const isSpareSide = (f: number): boolean => {
+    const st = stretches[f]!;
+    return (deadEndsBesideChord(st.a, f) && legsAt.get(st.a)!.some((l) => chordIsWayOn(st.a, l.s))) || (deadEndsBesideChord(st.b, f) && legsAt.get(st.b)!.some((l) => chordIsWayOn(st.b, l.s)));
+  };
+  const stubs = readLines().filter((l) => new Set(l.stations).size < SERVICE_LENGTH_RULES.minStations && !l.stretches.every(isChord) && !l.stretches.every(isSpareSide));
   const stubEnds: Array<{ stub: number; v: number; e: number }> = [];
   stubs.forEach((l, i) => {
     for (const [v, e] of [
@@ -461,7 +497,7 @@ export function deriveRailServices(
     // 2026-11-19: Leim–Menbornborms–Suvarvarak turned the corner at the triangle)…
     // …unless the station it serves would otherwise have only a shuttle (Peng: the chord is how its
     // trains run on without turning at Yunhanlun).
-    if (line.stretches.every(isChord) && line.stations.every((v) => longLineAt.has(v))) continue;
+    if ((line.stretches.every(isChord) || line.stretches.every(isSpareSide)) && line.stations.every((v) => longLineAt.has(v))) continue;
     let best: Line | null = null;
     for (const side of [0, 1] as const) {
       const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
@@ -492,11 +528,15 @@ export function deriveRailServices(
         const here = at;
         s = partner[slot(cur, here)]!;
         if (s < 0) {
+          // Within its first stations a branch is still joining the network and may turn up to a
+          // right angle there (owner, 2026-11-19/20: Kang onto the line at 89° was right, Wintella
+          // at 116° was not), never back on the drawn track.
+          const limit = ext.stations.length < SERVICE_LENGTH_RULES.minStations ? BRANCH_JOIN_MAX_TURN_DEG : THROUGH_RUNNING_MAX_TURN_DEG;
           s =
             legsAt
               .get(here)!
               .map((l) => l.s)
-              .filter((f) => f !== cur && runsOn(here, cur, f) && turnDeg(here, cur, f) <= THROUGH_RUNNING_MAX_TURN_DEG)
+              .filter((f) => f !== cur && trackDeg(here, cur, f) <= THROUGH_RUNNING_MAX_TURN_DEG && turnDeg(here, cur, f) <= limit)
               .sort((x, y) => turnDeg(here, cur, x) - turnDeg(here, cur, y) || x - y)[0] ?? -1;
         }
       }
