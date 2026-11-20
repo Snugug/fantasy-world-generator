@@ -391,11 +391,12 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(frameLayer.opacity).toBe(0.95);
       expect(frameLayer.uniforms?.u_lineWidthPx).toBe(2.2);
 
-      // High-res Sobel + multi-directional erodedRidge shader active at ALL zooms, preserving mrtAuxTex
+      // High-res Sobel relief at ALL zooms, preserving mrtAuxTex; shaded from the elevation alone —
+      // no invented ridges (owner, 2026-11-20: relief "needs to show what's really there").
       const terrainShader = getLayerShaderSource(style, 'terrain');
       expect(terrainShader?.kind).toBe('layer');
       expect(terrainShader?.fragment).not.toContain('smoothstep(5.0, 10.5');
-      expect(terrainShader?.fragment).toContain('erodedRidge');
+      expect(terrainShader?.fragment).not.toContain('erodedRidge');
       expect(terrainShader?.fragment).toContain('hTL');
       expect(terrainShader?.fragment).toContain('L2');
       expect(terrainShader?.fragment).toContain('outAux = vec4(0.0, 0.0, 0.0, 0.0)');
@@ -416,7 +417,7 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     // Default terrain-field shader also removes smoothstep(5.0, 10.5, u_zoom)
     const defaultTerrain = getDefaultShadersForPrimitive('terrain-field');
     expect(defaultTerrain.fragment).not.toContain('smoothstep(5.0, 10.5');
-    expect(defaultTerrain.fragment).toContain('erodedRidge');
+    expect(defaultTerrain.fragment).not.toContain('erodedRidge');
 
     // Symbol vertex shader scales settlement & realm offsets smoothly with u_zoom (without u_pixelRatio double-scaling)
     const defaultSymbol = getDefaultShadersForPrimitive('symbol');
