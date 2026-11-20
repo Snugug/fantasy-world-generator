@@ -4,20 +4,23 @@ import { haversineMeters, type RailService, type Route, type WorldState } from '
  * Train services read off the finished track (reports/Train service planning rules.md; owner
  * rulings 2026-11-19).
  *
- * A railway does not run one train per stretch of track, and it does not run one train over the
- * whole network: it runs a few services, each as far as its trains usefully go. Here:
- *  1. The movements each station allows: a train runs through from one stretch to another only
- *     where the drawn track lets it go on without reversing (a Y lets the stem reach either arm,
- *     not one arm the other; a triangle's chord is its own stretch). Trains reverse at end
- *     stations, where every track leaves on one side.
- *  2. Hubs, where a service may end: junctions, end stations, capitals and the biggest towns,
- *     ports, and stations where the track turns back on itself.
- *  3. Traffic: every pair of stations exchanges passengers by the gravity of their sizes over
- *     their rail distance, carried on the shortest through-running path between them (R4).
- *  4. Services, busiest uncovered track first, each run on through its stations along the busiest
- *     uncovered track ahead, over track that has a service already only as far as the next hub,
- *     up to the length cap (R15); no service is a part of another, and none calls at fewer than
- *     four stations unless the track allows no more (a branch's shuttle).
+ * The network is read as the map reader reads it: as lines, each carrying straight on through its
+ * stations, every stretch of track on exactly one line. Growing services out of the busiest track
+ * first (rounds before) left the branches as one-stretch fragments, and making each fragment run
+ * on to a minimum length stacked service after service on the trunk it joined (four on Jiuquang –
+ * Xuzhou) and joined lines that meet at a right angle. So the lines are settled at the junctions
+ * first:
+ *  1. At every station the tracks are paired: a track carries on into the one nearest straight
+ *     ahead, within THROUGH_RUNNING_MAX_TURN_DEG; a track with no such partner ends its line there.
+ *     At a station with two tracks the drawn track decides (the line goes the one way it can); at a
+ *     junction the lines' headings some way out decide, as the eye reads them, so a line runs
+ *     straight across a junction and one meeting another at about a right angle ends there.
+ *  2. A line is a chain of pairings; each is one service.
+ *  3. A line shorter than SERVICE_LENGTH_RULES.minStations has the pairing at its end changed, to
+ *     the next straightest track within the limit (or, at an end station, any: trains reverse there),
+ *     where that leaves no line shorter overall (owner: no one- or two-stop services). A branch that
+ *     meets every other track at about a right angle keeps a shuttle to its junction (R8).
+ *  4. A line longer than the caps (R15) is cut at the hub nearest its middle.
  */
 
 /**
@@ -29,19 +32,13 @@ import { haversineMeters, type RailService, type Route, type WorldState } from '
 export const SERVICE_LENGTH_RULES = {
   maxStations: 20,
   maxShareOfSpan: 0.4,
-  /** Owner, 2026-11-19: no one- or two-stop services; a shorter one runs through onto the line it joins. */
+  /** Owner, 2026-11-19: no one- or two-stop services. */
   minStations: 4,
 } as const;
-/** A train runs through a station without reversing when its way out turns at most this far. */
+/** A line carries on from one track into another turning at most this far, degrees. */
 export const THROUGH_RUNNING_MAX_TURN_DEG = 60;
-/** Two ways on whose straightness (cosine) differs by less than this are a tie, settled by traffic. */
-const STRAIGHTNESS_TIE = 0.05;
-/** How far out a line's heading is read for its straightness, km (past the station throat). */
+/** How far out a line's heading is read at a junction, km (past the station throat). */
 const HEADING_SIGHT_KM = 15;
-/** A service ends rather than turn this much sharper than the straightest way on, degrees. */
-const SHARP_TURN_MARGIN_DEG = 30;
-/** Two services ending at one station whose lines carry straight on within this are joined, degrees. */
-const JOIN_MAX_TURN_DEG = 45;
 
 interface Stretch {
   route: Route;
@@ -49,7 +46,6 @@ interface Stretch {
   b: number;
   km: number;
 }
-
 
 export function deriveRailServices(
   state: WorldState,
@@ -66,60 +62,48 @@ export function deriveRailServices(
     stretches.push({ route: r, a: r.fromSettlementId, b: r.toSettlementId, km: (r.lengthMeters ?? lineMeters(r.coordinates, R)) / 1000 });
   }
   if (stretches.length === 0) return [];
+  const otherEnd = (i: number, v: number): number => (stretches[i]!.a === v ? stretches[i]!.b : stretches[i]!.a);
 
-  // ---- 1. Movements. Each stretch leaves a station in the direction its drawn track leaves it.
-  const out = new Map<number, Array<{ s: number; dir: [number, number]; far: [number, number] }>>();
+  // ---- The tracks at each station: the way each leaves, as drawn and some way out.
+  const legsAt = new Map<number, Array<{ s: number; dir: [number, number]; far: [number, number] }>>();
   for (let i = 0; i < stretches.length; i++) {
     const st = stretches[i]!;
     for (const at of [st.a, st.b]) {
       const s = byId.get(at)!;
-      (out.get(at) ?? out.set(at, []).get(at)!).push({ s: i, dir: leavingDirection(st.route.coordinates, s.lon, s.lat, 0.5), far: leavingDirection(st.route.coordinates, s.lon, s.lat, HEADING_SIGHT_KM) });
+      (legsAt.get(at) ?? legsAt.set(at, []).get(at)!).push({
+        s: i,
+        dir: leavingDirection(st.route.coordinates, s.lon, s.lat, 0.5),
+        far: leavingDirection(st.route.coordinates, s.lon, s.lat, HEADING_SIGHT_KM),
+      });
     }
   }
-  const cosLimit = Math.cos(((180 - THROUGH_RUNNING_MAX_TURN_DEG) * Math.PI) / 180);
-  /** Whether a train arriving over stretch `e` may leave `v` over stretch `f` without reversing. */
-  const through = (v: number, e: number, f: number): boolean => {
-    if (e === f) return false;
-    const legs = out.get(v)!;
-    const de = legs.find((l) => l.s === e)?.dir;
-    const df = legs.find((l) => l.s === f)?.dir;
-    if (!de || !df) return false;
-    return de[0] * df[0] + de[1] * df[1] <= cosLimit;
+  /** Degrees a line turns carrying on from track `e` into track `f` at `v` (0 = straight on). */
+  const turnDeg = (v: number, e: number, f: number): number => {
+    const legs = legsAt.get(v)!;
+    const le = legs.find((l) => l.s === e)!;
+    const lf = legs.find((l) => l.s === f)!;
+    const [x, y] = legs.length >= 3 ? [le.far, lf.far] : [le.dir, lf.dir];
+    return 180 - Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
   };
-  const otherEnd = (i: number, v: number): number => (stretches[i]!.a === v ? stretches[i]!.b : stretches[i]!.a);
-
-  // ---- 2. Hubs: where a service may end.
-  const stationIds = [...out.keys()].sort((x, y) => x - y);
-  const popOf = (id: number): number => Math.max(1, byId.get(id)!.population);
-  const pops = stationIds.map(popOf).sort((x, y) => y - x);
-  // The cities of the network: its biggest towns, about √n of them (R6's 2√n calls cover them twice over).
-  const cityPop = pops[Math.min(pops.length - 1, Math.max(0, Math.round(Math.sqrt(pops.length)) - 1))]!;
-  const isMajor = (id: number): boolean => byId.get(id)!.administrativeTier === 'capital' || popOf(id) >= cityPop;
-  /** A line end: a station no train runs through, every track leaving it on the same side. */
-  const isLineEnd = (id: number): boolean => {
-    const legs = out.get(id)!;
-    for (const x of legs) for (const y of legs) if (x.s < y.s && through(id, x.s, y.s)) return false;
+  const runsOn = (v: number, e: number, f: number): boolean => e !== f && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG;
+  /** An end station: no two of its tracks carry on into each other (trains reverse there). */
+  const isEndStation = (v: number): boolean => {
+    const legs = legsAt.get(v)!;
+    for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) return false;
     return true;
   };
-  const hubs = new Set<number>();
-  for (const id of stationIds) {
-    const legs = out.get(id)!;
-    if (legs.length !== 2) hubs.add(id);
-    else if (!through(id, legs[0]!.s, legs[1]!.s)) hubs.add(id);
-    else if (isMajor(id) || ports.has(id)) hubs.add(id);
-  }
+  const stationIds = [...legsAt.keys()].sort((x, y) => x - y);
 
-  // ---- 3. Traffic over the shortest through-running paths.
-  const load = new Float64Array(stretches.length);
-  for (const src of stationIds) {
-    const { km, pred } = throughRunningPaths(src, out, stretches, through);
-    for (const [dst, k] of km) {
-      if (dst <= src) continue;
-      const g = (popOf(src) * popOf(dst)) / Math.max(20, k.km) ** 2;
-      for (let st = k.state; st !== -1; st = pred[st]!) load[st >> 1]! += g;
-    }
-  }
-  // Each separate piece of network: its stations and its span, for the length caps (R15).
+  // Hubs, where a line too long is best cut: junctions, end stations, capitals and the biggest
+  // towns (about √n of them), and ports.
+  const popOf = (id: number): number => Math.max(1, byId.get(id)!.population);
+  const pops = stationIds.map(popOf).sort((x, y) => y - x);
+  const cityPop = pops[Math.min(pops.length - 1, Math.max(0, Math.round(Math.sqrt(pops.length)) - 1))]!;
+  const hubs = new Set(
+    stationIds.filter((id) => legsAt.get(id)!.length !== 2 || isEndStation(id) || byId.get(id)!.administrativeTier === 'capital' || popOf(id) >= cityPop || ports.has(id)),
+  );
+
+  // Each piece of network: its stations and its span, for the caps (R15).
   const piece = new Map<number, number>();
   for (const id of stationIds) {
     if (piece.has(id)) continue;
@@ -127,7 +111,7 @@ export function deriveRailServices(
     piece.set(id, id);
     while (stack.length > 0) {
       const v = stack.pop()!;
-      for (const l of out.get(v)!) {
+      for (const l of legsAt.get(v)!) {
         const u = otherEnd(l.s, v);
         if (!piece.has(u)) piece.set(u, id), stack.push(u);
       }
@@ -135,11 +119,7 @@ export function deriveRailServices(
   }
   const pieceStations = new Map<number, number>();
   const pieceSpan = new Map<number, number>();
-  for (const id of stationIds) {
-    const p = piece.get(id)!;
-    pieceStations.set(p, (pieceStations.get(p) ?? 0) + 1);
-  }
-  // The span of a piece: the furthest two of its stations are apart as the crow flies.
+  for (const id of stationIds) pieceStations.set(piece.get(id)!, (pieceStations.get(piece.get(id)!) ?? 0) + 1);
   for (const a of stationIds)
     for (const b of stationIds) {
       if (b <= a || piece.get(a) !== piece.get(b)) continue;
@@ -148,158 +128,136 @@ export function deriveRailServices(
       const p = piece.get(a)!;
       pieceSpan.set(p, Math.max(pieceSpan.get(p) ?? 0, haversineMeters(sa.lon, sa.lat, sb.lon, sb.lat, R) / 1000));
     }
-  for (const id of stationIds) if (!pieceSpan.has(piece.get(id)!)) pieceSpan.set(piece.get(id)!, 0);
-  /** R15: a service calls at no more than 2√n of its piece's n stations (and never more than 20), within 40% of its span. */
+  /** R15: a service calls at no more than 2√n of its piece's n stations (never more than 20, never capped below the minimum), within 40% of its span. */
   const capsAt = (id: number): { stations: number; km: number } => {
     const p = piece.get(id)!;
     return {
       stations: Math.max(SERVICE_LENGTH_RULES.minStations, Math.min(SERVICE_LENGTH_RULES.maxStations, Math.round(2 * Math.sqrt(pieceStations.get(p)!)))),
-      km: SERVICE_LENGTH_RULES.maxShareOfSpan * pieceSpan.get(p)!,
+      km: Math.max(SERVICE_LENGTH_RULES.maxShareOfSpan * (pieceSpan.get(p) ?? 0), 0),
     };
   };
-  const services: RailService[] = [];
-  const serviceStretches: Array<Set<number>> = [];
 
-  // ---- 4. Services, busiest uncovered track first. A service runs on through each station along
-  // the busiest uncovered track it can run onto without reversing; where only track that has a
-  // service already lies ahead, it runs on to the next hub (it ends where passengers can change,
-  // never at a plain through station); it stops at the length cap (R15). Owner, 2026-11-19: no
-  // one- or two-stop services but a branch's shuttle, and no service a part of another.
-  // A stretch that passes one of the run's stations on the way (a triangle's chord passes its junction).
-  const cellOfStation = new Map(stationIds.map((id) => [byId.get(id)!.cellId, id]));
-  const passesRun = (f: number, run: ReadonlySet<number>): boolean => {
-    const p = stretches[f]!.route.cellPath;
-    for (let i = 1; i + 1 < p.length; i++) {
-      const id = cellOfStation.get(p[i]!);
-      if (id !== undefined && run.has(id)) return true;
-    }
-    return false;
+  // ---- 1. Pairings: partner[2s + end] is the stretch stretch s carries on into at its a (0) or b (1) end.
+  const partner = new Int32Array(stretches.length * 2).fill(-1);
+  const slot = (s: number, v: number): number => 2 * s + (stretches[s]!.a === v ? 0 : 1);
+  const pair = (v: number, e: number, f: number): void => {
+    partner[slot(e, v)] = f;
+    partner[slot(f, v)] = e;
   };
-  const covered = new Set<number>();
-  const order = stretches.map((_, i) => i).sort((x, y) => load[y]! - load[x]! || x - y);
-  for (const seed of order) {
-    if (covered.has(seed)) continue;
-    const caps = capsAt(stretches[seed]!.a);
-    const path = [seed];
-    const ends: [number, number] = [stretches[seed]!.a, stretches[seed]!.b];
-    const onRun = new Set(ends);
-    let km = stretches[seed]!.km;
-    // Whether each end is still growing, and whether it is running on over covered track to a hub.
-    const open = [true, true];
-    while (open[0] || open[1]) {
-      // The better of the two ends grows first: the one with the busier way on.
-      const next = ([0, 1] as const).map((side) => {
-        if (!open[side]) return null;
-        const v = ends[side];
-        const e = side === 1 ? path[path.length - 1]! : path[0]!;
-        const options = out
+  const unpair = (v: number, e: number): number => {
+    const f = partner[slot(e, v)]!;
+    if (f >= 0) partner[slot(f, v)] = -1;
+    partner[slot(e, v)] = -1;
+    return f;
+  };
+  for (const v of stationIds) {
+    const legs = legsAt.get(v)!;
+    const pairs: Array<[number, number, number]> = [];
+    for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) pairs.push([turnDeg(v, x.s, y.s), x.s, y.s]);
+    pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
+    for (const [, e, f] of pairs) if (partner[slot(e, v)] === -1 && partner[slot(f, v)] === -1) pair(v, e, f);
+  }
+
+  // ---- 2. Lines: chains of pairings, from each free end (and round each ring, from a hub).
+  interface Line {
+    stations: number[];
+    stretches: number[];
+  }
+  const readLines = (): Line[] => {
+    const seen = new Uint8Array(stretches.length);
+    const lines: Line[] = [];
+    const walk = (s0: number, v0: number): void => {
+      const line: Line = { stations: [v0], stretches: [] };
+      let s = s0;
+      let at = v0;
+      while (s >= 0 && !seen[s]) {
+        seen[s] = 1;
+        line.stretches.push(s);
+        at = otherEnd(s, at);
+        line.stations.push(at);
+        s = partner[slot(s, at)]!;
+      }
+      lines.push(line);
+    };
+    for (let s = 0; s < stretches.length; s++) {
+      if (seen[s]) continue;
+      for (const v of [stretches[s]!.a, stretches[s]!.b]) if (!seen[s] && partner[slot(s, v)] === -1) walk(s, v);
+    }
+    for (let s = 0; s < stretches.length; s++) {
+      if (seen[s]) continue;
+      // A ring: opened at its first hub (or where it is entered).
+      const v = hubs.has(stretches[s]!.a) ? stretches[s]!.a : stretches[s]!.b;
+      walk(s, v);
+    }
+    return lines;
+  };
+  const shortfall = (lines: Line[]): number => lines.reduce((t, l) => t + Math.max(0, SERVICE_LENGTH_RULES.minStations - new Set(l.stations).size), 0);
+
+  // ---- 3. Lines too short: the pairing at their ends changed, where that shortens no line overall.
+  for (let round = 0; round < 4 * stretches.length; round++) {
+    const lines = readLines();
+    const before = shortfall(lines);
+    if (before === 0) break;
+    let improved = false;
+    const shortOnes = lines.filter((l) => new Set(l.stations).size < SERVICE_LENGTH_RULES.minStations).sort((x, y) => x.stations.length - y.stations.length);
+    for (const line of shortOnes) {
+      const ends: Array<[number, number]> = [
+        [line.stations[0]!, line.stretches[0]!],
+        [line.stations[line.stations.length - 1]!, line.stretches[line.stretches.length - 1]!],
+      ];
+      for (const [v, e] of ends) {
+        if (partner[slot(e, v)] !== -1) continue;
+        const reverse = isEndStation(v);
+        const all = legsAt
           .get(v)!
           .map((l) => l.s)
-          // On through the station; a short service may also reverse at an end station (owner, 2026-11-19).
-          .filter((f) => (through(v, e, f) || (f !== e && onRun.size < SERVICE_LENGTH_RULES.minStations && isLineEnd(v) && !passesRun(f, onRun))) && !onRun.has(otherEnd(f, v)) && !path.some((g) => passesRun(g, new Set([otherEnd(f, v)]))));
-        // The straightest way on first (owner, 2026-11-19: a line carries straight on rather than
-        // turning off where the track runs straight ahead), the busier on a near tie.
-        const legs = out.get(v)!;
-        // Straightness as the eye reads it: the line's heading some way out, past the station throat.
-        const de = legs.find((l) => l.s === e)!.far;
-        const straightness = (f: number): number => {
-          const df = legs.find((l) => l.s === f)!.far;
-          return -(de[0] * df[0] + de[1] * df[1]);
-        };
-        const byWayOn = (x: number, y: number): number => {
-          const d = straightness(y) - straightness(x);
-          return Math.abs(d) > STRAIGHTNESS_TIE ? d : load[y]! - load[x]! || x - y;
-        };
-        const fresh = options.filter((f) => !covered.has(f)).sort(byWayOn);
-        // A service long enough ends here rather than turn off sharply where the track straight on
-        // has its service already (that track's line carries on straight; the fresh track gets its own).
-        if (fresh.length > 0 && onRun.size >= SERVICE_LENGTH_RULES.minStations) {
-          const straightest = [...options].sort(byWayOn)[0]!;
-          const defl = (f: number): number => Math.acos(Math.max(-1, Math.min(1, straightness(f)))) * (180 / Math.PI);
-          if (straightest !== fresh[0] && defl(fresh[0]!) - defl(straightest) > SHARP_TURN_MARGIN_DEG) return null;
+          .filter((f) => f !== e && !line.stretches.includes(f))
+          .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y);
+        // Within the turn limit, or reversing at an end station. A branch that meets every other
+        // track at about a right angle keeps its own shuttle to the junction (R8; owner: a line
+        // meeting another at a right angle ends there).
+        const options = all.filter((f) => runsOn(v, e, f) || reverse);
+        for (const f of options) {
+          const g = unpair(v, f);
+          pair(v, e, f);
+          if (shortfall(readLines()) < before) {
+            improved = true;
+            break;
+          }
+          unpair(v, e);
+          if (g >= 0) pair(v, f, g);
         }
-        // Only covered track ahead: run on over it to the next hub, unless this end is a hub already
-        // and the service is long enough (a shorter one runs on through to the line it joins).
-        // A service still short of the minimum takes the straightest way on, whether or not it has a
-        // service already (the fresh track gets its own).
-        const short = onRun.size < SERVICE_LENGTH_RULES.minStations;
-        const pick = short ? [...options].sort(byWayOn)[0] : (fresh[0] ?? (hubs.has(v) ? undefined : options.sort(byWayOn)[0]));
-        if (pick === undefined) return null;
-        // The caps keep a service off the whole of a big network; on a small piece they never cut
-        // a service below the minimum.
-        if (onRun.size + 1 > caps.stations || (onRun.size >= SERVICE_LENGTH_RULES.minStations && km + stretches[pick]!.km > caps.km)) return null;
-        return { side, f: pick, v };
-      });
-      const steps = next.filter((x): x is { side: 0 | 1; f: number; v: number } => x !== null);
-      for (const side of [0, 1] as const) if (!next[side]) open[side] = false;
-      if (steps.length === 0) break;
-      steps.sort((x, y) => load[y.f]! - load[x.f]!);
-      const { side, f, v } = steps[0]!;
-      if (side === 1) path.push(f);
-      else path.unshift(f);
-      ends[side] = otherEnd(f, v);
-      onRun.add(ends[side]);
-      km += stretches[f]!.km;
-    }
-    for (const f of path) covered.add(f);
-    const stationsOfPath: number[] = [ends[0]];
-    for (const f of path) stationsOfPath.push(otherEnd(f, stationsOfPath[stationsOfPath.length - 1]!));
-    serviceStretches.push(new Set(path));
-    services.push({ id: services.length, stationIds: stationsOfPath, routeIds: path.map((i) => stretches[i]!.route.id) });
-  }
-  // Two services ending at one station where one's line carries straight on into the other's are
-  // one line (owner, 2026-11-19): joined, while the whole stays within the caps.
-  for (let merged = true; merged; ) {
-    merged = false;
-    for (let i = 0; i < services.length && !merged; i++) {
-      for (let j = i + 1; j < services.length && !merged; j++) {
-        const A = services[i]!;
-        const B = services[j]!;
-        for (const [ai, bi] of [[0, 0], [0, 1], [1, 0], [1, 1]] as const) {
-          const aSt = ai === 0 ? A.stationIds[0]! : A.stationIds[A.stationIds.length - 1]!;
-          const bSt = bi === 0 ? B.stationIds[0]! : B.stationIds[B.stationIds.length - 1]!;
-          if (aSt !== bSt) continue;
-          const aEnd = ai === 0 ? A.routeIds[0]! : A.routeIds[A.routeIds.length - 1]!;
-          const bEnd = bi === 0 ? B.routeIds[0]! : B.routeIds[B.routeIds.length - 1]!;
-          const ea = stretches.findIndex((x) => x.route.id === aEnd);
-          const eb = stretches.findIndex((x) => x.route.id === bEnd);
-          if (ea === eb || !through(aSt, ea, eb)) continue;
-          const legs = out.get(aSt)!;
-          const fa = legs.find((l) => l.s === ea)!.far;
-          const fb = legs.find((l) => l.s === eb)!.far;
-          const turn = 180 - Math.acos(Math.max(-1, Math.min(1, fa[0] * fb[0] + fa[1] * fb[1]))) * (180 / Math.PI);
-          if (turn > JOIN_MAX_TURN_DEG) continue;
-          const aIds = ai === 1 ? A.stationIds : [...A.stationIds].reverse();
-          const aRoutes = ai === 1 ? A.routeIds : [...A.routeIds].reverse();
-          const bIds = bi === 0 ? B.stationIds : [...B.stationIds].reverse();
-          const bRoutes = bi === 0 ? B.routeIds : [...B.routeIds].reverse();
-          const stationsJoined = [...aIds, ...bIds.slice(1)];
-          if (new Set(stationsJoined).size !== stationsJoined.length) continue;
-          const caps = capsAt(aSt);
-          const km = [...aRoutes, ...bRoutes].reduce((t, id) => t + stretches.find((x) => x.route.id === id)!.km, 0);
-          if (stationsJoined.length > caps.stations || km > caps.km) continue;
-          services[i] = { id: A.id, stationIds: stationsJoined, routeIds: [...aRoutes, ...bRoutes] };
-          serviceStretches[i] = new Set([...serviceStretches[i]!, ...serviceStretches[j]!]);
-          services.splice(j, 1);
-          serviceStretches.splice(j, 1);
-          merged = true;
-          break;
-        }
+        if (improved) break;
       }
+      if (improved) break;
     }
+    if (!improved) break;
   }
-  // A service that runs only over track another runs over in full is the same trains.
-  for (let i = services.length - 1; i >= 0; i--) {
-    const mine = serviceStretches[i]!;
-    if (serviceStretches.some((o, j) => j !== i && (o.size > mine.size || (o.size === mine.size && j < i)) && [...mine].every((x) => o.has(x)))) {
-      services.splice(i, 1);
-      serviceStretches.splice(i, 1);
+
+  // ---- 4. Lines over the caps: cut at the hub nearest the middle, keeping both parts long enough.
+  for (let round = 0; round < stretches.length; round++) {
+    let cut = false;
+    for (const line of readLines()) {
+      const caps = capsAt(line.stations[0]!);
+      const km = line.stretches.reduce((t, s) => t + stretches[s]!.km, 0);
+      const n = line.stations.length;
+      if (n <= caps.stations && km <= caps.km) continue;
+      const min = SERVICE_LENGTH_RULES.minStations;
+      const at = [...Array(n).keys()]
+        .filter((i) => i >= min - 1 && i <= n - min)
+        .sort((i, j) => Number(hubs.has(line.stations[j]!)) - Number(hubs.has(line.stations[i]!)) || Math.abs(i - (n - 1) / 2) - Math.abs(j - (n - 1) / 2))[0];
+      if (at === undefined) continue;
+      unpair(line.stations[at]!, line.stretches[at - 1]!);
+      cut = true;
+      break;
     }
+    if (!cut) break;
   }
-  return services.map((sv, id) => ({ ...sv, id }));
+
+  return readLines().map((l, id) => ({ id, stationIds: l.stations, routeIds: l.stretches.map((s) => stretches[s]!.route.id) }));
 }
 
-/** Unit direction (east, north) in which the drawn track leaves the station at (lon, lat): its tangent there (as the planner's station axis and the tests read it). */
+/** Unit direction (east, north) in which the drawn track leaves the station at (lon, lat), `km` out. */
 function leavingDirection(coords: Float32Array, lon: number, lat: number, km: number): [number, number] {
   const n = coords.length / 2;
   const d0 = (coords[0]! - lon) ** 2 + (coords[1]! - lat) ** 2;
@@ -327,72 +285,4 @@ function lineMeters(coords: Float32Array, R: number): number {
   let m = 0;
   for (let k = 0; k + 3 < coords.length; k += 2) m += haversineMeters(coords[k]!, coords[k + 1]!, coords[k + 2]!, coords[k + 3]!, R);
   return m;
-}
-
-/**
- * Shortest through-running paths from `src`: the state is (stretch, direction) — `2·stretch + d`,
- * d = 0 when run from its `a` end — and a train may go on from a stretch only to one `through`
- * allows. Returns for each station reached its km and the state it was reached in, with `pred`.
- */
-function throughRunningPaths(
-  src: number,
-  out: Map<number, Array<{ s: number; dir: [number, number]; far: [number, number] }>>,
-  stretches: readonly Stretch[],
-  through: (v: number, e: number, f: number) => boolean,
-): { km: Map<number, { km: number; state: number }>; pred: Int32Array } {
-  const dist = new Float64Array(stretches.length * 2).fill(Infinity);
-  const pred = new Int32Array(stretches.length * 2).fill(-1);
-  const heap: Array<[number, number]> = [];
-  const push = (d: number, st: number): void => {
-    heap.push([d, st]);
-    for (let i = heap.length - 1; i > 0; ) {
-      const p = (i - 1) >> 1;
-      if (heap[p]![0] <= heap[i]![0]) break;
-      [heap[p], heap[i]] = [heap[i]!, heap[p]!];
-      i = p;
-    }
-  };
-  const pop = (): [number, number] => {
-    const top = heap[0]!;
-    const last = heap.pop()!;
-    if (heap.length > 0) {
-      heap[0] = last;
-      for (let i = 0; ; ) {
-        const l = 2 * i + 1;
-        const r = l + 1;
-        let m = i;
-        if (l < heap.length && heap[l]![0] < heap[m]![0]) m = l;
-        if (r < heap.length && heap[r]![0] < heap[m]![0]) m = r;
-        if (m === i) break;
-        [heap[m], heap[i]] = [heap[i]!, heap[m]!];
-        i = m;
-      }
-    }
-    return top;
-  };
-  for (const l of out.get(src) ?? []) {
-    const st = 2 * l.s + (stretches[l.s]!.a === src ? 0 : 1);
-    dist[st] = stretches[l.s]!.km;
-    push(dist[st]!, st);
-  }
-  const km = new Map<number, { km: number; state: number }>([[src, { km: 0, state: -1 }]]);
-  while (heap.length > 0) {
-    const [d, st] = pop();
-    if (d > dist[st]!) continue;
-    const s = st >> 1;
-    const v = (st & 1) === 0 ? stretches[s]!.b : stretches[s]!.a;
-    const best = km.get(v);
-    if (!best || d < best.km) km.set(v, { km: d, state: st });
-    for (const l of out.get(v)!) {
-      if (!through(v, s, l.s)) continue;
-      const ns = 2 * l.s + (stretches[l.s]!.a === v ? 0 : 1);
-      const nd = d + stretches[l.s]!.km;
-      if (nd < dist[ns]!) {
-        dist[ns] = nd;
-        pred[ns] = st;
-        push(nd, ns);
-      }
-    }
-  }
-  return { km, pred };
 }

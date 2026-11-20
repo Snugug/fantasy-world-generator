@@ -1339,8 +1339,14 @@ export function buildWorldGeoJsonSources(
         if (list) for (const id of byRoute.get(r.id) ?? []) if (!list.includes(id)) list.push(id);
       }
     }
-    for (const group of [...atStation.values(), ...byRoute.values()])
-      for (const a of group) for (const b of group) if (a !== b) meets.get(a)?.add(b);
+    // Services meet where they share a station, and where they call at the two ends of one stretch
+    // of track (lines a stretch apart lie side by side on the map and need telling apart too).
+    const groups: number[][] = [...atStation.values(), ...byRoute.values()];
+    for (const r of state.routes) {
+      if (r.medium !== 'rail') continue;
+      groups.push([...new Set([...(atStation.get(r.fromSettlementId) ?? []), ...(atStation.get(r.toSettlementId) ?? [])])]);
+    }
+    for (const group of groups) for (const a of group) for (const b of group) if (a !== b) meets.get(a)?.add(b);
     // The palette as the renderer draws it (default-shaders.ts, service lines), to pick for each
     // service the free colour least like those of the services it meets (owner, 2026-11-19:
     // neighbouring lines must be easy to tell apart).
