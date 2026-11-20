@@ -1,6 +1,14 @@
 import { Delaunay } from 'd3-delaunay';
 import KDBush from 'kdbush';
-import { mercatorNormalizedToLonLat, type TileCoord, type WorldState } from '@fantasy-maps/core';
+import {
+  computeCellElevationGradients,
+  findSurfaceTriangle,
+  mercatorNormalizedToLonLat,
+  siteStartTriangles,
+  surfaceElevationInTriangle,
+  type TileCoord,
+  type WorldState,
+} from '@fantasy-maps/core';
 
 export const TERRAIN_TILE_INNER = 256;
 export const TERRAIN_TILE_SIZE = TERRAIN_TILE_INNER + 2; // 258x258 with 1px neighbor skirt
@@ -47,11 +55,6 @@ export function getCellKdIndex(state: WorldState): KDBush {
   return idx;
 }
 
-function smoothstep01(t: number): number {
-  const c = Math.max(0, Math.min(1, t));
-  return c * c * (3 - 2 * c);
-}
-
 interface CachedDelaunayTerrain {
   realCellCount: number;
   totalSiteCount: number;
@@ -62,7 +65,7 @@ interface CachedDelaunayTerrain {
   gradLon: Float32Array;
   gradLat: Float32Array;
   delaunay: Delaunay<Float64Array>;
-  cellStartTri: Int32Array;
+  siteStartTri: Int32Array;
   avgSpacing: number;
   decayScale: number;
   lastCell: number;
@@ -184,73 +187,11 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
     elev[c] = cells.elevationMeters[c]!;
     precip[c] = cells.precipMm[c]!;
     temp[c] = cells.tempMeanC[c]!;
-
-    const h0 = cells.elevationMeters[c]!;
-    const isLand0 = h0 >= 0;
-    const ns = mesh.cellNeighborOffsets[c]!;
-    const ne = mesh.cellNeighborOffsets[c + 1]!;
-
-    let sxx = 0;
-    let sxy = 0;
-    let syy = 0;
-    let sxz = 0;
-    let syz = 0;
-    let minDh = 0;
-    let maxDh = 0;
-    let count = 0;
-
-    for (let i = ns; i < ne; i++) {
-      const nb = mesh.cellNeighborIds[i]!;
-      const dx = mesh.cellLon[nb]! - lon;
-      const dy = mesh.cellLat[nb]! - lat;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < 1e-12) continue;
-
-      const hNbRaw = cells.elevationMeters[nb]!;
-      let hNb = hNbRaw;
-      if (isLand0 && hNbRaw < 0) {
-        hNb = Math.max(-12, hNbRaw * 0.04);
-      } else if (!isLand0 && hNbRaw >= 0) {
-        hNb = Math.min(12, hNbRaw * 0.04);
-      }
-
-      const dh = hNb - h0;
-      if (dh < minDh) minDh = dh;
-      if (dh > maxDh) maxDh = dh;
-
-      const w = 1 / Math.max(1e-6, d2);
-      sxx += w * dx * dx;
-      sxy += w * dx * dy;
-      syy += w * dy * dy;
-      sxz += w * dx * dh;
-      syz += w * dy * dh;
-      count++;
-    }
-
-    const det = sxx * syy - sxy * sxy;
-    if (count >= 2 && det > 1e-12) {
-      let gx = ((syy * sxz - sxy * syz) / det) * 0.8;
-      let gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
-
-      // Barth-Jespersen style slope limiter at neighbor midpoints to prevent local-extremum overshoots
-      // while preserving smooth non-zero C1 slope right through inclined Voronoi cell centers.
-      let alpha = 1;
-      for (let i = ns; i < ne; i++) {
-        const nb = mesh.cellNeighborIds[i]!;
-        const mx = (mesh.cellLon[nb]! - lon) * 0.5;
-        const my = (mesh.cellLat[nb]! - lat) * 0.5;
-        const delta = gx * mx + gy * my;
-        if (delta > maxDh && delta > 1e-9) {
-          alpha = Math.min(alpha, maxDh / delta);
-        } else if (delta < minDh && delta < -1e-9) {
-          alpha = Math.min(alpha, minDh / delta);
-        }
-      }
-
-      gradLon[c] = gx * alpha;
-      gradLat[c] = gy * alpha;
-    }
   }
+  // Each cell's limited slope: the shared ground (core terrain-surface), so relief and rail grades agree.
+  const cellGrad = computeCellElevationGradients(state);
+  gradLon.set(cellGrad.gradLon);
+  gradLat.set(cellGrad.gradLat);
 
   for (let g = 0; g < ghostCoords.length; g++) {
     const idx = n + g;
@@ -264,15 +205,7 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
   }
 
   const delaunay = new Delaunay(pts);
-  const cellStartTri = new Int32Array(totalSiteCount);
-  cellStartTri.fill(-1);
-  const triangles = delaunay.triangles;
-  for (let e = 0; e < triangles.length; e++) {
-    const v = triangles[e]!;
-    if (cellStartTri[v] === -1) {
-      cellStartTri[v] = (e / 3) | 0;
-    }
-  }
+  const siteStartTri = siteStartTriangles(delaunay, totalSiteCount);
 
   const cached: CachedDelaunayTerrain = {
     realCellCount: n,
@@ -284,7 +217,7 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
     gradLon,
     gradLat,
     delaunay,
-    cellStartTri,
+    siteStartTri,
     avgSpacing,
     decayScale,
     lastCell: 0,
@@ -292,112 +225,6 @@ function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedDelaunay
   };
   terrainCache.set(state, { stamp, terrain: cached });
   return cached;
-}
-
-function computeBarycentric(
-  pts: Float64Array,
-  a: number,
-  b: number,
-  c: number,
-  px: number,
-  py: number,
-): [number, number, number] {
-  const ax = pts[a * 2]!;
-  const ay = pts[a * 2 + 1]!;
-  const v0x = pts[b * 2]! - ax;
-  const v0y = pts[b * 2 + 1]! - ay;
-  const v1x = pts[c * 2]! - ax;
-  const v1y = pts[c * 2 + 1]! - ay;
-  const den = v0x * v1y - v1x * v0y;
-  if (Math.abs(den) <= 1e-18) return [-1, -1, -1];
-  const v2x = px - ax;
-  const v2y = py - ay;
-  const invDen = 1 / den;
-  const wb = (v2x * v1y - v1x * v2y) * invDen;
-  const wc = (v0x * v2y - v2x * v0y) * invDen;
-  const wa = 1 - wb - wc;
-  return [wa, wb, wc];
-}
-
-function findEnclosingTriangle(
-  cache: CachedDelaunayTerrain,
-  lon: number,
-  lat: number,
-): [number, number, number, number, number, number] | null {
-  const { pts, delaunay } = cache;
-  const { triangles, halfedges } = delaunay;
-  const triCount = (triangles.length / 3) | 0;
-  if (triCount === 0) return null;
-
-  const tryWalk = (
-    startTri: number,
-    maxSteps: number,
-  ): [number, number, number, number, number, number] | null => {
-    let curTri = startTri;
-    let prevTri = -1;
-
-    for (let step = 0; step < maxSteps; step++) {
-      const e0 = curTri * 3;
-      const a = triangles[e0]!;
-      const b = triangles[e0 + 1]!;
-      const c = triangles[e0 + 2]!;
-      const [wa, wb, wc] = computeBarycentric(pts, a, b, c, lon, lat);
-
-      if (wa >= -1e-6 && wb >= -1e-6 && wc >= -1e-6) {
-        cache.lastTri = curTri;
-        return [a, b, c, wa, wb, wc];
-      }
-
-      // Half-edge e0 connects a->b (opp c), e0+1 connects b->c (opp a), e0+2 connects c->a (opp b)
-      let bestCoord = 0;
-      let bestHalfedge = -1;
-
-      const checkExit = (coord: number, heIdx: number): void => {
-        if (coord < bestCoord) {
-          const opp = halfedges[heIdx]!;
-          if (opp >= 0) {
-            const nxtTri = (opp / 3) | 0;
-            if (nxtTri !== prevTri) {
-              bestCoord = coord;
-              bestHalfedge = opp;
-            }
-          }
-        }
-      };
-
-      checkExit(wa, e0 + 1);
-      checkExit(wb, e0 + 2);
-      checkExit(wc, e0);
-
-      if (bestHalfedge < 0) {
-        if (wa >= -1e-3 && wb >= -1e-3 && wc >= -1e-3) {
-          cache.lastTri = curTri;
-          return [a, b, c, wa, wb, wc];
-        }
-        return null;
-      }
-
-      prevTri = curTri;
-      curTri = (bestHalfedge / 3) | 0;
-    }
-
-    return null;
-  };
-
-  if (cache.lastTri >= 0 && cache.lastTri < triCount) {
-    const fastHit = tryWalk(cache.lastTri, 6);
-    if (fastHit) return fastHit;
-  }
-
-  const c0 = delaunay.find(lon, lat, cache.lastCell);
-  cache.lastCell = c0;
-  const seedTri = cache.cellStartTri[c0]!;
-  if (seedTri >= 0) {
-    const seededHit = tryWalk(seedTri, 32);
-    if (seededHit) return seededHit;
-  }
-
-  return null;
 }
 
 export function sampleWorldTerrainAt(
@@ -417,7 +244,7 @@ export function sampleWorldTerrainAt(
   }
 
   const { realCellCount, pts, elev, precip, temp, gradLon, gradLat } = cache;
-  const hit = findEnclosingTriangle(cache, lon, lat);
+  const hit = findSurfaceTriangle(cache, lon, lat);
 
   let finalElev = -2200;
   let finalPrecip = 400;
@@ -455,6 +282,7 @@ export function sampleWorldTerrainAt(
       }
     }
 
+    finalElev = surfaceElevationInTriangle(pts, elev, gradLon, gradLat, a, b, c, rawWa, rawWb, rawWc, lon, lat);
     const cwa = Math.max(0, rawWa);
     const cwb = Math.max(0, rawWb);
     const cwc = Math.max(0, rawWc);
@@ -462,41 +290,8 @@ export function sampleWorldTerrainAt(
     const wa = cwa / wSum;
     const wb = cwb / wSum;
     const wc = cwc / wSum;
-
-    const sa = wa * wa * (3 - 2 * wa);
-    const sb = wb * wb * (3 - 2 * wb);
-    const sc = wc * wc * (3 - 2 * wc);
-    const sSum = Math.max(1e-12, sa + sb + sc);
-
-    const elevA = elev[a]!;
-    const elevB = elev[b]!;
-    const elevC = elev[c]!;
-
-    const ha = elevA + gradLon[a]! * (lon - pts[a * 2]!) + gradLat[a]! * (lat - pts[a * 2 + 1]!);
-    const hb = elevB + gradLon[b]! * (lon - pts[b * 2]!) + gradLat[b]! * (lat - pts[b * 2 + 1]!);
-    const hc = elevC + gradLon[c]! * (lon - pts[c * 2]!) + gradLat[c]! * (lat - pts[c * 2 + 1]!);
-
-    const rawElev = (sa * ha + sb * hb + sc * hc) / sSum;
     finalPrecip = wa * precip[a]! + wb * precip[b]! + wc * precip[c]!;
     finalTemp = wa * temp[a]! + wb * temp[b]! + wc * temp[c]!;
-
-    // Smooth coastal land-shelf preservation across mixed land/ocean triangles
-    const landWeightSum = (elevA >= 0 ? wa : 0) + (elevB >= 0 ? wb : 0) + (elevC >= 0 ? wc : 0);
-    if (landWeightSum > 0.3) {
-      const landNumer =
-        (elevA >= 0 ? sa * Math.max(0, ha) : 0) +
-        (elevB >= 0 ? sb * Math.max(0, hb) : 0) +
-        (elevC >= 0 ? sc * Math.max(0, hc) : 0);
-      const landDenom = (elevA >= 0 ? sa : 0) + (elevB >= 0 ? sb : 0) + (elevC >= 0 ? sc : 0);
-      const landPlaneAvg = landDenom > 1e-12 ? landNumer / landDenom : 0;
-      const coastalFloor =
-        landWeightSum > 0.42 ? landPlaneAvg * ((landWeightSum - 0.42) / 0.58) : 0;
-      const shelfBlend = smoothstep01((landWeightSum - 0.3) / 0.16);
-      const targetLandElev = Math.max(coastalFloor, rawElev);
-      finalElev = rawElev + (targetLandElev - rawElev) * shelfBlend;
-    } else {
-      finalElev = rawElev;
-    }
 
     if (distOut <= cache.avgSpacing * 1.65 && finalElev >= 0) {
       nearestRealIsLand = 1;

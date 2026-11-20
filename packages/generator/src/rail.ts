@@ -29,6 +29,7 @@ import {
 } from './rail-economics.js';
 import { collectSettlementHinterland, computeDryLandComponents } from './road-graph.js';
 import type { Point2D } from './spline.js';
+import { groundElevationAt } from './terrain-ground.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 /**
@@ -429,21 +430,108 @@ function mercSegmentStaysDryLand(
   samples: number = 14,
 ): boolean {
   const deepDry = getRailDeepDry(state);
+  let dry = false;
   if (deepDry[hintCell] === 1) {
     const cStart = mercPointDryCell(state, ax, ay, hintCell);
     if (cStart >= 0 && deepDry[cStart] === 1) {
       const cEnd = mercPointDryCell(state, bx, by, cStart);
-      if (cEnd >= 0 && areCellsEqualOrNeighbors(state, cStart, cEnd)) {
-        return true;
-      }
+      if (cEnd >= 0 && areCellsEqualOrNeighbors(state, cStart, cEnd)) dry = true;
     }
   }
-  let hint = hintCell;
-  for (let s = 0; s <= samples; s++) {
-    const t = s / samples;
-    const [lon, lat] = mercatorNormalizedToLonLat(ax + (bx - ax) * t, ay + (by - ay) * t);
+  if (!dry) {
+    let hint = hintCell;
+    for (let s = 0; s <= samples; s++) {
+      const t = s / samples;
+      const [lon, lat] = mercatorNormalizedToLonLat(ax + (bx - ax) * t, ay + (by - ay) * t);
+      hint = findNearestCell(state.mesh, Math.fround(lon), Math.fround(lat), hint);
+      if (!isDryLandCell(state, hint)) return false;
+    }
+  }
+  return segmentKeepsToGround(ax, ay, bx, by, state);
+}
+
+/**
+ * Whether a drawn line (Mercator points) climbs faster than the ruling gradient anywhere on the
+ * ground the map shows, earthworks allowed, over stretches of 2 km or more outside its tunnels (steps
+ * of its cells that need one; their ground is not the track's).
+ */
+function drawnTooSteep(state: WorldState, pts: ReadonlyArray<MercPoint>, cellsOfLine: ReadonlyArray<number>, tunnelMetersOfCells: (u: number, v: number) => number): boolean {
+  const tunnelCells = new Set<number>();
+  for (let i = 1; i < cellsOfLine.length; i++) {
+    if (tunnelMetersOfCells(cellsOfLine[i - 1]!, cellsOfLine[i]!) > 0) tunnelCells.add(cellsOfLine[i - 1]!).add(cellsOfLine[i]!);
+  }
+  const R = state.meta.planetRadiusMeters;
+  const h: number[] = [];
+  const at: number[] = [];
+  const skip: boolean[] = [];
+  let prevLL: [number, number] | null = null;
+  let hint = cellsOfLine[0] ?? 0;
+  for (const p of pts) {
+    const [lon, lat] = mercatorNormalizedToLonLat(p.x, p.y);
     hint = findNearestCell(state.mesh, Math.fround(lon), Math.fround(lat), hint);
-    if (!isDryLandCell(state, hint)) return false;
+    // Every km or so along the line.
+    const steps = prevLL ? Math.max(1, Math.ceil(haversineMeters(prevLL[0], prevLL[1], lon, lat, R) / 1000)) : 1;
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      const x = prevLL ? prevLL[0] + (lon - prevLL[0]) * t : lon;
+      const y = prevLL ? prevLL[1] + (lat - prevLL[1]) * t : lat;
+      at.push(at.length ? at[at.length - 1]! + (prevLL ? haversineMeters(prevLL[0], prevLL[1], lon, lat, R) / steps : 0) : 0);
+      h.push(Math.max(0, groundElevationAt(state, x, y)));
+      skip.push(tunnelCells.has(hint));
+    }
+    prevLL = [lon, lat];
+  }
+  for (let i = 0; i < h.length; i++) {
+    if (skip[i]) continue;
+    for (let j = i + 1; j < h.length; j++) {
+      if (skip[j]) break;
+      const run = at[j]! - at[i]!;
+      if (run < 2000) continue;
+      if (run > 30_000) break;
+      if (Math.max(0, Math.abs(h[j]! - h[i]!) - 2 * EARTHWORKS_METERS) / run > RAILWAY_ENGINEERING_RULES.rulingGradient) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Earthworks: a cutting or embankment evens track out over ground this far above or below it, m
+ * (deep cuttings and high embankments of the age ran to about this).
+ */
+const EARTHWORKS_METERS = 30;
+
+/**
+ * Whether a drawn piece keeps to the ground between its ends: nowhere along it does the ground (the
+ * relief the map shows) rise more than EARTHWORKS_METERS above both ends, or fall that far below
+ * both. A curve that cut a corner over a hill the planned cells go round would climb it unplanned
+ * (owner, 2026-11-20: Tiao–Aniquet's drawn line ran 604 m to 856 m and back within one cell).
+ */
+function segmentKeepsToGround(ax: number, ay: number, bx: number, by: number, state: WorldState): boolean {
+  const [lon0, lat0] = mercatorNormalizedToLonLat(ax, ay);
+  const [lon1, lat1] = mercatorNormalizedToLonLat(bx, by);
+  const h0 = Math.max(0, groundElevationAt(state, lon0, lat0));
+  const h1 = Math.max(0, groundElevationAt(state, lon1, lat1));
+  const hi = Math.max(h0, h1) + EARTHWORKS_METERS;
+  const lo = Math.min(h0, h1) - EARTHWORKS_METERS;
+  const runAll = haversineMeters(lon0, lat0, lon1, lat1, state.meta.planetRadiusMeters);
+  const steps = Math.max(2, Math.ceil(runAll / 1000));
+  const h: number[] = [h0];
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const [lon, lat] = mercatorNormalizedToLonLat(ax + (bx - ax) * t, ay + (by - ay) * t);
+    const hs = Math.max(0, groundElevationAt(state, lon, lat));
+    if (hs > hi || hs < lo) return false;
+    h.push(hs);
+  }
+  h.push(h1);
+  // Nor may it climb faster than track can: a straighter piece covers the plan's climb in less
+  // distance (owner, 2026-11-20: grades are what the map shows).
+  for (let i = 0; i < steps; i++) {
+    for (let j = i + 1; j <= steps; j++) {
+      const run = (runAll * (j - i)) / steps;
+      if (run < 2000 && !(i === 0 && j === steps)) continue;
+      if (Math.max(0, Math.abs(h[j]! - h[i]!) - 2 * EARTHWORKS_METERS) / Math.max(1, run) > RAILWAY_ENGINEERING_RULES.rulingGradient) return false;
+    }
   }
   return true;
 }
@@ -1756,6 +1844,8 @@ function buildSmoothChainMercator(
   builtSegs: ReadonlyArray<CurveSeg> = [],
   startHandleSpan: number = Infinity,
   endHandleSpan: number = Infinity,
+  /** Follow the planned cells closely (the drawn line climbed too steeply): no straight runs and one rounding pass. */
+  close: 0 | 1 = 0,
 ): MercPoint[] {
   const { mesh } = state;
   const raw: MercPoint[] = [];
@@ -1796,12 +1886,12 @@ function buildSmoothChainMercator(
   // Rail runs straight (owner, 2026-11-19): the cells' zigzag is drawn as straight runs between the
   // points where the line really turns, wherever the straight run stays on dry land and clear of
   // built track; the smoothing that follows then only rounds those turns.
-  {
+  if (close === 0) {
     const straight = straightRuns(state, raw, builtSegs);
     raw.length = 0;
     raw.push(...straight);
   }
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < (close > 0 ? 0 : 3); pass++) {
     for (let i = 1; i < raw.length - 1; i++) {
       const prev = raw[i - 1]!;
       const curr = raw[i]!;
@@ -1926,7 +2016,7 @@ function buildSmoothChainMercator(
 
   const smoothed = roundResidualCornersMercator(
     state,
-    dryLandChaikinSmooth(state, withHandles, 4, builtSegs),
+    dryLandChaikinSmooth(state, withHandles, close === 0 ? 4 : 1, builtSegs),
     9.8,
     builtSegs,
   );
@@ -4243,6 +4333,7 @@ export function generateEngineeredRailRoutes(
       if (he < 0) return 'a gap';
       if (landComp[v] !== land || heMetrics.validDry[he] !== 1) return `off dry land at ${name}`;
       if (heMetrics.steep[he] === 1) return `too steep at ${name}`;
+
       if (g.wouldCrossExisting(he, u, v)) return `crosses track at ${name}`;
       if (k < cellsP.length - 1) {
         if (settlementCells.has(v)) return `through ${name}`;
@@ -5329,17 +5420,23 @@ function emitStationToStationRoutes(
     // A bridge is drawn as one straight span between the land either side: the water cell it
     // crosses is a cell of the route but not a point of its line.
     const drawCells = ch.cells.filter((c, i) => i === 0 || i === ch.cells.length - 1 || isDryLandCell(state, c));
-    const pts = buildSmoothChainMercator(
-      state,
-      drawCells,
-      nodeNx,
-      nodeNy,
-      atU,
-      endInto,
-      builtCurveSegs,
-      throatSpan.get(throatKey(ch.u, firstU)) ?? Infinity,
-      throatSpan.get(throatKey(ch.v, firstV)) ?? Infinity,
-    );
+    const draw = (close: 0 | 1): MercPoint[] =>
+      buildSmoothChainMercator(
+        state,
+        drawCells,
+        nodeNx,
+        nodeNy,
+        atU,
+        endInto,
+        builtCurveSegs,
+        throatSpan.get(throatKey(ch.u, firstU)) ?? Infinity,
+        throatSpan.get(throatKey(ch.v, firstV)) ?? Infinity,
+        close,
+      );
+    let pts = draw(0);
+    // The line as drawn climbs no faster than track may on the ground the map shows (cutting corners
+    // shortens a planned climb); where it would, it is drawn closer to its planned cells.
+    if (drawnTooSteep(state, pts, ch.cells, tunnelMetersOfCells)) pts = draw(1);
     appendCurveSegs(pts, builtCurveSegs);
     const drawn = mercPointsToLonLatFloat32(pts, [sU.lon, sU.lat], [sV.lon, sV.lat], settlementByCell, nodeNx, nodeNy);
     const { coords, spans } = withTunnelSpans(state, drawn, ch.cells, tunnelMetersOfCells);

@@ -1,3 +1,4 @@
+import { groundElevationAt } from '../../src/terrain-ground.js';
 import { findNearestCell } from '../../src/voronoi-geom.js';
 import { isDryLandCell } from '../../src/road-graph.js';
 import { haversineMeters, isSharedSegment, lonLatToMercatorNormalized, type Route, type WorldState } from '@fantasy-maps/core';
@@ -172,6 +173,51 @@ export function drawnStepsOverRulingGradientOutsideTunnels(w: WorldState, ruling
       if (tunnels.some(([a, b]) => a < at + run / 2 && b > at - run / 2)) continue;
       out.push(`route ${r.id} drawn point ${k}: ${u}→${c} ${(grade * 100).toFixed(2)}% in the open`);
     }
+  }
+  return out;
+}
+
+/**
+ * The line as drawn on the ground the map shows (owner, 2026-11-20: grades must be what is really
+ * there): over any stretch of 2 to 30 km of a route's drawn line outside its tunnels and shared
+ * track, the rise or fall, less `earthworksM` of cutting or embankment at each end, over the
+ * stretch's length is at most `ruling`. Ground is sampled about every km along the line.
+ */
+export function drawnGradesOnGround(w: WorldState, ruling: number, earthworksM: number): string[] {
+  const R = w.meta.planetRadiusMeters;
+  const out: string[] = [];
+  for (const r of railOf(w)) {
+    const c = r.coordinates;
+    const n = c.length / 2;
+    const tunnels = r.tunnelSpans ?? [];
+    const open = (k: number): boolean => !tunnels.some(([a, b]) => k >= Math.min(a, b) && k <= Math.max(a, b)) && !isSharedSegment(r, Math.min(k, n - 2));
+    const h: number[] = [];
+    const at: number[] = [];
+    const ok: boolean[] = [];
+    for (let k = 0; k < n; k++) {
+      const steps = k === 0 ? 1 : Math.max(1, Math.ceil(haversineMeters(c[2 * k - 2]!, c[2 * k - 1]!, c[2 * k]!, c[2 * k + 1]!, R) / 1000));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const lon = k === 0 ? c[0]! : c[2 * k - 2]! + (c[2 * k]! - c[2 * k - 2]!) * t;
+        const lat = k === 0 ? c[1]! : c[2 * k - 1]! + (c[2 * k + 1]! - c[2 * k - 1]!) * t;
+        at.push(k === 0 ? 0 : at[at.length - 1]! + haversineMeters(c[2 * k - 2]!, c[2 * k - 1]!, c[2 * k]!, c[2 * k + 1]!, R) / steps);
+        h.push(Math.max(0, groundElevationAt(w, lon, lat)));
+        ok.push(k === 0 ? open(0) : open(k - 1) && open(k));
+      }
+    }
+    let worst = 0;
+    let where = '';
+    for (let i = 0; i < h.length; i++) {
+      if (!ok[i]) continue;
+      for (let j = i + 1; j < h.length && ok[j]; j++) {
+        const run = at[j]! - at[i]!;
+        if (run > 30_000) break;
+        if (run < 2000) continue;
+        const g = Math.max(0, Math.abs(h[j]! - h[i]!) - 2 * earthworksM) / run;
+        if (g > worst) (worst = g), (where = `${(at[i]! / 1000).toFixed(1)}–${(at[j]! / 1000).toFixed(1)} km, ${Math.round(h[i]!)}→${Math.round(h[j]!)} m`);
+      }
+    }
+    if (worst > ruling) out.push(`route ${r.id} (${r.fromSettlementId}–${r.toSettlementId}): ${(worst * 100).toFixed(2)}% at ${where}`);
   }
   return out;
 }

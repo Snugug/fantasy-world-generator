@@ -8,6 +8,7 @@ import {
   railOf,
   routesRevisitingACell,
   stepsOverRulingGradientOutsideTunnels,
+  drawnGradesOnGround,
   drawnStepsOverRulingGradientOutsideTunnels,
 } from './helpers/rail-geometry.js';
 
@@ -76,6 +77,12 @@ describe('rail: lines run straight through stations', () => {
   it.each(names)('%s: no rail step outside a tunnel is steeper than the ruling gradient', (name) => {
     expect(stepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
   }, 300_000);
+
+  // Owner, 2026-11-20: grades are what the map shows. Track evens out the ground with cuttings and
+  // embankments; 30 m is about the deepest of the age (Olive Mount cutting, 1830, about 25 m).
+  it.each(names)('%s: on the ground the map shows, the drawn line climbs no faster than the ruling gradient outside a tunnel, 30 m of earthworks allowed', (name) => {
+    expect(drawnGradesOnGround(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient, 30)).toEqual([]);
+  }, 900_000);
 
   // Owner, 2026-11-19: the line as drawn is the railway; it may not climb steeper than the plan allows.
   it.each(names)('%s: the drawn line climbs no step steeper than the ruling gradient outside a tunnel', (name) => {
