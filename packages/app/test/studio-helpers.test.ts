@@ -263,6 +263,8 @@ describe('Cartographic overlays & new transit modes', () => {
       'train-routes',
       'airships',
       'teleportation',
+      // Owner, 2026-11-20: a cell overlay with numbers, to see what the generator reasons on.
+      'cells',
     ]);
 
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'country-labels')).toMatchObject({

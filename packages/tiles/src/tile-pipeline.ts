@@ -24,11 +24,12 @@ const LINE_SOURCES = [
   'routes',
   'rails',
   'rail-services',
+  'cells',
   'airships',
   'teleportation',
   'map-frame',
 ] as const;
-const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
+const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'cell-labels'] as const;
 
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();

@@ -192,7 +192,8 @@ export type CartographicOverlayId =
   | 'trains'
   | 'train-routes'
   | 'airships'
-  | 'teleportation';
+  | 'teleportation'
+  | 'cells';
 
 export interface CartographicOverlayDef {
   id: CartographicOverlayId;
@@ -291,6 +292,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayTeleportation',
     testId: 'overlay-toggle-teleportation',
     layerIds: ['teleportation'],
+  },
+  {
+    id: 'cells',
+    label: 'Cells',
+    inputId: 'overlay-toggle-cells',
+    inputName: 'overlayCells',
+    testId: 'overlay-toggle-cells',
+    layerIds: ['cells', 'cell-labels'],
   },
 ] as const;
 

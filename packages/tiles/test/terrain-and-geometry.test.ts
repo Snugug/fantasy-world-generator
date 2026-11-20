@@ -308,6 +308,8 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       'airships',
       'biomes',
       'borders',
+      'cell-labels',
+      'cells',
       'city-labels',
       'coastlines',
       'country-labels',
