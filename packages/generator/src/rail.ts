@@ -630,6 +630,51 @@ interface TunnelRules {
   grade: number;
 }
 
+/** No track is laid where the ground along a step rises above this, m. */
+export const RAIL_HEIGHT_CUTOFF_METERS = 2800;
+
+/** How much dearer track is where the highest ground along a step stands this high (tiers 500 / 1,150 / 1,650 / 2,200 m). */
+export function elevationPenaltyOf(rawElev: number): number {
+  let elevPenalty = 1.0;
+  if (rawElev <= 500) {
+    elevPenalty = 1.0;
+  } else if (rawElev <= 1150) {
+    elevPenalty = 1 + Math.pow((rawElev - 500) / 205, 2.2);
+  } else if (rawElev <= RAILWAY_ENGINEERING_RULES.maxPassElevMeters) {
+    elevPenalty = 9.5 + Math.pow((rawElev - 1150) / 88, 2.45);
+  } else if (rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters) {
+    // Single-cell narrow base-tunnel saddle (consecutive >1650m cells are forbidden in Pass 1!)
+    elevPenalty = 145 + Math.pow((rawElev - RAILWAY_ENGINEERING_RULES.maxPassElevMeters) / 75, 2.5);
+  } else {
+    elevPenalty =
+      420 + Math.pow((rawElev - RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters) / 70, 2.6);
+  }
+  return elevPenalty;
+}
+
+/**
+ * The fixed multiplier of a step from cell `u` to cell `v`: the elevation penalty, alpine ground at
+ * either end, a valley or a river crossing at `v`, and the border factor. With `u === v` it is the
+ * multiplier of ground in that one cell.
+ */
+export function stepStaticMultiplier(state: WorldState, u: number, v: number, riverThreshold: number, elevPenalty: number): number {
+  const { cells } = state;
+  const alpineBiomeIdx = BIOMES.indexOf('alpine');
+  const alpinePenalty =
+    cells.biomeId[u] === alpineBiomeIdx || cells.biomeId[v] === alpineBiomeIdx ? 4.2 : 1.0;
+  const valleyBonus =
+    cells.runoffFlux[v]! > 3.0 && cells.runoffFlux[v]! <= riverThreshold ? 0.76 : 1.0;
+  const bridgePenalty = cells.runoffFlux[v]! > riverThreshold ? 2.15 : 1.0;
+
+  return (
+    elevPenalty *
+    alpinePenalty *
+    valleyBonus *
+    bridgePenalty *
+    RAILWAY_ENGINEERING_RULES.politicalBorderPenalty
+  );
+}
+
 function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, barred: ReadonlySet<number> = new Set()): HalfEdgeMetrics {
   const { meta, mesh, cells } = state;
   const total = mesh.cellNeighborIds.length;
@@ -645,7 +690,6 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
   // Climb, highest ground and tunnel metres are the same either way along a piece; the twin takes the profile.
   const profiled = new Uint8Array(total);
   const iceBiomeIdx = BIOMES.indexOf('ice');
-  const alpineBiomeIdx = BIOMES.indexOf('alpine');
 
   for (let u = 0; u < mesh.cellCount; u++) {
     const uDry = isDryLandCell(state, u);
@@ -685,7 +729,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
         }
       }
       const rawElev = highestMeters[he]!;
-      if (rawElev > 2800) continue;
+      if (rawElev > RAIL_HEIGHT_CUTOFF_METERS) continue;
       // 1 = standard civil pass/base-tunnel envelope (<= 2200m); 2 = emergency continental-divide saddle only
       validDry[he] = rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters ? 1 : 2;
 
@@ -700,33 +744,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
 
       if (rawSlope[he]! > RAILWAY_ENGINEERING_RULES.rulingGradient) steep[he] = 1;
 
-      let elevPenalty = 1.0;
-      if (rawElev <= 500) {
-        elevPenalty = 1.0;
-      } else if (rawElev <= 1150) {
-        elevPenalty = 1 + Math.pow((rawElev - 500) / 205, 2.2);
-      } else if (rawElev <= RAILWAY_ENGINEERING_RULES.maxPassElevMeters) {
-        elevPenalty = 9.5 + Math.pow((rawElev - 1150) / 88, 2.45);
-      } else if (rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters) {
-        // Single-cell narrow base-tunnel saddle (consecutive >1650m cells are forbidden in Pass 1!)
-        elevPenalty = 145 + Math.pow((rawElev - RAILWAY_ENGINEERING_RULES.maxPassElevMeters) / 75, 2.5);
-      } else {
-        elevPenalty =
-          420 + Math.pow((rawElev - RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters) / 70, 2.6);
-      }
-
-      const alpinePenalty =
-        cells.biomeId[u] === alpineBiomeIdx || cells.biomeId[v] === alpineBiomeIdx ? 4.2 : 1.0;
-      const valleyBonus =
-        cells.runoffFlux[v]! > 3.0 && cells.runoffFlux[v]! <= riverThreshold ? 0.76 : 1.0;
-      const bridgePenalty = cells.runoffFlux[v]! > riverThreshold ? 2.15 : 1.0;
-
-      staticMultiplier[he] =
-        elevPenalty *
-        alpinePenalty *
-        valleyBonus *
-        bridgePenalty *
-        RAILWAY_ENGINEERING_RULES.politicalBorderPenalty;
+      staticMultiplier[he] = stepStaticMultiplier(state, u, v, riverThreshold, elevationPenaltyOf(rawElev));
     }
   }
 

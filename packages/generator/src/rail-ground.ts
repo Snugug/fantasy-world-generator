@@ -12,6 +12,8 @@ export interface GroundProfile {
   highestMeters: number;
   /** Metres where the ground stands above what approaches from either end can reach at `tunnelGrade`. */
   tunnelMeters: number;
+  /** The ground at the samples, evenly spaced from the first end to the second; only when asked for. */
+  samples?: number[];
 }
 
 const WINDOW_MIN_METERS = 2000;
@@ -23,7 +25,7 @@ export function groundProfileOfPiece(
   lat0: number,
   lon1: number,
   lat1: number,
-  opts: { stepMeters?: number; earthworksMeters: number; tunnelGrade: number },
+  opts: { stepMeters?: number; earthworksMeters: number; tunnelGrade: number; samples?: boolean },
 ): GroundProfile {
   const step = opts.stepMeters ?? 1000;
   const lengthMeters = haversineMeters(lon0, lat0, lon1, lat1, state.meta.planetRadiusMeters);
@@ -65,5 +67,6 @@ export function groundProfileOfPiece(
     sustainedGrade,
     highestMeters,
     tunnelMeters: undergroundSamples * spacing,
+    ...(opts.samples ? { samples: h } : {}),
   };
 }

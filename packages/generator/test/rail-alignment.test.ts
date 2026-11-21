@@ -5,6 +5,7 @@ import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
 import { drawnGradesOnGround } from './helpers/rail-geometry.js';
 import { layAlignment, type Alignment, type AlignmentEnd, type AlignmentQuery } from '../src/rail-alignment.js';
 import { RAIL_ECONOMICS, tunnelCapMeters, tunnelCostFactor } from '../src/rail-economics.js';
+import { RAILWAY_ENGINEERING_RULES } from '../src/rail.js';
 import { isDryLandCell } from '../src/road-graph.js';
 import { groundElevationAt } from '../src/terrain-ground.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
@@ -206,37 +207,38 @@ describe('stage 2: a line laid freely over the ground inside its band', () => {
   });
 
   it('a line on flat ground does not swing', () => {
-    expect(free).not.toBeNull();
-    // From Bixian outwards: positions every 250 m along the drawn line, with the heading there.
-    const pts = [...free!.points].reverse();
-    const along: Array<{ at: number; heading: Vec; ground: number }> = [];
-    let walked = 0;
-    for (let i = 0; i + 1 < pts.length && walked <= 20_000; i++) {
-      const len = metersBetween(pts[i]!, pts[i + 1]!);
-      if (len < 1e-6) continue;
-      const heading = unit(pts[i]!, pts[i + 1]!);
-      const n = Math.max(1, Math.ceil(len / 250));
-      for (let s = 0; s < n; s++) {
-        const x = pts[i]![0] + ((pts[i + 1]![0] - pts[i]![0]) * s) / n;
-        const y = pts[i]![1] + ((pts[i + 1]![1] - pts[i]![1]) * s) / n;
-        const [lon, lat] = mercatorNormalizedToLonLat(x, y);
-        along.push({ at: walked + (len * s) / n, heading, ground: groundElevationAt(world, lon, lat) });
-      }
-      walked += len;
-    }
-    // Every 5 km window in the first 20 km whose ground stays under 40 m (the flat ground the spec
-    // names out of Bixian) turns at most 10° net.
     const swings: string[] = [];
-    let flatWindows = 0;
-    for (let i = 0; i < along.length; i++) {
-      const j = along.findIndex((p) => p.at >= along[i]!.at + 5000);
-      if (j < 0 || along[j]!.at > 20_000) break;
-      if (along.slice(i, j + 1).some((p) => p.ground >= 40)) continue;
-      flatWindows++;
-      const turn = angleDeg(along[i]!.heading, along[j]!.heading);
-      if (turn > 10) swings.push(`${(along[i]!.at / 1000).toFixed(2)}–${(along[j]!.at / 1000).toFixed(2)} km turns ${turn.toFixed(1)}°`);
+    for (const [leg, line] of bothLegs()) {
+      // From Bixian outwards: positions every 250 m along the drawn line, with the heading there.
+      const pts = [...line.points].reverse();
+      const along: Array<{ at: number; heading: Vec; ground: number }> = [];
+      let walked = 0;
+      for (let i = 0; i + 1 < pts.length && walked <= 20_000; i++) {
+        const len = metersBetween(pts[i]!, pts[i + 1]!);
+        if (len < 1e-6) continue;
+        const heading = unit(pts[i]!, pts[i + 1]!);
+        const n = Math.max(1, Math.ceil(len / 250));
+        for (let s = 0; s < n; s++) {
+          const x = pts[i]![0] + ((pts[i + 1]![0] - pts[i]![0]) * s) / n;
+          const y = pts[i]![1] + ((pts[i + 1]![1] - pts[i]![1]) * s) / n;
+          const [lon, lat] = mercatorNormalizedToLonLat(x, y);
+          along.push({ at: walked + (len * s) / n, heading, ground: groundElevationAt(world, lon, lat) });
+        }
+        walked += len;
+      }
+      // Every 5 km window in the first 20 km whose ground stays under 40 m (the flat ground the spec
+      // names out of Bixian) turns at most 10° net.
+      let flatWindows = 0;
+      for (let i = 0; i < along.length; i++) {
+        const j = along.findIndex((p) => p.at >= along[i]!.at + 5000);
+        if (j < 0 || along[j]!.at > 20_000) break;
+        if (along.slice(i, j + 1).some((p) => p.ground >= 40)) continue;
+        flatWindows++;
+        const turn = angleDeg(along[i]!.heading, along[j]!.heading);
+        if (turn > 10) swings.push(`${leg} leg: ${(along[i]!.at / 1000).toFixed(2)}–${(along[j]!.at / 1000).toFixed(2)} km turns ${turn.toFixed(1)}°`);
+      }
+      expect(flatWindows).toBeGreaterThan(0);
     }
-    expect(flatWindows).toBeGreaterThan(0);
     expect(swings).toEqual([]);
   });
 
@@ -274,6 +276,112 @@ describe('stage 2: a line laid freely over the ground inside its band', () => {
     band[huashan.cellId] = 1;
     band[bixian.cellId] = 1;
     expect(layAlignment(legQuery(huashan, bixian, band))).toBeNull();
+  });
+
+  it('a leg across a short strait within the bridge limit is laid, and one over the limit gives null', () => {
+    const { mesh } = world;
+    // Standing rule: a line may bridge at most bridgeMaxWaterKm of water.
+    const limit = RAILWAY_ENGINEERING_RULES.bridgeMaxWaterKm * 1000;
+    const neighbours = (a: number, b: number): boolean => {
+      for (let k = mesh.cellNeighborOffsets[a]!; k < mesh.cellNeighborOffsets[a + 1]!; k++) if (mesh.cellNeighborIds[k] === b) return true;
+      return false;
+    };
+    const centre = (c: number): { lon: number; lat: number } => ({ lon: mesh.cellLon[c]!, lat: mesh.cellLat[c]! });
+    /** Water along the straight between two points, as stage 1 measures a span: wet samples 250 m apart; and the land cells it passes. */
+    const along = (a: { lon: number; lat: number }, b: { lon: number; lat: number }): { water: number[]; land: Set<number> } => {
+      const len = haversineMeters(a.lon, a.lat, b.lon, b.lat, R);
+      const n = Math.max(1, Math.ceil(len / 250));
+      const water: number[] = [];
+      const land = new Set<number>();
+      let run = 0;
+      let hint = findNearestCell(mesh, a.lon, a.lat, 0);
+      for (let i = 0; i <= n; i++) {
+        hint = findNearestCell(mesh, a.lon + ((b.lon - a.lon) * i) / n, a.lat + ((b.lat - a.lat) * i) / n, hint);
+        if (isDryLandCell(world, hint)) {
+          land.add(hint);
+          if (run > 0) water.push(run);
+          run = 0;
+        } else run += len / n;
+      }
+      if (run > 0) water.push(run);
+      return { water, land };
+    };
+    /** Least distance between the outlines of two cells, metres (local plane). */
+    const gap = (a: number, b: number): number => {
+      const kx = (Math.cos((mesh.cellLat[a]! * Math.PI) / 180) * Math.PI * R) / 180;
+      const ky = (Math.PI * R) / 180;
+      const outline = (c: number): Vec[] => {
+        const out: Vec[] = [];
+        for (let k = mesh.cellVertexOffsets[c]!; k < mesh.cellVertexOffsets[c + 1]!; k++) {
+          const v = mesh.cellVertexIds[k]!;
+          out.push([mesh.vertexLon[v]! * kx, mesh.vertexLat[v]! * ky]);
+        }
+        return out;
+      };
+      const toSegment = (p: Vec, s0: Vec, s1: Vec): number => {
+        const dx = s1[0] - s0[0];
+        const dy = s1[1] - s0[1];
+        const t = Math.max(0, Math.min(1, ((p[0] - s0[0]) * dx + (p[1] - s0[1]) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(p[0] - s0[0] - t * dx, p[1] - s0[1] - t * dy);
+      };
+      const P = outline(a);
+      const Q = outline(b);
+      let best = Infinity;
+      for (const p of P) for (let i = 0; i < Q.length; i++) best = Math.min(best, toSegment(p, Q[i]!, Q[(i + 1) % Q.length]!));
+      for (const p of Q) for (let i = 0; i < P.length; i++) best = Math.min(best, toSegment(p, P[i]!, P[(i + 1) % P.length]!));
+      return best;
+    };
+    // Pairs of land cells, not neighbours, either side of one water cell, the first by id: a strait
+    // whose straight crossing is within the limit, and one whose shores are everywhere further apart.
+    let short: [number, number] | undefined;
+    let long: [number, number] | undefined;
+    for (let u = 0; u < mesh.cellCount && !(short && long); u++) {
+      if (!isDryLandCell(world, u)) continue;
+      for (let k = mesh.cellNeighborOffsets[u]!; k < mesh.cellNeighborOffsets[u + 1]!; k++) {
+        const water = mesh.cellNeighborIds[k]!;
+        if (isDryLandCell(world, water)) continue;
+        for (let k2 = mesh.cellNeighborOffsets[water]!; k2 < mesh.cellNeighborOffsets[water + 1]!; k2++) {
+          const x = mesh.cellNeighborIds[k2]!;
+          if (x <= u || !isDryLandCell(world, x) || neighbours(u, x)) continue;
+          if (!short) {
+            const crossing = along(centre(u), centre(x));
+            if (crossing.water.length === 1 && crossing.water[0]! <= limit && [...crossing.land].every((c) => c === u || c === x)) short = [u, x];
+          }
+          if (!long && gap(u, x) > limit) long = [u, x];
+        }
+      }
+    }
+    expect(short).toBeDefined();
+    expect(long).toBeDefined();
+    /** A leg between two cell centres, the band only those two cells: the line must bridge the water between. */
+    const leg = ([u, x]: [number, number]): Alignment | null => {
+      const band = new Uint8Array(mesh.cellCount);
+      band[u] = 1;
+      band[x] = 1;
+      const end = (c: number): AlignmentEnd => ({ ...centre(c), heading: null, toleranceDeg: THROUGH_TURN_DEG });
+      return layAlignment({ state: world, band, from: end(u), to: end(x), lineClass: 'main', cellAllowed: () => true, crossesTrack: () => false, tunnel: tunnelRulesOf(world) });
+    };
+    const bridged = leg(short!);
+    expect(bridged).not.toBeNull();
+    // The water the drawn line crosses, run by run across its pieces.
+    const runs: number[] = [];
+    let run = 0;
+    for (let i = 0; i + 1 < bridged!.points.length; i++) {
+      const [lon0, lat0] = mercatorNormalizedToLonLat(bridged!.points[i]![0], bridged!.points[i]![1]);
+      const [lon1, lat1] = mercatorNormalizedToLonLat(bridged!.points[i + 1]![0], bridged!.points[i + 1]![1]);
+      const len = haversineMeters(lon0, lat0, lon1, lat1, R);
+      const n = Math.max(1, Math.ceil(len / 250));
+      for (let s = i === 0 ? 0 : 1; s <= n; s++) {
+        const c = findNearestCell(mesh, lon0 + ((lon1 - lon0) * s) / n, lat0 + ((lat1 - lat0) * s) / n, short![0]);
+        if (isDryLandCell(world, c)) {
+          if (run > 0) runs.push(run);
+          run = 0;
+        } else run += len / n;
+      }
+    }
+    expect(runs.length).toBeGreaterThan(0);
+    expect(runs.filter((r) => r > limit)).toEqual([]);
+    expect(leg(long!)).toBeNull();
   });
 
   it('a station whose heading points to sea leaves on the land side within tolerance, or the leg is null', () => {
