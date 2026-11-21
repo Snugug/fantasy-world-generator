@@ -22,6 +22,7 @@ import {
   railJourneyCost,
   railShare,
   shareByRail,
+  stage1GradePenalty,
   terrainCostFactor,
   tunnelCapMeters,
   tunnelCostFactor,
@@ -501,7 +502,7 @@ function drawnTooSteep(state: WorldState, pts: ReadonlyArray<MercPoint>, cellsOf
 const EARTHWORKS_METERS = 30;
 
 /** How the ground along a piece of line is read: the earthworks allowance and the grade a tunnel is driven at. */
-const GROUND_PROFILE_OPTS = {
+export const GROUND_PROFILE_OPTS = {
   earthworksMeters: EARTHWORKS_METERS,
   tunnelGrade: RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient,
 };
@@ -1241,9 +1242,7 @@ function findEngineeredRailPath(
       ? tunnel.grade
       : rawSlope[he]! *
         (1 + RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor * detSin(turnAngleRad * 0.5));
-    const overOnset = Math.max(0, compSlope - RAILWAY_ENGINEERING_RULES.steepGradeOnset);
-    const gradePenalty =
-      1 + Math.pow(compSlope / 0.013, 2.1) + Math.pow(overOnset / 0.007, 3.2) * 0.65;
+    const gradePenalty = stage1GradePenalty(compSlope, RAILWAY_ENGINEERING_RULES.steepGradeOnset);
 
     const isSharedEdge = railState.builtHalfEdge[he] === 1;
     if (isSharedEdge) {
@@ -3663,8 +3662,7 @@ function planEngineeredRailRoutes(
     if (gradeForbids(heMetrics, tunnelRules, he, -1, 0)) return Infinity;
     const tunnelled = heMetrics.steep[he] === 1 && tunnelRules !== undefined;
     const slope = tunnelled ? tunnelRules!.grade : heMetrics.rawSlope[he]!;
-    const over = Math.max(0, slope - RAILWAY_ENGINEERING_RULES.steepGradeOnset);
-    const gradePenalty = 1 + Math.pow(slope / 0.013, 2.1) + Math.pow(over / 0.007, 3.2) * 0.65;
+    const gradePenalty = stage1GradePenalty(slope, RAILWAY_ENGINEERING_RULES.steepGradeOnset);
     const d = heMetrics.distMeters[he]!;
     const under = tunnelled ? tunnelRules!.meters[he]! : 0;
     const climb = (tunnelled ? tunnelRules!.grade * d : heMetrics.climbMeters[he]!) * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;

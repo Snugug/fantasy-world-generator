@@ -117,6 +117,16 @@ export function tunnelMetersOfStep(riseMeters: number, runMeters: number, tunnel
   return runMeters * (1 - tunnelGrade / slope);
 }
 
+/**
+ * How much dearer a metre of open line is on ground of sustained grade `slope` than on the level:
+ * it rises gently, then steeply past `onset` (the steep-grade onset), so a line goes round high
+ * ground where a way exists. The rail planner's stage 1 step cost and stage 2 laying both use it.
+ */
+export function stage1GradePenalty(slope: number, onset: number): number {
+  const over = Math.max(0, slope - onset);
+  return 1 + Math.pow(slope / 0.013, 2.1) + Math.pow(over / 0.007, 3.2) * 0.65;
+}
+
 /** Cost of a kilometre of surface line on a step of this grade, in kilometres of level line. */
 export function terrainCostFactor(grade: number): number {
   if (grade >= RAIL_ECONOMICS.mountainGrade) return RAIL_ECONOMICS.terrainCost.mountain;
