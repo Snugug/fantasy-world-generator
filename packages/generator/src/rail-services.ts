@@ -654,6 +654,54 @@ export function deriveRailServices(
     }
   }
 
+  // ---- 6c. One line, not two: a line that is a run of another line's stations plus one station
+  // beyond the other's end (it ran on from a short end over the same track) is that other line,
+  // carried on to the extra station (owner, 2026-11-21: Dahlia–…–Tianming–Lunhangsong beside
+  // Wilia–…–Dahlia–…–Tianming).
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (let ia = 0; ia < services.length && !changed; ia++) {
+      const a = services[ia]!;
+      for (const side of [0, 1] as const) {
+        if (changed) break;
+        // Read a so that its overlap comes first and its own continuation `extra` last.
+        const st = side === 1 ? a.stations : [...a.stations].reverse();
+        const sr = side === 1 ? a.stretches : [...a.stretches].reverse();
+        // Longest overlap first: rest = st[0..k], extra = st[k+1..].
+        for (let k = st.length - 2; k >= 1 && !changed; k--) {
+          const rest = st.slice(0, k + 1);
+          const restS = sr.slice(0, k);
+          const extra = st.slice(k + 1);
+          const extraS = sr.slice(k);
+          for (let ib = 0; ib < services.length; ib++) {
+            if (ib === ia) continue;
+            const b = services[ib]!;
+            if (b.stations.length + extra.length > SERVICE_LENGTH_RULES.maxStations || extra.some((v) => b.stations.includes(v))) continue;
+            for (const forward of [true, false]) {
+              const bs = forward ? b.stations : [...b.stations].reverse();
+              const bS = forward ? b.stretches : [...b.stretches].reverse();
+              if (bs.length < rest.length) continue;
+              // b ends with a's overlap, the same stations over the same track.
+              if (!rest.every((v, j) => bs[bs.length - rest.length + j] === v)) continue;
+              if (!restS.every((x, j) => bS[bS.length - restS.length + j] === x)) continue;
+              if (forward) {
+                b.stations.push(...extra);
+                b.stretches.push(...extraS);
+              } else {
+                b.stations.unshift(...[...extra].reverse());
+                b.stretches.unshift(...[...extraS].reverse());
+              }
+              services.splice(ia, 1);
+              changed = true;
+              break;
+            }
+            if (changed) break;
+          }
+        }
+      }
+    }
+  }
+
   // No short line all of whose stations a line of the minimum serves already: the other side of a
   // triangle (Pukhov–Suzdal, Yunhanlun–Peng) carries no shuttle beside them (owner, 2026-11-19: a
   // hint of a shuttle at Suzdal).

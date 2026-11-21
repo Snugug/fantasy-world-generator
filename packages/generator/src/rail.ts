@@ -4361,8 +4361,21 @@ function planEngineeredRailRoutes(
       report.skipped.push({ targetId: c.b.id, why: `line ${c.a.name}–${c.b.name}: ${res.why}`, score: c.score });
       return null;
     }
-    const path = res.path;
-    const why = rulesHold(path);
+    let path = res.path;
+    let why = rulesHold(path);
+    const runsOnTrack = (p: ReadonlyArray<number>): boolean => p.some((cell, i) => i + 1 < p.length && railGraph.edges.has(edgeKey(cell, p[i + 1]!)));
+    if (why && runsOnTrack(path)) {
+      // A junction is a way a line may take, never the reason it is lost: where the line through a
+      // junction breaks a rule of the network, it is routed again on track of its own.
+      junctionsAllowed = false;
+      let plain = routeLine([c.a, c.b], gapCorridor(c.a, c.b));
+      if (!plain.path) plain = routeLine([c.a, c.b], null);
+      junctionsAllowed = true;
+      if (plain.path) {
+        const whyPlain = rulesHold(plain.path);
+        if (!whyPlain) (path = plain.path), (why = '');
+      }
+    }
     if (why) {
       report.skipped.push({ targetId: c.b.id, why: `line ${c.a.name}–${c.b.name}: ${why}`, score: c.score });
       return null;

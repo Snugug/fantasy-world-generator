@@ -1,4 +1,4 @@
-import { deriveSeed, type GeoBounds, type WorldState } from '@fantasy-maps/core';
+import { deriveSeed, type GeoBounds, type Route, type WorldState } from '@fantasy-maps/core';
 
 type Point2D = [number, number];
 
@@ -1435,6 +1435,45 @@ export function buildWorldGeoJsonSources(
       ];
       for (const [leg, legPts] of legs) for (const sv of svs) (riders.get(leg) ?? riders.set(leg, []).get(leg)!).push({ sv, pts: legPts });
       ownPart.set(id, all.slice(s0![1], s1![0] + 1));
+    }
+    // A branch through a junction in open country runs on another line's track at one end (or both)
+    // out to its junction (its sharedSpans touch its ends; no station joins them). There too its
+    // services take lanes beside those of the line whose track it is (owner, 2026-11-21).
+    const railFrom = new Map<number, Route[]>();
+    for (const r of state.routes) {
+      if (r.medium !== 'rail' || (r.sharedSpans && r.sharedSpans.length)) continue;
+      for (const st of [r.fromSettlementId, r.toSettlementId]) (railFrom.get(st) ?? railFrom.set(st, []).get(st)!).push(r);
+    }
+    /** The line route leaving station `st` by the same first cell as `cells` (read from `st`). */
+    const trunkFrom = (st: number, cells: ArrayLike<number>, fromStart: boolean): Route | undefined => {
+      const n = cells.length;
+      const second = fromStart ? cells[1] : cells[n - 2];
+      return (railFrom.get(st) ?? []).find((t) => {
+        const m = t.cellPath.length;
+        return t.fromSettlementId === st ? t.cellPath[1] === second : t.cellPath[m - 2] === second;
+      });
+    };
+    for (const [id, svs] of byRoute) {
+      const r = routeById.get(id);
+      if (!r || !r.sharedSpans || r.sharedSpans.length === 0 || ownPart.has(id)) continue;
+      const all = flatCoordsToLine(r.coordinates);
+      const last = all.length - 1;
+      let lo = 0;
+      let hi = last;
+      let any = false;
+      for (const [a0, b0] of r.sharedSpans) {
+        const a = Math.min(a0, b0);
+        const b = Math.max(a0, b0);
+        const atStart = a === 0;
+        if (!atStart && b !== last) continue;
+        const trunk = trunkFrom(atStart ? r.fromSettlementId : r.toSettlementId, r.cellPath, atStart);
+        if (!trunk) continue;
+        for (const sv of svs) (riders.get(trunk.id) ?? riders.set(trunk.id, []).get(trunk.id)!).push({ sv, pts: all.slice(a, b + 1) });
+        if (atStart) lo = Math.max(lo, b);
+        else hi = Math.min(hi, a);
+        any = true;
+      }
+      if (any && hi > lo) ownPart.set(id, all.slice(lo, hi + 1));
     }
     const sameWay = (pts: Point2D[], along: Point2D[]): Point2D[] => {
       // Orient `pts` (a run of `along`'s points) the way `along` runs.
