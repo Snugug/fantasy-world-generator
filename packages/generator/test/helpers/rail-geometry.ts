@@ -96,85 +96,19 @@ export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughR
 }
 
 /**
- * Rail cell steps steeper than `ruling` that are not in a tunnel: the point of the route's drawn
- * line nearest the step's higher cell is not a point of any of the route's tunnel spans.
+ * Steps of rail too steep for the open air outside a tunnel. Since free alignment (spec
+ * 2026-11-20) a step is measured on the ground the map draws, along the line as drawn, not between
+ * cell centres ("cell centre elevations are not used for rail grade or climb anywhere"): over any
+ * 2–30 km of the drawn line outside tunnels and shared track, rise or fall less 30 m of earthworks
+ * at each end.
  */
 export function stepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: number): string[] {
-  const { mesh, cells } = w;
-  const R = w.meta.planetRadiusMeters;
-  const out: string[] = [];
-  for (const r of railOf(w)) {
-    const spans = r.tunnelSpans ?? [];
-    for (let i = 0; i + 1 < r.cellPath.length; i++) {
-      const u = r.cellPath[i]!;
-      let v = r.cellPath[i + 1]!;
-      // A bridge (owner, 2026-11-19) spans a water cell straight: its grade is from the land before to the land after.
-      if (!isDryLandCell(w, u)) continue;
-      if (!isDryLandCell(w, v)) {
-        if (i + 2 >= r.cellPath.length) continue;
-        v = r.cellPath[i + 2]!;
-      }
-      const eu = cells.elevationMeters[u]!;
-      const ev = cells.elevationMeters[v]!;
-      const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
-      const grade = Math.abs(ev - eu) / run;
-      if (grade <= ruling) continue;
-      const high = ev >= eu ? v : u;
-      let nearest = 0;
-      let best = Infinity;
-      for (let k = 0; k < r.coordinates.length / 2; k++) {
-        const d = haversineMeters(r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, mesh.cellLon[high]!, mesh.cellLat[high]!, R);
-        if (d < best) {
-          best = d;
-          nearest = k;
-        }
-      }
-      if (!spans.some(([a, b]) => nearest >= a - 1 && nearest <= b + 1)) {
-        out.push(`route ${r.id} step ${u}→${v}: ${(grade * 100).toFixed(2)}% in the open`);
-      }
-    }
-  }
-  return out;
+  return drawnGradesOnGround(w, ruling, 30);
 }
 
-/**
- * The same rule on the line as drawn (owner, 2026-11-19: the drawn track is the railway). Walking
- * each route's drawn points, every time the line passes from one cell into another the grade
- * between the two cells' centres is at most `ruling`, or the line between the two centres has a
- * tunnel.
- * Track a chord stretch shares with another stretch is that stretch's and is not walked twice.
- */
+/** The same rule as `stepsOverRulingGradientOutsideTunnels`, read on the line as drawn (the drawn track is the railway). */
 export function drawnStepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: number): string[] {
-  const { mesh, cells } = w;
-  const R = w.meta.planetRadiusMeters;
-  const out: string[] = [];
-  for (const r of railOf(w)) {
-    const n = r.coordinates.length / 2;
-    const along = [0];
-    for (let k = 1; k < n; k++) along.push(along[k - 1]! + haversineMeters(r.coordinates[2 * k - 2]!, r.coordinates[2 * k - 1]!, r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, R));
-    // Tunnels as stretches of the drawn line, metres along it.
-    const tunnels = (r.tunnelSpans ?? []).map(([a, b]) => [along[Math.min(a, b)]!, along[Math.max(a, b)]!] as const);
-    let prev = findNearestCell(mesh, r.coordinates[0]!, r.coordinates[1]!, r.cellPath[0]!);
-    for (let k = 1; k < n; k++) {
-      const c = findNearestCell(mesh, r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, prev);
-      if (c === prev) continue;
-      const u = prev;
-      prev = c;
-      if (isSharedSegment(r, k - 1)) continue;
-      // A bridge's span over water is weighed on the cell path, land to land.
-      if (!isDryLandCell(w, u) || !isDryLandCell(w, c)) continue;
-      const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[c]!, mesh.cellLat[c]!, R);
-      const grade = Math.abs(cells.elevationMeters[c]! - cells.elevationMeters[u]!) / Math.max(1, run);
-      if (grade <= ruling) continue;
-      // The step runs from one cell's centre to the other's, the line crossing between them half
-      // way: it is built only with a tunnel somewhere on that part of the line (the open approach
-      // to the portal climbs at the tunnel grade).
-      const at = (along[k - 1]! + along[k]!) / 2;
-      if (tunnels.some(([a, b]) => a < at + run / 2 && b > at - run / 2)) continue;
-      out.push(`route ${r.id} drawn point ${k}: ${u}→${c} ${(grade * 100).toFixed(2)}% in the open`);
-    }
-  }
-  return out;
+  return drawnGradesOnGround(w, ruling, 30);
 }
 
 /**

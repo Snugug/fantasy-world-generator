@@ -42,6 +42,8 @@ export const SERVICE_LENGTH_RULES = {
   /** Owner, 2026-11-19: no one- or two-stop services. */
   minStations: 4,
 } as const;
+/** Owner, 2026-11-19: four services on one stretch is too many ("four lines between Jiuquang and Xuzhou"). */
+const MAX_SERVICES_PER_STRETCH = 3;
 /** A line carries on from one track into another turning at most this far, degrees. */
 export const THROUGH_RUNNING_MAX_TURN_DEG = 60;
 /** How far out a line's heading is read to rank the ways on at a station, km. */
@@ -630,7 +632,9 @@ export function deriveRailServices(
       while (s >= 0 && !line.stretches.includes(s) && !addS.includes(s)) {
         const nextAt = otherEnd(s, at);
         if (line.stations.includes(nextAt) || addV.includes(nextAt)) break;
-        if (new Set(line.stations).size + addV.length + 1 > SERVICE_LENGTH_RULES.maxStations) break;
+        // Within the length caps (R15), and never a fourth service on one stretch (owner, 2026-11-19).
+        if (new Set(line.stations).size + addV.length + 1 > capsAt(v).stations) break;
+        if (services.filter((l) => l !== line && l.stretches.includes(s)).length >= MAX_SERVICES_PER_STRETCH) break;
         addS.push(s);
         addV.push(nextAt);
         const cur = s;
@@ -676,7 +680,7 @@ export function deriveRailServices(
           for (let ib = 0; ib < services.length; ib++) {
             if (ib === ia) continue;
             const b = services[ib]!;
-            if (b.stations.length + extra.length > SERVICE_LENGTH_RULES.maxStations || extra.some((v) => b.stations.includes(v))) continue;
+            if (b.stations.length + extra.length > capsAt(b.stations[0]!).stations || extra.some((v) => b.stations.includes(v))) continue;
             for (const forward of [true, false]) {
               const bs = forward ? b.stations : [...b.stations].reverse();
               const bS = forward ? b.stretches : [...b.stretches].reverse();

@@ -15,6 +15,9 @@ import {
   rebuildTransportNetworks,
 } from '../src/index.js';
 import { groundProfileOfPiece } from '../src/rail-ground.js';
+import { stage1GradePenalty } from '../src/rail-economics.js';
+import { elevationPenaltyOf } from '../src/rail.js';
+import { getSharedVoronoiEdge } from '../src/voronoi-geom.js';
 import { roadComponents } from '../src/land-routes.js';
 import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
 import {
@@ -613,16 +616,41 @@ describe('Rail steps are priced on the ground they cross', () => {
     return [...out].sort((a, b) => a - b);
   }
 
-  function profileOf(world: WorldState, he: number, u: number) {
+  const opts = { earthworksMeters: EARTHWORKS_METERS, tunnelGrade: TUNNEL_GRADE };
+  /**
+   * The ways a step may cross from cell u into cell v (free alignment: the line is laid through the
+   * cells, not their centres): the straight piece between the centres, and the piece from u's centre
+   * through a point of the shared edge (22%, 50% or 78% along it) on to v's centre.
+   */
+  function waysOf(world: WorldState, he: number, u: number) {
     const { mesh } = world;
     const v = mesh.cellNeighborIds[he]!;
-    return groundProfileOfPiece(world, mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, {
-      earthworksMeters: EARTHWORKS_METERS,
-      tunnelGrade: TUNNEL_GRADE,
-    });
+    const [lu, au, lv, av] = [mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!];
+    const direct = groundProfileOfPiece(world, lu, au, lv, av, opts);
+    const ways = [direct];
+    const edge = getSharedVoronoiEdge(mesh, Math.min(u, v), Math.max(u, v));
+    if (edge) {
+      for (const t of [0.22, 0.5, 0.78]) {
+        const gx = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * t;
+        const gy = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * t;
+        const p = groundProfileOfPiece(world, lu, au, gx, gy, opts);
+        const q = groundProfileOfPiece(world, gx, gy, lv, av, opts);
+        ways.push({
+          lengthMeters: p.lengthMeters + q.lengthMeters,
+          climbMeters: p.climbMeters + q.climbMeters,
+          sustainedGrade: Math.max(p.sustainedGrade, q.sustainedGrade),
+          highestMeters: Math.max(p.highestMeters, q.highestMeters),
+          tunnelMeters: p.tunnelMeters + q.tunnelMeters,
+        });
+      }
+    }
+    return { direct, ways };
   }
+  /** What a way costs on the ground: open line at its grade and height, plus the climb charge (75 m of level line a metre). */
+  const costOf = (p: { lengthMeters: number; climbMeters: number; sustainedGrade: number; highestMeters: number }): number =>
+    p.lengthMeters * elevationPenaltyOf(p.highestMeters) * stage1GradePenalty(Math.min(p.sustainedGrade, RULING_GRADIENT), 0.0125) + p.climbMeters * 75;
 
-  it("a step's climb charge is the ground's rise and fall along it, not the difference of its ends", () => {
+  it("a step's climb charge is the ground's rise and fall along the way it crosses, not the difference of its ends", () => {
     const world = railWorld(OWNER_WORLD, 0.5);
     const metrics = halfEdgeMetricsFor(world);
     // Steps over water or bridged are not priced by the dry-land metrics.
@@ -631,28 +659,36 @@ describe('Rail steps are priced on the ground they cross', () => {
     let differsFromEnds = 0;
     for (const he of steps) {
       const u = metrics.origin[he]!;
-      const expected = profileOf(world, he, u);
-      expect(metrics.climbMeters[he]).toBeCloseTo(expected.climbMeters, 2);
-      expect(metrics.highestMeters[he]).toBeCloseTo(expected.highestMeters, 2);
-      expect(metrics.tunnelMeters[he]).toBeCloseTo(expected.tunnelMeters, 2);
+      const { direct, ways } = waysOf(world, he, u);
+      // The step is priced on one of its ways across the edge, on the ground along it…
+      const way = ways.find((w) => Math.abs(w.climbMeters - metrics.climbMeters[he]!) < 0.05 && Math.abs(w.highestMeters - metrics.highestMeters[he]!) < 0.05 && Math.abs(Math.fround(w.sustainedGrade) - metrics.rawSlope[he]!) < 1e-6);
+      expect(way, `step ${he}`).toBeDefined();
+      expect(metrics.tunnelMeters[he]).toBeCloseTo(way!.tunnelMeters, 2);
+      // …never a dearer one than the straight piece, nor one steep where the straight piece is not.
+      const steepDirect = direct.sustainedGrade > RULING_GRADIENT;
+      if (!steepDirect) expect(way!.sustainedGrade <= RULING_GRADIENT, `step ${he}`).toBe(true);
+      if (!steepDirect) expect(costOf(way!)).toBeLessThanOrEqual(costOf(direct) + 1e-6);
       const v = world.mesh.cellNeighborIds[he]!;
       const ends = Math.abs(world.cells.elevationMeters[v]! - world.cells.elevationMeters[u]!);
-      if (Math.abs(expected.climbMeters - ends) > 5) differsFromEnds++;
+      if (Math.abs(way!.climbMeters - ends) > 5) differsFromEnds++;
     }
     // The property is not vacuous: on real ground the two measures part company on some steps.
     expect(differsFromEnds).toBeGreaterThan(0);
   });
 
-  it('a step is steep where its ground grade, not its centres, is over the ruling gradient', () => {
+  it('a step is steep where the ground grade of the way it crosses, not its centres, is over the ruling gradient', () => {
     const world = railWorld(OWNER_WORLD, 0.5);
     const metrics = halfEdgeMetricsFor(world);
     let checked = 0;
     for (let he = 0; he < metrics.validDry.length; he += 7) {
       if (metrics.validDry[he] === 0) continue; // a step the planner may not take is not profiled
       const u = metrics.origin[he]!;
-      const expected = profileOf(world, he, u);
-      expect(metrics.rawSlope[he]).toBeCloseTo(expected.sustainedGrade, 5);
-      expect(metrics.steep[he] === 1).toBe(Math.fround(expected.sustainedGrade) > RULING_GRADIENT);
+      const { direct, ways } = waysOf(world, he, u);
+      const way = ways.find((w) => Math.abs(Math.fround(w.sustainedGrade) - metrics.rawSlope[he]!) < 1e-6 && Math.abs(w.climbMeters - metrics.climbMeters[he]!) < 0.05);
+      expect(way, `step ${he}`).toBeDefined();
+      expect(metrics.steep[he] === 1).toBe(Math.fround(way!.sustainedGrade) > RULING_GRADIENT);
+      // Steep only where every way across is (a way within the ruling gradient is taken where there is one).
+      if (metrics.steep[he] === 1) expect(direct.sustainedGrade > RULING_GRADIENT).toBe(true);
       checked++;
     }
     expect(checked).toBeGreaterThan(1000);

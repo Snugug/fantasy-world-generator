@@ -15,10 +15,16 @@ import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
  */
 
 const names = Object.keys(RAIL_WORLDS);
-/** A line carries on from one track into another turning at most this far. */
+/** A line carries on from one track into another turning at most this far on the drawn track. */
 const THROUGH_TURN_DEG = 60;
-/** At a junction a line's heading is read this far out, past the station throat, km. */
-const HEADING_KM = 15;
+/**
+ * At a junction a line's heading is read this far out, past the station throat, km, and it carries
+ * on within JUNCTION_TURN_DEG of it (spec 2026-11-20, owner-approved for Chaoxian: the direction a
+ * joining line faces about 1–3 km out decides which way its trains run on; more than 90° back from
+ * it needs a reversal or a triangle).
+ */
+const HEADING_KM = 3;
+const JUNCTION_TURN_DEG = 90;
 /** Owner, 2026-11-19: no one- or two-stop services. */
 const MIN_STATIONS = 4;
 
@@ -53,13 +59,16 @@ function turnAt(w: WorldState, id: number, a: Route, b: Route, tracks: number): 
   return deflectionDeg(heading(w, a, id, km), heading(w, b, id, km));
 }
 
+/** The most a line turns carrying on at a station with `tracks` tracks: on the drawn track at two, by the junction rule at more. */
+const limitAt = (tracks: number): number => (tracks >= 3 ? JUNCTION_TURN_DEG : THROUGH_TURN_DEG);
+
 /** End stations: no two tracks carry on into each other (trains reverse there; a one-track station is one). */
 function endStations(w: WorldState): Set<number> {
   const out = new Set<number>();
   for (const [id, tracks] of tracksByStation(railOf(w))) {
     let through = false;
     for (let i = 0; i < tracks.length && !through; i++)
-      for (let j = i + 1; j < tracks.length; j++) if (turnAt(w, id, tracks[i]!.route, tracks[j]!.route, tracks.length) <= THROUGH_TURN_DEG) through = true;
+      for (let j = i + 1; j < tracks.length; j++) if (turnAt(w, id, tracks[i]!.route, tracks[j]!.route, tracks.length) <= limitAt(tracks.length)) through = true;
     if (!through) out.add(id);
   }
   return out;
@@ -107,7 +116,7 @@ describe('rail services', () => {
         for (const t of tracks.get(id)!) {
           if (t.route === r) continue;
           const mine = turnAt(w, id, r, t.route, n);
-          if (mine > THROUGH_TURN_DEG) continue;
+          if (mine > limitAt(n)) continue;
           const taken = next.get(`${t.route.id}@${id}`);
           if (!taken || turnAt(w, id, t.route, taken, n) > mine) bad.push(`${sv.stationIds.map((x) => nameOf(w, x)).join(' – ')} could carry on at ${nameOf(w, id)} (${mine.toFixed(0)}°)`);
         }
@@ -142,7 +151,7 @@ describe('rail services', () => {
   // Owner, 2026-11-19: trains reverse at the end of a line, never in its middle; a line carries
   // straight on where it has the choice (a junction), and ends where it meets another at about a
   // right angle; services sharing track run the same way through it.
-  it.each(names)('%s: a service never reverses in its middle, and at a junction carries on within 60° as the line runs but where a branch joins it', (name) => {
+  it.each(names)('%s: a service never reverses in its middle, and at a junction carries on within 90° of the way the track faces past the throat but where a branch joins it', (name) => {
     const w = railWorld(name);
     const routeById = new Map(railOf(w).map((r) => [r.id, r]));
     const tracks = tracksByStation(railOf(w));
@@ -161,7 +170,7 @@ describe('rail services', () => {
         // straight way on runs as part of a line, turning at its own junction — within the first or
         // last three stations of the line, where a branch meets it.
         const branchJunction = k + 1 < MIN_STATIONS - 1 || s.stationIds.length - 1 - (k + 1) < MIN_STATIONS - 1;
-        if (n >= 3 && turn > THROUGH_TURN_DEG && !branchJunction) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° at a junction in ${line}`);
+        if (n >= 3 && turn > JUNCTION_TURN_DEG && !branchJunction) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° at a junction in ${line}`);
       }
     }
     expect(bad).toEqual([]);

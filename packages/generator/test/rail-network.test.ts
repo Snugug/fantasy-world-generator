@@ -6,7 +6,9 @@ import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 /**
  * The rail network is a set of lines through stations (rail rework, design §10):
  * stations are existing settlements, one route per stretch of track between two consecutive
- * stations, tracks meet only at stations, and lines call at the towns they pass. (Which pieces a
+ * stations, and lines call at the towns they pass. Tracks meet at stations, or at a junction in open
+ * country where a branch leaves the track it ran out on (owner, 2026-11-21: "tracks only meeting at
+ * stations is strictly wrong"); the branch marks the track it shares (`sharedSpans`). (Which pieces a
  * network may be in is in rail-economics.test.ts: one grows from every capital, and they join later.)
  */
 
@@ -64,15 +66,62 @@ function chordJunction(r: Route, rail: readonly Route[], byId: ReadonlyMap<numbe
   return undefined;
 }
 
+/** Every step of track (cell to cell) of the routes other than `r`. */
+function otherSteps(r: Route, rail: readonly Route[]): Set<string> {
+  const out = new Set<string>();
+  for (const o of rail) {
+    if (o === r) continue;
+    for (let i = 0; i + 1 < o.cellPath.length; i++) {
+      const [u, v] = [o.cellPath[i]!, o.cellPath[i + 1]!];
+      out.add(u < v ? `${u}:${v}` : `${v}:${u}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where a route marked as sharing track runs on others' track: from each end it marks as shared,
+ * the cells it walks while its steps are other routes' steps, and the cell where that ends (the
+ * junction, when its own track goes on from there).
+ */
+function sharedRuns(r: Route, rail: readonly Route[]): { cells: Set<number>; junctions: number[] } {
+  const cells = new Set<number>();
+  const junctions: number[] = [];
+  const steps = otherSteps(r, rail);
+  const last = r.coordinates.length / 2 - 1;
+  const p = r.cellPath;
+  const key = (u: number, v: number): string => (u < v ? `${u}:${v}` : `${v}:${u}`);
+  for (const [a0, b0] of r.sharedSpans ?? []) {
+    const lo = Math.min(a0, b0);
+    const hi = Math.max(a0, b0);
+    if (lo !== 0 && hi !== last) continue;
+    const order = lo === 0 ? [...p] : [...p].reverse();
+    let i = 0;
+    while (i + 1 < order.length && steps.has(key(order[i]!, order[i + 1]!))) {
+      cells.add(order[i + 1]!);
+      i++;
+    }
+    if (i > 0 && i + 1 < order.length) junctions.push(order[i]!);
+  }
+  return { cells, junctions };
+}
+
 describe('rail network: lines through stations', () => {
-  it.each(names)('%s: tracks join or part only at a settlement (no fork in open country)', (name) => {
+  it.each(names)('%s: tracks join or part only at a settlement or at a junction where a branch leaves the track it shares', (name) => {
     const w = world(name);
     const settlementCells = new Set(w.settlements.map((s) => s.cellId));
-    const forks: number[] = [];
-    for (const [cell, nbs] of trackNeighbours(railOf(w))) {
-      if (nbs.size >= 3 && !settlementCells.has(cell)) forks.push(cell);
+    const rail = railOf(w);
+    // A junction: the cell where a branch's shared run of track ends and its own track begins.
+    const junctions = new Set<number>();
+    for (const r of rail) for (const j of sharedRuns(r, rail).junctions) junctions.add(j);
+    const bad: string[] = [];
+    for (const [cell, nbs] of trackNeighbours(rail)) {
+      if (nbs.size < 3 || settlementCells.has(cell)) continue;
+      // A junction is a plain cell of track where one branch leaves: three tracks, no more.
+      if (!junctions.has(cell)) bad.push(`fork at cell ${cell} with no branch leaving there`);
+      else if (nbs.size > 3) bad.push(`junction cell ${cell} has ${nbs.size} tracks`);
     }
-    expect(forks).toEqual([]);
+    expect(bad).toEqual([]);
   }, 300_000);
 
   // Owner ruling 2026-11-19: a triangle at a junction is wanted, and trains share track outside
@@ -97,43 +146,26 @@ describe('rail network: lines through stations', () => {
     expect(bad).toEqual([]);
   }, 300_000);
 
-  it.each(names)('%s: no two rail routes join the same two stations or share track outside a station', (name) => {
+  it.each(names)('%s: no two rail routes join the same two stations, and track outside a station is shared only where a route marks it shared', (name) => {
     const w = world(name);
     const settlementCells = new Set(w.settlements.map((s) => s.cellId));
     const pairs = new Map<string, number>();
-    const cellOwner = new Map<number, number>();
     const bad: string[] = [];
     const rail = railOf(w);
-    const byId = new Map(w.settlements.map((s) => [s.id, s]));
+    const ownTrack = new Map<string, number[]>();
     for (const r of rail) {
       const key = `${Math.min(r.fromSettlementId, r.toSettlementId)}-${Math.max(r.fromSettlementId, r.toSettlementId)}`;
       if (pairs.has(key)) bad.push(`routes ${pairs.get(key)} and ${r.id} both join ${key}`);
       pairs.set(key, r.id);
-      // A triangle's chord stretch shares track with the two lines it joins (checked below).
-      if (chordJunction(r, rail, byId) !== undefined) continue;
+      // The cells of this route's own track: its cells outside stations, less those it marks as shared.
+      const sharedCells = sharedRuns(r, rail).cells;
       for (const c of r.cellPath) {
-        if (settlementCells.has(c)) continue;
-        const owner = cellOwner.get(c);
-        if (owner !== undefined && owner !== r.id) bad.push(`cell ${c} is on routes ${owner} and ${r.id}`);
-        cellOwner.set(c, r.id);
+        if (settlementCells.has(c) || sharedCells.has(c)) continue;
+        const k = String(c);
+        (ownTrack.get(k) ?? ownTrack.set(k, []).get(k)!).push(r.id);
       }
     }
-    // Each chord stretch's track off the chord is its two lines' track and no other route's.
-    for (const r of rail) {
-      const j = chordJunction(r, rail, byId);
-      if (j === undefined) continue;
-      const jId = w.settlements.find((s) => s.cellId === j)!.id;
-      const lines = new Set(
-        rail
-          .filter((o) => o !== r && [o.fromSettlementId, o.toSettlementId].includes(jId) && [o.fromSettlementId, o.toSettlementId].some((x) => x === r.fromSettlementId || x === r.toSettlementId))
-          .map((o) => o.id),
-      );
-      for (const c of r.cellPath) {
-        if (settlementCells.has(c)) continue;
-        const owner = cellOwner.get(c);
-        if (owner !== undefined && !lines.has(owner)) bad.push(`cell ${c} is on routes ${owner} and chord ${r.id}`);
-      }
-    }
+    for (const [c, ids] of ownTrack) if (ids.length > 1) bad.push(`cell ${c} is the own track of routes ${ids.join(' and ')}`);
     expect(bad).toEqual([]);
   }, 300_000);
 

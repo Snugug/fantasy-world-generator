@@ -16,7 +16,7 @@ import {
   tunnelMetersOfStep,
 } from '../src/rail-economics.js';
 import { computeDryLandComponents, isDryLandCell } from '../src/road-graph.js';
-import { railOf, tracksByStation } from './helpers/rail-geometry.js';
+import { drawnGradesOnGround, railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worlds.js';
 
@@ -445,6 +445,7 @@ describe('rail economics: rail carries trade', () => {
   }, 600_000);
 });
 
+
 /** Kilometres of the route's drawn line between two of its points. */
 function spanKm(w: WorldState, r: Route, a: number, b: number): number {
   let m = 0;
@@ -452,24 +453,6 @@ function spanKm(w: WorldState, r: Route, a: number, b: number): number {
     m += haversineMeters(r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, r.coordinates[2 * k + 2]!, r.coordinates[2 * k + 3]!, w.meta.planetRadiusMeters);
   }
   return m / 1000;
-}
-
-function steepSteps(w: WorldState, r: Route): Array<{ high: number }> {
-  const out: Array<{ high: number }> = [];
-  for (let i = 0; i + 1 < r.cellPath.length; i++) {
-    const u = r.cellPath[i]!;
-    let v = r.cellPath[i + 1]!;
-    // A bridge (owner, 2026-11-19) spans a water cell straight: its grade is from the land before to the land after.
-    if (!isDryLandCell(w, u)) continue;
-    if (!isDryLandCell(w, v)) {
-      if (i + 2 >= r.cellPath.length) continue;
-      v = r.cellPath[i + 2]!;
-    }
-    const eu = w.cells.elevationMeters[u]!;
-    const ev = w.cells.elevationMeters[v]!;
-    if (Math.abs(ev - eu) / (stepKm(w, u, v) * 1000) > RAILWAY_ENGINEERING_RULES.rulingGradient) out.push({ high: ev >= eu ? v : u });
-  }
-  return out;
 }
 
 describe('rail economics: tunnels', () => {
@@ -488,29 +471,16 @@ describe('rail economics: tunnels', () => {
           expect(b).toBeGreaterThan(a);
           expect(spanKm(w, r, a, b), `${name} route ${r.id} maturity ${m}`).toBeLessThanOrEqual(capKm + 0.001);
         }
-        for (const step of steepSteps(w, r)) {
-          // The point of the drawn line nearest the step's higher cell is a point of some tunnel.
-          let nearest = 0;
-          let best = Infinity;
-          for (let k = 0; k < r.coordinates.length / 2; k++) {
-            const d = haversineMeters(r.coordinates[2 * k]!, r.coordinates[2 * k + 1]!, w.mesh.cellLon[step.high]!, w.mesh.cellLat[step.high]!, w.meta.planetRadiusMeters);
-            if (d < best) {
-              best = d;
-              nearest = k;
-            }
-          }
-          const inTunnel = spans.some(([a, b]) => nearest >= a - 1 && nearest <= b + 1);
-          expect(inTunnel, `${name} route ${r.id} maturity ${m}: steep step at cell ${step.high} is not in a tunnel`).toBe(true);
-        }
       }
+      // Ground too steep for the open air (spec 2026-11-20: measured on the ground the map draws,
+      // not between cell centres) lies only in tunnels.
+      expect(drawnGradesOnGround(w, RAILWAY_ENGINEERING_RULES.rulingGradient, 30), `${name} maturity ${m}`).toEqual([]);
     }
   }, 600_000);
 
   it.each(names)('%s: with tunnels switched off there is no tunnel and no step too steep for the open air', (name) => {
     const w = world(name, 1, false);
-    for (const r of railOf(w)) {
-      expect(r.tunnelSpans ?? []).toEqual([]);
-      expect(steepSteps(w, r)).toEqual([]);
-    }
+    for (const r of railOf(w)) expect(r.tunnelSpans ?? []).toEqual([]);
+    expect(drawnGradesOnGround(w, RAILWAY_ENGINEERING_RULES.rulingGradient, 30)).toEqual([]);
   }, 600_000);
 });

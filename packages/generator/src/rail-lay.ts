@@ -54,6 +54,8 @@ const SAMPLE_METERS = 1500;
 const THROAT_METERS = 3000;
 /** Of that, the platform end that stays straight; a curve off the axis may begin beyond it, m. */
 const PLATFORM_METERS = 1000;
+/** The throat where a branch leaves a track at a junction (it curves away from the junction point), m. */
+const JUNCTION_THROAT_METERS = 400;
 /**
  * Turning cost: a bend of 30° costs as much as this many metres of level line, rising with the
  * square of the angle, so a line bends little and often rather than sharply (rougher country had
@@ -189,7 +191,10 @@ function buildLayers(
   cands.push([{ lon: start[0], lat: start[1], key: `s${first}` }]);
   cellOf.push(first);
   const throat = (at: [number, number], dir: [number, number], cell: number, tag: string, onTrack = false): Cand | null => {
-    for (let m = THROAT_METERS; m >= THROAT_METERS / 4; m /= 2) {
+    // A junction's throat is short: the branch begins curving off the track at once, never running
+    // on it in a straight line it would lie over and cross.
+    const len0 = onTrack ? JUNCTION_THROAT_METERS : THROAT_METERS;
+    for (let m = len0; m >= len0 / 4; m /= 2) {
       const p = offsetPoint(state, at[0], at[1], dir, m);
       // At a junction the throat is the track the branch runs beside: it may run on into the track's next cell.
       if (onTrack || findNearestCell(mesh, p[0], p[1], cell) === cell) return { lon: p[0], lat: p[1], key: `${tag}${cell}:${p[0]}:${p[1]}` };
@@ -401,7 +406,7 @@ export function layStretch(
   const chords: Chord[] = [];
   for (let i = 0; i + 1 < L; i++) chords.push(chordOf(pts[i]!, pts[i + 1]!));
   const tunnelOn = chords.map((ch, i) => rules.tunnelGrade !== null && ch.tunnelMeters > 0 && ch.sustainedGrade > rules.rulingGradient && isDry(state, cellOf[i]!));
-  return drawLaid(state, rules, pts, chords, tunnelOn, cellOf, holds, throatStart, throatEnd);
+  return drawLaid(state, rules, pts, chords, tunnelOn, cellOf, holds, throatStart, throatEnd, junctionEnds);
 }
 
 /** Tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns. */
@@ -474,6 +479,7 @@ function drawLaid(
   holds: boolean,
   throatStart: boolean,
   throatEnd: boolean,
+  junctionEnds: { start?: boolean; end?: boolean } = {},
 ): LaidStretch {
   const { mesh } = state;
   const R = state.meta.planetRadiusMeters;
@@ -504,7 +510,11 @@ function drawLaid(
   const lastChord = chords.length - 1;
   /** Most of chord i a curve may take at either end (a station throat keeps its platform end straight). */
   const cap = (i: number): number =>
-    (i === 0 && throatStart) || (i === lastChord && throatEnd) ? 1 - Math.min(PLATFORM_METERS / chords[i]!.lengthMeters, 1 / 3) : 0.95;
+    (i === 0 && throatStart && junctionEnds.start) || (i === lastChord && throatEnd && junctionEnds.end)
+      ? 1
+      : (i === 0 && throatStart) || (i === lastChord && throatEnd)
+        ? 1 - Math.min(PLATFORM_METERS / chords[i]!.lengthMeters, 1 / 3)
+        : 0.95;
   /** Share of chord i the bend at its far end (point i + 1) may take. */
   const endShare = (i: number): number => {
     const a = bend[i]!;
