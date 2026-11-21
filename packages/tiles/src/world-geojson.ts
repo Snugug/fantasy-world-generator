@@ -1324,6 +1324,8 @@ export function buildWorldGeoJsonSources(
   // Train services: one piece per service per stretch it runs over, with the service's index (its
   // colour) and its slot among the services sharing that stretch (drawn side by side).
   const railServiceFeatures: GeoJSON.Feature[] = [];
+  /** Which way a positive slot moves a service line: +1 to the left of its drawn direction, -1 to the right. */
+  const BRANCH_LEFT_SLOT_SIGN = 1;
   {
     const byRoute = new Map<number, number[]>();
     for (const sv of state.railServices ?? []) for (const id of sv.routeIds) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
@@ -1453,28 +1455,34 @@ export function buildWorldGeoJsonSources(
         return t.fromSettlementId === st ? t.cellPath[1] === second : t.cellPath[m - 2] === second;
       });
     };
+    /** Branches drawn whole at one lane: route id → the trunk they share track with, their side of it, and whether they run the trunk's way. */
+    const branches = new Map<number, { trunk: number; side: number; shared: Point2D[] }>();
     for (const [id, svs] of byRoute) {
       const r = routeById.get(id);
-      if (!r || !r.sharedSpans || r.sharedSpans.length === 0 || ownPart.has(id)) continue;
+      if (!r || !r.sharedSpans || r.sharedSpans.length !== 1 || ownPart.has(id)) continue;
+      void svs;
       const all = flatCoordsToLine(r.coordinates);
       const last = all.length - 1;
-      let lo = 0;
-      let hi = last;
-      let any = false;
-      for (const [a0, b0] of r.sharedSpans) {
-        const a = Math.min(a0, b0);
-        const b = Math.max(a0, b0);
-        const atStart = a === 0;
-        if (!atStart && b !== last) continue;
-        const trunk = trunkFrom(atStart ? r.fromSettlementId : r.toSettlementId, r.cellPath, atStart);
-        if (!trunk) continue;
-        for (const sv of svs) (riders.get(trunk.id) ?? riders.set(trunk.id, []).get(trunk.id)!).push({ sv, pts: all.slice(a, b + 1) });
-        if (atStart) lo = Math.max(lo, b);
-        else hi = Math.min(hi, a);
-        any = true;
-      }
-      if (any && hi > lo) ownPart.set(id, all.slice(lo, hi + 1));
+      const [a0, b0] = r.sharedSpans[0]!;
+      const a = Math.min(a0, b0);
+      const b = Math.max(a0, b0);
+      const atStart = a === 0;
+      if (!atStart && b !== last) continue;
+      const trunk = trunkFrom(atStart ? r.fromSettlementId : r.toSettlementId, r.cellPath, atStart);
+      if (!trunk || b - a < 1) continue;
+      // Which side of the track the branch leaves by: the turn from the track's way at the junction
+      // (running out from the station) to the branch's way on, a few points beyond.
+      const shared = all.slice(a, b + 1);
+      const j = atStart ? b : a;
+      const before = atStart ? all[Math.max(0, j - 1)]! : all[Math.min(last, j + 1)]!;
+      const after = atStart ? all[Math.min(last, j + 3)]! : all[Math.max(0, j - 3)]!;
+      const here = all[j]!;
+      const cross = (here[0] - before[0]) * (after[1] - here[1]) - (here[1] - before[1]) * (after[0] - here[0]);
+      // side is +1 (left of the way out from the station) or -1, in the shared run's own order station → junction.
+      branches.set(id, { trunk: trunk.id, side: cross >= 0 ? 1 : -1, shared: atStart ? shared : [...shared].reverse() });
     }
+    /** For each trunk: the branch services riding it, their side (in the trunk's drawn direction). */
+    const branchRiders = new Map<number, Array<{ sv: number; side: number; route: number }>>();
     const sameWay = (pts: Point2D[], along: Point2D[]): Point2D[] => {
       // Orient `pts` (a run of `along`'s points) the way `along` runs.
       const first = along.findIndex((p) => p[0] === pts[0]![0] && p[1] === pts[0]![1]);
@@ -1490,23 +1498,70 @@ export function buildWorldGeoJsonSources(
         geometry: { type: 'LineString', coordinates: coords },
       });
     };
-    const lineIds = new Set([...byRoute.keys(), ...riders.keys()]);
-    for (const id of [...lineIds].sort((a, b) => a - b)) {
+    // Each trunk's drawn points (in its drawn direction), for orienting its branches.
+    const drawnPts = new Map<number, Point2D[]>();
+    for (const id of new Set([...byRoute.keys(), ...riders.keys(), ...[...branches.values()].map((b) => b.trunk)])) {
       const r = routeById.get(id);
       if (!r) continue;
       const pts = ownPart.get(id) ?? flatCoordsToLine(r.coordinates);
-      if (pts.length < 2) continue;
       if (flip.get(id)) pts.reverse();
+      drawnPts.set(id, pts);
+    }
+    /** Whether `run` (station → junction) runs the way `along` is drawn. */
+    const runsSameWay = (run: Point2D[], along: Point2D[]): boolean => {
+      const i0 = along.findIndex((p) => p[0] === run[0]![0] && p[1] === run[0]![1]);
+      const i1 = along.findIndex((p) => p[0] === run[run.length - 1]![0] && p[1] === run[run.length - 1]![1]);
+      return i0 < 0 || i1 < 0 ? true : i0 <= i1;
+    };
+    const branchWay = new Map<number, boolean>();
+    for (const [id, b] of branches) {
+      const along = drawnPts.get(b.trunk);
+      if (!along) continue;
+      const same = runsSameWay(b.shared, along);
+      branchWay.set(id, same);
+      for (const sv of byRoute.get(id) ?? []) (branchRiders.get(b.trunk) ?? branchRiders.set(b.trunk, []).get(b.trunk)!).push({ sv, side: same ? b.side : -b.side, route: id });
+    }
+    const slotOnTrunk = new Map<string, number>();
+    const lineIds = new Set([...byRoute.keys(), ...riders.keys(), ...branchRiders.keys()]);
+    for (const id of [...lineIds].sort((a, b) => a - b)) {
+      const r = routeById.get(id);
+      if (!r || branches.has(id)) continue;
+      const pts = drawnPts.get(id) ?? flatCoordsToLine(r.coordinates);
+      if (pts.length < 2) continue;
       const own = [...(byRoute.get(id) ?? [])];
       const ride = riders.get(id) ?? [];
-      const lanes = [...new Set([...own, ...ride.map((x) => x.sv)])].sort((a, b) => a - b);
+      const bRide = branchRiders.get(id) ?? [];
+      // Branch services take the lanes on the side their branch leaves by (owner, 2026-11-21: lines
+      // meeting outside a station run side by side and line up where they part).
+      const left = [...new Set(bRide.filter((x) => x.side > 0).map((x) => x.sv))].sort((a, b) => a - b);
+      const right = [...new Set(bRide.filter((x) => x.side <= 0).map((x) => x.sv))].sort((a, b) => a - b);
+      const middle = [...new Set([...own, ...ride.map((x) => x.sv)])].filter((sv) => !left.includes(sv) && !right.includes(sv)).sort((a, b) => a - b);
+      const lanes = BRANCH_LEFT_SLOT_SIGN > 0 ? [...right, ...middle, ...left] : [...left, ...middle, ...right];
       const slotOf = (sv: number): number => lanes.indexOf(sv) - (lanes.length - 1) / 2;
+      for (const x of bRide) slotOnTrunk.set(`${x.route}:${x.sv}`, slotOf(x.sv));
       if (ownPart.has(id)) {
         own.sort((a, b) => a - b).forEach((sv, k) => emit(sv, k - (own.length - 1) / 2, pts));
         continue;
       }
       for (const sv of own) emit(sv, slotOf(sv), pts);
       for (const x of ride) emit(x.sv, slotOf(x.sv), sameWay(x.pts, pts));
+    }
+    // A branch is drawn whole, shared run and its own track, at the lane it has on the trunk, so its
+    // line runs on unbroken where it leaves the track.
+    for (const [id] of branches) {
+      const r = routeById.get(id)!;
+      const all = flatCoordsToLine(r.coordinates);
+      const b = branches.get(id)!;
+      const atStart = Math.min(...r.sharedSpans![0]!) === 0;
+      // Drawn from the station along the shared run, out past the junction.
+      const pts = atStart ? all : [...all].reverse();
+      const same = branchWay.get(id) ?? true;
+      for (const sv of byRoute.get(id) ?? []) {
+        const slot = slotOnTrunk.get(`${id}:${sv}`);
+        if (slot === undefined) continue;
+        emit(sv, same ? slot : -slot, pts);
+      }
+      void b;
     }
   }
 
