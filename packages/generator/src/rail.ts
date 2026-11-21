@@ -500,6 +500,26 @@ function drawnTooSteep(state: WorldState, pts: ReadonlyArray<MercPoint>, cellsOf
  */
 const EARTHWORKS_METERS = 30;
 
+/** How the ground along a piece of line is read: the earthworks allowance and the grade a tunnel is driven at. */
+const GROUND_PROFILE_OPTS = {
+  earthworksMeters: EARTHWORKS_METERS,
+  tunnelGrade: RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient,
+};
+
+/** Ground profiles of the straight pieces between two cell centres, by `from * cellCount + to`, kept for one planning. */
+type PairProfiles = Map<number, GroundProfile>;
+
+function groundProfileOfCellPair(state: WorldState, cache: PairProfiles, from: number, to: number): GroundProfile {
+  const { mesh } = state;
+  const key = from * mesh.cellCount + to;
+  let p = cache.get(key);
+  if (p === undefined) {
+    p = groundProfileOfPiece(state, mesh.cellLon[from]!, mesh.cellLat[from]!, mesh.cellLon[to]!, mesh.cellLat[to]!, GROUND_PROFILE_OPTS);
+    cache.set(key, p);
+  }
+  return p;
+}
+
 /**
  * Whether a drawn piece keeps to the ground between its ends: nowhere along it does the ground (the
  * relief the map shows) rise more than EARTHWORKS_METERS above both ends, or fall that far below
@@ -623,10 +643,6 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
   const tunnelMeters = new Float32Array(total);
   // Climb, highest ground and tunnel metres are the same either way along a piece; the twin takes the profile.
   const profiled = new Uint8Array(total);
-  const profileOpts = {
-    earthworksMeters: EARTHWORKS_METERS,
-    tunnelGrade: RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient,
-  };
   const iceBiomeIdx = BIOMES.indexOf('ice');
   const alpineBiomeIdx = BIOMES.indexOf('alpine');
 
@@ -653,7 +669,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
           mesh.cellLat[u]!,
           mesh.cellLon[v]!,
           mesh.cellLat[v]!,
-          profileOpts,
+          GROUND_PROFILE_OPTS,
         );
         const put = (x: number): void => {
           profiled[x] = 1;
@@ -2335,12 +2351,13 @@ export function generateEngineeredRailRoutes(
   // line passes within two cells of keeps its spur: a line laid beside a seat calls there or keeps
   // clear of it, and the plan laid that line with the seat served.
   const barred = new Set<number>();
+  const pairProfiles: PairProfiles = new Map();
   const exempt = new Set<number>();
   const stepsOf = new Map<number, number[]>();
   let spurSteps: SpurStep[] = [];
   const plan = (): Route[] => {
     spurSteps = [];
-    return planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred, spurSteps, exempt);
+    return planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred, spurSteps, exempt, pairProfiles);
   };
   const served = (routes: ReadonlyArray<Route>): Set<number> => {
     const ids = new Set<number>();
@@ -2367,7 +2384,7 @@ export function generateEngineeredRailRoutes(
   const seat = new Set(orderedSettlements.filter((x) => x.administrativeTier === 'capital' || x.administrativeTier === 'provincial').map((x) => x.id));
   for (let round = 0; round < MAX_GRADE_REPLANS; round++) {
     for (const { end, he } of spurSteps) (stepsOf.get(end) ?? stepsOf.set(end, []).get(end)!).push(he);
-    const fresh = [...stepsTooSteepAsDrawn(state, out), ...stepsTunnelledOverCap(state, out, tech, barred), ...spurSteps.map((x) => x.he)].filter((he) => !barred.has(he));
+    const fresh = [...stepsTooSteepAsDrawn(state, out), ...stepsTunnelledOverCap(state, out, tech, barred, pairProfiles), ...spurSteps.map((x) => x.he)].filter((he) => !barred.has(he));
     if (fresh.length > 0) {
       for (const he of fresh) bar(he, true);
     } else {
@@ -2417,10 +2434,15 @@ function twinHalfEdge(state: WorldState, he: number): number {
  * crosses, under that tunnel, a step too steep to climb in the open. Barring it moves the line.
  * A crossing's tunnel is placed as `withTunnelSpans` places it.
  */
-function stepsTunnelledOverCap(state: WorldState, routes: ReadonlyArray<Route>, tech: TransportTechParams, barred: ReadonlySet<number>): number[] {
+function stepsTunnelledOverCap(
+  state: WorldState,
+  routes: ReadonlyArray<Route>,
+  tech: TransportTechParams,
+  barred: ReadonlySet<number>,
+  pairProfiles: PairProfiles,
+): number[] {
   const { mesh, cells } = state;
   const R = state.meta.planetRadiusMeters;
-  const tunnelGrade = RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient;
   const tunnellerCultures = new Set(
     state.cultures.filter((c) => RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle)).map((c) => c.id),
   );
@@ -2443,10 +2465,7 @@ function stepsTunnelledOverCap(state: WorldState, routes: ReadonlyArray<Route>, 
       const u = prev;
       prev = next;
       if (!isDryLandCell(state, u) || !isDryLandCell(state, next)) continue;
-      const piece = groundProfileOfPiece(state, mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[next]!, mesh.cellLat[next]!, {
-        earthworksMeters: EARTHWORKS_METERS,
-        tunnelGrade,
-      });
+      const piece = groundProfileOfCellPair(state, pairProfiles, u, next);
       if (!(piece.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient) || !(piece.tunnelMeters > 0)) continue;
       const at = (along[k - 1]! + along[k]!) / 2;
       const upward = cells.elevationMeters[next]! >= cells.elevationMeters[u]!;
@@ -2576,6 +2595,7 @@ function planEngineeredRailRoutes(
   barred: ReadonlySet<number>,
   spurSteps: SpurStep[],
   spurExempt: ReadonlySet<number>,
+  pairProfiles: PairProfiles,
 ): Route[] {
   const { meta, mesh, cells } = state;
   const report: RailPlanReport = { capKm: {}, chargedKm: {}, planned: [], lines: [], skipped: [], bulkStationIds: [], gapsLeft: [], order: [] };
@@ -2609,7 +2629,7 @@ function planEngineeredRailRoutes(
 
   // Tunnels: a step too steep to climb in the open may be tunnelled. The track holds the tunnel
   // grade from the foot of the step and runs under the part of it the ground has risen past.
-  const tunnelGrade = RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient;
+  const tunnelGrade = GROUND_PROFILE_OPTS.tunnelGrade;
   const tunnellerCultures = new Set(
     state.cultures.filter((c) => RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle)).map((c) => c.id),
   );
@@ -2641,20 +2661,10 @@ function planEngineeredRailRoutes(
     return he >= 0 && tunnelRules && heMetrics.steep[he] === 1 ? tunnelRules.meters[he]! : 0;
   };
   /** The underground part of a step between any two cells as the drawn line crosses it (0 with tunnels off). */
-  const tunnelMetersOfPair = new Map<number, number>();
   const tunnelMetersOfCells = (u: number, v: number): number => {
     if (!tunnelRules) return 0;
-    const key = u * mesh.cellCount + v;
-    let meters = tunnelMetersOfPair.get(key);
-    if (meters === undefined) {
-      const p = groundProfileOfPiece(state, mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, {
-        earthworksMeters: EARTHWORKS_METERS,
-        tunnelGrade,
-      });
-      meters = p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient ? p.tunnelMeters : 0;
-      tunnelMetersOfPair.set(key, meters);
-    }
-    return meters;
+    const p = groundProfileOfCellPair(state, pairProfiles, u, v);
+    return p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient ? p.tunnelMeters : 0;
   };
   const tunnelCostOfStep = (u: number, v: number): number => {
     const he = halfEdgeOf(u, v);
