@@ -10,9 +10,11 @@ import {
 } from '@fantasy-maps/core';
 import {
   generateWorld,
+  halfEdgeMetricsFor,
   RAILWAY_ENGINEERING_RULES,
   rebuildTransportNetworks,
 } from '../src/index.js';
+import { groundProfileOfPiece } from '../src/rail-ground.js';
 import { roadComponents } from '../src/land-routes.js';
 import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
 import {
@@ -24,6 +26,7 @@ import {
 import { computeDryLandComponents } from '../src/road-graph.js';
 import { hashWorldState } from './helpers/hash-world.js';
 import { measureThroughRunning } from './helpers/rail-geometry.js';
+import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
 
 function toMercatorPolyline(coords: Float32Array): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
@@ -585,4 +588,73 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
       new Set([pinned!.fromSettlementId, pinned!.toSettlementId]),
     );
   }, 120_000);
+});
+
+describe('Rail steps are priced on the ground they cross', () => {
+  // The ground is the field the map draws (groundElevationAt). Constants are the spec's economics.
+  const EARTHWORKS_METERS = 30;
+  const RULING_GRADIENT = 0.03;
+  const TUNNEL_GRADE = 0.8 * RULING_GRADIENT;
+
+  /** Half-edge indices of the steps (cell to next cell) the owner world's rail routes take. */
+  function stepsOfRoutes(world: WorldState): number[] {
+    const { mesh } = world;
+    const out = new Set<number>();
+    for (const r of world.routes) {
+      if (r.medium !== 'rail' || !r.cellPath) continue;
+      for (let i = 1; i < r.cellPath.length; i++) {
+        const u = r.cellPath[i - 1]!;
+        const v = r.cellPath[i]!;
+        for (let k = mesh.cellNeighborOffsets[u]!; k < mesh.cellNeighborOffsets[u + 1]!; k++) {
+          if (mesh.cellNeighborIds[k] === v) out.add(k);
+        }
+      }
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+
+  function profileOf(world: WorldState, he: number, u: number) {
+    const { mesh } = world;
+    const v = mesh.cellNeighborIds[he]!;
+    return groundProfileOfPiece(world, mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, {
+      earthworksMeters: EARTHWORKS_METERS,
+      tunnelGrade: TUNNEL_GRADE,
+    });
+  }
+
+  it("a step's climb charge is the ground's rise and fall along it, not the difference of its ends", () => {
+    const world = railWorld(OWNER_WORLD, 0.5);
+    const metrics = halfEdgeMetricsFor(world);
+    // Steps over water or bridged are not priced by the dry-land metrics.
+    const steps = stepsOfRoutes(world).filter((he) => metrics.validDry[he] !== 0);
+    expect(steps.length).toBeGreaterThan(50);
+    let differsFromEnds = 0;
+    for (const he of steps) {
+      const u = metrics.origin[he]!;
+      const expected = profileOf(world, he, u);
+      expect(metrics.climbMeters[he]).toBeCloseTo(expected.climbMeters, 2);
+      expect(metrics.highestMeters[he]).toBeCloseTo(expected.highestMeters, 2);
+      expect(metrics.tunnelMeters[he]).toBeCloseTo(expected.tunnelMeters, 2);
+      const v = world.mesh.cellNeighborIds[he]!;
+      const ends = Math.abs(world.cells.elevationMeters[v]! - world.cells.elevationMeters[u]!);
+      if (Math.abs(expected.climbMeters - ends) > 5) differsFromEnds++;
+    }
+    // The property is not vacuous: on real ground the two measures part company on some steps.
+    expect(differsFromEnds).toBeGreaterThan(0);
+  });
+
+  it('a step is steep where its ground grade, not its centres, is over the ruling gradient', () => {
+    const world = railWorld(OWNER_WORLD, 0.5);
+    const metrics = halfEdgeMetricsFor(world);
+    let checked = 0;
+    for (let he = 0; he < metrics.validDry.length; he += 7) {
+      if (metrics.validDry[he] === 0) continue; // a step the planner may not take is not profiled
+      const u = metrics.origin[he]!;
+      const expected = profileOf(world, he, u);
+      expect(metrics.rawSlope[he]).toBeCloseTo(expected.sustainedGrade, 5);
+      expect(metrics.steep[he] === 1).toBe(Math.fround(expected.sustainedGrade) > RULING_GRADIENT);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(1000);
+  });
 });

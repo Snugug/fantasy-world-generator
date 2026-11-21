@@ -25,10 +25,10 @@ import {
   terrainCostFactor,
   tunnelCapMeters,
   tunnelCostFactor,
-  tunnelMetersOfStep,
 } from './rail-economics.js';
-import { collectSettlementHinterland, computeDryLandComponents } from './road-graph.js';
+import { collectSettlementHinterland, computeDryLandComponents, riverThresholdFor } from './road-graph.js';
 import type { Point2D } from './spline.js';
+import { groundProfileOfPiece, type GroundProfile } from './rail-ground.js';
 import { groundElevationAt } from './terrain-ground.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -580,14 +580,21 @@ function segmentsProperlyCross2D(
   return true;
 }
 
-interface HalfEdgeMetrics {
+export interface HalfEdgeMetrics {
   origin: Int32Array;
   validDry: Uint8Array;
   distMeters: Float32Array;
   staticMultiplier: Float32Array;
+  /** The steepest sustained grade of the ground along the step (see `groundProfileOfPiece`). */
   rawSlope: Float32Array;
-  /** 1 where the step's own grade (rise over its length) is over the ruling gradient: buildable only as tunnel. */
+  /** 1 where the ground's sustained grade along the step is over the ruling gradient: buildable only as tunnel. */
   steep: Uint8Array;
+  /** Metres of rise and fall of the ground along the straight piece between the two cell centres. */
+  climbMeters: Float32Array;
+  /** Highest ground along the step. */
+  highestMeters: Float32Array;
+  /** Metres of the step where the ground stands above what the approaches reach at the tunnel grade. */
+  tunnelMeters: Float32Array;
 }
 
 /** Tunnelling, per half-edge, for a world with `railTunnels` on. */
@@ -611,6 +618,15 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
   const staticMultiplier = new Float32Array(total);
   const rawSlope = new Float32Array(total);
   const steep = new Uint8Array(total);
+  const climbMeters = new Float32Array(total);
+  const highestMeters = new Float32Array(total);
+  const tunnelMeters = new Float32Array(total);
+  // Climb, highest ground and tunnel metres are the same either way along a piece; the twin takes the profile.
+  const profiled = new Uint8Array(total);
+  const profileOpts = {
+    earthworksMeters: EARTHWORKS_METERS,
+    tunnelGrade: RAIL_ECONOMICS.tunnelGradeShare * RAILWAY_ENGINEERING_RULES.rulingGradient,
+  };
   const iceBiomeIdx = BIOMES.indexOf('ice');
   const alpineBiomeIdx = BIOMES.indexOf('alpine');
 
@@ -630,7 +646,28 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
       const vIce = cells.biomeId[v] === iceBiomeIdx;
       if (uIce || vIce) continue;
 
-      const rawElev = Math.max(cells.elevationMeters[u]!, cells.elevationMeters[v]!);
+      if (profiled[he] !== 1) {
+        const p: GroundProfile = groundProfileOfPiece(
+          state,
+          mesh.cellLon[u]!,
+          mesh.cellLat[u]!,
+          mesh.cellLon[v]!,
+          mesh.cellLat[v]!,
+          profileOpts,
+        );
+        const put = (x: number): void => {
+          profiled[x] = 1;
+          rawSlope[x] = p.sustainedGrade;
+          climbMeters[x] = p.climbMeters;
+          highestMeters[x] = p.highestMeters;
+          tunnelMeters[x] = p.tunnelMeters;
+        };
+        put(he);
+        for (let k = mesh.cellNeighborOffsets[v]!; k < mesh.cellNeighborOffsets[v + 1]!; k++) {
+          if (mesh.cellNeighborIds[k] === u) put(k);
+        }
+      }
+      const rawElev = highestMeters[he]!;
       if (rawElev > 2800) continue;
       // 1 = standard civil pass/base-tunnel envelope (<= 2200m); 2 = emergency continental-divide saddle only
       validDry[he] = rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters ? 1 : 2;
@@ -644,13 +681,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
       );
       distMeters[he] = dist;
 
-      // Normalize horizontal run to <= 36 km so 150 km macro Voronoi cells on continental maps
-      // never disguise a 2,000m mountain wall as a gentle 1.3% grade!
-      const effectiveRun = Math.max(120, Math.min(dist, 36_000));
-      rawSlope[he] = Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) / effectiveRun;
-      if (Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!) / Math.max(1, dist) > RAILWAY_ENGINEERING_RULES.rulingGradient) {
-        steep[he] = 1;
-      }
+      if (rawSlope[he]! > RAILWAY_ENGINEERING_RULES.rulingGradient) steep[he] = 1;
 
       let elevPenalty = 1.0;
       if (rawElev <= 500) {
@@ -682,7 +713,7 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
     }
   }
 
-  return { origin, validDry, distMeters, staticMultiplier, rawSlope, steep };
+  return { origin, validDry, distMeters, staticMultiplier, rawSlope, steep, climbMeters, highestMeters, tunnelMeters };
 }
 
 interface RailSegmentMerc {
@@ -1247,7 +1278,7 @@ function findEngineeredRailPath(
     // goes round high ground rather than up and over it when the way round is not much longer.
     const under = tunnelled ? tunnel.meters[he]! : 0;
     const climb =
-      (tunnelled ? tunnel.grade * distMeters[he]! : Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!)) *
+      (tunnelled ? tunnel.grade * distMeters[he]! : heMetrics.climbMeters[he]!) *
       RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
     return (
       ((distMeters[he]! - under) * staticMultiplier[he]! * gradePenalty * curvePenalty +
@@ -2258,6 +2289,11 @@ export function railFeederTonnesFor(state: WorldState): (stationId: number, sett
   return railFeederTonnes.get(state) ?? (() => 0);
 }
 
+/** Test seam: the per-half-edge metrics the planner prices steps with, on a world with nothing barred. */
+export function halfEdgeMetricsFor(state: WorldState): HalfEdgeMetrics {
+  return precomputeHalfEdgeMetrics(state, riverThresholdFor(state));
+}
+
 /** The report of the last rail plan made for `state`, if rail was planned for it. */
 export function railPlanReportFor(state: WorldState): RailPlanReport | undefined {
   return railPlanReports.get(state);
@@ -2510,7 +2546,7 @@ function planEngineeredRailRoutes(
       const u = heMetrics.origin[he]!;
       const v = mesh.cellNeighborIds[he]!;
       const tunneller = tunnellerPolities.has(cells.polityId[u]!) || tunnellerPolities.has(cells.polityId[v]!);
-      tunnelRules.meters[he] = tunnelMetersOfStep(cells.elevationMeters[v]! - cells.elevationMeters[u]!, heMetrics.distMeters[he]!, tunnelGrade);
+      tunnelRules.meters[he] = heMetrics.tunnelMeters[he]!;
       // The mature network is planned once, with the tunnels of a mature railway age; a maturity builds an item only once its tunnels fit that maturity's cap.
       tunnelRules.capMeters[he] = tunnelCapMeters(tech.railMaturity, tunneller) * (1 + RAIL_ECONOMICS.tunnelCapTolerance);
       if (tunneller) tunnellerHalfEdge[he] = 1;
@@ -2522,12 +2558,20 @@ function planEngineeredRailRoutes(
     return he >= 0 && tunnelRules && heMetrics.steep[he] === 1 ? tunnelRules.meters[he]! : 0;
   };
   /** The underground part of a step between any two cells as the drawn line crosses it (0 with tunnels off). */
+  const tunnelMetersOfPair = new Map<number, number>();
   const tunnelMetersOfCells = (u: number, v: number): number => {
     if (!tunnelRules) return 0;
-    const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
-    const rise = cells.elevationMeters[v]! - cells.elevationMeters[u]!;
-    if (Math.abs(rise) / Math.max(1, run) <= RAILWAY_ENGINEERING_RULES.rulingGradient) return 0;
-    return tunnelMetersOfStep(rise, run, tunnelGrade);
+    const key = u * mesh.cellCount + v;
+    let meters = tunnelMetersOfPair.get(key);
+    if (meters === undefined) {
+      const p = groundProfileOfPiece(state, mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, {
+        earthworksMeters: EARTHWORKS_METERS,
+        tunnelGrade,
+      });
+      meters = p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient ? p.tunnelMeters : 0;
+      tunnelMetersOfPair.set(key, meters);
+    }
+    return meters;
   };
   const tunnelCostOfStep = (u: number, v: number): number => {
     const he = halfEdgeOf(u, v);
@@ -3530,8 +3574,7 @@ function planEngineeredRailRoutes(
     const gradePenalty = 1 + Math.pow(slope / 0.013, 2.1) + Math.pow(over / 0.007, 3.2) * 0.65;
     const d = heMetrics.distMeters[he]!;
     const under = tunnelled ? tunnelRules!.meters[he]! : 0;
-    const u = heMetrics.origin[he]!;
-    const climb = (tunnelled ? tunnelRules!.grade * d : Math.abs(cells.elevationMeters[v]! - cells.elevationMeters[u]!)) * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
+    const climb = (tunnelled ? tunnelRules!.grade * d : heMetrics.climbMeters[he]!) * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
     const snap = settlementCells.has(v) ? 0.52 : 1;
     return ((d - under) * heMetrics.staticMultiplier[he]! * gradePenalty + under * (tunnelled ? tunnelRules!.costPerMeter[he]! : 0) + climb) * snap;
   };
