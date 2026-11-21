@@ -44,8 +44,16 @@ export const SERVICE_LENGTH_RULES = {
 } as const;
 /** A line carries on from one track into another turning at most this far, degrees. */
 export const THROUGH_RUNNING_MAX_TURN_DEG = 60;
-/** How far out a line's heading is read at a junction, km (past the station throat). */
+/** How far out a line's heading is read to rank the ways on at a station, km. */
 const HEADING_SIGHT_KM = 15;
+/**
+ * How far out the way a track faces is read for whether trains can run on at a junction, km: past the
+ * station throat (spec 2026-11-20, real turning limits: the direction a joining line faces about
+ * 1–3 km out decides which way its trains can run on).
+ */
+const FACING_SIGHT_KM = 3;
+/** More than this far back from the way a track faces needs a reversal or a triangle (spec 2026-11-20, junction rule). */
+const JUNCTION_RUN_ON_MAX_TURN_DEG = 90;
 /** A chord's pairing counts this many degrees worse than the direct track's (it is the secondary way). */
 const CHORD_RANK_DEG = 15;
 /** A branch joining a line turns at most this far at the junction (a right angle: owner rulings, Kang 89° yes, Wintella 116° no). */
@@ -76,7 +84,7 @@ export function deriveRailServices(
   const otherEnd = (i: number, v: number): number => (stretches[i]!.a === v ? stretches[i]!.b : stretches[i]!.a);
 
   // ---- The tracks at each station: the way each leaves, as drawn and some way out.
-  const legsAt = new Map<number, Array<{ s: number; dir: [number, number]; far: [number, number] }>>();
+  const legsAt = new Map<number, Array<{ s: number; dir: [number, number]; far: [number, number]; facing: [number, number] }>>();
   for (let i = 0; i < stretches.length; i++) {
     const st = stretches[i]!;
     for (const at of [st.a, st.b]) {
@@ -85,6 +93,7 @@ export function deriveRailServices(
         s: i,
         dir: leavingDirection(st.route.coordinates, s.lon, s.lat, 0.5),
         far: leavingDirection(st.route.coordinates, s.lon, s.lat, HEADING_SIGHT_KM),
+        facing: leavingDirection(st.route.coordinates, s.lon, s.lat, FACING_SIGHT_KM),
       });
     }
   }
@@ -108,8 +117,15 @@ export function deriveRailServices(
   // line, never in its middle) and, at a junction, where the line runs on as the eye reads it. At a
   // station with two tracks the line goes the one way the track goes; a bend too tight there ends
   // it only where both parts are lines of their own (step 4b).
+  /** Degrees a train turns from track `e` into track `f` at `v`, on the ways the tracks face past the throat. */
+  const facingDeg = (v: number, e: number, f: number): number => {
+    const legs = legsAt.get(v)!;
+    const a = legs.find((l) => l.s === e)!.facing;
+    const b = legs.find((l) => l.s === f)!.facing;
+    return 180 - Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
+  };
   const runsOn = (v: number, e: number, f: number): boolean =>
-    e !== f && trackDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG && (legsAt.get(v)!.length < 3 || turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG);
+    e !== f && trackDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG && (legsAt.get(v)!.length < 3 || facingDeg(v, e, f) <= JUNCTION_RUN_ON_MAX_TURN_DEG);
   /** An end station: no two of its tracks carry on into each other (trains reverse there). */
   const isEndStation = (v: number): boolean => {
     const legs = legsAt.get(v)!;
@@ -121,17 +137,15 @@ export function deriveRailServices(
   const joined = (x: number, y: number): boolean => legsAt.get(x)!.some((l) => otherEnd(l.s, x) === y);
   /**
    * Whether direct track `f` out of `v` runs into its triangle's junction (a chord out of `v` passes
-   * it) where a line from `f` could only end: every way on there is one a straighter through line
-   * already takes.
+   * it) where a line from `f` could only end: no way on there at all.
    */
   const deadEndsBesideChord = (v: number, f: number): boolean => {
     if (isChord(f)) return false;
     const j = otherEnd(f, v);
     if (!legsAt.get(v)!.some((l) => isChord(l.s) && joined(j, otherEnd(l.s, v)))) return false;
-    const at = legsAt.get(j)!;
-    return !at.some(
-      (l) => l.s !== f && runsOn(j, f, l.s) && !at.some((o) => o.s !== f && o.s !== l.s && runsOn(j, l.s, o.s) && turnDeg(j, l.s, o.s) < turnDeg(j, f, l.s)),
-    );
+    // Lines share track (standing owner rule; spec 2026-11-20): a way on that a straighter line also
+    // takes is still a way on, so the line runs through its junction rather than round the chord.
+    return !legsAt.get(j)!.some((l) => l.s !== f && runsOn(j, f, l.s));
   };
   /** Chord `c` out of `v` is the way on: the direct track beside it dead-ends at the junction. */
   const chordIsWayOn = (v: number, c: number): boolean =>
@@ -585,6 +599,53 @@ export function deriveRailServices(
       if (reached && (!best || ext.stations.length < best.stations.length)) best = ext;
     }
     services.push(best ?? line);
+  }
+
+  // ---- 6b. Lines share track (standing owner rule; spec 2026-11-20, Chaoxian): a line that ends at a
+  // junction where its track runs on smoothly (within the limit on the drawn track and on the line's
+  // heading some way out) does not stop one station short: its trains run on along that track, on
+  // whatever line already uses it, to the next hub, within the length caps.
+  for (const line of services) {
+    for (const side of [0, 1] as const) {
+      const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
+      const e = side === 1 ? line.stretches[line.stretches.length - 1]! : line.stretches[0]!;
+      if (legsAt.get(v)!.length < 3) continue;
+      const onto = legsAt
+        .get(v)!
+        .map((l) => l.s)
+        .filter((f) => f !== e && !line.stretches.includes(f) && !isChord(f) && runsOn(v, e, f))
+        .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)[0];
+      if (onto === undefined) continue;
+      const addS: number[] = [];
+      const addV: number[] = [];
+      let s = onto;
+      let at = v;
+      let reached = false;
+      while (s >= 0 && !line.stretches.includes(s) && !addS.includes(s)) {
+        const nextAt = otherEnd(s, at);
+        if (line.stations.includes(nextAt) || addV.includes(nextAt)) break;
+        if (new Set(line.stations).size + addV.length + 1 > SERVICE_LENGTH_RULES.maxStations) break;
+        addS.push(s);
+        addV.push(nextAt);
+        const cur = s;
+        at = nextAt;
+        if (hubs.has(at) || legsAt.get(at)!.length !== 2) {
+          reached = true;
+          break;
+        }
+        // Through a plain station the track carries on into its one other track, where trains run on.
+        const other = legsAt.get(at)!.map((l) => l.s).find((f) => f !== cur);
+        s = other !== undefined && trackDeg(at, cur, other) <= THROUGH_RUNNING_MAX_TURN_DEG ? other : -1;
+      }
+      if (!reached) continue;
+      if (side === 1) {
+        line.stretches.push(...addS);
+        line.stations.push(...addV);
+      } else {
+        line.stretches.unshift(...[...addS].reverse());
+        line.stations.unshift(...[...addV].reverse());
+      }
+    }
   }
 
   // No short line all of whose stations a line of the minimum serves already: the other side of a

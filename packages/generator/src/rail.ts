@@ -28,8 +28,8 @@ import {
   tunnelCostFactor,
 } from './rail-economics.js';
 import { collectSettlementHinterland, computeDryLandComponents, riverThresholdFor } from './road-graph.js';
-import type { Point2D } from './spline.js';
 import { groundProfileOfPiece, type GroundProfile } from './rail-ground.js';
+import { layStretch, type LayRules } from './rail-lay.js';
 import { groundElevationAt } from './terrain-ground.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -329,25 +329,6 @@ function unitVec(dx: number, dy: number): [number, number] {
   return len > 1e-12 ? [dx / len, dy / len] : [1, 0];
 }
 
-function deflectionDeg3(
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-): number {
-  const v1x = bx - ax;
-  const v1y = by - ay;
-  const v2x = cx - bx;
-  const v2y = cy - by;
-  const l1 = Math.hypot(v1x, v1y);
-  const l2 = Math.hypot(v2x, v2y);
-  if (l1 < 1e-11 || l2 < 1e-11) return 0;
-  const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
-  return detAcos(cos) / DEG_TO_RAD;
-}
-
 function mercPointDryCell(
   state: WorldState,
   mx: number,
@@ -449,50 +430,6 @@ function mercSegmentStaysDryLand(
     }
   }
   return segmentKeepsToGround(ax, ay, bx, by, state);
-}
-
-/**
- * Whether a drawn line (Mercator points) climbs faster than the ruling gradient anywhere on the
- * ground the map shows, earthworks allowed, over stretches of 2 km or more outside its tunnels (steps
- * of its cells that need one; their ground is not the track's).
- */
-function drawnTooSteep(state: WorldState, pts: ReadonlyArray<MercPoint>, cellsOfLine: ReadonlyArray<number>, tunnelMetersOfCells: (u: number, v: number) => number): boolean {
-  const tunnelCells = new Set<number>();
-  for (let i = 1; i < cellsOfLine.length; i++) {
-    if (tunnelMetersOfCells(cellsOfLine[i - 1]!, cellsOfLine[i]!) > 0) tunnelCells.add(cellsOfLine[i - 1]!).add(cellsOfLine[i]!);
-  }
-  const R = state.meta.planetRadiusMeters;
-  const h: number[] = [];
-  const at: number[] = [];
-  const skip: boolean[] = [];
-  let prevLL: [number, number] | null = null;
-  let hint = cellsOfLine[0] ?? 0;
-  for (const p of pts) {
-    const [lon, lat] = mercatorNormalizedToLonLat(p.x, p.y);
-    hint = findNearestCell(state.mesh, Math.fround(lon), Math.fround(lat), hint);
-    // Every km or so along the line.
-    const steps = prevLL ? Math.max(1, Math.ceil(haversineMeters(prevLL[0], prevLL[1], lon, lat, R) / 1000)) : 1;
-    for (let k = 1; k <= steps; k++) {
-      const t = k / steps;
-      const x = prevLL ? prevLL[0] + (lon - prevLL[0]) * t : lon;
-      const y = prevLL ? prevLL[1] + (lat - prevLL[1]) * t : lat;
-      at.push(at.length ? at[at.length - 1]! + (prevLL ? haversineMeters(prevLL[0], prevLL[1], lon, lat, R) / steps : 0) : 0);
-      h.push(Math.max(0, groundElevationAt(state, x, y)));
-      skip.push(tunnelCells.has(hint));
-    }
-    prevLL = [lon, lat];
-  }
-  for (let i = 0; i < h.length; i++) {
-    if (skip[i]) continue;
-    for (let j = i + 1; j < h.length; j++) {
-      if (skip[j]) break;
-      const run = at[j]! - at[i]!;
-      if (run < 2000) continue;
-      if (run > 30_000) break;
-      if (Math.max(0, Math.abs(h[j]! - h[i]!) - 2 * EARTHWORKS_METERS) / run > RAILWAY_ENGINEERING_RULES.rulingGradient) return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -603,7 +540,15 @@ function segmentsProperlyCross2D(
 
 export interface HalfEdgeMetrics {
   origin: Int32Array;
+  /**
+   * Filled for a half-edge the first time `ensure` is asked for it (profiling every step of the world
+   * on the ground up front costs more than the whole plan): read the other arrays only after `ensure`.
+   */
   validDry: Uint8Array;
+  /** Fills the half-edge's metrics if not yet done and returns its `validDry` code (0 = not buildable). */
+  ensure: (he: number) => number;
+  /** Called once for each buildable half-edge as it is filled (the planner's tunnel rules hang off it). */
+  onFill: ((he: number) => void) | null;
   distMeters: Float32Array;
   staticMultiplier: Float32Array;
   /** The steepest sustained grade of the ground along the step (see `groundProfileOfPiece`). */
@@ -675,6 +620,63 @@ export function stepStaticMultiplier(state: WorldState, u: number, v: number, ri
   );
 }
 
+/**
+ * Ground profile of the way a line crosses from cell `u` into cell `v`, kept for the world (the ground
+ * never changes while rail is planned). The line is laid freely through the cells (rail-lay.ts), so a
+ * step is priced on the best way across the cells' shared edge: the straight piece between the centres,
+ * or a piece from `u`'s centre to a point on the edge and on to `v`'s centre, whichever is cheapest on
+ * the ground. A hill standing on the line between the centres does not make the step steep when the
+ * line can pass beside it inside the same two cells.
+ */
+const halfEdgeProfiles = new WeakMap<WorldState, Map<number, GroundProfile>>();
+/** Points along the shared edge a step may cross at, as shares of the edge (the laying search's own points include them). */
+const STEP_CROSSINGS = [0.22, 0.5, 0.78];
+function stepRank(p: GroundProfile): number {
+  const steep = p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient;
+  const open = p.lengthMeters * elevationPenaltyOf(p.highestMeters) * stage1GradePenalty(Math.min(p.sustainedGrade, RAILWAY_ENGINEERING_RULES.rulingGradient), RAILWAY_ENGINEERING_RULES.steepGradeOnset) + p.climbMeters * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
+  return steep ? 1e15 + p.tunnelMeters * 1e6 + open : open;
+}
+function halfEdgeProfile(state: WorldState, _he: number, cu: number, cv: number): GroundProfile {
+  let m = halfEdgeProfiles.get(state);
+  if (!m) halfEdgeProfiles.set(state, (m = new Map()));
+  // The same either way along the step: kept once per pair of cells, read from the lower cell.
+  const u = Math.min(cu, cv);
+  const v = Math.max(cu, cv);
+  const key = u * state.mesh.cellCount + v;
+  let p = m.get(key);
+  if (p === undefined) {
+    const { mesh } = state;
+    const lu = mesh.cellLon[u]!;
+    const au = mesh.cellLat[u]!;
+    const lv = mesh.cellLon[v]!;
+    const av = mesh.cellLat[v]!;
+    p = groundProfileOfPiece(state, lu, au, lv, av, GROUND_PROFILE_OPTS);
+    const rise = Math.abs(groundElevationAt(state, lv, av) - groundElevationAt(state, lu, au));
+    const edge = p.sustainedGrade > RAILWAY_ENGINEERING_RULES.steepGradeOnset || p.climbMeters > 1.5 * rise + 2 * EARTHWORKS_METERS ? getSharedVoronoiEdge(mesh, u, v) : null;
+    if (edge) {
+      let best = stepRank(p);
+      for (const t of STEP_CROSSINGS) {
+        const gx = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * t;
+        const gy = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * t;
+        const a = groundProfileOfPiece(state, lu, au, gx, gy, GROUND_PROFILE_OPTS);
+        const b = groundProfileOfPiece(state, gx, gy, lv, av, GROUND_PROFILE_OPTS);
+        // A tunnel at the crossing is one tunnel through both halves.
+        const both: GroundProfile = {
+          lengthMeters: a.lengthMeters + b.lengthMeters,
+          climbMeters: a.climbMeters + b.climbMeters,
+          sustainedGrade: Math.max(a.sustainedGrade, b.sustainedGrade),
+          highestMeters: Math.max(a.highestMeters, b.highestMeters),
+          tunnelMeters: a.tunnelMeters + b.tunnelMeters,
+        };
+        const r = stepRank(both);
+        if (r < best) (best = r), (p = both);
+      }
+    }
+    m.set(key, p);
+  }
+  return p;
+}
+
 function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, barred: ReadonlySet<number> = new Set()): HalfEdgeMetrics {
   const { meta, mesh, cells } = state;
   const total = mesh.cellNeighborIds.length;
@@ -687,68 +689,41 @@ function precomputeHalfEdgeMetrics(state: WorldState, riverThreshold: number, ba
   const climbMeters = new Float32Array(total);
   const highestMeters = new Float32Array(total);
   const tunnelMeters = new Float32Array(total);
-  // Climb, highest ground and tunnel metres are the same either way along a piece; the twin takes the profile.
-  const profiled = new Uint8Array(total);
   const iceBiomeIdx = BIOMES.indexOf('ice');
 
+  const filled = new Uint8Array(total);
   for (let u = 0; u < mesh.cellCount; u++) {
-    const uDry = isDryLandCell(state, u);
-    const s = mesh.cellNeighborOffsets[u]!;
-    const e = mesh.cellNeighborOffsets[u + 1]!;
-    for (let he = s; he < e; he++) {
-      origin[he] = u;
-      const v = mesh.cellNeighborIds[he]!;
-      if (!uDry || !isDryLandCell(state, v)) continue;
-      if (!getSharedVoronoiEdge(mesh, u, v)) continue;
-      // A step the drawn line could not keep within the ruling grade on the ground (see generateEngineeredRailRoutes).
-      if (barred.has(he)) continue;
-
-      const uIce = cells.biomeId[u] === iceBiomeIdx;
-      const vIce = cells.biomeId[v] === iceBiomeIdx;
-      if (uIce || vIce) continue;
-
-      if (profiled[he] !== 1) {
-        const p: GroundProfile = groundProfileOfPiece(
-          state,
-          mesh.cellLon[u]!,
-          mesh.cellLat[u]!,
-          mesh.cellLon[v]!,
-          mesh.cellLat[v]!,
-          GROUND_PROFILE_OPTS,
-        );
-        const put = (x: number): void => {
-          profiled[x] = 1;
-          rawSlope[x] = p.sustainedGrade;
-          climbMeters[x] = p.climbMeters;
-          highestMeters[x] = p.highestMeters;
-          tunnelMeters[x] = p.tunnelMeters;
-        };
-        put(he);
-        for (let k = mesh.cellNeighborOffsets[v]!; k < mesh.cellNeighborOffsets[v + 1]!; k++) {
-          if (mesh.cellNeighborIds[k] === u) put(k);
-        }
-      }
-      const rawElev = highestMeters[he]!;
-      if (rawElev > RAIL_HEIGHT_CUTOFF_METERS) continue;
-      // 1 = standard civil pass/base-tunnel envelope (<= 2200m); 2 = emergency continental-divide saddle only
-      validDry[he] = rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters ? 1 : 2;
-
-      const dist = haversineMeters(
-        mesh.cellLon[u]!,
-        mesh.cellLat[u]!,
-        mesh.cellLon[v]!,
-        mesh.cellLat[v]!,
-        meta.planetRadiusMeters,
-      );
-      distMeters[he] = dist;
-
-      if (rawSlope[he]! > RAILWAY_ENGINEERING_RULES.rulingGradient) steep[he] = 1;
-
-      staticMultiplier[he] = stepStaticMultiplier(state, u, v, riverThreshold, elevationPenaltyOf(rawElev));
-    }
+    for (let he = mesh.cellNeighborOffsets[u]!; he < mesh.cellNeighborOffsets[u + 1]!; he++) origin[he] = u;
   }
-
-  return { origin, validDry, distMeters, staticMultiplier, rawSlope, steep, climbMeters, highestMeters, tunnelMeters };
+  const metrics: HalfEdgeMetrics = { origin, validDry, distMeters, staticMultiplier, rawSlope, steep, climbMeters, highestMeters, tunnelMeters, ensure: () => 0, onFill: null };
+  metrics.ensure = (he: number): number => {
+    if (filled[he] === 1) return validDry[he]!;
+    filled[he] = 1;
+    const u = origin[he]!;
+    const v = mesh.cellNeighborIds[he]!;
+    if (!isDryLandCell(state, u) || !isDryLandCell(state, v)) return 0;
+    if (!getSharedVoronoiEdge(mesh, u, v)) return 0;
+    // A step the drawn line could not keep within the ruling grade on the ground (see generateEngineeredRailRoutes).
+    if (barred.has(he)) return 0;
+    if (cells.biomeId[u] === iceBiomeIdx || cells.biomeId[v] === iceBiomeIdx) return 0;
+    const p: GroundProfile = halfEdgeProfile(state, he, u, v);
+    rawSlope[he] = p.sustainedGrade;
+    climbMeters[he] = p.climbMeters;
+    highestMeters[he] = p.highestMeters;
+    tunnelMeters[he] = p.tunnelMeters;
+    const rawElev = p.highestMeters;
+    if (rawElev > RAIL_HEIGHT_CUTOFF_METERS) return 0;
+    // 1 = standard civil pass/base-tunnel envelope (<= 2200m); 2 = emergency continental-divide saddle only
+    validDry[he] = rawElev <= RAILWAY_ENGINEERING_RULES.maxBaseTunnelElevMeters ? 1 : 2;
+    const dist = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters);
+    // The step is as long as the way it crosses (never shorter than the straight piece).
+    distMeters[he] = Math.max(dist, p.lengthMeters);
+    if (p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient) steep[he] = 1;
+    staticMultiplier[he] = stepStaticMultiplier(state, u, v, riverThreshold, elevationPenaltyOf(rawElev));
+    metrics.onFill?.(he);
+    return validDry[he]!;
+  };
+  return metrics;
 }
 
 interface RailSegmentMerc {
@@ -1203,7 +1178,7 @@ function findEngineeredRailPath(
   activeScratch.gen++;
   const gen = activeScratch.gen;
   const { gScore, cameFrom, closed, stamp } = activeScratch;
-  const { origin, validDry, distMeters, staticMultiplier, rawSlope } = heMetrics;
+  const { origin, distMeters, staticMultiplier, rawSlope } = heMetrics;
   const maxValidCode = relaxedTurnPass && allowEmergencyDivide ? 2 : 1;
 
   const open = new MinHeap();
@@ -1327,7 +1302,7 @@ function findEngineeredRailPath(
   const s0 = mesh.cellNeighborOffsets[startCell]!;
   const e0 = mesh.cellNeighborOffsets[startCell + 1]!;
   for (let he = s0; he < e0; he++) {
-    const vd = validDry[he]!;
+    const vd = heMetrics.ensure(he);
     if (vd === 0 || vd > maxValidCode) continue;
     const nb = mesh.cellNeighborIds[he]!;
     if (blockedCell?.[nb] === 1) continue;
@@ -1409,7 +1384,7 @@ function findEngineeredRailPath(
     const s = mesh.cellNeighborOffsets[cur]!;
     const e = mesh.cellNeighborOffsets[cur + 1]!;
     for (let heOut = s; heOut < e; heOut++) {
-      const vdOut = validDry[heOut]!;
+      const vdOut = heMetrics.ensure(heOut);
       if (vdOut === 0 || vdOut > maxValidCode) continue;
       const nb = mesh.cellNeighborIds[heOut]!;
       if (nb === prev) continue;
@@ -1502,677 +1477,6 @@ function findEngineeredRailPath(
     return findEngineeredRailPath(state, heMetrics, startCell, goalCell, railState, settlementCells, opts, true);
   }
   return null;
-}
-
-interface MercPoint {
-  x: number;
-  y: number;
-  hintCell: number;
-}
-
-interface CurveSeg {
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
-}
-
-const CURVE_GRID_SIZE = 128;
-
-class CurveSegSpatialGrid {
-  private readonly buckets: number[][];
-  private readonly minNx: number;
-  private readonly minNy: number;
-  private readonly invSpanNx: number;
-  private readonly invSpanNy: number;
-  private seenTick = new Int32Array(512);
-  private checkTick = 0;
-
-  constructor(private readonly state: WorldState, private readonly segs: CurveSeg[]) {
-    this.buckets = Array.from({ length: CURVE_GRID_SIZE * CURVE_GRID_SIZE }, () => []);
-    const { bounds } = state.meta;
-    const [nx0, ny0] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
-    const [nx1, ny1] = lonLatToMercatorNormalized(bounds.maxLon, bounds.maxLat);
-    this.minNx = Math.min(nx0, nx1);
-    this.minNy = Math.min(ny0, ny1);
-    this.invSpanNx = CURVE_GRID_SIZE / Math.max(1e-6, Math.abs(nx1 - nx0));
-    this.invSpanNy = CURVE_GRID_SIZE / Math.max(1e-6, Math.abs(ny1 - ny0));
-  }
-
-  private bucketX(nx: number): number {
-    const bx = Math.floor((nx - this.minNx) * this.invSpanNx);
-    return bx < 0 ? 0 : bx >= CURVE_GRID_SIZE ? CURVE_GRID_SIZE - 1 : bx;
-  }
-
-  private bucketY(ny: number): number {
-    const by = Math.floor((ny - this.minNy) * this.invSpanNy);
-    return by < 0 ? 0 : by >= CURVE_GRID_SIZE ? CURVE_GRID_SIZE - 1 : by;
-  }
-
-  indexSegment(segIdx: number): void {
-    const s = this.segs[segIdx]!;
-    if (segIdx >= this.seenTick.length) {
-      const next = new Int32Array(this.seenTick.length * 2);
-      next.set(this.seenTick);
-      this.seenTick = next;
-    }
-    const x0 = this.bucketX(s.ax < s.bx ? s.ax : s.bx);
-    const x1 = this.bucketX(s.ax > s.bx ? s.ax : s.bx);
-    const y0 = this.bucketY(s.ay < s.by ? s.ay : s.by);
-    const y1 = this.bucketY(s.ay > s.by ? s.ay : s.by);
-    for (let by = y0; by <= y1; by++) {
-      const rowOffset = by * CURVE_GRID_SIZE;
-      for (let bx = x0; bx <= x1; bx++) {
-        this.buckets[rowOffset + bx]!.push(segIdx);
-      }
-    }
-  }
-
-  crosses(ax: number, ay: number, bx: number, by: number): boolean {
-    const x0 = this.bucketX(ax < bx ? ax : bx);
-    const x1 = this.bucketX(ax > bx ? ax : bx);
-    const y0 = this.bucketY(ay < by ? ay : by);
-    const y1 = this.bucketY(ay > by ? ay : by);
-    const tick = ++this.checkTick;
-    for (let byCell = y0; byCell <= y1; byCell++) {
-      const rowOffset = byCell * CURVE_GRID_SIZE;
-      for (let bxCell = x0; bxCell <= x1; bxCell++) {
-        const bucket = this.buckets[rowOffset + bxCell]!;
-        for (let i = 0; i < bucket.length; i++) {
-          const segIdx = bucket[i]!;
-          if (this.seenTick[segIdx] === tick) continue;
-          this.seenTick[segIdx] = tick;
-          const s = this.segs[segIdx]!;
-          if (segmentsProperlyCross2D(ax, ay, bx, by, s.ax, s.ay, s.bx, s.by)) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-}
-
-const curveSegGridMap = new WeakMap<ReadonlyArray<CurveSeg>, CurveSegSpatialGrid>();
-
-function crossesBuiltCurves(
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  built: ReadonlyArray<CurveSeg>,
-): boolean {
-  const grid = curveSegGridMap.get(built);
-  if (grid) {
-    return grid.crosses(ax, ay, bx, by);
-  }
-  for (let i = 0; i < built.length; i++) {
-    const s = built[i]!;
-    if (segmentsProperlyCross2D(ax, ay, bx, by, s.ax, s.ay, s.bx, s.by)) return true;
-  }
-  return false;
-}
-
-function appendCurveSegs(pts: ReadonlyArray<MercPoint>, out: CurveSeg[]): void {
-  const grid = curveSegGridMap.get(out);
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, ay] = snapMercToFloat32(pts[i]!.x, pts[i]!.y);
-    const [bx, by] = snapMercToFloat32(pts[i + 1]!.x, pts[i + 1]!.y);
-    if (Math.hypot(bx - ax, by - ay) < 1e-9) continue;
-    const idx = out.length;
-    out.push({ ax, ay, bx, by });
-    grid?.indexSegment(idx);
-  }
-}
-
-function dryLandChaikinSmooth(
-  state: WorldState,
-  anchors: ReadonlyArray<MercPoint>,
-  passes: number = 4,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
-): MercPoint[] {
-  if (anchors.length <= 2) return anchors.map((p) => ({ ...p }));
-  let cur: MercPoint[] = anchors.map((p) => ({ ...p }));
-
-  for (let pass = 0; pass < passes; pass++) {
-    const m = cur.length;
-    if (m <= 2) break;
-
-    const alphaAtVertex = new Float64Array(m).fill(0.25);
-    const cellR = new Int32Array(m).fill(-1);
-    const cellQ = new Int32Array(m).fill(-1);
-
-    for (let i = 1; i < m - 1; i++) {
-      const prev = cur[i - 1]!;
-      const mid = cur[i]!;
-      const next = cur[i + 1]!;
-      let chosenAlpha = 0;
-      let chosenCR = mid.hintCell;
-      let chosenCQ = mid.hintCell;
-
-      for (const candAlpha of [0.25, 0.17, 0.11, 0.06, 0.03, 0.015, 0.007, 0.003]) {
-        const rx = mid.x + (prev.x - mid.x) * candAlpha;
-        const ry = mid.y + (prev.y - mid.y) * candAlpha;
-        const qx = mid.x + (next.x - mid.x) * candAlpha;
-        const qy = mid.y + (next.y - mid.y) * candAlpha;
-        const cR = mercPointDryCell(state, rx, ry, mid.hintCell);
-        const cQ = mercPointDryCell(state, qx, qy, mid.hintCell);
-        if (
-          cR >= 0 &&
-          cQ >= 0 &&
-          !crossesBuiltCurves(rx, ry, qx, qy, builtSegs) &&
-          mercSegmentStaysDryLand(state, rx, ry, qx, qy, cR, 12)
-        ) {
-          chosenAlpha = candAlpha;
-          chosenCR = cR;
-          chosenCQ = cQ;
-          break;
-        }
-      }
-      if (chosenAlpha === 0) {
-        for (const fbAlpha of [0.02, 0.01, 0.005]) {
-          const rx = mid.x + (prev.x - mid.x) * fbAlpha;
-          const ry = mid.y + (prev.y - mid.y) * fbAlpha;
-          const qx = mid.x + (next.x - mid.x) * fbAlpha;
-          const qy = mid.y + (next.y - mid.y) * fbAlpha;
-          if (!crossesBuiltCurves(rx, ry, qx, qy, builtSegs)) {
-            chosenAlpha = fbAlpha;
-            break;
-          }
-        }
-      }
-      alphaAtVertex[i] = chosenAlpha;
-      cellR[i] = chosenCR;
-      cellQ[i] = chosenCQ;
-    }
-
-    const nextPts: MercPoint[] = [{ ...cur[0]! }];
-    for (let i = 0; i < m - 1; i++) {
-      const p0 = cur[i]!;
-      const p1 = cur[i + 1]!;
-      if (i > 0) {
-        const a0 = alphaAtVertex[i]!;
-        if (a0 > 0) {
-          nextPts.push({
-            x: p0.x + (p1.x - p0.x) * a0,
-            y: p0.y + (p1.y - p0.y) * a0,
-            hintCell: cellQ[i]! >= 0 ? cellQ[i]! : p0.hintCell,
-          });
-        } else {
-          nextPts.push({ ...p0 });
-        }
-      }
-      if (i < m - 2) {
-        const a1 = alphaAtVertex[i + 1]!;
-        if (a1 > 0) {
-          nextPts.push({
-            x: p1.x + (p0.x - p1.x) * a1,
-            y: p1.y + (p0.y - p1.y) * a1,
-            hintCell: cellR[i + 1]! >= 0 ? cellR[i + 1]! : p1.hintCell,
-          });
-        }
-      }
-    }
-    nextPts.push({ ...cur[m - 1]! });
-    cur = nextPts;
-  }
-
-  return cur;
-}
-
-const MIN_MERC_STEP = 1.5e-6;
-
-function snapMercToFloat32(mx: number, my: number): [number, number] {
-  const [lon, lat] = mercatorNormalizedToLonLat(mx, my);
-  return lonLatToMercatorNormalized(Math.fround(lon), Math.fround(lat));
-}
-
-function pruneFloat32MicroStepsMercator(
-  state: WorldState,
-  pts: ReadonlyArray<MercPoint>,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
-): MercPoint[] {
-  if (pts.length <= 6) return pts.slice();
-  const working = pts.slice();
-  const snapped = working.map((p) => snapMercToFloat32(p.x, p.y));
-  const blocked = new Set<number>();
-  while (working.length > 6) {
-    let bestIdx = -1;
-    let bestScore = Infinity;
-    for (let i = 1; i < working.length - 1; i++) {
-      if (blocked.has(i)) continue;
-      const prev = snapped[i - 1]!;
-      const curr = snapped[i]!;
-      const next = snapped[i + 1]!;
-      const dPrev = Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
-      const dNext = Math.hypot(next[0] - curr[0], next[1] - curr[1]);
-      const minAdj = Math.min(dPrev, dNext);
-      if (minAdj >= MIN_MERC_STEP) continue;
-      const dBridge = Math.hypot(next[0] - prev[0], next[1] - prev[1]);
-      if (dBridge > MIN_MERC_STEP * 8) continue;
-
-      // Ensure collapsing `curr` never sharpens an adjacent Float32 vertex angle above 12°
-      if (i >= 2) {
-        const p2 = snapped[i - 2]!;
-        if (deflectionDeg3(p2[0], p2[1], prev[0], prev[1], next[0], next[1]) > 12.0) continue;
-      }
-      if (i <= working.length - 3) {
-        const n2 = snapped[i + 2]!;
-        if (deflectionDeg3(prev[0], prev[1], next[0], next[1], n2[0], n2[1]) > 12.0) continue;
-      }
-      if (minAdj < bestScore) {
-        bestScore = minAdj;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx < 0) break;
-    const a = working[bestIdx - 1]!;
-    const b = working[bestIdx + 1]!;
-    if (
-      crossesBuiltCurves(a.x, a.y, b.x, b.y, builtSegs) ||
-      !mercSegmentStaysDryLand(state, a.x, a.y, b.x, b.y, a.hintCell, 6)
-    ) {
-      blocked.add(bestIdx);
-      continue;
-    }
-    working.splice(bestIdx, 1);
-    snapped.splice(bestIdx, 1);
-    blocked.clear();
-  }
-  return working;
-}
-
-function roundResidualCornersMercator(
-  state: WorldState,
-  pts: ReadonlyArray<MercPoint>,
-  maxAllowedDeg: number = 9.8,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
-): MercPoint[] {
-  let smoothed = pts.slice();
-  for (let pass = 0; pass < 10; pass++) {
-    let hadSharp = false;
-    const refined: MercPoint[] = [smoothed[0]!];
-    for (let i = 1; i < smoothed.length - 1; i++) {
-      const prevRef = refined[refined.length - 1]!;
-      const a = smoothed[i - 1]!;
-      const b = smoothed[i]!;
-      const c = smoothed[i + 1]!;
-      const deflDeg = deflectionDeg3(prevRef.x, prevRef.y, b.x, b.y, c.x, c.y);
-      if (deflDeg > maxAllowedDeg) {
-        let rounded = false;
-        for (const alpha of [0.32, 0.24, 0.17, 0.11, 0.07, 0.04, 0.02, 0.008]) {
-          const [q1x, q1y] = snapMercToFloat32(
-            b.x + (a.x - b.x) * alpha,
-            b.y + (a.y - b.y) * alpha,
-          );
-          const [q2x, q2y] = snapMercToFloat32(
-            b.x + (c.x - b.x) * alpha,
-            b.y + (c.y - b.y) * alpha,
-          );
-          const [prevSx, prevSy] = snapMercToFloat32(prevRef.x, prevRef.y);
-          const [csx, csy] = snapMercToFloat32(c.x, c.y);
-          const c1 = mercPointDryCell(state, q1x, q1y, b.hintCell);
-          const c2 = mercPointDryCell(state, q2x, q2y, b.hintCell);
-          if (
-            c1 >= 0 &&
-            c2 >= 0 &&
-            !crossesBuiltCurves(prevSx, prevSy, q1x, q1y, builtSegs) &&
-            !crossesBuiltCurves(q1x, q1y, q2x, q2y, builtSegs) &&
-            !crossesBuiltCurves(q2x, q2y, csx, csy, builtSegs) &&
-            mercSegmentStaysDryLand(state, q1x, q1y, q2x, q2y, c1, 8)
-          ) {
-            refined.push(
-              { x: q1x, y: q1y, hintCell: c1 },
-              { x: q2x, y: q2y, hintCell: c2 },
-            );
-            rounded = true;
-            hadSharp = true;
-            break;
-          }
-        }
-        if (!rounded) {
-          refined.push(b);
-        }
-      } else {
-        refined.push(b);
-      }
-    }
-    refined.push(smoothed[smoothed.length - 1]!);
-    smoothed = refined;
-    if (!hadSharp) break;
-  }
-  return pruneFloat32MicroStepsMercator(state, smoothed, builtSegs);
-}
-
-/**
- * `raw` with its points moved onto straight runs: a run is kept straight between two points while
- * every point between lies within 0.8 of a step of it and the run stays on dry land and clear of
- * `builtSegs`; the points between are spaced evenly along it, so later smoothing leaves it straight.
- */
-function straightRuns(state: WorldState, raw: ReadonlyArray<MercPoint>, builtSegs: ReadonlyArray<CurveSeg>): MercPoint[] {
-  const n = raw.length;
-  if (n < 3) return raw.slice();
-  let step = 0;
-  for (let i = 1; i < n; i++) step += Math.hypot(raw[i]!.x - raw[i - 1]!.x, raw[i]!.y - raw[i - 1]!.y);
-  step /= n - 1;
-  // A straight run of cells strays up to about one cell's half-width either side of the line.
-  const tol = 0.8 * step;
-  const keep = new Uint8Array(n);
-  keep[0] = 1;
-  keep[n - 1] = 1;
-  const stack: Array<[number, number]> = [[0, n - 1]];
-  while (stack.length > 0) {
-    const [lo, hi] = stack.pop()!;
-    if (hi <= lo + 1) continue;
-    const a = raw[lo]!;
-    const b = raw[hi]!;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy);
-    let worst = -1;
-    let worstOff = -1;
-    for (let k = lo + 1; k < hi; k++) {
-      const p = raw[k]!;
-      const off = len > 1e-15 ? Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len : Math.hypot(p.x - a.x, p.y - a.y);
-      if (off > worstOff) (worstOff = off), (worst = k);
-    }
-    const open =
-      worstOff <= tol &&
-      mercSegmentStaysDryLand(state, a.x, a.y, b.x, b.y, a.hintCell, Math.max(10, 4 * (hi - lo))) &&
-      !crossesBuiltCurves(a.x, a.y, b.x, b.y, builtSegs);
-    if (open) continue;
-    keep[worst] = 1;
-    stack.push([lo, worst], [worst, hi]);
-  }
-  const out: MercPoint[] = [];
-  let prev = 0;
-  for (let i = 0; i < n; i++) {
-    if (!keep[i]) continue;
-    if (i > 0) {
-      const a = raw[prev]!;
-      const b = raw[i]!;
-      const m = i - prev;
-      for (let t = 1; t < m; t++) out.push({ x: a.x + ((b.x - a.x) * t) / m, y: a.y + ((b.y - a.y) * t) / m, hintCell: raw[prev + t]!.hintCell });
-    }
-    out.push(raw[i]!);
-    prev = i;
-  }
-  return out;
-}
-
-function buildSmoothChainMercator(
-  state: WorldState,
-  cellChain: ReadonlyArray<number>,
-  nodeNx: Float64Array,
-  nodeNy: Float64Array,
-  startTangent: [number, number] | null,
-  endTangent: [number, number] | null,
-  builtSegs: ReadonlyArray<CurveSeg> = [],
-  startHandleSpan: number = Infinity,
-  endHandleSpan: number = Infinity,
-  /** Follow the planned cells closely (the drawn line climbed too steeply): no straight runs and one rounding pass. */
-  close: 0 | 1 = 0,
-): MercPoint[] {
-  const { mesh } = state;
-  const raw: MercPoint[] = [];
-
-  for (let i = 0; i < cellChain.length; i++) {
-    const c = cellChain[i]!;
-    const pCurr: MercPoint = { x: nodeNx[c]!, y: nodeNy[c]!, hintCell: c };
-    if (i > 0) {
-      const prev = raw[raw.length - 1]!;
-      if (
-        !mercSegmentStaysDryLand(state, prev.x, prev.y, pCurr.x, pCurr.y, prev.hintCell, 12) ||
-        crossesBuiltCurves(prev.x, prev.y, pCurr.x, pCurr.y, builtSegs)
-      ) {
-        const edge = getSharedVoronoiEdge(mesh, cellChain[i - 1]!, c);
-        if (edge) {
-          for (const alpha of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
-            const ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
-            const ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
-            const [mx, my] = lonLatToMercatorNormalized(ex, ey);
-            const cMid = mercPointDryCell(state, mx, my, prev.hintCell);
-            if (
-              cMid >= 0 &&
-              !crossesBuiltCurves(prev.x, prev.y, mx, my, builtSegs) &&
-              !crossesBuiltCurves(mx, my, pCurr.x, pCurr.y, builtSegs) &&
-              mercSegmentStaysDryLand(state, prev.x, prev.y, mx, my, prev.hintCell, 10) &&
-              mercSegmentStaysDryLand(state, mx, my, pCurr.x, pCurr.y, c, 10)
-            ) {
-              raw.push({ x: mx, y: my, hintCell: cMid });
-              break;
-            }
-          }
-        }
-      }
-    }
-    raw.push(pCurr);
-  }
-
-  // Rail runs straight (owner, 2026-11-19): the cells' zigzag is drawn as straight runs between the
-  // points where the line really turns, wherever the straight run stays on dry land and clear of
-  // built track; the smoothing that follows then only rounds those turns.
-  if (close === 0) {
-    const straight = straightRuns(state, raw, builtSegs);
-    raw.length = 0;
-    raw.push(...straight);
-  }
-  for (let pass = 0; pass < (close > 0 ? 0 : 3); pass++) {
-    for (let i = 1; i < raw.length - 1; i++) {
-      const prev = raw[i - 1]!;
-      const curr = raw[i]!;
-      const next = raw[i + 1]!;
-      const rx = curr.x * 0.44 + (prev.x + next.x) * 0.28;
-      const ry = curr.y * 0.44 + (prev.y + next.y) * 0.28;
-      const cR = mercPointDryCell(state, rx, ry, curr.hintCell);
-      if (
-        cR >= 0 &&
-        !crossesBuiltCurves(prev.x, prev.y, rx, ry, builtSegs) &&
-        !crossesBuiltCurves(rx, ry, next.x, next.y, builtSegs) &&
-        mercSegmentStaysDryLand(state, prev.x, prev.y, rx, ry, prev.hintCell, 10) &&
-        mercSegmentStaysDryLand(state, rx, ry, next.x, next.y, cR, 10)
-      ) {
-        curr.x = rx;
-        curr.y = ry;
-        curr.hintCell = cR;
-      }
-    }
-  }
-
-  const withHandles: MercPoint[] = [raw[0]!];
-  if (startTangent && raw.length >= 2) {
-    const p0 = raw[0]!;
-    const p1 = raw[1]!;
-    const segLen = Math.min(Math.hypot(p1.x - p0.x, p1.y - p0.y), startHandleSpan);
-    // The handle itself lies along the station's axis, where the other tracks leaving that end
-    // of the station run too: it is not tested against them, only the bend that follows it is.
-    let addedStart = false;
-    for (const frac of [0.34, 0.22, 0.13, 0.07, 0.035]) {
-      const hx = p0.x + startTangent[0] * segLen * frac;
-      const hy = p0.y + startTangent[1] * segLen * frac;
-      const cH = mercPointDryCell(state, hx, hy, p0.hintCell);
-      if (
-        cH >= 0 &&
-        !crossesBuiltCurves(hx, hy, p1.x, p1.y, builtSegs) &&
-        mercSegmentStaysDryLand(state, p0.x, p0.y, hx, hy, p0.hintCell, 8) &&
-        mercSegmentStaysDryLand(state, hx, hy, p1.x, p1.y, cH, 10)
-      ) {
-        withHandles.push({ x: hx, y: hy, hintCell: cH });
-        addedStart = true;
-        break;
-      }
-    }
-    // On a tight coast the bend from the handle to the next cell can clip water whatever the handle's
-    // length. The station's tangent still holds: keep a handle that is itself on dry land.
-    for (const frac of addedStart ? [] : [0.13, 0.07, 0.035, 0.016, 0.007, 0.003]) {
-      const hx = p0.x + startTangent[0] * segLen * frac;
-      const hy = p0.y + startTangent[1] * segLen * frac;
-      const cH = mercPointDryCell(state, hx, hy, p0.hintCell);
-      if (
-        cH >= 0 &&
-        !crossesBuiltCurves(hx, hy, p1.x, p1.y, builtSegs) &&
-        mercSegmentStaysDryLand(state, p0.x, p0.y, hx, hy, p0.hintCell, 8)
-      ) {
-        withHandles.push({ x: hx, y: hy, hintCell: cH });
-        addedStart = true;
-        break;
-      }
-    }
-    if (!addedStart) {
-      const hx = p0.x + startTangent[0] * segLen * 0.0015;
-      const hy = p0.y + startTangent[1] * segLen * 0.0015;
-      if (
-        !crossesBuiltCurves(hx, hy, p1.x, p1.y, builtSegs)
-      ) {
-        withHandles.push({ x: hx, y: hy, hintCell: p0.hintCell });
-      }
-    }
-  }
-
-  for (let i = 1; i < raw.length - 1; i++) {
-    withHandles.push(raw[i]!);
-  }
-
-  if (endTangent && raw.length >= 2) {
-    const pPrev = withHandles[withHandles.length - 1]!;
-    const pLast = raw[raw.length - 1]!;
-    const segLen = Math.min(Math.hypot(pLast.x - pPrev.x, pLast.y - pPrev.y), endHandleSpan);
-    let addedEnd = false;
-    for (const frac of [0.34, 0.22, 0.13, 0.07, 0.035]) {
-      const hx = pLast.x - endTangent[0] * segLen * frac;
-      const hy = pLast.y - endTangent[1] * segLen * frac;
-      const cH = mercPointDryCell(state, hx, hy, pLast.hintCell);
-      if (
-        cH >= 0 &&
-        !crossesBuiltCurves(pPrev.x, pPrev.y, hx, hy, builtSegs) &&
-        mercSegmentStaysDryLand(state, pPrev.x, pPrev.y, hx, hy, pPrev.hintCell, 10) &&
-        mercSegmentStaysDryLand(state, hx, hy, pLast.x, pLast.y, pLast.hintCell, 8)
-      ) {
-        withHandles.push({ x: hx, y: hy, hintCell: cH });
-        addedEnd = true;
-        break;
-      }
-    }
-    for (const frac of addedEnd ? [] : [0.13, 0.07, 0.035, 0.016, 0.007, 0.003]) {
-      const hx = pLast.x - endTangent[0] * segLen * frac;
-      const hy = pLast.y - endTangent[1] * segLen * frac;
-      const cH = mercPointDryCell(state, hx, hy, pLast.hintCell);
-      if (
-        cH >= 0 &&
-        !crossesBuiltCurves(pPrev.x, pPrev.y, hx, hy, builtSegs) &&
-        mercSegmentStaysDryLand(state, hx, hy, pLast.x, pLast.y, pLast.hintCell, 8)
-      ) {
-        withHandles.push({ x: hx, y: hy, hintCell: cH });
-        addedEnd = true;
-        break;
-      }
-    }
-    if (!addedEnd) {
-      const hx = pLast.x - endTangent[0] * segLen * 0.0015;
-      const hy = pLast.y - endTangent[1] * segLen * 0.0015;
-      if (
-        !crossesBuiltCurves(pPrev.x, pPrev.y, hx, hy, builtSegs) &&
-        !crossesBuiltCurves(hx, hy, pLast.x, pLast.y, builtSegs)
-      ) {
-        withHandles.push({ x: hx, y: hy, hintCell: pLast.hintCell });
-      }
-    }
-  }
-  withHandles.push(raw[raw.length - 1]!);
-
-  const smoothed = roundResidualCornersMercator(
-    state,
-    dryLandChaikinSmooth(state, withHandles, close === 0 ? 4 : 1, builtSegs),
-    9.8,
-    builtSegs,
-  );
-
-  const minTargetCount = Math.max(10, (cellChain.length - 1) * 5 + 3);
-  let result =
-    smoothed.length <= minTargetCount * 2
-      ? smoothed
-      : (() => {
-          const stride = Math.max(1, Math.floor(smoothed.length / (minTargetCount * 1.6)));
-          const compact: MercPoint[] = [smoothed[0]!, smoothed[1]!];
-          for (let i = 2; i < smoothed.length - 2; i++) {
-            const prev = compact[compact.length - 1]!;
-            const curr = smoothed[i]!;
-            const next = smoothed[i + 1]!;
-            const defl = deflectionDeg3(prev.x, prev.y, curr.x, curr.y, next.x, next.y);
-            if (
-              i % stride === 0 ||
-              defl > 2.0 ||
-              crossesBuiltCurves(prev.x, prev.y, next.x, next.y, builtSegs)
-            ) {
-              compact.push(curr);
-            }
-          }
-          const penultimate = smoothed[smoothed.length - 2]!;
-          const prevBeforePen = compact[compact.length - 1]!;
-          if (crossesBuiltCurves(prevBeforePen.x, prevBeforePen.y, penultimate.x, penultimate.y, builtSegs)) {
-            return smoothed;
-          }
-          compact.push(penultimate, smoothed[smoothed.length - 1]!);
-          return roundResidualCornersMercator(state, compact, 9.8, builtSegs);
-        })();
-
-  while (result.length < minTargetCount && result.length >= 2) {
-    const expanded: MercPoint[] = [result[0]!];
-    for (let i = 0; i < result.length - 1; i++) {
-      const a = result[i]!;
-      const b = result[i + 1]!;
-      expanded.push({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, hintCell: a.hintCell }, b);
-    }
-    result = expanded;
-  }
-  return result;
-}
-
-function mercPointsToLonLatFloat32(
-  pts: ReadonlyArray<MercPoint>,
-  exactStart: Point2D,
-  exactEnd: Point2D,
-  settlementByCell: ReadonlyMap<number, Settlement>,
-  nodeNx: Float64Array,
-  nodeNy: Float64Array,
-): Float32Array {
-  let working = pts.slice();
-  while (working.length < 4 && working.length >= 2) {
-    const expanded: MercPoint[] = [working[0]!];
-    for (let i = 0; i < working.length - 1; i++) {
-      const a = working[i]!;
-      const b = working[i + 1]!;
-      expanded.push({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, hintCell: a.hintCell }, b);
-    }
-    working = expanded;
-  }
-
-  const out = new Float32Array(working.length * 2);
-  for (let i = 0; i < working.length; i++) {
-    if (i === 0) {
-      out[0] = Math.fround(exactStart[0]);
-      out[1] = Math.fround(exactStart[1]);
-    } else if (i === working.length - 1) {
-      out[i * 2] = Math.fround(exactEnd[0]);
-      out[i * 2 + 1] = Math.fround(exactEnd[1]);
-    } else {
-      const p = working[i]!;
-      const s = settlementByCell.get(p.hintCell);
-      if (
-        s &&
-        Math.abs(p.x - nodeNx[p.hintCell]!) < 1e-12 &&
-        Math.abs(p.y - nodeNy[p.hintCell]!) < 1e-12
-      ) {
-        out[i * 2] = Math.fround(s.lon);
-        out[i * 2 + 1] = Math.fround(s.lat);
-      } else {
-        const [lon, lat] = mercatorNormalizedToLonLat(p.x, p.y);
-        out[i * 2] = Math.fround(lon);
-        out[i * 2 + 1] = Math.fround(lat);
-      }
-    }
-  }
-  return out;
 }
 
 /** Limits on the shape of a line, whatever planned it (rail rework and through-running rounds, design §10). */
@@ -2324,7 +1628,9 @@ export function railFeederTonnesFor(state: WorldState): (stationId: number, sett
 
 /** Test seam: the per-half-edge metrics the planner prices steps with, on a world with nothing barred. */
 export function halfEdgeMetricsFor(state: WorldState): HalfEdgeMetrics {
-  return precomputeHalfEdgeMetrics(state, riverThresholdFor(state));
+  const m = precomputeHalfEdgeMetrics(state, riverThresholdFor(state));
+  for (let he = 0; he < m.origin.length; he++) m.ensure(he);
+  return m;
 }
 
 /** The report of the last rail plan made for `state`, if rail was planned for it. */
@@ -2661,31 +1967,41 @@ function planEngineeredRailRoutes(
   if (tech.railTunnels) {
     const total = mesh.cellNeighborIds.length;
     tunnelRules = { meters: new Float32Array(total), capMeters: new Float32Array(total), costPerMeter: new Float32Array(total), grade: tunnelGrade };
-    for (let he = 0; he < total; he++) {
-      if (heMetrics.steep[he] !== 1) continue;
+    const rules = tunnelRules;
+    heMetrics.onFill = (he: number): void => {
+      if (heMetrics.steep[he] !== 1) return;
       const u = heMetrics.origin[he]!;
       const v = mesh.cellNeighborIds[he]!;
       const tunneller = tunnellerPolities.has(cells.polityId[u]!) || tunnellerPolities.has(cells.polityId[v]!);
-      tunnelRules.meters[he] = heMetrics.tunnelMeters[he]!;
+      rules.meters[he] = heMetrics.tunnelMeters[he]!;
       // The mature network is planned once, with the tunnels of a mature railway age; a maturity builds an item only once its tunnels fit that maturity's cap.
-      tunnelRules.capMeters[he] = tunnelCapMeters(tech.railMaturity, tunneller) * (1 + RAIL_ECONOMICS.tunnelCapTolerance);
+      rules.capMeters[he] = tunnelCapMeters(tech.railMaturity, tunneller) * (1 + RAIL_ECONOMICS.tunnelCapTolerance);
       if (tunneller) tunnellerHalfEdge[he] = 1;
-      tunnelRules.costPerMeter[he] = tunnelCostFactor(groundFactor(u, v), tunneller);
-    }
+      rules.costPerMeter[he] = tunnelCostFactor(groundFactor(u, v), tunneller);
+    };
   }
   const tunnelMetersOfHalfEdge = (u: number, v: number): number => {
     const he = halfEdgeOf(u, v);
-    return he >= 0 && tunnelRules && heMetrics.steep[he] === 1 ? tunnelRules.meters[he]! : 0;
+    return he >= 0 && tunnelRules && heMetrics.ensure(he) > 0 && heMetrics.steep[he] === 1 ? tunnelRules.meters[he]! : 0;
   };
-  /** The underground part of a step between any two cells as the drawn line crosses it (0 with tunnels off). */
-  const tunnelMetersOfCells = (u: number, v: number): number => {
-    if (!tunnelRules) return 0;
-    const p = groundProfileOfCellPair(state, pairProfiles, u, v);
-    return p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient ? p.tunnelMeters : 0;
-  };
+
   const tunnelCostOfStep = (u: number, v: number): number => {
     const he = halfEdgeOf(u, v);
-    return he >= 0 && tunnelRules ? tunnelRules.costPerMeter[he]! : 0;
+    return he >= 0 && tunnelRules && heMetrics.ensure(he) > 0 ? tunnelRules.costPerMeter[he]! : 0;
+  };
+  /** What laying a line on the ground holds it to: the planner's own rules and prices. */
+  const layRules: LayRules = {
+    rulingGradient: RAILWAY_ENGINEERING_RULES.rulingGradient,
+    steepGradeOnset: RAILWAY_ENGINEERING_RULES.steepGradeOnset,
+    climbCostMetersPerMeter: RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter,
+    curveGradeCompensationFactor: RAILWAY_ENGINEERING_RULES.curveGradeCompensationFactor,
+    heightCutoffMeters: RAIL_HEIGHT_CUTOFF_METERS,
+    bridgeCostFactor: RAILWAY_ENGINEERING_RULES.bridgeCostFactor,
+    earthworksMeters: EARTHWORKS_METERS,
+    tunnelGrade: tunnelRules ? tunnelGrade : null,
+    staticMultiplier: (c, highest) => stepStaticMultiplier(state, c, c, riverThreshold, elevationPenaltyOf(highest)),
+    tunnelCapMeters: (c) => tunnelCapMeters(tech.railMaturity, tunnellerPolities.has(cells.polityId[c]!)) * (1 + RAIL_ECONOMICS.tunnelCapTolerance),
+    tunnelCostPerMeter: (c) => tunnelCostFactor(groundFactor(c, c), tunnellerPolities.has(cells.polityId[c]!)),
   };
   const railScratch = createRailSearchScratch(mesh.cellNeighborIds.length);
   const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
@@ -3018,7 +2334,7 @@ function planEngineeredRailRoutes(
       const v = path[i + 1]!;
       const he = halfEdgeOf(u, v);
       if (he < 0) return { why: 'not neighbours', at: i };
-      const vd = heMetrics.validDry[he]!;
+      const vd = heMetrics.ensure(he);
       if (vd === 0 || vd > (emergency ? 2 : 1)) return { why: 'not buildable ground', at: i };
       if (railGraph.wouldCrossExisting(he, u, v)) return { why: 'crosses track', at: i };
       if (railGraph.nodes.has(u) && !settlementCells.has(u)) return { why: 'touches track', at: i };
@@ -3357,8 +2673,10 @@ function planEngineeredRailRoutes(
   let stepSum = 0;
   let stepCount = 0;
   for (let he = 0; he < heMetrics.distMeters.length; he += 7) {
-    if (heMetrics.validDry[he] !== 1) continue;
-    stepSum += heMetrics.distMeters[he]!;
+    const u = heMetrics.origin[he]!;
+    const v = mesh.cellNeighborIds[he]!;
+    if (!isDryLandCell(state, u) || !isDryLandCell(state, v)) continue;
+    stepSum += haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
     stepCount++;
   }
   const cellKm = stepCount > 0 ? stepSum / stepCount / 1000 : 15;
@@ -3676,7 +2994,7 @@ function planEngineeredRailRoutes(
     return out;
   };
   const plainStepCost = (he: number, v: number): number => {
-    if (heMetrics.validDry[he] !== 1) return Infinity;
+    if (heMetrics.ensure(he) !== 1) return Infinity;
     if (gradeForbids(heMetrics, tunnelRules, he, -1, 0)) return Infinity;
     const tunnelled = heMetrics.steep[he] === 1 && tunnelRules !== undefined;
     const slope = tunnelled ? tunnelRules!.grade : heMetrics.rawSlope[he]!;
@@ -4629,7 +3947,7 @@ function planEngineeredRailRoutes(
       const v = cellsP[k]!;
       const he = halfEdgeOf(u, v);
       if (he < 0) return false;
-      if (landComp[v] !== land || heMetrics.validDry[he] !== 1) return false;
+      if (landComp[v] !== land || heMetrics.ensure(he) !== 1) return false;
       if (heMetrics.steep[he] === 1) return false;
       if (g.wouldCrossExisting(he, u, v)) return false;
       if (k < cellsP.length - 1) {
@@ -4655,7 +3973,7 @@ function planEngineeredRailRoutes(
       const he = halfEdgeOf(u, v);
       const name = settlementByCell.get(v)?.name ?? `cell ${v}`;
       if (he < 0) return 'a gap';
-      if (landComp[v] !== land || heMetrics.validDry[he] !== 1) return `off dry land at ${name}`;
+      if (landComp[v] !== land || heMetrics.ensure(he) !== 1) return `off dry land at ${name}`;
       if (heMetrics.steep[he] === 1) return `too steep at ${name}`;
 
       if (g.wouldCrossExisting(he, u, v)) return `crosses track at ${name}`;
@@ -4743,66 +4061,6 @@ function planEngineeredRailRoutes(
     }
     return cur;
   };
-  const pullTight = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
-    const land = landComp[path[0]!]!;
-    const out: number[] = [path[0]!];
-    const segs = splitAtStations(path);
-    for (let si = 0; si < segs.length; si++) {
-      const seg = segs[si]!;
-      const n = seg.length - 1;
-      if (n < 2) {
-        out.push(...seg.slice(1));
-        continue;
-      }
-      const own = new Set<number>([...out, ...path]);
-      for (const c of seg) own.delete(c);
-      const intoStart = out.length >= 2 ? out[out.length - 2]! : -1;
-      // Where the line goes on from this stretch's end: the next stretch is pulled straight too, so
-      // its direction is toward its far station, not along its old first cell.
-      const nextAfter = si + 1 < segs.length ? segs[si + 1]![segs[si + 1]!.length - 1]! : -1;
-      // Calling places near the stretch that it does not pass already: pulled tight, it may not come
-      // within calling distance of one without calling there (the planner's rule; owner standard: a
-      // line passing a town of 5,000 within 30 km calls).
-      const reachKm = cellMeters(seg[0]!, seg[n]!) / 1000 + RULES.majorCallKm + cellKm;
-      const callLimit = (x: Settlement): number =>
-        x.administrativeTier === 'capital' || (x.population >= RULES.majorPopulation && (x.administrativeTier === 'provincial' || waterPortIds.has(x.id))) ? RULES.majorCallKm : RULES.callPlanKm;
-      const watch = (settlementsOnLand.get(land) ?? []).filter(
-        (x) => isCallingPlace(x) && !stationCellsAll.has(x.cellId) && dist(x, settlementByCell.get(seg[0]!)!) / 1000 < reachKm && kmToPath(x.lon, x.lat, seg) >= callLimit(x),
-      );
-      /** A straight piece from seg[i] to seg[j] that keeps the station rules at whichever ends are stations. */
-      const fits = (r: ReadonlyArray<number>, i: number, j: number, pulledSoFar: ReadonlyArray<number>): boolean => {
-        if (!pieceOk(r, new Set([...own, ...pulledSoFar]), land, g)) return false;
-        if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) return false;
-        if (i === 0 && !leavesStation(seg[0]!, r[1]!, intoStart, g)) return false;
-        if (j === n && !leavesStation(seg[n]!, r[r.length - 2]!, si + 1 < segs.length ? segs[si + 1]![1]! : -1, g)) return false;
-        if (j === n && nextAfter >= 0 && dot(dirOf(r[r.length - 2]!, seg[n]!), dirOf(seg[n]!, nextAfter)) < MAX_STATION_TURN_COS) return false;
-        return true;
-      };
-      const pulled: number[] = [seg[0]!];
-      let i = 0;
-      while (i < n) {
-        let found: number[] | null = null;
-        let j = n;
-        for (; j > i + 1; j--) {
-          const r = rasterLine(seg[i]!, seg[j]!, 0);
-          if (r && fits(r, i, j, pulled.slice(0, -1))) {
-            found = r;
-            break;
-          }
-        }
-        if (!found) {
-          pulled.push(seg[i + 1]!);
-          i++;
-          continue;
-        }
-        pulled.push(...found.slice(1));
-        i = j;
-      }
-      out.push(...(new Set(pulled).size === pulled.length ? pulled.slice(1) : seg.slice(1)));
-    }
-    return new Set(out).size === out.length ? out : path.slice();
-  };
-
   // ---- The candidates: lines between places a line may end at, each to its near neighbours.
   const targetKm = new Map<number, number>();
   for (const land of lands) targetKm.set(land, RAIL_TARGET_SHARE * (pavedOnLand.get(land) ?? 0));
@@ -5390,7 +4648,7 @@ function planEngineeredRailRoutes(
     for (const [cell, axis] of railGraph.stationAxis) g.stationAxis.set(cell, axis);
     for (const cell of railGraph.headOn) g.headOn.add(cell);
     g.startCos = railGraph.startCos;
-    linePaths[li]!.path = pullTight(skipDetours(linePaths[li]!.path, g), g);
+    linePaths[li]!.path = skipDetours(linePaths[li]!.path, g);
   }
 
   // ---- What is built: the whole plan (one network; maturity is parked).
@@ -5448,6 +4706,41 @@ function planEngineeredRailRoutes(
   }
 
   if (builtGraph.edges.size === 0) return [];
+  /** Settlements within reach beyond a station along the track whose first cell is `first` (a few stations out). */
+  const reachBeyond = (station: number, first: number): Set<number> => {
+    const ids = new Set<number>();
+    const seen = new Set<number>([station, first]);
+    let frontier = [first];
+    for (let step = 0; step < 40 && frontier.length > 0; step++) {
+      const next: number[] = [];
+      for (const c of frontier) {
+        const s = settlementByCell.get(c);
+        if (s) ids.add(s.id);
+        for (const nb of builtGraph.nodeNeighbors.get(c) ?? []) if (!seen.has(nb)) seen.add(nb), next.push(nb);
+      }
+      frontier = next;
+    }
+    return ids;
+  };
+  const continuingFirst = (station: number, first: number, others: ReadonlyArray<number>): number | null => {
+    const mine = reachBeyond(station, first);
+    let best: number | null = null;
+    let bestT = 0;
+    for (const o of [...others].sort((x, y) => x - y)) {
+      const theirs = reachBeyond(station, o);
+      let t = 0;
+      for (const id of mine) {
+        if (theirs.has(id)) continue;
+        for (const i of economy.pairsOf.get(id) ?? []) {
+          const p = economy.pairs[i]!;
+          const other = p.a === id ? p.b : p.a;
+          if (theirs.has(other) && !mine.has(other)) t += p.tonnes;
+        }
+      }
+      if (t > bestT) (bestT = t), (best = o);
+    }
+    return best;
+  };
   const emitted = emitStationToStationRoutes(
     state,
     builtGraph,
@@ -5459,8 +4752,9 @@ function planEngineeredRailRoutes(
     startRouteId,
     chainTraffic,
     economy.busiestTonnes,
-    tunnelMetersOfCells,
+    layRules,
     crossingTangent,
+    continuingFirst,
   );
   // Train services are read off the finished track, not off the planning steps.
   // Triangles where lines meet at a wide angle (owner ruling 2026-11-19).
@@ -5537,94 +4831,6 @@ function planEngineeredRailRoutes(
   return emitted;
 }
 
-/**
- * Marks the tunnels of a route on its drawn geometry. A tunnelled step runs underground for its
- * tunnel length up to the higher of its two cells; tunnels on steps either side of a summit are one
- * tunnel. Each tunnel is placed by distance along the drawn line, ending at the point of the line
- * nearest that cell, and a vertex is put at each portal, so a span is exactly its tunnel's length.
- */
-function withTunnelSpans(
-  state: WorldState,
-  drawn: Float32Array,
-  cellChain: ReadonlyArray<number>,
-  tunnelMetersOfCells: (u: number, v: number) => number,
-): { coords: Float32Array; spans: Array<[number, number]> } {
-  const { mesh, cells, meta } = state;
-  const n = drawn.length / 2;
-  const along = new Float64Array(n);
-  for (let k = 1; k < n; k++) {
-    along[k] =
-      along[k - 1]! +
-      haversineMeters(drawn[2 * k - 2]!, drawn[2 * k - 1]!, drawn[2 * k]!, drawn[2 * k + 1]!, meta.planetRadiusMeters);
-  }
-  const total = along[n - 1]!;
-  // The tunnels are where the line as drawn needs them (owner, 2026-11-19: the drawn track is the
-  // railway): walking it, each time it passes from one cell into the next over a step too steep
-  // to climb in the open, the step's underground part (`tunnelMetersOfCells`, the part of the step
-  // above what the approach reaches at the tunnel grade) lies on the high side of the crossing,
-  // the step running from one cell's centre to the other's with the crossing half way.
-  const intervals: Array<[number, number]> = [];
-  let prev = findNearestCell(mesh, drawn[0]!, drawn[1]!, cellChain[0] ?? 0);
-  for (let k = 1; k < n; k++) {
-    const c = findNearestCell(mesh, drawn[2 * k]!, drawn[2 * k + 1]!, prev);
-    if (c === prev) continue;
-    const u = prev;
-    prev = c;
-    // A bridge (a water cell on the way) has no tunnel.
-    if (!isDryLandCell(state, u) || !isDryLandCell(state, c)) continue;
-    const meters = tunnelMetersOfCells(u, c);
-    if (!(meters > 0)) continue;
-    const run = haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[c]!, mesh.cellLat[c]!, meta.planetRadiusMeters);
-    const at = (along[k - 1]! + along[k]!) / 2;
-    const upward = cells.elevationMeters[c]! >= cells.elevationMeters[u]!;
-    // Climbing: the tunnel ends at the high cell's centre ahead; descending: it starts at the high cell's centre behind.
-    const from = Math.max(0, upward ? at + run / 2 - meters : at - run / 2);
-    const to = Math.min(total, upward ? at + run / 2 : at - run / 2 + meters);
-    if (to - from < 1) continue;
-    intervals.push([from, to]);
-  }
-  intervals.sort((x, y) => x[0] - y[0]);
-  const merged: Array<[number, number]> = [];
-  for (const iv of intervals) {
-    const last = merged[merged.length - 1];
-    if (last && iv[0] <= last[1] + 1) last[1] = Math.max(last[1], iv[1]);
-    else merged.push([iv[0], iv[1]]);
-  }
-  intervals.length = 0;
-  intervals.push(...merged);
-  if (intervals.length === 0) return { coords: drawn, spans: [] };
-  // Rebuild the line with a vertex at every portal.
-  const cuts = intervals.flat();
-  const out: number[] = [];
-  const indexOfCut: number[] = [];
-  let c = 0;
-  for (let k = 0; k < n; k++) {
-    while (c < cuts.length && cuts[c]! <= along[k]! + 1e-6) {
-      if (Math.abs(cuts[c]! - along[k]!) <= 1e-6 || k === 0) {
-        indexOfCut.push(out.length / 2);
-      } else {
-        const t = (cuts[c]! - along[k - 1]!) / (along[k]! - along[k - 1]!);
-        indexOfCut.push(out.length / 2);
-        out.push(
-          Math.fround(drawn[2 * k - 2]! + (drawn[2 * k]! - drawn[2 * k - 2]!) * t),
-          Math.fround(drawn[2 * k - 1]! + (drawn[2 * k + 1]! - drawn[2 * k - 1]!) * t),
-        );
-      }
-      c++;
-    }
-    out.push(drawn[2 * k]!, drawn[2 * k + 1]!);
-  }
-  while (c < cuts.length) {
-    indexOfCut.push(out.length / 2 - 1);
-    c++;
-  }
-  const spans: Array<[number, number]> = [];
-  for (let i = 0; i + 1 < indexOfCut.length; i += 2) {
-    if (indexOfCut[i + 1]! > indexOfCut[i]!) spans.push([indexOfCut[i]!, indexOfCut[i + 1]!]);
-  }
-  return { coords: Float32Array.from(out), spans };
-}
-
 /** One rail route per stretch of track between two consecutive stations, smoothed. */
 function emitStationToStationRoutes(
   state: WorldState,
@@ -5637,9 +4843,11 @@ function emitStationToStationRoutes(
   startRouteId: number,
   chainTraffic: ReadonlyMap<string, TrafficByClass>,
   busiestTonnes: number,
-  tunnelMetersOfCells: (u: number, v: number) => number,
+  layRules: LayRules,
   /** Stations a line crosses across their axis: the way its track to each neighbouring station leaves (they keep their own line). */
   crossingTangent: ReadonlyMap<number, ReadonlyArray<{ far: number; dir: [number, number] }>> = new Map(),
+  /** At a junction station, which of the other tracks (by first cell) a track's trains continue on, or null. */
+  continuingFirst: (station: number, first: number, others: ReadonlyArray<number>) => number | null = () => null,
 ): Route[] {
   interface Chain {
     u: number;
@@ -5721,8 +4929,13 @@ function emitStationToStationRoutes(
     for (const l of legs) {
       if (side.has(l.first)) continue;
       let partner: { first: number; d: [number, number] } | null = null;
+      // The track its trains continue on (spec 2026-11-20, junction rule: the one carrying most of
+      // the joining line's tonnes beyond the station), else the one it lines up with best.
+      const cont = continuingFirst(station, l.first, legs.filter((o) => o !== l).map((o) => o.first));
+      if (cont !== null) partner = legs.find((o) => o.first === cont) ?? null;
       let best = -Infinity;
       for (const o of legs) {
+        if (partner) break;
         if (o === l) continue;
         const straight = -(l.d[0] * o.d[0] + l.d[1] * o.d[1]);
         if (straight > best) (best = straight), (partner = o);
@@ -5769,8 +4982,15 @@ function emitStationToStationRoutes(
     }
   }
 
-  const builtCurveSegs: CurveSeg[] = [];
-  curveSegGridMap.set(builtCurveSegs, new CurveSegSpatialGrid(state, builtCurveSegs));
+  /** A Mercator direction at a station as a (lon·cos lat, lat) direction. */
+  const lonLatDirOf = (station: number, d: [number, number]): [number, number] => {
+    const [lon0, lat0] = mercatorNormalizedToLonLat(nodeNx[station]!, nodeNy[station]!);
+    const [lon1, lat1] = mercatorNormalizedToLonLat(nodeNx[station]! + d[0] * 1e-5, nodeNy[station]! + d[1] * 1e-5);
+    const dx = (lon1 - lon0) * detCos((lat0 * Math.PI) / 180);
+    const dy = lat1 - lat0;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    return len > 0 ? [dx / len, dy / len] : [1, 0];
+  };
   const emittedPairs = new Set<string>();
   for (const r of existingPinnedRailRoutes) {
     emittedPairs.add(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
@@ -5796,30 +5016,11 @@ function emitStationToStationRoutes(
     const firstV = ch.cells[ch.cells.length - 2]!;
     const atU = tangentAt(ch.u, firstU);
     const atV = tangentAt(ch.v, firstV);
-    const endInto: [number, number] | null = atV ? [-atV[0], -atV[1]] : null;
-    // A bridge is drawn as one straight span between the land either side: the water cell it
-    // crosses is a cell of the route but not a point of its line.
-    const drawCells = ch.cells.filter((c, i) => i === 0 || i === ch.cells.length - 1 || isDryLandCell(state, c));
-    const draw = (close: 0 | 1): MercPoint[] =>
-      buildSmoothChainMercator(
-        state,
-        drawCells,
-        nodeNx,
-        nodeNy,
-        atU,
-        endInto,
-        builtCurveSegs,
-        throatSpan.get(throatKey(ch.u, firstU)) ?? Infinity,
-        throatSpan.get(throatKey(ch.v, firstV)) ?? Infinity,
-        close,
-      );
-    let pts = draw(0);
-    // The line as drawn climbs no faster than track may on the ground the map shows (cutting corners
-    // shortens a planned climb); where it would, it is drawn closer to its planned cells.
-    if (drawnTooSteep(state, pts, ch.cells, tunnelMetersOfCells)) pts = draw(1);
-    appendCurveSegs(pts, builtCurveSegs);
-    const drawn = mercPointsToLonLatFloat32(pts, [sU.lon, sU.lat], [sV.lon, sV.lat], settlementByCell, nodeNx, nodeNy);
-    const { coords, spans } = withTunnelSpans(state, drawn, ch.cells, tunnelMetersOfCells);
+    // The line is laid on the ground through the stretch's cells, free of their centres, leaving each
+    // station along its axis.
+    const laid = layStretch(state, layRules, ch.cells, [sU.lon, sU.lat], [sV.lon, sV.lat], atU ? lonLatDirOf(ch.u, atU) : null, atV ? lonLatDirOf(ch.v, atV) : null);
+    const coords = laid.coords;
+    const spans = laid.tunnelSpans;
     const carried = chainTraffic.get(`${Math.min(sU.id, sV.id)}:${Math.max(sU.id, sV.id)}`);
     out.push({
       id: nextId++,

@@ -1,0 +1,526 @@
+import type { WorldState } from '@fantasy-maps/core';
+import { haversineMeters } from './det-geo.js';
+import { detAcos, detCos, detSin } from './det-math.js';
+import { stage1GradePenalty } from './rail-economics.js';
+import { groundElevationAt } from './terrain-ground.js';
+import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
+
+/**
+ * Laying a stretch of line on the ground the map draws.
+ *
+ * The planner picks the cells a stretch runs through (stage 1, priced on the ground). The line itself
+ * is laid here: it is never required to visit a cell's centre. Where the line passes from one cell
+ * into the next it crosses their shared edge (a "gate"), anywhere along it; the cheapest crossing of
+ * every gate is chosen together, priced on the ground between them (length, rise and fall, sustained
+ * grade, tunnels, turning). Each cell is convex, so the line between two gates of a cell stays inside
+ * it: the track passes through exactly the planned cells, in order, and every rule that reads cells
+ * still holds.
+ */
+
+/** Rules the layer needs from the planner. */
+export interface LayRules {
+  rulingGradient: number;
+  steepGradeOnset: number;
+  climbCostMetersPerMeter: number;
+  curveGradeCompensationFactor: number;
+  heightCutoffMeters: number;
+  bridgeCostFactor: number;
+  earthworksMeters: number;
+  /** Grade a tunnel is driven at; null when this railway age builds no tunnels. */
+  tunnelGrade: number | null;
+  /** Multiplier of open line in one cell whose highest ground is `highestMeters`. */
+  staticMultiplier: (cell: number, highestMeters: number) => number;
+  /** Longest tunnel allowed in a cell (with tolerance), m. */
+  tunnelCapMeters: (cell: number) => number;
+  /** Cost of a metre of tunnel in a cell, in metres of level line. */
+  tunnelCostPerMeter: (cell: number) => number;
+}
+
+/** A laid stretch: its points (lon, lat) from the first station to the second, and its tunnels as index ranges. */
+export interface LaidStretch {
+  coords: Float32Array;
+  tunnelSpans: Array<[number, number]>;
+  /** False when no line held every rule, and the least bad one was laid. */
+  holds: boolean;
+}
+
+/** Candidate crossings on each gate. */
+const GATE_POINTS = 7;
+/** Gate crossings keep this share of the edge's length clear of its corners. */
+const GATE_MARGIN = 0.08;
+/** Ground is read along a chord about this often, m. */
+const SAMPLE_METERS = 1500;
+/** The straight track through a station on either side (platforms are straight), m. */
+const THROAT_METERS = 2000;
+/**
+ * Turning cost: a bend of 30° costs as much as this many metres of level line, rising with the
+ * square of the angle, so a line bends little and often rather than sharply (rougher country had
+ * more bends, not sharper ones: research, reports/Rail curvature and station alignment.md).
+ */
+const TURN_COST_30DEG_METERS = 2000;
+const RAD30 = Math.PI / 6;
+/** No bend of more than this between two pieces of line (a horseshoe is not laid here). */
+const MAX_TURN_RAD = Math.PI / 2;
+/** Fillet radius bounds for the drawn bends, m (300 m is the main-line minimum; 6 km a broad curve at map scale). */
+const MIN_RADIUS_METERS = 300;
+const MAX_RADIUS_METERS = 6000;
+/** A drawn bend is split into pieces of at most this many degrees. */
+const ARC_STEP_RAD = (6 * Math.PI) / 180;
+
+interface Chord {
+  lengthMeters: number;
+  climbMeters: number;
+  sustainedGrade: number;
+  highestMeters: number;
+  /** Underground part when tunnelled (0 if the open line is within the ruling grade), as fractions of the chord. */
+  tunnelFrom: number;
+  tunnelTo: number;
+  tunnelMeters: number;
+}
+
+const chordCache = new WeakMap<WorldState, Map<string, Chord>>();
+
+function readChord(state: WorldState, rules: LayRules, lon0: number, lat0: number, lon1: number, lat1: number): Chord {
+  const lengthMeters = haversineMeters(lon0, lat0, lon1, lat1, state.meta.planetRadiusMeters);
+  const n = Math.max(1, Math.ceil(lengthMeters / SAMPLE_METERS));
+  const spacing = lengthMeters / n;
+  const h = new Float64Array(n + 1);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    h[i] = Math.max(0, groundElevationAt(state, lon0 + (lon1 - lon0) * t, lat0 + (lat1 - lat0) * t));
+  }
+  let climbMeters = 0;
+  let highestMeters = h[0]!;
+  for (let i = 1; i <= n; i++) {
+    climbMeters += Math.abs(h[i]! - h[i - 1]!);
+    if (h[i]! > highestMeters) highestMeters = h[i]!;
+  }
+  // Steepest sustained grade over windows of 2–30 km, earthworks allowed at both ends.
+  let sustainedGrade = 0;
+  if (lengthMeters >= 2000) {
+    const minSteps = Math.max(1, Math.ceil(2000 / spacing));
+    const maxSteps = Math.max(minSteps, Math.floor(30000 / spacing));
+    for (let i = 0; i + minSteps <= n; i++) {
+      for (let j = i + minSteps; j <= Math.min(n, i + maxSteps); j++) {
+        const g = (Math.abs(h[j]! - h[i]!) - 2 * rules.earthworksMeters) / ((j - i) * spacing);
+        if (g > sustainedGrade) sustainedGrade = g;
+      }
+    }
+  }
+  let tunnelFrom = 0;
+  let tunnelTo = 0;
+  let tunnelMeters = 0;
+  if (rules.tunnelGrade !== null && sustainedGrade > rules.rulingGradient) {
+    // The track climbs at the tunnel grade from each end and is as high as the lower of the two reaches.
+    let first = -1;
+    let last = -1;
+    for (let i = 0; i <= n; i++) {
+      const track = Math.min(h[0]! + rules.tunnelGrade * i * spacing, h[n]! + rules.tunnelGrade * (n - i) * spacing);
+      if (h[i]! > track) {
+        if (first < 0) first = i;
+        last = i;
+      }
+    }
+    if (first >= 0) {
+      tunnelFrom = Math.max(0, (first - 0.5) / n);
+      tunnelTo = Math.min(1, (last + 0.5) / n);
+      tunnelMeters = (tunnelTo - tunnelFrom) * lengthMeters;
+    }
+  }
+  return { lengthMeters, climbMeters, sustainedGrade, highestMeters, tunnelFrom, tunnelTo, tunnelMeters };
+}
+
+/** A candidate point of the line: where it may cross a gate (or a fixed point: a station, a throat end). */
+interface Cand {
+  lon: number;
+  lat: number;
+  key: string;
+}
+
+/** The chain's points: fixed ends, throats, and the candidates on every gate. Each layer's chord to the next lies in `cellOf[layer]`. */
+interface Layers {
+  cands: Cand[][];
+  /** Cell the chords from layer i to layer i+1 lie in. */
+  cellOf: number[];
+  /** Whether the first / last chord is a station throat (straight along the station's axis). */
+  throatStart: boolean;
+  throatEnd: boolean;
+}
+
+function unitLocal(lon0: number, lat0: number, lon1: number, lat1: number, cosLat: number): [number, number] {
+  const dx = (lon1 - lon0) * cosLat;
+  const dy = lat1 - lat0;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  return len > 0 ? [dx / len, dy / len] : [0, 0];
+}
+
+/** Turn at b between a→b and b→c, radians. */
+function turnAt(a: Cand, b: Cand, c: Cand): number {
+  const cosLat = detCos((b.lat * Math.PI) / 180);
+  const u = unitLocal(a.lon, a.lat, b.lon, b.lat, cosLat);
+  const v = unitLocal(b.lon, b.lat, c.lon, c.lat, cosLat);
+  const d = u[0] * v[0] + u[1] * v[1];
+  return detAcos(Math.max(-1, Math.min(1, d)));
+}
+
+/** A point `meters` from (lon, lat) along a (lon, lat)-space direction scaled to local metres. */
+function offsetPoint(state: WorldState, lon: number, lat: number, dir: [number, number], meters: number): [number, number] {
+  const degPerMeter = 180 / (Math.PI * state.meta.planetRadiusMeters);
+  const cosLat = detCos((lat * Math.PI) / 180);
+  return [lon + (dir[0] * meters * degPerMeter) / Math.max(1e-6, cosLat), lat + dir[1] * meters * degPerMeter];
+}
+
+function buildLayers(
+  state: WorldState,
+  cells: ReadonlyArray<number>,
+  start: [number, number],
+  end: [number, number],
+  startOut: [number, number] | null,
+  endOut: [number, number] | null,
+): Layers {
+  const { mesh } = state;
+  const cands: Cand[][] = [];
+  const cellOf: number[] = [];
+  const first = cells[0]!;
+  const last = cells[cells.length - 1]!;
+  cands.push([{ lon: start[0], lat: start[1], key: `s${first}` }]);
+  cellOf.push(first);
+  const throat = (at: [number, number], dir: [number, number], cell: number, tag: string): Cand | null => {
+    for (let m = THROAT_METERS; m >= THROAT_METERS / 4; m /= 2) {
+      const p = offsetPoint(state, at[0], at[1], dir, m);
+      if (findNearestCell(mesh, p[0], p[1], cell) === cell) return { lon: p[0], lat: p[1], key: `${tag}${cell}:${p[0]}:${p[1]}` };
+    }
+    return null;
+  };
+  let throatStart = false;
+  let throatEnd = false;
+  if (startOut) {
+    const t = throat(start, startOut, first, 't');
+    if (t) {
+      cands.push([t]);
+      cellOf.push(first);
+      throatStart = true;
+    }
+  }
+  for (let i = 0; i + 1 < cells.length; i++) {
+    const u = cells[i]!;
+    const v = cells[i + 1]!;
+    const edge = getSharedVoronoiEdge(mesh, u, v);
+    const layer: Cand[] = [];
+    const lo = Math.min(u, v);
+    const hi = Math.max(u, v);
+    if (edge) {
+      // Always ordered from the lower cell's view so the candidate keys are shared by both directions.
+      const [a, b] = edge.v0[0] < edge.v1[0] || (edge.v0[0] === edge.v1[0] && edge.v0[1] <= edge.v1[1]) ? [edge.v0, edge.v1] : [edge.v1, edge.v0];
+      for (let j = 0; j < GATE_POINTS; j++) {
+        const t = GATE_MARGIN + ((1 - 2 * GATE_MARGIN) * j) / (GATE_POINTS - 1);
+        layer.push({ lon: a[0] + (b[0] - a[0]) * t, lat: a[1] + (b[1] - a[1]) * t, key: `g${lo}_${hi}_${j}` });
+      }
+    } else {
+      layer.push({ lon: (mesh.cellLon[u]! + mesh.cellLon[v]!) / 2, lat: (mesh.cellLat[u]! + mesh.cellLat[v]!) / 2, key: `m${lo}_${hi}` });
+    }
+    cands.push(layer);
+    cellOf.push(v);
+  }
+  if (endOut) {
+    const t = throat(end, endOut, last, 'u');
+    if (t) {
+      cands.push([t]);
+      cellOf.push(last);
+      throatEnd = true;
+    }
+  }
+  cands.push([{ lon: end[0], lat: end[1], key: `s${last}` }]);
+  return { cands, cellOf, throatStart, throatEnd };
+}
+
+const DRY_CACHE = new WeakMap<WorldState, Uint8Array>();
+function isDry(state: WorldState, c: number): boolean {
+  let d = DRY_CACHE.get(state);
+  if (!d) {
+    d = new Uint8Array(state.mesh.cellCount);
+    for (let k = 0; k < d.length; k++) d[k] = state.cells.elevationMeters[k]! >= 0 && state.cells.waterbodyId[k] === -1 ? 1 : 0;
+    DRY_CACHE.set(state, d);
+  }
+  return d[c] === 1;
+}
+
+/**
+ * Lays the stretch through `cells` (stage 1's cells, in order) from `start` to `end` (lon, lat).
+ * `startOut` / `endOut` are the directions (lon·cos lat, lat) the track leaves each station by along its
+ * axis, or null for a station with no axis. Never fails: when no line holds every rule, the least bad
+ * one is laid and `holds` is false (the planner's drawn-grade and tunnel checks then bar a step).
+ */
+export function layStretch(
+  state: WorldState,
+  rules: LayRules,
+  cells: ReadonlyArray<number>,
+  start: [number, number],
+  end: [number, number],
+  startOut: [number, number] | null,
+  endOut: [number, number] | null,
+): LaidStretch {
+  let cache = chordCache.get(state);
+  if (!cache) chordCache.set(state, (cache = new Map()));
+  const { cands, cellOf, throatStart, throatEnd } = buildLayers(state, cells, start, end, startOut, endOut);
+  const L = cands.length;
+
+  const chordOf = (a: Cand, b: Cand): Chord => {
+    const key = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
+    let c = cache!.get(key);
+    if (!c) {
+      c = a.key < b.key ? readChord(state, rules, a.lon, a.lat, b.lon, b.lat) : readChord(state, rules, b.lon, b.lat, a.lon, a.lat);
+      cache!.set(key, c);
+    }
+    if (a.key < b.key) return c;
+    // Seen from the other end, the tunnel's fractions are mirrored.
+    return { ...c, tunnelFrom: 1 - c.tunnelTo, tunnelTo: 1 - c.tunnelFrom };
+  };
+
+  /** Cost of the chord a→b in `cell` after a turn of `turn` at a; [cost, breach] where breach > 0 means a rule is broken. */
+  const chordCost = (a: Cand, b: Cand, cell: number, turn: number): [number, number, Chord] => {
+    const ch = chordOf(a, b);
+    const d = ch.lengthMeters;
+    if (!isDry(state, cell)) return [d * rules.bridgeCostFactor, 0, ch];
+    let breach = 0;
+    if (ch.highestMeters > rules.heightCutoffMeters) breach += 1;
+    const comp = ch.sustainedGrade * (1 + rules.curveGradeCompensationFactor * detSin(turn * 0.5));
+    const mult = rules.staticMultiplier(cell, ch.highestMeters);
+    if (comp > rules.rulingGradient) {
+      if (rules.tunnelGrade === null || ch.tunnelMeters <= 0) {
+        // Too steep to climb in the open and no tunnel: the least bad line pays for the excess.
+        breach += 1 + (comp - rules.rulingGradient) * 100;
+        return [d * mult * stage1GradePenalty(comp, rules.steepGradeOnset) + ch.climbMeters * rules.climbCostMetersPerMeter, breach, ch];
+      }
+      if (ch.tunnelMeters > rules.tunnelCapMeters(cell)) breach += 1 + (ch.tunnelMeters - rules.tunnelCapMeters(cell)) / 1000;
+      const under = ch.tunnelMeters;
+      const cost =
+        (d - under) * mult * stage1GradePenalty(rules.tunnelGrade, rules.steepGradeOnset) +
+        under * rules.tunnelCostPerMeter(cell) +
+        rules.tunnelGrade * d * rules.climbCostMetersPerMeter;
+      return [cost, breach, ch];
+    }
+    return [d * mult * stage1GradePenalty(ch.sustainedGrade, rules.steepGradeOnset) + ch.climbMeters * rules.climbCostMetersPerMeter, breach, ch];
+  };
+  const turnCost = (t: number): number => TURN_COST_30DEG_METERS * (t / RAD30) * (t / RAD30);
+
+  // DP over (layer, candidate, previous candidate). Breaches are minimised first, then cost.
+  // best[i][a*Kp + p]: from the start to candidate a of layer i, arriving from candidate p of layer i-1.
+  const BIG = 1e12;
+  let prevBreach = new Float64Array(1).fill(0);
+  let prevCost = new Float64Array(1).fill(0);
+  const back: Int32Array[] = [new Int32Array(1).fill(-1)];
+  const tunnelled: Uint8Array[] = [new Uint8Array(1)];
+  let prevK = 1; // candidates of layer i-1 (for layer 0: one virtual predecessor)
+  for (let i = 1; i < L; i++) {
+    const A = cands[i - 1]!;
+    const B = cands[i]!;
+    const Ka = A.length;
+    const Kb = B.length;
+    const curBreach = new Float64Array(Kb * Ka).fill(BIG);
+    const curCost = new Float64Array(Kb * Ka).fill(BIG);
+    const bk = new Int32Array(Kb * Ka).fill(-1);
+    const tun = new Uint8Array(Kb * Ka);
+    const cell = cellOf[i - 1]!;
+    const P = i >= 2 ? cands[i - 2]! : null;
+    for (let a = 0; a < Ka; a++) {
+      for (let b = 0; b < Kb; b++) {
+        let bestBr = BIG;
+        let bestC = BIG;
+        let bestP = -1;
+        let bestTun = 0;
+        for (let p = 0; p < prevK; p++) {
+          const sb = prevBreach[a * prevK + p]!;
+          if (sb >= BIG) continue;
+          const turn = P ? turnAt(P[p]!, A[a]!, B[b]!) : 0;
+          let br = sb;
+          if (turn > MAX_TURN_RAD) br += 1 + (turn - MAX_TURN_RAD);
+          const [cc, cb, ch] = chordCost(A[a]!, B[b]!, cell, turn);
+          br += cb;
+          const isTun = ch.tunnelMeters > 0 && rules.tunnelGrade !== null && ch.sustainedGrade > rules.rulingGradient && isDry(state, cell) ? 1 : 0;
+          // Two tunnels back to back are one tunnel: together they keep to the cap.
+          if (isTun && tunnelled[i - 1]![a * prevK + p] === 1 && P) {
+            const before = chordOf(P[p]!, A[a]!);
+            if (before.tunnelTo >= 0.999 && ch.tunnelFrom <= 0.001 && before.tunnelMeters + ch.tunnelMeters > rules.tunnelCapMeters(cell)) br += 1;
+          }
+          const c = prevCost[a * prevK + p]! + cc + turnCost(turn);
+          if (br < bestBr - 1e-9 || (Math.abs(br - bestBr) <= 1e-9 && c < bestC)) {
+            bestBr = br;
+            bestC = c;
+            bestP = p;
+            bestTun = isTun;
+          }
+        }
+        curBreach[b * Ka + a] = bestBr;
+        curCost[b * Ka + a] = bestC;
+        bk[b * Ka + a] = bestP;
+        tun[b * Ka + a] = bestTun;
+      }
+    }
+    prevBreach = curBreach;
+    prevCost = curCost;
+    back.push(bk);
+    tunnelled.push(tun);
+    prevK = Ka;
+  }
+  // The last layer has one candidate (the end station).
+  let bestA = 0;
+  for (let a = 1; a < prevK; a++) {
+    const br = prevBreach[a]!;
+    const bb = prevBreach[bestA]!;
+    if (br < bb - 1e-9 || (Math.abs(br - bb) <= 1e-9 && prevCost[a]! < prevCost[bestA]!)) bestA = a;
+  }
+  const holds = prevBreach[bestA]! < 1e-9;
+  // Walk back.
+  const pick = new Array<number>(L);
+  pick[L - 1] = 0;
+  pick[L - 2] = bestA;
+  for (let i = L - 1; i >= 2; i--) {
+    const b = pick[i]!;
+    const a = pick[i - 1]!;
+    const Ka = cands[i - 1]!.length;
+    pick[i - 2] = back[i]![b * Ka + a]!;
+  }
+  const pts: Cand[] = pick.map((k, i) => cands[i]![k]!);
+  const chords: Chord[] = [];
+  for (let i = 0; i + 1 < L; i++) chords.push(chordOf(pts[i]!, pts[i + 1]!));
+  const tunnelOn = chords.map((ch, i) => rules.tunnelGrade !== null && ch.tunnelMeters > 0 && ch.sustainedGrade > rules.rulingGradient && isDry(state, cellOf[i]!));
+  return drawLaid(state, rules, pts, chords, tunnelOn, cellOf, holds, throatStart, throatEnd);
+}
+
+/**
+ * The drawn line: the laid points with each bend rounded on a curve no tighter than the minimum
+ * radius, kept inside the two cells either side of the bend, clear of tunnel portals, and no higher
+ * or steeper on the ground than the corner it replaces.
+ */
+function drawLaid(
+  state: WorldState,
+  rules: LayRules,
+  pts: ReadonlyArray<Cand>,
+  chords: ReadonlyArray<Chord>,
+  tunnelOn: ReadonlyArray<boolean>,
+  cellOf: ReadonlyArray<number>,
+  holds: boolean,
+  throatStart: boolean,
+  throatEnd: boolean,
+): LaidStretch {
+  const { mesh } = state;
+  const R = state.meta.planetRadiusMeters;
+  const out: number[] = [];
+  const spans: Array<[number, number]> = [];
+  let openTunnel = -1;
+  const push = (lon: number, lat: number): void => {
+    const x = Math.fround(lon);
+    const y = Math.fround(lat);
+    const n = out.length;
+    if (n >= 2 && out[n - 2] === x && out[n - 1] === y) return;
+    out.push(x, y);
+  };
+  const lerp = (a: Cand, b: Cand, t: number): [number, number] => [a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t];
+  push(pts[0]!.lon, pts[0]!.lat);
+  // Where each chord's drawn part starts (after the previous bend's curve), as a fraction of the chord.
+  let startFrac = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const ch = chords[i]!;
+    // The bend at b (if any) shortens this chord's end.
+    let endFrac = 1;
+    let arc: Array<[number, number]> = [];
+    let nextStart = 0;
+    if (i + 2 < pts.length) {
+      const c = pts[i + 2]!;
+      const theta = turnAt(a, b, c);
+      if (theta > (0.5 * Math.PI) / 180) {
+        const next = chords[i + 1]!;
+        const half = theta / 2;
+        const tanHalf = detSin(half) / detCos(half);
+        // Room for the curve on either chord: under half of it (all of a station throat, so a line
+        // turning off a station's axis curves away from the platform end), and clear of a tunnel on it.
+        const lastChord = chords.length - 1;
+        let roomA = (i === 0 && throatStart ? 1 : 0.45) * ch.lengthMeters * (1 - startFrac);
+        let roomB = (i + 1 === lastChord && throatEnd ? 1 : 0.45) * next.lengthMeters;
+        if (tunnelOn[i]) roomA = Math.min(roomA, (1 - ch.tunnelTo) * ch.lengthMeters * 0.9);
+        if (tunnelOn[i + 1]) roomB = Math.min(roomB, next.tunnelFrom * next.lengthMeters * 0.9);
+        let tA = Math.min(roomA, MAX_RADIUS_METERS * tanHalf);
+        let tB = Math.min(roomB, MAX_RADIUS_METERS * tanHalf);
+        for (let tries = 0; tries < 4 && Math.min(tA, tB) / tanHalf >= MIN_RADIUS_METERS; tries++, tA /= 2, tB /= 2) {
+          const fa = 1 - tA / ch.lengthMeters;
+          const fb = tB / next.lengthMeters;
+          const p0 = lerp(a, b, fa);
+          const p2 = lerp(b, c, fb);
+          // Quadratic Bézier through the corner: tangent to both chords; close to a circular arc for these angles.
+          const steps = Math.max(2, Math.ceil(theta / ARC_STEP_RAD));
+          const pts2: Array<[number, number]> = [];
+          let inside = true;
+          for (let s = 1; s < steps; s++) {
+            const t = s / steps;
+            const u = 1 - t;
+            const lon = u * u * p0[0] + 2 * u * t * b.lon + t * t * p2[0];
+            const lat = u * u * p0[1] + 2 * u * t * b.lat + t * t * p2[1];
+            const cell = findNearestCell(mesh, lon, lat, cellOf[i + 1]!);
+            if (cell !== cellOf[i]! && cell !== cellOf[i + 1]!) {
+              inside = false;
+              break;
+            }
+            pts2.push([lon, lat]);
+          }
+          if (!inside) continue;
+          // The curve keeps to the ground of the corner it cuts: no higher than it beyond the earthworks, and no steeper than track may climb.
+          const curve = [p0, ...pts2, p2];
+          let cornerHi = -Infinity;
+          for (const [x0, y0, x1, y1] of [
+            [p0[0], p0[1], b.lon, b.lat],
+            [b.lon, b.lat, p2[0], p2[1]],
+          ] as const) {
+            for (let s = 0; s <= 4; s++) cornerHi = Math.max(cornerHi, groundElevationAt(state, x0 + ((x1 - x0) * s) / 4, y0 + ((y1 - y0) * s) / 4));
+          }
+          let ok = true;
+          let hPrev = Math.max(0, groundElevationAt(state, p0[0], p0[1]));
+          for (let k = 1; k < curve.length && ok; k++) {
+            const h = Math.max(0, groundElevationAt(state, curve[k]![0], curve[k]![1]));
+            if (h > cornerHi + rules.earthworksMeters) ok = false;
+            const run = haversineMeters(curve[k - 1]![0], curve[k - 1]![1], curve[k]![0], curve[k]![1], R);
+            if (run >= 2000 && (Math.abs(h - hPrev) - 2 * rules.earthworksMeters) / run > rules.rulingGradient) ok = false;
+            hPrev = h;
+          }
+          if (!ok) continue;
+          endFrac = fa;
+          arc = pts2;
+          nextStart = fb;
+          break;
+        }
+      }
+    }
+    // The chord's own part, with its tunnel portals.
+    if (tunnelOn[i] && ch.tunnelTo > ch.tunnelFrom) {
+      const f0 = Math.max(startFrac, ch.tunnelFrom);
+      const f1 = Math.min(endFrac, ch.tunnelTo);
+      if (f1 > f0) {
+        const p0 = lerp(a, b, f0);
+        push(p0[0], p0[1]);
+        const i0 = out.length / 2 - 1;
+        const p1 = lerp(a, b, f1);
+        push(p1[0], p1[1]);
+        const i1 = out.length / 2 - 1;
+        // A tunnel that runs on from the one before (back to back) is one tunnel.
+        if (openTunnel >= 0 && spans.length > 0 && spans[spans.length - 1]![1] === i0) spans[spans.length - 1]![1] = i1;
+        else spans.push([i0, i1]);
+        openTunnel = ch.tunnelTo >= 0.999 ? i1 : -1;
+      }
+    } else openTunnel = -1;
+    if (i + 1 === pts.length - 1) {
+      push(b.lon, b.lat);
+    } else if (endFrac < 1) {
+      const p = lerp(a, b, endFrac);
+      push(p[0], p[1]);
+      for (const q of arc) push(q[0], q[1]);
+      const c = pts[i + 2]!;
+      const p2 = lerp(b, c, nextStart);
+      push(p2[0], p2[1]);
+    } else push(b.lon, b.lat);
+    startFrac = nextStart;
+  }
+  // The ends are the stations exactly.
+  return { coords: Float32Array.from(out), tunnelSpans: spans, holds };
+}
