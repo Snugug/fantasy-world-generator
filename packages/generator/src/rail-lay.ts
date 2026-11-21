@@ -51,7 +51,9 @@ const GATE_MARGIN = 0.08;
 /** Ground is read along a chord about this often, m. */
 const SAMPLE_METERS = 1500;
 /** The straight track through a station on either side (platforms are straight), m. */
-const THROAT_METERS = 2000;
+const THROAT_METERS = 3000;
+/** Of that, the platform end that stays straight; a curve off the axis may begin beyond it, m. */
+const PLATFORM_METERS = 1000;
 /**
  * Turning cost: a bend of 30° costs as much as this many metres of level line, rising with the
  * square of the angle, so a line bends little and often rather than sharply (rougher country had
@@ -63,7 +65,7 @@ const RAD30 = Math.PI / 6;
 const MAX_TURN_RAD = Math.PI / 2;
 /** Fillet radius bounds for the drawn bends, m (300 m is the main-line minimum; 6 km a broad curve at map scale). */
 const MIN_RADIUS_METERS = 300;
-const MAX_RADIUS_METERS = 6000;
+const MAX_RADIUS_METERS = 12000;
 /** A drawn bend is split into pieces of at most this many degrees. */
 const ARC_STEP_RAD = (6 * Math.PI) / 180;
 
@@ -418,6 +420,24 @@ function drawLaid(
   };
   const lerp = (a: Cand, b: Cand, t: number): [number, number] => [a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t];
   push(pts[0]!.lon, pts[0]!.lat);
+  // The bend at each point (0 at the ends).
+  const bend = pts.map((_, k) => (k === 0 || k === pts.length - 1 ? 0 : turnAt(pts[k - 1]!, pts[k]!, pts[k + 1]!)));
+  const lastChord = chords.length - 1;
+  /** Most of chord i a curve may take at either end (a station throat keeps its platform end straight). */
+  const cap = (i: number): number =>
+    (i === 0 && throatStart) || (i === lastChord && throatEnd) ? Math.max(0, 1 - PLATFORM_METERS / chords[i]!.lengthMeters) : 0.95;
+  /** Share of chord i the bend at its far end (point i + 1) may take. */
+  const endShare = (i: number): number => {
+    const a = bend[i]!;
+    const b = bend[i + 1]!;
+    return a + b > 0 ? Math.min(cap(i), b / (a + b)) : 0;
+  };
+  /** Share of chord i the bend at its near end (point i) may take. */
+  const startShare = (i: number): number => {
+    const a = bend[i]!;
+    const b = bend[i + 1]!;
+    return a + b > 0 ? Math.min(cap(i), a / (a + b)) : 0;
+  };
   // Where each chord's drawn part starts (after the previous bend's curve), as a fraction of the chord.
   let startFrac = 0;
   for (let i = 0; i + 1 < pts.length; i++) {
@@ -437,9 +457,11 @@ function drawLaid(
         const tanHalf = detSin(half) / detCos(half);
         // Room for the curve on either chord: under half of it (all of a station throat, so a line
         // turning off a station's axis curves away from the platform end), and clear of a tunnel on it.
-        const lastChord = chords.length - 1;
-        let roomA = (i === 0 && throatStart ? 1 : 0.45) * ch.lengthMeters * (1 - startFrac);
-        let roomB = (i + 1 === lastChord && throatEnd ? 1 : 0.45) * next.lengthMeters;
+        // Each bend takes a share of the chords either side in proportion to its angle against the bend
+        // at the chord's other end, so a sharp bend beside a gentle one sweeps round over most of the
+        // chord rather than hooking in a corner (owner, 2026-11-21: Menbornborms–Suvarvarak).
+        let roomA = endShare(i) * ch.lengthMeters;
+        let roomB = startShare(i + 1) * next.lengthMeters;
         if (tunnelOn[i]) roomA = Math.min(roomA, (1 - ch.tunnelTo) * ch.lengthMeters * 0.9);
         if (tunnelOn[i + 1]) roomB = Math.min(roomB, next.tunnelFrom * next.lengthMeters * 0.9);
         let tA = Math.min(roomA, MAX_RADIUS_METERS * tanHalf);

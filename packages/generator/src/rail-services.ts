@@ -561,7 +561,7 @@ export function deriveRailServices(
       const onto = legsAt
         .get(v)!
         .map((l) => l.s)
-        .filter((f) => f !== e && !line.stretches.includes(f) && trackDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG)
+        .filter((f) => f !== e && !line.stretches.includes(f) && runsOn(v, e, f))
         .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)[0];
       if (onto === undefined) continue;
       const ext: Line = side === 1 ? { stations: [...line.stations], stretches: [...line.stretches] } : { stations: [...line.stations].reverse(), stretches: [...line.stretches].reverse() };
