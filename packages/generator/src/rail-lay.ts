@@ -194,7 +194,9 @@ function buildLayers(
     // A junction's throat is short: the branch begins curving off the track at once, never running
     // on it in a straight line it would lie over and cross.
     const len0 = onTrack ? JUNCTION_THROAT_METERS : THROAT_METERS;
-    for (let m = len0; m >= len0 / 4; m /= 2) {
+    // Shorter where the station stands near its cell's edge, down to about 100 m: a station keeps its
+    // axis however little room it has (a line through a station runs straight through it).
+    for (let m = len0; m >= Math.min(100, len0 / 4); m /= 2) {
       const p = offsetPoint(state, at[0], at[1], dir, m);
       // At a junction the throat is the track the branch runs beside: it may run on into the track's next cell.
       if (onTrack || findNearestCell(mesh, p[0], p[1], cell) === cell) return { lon: p[0], lat: p[1], key: `${tag}${cell}:${p[0]}:${p[1]}` };

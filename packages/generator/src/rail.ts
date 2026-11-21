@@ -5112,6 +5112,28 @@ function planEngineeredRailRoutes(
 }
 
 /** One rail route per stretch of track between two consecutive stations, smoothed. */
+/** Whether polyline `a` properly crosses polyline `b` anywhere but at a shared point (both lon/lat, flat). */
+function crossesTrack(a: Float32Array, b: Float32Array): boolean {
+  const na = a.length / 2;
+  const nb = b.length / 2;
+  const cross = (ox: number, oy: number, px: number, py: number, qx: number, qy: number): number => (px - ox) * (qy - oy) - (py - oy) * (qx - ox);
+  for (let i = 0; i + 1 < na; i++) {
+    const [ax0, ay0, ax1, ay1] = [a[2 * i]!, a[2 * i + 1]!, a[2 * i + 2]!, a[2 * i + 3]!];
+    for (let j = 0; j + 1 < nb; j++) {
+      const [bx0, by0, bx1, by1] = [b[2 * j]!, b[2 * j + 1]!, b[2 * j + 2]!, b[2 * j + 3]!];
+      if (Math.max(ax0, ax1) < Math.min(bx0, bx1) || Math.max(bx0, bx1) < Math.min(ax0, ax1)) continue;
+      if (Math.max(ay0, ay1) < Math.min(by0, by1) || Math.max(by0, by1) < Math.min(ay0, ay1)) continue;
+      const d1 = cross(ax0, ay0, ax1, ay1, bx0, by0);
+      const d2 = cross(ax0, ay0, ax1, ay1, bx1, by1);
+      const d3 = cross(bx0, by0, bx1, by1, ax0, ay0);
+      const d4 = cross(bx0, by0, bx1, by1, ax1, ay1);
+      const eps = 1e-12;
+      if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) return true;
+    }
+  }
+  return false;
+}
+
 function emitStationToStationRoutes(
   state: WorldState,
   railGraph: PlanarRailGraphState,
@@ -5220,16 +5242,21 @@ function emitStationToStationRoutes(
     for (const l of legs) {
       if (side.has(l.first)) continue;
       let partner: { first: number; d: [number, number] } | null = null;
-      // The track its trains continue on (spec 2026-11-20, junction rule: the one carrying most of
-      // the joining line's tonnes beyond the station), else the one it lines up with best.
-      const cont = continuingFirst(station, l.first, legs.filter((o) => o !== l).map((o) => o.first));
-      if (cont !== null) partner = legs.find((o) => o.first === cont) ?? null;
-      let best = -Infinity;
-      for (const o of legs) {
-        if (partner) break;
-        if (o === l) continue;
-        const straight = -(l.d[0] * o.d[0] + l.d[1] * o.d[1]);
-        if (straight > best) (best = straight), (partner = o);
+      // The track it lines up with best (owner, 2026-11-19: Pakanaskia runs on to Thal at Okintelle)
+      // where that is clear; where two line up about as well (within 20°), the one its trains
+      // continue on (spec 2026-11-20, junction rule: most of its tonnes beyond, else the track whose
+      // line ends soonest: Chaoxian, the Abilley line on to Jing).
+      const ranked = legs
+        .filter((o) => o !== l)
+        .map((o) => ({ o, turn: detAcos(Math.max(-1, Math.min(1, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))) }))
+        .sort((x, y) => x.turn - y.turn || x.o.first - y.o.first);
+      if (ranked.length > 0) {
+        partner = ranked[0]!.o;
+        const close = ranked.filter((x) => x.turn - ranked[0]!.turn < (20 * Math.PI) / 180).map((x) => x.o.first);
+        if (close.length > 1) {
+          const cont = continuingFirst(station, l.first, close);
+          if (cont !== null) partner = legs.find((o) => o.first === cont) ?? partner;
+        }
       }
       if (partner && side.has(partner.first)) side.set(l.first, -side.get(partner.first)!);
       else {
@@ -5301,31 +5328,41 @@ function emitStationToStationRoutes(
     from: Settlement,
     junction: number,
     offCell: number,
-  ): { coords: Float32Array; tunnels: Array<[number, number]>; at: [number, number]; dir: [number, number] } | null => {
+    choice = 0,
+  ): { coords: Float32Array; tunnels: Array<[number, number]>; at: [number, number]; dir: [number, number]; insertAt: number } | null => {
     const c = trunk.coordinates;
     const n = c.length / 2;
     const forward = trunk.fromSettlementId === from.id;
     if (!forward && trunk.toSettlementId !== from.id) return null;
     const idx = (k: number): number => (forward ? k : n - 1 - k);
+    const ptAt = (k: number): [number, number] => [c[2 * idx(k)]!, c[2 * idx(k) + 1]!];
+    // The track's run through the junction cell: its drawn line sampled about every 500 m (a straight
+    // piece may cross a cell with no point of its own inside it), as (segment, share along it).
+    const samples: Array<{ seg: number; t: number; x: number; y: number }> = [];
     let hint = junction;
-    let first = -1;
-    let last = -1;
-    for (let k = 0; k < n; k++) {
-      const i = idx(k);
-      hint = findNearestCell(mesh, c[2 * i]!, c[2 * i + 1]!, hint);
-      if (hint === junction) {
-        if (first < 0) first = k;
-        last = k;
-      } else if (first >= 0) break;
+    let inside = false;
+    for (let k = 0; k + 1 < n && !(inside && samples.length > 0 && hint !== junction); k++) {
+      const [x0, y0] = ptAt(k);
+      const [x1, y1] = ptAt(k + 1);
+      const steps = Math.max(1, Math.ceil(haversineMeters(x0, y0, x1, y1, meta.planetRadiusMeters) / 500));
+      for (let s2 = 0; s2 < steps; s2++) {
+        const t = s2 / steps;
+        const x = x0 + (x1 - x0) * t;
+        const y = y0 + (y1 - y0) * t;
+        hint = findNearestCell(mesh, x, y, hint);
+        if (hint === junction) {
+          inside = true;
+          if (k >= 1 || t > 0) samples.push({ seg: k, t, x, y });
+        } else if (inside) break;
+      }
     }
-    if (first < 0) return null;
-    /** The way the track runs on from point k (away from the station), read about a km on. */
-    const runOn = (k: number): [number, number] => {
-      const [xa, ya] = [c[2 * idx(k)]!, c[2 * idx(k) + 1]!];
-      let jj = k + 1;
-      while (jj < n - 1 && haversineMeters(xa, ya, c[2 * idx(jj)]!, c[2 * idx(jj) + 1]!, meta.planetRadiusMeters) < 1000) jj++;
-      const ex = (c[2 * idx(jj)]! - xa) * detCos((ya * Math.PI) / 180);
-      const ey = c[2 * idx(jj) + 1]! - ya;
+    if (samples.length === 0) return null;
+    /** The way the track runs on from a point on segment `seg` (away from the station), read about a km on. */
+    const runOn = (seg: number, x: number, y: number): [number, number] => {
+      let jj = seg + 1;
+      while (jj < n - 1 && haversineMeters(x, y, ptAt(jj)[0], ptAt(jj)[1], meta.planetRadiusMeters) < 1000) jj++;
+      const ex = (ptAt(jj)[0] - x) * detCos((y * Math.PI) / 180);
+      const ey = ptAt(jj)[1] - y;
       const l = Math.sqrt(ex * ex + ey * ey);
       return l > 0 ? [ex / l, ey / l] : [1, 0];
     };
@@ -5335,36 +5372,42 @@ function emitStationToStationRoutes(
     const edge = getSharedVoronoiEdge(mesh, junction, offCell);
     const gx = edge ? edge.midpoint[0] : mesh.cellLon[offCell]!;
     const gy = edge ? edge.midpoint[1] : mesh.cellLat[offCell]!;
-    let m = -1;
-    let bestCos = -2;
-    let bestK = first;
-    for (let k = Math.max(1, first); k <= Math.min(n - 2, last); k++) {
-      const [xa, ya] = [c[2 * idx(k)]!, c[2 * idx(k) + 1]!];
-      const ex = (gx - xa) * detCos((ya * Math.PI) / 180);
-      const ey = gy - ya;
+    // Candidates in order: those facing the way off (first from the station first), then the rest best facing first.
+    const scored = samples.map((sm, k) => {
+      const ex = (gx - sm.x) * detCos((sm.y * Math.PI) / 180);
+      const ey = gy - sm.y;
       const l = Math.sqrt(ex * ex + ey * ey);
-      if (l === 0) continue;
-      const d = runOn(k);
-      const cos = (ex * d[0] + ey * d[1]) / l;
-      if (cos >= COS_MAX_STATION) {
-        m = k;
-        break;
-      }
-      if (cos > bestCos) (bestCos = cos), (bestK = k);
-    }
-    if (m < 0) m = Math.max(1, Math.min(n - 2, bestK));
-    const pts = new Float32Array((m + 1) * 2);
-    for (let k = 0; k <= m; k++) {
-      pts[2 * k] = c[2 * idx(k)]!;
-      pts[2 * k + 1] = c[2 * idx(k) + 1]!;
-    }
+      const d = runOn(sm.seg, sm.x, sm.y);
+      return { k, cos: l > 0 ? (ex * d[0] + ey * d[1]) / l : -2 };
+    });
+    const order = [...scored.filter((x) => x.cos >= COS_MAX_STATION), ...scored.filter((x) => x.cos < COS_MAX_STATION).sort((a, b) => b.cos - a.cos || a.k - b.k)];
+    if (choice >= order.length) return null;
+    const at = samples[order[choice]!.k]!;
+    // The shared run: the track's points from the station up to the junction point.
+    const shared: number[] = [];
+    for (let k = 0; k <= at.seg; k++) shared.push(ptAt(k)[0], ptAt(k)[1]);
+    if (at.t > 0) shared.push(Math.fround(at.x), Math.fround(at.y));
+    const pts = Float32Array.from(shared);
+    const lastIdx = pts.length / 2 - 1;
     const tunnels: Array<[number, number]> = [];
     for (const [a, b] of trunk.tunnelSpans ?? []) {
       const ka = forward ? a : n - 1 - b;
       const kb = forward ? b : n - 1 - a;
-      if (kb <= m) tunnels.push([ka, kb]);
+      if (kb <= Math.min(at.seg, lastIdx)) tunnels.push([ka, kb]);
     }
-    return { coords: pts, tunnels, at: [c[2 * idx(m)]!, c[2 * idx(m) + 1]!], dir: runOn(m) };
+    // A branch leaves the track at a turnout of about 5° (1 in 8 to 1 in 12; research, Rail curvature and
+    // station alignment), turned towards the side its way off lies on: it parts from the track at once.
+    const along = runOn(at.seg, at.x, at.y);
+    const ox = (gx - at.x) * detCos((at.y * Math.PI) / 180);
+    const oy = gy - at.y;
+    const side = along[0] * oy - along[1] * ox >= 0 ? 1 : -1;
+    const turn = (5 * Math.PI) / 180;
+    const [cs, sn] = [detCos(turn), side * detSin(turn)];
+    const dir: [number, number] = [along[0] * cs - along[1] * sn, along[0] * sn + along[1] * cs];
+    // Where the junction point lies inside a piece of the track, the track gains it as a point of its
+    // own (index in the track's stored order), so both lines share it exactly.
+    const insertAt = at.t > 0 ? (forward ? at.seg + 1 : n - 1 - at.seg) : -1;
+    return { coords: pts, tunnels, at: [pts[2 * lastIdx]!, pts[2 * lastIdx + 1]!], dir, insertAt };
   };
   for (const ch of chains) {
     const sU = settlementByCell.get(ch.u);
@@ -5391,20 +5434,51 @@ function emitStationToStationRoutes(
     while (pre + 1 < ch.cells.length && laidEdge(pre) >= 0) pre++;
     let suf = ch.cells.length - 1;
     while (suf > pre && laidEdge(suf - 1) >= 0) suf--;
-    const head = pre > 0 && pre < ch.cells.length - 1 ? onTrunk(out[laidEdge(pre - 1)]!, sU, ch.cells[pre]!, ch.cells[pre + 1]!) : null;
-    const tail = suf < ch.cells.length - 1 && suf > pre ? onTrunk(out[laidEdge(suf)]!, sV, ch.cells[suf]!, ch.cells[suf - 1]!) : null;
+    const headTrunk = pre > 0 && pre < ch.cells.length - 1 ? out[laidEdge(pre - 1)]! : null;
+    const tailTrunk = suf < ch.cells.length - 1 && suf > pre ? out[laidEdge(suf)]! : null;
+    let head: ReturnType<typeof onTrunk> = null;
+    let tail: ReturnType<typeof onTrunk> = null;
+    let laid: ReturnType<typeof layStretch> | null = null;
     // The line is laid on the ground through the stretch's cells, free of their centres, leaving each
-    // station along its axis (or, at a junction, along the track it leaves).
-    const laid = layStretch(
-      state,
-      layRules,
-      ch.cells.slice(head ? pre : 0, tail ? suf + 1 : ch.cells.length),
-      head ? head.at : [sU.lon, sU.lat],
-      tail ? tail.at : [sV.lon, sV.lat],
-      head ? head.dir : atU ? lonLatDirOf(ch.u, atU) : null,
-      tail ? tail.dir : atV ? lonLatDirOf(ch.v, atV) : null,
-      { start: !!head, end: !!tail },
-    );
+    // station along its axis (or, at a junction, along the track it leaves). A branch never crosses
+    // the track it leaves: where its curve away would, it leaves from the next point the track offers.
+    for (let choice = 0; choice < 8; choice++) {
+      const h = headTrunk ? onTrunk(headTrunk, sU, ch.cells[pre]!, ch.cells[pre + 1]!, choice) : null;
+      const t = tailTrunk ? onTrunk(tailTrunk, sV, ch.cells[suf]!, ch.cells[suf - 1]!, choice) : null;
+      if (choice > 0 && !h && !t) break;
+      const lay = layStretch(
+        state,
+        layRules,
+        ch.cells.slice(h ? pre : 0, t ? suf + 1 : ch.cells.length),
+        h ? h.at : [sU.lon, sU.lat],
+        t ? t.at : [sV.lon, sV.lat],
+        h ? h.dir : atU ? lonLatDirOf(ch.u, atU) : null,
+        t ? t.dir : atV ? lonLatDirOf(ch.v, atV) : null,
+        { start: !!h, end: !!t },
+      );
+      if (!laid || choice === 0) (laid = lay), (head = h), (tail = t);
+      const crosses = (h && headTrunk && crossesTrack(lay.coords, headTrunk.coordinates)) || (t && tailTrunk && crossesTrack(lay.coords, tailTrunk.coordinates));
+      if (!crosses) {
+        (laid = lay), (head = h), (tail = t);
+        break;
+      }
+    }
+    laid = laid!;
+    /** Gives route `t` the junction point `p` as a point of its own at index `k` (its tunnels and shared runs move with it). */
+    const addPoint = (t: Route, k: number, p: [number, number]): void => {
+      if (k <= 0 || k >= t.coordinates.length / 2) return;
+      const c = new Float32Array(t.coordinates.length + 2);
+      c.set(t.coordinates.subarray(0, 2 * k), 0);
+      c[2 * k] = p[0];
+      c[2 * k + 1] = p[1];
+      c.set(t.coordinates.subarray(2 * k), 2 * k + 2);
+      t.coordinates = c;
+      const up = (x: number): number => (x >= k ? x + 1 : x);
+      if (t.tunnelSpans) t.tunnelSpans = t.tunnelSpans.map(([a, b]) => [up(a), up(b)] as [number, number]);
+      if (t.sharedSpans) t.sharedSpans = t.sharedSpans.map(([a, b]) => [up(a), up(b)] as [number, number]);
+    };
+    if (head && headTrunk && head.insertAt > 0) addPoint(headTrunk, head.insertAt, head.at);
+    if (tail && tailTrunk && tail.insertAt > 0) addPoint(tailTrunk, tail.insertAt, tail.at);
     const parts: number[] = [];
     const spans: Array<[number, number]> = [];
     const sharedSpans: Array<[number, number]> = [];

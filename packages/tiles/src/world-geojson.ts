@@ -1508,10 +1508,13 @@ export function buildWorldGeoJsonSources(
       drawnPts.set(id, pts);
     }
     /** Whether `run` (station → junction) runs the way `along` is drawn. */
+    // The run starts at the station, an end of the trunk: it runs the trunk's way when the trunk is drawn from that end.
     const runsSameWay = (run: Point2D[], along: Point2D[]): boolean => {
-      const i0 = along.findIndex((p) => p[0] === run[0]![0] && p[1] === run[0]![1]);
-      const i1 = along.findIndex((p) => p[0] === run[run.length - 1]![0] && p[1] === run[run.length - 1]![1]);
-      return i0 < 0 || i1 < 0 ? true : i0 <= i1;
+      const first = along[0]!;
+      const last = along[along.length - 1]!;
+      const d0 = (first[0] - run[0]![0]) ** 2 + (first[1] - run[0]![1]) ** 2;
+      const d1 = (last[0] - run[0]![0]) ** 2 + (last[1] - run[0]![1]) ** 2;
+      return d0 <= d1;
     };
     const branchWay = new Map<number, boolean>();
     for (const [id, b] of branches) {

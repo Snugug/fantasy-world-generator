@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Route, Settlement, WorldState } from '@fantasy-maps/core';
 import { rebuildTransportNetworks } from '../src/index.js';
+import { findNearestCell } from '../src/voronoi-geom.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 
 /**
@@ -67,7 +68,7 @@ function chordJunction(r: Route, rail: readonly Route[], byId: ReadonlyMap<numbe
 }
 
 /** Every step of track (cell to cell) of the routes other than `r`. */
-function otherSteps(r: Route, rail: readonly Route[]): Set<string> {
+function stepsOfOthers(r: Route, rail: readonly Route[]): Set<string> {
   const out = new Set<string>();
   for (const o of rail) {
     if (o === r) continue;
@@ -80,28 +81,42 @@ function otherSteps(r: Route, rail: readonly Route[]): Set<string> {
 }
 
 /**
- * Where a route marked as sharing track runs on others' track: from each end it marks as shared,
- * the cells it walks while its steps are other routes' steps, and the cell where that ends (the
- * junction, when its own track goes on from there).
+ * Where a route marked as sharing track runs on another's: for each run it marks shared at one of its
+ * ends, the cells its drawn line lies in along that run, and the cell holding the run's far point
+ * (the junction, where its own track goes on).
  */
-function sharedRuns(r: Route, rail: readonly Route[]): { cells: Set<number>; junctions: number[] } {
+function sharedRuns(w: WorldState, r: Route, others?: ReadonlySet<string>): { cells: Set<number>; junctions: number[] } {
   const cells = new Set<number>();
   const junctions: number[] = [];
-  const steps = otherSteps(r, rail);
-  const last = r.coordinates.length / 2 - 1;
-  const p = r.cellPath;
-  const key = (u: number, v: number): string => (u < v ? `${u}:${v}` : `${v}:${u}`);
+  const c = r.coordinates;
+  const last = c.length / 2 - 1;
   for (const [a0, b0] of r.sharedSpans ?? []) {
     const lo = Math.min(a0, b0);
     const hi = Math.max(a0, b0);
     if (lo !== 0 && hi !== last) continue;
-    const order = lo === 0 ? [...p] : [...p].reverse();
-    let i = 0;
-    while (i + 1 < order.length && steps.has(key(order[i]!, order[i + 1]!))) {
-      cells.add(order[i + 1]!);
-      i++;
+    let hint = r.cellPath[lo === 0 ? 0 : r.cellPath.length - 1]!;
+    for (let k = lo; k <= hi; k++) {
+      // Sampled between points too: a straight piece may cross a cell with no point inside it.
+      const steps = k < hi ? 8 : 1;
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        const x = c[2 * k]! + (k < hi ? (c[2 * k + 2]! - c[2 * k]!) * t : 0);
+        const y = c[2 * k + 1]! + (k < hi ? (c[2 * k + 3]! - c[2 * k + 1]!) * t : 0);
+        hint = findNearestCell(w.mesh, x, y, hint);
+        cells.add(hint);
+      }
     }
-    if (i > 0 && i + 1 < order.length) junctions.push(order[i]!);
+    // And by the cells: from that end, the route's cells while its steps are another route's too.
+    if (others) {
+      const order = lo === 0 ? [...r.cellPath] : [...r.cellPath].reverse();
+      for (let i = 0; i + 1 < order.length; i++) {
+        const [u, v] = [order[i]!, order[i + 1]!];
+        if (!others.has(u < v ? `${u}:${v}` : `${v}:${u}`)) break;
+        cells.add(u).add(v);
+      }
+    }
+    const j = lo === 0 ? hi : lo;
+    if (lo === 0 ? hi < last : lo > 0) junctions.push(findNearestCell(w.mesh, c[2 * j]!, c[2 * j + 1]!, hint));
   }
   return { cells, junctions };
 }
@@ -113,7 +128,7 @@ describe('rail network: lines through stations', () => {
     const rail = railOf(w);
     // A junction: the cell where a branch's shared run of track ends and its own track begins.
     const junctions = new Set<number>();
-    for (const r of rail) for (const j of sharedRuns(r, rail).junctions) junctions.add(j);
+    for (const r of rail) for (const j of sharedRuns(w, r).junctions) junctions.add(j);
     const bad: string[] = [];
     for (const [cell, nbs] of trackNeighbours(rail)) {
       if (nbs.size < 3 || settlementCells.has(cell)) continue;
@@ -158,7 +173,7 @@ describe('rail network: lines through stations', () => {
       if (pairs.has(key)) bad.push(`routes ${pairs.get(key)} and ${r.id} both join ${key}`);
       pairs.set(key, r.id);
       // The cells of this route's own track: its cells outside stations, less those it marks as shared.
-      const sharedCells = sharedRuns(r, rail).cells;
+      const sharedCells = sharedRuns(w, r, stepsOfOthers(r, rail)).cells;
       for (const c of r.cellPath) {
         if (settlementCells.has(c) || sharedCells.has(c)) continue;
         const k = String(c);

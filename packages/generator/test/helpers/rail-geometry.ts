@@ -68,8 +68,12 @@ export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughR
   const cornerIds: number[] = [];
   const unpartnered = new Map<number, string[]>();
   const deadEnds: number[] = [];
-  for (const [id, tracks] of tracksByStation(railOf(w))) {
+  for (const [id, all] of tracksByStation(railOf(w))) {
     const name = byId.get(id)!.name;
+    // Routes leaving the station on one track (a triangle's chord or a branch out to its junction in
+    // open country, on another route's track: the same way out) are one track there.
+    const tracks: StationTrack[] = [];
+    for (const t of all) if (!tracks.some((o) => deflectionDeg(o.tangent, t.tangent) >= 179)) tracks.push(t);
     if (tracks.length === 1) {
       deadEnds.push(id);
     } else if (tracks.length === 2) {
