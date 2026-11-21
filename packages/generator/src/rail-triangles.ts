@@ -200,7 +200,8 @@ export function junctionTriangleChords(
           if (!(sP > 0 && tQ > 0 && sP < 2 * d && tQ < 2 * d)) continue;
           const C: [number, number] = [P[0] - sP * ta[0], P[1] - sP * ta[1]];
           const curve: Array<[number, number]> = [];
-          const steps = 16;
+          // Fine enough that no piece of the curve turns more than a few degrees (a corner is no curve).
+          const steps = 64;
           for (let t = 1; t < steps; t++) {
             const u = t / steps;
             curve.push([(1 - u) ** 2 * P[0] + 2 * (1 - u) * u * C[0] + u * u * Q[0], (1 - u) ** 2 * P[1] + 2 * (1 - u) * u * C[1] + u * u * Q[1]]);

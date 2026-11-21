@@ -4061,6 +4061,96 @@ function planEngineeredRailRoutes(
     }
     return cur;
   };
+  /** Cost on the ground of open line along a piece, m of level line (Infinity where too steep to climb in the open). */
+  const groundCostOf = (p: GroundProfile): number =>
+    p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient
+      ? Infinity
+      : p.lengthMeters * elevationPenaltyOf(p.highestMeters) * stage1GradePenalty(p.sustainedGrade, RAILWAY_ENGINEERING_RULES.steepGradeOnset) +
+        p.climbMeters * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
+  const straightGroundCost = (a: number, b: number): number => {
+    const [la, aa] = lonLatOf(a);
+    const [lb, ab] = lonLatOf(b);
+    return groundCostOf(groundProfileOfPiece(state, la, aa, lb, ab, GROUND_PROFILE_OPTS));
+  };
+  /** The same price for the way through `seg` from index i to j, step by step as the planner priced it. */
+  const wayGroundCost = (seg: ReadonlyArray<number>, i: number, j: number): number => {
+    let sum = 0;
+    for (let k = i; k < j; k++) {
+      const u = seg[k]!;
+      const v = seg[k + 1]!;
+      if (!isDryLandCell(state, u) || !isDryLandCell(state, v)) {
+        // A bridge: its span priced as the planner prices bridges.
+        sum += cellMeters(u, v) * RAILWAY_ENGINEERING_RULES.bridgeCostFactor;
+        continue;
+      }
+      const he = halfEdgeOf(u, v);
+      sum += he >= 0 ? groundCostOf(halfEdgeProfile(state, he, u, v)) : straightGroundCost(u, v);
+    }
+    return sum;
+  };
+  const pullTight = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
+    const land = landComp[path[0]!]!;
+    const out: number[] = [path[0]!];
+    const segs = splitAtStations(path);
+    for (let si = 0; si < segs.length; si++) {
+      const seg = segs[si]!;
+      const n = seg.length - 1;
+      if (n < 2) {
+        out.push(...seg.slice(1));
+        continue;
+      }
+      const own = new Set<number>([...out, ...path]);
+      for (const c of seg) own.delete(c);
+      const intoStart = out.length >= 2 ? out[out.length - 2]! : -1;
+      // Where the line goes on from this stretch's end: the next stretch is pulled straight too, so
+      // its direction is toward its far station, not along its old first cell.
+      const nextAfter = si + 1 < segs.length ? segs[si + 1]![segs[si + 1]!.length - 1]! : -1;
+      // Calling places near the stretch that it does not pass already: pulled tight, it may not come
+      // within calling distance of one without calling there (the planner's rule; owner standard: a
+      // line passing a town of 5,000 within 30 km calls).
+      const reachKm = cellMeters(seg[0]!, seg[n]!) / 1000 + RULES.majorCallKm + cellKm;
+      const callLimit = (x: Settlement): number =>
+        x.administrativeTier === 'capital' || (x.population >= RULES.majorPopulation && (x.administrativeTier === 'provincial' || waterPortIds.has(x.id))) ? RULES.majorCallKm : RULES.callPlanKm;
+      const watch = (settlementsOnLand.get(land) ?? []).filter(
+        (x) => isCallingPlace(x) && !stationCellsAll.has(x.cellId) && dist(x, settlementByCell.get(seg[0]!)!) / 1000 < reachKm && kmToPath(x.lon, x.lat, seg) >= callLimit(x),
+      );
+      /** A straight piece from seg[i] to seg[j] that keeps the station rules at whichever ends are stations. */
+      const fits = (r: ReadonlyArray<number>, i: number, j: number, pulledSoFar: ReadonlyArray<number>): boolean => {
+        // Straightened only where it is no dearer on the ground (spec 2026-11-20): the straight line
+        // between the two cells, priced on the ground, costs no more than the way it replaces.
+        if (!(straightGroundCost(seg[i]!, seg[j]!) <= wayGroundCost(seg, i, j))) return false;
+        if (!pieceOk(r, new Set([...own, ...pulledSoFar]), land, g)) return false;
+        if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) return false;
+        if (i === 0 && !leavesStation(seg[0]!, r[1]!, intoStart, g)) return false;
+        if (j === n && !leavesStation(seg[n]!, r[r.length - 2]!, si + 1 < segs.length ? segs[si + 1]![1]! : -1, g)) return false;
+        if (j === n && nextAfter >= 0 && dot(dirOf(r[r.length - 2]!, seg[n]!), dirOf(seg[n]!, nextAfter)) < MAX_STATION_TURN_COS) return false;
+        return true;
+      };
+      const pulled: number[] = [seg[0]!];
+      let i = 0;
+      while (i < n) {
+        let found: number[] | null = null;
+        let j = n;
+        for (; j > i + 1; j--) {
+          const r = rasterLine(seg[i]!, seg[j]!, 0);
+          if (r && fits(r, i, j, pulled.slice(0, -1))) {
+            found = r;
+            break;
+          }
+        }
+        if (!found) {
+          pulled.push(seg[i + 1]!);
+          i++;
+          continue;
+        }
+        pulled.push(...found.slice(1));
+        i = j;
+      }
+      out.push(...(new Set(pulled).size === pulled.length ? pulled.slice(1) : seg.slice(1)));
+    }
+    return new Set(out).size === out.length ? out : path.slice();
+  };
+
   // ---- The candidates: lines between places a line may end at, each to its near neighbours.
   const targetKm = new Map<number, number>();
   for (const land of lands) targetKm.set(land, RAIL_TARGET_SHARE * (pavedOnLand.get(land) ?? 0));
@@ -4648,7 +4738,7 @@ function planEngineeredRailRoutes(
     for (const [cell, axis] of railGraph.stationAxis) g.stationAxis.set(cell, axis);
     for (const cell of railGraph.headOn) g.headOn.add(cell);
     g.startCos = railGraph.startCos;
-    linePaths[li]!.path = skipDetours(linePaths[li]!.path, g);
+    linePaths[li]!.path = pullTight(skipDetours(linePaths[li]!.path, g), g);
   }
 
   // ---- What is built: the whole plan (one network; maturity is parked).
@@ -4722,8 +4812,19 @@ function planEngineeredRailRoutes(
     }
     return ids;
   };
+  /** Rail metres from a settlement to every other on the built network, by settlement id. */
+  const railFrom = new Map<number, Map<number, number>>();
+  const builtMetersFrom = (id: number): Map<number, number> => {
+    let m = railFrom.get(id);
+    if (!m) railFrom.set(id, (m = railMetersOver(builtLinks, id).meters));
+    return m;
+  };
   const continuingFirst = (station: number, first: number, others: ReadonlyArray<number>): number | null => {
     const mine = reachBeyond(station, first);
+    const at = settlementByCell.get(station)?.id;
+    if (at === undefined) return null;
+    const viaStation = builtMetersFrom(at);
+    let stub: { first: number; size: number } | null = null;
     let best: number | null = null;
     let bestT = 0;
     for (const o of [...others].sort((x, y) => x - y)) {
@@ -4734,12 +4835,22 @@ function planEngineeredRailRoutes(
         for (const i of economy.pairsOf.get(id) ?? []) {
           const p = economy.pairs[i]!;
           const other = p.a === id ? p.b : p.a;
-          if (theirs.has(other) && !mine.has(other)) t += p.tonnes;
+          if (!theirs.has(other) || mine.has(other)) continue;
+          // Only goods whose shortest way by rail runs through this station (within 5%).
+          const direct = builtMetersFrom(id).get(other);
+          const a = viaStation.get(id);
+          const b = viaStation.get(other);
+          if (direct === undefined || a === undefined || b === undefined || a + b > direct * 1.05) continue;
+          t += p.tonnes;
         }
       }
       if (t > bestT) (bestT = t), (best = o);
+      if (t === 0 && bestT === 0 && (stub === null || theirs.size < stub.size)) stub = { first: o, size: theirs.size };
     }
-    return best;
+    // No tonnes either way: the track whose line ends soonest beyond the station, so the joining
+    // line's trains run through to its end rather than stopping one station short of it (owner,
+    // 2026-11-20, Chaoxian: changing trains one stop short "doesn't feel right").
+    return best ?? stub?.first ?? null;
   };
   const emitted = emitStationToStationRoutes(
     state,
