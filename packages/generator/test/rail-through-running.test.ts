@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorldState } from '@fantasy-maps/core';
 import { RAILWAY_ENGINEERING_RULES } from '../src/index.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
+import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
 import {
   geometryCrossings,
   measureThroughRunning,
@@ -25,15 +26,8 @@ import {
 
 const LIMIT_DEG = RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg;
 
-const cache = new Map<string, WorldState>();
-const world = (name: string): WorldState => {
-  let w = cache.get(name);
-  if (!w) {
-    w = CALIBRATION_WORLDS[name]!();
-    cache.set(name, w);
-  }
-  return w;
-};
+/** One generation per world for the whole file (the rail worlds' cache). */
+const world = (name: string): WorldState => railWorld(name);
 
 const names = Object.keys(CALIBRATION_WORLDS);
 
@@ -89,8 +83,10 @@ describe('rail: lines run straight through stations', () => {
     expect(drawnStepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
   }, 300_000);
 
-  it.each(names)('%s: rail geometry never crosses itself or another route, and no route visits a cell twice', (name) => {
-    const w = world(name);
+  // Spec standard "lines do not cross except at stations", on the drawn lines of every rail world
+  // (the owner's world included: Task 4+5, the laid line is the track).
+  it.each(Object.keys(RAIL_WORLDS))('%s: rail geometry never crosses itself or another route, and no route visits a cell twice', (name) => {
+    const w = railWorld(name);
     expect(geometryCrossings(w)).toEqual([]);
     expect(routesRevisitingACell(w)).toEqual([]);
   }, 300_000);

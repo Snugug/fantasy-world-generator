@@ -853,6 +853,7 @@ export interface Route {
   id: number;
   medium: RouteMedium;
   surface: LandRouteSurface | null;
+  /** The cells the route passes through, in order (for rail: the cells its laid track passes through). */
   cellPath: Uint32Array;
   coordinates: Float32Array;
   /**
