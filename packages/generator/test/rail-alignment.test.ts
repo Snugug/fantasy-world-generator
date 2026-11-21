@@ -2,7 +2,7 @@ import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat
 import { beforeAll, describe, expect, it } from 'vitest';
 // The world helpers load the whole generator first, so rail-economics is read after rail.ts has loaded it.
 import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
-import { drawnGradesOnGround } from './helpers/rail-geometry.js';
+import { drawnGradesOnGround, railOf, tangentAtStation } from './helpers/rail-geometry.js';
 import { layAlignment, type Alignment, type AlignmentEnd, type AlignmentQuery } from '../src/rail-alignment.js';
 import { RAIL_ECONOMICS, tunnelCapMeters, tunnelCostFactor } from '../src/rail-economics.js';
 import { RAILWAY_ENGINEERING_RULES } from '../src/rail.js';
@@ -32,7 +32,7 @@ let world: WorldState;
 let R: number;
 let huashan: Settlement;
 let bixian: Settlement;
-/** Huashan–Bixian with no heading at either end, and the same leg made to face along the straight. */
+/** Huashan–Bixian with no heading at either end, and the same leg arriving along Bixian's station axis. */
 let free: Alignment | null;
 let facedQuery: AlignmentQuery;
 let faced: Alignment | null;
@@ -154,12 +154,23 @@ beforeAll(() => {
   // The spec's own corridor: the straight from Huashan's 265 m cell to Bixian's 350 m cell, on
   // which the ground the map draws tops out at the 497 m shoulder; the band is ±2 rings of it.
   const band = bandAround(cellsOnStraight(huashan, bixian), 2);
-  // Huashan has no track, and which way a joining line meets Bixian's track is the junction rule's
-  // to say, so the free leg keeps no heading; the faced leg holds both stations to the straight.
+  // The free leg keeps no heading at either end. The faced leg takes the headings the spec assigns:
+  // Huashan has no track, so none; Bixian is a through station, so a new line there continues its
+  // axis, leaving opposite to one of its tracks. Of the directions opposite to its tracks, the one
+  // nearest the bearing to Huashan (the side the new line is on).
   let t0 = performance.now();
   free = layAlignment(legQuery(huashan, bixian, band, endFree(huashan), endFree(bixian)));
   console.log(`layAlignment Huashan–Bixian, free: ${(performance.now() - t0).toFixed(0)} ms, ${free?.points.length ?? 0} points`);
-  facedQuery = legQuery(huashan, bixian, band);
+  const toHuashan = unit(merc(bixian), merc(huashan));
+  const axisWays = railOf(world)
+    .filter((r) => r.fromSettlementId === bixian.id || r.toSettlementId === bixian.id)
+    .map((r) => {
+      const t = tangentAtStation(r, bixian.id);
+      return [-t[0], -t[1]] as Vec;
+    })
+    .sort((a, b) => angleDeg(a, toHuashan) - angleDeg(b, toHuashan));
+  expect(axisWays.length).toBeGreaterThan(0);
+  facedQuery = legQuery(huashan, bixian, band, endFree(huashan), { ...endFree(bixian), heading: axisWays[0]! });
   t0 = performance.now();
   faced = layAlignment(facedQuery);
   console.log(`layAlignment Huashan–Bixian, faced: ${(performance.now() - t0).toFixed(0)} ms, ${faced?.points.length ?? 0} points`);
@@ -265,9 +276,9 @@ describe('stage 2: a line laid freely over the ground inside its band', () => {
   it("a line leaves and arrives within its stations' heading tolerance", () => {
     expect(faced).not.toBeNull();
     const p = faced!.points;
-    const leaves = unit(p[0]!, p[1]!);
     const arrives = unit(p[p.length - 1]!, p[p.length - 2]!);
-    expect(angleDeg(leaves, facedQuery.from.heading!)).toBeLessThanOrEqual(facedQuery.from.toleranceDeg + 1e-6);
+    // Huashan keeps no heading; Bixian's is its axis.
+    expect(facedQuery.from.heading).toBeNull();
     expect(angleDeg(arrives, facedQuery.to.heading!)).toBeLessThanOrEqual(facedQuery.to.toleranceDeg + 1e-6);
   });
 
@@ -379,6 +390,7 @@ describe('stage 2: a line laid freely over the ground inside its band', () => {
         } else run += len / n;
       }
     }
+    // No assertion here reads drawnGradesOnGround, which takes the ground over water as 0 m rather than a bridge's deck.
     expect(runs.length).toBeGreaterThan(0);
     expect(runs.filter((r) => r > limit)).toEqual([]);
     expect(leg(long!)).toBeNull();
