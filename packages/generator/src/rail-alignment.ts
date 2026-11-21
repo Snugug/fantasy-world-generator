@@ -12,7 +12,7 @@ import {
   stepStaticMultiplier,
 } from './rail.js';
 import { RAIL_ECONOMICS, stage1GradePenalty } from './rail-economics.js';
-import { groundProfileOfPiece, type GroundProfile } from './rail-ground.js';
+import { groundProfileOfPiece } from './rail-ground.js';
 import { isDryLandCell, riverThresholdFor } from './road-graph.js';
 import { groundElevationAt } from './terrain-ground.js';
 import { findNearestCell } from './voronoi-geom.js';
@@ -53,23 +53,12 @@ export interface AlignmentQuery {
   /** Whether the piece between two mercator points crosses other track. */
   crossesTrack: (ax: number, ay: number, bx: number, by: number) => boolean;
   tunnel: { grade: number; capMetersAt: (cell: number) => number; costPerMeterAt: (cell: number) => number } | null;
-  /**
-   * Degrees the lattice is turned from its usual axis (the start heading, or the bearing to the far
-   * station). The lattice is a discretisation: a narrow way one orientation cannot thread, another
-   * may, so a caller whose line was not found tries another. Keep it within the start heading's
-   * tolerance so the straight move out of the station still keeps it. Default 0.
-   */
-  latticeTurnDeg?: number;
 }
 
 export interface Alignment {
   /** Mercator, smoothed; the first and last are the station points. */
   points: Array<[number, number]>;
-  /**
-   * Inclusive point-index ranges that run in a tunnel; the ends are the portals, where the ground
-   * meets the track. Inside, the ground stands above the track, which holds the tunnel grade from
-   * each portal (as high as the lower of the two reaches: `groundProfileOfPiece`'s tunnel).
-   */
+  /** Inclusive point-index ranges that run in a tunnel; the ends are the portals. */
   tunnelSpans: Array<[number, number]>;
   /** Cells the drawn line passes through (water under a bridge included), in order, each a neighbour of the one before. */
   cells: number[];
@@ -140,74 +129,6 @@ const ARC_STEP_DEG = 5;
 /** Cells (and water under a bridge) are read along a piece this often, m, as stage 1 reads a bridge's span. */
 const CELL_STEP_M = 250;
 
-/** The cells and ground along a straight piece, which depend only on where it lies. */
-interface PieceGround {
-  /** Samples every CELL_STEP_M or less: m + 1 of them. */
-  m: number;
-  /** Dry cells passed, in order (each once in a row). */
-  cells: number[];
-  /** Land stretches as sample ranges [first, last]; the water between two is a bridge. */
-  land: Array<[number, number]>;
-  /** Starts or ends in water, or bridges more water than the limit. */
-  unbuildable: boolean;
-  /** Each land stretch's ground profile, once read. */
-  profiles: GroundProfile[] | null;
-}
-/** Pieces measured, per world and profile settings, by their exact ends; cleared when full (re-measuring gives the same). */
-const pieceGroundCaches = new WeakMap<WorldState, Map<string, Map<string, PieceGround>>>();
-const PIECE_GROUND_CACHE_MAX = 400_000;
-function pieceGroundOf(state: WorldState, settings: string): Map<string, PieceGround> {
-  let bySettings = pieceGroundCaches.get(state);
-  if (!bySettings) pieceGroundCaches.set(state, (bySettings = new Map()));
-  let out = bySettings.get(settings);
-  if (!out) bySettings.set(settings, (out = new Map()));
-  return out;
-}
-
-/**
- * The cells the straight segment from (plon, plat) in cell `cp` to (qlon, qlat) in cell `cq` passes
- * after `cp`, in order, ending with `cq`, appended to `out`. Exact: cells are the nearest sites in
- * lon/lat, so each is convex, and the segment leaves `cp` for `cq` directly unless some third site
- * is nearer where it crosses their bisector; then it passes that one between. (A walk of samples
- * misses a cell the line clips between two of them.)
- */
-function cellsBetween(
-  mesh: WorldState['mesh'],
-  plon: number,
-  plat: number,
-  cp: number,
-  qlon: number,
-  qlat: number,
-  cq: number,
-  out: number[],
-  depth = 0,
-): void {
-  if (cp === cq) return;
-  const ax = mesh.cellLon[cp]!;
-  const ay = mesh.cellLat[cp]!;
-  const cx = mesh.cellLon[cq]!;
-  const cy = mesh.cellLat[cq]!;
-  const dx = qlon - plon;
-  const dy = qlat - plat;
-  const ex = cx - ax;
-  const ey = cy - ay;
-  const den = 2 * (dx * ex + dy * ey);
-  if (depth > 40 || !(Math.abs(den) > 1e-24)) {
-    out.push(cq);
-    return;
-  }
-  const t = Math.max(0, Math.min(1, (cx * cx + cy * cy - ax * ax - ay * ay - 2 * (plon * ex + plat * ey)) / den));
-  const xLon = plon + t * dx;
-  const xLat = plat + t * dy;
-  const m = findNearestCell(mesh, xLon, xLat, cp);
-  if (m === cp || m === cq) {
-    out.push(cq);
-    return;
-  }
-  cellsBetween(mesh, plon, plat, cp, xLon, xLat, m, out, depth + 1);
-  cellsBetween(mesh, xLon, xLat, m, qlon, qlat, cq, out, depth + 1);
-}
-
 const angleBetweenDeg = (ax: number, ay: number, bx: number, by: number): number =>
   detAcos(Math.max(-1, Math.min(1, ax * bx + ay * by))) * DEG;
 /** tan(θ/2) by the half-angle identity, with the engine-independent sine and cosine. */
@@ -236,21 +157,14 @@ interface Piece {
   cost: number;
 }
 
-/** Where a failed search got stuck, for the caller to bar the rough route's step there. */
-export interface AlignmentFailure {
-  /** Mercator: the point nearest the far station the search reached, or where the drawn line failed its check. */
-  stuck?: [number, number];
-}
-
 /**
  * Lay one line; null when the search finds no legal line inside the band. There is never a
  * fallback to cell centres. Some limits read the line behind a state (the gradient windows and a
  * tunnel's length run back along it), so a state is settled by its cheapest way in only: the
  * search can miss a legal line that a dearer way into some state would have allowed, and return
  * null. The caller treats null as a failed leg and widens the band, as for a band with no line.
- * On null, `failure.stuck` (when given) is where the search got stuck.
  */
-export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Alignment | null {
+export function layAlignment(q: AlignmentQuery): Alignment | null {
   const { state } = q;
   const { mesh } = state;
   const R = state.meta.planetRadiusMeters;
@@ -261,7 +175,6 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
   const onset = RAILWAY_ENGINEERING_RULES.steepGradeOnset;
   const bridgeMaxMeters = RAILWAY_ENGINEERING_RULES.bridgeMaxWaterKm * 1000;
   const profileOpts = { earthworksMeters: earthworks, tunnelGrade: q.tunnel?.grade ?? GROUND_PROFILE_OPTS.tunnelGrade, samples: true };
-  const pieceGroundCache = pieceGroundOf(state, `${earthworks}/${profileOpts.tunnelGrade}`);
   const riverThreshold = riverThresholdFor(state);
   const L = rules.latticeMeters;
   /** Lattice steps one move may span where the nodes between are in water: the bridge limit over the lattice, and one more. */
@@ -276,7 +189,6 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
   const toLonLat = (x: number, y: number): [number, number] => mercatorNormalizedToLonLat(fx + x / k, fy + y / k);
   const gx = (tx - fx) * k;
   const gy = (ty - fy) * k;
-  if (failure) failure.stuck = [fx, fy];
   if (Math.sqrt(gx * gx + gy * gy) < L * GOAL_REACH_MIN) return null;
 
   // Cells the line may use: in the band, dry land, and allowed by the caller.
@@ -294,7 +206,7 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
 
   // The lattice's first axis lies along the start heading (or towards the far station), so the
   // straight move out of the start station is exactly along the station's axis.
-  const theta0 = (q.from.heading ? detAtan2(q.from.heading[1], q.from.heading[0]) : detAtan2(gy, gx)) + (q.latticeTurnDeg ?? 0) * RAD;
+  const theta0 = q.from.heading ? detAtan2(q.from.heading[1], q.from.heading[0]) : detAtan2(gy, gx);
   const c0 = detCos(theta0);
   const s0 = detSin(theta0);
   const moveDir: Array<[number, number]> = MOVES.map(([i, j]) => {
@@ -360,47 +272,28 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
     const lonAt = (t: number): number => lon0 + (lon1 - lon0) * t;
     const latAt = (t: number): number => lat0 + (lat1 - lat0) * t;
 
-    // What the ground and the cells are along it depends on where it lies alone: measured once per
-    // world for these exact ends (and so the same, bit for bit, whichever line asks).
-    const geoKey = `${lon0},${lat0},${lon1},${lat1}`;
-    let geo = pieceGroundCache.get(geoKey);
-    if (!geo) {
-      // The cells it passes; water only under a bridge no longer than stage 1's limit.
-      const m = Math.max(1, Math.ceil(lengthMeters / CELL_STEP_M));
-      const wet = new Uint8Array(m + 1);
-      const cellsAlong: number[] = [];
-      const passed: number[] = [];
-      let prevCell = -1;
-      for (let s = 0; s <= m; s++) {
-        const cell = findNearestCell(mesh, lonAt(s / m), latAt(s / m), hint);
-        hint = cell;
-        if (!isDryLandCell(state, cell)) wet[s] = 1;
-        // Every cell passed, also one clipped between two samples (only dry cells must allow the line).
-        passed.length = 0;
-        if (prevCell < 0) passed.push(cell);
-        else cellsBetween(mesh, lonAt((s - 1) / m), latAt((s - 1) / m), prevCell, lonAt(s / m), latAt(s / m), cell, passed);
-        for (const c of passed) if (isDryLandCell(state, c) && cellsAlong[cellsAlong.length - 1] !== c) cellsAlong.push(c);
-        prevCell = cell;
-      }
-      /** Land stretches, as sample ranges [first, last]; the water between two is a bridge. */
-      const landRuns: Array<[number, number]> = [];
-      for (let s = 0; s <= m; s++) {
-        if (wet[s] === 1) continue;
-        const lastLand = landRuns[landRuns.length - 1];
-        if (lastLand && lastLand[1] === s - 1) lastLand[1] = s;
-        else landRuns.push([s, s]);
-      }
-      let bridgeTooLong = false;
-      for (let r = 1; r < landRuns.length; r++) {
-        if (((landRuns[r]![0] - landRuns[r - 1]![1] - 1) * lengthMeters) / m > bridgeMaxMeters) bridgeTooLong = true;
-      }
-      geo = { m, cells: cellsAlong, land: landRuns, unbuildable: wet[0] === 1 || wet[m] === 1 || bridgeTooLong, profiles: null };
-      if (pieceGroundCache.size >= PIECE_GROUND_CACHE_MAX) pieceGroundCache.clear();
-      pieceGroundCache.set(geoKey, geo);
+    // The cells it passes; water only under a bridge no longer than stage 1's limit.
+    const m = Math.max(1, Math.ceil(lengthMeters / CELL_STEP_M));
+    const wet = new Uint8Array(m + 1);
+    const cells: number[] = [];
+    for (let s = 0; s <= m; s++) {
+      hint = findNearestCell(mesh, lonAt(s / m), latAt(s / m), hint);
+      if (!isDryLandCell(state, hint)) wet[s] = 1;
+      else if (!allowed(hint)) return null;
+      else if (cells[cells.length - 1] !== hint) cells.push(hint);
     }
-    const { m, cells, land } = geo;
-    for (const c of cells) if (!allowed(c)) return null;
-    if (geo.unbuildable) return null;
+    if (wet[0] === 1 || wet[m] === 1) return null;
+    /** Land stretches, as sample ranges [first, last]; the water between two is a bridge. */
+    const land: Array<[number, number]> = [];
+    for (let s = 0; s <= m; s++) {
+      if (wet[s] === 1) continue;
+      const lastLand = land[land.length - 1];
+      if (lastLand && lastLand[1] === s - 1) lastLand[1] = s;
+      else land.push([s, s]);
+    }
+    for (let r = 1; r < land.length; r++) {
+      if (((land[r]![0] - land[r - 1]![1] - 1) * lengthMeters) / m > bridgeMaxMeters) return null;
+    }
     const [mx0, my0] = toMerc(ax, ay);
     const [mx1, my1] = toMerc(bx, by);
     if (q.crossesTrack(mx0, my0, mx1, my1)) return null;
@@ -422,17 +315,14 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
       return s;
     };
     let wholeProfile: ReturnType<typeof groundProfileOfPiece> | null = null;
-    geo.profiles ??= land.map(([s0, s1]) => {
-      const t0 = s0 / m;
-      const t1 = s1 / m;
-      return t1 > t0
-        ? groundProfileOfPiece(state, lonAt(t0), latAt(t0), lonAt(t1), latAt(t1), profileOpts)
-        : { lengthMeters: 0, climbMeters: 0, sustainedGrade: 0, highestMeters: 0, tunnelMeters: 0, samples: [Math.max(0, groundElevationAt(state, lonAt(t0), latAt(t0)))] };
-    });
     for (let r = 0; r < land.length; r++) {
       const t0 = land[r]![0] / m;
+      const t1 = land[r]![1] / m;
       const startAt = t0 * lengthMeters;
-      const p = geo.profiles[r]!;
+      const p =
+        t1 > t0
+          ? groundProfileOfPiece(state, lonAt(t0), latAt(t0), lonAt(t1), latAt(t1), profileOpts)
+          : { lengthMeters: 0, climbMeters: 0, sustainedGrade: 0, highestMeters: 0, tunnelMeters: 0, samples: [Math.max(0, groundElevationAt(state, lonAt(t0), latAt(t0)))] };
       if (land.length === 1) wholeProfile = p;
       const samples = p.samples!;
       if (r > 0) {
@@ -535,25 +425,15 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
    * over `back`: track heights behind next's start (distance back, height), nearest first, ending
    * at a tunnel portal or the start station. A tunnelled piece's own windows are not read.
    */
-  /** Least height difference that can break the ruling gradient over a window (2 km at least, earthworks allowed). */
-  const breakingRise = 2 * earthworks + ruling * WINDOW_MIN_M;
   const windowsHold = (backAt: readonly number[], backH: readonly number[], next: Piece): boolean => {
     if (next.tunnelled) return true;
     const { at, h } = next;
-    let backLo = Infinity;
-    let backHi = -Infinity;
-    for (let b = 1; b < backH.length; b++) {
-      if (backH[b]! < backLo) backLo = backH[b]!;
-      if (backH[b]! > backHi) backHi = backH[b]!;
-    }
     for (let s = 1; s < h.length; s++) {
       for (let m = s - 1; m >= 0; m--) {
         const run = at[s]! - at[m]!;
         if (run > WINDOW_MAX_M) break;
         if (run >= WINDOW_MIN_M && Math.max(0, Math.abs(h[s]! - h[m]!) - 2 * earthworks) / run > ruling) return false;
       }
-      // No height behind differs from this one enough to break the gradient over any window.
-      if (h[s]! - backLo <= breakingRise && backHi - h[s]! <= breakingRise) continue;
       for (let b = 1; b < backAt.length; b++) {
         const run = at[s]! + backAt[b]!;
         if (run > WINDOW_MAX_M) break;
@@ -598,38 +478,7 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
 
   // ---- The search: A* over (lattice node, heading bucket). ----
   const startNode = nodeOf(0, 0);
-  if (!validNode(startNode)) {
-    return null;
-  }
-  const goalCache = new Map<number, Piece | null>();
-  /** The straight last piece from `node` into the far station, if it can be laid and arrives within the station's tolerance. */
-  const arrivalFrom = (node: number): Piece | null => {
-    let last = goalCache.get(node);
-    if (last === undefined) goalCache.set(node, (last = pieceOf(nodeX(node), nodeY(node), gx, gy)));
-    return last && arrivesOk(last) ? last : null;
-  };
-  {
-    // A line must end with such a piece from some node within reach of the far station: where there
-    // is none, no search can find a line (refused at once, stuck at the far station).
-    const reachNodes = Math.ceil(GOAL_REACH_MAX) + 1;
-    const gi = (gx * c0 + gy * s0) / L;
-    const gj = (-gx * s0 + gy * c0) / L;
-    let any = false;
-    for (let i = Math.floor(gi) - reachNodes; i <= Math.ceil(gi) + reachNodes && !any; i++) {
-      for (let j = Math.floor(gj) - reachNodes; j <= Math.ceil(gj) + reachNodes && !any; j++) {
-        if (i < imin || i > imax || j < jmin || j > jmax) continue;
-        const n = nodeOf(i, j);
-        const d = Math.hypot(gx - nodeX(n), gy - nodeY(n));
-        if (d < L * GOAL_REACH_MIN || d > L * GOAL_REACH_MAX) continue;
-        if (!validNode(n)) continue;
-        if (arrivalFrom(n)) any = true;
-      }
-    }
-    if (!any) {
-      if (failure) failure.stuck = [tx, ty];
-      return null;
-    }
-  }
+  if (!validNode(startNode)) return null;
   const total = nodeCount * BUCKETS;
   const START = total;
   const GOAL = total + 1;
@@ -638,23 +487,13 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
   const closed = new Uint8Array(total + 2);
   const pieceInto = new Map<number, Piece>();
   const edgeCache = new Map<number, Piece | null>();
+  const goalCache = new Map<number, Piece | null>();
   const heap = new MinHeap();
   const heuristic = (x: number, y: number): number =>
     Math.sqrt((gx - x) * (gx - x) + (gy - y) * (gy - y)) * cheapestMetre * 0.99;
   const chainOf = (id: number): Piece[] => {
     const out: Piece[] = [];
     for (let s = id; s !== START && s >= 0; s = parent[s]!) out.push(pieceInto.get(s)!);
-    return out.reverse();
-  };
-  const recentChainOf = (id: number): Piece[] => {
-    const out: Piece[] = [];
-    let walked = 0;
-    for (let s = id; s !== START && s >= 0; s = parent[s]!) {
-      const p = pieceInto.get(s)!;
-      out.push(p);
-      walked += p.lengthMeters;
-      if (walked > WINDOW_MAX_M && !p.tunnelled) break;
-    }
     return out.reverse();
   };
   const relax = (id: number, cost: number, from: number, piece: Piece, key: number): void => {
@@ -668,8 +507,6 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
   g[START] = 0;
   heap.push(START, heuristic(0, 0));
   let found = false;
-  /** The settled node nearest the far station: where a failed search got stuck. */
-  let nearestLeft = Infinity;
   while (heap.size > 0) {
     const { id } = heap.pop()!;
     if (closed[id] === 1) continue;
@@ -683,16 +520,7 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
     const bucket = atStart ? -1 : id % BUCKETS;
     const px = nodeX(node);
     const py = nodeY(node);
-    {
-      const left = (gx - px) * (gx - px) + (gy - py) * (gy - py);
-      if (left < nearestLeft) {
-        nearestLeft = left;
-        if (failure) failure.stuck = toMerc(px, py);
-      }
-    }
-    // The line behind this state, as far back as any limit reads: 30 km, and on through a tunnel.
-    const chain = recentChainOf(id);
-    const firstPiece = !atStart && parent[id] === START;
+    const chain = chainOf(id);
     const inPiece = chain[chain.length - 1];
     const back = samplesBack(chain);
     if (back.at.length === 0) (back.at.push(0), back.h.push(Math.max(0, groundElevationAt(state, q.from.lon, q.from.lat))));
@@ -727,7 +555,7 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
         edgeCache.set(key, piece);
       }
       if (!piece) continue;
-      if (atStart ? !leavesOk(piece) : !turnFits(inPiece!, firstPiece, piece, false, turn)) continue;
+      if (atStart ? !leavesOk(piece) : !turnFits(inPiece!, chain.length === 1, piece, false, turn)) continue;
       if (!tunnelFits(chain, piece) || !windowsHold(back.at, back.h, piece)) continue;
       const cost = g[id]! + piece.cost + (atStart ? 0 : turnCost(inPiece!, piece, turn));
       relax(to * BUCKETS + b, cost, id, piece, cost + heuristic(nodeX(to), nodeY(to)));
@@ -736,23 +564,22 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
     // The last piece, straight into the far station.
     const dGoal = Math.sqrt((gx - px) * (gx - px) + (gy - py) * (gy - py));
     if (dGoal >= L * GOAL_REACH_MIN && dGoal <= L * GOAL_REACH_MAX) {
-      const last = arrivalFrom(node);
-      if (!last) continue;
+      let last = goalCache.get(node);
+      if (last === undefined) goalCache.set(node, (last = pieceOf(px, py, gx, gy)));
+      if (!last || !arrivesOk(last)) continue;
       let turn = 0;
       if (atStart) {
         if (!leavesOk(last)) continue;
       } else {
         turn = angleBetweenDeg(inPiece!.dx, inPiece!.dy, last.dx, last.dy);
-        if (!turnFits(inPiece!, firstPiece, last, true, turn)) continue;
+        if (!turnFits(inPiece!, chain.length === 1, last, true, turn)) continue;
       }
       if (!tunnelFits(chain, last) || !windowsHold(back.at, back.h, last)) continue;
       const cost = g[id]! + last.cost + (atStart ? 0 : turnCost(inPiece!, last, turn));
       relax(GOAL, cost, id, last, cost);
     }
   }
-  if (!found) {
-    return null;
-  }
+  if (!found) return null;
 
   // ---- Straightening: a straight piece replaces a run of the path only where it is no dearer. ----
   const pieces = chainOf(GOAL);
@@ -817,119 +644,59 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
   }
 
   // ---- Drawing: each corner filleted at the default radius, less where the straights are short. ----
-  const corners: Array<{ tangent: number; pts: Array<[number, number]> }> = [{ tangent: 0, pts: [] }];
+  const local: Array<[number, number]> = [[pieces[0]!.ax, pieces[0]!.ay]];
+  const cornerRange: Array<[number, number]> = [[0, 0]];
   for (let v = 1; v < pieces.length; v++) {
     const a = pieces[v - 1]!;
     const b = pieces[v]!;
     const deg = turnAt(a, b);
     const vx = a.bx;
     const vy = a.by;
+    const first = local.length;
     if (deg < 1e-9) {
-      corners.push({ tangent: 0, pts: [[vx, vy]] });
-      continue;
-    }
-    const t = tanHalf(deg);
-    const room = Math.min(roomOn(a, v - 1 === 0), roomOn(b, v + 1 === pieces.length));
-    const radius = Math.min(rules.defaultRadiusMeters, room / t);
-    if (radius < minRadiusOf(a, b) - 1e-6) {
-      if (failure) failure.stuck = toMerc(vx, vy);
-      return null;
-    }
-    const tangent = radius * t;
-    const sx = vx - a.dx * tangent;
-    const sy = vy - a.dy * tangent;
-    // Left turn (anticlockwise) when the cross product is positive; the centre lies on that side.
-    const side = a.dx * b.dy - a.dy * b.dx > 0 ? 1 : -1;
-    const cx = sx - side * a.dy * radius;
-    const cy = sy + side * a.dx * radius;
-    const steps = Math.max(2, Math.ceil(deg / ARC_STEP_DEG));
-    const pts: Array<[number, number]> = [];
-    for (let st = 0; st <= steps; st++) {
-      const phi = (side * deg * RAD * st) / steps;
-      const cp = detCos(phi);
-      const sp = detSin(phi);
-      const rx = sx - cx;
-      const ry = sy - cy;
-      pts.push([cx + rx * cp - ry * sp, cy + rx * sp + ry * cp]);
-    }
-    corners.push({ tangent, pts });
-  }
-  corners.push({ tangent: 0, pts: [] });
-
-  /**
-   * The underground runs of a tunnelled piece, as distances along it: where the ground stands above
-   * the track, which climbs at the tunnel grade from each end and is as high as the lower of the two
-   * reaches (`groundProfileOfPiece`'s tunnel). Each end is where the ground meets the track, between
-   * the two samples either side.
-   */
-  const tunnelGrade = profileOpts.tunnelGrade;
-  const undergroundRuns = (p: Piece): Array<[number, number]> => {
-    const { at, h } = p;
-    const n = at.length - 1;
-    const total = at[n]!;
-    const over = (i: number): number => h[i]! - Math.min(h[0]! + tunnelGrade * at[i]!, h[n]! + tunnelGrade * (total - at[i]!));
-    const runs: Array<[number, number]> = [];
-    let from = -1;
-    for (let i = 0; i <= n; i++) {
-      const d = over(i);
-      if (d > 0 && from < 0) {
-        const d0 = i > 0 ? over(i - 1) : 0;
-        from = i > 0 ? at[i - 1]! + ((at[i]! - at[i - 1]!) * (0 - d0)) / (d - d0) : at[0]!;
-      } else if (d <= 0 && from >= 0) {
-        const d0 = over(i - 1);
-        runs.push([from, at[i - 1]! + ((at[i]! - at[i - 1]!) * d0) / (d0 - d)]);
-        from = -1;
+      local.push([vx, vy]);
+    } else {
+      const t = tanHalf(deg);
+      const room = Math.min(roomOn(a, v - 1 === 0), roomOn(b, v + 1 === pieces.length));
+      const radius = Math.min(rules.defaultRadiusMeters, room / t);
+      if (radius < minRadiusOf(a, b) - 1e-6) return null;
+      const tangent = radius * t;
+      const sx = vx - a.dx * tangent;
+      const sy = vy - a.dy * tangent;
+      // Left turn (anticlockwise) when the cross product is positive; the centre lies on that side.
+      const side = a.dx * b.dy - a.dy * b.dx > 0 ? 1 : -1;
+      const cx = sx - side * a.dy * radius;
+      const cy = sy + side * a.dx * radius;
+      const steps = Math.max(2, Math.ceil(deg / ARC_STEP_DEG));
+      for (let s = 0; s <= steps; s++) {
+        const phi = (side * deg * RAD * s) / steps;
+        const cp = detCos(phi);
+        const sp = detSin(phi);
+        const rx = sx - cx;
+        const ry = sy - cy;
+        local.push([cx + rx * cp - ry * sp, cy + rx * sp + ry * cp]);
       }
     }
-    if (from >= 0) runs.push([from, total]);
-    return runs;
-  };
-
-  const local: Array<[number, number]> = [[pieces[0]!.ax, pieces[0]!.ay]];
-  const tunnelSpans: Array<[number, number]> = [];
-  for (let p = 0; p < pieces.length; p++) {
-    const piece = pieces[p]!;
-    if (piece.tunnelled) {
-      // A portal lies on the piece's straight, between the curves at its ends.
-      const dl = Math.hypot(piece.bx - piece.ax, piece.by - piece.ay);
-      const lo = (corners[p]!.tangent / dl) * piece.lengthMeters;
-      const hi = piece.lengthMeters - (corners[p + 1]!.tangent / dl) * piece.lengthMeters;
-      const pointAt = (s: number): number => {
-        if (s <= lo + 1e-6) return local.length - 1;
-        if (s >= hi - 1e-6) return -1; // the first point of the curve (or station) that follows
-        const f = s / piece.lengthMeters;
-        local.push([piece.ax + (piece.bx - piece.ax) * f, piece.ay + (piece.by - piece.ay) * f]);
-        return local.length - 1;
-      };
-      for (const [s0, s1] of undergroundRuns(piece)) {
-        const a0 = Math.max(lo, Math.min(hi, s0));
-        const a1 = Math.max(lo, Math.min(hi, s1));
-        if (a1 - a0 < 1) continue;
-        const i0 = pointAt(a0);
-        const i1 = pointAt(a1);
-        tunnelSpans.push([i0, i1 < 0 ? local.length : i1]);
-      }
-    }
-    if (p + 1 < pieces.length) local.push(...corners[p + 1]!.pts);
+    cornerRange.push([first, local.length - 1]);
   }
   local.push([gx, gy]);
-  // Tunnels that meet at a point are one tunnel.
-  for (let i = tunnelSpans.length - 1; i > 0; i--) {
-    if (tunnelSpans[i]![0] <= tunnelSpans[i - 1]![1]) {
-      tunnelSpans[i - 1]![1] = Math.max(tunnelSpans[i - 1]![1], tunnelSpans[i]![1]);
-      tunnelSpans.splice(i, 1);
-    }
+  cornerRange.push([local.length - 1, local.length - 1]);
+
+  const tunnelSpans: Array<[number, number]> = [];
+  for (let p = 0; p < pieces.length; p++) {
+    if (!pieces[p]!.tunnelled) continue;
+    const a = cornerRange[p]![1];
+    const b = cornerRange[p + 1]![0];
+    const lastSpan = tunnelSpans[tunnelSpans.length - 1];
+    if (lastSpan && p > 0 && pieces[p - 1]!.tunnelled) lastSpan[1] = b;
+    else tunnelSpans.push([a, b]);
   }
 
-  let drawnFail: [number, number] | null = null;
   const points = local.map(([x, y]) => toMerc(x, y));
   points[0] = [fx, fy];
   points[points.length - 1] = [tx, ty];
   const drawn = drawnHolds(points, tunnelSpans);
-  if (!drawn) {
-    if (failure && drawnFail) failure.stuck = drawnFail;
-    return null;
-  }
+  if (!drawn) return null;
   return { points, tunnelSpans, cells: drawn, costMeters };
 
   /**
@@ -939,7 +706,6 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
    * bridge's deck straight between its banks). Returns the cells it passes, in order, or null.
    */
   function drawnHolds(pts: ReadonlyArray<[number, number]>, spans: ReadonlyArray<[number, number]>): number[] | null {
-    drawnFail = null;
     const inTunnel = (seg: number): boolean => spans.some(([s, e]) => seg >= s && seg < e);
     // Every sample, 250 m apart along each piece.
     const at: number[] = [];
@@ -956,30 +722,29 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
     };
     const legal = (c: number): boolean => !isDryLandCell(state, c) || allowed(c);
     /** Append the cells between the last recorded one and `c` (found at lon/lat), bisecting back to `prev`. */
-    const passedCells: number[] = [];
-    /** Appends every cell the line passes from the last sample to `c` (found at lon/lat), each a legal neighbour of the one before. */
-    const enter = (c: number, prevLon: number, prevLat: number, lon: number, lat: number, _depth: number): boolean => {
+    const enter = (c: number, prevLon: number, prevLat: number, lon: number, lat: number, depth: number): boolean => {
       const last = cells[cells.length - 1];
       if (last === undefined || last === c) {
         if (last === undefined) cells.push(c);
         return true;
       }
-      passedCells.length = 0;
-      cellsBetween(mesh, prevLon, prevLat, last, lon, lat, c, passedCells);
-      for (const w of passedCells) {
-        if (!neighbours(cells[cells.length - 1]!, w) || !legal(w)) return false;
-        cells.push(w);
+      if (!neighbours(last, c)) {
+        if (depth >= 24) return false;
+        const mLon = (prevLon + lon) / 2;
+        const mLat = (prevLat + lat) / 2;
+        const mid = findNearestCell(mesh, mLon, mLat, last);
+        if (!enter(mid, prevLon, prevLat, mLon, mLat, depth + 1)) return false;
+        return enter(c, mLon, mLat, lon, lat, depth + 1);
       }
+      if (!legal(c)) return false;
+      cells.push(c);
       return true;
     };
     for (let s = 0; s + 1 < pts.length; s++) {
       const [lon0, lat0] = mercatorNormalizedToLonLat(pts[s]![0], pts[s]![1]);
       const [lon1, lat1] = mercatorNormalizedToLonLat(pts[s + 1]![0], pts[s + 1]![1]);
       const len = haversineMeters(lon0, lat0, lon1, lat1, R);
-      if (q.crossesTrack(pts[s]![0], pts[s]![1], pts[s + 1]![0], pts[s + 1]![1])) {
-        drawnFail = [pts[s]![0], pts[s]![1]];
-        return null;
-      }
+      if (q.crossesTrack(pts[s]![0], pts[s]![1], pts[s + 1]![0], pts[s + 1]![1])) return null;
       const tunnelled = inTunnel(s);
       const n = Math.max(1, Math.ceil(len / CELL_STEP_M));
       let pLon = lon0;
@@ -988,10 +753,7 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
         const lon = lon0 + ((lon1 - lon0) * i) / n;
         const lat = lat0 + ((lat1 - lat0) * i) / n;
         cellHint = findNearestCell(mesh, lon, lat, cellHint);
-        if (!enter(cellHint, pLon, pLat, lon, lat, 0)) {
-          drawnFail = lonLatToMercatorNormalized(lon, lat);
-          return null;
-        }
+        if (!enter(cellHint, pLon, pLat, lon, lat, 0)) return null;
         pLon = lon;
         pLat = lat;
         at.push(walked + (len * i) / n);
@@ -1015,10 +777,8 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
         while (j >= 0 && wetAt[j]) j--;
         const deck = at[i]! - at[j]!;
         const hi = Math.max(0, groundElevationAt(state, lonAt[i]!, latAt[i]!));
-        if (deck - (at[j + 1]! - at[j]!) > bridgeMaxMeters + 1e-6 || Math.abs(hi - h[h.length - 1]!) / deck > ruling) {
-          drawnFail = lonLatToMercatorNormalized(lonAt[i]!, latAt[i]!);
-          return null;
-        }
+        if (deck - (at[j + 1]! - at[j]!) > bridgeMaxMeters + 1e-6) return null;
+        if (Math.abs(hi - h[h.length - 1]!) / deck > ruling) return null;
         idx.push(i);
         h.push(hi);
         continue;
@@ -1031,10 +791,7 @@ export function layAlignment(q: AlignmentQuery, failure?: AlignmentFailure): Ali
       for (let b = a + 1; b < idx.length && openAt[idx[b]!]; b++) {
         const run = at[idx[b]!]! - at[idx[a]!]!;
         if (run > WINDOW_MAX_M) break;
-        if (run >= WINDOW_MIN_M && Math.max(0, Math.abs(h[b]! - h[a]!) - 2 * earthworks) / run > ruling) {
-          drawnFail = lonLatToMercatorNormalized(lonAt[idx[b]!]!, latAt[idx[b]!]!);
-          return null;
-        }
+        if (run >= WINDOW_MIN_M && Math.max(0, Math.abs(h[b]! - h[a]!) - 2 * earthworks) / run > ruling) return null;
       }
     }
     return cells;
