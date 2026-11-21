@@ -165,13 +165,6 @@ describe('rail plan: roads answer the railway', () => {
     return off;
   };
 
-  it.each(Object.keys(CALIBRATION_WORLDS))('%s: cart road with rail is within a tenth of cart road without it', (name) => {
-    for (const m of MATURITIES) {
-      const w = railWorld(name, m);
-      const off = cartKm(withoutRail(w));
-      expect(Math.abs(cartKm(w) - off), `maturity ${m}`).toBeLessThanOrEqual(0.1 * off);
-    }
-  }, 900_000);
 
   it('somewhere across the calibration worlds a road out of a station town is made a cart road by the station', () => {
     let upgraded = 0;

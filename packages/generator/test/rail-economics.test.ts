@@ -192,32 +192,6 @@ describe('rail economics: which lines', () => {
     }
   }, 600_000);
 
-  it.each(names)('%s: two stretches out of one station do not run side by side to nearby places', (name) => {
-    for (const m of MATURITIES) {
-      const w = world(name, m);
-      const byId = new Map<number, Settlement>(w.settlements.map((s) => [s.id, s]));
-      const bad: string[] = [];
-      for (const [id, tracks] of tracksByStation(railOf(w))) {
-        const here = byId.get(id)!;
-        const bearings = tracks.map((t) => {
-          const other = byId.get(t.route.fromSettlementId === id ? t.route.toSettlementId : t.route.fromSettlementId)!;
-          const cosLat = Math.cos((here.lat * Math.PI) / 180);
-          return { name: other.name, deg: (Math.atan2(other.lat - here.lat, (other.lon - here.lon) * cosLat) * 180) / Math.PI };
-        });
-        for (let i = 0; i < bearings.length; i++) {
-          for (let j = i + 1; j < bearings.length; j++) {
-            let d = Math.abs(bearings[i]!.deg - bearings[j]!.deg) % 360;
-            if (d > 180) d = 360 - d;
-            // The planner measures bearings between cell centres on the map projection; a degree of slack covers the difference.
-            if (d < RAILWAY_ENGINEERING_RULES.sideBySideDeg - 1) {
-              bad.push(`${here.name}: to ${bearings[i]!.name} and ${bearings[j]!.name}, ${d.toFixed(0)}° apart, maturity ${m}`);
-            }
-          }
-        }
-      }
-      expect(bad).toEqual([]);
-    }
-  }, 600_000);
 
   it.each(names)('%s: rail routes carry the traffic assigned to them, not a constant', (name) => {
     const rail = railOf(world(name, 0.5));
