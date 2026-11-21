@@ -2303,9 +2303,10 @@ function planEngineeredRailRoutes(
   /**
    * Every rule a line must meet before it is laid, whatever built it (search, calls, splices):
    * new track is dry, within the pass envelope and the ruling gradient, crosses and touches no
-   * track outside a station, fits every station it meets (`admitNewTrack`), runs through stations
-   * within the station limit and through open country within the running limit, gets on and off
-   * existing track only at stations, visits no cell twice and makes no hook near a station.
+   * track outside a station or a junction, fits every station it meets (`admitNewTrack`), runs
+   * through stations within the station limit and through open country within the running limit,
+   * gets on and off existing track at stations or at junctions in open country, visits no cell
+   * twice and makes no hook near a station.
    * Returns what is wrong and where (path index), or null.
    */
   const lineDefect = (path: ReadonlyArray<number>, emergency: boolean): { why: string; at: number } | null => {
@@ -2321,7 +2322,12 @@ function planEngineeredRailRoutes(
     for (let i = 1; i + 1 < n; i++) {
       const c = path[i]!;
       const station = settlementCells.has(c);
-      if (shared[i - 1] !== shared[i] && !station) return { why: 'joins track outside a station', at: i };
+      if (shared[i - 1] !== shared[i] && !station) {
+        // A junction in open country: on a plain cell of track (not already a junction), the branch
+        // turning off the track it leaves (or joins) no more than a train turns through a station.
+        if ((railGraph.nodeNeighbors.get(c)?.size ?? 0) !== 2) return { why: 'joins track at a junction already', at: i };
+        if (cosOfTurn(path[i - 1]!, c, path[i + 1]!) < COS_MAX_STATION) return { why: 'leaves track too sharply', at: i };
+      }
       if (shared[i - 1] || shared[i]) continue;
       const limit = !station ? COS_RELAXED_RUNNING : bentThrough.has(c) ? COS_MAX_RUNNING : COS_MAX_STATION;
       if (cosOfTurn(path[i - 1]!, c, path[i + 1]!) < limit) {
@@ -2337,8 +2343,9 @@ function planEngineeredRailRoutes(
       const vd = heMetrics.ensure(he);
       if (vd === 0 || vd > (emergency ? 2 : 1)) return { why: 'not buildable ground', at: i };
       if (railGraph.wouldCrossExisting(he, u, v)) return { why: 'crosses track', at: i };
-      if (railGraph.nodes.has(u) && !settlementCells.has(u)) return { why: 'touches track', at: i };
-      if (railGraph.nodes.has(v) && !settlementCells.has(v)) return { why: 'touches track', at: i + 1 };
+      // New track touches track only at stations, or at the junction where it leaves or joins it.
+      if (railGraph.nodes.has(u) && !settlementCells.has(u) && !(i > 0 && shared[i - 1])) return { why: 'touches track', at: i };
+      if (railGraph.nodes.has(v) && !settlementCells.has(v) && !(i + 1 < n - 1 && shared[i + 1])) return { why: 'touches track', at: i + 1 };
       let cosTurn = 1;
       if (settlementCells.has(u)) {
         const admitted = railGraph.admitNewTrack(u, v);
@@ -3073,7 +3080,10 @@ function planEngineeredRailRoutes(
   const kmOnLand = new Map<number, number>();
   const layPlanned = (path: number[], kind: RailLineKind): void => {
     const land = landComp[path[0]!]!;
-    kmOnLand.set(land, (kmOnLand.get(land) ?? 0) + pathMeters(path) / 1000);
+    // Only new track counts against the landmass's rail: a line running on track already laid adds none.
+    let newMeters = 0;
+    for (let i = 0; i + 1 < path.length; i++) if (!railGraph.edges.has(edgeKey(path[i]!, path[i + 1]!))) newMeters += cellMeters(path[i]!, path[i + 1]!);
+    kmOnLand.set(land, (kmOnLand.get(land) ?? 0) + newMeters / 1000);
     planned.push({ kind, path });
     report.planned.push({ kind, stationIds: path.filter((c) => settlementCells.has(c)).map((c) => settlementByCell.get(c)!.id), km: pathMeters(path) / 1000 });
     commit(path);
@@ -3104,6 +3114,10 @@ function planEngineeredRailRoutes(
   const MAX_TURN_COS = COS_MAX_RUNNING;
   const MAX_STATION_TURN_COS = COS_MAX_STATION;
   const TURN_COST_PER_RAD2 = 0.9;
+  /** Most cells a leg runs on a track already laid before leaving it at a junction (or after joining it). */
+  const JUNCTION_MAX_SHARED_CELLS = 3;
+  /** Price of a metre of track run on out to a junction, in metres of new line. */
+  const JUNCTION_SHARED_COST_SHARE = 1 / 3;
   const PARALLEL_COST = 2.5;
   const legScratchG = new Float64Array(mesh.cellNeighborIds.length);
   const legScratchPrev = new Int32Array(mesh.cellNeighborIds.length);
@@ -3148,6 +3162,8 @@ function planEngineeredRailRoutes(
     }
     return best;
   };
+  /** Whether a leg may run on track out to a junction in open country (off while lines already laid are reshaped). */
+  let junctionsAllowed = true;
   /** Cheapest leg within the rules: no fork off track, no crossing, a turn limit, the ruling gradient. */
   const searchLeg = (q: LegQuery): number[] | null => {
     const startTracks = railGraph.nodeNeighbors.get(q.from);
@@ -3214,10 +3230,102 @@ function planEngineeredRailRoutes(
       legScratchPrev[he] = -1;
       heap.push(he, c0 + heur(w));
     }
+    // Junctions in open country (owner, 2026-11-21: "tracks only meeting at stations is strictly
+    // wrong"): a leg may run out of its station on a track already there for a few cells and leave it
+    // at a junction, priced as shared track up to there; and may likewise join a track a few cells
+    // short of its goal and run in on it. A junction is a plain cell of track (no station, no other
+    // junction), and the branch turns off the track no more than a train runs through a station.
+    const seedPrefix = new Map<number, number[]>();
+    const junctionGoal = new Map<number, { suffix: number[]; extra: number }>();
+    const withJunctions = junctionsAllowed;
+    // Running out on another line's track to a junction saves building it but every journey still
+    // runs the distance: a third of the price of new line, so a branch shares track where that saves
+    // real building, not where it is a detour.
+    const sharedPrice = (m: number): number => m * JUNCTION_SHARED_COST_SHARE;
+    /** The cells along the track from `station` through its neighbour `t`, up to the first station or junction. */
+    const trackOut = (station: number, t: number): number[] => {
+      const out: number[] = [];
+      let prev = station;
+      let cur = t;
+      for (let k = 0; k < JUNCTION_MAX_SHARED_CELLS; k++) {
+        if (settlementCells.has(cur) || landComp[cur] !== q.land) break;
+        const nbs = railGraph.nodeNeighbors.get(cur);
+        if (!nbs || nbs.size !== 2) break;
+        out.push(cur);
+        const nx = [...nbs].find((x) => x !== prev);
+        if (nx === undefined) break;
+        prev = cur;
+        cur = nx;
+      }
+      return out;
+    };
+    /**
+     * A line may leave `station` on the track to `t` only where a train can run through the station
+     * onto it as onto new track there (`admit`): straight on from a track at the other end.
+     */
+    const throughOnto = (station: number, t: number): boolean => {
+      const side = railGraph.sideOf(station, t);
+      for (const o of railGraph.nodeNeighbors.get(station) ?? []) {
+        if (o === t || (side !== 0 && railGraph.sideOf(station, o) === side)) continue;
+        if (-dot(dirOf(station, o), dirOf(station, t)) >= railGraph.startCos) return true;
+      }
+      return false;
+    };
+    for (const t of withJunctions ? [...(startTracks ?? [])].sort((a, b) => a - b) : []) {
+      if (q.inDir && dot(q.inDir, dirOf(q.from, t)) < MAX_STATION_TURN_COS) continue;
+      if (!q.inDir && !throughOnto(q.from, t)) continue;
+      const along = trackOut(q.from, t);
+      let sharedM = 0;
+      let prev = q.from;
+      for (let k = 0; k < along.length; k++) {
+        const j = along[k]!;
+        sharedM += cellMeters(prev, j);
+        const trackDir = dirOf(prev, j);
+        prev = j;
+        for (let he = mesh.cellNeighborOffsets[j]!; he < mesh.cellNeighborOffsets[j + 1]!; he++) {
+          const w = mesh.cellNeighborIds[he]!;
+          if (!cellOk(w) || (railGraph.nodes.has(w) && !q.goals.has(w))) continue;
+          const cos = dot(trackDir, dirOf(j, w));
+          if (cos < MAX_STATION_TURN_COS) continue;
+          const c0 = plainStepCost(he, w);
+          if (!Number.isFinite(c0) || railGraph.wouldCrossExisting(he, j, w)) continue;
+          const turn = detAcos(Math.max(-1, Math.min(1, cos)));
+          const g0 = sharedPrice(sharedM) + c0 + turn * turn * TURN_COST_PER_RAD2 * heMetrics.distMeters[he]!;
+          if (legScratchStamp[he] === legGen && legScratchG[he]! <= g0) continue;
+          legScratchStamp[he] = legGen;
+          legScratchG[he] = g0;
+          legScratchPrev[he] = -1;
+          seedPrefix.set(he, [q.from, ...along.slice(0, k + 1)]);
+          legStarts++;
+          heap.push(he, g0 + heur(w));
+          // The branch may run beside the track it has just left.
+          for (let n = mesh.cellNeighborOffsets[j]!; n < mesh.cellNeighborOffsets[j + 1]!; n++) endZone.add(mesh.cellNeighborIds[n]!);
+        }
+      }
+    }
+    for (const [goal, goalExtra] of withJunctions ? q.goals : new Map<number, number>()) {
+      for (const t of [...(railGraph.nodeNeighbors.get(goal) ?? [])].sort((a, b) => a - b)) {
+        if (!throughOnto(goal, t)) continue;
+        const along = trackOut(goal, t);
+        let sharedM = 0;
+        let prev = goal;
+        for (let k = 0; k < along.length; k++) {
+          const j = along[k]!;
+          sharedM += cellMeters(prev, j);
+          prev = j;
+          const suffix = [...along.slice(0, k).reverse(), goal];
+          const extra = goalExtra + sharedPrice(sharedM);
+          const had = junctionGoal.get(j);
+          if (!had || had.extra > extra) junctionGoal.set(j, { suffix, extra });
+          for (let n = mesh.cellNeighborOffsets[j]!; n < mesh.cellNeighborOffsets[j + 1]!; n++) endZone.add(mesh.cellNeighborIds[n]!);
+        }
+      }
+    }
     const maxStates = q.maxStates ?? 120_000;
     let settled = 0;
     let bestEnd = -1;
     let bestEndCost = Infinity;
+    let bestSuffix: number[] | null = null;
     while (heap.size > 0) {
       const top = heap.pop()!;
       const he = top.id;
@@ -3249,6 +3357,32 @@ function planEngineeredRailRoutes(
           if (g + extra < bestEndCost) {
             bestEndCost = g + extra;
             bestEnd = he;
+            bestSuffix = null;
+          }
+        }
+        continue;
+      }
+      const jGoal = junctionGoal.get(v);
+      if (jGoal && !q.goals.has(v)) {
+        // Arrival at a junction: the branch joins the track facing on along it to the goal.
+        const onward = dirOf(v, jGoal.suffix[0]!);
+        const cos = dot(dirOf(u, v), onward);
+        const lastFrom = jGoal.suffix.length >= 2 ? jGoal.suffix[jGoal.suffix.length - 2]! : v;
+        const goal = jGoal.suffix[jGoal.suffix.length - 1]!;
+        let ok = cos >= MAX_STATION_TURN_COS;
+        if (ok && q.after >= 0 && q.after !== goal && dot(dirOf(lastFrom, goal), dirOf(goal, q.after)) < 0) ok = false;
+        if (!ok) arrivalsRefused++;
+        else {
+          const turn = detAcos(Math.max(-1, Math.min(1, cos)));
+          let extra = jGoal.extra + turn * turn * TURN_COST_PER_RAD2 * cellMeters(u, v);
+          if (q.after >= 0 && q.after !== goal) {
+            const t2 = detAcos(Math.max(-1, Math.min(1, dot(dirOf(lastFrom, goal), dirOf(goal, q.after)))));
+            extra += t2 * t2 * 20_000;
+          }
+          if (g + extra < bestEndCost) {
+            bestEndCost = g + extra;
+            bestEnd = he;
+            bestSuffix = jGoal.suffix;
           }
         }
         continue;
@@ -3266,7 +3400,7 @@ function planEngineeredRailRoutes(
           for (let hwx = mesh.cellNeighborOffsets[w]!; hwx < ew; hwx++) {
             const x = mesh.cellNeighborIds[hwx]!;
             if (x === v || x === u || !cellOk(x) || !isDryLandCell(state, x)) continue;
-            if (railGraph.nodes.has(x) && !q.goals.has(x)) continue;
+            if (railGraph.nodes.has(x) && !q.goals.has(x) && !junctionGoal.has(x)) continue;
             const outD = dirOf(v, x);
             const cosB = dot(inD, outD);
             if (cosB < limit) continue;
@@ -3294,7 +3428,7 @@ function planEngineeredRailRoutes(
           continue;
         }
         if (w === u || !cellOk(w)) continue;
-        if (railGraph.nodes.has(w) && !q.goals.has(w)) continue;
+        if (railGraph.nodes.has(w) && !q.goals.has(w) && !junctionGoal.has(w)) continue;
         // No running beside other track away from stations.
         if (railGraph.railRingDist[w] === 1 && railGraph.stationRing[w] !== 1 && !endZone.has(w)) continue;
         const outD = dirOf(v, w);
@@ -3316,9 +3450,16 @@ function planEngineeredRailRoutes(
     legStats = `settled ${settled}${settled > maxStates ? ' (cap)' : ''}, starts ${legStarts}, arrivals refused ${arrivalsRefused}, closest ${Math.round(legClosest / 750)} km`;
     if (bestEnd < 0) return null;
     const out: number[] = [];
-    for (let he = bestEnd; he >= 0; he = legScratchPrev[he]!) out.push(mesh.cellNeighborIds[he]!);
-    out.push(q.from);
+    let first = bestEnd;
+    for (let he = bestEnd; he >= 0; he = legScratchPrev[he]!) {
+      out.push(mesh.cellNeighborIds[he]!);
+      first = he;
+    }
+    const prefix = seedPrefix.get(first);
+    if (prefix) for (let k = prefix.length - 1; k >= 0; k--) out.push(prefix[k]!);
+    else out.push(q.from);
     out.reverse();
+    if (bestSuffix) out.push(...bestSuffix);
     // A leg visits no cell twice.
     if (new Set(out).size !== out.length) return null;
     return out;
@@ -4118,6 +4259,8 @@ function planEngineeredRailRoutes(
       const fits = (r: ReadonlyArray<number>, i: number, j: number, pulledSoFar: ReadonlyArray<number>): boolean => {
         // Straightened only where it is no dearer on the ground (spec 2026-11-20): the straight line
         // between the two cells, priced on the ground, costs no more than the way it replaces.
+        // Track it runs on with another line (out to a junction) stays as it is.
+        for (let k = i; k < j; k++) if (g.edges.has(edgeKey(seg[k]!, seg[k + 1]!))) return false;
         if (!(straightGroundCost(seg[i]!, seg[j]!) <= wayGroundCost(seg, i, j))) return false;
         if (!pieceOk(r, new Set([...own, ...pulledSoFar]), land, g)) return false;
         if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) return false;
@@ -4237,10 +4380,19 @@ function planEngineeredRailRoutes(
     for (let k = 1; k < path.length; k++) {
       const u = path[k - 1]!;
       const v = path[k]!;
-      if (railGraph.edges.has(edgeKey(u, v))) return false;
+      // Track already laid that the path runs on (out to a junction, or in from one) is no obstacle;
+      // whether the junction still holds is checked with the rest of the rules before it is laid.
+      if (railGraph.edges.has(edgeKey(u, v))) {
+        // Where the path leaves (or joins) that track, the junction cell must still be a plain one.
+        const leaves = k + 1 < path.length && !railGraph.edges.has(edgeKey(v, path[k + 1]!)) && !settlementCells.has(v);
+        const joins = k >= 2 && !railGraph.edges.has(edgeKey(path[k - 2]!, u)) && !settlementCells.has(u);
+        if ((leaves && railGraph.nodeNeighbors.get(v)!.size !== 2) || (joins && railGraph.nodeNeighbors.get(u)!.size !== 2)) return false;
+        continue;
+      }
       const he = halfEdgeOf(u, v);
       if (he < 0 || railGraph.wouldCrossExisting(he, u, v)) return false;
-      if (k < path.length - 1 && railGraph.nodes.has(v) && !settlementCells.has(v)) return false;
+      const onTrackNext = k < path.length - 1 && railGraph.edges.has(edgeKey(v, path[k + 1]!));
+      if (k < path.length - 1 && railGraph.nodes.has(v) && !settlementCells.has(v) && !onTrackNext) return false;
     }
     return true;
   };
@@ -4668,8 +4820,11 @@ function planEngineeredRailRoutes(
                 // the planner's own route for the piece, held to the same rules.
                 const a = settlementByCell.get(stops[k]!)!;
                 const b = settlementByCell.get(stops[k + 1]!)!;
+                // Reshaping lines already laid: the piece is new track of its own, not a junction.
+                junctionsAllowed = false;
                 let alt = routeLine([a, b], gapCorridor(a, b)).path;
                 if (!alt) alt = routeLine([a, b], null).path;
+                junctionsAllowed = true;
                 own.clear();
                 for (const c of own0) own.add(c);
                 if (alt && pieceOk(alt, own, land, g)) {
@@ -4866,6 +5021,7 @@ function planEngineeredRailRoutes(
     layRules,
     crossingTangent,
     continuingFirst,
+    [...chainByPair.values()],
   );
   // Train services are read off the finished track, not off the planning steps.
   // Triangles where lines meet at a wide angle (owner ruling 2026-11-19).
@@ -4959,6 +5115,8 @@ function emitStationToStationRoutes(
   crossingTangent: ReadonlyMap<number, ReadonlyArray<{ far: number; dir: [number, number] }>> = new Map(),
   /** At a junction station, which of the other tracks (by first cell) a track's trains continue on, or null. */
   continuingFirst: (station: number, first: number, others: ReadonlyArray<number>) => number | null = () => null,
+  /** The lines' stretches between consecutive stations, as cells (for stretches through junctions in open country). */
+  stationStretches: ReadonlyArray<ReadonlyArray<number>> = [],
 ): Route[] {
   interface Chain {
     u: number;
@@ -5000,6 +5158,15 @@ function emitStationToStationRoutes(
         cells: cellsOut,
       });
     }
+  }
+
+  // Stretches through a junction in open country: the graph walk above stops at the junction (it is
+  // no station), so those stretches are taken whole from the lines, station to station. The first of
+  // them laid over a piece of track lays it; the others run on it to the junction and leave there.
+  const isJunction = (c: number): boolean => !settlementByCell.has(c) && (railGraph.nodeNeighbors.get(c)?.size ?? 0) >= 3;
+  for (const cells of [...stationStretches].sort((a, b) => a[0]! - b[0]! || a[a.length - 1]! - b[b.length - 1]!)) {
+    if (cells.length < 3 || !cells.slice(1, -1).some(isJunction)) continue;
+    chains.push({ u: cells[0]!, v: cells[cells.length - 1]!, cells: cells.slice() });
   }
 
   // Every track at a station leaves along the station's axis, so tracks that continue each other
@@ -5108,6 +5275,84 @@ function emitStationToStationRoutes(
   }
   const out: Route[] = [];
   let nextId = startRouteId;
+  /** The route laid over each piece of track (by edge key), as an index into `out`. */
+  const edgeRoute = new Map<string, number>();
+  /**
+   * Where a stretch leaves (or joins) a route already laid at junction cell `junction`, reached from
+   * station `from` at one end of that route: the route's points from the station to the junction
+   * point (the middle of its run through the junction cell), its tunnels there, and the direction it
+   * runs on beyond the junction (away from the station).
+   */
+  const onTrunk = (
+    trunk: Route,
+    from: Settlement,
+    junction: number,
+    offCell: number,
+  ): { coords: Float32Array; tunnels: Array<[number, number]>; at: [number, number]; dir: [number, number] } | null => {
+    const c = trunk.coordinates;
+    const n = c.length / 2;
+    const forward = trunk.fromSettlementId === from.id;
+    if (!forward && trunk.toSettlementId !== from.id) return null;
+    const idx = (k: number): number => (forward ? k : n - 1 - k);
+    let hint = junction;
+    let first = -1;
+    let last = -1;
+    for (let k = 0; k < n; k++) {
+      const i = idx(k);
+      hint = findNearestCell(mesh, c[2 * i]!, c[2 * i + 1]!, hint);
+      if (hint === junction) {
+        if (first < 0) first = k;
+        last = k;
+      } else if (first >= 0) break;
+    }
+    if (first < 0) return null;
+    /** The way the track runs on from point k (away from the station), read about a km on. */
+    const runOn = (k: number): [number, number] => {
+      const [xa, ya] = [c[2 * idx(k)]!, c[2 * idx(k) + 1]!];
+      let jj = k + 1;
+      while (jj < n - 1 && haversineMeters(xa, ya, c[2 * idx(jj)]!, c[2 * idx(jj) + 1]!, meta.planetRadiusMeters) < 1000) jj++;
+      const ex = (c[2 * idx(jj)]! - xa) * detCos((ya * Math.PI) / 180);
+      const ey = c[2 * idx(jj) + 1]! - ya;
+      const l = Math.sqrt(ex * ex + ey * ey);
+      return l > 0 ? [ex / l, ey / l] : [1, 0];
+    };
+    // The junction point: the first point of the track's run through the junction cell from which
+    // the branch's way off (the edge into its next cell) lies ahead, within the station limit, so
+    // the branch runs on from the junction and never doubles back to it.
+    const edge = getSharedVoronoiEdge(mesh, junction, offCell);
+    const gx = edge ? edge.midpoint[0] : mesh.cellLon[offCell]!;
+    const gy = edge ? edge.midpoint[1] : mesh.cellLat[offCell]!;
+    let m = -1;
+    let bestCos = -2;
+    let bestK = first;
+    for (let k = Math.max(1, first); k <= Math.min(n - 2, last); k++) {
+      const [xa, ya] = [c[2 * idx(k)]!, c[2 * idx(k) + 1]!];
+      const ex = (gx - xa) * detCos((ya * Math.PI) / 180);
+      const ey = gy - ya;
+      const l = Math.sqrt(ex * ex + ey * ey);
+      if (l === 0) continue;
+      const d = runOn(k);
+      const cos = (ex * d[0] + ey * d[1]) / l;
+      if (cos >= COS_MAX_STATION) {
+        m = k;
+        break;
+      }
+      if (cos > bestCos) (bestCos = cos), (bestK = k);
+    }
+    if (m < 0) m = Math.max(1, Math.min(n - 2, bestK));
+    const pts = new Float32Array((m + 1) * 2);
+    for (let k = 0; k <= m; k++) {
+      pts[2 * k] = c[2 * idx(k)]!;
+      pts[2 * k + 1] = c[2 * idx(k) + 1]!;
+    }
+    const tunnels: Array<[number, number]> = [];
+    for (const [a, b] of trunk.tunnelSpans ?? []) {
+      const ka = forward ? a : n - 1 - b;
+      const kb = forward ? b : n - 1 - a;
+      if (kb <= m) tunnels.push([ka, kb]);
+    }
+    return { coords: pts, tunnels, at: [c[2 * idx(m)]!, c[2 * idx(m) + 1]!], dir: runOn(m) };
+  };
   for (const ch of chains) {
     const sU = settlementByCell.get(ch.u);
     const sV = settlementByCell.get(ch.v);
@@ -5127,11 +5372,46 @@ function emitStationToStationRoutes(
     const firstV = ch.cells[ch.cells.length - 2]!;
     const atU = tangentAt(ch.u, firstU);
     const atV = tangentAt(ch.v, firstV);
+    // Track already laid by another stretch at either end (running out to a junction, or in from one).
+    const laidEdge = (i: number): number => edgeRoute.get(edgeKey(ch.cells[i]!, ch.cells[i + 1]!)) ?? -1;
+    let pre = 0;
+    while (pre + 1 < ch.cells.length && laidEdge(pre) >= 0) pre++;
+    let suf = ch.cells.length - 1;
+    while (suf > pre && laidEdge(suf - 1) >= 0) suf--;
+    const head = pre > 0 && pre < ch.cells.length - 1 ? onTrunk(out[laidEdge(pre - 1)]!, sU, ch.cells[pre]!, ch.cells[pre + 1]!) : null;
+    const tail = suf < ch.cells.length - 1 && suf > pre ? onTrunk(out[laidEdge(suf)]!, sV, ch.cells[suf]!, ch.cells[suf - 1]!) : null;
     // The line is laid on the ground through the stretch's cells, free of their centres, leaving each
-    // station along its axis.
-    const laid = layStretch(state, layRules, ch.cells, [sU.lon, sU.lat], [sV.lon, sV.lat], atU ? lonLatDirOf(ch.u, atU) : null, atV ? lonLatDirOf(ch.v, atV) : null);
-    const coords = laid.coords;
-    const spans = laid.tunnelSpans;
+    // station along its axis (or, at a junction, along the track it leaves).
+    const laid = layStretch(
+      state,
+      layRules,
+      ch.cells.slice(head ? pre : 0, tail ? suf + 1 : ch.cells.length),
+      head ? head.at : [sU.lon, sU.lat],
+      tail ? tail.at : [sV.lon, sV.lat],
+      head ? head.dir : atU ? lonLatDirOf(ch.u, atU) : null,
+      tail ? tail.dir : atV ? lonLatDirOf(ch.v, atV) : null,
+      { start: !!head, end: !!tail },
+    );
+    const parts: number[] = [];
+    const spans: Array<[number, number]> = [];
+    const sharedSpans: Array<[number, number]> = [];
+    const pushPart = (pts: Float32Array, tun: ReadonlyArray<readonly [number, number]>, shared: boolean): void => {
+      const skip = parts.length > 0 ? 1 : 0;
+      const base = parts.length / 2 - skip;
+      for (let k = skip * 2; k < pts.length; k++) parts.push(pts[k]!);
+      for (const [a, b] of tun) if (a >= skip && b >= skip) spans.push([base + a, base + b]);
+      if (shared) sharedSpans.push([Math.max(0, base), parts.length / 2 - 1]);
+    };
+    if (head) pushPart(head.coords, head.tunnels, true);
+    pushPart(laid.coords, laid.tunnelSpans, false);
+    if (tail) {
+      // From the junction on to the station: the trunk's points read the other way.
+      const n = tail.coords.length / 2;
+      const rev = new Float32Array(tail.coords.length);
+      for (let k = 0; k < n; k++) (rev[2 * k] = tail.coords[2 * (n - 1 - k)]!), (rev[2 * k + 1] = tail.coords[2 * (n - 1 - k) + 1]!);
+      pushPart(rev, tail.tunnels.map(([a, b]) => [n - 1 - b, n - 1 - a] as [number, number]), true);
+    }
+    const coords = Float32Array.from(parts);
     const carried = chainTraffic.get(`${Math.min(sU.id, sV.id)}:${Math.max(sU.id, sV.id)}`);
     out.push({
       id: nextId++,
@@ -5140,6 +5420,7 @@ function emitStationToStationRoutes(
       cellPath: Uint32Array.from(ch.cells),
       coordinates: coords,
       ...(spans.length > 0 ? { tunnelSpans: spans } : {}),
+      ...(sharedSpans.length > 0 ? { sharedSpans } : {}),
       fromSettlementId: sU.id,
       toSettlementId: sV.id,
       // Trade and state tonnage on the scale of land routes; the other two are set by the ontology.
@@ -5151,6 +5432,10 @@ function emitStationToStationRoutes(
       },
       pinned: false,
     });
+    for (let i = 0; i + 1 < ch.cells.length; i++) {
+      const k = edgeKey(ch.cells[i]!, ch.cells[i + 1]!);
+      if (!edgeRoute.has(k)) edgeRoute.set(k, out.length - 1);
+    }
   }
   return out;
 }

@@ -58,10 +58,22 @@ Network against babf082 (stretches / km / stations):
 
 These counts come from the run before the junction and services changes. Rebuild time is about 1.5–2.5× babf082 on this machine (it was noisy): owner ~8–11 s vs ~5.5–8.6 s; pangea ~8.5–12 s vs ~4.5 s. b9dda5d took 25 s on pangea.
 
+## Junctions in open country (2026-11-21, owner: "tracks only meeting at stations is strictly wrong")
+
+- A leg may run out of its station on an existing track for up to 3 cells and branch off at a plain track cell, or join a track up to 3 cells before its goal. The branch turns off the track by no more than the station limit (60° at cell level). It may only use a track that its trains can run through the station onto, as new track must.
+- The shared run is priced at 1/3 of new line: cheaper track, but every journey still runs the distance. At the existing 3.5% shared-track rate, branches made detours that broke the detour rule for later lines.
+- Emission: stretches through a junction come from the line paths, station to station. The branch copies the trunk's laid points up to the junction point (marked `sharedSpans`), then is laid from there along the trunk's direction. The junction point is the first trunk point in the cell from which the branch heads forward.
+- Services treat a route as a triangle chord only when it is shared at both ends.
+- The landmass rail cap counts new track only.
+- Owner world: Lyug–Ederva runs on the Hedelkovara line, then branches (as drawn by the owner); 5 junction branches; 103 stretches, 96 stations. Lost Bixian, Jingxianyuji, Utia, Walbeck; gained Brannoverbor, Elda, Pelenoron.
+
 ## Open
 
 - [ ] Huashan: is a line there wanted even though the economics don't pick it?
 - [ ] Pangea has 7 fewer stations than babf082. Examine them.
+- [ ] Owner world lost Bixian, Jingxianyuji, Utia and Walbeck when junctions came in (detour-by-rail and ring refusals). Examine them.
+- [ ] Short services remain on pangea (Jakanatchee–Tulkas–Anoste, Oromenorome–Arendil), rescale (Lassa–Elephani–Hawara, Ningzi–Nan–Ang) and archipelago (Tan–Sharbing–Quangdan, Tan–Sharbing–Hanjingtia).
+- [ ] Yara–Olena still tops out at 621 m (it takes the saddle, but the saddle is as high).
 - [ ] Tunnels: none are built on any test world now, because the laid line finds open ways. Check that a mountain world still tunnels where it must.
 - [ ] The planner's own through-running checks (`THROUGH_RUNNING_MAX_TURN_DEG` in rail.ts) still use the old 60° platform-angle reading. Services now use the 3 km / 90° junction rule.
 - [ ] `rail-alignment.ts` (Task 3 lattice search) and its tests are unused. Delete them?

@@ -105,7 +105,13 @@ export function deriveRailServices(
     const [x, y] = [le.far, lf.far];
     return 180 - Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
   };
-  const isChord = (s: number): boolean => (stretches[s]!.route.sharedSpans?.length ?? 0) > 0;
+  /** A triangle's chord: it runs on other lines' track at both ends (a branch through a junction in open country shares one end only). */
+  const isChord = (s: number): boolean => {
+    const r = stretches[s]!.route;
+    const spans = r.sharedSpans ?? [];
+    const last = r.coordinates.length / 2 - 1;
+    return spans.some(([a, b]) => Math.min(a, b) === 0) && spans.some(([a, b]) => Math.max(a, b) === last);
+  };
   /** Degrees the drawn track turns from `e` into `f` at `v`, as it leaves the station. */
   const trackDeg = (v: number, e: number, f: number): number => {
     const legs = legsAt.get(v)!;

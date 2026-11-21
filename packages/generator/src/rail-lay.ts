@@ -179,6 +179,7 @@ function buildLayers(
   end: [number, number],
   startOut: [number, number] | null,
   endOut: [number, number] | null,
+  junctionEnds: { start?: boolean; end?: boolean },
 ): Layers {
   const { mesh } = state;
   const cands: Cand[][] = [];
@@ -187,10 +188,11 @@ function buildLayers(
   const last = cells[cells.length - 1]!;
   cands.push([{ lon: start[0], lat: start[1], key: `s${first}` }]);
   cellOf.push(first);
-  const throat = (at: [number, number], dir: [number, number], cell: number, tag: string): Cand | null => {
+  const throat = (at: [number, number], dir: [number, number], cell: number, tag: string, onTrack = false): Cand | null => {
     for (let m = THROAT_METERS; m >= THROAT_METERS / 4; m /= 2) {
       const p = offsetPoint(state, at[0], at[1], dir, m);
-      if (findNearestCell(mesh, p[0], p[1], cell) === cell) return { lon: p[0], lat: p[1], key: `${tag}${cell}:${p[0]}:${p[1]}` };
+      // At a junction the throat is the track the branch runs beside: it may run on into the track's next cell.
+      if (onTrack || findNearestCell(mesh, p[0], p[1], cell) === cell) return { lon: p[0], lat: p[1], key: `${tag}${cell}:${p[0]}:${p[1]}` };
     }
     return null;
   };
@@ -204,10 +206,10 @@ function buildLayers(
     const l = Math.sqrt(dx * dx + dy * dy);
     return l > 0 && (dx * dir[0] + dy * dir[1]) / l < -0.17 ? [-dir[0], -dir[1]] : dir;
   };
-  if (startOut && cells.length >= 2) startOut = facing(start, startOut, cells[1]!);
-  if (endOut && cells.length >= 2) endOut = facing(end, endOut, cells[cells.length - 2]!);
+  if (startOut && cells.length >= 2 && !junctionEnds.start) startOut = facing(start, startOut, cells[1]!);
+  if (endOut && cells.length >= 2 && !junctionEnds.end) endOut = facing(end, endOut, cells[cells.length - 2]!);
   if (startOut) {
-    const t = throat(start, startOut, first, 't');
+    const t = throat(start, startOut, first, 't', !!junctionEnds.start);
     if (t) {
       cands.push([t]);
       cellOf.push(first);
@@ -235,7 +237,7 @@ function buildLayers(
     cellOf.push(v);
   }
   if (endOut) {
-    const t = throat(end, endOut, last, 'u');
+    const t = throat(end, endOut, last, 'u', !!junctionEnds.end);
     if (t) {
       cands.push([t]);
       cellOf.push(last);
@@ -271,10 +273,12 @@ export function layStretch(
   end: [number, number],
   startOut: [number, number] | null,
   endOut: [number, number] | null,
+  /** Ends that are junctions on a track: their direction is the track's, never turned round. */
+  junctionEnds: { start?: boolean; end?: boolean } = {},
 ): LaidStretch {
   let cache = chordCache.get(state);
   if (!cache) chordCache.set(state, (cache = new Map()));
-  const { cands, cellOf, throatStart, throatEnd } = buildLayers(state, cells, start, end, startOut, endOut);
+  const { cands, cellOf, throatStart, throatEnd } = buildLayers(state, cells, start, end, startOut, endOut, junctionEnds);
   const L = cands.length;
 
   const chordOf = (a: Cand, b: Cand): Chord => {
