@@ -405,11 +405,12 @@ export function layAlignment(q: AlignmentQuery): Alignment | null {
   };
   /**
    * Cost of turning `deg` between two pieces: `curvatureCostPerDeg` on level ground, less on
-   * rougher ground in the ratio of the turning real lines had there. A bend is in rough country
-   * only where the ground on both sides of it is: the terrain is read from the gentler piece.
+   * rougher ground in the ratio of the turning real lines had there. Real lines bent where the
+   * ground made them ("rougher country had more bends"): a bend that meets rising ground is a
+   * foothill bend, so the terrain is read from the steeper of the two pieces.
    */
   const turnCost = (a: Piece, b: Piece, deg: number): number => {
-    const grade = Math.min(a.sustainedGrade, b.sustainedGrade);
+    const grade = Math.max(a.sustainedGrade, b.sustainedGrade);
     const budget = rules.curvatureBudgetDegPerKm;
     const here = grade >= RAIL_ECONOMICS.mountainGrade ? budget.mountain : grade >= RAIL_ECONOMICS.foothillGrade ? budget.foothill : budget.level;
     return deg * rules.curvatureCostPerDeg * (budget.level / here);
