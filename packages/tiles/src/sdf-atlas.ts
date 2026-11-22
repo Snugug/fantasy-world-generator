@@ -1,8 +1,14 @@
 import TinySDF from '@mapbox/tiny-sdf';
 import potpack from 'potpack';
 
-export const BURG_ICON_CHAR = '\uE000';
-export const CAPITAL_ICON_CHAR = '\uE001';
+export const RANK_MARKER_CHARS: Record<1 | 2 | 3 | 4, string> = {
+  1: '\uE000', // hollow ring: other towns
+  2: '\uE002', // solid dot: local seat
+  3: '\uE003', // dot in ring: regional seat
+  4: '\uE001', // star: capital
+};
+export const BURG_ICON_CHAR = RANK_MARKER_CHARS[1];
+export const CAPITAL_ICON_CHAR = RANK_MARKER_CHARS[4];
 
 export interface GlyphMetrics {
   u0: number;
@@ -52,13 +58,36 @@ function renderSyntheticFallbackGlyph(ch: string) {
   };
 }
 
-function renderAnalyticalBurgGlyph(isCapital: boolean) {
-  // Analytical 28x28 SDF cartographic burg symbols:
+function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
+  // Analytical 28x28 SDF cartographic settlement markers, one per rank:
   // Cutoff 0.75 (~191): values > 191 render in u_textColor (dark ink),
   // values in ~158..185 render in u_haloColor (ivory interior / halo), < 120 discard.
   const size = 28;
   const center = (size - 1) * 0.5;
   const data = new Uint8ClampedArray(size * size);
+
+  // Five-point star, one point up: outer r 11, inner r 4.5.
+  const starPts: Array<[number, number]> = [];
+  for (let i = 0; i < 10; i++) {
+    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? 11 : 4.5;
+    starPts.push([rad * Math.cos(ang), rad * Math.sin(ang)]);
+  }
+  // Signed distance to the star polygon: positive inside, negative outside.
+  const starSigned = (px: number, py: number) => {
+    let minD = Infinity;
+    let inside = false;
+    for (let i = 0, j = starPts.length - 1; i < starPts.length; j = i++) {
+      const [ax, ay] = starPts[j]!;
+      const [bx, by] = starPts[i]!;
+      const ex = bx - ax;
+      const ey = by - ay;
+      const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey)));
+      minD = Math.min(minD, Math.hypot(px - ax - t * ex, py - ay - t * ey));
+      if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) inside = !inside;
+    }
+    return inside ? minD : -minD;
+  };
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -67,12 +96,20 @@ function renderAnalyticalBurgGlyph(isCapital: boolean) {
       const r = Math.hypot(dx, dy);
       let val = 0;
 
-      if (isCapital) {
-        // Capital emblem: 5-point inner star/dot + ivory separator ring + crisp outer stroke ring
-        const theta = Math.atan2(dy, dx);
-        const starRadius = 3.2 * (0.8 + 0.2 * Math.cos(5 * theta + Math.PI * 0.5));
-        if (r <= starRadius) {
-          const sd = starRadius - r;
+      if (rank === 4) {
+        // Solid ink star with an ivory halo ~2 px outside its edge
+        const sd = starSigned(dx, dy);
+        if (sd >= 0) {
+          val = Math.min(255, Math.round(192 + sd * 40));
+        } else if (sd >= -2) {
+          val = 172;
+        } else {
+          val = Math.max(0, Math.round(172 - (-sd - 2) * 40));
+        }
+      } else if (rank === 3) {
+        // Regional seat: round ink centre dot + ivory gap + crisp outer ring
+        if (r <= 3.2) {
+          const sd = 3.2 - r;
           val = Math.min(255, Math.round(192 + sd * 40));
         } else if (r <= 5.7) {
           val = 172;
@@ -82,8 +119,15 @@ function renderAnalyticalBurgGlyph(isCapital: boolean) {
         } else {
           val = Math.max(0, Math.round(191 - (r - 8.5) * 34));
         }
+      } else if (rank === 2) {
+        // Local seat: solid ink disc with halo falloff
+        if (r <= 6.5) {
+          val = Math.min(255, Math.round(192 + (6.5 - r) * 40));
+        } else {
+          val = Math.max(0, Math.round(191 - (r - 6.5) * 32));
+        }
       } else {
-        // Town/city burg dot: opaque ivory interior + crisp dark ink ring + subtle outer halo
+        // Town: opaque ivory interior + crisp dark ink ring + subtle outer halo
         if (r <= 4.4) {
           val = 172;
         } else if (r <= 7.4) {
@@ -140,14 +184,13 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
   }
 
   const uniqueChars = Array.from(
-    new Set([...Array.from(charset), BURG_ICON_CHAR, CAPITAL_ICON_CHAR]),
+    new Set([...Array.from(charset), ...Object.values(RANK_MARKER_CHARS)]),
   );
   const boxes: BoxItem[] = uniqueChars.map((ch) => {
     let raw: ReturnType<typeof renderSyntheticFallbackGlyph>;
-    if (ch === BURG_ICON_CHAR) {
-      raw = renderAnalyticalBurgGlyph(false);
-    } else if (ch === CAPITAL_ICON_CHAR) {
-      raw = renderAnalyticalBurgGlyph(true);
+    const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
+    if (rank) {
+      raw = renderRankMarkerGlyph(rank);
     } else {
       raw = tinySdf
         ? (tinySdf.draw(ch) as ReturnType<typeof renderSyntheticFallbackGlyph>)

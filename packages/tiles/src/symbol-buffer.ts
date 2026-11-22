@@ -1,7 +1,7 @@
 /// <reference path="./vendor-types.d.ts" />
 import RBush from 'rbush';
 import type { VtLikeFeature } from './polygon-buffer.js';
-import { BURG_ICON_CHAR, CAPITAL_ICON_CHAR, type SdfGlyphAtlas } from './sdf-atlas.js';
+import { RANK_MARKER_CHARS, type SdfGlyphAtlas } from './sdf-atlas.js';
 
 export interface SymbolGpuBuffers {
   // 10 floats/vertex: [anchorX, anchorY, offsetX, offsetY, u, v, fontSize, haloWidth, priority, category]
@@ -126,7 +126,7 @@ export function layoutTileSymbols(
     if (collisionTree.collides(iconBox)) continue;
     collisionTree.insert(iconBox);
 
-    const markerGlyph = atlas.glyphs[category >= 4 ? CAPITAL_ICON_CHAR : BURG_ICON_CHAR];
+    const markerGlyph = atlas.glyphs[RANK_MARKER_CHARS[Math.max(1, Math.min(4, Math.round(category))) as 1 | 2 | 3 | 4]];
     if (markerGlyph && inTileBounds) {
       verts.push(
         pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, category,

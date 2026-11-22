@@ -11,6 +11,7 @@ import {
   buildTerrainFieldTile,
   groupRingsIntoPolygons,
   layoutTileSymbols,
+  RANK_MARKER_CHARS,
   SpatialQueryEngine,
   TilePipeline,
 } from '../src/index.js';
@@ -25,6 +26,25 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     expect(atlas.glyphs['W']).toBeDefined();
     expect(atlas.glyphs['\uE000']?.width).toBe(28);
     expect(atlas.glyphs['\uE001']?.width).toBe(28);
+
+    const marks = [1, 2, 3, 4].map((k) => atlas.glyphs[RANK_MARKER_CHARS[k as 1 | 2 | 3 | 4]]!);
+    for (const g of marks) expect(g.width).toBe(28);
+    const texels = marks.map((g) => {
+      const x0 = Math.round(g.u0 * atlas.width);
+      const y0 = Math.round(g.v0 * atlas.height);
+      const out = new Uint8Array(28 * 28);
+      for (let row = 0; row < 28; row++) {
+        const start = (y0 + row) * atlas.width + x0;
+        out.set(atlas.alphaTexels.subarray(start, start + 28), row * 28);
+      }
+      return out;
+    });
+    expect(new Set(texels.map((t) => t.join(','))).size).toBe(4);
+    const centre = (t: Uint8Array) => t[14 * 28 + 14]!;
+    expect(centre(texels[0]!)).toBeLessThan(191); // hollow ring
+    expect(centre(texels[1]!)).toBeGreaterThan(191); // solid dot
+    expect(centre(texels[2]!)).toBeGreaterThan(191); // dot in ring
+    expect(centre(texels[3]!)).toBeGreaterThan(191); // solid star
 
     // Two labels at identical position: only the higher-priority capital (1 burg icon + 9 chars = 10 quads) survives rbush culling
     const symbols = layoutTileSymbols(
