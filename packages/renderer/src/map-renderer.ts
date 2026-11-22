@@ -71,6 +71,7 @@ export class MapRenderer {
   private mrtWidth = 0;
   private mrtHeight = 0;
   private pendingTiles = new Set<string>();
+  private planetRadiusMeters = 6_371_000;
   private contextLost = false;
   private readonly onContextLost: (e: Event) => void;
   private readonly onContextRestored: () => void;
@@ -198,6 +199,14 @@ export class MapRenderer {
     const diagnostics = this.compileActiveStyle();
     this.options.onShaderDiagnostics?.(diagnostics);
     return diagnostics;
+  }
+
+  setPlanetRadiusMeters(radiusMeters: number): void {
+    this.planetRadiusMeters = Math.max(100_000, radiusMeters);
+  }
+
+  cancelTile(coord: TileCoord): void {
+    this.pendingTiles.delete(tileKey(coord));
   }
 
   setLayerVisibility(layerId: string, visible: boolean): void {
@@ -443,9 +452,10 @@ export class MapRenderer {
     const height = this.canvas.height || 600;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
-    const visibleCoords = this.camera.visibleTiles(16);
+    const visibleCoords = this.camera.visibleTiles(20);
     const resolvedSlots: Array<{ slotCoord: TileCoord; dataCoord: TileCoord; gpu: GpuTileEntry }> = [];
     const resolvedSymbols: Array<{ coord: TileCoord; gpu: GpuTileEntry }> = [];
+    const fallbackSymbolSlots: Array<{ slotCoord: TileCoord; dataCoord: TileCoord; gpu: GpuTileEntry }> = [];
     const seenSymbolKeys = new Set<string>();
 
     for (const coord of visibleCoords) {
@@ -463,10 +473,18 @@ export class MapRenderer {
           dataCoord: resolved.coord,
           gpu: resolved.entry,
         });
-        const rk = tileKey(resolved.coord);
-        if (!seenSymbolKeys.has(rk)) {
-          seenSymbolKeys.add(rk);
-          resolvedSymbols.push({ coord: resolved.coord, gpu: resolved.entry });
+        if (resolved.coord.z === coord.z) {
+          const rk = tileKey(resolved.coord);
+          if (!seenSymbolKeys.has(rk)) {
+            seenSymbolKeys.add(rk);
+            resolvedSymbols.push({ coord: resolved.coord, gpu: resolved.entry });
+          }
+        } else {
+          fallbackSymbolSlots.push({
+            slotCoord: coord,
+            dataCoord: resolved.coord,
+            gpu: resolved.entry,
+          });
         }
       }
     }
@@ -492,6 +510,10 @@ export class MapRenderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
+    const cosLat = Math.max(0.15, Math.cos((this.camera.centerLat * Math.PI) / 180));
+    const pxPerMeter =
+      (512 * 2 ** this.camera.zoom) / (2 * Math.PI * this.planetRadiusMeters * cosLat);
+
     for (const layer of this.style.layers) {
       if (layer.visible === false) continue;
       if (layer.minZoom !== undefined && this.camera.zoom < layer.minZoom) continue;
@@ -510,6 +532,7 @@ export class MapRenderer {
       gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelRatio'), dpr);
       gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
       gl.uniform1f(gl.getUniformLocation(prog, 'u_layerOpacity'), layer.opacity ?? 1.0);
+      gl.uniform1f(gl.getUniformLocation(prog, 'u_pxPerMeter'), pxPerMeter);
       this.applyUniformMap(prog, this.style.globals);
       this.applyUniformMap(prog, layer.uniforms);
 
@@ -521,6 +544,23 @@ export class MapRenderer {
           gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
           gl.uniform3f(gl.getUniformLocation(prog, 'u_tileCoord'), coord.z, coord.x, coord.y);
           this.drawLayerForTile(prog, layer, gpu);
+        }
+        if (fallbackSymbolSlots.length > 0) {
+          gl.enable?.(scissorCap);
+          for (const { slotCoord, dataCoord, gpu } of fallbackSymbolSlots) {
+            const [sx, sy, sw, sh] = this.camera.computeTileScissorRect(slotCoord, width, height);
+            if (sw <= 0 || sh <= 0) continue;
+            gl.scissor?.(sx, sy, sw, sh);
+            const mat = this.camera.computeTileMatrix(dataCoord, 4096);
+            gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
+            gl.uniform3f(
+              gl.getUniformLocation(prog, 'u_tileCoord'),
+              dataCoord.z,
+              dataCoord.x,
+              dataCoord.y,
+            );
+            this.drawLayerForTile(prog, layer, gpu);
+          }
         }
       } else {
         gl.enable?.(scissorCap);

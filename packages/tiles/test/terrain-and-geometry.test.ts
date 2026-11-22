@@ -321,7 +321,6 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
       'rails',
       'rivers',
       'routes',
-      'settlements',
       'teleportation',
     ]);
     expect(sources['map-ocean']?.features.length).toBe(1);
@@ -334,7 +333,6 @@ describe('Terrain-Field Skirt Seam Continuity & Vector Buffers', () => {
     expect(sources.biomes?.features.length).toBeGreaterThan(0);
     expect(sources.polities?.features.length).toBeGreaterThan(0);
     expect(sources.borders?.features.length).toBeGreaterThan(0);
-    expect(sources.settlements?.features.length).toBe(world.settlements.length);
 
     // Boundary-touching landmass coastline test: landmass touches meta.bounds,
     // yet coastlines has ZERO segments with both endpoints on the same meta.bounds edge!

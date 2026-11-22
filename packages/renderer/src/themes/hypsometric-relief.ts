@@ -1,3 +1,9 @@
+import {
+  createCityGroundLayer,
+  createCityStreetsLayer,
+  createCityStructureLayers,
+  createCityWaterLayer,
+} from '../city-shaders.js';
 import { COASTAL_SHELF_FRAG, RELIEF_HILLSHADE_FRAG } from '../default-shaders.js';
 import type { MapStyleSpec } from '../style-spec.js';
 
@@ -111,6 +117,7 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
       opacity: 0.96,
       fragmentShader: RELIEF_HILLSHADE_FRAG,
     },
+    createCityGroundLayer(2),
     {
       id: 'lakes',
       source: 'lakes',
@@ -140,6 +147,7 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
+    createCityWaterLayer(2),
     {
       id: 'borders',
       source: 'borders',
@@ -157,6 +165,7 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
+    createCityStreetsLayer(2),
     {
       id: 'routes',
       source: 'routes',
@@ -259,15 +268,7 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
-    {
-      id: 'settlements',
-      source: 'settlements',
-      primitive: 'polygon',
-      minZoom: 7,
-      visible: true,
-      opacity: 0.85,
-      uniforms: { u_useCategoryPalette: 0, u_useBiomePalette: 0, u_fillColor: [0.25, 0.23, 0.22, 1.0] },
-    },
+    ...createCityStructureLayers(2),
     {
       id: 'country-labels',
       source: 'country-labels',
@@ -298,6 +299,15 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
       visible: true,
       opacity: 1.0,
       uniforms: { u_textColor: [0.11, 0.13, 0.18, 1.0], u_haloColor: [0.98, 0.98, 0.96, 0.94] },
+    },
+    {
+      id: 'city-micro-labels',
+      source: 'city-micro-labels',
+      primitive: 'symbol',
+      minZoom: 13.5,
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.16, 0.18, 0.23, 0.96], u_haloColor: [0.99, 0.98, 0.96, 0.92] },
     },
   ],
   postProcess: [

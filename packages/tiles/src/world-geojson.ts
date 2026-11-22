@@ -1001,7 +1001,6 @@ export interface WorldGeoJsonCollections {
   cells: GeoJSON.FeatureCollection;
   airships: GeoJSON.FeatureCollection;
   teleportation: GeoJSON.FeatureCollection;
-  settlements: GeoJSON.FeatureCollection;
   'map-frame': GeoJSON.FeatureCollection;
   'country-labels': GeoJSON.FeatureCollection;
   'city-labels': GeoJSON.FeatureCollection;
@@ -1155,15 +1154,77 @@ export function buildWorldGeoJsonSources(
   }
 
   const maxRiverReachVertices = 6;
-  const riverReachStep = maxRiverReachVertices - 1;
+  const riverReachStep = 4; // 4 original vertices + up to 2 segment-midpoint joins = <= 6 vertices per reach
   const riverFeatures: GeoJSON.Feature[] = [];
+  const planetRadiusM = state.meta.planetRadiusMeters;
+  const mouthExtendLatDeg = (380 / planetRadiusM) * (180 / Math.PI);
   for (const r of state.rivers) {
-    const pts = flatCoordsToLine(r.coordinates);
-    if (pts.length < 2) continue;
+    const rawPts = flatCoordsToLine(r.coordinates);
+    if (rawPts.length < 2) continue;
+    // Extrapolate ocean/lake river mouths ~380m downstream along final tangent; hardware landmass
+    // stencil (`test-mask`) clips the river razor-flush into the ocean/lake with zero dry-land gap!
+    const pts: Array<Point2D> = rawPts.map((p): Point2D => [p[0], p[1]]);
+    if (r.mouthWaterbodyId >= 0) {
+      const pPrev = pts[pts.length - 2]!;
+      const pLast = pts[pts.length - 1]!;
+      const cosLat = Math.max(0.15, Math.cos((pLast[1] * Math.PI) / 180));
+      const dLonM = (pLast[0] - pPrev[0]) * cosLat;
+      const dLatM = pLast[1] - pPrev[1];
+      const segNorm = Math.hypot(dLonM, dLatM);
+      if (segNorm > 1e-9) {
+        pts[pts.length - 1] = [
+          pLast[0] + (dLonM / segNorm) * (mouthExtendLatDeg / cosLat),
+          pLast[1] + (dLatM / segNorm) * mouthExtendLatDeg,
+        ];
+      }
+    }
+    if (pts.length <= maxRiverReachVertices) {
+      const scalarB = r.dischargeAtVertex[0] ?? 0.6;
+      const scalarA = r.dischargeAtVertex[pts.length - 1] ?? scalarB;
+      riverFeatures.push({
+        type: 'Feature',
+        id: r.id,
+        properties: { category: 1, scalarA, scalarB, isTaperedRiver: 1, name: r.name },
+        geometry: { type: 'LineString', coordinates: pts },
+      });
+      continue;
+    }
+    // Split multi-reach rivers at straight segment MIDPOINTS instead of bend vertices so every
+    // river bend gets a seamless mitered join (zero triangular pie-slice cracks on curves!)
     for (let startIdx = 0; startIdx < pts.length - 1; startIdx += riverReachStep) {
       const endIdx = Math.min(pts.length - 1, startIdx + riverReachStep);
-      const scalarB = r.dischargeAtVertex[startIdx] ?? 0.6;
-      const scalarA = r.dischargeAtVertex[endIdx] ?? scalarB;
+      const isFirst = startIdx === 0;
+      const isLast = endIdx === pts.length - 1;
+      const coords: Array<Point2D> = [];
+      let scalarB: number;
+      let scalarA: number;
+      if (isFirst) {
+        coords.push(pts[0]!);
+        scalarB = r.dischargeAtVertex[0] ?? 0.6;
+      } else {
+        const pPrev = pts[startIdx - 1]!;
+        const pCur = pts[startIdx]!;
+        coords.push([(pPrev[0] + pCur[0]) * 0.5, (pPrev[1] + pCur[1]) * 0.5]);
+        const qPrev = r.dischargeAtVertex[startIdx - 1] ?? 0.6;
+        const qCur = r.dischargeAtVertex[startIdx] ?? qPrev;
+        scalarB = (qPrev + qCur) * 0.5;
+      }
+      const midStart = isFirst ? 1 : startIdx;
+      const midEnd = isLast ? endIdx : endIdx - 1;
+      for (let k = midStart; k <= midEnd; k++) {
+        coords.push(pts[k]!);
+      }
+      if (isLast) {
+        scalarA = r.dischargeAtVertex[endIdx] ?? scalarB;
+      } else {
+        const pPrev = pts[endIdx - 1]!;
+        const pCur = pts[endIdx]!;
+        coords.push([(pPrev[0] + pCur[0]) * 0.5, (pPrev[1] + pCur[1]) * 0.5]);
+        const qPrev = r.dischargeAtVertex[endIdx - 1] ?? scalarB;
+        const qCur = r.dischargeAtVertex[endIdx] ?? qPrev;
+        scalarA = (qPrev + qCur) * 0.5;
+      }
+      if (coords.length < 2) continue;
       riverFeatures.push({
         type: 'Feature',
         id: r.id,
@@ -1176,7 +1237,7 @@ export function buildWorldGeoJsonSources(
         },
         geometry: {
           type: 'LineString',
-          coordinates: pts.slice(startIdx, endIdx + 1),
+          coordinates: coords,
         },
       });
     }
@@ -1212,7 +1273,8 @@ export function buildWorldGeoJsonSources(
     const scalarA = r.traffic.trade + r.traffic.administrative;
     const isMaritime = r.medium === 'sea' || r.medium === 'river';
     const seenSet = isMaritime ? seenSeaSegments : seenLandSegments;
-    const scalarB = isMaritime ? 1 : 0;
+    // scalarB distinguishes river routes (2) from ocean sea lanes (1) and land roads (0)
+    const scalarB = r.medium === 'river' ? 2 : r.medium === 'sea' ? 1 : 0;
 
     let run: Array<Point2D> = [];
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1528,24 +1590,6 @@ export function buildWorldGeoJsonSources(
     }
   }
 
-  const settlementFootprints: GeoJSON.Feature[] = state.settlements.map((s) => ({
-    type: 'Feature',
-    id: s.id,
-    properties: {
-      category:
-        s.administrativeTier === 'capital'
-          ? 4
-          : s.administrativeTier === 'provincial'
-            ? 3
-            : s.administrativeTier === 'municipal'
-              ? 2
-              : 1,
-      scalarA: s.population,
-      scalarB: s.economy.prosperity,
-    },
-    geometry: { type: 'Polygon', coordinates: [s.boundaryPolygon] },
-  }));
-
   const settlementPoints: GeoJSON.Feature[] = state.settlements.map((s) => {
     const isCapital = s.administrativeTier === 'capital';
     const category = isCapital
@@ -1608,7 +1652,6 @@ export function buildWorldGeoJsonSources(
     cells: { type: 'FeatureCollection', features: cellFeatures },
     airships: { type: 'FeatureCollection', features: airshipFeatures },
     teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
-    settlements: { type: 'FeatureCollection', features: settlementFootprints },
     'map-frame': { type: 'FeatureCollection', features: mapFrameFeatures },
     'country-labels': {
       type: 'FeatureCollection',

@@ -1,0 +1,453 @@
+import {
+  encodeMeterRing,
+  type CityGroundArea,
+  type CityWardPolygon,
+  type Ward,
+} from '@fantasy-maps/core';
+import type { Prng } from '@fantasy-maps/core';
+import type { WardPlacementRule } from '../architectural-styles.js';
+import {
+  ellipsePoly,
+  ensureClosedUniqueRing,
+  insetPoly,
+  pointInPoly,
+  polygonCentroid,
+  rectPoly,
+  regularPoly,
+  trapezoidPoly,
+  type Pt,
+} from './geom-helpers.js';
+import type { CitySiteContext } from './site-context.js';
+import type { CityStyleProfile } from './style-profiles.js';
+
+export interface WardPartitionResult {
+  wards: CityWardPolygon[];
+  wardRingsById: Map<string, Pt[]>;
+  groundAreas: CityGroundArea[];
+  plazaCenter: Pt;
+  plazaRadiusM: number;
+  plazaRing: Pt[];
+}
+
+/** Clips convex/star polygon `poly` against half-plane (p - mid) . n <= 0 (keeps closer to `seedA` than `seedB`). */
+function clipPolygonByBisector(poly: ReadonlyArray<Pt>, seedA: Pt, seedB: Pt): Pt[] {
+  const mx = (seedA[0] + seedB[0]) * 0.5;
+  const my = (seedA[1] + seedB[1]) * 0.5;
+  const nx = seedB[0] - seedA[0];
+  const ny = seedB[1] - seedA[1];
+  if (Math.hypot(nx, ny) < 1e-4) return poly.map((p) => [p[0], p[1]]);
+
+  const isInside = (p: Pt): boolean => (p[0] - mx) * nx + (p[1] - my) * ny <= 0;
+  const out: Pt[] = [];
+  const count = poly.length;
+  for (let i = 0; i < count; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % count]!;
+    const aIn = isInside(a);
+    const bIn = isInside(b);
+    if (aIn && bIn) {
+      out.push([b[0], b[1]]);
+    } else if (aIn && !bIn) {
+      const da = (a[0] - mx) * nx + (a[1] - my) * ny;
+      const db = (b[0] - mx) * nx + (b[1] - my) * ny;
+      const t = Math.abs(da - db) > 1e-9 ? da / (da - db) : 0.5;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    } else if (!aIn && bIn) {
+      const da = (a[0] - mx) * nx + (a[1] - my) * ny;
+      const db = (b[0] - mx) * nx + (b[1] - my) * ny;
+      const t = Math.abs(da - db) > 1e-9 ? da / (da - db) : 0.5;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      out.push([b[0], b[1]]);
+    }
+  }
+  return out;
+}
+
+function findMatchingWardRule(
+  ward: Ward,
+  rules: readonly WardPlacementRule[],
+): WardPlacementRule | undefined {
+  return rules.find((r) => r.landUse === ward.landUse);
+}
+
+function chooseWardSeed(
+  ward: Ward,
+  idx: number,
+  total: number,
+  ctx: CitySiteContext,
+  rule: WardPlacementRule | undefined,
+  rng: Prng,
+): Pt {
+  if (total === 1) return [ctx.center[0], ctx.center[1]];
+
+  const centerBias = rule?.centerBias ?? (ward.enclosureRank >= 2 ? 0.6 : ward.enclosureRank === 0 ? -0.4 : 0.1);
+  const rNorm = Math.max(0.12, Math.min(0.78, 0.45 - centerBias * 0.3));
+  const r = ctx.baseRadiusM * rNorm;
+
+  let angle = ctx.primaryAxisRad + (idx / total) * Math.PI * 2 + rng.range(-0.22, 0.22);
+  if ((rule?.waterBias ?? 0) > 0.35 && ctx.waterBearingRad !== null) {
+    angle = ctx.waterBearingRad + rng.range(-0.35, 0.35);
+  } else if ((rule?.elevationBias ?? 0) > 0.35) {
+    angle = ctx.uphillAngleRad + rng.range(-0.35, 0.35);
+  } else if ((rule?.elevationBias ?? 0) < -0.35) {
+    angle = ctx.uphillAngleRad + Math.PI + rng.range(-0.35, 0.35);
+  } else if ((rule?.routeApproachBias ?? 0) > 0.35 && ctx.landBearings.length > 0) {
+    angle = ctx.landBearings[idx % ctx.landBearings.length]! + rng.range(-0.25, 0.25);
+  }
+
+  let sx = ctx.center[0] + Math.cos(angle) * r;
+  let sy = ctx.center[1] + Math.sin(angle) * r;
+  if (ctx.isInWater(sx, sy)) {
+    for (const frac of [0.55, 0.3, 0.1]) {
+      const tx = ctx.center[0] + (sx - ctx.center[0]) * frac;
+      const ty = ctx.center[1] + (sy - ctx.center[1]) * frac;
+      if (!ctx.isInWater(tx, ty)) {
+        sx = tx;
+        sy = ty;
+        break;
+      }
+    }
+  }
+  return [sx, sy];
+}
+
+function buildPlazaRing(
+  ctx: CitySiteContext,
+  profile: CityStyleProfile,
+  center: Pt,
+): { ring: Pt[]; radiusM: number } {
+  const scaleFactor =
+    ctx.scaleBand === 'metropolis'
+      ? 0.09
+      : ctx.scaleBand === 'city'
+        ? 0.11
+        : ctx.scaleBand === 'town'
+          ? 0.13
+          : 0.16;
+  const r = Math.max(16, Math.min(84, ctx.baseRadiusM * scaleFactor));
+  const ang = ctx.primaryAxisRad;
+  let raw: Pt[];
+  switch (profile.plazaShape) {
+    case 'square':
+      raw = rectPoly(r * 1.85, r * 1.85, ang, center[0], center[1]);
+      break;
+    case 'rect':
+      raw = rectPoly(r * 2.1, r * 1.45, ang, center[0], center[1]);
+      break;
+    case 'trapezoid':
+      raw = trapezoidPoly(r * 2.1, r * 1.35, r * 1.65, ang, center[0], center[1]);
+      break;
+    case 'octagon':
+      raw = regularPoly(8, r * 1.05, ang + Math.PI / 8, center[0], center[1]);
+      break;
+    case 'oval':
+      raw = ellipsePoly(r * 1.25, r * 0.88, 16, ang, center[0], center[1]);
+      break;
+    case 'circle':
+    default:
+      raw = regularPoly(16, r, ang, center[0], center[1]);
+      break;
+  }
+  return { ring: ensureClosedUniqueRing(raw, 20) ?? regularPoly(8, r, ang, center[0], center[1]), radiusM: r };
+}
+
+export function partitionCityWards(
+  ctx: CitySiteContext,
+  profile: CityStyleProfile,
+  rng: Prng,
+): WardPartitionResult {
+  const { settlement, styleSpec, dryEnvelope, baseRadiusM } = ctx;
+  const sourceWards = settlement.wards;
+  const seeds: Pt[] = sourceWards.map((w, idx) =>
+    chooseWardSeed(w, idx, sourceWards.length, ctx, findMatchingWardRule(w, styleSpec.wards), rng),
+  );
+
+  // Separate identical/nearly identical seeds slightly so Voronoi bisectors remain crisp
+  for (let i = 0; i < seeds.length; i++) {
+    for (let j = i + 1; j < seeds.length; j++) {
+      const dx = seeds[j]![0] - seeds[i]![0];
+      const dy = seeds[j]![1] - seeds[i]![1];
+      if (Math.hypot(dx, dy) < 12) {
+        const a = (j * 2.39996) % (Math.PI * 2);
+        seeds[j] = [seeds[j]![0] + Math.cos(a) * 18, seeds[j]![1] + Math.sin(a) * 18];
+      }
+    }
+  }
+
+  const basePoly = ensureClosedUniqueRing(dryEnvelope, 50) ?? regularPoly(16, baseRadiusM, 0, ctx.center[0], ctx.center[1]);
+  const wards: CityWardPolygon[] = [];
+  const wardRingsById = new Map<string, Pt[]>();
+  const groundAreas: CityGroundArea[] = [];
+  let groundId = 1;
+
+  // Soft subtle urban-ground wash over the core dry footprint (world rivers & coasts cut naturally above city-ground)
+  if (profile.emitUrbanPad || ctx.style === 'naga-amphibious' || ctx.style === 'nomadic') {
+    const padPoly = ensureClosedUniqueRing(insetPoly(basePoly, 0.84, ctx.center), 40) ?? basePoly;
+    groundAreas.push({
+      id: groundId++,
+      kind: 'urban-pad',
+      wardId: sourceWards[0]?.id ?? 'ward-0',
+      ring: encodeMeterRing(padPoly),
+      tone: 0,
+      minZoom: 7,
+    });
+  }
+
+  for (let i = 0; i < sourceWards.length; i++) {
+    const w = sourceWards[i]!;
+    const seedA = seeds[i]!;
+    let poly: Pt[] = basePoly.map((p) => [p[0], p[1]]);
+    for (let j = 0; j < sourceWards.length; j++) {
+      if (i === j) continue;
+      poly = clipPolygonByBisector(poly, seedA, seeds[j]!);
+      if (poly.length < 3) break;
+    }
+
+    let valid = ensureClosedUniqueRing(poly, 40);
+    if (!valid) {
+      valid = regularPoly(8, Math.max(24, baseRadiusM * 0.22), i * 0.4, seedA[0], seedA[1]);
+    }
+    const centroid = polygonCentroid(valid);
+    wards.push({
+      wardId: w.id,
+      name: w.name,
+      landUse: w.landUse,
+      wealth: w.wealth,
+      density: w.density,
+      enclosureRank: w.enclosureRank,
+      ring: encodeMeterRing(valid),
+      centroid,
+    });
+    wardRingsById.set(w.id, valid);
+
+    // Organic, parcel-scaled ground features (never opaque geometric Voronoi pie slices)
+    if (ctx.style === 'sylvan-canopy' || ctx.style === 'living-flora') {
+      const baseCrowns = ctx.scaleBand === 'village' ? 5 : ctx.scaleBand === 'town' ? 8 : 12;
+      const crownCount = baseCrowns + (w.landUse === 'parkland' ? 3 : 0);
+      const clusterMaxR = Math.min(baseRadiusM * 0.82, 1100);
+      for (let c = 0; c < crownCount; c++) {
+        const ang = (c / crownCount) * Math.PI * 2 + i * 0.7;
+        const dist = (0.12 + rng.next() * 0.80) * clusterMaxR;
+        const cx = ctx.center[0] + Math.cos(ang) * dist;
+        const cy = ctx.center[1] + Math.sin(ang) * dist;
+        if (pointInPoly(cx, cy, valid) && ctx.isDry(cx, cy)) {
+          const crownR = rng.range(30, 82);
+          groundAreas.push({
+            id: groundId++,
+            kind: 'canopy-zone',
+            wardId: w.id,
+            ring: encodeMeterRing(regularPoly(12, crownR, rng.range(0, 1), cx, cy)),
+            tone: 3,
+            minZoom: 10,
+          });
+        }
+      }
+    } else if (w.landUse === 'parkland' || w.landUse === 'agrarian') {
+      // Organic rounded park/garden patch inside the ward (never a sharp geometric Voronoi pie slice!)
+      const kind = w.landUse === 'parkland' ? 'park' : ctx.style === 'andean' ? 'terrace' : 'field';
+      let minEdgeD = Infinity;
+      for (let ei = 0, en = valid.length, ej = en - 1; ei < en; ej = ei++) {
+        const ea = valid[ej]!;
+        const eb = valid[ei]!;
+        const edx = eb[0] - ea[0];
+        const edy = eb[1] - ea[1];
+        const el2 = edx * edx + edy * edy;
+        const u = el2 > 1e-6 ? Math.max(0, Math.min(1, ((centroid[0] - ea[0]) * edx + (centroid[1] - ea[1]) * edy) / el2)) : 0;
+        const d = Math.hypot(centroid[0] - (ea[0] + u * edx), centroid[1] - (ea[1] + u * edy));
+        if (d < minEdgeD) minEdgeD = d;
+      }
+      const rx = Math.max(24, Math.min(baseRadiusM * 0.20, minEdgeD * 0.72));
+      const ry = Math.max(20, rx * rng.range(0.68, 0.92));
+      const pAng = ctx.primaryAxisRad + i * 0.65;
+      const organicPts: Pt[] = [];
+      const nVerts = 12;
+      for (let vi = 0; vi < nVerts; vi++) {
+        const a = (vi / nVerts) * Math.PI * 2;
+        const jitter = 0.86 + rng.next() * 0.24;
+        const lx = Math.cos(a) * rx * jitter;
+        const ly = Math.sin(a) * ry * jitter;
+        const cosA = Math.cos(pAng);
+        const sinA = Math.sin(pAng);
+        organicPts.push([centroid[0] + lx * cosA - ly * sinA, centroid[1] + lx * sinA + ly * cosA]);
+      }
+      const inner = ensureClosedUniqueRing(organicPts, 30);
+      if (inner && ctx.isDry(centroid[0], centroid[1], 12)) {
+        groundAreas.push({
+          id: groundId++,
+          kind,
+          wardId: w.id,
+          ring: encodeMeterRing(inner),
+          tone: i % 4,
+          minZoom: 10,
+        });
+      }
+    } else if (ctx.style === 'andean' || ctx.style === 'puebloan') {
+      const inner = ensureClosedUniqueRing(insetPoly(valid, 0.68, centroid), 30);
+      if (inner && ctx.isDry(centroid[0], centroid[1], 8)) {
+        groundAreas.push({
+          id: groundId++,
+          kind: 'terrace',
+          wardId: w.id,
+          ring: encodeMeterRing(inner),
+          tone: (i + 1) % 4,
+          minZoom: 10,
+        });
+      }
+    }
+  }
+
+  const plaza = buildPlazaRing(ctx, profile, ctx.center);
+  groundAreas.push({
+    id: groundId++,
+    kind: 'plaza',
+    wardId: sourceWards[0]?.id ?? 'ward-0',
+    ring: encodeMeterRing(plaza.ring),
+    tone: 0,
+    minZoom: 10,
+  });
+
+  // Eminent-domain railway right-of-way greenway & trackside vegetation along deflected rail corridors
+  if (ctx.deflectedRailCorridors.length > 0 && ctx.style !== 'subterranean-hold') {
+    const primaryWardId = sourceWards[0]?.id ?? 'ward-0';
+    const halfW = ctx.railStationMode === 'central' ? 27 : 21;
+    const biomeStr = String(ctx.biome);
+    const lushVegetation =
+      !biomeStr.includes('desert') &&
+      !biomeStr.includes('tundra') &&
+      !biomeStr.includes('ice') &&
+      !biomeStr.includes('glacier') &&
+      !biomeStr.includes('barren') &&
+      !biomeStr.includes('snow');
+    const railHub = ctx.transitHubs.railHubMeters;
+    const stationClearR = ctx.railStationMode === 'central' ? 98 : 52;
+    let railTreeCount = 0;
+    const maxRailTrees = 40;
+
+    const pushRibbon = (run: Pt[]): void => {
+      if (run.length < 2) return;
+      const leftPts: Pt[] = [];
+      const rightPts: Pt[] = [];
+      for (let i = 0; i < run.length; i++) {
+        const prev = run[Math.max(0, i - 1)]!;
+        const curr = run[i]!;
+        const next = run[Math.min(run.length - 1, i + 1)]!;
+        let tx = next[0] - prev[0];
+        let ty = next[1] - prev[1];
+        const tLen = Math.hypot(tx, ty);
+        if (tLen < 1e-4) continue;
+        tx /= tLen;
+        ty /= tLen;
+        const nx = -ty;
+        const ny = tx;
+
+        // Pull embankment edge back slightly if it would touch water
+        let lW = halfW;
+        let rW = halfW;
+        if (ctx.isInWater(curr[0] + nx * lW, curr[1] + ny * lW, 2)) {
+          lW = ctx.isInWater(curr[0] + nx * (halfW * 0.5), curr[1] + ny * (halfW * 0.5), 2)
+            ? 4
+            : halfW * 0.5;
+        }
+        if (ctx.isInWater(curr[0] - nx * rW, curr[1] - ny * rW, 2)) {
+          rW = ctx.isInWater(curr[0] - nx * (halfW * 0.5), curr[1] - ny * (halfW * 0.5), 2)
+            ? 4
+            : halfW * 0.5;
+        }
+        leftPts.push([curr[0] + nx * lW, curr[1] + ny * lW]);
+        rightPts.push([curr[0] - nx * rW, curr[1] - ny * rW]);
+      }
+      if (leftPts.length < 2) return;
+      const ribbon: Pt[] = [...leftPts, ...rightPts.reverse()];
+      const validRibbon = ensureClosedUniqueRing(ribbon, 30);
+      if (validRibbon) {
+        groundAreas.push({
+          id: groundId++,
+          kind: 'park',
+          wardId: primaryWardId,
+          ring: encodeMeterRing(validRibbon),
+          tone: 2,
+          minZoom: 9,
+        });
+      }
+
+      // Organic trackside hedgerow/tree clusters along the cleared embankment edges (capped for fast tile earcut)
+      if (lushVegetation && railTreeCount < maxRailTrees) {
+        let accum = 24;
+        let sideStep = 0;
+        for (let i = 0; i < run.length - 1 && railTreeCount < maxRailTrees; i++) {
+          const a = run[i]!;
+          const b = run[i + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const segLen = Math.hypot(dx, dy);
+          if (segLen < 1e-3) continue;
+          const ux = dx / segLen;
+          const uy = dy / segLen;
+          const nx = -uy;
+          const ny = ux;
+          let posAlong = accum;
+          while (posAlong <= segLen && railTreeCount < maxRailTrees) {
+            const mx = a[0] + ux * posAlong;
+            const my = a[1] + uy * posAlong;
+            const nearStation =
+              railHub !== null &&
+              Math.hypot(mx - railHub[0], my - railHub[1]) < stationClearR;
+            if (!nearStation) {
+              const side = sideStep++ % 2 === 0 ? 1 : -1;
+              const edgeOff = halfW - 6.5 + rng.range(-2.5, 2.5);
+              const tx = mx + nx * edgeOff * side;
+              const ty = my + ny * edgeOff * side;
+              if (pointInPoly(tx, ty, basePoly) && ctx.isDry(tx, ty, 7)) {
+                const crownR = rng.range(9.5, 14.5);
+                groundAreas.push({
+                  id: groundId++,
+                  kind: 'canopy-zone',
+                  wardId: primaryWardId,
+                  ring: encodeMeterRing(regularPoly(6, crownR, rng.range(0, 1.5), tx, ty)),
+                  tone: 3,
+                  minZoom: 11,
+                });
+                railTreeCount++;
+              }
+            }
+            posAlong += 68;
+          }
+          accum = posAlong - segLen;
+        }
+      }
+    };
+
+    for (const corrPts of ctx.deflectedRailCorridors) {
+      let currentRun: Pt[] = [];
+      for (let i = 0; i < corrPts.length; i++) {
+        const p = corrPts[i]!;
+        const insideDry = pointInPoly(p[0], p[1], basePoly) && ctx.isDry(p[0], p[1], 6);
+        if (insideDry) {
+          if (currentRun.length > 0) {
+            const prev = currentRun[currentRun.length - 1]!;
+            const midX = (prev[0] + p[0]) * 0.5;
+            const midY = (prev[1] + p[1]) * 0.5;
+            if (!ctx.isDry(midX, midY, 5)) {
+              pushRibbon(currentRun);
+              currentRun = [];
+            }
+          }
+          currentRun.push(p);
+        } else if (currentRun.length > 0) {
+          pushRibbon(currentRun);
+          currentRun = [];
+        }
+      }
+      if (currentRun.length > 0) pushRibbon(currentRun);
+    }
+  }
+
+  return {
+    wards,
+    wardRingsById,
+    groundAreas,
+    plazaCenter: ctx.center,
+    plazaRadiusM: plaza.radiusM,
+    plazaRing: plaza.ring,
+  };
+}

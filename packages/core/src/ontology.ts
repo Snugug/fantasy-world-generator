@@ -1,3 +1,5 @@
+import type { RealizedSettlementGeometry } from './city-geometry.js';
+
 export const HISTORICAL_ARCHITECTURAL_STYLES = [
   'greco-roman',
   'medieval-european',
@@ -696,6 +698,9 @@ export function resolveInstitutionLabel(
     }
     return scale === 'major' || scale === 'monumental' ? triad[2] : triad[1];
   }
+  if (kind === 'rail-station' && scale === 'monumental') {
+    return 'Central Station';
+  }
   const byStyle = INSTITUTION_STYLE_LABELS[kind]?.[style];
   return byStyle ?? formatDefaultInstitutionKind(kind);
 }
@@ -822,7 +827,7 @@ export interface Settlement {
   economy: SettlementEconomy;
   institutions: Institution[];
   wards: Ward[];
-  realizedGeometry: null;
+  realizedGeometry: RealizedSettlementGeometry | null;
   pinned: boolean;
 }
 

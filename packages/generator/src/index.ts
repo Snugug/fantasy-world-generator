@@ -40,6 +40,7 @@ export * from './polities.js';
 export * from './rail.js';
 export * from './routes.js';
 export * from './settlement-ontology.js';
+export * from './city/index.js';
 
 export type GenerationStage =
   | 'mesh'
@@ -203,6 +204,7 @@ function remapWorldGeometry(
     const [sLon, sLat] = remapPoint(s.lon, s.lat);
     s.lon = sLon;
     s.lat = sLat;
+    if (!s.pinned) s.realizedGeometry = null;
     for (let i = 0; i < s.boundaryPolygon.length; i++) {
       const pt = s.boundaryPolygon[i]!;
       const [lon, lat] = remapPoint(pt[0], pt[1]);

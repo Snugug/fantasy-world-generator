@@ -1,3 +1,9 @@
+import {
+  createCityGroundLayer,
+  createCityStreetsLayer,
+  createCityStructureLayers,
+  createCityWaterLayer,
+} from '../city-shaders.js';
 import { COASTAL_SHELF_FRAG, RELIEF_HILLSHADE_FRAG } from '../default-shaders.js';
 import type { MapStyleSpec } from '../style-spec.js';
 import { BIOMES_CLIMATE_STYLE } from './biomes-climate.js';
@@ -69,6 +75,7 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       opacity: 0.92,
       fragmentShader: RELIEF_HILLSHADE_FRAG,
     },
+    createCityGroundLayer(0),
     {
       id: 'lakes',
       source: 'lakes',
@@ -98,6 +105,7 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
+    createCityWaterLayer(0),
     {
       id: 'borders',
       source: 'borders',
@@ -115,6 +123,7 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
+    createCityStreetsLayer(0),
     {
       id: 'routes',
       source: 'routes',
@@ -217,15 +226,7 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
-    {
-      id: 'settlements',
-      source: 'settlements',
-      primitive: 'polygon',
-      minZoom: 7,
-      visible: true,
-      opacity: 0.85,
-      uniforms: { u_useCategoryPalette: 0, u_useBiomePalette: 0, u_fillColor: [0.28, 0.25, 0.22, 1.0] },
-    },
+    ...createCityStructureLayers(0),
     {
       id: 'country-labels',
       source: 'country-labels',
@@ -256,6 +257,15 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       visible: true,
       opacity: 1.0,
       uniforms: { u_textColor: [0.13, 0.15, 0.2, 1.0], u_haloColor: [0.98, 0.97, 0.95, 0.94] },
+    },
+    {
+      id: 'city-micro-labels',
+      source: 'city-micro-labels',
+      primitive: 'symbol',
+      minZoom: 13.5,
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.16, 0.18, 0.23, 0.96], u_haloColor: [0.99, 0.98, 0.96, 0.92] },
     },
   ],
   postProcess: [

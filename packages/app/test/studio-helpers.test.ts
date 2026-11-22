@@ -65,7 +65,7 @@ function getHypsometricFixture(): MapStyleSpec {
       { id: 'lakes', source: 'lakes', primitive: 'polygon', visible: true },
       { id: 'rivers', source: 'rivers', primitive: 'line', visible: true },
       { id: 'coastlines', source: 'coastlines', primitive: 'line', visible: true },
-      { id: 'settlements', source: 'settlements', primitive: 'polygon', visible: true },
+      { id: 'city-micro-labels', source: 'city-micro-labels', primitive: 'symbol', visible: true },
       { id: 'country-labels', source: 'country-labels', primitive: 'symbol', visible: true },
       { id: 'city-labels', source: 'city-labels', primitive: 'symbol', visible: true },
       { id: 'map-frame', source: 'map-frame', primitive: 'line', visible: true },
@@ -281,7 +281,7 @@ describe('Cartographic overlays & new transit modes', () => {
       inputId: 'overlay-toggle-city-labels',
       inputName: 'overlayCityLabels',
       testId: 'overlay-toggle-city-labels',
-      layerIds: ['settlements', 'city-labels'],
+      layerIds: ['city-labels', 'city-micro-labels'],
     });
 
     expect(CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'trains')).toMatchObject({
@@ -334,7 +334,7 @@ describe('Cartographic overlays & new transit modes', () => {
     expect(isOverlayChecked(style, 'teleportation')).toBe(true);
   });
 
-  it('toggles Country Labels and City Labels independently (with City Labels gating settlements + city-labels)', () => {
+  it('toggles Country Labels and City Labels independently (with City Labels gating city-labels + city-micro-labels)', () => {
     const style = structuredClone(CLEAN_ATLAS_STYLE);
     expect(isOverlayChecked(style, 'country-labels')).toBe(true);
     expect(isOverlayChecked(style, 'city-labels')).toBe(true);
@@ -343,14 +343,14 @@ describe('Cartographic overlays & new transit modes', () => {
     expect(countryChanged).toEqual(['country-labels']);
     expect(style.layers.find((l) => l.id === 'country-labels')?.visible).toBe(false);
     expect(style.layers.find((l) => l.id === 'city-labels')?.visible).toBe(true);
-    expect(style.layers.find((l) => l.id === 'settlements')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'city-micro-labels')?.visible).toBe(true);
     expect(isOverlayChecked(style, 'country-labels')).toBe(false);
     expect(isOverlayChecked(style, 'city-labels')).toBe(true);
 
     const cityChanged = applyOverlayVisibility(style, 'city-labels', false);
-    expect(cityChanged).toEqual(['settlements', 'city-labels']);
-    expect(style.layers.find((l) => l.id === 'settlements')?.visible).toBe(false);
+    expect(cityChanged).toEqual(['city-labels', 'city-micro-labels']);
     expect(style.layers.find((l) => l.id === 'city-labels')?.visible).toBe(false);
+    expect(style.layers.find((l) => l.id === 'city-micro-labels')?.visible).toBe(false);
     expect(isOverlayChecked(style, 'city-labels')).toBe(false);
   });
 

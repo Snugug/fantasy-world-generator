@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   BIOMES_CLIMATE_STYLE,
   BUILT_IN_STYLES,
+  CITY_LINE_FRAGMENT_GLSL,
+  CITY_LINE_VERTEX_GLSL,
+  CITY_POLYGON_FRAGMENT_GLSL,
+  CITY_POLYGON_VERTEX_GLSL,
   CLEAN_ATLAS_STYLE,
   FANTASY_PARCHMENT_STYLE,
   getDefaultShadersForPrimitive,
@@ -329,9 +333,15 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       const teleportationIdx = ids.indexOf('teleportation');
       const coastlinesIdx = ids.indexOf('coastlines');
       const frameIdx = ids.indexOf('map-frame');
-      const settlementsIdx = ids.indexOf('settlements');
+      const cityGroundIdx = ids.indexOf('city-ground');
+      const cityWaterIdx = ids.indexOf('city-water');
+      const cityStreetsIdx = ids.indexOf('city-streets');
+      const cityWallsIdx = ids.indexOf('city-walls');
+      const cityBuildingsIdx = ids.indexOf('city-buildings');
+      const cityDetailsIdx = ids.indexOf('city-details');
       const countryLabelsIdx = ids.indexOf('country-labels');
       const cityLabelsIdx = ids.indexOf('city-labels');
+      const cityMicroLabelsIdx = ids.indexOf('city-micro-labels');
 
       expect(landmassIdx).toBe(1);
       expect(biomesIdx).toBeGreaterThan(landmassIdx);
@@ -369,12 +379,36 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
       expect(style.layers[teleportationIdx]!.uniforms?.u_strokeColor).toEqual([0.72, 0.0, 0.45, 0.98]);
       expect(style.layers[teleportationIdx]!.uniforms?.u_accentColor).toEqual([1.0, 0.96, 0.76, 0.98]);
 
-      // Crisp map-frame neatline right after coastlines, before settlements & country/city labels
+      // Crisp map-frame neatline right after coastlines, and integrated cartographic city layer ordering (no brown blob)
+      const riversIdx = ids.indexOf('rivers');
+      const bordersIdx = ids.indexOf('borders');
       expect(frameIdx).toBe(coastlinesIdx + 1);
-      expect(settlementsIdx).toBeGreaterThan(frameIdx);
-      expect(countryLabelsIdx).toBeGreaterThan(settlementsIdx);
+      expect(ids).not.toContain('settlements');
+      expect(cityGroundIdx).toBeGreaterThan(terrainIdx);
+      expect(cityGroundIdx).toBeLessThan(lakesIdx);
+      expect(cityWaterIdx).toBeGreaterThan(riversIdx);
+      expect(cityWaterIdx).toBeLessThan(bordersIdx);
+      expect(cityStreetsIdx).toBe(routesIdx - 1);
+      expect(cityWallsIdx).toBe(frameIdx + 1);
+      expect(cityBuildingsIdx).toBe(cityWallsIdx + 1);
+      expect(cityDetailsIdx).toBe(cityBuildingsIdx + 1);
+      expect(countryLabelsIdx).toBeGreaterThan(cityDetailsIdx);
       expect(cityLabelsIdx).toBeGreaterThan(countryLabelsIdx);
-      for (const lblId of ['country-labels', 'city-labels'] as const) {
+      expect(cityMicroLabelsIdx).toBe(cityLabelsIdx + 1);
+
+      for (const cityId of [
+        'city-ground',
+        'city-water',
+        'city-streets',
+        'city-walls',
+        'city-buildings',
+        'city-details',
+      ] as const) {
+        const shader = getLayerShaderSource(style, cityId);
+        expect(shader?.fragment).toContain('outAux = vec4(0.0, 0.0, 0.0, 0.0)');
+        expect(shader?.fragment).toContain('getStylePalette');
+      }
+      for (const lblId of ['country-labels', 'city-labels', 'city-micro-labels'] as const) {
         const lblLayer = style.layers.find((l) => l.id === lblId);
         expect(lblLayer).toBeDefined();
         expect(lblLayer!.source).toBe(lblId);
@@ -431,9 +465,11 @@ describe('Dogfooded MapStyleSpecs & Zero-Rebuild MapRenderer', () => {
     expect(defaultLine.fragment).toContain('u_borderMode');
     expect(defaultLine.vertex).toContain('pxPerTileUnit');
     expect(defaultLine.vertex).toContain('v_lineMetrics');
-    expect(defaultLine.vertex).toContain('pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0))');
+    expect(defaultLine.vertex).toContain('pow(1.42, clamp(u_zoom - 4.5, -1.5, 4.2))');
+    expect(defaultLine.vertex).toContain('smoothstep(7.2, 9.8, u_zoom)');
     expect(defaultLine.fragment).toContain('v_lineMetrics');
-    expect(defaultLine.fragment).toContain('smoothstep(0.78, 1.0, absY)');
+    expect(defaultLine.fragment).toContain('smoothstep(1.0 - edgeAa, 1.0, absY)');
+    expect(defaultLine.fragment).toContain('bankRim');
     expect(defaultLine.fragment).toContain('crosstie');
     expect(defaultLine.fragment).toContain('manhattan');
     expect(defaultLine.fragment).toContain('filament');
@@ -630,10 +666,19 @@ void main() { fragColor = texture(u_sceneColorTex, v_uv); }`,
     renderer.renderFrame(64);
     expect(mockGl.drawElementsCalls).toBeGreaterThan(drawsBefore);
 
-    // Pending missing tiles should not re-request until clearTiles()
+    // Pending missing tiles should not re-request until clearTiles() or cancelTile()
     const countAfterFirstFrame = requested.length;
     renderer.renderFrame(80);
     expect(requested.length).toBe(countAfterFirstFrame);
+
+    if (countAfterFirstFrame > 0) {
+      const canceledKey = requested[0]!;
+      const [cz, cx, cy] = canceledKey.split('/').map(Number);
+      renderer.cancelTile({ z: cz!, x: cx!, y: cy! });
+      renderer.renderFrame(84);
+      expect(requested.length).toBe(countAfterFirstFrame + 1);
+      expect(requested[requested.length - 1]).toBe(canceledKey);
+    }
 
     // Simulate WebGL context loss and restoration
     let prevented = false;
@@ -654,6 +699,21 @@ void main() { fragColor = texture(u_sceneColorTex, v_uv); }`,
     renderer.clearTiles();
     renderer.renderFrame(128);
     expect(requested.length).toBeGreaterThan(countAfterFirstFrame);
+
+    // Verify City GLSL shaders expose valid ES 3.00 structure and MRT aux preservation
+    expect(CITY_POLYGON_VERTEX_GLSL).toContain('a_meta');
+    expect(CITY_POLYGON_FRAGMENT_GLSL).toContain('case 26:');
+    expect(CITY_LINE_VERTEX_GLSL).toContain('exp2(u_zoom - u_tileCoord.x)');
+    expect(CITY_LINE_FRAGMENT_GLSL).toContain('outAux = vec4(0.0, 0.0, 0.0, 0.0)');
+    const defaultSymbol = getDefaultShadersForPrimitive('symbol');
+    expect(defaultSymbol.fragment).toContain('outAux = vec4(0.0, 0.0, 0.0, 0.0)');
+    expect(defaultSymbol.fragment).toContain('19.5');
+
+    // Verify camera zoom ceiling reaches z20 tile requests
+    renderer.camera.centerAt(4, 46, 20);
+    renderer.clearTiles();
+    renderer.renderFrame(144);
+    expect(requested.some((k) => k.startsWith('20/'))).toBe(true);
 
     renderer.destroy();
     expect(mockGl.listeners.get('webglcontextlost')?.length ?? 0).toBe(0);

@@ -287,6 +287,7 @@ uniform float u_lineWidthPx;
 uniform float u_taperByScalarA;
 uniform float u_routeMode;
 uniform float u_borderMode;
+uniform float u_pxPerMeter;
 out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
@@ -305,11 +306,17 @@ void main() {
   bool isService = u_routeMode > 4.5;
 
   if (u_taperByScalarA > 0.5) {
-    // Hydrological river tapering across the full discharge range with responsive zoom growth
+    // Hydrological river tapering at macro zooms, transitioning smoothly to true 1:1 physical meter
+    // width as cities emerge (z7.2..z9.8) so rivers always scale proportionally with city streets!
     float q = max(a_meta.z, 0.05);
     float baseRiverPx = u_lineWidthPx * clamp(0.22 + 0.30 * pow(q, 0.42), 0.30, 5.6);
-    float riverZoom = pow(1.56, clamp(u_zoom - 4.5, -1.5, 8.0));
+    float riverZoom = pow(1.42, clamp(u_zoom - 4.5, -1.5, 4.2));
     desiredWidthPx = baseRiverPx * riverZoom;
+    if (u_pxPerMeter > 0.0) {
+      float riverMeters = clamp(14.0 + 14.0 * pow(q, 0.42), 16.0, 160.0);
+      float physRiverPx = clamp(riverMeters * u_pxPerMeter, 2.0, 480.0);
+      desiredWidthPx = mix(desiredWidthPx, physRiverPx, smoothstep(7.2, 9.8, u_zoom));
+    }
   } else if (isBorder) {
     float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
     desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
@@ -317,6 +324,10 @@ void main() {
     desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
+    if (u_pxPerMeter > 0.0) {
+      float physRailPx = clamp(6.5 * u_pxPerMeter, 3.8, 44.0);
+      desiredWidthPx = mix(desiredWidthPx, physRailPx, smoothstep(11.5, 14.5, u_zoom));
+    }
     // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
     if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
   } else if (isAirship) {
@@ -337,6 +348,12 @@ void main() {
     } else if (cat < 2.5) {
       visibility = smoothstep(2.6, 3.6, u_zoom);
     }
+    if (cat < 3.5 && u_pxPerMeter > 0.0) {
+      // Regional roads stay visible through street zooms at true physical avenue/road width
+      float roadMeters = cat > 2.5 ? 12.0 : (cat > 1.5 ? 7.5 : 4.0);
+      float physRoadPx = clamp(roadMeters * u_pxPerMeter, 1.5, 96.0);
+      desiredWidthPx = mix(desiredWidthPx, physRoadPx, smoothstep(10.0, 13.0, u_zoom));
+    }
   }
 
   // Enforce >= 1.15 physical device pixels so sub-pixel hairlines never drop raster fragments
@@ -345,7 +362,7 @@ void main() {
   float subpixelAlpha = clamp(desiredWidthPx / max(geomWidthPx, 0.001), 0.0, 1.0) * visibility;
   v_meta = vec4(a_meta.xyz, subpixelAlpha);
 
-  float pxPerTileUnit = (512.0 * pow(2.0, fract(u_zoom))) / 4096.0;
+  float pxPerTileUnit = (512.0 * exp2(u_zoom - u_tileCoord.x)) / 4096.0;
   v_lineMetrics = vec2(a_uv.x * pxPerTileUnit, geomWidthPx * 0.5);
   // Rail tunnels (tiles line-buffer): scalarB = tunnel code, scalarA = tile units left to the piece end
   v_tunnel = vec2(a_meta.w, a_meta.z * pxPerTileUnit);
@@ -368,6 +385,7 @@ uniform vec4 u_accentColor;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
 uniform float u_borderMode;
+uniform float u_taperByScalarA;
 in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
@@ -381,7 +399,7 @@ void main() {
   float cat = v_meta.y;
   float sPx = v_lineMetrics.x;
   float halfW = max(v_lineMetrics.y, 1.5);
-  float aaY = clamp(0.65 / halfW, 0.03, 0.10);
+  float aaY = clamp(0.70 / halfW, 0.003, 0.12);
 
   bool isBorder = u_borderMode > 0.5;
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
@@ -550,18 +568,43 @@ void main() {
       if (fract(sPx / p) > 0.45) discard;
       stroke.a *= 0.66;
     }
+  } else if (u_taperByScalarA > 0.5 && !isBorder && u_routeMode < 0.5) {
+    // Hydrological river channels: pixel-accurate crisp bank AA at all zooms + street-level bank & current detail
+    float pxHalfW = max(v_lineMetrics.y, 0.75);
+    float edgeAa = clamp(1.05 / pxHalfW, 0.0025, 0.36);
+    aa = 1.0 - smoothstep(1.0 - edgeAa, 1.0, absY);
+
+    float detail = smoothstep(8.8, 12.6, u_zoom) * smoothstep(2.0, 5.5, pxHalfW);
+    if (detail > 0.01) {
+      float distFromBankPx = max(0.0, (1.0 - absY) * pxHalfW);
+      // Shallow sunlit shelf near banks transitioning to richer deeper thalweg center
+      float shallow = smoothstep(0.66, 0.94, absY);
+      float thalweg = 1.0 - smoothstep(0.0, 0.54, absY);
+      vec3 deepCol = stroke.rgb * 0.84;
+      vec3 shallowCol = mix(stroke.rgb * 1.12, vec3(0.46, 0.72, 0.80), 0.18);
+      vec3 riverCol = mix(stroke.rgb, deepCol, thalweg * 0.78);
+      riverCol = mix(riverCol, shallowCol, shallow * 0.65);
+
+      // Subtle flowing current striations & shoreline water-line shimmer at city zoom
+      float flowVis = detail * smoothstep(11.0, 14.5, u_zoom);
+      if (flowVis > 0.01) {
+        float w1 = sin(sPx * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + sPx * 0.02);
+        float w2 = sin(sPx * 0.19 - v_uv.y * 17.0) * 0.5;
+        float ripple = clamp((w1 * 0.65 + w2 * 0.35) * (1.0 - smoothstep(0.75, 0.96, absY)), -1.0, 1.0);
+        riverCol *= 1.0 + ripple * 0.055 * flowVis;
+        float bankGlint = exp(-pow((distFromBankPx - 4.0) / 1.8, 2.0)) * (0.55 + 0.45 * sin(sPx * 0.14));
+        riverCol = mix(riverCol, vec3(0.86, 0.94, 0.98), bankGlint * 0.24 * flowVis);
+      }
+
+      // Crisp 2.2 px riverbank rim so water meets city embankments and bridge abutments cleanly
+      float bankRim = 1.0 - smoothstep(0.9, 2.5, distFromBankPx);
+      vec3 rimCol = mix(stroke.rgb * 0.52, vec3(0.28, 0.25, 0.20), 0.42);
+      riverCol = mix(riverCol, rimCol, bankRim * 0.78);
+
+      stroke.rgb = mix(stroke.rgb, riverCol, detail);
+    }
   } else if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 0.5)) > 0.58) {
     discard;
-  } else if (v_lineMetrics.y > 2.2 && u_routeMode < 0.5 && u_dashPeriod < 0.5 && v_meta.y < 1.5) {
-    // Wide zoomed-in river channels: subtle deeper thalweg center & crisp anti-aliased bank edge
-    float wideBlend = clamp((v_lineMetrics.y - 2.2) / 2.0, 0.0, 1.0);
-    float thalweg = 1.0 - smoothstep(0.0, 0.50, absY);
-    float bankShade = smoothstep(0.68, 0.90, absY);
-    vec3 channelCol = mix(stroke.rgb * 1.05, stroke.rgb * 0.83, thalweg);
-    channelCol = mix(channelCol, stroke.rgb * 0.76, bankShade * 0.40);
-    stroke.rgb = mix(stroke.rgb, channelCol, wideBlend);
-    float bankAa = 1.0 - smoothstep(0.78, 1.0, absY);
-    aa = mix(aa, bankAa, wideBlend);
   }
 
   float alpha = stroke.a * u_layerOpacity * aa * v_meta.w;
@@ -582,10 +625,13 @@ void main() {
   v_uv = a_uv;
   v_sdfParams = a_sdfParams;
   vec4 anchorClip = u_tileMatrix * vec4(a_anchor, 0.0, 1.0);
-  float isRealm = step(4.5, a_sdfParams.w);
-  float settlementScale = mix(0.96, 1.95, smoothstep(3.6, 10.5, u_zoom));
+  float cat = a_sdfParams.w;
+  float isRealm = step(4.5, cat) * (1.0 - step(5.5, cat));
+  float isMicro = step(19.5, cat);
+  float settlementScale = mix(0.96, 1.65, smoothstep(3.6, 10.5, u_zoom));
   float realmScale = mix(0.95, 1.32, smoothstep(3.5, 7.5, u_zoom));
-  float zoomScale = mix(settlementScale, realmScale, isRealm);
+  float microScale = mix(0.92, 1.12, smoothstep(14.0, 18.0, u_zoom));
+  float zoomScale = mix(mix(settlementScale, realmScale, isRealm), microScale, isMicro);
   vec2 scaledOffset = a_offset * zoomScale;
   vec2 ndcOffset = vec2(scaledOffset.x * 2.0 / u_viewportSize.x, -scaledOffset.y * 2.0 / u_viewportSize.y);
   gl_Position = vec4(anchorClip.xy + ndcOffset * anchorClip.w, 0.0, anchorClip.w);
@@ -602,21 +648,44 @@ in vec4 v_sdfParams;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
+  float cat = v_sdfParams.w;
+  float isMacroText = 1.0 - step(4.5, cat);
+  float isRealm = step(4.5, cat) * (1.0 - step(5.5, cat));
+  float isBurgIcon = step(10.5, cat) * (1.0 - step(14.5, cat));
+  float isWard = step(19.5, cat) * (1.0 - step(20.5, cat));
+  float isLandmark = step(20.5, cat);
+
+  float macroFade = 1.0 - smoothstep(14.5, 15.5, u_zoom);
+  float iconFade = 1.0 - smoothstep(10.8, 12.2, u_zoom);
+  float wardFade = smoothstep(13.8, 14.8, u_zoom);
+  float landmarkFade = smoothstep(14.8, 15.8, u_zoom);
+
+  float zoomFade =
+    isMacroText * macroFade +
+    isRealm * 1.0 +
+    isBurgIcon * iconFade +
+    isWard * wardFade +
+    isLandmark * landmarkFade;
+  if (zoomFade < 0.02) discard;
+
+  float textOpacity =
+    isMacroText * 1.0 +
+    isRealm * 0.86 +
+    isBurgIcon * 1.0 +
+    isWard * 0.90 +
+    isLandmark * 0.96;
+
   float dist = texture(u_glyphAtlasTex, v_uv).r;
   float edgeW = clamp(fwidth(dist) * 0.85, 0.022, 0.055);
   float haloEdge = 0.75 - clamp(v_sdfParams.y * 0.115, 0.05, 0.28);
   float fillAlpha = smoothstep(0.75 - edgeW, 0.75 + edgeW, dist);
   float haloAlpha = smoothstep(haloEdge - edgeW * 1.4, haloEdge + edgeW * 1.2, dist);
 
-  // Stately subtle softening for macro Realm titles (category == 5)
-  float isRealm = step(4.5, v_sdfParams.w);
-  float textOpacity = mix(1.0, 0.86, isRealm);
-
   vec3 col = mix(u_haloColor.rgb, u_textColor.rgb, fillAlpha);
-  float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a * textOpacity) * u_layerOpacity;
+  float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a * textOpacity) * zoomFade * u_layerOpacity;
   if (a < 0.02) discard;
   outColor = vec4(col, a);
-  outAux = vec4(0.0);
+  outAux = vec4(0.0, 0.0, 0.0, 0.0);
 }
 `;
 

@@ -259,7 +259,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputId: 'overlay-toggle-city-labels',
     inputName: 'overlayCityLabels',
     testId: 'overlay-toggle-city-labels',
-    layerIds: ['settlements', 'city-labels'],
+    layerIds: ['city-labels', 'city-micro-labels'],
   },
   {
     id: 'trains',
