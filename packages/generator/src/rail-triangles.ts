@@ -32,6 +32,8 @@ export const JUNCTION_TRIANGLE_RULES = {
   maxShareOfStretch: 0.3,
   /** Through running: the drawn track at the station turns at most 60° (as rail-services). */
   throughMinDeg: 120,
+  /** Running on at a junction: tracks facing each other 3 km out turn at most this (as rail-services). */
+  runOnMaxTurnDeg: 90,
 } as const;
 
 interface Leg {
@@ -166,7 +168,13 @@ export function junctionTriangleChords(
         // them changes at the station (owner, 2026-11-20, Chenyanlun: "they should transfer at
         // Chen" to the Qing line; a chord there turned hard and skipped the station).
         const third = legs[3 - i - j]!;
-        const runsInto = (x: Leg): boolean => meetDeg(heading(x, 15), heading(third, 15)) >= JUNCTION_TRIANGLE_RULES.throughMinDeg;
+        // Read as the services read running on: the tracks carry straight on at the station (within
+        // 60°) and face on to each other 3 km out (within a 90° junction turn). One test for both, so
+        // a chord is never laid beside a way on the trains already take (owner, 2026-11-21: Abilley's
+        // trains end at Chaoxian or run on there; no "harsh 90 degree turn" round it to Jing).
+        const runsInto = (x: Leg): boolean =>
+          meetDeg(heading(x, 0.5), heading(third, 0.5)) >= JUNCTION_TRIANGLE_RULES.throughMinDeg &&
+          meetDeg(heading(x, 3), heading(third, 3)) >= 180 - JUNCTION_TRIANGLE_RULES.runOnMaxTurnDeg;
         if (runsInto(a) && runsInto(b)) continue;
         // The chord leaves each line tangentially, a few km out (further where the lines still run
         // together), and turns from one onto the other through the corner their tangents make: a

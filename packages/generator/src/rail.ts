@@ -5258,7 +5258,12 @@ function emitStationToStationRoutes(
           if (cont !== null) partner = legs.find((o) => o.first === cont) ?? partner;
         }
       }
-      if (partner && side.has(partner.first)) side.set(l.first, -side.get(partner.first)!);
+      // Never by a hook of more than 100° beside the station (the track layer's hairpin limit): a
+      // track heading that far from the partner's far end leaves by its own end, and the line ends
+      // there (owner, 2026-11-21: Abilley's line made "a harsh 90 degree turn" round Chaoxian to run on
+      // to Jing; it ends at Chaoxian).
+      if (partner && side.has(partner.first) && along(l.d) * -side.get(partner.first)! < -0.17) side.set(l.first, along(l.d) >= 0 ? 1 : -1);
+      else if (partner && side.has(partner.first)) side.set(l.first, -side.get(partner.first)!);
       else {
         const own = along(l.d) >= 0 ? 1 : -1;
         side.set(l.first, own);
