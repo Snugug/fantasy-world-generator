@@ -4600,6 +4600,40 @@ function planEngineeredRailRoutes(
       r.push(...[...pre].reverse());
       r.reverse();
       if (bestSuffix) r.push(...bestSuffix);
+      // Pulled tight between its square ends (the way it leaves and the way it comes in stay as found):
+      // a re-routed stretch is a search's chain of cells, and drawn through every one it weaves
+      // (owner, 2026-11-22: Pakanaskia's line "curving towards Okintelle then back out to curve back in").
+      {
+        const i0 = pre.length;
+        const iLast = r.length - 2 - (bestSuffix ? bestSuffix.length : 0);
+        const tight: number[] = r.slice(0, i0 + 1);
+        let i = i0;
+        while (i < iLast) {
+          let took = false;
+          for (let j = iLast; j > i + 1; j--) {
+            const line = rasterLine(r[i]!, r[j]!, 0);
+            if (!line) continue;
+            const used = new Set<number>([...tight, ...r.slice(j)]);
+            let ok = true;
+            for (let k = 1; k < line.length && ok; k++) {
+              const he = halfEdgeOf(line[k - 1]!, line[k]!);
+              if (he < 0 || (k < line.length - 1 && used.has(line[k]!)) || !stepOk(line[k - 1]!, line[k]!, he)) ok = false;
+            }
+            if (!ok || !(straightGroundCost(r[i]!, r[j]!) <= wayGroundCost(r, i, j))) continue;
+            const prev = tight[tight.length - 2];
+            if (prev !== undefined && dot(dirOf(prev, r[i]!), dirOf(r[i]!, line[1]!)) < MAX_TURN_COS) continue;
+            const after = r[j + 1];
+            if (after !== undefined && dot(dirOf(line[line.length - 2]!, r[j]!), dirOf(r[j]!, after)) < MAX_TURN_COS) continue;
+            tight.push(...line.slice(1));
+            i = j;
+            took = true;
+            break;
+          }
+          if (!took) tight.push(r[++i]!);
+        }
+        tight.push(...r.slice(iLast + 1));
+        if (new Set(tight).size === tight.length) r.splice(0, r.length, ...tight);
+      }
       if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) {
         out.push(...seg.slice(1));
         continue;
