@@ -4319,6 +4319,11 @@ function planEngineeredRailRoutes(
    */
   const SQUARE_DEG = 30;
   const SQUARE_COST_SHARE = 1.15;
+  /**
+   * Running on along another line's track to its end is overlap the map shows (owner, 2026-11-22: "less
+   * overlap"): priced as new line, so a line running on joins the track near its end, not early.
+   */
+  const RUN_ON_SHARED_SHARE = 0.6;
   const sqG = new Float64Array(mesh.cellNeighborIds.length);
   const sqPrev = new Int32Array(mesh.cellNeighborIds.length);
   const sqStamp = new Uint32Array(mesh.cellNeighborIds.length);
@@ -4408,7 +4413,14 @@ function planEngineeredRailRoutes(
       }
       const budget = SQUARE_COST_SHARE * oldCost;
       const direct = cellMeters(a, b);
-      const inEllipse = (c: number): boolean => cellMeters(a, c) + cellMeters(c, b) <= 1.5 * direct + 2 * cellKm * 1000;
+      /** Far stations a line may run on to (the ends of lines it may join), whose way is searched too. */
+      const runOnFar: number[] = [];
+      const inEllipse = (c: number): boolean =>
+        cellMeters(a, c) + cellMeters(c, b) <= 1.5 * direct + 2 * cellKm * 1000 ||
+        runOnFar.some((f) => {
+          const other = f === a || cellMeters(f, a) > cellMeters(f, b) ? a : b;
+          return cellMeters(other, c) + cellMeters(c, f) <= 1.5 * cellMeters(other, f) + 2 * cellKm * 1000;
+        });
       const stepOk = (u: number, v: number, he: number): boolean => {
         if (landComp[v] !== land || heMetrics.ensure(he) !== 1 || heMetrics.steep[he] === 1) return false;
         if (g.wouldCrossExisting(he, u, v)) return false;
@@ -4502,6 +4514,9 @@ function planEngineeredRailRoutes(
       };
       for (const t of [...(g.nodeNeighbors.get(a) ?? [])].sort((x, y) => x - y)) {
         if (!squareSameEnd(a, t, wasA) || !throughOn(a, t, intoStart)) continue;
+        // Where the line may run on along this track to the end of a line, it does not join it to turn
+        // back into this station (Chaoxian: the Abilley line looped round onto the Jing track and back).
+        if (si === 0 && a === path[0] && runToEnd(a, t)) continue;
         const along = trackCells(a, t);
         for (const j of along) for (let k = mesh.cellNeighborOffsets[j]!; k < mesh.cellNeighborOffsets[j + 1]!; k++) endZone.add(mesh.cellNeighborIds[k]!);
         let shared = 0;
@@ -4536,6 +4551,7 @@ function planEngineeredRailRoutes(
           const run = runToEnd(a, t);
           if (!run) continue;
           const [along, far] = run;
+          runOnFar.push(far);
           const inward = [far, ...[...along].reverse()];
           for (let k = 0; k < along.length; k++) {
             const j = along[k]!;
@@ -4552,7 +4568,7 @@ function planEngineeredRailRoutes(
               const c0 = stepCost(j, w, he);
               if (!Number.isFinite(c0)) continue;
               const turn = detAcos(Math.max(-1, Math.min(1, cos)));
-              const g0 = shared * JUNCTION_SHARED_COST_SHARE + c0 + turn * turn * TURN_COST_PER_RAD2 * cellMeters(j, w);
+              const g0 = shared * RUN_ON_SHARED_SHARE + c0 + turn * turn * TURN_COST_PER_RAD2 * cellMeters(j, w);
               if (sqStamp[he] === sqGen && sqG[he]! <= g0) continue;
               sqStamp[he] = sqGen;
               sqG[he] = g0;
@@ -4571,6 +4587,7 @@ function planEngineeredRailRoutes(
       const sqChosen = new Map<number, number[]>();
       for (const t of [...(g.nodeNeighbors.get(b) ?? [])].sort((x, y) => x - y)) {
         if (!squareSameEnd(b, t, wasB)) continue;
+        if (si === segs.length - 1 && b === path[path.length - 1] && runToEnd(b, t)) continue;
         if (nextAfter >= 0 ? dot(dirOf(t, b), dirOf(b, nextAfter)) < MAX_STATION_TURN_COS : !throughOn(b, t, -1)) continue;
         const along = trackCells(b, t);
         for (const j of along) for (let k = mesh.cellNeighborOffsets[j]!; k < mesh.cellNeighborOffsets[j + 1]!; k++) endZone.add(mesh.cellNeighborIds[k]!);
@@ -4594,12 +4611,13 @@ function planEngineeredRailRoutes(
           const run = runToEnd(b, t);
           if (!run) continue;
           const [along, far] = run;
+          runOnFar.push(far);
           // Anywhere along it: the branch merges where it meets the track at a gentle angle.
           for (let k = 0; k < along.length; k++) {
             const j = along[k]!;
             const suffix = [...along.slice(k + 1), far];
             for (let n = mesh.cellNeighborOffsets[j]!; n < mesh.cellNeighborOffsets[j + 1]!; n++) endZone.add(mesh.cellNeighborIds[n]!);
-            addGoal(j, { suffix, extra: meters([j, ...suffix]) * JUNCTION_SHARED_COST_SHARE, onward: dirOf(j, suffix[0]!), mergeCos: MAX_STATION_TURN_COS });
+            addGoal(j, { suffix, extra: meters([j, ...suffix]) * RUN_ON_SHARED_SHARE, onward: dirOf(j, suffix[0]!), mergeCos: MAX_STATION_TURN_COS });
           }
         }
       }
@@ -4679,8 +4697,28 @@ function planEngineeredRailRoutes(
       // a re-routed stretch is a search's chain of cells, and drawn through every one it weaves
       // (owner, 2026-11-22: Pakanaskia's line "curving towards Okintelle then back out to curve back in").
       {
-        const i0 = pre.length;
-        const iLast = r.length - 2 - (bestSuffix ? bestSuffix.length : 0);
+        // A station no other line uses has no axis to meet yet (it takes its axis from this line):
+        // the stretch is pulled tight right into it.
+        // So is one with a single other track, where the stretch then carries straight on from it (the
+        // station takes its axis from the two as laid): Abilley, between Natchillicoo and Jing.
+        // Only where the station then has just two tracks in all (this line's own, one or two, and the
+        // others'): with more, it keeps the axis it was planned with, and the stretch must meet that.
+        const ownAt = (st: number): number => (st === path[0] || st === path[path.length - 1] ? 1 : 2);
+        const freeA = pre.length === 1 && (g.nodeNeighbors.get(a)?.size ?? 0) + ownAt(a) === 2;
+        const freeB = !bestSuffix && (g.nodeNeighbors.get(b)?.size ?? 0) + ownAt(b) === 2;
+        /**
+         * Whether arriving at (or leaving) station `st` from cell `nb` carries on from its one other track,
+         * if it has one, within the station limit and no more bent than the way found (`was`).
+         */
+        const carriesOn = (st: number, nb: number, was: number): boolean => {
+          const tr = g.nodeNeighbors.get(st);
+          if (!tr || tr.size === 0) return true;
+          const o = dirOf(st, [...tr][0]!);
+          const through = (c: number): number => -dot(dirOf(st, c), o);
+          return through(nb) >= Math.min(cosSq, Math.max(MAX_STATION_TURN_COS, through(was)));
+        };
+        const i0 = freeA ? 0 : pre.length;
+        const iLast = freeB ? r.length - 1 : r.length - 2 - (bestSuffix ? bestSuffix.length : 0);
         const tight: number[] = r.slice(0, i0 + 1);
         let i = i0;
         while (i < iLast) {
@@ -4695,10 +4733,12 @@ function planEngineeredRailRoutes(
               if (he < 0 || (k < line.length - 1 && used.has(line[k]!)) || !stepOk(line[k - 1]!, line[k]!, he)) ok = false;
             }
             if (!ok || !(straightGroundCost(r[i]!, r[j]!) <= wayGroundCost(r, i, j))) continue;
-            const prev = tight[tight.length - 2];
-            if (prev !== undefined && dot(dirOf(prev, r[i]!), dirOf(r[i]!, line[1]!)) < MAX_TURN_COS) continue;
-            const after = r[j + 1];
-            if (after !== undefined && dot(dirOf(line[line.length - 2]!, r[j]!), dirOf(r[j]!, after)) < MAX_TURN_COS) continue;
+            if (i === 0 && !carriesOn(a, line[1]!, r[1]!)) continue;
+            if (j === r.length - 1 && !carriesOn(b, line[line.length - 2]!, r[r.length - 2]!)) continue;
+            const prev = i === 0 ? intoStart : tight[tight.length - 2];
+            if (prev !== undefined && prev >= 0 && dot(dirOf(prev, r[i]!), dirOf(r[i]!, line[1]!)) < (i === 0 ? MAX_STATION_TURN_COS : MAX_TURN_COS)) continue;
+            const after = j === r.length - 1 ? nextAfter : r[j + 1];
+            if (after !== undefined && after >= 0 && dot(dirOf(line[line.length - 2]!, r[j]!), dirOf(r[j]!, after)) < (j === r.length - 1 ? MAX_STATION_TURN_COS : MAX_TURN_COS)) continue;
             tight.push(...line.slice(1));
             i = j;
             took = true;
