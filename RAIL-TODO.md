@@ -77,4 +77,9 @@ These counts come from the run before the junction and services changes. Rebuild
 - [ ] Tunnels: none are built on any test world now, because the laid line finds open ways. Check that a mountain world still tunnels where it must.
 - [ ] The planner's own through-running checks (`THROUGH_RUNNING_MAX_TURN_DEG` in rail.ts) still use the old 60° platform-angle reading. Services now use the 3 km / 90° junction rule.
 - [ ] `rail-alignment.ts` (Task 3 lattice search) and its tests are unused. Delete them?
-- [ ] Rail tests: not run by owner order (they were >70% red and took hours). Checks were done by hand in the browser and with scratch scripts.
+- [x] Rail tests brought up to the new planning (7ec6b39): 34 failures of 304 (baseline babf082: 47); outdated tests removed (cart road, side-by-side stretches out of one station, tracks beside each other, `rail-alignment.ts`).
+- [x] Station throats (51ab75d): the drawn throat keeps the end the planner chose, flipped only for a true hairpin (over 100° off both at the next cell and 30 km out). Okintelle: Pakanaskia runs on to Thal again (fixes the owner world's 220 km detours); Chaoxian: Abilley runs on to Jing.
+- [ ] Owner world: Puts (26,793, provincial seat), Suzdal and Kurosladogda lost rail (babf082 had them on the Yingzixiangz–Izbov coastal link and Puts–Yanovgorskol). The planner refuses Puts–Kurosladogda–Ugano (Kurosladogda~Pinsk 202 km by rail, 98 km straight) and the direct Kurosladogda–Pinsk link (track density near Pinsk). Proposed: let the line join Pinsk–Ugano at a junction.
+- [ ] Junction chords counted idle by the fastest-journey test: owner world Changzi–Abilley, archipelago Acaia–Ornaia (also 1.40× straight: a V round Balsaplia, which the planner pairs with Nympha).
+- [ ] Remaining 150 km detours on the owner world (Tanascaid~Thal, Kasi~Toqua, Derdahlingk~Yara) are network shapes (a U at Towasi, three sides of a square, Dewlemagnol off the network), not drawing faults.
+- [ ] Making the planner's own through-running check read track sides 30 km out (as the drawing does) was tried and reverted: owner world 99 → 95 stations.
