@@ -4318,7 +4318,7 @@ function planEngineeredRailRoutes(
    * cells are taken), where that costs at most SQUARE_COST_SHARE times as much on the ground.
    */
   const SQUARE_DEG = 30;
-  const SQUARE_COST_SHARE = 1.15;
+  const SQUARE_COST_SHARE = 1.25;
   /**
    * Running on along another line's track to its end is overlap the map shows (owner, 2026-11-22: "less
    * overlap"): priced as new line, so a line running on joins the track near its end, not early.
@@ -4382,12 +4382,37 @@ function planEngineeredRailRoutes(
     };
     /** Square at `st` and leaving by the end `end` the stretch was drawn leaving by. */
     const squareSameEnd = (st: number, nb: number, end: number): boolean => squareAt(st, nb) && (end === 0 || g.sideOf(st, nb) === end);
+    /**
+     * At a station only this line uses, the line runs on through it: the step to `nb` carries on from
+     * its step on the other side (`other`, or none) within OWN_THROUGH_DEG (owner, 2026-11-22: "the rail
+     * wiggles at each of the stations"; Kremenezhere: the Izbov line left 74° round from the Grov line).
+     */
+    const OWN_THROUGH_COS = detCos(45 * DEG_TO_RAD);
+    /** Tracks this line has at station `st`: one where it ends there, two where it runs through. */
+    const ownTracksAt = (st: number): number => (st === path[0] || st === path[path.length - 1] ? 1 : 2);
+    /** Whether `st` then has just two tracks in all, so takes its axis from them as laid (not from its plan). */
+    const twoTrack = (st: number): boolean => (g.nodeNeighbors.get(st)?.size ?? 0) + ownTracksAt(st) === 2;
+    const throughOwn = (st: number, nb: number, other: number): boolean => {
+      // The station then has two tracks in all: this line's on the other side, or another line's one
+      // track where this line ends here (its axis is taken from the two as laid, so the line runs on).
+      const tr = g.nodeNeighbors.get(st);
+      const n0 = tr?.size ?? 0;
+      const o = n0 === 0 ? other : n0 === 1 && other < 0 ? [...tr!][0]! : -1;
+      return o < 0 || -dot(dirOf(st, nb), dirOf(st, o)) >= OWN_THROUGH_COS;
+    };
     for (let si = 0; si < segs.length; si++) {
       const seg = segs[si]!;
       const n = seg.length - 1;
       const a = seg[0]!;
       const b = seg[n]!;
-      if (n < 1 || (squareAt(a, seg[1]!) && squareAt(b, seg[n - 1]!)) || sideOnOther(a) || sideOnOther(b)) {
+      const intoA = out.length >= 2 ? out[out.length - 2]! : -1;
+      const afterB = si + 1 < segs.length ? segs[si + 1]![1]! : -1;
+      if (
+        n < 1 ||
+        ((twoTrack(a) ? throughOwn(a, seg[1]!, intoA) : squareAt(a, seg[1]!)) && (twoTrack(b) ? throughOwn(b, seg[n - 1]!, afterB) : squareAt(b, seg[n - 1]!))) ||
+        sideOnOther(a) ||
+        sideOnOther(b)
+      ) {
         out.push(...seg.slice(1));
         continue;
       }
@@ -4457,7 +4482,7 @@ function planEngineeredRailRoutes(
       const heap = new MinHeap();
       for (let he = mesh.cellNeighborOffsets[a]!; he < mesh.cellNeighborOffsets[a + 1]!; he++) {
         const w = mesh.cellNeighborIds[he]!;
-        if (!stepOk(a, w, he) || !squareSameEnd(a, w, wasA) || !leavesStation(a, w, intoStart, g)) continue;
+        if (!stepOk(a, w, he) || !(twoTrack(a) ? throughOwn(a, w, intoStart) : squareSameEnd(a, w, wasA)) || !leavesStation(a, w, intoStart, g)) continue;
         const c0 = stepCost(a, w, he);
         if (!Number.isFinite(c0)) continue;
         sqStamp[he] = sqGen;
@@ -4668,7 +4693,7 @@ function planEngineeredRailRoutes(
           if (cos < MAX_TURN_COS) continue;
           if (w === b) {
             // Into the far station: square to its axis, fitting its tracks, facing on to the next call.
-            if (!squareSameEnd(b, v, wasB) || !leavesStation(b, v, -1, g)) continue;
+            if (!(twoTrack(b) ? throughOwn(b, v, nextAfter) : squareSameEnd(b, v, wasB)) || !leavesStation(b, v, -1, g)) continue;
             if (nextAfter >= 0 && dot(dirOf(v, b), dirOf(b, nextAfter)) < MAX_STATION_TURN_COS) continue;
           }
           const c1 = stepCost(v, w, h2);
