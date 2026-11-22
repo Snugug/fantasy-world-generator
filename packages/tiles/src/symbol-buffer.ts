@@ -126,7 +126,12 @@ export function layoutTileSymbols(
     if (collisionTree.collides(iconBox)) continue;
     collisionTree.insert(iconBox);
 
-    const markerGlyph = atlas.glyphs[RANK_MARKER_CHARS[Math.max(1, Math.min(4, Math.round(category))) as 1 | 2 | 3 | 4]];
+    const rankKey = (Number.isFinite(category) ? Math.max(1, Math.min(4, Math.round(category))) : 1) as
+      | 1
+      | 2
+      | 3
+      | 4;
+    const markerGlyph = atlas.glyphs[RANK_MARKER_CHARS[rankKey]];
     if (markerGlyph && inTileBounds) {
       verts.push(
         pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, category,

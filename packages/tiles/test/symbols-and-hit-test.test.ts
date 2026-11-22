@@ -62,6 +62,15 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     expect(symbols.vertices[9]).toBe(4);
   });
 
+  it('falls back to the town marker when a feature category is non-numeric', () => {
+    const atlas = buildSdfGlyphAtlas('Ab ');
+    const symbols = layoutTileSymbols(
+      [{ id: 1, type: 1, tags: { name: 'Ab', category: 'bogus' }, geometry: [[2048, 2048]] }],
+      atlas,
+    );
+    expect(symbols.indices.length / 6).toBe(1 + 'Ab'.length);
+  });
+
   it('reveals Realm titles across all zooms, Capitals at z0+, and all non-capital burgs uniformly at z4+', () => {
     const atlas = buildSdfGlyphAtlas('VALENORCapProvTownVil ');
     const features = [
