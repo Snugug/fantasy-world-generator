@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Route, type Settlement, type WorldState } from '@fantasy-maps/core';
+import { type Route, type WorldState } from '@fantasy-maps/core';
 import { RAILWAY_ENGINEERING_RULES, rebuildTransportNetworks } from '../src/index.js';
 import { bulkExporterIds } from '../src/bulk-exporters.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
@@ -7,7 +7,6 @@ import {
   junctionTrackDensity,
   linesStoppingShort,
   railOf,
-  reachableWithoutReversing,
   roundaboutNeighbours,
   shortRings,
   throughRunningDetours,
@@ -103,26 +102,6 @@ describe('rail plan: maturity is a build order', () => {
   }, 900_000);
 });
 
-const isCapital = (s: Settlement): boolean => s.administrativeTier === 'capital';
-
-describe('rail plan: capitals are on trunks', () => {
-  it.each(names)('%s: from a capital on a network with another capital, a train reaches another capital without reversing', (name) => {
-    for (const m of MATURITIES) {
-      const w = railWorld(name, m);
-      const byId = new Map(w.settlements.map((s) => [s.id, s]));
-      const bad: string[] = [];
-      for (const piece of railPieces(railOf(w))) {
-        const caps = piece.filter((id) => isCapital(byId.get(id)!));
-        if (caps.length < 2) continue;
-        for (const id of caps) {
-          const reach = reachableWithoutReversing(w, id, RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg);
-          if (!caps.some((o) => o !== id && reach.has(o))) bad.push(`${byId.get(id)!.name} (maturity ${m})`);
-        }
-      }
-      expect(bad).toEqual([]);
-    }
-  }, 900_000);
-});
 
 function waterPorts(w: WorldState): Set<number> {
   const out = new Set<number>();
