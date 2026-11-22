@@ -3045,6 +3045,12 @@ function planEngineeredRailRoutes(
     return true;
   };
   let neighboursWhy = '';
+  /** The end a refused line would stop short at, and the station it points at (set with neighboursWhy). */
+  let stopsShort: { at: number; to: Settlement } | null = null;
+  /** The two stations a refused line leaves too far apart by rail (set with neighboursWhy). */
+  let farApart: [number, number] | null = null;
+  /** While a refused line is run on to the station it pointed at (see the major places). */
+  let runningOn = false;
   /** Shortest ring, metres of track, that laying `path` would close (Infinity when it closes none). */
   const ringClosedBy = (path: ReadonlyArray<number>): number => {
     const stops = path.filter((c) => settlementCells.has(c)).map((c) => settlementByCell.get(c)!.id);
@@ -3995,8 +4001,13 @@ function planEngineeredRailRoutes(
       }
       for (const [o, m] of best) {
         const d = dist(me, settlementById.get(o)!);
-        if ((d < RULES.neighbourKm * 1000 && m > RULES.neighbourDetour * d) || (d < RULES.farKm * 1000 && m > RULES.farDetour * d)) {
+        // A line run on to a station it pointed at holds a town it gives its first rail only to the
+        // far-round limit: rail round by a neighbour beats none (owner, 2026-11-22: Kurosladogda on the
+        // coast line on to Ugano, Pinsk on its spur from Ugano, 202 km round for 98 km straight).
+        const fresh = runningOn && (!stations.has(me.id) || !stations.has(o));
+        if ((!fresh && d < RULES.neighbourKm * 1000 && m > RULES.neighbourDetour * d) || (d < RULES.farKm * 1000 && m > RULES.farDetour * d)) {
           neighboursWhy = `${me.name}~${settlementById.get(o)!.name} ${Math.round(m / 1000)} km by rail without reversing, ${Math.round(d / 1000)} km straight`;
+          farApart = [me.id, o];
           return false;
         }
       }
@@ -4031,6 +4042,7 @@ function planEngineeredRailRoutes(
         if (!railGraph.nodeNeighbors.has(so.cellId) && path.includes(so.cellId)) continue;
         if (dot(ahead, dirOf(me.cellId, so.cellId)) >= Math.cos((RULES.stopShortConeDeg * Math.PI) / 180)) {
           neighboursWhy = `${me.name} ends heading at ${so.name}`;
+          stopsShort = { at: id, to: so };
           return false;
         }
       }
@@ -4054,6 +4066,8 @@ function planEngineeredRailRoutes(
     return '';
   };
   const rulesHold = (path: ReadonlyArray<number>): string => {
+    stopsShort = null;
+    farApart = null;
     const back = runsThrough(path);
     if (back) return back;
     if (ringClosedBy(path) < RULES.minRingKm * 1000) return 'closes a short ring';
@@ -4576,8 +4590,50 @@ function planEngineeredRailRoutes(
         report.skipped.push({ targetId: m.id, why: `major place ${m.name} to ${st.name}: ${why}`, score: 0 });
         continue;
       }
-      const path = r.path;
+      let path = r.path;
       why = rulesHold(path);
+      // A line that would stop short, pointed at a station beyond its end, runs on to that station
+      // instead of being dropped; one that passes a station too far round by rail calls at it, where
+      // it fits best (owner, 2026-11-22: the Term line runs on along the coast through Suzdal and Puts
+      // to Kurosladogda, and could go on to Ugano).
+      let stops: Settlement[] = [m, st];
+      for (let more = 0; why && (stopsShort || farApart) && more < 3; more++) {
+        if (stopsShort) {
+          const { at, to } = stopsShort as { at: number; to: Settlement };
+          if (stops.some((x) => x.id === to.id)) break;
+          if (stops[0]!.id === at) stops = [to, ...stops];
+          else if (stops[stops.length - 1]!.id === at) stops = [...stops, to];
+          else break;
+        } else {
+          const [p, q] = farApart as unknown as [number, number];
+          if (p === q) break;
+          const onLine = new Set(path.map((c) => settlementByCell.get(c)?.id));
+          const add = onLine.has(p) && !onLine.has(q) ? q : onLine.has(q) && !onLine.has(p) ? p : -1;
+          if (add < 0 || stops.some((x) => x.id === add)) break;
+          const t = settlementById.get(add)!;
+          let bestAt = -1;
+          let bestLen = Infinity;
+          for (let k = 0; k <= stops.length; k++) {
+            const tryStops = [...stops.slice(0, k), t, ...stops.slice(k)];
+            let len = 0;
+            for (let i = 0; i + 1 < tryStops.length; i++) len += dist(tryStops[i]!, tryStops[i + 1]!);
+            if (len < bestLen) [bestLen, bestAt] = [len, k];
+          }
+          stops = [...stops.slice(0, bestAt), t, ...stops.slice(bestAt)];
+        }
+        // An end already joined by track to the stop beside it is reached over that track: the line
+        // ends at that stop rather than lay the same way twice.
+        const linked = railLinks();
+        const joined = (a: Settlement, b: Settlement): boolean => (linked.get(a.id) ?? []).some(([o]) => o === b.id);
+        while (stops.length > 2 && joined(stops[stops.length - 1]!, stops[stops.length - 2]!)) stops = stops.slice(0, -1);
+        while (stops.length > 2 && joined(stops[0]!, stops[1]!)) stops = stops.slice(1);
+        const r2 = routeLine(stops, null);
+        if (!r2.path) break;
+        path = r2.path;
+        runningOn = true;
+        why = rulesHold(path);
+        runningOn = false;
+      }
       if (!why) {
         layLine(path, 'main');
         break;
