@@ -206,10 +206,11 @@ function buildLayers(
   let throatStart = false;
   let throatEnd = false;
   /**
-   * A throat leaves by the end of the station its line heads for: never more than 100° from where
-   * the line is going some 30 km out (a hairpin no train can make). Read 30 km out as the planner
-   * reads a track's side, not at the next cell over (owner, 2026-11-19: Pakanaskia's line left
-   * Okintelle by the far end because its first cell lay a little that way, and could not run on to Thal).
+   * A throat leaves by the end of the station the planner chose for it, unless that is a hairpin no
+   * train can make: more than 100° from where the line goes both at its next cell and some 30 km out.
+   * Either alone is no hairpin: a first cell a little off the end (owner, 2026-11-19: Pakanaskia's
+   * line left Okintelle by the far end, and could not run on to Thal), or a line that bends away
+   * beyond the station to carry straight on through it (Chaoxian: the Abilley line on to Jing).
    */
   const SIGHT_M = 30_000;
   const sight = (at: [number, number], way: ReadonlyArray<number>): number => {
@@ -223,8 +224,12 @@ function buildLayers(
     const l = Math.sqrt(dx * dx + dy * dy);
     return l > 0 && (dx * dir[0] + dy * dir[1]) / l < -0.17 ? [-dir[0], -dir[1]] : dir;
   };
-  if (startOut && cells.length >= 2 && !junctionEnds.start) startOut = facing(start, startOut, sight(start, cells.slice(1)));
-  if (endOut && cells.length >= 2 && !junctionEnds.end) endOut = facing(end, endOut, sight(end, cells.slice(0, -1).reverse()));
+  const hairpin = (at: [number, number], dir: [number, number], way: ReadonlyArray<number>): [number, number] => {
+    const near = facing(at, dir, way[0]!);
+    return near !== dir && facing(at, dir, sight(at, way)) !== dir ? near : dir;
+  };
+  if (startOut && cells.length >= 2 && !junctionEnds.start) startOut = hairpin(start, startOut, cells.slice(1));
+  if (endOut && cells.length >= 2 && !junctionEnds.end) endOut = hairpin(end, endOut, cells.slice(0, -1).reverse());
   if (startOut) {
     const t = throat(start, startOut, first, 't', !!junctionEnds.start);
     if (t) {
