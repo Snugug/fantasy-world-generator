@@ -181,7 +181,7 @@ function buildLayers(
   end: [number, number],
   startOut: [number, number] | null,
   endOut: [number, number] | null,
-  junctionEnds: { start?: boolean; end?: boolean },
+  junctionEnds: { start?: boolean; end?: boolean; throatMeters?: number },
 ): Layers {
   const { mesh } = state;
   const cands: Cand[][] = [];
@@ -193,7 +193,7 @@ function buildLayers(
   const throat = (at: [number, number], dir: [number, number], cell: number, tag: string, onTrack = false): Cand | null => {
     // A junction's throat is short: the branch begins curving off the track at once, never running
     // on it in a straight line it would lie over and cross.
-    const len0 = onTrack ? JUNCTION_THROAT_METERS : THROAT_METERS;
+    const len0 = onTrack ? (junctionEnds.throatMeters ?? JUNCTION_THROAT_METERS) : THROAT_METERS;
     // Shorter where the station stands near its cell's edge, down to about 100 m: a station keeps its
     // axis however little room it has (a line through a station runs straight through it).
     for (let m = len0; m >= Math.min(100, len0 / 4); m /= 2) {
@@ -296,7 +296,7 @@ export function layStretch(
   startOut: [number, number] | null,
   endOut: [number, number] | null,
   /** Ends that are junctions on a track: their direction is the track's, never turned round. */
-  junctionEnds: { start?: boolean; end?: boolean } = {},
+  junctionEnds: { start?: boolean; end?: boolean; throatMeters?: number } = {},
 ): LaidStretch {
   let cache = chordCache.get(state);
   if (!cache) chordCache.set(state, (cache = new Map()));
@@ -496,7 +496,7 @@ function drawLaid(
   holds: boolean,
   throatStart: boolean,
   throatEnd: boolean,
-  junctionEnds: { start?: boolean; end?: boolean } = {},
+  junctionEnds: { start?: boolean; end?: boolean; throatMeters?: number } = {},
 ): LaidStretch {
   const { mesh } = state;
   const R = state.meta.planetRadiusMeters;

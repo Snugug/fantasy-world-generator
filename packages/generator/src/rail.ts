@@ -4414,15 +4414,33 @@ function planEngineeredRailRoutes(
         if (g.wouldCrossExisting(he, u, v)) return false;
         if (v === b) return true;
         if (settlementCells.has(v) || g.nodes.has(v) || own.has(v) || !inEllipse(v)) return false;
-        if (g.railRingDist[v]! <= 2 && g.stationRing[v] !== 1) return false;
+        // Beside other track only near the stretch's ends and junctions, where a branch parts from
+        // the track it leaves (as the line search allows); a cell further off costs as parallel track.
+        if (g.railRingDist[v] === 1 && g.stationRing[v] !== 1 && !endZone.has(v)) return false;
         for (let h2 = mesh.cellNeighborOffsets[v]!; h2 < mesh.cellNeighborOffsets[v + 1]!; h2++) {
           const nb = mesh.cellNeighborIds[h2]!;
           if (settlementCells.has(nb) && !stationCellsAll.has(nb)) return false;
         }
         return true;
       };
+      const endZone = new Set<number>();
+      for (const c0 of [a, b]) {
+        let front = [c0];
+        endZone.add(c0);
+        for (let ring = 0; ring < 3; ring++) {
+          const next: number[] = [];
+          for (const c of front) {
+            for (let k = mesh.cellNeighborOffsets[c]!; k < mesh.cellNeighborOffsets[c + 1]!; k++) {
+              const nb = mesh.cellNeighborIds[k]!;
+              if (!endZone.has(nb)) (endZone.add(nb), next.push(nb));
+            }
+          }
+          front = next;
+        }
+      }
       const stepCost = (u: number, v: number, he: number): number =>
-        !isDryLandCell(state, u) || !isDryLandCell(state, v) ? cellMeters(u, v) * RAILWAY_ENGINEERING_RULES.bridgeCostFactor : groundCostOf(halfEdgeProfile(state, he, u, v));
+        (!isDryLandCell(state, u) || !isDryLandCell(state, v) ? cellMeters(u, v) * RAILWAY_ENGINEERING_RULES.bridgeCostFactor : groundCostOf(halfEdgeProfile(state, he, u, v))) *
+        (v !== b && g.railRingDist[v]! <= 2 && g.stationRing[v] !== 1 ? PARALLEL_COST : 1);
       sqGen++;
       const heap = new MinHeap();
       for (let he = mesh.cellNeighborOffsets[a]!; he < mesh.cellNeighborOffsets[a + 1]!; he++) {
@@ -4468,6 +4486,7 @@ function planEngineeredRailRoutes(
       for (const t of [...(g.nodeNeighbors.get(a) ?? [])].sort((x, y) => x - y)) {
         if (!squareSameEnd(a, t, wasA) || !throughOn(a, t, intoStart)) continue;
         const along = trackCells(a, t);
+        for (const j of along) for (let k = mesh.cellNeighborOffsets[j]!; k < mesh.cellNeighborOffsets[j + 1]!; k++) endZone.add(mesh.cellNeighborIds[k]!);
         let shared = 0;
         let prev = a;
         for (let k = 0; k < along.length; k++) {
@@ -4499,6 +4518,7 @@ function planEngineeredRailRoutes(
         if (!squareSameEnd(b, t, wasB)) continue;
         if (nextAfter >= 0 ? dot(dirOf(t, b), dirOf(b, nextAfter)) < MAX_STATION_TURN_COS : !throughOn(b, t, -1)) continue;
         const along = trackCells(b, t);
+        for (const j of along) for (let k = mesh.cellNeighborOffsets[j]!; k < mesh.cellNeighborOffsets[j + 1]!; k++) endZone.add(mesh.cellNeighborIds[k]!);
         let shared = 0;
         let prev = b;
         for (let k = 0; k < along.length; k++) {
@@ -5668,6 +5688,8 @@ function emitStationToStationRoutes(
    * point (the middle of its run through the junction cell), its tunnels there, and the direction it
    * runs on beyond the junction (away from the station).
    */
+  /** Lengths a branch may run beside the track it leaves before curving away, longest first, m. */
+  const JUNCTION_THROATS_M = [2500, 1200, 400];
   const onTrunk = (
     trunk: Route,
     from: Settlement,
@@ -5717,7 +5739,9 @@ function emitStationToStationRoutes(
     const edge = getSharedVoronoiEdge(mesh, junction, offCell);
     const gx = edge ? edge.midpoint[0] : mesh.cellLon[offCell]!;
     const gy = edge ? edge.midpoint[1] : mesh.cellLat[offCell]!;
-    // Candidates in order: those facing the way off (first from the station first), then the rest best facing first.
+    // Candidates in order: the point the branch turns least from (a sharp turn off the track is a
+    // hook, owner 2026-11-22: "an almost exact 90 degree turn where Pakanaskia meets the line"),
+    // nearer the station first among points within a few degrees of it.
     const scored = samples.map((sm, k) => {
       const ex = (gx - sm.x) * detCos((sm.y * Math.PI) / 180);
       const ey = gy - sm.y;
@@ -5725,7 +5749,9 @@ function emitStationToStationRoutes(
       const d = runOn(sm.seg, sm.x, sm.y);
       return { k, cos: l > 0 ? (ex * d[0] + ey * d[1]) / l : -2 };
     });
-    const order = [...scored.filter((x) => x.cos >= COS_MAX_STATION), ...scored.filter((x) => x.cos < COS_MAX_STATION).sort((a, b) => b.cos - a.cos || a.k - b.k)];
+    const bestCos = Math.max(...scored.map((x) => x.cos));
+    const near = (x: { cos: number }): boolean => x.cos >= bestCos - 0.02;
+    const order = [...scored.filter(near).sort((a, b) => a.k - b.k), ...scored.filter((x) => !near(x)).sort((a, b) => b.cos - a.cos || a.k - b.k)];
     if (choice >= order.length) return null;
     const at = samples[order[choice]!.k]!;
     // The shared run: the track's points from the station up to the junction point.
@@ -5787,25 +5813,32 @@ function emitStationToStationRoutes(
     // The line is laid on the ground through the stretch's cells, free of their centres, leaving each
     // station along its axis (or, at a junction, along the track it leaves). A branch never crosses
     // the track it leaves: where its curve away would, it leaves from the next point the track offers.
-    for (let choice = 0; choice < 8; choice++) {
-      const h = headTrunk ? onTrunk(headTrunk, sU, ch.cells[pre]!, ch.cells[pre + 1]!, choice) : null;
-      const t = tailTrunk ? onTrunk(tailTrunk, sV, ch.cells[suf]!, ch.cells[suf - 1]!, choice) : null;
-      if (choice > 0 && !h && !t) break;
-      const lay = layStretch(
-        state,
-        layRules,
-        ch.cells.slice(h ? pre : 0, t ? suf + 1 : ch.cells.length),
-        h ? h.at : [sU.lon, sU.lat],
-        t ? t.at : [sV.lon, sV.lat],
-        h ? h.dir : atU ? lonLatDirOf(ch.u, atU) : null,
-        t ? t.dir : atV ? lonLatDirOf(ch.v, atV) : null,
-        { start: !!h, end: !!t },
-      );
-      if (!laid || choice === 0) (laid = lay), (head = h), (tail = t);
-      const crosses = (h && headTrunk && crossesTrack(lay.coords, headTrunk.coordinates)) || (t && tailTrunk && crossesTrack(lay.coords, tailTrunk.coordinates));
-      if (!crosses) {
-        (laid = lay), (head = h), (tail = t);
-        break;
+    // A branch runs beside the track it leaves at the turnout angle for as long as it stays clear of
+    // it, so its curve away opens broadly instead of hooking off a short throat.
+    let found = false;
+    for (const throatMeters of headTrunk || tailTrunk ? JUNCTION_THROATS_M : [0]) {
+      if (found) break;
+      for (let choice = 0; choice < 8; choice++) {
+        const h = headTrunk ? onTrunk(headTrunk, sU, ch.cells[pre]!, ch.cells[pre + 1]!, choice) : null;
+        const t = tailTrunk ? onTrunk(tailTrunk, sV, ch.cells[suf]!, ch.cells[suf - 1]!, choice) : null;
+        if (choice > 0 && !h && !t) break;
+        const lay = layStretch(
+          state,
+          layRules,
+          ch.cells.slice(h ? pre : 0, t ? suf + 1 : ch.cells.length),
+          h ? h.at : [sU.lon, sU.lat],
+          t ? t.at : [sV.lon, sV.lat],
+          h ? h.dir : atU ? lonLatDirOf(ch.u, atU) : null,
+          t ? t.dir : atV ? lonLatDirOf(ch.v, atV) : null,
+          { start: !!h, end: !!t, ...(throatMeters > 0 ? { throatMeters } : {}) },
+        );
+        if (!laid) (laid = lay), (head = h), (tail = t);
+        const crosses = (h && headTrunk && crossesTrack(lay.coords, headTrunk.coordinates)) || (t && tailTrunk && crossesTrack(lay.coords, tailTrunk.coordinates));
+        if (!crosses) {
+          (laid = lay), (head = h), (tail = t);
+          found = true;
+          break;
+        }
       }
     }
     laid = laid!;
