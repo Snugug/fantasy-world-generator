@@ -4473,6 +4473,23 @@ function planEngineeredRailRoutes(
         }
         return cells;
       };
+      /** The track from `st` through `t` to the next station, where that station is the end of a line: [its plain cells, that station], or null. */
+      const runToEnd = (st: number, t: number): [number[], number] | null => {
+        const cells: number[] = [];
+        let prev = st;
+        let cur = t;
+        for (let k = 0; k < 64; k++) {
+          if (settlementCells.has(cur)) return cur !== st && (g.nodeNeighbors.get(cur)?.size ?? 0) === 1 ? [cells, cur] : null;
+          const nbs = g.nodeNeighbors.get(cur);
+          if (!nbs || nbs.size !== 2 || landComp[cur] !== land) return null;
+          cells.push(cur);
+          const nx = [...nbs].find((x) => x !== prev);
+          if (nx === undefined) return null;
+          prev = cur;
+          cur = nx;
+        }
+        return null;
+      };
       /** A train through `st` can run onto its track to `t`: from `before` (or, with none, straight on from a track at the other end). */
       const throughOn = (st: number, t: number, before: number): boolean => {
         if (before >= 0) return dot(dirOf(before, st), dirOf(st, t)) >= MAX_STATION_TURN_COS;
@@ -4512,8 +4529,46 @@ function planEngineeredRailRoutes(
           }
         }
       }
+      // A line that starts here may instead start at the far end of one of the station's tracks (the end
+      // of a line), run in on it towards here and leave it at a junction before reaching the station.
+      if (si === 0 && a === path[0]) {
+        for (const t of [...(g.nodeNeighbors.get(a) ?? [])].sort((x, y) => x - y)) {
+          const run = runToEnd(a, t);
+          if (!run) continue;
+          const [along, far] = run;
+          const inward = [far, ...[...along].reverse()];
+          for (let k = 0; k < along.length; k++) {
+            const j = along[k]!;
+            const idx = inward.indexOf(j);
+            const pre0 = inward.slice(0, idx + 1);
+            const tdir = dirOf(pre0[pre0.length - 2]!, j);
+            const shared = pre0.reduce((m, c, q) => (q === 0 ? 0 : m + cellMeters(pre0[q - 1]!, c)), 0);
+            for (let n = mesh.cellNeighborOffsets[j]!; n < mesh.cellNeighborOffsets[j + 1]!; n++) endZone.add(mesh.cellNeighborIds[n]!);
+            for (let he = mesh.cellNeighborOffsets[j]!; he < mesh.cellNeighborOffsets[j + 1]!; he++) {
+              const w = mesh.cellNeighborIds[he]!;
+              if (w === b || w === a || !stepOk(j, w, he)) continue;
+              const cos = dot(tdir, dirOf(j, w));
+              if (cos < MAX_STATION_TURN_COS) continue;
+              const c0 = stepCost(j, w, he);
+              if (!Number.isFinite(c0)) continue;
+              const turn = detAcos(Math.max(-1, Math.min(1, cos)));
+              const g0 = shared * JUNCTION_SHARED_COST_SHARE + c0 + turn * turn * TURN_COST_PER_RAD2 * cellMeters(j, w);
+              if (sqStamp[he] === sqGen && sqG[he]! <= g0) continue;
+              sqStamp[he] = sqGen;
+              sqG[he] = g0;
+              sqPrev[he] = -1;
+              sqPrefix.set(he, pre0);
+              heap.push(he, g0 + cellMeters(w, b));
+            }
+          }
+        }
+      }
       // Likewise into the far station: join a track along its axis a few cells out.
-      const sqGoal = new Map<number, { suffix: number[]; extra: number; onward: [number, number] }>();
+      type SqGoal = { suffix: number[]; extra: number; onward: [number, number]; mergeCos: number };
+      const sqGoal = new Map<number, SqGoal[]>();
+      const addGoal = (j: number, g0: SqGoal): void => void (sqGoal.get(j) ?? sqGoal.set(j, []).get(j)!).push(g0);
+      /** The suffix a stretch reaching a goal cell by half-edge `he` runs on with. */
+      const sqChosen = new Map<number, number[]>();
       for (const t of [...(g.nodeNeighbors.get(b) ?? [])].sort((x, y) => x - y)) {
         if (!squareSameEnd(b, t, wasB)) continue;
         if (nextAfter >= 0 ? dot(dirOf(t, b), dirOf(b, nextAfter)) < MAX_STATION_TURN_COS : !throughOn(b, t, -1)) continue;
@@ -4526,8 +4581,26 @@ function planEngineeredRailRoutes(
           shared += cellMeters(prev, j);
           prev = j;
           const suffix = [...along.slice(0, k).reverse(), b];
-          const had = sqGoal.get(j);
-          if (!had || had.extra > shared * JUNCTION_SHARED_COST_SHARE) sqGoal.set(j, { suffix, extra: shared * JUNCTION_SHARED_COST_SHARE, onward: dirOf(j, suffix[0]!) });
+          addGoal(j, { suffix, extra: shared * JUNCTION_SHARED_COST_SHARE, onward: dirOf(j, suffix[0]!), mergeCos: MAX_STATION_TURN_COS });
+        }
+      }
+      // A line that ends here may instead join one of the station's tracks facing away from it and run
+      // on to the station at that track's far end, where that is the end of a line: it stops at the end
+      // of a line rather than turning back into this one (owner, 2026-11-22: the Abilley line "running up
+      // to, and stopping at, Jing ... stopping at the end of a line, less overlap, feels more straight").
+      const meters = (p: ReadonlyArray<number>): number => p.reduce((m, c, k) => (k === 0 ? 0 : m + cellMeters(p[k - 1]!, c)), 0);
+      if (si === segs.length - 1 && b === path[path.length - 1]) {
+        for (const t of [...(g.nodeNeighbors.get(b) ?? [])].sort((x, y) => x - y)) {
+          const run = runToEnd(b, t);
+          if (!run) continue;
+          const [along, far] = run;
+          // Anywhere along it: the branch merges where it meets the track at a gentle angle.
+          for (let k = 0; k < along.length; k++) {
+            const j = along[k]!;
+            const suffix = [...along.slice(k + 1), far];
+            for (let n = mesh.cellNeighborOffsets[j]!; n < mesh.cellNeighborOffsets[j + 1]!; n++) endZone.add(mesh.cellNeighborIds[n]!);
+            addGoal(j, { suffix, extra: meters([j, ...suffix]) * JUNCTION_SHARED_COST_SHARE, onward: dirOf(j, suffix[0]!), mergeCos: MAX_STATION_TURN_COS });
+          }
         }
       }
       let bestSuffix: number[] | null = null;
@@ -4543,21 +4616,22 @@ function planEngineeredRailRoutes(
           bestHe = he;
           break;
         }
-        const jgv = sqGoal.get(v);
         // A junction cell is only ever reached by a branch joining the track there.
-        if (jgv) {
+        const chosen = sqGoal.has(v) ? sqChosen.get(he) : undefined;
+        if (chosen) {
           bestHe = he;
-          bestSuffix = jgv.suffix;
+          bestSuffix = chosen;
           break;
         }
         const u = heMetrics.origin[he]!;
         const din = dirOf(u, v);
         for (let h2 = mesh.cellNeighborOffsets[v]!; h2 < mesh.cellNeighborOffsets[v + 1]!; h2++) {
           const w = mesh.cellNeighborIds[h2]!;
-          const jg = sqGoal.get(w);
-          if (jg && w !== b) {
-            const cj = dot(dirOf(v, w), jg.onward);
-            if (cj >= MAX_STATION_TURN_COS && !g.wouldCrossExisting(h2, v, w) && dot(din, dirOf(v, w)) >= MAX_TURN_COS) {
+          const jgs = sqGoal.get(w);
+          if (jgs && w !== b) {
+            for (const jg of jgs) {
+              const cj = dot(dirOf(v, w), jg.onward);
+              if (cj < jg.mergeCos || g.wouldCrossExisting(h2, v, w) || dot(din, dirOf(v, w)) < MAX_TURN_COS) continue;
               const c1 = stepCost(v, w, h2);
               const tj = detAcos(Math.max(-1, Math.min(1, cj)));
               const ng = gc + c1 + jg.extra + tj * tj * TURN_COST_PER_RAD2 * cellMeters(v, w);
@@ -4565,6 +4639,7 @@ function planEngineeredRailRoutes(
                 sqStamp[h2] = sqGen;
                 sqG[h2] = ng;
                 sqPrev[h2] = he;
+                sqChosen.set(h2, jg.suffix);
                 heap.push(h2, ng);
               }
             }
@@ -4638,6 +4713,7 @@ function planEngineeredRailRoutes(
         out.push(...seg.slice(1));
         continue;
       }
+      if (si === 0) out[0] = r[0]!;
       out.push(...r.slice(1));
     }
     if (new Set(out).size !== out.length) out = path.slice();
@@ -5326,10 +5402,40 @@ function planEngineeredRailRoutes(
     registerPath(it.path);
   }
   for (const [cell, tangent] of railGraph.pinnedTangent) builtGraph.pinnedTangent.set(cell, tangent);
+  // A station two tracks run through lies along the line through it as finally laid: the way each
+  // track heads some way out. Its axis was set while the lines were planned, and straightening moves
+  // their cells, so the drawn line left along the old axis and jogged back at every station (owner,
+  // 2026-11-22: "the rail wiggles at each of the stations", Chee–Natchillicoo–Abilley).
+  const THROUGH_SIGHT_M = 20_000;
+  const throughAxis = new Map<number, [number, number]>();
+  {
+    const sights = new Map<number, Array<[number, number]>>();
+    for (const it of builtItems) {
+      const p = it.path;
+      for (let i = 0; i < p.length; i++) {
+        const st = p[i]!;
+        if (!settlementCells.has(st)) continue;
+        for (const way of [p.slice(i + 1), p.slice(0, i).reverse()]) {
+          if (way.length === 0) continue;
+          const far = way.find((c) => settlementCells.has(c) || cellMeters(st, c) >= THROUGH_SIGHT_M) ?? way[way.length - 1]!;
+          (sights.get(st) ?? sights.set(st, []).get(st)!).push(dirOf(st, far));
+        }
+      }
+    }
+    for (const [st, ds] of sights) {
+      if (ds.length !== 2 || railGraph.pinnedTangent.has(st)) continue;
+      const [d1, d2] = [ds[0]!, ds[1]!];
+      if (d1[0] * d2[0] + d1[1] * d2[1] > 0) continue; // the line turns back here: not run through
+      const ax = d1[0] - d2[0];
+      const ay = d1[1] - d2[1];
+      const l = Math.hypot(ax, ay);
+      if (l > 0) throughAxis.set(st, [ax / l, ay / l]);
+    }
+  }
   for (const [cell, nbs] of builtGraph.nodeNeighbors) {
     // A head-on terminus has no axis: each line ends there in its own direction.
     if (!settlementCells.has(cell) || nbs.size < 2 || railGraph.headOn.has(cell)) continue;
-    const axis = railGraph.stationAxis.get(cell);
+    const axis = (nbs.size === 2 ? throughAxis.get(cell) : undefined) ?? railGraph.stationAxis.get(cell);
     if (axis) builtGraph.stationAxis.set(cell, axis);
     else builtGraph.settleAxis(cell);
   }
@@ -5722,6 +5828,12 @@ function emitStationToStationRoutes(
    * point (the middle of its run through the junction cell), its tunnels there, and the direction it
    * runs on beyond the junction (away from the station).
    */
+  /**
+   * A branch may part from the track anywhere from beyond its station's platforms (still in the
+   * station's cell) through the junction cell: lines from other sides meet the track just outside the station and run in on it (research,
+   * Rail curvature and station alignment: the York pattern; owner, 2026-11-22: a sweeping junction).
+   */
+  const JUNCTION_FROM_STATION_M = 1500;
   /** Lengths a branch may run beside the track it leaves before curving away, longest first, m. */
   const JUNCTION_THROATS_M = [2500, 1200, 400];
   const onTrunk = (
@@ -5755,6 +5867,36 @@ function emitStationToStationRoutes(
           inside = true;
           if (k >= 1 || t > 0) samples.push({ seg: k, t, x, y });
         } else if (inside) break;
+        else if (hint !== from.cellId) samples.length = 0; // the junction cell is not the station's neighbour on the track
+        else if (hint === from.cellId && (k >= 1 || t > 0) && haversineMeters(ptAt(0)[0], ptAt(0)[1], x, y, meta.planetRadiusMeters) >= JUNCTION_FROM_STATION_M) samples.push({ seg: k, t, x, y });
+      }
+    }
+    // The drawn track may cut the corner of the junction cell and never enter it: then the branch
+    // leaves where the track passes closest by, within the cell's own reach of its centre.
+    if (samples.length === 0) {
+      const jx = mesh.cellLon[junction]!;
+      const jy = mesh.cellLat[junction]!;
+      let reach = 0;
+      for (let q = mesh.cellVertexOffsets[junction]!; q < mesh.cellVertexOffsets[junction + 1]!; q++) {
+        const v = mesh.cellVertexIds[q]!;
+        reach = Math.max(reach, haversineMeters(jx, jy, mesh.vertexLon[v]!, mesh.vertexLat[v]!, meta.planetRadiusMeters));
+      }
+      let near = false;
+      for (let k = 0; k + 1 < n; k++) {
+        const [x0, y0] = ptAt(k);
+        const [x1, y1] = ptAt(k + 1);
+        const steps = Math.max(1, Math.ceil(haversineMeters(x0, y0, x1, y1, meta.planetRadiusMeters) / 500));
+        let left = false;
+        for (let s2 = 0; s2 < steps; s2++) {
+          const t = s2 / steps;
+          const x = x0 + (x1 - x0) * t;
+          const y = y0 + (y1 - y0) * t;
+          if ((k >= 1 || t > 0) && haversineMeters(jx, jy, x, y, meta.planetRadiusMeters) <= reach) {
+            near = true;
+            samples.push({ seg: k, t, x, y });
+          } else if (near) left = true;
+        }
+        if (left) break;
       }
     }
     if (samples.length === 0) return null;
@@ -5852,7 +5994,7 @@ function emitStationToStationRoutes(
     let found = false;
     for (const throatMeters of headTrunk || tailTrunk ? JUNCTION_THROATS_M : [0]) {
       if (found) break;
-      for (let choice = 0; choice < 8; choice++) {
+      for (let choice = 0; choice < 64; choice++) {
         const h = headTrunk ? onTrunk(headTrunk, sU, ch.cells[pre]!, ch.cells[pre + 1]!, choice) : null;
         const t = tailTrunk ? onTrunk(tailTrunk, sV, ch.cells[suf]!, ch.cells[suf - 1]!, choice) : null;
         if (choice > 0 && !h && !t) break;
@@ -5867,7 +6009,12 @@ function emitStationToStationRoutes(
           { start: !!h, end: !!t, ...(throatMeters > 0 ? { throatMeters } : {}) },
         );
         if (!laid) (laid = lay), (head = h), (tail = t);
-        const crosses = (h && headTrunk && crossesTrack(lay.coords, headTrunk.coordinates)) || (t && tailTrunk && crossesTrack(lay.coords, tailTrunk.coordinates));
+        // Nor any track already drawn: a branch leaving early runs beside the track through cells
+        // other lines may also cross.
+        const crosses =
+          (h && headTrunk && crossesTrack(lay.coords, headTrunk.coordinates)) ||
+          (t && tailTrunk && crossesTrack(lay.coords, tailTrunk.coordinates)) ||
+          ((h || t) && out.some((o) => o !== headTrunk && o !== tailTrunk && crossesTrack(lay.coords, o.coordinates)));
         if (!crosses) {
           (laid = lay), (head = h), (tail = t);
           found = true;

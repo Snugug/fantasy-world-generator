@@ -420,6 +420,48 @@ export function layStretch(
     pick[i - 2] = back[i]![b * Ka + a]!;
   }
   const pts: Cand[] = pick.map((k, i) => cands[i]![k]!);
+  // The gates are a few points along each edge, so a straight line can fall between two of them and
+  // be drawn with a small kink either side (owner, 2026-11-22: a wobble into Pakanaskia). Each chosen
+  // gate slides along its edge, between its neighbours, wherever that makes its part of the line cheaper.
+  {
+    /** Breach and cost of chords lo..hi (each after its turn), with the turns at their starts. */
+    const partCost = (lo: number, hi: number): [number, number] => {
+      let br = 0;
+      let c = 0;
+      for (let k = Math.max(0, lo); k <= Math.min(L - 2, hi); k++) {
+        const turn = k > 0 ? turnAt(pts[k - 1]!, pts[k]!, pts[k + 1]!) : 0;
+        if (turn > MAX_TURN_RAD) br += 1 + (turn - MAX_TURN_RAD);
+        const [cc, cb] = chordCost(pts[k]!, pts[k + 1]!, cellOf[k]!, turn);
+        br += cb;
+        c += cc + turnCost(turn);
+      }
+      return [br, c];
+    };
+    for (let sweep = 0; sweep < 2; sweep++) {
+      for (let i = 1; i + 1 < L; i++) {
+        const layer = cands[i]!;
+        const j = pick[i]!;
+        if (layer.length < 3 || !layer[j]!.key.startsWith('g')) continue;
+        const lo = layer[Math.max(0, j - 1)]!;
+        const hi = layer[Math.min(layer.length - 1, j + 1)]!;
+        let [bestBr, bestC] = partCost(i - 1, i + 1);
+        let best = pts[i]!;
+        for (const step of [0.5, 0.25, 0.125, 0.0625]) {
+          for (const dir of [-1, 1]) {
+            const from = best;
+            const to = dir < 0 ? lo : hi;
+            const lon = from.lon + (to.lon - from.lon) * step;
+            const lat = from.lat + (to.lat - from.lat) * step;
+            const cand: Cand = { lon, lat, key: `r${i}:${lon}:${lat}` };
+            pts[i] = cand;
+            const [br, c] = partCost(i - 1, i + 1);
+            if (br < bestBr - 1e-9 || (Math.abs(br - bestBr) <= 1e-9 && c < bestC - 1e-6)) (bestBr = br), (bestC = c), (best = cand);
+            pts[i] = best;
+          }
+        }
+      }
+    }
+  }
   const chords: Chord[] = [];
   for (let i = 0; i + 1 < L; i++) chords.push(chordOf(pts[i]!, pts[i + 1]!));
   const tunnelOn = chords.map((ch, i) => rules.tunnelGrade !== null && ch.tunnelMeters > 0 && ch.sustainedGrade > rules.rulingGradient && isDry(state, cellOf[i]!));
@@ -586,7 +628,10 @@ function drawLaid(
         // corner) allowed to clip a neighbouring cell's corner.
         const tA0 = tA;
         const tB0 = tB;
-        for (let tries = 0; tries < 10 && Math.min(tA, tB) / tanHalf >= MIN_RADIUS_METERS; tries++, tA /= 2, tB /= 2) {
+        // A junction's throat runs beside the track it leaves, out of its own cell: the curve off its end
+        // is held to the ground, not to the cells (or it is cut down to the tightest radius and hooks).
+        const offJunction = (i === 0 && throatStart && !!junctionEnds.start) || (i + 1 === lastChord && throatEnd && !!junctionEnds.end);
+        for (let tries = offJunction ? 5 : 0; tries < 10 && Math.min(tA, tB) / tanHalf >= MIN_RADIUS_METERS; tries++, tA /= 2, tB /= 2) {
           if (tries === 5) (tA = tA0), (tB = tB0);
           const strict = tries < 5;
           const cand = curveFor(tA, tB);

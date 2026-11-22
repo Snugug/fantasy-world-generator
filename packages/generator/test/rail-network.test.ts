@@ -116,7 +116,31 @@ function sharedRuns(w: WorldState, r: Route, others?: ReadonlySet<string>): { ce
       }
     }
     const j = lo === 0 ? hi : lo;
-    if (lo === 0 ? hi < last : lo > 0) junctions.push(findNearestCell(w.mesh, c[2 * j]!, c[2 * j + 1]!, hint));
+    if (lo === 0 ? hi < last : lo > 0) {
+      const jc = findNearestCell(w.mesh, c[2 * j]!, c[2 * j + 1]!, hint);
+      junctions.push(jc);
+      // Where the track the branch leaves cuts the corner of the fork's cell, the junction is drawn
+      // where it passes closest by: any cell of the branch whose reach takes in the junction point.
+      for (const cell of r.cellPath) {
+        const cx = w.mesh.cellLon[cell]!;
+        const cy = w.mesh.cellLat[cell]!;
+        let reach = 0;
+        for (let q = w.mesh.cellVertexOffsets[cell]!; q < w.mesh.cellVertexOffsets[cell + 1]!; q++) {
+          const v = w.mesh.cellVertexIds[q]!;
+          reach = Math.max(reach, Math.hypot((w.mesh.vertexLon[v]! - cx) * Math.cos((cy * Math.PI) / 180), w.mesh.vertexLat[v]! - cy));
+        }
+        if (Math.hypot((c[2 * j]! - cx) * Math.cos((cy * Math.PI) / 180), c[2 * j + 1]! - cy) <= reach) junctions.push(cell);
+      }
+      // A branch may part from the track just beyond its station's platforms, still in the station's
+      // cell, and run beside the track through the next cell (owner, 2026-11-22: Pakanaskia's line
+      // "a more sweeping motion"; research, Rail curvature and station alignment: lines meet just
+      // outside the station and run in together). The fork the cells show is then that next cell.
+      if (w.settlements.some((s) => s.cellId === jc)) {
+        const order = lo === 0 ? [...r.cellPath] : [...r.cellPath].reverse();
+        const k = order.indexOf(jc);
+        if (k >= 0 && k + 1 < order.length) junctions.push(order[k + 1]!);
+      }
+    }
   }
   return { cells, junctions };
 }
