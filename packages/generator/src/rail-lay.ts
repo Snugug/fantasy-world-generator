@@ -62,6 +62,8 @@ const JUNCTION_THROAT_METERS = 400;
  * more bends, not sharper ones: research, reports/Rail curvature and station alignment.md).
  */
 const TURN_COST_30DEG_METERS = 2000;
+/** Most a gate may raise the ground cost of its two chords to bend the line less (smoothing). */
+const SMOOTH_COST_SHARE = 0.06;
 const RAD30 = Math.PI / 6;
 /** No bend of more than this between two pieces of line (a horseshoe is not laid here). */
 const MAX_TURN_RAD = Math.PI / 2;
@@ -297,6 +299,8 @@ export function layStretch(
   endOut: [number, number] | null,
   /** Ends that are junctions on a track: their direction is the track's, never turned round. */
   junctionEnds: { start?: boolean; end?: boolean; throatMeters?: number } = {},
+  /** Whether gates slide to bend the line less (off where that would cross another line). */
+  smooth = true,
 ): LaidStretch {
   let cache = chordCache.get(state);
   if (!cache) chordCache.set(state, (cache = new Map()));
@@ -456,6 +460,57 @@ export function layStretch(
             pts[i] = cand;
             const [br, c] = partCost(i - 1, i + 1);
             if (br < bestBr - 1e-9 || (Math.abs(br - bestBr) <= 1e-9 && c < bestC - 1e-6)) (bestBr = br), (bestC = c), (best = cand);
+            pts[i] = best;
+          }
+        }
+      }
+    }
+  }
+  // Smoothing (owner, 2026-11-22: "fewer wobblies on the tracks"): a line laid cheapest on the ground
+  // keeps small bends that each save a little, and reads as a wobble. Each gate then slides along its
+  // edge to bend the line less, where that costs at most SMOOTH_COST_SHARE more on the ground nearby
+  // and breaks no rule.
+  {
+    const bendOf = (k: number): number => (k > 0 && k + 1 < L ? turnAt(pts[k - 1]!, pts[k]!, pts[k + 1]!) : 0);
+    /** Bending around gate i: the squared bends at it and its neighbours. */
+    const bending = (i: number): number => {
+      let e = 0;
+      for (let k = i - 1; k <= i + 1; k++) e += bendOf(k) * bendOf(k);
+      return e;
+    };
+    const groundAround = (i: number): [number, number] => {
+      let br = 0;
+      let c = 0;
+      for (let k = Math.max(0, i - 1); k <= Math.min(L - 2, i); k++) {
+        const [cc, cb] = chordCost(pts[k]!, pts[k + 1]!, cellOf[k]!, bendOf(k));
+        br += cb;
+        c += cc;
+      }
+      return [br, c];
+    };
+    for (let sweep = 0; sweep < (smooth ? 5 : 0); sweep++) {
+      // Not beside a station or junction, where other tracks run in alongside.
+      for (let i = 3; i + 3 < L; i++) {
+        const layer = cands[i]!;
+        const j = pick[i]!;
+        if (layer.length < 3 || !layer[j]!.key.startsWith('g') && !pts[i]!.key.startsWith('r')) continue;
+        const lo = layer[0]!;
+        const hi = layer[layer.length - 1]!;
+        const [br0, c0] = groundAround(i);
+        let bestE = bending(i);
+        let best = pts[i]!;
+        for (const step of [0.25, 0.125, 0.0625, 0.03125]) {
+          for (const dir of [-1, 1]) {
+            const from = best;
+            const to = dir < 0 ? lo : hi;
+            const cand: Cand = { lon: from.lon + (to.lon - from.lon) * step, lat: from.lat + (to.lat - from.lat) * step, key: '' };
+            cand.key = `s${i}:${cand.lon}:${cand.lat}`;
+            pts[i] = cand;
+            const e = bending(i);
+            if (e < bestE - 1e-9) {
+              const [br, c] = groundAround(i);
+              if (br <= br0 + 1e-9 && c <= c0 * (1 + SMOOTH_COST_SHARE)) (bestE = e), (best = cand);
+            }
             pts[i] = best;
           }
         }

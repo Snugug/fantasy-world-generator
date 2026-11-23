@@ -6150,16 +6150,22 @@ function emitStationToStationRoutes(
         const h = headTrunk ? onTrunk(headTrunk, sU, ch.cells[pre]!, ch.cells[pre + 1]!, choice) : null;
         const t = tailTrunk ? onTrunk(tailTrunk, sV, ch.cells[suf]!, ch.cells[suf - 1]!, choice) : null;
         if (choice > 0 && !h && !t) break;
-        const lay = layStretch(
-          state,
-          layRules,
-          ch.cells.slice(h ? pre : 0, t ? suf + 1 : ch.cells.length),
-          h ? h.at : [sU.lon, sU.lat],
-          t ? t.at : [sV.lon, sV.lat],
-          h ? h.dir : atU ? lonLatDirOf(ch.u, atU) : null,
-          t ? t.dir : atV ? lonLatDirOf(ch.v, atV) : null,
-          { start: !!h, end: !!t, ...(throatMeters > 0 ? { throatMeters } : {}) },
-        );
+        const layWith = (smooth: boolean): ReturnType<typeof layStretch> =>
+          layStretch(
+            state,
+            layRules,
+            ch.cells.slice(h ? pre : 0, t ? suf + 1 : ch.cells.length),
+            h ? h.at : [sU.lon, sU.lat],
+            t ? t.at : [sV.lon, sV.lat],
+            h ? h.dir : atU ? lonLatDirOf(ch.u, atU) : null,
+            t ? t.dir : atV ? lonLatDirOf(ch.v, atV) : null,
+            { start: !!h, end: !!t, ...(throatMeters > 0 ? { throatMeters } : {}) },
+            smooth,
+          );
+        let lay = layWith(true);
+        // Smoothing slides the line within its cells; where that takes it across a line already drawn,
+        // the stretch is laid as it lay before smoothing.
+        if (out.some((o) => o !== headTrunk && o !== tailTrunk && crossesTrack(lay.coords, o.coordinates))) lay = layWith(false);
         if (!laid) (laid = lay), (head = h), (tail = t);
         // Nor any track already drawn: a branch leaving early runs beside the track through cells
         // other lines may also cross.
