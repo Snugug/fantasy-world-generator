@@ -4327,6 +4327,40 @@ function planEngineeredRailRoutes(
   const sqG = new Float64Array(mesh.cellNeighborIds.length);
   const sqPrev = new Int32Array(mesh.cellNeighborIds.length);
   const sqStamp = new Uint32Array(mesh.cellNeighborIds.length);
+  /**
+   * The drawn river each cell holds (-1: none). A river is drawn through the cells it drains, so a line
+   * laid along those cells weaves over it, crossing twice where once would do (owner, 2026-11-22:
+   * Pakanaskia–Okintelle, Abilley–Natchillicoo–Chee). A line takes a river's cell only to cross it.
+   */
+  const riverOfCell = new Int32Array(mesh.cellCount).fill(-1);
+  for (const rv of state.rivers) {
+    const c = rv.coordinates;
+    let hint = 0;
+    for (let k = 0; k + 1 < c.length; k += 2) {
+      hint = findNearestCell(mesh, c[k]!, c[k + 1]!, hint);
+      riverOfCell[hint] = rv.id;
+    }
+  }
+  /** What a step into a river's cell costs on top of the ground: a bridge, m. */
+  const RIVER_CELL_COST_M = 5_000;
+  /** River cells of `p` between its ends, as their cost. */
+  const riverCost = (p: ReadonlyArray<number>, i: number, j: number): number => {
+    let m = 0;
+    for (let k = Math.max(1, i + 1); k < Math.min(p.length - 1, j); k++) if (riverOfCell[p[k]!]! >= 0) m += RIVER_CELL_COST_M;
+    return m;
+  };
+  /** Whether `seg` runs along a river: two or more of its inner cells are the same river's. */
+  const hugsRiver = (seg: ReadonlyArray<number>): boolean => {
+    const seen = new Map<number, number>();
+    for (let k = 1; k + 1 < seg.length; k++) {
+      const r = riverOfCell[seg[k]!]!;
+      if (r < 0) continue;
+      const n = (seen.get(r) ?? 0) + 1;
+      if (n >= 2) return true;
+      seen.set(r, n);
+    }
+    return false;
+  };
   let sqGen = 0;
   const squareEnds = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
     const cosSq = detCos(SQUARE_DEG * DEG_TO_RAD);
@@ -4380,6 +4414,42 @@ function planEngineeredRailRoutes(
       }
       return false;
     };
+    /**
+     * Whether another line's dead-end spur hangs at `st`: a spur is dropped where every way on turns more
+     * than a right angle, so turning the tracks it would carry on onto could cost its town its rail
+     * (Bixian: straightening the Yingzixiangz line left Jingxianyuji's spur at under a right angle).
+     */
+    const spurAt = (st: number): number => {
+      // Only where the spur's one way on is this line (it is the station's only other track).
+      if ((g.nodeNeighbors.get(st)?.size ?? 0) !== 1) return -1;
+      for (const t of g.nodeNeighbors.get(st) ?? []) {
+        let prev = st;
+        let cur = t;
+        let sight = -1;
+        for (let k = 0; k < 64; k++) {
+          if (sight < 0 && cellMeters(st, cur) >= 15_000) sight = cur;
+          if (settlementCells.has(cur)) {
+            if (cur !== st && (g.nodeNeighbors.get(cur)?.size ?? 0) === 1 && !path.includes(cur)) return sight >= 0 ? sight : cur;
+            break;
+          }
+          const nbs = g.nodeNeighbors.get(cur);
+          if (!nbs || nbs.size !== 2) break;
+          const nx = [...nbs].find((x) => x !== prev);
+          if (nx === undefined) break;
+          prev = cur;
+          cur = nx;
+        }
+      }
+      return -1;
+    };
+    /** A re-route keeps a hanging spur's way on: 15 km out, this stretch and the spur stay at least 100° apart. */
+    const SPUR_WAY_ON_COS = detCos(100 * DEG_TO_RAD);
+    const keepsSpur = (st: number, cellsOut: ReadonlyArray<number>): boolean => {
+      const sp = spurAt(st);
+      if (sp < 0) return true;
+      const mine = cellsOut.find((c) => cellMeters(st, c) >= 15_000) ?? cellsOut[cellsOut.length - 1]!;
+      return dot(dirOf(st, mine), dirOf(st, sp)) <= SPUR_WAY_ON_COS;
+    };
     /** Square at `st` and leaving by the end `end` the stretch was drawn leaving by. */
     const squareSameEnd = (st: number, nb: number, end: number): boolean => squareAt(st, nb) && (end === 0 || g.sideOf(st, nb) === end);
     /**
@@ -4409,7 +4479,7 @@ function planEngineeredRailRoutes(
       const afterB = si + 1 < segs.length ? segs[si + 1]![1]! : -1;
       if (
         n < 1 ||
-        ((twoTrack(a) ? throughOwn(a, seg[1]!, intoA) : squareAt(a, seg[1]!)) && (twoTrack(b) ? throughOwn(b, seg[n - 1]!, afterB) : squareAt(b, seg[n - 1]!))) ||
+        ((twoTrack(a) ? throughOwn(a, seg[1]!, intoA) : squareAt(a, seg[1]!)) && (twoTrack(b) ? throughOwn(b, seg[n - 1]!, afterB) : squareAt(b, seg[n - 1]!)) && !hugsRiver(seg)) ||
         sideOnOther(a) ||
         sideOnOther(b)
       ) {
@@ -4430,7 +4500,7 @@ function planEngineeredRailRoutes(
       const watch = (settlementsOnLand.get(land) ?? []).filter(
         (x) => isCallingPlace(x) && !stationCellsAll.has(x.cellId) && dist(x, settlementByCell.get(a)!) / 1000 < reachKm && kmToPath(x.lon, x.lat, seg) >= callLimit(x),
       );
-      const oldCost = wayGroundCost(seg, 0, n);
+      const oldCost = wayGroundCost(seg, 0, n) + riverCost(seg, 0, n);
       // A stretch through a tunnel the ground price cannot cost is left as it is.
       if (!Number.isFinite(oldCost)) {
         out.push(...seg.slice(1));
@@ -4477,7 +4547,8 @@ function planEngineeredRailRoutes(
       }
       const stepCost = (u: number, v: number, he: number): number =>
         (!isDryLandCell(state, u) || !isDryLandCell(state, v) ? cellMeters(u, v) * RAILWAY_ENGINEERING_RULES.bridgeCostFactor : groundCostOf(halfEdgeProfile(state, he, u, v))) *
-        (v !== b && g.railRingDist[v]! <= 2 && g.stationRing[v] !== 1 ? PARALLEL_COST : 1);
+        (v !== b && g.railRingDist[v]! <= 2 && g.stationRing[v] !== 1 ? PARALLEL_COST : 1) +
+        (v !== b && v !== a && riverOfCell[v]! >= 0 ? RIVER_CELL_COST_M : 0);
       sqGen++;
       const heap = new MinHeap();
       for (let he = mesh.cellNeighborOffsets[a]!; he < mesh.cellNeighborOffsets[a + 1]!; he++) {
@@ -4757,7 +4828,7 @@ function planEngineeredRailRoutes(
               const he = halfEdgeOf(line[k - 1]!, line[k]!);
               if (he < 0 || (k < line.length - 1 && used.has(line[k]!)) || !stepOk(line[k - 1]!, line[k]!, he)) ok = false;
             }
-            if (!ok || !(straightGroundCost(r[i]!, r[j]!) <= wayGroundCost(r, i, j))) continue;
+            if (!ok || !(straightGroundCost(r[i]!, r[j]!) + riverCost(line, 0, line.length - 1) <= wayGroundCost(r, i, j) + riverCost(r, i, j))) continue;
             if (i === 0 && !carriesOn(a, line[1]!, r[1]!)) continue;
             if (j === r.length - 1 && !carriesOn(b, line[line.length - 2]!, r[r.length - 2]!)) continue;
             const prev = i === 0 ? intoStart : tight[tight.length - 2];
@@ -4773,6 +4844,22 @@ function planEngineeredRailRoutes(
         }
         tight.push(...r.slice(iLast + 1));
         if (new Set(tight).size === tight.length) r.splice(0, r.length, ...tight);
+      }
+      // No wandering: a stretch is no longer than 1.35 times the straight line between its stations
+      // (the traceable-rail limit is 1.4), unless the way it replaces was longer still.
+      const lenOf = (p: ReadonlyArray<number>): number => p.reduce((m2, c, k) => (k === 0 ? 0 : m2 + cellMeters(p[k - 1]!, c)), 0);
+      const straightM = cellMeters(r[0]!, r[r.length - 1]!);
+      const runsOn = r[0] !== seg[0] || r[r.length - 1] !== seg[n];
+      // Re-routed only to keep off a river (its ends were square), it stays about as long as it was.
+      const forRiverOnly =
+        (twoTrack(a) ? throughOwn(a, seg[1]!, intoA) : squareAt(a, seg[1]!)) && (twoTrack(b) ? throughOwn(b, seg[n - 1]!, afterB) : squareAt(b, seg[n - 1]!));
+      if (!runsOn && (lenOf(r) > Math.max(1.35 * straightM, lenOf(seg)) || (forRiverOnly && lenOf(r) > 1.1 * lenOf(seg)))) {
+        out.push(...seg.slice(1));
+        continue;
+      }
+      if (!keepsSpur(a, r.slice(1)) || !keepsSpur(b, r.slice(0, -1).reverse())) {
+        out.push(...seg.slice(1));
+        continue;
       }
       if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) {
         out.push(...seg.slice(1));
