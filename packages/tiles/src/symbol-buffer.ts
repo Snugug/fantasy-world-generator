@@ -39,6 +39,64 @@ export function layoutTileSymbols(
   const atlasBase = atlas.baseFontSize ?? 24;
   const atlasPad = atlasBase >= 36 ? 4 : 3;
 
+  const emitCenteredText = (
+    pt: [number, number],
+    inTileBounds: boolean,
+    text: string,
+    fontSize: number,
+    haloWidth: number,
+    tracking: number,
+    priority: number,
+    category: number,
+    collisionScale: number,
+  ): void => {
+    const scale = fontSize / atlasBase;
+    const fallbackAdvance = atlasBase * 0.5;
+    const chars = Array.from(text);
+    let totalAdvance = 0;
+    chars.forEach((ch, idx) => {
+      totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
+      if (idx < chars.length - 1) totalAdvance += tracking;
+    });
+
+    const halfW = (totalAdvance * 0.5 + 8) * collisionScale * pxToTile;
+    const halfH = (fontSize * 0.65 + 5) * collisionScale * pxToTile;
+    const box: BBoxItem = {
+      minX: pt[0] - halfW,
+      minY: pt[1] - halfH,
+      maxX: pt[0] + halfW,
+      maxY: pt[1] + halfH,
+    };
+    if (collisionTree.collides(box)) return;
+    collisionTree.insert(box);
+    if (!inTileBounds) return;
+
+    let cursorX = -totalAdvance * 0.5;
+    const baselineY = fontSize * 0.34;
+
+    for (const ch of chars) {
+      const g = atlas.glyphs[ch];
+      if (!g) {
+        cursorX += (atlasBase / 3) * scale + tracking;
+        continue;
+      }
+      const x0 = cursorX + (g.glyphLeft - atlasPad) * scale;
+      const y0 = baselineY - (g.glyphTop + atlasPad) * scale;
+      const x1 = x0 + g.width * scale;
+      const y1 = y0 + g.height * scale;
+
+      verts.push(
+        pt[0], pt[1], x0, y0, g.u0, g.v0, fontSize, haloWidth, priority, category,
+        pt[0], pt[1], x1, y0, g.u1, g.v0, fontSize, haloWidth, priority, category,
+        pt[0], pt[1], x1, y1, g.u1, g.v1, fontSize, haloWidth, priority, category,
+        pt[0], pt[1], x0, y1, g.u0, g.v1, fontSize, haloWidth, priority, category,
+      );
+      indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
+      vBase += 4;
+      cursorX += g.glyphAdvance * scale + tracking;
+    }
+  };
+
   for (const f of sorted) {
     const name = String(f.tags?.name ?? '');
     if (!name) continue;
@@ -48,73 +106,39 @@ export function layoutTileSymbols(
 
     const category = Number(f.tags?.category ?? 1);
     const priority = Number(f.tags?.priority ?? category);
-    const isRealmTitle = category >= 5;
+    const isRealmTitle = category >= 4.5 && category < 5.5;
+    const isMicroLabel = category >= 19.5;
     const minZoom =
       f.tags?.minZoom !== undefined
         ? Number(f.tags.minZoom)
-        : isRealmTitle || category >= 4
-          ? 0
-          : 4;
+        : isMicroLabel
+          ? 14
+          : isRealmTitle || category >= 4
+            ? 0
+            : 4;
     if (tileZoom < minZoom) continue;
     if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
 
     if (isRealmTitle) {
-      const fontSize = 18.5;
-      const scale = fontSize / atlasBase;
-      const haloWidth = 2.2;
-      const tracking = 2.0 * (fontSize / 24);
-      const fallbackAdvance = atlasBase * 0.5;
-
-      const chars = Array.from(name);
-      let totalAdvance = 0;
-      chars.forEach((ch, idx) => {
-        totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
-        if (idx < chars.length - 1) totalAdvance += tracking;
-      });
-
-      const halfW = (totalAdvance * 0.5 + 8) * pxToTile;
-      const halfH = (fontSize * 0.65 + 5) * pxToTile;
-      const box: BBoxItem = {
-        minX: pt[0] - halfW,
-        minY: pt[1] - halfH,
-        maxX: pt[0] + halfW,
-        maxY: pt[1] + halfH,
-      };
-      if (collisionTree.collides(box)) continue;
-      collisionTree.insert(box);
-      if (!inTileBounds) continue;
-
-      let cursorX = -totalAdvance * 0.5;
-      const baselineY = fontSize * 0.34;
-
-      for (const ch of chars) {
-        const g = atlas.glyphs[ch];
-        if (!g) {
-          cursorX += (atlasBase / 3) * scale + tracking;
-          continue;
-        }
-        const x0 = cursorX + (g.glyphLeft - atlasPad) * scale;
-        const y0 = baselineY - (g.glyphTop + atlasPad) * scale;
-        const x1 = x0 + g.width * scale;
-        const y1 = y0 + g.height * scale;
-
-        verts.push(
-          pt[0], pt[1], x0, y0, g.u0, g.v0, fontSize, haloWidth, priority, category,
-          pt[0], pt[1], x1, y0, g.u1, g.v0, fontSize, haloWidth, priority, category,
-          pt[0], pt[1], x1, y1, g.u1, g.v1, fontSize, haloWidth, priority, category,
-          pt[0], pt[1], x0, y1, g.u0, g.v1, fontSize, haloWidth, priority, category,
-        );
-        indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
-        vBase += 4;
-        cursorX += g.glyphAdvance * scale + tracking;
-      }
+      emitCenteredText(pt, inTileBounds, name, 18.5, 2.2, 2.0 * (18.5 / 24), priority, category, 1.0);
       continue;
     }
 
-    // Settlement burg markers & text labels (categories 1..4) rendered together once tileZoom >= minZoom
+    if (isMicroLabel) {
+      const isWard = category < 20.5;
+      const text = isWard ? name.toUpperCase() : name;
+      const fontSize = isWard ? 12.6 : 14.0;
+      const haloWidth = isWard ? 1.25 : 1.3;
+      const tracking = isWard ? 1.6 : 0.45;
+      emitCenteredText(pt, inTileBounds, text, fontSize, haloWidth, tracking, priority, category, 0.95);
+      continue;
+    }
+
+    // Macro settlement burg markers (emitted with category = 10 + category) & city text (1..4)
     const iconSize = category >= 4 ? 13.0 : category === 3 ? 10.0 : category === 2 ? 8.0 : 6.8;
     const halfIcon = iconSize * 0.5;
     const haloWidth = category >= 3 ? 1.85 : 1.4;
+    const iconCategory = 10 + category;
 
     const iconPad = (halfIcon + 1.5) * pxToTile;
     const iconBox: BBoxItem = {
@@ -134,10 +158,10 @@ export function layoutTileSymbols(
     const markerGlyph = atlas.glyphs[RANK_MARKER_CHARS[rankKey]];
     if (markerGlyph && inTileBounds) {
       verts.push(
-        pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, category,
-        pt[0], pt[1], halfIcon, -halfIcon, markerGlyph.u1, markerGlyph.v0, iconSize, haloWidth, priority, category,
-        pt[0], pt[1], halfIcon, halfIcon, markerGlyph.u1, markerGlyph.v1, iconSize, haloWidth, priority, category,
-        pt[0], pt[1], -halfIcon, halfIcon, markerGlyph.u0, markerGlyph.v1, iconSize, haloWidth, priority, category,
+        pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, iconCategory,
+        pt[0], pt[1], halfIcon, -halfIcon, markerGlyph.u1, markerGlyph.v0, iconSize, haloWidth, priority, iconCategory,
+        pt[0], pt[1], halfIcon, halfIcon, markerGlyph.u1, markerGlyph.v1, iconSize, haloWidth, priority, iconCategory,
+        pt[0], pt[1], -halfIcon, halfIcon, markerGlyph.u0, markerGlyph.v1, iconSize, haloWidth, priority, iconCategory,
       );
       indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
       vBase += 4;

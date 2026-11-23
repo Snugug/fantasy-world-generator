@@ -240,6 +240,7 @@
   data-center-lon={store.centerLon.toFixed(4)}
   data-center-lat={store.centerLat.toFixed(4)}
   data-zoom={store.zoom.toFixed(3)}
+  data-pending-tiles={store.pendingTileCount}
   data-capital-screen-x={store.inspectableCapitalScreen
     ? store.inspectableCapitalScreen[0].toFixed(2)
     : undefined}

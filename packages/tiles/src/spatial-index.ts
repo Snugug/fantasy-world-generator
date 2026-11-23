@@ -3,15 +3,52 @@ import KDBush from 'kdbush';
 import RBush from 'rbush';
 import {
   BIOMES,
+  CITY_METER_SCALE,
+  degToRad,
+  lonLatToLocalMeters,
   lonLatToMercatorNormalized,
+  pointInQuantizedPolygon,
+  pointInQuantizedRing,
+  radToDeg,
   type Biome,
+  type CityBuildingKind,
+  type Culture,
+  type InstitutionKind,
+  type InstitutionScale,
   type Polity,
+  type RealizedSettlementGeometry,
   type River,
   type Route,
   type Settlement,
+  type SettlementGeometryResolver,
+  type UrbanDensity,
+  type WardLandUse,
+  type WealthStratum,
   type WorldState,
 } from '@fantasy-maps/core';
 import { groupRingsIntoPolygons } from './world-geojson.js';
+
+export interface HitWardDetails {
+  id: string;
+  name: string;
+  landUse: WardLandUse;
+  wealth: WealthStratum;
+  density: UrbanDensity;
+}
+
+export interface HitLandmarkDetails {
+  institutionId: string;
+  kind: InstitutionKind;
+  localizedLabel: string;
+  scale: InstitutionScale;
+}
+
+export interface HitBuildingDetails {
+  id: number;
+  kind: CityBuildingKind;
+  wardId: string;
+  heightClass: 1 | 2 | 3;
+}
 
 export interface HitTestResult {
   lon: number;
@@ -22,7 +59,11 @@ export interface HitTestResult {
   precipMm: number;
   biome: Biome;
   polity: Polity | null;
+  culture: Culture | null;
   settlement: Settlement | null;
+  ward: HitWardDetails | null;
+  landmark: HitLandmarkDetails | null;
+  building: HitBuildingDetails | null;
   river: River | null;
   route: Route | null;
 }
@@ -78,6 +119,38 @@ function pointInPolygonRings(
   return true;
 }
 
+const buildingBboxCache = new WeakMap<RealizedSettlementGeometry, Float32Array>();
+
+function getBuildingBboxes(geom: RealizedSettlementGeometry): Float32Array {
+  let cached = buildingBboxCache.get(geom);
+  if (cached) return cached;
+  const bldgs = geom.buildings;
+  const out = new Float32Array(bldgs.length * 4);
+  const invScale = 1 / CITY_METER_SCALE;
+  for (let i = 0; i < bldgs.length; i++) {
+    const coords = bldgs[i]!.ring;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let k = 0; k + 1 < coords.length; k += 2) {
+      const x = coords[k]! * invScale;
+      const y = coords[k + 1]! * invScale;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+    const base = i * 4;
+    out[base] = minX;
+    out[base + 1] = minY;
+    out[base + 2] = maxX;
+    out[base + 3] = maxY;
+  }
+  buildingBboxCache.set(geom, out);
+  return out;
+}
+
 function buildPolygonTree(
   polygons: ReadonlyArray<ReadonlyArray<ReadonlyArray<[number, number]>>>,
 ): RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>> {
@@ -120,8 +193,12 @@ export class SpatialQueryEngine {
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
   private readonly polityById = new Map<number, Polity>();
+  private readonly cultureById = new Map<number, Culture>();
 
-  constructor(private readonly state: WorldState) {
+  constructor(
+    private readonly state: WorldState,
+    private readonly resolveSettlementGeometry?: SettlementGeometryResolver,
+  ) {
     const { mesh, meta } = state;
     const cellCount = mesh.cellCount;
     this.cellNx = new Float64Array(cellCount);
@@ -156,23 +233,28 @@ export class SpatialQueryEngine {
     this.lakeTree = buildPolygonTree(groupedLakes);
 
     for (const p of state.polities) this.polityById.set(p.id, p);
+    for (const c of state.cultures) this.cultureById.set(c.id, c);
 
+    const radiusM = meta.planetRadiusMeters;
     const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
-      let minX = s.lon;
-      let minY = s.lat;
-      let maxX = s.lon;
-      let maxY = s.lat;
+      let maxLonR = 0;
+      let maxLatR = 0;
       for (const [x, y] of s.boundaryPolygon) {
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
+        const dl = Math.abs(x - s.lon);
+        const dt = Math.abs(y - s.lat);
+        if (dl > maxLonR) maxLonR = dl;
+        if (dt > maxLatR) maxLatR = dt;
       }
+      const cosLat = Math.max(0.05, Math.cos(degToRad(s.lat)));
+      const minPadLat = radToDeg(4_500 / radiusM);
+      const minPadLon = radToDeg(4_500 / (radiusM * cosLat));
+      const padLon = Math.max(0.05, maxLonR * 3.5, minPadLon);
+      const padLat = Math.max(0.05, maxLatR * 3.5, minPadLat);
       return {
-        minX: minX - 0.05,
-        minY: minY - 0.05,
-        maxX: maxX + 0.05,
-        maxY: maxY + 0.05,
+        minX: s.lon - padLon,
+        minY: s.lat - padLat,
+        maxX: s.lon + padLon,
+        maxY: s.lat + padLat,
         entity: s,
       };
     });
@@ -315,7 +397,11 @@ export class SpatialQueryEngine {
         precipMm: cells.precipMm[refId]!,
         biome: 'ocean',
         polity: null,
+        culture: null,
         settlement: null,
+        ward: null,
+        landmark: null,
+        building: null,
         river: null,
         route: null,
       };
@@ -366,7 +452,7 @@ export class SpatialQueryEngine {
       }
     }
 
-    // Settlement hit
+    // Settlement & street-level hit
     const sHits = this.settlementTree.search({
       minX: lon - degTol,
       minY: lat - degTol,
@@ -381,6 +467,94 @@ export class SpatialQueryEngine {
       if ((d <= tolSq || pointInRing(lon, lat, item.entity.boundaryPolygon)) && d <= bestSDist) {
         bestSDist = d;
         bestSettlement = item.entity;
+      }
+    }
+
+    let hitWard: HitWardDetails | null = null;
+    let hitLandmark: HitLandmarkDetails | null = null;
+    let hitBuilding: HitBuildingDetails | null = null;
+
+    if (zoom >= 11 && sHits.length > 0) {
+      const radiusM = meta.planetRadiusMeters;
+      const ordered = bestSettlement
+        ? [bestSettlement, ...sHits.map((i) => i.entity).filter((s) => s.id !== bestSettlement!.id)]
+        : sHits
+            .map((i) => i.entity)
+            .sort((a, b) => (a.lon - lon) ** 2 + (a.lat - lat) ** 2 - ((b.lon - lon) ** 2 + (b.lat - lat) ** 2));
+
+      for (const cand of ordered) {
+        const geom = cand.realizedGeometry ?? this.resolveSettlementGeometry?.(this.state, cand) ?? null;
+        if (!geom) continue;
+        const [dxM, dyM] = lonLatToLocalMeters(cand.lon, cand.lat, lon, lat, radiusM);
+        const [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+        if (dxM < bMinX || dxM > bMaxX || dyM < bMinY || dyM > bMaxY) continue;
+
+        for (let li = 0; li < geom.landmarks.length; li++) {
+          const lm = geom.landmarks[li]!;
+          const [lMinX, lMinY, lMaxX, lMaxY] = lm.boundsMeters;
+          if (dxM < lMinX || dxM > lMaxX || dyM < lMinY || dyM > lMaxY) continue;
+          let matched = false;
+          for (let pi = 0; pi < lm.parts.length; pi++) {
+            const part = lm.parts[pi]!;
+            if (pointInQuantizedPolygon(dxM, dyM, part.ring, part.holes)) {
+              matched = true;
+              break;
+            }
+          }
+          if (matched) {
+            hitLandmark = {
+              institutionId: lm.institutionId,
+              kind: lm.kind,
+              localizedLabel: lm.localizedLabel,
+              scale: lm.scale,
+            };
+            break;
+          }
+        }
+
+        if (!hitLandmark) {
+          const bboxes = getBuildingBboxes(geom);
+          for (let bi = 0; bi < geom.buildings.length; bi++) {
+            const base = bi * 4;
+            if (
+              dxM < bboxes[base]! ||
+              dxM > bboxes[base + 2]! ||
+              dyM < bboxes[base + 1]! ||
+              dyM > bboxes[base + 3]!
+            ) {
+              continue;
+            }
+            const b = geom.buildings[bi]!;
+            if (pointInQuantizedPolygon(dxM, dyM, b.ring, b.holes)) {
+              hitBuilding = {
+                id: b.id,
+                kind: b.kind,
+                wardId: b.wardId,
+                heightClass: b.heightClass,
+              };
+              break;
+            }
+          }
+        }
+
+        for (let wi = 0; wi < geom.wards.length; wi++) {
+          const w = geom.wards[wi]!;
+          if (pointInQuantizedRing(dxM, dyM, w.ring)) {
+            hitWard = {
+              id: w.wardId,
+              name: w.name,
+              landUse: w.landUse,
+              wealth: w.wealth,
+              density: w.density,
+            };
+            break;
+          }
+        }
+
+        if (hitLandmark || hitBuilding || hitWard) {
+          bestSettlement = cand;
+          break;
+        }
       }
     }
 
@@ -430,6 +604,11 @@ export class SpatialQueryEngine {
 
     const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
     const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
+    const cid = bestSettlement
+      ? bestSettlement.cultureId
+      : resolvedBiome === 'ocean'
+        ? 0
+        : cells.cultureId[cellId]!;
     return {
       lon,
       lat,
@@ -442,7 +621,11 @@ export class SpatialQueryEngine {
       precipMm: cells.precipMm[cellId]!,
       biome: resolvedBiome,
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
+      culture: cid > 0 ? (this.cultureById.get(cid) ?? null) : null,
       settlement: bestSettlement,
+      ward: hitWard,
+      landmark: hitLandmark,
+      building: hitBuilding,
       river: bestRiver,
       route: bestRoute,
     };

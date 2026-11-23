@@ -1,5 +1,11 @@
 <script lang="ts">
-  import type { Institution, Route, Settlement } from '@fantasy-maps/core';
+  import {
+    resolveInstitutionLabel,
+    type ArchitecturalStyle,
+    type Institution,
+    type Route,
+    type Settlement,
+  } from '@fantasy-maps/core';
   import {
     formatElevation,
     formatPrecipitation,
@@ -197,6 +203,10 @@
       {@const s = hit.settlement}
       {@const settlementPolity =
         hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
+      {@const settlementCulture =
+        hit.culture ?? store.summary?.cultures?.find((c) => c.id === s.cultureId) ?? null}
+      {@const archStyle: ArchitecturalStyle =
+        settlementCulture?.architecturalStyle ?? 'medieval-european'}
       {@const topInstitutions = prioritizeInstitutions(s.institutions)}
       <div class="settlement-card tabular" data-testid="inspector-settlement">
         <div class="settlement-header">
@@ -210,9 +220,32 @@
           <span class="pop-label">{s.population.toLocaleString('en-US')} pop.</span>
         </div>
 
+        <div class="culture-style-line" data-testid="settlement-culture-style">
+          {settlementCulture ? `${settlementCulture.name} · ` : ''}{formatSlugLabel(archStyle)}
+        </div>
+
         {#if settlementPolity && !hit.polity}
           <div class="settlement-polity">
             Realm: <span class="polity-name">{settlementPolity.name}</span>
+          </div>
+        {/if}
+
+        {#if hit.landmark || hit.building || hit.ward}
+          <div class="street-focus" data-testid="inspector-street-focus">
+            {#if hit.landmark}
+              <span class="focus-item focus-landmark" data-testid="inspector-landmark">
+                {hit.landmark.localizedLabel}
+              </span>
+            {:else if hit.building}
+              <span class="focus-item focus-building" data-testid="inspector-building">
+                {formatSlugLabel(hit.building.kind)}
+              </span>
+            {/if}
+            {#if hit.ward}
+              <span class="focus-item focus-ward" data-testid="inspector-ward">
+                {hit.ward.name} ({formatSlugLabel(hit.ward.landUse)})
+              </span>
+            {/if}
           </div>
         {/if}
 
@@ -266,7 +299,9 @@
             <div class="inst-chips">
               {#each topInstitutions.slice(0, 6) as inst (inst.id)}
                 <span class="inst-chip">
-                  {formatSlugLabel(inst.kind)}{inst.tag ? ` (${inst.tag})` : ''}
+                  {resolveInstitutionLabel(inst.kind, archStyle, inst.scale)}{inst.tag
+                    ? ` (${inst.tag})`
+                    : ''}
                 </span>
               {/each}
               {#if topInstitutions.length > 6}
@@ -490,9 +525,45 @@
   }
 
   .settlement-polity,
+  .culture-style-line,
   .form-line {
     font-size: 0.75rem;
     color: var(--text-secondary);
+  }
+
+  .culture-style-line {
+    color: var(--accent-brass);
+    font-weight: 500;
+  }
+
+  .street-focus {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-size: 0.75rem;
+  }
+
+  .focus-landmark {
+    color: var(--accent-brass);
+    font-weight: 500;
+  }
+
+  .focus-building {
+    color: var(--text-primary);
+  }
+
+  .focus-ward {
+    color: var(--text-secondary);
+  }
+
+  .focus-item + .focus-ward::before {
+    content: '·';
+    margin-right: 0.25rem;
+    color: var(--text-muted);
   }
 
   .wealth-row {

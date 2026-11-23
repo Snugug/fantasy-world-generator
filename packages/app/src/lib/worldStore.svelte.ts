@@ -168,6 +168,7 @@ export class WorldStudioStore {
   private tileRequestQueue: TileCoord[] = [];
   private queuedTileKeys = new Set<string>();
   private inFlightTiles = 0;
+  pendingTileCount = $state(0);
   private static readonly MAX_CONCURRENT_TILE_REQUESTS = 2;
 
   /** requestId of the latest generate/rescale/climate/rotate; older pipeline replies are ignored. */
@@ -279,6 +280,9 @@ export class WorldStudioStore {
         this.pendingInitialCamera.lat,
         this.pendingInitialCamera.zoom,
       );
+    }
+    if (this.summary) {
+      this.renderer.setPlanetRadiusMeters(this.summary.meta.planetRadiusMeters);
     }
     this.syncCameraFromRenderer();
     const early = this.generatedBeforeCanvas;
@@ -585,6 +589,7 @@ export class WorldStudioStore {
     this.tileRequestQueue = [];
     this.queuedTileKeys.clear();
     this.inFlightTiles = 0;
+    this.pendingTileCount = 0;
     this.isGenerating = true;
     this.errorMessage = null;
     this.tileEpoch++;
@@ -604,12 +609,26 @@ export class WorldStudioStore {
     if (this.queuedTileKeys.has(key)) return;
     this.queuedTileKeys.add(key);
     this.tileRequestQueue.push(coord);
+    this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
     this.pumpTileQueue();
   }
 
   private pumpTileQueue(): void {
     if (this.isGenerating) return;
     const targetZ = Math.max(0, Math.floor(this.zoom));
+    if (this.tileRequestQueue.length > 0) {
+      // Prune queued intermediate zooms no longer visible after rapid wheel zoom
+      const kept: TileCoord[] = [];
+      for (const c of this.tileRequestQueue) {
+        if (Math.abs(c.z - targetZ) <= 1) {
+          kept.push(c);
+        } else {
+          this.queuedTileKeys.delete(`${c.z}/${c.x}/${c.y}`);
+          this.renderer?.cancelTile(c);
+        }
+      }
+      this.tileRequestQueue = kept;
+    }
     while (
       this.inFlightTiles < WorldStudioStore.MAX_CONCURRENT_TILE_REQUESTS &&
       this.tileRequestQueue.length > 0
@@ -635,6 +654,7 @@ export class WorldStudioStore {
         coord,
       });
     }
+    this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
   }
 
   selectBuiltInStyle(styleId: string): void {
@@ -834,6 +854,7 @@ export class WorldStudioStore {
 
       if (this.renderer) {
         this.renderer.clearTiles();
+        this.renderer.setPlanetRadiusMeters(msg.summary.meta.planetRadiusMeters);
         this.renderer.uploadGlyphAtlas(msg.summary.glyphAtlas);
 
         const isNonDestructiveReframe =
@@ -882,6 +903,7 @@ export class WorldStudioStore {
         this.renderer.renderFrame(performance.now());
       }
       this.pumpTileQueue();
+      this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
       this.maybeFinishFirstTiles();
       return;
     }

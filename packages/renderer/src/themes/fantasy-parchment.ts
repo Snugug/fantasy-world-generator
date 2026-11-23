@@ -1,3 +1,9 @@
+import {
+  createCityGroundLayer,
+  createCityStreetsLayer,
+  createCityStructureLayers,
+  createCityWaterLayer,
+} from '../city-shaders.js';
 import type { MapStyleSpec } from '../style-spec.js';
 
 export const PARCHMENT_TERRAIN_FRAG = `#version 300 es
@@ -201,6 +207,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       opacity: 0.94,
       fragmentShader: PARCHMENT_TERRAIN_FRAG,
     },
+    createCityGroundLayer(1),
     {
       id: 'lakes',
       source: 'lakes',
@@ -230,6 +237,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
+    createCityWaterLayer(1),
     {
       id: 'borders',
       source: 'borders',
@@ -247,6 +255,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
+    createCityStreetsLayer(1),
     {
       id: 'routes',
       source: 'routes',
@@ -349,15 +358,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
         u_dashPeriod: 0,
       },
     },
-    {
-      id: 'settlements',
-      source: 'settlements',
-      primitive: 'polygon',
-      minZoom: 7,
-      visible: true,
-      opacity: 0.88,
-      uniforms: { u_useCategoryPalette: 0, u_useBiomePalette: 0, u_fillColor: [0.29, 0.2, 0.14, 1.0] },
-    },
+    ...createCityStructureLayers(1),
     {
       id: 'country-labels',
       source: 'country-labels',
@@ -388,6 +389,15 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       visible: true,
       opacity: 1.0,
       uniforms: { u_textColor: [0.16, 0.11, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+    },
+    {
+      id: 'city-micro-labels',
+      source: 'city-micro-labels',
+      primitive: 'symbol',
+      minZoom: 13.5,
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.19, 0.13, 0.08, 0.96], u_haloColor: [0.96, 0.92, 0.82, 0.92] },
     },
   ],
   postProcess: [

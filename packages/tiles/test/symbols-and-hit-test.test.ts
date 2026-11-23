@@ -57,9 +57,10 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     expect(symbols.vertices.length % 10).toBe(0);
     const totalQuads = symbols.indices.length / 6;
     expect(totalQuads).toBe(1 + 'Waterdeep'.length);
-    // Verify surviving quads carry the higher-priority category (4)
+    // Verify surviving quads carry the higher-priority (4), icon category (14), and text category (4)
     expect(symbols.vertices[8]).toBe(4);
-    expect(symbols.vertices[9]).toBe(4);
+    expect(symbols.vertices[9]).toBe(14);
+    expect(symbols.vertices[49]).toBe(4);
   });
 
   it('falls back to the town marker when a feature category is non-numeric', () => {
@@ -191,16 +192,21 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
     expect(payload.terrainField.length).toBeGreaterThan(0);
     expect(Object.keys(payload.polygons).sort()).toEqual([
       'biomes',
+      'city-buildings',
+      'city-ground',
+      'city-water',
       'lakes',
       'landmass',
       'map-ocean',
       'polities',
-      'settlements',
     ]);
     expect(Object.keys(payload.lines).sort()).toEqual([
       'airships',
       'borders',
       'cells',
+      'city-details',
+      'city-streets',
+      'city-walls',
       'coastlines',
       'map-frame',
       'rail-services',
@@ -209,10 +215,18 @@ describe('SDF Glyph Atlas, Collision-Culled Symbols, Spatial Hit-Test & TilePipe
       'routes',
       'teleportation',
     ]);
-    expect(Object.keys(payload.symbols).sort()).toEqual(['city-labels', 'country-labels']);
+    expect(Object.keys(payload.symbols).sort()).toEqual([
+      'city-labels',
+      'city-micro-labels',
+      'country-labels',
+    ]);
     const z8Coord = lonLatToTileXY(targetCity.lon, targetCity.lat, 8);
     const { payload: z8Payload } = pipeline.getTile(z8Coord);
-    expect(Object.keys(z8Payload.symbols).sort()).toEqual(['city-labels', 'country-labels']);
+    expect(Object.keys(z8Payload.symbols).sort()).toEqual([
+      'city-labels',
+      'city-micro-labels',
+      'country-labels',
+    ]);
     expect(z8Payload.symbols['city-labels']!.vertices.length).toBeGreaterThan(0);
     expect(transferables.length).toBeGreaterThan(0);
     // Transferable ArrayBuffers must be non-empty and unique (no duplicate buffers)

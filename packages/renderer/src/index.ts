@@ -3,6 +3,7 @@ export * from './camera.js';
 export * from './tile-cache.js';
 export * from './shader-compiler.js';
 export * from './default-shaders.js';
+export * from './city-shaders.js';
 export * from './themes/fantasy-parchment.js';
 export * from './themes/hypsometric-relief.js';
 export * from './themes/biomes-climate.js';

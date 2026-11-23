@@ -1,5 +1,6 @@
 import type {
   ClimateBandId,
+  Culture,
   Polity,
   Settlement,
   TileCoord,
@@ -49,6 +50,7 @@ export type WorkerRequest =
 export interface WorldSummary {
   meta: WorldMeta;
   polities: Polity[];
+  cultures: Culture[];
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;

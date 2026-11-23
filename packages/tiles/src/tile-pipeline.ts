@@ -1,6 +1,20 @@
 /// <reference path="./vendor-types.d.ts" />
 import geojsonvt from 'geojson-vt';
-import type { TileCoord, WorldState } from '@fantasy-maps/core';
+import {
+  ARCHITECTURAL_LABEL_EXTRA_CHARS,
+  type SettlementGeometryResolver,
+  type TileCoord,
+  type WorldState,
+} from '@fantasy-maps/core';
+import {
+  buildSettlementBBoxIndex,
+  compileCityAdjustedMacroLines,
+  compileCityTileLayers,
+  indexMacroLineCollection,
+  type IndexedMacroLineFeature,
+  type MacroTransitSource,
+  type SettlementBBoxIndex,
+} from './city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from './line-buffer.js';
 import { triangulateVtPolygons, type PolygonGpuBuffers, type VtLikeFeature } from './polygon-buffer.js';
 import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from './sdf-atlas.js';
@@ -16,7 +30,7 @@ export interface CompiledTilePayload {
   symbols: Record<string, SymbolGpuBuffers>;
 }
 
-const POLYGON_SOURCES = ['map-ocean', 'landmass', 'lakes', 'biomes', 'polities', 'settlements'] as const;
+const POLYGON_SOURCES = ['map-ocean', 'landmass', 'lakes', 'biomes', 'polities'] as const;
 const LINE_SOURCES = [
   'coastlines',
   'borders',
@@ -29,34 +43,57 @@ const LINE_SOURCES = [
   'teleportation',
   'map-frame',
 ] as const;
+const MACRO_TRANSIT_SOURCES = new Set<string>([
+  'routes',
+  'rails',
+  'rail-services',
+  'airships',
+  'teleportation',
+]);
 const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
 
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
+  private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
+  private readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly glyphAtlas: SdfGlyphAtlas;
 
-  constructor(private readonly state: WorldState, glyphAtlas?: SdfGlyphAtlas) {
+  constructor(
+    private readonly state: WorldState,
+    glyphAtlas?: SdfGlyphAtlas,
+    private readonly resolveSettlementGeometry?: SettlementGeometryResolver,
+  ) {
     const sources = buildWorldGeoJsonSources(state);
     for (const [name, collection] of Object.entries(sources)) {
       this.vtIndexes.set(
         name,
         geojsonvt(collection, {
-          maxZoom: 16,
+          maxZoom: 20,
           indexMaxZoom: 7,
           indexMaxPoints: 200_000,
           tolerance: 0.25,
           extent: 4096,
-          buffer: name === 'country-labels' || name === 'city-labels' ? 1024 : 128,
+          buffer:
+            name === 'country-labels' || name === 'city-labels' || name === 'rivers' ? 1024 : 128,
           lineMetrics: true,
         }),
       );
+      if (MACRO_TRANSIT_SOURCES.has(name)) {
+        this.macroTransitIndexes.set(
+          name as MacroTransitSource,
+          indexMacroLineCollection(collection),
+        );
+      }
     }
+
+    this.settlementBboxIndex = buildSettlementBBoxIndex(state);
 
     if (glyphAtlas) {
       this.glyphAtlas = glyphAtlas;
     } else {
       const extraChars =
-        state.settlements.map((s) => s.name).join('') +
+        ARCHITECTURAL_LABEL_EXTRA_CHARS +
+        state.settlements.map((s) => s.name + s.wards.map((w) => w.name).join('')).join('') +
         state.polities.map((p) => p.name).join('') +
         state.rivers.map((r) => r.name).join('');
       this.glyphAtlas = buildSdfGlyphAtlas(
@@ -72,21 +109,50 @@ export class TilePipeline {
     const lines: Record<string, LineGpuBuffers> = {};
     const symbols: Record<string, SymbolGpuBuffers> = {};
     const transferables: ArrayBuffer[] = [terrainField.buffer as ArrayBuffer];
+    const seenBuffers = new Set<ArrayBuffer>(transferables);
+
+    const pushBuf = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
+      const vb = buf.vertices.buffer as ArrayBuffer;
+      const ib = buf.indices.buffer as ArrayBuffer;
+      if (buf.vertices.byteLength > 0 && !seenBuffers.has(vb)) {
+        seenBuffers.add(vb);
+        transferables.push(vb);
+      }
+      if (buf.indices.byteLength > 0 && !seenBuffers.has(ib)) {
+        seenBuffers.add(ib);
+        transferables.push(ib);
+      }
+    };
 
     for (const src of POLYGON_SOURCES) {
       const vtTile = this.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
       const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
       polygons[src] = buf;
-      if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);
-      if (buf.indices.byteLength > 0) transferables.push(buf.indices.buffer as ArrayBuffer);
+      pushBuf(buf);
     }
 
     for (const src of LINE_SOURCES) {
-      const vtTile = this.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
-      const buf = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      let adjusted: VtLikeFeature[] | null = null;
+      if (coord.z >= 7 && MACRO_TRANSIT_SOURCES.has(src)) {
+        const indexed = this.macroTransitIndexes.get(src as MacroTransitSource);
+        if (indexed) {
+          adjusted = compileCityAdjustedMacroLines(
+            src as MacroTransitSource,
+            indexed,
+            coord,
+            this.state,
+            this.settlementBboxIndex,
+            this.resolveSettlementGeometry,
+          );
+        }
+      }
+      const features =
+        adjusted ??
+        ((this.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y)?.features ??
+          []) as unknown as VtLikeFeature[]);
+      const buf = extrudeVtLines(features);
       lines[src] = buf;
-      if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);
-      if (buf.indices.byteLength > 0) transferables.push(buf.indices.buffer as ArrayBuffer);
+      pushBuf(buf);
     }
 
     for (const src of SYMBOL_SOURCES) {
@@ -97,8 +163,27 @@ export class TilePipeline {
         coord.z,
       );
       symbols[src] = buf;
-      if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);
-      if (buf.indices.byteLength > 0) transferables.push(buf.indices.buffer as ArrayBuffer);
+      pushBuf(buf);
+    }
+
+    const city = compileCityTileLayers(
+      this.state,
+      coord,
+      this.settlementBboxIndex,
+      this.glyphAtlas,
+      this.resolveSettlementGeometry,
+    );
+    for (const [k, buf] of Object.entries(city.polygons)) {
+      polygons[k] = buf;
+      pushBuf(buf);
+    }
+    for (const [k, buf] of Object.entries(city.lines)) {
+      lines[k] = buf;
+      pushBuf(buf);
+    }
+    for (const [k, buf] of Object.entries(city.symbols)) {
+      symbols[k] = buf;
+      pushBuf(buf);
     }
 
     return {

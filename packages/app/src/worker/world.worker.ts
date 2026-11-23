@@ -1,9 +1,14 @@
-import type { WorldState } from '@fantasy-maps/core';
+import type {
+  RealizedSettlementGeometry,
+  Settlement,
+  WorldState,
+} from '@fantasy-maps/core';
 import {
   generateWorld,
   recomputeWorldClimate,
   rescaleWorldState,
   rotateWorldState,
+  synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
   invalidateWorldTerrainCache,
@@ -11,6 +16,29 @@ import {
   TilePipeline,
 } from '@fantasy-maps/tiles';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
+
+const MAX_CACHED_CITIES = 24;
+const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
+
+function resolveSettlementGeometry(
+  state: WorldState,
+  settlement: Settlement,
+): RealizedSettlementGeometry {
+  if (settlement.realizedGeometry) return settlement.realizedGeometry;
+  const cached = cityGeometryCache.get(settlement.id);
+  if (cached) {
+    cityGeometryCache.delete(settlement.id);
+    cityGeometryCache.set(settlement.id, cached);
+    return cached;
+  }
+  const synthesized = synthesizeSettlementGeometry(state, settlement);
+  cityGeometryCache.set(settlement.id, synthesized);
+  if (cityGeometryCache.size > MAX_CACHED_CITIES) {
+    const oldestKey = cityGeometryCache.keys().next().value as number;
+    cityGeometryCache.delete(oldestKey);
+  }
+  return synthesized;
+}
 
 let currentState: WorldState | null = null;
 let tilePipeline: TilePipeline | null = null;
@@ -63,6 +91,7 @@ function postGenerated(
     summary: {
       meta: state.meta,
       polities: state.polities,
+      cultures: state.cultures,
       settlements: state.settlements,
       riverCount: state.rivers.length,
       routeCount: state.routes.length,
@@ -77,6 +106,7 @@ function postGenerated(
  * spatial index (the last step builds them) and drop any built for an older world.
  */
 function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
+  cityGeometryCache.clear();
   tilePipeline = null;
   spatialIndex = null;
   const response: WorkerResponse = { type: 'replayed', requestId, mode };
@@ -92,16 +122,26 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === 'generate') {
+      cityGeometryCache.clear();
       const state = generateWithProgress(msg.requestId, { worldSeed: msg.worldSeed, ...msg.params });
       currentState = state;
       if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
-      tilePipeline = timed(msg.requestId, 'tile-pipeline', () => new TilePipeline(state));
-      spatialIndex = timed(msg.requestId, 'spatial-index', () => new SpatialQueryEngine(state));
+      tilePipeline = timed(
+        msg.requestId,
+        'tile-pipeline',
+        () => new TilePipeline(state, undefined, resolveSettlementGeometry),
+      );
+      spatialIndex = timed(
+        msg.requestId,
+        'spatial-index',
+        () => new SpatialQueryEngine(state, resolveSettlementGeometry),
+      );
       postGenerated(msg.requestId, 'generate', currentState, tilePipeline);
       return;
     }
 
     if (msg.type === 'rescale' || msg.type === 'recomputeClimate' || msg.type === 'rotate') {
+      cityGeometryCache.clear();
       if (!currentState) {
         if (msg.type === 'rescale') {
           currentState = generateWorld({ worldSeed: 2026, mapWidthKm: msg.mapWidthKm });
@@ -117,8 +157,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
             rotationQuarterTurns: msg.quarterTurnsCw ?? 1,
           });
         }
-        tilePipeline = new TilePipeline(currentState);
-        spatialIndex = new SpatialQueryEngine(currentState);
+        tilePipeline = new TilePipeline(currentState, undefined, resolveSettlementGeometry);
+        spatialIndex = new SpatialQueryEngine(currentState, resolveSettlementGeometry);
         postGenerated(msg.requestId, msg.type, currentState, tilePipeline);
         return;
       }
@@ -143,9 +183,13 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       tilePipeline = timed(
         msg.requestId,
         'tile-pipeline',
-        () => new TilePipeline(state, reusableAtlas),
+        () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry),
       );
-      spatialIndex = timed(msg.requestId, 'spatial-index', () => new SpatialQueryEngine(state));
+      spatialIndex = timed(
+        msg.requestId,
+        'spatial-index',
+        () => new SpatialQueryEngine(state, resolveSettlementGeometry),
+      );
       postGenerated(msg.requestId, msg.type, currentState, tilePipeline);
       return;
     }
