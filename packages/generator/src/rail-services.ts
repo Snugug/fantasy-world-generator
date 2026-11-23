@@ -569,7 +569,8 @@ export function deriveRailServices(
       const onto = legsAt
         .get(v)!
         .map((l) => l.s)
-        .filter((f) => f !== e && !line.stretches.includes(f) && runsOn(v, e, f))
+        // A branch joining a line turns at most a right angle as the eye reads it, not only 3 km out.
+        .filter((f) => f !== e && !line.stretches.includes(f) && runsOn(v, e, f) && turnDeg(v, e, f) <= BRANCH_JOIN_MAX_TURN_DEG)
         .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)[0];
       if (onto === undefined) continue;
       const ext: Line = side === 1 ? { stations: [...line.stations], stretches: [...line.stretches] } : { stations: [...line.stations].reverse(), stretches: [...line.stretches].reverse() };
@@ -621,7 +622,9 @@ export function deriveRailServices(
       const onto = legsAt
         .get(v)!
         .map((l) => l.s)
-        .filter((f) => f !== e && !line.stretches.includes(f) && !isChord(f) && runsOn(v, e, f))
+        // On the drawn track and on the line's heading some way out (owner, 2026-11-23: the Anost line
+        // ran on round Tanost and Traugsburg in a U, 99° and 64° as the eye reads them).
+        .filter((f) => f !== e && !line.stretches.includes(f) && !isChord(f) && runsOn(v, e, f) && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG)
         .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)[0];
       if (onto === undefined) continue;
       const addS: number[] = [];

@@ -110,6 +110,8 @@ const LINE_CARRY_ON_DEG = 45;
 const COS_LINE_CARRY_ON = detCos(LINE_CARRY_ON_DEG * DEG_TO_RAD);
 /** How much longer than the branch it replaces a branch laid again may be (see the jogging branches). */
 const BRANCH_REATTACH_SHARE = 2;
+/** Most a seat's rail journey to its capital over its own country's stations may be, times the straight line (see the home lines). */
+const HOME_DETOUR = 1.5;
 /** The curve cost reaches at this turn through a station what it reaches at 60° in open country. */
 const STATION_CURVE_REFERENCE_RAD = RAILWAY_ENGINEERING_RULES.stationCurveReferenceDeg * DEG_TO_RAD;
 
@@ -5289,6 +5291,151 @@ function planEngineeredRailRoutes(
     } else railGraph.headOn.delete(c.cellId);
   }
 
+  /**
+   * Ways the network of `paths` leaves stations `at` badly off by rail: a station near one of them
+   * far round by rail (the near and far limits), or one of them ending pointed at a station it is
+   * far round from (a line stopping short). A branch moves only where it adds none of these.
+   */
+  const roundabout = (paths: ReadonlyArray<ReadonlyArray<number>>, at: ReadonlyArray<number>): Set<string> => {
+    const adj = new Map<number, Array<[number, number, number]>>();
+    const firstOut = new Map<string, number>();
+    for (const p of paths) {
+      for (const seg of splitAtStations(p)) {
+        const u = seg[0]!;
+        const v = seg[seg.length - 1]!;
+        if (u === v) continue;
+        const m = pathMeters(seg);
+        (adj.get(u) ?? adj.set(u, []).get(u)!).push([v, m, seg[seg.length - 2]!]);
+        (adj.get(v) ?? adj.set(v, []).get(v)!).push([u, m, seg[1]!]);
+        firstOut.set(`${u}>${v}`, seg[1]!);
+        firstOut.set(`${v}>${u}`, seg[seg.length - 2]!);
+      }
+    }
+    const out = new Set<string>();
+    const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+    // Where a journey may turn back: a capital or a major place (passengers change there).
+    const turns = (u: number): boolean => {
+      const st = settlementByCell.get(u)!;
+      return st.administrativeTier === 'capital' || (st.population >= RULES.majorPopulation && (st.administrativeTier === 'provincial' || waterPortIds.has(st.id)));
+    };
+    for (const c of at) {
+      // Journeys without reversing: a state is a station and the cell the train came in by.
+      const by = new Map<number, number>([[c, 0]]);
+      const seen = new Map<string, number>();
+      const heap = new MinHeap();
+      const states: Array<[number, number, number]> = [];
+      const push = (u: number, inCell: number, m: number): void => {
+        const key = `${u}:${inCell}`;
+        if ((seen.get(key) ?? Infinity) <= m) return;
+        seen.set(key, m);
+        states.push([u, inCell, m]);
+        heap.push(states.length - 1, m);
+        if (m < (by.get(u) ?? Infinity)) by.set(u, m);
+      };
+      for (const [v, m, inV] of adj.get(c) ?? []) push(v, inV, m);
+      while (heap.size > 0) {
+        const [u, inCell, mu] = states[heap.pop()!.id]!;
+        if (seen.get(`${u}:${inCell}`)! < mu || mu > RULES.farKm * 1000 * RULES.farDetour) continue;
+        const back = dirOf(u, inCell);
+        for (const [v, m, inV] of adj.get(u) ?? []) {
+          const first = firstOut.get(`${u}>${v}`)!;
+          if (first === inCell) continue;
+          if (!turns(u) && dot(back, dirOf(u, first)) > 0) continue;
+          push(v, inV, mu + m);
+        }
+      }
+      const me = settlementByCell.get(c)!;
+      const tracks = adj.get(c) ?? [];
+      const ahead = tracks.length === 1 ? dirOf(tracks[0]![2], c) : null;
+      // Only journeys between places a line calls at (a seat, or a town of callPopulation or more).
+      if (!isCallingPlace(me)) continue;
+      for (const o of adj.keys()) {
+        if (o === c || !isCallingPlace(settlementByCell.get(o)!)) continue;
+        const d = dist(me, settlementByCell.get(o)!);
+        if (d >= RULES.farKm * 1000) continue;
+        // A pair no train links without reversing is not a journey one makes round.
+        const m = by.get(o);
+        if (m === undefined) continue;
+        if ((d < RULES.neighbourKm * 1000 && m > RULES.neighbourDetour * d) || m > RULES.farDetour * d) {
+          out.add(`${Math.min(c, o)}~${Math.max(c, o)}`);
+          if (ahead && dot(ahead, dirOf(c, o)) >= coneCos) out.add(`${c}>${o}`);
+        }
+      }
+    }
+    return out;
+  };
+  /** Home lines laid below: laid to join a seat at home, they are not taken up as the end of a sharp meeting. */
+  const homeLines = new Set<(typeof linePaths)[number]>();
+  // ---- Home lines (owner, 2026-11-23: Yanovgorskol reached its own country's network only through
+  // Dahliabloom or round the coast; it should run through Ryasladogdal to Ugano). A seat's journey
+  // to its capital over its own country's stations is at most HOME_DETOUR times the straight line;
+  // where it is more, a line is laid from the seat to the station of its country, joined to the
+  // capital that way, that makes that journey shortest.
+  {
+    /** Metres by rail from `from` over stations of polity `pol` only. */
+    const homeMeters = (from: number, pol: number): Map<number, number> => {
+      const by = new Map<number, number>([[from, 0]]);
+      const heap = new MinHeap();
+      heap.push(from, 0);
+      while (heap.size > 0) {
+        const { id: u } = heap.pop()!;
+        const mu = by.get(u)!;
+        for (const v of joinedStations(u)) {
+          if (settlementById.get(v)!.polityId !== pol) continue;
+          const m = mu + pathMeters(chainByPair.get(pairKeyOf(u, v))!);
+          if (m < (by.get(v) ?? Infinity)) {
+            by.set(v, m);
+            heap.push(v, m);
+          }
+        }
+      }
+      return by;
+    };
+    for (const cap of capitals.slice().sort((a, b) => a.id - b.id)) {
+      if (!stations.has(cap.id)) continue;
+      const land = landComp[cap.cellId]!;
+      const seats = stationable
+        .filter((x) => x !== cap && x.polityId === cap.polityId && isSeat(x) && stations.has(x.id) && landComp[x.cellId] === land)
+        .sort((a, b) => b.population - a.population || a.id - b.id);
+      for (const seat of seats) {
+        const fromCap = homeMeters(cap.id, cap.polityId);
+        const straight = dist(seat, cap);
+        if ((fromCap.get(seat.id) ?? Infinity) <= HOME_DETOUR * straight) continue;
+        // A line carrying straight on from a track the seat has (within LINE_CARRY_ON_DEG) first.
+        const bearingTo = (t: Settlement): [number, number] => unitVec((t.lon - seat.lon) * Math.cos(seat.lat * DEG_TO_RAD), t.lat - seat.lat);
+        const straightOn = (t: Settlement): boolean =>
+          joinedStations(seat.id).some((o) => -dot(bearingTo(settlementById.get(o)!), bearingTo(t)) >= COS_LINE_CARRY_ON);
+        // Stations of its country joined to the capital at home, best total journey first.
+        const options = [...fromCap.keys()]
+          .filter((id) => id !== seat.id)
+          .map((id) => settlementById.get(id)!)
+          .filter((x) => dist(seat, x) <= RULES.maxLineKm * 1000)
+          .sort((x, y) => Number(!straightOn(x)) - Number(!straightOn(y)) || dist(seat, x) + fromCap.get(x.id)! - (dist(seat, y) + fromCap.get(y.id)!) || x.id - y.id)
+          .slice(0, RULES.joinTries);
+        for (const st of options) {
+          if (dist(seat, st) + fromCap.get(st.id)! > HOME_DETOUR * straight) continue;
+          // Its own line: clear of the other stations (it may call at places without rail on the way).
+          const clear = [...stations].filter((id) => id !== seat.id && id !== st.id);
+          let r = routeLine([seat, st], gapCorridor(seat, st), { clear });
+          if (!r.path) r = routeLine([seat, st], null, { clear });
+          if (!r.path) continue;
+          // A home line calls only at places of its own country.
+          if (stopsOn(r.path).some((x) => x.polityId !== cap.polityId)) continue;
+          if (rulesHold(r.path)) continue;
+          // Nor may it make any journey between places a line calls at far round by rail that was not.
+          const pinned = existingPinnedRailRoutes.map((x) => Array.from(x.cellPath));
+          const all = [...stations].map((id) => settlementById.get(id)!.cellId);
+          const before = roundabout([...pinned, ...linePaths.map((l) => l.path)], all);
+          const after = roundabout([...pinned, ...linePaths.map((l) => l.path), r.path], all);
+          if ([...after].some((k) => !before.has(k))) continue;
+          layLine(r.path, 'main');
+          homeLines.add(linePaths[linePaths.length - 1]!);
+          break;
+        }
+      }
+    }
+  }
+
   // ---- Run on: a line ending pointed (within stopShortConeDeg) at a station under farKm ahead that
   // it does not reach runs on to it, straight, where the extension keeps every rule (owner,
   // 2026-11-19: Jingxianyuji–Bixian ended pointed at Tianming, 87 km on; the straight run, with its
@@ -5371,6 +5518,7 @@ function planEngineeredRailRoutes(
       for (let p = 0; p < list.length && !done; p++) {
         for (let q = 0; q < list.length && !done; q++) {
           if (p === q || list[p]!.line === list[q]!.line) continue;
+          if (homeLines.has(linePaths[list[p]!.line]!)) continue;
           const A = list[p]!.prev;
           const C = list[q]!.prev;
           // A turn no train carries on through (over the through-running limit).
@@ -5549,79 +5697,6 @@ function planEngineeredRailRoutes(
     const carriesOn = (at: number, to: number, others: Iterable<number>): boolean => {
       for (const o of others) if (o !== to && -dot(bearing(at, o), bearing(at, to)) >= COS_LINE_CARRY_ON) return true;
       return false;
-    };
-    /**
-     * Ways the network of `paths` leaves stations `at` badly off by rail: a station near one of them
-     * far round by rail (the near and far limits), or one of them ending pointed at a station it is
-     * far round from (a line stopping short). A branch moves only where it adds none of these.
-     */
-    const roundabout = (paths: ReadonlyArray<ReadonlyArray<number>>, at: ReadonlyArray<number>): Set<string> => {
-      const adj = new Map<number, Array<[number, number, number]>>();
-      const firstOut = new Map<string, number>();
-      for (const p of paths) {
-        for (const seg of splitAtStations(p)) {
-          const u = seg[0]!;
-          const v = seg[seg.length - 1]!;
-          if (u === v) continue;
-          const m = pathMeters(seg);
-          (adj.get(u) ?? adj.set(u, []).get(u)!).push([v, m, seg[seg.length - 2]!]);
-          (adj.get(v) ?? adj.set(v, []).get(v)!).push([u, m, seg[1]!]);
-          firstOut.set(`${u}>${v}`, seg[1]!);
-          firstOut.set(`${v}>${u}`, seg[seg.length - 2]!);
-        }
-      }
-      const out = new Set<string>();
-      const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
-      // Where a journey may turn back: a capital or a major place (passengers change there).
-      const turns = (u: number): boolean => {
-        const st = settlementByCell.get(u)!;
-        return st.administrativeTier === 'capital' || (st.population >= RULES.majorPopulation && (st.administrativeTier === 'provincial' || waterPortIds.has(st.id)));
-      };
-      for (const c of at) {
-        // Journeys without reversing: a state is a station and the cell the train came in by.
-        const by = new Map<number, number>([[c, 0]]);
-        const seen = new Map<string, number>();
-        const heap = new MinHeap();
-        const states: Array<[number, number, number]> = [];
-        const push = (u: number, inCell: number, m: number): void => {
-          const key = `${u}:${inCell}`;
-          if ((seen.get(key) ?? Infinity) <= m) return;
-          seen.set(key, m);
-          states.push([u, inCell, m]);
-          heap.push(states.length - 1, m);
-          if (m < (by.get(u) ?? Infinity)) by.set(u, m);
-        };
-        for (const [v, m, inV] of adj.get(c) ?? []) push(v, inV, m);
-        while (heap.size > 0) {
-          const [u, inCell, mu] = states[heap.pop()!.id]!;
-          if (seen.get(`${u}:${inCell}`)! < mu || mu > RULES.farKm * 1000 * RULES.farDetour) continue;
-          const back = dirOf(u, inCell);
-          for (const [v, m, inV] of adj.get(u) ?? []) {
-            const first = firstOut.get(`${u}>${v}`)!;
-            if (first === inCell) continue;
-            if (!turns(u) && dot(back, dirOf(u, first)) > 0) continue;
-            push(v, inV, mu + m);
-          }
-        }
-        const me = settlementByCell.get(c)!;
-        const tracks = adj.get(c) ?? [];
-        const ahead = tracks.length === 1 ? dirOf(tracks[0]![2], c) : null;
-        // Only journeys between places a line calls at (a seat, or a town of callPopulation or more).
-        if (!isCallingPlace(me)) continue;
-        for (const o of adj.keys()) {
-          if (o === c || !isCallingPlace(settlementByCell.get(o)!)) continue;
-          const d = dist(me, settlementByCell.get(o)!);
-          if (d >= RULES.farKm * 1000) continue;
-          // A pair no train links without reversing is not a journey one makes round.
-          const m = by.get(o);
-          if (m === undefined) continue;
-          if ((d < RULES.neighbourKm * 1000 && m > RULES.neighbourDetour * d) || m > RULES.farDetour * d) {
-            out.add(`${Math.min(c, o)}~${Math.max(c, o)}`);
-            if (ahead && dot(ahead, dirOf(c, o)) >= coneCos) out.add(`${c}>${o}`);
-          }
-        }
-      }
-      return out;
     };
     const tried = new Set<number>();
     for (let round = 0; round < 64; round++) {

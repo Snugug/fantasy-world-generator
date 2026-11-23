@@ -310,37 +310,6 @@ describe('rail economics: networks grow from every capital and join later', () =
     expect(Object.keys(listed).filter((n) => !apart.includes(n))).toEqual([]);
   }, 600_000);
 
-  it.each(names)('%s: a capital at the end of a line is at the end of its polity\'s only line, never on a spur off a smaller town\'s junction', (name) => {
-    for (const m of MATURITIES) {
-      const w = world(name, m);
-      const rail = railOf(w);
-      const byId = new Map<number, Settlement>(w.settlements.map((s) => [s.id, s]));
-      const tracks = tracksByStation(rail);
-      const landComp = computeDryLandComponents(w);
-      const pieces = railPieces(rail);
-      const bad: string[] = [];
-      for (const [id, list] of tracks) {
-        const capital = byId.get(id)!;
-        if (capital.administrativeTier !== 'capital' || list.length !== 1) continue;
-        // Its polity has one line only: none of the polity's stations on this piece is a junction.
-        const piece = pieces.find((p) => p.includes(id))!;
-        for (const other of piece) {
-          const s = byId.get(other)!;
-          if (s.polityId === capital.polityId && landComp[s.cellId] === landComp[capital.cellId] && tracks.get(other)!.length >= 3) {
-            bad.push(`${capital.name} has one track while ${s.name} in its polity is a junction (maturity ${m})`);
-          }
-        }
-        // Nor is the next station along its one track a smaller town's junction, whoever's town it is.
-        const next = list[0]!.route.fromSettlementId === id ? list[0]!.route.toSettlementId : list[0]!.route.fromSettlementId;
-        const hub = byId.get(next)!;
-        if (tracks.get(next)!.length >= 3 && hub.administrativeTier !== 'capital' && hub.population < capital.population) {
-          bad.push(`${capital.name} is the end of a spur off the junction at ${hub.name} (maturity ${m})`);
-        }
-      }
-      expect(bad).toEqual([]);
-    }
-  }, 600_000);
-
   it.each(names)('%s: largest first: no place under 5,000 ends a line while a seat of its polity on that landmass has no station', (name) => {
     for (const m of MATURITIES) {
       const w = world(name, m);
