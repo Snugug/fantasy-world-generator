@@ -75,6 +75,9 @@ export function junctionTriangleChords(
       const index = (k: number): number => (fwd ? k : n - 1 - k);
       const cos = Math.cos((s.lat * Math.PI) / 180);
       const R = state.meta.planetRadiusMeters / 1000;
+      // Measured from where the track meets the station (the line may run through the town off its centre).
+      const lon0 = r.coordinates[2 * index(0)]!;
+      const lat0 = r.coordinates[2 * index(0) + 1]!;
       const ll: Array<[number, number]> = [];
       const km: Array<[number, number]> = [];
       const along: number[] = [];
@@ -83,7 +86,7 @@ export function junctionTriangleChords(
         const lon = r.coordinates[2 * i]!;
         const lat = r.coordinates[2 * i + 1]!;
         ll.push([lon, lat]);
-        km.push([(((lon - s.lon) * Math.PI) / 180) * R * cos, (((lat - s.lat) * Math.PI) / 180) * R]);
+        km.push([(((lon - lon0) * Math.PI) / 180) * R * cos, (((lat - lat0) * Math.PI) / 180) * R]);
         along.push(k === 0 ? 0 : along[k - 1]! + Math.hypot(km[k]![0] - km[k - 1]![0], km[k]![1] - km[k - 1]![1]));
       }
       const far = st === r.fromSettlementId ? r.toSettlementId : r.fromSettlementId;
@@ -134,7 +137,8 @@ export function junctionTriangleChords(
     const s = byId.get(station)!;
     const cos = Math.cos((s.lat * Math.PI) / 180);
     const R = state.meta.planetRadiusMeters / 1000;
-    const toLonLat = (p: [number, number]): [number, number] => [s.lon + (p[0] / (R * cos)) * (180 / Math.PI), s.lat + (p[1] / R) * (180 / Math.PI)];
+    const [olon, olat] = legs[0]!.ll[0]!;
+    const toLonLat = (p: [number, number]): [number, number] => [olon + (p[0] / (R * cos)) * (180 / Math.PI), olat + (p[1] / R) * (180 / Math.PI)];
     // The lines' meeting as the map shows it: the bearings to the stations at their far ends (the
     // track near a station can leave along the station's axis and swing round further out).
     const bearing = (leg: Leg): [number, number] => {

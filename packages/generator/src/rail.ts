@@ -1731,6 +1731,11 @@ export function generateEngineeredRailRoutes(
   return out;
 }
 
+/** How far a through station may sit from its town's centre, as a share of the town's radius. */
+const STATION_OFF_CENTRE_SHARE = 0.6;
+/** How many cells out each track's way is read for the line through a station. */
+const STATION_SIGHT_CELLS = 2;
+
 /** A spur's first step off its junction, and the town it led to. */
 interface SpurStep {
   end: number;
@@ -4073,14 +4078,14 @@ function planEngineeredRailRoutes(
     }
     return '';
   };
-  const rulesHold = (path: ReadonlyArray<number>): string => {
+  const rulesHold = (path: ReadonlyArray<number>, crowding = true): string => {
     stopsShort = null;
     farApart = null;
     const back = runsThrough(path);
     if (back) return back;
     if (ringClosedBy(path) < RULES.minRingKm * 1000) return 'closes a short ring';
     if (!sideBySideOk(path)) return neighboursWhy;
-    if (!densityOk(path)) return neighboursWhy;
+    if (crowding && !densityOk(path)) return neighboursWhy;
     if (!throughRunningOk(path)) return neighboursWhy;
     return '';
   };
@@ -5421,7 +5426,8 @@ function planEngineeredRailRoutes(
           if (!r.path) continue;
           // A home line calls only at places of its own country.
           if (stopsOn(r.path).some((x) => x.polityId !== cap.polityId)) continue;
-          if (rulesHold(r.path)) continue;
+          // A seat's one way home is not track beside other track: the crowding limit does not hold it back.
+          if (rulesHold(r.path, false)) continue;
           // Nor may it make any journey between places a line calls at far round by rail that was not.
           const pinned = existingPinnedRailRoutes.map((x) => Array.from(x.cellPath));
           const all = [...stations].map((id) => settlementById.get(id)!.cellId);
@@ -6245,6 +6251,57 @@ function emitStationToStationRoutes(
     const len = Math.sqrt(dx * dx + dy * dy);
     return len > 0 ? [dx / len, dy / len] : [1, 0];
   };
+  // A line runs through a town where it runs straightest, not through its exact centre (owner,
+  // 2026-11-23: "instead of trying to get the trains to pass through the exact center of a city, just
+  // make sure they pass through the bounds of the city in a logical place"). At a station two of whose
+  // tracks leave by opposite ends (a station with just those two), the station point is the point of the straight chord between those
+  // tracks STATION_SIGHT_CELLS cells out nearest the town's centre, at most STATION_OFF_CENTRE_SHARE of
+  // the town's radius from it (the radius the city layout gives a town of its population). Every
+  // stretch there is laid from that point, so the tracks still meet. Ends of lines and stations on
+  // pinned track keep the centre.
+  const stationPoint = new Map<number, [number, number]>();
+  {
+    const pinnedAt = new Set<number>();
+    for (const r of existingPinnedRailRoutes) for (const c of r.cellPath) if (settlementByCell.has(c)) pinnedAt.add(c);
+    const ways = new Map<number, Array<{ first: number; sight: number }>>();
+    for (const ch of chains) {
+      const k = Math.min(STATION_SIGHT_CELLS, ch.cells.length - 1);
+      (ways.get(ch.u) ?? ways.set(ch.u, []).get(ch.u)!).push({ first: ch.cells[1]!, sight: ch.cells[k]! });
+      (ways.get(ch.v) ?? ways.set(ch.v, []).get(ch.v)!).push({ first: ch.cells[ch.cells.length - 2]!, sight: ch.cells[ch.cells.length - 1 - k]! });
+    }
+    for (const [station, list] of ways) {
+      if (list.length !== 2 || pinnedAt.has(station) || !railGraph.stationAxis.has(station)) continue;
+      const st = settlementByCell.get(station)!;
+      const cl = detCos((st.lat * Math.PI) / 180);
+      const m = (Math.PI / 180) * meta.planetRadiusMeters;
+      const xy = (c: number): [number, number] => [(mesh.cellLon[c]! - st.lon) * cl * m, (mesh.cellLat[c]! - st.lat) * m];
+      let best: [number, number, number, number] | null = null;
+      let bestCos = Infinity;
+      for (let i = 0; i < list.length; i++)
+        for (let j = i + 1; j < list.length; j++) {
+          const a = list[i]!;
+          const b = list[j]!;
+          if (sideOfStart(station, a.first) === sideOfStart(station, b.first)) continue;
+          const [ax, ay] = xy(a.sight);
+          const [bx, by] = xy(b.sight);
+          const c = (ax * bx + ay * by) / Math.max(1e-9, Math.hypot(ax, ay) * Math.hypot(bx, by));
+          if (c < bestCos) (bestCos = c), (best = [ax, ay, bx, by]);
+        }
+      if (!best || bestCos > -detCos((THROUGH_RUNNING_MAX_TURN_DEG * Math.PI) / 180)) continue;
+      const [ax, ay, bx, by] = best;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
+      let px = ax + t * dx;
+      let py = ay + t * dy;
+      const townR = Math.max(160, Math.sqrt(((Math.max(500, st.population) / 3_200) * 1_000_000) / Math.PI));
+      const off = Math.hypot(px, py);
+      const maxOff = STATION_OFF_CENTRE_SHARE * townR;
+      if (off < 1) continue;
+      if (off > maxOff) (px *= maxOff / off), (py *= maxOff / off);
+      stationPoint.set(station, [st.lon + px / (cl * m), st.lat + py / m]);
+    }
+  }
   const emittedPairs = new Set<string>();
   for (const r of existingPinnedRailRoutes) {
     emittedPairs.add(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
@@ -6434,8 +6491,8 @@ function emitStationToStationRoutes(
             state,
             layRules,
             ch.cells.slice(h ? pre : 0, t ? suf + 1 : ch.cells.length),
-            h ? h.at : [sU.lon, sU.lat],
-            t ? t.at : [sV.lon, sV.lat],
+            h ? h.at : (stationPoint.get(ch.u) ?? [sU.lon, sU.lat]),
+            t ? t.at : (stationPoint.get(ch.v) ?? [sV.lon, sV.lat]),
             h ? h.dir : atU ? lonLatDirOf(ch.u, atU) : null,
             t ? t.dir : atV ? lonLatDirOf(ch.v, atV) : null,
             { start: !!h, end: !!t, ...(throatMeters > 0 ? { throatMeters } : {}) },
