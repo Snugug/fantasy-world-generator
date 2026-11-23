@@ -105,6 +105,11 @@ const NEW_TRACK_HEURISTIC_SCALE = 0.39;
  */
 const NEW_ONLY_HEURISTIC_SCALE = 0.8;
 const COS_SIDE_BY_SIDE = detCos(RAILWAY_ENGINEERING_RULES.sideBySideDeg * DEG_TO_RAD);
+/** Most a line may turn carrying straight on from another track at a station. */
+const LINE_CARRY_ON_DEG = 45;
+const COS_LINE_CARRY_ON = detCos(LINE_CARRY_ON_DEG * DEG_TO_RAD);
+/** How much longer than the branch it replaces a branch laid again may be (see the jogging branches). */
+const BRANCH_REATTACH_SHARE = 2;
 /** The curve cost reaches at this turn through a station what it reaches at 60° in open country. */
 const STATION_CURVE_REFERENCE_RAD = RAILWAY_ENGINEERING_RULES.stationCurveReferenceDeg * DEG_TO_RAD;
 
@@ -2004,7 +2009,7 @@ function planEngineeredRailRoutes(
     tunnelCostPerMeter: (c) => tunnelCostFactor(groundFactor(c, c), tunnellerPolities.has(cells.polityId[c]!)),
   };
   const railScratch = createRailSearchScratch(mesh.cellNeighborIds.length);
-  const railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
+  let railGraph = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
   const landComp = computeDryLandComponents(state);
   const dist = (a: Settlement, b: Settlement): number => haversineMeters(a.lon, a.lat, b.lon, b.lat, R);
 
@@ -3483,7 +3488,7 @@ function planEngineeredRailRoutes(
   const routeLine = (
     stopsIn: ReadonlyArray<Settlement>,
     band: Uint8Array | null,
-    opts: { endGoals?: ReadonlyMap<number, number>; fixed?: ReadonlySet<number> } = {},
+    opts: { endGoals?: ReadonlyMap<number, number>; fixed?: ReadonlySet<number>; clear?: ReadonlyArray<number> } = {},
   ): { path: number[]; why: string } | { path: null; why: string } => {
     const land = landComp[stopsIn[0]!.cellId]!;
     let stops = stopsIn.slice();
@@ -3491,7 +3496,8 @@ function planEngineeredRailRoutes(
     fixed.add(stops[0]!.id);
     if (!opts.endGoals) fixed.add(stops[stops.length - 1]!.id);
     const forbid = new Uint8Array(mesh.cellCount);
-    const cleared = new Set<number>();
+    const cleared = new Set<number>(opts.clear ?? []);
+    for (const id of cleared) for (const c of clearanceOf(settlementById.get(id)!)) forbid[c] = 1;
     const legFailures = new Map<number, number>();
     /** Legs found winding, by station pair: searched again kept to the ellipse a straight-enough stretch fits in. */
     const ellipse = new Map<string, Uint8Array>();
@@ -4362,7 +4368,7 @@ function planEngineeredRailRoutes(
     return false;
   };
   let sqGen = 0;
-  const squareEnds = (path: ReadonlyArray<number>, g: PlanarRailGraphState): number[] => {
+  const squareEnds = (path: ReadonlyArray<number>, g: PlanarRailGraphState, runOn = true): number[] => {
     const cosSq = detCos(SQUARE_DEG * DEG_TO_RAD);
     const land = landComp[path[0]!]!;
     const segs = splitAtStations(path);
@@ -4642,7 +4648,7 @@ function planEngineeredRailRoutes(
       }
       // A line that starts here may instead start at the far end of one of the station's tracks (the end
       // of a line), run in on it towards here and leave it at a junction before reaching the station.
-      if (si === 0 && a === path[0]) {
+      if (runOn && si === 0 && a === path[0]) {
         for (const t of [...(g.nodeNeighbors.get(a) ?? [])].sort((x, y) => x - y)) {
           const run = runToEnd(a, t);
           if (!run) continue;
@@ -4702,7 +4708,7 @@ function planEngineeredRailRoutes(
       // of a line rather than turning back into this one (owner, 2026-11-22: the Abilley line "running up
       // to, and stopping at, Jing ... stopping at the end of a line, less overlap, feels more straight").
       const meters = (p: ReadonlyArray<number>): number => p.reduce((m, c, k) => (k === 0 ? 0 : m + cellMeters(p[k - 1]!, c)), 0);
-      if (si === segs.length - 1 && b === path[path.length - 1]) {
+      if (runOn && si === segs.length - 1 && b === path[path.length - 1]) {
         for (const t of [...(g.nodeNeighbors.get(b) ?? [])].sort((x, y) => x - y)) {
           const run = runToEnd(b, t);
           if (!run) continue;
@@ -5510,6 +5516,203 @@ function planEngineeredRailRoutes(
     }
   }
 
+  /** Branches laid again below: they keep the station they were laid to (see squareEnds' runOn). */
+  const reattached = new Set<(typeof linePaths)[number]>();
+  // ---- Branches that jog: a dead-end stretch hung off a station with two tracks, at an angle that
+  // carries straight on from neither, makes the line jog through that station. Such a branch is
+  // laid again from its dead end to a station near it where it does carry straight on, within
+  // BRANCH_REATTACH_SHARE times its length, and taken off the station it jogged through (owner,
+  // 2026-11-23: Grov joins Ugano, not Kremenezhere; Kremenezhere joins Ugano, not Izbov). Every
+  // station keeps its rail: a branch moves only where its new way is found.
+  {
+    /** Station cells joined by one stretch, from the lines and the pinned routes as they stand. */
+    const stretchesNow = (): Map<number, Set<number>> => {
+      const nb = new Map<number, Set<number>>();
+      const add = (p: ReadonlyArray<number>): void => {
+        const st = p.filter((c) => settlementCells.has(c));
+        for (let k = 1; k < st.length; k++) {
+          if (st[k] === st[k - 1]) continue;
+          (nb.get(st[k - 1]!) ?? nb.set(st[k - 1]!, new Set()).get(st[k - 1]!)!).add(st[k]!);
+          (nb.get(st[k]!) ?? nb.set(st[k]!, new Set()).get(st[k]!)!).add(st[k - 1]!);
+        }
+      };
+      for (const r of existingPinnedRailRoutes) add(Array.from(r.cellPath));
+      for (const l of linePaths) add(l.path);
+      return nb;
+    };
+    const bearing = (from: number, to: number): [number, number] => {
+      const a = settlementByCell.get(from)!;
+      const b = settlementByCell.get(to)!;
+      return unitVec((b.lon - a.lon) * Math.cos(a.lat * DEG_TO_RAD), b.lat - a.lat);
+    };
+    /** Whether a track from `at` towards `to` carries straight on from one of `others` there. */
+    const carriesOn = (at: number, to: number, others: Iterable<number>): boolean => {
+      for (const o of others) if (o !== to && -dot(bearing(at, o), bearing(at, to)) >= COS_LINE_CARRY_ON) return true;
+      return false;
+    };
+    /**
+     * Ways the network of `paths` leaves stations `at` badly off by rail: a station near one of them
+     * far round by rail (the near and far limits), or one of them ending pointed at a station it is
+     * far round from (a line stopping short). A branch moves only where it adds none of these.
+     */
+    const roundabout = (paths: ReadonlyArray<ReadonlyArray<number>>, at: ReadonlyArray<number>): Set<string> => {
+      const adj = new Map<number, Array<[number, number, number]>>();
+      const firstOut = new Map<string, number>();
+      for (const p of paths) {
+        for (const seg of splitAtStations(p)) {
+          const u = seg[0]!;
+          const v = seg[seg.length - 1]!;
+          if (u === v) continue;
+          const m = pathMeters(seg);
+          (adj.get(u) ?? adj.set(u, []).get(u)!).push([v, m, seg[seg.length - 2]!]);
+          (adj.get(v) ?? adj.set(v, []).get(v)!).push([u, m, seg[1]!]);
+          firstOut.set(`${u}>${v}`, seg[1]!);
+          firstOut.set(`${v}>${u}`, seg[seg.length - 2]!);
+        }
+      }
+      const out = new Set<string>();
+      const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+      // Where a journey may turn back: a capital or a major place (passengers change there).
+      const turns = (u: number): boolean => {
+        const st = settlementByCell.get(u)!;
+        return st.administrativeTier === 'capital' || (st.population >= RULES.majorPopulation && (st.administrativeTier === 'provincial' || waterPortIds.has(st.id)));
+      };
+      for (const c of at) {
+        // Journeys without reversing: a state is a station and the cell the train came in by.
+        const by = new Map<number, number>([[c, 0]]);
+        const seen = new Map<string, number>();
+        const heap = new MinHeap();
+        const states: Array<[number, number, number]> = [];
+        const push = (u: number, inCell: number, m: number): void => {
+          const key = `${u}:${inCell}`;
+          if ((seen.get(key) ?? Infinity) <= m) return;
+          seen.set(key, m);
+          states.push([u, inCell, m]);
+          heap.push(states.length - 1, m);
+          if (m < (by.get(u) ?? Infinity)) by.set(u, m);
+        };
+        for (const [v, m, inV] of adj.get(c) ?? []) push(v, inV, m);
+        while (heap.size > 0) {
+          const [u, inCell, mu] = states[heap.pop()!.id]!;
+          if (seen.get(`${u}:${inCell}`)! < mu || mu > RULES.farKm * 1000 * RULES.farDetour) continue;
+          const back = dirOf(u, inCell);
+          for (const [v, m, inV] of adj.get(u) ?? []) {
+            const first = firstOut.get(`${u}>${v}`)!;
+            if (first === inCell) continue;
+            if (!turns(u) && dot(back, dirOf(u, first)) > 0) continue;
+            push(v, inV, mu + m);
+          }
+        }
+        const me = settlementByCell.get(c)!;
+        const tracks = adj.get(c) ?? [];
+        const ahead = tracks.length === 1 ? dirOf(tracks[0]![2], c) : null;
+        // Only journeys between places a line calls at (a seat, or a town of callPopulation or more).
+        if (!isCallingPlace(me)) continue;
+        for (const o of adj.keys()) {
+          if (o === c || !isCallingPlace(settlementByCell.get(o)!)) continue;
+          const d = dist(me, settlementByCell.get(o)!);
+          if (d >= RULES.farKm * 1000) continue;
+          // A pair no train links without reversing is not a journey one makes round.
+          const m = by.get(o);
+          if (m === undefined) continue;
+          if ((d < RULES.neighbourKm * 1000 && m > RULES.neighbourDetour * d) || m > RULES.farDetour * d) {
+            out.add(`${Math.min(c, o)}~${Math.max(c, o)}`);
+            if (ahead && dot(ahead, dirOf(c, o)) >= coneCos) out.add(`${c}>${o}`);
+          }
+        }
+      }
+      return out;
+    };
+    const tried = new Set<number>();
+    for (let round = 0; round < 64; round++) {
+      const nb = stretchesNow();
+      let moved = false;
+      const ends = [...nb.keys()].filter((t) => nb.get(t)!.size === 1).sort((a, b) => a - b);
+      for (const T of ends) {
+        const J = [...nb.get(T)!][0]!;
+        const atJ = nb.get(J)!;
+        if (atJ.size !== 2 || carriesOn(J, T, atJ)) continue;
+        // Each dead end is moved at most once (it never swings back).
+        if (tried.has(T)) continue;
+        tried.add(T);
+        // The line the branch ends: T is the first or last cell of its path, and the stretch to J
+        // its end. Branches on pinned routes stay.
+        // Only a branch one line runs on (a line sharing its track would keep it).
+        if (linePaths.filter((l) => l.path.includes(T)).length !== 1) continue;
+        const li = linePaths.findIndex((l) => l.path[0] === T || l.path[l.path.length - 1] === T);
+        if (li < 0) continue;
+        const line = linePaths[li]!;
+        const fwd = line.path[line.path.length - 1] === T;
+        const p0 = fwd ? line.path.slice() : line.path.slice().reverse();
+        const jAt = p0.lastIndexOf(J);
+        if (jAt < 0 || p0.slice(jAt + 1, -1).some((c) => settlementCells.has(c))) continue;
+        const rest = p0.slice(0, jAt + 1);
+        const oldMeters = pathMeters(p0.slice(jAt));
+        // The network without the branch, to route the new one against.
+        const g = new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells);
+        for (const r of existingPinnedRailRoutes) g.addPath(Array.from(r.cellPath));
+        const others = linePaths.filter((_, k) => k !== li).map((l) => l.path);
+        if (rest.length > 1) others.push(rest);
+        for (const p of others) {
+          g.addPath(p);
+          for (const c of p) if (settlementCells.has(c)) g.markStation(c);
+        }
+        for (const [cell, axis] of railGraph.stationAxis) if (cell !== J && cell !== T) g.stationAxis.set(cell, axis);
+        for (const [cell, t] of railGraph.pinnedTangent) g.pinnedTangent.set(cell, t);
+        for (const cell of railGraph.headOn) g.headOn.add(cell);
+        g.startCos = railGraph.startCos;
+        const tS = settlementByCell.get(T)!;
+        const land = landComp[T]!;
+        const near = [...nb.keys()]
+          .filter((x) => x !== T && x !== J && landComp[x] === land && carriesOn(x, T, nb.get(x)!))
+          .map((x) => settlementByCell.get(x)!)
+          .filter((x) => dist(tS, x) <= BRANCH_REATTACH_SHARE * oldMeters)
+          .sort((x, y) => dist(tS, x) - dist(tS, y) || x.id - y.id)
+          .slice(0, RULES.joinTries);
+        const held = railGraph;
+        railGraph = g;
+        let found: number[] | null = null;
+        for (const x of near) {
+          // It keeps clear of every other station: a branch of its own, not a line through them.
+          const clear = [...nb.keys()].filter((c) => c !== T && c !== x.cellId).map((c) => settlementByCell.get(c)!.id);
+          let r = routeLine([tS, x], gapCorridor(tS, x), { clear });
+          if (!r.path) r = routeLine([tS, x], null, { clear });
+          const p = r.path;
+          if (!p || pathMeters(p) > BRANCH_REATTACH_SHARE * oldMeters) continue;
+          // A branch of its own: it calls nowhere on the way, and leaves X carrying straight on.
+          if (p.slice(1, -1).some((c) => settlementCells.has(c))) continue;
+          const X = p[p.length - 1]!;
+          const out = dirOf(X, p[p.length - 2]!);
+          let straight = false;
+          for (const o of g.nodeNeighbors.get(X) ?? []) if (-dot(dirOf(X, o), out) >= COS_LINE_CARRY_ON) straight = true;
+          if (!straight) continue;
+          // Nothing near the branch's two ends or X left far round by rail that was not before.
+          const othersNow = linePaths.filter((_, k) => k !== li).map((l) => l.path);
+          const before = roundabout([...othersNow, p0, ...existingPinnedRailRoutes.map((r) => Array.from(r.cellPath))], [T, J, X]);
+          const after = roundabout([...othersNow, ...(rest.length > 1 ? [rest] : []), p, ...existingPinnedRailRoutes.map((r) => Array.from(r.cellPath))], [T, J, X]);
+          if ([...after].some((k) => !before.has(k))) continue;
+          found = fwd ? p.slice().reverse() : p;
+          break;
+        }
+        railGraph = held;
+        if (!found) continue;
+        // Moved: the line keeps its way to J, and the branch is a line of its own.
+        if (rest.length > 1) line.path = fwd ? rest : rest.slice().reverse();
+        else linePaths.splice(li, 1);
+        linePaths.push({ path: found, kind: line.kind, trunk: false, land });
+        reattached.add(linePaths[linePaths.length - 1]!);
+        g.addPath(found);
+        g.stationAxis.delete(T);
+        for (const c of found) if (settlementCells.has(c)) g.settleAxis(c);
+        crossingTangent.delete(J);
+        railGraph = g;
+        moved = true;
+        break;
+      }
+      if (!moved) break;
+    }
+  }
+
   // ---- Straight track: with the network and its stations laid out, each line is pulled tight
   // against every other line as it stands, keeping every station's layout.
   stationCellsAll = new Set<number>();
@@ -5528,7 +5731,8 @@ function planEngineeredRailRoutes(
     g.startCos = railGraph.startCos;
     linePaths[li]!.path = pullTight(skipDetours(linePaths[li]!.path, g), g);
     // (Its own path is in `linePaths` by now, so the station check skips it.)
-    linePaths[li]!.path = squareEnds(linePaths[li]!.path, g);
+    // A branch laid again keeps the station it was laid to (it may not run on to a line's end instead).
+    linePaths[li]!.path = squareEnds(linePaths[li]!.path, g, !reattached.has(linePaths[li]!));
   }
 
   // ---- What is built: the whole plan (one network; maturity is parked).
