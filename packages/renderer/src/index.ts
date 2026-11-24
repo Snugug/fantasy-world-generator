@@ -9,3 +9,4 @@ export * from './themes/hypsometric-relief.js';
 export * from './themes/biomes-climate.js';
 export * from './themes/clean-atlas.js';
 export * from './map-renderer.js';
+export * from './html-overlay-pass.js';

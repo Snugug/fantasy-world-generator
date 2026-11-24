@@ -5,6 +5,7 @@ import {
   POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL,
   POSTPROCESS_VERTEX_GLSL,
 } from './default-shaders.js';
+import { HtmlOverlayPass, type HtmlOverlayPlacement } from './html-overlay-pass.js';
 import { compileGuardedProgram } from './shader-compiler.js';
 import type { MapStyleSpec, ShaderDiagnostic, StencilMode, StyleLayerSpec } from './style-spec.js';
 import { TileGpuCache, tileKey } from './tile-cache.js';
@@ -73,6 +74,8 @@ export class MapRenderer {
   private pendingTiles = new Set<string>();
   private planetRadiusMeters = 6_371_000;
   private contextLost = false;
+  private htmlOverlayPass: HtmlOverlayPass | null = null;
+  private htmlFocusPlacement: HtmlOverlayPlacement | null = null;
   private readonly onContextLost: (e: Event) => void;
   private readonly onContextRestored: () => void;
 
@@ -104,6 +107,7 @@ export class MapRenderer {
     this.onContextLost = (e: Event) => {
       e.preventDefault();
       this.contextLost = true;
+      this.htmlOverlayPass?.onContextLost();
     };
     this.onContextRestored = () => {
       this.tileCache.clear();
@@ -125,6 +129,7 @@ export class MapRenderer {
         premultipliedAlpha: false,
       })!;
       this.initSharedGpuResources();
+      this.htmlOverlayPass?.onContextRestored(this.gl);
       const restoredDiags = this.compileActiveStyle();
       this.options.onShaderDiagnostics?.(restoredDiags);
       if (this.lastAtlas) this.uploadGlyphAtlas(this.lastAtlas);
@@ -217,6 +222,18 @@ export class MapRenderer {
   setLayerOpacity(layerId: string, opacity: number): void {
     const layer = this.style.layers.find((l) => l.id === layerId);
     if (layer) layer.opacity = Math.max(0, Math.min(1, opacity));
+  }
+
+  syncHtmlFocusOverlay(element: HTMLElement): boolean {
+    if (this.contextLost) return false;
+    if (!this.htmlOverlayPass) {
+      this.htmlOverlayPass = new HtmlOverlayPass(this.gl);
+    }
+    return this.htmlOverlayPass.syncElement(this.canvas, element);
+  }
+
+  setHtmlFocusOverlay(placement: HtmlOverlayPlacement | null): void {
+    this.htmlFocusPlacement = placement;
   }
 
   uploadGlyphAtlas(atlas: GlyphAtlasUpload): void {
@@ -624,6 +641,15 @@ export class MapRenderer {
           inputColorTex === this.mrtColorTex ? this.pingPongColorTex : this.mrtColorTex;
       }
     }
+
+    if (this.htmlFocusPlacement && this.htmlOverlayPass?.hasTexture()) {
+      gl.viewport(0, 0, width, height);
+      this.htmlOverlayPass.draw(
+        this.htmlFocusPlacement,
+        this.camera.widthPx,
+        this.camera.heightPx,
+      );
+    }
   }
 
   private drawLayerForTile(prog: WebGLProgram, layer: StyleLayerSpec, gpu: GpuTileEntry): void {
@@ -695,5 +721,7 @@ export class MapRenderer {
     if (this.mrtDepthStencilRb) gl.deleteRenderbuffer?.(this.mrtDepthStencilRb);
     if (this.pingPongFbo) gl.deleteFramebuffer(this.pingPongFbo);
     if (this.pingPongColorTex) gl.deleteTexture(this.pingPongColorTex);
+    this.htmlOverlayPass?.destroy();
+    this.htmlOverlayPass = null;
   }
 }
