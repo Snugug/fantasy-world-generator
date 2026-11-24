@@ -48,6 +48,6 @@
     inset: 0;
     z-index: 10;
     pointer-events: none;
-    overflow: hidden;
+    overflow: clip;
   }
 </style>
