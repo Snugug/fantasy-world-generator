@@ -55,6 +55,33 @@ export class ViewportCamera {
     }
   }
 
+  centerAtInInsets(
+    lon: number,
+    lat: number,
+    insets: Partial<ViewportInsets> = {},
+    zoom?: number,
+  ): void {
+    if (zoom !== undefined && Number.isFinite(zoom)) {
+      this.zoom = Math.max(1, Math.min(20, zoom));
+    }
+    const top = Math.max(0, insets.top ?? 0);
+    const right = Math.max(0, insets.right ?? 0);
+    const bottom = Math.max(0, insets.bottom ?? 0);
+    const left = Math.max(0, insets.left ?? 0);
+    const safeLon = Math.max(-180, Math.min(180, lon));
+    const safeLat = clampLat(lat);
+    const [targetNx, targetNy] = lonLatToMercatorNormalized(safeLon, safeLat);
+    const worldPx = this.worldPixels();
+    const centerNx = Math.min(1, Math.max(0, targetNx - ((left - right) * 0.5) / worldPx));
+    const centerNy = Math.min(
+      1 - 1e-7,
+      Math.max(1e-7, targetNy - ((top - bottom) * 0.5) / worldPx),
+    );
+    const [centerLon, centerLat] = mercatorNormalizedToLonLat(centerNx, centerNy);
+    this.centerLon = Math.max(-180, Math.min(180, centerLon));
+    this.centerLat = clampLat(centerLat);
+  }
+
   fitBounds(bounds: GeoBounds, paddingPx: number = 32): void {
     this.centerLon = (bounds.minLon + bounds.maxLon) * 0.5;
     this.centerLat = clampLat((bounds.minLat + bounds.maxLat) * 0.5);
@@ -126,6 +153,13 @@ export class ViewportCamera {
     const nx = cx + (screenX - this.widthPx * 0.5) / wp;
     const ny = Math.min(1 - 1e-7, Math.max(1e-7, cy + (screenY - this.heightPx * 0.5) / wp));
     return mercatorNormalizedToLonLat(nx, ny);
+  }
+
+  lonLatToScreen(lon: number, lat: number): [number, number] {
+    const wp = this.worldPixels();
+    const [cx, cy] = lonLatToMercatorNormalized(this.centerLon, this.centerLat);
+    const [nx, ny] = lonLatToMercatorNormalized(lon, clampLat(lat));
+    return [(nx - cx) * wp + this.widthPx * 0.5, (ny - cy) * wp + this.heightPx * 0.5];
   }
 
   visibleTiles(maxTileZoom: number = 20): TileCoord[] {

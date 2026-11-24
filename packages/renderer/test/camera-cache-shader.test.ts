@@ -154,6 +154,29 @@ describe('ViewportCamera, TileGpuCache & Guarded Shader Compiler', () => {
     expect(wC).toBe(wA);
   });
 
+  it('lonLatToScreen is the exact inverse of screenToLonLat', () => {
+    const cam = new ViewportCamera({ centerLon: 12.5, centerLat: 43.2, zoom: 11.4, widthPx: 1440, heightPx: 900 });
+    const [lon, lat] = cam.screenToLonLat(912, 348);
+    const [sx, sy] = cam.lonLatToScreen(lon, lat);
+    expect(sx).toBeCloseTo(912, 4);
+    expect(sy).toBeCloseTo(348, 4);
+  });
+
+  it('centring a location beside open panels puts that location in the middle of the free area', () => {
+    const cam = new ViewportCamera({ centerLon: 0, centerLat: 20, zoom: 6, widthPx: 1440, heightPx: 900 });
+    const insets: ViewportInsets = { top: 24, right: 356, bottom: 56, left: 380 };
+    const targetLon = 14.25;
+    const targetLat = 48.75;
+    cam.centerAtInInsets(targetLon, targetLat, insets, 10);
+
+    expect(cam.zoom).toBe(10);
+    const [sx, sy] = cam.lonLatToScreen(targetLon, targetLat);
+    const freeCentreX = insets.left + (1440 - insets.left - insets.right) * 0.5;
+    const freeCentreY = insets.top + (900 - insets.top - insets.bottom) * 0.5;
+    expect(sx).toBeCloseTo(freeCentreX, 3);
+    expect(sy).toBeCloseTo(freeCentreY, 3);
+  });
+
   it('evicts least-recently-used tiles and resolves parent ancestor fallback while zooming', () => {
     const evicted: string[] = [];
     const cache = new TileGpuCache<{ id: string }>(3, (_k, val) => evicted.push(val.id));
