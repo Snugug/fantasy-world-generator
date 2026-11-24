@@ -10,7 +10,7 @@ import { OWNER_WORLD } from './rail-worlds.js';
 const APPROVED: Readonly<Record<string, ReadonlyArray<string>>> = {
   /** Pairs under 150 km apart a train links without reversing, more than twice that apart along the run. */
   neighbourDetour: [
-    // A U at Towasi and three sides of a square: network shapes, not drawing faults (RAIL-TODO).
+    // A U at Towasi and three sides of a square: network shapes, not drawing faults (TODO.md, rail open items).
     'Derdahlingk ~ Yara',
     'Kasi ~ Toqua',
   ],
