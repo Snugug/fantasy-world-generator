@@ -49,7 +49,10 @@ const PASS_BY_FORCED: Readonly<Record<string, Readonly<Record<string, string>>>>
  * Wutuo): a seat's way home is not held to the track-crowding limit.
  */
 function homeLineOf(w: WorldState): (r: Route) => boolean {
-  return lineStretchesOf(w, 'home');
+  // A seat's line laid in the major places' second pass (`late`) is held as a home line is.
+  const home = lineStretchesOf(w, 'home');
+  const late = lineStretchesOf(w, 'late');
+  return (r) => home(r) || late(r);
 }
 
 /** Whether a stretch is on a planned line of `kind`. */

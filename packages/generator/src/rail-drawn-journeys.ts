@@ -1,0 +1,319 @@
+import type { Route, WorldState } from '@fantasy-maps/core';
+import { haversineMeters, lonLatToMercatorNormalized } from './det-geo.js';
+import { detCos } from './det-math.js';
+import { MinHeap } from './min-heap.js';
+
+/** Unit tangent of `route` at `stationId` as drawn, pointing away from the station (Mercator). */
+function tangentAt(route: Route, stationId: number): [number, number] {
+  const c = route.coordinates;
+  const n = c.length / 2;
+  const fwd = route.fromSettlementId === stationId;
+  const at = (k: number): [number, number] => {
+    const i = fwd ? k : n - 1 - k;
+    return lonLatToMercatorNormalized(c[2 * i]!, c[2 * i + 1]!);
+  };
+  const [x0, y0] = at(0);
+  for (let k = 1; k < n; k++) {
+    const [x, y] = at(k);
+    const len = Math.sqrt((x - x0) ** 2 + (y - y0) ** 2);
+    if (len > 1e-9) return [(x - x0) / len, (y - y0) / len];
+  }
+  return [0, 0];
+}
+
+interface Track {
+  route: Route;
+  tangent: [number, number];
+}
+
+export interface FarRoundLimits {
+  neighbourKm: number;
+  neighbourDetour: number;
+  farKm: number;
+  farDetour: number;
+  /** A train runs straight on through a station within this, degrees (the drawn-line limit). */
+  throughDeg: number;
+  majorPopulation: number;
+}
+
+/**
+ * Pairs of stations a train links without reversing on the drawn track that are further apart by
+ * rail than the near (under neighbourKm, neighbourDetour times) or far (under farKm, farDetour times)
+ * limits, the shortest run changing at central stations or turning at end stations (owner ruling
+ * 2026-11-19), keyed `a~b` with a < b. The reading the rail tests make (rail-geometry.ts
+ * throughRunningDetours), so the planner can check its drawn network the same way.
+ */
+export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>, ports: ReadonlySet<number>, limits: FarRoundLimits): Set<string> {
+  const R = state.meta.planetRadiusMeters;
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const tracks = new Map<number, Track[]>();
+  for (const route of rail) {
+    for (const id of [route.fromSettlementId, route.toSettlementId]) {
+      (tracks.get(id) ?? tracks.set(id, []).get(id)!).push({ route, tangent: tangentAt(route, id) });
+    }
+  }
+  // Straight on within throughDeg: the tangents out of the station are within that of opposite.
+  const carryCos = detCos((limits.throughDeg * Math.PI) / 180);
+  const carries = (a: [number, number], b: [number, number]): boolean => -(a[0] * b[0] + a[1] * b[1]) >= carryCos;
+  const turnsAt = new Set<number>();
+  for (const [id, list] of tracks) {
+    const s = byId.get(id)!;
+    const central = s.administrativeTier === 'capital' || (s.population >= limits.majorPopulation && (s.administrativeTier === 'provincial' || ports.has(id)));
+    let through = false;
+    for (let i = 0; i < list.length && !through; i++) for (let j = i + 1; j < list.length; j++) if (carries(list[i]!.tangent, list[j]!.tangent)) through = true;
+    if (central || (list.length >= 2 && !through)) turnsAt.add(id);
+  }
+  // Length as drawn (a route's lengthMeters is set once the network is built).
+  const kmOf = new Map<Route, number>();
+  const km = (r: Route): number => {
+    let v = kmOf.get(r);
+    if (v === undefined) {
+      if (r.lengthMeters !== undefined) v = r.lengthMeters / 1000;
+      else {
+        v = 0;
+        const c = r.coordinates;
+        for (let i = 2; i < c.length; i += 2) v += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, R) / 1000;
+      }
+      kmOf.set(r, v);
+    }
+    return v;
+  };
+  const run = (from: number, free: (at: number) => boolean): Map<number, number> => {
+    const best = new Map<number, number>();
+    const seen = new Map<string, number>();
+    const states: Array<{ km: number; at: number; via: Route }> = [];
+    const heap = new MinHeap();
+    const push = (k: number, at: number, via: Route): void => {
+      const key = `${at}:${via.id}`;
+      if ((seen.get(key) ?? Infinity) <= k) return;
+      seen.set(key, k);
+      states.push({ km: k, at, via });
+      heap.push(states.length - 1, k);
+    };
+    for (const t of tracks.get(from) ?? []) push(km(t.route), t.route.fromSettlementId === from ? t.route.toSettlementId : t.route.fromSettlementId, t.route);
+    while (heap.size > 0) {
+      const { km: k, at, via } = states[heap.pop()!.id]!;
+      if ((seen.get(`${at}:${via.id}`) ?? Infinity) < k) continue;
+      if (k < (best.get(at) ?? Infinity)) best.set(at, k);
+      const list = tracks.get(at) ?? [];
+      const inTangent = list.find((t) => t.route === via)!.tangent;
+      const turn = free(at);
+      for (const t of list) {
+        if (t.route === via || (!turn && !carries(inTangent, t.tangent))) continue;
+        push(k + km(t.route), t.route.fromSettlementId === at ? t.route.toSettlementId : t.route.fromSettlementId, t.route);
+      }
+    }
+    return best;
+  };
+  const out = new Set<string>();
+  for (const from of [...tracks.keys()].sort((a, b) => a - b)) {
+    const linked = run(from, () => false);
+    const best = run(from, (at) => turnsAt.has(at));
+    const a = byId.get(from)!;
+    for (const [to] of linked) {
+      if (to <= from) continue;
+      const b = byId.get(to)!;
+      const straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000;
+      const byRail = best.get(to)!;
+      if ((straight < limits.neighbourKm && byRail / straight > limits.neighbourDetour) || (straight < limits.farKm && byRail / straight > limits.farDetour)) out.add(`${from}~${to}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Ends of lines on the drawn track pointed (within `coneDeg` of the track carried on past the end) at
+ * a station under `maxKm` ahead that is more than `detour` times that far by rail, keyed `end>station`.
+ * The reading the rail tests make (rail-geometry.ts linesStoppingShort).
+ */
+export function drawnStopShortEnds(state: WorldState, rail: ReadonlyArray<Route>, maxKm: number, detour: number, coneDeg: number): Set<string> {
+  const R = state.meta.planetRadiusMeters / 1000;
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const count = new Map<number, Route[]>();
+  const links = new Map<number, Array<[number, number]>>();
+  const lengthKm = (r: Route): number => {
+    if (r.lengthMeters !== undefined) return r.lengthMeters / 1000;
+    let m = 0;
+    const c = r.coordinates;
+    for (let i = 2; i < c.length; i += 2) m += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, state.meta.planetRadiusMeters);
+    return m / 1000;
+  };
+  for (const r of rail) {
+    const km = lengthKm(r);
+    for (const [a, b] of [
+      [r.fromSettlementId, r.toSettlementId],
+      [r.toSettlementId, r.fromSettlementId],
+    ] as const) {
+      (links.get(a) ?? links.set(a, []).get(a)!).push([b, km]);
+      (count.get(a) ?? count.set(a, []).get(a)!).push(r);
+    }
+  }
+  const coneCos = detCos((coneDeg * Math.PI) / 180);
+  const out = new Set<string>();
+  for (const [id, list] of [...count].sort((p, q) => p[0] - q[0])) {
+    if (list.length !== 1) continue;
+    const me = byId.get(id)!;
+    const t = tangentAt(list[0]!, id);
+    const ahead: [number, number] = [-t[0], -t[1]];
+    const best = new Map<number, number>([[id, 0]]);
+    const heap = new MinHeap();
+    heap.push(id, 0);
+    while (heap.size > 0) {
+      const { id: u } = heap.pop()!;
+      const d = best.get(u)!;
+      for (const [v, km] of links.get(u) ?? []) {
+        if ((best.get(v) ?? Infinity) > d + km) {
+          best.set(v, d + km);
+          heap.push(v, d + km);
+        }
+      }
+    }
+    const cos = detCos((me.lat * Math.PI) / 180);
+    for (const [o, byRail] of best) {
+      if (o === id) continue;
+      const s = byId.get(o)!;
+      const v: [number, number] = [(((s.lon - me.lon) * Math.PI) / 180) * R * cos, (((s.lat - me.lat) * Math.PI) / 180) * R];
+      const straight = Math.sqrt(v[0] * v[0] + v[1] * v[1]);
+      if (straight >= maxKm || byRail <= detour * straight) continue;
+      if ((ahead[0] * v[0] + ahead[1] * v[1]) / straight >= coneCos) out.add(`${id}>${o}`);
+    }
+  }
+  return out;
+}
+
+/** Rail km from `from` to every station reachable over `rail`. */
+function railKmFrom(rail: ReadonlyArray<Route>, from: number, kmOf: (r: Route) => number): Map<number, number> {
+  const links = new Map<number, Array<[number, number]>>();
+  for (const r of rail) {
+    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, kmOf(r)]);
+    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, kmOf(r)]);
+  }
+  const best = new Map<number, number>([[from, 0]]);
+  const heap = new MinHeap();
+  heap.push(from, 0);
+  while (heap.size > 0) {
+    const { id: u } = heap.pop()!;
+    const d = best.get(u)!;
+    for (const [v, km] of links.get(u) ?? []) {
+      if ((best.get(v) ?? Infinity) > d + km) {
+        best.set(v, d + km);
+        heap.push(v, d + km);
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Stations around which there is more track than the stations there and their own tracks need: within
+ * `radiusKm`, more than `limit` times the rail tree joining the stations inside plus `radiusKm` per
+ * track (at least two), keyed `crowd:station`. Track of routes `skip` leaves out is not counted. The
+ * reading the rail tests make (rail-geometry.ts junctionTrackDensity).
+ */
+export function drawnCrowded(state: WorldState, rail: ReadonlyArray<Route>, radiusKm: number, limit: number, skip: (r: Route) => boolean): Set<string> {
+  const Rk = state.meta.planetRadiusMeters / 1000;
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const kmOf = (r: Route): number => {
+    if (r.lengthMeters !== undefined) return r.lengthMeters / 1000;
+    let m = 0;
+    const c = r.coordinates;
+    for (let i = 2; i < c.length; i += 2) m += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, state.meta.planetRadiusMeters);
+    return m / 1000;
+  };
+  const tracksAt = new Map<number, number>();
+  for (const r of rail) for (const id of [r.fromSettlementId, r.toSettlementId]) tracksAt.set(id, (tracksAt.get(id) ?? 0) + 1);
+  const ids = [...tracksAt.keys()].sort((a, b) => a - b);
+  const cache = new Map<number, Map<number, number>>();
+  const railKm = (id: number): Map<number, number> => cache.get(id) ?? cache.set(id, railKmFrom(rail, id, kmOf)).get(id)!;
+  const shared = (r: Route, i: number): boolean => (r.sharedSpans ?? []).some(([a, b]) => i >= Math.min(a, b) && i < Math.max(a, b));
+  const out = new Set<string>();
+  for (const cid of ids) {
+    const c = byId.get(cid)!;
+    const cos = detCos((c.lat * Math.PI) / 180);
+    const xy = (lon: number, lat: number): [number, number] => [(((lon - c.lon) * Math.PI) / 180) * Rk * cos, (((lat - c.lat) * Math.PI) / 180) * Rk];
+    const inside = ids.filter((id) => {
+      const p = xy(byId.get(id)!.lon, byId.get(id)!.lat);
+      return Math.sqrt(p[0] * p[0] + p[1] * p[1]) <= radiusKm;
+    });
+    let track = 0;
+    for (const r of rail) {
+      if (skip(r)) continue;
+      for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
+        if (shared(r, i / 2)) continue;
+        const a = xy(r.coordinates[i]!, r.coordinates[i + 1]!);
+        const b = xy(r.coordinates[i + 2]!, r.coordinates[i + 3]!);
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const qa = dx * dx + dy * dy;
+        if (qa < 1e-12) continue;
+        const qb = 2 * (a[0] * dx + a[1] * dy);
+        const qc = a[0] * a[0] + a[1] * a[1] - radiusKm * radiusKm;
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc <= 0) continue;
+        const t0 = Math.max(0, (-qb - Math.sqrt(disc)) / (2 * qa));
+        const t1 = Math.min(1, (-qb + Math.sqrt(disc)) / (2 * qa));
+        if (t1 > t0) track += Math.sqrt(qa) * (t1 - t0);
+      }
+    }
+    let mst = 0;
+    const inTree = new Set<number>([inside[0]!]);
+    const best = new Map<number, number>();
+    let last = inside[0]!;
+    while (inTree.size < inside.length) {
+      const fromLast = railKm(last);
+      for (const id of inside) if (!inTree.has(id)) best.set(id, Math.min(best.get(id) ?? Infinity, fromLast.get(id) ?? Infinity));
+      let next = -1;
+      let d = Infinity;
+      for (const id of inside) if (!inTree.has(id) && (next < 0 || best.get(id)! < d)) (next = id), (d = best.get(id)!);
+      if (Number.isFinite(d)) mst += d;
+      inTree.add(next);
+      last = next;
+    }
+    if (track > limit * (mst + radiusKm * Math.max(2, tracksAt.get(cid)!)) + 1e-6) out.add(`crowd:${cid}`);
+  }
+  return out;
+}
+
+/** Ends of lines at a place a line may not end at (not a capital, provincial seat, bulk exporter or port town), keyed `end:station`. */
+export function drawnBadEnds(state: WorldState, rail: ReadonlyArray<Route>, ports: ReadonlySet<number>, exporters: ReadonlySet<number>, bulkLineStations: ReadonlySet<number>): Set<string> {
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const count = new Map<number, number>();
+  for (const r of rail) for (const id of [r.fromSettlementId, r.toSettlementId]) count.set(id, (count.get(id) ?? 0) + 1);
+  const out = new Set<string>();
+  for (const [id, n] of count) {
+    if (n !== 1) continue;
+    const s = byId.get(id)!;
+    const ok = s.administrativeTier === 'capital' || s.administrativeTier === 'provincial' || exporters.has(id) || (ports.has(id) && (s.administrativeTier !== 'none' || bulkLineStations.has(id)));
+    if (!ok) out.add(`end:${id}`);
+  }
+  return out;
+}
+
+/** Capitals of bordering polities (`borders`, keyed `p:q:land` with p < q) both with rail and on different pieces of the network, keyed `apart:p~q`. */
+export function drawnCapitalsApart(state: WorldState, rail: ReadonlyArray<Route>, borders: ReadonlySet<string>, landOf: ArrayLike<number>): Set<string> {
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    let r = x;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(x, r);
+    return r;
+  };
+  const stations = new Set<number>();
+  for (const r of rail) {
+    stations.add(r.fromSettlementId).add(r.toSettlementId);
+    const a = find(r.fromSettlementId);
+    const b = find(r.toSettlementId);
+    if (a !== b) parent.set(a, b);
+  }
+  const capitalOf = new Map<number, (typeof state.settlements)[number]>();
+  for (const s of state.settlements) if (s.administrativeTier === 'capital') capitalOf.set(s.polityId, s);
+  const out = new Set<string>();
+  for (const key of [...borders].sort()) {
+    const [p, q, land] = key.split(':').map(Number) as [number, number, number];
+    const a = capitalOf.get(p);
+    const b = capitalOf.get(q);
+    if (!a || !b || landOf[a.cellId] !== land || landOf[b.cellId] !== land || !stations.has(a.id) || !stations.has(b.id)) continue;
+    if (find(a.id) !== find(b.id)) out.add(`apart:${a.id}~${b.id}`);
+  }
+  return out;
+}
