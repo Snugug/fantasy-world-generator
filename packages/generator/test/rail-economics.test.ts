@@ -257,7 +257,21 @@ const BORDERING_CAPITALS_NOT_JOINED: Readonly<Record<string, Readonly<Record<str
   },
 };
 /** Seats with no station while a place under 5,000 of their polity ends a line, by world, each with why no line can reach the seat. */
-const SEATS_OUT_OF_REACH: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+const SEATS_OUT_OF_REACH: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // Looked at 2026-11-24: the planner's second pass tries a line from the seat to every station within
+  // reach (and on to the small place's own line end), a stretch passing it laid again through it, and a
+  // line through it beside that stretch; each is checked on the drawn network and barred where it
+  // breaks a rule there. Every way for these three breaks one.
+  'mediterranean-424242-a4-portrait': {
+    Ata: 'between Wases and Nakleontos: a line to either (or to Peluxor, Kerra or Layasodhai) leaves Ata more than twice as far by rail from the other; no stretch passes it to be laid through it',
+    Perrak:
+      'between Atheb and Tjen, already joined: a line to either leaves Perrak more than twice as far by rail from the other; the Atheb–Tjen stretch laid through it, or a line through it beside that stretch, makes Atheb–Tanis a run far round through Tjen',
+  },
+  'pangea-1': {
+    Luxor:
+      'between Warna and Nekhmim (joined, 75 km apart): a line to either leaves Luxor more than twice as far by rail from the other; lines to both close a ring of about 224 km (under 250); the Warna–Nekhmim stretch laid through it would be twice as long; no leg reaches Shirenna, whose line ends pointed at it',
+  },
+};
 
 describe('rail economics: networks grow from every capital and join later', () => {
   it.each(names)('%s: every piece of the network contains a capital or is a bulk exporter\'s line to a port', (name) => {

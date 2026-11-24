@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Route, type WorldState } from '@fantasy-maps/core';
 import { RAILWAY_ENGINEERING_RULES, rebuildTransportNetworks } from '../src/index.js';
+import { upgradeStationFeeders } from '../src/transport-networks.js';
 import { bulkExporterIds } from '../src/bulk-exporters.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
 import {
@@ -180,10 +181,14 @@ describe('rail plan: roads answer the railway', () => {
     for (const name of Object.keys(CALIBRATION_WORLDS)) {
       const w = railWorld(name, 0.5);
       const off = withoutRail(w);
-      const before = new Map(off.routes.filter((r) => r.medium === 'land').map((r) => [r.id, r.surface]));
       const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
-      for (const r of w.routes) {
-        if (r.medium !== 'land' || r.surface !== 'unpaved-road' || before.get(r.id) !== 'trail') continue;
+      // The station rule on its own (transport-networks.ts upgradeStationFeeders), over the roads as
+      // they are without rail and the rail laid: where more road is then paved for rail's share, a
+      // road it made a cart road may be paved since, so the built world cannot tell them apart.
+      const routes = [...structuredClone(off.routes.filter((r) => r.medium !== 'rail')), ...railOf(w)];
+      upgradeStationFeeders(w, routes);
+      for (const r of routes) {
+        if (r.medium !== 'land' || r.surfaceBeforeRail !== 'trail' || r.surface !== 'unpaved-road') continue;
         expect(stations.has(r.fromSettlementId) || stations.has(r.toSettlementId), `route ${r.id} on ${name}`).toBe(true);
         upgraded++;
       }
