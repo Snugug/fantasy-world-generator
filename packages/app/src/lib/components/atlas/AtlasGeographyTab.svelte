@@ -61,7 +61,7 @@
 
   function onRandomizeClick() {
     seedDraft = null;
-    store.randomizeAndGenerate();
+    store.randomizeSeed();
   }
 </script>
 

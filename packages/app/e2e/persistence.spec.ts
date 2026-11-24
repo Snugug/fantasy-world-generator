@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { regenerate, waitForWorld } from './helpers.js';
+import { applySettings, regenerate, waitForWorld } from './helpers.js';
 
 const READY_TIMEOUT = 60_000;
 test.describe.configure({ timeout: 180_000 });
@@ -27,6 +27,7 @@ test('restores panels, popover, units, style, overlays and world settings after 
 
   // Climate lives in the atlas panel; change it first while the panel is open.
   await page.getByTestId('climate-band-select').selectOption('subarctic');
+  await applySettings(page);
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic', {
     timeout: READY_TIMEOUT,
   });
@@ -89,17 +90,24 @@ test('restores panels, popover, units, style, overlays and world settings after 
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
 });
 
-test('change setting then reload immediately restores it', async ({ page }) => {
+test('a setting changed but not applied survives a reload, still waiting for Regenerate', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');
   await waitForWorld(page);
+  const summary = page.getByTestId('world-summary');
+  const climateBefore = await summary.getAttribute('data-climate');
 
   await page.getByTestId('climate-band-select').selectOption('subarctic');
   await page.reload();
 
   await waitForWorld(page);
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-climate', 'subarctic');
+  // The reload restores the world as built, not one built from the changed setting.
+  await expect(summary).toHaveAttribute('data-climate', climateBefore!);
+  await expect(page.getByTestId('regenerate-dot')).toBeVisible();
+  await applySettings(page);
+  await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: READY_TIMEOUT });
+  await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
 });
 
 test('reload restores the edited world, not a fresh generate from the final settings', async ({
@@ -111,6 +119,7 @@ test('reload restores the edited world, not a fresh generate from the final sett
 
   const summary = page.getByTestId('world-summary');
   await page.getByTestId('climate-band-select').selectOption('subarctic');
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: READY_TIMEOUT });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
   const counts = async () =>
@@ -186,6 +195,7 @@ test('compact overlay on climate change', async ({ page }) => {
   await waitForWorld(page);
 
   await page.getByTestId('climate-band-select').selectOption('subarctic');
+  await applySettings(page);
 
   const overlay = page.getByTestId('loading-overlay');
   await expect(overlay).toBeVisible({ timeout: 15_000 });

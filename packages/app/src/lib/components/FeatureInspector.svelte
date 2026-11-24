@@ -89,12 +89,12 @@
   function isRouteOverlayActive(route: Route): boolean {
     switch (route.medium) {
       case 'rail':
-        return store.transportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
+        return store.builtTransportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
       case 'airship':
-        return store.transportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
+        return store.builtTransportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
       case 'teleportation':
         return (
-          store.transportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
+          store.builtTransportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
         );
       default:
         return isOverlayChecked(store.activeStyle, 'routes');

@@ -96,9 +96,23 @@
         onclick={toggleAtlas}
       >
         <span class="material-symbols-outlined" aria-hidden="true">explore</span>
+        {#if store.needsRegenerate}
+          <span class="regen-dot" data-testid="regenerate-dot" aria-hidden="true"></span>
+        {/if}
       </button>
       {#if showContent}
         <span bind:this={titleEl} id="generator-heading" class="panel-title">Atlas</span>
+        <button
+          type="button"
+          class="regen-btn"
+          data-testid="regenerate"
+          disabled={store.isGenerating}
+          aria-label={store.needsRegenerate ? 'Regenerate (settings changed)' : 'Regenerate'}
+          title={store.needsRegenerate ? 'Settings changed: regenerate to apply them' : 'Regenerate'}
+          onclick={() => store.regenerate()}
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+        </button>
       {/if}
     </div>
 
@@ -222,6 +236,52 @@
   .corner-toggle.active,
   .corner-toggle:hover {
     color: var(--accent-brass);
+  }
+
+  .corner-toggle {
+    position: relative;
+  }
+
+  .regen-btn {
+    position: relative;
+    margin-left: auto;
+    padding: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color 120ms ease;
+  }
+
+  .regen-btn:hover:not(:disabled) {
+    color: var(--accent-brass);
+  }
+
+  .regen-btn:focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+  }
+
+  .regen-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  /* Settings changed and not yet applied: a dot on the Atlas icon. */
+  .regen-dot {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--danger-text);
+    box-shadow: 0 0 0 2px var(--panel-bg);
   }
 
   .panel-title {

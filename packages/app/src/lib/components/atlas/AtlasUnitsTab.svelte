@@ -92,7 +92,7 @@
     </button>
   </div>
   <div class="speed-grid">
-    {#each getVisibleTravelModes(store.transportTech) as mode (mode)}
+    {#each getVisibleTravelModes(store.builtTransportTech) as mode (mode)}
       <label for="travel-speed-{mode}" class="speed-label">{TRAVEL_MODE_LABELS[mode]}</label>
       <span class="speed-input-group">
         <input

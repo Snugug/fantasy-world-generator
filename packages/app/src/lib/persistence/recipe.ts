@@ -107,12 +107,29 @@ function settingsAfter(base: WorldSettings, edits: readonly RecipeEdit[]): World
   return s;
 }
 
+/** The settings the saved world was built with (its base after its edits), or null without a usable recipe. */
+export function builtSettingsOf(recipe: WorldRecipe | null): WorldSettings | null {
+  return isWorldRecipe(recipe) ? settingsAfter(recipe.base, recipe.edits) : null;
+}
+
 /**
- * The recipe to replay on restore, or null to regenerate from `settings`.
- * A recipe is used only if it is valid and replaying it reaches `settings`.
+ * The one request that takes the world built with `built` to `wanted`, or null when they make the
+ * same world. Where only the width, only the climate or only the rotation changed it is that
+ * in-place edit; anything else is a full generate from `wanted`.
  */
-export function planRestore(recipe: WorldRecipe | null, settings: WorldSettings): WorldRecipe | null {
-  if (!isWorldRecipe(recipe)) return null;
-  const reached = worldFingerprint(settingsAfter(recipe.base, recipe.edits));
-  return reached === worldFingerprint(settings) ? recipe : null;
+export function pendingRequestFor(built: WorldSettings, wanted: WorldSettings): PipelineRequestBody | null {
+  if (worldFingerprint(built) === worldFingerprint(wanted)) return null;
+  const changed = (Object.keys(wanted) as (keyof WorldSettings)[]).filter(
+    (k) => JSON.stringify(built[k]) !== JSON.stringify(wanted[k]),
+  );
+  const only = (...keys: (keyof WorldSettings)[]) => changed.every((k) => keys.includes(k));
+  if (only('mapWidthKm')) return { type: 'rescale', mapWidthKm: wanted.mapWidthKm };
+  if (only('climateBand', 'temperatureOffsetC')) {
+    return { type: 'recomputeClimate', climateBand: wanted.climateBand, temperatureOffsetC: wanted.temperatureOffsetC };
+  }
+  if (only('rotationQuarterTurns', 'orientation')) {
+    const turns = (wanted.rotationQuarterTurns - built.rotationQuarterTurns + 4) % 4;
+    if (turns !== 0) return { type: 'rotate', quarterTurnsCw: turns as 1 | 2 | 3 };
+  }
+  return generateRequestFor(wanted);
 }

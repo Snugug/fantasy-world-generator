@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { regenerate, waitForWorld } from './helpers.js';
+import { applySettings, regenerate, waitForWorld } from './helpers.js';
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -308,15 +308,22 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   const initialCounts = await worldCounts();
   expect(initialCounts).toMatch(/^\d+,\d+,\d+$/);
   await page.getByTestId('climate-band-select').selectOption('subarctic');
+  // A change waits for Regenerate, shown by the button's dot.
+  await page.waitForTimeout(300);
+  await expect(summary).not.toHaveAttribute('data-climate', 'subarctic');
+  await expect(page.getByTestId('regenerate-dot')).toBeVisible();
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: 25_000 });
+  await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
   expect(await worldCounts()).toBe(initialCounts);
 
   await page.getByTestId('climate-band-select').selectOption('temperate-south');
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-climate', 'temperate-south', { timeout: 25_000 });
   expect(await worldCounts()).toBe(initialCounts);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeLessThan(-20);
 
-  await page.getByTestId('temp-offset-select').selectOption('-5');
+  await regenerate(page, () => page.getByTestId('temp-offset-select').selectOption('-5').then(() => {}));
   expect(await worldCounts()).toBe(initialCounts);
   await page.waitForTimeout(400);
   await page.reload();
@@ -327,6 +334,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(await worldCounts()).toBe(initialCounts);
 
   await page.getByTestId('rotate-map-button').click();
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-aspect', '9:16', { timeout: 25_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
   expect(await worldCounts()).toBe(initialCounts);
@@ -353,6 +361,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(seedInput).toHaveValue('2026');
 
   await page.getByTestId('new-map-button').click();
+  await applySettings(page);
   await expect(seedInput).not.toHaveValue('2026');
   const rolledSeed = await seedInput.inputValue();
   await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
@@ -360,11 +369,13 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   await seedInput.fill('2026');
   await seedInput.press('Enter');
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 90_000 });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   // 11. Zero-layout-shift Top-Layer TemplatePicker popover + hypsometric previews for all 14 templates
   await page.getByTestId('format-card-a4').click();
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-aspect', 'a4-portrait', { timeout: 90_000 });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
@@ -413,6 +424,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     expect(dims).toEqual({ w: 96, h: 54 });
   }
   await page.getByTestId('template-option-mediterranean').click();
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-template', 'mediterranean', { timeout: 90_000 });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 

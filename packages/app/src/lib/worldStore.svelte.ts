@@ -71,11 +71,13 @@ import {
   worldRecipeSlice,
   worldSettingsSlice,
   type AtlasTab,
+  type WorldSettings,
 } from './persistence/slices/index.js';
 import { replaySteps } from './persistence/replay.js';
 import {
+  builtSettingsOf,
   generateRequestFor,
-  planRestore,
+  pendingRequestFor,
   recordPipelineRequest,
   retryRequest,
   type PipelineRequestBody,
@@ -135,6 +137,18 @@ export class WorldStudioStore {
   viewportHeight = $state(900);
 
   hasAnimatedShader = $derived(styleUsesTimeUniform(this.activeStyle));
+
+  /**
+   * The settings the shown (or loading) world was built with. Changing a setting never rebuilds
+   * the world (owner 2026-11-24: generating is too slow to run on every change); `regenerate`
+   * applies the changes, and `needsRegenerate` says some are waiting.
+   */
+  builtSettings = $state.raw<WorldSettings | null>(null);
+  /** The transport the shown world was built with (its layers and inspector follow it, not unapplied settings). */
+  builtTransportTech = $derived(this.builtSettings?.transportTech ?? this.transportTech);
+  needsRegenerate = $derived(
+    this.builtSettings !== null && pendingRequestFor(this.builtSettings, worldSettingsOf(this)) !== null,
+  );
 
   inspectableCapitalScreen = $derived.by((): [number, number] | null => {
     if (!this.summary || this.summary.settlements.length === 0) return null;
@@ -232,7 +246,8 @@ export class WorldStudioStore {
 
     this.activeStyle = loadStyleWithOverrides(viewStyleSlice.value.activeStyleId) ?? this.activeStyle;
 
-    const camera = resolveInitialCamera(viewCameraSlice.value, world);
+    // The camera belongs to the world as built, which may be behind settings not yet applied.
+    const camera = resolveInitialCamera(viewCameraSlice.value, builtSettingsOf(worldRecipeSlice.value) ?? world);
     if (camera) {
       this.pendingInitialCamera = camera;
       this.centerLon = camera.lon;
@@ -270,7 +285,7 @@ export class WorldStudioStore {
     this.renderer = new MapRenderer(canvas, {
       initialStyle: applyTransportTechToStyle(
         $state.snapshot(this.activeStyle) as MapStyleSpec,
-        this.transportTech,
+        this.builtTransportTech,
       ),
       onRequestTile: (coord) => this.requestTile(coord),
     });
@@ -293,17 +308,20 @@ export class WorldStudioStore {
   }
 
   /**
-   * Rebuilds the saved world: generate from the recipe base, then replay its edits
-   * in the same overlay run. Without a usable recipe, generates from the settings.
+   * Rebuilds the saved world: generate from the recipe base, then replay its edits in the same
+   * overlay run. Settings changed since and not yet applied stay waiting for `regenerate`.
+   * Without a usable recipe, generates from the settings.
    */
   private restoreWorld(): void {
-    const plan = planRestore(worldRecipeSlice.value, worldSettingsOf(this));
-    if (!plan || plan.edits.length === 0) {
+    const recipe = worldRecipeSlice.value;
+    const built = builtSettingsOf(recipe);
+    if (!recipe || !built) {
       this.generate();
       return;
     }
-    const [base, ...edits] = replaySteps(plan);
+    const [base, ...edits] = replaySteps(recipe);
     this.postPipeline(base, false);
+    this.builtSettings = built;
     // Posted now so the worker applies them before anything the user does next.
     for (const edit of edits) {
       const requestId = this.nextRequestId++;
@@ -326,96 +344,41 @@ export class WorldStudioStore {
     this.saveCamera();
   }
 
-  randomizeAndGenerate(): void {
+  /** Picks a new seed; the world is rebuilt with it on `regenerate`. */
+  randomizeSeed(): void {
     this.worldSeed = pickNextWorldSeed(this.worldSeed);
-    this.pendingInitialCamera = null;
-    this.generate();
-  }
-
-  generateNewMap(): void {
-    this.randomizeAndGenerate();
   }
 
   commitSeed(): void {
     const parsedSeed = Number(this.worldSeed);
-    const normalized =
-      Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
-    this.worldSeed = normalized;
-    if (this.summary && this.summary.meta.worldSeed === normalized && !this.isGenerating) {
-      return;
-    }
-    this.pendingInitialCamera = null;
-    this.generate();
+    this.worldSeed = Number.isFinite(parsedSeed) && parsedSeed >= 0 ? Math.trunc(parsedSeed) >>> 0 : 2026;
   }
 
   setTemplate(tpl: LandmassTemplate): void {
-    if (this.template === tpl && this.summary) return;
     this.template = tpl;
-    this.pendingInitialCamera = null;
-    this.generate();
   }
 
   setFormatId(fmt: MapFormatId): void {
-    if (this.formatId === fmt && this.summary) return;
     this.formatId = fmt;
-    this.pendingInitialCamera = null;
-    this.generate();
   }
 
   rotateMap(): void {
     this.rotationQuarterTurns = ((this.rotationQuarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
     this.orientation = this.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
-    this.pendingInitialCamera = null;
-
-    if (!this.summary) {
-      this.generate();
-      return;
-    }
-
-    this.postPipeline({ type: 'rotate', quarterTurnsCw: 1 });
   }
 
   setMapWidthKm(widthKm: number): void {
-    const clamped = Math.round(
+    this.mapWidthKm = Math.round(
       Math.max(MIN_MAP_WIDTH_KM, Math.min(MAX_MAP_WIDTH_KM, Number(widthKm) || DEFAULT_MAP_WIDTH_KM)),
     );
-    this.mapWidthKm = clamped;
-    if (!this.summary) {
-      this.generate();
-      return;
-    }
-
-    this.postPipeline({ type: 'rescale', mapWidthKm: clamped });
   }
 
   setClimateBand(band: ClimateBandId): void {
-    if (this.climateBand === band && this.summary) return;
     this.climateBand = band;
-    if (!this.summary) {
-      this.generate();
-      return;
-    }
-
-    this.postPipeline({
-      type: 'recomputeClimate',
-      climateBand: this.climateBand,
-      temperatureOffsetC: this.temperatureOffsetC,
-    });
   }
 
   setTemperatureOffsetC(offsetC: number): void {
-    if (this.temperatureOffsetC === offsetC && this.summary) return;
     this.temperatureOffsetC = offsetC;
-    if (!this.summary) {
-      this.generate();
-      return;
-    }
-
-    this.postPipeline({
-      type: 'recomputeClimate',
-      climateBand: this.climateBand,
-      temperatureOffsetC: this.temperatureOffsetC,
-    });
   }
 
   setDistanceUnit(unit: DistanceUnit): void {
@@ -426,31 +389,42 @@ export class WorldStudioStore {
     this.tempUnit = unit;
   }
 
-  /** Regenerates the world while keeping the user's current camera when a world is already loaded. */
-  private regenerateKeepingCamera(): void {
-    if (this.summary) {
-      this.pendingInitialCamera = { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom };
-    }
-    this.generate();
-  }
-
   setPolityCount(n: number): void {
-    if (this.polityCount === n && this.summary) return;
     this.polityCount = n;
-    this.regenerateKeepingCamera();
   }
 
   setSettlementCount(c: SettlementCountParam): void {
-    if (this.settlementCount === c && this.summary) return;
     this.settlementCount = c;
-    this.regenerateKeepingCamera();
   }
 
   setTransportTech(mode: keyof TransportTechParams, on: boolean): void {
-    if (this.transportTech[mode] === on && this.summary) return;
     this.transportTech = { ...this.transportTech, [mode]: on };
+  }
+
+  /**
+   * Applies the settings changed since the world was built: the in-place edit where only the
+   * width, the climate or the rotation changed, else a full generate. With nothing waiting it
+   * generates the world afresh. The camera stays where it is unless the land itself moves (a new
+   * seed, template, format, rotation or width).
+   */
+  regenerate(): void {
+    this.commitSeed();
+    const wanted = worldSettingsOf(this);
+    const built = this.builtSettings;
+    const req = (built && pendingRequestFor(built, wanted)) ?? generateRequestFor(wanted);
+    if (req.type === 'generate') {
+      const landMoves =
+        !built ||
+        (['seed', 'template', 'formatId', 'rotationQuarterTurns', 'mapWidthKm'] as const).some(
+          (k) => built[k] !== wanted[k],
+        );
+      this.pendingInitialCamera =
+        landMoves || !this.summary ? null : { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom };
+    } else if (req.type === 'rotate') {
+      this.pendingInitialCamera = null;
+    }
     this.syncRendererTransportLayers();
-    this.regenerateKeepingCamera();
+    this.postPipeline(req);
   }
 
   private syncRendererTransportLayers(): void {
@@ -458,7 +432,7 @@ export class WorldStudioStore {
     for (const layer of this.activeStyle.layers) {
       this.renderer.setLayerVisibility(
         layer.id,
-        effectiveLayerVisibility(layer.id, layer.visible !== false, this.transportTech),
+        effectiveLayerVisibility(layer.id, layer.visible !== false, this.builtTransportTech),
       );
     }
     this.renderer.renderFrame(performance.now());
@@ -483,6 +457,7 @@ export class WorldStudioStore {
       worldRecipeSlice.set(
         recordPipelineRequest(worldRecipeSlice.value, req, worldSettingsOf(this)),
       );
+      this.builtSettings = worldSettingsOf(this);
     }
     // A fresh worker has no world to edit: rebuild it from the recipe, which holds this edit.
     if (this.worker.restartIfCrashed() && req.type !== 'generate') {
@@ -665,7 +640,7 @@ export class WorldStudioStore {
       v.activeStyleId = styleId;
     });
     if (this.renderer) {
-      this.renderer.setStyle(applyTransportTechToStyle(next, this.transportTech));
+      this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
       this.renderer.renderFrame(performance.now());
     }
   }
@@ -845,11 +820,14 @@ export class WorldStudioStore {
       this.isGenerating = false;
       this.summary = msg.summary;
 
-      if (msg.summary.meta.params.rotationQuarterTurns !== undefined) {
-        this.rotationQuarterTurns = msg.summary.meta.params.rotationQuarterTurns;
-      }
-      if (msg.summary.meta.params.orientation !== undefined) {
-        this.orientation = msg.summary.meta.params.orientation;
+      // The world's own rotation, unless a rotation not yet applied is waiting.
+      if (this.builtSettings?.rotationQuarterTurns === this.rotationQuarterTurns) {
+        if (msg.summary.meta.params.rotationQuarterTurns !== undefined) {
+          this.rotationQuarterTurns = msg.summary.meta.params.rotationQuarterTurns;
+        }
+        if (msg.summary.meta.params.orientation !== undefined) {
+          this.orientation = msg.summary.meta.params.orientation;
+        }
       }
 
       if (this.renderer) {
@@ -889,7 +867,7 @@ export class WorldStudioStore {
       if (this.renderer) {
         this.renderer.renderFrame(performance.now());
       }
-      this.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, worldSettingsOf(this));
+      this.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, this.builtSettings ?? worldSettingsOf(this));
       this.saveCamera();
       this.startFirstTiles();
       return;

@@ -11,8 +11,13 @@ export async function waitForWorld(page: Page, timeout = WORLD_READY_TIMEOUT): P
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout });
 }
 
+/** Apply changed settings with the Atlas's Regenerate button (changing a setting never rebuilds the world). */
+export async function applySettings(page: Page): Promise<void> {
+  await page.getByTestId('regenerate').click();
+}
+
 /**
- * Run an action that starts a regeneration and wait for that regeneration to finish. The
+ * Change settings with `action`, press Regenerate, and wait for that regeneration to finish. The
  * overlay listener is armed before the action, so an already-satisfied summary attribute
  * cannot make the wait resolve before the new world lands.
  */
@@ -23,6 +28,7 @@ export async function regenerate(
 ): Promise<void> {
   const started = page.getByTestId('loading-overlay').waitFor({ state: 'attached', timeout });
   await action();
+  await applySettings(page);
   await started;
   await waitForWorld(page, timeout);
 }

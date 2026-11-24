@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryBackend, SliceRegistry } from '../src/lib/persistence/index';
 import {
+  builtSettingsOf,
   generateRequestFor,
-  planRestore,
+  pendingRequestFor,
   recordPipelineRequest,
   retryRequest,
 } from '../src/lib/persistence/recipe';
@@ -110,12 +111,12 @@ describe('retryRequest', () => {
   });
 });
 
-describe('planRestore', () => {
+describe('builtSettingsOf', () => {
   it('returns null without a recipe', () => {
-    expect(planRestore(null, base())).toBeNull();
+    expect(builtSettingsOf(null)).toBeNull();
   });
 
-  it('replays edits when they lead from the base to the saved settings', () => {
+  it('is the base after every edit', () => {
     const s = base();
     const recipe: WorldRecipe = {
       base: s,
@@ -126,28 +127,45 @@ describe('planRestore', () => {
         climate('temperate-south', -5),
       ],
     };
-    const final: WorldSettings = {
+    expect(builtSettingsOf(recipe)).toEqual({
       ...s,
       climateBand: 'temperate-south',
       temperatureOffsetC: -5,
       rotationQuarterTurns: 1,
       orientation: 'portrait',
       mapWidthKm: 6000,
-    };
-    expect(planRestore(recipe, final)).toEqual(recipe);
+    });
   });
 
-  it('falls back when the replay would not reach the saved settings', () => {
-    const s = base();
-    const recipe: WorldRecipe = { base: s, edits: [climate('subarctic')] };
-    expect(planRestore(recipe, s)).toBeNull();
-    expect(planRestore({ base: s, edits: [] }, { ...s, seed: s.seed + 1 })).toBeNull();
+  it('returns null on an invalid recipe', () => {
+    const bad = { base: base(), edits: [{ type: 'rotate', quarterTurnsCw: 4 }] } as unknown as WorldRecipe;
+    expect(builtSettingsOf(bad)).toBeNull();
+  });
+});
+
+describe('pendingRequestFor', () => {
+  it('is null when nothing that changes the world changed', () => {
+    expect(pendingRequestFor(base(), { ...base() })).toBeNull();
   });
 
-  it('falls back on an invalid recipe', () => {
+  it('is the in-place edit when only the width, the climate or the rotation changed', () => {
     const s = base();
-    const bad = { base: s, edits: [{ type: 'rotate', quarterTurnsCw: 4 }] } as unknown as WorldRecipe;
-    expect(planRestore(bad, s)).toBeNull();
+    expect(pendingRequestFor(s, { ...s, mapWidthKm: 6000 })).toEqual({ type: 'rescale', mapWidthKm: 6000 });
+    expect(pendingRequestFor(s, { ...s, climateBand: 'subarctic', temperatureOffsetC: -3 })).toEqual(
+      climate('subarctic', -3),
+    );
+    const turned: WorldSettings = { ...s, rotationQuarterTurns: 3, orientation: 'portrait' };
+    expect(pendingRequestFor({ ...s, rotationQuarterTurns: 0 }, turned)).toEqual({ type: 'rotate', quarterTurnsCw: 3 });
+  });
+
+  it('is a full generate from the new settings when anything else changed, or several kinds at once', () => {
+    const s = base();
+    const seed = { ...s, seed: s.seed + 1 };
+    expect(pendingRequestFor(s, seed)).toEqual(generateReq(seed));
+    const both = { ...s, mapWidthKm: 6000, climateBand: 'subarctic' as const };
+    expect(pendingRequestFor(s, both)).toEqual(generateReq(both));
+    const rail = { ...s, transportTech: { ...s.transportTech, rail: !s.transportTech.rail } };
+    expect(pendingRequestFor(s, rail)).toEqual(generateReq(rail));
   });
 });
 
@@ -188,7 +206,7 @@ describe('world.recipe slice', () => {
     expect(b.value).toEqual(recipe);
   });
 
-  it('a corrupt stored recipe hydrates to no recipe, and restore falls back', async () => {
+  it('a corrupt stored recipe hydrates to no recipe, and restore generates from the settings', async () => {
     const backend = new MemoryBackend();
     backend.records.set('world.recipe', {
       version: worldRecipeSliceDef.version,
@@ -199,7 +217,7 @@ describe('world.recipe slice', () => {
     const slice = reg.define(worldRecipeSliceDef);
     await reg.hydrate();
     expect(slice.value).toBeNull();
-    expect(planRestore(slice.value, base())).toBeNull();
+    expect(builtSettingsOf(slice.value)).toBeNull();
   });
 });
 
