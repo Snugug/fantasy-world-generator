@@ -206,6 +206,18 @@
         border: 2px solid #151a22;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
       }
+
+      .visually-hidden:where(:not(:focus-within, :active)) {
+        position: absolute;
+        clip-path: inset(50%);
+        overflow: hidden;
+        width: 0.25rem;
+        height: 0.25rem;
+        margin: -0.25rem;
+        padding: 0;
+        border: 0;
+        white-space: nowrap;
+      }
     </style>
   </head>
   <body>

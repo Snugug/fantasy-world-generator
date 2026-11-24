@@ -85,6 +85,7 @@
     <div class="panel-bar">
       <button
         bind:this={toggleBtnEl}
+        id="studio-controls-start"
         type="button"
         data-testid="toggle-generator-panel"
         class="corner-toggle"

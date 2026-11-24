@@ -1,11 +1,36 @@
 <script lang="ts">
+  import type { MapRenderer } from '@fantasy-maps/renderer';
   import { onMount } from 'svelte';
+  import {
+    supportsHtmlInCanvas,
+    type CanvasPaintEventLike,
+    type HtmlInCanvasElement,
+  } from '../map-a11y/feature-detect.js';
+  import {
+    buildRealmA11yGroups,
+    computeScreenSpaceCanvasTransform,
+    indexA11yFeatures,
+  } from '../map-a11y/model.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import MapA11yContent from './MapA11yContent.svelte';
+
+  type FallbackComponent = typeof import('./MapA11yFallbackOverlay.svelte').default;
 
   let { store }: { store: WorldStudioStore } = $props();
   let canvasEl: HTMLCanvasElement;
 
+  const htmlInCanvas = supportsHtmlInCanvas();
+  let FallbackOverlay: FallbackComponent | null = $state(null);
+  let focusBadgeEl: HTMLElement | null = $state(null);
+  let navEl: HTMLElement | null = $state(null);
+  let focusBadgeDirty = false;
+  let prevFocusBadgeEl: HTMLElement | null = null;
+
+  const activeGeometryEls = new WeakSet<HTMLElement>();
+  let warnedGeometrySync = false;
+
   const activePointers = new Map<number, { x: number; y: number }>();
+  const capturedPointers = new Set<number>();
   let isInteracting = $state(false);
   let downClientX = 0;
   let downClientY = 0;
@@ -14,23 +39,240 @@
   let prevPinchMid: { x: number; y: number } | null = null;
   let prevPinchDist = 0;
 
+  const a11yGroups = $derived(
+    buildRealmA11yGroups(store.summary, store.getCityA11yMap(), store.zoom),
+  );
+  const featureById = $derived(indexA11yFeatures(a11yGroups));
+  const focusedScreenPos = $derived.by((): [number, number] | null => {
+    const f = store.focusedFeature;
+    if (!f) return null;
+    // Touch camera state so Svelte re-evaluates when camera pans/zooms/resizes.
+    const _camDeps = [
+      store.centerLon,
+      store.centerLat,
+      store.zoom,
+      store.viewportWidth,
+      store.viewportHeight,
+    ];
+    void _camDeps;
+    const r = store.getRenderer();
+    if (!r) return null;
+    return r.camera.lonLatToScreen(f.lon, f.lat);
+  });
+
+  function schedulePaint() {
+    const r = store.getRenderer();
+    if (!r) return;
+    if (htmlInCanvas) {
+      const htmlCanvas = canvasEl as HtmlInCanvasElement | undefined;
+      if (typeof htmlCanvas?.requestPaint === 'function') {
+        htmlCanvas.requestPaint();
+        return;
+      }
+    }
+    r.renderFrame(performance.now());
+  }
+
+  function applyCanvasSize(
+    cssW: number,
+    cssH: number,
+    pixelW: number,
+    pixelH: number,
+    syncRender: boolean,
+  ) {
+    if (!canvasEl) return;
+    const nextW = Math.max(1, Math.floor(pixelW));
+    const nextH = Math.max(1, Math.floor(pixelH));
+    if (canvasEl.width !== nextW) canvasEl.width = nextW;
+    if (canvasEl.height !== nextH) canvasEl.height = nextH;
+    const r = store.getRenderer();
+    if (r) {
+      r.camera.resize(cssW, cssH);
+      store.syncCameraFromRenderer();
+      if (syncRender && !htmlInCanvas) {
+        r.renderFrame(performance.now());
+      } else {
+        schedulePaint();
+      }
+    }
+  }
+
   function syncCanvasSize() {
     if (!canvasEl) return;
     const dpr = window.devicePixelRatio || 1;
     const w = canvasEl.clientWidth || window.innerWidth;
     const h = canvasEl.clientHeight || window.innerHeight;
-    canvasEl.width = Math.max(1, Math.floor(w * dpr));
-    canvasEl.height = Math.max(1, Math.floor(h * dpr));
-    const r = store.getRenderer();
-    if (r) {
-      r.camera.resize(w, h);
-      store.syncCameraFromRenderer();
-      r.renderFrame(performance.now());
+    applyCanvasSize(w, h, Math.floor(w * dpr), Math.floor(h * dpr), true);
+  }
+
+  function updateDrawableGeometry(
+    htmlCanvas: HtmlInCanvasElement,
+    el: HTMLElement,
+    sx: number,
+    sy: number,
+    fallbackW: number,
+    fallbackH: number,
+  ) {
+    if (typeof htmlCanvas.updateElementGeometry !== 'function') return;
+    const w = el.offsetWidth || fallbackW;
+    const h = el.offsetHeight || fallbackH;
+    const canvasTransform = computeScreenSpaceCanvasTransform(sx, sy, w, h).toDOMMatrix();
+    htmlCanvas.updateElementGeometry(el, {
+      canvasTransform,
+      preserveHitTestOrder: true,
+    });
+    activeGeometryEls.add(el);
+  }
+
+  function clearDrawableGeometry(htmlCanvas: HtmlInCanvasElement, el: HTMLElement) {
+    if (!activeGeometryEls.has(el)) return;
+    htmlCanvas.clearElementGeometry?.(el);
+    activeGeometryEls.delete(el);
+  }
+
+  function syncDrawableGeometries(htmlCanvas: HtmlInCanvasElement, renderer: MapRenderer) {
+    try {
+      const vw = renderer.camera.widthPx;
+      const vh = renderer.camera.heightPx;
+
+      if (navEl) {
+        for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
+          const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
+          if (!feature) {
+            clearDrawableGeometry(htmlCanvas, btn);
+            continue;
+          }
+          const [sx, sy] = renderer.camera.lonLatToScreen(feature.lon, feature.lat);
+          if (
+            Number.isFinite(sx) &&
+            Number.isFinite(sy) &&
+            sx >= -64 &&
+            sx <= vw + 64 &&
+            sy >= -64 &&
+            sy <= vh + 64
+          ) {
+            updateDrawableGeometry(htmlCanvas, btn, sx, sy, 24, 24);
+          } else {
+            clearDrawableGeometry(htmlCanvas, btn);
+          }
+        }
+      }
+
+      if (prevFocusBadgeEl && prevFocusBadgeEl !== focusBadgeEl) {
+        clearDrawableGeometry(htmlCanvas, prevFocusBadgeEl);
+      }
+      prevFocusBadgeEl = focusBadgeEl;
+
+      const focused = store.focusedFeature;
+      if (focusBadgeEl && focused) {
+        const [sx, sy] = renderer.camera.lonLatToScreen(focused.lon, focused.lat);
+        updateDrawableGeometry(htmlCanvas, focusBadgeEl, sx, sy, 120, 56);
+      } else if (focusBadgeEl) {
+        clearDrawableGeometry(htmlCanvas, focusBadgeEl);
+      }
+    } catch (err) {
+      if (!warnedGeometrySync) {
+        warnedGeometrySync = true;
+        console.warn('[MapViewport] HTML-in-Canvas geometry sync failed:', err);
+      }
     }
   }
 
+  function handleCanvasPaint(event: CanvasPaintEventLike) {
+    const r = store.getRenderer();
+    if (!r) return;
+
+    const focused = store.focusedFeature;
+    if (focused && focusBadgeEl) {
+      if (focusBadgeDirty || event.changedElements?.includes(focusBadgeEl)) {
+        const ok = r.syncHtmlFocusOverlay(focusBadgeEl);
+        if (ok) focusBadgeDirty = false;
+      }
+      const [sx, sy] = r.camera.lonLatToScreen(focused.lon, focused.lat);
+      r.setHtmlFocusOverlay({
+        screenX: sx,
+        screenY: sy,
+        cssWidth: focusBadgeEl.offsetWidth || 120,
+        cssHeight: focusBadgeEl.offsetHeight || 56,
+      });
+    } else {
+      r.setHtmlFocusOverlay(null);
+    }
+
+    r.renderFrame(performance.now());
+    syncDrawableGeometries(canvasEl as HtmlInCanvasElement, r);
+  }
+
+  function onSelectionChange() {
+    if (!navEl) return;
+    const sel = document.getSelection();
+    const node = sel?.anchorNode;
+    if (!node) return;
+    const el = node instanceof Element ? node : node.parentElement;
+    const btn = el?.closest?.('[data-map-feature-id]') as HTMLElement | null;
+    if (!btn || !navEl.contains(btn)) return;
+    const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
+    if (feature && store.focusedFeature?.id !== feature.id) {
+      store.focusMapFeature(feature);
+    }
+  }
+
+  $effect(() => {
+    void store.focusedFeature;
+    void focusBadgeEl;
+    if (!htmlInCanvas) return;
+    focusBadgeDirty = true;
+    schedulePaint();
+  });
+
+  $effect(() => {
+    void a11yGroups;
+    if (!htmlInCanvas) return;
+    schedulePaint();
+  });
+
   onMount(() => {
+    let unmounted = false;
+    const htmlCanvas = canvasEl as HtmlInCanvasElement;
+
     syncCanvasSize();
+
+    if (htmlInCanvas) {
+      htmlCanvas.onpaint = (event) => handleCanvasPaint(event);
+      store.setRenderScheduler(() => schedulePaint());
+    } else {
+      void import('./MapA11yFallbackOverlay.svelte').then((mod) => {
+        if (!unmounted) FallbackOverlay = mod.default;
+      });
+    }
+
+    const supportsDevicePixelContentBox =
+      typeof ResizeObserverEntry !== 'undefined' &&
+      'devicePixelContentBoxSize' in ResizeObserverEntry.prototype;
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(([entry]) => {
+            if (!entry || !canvasEl) return;
+            const dpr = window.devicePixelRatio || 1;
+            const dpc = (
+              entry as ResizeObserverEntry & {
+                devicePixelContentBoxSize?: readonly ResizeObserverSize[];
+              }
+            ).devicePixelContentBoxSize;
+            const pixelW =
+              dpc && dpc.length > 0 ? dpc[0]!.inlineSize : Math.round(entry.contentRect.width * dpr);
+            const pixelH =
+              dpc && dpc.length > 0 ? dpc[0]!.blockSize : Math.round(entry.contentRect.height * dpr);
+            const cssW = entry.contentRect.width || canvasEl.clientWidth || window.innerWidth;
+            const cssH = entry.contentRect.height || canvasEl.clientHeight || window.innerHeight;
+            applyCanvasSize(cssW, cssH, pixelW, pixelH, false);
+          })
+        : null;
+    resizeObserver?.observe(
+      canvasEl,
+      supportsDevicePixelContentBox ? { box: 'device-pixel-content-box' } : undefined,
+    );
+
     // WebGL setup is a main-thread long task, and Chrome starts the world worker only
     // once the main thread is idle, so attach after the worker is running (or 1s).
     let attached = false;
@@ -42,10 +284,18 @@
     void store.workerStarted.then(attach);
     const fallback = setTimeout(attach, 1000);
     window.addEventListener('resize', syncCanvasSize);
+    document.addEventListener('selectionchange', onSelectionChange);
     return () => {
+      unmounted = true;
       attached = true;
       clearTimeout(fallback);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', syncCanvasSize);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      if (htmlInCanvas) {
+        htmlCanvas.onpaint = null;
+        store.setRenderScheduler(null);
+      }
     };
   });
 
@@ -55,7 +305,11 @@
     const tick = (nowMs: number) => {
       const r = store.getRenderer();
       if (r) {
-        r.renderFrame(nowMs);
+        if (htmlInCanvas) {
+          schedulePaint();
+        } else {
+          r.renderFrame(nowMs);
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -79,15 +333,47 @@
     }
   }
 
+  function onCanvasKeyDown(e: KeyboardEvent) {
+    if (e.target !== canvasEl || e.metaKey || e.ctrlKey || e.altKey) return;
+    const step = e.shiftKey ? 320 : 120;
+    switch (e.key) {
+      case 'ArrowUp':
+        e.preventDefault();
+        store.panByKeyboard(0, step, 'north');
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        store.panByKeyboard(0, -step, 'south');
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        store.panByKeyboard(step, 0, 'west');
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        store.panByKeyboard(-step, 0, 'east');
+        break;
+      case '+':
+      case '=':
+        e.preventDefault();
+        store.zoomByKeyboard(0.8);
+        break;
+      case '-':
+      case '_':
+        e.preventDefault();
+        store.zoomByKeyboard(-0.8);
+        break;
+      case '0':
+        e.preventDefault();
+        store.resetViewByKeyboard();
+        break;
+    }
+  }
+
   function onPointerDown(e: PointerEvent) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    try {
-      canvasEl.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointerId
-    }
 
     if (activePointers.size === 1) {
       isInteracting = true;
@@ -127,12 +413,21 @@
       const moveFromDown = Math.hypot(e.clientX - downClientX, e.clientY - downClientY);
       if (moveFromDown > maxMoveDist) maxMoveDist = moveFromDown;
 
+      if (moveFromDown > 3 && !capturedPointers.has(e.pointerId)) {
+        capturedPointers.add(e.pointerId);
+        try {
+          canvasEl.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic events without active pointerId
+        }
+      }
+
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
       if (dx !== 0 || dy !== 0) {
         r.camera.panPixels(dx, dy);
         store.onCameraMoved();
-        r.renderFrame(performance.now());
+        schedulePaint();
       }
       const [lon, lat] = r.camera.screenToLonLat(sx, sy);
       store.cursorLon = lon;
@@ -161,7 +456,7 @@
           r.camera.zoomAtScreenPoint(zoomDelta, midX - rect.left, midY - rect.top);
         }
         store.onCameraMoved();
-        r.renderFrame(performance.now());
+        schedulePaint();
       }
 
       prevPinchMid = { x: midX, y: midY };
@@ -169,14 +464,20 @@
     }
   }
 
-  function onPointerUp(e: PointerEvent) {
-    if (!activePointers.has(e.pointerId)) return;
-    activePointers.delete(e.pointerId);
+  function releasePointerIfCaptured(pointerId: number) {
+    if (!capturedPointers.has(pointerId)) return;
+    capturedPointers.delete(pointerId);
     try {
-      canvasEl.releasePointerCapture(e.pointerId);
+      canvasEl.releasePointerCapture(pointerId);
     } catch {
       // Ignore synthetic events
     }
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.delete(e.pointerId);
+    releasePointerIfCaptured(e.pointerId);
 
     capturePinchBaseline();
 
@@ -191,7 +492,10 @@
         const rect = canvasEl.getBoundingClientRect();
         const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
         if (!hadMultiTouch && totalDist < 6) {
-          store.centerAndBookmarkAt(lon, lat);
+          if (e.target === canvasEl) {
+            store.clearFocusedFeature();
+            store.centerAndBookmarkAt(lon, lat);
+          }
         } else {
           store.cursorLon = lon;
           store.cursorLat = lat;
@@ -203,11 +507,7 @@
 
   function onPointerCancel(e: PointerEvent) {
     activePointers.delete(e.pointerId);
-    try {
-      canvasEl.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events
-    }
+    releasePointerIfCaptured(e.pointerId);
     capturePinchBaseline();
     if (activePointers.size === 0) {
       isInteracting = false;
@@ -228,34 +528,82 @@
     store.cursorLon = lon;
     store.cursorLat = lat;
     store.inspectAt(lon, lat);
-    r.renderFrame(performance.now());
+    schedulePaint();
   }
 </script>
 
-<canvas
-  bind:this={canvasEl}
-  class="map-canvas"
-  data-testid="map-canvas"
-  aria-label="Interactive fantasy world map"
-  data-center-lon={store.centerLon.toFixed(4)}
-  data-center-lat={store.centerLat.toFixed(4)}
-  data-zoom={store.zoom.toFixed(3)}
-  data-pending-tiles={store.pendingTileCount}
-  data-capital-screen-x={store.inspectableCapitalScreen
-    ? store.inspectableCapitalScreen[0].toFixed(2)
-    : undefined}
-  data-capital-screen-y={store.inspectableCapitalScreen
-    ? store.inspectableCapitalScreen[1].toFixed(2)
-    : undefined}
-  onpointerdown={onPointerDown}
-  onpointermove={onPointerMove}
-  onpointerup={onPointerUp}
-  onpointercancel={onPointerCancel}
-  onwheel={onWheel}
-  style:cursor={isInteracting ? 'grabbing' : 'grab'}
-></canvas>
+<div class="map-viewport-shell">
+  <canvas
+    bind:this={canvasEl}
+    class="map-canvas"
+    data-testid="map-canvas"
+    tabindex="0"
+    content={htmlInCanvas ? 'drawable' : undefined}
+    aria-label="Interactive fantasy world map"
+    aria-describedby="map-keyboard-help"
+    data-center-lon={store.centerLon.toFixed(4)}
+    data-center-lat={store.centerLat.toFixed(4)}
+    data-zoom={store.zoom.toFixed(3)}
+    data-pending-tiles={store.pendingTileCount}
+    data-capital-screen-x={store.inspectableCapitalScreen
+      ? store.inspectableCapitalScreen[0].toFixed(2)
+      : undefined}
+    data-capital-screen-y={store.inspectableCapitalScreen
+      ? store.inspectableCapitalScreen[1].toFixed(2)
+      : undefined}
+    onkeydown={onCanvasKeyDown}
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={onPointerUp}
+    onpointercancel={onPointerCancel}
+    onwheel={onWheel}
+    style:cursor={isInteracting ? 'grabbing' : 'grab'}
+  >
+    {#if htmlInCanvas}
+      <MapA11yContent
+        groups={a11yGroups}
+        focusedFeature={store.focusedFeature}
+        htmlInCanvas={true}
+        onFocusFeature={(f) => store.focusMapFeature(f)}
+        onActivateFeature={(f) => store.activateMapFeature(f)}
+        onBadgeElChange={(el) => (focusBadgeEl = el)}
+        onNavElChange={(el) => (navEl = el)}
+      />
+    {/if}
+  </canvas>
+
+  {#if !htmlInCanvas && FallbackOverlay}
+    <FallbackOverlay
+      groups={a11yGroups}
+      focusedFeature={store.focusedFeature}
+      {focusedScreenPos}
+      onFocusFeature={(f) => store.focusMapFeature(f)}
+      onActivateFeature={(f) => store.activateMapFeature(f)}
+      onNavElChange={(el) => (navEl = el)}
+    />
+  {/if}
+
+  <p id="map-keyboard-help" class="visually-hidden">
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, or Tab to navigate realms and cities.
+  </p>
+  <div
+    class="visually-hidden"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+    data-testid="map-live-region"
+  >
+    {store.liveAnnouncement}
+  </div>
+</div>
 
 <style>
+  .map-viewport-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+
   .map-canvas {
     width: 100%;
     height: 100%;
