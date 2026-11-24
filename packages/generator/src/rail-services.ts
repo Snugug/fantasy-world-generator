@@ -225,7 +225,9 @@ export function deriveRailServices(
     // chord to Jing).
     const handicap = (x: number): number => (deadEndsBesideChord(v, x) || (isChord(x) && !chordIsWayOn(v, x)) ? CHORD_RANK_DEG : 0);
     const rank = (e: number, f: number): number => turnDeg(v, e, f) + Math.max(handicap(e), handicap(f));
-    for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s)) pairs.push([rank(x.s, y.s), x.s, y.s]);
+    // Within the turn limit on the line's heading some way out too, not only at the station (owner,
+    // 2026-11-23: Ederva–Yanovgorskol–Pukhov, a right angle, "has a perfectly good stopping place at Yanov").
+    for (const x of legs) for (const y of legs) if (x.s < y.s && runsOn(v, x.s, y.s) && turnDeg(v, x.s, y.s) <= THROUGH_RUNNING_MAX_TURN_DEG) pairs.push([rank(x.s, y.s), x.s, y.s]);
     pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
     // The pairing that carries the most lines on through the station, then the straightest (a
     // crossing pairs both its lines: owner, 2026-11-19, Bixian; the straightest pair first would
@@ -309,7 +311,7 @@ export function deriveRailServices(
           .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y);
         // Within the turn limit only (owner, 2026-11-19: reversing at an end station onto a chord
         // drew a Y, Jiuhuque and Leim).
-        const options = all.filter((f) => runsOn(v, e, f));
+        const options = all.filter((f) => runsOn(v, e, f) && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG);
         for (const f of options) {
           // Never at the cost of a straighter line: a track already carrying straighter on keeps it
           // (owner, 2026-11-19: Kunhuanche–Jiuquang–Wuwei, not Kang onto Wuwei).
@@ -454,7 +456,9 @@ export function deriveRailServices(
   // ---- 5b. Two short branches are one line through the track between them, where a train runs
   // through every station on the way without reversing (owner, 2026-11-19: Kang to Abilley is one
   // line, not two shuttles; services may share track when each is a meaningful line running the
-  // same way). Pairs are taken shortest first, within the caps.
+  // same way). Pairs are taken shortest first, within the caps. Through each station the line turns
+  // within the limit at the station and on its heading some way out (owner, 2026-11-23: Ederva–
+  // Yanovgorskol–Pukhov).
   // A direct stretch whose chord carries the line on (it dead-ends beside the chord) is the
   // triangle's spare side, as a chord is when unused: no branch to make a line of (owner,
   // 2026-11-20: Aniquet–Tiao, spare once the Elen line ran on over the chord, became a line turning
@@ -487,7 +491,7 @@ export function deriveRailServices(
     const heap: Array<[number, string]> = [];
     const caps = capsAt(from.v);
     for (const l of legsAt.get(from.v)!) {
-      if (l.s === from.e || stubs[from.stub]!.stretches.includes(l.s) || trackDeg(from.v, from.e, l.s) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
+      if (l.s === from.e || stubs[from.stub]!.stretches.includes(l.s) || trackDeg(from.v, from.e, l.s) > THROUGH_RUNNING_MAX_TURN_DEG || turnDeg(from.v, from.e, l.s) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
       const at = otherEnd(l.s, from.v);
       const key = `${l.s}@${at}`;
       best.set(key, { km: stretches[l.s]!.km, prev: null, s: l.s, at });
@@ -499,7 +503,7 @@ export function deriveRailServices(
       const cur = best.get(key)!;
       if (km > cur.km || km > caps.km) continue;
       for (const to of stubEnds) {
-        if (to.stub === from.stub || to.v !== cur.at || trackDeg(cur.at, cur.s, to.e) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
+        if (to.stub === from.stub || to.v !== cur.at || trackDeg(cur.at, cur.s, to.e) > THROUGH_RUNNING_MAX_TURN_DEG || turnDeg(cur.at, cur.s, to.e) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
         const path: number[] = [];
         for (let k: string | null = key; k; k = best.get(k)!.prev) path.push(best.get(k)!.s);
         path.reverse();
@@ -508,7 +512,7 @@ export function deriveRailServices(
         links.push({ a: stubEnds.indexOf(from), b: stubEnds.indexOf(to), km, stations: st, stretches: path });
       }
       for (const l of legsAt.get(cur.at)!) {
-        if (l.s === cur.s || trackDeg(cur.at, cur.s, l.s) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
+        if (l.s === cur.s || trackDeg(cur.at, cur.s, l.s) > THROUGH_RUNNING_MAX_TURN_DEG || turnDeg(cur.at, cur.s, l.s) > THROUGH_RUNNING_MAX_TURN_DEG) continue;
         const at = otherEnd(l.s, cur.at);
         if (at === from.v) continue;
         const nk = `${l.s}@${at}`;
@@ -541,6 +545,7 @@ export function deriveRailServices(
   }
   const pairedStretchKey = new Set(stubs.filter((_, i) => usedStub.has(i)).map((l) => l.stretches.join(',')));
 
+  const isSeatStation = (v: number): boolean => byId.get(v)!.administrativeTier === 'capital' || byId.get(v)!.administrativeTier === 'provincial';
   // ---- 6. A branch still short runs its trains through onto the line it joins, where the join is
   // smooth (the track and the line run on: within the limit both ways), along that line in the same
   // direction to the next hub that brings it to the minimum (owner, 2026-11-19: several services
@@ -563,6 +568,10 @@ export function deriveRailServices(
     // trains run on without turning at Yunhanlun).
     if ((line.stretches.every(isChord) || line.stretches.every(isSpareSide)) && line.stations.every((v) => longLineAt.has(v))) continue;
     let best: Line | null = null;
+    // Ending at a seat is tried first; where neither side then reaches the minimum, the branch's right
+    // angle holds at a seat too (a line, not a shuttle).
+    for (const strictSeats of [true, false]) {
+    if (best) break;
     for (const side of [0, 1] as const) {
       const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
       const e = side === 1 ? line.stretches[line.stretches.length - 1]! : line.stretches[0]!;
@@ -570,7 +579,10 @@ export function deriveRailServices(
         .get(v)!
         .map((l) => l.s)
         // A branch joining a line turns at most a right angle as the eye reads it, not only 3 km out.
-        .filter((f) => f !== e && !line.stretches.includes(f) && runsOn(v, e, f) && turnDeg(v, e, f) <= BRANCH_JOIN_MAX_TURN_DEG)
+        // A seat is a good place to end: there the branch's trains run on only within the through-running
+        // limit, not the branch's right angle (owner, 2026-11-23: Ederva–Yanovgorskol–Pukhov "has a
+        // perfectly good stopping place at Yanov").
+        .filter((f) => f !== e && !line.stretches.includes(f) && runsOn(v, e, f) && turnDeg(v, e, f) <= (strictSeats && isSeatStation(v) ? THROUGH_RUNNING_MAX_TURN_DEG : BRANCH_JOIN_MAX_TURN_DEG))
         .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)[0];
       if (onto === undefined) continue;
       const ext: Line = side === 1 ? { stations: [...line.stations], stretches: [...line.stretches] } : { stations: [...line.stations].reverse(), stretches: [...line.stretches].reverse() };
@@ -606,6 +618,7 @@ export function deriveRailServices(
         }
       }
       if (reached && (!best || ext.stations.length < best.stations.length)) best = ext;
+    }
     }
     services.push(best ?? line);
   }

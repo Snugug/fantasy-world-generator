@@ -4078,13 +4078,13 @@ function planEngineeredRailRoutes(
     }
     return '';
   };
-  const rulesHold = (path: ReadonlyArray<number>, crowding = true): string => {
+  const rulesHold = (path: ReadonlyArray<number>, crowding = true, sideBySide = true): string => {
     stopsShort = null;
     farApart = null;
     const back = runsThrough(path);
     if (back) return back;
     if (ringClosedBy(path) < RULES.minRingKm * 1000) return 'closes a short ring';
-    if (!sideBySideOk(path)) return neighboursWhy;
+    if (sideBySide && !sideBySideOk(path)) return neighboursWhy;
     if (crowding && !densityOk(path)) return neighboursWhy;
     if (!throughRunningOk(path)) return neighboursWhy;
     return '';
@@ -5371,14 +5371,17 @@ function planEngineeredRailRoutes(
   };
   /** Home lines laid below: laid to join a seat at home, they are not taken up as the end of a sharp meeting. */
   const homeLines = new Set<(typeof linePaths)[number]>();
-  // ---- Home lines (owner, 2026-11-23: Yanovgorskol reached its own country's network only through
-  // Dahliabloom or round the coast; it should run through Ryasladogdal to Ugano). A seat's journey
-  // to its capital over its own country's stations is at most HOME_DETOUR times the straight line;
-  // where it is more, a line is laid from the seat to the station of its country, joined to the
-  // capital that way, that makes that journey shortest.
+  // ---- Home lines (owner, 2026-11-23: Yanovgorskol reached its country's network only through
+  // Dahliabloom or round the coast, and should run through Ryasladogdal; Wutuo reached Tianming only
+  // back through Dahlia, and should run south through Taiqilingwuj and Fanmenyanmen to Olena and on
+  // by the line there). A seat's rail journey to its capital is at most HOME_DETOUR times the
+  // straight line; where it is more, a line is laid from the seat to a station joined to the capital
+  // that shortens that journey most (to at most farDetour times the straight line), leaving the seat
+  // carrying straight on (within the through-running limit) from a track it has, and calling only at
+  // places of its own country on the way.
   {
-    /** Metres by rail from `from` over stations of polity `pol` only. */
-    const homeMeters = (from: number, pol: number): Map<number, number> => {
+    /** Metres by rail from `from` to every station joined to it. */
+    const railFrom = (from: number): Map<number, number> => {
       const by = new Map<number, number>([[from, 0]]);
       const heap = new MinHeap();
       heap.push(from, 0);
@@ -5386,7 +5389,6 @@ function planEngineeredRailRoutes(
         const { id: u } = heap.pop()!;
         const mu = by.get(u)!;
         for (const v of joinedStations(u)) {
-          if (settlementById.get(v)!.polityId !== pol) continue;
           const m = mu + pathMeters(chainByPair.get(pairKeyOf(u, v))!);
           if (m < (by.get(v) ?? Infinity)) {
             by.set(v, m);
@@ -5396,6 +5398,7 @@ function planEngineeredRailRoutes(
       }
       return by;
     };
+    const carryCos = -detCos((THROUGH_RUNNING_MAX_TURN_DEG * Math.PI) / 180);
     for (const cap of capitals.slice().sort((a, b) => a.id - b.id)) {
       if (!stations.has(cap.id)) continue;
       const land = landComp[cap.cellId]!;
@@ -5403,38 +5406,40 @@ function planEngineeredRailRoutes(
         .filter((x) => x !== cap && x.polityId === cap.polityId && isSeat(x) && stations.has(x.id) && landComp[x.cellId] === land)
         .sort((a, b) => b.population - a.population || a.id - b.id);
       for (const seat of seats) {
-        const fromCap = homeMeters(cap.id, cap.polityId);
+        const fromCap = railFrom(cap.id);
         const straight = dist(seat, cap);
-        if ((fromCap.get(seat.id) ?? Infinity) <= HOME_DETOUR * straight) continue;
-        // A line carrying straight on from a track the seat has (within LINE_CARRY_ON_DEG) first.
-        const bearingTo = (t: Settlement): [number, number] => unitVec((t.lon - seat.lon) * Math.cos(seat.lat * DEG_TO_RAD), t.lat - seat.lat);
-        const straightOn = (t: Settlement): boolean =>
-          joinedStations(seat.id).some((o) => -dot(bearingTo(settlementById.get(o)!), bearingTo(t)) >= COS_LINE_CARRY_ON);
-        // Stations of its country joined to the capital at home, best total journey first.
+        const now = fromCap.get(seat.id) ?? Infinity;
+        if (now <= HOME_DETOUR * straight) continue;
+        const total = (x: Settlement): number => dist(seat, x) + fromCap.get(x.id)!;
         const options = [...fromCap.keys()]
           .filter((id) => id !== seat.id)
           .map((id) => settlementById.get(id)!)
-          .filter((x) => dist(seat, x) <= RULES.maxLineKm * 1000)
-          .sort((x, y) => Number(!straightOn(x)) - Number(!straightOn(y)) || dist(seat, x) + fromCap.get(x.id)! - (dist(seat, y) + fromCap.get(y.id)!) || x.id - y.id)
+          .filter((x) => dist(seat, x) <= RULES.maxLineKm * 1000 && total(x) < now && total(x) <= RULES.farDetour * straight)
+          .sort((x, y) => total(x) - total(y) || x.id - y.id)
           .slice(0, RULES.joinTries);
         for (const st of options) {
-          if (dist(seat, st) + fromCap.get(st.id)! > HOME_DETOUR * straight) continue;
           // Its own line: clear of the other stations (it may call at places without rail on the way).
           const clear = [...stations].filter((id) => id !== seat.id && id !== st.id);
           let r = routeLine([seat, st], gapCorridor(seat, st), { clear });
           if (!r.path) r = routeLine([seat, st], null, { clear });
           if (!r.path) continue;
-          // A home line calls only at places of its own country.
-          if (stopsOn(r.path).some((x) => x.polityId !== cap.polityId)) continue;
-          // A seat's one way home is not track beside other track: the crowding limit does not hold it back.
-          if (rulesHold(r.path, false)) continue;
+          const path = r.path[0] === seat.cellId ? r.path : r.path.slice().reverse();
+          // Out of the seat carrying straight on from a track there, as the track is laid.
+          const out = dirOf(seat.cellId, path[1]!);
+          if (![...(railGraph.nodeNeighbors.get(seat.cellId) ?? [])].some((o) => dot(dirOf(seat.cellId, o), out) <= carryCos)) continue;
+          // It calls only at places of its own country on the way (its far end may lie across a border).
+          if (stopsOn(path).slice(0, -1).some((x) => x.polityId !== cap.polityId)) continue;
+          // A seat's way home is not track beside other track: neither the crowding limit nor two
+          // tracks leaving a station close together holds it back (Wutuo's line into Olena, 27° from the
+          // Yingzixiangz line, parts from it a few km out).
+          if (rulesHold(path, false, false)) continue;
           // Nor may it make any journey between places a line calls at far round by rail that was not.
           const pinned = existingPinnedRailRoutes.map((x) => Array.from(x.cellPath));
           const all = [...stations].map((id) => settlementById.get(id)!.cellId);
           const before = roundabout([...pinned, ...linePaths.map((l) => l.path)], all);
-          const after = roundabout([...pinned, ...linePaths.map((l) => l.path), r.path], all);
+          const after = roundabout([...pinned, ...linePaths.map((l) => l.path), path], all);
           if ([...after].some((k) => !before.has(k))) continue;
-          layLine(r.path, 'main');
+          layLine(path, 'main');
           homeLines.add(linePaths[linePaths.length - 1]!);
           break;
         }
