@@ -43,6 +43,23 @@ async function simulateFindInPageSelection(featureBtn: Locator): Promise<void> {
   });
 }
 
+async function verifySkipLinkVisibleOnFocus(page: Page, canvas: Locator): Promise<void> {
+  const skipLink = page.getByTestId('map-skip-link');
+  await expect(canvas.locator('[data-testid="map-skip-link"]')).toHaveCount(0);
+  await expect(skipLink).toHaveAttribute('href', '#studio-controls-start');
+  await skipLink.focus();
+  await expect(skipLink).toBeVisible();
+  const skipBox = await skipLink.boundingBox();
+  expect(skipBox).not.toBeNull();
+  expect(skipBox!.width).toBeGreaterThan(40);
+  expect(skipBox!.height).toBeGreaterThan(16);
+  const isTopmostHitTarget = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-testid') === 'map-skip-link',
+    { x: skipBox!.x + skipBox!.width * 0.5, y: skipBox!.y + skipBox!.height * 0.5 },
+  );
+  expect(isTopmostHitTarget).toBe(true);
+}
+
 async function verifyStreetZoomAndKeyboardNav(
   page: Page,
   canvas: Locator,
@@ -191,6 +208,9 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
   await expect(page.getByTestId('map-a11y-fallback-overlay')).toHaveCount(0);
   expect(fallbackChunkRequests).toEqual([]);
 
+  // Skip link lives outside <canvas> above studio rails and becomes visible when focused
+  await verifySkipLinkVisibleOnFocus(page, canvas);
+
   // Semantic nav is mounted directly inside <canvas>
   const navInsideCanvas = canvas.locator('> [data-testid="map-a11y-nav"]');
   await expect(navInsideCanvas).toHaveCount(1);
@@ -319,9 +339,8 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
   await expect(page.getByTestId('map-a11y-fallback-overlay')).toBeAttached();
   await expect(nav).toBeAttached();
 
-  // Skip link targets studio controls
-  const skipLink = page.getByTestId('map-skip-link');
-  await expect(skipLink).toHaveAttribute('href', '#studio-controls-start');
+  // Skip link lives outside fallback overlay above studio rails and becomes visible when focused
+  await verifySkipLinkVisibleOnFocus(page, canvas);
 
   // Cities exist as native buttons inside the accessible nav
   const cityButtons = nav.locator('button[data-map-feature-kind="city"]');

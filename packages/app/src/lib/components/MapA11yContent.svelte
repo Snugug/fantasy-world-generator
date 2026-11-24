@@ -54,15 +54,6 @@
 
 <h1 class="visually-hidden">Fantasy World Map</h1>
 
-<a
-  href="#studio-controls-start"
-  class="map-skip-link visually-hidden"
-  data-testid="map-skip-link"
-  drawable={drawableAttr}
->
-  Skip map locations to studio controls
-</a>
-
 <nav
   bind:this={navEl}
   class="map-a11y-nav"
@@ -123,25 +114,6 @@
 {/if}
 
 <style>
-  .map-skip-link:focus,
-  .map-skip-link:focus-visible {
-    position: fixed;
-    top: 0.75rem;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 60;
-    padding: 0.5rem 1rem;
-    border-radius: 4px;
-    border: 2px solid var(--accent-brass);
-    background: var(--panel-elevated);
-    color: var(--text-primary);
-    font-size: 0.75rem;
-    font-weight: 600;
-    text-decoration: none;
-    pointer-events: auto;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
-  }
-
   .map-a11y-nav {
     position: absolute;
     top: 0;

@@ -203,6 +203,7 @@ export class WorldStudioStore {
   /** requestIds of restore-replay edits already posted after the restore generate, in order. */
   private replayRequestIds: number[] = [];
   private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
+  private awaitingFirstPaint = false;
   private workerReadyMarked = false;
   /** A world that finished before the canvas was attached; attachCanvas applies it. */
   private generatedBeforeCanvas: Extract<WorkerResponse, { type: 'generated' }> | null = null;
@@ -508,6 +509,7 @@ export class WorldStudioStore {
 
   /** Hides a failed loading overlay without retrying. */
   dismissProgress(): void {
+    this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
     this.progress = null;
   }
@@ -543,11 +545,19 @@ export class WorldStudioStore {
   }
 
   private maybeFinishFirstTiles(): void {
-    if (this.firstTilesTimer === null) return;
+    if (this.firstTilesTimer === null || this.awaitingFirstPaint) return;
     if (this.tileRequestQueue.length === 0 && this.inFlightTiles === 0) this.finishFirstTiles(false);
   }
 
+  /** Marks an awaited post-generation paint frame as rendered and finishes first-tiles when idle. */
+  notifyPaintRendered(): void {
+    if (!this.awaitingFirstPaint) return;
+    this.awaitingFirstPaint = false;
+    this.maybeFinishFirstTiles();
+  }
+
   private finishFirstTiles(timedOut: boolean): void {
+    this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
     const p = this.progress;
     if (!p || p.error !== null) return;
@@ -569,6 +579,7 @@ export class WorldStudioStore {
   }
 
   private preparePipelineTransition(): void {
+    this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
     this.hitTestInFlight = false;
     this.minValidHitRequestId = this.nextRequestId;
@@ -935,6 +946,7 @@ export class WorldStudioStore {
   private handleWorkerCrash(message: string): void {
     this.resolveWorkerStarted();
     this.replayRequestIds = [];
+    this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
     if (this.progress) this.progress = failProgress(this.progress, message);
     this.isGenerating = false;
@@ -1045,6 +1057,7 @@ export class WorldStudioStore {
 
       if (this.renderer) {
         this.ensureVisibleCityA11y();
+        this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();
       }
       this.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, this.builtSettings ?? worldSettingsOf(this));

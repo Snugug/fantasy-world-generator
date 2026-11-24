@@ -10,6 +10,7 @@
     buildRealmA11yGroups,
     computeScreenSpaceCanvasTransform,
     indexA11yFeatures,
+    STREET_A11Y_MIN_ZOOM,
   } from '../map-a11y/model.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import MapA11yContent from './MapA11yContent.svelte';
@@ -39,8 +40,13 @@
   let prevPinchMid: { x: number; y: number } | null = null;
   let prevPinchDist = 0;
 
+  const streetA11yEnabled = $derived(store.zoom >= STREET_A11Y_MIN_ZOOM);
   const a11yGroups = $derived(
-    buildRealmA11yGroups(store.summary, store.getCityA11yMap(), store.zoom),
+    buildRealmA11yGroups(
+      store.summary,
+      store.getCityA11yMap(),
+      streetA11yEnabled ? STREET_A11Y_MIN_ZOOM : 0,
+    ),
   );
   const featureById = $derived(indexA11yFeatures(a11yGroups));
   const focusedScreenPos = $derived.by((): [number, number] | null => {
@@ -89,8 +95,11 @@
     if (r) {
       r.camera.resize(cssW, cssH);
       store.syncCameraFromRenderer();
-      if (syncRender && !htmlInCanvas) {
+      if (syncRender) {
         r.renderFrame(performance.now());
+        if (htmlInCanvas) {
+          schedulePaint();
+        }
       } else {
         schedulePaint();
       }
@@ -200,6 +209,7 @@
     }
 
     r.renderFrame(performance.now());
+    store.notifyPaintRendered();
     syncDrawableGeometries(canvasEl as HtmlInCanvasElement, r);
   }
 
@@ -533,6 +543,13 @@
 </script>
 
 <div class="map-viewport-shell">
+  <a
+    href="#studio-controls-start"
+    class="map-skip-link visually-hidden"
+    data-testid="map-skip-link"
+  >
+    Skip map locations to studio controls
+  </a>
   <canvas
     bind:this={canvasEl}
     class="map-canvas"
@@ -611,5 +628,29 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  .map-canvas:focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: -3px;
+  }
+
+  .map-skip-link:focus,
+  .map-skip-link:focus-visible {
+    position: fixed;
+    top: 0.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 60;
+    padding: 0.5rem 1rem;
+    border-radius: 4px;
+    border: 2px solid var(--accent-brass);
+    background: var(--panel-elevated);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-decoration: none;
+    pointer-events: auto;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
   }
 </style>
