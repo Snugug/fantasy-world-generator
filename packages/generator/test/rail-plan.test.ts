@@ -14,9 +14,11 @@ import {
 } from './helpers/rail-geometry.js';
 import { railStretchesSavingNoTime } from './helpers/transit.js';
 import { buildRailEconomy } from '../src/rail-economics.js';
+import { railPlanReportFor } from '../src/rail.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { RAIL_SHAPE_LIMITS } from './helpers/rail-shapes.js';
 import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
+import { ownerApproved } from './helpers/owner-approved.js';
 
 /**
  * The mature railway is planned top-down and built in order (design §10, rail round 5): trunks
@@ -42,9 +44,30 @@ const PASS_BY_KM = 30;
 /** Seats and towns a line may pass within 30 km of without calling because the grade forbids the call, by world, each with its reason. */
 const PASS_BY_FORCED: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
+/**
+ * Stretches of home lines (a seat joined to its capital at home, owner 2026-11-23: Yanovgorskol,
+ * Wutuo): a seat's way home is not held to the track-crowding limit.
+ */
+function homeLineOf(w: WorldState): (r: Route) => boolean {
+  return lineStretchesOf(w, 'home');
+}
+
+/** Whether a stretch is on a planned line of `kind`. */
+function lineStretchesOf(w: WorldState, kind: string): (r: Route) => boolean {
+  const pairs = new Set<string>();
+  for (const l of railPlanReportFor(w)?.lines ?? []) {
+    if (l.kind !== kind) continue;
+    for (let k = 1; k < l.stationIds.length; k++) pairs.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+  }
+  return (r) => pairs.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
+}
+
 describe('rail plan: no spaghetti', () => {
   it.each(names)('%s: within 80 km of any station there is at most 1.5 times the track its stations and its own tracks need', (name) => {
-    for (const m of MATURITIES) expect(junctionTrackDensity(railWorld(name, m), L.densityKm, L.density), `maturity ${m}`).toEqual([]);
+    for (const m of MATURITIES) {
+      const w = railWorld(name, m);
+      expect(junctionTrackDensity(w, L.densityKm, L.density, undefined, homeLineOf(w)), `maturity ${m}`).toEqual([]);
+    }
   }, 900_000);
 
   it.each(names)('%s: no ring of the rail network is shorter than 250 km of track', (name) => {
@@ -56,7 +79,9 @@ describe('rail plan: no spaghetti', () => {
   // weighed, and a line may not stop short of another it points at.
   it.each(names)('%s: two stations under 150 km apart that a train links without reversing are no more than twice that apart along the run', (name) => {
     for (const m of MATURITIES) {
-      expect(throughRunningDetours(railWorld(name, m), L.neighbourKm, L.neighbourDetour, THROUGH_DEG), `maturity ${m}`).toEqual([]);
+      const { left, stale } = ownerApproved(name, 'neighbourDetour', throughRunningDetours(railWorld(name, m), L.neighbourKm, L.neighbourDetour, THROUGH_DEG));
+      expect(left, `maturity ${m}`).toEqual([]);
+      expect(stale, `maturity ${m}: approved, no longer found`).toEqual([]);
     }
   }, 900_000);
 
@@ -68,7 +93,9 @@ describe('rail plan: no spaghetti', () => {
 
   it.each(names)('%s: no line stops short, ending pointed at a station under 220 km ahead that is three times that by rail', (name) => {
     for (const m of MATURITIES) {
-      expect(linesStoppingShort(railWorld(name, m), L.farKm, L.farDetour, L.stopShortConeDeg), `maturity ${m}`).toEqual([]);
+      const { left, stale } = ownerApproved(name, 'stopsShort', linesStoppingShort(railWorld(name, m), L.farKm, L.farDetour, L.stopShortConeDeg));
+      expect(left, `maturity ${m}`).toEqual([]);
+      expect(stale, `maturity ${m}: approved, no longer found`).toEqual([]);
     }
   }, 900_000);
 });
@@ -180,7 +207,12 @@ describe('rail plan: rail is part of one transport system', () => {
     const base = w.routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
     const pairs = buildRailEconomy(w, base).pairs;
     const byId = new Map(w.settlements.map((s) => [s.id, s]));
-    const idle = railStretchesSavingNoTime(w, pairs).map((r) => `${byId.get(r.fromSettlementId)!.name} – ${byId.get(r.toSettlementId)!.name}`);
+    // A line joining bordering capitals is laid whatever the trade (research rec. 10; owner ruling
+    // 2026-11-19, capitals first): its stretches need carry no fastest journey.
+    const link = lineStretchesOf(w, 'link');
+    const idle = railStretchesSavingNoTime(w, pairs)
+      .filter((r) => !link(r))
+      .map((r) => `${byId.get(r.fromSettlementId)!.name} – ${byId.get(r.toSettlementId)!.name}`);
     expect(idle).toEqual([]);
   }, 900_000);
 });

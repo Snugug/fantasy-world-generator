@@ -2,6 +2,7 @@ import { DEFAULT_TRAVEL_SPEEDS_KMH, haversineMeters, type Route, type TravelMode
 import { isDryLandCell } from '../../src/road-graph.js';
 import { findNearestCell } from '../../src/voronoi-geom.js';
 import { RAILWAY_ENGINEERING_RULES } from '../../src/index.js';
+import { groundElevationAt } from '../../src/terrain-ground.js';
 
 /**
  * Journeys by the whole transport system at the default speeds (owner ruling 2026-11-19: rail is
@@ -92,6 +93,31 @@ export function straightLineIsOpen(w: WorldState, r: Route, rail: readonly Route
   const km = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000;
   const n = Math.max(2, Math.ceil(km / 2));
   const settlementCells = new Map(w.settlements.map((s) => [s.cellId, s.id]));
+  const { mesh } = w;
+  const ring = (c: number, rings: number): Set<number> => {
+    const out = new Set<number>([c]);
+    let front = [c];
+    for (let k = 0; k < rings; k++) {
+      const next: number[] = [];
+      for (const u of front)
+        for (let he = mesh.cellNeighborOffsets[u]!; he < mesh.cellNeighborOffsets[u + 1]!; he++) {
+          const v = mesh.cellNeighborIds[he]!;
+          if (!out.has(v)) (out.add(v), next.push(v));
+        }
+      front = next;
+    }
+    return out;
+  };
+  // The planner's own rules for a straight piece (rail.ts pieceOk): away from its stations it keeps
+  // two cells from other track and is never beside a town that is not a station (a line calls at a
+  // town or keeps clear of it).
+  const stationIds = new Set<number>();
+  for (const o of rail) stationIds.add(o.fromSettlementId).add(o.toSettlementId);
+  const nearStations = new Set<number>();
+  for (const s of w.settlements) if (stationIds.has(s.id)) for (const c of ring(s.cellId, 2)) nearStations.add(c);
+  const otherTrack = new Set<number>();
+  for (const o of rail) if (o !== r) for (const c of o.cellPath ?? []) otherTrack.add(c);
+  const ownEnds = new Set<number>([...ring(a.cellId, 1), ...ring(b.cellId, 1)]);
   let prev = a.cellId;
   for (let i = 1; i <= n; i++) {
     const t = i / n;
@@ -100,6 +126,13 @@ export function straightLineIsOpen(w: WorldState, r: Route, rail: readonly Route
     if (!isDryLandCell(w, c)) return false;
     const s = settlementCells.get(c);
     if (s !== undefined && s !== a.id && s !== b.id) return false;
+    if (!ownEnds.has(c)) {
+      for (const nb of ring(c, 1)) {
+        const t2 = settlementCells.get(nb);
+        if (t2 !== undefined && !stationIds.has(t2)) return false;
+      }
+      if (!nearStations.has(c) && [...ring(c, 2)].some((x) => otherTrack.has(x))) return false;
+    }
     const run = haversineMeters(w.mesh.cellLon[prev]!, w.mesh.cellLat[prev]!, w.mesh.cellLon[c]!, w.mesh.cellLat[c]!, R);
     if (Math.abs(w.cells.elevationMeters[c]! - w.cells.elevationMeters[prev]!) / Math.max(1, run) > RAILWAY_ENGINEERING_RULES.rulingGradient) return false;
     prev = c;
@@ -118,8 +151,27 @@ export function straightLineIsOpen(w: WorldState, r: Route, rail: readonly Route
   return true;
 }
 
-/** Furthest the drawn line of `r` lies from the straight line between its two stations, km. */
-export function bowKm(w: WorldState, r: Route): number {
+/**
+ * Furthest the drawn line of `r` lies from the straight line between its two stations, km. With
+ * `throatKm`, the first and last `throatKm` of line (where it leaves each station along the
+ * station's axis and curves onto its way: owner ruling 2026-11-22) are left out, and the bow is read
+ * against the straight line between where they end.
+ */
+export function bowKm(w: WorldState, r: Route, throatKm = 0): number {
+  if (throatKm > 0) {
+    const R0 = w.meta.planetRadiusMeters;
+    const c = r.coordinates;
+    const n = c.length / 2;
+    const along = [0];
+    for (let k = 1; k < n; k++) along.push(along[k - 1]! + haversineMeters(c[2 * k - 2]!, c[2 * k - 1]!, c[2 * k]!, c[2 * k + 1]!, R0) / 1000);
+    const total = along[n - 1]!;
+    if (total <= 3 * throatKm) return 0;
+    const i0 = along.findIndex((x) => x >= throatKm);
+    let i1 = n - 1;
+    while (i1 > 0 && total - along[i1]! < throatKm) i1--;
+    if (i1 - i0 < 2) return 0;
+    return bowKm(w, { ...r, coordinates: c.slice(2 * i0, 2 * i1 + 2) } as Route);
+  }
   const R = w.meta.planetRadiusMeters / 1000;
   const lon0 = r.coordinates[0]!;
   const lat0 = r.coordinates[1]!;
@@ -134,4 +186,66 @@ export function bowKm(w: WorldState, r: Route): number {
     if (off > worst) worst = off;
   }
   return worst;
+}
+
+/** Metres between ground samples when a line's cost on the ground is read. */
+const GROUND_SAMPLE_M = 250;
+/** What one river crossing costs on top of the ground, metres of level line (the planner's bridge, 5 km). */
+const RIVER_CROSSING_M = 5_000;
+
+/**
+ * Cost on the ground of the line through `pts` (lon, lat pairs), metres of level line: its length,
+ * each metre it climbs or falls at the planner's price (climbCostMetersPerMeter), and a bridge for
+ * every river it crosses. How "dearer on the ground" is read for straightening (owner ruling
+ * 2026-11-20: a line is straightened only where that is no dearer on the ground).
+ */
+export function groundCostMeters(w: WorldState, pts: ArrayLike<number>): number {
+  const R = w.meta.planetRadiusMeters;
+  let cost = 0;
+  let prevH: number | null = null;
+  for (let k = 0; k + 3 < pts.length; k += 2) {
+    const lon0 = pts[k]!;
+    const lat0 = pts[k + 1]!;
+    const lon1 = pts[k + 2]!;
+    const lat1 = pts[k + 3]!;
+    const len = haversineMeters(lon0, lat0, lon1, lat1, R);
+    cost += len;
+    const n = Math.max(1, Math.ceil(len / GROUND_SAMPLE_M));
+    for (let i = prevH === null ? 0 : 1; i <= n; i++) {
+      const t = i / n;
+      const h = Math.max(0, groundElevationAt(w, lon0 + (lon1 - lon0) * t, lat0 + (lat1 - lat0) * t));
+      if (prevH !== null) cost += Math.abs(h - prevH) * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
+      prevH = h;
+    }
+  }
+  // River crossings: segments of the line crossing segments of a river.
+  const d = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number): number => (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (let k = 0; k + 1 < pts.length; k += 2) {
+    minLon = Math.min(minLon, pts[k]!);
+    maxLon = Math.max(maxLon, pts[k]!);
+    minLat = Math.min(minLat, pts[k + 1]!);
+    maxLat = Math.max(maxLat, pts[k + 1]!);
+  }
+  for (const river of w.rivers) {
+    const c = river.coordinates;
+    for (let j = 0; j + 3 < c.length; j += 2) {
+      const ux = c[j]!;
+      const uy = c[j + 1]!;
+      const vx = c[j + 2]!;
+      const vy = c[j + 3]!;
+      if (Math.max(ux, vx) < minLon || Math.min(ux, vx) > maxLon || Math.max(uy, vy) < minLat || Math.min(uy, vy) > maxLat) continue;
+      for (let k = 0; k + 3 < pts.length; k += 2) {
+        const px = pts[k]!;
+        const py = pts[k + 1]!;
+        const qx = pts[k + 2]!;
+        const qy = pts[k + 3]!;
+        if (d(px, py, qx, qy, ux, uy) * d(px, py, qx, qy, vx, vy) < 0 && d(ux, uy, vx, vy, px, py) * d(ux, uy, vx, vy, qx, qy) < 0) cost += RIVER_CROSSING_M;
+      }
+    }
+  }
+  return cost;
 }

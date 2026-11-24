@@ -386,6 +386,7 @@ export function localTrackDensity(w: WorldState, radiusKm: number, limit: number
     });
     let track = 0;
     for (const r of rail) {
+      if (skip?.(r)) continue;
       for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
         // Track is counted once: a chord stretch's run on another stretch's track is that stretch's.
         if (isSharedSegment(r, i / 2)) continue;
@@ -437,7 +438,7 @@ export function localTrackDensity(w: WorldState, radiusKm: number, limit: number
  * lines wound round each other with few stations between them are not. `focus`, when given, picks
  * the centre stations weighed (a fixture cut from a world is weighed only where it is whole).
  */
-export function junctionTrackDensity(w: WorldState, radiusKm: number, limit: number, focus?: (stationId: number) => boolean): string[] {
+export function junctionTrackDensity(w: WorldState, radiusKm: number, limit: number, focus?: (stationId: number) => boolean, skip?: (r: Route) => boolean): string[] {
   const rail = railOf(w);
   const byId = new Map(w.settlements.map((s) => [s.id, s]));
   const tracksAt = new Map<number, number>();

@@ -1597,7 +1597,8 @@ function maturityForTunnel(meters: number, tunneller: boolean): number {
   return hi;
 }
 
-export type RailLineKind = 'bulk' | 'main' | 'link';
+/** `home`: a line joining a seat to its capital at home (see the home lines in planEngineeredRailRoutes). */
+export type RailLineKind = 'bulk' | 'main' | 'link' | 'home';
 
 /** What the last rail plan for a world built and what it left out, for reports and tests. */
 export interface RailPlanReport {
@@ -3932,6 +3933,8 @@ function planEngineeredRailRoutes(
    * without reversing are more than neighbourDetour (farDetour) times that apart along the run, and
    * no line ends pointed at a station under farKm ahead that is farDetour times that by rail.
    */
+  /** Whether a run round a ring back to a station is left out of the detour limits (see the major places). */
+  let ringsAreNoJourney = false;
   const throughRunningOk = (path: ReadonlyArray<number>): boolean => {
     const links = railLinks(splitAtStations(path));
     // Sides of stretches on the new path itself, read from the path.
@@ -4013,6 +4016,9 @@ function planEngineeredRailRoutes(
         }
       }
       for (const [o, m] of best) {
+        // A run round a ring back to the station itself is no journey (read so where a seat or major
+        // place still lacking rail is joined: Perrak, Ata and Verva were refused for rings).
+        if (o === from && ringsAreNoJourney) continue;
         const d = dist(me, settlementById.get(o)!);
         // A line run on to a station it pointed at holds a town it gives its first rail only to the
         // far-round limit: rail round by a neighbour beats none (owner, 2026-11-22: Kurosladogda on the
@@ -5002,7 +5008,7 @@ function planEngineeredRailRoutes(
   };
 
   /** The best candidate still unlaid that `want` accepts, routed and within the rules, laid. */
-  const layBestWhere = (want: (c: Candidate) => boolean): boolean => {
+  const layBestWhere = (want: (c: Candidate) => boolean, kind: RailLineKind = 'main'): boolean => {
     const list = candidates
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => !c.dead && want(c))
@@ -5019,7 +5025,7 @@ function planEngineeredRailRoutes(
         c.path = null;
         continue;
       }
-      layLine(path, 'main');
+      layLine(path, kind);
       c.dead = true;
       return true;
     }
@@ -5044,7 +5050,8 @@ function planEngineeredRailRoutes(
     };
     // A line joining two such pieces; else, for the nearest pair, a line across from the stations
     // of one nearest the other, searched over the whole landmass.
-    if (layBestWhere(joins)) continue;
+    // A line joining bordering capitals is a link: laid whatever the trade (research rec. 10).
+    if (layBestWhere(joins, 'link')) continue;
     let crossed = false;
     for (const [P, Q] of apart) {
       const pieceOf = (root: number): Settlement[] => {
@@ -5150,74 +5157,80 @@ function planEngineeredRailRoutes(
     .filter((s) => s.administrativeTier !== 'capital' && s.population >= RULES.majorPopulation && (s.administrativeTier === 'provincial' || waterPortIds.has(s.id)))
     .filter((s) => lands.includes(landComp[s.cellId]!))
     .sort((a, b) => b.population - a.population || a.id - b.id);
-  for (const m of majorPlaces) {
-    const land = landComp[m.cellId]!;
-    if (!hasPaved(m.polityId, land) || stations.has(m.id)) continue;
-    if (layBestWhere((c) => (c.a === m || c.b === m) && joinsNetwork(c))) continue;
-    // Else a line to the nearest station that takes one within the rules, nearest first.
-    let why = 'no station on its landmass';
-    for (const st of onLandStations(land)
-      .slice()
-      .sort((x, y) => dist(m, x) - dist(m, y) || x.id - y.id)
-      .slice(0, RULES.joinTries)) {
-      let r = routeLine([m, st], gapCorridor(m, st));
-      if (!r.path) r = routeLine([m, st], null);
-      if (!r.path) {
-        why = r.why;
-        report.skipped.push({ targetId: m.id, why: `major place ${m.name} to ${st.name}: ${why}`, score: 0 });
-        continue;
-      }
-      let path = r.path;
-      why = rulesHold(path);
-      // A line that would stop short, pointed at a station beyond its end, runs on to that station
-      // instead of being dropped; one that passes a station too far round by rail calls at it, where
-      // it fits best (owner, 2026-11-22: the Term line runs on along the coast through Suzdal and Puts
-      // to Kurosladogda, and could go on to Ugano).
-      let stops: Settlement[] = [m, st];
-      for (let more = 0; why && (stopsShort || farApart) && more < 3; more++) {
-        if (stopsShort) {
-          const { at, to } = stopsShort as { at: number; to: Settlement };
-          if (stops.some((x) => x.id === to.id)) break;
-          if (stops[0]!.id === at) stops = [to, ...stops];
-          else if (stops[stops.length - 1]!.id === at) stops = [...stops, to];
-          else break;
-        } else {
-          const [p, q] = farApart as unknown as [number, number];
-          if (p === q) break;
-          const onLine = new Set(path.map((c) => settlementByCell.get(c)?.id));
-          const add = onLine.has(p) && !onLine.has(q) ? q : onLine.has(q) && !onLine.has(p) ? p : -1;
-          if (add < 0 || stops.some((x) => x.id === add)) break;
-          const t = settlementById.get(add)!;
-          let bestAt = -1;
-          let bestLen = Infinity;
-          for (let k = 0; k <= stops.length; k++) {
-            const tryStops = [...stops.slice(0, k), t, ...stops.slice(k)];
-            let len = 0;
-            for (let i = 0; i + 1 < tryStops.length; i++) len += dist(tryStops[i]!, tryStops[i + 1]!);
-            if (len < bestLen) [bestLen, bestAt] = [len, k];
-          }
-          stops = [...stops.slice(0, bestAt), t, ...stops.slice(bestAt)];
+  // Then once more for those still without rail, with runs round a ring back to a station left out
+  // of the detour limits (they had barred Perrak).
+  for (const ringsOk of [false, true]) {
+    ringsAreNoJourney = ringsOk;
+    for (const m of majorPlaces) {
+      const land = landComp[m.cellId]!;
+      if (!hasPaved(m.polityId, land) || stations.has(m.id)) continue;
+      if (layBestWhere((c) => (c.a === m || c.b === m) && joinsNetwork(c))) continue;
+      // Else a line to the nearest station that takes one within the rules, nearest first.
+      let why = 'no station on its landmass';
+      for (const st of onLandStations(land)
+        .slice()
+        .sort((x, y) => dist(m, x) - dist(m, y) || x.id - y.id)
+        .slice(0, RULES.joinTries)) {
+        let r = routeLine([m, st], gapCorridor(m, st));
+        if (!r.path) r = routeLine([m, st], null);
+        if (!r.path) {
+          why = r.why;
+          report.skipped.push({ targetId: m.id, why: `major place ${m.name} to ${st.name}: ${why}`, score: 0 });
+          continue;
         }
-        // An end already joined by track to the stop beside it is reached over that track: the line
-        // ends at that stop rather than lay the same way twice.
-        const linked = railLinks();
-        const joined = (a: Settlement, b: Settlement): boolean => (linked.get(a.id) ?? []).some(([o]) => o === b.id);
-        while (stops.length > 2 && joined(stops[stops.length - 1]!, stops[stops.length - 2]!)) stops = stops.slice(0, -1);
-        while (stops.length > 2 && joined(stops[0]!, stops[1]!)) stops = stops.slice(1);
-        const r2 = routeLine(stops, null);
-        if (!r2.path) break;
-        path = r2.path;
-        runningOn = true;
+        let path = r.path;
         why = rulesHold(path);
-        runningOn = false;
+        // A line that would stop short, pointed at a station beyond its end, runs on to that station
+        // instead of being dropped; one that passes a station too far round by rail calls at it, where
+        // it fits best (owner, 2026-11-22: the Term line runs on along the coast through Suzdal and Puts
+        // to Kurosladogda, and could go on to Ugano).
+        let stops: Settlement[] = [m, st];
+        for (let more = 0; why && (stopsShort || farApart) && more < 3; more++) {
+          if (stopsShort) {
+            const { at, to } = stopsShort as { at: number; to: Settlement };
+            if (stops.some((x) => x.id === to.id)) break;
+            if (stops[0]!.id === at) stops = [to, ...stops];
+            else if (stops[stops.length - 1]!.id === at) stops = [...stops, to];
+            else break;
+          } else {
+            const [p, q] = farApart as unknown as [number, number];
+            if (p === q) break;
+            const onLine = new Set(path.map((c) => settlementByCell.get(c)?.id));
+            const add = onLine.has(p) && !onLine.has(q) ? q : onLine.has(q) && !onLine.has(p) ? p : -1;
+            if (add < 0 || stops.some((x) => x.id === add)) break;
+            const t = settlementById.get(add)!;
+            let bestAt = -1;
+            let bestLen = Infinity;
+            for (let k = 0; k <= stops.length; k++) {
+              const tryStops = [...stops.slice(0, k), t, ...stops.slice(k)];
+              let len = 0;
+              for (let i = 0; i + 1 < tryStops.length; i++) len += dist(tryStops[i]!, tryStops[i + 1]!);
+              if (len < bestLen) [bestLen, bestAt] = [len, k];
+            }
+            stops = [...stops.slice(0, bestAt), t, ...stops.slice(bestAt)];
+          }
+          // An end already joined by track to the stop beside it is reached over that track: the line
+          // ends at that stop rather than lay the same way twice.
+          const linked = railLinks();
+          const joined = (a: Settlement, b: Settlement): boolean => (linked.get(a.id) ?? []).some(([o]) => o === b.id);
+          while (stops.length > 2 && joined(stops[stops.length - 1]!, stops[stops.length - 2]!)) stops = stops.slice(0, -1);
+          while (stops.length > 2 && joined(stops[0]!, stops[1]!)) stops = stops.slice(1);
+          const r2 = routeLine(stops, null);
+          if (!r2.path) break;
+          path = r2.path;
+          runningOn = true;
+          why = rulesHold(path);
+          runningOn = false;
+        }
+        if (!why) {
+          layLine(path, 'main');
+          break;
+        }
+        report.skipped.push({ targetId: m.id, why: `major place ${m.name} to ${st.name}: ${why}`, score: 0 });
       }
-      if (!why) {
-        layLine(path, 'main');
-        break;
-      }
-      report.skipped.push({ targetId: m.id, why: `major place ${m.name} to ${st.name}: ${why}`, score: 0 });
     }
   }
+  ringsAreNoJourney = false;
   for (let round = 0; round < 40; round++) {
     let joined = false;
     for (const p of capitals) {
@@ -5226,7 +5239,7 @@ function planEngineeredRailRoutes(
         if (!stations.has(p.id) || !stations.has(q.id) || find(p.id) === find(q.id)) continue;
         const P = find(p.id);
         const Q = find(q.id);
-        if (layBestWhere((c) => (find(c.a.id) === P && find(c.b.id) === Q) || (find(c.a.id) === Q && find(c.b.id) === P))) {
+        if (layBestWhere((c) => (find(c.a.id) === P && find(c.b.id) === Q) || (find(c.a.id) === Q && find(c.b.id) === P), 'link')) {
           joined = true;
           continue;
         }
@@ -5439,7 +5452,7 @@ function planEngineeredRailRoutes(
           const before = roundabout([...pinned, ...linePaths.map((l) => l.path)], all);
           const after = roundabout([...pinned, ...linePaths.map((l) => l.path), path], all);
           if ([...after].some((k) => !before.has(k))) continue;
-          layLine(path, 'main');
+          layLine(path, 'home');
           homeLines.add(linePaths[linePaths.length - 1]!);
           break;
         }

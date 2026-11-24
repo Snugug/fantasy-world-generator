@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { railOf, windingStretches } from './helpers/rail-geometry.js';
-import { bowKm, straightLineIsOpen } from './helpers/transit.js';
+import { bowKm, groundCostMeters, straightLineIsOpen } from './helpers/transit.js';
 import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
+import { ownerApproved } from './helpers/owner-approved.js';
 
 /**
  * A reader can trace each rail line from end to end at a glance (design §10, fix round 2): track
@@ -30,6 +31,8 @@ const MATURITIES = [0.5];
  * values, not sourced figures.
  */
 const STRAIGHT_BOW = { minKm: 3, share: 0.04 };
+/** How much of a stretch at each end is its station throat, left out when its bow is read, km. */
+const STATION_THROAT_KM = 10;
 
 describe('rail: each line can be traced at a glance', () => {
   it.each(names)('%s: no stretch between two stations wanders, except where the ground forces it', (name) => {
@@ -56,13 +59,21 @@ describe('rail: each line can be traced at a glance', () => {
         // straight line between its own two stations.
         if (r.sharedSpans?.length) continue;
         if (!straightLineIsOpen(w, r, rail)) continue;
+        // Straightened only where that is no dearer on the ground (owner ruling 2026-11-20): a drawn
+        // line that bows round higher or wetter ground than the straight one is the cheaper line.
+        const n = r.coordinates.length;
+        const straight = [r.coordinates[0]!, r.coordinates[1]!, r.coordinates[n - 2]!, r.coordinates[n - 1]!];
+        if (groundCostMeters(w, straight) > groundCostMeters(w, r.coordinates)) continue;
         const a = byId.get(r.fromSettlementId)!;
         const b = byId.get(r.toSettlementId)!;
         const chordKm = Math.hypot((b.lon - a.lon) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * ((Math.PI / 180) * w.meta.planetRadiusMeters) / 1000;
-        const bow = bowKm(w, r);
+        // Past the station throats: a line leaves each station along its axis and curves onto its way.
+        const bow = bowKm(w, r, STATION_THROAT_KM);
         if (bow > Math.max(STRAIGHT_BOW.minKm, STRAIGHT_BOW.share * chordKm)) bowed.push(`${a.name} – ${b.name}: bowed ${bow.toFixed(1)} km off a ${Math.round(chordKm)} km straight line`);
       }
-      expect(bowed, `maturity ${m}`).toEqual([]);
+      const { left, stale } = ownerApproved(name, 'bowed', bowed);
+      expect(left, `maturity ${m}`).toEqual([]);
+      expect(stale, `maturity ${m}: approved, no longer found`).toEqual([]);
     }
   }, 600_000);
 

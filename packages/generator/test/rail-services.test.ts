@@ -25,6 +25,12 @@ const THROUGH_TURN_DEG = 60;
  */
 const HEADING_KM = 3;
 const JUNCTION_TURN_DEG = 90;
+/**
+ * How far out a line's heading is read as the eye reads it, km: a line carries on only within the limit
+ * there too (owner, 2026-11-23: the Tirilmar U and Ederva–Yanovgorskol–Pukhov), a branch joining a line
+ * up to a right angle.
+ */
+const SIGHT_KM = 15;
 /** Owner, 2026-11-19: no one- or two-stop services. */
 const MIN_STATIONS = 4;
 
@@ -117,6 +123,10 @@ describe('rail services', () => {
           if (t.route === r) continue;
           const mine = turnAt(w, id, r, t.route, n);
           if (mine > limitAt(n)) continue;
+          if (deflectionDeg(heading(w, r, id, SIGHT_KM), heading(w, t.route, id, SIGHT_KM)) > JUNCTION_TURN_DEG) continue;
+          // Nor where the drawn track does not carry on as it leaves the station (trains reverse only at
+          // the end of a line: owner, 2026-11-19).
+          if (n >= 3 && deflectionDeg(heading(w, r, id, 0.5), heading(w, t.route, id, 0.5)) > THROUGH_TURN_DEG) continue;
           const taken = next.get(`${t.route.id}@${id}`);
           if (!taken || turnAt(w, id, t.route, taken, n) > mine) bad.push(`${sv.stationIds.map((x) => nameOf(w, x)).join(' – ')} could carry on at ${nameOf(w, id)} (${mine.toFixed(0)}°)`);
         }

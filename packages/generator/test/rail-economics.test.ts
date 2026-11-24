@@ -130,8 +130,10 @@ function kmByLand(w: WorldState, landComp: Int32Array, keep: (r: Route) => boole
 const total = (m: ReadonlyMap<number, number>): number => [...m.values()].reduce((t, v) => t + v, 0);
 
 /** The share of paved road that rail is to reach, as a band, at the default and in a mature railway age. */
+// The top allows for home lines (a seat joined to its capital at home, owner 2026-11-23: Yanovgorskol,
+// Wutuo), laid on top of the share.
 const AMOUNT_BANDS: ReadonlyArray<{ maturity: number; min: number; max: number }> = [
-  { maturity: 0.5, min: 0.4, max: 0.55 },
+  { maturity: 0.5, min: 0.4, max: 0.6 },
 ];
 /** Worlds that cannot reach a band, `${world}|${maturity}`, each with its reason. */
 const SHORT_OF_SHARE: Readonly<Record<string, string>> = {};
@@ -141,7 +143,7 @@ describe('rail economics: how much rail', () => {
   // ruling. Rail is about half of paved road; where the network rail earns is larger, more road is
   // paved instead of rail being cut back (rail-plan.test.ts, roads answer the railway).
 
-  it.each(names)('%s: rail is about half the paved road: 0.4 to 0.55 of it at the default, paved road counted with what rail made paved', (name) => {
+  it.each(names)('%s: rail is about half the paved road: 0.4 to 0.6 of it at the default, paved road counted with what rail made paved', (name) => {
     for (const band of AMOUNT_BANDS) {
       const w = world(name, band.maturity);
       const landComp = computeDryLandComponents(w);
@@ -238,12 +240,7 @@ function isBulkLinePiece(piece: readonly number[], tracks: ReadonlyMap<number, u
  * Capitals whose polity has paved road and which have no rail at the default, by world, each with
  * its reason. A capital is listed only after looking at why no line reaches it.
  */
-const CAPITALS_WITHOUT_RAIL_AT_DEFAULT: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'archipelago-7': {
-    Thyrass:
-      "its island's share of rail at the default is 148 km (163 km with the tenth over), and the nearest place a line from it could end, Syra, is 164 km away in a straight line",
-  },
-};
+const CAPITALS_WITHOUT_RAIL_AT_DEFAULT: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 /**
  * Pairs of bordering capitals that both have rail in a mature railway age and are not joined, by
  * world. A pair is listed only where it is shown that no line within the grade and tunnel rules
@@ -277,8 +274,9 @@ describe('rail economics: networks grow from every capital and join later', () =
     const landComp = computeDryLandComponents(w);
     const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
     const pavedIn = new Set<string>();
+    // Paved before rail (as the planner reads it): road rail made paved for its stations does not count.
     for (const r of w.routes) {
-      if (r.medium !== 'land' || r.surface !== 'paved-road') continue;
+      if (r.medium !== 'land' || (r.surfaceBeforeRail ?? r.surface) !== 'paved-road') continue;
       for (const c of r.cellPath) pavedIn.add(`${w.cells.polityId[c]}:${landComp[c]}`);
     }
     const listed = CAPITALS_WITHOUT_RAIL_AT_DEFAULT[name] ?? {};
