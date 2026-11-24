@@ -43,6 +43,11 @@ import {
   type ProgressState,
 } from './loading-progress.js';
 import { markLoad, measureLoad } from './perf-marks.js';
+import {
+  STREET_A11Y_MIN_ZOOM,
+  type CityA11yCacheEntry,
+  type MapA11yFeature,
+} from './map-a11y/model.js';
 import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
@@ -127,6 +132,9 @@ export class WorldStudioStore {
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
   hoveredHit = $state<HitTestResult | null>(null);
+  focusedFeature = $state.raw<MapA11yFeature | null>(null);
+  liveAnnouncement = $state('');
+  cityA11yVersion = $state(0);
 
   centerLon = $state(0.0);
   centerLat = $state(41.0);
@@ -184,6 +192,9 @@ export class WorldStudioStore {
   private inFlightTiles = 0;
   pendingTileCount = $state(0);
   private static readonly MAX_CONCURRENT_TILE_REQUESTS = 2;
+  private cityA11yCache = new Map<number, CityA11yCacheEntry>();
+  private cityA11yInFlight = new Set<number>();
+  private renderScheduler: (() => void) | null = null;
 
   /** requestId of the latest generate/rescale/climate/rotate; older pipeline replies are ignored. */
   private activePipelineRequestId = 0;
@@ -342,6 +353,7 @@ export class WorldStudioStore {
   onCameraMoved(): void {
     this.syncCameraFromRenderer();
     this.saveCamera();
+    this.ensureVisibleCityA11y();
   }
 
   /** Picks a new seed; the world is rebuilt with it on `regenerate`. */
@@ -435,7 +447,7 @@ export class WorldStudioStore {
         effectiveLayerVisibility(layer.id, layer.visible !== false, this.builtTransportTech),
       );
     }
-    this.renderer.renderFrame(performance.now());
+    this.requestRender();
   }
 
   setTravelSpeedKmh(mode: TravelMode, kmh: number): void {
@@ -565,6 +577,10 @@ export class WorldStudioStore {
     this.queuedTileKeys.clear();
     this.inFlightTiles = 0;
     this.pendingTileCount = 0;
+    this.focusedFeature = null;
+    this.cityA11yCache.clear();
+    this.cityA11yInFlight.clear();
+    this.cityA11yVersion++;
     this.isGenerating = true;
     this.errorMessage = null;
     this.tileEpoch++;
@@ -641,7 +657,7 @@ export class WorldStudioStore {
     });
     if (this.renderer) {
       this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
-      this.renderer.renderFrame(performance.now());
+      this.requestRender();
     }
   }
 
@@ -658,7 +674,7 @@ export class WorldStudioStore {
           );
         }
       }
-      this.renderer.renderFrame(performance.now());
+      this.requestRender();
     }
   }
 
@@ -667,11 +683,13 @@ export class WorldStudioStore {
     if (!layer) return;
     layer.visible = visible;
     recordLayerVisibility(this.activeStyle, [layerId]);
-    this.renderer?.setLayerVisibility(
-      layerId,
-      effectiveLayerVisibility(layerId, visible, this.transportTech),
-    );
-    this.renderer?.renderFrame(performance.now());
+    if (this.renderer) {
+      this.renderer.setLayerVisibility(
+        layerId,
+        effectiveLayerVisibility(layerId, visible, this.transportTech),
+      );
+      this.requestRender();
+    }
   }
 
   inspectAt(lon: number, lat: number): void {
@@ -704,7 +722,7 @@ export class WorldStudioStore {
       this.renderer.camera.centerLon = safeLon;
       this.renderer.camera.centerLat = safeLat;
       this.syncCameraFromRenderer();
-      this.renderer.renderFrame(performance.now());
+      this.requestRender();
     } else {
       this.centerLon = safeLon;
       this.centerLat = safeLat;
@@ -713,6 +731,165 @@ export class WorldStudioStore {
     this.cursorLat = safeLat;
     this.inspectAt(safeLon, safeLat);
     this.saveCamera();
+  }
+
+  /** Registers an external paint scheduler (such as canvas.requestPaint in HTML-in-Canvas mode). */
+  setRenderScheduler(fn: (() => void) | null): void {
+    this.renderScheduler = fn;
+  }
+
+  private requestRender(): void {
+    if (this.renderScheduler) {
+      this.renderScheduler();
+    } else {
+      this.renderer?.renderFrame(performance.now());
+    }
+  }
+
+  /** Returns the reactive street-level accessibility cache keyed by settlement ID. */
+  getCityA11yMap(): ReadonlyMap<number, CityA11yCacheEntry> {
+    void this.cityA11yVersion;
+    return this.cityA11yCache;
+  }
+
+  /** Returns cached street-level accessibility details for a single settlement, if loaded. */
+  getCityA11y(settlementId: number): CityA11yCacheEntry | undefined {
+    void this.cityA11yVersion;
+    return this.cityA11yCache.get(settlementId);
+  }
+
+  /** Requests street-level ward and landmark metadata for a settlement when not cached or in flight. */
+  ensureCityA11y(settlementId: number): void {
+    if (!this.summary || this.isGenerating) return;
+    if (this.cityA11yCache.has(settlementId) || this.cityA11yInFlight.has(settlementId)) return;
+    this.cityA11yInFlight.add(settlementId);
+    this.post({
+      type: 'requestCityA11y',
+      requestId: this.nextRequestId++,
+      epoch: this.tileEpoch,
+      settlementId,
+    });
+  }
+
+  /** Prefetches street-level accessibility details for settlements visible near the viewport at street zoom. */
+  ensureVisibleCityA11y(): void {
+    if (!this.summary || !this.renderer || this.zoom < STREET_A11Y_MIN_ZOOM) return;
+    const cam = this.renderer.camera;
+    const margin = 120;
+    for (const s of this.summary.settlements) {
+      const [sx, sy] = cam.lonLatToScreen(s.lon, s.lat);
+      if (
+        sx >= -margin &&
+        sx <= cam.widthPx + margin &&
+        sy >= -margin &&
+        sy <= cam.heightPx + margin
+      ) {
+        this.ensureCityA11y(s.id);
+      }
+    }
+  }
+
+  private commitFocusedFeature(
+    feature: MapA11yFeature,
+    lon: number,
+    lat: number,
+    announcement: string | null,
+  ): void {
+    this.focusedFeature = feature;
+    this.cursorLon = lon;
+    this.cursorLat = lat;
+    this.inspectAt(lon, lat);
+    this.saveCamera();
+    if (announcement !== null) {
+      this.liveAnnouncement = announcement;
+    }
+    this.ensureVisibleCityA11y();
+    this.requestRender();
+  }
+
+  /** Centers the map on a semantic feature without changing zoom and updates focus/inspector state. */
+  focusMapFeature(feature: MapA11yFeature, options: { announce?: boolean } = {}): void {
+    const safeLon = Math.max(-180, Math.min(180, feature.lon));
+    const safeLat = clampLat(feature.lat);
+    if (this.renderer) {
+      this.renderer.camera.centerAtInInsets(safeLon, safeLat, this.computeVisibleInsets());
+      this.syncCameraFromRenderer();
+    } else {
+      this.centerLon = safeLon;
+      this.centerLat = safeLat;
+    }
+    const announcement =
+      options.announce !== false ? `Centered on ${feature.name}, ${feature.subtitle}.` : null;
+    this.commitFocusedFeature(feature, safeLon, safeLat, announcement);
+  }
+
+  /** Frames a realm or zooms into a city, ward, or landmark when activated via click or Enter. */
+  activateMapFeature(feature: MapA11yFeature): void {
+    const safeLon = Math.max(-180, Math.min(180, feature.lon));
+    const safeLat = clampLat(feature.lat);
+    const insets = this.computeVisibleInsets();
+    if (this.renderer) {
+      if (feature.kind === 'realm') {
+        this.renderer.camera.fitBoundsInInsets(feature.bounds, insets);
+      } else {
+        const minZoomByKind = { city: 15, ward: 16.5, landmark: 17.5 } as const;
+        this.renderer.camera.centerAtInInsets(
+          safeLon,
+          safeLat,
+          insets,
+          Math.max(this.renderer.camera.zoom, minZoomByKind[feature.kind]),
+        );
+        if (feature.kind === 'city') {
+          this.ensureCityA11y(feature.settlementId);
+        }
+      }
+      this.syncCameraFromRenderer();
+    }
+    const announcement =
+      feature.kind === 'realm'
+        ? `Framed realm ${feature.name}.`
+        : `Zoomed to ${feature.name} at zoom ${this.zoom.toFixed(1)}.`;
+    this.commitFocusedFeature(feature, safeLon, safeLat, announcement);
+  }
+
+  /** Clears the active map feature focus badge and schedules a repaint. */
+  clearFocusedFeature(): void {
+    if (this.focusedFeature === null) return;
+    this.focusedFeature = null;
+    this.requestRender();
+  }
+
+  /** Pans the viewport via keyboard controls, inspects the new center, and announces the direction. */
+  panByKeyboard(dxPx: number, dyPx: number, directionLabel: string): void {
+    if (!this.renderer) return;
+    this.renderer.camera.panPixels(dxPx, dyPx);
+    this.onCameraMoved();
+    this.cursorLon = this.centerLon;
+    this.cursorLat = this.centerLat;
+    this.inspectAt(this.centerLon, this.centerLat);
+    this.liveAnnouncement = `Panned map ${directionLabel}.`;
+    this.requestRender();
+  }
+
+  /** Zooms the viewport around the center of the visible inset area and announces the zoom level. */
+  zoomByKeyboard(deltaZoom: number): void {
+    if (!this.renderer) return;
+    const insets = this.computeVisibleInsets();
+    const anchorX = insets.left + (this.viewportWidth - insets.left - insets.right) * 0.5;
+    const anchorY = insets.top + (this.viewportHeight - insets.top - insets.bottom) * 0.5;
+    this.renderer.camera.zoomAtScreenPoint(deltaZoom, anchorX, anchorY);
+    this.onCameraMoved();
+    this.liveAnnouncement = `Zoom level ${this.zoom.toFixed(1)}.`;
+    this.requestRender();
+  }
+
+  /** Resets the viewport to frame the full world bounds within visible insets. */
+  resetViewByKeyboard(): void {
+    if (!this.renderer || !this.summary) return;
+    this.renderer.camera.fitBoundsInInsets(this.summary.meta.bounds, this.computeVisibleInsets());
+    this.onCameraMoved();
+    this.liveAnnouncement = 'Reset map view to full world.';
+    this.requestRender();
   }
 
   private remapCameraAcrossBounds(oldBounds: GeoBounds, newBounds: GeoBounds): void {
@@ -763,6 +940,7 @@ export class WorldStudioStore {
     this.isGenerating = false;
     this.hitTestInFlight = false;
     this.inFlightTiles = 0;
+    this.cityA11yInFlight.clear();
     this.errorMessage = message;
   }
 
@@ -795,6 +973,7 @@ export class WorldStudioStore {
       this.isGenerating = false;
       this.hitTestInFlight = false;
       this.inFlightTiles = 0;
+      this.cityA11yInFlight.clear();
       this.errorMessage = msg.message;
       this.maybeFinishFirstTiles();
       return;
@@ -865,7 +1044,8 @@ export class WorldStudioStore {
       this.inspectAt(hoverTarget.lon, hoverTarget.lat);
 
       if (this.renderer) {
-        this.renderer.renderFrame(performance.now());
+        this.ensureVisibleCityA11y();
+        this.requestRender();
       }
       this.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, this.builtSettings ?? worldSettingsOf(this));
       this.saveCamera();
@@ -878,11 +1058,22 @@ export class WorldStudioStore {
       this.inFlightTiles = Math.max(0, this.inFlightTiles - 1);
       if (this.renderer) {
         this.renderer.uploadTile(msg.payload);
-        this.renderer.renderFrame(performance.now());
+        this.requestRender();
       }
       this.pumpTileQueue();
       this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
       this.maybeFinishFirstTiles();
+      return;
+    }
+
+    if (msg.type === 'cityA11y') {
+      if (msg.epoch < this.tileEpoch) return;
+      this.cityA11yInFlight.delete(msg.settlementId);
+      this.cityA11yCache.set(msg.settlementId, {
+        wards: msg.wards,
+        landmarks: msg.landmarks,
+      });
+      this.cityA11yVersion++;
       return;
     }
 
