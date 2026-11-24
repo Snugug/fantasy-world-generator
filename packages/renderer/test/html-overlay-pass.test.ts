@@ -279,6 +279,55 @@ describe('HtmlOverlayPass', () => {
     expect(pass.hasTexture()).toBe(false);
   });
 
+  it('uses getElementImageDefaultSize when captureElementImage omits dimensions (Chromium 158 API)', () => {
+    const mock = createOverlayGlMock();
+    const pass = new HtmlOverlayPass(mock.gl);
+    const requestPaint = vi.fn();
+    const close = vi.fn();
+    const captureElementImage = vi.fn(() => ({ close }));
+    const getElementImageDefaultSize = vi.fn(() => ({ width: 120.4, height: 47.1 }));
+    const canvas = {
+      requestPaint,
+      captureElementImage,
+      getElementImageDefaultSize,
+    } as unknown as HTMLCanvasElement;
+    const el = {} as HTMLElement;
+
+    expect(pass.syncElement(canvas, el)).toBe(true);
+    expect(captureElementImage).toHaveBeenCalledWith(el);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(getElementImageDefaultSize).toHaveBeenCalledWith(el);
+    expect(mock.texImage2D).toHaveBeenCalledWith(
+      mock.gl.TEXTURE_2D,
+      0,
+      mock.gl.RGBA8,
+      121,
+      48,
+      0,
+      mock.gl.RGBA,
+      mock.gl.UNSIGNED_BYTE,
+      null,
+    );
+    expect(mock.texElementSubImage2D).toHaveBeenCalledWith(
+      mock.gl.TEXTURE_2D,
+      0,
+      0,
+      0,
+      el,
+      { width: 121, height: 48 },
+    );
+    expect(requestPaint).not.toHaveBeenCalled();
+    expect(pass.hasTexture()).toBe(true);
+
+    // Requests paint and returns false when getElementImageDefaultSize throws
+    getElementImageDefaultSize.mockImplementationOnce(() => {
+      throw new DOMException('No cached paint record for element', 'InvalidStateError');
+    });
+    expect(pass.syncElement(canvas, el)).toBe(false);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(requestPaint).toHaveBeenCalledTimes(1);
+  });
+
   it('draws a screen-space quad once a texture is uploaded and recovers cleanly after context restore', () => {
     const mock = createOverlayGlMock();
     const pass = new HtmlOverlayPass(mock.gl);

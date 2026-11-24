@@ -8,14 +8,38 @@ export interface HtmlOverlayPlacement {
 }
 
 interface CanvasElementImageLike {
-  readonly width: number;
-  readonly height: number;
-  close(): void;
+  readonly width?: number;
+  readonly height?: number;
+  close?: () => void;
+}
+
+interface ElementImageSizeLike {
+  readonly width?: number;
+  readonly height?: number;
 }
 
 interface HtmlInCanvasLike extends HTMLCanvasElement {
   requestPaint?: () => void;
   captureElementImage?: (element: Element) => CanvasElementImageLike;
+  getElementImageDefaultSize?: (element: Element) => ElementImageSizeLike;
+}
+
+/** Validates positive finite dimensions and rounds up to integer backing-store pixels. */
+function toPositiveCeilSize(
+  width: unknown,
+  height: unknown,
+): { width: number; height: number } | null {
+  if (
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null;
+  }
+  return { width: Math.ceil(width), height: Math.ceil(height) };
 }
 
 interface WebGL2HtmlInCanvasLike extends WebGL2RenderingContext {
@@ -93,31 +117,51 @@ export class HtmlOverlayPass {
     return this.uploaded && this.texture !== null && this.texWidth > 0 && this.texHeight > 0;
   }
 
+  private resolveElementDimensions(
+    htmlCanvas: HtmlInCanvasLike,
+    element: HTMLElement,
+  ): { width: number; height: number } | null {
+    if (typeof htmlCanvas.captureElementImage === 'function') {
+      let elementImage: CanvasElementImageLike | undefined;
+      try {
+        elementImage = htmlCanvas.captureElementImage(element);
+      } catch {
+        htmlCanvas.requestPaint?.();
+        return null;
+      }
+      try {
+        const captured = toPositiveCeilSize(elementImage?.width, elementImage?.height);
+        if (captured) return captured;
+      } finally {
+        elementImage?.close?.();
+      }
+    }
+
+    if (typeof htmlCanvas.getElementImageDefaultSize === 'function') {
+      try {
+        const defaultSize = htmlCanvas.getElementImageDefaultSize(element);
+        return toPositiveCeilSize(defaultSize?.width, defaultSize?.height);
+      } catch {
+        htmlCanvas.requestPaint?.();
+        return null;
+      }
+    }
+
+    return null;
+  }
+
   syncElement(canvas: HTMLCanvasElement, element: HTMLElement): boolean {
     const htmlCanvas = canvas as HtmlInCanvasLike;
     const { gl } = this;
-    if (
-      typeof htmlCanvas.captureElementImage !== 'function' ||
-      typeof gl.texElementSubImage2D !== 'function'
-    ) {
+    if (typeof gl.texElementSubImage2D !== 'function') {
       return false;
     }
 
-    let elementImage: CanvasElementImageLike;
-    try {
-      elementImage = htmlCanvas.captureElementImage(element);
-    } catch {
-      htmlCanvas.requestPaint?.();
+    const dims = this.resolveElementDimensions(htmlCanvas, element);
+    if (!dims) {
       return false;
     }
-
-    const width = Math.ceil(elementImage.width);
-    const height = Math.ceil(elementImage.height);
-    elementImage.close();
-
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-      return false;
-    }
+    const { width, height } = dims;
 
     if (!this.texture) {
       this.texture = gl.createTexture();
