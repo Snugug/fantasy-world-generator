@@ -7,7 +7,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
-import { detAcos, detCos, detSin } from './det-math.js';
+import { detAcos, detAtan2, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
 import { deriveRailServices, THROUGH_RUNNING_MAX_TURN_DEG } from './rail-services.js';
 import { junctionTriangleChords } from './rail-triangles.js';
@@ -3652,10 +3652,10 @@ function planEngineeredRailRoutes(
     const all = [...links.keys()];
     // No two stretches out of one station run to places within sideBySideDeg of each other.
     for (const me of stopsOn(path)) {
-      const cosLat = Math.cos((me.lat * Math.PI) / 180);
+      const cosLat = detCos((me.lat * Math.PI) / 180);
       const degs = (links.get(me.id) ?? []).map(([o]) => {
         const t = settlementById.get(o)!;
-        return (Math.atan2(t.lat - me.lat, (t.lon - me.lon) * cosLat) * 180) / Math.PI;
+        return (detAtan2(t.lat - me.lat, (t.lon - me.lon) * cosLat) * 180) / Math.PI;
       });
       for (let i = 0; i < degs.length; i++) {
         for (let j = i + 1; j < degs.length; j++) {
@@ -3843,10 +3843,10 @@ function planEngineeredRailRoutes(
   const sideBySideOk = (path: ReadonlyArray<number>): boolean => {
     const links = railLinks(splitAtStations(path));
     for (const me of stopsOn(path)) {
-      const cosLat = Math.cos((me.lat * Math.PI) / 180);
+      const cosLat = detCos((me.lat * Math.PI) / 180);
       const degs = (links.get(me.id) ?? []).map(([o]) => {
         const t = settlementById.get(o)!;
-        return (Math.atan2(t.lat - me.lat, (t.lon - me.lon) * cosLat) * 180) / Math.PI;
+        return (detAtan2(t.lat - me.lat, (t.lon - me.lon) * cosLat) * 180) / Math.PI;
       });
       for (let i = 0; i < degs.length; i++) {
         for (let j = i + 1; j < degs.length; j++) {
@@ -3877,7 +3877,7 @@ function planEngineeredRailRoutes(
     const links = railLinks(splitAtStations(path));
     const stationIds = [...links.keys()];
     for (const c of stopsOn(path)) {
-      const cosLat = Math.cos((c.lat * Math.PI) / 180);
+      const cosLat = detCos((c.lat * Math.PI) / 180);
       const xy = (lon: number, lat: number): [number, number] => [((lon - c.lon) * Math.PI) / 180 * R * cosLat, ((lat - c.lat) * Math.PI) / 180 * R];
       const inside = stationIds.filter((id) => dist(settlementById.get(id)!, c) <= radius).sort((a, b) => a - b);
       let track = 0;
@@ -4059,7 +4059,7 @@ function planEngineeredRailRoutes(
         // is laid (the run-on step); refusing would block the link that lets it (owner, 2026-11-20:
         // Hedelkovara–Ederva refused for Yanovgorskol's end, Yanovgorskol–Ederva for Grod's).
         if (!railGraph.nodeNeighbors.has(so.cellId) && path.includes(so.cellId)) continue;
-        if (dot(ahead, dirOf(me.cellId, so.cellId)) >= Math.cos((RULES.stopShortConeDeg * Math.PI) / 180)) {
+        if (dot(ahead, dirOf(me.cellId, so.cellId)) >= detCos((RULES.stopShortConeDeg * Math.PI) / 180)) {
           neighboursWhy = `${me.name} ends heading at ${so.name}`;
           stopsShort = { at: id, to: so };
           return false;
@@ -5330,7 +5330,7 @@ function planEngineeredRailRoutes(
       }
     }
     const out = new Set<string>();
-    const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+    const coneCos = detCos((RULES.stopShortConeDeg * Math.PI) / 180);
     // Where a journey may turn back: a capital or a major place (passengers change there).
     const turns = (u: number): boolean => {
       const st = settlementByCell.get(u)!;
@@ -5465,7 +5465,7 @@ function planEngineeredRailRoutes(
   // 2026-11-19: Jingxianyuji–Bixian ended pointed at Tianming, 87 km on; the straight run, with its
   // tunnel, is the line). Nearest first; lines laid stay as they are.
   {
-    const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+    const coneCos = detCos((RULES.stopShortConeDeg * Math.PI) / 180);
     const tried = new Set<string>();
     for (const l of linePaths.slice()) {
       const st = l.path.filter((c) => settlementCells.has(c));
@@ -5532,7 +5532,7 @@ function planEngineeredRailRoutes(
       (endsAt.get(st[0]!) ?? endsAt.set(st[0]!, []).get(st[0]!)!).push({ line: li, prev: st[1]! });
       (endsAt.get(st[st.length - 1]!) ?? endsAt.set(st[st.length - 1]!, []).get(st[st.length - 1]!)!).push({ line: li, prev: st[st.length - 2]! });
     });
-    const coneCos = Math.cos((RULES.stopShortConeDeg * Math.PI) / 180);
+    const coneCos = detCos((RULES.stopShortConeDeg * Math.PI) / 180);
     const turnCos = MAX_STATION_TURN_COS;
     for (const [j, list] of [...endsAt].sort((x, y) => x[0] - y[0])) {
       // A capital or other major place is where lines meet and passengers change: its legs stay.
@@ -5546,7 +5546,7 @@ function planEngineeredRailRoutes(
           const A = list[p]!.prev;
           const C = list[q]!.prev;
           // A turn no train carries on through (over the through-running limit).
-          if (A === C || dot(dirOf(A, j), dirOf(j, C)) >= Math.cos((THROUGH_RUNNING_MAX_TURN_DEG * Math.PI) / 180)) continue;
+          if (A === C || dot(dirOf(A, j), dirOf(j, C)) >= detCos((THROUGH_RUNNING_MAX_TURN_DEG * Math.PI) / 180)) continue;
           // The leg A–J is the end of line p: taken up, line p ends at A, which it runs on through.
           const line = linePaths[list[p]!.line]!;
           const st = stationsOfPath(line.path);
@@ -5715,7 +5715,7 @@ function planEngineeredRailRoutes(
     const bearing = (from: number, to: number): [number, number] => {
       const a = settlementByCell.get(from)!;
       const b = settlementByCell.get(to)!;
-      return unitVec((b.lon - a.lon) * Math.cos(a.lat * DEG_TO_RAD), b.lat - a.lat);
+      return unitVec((b.lon - a.lon) * detCos(a.lat * DEG_TO_RAD), b.lat - a.lat);
     };
     /** Whether a track from `at` towards `to` carries straight on from one of `others` there. */
     const carriesOn = (at: number, to: number, others: Iterable<number>): boolean => {
@@ -6025,7 +6025,7 @@ function planEngineeredRailRoutes(
       const c = r.coordinates;
       const n = c.length / 2;
       const fwd = (c[0]! - st.lon) ** 2 + (c[1]! - st.lat) ** 2 <= (c[2 * n - 2]! - st.lon) ** 2 + (c[2 * n - 1]! - st.lat) ** 2;
-      const cos = Math.cos((st.lat * Math.PI) / 180);
+      const cos = detCos((st.lat * Math.PI) / 180);
       let v: [number, number] = [0, 0];
       for (let k = 1; k < n; k++) {
         const i = fwd ? k : n - 1 - k;

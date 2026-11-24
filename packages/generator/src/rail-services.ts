@@ -1,4 +1,6 @@
-import { haversineMeters, type RailService, type Route, type WorldState } from '@fantasy-maps/core';
+import type { RailService, Route, WorldState } from '@fantasy-maps/core';
+import { haversineMeters } from './det-geo.js';
+import { detAcos, detAsin, detAtan2, detCos, detSin } from './det-math.js';
 
 /**
  * Train services read off the finished track (reports/Train service planning rules.md; owner
@@ -105,7 +107,7 @@ export function deriveRailServices(
     const le = legs.find((l) => l.s === e)!;
     const lf = legs.find((l) => l.s === f)!;
     const [x, y] = [le.far, lf.far];
-    return 180 - Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
+    return 180 - detAcos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
   };
   /** A triangle's chord: it runs on other lines' track at both ends (a branch through a junction in open country shares one end only). */
   const isChord = (s: number): boolean => {
@@ -119,7 +121,7 @@ export function deriveRailServices(
     const legs = legsAt.get(v)!;
     const a = legs.find((l) => l.s === e)!.dir;
     const b = legs.find((l) => l.s === f)!.dir;
-    return 180 - Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
+    return 180 - detAcos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
   };
   // A line carries on only where the track does (owner, 2026-11-19: trains reverse at the end of a
   // line, never in its middle) and, at a junction, where the line runs on as the eye reads it. At a
@@ -130,7 +132,7 @@ export function deriveRailServices(
     const legs = legsAt.get(v)!;
     const a = legs.find((l) => l.s === e)!.facing;
     const b = legs.find((l) => l.s === f)!.facing;
-    return 180 - Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
+    return 180 - detAcos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
   };
   const runsOn = (v: number, e: number, f: number): boolean =>
     e !== f && trackDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG && (legsAt.get(v)!.length < 3 || facingDeg(v, e, f) <= JUNCTION_RUN_ON_MAX_TURN_DEG);
@@ -746,7 +748,7 @@ function leavingDirection(coords: Float32Array, lon: number, lat: number, km: nu
     return [coords[2 * i]!, coords[2 * i + 1]!];
   };
   const [lon0, lat0] = at(0);
-  const cos = Math.cos((lat0 * Math.PI) / 180);
+  const cos = detCos((lat0 * Math.PI) / 180);
   let dx = 0;
   let dy = 0;
   for (let k = 1; k < n; k++) {

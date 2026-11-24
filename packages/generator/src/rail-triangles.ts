@@ -1,4 +1,5 @@
 import type { Route, WorldState } from '@fantasy-maps/core';
+import { detAcos, detAsin, detAtan2, detCos, detSin } from './det-math.js';
 import { isDryLandCell } from './road-graph.js';
 import { findNearestCell } from './voronoi-geom.js';
 
@@ -73,7 +74,7 @@ export function junctionTriangleChords(
       const d1 = (r.coordinates[2 * n - 2]! - s.lon) ** 2 + (r.coordinates[2 * n - 1]! - s.lat) ** 2;
       const fwd = d0 <= d1;
       const index = (k: number): number => (fwd ? k : n - 1 - k);
-      const cos = Math.cos((s.lat * Math.PI) / 180);
+      const cos = detCos((s.lat * Math.PI) / 180);
       const R = state.meta.planetRadiusMeters / 1000;
       // Measured from where the track meets the station (the line may run through the town off its centre).
       const lon0 = r.coordinates[2 * index(0)]!;
@@ -105,7 +106,7 @@ export function junctionTriangleChords(
   };
   const heading = (leg: Leg, d: number): number => {
     const p = pointAt(leg, d);
-    return Math.atan2(p[1], p[0]);
+    return detAtan2(p[1], p[0]);
   };
   const meetDeg = (a: number, b: number): number => {
     let d = Math.abs(a - b) * (180 / Math.PI);
@@ -135,7 +136,7 @@ export function junctionTriangleChords(
     if (legs.length !== 3 || isInterchange(station)) continue;
     let laidHere = false;
     const s = byId.get(station)!;
-    const cos = Math.cos((s.lat * Math.PI) / 180);
+    const cos = detCos((s.lat * Math.PI) / 180);
     const R = state.meta.planetRadiusMeters / 1000;
     const [olon, olat] = legs[0]!.ll[0]!;
     const toLonLat = (p: [number, number]): [number, number] => [olon + (p[0] / (R * cos)) * (180 / Math.PI), olat + (p[1] / R) * (180 / Math.PI)];
@@ -150,7 +151,7 @@ export function junctionTriangleChords(
     const meetAt = (a: Leg, b: Leg): number => {
       const x = bearing(a);
       const y = bearing(b);
-      return Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
+      return detAcos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))) * (180 / Math.PI);
     };
     // Where two pairs qualify, the chord goes to the lines meeting nearest a right angle (owner,
     // 2026-11-19: a small triangle where lines come in at almost 90°; Pukhov towards Puts).
@@ -201,7 +202,7 @@ export function junctionTriangleChords(
           // The tracks themselves must part at minMeetDeg where the chord leaves them: narrower, and
           // the chord is a hairpin however the far stations lie (Chenyanlun: stations 60° apart, the
           // tracks 40°, a 140° chord). Further out, where they part wider, it may be laid.
-          if (meetDeg(Math.atan2(ta[1], ta[0]), Math.atan2(tb[1], tb[0])) < JUNCTION_TRIANGLE_RULES.minMeetDeg) continue;
+          if (meetDeg(detAtan2(ta[1], ta[0]), detAtan2(tb[1], tb[0])) < JUNCTION_TRIANGLE_RULES.minMeetDeg) continue;
           // C = P - s·ta = Q - t·tb with s, t > 0: the corner the curve turns through.
           const det = -ta[0] * tb[1] + ta[1] * tb[0];
           if (Math.abs(det) < 1e-6) continue;
@@ -332,7 +333,7 @@ export function detourBreaches(state: WorldState, routes: readonly Route[], isIn
     const c = r.coordinates;
     const n = c.length / 2;
     const fwd = (c[0]! - s.lon) ** 2 + (c[1]! - s.lat) ** 2 <= (c[2 * n - 2]! - s.lon) ** 2 + (c[2 * n - 1]! - s.lat) ** 2;
-    const cos = Math.cos((s.lat * Math.PI) / 180);
+    const cos = detCos((s.lat * Math.PI) / 180);
     const i0 = fwd ? 0 : n - 1;
     for (let k = 1; k < n; k++) {
       const i = fwd ? k : n - 1 - k;
@@ -348,7 +349,7 @@ export function detourBreaches(state: WorldState, routes: readonly Route[], isIn
     if (r.fromSettlementId === r.toSettlementId) continue;
     let m = 0;
     for (let k = 0; k + 3 < r.coordinates.length; k += 2) {
-      const cos = Math.cos((r.coordinates[k + 1]! * Math.PI) / 180);
+      const cos = detCos((r.coordinates[k + 1]! * Math.PI) / 180);
       m += Math.hypot((r.coordinates[k + 2]! - r.coordinates[k]!) * cos, r.coordinates[k + 3]! - r.coordinates[k + 1]!) * (Math.PI / 180) * R;
     }
     lenKm.set(r, m);
@@ -356,7 +357,7 @@ export function detourBreaches(state: WorldState, routes: readonly Route[], isIn
       (legs.get(st) ?? legs.set(st, []).get(st)!).push({ r, to, t: tangent(r, st) });
     }
   }
-  const cosLimit = Math.cos(((180 - L.throughDeg) * Math.PI) / 180);
+  const cosLimit = detCos(((180 - L.throughDeg) * Math.PI) / 180);
   const through = (a: [number, number], b: [number, number]): boolean => a[0] * b[0] + a[1] * b[1] <= cosLimit;
   const turnsAt = new Set<number>();
   for (const [id, list] of legs) {
@@ -411,6 +412,6 @@ function haversineKm(a: { lon: number; lat: number }, b: { lon: number; lat: num
   const toRad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * toRad;
   const dLon = (b.lon - a.lon) * toRad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * toRad) * Math.cos(b.lat * toRad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  const h = detSin(dLat / 2) ** 2 + detCos(a.lat * toRad) * detCos(b.lat * toRad) * detSin(dLon / 2) ** 2;
+  return 2 * R * detAsin(Math.min(1, Math.sqrt(h)));
 }
