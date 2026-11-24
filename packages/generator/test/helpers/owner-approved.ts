@@ -20,17 +20,8 @@ const APPROVED: Readonly<Record<string, ReadonlyArray<string>>> = {
     // The owner's drawing (kpg-line.png): Grov joins Ugano, Kremenezhere is a line of its own to Ugano.
     'Grov ends heading at Kremenezhere',
   ],
-  /** Stretches bowed off an open straight line. */
-  bowed: [
-    'Monks – Wintella',
-    'Nerelagia – Kashaalassha',
-    'Dahutwaret – Buhebennefer',
-    'Nymphazelpi – Dahlia',
-    'Sukhangai – Taiken',
-    'Ederva – Yanovgorskol',
-    'Yingzixiangz – Tianming',
-    'Yunhanlun – Peng',
-  ],
+  /** Stretches bowed off an open straight line (none: every bow has its rule in the plan report). */
+  bowed: [],
 };
 
 const OWNER_WORLDS = new Set([OWNER_WORLD, 'continents-2026']);

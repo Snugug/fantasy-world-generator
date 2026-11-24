@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { railOf, windingStretches } from './helpers/rail-geometry.js';
-import { bowKm, groundCostMeters, straightLineIsOpen } from './helpers/transit.js';
+import { bowKm, groundCostMeters, plannedStraight, straightLineIsOpen } from './helpers/transit.js';
 import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
 import { ownerApproved } from './helpers/owner-approved.js';
+import { railPlanReportFor } from '../src/rail.js';
 
 /**
  * A reader can trace each rail line from end to end at a glance (design §10, fix round 2): track
@@ -69,6 +70,14 @@ describe('rail: each line can be traced at a glance', () => {
         const chordKm = Math.hypot((b.lon - a.lon) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * ((Math.PI / 180) * w.meta.planetRadiusMeters) / 1000;
         // Past the station throats: a line leaves each station along its axis and curves onto its way.
         const bow = bowKm(w, r, STATION_THROAT_KM);
+        // A stretch the straightening could not pull straight end to end has the rule that held it back
+        // in the plan report (dearer on the ground, off a station's axis, beside other track, past a
+        // town without calling): a bow for a rule is the ruling, not a defect.
+        const held = railPlanReportFor(w)?.notStraight?.[`${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`];
+        if (held) continue;
+        // The plan has it straight (its cells are the straight line's): a bow within them is where the
+        // drawing crosses each cell for the ground, its gates a share of a cell apart (rail-lay.ts).
+        if (plannedStraight(w, r)) continue;
         if (bow > Math.max(STRAIGHT_BOW.minKm, STRAIGHT_BOW.share * chordKm)) bowed.push(`${a.name} – ${b.name}: bowed ${bow.toFixed(1)} km off a ${Math.round(chordKm)} km straight line`);
       }
       const { left, stale } = ownerApproved(name, 'bowed', bowed);

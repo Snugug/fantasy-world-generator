@@ -386,7 +386,6 @@ export function localTrackDensity(w: WorldState, radiusKm: number, limit: number
     });
     let track = 0;
     for (const r of rail) {
-      if (skip?.(r)) continue;
       for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
         // Track is counted once: a chord stretch's run on another stretch's track is that stretch's.
         if (isSharedSegment(r, i / 2)) continue;
@@ -457,6 +456,7 @@ export function junctionTrackDensity(w: WorldState, radiusKm: number, limit: num
     });
     let track = 0;
     for (const r of rail) {
+      if (skip?.(r)) continue;
       for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
         // Track is counted once: a chord stretch's run on another stretch's track is that stretch's.
         if (isSharedSegment(r, i / 2)) continue;

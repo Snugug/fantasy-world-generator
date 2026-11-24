@@ -637,6 +637,39 @@ export function stepStaticMultiplier(state: WorldState, u: number, v: number, ri
  * line can pass beside it inside the same two cells.
  */
 const halfEdgeProfiles = new WeakMap<WorldState, Map<number, GroundProfile>>();
+/**
+ * The planner's price on the ground of the line through `pts` (lon, lat pairs), metres of level line:
+ * the line cut into pieces about `pieceMeters` long, each priced as straightening prices a piece
+ * (length with the high-ground and grade penalties, and its climb; Infinity where a piece is too steep
+ * to climb in the open). How "no dearer on the ground" is read (owner ruling 2026-11-20).
+ */
+export function railGroundCostOfLine(state: WorldState, pts: ArrayLike<number>, pieceMeters = 10_000): number {
+  const R = state.meta.planetRadiusMeters;
+  const n = pts.length / 2;
+  const along = [0];
+  for (let k = 1; k < n; k++) along.push(along[k - 1]! + haversineMeters(pts[2 * k - 2]!, pts[2 * k - 1]!, pts[2 * k]!, pts[2 * k + 1]!, R));
+  const total = along[n - 1]!;
+  const at = (d: number): [number, number] => {
+    let k = 1;
+    while (k < n - 1 && along[k]! < d) k++;
+    const t = along[k]! > along[k - 1]! ? (d - along[k - 1]!) / (along[k]! - along[k - 1]!) : 0;
+    return [pts[2 * k - 2]! + (pts[2 * k]! - pts[2 * k - 2]!) * t, pts[2 * k - 1]! + (pts[2 * k + 1]! - pts[2 * k - 1]!) * t];
+  };
+  const pieces = Math.max(1, Math.round(total / pieceMeters));
+  let cost = 0;
+  let prev = at(0);
+  for (let i = 1; i <= pieces; i++) {
+    const next = at((total * i) / pieces);
+    const p = groundProfileOfPiece(state, prev[0], prev[1], next[0], next[1], GROUND_PROFILE_OPTS);
+    if (p.sustainedGrade > RAILWAY_ENGINEERING_RULES.rulingGradient) return Infinity;
+    cost +=
+      p.lengthMeters * elevationPenaltyOf(p.highestMeters) * stage1GradePenalty(p.sustainedGrade, RAILWAY_ENGINEERING_RULES.steepGradeOnset) +
+      p.climbMeters * RAILWAY_ENGINEERING_RULES.climbCostMetersPerMeter;
+    prev = next;
+  }
+  return cost;
+}
+
 /** Points along the shared edge a step may cross at, as shares of the edge (the laying search's own points include them). */
 const STEP_CROSSINGS = [0.22, 0.5, 0.78];
 function stepRank(p: GroundProfile): number {
@@ -1619,6 +1652,18 @@ export interface RailPlanReport {
   bulkStationIds: number[];
   /** Seats a stretch was re-laid to call at (the seat calls pass): the stretch's two stations and the seat between. */
   seatCalls?: Array<{ seatId: number; stationIds: number[] }>;
+  /** `end>station` a line end points at that no line within the rules reaches from it (no stop-short). */
+  unreachableAhead?: string[];
+  /** Joins of bordering capitals laid on a second try (held as a late line): the capital and the line's stations. */
+  relaxedJoins?: Array<{ seatId: number; stationIds: number[] }>;
+  /**
+   * Stretches the straightening could not pull straight end to end, keyed `a:b` (station ids, a < b), with
+   * the rule that held the straight line back (owner ruling 2026-11-20: straight only where no dearer
+   * on the ground and within every track rule).
+   */
+  notStraight?: Record<string, string>;
+  /** Dead-end branches laid again (the jogging branches pass): the dead end, the station it left and the one it joined. */
+  movedBranches?: Array<{ endId: number; fromId: number; toId: number }>;
   /** The mature plan's build order: units of lines by landmass, laid whole or not at all. */
   order: Array<{ land: number; lines: Array<{ kind: RailLineKind; stationIds: number[]; km: number }> }>;
   /** Pairs of stations near each other and far apart by rail that no link was laid between. */
@@ -1693,10 +1738,12 @@ export function generateEngineeredRailRoutes(
   const noHomeSeats = new Set<number>();
   const seatsFirst = new Set<number>();
   const lateBanned = new Set<string>();
+  const runOnFirst = new Set<string>();
+  const crowdingLines = new Set<string>();
   let spurSteps: SpurStep[] = [];
   const plan = (): Route[] => {
     spurSteps = [];
-    return planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred, spurSteps, exempt, pairProfiles, noHomeSeats, seatsFirst, lateBanned);
+    return planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred, spurSteps, exempt, pairProfiles, noHomeSeats, seatsFirst, lateBanned, runOnFirst, crowdingLines);
   };
   const served = (routes: ReadonlyArray<Route>): Set<number> => {
     const ids = new Set<number>();
@@ -1735,6 +1782,7 @@ export function generateEngineeredRailRoutes(
     const homes: Array<{ kind: RailLineKind; stationIds: number[]; seatId?: number; call?: boolean }> = [
       ...(rep?.lines ?? []).filter((l) => l.kind === 'home' || l.kind === 'late'),
       ...(rep?.seatCalls ?? []).map((c) => ({ kind: 'late' as RailLineKind, stationIds: c.stationIds, seatId: c.seatId, call: true })),
+      ...(rep?.relaxedJoins ?? []).map((c) => ({ kind: 'late' as RailLineKind, stationIds: c.stationIds, seatId: c.seatId })),
     ];
     if (homes.length === 0) return [];
     const all = [...existingPinnedRailRoutes, ...routes];
@@ -1745,7 +1793,8 @@ export function generateEngineeredRailRoutes(
     /** Every rule of the drawn network a line can break: journeys far round, ends stopping short or where no line may end, crowding, bordering capitals apart. */
     const drawnBad = (rs: ReadonlyArray<Route>): Set<string> => {
       const set = drawnFarRoundPairs(state, rs, ports, farLimits);
-      for (const k of drawnStopShortEnds(state, rs, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.stopShortConeDeg)) set.add(k);
+      const unreachable = new Set(rep?.unreachableAhead ?? []);
+      for (const k of drawnStopShortEnds(state, rs, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.stopShortConeDeg)) if (!unreachable.has(k)) set.add(k);
       for (const k of drawnBadEnds(state, rs, ports, exporters, bulkLine)) set.add(k);
       for (const k of drawnCapitalsApart(state, rs, borders, landOf)) set.add(k);
       for (const k of drawnCrowded(state, rs, DENSITY_KM, DENSITY_LIMIT, (r) => seatTrack.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`))) set.add(k);
@@ -1764,7 +1813,45 @@ export function generateEngineeredRailRoutes(
   };
   let homeRounds = 0;
   let seatRounds = 0;
-  let gaveUp = false;
+  let runOnRounds = 0;
+  let movedRounds = 0;
+  let crowdRounds = 0;
+  /** `a:b` ends of a main or bulk line whose track crowds a station on the drawn track and whose stations all keep rail without it, if any. */
+  const crowdingLine = (routes: ReadonlyArray<Route>): string | null => {
+    const rep = railPlanReports.get(state);
+    if (!rep) return null;
+    const pair = (r: Route): string => `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`;
+    const seatTrack = new Set<string>();
+    for (const l of rep.lines) if (l.kind === 'home' || l.kind === 'late') for (let k = 1; k < l.stationIds.length; k++) seatTrack.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+    const skip = (r: Route): boolean => seatTrack.has(pair(r));
+    const all = [...existingPinnedRailRoutes, ...routes];
+    const crowded = drawnCrowded(state, all, DENSITY_KM, DENSITY_LIMIT, skip);
+    if (crowded.size === 0) return null;
+    for (const l of rep.lines) {
+      if (l.kind !== 'main' && l.kind !== 'bulk') continue;
+      const ends = `${Math.min(l.stationIds[0]!, l.stationIds[l.stationIds.length - 1]!)}:${Math.max(l.stationIds[0]!, l.stationIds[l.stationIds.length - 1]!)}`;
+      if (crowdingLines.has(ends)) continue;
+      const own = new Set<string>();
+      for (let k = 1; k < l.stationIds.length; k++) own.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+      const rest = all.filter((r) => !own.has(pair(r)));
+      const served = new Set<number>();
+      for (const r of rest) served.add(r.fromSettlementId).add(r.toSettlementId);
+      if (!l.stationIds.every((id) => served.has(id))) continue;
+      const after = drawnCrowded(state, rest, DENSITY_KM, DENSITY_LIMIT, skip);
+      if ([...crowded].some((k) => !after.has(k)) && [...after].every((k) => crowded.has(k))) return ends;
+    }
+    return null;
+  };
+  /** `end>to` of each moved branch whose station left behind (the one it left) stops short or ends a line where none may end, in `routes`. */
+  const movedBranchesBad = (routes: ReadonlyArray<Route>): string[] => {
+    const moved = railPlanReports.get(state)?.movedBranches ?? [];
+    if (moved.length === 0) return [];
+    const all = [...existingPinnedRailRoutes, ...routes];
+    const keys = new Set([...drawnStopShortEnds(state, all, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.stopShortConeDeg), ...drawnBadEnds(state, all, ports, exporters, new Set(railPlanReports.get(state)?.bulkStationIds ?? []))]);
+    const bad: string[] = [];
+    for (const m of moved) if ([...keys].some((k) => k.startsWith(`${m.fromId}>`) || k === `end:${m.fromId}`)) bad.push(`${m.endId}>${m.toId}`);
+    return bad;
+  };
   const landOf = computeDryLandComponents(state);
   const exporters = bulkExporterIds(state, landOf);
   // Bordering polities by landmass, `p:q:land` with p < q.
@@ -1802,10 +1889,9 @@ export function generateEngineeredRailRoutes(
       // A home line that makes a journey far round on the drawn track (a loop a train runs round
       // without reversing, where the plan's reading of station sides saw none) is not laid.
       const homeBad = homeLinesFarRound(out);
-      if (homeBad.length > 0 && homeRounds >= MAX_HOME_REPLANS && !gaveUp) {
+      if (homeBad.length > 0 && homeRounds >= MAX_HOME_REPLANS && homeBad.some((b) => !noHomeSeats.has(b.seat))) {
         // Out of rounds: the seats whose lines still break a rule get none, and the network is
-        // planned once more without them.
-        gaveUp = true;
+        // planned again without them.
         for (const b of homeBad) noHomeSeats.add(b.seat);
         out = plan();
         continue;
@@ -1831,6 +1917,35 @@ export function generateEngineeredRailRoutes(
       if (passed.length > 0 && seatRounds < MAX_HOME_REPLANS) {
         seatRounds++;
         for (const id of passed) seatsFirst.add(id);
+        out = plan();
+        continue;
+      }
+      // A branch moved off a station that then stops short, or ends a line where none may end: that
+      // move is barred and the network planned again.
+      const movedBad = movedBranchesBad(out).filter((k) => !lateBanned.has(k));
+      if (movedBad.length > 0 && movedRounds < MAX_HOME_REPLANS) {
+        movedRounds++;
+        for (const k of movedBad) lateBanned.add(k);
+        out = plan();
+        continue;
+      }
+      // A station crowded on the drawn track: a line whose track crowds it, and without which every one
+      // of its stations keeps rail, is not laid, and the network is planned again.
+      const crowder = crowdingLine(out);
+      if (crowder && crowdRounds < MAX_HOME_REPLANS) {
+        crowdRounds++;
+        crowdingLines.add(crowder);
+        out = plan();
+        continue;
+      }
+      // A line end that stops short of a station on the drawn track: planned again with that end run on
+      // to it in a second try (held as a seat's late line, and checked on the drawn network after).
+      const shortNow = [...drawnStopShortEnds(state, [...existingPinnedRailRoutes, ...out], RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.stopShortConeDeg)].filter(
+        (k) => !runOnFirst.has(k) && !lateBanned.has(k) && !(railPlanReports.get(state)?.unreachableAhead ?? []).includes(k),
+      );
+      if (shortNow.length > 0 && runOnRounds < MAX_HOME_REPLANS) {
+        runOnRounds++;
+        for (const k of shortNow) runOnFirst.add(k);
         out = plan();
         continue;
       }
@@ -2061,6 +2176,10 @@ function planEngineeredRailRoutes(
   seatsFirst: ReadonlySet<number> = new Set(),
   /** `seat>station`: a second-pass line from the seat to that station made a journey far round when drawn. */
   lateBanned: ReadonlySet<string> = new Set(),
+  /** `end>station`: line ends that stopped short of a station in an earlier plan, run on to it in a second try. */
+  runOnFirst: ReadonlySet<string> = new Set(),
+  /** `a:b` (station ids, a < b): lines between these ends crowded a station on the drawn track in an earlier plan, not laid. */
+  crowdingLines: ReadonlySet<string> = new Set(),
 ): Route[] {
   const { meta, mesh, cells } = state;
   const report: RailPlanReport = { capKm: {}, chargedKm: {}, planned: [], lines: [], skipped: [], bulkStationIds: [], gapsLeft: [], order: [] };
@@ -4062,6 +4181,8 @@ function planEngineeredRailRoutes(
    * without reversing are more than neighbourDetour (farDetour) times that apart along the run, and
    * no line ends pointed at a station under farKm ahead that is farDetour times that by rail.
    */
+  /** `end>station`: whether a line can reach the station from that end at all (see the stop-short check). */
+  const reachableAhead = new Map<string, boolean>();
   /** Whether a run round a ring back to a station is left out of the detour limits (see the major places). */
   let ringsAreNoJourney = false;
   /**
@@ -4204,6 +4325,20 @@ function planEngineeredRailRoutes(
         // Hedelkovara–Ederva refused for Yanovgorskol's end, Yanovgorskol–Ederva for Grod's).
         if (!railGraph.nodeNeighbors.has(so.cellId) && path.includes(so.cellId)) continue;
         if (dot(ahead, dirOf(me.cellId, so.cellId)) >= detCos((RULES.stopShortConeDeg * Math.PI) / 180)) {
+          // In the second pass a station no line within the rules can reach from this end is no stop:
+          // the line cannot run on to it (Luxor pointed at Shirenna, past ground no leg crosses).
+          if (ringsAreNoJourney && !collect) {
+            const key = `${id}>${o}`;
+            let reach = reachableAhead.get(key);
+            if (reach === undefined) {
+              reach = !!routeLine([me, so], null).path;
+              reachableAhead.set(key, reach);
+            }
+            if (!reach) {
+              (report.unreachableAhead ??= []).push(key, `${o}>${id}`);
+              continue;
+            }
+          }
           if (collect) {
             collect.add(`${id}>${o}`);
             continue;
@@ -4466,6 +4601,27 @@ function planEngineeredRailRoutes(
             found = r;
             break;
           }
+        }
+        if (i === 0 && j === n && found && report.notStraight) {
+          const sa = settlementByCell.get(seg[0]!)!.id;
+          const sb = settlementByCell.get(seg[n]!)!.id;
+          delete report.notStraight[`${Math.min(sa, sb)}:${Math.max(sa, sb)}`];
+        }
+        if (i === 0 && j !== n) {
+          // Not straight end to end: the rule that held the straight line back, for the report.
+          const r = rasterLine(seg[0]!, seg[n]!, 0);
+          const own0 = new Set([...own]);
+          let why = '';
+          if (!r) why = 'no straight run of cells';
+          else if (seg.some((c, k) => k < n && g.edges.has(edgeKey(c, seg[k + 1]!)))) why = 'runs on another line\'s track';
+          else if (!(straightGroundCost(seg[0]!, seg[n]!) <= wayGroundCost(seg, 0, n))) why = 'dearer on the ground';
+          else if (!pieceOk(r, own0, land, g)) why = pieceWhy(r, own0, land, g);
+          else if (watch.some((x) => kmToPath(x.lon, x.lat, r) < callLimit(x))) why = 'would pass a town without calling';
+          else if (!leavesStation(seg[0]!, r[1]!, intoStart, g) || !leavesStation(seg[n]!, r[r.length - 2]!, si + 1 < segs.length ? segs[si + 1]![1]! : -1, g)) why = "leaves a station off its axis";
+          else why = 'turns too far into the next stretch';
+          const sa = settlementByCell.get(seg[0]!)!.id;
+          const sb = settlementByCell.get(seg[n]!)!.id;
+          (report.notStraight ??= {})[`${Math.min(sa, sb)}:${Math.max(sa, sb)}`] = why;
         }
         if (!found) {
           pulled.push(seg[i + 1]!);
@@ -5039,6 +5195,13 @@ function planEngineeredRailRoutes(
       }
       if (si === 0) out[0] = r[0]!;
       out.push(...r.slice(1));
+      // Laid again to meet its stations along their axes (or to keep off a river): the rule that shapes
+      // it, for the report (owner rulings 2026-11-22).
+      {
+        const sa = settlementByCell.get(seg[0]!)!.id;
+        const sb = settlementByCell.get(seg[n]!)!.id;
+        (report.notStraight ??= {})[`${Math.min(sa, sb)}:${Math.max(sa, sb)}`] = forRiverOnly ? 'laid again to keep off a river' : 'laid again to meet its stations along their axes';
+      }
     }
     if (new Set(out).size !== out.length) out = path.slice();
     return out;
@@ -5071,6 +5234,8 @@ function planEngineeredRailRoutes(
       if (d > RULES.maxLineKm * 1000) continue;
       // Near neighbours only: no other line end both nearer to a and nearer to b than they are to each other.
       if (ends.some((c) => c !== a && c !== b && landComp[c.cellId] === landComp[a.cellId] && Math.max(dist(a, c), dist(b, c)) < d)) continue;
+      // A line that crowded a station on the drawn track in an earlier plan is not laid (see generateEngineeredRailRoutes).
+      if (crowdingLines.has(`${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`)) continue;
       candidates.push({ a, b, land: landComp[a.cellId]!, path: null, gen: -1, score: 0, dead: false });
     }
   }
@@ -5438,6 +5603,21 @@ function planEngineeredRailRoutes(
           joined = true;
           break;
         }
+        // A second try held as a seat's late line is (bordering capitals are joined: research rec. 10),
+        // checked on the drawn network after (a join that breaks a rule there is barred).
+        if (!joined && find(p.id) !== find(q.id)) {
+          ringsAreNoJourney = true;
+          for (const a of starts) {
+            if (lateBanned.has(`${p.id}>${a.id}`)) continue;
+            const r = lineTo(a, pieceQ, 2000, new Set(), true);
+            if (!r.path || rulesHold(r.path)) continue;
+            layLine(r.path, 'link', p.id);
+            (report.relaxedJoins ??= []).push({ seatId: p.id, stationIds: stopsOn(r.path).map((x) => x.id) });
+            joined = true;
+            break;
+          }
+          ringsAreNoJourney = false;
+        }
         if (!joined) report.skipped.push({ targetId: p.id, why: `join ${p.name}–${q.name}: no line within the rules`, score: 0 });
       }
     }
@@ -5684,6 +5864,31 @@ function planEngineeredRailRoutes(
           continue;
         }
         layLine(r.path, 'main');
+      }
+      // A second try for ends that stopped short on the drawn track in an earlier plan, at the station
+      // the drawn track points them at: held as a seat's late line is, and checked on the drawn
+      // network after (a run-on that breaks a rule there is barred and the next plan tries without it).
+      for (const endCell of [st[0]!, st[st.length - 1]!]) {
+        const me = settlementByCell.get(endCell)!;
+        if ((railGraph.nodeNeighbors.get(endCell)?.size ?? 0) !== 1) continue;
+        for (const key of [...runOnFirst].filter((k) => k.startsWith(`${me.id}>`)).sort()) {
+          if (lateBanned.has(key)) continue;
+          const t = settlementById.get(Number(key.split('>')[1]))!;
+          if (!t || railGraph.edges.has(edgeKey(endCell, t.cellId))) continue;
+          ringsAreNoJourney = true;
+          let r = routeLine([me, t], gapCorridor(me, t));
+          if (!r.path) r = routeLine([me, t], null);
+          // Where no way leaves the end (a coast town), the line is searched from the far station in.
+          if (!r.path) r = routeLine([t, me], gapCorridor(t, me));
+          const why = r.path ? rulesHold(r.path) : r.why;
+          ringsAreNoJourney = false;
+          if (!r.path || why) {
+            report.skipped.push({ targetId: t.id, why: `run on (second try) ${me.name}–${t.name}: ${why}`, score: 0 });
+            continue;
+          }
+          layLine(r.path, 'late', me.id);
+          break;
+        }
       }
     }
   }
@@ -5988,6 +6193,7 @@ function planEngineeredRailRoutes(
         else linePaths.splice(li, 1);
         linePaths.push({ path: found, kind: line.kind, trunk: false, land, ...(line.seat !== undefined ? { seat: line.seat } : {}) });
         reattached.add(linePaths[linePaths.length - 1]!);
+        (report.movedBranches ??= []).push({ endId: tS.id, fromId: settlementByCell.get(J)!.id, toId: settlementByCell.get(found[0] === T ? found[found.length - 1]! : found[0]!)!.id });
         g.addPath(found);
         g.stationAxis.delete(T);
         for (const c of found) if (settlementCells.has(c)) g.settleAxis(c);
