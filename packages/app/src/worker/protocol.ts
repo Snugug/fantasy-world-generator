@@ -1,9 +1,13 @@
 import type {
   ClimateBandId,
   Culture,
+  GeoBounds,
+  InstitutionKind,
+  InstitutionScale,
   Polity,
   Settlement,
   TileCoord,
+  WardLandUse,
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
@@ -45,11 +49,36 @@ export type WorkerRequest =
   | ({ type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 } & DeferBuild)
   | { type: 'requestTile'; requestId: number; epoch: number; coord: TileCoord }
   | { type: 'cancelBelowZoom'; minEpoch: number }
-  | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number };
+  | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
+  | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number };
+
+export interface PolityGeoSummary {
+  anchorLon: number;
+  anchorLat: number;
+  bounds: GeoBounds;
+}
+
+export interface CityA11yWard {
+  id: string;
+  name: string;
+  landUse: WardLandUse;
+  lon: number;
+  lat: number;
+}
+
+export interface CityA11yLandmark {
+  institutionId: string;
+  localizedLabel: string;
+  kind: InstitutionKind;
+  scale: InstitutionScale;
+  lon: number;
+  lat: number;
+}
 
 export interface WorldSummary {
   meta: WorldMeta;
   polities: Polity[];
+  polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
   settlements: Settlement[];
   riverCount: number;
@@ -63,6 +92,14 @@ export type WorkerResponse =
   | { type: 'replayed'; requestId: number; mode: WorkerGenerationMode }
   | { type: 'tile'; requestId: number; epoch: number; payload: CompiledTilePayload }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
+  | {
+      type: 'cityA11y';
+      requestId: number;
+      epoch: number;
+      settlementId: number;
+      wards: CityA11yWard[];
+      landmarks: CityA11yLandmark[];
+    }
   | {
       type: 'progress';
       requestId: number;

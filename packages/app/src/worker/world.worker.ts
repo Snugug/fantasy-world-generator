@@ -16,6 +16,10 @@ import {
   TilePipeline,
 } from '@fantasy-maps/tiles';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
+import {
+  computePolityGeoSummaries,
+  extractCityA11yDetails,
+} from '../lib/map-a11y/worker-helpers.js';
 
 const MAX_CACHED_CITIES = 24;
 const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
@@ -91,6 +95,7 @@ function postGenerated(
     summary: {
       meta: state.meta,
       polities: state.polities,
+      polityGeo: computePolityGeoSummaries(state),
       cultures: state.cultures,
       settlements: state.settlements,
       riverCount: state.rivers.length,
@@ -216,6 +221,29 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         result,
       };
       self.postMessage(response);
+      return;
+    }
+
+    if (msg.type === 'requestCityA11y') {
+      if (!currentState || msg.epoch < minActiveEpoch) return;
+      const settlement = currentState.settlements.find((s) => s.id === msg.settlementId);
+      if (!settlement) return;
+      const geom = resolveSettlementGeometry(currentState, settlement);
+      const { wards, landmarks } = extractCityA11yDetails(
+        settlement,
+        geom,
+        currentState.meta.planetRadiusMeters,
+      );
+      const response: WorkerResponse = {
+        type: 'cityA11y',
+        requestId: msg.requestId,
+        epoch: msg.epoch,
+        settlementId: msg.settlementId,
+        wards,
+        landmarks,
+      };
+      self.postMessage(response);
+      return;
     }
   } catch (err) {
     const reqId = 'requestId' in msg ? msg.requestId : 0;
