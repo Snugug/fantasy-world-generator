@@ -162,8 +162,8 @@ async function verifyLayeredMapNavigation(
   expect(realm1Id).toMatch(/^realm-/);
   expect(realm1Kind).toBe('realm');
 
-  // Inside Layer 1 (Realms): Tab and Arrow keys cycle ONLY through realms (captured inside Layer 1)
-  await page.keyboard.press('Tab');
+  // Inside Layer 1 (Realms): Arrow keys cycle ONLY through realms (scoped inside Layer 1)
+  await page.keyboard.press('ArrowRight');
   const realm2Id = await page.evaluate(
     () => document.activeElement?.getAttribute('data-map-feature-id') ?? null,
   );
@@ -174,7 +174,7 @@ async function verifyLayeredMapNavigation(
   expect(realm2Id).not.toBe(realm1Id);
   expect(realm2Kind).toBe('realm');
 
-  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('ArrowLeft');
   expect(
     await page.evaluate(() => document.activeElement?.getAttribute('data-map-feature-id') ?? null),
   ).toBe(realm1Id);
@@ -192,8 +192,8 @@ async function verifyLayeredMapNavigation(
   expect(firstCityId).toMatch(/^city-/);
   expect(firstCityKind).toBe('city');
 
-  // Inside Layer 2 (Cities): Tab and ArrowRight cycle ONLY within this realm's cities
-  await page.keyboard.press('Tab');
+  // Inside Layer 2 (Cities): Arrow keys cycle ONLY within this realm's cities
+  await page.keyboard.press('ArrowRight');
   const secondCityInRealmId = await page.evaluate(
     () => document.activeElement?.getAttribute('data-map-feature-id') ?? null,
   );
@@ -215,7 +215,7 @@ async function verifyLayeredMapNavigation(
   await page.keyboard.press('-');
   await expect(cityButton).toBeFocused();
 
-  // Enter on City drills into Layer 3 (Street-level Wards & Landmarks captured inside THIS city)
+  // Enter on City drills into Layer 3 (Street-level Wards & Landmarks scoped inside THIS city)
   const settlementId = firstCityId!.replace(/^city-/, '');
   const preCityZoom = Number(await canvas.getAttribute('data-zoom'));
   await page.keyboard.press('Enter');
@@ -250,9 +250,9 @@ async function verifyLayeredMapNavigation(
     () => document.activeElement?.getAttribute('data-map-feature-id') ?? '',
   );
 
-  // Tab and Arrow keys inside Layer 3 stay strictly captured inside THIS city's wards/landmarks!
+  // Arrow keys inside Layer 3 stay strictly scoped inside THIS city's wards/landmarks!
   if ((await streetButtons.count()) > 1) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowRight');
     const secondStreetId = await page.evaluate(
       () => document.activeElement?.getAttribute('data-map-feature-id') ?? '',
     );
@@ -262,12 +262,22 @@ async function verifyLayeredMapNavigation(
         secondStreetId.startsWith(`landmark-${settlementId}-`),
     ).toBe(true);
 
-    // Shift+Tab cycles backward cleanly within the same city
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('ArrowLeft');
     expect(
       await page.evaluate(() => document.activeElement?.getAttribute('data-map-feature-id') ?? ''),
     ).toBe(firstStreetId);
   }
+
+  // Tab NEVER traps focus: pressing Tab while zoomed into a city exits straight to Atlas without losing city zoom
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('toggle-generator-panel')).toBeFocused();
+  expect(Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThanOrEqual(14.5);
+
+  // Shift+Tab returns to <canvas> and Enter resumes directly inside this city's street layer
+  await page.keyboard.press('Shift+Tab');
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(shell).toHaveAttribute('data-map-layer', 'streets');
 
   // Escape #1: Layer 3 (Wards) -> Layer 2 (Parent City) restoring pre-city zoom
   await page.keyboard.press('Escape');

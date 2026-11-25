@@ -506,15 +506,6 @@
     const idx = siblings.findIndex((f) => f.id === feature.id);
     const currentIdx = idx >= 0 ? idx : 0;
 
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      e.stopPropagation();
-      const delta = e.shiftKey ? -1 : 1;
-      const next = siblings[(currentIdx + delta + siblings.length) % siblings.length];
-      if (next) focusFeatureButtonById(next.id);
-      return;
-    }
-
     switch (e.key) {
       case 'ArrowRight':
       case 'ArrowDown': {
@@ -794,6 +785,21 @@
       case ' ':
         if (target === canvasEl) {
           e.preventDefault();
+          if (
+            store.activeStreetSettlementId !== null &&
+            store.zoom >= STREET_A11Y_MIN_ZOOM
+          ) {
+            const streetLayer: MapNavLayer = {
+              kind: 'streets',
+              settlementId: store.activeStreetSettlementId,
+            };
+            const streetItems = getLayerFeatures(a11yGroups, streetLayer);
+            if (streetItems[0]) {
+              activeLayer = streetLayer;
+              focusFeatureButtonById(streetItems[0].id);
+              break;
+            }
+          }
           const realms = getLayerFeatures(a11yGroups, { kind: 'realms' });
           const firstRealm = realms[0];
           if (firstRealm) {
@@ -1060,6 +1066,12 @@
     data-capital-screen-y={store.inspectableCapitalScreen
       ? store.inspectableCapitalScreen[1].toFixed(2)
       : undefined}
+    onfocus={(e) => {
+      if (e.target === canvasEl && !finderOpen) {
+        activeLayer = null;
+        store.clearFocusedFeature();
+      }
+    }}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
@@ -1109,7 +1121,7 @@
   />
 
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, Tab or arrow keys move between items, Enter goes deeper, and Escape steps back out.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, arrow keys move between items, Enter goes deeper, Escape steps back out, and Tab leaves the map.
   </p>
   <div
     class="visually-hidden map-live-region"
