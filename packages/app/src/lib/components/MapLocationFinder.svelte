@@ -270,9 +270,9 @@
 
 <style>
   .finder-dialog {
-    margin: 0.75rem 3.5rem auto auto;
-    width: 22rem;
-    max-width: calc(100% - 4.25rem);
+    margin: 0.75rem auto auto;
+    width: 24rem;
+    max-width: calc(100% - 2rem);
     padding: 0.75rem;
     color: var(--text-primary);
     border-color: var(--border-strong);
