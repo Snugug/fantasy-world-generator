@@ -31,9 +31,12 @@
   let focusBadgeEl: HTMLElement | null = $state(null);
   let navEl: HTMLElement | null = $state(null);
   let finderOpen = $state(false);
+  let finderFocusSeq = $state(0);
   let finderReturnFocusEl: HTMLElement | null = null;
   let finderPreLayer: MapNavLayer | null = null;
   let finderPreFeature: MapA11yFeature | null = null;
+  let finderPreCamera: { lon: number; lat: number; zoom: number } | null = null;
+  let finderDidPreview = false;
   let lastMatchedSelectionKey = '';
   let suppressNextFocusAnnounceId: string | null = null;
   let suppressNextFocusFromSelectionId: string | null = null;
@@ -380,6 +383,10 @@
   }
 
   function openFinder() {
+    if (finderOpen) {
+      finderFocusSeq++;
+      return;
+    }
     const active = document.activeElement;
     finderReturnFocusEl =
       active instanceof HTMLElement && active !== document.body && active !== document.documentElement
@@ -387,24 +394,40 @@
         : canvasEl;
     finderPreLayer = activeLayer;
     finderPreFeature = store.focusedFeature;
+    finderPreCamera = { lon: store.centerLon, lat: store.centerLat, zoom: store.zoom };
+    finderDidPreview = false;
     finderOpen = true;
+  }
+
+  function onFinderPreview(feature: MapA11yFeature) {
+    finderDidPreview = true;
+    store.focusMapFeature(feature, { announce: false });
   }
 
   function closeFinderDismissed() {
     finderOpen = false;
     const prevLayer = finderPreLayer;
     const prevFeature = finderPreFeature;
+    const prevCamera = finderPreCamera;
+    const didPreview = finderDidPreview;
     const returnEl = finderReturnFocusEl;
     finderPreLayer = null;
     finderPreFeature = null;
+    finderPreCamera = null;
+    finderDidPreview = false;
     finderReturnFocusEl = null;
+
+    if (didPreview && prevCamera) {
+      store.restoreCameraView(prevCamera.lon, prevCamera.lat, prevCamera.zoom);
+    }
 
     if (prevLayer === null) {
       activeLayer = null;
       store.clearFocusedFeature();
     } else if (prevFeature) {
       activeLayer = prevLayer;
-      store.focusMapFeature(prevFeature, { announce: false });
+      store.focusedFeature = prevFeature;
+      schedulePaint();
     }
 
     const target = returnEl && returnEl.isConnected ? returnEl : canvasEl;
@@ -415,18 +438,32 @@
     finderOpen = false;
     finderPreLayer = null;
     finderPreFeature = null;
+    finderPreCamera = null;
+    finderDidPreview = false;
     finderReturnFocusEl = null;
     lastMatchedSelectionKey = '';
-    activeLayer = getLayerForFeature(feature);
+    const targetLayer = getLayerForFeature(feature);
+    activeLayer = targetLayer;
+    store.focusMapFeature(feature);
     const btn = findFeatureButton(feature.id);
     if (btn) {
-      if (document.activeElement === btn) {
-        store.focusMapFeature(feature);
-      } else {
-        btn.focus({ preventScroll: true });
+      suppressNextFocusFromSelectionId = feature.id;
+      btn.focus({ preventScroll: true });
+      if (suppressNextFocusFromSelectionId === feature.id) {
+        suppressNextFocusFromSelectionId = null;
+      }
+      if (document.activeElement !== btn) {
+        queueMicrotask(() => {
+          if (finderOpen || store.focusedFeature?.id !== feature.id) return;
+          activeLayer = targetLayer;
+          suppressNextFocusFromSelectionId = feature.id;
+          btn.focus({ preventScroll: true });
+          if (suppressNextFocusFromSelectionId === feature.id) {
+            suppressNextFocusFromSelectionId = null;
+          }
+        });
       }
     } else {
-      store.focusMapFeature(feature);
       canvasEl?.focus({ preventScroll: true });
     }
   }
@@ -531,7 +568,11 @@
     }
   }
 
-  function onShellFocusOut() {
+  function onShellFocusOut(e: FocusEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('[data-testid="map-location-finder"]')) {
+      return;
+    }
     queueMicrotask(() => {
       if (finderOpen) return;
       const active = document.activeElement;
@@ -652,7 +693,18 @@
     void store.workerStarted.then(attach);
     const fallback = setTimeout(attach, 1000);
     const onWindowKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || finderOpen || store.isGenerating) {
+      if (store.isGenerating || !store.summary) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'f'
+      ) {
+        e.preventDefault();
+        openFinder();
+        return;
+      }
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || finderOpen) {
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -1050,13 +1102,14 @@
     open={finderOpen}
     groups={a11yGroups}
     {activeLayer}
-    onPreviewFeature={(f) => store.focusMapFeature(f, { announce: false })}
+    focusSeq={finderFocusSeq}
+    onPreviewFeature={onFinderPreview}
     onSelectFeature={onFinderSelect}
     onClose={closeFinderDismissed}
   />
 
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, Tab or arrow keys move between items, Enter goes deeper, and Escape steps back out.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, Tab or arrow keys move between items, Enter goes deeper, and Escape steps back out.
   </p>
   <div
     class="visually-hidden map-live-region"

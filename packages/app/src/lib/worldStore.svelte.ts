@@ -842,6 +842,22 @@ export class WorldStudioStore {
     this.requestRender();
   }
 
+  /** Restores a saved camera viewport position and zoom (e.g., when cancelling location search). */
+  restoreCameraView(lon: number, lat: number, zoom: number): void {
+    const safeLon = Math.max(-180, Math.min(180, lon));
+    const safeLat = clampLat(lat);
+    if (this.renderer) {
+      this.renderer.camera.centerAt(safeLon, safeLat, zoom);
+      this.syncCameraFromRenderer();
+    } else {
+      this.centerLon = safeLon;
+      this.centerLat = safeLat;
+      this.zoom = zoom;
+    }
+    this.saveCamera();
+    this.requestRender();
+  }
+
   /** Centers the map on a semantic feature without changing zoom and updates focus/inspector state. */
   focusMapFeature(feature: MapA11yFeature, options: { announce?: boolean } = {}): void {
     const safeLon = Math.max(-180, Math.min(180, feature.lon));
@@ -949,7 +965,7 @@ export class WorldStudioStore {
         this.completeCityEntry(feature.settlementId, feature.name);
       } else {
         this.pendingEnterSettlementId = feature.settlementId;
-        this.liveAnnouncement = `Zoomed to ${feature.name}. Loading districts and landmarks… Press Escape to zoom back out.`;
+        this.liveAnnouncement = `Zoomed to ${feature.name}. Loading districts and landmarks…`;
       }
       return;
     }

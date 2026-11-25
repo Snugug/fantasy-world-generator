@@ -12,6 +12,7 @@
     open,
     groups,
     activeLayer = null,
+    focusSeq = 0,
     onPreviewFeature,
     onSelectFeature,
     onClose,
@@ -19,6 +20,7 @@
     open: boolean;
     groups: readonly RealmA11yGroup[];
     activeLayer?: MapNavLayer | null;
+    focusSeq?: number;
     onPreviewFeature: (feature: MapA11yFeature) => void;
     onSelectFeature: (feature: MapA11yFeature) => void;
     onClose: () => void;
@@ -29,7 +31,8 @@
   let optionEls: Array<HTMLElement | undefined> = $state([]);
   let query = $state('');
   let activeIndex = $state(0);
-  let selectedOnClose: MapA11yFeature | null = null;
+  let handledSelectClose = false;
+  let lastPreviewedId: string | null = null;
 
   const isSearching = $derived(query.trim().length > 0);
   const defaultList = $derived(getDefaultFinderList(groups, activeLayer));
@@ -55,12 +58,34 @@
     if (open && !dialog.open) {
       query = '';
       activeIndex = 0;
-      selectedOnClose = null;
+      handledSelectClose = false;
+      lastPreviewedId = null;
       dialog.showModal();
       inputEl?.focus({ preventScroll: true });
     } else if (!open && dialog.open) {
       dialog.close();
     }
+  });
+
+  // Re-focus and select query text when Ctrl+F / Cmd+F is pressed while already open.
+  $effect(() => {
+    void focusSeq;
+    if (!open || !inputEl) return;
+    inputEl.focus({ preventScroll: true });
+    inputEl.select();
+  });
+
+  // Live-preview the top matching location on the map as the user types a query (briefly debounced).
+  $effect(() => {
+    if (!open || !isSearching) return;
+    const match = activeMatch;
+    if (!match || match.id === lastPreviewedId) return;
+    const timer = setTimeout(() => {
+      if (!open || match.id === lastPreviewedId) return;
+      lastPreviewedId = match.id;
+      onPreviewFeature(match);
+    }, 100);
+    return () => clearTimeout(timer);
   });
 
   onMount(() => {
@@ -95,25 +120,33 @@
     activeIndex = nextIdx;
     const match = matches[nextIdx];
     if (match) {
+      lastPreviewedId = match.id;
       onPreviewFeature(match);
     }
     optionEls[nextIdx]?.scrollIntoView({ block: 'nearest' });
   }
 
   function chooseFeature(feature: MapA11yFeature) {
-    selectedOnClose = feature;
-    dialogEl?.close('select');
+    handledSelectClose = true;
+    query = '';
+    lastPreviewedId = null;
+    if (dialogEl?.open) {
+      dialogEl.close('select');
+    }
+    onSelectFeature(feature);
   }
 
   function onDialogClose() {
-    const chosen = selectedOnClose;
-    selectedOnClose = null;
+    if (dialogEl?.open) return;
+    const returnValue = dialogEl?.returnValue ?? '';
     if (dialogEl) {
       dialogEl.returnValue = '';
     }
-    if (chosen) {
-      onSelectFeature(chosen);
-    } else {
+    const wasSelect = handledSelectClose || returnValue === 'select';
+    handledSelectClose = false;
+    query = '';
+    lastPreviewedId = null;
+    if (!wasSelect) {
       onClose();
     }
   }
@@ -169,7 +202,9 @@
     name="mapLocationSearch"
     data-testid="map-location-search"
     class="finder-input"
-    type="search"
+    type="text"
+    inputmode="search"
+    enterkeyhint="search"
     placeholder="Search realms, cities, wards, landmarks…"
     autocomplete="off"
     spellcheck="false"
@@ -235,9 +270,9 @@
 
 <style>
   .finder-dialog {
-    margin: 0.75rem auto auto;
-    width: 24rem;
-    max-width: calc(100% - 2rem);
+    margin: 0.75rem 3.5rem auto auto;
+    width: 22rem;
+    max-width: calc(100% - 4.25rem);
     padding: 0.75rem;
     color: var(--text-primary);
     border-color: var(--border-strong);
@@ -255,7 +290,7 @@
   .finder-dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
-    background: rgba(10, 13, 18, 0.35);
+    background: rgba(10, 13, 18, 0.18);
   }
 
   .finder-header {

@@ -86,6 +86,28 @@ async function verifyNoExtraChromeAndNativeDialogSearch(page: Page, canvas: Loca
   await expect(finder).not.toBeVisible();
   await expect(canvas).toBeFocused();
   await expect(page.getByTestId('map-focus-badge')).toHaveCount(0);
+
+  // Ctrl+F takes over once the world is loaded, live-previews on type, and restores camera + clears badge on Escape
+  const preSearchCenter = await getCameraCenter(canvas);
+  await page.keyboard.press('Control+f');
+  await expect(finder).toBeVisible();
+  await expect(finderInput).toBeFocused();
+  await page.keyboard.type('Tirilmar');
+  await expect(page.getByTestId('map-focus-badge')).toContainText('Tirilmar');
+  // Repeat Ctrl+F while open keeps focus in the search input and selects the query text
+  await page.keyboard.press('Control+f');
+  await expect(finderInput).toBeFocused();
+  const selectedQuery = await finderInput.evaluate((el) => {
+    const inp = el as HTMLInputElement;
+    return inp.value.slice(inp.selectionStart ?? 0, inp.selectionEnd ?? 0);
+  });
+  expect(selectedQuery).toBe('Tirilmar');
+  await page.keyboard.press('Escape');
+  await expect(finder).not.toBeVisible();
+  await expect(page.getByTestId('map-focus-badge')).toHaveCount(0);
+  const afterCancelCenter = await getCameraCenter(canvas);
+  expect(afterCancelCenter.lon).toBeCloseTo(preSearchCenter.lon, 2);
+  expect(afterCancelCenter.lat).toBeCloseTo(preSearchCenter.lat, 2);
 }
 
 async function verifyLayeredMapNavigation(
