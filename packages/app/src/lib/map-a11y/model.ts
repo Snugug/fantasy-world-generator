@@ -384,3 +384,151 @@ export function computeScreenSpaceCanvasTransform(
     toDOMMatrix: () => new DOMMatrix().translate(tx, ty),
   };
 }
+
+export interface VisibleTreeNode {
+  feature: MapA11yFeature;
+  level: 1 | 2 | 3;
+  parentId: string | null;
+  isExpandable: boolean;
+  isExpanded: boolean;
+  posInSet: number;
+  setSize: number;
+}
+
+function appendCityStreetNodes(
+  nodes: VisibleTreeNode[],
+  cityNode: CityA11yNode,
+  streetLevel: 2 | 3,
+): void {
+  const streetChildren: MapA11yFeature[] = [...cityNode.wards, ...cityNode.landmarks];
+  const setSize = streetChildren.length;
+  for (let i = 0; i < setSize; i++) {
+    nodes.push({
+      feature: streetChildren[i]!,
+      level: streetLevel,
+      parentId: cityNode.feature.id,
+      isExpandable: false,
+      isExpanded: false,
+      posInSet: i + 1,
+      setSize,
+    });
+  }
+}
+
+/** Flattens currently expanded tree items in visual/DOM traversal order with WAI-ARIA tree metadata. */
+export function buildVisibleTreeNodes(
+  groups: readonly RealmA11yGroup[],
+  collapsedRealmIds: ReadonlySet<string>,
+): VisibleTreeNode[] {
+  const nodes: VisibleTreeNode[] = [];
+  let rootSetSize = 0;
+  for (const group of groups) {
+    rootSetSize += group.realm ? 1 : group.cities.length;
+  }
+
+  let rootPos = 0;
+  for (const group of groups) {
+    if (group.realm) {
+      rootPos += 1;
+      const isExpandable = group.cities.length > 0;
+      const isExpanded = isExpandable && !collapsedRealmIds.has(group.realm.id);
+      nodes.push({
+        feature: group.realm,
+        level: 1,
+        parentId: null,
+        isExpandable,
+        isExpanded,
+        posInSet: rootPos,
+        setSize: rootSetSize,
+      });
+
+      if (isExpanded) {
+        const citySetSize = group.cities.length;
+        for (let ci = 0; ci < citySetSize; ci++) {
+          const cityNode = group.cities[ci]!;
+          const cityExpanded = cityNode.wards.length > 0 || cityNode.landmarks.length > 0;
+          nodes.push({
+            feature: cityNode.feature,
+            level: 2,
+            parentId: group.realm.id,
+            isExpandable: true,
+            isExpanded: cityExpanded,
+            posInSet: ci + 1,
+            setSize: citySetSize,
+          });
+          if (cityExpanded) {
+            appendCityStreetNodes(nodes, cityNode, 3);
+          }
+        }
+      }
+      continue;
+    }
+
+    for (const cityNode of group.cities) {
+      rootPos += 1;
+      const cityExpanded = cityNode.wards.length > 0 || cityNode.landmarks.length > 0;
+      nodes.push({
+        feature: cityNode.feature,
+        level: 1,
+        parentId: null,
+        isExpandable: true,
+        isExpanded: cityExpanded,
+        posInSet: rootPos,
+        setSize: rootSetSize,
+      });
+      if (cityExpanded) {
+        appendCityStreetNodes(nodes, cityNode, 2);
+      }
+    }
+  }
+
+  return nodes;
+}
+
+/** Finds the next visible tree node matching `char` case-insensitively by prefix, wrapping once. */
+export function findNextTypeAheadNode(
+  nodes: readonly VisibleTreeNode[],
+  currentId: string | null,
+  char: string,
+): VisibleTreeNode | null {
+  const len = nodes.length;
+  const needle = char.toLowerCase();
+  if (len === 0 || needle.length === 0) return null;
+
+  const currentIdx = currentId ? nodes.findIndex((n) => n.feature.id === currentId) : -1;
+  const startIdx = currentIdx >= 0 ? (currentIdx + 1) % len : 0;
+
+  for (let offset = 0; offset < len; offset++) {
+    const candidate = nodes[(startIdx + offset) % len]!;
+    if (candidate.feature.name.toLowerCase().startsWith(needle)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/** Finds the next (`1`) or previous (`-1`) top-level (`level === 1`) node relative to `currentId`. */
+export function findAdjacentRealmNode(
+  nodes: readonly VisibleTreeNode[],
+  currentId: string | null,
+  direction: 1 | -1,
+): VisibleTreeNode | null {
+  const len = nodes.length;
+  if (len === 0) return null;
+
+  const currentIdx = currentId ? nodes.findIndex((n) => n.feature.id === currentId) : -1;
+  if (currentIdx === -1) {
+    if (direction === 1) {
+      return nodes.find((n) => n.level === 1) ?? null;
+    }
+    for (let i = len - 1; i >= 0; i--) {
+      if (nodes[i]!.level === 1) return nodes[i]!;
+    }
+    return null;
+  }
+
+  for (let i = currentIdx + direction; i >= 0 && i < len; i += direction) {
+    if (nodes[i]!.level === 1) return nodes[i]!;
+  }
+  return null;
+}

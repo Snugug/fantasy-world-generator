@@ -60,6 +60,202 @@ async function verifySkipLinkVisibleOnFocus(page: Page, canvas: Locator): Promis
   expect(isTopmostHitTarget).toBe(true);
 }
 
+async function verifyTreeRovingTabindex(page: Page, canvas: Locator, nav: Locator): Promise<void> {
+  const tree = nav.getByTestId('map-a11y-tree');
+  await expect(tree).toHaveAttribute('role', 'tree');
+  await expect(tree).toHaveAttribute('aria-describedby', 'map-tree-help');
+
+  const treeItems = tree.locator('[role="treeitem"]');
+  expect(await treeItems.count()).toBeGreaterThan(5);
+
+  const tabbableCount = await tree.locator('[role="treeitem"][tabindex="0"]').count();
+  expect(tabbableCount).toBe(1);
+
+  // Real Tab order: map-skip-link -> <canvas> -> 1 single Tab stop for the entire tree -> map-nav-hud
+  const skipLink = page.getByTestId('map-skip-link');
+  await skipLink.focus();
+  await page.keyboard.press('Tab');
+  await expect(canvas).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  const firstFocusedInTree = await page.evaluate(() => ({
+    role: document.activeElement?.getAttribute('role'),
+    kind: document.activeElement?.getAttribute('data-map-feature-kind'),
+    id: document.activeElement?.getAttribute('data-map-feature-id'),
+    insideTree: Boolean(document.activeElement?.closest('[data-testid="map-a11y-tree"]')),
+  }));
+  expect(firstFocusedInTree.insideTree).toBe(true);
+  expect(firstFocusedInTree.role).toBe('treeitem');
+
+  // One more Tab MUST exit the entire tree immediately to map-nav-hud (not step through 240+ locations!)
+  await page.keyboard.press('Tab');
+  const afterTreeFocus = await page.evaluate(() => ({
+    testId: document.activeElement?.getAttribute('data-testid'),
+    insideTree: Boolean(document.activeElement?.closest('[data-testid="map-a11y-tree"]')),
+    insideHud: Boolean(document.activeElement?.closest('[data-testid="map-nav-hud"]')),
+  }));
+  expect(afterTreeFocus.insideTree).toBe(false);
+  expect(afterTreeFocus.insideHud).toBe(true);
+
+  // Shift+Tab returns straight back into the active treeitem
+  await page.keyboard.press('Shift+Tab');
+  const backInTreeId = await page.evaluate(
+    () => document.activeElement?.getAttribute('data-map-feature-id') ?? null,
+  );
+  expect(backInTreeId).toBe(firstFocusedInTree.id);
+}
+
+async function verifyTreeKeyboardNavigation(
+  page: Page,
+  canvas: Locator,
+  nav: Locator,
+): Promise<{
+  firstRealm: Locator;
+  firstRealmCity: Locator;
+  targetCity: Locator;
+  otherCityName: string;
+}> {
+  const tree = nav.getByTestId('map-a11y-tree');
+  const realmButtons = tree.locator('button[data-map-feature-kind="realm"]');
+  expect(await realmButtons.count()).toBeGreaterThan(1);
+
+  const firstRealm = realmButtons.first();
+  const firstRealmId = await firstRealm.getAttribute('data-map-feature-id');
+  const firstRealmName = ((await firstRealm.textContent()) ?? '').trim();
+  const firstRealmGroup = tree.locator(`ul[role="group"][aria-label="${firstRealmName} settlements"]`);
+  const firstRealmCity = firstRealmGroup.locator('button[data-map-feature-kind="city"]').first();
+  const firstRealmCityName = ((await firstRealmCity.textContent()) ?? '').trim();
+
+  await firstRealm.focus();
+  await expect(firstRealm).toBeFocused();
+  await expect(firstRealm).toHaveAttribute('aria-expanded', 'true');
+  await expect(firstRealm).toHaveAttribute('aria-level', '1');
+
+  // ArrowDown moves from Realm -> City (centering it)
+  await page.keyboard.press('ArrowDown');
+  await expect(firstRealmCity).toBeFocused();
+  await expect(firstRealmCity).toHaveAttribute('aria-level', '2');
+  await expect(page.getByTestId('inspector-settlement')).toContainText(firstRealmCityName, {
+    timeout: 10_000,
+  });
+  await expect(page.getByTestId('map-focus-badge')).toContainText(firstRealmCityName);
+  await expect(page.getByTestId('map-live-region')).toContainText(firstRealmCityName);
+
+  // ArrowLeft from city moves up to parent realm; ArrowLeft on expanded realm collapses it
+  await page.keyboard.press('ArrowLeft');
+  await expect(firstRealm).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(firstRealm).toBeFocused();
+  await expect(firstRealm).toHaveAttribute('aria-expanded', 'false');
+  await expect(firstRealmGroup).toHaveAttribute('hidden', 'until-found');
+  await expect(page.getByTestId('map-live-region')).toContainText(`Collapsed ${firstRealmName}`);
+
+  // Tabbing out of collapsed realm skips straight to HUD; Shift+Tab returns to collapsed realm
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('map-find-button')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(firstRealm).toBeFocused();
+
+  // ArrowRight expands collapsed realm (without panning the canvas); second ArrowRight moves to first child city
+  const centerBeforeTreeArrow = await getCameraCenter(canvas);
+  await page.keyboard.press('ArrowRight');
+  await expect(firstRealm).toBeFocused();
+  await expect(firstRealm).toHaveAttribute('aria-expanded', 'true');
+  await expect(firstRealmGroup).not.toHaveAttribute('hidden', 'until-found');
+  await expect(page.getByTestId('map-live-region')).toContainText(`Expanded ${firstRealmName}`);
+  const centerAfterExpand = await getCameraCenter(canvas);
+  expect(centerAfterExpand).toEqual(centerBeforeTreeArrow);
+
+  await page.keyboard.press('ArrowRight');
+  await expect(firstRealmCity).toBeFocused();
+
+  // PageDown jumps to next realm; PageUp jumps back to previous realm
+  await page.keyboard.press('PageDown');
+  const secondRealmId = await page.evaluate(
+    () => document.activeElement?.getAttribute('data-map-feature-id') ?? null,
+  );
+  expect(secondRealmId).toBeTruthy();
+  expect(secondRealmId).not.toBe(firstRealmId);
+  await expect(tree.locator(`[data-map-feature-id="${secondRealmId}"]`)).toHaveAttribute(
+    'aria-level',
+    '1',
+  );
+
+  await page.keyboard.press('PageUp');
+  await expect(firstRealm).toBeFocused();
+
+  // Type-ahead jumps to a matching visible node
+  const secondRealm = realmButtons.nth(1);
+  const secondRealmName = ((await secondRealm.textContent()) ?? '').trim();
+  const typeAheadChar = secondRealmName.charAt(0).toLowerCase();
+  if (/[a-z]/i.test(typeAheadChar)) {
+    await page.keyboard.press(typeAheadChar);
+    const matchedName = await page.evaluate(
+      () => document.activeElement?.textContent?.trim() ?? '',
+    );
+    expect(matchedName.toLowerCase().startsWith(typeAheadChar)).toBe(true);
+  }
+
+  // Verify collapsed realm auto-expands via beforematch + Find-in-Page / selection
+  const firstRealmCityCount = await firstRealmGroup
+    .locator('button[data-map-feature-kind="city"]')
+    .count();
+  const collapsedCity =
+    firstRealmCityCount > 1
+      ? firstRealmGroup.locator('button[data-map-feature-kind="city"]').nth(1)
+      : firstRealmCity;
+  const collapsedCityId = await collapsedCity.getAttribute('data-map-feature-id');
+  const collapsedCityName = ((await collapsedCity.textContent()) ?? '').trim();
+
+  await firstRealm.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(firstRealm).toHaveAttribute('aria-expanded', 'false');
+  await expect(firstRealmGroup).toHaveAttribute('hidden', 'until-found');
+
+  // Chromium's Ctrl+F dispatches `beforematch` on hidden="until-found" containers before selecting text
+  await firstRealmGroup.dispatchEvent('beforematch');
+  await expect(firstRealm).toHaveAttribute('aria-expanded', 'true');
+  await expect(firstRealmGroup).not.toHaveAttribute('hidden', 'until-found');
+
+  const collapsedFind = await page.evaluate((query) => {
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    const ok = (window as unknown as { find: (q: string) => boolean }).find(query);
+    const node = sel?.anchorNode;
+    const el = node instanceof Element ? node : node?.parentElement ?? null;
+    const matchedBtn = el?.closest?.('[data-map-feature-id]') as HTMLElement | null;
+    return {
+      ok,
+      selectedText: sel?.toString() ?? '',
+      matchedId: matchedBtn?.getAttribute('data-map-feature-id') ?? null,
+    };
+  }, collapsedCityName);
+  expect(collapsedFind.ok).toBe(true);
+  expect(collapsedFind.selectedText.toLowerCase()).toContain(collapsedCityName.toLowerCase());
+  expect(collapsedFind.matchedId).toBe(collapsedCityId);
+
+  await expect(collapsedCity).toBeFocused();
+  await expect(collapsedCity).toHaveAttribute('tabindex', '0');
+  await expect(page.getByTestId('map-focus-badge')).toContainText(collapsedCityName);
+  await expect(page.getByTestId('inspector-settlement')).toContainText(collapsedCityName, {
+    timeout: 10_000,
+  });
+
+  const cityButtons = tree.locator('button[data-map-feature-kind="city"]');
+  const targetCity = cityButtons.nth(2);
+  const otherCityName = ((await cityButtons.nth(1).textContent()) ?? '').trim();
+
+  // Only 1 tabbable treeitem exists after navigation
+  expect(await tree.locator('[role="treeitem"][tabindex="0"]').count()).toBe(1);
+
+  return {
+    firstRealm,
+    firstRealmCity,
+    targetCity,
+    otherCityName,
+  };
+}
+
 async function verifyStreetZoomAndKeyboardNav(
   page: Page,
   canvas: Locator,
@@ -72,25 +268,10 @@ async function verifyStreetZoomAndKeyboardNav(
   const cityName = ((await cityButton.textContent()) ?? '').trim();
   const settlementId = cityFeatureId!.replace(/^city-/, '');
 
-  // 1. Arrow and +/- zoom keys work directly while focused on a city button (not just <canvas>)
+  // 1. Inside tree: +/- zoom keys work without moving camera via arrows (arrows navigate tree, not pan!)
   await cityButton.focus();
   await expect(cityButton).toBeFocused();
-  const lonBeforeCityPan = Number(await canvas.getAttribute('data-center-lon'));
-  await page.keyboard.press('ArrowRight');
-  await expect
-    .poll(
-      async () => Math.abs(Number(await canvas.getAttribute('data-center-lon')) - lonBeforeCityPan),
-      { timeout: 10_000 },
-    )
-    .toBeGreaterThan(1e-4);
-  const firstPanText = ((await page.getByTestId('map-live-region').textContent()) ?? '').trim();
-  expect(firstPanText).toContain('Panned map east');
-  await page.keyboard.press('ArrowRight');
-  await expect
-    .poll(async () => ((await page.getByTestId('map-live-region').textContent()) ?? '').trim(), {
-      timeout: 10_000,
-    })
-    .not.toBe(firstPanText);
+  await expect(cityButton).toHaveAttribute('tabindex', '0');
 
   const zoomBeforeCityKey = Number(await canvas.getAttribute('data-zoom'));
   await page.keyboard.press('=');
@@ -192,15 +373,21 @@ async function verifyStreetZoomAndKeyboardNav(
   );
   await expect(page.getByTestId('map-focus-badge')).toContainText(firstStreetName);
 
-  // Tabbing to the next street feature announces it
+  // ArrowDown moves to the next street feature inside the tree and announces it
   if ((await streetButtons.count()) > 1) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
     const secondStreetName = await page.evaluate(
       () => document.activeElement?.textContent?.trim() ?? '',
     );
     expect(secondStreetName.length).toBeGreaterThan(0);
+    expect(secondStreetName).not.toBe(firstStreetName);
     await expect(page.getByTestId('map-live-region')).toContainText(secondStreetName);
     await expect(page.getByTestId('map-focus-badge')).toContainText(secondStreetName);
+
+    // Tabbing from a street item STILL exits the tree straight to map-nav-hud (1 Tab stop!)
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('map-back-button')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
   }
 
   // 4. Pressing Escape from street view steps back out to macro zoom and restores focus to the city button
@@ -209,10 +396,32 @@ async function verifyStreetZoomAndKeyboardNav(
     .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
     .toBeCloseTo(macroZoomBeforeEnter, 1);
   await expect(cityButton).toBeFocused();
+  await expect(cityButton).toHaveAttribute('tabindex', '0');
   await expect(page.getByTestId('map-live-region')).toContainText('Returned to world view');
   await expect(page.getByTestId('map-back-button')).toHaveCount(0);
 
-  // Re-enter street view and verify clicking the visible Back (Esc) HUD button also steps back out
+  // Re-enter street view, verify ArrowLeft from ward -> city -> macro zoom, and also verify clicking Back (Esc) button
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(14.5);
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          () => document.activeElement?.getAttribute('data-map-feature-kind') ?? '',
+        ),
+      { timeout: 10_000 },
+    )
+    .toMatch(/^(ward|landmark)$/);
+  await page.keyboard.press('ArrowLeft');
+  await expect(cityButton).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeCloseTo(macroZoomBeforeEnter, 1);
+  await expect(cityButton).toBeFocused();
+
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
@@ -227,6 +436,7 @@ async function verifyStreetZoomAndKeyboardNav(
 
   // 5. Keyboard pan & zoom on the canvas itself
   await canvas.focus();
+  await expect(canvas).toBeFocused();
   const zoomBefore = Number(await canvas.getAttribute('data-zoom'));
   await page.keyboard.press('+');
   await expect
@@ -240,6 +450,16 @@ async function verifyStreetZoomAndKeyboardNav(
       timeout: 10_000,
     })
     .toBeGreaterThan(1e-4);
+  await expect(page.getByTestId('map-live-region')).toContainText('Panned map east');
+
+  const latBeforePan = Number(await canvas.getAttribute('data-center-lat'));
+  await page.keyboard.press('ArrowUp');
+  await expect
+    .poll(async () => Math.abs(Number(await canvas.getAttribute('data-center-lat')) - latBeforePan), {
+      timeout: 10_000,
+    })
+    .toBeGreaterThan(1e-4);
+  await expect(page.getByTestId('map-live-region')).toContainText('Panned map north');
 
   // Reset view via '0'
   await page.keyboard.press('0');
@@ -441,7 +661,9 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
     Math.hypot(centerAfterThird.lon - centerAfterSecond.lon, centerAfterThird.lat - centerAfterSecond.lat),
   ).toBeGreaterThan(0.05);
 
-  await verifyStreetZoomAndKeyboardNav(page, canvas, navInsideCanvas, thirdCity, secondCityName);
+  await verifyTreeRovingTabindex(page, canvas, navInsideCanvas);
+  const { targetCity } = await verifyTreeKeyboardNavigation(page, canvas, navInsideCanvas);
+  await verifyStreetZoomAndKeyboardNav(page, canvas, navInsideCanvas, targetCity, secondCityName);
 
   // Verify P2 heading hierarchy and Style & Overlays Escape dismissal
   const toggleStyleBtn = page.getByTestId('toggle-style-panel');
@@ -581,6 +803,8 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
     timeout: 10_000,
   });
 
+  await verifyTreeRovingTabindex(page, canvas, nav);
+  await verifyTreeKeyboardNavigation(page, canvas, nav);
   await verifyStreetZoomAndKeyboardNav(page, canvas, nav, thirdCity, secondCityName);
 
   expect(pageErrors).toEqual([]);

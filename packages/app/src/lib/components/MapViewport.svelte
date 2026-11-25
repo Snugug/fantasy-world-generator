@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MapRenderer } from '@fantasy-maps/renderer';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     supportsHtmlInCanvas,
     type CanvasPaintEventLike,
@@ -8,7 +8,10 @@
   } from '../map-a11y/feature-detect.js';
   import {
     buildRealmA11yGroups,
+    buildVisibleTreeNodes,
     computeScreenSpaceCanvasTransform,
+    findAdjacentRealmNode,
+    findNextTypeAheadNode,
     indexA11yFeatures,
     STREET_A11Y_MIN_ZOOM,
     type MapA11yFeature,
@@ -34,6 +37,8 @@
   let suppressNextFocusFromSelectionId: string | null = null;
   let focusBadgeDirty = false;
   let prevFocusBadgeEl: HTMLElement | null = null;
+  let collapsedRealmIds = $state<Set<string>>(new Set());
+  let rovingTreeItemId = $state<string | null>(null);
 
   const activeGeometryEls = new WeakSet<HTMLElement>();
   let warnedGeometrySync = false;
@@ -57,6 +62,13 @@
       store.activeStreetSettlementId,
     ),
   );
+  const visibleTreeNodes = $derived(buildVisibleTreeNodes(a11yGroups, collapsedRealmIds));
+  const activeTreeItemId = $derived.by(() => {
+    if (rovingTreeItemId && visibleTreeNodes.some((n) => n.feature.id === rovingTreeItemId)) {
+      return rovingTreeItemId;
+    }
+    return visibleTreeNodes[0]?.feature.id ?? null;
+  });
   const canStepBack = $derived(
     store.viewReturnStack.length > 0 || store.activeStreetSettlementId !== null,
   );
@@ -158,6 +170,10 @@
 
       if (navEl) {
         for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
+          if (btn.closest('[hidden]')) {
+            clearDrawableGeometry(htmlCanvas, btn);
+            continue;
+          }
           const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
           if (!feature) {
             clearDrawableGeometry(htmlCanvas, btn);
@@ -233,7 +249,51 @@
     return null;
   }
 
+  function parentRealmIdForFeature(feature: MapA11yFeature): string | null {
+    if (feature.kind === 'city') {
+      return feature.polityId !== null ? `realm-${feature.polityId}` : null;
+    }
+    if (feature.kind === 'ward' || feature.kind === 'landmark') {
+      const city = featureById.get(`city-${feature.settlementId}`);
+      if (city && city.kind === 'city' && city.polityId !== null) {
+        return `realm-${city.polityId}`;
+      }
+    }
+    return null;
+  }
+
+  function expandRealmIfCollapsed(realmId: string | null): boolean {
+    if (!realmId || !collapsedRealmIds.has(realmId)) return false;
+    const next = new Set(collapsedRealmIds);
+    next.delete(realmId);
+    collapsedRealmIds = next;
+    return true;
+  }
+
+  function collapseRealmById(realmId: string): boolean {
+    if (collapsedRealmIds.has(realmId)) return false;
+    const next = new Set(collapsedRealmIds);
+    next.add(realmId);
+    collapsedRealmIds = next;
+    return true;
+  }
+
+  function focusTreeItemById(featureId: string | null) {
+    if (!featureId) return;
+    const btn = findFeatureButton(featureId);
+    if (!btn) return;
+    rovingTreeItemId = featureId;
+    if (document.activeElement !== btn) {
+      btn.focus({ preventScroll: true });
+    }
+  }
+
+  function onRealmBeforeMatch(realmId: string) {
+    expandRealmIfCollapsed(realmId);
+  }
+
   function onFocusFeature(feature: MapA11yFeature) {
+    rovingTreeItemId = feature.id;
     if (store.consumeSuppressFocusCenter(feature.id)) {
       store.focusedFeature = feature;
       schedulePaint();
@@ -252,20 +312,35 @@
   }
 
   function focusRestoredTarget(featureId: string | null) {
-    const btn = findFeatureButton(featureId);
-    if (btn) {
-      if (document.activeElement === btn) {
-        store.consumeSuppressFocusCenter(featureId!);
-        const feature = featureById.get(featureId!);
-        if (feature) store.focusedFeature = feature;
-        schedulePaint();
-      } else {
-        btn.focus({ preventScroll: true });
-        store.consumeSuppressFocusCenter('');
+    let expandedParent = false;
+    if (featureId) {
+      const targetFeature = featureById.get(featureId);
+      if (targetFeature) {
+        expandedParent = expandRealmIfCollapsed(parentRealmIdForFeature(targetFeature));
       }
+      rovingTreeItemId = featureId;
+    }
+    const applyFocus = () => {
+      const btn = findFeatureButton(featureId);
+      if (btn) {
+        if (document.activeElement === btn) {
+          store.consumeSuppressFocusCenter(featureId!);
+          const feature = featureById.get(featureId!);
+          if (feature) store.focusedFeature = feature;
+          schedulePaint();
+        } else {
+          btn.focus({ preventScroll: true });
+          store.consumeSuppressFocusCenter('');
+        }
+      } else {
+        store.consumeSuppressFocusCenter('');
+        canvasEl?.focus({ preventScroll: true });
+      }
+    };
+    if (expandedParent) {
+      void tick().then(applyFocus);
     } else {
-      store.consumeSuppressFocusCenter('');
-      canvasEl?.focus({ preventScroll: true });
+      applyFocus();
     }
   }
 
@@ -298,6 +373,22 @@
   function onFinderSelect(feature: MapA11yFeature) {
     closeFinder(false);
     lastMatchedSelectionKey = '';
+    const wasCollapsed = expandRealmIfCollapsed(parentRealmIdForFeature(feature));
+    rovingTreeItemId = feature.id;
+    if (wasCollapsed) {
+      store.focusMapFeature(feature);
+      void tick().then(() => {
+        const btn = findFeatureButton(feature.id);
+        if (btn && document.activeElement !== btn) {
+          suppressNextFocusFromSelectionId = feature.id;
+          btn.focus({ preventScroll: true });
+          if (suppressNextFocusFromSelectionId === feature.id) {
+            suppressNextFocusFromSelectionId = null;
+          }
+        }
+      });
+      return;
+    }
     const btn = findFeatureButton(feature.id);
     if (btn) {
       if (document.activeElement === btn) {
@@ -330,23 +421,166 @@
     const selKey = `${feature.id}|${sel.toString()}|${sel.anchorOffset}|${sel.focusOffset}`;
     if (selKey === lastMatchedSelectionKey) return;
     lastMatchedSelectionKey = selKey;
+    const wasCollapsed = expandRealmIfCollapsed(parentRealmIdForFeature(feature));
+    rovingTreeItemId = feature.id;
     store.focusMapFeature(feature);
-    if (document.activeElement !== btn) {
-      suppressNextFocusFromSelectionId = feature.id;
-      btn.focus({ preventScroll: true });
-      if (suppressNextFocusFromSelectionId === feature.id) {
-        suppressNextFocusFromSelectionId = null;
+    const focusMatchedButton = () => {
+      const liveBtn = findFeatureButton(feature.id) ?? btn;
+      if (document.activeElement !== liveBtn && !liveBtn.closest('[hidden]')) {
+        suppressNextFocusFromSelectionId = feature.id;
+        liveBtn.focus({ preventScroll: true });
+        if (suppressNextFocusFromSelectionId === feature.id) {
+          suppressNextFocusFromSelectionId = null;
+        }
       }
+    };
+    if (wasCollapsed && btn.closest('[hidden]')) {
+      void tick().then(focusMatchedButton);
+    } else {
+      focusMatchedButton();
     }
   }
+
+  function onTreeKeyDown(e: KeyboardEvent, feature: MapA11yFeature) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const idx = visibleTreeNodes.findIndex((n) => n.feature.id === feature.id);
+    if (idx === -1) return;
+    const currentNode = visibleTreeNodes[idx]!;
+    const len = visibleTreeNodes.length;
+
+    switch (e.key) {
+      case 'ArrowDown': {
+        e.preventDefault();
+        e.stopPropagation();
+        const nextNode = visibleTreeNodes[Math.min(len - 1, idx + 1)];
+        if (nextNode && nextNode.feature.id !== feature.id) {
+          focusTreeItemById(nextNode.feature.id);
+        }
+        return;
+      }
+      case 'ArrowUp': {
+        e.preventDefault();
+        e.stopPropagation();
+        const prevNode = visibleTreeNodes[Math.max(0, idx - 1)];
+        if (prevNode && prevNode.feature.id !== feature.id) {
+          focusTreeItemById(prevNode.feature.id);
+        }
+        return;
+      }
+      case 'Home': {
+        e.preventDefault();
+        e.stopPropagation();
+        const first = visibleTreeNodes[0];
+        if (first) focusTreeItemById(first.feature.id);
+        return;
+      }
+      case 'End': {
+        e.preventDefault();
+        e.stopPropagation();
+        const last = visibleTreeNodes[len - 1];
+        if (last) focusTreeItemById(last.feature.id);
+        return;
+      }
+      case 'PageDown': {
+        e.preventDefault();
+        e.stopPropagation();
+        const nextRealm = findAdjacentRealmNode(visibleTreeNodes, feature.id, 1);
+        if (nextRealm) focusTreeItemById(nextRealm.feature.id);
+        return;
+      }
+      case 'PageUp': {
+        e.preventDefault();
+        e.stopPropagation();
+        const prevRealm = findAdjacentRealmNode(visibleTreeNodes, feature.id, -1);
+        if (prevRealm) focusTreeItemById(prevRealm.feature.id);
+        return;
+      }
+      case 'ArrowRight': {
+        e.preventDefault();
+        e.stopPropagation();
+        if (feature.kind === 'realm') {
+          if (!currentNode.isExpandable) return;
+          if (!currentNode.isExpanded) {
+            expandRealmIfCollapsed(feature.id);
+            store.liveAnnouncement = `Expanded ${feature.name}, ${feature.settlementCount} settlements.`;
+          } else {
+            const firstChild = visibleTreeNodes[idx + 1];
+            if (firstChild && firstChild.parentId === feature.id) {
+              focusTreeItemById(firstChild.feature.id);
+            }
+          }
+          return;
+        }
+        if (feature.kind === 'city') {
+          const firstChild = visibleTreeNodes[idx + 1];
+          if (currentNode.isExpanded && firstChild && firstChild.parentId === feature.id) {
+            focusTreeItemById(firstChild.feature.id);
+          } else {
+            store.activateMapFeature(feature);
+          }
+          return;
+        }
+        store.activateMapFeature(feature);
+        return;
+      }
+      case 'ArrowLeft': {
+        e.preventDefault();
+        e.stopPropagation();
+        if (feature.kind === 'ward' || feature.kind === 'landmark') {
+          if (store.viewReturnStack.at(-1)?.kind === 'city') {
+            handleStepBack();
+          } else if (currentNode.parentId) {
+            focusTreeItemById(currentNode.parentId);
+          }
+          return;
+        }
+        if (feature.kind === 'city') {
+          if (store.activeStreetSettlementId === feature.settlementId) {
+            handleStepBack();
+          } else if (currentNode.parentId) {
+            focusTreeItemById(currentNode.parentId);
+          }
+          return;
+        }
+        if (currentNode.isExpandable && currentNode.isExpanded) {
+          collapseRealmById(feature.id);
+          store.liveAnnouncement = `Collapsed ${feature.name}.`;
+        }
+        return;
+      }
+    }
+
+    if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const match = findNextTypeAheadNode(visibleTreeNodes, feature.id, e.key);
+      if (match) focusTreeItemById(match.feature.id);
+    }
+  }
+
+  let lastSummaryRef: typeof store.summary = null;
+  $effect(() => {
+    const currentSummary = store.summary;
+    if (currentSummary !== lastSummaryRef) {
+      lastSummaryRef = currentSummary;
+      collapsedRealmIds = new Set();
+      rovingTreeItemId = null;
+    }
+  });
 
   $effect(() => {
     const pendingId = store.pendingFocusFeatureId;
     void a11yGroups;
+    void collapsedRealmIds;
     if (!pendingId || !navEl) return;
+    const targetFeature = featureById.get(pendingId);
+    if (targetFeature && expandRealmIfCollapsed(parentRealmIdForFeature(targetFeature))) {
+      return;
+    }
     const btn = findFeatureButton(pendingId);
-    if (!btn) return;
+    if (!btn || btn.closest('[hidden]')) return;
     store.consumePendingFocusFeatureId();
+    rovingTreeItemId = pendingId;
     if (document.activeElement !== btn) {
       suppressNextFocusAnnounceId = pendingId;
       btn.focus({ preventScroll: true });
@@ -366,6 +600,7 @@
 
   $effect(() => {
     void a11yGroups;
+    void collapsedRealmIds;
     if (!htmlInCanvas) return;
     schedulePaint();
   });
@@ -494,21 +729,25 @@
     const step = e.shiftKey ? 320 : 120;
     switch (e.key) {
       case 'ArrowUp':
+        if (target !== canvasEl) return;
         e.preventDefault();
         lastMatchedSelectionKey = '';
         store.panByKeyboard(0, step, 'north');
         break;
       case 'ArrowDown':
+        if (target !== canvasEl) return;
         e.preventDefault();
         lastMatchedSelectionKey = '';
         store.panByKeyboard(0, -step, 'south');
         break;
       case 'ArrowLeft':
+        if (target !== canvasEl) return;
         e.preventDefault();
         lastMatchedSelectionKey = '';
         store.panByKeyboard(step, 0, 'west');
         break;
       case 'ArrowRight':
+        if (target !== canvasEl) return;
         e.preventDefault();
         lastMatchedSelectionKey = '';
         store.panByKeyboard(-step, 0, 'east');
@@ -525,9 +764,10 @@
         lastMatchedSelectionKey = '';
         store.zoomByKeyboard(-0.8);
         break;
-      case '0':
+      case '0': {
         e.preventDefault();
         lastMatchedSelectionKey = '';
+        const focusedBeforeReset = store.focusedFeature;
         store.resetViewByKeyboard();
         if (
           target !== canvasEl &&
@@ -535,9 +775,16 @@
           (target.dataset.mapFeatureKind === 'ward' ||
             target.dataset.mapFeatureKind === 'landmark')
         ) {
+          if (
+            focusedBeforeReset &&
+            (focusedBeforeReset.kind === 'ward' || focusedBeforeReset.kind === 'landmark')
+          ) {
+            rovingTreeItemId = `city-${focusedBeforeReset.settlementId}`;
+          }
           canvasEl?.focus({ preventScroll: true });
         }
         break;
+      }
       case 'Escape': {
         const res = store.stepBackFromMapView();
         if (res) {
@@ -757,9 +1004,13 @@
       <MapA11yContent
         groups={a11yGroups}
         focusedFeature={store.focusedFeature}
+        {activeTreeItemId}
+        {collapsedRealmIds}
         htmlInCanvas={true}
         {onFocusFeature}
         onActivateFeature={(f) => store.activateMapFeature(f)}
+        {onTreeKeyDown}
+        {onRealmBeforeMatch}
         onBadgeElChange={(el) => (focusBadgeEl = el)}
         onNavElChange={(el) => (navEl = el)}
       />
@@ -771,8 +1022,12 @@
       groups={a11yGroups}
       focusedFeature={store.focusedFeature}
       {focusedScreenPos}
+      {activeTreeItemId}
+      {collapsedRealmIds}
       {onFocusFeature}
       onActivateFeature={(f) => store.activateMapFeature(f)}
+      {onTreeKeyDown}
+      {onRealmBeforeMatch}
       onNavElChange={(el) => (navEl = el)}
     />
   {/if}
@@ -867,7 +1122,10 @@
   {/if}
 
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, slash to find a location, Escape to zoom back out, or Tab to navigate realms and cities.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, slash to find a location, Escape to zoom back out, or Tab to enter the map locations tree.
+  </p>
+  <p id="map-tree-help" class="visually-hidden">
+    Use Up and Down arrows to move through locations, Left and Right arrows to collapse, expand, or drill into settlements, Page Up and Page Down to jump between realms, Home and End to jump to first or last, letters for type-ahead, Enter or Space to zoom in, Escape to zoom back out, plus and minus to zoom, or slash to search.
   </p>
   <div
     class="visually-hidden map-live-region"
@@ -902,7 +1160,8 @@
   }
 
   .map-live-region,
-  #map-keyboard-help {
+  #map-keyboard-help,
+  #map-tree-help {
     user-select: none;
     -webkit-user-select: none;
   }

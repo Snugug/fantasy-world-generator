@@ -3,7 +3,10 @@ import type { CityA11yLandmark, CityA11yWard, WorldSummary } from '../src/worker
 import { supportsHtmlInCanvas } from '../src/lib/map-a11y/feature-detect.js';
 import {
   buildRealmA11yGroups,
+  buildVisibleTreeNodes,
   computeScreenSpaceCanvasTransform,
+  findAdjacentRealmNode,
+  findNextTypeAheadNode,
   indexA11yFeatures,
   searchA11yFeatures,
   STREET_A11Y_MIN_ZOOM,
@@ -290,5 +293,128 @@ describe('computeScreenSpaceCanvasTransform', () => {
     const t = computeScreenSpaceCanvasTransform(400, 300, 80, 30, -12);
     expect(t.tx).toBe(360);
     expect(t.ty).toBe(273);
+  });
+});
+
+describe('buildVisibleTreeNodes', () => {
+  it('returns an empty list for empty groups', () => {
+    expect(buildVisibleTreeNodes([], new Set())).toEqual([]);
+  });
+
+  it('flattens expanded realms, cities, street details, and unclaimed frontier with correct levels, parents, and set metadata', () => {
+    const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
+      [
+        20,
+        {
+          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          landmarks: [
+            {
+              institutionId: 'i1',
+              localizedLabel: 'Grand Lighthouse',
+              kind: 'harbor',
+              scale: 'monumental',
+              lon: 8.02,
+              lat: 35.02,
+            },
+          ],
+        },
+      ],
+      [
+        30,
+        {
+          wards: [{ id: 'w30', name: 'Tide Dock', landUse: 'maritime', lon: -15.01, lat: 25.01 }],
+          landmarks: [],
+        },
+      ],
+    ]);
+
+    const groups = buildRealmA11yGroups(makeSummary(), details, STREET_A11Y_MIN_ZOOM, null);
+    const nodes = buildVisibleTreeNodes(groups, new Set());
+
+    expect(
+      nodes.map((n) => ({
+        id: n.feature.id,
+        level: n.level,
+        parentId: n.parentId,
+        isExpandable: n.isExpandable,
+        isExpanded: n.isExpanded,
+        posInSet: n.posInSet,
+        setSize: n.setSize,
+      })),
+    ).toEqual([
+      { id: 'realm-2', level: 1, parentId: null, isExpandable: true, isExpanded: true, posInSet: 1, setSize: 3 },
+      { id: 'city-20', level: 2, parentId: 'realm-2', isExpandable: true, isExpanded: true, posInSet: 1, setSize: 1 },
+      { id: 'ward-20-w1', level: 3, parentId: 'city-20', isExpandable: false, isExpanded: false, posInSet: 1, setSize: 2 },
+      { id: 'landmark-20-i1', level: 3, parentId: 'city-20', isExpandable: false, isExpanded: false, posInSet: 2, setSize: 2 },
+      { id: 'realm-1', level: 1, parentId: null, isExpandable: true, isExpanded: true, posInSet: 2, setSize: 3 },
+      { id: 'city-10', level: 2, parentId: 'realm-1', isExpandable: true, isExpanded: false, posInSet: 1, setSize: 2 },
+      { id: 'city-11', level: 2, parentId: 'realm-1', isExpandable: true, isExpanded: false, posInSet: 2, setSize: 2 },
+      { id: 'city-30', level: 1, parentId: null, isExpandable: true, isExpanded: true, posInSet: 3, setSize: 3 },
+      { id: 'ward-30-w30', level: 2, parentId: 'city-30', isExpandable: false, isExpanded: false, posInSet: 1, setSize: 1 },
+    ]);
+  });
+
+  it('omits cities and street nodes beneath collapsed realms and marks empty realms non-expandable', () => {
+    const summary = makeSummary();
+    summary.polities.push({
+      id: 9,
+      name: 'Emptyhold',
+      colorHex: '#222222',
+      capitalSettlementId: 0,
+    } as never);
+    const groups = buildRealmA11yGroups(summary, new Map(), 5);
+    const nodes = buildVisibleTreeNodes(groups, new Set(['realm-1']));
+
+    expect(
+      nodes.map((n) => ({
+        id: n.feature.id,
+        level: n.level,
+        isExpandable: n.isExpandable,
+        isExpanded: n.isExpanded,
+        posInSet: n.posInSet,
+        setSize: n.setSize,
+      })),
+    ).toEqual([
+      { id: 'realm-2', level: 1, isExpandable: true, isExpanded: true, posInSet: 1, setSize: 4 },
+      { id: 'city-20', level: 2, isExpandable: true, isExpanded: false, posInSet: 1, setSize: 1 },
+      { id: 'realm-1', level: 1, isExpandable: true, isExpanded: false, posInSet: 2, setSize: 4 },
+      { id: 'realm-9', level: 1, isExpandable: false, isExpanded: false, posInSet: 3, setSize: 4 },
+      { id: 'city-30', level: 1, isExpandable: true, isExpanded: false, posInSet: 4, setSize: 4 },
+    ]);
+  });
+});
+
+describe('findNextTypeAheadNode', () => {
+  it('matches case-insensitively after currentId and wraps around once', () => {
+    const groups = buildRealmA11yGroups(makeSummary(), new Map(), 5);
+    const nodes = buildVisibleTreeNodes(groups, new Set());
+    // Order: Sunreach, Solara, Northmark, Frosthold, Pinewatch, Driftwood
+    expect(findNextTypeAheadNode(nodes, 'realm-2', 's')?.feature.id).toBe('city-20');
+    expect(findNextTypeAheadNode(nodes, 'city-20', 'S')?.feature.id).toBe('realm-2');
+    expect(findNextTypeAheadNode(nodes, 'city-30', 'p')?.feature.id).toBe('city-11');
+    expect(findNextTypeAheadNode(nodes, null, 'f')?.feature.id).toBe('city-10');
+    expect(findNextTypeAheadNode(nodes, 'realm-2', 'z')).toBeNull();
+    expect(findNextTypeAheadNode([], null, 's')).toBeNull();
+  });
+});
+
+describe('findAdjacentRealmNode', () => {
+  it('jumps forward and backward across level-1 nodes without wrapping', () => {
+    const groups = buildRealmA11yGroups(makeSummary(), new Map(), 5);
+    const nodes = buildVisibleTreeNodes(groups, new Set());
+    // Level 1 nodes: realm-2 (idx 0), realm-1 (idx 2), city-30 (idx 5)
+    expect(findAdjacentRealmNode(nodes, 'realm-2', 1)?.feature.id).toBe('realm-1');
+    expect(findAdjacentRealmNode(nodes, 'city-20', 1)?.feature.id).toBe('realm-1');
+    expect(findAdjacentRealmNode(nodes, 'realm-1', 1)?.feature.id).toBe('city-30');
+    expect(findAdjacentRealmNode(nodes, 'city-30', 1)).toBeNull();
+
+    expect(findAdjacentRealmNode(nodes, 'city-30', -1)?.feature.id).toBe('realm-1');
+    expect(findAdjacentRealmNode(nodes, 'city-11', -1)?.feature.id).toBe('realm-1');
+    expect(findAdjacentRealmNode(nodes, 'realm-1', -1)?.feature.id).toBe('realm-2');
+    expect(findAdjacentRealmNode(nodes, 'realm-2', -1)).toBeNull();
+
+    expect(findAdjacentRealmNode(nodes, null, 1)?.feature.id).toBe('realm-2');
+    expect(findAdjacentRealmNode(nodes, null, -1)?.feature.id).toBe('city-30');
+    expect(findAdjacentRealmNode([], null, 1)).toBeNull();
   });
 });

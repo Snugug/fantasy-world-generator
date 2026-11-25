@@ -876,7 +876,7 @@ export class WorldStudioStore {
     if (wards.length === 0 && landmarks.length === 0) {
       this.liveAnnouncement = `Zoomed to ${settlementName} at zoom ${this.zoom.toFixed(1)}. Press Escape to zoom back out.`;
     } else {
-      this.liveAnnouncement = `Entered ${settlementName}: ${wards.length} wards, ${landmarks.length} landmarks. Tab to explore, Escape to zoom back out.`;
+      this.liveAnnouncement = `Entered ${settlementName}: ${wards.length} wards, ${landmarks.length} landmarks. Use arrow keys to explore, Escape to zoom back out.`;
     }
   }
 
