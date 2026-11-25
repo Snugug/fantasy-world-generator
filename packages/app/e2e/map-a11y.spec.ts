@@ -294,6 +294,15 @@ async function verifyStreetZoomAndKeyboardNav(
   await expect(finderInput).toHaveAttribute('id', 'map-location-search');
   await expect(finderInput).toHaveAttribute('name', 'mapLocationSearch');
 
+  // Tab stays trapped inside the location finder dialog (never lands on listbox or leaks behind)
+  await expect(page.getByTestId('map-location-listbox')).toHaveAttribute('tabindex', '-1');
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('map-location-close')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(finderInput).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('map-location-close')).toBeFocused();
+
   // Escape from finder returns focus to the previous city button
   await page.keyboard.press('Escape');
   await expect(finder).toHaveCount(0);

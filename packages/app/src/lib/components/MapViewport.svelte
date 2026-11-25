@@ -42,6 +42,8 @@
 
   const activeGeometryEls = new WeakSet<HTMLElement>();
   let warnedGeometrySync = false;
+  let navGeometryRevision = 0;
+  let lastNavGeometryKey = '';
 
   const activePointers = new Map<number, { x: number; y: number }>();
   const capturedPointers = new Set<number>();
@@ -169,28 +171,32 @@
       const vh = renderer.camera.heightPx;
 
       if (navEl) {
-        for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
-          if (btn.closest('[hidden]')) {
-            clearDrawableGeometry(htmlCanvas, btn);
-            continue;
-          }
-          const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
-          if (!feature) {
-            clearDrawableGeometry(htmlCanvas, btn);
-            continue;
-          }
-          const [sx, sy] = renderer.camera.lonLatToScreen(feature.lon, feature.lat);
-          if (
-            Number.isFinite(sx) &&
-            Number.isFinite(sy) &&
-            sx >= -64 &&
-            sx <= vw + 64 &&
-            sy >= -64 &&
-            sy <= vh + 64
-          ) {
-            updateDrawableGeometry(htmlCanvas, btn, sx, sy, 24, 24);
-          } else {
-            clearDrawableGeometry(htmlCanvas, btn);
+        const navKey = `${renderer.camera.centerLon.toFixed(6)}|${renderer.camera.centerLat.toFixed(6)}|${renderer.camera.zoom.toFixed(5)}|${vw}|${vh}|${navGeometryRevision}`;
+        if (navKey !== lastNavGeometryKey) {
+          lastNavGeometryKey = navKey;
+          for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
+            if (btn.closest('[hidden]')) {
+              clearDrawableGeometry(htmlCanvas, btn);
+              continue;
+            }
+            const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
+            if (!feature) {
+              clearDrawableGeometry(htmlCanvas, btn);
+              continue;
+            }
+            const [sx, sy] = renderer.camera.lonLatToScreen(feature.lon, feature.lat);
+            if (
+              Number.isFinite(sx) &&
+              Number.isFinite(sy) &&
+              sx >= -64 &&
+              sx <= vw + 64 &&
+              sy >= -64 &&
+              sy <= vh + 64
+            ) {
+              updateDrawableGeometry(htmlCanvas, btn, sx, sy, 24, 24);
+            } else {
+              clearDrawableGeometry(htmlCanvas, btn);
+            }
           }
         }
       }
@@ -406,7 +412,7 @@
     if (!navEl) return;
     const sel = document.getSelection();
     const node = sel?.anchorNode;
-    if (!node) {
+    if (!sel || !node || sel.isCollapsed || !sel.toString().trim()) {
       lastMatchedSelectionKey = '';
       return;
     }
@@ -601,6 +607,8 @@
   $effect(() => {
     void a11yGroups;
     void collapsedRealmIds;
+    void navEl;
+    navGeometryRevision++;
     if (!htmlInCanvas) return;
     schedulePaint();
   });

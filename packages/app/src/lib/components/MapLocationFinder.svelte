@@ -21,6 +21,7 @@
   let query = $state('');
   let activeIndex = $state(0);
   let inputEl: HTMLInputElement | undefined = $state();
+  let closeBtnEl: HTMLButtonElement | undefined = $state();
   let optionEls: Array<HTMLElement | undefined> = $state([]);
 
   const matches = $derived(searchA11yFeatures(groups, query, 12));
@@ -85,6 +86,13 @@
   }
 
   function onDialogKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      const target = document.activeElement === inputEl ? closeBtnEl : inputEl;
+      target?.focus({ preventScroll: true });
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -106,6 +114,7 @@
     <label for="map-location-search" class="finder-label">Find location</label>
     <span class="finder-hint">Up/Down preview · Enter jump · Esc close</span>
     <button
+      bind:this={closeBtnEl}
       type="button"
       class="finder-close"
       data-testid="map-location-close"
@@ -142,6 +151,7 @@
     class="finder-listbox studio-scroller"
     role="listbox"
     aria-label="Matching map locations"
+    tabindex="-1"
   >
     {#if matches.length === 0}
       <li class="finder-empty" role="presentation">No matching locations</li>
