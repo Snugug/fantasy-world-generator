@@ -348,6 +348,20 @@ describe('HtmlOverlayPass', () => {
       expect.closeTo(22 / 600, 5),
     );
 
+    // Custom anchorY aligns the exact reticle center (e.g. 14px from top of an 80px badge) on screenY
+    pass.draw(
+      { screenX: 400, screenY: 300, cssWidth: 100, cssHeight: 80, anchorY: 14 },
+      800,
+      600,
+    );
+    expect(mock.uniform4f).toHaveBeenLastCalledWith(
+      { name: 'u_rectNdc' },
+      expect.closeTo(-0.125, 5),
+      expect.closeTo(-66 / 300, 5),
+      expect.closeTo(0.125, 5),
+      expect.closeTo(14 / 300, 5),
+    );
+
     pass.onContextLost();
     expect(pass.hasTexture()).toBe(false);
 

@@ -1,29 +1,22 @@
 <script lang="ts">
-  import type { Action } from 'svelte/action';
   import type { CityA11yNode, MapA11yFeature, RealmA11yGroup } from '../map-a11y/model.js';
 
   let {
     groups,
     focusedFeature,
-    activeTreeItemId,
-    collapsedRealmIds,
     htmlInCanvas,
     onFocusFeature,
     onActivateFeature,
-    onTreeKeyDown,
-    onRealmBeforeMatch,
+    onFeatureKeyDown,
     onBadgeElChange,
     onNavElChange,
   }: {
     groups: readonly RealmA11yGroup[];
     focusedFeature: MapA11yFeature | null;
-    activeTreeItemId: string | null;
-    collapsedRealmIds: ReadonlySet<string>;
     htmlInCanvas: boolean;
     onFocusFeature: (feature: MapA11yFeature) => void;
     onActivateFeature: (feature: MapA11yFeature) => void;
-    onTreeKeyDown: (e: KeyboardEvent, feature: MapA11yFeature) => void;
-    onRealmBeforeMatch: (realmId: string) => void;
+    onFeatureKeyDown: (e: KeyboardEvent, feature: MapA11yFeature) => void;
     onBadgeElChange?: (el: HTMLElement | null) => void;
     onNavElChange?: (el: HTMLElement | null) => void;
   } = $props();
@@ -40,69 +33,17 @@
   });
 
   const drawableAttr = $derived(htmlInCanvas ? '' : undefined);
-
-  const rootOffsets = $derived.by(() => {
-    const map = new Map<string, number>();
-    let offset = 0;
-    for (const group of groups) {
-      map.set(group.key, offset);
-      offset += group.realm ? 1 : group.cities.length;
-    }
-    return { map, total: offset };
-  });
-
-  interface UntilFoundParams {
-    hidden: boolean;
-    onBeforeMatch: () => void;
-  }
-
-  const untilFound: Action<HTMLElement, UntilFoundParams> = (node, params) => {
-    let current = params;
-    const sync = (isHidden: boolean) => {
-      if (isHidden) {
-        node.setAttribute('hidden', 'until-found');
-      } else {
-        node.removeAttribute('hidden');
-      }
-    };
-    const handleBeforeMatch = () => {
-      current.onBeforeMatch();
-    };
-    sync(current.hidden);
-    node.addEventListener('beforematch', handleBeforeMatch);
-    return {
-      update(next) {
-        current = next;
-        sync(current.hidden);
-      },
-      destroy() {
-        node.removeEventListener('beforematch', handleBeforeMatch);
-      },
-    };
-  };
 </script>
 
-{#snippet featureButton(
-  feature: MapA11yFeature,
-  level: 1 | 2 | 3,
-  posInSet: number,
-  setSize: number,
-  expandable: boolean,
-  isExpanded: boolean,
-)}
-  <!-- ARIA 1.3 allows aria-description globally; Svelte's bundled aria-query flags it on treeitem. -->
-  <!-- svelte-ignore a11y_role_supports_aria_props -->
+{#snippet featureButton(feature: MapA11yFeature)}
+  <!-- ARIA 1.3 allows aria-description globally; Svelte's bundled aria-query predates it. -->
+  <!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
   <button
     type="button"
-    role="treeitem"
     class="map-a11y-btn map-a11y-{feature.kind}-btn"
     class:is-focused={focusedFeature?.id === feature.id}
-    tabindex={activeTreeItemId === feature.id ? 0 : -1}
-    aria-level={level}
-    aria-posinset={posInSet}
-    aria-setsize={setSize}
-    aria-selected={focusedFeature?.id === feature.id}
-    aria-expanded={expandable ? isExpanded : undefined}
+    tabindex="-1"
+    aria-current={focusedFeature?.id === feature.id ? 'location' : undefined}
     data-testid="map-feature-{feature.id}"
     data-map-feature-id={feature.id}
     data-map-feature-kind={feature.kind}
@@ -110,30 +51,22 @@
     drawable={drawableAttr}
     onfocus={() => onFocusFeature(feature)}
     onclick={() => onActivateFeature(feature)}
-    onkeydown={(e) => onTreeKeyDown(e, feature)}
+    onkeydown={(e) => onFeatureKeyDown(e, feature)}
   >
     {feature.name}
   </button>
 {/snippet}
 
-{#snippet streetList(cityNode: CityA11yNode, streetLevel: 2 | 3)}
-  {@const streetCount = cityNode.wards.length + cityNode.landmarks.length}
-  <ul role="group" class="map-a11y-list" aria-label="{cityNode.feature.name} districts and landmarks">
-    {#each cityNode.wards as ward, wardIdx (ward.id)}
-      <li role="none">
-        {@render featureButton(ward, streetLevel, wardIdx + 1, streetCount, false, false)}
+{#snippet streetList(cityNode: CityA11yNode)}
+  <ul class="map-a11y-list" aria-label="{cityNode.feature.name} districts and landmarks">
+    {#each cityNode.wards as ward (ward.id)}
+      <li>
+        {@render featureButton(ward)}
       </li>
     {/each}
-    {#each cityNode.landmarks as lm, lmIdx (lm.id)}
-      <li role="none">
-        {@render featureButton(
-          lm,
-          streetLevel,
-          cityNode.wards.length + lmIdx + 1,
-          streetCount,
-          false,
-          false,
-        )}
+    {#each cityNode.landmarks as lm (lm.id)}
+      <li>
+        {@render featureButton(lm)}
       </li>
     {/each}
   </ul>
@@ -147,55 +80,23 @@
   aria-label="Map locations"
   data-testid="map-a11y-nav"
 >
-  <ul
-    role="tree"
-    aria-label="Map locations"
-    aria-describedby="map-tree-help"
-    class="map-a11y-list"
-    data-testid="map-a11y-tree"
-  >
+  <ul class="map-a11y-list" aria-label="Realms" data-testid="map-a11y-list">
     {#each groups as group (group.key)}
-      {@const groupRootOffset = rootOffsets.map.get(group.key) ?? 0}
       {#if group.realm}
         {@const realm = group.realm}
-        {@const hasCities = group.cities.length > 0}
-        {@const isRealmCollapsed = hasCities && collapsedRealmIds.has(realm.id)}
-        <li role="none" class="map-a11y-realm-item">
-          {@render featureButton(
-            realm,
-            1,
-            groupRootOffset + 1,
-            rootOffsets.total,
-            hasCities,
-            hasCities && !isRealmCollapsed,
-          )}
+        <li class="map-a11y-realm-item">
+          {@render featureButton(realm)}
 
-          {#if hasCities}
-            <ul
-              role="group"
-              class="map-a11y-list"
-              aria-label="{realm.name} settlements"
-              use:untilFound={{
-                hidden: isRealmCollapsed,
-                onBeforeMatch: () => onRealmBeforeMatch(realm.id),
-              }}
-            >
-              {#each group.cities as cityNode, cityIdx (cityNode.feature.id)}
+          {#if group.cities.length > 0}
+            <ul class="map-a11y-list" aria-label="{realm.name} settlements">
+              {#each group.cities as cityNode (cityNode.feature.id)}
                 {@const city = cityNode.feature}
-                {@const cityExpanded =
-                  cityNode.wards.length > 0 || cityNode.landmarks.length > 0}
-                <li role="none" class="map-a11y-city-item">
-                  {@render featureButton(
-                    city,
-                    2,
-                    cityIdx + 1,
-                    group.cities.length,
-                    true,
-                    cityExpanded,
-                  )}
+                {@const hasStreet = cityNode.wards.length > 0 || cityNode.landmarks.length > 0}
+                <li class="map-a11y-city-item">
+                  {@render featureButton(city)}
 
-                  {#if cityExpanded}
-                    {@render streetList(cityNode, 3)}
+                  {#if hasStreet}
+                    {@render streetList(cityNode)}
                   {/if}
                 </li>
               {/each}
@@ -203,21 +104,14 @@
           {/if}
         </li>
       {:else}
-        {#each group.cities as cityNode, cityIdx (cityNode.feature.id)}
+        {#each group.cities as cityNode (cityNode.feature.id)}
           {@const city = cityNode.feature}
-          {@const cityExpanded = cityNode.wards.length > 0 || cityNode.landmarks.length > 0}
-          <li role="none" class="map-a11y-city-item">
-            {@render featureButton(
-              city,
-              1,
-              groupRootOffset + cityIdx + 1,
-              rootOffsets.total,
-              true,
-              cityExpanded,
-            )}
+          {@const hasStreet = cityNode.wards.length > 0 || cityNode.landmarks.length > 0}
+          <li class="map-a11y-city-item">
+            {@render featureButton(city)}
 
-            {#if cityExpanded}
-              {@render streetList(cityNode, 2)}
+            {#if hasStreet}
+              {@render streetList(cityNode)}
             {/if}
           </li>
         {/each}
@@ -230,13 +124,16 @@
   <div
     bind:this={badgeEl}
     class="map-focus-badge"
+    class:is-realm={focusedFeature.kind === 'realm'}
     data-testid="map-focus-badge"
     data-feature-id={focusedFeature.id}
     data-feature-kind={focusedFeature.kind}
     aria-hidden="true"
     drawable={drawableAttr}
   >
-    <span class="focus-reticle"></span>
+    {#if focusedFeature.kind !== 'realm'}
+      <span class="focus-reticle"></span>
+    {/if}
     <span class="focus-pill">
       <span class="focus-title">{focusedFeature.name}</span>
       <span class="focus-subtitle">{focusedFeature.subtitle}</span>
@@ -269,19 +166,33 @@
     padding: 0.25rem 0.5rem;
     border: 0;
     background: transparent;
-    color: var(--text-primary);
+    color: transparent;
     font-size: 0.75rem;
     line-height: 1;
     white-space: nowrap;
-    opacity: 0;
     pointer-events: none;
     user-select: text;
     -webkit-user-select: text;
   }
 
+  .map-a11y-btn::search-text {
+    background-color: rgba(212, 180, 117, 0.88);
+    color: #12161d;
+  }
+
+  .map-a11y-btn::search-text:current {
+    background-color: #ffd166;
+    color: #12161d;
+  }
+
+  .map-a11y-btn::selection {
+    background: #ffd166;
+    color: #12161d;
+  }
+
   .map-a11y-btn:focus-visible {
-    outline: 3px solid var(--accent-brass);
-    outline-offset: 2px;
+    outline: none;
+    box-shadow: none;
   }
 
   .map-focus-badge {
@@ -301,8 +212,8 @@
     height: 1.75rem;
     border-radius: 99rem;
     border: 3px solid var(--accent-brass-strong);
-    box-shadow: 0 0 0 2px rgba(18, 22, 29, 0.92);
-    background: rgba(212, 180, 117, 0.16);
+    box-shadow: 0 0 0 2px rgba(18, 22, 29, 0.94);
+    background: rgba(212, 180, 117, 0.18);
   }
 
   .focus-pill {
@@ -312,10 +223,20 @@
     padding: 0.25rem 0.5rem;
     border-radius: 4px;
     border: 1px solid var(--accent-brass);
-    background: rgba(18, 22, 29, 0.94);
+    background: rgba(18, 22, 29, 0.95);
     color: var(--text-primary);
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
     white-space: nowrap;
+  }
+
+  .map-focus-badge.is-realm .focus-pill {
+    border: 2px solid var(--accent-brass-strong);
+    padding: 0.25rem 0.75rem;
+    box-shadow: 0 0 0 2px rgba(18, 22, 29, 0.9), 0 2px 5px rgba(0, 0, 0, 0.7);
+  }
+
+  .map-focus-badge.is-realm .focus-title {
+    font-size: 1rem;
   }
 
   .focus-title {

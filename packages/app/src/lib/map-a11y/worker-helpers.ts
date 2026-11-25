@@ -1,17 +1,36 @@
 import {
-  localMetersToLonLat,
+  degToRad,
+  lonLatToMercatorNormalized,
+  mercatorNormalizedToLonLat,
   type GeoBounds,
   type RealizedSettlementGeometry,
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
+import { computePolityLabelAnchors } from '@fantasy-maps/tiles';
 import type {
   CityA11yLandmark,
   CityA11yWard,
   PolityGeoSummary,
 } from '../../worker/protocol.js';
 
-/** Computes geographic bounds and centroid anchors for each polity from land cells, falling back to capital coordinates. */
+/** Projects local settlement meters using the exact linearized Web Mercator basis used by city-tile.ts. */
+function cityMetersToLonLat(
+  originLon: number,
+  originLat: number,
+  dxMeters: number,
+  dyMeters: number,
+  planetRadiusMeters: number,
+): [number, number] {
+  const [originNx, originNy] = lonLatToMercatorNormalized(originLon, originLat);
+  const cosLat = Math.max(1e-4, Math.cos(degToRad(originLat)));
+  const worldMetersAtLat = 2 * Math.PI * planetRadiusMeters * cosLat;
+  const nx = Math.min(1, Math.max(0, originNx + dxMeters / worldMetersAtLat));
+  const ny = Math.min(1 - 1e-7, Math.max(1e-7, originNy - dyMeters / worldMetersAtLat));
+  return mercatorNormalizedToLonLat(nx, ny);
+}
+
+/** Computes geographic bounds and exact country-label anchors for each polity, falling back to centroid/capital. */
 export function computePolityGeoSummaries(state: WorldState): Record<number, PolityGeoSummary> {
   const accum = new Map<
     number,
@@ -56,6 +75,11 @@ export function computePolityGeoSummaries(state: WorldState): Record<number, Pol
     }
   }
 
+  const labelAnchors =
+    mesh.cellNeighborOffsets && mesh.cellNeighborIds && mesh.cellBoundaryFlags
+      ? computePolityLabelAnchors(state)
+      : null;
+
   const settlementById = new Map(state.settlements.map((s) => [s.id, s]));
   const result: Record<number, PolityGeoSummary> = {};
 
@@ -68,9 +92,10 @@ export function computePolityGeoSummaries(state: WorldState): Record<number, Pol
         maxLon: entry.maxLon,
         maxLat: entry.maxLat,
       };
+      const labelAnchor = labelAnchors?.get(polity.id);
       result[polity.id] = {
-        anchorLon: entry.sumLon / entry.count,
-        anchorLat: entry.sumLat / entry.count,
+        anchorLon: labelAnchor ? labelAnchor[0] : entry.sumLon / entry.count,
+        anchorLat: labelAnchor ? labelAnchor[1] : entry.sumLat / entry.count,
         bounds,
       };
     } else {
@@ -101,7 +126,7 @@ export function extractCityA11yDetails(
   planetRadiusMeters: number,
 ): { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] } {
   const wards: CityA11yWard[] = geom.wards.map((w) => {
-    const [lon, lat] = localMetersToLonLat(
+    const [lon, lat] = cityMetersToLonLat(
       settlement.lon,
       settlement.lat,
       w.centroid[0],
@@ -118,7 +143,7 @@ export function extractCityA11yDetails(
   });
 
   const landmarks: CityA11yLandmark[] = geom.landmarks.map((lm) => {
-    const [lon, lat] = localMetersToLonLat(
+    const [lon, lat] = cityMetersToLonLat(
       settlement.lon,
       settlement.lat,
       lm.centroid[0],

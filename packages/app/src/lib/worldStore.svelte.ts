@@ -874,9 +874,9 @@ export class WorldStudioStore {
           : null;
     this.pendingFocusFeatureId = firstId;
     if (wards.length === 0 && landmarks.length === 0) {
-      this.liveAnnouncement = `Zoomed to ${settlementName} at zoom ${this.zoom.toFixed(1)}. Press Escape to zoom back out.`;
+      this.liveAnnouncement = `Zoomed to ${settlementName} at zoom ${this.zoom.toFixed(1)}.`;
     } else {
-      this.liveAnnouncement = `Entered ${settlementName}: ${wards.length} wards, ${landmarks.length} landmarks. Use arrow keys to explore, Escape to zoom back out.`;
+      this.liveAnnouncement = `Entered ${settlementName}: ${wards.length} wards, ${landmarks.length} landmarks.`;
     }
   }
 
@@ -901,11 +901,13 @@ export class WorldStudioStore {
     const inStreetView =
       this.zoom >= STREET_A11Y_MIN_ZOOM && this.activeStreetSettlementId !== null;
     const topReturn = this.viewReturnStack.at(-1);
-    if (
-      !topReturn ||
-      topReturn.featureId !== returnFeatureId ||
-      Math.abs(topReturn.zoom - this.zoom) >= 0.25
-    ) {
+    const shouldPushReturn =
+      feature.kind === 'realm' || feature.kind === 'city'
+        ? !topReturn || topReturn.featureId !== returnFeatureId
+        : !topReturn ||
+          topReturn.featureId !== returnFeatureId ||
+          Math.abs(topReturn.zoom - this.zoom) >= 0.25;
+    if (shouldPushReturn) {
       this.viewReturnStack = [
         ...this.viewReturnStack,
         {

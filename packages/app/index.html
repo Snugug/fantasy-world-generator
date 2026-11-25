@@ -82,14 +82,20 @@
       input:focus-visible,
       select:focus-visible,
       textarea:focus-visible,
+      a:focus-visible,
       [tabindex]:focus-visible,
       .studio-scroller:focus-visible {
-        outline: 2px solid var(--accent-brass);
+        outline: 2px solid var(--accent-brass-strong);
         outline-offset: 2px;
+        box-shadow: 0 0 0 2px var(--studio-bg);
       }
 
+      .corner-toggle:focus-visible,
+      .regen-btn:focus-visible,
       .studio-scroller:focus-visible {
+        outline: 2px solid var(--accent-brass-strong);
         outline-offset: -2px;
+        box-shadow: inset 0 0 0 2px var(--studio-bg);
       }
 
       .material-symbols-outlined {

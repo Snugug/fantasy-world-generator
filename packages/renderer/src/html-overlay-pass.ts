@@ -5,6 +5,8 @@ export interface HtmlOverlayPlacement {
   screenY: number;
   cssWidth: number;
   cssHeight: number;
+  /** Vertical anchor offset in CSS pixels from the top of the overlay element; defaults to cssHeight / 2. */
+  anchorY?: number;
 }
 
 interface CanvasElementImageLike {
@@ -225,11 +227,16 @@ export class HtmlOverlayPass {
     }
 
     const { gl } = this;
+    const anchorY =
+      placement.anchorY !== undefined && Number.isFinite(placement.anchorY)
+        ? placement.anchorY
+        : placement.cssHeight * 0.5;
     const x0 = ((placement.screenX - placement.cssWidth * 0.5) / viewportCssWidth) * 2 - 1;
     const x1 = ((placement.screenX + placement.cssWidth * 0.5) / viewportCssWidth) * 2 - 1;
     // Screen Y grows downward; NDC Y grows upward.
-    const yBottom = 1 - ((placement.screenY + placement.cssHeight * 0.5) / viewportCssHeight) * 2;
-    const yTop = 1 - ((placement.screenY - placement.cssHeight * 0.5) / viewportCssHeight) * 2;
+    const yBottom =
+      1 - ((placement.screenY + (placement.cssHeight - anchorY)) / viewportCssHeight) * 2;
+    const yTop = 1 - ((placement.screenY - anchorY) / viewportCssHeight) * 2;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.enable(gl.BLEND);

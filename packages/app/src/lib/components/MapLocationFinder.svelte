@@ -1,30 +1,42 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    getDefaultFinderList,
     searchA11yFeatures,
     type MapA11yFeature,
+    type MapNavLayer,
     type RealmA11yGroup,
   } from '../map-a11y/model.js';
 
   let {
+    open,
     groups,
+    activeLayer = null,
     onPreviewFeature,
     onSelectFeature,
     onClose,
   }: {
+    open: boolean;
     groups: readonly RealmA11yGroup[];
+    activeLayer?: MapNavLayer | null;
     onPreviewFeature: (feature: MapA11yFeature) => void;
     onSelectFeature: (feature: MapA11yFeature) => void;
     onClose: () => void;
   } = $props();
 
+  let dialogEl: HTMLDialogElement | undefined = $state();
+  let inputEl: HTMLInputElement | undefined = $state();
+  let optionEls: Array<HTMLElement | undefined> = $state([]);
   let query = $state('');
   let activeIndex = $state(0);
-  let inputEl: HTMLInputElement | undefined = $state();
-  let closeBtnEl: HTMLButtonElement | undefined = $state();
-  let optionEls: Array<HTMLElement | undefined> = $state([]);
+  let selectedOnClose: MapA11yFeature | null = null;
 
-  const matches = $derived(searchA11yFeatures(groups, query, 12));
+  const isSearching = $derived(query.trim().length > 0);
+  const defaultList = $derived(getDefaultFinderList(groups, activeLayer));
+  const matches = $derived(
+    isSearching ? searchA11yFeatures(groups, query, 24) : defaultList.items,
+  );
+  const listHeading = $derived(isSearching ? 'Matches' : defaultList.label);
   const activeMatch = $derived(matches[activeIndex] ?? null);
 
   function optionId(idx: number): string {
@@ -32,15 +44,49 @@
   }
 
   $effect(() => {
-    if (matches.length === 0) {
-      activeIndex = 0;
-    } else if (activeIndex >= matches.length) {
+    if (matches.length === 0 || activeIndex >= matches.length) {
       activeIndex = 0;
     }
   });
 
+  $effect(() => {
+    const dialog = dialogEl;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      query = '';
+      activeIndex = 0;
+      selectedOnClose = null;
+      dialog.showModal();
+      inputEl?.focus({ preventScroll: true });
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  });
+
   onMount(() => {
-    inputEl?.focus({ preventScroll: true });
+    const dialog = dialogEl;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+    // Fallback for browsers without native <dialog closedby="any"> light-dismiss support.
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e) && dialog.open) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
+    };
   });
 
   function moveActive(delta: number) {
@@ -54,8 +100,22 @@
     optionEls[nextIdx]?.scrollIntoView({ block: 'nearest' });
   }
 
-  function onInputChange() {
-    activeIndex = 0;
+  function chooseFeature(feature: MapA11yFeature) {
+    selectedOnClose = feature;
+    dialogEl?.close('select');
+  }
+
+  function onDialogClose() {
+    const chosen = selectedOnClose;
+    selectedOnClose = null;
+    if (dialogEl) {
+      dialogEl.returnValue = '';
+    }
+    if (chosen) {
+      onSelectFeature(chosen);
+    } else {
+      onClose();
+    }
   }
 
   function onInputKeyDown(e: KeyboardEvent) {
@@ -73,56 +133,34 @@
       if (e.isComposing || e.keyCode === 229) return;
       if (activeMatch) {
         e.preventDefault();
-        e.stopPropagation();
-        onSelectFeature(activeMatch);
+        chooseFeature(activeMatch);
       }
-      return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  }
-
-  function onDialogKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      e.stopPropagation();
-      const target = document.activeElement === inputEl ? closeBtnEl : inputEl;
-      target?.focus({ preventScroll: true });
-      return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
     }
   }
 </script>
 
-<div
+<dialog
+  bind:this={dialogEl}
   id="map-location-finder-dialog"
   class="finder-dialog studio-panel"
   data-testid="map-location-finder"
-  role="dialog"
-  aria-label="Find map location"
-  tabindex="-1"
-  onkeydown={onDialogKeyDown}
+  closedby="any"
+  aria-labelledby="map-location-finder-title"
+  onclose={onDialogClose}
 >
   <div class="finder-header">
-    <label for="map-location-search" class="finder-label">Find location</label>
-    <span class="finder-hint">Up/Down preview · Enter jump · Esc close</span>
-    <button
-      bind:this={closeBtnEl}
-      type="button"
-      class="finder-close"
-      data-testid="map-location-close"
-      aria-label="Close location finder"
-      onclick={onClose}
-    >
-      ×
-    </button>
+    <h1 id="map-location-finder-title" class="finder-title">Find location</h1>
+    <form method="dialog" class="finder-close-form">
+      <button
+        type="submit"
+        value="cancel"
+        class="finder-close"
+        data-testid="map-location-close"
+        aria-label="Close location finder"
+      >
+        ×
+      </button>
+    </form>
   </div>
 
   <input
@@ -131,26 +169,33 @@
     name="mapLocationSearch"
     data-testid="map-location-search"
     class="finder-input"
-    type="text"
+    type="search"
     placeholder="Search realms, cities, wards, landmarks…"
     autocomplete="off"
     spellcheck="false"
+    autofocus
     role="combobox"
+    aria-labelledby="map-location-finder-title"
     aria-autocomplete="list"
     aria-expanded="true"
     aria-controls="map-location-listbox"
     aria-activedescendant={activeMatch ? optionId(activeIndex) : undefined}
     bind:value={query}
-    oninput={onInputChange}
+    oninput={() => (activeIndex = 0)}
     onkeydown={onInputKeyDown}
   />
+
+  <div class="finder-section-header" data-testid="map-location-section">
+    <span class="finder-section-label">{listHeading}</span>
+    <span class="finder-section-count">{matches.length}</span>
+  </div>
 
   <ul
     id="map-location-listbox"
     data-testid="map-location-listbox"
     class="finder-listbox studio-scroller"
     role="listbox"
-    aria-label="Matching map locations"
+    aria-label={listHeading}
     tabindex="-1"
   >
     {#if matches.length === 0}
@@ -169,11 +214,11 @@
           tabindex="-1"
           onmouseenter={() => (activeIndex = idx)}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => onSelectFeature(match)}
+          onclick={() => chooseFeature(match)}
           onkeydown={(e) => {
             if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
               e.preventDefault();
-              onSelectFeature(match);
+              chooseFeature(match);
             }
           }}
         >
@@ -186,31 +231,42 @@
       {/each}
     {/if}
   </ul>
-</div>
+</dialog>
 
 <style>
   .finder-dialog {
-    position: absolute;
-    top: 3.5rem;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 40;
+    margin: 0.75rem auto auto;
     width: 24rem;
     max-width: calc(100% - 2rem);
     padding: 0.75rem;
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .finder-dialog[open] {
     display: grid;
     gap: 0.5rem;
-    pointer-events: auto;
-    border-color: var(--border-strong);
+  }
+
+  .finder-dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  .finder-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(10, 13, 18, 0.35);
   }
 
   .finder-header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 0.5rem;
   }
 
-  .finder-label {
+  .finder-title {
+    margin: 0;
     font-family: var(--font-display);
     font-size: 0.75rem;
     font-weight: 600;
@@ -218,14 +274,9 @@
     white-space: nowrap;
   }
 
-  .finder-hint {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .finder-close-form {
+    margin: 0;
+    display: inline-flex;
   }
 
   .finder-close {
@@ -263,6 +314,30 @@
   }
 
   .finder-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .finder-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0 0.25rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+
+  .finder-section-label {
+    font-weight: 600;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .finder-section-count {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
     color: var(--text-muted);
   }
 

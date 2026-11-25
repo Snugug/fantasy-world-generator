@@ -7,6 +7,9 @@ import {
   computeScreenSpaceCanvasTransform,
   findAdjacentRealmNode,
   findNextTypeAheadNode,
+  getDefaultFinderList,
+  getLayerFeatures,
+  getLayerForFeature,
   indexA11yFeatures,
   searchA11yFeatures,
   STREET_A11Y_MIN_ZOOM,
@@ -416,5 +419,100 @@ describe('findAdjacentRealmNode', () => {
     expect(findAdjacentRealmNode(nodes, null, 1)?.feature.id).toBe('realm-2');
     expect(findAdjacentRealmNode(nodes, null, -1)?.feature.id).toBe('city-30');
     expect(findAdjacentRealmNode([], null, 1)).toBeNull();
+  });
+});
+
+describe('getLayerFeatures and getLayerForFeature', () => {
+  it('captures realms, realm-scoped cities, and city-scoped wards/landmarks strictly within each layer', () => {
+    const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
+      [
+        20,
+        {
+          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          landmarks: [
+            {
+              institutionId: 'i1',
+              localizedLabel: 'Grand Spire',
+              kind: 'temple',
+              scale: 'monumental',
+              lon: 8.02,
+              lat: 35.02,
+            },
+          ],
+        },
+      ],
+    ]);
+    const groups = buildRealmA11yGroups(makeSummary(), details, STREET_A11Y_MIN_ZOOM, 20);
+    const byId = indexA11yFeatures(groups);
+
+    expect(getLayerFeatures(groups, { kind: 'realms' }).map((f) => f.id)).toEqual([
+      'realm-2',
+      'realm-1',
+      'city-30',
+    ]);
+    expect(getLayerFeatures(groups, { kind: 'cities', realmKey: 'realm-1' }).map((f) => f.id)).toEqual([
+      'city-10',
+      'city-11',
+    ]);
+    expect(getLayerFeatures(groups, { kind: 'streets', settlementId: 20 }).map((f) => f.id)).toEqual([
+      'ward-20-w1',
+      'landmark-20-i1',
+    ]);
+
+    expect(getLayerForFeature(byId.get('realm-1')!)).toEqual({ kind: 'realms' });
+    expect(getLayerForFeature(byId.get('city-10')!)).toEqual({
+      kind: 'cities',
+      realmKey: 'realm-1',
+    });
+    expect(getLayerForFeature(byId.get('city-30')!)).toEqual({ kind: 'realms' });
+    expect(getLayerForFeature(byId.get('ward-20-w1')!)).toEqual({
+      kind: 'streets',
+      settlementId: 20,
+    });
+  });
+
+  it('scopes the default empty-query finder list cleanly to realms, current realm cities, or current city places without truncation', () => {
+    const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
+      [
+        20,
+        {
+          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          landmarks: [
+            {
+              institutionId: 'i1',
+              localizedLabel: 'Grand Spire',
+              kind: 'temple',
+              scale: 'monumental',
+              lon: 8.02,
+              lat: 35.02,
+            },
+          ],
+        },
+      ],
+    ]);
+    const groups = buildRealmA11yGroups(makeSummary(), details, STREET_A11Y_MIN_ZOOM, 20);
+
+    // World view (null or realms): all realms, complete and unmixed
+    expect(getDefaultFinderList(groups, null)).toMatchObject({
+      label: 'Realms',
+    });
+    expect(getDefaultFinderList(groups, null).items.map((f) => f.id)).toEqual([
+      'realm-2',
+      'realm-1',
+    ]);
+    expect(getDefaultFinderList(groups, { kind: 'realms' }).items.map((f) => f.id)).toEqual([
+      'realm-2',
+      'realm-1',
+    ]);
+
+    // Inside a realm: all cities of that realm (capital first)
+    const realmCities = getDefaultFinderList(groups, { kind: 'cities', realmKey: 'realm-1' });
+    expect(realmCities.label).toBe('Northmark');
+    expect(realmCities.items.map((f) => f.id)).toEqual(['city-10', 'city-11']);
+
+    // Inside a city: all wards & landmarks of that city
+    const cityPlaces = getDefaultFinderList(groups, { kind: 'streets', settlementId: 20 });
+    expect(cityPlaces.label).toBe('Solara');
+    expect(cityPlaces.items.map((f) => f.id)).toEqual(['ward-20-w1', 'landmark-20-i1']);
   });
 });

@@ -4,73 +4,72 @@
 
   let {
     groups,
+    featureById,
     focusedFeature,
     focusedScreenPos,
-    activeTreeItemId,
-    collapsedRealmIds,
+    projectFeature,
+    viewportWidth,
+    viewportHeight,
+    cameraKey,
     onFocusFeature,
     onActivateFeature,
-    onTreeKeyDown,
-    onRealmBeforeMatch,
+    onFeatureKeyDown,
     onNavElChange,
   }: {
     groups: readonly RealmA11yGroup[];
+    featureById: ReadonlyMap<string, MapA11yFeature>;
     focusedFeature: MapA11yFeature | null;
     focusedScreenPos: [number, number] | null;
-    activeTreeItemId: string | null;
-    collapsedRealmIds: ReadonlySet<string>;
+    projectFeature: (lon: number, lat: number) => [number, number] | null;
+    viewportWidth: number;
+    viewportHeight: number;
+    cameraKey: string;
     onFocusFeature: (feature: MapA11yFeature) => void;
     onActivateFeature: (feature: MapA11yFeature) => void;
-    onTreeKeyDown: (e: KeyboardEvent, feature: MapA11yFeature) => void;
-    onRealmBeforeMatch: (realmId: string) => void;
+    onFeatureKeyDown: (e: KeyboardEvent, feature: MapA11yFeature) => void;
     onNavElChange?: (el: HTMLElement | null) => void;
   } = $props();
 
   let badgeEl: HTMLElement | null = $state(null);
   let navEl: HTMLElement | null = $state(null);
-  let positionedBtnEl: HTMLElement | null = null;
-
-  function clearPositionedBtn() {
-    if (!positionedBtnEl) return;
-    positionedBtnEl.style.position = '';
-    positionedBtnEl.style.left = '';
-    positionedBtnEl.style.top = '';
-    positionedBtnEl.style.transform = '';
-    positionedBtnEl = null;
-  }
 
   $effect(() => {
+    void focusedFeature;
     if (!badgeEl || !focusedScreenPos) return;
     const [sx, sy] = focusedScreenPos;
+    const reticle = badgeEl.querySelector<HTMLElement>('.focus-reticle');
+    const anchorY = reticle
+      ? reticle.offsetTop + reticle.offsetHeight * 0.5
+      : badgeEl.offsetHeight * 0.5;
     badgeEl.style.position = 'absolute';
     badgeEl.style.left = '0';
     badgeEl.style.top = '0';
-    badgeEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -18%)`;
+    badgeEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - anchorY).toFixed(1)}px, 0) translateX(-50%)`;
   });
 
   $effect(() => {
-    const featureId = focusedFeature?.id ?? null;
-    const pos = focusedScreenPos;
-    if (!navEl || !featureId || !pos) {
-      clearPositionedBtn();
-      return;
+    void cameraKey;
+    void groups;
+    if (!navEl) return;
+    const vw = viewportWidth;
+    const vh = viewportHeight;
+    for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
+      const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
+      const pos = feature ? projectFeature(feature.lon, feature.lat) : null;
+      if (
+        pos &&
+        Number.isFinite(pos[0]) &&
+        Number.isFinite(pos[1]) &&
+        pos[0] >= -64 &&
+        pos[0] <= vw + 64 &&
+        pos[1] >= -64 &&
+        pos[1] <= vh + 64
+      ) {
+        btn.style.transform = `translate3d(${pos[0].toFixed(1)}px, ${pos[1].toFixed(1)}px, 0) translate(-50%, -50%)`;
+      } else {
+        btn.style.transform = 'translate3d(-999px, -999px, 0)';
+      }
     }
-    const nextBtn = navEl.querySelector<HTMLElement>(
-      `[data-map-feature-id="${CSS.escape(featureId)}"]`,
-    );
-    if (positionedBtnEl && positionedBtnEl !== nextBtn) {
-      clearPositionedBtn();
-    }
-    if (!nextBtn) return;
-    const [sx, sy] = pos;
-    nextBtn.style.position = 'absolute';
-    nextBtn.style.left = '0';
-    nextBtn.style.top = '0';
-    nextBtn.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
-    positionedBtnEl = nextBtn;
-    return () => {
-      clearPositionedBtn();
-    };
   });
 </script>
 
@@ -78,13 +77,10 @@
   <MapA11yContent
     {groups}
     {focusedFeature}
-    {activeTreeItemId}
-    {collapsedRealmIds}
     htmlInCanvas={false}
     {onFocusFeature}
     {onActivateFeature}
-    {onTreeKeyDown}
-    {onRealmBeforeMatch}
+    {onFeatureKeyDown}
     onBadgeElChange={(el) => (badgeEl = el)}
     onNavElChange={(el) => {
       navEl = el;
@@ -100,5 +96,11 @@
     z-index: 10;
     pointer-events: none;
     overflow: clip;
+  }
+
+  .map-a11y-fallback-overlay :global(.map-a11y-btn) {
+    position: absolute;
+    top: 0;
+    left: 0;
   }
 </style>

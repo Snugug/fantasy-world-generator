@@ -263,11 +263,6 @@
     color: var(--accent-brass);
   }
 
-  .regen-btn:focus-visible {
-    outline: 2px solid var(--accent-brass);
-    outline-offset: 2px;
-  }
-
   .regen-btn:disabled {
     opacity: 0.5;
     cursor: default;
@@ -349,8 +344,9 @@
   }
 
   .atlas-tab:focus-visible {
-    outline: 2px solid var(--accent-brass);
-    outline-offset: 1px;
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px var(--studio-bg);
   }
 
   .panel-sections {
@@ -428,9 +424,9 @@
   }
 
   .generator-shell :global(.icon-btn:focus-visible) {
-    outline: 2px solid var(--accent-brass);
+    outline: 2px solid var(--accent-brass-strong);
     outline-offset: 2px;
-    color: var(--accent-brass);
+    color: var(--accent-brass-strong);
   }
 
   .generator-shell :global(.icon-btn:disabled) {
@@ -521,7 +517,7 @@
   }
 
   .generator-shell :global(.switch:focus-visible) {
-    outline: 2px solid var(--accent-brass);
+    outline: 2px solid var(--accent-brass-strong);
     outline-offset: 2px;
   }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MapRenderer } from '@fantasy-maps/renderer';
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import {
     supportsHtmlInCanvas,
     type CanvasPaintEventLike,
@@ -8,13 +8,13 @@
   } from '../map-a11y/feature-detect.js';
   import {
     buildRealmA11yGroups,
-    buildVisibleTreeNodes,
     computeScreenSpaceCanvasTransform,
-    findAdjacentRealmNode,
-    findNextTypeAheadNode,
+    getLayerFeatures,
+    getLayerForFeature,
     indexA11yFeatures,
     STREET_A11Y_MIN_ZOOM,
     type MapA11yFeature,
+    type MapNavLayer,
   } from '../map-a11y/model.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import MapA11yContent from './MapA11yContent.svelte';
@@ -23,24 +23,26 @@
   type FallbackComponent = typeof import('./MapA11yFallbackOverlay.svelte').default;
 
   let { store }: { store: WorldStudioStore } = $props();
+  let shellEl: HTMLDivElement;
   let canvasEl: HTMLCanvasElement;
 
   const htmlInCanvas = supportsHtmlInCanvas();
   let FallbackOverlay: FallbackComponent | null = $state(null);
   let focusBadgeEl: HTMLElement | null = $state(null);
   let navEl: HTMLElement | null = $state(null);
-  let hudEl: HTMLElement | null = $state(null);
   let finderOpen = $state(false);
   let finderReturnFocusEl: HTMLElement | null = null;
+  let finderPreLayer: MapNavLayer | null = null;
+  let finderPreFeature: MapA11yFeature | null = null;
   let lastMatchedSelectionKey = '';
   let suppressNextFocusAnnounceId: string | null = null;
   let suppressNextFocusFromSelectionId: string | null = null;
   let focusBadgeDirty = false;
   let prevFocusBadgeEl: HTMLElement | null = null;
-  let collapsedRealmIds = $state<Set<string>>(new Set());
-  let rovingTreeItemId = $state<string | null>(null);
+  let activeLayer = $state<MapNavLayer | null>(null);
 
   const activeGeometryEls = new WeakSet<HTMLElement>();
+  let btnSizeCache = new WeakMap<HTMLElement, { w: number; h: number }>();
   let warnedGeometrySync = false;
   let navGeometryRevision = 0;
   let lastNavGeometryKey = '';
@@ -64,32 +66,22 @@
       store.activeStreetSettlementId,
     ),
   );
-  const visibleTreeNodes = $derived(buildVisibleTreeNodes(a11yGroups, collapsedRealmIds));
-  const activeTreeItemId = $derived.by(() => {
-    if (rovingTreeItemId && visibleTreeNodes.some((n) => n.feature.id === rovingTreeItemId)) {
-      return rovingTreeItemId;
-    }
-    return visibleTreeNodes[0]?.feature.id ?? null;
-  });
-  const canStepBack = $derived(
-    store.viewReturnStack.length > 0 || store.activeStreetSettlementId !== null,
-  );
   const featureById = $derived(indexA11yFeatures(a11yGroups));
+  const cameraKey = $derived(
+    `${store.centerLon.toFixed(5)}|${store.centerLat.toFixed(5)}|${store.zoom.toFixed(4)}|${store.viewportWidth}|${store.viewportHeight}`,
+  );
+
+  function projectFeature(lon: number, lat: number): [number, number] | null {
+    const r = store.getRenderer();
+    if (!r) return null;
+    return r.camera.lonLatToScreen(lon, lat);
+  }
+
   const focusedScreenPos = $derived.by((): [number, number] | null => {
     const f = store.focusedFeature;
     if (!f) return null;
-    // Touch camera state so Svelte re-evaluates when camera pans/zooms/resizes.
-    const _camDeps = [
-      store.centerLon,
-      store.centerLat,
-      store.zoom,
-      store.viewportWidth,
-      store.viewportHeight,
-    ];
-    void _camDeps;
-    const r = store.getRenderer();
-    if (!r) return null;
-    return r.camera.lonLatToScreen(f.lon, f.lat);
+    void cameraKey;
+    return projectFeature(f.lon, f.lat);
   });
 
   function schedulePaint() {
@@ -140,6 +132,14 @@
     applyCanvasSize(w, h, Math.floor(w * dpr), Math.floor(h * dpr), true);
   }
 
+  function getBadgeAnchorY(el: HTMLElement, fallbackH: number): number {
+    const reticle = el.querySelector<HTMLElement>('.focus-reticle');
+    if (reticle) {
+      return reticle.offsetTop + reticle.offsetHeight * 0.5;
+    }
+    return (el.offsetHeight || fallbackH) * 0.5;
+  }
+
   function updateDrawableGeometry(
     htmlCanvas: HtmlInCanvasElement,
     el: HTMLElement,
@@ -147,11 +147,25 @@
     sy: number,
     fallbackW: number,
     fallbackH: number,
+    useCache = false,
+    offsetY = 0,
   ) {
     if (typeof htmlCanvas.updateElementGeometry !== 'function') return;
-    const w = el.offsetWidth || fallbackW;
-    const h = el.offsetHeight || fallbackH;
-    const canvasTransform = computeScreenSpaceCanvasTransform(sx, sy, w, h).toDOMMatrix();
+    let w: number;
+    let h: number;
+    if (useCache) {
+      let cached = btnSizeCache.get(el);
+      if (!cached) {
+        cached = { w: el.offsetWidth || fallbackW, h: el.offsetHeight || fallbackH };
+        btnSizeCache.set(el, cached);
+      }
+      w = cached.w;
+      h = cached.h;
+    } else {
+      w = el.offsetWidth || fallbackW;
+      h = el.offsetHeight || fallbackH;
+    }
+    const canvasTransform = computeScreenSpaceCanvasTransform(sx, sy, w, h, offsetY).toDOMMatrix();
     htmlCanvas.updateElementGeometry(el, {
       canvasTransform,
       preserveHitTestOrder: true,
@@ -175,10 +189,6 @@
         if (navKey !== lastNavGeometryKey) {
           lastNavGeometryKey = navKey;
           for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
-            if (btn.closest('[hidden]')) {
-              clearDrawableGeometry(htmlCanvas, btn);
-              continue;
-            }
             const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
             if (!feature) {
               clearDrawableGeometry(htmlCanvas, btn);
@@ -193,7 +203,7 @@
               sy >= -64 &&
               sy <= vh + 64
             ) {
-              updateDrawableGeometry(htmlCanvas, btn, sx, sy, 24, 24);
+              updateDrawableGeometry(htmlCanvas, btn, sx, sy, 24, 24, true);
             } else {
               clearDrawableGeometry(htmlCanvas, btn);
             }
@@ -209,7 +219,9 @@
       const focused = store.focusedFeature;
       if (focusBadgeEl && focused) {
         const [sx, sy] = renderer.camera.lonLatToScreen(focused.lon, focused.lat);
-        updateDrawableGeometry(htmlCanvas, focusBadgeEl, sx, sy, 120, 56);
+        const h = focusBadgeEl.offsetHeight || 56;
+        const anchorY = getBadgeAnchorY(focusBadgeEl, 56);
+        updateDrawableGeometry(htmlCanvas, focusBadgeEl, sx, sy, 120, 56, false, h * 0.5 - anchorY);
       } else if (focusBadgeEl) {
         clearDrawableGeometry(htmlCanvas, focusBadgeEl);
       }
@@ -232,11 +244,15 @@
         if (ok) focusBadgeDirty = false;
       }
       const [sx, sy] = r.camera.lonLatToScreen(focused.lon, focused.lat);
+      const cssWidth = focusBadgeEl.offsetWidth || 120;
+      const cssHeight = focusBadgeEl.offsetHeight || 56;
+      const anchorY = getBadgeAnchorY(focusBadgeEl, 56);
       r.setHtmlFocusOverlay({
         screenX: sx,
         screenY: sy,
-        cssWidth: focusBadgeEl.offsetWidth || 120,
-        cssHeight: focusBadgeEl.offsetHeight || 56,
+        cssWidth,
+        cssHeight,
+        anchorY,
       });
     } else {
       r.setHtmlFocusOverlay(null);
@@ -245,6 +261,11 @@
     r.renderFrame(performance.now());
     store.notifyPaintRendered();
     syncDrawableGeometries(canvasEl as HtmlInCanvasElement, r);
+    if (focused && (focusBadgeDirty || !focusBadgeEl)) {
+      requestAnimationFrame(() => {
+        if (store.focusedFeature && (focusBadgeDirty || !focusBadgeEl)) schedulePaint();
+      });
+    }
   }
 
   function findFeatureButton(featureId: string | null): HTMLElement | null {
@@ -255,51 +276,17 @@
     return null;
   }
 
-  function parentRealmIdForFeature(feature: MapA11yFeature): string | null {
-    if (feature.kind === 'city') {
-      return feature.polityId !== null ? `realm-${feature.polityId}` : null;
-    }
-    if (feature.kind === 'ward' || feature.kind === 'landmark') {
-      const city = featureById.get(`city-${feature.settlementId}`);
-      if (city && city.kind === 'city' && city.polityId !== null) {
-        return `realm-${city.polityId}`;
-      }
-    }
-    return null;
-  }
-
-  function expandRealmIfCollapsed(realmId: string | null): boolean {
-    if (!realmId || !collapsedRealmIds.has(realmId)) return false;
-    const next = new Set(collapsedRealmIds);
-    next.delete(realmId);
-    collapsedRealmIds = next;
-    return true;
-  }
-
-  function collapseRealmById(realmId: string): boolean {
-    if (collapsedRealmIds.has(realmId)) return false;
-    const next = new Set(collapsedRealmIds);
-    next.add(realmId);
-    collapsedRealmIds = next;
-    return true;
-  }
-
-  function focusTreeItemById(featureId: string | null) {
+  function focusFeatureButtonById(featureId: string | null) {
     if (!featureId) return;
     const btn = findFeatureButton(featureId);
     if (!btn) return;
-    rovingTreeItemId = featureId;
     if (document.activeElement !== btn) {
       btn.focus({ preventScroll: true });
     }
   }
 
-  function onRealmBeforeMatch(realmId: string) {
-    expandRealmIfCollapsed(realmId);
-  }
-
   function onFocusFeature(feature: MapA11yFeature) {
-    rovingTreeItemId = feature.id;
+    activeLayer = getLayerForFeature(feature);
     if (store.consumeSuppressFocusCenter(feature.id)) {
       store.focusedFeature = feature;
       schedulePaint();
@@ -317,84 +304,120 @@
     store.focusMapFeature(feature);
   }
 
-  function focusRestoredTarget(featureId: string | null) {
-    let expandedParent = false;
-    if (featureId) {
-      const targetFeature = featureById.get(featureId);
-      if (targetFeature) {
-        expandedParent = expandRealmIfCollapsed(parentRealmIdForFeature(targetFeature));
+  function onActivateFeature(feature: MapA11yFeature) {
+    if (feature.kind === 'realm') {
+      store.activateMapFeature(feature);
+      const cities = getLayerFeatures(a11yGroups, { kind: 'cities', realmKey: feature.id });
+      const firstCity = cities[0];
+      if (firstCity) {
+        activeLayer = { kind: 'cities', realmKey: feature.id };
+        focusFeatureButtonById(firstCity.id);
       }
-      rovingTreeItemId = featureId;
+      return;
     }
-    const applyFocus = () => {
-      const btn = findFeatureButton(featureId);
-      if (btn) {
-        if (document.activeElement === btn) {
-          store.consumeSuppressFocusCenter(featureId!);
-          const feature = featureById.get(featureId!);
-          if (feature) store.focusedFeature = feature;
-          schedulePaint();
-        } else {
-          btn.focus({ preventScroll: true });
-          store.consumeSuppressFocusCenter('');
-        }
+    if (feature.kind === 'city') {
+      activeLayer = { kind: 'streets', settlementId: feature.settlementId };
+      store.activateMapFeature(feature);
+      return;
+    }
+    store.activateMapFeature(feature);
+  }
+
+  function focusRestoredTarget(featureId: string | null) {
+    if (!featureId) {
+      activeLayer = null;
+      store.clearFocusedFeature();
+      canvasEl?.focus({ preventScroll: true });
+      return;
+    }
+    const targetFeature = featureById.get(featureId);
+    if (targetFeature) {
+      activeLayer = getLayerForFeature(targetFeature);
+    }
+    const btn = findFeatureButton(featureId);
+    if (btn) {
+      if (document.activeElement === btn) {
+        store.consumeSuppressFocusCenter(featureId);
+        if (targetFeature) store.focusedFeature = targetFeature;
+        schedulePaint();
       } else {
+        btn.focus({ preventScroll: true });
         store.consumeSuppressFocusCenter('');
-        canvasEl?.focus({ preventScroll: true });
       }
-    };
-    if (expandedParent) {
-      void tick().then(applyFocus);
     } else {
-      applyFocus();
+      store.consumeSuppressFocusCenter('');
+      activeLayer = null;
+      store.clearFocusedFeature();
+      canvasEl?.focus({ preventScroll: true });
     }
   }
 
-  function handleStepBack() {
+  function stepUpOneLayer(currentFeature: MapA11yFeature | null) {
     lastMatchedSelectionKey = '';
-    const res = store.stepBackFromMapView();
-    if (res) {
-      focusRestoredTarget(res.focusFeatureId);
+    if (
+      store.viewReturnStack.length > 0 ||
+      store.activeStreetSettlementId !== null ||
+      store.zoom >= STREET_A11Y_MIN_ZOOM
+    ) {
+      const res = store.stepBackFromMapView();
+      if (res) {
+        focusRestoredTarget(res.focusFeatureId);
+        return;
+      }
     }
+    // If we jumped directly into a city via search/Ctrl+F (empty return stack), step up to its parent realm.
+    if (currentFeature?.kind === 'city' && currentFeature.polityId !== null) {
+      const parentRealmId = `realm-${currentFeature.polityId}`;
+      activeLayer = { kind: 'realms' };
+      focusFeatureButtonById(parentRealmId);
+      return;
+    }
+    // From Realms layer (Layer 1) -> step back out to the Map Canvas (Layer 0).
+    activeLayer = null;
+    store.clearFocusedFeature();
+    store.liveAnnouncement = 'Returned to map canvas.';
+    canvasEl?.focus({ preventScroll: true });
   }
 
   function openFinder() {
+    const active = document.activeElement;
     finderReturnFocusEl =
-      document.activeElement instanceof HTMLElement ? document.activeElement : canvasEl;
+      active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+        ? active
+        : canvasEl;
+    finderPreLayer = activeLayer;
+    finderPreFeature = store.focusedFeature;
     finderOpen = true;
   }
 
-  function closeFinder(restoreFocus = true) {
+  function closeFinderDismissed() {
     finderOpen = false;
-    if (restoreFocus) {
-      const target =
-        finderReturnFocusEl && finderReturnFocusEl.isConnected ? finderReturnFocusEl : canvasEl;
-      finderReturnFocusEl = null;
-      target?.focus({ preventScroll: true });
-    } else {
-      finderReturnFocusEl = null;
+    const prevLayer = finderPreLayer;
+    const prevFeature = finderPreFeature;
+    const returnEl = finderReturnFocusEl;
+    finderPreLayer = null;
+    finderPreFeature = null;
+    finderReturnFocusEl = null;
+
+    if (prevLayer === null) {
+      activeLayer = null;
+      store.clearFocusedFeature();
+    } else if (prevFeature) {
+      activeLayer = prevLayer;
+      store.focusMapFeature(prevFeature, { announce: false });
     }
+
+    const target = returnEl && returnEl.isConnected ? returnEl : canvasEl;
+    target?.focus({ preventScroll: true });
   }
 
   function onFinderSelect(feature: MapA11yFeature) {
-    closeFinder(false);
+    finderOpen = false;
+    finderPreLayer = null;
+    finderPreFeature = null;
+    finderReturnFocusEl = null;
     lastMatchedSelectionKey = '';
-    const wasCollapsed = expandRealmIfCollapsed(parentRealmIdForFeature(feature));
-    rovingTreeItemId = feature.id;
-    if (wasCollapsed) {
-      store.focusMapFeature(feature);
-      void tick().then(() => {
-        const btn = findFeatureButton(feature.id);
-        if (btn && document.activeElement !== btn) {
-          suppressNextFocusFromSelectionId = feature.id;
-          btn.focus({ preventScroll: true });
-          if (suppressNextFocusFromSelectionId === feature.id) {
-            suppressNextFocusFromSelectionId = null;
-          }
-        }
-      });
-      return;
-    }
+    activeLayer = getLayerForFeature(feature);
     const btn = findFeatureButton(feature.id);
     if (btn) {
       if (document.activeElement === btn) {
@@ -427,131 +450,69 @@
     const selKey = `${feature.id}|${sel.toString()}|${sel.anchorOffset}|${sel.focusOffset}`;
     if (selKey === lastMatchedSelectionKey) return;
     lastMatchedSelectionKey = selKey;
-    const wasCollapsed = expandRealmIfCollapsed(parentRealmIdForFeature(feature));
-    rovingTreeItemId = feature.id;
+    activeLayer = getLayerForFeature(feature);
     store.focusMapFeature(feature);
-    const focusMatchedButton = () => {
-      const liveBtn = findFeatureButton(feature.id) ?? btn;
-      if (document.activeElement !== liveBtn && !liveBtn.closest('[hidden]')) {
-        suppressNextFocusFromSelectionId = feature.id;
-        liveBtn.focus({ preventScroll: true });
-        if (suppressNextFocusFromSelectionId === feature.id) {
-          suppressNextFocusFromSelectionId = null;
-        }
+    if (document.activeElement !== btn) {
+      suppressNextFocusFromSelectionId = feature.id;
+      btn.focus({ preventScroll: true });
+      if (suppressNextFocusFromSelectionId === feature.id) {
+        suppressNextFocusFromSelectionId = null;
       }
-    };
-    if (wasCollapsed && btn.closest('[hidden]')) {
-      void tick().then(focusMatchedButton);
-    } else {
-      focusMatchedButton();
     }
   }
 
-  function onTreeKeyDown(e: KeyboardEvent, feature: MapA11yFeature) {
+  function onFeatureKeyDown(e: KeyboardEvent, feature: MapA11yFeature) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const idx = visibleTreeNodes.findIndex((n) => n.feature.id === feature.id);
-    if (idx === -1) return;
-    const currentNode = visibleTreeNodes[idx]!;
-    const len = visibleTreeNodes.length;
+    const layer = activeLayer ?? getLayerForFeature(feature);
+    const siblings = getLayerFeatures(a11yGroups, layer);
+    if (siblings.length === 0) return;
+    const idx = siblings.findIndex((f) => f.id === feature.id);
+    const currentIdx = idx >= 0 ? idx : 0;
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.shiftKey ? -1 : 1;
+      const next = siblings[(currentIdx + delta + siblings.length) % siblings.length];
+      if (next) focusFeatureButtonById(next.id);
+      return;
+    }
 
     switch (e.key) {
+      case 'ArrowRight':
       case 'ArrowDown': {
         e.preventDefault();
         e.stopPropagation();
-        const nextNode = visibleTreeNodes[Math.min(len - 1, idx + 1)];
-        if (nextNode && nextNode.feature.id !== feature.id) {
-          focusTreeItemById(nextNode.feature.id);
-        }
+        const next = siblings[(currentIdx + 1) % siblings.length];
+        if (next) focusFeatureButtonById(next.id);
         return;
       }
+      case 'ArrowLeft':
       case 'ArrowUp': {
         e.preventDefault();
         e.stopPropagation();
-        const prevNode = visibleTreeNodes[Math.max(0, idx - 1)];
-        if (prevNode && prevNode.feature.id !== feature.id) {
-          focusTreeItemById(prevNode.feature.id);
-        }
+        const prev = siblings[(currentIdx - 1 + siblings.length) % siblings.length];
+        if (prev) focusFeatureButtonById(prev.id);
         return;
       }
       case 'Home': {
         e.preventDefault();
         e.stopPropagation();
-        const first = visibleTreeNodes[0];
-        if (first) focusTreeItemById(first.feature.id);
+        const first = siblings[0];
+        if (first) focusFeatureButtonById(first.id);
         return;
       }
       case 'End': {
         e.preventDefault();
         e.stopPropagation();
-        const last = visibleTreeNodes[len - 1];
-        if (last) focusTreeItemById(last.feature.id);
+        const last = siblings[siblings.length - 1];
+        if (last) focusFeatureButtonById(last.id);
         return;
       }
-      case 'PageDown': {
+      case 'Escape': {
         e.preventDefault();
         e.stopPropagation();
-        const nextRealm = findAdjacentRealmNode(visibleTreeNodes, feature.id, 1);
-        if (nextRealm) focusTreeItemById(nextRealm.feature.id);
-        return;
-      }
-      case 'PageUp': {
-        e.preventDefault();
-        e.stopPropagation();
-        const prevRealm = findAdjacentRealmNode(visibleTreeNodes, feature.id, -1);
-        if (prevRealm) focusTreeItemById(prevRealm.feature.id);
-        return;
-      }
-      case 'ArrowRight': {
-        e.preventDefault();
-        e.stopPropagation();
-        if (feature.kind === 'realm') {
-          if (!currentNode.isExpandable) return;
-          if (!currentNode.isExpanded) {
-            expandRealmIfCollapsed(feature.id);
-            store.liveAnnouncement = `Expanded ${feature.name}, ${feature.settlementCount} settlements.`;
-          } else {
-            const firstChild = visibleTreeNodes[idx + 1];
-            if (firstChild && firstChild.parentId === feature.id) {
-              focusTreeItemById(firstChild.feature.id);
-            }
-          }
-          return;
-        }
-        if (feature.kind === 'city') {
-          const firstChild = visibleTreeNodes[idx + 1];
-          if (currentNode.isExpanded && firstChild && firstChild.parentId === feature.id) {
-            focusTreeItemById(firstChild.feature.id);
-          } else {
-            store.activateMapFeature(feature);
-          }
-          return;
-        }
-        store.activateMapFeature(feature);
-        return;
-      }
-      case 'ArrowLeft': {
-        e.preventDefault();
-        e.stopPropagation();
-        if (feature.kind === 'ward' || feature.kind === 'landmark') {
-          if (store.viewReturnStack.at(-1)?.kind === 'city') {
-            handleStepBack();
-          } else if (currentNode.parentId) {
-            focusTreeItemById(currentNode.parentId);
-          }
-          return;
-        }
-        if (feature.kind === 'city') {
-          if (store.activeStreetSettlementId === feature.settlementId) {
-            handleStepBack();
-          } else if (currentNode.parentId) {
-            focusTreeItemById(currentNode.parentId);
-          }
-          return;
-        }
-        if (currentNode.isExpandable && currentNode.isExpanded) {
-          collapseRealmById(feature.id);
-          store.liveAnnouncement = `Collapsed ${feature.name}.`;
-        }
+        stepUpOneLayer(feature);
         return;
       }
     }
@@ -559,9 +520,25 @@
     if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
       e.preventDefault();
       e.stopPropagation();
-      const match = findNextTypeAheadNode(visibleTreeNodes, feature.id, e.key);
-      if (match) focusTreeItemById(match.feature.id);
+      const needle = e.key.toLowerCase();
+      for (let offset = 1; offset <= siblings.length; offset++) {
+        const cand = siblings[(currentIdx + offset) % siblings.length]!;
+        if (cand.name.toLowerCase().startsWith(needle)) {
+          focusFeatureButtonById(cand.id);
+          return;
+        }
+      }
     }
+  }
+
+  function onShellFocusOut() {
+    queueMicrotask(() => {
+      if (finderOpen) return;
+      const active = document.activeElement;
+      if (active && shellEl?.contains(active)) return;
+      activeLayer = null;
+      store.clearFocusedFeature();
+    });
   }
 
   let lastSummaryRef: typeof store.summary = null;
@@ -569,24 +546,19 @@
     const currentSummary = store.summary;
     if (currentSummary !== lastSummaryRef) {
       lastSummaryRef = currentSummary;
-      collapsedRealmIds = new Set();
-      rovingTreeItemId = null;
+      activeLayer = null;
     }
   });
 
   $effect(() => {
     const pendingId = store.pendingFocusFeatureId;
     void a11yGroups;
-    void collapsedRealmIds;
     if (!pendingId || !navEl) return;
-    const targetFeature = featureById.get(pendingId);
-    if (targetFeature && expandRealmIfCollapsed(parentRealmIdForFeature(targetFeature))) {
-      return;
-    }
     const btn = findFeatureButton(pendingId);
-    if (!btn || btn.closest('[hidden]')) return;
+    if (!btn) return;
     store.consumePendingFocusFeatureId();
-    rovingTreeItemId = pendingId;
+    const target = featureById.get(pendingId);
+    if (target) activeLayer = getLayerForFeature(target);
     if (document.activeElement !== btn) {
       suppressNextFocusAnnounceId = pendingId;
       btn.focus({ preventScroll: true });
@@ -597,17 +569,31 @@
   });
 
   $effect(() => {
-    void store.focusedFeature;
-    void focusBadgeEl;
+    const focused = store.focusedFeature;
+    const badge = focusBadgeEl;
     if (!htmlInCanvas) return;
+    if (!focused || !badge) {
+      schedulePaint();
+      return;
+    }
     focusBadgeDirty = true;
     schedulePaint();
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (!cancelled && focusBadgeDirty && store.focusedFeature === focused) {
+        schedulePaint();
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
   });
 
   $effect(() => {
     void a11yGroups;
-    void collapsedRealmIds;
     void navEl;
+    btnSizeCache = new WeakMap();
     navGeometryRevision++;
     if (!htmlInCanvas) return;
     schedulePaint();
@@ -665,7 +651,25 @@
     };
     void store.workerStarted.then(attach);
     const fallback = setTimeout(attach, 1000);
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || finderOpen || store.isGenerating) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      openFinder();
+    };
     window.addEventListener('resize', syncCanvasSize);
+    window.addEventListener('keydown', onWindowKeyDown);
     document.addEventListener('selectionchange', onSelectionChange);
     return () => {
       unmounted = true;
@@ -673,6 +677,7 @@
       clearTimeout(fallback);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', syncCanvasSize);
+      window.removeEventListener('keydown', onWindowKeyDown);
       document.removeEventListener('selectionchange', onSelectionChange);
       if (htmlInCanvas) {
         htmlCanvas.onpaint = null;
@@ -728,14 +733,23 @@
     ) {
       return;
     }
-    const insideMap =
-      target === canvasEl ||
-      Boolean(navEl?.contains(target)) ||
-      Boolean(hudEl?.contains(target));
+    const insideMap = target === canvasEl || Boolean(navEl?.contains(target));
     if (!insideMap) return;
 
     const step = e.shiftKey ? 320 : 120;
     switch (e.key) {
+      case 'Enter':
+      case ' ':
+        if (target === canvasEl) {
+          e.preventDefault();
+          const realms = getLayerFeatures(a11yGroups, { kind: 'realms' });
+          const firstRealm = realms[0];
+          if (firstRealm) {
+            activeLayer = { kind: 'realms' };
+            focusFeatureButtonById(firstRealm.id);
+          }
+        }
+        break;
       case 'ArrowUp':
         if (target !== canvasEl) return;
         e.preventDefault();
@@ -775,30 +789,22 @@
       case '0': {
         e.preventDefault();
         lastMatchedSelectionKey = '';
-        const focusedBeforeReset = store.focusedFeature;
         store.resetViewByKeyboard();
-        if (
-          target !== canvasEl &&
-          navEl?.contains(target) &&
-          (target.dataset.mapFeatureKind === 'ward' ||
-            target.dataset.mapFeatureKind === 'landmark')
-        ) {
-          if (
-            focusedBeforeReset &&
-            (focusedBeforeReset.kind === 'ward' || focusedBeforeReset.kind === 'landmark')
-          ) {
-            rovingTreeItemId = `city-${focusedBeforeReset.settlementId}`;
-          }
+        if (target !== canvasEl) {
+          activeLayer = null;
+          store.clearFocusedFeature();
           canvasEl?.focus({ preventScroll: true });
         }
         break;
       }
       case 'Escape': {
-        const res = store.stepBackFromMapView();
-        if (res) {
-          e.preventDefault();
-          lastMatchedSelectionKey = '';
-          focusRestoredTarget(res.focusFeatureId);
+        if (target === canvasEl) {
+          const res = store.stepBackFromMapView();
+          if (res) {
+            e.preventDefault();
+            lastMatchedSelectionKey = '';
+            focusRestoredTarget(res.focusFeatureId);
+          }
         }
         break;
       }
@@ -933,6 +939,7 @@
         const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
         if (!hadMultiTouch && totalDist < 6) {
           if (e.target === canvasEl) {
+            activeLayer = null;
             store.clearFocusedFeature();
             store.centerAndBookmarkAt(lon, lat);
           }
@@ -973,16 +980,16 @@
   }
 </script>
 
-<!-- Delegates map keyboard shortcuts from child canvas, accessible feature buttons, and HUD controls. -->
+<!-- Delegates map keyboard shortcuts from child canvas and layered map navigation. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="map-viewport-shell" onkeydown={onViewportKeyDown}>
-  <a
-    href="#studio-controls-start"
-    class="map-skip-link visually-hidden"
-    data-testid="map-skip-link"
-  >
-    Skip map locations to studio controls
-  </a>
+<div
+  bind:this={shellEl}
+  class="map-viewport-shell"
+  class:is-layer-active={activeLayer !== null}
+  data-map-layer={activeLayer?.kind ?? 'canvas'}
+  onkeydown={onViewportKeyDown}
+  onfocusout={onShellFocusOut}
+>
   <canvas
     bind:this={canvasEl}
     class="map-canvas"
@@ -1012,13 +1019,10 @@
       <MapA11yContent
         groups={a11yGroups}
         focusedFeature={store.focusedFeature}
-        {activeTreeItemId}
-        {collapsedRealmIds}
         htmlInCanvas={true}
         {onFocusFeature}
-        onActivateFeature={(f) => store.activateMapFeature(f)}
-        {onTreeKeyDown}
-        {onRealmBeforeMatch}
+        {onActivateFeature}
+        {onFeatureKeyDown}
         onBadgeElChange={(el) => (focusBadgeEl = el)}
         onNavElChange={(el) => (navEl = el)}
       />
@@ -1028,112 +1032,31 @@
   {#if !htmlInCanvas && FallbackOverlay}
     <FallbackOverlay
       groups={a11yGroups}
+      {featureById}
       focusedFeature={store.focusedFeature}
       {focusedScreenPos}
-      {activeTreeItemId}
-      {collapsedRealmIds}
+      {projectFeature}
+      viewportWidth={store.viewportWidth}
+      viewportHeight={store.viewportHeight}
+      {cameraKey}
       {onFocusFeature}
-      onActivateFeature={(f) => store.activateMapFeature(f)}
-      {onTreeKeyDown}
-      {onRealmBeforeMatch}
+      {onActivateFeature}
+      {onFeatureKeyDown}
       onNavElChange={(el) => (navEl = el)}
     />
   {/if}
 
-  <div
-    bind:this={hudEl}
-    class="map-nav-hud studio-panel"
-    data-testid="map-nav-hud"
-    role="group"
-    aria-label="Map navigation"
-  >
-    {#if canStepBack}
-      <button
-        type="button"
-        class="hud-btn hud-back-btn"
-        data-testid="map-back-button"
-        title="Return to previous map view (Escape)"
-        onclick={handleStepBack}
-      >
-        <span aria-hidden="true">←</span>
-        <span>Back</span>
-        <span class="hud-kbd">(Esc)</span>
-      </button>
-      <span class="hud-divider" aria-hidden="true"></span>
-    {/if}
-
-    <button
-      type="button"
-      class="hud-btn"
-      data-testid="map-find-button"
-      aria-expanded={finderOpen}
-      aria-controls={finderOpen ? 'map-location-finder-dialog' : undefined}
-      title="Find location (/)"
-      onclick={() => (finderOpen ? closeFinder(true) : openFinder())}
-    >
-      <span>Find</span>
-      <span class="hud-kbd">(/)</span>
-    </button>
-
-    <span class="hud-divider" aria-hidden="true"></span>
-
-    <button
-      type="button"
-      class="hud-btn hud-icon-btn"
-      data-testid="map-zoom-in"
-      aria-label="Zoom in (+)"
-      title="Zoom in (+)"
-      onclick={() => {
-        lastMatchedSelectionKey = '';
-        store.zoomByKeyboard(0.8);
-      }}
-    >
-      +
-    </button>
-
-    <button
-      type="button"
-      class="hud-btn hud-icon-btn"
-      data-testid="map-zoom-out"
-      aria-label="Zoom out (-)"
-      title="Zoom out (-)"
-      onclick={() => {
-        lastMatchedSelectionKey = '';
-        store.zoomByKeyboard(-0.8);
-      }}
-    >
-      −
-    </button>
-
-    <button
-      type="button"
-      class="hud-btn"
-      data-testid="map-reset-view"
-      aria-label="Reset map view (0)"
-      title="Reset view to full world (0)"
-      onclick={() => {
-        lastMatchedSelectionKey = '';
-        store.resetViewByKeyboard();
-      }}
-    >
-      Reset
-    </button>
-  </div>
-
-  {#if finderOpen}
-    <MapLocationFinder
-      groups={a11yGroups}
-      onPreviewFeature={(f) => store.focusMapFeature(f, { announce: false })}
-      onSelectFeature={onFinderSelect}
-      onClose={() => closeFinder(true)}
-    />
-  {/if}
+  <MapLocationFinder
+    open={finderOpen}
+    groups={a11yGroups}
+    {activeLayer}
+    onPreviewFeature={(f) => store.focusMapFeature(f, { announce: false })}
+    onSelectFeature={onFinderSelect}
+    onClose={closeFinderDismissed}
+  />
 
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, slash to find a location, Escape to zoom back out, or Tab to enter the map locations tree.
-  </p>
-  <p id="map-tree-help" class="visually-hidden">
-    Use Up and Down arrows to move through locations, Left and Right arrows to collapse, expand, or drill into settlements, Page Up and Page Down to jump between realms, Home and End to jump to first or last, letters for type-ahead, Enter or Space to zoom in, Escape to zoom back out, plus and minus to zoom, or slash to search.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, Tab or arrow keys move between items, Enter goes deeper, and Escape steps back out.
   </p>
   <div
     class="visually-hidden map-live-region"
@@ -1153,6 +1076,16 @@
     height: 100%;
   }
 
+  .map-viewport-shell.is-layer-active::after,
+  .map-viewport-shell:has(.map-canvas:focus-visible)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 3px var(--accent-brass-strong);
+  }
+
   .map-canvas {
     width: 100%;
     height: 100%;
@@ -1163,97 +1096,13 @@
   }
 
   .map-canvas:focus-visible {
-    outline: 2px solid var(--accent-brass);
-    outline-offset: -3px;
+    outline: none;
+    box-shadow: none;
   }
 
   .map-live-region,
-  #map-keyboard-help,
-  #map-tree-help {
+  #map-keyboard-help {
     user-select: none;
     -webkit-user-select: none;
-  }
-
-  .map-nav-hud {
-    position: absolute;
-    top: 0.75rem;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 22;
-    max-width: calc(100% - 7rem);
-    padding: 0.25rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    pointer-events: auto;
-    border-color: var(--border-strong);
-  }
-
-  .hud-btn {
-    min-width: 1.5rem;
-    min-height: 1.5rem;
-    padding: 0.25rem 0.5rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.25rem;
-    background: transparent;
-    color: var(--text-primary);
-    border: 1px solid transparent;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-  }
-
-  .hud-btn:hover {
-    background: var(--panel-elevated);
-    border-color: var(--border-strong);
-    color: var(--accent-brass);
-  }
-
-  .hud-back-btn {
-    color: var(--accent-brass);
-  }
-
-  .hud-icon-btn {
-    padding: 0.25rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-  }
-
-  .hud-kbd {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 400;
-  }
-
-  .hud-divider {
-    width: 0;
-    height: 1rem;
-    border-left: 1px solid var(--border-subtle);
-  }
-
-  .map-skip-link:focus,
-  .map-skip-link:focus-visible {
-    position: fixed;
-    top: 0.75rem;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 60;
-    padding: 0.5rem 1rem;
-    border-radius: 4px;
-    border: 2px solid var(--accent-brass);
-    background: var(--panel-elevated);
-    color: var(--text-primary);
-    font-size: 0.75rem;
-    font-weight: 600;
-    text-decoration: none;
-    pointer-events: auto;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
   }
 </style>

@@ -78,6 +78,8 @@
     flex: 0 1 auto;
     overflow-y: auto;
     overflow-x: hidden;
+    padding: 0.25rem;
+    margin: -0.25rem;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;

@@ -879,9 +879,11 @@ function extractSmoothedRegionGraph(
   return { polygonsByRegion, chains };
 }
 
-function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
+/** Computes the exact interior label anchor [lon, lat] for each polity, matching rendered country labels. */
+export function computePolityLabelAnchors(state: WorldState): Map<number, [number, number]> {
   const { mesh, cells, polities, settlements } = state;
-  if (polities.length === 0 || mesh.cellCount === 0) return [];
+  const anchors = new Map<number, [number, number]>();
+  if (polities.length === 0 || mesh.cellCount === 0) return anchors;
 
   const n = mesh.cellCount;
   const borderDist = new Int16Array(n);
@@ -962,10 +964,20 @@ function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
     }
   }
 
-  const out: GeoJSON.Feature[] = [];
   for (const p of polities) {
     const best = bestCellByPolity.get(p.id);
     if (!best) continue;
+    anchors.set(p.id, [mesh.cellLon[best.cellId]!, mesh.cellLat[best.cellId]!]);
+  }
+  return anchors;
+}
+
+function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
+  const anchors = computePolityLabelAnchors(state);
+  const out: GeoJSON.Feature[] = [];
+  for (const p of state.polities) {
+    const coords = anchors.get(p.id);
+    if (!coords) continue;
     out.push({
       type: 'Feature',
       id: 100_000 + p.id,
@@ -977,7 +989,7 @@ function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
       },
       geometry: {
         type: 'Point',
-        coordinates: [mesh.cellLon[best.cellId]!, mesh.cellLat[best.cellId]!],
+        coordinates: coords,
       },
     });
   }
