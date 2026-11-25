@@ -102,7 +102,7 @@
         {/if}
       </button>
       {#if showContent}
-        <span bind:this={titleEl} id="generator-heading" class="panel-title">Atlas</span>
+        <h2 bind:this={titleEl} id="generator-heading" class="panel-title">Atlas</h2>
         <button
           type="button"
           class="regen-btn"
@@ -286,6 +286,7 @@
   }
 
   .panel-title {
+    margin: 0;
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 500;

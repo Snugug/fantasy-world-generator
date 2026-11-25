@@ -94,6 +94,15 @@ import {
   worldSettingsOf,
 } from './persistence/studio-session.svelte.js';
 
+export interface MapViewReturnEntry {
+  lon: number;
+  lat: number;
+  zoom: number;
+  featureId: string | null;
+  label: string;
+  kind: 'world' | 'realm' | 'city';
+}
+
 export class WorldStudioStore {
   readonly aspectPresets = MAP_ASPECT_PRESETS;
   readonly climatePresets = CLIMATE_BAND_PRESETS;
@@ -135,6 +144,11 @@ export class WorldStudioStore {
   focusedFeature = $state.raw<MapA11yFeature | null>(null);
   liveAnnouncement = $state('');
   cityA11yVersion = $state(0);
+  viewReturnStack = $state.raw<MapViewReturnEntry[]>([]);
+  activeStreetSettlementId = $state<number | null>(null);
+  pendingEnterSettlementId = $state<number | null>(null);
+  pendingFocusFeatureId = $state<string | null>(null);
+  suppressNextFocusCenterId = $state<string | null>(null);
 
   centerLon = $state(0.0);
   centerLat = $state(41.0);
@@ -353,6 +367,11 @@ export class WorldStudioStore {
 
   onCameraMoved(): void {
     this.syncCameraFromRenderer();
+    if (this.zoom < STREET_A11Y_MIN_ZOOM && this.activeStreetSettlementId !== null) {
+      this.activeStreetSettlementId = null;
+      this.pendingEnterSettlementId = null;
+      this.pendingFocusFeatureId = null;
+    }
     this.saveCamera();
     this.ensureVisibleCityA11y();
   }
@@ -589,6 +608,11 @@ export class WorldStudioStore {
     this.inFlightTiles = 0;
     this.pendingTileCount = 0;
     this.focusedFeature = null;
+    this.viewReturnStack = [];
+    this.activeStreetSettlementId = null;
+    this.pendingEnterSettlementId = null;
+    this.pendingFocusFeatureId = null;
+    this.suppressNextFocusCenterId = null;
     this.cityA11yCache.clear();
     this.cityA11yInFlight.clear();
     this.cityA11yVersion++;
@@ -834,8 +858,67 @@ export class WorldStudioStore {
     this.commitFocusedFeature(feature, safeLon, safeLat, announcement);
   }
 
+  private completeCityEntry(settlementId: number, settlementName: string): void {
+    const cached = this.cityA11yCache.get(settlementId);
+    const wards = cached?.wards ?? [];
+    const landmarks = cached?.landmarks ?? [];
+    const sortedWards = [...wards].sort((a, b) => a.name.localeCompare(b.name));
+    const sortedLandmarks = [...landmarks].sort((a, b) =>
+      a.localizedLabel.localeCompare(b.localizedLabel),
+    );
+    const firstId =
+      sortedWards[0] !== undefined
+        ? `ward-${settlementId}-${sortedWards[0].id}`
+        : sortedLandmarks[0] !== undefined
+          ? `landmark-${settlementId}-${sortedLandmarks[0].institutionId}`
+          : null;
+    this.pendingFocusFeatureId = firstId;
+    if (wards.length === 0 && landmarks.length === 0) {
+      this.liveAnnouncement = `Zoomed to ${settlementName} at zoom ${this.zoom.toFixed(1)}. Press Escape to zoom back out.`;
+    } else {
+      this.liveAnnouncement = `Entered ${settlementName}: ${wards.length} wards, ${landmarks.length} landmarks. Tab to explore, Escape to zoom back out.`;
+    }
+  }
+
+  /** Consumes any pending camera-centering suppression for a programmatically restored feature focus. */
+  consumeSuppressFocusCenter(featureId: string): boolean {
+    const match =
+      this.suppressNextFocusCenterId !== null && this.suppressNextFocusCenterId === featureId;
+    this.suppressNextFocusCenterId = null;
+    return match;
+  }
+
+  /** Consumes and returns the pending feature ID to focus once street-level controls mount. */
+  consumePendingFocusFeatureId(): string | null {
+    const next = this.pendingFocusFeatureId;
+    this.pendingFocusFeatureId = null;
+    return next;
+  }
+
   /** Frames a realm or zooms into a city, ward, or landmark when activated via click or Enter. */
   activateMapFeature(feature: MapA11yFeature): void {
+    const returnFeatureId = this.focusedFeature?.id ?? feature.id;
+    const inStreetView =
+      this.zoom >= STREET_A11Y_MIN_ZOOM && this.activeStreetSettlementId !== null;
+    const topReturn = this.viewReturnStack.at(-1);
+    if (
+      !topReturn ||
+      topReturn.featureId !== returnFeatureId ||
+      Math.abs(topReturn.zoom - this.zoom) >= 0.25
+    ) {
+      this.viewReturnStack = [
+        ...this.viewReturnStack,
+        {
+          lon: this.centerLon,
+          lat: this.centerLat,
+          zoom: this.zoom,
+          featureId: returnFeatureId,
+          label: inStreetView ? 'city street view' : 'world view',
+          kind: inStreetView ? 'city' : 'world',
+        },
+      ];
+    }
+
     const safeLon = Math.max(-180, Math.min(180, feature.lon));
     const safeLat = clampLat(feature.lat);
     const insets = this.computeVisibleInsets();
@@ -850,17 +933,92 @@ export class WorldStudioStore {
           insets,
           Math.max(this.renderer.camera.zoom, minZoomByKind[feature.kind]),
         );
-        if (feature.kind === 'city') {
-          this.ensureCityA11y(feature.settlementId);
-        }
       }
       this.syncCameraFromRenderer();
     }
+
+    if (feature.kind === 'city') {
+      this.pendingEnterSettlementId = null;
+      this.pendingFocusFeatureId = null;
+      this.activeStreetSettlementId = feature.settlementId;
+      this.ensureCityA11y(feature.settlementId);
+      this.commitFocusedFeature(feature, safeLon, safeLat, null);
+      if (this.cityA11yCache.has(feature.settlementId)) {
+        this.completeCityEntry(feature.settlementId, feature.name);
+      } else {
+        this.pendingEnterSettlementId = feature.settlementId;
+        this.liveAnnouncement = `Zoomed to ${feature.name}. Loading districts and landmarks… Press Escape to zoom back out.`;
+      }
+      return;
+    }
+
+    if (feature.kind === 'realm') {
+      if (this.zoom < STREET_A11Y_MIN_ZOOM) {
+        this.activeStreetSettlementId = null;
+        this.pendingEnterSettlementId = null;
+        this.pendingFocusFeatureId = null;
+      }
+    } else {
+      this.activeStreetSettlementId = feature.settlementId;
+    }
+
     const announcement =
       feature.kind === 'realm'
         ? `Framed realm ${feature.name}.`
         : `Zoomed to ${feature.name} at zoom ${this.zoom.toFixed(1)}.`;
     this.commitFocusedFeature(feature, safeLon, safeLat, announcement);
+  }
+
+  /** Steps back out of the current map drill-down or clears focus, returning the target feature ID to focus. */
+  stepBackFromMapView(): { focusFeatureId: string | null } | null {
+    if (this.viewReturnStack.length > 0) {
+      const nextStack = this.viewReturnStack.slice(0, -1);
+      const prev = this.viewReturnStack[this.viewReturnStack.length - 1]!;
+      this.viewReturnStack = nextStack;
+      if (this.renderer) {
+        this.renderer.camera.centerAt(prev.lon, prev.lat, prev.zoom);
+        this.syncCameraFromRenderer();
+      } else {
+        this.centerLon = prev.lon;
+        this.centerLat = prev.lat;
+        this.zoom = prev.zoom;
+      }
+      if (prev.zoom < STREET_A11Y_MIN_ZOOM) {
+        this.activeStreetSettlementId = null;
+        this.pendingEnterSettlementId = null;
+        this.pendingFocusFeatureId = null;
+      }
+      this.suppressNextFocusCenterId = prev.featureId;
+      this.cursorLon = this.centerLon;
+      this.cursorLat = this.centerLat;
+      this.inspectAt(this.centerLon, this.centerLat);
+      this.saveCamera();
+      this.liveAnnouncement = `Returned to ${prev.label} (zoom ${this.zoom.toFixed(1)}).`;
+      this.requestRender();
+      return { focusFeatureId: prev.featureId };
+    }
+
+    if (this.zoom >= STREET_A11Y_MIN_ZOOM || this.activeStreetSettlementId !== null) {
+      const fallbackId =
+        this.focusedFeature &&
+        (this.focusedFeature.kind === 'ward' || this.focusedFeature.kind === 'landmark')
+          ? `city-${this.focusedFeature.settlementId}`
+          : (this.focusedFeature?.id ?? null);
+      this.activeStreetSettlementId = null;
+      this.pendingEnterSettlementId = null;
+      this.pendingFocusFeatureId = null;
+      this.resetViewByKeyboard();
+      this.suppressNextFocusCenterId = fallbackId;
+      return { focusFeatureId: fallbackId };
+    }
+
+    if (this.focusedFeature !== null) {
+      this.clearFocusedFeature();
+      this.liveAnnouncement = 'Cleared map selection.';
+      return { focusFeatureId: null };
+    }
+
+    return null;
   }
 
   /** Clears the active map feature focus badge and schedules a repaint. */
@@ -878,7 +1036,7 @@ export class WorldStudioStore {
     this.cursorLon = this.centerLon;
     this.cursorLat = this.centerLat;
     this.inspectAt(this.centerLon, this.centerLat);
-    this.liveAnnouncement = `Panned map ${directionLabel}.`;
+    this.liveAnnouncement = `Panned map ${directionLabel} (${this.centerLon.toFixed(1)}°, ${this.centerLat.toFixed(1)}°).`;
     this.requestRender();
   }
 
@@ -896,6 +1054,11 @@ export class WorldStudioStore {
 
   /** Resets the viewport to frame the full world bounds within visible insets. */
   resetViewByKeyboard(): void {
+    this.viewReturnStack = [];
+    this.activeStreetSettlementId = null;
+    this.pendingEnterSettlementId = null;
+    this.pendingFocusFeatureId = null;
+    this.suppressNextFocusCenterId = null;
     if (!this.renderer || !this.summary) return;
     this.renderer.camera.fitBoundsInInsets(this.summary.meta.bounds, this.computeVisibleInsets());
     this.onCameraMoved();
@@ -1087,6 +1250,15 @@ export class WorldStudioStore {
         landmarks: msg.landmarks,
       });
       this.cityA11yVersion++;
+      if (
+        this.pendingEnterSettlementId === msg.settlementId &&
+        this.zoom >= STREET_A11Y_MIN_ZOOM
+      ) {
+        this.pendingEnterSettlementId = null;
+        const settlementName =
+          this.summary?.settlements.find((s) => s.id === msg.settlementId)?.name ?? 'settlement';
+        this.completeCityEntry(msg.settlementId, settlementName);
+      }
       return;
     }
 

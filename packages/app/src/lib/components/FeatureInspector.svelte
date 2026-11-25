@@ -118,6 +118,7 @@
   aria-label="Hovered Location Telemetry"
   class="studio-panel studio-scroller inspector-card"
 >
+  <h2 class="visually-hidden">Hovered Location Telemetry</h2>
   {#if store.hoveredHit}
     {@const hit = store.hoveredHit}
     <div class="context-line">

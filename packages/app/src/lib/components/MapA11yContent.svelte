@@ -33,7 +33,7 @@
   const drawableAttr = $derived(htmlInCanvas ? '' : undefined);
 </script>
 
-{#snippet featureButton(feature: MapA11yFeature)}
+{#snippet featureButton(feature: MapA11yFeature, expanded?: boolean)}
   <!-- ARIA 1.3 allows aria-description globally; Svelte's bundled aria-query flags it on button. -->
   <!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
   <button
@@ -43,6 +43,7 @@
     data-testid="map-feature-{feature.id}"
     data-map-feature-id={feature.id}
     data-map-feature-kind={feature.kind}
+    aria-expanded={expanded}
     aria-description={feature.description}
     drawable={drawableAttr}
     onfocus={() => onFocusFeature(feature)}
@@ -73,8 +74,10 @@
           <ul role="list" class="map-a11y-list">
             {#each group.cities as cityNode (cityNode.feature.id)}
               {@const city = cityNode.feature}
+              {@const cityExpanded =
+                cityNode.wards.length > 0 || cityNode.landmarks.length > 0 ? true : undefined}
               <li class="map-a11y-city-item">
-                {@render featureButton(city)}
+                {@render featureButton(city, cityExpanded)}
 
                 {#if cityNode.wards.length > 0 || cityNode.landmarks.length > 0}
                   <ul role="list" class="map-a11y-list" aria-label="{city.name} districts and landmarks">
@@ -121,6 +124,8 @@
     margin: 0;
     padding: 0;
     pointer-events: none;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .map-a11y-list {
@@ -151,6 +156,8 @@
     white-space: nowrap;
     opacity: 0;
     pointer-events: none;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .map-a11y-btn:focus-visible {

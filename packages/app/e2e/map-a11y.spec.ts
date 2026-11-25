@@ -65,9 +65,81 @@ async function verifyStreetZoomAndKeyboardNav(
   canvas: Locator,
   nav: Locator,
   cityButton: Locator,
+  searchCityName: string,
 ): Promise<void> {
-  // Activating the city (Enter) zooms to street level and exposes wards/landmarks
+  const cityFeatureId = await cityButton.getAttribute('data-map-feature-id');
+  expect(cityFeatureId).toBeTruthy();
+  const cityName = ((await cityButton.textContent()) ?? '').trim();
+  const settlementId = cityFeatureId!.replace(/^city-/, '');
+
+  // 1. Arrow and +/- zoom keys work directly while focused on a city button (not just <canvas>)
   await cityButton.focus();
+  await expect(cityButton).toBeFocused();
+  const lonBeforeCityPan = Number(await canvas.getAttribute('data-center-lon'));
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(
+      async () => Math.abs(Number(await canvas.getAttribute('data-center-lon')) - lonBeforeCityPan),
+      { timeout: 10_000 },
+    )
+    .toBeGreaterThan(1e-4);
+  const firstPanText = ((await page.getByTestId('map-live-region').textContent()) ?? '').trim();
+  expect(firstPanText).toContain('Panned map east');
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(async () => ((await page.getByTestId('map-live-region').textContent()) ?? '').trim(), {
+      timeout: 10_000,
+    })
+    .not.toBe(firstPanText);
+
+  const zoomBeforeCityKey = Number(await canvas.getAttribute('data-zoom'));
+  await page.keyboard.press('=');
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeGreaterThan(zoomBeforeCityKey);
+  const zoomAfterPlus = Number(await canvas.getAttribute('data-zoom'));
+  await page.keyboard.press('-');
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeLessThan(zoomAfterPlus);
+  await expect(cityButton).toBeFocused();
+
+  // 2. Pressing '/' opens MapLocationFinder, supports searching/jumping, and Esc restores focus
+  await page.keyboard.press('/');
+  const finder = page.getByTestId('map-location-finder');
+  await expect(finder).toBeVisible();
+  const finderInput = page.getByTestId('map-location-search');
+  await expect(finderInput).toBeFocused();
+  await expect(finderInput).toHaveAttribute('id', 'map-location-search');
+  await expect(finderInput).toHaveAttribute('name', 'mapLocationSearch');
+
+  // Escape from finder returns focus to the previous city button
+  await page.keyboard.press('Escape');
+  await expect(finder).toHaveCount(0);
+  await expect(cityButton).toBeFocused();
+
+  // Reopen '/', jump to another city, then jump back to target city and drill in with Enter
+  await page.keyboard.press('/');
+  await expect(finderInput).toBeFocused();
+  await page.keyboard.type(searchCityName);
+  await page.keyboard.press('Enter');
+  await expect(finder).toHaveCount(0);
+  await expect(page.getByTestId('map-focus-badge')).toContainText(searchCityName);
+  const searchedFocusedId = await page.evaluate(
+    () => document.activeElement?.getAttribute('data-map-feature-id') ?? null,
+  );
+  expect(searchedFocusedId).toBeTruthy();
+
+  // Jump back to target city via '/' and press Enter again to drill into street view
+  await page.keyboard.press('/');
+  await expect(finderInput).toBeFocused();
+  await page.keyboard.type(cityName);
+  await page.keyboard.press('Enter');
+  await expect(finder).toHaveCount(0);
+  await expect(cityButton).toBeFocused();
+
+  // 3. Activating the city (Enter) zooms to street level, shifts focus into its wards/landmarks, and announces districts
+  const macroZoomBeforeEnter = Number(await canvas.getAttribute('data-zoom'));
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
@@ -80,19 +152,86 @@ async function verifyStreetZoomAndKeyboardNav(
     .poll(async () => await streetButtons.count(), { timeout: 15_000 })
     .toBeGreaterThan(0);
 
-  const firstStreetFeature = streetButtons.first();
-  const streetName = ((await firstStreetFeature.textContent()) ?? '').trim();
-  await firstStreetFeature.focus();
-  await expect(page.getByTestId('map-live-region')).toContainText(streetName);
-  await expect(page.getByTestId('map-focus-badge')).toContainText(streetName);
+  await expect(cityButton).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('map-back-button')).toBeVisible();
 
-  // Keyboard pan & zoom on the canvas itself
-  await canvas.focus();
-  const zoomBefore = Number(await canvas.getAttribute('data-zoom'));
-  await page.keyboard.press('-');
+  // Wait for auto-focus shift into the city's first ward/landmark and announcement of districts
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate((sid) => {
+          const id = document.activeElement?.getAttribute('data-map-feature-id') ?? '';
+          const kind = document.activeElement?.getAttribute('data-map-feature-kind') ?? '';
+          return (
+            (kind === 'ward' || kind === 'landmark') &&
+            (id.startsWith(`ward-${sid}-`) || id.startsWith(`landmark-${sid}-`))
+          );
+        }, settlementId),
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+
+  await expect(page.getByTestId('map-live-region')).toContainText(/wards.*landmarks/i);
+
+  // Neighboring cities' wards/landmarks must NOT spill into the active city's street view
+  const foreignStreetCount = await page.evaluate((sid) => {
+    const btns = Array.from(
+      document.querySelectorAll(
+        'button[data-map-feature-kind="ward"], button[data-map-feature-kind="landmark"]',
+      ),
+    );
+    return btns.filter((el) => {
+      const id = el.getAttribute('data-map-feature-id') ?? '';
+      return !id.startsWith(`ward-${sid}-`) && !id.startsWith(`landmark-${sid}-`);
+    }).length;
+  }, settlementId);
+  expect(foreignStreetCount).toBe(0);
+
+  const firstStreetName = await page.evaluate(
+    () => document.activeElement?.textContent?.trim() ?? '',
+  );
+  await expect(page.getByTestId('map-focus-badge')).toContainText(firstStreetName);
+
+  // Tabbing to the next street feature announces it
+  if ((await streetButtons.count()) > 1) {
+    await page.keyboard.press('Tab');
+    const secondStreetName = await page.evaluate(
+      () => document.activeElement?.textContent?.trim() ?? '',
+    );
+    expect(secondStreetName.length).toBeGreaterThan(0);
+    await expect(page.getByTestId('map-live-region')).toContainText(secondStreetName);
+    await expect(page.getByTestId('map-focus-badge')).toContainText(secondStreetName);
+  }
+
+  // 4. Pressing Escape from street view steps back out to macro zoom and restores focus to the city button
+  await page.keyboard.press('Escape');
   await expect
     .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
-    .toBeLessThan(zoomBefore);
+    .toBeCloseTo(macroZoomBeforeEnter, 1);
+  await expect(cityButton).toBeFocused();
+  await expect(page.getByTestId('map-live-region')).toContainText('Returned to world view');
+  await expect(page.getByTestId('map-back-button')).toHaveCount(0);
+
+  // Re-enter street view and verify clicking the visible Back (Esc) HUD button also steps back out
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(14.5);
+  const backButton = page.getByTestId('map-back-button');
+  await expect(backButton).toBeVisible();
+  await backButton.click();
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeCloseTo(macroZoomBeforeEnter, 1);
+  await expect(cityButton).toBeFocused();
+
+  // 5. Keyboard pan & zoom on the canvas itself
+  await canvas.focus();
+  const zoomBefore = Number(await canvas.getAttribute('data-zoom'));
+  await page.keyboard.press('+');
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-zoom')), { timeout: 10_000 })
+    .toBeGreaterThan(zoomBefore);
 
   const lonBeforePan = Number(await canvas.getAttribute('data-center-lon'));
   await page.keyboard.press('ArrowRight');
@@ -101,6 +240,10 @@ async function verifyStreetZoomAndKeyboardNav(
       timeout: 10_000,
     })
     .toBeGreaterThan(1e-4);
+
+  // Reset view via '0'
+  await page.keyboard.press('0');
+  await expect(page.getByTestId('map-live-region')).toContainText('Reset map view');
 }
 
 test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="drawable">, never loads fallback overlay, and drives real requestPaint + texElementSubImage2D + updateElementGeometry', async ({
@@ -268,10 +411,27 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
     Math.hypot(centerAfterSecond.lon - centerAfterFirst.lon, centerAfterSecond.lat - centerAfterFirst.lat),
   ).toBeGreaterThan(0.05);
 
-  // Find-in-Page (selectionchange) inside <canvas> auto-centers the third city
+  // Real window.find() in native HTML-in-Canvas mode selects inside .map-a11y-btn and moves activeElement to the matched city button
   const thirdCity = cityButtons.nth(2);
   const thirdCityName = ((await thirdCity.textContent()) ?? '').trim();
-  await simulateFindInPageSelection(thirdCity);
+  const thirdCityId = await thirdCity.getAttribute('data-map-feature-id');
+  const findResult = await page.evaluate((query) => {
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    const ok = (window as unknown as { find: (q: string) => boolean }).find(query);
+    const node = sel?.anchorNode;
+    const el = node instanceof Element ? node : node?.parentElement ?? null;
+    const matchedBtn = el?.closest?.('[data-map-feature-id]') as HTMLElement | null;
+    return {
+      ok,
+      selectedText: sel?.toString() ?? '',
+      matchedId: matchedBtn?.getAttribute('data-map-feature-id') ?? null,
+    };
+  }, thirdCityName);
+  expect(findResult.ok).toBe(true);
+  expect(findResult.selectedText.toLowerCase()).toContain(thirdCityName.toLowerCase());
+  expect(findResult.matchedId).toBe(thirdCityId);
+  await expect(thirdCity).toBeFocused();
   await expect(page.getByTestId('inspector-settlement')).toContainText(thirdCityName, {
     timeout: 10_000,
   });
@@ -281,7 +441,19 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
     Math.hypot(centerAfterThird.lon - centerAfterSecond.lon, centerAfterThird.lat - centerAfterSecond.lat),
   ).toBeGreaterThan(0.05);
 
-  await verifyStreetZoomAndKeyboardNav(page, canvas, navInsideCanvas, thirdCity);
+  await verifyStreetZoomAndKeyboardNav(page, canvas, navInsideCanvas, thirdCity, secondCityName);
+
+  // Verify P2 heading hierarchy and Style & Overlays Escape dismissal
+  const toggleStyleBtn = page.getByTestId('toggle-style-panel');
+  await toggleStyleBtn.click();
+  await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('heading', { level: 2, name: 'Style & Overlays' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Atlas' })).toBeVisible();
+  await expect(page.locator('aside[data-testid="feature-inspector"] h2')).toHaveCount(1);
+  await page.getByTestId('style-option-clean-atlas').focus();
+  await page.keyboard.press('Escape');
+  await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggleStyleBtn).toBeFocused();
 
   const telemetry = await page.evaluate(
     () =>
@@ -399,16 +571,17 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
     Math.hypot(centerAfterSecond.lon - centerAfterFirst.lon, centerAfterSecond.lat - centerAfterFirst.lat),
   ).toBeGreaterThan(0.05);
 
-  // Simulate Find-in-Page (Ctrl+F) selecting text inside the third city button -> auto-centers it
+  // Simulate Find-in-Page (Ctrl+F) selecting text inside the third city button -> auto-centers and moves focus to it
   const thirdCity = cityButtons.nth(2);
   const thirdCityName = ((await thirdCity.textContent()) ?? '').trim();
   await simulateFindInPageSelection(thirdCity);
+  await expect(thirdCity).toBeFocused();
   await expect(focusBadge).toContainText(thirdCityName);
   await expect(page.getByTestId('inspector-settlement')).toContainText(thirdCityName, {
     timeout: 10_000,
   });
 
-  await verifyStreetZoomAndKeyboardNav(page, canvas, nav, thirdCity);
+  await verifyStreetZoomAndKeyboardNav(page, canvas, nav, thirdCity, secondCityName);
 
   expect(pageErrors).toEqual([]);
 });

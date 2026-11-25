@@ -152,6 +152,7 @@ export function buildRealmA11yGroups(
   summary: WorldSummary | null,
   cityA11yBySettlement: ReadonlyMap<number, CityA11yCacheEntry>,
   zoom: number,
+  activeStreetSettlementId: number | null = null,
 ): RealmA11yGroup[] {
   if (!summary) return [];
 
@@ -187,7 +188,10 @@ export function buildRealmA11yGroups(
       description,
     };
 
-    const cached = includeStreet ? cityA11yBySettlement.get(s.id) : undefined;
+    const allowSettlementStreet =
+      includeStreet &&
+      (activeStreetSettlementId == null || s.id === activeStreetSettlementId);
+    const cached = allowSettlementStreet ? cityA11yBySettlement.get(s.id) : undefined;
     const list = citiesByPolity.get(pid) ?? [];
     list.push({
       feature: cityFeature,
@@ -278,6 +282,90 @@ export function indexA11yFeatures(groups: readonly RealmA11yGroup[]): Map<string
     }
   }
   return map;
+}
+
+function featurePriorityRank(feature: MapA11yFeature): number {
+  switch (feature.kind) {
+    case 'city':
+      if (feature.tierLabel === 'Capital') return 0;
+      if (feature.tierLabel === 'Provincial') return 2;
+      if (feature.tierLabel === 'Municipal') return 3;
+      return 4;
+    case 'realm':
+      return 1;
+    case 'ward':
+      return 5;
+    case 'landmark':
+      return 6;
+  }
+}
+
+function featureScaleMagnitude(feature: MapA11yFeature): number {
+  if (feature.kind === 'city') return feature.population;
+  if (feature.kind === 'realm') return feature.settlementCount;
+  return 0;
+}
+
+/**
+ * Case-insensitive search across accessibility features in `groups`.
+ * Ranks exact matches first, then prefix matches, then substring matches,
+ * preferring realms and capitals on ties and capping results to `limit`.
+ */
+export function searchA11yFeatures(
+  groups: readonly RealmA11yGroup[],
+  query: string,
+  limit = 12,
+): MapA11yFeature[] {
+  if (limit <= 0) return [];
+  const q = query.trim().toLowerCase();
+
+  interface ScoredFeature {
+    feature: MapA11yFeature;
+    matchRank: number;
+    priorityRank: number;
+    magnitude: number;
+  }
+
+  const scored: ScoredFeature[] = [];
+  const pushFeature = (feature: MapA11yFeature) => {
+    const nameLower = feature.name.toLowerCase();
+    let matchRank = 0;
+    if (q.length > 0) {
+      if (nameLower === q) {
+        matchRank = 0;
+      } else if (nameLower.startsWith(q)) {
+        matchRank = 1;
+      } else if (nameLower.includes(q)) {
+        matchRank = 2;
+      } else {
+        return;
+      }
+    }
+    scored.push({
+      feature,
+      matchRank,
+      priorityRank: featurePriorityRank(feature),
+      magnitude: featureScaleMagnitude(feature),
+    });
+  };
+
+  for (const group of groups) {
+    if (group.realm) pushFeature(group.realm);
+    for (const city of group.cities) {
+      pushFeature(city.feature);
+      for (const ward of city.wards) pushFeature(ward);
+      for (const lm of city.landmarks) pushFeature(lm);
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (a.matchRank !== b.matchRank) return a.matchRank - b.matchRank;
+    if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank;
+    if (b.magnitude !== a.magnitude) return b.magnitude - a.magnitude;
+    return a.feature.name.localeCompare(b.feature.name);
+  });
+
+  return scored.slice(0, limit).map((item) => item.feature);
 }
 
 /** Computes screen-space translation centering an element border box on (screenX, screenY). */

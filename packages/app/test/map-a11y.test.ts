@@ -5,6 +5,7 @@ import {
   buildRealmA11yGroups,
   computeScreenSpaceCanvasTransform,
   indexA11yFeatures,
+  searchA11yFeatures,
   STREET_A11Y_MIN_ZOOM,
 } from '../src/lib/map-a11y/model.js';
 
@@ -137,6 +138,144 @@ describe('buildRealmA11yGroups', () => {
     expect(byId.get(street[0]!.cities[0]!.feature.id)?.kind).toBe('city');
     expect(byId.get(street[0]!.cities[0]!.wards[0]!.id)?.kind).toBe('ward');
     expect(byId.get(street[0]!.cities[0]!.landmarks[0]!.id)?.kind).toBe('landmark');
+  });
+
+  it('scopes street-level wards and landmarks to activeStreetSettlementId when provided', () => {
+    const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
+      [
+        10,
+        {
+          wards: [{ id: 'w10', name: 'Frost Gate', landUse: 'civic', lon: -4.01, lat: 51.01 }],
+          landmarks: [],
+        },
+      ],
+      [
+        20,
+        {
+          wards: [{ id: 'w20', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          landmarks: [
+            {
+              institutionId: 'i20',
+              localizedLabel: 'Grand Lighthouse',
+              kind: 'harbor',
+              scale: 'monumental',
+              lon: 8.02,
+              lat: 35.02,
+            },
+          ],
+        },
+      ],
+    ]);
+
+    const scoped = buildRealmA11yGroups(makeSummary(), details, STREET_A11Y_MIN_ZOOM, 20);
+    // Sunreach -> Solara (id 20) gets street details
+    expect(scoped[0]!.cities[0]!.wards).toHaveLength(1);
+    expect(scoped[0]!.cities[0]!.landmarks).toHaveLength(1);
+    // Northmark -> Frosthold (id 10) is suppressed while settlement 20 is active
+    expect(scoped[1]!.cities[0]!.wards).toEqual([]);
+    expect(scoped[1]!.cities[0]!.landmarks).toEqual([]);
+
+    // Below street zoom, even an activeStreetSettlementId does not attach street features
+    const macroScoped = buildRealmA11yGroups(
+      makeSummary(),
+      details,
+      STREET_A11Y_MIN_ZOOM - 0.5,
+      20,
+    );
+    expect(macroScoped[0]!.cities[0]!.wards).toEqual([]);
+    expect(macroScoped[0]!.cities[0]!.landmarks).toEqual([]);
+
+    // When activeStreetSettlementId is null, all cached cities at street zoom get street features
+    const unscoped = buildRealmA11yGroups(makeSummary(), details, STREET_A11Y_MIN_ZOOM, null);
+    expect(unscoped[0]!.cities[0]!.wards).toHaveLength(1);
+    expect(unscoped[1]!.cities[0]!.wards).toHaveLength(1);
+  });
+});
+
+describe('searchA11yFeatures', () => {
+  it('matches case-insensitively, ranks exact then prefix before substring, prefers capitals/realms on ties, and caps to limit', () => {
+    const summary = makeSummary();
+    summary.polities.push({
+      id: 3,
+      name: 'Sunspire Marches',
+      colorHex: '#cc9944',
+      capitalSettlementId: 31,
+    } as never);
+    summary.settlements.push(
+      {
+        id: 31,
+        name: 'Sundown',
+        polityId: 3,
+        administrativeTier: 'capital',
+        population: 25000,
+        lon: 1,
+        lat: 30,
+      } as never,
+      {
+        id: 32,
+        name: 'New Sunhaven',
+        polityId: 3,
+        administrativeTier: 'municipal',
+        population: 80000,
+        lon: 2,
+        lat: 31,
+      } as never,
+      {
+        id: 33,
+        name: 'Sunlit Hamlet',
+        polityId: 3,
+        administrativeTier: 'none',
+        population: 500,
+        lon: 3,
+        lat: 32,
+      } as never,
+    );
+    const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
+      [
+        20,
+        {
+          wards: [{ id: 'w1', name: 'Sun Market', landUse: 'commercial', lon: 8.01, lat: 35.01 }],
+          landmarks: [
+            {
+              institutionId: 'i1',
+              localizedLabel: 'Sun Temple',
+              kind: 'temple',
+              scale: 'major',
+              lon: 8.02,
+              lat: 35.02,
+            },
+          ],
+        },
+      ],
+    ]);
+
+    const groups = buildRealmA11yGroups(summary, details, STREET_A11Y_MIN_ZOOM, 20);
+
+    // Empty query returns top features capped to limit, preferring realms and capitals
+    const initial = searchA11yFeatures(groups, '', 4);
+    expect(initial).toHaveLength(4);
+    expect(initial.every((f) => f.kind === 'realm' || f.kind === 'city')).toBe(true);
+
+    // Exact match ranks first; prefix matches rank before substring ("New Sunhaven"),
+    // and capitals/realms rank above minor settlements and wards/landmarks on prefix ties.
+    const sunResults = searchA11yFeatures(groups, '  SUN ');
+    expect(sunResults.map((f) => f.name)).toEqual([
+      'Sundown',
+      'Sunspire Marches',
+      'Sunreach',
+      'Sunlit Hamlet',
+      'Sun Market',
+      'Sun Temple',
+      'New Sunhaven',
+    ]);
+
+    const exactSolara = searchA11yFeatures(groups, 'solara');
+    expect(exactSolara.map((f) => f.name)).toEqual(['Solara']);
+
+    const capped = searchA11yFeatures(groups, 'sun', 3);
+    expect(capped).toHaveLength(3);
+
+    expect(searchA11yFeatures(groups, 'nonexistent-xyz')).toEqual([]);
   });
 });
 

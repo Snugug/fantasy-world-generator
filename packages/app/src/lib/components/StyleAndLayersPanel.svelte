@@ -44,13 +44,25 @@
       (v) => (showContent = v),
     );
   }
+
+  function onShellKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && store.layersExpanded) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleStylePanel();
+      toggleBtnEl?.focus();
+    }
+  }
 </script>
 
+<!-- Handles Escape dismissal for interactive controls inside this panel. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
   bind:this={shellEl}
   class="style-shell"
   class:collapsed={!showContent}
   aria-label="Style & Overlays"
+  onkeydown={onShellKeyDown}
 >
   <div bind:this={surfaceEl} class="panel-surface studio-panel" aria-hidden="true"></div>
 
@@ -100,9 +112,9 @@
 
     <div class="panel-bar">
       {#if showContent}
-        <span bind:this={titleEl} id="style-panel-heading" class="panel-title">
+        <h2 bind:this={titleEl} id="style-panel-heading" class="panel-title">
           Style &amp; Overlays
-        </span>
+        </h2>
       {/if}
       <button
         bind:this={toggleBtnEl}
@@ -220,6 +232,7 @@
   }
 
   .panel-title {
+    margin: 0;
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 500;

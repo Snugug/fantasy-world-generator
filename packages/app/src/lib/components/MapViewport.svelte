@@ -11,9 +11,11 @@
     computeScreenSpaceCanvasTransform,
     indexA11yFeatures,
     STREET_A11Y_MIN_ZOOM,
+    type MapA11yFeature,
   } from '../map-a11y/model.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import MapA11yContent from './MapA11yContent.svelte';
+  import MapLocationFinder from './MapLocationFinder.svelte';
 
   type FallbackComponent = typeof import('./MapA11yFallbackOverlay.svelte').default;
 
@@ -24,6 +26,12 @@
   let FallbackOverlay: FallbackComponent | null = $state(null);
   let focusBadgeEl: HTMLElement | null = $state(null);
   let navEl: HTMLElement | null = $state(null);
+  let hudEl: HTMLElement | null = $state(null);
+  let finderOpen = $state(false);
+  let finderReturnFocusEl: HTMLElement | null = null;
+  let lastMatchedSelectionKey = '';
+  let suppressNextFocusAnnounceId: string | null = null;
+  let suppressNextFocusFromSelectionId: string | null = null;
   let focusBadgeDirty = false;
   let prevFocusBadgeEl: HTMLElement | null = null;
 
@@ -46,7 +54,11 @@
       store.summary,
       store.getCityA11yMap(),
       streetA11yEnabled ? STREET_A11Y_MIN_ZOOM : 0,
+      store.activeStreetSettlementId,
     ),
+  );
+  const canStepBack = $derived(
+    store.viewReturnStack.length > 0 || store.activeStreetSettlementId !== null,
   );
   const featureById = $derived(indexA11yFeatures(a11yGroups));
   const focusedScreenPos = $derived.by((): [number, number] | null => {
@@ -213,19 +225,136 @@
     syncDrawableGeometries(canvasEl as HtmlInCanvasElement, r);
   }
 
+  function findFeatureButton(featureId: string | null): HTMLElement | null {
+    if (!navEl || !featureId) return null;
+    for (const el of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
+      if (el.dataset.mapFeatureId === featureId) return el;
+    }
+    return null;
+  }
+
+  function onFocusFeature(feature: MapA11yFeature) {
+    if (store.consumeSuppressFocusCenter(feature.id)) {
+      store.focusedFeature = feature;
+      schedulePaint();
+      return;
+    }
+    if (suppressNextFocusFromSelectionId === feature.id) {
+      suppressNextFocusFromSelectionId = null;
+      return;
+    }
+    if (suppressNextFocusAnnounceId === feature.id) {
+      suppressNextFocusAnnounceId = null;
+      store.focusMapFeature(feature, { announce: false });
+      return;
+    }
+    store.focusMapFeature(feature);
+  }
+
+  function focusRestoredTarget(featureId: string | null) {
+    const btn = findFeatureButton(featureId);
+    if (btn) {
+      if (document.activeElement === btn) {
+        store.consumeSuppressFocusCenter(featureId!);
+        const feature = featureById.get(featureId!);
+        if (feature) store.focusedFeature = feature;
+        schedulePaint();
+      } else {
+        btn.focus({ preventScroll: true });
+        store.consumeSuppressFocusCenter('');
+      }
+    } else {
+      store.consumeSuppressFocusCenter('');
+      canvasEl?.focus({ preventScroll: true });
+    }
+  }
+
+  function handleStepBack() {
+    lastMatchedSelectionKey = '';
+    const res = store.stepBackFromMapView();
+    if (res) {
+      focusRestoredTarget(res.focusFeatureId);
+    }
+  }
+
+  function openFinder() {
+    finderReturnFocusEl =
+      document.activeElement instanceof HTMLElement ? document.activeElement : canvasEl;
+    finderOpen = true;
+  }
+
+  function closeFinder(restoreFocus = true) {
+    finderOpen = false;
+    if (restoreFocus) {
+      const target =
+        finderReturnFocusEl && finderReturnFocusEl.isConnected ? finderReturnFocusEl : canvasEl;
+      finderReturnFocusEl = null;
+      target?.focus({ preventScroll: true });
+    } else {
+      finderReturnFocusEl = null;
+    }
+  }
+
+  function onFinderSelect(feature: MapA11yFeature) {
+    closeFinder(false);
+    lastMatchedSelectionKey = '';
+    const btn = findFeatureButton(feature.id);
+    if (btn) {
+      if (document.activeElement === btn) {
+        store.focusMapFeature(feature);
+      } else {
+        btn.focus({ preventScroll: true });
+      }
+    } else {
+      store.focusMapFeature(feature);
+      canvasEl?.focus({ preventScroll: true });
+    }
+  }
+
   function onSelectionChange() {
     if (!navEl) return;
     const sel = document.getSelection();
     const node = sel?.anchorNode;
-    if (!node) return;
+    if (!node) {
+      lastMatchedSelectionKey = '';
+      return;
+    }
     const el = node instanceof Element ? node : node.parentElement;
     const btn = el?.closest?.('[data-map-feature-id]') as HTMLElement | null;
-    if (!btn || !navEl.contains(btn)) return;
+    if (!btn || !navEl.contains(btn)) {
+      lastMatchedSelectionKey = '';
+      return;
+    }
     const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
-    if (feature && store.focusedFeature?.id !== feature.id) {
-      store.focusMapFeature(feature);
+    if (!feature) return;
+    const selKey = `${feature.id}|${sel.toString()}|${sel.anchorOffset}|${sel.focusOffset}`;
+    if (selKey === lastMatchedSelectionKey) return;
+    lastMatchedSelectionKey = selKey;
+    store.focusMapFeature(feature);
+    if (document.activeElement !== btn) {
+      suppressNextFocusFromSelectionId = feature.id;
+      btn.focus({ preventScroll: true });
+      if (suppressNextFocusFromSelectionId === feature.id) {
+        suppressNextFocusFromSelectionId = null;
+      }
     }
   }
+
+  $effect(() => {
+    const pendingId = store.pendingFocusFeatureId;
+    void a11yGroups;
+    if (!pendingId || !navEl) return;
+    const btn = findFeatureButton(pendingId);
+    if (!btn) return;
+    store.consumePendingFocusFeatureId();
+    if (document.activeElement !== btn) {
+      suppressNextFocusAnnounceId = pendingId;
+      btn.focus({ preventScroll: true });
+      if (suppressNextFocusAnnounceId === pendingId) {
+        suppressNextFocusAnnounceId = null;
+      }
+    }
+  });
 
   $effect(() => {
     void store.focusedFeature;
@@ -343,39 +472,84 @@
     }
   }
 
-  function onCanvasKeyDown(e: KeyboardEvent) {
-    if (e.target !== canvasEl || e.metaKey || e.ctrlKey || e.altKey) return;
+  function onViewportKeyDown(e: KeyboardEvent) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable ||
+      target.closest('[data-testid="map-location-finder"]')
+    ) {
+      return;
+    }
+    const insideMap =
+      target === canvasEl ||
+      Boolean(navEl?.contains(target)) ||
+      Boolean(hudEl?.contains(target));
+    if (!insideMap) return;
+
     const step = e.shiftKey ? 320 : 120;
     switch (e.key) {
       case 'ArrowUp':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.panByKeyboard(0, step, 'north');
         break;
       case 'ArrowDown':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.panByKeyboard(0, -step, 'south');
         break;
       case 'ArrowLeft':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.panByKeyboard(step, 0, 'west');
         break;
       case 'ArrowRight':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.panByKeyboard(-step, 0, 'east');
         break;
       case '+':
       case '=':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.zoomByKeyboard(0.8);
         break;
       case '-':
       case '_':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.zoomByKeyboard(-0.8);
         break;
       case '0':
         e.preventDefault();
+        lastMatchedSelectionKey = '';
         store.resetViewByKeyboard();
+        if (
+          target !== canvasEl &&
+          navEl?.contains(target) &&
+          (target.dataset.mapFeatureKind === 'ward' ||
+            target.dataset.mapFeatureKind === 'landmark')
+        ) {
+          canvasEl?.focus({ preventScroll: true });
+        }
+        break;
+      case 'Escape': {
+        const res = store.stepBackFromMapView();
+        if (res) {
+          e.preventDefault();
+          lastMatchedSelectionKey = '';
+          focusRestoredTarget(res.focusFeatureId);
+        }
+        break;
+      }
+      case '/':
+        e.preventDefault();
+        openFinder();
         break;
     }
   }
@@ -435,6 +609,7 @@
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
       if (dx !== 0 || dy !== 0) {
+        lastMatchedSelectionKey = '';
         r.camera.panPixels(dx, dy);
         store.onCameraMoved();
         schedulePaint();
@@ -532,6 +707,7 @@
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const delta = -e.deltaY * 0.0022;
+    lastMatchedSelectionKey = '';
     r.camera.zoomAtScreenPoint(delta, sx, sy);
     store.onCameraMoved();
     const [lon, lat] = r.camera.screenToLonLat(sx, sy);
@@ -542,7 +718,9 @@
   }
 </script>
 
-<div class="map-viewport-shell">
+<!-- Delegates map keyboard shortcuts from child canvas, accessible feature buttons, and HUD controls. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="map-viewport-shell" onkeydown={onViewportKeyDown}>
   <a
     href="#studio-controls-start"
     class="map-skip-link visually-hidden"
@@ -568,7 +746,6 @@
     data-capital-screen-y={store.inspectableCapitalScreen
       ? store.inspectableCapitalScreen[1].toFixed(2)
       : undefined}
-    onkeydown={onCanvasKeyDown}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
@@ -581,7 +758,7 @@
         groups={a11yGroups}
         focusedFeature={store.focusedFeature}
         htmlInCanvas={true}
-        onFocusFeature={(f) => store.focusMapFeature(f)}
+        {onFocusFeature}
         onActivateFeature={(f) => store.activateMapFeature(f)}
         onBadgeElChange={(el) => (focusBadgeEl = el)}
         onNavElChange={(el) => (navEl = el)}
@@ -594,17 +771,106 @@
       groups={a11yGroups}
       focusedFeature={store.focusedFeature}
       {focusedScreenPos}
-      onFocusFeature={(f) => store.focusMapFeature(f)}
+      {onFocusFeature}
       onActivateFeature={(f) => store.activateMapFeature(f)}
       onNavElChange={(el) => (navEl = el)}
     />
   {/if}
 
+  <div
+    bind:this={hudEl}
+    class="map-nav-hud studio-panel"
+    data-testid="map-nav-hud"
+    role="group"
+    aria-label="Map navigation"
+  >
+    {#if canStepBack}
+      <button
+        type="button"
+        class="hud-btn hud-back-btn"
+        data-testid="map-back-button"
+        title="Return to previous map view (Escape)"
+        onclick={handleStepBack}
+      >
+        <span aria-hidden="true">←</span>
+        <span>Back</span>
+        <span class="hud-kbd">(Esc)</span>
+      </button>
+      <span class="hud-divider" aria-hidden="true"></span>
+    {/if}
+
+    <button
+      type="button"
+      class="hud-btn"
+      data-testid="map-find-button"
+      aria-expanded={finderOpen}
+      aria-controls={finderOpen ? 'map-location-finder-dialog' : undefined}
+      title="Find location (/)"
+      onclick={() => (finderOpen ? closeFinder(true) : openFinder())}
+    >
+      <span>Find</span>
+      <span class="hud-kbd">(/)</span>
+    </button>
+
+    <span class="hud-divider" aria-hidden="true"></span>
+
+    <button
+      type="button"
+      class="hud-btn hud-icon-btn"
+      data-testid="map-zoom-in"
+      aria-label="Zoom in (+)"
+      title="Zoom in (+)"
+      onclick={() => {
+        lastMatchedSelectionKey = '';
+        store.zoomByKeyboard(0.8);
+      }}
+    >
+      +
+    </button>
+
+    <button
+      type="button"
+      class="hud-btn hud-icon-btn"
+      data-testid="map-zoom-out"
+      aria-label="Zoom out (-)"
+      title="Zoom out (-)"
+      onclick={() => {
+        lastMatchedSelectionKey = '';
+        store.zoomByKeyboard(-0.8);
+      }}
+    >
+      −
+    </button>
+
+    <button
+      type="button"
+      class="hud-btn"
+      data-testid="map-reset-view"
+      aria-label="Reset map view (0)"
+      title="Reset view to full world (0)"
+      onclick={() => {
+        lastMatchedSelectionKey = '';
+        store.resetViewByKeyboard();
+      }}
+    >
+      Reset
+    </button>
+  </div>
+
+  {#if finderOpen}
+    <MapLocationFinder
+      groups={a11yGroups}
+      onPreviewFeature={(f) => store.focusMapFeature(f, { announce: false })}
+      onSelectFeature={onFinderSelect}
+      onClose={() => closeFinder(true)}
+    />
+  {/if}
+
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, or Tab to navigate realms and cities.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, slash to find a location, Escape to zoom back out, or Tab to navigate realms and cities.
   </p>
   <div
-    class="visually-hidden"
+    class="visually-hidden map-live-region"
     role="status"
     aria-live="polite"
     aria-atomic="true"
@@ -633,6 +899,76 @@
   .map-canvas:focus-visible {
     outline: 2px solid var(--accent-brass);
     outline-offset: -3px;
+  }
+
+  .map-live-region,
+  #map-keyboard-help {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .map-nav-hud {
+    position: absolute;
+    top: 0.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 22;
+    max-width: calc(100% - 7rem);
+    padding: 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    pointer-events: auto;
+    border-color: var(--border-strong);
+  }
+
+  .hud-btn {
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    padding: 0.25rem 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    background: transparent;
+    color: var(--text-primary);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .hud-btn:hover {
+    background: var(--panel-elevated);
+    border-color: var(--border-strong);
+    color: var(--accent-brass);
+  }
+
+  .hud-back-btn {
+    color: var(--accent-brass);
+  }
+
+  .hud-icon-btn {
+    padding: 0.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+
+  .hud-kbd {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+
+  .hud-divider {
+    width: 0;
+    height: 1rem;
+    border-left: 1px solid var(--border-subtle);
   }
 
   .map-skip-link:focus,
