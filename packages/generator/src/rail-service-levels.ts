@@ -8,6 +8,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { BULK_EXPORT_GOODS } from './bulk-exporters.js';
+import { addThroughPortions, deriveExpresses, foldShortWorkings } from './rail-service-patterns.js';
 import { haversineMeters } from './det-geo.js';
 import { detExp, detLog } from './det-math.js';
 
@@ -105,10 +106,29 @@ export function serviceLevelContext(state: WorldState, railRoutes?: readonly Rou
   return ctx;
 }
 
-/** Km from the service's first station to each of its stations, along its routes. */
-function kmAlong(service: Pick<RailService, 'stationIds' | 'routeIds'>, ctx: ServiceLevelContext): number[] {
+/**
+ * Km from the service's first station to each of its stations (its calls), along its routes. An
+ * all-stations service has one route between each two calls; an express runs over several, through
+ * the stations it passes.
+ */
+export function kmAlong(service: Pick<RailService, 'stationIds' | 'routeIds'>, ctx: ServiceLevelContext): number[] {
+  const n = service.stationIds.length;
+  if (service.routeIds.length === n - 1) {
+    const at = [0];
+    for (let i = 1; i < n; i++) at.push(at[i - 1]! + (ctx.routeKm(service.routeIds[i - 1]!) ?? 0));
+    return at;
+  }
   const at = [0];
-  for (let i = 1; i < service.stationIds.length; i++) at.push(at[i - 1]! + (ctx.routeKm(service.routeIds[i - 1]!) ?? 0));
+  let km = 0;
+  let v = service.stationIds[0]!;
+  for (const id of service.routeIds) {
+    if (at.length >= n) break;
+    const ends = ctx.routeEnds(id);
+    km += ctx.routeKm(id) ?? 0;
+    if (ends) v = ends[0] === v ? ends[1] : ends[0];
+    if (v === service.stationIds[at.length]) at.push(km);
+  }
+  while (at.length < n) at.push(km);
   return at;
 }
 
@@ -141,6 +161,8 @@ export function busiestSectionPassengers(
   state: WorldState,
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
   ctx: ServiceLevelContext = serviceLevelContext(state),
+  /** Share of the trips between calls i and j (indices, i < j) this service carries; all of them when absent. */
+  pairShare?: (i: number, j: number) => number,
 ): number {
   const n = service.stationIds.length;
   if (n < 2) return 0;
@@ -150,7 +172,7 @@ export function busiestSectionPassengers(
   const diff = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
-      const t = gravityTripsPerDay(pop[i]!, pop[j]!, at[j]! - at[i]!, params);
+      const t = gravityTripsPerDay(pop[i]!, pop[j]!, at[j]! - at[i]!, params) * (pairShare ? pairShare(i, j) : 1);
       diff[i]! += t;
       diff[j]! -= t;
     }
@@ -165,18 +187,79 @@ export function busiestSectionPassengers(
 }
 
 /**
- * Passenger trains a day each way: ceil(busiest section's passengers / passengers a train), raised
- * to the floor (main or branch, `isMainLine`) and held to `maxPassengerTrains`.
+ * Passenger trains a day each way.
+ *
+ * All-stations service: ceil(busiest section's passengers / passengers a train), raised to the floor
+ * (main or branch, `isMainLine`, and never under the 1844 Act's `minStoppingTrains`) and held to
+ * `maxPassengerTrains`. Trips between two of its stations that an express among `services` calls at
+ * both of, over the same track, ride the express at `expressDemandShare` (rule 2 of
+ * rail-service-patterns.ts), so only the rest load the all-stations trains. A line runs at least the
+ * trains each of its short workings would (rule 1: their trains are trains of the line).
+ *
+ * Express: `expressTrainsPerDay`.
+ *
+ * `services` are the world's services (the expresses are read from them); the world's own by default.
  */
 export function passengerTrainsPerDay(
+  service: Pick<RailService, 'stationIds' | 'routeIds' | 'pattern' | 'shortWorkings'>,
+  state: WorldState,
+  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+  ctx: ServiceLevelContext = serviceLevelContext(state),
+  services: readonly RailService[] = state.railServices ?? [],
+): number {
+  if (service.pattern === 'express') return expressTrainsPerDay(service, state, params, ctx);
+  const expresses = services.filter((sv) => sv.pattern === 'express');
+  const own = (sv: Pick<RailService, 'stationIds' | 'routeIds'>): number => {
+    const share = expresses.length > 0 ? expressRidersShare(sv, expresses, params) : undefined;
+    const demand = Math.ceil(busiestSectionPassengers(sv, state, params, ctx, share) / passengersPerTrain(params));
+    const floor = Math.max(params.minStoppingTrains, isMainLine(sv, state, ctx) ? params.minPassengerTrainsMain : params.minPassengerTrainsBranch);
+    return Math.min(params.maxPassengerTrains, Math.max(floor, demand));
+  };
+  let trains = own(service);
+  for (const sw of service.shortWorkings ?? []) trains = Math.max(trains, own(sw));
+  return trains;
+}
+
+/**
+ * Express trains a day each way (rule 2 of rail-service-patterns.ts): `expressDemandShare` of the
+ * trips among its calls, over its busiest section, in trains (ceil), at least 1 and at most
+ * `maxExpressTrains`.
+ */
+export function expressTrainsPerDay(
   service: Pick<RailService, 'stationIds' | 'routeIds'>,
   state: WorldState,
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
   ctx: ServiceLevelContext = serviceLevelContext(state),
 ): number {
-  const demand = Math.ceil(busiestSectionPassengers(service, state, params, ctx) / passengersPerTrain(params));
-  const floor = isMainLine(service, state, ctx) ? params.minPassengerTrainsMain : params.minPassengerTrainsBranch;
-  return Math.min(params.maxPassengerTrains, Math.max(floor, demand));
+  const riders = params.expressDemandShare * busiestSectionPassengers(service, state, params, ctx);
+  return Math.min(params.maxExpressTrains, Math.max(1, Math.ceil(riders / passengersPerTrain(params))));
+}
+
+/**
+ * For an all-stations service, the share of the trips between its stations i and j that its own
+ * trains carry: 1 - expressDemandShare where an express calls at both and runs over every stretch
+ * of the service between them (those riders take the express), 1 otherwise.
+ */
+function expressRidersShare(
+  service: Pick<RailService, 'stationIds' | 'routeIds'>,
+  expresses: readonly RailService[],
+  params: RailEraParams,
+): ((i: number, j: number) => number) | undefined {
+  const mine = expresses.filter((x) => service.routeIds.some((r) => x.routeIds.includes(r)));
+  if (mine.length === 0 || service.routeIds.length !== service.stationIds.length - 1) return undefined;
+  const covers = mine.map((x) => ({ calls: new Set(x.stationIds), routes: new Set(x.routeIds) }));
+  const rest = 1 - params.expressDemandShare;
+  return (i, j) => {
+    const a = service.stationIds[i]!;
+    const b = service.stationIds[j]!;
+    for (const c of covers) {
+      if (!c.calls.has(a) || !c.calls.has(b)) continue;
+      let all = true;
+      for (let k = i; k < j && all; k++) all = c.routes.has(service.routeIds[k]!);
+      if (all) return rest;
+    }
+    return 1;
+  };
 }
 
 /**
@@ -255,14 +338,22 @@ export function busiestSectionGoodsTonnes(
   return max / DAYS_PER_YEAR;
 }
 
-/** Goods trains a day each way: ceil(busiest section's tonnes a day / a goods train's load), at least the pick-up goods. */
+/**
+ * Goods trains a day each way: ceil(busiest section's tonnes a day / a goods train's load), at least
+ * the pick-up goods; at least what each of its short workings would run (rule 1 of
+ * rail-service-patterns.ts).
+ */
 export function goodsTrainsPerDay(
-  service: Pick<RailService, 'stationIds' | 'routeIds'>,
+  service: Pick<RailService, 'stationIds' | 'routeIds' | 'shortWorkings'>,
   state: WorldState,
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
   ctx: ServiceLevelContext = serviceLevelContext(state),
 ): number {
-  return Math.max(params.minGoodsTrains, Math.ceil(busiestSectionGoodsTonnes(service, state, params, ctx) / params.goodsTonnesPerTrain));
+  const own = (sv: Pick<RailService, 'stationIds' | 'routeIds'>): number =>
+    Math.max(params.minGoodsTrains, Math.ceil(busiestSectionGoodsTonnes(sv, state, params, ctx) / params.goodsTonnesPerTrain));
+  let trains = own(service);
+  for (const sw of service.shortWorkings ?? []) trains = Math.max(trains, own(sw));
+  return trains;
 }
 
 /** Bulk goods tonnes a year a settlement has to spare (BULK_EXPORT_GOODS). */
@@ -303,6 +394,8 @@ export function deriveGoodsServices(
   // ---- Pick-up goods.
   const claimed = new Set<number>();
   for (const sv of passenger) {
+    // Along the all-stations services (an express runs over their track, calling at few of its stations).
+    if (sv.pattern === 'express') continue;
     let stations: number[] = [];
     let routes: number[] = [];
     const flush = (): void => {
@@ -410,8 +503,14 @@ function shortestByRail(
 }
 
 /**
- * The train services with their trains a day: the passenger services given theirs, and the goods
- * services over the same track (`deriveGoodsServices`) after them.
+ * The train services with their trains a day (rules in rail-service-patterns.ts):
+ *  1. the passenger lines read off the track, with lines that are a run of another's stations (or
+ *     that and one station beyond its end) folded into it as short workings;
+ *  2. expresses over them where the time saved and the demand are worth it;
+ *  3. trains a day for each (the all-stations trains less the riders who take the express);
+ *  4. through carriages recorded on branches;
+ *  5. the goods services over the same track (`deriveGoodsServices`), folded the same way.
+ * Ids: the passenger lines keep theirs, expresses follow, goods after them.
  */
 export function withServiceLevels(
   state: WorldState,
@@ -422,8 +521,21 @@ export function withServiceLevels(
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
 ): RailService[] {
   const ctx = serviceLevelContext(state, railRoutes, ports);
-  const out = passenger.map((sv) => ({ ...sv, kind: 'passenger' as const, trainsPerDay: passengerTrainsPerDay(sv, state, params, ctx) }));
-  return [...out, ...deriveGoodsServices(out, railRoutes, exporters, state, params, ctx)];
+  const stopping = foldShortWorkings(passenger.map((sv) => ({ ...sv, kind: 'passenger' as const, trainsPerDay: 0 })));
+  const expresses = deriveExpresses(stopping, railRoutes, state, params, ctx);
+  const out: RailService[] = [...stopping, ...expresses];
+  for (const sv of stopping) {
+    sv.trainsPerDay = passengerTrainsPerDay(sv, state, params, ctx, out);
+    for (const sw of sv.shortWorkings ?? []) sw.trainsPerDay = passengerTrainsPerDay(sw, state, params, ctx, out);
+  }
+  addThroughPortions(stopping, expresses, state, params, ctx);
+  const goods = foldShortWorkings(deriveGoodsServices(out, railRoutes, exporters, state, params, ctx));
+  for (const sv of goods) {
+    if (!sv.shortWorkings) continue;
+    for (const sw of sv.shortWorkings) sw.trainsPerDay = goodsTrainsPerDay(sw, state, params, ctx);
+    sv.trainsPerDay = goodsTrainsPerDay(sv, state, params, ctx);
+  }
+  return [...out, ...goods];
 }
 
 function powKm(km: number, gamma: number): number {

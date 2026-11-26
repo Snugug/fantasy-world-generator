@@ -1,3 +1,5 @@
+import type { RailService } from './world-state.js';
+
 /**
  * Train service levels and station layouts (owner, 2026-11-25: "a rail station and its surrounding
  * lines [should] look and feel realistic").
@@ -41,6 +43,20 @@ export interface RailEraParams {
   demandK: number;
   /** Distance exponent of the gravity model. B: 1.44-1.94 fitted on modern rail (England & Wales, China); 1.7. */
   demandGamma: number;
+
+  // ---- Stopping patterns (generator rail-service-patterns.ts)
+  /** All-stations trains a day each way a line keeps at least, whatever expresses run. S: Railway Regulation Act 1844, one a day each way. */
+  minStoppingTrains: number;
+  /** Stations an express must pass without calling, at least, to be run. E. */
+  expressMinSkippedStations: number;
+  /** Minutes a stop costs a train beyond its dwell: braking in and getting away again. E (Victorian steam, ~40 mph line speed). */
+  stopPenaltyMinutes: number;
+  /** Minutes an express must save over the all-stations train, at least, to be run (skipped stops x (dwell + stop penalty)). E. */
+  expressMinMinutesSaved: number;
+  /** Share of the trips between an express's calling towns that ride the express. S: London & Birmingham 1838, 3 limited-stop trains of 8. */
+  expressDemandShare: number;
+  /** Most express trains a day each way on one express service. S: 16-29 expresses a day each way on the Anglo-Scottish routes, 1888. */
+  maxExpressTrains: number;
 
   // ---- Goods service
   /** Tonnes one goods train carries. S: 116 t, Stockton & Darlington 1838; up to ~245 t by 1900 (B: US early 1900s). */
@@ -101,6 +117,12 @@ export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   maxPassengerTrains: 30,
   demandK: 0, // set by the service-level calculation's calibration (rail-service-levels.ts)
   demandGamma: 1.7,
+  minStoppingTrains: 1,
+  expressMinSkippedStations: 3,
+  stopPenaltyMinutes: 3,
+  expressMinMinutesSaved: 15,
+  expressDemandShare: 0.375,
+  maxExpressTrains: 29,
   goodsTonnesPerTrain: 180,
   minGoodsTrains: 1,
   goodsPathWeight: 2,
@@ -135,8 +157,37 @@ export interface StationCall {
   trainsPerDay: number;
   /** Ends of the station the service's trains come in and go out by: ['a','b'] runs through, ['a'] turns back at the a end. */
   ends: ReadonlyArray<'a' | 'b'>;
-  /** Whether its trains stop here (a goods service through a station without a goods yard does not). */
+  /**
+   * Whether its trains stop here (a goods service through a station without a goods yard does not;
+   * an express does not at a station on its routes that is not one of its calls: `stationsAlongService`).
+   */
   stops: boolean;
+}
+
+/**
+ * The stations a service's trains run through, in order, and whether they stop at each: what a
+ * station's `StationCall.stops` is for a passenger service. An all-stations service stops at every
+ * station on its routes; an express (`pattern: 'express'`) stops at its `stationIds` only and passes
+ * the other stations its `routeIds` run through (stops: false). `routeEnds` gives a rail route's two
+ * stations. O(routes).
+ */
+export function stationsAlongService(
+  service: Pick<RailService, 'stationIds' | 'routeIds' | 'pattern'>,
+  routeEnds: (routeId: number) => readonly [number, number] | undefined,
+): Array<{ stationId: number; stops: boolean }> {
+  const first = service.stationIds[0];
+  if (first === undefined) return [];
+  const calls = new Set(service.stationIds);
+  const express = service.pattern === 'express';
+  const out = [{ stationId: first, stops: true }];
+  let at = first;
+  for (const id of service.routeIds) {
+    const ends = routeEnds(id);
+    if (!ends) break;
+    at = ends[0] === at ? ends[1] : ends[0];
+    out.push({ stationId: at, stops: !express || calls.has(at) });
+  }
+  return out;
 }
 
 /** What a station is built with, from the trains that use it. */

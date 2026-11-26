@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Route, WorldState } from '@fantasy-maps/core';
+import type { RailService, Route, WorldState } from '@fantasy-maps/core';
 import { deflectionDeg, railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
 
@@ -33,6 +33,9 @@ const JUNCTION_TURN_DEG = 90;
 const SIGHT_KM = 15;
 /** Owner, 2026-11-19: no one- or two-stop services. */
 const MIN_STATIONS = 4;
+
+/** The station two consecutive stretches of a service meet at. */
+const between = (a: Route, b: Route): number => ([a.fromSettlementId, a.toSettlementId].includes(b.fromSettlementId) ? b.fromSettlementId : b.toSettlementId);
 
 const nameOf = (w: WorldState, id: number): string => w.settlements.find((s) => s.id === id)?.name ?? String(id);
 
@@ -89,8 +92,12 @@ describe('rail services', () => {
     const w = railWorld(name);
     const passenger = (w.railServices ?? []).filter((s) => s.kind === 'passenger');
     const count = new Map<number, number>();
-    for (const s of passenger) for (const id of s.routeIds) count.set(id, (count.get(id) ?? 0) + 1);
-    const longAt = new Set(passenger.filter((s) => new Set(s.stationIds).size >= MIN_STATIONS).flatMap((s) => s.stationIds));
+    // A line's short workings are trains of the line (owner, 2026-11-25: folded into it, not drawn
+    // as lines of their own), so the stretches and stations they serve are the line's.
+    const lineRoutes = (s: RailService): number[] => [...new Set([s.routeIds, ...(s.shortWorkings ?? []).map((w) => w.routeIds)].flat())];
+    const lineStations = (s: RailService): number[] => [s.stationIds, ...(s.shortWorkings ?? []).map((w) => w.stationIds)].flat();
+    for (const s of passenger) for (const id of lineRoutes(s)) count.set(id, (count.get(id) ?? 0) + 1);
+    const longAt = new Set(passenger.filter((s) => new Set(lineStations(s)).size >= MIN_STATIONS).flatMap(lineStations));
     const bad = railOf(w)
       // A stretch both of whose stations a line of four stations or more serves may carry no line of
       // its own (a triangle's chord or other side; owner, 2026-11-19: no shuttle beside a line).
@@ -114,7 +121,7 @@ describe('rail services', () => {
     const next = new Map<string, Route>();
     for (const sv of passenger) {
       for (let k = 0; k + 1 < sv.routeIds.length; k++) {
-        const at = sv.stationIds[k + 1]!;
+        const at = between(routeById.get(sv.routeIds[k]!)!, routeById.get(sv.routeIds[k + 1]!)!);
         next.set(`${sv.routeIds[k]}@${at}`, routeById.get(sv.routeIds[k + 1]!)!);
         next.set(`${sv.routeIds[k + 1]}@${at}`, routeById.get(sv.routeIds[k]!)!);
       }
@@ -176,7 +183,8 @@ describe('rail services', () => {
       for (let k = 0; k + 1 < s.routeIds.length; k++) {
         const a = routeById.get(s.routeIds[k]!)!;
         const b = routeById.get(s.routeIds[k + 1]!)!;
-        const at = s.stationIds[k + 1]!;
+        // The station the two stretches meet at (an express passes some without calling).
+        const at = between(a, b);
         const line = s.stationIds.map((id) => nameOf(w, id)).join('–');
         const drawn = deflectionDeg(heading(w, a, at, 0.5), heading(w, b, at, 0.5));
         if (drawn > THROUGH_TURN_DEG) bad.push(`${nameOf(w, at)}: reverses (${drawn.toFixed(0)}° on the track) in ${line}`);
@@ -185,7 +193,8 @@ describe('rail services', () => {
         // Owner, 2026-11-19 (Kang to Abilley is one line, not two shuttles): a branch with no
         // straight way on runs as part of a line, turning at its own junction — within the first or
         // last three stations of the line, where a branch meets it.
-        const branchJunction = k + 1 < MIN_STATIONS - 1 || s.stationIds.length - 1 - (k + 1) < MIN_STATIONS - 1;
+        // (Counted in stretches along the line: an express's calls are fewer than its stations.)
+        const branchJunction = k + 1 < MIN_STATIONS - 1 || s.routeIds.length - (k + 1) < MIN_STATIONS - 1;
         if (n >= 3 && turn > JUNCTION_TURN_DEG && !branchJunction) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° at a junction in ${line}`);
       }
     }

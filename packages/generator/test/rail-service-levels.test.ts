@@ -93,8 +93,12 @@ describe('train services on the rail worlds', () => {
     const bad: string[] = [];
     for (const sv of w.railServices ?? []) {
       if (sv.kind !== 'passenger') continue;
-      const floor = isMainLine(sv, w) ? P.minPassengerTrainsMain : P.minPassengerTrainsBranch;
-      if (!(sv.trainsPerDay >= floor && sv.trainsPerDay <= P.maxPassengerTrains)) bad.push(`service ${sv.id}: ${sv.trainsPerDay} a day`);
+      // The floors are the all-stations line's (Brighton–Shoreham, the Dyke); an express (owner,
+      // 2026-11-25) runs at least one train a day and at most its own cap.
+      const express = sv.pattern === 'express';
+      const floor = express ? 1 : isMainLine(sv, w) ? P.minPassengerTrainsMain : P.minPassengerTrainsBranch;
+      const cap = express ? P.maxExpressTrains : P.maxPassengerTrains;
+      if (!(sv.trainsPerDay >= floor && sv.trainsPerDay <= cap)) bad.push(`service ${sv.id}: ${sv.trainsPerDay} a day`);
       if (sv.trainsPerDay !== passengerTrainsPerDay(sv, w)) bad.push(`service ${sv.id}: ${sv.trainsPerDay} a day, its stations give ${passengerTrainsPerDay(sv, w)}`);
     }
     expect(bad).toEqual([]);

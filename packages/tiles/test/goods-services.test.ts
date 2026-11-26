@@ -25,7 +25,10 @@ describe('goods train services', () => {
     for (const f of services) {
       const goods = goodsIds.has(Number(f.id));
       expect(f.properties?.goods === 1).toBe(goods);
-      expect(f.properties?.category).toBe(goods ? 9 : 8);
+      // An express (owner, 2026-11-25) is a passenger service drawn as its own class, category 10.
+      const express = world.railServices!.find((sv) => sv.id === Number(f.id))?.pattern === 'express';
+      expect(f.properties?.category).toBe(goods ? 9 : express ? 10 : 8);
+      expect(f.properties?.express === 1).toBe(!goods && express);
     }
   });
 

@@ -69,6 +69,8 @@ export interface HitTestResult {
   route: Route | null;
   /** For a railway: what the train services over it carry (passengers, goods), each kind once. */
   routeServiceKinds?: RailServiceKind[];
+  /** For a railway: whether an express (`pattern: 'express'`) runs over it. */
+  routeHasExpress?: boolean;
 }
 
 interface IndexedEntity<T> {
@@ -606,9 +608,14 @@ export class SpatialQueryEngine {
     }
 
     let routeServiceKinds: RailServiceKind[] | undefined;
+    let routeHasExpress = false;
     if (bestRoute?.medium === 'rail') {
       const kinds = new Set<RailServiceKind>();
-      for (const sv of this.state.railServices ?? []) if (sv.routeIds.includes(bestRoute.id)) kinds.add(sv.kind ?? 'passenger');
+      for (const sv of this.state.railServices ?? []) {
+        if (!sv.routeIds.includes(bestRoute.id)) continue;
+        kinds.add(sv.kind ?? 'passenger');
+        if (sv.pattern === 'express') routeHasExpress = true;
+      }
       routeServiceKinds = [...kinds].sort();
     }
 
@@ -639,6 +646,7 @@ export class SpatialQueryEngine {
       river: bestRiver,
       route: bestRoute,
       ...(routeServiceKinds ? { routeServiceKinds } : {}),
+      ...(routeHasExpress ? { routeHasExpress } : {}),
     };
   }
 }

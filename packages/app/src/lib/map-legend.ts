@@ -8,11 +8,11 @@ export type LegendSample =
   | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
   | {
       kind: 'line';
-      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'goods' | 'airship' | 'teleport';
+      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
       color: string;
       /** Casing, halo or fill beside the main colour, where the pattern has one. */
       accent?: string;
-      /** The casing round a train service's lane (`services`, `goods`). */
+      /** The casing round a train service's lane (`services`, `express`, `goods`). */
       casing?: string;
       widthPx?: number;
       /** Dash and gap in px, for `dashed`. */
@@ -121,6 +121,12 @@ export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): Legen
       label: 'Passenger trains',
       description: 'One colour for each train service; services sharing track run side by side.',
       sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)', casing: css(SERVICE_CASING) },
+    });
+    travel.push({
+      id: 'express-trains',
+      label: 'Express trains',
+      description: 'An express, calling only at the principal towns and junctions, drawn as a double line beside the all-stations trains on the same track.',
+      sample: { kind: 'line', pattern: 'express', color: 'rgb(217 28 28)', accent: css(SERVICE_CASING), casing: css(SERVICE_CASING) },
     });
     travel.push({
       id: 'goods-trains',

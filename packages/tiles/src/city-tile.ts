@@ -1137,7 +1137,16 @@ function railStationsOf(state: WorldState): RailStations {
       if (!nodes.has(r.toSettlementId)) nodes.set(r.toSettlementId, [c[c.length - 2]!, c[c.length - 1]!]);
     }
     const services = new Map<number, number[]>();
-    for (const sv of state.railServices ?? []) services.set(sv.id, sv.stationIds);
+    // Every station a service's drawn line runs through: its calls, the stations an express passes,
+    // and those of the short workings drawn as part of it.
+    for (const sv of state.railServices ?? []) {
+      const at = new Set(sv.stationIds);
+      for (const p of [sv, ...(sv.shortWorkings ?? [])]) {
+        for (const id of p.stationIds) at.add(id);
+        for (const id of p.routeIds) for (const v of rails.get(id) ?? []) at.add(v);
+      }
+      services.set(sv.id, [...at]);
+    }
     entry = { rails, services, nodes };
     railStationsByState.set(state, entry);
   }

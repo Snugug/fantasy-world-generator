@@ -65,6 +65,11 @@
       <line x1="1" y1={y} x2={W - 1} y2={y} stroke={sample.casing} stroke-width="4.2" stroke-linecap="round" />
       <line x1="1" y1={y} x2={W - 1} y2={y} stroke={colour} stroke-width="3" stroke-linecap="round" />
     {/each}
+  {:else if sample.pattern === 'express'}
+    <!-- A double line: two bands of the service's colour either side of a light rule, in a light casing. -->
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.casing} stroke-width="6" stroke-linecap="round" />
+    <line x1="1.5" y1={Y} x2={W - 1.5} y2={Y} stroke={sample.color} stroke-width="4.8" stroke-linecap="round" />
+    <line x1="1.5" y1={Y} x2={W - 1.5} y2={Y} stroke={sample.accent} stroke-width="1.2" />
   {:else if sample.pattern === 'goods'}
     <!-- A chain of wagons in the service's colour, light couplings between, in a dark casing. -->
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.casing} stroke-width="5" stroke-linecap="round" />

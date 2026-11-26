@@ -1403,14 +1403,19 @@ export function buildWorldGeoJsonSources(
   {
     // Passenger and goods services are both drawn (goods as a chain of wagons, category 9), over the same track.
     const services = state.railServices ?? [];
+    // A line's short workings are drawn as the line (rail-service-patterns.ts rule 1): where one runs
+    // a station beyond the line's end, the line is drawn on over that stretch in its own colour.
+    const pathsOf = (sv: RailService): Array<{ stationIds: number[]; routeIds: number[] }> => [sv, ...(sv.shortWorkings ?? [])];
     const byRoute = new Map<number, number[]>();
-    for (const sv of services) for (const id of sv.routeIds) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
+    for (const sv of services)
+      for (const id of new Set(pathsOf(sv).flatMap((p) => p.routeIds))) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
     const routeById = new Map(state.routes.map((r) => [r.id, r]));
     // Colours: services that share a station or a stretch never share a colour (greedy, most
     // entangled first), so every service can be followed through the ten-colour palette.
     const meets = new Map<number, Set<number>>(services.map((sv) => [sv.id, new Set<number>()]));
     const atStation = new Map<number, number[]>();
-    for (const sv of services) for (const st of sv.stationIds) (atStation.get(st) ?? atStation.set(st, []).get(st)!).push(sv.id);
+    for (const sv of services)
+      for (const st of new Set(pathsOf(sv).flatMap((p) => p.stationIds))) (atStation.get(st) ?? atStation.set(st, []).get(st)!).push(sv.id);
     for (const r of state.routes) {
       if (r.medium !== 'rail') continue;
       for (const st of [r.fromSettlementId, r.toSettlementId]) {
@@ -1441,11 +1446,16 @@ export function buildWorldGeoJsonSources(
     // chain of wagons, default-shaders.ts), and from the lines beside it by its colour.
     const isGoods = (sv: RailService): boolean => sv.kind === 'goods';
     const goodsIds = new Set(services.filter(isGoods).map((sv) => sv.id));
+    // Expresses (category 10, `express: 1`) are coloured after the all-stations lines, so adding
+    // one never recolours a line, and before goods.
+    const isExpress = (sv: RailService): boolean => sv.pattern === 'express';
+    const expressIds = new Set(services.filter(isExpress).map((sv) => sv.id));
+    const rank = (sv: RailService): number => (isGoods(sv) ? 2 : isExpress(sv) ? 1 : 0);
     // How entangled a service is: a passenger service counts only the passenger services it meets.
     const tangle = (sv: RailService): number =>
       isGoods(sv) ? meets.get(sv.id)!.size : [...meets.get(sv.id)!].filter((o) => !goodsIds.has(o)).length;
     const colourOrder = [...services].sort(
-      (x, y) => Number(isGoods(x)) - Number(isGoods(y)) || tangle(y) - tangle(x) || x.id - y.id,
+      (x, y) => rank(x) - rank(y) || tangle(y) - tangle(x) || x.id - y.id,
     );
     for (const sv of colourOrder) {
       const near = [...meets.get(sv.id)!].map((o) => colour.get(o)).filter((c): c is number => c !== undefined);
@@ -1470,10 +1480,10 @@ export function buildWorldGeoJsonSources(
     // through it run: stretches a service runs from one onto the next point the same way.
     const flip = new Map<number, boolean>();
     const links = new Map<number, Array<{ to: number; odd: boolean }>>();
-    for (const sv of services) {
-      for (let k = 0; k + 1 < sv.routeIds.length; k++) {
-        const a = routeById.get(sv.routeIds[k]!);
-        const b = routeById.get(sv.routeIds[k + 1]!);
+    for (const path of services.flatMap(pathsOf)) {
+      for (let k = 0; k + 1 < path.routeIds.length; k++) {
+        const a = routeById.get(path.routeIds[k]!);
+        const b = routeById.get(path.routeIds[k + 1]!);
         if (!a || !b) continue;
         const v = [a.fromSettlementId, a.toSettlementId].find((x) => x === b.fromSettlementId || x === b.toSettlementId);
         if (v === undefined) continue;
@@ -1578,14 +1588,18 @@ export function buildWorldGeoJsonSources(
     };
     const emit = (sv: number, slot: number, coords: Point2D[]): void => {
       if (coords.length < 2) return;
-      // Goods services are category 9 (drawn as a chain of wagons) and tagged `goods: 1`.
+      // Goods services are category 9 (drawn as a chain of wagons) and tagged `goods: 1`; expresses
+      // category 10 (a double line: two bands of the colour with a light rule between) with `express: 1`.
       const goods = goodsIds.has(sv);
+      const express = expressIds.has(sv);
       railServiceFeatures.push({
         type: 'Feature',
         id: sv,
         properties: goods
           ? { category: 9, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, goods: 1 }
-          : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv },
+          : express
+            ? { category: 10, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, express: 1 }
+            : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv },
         geometry: { type: 'LineString', coordinates: coords },
       });
     };
