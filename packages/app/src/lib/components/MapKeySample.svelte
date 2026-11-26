@@ -62,9 +62,14 @@
     {/each}
   {:else if sample.pattern === 'services'}
     {#each [[4.6, sample.color], [9.4, sample.accent]] as [y, colour] (y)}
-      <line x1="1" y1={y} x2={W - 1} y2={y} stroke="rgb(250 250 245)" stroke-width="4.2" stroke-linecap="round" />
+      <line x1="1" y1={y} x2={W - 1} y2={y} stroke={sample.casing} stroke-width="4.2" stroke-linecap="round" />
       <line x1="1" y1={y} x2={W - 1} y2={y} stroke={colour} stroke-width="3" stroke-linecap="round" />
     {/each}
+  {:else if sample.pattern === 'goods'}
+    <!-- A chain of wagons in the service's colour, light couplings between, in a dark casing. -->
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.casing} stroke-width="5" stroke-linecap="round" />
+    <line x1="1.5" y1={Y} x2={W - 1.5} y2={Y} stroke={sample.accent} stroke-width="3.4" />
+    <line x1="1.5" y1={Y} x2={W - 1.5} y2={Y} stroke={sample.color} stroke-width="3.4" stroke-dasharray="4.6 1.9" />
   {:else if sample.pattern === 'airship'}
     {#each [0, 24] as x0 (x0)}
       <line x1={x0 + 1.4} y1={Y} x2={x0 + 14.1} y2={Y} stroke={sample.accent} stroke-width="4.6" />
