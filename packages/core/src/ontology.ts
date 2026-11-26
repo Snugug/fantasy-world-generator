@@ -84,18 +84,70 @@ export interface Namebase {
 }
 
 export const RELIGION_FORMS = [
-  'polytheism',
-  'monotheism',
-  'dualism',
-  'pantheism',
-  'non-theism',
+  'pantheon',
+  'sovereign',
+  'animism',
+  'veneration',
+  'patron',
+  'discipline',
+  'communion',
+  'mystery',
 ] as const;
 
 export type ReligionForm = (typeof RELIGION_FORMS)[number];
 
+export const RELIGION_EXCLUSIVITIES = ['exclusive', 'pluralist', 'syncretic'] as const;
+export type ReligionExclusivity = (typeof RELIGION_EXCLUSIVITIES)[number];
+
+export const RELIGION_OUTREACHES = ['missionary', 'communal', 'insular'] as const;
+export type ReligionOutreach = (typeof RELIGION_OUTREACHES)[number];
+
+export const RELIGION_ORIGIN_KINDS = ['original', 'schism', 'syncretic'] as const;
+export type ReligionOriginKind = (typeof RELIGION_ORIGIN_KINDS)[number];
+
+export const SACRED_FIGURE_KINDS = [
+  'deity',
+  'patron',
+  'spirit',
+  'ancestor',
+  'master',
+  'chorus',
+  'covenant',
+] as const;
+
+export type SacredFigureKind = (typeof SACRED_FIGURE_KINDS)[number];
+
+/** 16 perceptually distinct cartographic faith colors shared across generator, renderer shader, and UI. */
+export const RELIGION_PALETTE = [
+  '#c85a4a',
+  '#3e7db0',
+  '#4e9a62',
+  '#d29433',
+  '#815cc2',
+  '#2c9f94',
+  '#c4598d',
+  '#7d9c44',
+  '#b86d3b',
+  '#4e67b8',
+  '#a5485b',
+  '#4a8c7a',
+  '#c2a43a',
+  '#6a55a8',
+  '#5d87a8',
+  '#8f6b54',
+] as const;
+
+export const RELIGION_PALETTE_RGB: readonly (readonly [number, number, number])[] =
+  RELIGION_PALETTE.map((hex) => [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ]);
+
 export interface Deity {
   id: string;
   name: string;
+  kind: SacredFigureKind;
   epithet?: string;
   sphere: string;
   rank: 'supreme' | 'lesser';
@@ -105,8 +157,15 @@ export interface Religion {
   id: number;
   name: string;
   form: ReligionForm;
+  exclusivity: ReligionExclusivity;
+  outreach: ReligionOutreach;
+  originKind: ReligionOriginKind;
+  parentReligionId?: number;
+  secondaryParentReligionId?: number;
   deities: Deity[];
+  tenets: string[];
   centerSettlementId: number;
+  holySiteSettlementIds: number[];
   originCultureId?: number;
   expansionism: number;
   colorHex: string;

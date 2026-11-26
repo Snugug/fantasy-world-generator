@@ -18,6 +18,8 @@ import {
   generateDeitySet,
   generateMarkovWord,
   generatePolityName,
+  generateReligionName,
+  generateReligionTenets,
   generateRiverName,
 } from '../src/naming.js';
 
@@ -253,46 +255,97 @@ describe('Markov Namebase Engine & Naming Generators (§10.4)', () => {
     }
   });
 
-  it('generates culturally matched deity sets across all 5 RELIGION_FORMS', () => {
+  it('generates culturally matched sacred figures across all 8 RELIGION_FORMS', () => {
     const base = getBuiltInNamebase('classical-greek');
 
-    const nonTheism = generateDeitySet(base, 'non-theism', createPrng(101));
-    expect(nonTheism).toEqual([]);
-
-    const mono = generateDeitySet(base, 'monotheism', createPrng(102));
-    expect(mono).toHaveLength(1);
-    expect(mono[0]!.rank).toBe('supreme');
-    expect(mono[0]!.name.length).toBeGreaterThanOrEqual(base.minLength);
-    expect(mono[0]!.name.length).toBeLessThanOrEqual(base.maxLength);
-
-    const pan = generateDeitySet(base, 'pantheism', createPrng(103));
-    expect(pan).toHaveLength(1);
-    expect(pan[0]!.rank).toBe('supreme');
-    expect(pan[0]!.name.length).toBeGreaterThanOrEqual(base.minLength);
-
-    const dual = generateDeitySet(base, 'dualism', createPrng(104));
-    expect(dual).toHaveLength(2);
-    expect(dual[0]!.rank).toBe('supreme');
-    expect(dual[1]!.rank).toBe('supreme');
-    expect(dual[0]!.name).not.toBe(dual[1]!.name);
-    expect(dual[0]!.sphere).not.toBe(dual[1]!.sphere);
-
-    const poly = generateDeitySet(base, 'polytheism', createPrng(105));
-    expect(poly.length).toBeGreaterThanOrEqual(4);
-    expect(poly.length).toBeLessThanOrEqual(6);
-    const supremes = poly.filter((d) => d.rank === 'supreme');
-    const lessers = poly.filter((d) => d.rank === 'lesser');
+    const pantheon = generateDeitySet(base, 'pantheon', createPrng(105));
+    expect(pantheon.length).toBeGreaterThanOrEqual(4);
+    expect(pantheon.length).toBeLessThanOrEqual(6);
+    expect(pantheon.every((d) => d.kind === 'deity')).toBe(true);
+    const supremes = pantheon.filter((d) => d.rank === 'supreme');
+    const lessers = pantheon.filter((d) => d.rank === 'lesser');
     expect(supremes).toHaveLength(1);
     expect(lessers.length).toBeGreaterThanOrEqual(3);
     expect(lessers.length).toBeLessThanOrEqual(5);
-
-    const spheres = new Set(poly.map((d) => d.sphere));
-    expect(spheres.size).toBe(poly.length);
+    const spheres = new Set(pantheon.map((d) => d.sphere));
+    expect(spheres.size).toBe(pantheon.length);
     for (const d of lessers) {
       expect(PANTHEON_SPHERES).toContain(d.sphere);
       expect(d.name.length).toBeGreaterThan(0);
-      expect(d.epithet).toBeDefined();
-      expect(d.epithet!.length).toBeGreaterThan(0);
+      expect(d.epithet?.length ?? 0).toBeGreaterThan(0);
     }
+
+    // sovereign produces either 1 singular supreme or 2 dual supreme deities across seeds
+    const sovereignSizes = new Set<number>();
+    for (let s = 1; s <= 25; s++) {
+      const set = generateDeitySet(base, 'sovereign', createPrng(1000 + s));
+      expect(set.every((d) => d.kind === 'deity' && d.rank === 'supreme')).toBe(true);
+      sovereignSizes.add(set.length);
+    }
+    expect(sovereignSizes.has(1)).toBe(true);
+    expect(sovereignSizes.has(2)).toBe(true);
+
+    const animism = generateDeitySet(base, 'animism', createPrng(103), { hasHarbor: true, hasRiver: true });
+    expect(animism.length).toBeGreaterThanOrEqual(3);
+    expect(animism.every((d) => d.kind === 'spirit')).toBe(true);
+
+    const veneration = generateDeitySet(base, 'veneration', createPrng(104));
+    expect(veneration.length).toBeGreaterThanOrEqual(3);
+    expect(veneration.every((d) => d.kind === 'ancestor')).toBe(true);
+
+    const patron = generateDeitySet(base, 'patron', createPrng(106), { hasHarbor: true });
+    expect(patron).toHaveLength(1);
+    expect(patron[0]!.kind).toBe('patron');
+    expect(patron[0]!.rank).toBe('supreme');
+
+    const discipline = generateDeitySet(base, 'discipline', createPrng(107));
+    expect(discipline.length).toBeGreaterThanOrEqual(1);
+    expect(discipline.every((d) => d.kind === 'master')).toBe(true);
+
+    const communion = generateDeitySet(base, 'communion', createPrng(108));
+    expect(communion.length).toBeGreaterThanOrEqual(2);
+    expect(communion.every((d) => d.kind === 'chorus')).toBe(true);
+
+    const mystery = generateDeitySet(base, 'mystery', createPrng(109));
+    expect(mystery).toHaveLength(1);
+    expect(mystery[0]!.kind).toBe('covenant');
+  });
+
+  it('generates distinct religion names and behavioral tenets for all 8 paradigms, schisms, and syncretics', () => {
+    const base = getBuiltInNamebase('sanskrit');
+    const rng = createPrng(8801);
+    const used = new Set<string>();
+
+    for (const form of RELIGION_FORMS) {
+      const deities = generateDeitySet(base, form, rng);
+      const name = generateReligionName(base, form, 'original', deities, rng, { hearthName: 'Kashi' }, used);
+      expect(name.length).toBeGreaterThan(3);
+      const tenets = generateReligionTenets(form, 'pluralist', 'communal', rng, { hasHarbor: true });
+      expect(tenets.length).toBeGreaterThanOrEqual(2);
+      expect(tenets.length).toBeLessThanOrEqual(3);
+      expect(new Set(tenets).size).toBe(tenets.length);
+    }
+
+    const schismName = generateReligionName(
+      base,
+      'sovereign',
+      'schism',
+      generateDeitySet(base, 'sovereign', rng),
+      rng,
+      { hearthName: 'Vardha', parentName: 'Faith of Suryan' },
+      used,
+    );
+    const syncreticName = generateReligionName(
+      base,
+      'pantheon',
+      'syncretic',
+      generateDeitySet(base, 'pantheon', rng),
+      rng,
+      { hearthName: 'Kashi', parentName: 'Rites of Indra', secondaryParentName: 'Way of Soma' },
+      used,
+    );
+    expect(schismName.length).toBeGreaterThan(3);
+    expect(syncreticName.length).toBeGreaterThan(3);
+    expect(used.size).toBe(RELIGION_FORMS.length + 2);
   });
 });

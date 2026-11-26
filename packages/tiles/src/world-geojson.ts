@@ -1,4 +1,11 @@
-import { deriveSeed, type GeoBounds, type RailService, type Route, type WorldState } from '@fantasy-maps/core';
+import {
+  RELIGION_PALETTE,
+  deriveSeed,
+  type GeoBounds,
+  type RailService,
+  type Route,
+  type WorldState,
+} from '@fantasy-maps/core';
 
 type Point2D = [number, number];
 
@@ -1809,3 +1816,81 @@ export function buildWorldGeoJsonSources(
 }
 
 export const buildWorldGeoJson = buildWorldGeoJsonSources;
+
+const RELIGION_SHARE_BUCKETS = [0, 0.25, 0.35, 0.45] as const;
+
+function quantizeSecondaryShareBucket(shareByte: number): number {
+  const share = shareByte / 255;
+  if (share < 0.2) return 0;
+  if (share < 0.3) return 1;
+  if (share < 0.4) return 2;
+  return 3;
+}
+
+/**
+ * Standalone on-demand GeoJSON builder for the Religions map overlay.
+ * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while the
+ * Religions layer is hidden.
+ *
+ * Feature properties encode:
+ * - `category`: primary religion palette index (`1..16`)
+ * - `scalarA`: secondary religion palette index (`1..16`, or `0` when monolithic / same color)
+ * - `scalarB`: quantized secondary share (`0`, `0.25`, `0.35`, `0.45`)
+ */
+export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  const { meta, cells, religions } = state;
+  if (religions.length === 0 || state.mesh.cellCount === 0) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const paletteLookup = new Map<string, number>();
+  for (let i = 0; i < RELIGION_PALETTE.length; i++) {
+    paletteLookup.set(RELIGION_PALETTE[i]!.toLowerCase(), i + 1);
+  }
+  const colorIdxByReligionId = new Map<number, number>();
+  for (const r of religions) {
+    const idx = paletteLookup.get(r.colorHex.toLowerCase()) ?? (((r.id - 1) % 16) + 1);
+    colorIdxByReligionId.set(r.id, idx);
+  }
+
+  const topo = buildVoronoiTopology(state);
+  const relGraph = extractSmoothedRegionGraph(
+    state,
+    topo,
+    (c) => {
+      if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) return 0;
+      const rid = cells.religionId[c]!;
+      if (rid <= 0) return 0;
+      const primaryIdx = colorIdxByReligionId.get(rid) ?? (((rid - 1) % 16) + 1);
+      const secRid = cells.secondaryReligionId[c]!;
+      const bucket = secRid > 0 ? quantizeSecondaryShareBucket(cells.secondaryReligionShare[c]!) : 0;
+      let secIdx = 0;
+      if (bucket > 0 && secRid > 0) {
+        const mapped = colorIdxByReligionId.get(secRid) ?? (((secRid - 1) % 16) + 1);
+        if (mapped !== primaryIdx) secIdx = mapped;
+      }
+      const effBucket = secIdx > 0 ? bucket : 0;
+      return (primaryIdx << 12) | (secIdx << 4) | effBucket;
+    },
+    deriveSeed(meta.worldSeed, 'tiles:religions'),
+  );
+
+  const features: GeoJSON.Feature[] = [];
+  const sortedRegs = Array.from(relGraph.polygonsByRegion.keys()).sort((a, b) => a - b);
+  for (const reg of sortedRegs) {
+    const primaryIdx = (reg >>> 12) & 0x1f;
+    const secIdx = (reg >>> 4) & 0xff;
+    const bucket = reg & 0x0f;
+    const secShare = RELIGION_SHARE_BUCKETS[bucket] ?? 0;
+    for (const polyRings of relGraph.polygonsByRegion.get(reg)!) {
+      features.push({
+        type: 'Feature',
+        id: features.length + 1,
+        properties: { category: primaryIdx, scalarA: secIdx, scalarB: secShare },
+        geometry: { type: 'Polygon', coordinates: polyRings },
+      });
+    }
+  }
+
+  return { type: 'FeatureCollection', features };
+}

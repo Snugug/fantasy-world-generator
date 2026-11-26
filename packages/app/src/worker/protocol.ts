@@ -5,6 +5,7 @@ import type {
   InstitutionKind,
   InstitutionScale,
   Polity,
+  Religion,
   Settlement,
   TileCoord,
   WardLandUse,
@@ -12,7 +13,7 @@ import type {
   WorldMeta,
 } from '@fantasy-maps/core';
 import type { GenerationStage } from '@fantasy-maps/generator';
-import type { CompiledTilePayload, HitTestResult, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type { CompiledTilePayload, HitTestResult, PolygonGpuBuffers, SdfGlyphAtlas } from '@fantasy-maps/tiles';
 
 export type LoadStage =
   | GenerationStage
@@ -69,7 +70,9 @@ export type WorkerRequest =
   | { type: 'invalidateRegion'; bounds: GeoBounds }
   | { type: 'invalidateSettlement'; settlementId: number; bounds?: GeoBounds }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
-  | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number };
+  | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
+  /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -101,6 +104,7 @@ export interface WorldSummary {
   polities: Polity[];
   polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
+  religions: Religion[];
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
@@ -127,6 +131,13 @@ export type WorkerResponse =
       payload: CompiledTilePayload;
       priority?: 'visible' | 'prefetch';
       fromCache?: boolean;
+    }
+  | {
+      type: 'tilePolygonPatch';
+      epoch: number;
+      coord: TileCoord;
+      source: 'religions';
+      buffer: PolygonGpuBuffers;
     }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | {

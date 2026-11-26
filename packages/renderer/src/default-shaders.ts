@@ -1,5 +1,13 @@
+import { RELIGION_PALETTE_RGB } from '@fantasy-maps/core';
 import { STATION_TRACKS_SHOWN_GLSL } from './city-shaders.js';
 import type { PrimitiveKind } from './style-spec.js';
+
+const RELIGION_COLOR_GLSL = RELIGION_PALETTE_RGB.map(
+  ([r, g, b], idx) =>
+    idx < RELIGION_PALETTE_RGB.length - 1
+      ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
+      : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
+).join('\n');
 
 export const TERRAIN_VERTEX_GLSL = `#version 300 es
 uniform sampler2D u_terrainTex;
@@ -223,11 +231,17 @@ precision highp float;
 uniform vec4 u_fillColor;
 uniform float u_useCategoryPalette;
 uniform float u_useBiomePalette;
+uniform float u_useReligionPalette;
 uniform float u_writeLandAux;
 uniform float u_clearLandAux;
 in vec4 v_meta;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
+
+vec3 religionColor(float rawIdx) {
+  int idx = int(mod(max(0.0, floor(rawIdx + 0.5) - 1.0), 16.0));
+${RELIGION_COLOR_GLSL}
+}
 
 vec3 polityColor(float rawIdx) {
   int idx = int(mod(floor(rawIdx + 0.5), 12.0));
@@ -265,9 +279,27 @@ vec3 biomeColor(float rawIdx) {
 }
 
 void main() {
-  vec3 rgb = u_useBiomePalette > 0.5
-    ? biomeColor(v_meta.y)
-    : (u_useCategoryPalette > 0.5 ? polityColor(v_meta.y) : u_fillColor.rgb);
+  vec3 rgb;
+  if (u_useReligionPalette > 0.5) {
+    vec3 primary = religionColor(v_meta.y);
+    if (v_meta.z > 0.5 && abs(v_meta.z - v_meta.y) > 0.5 && v_meta.w >= 0.20) {
+      vec3 secondary = religionColor(v_meta.z);
+      float period = 10.0 * max(u_pixelRatio, 1.0);
+      float band = fract((gl_FragCoord.x + gl_FragCoord.y) / period);
+      float w = clamp(v_meta.w, 0.20, 0.50);
+      float aa = 1.25 / period;
+      float stripe = smoothstep(0.0, aa, band) * (1.0 - smoothstep(w - aa, w + aa, band));
+      rgb = mix(primary, secondary, stripe);
+    } else {
+      rgb = primary;
+    }
+  } else if (u_useBiomePalette > 0.5) {
+    rgb = biomeColor(v_meta.y);
+  } else if (u_useCategoryPalette > 0.5) {
+    rgb = polityColor(v_meta.y);
+  } else {
+    rgb = u_fillColor.rgb;
+  }
   outColor = vec4(rgb, u_fillColor.a * u_layerOpacity);
   if (u_writeLandAux > 0.5) {
     outAux = vec4(0.5, 1.0, 0.0, 1.0);

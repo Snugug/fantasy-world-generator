@@ -113,6 +113,7 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
       h = fnv1aUpdate(h, Math.round(cells.elevationMeters[i]! * 10));
       h = fnv1aUpdate(h, cells.polityId[i]!);
       h = fnv1aUpdate(h, cells.cultureId[i]!);
+      h = fnv1aUpdate(h, cells.religionId[i]!);
       h = fnv1aUpdate(h, cells.biomeId[i]!);
       h = fnv1aUpdate(h, cells.pinnedMask[i]!);
     }

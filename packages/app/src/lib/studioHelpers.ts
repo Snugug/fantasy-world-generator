@@ -183,6 +183,7 @@ export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
 
 export type CartographicOverlayId =
   | 'polities'
+  | 'religions'
   | 'borders'
   | 'biomes'
   | 'terrain'
@@ -212,6 +213,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayPolities',
     testId: 'overlay-toggle-polities',
     layerIds: ['polities'],
+  },
+  {
+    id: 'religions',
+    label: 'Religions',
+    inputId: 'overlay-toggle-religions',
+    inputName: 'overlayReligions',
+    testId: 'overlay-toggle-religions',
+    layerIds: ['religions'],
   },
   {
     id: 'borders',

@@ -21,6 +21,12 @@ export type TileWorkerRequest =
       glyphAtlas: SdfGlyphAtlas;
       precomputedSources: WorldGeoJsonCollections;
       terrainSnapshot: TerrainCacheSnapshot;
+      religionsSource?: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setReligionsSource';
+      worldGen: number;
+      source: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'putCityGeometry';
@@ -88,9 +94,16 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
       pipeline = new TilePipeline(msg.state, msg.glyphAtlas, resolveSettlementGeometry, {
         precomputedSources: msg.precomputedSources,
         terrainSnapshot: msg.terrainSnapshot,
+        religionsSource: msg.religionsSource ?? null,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
+      return;
+    }
+
+    if (msg.type === 'setReligionsSource') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setReligionsSource(msg.source);
       return;
     }
 

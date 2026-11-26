@@ -6,10 +6,24 @@
 import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_STYLES,
+  PIN_BIOME,
+  PIN_CLIMATE,
+  PIN_CULTURE,
+  PIN_ELEVATION,
+  PIN_POLITY,
+  PIN_RELIGION,
+  RELIGION_EXCLUSIVITIES,
+  RELIGION_FORMS,
+  RELIGION_ORIGIN_KINDS,
+  RELIGION_OUTREACHES,
+  RELIGION_PALETTE,
+  RELIGION_PALETTE_RGB,
+  SACRED_FIGURE_KINDS,
   computeBoundsForAspect,
   computeSettlementTechLevel,
   computeWorldBounds,
   createDefaultGenerationParams,
+  createEmptyWorldCells,
   createWorldMeta,
   haversineMeters,
   lonLatToMercatorNormalized,
@@ -20,6 +34,7 @@ import {
   type GeoBounds,
   type InstitutionKind,
   type MapAspectId,
+  type Religion,
   type Settlement,
 } from '../src/index.js';
 
@@ -303,5 +318,89 @@ describe('institution names', () => {
     ['temple', 'major', 'Cathedral'],
   ] as const)('a medieval European %s of %s size is called a %s: sacred names grow with size', (kind, scale, label) => {
     expect(resolveInstitutionLabel(kind, 'medieval-european', scale)).toBe(label);
+  });
+});
+
+describe('religion ontology, palette, and cell arrays', () => {
+  it('defines the 8 fantasy paradigms, 3 behavioral levers, and 7 sacred figure kinds', () => {
+    expect(RELIGION_FORMS).toEqual([
+      'pantheon',
+      'sovereign',
+      'animism',
+      'veneration',
+      'patron',
+      'discipline',
+      'communion',
+      'mystery',
+    ]);
+    expect(RELIGION_EXCLUSIVITIES).toEqual(['exclusive', 'pluralist', 'syncretic']);
+    expect(RELIGION_OUTREACHES).toEqual(['missionary', 'communal', 'insular']);
+    expect(RELIGION_ORIGIN_KINDS).toEqual(['original', 'schism', 'syncretic']);
+    expect(SACRED_FIGURE_KINDS).toEqual([
+      'deity',
+      'patron',
+      'spirit',
+      'ancestor',
+      'master',
+      'chorus',
+      'covenant',
+    ]);
+  });
+
+  it('provides 16 matching hex and normalized RGB religion palette entries', () => {
+    expect(RELIGION_PALETTE).toHaveLength(16);
+    expect(RELIGION_PALETTE_RGB).toHaveLength(16);
+    for (let i = 0; i < 16; i++) {
+      const hex = RELIGION_PALETTE[i]!;
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+      const [r, g, b] = RELIGION_PALETTE_RGB[i]!;
+      expect(Math.round(r * 255)).toBe(parseInt(hex.slice(1, 3), 16));
+      expect(Math.round(g * 255)).toBe(parseInt(hex.slice(3, 5), 16));
+      expect(Math.round(b * 255)).toBe(parseInt(hex.slice(5, 7), 16));
+    }
+  });
+
+  it('allocates zeroed religion cell arrays and a disjoint PIN_RELIGION bitflag', () => {
+    const otherPins = PIN_ELEVATION | PIN_CLIMATE | PIN_BIOME | PIN_POLITY | PIN_CULTURE;
+    expect(PIN_RELIGION).toBe(1 << 5);
+    expect(PIN_RELIGION & otherPins).toBe(0);
+
+    const cells = createEmptyWorldCells(16);
+    expect(cells.religionId).toBeInstanceOf(Uint16Array);
+    expect(cells.religionId).toHaveLength(16);
+    expect(cells.secondaryReligionId).toBeInstanceOf(Uint16Array);
+    expect(cells.secondaryReligionId).toHaveLength(16);
+    expect(cells.secondaryReligionShare).toBeInstanceOf(Uint8Array);
+    expect(cells.secondaryReligionShare).toHaveLength(16);
+    expect(Array.from(cells.religionId).every((v) => v === 0)).toBe(true);
+    expect(Array.from(cells.secondaryReligionId).every((v) => v === 0)).toBe(true);
+    expect(Array.from(cells.secondaryReligionShare).every((v) => v === 0)).toBe(true);
+
+    const sample: Religion = {
+      id: 1,
+      name: 'Court of Vael',
+      form: 'patron',
+      exclusivity: 'exclusive',
+      outreach: 'communal',
+      originKind: 'original',
+      deities: [
+        {
+          id: 'deity-1',
+          name: 'Vael',
+          kind: 'patron',
+          epithet: 'The Slumbering Leviathan',
+          sphere: 'Tides & Sovereignty',
+          rank: 'supreme',
+        },
+      ],
+      tenets: ['Pilgrimage Mandate', 'Living Court'],
+      centerSettlementId: 1,
+      holySiteSettlementIds: [],
+      expansionism: 1.2,
+      colorHex: RELIGION_PALETTE[0]!,
+      isCult: false,
+      pinned: false,
+    };
+    expect(sample.form).toBe('patron');
   });
 });

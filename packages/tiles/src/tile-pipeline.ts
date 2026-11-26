@@ -25,6 +25,8 @@ import { buildWorldGeoJsonSources, type WorldGeoJsonCollections } from './world-
 export interface TilePipelineInitOptions {
   precomputedSources?: WorldGeoJsonCollections;
   terrainSnapshot?: TerrainCacheSnapshot;
+  /** Optional lazy Religions GeoJSON collection; omit on cold load for 0 ms overhead. */
+  religionsSource?: GeoJSON.FeatureCollection | null;
 }
 
 export interface CompiledTilePayload {
@@ -60,6 +62,7 @@ const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
   private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
+  private religionsVtIndex: ReturnType<typeof geojsonvt> | null = null;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly geoJsonSources: WorldGeoJsonCollections;
   public readonly glyphAtlas: SdfGlyphAtlas;
@@ -97,6 +100,10 @@ export class TilePipeline {
       }
     }
 
+    if (options?.religionsSource) {
+      this.setReligionsSource(options.religionsSource);
+    }
+
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
 
     if (glyphAtlas) {
@@ -112,6 +119,33 @@ export class TilePipeline {
           extraChars,
       );
     }
+  }
+
+  /** Installs or clears the lazy Religions overlay vector-tile index on demand. */
+  setReligionsSource(collection: GeoJSON.FeatureCollection | null): void {
+    if (!collection || collection.features.length === 0) {
+      this.religionsVtIndex = null;
+      return;
+    }
+    this.religionsVtIndex = geojsonvt(collection, {
+      maxZoom: 20,
+      indexMaxZoom: 7,
+      indexMaxPoints: 200_000,
+      tolerance: 0.25,
+      extent: 4096,
+      buffer: 128,
+      lineMetrics: false,
+    });
+  }
+
+  /** Compiles ONLY the lazy `religions` polygon buffer for `coord` (used to patch cached tiles). */
+  compileReligionsTile(coord: TileCoord): { buffer: PolygonGpuBuffers; transferables: ArrayBuffer[] } {
+    const vtTile = this.religionsVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const buffer = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const transferables: ArrayBuffer[] = [];
+    if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
+    if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
+    return { buffer, transferables };
   }
 
   getTile(coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
@@ -139,6 +173,13 @@ export class TilePipeline {
       const vtTile = this.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
       const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
       polygons[src] = buf;
+      pushBuf(buf);
+    }
+
+    if (this.religionsVtIndex) {
+      const vtTile = this.religionsVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      polygons['religions'] = buf;
       pushBuf(buf);
     }
 

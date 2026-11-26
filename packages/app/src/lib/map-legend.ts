@@ -1,10 +1,11 @@
-import type { TransportTechParams } from '@fantasy-maps/core';
+import type { Religion, TransportTechParams } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
-import { BIOME_GUIDE_ENTRIES } from './studioHelpers.js';
+import { BIOME_GUIDE_ENTRIES, formatSlugLabel } from './studioHelpers.js';
 
 /** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
 export type LegendSample =
   | { kind: 'swatch'; color: string }
+  | { kind: 'swatch-hatch'; color: string; accent: string }
   | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
   | {
       kind: 'line';
@@ -63,7 +64,11 @@ const GOODS_COUPLING: Rgba = [0.95, 0.93, 0.88, 1];
  * Everything the map draws, in the colours of the style shown, grouped for the map key. Ways of
  * travel the world was built without are left out (the map has none of them to show).
  */
-export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): LegendSection[] {
+export function mapLegend(
+  style: MapStyleSpec,
+  tech: TransportTechParams,
+  religions: readonly Religion[] = [],
+): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const sections: LegendSection[] = [
     {
@@ -190,5 +195,29 @@ export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): Legen
       })),
     },
   );
+
+  if (religions.length > 0) {
+    const firstColor = religions[0]!.colorHex;
+    const secondColor = religions[1]?.colorHex ?? '#3e7db0';
+    sections.push({
+      id: 'religions',
+      title: 'Religions',
+      entries: [
+        {
+          id: 'religion-mixed',
+          label: 'Multi-faith borderland',
+          description: 'Hatched stripes show a significant minority faith (20% or more) alongside the dominant faith.',
+          sample: { kind: 'swatch-hatch', color: firstColor, accent: secondColor },
+        },
+        ...religions.map((r) => ({
+          id: `religion-${r.id}`,
+          label: r.name,
+          description: `${formatSlugLabel(r.form)}${r.originKind !== 'original' ? ` (${formatSlugLabel(r.originKind)})` : ''} · ${r.tenets.slice(0, 2).join(', ')}.`,
+          sample: { kind: 'swatch' as const, color: r.colorHex },
+        })),
+      ],
+    });
+  }
+
   return sections;
 }

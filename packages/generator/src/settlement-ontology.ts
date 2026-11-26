@@ -7,9 +7,12 @@ import {
   type Culture,
   type EconomicSector,
   type Institution,
+  type InstitutionKind,
   type ManmadeWaterFeature,
   type Polity,
+  type Religion,
   type RouteMedium,
+  type Settlement,
   type SettlementTerrainFeature,
   type WallTopology,
   type Ward,
@@ -20,6 +23,7 @@ import { offsetLonLatMeters } from './det-geo.js';
 import { detCos, detSin } from './det-math.js';
 import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
+import { computePilgrimageTraffic, generateReligions } from './religions.js';
 import { generateRoutes, polylineLengthMeters } from './routes.js';
 import {
   MANUFACTORY_MAJOR_OUTPUT,
@@ -40,7 +44,62 @@ import {
 
 export type { TransportNetwork };
 
-const DEITIES = ['Poseidon', 'Athena', 'Solarius', 'Sylvara', 'Moradin', 'Selune', 'Aureon', 'Valkyr'];
+function pickPantheonFigureTag(
+  r: Religion,
+  features: readonly SettlementTerrainFeature[],
+  elev: number,
+  landTrade: number,
+  seaTrade: number,
+): string {
+  const lessers = r.deities.filter((d) => d.rank === 'lesser');
+  const matchSphere = (needle: string) => lessers.find((d) => d.sphere.toLowerCase().includes(needle));
+  let chosen = r.deities[0];
+  if (features.includes('harbor')) {
+    chosen = matchSphere('sea') ?? matchSphere('trade') ?? chosen;
+  } else if (elev > 650) {
+    chosen = matchSphere('forge') ?? matchSphere('hunt') ?? chosen;
+  } else if (landTrade + seaTrade >= 0.9) {
+    chosen = matchSphere('trade') ?? matchSphere('sun') ?? chosen;
+  } else {
+    chosen = matchSphere('harvest') ?? chosen;
+  }
+  return chosen ? `${chosen.name} (${r.name})` : r.name;
+}
+
+function primaryInstitutionKindFor(
+  r: Religion,
+  population: number,
+  isHolySite: boolean,
+): InstitutionKind {
+  switch (r.form) {
+    case 'discipline':
+      return isHolySite ? 'temple' : 'monastery';
+    case 'veneration':
+      return population >= 4_000 || isHolySite ? 'necropolis' : 'shrine';
+    case 'animism':
+      return population >= 8_000 || isHolySite ? 'temple' : 'shrine';
+    case 'mystery':
+      return isHolySite ? 'temple' : 'shrine';
+    default:
+      return population >= 1_200 || isHolySite ? 'temple' : 'shrine';
+  }
+}
+
+function religionTagFor(
+  r: Religion,
+  features: readonly SettlementTerrainFeature[],
+  elev: number,
+  landTrade: number,
+  seaTrade: number,
+): string {
+  if (r.form === 'pantheon') {
+    return pickPantheonFigureTag(r, features, elev, landTrade, seaTrade);
+  }
+  if (r.form === 'patron' && r.deities[0]) {
+    return `${r.deities[0].name} (${r.name})`;
+  }
+  return r.name;
+}
 
 function detectTerrainFeatures(state: WorldState, cellId: number): SettlementTerrainFeature[] {
   const { mesh, cells } = state;
@@ -95,6 +154,21 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
   const { meta, cells, settlements, polities, routes } = state;
   const polityMap = new Map<number, Polity>(polities.map((p) => [p.id, p]));
   const cultureById = new Map<number, Culture>(state.cultures.map((c) => [c.id, c]));
+  const religionById = new Map<number, Religion>(state.religions.map((r) => [r.id, r]));
+  const hearthReligionBySettlement = new Map<number, Religion>();
+  const holySiteReligionBySettlement = new Map<number, Religion>();
+  for (const r of state.religions) {
+    if (r.form !== 'mystery') {
+      if (!hearthReligionBySettlement.has(r.centerSettlementId)) {
+        hearthReligionBySettlement.set(r.centerSettlementId, r);
+      }
+      for (const hsId of r.holySiteSettlementIds ?? []) {
+        if (!holySiteReligionBySettlement.has(hsId)) {
+          holySiteReligionBySettlement.set(hsId, r);
+        }
+      }
+    }
+  }
 
   // Transit mediums per settlement (institutions only); trade flux comes from throughput below
   const connectedMediums = new Map<number, Set<RouteMedium>>();
@@ -358,40 +432,121 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       institutions.push({ id: nextInstId(), domain: 'military', kind: 'naval-yard', scale: 'major', distribution: 'portal', fortified: true, pinned: false });
     }
 
-    // Religious (Supporting major dedicated temples + dispersed local polytheistic shrines)
-    const patronDeity = features.includes('harbor') ? 'Poseidon' : rng.pick(DEITIES);
-    if (s.population >= 6_000 || polity?.regime === 'theocracy') {
+    // Religious (Proportional multi-faith institutions grounded in state.religions)
+    const hearthRel = hearthReligionBySettlement.get(s.id);
+    const holySiteRel = holySiteReligionBySettlement.get(s.id);
+    const isMajorHolySite = Boolean(hearthRel || holySiteRel);
+    const primaryReligiousInstIds = new Set<string>();
+    const sortedFaiths = Object.entries(s.religionShares)
+      .map(([k, share]) => ({ r: religionById.get(Number(k)), share }))
+      .filter((x): x is { r: Religion; share: number } => Boolean(x.r && x.share > 0))
+      .sort((a, b) => b.share - a.share || a.r.id - b.r.id);
+
+    const primaryFaith = sortedFaiths[0]?.r ?? hearthRel ?? holySiteRel ?? null;
+
+    if (sortedFaiths.length > 0) {
+      const top = sortedFaiths[0]!;
+      const primaryKind = primaryInstitutionKindFor(top.r, s.population, isMajorHolySite);
+      const primaryScale =
+        isMajorHolySite || polity?.regime === 'theocracy' || s.population > 35_000
+          ? 'monumental'
+          : s.population >= 6_000
+            ? 'major'
+            : s.population >= 1_200
+              ? 'standard'
+              : 'minor';
+      const primaryId = nextInstId();
+      primaryReligiousInstIds.add(primaryId);
       institutions.push({
-        id: nextInstId(),
+        id: primaryId,
         domain: 'religious',
-        kind: 'temple',
-        scale: polity?.regime === 'theocracy' || s.population > 35_000 ? 'monumental' : 'major',
-        distribution: 'compound',
+        kind: primaryKind,
+        scale: primaryScale,
+        distribution: primaryScale === 'monumental' || primaryScale === 'major' ? 'compound' : 'landmark',
         fortified: false,
-        tag: patronDeity,
+        tag: religionTagFor(top.r, features, elev, landTrade, seaTrade),
         pinned: false,
       });
-      institutions.push({
-        id: nextInstId(),
-        domain: 'religious',
-        kind: 'shrine',
-        scale: 'minor',
-        distribution: 'dispersed',
-        fortified: false,
-        tag: 'Local Civic & Household Deities',
-        pinned: false,
-      });
+
+      // Pantheons and animist traditions also maintain dispersed local shrines in towns+
+      if ((top.r.form === 'pantheon' || top.r.form === 'animism') && s.population >= 6_000) {
+        institutions.push({
+          id: nextInstId(),
+          domain: 'religious',
+          kind: 'shrine',
+          scale: 'minor',
+          distribution: 'dispersed',
+          fortified: false,
+          tag: top.r.name,
+          pinned: false,
+        });
+      }
+
+      // Significant minority faiths (>= 15%, or mystery >= 8% in cities >= 6k)
+      for (let fi = 1; fi < sortedFaiths.length; fi++) {
+        const entry = sortedFaiths[fi]!;
+        const r = entry.r;
+        const share = entry.share;
+        if (r.form === 'mystery') {
+          if (s.population >= 6_000 && share >= 0.08) {
+            institutions.push({
+              id: nextInstId(),
+              domain: 'religious',
+              kind: 'shrine',
+              scale: 'minor',
+              distribution: 'dispersed',
+              fortified: false,
+              tag: r.name,
+              pinned: false,
+            });
+          }
+          continue;
+        }
+        if (share < 0.15) continue;
+        const isLargeMinority = share >= 0.28 && s.population >= 5_000;
+        const kind: InstitutionKind = isLargeMinority
+          ? primaryInstitutionKindFor(r, s.population, false)
+          : r.form === 'discipline'
+            ? 'monastery'
+            : 'shrine';
+        institutions.push({
+          id: nextInstId(),
+          domain: 'religious',
+          kind,
+          scale: isLargeMinority ? 'standard' : 'minor',
+          distribution: isLargeMinority ? 'landmark' : 'dispersed',
+          fortified: false,
+          tag: religionTagFor(r, features, elev, landTrade, seaTrade),
+          pinned: false,
+        });
+      }
     } else {
-      institutions.push({
-        id: nextInstId(),
-        domain: 'religious',
-        kind: s.population >= 1_200 ? 'temple' : 'shrine',
-        scale: s.population >= 1_200 ? 'standard' : 'minor',
-        distribution: 'landmark',
-        fortified: false,
-        tag: patronDeity,
-        pinned: false,
-      });
+      // Standalone fallback when synthesizeSettlementOntologies is called before generateReligions
+      const primaryId = nextInstId();
+      primaryReligiousInstIds.add(primaryId);
+      if (s.population >= 6_000 || polity?.regime === 'theocracy') {
+        institutions.push({
+          id: primaryId,
+          domain: 'religious',
+          kind: 'temple',
+          scale: polity?.regime === 'theocracy' || s.population > 35_000 ? 'monumental' : 'major',
+          distribution: 'compound',
+          fortified: false,
+          tag: 'Civic Sanctuary',
+          pinned: false,
+        });
+      } else {
+        institutions.push({
+          id: primaryId,
+          domain: 'religious',
+          kind: s.population >= 1_200 ? 'temple' : 'shrine',
+          scale: s.population >= 1_200 ? 'standard' : 'minor',
+          distribution: 'landmark',
+          fortified: false,
+          tag: 'Local Shrine',
+          pinned: false,
+        });
+      }
     }
 
     // Education (Schools, Libraries, Archives, Universities, Arcane Spires)
@@ -629,20 +784,33 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
           )
         : undefined;
 
-      let sacredOrAcademicWard: Ward | undefined;
-      if (isScholarlyHub) {
-        sacredOrAcademicWard = addWard('Collegiate Precinct', 'academic', 'affluent', 'moderate', subWardEnclosure);
-      } else if (s.population > 12_000) {
-        sacredOrAcademicWard = addWard('Temple Precinct', 'sacred', 'affluent', 'moderate', maxEnclosure);
-      }
+      const academicWard = isScholarlyHub
+        ? addWard('Collegiate Precinct', 'academic', 'affluent', 'moderate', subWardEnclosure)
+        : undefined;
+      const needsSacredWard = isMajorHolySite || polity?.regime === 'theocracy' || s.population > 12_000;
+      const sacredWardName = hearthRel
+        ? hearthRel.form === 'patron' && hearthRel.deities[0]
+          ? `${hearthRel.deities[0].name} Sanctuary`
+          : `${hearthRel.name} Precinct`
+        : primaryFaith
+          ? `${primaryFaith.name} Precinct`
+          : 'Temple Precinct';
+      const sacredWard = needsSacredWard
+        ? addWard(sacredWardName, 'sacred', 'affluent', 'moderate', maxEnclosure)
+        : undefined;
 
       for (const inst of institutions) {
         let target = marketWard;
         if ((inst.kind === 'park' || inst.kind === 'garden') && parkWard) target = parkWard;
         else if (inst.domain === 'civic' || (inst.domain === 'military' && inst.kind === 'barracks')) target = highWard;
-        else if (inst.domain === 'education' && sacredOrAcademicWard?.landUse === 'academic') target = sacredOrAcademicWard;
-        else if (inst.domain === 'religious' && inst.kind === 'temple' && sacredOrAcademicWard?.landUse === 'sacred')
-          target = sacredOrAcademicWard;
+        else if (inst.domain === 'education' && academicWard) target = academicWard;
+        else if (
+          inst.domain === 'religious' &&
+          sacredWard &&
+          primaryReligiousInstIds.has(inst.id) &&
+          (inst.kind === 'temple' || inst.kind === 'monastery' || inst.kind === 'necropolis')
+        )
+          target = sacredWard;
         else if (
           (inst.kind === 'skyport' || inst.kind === 'teleportation-circle') &&
           inst.distribution === 'landmark'
@@ -688,8 +856,12 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     if (s.population >= 3_000) rawSectors['craftwork'] = 0.25;
     if (s.administrativeTier === 'capital' || s.administrativeTier === 'provincial') rawSectors['administration'] = 0.35;
     if (isScholarlyHub) rawSectors['scholarship'] = 0.45;
-    if (institutions.some((i) => i.domain === 'religious' && (i.scale === 'major' || i.scale === 'monumental'))) {
-      rawSectors['pilgrimage'] = 0.3;
+    if (hearthRel) {
+      rawSectors['pilgrimage'] = hearthRel.form === 'patron' ? 0.8 : 0.55;
+    } else if (holySiteRel) {
+      rawSectors['pilgrimage'] = 0.35;
+    } else if (institutions.some((i) => i.domain === 'religious' && (i.scale === 'major' || i.scale === 'monumental'))) {
+      rawSectors['pilgrimage'] = 0.18;
     }
     if (institutions.some((i) => i.domain === 'military' && i.kind === 'barracks')) {
       rawSectors['garrison'] = 0.25;
@@ -716,20 +888,26 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     s.boundaryPolygon = buildSettlementBoundary(s.lon, s.lat, s.population, meta.planetRadiusMeters, rng.next);
   }
 
-  // Update pilgrimage & military traffic on routes connecting pilgrimage/garrison hubs
+  // Update pilgrimage (via two-pass religion pilgrimage routing when religions exist) & military traffic
   const settlementMap = new Map(settlements.map((s) => [s.id, s]));
   for (const r of routes) {
     if (r.pinned) continue;
     const a = settlementMap.get(r.fromSettlementId);
     const b = settlementMap.get(r.toSettlementId);
     if (!a || !b) continue;
-    r.traffic.pilgrimage = Math.max(a.economy.sectors.pilgrimage ?? 0, b.economy.sectors.pilgrimage ?? 0);
+    if (state.religions.length === 0) {
+      r.traffic.pilgrimage = Math.max(a.economy.sectors.pilgrimage ?? 0, b.economy.sectors.pilgrimage ?? 0);
+    }
     r.traffic.military = Math.max(a.economy.sectors.garrison ?? 0, b.economy.sectors.garrison ?? 0);
+  }
+  if (state.religions.length > 0) {
+    computePilgrimageTraffic(state);
   }
 }
 
 export function generateRoutesAndEconomies(state: WorldState, opts: { transport?: boolean } = {}): void {
   generateRoutes(state, opts);
+  generateReligions(state);
   synthesizeSettlementOntologies(state);
 }
 

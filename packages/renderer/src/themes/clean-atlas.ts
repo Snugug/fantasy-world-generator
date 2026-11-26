@@ -67,6 +67,20 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       uniforms: { u_useCategoryPalette: 1, u_useBiomePalette: 0, u_fillColor: [1, 1, 1, 1] },
     },
     {
+      id: 'religions',
+      source: 'religions',
+      primitive: 'polygon',
+      stencilMode: 'test-mask',
+      visible: false,
+      opacity: 0.48,
+      uniforms: {
+        u_useReligionPalette: 1,
+        u_useCategoryPalette: 0,
+        u_useBiomePalette: 0,
+        u_fillColor: [1, 1, 1, 1],
+      },
+    },
+    {
       id: 'terrain',
       source: 'terrain',
       primitive: 'terrain-field',

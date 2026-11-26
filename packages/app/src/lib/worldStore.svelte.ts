@@ -64,6 +64,7 @@ import {
   applyTransportTechToStyle,
   DEFAULT_TRAVEL_SPEEDS_KMH,
   effectiveLayerVisibility,
+  isOverlayChecked,
   MAX_TRAVEL_SPEED_KMH,
   MIN_TRAVEL_SPEED_KMH,
   pickCanvasInspectableSettlement,
@@ -228,6 +229,8 @@ export class WorldStudioStore {
   private renderer: MapRenderer | null = null;
   private nextRequestId = 1;
   private tileEpoch = 1;
+  private worldSeq = 0;
+  private religionsOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -848,6 +851,7 @@ export class WorldStudioStore {
    */
   private finishShownWorld(summary: WorldSummary): void {
     markLoad('world-complete');
+    this.worldSeq++;
     this.summary = summary;
     this.updateOverviewTiles(summary.meta.bounds);
     // Tiles and hit tests asked of the unfinished world are no longer wanted.
@@ -856,6 +860,7 @@ export class WorldStudioStore {
     this.resetTileQueues();
     this.tileEpoch++;
     this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
+    this.ensureReligionsOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1014,13 +1019,48 @@ export class WorldStudioStore {
     });
     if (this.renderer) {
       this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
+      this.ensureReligionsOverlayLoaded();
       this.requestRender();
     }
+  }
+
+  /**
+   * Lazily triggers Religions overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureReligionsOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'religions')) return;
+    if (this.religionsOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.religionsOverlayRequestedWorldSeq = this.worldSeq;
+
+    const cached = this.renderer.getCachedTileCoords();
+    const cachedByKey = new Map<string, TileCoord>();
+    for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
+
+    // Order visible tiles first so on-screen tiles patch in the very first batch
+    const ordered: TileCoord[] = [];
+    const seen = new Set<string>();
+    for (const v of this.renderer.camera.visibleTiles(20)) {
+      const k = tileCoordKey(v);
+      if (cachedByKey.has(k) && !seen.has(k)) {
+        seen.add(k);
+        ordered.push(cachedByKey.get(k)!);
+      }
+    }
+    for (const [k, c] of cachedByKey) {
+      if (!seen.has(k)) ordered.push(c);
+    }
+
+    this.post({ type: 'enableReligionsOverlay', epoch: this.tileEpoch, coords: ordered });
   }
 
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
+    if (overlayId === 'religions' && visible) {
+      this.ensureReligionsOverlayLoaded();
+    }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
         const layer = this.activeStyle.layers.find((l) => l.id === lid);
@@ -1040,6 +1080,9 @@ export class WorldStudioStore {
     if (!layer) return;
     layer.visible = visible;
     recordLayerVisibility(this.activeStyle, [layerId]);
+    if (layerId === 'religions' && visible) {
+      this.ensureReligionsOverlayLoaded();
+    }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
         layerId,
@@ -1520,6 +1563,8 @@ export class WorldStudioStore {
     this.hitTestInFlight = false;
     this.resetTileQueues();
     this.cityA11yInFlight.clear();
+    this.worldSeq++;
+    this.religionsOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 
@@ -1603,6 +1648,7 @@ export class WorldStudioStore {
         return;
       }
       markLoad('generated');
+      this.worldSeq++;
       const prevBounds = this.summary ? { ...this.summary.meta.bounds } : null;
       this.isGenerating = false;
       this.summary = msg.summary;
@@ -1654,6 +1700,7 @@ export class WorldStudioStore {
       this.inspectAt(hoverTarget.lon, hoverTarget.lat);
 
       if (this.renderer) {
+        this.ensureReligionsOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();
@@ -1692,6 +1739,14 @@ export class WorldStudioStore {
         } else {
           this.scheduleIdlePrefetch();
         }
+      }
+      return;
+    }
+
+    if (msg.type === 'tilePolygonPatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (this.renderer?.patchTilePolygon(msg.coord, msg.source, msg.buffer)) {
+        this.scheduleTileRender();
       }
       return;
     }

@@ -18,6 +18,7 @@ import {
   type Polity,
   type RailServiceKind,
   type RealizedSettlementGeometry,
+  type Religion,
   type River,
   type Route,
   type Settlement,
@@ -61,6 +62,8 @@ export interface HitTestResult {
   biome: Biome;
   polity: Polity | null;
   culture: Culture | null;
+  religion: Religion | null;
+  secondaryReligion: { religion: Religion; share: number } | null;
   settlement: Settlement | null;
   ward: HitWardDetails | null;
   landmark: HitLandmarkDetails | null;
@@ -199,6 +202,7 @@ export class SpatialQueryEngine {
   >();
   private readonly polityById = new Map<number, Polity>();
   private readonly cultureById = new Map<number, Culture>();
+  private readonly religionById = new Map<number, Religion>();
 
   constructor(
     private readonly state: WorldState,
@@ -239,6 +243,7 @@ export class SpatialQueryEngine {
 
     for (const p of state.polities) this.polityById.set(p.id, p);
     for (const c of state.cultures) this.cultureById.set(c.id, c);
+    for (const r of state.religions) this.religionById.set(r.id, r);
 
     const radiusM = meta.planetRadiusMeters;
     const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
@@ -403,6 +408,8 @@ export class SpatialQueryEngine {
         biome: 'ocean',
         polity: null,
         culture: null,
+        religion: null,
+        secondaryReligion: null,
         settlement: null,
         ward: null,
         landmark: null,
@@ -626,6 +633,42 @@ export class SpatialQueryEngine {
       : resolvedBiome === 'ocean'
         ? 0
         : cells.cultureId[cellId]!;
+
+    let primaryReligion: Religion | null = null;
+    let secondaryReligion: { religion: Religion; share: number } | null = null;
+    if (bestSettlement) {
+      let bestRid = 0;
+      let bestVal = -1;
+      let secRid = 0;
+      let secVal = -1;
+      for (const [k, v] of Object.entries(bestSettlement.religionShares)) {
+        const rid = Number(k);
+        if (v > bestVal) {
+          secRid = bestRid;
+          secVal = bestVal;
+          bestRid = rid;
+          bestVal = v;
+        } else if (v > secVal) {
+          secRid = rid;
+          secVal = v;
+        }
+      }
+      primaryReligion = bestRid > 0 ? (this.religionById.get(bestRid) ?? null) : null;
+      if (secRid > 0 && secVal >= 0.2) {
+        const sec = this.religionById.get(secRid);
+        if (sec) secondaryReligion = { religion: sec, share: secVal };
+      }
+    } else if (resolvedBiome !== 'ocean' && resolvedBiome !== 'lake') {
+      const rid = cells.religionId[cellId]!;
+      primaryReligion = rid > 0 ? (this.religionById.get(rid) ?? null) : null;
+      const secRid = cells.secondaryReligionId[cellId]!;
+      const secByte = cells.secondaryReligionShare[cellId]!;
+      if (secRid > 0 && secByte > 0) {
+        const sec = this.religionById.get(secRid);
+        if (sec) secondaryReligion = { religion: sec, share: secByte / 255 };
+      }
+    }
+
     return {
       lon,
       lat,
@@ -639,6 +682,8 @@ export class SpatialQueryEngine {
       biome: resolvedBiome,
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
       culture: cid > 0 ? (this.cultureById.get(cid) ?? null) : null,
+      religion: primaryReligion,
+      secondaryReligion,
       settlement: bestSettlement,
       ward: hitWard,
       landmark: hitLandmark,

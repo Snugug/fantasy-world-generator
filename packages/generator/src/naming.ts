@@ -1,9 +1,13 @@
 import type {
+  Biome,
   Deity,
   Namebase,
   PolityRegime,
   Prng,
+  ReligionExclusivity,
   ReligionForm,
+  ReligionOriginKind,
+  ReligionOutreach,
   StateSuffixRule,
 } from '@fantasy-maps/core';
 
@@ -756,25 +760,113 @@ export function generateRiverName(
   return finalName;
 }
 
+export interface ReligionNamingContext {
+  biome?: Biome;
+  hasHarbor?: boolean;
+  hasRiver?: boolean;
+  isHighland?: boolean;
+  hearthName?: string;
+  parentName?: string;
+  secondaryParentName?: string;
+}
+
+const ANIMISM_SPIRIT_SPHERES: readonly { sphere: string; epithets: readonly string[] }[] = [
+  { sphere: 'Rivers & Springs', epithets: ['Voice of the Current', 'Keeper of the Confluence', 'Watcher of the Ford'] },
+  { sphere: 'Peaks & Stone', epithets: ['Old Father of Crags', 'Warden of the Ridge', 'Breath of the Summit'] },
+  { sphere: 'Groves & Roots', epithets: ['Heart of the Canopy', 'Keeper of the Deep Woods', 'Mother of Sap'] },
+  { sphere: 'Tides & Shoals', epithets: ['Mistress of the Reef', 'Whisper of the Undertow', 'Keeper of the Salt-Mist'] },
+  { sphere: 'Winds & Sky', epithets: ['Rider of the Monsoon', 'Shepherd of Clouds', 'Voice of the Gale'] },
+  { sphere: 'Hearth & Soil', epithets: ['Keeper of the Furrow', 'Spirit of the Warm Stone', 'Guardian of the Loam'] },
+];
+
+const VENERATION_ANCESTOR_SPHERES: readonly { sphere: string; epithets: readonly string[] }[] = [
+  { sphere: 'First Founders', epithets: ['First of the Hearth', 'Founder of the Line', 'Bearer of the Old Oath'] },
+  { sphere: 'Law & Memory', epithets: ['Keeper of the Ledger', 'Voice of the Elders', 'Witness of Covenants'] },
+  { sphere: 'Craft & Heritage', epithets: ['Master of the First Loom', 'Shaper of the Old Bronze', 'Guide of Apprentices'] },
+  { sphere: 'Valor & Shield', epithets: ['Warden of the March', 'Shield of the Kin', 'Bearer of the Banner'] },
+  { sphere: 'Voyage & Return', epithets: ['Guide of the Diaspora', 'Lantern of the Road Home', 'Navigator of the Forebears'] },
+];
+
+const PATRON_ARCHETYPES: readonly { epithet: string; sphere: string; coastal?: boolean; highland?: boolean }[] = [
+  { epithet: 'The Slumbering Leviathan', sphere: 'Tides & Deep Oaths', coastal: true },
+  { epithet: 'The Crowned Wyrm', sphere: 'Flame & Tribute', highland: true },
+  { epithet: 'The Undying Sovereign', sphere: 'Throne & Eternal Law' },
+  { epithet: 'The Bound Titan', sphere: 'Stone & Endurance', highland: true },
+  { epithet: 'The Amber Colossus', sphere: 'Dominion & Fate' },
+  { epithet: 'The Tide-Crowned Oracle', sphere: 'Seas & Prophecy', coastal: true },
+  { epithet: 'The First Ascendant', sphere: 'Power & Pilgrimage' },
+];
+
+const DISCIPLINE_MASTER_EPITHETS = [
+  'The First Awakened',
+  'Keeper of the Quiet Axis',
+  'Walker of the Seven Steps',
+  'Founder of the Inner Lamp',
+  'Master of the Still Meridian',
+] as const;
+
+const DISCIPLINE_SPHERES = [
+  'Stillness & Ascent',
+  'Breath & Discipline',
+  'Insight & Balance',
+  'The Unbroken Path',
+  'Inner Flame & Clarity',
+] as const;
+
+const COMMUNION_ASPECTS: readonly { epithet: string; sphere: string }[] = [
+  { epithet: 'The First Harmony', sphere: 'Shared Mind & Consensus' },
+  { epithet: 'The Linking Thread', sphere: 'Echo & Bond' },
+  { epithet: 'The Still Resonance', sphere: 'Memory & Concord' },
+  { epithet: 'The Listening Weave', sphere: 'Unity & Vigilance' },
+];
+
+const MYSTERY_COVENANTS: readonly { epithet: string; sphere: string }[] = [
+  { epithet: 'Keeper of the Seventh Debt', sphere: 'Secrets & Bargains' },
+  { epithet: 'The Veiled Witness', sphere: 'Hidden Oaths & Night' },
+  { epithet: 'Warden of the Closed Door', sphere: 'Riddles & Passage' },
+  { epithet: 'The Salt-Ledger', sphere: 'Contracts & Shadows' },
+  { epithet: 'The Pale Hour', sphere: 'Time & Forbidden Lore' },
+];
+
 /**
- * Generates a culturally grounded pantheon/deity set for the given {@link ReligionForm}.
+ * Generates a culturally grounded sacred-figure set for any of the 8 {@link ReligionForm} paradigms.
  */
 export function generateDeitySet(
   base: Namebase,
   form: ReligionForm,
   rng: Prng,
+  context: ReligionNamingContext = {},
 ): Deity[] {
-  if (form === 'non-theism') {
-    return [];
-  }
-
   const usedDeityNames = new Set<string>();
 
-  if (form === 'monotheism') {
+  if (form === 'sovereign') {
+    // 70% singular supreme deity; 30% opposing cosmic pair (dualism)
+    if (rng.next() < 0.3) {
+      const [first, second] = rng.pick(DUALISM_PAIRS);
+      return [
+        {
+          id: 'deity-1',
+          name: generateMarkovWord(base, rng, usedDeityNames),
+          kind: 'deity',
+          epithet: first.epithet,
+          sphere: first.sphere,
+          rank: 'supreme',
+        },
+        {
+          id: 'deity-2',
+          name: generateMarkovWord(base, rng, usedDeityNames),
+          kind: 'deity',
+          epithet: second.epithet,
+          sphere: second.sphere,
+          rank: 'supreme',
+        },
+      ];
+    }
     return [
       {
         id: 'deity-1',
         name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'deity',
         epithet: rng.pick(MONOTHEISM_EPITHETS),
         sphere: 'Creation & Providence',
         rank: 'supreme',
@@ -782,43 +874,150 @@ export function generateDeitySet(
     ];
   }
 
-  if (form === 'pantheism') {
-    return [
+  if (form === 'animism') {
+    const pool = [...ANIMISM_SPIRIT_SPHERES];
+    // Prefer context-matched spirits first
+    pool.sort((a, b) => {
+      const score = (s: string) =>
+        (context.hasHarbor && s.includes('Tides') ? 3 : 0) +
+        (context.hasRiver && s.includes('Rivers') ? 3 : 0) +
+        (context.isHighland && s.includes('Peaks') ? 3 : 0) +
+        (context.biome?.includes('forest') && s.includes('Groves') ? 3 : 0);
+      return score(b.sphere) - score(a.sphere);
+    });
+    const supremeSpec = pool[0]!;
+    const out: Deity[] = [
       {
         id: 'deity-1',
         name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'spirit',
         epithet: rng.pick(PANTHEISM_EPITHETS),
-        sphere: 'Cosmos & Immanence',
+        sphere: supremeSpec.sphere,
         rank: 'supreme',
       },
     ];
+    const lesserCount = rng.int(2, 3);
+    for (let i = 0; i < lesserCount; i++) {
+      const spec = pool[(i + 1) % pool.length]!;
+      out.push({
+        id: `deity-${i + 2}`,
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'spirit',
+        epithet: rng.pick(spec.epithets),
+        sphere: spec.sphere,
+        rank: 'lesser',
+      });
+    }
+    return out;
   }
 
-  if (form === 'dualism') {
-    const [first, second] = rng.pick(DUALISM_PAIRS);
+  if (form === 'veneration') {
+    const out: Deity[] = [
+      {
+        id: 'deity-1',
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'ancestor',
+        epithet: rng.pick(VENERATION_ANCESTOR_SPHERES[0]!.epithets),
+        sphere: VENERATION_ANCESTOR_SPHERES[0]!.sphere,
+        rank: 'supreme',
+      },
+    ];
+    const lesserCount = rng.int(2, 3);
+    for (let i = 0; i < lesserCount; i++) {
+      const spec = VENERATION_ANCESTOR_SPHERES[(i + 1) % VENERATION_ANCESTOR_SPHERES.length]!;
+      out.push({
+        id: `deity-${i + 2}`,
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'ancestor',
+        epithet: rng.pick(spec.epithets),
+        sphere: spec.sphere,
+        rank: 'lesser',
+      });
+    }
+    return out;
+  }
+
+  if (form === 'patron') {
+    const preferred = PATRON_ARCHETYPES.filter(
+      (a) =>
+        (!a.coastal && !a.highland) ||
+        (context.hasHarbor && a.coastal) ||
+        (context.isHighland && a.highland),
+    );
+    const chosen = rng.pick(preferred.length > 0 ? preferred : PATRON_ARCHETYPES);
     return [
       {
         id: 'deity-1',
         name: generateMarkovWord(base, rng, usedDeityNames),
-        epithet: first.epithet,
-        sphere: first.sphere,
-        rank: 'supreme',
-      },
-      {
-        id: 'deity-2',
-        name: generateMarkovWord(base, rng, usedDeityNames),
-        epithet: second.epithet,
-        sphere: second.sphere,
+        kind: 'patron',
+        epithet: chosen.epithet,
+        sphere: chosen.sphere,
         rank: 'supreme',
       },
     ];
   }
 
-  // 'polytheism': 1 supreme deity named from `base` + 3..5 lesser deities with distinct spheres
+  if (form === 'discipline') {
+    const count = rng.int(1, 2);
+    const out: Deity[] = [];
+    for (let i = 0; i < count; i++) {
+      out.push({
+        id: `deity-${i + 1}`,
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'master',
+        epithet: DISCIPLINE_MASTER_EPITHETS[(rng.int(0, DISCIPLINE_MASTER_EPITHETS.length - 1) + i) % DISCIPLINE_MASTER_EPITHETS.length]!,
+        sphere: DISCIPLINE_SPHERES[(rng.int(0, DISCIPLINE_SPHERES.length - 1) + i) % DISCIPLINE_SPHERES.length]!,
+        rank: i === 0 ? 'supreme' : 'lesser',
+      });
+    }
+    return out;
+  }
+
+  if (form === 'communion') {
+    const out: Deity[] = [
+      {
+        id: 'deity-1',
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'chorus',
+        epithet: COMMUNION_ASPECTS[0]!.epithet,
+        sphere: COMMUNION_ASPECTS[0]!.sphere,
+        rank: 'supreme',
+      },
+    ];
+    for (let i = 1; i <= 2; i++) {
+      const aspect = COMMUNION_ASPECTS[i]!;
+      out.push({
+        id: `deity-${i + 1}`,
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'chorus',
+        epithet: aspect.epithet,
+        sphere: aspect.sphere,
+        rank: 'lesser',
+      });
+    }
+    return out;
+  }
+
+  if (form === 'mystery') {
+    const chosen = rng.pick(MYSTERY_COVENANTS);
+    return [
+      {
+        id: 'deity-1',
+        name: generateMarkovWord(base, rng, usedDeityNames),
+        kind: 'covenant',
+        epithet: chosen.epithet,
+        sphere: chosen.sphere,
+        rank: 'supreme',
+      },
+    ];
+  }
+
+  // 'pantheon': 1 supreme deity named from `base` + 3..5 lesser deities with distinct spheres
   const deities: Deity[] = [
     {
       id: 'deity-1',
       name: generateMarkovWord(base, rng, usedDeityNames),
+      kind: 'deity',
       epithet: rng.pick(SUPREME_POLYTHEISM_EPITHETS),
       sphere: rng.pick(SUPREME_POLYTHEISM_SPHERES),
       rank: 'supreme',
@@ -840,6 +1039,7 @@ export function generateDeitySet(
     deities.push({
       id: `deity-${i + 2}`,
       name: rng.pick(tpl.names),
+      kind: 'deity',
       epithet: rng.pick(tpl.epithets),
       sphere,
       rank: 'lesser',
@@ -847,4 +1047,139 @@ export function generateDeitySet(
   }
 
   return deities;
+}
+
+/**
+ * Generates a distinct, culturally grounded religion name reflecting paradigm and lineage.
+ */
+export function generateReligionName(
+  base: Namebase,
+  form: ReligionForm,
+  originKind: ReligionOriginKind,
+  deities: readonly Deity[],
+  rng: Prng,
+  context: ReligionNamingContext = {},
+  usedNames?: Set<string>,
+): string {
+  const supreme = deities[0]?.name ?? generateMarkovWord(base, rng);
+  const second = deities[1]?.name;
+  const hearth = context.hearthName?.trim() || generateMarkovWord(base, rng);
+
+  const buildCandidates = (stem: string): string[] => {
+    if (originKind === 'schism') {
+      const parentShort = context.parentName?.split(' ').slice(-1)[0] || supreme;
+      return [
+        `${hearth} Rite`,
+        `Reformed ${parentShort}`,
+        `Free Order of ${supreme}`,
+        `New ${stem} Covenant`,
+      ];
+    }
+    if (originKind === 'syncretic') {
+      return [
+        `${hearth} Concord`,
+        `Harmonized Way of ${stem}`,
+        `Twin-Rite of ${hearth}`,
+        `United ${stem} Accord`,
+      ];
+    }
+    switch (form) {
+      case 'pantheon':
+        return [`${supreme} Pantheon`, `Rites of ${stem}`, `The ${stem} Divines`, `Circle of ${supreme}`];
+      case 'sovereign':
+        return second
+          ? [`Twin Scales of ${supreme} & ${second}`, `Order of ${supreme}`, `The ${stem} Creed`, `Faith of ${supreme}`]
+          : [`Faith of ${supreme}`, `Order of ${supreme}`, `The ${stem} Orthodoxy`, `Crown of ${supreme}`];
+      case 'animism':
+        return [`Spirits of ${hearth}`, `${stem} Spirit-Lore`, `Keepers of ${stem}`, `The ${hearth} Whisper`];
+      case 'veneration':
+        return [`Ancestors of ${stem}`, `Lineage of ${supreme}`, `The ${stem} Forebears`, `Hearth of ${supreme}`];
+      case 'patron':
+        return [`Court of ${supreme}`, `Oath of ${supreme}`, `Dominion of ${supreme}`, `Sanctuary of ${supreme}`];
+      case 'discipline':
+        return [`Way of ${stem}`, `Path of ${supreme}`, `${stem} Discipline`, `Stillness of ${hearth}`];
+      case 'communion':
+        return [`Chorus of ${stem}`, `The ${stem} Concordance`, `Weave of ${supreme}`, `Unison of ${hearth}`];
+      case 'mystery':
+        return [`Covenant of ${supreme}`, `Veil of ${stem}`, `House of ${supreme}`, `The ${stem} Pact`];
+    }
+  };
+
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const stem = generateMarkovWord(base, rng);
+    const candidates = buildCandidates(stem);
+    const start = rng.int(0, candidates.length - 1);
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[(start + i) % candidates.length]!;
+      if (!usedNames || !usedNames.has(cand)) {
+        usedNames?.add(cand);
+        return cand;
+      }
+    }
+  }
+
+  const fallbackBase = buildCandidates(generateMarkovWord(base, rng))[0]!;
+  for (let i = 2; i <= 50; i++) {
+    const cand = `${fallbackBase} ${toRoman(i)}`;
+    if (!usedNames || !usedNames.has(cand)) {
+      usedNames?.add(cand);
+      return cand;
+    }
+  }
+  usedNames?.add(fallbackBase);
+  return fallbackBase;
+}
+
+/**
+ * Generates 2-3 behavioral tenets grounded in paradigm, exclusivity, outreach, and hearth ecology.
+ */
+export function generateReligionTenets(
+  form: ReligionForm,
+  exclusivity: ReligionExclusivity,
+  outreach: ReligionOutreach,
+  rng: Prng,
+  context: ReligionNamingContext = {},
+): string[] {
+  const paradigmTenets: Readonly<Record<ReligionForm, readonly string[]>> = {
+    pantheon: ['Seasonal Offerings', 'Craft-Patron Shrines', 'Civic Festivals'],
+    sovereign: ['Sacred Canon', 'Unified Liturgy', 'Divine Mandate'],
+    animism: ['Sacred Landmarks', 'Spirit Appeasement', 'Seasonal Taboos'],
+    veneration: ['Ancestral Memorials', 'Lineage Oaths', 'Burial Reverence'],
+    patron: ['Pilgrimage Mandate', 'Living Tribute', 'Direct Intercession'],
+    discipline: ['Monastic Retreat', 'Contemplative Study', 'Ascetic Mastery'],
+    communion: ['Shared Chorus', 'Consensus Rites', 'Unbroken Accord'],
+    mystery: ['Oath-Bound Secrecy', 'Initiation Trials', 'Hidden Bargains'],
+  };
+
+  const exclusivityTenet: Readonly<Record<ReligionExclusivity, string>> = {
+    exclusive: 'Strict Orthodoxy',
+    pluralist: 'Civic Tolerance',
+    syncretic: 'Syncretic Absorption',
+  };
+
+  const outreachTenet: Readonly<Record<ReligionOutreach, string>> = {
+    missionary: 'Proselytizing Orders',
+    communal: 'Communal Hospitality',
+    insular: 'Closed Fellowship',
+  };
+
+  const out: string[] = [rng.pick(paradigmTenets[form])];
+
+  // Add ecological or outreach tenet as second
+  if (context.hasHarbor && (form === 'animism' || form === 'pantheon' || form === 'patron')) {
+    out.push('Tidal Offerings');
+  } else if (context.isHighland && (form === 'discipline' || form === 'animism')) {
+    out.push('Highland Sanctuaries');
+  } else if (context.hasRiver && form === 'animism') {
+    out.push('Sacred Waters');
+  } else {
+    out.push(outreachTenet[outreach]);
+  }
+
+  const third = exclusivityTenet[exclusivity];
+  if (!out.includes(third)) {
+    out.push(third);
+  }
+
+  return out.slice(0, 3);
 }

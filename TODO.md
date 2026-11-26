@@ -307,9 +307,9 @@ flowchart TD
 
 #### Track 2B: `[PARALLEL — Wave 2, Track 2B]` Religions, Route-Weighted Spread & Multi-Faith Composition (§10.5)
 - **Depends on:** Wave 0 + Tracks 1A, 1D
-- **File ownership (exclusive):** `packages/generator/src/religions.ts` (new), `packages/generator/test/religions.test.ts` (new)
-- [ ] Generate `Religion` entities (`polytheism`, `monotheism`, `dualism`, `pantheism`, `non-theism`, `isCult`), founding holy centers, `expansionism`, and Namebase-derived supreme/lesser deities.
-- [ ] Compute per-settlement `religionShares` summing to `1.0` weighted by polity state religion, local culture, trade contact (`Route.traffic`), pilgrimage affinity, and FMG-calibrated route costs (`road ≈ 1`, `sea route ≈ 50`, `open sea ≈ 500`), including selective recomputation from edited polity/culture pins.
+- **Spec & Plan:** [2026-11-26-religions-design.md](file:///home/snugug/Development/fantasy-maps/docs/superpowers/specs/2026-11-26-religions-design.md), [2026-11-26-religions.md](file:///home/snugug/Development/fantasy-maps/docs/superpowers/plans/2026-11-26-religions.md) (branch `feat/wave-2b-religions`)
+- [x] Generate non-Earth-bound `Religion` entities across 8 mechanically distinct paradigms (`pantheon`, `sovereign`, `animism`, `veneration`, `patron`, `discipline`, `communion`, `mystery`) + 3 behavioral levers (`exclusivity`, `outreach`, `originKind`/lineage), founding hearths (`centerSettlementId`), elevated holy sees (`holySiteSettlementIds`), Namebase-derived typed sacred figures & tenets, and emergent schisms/syncretic branches (`packages/generator/src/religions.ts`).
+- [x] Compute per-settlement `religionShares` summing strictly to `1.0` on Phase 1 pre-industrial routes (`land`, `river`, `sea` using `surfaceBeforeRail ?? surface`), two-pass pilgrimage routing (`computePilgrimageTraffic` keeping surface routes invariant while routing pilgrims on Phase 2 rail/airships/teleportation), proportional faith-tagged city institutions & sacred wards, `PIN_RELIGION` + selective `recomputeReligions`, zero-cold-load lazy-compiled hatched `religions` map overlay (`patchTilePolygon`), Map Key entries, and `FeatureInspector.svelte` telemetry (`world.recipe` bumped to v6).
 
 #### Track 2C: `[PARALLEL — Wave 2, Track 2C]` Tabbed World Atlas, Realm Controls & Units Tab (§10.1, §10.7)
 - **Depends on:** Wave 0 + Tracks 1C, 1D

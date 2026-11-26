@@ -21,6 +21,7 @@ export const PIN_CLIMATE = 1 << 1;
 export const PIN_BIOME = 1 << 2;
 export const PIN_POLITY = 1 << 3;
 export const PIN_CULTURE = 1 << 4;
+export const PIN_RELIGION = 1 << 5;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -343,6 +344,9 @@ export interface WorldCells {
   polityId: Uint16Array;
   provinceId: Uint16Array;
   cultureId: Uint16Array;
+  religionId: Uint16Array;
+  secondaryReligionId: Uint16Array;
+  secondaryReligionShare: Uint8Array;
   pinnedMask: Uint8Array;
 }
 
@@ -525,6 +529,9 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     polityId: new Uint16Array(cellCount),
     provinceId: new Uint16Array(cellCount),
     cultureId: new Uint16Array(cellCount),
+    religionId: new Uint16Array(cellCount),
+    secondaryReligionId: new Uint16Array(cellCount),
+    secondaryReligionShare: new Uint8Array(cellCount),
     pinnedMask: new Uint8Array(cellCount),
   };
 }

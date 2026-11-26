@@ -51,6 +51,20 @@ export class TileGpuCache<T> {
     return hit.entry;
   }
 
+  /** Non-MRU lookup used for in-place lazy layer patching without scrambling eviction order. */
+  peek(coord: TileCoord): T | undefined {
+    return this.map.get(tileKey(coord))?.entry;
+  }
+
+  /** Coordinates of all currently cached tiles. */
+  coords(): TileCoord[] {
+    const out: TileCoord[] = [];
+    for (const rec of this.map.values()) {
+      out.push(rec.coord);
+    }
+    return out;
+  }
+
   has(coord: TileCoord): boolean {
     return this.map.has(tileKey(coord));
   }

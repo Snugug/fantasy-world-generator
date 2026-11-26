@@ -278,9 +278,11 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(ids[0]).toBe('map-ocean');
   });
 
-  it('draws relief shading after biomes and countries, so their fills never hide it', () => {
+  it('draws relief shading after biomes, countries, and religions, so their fills never hide it', () => {
     expect(at('terrain')).toBeGreaterThan(at('biomes'));
     expect(at('terrain')).toBeGreaterThan(at('polities'));
+    expect(at('religions')).toBeGreaterThan(at('polities'));
+    expect(at('terrain')).toBeGreaterThan(at('religions'));
   });
 
   it('draws rail, train services, airships and teleportation straight after roads, in that order', () => {
@@ -304,8 +306,10 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(at('city-micro-labels')).toBe(at('city-labels') + 1);
   });
 
-  it.each(['rails', 'airships', 'teleportation'])('keeps the %s layer hidden until the user turns it on', (id) => {
-    expect(style.layers.find((l) => l.id === id)?.visible).toBe(false);
+  it.each(['religions', 'rails', 'airships', 'teleportation'])('keeps the %s layer hidden until the user turns it on', (id) => {
+    const layer = style.layers.find((l) => l.id === id);
+    expect(layer).toBeDefined();
+    expect(layer?.visible).toBe(false);
   });
 });
 
@@ -410,6 +414,22 @@ describe('tile requests', () => {
     renderer.renderFrame(16);
     // city-streets emits [1, 2, 3] (casings, decks, bridges/rail-spurs); routes emits [1, 2]
     expect(gl.roadPassValues).toEqual([1, 2, 3, 1, 2]);
+  });
+
+  it('patchTilePolygon attaches a lazy polygon layer to an already-cached tile without discarding existing geometry', () => {
+    const { renderer } = setup();
+    const coord = { z: 4, x: 8, y: 5 };
+    renderer.uploadTile({
+      coord,
+      terrainField: new Float32Array(66 * 66 * 4),
+      polygons: { 'map-ocean': triangle(1) },
+      lines: {},
+      symbols: {},
+    });
+    expect(renderer.getCachedTileCoords()).toContainEqual(coord);
+    expect(renderer.patchTilePolygon(coord, 'religions', triangle(2))).toBe(true);
+    expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'religions', triangle(2))).toBe(false);
+    expect(renderer.hasFreshTile(coord)).toBe(true);
   });
 });
 
