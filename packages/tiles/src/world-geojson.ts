@@ -1401,12 +1401,13 @@ export function buildWorldGeoJsonSources(
   /** Which way a positive slot moves a service line: +1 to the left of its drawn direction, -1 to the right. */
   const BRANCH_LEFT_SLOT_SIGN = 1;
   {
+    // Passenger and goods services are both drawn (goods as a chain of wagons, category 9), over the same track.
+    const services = state.railServices ?? [];
     const byRoute = new Map<number, number[]>();
-    for (const sv of state.railServices ?? []) for (const id of sv.routeIds) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
+    for (const sv of services) for (const id of sv.routeIds) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
     const routeById = new Map(state.routes.map((r) => [r.id, r]));
     // Colours: services that share a station or a stretch never share a colour (greedy, most
     // entangled first), so every service can be followed through the ten-colour palette.
-    const services = state.railServices ?? [];
     const meets = new Map<number, Set<number>>(services.map((sv) => [sv.id, new Set<number>()]));
     const atStation = new Map<number, number[]>();
     for (const sv of services) for (const st of sv.stationIds) (atStation.get(st) ?? atStation.set(st, []).get(st)!).push(sv.id);

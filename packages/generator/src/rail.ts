@@ -10,6 +10,7 @@ import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat
 import { detAcos, detAtan2, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
 import { deriveRailServices, THROUGH_RUNNING_MAX_TURN_DEG } from './rail-services.js';
+import { withServiceLevels } from './rail-service-levels.js';
 import { junctionTriangleChords } from './rail-triangles.js';
 import { BULK_EXPORT_GOODS, bulkExporterIds } from './bulk-exporters.js';
 import type { TrafficByClass } from './economy-trade.js';
@@ -6860,7 +6861,11 @@ function planEngineeredRailRoutes(
     }
     for (let i = emitted.length - 1; i >= 0; i--) if (drop.has(emitted[i]!)) emitted.splice(i, 1);
   }
-  state.railServices = deriveRailServices(state, [...existingPinnedRailRoutes, ...emitted], waterPortIds);
+  {
+    // Passenger services read off the track, then trains a day for each and the goods services over the same track.
+    const railRoutes = [...existingPinnedRailRoutes, ...emitted];
+    state.railServices = withServiceLevels(state, deriveRailServices(state, railRoutes, waterPortIds), railRoutes, waterPortIds, bulkIds);
+  }
   return emitted;
 }
 
