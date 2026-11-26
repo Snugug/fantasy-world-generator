@@ -1,6 +1,7 @@
-import { lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
+import { lonLatToTileXY, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
 import { RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
+import { STATION_THROUGH_SCALAR_B, stationTracksApartZoom } from '../src/index.js';
 import {
   distToSegment,
   geometryResolver,
@@ -20,17 +21,31 @@ import {
 // Owner, 2026-11-25: realistic stations and their lines. A station's tracks lie along its axis and
 // gather into the running line(s) at its throat ends (city-geometry.ts CityTransitHubs). The line
 // drawn for a station runs onto the axis and reaches each throat end heading along it, so it joins
-// the station's running lines end to end; at street zoom, where the city layer draws the station's
-// own tracks, the line is left out between the throat ends, and further out it still runs through
-// the station. Train services follow the track. Goods services are drawn apart from passenger ones.
+// the station's running lines end to end. From the zoom at which the station's own tracks can be
+// told apart on screen (city-tile.ts stationTracksApartZoom) the bare running track is left out
+// between the throat ends; below it the running track still runs through the station (between the
+// throat ends as a piece of its own, which the renderer fades out as the station's tracks fade in),
+// so the line never has a gap. Train services are the trains calling there: they always run through
+// the station along its axis, never cut into staggered stubs. Goods services are drawn apart from
+// passenger ones.
 //
-// The worlds' stations have no throats until the station layouts give them; here every through
-// station is given 140 m and 120 m and every terminus 140 m (withThroats), so the claims hold for
-// any throat the layouts give.
+// Every station is given 140 m and 120 m throats (a terminus 140 m; withThroats), so the claims
+// hold for any throat the layouts give.
 
 const THROAT_A = 140;
 const THROAT_B = 120;
+/** The owner's street zoom; at these worlds' latitudes the station's tracks are not yet told apart there. */
 const STREET_ZOOM = 15;
+
+/** The lowest tile zoom at which every station of the world has its own tracks told apart. */
+function tracksZoom(w: WorldState): number {
+  return Math.max(...railStations(w).map((t) => Math.ceil(stationTracksApartZoom(t.lat, w.meta.planetRadiusMeters))));
+}
+
+/** A tile's bare running track (without the pieces drawn through a station to be faded out). */
+function bareTrack(features: ReadonlyArray<{ geometry: unknown; tags?: Record<string, unknown> }>): TilePt[][] {
+  return runsOf(features.filter((f) => Number(f.tags?.scalarB ?? 0) !== STATION_THROUGH_SCALAR_B));
+}
 
 /** Each rail world with every station given a throat, its tiles compiled once for all the claims. */
 interface Throated {
@@ -62,23 +77,46 @@ function headingAt(run: TilePt[], atStart: boolean): TilePt | null {
   return null;
 }
 
+/** The tile at `z` holding a station's rail hub (a hub can lie some tiles from its town's centre at street zoom). */
+function hubTile(w: WorldState, town: Settlement, z: number, resolve: Resolver): { x: number; y: number } {
+  const centre = lonLatToTileXY(town.lon, town.lat, z);
+  const hub = stationInTile(w, town, { z, ...centre }, resolve).hub;
+  return hub ? { x: centre.x + Math.floor(hub[0] / 4096), y: centre.y + Math.floor(hub[1] / 4096) } : centre;
+}
+
+/** The station's axis between its throat ends, `insetPx` short of each. */
+function between(st: ReturnType<typeof stationInTile>, insetPx: number): [TilePt, TilePt] {
+  const hub = st.hub!;
+  const inset = insetPx * UNITS_PER_PX;
+  return [
+    st.endA ? [st.endA[0] - st.axis[0] * inset, st.endA[1] - st.axis[1] * inset] : hub,
+    st.endB ? [st.endB[0] + st.axis[0] * inset, st.endB[1] + st.axis[1] * inset] : hub,
+  ];
+}
+
+const ZOOMS = [
+  ['street zoom', () => STREET_ZOOM],
+  ['the zoom its tracks are told apart', tracksZoom],
+] as const;
+
 describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (name) => {
-  it('reaches its throat ends within 1 px, heading along the station axis, and ends nowhere else near the station', () => {
+  it.each(ZOOMS)('reaches its throat ends within 1 px at %s, heading along the station axis, and as bare track ends nowhere else near the station', (_, zoomOf) => {
     const { w, resolve, compiler } = throated(name);
     const { compile } = compiler;
+    const zoom = zoomOf(w);
     const problems: string[] = [];
     let ends = 0;
     for (const town of railStations(w)) {
-      const centre = lonLatToTileXY(town.lon, town.lat, STREET_ZOOM);
+      const centre = hubTile(w, town, zoom, resolve);
       let reached = 0;
       for (let dx = -2; dx <= 2; dx++) {
         for (let dy = -2; dy <= 2; dy++) {
-          const coord = { z: STREET_ZOOM, x: centre.x + dx, y: centre.y + dy };
+          const coord = { z: zoom, x: centre.x + dx, y: centre.y + dy };
           const st = stationInTile(w, town, coord, resolve);
           if (!st.hub) continue;
           const throatEnds = [st.endA, st.endB].filter((e): e is TilePt => e !== null);
           const near = (Math.max(THROAT_A, THROAT_B) + 30) * st.perMetre;
-          for (const run of runsOf(compile('rails', coord))) {
+          for (const run of bareTrack(compile('rails', coord))) {
             for (const atStart of [true, false]) {
               const e = atStart ? run[0]! : run[run.length - 1]!;
               if (e[0] < 8 || e[1] < 8 || e[0] > 4088 || e[1] > 4088) continue; // cut by the tile's edge
@@ -103,20 +141,17 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
     expect(problems).toEqual([]);
   }, 300_000);
 
-  it('is not drawn across the station between its throat ends at street zoom', () => {
+  it('as bare track, is not drawn across the station between its throat ends once its own tracks are told apart', () => {
     const { w, resolve, compiler } = throated(name);
     const { compile } = compiler;
     const crossings: string[] = [];
-    for (const { coord } of tilesRoundStations(w, STREET_ZOOM)) {
-      const runs = runsOf([...compile('rails', coord), ...compile('rail-services', coord)]);
+    for (const { coord } of tilesRoundStations(w, tracksZoom(w), 2, resolve)) {
+      const runs = runsOf(compile('rails', coord));
       if (runs.length === 0) continue;
       for (const town of railStations(w)) {
         const st = stationInTile(w, town, coord, resolve);
         if (!st.hub || st.hub[0] < -4096 || st.hub[1] < -4096 || st.hub[0] > 8192 || st.hub[1] > 8192) continue;
-        // The station between its throat ends, 2 px short of each.
-        const inset = 2 * UNITS_PER_PX;
-        const a: TilePt = st.endA ? [st.endA[0] - st.axis[0] * inset, st.endA[1] - st.axis[1] * inset] : st.hub;
-        const b: TilePt = st.endB ? [st.endB[0] + st.axis[0] * inset, st.endB[1] + st.axis[1] * inset] : st.hub;
+        const [a, b] = between(st, 2);
         for (const run of runs) {
           const hit = run.find((p) => distToSegment(p, a, b) < UNITS_PER_PX);
           if (hit) crossings.push(`${town.name} (tile ${coord.x}/${coord.y})`);
@@ -126,35 +161,74 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
     expect([...new Set(crossings)]).toEqual([]);
   }, 300_000);
 
-  it('every drawn piece of track ends at a throat end or on other track', () => {
+  it.each(ZOOMS)('every drawn piece of track ends at a throat end, a hub or on other track at %s', (_, zoomOf) => {
     const { w, resolve, compiler } = throated(name);
-    expect(looseTrackEnds(w, resolve, STREET_ZOOM, compiler)).toEqual([]);
+    expect(looseTrackEnds(w, resolve, zoomOf(w), compiler)).toEqual([]);
   }, 300_000);
 
-  it('still runs through the station below the zoom at which the station is drawn', () => {
+  it('still runs through the station below the zoom its tracks are told apart, between the throat ends as a piece to be faded out', () => {
     const { w, resolve, compiler } = throated(name);
     const { compile } = compiler;
     const missed: string[] = [];
     for (const town of railStations(w)) {
-      const centre = lonLatToTileXY(town.lon, town.lat, 8);
-      const coord = { z: 8, ...centre };
-      const st = stationInTile(w, town, coord, resolve);
-      if (!st.hub) continue;
-      let nearest = Infinity;
-      for (const run of runsOf(compile('rails', coord))) {
-        for (let i = 0; i + 1 < run.length; i++) nearest = Math.min(nearest, distToSegment(st.hub, run[i]!, run[i + 1]!));
+      const below = Math.ceil(stationTracksApartZoom(town.lat, w.meta.planetRadiusMeters)) - 1;
+      for (const z of [8, 12, below]) {
+        const coord = { z, ...hubTile(w, town, z, resolve) };
+        const st = stationInTile(w, town, coord, resolve);
+        if (!st.hub) continue;
+        const features = compile('rails', coord);
+        let nearest = Infinity;
+        for (const run of runsOf(features)) {
+          for (let i = 0; i + 1 < run.length; i++) nearest = Math.min(nearest, distToSegment(st.hub, run[i]!, run[i + 1]!));
+        }
+        if (nearest > UNITS_PER_PX) missed.push(`${town.name} at z${z}: ${(nearest / UNITS_PER_PX).toFixed(1)} px`);
+        if (z === below) {
+          const [a, b] = between(st, 2);
+          if (bareTrack(features).some((run) => run.some((p) => distToSegment(p, a, b) < UNITS_PER_PX))) {
+            missed.push(`${town.name} at z${z}: bare track between the throat ends`);
+          }
+        }
       }
-      if (nearest > UNITS_PER_PX) missed.push(`${town.name}: ${(nearest / UNITS_PER_PX).toFixed(1)} px`);
     }
     expect(missed).toEqual([]);
   }, 300_000);
 
-  it('runs its train services on the track', () => {
+  it.each(ZOOMS)('runs its train services through the station at %s: no service ends near a station but at its hub', (_, zoomOf) => {
+    const { w, resolve, compiler } = throated(name);
+    const { compile } = compiler;
+    const stubs: string[] = [];
+    const stations = railStations(w);
+    for (const { coord } of tilesRoundStations(w, zoomOf(w), 1, resolve)) {
+      const runs = runsOf(compile('rail-services', coord));
+      if (runs.length === 0) continue;
+      for (const town of stations) {
+        const st = stationInTile(w, town, coord, resolve);
+        if (!st.hub) continue;
+        const near = (Math.max(THROAT_A, THROAT_B) + 30) * st.perMetre;
+        for (const run of runs) {
+          for (const e of [run[0]!, run[run.length - 1]!]) {
+            if (e[0] < 8 || e[1] < 8 || e[0] > 4088 || e[1] > 4088) continue; // cut by the tile's edge
+            const d = Math.hypot(e[0] - st.hub[0], e[1] - st.hub[1]);
+            if (d <= near && d > UNITS_PER_PX) stubs.push(`${town.name}: a service ends ${(d / st.perMetre).toFixed(0)} m from the hub`);
+          }
+        }
+      }
+    }
+    expect([...new Set(stubs)]).toEqual([]);
+  }, 300_000);
+
+  it.each(ZOOMS)('runs its train services on the track at %s, or between the throat ends on the station axis', (_, zoomOf) => {
     const { w, resolve, compiler } = throated(name);
     const { compile } = compiler;
     const off: string[] = [];
-    for (const { coord, town } of tilesRoundStations(w, STREET_ZOOM, 1)) {
+    const stations = railStations(w);
+    for (const { coord, town } of tilesRoundStations(w, zoomOf(w), 1, resolve)) {
       const track = runsOf(compile('rails', coord));
+      // Each station's axis between its throat ends, where the station's own tracks are drawn.
+      for (const t of stations) {
+        const st = stationInTile(w, t, coord, resolve);
+        if (st.hub && (st.endA || st.endB)) track.push(between(st, 0));
+      }
       for (const run of runsOf(compile('rail-services', coord))) {
         for (const p of run) {
           if (p[0] < 0 || p[1] < 0 || p[0] > 4096 || p[1] > 4096) continue;
@@ -172,13 +246,15 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
 
   it('where a station has no throat, its axis changes nothing', () => {
     const { w, plain } = throated(name);
-    const turned: Resolver = (state, s) => {
-      const g = plain(state, s);
-      const hubs = g.transitHubs;
-      return hubs ? { ...g, transitHubs: { ...hubs, railAxisRad: hubs.railAxisRad + 1, railThroatEndsM: { a: 0, b: 0 } } } : g;
-    };
-    const a = macroLineCompiler(w, plain);
-    const b = macroLineCompiler(w, turned);
+    const noThroat =
+      (turn: number): Resolver =>
+      (state, s) => {
+        const g = plain(state, s);
+        const hubs = g.transitHubs;
+        return hubs ? { ...g, transitHubs: { ...hubs, railAxisRad: hubs.railAxisRad + turn, railThroatEndsM: { a: 0, b: 0 } } } : g;
+      };
+    const a = macroLineCompiler(w, noThroat(0));
+    const b = macroLineCompiler(w, noThroat(1));
     for (const { coord } of tilesRoundStations(w, STREET_ZOOM, 0)) {
       expect(runsOf(b.compile('rails', coord))).toEqual(runsOf(a.compile('rails', coord)));
     }

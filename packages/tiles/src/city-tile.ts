@@ -422,12 +422,13 @@ export function compileCityTileLayers(
     styleIndex: number,
     widthTileUnits: number,
     lineKind: number,
+    target: VtLikeFeature[] = detailFeats,
   ): void => {
     if (rawRing.length < 3) return;
     const closed = [...rawRing, rawRing[0]!];
     const runs = clipPolylineToRect(closed, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
     if (runs.length === 0) return;
-    detailFeats.push({
+    target.push({
       id,
       type: 2,
       tags: { category: styleIndex, scalarA: widthTileUnits, scalarB: lineKind },
@@ -459,7 +460,7 @@ export function compileCityTileLayers(
     // 1. Ground areas
     for (const g of geom.groundAreas) {
       if (g.minZoom > zoomMax) continue;
-      pushClippedPoly(
+      const projOuter = pushClippedPoly(
         groundFeats,
         g.id,
         g.ring,
@@ -471,6 +472,10 @@ export function compileCityTileLayers(
         CITY_POLY_ROLE[g.kind],
         g.minZoom * 10 + (g.tone & 3),
       );
+      // A platform's edge: its coping, drawn with the station's tracks (city-streets).
+      if (projOuter && g.kind === 'platform') {
+        pushClosedOutline(g.id, projOuter, styleIndex, PLATFORM_EDGE_WIDTH_M * tileUnitsPerMeter, PLATFORM_EDGE_LINE_KIND, streetFeats);
+      }
     }
 
     // 2. Water areas
@@ -966,8 +971,46 @@ interface StationThroat {
   bend: number;
   /** Beyond this distance from the hub nothing moves. */
   reach: number;
-  /** The station's own tracks are drawn at this zoom: leave the line out between the throat ends. */
-  hide: boolean;
+  /**
+   * Between the throat ends: 'cut' leaves the line out (the station's own tracks are told apart at
+   * every zoom this tile is drawn at), 'fade' draws it as a separate piece the renderer fades out as
+   * the station's tracks fade in (STATION_THROUGH_SCALAR_B), 'keep' draws it whole.
+   */
+  between: 'cut' | 'fade' | 'keep';
+}
+
+/**
+ * Station tracks lie this far apart, centre to centre (core VICTORIAN_RAIL_PARAMS.trackSpacingM).
+ * Mirrored in renderer city-shaders.ts and default-shaders.ts.
+ */
+export const STATION_TRACK_SPACING_M = 3.4;
+/** Narrowest a station track is drawn on screen, px (renderer city-shaders.ts lineKind 7). */
+export const STATION_TRACK_MIN_PX = 2;
+/**
+ * The station's own tracks replace the running line through it once neighbouring tracks lie this far
+ * apart on screen (twice the narrowest track: a track, then a track's width of ground, then the
+ * next); below that they would merge into one band, so the running line is drawn through the station
+ * instead. The renderer fades from 3/4 of this to all of it.
+ */
+export const STATION_TRACKS_APART_PX = 2 * STATION_TRACK_MIN_PX;
+/** Where the renderer starts the fade, as a fraction of STATION_TRACKS_APART_PX. */
+export const STATION_TRACKS_FADE_FROM = 0.75;
+/** scalarB of a running-line piece between a station's throat ends, faded out by the renderer. */
+export const STATION_THROUGH_SCALAR_B = -1;
+/** City line kind of a platform's edge (renderer city-shaders.ts; not one of core's CITY_LINE_KIND). */
+export const PLATFORM_EDGE_LINE_KIND = 24;
+/** Width of a platform's edge (its coping stones), metres. */
+const PLATFORM_EDGE_WIDTH_M = 0.6;
+
+/**
+ * The (fractional, 512 px tile) zoom at which a station's tracks are told apart at latitude `latDeg`:
+ * where STATION_TRACK_SPACING_M on screen reaches STATION_TRACKS_APART_PX (z ~16 at 40°N on an
+ * Earth-sized world), the same pixel geometry the renderer fades on.
+ */
+export function stationTracksApartZoom(latDeg: number, planetRadiusM: number): number {
+  const cosLat = Math.max(0.15, Math.cos(degToRad(latDeg)));
+  const pxPerMetreNeeded = STATION_TRACKS_APART_PX / STATION_TRACK_SPACING_M;
+  return Math.log2((pxPerMetreNeeded * 2 * Math.PI * planetRadiusM * cosLat) / 512);
 }
 
 /** Straight running line beyond a throat end before lines part (metres). */
@@ -1047,20 +1090,23 @@ function subdivideAboutStation(pts: ReadonlyArray<Pt2>, st: StationThroat, step:
   return out;
 }
 
-/** The parts of a run outside the station's throat, each cut exactly at the throat's edge. */
-function cutOutThroat(pts: ReadonlyArray<Pt2>, st: StationThroat): Pt2[][] {
-  const runs: Pt2[][] = [];
+/**
+ * A run split at the station's throat edge: the parts outside it and (when `inside` is given) the
+ * parts between the throat ends, each ending exactly at the edge, so the two join end to end.
+ */
+function splitAtThroat(pts: ReadonlyArray<Pt2>, st: StationThroat, outside: Pt2[][], inside: Pt2[][] | null): void {
   let cur: Pt2[] = [];
   const push = (p: Pt2): void => {
     const prev = cur[cur.length - 1];
     if (!prev || Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) > 1e-6) cur.push(p);
   };
+  let prevIn = insideThroat(st, pts[0]!);
   const flush = (): void => {
-    if (cur.length >= 2) runs.push(cur);
+    const into = prevIn ? inside : outside;
+    if (into && cur.length >= 2) into.push(cur);
     cur = [];
   };
-  let prevIn = insideThroat(st, pts[0]!);
-  if (!prevIn) push(pts[0]!);
+  if (!prevIn || inside) push(pts[0]!);
   for (let i = 1; i < pts.length; i++) {
     const q = pts[i]!;
     const qIn = insideThroat(st, q);
@@ -1074,20 +1120,19 @@ function cutOutThroat(pts: ReadonlyArray<Pt2>, st: StationThroat): Pt2[][] {
         else hi = mid;
       }
       const edge = prevIn ? hi : lo;
-      if (prevIn) {
+      push(edge);
+      flush();
+      prevIn = qIn;
+      if (!qIn || inside) {
         push(edge);
         push(q);
-      } else {
-        push(edge);
-        flush();
       }
-    } else if (!qIn) {
+    } else if (!qIn || inside) {
       push(q);
     }
     prevIn = qIn;
   }
   flush();
-  return runs;
 }
 
 /** The zoom from which a town's station tracks are drawn (its rail-spur streets), or Infinity. */
@@ -1100,6 +1145,26 @@ function stationTracksMinZoom(geom: RealizedSettlementGeometry): number {
     stationTracksZoomByGeom.set(geom, z);
   }
   return z;
+}
+
+/**
+ * What becomes of a line between a station's throat ends in a tile at zoom `z` (tiles are drawn from
+ * their own zoom to the next). Train services are always drawn through: they are the trains calling
+ * there. Only the bare running track gives way to the station's own tracks: left out where those are
+ * told apart at every zoom the tile is drawn at, a piece of its own (faded out by the renderer as
+ * they fade in) where they may be, and whole below that, so the line never has a gap.
+ */
+function throatBetween(
+  source: MacroTransitSource,
+  z: number,
+  geom: RealizedSettlementGeometry,
+  latDeg: number,
+  radiusM: number,
+): StationThroat['between'] {
+  if (source !== 'rails' || z + 1 <= stationTracksMinZoom(geom)) return 'keep';
+  const apart = stationTracksApartZoom(latDeg, radiusM);
+  if (z >= apart && z >= stationTracksMinZoom(geom)) return 'cut';
+  return z + 1 > apart + Math.log2(STATION_TRACKS_FADE_FROM) ? 'fade' : 'keep';
 }
 
 /**
@@ -1260,7 +1325,7 @@ export function compileCityAdjustedMacroLines(
         lead,
         bend,
         reach: Math.max(throatA, throatB) * scale + lead + bend,
-        hide: coord.z >= stationTracksMinZoom(geom!),
+        between: throatBetween(source, coord.z, geom!, s.lat, radiusM),
       };
     }
     const maxInfluence = Math.max(
@@ -1344,6 +1409,9 @@ export function compileCityAdjustedMacroLines(
     }
 
     let runs: Pt2[][] = [projected];
+    /** Running track between a station's throat ends, drawn to be faded out (throatBetween). */
+    const throughRuns: Pt2[][] = [];
+    const isTunnel = Number(f.tags.tunnel ?? 0) === 1;
 
     const isRiverRoute = source === 'routes' && cat > 3.5 && Number(f.tags.scalarB ?? 0) > 1.5;
 
@@ -1393,11 +1461,18 @@ export function compileCityAdjustedMacroLines(
               nextRuns.push(bent);
               continue;
             }
-            // Onto the station's axis, out to its throat ends (and left out between them where the
-            // station's own tracks are drawn).
+            // Onto the station's axis, out to its throat ends (and, for bare track, left out or faded
+            // out between them where the station's own tracks are drawn: throatBetween).
             const fine = subdivideAboutStation(bent, throat, Math.max(6, Math.min(maxStep, 12 * city.scale)));
-            for (const piece of throat.hide ? cutOutThroat(fine, throat) : [fine]) {
-              nextRuns.push(piece.map((p) => mapOntoStationAxis(throat, p[0], p[1])));
+            const onAxis = (piece: Pt2[]): Pt2[] => piece.map((p) => mapOntoStationAxis(throat, p[0], p[1]));
+            if (throat.between === 'keep' || (throat.between === 'fade' && isTunnel)) {
+              nextRuns.push(onAxis(fine));
+            } else {
+              const outside: Pt2[][] = [];
+              const inside: Pt2[][] | null = throat.between === 'fade' ? [] : null;
+              splitAtThroat(fine, throat, outside, inside);
+              for (const piece of outside) nextRuns.push(onAxis(piece));
+              for (const piece of inside ?? []) throughRuns.push(onAxis(piece));
             }
           } else if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
             nextRuns.push(
@@ -1425,6 +1500,18 @@ export function compileCityAdjustedMacroLines(
         tags: f.tags,
         geometry: clippedAll,
       });
+    }
+    if (throughRuns.length > 0) {
+      const clippedThrough: Pt2[][] = [];
+      for (const run of throughRuns) for (const p of clipPolylineToRect(run, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX)) clippedThrough.push(p);
+      if (clippedThrough.length > 0) {
+        out.push({
+          id: f.id,
+          type: 2,
+          tags: { ...f.tags, scalarB: STATION_THROUGH_SCALAR_B, stationThrough: 1 },
+          geometry: clippedThrough,
+        });
+      }
     }
   }
 
