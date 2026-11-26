@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
 import { STATION_THROUGH_SCALAR_B, stationTracksApartZoom } from '../src/index.js';
 import {
+  cutByTileEdge,
   distToSegment,
   geometryResolver,
   looseTrackEnds,
@@ -119,7 +120,7 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
           for (const run of bareTrack(compile('rails', coord))) {
             for (const atStart of [true, false]) {
               const e = atStart ? run[0]! : run[run.length - 1]!;
-              if (e[0] < 8 || e[1] < 8 || e[0] > 4088 || e[1] > 4088) continue; // cut by the tile's edge
+              if (cutByTileEdge(e)) continue;
               if (Math.hypot(e[0] - st.hub[0], e[1] - st.hub[1]) > near) continue;
               const at = throatEnds.find((t) => Math.hypot(e[0] - t[0], e[1] - t[1]) <= UNITS_PER_PX);
               if (!at) {
@@ -129,6 +130,9 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
               reached++;
               ends++;
               const h = headingAt(run, atStart);
+              // A sliver under a pixel from the end to the tile's buffer edge: the neighbouring tile
+              // holds the same end with the line behind it and measures its heading.
+              if (!h && cutByTileEdge(atStart ? run[run.length - 1]! : run[0]!)) continue;
               const off = h ? (Math.acos(Math.min(1, Math.abs(h[0] * st.axis[0] + h[1] * st.axis[1]))) * 180) / Math.PI : 90;
               if (off > 3) problems.push(`${town.name}: track reaches its throat end ${off.toFixed(1)}° off the station axis`);
             }
@@ -207,7 +211,7 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
         const near = (Math.max(THROAT_A, THROAT_B) + 30) * st.perMetre;
         for (const run of runs) {
           for (const e of [run[0]!, run[run.length - 1]!]) {
-            if (e[0] < 8 || e[1] < 8 || e[0] > 4088 || e[1] > 4088) continue; // cut by the tile's edge
+            if (cutByTileEdge(e)) continue;
             const d = Math.hypot(e[0] - st.hub[0], e[1] - st.hub[1]);
             if (d <= near && d > UNITS_PER_PX) stubs.push(`${town.name}: a service ends ${(d / st.perMetre).toFixed(0)} m from the hub`);
           }

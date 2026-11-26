@@ -7,7 +7,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { synthesizeSettlementGeometry } from '../src/index.js';
-import { railStretchCapacities } from '../src/rail-capacity.js';
+import { railMainLineServiceIds, railStretchCapacities } from '../src/rail-capacity.js';
 import { buildCitySiteContext, type CitySiteContext } from '../src/city/site-context.js';
 import { stationGoodsTonnesPerDay, TRACK_HALF_WIDTH_M, type StationLayout } from '../src/city/station-layout.js';
 import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
@@ -129,16 +129,16 @@ describe('stations stand on dry land', () => {
 });
 
 describe('the station building follows the plan', () => {
-  it.each(WORLDS)('%s: every station has a building sized by its platform faces, clear of every track and platform', (name) => {
+  it.each(WORLDS)('%s: every station has a building sized by its platform faces, platform length and town tier, clear of every track and platform', (name) => {
     const { stations } = stationsOf(name);
     const bad: string[] = [];
-    for (const { name: town, st } of stations) {
+    for (const { name: town, ctx, st } of stations) {
       const b = st.building;
       if (!b) {
         bad.push(`${town}: no building`);
         continue;
       }
-      const size = stationBuildingSize(platformFaces(st.plan, st.terminus), st.plan.platformLengthM, PARAMS);
+      const size = stationBuildingSize(platformFaces(st.plan, st.terminus), st.plan.platformLengthM, PARAMS, ctx.settlement.administrativeTier);
       expect(b.lengthM, town).toBeCloseTo(size.lengthM, 6);
       expect(b.depthM, town).toBeCloseTo(size.depthM, 6);
       expect(b.forecourtDepthM, town).toBeCloseTo(size.forecourtDepthM, 6);
@@ -260,7 +260,8 @@ describe('refuge loops where the capacity rule says', () => {
       const planned = st.plan.refugeLoops.aToB + st.plan.refugeLoops.bToA;
       expect(planned > 0, town).toBe(asked);
       const loops = st.tracks.filter((t) => t.role === 'refuge').map((t) => t.pts as P[]);
-      const drawn = st.doubleTrack ? (st.terminus ? st.plan.refugeLoops.bToA : planned) : 0;
+      // Loops are laid only at an end met by double track (rule 13); a terminus is left by its a end.
+      const drawn = (st.doubleTrackAt.a ? st.plan.refugeLoops.bToA : 0) + (!st.terminus && st.doubleTrackAt.b ? st.plan.refugeLoops.aToB : 0);
       expect(loops.length, town).toBe(drawn);
       const others = st.tracks.filter((t) => t.role !== 'refuge').map((t) => t.pts as P[]);
       for (const lp of loops) {
@@ -291,5 +292,60 @@ describe('refuge loops where the capacity rule says', () => {
         expect(busy.get(id)!.refugeLoopsAtEnds, `stretch ${id}`).toBeGreaterThanOrEqual(c.refugeLoopsAtEnds);
       }
     }
+  });
+});
+
+// Owner 2026-11-25 (polish after a browser review): main lines double, branches single (rule 13);
+// platforms as long as the longest train calling (rule 8); a dock branch drawn at every city zoom
+// and on dry land.
+describe('track and train length follow the line class', () => {
+  it.each(WORLDS)('%s: every stretch a main-line service runs over is double, and each station end has the track of the stretches it meets', (name) => {
+    const { world, stations } = stationsOf(name);
+    const caps = railStretchCapacities(world);
+    const main = railMainLineServiceIds(world);
+    const bad: string[] = [];
+    for (const sv of world.railServices ?? []) {
+      if (!main.has(sv.id)) continue;
+      for (const rid of sv.routeIds) if (caps.get(rid)?.singleTrack) bad.push(`stretch ${rid} of main-line service ${sv.id} is single`);
+    }
+    for (const { name: town, ctx, st } of stations) {
+      const own = [...caps.values()].filter((c) => c.fromId === ctx.settlement.id || c.toId === ctx.settlement.id);
+      // A station all of whose stretches are single is single at both ends; all double, double at both.
+      if (own.length > 0 && own.every((c) => c.singleTrack) && (st.doubleTrackAt.a || st.doubleTrackAt.b)) bad.push(`${town}: double on single stretches`);
+      if (own.length > 0 && own.every((c) => !c.singleTrack) && !(st.doubleTrackAt.a && st.doubleTrackAt.b)) bad.push(`${town}: single on double stretches`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it.each(WORLDS)('%s: a station a main-line train stops at has platforms long enough for it; every platform holds a branch train', (name) => {
+    const { stations } = stationsOf(name);
+    const train = (carriages: number) => carriages * PARAMS.carriageLengthM + (PARAMS.engineLengthM ?? 15) + PARAMS.platformMarginM;
+    for (const { name: town, st } of stations) {
+      const mainStops = st.calls.some((c) => c.kind === 'passenger' && c.stops && c.mainLine);
+      expect(st.plan.platformLengthM, town).toBeGreaterThanOrEqual(train(mainStops ? PARAMS.carriagesPerMainTrain : PARAMS.carriagesPerBranchTrain) - 1e-6);
+    }
+  });
+});
+
+describe('dock branches at every city zoom, on dry land', () => {
+  it.each(WORLDS)('%s: a station with a goods depot has its branch and depot tracks marked freight from the lowest city zoom, none crossing water', (name) => {
+    const { world, stations } = stationsOf(name);
+    const bad: string[] = [];
+    for (const { name: town, ctx, st } of stations) {
+      if (st.goodsLayout !== 'depot') continue;
+      const geom = synthesizeSettlementGeometry(world, ctx.settlement);
+      const freight = geom.streets.filter((s) => s.freight);
+      if (freight.length === 0) bad.push(`${town}: no freight tracks drawn`);
+      for (const s of freight) {
+        if (s.tier !== 'rail-spur') bad.push(`${town}: freight on a ${s.tier}`);
+        if (s.minZoom > 7) bad.push(`${town}: freight drawn only from z${s.minZoom}`);
+      }
+      for (const ti of st.freightTracks) {
+        for (const p of densify(st.tracks[ti]!.pts as P[], 4)) {
+          if (!ctx.isDry(p[0], p[1], 0)) bad.push(`${town}: ${st.tracks[ti]!.role} in water`);
+        }
+      }
+    }
+    expect([...new Set(bad)]).toEqual([]);
   });
 });

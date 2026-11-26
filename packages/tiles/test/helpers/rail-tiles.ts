@@ -32,6 +32,18 @@ export function geometryResolver(): Resolver {
 }
 
 /** The world's rail stations: every town at an end of a rail stretch. */
+/**
+ * Whether a run's end is where the tile pipeline clipped it: tiles keep lines out to a 128-unit
+ * buffer round the tile (city-tile.ts CLIP_MIN/CLIP_MAX), so a run cut by the tile ends on that
+ * buffer's edge. An end inside the buffer (even a few units from the tile's own edge) is a real end
+ * of the drawn line and is seen, the same, by both tiles either side of the edge.
+ */
+export function cutByTileEdge([x, y]: readonly [number, number]): boolean {
+  const lo = -128 + 2;
+  const hi = 4224 - 2;
+  return x <= lo || y <= lo || x >= hi || y >= hi;
+}
+
 export function railStations(world: WorldState): Settlement[] {
   const ids = new Set<number>();
   for (const r of world.routes) if (r.medium === 'rail') ids.add(r.fromSettlementId).add(r.toSettlementId);
@@ -172,7 +184,7 @@ export function looseTrackEnds(
     runs.forEach((run, ri) => {
       for (const e of [run[0]!, run[run.length - 1]!]) {
         const [ex, ey] = e;
-        if (ex < 8 || ey < 8 || ex > 4088 || ey > 4088) continue; // cut by the tile's edge
+        if (cutByTileEdge(e)) continue;
         if (stops.some(([x, y]) => Math.hypot(ex - x, ey - y) < 3 * UNITS_PER_PX)) continue;
         let nearest = Infinity;
         runs.forEach((other, oi) => {

@@ -279,7 +279,21 @@ void main() {
 }
 `;
 
+/** Width of a train service drawn as a stripe beside the track, px (from the zoom station tracks are shown). */
+export const SERVICE_STRIPE_PX = 2.5;
+/** An express's stripe, px: wide enough for its double line. */
+export const SERVICE_EXPRESS_STRIPE_PX = 3.2;
+/**
+ * Half the width the running line's tracks take on the ground, metres: two tracks 3.4 m apart, each
+ * 2.7 m of sleepers (tiles STATION_TRACK_SPACING_M, generator STATION_TRACK_DRAW_WIDTH_M); stripes run
+ * just outside it.
+ */
+export const SERVICE_TRACK_HALF_M = 3.05;
+
 export const LINE_VERTEX_GLSL = `#version 300 es
+#define SERVICE_STRIPE_PX ${SERVICE_STRIPE_PX.toFixed(2)}
+#define SERVICE_EXPRESS_STRIPE_PX ${SERVICE_EXPRESS_STRIPE_PX.toFixed(2)}
+#define SERVICE_TRACK_HALF_M ${SERVICE_TRACK_HALF_M.toFixed(2)}
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec2 a_extrude;
 layout(location = 2) in vec2 a_uv;
@@ -324,6 +338,12 @@ void main() {
     desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
   } else if (isService) {
     desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
+    // From the zoom a station's own tracks are shown (stationTracksShown, tiles
+    // stationTracksApartZoom), every service is a thin stripe beside the track instead of a lane over
+    // it, so the tracks, platforms and buildings stay in view (expresses a little wider for their
+    // double line); the lanes cross-fade into stripes over the same fade.
+    float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
+    desiredWidthPx = mix(desiredWidthPx, cat > 9.5 ? SERVICE_EXPRESS_STRIPE_PX : SERVICE_STRIPE_PX, stripe);
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
     if (u_pxPerMeter > 0.0) {
@@ -376,7 +396,20 @@ void main() {
   if (isService) {
     // Services sharing a stretch are drawn side by side: the centre line moves along the normal by its slot.
     vec2 normal = a_extrude * a_uv.y;
-    offsetPos += normal * (a_meta.w * geomWidthPx * 1.15 * tilePerPx);
+    float laneOffsetPx = a_meta.w * geomWidthPx * 1.15;
+    // As stripes: the first stripe each side just clear of the track (the running line's drawn half
+    // width, SERVICE_TRACK_HALF_M, plus a pixel), the rest a stripe and a pixel further out; a lone
+    // middle stripe (an odd count) stays on the axis, between the running lines. Slots are symmetric
+    // (index - (n - 1) / 2), so a service keeps its side whichever way a piece is drawn.
+    float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
+    float slot = a_meta.w;
+    float aslot = abs(slot);
+    bool odd = fract(aslot + 0.001) < 0.25;
+    float pitch = SERVICE_STRIPE_PX + 1.0;
+    float clearPx = SERVICE_TRACK_HALF_M * u_pxPerMeter + 1.0 + 0.5 * geomWidthPx;
+    float stripeOffsetPx = aslot < 0.25 ? 0.0 : sign(slot) * (clearPx + (aslot - (odd ? 1.0 : 0.5)) * pitch);
+    offsetPos += normal * (mix(laneOffsetPx, stripeOffsetPx, stripe) * tilePerPx);
+    v_tunnel = vec2(stripe, 0.0);
   }
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
 }
@@ -438,6 +471,11 @@ void main() {
       vec3(0.85, 0.11, 0.11), vec3(0.96, 0.52, 0.04), vec3(0.85, 0.72, 0.00), vec3(0.13, 0.59, 0.20), vec3(0.62, 0.85, 0.10),
       vec3(0.89, 0.13, 0.62), vec3(0.58, 0.29, 0.84), vec3(0.08, 0.08, 0.08), vec3(0.99, 0.60, 0.72), vec3(0.00, 0.80, 0.80));
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
+    // As a stripe (v_tunnel.x: 0 a lane, 1 a stripe; vertex shader) the casings drop away: a
+    // passenger stripe is its colour, a goods stripe its colour in wagon-long dashes with dark
+    // couplings, an express stripe two colour lines either side of a light rule.
+    float asStripe = v_tunnel.x;
+    float stripeAA = 1.0 - smoothstep(0.75, 1.0, absY);
     if (cat > 9.5) {
       // Expresses (category 10): a double line, two bands of the service's colour either side of a
       // light rule, wider in the lane than an all-stations line's, in the same light casing, so a
@@ -446,6 +484,8 @@ void main() {
       float rule = 1.0 - smoothstep(0.2 - aaY, 0.2 + aaY, absY);
       vec3 bands = mix(palette[k], vec3(0.98, 0.98, 0.96), rule);
       stroke.rgb = mix(vec3(0.98, 0.98, 0.96), bands, wide);
+      float stripeRule = 1.0 - smoothstep(0.22, 0.38, absY);
+      stroke.rgb = mix(stroke.rgb, mix(palette[k], vec3(0.98, 0.98, 0.96), stripeRule), asStripe);
     } else if (cat > 8.5) {
       // Goods services (category 9): the service's colour as a chain of wagons, light couplings
       // between them, inside a dark casing, so a goods line reads as a train line apart from the
@@ -454,11 +494,15 @@ void main() {
       float coupling = smoothstep(4.6, 5.0, wagon) * (1.0 - smoothstep(6.1, 6.5, wagon));
       vec3 wagons = mix(palette[k], vec3(0.95, 0.93, 0.88), coupling);
       stroke.rgb = mix(vec3(0.17, 0.14, 0.11), wagons, core);
+      float wagonS = mod(sPx, 7.0);
+      float gapS = smoothstep(4.6, 5.0, wagonS) * (1.0 - smoothstep(6.6, 7.0, wagonS));
+      stroke.rgb = mix(stroke.rgb, mix(palette[k], vec3(0.17, 0.14, 0.11), gapS), asStripe);
     } else {
       stroke.rgb = mix(vec3(0.98, 0.98, 0.96), palette[k], core);
+      stroke.rgb = mix(stroke.rgb, palette[k], asStripe);
     }
     stroke.a = 0.95;
-    aa = 1.0 - smoothstep(0.86, 1.0, absY);
+    aa = mix(1.0 - smoothstep(0.86, 1.0, absY), stripeAA, asStripe);
   } else if (isRail && v_tunnel.x > 0.5) {
     // Railway tunnel: the track continues as a lighter dashed line through the hill, with a
     // solid tick across the line at each portal (code = 1 + start portal + 2 * end portal).

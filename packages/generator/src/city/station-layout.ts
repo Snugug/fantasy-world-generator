@@ -11,10 +11,13 @@
  * hub + s·u + y·l with u = (cos axis, sin axis) and l = (−sin axis, cos axis).
  *
  * Layout rules and their sources:
- * - Running lines: double track (one line a direction, left-hand running, so the a→b line is on +y)
- *   through every through station; a terminus with one or two faces is a single-track branch end,
- *   more faces mean main lines end there, so double (E, after L "branch termini were single track").
- *   The running line(s) are centred on the axis at each throat end.
+ * - Running lines: each end of the station takes the track of the stretch it meets (rule 13 of core
+ *   rail-stations.ts, from rail-capacity.ts): double (one line a direction, left-hand running, so the
+ *   a→b line is on +y) where a main-line service runs or a branch would need too many passing loops,
+ *   single on a branch (Victorian main lines double, branches single; L "branch termini were single
+ *   track"). A through station on a single line is its crossing place: its platform tracks (one a
+ *   direction) are the passing loop, gathered into the one running line at each throat. Without
+ *   stretch data an end is double. The running line(s) are centred on the axis at each throat end.
  * - Side platforms beside one platform track a direction at plain track spacing; island platforms
  *   between pairs of platform tracks at `islandPlatformTrackSpacingM` (L; plan rule 7). Platform edge
  *   offset from its track's centre = (track centres across the platform − platform width) / 2.
@@ -134,7 +137,10 @@ export interface StationLayout {
   /** +1 when the town lies on the +y side of the axis, −1 otherwise. */
   townSide: 1 | -1;
   terminus: boolean;
+  /** Double track at both ends (a terminus: at its a end). */
   doubleTrack: boolean;
+  /** Double running lines at each throat end (a terminus's b end mirrors its a end). */
+  doubleTrackAt: { a: boolean; b: boolean };
   /** Metres out along the axis from the hub to each throat end (0: no throat at that end). */
   throatEndsM: { a: number; b: number };
   /** Platform zone end at each end (|s| of the outermost platform end). */
@@ -163,6 +169,12 @@ export interface StationLayout {
   footprint: SegmentClearanceGrid;
   /** The footprint less the freight branch line (streets cross it at level crossings). */
   streetCut: SegmentClearanceGrid;
+  /**
+   * What a street may not cross: the street cut less the plain running lines and refuge loops
+   * between the throat fans and the throat ends (a street crosses those by a bridge, or a level
+   * crossing on a single-track branch end: street-networks.ts).
+   */
+  streetBlock: SegmentClearanceGrid;
   footprintSegs: Array<[number, number, number, number, number]>;
   /** The station proper (not the freight branch or depot): building, forecourt, tracks, platforms, yard. */
   coreSegs: Array<[number, number, number, number, number]>;
@@ -344,8 +356,12 @@ export interface StationLayoutInput {
   isWater?: (x: number, y: number, marginM: number) => boolean;
   /** Places the freight branch and depot must keep off (the town's central plaza). */
   keepClear?: (x: number, y: number, marginM: number) => boolean;
-  /** Capacity of a stretch of track by route id (rail-capacity.ts), for refuge loops. */
-  stretchCapacity?: (routeId: number) => StretchCapacity | undefined;
+  /** Capacity of a stretch of track by route id (rail-capacity.ts), for refuge loops and whether it is single track. */
+  stretchCapacity?: (routeId: number) => (StretchCapacity & { singleTrack?: boolean }) | undefined;
+  /** Passenger services whose trains are main-line trains (rail-capacity.ts `railMainLineServiceIds`): they set the platform length. */
+  mainLineServiceIds?: ReadonlySet<number>;
+  /** The town's administrative tier: the station building's size multiplier (plan rule 12). */
+  tier?: Settlement['administrativeTier'];
   params?: RailEraParams;
 }
 
@@ -390,6 +406,7 @@ export function stationCalls(
   terminus: boolean,
   goodsTonnesPerDay: number,
   params: RailEraParams,
+  mainLineServiceIds?: ReadonlySet<number>,
 ): StationCall[] {
   const calls: StationCall[] = [];
   const handlesGoods = goodsTonnesPerDay > NO_GOODS_TONNES_PER_DAY;
@@ -432,6 +449,7 @@ export function stationCalls(
       trainsPerDay: trains,
       ends: list,
       stops: kind === 'passenger' ? along[i]!.stops : handlesGoods,
+      mainLine: kind === 'passenger' && (mainLineServiceIds?.has(serviceId) ?? false),
     });
   };
   for (const sv of services) {
@@ -483,6 +501,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     terminus,
     goodsTonnesPerDay,
     params,
+    input.mainLineServiceIds,
   );
   const isWater = input.isWater ?? input.isWet;
   // Rule 9b measures from the station to the quays; rule 11's refuge loops come from the stretches
@@ -518,7 +537,23 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const lanes: Lane[] = [];
   const boxes: PlatformBox[] = [];
   const halfL = L / 2;
-  let doubleTrack = true;
+  // Each throat end takes the track of the stretch(es) it meets (rule 13): double where any of them is
+  // double, or where no stretch data says otherwise; a terminus is met at its a end only.
+  const doubleAt = { a: true, b: true };
+  if (input.stretchCapacity) {
+    const seen = { a: false, b: false };
+    const anyDouble = { a: false, b: false };
+    for (const ap of input.approaches) {
+      const c = input.stretchCapacity(ap.routeId);
+      if (!c || c.singleTrack === undefined) continue;
+      const end = terminus ? 'a' : endOf(ap.bearingRad, axisRad);
+      seen[end] = true;
+      if (!c.singleTrack) anyDouble[end] = true;
+    }
+    for (const end of ['a', 'b'] as const) if (seen[end]) doubleAt[end] = anyDouble[end];
+    if (terminus) doubleAt.b = doubleAt.a;
+  }
+  const doubleTrack = doubleAt.a && doubleAt.b;
 
   /** Lays one direction's (or a terminus's) platform tracks outwards from `cursor` on side σ. */
   const layPlatformTracks = (
@@ -674,7 +709,6 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
       1,
       plan.bays.a + plan.bays.b + Math.max(plan.platformTracks.aToB, plan.platformTracks.bToA),
     );
-    doubleTrack = faces > 2;
     const island = plan.island || faces >= 2;
     // Lay faces from the far side towards the town (σ = +1 here, mirrored after).
     layPlatformTracks(faces, 1, 0, island, -halfL, halfL, true, false, 'bay', true);
@@ -685,7 +719,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     // Shift so a middle face sits on a running line, then mirror to the town side.
     const faceLanes = lanes.filter((ln) => ln.role === 'bay').map((ln) => ln.y).sort((p, q) => p - q);
     const mid = faceLanes[Math.floor((faceLanes.length - 1) / 2)] ?? 0;
-    const shift = (doubleTrack ? d / 2 : 0) - mid;
+    const shift = (doubleAt.a ? d / 2 : 0) - mid;
     for (const ln of lanes) {
       ln.y = townSide * (ln.y + shift);
       if (ln.release) ln.release.toY = townSide * (ln.release.toY + shift);
@@ -724,7 +758,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const zoneB = terminus ? platEndB : platEndB + P2P;
 
   // ---- Running lines and throats.
-  const runYs = doubleTrack ? [d / 2, -d / 2] : [0];
+  const runYsAt = (end: 'a' | 'b'): number[] => (doubleAt[end] ? [d / 2, -d / 2] : [0]);
   const tracksOut: StationTrack[] = [];
   const toWorld = (s: number, y: number): Pt => [hub[0] + u[0] * s + l[0] * y, hub[1] + u[1] * s + l[1] * y];
   const rects: StationRect[] = [];
@@ -757,13 +791,14 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     const res: EndFan = { toe: new Map(), innermost: new Map(), straight: new Map(), fan: 0 };
     const conn = lanes.map((ln, i) => ({ ln, i })).filter(({ ln }) => (end === 'a' ? ln.connA : ln.connB));
     const groups: Array<{ runY: number; dir: 1 | -1; members: Array<{ i: number; delta: number }> }> = [];
-    for (const ry of runYs) {
+    const double = doubleAt[end];
+    for (const ry of runYsAt(end)) {
       groups.push({ runY: ry, dir: 1, members: [] });
       groups.push({ runY: ry, dir: -1, members: [] });
     }
     for (const { ln, i } of conn) {
       let runY: number;
-      if (doubleTrack) runY = ln.y >= 0 ? d / 2 : -d / 2;
+      if (double) runY = ln.y >= 0 ? d / 2 : -d / 2;
       else runY = 0;
       const delta = ln.y - runY;
       if (Math.abs(delta) < 0.05) {
@@ -1039,10 +1074,10 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   // Plain track before the goods lead: the lead leaves the outermost far-side track in the plain stretch.
   const fanA = fanAt('a');
   const fanB = terminus ? null : fanAt('b');
-  const xoverLen = doubleTrack ? divergeLength(d, N) : 0;
-  const throatLen = (fan: EndFan): number => fan.fan + (doubleTrack ? 6 + xoverLen : 0) + 6;
-  const throatA0 = Math.max(zoneA + throatLen(fanA), leadReach.a);
-  const throatB0 = fanB ? Math.max(zoneB + throatLen(fanB), leadReach.b) : 0;
+  const xoverLen = divergeLength(d, N);
+  const throatLen = (fan: EndFan, end: 'a' | 'b'): number => fan.fan + (doubleAt[end] ? 6 + xoverLen : 0) + 6;
+  const throatA0 = Math.max(zoneA + throatLen(fanA, 'a'), leadReach.a);
+  const throatB0 = fanB ? Math.max(zoneB + throatLen(fanB, 'b'), leadReach.b) : 0;
   // Refuge loops (plan rule 11) beyond the throat at the end trains leave by into the stretch that
   // asks for them: the a→b line's loops beyond the b throat on its own (+y) side, the b→a line's
   // beyond the a throat on −y (a terminus is left by its a end). Each loop holds the era's longest
@@ -1050,8 +1085,8 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   // at either end; the throat end moves out past them.
   const refugeX = divergeLength(d, N);
   const refugeLen = goodsTrainLengthFor(params);
-  const refugeAtA = doubleTrack ? plan.refugeLoops.bToA : 0;
-  const refugeAtB = doubleTrack && fanB ? plan.refugeLoops.aToB : 0;
+  const refugeAtA = doubleAt.a ? plan.refugeLoops.bToA : 0;
+  const refugeAtB = doubleAt.b && fanB ? plan.refugeLoops.aToB : 0;
   const refugeExt = (k: number): number => (k > 0 ? 6 + refugeLen + 2 * k * refugeX + 6 : 0);
   const throatA = throatA0 + refugeExt(refugeAtA);
   const throatB = fanB ? throatB0 + refugeExt(refugeAtB) : 0;
@@ -1119,7 +1154,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const runningStubs = (end: 'a' | 'b', fan: EndFan, throat: number): void => {
     const sgn = end === 'a' ? -1 : 1;
     const zone = zoneOf(end);
-    for (const ry of runYs) {
+    for (const ry of runYsAt(end)) {
       if (fan.straight.has(ry)) continue;
       const inner = fan.innermost.get(ry) ?? fan.fan;
       addTrack('running', [
@@ -1127,7 +1162,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
         [sgn * (zone + inner), ry],
       ]);
     }
-    if (doubleTrack) {
+    if (doubleAt[end]) {
       const c0 = zone + fan.fan + 6;
       // Trailing crossover from the +y line out to the −y line in.
       addTrack(
@@ -1280,6 +1315,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const footprint = new SegmentClearanceGrid(48);
   /** The footprint without the freight branch line: streets cross the branch at level crossings or run along it (L: Weymouth harbour tramway), never the station or depot. */
   const streetCut = new SegmentClearanceGrid(48);
+  const streetBlock = new SegmentClearanceGrid(48);
   const footprintSegs: Array<[number, number, number, number, number]> = [];
   /** Segments of the station proper (not the freight branch or its depot) whose ground the hub search moves: x0, y0, x1, y1, r. */
   const coreSegs: Array<[number, number, number, number, number]> = [];
@@ -1287,9 +1323,10 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   let by0 = Infinity;
   let bx1 = -Infinity;
   let by1 = -Infinity;
-  const addSeg = (a: Pt, b: Pt, r: number, part: 'core' | 'depot' | 'branch'): void => {
+  const addSeg = (a: Pt, b: Pt, r: number, part: 'core' | 'depot' | 'branch', crossable = false): void => {
     footprint.insertSegment(a[0], a[1], b[0], b[1], r);
     if (part !== 'branch') streetCut.insertSegment(a[0], a[1], b[0], b[1], r);
+    if (part !== 'branch' && !crossable) streetBlock.insertSegment(a[0], a[1], b[0], b[1], r);
     const seg: [number, number, number, number, number] = [a[0], a[1], b[0], b[1], r];
     footprintSegs.push(seg);
     if (part === 'core') coreSegs.push(seg);
@@ -1298,12 +1335,19 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     bx1 = Math.max(bx1, a[0] + r, b[0] + r);
     by1 = Math.max(by1, a[1] + r, b[1] + r);
   };
+  const alongOf = (p: Pt): number => (p[0] - hub[0]) * u[0] + (p[1] - hub[1]) * u[1];
   tracksOut.forEach((t, ti) => {
     const part = !branchTracks.has(ti) ? 'core' : t.role === 'goods-branch' ? 'branch' : 'depot';
     // The branch's lead off the station track is the station's ground too.
     const leadSegs = part === 'branch' && depot ? depot.leadPts - 1 : 0;
+    // Plain running lines (outside the platform zone) and refuge loops are crossed by streets on a bridge.
+    const crossable = part === 'core' && (t.role === 'refuge' || t.role === 'running');
     for (let i = 0; i < t.pts.length - 1; i++) {
-      addSeg(t.pts[i]!, t.pts[i + 1]!, TRACK_HALF_WIDTH_M, i < leadSegs ? 'core' : part);
+      const a = t.pts[i]!;
+      const b = t.pts[i + 1]!;
+      // A running line beside the platforms (every train in a bay: plan rule 4) is inside the station.
+      const inZone = t.role === 'running' && Math.min(Math.abs(alongOf(a)), Math.abs(alongOf(b))) < Math.max(platEndA, platEndB);
+      addSeg(a, b, TRACK_HALF_WIDTH_M, i < leadSegs ? 'core' : part, crossable && !inZone);
     }
   });
   const addRingFootprint = (ring: Pt[], part: 'core' | 'depot'): void => {
@@ -1321,7 +1365,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   // (the far side where the town side is wet or taken), along the platforms, clear of every track,
   // platform, yard and branch and of water. Offsets along the platforms are tried centre first.
   const faces = platformFaces(plan, terminus);
-  const size = stationBuildingSize(faces, L, params);
+  const size = stationBuildingSize(faces, L, params, input.tier ?? settlement.administrativeTier ?? 'none');
   let building: StationBuilding | null = null;
   const halfB = size.lengthM / 2;
   const fits = (s0: number, s1: number, y0: number, y1: number): boolean => {
@@ -1406,6 +1450,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     townSide,
     terminus,
     doubleTrack,
+    doubleTrackAt: { ...doubleAt },
     throatEndsM: { a: throatA, b: terminus ? 0 : throatB },
     platformEndsM: { a: platEndA, b: platEndB },
     tracks: tracksOut,
@@ -1419,6 +1464,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     rects,
     footprint,
     streetCut,
+    streetBlock,
     footprintSegs,
     coreSegs,
     bbox: [bx0, by0, bx1, by1],
@@ -1465,6 +1511,13 @@ export function onStationFootprint(layout: StationLayout | null, x: number, y: n
   const c = dx * layout.l[0] + dy * layout.l[1];
   if (c < e[2] - r || c > e[3] + r) return false;
   return (forStreets ? layout.streetCut : layout.footprint).overlaps(x, y, r, 0);
+}
+
+/** Whether a point (with a radius) touches what a street may not cross at the station (`streetBlock`). */
+export function onStationStreetBlock(layout: StationLayout, x: number, y: number, r: number): boolean {
+  const b = layout.bbox;
+  if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
+  return layout.streetBlock.overlaps(x, y, r, 0);
 }
 
 /** Whether a segment may come within r of the station (its box along the axis); false means it cannot. */

@@ -525,7 +525,7 @@ export function compileCityTileLayers(
           tags: {
             category: styleIndex,
             scalarA: st.widthMeters * tileUnitsPerMeter,
-            scalarB: CITY_LINE_KIND[st.tier],
+            scalarB: st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
           },
           geometry: runs,
         });
@@ -999,6 +999,11 @@ export const STATION_TRACKS_FADE_FROM = 0.75;
 export const STATION_THROUGH_SCALAR_B = -1;
 /** City line kind of a platform's edge (renderer city-shaders.ts; not one of core's CITY_LINE_KIND). */
 export const PLATFORM_EDGE_LINE_KIND = 24;
+/**
+ * City line kind of a freight branch or goods depot track (renderer city-shaders.ts): drawn as a
+ * station track at every city zoom, never faded (no overworld line runs there in its place).
+ */
+export const FREIGHT_TRACK_LINE_KIND = 25;
 /** Width of a platform's edge (its coping stones), metres. */
 const PLATFORM_EDGE_WIDTH_M = 0.6;
 
@@ -1141,7 +1146,7 @@ function stationTracksMinZoom(geom: RealizedSettlementGeometry): number {
   let z = stationTracksZoomByGeom.get(geom);
   if (z === undefined) {
     z = Infinity;
-    for (const st of geom.streets) if (st.tier === 'rail-spur' && st.minZoom < z) z = st.minZoom;
+    for (const st of geom.streets) if (st.tier === 'rail-spur' && !st.freight && st.minZoom < z) z = st.minZoom;
     stationTracksZoomByGeom.set(geom, z);
   }
   return z;

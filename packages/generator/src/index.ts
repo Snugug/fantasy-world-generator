@@ -44,7 +44,7 @@ export * from './rail.js';
 export * from './routes.js';
 export * from './settlement-ontology.js';
 export * from './city/index.js';
-export { railStretchCapacities, type RailStretchCapacity } from './rail-capacity.js';
+export { railMainLineServiceIds, railStretchCapacities, type RailStretchCapacity } from './rail-capacity.js';
 
 export type GenerationStage =
   | 'mesh'

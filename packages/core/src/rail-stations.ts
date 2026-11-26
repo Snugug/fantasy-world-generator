@@ -29,8 +29,17 @@ export interface RailEraParams {
   // ---- Passenger service
   /** Seats in one carriage. S: 24-34 seats per four-wheel carriage, Britain 1873-76. */
   seatsPerCarriage: number;
-  /** Carriages in a passenger train. E. */
+  /** Carriages a passenger train is counted at for passenger demand (rail-service-levels.ts; every line is floor-bound, so it decides no train count today). E. */
   carriagesPerTrain: number;
+  /**
+   * Carriages in a main-line or express train (a service `isMainLine` calls a main line, or an
+   * express): what the platforms it calls at must hold. S/E: c.1840–1880 four-wheeler trains ran 4–8
+   * carriages (research_notes/Train frequency and platform need/line_frequencies.md, from the cited
+   * per-coach figures); the main line takes the top of that range (the report's own default, 6, is E).
+   */
+  carriagesPerMainTrain: number;
+  /** Carriages in a branch train (any other passenger service). S/E: the bottom of the same 4–8 range (the report's E default is 3). */
+  carriagesPerBranchTrain: number;
   /** Share of seats filled over the day. E. */
   loadFactor: number;
   /** Passenger trains a day each way at least, on a branch line. S: Dyke branch, 4 a day. */
@@ -94,6 +103,12 @@ export interface RailEraParams {
   crossingMarginMinutes: number;
   /** Highest share of the day a single-track section may be occupied. B: US NCRRP 2014, half the theoretical capacity (T). */
   singleTrackUtilisationCap: number;
+  /**
+   * Most passing loops a branch stretch is laid single with (rule 13): a branch whose traffic would
+   * need more crossing places than this between its stations is doubled instead. E (a Victorian
+   * single line had a crossing place at its stations and seldom more than one or two loops between).
+   */
+  maxPassingLoopsPerStretch: number;
 
   // ---- Station building (rule 12)
   /** Building length along the platforms for a station's first face, metres: booking office, booking hall, one waiting room. E. */
@@ -110,6 +125,17 @@ export interface RailEraParams {
   forecourtBaseDepthM: number;
   /** Forecourt depth added per platform face beyond the first, metres. E. */
   forecourtDepthPerFaceM: number;
+  /**
+   * Share of its platforms a station building runs along at least (rule 12): booking hall, waiting
+   * rooms, parcels and refreshment rooms behind the platform the trains stand at. E (a Victorian
+   * through station's buildings ran about a third of the platform).
+   */
+  buildingPlatformShare: number;
+  /**
+   * Size multiplier by the town's administrative tier (rule 12): a capital's station is the grand
+   * building of its town, a provincial seat's a large one. E.
+   */
+  buildingTierScale: { capital: number; provincial: number; municipal: number; none: number };
 
   // ---- Platform occupation
   /** Hours a day trains run. E. */
@@ -152,6 +178,8 @@ export interface RailEraParams {
 export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   seatsPerCarriage: 30,
   carriagesPerTrain: 5,
+  carriagesPerMainTrain: 8,
+  carriagesPerBranchTrain: 4,
   loadFactor: 0.6,
   minPassengerTrainsBranch: 4,
   minPassengerTrainsMain: 9,
@@ -177,6 +205,7 @@ export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   headwayMinutes: 10,
   crossingMarginMinutes: 3,
   singleTrackUtilisationCap: 0.5,
+  maxPassingLoopsPerStretch: 2,
   buildingBaseLengthM: 12,
   buildingLengthPerFaceM: 6,
   buildingBaseDepthM: 8,
@@ -184,6 +213,8 @@ export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   buildingMaxDepthM: 16,
   forecourtBaseDepthM: 8,
   forecourtDepthPerFaceM: 2,
+  buildingPlatformShare: 0.3,
+  buildingTierScale: { capital: 2, provincial: 1.5, municipal: 1, none: 1 },
   operatingHours: 16,
   dwellMinutes: 2.5,
   turnbackMinutes: 20,
@@ -218,6 +249,11 @@ export interface StationCall {
    * an express does not at a station on its routes that is not one of its calls: `stationsAlongService`).
    */
   stops: boolean;
+  /**
+   * Whether its trains are main-line trains (a main-line or express passenger service): their
+   * length (`carriagesPerMainTrain`) sets the platforms' (rule 8). Branch length when absent.
+   */
+  mainLine?: boolean;
 }
 
 /**
@@ -330,8 +366,10 @@ export interface StationSite {
 //    "standard at any station with many through platforms"). With one track a direction two side
 //    platforms keep the running lines at plain spacing (`trackSpacingM` rather than
 //    `islandPlatformTrackSpacingM`, no slew), so side platforms (L, "the basic design").
-// 8. Platform length = carriagesPerTrain × carriageLengthM + engineLengthM + platformMarginM (T,
-//    "L_platform = L_train,max + 5 m"; engine 15 m is E).
+// 8. Platform length = the longest passenger train stopping here (carriagesPerMainTrain for a main-line
+//    or express train, carriagesPerBranchTrain for a branch one) × carriageLengthM + engineLengthM +
+//    platformMarginM (T, "L_platform = L_train,max + 5 m"; engine 15 m is E). A station no passenger
+//    train stops at gets a branch train's platform.
 // 9. Goods: none where no goods train calls and no goods tonnes are handled. Otherwise sidings =
 //    ceil(tonnes ÷ goodsTonnesPerSiding), at least 1, at most MAX_GOODS_SIDINGS (E), and:
 //    a. a yard beside the passenger station (L, "Freight shares the running lines but leaves them
@@ -363,16 +401,25 @@ export interface StationSite {
 //       block posts, at equal running-time fractions, T), k the fewest that bring the utilisation with
 //       lag ÷ (k + 1) per section under the cap. Without both kinds of train holding cannot help: the
 //       stretch is flagged over capacity (T: lengthen trains or add tracks).
-//    b. Single track (the last stretch into a terminus laid single, station-layout's rule): both
+//    b. Single track (a branch stretch laid single, rule 13): both
 //       directions share it, each train holding a section for its running time + `crossingMarginMinutes`.
 //       Passing loops k = the fewest that split it into k + 1 sections of equal running time each
 //       under `singleTrackUtilisationCap` (T, "N_loops = ceil(T_run / T_sec,max) − 1").
 //    More trains never give fewer loops (each count is the least meeting a bound its load only raises).
 // 12. Station building (`stationBuildingSize`): booking hall, offices and waiting rooms grow with the
-//    platform faces the station serves (E). Length = buildingBaseLengthM + buildingLengthPerFaceM ×
-//    (faces − 1), never longer than the platforms; depth = buildingBaseDepthM + buildingDepthPerFaceM ×
-//    (faces − 1), at most buildingMaxDepthM; a forecourt in front, forecourtBaseDepthM +
-//    forecourtDepthPerFaceM × (faces − 1) deep. The town's size picks only the style, never the size.
+//    platform faces the station serves, and the building runs along a share of the platform its
+//    trains stand at (E). Length = the larger of buildingBaseLengthM + buildingLengthPerFaceM ×
+//    (faces − 1) and buildingPlatformShare × platform length, times the town's tier scale
+//    (`buildingTierScale`: a capital's station is the grand building of its town, E), never longer
+//    than the platforms; depth = (buildingBaseDepthM + buildingDepthPerFaceM × (faces − 1), at most
+//    buildingMaxDepthM) × tier scale; a forecourt in front, (forecourtBaseDepthM +
+//    forecourtDepthPerFaceM × (faces − 1)) × tier scale deep.
+// 13. Single or double track (`stretchIsSingleTrack`): Victorian main lines were double, branches
+//    single with crossing places at their stations (L, "branch termini were single track"; T). A
+//    stretch is double where any main-line service (an express, or a passenger service the
+//    service-level main-line rule picks) runs over it, or where, laid single, its traffic would need
+//    more than `maxPassingLoopsPerStretch` passing loops between its stations; any other (branch
+//    services only) is single.
 // ---------------------------------------------------------------------------------------------
 
 /** Most sidings at one goods yard or goods station. E. */
@@ -447,13 +494,25 @@ export function tracksForLoad(erlangs: number, cap: number, floor: number): numb
   return Math.max(floor, Math.ceil(erlangs / Math.max(cap, 1e-9) - 1e-9));
 }
 
-/** Platform length for the era's trains, metres (rule 8). */
-export function platformLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+/** Platform length for a main-line or a branch train, metres (rule 8). */
+export function platformLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS, mainLine = false): number {
+  const carriages = mainLine ? params.carriagesPerMainTrain : params.carriagesPerBranchTrain;
   return (
-    params.carriagesPerTrain * params.carriageLengthM +
+    carriages * params.carriageLengthM +
     (params.engineLengthM ?? DEFAULT_ENGINE_LENGTH_M) +
     params.platformMarginM
   );
+}
+
+/** Whether a stretch is laid single (rule 13), from its traffic and whether a main-line service runs over it. */
+export function stretchIsSingleTrack(
+  traffic: Omit<StretchTraffic, 'singleTrack'>,
+  mainLine: boolean,
+  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+): boolean {
+  if (mainLine) return false;
+  const single = stretchCapacity({ ...traffic, singleTrack: true }, params);
+  return !single.overCapacity && single.holdingPoints <= params.maxPassingLoopsPerStretch;
 }
 
 /** Goods facilities from the goods handled and whether goods trains call (rule 9). */
@@ -585,17 +644,21 @@ export function stretchCapacity(
   return { utilisation, cap, holdingPoints: k, holdingAlongM: along(k), refugeLoopsAtEnds, overCapacity };
 }
 
-/** Building, forecourt (metres) from the platform faces a station serves (rule 12). */
+/** Building, forecourt (metres) from the platform faces a station serves, its platform length and its town's tier (rule 12). */
 export function stationBuildingSize(
   faces: number,
   platformLengthM: number,
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+  tier: keyof RailEraParams['buildingTierScale'] = 'none',
 ): { lengthM: number; depthM: number; forecourtDepthM: number } {
   const extra = Math.max(0, Math.round(faces) - 1);
+  const k = Math.max(1, params.buildingTierScale[tier] ?? 1);
+  const byFaces = params.buildingBaseLengthM + params.buildingLengthPerFaceM * extra;
+  const byPlatform = params.buildingPlatformShare * platformLengthM;
   return {
-    lengthM: Math.min(platformLengthM, params.buildingBaseLengthM + params.buildingLengthPerFaceM * extra),
-    depthM: Math.min(params.buildingMaxDepthM, params.buildingBaseDepthM + params.buildingDepthPerFaceM * extra),
-    forecourtDepthM: params.forecourtBaseDepthM + params.forecourtDepthPerFaceM * extra,
+    lengthM: Math.min(platformLengthM, Math.max(byFaces, byPlatform) * k),
+    depthM: Math.min(params.buildingMaxDepthM, params.buildingBaseDepthM + params.buildingDepthPerFaceM * extra) * k,
+    forecourtDepthM: (params.forecourtBaseDepthM + params.forecourtDepthPerFaceM * extra) * k,
   };
 }
 
@@ -620,7 +683,10 @@ export function planStation(
     aToB: Math.max(0, Math.round(site.refugeLoops?.aToB ?? 0)),
     bToA: Math.max(0, Math.round(site.refugeLoops?.bToA ?? 0)),
   };
-  const platformLengthM = platformLengthFor(params);
+  const platformLengthM = platformLengthFor(
+    params,
+    calls.some((c) => c.kind === 'passenger' && c.stops && c.trainsPerDay > 0 && c.mainLine === true),
+  );
   const cap = params.utilisationCap;
 
   if (!loads.throughRunning && !loads.anyTurnback) {

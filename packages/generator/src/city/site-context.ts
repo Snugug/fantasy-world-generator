@@ -26,7 +26,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import { footprintOutlineSamples, STATION_BANK_CLEARANCE_M, layoutStation, onStationFootprint, type StationApproach, type StationLayout } from './station-layout.js';
-import { railStretchCapacities } from '../rail-capacity.js';
+import { railMainLineServiceIds, railStretchCapacities } from '../rail-capacity.js';
 
 interface MeterRingWithBbox {
   bbox: [number, number, number, number];
@@ -1618,6 +1618,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       return found.slice(0, 4).map(([x, y]) => [x, y] as Pt);
     };
     const capacities = railStretchCapacities(state);
+    const mainLineServiceIds = railMainLineServiceIds(state);
     const layoutAt = (hub: Pt): StationLayout => layoutStation({
       settlement,
       railServices: state.railServices ?? [],
@@ -1647,6 +1648,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       isWater: isWaterNear,
       keepClear: (x, y, m) => Math.hypot(x - center[0], y - center[1]) < plazaKeepR + m,
       stretchCapacity: (id) => capacities.get(id),
+      mainLineServiceIds,
     });
     // Site the station on dry land (owner 2026-11-25: no station track, platform, yard, branch,
     // building or forecourt in a river, lake or the sea; the line may bridge water on the open line
@@ -1693,18 +1695,31 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     }
     offsets.sort((p, q) => p[2] - q[2]);
     stationLayout = null;
+    // A clear site whose plan's goods depot fell back to a yard (no dry branch reaches the quays from
+    // there) is kept only if no other clear site within a few more tries lays the depot: the plan asks
+    // for the dock branch, so a site that can carry it is preferred over the nearer one.
+    let fallbackSite: StationLayout | null = null;
     let tries = 0;
+    let depotTries = 0;
     for (const [along, acrossM] of offsets) {
       const ox = rux2 * along - ruy2 * acrossM;
       const oy = ruy2 * along + rux2 * acrossM;
       if (plazaHit(first, ox, oy) || wetAt(ox, oy, outline)) continue;
       const lay = along === 0 && acrossM === 0 ? first : layoutAt([hub0[0] + ox, hub0[1] + oy]);
       if (fullyClear(lay)) {
-        stationLayout = lay;
-        break;
+        if (lay.goodsFallback === null) {
+          stationLayout = lay;
+          break;
+        }
+        fallbackSite ??= lay;
+        if (++depotTries >= 6) break;
+        continue;
       }
-      if (++tries >= 6) break;
+      if (fallbackSite) {
+        if (++depotTries >= 6) break;
+      } else if (++tries >= 6) break;
     }
+    stationLayout ??= fallbackSite;
     if (stationLayout) {
       stationLayout.onDryLand = true;
     } else {

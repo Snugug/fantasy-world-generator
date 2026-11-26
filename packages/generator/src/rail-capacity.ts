@@ -7,24 +7,26 @@
  * - Trains a day each way over a stretch: every service whose routes run over it (all-stations,
  *   expresses, goods) plus the short workings folded into them over their own stretches. A service
  *   with no trains a day set counts at the era's minimum for its kind (as station-layout does).
- * - Single track: the last stretch into a terminus (a station at the end of one stretch only) whose
- *   plan has one or two faces, as station-layout.ts lays such a branch end single (L, "branch
- *   termini were single track"). Every other stretch is double.
+ * - Single or double track (rule 13, core `stretchIsSingleTrack`): a stretch any main-line service
+ *   runs over (an express, or a passenger service `isMainLine` calls a main line) is double; a branch
+ *   stretch (branch services only) is single unless, laid single, its trains would need more than
+ *   `maxPassingLoopsPerStretch` passing loops, when it is doubled (Victorian main lines double,
+ *   branches single; L, "branch termini were single track"). station-layout.ts lays each station end
+ *   to the stretch it meets there.
  * - Refuge loops a station gets: for each stretch out of it, `refugeLoopsAtEnds` for the direction
  *   leaving into that stretch (station-layout maps the stretch to the station end it leaves by).
  *
  * Computed once per world (memo on the services and routes arrays): O(services × stretches).
  */
 import {
-  planStation,
-  platformFaces,
   stretchCapacity,
+  stretchIsSingleTrack,
   VICTORIAN_RAIL_PARAMS,
   type RailEraParams,
   type StretchCapacity,
   type WorldState,
 } from '@fantasy-maps/core';
-import { stationCalls, stationGoodsTonnesPerDay } from './city/station-layout.js';
+import { isMainLine, type ServiceLevelContext } from './rail-service-levels.js';
 
 export interface RailStretchCapacity extends StretchCapacity {
   routeId: number;
@@ -37,6 +39,34 @@ export interface RailStretchCapacity extends StretchCapacity {
 }
 
 type CapacityState = Pick<WorldState, 'routes' | 'railServices' | 'settlements'>;
+
+const mainMemo = new WeakMap<object, { settlements: unknown; result: ReadonlySet<number> }>();
+
+/**
+ * Ids of the passenger services whose trains are main-line trains: expresses and the services the
+ * service-level floor rule calls main lines (`isMainLine`). Their stretches are double track (rule
+ * 13) and their trains `carriagesPerMainTrain` long (rule 8). Memo per services array.
+ */
+export function railMainLineServiceIds(state: CapacityState): ReadonlySet<number> {
+  const services = state.railServices ?? [];
+  const hit = mainMemo.get(services as object);
+  if (hit && hit.settlements === state.settlements) return hit.result;
+  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  // isMainLine reads only the stations' settlements.
+  const ctx: ServiceLevelContext = {
+    settlement: (id) => byId.get(id),
+    routeKm: () => undefined,
+    routeEnds: () => undefined,
+    ports: new Set(),
+  };
+  const result = new Set<number>();
+  for (const sv of services) {
+    if (sv.kind === 'goods') continue;
+    if (sv.pattern === 'express' || isMainLine(sv, state as WorldState, ctx)) result.add(sv.id);
+  }
+  mainMemo.set(services as object, { settlements: state.settlements, result });
+  return result;
+}
 
 const memo = new WeakMap<object, { routes: unknown; params: RailEraParams; result: Map<number, RailStretchCapacity> }>();
 
@@ -62,13 +92,8 @@ export function railStretchCapacities(
   if (hit && hit.routes === state.routes && hit.params === params) return hit.result;
 
   const rail = state.routes.filter((r) => r.medium === 'rail');
-  const ends = new Map<number, readonly [number, number]>();
-  const degree = new Map<number, number>();
-  for (const r of rail) {
-    ends.set(r.id, [r.fromSettlementId, r.toSettlementId]);
-    degree.set(r.fromSettlementId, (degree.get(r.fromSettlementId) ?? 0) + 1);
-    degree.set(r.toSettlementId, (degree.get(r.toSettlementId) ?? 0) + 1);
-  }
+  const main = railMainLineServiceIds(state);
+  const mainStretch = new Set<number>();
   const traffic = new Map<number, { p: number; g: number }>();
   const add = (rid: number, kind: 'passenger' | 'goods', n: number): void => {
     if (!(n > 0)) return;
@@ -79,31 +104,22 @@ export function railStretchCapacities(
   };
   for (const sv of services) {
     const n = sv.trainsPerDay > 0 ? sv.trainsPerDay : sv.kind === 'goods' ? params.minGoodsTrains : params.minPassengerTrainsBranch;
-    for (const rid of sv.routeIds) add(rid, sv.kind, n);
+    for (const rid of sv.routeIds) {
+      add(rid, sv.kind, n);
+      if (main.has(sv.id)) mainStretch.add(rid);
+    }
     for (const sw of sv.shortWorkings ?? []) for (const rid of sw.routeIds) add(rid, sv.kind, sw.trainsPerDay);
   }
-
-  // Termini laid single (one or two faces).
-  const byId = new Map(state.settlements.map((s) => [s.id, s]));
-  const singleTerminus = new Map<number, boolean>();
-  const isSingleTerminus = (id: number): boolean => {
-    if ((degree.get(id) ?? 0) !== 1) return false;
-    let v = singleTerminus.get(id);
-    if (v !== undefined) return v;
-    const s = byId.get(id);
-    if (!s) return false;
-    const tonnes = stationGoodsTonnesPerDay(s);
-    const calls = stationCalls(s, services, (rid) => ends.get(rid), [], 0, true, tonnes, params);
-    v = platformFaces(planStation(calls, tonnes, params), true) <= 2;
-    singleTerminus.set(id, v);
-    return v;
-  };
 
   const result = new Map<number, RailStretchCapacity>();
   for (const r of rail) {
     const t = traffic.get(r.id) ?? { p: 0, g: 0 };
     const lengthM = r.lengthMeters && r.lengthMeters > 0 ? r.lengthMeters : routeLengthM(r.coordinates);
-    const singleTrack = isSingleTerminus(r.fromSettlementId) || isSingleTerminus(r.toSettlementId);
+    const singleTrack = stretchIsSingleTrack(
+      { lengthM, passengerTrainsPerDay: t.p, goodsTrainsPerDay: t.g },
+      mainStretch.has(r.id),
+      params,
+    );
     const cap = stretchCapacity(
       { lengthM, passengerTrainsPerDay: t.p, goodsTrainsPerDay: t.g, singleTrack },
       params,

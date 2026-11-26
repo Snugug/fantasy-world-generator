@@ -351,8 +351,9 @@ void main() {
     desiredWidthPx = max(physWidthPx, mix(2.4, 5.4, smoothstep(7.2, 13.5, u_zoom)));
   } else if (lineKind == 4) {
     desiredWidthPx = max(physWidthPx, mix(1.4, 2.8, smoothstep(9.6, 14.0, u_zoom)));
-  } else if (lineKind == 7) {
-    // One station track: its physical width, never narrower than 2 px (STATION_TRACK_MIN_PX)
+  } else if (lineKind == 7 || lineKind == 25) {
+    // One station track (25: a freight branch or depot track, tiles FREIGHT_TRACK_LINE_KIND): its
+    // physical width, never narrower than 2 px (STATION_TRACK_MIN_PX)
     desiredWidthPx = max(physWidthPx, 2.0);
   } else if (lineKind == 24) {
     // Platform edge (coping)
@@ -456,7 +457,7 @@ void main() {
     vec3 kerb = vec3(0.26, 0.13, 0.06);
     vec3 deck = vec3(0.87, 0.58, 0.26);
     col = mix(kerb, deck, core);
-  } else if (lineKind == 7) {
+  } else if (lineKind == 7 || lineKind == 25) {
     // One station track in the overworld rail's language (default-shaders.ts isRail, the rails
     // layer's u_strokeColor / u_accentColor in every theme): a light bed, two dark rails at gauge
     // (about half the sleeper length apart) and dark sleepers across it. Narrow, the rails merge

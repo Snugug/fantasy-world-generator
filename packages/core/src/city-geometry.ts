@@ -185,6 +185,8 @@ export interface CityStreetSegment {
   coords: Int16Array;
   widthMeters: number;
   minZoom: number;
+  /** A station's freight branch or goods depot track (rail-spur): drawn at every city zoom, never faded with the station's own tracks. */
+  freight?: boolean;
 }
 
 export interface CityWallSegment {

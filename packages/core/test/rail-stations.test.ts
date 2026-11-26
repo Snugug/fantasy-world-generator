@@ -7,6 +7,7 @@ import {
   platformFaces,
   stationBuildingSize,
   stretchCapacity,
+  stretchIsSingleTrack,
   VICTORIAN_RAIL_PARAMS,
   type RailEraParams,
   type StationCall,
@@ -162,13 +163,23 @@ describe('goods facilities', () => {
 });
 
 describe('geometry and the unused station', () => {
-  it('platform length follows the train-length params: carriages × carriage length, plus engine and margin', () => {
+  // Owner 2026-11-25: platforms hold the longest train calling; main-line trains are longer than branch ones.
+  const main = (c: StationCall): StationCall => ({ ...c, mainLine: true });
+  it('platform length follows the longest train stopping: its carriages × carriage length, plus engine and margin', () => {
     const base = planStation([through(1, 9)], 0).platformLengthM;
-    const longer = planStation([through(1, 9)], 0, { ...P, carriagesPerTrain: P.carriagesPerTrain + 2 }).platformLengthM;
+    const longer = planStation([through(1, 9)], 0, { ...P, carriagesPerBranchTrain: P.carriagesPerBranchTrain + 2 }).platformLengthM;
     expect(longer - base).toBeCloseTo(2 * P.carriageLengthM, 6);
     const wider = planStation([through(1, 9)], 0, { ...P, platformMarginM: P.platformMarginM + 10 }).platformLengthM;
     expect(wider - base).toBeCloseTo(10, 6);
-    expect(base).toBeGreaterThan(P.carriagesPerTrain * P.carriageLengthM);
+    expect(base).toBeGreaterThan(P.carriagesPerBranchTrain * P.carriageLengthM);
+  });
+
+  it('a main-line train stopping makes the platforms long enough for it; one passing through does not', () => {
+    const branch = planStation([through(1, 4)], 0).platformLengthM;
+    const withMain = planStation([through(1, 4), main(through(2, 9))], 0).platformLengthM;
+    expect(withMain - branch).toBeCloseTo((P.carriagesPerMainTrain - P.carriagesPerBranchTrain) * P.carriageLengthM, 6);
+    expect(planStation([through(1, 4), main(through(2, 1, 'passenger', false))], 0).platformLengthM).toBeCloseTo(branch, 6);
+    expect(P.carriagesPerMainTrain).toBeGreaterThan(P.carriagesPerBranchTrain);
   });
 
   it('one platform track a direction is served by side platforms; two in a direction by islands', () => {
@@ -258,9 +269,45 @@ describe('the station building follows the plan (rule 12)', () => {
     expect(stationBuildingSize(4, 69).lengthM).toBeGreaterThan(stationBuildingSize(2, 69).lengthM);
   });
 
+  it('runs at least its share of the platform, and a capital or provincial seat builds larger by its tier', () => {
+    for (const L of [60, 100, 140]) {
+      for (const f of [1, 2, 4]) {
+        const plain = stationBuildingSize(f, L);
+        expect(plain.lengthM).toBeGreaterThanOrEqual(Math.min(L, P.buildingPlatformShare * L) - 1e-9);
+        const capital = stationBuildingSize(f, L, P, 'capital');
+        const provincial = stationBuildingSize(f, L, P, 'provincial');
+        expect(capital.lengthM).toBeLessThanOrEqual(L);
+        expect(capital.lengthM).toBeCloseTo(Math.min(L, plain.lengthM * P.buildingTierScale.capital), 6);
+        expect(capital.depthM).toBeCloseTo(plain.depthM * P.buildingTierScale.capital, 6);
+        expect(provincial.lengthM).toBeGreaterThanOrEqual(plain.lengthM);
+        expect(capital.lengthM).toBeGreaterThanOrEqual(provincial.lengthM);
+      }
+    }
+  });
+
   it('faces count every platform track and bay; a terminus at least one', () => {
     const plan = planStation([through(1, 9), turnsBack(2, 4, 'b')], 0);
     expect(platformFaces(plan, false)).toBe(3);
     expect(platformFaces(planStation([turnsBack(1, 4, 'a')], 0), true)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// Owner 2026-11-25: Victorian main lines double track, branches single with passing loops at stations;
+// a branch needing more than maxPassingLoopsPerStretch loops is doubled (rule 13).
+describe("single or double track by the line's class (rule 13)", () => {
+  const t = (km: number, p: number, g: number) => ({ lengthM: km * 1000, passengerTrainsPerDay: p, goodsTrainsPerDay: g });
+  it('a stretch any main-line service runs over is double, however quiet', () => {
+    expect(stretchIsSingleTrack(t(5, 1, 0), true)).toBe(false);
+  });
+  it('a short quiet branch stretch is single', () => {
+    expect(stretchIsSingleTrack(t(5, P.minPassengerTrainsBranch, P.minGoodsTrains), false)).toBe(true);
+  });
+  it('a branch stretch is single exactly while laid single it needs no more than maxPassingLoopsPerStretch loops', () => {
+    for (let km = 5; km <= 200; km += 5) {
+      for (const p of [1, 4, 9]) {
+        const loops = stretchCapacity({ ...t(km, p, 1), singleTrack: true }).holdingPoints;
+        expect(stretchIsSingleTrack(t(km, p, 1), false)).toBe(loops <= P.maxPassingLoopsPerStretch);
+      }
+    }
   });
 });
