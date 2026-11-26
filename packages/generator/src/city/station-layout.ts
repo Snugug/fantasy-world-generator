@@ -44,6 +44,7 @@
  */
 import {
   planStation,
+  stationsAlongService,
   VICTORIAN_RAIL_PARAMS,
   NO_GOODS_TONNES_PER_DAY,
   type RailEraParams,
@@ -190,6 +191,8 @@ export interface StationApproach {
 export interface StationLayoutInput {
   settlement: Settlement;
   railServices: readonly RailService[];
+  /** A rail route's two stations (for walking a service's stretches). */
+  routeEnds: (routeId: number) => readonly [number, number] | undefined;
   approaches: readonly StationApproach[];
   hub: Pt;
   axisRad: number;
@@ -222,13 +225,22 @@ function endOf(bearingRad: number, axisRad: number): 'a' | 'b' {
 
 /**
  * The station's calls from the world's services: kind, trains a day, the ends trains come in and go
- * out by (from the bearings of the service's routes at this station), whether they stop. A service
- * whose trains a day are not set yet (0) is counted at the era's minimum for its kind, since a
- * service that exists runs trains (E).
+ * out by (from the bearings, at this station, of the stretches the service runs over on either side
+ * of it), and whether they stop.
+ * - Which stations a service runs through comes from core `stationsAlongService`: an all-stations
+ *   service stops at every one; an express (`pattern: 'express'`) passes the stations on its stretches
+ *   that are not among its calls (stops: false), so they may need a through track.
+ * - Goods trains stop where the station handles goods (its tonnes above core `NO_GOODS_TONNES_PER_DAY`).
+ * - Short workings folded into a service are calls of their own with their extra trains a day: at
+ *   their end stations they come in and go back out by one end, so they turn back there.
+ * - Through carriages (`throughPortions`) ride in trains already counted, so they add no call.
+ * - A service with no trains a day set (0, e.g. a hand-made world) is counted at the era's minimum
+ *   for its kind, since a service that exists runs trains (E).
  */
 export function stationCalls(
   settlement: Settlement,
   services: readonly RailService[],
+  routeEnds: (routeId: number) => readonly [number, number] | undefined,
   approaches: readonly StationApproach[],
   axisRad: number,
   terminus: boolean,
@@ -236,32 +248,53 @@ export function stationCalls(
   params: RailEraParams,
 ): StationCall[] {
   const calls: StationCall[] = [];
-  for (const sv of services) {
-    const idx = sv.stationIds.indexOf(settlement.id);
-    if (idx < 0) continue;
+  const handlesGoods = goodsTonnesPerDay > NO_GOODS_TONNES_PER_DAY;
+  const callOf = (
+    serviceId: number,
+    kind: RailService['kind'],
+    line: Pick<RailService, 'stationIds' | 'routeIds' | 'pattern'>,
+    trainsPerDay: number,
+    fallbackWhenZero: boolean,
+  ): void => {
+    const along = stationsAlongService(line, routeEnds);
+    const i = along.findIndex((x) => x.stationId === settlement.id);
+    if (i < 0) return;
+    // The stretches on either side of this station: routeIds[i - 1] before it, routeIds[i] after.
+    const adjacent: number[] = [];
+    if (i > 0 && line.routeIds[i - 1] !== undefined) adjacent.push(line.routeIds[i - 1]!);
+    if (i < along.length - 1 && line.routeIds[i] !== undefined) adjacent.push(line.routeIds[i]!);
     const ends = new Set<'a' | 'b'>();
     for (const ap of approaches) {
-      if (sv.routeIds.includes(ap.routeId)) ends.add(terminus ? 'a' : endOf(ap.bearingRad, axisRad));
+      if (adjacent.includes(ap.routeId)) ends.add(terminus ? 'a' : endOf(ap.bearingRad, axisRad));
     }
     if (ends.size === 0) {
-      const atLineEnd = idx === 0 || idx === sv.stationIds.length - 1;
       ends.add('a');
-      if (!atLineEnd && !terminus) ends.add('b');
+      if (adjacent.length === 2 && !terminus) ends.add('b');
     }
     const list = [...ends].sort() as Array<'a' | 'b'>;
-    const fallback =
-      sv.kind === 'goods'
-        ? params.minGoodsTrains
-        : list.length === 2
-          ? params.minPassengerTrainsMain
-          : params.minPassengerTrainsBranch;
+    let trains = trainsPerDay;
+    if (!(trains > 0)) {
+      if (!fallbackWhenZero) return;
+      trains =
+        kind === 'goods'
+          ? params.minGoodsTrains
+          : list.length === 2
+            ? params.minPassengerTrainsMain
+            : params.minPassengerTrainsBranch;
+    }
     calls.push({
-      serviceId: sv.id,
-      kind: sv.kind,
-      trainsPerDay: sv.trainsPerDay > 0 ? sv.trainsPerDay : fallback,
+      serviceId,
+      kind,
+      trainsPerDay: trains,
       ends: list,
-      stops: sv.kind === 'passenger' ? true : goodsTonnesPerDay > NO_GOODS_TONNES_PER_DAY,
+      stops: kind === 'passenger' ? along[i]!.stops : handlesGoods,
     });
+  };
+  for (const sv of services) {
+    callOf(sv.id, sv.kind, sv, sv.trainsPerDay, true);
+    for (const sw of sv.shortWorkings ?? []) {
+      callOf(sv.id, sv.kind, { stationIds: sw.stationIds, routeIds: sw.routeIds }, sw.trainsPerDay, false);
+    }
   }
   return calls;
 }
@@ -300,6 +333,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const calls = stationCalls(
     settlement,
     input.railServices,
+    input.routeEnds,
     input.approaches,
     axisRad,
     terminus,

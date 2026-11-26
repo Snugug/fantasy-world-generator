@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CITY_METER_SCALE, VICTORIAN_RAIL_PARAMS, type RealizedSettlementGeometry, type WorldState } from '@fantasy-maps/core';
+import { CITY_METER_SCALE, stationsAlongService, VICTORIAN_RAIL_PARAMS, type RealizedSettlementGeometry, type WorldState } from '@fantasy-maps/core';
 import { synthesizeSettlementGeometry } from '../src/index.js';
 import { buildCitySiteContext, type CitySiteContext } from '../src/city/site-context.js';
 import { TRACK_HALF_WIDTH_M, type StationLayout } from '../src/city/station-layout.js';
@@ -97,6 +97,38 @@ describe('stations laid out from their trains', () => {
       expect(s.geom.streets.filter((x) => x.tier === 'rail-spur').length, s.name).toBe(s.st.tracks.length);
       expect(s.geom.groundAreas.filter((g) => g.kind === 'platform').length, s.name).toBe(s.st.platforms.length);
     }
+  });
+
+  it('a station calls every service that runs through it: passenger trains stop unless an express passes it, short workings turn back at their ends', () => {
+    const bad: string[] = [];
+    const ends = new Map<number, readonly [number, number]>();
+    for (const r of world.routes) if (r.medium === 'rail') ends.set(r.id, [r.fromSettlementId, r.toSettlementId]);
+    let expressPasses = 0;
+    for (const s of stations) {
+      const id = s.ctx.settlement.id;
+      for (const sv of world.railServices ?? []) {
+        const along = stationsAlongService(sv, (r) => ends.get(r));
+        const here = along.find((x) => x.stationId === id);
+        const call = s.st.calls.find((c) => c.serviceId === sv.id && c.trainsPerDay === (sv.trainsPerDay > 0 ? sv.trainsPerDay : c.trainsPerDay));
+        if (!here) continue;
+        if (!call) {
+          bad.push(`${s.name}: no call for service ${sv.id}`);
+          continue;
+        }
+        if (sv.kind === 'passenger' && call.stops !== here.stops) bad.push(`${s.name}: service ${sv.id} stops wrongly`);
+        if (sv.pattern === 'express' && !here.stops) expressPasses++;
+        for (const sw of sv.shortWorkings ?? []) {
+          if (!(sw.trainsPerDay > 0)) continue;
+          const k = sw.stationIds.indexOf(id);
+          if (k !== 0 && k !== sw.stationIds.length - 1) continue;
+          const turn = s.st.calls.find((c) => c.serviceId === sv.id && c.trainsPerDay === sw.trainsPerDay && c.ends.length === 1);
+          if (!turn) bad.push(`${s.name}: short working of ${sv.id} does not turn back here`);
+        }
+      }
+    }
+    expect([...new Set(bad)]).toEqual([]);
+    // The owner world's mail express passes stations (rail-service-patterns.ts).
+    expect(expressPasses).toBeGreaterThan(0);
   });
 
   it('every platform lies straight beside each track it serves, along its whole length, and on no track', () => {

@@ -1545,9 +1545,12 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     for (const corr of railCorridors) {
       for (const a of corr.entryAngles) approaches.push({ routeId: corr.routeId, bearingRad: a });
     }
+    const railRouteEnds = new Map<number, readonly [number, number]>();
+    for (const r of state.routes) if (r.medium === 'rail') railRouteEnds.set(r.id, [r.fromSettlementId, r.toSettlementId]);
     const layoutAt = (hub: Pt): StationLayout => layoutStation({
       settlement,
       railServices: state.railServices ?? [],
+      routeEnds: (id) => railRouteEnds.get(id),
       approaches,
       hub,
       axisRad: railHubAngleRad,
