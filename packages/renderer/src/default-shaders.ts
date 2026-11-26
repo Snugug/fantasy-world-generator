@@ -433,7 +433,17 @@ void main() {
       vec3(0.85, 0.11, 0.11), vec3(0.96, 0.52, 0.04), vec3(0.85, 0.72, 0.00), vec3(0.13, 0.59, 0.20), vec3(0.62, 0.85, 0.10),
       vec3(0.89, 0.13, 0.62), vec3(0.58, 0.29, 0.84), vec3(0.08, 0.08, 0.08), vec3(0.99, 0.60, 0.72), vec3(0.00, 0.80, 0.80));
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
-    stroke.rgb = mix(vec3(0.98, 0.98, 0.96), palette[k], core);
+    if (cat > 8.5) {
+      // Goods services (category 9): the service's colour as a chain of wagons, light couplings
+      // between them, inside a dark casing, so a goods line reads as a train line apart from the
+      // light-cased passenger lines beside it.
+      float wagon = mod(sPx, 6.5);
+      float coupling = smoothstep(4.6, 5.0, wagon) * (1.0 - smoothstep(6.1, 6.5, wagon));
+      vec3 wagons = mix(palette[k], vec3(0.95, 0.93, 0.88), coupling);
+      stroke.rgb = mix(vec3(0.17, 0.14, 0.11), wagons, core);
+    } else {
+      stroke.rgb = mix(vec3(0.98, 0.98, 0.96), palette[k], core);
+    }
     stroke.a = 0.95;
     aa = 1.0 - smoothstep(0.86, 1.0, absY);
   } else if (isRail && v_tunnel.x > 0.5) {

@@ -1,4 +1,4 @@
-import { deriveSeed, type GeoBounds, type Route, type WorldState } from '@fantasy-maps/core';
+import { deriveSeed, type GeoBounds, type RailService, type Route, type WorldState } from '@fantasy-maps/core';
 
 type Point2D = [number, number];
 
@@ -1434,7 +1434,19 @@ export function buildWorldGeoJsonSources(
     ];
     const apart = (a: number, b: number): number => Math.hypot(PALETTE[a]![0] - PALETTE[b]![0], PALETTE[a]![1] - PALETTE[b]![1], PALETTE[a]![2] - PALETTE[b]![2]);
     const colour = new Map<number, number>();
-    for (const sv of [...services].sort((x, y) => meets.get(y.id)!.size - meets.get(x.id)!.size || x.id - y.id)) {
+    // Passenger services are coloured first, among themselves, so goods services never change their
+    // colours; goods services then take colours apart from every service they meet, passenger or
+    // goods. One palette for both: a goods line is told from a passenger one by its look (drawn as a
+    // chain of wagons, default-shaders.ts), and from the lines beside it by its colour.
+    const isGoods = (sv: RailService): boolean => sv.kind === 'goods';
+    const goodsIds = new Set(services.filter(isGoods).map((sv) => sv.id));
+    // How entangled a service is: a passenger service counts only the passenger services it meets.
+    const tangle = (sv: RailService): number =>
+      isGoods(sv) ? meets.get(sv.id)!.size : [...meets.get(sv.id)!].filter((o) => !goodsIds.has(o)).length;
+    const colourOrder = [...services].sort(
+      (x, y) => Number(isGoods(x)) - Number(isGoods(y)) || tangle(y) - tangle(x) || x.id - y.id,
+    );
+    for (const sv of colourOrder) {
       const near = [...meets.get(sv.id)!].map((o) => colour.get(o)).filter((c): c is number => c !== undefined);
       const used = new Array<number>(PALETTE.length).fill(0);
       for (const c of colour.values()) used[c]!++;
@@ -1565,10 +1577,14 @@ export function buildWorldGeoJsonSources(
     };
     const emit = (sv: number, slot: number, coords: Point2D[]): void => {
       if (coords.length < 2) return;
+      // Goods services are category 9 (drawn as a chain of wagons) and tagged `goods: 1`.
+      const goods = goodsIds.has(sv);
       railServiceFeatures.push({
         type: 'Feature',
         id: sv,
-        properties: { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv },
+        properties: goods
+          ? { category: 9, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, goods: 1 }
+          : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv },
         geometry: { type: 'LineString', coordinates: coords },
       });
     };
