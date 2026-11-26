@@ -10,6 +10,7 @@ import {
   tileXYToBounds,
   type CityBuildingKind,
   type CityLandmarkPartRole,
+  type CityRailServicePath,
   type RealizedSettlementGeometry,
   type Settlement,
   type SettlementGeometryResolver,
@@ -20,6 +21,7 @@ import { extrudeVtLines, type LineGpuBuffers } from './line-buffer.js';
 import { triangulateVtPolygons, type PolygonGpuBuffers, type VtLikeFeature } from './polygon-buffer.js';
 import type { SdfGlyphAtlas } from './sdf-atlas.js';
 import { layoutTileSymbols, type SymbolGpuBuffers } from './symbol-buffer.js';
+import { SERVICE_STATION_CODE, stripeRank } from './service-stripes.js';
 
 export const CITY_POLYGON_SOURCES = ['city-ground', 'city-water', 'city-buildings'] as const;
 export const CITY_LINE_SOURCES = ['city-streets', 'city-walls', 'city-details'] as const;
@@ -1251,10 +1253,78 @@ function throatBetween(
   latDeg: number,
   radiusM: number,
 ): StationThroat['between'] {
-  if (source !== 'rails' || z + 1 <= stationTracksMinZoom(geom)) return 'keep';
+  // Train services give way to their stripes along the station's own tracks where it has them.
+  const drawnOnTracks = source === 'rails' || (source === 'rail-services' && stationServicePaths(geom) !== null);
+  if (!drawnOnTracks || z + 1 <= stationTracksMinZoom(geom)) return 'keep';
   const apart = stationTracksApartZoom(latDeg, radiusM);
   if (z >= apart && z >= stationTracksMinZoom(geom)) return 'cut';
   return z + 1 > apart + Math.log2(STATION_TRACKS_FADE_FROM) ? 'fade' : 'keep';
+}
+
+/**
+ * A station's train services along its own tracks (core CityTransitHubs.railServices), where they
+ * were laid to the throat ends the line is drawn to; null otherwise (then its services are drawn
+ * through on the axis, never cut).
+ */
+function stationServicePaths(geom: RealizedSettlementGeometry): CityRailServicePath[] | null {
+  const hubs = geom.transitHubs;
+  const rs = hubs?.railServices;
+  if (!rs || rs.paths.length === 0) return null;
+  const ends = hubs.railThroatEndsM ?? { a: 0, b: 0 };
+  if (Math.abs(rs.throatEndsM.a - ends.a) > 1e-6 || Math.abs(rs.throatEndsM.b - ends.b) > 1e-6) return null;
+  return rs.paths;
+}
+
+/** A polyline with a value per point clipped to a rectangle, the value interpolated at the cuts. */
+function clipValuedPolylineToRect(
+  pts: ReadonlyArray<readonly [number, number, number]>,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): Array<Array<[number, number, number]>> {
+  const out: Array<Array<[number, number, number]>> = [];
+  let cur: Array<[number, number, number]> = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    let t0 = 0;
+    let t1 = 1;
+    let ok = true;
+    for (const [pp, qq] of [
+      [-dx, a[0] - x0],
+      [dx, x1 - a[0]],
+      [-dy, a[1] - y0],
+      [dy, y1 - a[1]],
+    ] as const) {
+      if (Math.abs(pp) < 1e-12) {
+        if (qq < 0) ok = false;
+        continue;
+      }
+      const r = qq / pp;
+      if (pp < 0) t0 = Math.max(t0, r);
+      else t1 = Math.min(t1, r);
+    }
+    if (!ok || t0 > t1) {
+      if (cur.length >= 2) out.push(cur);
+      cur = [];
+      continue;
+    }
+    const at = (t: number): [number, number, number] => [a[0] + dx * t, a[1] + dy * t, a[2] + (b[2] - a[2]) * t];
+    if (cur.length === 0 || t0 > 0) {
+      if (cur.length >= 2) out.push(cur);
+      cur = [at(t0)];
+    }
+    cur.push(at(t1));
+    if (t1 < 1) {
+      out.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length >= 2) out.push(cur);
+  return out;
 }
 
 /**
@@ -1308,6 +1378,80 @@ function railStationsOf(state: WorldState): RailStations {
   return entry;
 }
 
+/** A service's open-line piece at a throat end: its slot, its stretch's lanes, and whether it is drawn into the station there. */
+interface ServiceMeet {
+  slot: number;
+  lanes: number;
+  inward: boolean;
+}
+
+/**
+ * Records where a service's open-line piece (on the axis, split at the throat) ends at a throat end,
+ * by `${serviceId}|${end}`: a line can come in to one end on more than one stretch (a branch's short
+ * workings joining it there), each its own piece.
+ */
+function noteThroatMeet(meets: Map<string, ServiceMeet[]>, st: StationThroat, f: IndexedMacroLineFeature, piece: Pt2[]): void {
+  if (piece.length < 2) return;
+  for (const [p, inward] of [
+    [piece[piece.length - 1]!, true],
+    [piece[0]!, false],
+  ] as const) {
+    const dx = p[0] - st.hx;
+    const dy = p[1] - st.hy;
+    const side = throatSideOf(st, dx, dy);
+    const len = side > 0 ? st.la : st.lb;
+    if (len <= 0 || Math.abs(Math.hypot(dx, dy) - len) > 0.05) continue;
+    const key = `${f.id}|${side > 0 ? 'a' : 'b'}`;
+    const m: ServiceMeet = { slot: Number(f.tags.scalarB ?? 0), lanes: Number(f.tags.lanes ?? 1), inward };
+    const list = meets.get(key);
+    if (!list) meets.set(key, [m]);
+    else if (!list.some((x) => x.slot === m.slot && x.lanes === m.lanes && x.inward === m.inward)) list.push(m);
+  }
+}
+
+/**
+ * A station's train services along its own tracks (service-stripes.ts): each path in tile units,
+ * coded per point with its rank beside its track, blended at each throat end into the rank its
+ * line's stripe of that direction has there (so the two meet), in the service's colour and look.
+ * Where a line comes in to an end on more than one stretch, the path is drawn from each.
+ */
+function pushStationServicePieces(
+  city: { originX: number; originY: number; scale: number; meets: ReadonlyMap<string, ServiceMeet[]> },
+  paths: readonly CityRailServicePath[],
+  serviceTags: ReadonlyMap<number, Record<string, unknown>>,
+  out: VtLikeFeature[],
+): void {
+  const byService = new Map<number, Array<Array<[number, number, number]>>>();
+  for (const path of paths) {
+    if (!serviceTags.has(path.serviceId)) continue;
+    const ranksAt = (end: 'a' | 'b' | null, travelInward: boolean): number[] => {
+      const list = end ? city.meets.get(`${path.serviceId}|${end}`) : undefined;
+      if (!list || list.length === 0) return [path.rank];
+      // The copy running the way its piece is drawn is on the piece's left (line-buffer.ts copy 1).
+      return list.map((m) => stripeRank(m.slot, m.lanes, m.inward === travelInward ? 1 : -1));
+    };
+    let list = byService.get(path.serviceId);
+    if (!list) byService.set(path.serviceId, (list = []));
+    for (const fromRank of ranksAt(path.from, true)) {
+      for (const toRank of ranksAt(path.to, false)) {
+        const pts = path.pts.map(([x, y], k): [number, number, number] => {
+          const q = path.endWeights[k] ?? 0;
+          const rank = q < 0 ? path.rank - q * (fromRank - path.rank) : path.rank + q * (toRank - path.rank);
+          return [city.originX + x * city.scale, city.originY - y * city.scale, SERVICE_STATION_CODE + Math.max(0, rank)];
+        });
+        list.push(...clipValuedPolylineToRect(pts, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX));
+      }
+    }
+  }
+  for (const [sv, runs] of byService) {
+    if (runs.length === 0) continue;
+    // Not an open-line piece: no copies (line-buffer.ts), its code per point.
+    const { lanes: _lanes, ...tags } = serviceTags.get(sv)!;
+    void _lanes;
+    out.push({ id: sv, type: 2, tags: { ...tags, scalarB: 0, stationService: 1 }, geometry: runs as unknown as Pt2[][] });
+  }
+}
+
 /**
  * Adjusts macro regional transit polylines (`routes`, `rails`, `rail-services`, `airships`,
  * `teleportation`) at city-emergence zooms (`z >= 7`) so they integrate seamlessly with each city's
@@ -1353,6 +1497,11 @@ export function compileCityAdjustedMacroLines(
     throat: StationThroat | null;
     /** The station proper in tile units, for regional roads (routes), which are never drawn across it; null where there is none. */
     station: Pt2[] | null;
+    /** Train services' ways along the station's own tracks (rail-services where it gives way to them), and the services they hold. */
+    servicePaths: CityRailServicePath[] | null;
+    servicesOnTracks: Set<number>;
+    /** Where each service's open-line pieces meet a throat end (noteThroatMeet). */
+    meets: Map<string, ServiceMeet[]>;
   }
 
   const activeCities: ActiveCityHub[] = [];
@@ -1453,6 +1602,8 @@ export function compileCityAdjustedMacroLines(
       continue;
     }
 
+    const servicePaths =
+      source === 'rail-services' && throat && throat.between !== 'keep' ? stationServicePaths(geom!) : null;
     const entry: ActiveCityHub = {
       settlementId: s.id,
       originX,
@@ -1465,6 +1616,9 @@ export function compileCityAdjustedMacroLines(
       hasHub: hubMeters !== null && deflectR > 0,
       throat,
       station,
+      servicePaths,
+      servicesOnTracks: new Set(servicePaths?.map((p) => p.serviceId) ?? []),
+      meets: new Map(),
     };
     activeCities.push(entry);
     activeById.set(s.id, entry);
@@ -1479,6 +1633,8 @@ export function compileCityAdjustedMacroLines(
   const out: VtLikeFeature[] = [];
   const drawnFor =
     source === 'rails' ? railStationsOf(state).rails : source === 'rail-services' ? railStationsOf(state).services : null;
+  /** Each service's tags (colour, look), for its pieces along station tracks. */
+  const serviceTags = new Map<number, Record<string, unknown>>();
 
   for (let fi = 0; fi < indexedFeatures.length; fi++) {
     const f = indexedFeatures[fi]!;
@@ -1575,13 +1731,19 @@ export function compileCityAdjustedMacroLines(
             // out between them where the station's own tracks are drawn: throatBetween).
             const fine = subdivideAboutStation(bent, throat, Math.max(6, Math.min(maxStep, 12 * city.scale)));
             const onAxis = (piece: Pt2[]): Pt2[] => piece.map((p) => mapOntoStationAxis(throat, p[0], p[1]));
-            if (throat.between === 'keep' || (throat.between === 'fade' && isTunnel)) {
+            // A service gives way to its stripes along the station's tracks only where it has them there.
+            const between = source === 'rail-services' && !city.servicesOnTracks.has(f.id) ? 'keep' : throat.between;
+            if (between === 'keep' || (between === 'fade' && isTunnel)) {
               nextRuns.push(onAxis(fine));
             } else {
               const outside: Pt2[][] = [];
-              const inside: Pt2[][] | null = throat.between === 'fade' ? [] : null;
+              const inside: Pt2[][] | null = between === 'fade' ? [] : null;
               splitAtThroat(fine, throat, outside, inside);
-              for (const piece of outside) nextRuns.push(onAxis(piece));
+              for (const piece of outside) {
+                const mapped = onAxis(piece);
+                nextRuns.push(mapped);
+                if (source === 'rail-services') noteThroatMeet(city.meets, throat, f, mapped);
+              }
               for (const piece of inside ?? []) throughRuns.push(onAxis(piece));
             }
           } else if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
@@ -1649,11 +1811,20 @@ export function compileCityAdjustedMacroLines(
         out.push({
           id: f.id,
           type: 2,
-          tags: { ...f.tags, scalarB: STATION_THROUGH_SCALAR_B, stationThrough: 1 },
+          // A service keeps its slot (line-buffer.ts codes it with the fade); bare track is marked by scalarB.
+          tags:
+            source === 'rail-services'
+              ? { ...f.tags, stationThrough: 1 }
+              : { ...f.tags, scalarB: STATION_THROUGH_SCALAR_B, stationThrough: 1 },
           geometry: clippedThrough,
         });
       }
     }
+    if (source === 'rail-services' && !serviceTags.has(f.id)) serviceTags.set(f.id, f.tags);
+  }
+
+  if (source === 'rail-services') {
+    for (const city of activeCities) if (city.servicePaths) pushStationServicePieces(city, city.servicePaths, serviceTags, out);
   }
 
   return out;

@@ -60,6 +60,9 @@
  *   platform, yard, branch and of water.
  * - Siting (site-context.ts) moves the hub along and across the line until the whole footprint is on
  *   dry land, with `STATION_BANK_CLEARANCE_M` kept from river banks.
+ * - Services' tracks (`assignStationServices`, its rules 1–5): which platform, through or bay track
+ *   each service uses each way, recorded on the tracks (`StationTrack.services`), and its way
+ *   through the station on it (`servicePaths`), drawn beside its track at street zoom.
  */
 import {
   goodsTrainLengthFor,
@@ -96,6 +99,38 @@ export interface StationTrack {
   role: StationTrackRole;
   /** Local metres (world frame of the city). */
   pts: Pt[];
+  /**
+   * The train services assigned to this track (`assignStationServices`), each with its direction of
+   * travel along the axis; set on running, platform, through and bay tracks and on a goods branch.
+   */
+  services?: StationTrackService[];
+}
+
+/** A service using a station track, and which way along the axis it travels on it. */
+export interface StationTrackService {
+  serviceId: number;
+  dir: 'aToB' | 'bToA';
+}
+
+/**
+ * One service's way through the station on its assigned track, for drawing (`assignStationServices`):
+ * world metres in its direction of travel, from the throat end it comes in by (`from`, null where it
+ * starts inside the station: out of a bay, along a goods branch) to the one it leaves by (`to`, null
+ * where it ends inside). Its stripe is drawn on the left of travel (left-hand running), `rank` places
+ * it beside the others on that side of its track, and `endWeights` (one per point) blends that rank
+ * into the one its line has on the open line at each end: −1 at and near `from`, 0 along the
+ * track, +1 at and near `to`.
+ */
+export interface StationServicePath {
+  serviceId: number;
+  dir: 'aToB' | 'bToA';
+  role: 'through' | 'in' | 'out' | 'branch';
+  track: number;
+  from: 'a' | 'b' | null;
+  to: 'a' | 'b' | null;
+  rank: number;
+  pts: Pt[];
+  endWeights: number[];
 }
 
 export interface StationPlatformArea {
@@ -160,6 +195,8 @@ export interface StationLayout {
   goodsFallback: string | null;
   /** Indexes into `tracks` of the freight branch and its depot's tracks (they lie beyond the throats, along the branch). */
   freightTracks: number[];
+  /** Each service's way through the station on the track it is assigned (`assignStationServices`). */
+  servicePaths: StationServicePath[];
   /** Set by site-context: whether the whole footprint (branch and building too) is on dry land, and how far the hub was moved to get there. */
   onDryLand?: boolean;
   movedM?: number;
@@ -1096,6 +1133,8 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   // Lanes → polylines (a side to b side).
   const zoneOf = (end: 'a' | 'b'): number => (end === 'a' ? zoneA : zoneB);
   const laneIndexToTrack = new Map<number, number>();
+  /** Each lane's polyline in station coordinates (a side to b side), for the services' paths. */
+  const laneLocal = new Map<number, Array<[number, number]>>();
   const straightA = new Set(fanA.straight.values());
   const straightB = new Set(fanB ? fanB.straight.values() : []);
   for (let i = 0; i < lanes.length; i++) {
@@ -1150,6 +1189,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     }
     const ti = addTrack(ln.role, pts);
     laneIndexToTrack.set(i, ti);
+    laneLocal.set(i, pts);
   }
 
   // Running lines that no lane continues: from the throat end to their innermost turnout.
@@ -1424,6 +1464,44 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     addRingFootprint(building.forecourt, 'core', 'block');
   }
 
+  // ---- Which track each service uses, and its way through the station on it.
+  const buildingSide: 1 | -1 = building
+    ? ((building.center[0] - hub[0]) * l[0] + (building.center[1] - hub[1]) * l[1] >= 0 ? 1 : -1)
+    : townSide;
+  const servicePaths = assignStationServices({
+    calls,
+    params,
+    terminus,
+    lanes: lanes.map((ln, i) => ({
+      y: ln.y,
+      role: ln.role,
+      connA: ln.connA,
+      connB: ln.connB,
+      track: laneIndexToTrack.get(i) ?? -1,
+      pts: laneLocal.get(i) ?? [],
+      runY: {
+        a: fanA.toe.get(i)?.runY ?? ln.y,
+        b: fanB?.toe.get(i)?.runY ?? ln.y,
+      },
+    })),
+    tracks: tracksOut,
+    freightTracks: [...branchTracks],
+    doubleAt,
+    trackSpacingM: d,
+    turnoutN: N,
+    throatEndsM: { a: throatA, b: terminus ? 0 : throatB },
+    zoneM: { a: zoneA, b: zoneB },
+    crossoverM: {
+      a: zoneA + fanA.fan + 6,
+      b: fanB ? zoneB + fanB.fan + 6 : 0,
+    },
+    platformEndsM: { a: platEndA, b: platEndB },
+    platformHalfM: halfL,
+    goodsSide: goodsLayout === 'yard' && yardChoice ? yardChoice.side : null,
+    buildingSide,
+    toWorld,
+  });
+
   const localBox: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const sg of footprintSegs) {
     for (const [px, py] of [[sg[0], sg[1]], [sg[2], sg[3]]] as const) {
@@ -1461,6 +1539,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     goodsLayout,
     goodsFallback,
     freightTracks: [...branchTracks].sort((p, q) => p - q),
+    servicePaths,
     rects,
     footprint,
     streetCut,
@@ -1471,6 +1550,323 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     bbox: [bx0, by0, bx1, by1],
     localBox,
   };
+}
+
+/** A main-line lane of the layout as `assignStationServices` reads it (station coordinates). */
+interface AssignLane {
+  y: number;
+  role: StationTrackRole;
+  connA: boolean;
+  connB: boolean;
+  /** Index into the layout's tracks. */
+  track: number;
+  /** The lane's polyline, a side to b side. */
+  pts: Array<[number, number]>;
+  /** The running line it leaves at each end (its own y where it continues one straight). */
+  runY: { a: number; b: number };
+}
+
+interface AssignInput {
+  calls: readonly StationCall[];
+  params: RailEraParams;
+  terminus: boolean;
+  lanes: readonly AssignLane[];
+  tracks: StationTrack[];
+  freightTracks: readonly number[];
+  doubleAt: { a: boolean; b: boolean };
+  trackSpacingM: number;
+  turnoutN: number;
+  throatEndsM: { a: number; b: number };
+  /** |s| of each end's platform zone edge (where the throat's plain track begins). */
+  zoneM: { a: number; b: number };
+  /** |s| of the inner end of each throat's crossover (its outer end is a crossover's length further out). */
+  crossoverM: { a: number; b: number };
+  platformEndsM: { a: number; b: number };
+  platformHalfM: number;
+  /** Side (sign of y) of the goods yard beside the platforms, or null. */
+  goodsSide: 1 | -1 | null;
+  /** Side of the station building (the town side where it has none). */
+  buildingSide: 1 | -1;
+  toWorld: (s: number, y: number) => Pt;
+}
+
+/**
+ * Which track each service uses at the station, per direction of travel along its axis (owner
+ * 2026-11-26: "I can't actually see what lines go to which platforms"), and its way through the
+ * station on that track, for drawing (tiles city-tile.ts draws each as a stripe beside its track in
+ * the service's colour). Computed from the calls (the services' kinds, trains a day, ends and
+ * whether they stop) and the laid-out tracks at the point of use, never stored per line, so it
+ * follows any edit to the lines. Rules, in order of the calls (trains a day, most first, then service
+ * id; reasons from reports/Railway station layout and freight.md, L, and Train frequency and
+ * platform need.md, T):
+ * 1. A stopping passenger train running through stands at a platform track of its direction (L:
+ *    platform tracks are per direction of travel). Where its direction has several, it takes the
+ *    least loaded (load = trains a day, a goods train counting `goodsPathWeight`, T rule 1), ties
+ *    going to the track nearest the station building (the platform passengers reach first). A
+ *    direction laid without a platform (every stopping train turns back) is passed on its running line.
+ * 2. A train running through without stopping (an express passing, a goods train where the station
+ *    handles no goods) takes the through (platformless) track of its direction where there is one
+ *    (T: through roads exist for trains passing standing ones), else a platform track as rule 1.
+ * 3. A goods train that calls takes, in each direction, that direction's track nearest the goods
+ *    side (the yard's side, or the side the goods branch leaves by; the building's where neither
+ *    shows): the track its lead or branch is reached from, since goods trains leave the running
+ *    lines backwards into the sidings (L). Yard tracks carry no service. Where the station's goods
+ *    go to a depot on a goods branch, the goods trains calling are drawn along the branch too.
+ * 4. A train that turns back (it comes in and goes out by one end, a short working's end or a
+ *    terminus) uses a bay at that end, both ways, balanced as rule 1 (L: "a service that terminates
+ *    at a through station gets a bay"; a terminus is all bays). A goods train turning back takes the
+ *    bay or track nearest the goods side (rule 3); a train turning back where its end has no bay
+ *    comes in on its arriving direction's track to the far platform end and leaves on the other
+ *    direction's (rules 1 and 3).
+ * 5. A service is one line at the station: its calls that use it alike (its own trains and short
+ *    workings over the same ends) are taken together, with their trains a day added, and a service
+ *    already on a track one way keeps its one place there (its trains are one line on the map).
+ * Drawing: each assignment's path runs from the throat end it comes in by along the running line
+ * of its direction (left-hand running: a→b on +y at a double end), over a crossover where its track
+ * is reached from the other running line, through the turnouts onto its track, and out the same
+ * way at the other end (or to the buffers of a bay, or the far platform end). Its stripe lies on
+ * the left of travel; services on one side of a track sit side by side in assignment order
+ * (`rank`), blending at each end into the order their line has on the open line beyond (tiles).
+ * At a single-track end the open line's stripes sit beside a double line's ground, so a path is
+ * moved half a track spacing to the left of travel there, back to its track over the turnout.
+ */
+export function assignStationServices(inp: AssignInput): StationServicePath[] {
+  const { calls, lanes, tracks, params } = inp;
+  const d = inp.trackSpacingM;
+  const N = inp.turnoutN;
+  const left = (dir: 'aToB' | 'bToA'): 1 | -1 => (dir === 'aToB' ? 1 : -1);
+  const other = (dir: 'aToB' | 'bToA'): 'aToB' | 'bToA' => (dir === 'aToB' ? 'bToA' : 'aToB');
+  const ofDir = (dir: 'aToB' | 'bToA', roles: readonly StationTrackRole[]): number[] =>
+    lanes.flatMap((ln, i) => (roles.includes(ln.role) && ln.y * left(dir) > 0 && ln.connA && ln.connB ? [i] : []));
+  const bays = (e: 'a' | 'b'): number[] => lanes.flatMap((ln, i) => (ln.role === 'bay' && (e === 'a' ? ln.connA : ln.connB) ? [i] : []));
+
+  // The goods side: the yard's, else the side the goods branch leaves the station by, else the building's.
+  let goodsSide = inp.goodsSide;
+  const branchTrack = inp.freightTracks.find((t) => tracks[t]?.role === 'goods-branch');
+  if (goodsSide === null && branchTrack !== undefined) {
+    const p = tracks[branchTrack]!.pts[0]!;
+    const o = inp.toWorld(0, 0);
+    const l1 = inp.toWorld(0, 1);
+    goodsSide = (p[0] - o[0]) * (l1[0] - o[0]) + (p[1] - o[1]) * (l1[1] - o[1]) >= 0 ? 1 : -1;
+  }
+  const gSide = goodsSide ?? inp.buildingSide;
+
+  const load = new Map<number, number>();
+  const pick = (cands: readonly number[]): number => {
+    let best = -1;
+    for (const i of cands) {
+      if (best < 0) {
+        best = i;
+        continue;
+      }
+      const li = load.get(i) ?? 0;
+      const lb = load.get(best) ?? 0;
+      if (li < lb - 1e-9 || (Math.abs(li - lb) <= 1e-9 && lanes[i]!.y * inp.buildingSide > lanes[best]!.y * inp.buildingSide + 1e-9)) best = i;
+    }
+    return best;
+  };
+  const nearestGoods = (cands: readonly number[]): number => {
+    let best = -1;
+    for (const i of cands) if (best < 0 || lanes[i]!.y * gSide > lanes[best]!.y * gSide + 1e-9) best = i;
+    return best;
+  };
+
+  // ---- Paths in station coordinates.
+  const facingLaid = new Set<'a' | 'b'>();
+  const runYFor = (dir: 'aToB' | 'bToA', e: 'a' | 'b'): number => (inp.doubleAt[e] ? (left(dir) * d) / 2 : 0);
+  /** From throat end `e` inwards to the start of lane `li`'s own points there: the running line, and a crossover onto the lane's running line where it is the other one. */
+  const approach = (e: 'a' | 'b', dir: 'aToB' | 'bToA', li: number): Array<[number, number]> => {
+    const sgn = e === 'a' ? -1 : 1;
+    const yRun = runYFor(dir, e);
+    const laneRun = lanes[li]!.runY[e];
+    const out: Array<[number, number]> = [[sgn * inp.throatEndsM[e], yRun]];
+    const delta = laneRun - yRun;
+    if (Math.abs(delta) > 0.05) {
+      const c0 = inp.crossoverM[e];
+      const xl = divergeLength(delta, N);
+      const xover = divergePts(sgn * (c0 + xl), yRun, -sgn, delta, N);
+      out.push(...xover);
+      // The throat's crossover runs from the +y line out to the −y line in; a train crossing the
+      // other way (−y out to +y in) needs the facing one beside it, a scissors crossover (L, throat).
+      if (yRun < 0 && !facingLaid.has(e)) {
+        facingLaid.add(e);
+        tracks.push({ role: 'crossover', pts: xover.map(([s, y]) => inp.toWorld(s, y)) });
+      }
+    }
+    return out;
+  };
+  /** Lane `li`'s points inwards from end `e`, cut at the far platform end when `cut`. */
+  const laneFrom = (e: 'a' | 'b', li: number, cut: boolean): Array<[number, number]> => {
+    const pts = e === 'a' ? [...lanes[li]!.pts] : [...lanes[li]!.pts].reverse();
+    if (!cut) return pts;
+    const stopS = e === 'a' ? inp.platformHalfM : -inp.platformHalfM;
+    const past = (s: number): boolean => (e === 'a' ? s > stopS : s < stopS);
+    const out: Array<[number, number]> = [];
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[k]!;
+      if (!past(p[0])) {
+        out.push(p);
+        continue;
+      }
+      const q = out[out.length - 1];
+      if (q) {
+        const t = (stopS - q[0]) / (p[0] - q[0] || 1e-9);
+        out.push([stopS, q[1] + (p[1] - q[1]) * t]);
+      }
+      break;
+    }
+    return out;
+  };
+  const join = (parts: Array<Array<[number, number]>>): Array<[number, number]> => {
+    const out: Array<[number, number]> = [];
+    for (const part of parts) {
+      for (const p of part) {
+        const q = out[out.length - 1];
+        if (!q || Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 1e-6) out.push(p);
+      }
+    }
+    return out;
+  };
+  /** How far a point at s is into end e's blend: 1 from where its lane leaves the running line outwards, 0 from the platform end inwards. */
+  const blend = (e: 'a' | 'b', s: number, li: number): number => {
+    const sgn = e === 'a' ? -1 : 1;
+    const along = s * sgn;
+    if (along <= 0) return 0;
+    const ln = lanes[li]!;
+    const first = e === 'a' ? ln.pts[0] : ln.pts[ln.pts.length - 1];
+    const inner = inp.platformEndsM[e];
+    const toeAt = first && Math.abs(first[1] - ln.y) > 0.05 ? Math.abs(first[0]) : inp.zoneM[e];
+    const outer = Math.max(inner + 1, toeAt);
+    return Math.max(0, Math.min(1, (along - inner) / (outer - inner)));
+  };
+
+  const paths: StationServicePath[] = [];
+  const rankOn = new Map<string, number>();
+  const rankOf = new Map<string, number>();
+  const assign = (
+    serviceId: number,
+    dir: 'aToB' | 'bToA',
+    role: 'through' | 'in' | 'out',
+    li: number,
+    e: 'a' | 'b' | null,
+    cut: boolean,
+  ): void => {
+    const ln = lanes[li]!;
+    if (ln.track < 0) return;
+    const t = tracks[ln.track]!;
+    // A service already on this track this way (its through trains, where its short workings also
+    // turn back on it) keeps its one place there: the paths coincide on the track.
+    const own = `${li}|${dir}|${serviceId}`;
+    let rank = rankOf.get(own);
+    if (rank === undefined) {
+      (t.services ??= []).push({ serviceId, dir });
+      const key = `${li}|${dir}`;
+      rank = rankOn.get(key) ?? 0;
+      rankOn.set(key, rank + 1);
+      rankOf.set(own, rank);
+    }
+    let local: Array<[number, number]>;
+    let from: 'a' | 'b' | null;
+    let to: 'a' | 'b' | null;
+    if (role === 'through') {
+      from = dir === 'aToB' ? 'a' : 'b';
+      to = dir === 'aToB' ? 'b' : 'a';
+      const inner = laneFrom(from, li, false);
+      local = join([approach(from, dir, li), inner, [...approach(to, dir, li)].reverse()]);
+    } else {
+      // In by end e (arriving direction) or out by it (the path laid inwards, then turned round).
+      const inwards = join([approach(e!, dir, li), laneFrom(e!, li, cut)]);
+      local = role === 'in' ? inwards : [...inwards].reverse();
+      from = role === 'in' ? e : null;
+      to = role === 'out' ? e : null;
+    }
+    const pts: Pt[] = [];
+    const endWeights: number[] = [];
+    for (const [s, y] of local) {
+      const sideEnd: 'a' | 'b' = s < 0 ? 'a' : 'b';
+      const w = blend(sideEnd, s, li);
+      const q = from === sideEnd ? -w : to === sideEnd ? w : 0;
+      // At a single-track end the open line's stripes sit beside a double line's ground (rule above).
+      const shift = !inp.doubleAt[sideEnd] && q !== 0 ? (left(dir) * d * Math.abs(q)) / 2 : 0;
+      pts.push(inp.toWorld(s, y + shift));
+      endWeights.push(q);
+    }
+    if (pts.length >= 2) paths.push({ serviceId, dir, role, track: ln.track, from, to, rank, pts, endWeights });
+  };
+
+  // A service's calls that use the station alike (its own trains and short workings over the same
+  // ends) are its one line here: one track, its trains a day together.
+  const merged = new Map<string, StationCall>();
+  for (const c of calls) {
+    const key = `${c.serviceId}|${c.kind}|${c.stops}|${[...c.ends].sort().join('')}`;
+    const m = merged.get(key);
+    merged.set(key, m ? { ...m, trainsPerDay: m.trainsPerDay + c.trainsPerDay } : c);
+  }
+  const order = [...merged.values()].sort((p, q) => q.trainsPerDay - p.trainsPerDay || p.serviceId - q.serviceId);
+  const goodsCalling: number[] = [];
+  for (const call of order) {
+    if (!(call.trainsPerDay > 0) || call.ends.length === 0) continue;
+    const goods = call.kind === 'goods';
+    const weight = call.trainsPerDay * (goods ? params.goodsPathWeight : 1);
+    const addLoad = (li: number): void => {
+      load.set(li, (load.get(li) ?? 0) + weight);
+    };
+    if (goods && call.stops && !goodsCalling.includes(call.serviceId)) goodsCalling.push(call.serviceId);
+    if (call.ends.length === 2 && !inp.terminus) {
+      for (const dir of ['aToB', 'bToA'] as const) {
+        const platform = ofDir(dir, ['platform', 'running']);
+        const through = ofDir(dir, ['through']);
+        let li: number;
+        if (goods && call.stops) li = nearestGoods([...platform, ...through]);
+        else if (!call.stops && through.length > 0) li = pick(through);
+        else li = pick(platform.length > 0 ? platform : through);
+        if (li < 0) continue;
+        assign(call.serviceId, dir, 'through', li, null, false);
+        addLoad(li);
+      }
+      continue;
+    }
+    // Turning back at its one end (a terminus: always its a end).
+    const e: 'a' | 'b' = inp.terminus ? 'a' : call.ends[0]!;
+    const inDir: 'aToB' | 'bToA' = e === 'a' ? 'aToB' : 'bToA';
+    const bayHere = bays(e);
+    if (bayHere.length > 0) {
+      const li = goods ? nearestGoods(bayHere) : pick(bayHere);
+      assign(call.serviceId, inDir, 'in', li, e, false);
+      assign(call.serviceId, other(inDir), 'out', li, e, false);
+      addLoad(li);
+      continue;
+    }
+    for (const [dir, role] of [
+      [inDir, 'in'],
+      [other(inDir), 'out'],
+    ] as const) {
+      const cands = [...ofDir(dir, ['platform', 'running']), ...ofDir(dir, ['through'])];
+      const li = goods ? nearestGoods(cands) : pick(cands);
+      if (li < 0) continue;
+      assign(call.serviceId, dir, role, li, e, true);
+      addLoad(li);
+    }
+  }
+  // Goods trains calling at a station whose goods go to a depot: along the goods branch too (rule 3).
+  if (branchTrack !== undefined && goodsCalling.length > 0) {
+    const t = tracks[branchTrack]!;
+    goodsCalling.forEach((serviceId, rank) => {
+      (t.services ??= []).push({ serviceId, dir: 'aToB' });
+      paths.push({
+        serviceId,
+        dir: 'aToB',
+        role: 'branch',
+        track: branchTrack,
+        from: null,
+        to: null,
+        rank,
+        pts: t.pts.map((p): Pt => [p[0], p[1]]),
+        endWeights: t.pts.map(() => 0),
+      });
+    });
+  }
+  return paths;
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { VtLikeFeature } from './polygon-buffer.js';
+import { serviceLaneCode } from './service-stripes.js';
 
 export interface LineGpuBuffers {
   // 10 floats/vertex: [posX, posY, extrudeX, extrudeY, distAlong, sideSign, featureId, category, scalarA, scalarB]
@@ -35,7 +36,15 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         (Number(f.tags?.portalEnd ?? 0) === 1 && clipEnd >= 1 - 1e-9 ? 2 : 0)
       : 0;
 
-    for (const rawPts of lines) {
+    // Train services (service-stripes.ts): an open-line piece (`lanes` tagged) is drawn twice, a
+    // stripe each way at street zoom, its scalarB the copy's code; a piece along a station track
+    // (`stationService`) carries its code per point (the point's third value).
+    const lanes = Number(f.tags?.lanes ?? 0);
+    const stationService = Number(f.tags?.stationService ?? 0) === 1;
+    const copies: Array<number | null> =
+      lanes > 0 ? [1, 2].map((copy) => serviceLaneCode(copy as 1 | 2, scalarB, lanes, Number(f.tags?.stationThrough ?? 0) === 1)) : [null];
+    const drawn = copies.flatMap((copyCode) => lines.map((rawPts) => ({ copyCode, rawPts })));
+    for (const { copyCode, rawPts } of drawn) {
       // Deduplicate zero-length consecutive points
       const pts: Array<[number, number]> = [];
       for (const p of rawPts) {
@@ -114,7 +123,8 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           const tGlobal = clipStart + tLocal * (clipEnd - clipStart);
           vertexScalarA = scalarB + (scalarA - scalarB) * Math.max(0, Math.min(1, tGlobal));
         }
-        let vertexScalarB = scalarB;
+        let vertexScalarB = copyCode ?? scalarB;
+        if (stationService) vertexScalarB = (curr as unknown as number[])[2] ?? scalarB;
         if (isTunnel) {
           vertexScalarA = Math.max(0, totalLen - distAlong);
           vertexScalarB = tunnelCode;

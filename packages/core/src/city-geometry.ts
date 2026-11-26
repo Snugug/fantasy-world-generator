@@ -257,6 +257,23 @@ export interface CityMicroLabel {
   priority: number;
 }
 
+/**
+ * One train service's way through a station on its assigned track (CityTransitHubs.railServices),
+ * in local metres in its direction of travel. `from` / `to`: the throat end it comes in by and
+ * leaves by, null where it starts or ends inside the station (a bay's buffers, a goods branch).
+ * Its stripe lies on the left of travel at `rank` among the services on that side of the track;
+ * `endWeights` (one per point, −1..1) blend that rank into the one its line has on the open line at
+ * `from` (−1) and `to` (+1).
+ */
+export interface CityRailServicePath {
+  serviceId: number;
+  from: 'a' | 'b' | null;
+  to: 'a' | 'b' | null;
+  rank: number;
+  pts: Array<[number, number]>;
+  endWeights: number[];
+}
+
 export interface CityTransitHubs {
   /** Radius (meters from settlement origin) where regional land highways hand off to city gate avenues. */
   roadHandOffRadiusM: number;
@@ -279,6 +296,14 @@ export interface CityTransitHubs {
    * local metres; null or absent where there is no station. No regional road is drawn across it.
    */
   railStationOutlineM?: Array<[number, number]> | null;
+  /**
+   * Each train service's way through the station on the track it is assigned (generator
+   * station-layout.ts `assignStationServices`), for drawing it beside that track from the zoom the
+   * station's own tracks are shown (tiles city-tile.ts). `throatEndsM` are the throat ends the paths
+   * were laid to (a path is only drawn while they are `railThroatEndsM`). Absent where there is no
+   * station.
+   */
+  railServices?: { throatEndsM: { a: number; b: number }; paths: CityRailServicePath[] } | null;
   /** Maritime / river harbor dock approach point in local meters, or null if no harbor. */
   harborHubMeters: [number, number] | null;
   /** Radius of smooth C1 sea-lane deflection influence in local meters. */

@@ -2067,6 +2067,19 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     railAxisRad: stationLayout ? Math.atan2(-stationLayout.u[1], -stationLayout.u[0]) : 0,
     railThroatEndsM: stationLayout ? { ...stationLayout.throatEndsM } : { a: 0, b: 0 },
     railStationOutlineM: stationLayout ? stationOutline(stationLayout) : null,
+    railServices: stationLayout
+      ? {
+          throatEndsM: { ...stationLayout.throatEndsM },
+          paths: stationLayout.servicePaths.map((p) => ({
+            serviceId: p.serviceId,
+            from: p.from,
+            to: p.to,
+            rank: p.rank,
+            pts: p.pts,
+            endWeights: p.endWeights,
+          })),
+        }
+      : null,
     harborHubMeters,
     harborDeflectRadiusM,
     skyportHubMeters,

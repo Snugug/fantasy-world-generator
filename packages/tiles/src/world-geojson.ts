@@ -1586,20 +1586,22 @@ export function buildWorldGeoJsonSources(
       const last = along.findIndex((p) => p[0] === pts[pts.length - 1]![0] && p[1] === pts[pts.length - 1]![1]);
       return first >= 0 && last >= 0 && first > last ? [...pts].reverse() : pts;
     };
-    const emit = (sv: number, slot: number, coords: Point2D[]): void => {
+    const emit = (sv: number, slot: number, coords: Point2D[], lanes: number): void => {
       if (coords.length < 2) return;
       // Goods services are category 9 (drawn as a chain of wagons) and tagged `goods: 1`; expresses
       // category 10 (a double line: two bands of the colour with a light rule between) with `express: 1`.
+      // `lanes`: how many services share the stretch (slots run from -(lanes - 1) / 2 to (lanes - 1) / 2),
+      // for the stripes each way beside the track at street zoom (line-buffer.ts serviceStripeCode).
       const goods = goodsIds.has(sv);
       const express = expressIds.has(sv);
       railServiceFeatures.push({
         type: 'Feature',
         id: sv,
         properties: goods
-          ? { category: 9, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, goods: 1 }
+          ? { category: 9, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, goods: 1 }
           : express
-            ? { category: 10, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, express: 1 }
-            : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv },
+            ? { category: 10, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, express: 1 }
+            : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes },
         geometry: { type: 'LineString', coordinates: coords },
       });
     };
@@ -1630,6 +1632,7 @@ export function buildWorldGeoJsonSources(
       for (const sv of byRoute.get(id) ?? []) (branchRiders.get(b.trunk) ?? branchRiders.set(b.trunk, []).get(b.trunk)!).push({ sv, side: same ? b.side : -b.side, route: id });
     }
     const slotOnTrunk = new Map<string, number>();
+    const lanesOnTrunk = new Map<string, number>();
     const lineIds = new Set([...byRoute.keys(), ...riders.keys(), ...branchRiders.keys()]);
     for (const id of [...lineIds].sort((a, b) => a - b)) {
       const r = routeById.get(id);
@@ -1647,12 +1650,13 @@ export function buildWorldGeoJsonSources(
       const lanes = BRANCH_LEFT_SLOT_SIGN > 0 ? [...right, ...middle, ...left] : [...left, ...middle, ...right];
       const slotOf = (sv: number): number => lanes.indexOf(sv) - (lanes.length - 1) / 2;
       for (const x of bRide) slotOnTrunk.set(`${x.route}:${x.sv}`, slotOf(x.sv));
+      for (const x of bRide) lanesOnTrunk.set(`${x.route}:${x.sv}`, lanes.length);
       if (ownPart.has(id)) {
-        own.sort((a, b) => a - b).forEach((sv, k) => emit(sv, k - (own.length - 1) / 2, pts));
+        own.sort((a, b) => a - b).forEach((sv, k) => emit(sv, k - (own.length - 1) / 2, pts, own.length));
         continue;
       }
-      for (const sv of own) emit(sv, slotOf(sv), pts);
-      for (const x of ride) emit(x.sv, slotOf(x.sv), sameWay(x.pts, pts));
+      for (const sv of own) emit(sv, slotOf(sv), pts, lanes.length);
+      for (const x of ride) emit(x.sv, slotOf(x.sv), sameWay(x.pts, pts), lanes.length);
     }
     // A branch is drawn whole, shared run and its own track, at the lane it has on the trunk, so its
     // line runs on unbroken where it leaves the track.
@@ -1667,7 +1671,7 @@ export function buildWorldGeoJsonSources(
       for (const sv of byRoute.get(id) ?? []) {
         const slot = slotOnTrunk.get(`${id}:${sv}`);
         if (slot === undefined) continue;
-        emit(sv, same ? slot : -slot, pts);
+        emit(sv, same ? slot : -slot, pts, lanesOnTrunk.get(`${id}:${sv}`) ?? 1);
       }
       void b;
     }

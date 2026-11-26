@@ -119,7 +119,8 @@ export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): Legen
     travel.push({
       id: 'train-routes',
       label: 'Passenger trains',
-      description: 'One colour for each train service; services sharing track run side by side.',
+      description:
+        'One colour for each train service; services sharing track run side by side. Zoomed in to the streets, each is a stripe beside the track it uses, one each way, and through a station beside the platform, through or bay track its trains use.',
       sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)', casing: css(SERVICE_CASING) },
     });
     travel.push({

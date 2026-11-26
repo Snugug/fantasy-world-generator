@@ -279,21 +279,33 @@ void main() {
 }
 `;
 
-/** Width of a train service drawn as a stripe beside the track, px (from the zoom station tracks are shown). */
+/**
+ * Train services as stripes beside the track from the zoom station tracks are shown (tiles
+ * service-stripes.ts has the rule and mirrors these values): a stripe is `SERVICE_STRIPE_M` wide on
+ * the ground, never under `SERVICE_STRIPE_PX` (an express `SERVICE_EXPRESS_STRIPE_M`, never under
+ * `SERVICE_EXPRESS_STRIPE_PX`, wide enough for its double line); stripes side by side lie an
+ * express stripe and a pixel apart.
+ */
+export const SERVICE_STRIPE_M = 0.9;
 export const SERVICE_STRIPE_PX = 2.5;
-/** An express's stripe, px: wide enough for its double line. */
+export const SERVICE_EXPRESS_STRIPE_M = 1.2;
 export const SERVICE_EXPRESS_STRIPE_PX = 3.2;
 /**
- * Half the width the running line's tracks take on the ground, metres: two tracks 3.4 m apart, each
- * 2.7 m of sleepers (tiles STATION_TRACK_SPACING_M, generator STATION_TRACK_DRAW_WIDTH_M); stripes run
- * just outside it.
+ * Half the width the open line's tracks take on the ground, metres: two tracks 3.4 m apart, each
+ * 2.7 m of sleepers (tiles STATION_TRACK_SPACING_M, generator STATION_TRACK_DRAW_WIDTH_M); its
+ * stripes run just outside it.
  */
 export const SERVICE_TRACK_HALF_M = 3.05;
+/** Half a station track's drawn width (2.7 m sleepers), metres: stripes along station tracks run just outside it. */
+export const SERVICE_STATION_TRACK_HALF_M = 1.35;
 
 export const LINE_VERTEX_GLSL = `#version 300 es
+#define SERVICE_STRIPE_M ${SERVICE_STRIPE_M.toFixed(2)}
 #define SERVICE_STRIPE_PX ${SERVICE_STRIPE_PX.toFixed(2)}
+#define SERVICE_EXPRESS_STRIPE_M ${SERVICE_EXPRESS_STRIPE_M.toFixed(2)}
 #define SERVICE_EXPRESS_STRIPE_PX ${SERVICE_EXPRESS_STRIPE_PX.toFixed(2)}
 #define SERVICE_TRACK_HALF_M ${SERVICE_TRACK_HALF_M.toFixed(2)}
+#define SERVICE_STATION_TRACK_HALF_M ${SERVICE_STATION_TRACK_HALF_M.toFixed(2)}
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec2 a_extrude;
 layout(location = 2) in vec2 a_uv;
@@ -318,8 +330,15 @@ void main() {
   bool isRail = (u_routeMode > 1.5 && u_routeMode < 2.5) || (u_routeMode > 0.5 && cat > 4.5 && cat < 5.5);
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = (u_routeMode > 3.5 && u_routeMode < 4.5) || (u_routeMode > 0.5 && u_routeMode < 4.5 && cat > 6.5);
-  // Train services (route mode 5): scalarA = service index (its colour), scalarB = slot beside the others on a shared stretch
+  // Train services (route mode 5): scalarA = service index (its colour), scalarB = its code (tiles
+  // service-stripes.ts): an open-line copy (1 left, 2 right, x 10000; + 30000 between a station's
+  // throat ends; + 100 x lanes + 2 x slot + 50), a piece along a station track (5000 + rank), or a bare slot
   bool isService = u_routeMode > 4.5;
+  float svcCode = a_meta.w;
+  bool svcOnStation = isService && svcCode > 4999.5 && svcCode < 6000.0;
+  bool svcOpen = isService && svcCode > 9999.5;
+  float svcThrough = svcOpen && svcCode > 29999.5 ? 1.0 : 0.0;
+  float svcCopy = svcOpen && (svcCode - svcThrough * 30000.0) > 19999.5 ? 2.0 : 1.0;
 
   if (u_taperByScalarA > 0.5) {
     // Hydrological river tapering at macro zooms, transitioning smoothly to true 1:1 physical meter
@@ -339,11 +358,18 @@ void main() {
   } else if (isService) {
     desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
     // From the zoom a station's own tracks are shown (stationTracksShown, tiles
-    // stationTracksApartZoom), every service is a thin stripe beside the track instead of a lane over
-    // it, so the tracks, platforms and buildings stay in view (expresses a little wider for their
-    // double line); the lanes cross-fade into stripes over the same fade.
+    // stationTracksApartZoom), every service is a stripe beside the track it runs on instead of a
+    // lane over it, so the tracks, platforms and buildings stay in view: on the open line a stripe
+    // each way (copy 2 only shows as a stripe), through a station along the tracks it uses (shown
+    // with them), the open line's stripes between the throat ends fading out as they fade in.
     float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
-    desiredWidthPx = mix(desiredWidthPx, cat > 9.5 ? SERVICE_EXPRESS_STRIPE_PX : SERVICE_STRIPE_PX, stripe);
+    float stripeW = cat > 9.5
+      ? max(SERVICE_EXPRESS_STRIPE_M * u_pxPerMeter, SERVICE_EXPRESS_STRIPE_PX)
+      : max(SERVICE_STRIPE_M * u_pxPerMeter, SERVICE_STRIPE_PX);
+    desiredWidthPx = svcOnStation ? stripeW : mix(desiredWidthPx, stripeW, stripe);
+    if (svcOnStation) visibility = stripe;
+    if (svcThrough > 0.5) visibility *= 1.0 - stripe;
+    if (svcCopy > 1.5) visibility *= stripe;
   } else if (isRail) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
     if (u_pxPerMeter > 0.0) {
@@ -394,21 +420,39 @@ void main() {
   float tilePerPx = 1.0 / pxPerTileUnit;
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
   if (isService) {
-    // Services sharing a stretch are drawn side by side: the centre line moves along the normal by its slot.
+    // Services sharing a stretch are drawn side by side: as lanes, the centre line moves along the
+    // normal (to the right of the drawn direction) by its slot.
     vec2 normal = a_extrude * a_uv.y;
-    float laneOffsetPx = a_meta.w * geomWidthPx * 1.15;
-    // As stripes: the first stripe each side just clear of the track (the running line's drawn half
-    // width, SERVICE_TRACK_HALF_M, plus a pixel), the rest a stripe and a pixel further out; a lone
-    // middle stripe (an odd count) stays on the axis, between the running lines. Slots are symmetric
-    // (index - (n - 1) / 2), so a service keeps its side whichever way a piece is drawn.
     float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
-    float slot = a_meta.w;
-    float aslot = abs(slot);
-    bool odd = fract(aslot + 0.001) < 0.25;
-    float pitch = SERVICE_STRIPE_PX + 1.0;
-    float clearPx = SERVICE_TRACK_HALF_M * u_pxPerMeter + 1.0 + 0.5 * geomWidthPx;
-    float stripeOffsetPx = aslot < 0.25 ? 0.0 : sign(slot) * (clearPx + (aslot - (odd ? 1.0 : 0.5)) * pitch);
-    offsetPos += normal * (mix(laneOffsetPx, stripeOffsetPx, stripe) * tilePerPx);
+    float pitch = max(SERVICE_EXPRESS_STRIPE_M * u_pxPerMeter, SERVICE_EXPRESS_STRIPE_PX) + 1.0;
+    // As stripes, left-hand running: each stripe on the left of the trains it shows, just clear of
+    // its track (a pixel past its drawn half width), the rest a pitch further out each by rank.
+    float leftPx = 0.0;
+    float slot = svcCode;
+    if (svcOnStation) {
+      // Along a station track (drawn in the trains' direction): rank = code - 5000, per vertex.
+      float rank = svcCode - 5000.0;
+      leftPx = max(SERVICE_STATION_TRACK_HALF_M * u_pxPerMeter, 1.0) + 1.0 + 0.5 * geomWidthPx + rank * pitch;
+      slot = 0.0;
+      stripe = 1.0;
+    } else if (svcOpen) {
+      // On the open line: copy 1 shows the trains running the way the piece is drawn (on its left),
+      // copy 2 the others (on its right), each just clear of the double line's ground, ranked from
+      // the track out in one order whichever way a piece is drawn.
+      float c = svcCode - svcThrough * 30000.0 - svcCopy * 10000.0;
+      float lanes = floor((c + 0.5) / 100.0);
+      slot = (c - 100.0 * lanes - 50.0) * 0.5;
+      float side = svcCopy > 1.5 ? -1.0 : 1.0;
+      float rank = (lanes - 1.0) * 0.5 + side * slot;
+      leftPx = side * (SERVICE_TRACK_HALF_M * u_pxPerMeter + 1.0 + 0.5 * geomWidthPx + rank * pitch);
+    } else {
+      // A bare slot (no lane count): one stripe a service, by the sign of its slot, a lone middle one on the axis.
+      float aslot = abs(slot);
+      bool odd = fract(aslot + 0.001) < 0.25;
+      leftPx = aslot < 0.25 ? 0.0 : -sign(slot) * (SERVICE_TRACK_HALF_M * u_pxPerMeter + 1.0 + 0.5 * geomWidthPx + (aslot - (odd ? 1.0 : 0.5)) * pitch);
+    }
+    float laneOffsetPx = slot * geomWidthPx * 1.15;
+    offsetPos += normal * (mix(laneOffsetPx, -leftPx, stripe) * tilePerPx);
     v_tunnel = vec2(stripe, 0.0);
   }
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
