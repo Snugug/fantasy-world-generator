@@ -13,7 +13,7 @@ import {
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
 import { railStationBuilding } from './landmarks.js';
-import { onStationFootprint, STATION_TRACK_DRAW_WIDTH_M } from './station-layout.js';
+import { onStationFootprint, segmentNearStation, STATION_TRACK_DRAW_WIDTH_M } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 
 export interface RailStationAnchor {
@@ -1152,7 +1152,8 @@ export function generateStreetNetwork(
           Math.max(a[0], b[0]) >= sb[0] - pad &&
           Math.min(a[0], b[0]) <= sb[2] + pad &&
           Math.max(a[1], b[1]) >= sb[1] - pad &&
-          Math.min(a[1], b[1]) <= sb[3] + pad;
+          Math.min(a[1], b[1]) <= sb[3] + pad &&
+          segmentNearStation(station, a[0], a[1], b[0], b[1], pad + 2);
       }
       if (!near) {
         out.push(item);
@@ -1175,7 +1176,11 @@ export function generateStreetNetwork(
         const segMinY = Math.min(a[1], b[1]);
         const segMaxY = Math.max(a[1], b[1]);
         const touchesBox =
-          segMaxX >= sb[0] - pad && segMinX <= sb[2] + pad && segMaxY >= sb[1] - pad && segMinY <= sb[3] + pad;
+          segMaxX >= sb[0] - pad &&
+          segMinX <= sb[2] + pad &&
+          segMaxY >= sb[1] - pad &&
+          segMinY <= sb[3] + pad &&
+          segmentNearStation(station, a[0], a[1], b[0], b[1], pad + 2);
         if (!touchesBox) {
           if (run.length === 0) run.push(a);
           run.push(b);

@@ -111,6 +111,8 @@ export interface StationLayout {
   footprint: SegmentClearanceGrid;
   footprintSegs: Array<[number, number, number, number, number]>;
   bbox: [number, number, number, number];
+  /** Extent in station coordinates [s0, s1, y0, y1] of everything in the footprint. */
+  localBox: [number, number, number, number];
 }
 
 /** Half the width a track takes (sleepers ~2.7 m plus a shoulder of ballast), metres. E. */
@@ -992,6 +994,19 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   };
   for (const p of platforms) addRingFootprint(p.ring);
   if (goodsShed) addRingFootprint(goodsShed);
+  const localBox: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const sg of footprintSegs) {
+    for (const [px, py] of [[sg[0], sg[1]], [sg[2], sg[3]]] as const) {
+      const dx = px - hub[0];
+      const dy = py - hub[1];
+      const ss = dx * u[0] + dy * u[1];
+      const cc = dx * l[0] + dy * l[1];
+      localBox[0] = Math.min(localBox[0], ss - sg[4]);
+      localBox[1] = Math.max(localBox[1], ss + sg[4]);
+      localBox[2] = Math.min(localBox[2], cc - sg[4]);
+      localBox[3] = Math.max(localBox[3], cc + sg[4]);
+    }
+  }
 
   return {
     plan,
@@ -1015,6 +1030,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     footprint,
     footprintSegs,
     bbox: [bx0, by0, bx1, by1],
+    localBox,
   };
 }
 
@@ -1050,5 +1066,25 @@ export function onStationFootprint(layout: StationLayout | null, x: number, y: n
   if (!layout) return false;
   const b = layout.bbox;
   if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
+  const e = layout.localBox;
+  const dx = x - layout.hub[0];
+  const dy = y - layout.hub[1];
+  const s = dx * layout.u[0] + dy * layout.u[1];
+  if (s < e[0] - r || s > e[1] + r) return false;
+  const c = dx * layout.l[0] + dy * layout.l[1];
+  if (c < e[2] - r || c > e[3] + r) return false;
   return layout.footprint.overlaps(x, y, r, 0);
+}
+
+/** Whether a segment may come within r of the station (its box along the axis); false means it cannot. */
+export function segmentNearStation(layout: StationLayout, ax: number, ay: number, bx: number, by: number, r: number): boolean {
+  const e = layout.localBox;
+  const h = layout.hub;
+  const s0 = (ax - h[0]) * layout.u[0] + (ay - h[1]) * layout.u[1];
+  const s1 = (bx - h[0]) * layout.u[0] + (by - h[1]) * layout.u[1];
+  if ((s0 < e[0] - r && s1 < e[0] - r) || (s0 > e[1] + r && s1 > e[1] + r)) return false;
+  const c0 = (ax - h[0]) * layout.l[0] + (ay - h[1]) * layout.l[1];
+  const c1 = (bx - h[0]) * layout.l[0] + (by - h[1]) * layout.l[1];
+  if ((c0 < e[2] - r && c1 < e[2] - r) || (c0 > e[3] + r && c1 > e[3] + r)) return false;
+  return true;
 }

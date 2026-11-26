@@ -224,6 +224,41 @@ function bboxOverlapsRange(
   return bbox[2] >= -extent && bbox[0] <= extent && bbox[3] >= -extent && bbox[1] <= extent;
 }
 
+/**
+ * A coastline ring with every run of consecutive vertices in one and the same region outside the box
+ * (beyond one side, or beyond a corner) shortened to the run's first and last vertex. Such a region
+ * is convex, so the chord stays in it, and clipping to the box drops the run's inner vertices either
+ * way: the clipped ring is vertex for vertex the same, and a whole continent's coast shrinks to the
+ * few vertices near the town before it is projected and clipped.
+ */
+function collapseRunsOutsideBox(
+  ring: ReadonlyArray<readonly [number, number]>,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+): ReadonlyArray<readonly [number, number]> {
+  const n = ring.length;
+  if (n < 4) return ring;
+  // A margin keeps vertices at the box's edge (where rounding could tell in from out) out of runs.
+  const ex = (maxX - minX) * 1e-4;
+  const ey = (maxY - minY) * 1e-4;
+  const code = (p: readonly [number, number]): number =>
+    (p[0] < minX - ex ? 1 : p[0] > maxX + ex ? 2 : p[0] >= minX + ex && p[0] <= maxX - ex ? 0 : 16) |
+    (p[1] < minY - ey ? 4 : p[1] > maxY + ey ? 8 : p[1] >= minY + ey && p[1] <= maxY - ey ? 0 : 16);
+  const out: Array<readonly [number, number]> = [ring[0]!];
+  let prev = code(ring[0]!);
+  let c = code(ring[1]!);
+  for (let i = 1; i < n - 1; i++) {
+    const next = code(ring[i + 1]!);
+    if (!(c !== 0 && (c & 16) === 0 && prev === c && next === c)) out.push(ring[i]!);
+    prev = c;
+    c = next;
+  }
+  out.push(ring[n - 1]!);
+  return out;
+}
+
 function clipWorldRingToLocalBox(
   entry: LonLatRingEntry,
   originLon: number,
@@ -282,7 +317,13 @@ function clipWorldRingToLocalBox(
     ];
   }
 
-  const proj = projectPolyRingToMetersFast(ring, originLon, originLat, mPerDegLon, mPerDegLat);
+  const proj = projectPolyRingToMetersFast(
+    collapseRunsOutsideBox(ring, qMinLon, qMaxLon, qMinLat, qMaxLat),
+    originLon,
+    originLat,
+    mPerDegLon,
+    mPerDegLat,
+  );
   const clipped = clipRingToSquareBox(proj, clipBoundM);
   return clipped.length >= 3 ? clipped : null;
 }
