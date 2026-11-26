@@ -349,6 +349,7 @@ void main() {
 export const CITY_LINE_FRAGMENT_GLSL = `#version 300 es
 precision highp float;
 uniform float u_themeMode;
+uniform float u_roadPass;
 in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
@@ -361,6 +362,18 @@ void main() {
   if (v_meta.w < 0.01) discard;
   int styleIdx = clamp(int(floor(v_meta.y + 0.5)), 0, 26);
   int lineKind = int(floor(v_meta.z + 0.5));
+
+  // Multi-pass road compositing for city-streets:
+  //   u_roadPass == 1.0 -> casing pass (all road kerbs/borders beneath decks)
+  //   u_roadPass == 2.0 -> deck pass (all road inner pavements fused cleanly across intersections)
+  //   u_roadPass == 3.0 -> bridges & rail spurs cleanly on top
+  //   u_roadPass == 0.0 -> single-pass default (walls, details, or fallback callers)
+  bool passCasing = u_roadPass > 0.5 && u_roadPass < 1.5;
+  bool passDeck = u_roadPass > 1.5 && u_roadPass < 2.5;
+  bool passOver = u_roadPass > 2.5;
+  if (passCasing && (lineKind == 3 || lineKind == 7)) discard;
+  if (passDeck && (lineKind == 3 || lineKind == 5 || lineKind == 7 || lineKind == 8)) discard;
+  if (passOver && (lineKind != 3 && lineKind != 7)) discard;
 
   vec3 ground, blockCol, plaza, flora, roofA, roofB, accent, waterCol;
   getStylePalette(styleIdx, ground, blockCol, plaza, flora, roofA, roofB, accent, waterCol);
@@ -382,21 +395,42 @@ void main() {
     vec3 road = vec3(0.85, 0.53, 0.20);
     float centerDash = (1.0 - smoothstep(0.08, 0.15, absY)) * step(0.45, fract(sPx / 16.0)) * smoothstep(15.2, 16.8, u_zoom);
     road = mix(road, kerb, centerDash * 0.22);
-    col = mix(kerb, road, core);
+    if (passCasing) {
+      col = kerb;
+    } else if (passDeck) {
+      col = road;
+      mask = core;
+    } else {
+      col = mix(kerb, road, core);
+    }
   } else if (lineKind == 1) {
     // Secondary street: lighter warm amber-ochre deck in the same overworld road family
     alpha = smoothstep(9.6, 11.0, u_zoom);
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
     vec3 kerb = vec3(0.36, 0.21, 0.11);
     vec3 road = vec3(0.91, 0.72, 0.44);
-    col = mix(kerb, road, core);
+    if (passCasing) {
+      col = kerb;
+    } else if (passDeck) {
+      col = road;
+      mask = core;
+    } else {
+      col = mix(kerb, road, core);
+    }
   } else if (lineKind == 2) {
     // Alleyway / neighborhood lane
     alpha = smoothstep(11.8, 13.2, u_zoom) * 0.90;
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
     vec3 kerb = vec3(0.46, 0.31, 0.19);
     vec3 road = vec3(0.90, 0.79, 0.59);
-    col = mix(kerb, road, core);
+    if (passCasing) {
+      col = kerb;
+    } else if (passDeck) {
+      col = road;
+      mask = core;
+    } else {
+      col = mix(kerb, road, core);
+    }
   } else if (lineKind == 3) {
     // River/canal bridge: overworld-matched roadway deck framed by bold dark parapets
     alpha = smoothstep(7.1, 7.9, u_zoom);
@@ -410,7 +444,14 @@ void main() {
     // Sylvan canopy walk / living root bridge
     alpha = smoothstep(9.6, 11.2, u_zoom) * 0.95;
     float core = 1.0 - smoothstep(0.64 - aaY, 0.64 + aaY, absY);
-    col = mix(roofB * 0.55, roofA, core);
+    if (passCasing) {
+      col = roofB * 0.55;
+    } else if (passDeck) {
+      col = roofA;
+      mask = core;
+    } else {
+      col = mix(roofB * 0.55, roofA, core);
+    }
   } else if (lineKind == 5) {
     // Dashed subterranean corridor / kiva gallery / mainspring conduit
     alpha = smoothstep(11.0, 12.6, u_zoom) * 0.88;
@@ -425,7 +466,14 @@ void main() {
     float core = 1.0 - smoothstep(0.58 - aaY, 0.58 + aaY, absY);
     vec3 kerb = vec3(0.26, 0.13, 0.06);
     vec3 deck = vec3(0.87, 0.58, 0.26);
-    col = mix(kerb, deck, core);
+    if (passCasing) {
+      col = kerb;
+    } else if (passDeck) {
+      col = deck;
+      mask = core;
+    } else {
+      col = mix(kerb, deck, core);
+    }
   } else if (lineKind == 7) {
     // Miniature twin rail + sleeper ties
     alpha = smoothstep(8.8, 10.2, u_zoom);

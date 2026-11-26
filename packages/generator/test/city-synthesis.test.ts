@@ -891,4 +891,141 @@ describe('street-level city synthesis', () => {
       }
     }
   });
+
+  it('connects Kenas (seed 956257) ring road continuously, joins all external gates flush, and extends the main avenue straight to the harbor without a parallel double road', () => {
+    const world = generateWorld({ worldSeed: 956257 }, { stopBeforeTransport: true });
+    const kenas = world.settlements.find((s) => s.name === 'Kenas');
+    expect(kenas).toBeDefined();
+    const ctx = buildCitySiteContext(world, kenas!);
+    const geom = synthesizeSettlementGeometry(world, kenas!);
+
+    const arterials = geom.streets
+      .filter((st) => st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge')
+      .map((st) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < st.coords.length; i += 2) {
+          pts.push([st.coords[i]! / CITY_METER_SCALE, st.coords[i + 1]! / CITY_METER_SCALE]);
+        }
+        return { st, pts };
+      });
+
+    // 1. Perimeter ring road is a single closed continuous loop (not shredded by dryEnvelope)
+    const closedRings = arterials.filter(({ pts }) => {
+      if (pts.length < 12) return false;
+      const a = pts[0]!;
+      const b = pts[pts.length - 1]!;
+      return Math.hypot(a[0] - b[0], a[1] - b[1]) < 4;
+    });
+    expect(closedRings.length).toBeGreaterThanOrEqual(1);
+
+    // 2. Every external highway gate connects flush onto the arterial network
+    const minDistToArterials = (px: number, py: number, skipIdx = -1): number => {
+      let best = Infinity;
+      for (let i = 0; i < arterials.length; i++) {
+        if (i === skipIdx) continue;
+        const pts = arterials[i]!.pts;
+        for (let k = 0; k < pts.length - 1; k++) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+          const d = Math.hypot(px - (a[0] + u * dx), py - (a[1] + u * dy));
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+
+    expect(ctx.roadGateEntries.length).toBeGreaterThanOrEqual(3);
+    for (const gate of ctx.roadGateEntries) {
+      expect(minDistToArterials(gate.pos[0], gate.pos[1])).toBeLessThan(8);
+    }
+
+    // 3. Every arterial piece touches at least one other arterial piece (checking both vertex-to-segment
+    //    proximity in both directions so T-junctions landing mid-segment count properly!)
+    for (let i = 0; i < arterials.length; i++) {
+      const ptsA = arterials[i]!.pts;
+      let minTouch = Infinity;
+      for (const p of ptsA) {
+        const d = minDistToArterials(p[0], p[1], i);
+        if (d < minTouch) minTouch = d;
+      }
+      for (let j = 0; j < arterials.length; j++) {
+        if (j === i) continue;
+        for (const p of arterials[j]!.pts) {
+          for (let k = 0; k < ptsA.length - 1; k++) {
+            const a = ptsA[k]!;
+            const b = ptsA[k + 1]!;
+            const dx = b[0] - a[0];
+            const dy = b[1] - a[1];
+            const l2 = dx * dx + dy * dy;
+            const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+            const d = Math.hypot(p[0] - (a[0] + u * dx), p[1] - (a[1] + u * dy));
+            if (d < minTouch) minTouch = d;
+          }
+        }
+      }
+      expect(minTouch).toBeLessThan(10);
+    }
+
+    // 4. Harbor approach extends straight from Cardo's southern endpoint with zero parallel overlap
+    expect(ctx.harborWaterfront).not.toBeNull();
+    const harborAnchor = ctx.harborWaterfront!.anchorPoint;
+    expect(minDistToArterials(harborAnchor[0], harborAnchor[1])).toBeLessThan(24);
+    const harborApproaches = arterials.filter(({ pts }) => {
+      const first = pts[0]!;
+      const last = pts[pts.length - 1]!;
+      const r0 = Math.hypot(first[0], first[1]);
+      const r1 = Math.hypot(last[0], last[1]);
+      return Math.max(r0, r1) > 900 && Math.min(r0, r1) < 600;
+    });
+    expect(harborApproaches.length).toBe(1);
+    // Must begin near the southern perimeter (~520m), NOT overlapping 40m parallel inside the city
+    const hPts = harborApproaches[0]!.pts;
+    const innerR = Math.min(Math.hypot(hPts[0]![0], hPts[0]![1]), Math.hypot(hPts[hPts.length - 1]![0], hPts[hPts.length - 1]![1]));
+    expect(innerR).toBeGreaterThan(500);
+  });
+
+  it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {
+    const withTeleport = baseWorld.settlements.filter((s) =>
+      s.institutions.some((inst) => inst.kind === 'teleportation-circle'),
+    );
+    expect(withTeleport.length).toBeGreaterThan(0);
+
+    for (const s of withTeleport) {
+      const ctx = buildCitySiteContext(baseWorld, s);
+      const geom = synthesizeSettlementGeometry(baseWorld, s);
+      const mainRoads = geom.streets.filter(
+        (st) => st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge',
+      );
+      const minDist = (px: number, py: number): number => {
+        let best = Infinity;
+        for (const st of mainRoads) {
+          for (let i = 0; i + 3 < st.coords.length; i += 2) {
+            const ax = st.coords[i]! / CITY_METER_SCALE;
+            const ay = st.coords[i + 1]! / CITY_METER_SCALE;
+            const bx = st.coords[i + 2]! / CITY_METER_SCALE;
+            const by = st.coords[i + 3]! / CITY_METER_SCALE;
+            const dx = bx - ax;
+            const dy = by - ay;
+            const l2 = dx * dx + dy * dy;
+            const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+            const d = Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+            if (d < best) best = d;
+          }
+        }
+        return best;
+      };
+      if (ctx.transitHubs.teleportHubMeters) {
+        const [tx, ty] = ctx.transitHubs.teleportHubMeters;
+        expect(minDist(tx, ty), `${s.name} teleportation circle`).toBeLessThan(20);
+      }
+      if (ctx.transitHubs.skyportHubMeters) {
+        const [sx, sy] = ctx.transitHubs.skyportHubMeters;
+        expect(minDist(sx, sy), `${s.name} skyport`).toBeLessThan(20);
+      }
+    }
+  });
 });

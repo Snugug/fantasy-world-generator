@@ -56,6 +56,9 @@ export function synthesizeSettlementGeometry(
 
   const occupancy = new CircleOccupancyGrid(Math.max(24, profile.blockSizeM * 0.5));
   const landmarks = placeCityLandmarks(ctx, profile, wardPart, streets, wallsWater, occupancy, landmarkRng);
+  // Ensure every transit hub & major/monumental institution connects directly onto the main paved
+  // arterial road network before ordinary buildings are packed around the streets.
+  streets.connectKeyLandmarks?.(landmarks);
   const buildings = generateCityBuildings(
     ctx,
     profile,

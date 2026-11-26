@@ -734,6 +734,14 @@ export class MapRenderer {
         gl.bindVertexArray(null);
       } else {
         const isPoly = layer.primitive === 'polygon';
+        const roadPassLoc = !isPoly ? this.getUniformLocationCached(prog, 'u_roadPass') : null;
+        const multiPassRoads =
+          !isPoly && roadPassLoc !== null && (layer.id === 'city-streets' || layer.id === 'routes');
+        const roadPasses =
+          layer.id === 'city-streets' ? [1.0, 2.0, 3.0] : layer.id === 'routes' ? [1.0, 2.0] : null;
+        if (!multiPassRoads && roadPassLoc !== null) {
+          gl.uniform1f(roadPassLoc, 0.0);
+        }
         gl.enable?.(scissorCap);
         for (let i = 0; i < resolvedSlots.length; i++) {
           const { dataCoord, gpu, sx, sy, sw, sh, mat } = resolvedSlots[i]!;
@@ -743,7 +751,14 @@ export class MapRenderer {
           gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
           gl.uniform3f(uTileCoordLoc, dataCoord.z, dataCoord.x, dataCoord.y);
           gl.bindVertexArray(mesh.vao);
-          gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+          if (multiPassRoads && roadPasses) {
+            for (let pi = 0; pi < roadPasses.length; pi++) {
+              gl.uniform1f(roadPassLoc, roadPasses[pi]!);
+              gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+            }
+          } else {
+            gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+          }
           gl.bindVertexArray(null);
         }
       }

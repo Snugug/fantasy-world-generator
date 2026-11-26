@@ -931,6 +931,40 @@ export function compileCityTileLayers(
     }
   }
 
+  // Sort city streets by visual hierarchy so multi-pass casing/deck rendering fuses arterials
+  // cleanly over secondary streets and alleys, with bridges and rail spurs on top.
+  if (streetFeats.length > 1) {
+    const lineKindPriority = (kind: number): number => {
+      switch (kind) {
+        case CITY_LINE_KIND['water-line']:
+          return 0;
+        case CITY_LINE_KIND.subterranean:
+          return 1;
+        case CITY_LINE_KIND.alley:
+          return 2;
+        case CITY_LINE_KIND.secondary:
+          return 3;
+        case CITY_LINE_KIND['canopy-walk']:
+          return 4;
+        case CITY_LINE_KIND.causeway:
+          return 5;
+        case CITY_LINE_KIND.arterial:
+          return 6;
+        case CITY_LINE_KIND.bridge:
+          return 7;
+        case CITY_LINE_KIND['rail-spur']:
+          return 8;
+        default:
+          return 3;
+      }
+    };
+    streetFeats.sort(
+      (a, b) =>
+        lineKindPriority(Number(a.tags?.scalarB ?? 0)) -
+        lineKindPriority(Number(b.tags?.scalarB ?? 0)),
+    );
+  }
+
   return {
     polygons: {
       'city-ground': triangulateVtPolygons(groundFeats),

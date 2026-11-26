@@ -310,10 +310,12 @@ export function placeCityLandmarks(
     return false;
   };
 
-  // Precompute drivable dry street midpoints to align & anchor civic/commercial landmarks organically along streets
-  const streetAnchors: Array<{ pos: Pt; angleRad: number; distFromCenter: number }> = [];
+  // Precompute drivable dry street midpoints to align & anchor civic/commercial landmarks organically
+  // along streets (preferring paved arterial/causeway boulevards for major & monumental institutions!)
+  const streetAnchors: Array<{ pos: Pt; angleRad: number; distFromCenter: number; isMainRoad: boolean }> = [];
   for (const line of streets.rawLines) {
     if (line.tier !== 'arterial' && line.tier !== 'secondary' && line.tier !== 'causeway') continue;
+    const isMainRoad = line.tier === 'arterial' || line.tier === 'causeway';
     for (let i = 0; i < line.pts.length - 1; i++) {
       const a = line.pts[i]!;
       const b = line.pts[i + 1]!;
@@ -327,10 +329,12 @@ export function placeCityLandmarks(
         pos: [mx, my],
         angleRad: Math.atan2(dy, dx),
         distFromCenter: Math.hypot(mx - center[0], my - center[1]),
+        isMainRoad,
       });
     }
   }
   streetAnchors.sort((a, b) => a.distFromCenter - b.distFromCenter);
+  const mainStreetAnchors = streetAnchors.filter((a) => a.isMainRoad);
 
   // Authoritative institutions + missing site-eligible style signature institutions
   const centralStationScale: InstitutionScale =
@@ -483,23 +487,31 @@ export function placeCityLandmarks(
           ? Math.max(minR + 80, baseRadiusM * 0.65)
           : Math.max(minR + 80, baseRadiusM * 0.56);
 
-      // First try snapping beside real street segments inside [minR, maxR]
-      let checkedAnchors = 0;
-      for (let sa = 0; sa < streetAnchors.length && checkedAnchors < 32; sa++) {
-        const cand = streetAnchors[(sa + i * 3) % streetAnchors.length]!;
-        if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
-        checkedAnchors++;
-        const side = sa % 2 === 0 ? 1 : -1;
-        const off = radius + 10;
-        const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
-        const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
-        if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
-        if (!ctx.isInsideEnvelope(cx, cy)) continue;
-        if (isBlockedSpot(cx, cy, radius)) continue;
-        if (occupancy.overlaps(cx, cy, radius, 6)) continue;
-        pos = [cx, cy];
-        angle = cand.angleRad;
-        break;
+      // First try snapping beside paved arterial/causeway segments for major/monumental landmarks,
+      // then fall back to all drivable street anchors inside [minR, maxR]
+      const anchorPasses =
+        (item.scale === 'monumental' || item.scale === 'major') && mainStreetAnchors.length > 0
+          ? [mainStreetAnchors, streetAnchors]
+          : [streetAnchors];
+      for (const anchorPool of anchorPasses) {
+        if (pos) break;
+        let checkedAnchors = 0;
+        for (let sa = 0; sa < anchorPool.length && checkedAnchors < 36; sa++) {
+          const cand = anchorPool[(sa + i * 3) % anchorPool.length]!;
+          if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
+          checkedAnchors++;
+          const side = sa % 2 === 0 ? 1 : -1;
+          const off = radius + 10;
+          const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
+          const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
+          if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
+          if (!ctx.isInsideEnvelope(cx, cy)) continue;
+          if (isBlockedSpot(cx, cy, radius)) continue;
+          if (occupancy.overlaps(cx, cy, radius, 6)) continue;
+          pos = [cx, cy];
+          angle = cand.angleRad;
+          break;
+        }
       }
 
       if (!pos) {
