@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Route, WorldState } from '@fantasy-maps/core';
+import type { RailService, Route, WorldState } from '@fantasy-maps/core';
 import { deflectionDeg, railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
 
@@ -33,6 +33,9 @@ const JUNCTION_TURN_DEG = 90;
 const SIGHT_KM = 15;
 /** Owner, 2026-11-19: no one- or two-stop services. */
 const MIN_STATIONS = 4;
+
+/** The station two consecutive stretches of a service meet at. */
+const between = (a: Route, b: Route): number => ([a.fromSettlementId, a.toSettlementId].includes(b.fromSettlementId) ? b.fromSettlementId : b.toSettlementId);
 
 const nameOf = (w: WorldState, id: number): string => w.settlements.find((s) => s.id === id)?.name ?? String(id);
 
@@ -83,15 +86,22 @@ function endStations(w: WorldState): Set<number> {
 describe('rail services', () => {
   // R16: a trunk carries two to four services; owner, 2026-11-19: four on one stretch is too many
   // ("four lines between Jiuquang and Xuzhou"), and none is no service.
-  it.each(names)('%s: every stretch of track has a service unless lines serve both its stations, and none more than three', (name) => {
+  // Passenger services (goods services run over the same track and are counted apart). Owner,
+  // 2026-11-25: a stretch may carry more than three services; that was never a rule.
+  it.each(names)('%s: every stretch of track has a passenger service unless lines serve both its stations', (name) => {
     const w = railWorld(name);
+    const passenger = (w.railServices ?? []).filter((s) => s.kind === 'passenger');
     const count = new Map<number, number>();
-    for (const s of w.railServices ?? []) for (const id of s.routeIds) count.set(id, (count.get(id) ?? 0) + 1);
-    const longAt = new Set((w.railServices ?? []).filter((s) => new Set(s.stationIds).size >= MIN_STATIONS).flatMap((s) => s.stationIds));
+    // A line's short workings are trains of the line (owner, 2026-11-25: folded into it, not drawn
+    // as lines of their own), so the stretches and stations they serve are the line's.
+    const lineRoutes = (s: RailService): number[] => [...new Set([s.routeIds, ...(s.shortWorkings ?? []).map((w) => w.routeIds)].flat())];
+    const lineStations = (s: RailService): number[] => [s.stationIds, ...(s.shortWorkings ?? []).map((w) => w.stationIds)].flat();
+    for (const s of passenger) for (const id of lineRoutes(s)) count.set(id, (count.get(id) ?? 0) + 1);
+    const longAt = new Set(passenger.filter((s) => new Set(lineStations(s)).size >= MIN_STATIONS).flatMap(lineStations));
     const bad = railOf(w)
       // A stretch both of whose stations a line of four stations or more serves may carry no line of
       // its own (a triangle's chord or other side; owner, 2026-11-19: no shuttle beside a line).
-      .filter((r) => (!count.get(r.id) && !(longAt.has(r.fromSettlementId) && longAt.has(r.toSettlementId))) || count.get(r.id)! > 3)
+      .filter((r) => !count.get(r.id) && !(longAt.has(r.fromSettlementId) && longAt.has(r.toSettlementId)))
       .map((r) => `${nameOf(w, r.fromSettlementId)}–${nameOf(w, r.toSettlementId)}: ${count.get(r.id) ?? 0} services`);
     expect(bad).toEqual([]);
   }, 900_000);
@@ -100,21 +110,24 @@ describe('rail services', () => {
   // shuttle, a link between lines it meets at about a right angle (owner: such a line ends there),
   // or a branch whose way on is taken by a straighter line (two branches into one line at Celdir:
   // the straighter carries on).
-  it.each(names)('%s: a service over a single stretch could carry on only into track that carries on straighter already', (name) => {
+  // Owner, 2026-11-25: a passenger service over a single stretch is what is disliked; a goods train
+  // may serve a single stretch (the pick-up goods).
+  it.each(names)('%s: a passenger service over a single stretch could carry on only into track that carries on straighter already', (name) => {
     const w = railWorld(name);
+    const passenger = (w.railServices ?? []).filter((s) => s.kind === 'passenger');
     const tracks = tracksByStation(railOf(w));
     const routeById = new Map(railOf(w).map((r) => [r.id, r]));
     // Where each stretch carries on at each of its stations, by the services.
     const next = new Map<string, Route>();
-    for (const sv of w.railServices ?? []) {
+    for (const sv of passenger) {
       for (let k = 0; k + 1 < sv.routeIds.length; k++) {
-        const at = sv.stationIds[k + 1]!;
+        const at = between(routeById.get(sv.routeIds[k]!)!, routeById.get(sv.routeIds[k + 1]!)!);
         next.set(`${sv.routeIds[k]}@${at}`, routeById.get(sv.routeIds[k + 1]!)!);
         next.set(`${sv.routeIds[k + 1]}@${at}`, routeById.get(sv.routeIds[k]!)!);
       }
     }
     const bad: string[] = [];
-    for (const sv of w.railServices ?? []) {
+    for (const sv of passenger) {
       if (sv.routeIds.length !== 1) continue;
       const r = routeById.get(sv.routeIds[0]!)!;
       for (const id of sv.stationIds) {
@@ -170,7 +183,8 @@ describe('rail services', () => {
       for (let k = 0; k + 1 < s.routeIds.length; k++) {
         const a = routeById.get(s.routeIds[k]!)!;
         const b = routeById.get(s.routeIds[k + 1]!)!;
-        const at = s.stationIds[k + 1]!;
+        // The station the two stretches meet at (an express passes some without calling).
+        const at = between(a, b);
         const line = s.stationIds.map((id) => nameOf(w, id)).join('–');
         const drawn = deflectionDeg(heading(w, a, at, 0.5), heading(w, b, at, 0.5));
         if (drawn > THROUGH_TURN_DEG) bad.push(`${nameOf(w, at)}: reverses (${drawn.toFixed(0)}° on the track) in ${line}`);
@@ -179,7 +193,8 @@ describe('rail services', () => {
         // Owner, 2026-11-19 (Kang to Abilley is one line, not two shuttles): a branch with no
         // straight way on runs as part of a line, turning at its own junction — within the first or
         // last three stations of the line, where a branch meets it.
-        const branchJunction = k + 1 < MIN_STATIONS - 1 || s.stationIds.length - 1 - (k + 1) < MIN_STATIONS - 1;
+        // (Counted in stretches along the line: an express's calls are fewer than its stations.)
+        const branchJunction = k + 1 < MIN_STATIONS - 1 || s.routeIds.length - (k + 1) < MIN_STATIONS - 1;
         if (n >= 3 && turn > JUNCTION_TURN_DEG && !branchJunction) bad.push(`${nameOf(w, at)}: turns ${turn.toFixed(0)}° at a junction in ${line}`);
       }
     }

@@ -112,7 +112,7 @@
     }
     if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
     if (hit.route && isRouteOverlayActive(hit.route)) {
-      const rt = formatRouteSummary(hit.route);
+      const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
       return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
     }
     return { kind: 'ground', icon: 'landscape', title: formatSlugLabel(hit.biome), kicker: 'Open ground', ward: null, landUse: null };
@@ -180,7 +180,11 @@
     return parts.join(' · ');
   }
 
-  function formatRouteSummary(route: Route): { icon: string | null; label: string } {
+  /**
+   * `serviceKinds`: what the trains over a railway carry; a railway only goods trains use is a goods
+   * line. `express`: an express runs over it (an express line).
+   */
+  function formatRouteSummary(route: Route, serviceKinds?: readonly string[], express?: boolean): { icon: string | null; label: string } {
     const settlements = store.summary?.settlements ?? [];
     const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
     const toName = settlements.find((s) => s.id === route.toSettlementId)?.name;
@@ -188,7 +192,10 @@
 
     switch (route.medium) {
       case 'rail':
-        return { icon: 'train', label: `Railway${endpoints}` };
+        return {
+          icon: 'train',
+          label: `${express ? 'Express Railway' : serviceKinds?.length && serviceKinds.every((k) => k === 'goods') ? 'Goods Railway' : 'Railway'}${endpoints}`,
+        };
       case 'airship':
         return { icon: null, label: `Airship Skyway${endpoints}` };
       case 'teleportation':
@@ -481,7 +488,7 @@
           </span>
         {/if}
         {#if showRoute && hit.route}
-          {@const rt = formatRouteSummary(hit.route)}
+          {@const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress)}
           <span class="feature-badge" data-testid="inspector-route">
             {#if rt.icon === null}
               <AirshipIcon />

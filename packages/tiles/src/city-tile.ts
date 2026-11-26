@@ -926,6 +926,183 @@ function deflectPolylineToHub(
 }
 
 /**
+ * How the line drawn for a station runs into it (owner, 2026-11-25: realistic stations and their
+ * lines). The station's tracks lie along its axis and gather into the running line(s) at its throat
+ * ends, `a` metres out along the axis and `b` metres back (a terminus has one of them 0). Bent to the
+ * station's hub, the line keeps its own heading there; this then swings it onto the axis, so it
+ * reaches each throat end heading along the axis and runs on from there as the station's running
+ * line. Junctions sit just outside the throat (reports/Railway station layout and freight.md): lines
+ * from one end of the station join on the axis a short straight (`lead`) beyond it and part along a
+ * gentle curve (`bend`).
+ *
+ * The swing is a function of position alone (as the bend to the hub is), so track drawn in pieces
+ * (shared track is drawn once, world-geojson.ts) stays joined: about the hub, a point `r` out at
+ * angle `phi` from the axis towards the throat end on its side is turned to `phi * (1 - g(r))`, with
+ * `g` 1 out to the throat end plus the lead and falling to 0 over the bend on a cosine (C1). A
+ * through station sends the half of the plane ahead along the axis to `a` and the half behind to
+ * `b`; a terminus sends everything to its one throat end.
+ */
+interface StationThroat {
+  /**
+   * The bend that brings the line to the hub: a cosine bell about the station's rail node (cx, cy)
+   * moving it by (sx, sy) onto the hub, within bellR (all tile units). About the node rather than the
+   * town centre, so the line reaches the hub wherever in the town it runs.
+   */
+  cx: number;
+  cy: number;
+  sx: number;
+  sy: number;
+  bellR: number;
+  /** Hub in tile units. */
+  hx: number;
+  hy: number;
+  /** Axis (towards the `a` end) in tile space, y down. */
+  ux: number;
+  uy: number;
+  /** Throat ends, lead and bend in tile units. */
+  la: number;
+  lb: number;
+  lead: number;
+  bend: number;
+  /** Beyond this distance from the hub nothing moves. */
+  reach: number;
+  /** The station's own tracks are drawn at this zoom: leave the line out between the throat ends. */
+  hide: boolean;
+}
+
+/** Straight running line beyond a throat end before lines part (metres). */
+const THROAT_LEAD_M = 60;
+/** Shortest curve over which a line swings from the station axis to its own heading (metres). */
+const THROAT_BEND_MIN_M = 320;
+
+/** Which throat end a point is drawn to: +1 the `a` end, -1 the `b` end. */
+function throatSideOf(st: StationThroat, dx: number, dy: number): 1 | -1 {
+  if (st.la > 0 && st.lb > 0) return dx * st.ux + dy * st.uy >= 0 ? 1 : -1;
+  return st.la > 0 ? 1 : -1;
+}
+
+function mapOntoStationAxis(st: StationThroat, x: number, y: number): Pt2 {
+  const dx = x - st.hx;
+  const dy = y - st.hy;
+  const r = Math.hypot(dx, dy);
+  if (r >= st.reach || r === 0) return [x, y];
+  const side = throatSideOf(st, dx, dy);
+  const ex = st.ux * side;
+  const ey = st.uy * side;
+  const inner = (side > 0 ? st.la : st.lb) + st.lead;
+  if (r <= inner) return [st.hx + ex * r, st.hy + ey * r];
+  if (r >= inner + st.bend) return [x, y];
+  const g = 0.5 * (1 + Math.cos((Math.PI * (r - inner)) / st.bend));
+  const phi = Math.atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1 - g);
+  const c = Math.cos(phi);
+  const s = Math.sin(phi);
+  return [st.hx + r * (c * ex - s * ey), st.hy + r * (c * ey + s * ex)];
+}
+
+/** Between the throat ends: where the station's own tracks are drawn. */
+function insideThroat(st: StationThroat, p: Pt2): boolean {
+  const dx = p[0] - st.hx;
+  const dy = p[1] - st.hy;
+  const len = throatSideOf(st, dx, dy) > 0 ? st.la : st.lb;
+  return dx * dx + dy * dy < len * len;
+}
+
+/**
+ * Subdivides a run finely about the station (so its swing stays smooth) with a point exactly where
+ * it crosses each throat end's and lead's circle (so it meets the throat ends and reaches them along
+ * the axis).
+ */
+function subdivideAboutStation(pts: ReadonlyArray<Pt2>, st: StationThroat, step: number): Pt2[] {
+  const radii = [st.la, st.la + st.lead, st.lb, st.lb + st.lead].filter((r, i, all) => r > 0 && all.indexOf(r) === i);
+  const out: Pt2[] = [[pts[0]![0], pts[0]![1]]];
+  const ts: number[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const l2 = dx * dx + dy * dy;
+    const ax = a[0] - st.hx;
+    const ay = a[1] - st.hy;
+    const u = l2 > 1e-12 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+    if (l2 <= 1e-12 || Math.hypot(ax + u * dx, ay + u * dy) >= st.reach) {
+      out.push([b[0], b[1]]);
+      continue;
+    }
+    ts.length = 0;
+    const n = Math.max(1, Math.min(400, Math.ceil(Math.sqrt(l2) / step)));
+    for (let k = 1; k < n; k++) ts.push(k / n);
+    const B = 2 * (ax * dx + ay * dy);
+    const C0 = ax * ax + ay * ay;
+    for (const r of radii) {
+      const disc = B * B - 4 * l2 * (C0 - r * r);
+      if (disc <= 0) continue;
+      const sq = Math.sqrt(disc);
+      for (const t of [(-B - sq) / (2 * l2), (-B + sq) / (2 * l2)]) if (t > 1e-9 && t < 1 - 1e-9) ts.push(t);
+    }
+    ts.sort((x, y) => x - y);
+    for (const t of ts) out.push([a[0] + dx * t, a[1] + dy * t]);
+    out.push([b[0], b[1]]);
+  }
+  return out;
+}
+
+/** The parts of a run outside the station's throat, each cut exactly at the throat's edge. */
+function cutOutThroat(pts: ReadonlyArray<Pt2>, st: StationThroat): Pt2[][] {
+  const runs: Pt2[][] = [];
+  let cur: Pt2[] = [];
+  const push = (p: Pt2): void => {
+    const prev = cur[cur.length - 1];
+    if (!prev || Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) > 1e-6) cur.push(p);
+  };
+  const flush = (): void => {
+    if (cur.length >= 2) runs.push(cur);
+    cur = [];
+  };
+  let prevIn = insideThroat(st, pts[0]!);
+  if (!prevIn) push(pts[0]!);
+  for (let i = 1; i < pts.length; i++) {
+    const q = pts[i]!;
+    const qIn = insideThroat(st, q);
+    if (qIn !== prevIn) {
+      // The edge, bisected; the end of the bracket outside the throat.
+      let lo: Pt2 = pts[i - 1]!;
+      let hi: Pt2 = q;
+      for (let k = 0; k < 40; k++) {
+        const mid: Pt2 = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+        if (insideThroat(st, mid) === prevIn) lo = mid;
+        else hi = mid;
+      }
+      const edge = prevIn ? hi : lo;
+      if (prevIn) {
+        push(edge);
+        push(q);
+      } else {
+        push(edge);
+        flush();
+      }
+    } else if (!qIn) {
+      push(q);
+    }
+    prevIn = qIn;
+  }
+  flush();
+  return runs;
+}
+
+/** The zoom from which a town's station tracks are drawn (its rail-spur streets), or Infinity. */
+const stationTracksZoomByGeom = new WeakMap<RealizedSettlementGeometry, number>();
+function stationTracksMinZoom(geom: RealizedSettlementGeometry): number {
+  let z = stationTracksZoomByGeom.get(geom);
+  if (z === undefined) {
+    z = Infinity;
+    for (const st of geom.streets) if (st.tier === 'rail-spur' && st.minZoom < z) z = st.minZoom;
+    stationTracksZoomByGeom.set(geom, z);
+  }
+  return z;
+}
+
+/**
  * The stations each piece of rail is drawn for: a track piece's stretch (its feature id is the
  * route id) runs between its two stations, a service line (its id is the service id) calls at its
  * stations. A piece is bent to a station's rail hub when it is drawn for that station.
@@ -936,15 +1113,41 @@ function deflectPolylineToHub(
  * hub, and the track stopped in the open at street zoom (owner, 2026-11-25: the Ryasladogdal line
  * into Yanovgorskol).
  */
-const railStationsByState = new WeakMap<WorldState, { rails: Map<number, number[]>; services: Map<number, number[]> }>();
-function railStationsOf(state: WorldState): { rails: Map<number, number[]>; services: Map<number, number[]> } {
+interface RailStations {
+  rails: Map<number, number[]>;
+  services: Map<number, number[]>;
+  /**
+   * Each station's rail node (lon, lat): where its stretches of track end. A line runs through a
+   * town where it runs straightest, so the node can lie a way off the town's centre.
+   */
+  nodes: Map<number, readonly [number, number]>;
+}
+const railStationsByState = new WeakMap<WorldState, RailStations>();
+function railStationsOf(state: WorldState): RailStations {
   let entry = railStationsByState.get(state);
   if (!entry) {
     const rails = new Map<number, number[]>();
-    for (const r of state.routes) if (r.medium === 'rail') rails.set(r.id, [r.fromSettlementId, r.toSettlementId]);
+    const nodes = new Map<number, readonly [number, number]>();
+    for (const r of state.routes) {
+      if (r.medium !== 'rail') continue;
+      rails.set(r.id, [r.fromSettlementId, r.toSettlementId]);
+      const c = r.coordinates;
+      if (c.length < 4) continue;
+      if (!nodes.has(r.fromSettlementId)) nodes.set(r.fromSettlementId, [c[0]!, c[1]!]);
+      if (!nodes.has(r.toSettlementId)) nodes.set(r.toSettlementId, [c[c.length - 2]!, c[c.length - 1]!]);
+    }
     const services = new Map<number, number[]>();
-    for (const sv of state.railServices ?? []) services.set(sv.id, sv.stationIds);
-    entry = { rails, services };
+    // Every station a service's drawn line runs through: its calls, the stations an express passes,
+    // and those of the short workings drawn as part of it.
+    for (const sv of state.railServices ?? []) {
+      const at = new Set(sv.stationIds);
+      for (const p of [sv, ...(sv.shortWorkings ?? [])]) {
+        for (const id of p.stationIds) at.add(id);
+        for (const id of p.routeIds) for (const v of rails.get(id) ?? []) at.add(v);
+      }
+      services.set(sv.id, [...at]);
+    }
+    entry = { rails, services, nodes };
     railStationsByState.set(state, entry);
   }
   return entry;
@@ -991,6 +1194,8 @@ export function compileCityAdjustedMacroLines(
     hubShiftY: number;
     deflectR: number;
     hasHub: boolean;
+    /** The station's throat, for rail drawn for it; null where it has none (or for other sources). */
+    throat: StationThroat | null;
   }
 
   const activeCities: ActiveCityHub[] = [];
@@ -1024,8 +1229,45 @@ export function compileCityAdjustedMacroLines(
 
     const roadHandOffR = hubs.roadHandOffRadiusM * scale;
     const deflectR = deflectMeters * scale;
-    const maxInfluence = Math.max(roadHandOffR, deflectR);
     if (source !== 'routes' && !hubMeters) continue;
+
+    const hubShiftX = hubMeters ? hubMeters[0] * scale : 0;
+    const hubShiftY = hubMeters ? -hubMeters[1] * scale : 0;
+    let throat: StationThroat | null = null;
+    const throatA = Math.max(0, hubs.railThroatEndsM?.a ?? 0);
+    const throatB = Math.max(0, hubs.railThroatEndsM?.b ?? 0);
+    const node = source === 'rails' || source === 'rail-services' ? railStationsOf(state).nodes.get(s.id) : undefined;
+    if (node && hubMeters && deflectR > 0 && (throatA > 0 || throatB > 0)) {
+      const axis = hubs.railAxisRad ?? 0;
+      const lead = THROAT_LEAD_M * scale;
+      const bend = Math.max(THROAT_BEND_MIN_M, 1.5 * Math.max(throatA, throatB)) * scale;
+      const [cx, cy] = lonLatToTileLocal(node[0], node[1], coord, 4096);
+      const sx = originX + hubShiftX - cx;
+      const sy = originY + hubShiftY - cy;
+      throat = {
+        cx,
+        cy,
+        sx,
+        sy,
+        // A cosine bell stays one-to-one while its radius is at least 2.2 times its shift.
+        bellR: Math.max(deflectR, 2.5 * Math.hypot(sx, sy)),
+        hx: originX + hubShiftX,
+        hy: originY + hubShiftY,
+        ux: Math.cos(axis),
+        uy: -Math.sin(axis),
+        la: throatA * scale,
+        lb: throatB * scale,
+        lead,
+        bend,
+        reach: Math.max(throatA, throatB) * scale + lead + bend,
+        hide: coord.z >= stationTracksMinZoom(geom!),
+      };
+    }
+    const maxInfluence = Math.max(
+      roadHandOffR,
+      deflectR,
+      throat ? Math.hypot(throat.cx - originX, throat.cy - originY) + Math.max(throat.bellR, Math.hypot(throat.sx, throat.sy) + throat.reach) : 0,
+    );
 
     // Quick reject if city's influence disk cannot touch this tile
     if (
@@ -1043,10 +1285,11 @@ export function compileCityAdjustedMacroLines(
       originY,
       scale,
       roadHandOffR,
-      hubShiftX: hubMeters ? hubMeters[0] * scale : 0,
-      hubShiftY: hubMeters ? -hubMeters[1] * scale : 0,
+      hubShiftX,
+      hubShiftY,
       deflectR,
       hasHub: hubMeters !== null && deflectR > 0,
+      throat,
     };
     activeCities.push(entry);
     activeById.set(s.id, entry);
@@ -1134,20 +1377,38 @@ export function compileCityAdjustedMacroLines(
         const maxStep = Math.max(18, Math.min(45 * city.scale, city.deflectR / 24));
         // Rail drawn for this station is bent to its hub however far short of the town it stops.
         const forThisStation = drawnFor?.get(f.id)?.includes(city.settlementId) ?? false;
+        const throat = city.throat;
+        const nextRuns: Pt2[][] = [];
         for (let ri = 0; ri < runs.length; ri++) {
           const run = runs[ri]!;
-          if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
-            runs[ri] = deflectPolylineToHub(
-              run,
-              city.originX,
-              city.originY,
-              city.hubShiftX,
-              city.hubShiftY,
-              city.deflectR,
-              maxStep,
+          if (throat) {
+            // A station with a throat: rail drawn for it (or through its rail node) is brought to the
+            // hub about the node, then onto the axis.
+            if (!forThisStation && minDistSqPolylineToPoint(run, throat.cx, throat.cy) > visitThreshSq) {
+              nextRuns.push(run);
+              continue;
+            }
+            const bent = deflectPolylineToHub(run, throat.cx, throat.cy, throat.sx, throat.sy, throat.bellR, maxStep);
+            if (minDistSqPolylineToPoint(bent, throat.hx, throat.hy) >= throat.reach * throat.reach) {
+              nextRuns.push(bent);
+              continue;
+            }
+            // Onto the station's axis, out to its throat ends (and left out between them where the
+            // station's own tracks are drawn).
+            const fine = subdivideAboutStation(bent, throat, Math.max(6, Math.min(maxStep, 12 * city.scale)));
+            for (const piece of throat.hide ? cutOutThroat(fine, throat) : [fine]) {
+              nextRuns.push(piece.map((p) => mapOntoStationAxis(throat, p[0], p[1])));
+            }
+          } else if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
+            nextRuns.push(
+              deflectPolylineToHub(run, city.originX, city.originY, city.hubShiftX, city.hubShiftY, city.deflectR, maxStep),
             );
+          } else {
+            nextRuns.push(run);
           }
         }
+        runs = nextRuns;
+        if (runs.length === 0) break;
       }
     }
 

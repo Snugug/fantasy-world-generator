@@ -40,17 +40,36 @@ describe('the map key', () => {
 
   it('leaves out the ways of travel the world was built without', () => {
     const ids = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({})));
-    for (const id of ['railway', 'railway-tunnel', 'train-routes', 'airship', 'teleportation']) expect(ids).not.toContain(id);
+    for (const id of ['railway', 'railway-tunnel', 'train-routes', 'express-trains', 'goods-trains', 'airship', 'teleportation']) expect(ids).not.toContain(id);
   });
 
   it('shows rail without tunnels where tunnels are switched off, and each other way of travel when built', () => {
     const railOnly = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({ rail: true })));
-    expect(railOnly).toEqual(expect.arrayContaining(['railway', 'train-routes']));
+    expect(railOnly).toEqual(expect.arrayContaining(['railway', 'train-routes', 'express-trains', 'goods-trains']));
     expect(railOnly).not.toContain('railway-tunnel');
     expect(railOnly).not.toContain('airship');
 
     const all = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({ rail: true, railTunnels: true, airship: true, teleportation: true })));
-    expect(all).toEqual(expect.arrayContaining(['railway', 'railway-tunnel', 'train-routes', 'airship', 'teleportation']));
+    expect(all).toEqual(expect.arrayContaining(['railway', 'railway-tunnel', 'train-routes', 'goods-trains', 'airship', 'teleportation']));
+  });
+
+  it('tells goods trains from passenger trains as the map does (a chain of wagons in a dark casing)', () => {
+    const sections = mapLegend(CLEAN_ATLAS_STYLE, tech({ rail: true }));
+    const passenger = entry(sections, 'train-routes')!.sample;
+    const goods = entry(sections, 'goods-trains')!.sample;
+    expect(goods.kind === 'line' && goods.pattern).toBe('goods');
+    expect(passenger.kind === 'line' && goods.kind === 'line' && goods.casing !== passenger.casing).toBe(true);
+    // Both are train lines: shown beside each other, under rail.
+    const travel = sections.find((s) => s.entries.some((e) => e.id === 'goods-trains'))!;
+    expect(travel.entries.map((e) => e.id)).toContain('train-routes');
+  });
+
+  it('tells express trains from all-stations and goods trains as the map does (a double line)', () => {
+    const sections = mapLegend(CLEAN_ATLAS_STYLE, tech({ rail: true }));
+    const express = entry(sections, 'express-trains')!.sample;
+    expect(express.kind === 'line' && express.pattern).toBe('express');
+    const travel = sections.find((s) => s.entries.some((e) => e.id === 'express-trains'))!;
+    expect(travel.entries.map((e) => e.id)).toEqual(expect.arrayContaining(['train-routes', 'goods-trains']));
   });
 
   it("draws each sample in the active style's own colours", () => {

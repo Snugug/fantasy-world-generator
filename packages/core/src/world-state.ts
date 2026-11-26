@@ -382,6 +382,51 @@ export interface RailService {
   kind: RailServiceKind;
   /** Trains a day in each direction, the same both ways (Victorian all-day service, no rush hour). */
   trainsPerDay: number;
+  /**
+   * How its trains stop (rail-service-patterns.ts). 'stopping' (the default when absent): an
+   * all-stations service, calling at every station on its routes, `routeIds[k]` joining
+   * `stationIds[k]` and `stationIds[k + 1]`. 'express': a limited-stop passenger service, calling
+   * only at `stationIds` (in order) while running over every stretch in `routeIds`; the stations
+   * on those stretches that are not in `stationIds` it passes without stopping (StationCall
+   * `stops: false`; core `stationsAlongService` lists them).
+   */
+  pattern?: RailServicePattern;
+  /**
+   * Shorter services folded into this one (rule 1 of rail-service-patterns.ts): each ran over a run
+   * of this service's stations (or that run and one station beyond its end), and is shown as trains
+   * of this line, not as a line of its own. `trainsPerDay` is the trains a day it adds over its own
+   * stretches beyond this service's `trainsPerDay` (0 where this service's trains carry its riders).
+   */
+  shortWorkings?: RailShortWorking[];
+  /**
+   * Through carriages onto this branch (rule 3 of rail-service-patterns.ts): main-line service
+   * `serviceId`'s trains carry carriages for this branch, detached (slipped) at `junctionId` and
+   * worked on along this service; `trainsPerDay` of that service's trains a day carry one.
+   */
+  throughPortions?: RailThroughPortion[];
+}
+
+/** A train service's stopping pattern (see `RailService.pattern`). */
+export type RailServicePattern = 'stopping' | 'express';
+
+/** A short working folded into its parent line (see `RailService.shortWorkings`). */
+export interface RailShortWorking {
+  /** Every station it calls at, in order (all stations along its routes). */
+  stationIds: number[];
+  /** Its stretches, `routeIds[k]` joining `stationIds[k]` and `stationIds[k + 1]`. */
+  routeIds: number[];
+  /** Trains a day each way it adds over its stretches, beyond the parent's. */
+  trainsPerDay: number;
+}
+
+/** Through carriages from a main-line service onto a branch (see `RailService.throughPortions`). */
+export interface RailThroughPortion {
+  /** The main-line service (express or all-stations) whose trains carry the carriages. */
+  serviceId: number;
+  /** The junction station where the carriages leave the main-line train for the branch. */
+  junctionId: number;
+  /** Trains a day each way, of the main-line service's, carrying a through carriage for the branch. */
+  trainsPerDay: number;
 }
 
 export const GENERATOR_VERSION = '0.1.0';

@@ -8,10 +8,12 @@ export type LegendSample =
   | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
   | {
       kind: 'line';
-      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'airship' | 'teleport';
+      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
       color: string;
       /** Casing, halo or fill beside the main colour, where the pattern has one. */
       accent?: string;
+      /** The casing round a train service's lane (`services`, `express`, `goods`). */
+      casing?: string;
       widthPx?: number;
       /** Dash and gap in px, for `dashed`. */
       dash?: readonly [number, number];
@@ -53,6 +55,9 @@ const SEA_LANE: Rgba = [0.88, 0.94, 1.0, 0.62];
 const LIGHT_CASING: Rgba = [0.98, 0.99, 1.0, 1];
 const TELEPORT_CASING: Rgba = [1.0, 0.96, 0.76, 1];
 const INK: Rgba = [0.2, 0.2, 0.2, 1];
+const SERVICE_CASING: Rgba = [0.98, 0.98, 0.96, 1];
+const GOODS_CASING: Rgba = [0.17, 0.14, 0.11, 1];
+const GOODS_COUPLING: Rgba = [0.95, 0.93, 0.88, 1];
 
 /**
  * Everything the map draws, in the colours of the style shown, grouped for the map key. Ways of
@@ -113,9 +118,21 @@ export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): Legen
     }
     travel.push({
       id: 'train-routes',
-      label: 'Train routes',
+      label: 'Passenger trains',
       description: 'One colour for each train service; services sharing track run side by side.',
-      sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)' },
+      sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)', casing: css(SERVICE_CASING) },
+    });
+    travel.push({
+      id: 'express-trains',
+      label: 'Express trains',
+      description: 'An express, calling only at the principal towns and junctions, drawn as a double line beside the all-stations trains on the same track.',
+      sample: { kind: 'line', pattern: 'express', color: 'rgb(217 28 28)', accent: css(SERVICE_CASING), casing: css(SERVICE_CASING) },
+    });
+    travel.push({
+      id: 'goods-trains',
+      label: 'Goods trains',
+      description: 'A goods service, drawn as a chain of wagons; it runs on the same track as passenger trains.',
+      sample: { kind: 'line', pattern: 'goods', color: 'rgb(217 28 28)', accent: css(GOODS_COUPLING), casing: css(GOODS_CASING) },
     });
   }
   if (tech.airship) {

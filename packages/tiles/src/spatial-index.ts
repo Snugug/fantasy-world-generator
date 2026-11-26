@@ -16,6 +16,7 @@ import {
   type InstitutionKind,
   type InstitutionScale,
   type Polity,
+  type RailServiceKind,
   type RealizedSettlementGeometry,
   type River,
   type Route,
@@ -66,6 +67,10 @@ export interface HitTestResult {
   building: HitBuildingDetails | null;
   river: River | null;
   route: Route | null;
+  /** For a railway: what the train services over it carry (passengers, goods), each kind once. */
+  routeServiceKinds?: RailServiceKind[];
+  /** For a railway: whether an express (`pattern: 'express'`) runs over it. */
+  routeHasExpress?: boolean;
 }
 
 interface IndexedEntity<T> {
@@ -602,6 +607,18 @@ export class SpatialQueryEngine {
       }
     }
 
+    let routeServiceKinds: RailServiceKind[] | undefined;
+    let routeHasExpress = false;
+    if (bestRoute?.medium === 'rail') {
+      const kinds = new Set<RailServiceKind>();
+      for (const sv of this.state.railServices ?? []) {
+        if (!sv.routeIds.includes(bestRoute.id)) continue;
+        kinds.add(sv.kind ?? 'passenger');
+        if (sv.pattern === 'express') routeHasExpress = true;
+      }
+      routeServiceKinds = [...kinds].sort();
+    }
+
     const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
     const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
     const cid = bestSettlement
@@ -628,6 +645,8 @@ export class SpatialQueryEngine {
       building: hitBuilding,
       river: bestRiver,
       route: bestRoute,
+      ...(routeServiceKinds ? { routeServiceKinds } : {}),
+      ...(routeHasExpress ? { routeHasExpress } : {}),
     };
   }
 }
