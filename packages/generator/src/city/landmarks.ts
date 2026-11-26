@@ -25,6 +25,7 @@ import {
   regularPoly,
   ringBbox,
   rotateTranslate,
+  segmentIntersection,
   uShapePoly,
   type Pt,
 } from './geom-helpers.js';
@@ -42,6 +43,132 @@ interface PendingInstitution {
   wardId: string;
 }
 
+/**
+ * Ground kept between a landmark's walls and the edge of any street, metres (E: a Victorian
+ * footway, about 2 m). A landmark fronts a street; it never stands on one.
+ */
+export const LANDMARK_STREET_MARGIN_M = 2;
+
+/** A landmark part's outline in local metres. */
+export function landmarkPartRing(part: CityLandmarkPart): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i + 1 < part.ring.length; i += 2) out.push([dequantizeCityMeters(part.ring[i]!), dequantizeCityMeters(part.ring[i + 1]!)]);
+  return out;
+}
+
+/** Distance from a polygon (its area) to a segment: 0 where they touch or overlap. */
+export function polygonSegmentDistance(ring: ReadonlyArray<Pt>, ax: number, ay: number, bx: number, by: number): number {
+  if (pointInPoly(ax, ay, ring) || pointInPoly(bx, by, ring)) return 0;
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const p = ring[j]!;
+    const q = ring[i]!;
+    if (segmentIntersection(ax, ay, bx, by, p[0], p[1], q[0], q[1])) return 0;
+    best = Math.min(
+      best,
+      distPointToSegmentSq(p[0], p[1], ax, ay, bx, by),
+      distPointToSegmentSq(ax, ay, p[0], p[1], q[0], q[1]),
+      distPointToSegmentSq(bx, by, p[0], p[1], q[0], q[1]),
+    );
+  }
+  return Math.sqrt(best);
+}
+
+/** Street segments (with half their width) bucketed for the landmark clearance test. */
+class StreetSegmentIndex {
+  private readonly cell = 48;
+  private readonly segs: Array<[number, number, number, number, number]> = [];
+  private readonly buckets = new Map<number, number[]>();
+  private readonly key = (gx: number, gy: number): number => (gx + 4096) * 8192 + (gy + 4096);
+  private maxHalf = 0;
+  /** Filed under the cells its centre line passes through (sampled every quarter cell); queries reach out by the widest half and a third of a cell. */
+  add(a: Pt, b: Pt, half: number): void {
+    const idx = this.segs.length;
+    this.segs.push([a[0], a[1], b[0], b[1], half]);
+    if (half > this.maxHalf) this.maxHalf = half;
+    const c = this.cell;
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (c / 4)));
+    let prev = Number.NaN;
+    for (let k = 0; k <= n; k++) {
+      const key = this.key(Math.floor((a[0] + ((b[0] - a[0]) * k) / n) / c), Math.floor((a[1] + ((b[1] - a[1]) * k) / n) / c));
+      if (key === prev) continue;
+      prev = key;
+      let list = this.buckets.get(key);
+      if (!list) this.buckets.set(key, (list = []));
+      if (list[list.length - 1] !== idx) list.push(idx);
+    }
+  }
+  /** Whether any street's edge comes within r of a point. */
+  near(x: number, y: number, r: number): boolean {
+    const c = this.cell;
+    const e = r + this.maxHalf + c / 3;
+    for (let gx = Math.floor((x - e) / c); gx <= Math.floor((x + e) / c); gx++) {
+      for (let gy = Math.floor((y - e) / c); gy <= Math.floor((y + e) / c); gy++) {
+        for (const idx of this.buckets.get(this.key(gx, gy)) ?? []) {
+          const [ax, ay, bx, by, half] = this.segs[idx]!;
+          if (distPointToSegmentSq(x, y, ax, ay, bx, by) < (r + half) * (r + half)) return true;
+        }
+      }
+    }
+    return false;
+  }
+  /** Whether every ring is at least half a street's width plus `margin` from each street's centre line. */
+  private stamp: Uint32Array = new Uint32Array(0);
+  private stampNow = 0;
+  clear(rings: ReadonlyArray<ReadonlyArray<Pt>>, margin: number): boolean {
+    const c = this.cell;
+    if (this.stamp.length < this.segs.length) this.stamp = new Uint32Array(this.segs.length);
+    for (const ring of rings) {
+      const [x0, y0, x1, y1] = ringBbox(ring);
+      // The ring's enclosing circle, to pass segments well clear of it cheaply.
+      const mx = (x0 + x1) / 2;
+      const my = (y0 + y1) / 2;
+      const rr = Math.hypot(x1 - x0, y1 - y0) / 2;
+      const now = ++this.stampNow;
+      const e = margin + this.maxHalf + c / 3;
+      for (let gx = Math.floor((x0 - e) / c); gx <= Math.floor((x1 + e) / c); gx++) {
+        for (let gy = Math.floor((y0 - e) / c); gy <= Math.floor((y1 + e) / c); gy++) {
+          const list = this.buckets.get(this.key(gx, gy));
+          if (!list) continue;
+          for (const idx of list) {
+            if (this.stamp[idx] === now) continue;
+            this.stamp[idx] = now;
+            const [ax, ay, bx, by, half] = this.segs[idx]!;
+            const reach = half + margin;
+            if (Math.max(ax, bx) < x0 - reach || Math.min(ax, bx) > x1 + reach) continue;
+            if (Math.max(ay, by) < y0 - reach || Math.min(ay, by) > y1 + reach) continue;
+            if (distPointToSegmentSq(mx, my, ax, ay, bx, by) >= (rr + reach) * (rr + reach)) continue;
+            if (polygonSegmentDistance(ring, ax, ay, bx, by) < reach) return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+}
+
+/**
+ * Radius of a skyport's or teleportation circle's precinct as placeCityLandmarks draws it (its outer
+ * ring), from the institution's scale (or the style's signature default), metres; null where the
+ * town has none.
+ */
+export function transitPrecinctRadiusM(ctx: CitySiteContext, kind: 'skyport' | 'teleportation-circle'): number | null {
+  const { settlement } = ctx;
+  let scale: InstitutionScale | null = settlement.institutions.find((i) => i.kind === kind)?.scale ?? null;
+  if (!scale) {
+    const sig = selectStyleSignatureInstitutions(ctx.style, {
+      scaleBand: ctx.scaleBand,
+      terrainFeatures: settlement.physicalForm.terrainFeatures,
+      waterFeatures: settlement.physicalForm.waterFeatures,
+      biome: ctx.biome,
+      administrativeTier: settlement.administrativeTier,
+    }).find((r) => r.kind === kind);
+    scale = sig?.defaultScale ?? null;
+  }
+  if (!scale) return null;
+  return scaleSizeMeters(scale, ctx.styleSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
+}
+
 function scaleSizeMeters(scale: InstitutionScale, mult: number): number {
   const base = scale === 'monumental' ? 46 : scale === 'major' ? 34 : scale === 'standard' ? 24 : 16;
   return base * Math.max(0.75, Math.min(2.6, mult));
@@ -55,6 +182,7 @@ function buildLandmarkParts(
   cy: number,
   angleRad: number,
   railMode: 'terminus' | 'through' | 'central' = 'terminus',
+  streets: StreetSegmentIndex | null = null,
 ): CityLandmarkPart[] {
   const { style, styleSpec } = ctx;
   const s = scaleSizeMeters(scale, styleSpec.tileAnchor.footprintScaleMultiplier);
@@ -182,7 +310,35 @@ function buildLandmarkParts(
         if (len < 20 || wid < 1.6) continue;
         const c = polygonCentroid(r);
         const ang = Math.atan2(e01[1], e01[0]);
-        pushPart(rectPoly(len * 0.45, wid - 0.8, ang, c[0], c[1]), 'wing', 1, 2);
+        const canopyL = len * 0.45;
+        const whole = rectPoly(canopyL, wid - 0.8, ang, c[0], c[1]);
+        if (!streets || streets.clear([whole], LANDMARK_STREET_MARGIN_M / 2)) {
+          pushPart(whole, 'wing', 1, 2);
+          continue;
+        }
+        // A street bridged over the platform: the canopy stops either side of it (a canopy of at
+        // least 6 m each side, E).
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+        const clearAt = (sv: number): boolean =>
+          streets.clear([rectPoly(1, wid - 0.8, ang, c[0] + ux * sv, c[1] + uy * sv)], LANDMARK_STREET_MARGIN_M / 2);
+        let from: number | null = null;
+        const emit = (a: number, b: number): void => {
+          const s0 = Math.max(-canopyL / 2, a);
+          const s1 = Math.min(canopyL / 2, b);
+          if (s1 - s0 < 6) return;
+          const m = (s0 + s1) / 2;
+          pushPart(rectPoly(s1 - s0, wid - 0.8, ang, c[0] + ux * m, c[1] + uy * m), 'wing', 1, 2);
+        };
+        for (let sv = -canopyL / 2; sv <= canopyL / 2 + 1e-9; sv += 1) {
+          if (clearAt(sv)) {
+            if (from === null) from = sv;
+          } else if (from !== null) {
+            emit(from - 0.5, sv - 0.5);
+            from = null;
+          }
+        }
+        if (from !== null) emit(from - 0.5, canopyL / 2);
       }
     }
   } else if (kind === 'harbor' || kind === 'naval-yard') {
@@ -367,10 +523,46 @@ export function placeCityLandmarks(
     return false;
   };
 
+  // Every street at ground level (not a tunnel, not a track): a landmark's parts keep clear of it by
+  // LANDMARK_STREET_MARGIN_M beyond its edge.
+  const streetIndex = new StreetSegmentIndex();
+  for (const line of streets.rawLines) {
+    if (line.tier === 'rail-spur' || line.tier === 'subterranean') continue;
+    for (let i = 0; i + 1 < line.pts.length; i++) streetIndex.add(line.pts[i]!, line.pts[i + 1]!, line.widthM / 2);
+  }
+  /** Whether a landmark of this kind and scale, placed here and turned so, stands clear of every street. */
+  // Each kind's outline laid out once at the origin, unturned; a candidate turns and moves it.
+  const localRings = new Map<string, { rings: Pt[][]; reach: number }>();
+  const localOf = (kind: InstitutionKind, scale: InstitutionScale): { rings: Pt[][]; reach: number } => {
+    const k = `${kind}|${scale}`;
+    let local = localRings.get(k);
+    if (!local) {
+      const rings = buildLandmarkParts(kind, scale, ctx, 0, 0, 0).map(landmarkPartRing);
+      let reach = 0;
+      for (const r of rings) for (const p of r) reach = Math.max(reach, Math.hypot(p[0], p[1]));
+      localRings.set(k, (local = { rings, reach }));
+    }
+    return local;
+  };
+  /** How far a landmark's parts reach from its centre, metres. */
+  const reachOf = (kind: InstitutionKind, scale: InstitutionScale): number => localOf(kind, scale).reach;
+  const clearOfStreets = (kind: InstitutionKind, scale: InstitutionScale, x: number, y: number, angleRad: number): boolean => {
+    const local = localOf(kind, scale);
+    // Nothing within reach of any part: clear.
+    if (!streetIndex.near(x, y, local.reach + LANDMARK_STREET_MARGIN_M)) return true;
+    const c = Math.cos(angleRad);
+    const sn = Math.sin(angleRad);
+    return streetIndex.clear(
+      local.rings.map((r) => r.map((p): Pt => [x + p[0] * c - p[1] * sn, y + p[0] * sn + p[1] * c])),
+      LANDMARK_STREET_MARGIN_M,
+    );
+  };
+
   // Precompute drivable dry street midpoints to align & anchor civic/commercial landmarks organically along streets
-  const streetAnchors: Array<{ pos: Pt; angleRad: number; distFromCenter: number }> = [];
+  const streetAnchors: Array<{ pos: Pt; angleRad: number; distFromCenter: number; halfW: number }> = [];
   for (const line of streets.rawLines) {
     if (line.tier !== 'arterial' && line.tier !== 'secondary' && line.tier !== 'causeway') continue;
+    if (line.railCrossing) continue;
     for (let i = 0; i < line.pts.length - 1; i++) {
       const a = line.pts[i]!;
       const b = line.pts[i + 1]!;
@@ -384,6 +576,7 @@ export function placeCityLandmarks(
         pos: [mx, my],
         angleRad: Math.atan2(dy, dx),
         distFromCenter: Math.hypot(mx - center[0], my - center[1]),
+        halfW: line.widthM / 2,
       });
     }
   }
@@ -507,17 +700,21 @@ export function placeCityLandmarks(
       // Along the quays, off a goods depot or dock branch standing there.
       const base = (i % 3 - 1) * step;
       pos = at(base);
-      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
-        const p = at(base + k * step);
-        if (!onStationFootprint(ctx.station, p[0], p[1], s * 0.9)) {
-          pos = p;
-          break;
-        }
-      }
       angle = wf.tangentAngleRad;
       // Double-check orientation so local +Y pier wing dot waterNormal > 0
       const wDir = rotateTranslate([[0, 1]], angle, 0, 0)[0]!;
       if (wDir[0] * wf.waterNormal[0] + wDir[1] * wf.waterNormal[1] < 0) angle += Math.PI;
+      let clear = false;
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const p = at(base + k * step);
+        if (onStationFootprint(ctx.station, p[0], p[1], s * 0.9)) continue;
+        if (!clearOfStreets(item.kind, item.scale, p[0], p[1], angle)) continue;
+        pos = p;
+        clear = true;
+        break;
+      }
+      // No clear berth along the quays: placed as any other landmark (below).
+      if (!clear) pos = null;
     } else if ((item.kind === 'harbor' || item.kind === 'naval-yard') && ctx.shorelinePoints.length > 0) {
       const sp = ctx.shorelinePoints[i % ctx.shorelinePoints.length]!;
       const wx = Math.cos(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
@@ -545,23 +742,32 @@ export function placeCityLandmarks(
           ? Math.max(minR + 80, baseRadiusM * 0.65)
           : Math.max(minR + 80, baseRadiusM * 0.56);
 
-      // First try snapping beside real street segments inside [minR, maxR]
-      let checkedAnchors = 0;
-      for (let sa = 0; sa < streetAnchors.length && checkedAnchors < 32; sa++) {
-        const cand = streetAnchors[(sa + i * 3) % streetAnchors.length]!;
-        if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
-        checkedAnchors++;
-        const side = sa % 2 === 0 ? 1 : -1;
-        const off = radius + 10;
-        const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
-        const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
-        if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
-        if (!ctx.isInsideEnvelope(cx, cy)) continue;
-        if (isBlockedSpot(cx, cy, radius)) continue;
-        if (occupancy.overlaps(cx, cy, radius, 6)) continue;
-        pos = [cx, cy];
-        angle = cand.angleRad;
-        break;
+      // First try snapping beside real street segments inside [minR, maxR], set back from the street
+      // far enough that no part reaches it or its footway.
+      const besideStreet = (scale: InstitutionScale): { pos: Pt; angle: number } | null => {
+        const rad = scaleSizeMeters(scale, styleSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
+        let checkedAnchors = 0;
+        for (let sa = 0; sa < streetAnchors.length && checkedAnchors < 32; sa++) {
+          const cand = streetAnchors[(sa + i * 3) % streetAnchors.length]!;
+          if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
+          checkedAnchors++;
+          const side = sa % 2 === 0 ? 1 : -1;
+          const off = Math.max(rad + 10, reachOf(item.kind, scale) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
+          const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
+          const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
+          if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad)) continue;
+          if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
+          if (!ctx.isInsideEnvelope(cx, cy)) continue;
+          if (occupancy.overlaps(cx, cy, rad, 6)) continue;
+          if (isBlockedSpot(cx, cy, rad)) continue;
+          return { pos: [cx, cy], angle: cand.angleRad };
+        }
+        return null;
+      };
+      const first = besideStreet(item.scale);
+      if (first) {
+        pos = first.pos;
+        angle = first.angle;
       }
 
       if (!pos) {
@@ -571,13 +777,26 @@ export function placeCityLandmarks(
           const r = minR * (isCore ? 1.0 : 0.45) + (attempt / 28) * (maxR - minR) * 0.75;
           const cx = anchor[0] + Math.cos(a) * r;
           const cy = anchor[1] + Math.sin(a) * r;
+          if (!clearOfStreets(item.kind, item.scale, cx, cy, angle)) continue;
           if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
           if (!ctx.isInsideEnvelope(cx, cy)) continue;
-          if (isBlockedSpot(cx, cy, radius)) continue;
           if (attempt < 14 && !pointInPoly(cx, cy, wardRing)) continue;
           if (occupancy.overlaps(cx, cy, radius, 6)) continue;
+          if (isBlockedSpot(cx, cy, radius)) continue;
           pos = [cx, cy];
           break;
+        }
+      }
+
+      // A landmark too large for the blocks there is built a size smaller (a Victorian institution
+      // fitted the block it was given) before it is sent further out.
+      const SMALLER: Record<InstitutionScale, InstitutionScale | null> = { monumental: 'major', major: 'standard', standard: 'minor', minor: null };
+      for (let sc = SMALLER[item.scale]; !pos && sc; sc = SMALLER[sc]) {
+        const got = besideStreet(sc);
+        if (got) {
+          pos = got.pos;
+          angle = got.angle;
+          item.scale = sc;
         }
       }
 
@@ -587,29 +806,35 @@ export function placeCityLandmarks(
           const r = rng.range(wardPart.plazaRadiusM + 18, baseRadiusM * 0.58);
           const cx = center[0] + Math.cos(a) * r;
           const cy = center[1] + Math.sin(a) * r;
+          if (!clearOfStreets(item.kind, item.scale, cx, cy, angle)) continue;
           if (ctx.isInWater(cx, cy, radius * 0.4)) continue;
+          if (occupancy.overlaps(cx, cy, radius * 0.75, 2)) continue;
           if (isBlockedSpot(cx, cy, radius * 0.8)) continue;
-          if (!occupancy.overlaps(cx, cy, radius * 0.75, 2)) {
-            pos = [cx, cy];
-            break;
-          }
+          pos = [cx, cy];
+          break;
         }
       }
       if (!pos) {
-        // Never allow fallback placement to violate rail eminent domain
-        if (isBlockedSpot(wardCenter[0], wardCenter[1], radius * 0.6)) {
-          for (let k = 0; k < 16 && !pos; k++) {
-            const a = primaryAxisRad + (k / 16) * Math.PI * 2;
-            const r = Math.min(baseRadiusM * 0.52, wardPart.plazaRadiusM + radius + 55);
+        // Last: rings out from the town's centre to its edge, any dry spot clear of the rail and of
+        // every street (a landmark never stands on a street).
+        const ringStep = Math.max(12, radius);
+        search: for (let r = ringStep; r <= baseRadiusM; r += ringStep) {
+          const n = Math.max(8, Math.ceil((2 * Math.PI * r) / ringStep));
+          for (let k = 0; k < n; k++) {
+            const a = primaryAxisRad + (k / n) * Math.PI * 2;
             const cx = center[0] + Math.cos(a) * r;
             const cy = center[1] + Math.sin(a) * r;
-            if (!ctx.isInWater(cx, cy, 8) && !isBlockedSpot(cx, cy, radius * 0.6)) {
-              pos = [cx, cy];
-            }
+            if (!clearOfStreets(item.kind, item.scale, cx, cy, angle)) continue;
+            if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
+            if (!ctx.isInsideEnvelope(cx, cy)) continue;
+            if (isBlockedSpot(cx, cy, radius * 0.6)) continue;
+            pos = [cx, cy];
+            break search;
           }
         }
-        if (!pos) pos = [wardCenter[0], wardCenter[1]];
       }
+      // Nowhere in the town clear of its streets: the landmark is not drawn.
+      if (!pos) continue;
     }
 
     if (item.kind === 'rail-station' && ctx.station?.building) {
@@ -640,6 +865,7 @@ export function placeCityLandmarks(
       pos[1],
       angle,
       railMode,
+      streetIndex,
     );
 
     let minX = Infinity;

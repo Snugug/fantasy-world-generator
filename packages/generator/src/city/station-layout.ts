@@ -170,11 +170,13 @@ export interface StationLayout {
   /** The footprint less the freight branch line (streets cross it at level crossings). */
   streetCut: SegmentClearanceGrid;
   /**
-   * What a street may not cross: the street cut less the plain running lines and refuge loops
-   * between the throat fans and the throat ends (a street crosses those by a bridge, or a level
-   * crossing on a single-track branch end: street-networks.ts).
+   * What a street may not cross: the station building and its forecourt only. Every track, throat
+   * and platform is crossed (owner 2026-11-25): over a road bridge, or on the level over a single
+   * running line at a single-track end (street-networks.ts).
    */
   streetBlock: SegmentClearanceGrid;
+  /** The platforms and goods shed: a street crossing them is always carried over on a bridge. */
+  platformBlock: SegmentClearanceGrid;
   footprintSegs: Array<[number, number, number, number, number]>;
   /** The station proper (not the freight branch or depot): building, forecourt, tracks, platforms, yard. */
   coreSegs: Array<[number, number, number, number, number]>;
@@ -1316,6 +1318,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   /** The footprint without the freight branch line: streets cross the branch at level crossings or run along it (L: Weymouth harbour tramway), never the station or depot. */
   const streetCut = new SegmentClearanceGrid(48);
   const streetBlock = new SegmentClearanceGrid(48);
+  const platformBlock = new SegmentClearanceGrid(48);
   const footprintSegs: Array<[number, number, number, number, number]> = [];
   /** Segments of the station proper (not the freight branch or its depot) whose ground the hub search moves: x0, y0, x1, y1, r. */
   const coreSegs: Array<[number, number, number, number, number]> = [];
@@ -1323,10 +1326,12 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   let by0 = Infinity;
   let bx1 = -Infinity;
   let by1 = -Infinity;
-  const addSeg = (a: Pt, b: Pt, r: number, part: 'core' | 'depot' | 'branch', crossable = false): void => {
+  /** `street`: 'block' for what no street crosses (building, forecourt), 'bridge' for what only a bridge crosses (platforms, shed). */
+  const addSeg = (a: Pt, b: Pt, r: number, part: 'core' | 'depot' | 'branch', street: 'track' | 'bridge' | 'block' = 'track'): void => {
     footprint.insertSegment(a[0], a[1], b[0], b[1], r);
     if (part !== 'branch') streetCut.insertSegment(a[0], a[1], b[0], b[1], r);
-    if (part !== 'branch' && !crossable) streetBlock.insertSegment(a[0], a[1], b[0], b[1], r);
+    if (street === 'block') streetBlock.insertSegment(a[0], a[1], b[0], b[1], r);
+    if (street === 'bridge') platformBlock.insertSegment(a[0], a[1], b[0], b[1], r);
     const seg: [number, number, number, number, number] = [a[0], a[1], b[0], b[1], r];
     footprintSegs.push(seg);
     if (part === 'core') coreSegs.push(seg);
@@ -1335,31 +1340,22 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     bx1 = Math.max(bx1, a[0] + r, b[0] + r);
     by1 = Math.max(by1, a[1] + r, b[1] + r);
   };
-  const alongOf = (p: Pt): number => (p[0] - hub[0]) * u[0] + (p[1] - hub[1]) * u[1];
   tracksOut.forEach((t, ti) => {
     const part = !branchTracks.has(ti) ? 'core' : t.role === 'goods-branch' ? 'branch' : 'depot';
     // The branch's lead off the station track is the station's ground too.
     const leadSegs = part === 'branch' && depot ? depot.leadPts - 1 : 0;
-    // Plain running lines (outside the platform zone) and refuge loops are crossed by streets on a bridge.
-    const crossable = part === 'core' && (t.role === 'refuge' || t.role === 'running');
-    for (let i = 0; i < t.pts.length - 1; i++) {
-      const a = t.pts[i]!;
-      const b = t.pts[i + 1]!;
-      // A running line beside the platforms (every train in a bay: plan rule 4) is inside the station.
-      const inZone = t.role === 'running' && Math.min(Math.abs(alongOf(a)), Math.abs(alongOf(b))) < Math.max(platEndA, platEndB);
-      addSeg(a, b, TRACK_HALF_WIDTH_M, i < leadSegs ? 'core' : part, crossable && !inZone);
-    }
+    for (let i = 0; i < t.pts.length - 1; i++) addSeg(t.pts[i]!, t.pts[i + 1]!, TRACK_HALF_WIDTH_M, i < leadSegs ? 'core' : part);
   });
-  const addRingFootprint = (ring: Pt[], part: 'core' | 'depot'): void => {
+  const addRingFootprint = (ring: Pt[], part: 'core' | 'depot', street: 'bridge' | 'block'): void => {
     // A rectangle: its long centre line with half its short side.
     const e01 = Math.hypot(ring[1]![0] - ring[0]![0], ring[1]![1] - ring[0]![1]);
     const e12 = Math.hypot(ring[2]![0] - ring[1]![0], ring[2]![1] - ring[1]![1]);
     const mid = (p: Pt, q: Pt): Pt => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    if (e01 >= e12) addSeg(mid(ring[0]!, ring[3]!), mid(ring[1]!, ring[2]!), e12 / 2, part);
-    else addSeg(mid(ring[0]!, ring[1]!), mid(ring[3]!, ring[2]!), e01 / 2, part);
+    if (e01 >= e12) addSeg(mid(ring[0]!, ring[3]!), mid(ring[1]!, ring[2]!), e12 / 2, part, street);
+    else addSeg(mid(ring[0]!, ring[1]!), mid(ring[3]!, ring[2]!), e01 / 2, part, street);
   };
-  platforms.forEach((p, i) => addRingFootprint(p.ring, depotPlatformsFrom >= 0 && i >= depotPlatformsFrom ? 'depot' : 'core'));
-  if (goodsShed) addRingFootprint(goodsShed, goodsLayout === 'depot' ? 'depot' : 'core');
+  platforms.forEach((p, i) => addRingFootprint(p.ring, depotPlatformsFrom >= 0 && i >= depotPlatformsFrom ? 'depot' : 'core', 'bridge'));
+  if (goodsShed) addRingFootprint(goodsShed, goodsLayout === 'depot' ? 'depot' : 'core', 'bridge');
 
   // ---- The station building and forecourt (plan rule 12), behind the platforms on the town side
   // (the far side where the town side is wet or taken), along the platforms, clear of every track,
@@ -1368,6 +1364,9 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const size = stationBuildingSize(faces, L, params, input.tier ?? settlement.administrativeTier ?? 'none');
   let building: StationBuilding | null = null;
   const halfB = size.lengthM / 2;
+  // The goods yard's cart roads (6 m, and a footway) are kept off too.
+  const yardRoadGrid = new SegmentClearanceGrid(48);
+  for (const r of yardRoads) for (let i = 0; i + 1 < r.length; i++) yardRoadGrid.insertSegment(r[i]![0], r[i]![1], r[i + 1]![0], r[i + 1]![1], 3 + 2);
   const fits = (s0: number, s1: number, y0: number, y1: number): boolean => {
     const ns = Math.max(1, Math.ceil((s1 - s0) / 6));
     const ny = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 6));
@@ -1376,6 +1375,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
         const p = toWorld(s0 + ((s1 - s0) * i) / ns, y0 + ((y1 - y0) * j) / ny);
         if (isWater(p[0], p[1], 1)) return false;
         if (footprint.overlaps(p[0], p[1], 0.5, 0)) return false;
+        if (yardRoadGrid.overlaps(p[0], p[1], 0.5, 0)) return false;
       }
     }
     return true;
@@ -1420,8 +1420,8 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     }
   }
   if (building) {
-    addRingFootprint(building.ring, 'core');
-    addRingFootprint(building.forecourt, 'core');
+    addRingFootprint(building.ring, 'core', 'block');
+    addRingFootprint(building.forecourt, 'core', 'block');
   }
 
   const localBox: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -1465,6 +1465,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     footprint,
     streetCut,
     streetBlock,
+    platformBlock,
     footprintSegs,
     coreSegs,
     bbox: [bx0, by0, bx1, by1],
@@ -1513,11 +1514,18 @@ export function onStationFootprint(layout: StationLayout | null, x: number, y: n
   return (forStreets ? layout.streetCut : layout.footprint).overlaps(x, y, r, 0);
 }
 
-/** Whether a point (with a radius) touches what a street may not cross at the station (`streetBlock`). */
+/** Whether a point (with a radius) touches what a street may not cross at the station (`streetBlock`: the building and forecourt). */
 export function onStationStreetBlock(layout: StationLayout, x: number, y: number, r: number): boolean {
   const b = layout.bbox;
   if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
   return layout.streetBlock.overlaps(x, y, r, 0);
+}
+
+/** Whether a point (with a radius) touches a platform or the goods shed (`platformBlock`): a street crosses them only on a bridge. */
+export function onStationPlatform(layout: StationLayout, x: number, y: number, r: number): boolean {
+  const b = layout.bbox;
+  if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
+  return layout.platformBlock.overlaps(x, y, r, 0);
 }
 
 /** Whether a segment may come within r of the station (its box along the axis); false means it cannot. */

@@ -3,7 +3,6 @@ import { CITY_METER_SCALE, stationsAlongService, VICTORIAN_RAIL_PARAMS, type Rea
 import { synthesizeSettlementGeometry } from '../src/index.js';
 import { buildCitySiteContext, type CitySiteContext } from '../src/city/site-context.js';
 import { TRACK_HALF_WIDTH_M, type StationLayout } from '../src/city/station-layout.js';
-import { CITY_STYLE_PROFILES } from '../src/city/style-profiles.js';
 import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
 
 // Station layout (owner, 2026-11-25: "a rail station and its surrounding lines [should] look and feel
@@ -315,132 +314,117 @@ describe('stations laid out from their trains', () => {
     expect([...new Set(bad)]).toEqual([]);
   });
 
-  // Owner 2026-11-25: a street crossing the running lines outside the platforms and throats keeps
-  // going, over a bridge on double track or on the level on a single-track branch end; nothing else of
-  // the station is crossed.
-  it('no building, landmark or street stands on the tracks, platforms, throats or goods yard; streets cross only the plain running lines, by a bridge on double track', () => {
+  // Owner 2026-11-25: a town street that meets the railway crosses it anywhere except through the
+  // station building and its forecourt: over a road bridge on double track or over platforms, on the
+  // level over a single running line at a single-track end. Streets are never cut by plain track,
+  // throats or platforms; every crossing is drawn over the track.
+  it('no building or landmark stands on the station; a street crosses its tracks and platforms only under a bridge or level crossing drawn over them, and never its building or forecourt', () => {
     const bad: string[] = [];
+    let bridged = 0;
     for (const s of stations) {
-      const tracks = s.st.tracks.map((t) => t.pts as P[]);
-      const pfs = s.st.platforms.map((p) => p.ring as P[]);
-      const shed = s.st.goodsShed as P[] | null;
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
-      for (const pts of [...tracks, ...pfs]) {
-        for (const p of pts) {
-          x0 = Math.min(x0, p[0]);
-          y0 = Math.min(y0, p[1]);
-          x1 = Math.max(x1, p[0]);
-          y1 = Math.max(y1, p[1]);
-        }
-      }
-      // Track segments in 16 m cells (any reach used below is under 8 m).
-      const cell = 16;
-      // Streets cross a freight branch at level crossings or run along it (owner 2026-11-25; L,
-      // Weymouth harbour tramway), so its own line is left out of the street check.
-      const grid = new Map<string, Array<[P, P, boolean, boolean]>>();
-      const platEnd = Math.max(s.st.platformEndsM.a, s.st.platformEndsM.b);
+      const freight = new Set(s.st.freightTracks);
+      const tracks = s.st.tracks.filter((_, i) => !freight.has(i)).map((t) => t.pts as P[]);
+      // The running and platform tracks (not the goods yard's sidings, which its cart roads cross on the level).
+      const YARD = new Set(['siding', 'headshunt', 'goods-lead']);
+      const mainTracks = s.st.tracks.filter((t, i) => !freight.has(i) && !YARD.has(t.role)).map((t) => t.pts as P[]);
+      const pfs = [...s.st.platforms.map((p) => p.ring as P[]), ...(s.st.goodsShed ? [s.st.goodsShed as P[]] : [])];
+      const blocks = s.st.building ? [s.st.building.ring as P[], s.st.building.forecourt as P[]] : [];
       const alongU = (p: P): number => (p[0] - s.st.hub[0]) * s.st.u[0] + (p[1] - s.st.hub[1]) * s.st.u[1];
-      for (const [ti, t] of tracks.entries()) {
-        const role = s.st.tracks[ti]!.role;
-        const branch = role === 'goods-branch';
-        // Plain running line or refuge loop, beyond the platforms.
-        const plain = role === 'running' || role === 'refuge';
-        for (let i = 0; i + 1 < t.length; i++) {
-          const a = t[i]!;
-          const b = t[i + 1]!;
-          for (let gx = Math.floor((Math.min(a[0], b[0]) - 8) / cell); gx <= Math.floor((Math.max(a[0], b[0]) + 8) / cell); gx++) {
-            for (let gy = Math.floor((Math.min(a[1], b[1]) - 8) / cell); gy <= Math.floor((Math.max(a[1], b[1]) + 8) / cell); gy++) {
-              const k = `${gx},${gy}`;
-              let l = grid.get(k);
-              if (!l) grid.set(k, (l = []));
-              l.push([a, b, branch, plain && Math.min(Math.abs(alongU(a)), Math.abs(alongU(b))) >= platEnd]);
-            }
-          }
-        }
-      }
-      /** 'none', 'plain' (only plain running lines touched) or 'station' (anything else of it). */
-      const touch = (p: P, r: number, street = false): 'none' | 'plain' | 'station' => {
-        const m = r + 4;
-        if (p[0] < x0 - m || p[0] > x1 + m || p[1] < y0 - m || p[1] > y1 + m) return 'none';
-        let hit: 'none' | 'plain' = 'none';
-        for (const [a, b, branch, plain] of grid.get(`${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`) ?? []) {
-          if (street && branch) continue;
-          if (distToSeg(p, a, b) < TRACK_HALF_WIDTH_M - 0.6 + r) {
-            if (!street || !plain) return 'station';
-            hit = 'plain';
-          }
-        }
-        for (const ring of pfs) if (pointInRing(p, ring)) return 'station';
-        return hit;
+      const endAt = (p: P): 'a' | 'b' => (s.st.terminus || alongU(p) < 0 ? 'a' : 'b');
+      const [bx0, by0, bx1, by1] = s.st.bbox;
+      /** What of the station a disc of radius r at p touches (the freight branch's own line left out). */
+      const touch = (p: P, r: number): 'none' | 'track' | 'platform' | 'building' => {
+        if (p[0] < bx0 - r || p[0] > bx1 + r || p[1] < by0 - r || p[1] > by1 + r) return 'none';
+        for (const ring of blocks) if (pointInRing(p, ring) || distToLine(p, [...ring, ring[0]!]) < r) return 'building';
+        for (const ring of pfs) if (pointInRing(p, ring) || distToLine(p, [...ring, ring[0]!]) < r) return 'platform';
+        for (const t of tracks) if (distToLine(p, t) < TRACK_HALF_WIDTH_M - 0.6 + r) return 'track';
+        return 'none';
       };
-      const onStation = (p: P, r: number): boolean => touch(p, r) !== 'none';
-      const bridges = s.geom.streets.filter((x) => x.tier === 'bridge').map((x) => ({ line: decode(x.coords), half: x.widthMeters / 2 }));
-      const underBridge = (p: P): boolean => bridges.some((b) => distToLine(p, b.line) <= b.half + 0.5);
       for (const bld of s.geom.buildings) {
+        const shed = s.st.goodsShed as P[] | null;
         const ring = decode(bld.ring);
         if (shed && bld.kind === 'warehouse' && ring.every((p) => shed.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.5))) continue;
-        if (ring.every((p) => p[0] < x0 - 4 || p[0] > x1 + 4 || p[1] < y0 - 4 || p[1] > y1 + 4)) continue;
-        for (const p of densify([...ring, ring[0]!], 2)) if (onStation(p, 0)) bad.push(`${s.name}: building on the station`);
+        if (ring.every((p) => p[0] < bx0 - 4 || p[0] > bx1 + 4 || p[1] < by0 - 4 || p[1] > by1 + 4)) continue;
+        for (const p of densify([...ring, ring[0]!], 2)) if (touch(p, 0) !== 'none') bad.push(`${s.name}: building on the station`);
       }
       for (const lm of s.geom.landmarks) {
+        if (lm.kind === 'rail-station') continue;
         for (const part of lm.parts) {
-          // Platform canopies stand on the platforms.
-          if (lm.kind === 'rail-station' && part.role === 'wing' && part.heightClass === 1) continue;
           const ring = decode(part.ring);
-          for (const p of densify([...ring, ring[0]!], 2)) if (onStation(p, 0)) bad.push(`${s.name}: ${lm.kind} on the station`);
+          for (const p of densify([...ring, ring[0]!], 2)) if (touch(p, 0) !== 'none') bad.push(`${s.name}: ${lm.kind} on the station`);
         }
       }
+      const crossings = s.geom.streets
+        .filter((x) => x.railCrossing === 'bridge' || x.railCrossing === 'level')
+        .map((x) => ({ kind: x.railCrossing!, line: decode(x.coords), half: x.widthMeters / 2 }));
+      // A level crossing is never over a platform nor at a double-track end of the station.
+      for (const c of crossings) {
+        const pts = densify(c.line, 1);
+        if (!pts.some((p) => touch(p, 0) !== 'none')) continue;
+        if (c.kind === 'bridge') bridged++;
+        if (c.kind !== 'level') continue;
+        if (pts.some((p) => touch(p, 0) === 'platform')) bad.push(`${s.name}: level crossing over a platform`);
+        const overMain = pts.find((p) => mainTracks.some((t) => distToLine(p, t) < TRACK_HALF_WIDTH_M));
+        if (overMain && s.st.doubleTrackAt[endAt(overMain)]) bad.push(`${s.name}: level crossing on double track`);
+      }
+      const under = (p: P): 'bridge' | 'level' | null => {
+        for (const c of crossings) if (distToLine(p, c.line) <= c.half + 0.5) return c.kind;
+        return null;
+      };
       for (const stt of s.geom.streets) {
-        if (stt.tier === 'rail-spur') continue;
+        if (stt.tier === 'rail-spur' || stt.tier === 'subterranean' || stt.railCrossing) continue;
         const line = decode(stt.coords);
         const m = stt.widthMeters / 2 + 4;
         for (let i = 0; i + 1 < line.length; i++) {
           const a = line[i]!;
           const b = line[i + 1]!;
-          if (Math.max(a[0], b[0]) < x0 - m || Math.min(a[0], b[0]) > x1 + m) continue;
-          if (Math.max(a[1], b[1]) < y0 - m || Math.min(a[1], b[1]) > y1 + m) continue;
+          if (Math.max(a[0], b[0]) < bx0 - m || Math.min(a[0], b[0]) > bx1 + m) continue;
+          if (Math.max(a[1], b[1]) < by0 - m || Math.min(a[1], b[1]) > by1 + m) continue;
           for (const p of densify([a, b], 1)) {
-            const t = touch(p, stt.widthMeters / 2, true);
-            if (t === 'station') bad.push(`${s.name}: ${stt.tier} street on the station`);
-            if (t === 'plain' && stt.tier !== 'bridge') {
-              const end = s.st.terminus || alongU(p) < 0 ? 'a' : 'b';
-              if (s.st.doubleTrackAt[end] && !underBridge(p)) bad.push(`${s.name}: ${stt.tier} street over double track without a bridge`);
-            }
+            const t = touch(p, stt.widthMeters / 2);
+            if (t === 'none') continue;
+            const u = under(p);
+            if (t === 'building') bad.push(`${s.name}: ${stt.tier} street through the station building or forecourt`);
+            else if (u === null) bad.push(`${s.name}: ${stt.tier} street on the station's ${t} with no crossing drawn`);
+            else if (t === 'platform' && u !== 'bridge') bad.push(`${s.name}: ${stt.tier} street over a platform not on a bridge`);
           }
         }
       }
     }
     expect([...new Set(bad)]).toEqual([]);
+    expect(bridged).toBeGreaterThan(0);
   });
 
-  // Owner 2026-11-25: no stub shorter than a block left dangling where a street meets the station.
-  it('a street ending at the station ends on another street, on the forecourt front, or is at least a block long', () => {
+  // Owner 2026-11-25: no street left dangling where it meets the station (streets cross the tracks,
+  // so only one meeting the building or forecourt, or running along the line, ends there at all).
+  it('a street ending at the station ends on another street or on the forecourt front', () => {
     const bad: string[] = [];
     for (const s of stations) {
-      const blockM = CITY_STYLE_PROFILES[s.ctx.style].blockSizeM;
       // The goods yard's own cart roads (inside the yard) are the station's, not streets it cut.
       const yard = s.st.yardRoads as P[][];
-      const isYardRoad = (pts: P[]): boolean => yard.some((r) => Math.hypot(r[0]![0] - pts[0]![0], r[0]![1] - pts[0]![1]) < 0.5);
-      const lines = s.geom.streets
-        .filter((x) => x.tier !== 'rail-spur')
-        .map((x) => ({ tier: x.tier, pts: decode(x.coords) }))
-        .filter((x) => !isYardRoad(x.pts));
+      const same = (p: P, q: P): boolean => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.5;
+      const isYardRoad = (pts: P[]): boolean =>
+        yard.some((r) => (same(r[0]!, pts[0]!) && same(r[r.length - 1]!, pts[pts.length - 1]!)) || (same(r[0]!, pts[pts.length - 1]!) && same(r[r.length - 1]!, pts[0]!)));
+      const all = s.geom.streets.filter((x) => x.tier !== 'rail-spur' && !x.railCrossing).map((x) => ({ tier: x.tier, pts: decode(x.coords) }));
+      // Streets join the yard's cart roads too, but a cart road may end inside its yard.
+      const lines = all.filter((x) => !isYardRoad(x.pts));
       const fc = (s.st.building?.forecourt ?? []) as P[];
+      // The goods yard is entered from a street: one of its cart roads ends on one.
+      if (yard.length > 0) {
+        const entered = yard.some((r) => densify(r, 1).some((e) => lines.some((o) => distToLine(e, o.pts) < 4)));
+        if (!entered) bad.push(`${s.name}: goods yard with no way in from a street`);
+      }
       for (const l of lines) {
         if (l.tier === 'bridge') continue;
         let len = 0;
         for (let i = 1; i < l.pts.length; i++) len += Math.hypot(l.pts[i]![0] - l.pts[i - 1]![0], l.pts[i]![1] - l.pts[i - 1]![1]);
-        if (len >= blockM) continue;
         for (const e of [l.pts[0]!, l.pts[l.pts.length - 1]!]) {
           // Ends by the station's own ground (tracks, platforms, building), not by its freight branch.
           const nearStation = s.st.tracks.some((t, ti) => !s.st.freightTracks.includes(ti) && distToLine(e, t.pts as P[]) < 12);
           if (!nearStation) continue;
           const onForecourt = fc.length > 0 && distToLine(e, [...fc, fc[0]!]) < 12;
           // Within 4 m of another street's centre line the two roads (6 m wide and more) meet on the ground.
-          const joined = lines.some((o) => o !== l && distToLine(e, o.pts) < 4);
+          const joined = all.some((o) => o.pts !== l.pts && distToLine(e, o.pts) < 4);
           if (!onForecourt && !joined) bad.push(`${s.name}: ${l.tier} stub ${len.toFixed(0)} m`);
         }
       }

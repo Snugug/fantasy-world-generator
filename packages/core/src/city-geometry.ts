@@ -187,7 +187,16 @@ export interface CityStreetSegment {
   minZoom: number;
   /** A station's freight branch or goods depot track (rail-spur): drawn at every city zoom, never faded with the station's own tracks. */
   freight?: boolean;
+  /**
+   * Drawn over a railway the street crosses (owner 2026-11-25), above the rail layers: 'bridge' a
+   * road bridge's deck, 'level' the street's surface over a level crossing, 'rails' a rail laid
+   * through that surface. `tier` is the street carried; the street itself runs on beneath.
+   */
+  railCrossing?: CityRailCrossing;
 }
+
+/** How a street crosses a railway (CityStreetSegment.railCrossing). */
+export type CityRailCrossing = 'bridge' | 'level' | 'rails';
 
 export interface CityWallSegment {
   id: number;
@@ -265,6 +274,11 @@ export interface CityTransitHubs {
    */
   railAxisRad: number;
   railThroatEndsM: { a: number; b: number };
+  /**
+   * The station proper (tracks, platforms, building, forecourt) as a rectangle's four corners in
+   * local metres; null or absent where there is no station. No regional road is drawn across it.
+   */
+  railStationOutlineM?: Array<[number, number]> | null;
   /** Maritime / river harbor dock approach point in local meters, or null if no harbor. */
   harborHubMeters: [number, number] | null;
   /** Radius of smooth C1 sea-lane deflection influence in local meters. */

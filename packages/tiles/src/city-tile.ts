@@ -518,7 +518,25 @@ export function compileCityTileLayers(
       if (st.minZoom > zoomMax) continue;
       const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-      if (runs.length > 0) {
+      if (runs.length > 0 && st.railCrossing) {
+        // Over the railway: drawn above the rail layers (city-details), the street running on beneath.
+        const tierKey = st.tier === 'secondary' || st.tier === 'alley' || st.tier === 'canopy-walk' ? st.tier : 'arterial';
+        const bridge = st.railCrossing === 'bridge';
+        detailFeats.push({
+          id: st.id,
+          type: 2,
+          tags: {
+            category: styleIndex,
+            scalarA: st.widthMeters * tileUnitsPerMeter * (bridge ? RAIL_BRIDGE_SHADOW_SCALE : 1),
+            scalarB: bridge
+              ? RAIL_BRIDGE_LINE_KIND[tierKey]
+              : st.railCrossing === 'level'
+                ? LEVEL_CROSSING_LINE_KIND[tierKey]
+                : CROSSING_RAILS_LINE_KIND,
+          },
+          geometry: runs,
+        });
+      } else if (runs.length > 0) {
         streetFeats.push({
           id: st.id,
           type: 2,
@@ -774,6 +792,61 @@ export function indexMacroLineCollection(
   return out;
 }
 
+/**
+ * The parts of a polyline outside a convex polygon (counter-clockwise or clockwise), each segment
+ * cut where it enters and leaves it (Cyrus–Beck).
+ */
+export function clipPolylineOutsideConvex(pts: ReadonlyArray<Pt2>, poly: ReadonlyArray<Pt2>): Pt2[][] {
+  if (pts.length < 2) return [];
+  let area = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) area += poly[j]![0] * poly[i]![1] - poly[i]![0] * poly[j]![1];
+  const sign = area >= 0 ? 1 : -1;
+  const runs: Pt2[][] = [];
+  let cur: Pt2[] = [];
+  const pushPt = (p: Pt2): void => {
+    const prev = cur[cur.length - 1];
+    if (!prev || Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) > 1e-6) cur.push(p);
+  };
+  const flush = (): void => {
+    if (cur.length >= 2) runs.push(cur);
+    cur = [];
+  };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    // Inside where every edge's inward side function is >= 0: t in [t0, t1].
+    let t0 = 0;
+    let t1 = 1;
+    for (let k = 0, j = poly.length - 1; k < poly.length && t0 <= t1; j = k++) {
+      const p = poly[j]!;
+      const q = poly[k]!;
+      const ex = q[0] - p[0];
+      const ey = q[1] - p[1];
+      const f0 = sign * (ex * (a[1] - p[1]) - ey * (a[0] - p[0]));
+      const df = sign * (ex * dy - ey * dx);
+      if (Math.abs(df) < 1e-12) {
+        if (f0 < 0) t1 = -1;
+      } else if (df > 0) t0 = Math.max(t0, -f0 / df);
+      else t1 = Math.min(t1, -f0 / df);
+    }
+    if (t0 >= t1) {
+      if (cur.length === 0) pushPt([a[0], a[1]]);
+      pushPt([b[0], b[1]]);
+      continue;
+    }
+    if (t0 > 0) {
+      if (cur.length === 0) pushPt([a[0], a[1]]);
+      pushPt([a[0] + dx * t0, a[1] + dy * t0]);
+    }
+    flush();
+    if (t1 < 1) pushPt([a[0] + dx * t1, a[1] + dy * t1]), pushPt([b[0], b[1]]);
+  }
+  flush();
+  return runs;
+}
+
 /** Clips a polyline to keep ONLY portions strictly outside the circle `(cx, cy, r)`. */
 function clipPolylineOutsideCircle(
   pts: ReadonlyArray<Pt2>,
@@ -1004,6 +1077,18 @@ export const PLATFORM_EDGE_LINE_KIND = 24;
  * station track at every city zoom, never faded (no overworld line runs there in its place).
  */
 export const FREIGHT_TRACK_LINE_KIND = 25;
+/**
+ * City line kinds of a street's crossing of a railway (core CityStreetSegment.railCrossing), drawn in
+ * city-details above the rail layers (renderer city-shaders.ts): a road bridge's deck with parapets
+ * and the shadow it casts on the tracks beneath, one kind per street tier carried (arterial or
+ * causeway, secondary, alley, canopy walk); a level crossing's road surface, the same; and the
+ * rails laid through a level crossing.
+ */
+export const RAIL_BRIDGE_LINE_KIND = { arterial: 26, secondary: 27, alley: 28, 'canopy-walk': 29 } as const;
+export const LEVEL_CROSSING_LINE_KIND = { arterial: 30, secondary: 31, alley: 32, 'canopy-walk': 33 } as const;
+export const CROSSING_RAILS_LINE_KIND = 34;
+/** A bridge's line is this much wider than its deck: the shadow it casts beside it. */
+export const RAIL_BRIDGE_SHADOW_SCALE = 1.25;
 /** Width of a platform's edge (its coping stones), metres. */
 const PLATFORM_EDGE_WIDTH_M = 0.6;
 
@@ -1266,6 +1351,8 @@ export function compileCityAdjustedMacroLines(
     hasHub: boolean;
     /** The station's throat, for rail drawn for it; null where it has none (or for other sources). */
     throat: StationThroat | null;
+    /** The station proper in tile units, for regional roads (routes), which are never drawn across it; null where there is none. */
+    station: Pt2[] | null;
   }
 
   const activeCities: ActiveCityHub[] = [];
@@ -1333,6 +1420,23 @@ export function compileCityAdjustedMacroLines(
         between: throatBetween(source, coord.z, geom!, s.lat, radiusM),
       };
     }
+    // A station's outline, a little larger (its fence), in tile units.
+    const STATION_ROUTE_PAD_M = 4;
+    let station: Pt2[] | null = null;
+    const outline = source === 'routes' ? hubs.railStationOutlineM : null;
+    if (outline && outline.length >= 3) {
+      let mx = 0;
+      let my = 0;
+      for (const p of outline) {
+        mx += p[0] / outline.length;
+        my += p[1] / outline.length;
+      }
+      station = outline.map(([x, y]): Pt2 => {
+        const d = Math.hypot(x - mx, y - my);
+        const k = d > 1e-9 ? (d + STATION_ROUTE_PAD_M * Math.SQRT2) / d : 1;
+        return [originX + (mx + (x - mx) * k) * scale, originY - (my + (y - my) * k) * scale];
+      });
+    }
     const maxInfluence = Math.max(
       roadHandOffR,
       deflectR,
@@ -1360,6 +1464,7 @@ export function compileCityAdjustedMacroLines(
       deflectR,
       hasHub: hubMeters !== null && deflectR > 0,
       throat,
+      station,
     };
     activeCities.push(entry);
     activeById.set(s.id, entry);
@@ -1489,6 +1594,37 @@ export function compileCityAdjustedMacroLines(
         }
         runs = nextRuns;
         if (runs.length === 0) break;
+      }
+    }
+
+    // No regional road, river or sea route is drawn across a station: cut where the station is (its
+    // streets meet the road beyond it).
+    if (source === 'routes') {
+      for (const city of activeCities) {
+        const quad = city.station;
+        if (!quad) continue;
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (const p of quad) {
+          x0 = Math.min(x0, p[0]);
+          y0 = Math.min(y0, p[1]);
+          x1 = Math.max(x1, p[0]);
+          y1 = Math.max(y1, p[1]);
+        }
+        const nextRuns: Pt2[][] = [];
+        for (const run of runs) {
+          let near = false;
+          for (let i = 0; i + 1 < run.length && !near; i++) {
+            const a = run[i]!;
+            const b = run[i + 1]!;
+            near = Math.max(a[0], b[0]) >= x0 && Math.min(a[0], b[0]) <= x1 && Math.max(a[1], b[1]) >= y0 && Math.min(a[1], b[1]) <= y1;
+          }
+          if (near) for (const piece of clipPolylineOutsideConvex(run, quad)) nextRuns.push(piece);
+          else nextRuns.push(run);
+        }
+        runs = nextRuns;
       }
     }
 

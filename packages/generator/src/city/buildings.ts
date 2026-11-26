@@ -321,7 +321,7 @@ export function generateCityBuildings(
   }> = [];
   for (let li = 0; li < streets.rawLines.length; li++) {
     const line = streets.rawLines[li]!;
-    if (line.tier === 'subterranean' || line.tier === 'bridge' || line.tier === 'rail-spur') continue;
+    if (line.tier === 'subterranean' || line.tier === 'bridge' || line.tier === 'rail-spur' || line.railCrossing) continue;
     const halfLineW = line.widthM * 0.5;
     for (let pi = 0; pi < line.pts.length - 1; pi++) {
       const a = line.pts[pi]!;

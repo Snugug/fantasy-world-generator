@@ -360,6 +360,16 @@ void main() {
     desiredWidthPx = max(physWidthPx, 1.1);
   } else if (lineKind >= 10 && lineKind <= 18) {
     desiredWidthPx = max(physWidthPx, mix(1.5, 3.8, smoothstep(7.8, 13.5, u_zoom)));
+  } else if (lineKind >= 26 && lineKind <= 33) {
+    // A street's crossing of a railway (tiles RAIL_BRIDGE_LINE_KIND, LEVEL_CROSSING_LINE_KIND): never
+    // narrower than the street it carries is drawn (kinds 0, 1, 2, 4 above); a bridge (its deck,
+    // parapets and shadow) wider by the parapets and shadow
+    int t = (lineKind - 26) - 4 * ((lineKind - 26) / 4);
+    float streetPx = t == 0 ? mix(1.9, 4.4, smoothstep(7.2, 13.5, u_zoom)) : t == 1 ? mix(1.4, 3.0, smoothstep(9.6, 14.0, u_zoom)) : t == 2 ? mix(1.0, 2.0, smoothstep(11.8, 15.0, u_zoom)) : mix(1.4, 2.8, smoothstep(9.6, 14.0, u_zoom));
+    desiredWidthPx = max(physWidthPx, lineKind <= 29 ? streetPx * 1.25 + 3.0 : streetPx);
+  } else if (lineKind == 34) {
+    // The rails through a level crossing: a station track's width at least
+    desiredWidthPx = max(physWidthPx, 2.0);
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
@@ -485,6 +495,48 @@ void main() {
     // Platform edge: dark coping stone
     col = mix(vec3(0.33, 0.31, 0.29), plaza, 0.15);
     alpha = 0.92;
+  } else if (lineKind >= 26 && lineKind <= 33) {
+    // A street over a railway, drawn above the rail layers. The carried street's surface and kerbs
+    // (kinds 0, 1, 2, 4) and its fade-in; a bridge (26..29) adds a pale stone deck edge, dark
+    // parapets and, beyond them on one side, the shadow it casts on the tracks below, so it reads raised.
+    int t = (lineKind - 26) - 4 * ((lineKind - 26) / 4);
+    bool bridge = lineKind <= 29;
+    vec3 kerb = t == 0 ? vec3(0.26, 0.13, 0.06) : t == 1 ? vec3(0.36, 0.21, 0.11) : t == 2 ? vec3(0.46, 0.31, 0.19) : roofB * 0.55;
+    vec3 road = t == 0 ? vec3(0.85, 0.53, 0.20) : t == 1 ? vec3(0.91, 0.72, 0.44) : t == 2 ? vec3(0.90, 0.79, 0.59) : roofA;
+    alpha = t == 0 ? smoothstep(7.1, 7.9, u_zoom) : t == 1 ? smoothstep(9.6, 11.0, u_zoom) : t == 2 ? smoothstep(11.8, 13.2, u_zoom) * 0.95 : smoothstep(9.6, 11.2, u_zoom) * 0.95;
+    if (bridge) {
+      // uv.y in [-1, 1] over deck and shadow: the deck to 0.8 (1 / RAIL_BRIDGE_SHADOW_SCALE), its
+      // dark parapets from 0.52 with a pale stone coping inside them, the shadow beyond on the +y
+      // side only.
+      float y = v_uv.y;
+      float aaB = clamp(0.8 / halfW, 0.02, 0.2);
+      if (y < -0.8 - aaB) discard;
+      if (y > 0.8) {
+        col = vec3(0.05, 0.05, 0.07);
+        alpha *= 0.38 * (1.0 - smoothstep(0.97 - aaB, 1.0, y));
+      } else {
+        vec3 parapet = vec3(0.14, 0.10, 0.07);
+        vec3 coping = vec3(0.88, 0.85, 0.78);
+        float roadIn = 1.0 - smoothstep(0.42 - aaB, 0.42 + aaB, absY);
+        float copingIn = 1.0 - smoothstep(0.52 - aaB, 0.52 + aaB, absY);
+        col = mix(parapet, mix(coping, road, roadIn), copingIn);
+        mask = 1.0 - smoothstep(0.8 - aaB, 0.8, absY);
+      }
+    } else {
+      float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
+      col = mix(kerb, road, core);
+    }
+  } else if (lineKind == 34) {
+    // The rails through a level crossing: two dark rails at gauge (as a station track's), no bed or
+    // sleepers, so the road reads continuous with the rails let into it
+    float pxHalfW = v_lineMetrics.y;
+    float aaR = clamp(0.6 / max(pxHalfW, 0.5), 0.02, 0.4);
+    float railHalf = max(0.13, 0.6 / max(pxHalfW, 0.5));
+    float rail = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(absY - 0.53));
+    if (rail < 0.01) discard;
+    col = vec3(0.07, 0.09, 0.12);
+    alpha = rail * 0.95;
+    mask = 1.0;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = smoothstep(9.2, 10.8, u_zoom) * 0.94;

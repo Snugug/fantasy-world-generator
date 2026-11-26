@@ -129,7 +129,7 @@ export function generateWallsAndWater(
   let outerWallScale = 0.78;
 
   const majorStreetLines = streets.rawLines.filter(
-    (l) => l.tier === 'arterial' || l.tier === 'causeway' || l.tier === 'rail-spur',
+    (l) => !l.railCrossing && (l.tier === 'arterial' || l.tier === 'causeway' || l.tier === 'rail-spur'),
   );
   // [ax, ay, bx, by, minX, minY, maxX, maxY, extraClearanceM]
   const majorSegs: Array<[number, number, number, number, number, number, number, number, number]> = [];
