@@ -177,6 +177,63 @@ describe('tile cache', () => {
     expect([...disposed].sort()).toEqual(['b', 'c', 'parent']);
     expect(cache.has({ z: 4, x: 8, y: 5 })).toBe(false);
   });
+
+  it('when zooming out, cached child tiles cover a missing parent tile with no gaps', () => {
+    const cache = new TileGpuCache<{ id: string }>(16);
+    cache.set({ z: 5, x: 16, y: 10 }, { id: 'nw' });
+    cache.set({ z: 5, x: 17, y: 10 }, { id: 'ne' });
+    cache.set({ z: 5, x: 16, y: 11 }, { id: 'sw' });
+    cache.set({ z: 5, x: 17, y: 11 }, { id: 'se' });
+
+    const slots = cache.resolveCoverage({ z: 4, x: 8, y: 5 });
+    expect(slots).toHaveLength(4);
+    expect(slots.map((s) => s.entry.id).sort()).toEqual(['ne', 'nw', 'se', 'sw']);
+    expect(slots.every((s) => !s.isExact)).toBe(true);
+  });
+
+  it('partial descendant coverage fills only uncovered quadrants with the ancestor so pixels never double-blend', () => {
+    const cache = new TileGpuCache<{ id: string }>(16);
+    cache.set({ z: 3, x: 4, y: 2 }, { id: 'grandparent' });
+    cache.set({ z: 5, x: 16, y: 10 }, { id: 'nw' });
+    cache.set({ z: 5, x: 17, y: 11 }, { id: 'se' });
+
+    const slots = cache.resolveCoverage({ z: 4, x: 8, y: 5 });
+    expect(slots).toHaveLength(4);
+    const bySlot = new Map(slots.map((s) => [`${s.slotCoord.z}/${s.slotCoord.x}/${s.slotCoord.y}`, s.entry.id]));
+    expect(bySlot.get('5/16/10')).toBe('nw');
+    expect(bySlot.get('5/17/11')).toBe('se');
+    expect(bySlot.get('5/17/10')).toBe('grandparent');
+    expect(bySlot.get('5/16/11')).toBe('grandparent');
+  });
+
+  it('pinned overview tiles are never evicted by LRU turnover', () => {
+    const disposed: string[] = [];
+    const cache = new TileGpuCache<{ id: string }>(3, (_k, entry) => disposed.push(entry.id));
+    cache.set({ z: 2, x: 2, y: 1 }, { id: 'overview' }, { pinned: true });
+    cache.set({ z: 6, x: 0, y: 0 }, { id: 'a' });
+    cache.set({ z: 6, x: 1, y: 0 }, { id: 'b' });
+    cache.set({ z: 6, x: 2, y: 0 }, { id: 'c' });
+    cache.set({ z: 6, x: 3, y: 0 }, { id: 'd' });
+
+    expect(cache.has({ z: 2, x: 2, y: 1 })).toBe(true);
+    expect(disposed).toEqual(['a', 'b']);
+  });
+
+  it('stale-while-revalidate keeps placeholders visible until fresh tiles replace them', () => {
+    const disposed: string[] = [];
+    const cache = new TileGpuCache<{ id: string }>(8, (_k, entry) => disposed.push(entry.id));
+    cache.set({ z: 4, x: 8, y: 5 }, { id: 'old' });
+    expect(cache.hasFresh({ z: 4, x: 8, y: 5 })).toBe(true);
+
+    cache.markAllStale();
+    expect(cache.has({ z: 4, x: 8, y: 5 })).toBe(true);
+    expect(cache.hasFresh({ z: 4, x: 8, y: 5 })).toBe(false);
+    expect(cache.resolveCoverage({ z: 4, x: 8, y: 5 })[0]?.entry.id).toBe('old');
+
+    cache.set({ z: 4, x: 8, y: 5 }, { id: 'new' });
+    expect(cache.hasFresh({ z: 4, x: 8, y: 5 })).toBe(true);
+    expect(disposed).toEqual(['old']);
+  });
 });
 
 describe('guarded shader compiler', () => {

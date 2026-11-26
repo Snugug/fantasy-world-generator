@@ -19,6 +19,7 @@ import {
 function createMockWebGL2() {
   let uploadedBuffers = 0;
   let drawArraysCalls = 0;
+  const roadPassValues: number[] = [];
   const listeners = new Map<string, Array<(e: Event) => void>>();
 
   const gl = {
@@ -108,7 +109,9 @@ function createMockWebGL2() {
     deleteProgram: () => {},
     useProgram: () => {},
     getUniformLocation: (_prog: unknown, name: string) => ({ name }),
-    uniform1f: () => {},
+    uniform1f: (loc: { name?: string } | null, value: number) => {
+      if (loc?.name === 'u_roadPass') roadPassValues.push(value);
+    },
     uniform1i: () => {},
     uniform2f: () => {},
     uniform3f: () => {},
@@ -163,6 +166,7 @@ function createMockWebGL2() {
     get drawArraysCalls() {
       return drawArraysCalls;
     },
+    roadPassValues,
     listeners,
   };
   return gl;
@@ -341,6 +345,71 @@ describe('tile requests', () => {
     renderer.renderFrame(16);
     expect(requested.length).toBeGreaterThan(0);
     expect(requested.every((k) => k.startsWith('20/'))).toBe(true);
+  });
+
+  it('invalidateTilesKeepVisuals re-requests visible tiles while keeping existing tiles rendered', () => {
+    const { gl, renderer, requested } = setup();
+    renderer.camera.centerAt(4, 46, 4);
+    const vis = renderer.camera.visibleTiles(20);
+    for (const coord of vis) {
+      renderer.uploadTile({
+        coord,
+        terrainField: new Float32Array(66 * 66 * 4),
+        polygons: { 'map-ocean': triangle(1) },
+        lines: {},
+        symbols: {},
+      });
+    }
+    requested.length = 0;
+    renderer.invalidateTilesKeepVisuals();
+    const drawsBefore = gl.drawArraysCalls;
+    renderer.renderFrame(16);
+    expect(requested.length).toBe(vis.length);
+    // Terrain and post-process still drew using the stale placeholders (no blank black frame!)
+    expect(gl.drawArraysCalls).toBeGreaterThan(drawsBefore);
+  });
+
+  it('zooming out renders cached child tiles immediately while requesting parent tiles', () => {
+    const { gl, renderer, requested } = setup();
+    renderer.camera.centerAt(4, 46, 5);
+    const z5Tiles = renderer.camera.visibleTiles(20);
+    for (const coord of z5Tiles) {
+      renderer.uploadTile({
+        coord,
+        terrainField: new Float32Array(66 * 66 * 4),
+        polygons: { 'map-ocean': triangle(1) },
+        lines: {},
+        symbols: {},
+      });
+    }
+    requested.length = 0;
+    renderer.camera.centerAt(4, 46, 4);
+    const drawsBefore = gl.drawArraysCalls;
+    renderer.renderFrame(32);
+    // Requests z4 parent tiles while immediately drawing z5 children as fallback
+    expect(requested.some((k) => k.startsWith('4/'))).toBe(true);
+    expect(gl.drawArraysCalls).toBeGreaterThan(drawsBefore);
+  });
+
+  it('renders city-streets in 3 casing/deck/overpass passes and routes in 2 casing/deck passes so road intersections fuse seamlessly', () => {
+    const { gl, renderer } = setup();
+    renderer.camera.centerAt(4, 46, 15);
+    const vis = renderer.camera.visibleTiles(20);
+    const lineBuf = {
+      vertices: new Float32Array(10 * 4),
+      indices: new Uint32Array([0, 1, 2, 1, 3, 2]),
+    };
+    renderer.uploadTile({
+      coord: vis[0]!,
+      terrainField: new Float32Array(66 * 66 * 4),
+      polygons: {},
+      lines: { 'city-streets': lineBuf, routes: lineBuf },
+      symbols: {},
+    });
+    gl.roadPassValues.length = 0;
+    renderer.renderFrame(16);
+    // city-streets emits [1, 2, 3] (casings, decks, bridges/rail-spurs); routes emits [1, 2]
+    expect(gl.roadPassValues).toEqual([1, 2, 3, 1, 2]);
   });
 });
 

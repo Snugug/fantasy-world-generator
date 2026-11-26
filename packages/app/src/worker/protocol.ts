@@ -56,8 +56,18 @@ export type WorkerRequest =
   | ({ type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 } & DeferBuild)
   /** Open the finished world kept under `cacheKey`: replies `generated`, or `cacheMiss` when it is not kept. */
   | { type: 'restore'; requestId: number; cacheKey: string }
-  | { type: 'requestTile'; requestId: number; epoch: number; coord: TileCoord }
+  | {
+      type: 'requestTile';
+      requestId: number;
+      epoch: number;
+      coord: TileCoord;
+      priority?: 'visible' | 'prefetch';
+    }
+  | { type: 'cancelTiles'; epoch: number; coords: TileCoord[] }
   | { type: 'cancelBelowZoom'; minEpoch: number }
+  | { type: 'prewarmSettlement'; epoch: number; settlementId: number }
+  | { type: 'invalidateRegion'; bounds: GeoBounds }
+  | { type: 'invalidateSettlement'; settlementId: number; bounds?: GeoBounds }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number };
 
@@ -110,7 +120,14 @@ export type WorkerResponse =
   | { type: 'madeBefore'; requestId: number }
   /** A `deferBuild` step was applied; its world is not built for display. */
   | { type: 'replayed'; requestId: number; mode: WorkerGenerationMode }
-  | { type: 'tile'; requestId: number; epoch: number; payload: CompiledTilePayload }
+  | {
+      type: 'tile';
+      requestId: number;
+      epoch: number;
+      payload: CompiledTilePayload;
+      priority?: 'visible' | 'prefetch';
+      fromCache?: boolean;
+    }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | {
       type: 'cityA11y';

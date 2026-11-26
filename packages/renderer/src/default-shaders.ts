@@ -468,6 +468,7 @@ uniform float u_dashPeriod;
 uniform float u_routeMode;
 uniform float u_borderMode;
 uniform float u_taperByScalarA;
+uniform float u_roadPass;
 in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
@@ -653,27 +654,44 @@ void main() {
       aa = teleMask * 0.88;
     }
   } else if (u_routeMode > 0.5) {
+    bool passCasing = u_roadPass > 0.5 && u_roadPass < 1.5;
+    bool passDeck = u_roadPass > 1.5;
     if (cat > 3.5) {
+      if (passDeck) discard;
       // Delicate dashed maritime sea lanes (12px screen-pixel period)
       stroke = u_seaStrokeColor.a > 0.001 ? u_seaStrokeColor : vec4(0.88, 0.94, 1.0, 0.62);
       if (fract(sPx / 12.0) > 0.48) discard;
     } else if (cat > 2.5) {
       // Major paved highways: dark umber outer kerbs framing warm amber-terracotta roadway
+      // Harmonized with city arterial kerb/deck ratio at street zooms so gate handoffs weld invisibly!
       if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 1.8)) > 0.78) discard;
-      float casingMask = 1.0 - smoothstep(0.84 - aaY, 0.98, absY);
-      float coreMask = 1.0 - smoothstep(0.48 - aaY, 0.48 + aaY, absY);
-      if (casingMask < 0.02) discard;
+      float coreEdge = mix(0.48, 0.56, smoothstep(8.0, 12.0, u_zoom));
+      float casingMask = 1.0 - smoothstep(0.88 - aaY, 1.0, absY);
+      float coreMask = 1.0 - smoothstep(coreEdge - aaY, coreEdge + aaY, absY);
       vec3 kerbCol = vec3(0.26, 0.13, 0.06);
-      vec3 roadFill = mix(stroke.rgb, vec3(0.94, 0.60, 0.22), 0.72);
-      stroke.rgb = mix(kerbCol, roadFill, clamp(coreMask, 0.0, 1.0));
+      vec3 roadFill = mix(stroke.rgb, vec3(0.85, 0.53, 0.20), mix(0.72, 1.0, smoothstep(8.0, 12.0, u_zoom)));
       stroke.a = max(stroke.a, 0.96);
-      aa = casingMask;
+      if (passCasing) {
+        if (casingMask < 0.02) discard;
+        stroke.rgb = kerbCol;
+        aa = casingMask;
+      } else if (passDeck) {
+        if (coreMask < 0.02) discard;
+        stroke.rgb = roadFill;
+        aa = coreMask;
+      } else {
+        if (casingMask < 0.02) discard;
+        stroke.rgb = mix(kerbCol, roadFill, clamp(coreMask, 0.0, 1.0));
+        aa = casingMask;
+      }
     } else if (cat > 1.5) {
+      if (passDeck) discard;
       // Secondary unpaved roads: 11px screen-pixel period
       float p = u_dashPeriod > 0.5 ? u_dashPeriod : 11.0;
       if (fract(sPx / p) > 0.60) discard;
       stroke.a *= 0.85;
     } else {
+      if (passDeck) discard;
       // Minor trails: 6.5px screen-pixel period
       float p = u_dashPeriod > 0.5 ? u_dashPeriod * 0.75 : 6.5;
       if (fract(sPx / p) > 0.45) discard;

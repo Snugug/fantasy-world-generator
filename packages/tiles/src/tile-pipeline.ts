@@ -19,8 +19,13 @@ import { extrudeVtLines, type LineGpuBuffers } from './line-buffer.js';
 import { triangulateVtPolygons, type PolygonGpuBuffers, type VtLikeFeature } from './polygon-buffer.js';
 import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from './sdf-atlas.js';
 import { layoutTileSymbols, type SymbolGpuBuffers } from './symbol-buffer.js';
-import { buildTerrainFieldTile } from './terrain-tile.js';
-import { buildWorldGeoJsonSources } from './world-geojson.js';
+import { buildTerrainFieldTile, hydrateTerrainCache, type TerrainCacheSnapshot } from './terrain-tile.js';
+import { buildWorldGeoJsonSources, type WorldGeoJsonCollections } from './world-geojson.js';
+
+export interface TilePipelineInitOptions {
+  precomputedSources?: WorldGeoJsonCollections;
+  terrainSnapshot?: TerrainCacheSnapshot;
+}
 
 export interface CompiledTilePayload {
   coord: TileCoord;
@@ -55,15 +60,21 @@ const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
   private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
-  private readonly settlementBboxIndex: SettlementBBoxIndex;
+  public readonly settlementBboxIndex: SettlementBBoxIndex;
+  public readonly geoJsonSources: WorldGeoJsonCollections;
   public readonly glyphAtlas: SdfGlyphAtlas;
 
   constructor(
     private readonly state: WorldState,
     glyphAtlas?: SdfGlyphAtlas,
     private readonly resolveSettlementGeometry?: SettlementGeometryResolver,
+    options?: TilePipelineInitOptions,
   ) {
-    const sources = buildWorldGeoJsonSources(state);
+    if (options?.terrainSnapshot) {
+      hydrateTerrainCache(state, options.terrainSnapshot);
+    }
+    const sources = options?.precomputedSources ?? buildWorldGeoJsonSources(state);
+    this.geoJsonSources = sources;
     for (const [name, collection] of Object.entries(sources)) {
       this.vtIndexes.set(
         name,

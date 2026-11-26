@@ -52,6 +52,12 @@ import {
   type MapA11yFeature,
 } from './map-a11y/model.js';
 import { generatedAction, incompleteAfter, mustHoldRequest } from './staged-world.js';
+import {
+  computeOverviewTiles,
+  computePrefetchCandidates,
+  pickBestTileIndex,
+  tileCoordKey,
+} from './tile-scheduler.js';
 import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
@@ -234,9 +240,19 @@ export class WorldStudioStore {
   private pendingHitCoords: { lon: number; lat: number } | null = null;
   private tileRequestQueue: TileCoord[] = [];
   private queuedTileKeys = new Set<string>();
+  private inFlightVisibleCoords = new Map<string, TileCoord>();
   private inFlightTiles = 0;
   pendingTileCount = $state(0);
-  private static readonly MAX_CONCURRENT_TILE_REQUESTS = 2;
+  private static readonly MAX_CONCURRENT_TILE_REQUESTS = 8;
+  private prefetchQueue: TileCoord[] = [];
+  private queuedPrefetchKeys = new Set<string>();
+  private inFlightPrefetchKeys = new Set<string>();
+  private static readonly MAX_CONCURRENT_PREFETCH_REQUESTS = 2;
+  private prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  private overviewTileKeys = new Set<string>();
+  private hasStalePlaceholderTiles = false;
+  private prewarmedSettlementIds = new Set<number>();
+  private tileRenderRafId: number | null = null;
   private cityA11yCache = new Map<number, CityA11yCacheEntry>();
   private cityA11yInFlight = new Set<number>();
   private renderScheduler: (() => void) | null = null;
@@ -426,6 +442,9 @@ export class WorldStudioStore {
       this.pendingEnterSettlementId = null;
       this.pendingFocusFeatureId = null;
     }
+    this.pruneOffscreenTileRequests();
+    this.cancelPendingPrefetch();
+    this.prewarmVisibleSettlements();
     this.saveCamera();
     this.ensureVisibleCityA11y();
   }
@@ -659,24 +678,188 @@ export class WorldStudioStore {
     this.progress = null;
   }
 
+  private resetTileQueues(): void {
+    this.tileRequestQueue = [];
+    this.queuedTileKeys.clear();
+    this.inFlightVisibleCoords.clear();
+    this.inFlightTiles = 0;
+    this.pendingTileCount = 0;
+    this.cancelPendingPrefetch();
+    this.inFlightPrefetchKeys.clear();
+    this.prewarmedSettlementIds.clear();
+    if (this.tileRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.tileRenderRafId);
+      this.tileRenderRafId = null;
+    }
+  }
+
+  private cancelPendingPrefetch(): void {
+    if (this.prefetchTimer !== null) {
+      clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
+    if (this.prefetchQueue.length > 0) {
+      this.prefetchQueue = [];
+      this.queuedPrefetchKeys.clear();
+    }
+  }
+
+  private updateOverviewTiles(bounds: GeoBounds): void {
+    const { tiles } = computeOverviewTiles(bounds, 4);
+    this.overviewTileKeys = new Set(tiles.map(tileCoordKey));
+  }
+
+  private pruneOffscreenTileRequests(): void {
+    if (!this.renderer || (this.tileRequestQueue.length === 0 && this.inFlightVisibleCoords.size === 0)) {
+      return;
+    }
+    const visKeys = new Set(this.renderer.camera.visibleTiles(20).map(tileCoordKey));
+    const kept: TileCoord[] = [];
+    const cancelled: TileCoord[] = [];
+    for (const c of this.tileRequestQueue) {
+      const k = tileCoordKey(c);
+      if (visKeys.has(k)) {
+        kept.push(c);
+      } else {
+        this.queuedTileKeys.delete(k);
+        this.renderer.cancelTile(c);
+        cancelled.push(c);
+      }
+    }
+    for (const [k, c] of this.inFlightVisibleCoords.entries()) {
+      if (!visKeys.has(k)) {
+        this.inFlightVisibleCoords.delete(k);
+        this.renderer.cancelTile(c);
+        cancelled.push(c);
+      }
+    }
+    if (cancelled.length > 0) {
+      this.tileRequestQueue = kept;
+      this.inFlightTiles = this.inFlightVisibleCoords.size;
+      this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
+      this.post({ type: 'cancelTiles', epoch: this.tileEpoch, coords: cancelled });
+      this.pumpTileQueue();
+    }
+  }
+
+  private scheduleIdlePrefetch(): void {
+    if (
+      this.isGenerating ||
+      !this.summary ||
+      !this.renderer ||
+      this.tileRequestQueue.length > 0 ||
+      this.inFlightTiles > 0 ||
+      this.prefetchTimer !== null
+    ) {
+      return;
+    }
+    this.prefetchTimer = setTimeout(() => {
+      this.prefetchTimer = null;
+      if (
+        this.isGenerating ||
+        !this.summary ||
+        !this.renderer ||
+        this.tileRequestQueue.length > 0 ||
+        this.inFlightTiles > 0
+      ) {
+        return;
+      }
+      const visible = this.renderer.camera.visibleTiles(20);
+      const candidates = computePrefetchCandidates(
+        visible,
+        this.summary.meta.bounds,
+        this.centerLon,
+        this.centerLat,
+        8,
+      );
+      for (const c of candidates) {
+        const k = tileCoordKey(c);
+        if (
+          this.renderer.hasFreshTile(c) ||
+          this.queuedTileKeys.has(k) ||
+          this.inFlightVisibleCoords.has(k) ||
+          this.queuedPrefetchKeys.has(k) ||
+          this.inFlightPrefetchKeys.has(k)
+        ) {
+          continue;
+        }
+        this.queuedPrefetchKeys.add(k);
+        this.prefetchQueue.push(c);
+      }
+      this.pumpPrefetchQueue();
+    }, 120);
+  }
+
+  private pumpPrefetchQueue(): void {
+    if (this.isGenerating || this.tileRequestQueue.length > 0 || this.inFlightTiles > 0) return;
+    while (
+      this.inFlightPrefetchKeys.size < WorldStudioStore.MAX_CONCURRENT_PREFETCH_REQUESTS &&
+      this.prefetchQueue.length > 0
+    ) {
+      const coord = this.prefetchQueue.shift();
+      if (!coord) break;
+      const k = tileCoordKey(coord);
+      this.queuedPrefetchKeys.delete(k);
+      if (this.renderer?.hasFreshTile(coord) || this.inFlightVisibleCoords.has(k)) continue;
+      this.inFlightPrefetchKeys.add(k);
+      this.post({
+        type: 'requestTile',
+        requestId: this.nextRequestId++,
+        epoch: this.tileEpoch,
+        coord,
+        priority: 'prefetch',
+      });
+    }
+  }
+
+  private prewarmSettlement(settlementId: number): void {
+    if (this.isGenerating || !this.summary || this.prewarmedSettlementIds.has(settlementId)) return;
+    this.prewarmedSettlementIds.add(settlementId);
+    this.post({
+      type: 'prewarmSettlement',
+      epoch: this.tileEpoch,
+      settlementId,
+    });
+  }
+
+  private prewarmVisibleSettlements(): void {
+    if (this.isGenerating || !this.summary || !this.renderer || this.zoom < 9) return;
+    const cam = this.renderer.camera;
+    let bestId = -1;
+    let bestDistSq = Infinity;
+    const cx = cam.widthPx * 0.5;
+    const cy = cam.heightPx * 0.5;
+    for (const s of this.summary.settlements) {
+      if (this.prewarmedSettlementIds.has(s.id)) continue;
+      const [sx, sy] = cam.lonLatToScreen(s.lon, s.lat);
+      if (sx < -64 || sx > cam.widthPx + 64 || sy < -64 || sy > cam.heightPx + 64) continue;
+      const d2 = (sx - cx) ** 2 + (sy - cy) ** 2;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestId = s.id;
+      }
+    }
+    if (bestId >= 0) this.prewarmSettlement(bestId);
+  }
+
   /**
-   * The finished form of the world already shown has arrived: its tiles replace the ones on screen
-   * where the camera stands, and any request held meanwhile is sent.
+   * The finished form of the world already shown has arrived: its tiles seamlessly replace the
+   * ones on screen where the camera stands (no black flash!), and any request held meanwhile is sent.
    */
   private finishShownWorld(summary: WorldSummary): void {
     markLoad('world-complete');
     this.summary = summary;
+    this.updateOverviewTiles(summary.meta.bounds);
     // Tiles and hit tests asked of the unfinished world are no longer wanted.
     this.hitTestInFlight = false;
     this.minValidHitRequestId = this.nextRequestId;
-    this.tileRequestQueue = [];
-    this.queuedTileKeys.clear();
-    this.inFlightTiles = 0;
-    this.pendingTileCount = 0;
+    this.resetTileQueues();
     this.tileEpoch++;
     this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
     if (this.renderer) {
-      this.renderer.clearTiles();
+      // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
+      this.hasStalePlaceholderTiles = true;
+      this.renderer.invalidateTilesKeepVisuals();
       this.renderer.uploadGlyphAtlas(summary.glyphAtlas);
       this.renderer.renderFrame(performance.now());
     }
@@ -695,10 +878,7 @@ export class WorldStudioStore {
     this.pendingHitCoords = null;
     this.pendingCityItem = null;
     this.closeInspector();
-    this.tileRequestQueue = [];
-    this.queuedTileKeys.clear();
-    this.inFlightTiles = 0;
-    this.pendingTileCount = 0;
+    this.resetTileQueues();
     this.focusedFeature = null;
     this.viewReturnStack = [];
     this.activeStreetSettlementId = null;
@@ -722,54 +902,104 @@ export class WorldStudioStore {
     this.postPipeline(generateRequestFor(worldSettingsOf(this)));
   }
 
+  /**
+   * Invalidates cached tiles overlapping `bounds` (GPU + IndexedDB) without flashing black.
+   * Hook for future regional user-specific edits (heightmap sculpting, border/culture painting, routes).
+   */
+  invalidateTileRegion(bounds: GeoBounds): void {
+    this.post({ type: 'invalidateRegion', bounds });
+    if (this.renderer) {
+      this.hasStalePlaceholderTiles = true;
+      this.renderer.invalidateRegionKeepVisuals(bounds);
+      this.requestRender();
+    }
+  }
+
+  /**
+   * Invalidates a settlement's synthesized geometry and overlapping tiles across worker pool, GPU,
+   * and IndexedDB. Hook for future city copy-on-edit (wards, streets, buildings, landmarks).
+   */
+  invalidateSettlementGeometry(settlementId: number, bounds?: GeoBounds): void {
+    this.prewarmedSettlementIds.delete(settlementId);
+    this.cityA11yCache.delete(settlementId);
+    this.cityA11yVersion++;
+    this.post({ type: 'invalidateSettlement', settlementId, bounds });
+    if (this.renderer && bounds) {
+      this.hasStalePlaceholderTiles = true;
+      this.renderer.invalidateRegionKeepVisuals(bounds);
+      this.requestRender();
+    }
+  }
+
   private requestTile(coord: TileCoord): void {
-    const key = `${coord.z}/${coord.x}/${coord.y}`;
-    if (this.queuedTileKeys.has(key)) return;
+    const key = tileCoordKey(coord);
+    if (this.queuedTileKeys.has(key) || this.inFlightVisibleCoords.has(key)) return;
+    // If already in-flight as a background prefetch, promote it to visible without duplicating work.
+    if (this.inFlightPrefetchKeys.has(key)) {
+      this.inFlightVisibleCoords.set(key, coord);
+      this.inFlightTiles = this.inFlightVisibleCoords.size;
+      this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
+      return;
+    }
     this.queuedTileKeys.add(key);
     this.tileRequestQueue.push(coord);
     this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
+    this.cancelPendingPrefetch();
     this.pumpTileQueue();
   }
 
   private pumpTileQueue(): void {
     if (this.isGenerating) return;
     const targetZ = Math.max(0, Math.floor(this.zoom));
-    if (this.tileRequestQueue.length > 0) {
-      // Prune queued intermediate zooms no longer visible after rapid wheel zoom
+    if (this.tileRequestQueue.length > 0 || this.inFlightVisibleCoords.size > 0) {
+      // Prune queued and in-flight tiles at obsolete zooms after rapid wheel zoom
       const kept: TileCoord[] = [];
+      const cancelled: TileCoord[] = [];
       for (const c of this.tileRequestQueue) {
-        if (Math.abs(c.z - targetZ) <= 1) {
+        if (c.z === targetZ) {
           kept.push(c);
         } else {
-          this.queuedTileKeys.delete(`${c.z}/${c.x}/${c.y}`);
+          this.queuedTileKeys.delete(tileCoordKey(c));
           this.renderer?.cancelTile(c);
+          cancelled.push(c);
+        }
+      }
+      for (const [k, c] of this.inFlightVisibleCoords.entries()) {
+        if (c.z !== targetZ) {
+          this.inFlightVisibleCoords.delete(k);
+          this.renderer?.cancelTile(c);
+          cancelled.push(c);
         }
       }
       this.tileRequestQueue = kept;
+      this.inFlightTiles = this.inFlightVisibleCoords.size;
+      if (cancelled.length > 0) {
+        this.post({ type: 'cancelTiles', epoch: this.tileEpoch, coords: cancelled });
+      }
     }
     while (
       this.inFlightTiles < WorldStudioStore.MAX_CONCURRENT_TILE_REQUESTS &&
       this.tileRequestQueue.length > 0
     ) {
-      let bestIdx = this.tileRequestQueue.length - 1;
-      let bestDist = Infinity;
-      for (let i = this.tileRequestQueue.length - 1; i >= 0; i--) {
-        const d = Math.abs(this.tileRequestQueue[i]!.z - targetZ);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
-          if (d === 0) break;
-        }
-      }
+      const bestIdx = pickBestTileIndex(
+        this.tileRequestQueue,
+        targetZ,
+        this.centerLon,
+        this.centerLat,
+      );
+      if (bestIdx < 0) break;
       const [coord] = this.tileRequestQueue.splice(bestIdx, 1);
       if (!coord) break;
-      this.queuedTileKeys.delete(`${coord.z}/${coord.x}/${coord.y}`);
-      this.inFlightTiles++;
+      const k = tileCoordKey(coord);
+      this.queuedTileKeys.delete(k);
+      this.inFlightVisibleCoords.set(k, coord);
+      this.inFlightTiles = this.inFlightVisibleCoords.size;
       this.post({
         type: 'requestTile',
         requestId: this.nextRequestId++,
         epoch: this.tileEpoch,
         coord,
+        priority: 'visible',
       });
     }
     this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
@@ -908,6 +1138,27 @@ export class WorldStudioStore {
     } else {
       this.renderer?.renderFrame(performance.now());
     }
+  }
+
+  /** Coalesces rapid parallel tile arrivals into one WebGL frame per display refresh. */
+  private scheduleTileRender(flushNow: boolean = false): void {
+    if (this.renderScheduler) {
+      this.renderScheduler();
+      return;
+    }
+    if (flushNow || typeof requestAnimationFrame !== 'function') {
+      if (this.tileRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.tileRenderRafId);
+        this.tileRenderRafId = null;
+      }
+      this.renderer?.renderFrame(performance.now());
+      return;
+    }
+    if (this.tileRenderRafId !== null) return;
+    this.tileRenderRafId = requestAnimationFrame(() => {
+      this.tileRenderRafId = null;
+      this.renderer?.renderFrame(performance.now());
+    });
   }
 
   /** Returns the reactive street-level accessibility cache keyed by settlement ID. */
@@ -1087,6 +1338,7 @@ export class WorldStudioStore {
     }
 
     if (feature.kind === 'city') {
+      this.prewarmSettlement(feature.settlementId);
       this.pendingEnterSettlementId = null;
       this.pendingFocusFeatureId = null;
       this.activeStreetSettlementId = feature.settlementId;
@@ -1266,7 +1518,7 @@ export class WorldStudioStore {
     this.incompleteRequestId = null;
     this.heldPipelineRequest = null;
     this.hitTestInFlight = false;
-    this.inFlightTiles = 0;
+    this.resetTileQueues();
     this.cityA11yInFlight.clear();
     this.errorMessage = message;
   }
@@ -1309,7 +1561,7 @@ export class WorldStudioStore {
         this.heldPipelineRequest = null;
       }
       this.hitTestInFlight = false;
-      this.inFlightTiles = 0;
+      this.resetTileQueues();
       this.cityA11yInFlight.clear();
       this.errorMessage = msg.message;
       this.maybeFinishFirstTiles();
@@ -1354,6 +1606,8 @@ export class WorldStudioStore {
       const prevBounds = this.summary ? { ...this.summary.meta.bounds } : null;
       this.isGenerating = false;
       this.summary = msg.summary;
+      this.updateOverviewTiles(msg.summary.meta.bounds);
+      this.hasStalePlaceholderTiles = false;
 
       // The world's own rotation, unless a rotation not yet applied is waiting.
       if (this.builtSettings?.rotationQuarterTurns === this.rotationQuarterTurns) {
@@ -1412,14 +1666,33 @@ export class WorldStudioStore {
 
     if (msg.type === 'tile') {
       if (msg.epoch < this.tileEpoch) return;
-      this.inFlightTiles = Math.max(0, this.inFlightTiles - 1);
+      const key = tileCoordKey(msg.payload.coord);
+      const wasVisible = this.inFlightVisibleCoords.delete(key);
+      this.inFlightPrefetchKeys.delete(key);
+      this.inFlightTiles = this.inFlightVisibleCoords.size;
+
+      const pinned = this.overviewTileKeys.has(key);
       if (this.renderer) {
-        this.renderer.uploadTile(msg.payload);
-        this.requestRender();
+        this.renderer.uploadTile(msg.payload, { pinned });
+        if (msg.priority !== 'prefetch' || wasVisible) {
+          const allVisibleSettled = this.tileRequestQueue.length === 0 && this.inFlightTiles === 0;
+          this.scheduleTileRender(allVisibleSettled && this.firstTilesTimer !== null);
+        }
       }
       this.pumpTileQueue();
       this.pendingTileCount = this.tileRequestQueue.length + this.inFlightTiles;
-      this.maybeFinishFirstTiles();
+      if (this.tileRequestQueue.length === 0 && this.inFlightTiles === 0) {
+        if (this.hasStalePlaceholderTiles && this.renderer) {
+          this.hasStalePlaceholderTiles = false;
+          this.renderer.purgeStaleTiles();
+        }
+        this.maybeFinishFirstTiles();
+        if (this.prefetchQueue.length > 0) {
+          this.pumpPrefetchQueue();
+        } else {
+          this.scheduleIdlePrefetch();
+        }
+      }
       return;
     }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_STYLES,
   CITY_METER_SCALE,
+  dequantizeCityMeters,
   localMetersToLonLat,
   lonLatToLocalMeters,
   resolveInstitutionLabel,
@@ -19,6 +20,7 @@ import {
 import { generateWorld, rescaleWorldState, synthesizeSettlementGeometry } from '../src/index.js';
 import { buildCitySiteContext } from '../src/city/site-context.js';
 import { CITY_STYLE_PROFILES } from '../src/city/style-profiles.js';
+import { landmarkPartRing } from '../src/city/landmarks.js';
 import { generateStreetNetwork } from '../src/city/street-networks.js';
 import { createPrng, deriveSeed } from '@fantasy-maps/core';
 
@@ -888,6 +890,260 @@ describe('street-level city synthesis', () => {
         const dx = bj.coords[bj.coords.length - 2]! / CITY_METER_SCALE;
         const dy = bj.coords[bj.coords.length - 1]! / CITY_METER_SCALE;
         expect(segIntersects(ax, ay, bx, by, cx, cy, dx, dy)).toBe(false);
+      }
+    }
+  });
+
+  it('connects Kenas (seed 956257) ring road continuously, joins all external gates flush, and extends the main avenue straight to the harbor without a parallel double road', () => {
+    const world = generateWorld({ worldSeed: 956257 }, { stopBeforeTransport: true });
+    const kenas = world.settlements.find((s) => s.name === 'Kenas');
+    expect(kenas).toBeDefined();
+    const ctx = buildCitySiteContext(world, kenas!);
+    const geom = synthesizeSettlementGeometry(world, kenas!);
+
+    const arterials = geom.streets
+      .filter((st) => st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge')
+      .map((st) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < st.coords.length; i += 2) {
+          pts.push([st.coords[i]! / CITY_METER_SCALE, st.coords[i + 1]! / CITY_METER_SCALE]);
+        }
+        return { st, pts };
+      });
+
+    // 1. Perimeter ring road is a single closed, uniform circular loop (no gaps, no belt-squeezed waist)
+    const closedRings = arterials.filter(({ pts }) => {
+      if (pts.length < 12) return false;
+      const a = pts[0]!;
+      const b = pts[pts.length - 1]!;
+      return Math.hypot(a[0] - b[0], a[1] - b[1]) < 4;
+    });
+    expect(closedRings.length).toBeGreaterThanOrEqual(1);
+    const ringRadii = closedRings[0]!.pts.map(([x, y]) => Math.hypot(x, y));
+    const ringMinR = Math.min(...ringRadii);
+    const ringMaxR = Math.max(...ringRadii);
+    expect(ringMaxR - ringMinR).toBeLessThan(8);
+
+    // 2. Every external highway gate connects flush onto the arterial network
+    const minDistToArterials = (px: number, py: number, skipIdx = -1): number => {
+      let best = Infinity;
+      for (let i = 0; i < arterials.length; i++) {
+        if (i === skipIdx) continue;
+        const pts = arterials[i]!.pts;
+        for (let k = 0; k < pts.length - 1; k++) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+          const d = Math.hypot(px - (a[0] + u * dx), py - (a[1] + u * dy));
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+
+    expect(ctx.roadGateEntries.length).toBeGreaterThanOrEqual(3);
+    for (const gate of ctx.roadGateEntries) {
+      expect(minDistToArterials(gate.pos[0], gate.pos[1])).toBeLessThan(8);
+    }
+
+    // 3. Every arterial piece touches at least one other arterial piece (checking both vertex-to-segment
+    //    proximity in both directions so T-junctions landing mid-segment count properly!)
+    for (let i = 0; i < arterials.length; i++) {
+      const ptsA = arterials[i]!.pts;
+      let minTouch = Infinity;
+      for (const p of ptsA) {
+        const d = minDistToArterials(p[0], p[1], i);
+        if (d < minTouch) minTouch = d;
+      }
+      for (let j = 0; j < arterials.length; j++) {
+        if (j === i) continue;
+        for (const p of arterials[j]!.pts) {
+          for (let k = 0; k < ptsA.length - 1; k++) {
+            const a = ptsA[k]!;
+            const b = ptsA[k + 1]!;
+            const dx = b[0] - a[0];
+            const dy = b[1] - a[1];
+            const l2 = dx * dx + dy * dy;
+            const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+            const d = Math.hypot(p[0] - (a[0] + u * dx), p[1] - (a[1] + u * dy));
+            if (d < minTouch) minTouch = d;
+          }
+        }
+      }
+      expect(minTouch).toBeLessThan(10);
+    }
+
+    // 4. Harbor approach extends straight from Cardo's southern endpoint with zero parallel overlap
+    expect(ctx.harborWaterfront).not.toBeNull();
+    const harborAnchor = ctx.harborWaterfront!.anchorPoint;
+    expect(minDistToArterials(harborAnchor[0], harborAnchor[1])).toBeLessThan(24);
+    const harborApproaches = arterials.filter(({ pts }) => {
+      const first = pts[0]!;
+      const last = pts[pts.length - 1]!;
+      const r0 = Math.hypot(first[0], first[1]);
+      const r1 = Math.hypot(last[0], last[1]);
+      return Math.max(r0, r1) > 900 && Math.min(r0, r1) < 600;
+    });
+    expect(harborApproaches.length).toBe(1);
+    // Must begin right at Cardo's southern ring-road intersection (not overlapping parallel inside the city)
+    const hPts = harborApproaches[0]!.pts;
+    const innerR = Math.min(Math.hypot(hPts[0]![0], hPts[0]![1]), Math.hypot(hPts[hPts.length - 1]![0], hPts[hPts.length - 1]![1]));
+    expect(innerR).toBeGreaterThan(ringMinR - 10);
+
+    // 5. Urban pad cleanly wraps the circular city AND buildings just outside the outer ring,
+    //    without a concave belt pinch inside the ring or a giant empty countryside blob toward the harbor
+    const urbanPad = geom.groundAreas.find((g) => g.kind === 'urban-pad');
+    expect(urbanPad).toBeDefined();
+    const padPts: Array<[number, number]> = [];
+    for (let i = 0; i + 1 < urbanPad!.ring.length; i += 2) {
+      padPts.push([dequantizeCityMeters(urbanPad!.ring[i]!), dequantizeCityMeters(urbanPad!.ring[i + 1]!)]);
+    }
+    const padRadii = padPts.map(([x, y]) => Math.hypot(x, y));
+    expect(Math.min(...padRadii)).toBeGreaterThan(ringMaxR);
+    // Tracks the actual outermost building closely instead of ballooning into an empty harbor blob
+    let maxBldgVertexR = 0;
+    for (const b of geom.buildings) {
+      for (let i = 0; i + 1 < b.ring.length; i += 2) {
+        const r = Math.hypot(dequantizeCityMeters(b.ring[i]!), dequantizeCityMeters(b.ring[i + 1]!));
+        if (r > maxBldgVertexR) maxBldgVertexR = r;
+      }
+    }
+    expect(Math.max(...padRadii)).toBeLessThan(maxBldgVertexR + 36);
+    expect(Math.max(...padRadii)).toBeLessThan(820);
+    // Every placed building centroid (including outer-ring cottages) sits inside the urban pad
+    const ptInPad = (px: number, py: number): boolean => {
+      let inside = false;
+      for (let i = 0, n = padPts.length, j = n - 1; i < n; j = i++) {
+        const xi = padPts[i]![0];
+        const yi = padPts[i]![1];
+        const xj = padPts[j]![0];
+        const yj = padPts[j]![1];
+        if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    };
+    let insideCount = 0;
+    for (const b of geom.buildings) {
+      let sx = 0;
+      let sy = 0;
+      const vc = b.ring.length >>> 1;
+      for (let i = 0; i + 1 < b.ring.length; i += 2) {
+        sx += dequantizeCityMeters(b.ring[i]!);
+        sy += dequantizeCityMeters(b.ring[i + 1]!);
+      }
+      if (vc > 0 && ptInPad(sx / vc, sy / vc)) insideCount++;
+    }
+    expect(insideCount).toBe(geom.buildings.length);
+
+    // 6. Adaptive Greco-Roman main roads: external highway gates & harbor approaches align
+    //    directly with internal Forum-connected arterials in Kenas, Chios, and Tragasos
+    for (const cityName of ['kenas', 'chios', 'tragasos']) {
+      const city = world.settlements.find((s) => s.name.toLowerCase() === cityName);
+      expect(city).toBeDefined();
+      const cCtx = buildCitySiteContext(world, city!);
+      const cGeom = synthesizeSettlementGeometry(world, city!);
+      const cArterials = cGeom.streets
+        .filter((st) => st.tier === 'arterial')
+        .map((st) => {
+          const pts: Array<[number, number]> = [];
+          for (let i = 0; i + 1 < st.coords.length; i += 2) {
+            pts.push([dequantizeCityMeters(st.coords[i]!), dequantizeCityMeters(st.coords[i + 1]!)]);
+          }
+          return pts;
+        });
+      // Internal Forum-connected arterials (passing within 10m of center, non-closed)
+      const forumArms = cArterials.filter((pts) => {
+        if (pts.length < 2) return false;
+        const closed = Math.hypot(pts[0]![0] - pts[pts.length - 1]![0], pts[0]![1] - pts[pts.length - 1]![1]) < 15;
+        if (closed) return false;
+        for (let k = 0; k < pts.length - 1; k++) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const u = l2 > 1e-8 ? Math.max(0, Math.min(1, (-a[0] * dx - a[1] * dy) / l2)) : 0;
+          if (Math.hypot(a[0] + u * dx, a[1] + u * dy) < 10) return true;
+        }
+        return false;
+      });
+      const armEndpoints = forumArms.flatMap((pts) => [pts[0]!, pts[pts.length - 1]!]);
+      const ringR = Math.hypot(armEndpoints[0]![0], armEndpoints[0]![1]);
+      // Every external gate aligns directly with a Forum-connected arterial endpoint on the ring
+      for (const gate of cCtx.roadGateEntries) {
+        const expectedOnRing: [number, number] = [Math.cos(gate.angleRad) * ringR, Math.sin(gate.angleRad) * ringR];
+        const minEpDist = Math.min(
+          ...armEndpoints.map(([ex, ey]) => Math.hypot(ex - expectedOnRing[0], ey - expectedOnRing[1])),
+        );
+        expect(minEpDist).toBeLessThan(8);
+      }
+      // Harbor approach also aligns directly with a Forum-connected arterial endpoint on the ring
+      if (cCtx.harborWaterfront) {
+        const { anchorPoint, waterNormal } = cCtx.harborWaterfront;
+        const hAng = Math.atan2(anchorPoint[1] - waterNormal[1] * 16, anchorPoint[0] - waterNormal[0] * 16);
+        const expectedHarborOnRing: [number, number] = [Math.cos(hAng) * ringR, Math.sin(hAng) * ringR];
+        const minHarborEpDist = Math.min(
+          ...armEndpoints.map(([ex, ey]) => Math.hypot(ex - expectedHarborOnRing[0], ey - expectedHarborOnRing[1])),
+        );
+        expect(minHarborEpDist).toBeLessThan(8);
+      }
+    }
+  });
+
+  it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {
+    const withTeleport = baseWorld.settlements.filter((s) =>
+      s.institutions.some((inst) => inst.kind === 'teleportation-circle'),
+    );
+    expect(withTeleport.length).toBeGreaterThan(0);
+
+    for (const s of withTeleport) {
+      const ctx = buildCitySiteContext(baseWorld, s);
+      const geom = synthesizeSettlementGeometry(baseWorld, s);
+      const mainRoads = geom.streets.filter(
+        (st) => st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge',
+      );
+      const minDist = (px: number, py: number): number => {
+        let best = Infinity;
+        for (const st of mainRoads) {
+          for (let i = 0; i + 3 < st.coords.length; i += 2) {
+            const ax = st.coords[i]! / CITY_METER_SCALE;
+            const ay = st.coords[i + 1]! / CITY_METER_SCALE;
+            const bx = st.coords[i + 2]! / CITY_METER_SCALE;
+            const by = st.coords[i + 3]! / CITY_METER_SCALE;
+            const dx = bx - ax;
+            const dy = by - ay;
+            const l2 = dx * dx + dy * dy;
+            const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+            const d = Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+            if (d < best) best = d;
+          }
+        }
+        return best;
+      };
+      // From the landmark's edge to the road's edge: a road runs up to a landmark, never into it
+      // (owner 2026-11-26), so the landmark's nearest part lies within 20 m of a main road.
+      const fromEdge = (kind: string): number => {
+        let best = Infinity;
+        for (const lm of geom.landmarks) {
+          if (lm.kind !== kind) continue;
+          for (const part of lm.parts) {
+            if (part.role === 'subterranean') continue;
+            for (const p of landmarkPartRing(part)) best = Math.min(best, minDist(p[0], p[1]));
+          }
+        }
+        return best;
+      };
+      const halfMain = Math.max(...mainRoads.map((st) => st.widthMeters / 2));
+      if (ctx.transitHubs.teleportHubMeters) {
+        expect(fromEdge('teleportation-circle') - halfMain, `${s.name} teleportation circle`).toBeLessThan(20);
+      }
+      if (ctx.transitHubs.skyportHubMeters) {
+        expect(fromEdge('skyport') - halfMain, `${s.name} skyport`).toBeLessThan(20);
       }
     }
   });

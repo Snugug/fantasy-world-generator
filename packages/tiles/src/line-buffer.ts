@@ -10,11 +10,32 @@ export interface LineGpuBuffers {
 const MAX_MITER_LENGTH = 2.5;
 
 export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuBuffers {
-  const verts: number[] = [];
-  const indices: number[] = [];
+  let vertCap = 256 * 10;
+  let vertLen = 0;
+  let verts = new Float32Array(vertCap);
+  let idxCap = 512;
+  let idxLen = 0;
+  let indices = new Uint32Array(idxCap);
   let vCount = 0;
 
-  for (const f of features) {
+  const ensureVerts = (needed: number): void => {
+    if (vertLen + needed <= vertCap) return;
+    while (vertCap < vertLen + needed) vertCap *= 2;
+    const next = new Float32Array(vertCap);
+    next.set(verts.subarray(0, vertLen));
+    verts = next;
+  };
+
+  const ensureIndices = (needed: number): void => {
+    if (idxLen + needed <= idxCap) return;
+    while (idxCap < idxLen + needed) idxCap *= 2;
+    const next = new Uint32Array(idxCap);
+    next.set(indices.subarray(0, idxLen));
+    indices = next;
+  };
+
+  for (let fi = 0; fi < features.length; fi++) {
+    const f = features[fi]!;
     if (f.type !== 2) continue;
     const lines = f.geometry as Array<Array<[number, number]>>;
     const fid = typeof f.id === 'number' ? f.id : Number(f.id ?? 0) || 0;
@@ -47,63 +68,89 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
     for (const { copyCode, rawPts } of drawn) {
       // Deduplicate zero-length consecutive points
       const pts: Array<[number, number]> = [];
-      for (const p of rawPts) {
-        const last = pts[pts.length - 1];
-        if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 1e-3) {
+      let lastX = 0;
+      let lastY = 0;
+      for (let pi = 0; pi < rawPts.length; pi++) {
+        const p = rawPts[pi]!;
+        if (pts.length === 0) {
           pts.push(p);
+          lastX = p[0];
+          lastY = p[1];
+        } else {
+          const dx = p[0] - lastX;
+          const dy = p[1] - lastY;
+          if (dx * dx + dy * dy > 1e-6) {
+            pts.push(p);
+            lastX = p[0];
+            lastY = p[1];
+          }
         }
       }
-      if (pts.length < 2) continue;
+      const pLen = pts.length;
+      if (pLen < 2) continue;
 
       let totalLen = 0;
       if (isTaperedRiver || isTunnel) {
-        for (let i = 1; i < pts.length; i++) {
-          totalLen += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]);
+        for (let i = 1; i < pLen; i++) {
+          const dx = pts[i]![0] - pts[i - 1]![0];
+          const dy = pts[i]![1] - pts[i - 1]![1];
+          totalLen += Math.sqrt(dx * dx + dy * dy);
         }
       }
 
       let distAlong = 0;
       const startV = vCount;
+      ensureVerts(pLen * 20);
 
-      for (let i = 0; i < pts.length; i++) {
+      for (let i = 0; i < pLen; i++) {
         const curr = pts[i]!;
+        const cx = curr[0];
+        const cy = curr[1];
+        let hasPrev = false;
+        let dpX = 0;
+        let dpY = 0;
+        let hasNext = false;
+        let dnX = 0;
+        let dnY = 0;
+
         if (i > 0) {
           const prev = pts[i - 1]!;
-          distAlong += Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+          const dx = cx - prev[0];
+          const dy = cy - prev[1];
+          const l = Math.sqrt(dx * dx + dy * dy);
+          distAlong += l;
+          const invL = l > 0 ? 1 / l : 1;
+          dpX = dx * invL;
+          dpY = dy * invL;
+          hasPrev = true;
         }
-
-        let dirPrev: [number, number] | null = null;
-        let dirNext: [number, number] | null = null;
-
-        if (i > 0) {
-          const dx = curr[0] - pts[i - 1]![0];
-          const dy = curr[1] - pts[i - 1]![1];
-          const l = Math.hypot(dx, dy) || 1;
-          dirPrev = [dx / l, dy / l];
-        }
-        if (i < pts.length - 1) {
-          const dx = pts[i + 1]![0] - curr[0];
-          const dy = pts[i + 1]![1] - curr[1];
-          const l = Math.hypot(dx, dy) || 1;
-          dirNext = [dx / l, dy / l];
+        if (i < pLen - 1) {
+          const next = pts[i + 1]!;
+          const dx = next[0] - cx;
+          const dy = next[1] - cy;
+          const l = Math.sqrt(dx * dx + dy * dy);
+          const invL = l > 0 ? 1 / l : 1;
+          dnX = dx * invL;
+          dnY = dy * invL;
+          hasNext = true;
         }
 
         let ex = 0;
         let ey = 0;
-        if (!dirPrev && dirNext) {
-          ex = -dirNext[1];
-          ey = dirNext[0];
-        } else if (dirPrev && !dirNext) {
-          ex = -dirPrev[1];
-          ey = dirPrev[0];
-        } else if (dirPrev && dirNext) {
-          const n1x = -dirPrev[1],
-            n1y = dirPrev[0];
-          const n2x = -dirNext[1],
-            n2y = dirNext[0];
+        if (!hasPrev && hasNext) {
+          ex = -dnY;
+          ey = dnX;
+        } else if (hasPrev && !hasNext) {
+          ex = -dpY;
+          ey = dpX;
+        } else if (hasPrev && hasNext) {
+          const n1x = -dpY;
+          const n1y = dpX;
+          const n2x = -dnY;
+          const n2y = dnX;
           let mx = n1x + n2x;
           let my = n1y + n2y;
-          const mLen = Math.hypot(mx, my);
+          const mLen = Math.sqrt(mx * mx + my * my);
           if (mLen < 1e-4) {
             ex = n1x;
             ey = n1y;
@@ -131,21 +178,46 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         }
 
         // Emit left (-1) and right (+1) extruded vertices
-        verts.push(curr[0], curr[1], -ex, -ey, distAlong, -1, fid, cat, vertexScalarA, vertexScalarB);
-        verts.push(curr[0], curr[1], ex, ey, distAlong, 1, fid, cat, vertexScalarA, vertexScalarB);
+        verts[vertLen++] = cx;
+        verts[vertLen++] = cy;
+        verts[vertLen++] = -ex;
+        verts[vertLen++] = -ey;
+        verts[vertLen++] = distAlong;
+        verts[vertLen++] = -1;
+        verts[vertLen++] = fid;
+        verts[vertLen++] = cat;
+        verts[vertLen++] = vertexScalarA;
+        verts[vertLen++] = vertexScalarB;
+
+        verts[vertLen++] = cx;
+        verts[vertLen++] = cy;
+        verts[vertLen++] = ex;
+        verts[vertLen++] = ey;
+        verts[vertLen++] = distAlong;
+        verts[vertLen++] = 1;
+        verts[vertLen++] = fid;
+        verts[vertLen++] = cat;
+        verts[vertLen++] = vertexScalarA;
+        verts[vertLen++] = vertexScalarB;
         vCount += 2;
       }
 
-      const segCount = pts.length - 1;
+      const segCount = pLen - 1;
+      ensureIndices(segCount * 6);
       for (let s = 0; s < segCount; s++) {
         const b = startV + s * 2;
-        indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        indices[idxLen++] = b;
+        indices[idxLen++] = b + 1;
+        indices[idxLen++] = b + 2;
+        indices[idxLen++] = b + 1;
+        indices[idxLen++] = b + 3;
+        indices[idxLen++] = b + 2;
       }
     }
   }
 
   return {
-    vertices: Float32Array.from(verts),
-    indices: Uint32Array.from(indices),
+    vertices: vertLen === 0 ? new Float32Array(0) : verts.slice(0, vertLen),
+    indices: idxLen === 0 ? new Uint32Array(0) : indices.slice(0, idxLen),
   };
 }

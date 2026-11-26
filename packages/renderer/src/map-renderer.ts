@@ -1,4 +1,4 @@
-import type { TileCoord } from '@fantasy-maps/core';
+import type { GeoBounds, TileCoord } from '@fantasy-maps/core';
 import { ViewportCamera } from './camera.js';
 import {
   getDefaultShadersForPrimitive,
@@ -57,8 +57,9 @@ export class MapRenderer {
   private style: MapStyleSpec;
   private layerPrograms = new Map<string, WebGLProgram>();
   private postPrograms = new Map<string, WebGLProgram>();
+  private uniformLocCache = new WeakMap<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private tileCache: TileGpuCache<GpuTileEntry>;
-  private rawTileRetention = new Map<string, TileUploadData>();
+  private rawTileRetention = new Map<string, { tile: TileUploadData; pinned: boolean }>();
   private lastAtlas: GlyphAtlasUpload | null = null;
   private glyphAtlasTex: WebGLTexture | null = null;
   private unitQuadVao: WebGLVertexArrayObject | null = null;
@@ -99,7 +100,10 @@ export class MapRenderer {
       heightPx: canvas.clientHeight || canvas.height || 600,
     });
 
-    this.tileCache = new TileGpuCache<GpuTileEntry>(256, (_k, entry) => this.disposeGpuTile(entry));
+    this.tileCache = new TileGpuCache<GpuTileEntry>(384, (k, entry) => {
+      this.rawTileRetention.delete(k);
+      this.disposeGpuTile(entry);
+    });
     this.initSharedGpuResources();
     const diags = this.compileActiveStyle();
     options.onShaderDiagnostics?.(diags);
@@ -110,6 +114,8 @@ export class MapRenderer {
       this.htmlOverlayPass?.onContextLost();
     };
     this.onContextRestored = () => {
+      const retained = [...this.rawTileRetention.values()];
+      this.rawTileRetention.clear();
       this.tileCache.clear();
       this.layerPrograms.clear();
       this.postPrograms.clear();
@@ -133,8 +139,8 @@ export class MapRenderer {
       const restoredDiags = this.compileActiveStyle();
       this.options.onShaderDiagnostics?.(restoredDiags);
       if (this.lastAtlas) this.uploadGlyphAtlas(this.lastAtlas);
-      for (const raw of [...this.rawTileRetention.values()]) {
-        this.uploadTile(raw);
+      for (const { tile, pinned } of retained) {
+        this.uploadTile(tile, { pinned });
       }
     };
     canvas.addEventListener('webglcontextlost', this.onContextLost);
@@ -210,6 +216,57 @@ export class MapRenderer {
     this.planetRadiusMeters = Math.max(100_000, radiusMeters);
   }
 
+  private getUniformLocationCached(
+    prog: WebGLProgram,
+    name: string,
+  ): WebGLUniformLocation | null {
+    let map = this.uniformLocCache.get(prog);
+    if (!map) {
+      map = new Map();
+      this.uniformLocCache.set(prog, map);
+    }
+    if (map.has(name)) return map.get(name)!;
+    const loc = this.gl.getUniformLocation(prog, name);
+    map.set(name, loc);
+    return loc;
+  }
+
+  hasFreshTile(coord: TileCoord): boolean {
+    return this.tileCache.hasFresh(coord);
+  }
+
+  pinTile(coord: TileCoord): void {
+    this.tileCache.pin(coord);
+    const k = tileKey(coord);
+    const rec = this.rawTileRetention.get(k);
+    if (rec) rec.pinned = true;
+  }
+
+  /**
+   * Marks all cached tiles stale so they remain visible as seamless placeholders while
+   * fresh tiles are requested and swapped in (eliminates black flashes on world updates).
+   */
+  invalidateTilesKeepVisuals(): void {
+    this.pendingTiles.clear();
+    this.tileCache.markAllStale();
+  }
+
+  /**
+   * Marks only cached tiles intersecting `bounds` stale (ready for regional user edits).
+   */
+  invalidateRegionKeepVisuals(bounds: GeoBounds): TileCoord[] {
+    const affected = this.tileCache.markRegionStale(bounds);
+    for (const c of affected) {
+      this.pendingTiles.delete(tileKey(c));
+    }
+    return affected;
+  }
+
+  /** Releases any stale placeholder tiles that were not replaced. */
+  purgeStaleTiles(): void {
+    this.tileCache.purgeStale();
+  }
+
   cancelTile(coord: TileCoord): void {
     this.pendingTiles.delete(tileKey(coord));
   }
@@ -262,13 +319,17 @@ export class MapRenderer {
     this.glyphAtlasTex = tex;
   }
 
-  uploadTile(tile: TileUploadData): void {
+  uploadTile(tile: TileUploadData, options?: { pinned?: boolean }): void {
     const key = tileKey(tile.coord);
+    const pinned = options?.pinned ?? this.tileCache.isPinned(tile.coord);
     this.pendingTiles.delete(key);
-    this.rawTileRetention.set(key, tile);
-    if (this.rawTileRetention.size > 128) {
-      const firstKey = this.rawTileRetention.keys().next().value as string;
-      this.rawTileRetention.delete(firstKey);
+    this.rawTileRetention.set(key, { tile, pinned });
+    if (this.rawTileRetention.size > 192) {
+      for (const [k, rec] of this.rawTileRetention) {
+        if (this.rawTileRetention.size <= 192) break;
+        if (rec.pinned) continue;
+        this.rawTileRetention.delete(k);
+      }
     }
     if (this.contextLost) return;
 
@@ -347,7 +408,7 @@ export class MapRenderer {
       40,
     );
 
-    this.tileCache.set(tile.coord, { terrainTex, polygons, lines, symbols });
+    this.tileCache.set(tile.coord, { terrainTex, polygons, lines, symbols }, { pinned });
   }
 
   private ensureMrtFramebuffer(width: number, height: number): void {
@@ -453,7 +514,7 @@ export class MapRenderer {
     if (!map) return;
     const { gl } = this;
     for (const [name, val] of Object.entries(map)) {
-      const loc = gl.getUniformLocation(prog, name);
+      const loc = this.getUniformLocationCached(prog, name);
       if (!loc) continue;
       if (typeof val === 'number') gl.uniform1f(loc, val);
       else if (val.length === 2) gl.uniform2f(loc, val[0]!, val[1]!);
@@ -470,38 +531,72 @@ export class MapRenderer {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
     const visibleCoords = this.camera.visibleTiles(20);
-    const resolvedSlots: Array<{ slotCoord: TileCoord; dataCoord: TileCoord; gpu: GpuTileEntry }> = [];
-    const resolvedSymbols: Array<{ coord: TileCoord; gpu: GpuTileEntry }> = [];
-    const fallbackSymbolSlots: Array<{ slotCoord: TileCoord; dataCoord: TileCoord; gpu: GpuTileEntry }> = [];
+
+    interface PreparedSlot {
+      slotCoord: TileCoord;
+      dataCoord: TileCoord;
+      gpu: GpuTileEntry;
+      sx: number;
+      sy: number;
+      sw: number;
+      sh: number;
+      mat: Float32Array;
+    }
+    interface PreparedSymbolTile {
+      coord: TileCoord;
+      gpu: GpuTileEntry;
+      mat: Float32Array;
+    }
+
+    const resolvedSlots: PreparedSlot[] = [];
+    const resolvedSymbols: PreparedSymbolTile[] = [];
+    const fallbackSymbolSlots: PreparedSlot[] = [];
     const seenSymbolKeys = new Set<string>();
+    const matrixByDataKey = new Map<string, Float32Array>();
+
+    const getTileMat = (c: TileCoord): Float32Array => {
+      const k = tileKey(c);
+      let m = matrixByDataKey.get(k);
+      if (!m) {
+        m = this.camera.computeTileMatrix(c, 4096);
+        matrixByDataKey.set(k, m);
+      }
+      return m;
+    };
 
     for (const coord of visibleCoords) {
-      if (!this.tileCache.has(coord)) {
+      if (!this.tileCache.hasFresh(coord)) {
         const k = tileKey(coord);
         if (!this.pendingTiles.has(k)) {
           this.pendingTiles.add(k);
           this.options.onRequestTile?.(coord);
         }
       }
-      const resolved = this.tileCache.getOrAncestorFallback(coord);
-      if (resolved) {
-        resolvedSlots.push({
-          slotCoord: coord,
-          dataCoord: resolved.coord,
-          gpu: resolved.entry,
-        });
-        if (resolved.coord.z === coord.z) {
-          const rk = tileKey(resolved.coord);
+      const coverage = this.tileCache.resolveCoverage(coord, 3);
+      for (let ci = 0; ci < coverage.length; ci++) {
+        const slot = coverage[ci]!;
+        const [sx, sy, sw, sh] = this.camera.computeTileScissorRect(slot.slotCoord, width, height);
+        if (sw <= 0 || sh <= 0) continue;
+        const mat = getTileMat(slot.dataCoord);
+        const prepared: PreparedSlot = {
+          slotCoord: slot.slotCoord,
+          dataCoord: slot.dataCoord,
+          gpu: slot.entry,
+          sx,
+          sy,
+          sw,
+          sh,
+          mat,
+        };
+        resolvedSlots.push(prepared);
+        if (slot.isExact) {
+          const rk = tileKey(slot.dataCoord);
           if (!seenSymbolKeys.has(rk)) {
             seenSymbolKeys.add(rk);
-            resolvedSymbols.push({ coord: resolved.coord, gpu: resolved.entry });
+            resolvedSymbols.push({ coord: slot.dataCoord, gpu: slot.entry, mat });
           }
         } else {
-          fallbackSymbolSlots.push({
-            slotCoord: coord,
-            dataCoord: resolved.coord,
-            gpu: resolved.entry,
-          });
+          fallbackSymbolSlots.push(prepared);
         }
       }
     }
@@ -530,6 +625,7 @@ export class MapRenderer {
     const cosLat = Math.max(0.15, Math.cos((this.camera.centerLat * Math.PI) / 180));
     const pxPerMeter =
       (512 * 2 ** this.camera.zoom) / (2 * Math.PI * this.planetRadiusMeters * cosLat);
+    const scissorCap = gl.SCISSOR_TEST ?? 0x0c11;
 
     for (const layer of this.style.layers) {
       if (layer.visible === false) continue;
@@ -538,67 +634,137 @@ export class MapRenderer {
 
       const prog = this.layerPrograms.get(layer.id);
       if (!prog) continue;
+
+      // Skip binding program & uniforms when no visible tile has geometry for this layer
+      if (layer.primitive === 'symbol') {
+        if (!this.glyphAtlasTex) continue;
+        let hasAny = false;
+        for (let i = 0; i < resolvedSymbols.length; i++) {
+          if (resolvedSymbols[i]!.gpu.symbols.has(layer.source)) {
+            hasAny = true;
+            break;
+          }
+        }
+        if (!hasAny) {
+          for (let i = 0; i < fallbackSymbolSlots.length; i++) {
+            if (fallbackSymbolSlots[i]!.gpu.symbols.has(layer.source)) {
+              hasAny = true;
+              break;
+            }
+          }
+        }
+        if (!hasAny) continue;
+      } else if (layer.primitive === 'terrain-field') {
+        if (resolvedSlots.length === 0) continue;
+      } else {
+        let hasAny = false;
+        const isPoly = layer.primitive === 'polygon';
+        for (let i = 0; i < resolvedSlots.length; i++) {
+          const dict = isPoly ? resolvedSlots[i]!.gpu.polygons : resolvedSlots[i]!.gpu.lines;
+          if (dict.has(layer.source)) {
+            hasAny = true;
+            break;
+          }
+        }
+        if (!hasAny) continue;
+      }
+
       this.applyStencilMode(layer.stencilMode);
       gl.useProgram(prog);
-      gl.uniform1f(gl.getUniformLocation(prog, 'u_zoom'), this.camera.zoom);
+      gl.uniform1f(this.getUniformLocationCached(prog, 'u_zoom'), this.camera.zoom);
       gl.uniform2f(
-        gl.getUniformLocation(prog, 'u_viewportSize'),
+        this.getUniformLocationCached(prog, 'u_viewportSize'),
         this.camera.widthPx,
         this.camera.heightPx,
       );
-      gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelRatio'), dpr);
-      gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
-      gl.uniform1f(gl.getUniformLocation(prog, 'u_layerOpacity'), layer.opacity ?? 1.0);
-      gl.uniform1f(gl.getUniformLocation(prog, 'u_pxPerMeter'), pxPerMeter);
+      gl.uniform1f(this.getUniformLocationCached(prog, 'u_pixelRatio'), dpr);
+      gl.uniform1f(this.getUniformLocationCached(prog, 'u_time'), nowMs * 0.001);
+      gl.uniform1f(this.getUniformLocationCached(prog, 'u_layerOpacity'), layer.opacity ?? 1.0);
+      gl.uniform1f(this.getUniformLocationCached(prog, 'u_pxPerMeter'), pxPerMeter);
       this.applyUniformMap(prog, this.style.globals);
       this.applyUniformMap(prog, layer.uniforms);
 
-      const scissorCap = gl.SCISSOR_TEST ?? 0x0c11;
+      const uTileMatrixLoc = this.getUniformLocationCached(prog, 'u_tileMatrix');
+      const uTileCoordLoc = this.getUniformLocationCached(prog, 'u_tileCoord');
+
       if (layer.primitive === 'symbol') {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.glyphAtlasTex);
+        gl.uniform1i(this.getUniformLocationCached(prog, 'u_glyphAtlasTex'), 0);
+
         gl.disable?.(scissorCap);
-        for (const { coord, gpu } of resolvedSymbols) {
-          const mat = this.camera.computeTileMatrix(coord, 4096);
-          gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
-          gl.uniform3f(gl.getUniformLocation(prog, 'u_tileCoord'), coord.z, coord.x, coord.y);
-          this.drawLayerForTile(prog, layer, gpu);
+        for (let i = 0; i < resolvedSymbols.length; i++) {
+          const { coord, gpu, mat } = resolvedSymbols[i]!;
+          const mesh = gpu.symbols.get(layer.source);
+          if (!mesh) continue;
+          gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
+          gl.uniform3f(uTileCoordLoc, coord.z, coord.x, coord.y);
+          gl.bindVertexArray(mesh.vao);
+          gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+          gl.bindVertexArray(null);
         }
         if (fallbackSymbolSlots.length > 0) {
           gl.enable?.(scissorCap);
-          for (const { slotCoord, dataCoord, gpu } of fallbackSymbolSlots) {
-            const [sx, sy, sw, sh] = this.camera.computeTileScissorRect(slotCoord, width, height);
-            if (sw <= 0 || sh <= 0) continue;
+          for (let i = 0; i < fallbackSymbolSlots.length; i++) {
+            const { dataCoord, gpu, sx, sy, sw, sh, mat } = fallbackSymbolSlots[i]!;
+            const mesh = gpu.symbols.get(layer.source);
+            if (!mesh) continue;
             gl.scissor?.(sx, sy, sw, sh);
-            const mat = this.camera.computeTileMatrix(dataCoord, 4096);
-            gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
-            gl.uniform3f(
-              gl.getUniformLocation(prog, 'u_tileCoord'),
-              dataCoord.z,
-              dataCoord.x,
-              dataCoord.y,
-            );
-            this.drawLayerForTile(prog, layer, gpu);
+            gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
+            gl.uniform3f(uTileCoordLoc, dataCoord.z, dataCoord.x, dataCoord.y);
+            gl.bindVertexArray(mesh.vao);
+            gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+            gl.bindVertexArray(null);
           }
         }
-      } else {
+      } else if (layer.primitive === 'terrain-field') {
+        const uTerrainLoc = this.getUniformLocationCached(prog, 'u_terrainTex');
+        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform1i(uTerrainLoc, 0);
         gl.enable?.(scissorCap);
-        for (const { slotCoord, dataCoord, gpu } of resolvedSlots) {
-          const [sx, sy, sw, sh] = this.camera.computeTileScissorRect(slotCoord, width, height);
-          if (sw <= 0 || sh <= 0) continue;
+        gl.bindVertexArray(this.unitQuadVao);
+        for (let i = 0; i < resolvedSlots.length; i++) {
+          const { dataCoord, gpu, sx, sy, sw, sh, mat } = resolvedSlots[i]!;
           gl.scissor?.(sx, sy, sw, sh);
-          const mat = this.camera.computeTileMatrix(dataCoord, 4096);
-          gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_tileMatrix'), false, mat);
-          gl.uniform3f(
-            gl.getUniformLocation(prog, 'u_tileCoord'),
-            dataCoord.z,
-            dataCoord.x,
-            dataCoord.y,
-          );
-          this.drawLayerForTile(prog, layer, gpu);
+          gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
+          gl.uniform3f(uTileCoordLoc, dataCoord.z, dataCoord.x, dataCoord.y);
+          gl.bindTexture(gl.TEXTURE_2D, gpu.terrainTex);
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+        gl.bindVertexArray(null);
+      } else {
+        const isPoly = layer.primitive === 'polygon';
+        const roadPassLoc = !isPoly ? this.getUniformLocationCached(prog, 'u_roadPass') : null;
+        const multiPassRoads =
+          !isPoly && roadPassLoc !== null && (layer.id === 'city-streets' || layer.id === 'routes');
+        const roadPasses =
+          layer.id === 'city-streets' ? [1.0, 2.0, 3.0] : layer.id === 'routes' ? [1.0, 2.0] : null;
+        if (!multiPassRoads && roadPassLoc !== null) {
+          gl.uniform1f(roadPassLoc, 0.0);
+        }
+        gl.enable?.(scissorCap);
+        for (let i = 0; i < resolvedSlots.length; i++) {
+          const { dataCoord, gpu, sx, sy, sw, sh, mat } = resolvedSlots[i]!;
+          const mesh = (isPoly ? gpu.polygons : gpu.lines).get(layer.source);
+          if (!mesh) continue;
+          gl.scissor?.(sx, sy, sw, sh);
+          gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
+          gl.uniform3f(uTileCoordLoc, dataCoord.z, dataCoord.x, dataCoord.y);
+          gl.bindVertexArray(mesh.vao);
+          if (multiPassRoads && roadPasses) {
+            for (let pi = 0; pi < roadPasses.length; pi++) {
+              gl.uniform1f(roadPassLoc, roadPasses[pi]!);
+              gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+            }
+          } else {
+            gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+          }
+          gl.bindVertexArray(null);
         }
       }
     }
 
-    gl.disable?.(gl.SCISSOR_TEST ?? 0x0c11);
+    gl.disable?.(scissorCap);
     gl.disable?.(gl.STENCIL_TEST ?? 0x0b90);
 
     if (activePostPasses.length > 0) {
@@ -619,19 +785,19 @@ export class MapRenderer {
 
         gl.viewport(0, 0, width, height);
         gl.useProgram(prog);
-        gl.uniform2f(gl.getUniformLocation(prog, 'u_viewportSize'), width, height);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelRatio'), dpr);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_zoom'), this.camera.zoom);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_time'), nowMs * 0.001);
+        gl.uniform2f(this.getUniformLocationCached(prog, 'u_viewportSize'), width, height);
+        gl.uniform1f(this.getUniformLocationCached(prog, 'u_pixelRatio'), dpr);
+        gl.uniform1f(this.getUniformLocationCached(prog, 'u_zoom'), this.camera.zoom);
+        gl.uniform1f(this.getUniformLocationCached(prog, 'u_time'), nowMs * 0.001);
         this.applyUniformMap(prog, pass.uniforms);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, inputColorTex);
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_sceneColorTex'), 0);
+        gl.uniform1i(this.getUniformLocationCached(prog, 'u_sceneColorTex'), 0);
 
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, this.mrtAuxTex);
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_sceneAuxTex'), 1);
+        gl.uniform1i(this.getUniformLocationCached(prog, 'u_sceneAuxTex'), 1);
 
         gl.bindVertexArray(this.unitQuadVao);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -650,38 +816,6 @@ export class MapRenderer {
         this.camera.heightPx,
       );
     }
-  }
-
-  private drawLayerForTile(prog: WebGLProgram, layer: StyleLayerSpec, gpu: GpuTileEntry): void {
-    const { gl } = this;
-    if (layer.primitive === 'terrain-field') {
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, gpu.terrainTex);
-      gl.uniform1i(gl.getUniformLocation(prog, 'u_terrainTex'), 0);
-      gl.bindVertexArray(this.unitQuadVao);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-      gl.bindVertexArray(null);
-      return;
-    }
-
-    if (layer.primitive === 'symbol') {
-      if (!this.glyphAtlasTex) return;
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.glyphAtlasTex);
-      gl.uniform1i(gl.getUniformLocation(prog, 'u_glyphAtlasTex'), 0);
-    }
-
-    const map =
-      layer.primitive === 'polygon'
-        ? gpu.polygons
-        : layer.primitive === 'line'
-          ? gpu.lines
-          : gpu.symbols;
-    const mesh = map.get(layer.source);
-    if (!mesh) return;
-    gl.bindVertexArray(mesh.vao);
-    gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
-    gl.bindVertexArray(null);
   }
 
   private disposeGpuTile(entry: GpuTileEntry): void {

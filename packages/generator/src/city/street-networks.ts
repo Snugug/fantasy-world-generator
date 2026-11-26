@@ -1,5 +1,6 @@
 import {
   encodeMeterPolyline,
+  type CityLandmarkFeature,
   type CityRailCrossing,
   type CityStreetSegment,
   type CityStreetTier,
@@ -13,7 +14,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
-import { LANDMARK_STREET_MARGIN_M, railStationBuilding, transitPrecinctRadiusM } from './landmarks.js';
+import { LANDMARK_STREET_MARGIN_M, landmarkPartRing, railStationBuilding, transitPrecinctRadiusM } from './landmarks.js';
 import { onStationFootprint, onStationPlatform, onStationStreetBlock, segmentNearStation, STATION_TRACK_DRAW_WIDTH_M } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 
@@ -44,6 +45,8 @@ export interface StreetNetworkResult {
   rawLines: RawStreetLine[];
   gatePoints: Array<{ pos: Pt; angleRad: number }>;
   railAnchor: RailStationAnchor | null;
+  /** Connects placed key institutions (transit hubs & major/monumental landmarks) to the main paved road network. */
+  connectKeyLandmarks?: (landmarks: ReadonlyArray<CityLandmarkFeature>) => void;
 }
 
 function angularDist(a: number, b: number): number {
@@ -228,7 +231,8 @@ export function generateStreetNetwork(
       return pointInPoly(x, y, ctx.dryEnvelope);
     };
 
-    if (!checkWater && !clipToCity && !checkRail) {
+    const hasWaterHazard = checkWater && (ctx.hasOceanOrLakeWater || ctx.localRiverRuns.length > 0);
+    if (!hasWaterHazard && !clipToCity && !checkRail) {
       rawLines.push({ tier, pts, widthM });
       return;
     }
@@ -416,9 +420,10 @@ export function generateStreetNetwork(
       const bothInInnerDry =
         segWaterFree &&
         segRailFree &&
-        dryInnerRSq > 0 &&
-        (a[0] - cx) * (a[0] - cx) + (a[1] - cy) * (a[1] - cy) <= dryInnerRSq &&
-        (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy) <= dryInnerRSq;
+        (!clipToCity ||
+          (dryInnerRSq > 0 &&
+            (a[0] - cx) * (a[0] - cx) + (a[1] - cy) * (a[1] - cy) <= dryInnerRSq &&
+            (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy) <= dryInnerRSq));
 
       const stepDist = bothInInnerDry
         ? Math.max(len, 1)
@@ -556,6 +561,50 @@ export function generateStreetNetwork(
     }
   };
 
+  // Exact ray-polygon distance from `center` to a polygon along `angle`.
+  const rayPolyRadiusAtAngle = (poly: ReadonlyArray<Pt>, angle: number): number => {
+    if (poly.length < 3) return baseRadiusM;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    let bestT = Infinity;
+    for (let i = 0, n = poly.length, j = n - 1; i < n; j = i++) {
+      const a = poly[j]!;
+      const b = poly[i]!;
+      const ex = b[0] - a[0];
+      const ey = b[1] - a[1];
+      const denom = dx * ey - dy * ex;
+      if (Math.abs(denom) < 1e-9) continue;
+      const rx = a[0] - cx;
+      const ry = a[1] - cy;
+      const t = (rx * ey - ry * ex) / denom;
+      const u = (rx * dy - ry * dx) / denom;
+      if (t > 1e-4 && u >= -1e-6 && u <= 1 + 1e-6 && t < bestT) {
+        bestT = t;
+      }
+    }
+    return Number.isFinite(bestT) ? bestT : baseRadiusM;
+  };
+
+  // Compute the true unstretched urban core radius from `ctx.envelope` (ignoring harbor tail
+  // stretching, which inflates mean `baseRadiusM` on ports like Kenas while leaving N/W/E smaller).
+  // Using a uniform circular radius keeps geometric ring boulevards clean, unpinched circles on
+  // dry land while still clipping naturally at genuine ocean/lake shorelines.
+  const coreOuterRingR = (() => {
+    const env = ctx.envelope;
+    if (env.length < 3) return outerRingR;
+    const samples: number[] = new Array(env.length);
+    for (let i = 0; i < env.length; i++) {
+      const p = env[i]!;
+      samples[i] = Math.hypot(p[0] - cx, p[1] - cy);
+    }
+    samples.sort((a, b) => a - b);
+    const p25 = samples[Math.floor(samples.length * 0.25)] ?? baseRadiusM;
+    const minEnv = samples[0] ?? p25;
+    // Stay cleanly inside the unstretched town envelope without ever shrinking below innerRingR
+    const capped = Math.min(outerRingR, p25 * 0.88, minEnv * 0.96);
+    return Math.max(innerRingR + 24, capped);
+  })();
+
   const addArcRing = (
     radius: number,
     segs: number,
@@ -563,13 +612,17 @@ export function generateStreetNetwork(
     w: number,
     wobble = 0,
   ): void => {
+    // Scale radii proportionally when harbor-lobe stretching inflated outerRingR above coreOuterRingR
+    const effRadius = outerRingR > 1 ? radius * Math.min(1, coreOuterRingR / outerRingR) : radius;
     const pts: Pt[] = [];
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
-      const rr = radius * (1 + (wobble > 0 ? Math.sin(a * 3 + radius * 0.02) * wobble : 0));
+      const rr = effRadius * (1 + (wobble > 0 ? Math.sin(a * 3 + effRadius * 0.02) * wobble : 0));
       pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
     }
-    addLine(tier, pts, w, true, true);
+    // Use clipToCity=false so dry land never tears holes in a circular ring road, while
+    // checkDry=true still clips cleanly at genuine ocean/lake shorelines and bridges rivers.
+    addLine(tier, pts, w, true, false);
   };
 
   const addArcSegment = (
@@ -582,13 +635,14 @@ export function generateStreetNetwork(
     let diff = a1 - a0;
     while (diff < 0) diff += Math.PI * 2;
     if (diff < 0.08 || diff > Math.PI * 1.5) return;
-    const steps = Math.max(2, Math.ceil((diff * radius) / 60));
+    const effRadius = outerRingR > 1 ? radius * Math.min(1, coreOuterRingR / outerRingR) : radius;
+    const steps = Math.max(2, Math.ceil((diff * effRadius) / 60));
     const pts: Pt[] = [];
     for (let s = 0; s <= steps; s++) {
       const a = a0 + (diff * s) / steps;
-      pts.push([cx + Math.cos(a) * radius, cy + Math.sin(a) * radius]);
+      pts.push([cx + Math.cos(a) * effRadius, cy + Math.sin(a) * effRadius]);
     }
-    addLine(tier, pts, w, true, true);
+    addLine(tier, pts, w, true, false);
   };
 
   const pattern = styleSpec.streetPattern;
@@ -602,99 +656,434 @@ export function generateStreetNetwork(
   };
   const isOrthoGrid = pattern === 'orthogonal-grid' || pattern === 'cardinal-ward-grid';
   const isRectGrid = isOrthoGrid && profile.wallShape === 'rect';
-  const rectHalfW = baseRadiusM * 0.72;
-  const rectHalfH = baseRadiusM * 0.64;
+  const fitRectExtent = (desired: number, axisAngle: number): number => {
+    const dPos = rayPolyRadiusAtAngle(ctx.envelope, axisAngle) - 16;
+    const dNeg = rayPolyRadiusAtAngle(ctx.envelope, axisAngle + Math.PI) - 16;
+    // Also respect coreOuterRingR so harbor-lobe stretching never inflates a rectangular grid
+    // past the unstretched dry town core.
+    return Math.max(innerRingR + 24, Math.min(desired, coreOuterRingR * 0.92, dPos, dNeg));
+  };
+  const rectHalfW = isRectGrid ? fitRectExtent(baseRadiusM * 0.72, primaryAxisRad) : baseRadiusM * 0.72;
+  const rectHalfH = isRectGrid ? fitRectExtent(baseRadiusM * 0.64, primaryAxisRad + Math.PI * 0.5) : baseRadiusM * 0.64;
   const coreSpan = Math.min(baseRadiusM, scaleBand === 'metropolis' ? 680 : scaleBand === 'city' ? 540 : 420);
 
-  // Connect any distinct physical transit hub cleanly onto the city's street hierarchy (zero center singularity,
-  // zero diagonal slashes, zero floating disconnected stubs, and zero duplicate parallel arterials!)
-  const connectHubToInnerRing = (
+  const isMainRoadTier = (tier: CityStreetTier): boolean =>
+    tier === 'arterial' || tier === 'causeway' || tier === 'bridge';
+
+  const segmentCrossesOceanOrLake = (a: Pt, b: Pt): boolean => {
+    if (!ctx.hasOceanOrLakeWater) return false;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const steps = Math.max(2, Math.min(18, Math.ceil(len / 28)));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      if (ctx.isInOceanOrLake(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) return true;
+    }
+    return false;
+  };
+
+  const segmentCrossesRiver = (a: Pt, b: Pt): boolean => {
+    if (ctx.localRiverRuns.length === 0) return false;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const steps = Math.max(2, Math.min(14, Math.ceil(len / 32)));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      if (ctx.isInRiver(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.5)) return true;
+    }
+    return false;
+  };
+
+  let emittedBridgeCount = 0;
+  const flushNewBridges = (): void => {
+    while (emittedBridgeCount < emittedBridges.length) {
+      const br = emittedBridges[emittedBridgeCount++]!;
+      rawLines.push({ tier: 'bridge', pts: br.pts, widthM: br.widthM });
+    }
+  };
+
+  let cachedMainCompRawLen = -1;
+  let cachedMainCompBridgeLen = -1;
+  let cachedMainCompResult: {
+    indices: number[];
+    components: number[][];
+    primaryComponent: number[];
+  } | null = null;
+
+  /**
+   * Computes connected components of all actually-emitted main paved roads (arterial, causeway,
+   * and bridge) so every hub, gate, and major institution joins the true primary arterial network.
+   * Cached by `(rawLines.length, emittedBridges.length)` to avoid repeated O(N^2) work.
+   */
+  const computeMainRoadComponents = (): {
+    indices: number[];
+    components: number[][];
+    primaryComponent: number[];
+  } => {
+    flushNewBridges();
+    if (
+      cachedMainCompResult &&
+      cachedMainCompRawLen === rawLines.length &&
+      cachedMainCompBridgeLen === emittedBridges.length
+    ) {
+      return cachedMainCompResult;
+    }
+    const indices: number[] = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      if (isMainRoadTier(rawLines[i]!.tier) && rawLines[i]!.pts.length >= 2) {
+        indices.push(i);
+      }
+    }
+    const n = indices.length;
+    if (n === 0) return { indices: [], components: [], primaryComponent: [] };
+
+    const bboxes: Array<[number, number, number, number]> = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const pts = rawLines[indices[i]!]!.pts;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let k = 0; k < pts.length; k++) {
+        const p = pts[k]!;
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+      }
+      bboxes[i] = [minX, minY, maxX, maxY];
+    }
+
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x]!)));
+    const unite = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[ra] = rb;
+    };
+
+    const touchTol = 11;
+    const touchTolSq = touchTol * touchTol;
+    const linesTouch = (ptsA: Pt[], ptsB: Pt[]): boolean => {
+      // Check vertex-to-segment proximity
+      for (let i = 0; i < ptsA.length; i++) {
+        const p = ptsA[i]!;
+        for (let j = 0; j < ptsB.length - 1; j++) {
+          const b0 = ptsB[j]!;
+          const b1 = ptsB[j + 1]!;
+          if (distPointToSegmentSq(p[0], p[1], b0[0], b0[1], b1[0], b1[1]) <= touchTolSq) return true;
+        }
+      }
+      for (let i = 0; i < ptsB.length; i++) {
+        const p = ptsB[i]!;
+        for (let j = 0; j < ptsA.length - 1; j++) {
+          const a0 = ptsA[j]!;
+          const a1 = ptsA[j + 1]!;
+          if (distPointToSegmentSq(p[0], p[1], a0[0], a0[1], a1[0], a1[1]) <= touchTolSq) return true;
+        }
+      }
+      // Check true segment intersections (e.g. Cardo crossing Decumanus mid-segment) with fast bbox reject
+      for (let i = 0; i < ptsA.length - 1; i++) {
+        const a0 = ptsA[i]!;
+        const a1 = ptsA[i + 1]!;
+        const aMinX = a0[0] < a1[0] ? a0[0] : a1[0];
+        const aMaxX = a0[0] > a1[0] ? a0[0] : a1[0];
+        const aMinY = a0[1] < a1[1] ? a0[1] : a1[1];
+        const aMaxY = a0[1] > a1[1] ? a0[1] : a1[1];
+        for (let j = 0; j < ptsB.length - 1; j++) {
+          const b0 = ptsB[j]!;
+          const b1 = ptsB[j + 1]!;
+          if (
+            (b0[0] < aMinX && b1[0] < aMinX) ||
+            (b0[0] > aMaxX && b1[0] > aMaxX) ||
+            (b0[1] < aMinY && b1[1] < aMinY) ||
+            (b0[1] > aMaxY && b1[1] > aMaxY)
+          ) {
+            continue;
+          }
+          if (segmentIntersection(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]) !== null) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    for (let i = 0; i < n; i++) {
+      const bi = bboxes[i]!;
+      const ptsA = rawLines[indices[i]!]!.pts;
+      for (let j = i + 1; j < n; j++) {
+        if (find(i) === find(j)) continue;
+        const bj = bboxes[j]!;
+        if (
+          bi[2] + touchTol < bj[0] ||
+          bi[0] - touchTol > bj[2] ||
+          bi[3] + touchTol < bj[1] ||
+          bi[1] - touchTol > bj[3]
+        ) {
+          continue;
+        }
+        if (linesTouch(ptsA, rawLines[indices[j]!]!.pts)) {
+          unite(i, j);
+        }
+      }
+    }
+
+    const byRoot = new Map<number, { idxs: number[]; totalLen: number }>();
+    for (let i = 0; i < n; i++) {
+      const r = find(i);
+      let entry = byRoot.get(r);
+      if (!entry) {
+        entry = { idxs: [], totalLen: 0 };
+        byRoot.set(r, entry);
+      }
+      const rawIdx = indices[i]!;
+      entry.idxs.push(rawIdx);
+      entry.totalLen += polylineLength(rawLines[rawIdx]!.pts);
+    }
+
+    const sorted = [...byRoot.values()].sort((a, b) => b.totalLen - a.totalLen);
+    cachedMainCompRawLen = rawLines.length;
+    cachedMainCompBridgeLen = emittedBridges.length;
+    cachedMainCompResult = {
+      indices,
+      components: sorted.map((c) => c.idxs),
+      primaryComponent: sorted[0]?.idxs ?? [],
+    };
+    return cachedMainCompResult;
+  };
+
+  /**
+   * Connects a hub, external gate, or major institution cleanly onto the actually-emitted primary
+   * paved arterial network:
+   *  1. Prefers collinear/near-axis continuation of an existing open arterial endpoint (eliminating
+   *     parallel side-by-side double avenues like Kenas's harbor approach).
+   *  2. Otherwise joins with a flush T-junction strictly onto an emitted arterial/causeway segment
+   *     (NEVER an unpaved secondary street or an assumed-but-clipped grid axis), avoiding ocean water
+   *     and extending slightly past the centerline so two-pass rendering welds seamlessly.
+   */
+  const connectPointToMainRoadNetwork = (
     hubPt: Pt,
     tier: CityStreetTier,
     w: number,
-    allowStation = false,
-    edgeOffsetM = 0,
-  ): void => {
-    if (isOrthoGrid || pattern === 'processional-axial' || pattern === 'mandala-concentric') {
-      const [lx, ly] = toLocalGrid(hubPt);
-      const maxX = isRectGrid ? rectHalfW : outerRingR * 0.92;
-      const maxY = isRectGrid ? rectHalfH : outerRingR * 0.92;
-      const clampedX = Math.max(-maxX, Math.min(maxX, lx));
-      const clampedY = Math.max(-maxY, Math.min(maxY, ly));
-      // Join orthogonally onto the nearer Cardo (x=0) or Decumanus (y=0) main boulevard
-      const targetLocal: Pt = Math.abs(clampedX) <= Math.abs(clampedY) ? [0, clampedY] : [clampedX, 0];
-      if (Math.hypot(lx - targetLocal[0], ly - targetLocal[1]) < Math.max(14, edgeOffsetM + 6)) return;
-      const cornerPt = rotPt(clampedX, clampedY);
-      const targetPt = rotPt(targetLocal[0], targetLocal[1]);
-      const rawPts: Pt[] = Math.hypot(lx - clampedX, ly - clampedY) > 6 ? [hubPt, cornerPt, targetPt] : [hubPt, targetPt];
-      if (edgeOffsetM > 0 && rawPts.length >= 2) {
-        const sdx = rawPts[1]![0] - rawPts[0]![0];
-        const sdy = rawPts[1]![1] - rawPts[0]![1];
-        const sLen = Math.hypot(sdx, sdy);
-        if (sLen > edgeOffsetM + 4) {
-          rawPts[0] = [rawPts[0]![0] + (sdx / sLen) * edgeOffsetM, rawPts[0]![1] + (sdy / sLen) * edgeOffsetM];
+    options: {
+      allowStation?: boolean;
+      edgeOffsetM?: number;
+      skipDistM?: number;
+      prependPts?: Pt[];
+      allowSecondaryFallback?: boolean;
+    } = {},
+  ): boolean => {
+    const allowStation = options.allowStation ?? true;
+    const edgeOffsetM = options.edgeOffsetM ?? 0;
+    const skipDistM = options.skipDistM ?? edgeOffsetM + 10;
+    const { primaryComponent } = computeMainRoadComponents();
+
+    const targetIdxs = primaryComponent.filter((idx) => {
+      const t = rawLines[idx]!.tier;
+      return t === 'arterial' || t === 'causeway';
+    });
+
+    const emitPath = (pathPts: Pt[]): boolean => {
+      const fullPts = options.prependPts ? [...options.prependPts, ...pathPts] : pathPts;
+      if (fullPts.length < 2) return false;
+      const before = rawLines.length;
+      addLine(tier, fullPts, w, true, false, allowStation);
+      return rawLines.length > before;
+    };
+
+    if (targetIdxs.length > 0) {
+      // 1. Find closest point & best scored T-junction on the primary arterial network
+      let rawMinDist = Infinity;
+      let bestJoin: { pt: Pt; dist: number; score: number; crossesOcean: boolean } | null = null;
+      for (let ti = 0; ti < targetIdxs.length; ti++) {
+        const line = rawLines[targetIdxs[ti]!]!;
+        const pts = line.pts;
+        for (let pi = 0; pi < pts.length - 1; pi++) {
+          const a = pts[pi]!;
+          const b = pts[pi + 1]!;
+          const sdx = b[0] - a[0];
+          const sdy = b[1] - a[1];
+          const l2 = sdx * sdx + sdy * sdy;
+          if (l2 < 1e-4) continue;
+          const u = Math.max(0, Math.min(1, ((hubPt[0] - a[0]) * sdx + (hubPt[1] - a[1]) * sdy) / l2));
+          const jx = a[0] + u * sdx;
+          const jy = a[1] + u * sdy;
+          const d = Math.hypot(jx - hubPt[0], jy - hubPt[1]);
+          if (d < rawMinDist) rawMinDist = d;
+          if (d < 1.5) continue;
+          // Branch-and-bound: all penalties are non-negative, so skip water checks if d already loses
+          if (bestJoin && d >= bestJoin.score) continue;
+          // Discourage acute near-parallel grazing merges into the middle of a segment
+          let parallelPenalty = 0;
+          if (u > 0.05 && u < 0.95) {
+            const segLen = Math.sqrt(l2);
+            const dot = Math.abs(((jx - hubPt[0]) * sdx + (jy - hubPt[1]) * sdy) / (d * segLen));
+            if (dot > 0.85) parallelPenalty = (dot - 0.85) * 900;
+          }
+          if (bestJoin && d + parallelPenalty >= bestJoin.score) continue;
+          const crossesOcean = segmentCrossesOceanOrLake(hubPt, [jx, jy]);
+          if (bestJoin && d + parallelPenalty + (crossesOcean ? 12_000 : 0) >= bestJoin.score) continue;
+          const crossesRiv = !crossesOcean && segmentCrossesRiver(hubPt, [jx, jy]);
+          const score = d + (crossesOcean ? 12_000 : 0) + (crossesRiv ? 210 : 0) + parallelPenalty;
+          if (!bestJoin || score < bestJoin.score) {
+            bestJoin = { pt: [jx, jy], dist: d, score, crossesOcean };
+          }
         }
       }
-      addLine(tier, rawPts, w, true, false, allowStation);
-      return;
-    }
 
-    // Query ALL actually-emitted arterial / causeway / secondary road segments to snap a flush T-junction
-    // directly onto a real road centerline (preferring major arterials on the same side of any river!)
-    let bestJoin: { pt: Pt; dist: number; score: number } | null = null;
-    for (let li = 0; li < rawLines.length; li++) {
-      const line = rawLines[li]!;
-      if (line.tier !== 'arterial' && line.tier !== 'causeway' && line.tier !== 'secondary') continue;
-      const tierPenalty = line.tier === 'secondary' ? 95 : 0;
-      for (let pi = 0; pi < line.pts.length - 1; pi++) {
-        const a = line.pts[pi]!;
-        const b = line.pts[pi + 1]!;
-        const sdx = b[0] - a[0];
-        const sdy = b[1] - a[1];
-        const l2 = sdx * sdx + sdy * sdy;
-        if (l2 < 1e-4) continue;
-        const u = Math.max(0, Math.min(1, ((hubPt[0] - a[0]) * sdx + (hubPt[1] - a[1]) * sdy) / l2));
-        const jx = a[0] + u * sdx;
-        const jy = a[1] + u * sdy;
-        const d = Math.hypot(jx - hubPt[0], jy - hubPt[1]);
-        if (d < 2) continue;
-        const midX = (hubPt[0] + jx) * 0.5;
-        const midY = (hubPt[1] + jy) * 0.5;
-        const riverPenalty = ctx.isInWater(midX, midY, 1) ? 220 : 0;
-        const score = d + tierPenalty + riverPenalty;
-        if (!bestJoin || score < bestJoin.score) {
-          bestJoin = { pt: [jx, jy], dist: d, score };
+      if (rawMinDist <= skipDistM && !options.prependPts) {
+        return true; // Already directly adjacent to a main paved road
+      }
+
+      // 2. Check for collinear / near-axis continuation of an existing open arterial endpoint
+      //    (prevents parallel double-roads beside an existing main avenue, e.g., Kenas harbor!)
+      let bestExt: { ep: Pt; dir: Pt; dist: number; score: number } | null = null;
+      for (let ti = 0; ti < targetIdxs.length; ti++) {
+        const pts = rawLines[targetIdxs[ti]!]!.pts;
+        if (pts.length < 2) continue;
+        // Skip closed loops (perimeter/inner rings)
+        const first = pts[0]!;
+        const last = pts[pts.length - 1]!;
+        if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 14) continue;
+
+        const endpoints: Array<{ ep: Pt; prev: Pt }> = [
+          { ep: first, prev: pts[1]! },
+          { ep: last, prev: pts[pts.length - 2]! },
+        ];
+        for (const { ep, prev } of endpoints) {
+          const edx = ep[0] - prev[0];
+          const edy = ep[1] - prev[1];
+          const eLen = Math.hypot(edx, edy);
+          if (eLen < 6) continue;
+          const ux = edx / eLen;
+          const uy = edy / eLen;
+          const vx = hubPt[0] - ep[0];
+          const vy = hubPt[1] - ep[1];
+          const fwd = vx * ux + vy * uy;
+          if (fwd <= 10) continue;
+          const lat = Math.abs(vx * -uy + vy * ux);
+          const distEp = Math.hypot(vx, vy);
+          // Near-axis forward continuation: lateral offset small relative to road spacing & forward run
+          if (lat > Math.max(58, distEp * 0.28) || fwd < lat * 0.85) continue;
+          if (distEp > rawMinDist + 95) continue;
+          const baseScore = distEp + lat * 1.35;
+          if (bestExt && baseScore >= bestExt.score) continue;
+          if (segmentCrossesOceanOrLake(ep, hubPt)) continue;
+          const crossesRiv = segmentCrossesRiver(ep, hubPt);
+          const score = baseScore + (crossesRiv ? 190 : 0);
+          if (!bestExt || score < bestExt.score) {
+            bestExt = { ep, dir: [ux, uy], dist: distEp, score };
+          }
         }
+      }
+
+      if (bestExt && (!bestJoin || bestExt.score <= bestJoin.score + 85)) {
+        const vx = hubPt[0] - bestExt.ep[0];
+        const vy = hubPt[1] - bestExt.ep[1];
+        const dist = Math.hypot(vx, vy);
+        const ux = vx / dist;
+        const uy = vy / dist;
+        // Overlap 2m back along the continued road's own centerline (collinear, never crossing out)
+        const startOnRoad: Pt = [bestExt.ep[0] - bestExt.dir[0] * 2, bestExt.ep[1] - bestExt.dir[1] * 2];
+        const endAtHub: Pt =
+          edgeOffsetM > 0 && dist > edgeOffsetM + 4
+            ? [hubPt[0] - ux * edgeOffsetM, hubPt[1] - uy * edgeOffsetM]
+            : hubPt;
+        if (options.prependPts) {
+          return emitPath([endAtHub, bestExt.ep, startOnRoad]);
+        }
+        return emitPath([startOnRoad, bestExt.ep, endAtHub]);
+      }
+
+      // 3. Emit flush T-junction terminating EXACTLY at the receiving road's centerline (0m overshoot,
+      //    so two-pass rendering welds seamlessly with ZERO stub poking out the far side!)
+      if (bestJoin && (!bestJoin.crossesOcean || bestJoin.dist < 60)) {
+        const dux = (bestJoin.pt[0] - hubPt[0]) / bestJoin.dist;
+        const duy = (bestJoin.pt[1] - hubPt[1]) / bestJoin.dist;
+        const startPt: Pt =
+          edgeOffsetM > 0 && bestJoin.dist > edgeOffsetM + 4
+            ? [hubPt[0] + dux * edgeOffsetM, hubPt[1] + duy * edgeOffsetM]
+            : hubPt;
+        return emitPath([startPt, bestJoin.pt]);
       }
     }
 
-    if (bestJoin) {
-      if (bestJoin.dist <= edgeOffsetM + 10) return; // hub already opens directly onto an existing road
-      const dux = (bestJoin.pt[0] - hubPt[0]) / bestJoin.dist;
-      const duy = (bestJoin.pt[1] - hubPt[1]) / bestJoin.dist;
-      const startPt: Pt =
-        edgeOffsetM > 0
-          ? [hubPt[0] + dux * edgeOffsetM, hubPt[1] + duy * edgeOffsetM]
-          : hubPt;
-      // Extend 4m past the receiving road's centerline so the T-junction merges 0.0px flush with zero gap
-      const endPt: Pt = [bestJoin.pt[0] + dux * 4, bestJoin.pt[1] + duy * 4];
-      addLine(tier, [startPt, endPt], w, true, false, true);
-      return;
-    }
-
+    // Fallback when no dry arterial exists yet (e.g., purely radial fallback)
     const dx = hubPt[0] - cx;
     const dy = hubPt[1] - cy;
     const dist = Math.hypot(dx, dy);
-    if (dist < innerRingR + 18) return;
+    if (dist < Math.max(20, edgeOffsetM + 8)) return false;
     const ux = dx / dist;
     const uy = dy / dist;
     const startPt: Pt =
       edgeOffsetM > 0
         ? [hubPt[0] - ux * edgeOffsetM, hubPt[1] - uy * edgeOffsetM]
         : hubPt;
-    const ringPt: Pt = [cx + ux * innerRingR, cy + uy * innerRingR];
-    addLine(tier, [ringPt, startPt], w, true, false, true);
-    radialArterialRays.push({ angleRad: Math.atan2(dy, dx), maxR: dist });
+    const ringPt: Pt = [cx + ux * Math.min(innerRingR, dist * 0.5), cy + uy * Math.min(innerRingR, dist * 0.5)];
+    if (segmentCrossesOceanOrLake(startPt, ringPt)) return false;
+    return emitPath([startPt, ringPt]);
+  };
+
+  /**
+   * Ensures all emitted arterial/causeway/bridge pieces form a single connected main road network
+   * whenever a dry or river-bridgeable link exists between disconnected components.
+   */
+  const ensureMainRoadConnectivity = (): void => {
+    for (let iter = 0; iter < 6; iter++) {
+      const { components } = computeMainRoadComponents();
+      if (components.length <= 1) break;
+      const primary = components[0]!;
+      let linkedAny = false;
+
+      for (let ci = 1; ci < components.length; ci++) {
+        const comp = components[ci]!;
+        let bestPair: { a: Pt; b: Pt; dist: number; crossesRiv: boolean } | null = null;
+        for (const smallIdx of comp) {
+          const ptsS = rawLines[smallIdx]!.pts;
+          // Sample endpoints and midpoint of each piece in the isolated component
+          const sampleS: Pt[] =
+            ptsS.length >= 3
+              ? [ptsS[0]!, ptsS[ptsS.length >> 1]!, ptsS[ptsS.length - 1]!]
+              : [ptsS[0]!, ptsS[ptsS.length - 1]!];
+          for (const ps of sampleS) {
+            for (const mainIdx of primary) {
+              const ptsM = rawLines[mainIdx]!.pts;
+              for (let j = 0; j < ptsM.length - 1; j++) {
+                const m0 = ptsM[j]!;
+                const m1 = ptsM[j + 1]!;
+                const sdx = m1[0] - m0[0];
+                const sdy = m1[1] - m0[1];
+                const l2 = sdx * sdx + sdy * sdy;
+                if (l2 < 1e-4) continue;
+                const u = Math.max(0, Math.min(1, ((ps[0] - m0[0]) * sdx + (ps[1] - m0[1]) * sdy) / l2));
+                const jx = m0[0] + u * sdx;
+                const jy = m0[1] + u * sdy;
+                const d = Math.hypot(jx - ps[0], jy - ps[1]);
+                if (d > baseRadiusM * 0.95) continue;
+                const prevScore = bestPair ? bestPair.dist + (bestPair.crossesRiv ? 160 : 0) : Infinity;
+                if (d >= prevScore) continue;
+                if (segmentCrossesOceanOrLake(ps, [jx, jy])) continue;
+                // Not over the station: its approach is laid from the forecourt (section 7), and
+                // streets meet the railway only where the crossing pass draws a bridge or level
+                // crossing over a street it finds there, never one laid along the tracks.
+                if (station && segmentNearStation(station, ps[0], ps[1], jx, jy, profile.arterialWidthM * 0.46 + 2)) continue;
+                const crossesRiv = segmentCrossesRiver(ps, [jx, jy]);
+                const effScore = d + (crossesRiv ? 160 : 0);
+                if (effScore < prevScore) {
+                  bestPair = { a: ps, b: [jx, jy], dist: d, crossesRiv };
+                }
+              }
+            }
+          }
+        }
+        if (bestPair && bestPair.dist > 4) {
+          const before = rawLines.length;
+          // End cleanly at both receiving road centerlines (0m overshoot -> zero stub poking through)
+          addLine('arterial', [bestPair.a, bestPair.b], profile.arterialWidthM * 0.92, true, false, true);
+          if (rawLines.length > before) linkedAny = true;
+        }
+      }
+      if (!linkedAny) break;
+    }
   };
 
   // Collect real gate angles & transit hub angles so radial patterns never lay duplicate spokes right beside hubs
@@ -711,11 +1100,137 @@ export function generateStreetNetwork(
     if (hd > innerRingR + 18) transitHubAngles.push(Math.atan2(hPt[1] - cy, hPt[0] - cx));
   }
 
+  // Assign real external highway gates & harbor approaches onto the 4 cardinal cross arms of
+  // geometric grid / axial cities so internal main avenues adapt naturally to external roads
+  // instead of looking stamped on at a fixed rotation with offset stubs.
+  const matchExternalApproachesToAxes = (
+    maxSnapRad: number,
+    minHarborDistM: number,
+  ): {
+    nomAngles: [number, number, number, number];
+    armTargets: [number | null, number | null, number | null, number | null];
+    extraGateAngles: number[];
+  } => {
+    const nomAngles: [number, number, number, number] = [
+      primaryAxisRad,
+      primaryAxisRad + Math.PI * 0.5,
+      primaryAxisRad + Math.PI,
+      primaryAxisRad - Math.PI * 0.5,
+    ];
+    const armTargets: [number | null, number | null, number | null, number | null] = [
+      null,
+      null,
+      null,
+      null,
+    ];
+
+    interface ExtApproach {
+      angleRad: number;
+      kind: 'gate' | 'harbor';
+    }
+    const gates: ExtApproach[] = ctx.roadGateEntries.map((g) => ({
+      angleRad: Math.atan2(g.pos[1] - cy, g.pos[0] - cx),
+      kind: 'gate',
+    }));
+    // Sort gates by closest alignment to any nominal arm so naturally-aligned gates claim their exact arm first
+    gates.sort((a, b) => {
+      const da = Math.min(...nomAngles.map((na) => angularDist(a.angleRad, na)));
+      const db = Math.min(...nomAngles.map((na) => angularDist(b.angleRad, na)));
+      return da - db;
+    });
+
+    const extraGateAngles: number[] = [];
+    const pickArm = (angleRad: number): number => {
+      let bestK = -1;
+      let bestScore = Infinity;
+      for (let k = 0; k < 4; k++) {
+        if (armTargets[k] !== null) continue;
+        const d = angularDist(angleRad, nomAngles[k]!);
+        if (d > maxSnapRad) continue;
+        // When two arms are nearly tied (e.g., harbor at ~45 deg between SW and SE), prefer the
+        // cross axis (arms 1 & 3) so the primary straight through-axis (arms 0 & 2) remains unbroken.
+        const crossBonus = k === 1 || k === 3 ? -0.14 : 0;
+        const score = d + crossBonus;
+        if (score < bestScore) {
+          bestScore = score;
+          bestK = k;
+        }
+      }
+      return bestK;
+    };
+
+    for (const g of gates) {
+      const k = pickArm(g.angleRad);
+      if (k >= 0) {
+        armTargets[k] = g.angleRad;
+      } else {
+        extraGateAngles.push(g.angleRad);
+      }
+    }
+
+    if (ctx.harborWaterfront) {
+      const { anchorPoint, waterNormal } = ctx.harborWaterfront;
+      const px = anchorPoint[0] - waterNormal[0] * 16;
+      const py = anchorPoint[1] - waterNormal[1] * 16;
+      if (Math.hypot(px - cx, py - cy) >= minHarborDistM) {
+        const hAng = Math.atan2(py - cy, px - cx);
+        const k = pickArm(hAng);
+        if (k >= 0) {
+          armTargets[k] = hAng;
+        }
+      }
+    }
+
+    return { nomAngles, armTargets, extraGateAngles };
+  };
+
+  // Sample a smooth C1 cubic Bézier leaving `p0` along `startAng` and arriving collinearly at `p3` along `endAng`.
+  const sampleAdaptiveCurve = (
+    p0: Pt,
+    startAng: number,
+    p3: Pt,
+    endAng: number,
+    segs = 14,
+  ): Pt[] => {
+    const chordLen = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]);
+    if (chordLen < 4 || angularDist(startAng, endAng) < 0.012) {
+      return [p0, p3];
+    }
+    const h0 = chordLen * 0.40;
+    const h3 = chordLen * 0.34;
+    const p1: Pt = [p0[0] + Math.cos(startAng) * h0, p0[1] + Math.sin(startAng) * h0];
+    const p2: Pt = [p3[0] - Math.cos(endAng) * h3, p3[1] - Math.sin(endAng) * h3];
+    const pts: Pt[] = new Array(segs + 1);
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const u = 1 - t;
+      const b0 = u * u * u;
+      const b1 = 3 * u * u * t;
+      const b2 = 3 * u * t * t;
+      const b3 = t * t * t;
+      pts[i] = [
+        b0 * p0[0] + b1 * p1[0] + b2 * p2[0] + b3 * p3[0],
+        b0 * p0[1] + b1 * p1[1] + b2 * p2[1] + b3 * p3[1],
+      ];
+    }
+    return pts;
+  };
+
+  const rayToRectPerim = (angleRad: number): Pt => {
+    const lx = Math.cos(angleRad - primaryAxisRad);
+    const ly = Math.sin(angleRad - primaryAxisRad);
+    const tx = Math.abs(lx) > 1e-6 ? rectHalfW / Math.abs(lx) : Infinity;
+    const ty = Math.abs(ly) > 1e-6 ? rectHalfH / Math.abs(ly) : Infinity;
+    const t = Math.min(tx, ty);
+    return rotPt(lx * t, ly * t);
+  };
+
   if (isOrthoGrid) {
     const step = profile.blockSizeM;
     const innerSq = Math.min(innerRingR, isRectGrid ? Math.min(rectHalfW, rectHalfH) * 0.45 : outerRingR * 0.45);
     if (isRectGrid) {
       // Rectangular Perimeter Boulevard hugging cleanly inside rectangular city walls
+      // (clipToCity=false so dry-land corners are never chopped into disconnected fragments!)
       addLine(
         'arterial',
         [
@@ -726,6 +1241,8 @@ export function generateStreetNetwork(
           rotPt(-rectHalfW, -rectHalfH),
         ],
         profile.arterialWidthM,
+        true,
+        false,
       );
       // Inner Civic Square Boulevard around dry central plaza
       addLine(
@@ -738,16 +1255,42 @@ export function generateStreetNetwork(
           rotPt(-innerSq, -innerSq),
         ],
         profile.arterialWidthM * 0.9,
+        true,
+        false,
       );
-      // Cardo & Decumanus main boulevards terminating cleanly on the Rectangular Perimeter Boulevard
-      addLine('arterial', [rotPt(-rectHalfW, 0), rotPt(rectHalfW, 0)], profile.arterialWidthM);
-      addLine('arterial', [rotPt(0, -rectHalfH), rotPt(0, rectHalfH)], profile.arterialWidthM);
-      gatePoints.push(
-        { pos: rotPt(rectHalfW, 0), angleRad: primaryAxisRad },
-        { pos: rotPt(-rectHalfW, 0), angleRad: primaryAxisRad + Math.PI },
-        { pos: rotPt(0, rectHalfH), angleRad: primaryAxisRad + Math.PI * 0.5 },
-        { pos: rotPt(0, -rectHalfH), angleRad: primaryAxisRad - Math.PI * 0.5 },
+      // Inner orthogonal cross inside civic square + adaptive outer cardinal avenues aligning to real gates/harbor
+      addLine('arterial', [rotPt(-innerSq, 0), rotPt(innerSq, 0)], profile.arterialWidthM, true, false);
+      addLine('arterial', [rotPt(0, -innerSq), rotPt(0, innerSq)], profile.arterialWidthM, true, false);
+      const { nomAngles, armTargets, extraGateAngles } = matchExternalApproachesToAxes(
+        0.78,
+        Math.min(rectHalfW, rectHalfH) * 0.72,
       );
+      const innerStarts: [Pt, Pt, Pt, Pt] = [
+        rotPt(innerSq, 0),
+        rotPt(0, innerSq),
+        rotPt(-innerSq, 0),
+        rotPt(0, -innerSq),
+      ];
+      for (let k = 0; k < 4; k++) {
+        const nomA = nomAngles[k]!;
+        const targetA = armTargets[k] ?? nomA;
+        const p3 = rayToRectPerim(targetA);
+        const pts = sampleAdaptiveCurve(innerStarts[k]!, nomA, p3, targetA, 12);
+        addLine('arterial', pts, profile.arterialWidthM, true, false);
+        gatePoints.push({ pos: p3, angleRad: targetA });
+      }
+      for (const extraA of extraGateAngles) {
+        const p3 = rayToRectPerim(extraA);
+        const lx = Math.cos(extraA - primaryAxisRad);
+        const ly = Math.sin(extraA - primaryAxisRad);
+        const tIn = Math.min(
+          Math.abs(lx) > 1e-6 ? innerSq / Math.abs(lx) : Infinity,
+          Math.abs(ly) > 1e-6 ? innerSq / Math.abs(ly) : Infinity,
+        );
+        const pIn = rotPt(lx * tIn, ly * tIn);
+        addLine('arterial', [pIn, p3], profile.arterialWidthM * 0.94, true, false);
+        gatePoints.push({ pos: p3, angleRad: extraA });
+      }
 
       const nX = Math.max(1, Math.min(9, Math.floor((rectHalfW * 0.94) / step)));
       const nY = Math.max(1, Math.min(9, Math.floor((rectHalfH * 0.94) / step)));
@@ -757,7 +1300,7 @@ export function generateStreetNetwork(
         const isMajor = Math.abs(k) % 2 === 0;
         const tier: CityStreetTier = isMajor ? 'secondary' : allowAlley ? 'alley' : 'secondary';
         const w = isMajor ? profile.secondaryWidthM : profile.alleyWidthM;
-        addLine(tier, [rotPt(off, -rectHalfH), rotPt(off, rectHalfH)], w);
+        addLine(tier, [rotPt(off, -rectHalfH), rotPt(off, rectHalfH)], w, true, false);
       }
       for (let k = -nY; k <= nY; k++) {
         if (k === 0) continue;
@@ -765,16 +1308,47 @@ export function generateStreetNetwork(
         const isMajor = Math.abs(k) % 2 === 0;
         const tier: CityStreetTier = isMajor ? 'secondary' : allowAlley ? 'alley' : 'secondary';
         const w = isMajor ? profile.secondaryWidthM : profile.alleyWidthM;
-        addLine(tier, [rotPt(-rectHalfW, off), rotPt(rectHalfW, off)], w);
+        addLine(tier, [rotPt(-rectHalfW, off), rotPt(rectHalfW, off)], w, true, false);
       }
     } else {
-      const halfSpan = outerRingR;
-      // Circular Perimeter Boulevard cleanly enclosing circular-walled orthogonal grids (e.g. Mississippian)
-      addArcRing(halfSpan, 32, 'arterial', profile.arterialWidthM, 0);
-      addLine('arterial', [rotPt(-halfSpan, 0), rotPt(halfSpan, 0)], profile.arterialWidthM);
-      addLine('arterial', [rotPt(0, -halfSpan), rotPt(0, halfSpan)], profile.arterialWidthM);
-      for (const a of [primaryAxisRad, primaryAxisRad + Math.PI * 0.5, primaryAxisRad + Math.PI, primaryAxisRad - Math.PI * 0.5]) {
-        gatePoints.push({ pos: [cx + Math.cos(a) * halfSpan, cy + Math.sin(a) * halfSpan], angleRad: a });
+      const halfSpan = coreOuterRingR;
+      // Smooth circular Perimeter Boulevard sized to the unstretched town core
+      // (never squeezed inward like a belt, never faceted at z16+, and never shredded on dry land!)
+      addArcRing(outerRingR, isVillage ? 32 : 56, 'arterial', profile.arterialWidthM, 0);
+
+      // Adaptive Cardo & Decumanus: keep the orthogonal Roman cross through the central Forum while
+      // curving each arm seamlessly to meet real incoming external roads & harbor approaches on the
+      // ring road (with 0m offset and exact collinear tangent handoff!).
+      const { nomAngles, armTargets, extraGateAngles } = matchExternalApproachesToAxes(
+        0.84,
+        halfSpan * 0.72,
+      );
+      const buildArmPts = (k: number): { pts: Pt[]; endPt: Pt; targetA: number } => {
+        const nomA = nomAngles[k]!;
+        const targetA = armTargets[k] ?? nomA;
+        const endPt: Pt = [cx + Math.cos(targetA) * halfSpan, cy + Math.sin(targetA) * halfSpan];
+        return { pts: sampleAdaptiveCurve([cx, cy], nomA, endPt, targetA, 14), endPt, targetA };
+      };
+      // Pair opposite arms (0↔2 primary axis, 1↔3 cross axis) into C1-continuous through-boulevards
+      // across the central Forum so there is never a cap seam at (cx, cy).
+      for (const [kA, kB] of [
+        [0, 2],
+        [1, 3],
+      ] as const) {
+        const a = buildArmPts(kA);
+        const b = buildArmPts(kB);
+        const isBothStraight = a.pts.length === 2 && b.pts.length === 2;
+        const combined: Pt[] = isBothStraight
+          ? [a.endPt, b.endPt]
+          : [...a.pts.slice().reverse(), ...b.pts.slice(1)];
+        addLine('arterial', combined, profile.arterialWidthM, true, false);
+        gatePoints.push({ pos: a.endPt, angleRad: a.targetA }, { pos: b.endPt, angleRad: b.targetA });
+      }
+      // Extra external highway gates not claimed by the 4 main arms converge cleanly into the central Forum
+      for (const extraA of extraGateAngles) {
+        const endPt: Pt = [cx + Math.cos(extraA) * halfSpan, cy + Math.sin(extraA) * halfSpan];
+        addLine('arterial', [[cx, cy], endPt], profile.arterialWidthM * 0.94, true, false);
+        gatePoints.push({ pos: endPt, angleRad: extraA });
       }
 
       const nLines = Math.max(1, Math.min(9, Math.floor((halfSpan * 0.94) / step)));
@@ -786,8 +1360,8 @@ export function generateStreetNetwork(
         const isMajor = Math.abs(k) % 2 === 0;
         const tier: CityStreetTier = isMajor ? 'secondary' : allowAlley ? 'alley' : 'secondary';
         const w = isMajor ? profile.secondaryWidthM : profile.alleyWidthM;
-        addLine(tier, [rotPt(off, -chord), rotPt(off, chord)], w);
-        addLine(tier, [rotPt(-chord, off), rotPt(chord, off)], w);
+        addLine(tier, [rotPt(off, -chord), rotPt(off, chord)], w, true, false);
+        addLine(tier, [rotPt(-chord, off), rotPt(chord, off)], w, true, false);
       }
     }
   } else if (pattern === 'radial-burgage' || pattern === 'cul-de-sac-tree') {
@@ -845,8 +1419,9 @@ export function generateStreetNetwork(
       addLine(tier, [rotPt(-rad, -rad), rotPt(rad, -rad), rotPt(rad, rad), rotPt(-rad, rad), rotPt(-rad, -rad)], w);
     };
     sqRing(innerSq, 'arterial', profile.arterialWidthM);
-    const axisAngles = [primaryAxisRad, primaryAxisRad + Math.PI * 0.5, primaryAxisRad + Math.PI, primaryAxisRad - Math.PI * 0.5];
-    for (const a of axisAngles) {
+    const { nomAngles, armTargets } = matchExternalApproachesToAxes(0.72, coreOuterRingR * 0.72);
+    for (let k = 0; k < 4; k++) {
+      const a = armTargets[k] ?? nomAngles[k]!;
       addSpoke(a, innerSq, outerRingR, 'arterial', profile.arterialWidthM, 0, true);
       gatePoints.push({ pos: [cx + Math.cos(a) * outerRingR, cy + Math.sin(a) * outerRingR], angleRad: a });
     }
@@ -955,6 +1530,11 @@ export function generateStreetNetwork(
     const spokes = isVillage ? 5 : 8;
     const innerR = Math.min(85, baseRadiusM * 0.14);
     addArcRing(innerR, 18, 'canopy-walk', profile.secondaryWidthM, 0.04);
+    // When paved regional highways enter a Sylvan Canopy city, provide a ground-level arterial
+    // ring encircling the core so every gate road & transit hub connects continuously!
+    if (ctx.roadGateEntries.length > 0 || ctx.transitHubs.railHubMeters || ctx.transitHubs.teleportHubMeters) {
+      addArcRing(innerRingR, 24, 'arterial', profile.arterialWidthM, 0.02);
+    }
     for (let i = 0; i < spokes; i++) {
       const a = primaryAxisRad + (i / spokes) * Math.PI * 2;
       addSpoke(a, innerR, outerRingR, 'canopy-walk', profile.secondaryWidthM, 0.10);
@@ -1074,56 +1654,79 @@ export function generateStreetNetwork(
   }
 
   // 5. Real Regional Highway Gate Avenues: hand off seamlessly from exact roadHandOffRadiusM circle
-  // into the Perimeter Boulevard (for orthogonal grids) or Inner Ring Boulevard (NEVER into a center singularity!)
+  // directly into an ACTUALLY-EMITTED main paved arterial road (never stopping short at a clipped ring!)
   for (const gate of ctx.roadGateEntries) {
     const ux = Math.cos(gate.angleRad);
     const uy = Math.sin(gate.angleRad);
     // Overlap 18m outward across the macro roadHandOffRadiusM clip boundary for a 0.0 px seamless handoff
     const outerOverlapPt: Pt = [gate.pos[0] + ux * 18, gate.pos[1] + uy * 18];
     const w = Math.max(profile.arterialWidthM, gate.widthM);
-    if (isRectGrid) {
-      // Join cleanly onto the nearest face of the Rectangular Perimeter Boulevard (zero diagonal slash!)
-      const [glx, gly] = toLocalGrid(gate.pos);
-      let px = Math.max(-rectHalfW, Math.min(rectHalfW, glx));
-      let py = Math.max(-rectHalfH, Math.min(rectHalfH, gly));
-      if (Math.abs(glx) <= rectHalfW && Math.abs(gly) <= rectHalfH) {
-        // Gate sits inside rectangle bounds: snap to nearest perimeter edge
-        if (rectHalfW - Math.abs(glx) < rectHalfH - Math.abs(gly)) {
-          px = glx >= 0 ? rectHalfW : -rectHalfW;
-        } else {
-          py = gly >= 0 ? rectHalfH : -rectHalfH;
+
+    // Cast inward along the gate ray toward `center` to find the first real emitted arterial/causeway
+    // (for ortho grids this lands flush on the dry-fitted perimeter boulevard; for radial/organic it
+    // connects cleanly into the outer/inner arterial boulevard without ever terminating in empty space).
+    const { primaryComponent } = computeMainRoadComponents();
+    const inwardEnd: Pt = [cx, cy];
+    let bestRayHit: { pt: Pt; t: number } | null = null;
+    for (let ti = 0; ti < primaryComponent.length; ti++) {
+      const line = rawLines[primaryComponent[ti]!]!;
+      if (line.tier !== 'arterial' && line.tier !== 'causeway') continue;
+      for (let pi = 0; pi < line.pts.length - 1; pi++) {
+        const a = line.pts[pi]!;
+        const b = line.pts[pi + 1]!;
+        const hit = segmentIntersection(
+          gate.pos[0],
+          gate.pos[1],
+          inwardEnd[0],
+          inwardEnd[1],
+          a[0],
+          a[1],
+          b[0],
+          b[1],
+        );
+        if (!hit) continue;
+        if (hit.t >= 0 && hit.t <= 1 && (!bestRayHit || hit.t < bestRayHit.t)) {
+          bestRayHit = { pt: [hit.x, hit.y], t: hit.t };
         }
       }
-      const perimPt = rotPt(px, py);
-      addLine('arterial', [outerOverlapPt, gate.pos, perimPt], w, true, false);
-    } else {
-      const targetRingR = isOrthoGrid
-        ? Math.min(outerRingR, Math.hypot(gate.pos[0] - cx, gate.pos[1] - cy))
-        : innerRingR;
-      const innerRingPt: Pt = [cx + ux * targetRingR, cy + uy * targetRingR];
-      // Use clipToCity=false so elliptical dryEnvelope never creates a gap before roadHandOffRadiusM
-      addLine('arterial', [outerOverlapPt, gate.pos, innerRingPt], w, true, false);
+    }
+
+    if (bestRayHit && !segmentCrossesOceanOrLake(gate.pos, bestRayHit.pt)) {
+      // Terminate EXACTLY on the receiving ring/arterial centerline (0m overshoot -> zero interior stub!)
+      addLine('arterial', [outerOverlapPt, gate.pos, bestRayHit.pt], w, true, false, true);
       radialArterialRays.push({
         angleRad: gate.angleRad,
         maxR: Math.hypot(gate.pos[0] - cx, gate.pos[1] - cy),
+      });
+    } else {
+      // No direct inward ray intersection (e.g. coastal/asymmetric envelope): join nearest main arterial
+      connectPointToMainRoadNetwork(gate.pos, 'arterial', w, {
+        allowStation: true,
+        edgeOffsetM: 0,
+        skipDistM: 0,
+        prependPts: [outerOverlapPt],
       });
     }
     gatePoints.push({ pos: gate.pos, angleRad: gate.angleRad });
   }
 
-  // 6. Harbor waterfront promenade hugging the real shoreline & linking cleanly to Inner Ring
+  // 6. Harbor waterfront promenade hugging the real shoreline & linking cleanly to main paved network
   if (ctx.harborWaterfront) {
     const { shoreArc, anchorPoint, waterNormal } = ctx.harborWaterfront;
+    const promAnchor: Pt = [anchorPoint[0] - waterNormal[0] * 16, anchorPoint[1] - waterNormal[1] * 16];
+    // Connect harbor approach BEFORE adding the promenade so it joins the city's main arterial
+    // component (preferring collinear continuation of an existing main avenue!) rather than snapping
+    // to the harbor promenade itself!
+    connectPointToMainRoadNetwork(promAnchor, 'arterial', profile.arterialWidthM, {
+      allowStation: true,
+      edgeOffsetM: 0,
+      skipDistM: 12,
+    });
     const promPts: Pt[] = shoreArc.map(([px, py]) => [
       px - waterNormal[0] * 16,
       py - waterNormal[1] * 16,
     ]);
-    addLine('arterial', promPts, profile.arterialWidthM, true, true);
-    connectHubToInnerRing(
-      [anchorPoint[0] - waterNormal[0] * 16, anchorPoint[1] - waterNormal[1] * 16],
-      'arterial',
-      profile.arterialWidthM,
-    );
+    addLine('arterial', promPts, profile.arterialWidthM, true, false, true);
   }
 
   // 7. The station's tracks (laid out from its trains, station-layout.ts), its yard roads, and the
@@ -1149,26 +1752,38 @@ export function generateStreetNetwork(
     }
     // Forecourt: in front of the station building (landmarks.ts places the building on the same site).
     const forecourt = railStationBuilding(ctx)?.forecourt ?? anchorPos;
-    connectHubToInnerRing(
+    connectPointToMainRoadNetwork(
       forecourt,
       'arterial',
       mode === 'central' ? profile.arterialWidthM * 1.25 : profile.arterialWidthM,
-      true,
+      { allowStation: true, edgeOffsetM: 0, skipDistM: 12 },
     );
   }
 
-  // 8. Dedicated Skyport & Teleportation Precinct entrance spurs (starting at precinct rim, flush into nearest road)
+  // 8. Dedicated Skyport & Teleportation Precinct entrance avenues: since `city-streets` draws
+  // underneath `city-buildings` (landmarks), starting right inside the precinct rim guarantees
+  // a 0.0px flush entrance directly out of the masonry circle onto the primary paved road network!
   if (ctx.transitHubs.skyportHubMeters) {
-    connectHubToInnerRing(ctx.transitHubs.skyportHubMeters, 'arterial', profile.arterialWidthM * 0.9, true, 26);
+    connectPointToMainRoadNetwork(ctx.transitHubs.skyportHubMeters, 'arterial', profile.arterialWidthM * 0.92, {
+      allowStation: true,
+      edgeOffsetM: 0,
+      skipDistM: 12,
+    });
   }
   if (ctx.transitHubs.teleportHubMeters) {
-    connectHubToInnerRing(ctx.transitHubs.teleportHubMeters, 'arterial', profile.arterialWidthM * 0.9, true, 52);
+    connectPointToMainRoadNetwork(ctx.transitHubs.teleportHubMeters, 'arterial', profile.arterialWidthM * 0.92, {
+      allowStation: true,
+      edgeOffsetM: 0,
+      skipDistM: 12,
+    });
   }
 
-  // 9. Emit exact bank-snapped bridges collected directly from dry-river-dry road crossings
-  for (const br of emittedBridges) {
-    rawLines.push({ tier: 'bridge', pts: br.pts, widthM: br.widthM });
-  }
+  // 8b. Ensure all arterial / causeway pieces form a single connected main road network wherever dry
+  // or river-bridgeable paths exist.
+  ensureMainRoadConnectivity();
+
+  // 9. Flush any final bank-snapped bridges collected from dry-river-dry road crossings
+  flushNewBridges();
 
   // Deduplicate nearby gate points
   const uniqueGates: Array<{ pos: Pt; angleRad: number }> = [];
@@ -1641,7 +2256,19 @@ export function generateStreetNetwork(
       if (t1 < t0) continue;
       t0 = Math.max(0, t0 - 0.5);
       t1 = Math.min(best.d, t1 + 0.5);
-      addCrossing([best.e[0] + ux * t0, best.e[1] + uy * t0], [best.e[0] + ux * t1, best.e[1] + uy * t1], link, bridge, rails);
+      // A bridge too where the road passes over a running line at a double-track end without
+      // cutting a rail of it (over the line's end, beside the last rail it crosses).
+      let overDouble = bridge;
+      for (let t = t0; t <= t1 && !overDouble; t += 0.5) {
+        const x = best.e[0] + ux * t;
+        const y = best.e[1] + uy * t;
+        if (!station.doubleTrackAt[station.terminus || alongOf([x, y]) < 0 ? 'a' : 'b']) continue;
+        overDouble = mainTracks.some((tr) => {
+          for (let i = 0; i + 1 < tr.length; i++) if (distPointToSegmentSq(x, y, tr[i]![0], tr[i]![1], tr[i + 1]![0], tr[i + 1]![1]) < 4) return true;
+          return false;
+        });
+      }
+      addCrossing([best.e[0] + ux * t0, best.e[1] + uy * t0], [best.e[0] + ux * t1, best.e[1] + uy * t1], link, overDouble, rails);
     }
     for (const l of links) pieces.push({ line: l, cutStart: true, cutEnd: true });
     for (let changed = true, round = 0; changed && round < 4; round++) {
@@ -1860,20 +2487,162 @@ export function generateStreetNetwork(
       });
     }
   }
-  for (const item of rawLines) {
-    if (item.pts.length < 2) continue;
-    // A crossing's rails are as long as the street is wide.
-    if (polylineLength(item.pts) < (item.railCrossing === 'rails' ? 1 : 4)) continue;
-    streets.push({
-      id: idSeq++,
-      tier: item.tier,
-      coords: encodeMeterPolyline(item.pts),
-      widthMeters: item.widthM,
-      minZoom: minZoomOf(item.carries ?? item.tier, item.freight === true),
-      ...(item.freight ? { freight: true } : {}),
-      ...(item.railCrossing ? { railCrossing: item.railCrossing } : {}),
-    });
-  }
+  // Lines are encoded as they are laid: streets joining key landmarks are added after the first pass.
+  let encodedRawCount = 0;
+  const encodeNewRawLines = (): void => {
+    while (encodedRawCount < rawLines.length) {
+      const item = rawLines[encodedRawCount++]!;
+      if (item.pts.length < 2) continue;
+      // A crossing's rails are as long as the street is wide.
+      if (polylineLength(item.pts) < (item.railCrossing === 'rails' ? 1 : 4)) continue;
+      streets.push({
+        id: idSeq++,
+        tier: item.tier,
+        coords: encodeMeterPolyline(item.pts),
+        widthMeters: item.widthM,
+        minZoom: minZoomOf(item.carries ?? item.tier, item.freight === true),
+        ...(item.freight ? { freight: true } : {}),
+        ...(item.railCrossing ? { railCrossing: item.railCrossing } : {}),
+      });
+    }
+  };
+  encodeNewRawLines();
 
-  return { streets, rawLines, gatePoints: uniqueGates, railAnchor };
+  const TRANSIT_KINDS = new Set([
+    'teleportation-circle',
+    'skyport',
+    'rail-station',
+    'harbor',
+    'naval-yard',
+  ]);
+
+  const connectKeyLandmarks = (landmarks: ReadonlyArray<CityLandmarkFeature>): void => {
+    const spurWidth = Math.max(8.5, profile.arterialWidthM * 0.85);
+    // Each landmark's outline (landmarks.ts parts), for keeping roads at its edge.
+    const outlines = landmarks.map((lm) => lm.parts.filter((pt) => pt.role !== 'subterranean').map(landmarkPartRing));
+    /** Distance from a point to a landmark's nearest part (0 inside one). */
+    const distToLandmark = (li: number, p: Pt): number => {
+      let best = Infinity;
+      for (const ring of outlines[li]!) {
+        if (ring.length >= 3 && pointInPoly(p[0], p[1], ring)) return 0;
+        for (let k = 0; k < ring.length; k++) {
+          const q = ring[k]!;
+          const r = ring[(k + 1) % ring.length]!;
+          best = Math.min(best, Math.sqrt(distPointToSegmentSq(p[0], p[1], q[0], q[1], r[0], r[1])));
+        }
+      }
+      return best;
+    };
+    /** Points every 2 m along a polyline. */
+    const samples = (pts: readonly Pt[]): Pt[] => {
+      const out: Pt[] = [];
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const q = pts[k]!;
+        const r = pts[k + 1]!;
+        const n = Math.max(1, Math.ceil(Math.hypot(r[0] - q[0], r[1] - q[1]) / 2));
+        for (let m = 0; m < n; m++) out.push([q[0] + ((r[0] - q[0]) * m) / n, q[1] + ((r[1] - q[1]) * m) / n]);
+      }
+      if (pts.length) out.push(pts[pts.length - 1]!);
+      return out;
+    };
+    const mainRoadNear = (li: number, reach: number): boolean => {
+      for (const line of rawLines) {
+        if (line.tier !== 'arterial' && line.tier !== 'causeway') continue;
+        for (const p of samples(line.pts)) if (distToLandmark(li, p) - line.widthM / 2 <= reach) return true;
+      }
+      return false;
+    };
+    // Clear of a landmark's parts: a road's half width and its footway (landmarks.ts LANDMARK_STREET_MARGIN_M).
+    const pad = spurWidth / 2 + LANDMARK_STREET_MARGIN_M + 0.5;
+    flushNewBridges();
+    const startLen = rawLines.length;
+    for (let i = 0; i < landmarks.length; i++) {
+      const lm = landmarks[i]!;
+      // The station has its own approach from its forecourt (section 7).
+      if (lm.kind === 'rail-station') continue;
+      const isTransit = TRANSIT_KINDS.has(lm.kind);
+      const isMajorCivic =
+        (lm.scale === 'monumental' || lm.scale === 'major') &&
+        lm.kind !== 'park' &&
+        lm.kind !== 'garden';
+      if (!isTransit && !isMajorCivic) continue;
+      // Already on a main road: its edge within 20 m of one (owner 2026-11-26: roads end at a
+      // landmark's edge, never run into it).
+      if (mainRoadNear(i, 20)) continue;
+      const [minX, minY, maxX, maxY] = lm.boundsMeters;
+      const rimR = Math.max(12, Math.min(32, ((maxX - minX) + (maxY - minY)) * 0.22));
+      const before = rawLines.length;
+      connectPointToMainRoadNetwork(lm.centroid, 'arterial', spurWidth, {
+        allowStation: true,
+        edgeOffsetM: 0,
+        skipDistM: Math.max(12, rimR * 0.85),
+      });
+      for (let k = before; k < rawLines.length; k++) {
+        const pts = rawLines[k]!.pts;
+        // Cut the road where it leaves its landmark's padded outline: it runs up to the edge.
+        const inside = (p: Pt): boolean => distToLandmark(i, p) < pad;
+        let j = 0;
+        while (j < pts.length && inside(pts[j]!)) j++;
+        if (j >= pts.length) {
+          pts.length = 0;
+          continue;
+        }
+        if (j > 0) {
+          const a = pts[j - 1]!;
+          const b = pts[j]!;
+          let lo = 0;
+          let hi = 1;
+          for (let it = 0; it < 24; it++) {
+            const mid = (lo + hi) / 2;
+            if (inside([a[0] + (b[0] - a[0]) * mid, a[1] + (b[1] - a[1]) * mid])) lo = mid;
+            else hi = mid;
+          }
+          pts.splice(0, j, [a[0] + (b[0] - a[0]) * hi, a[1] + (b[1] - a[1]) * hi]);
+        }
+      }
+    }
+    ensureMainRoadConnectivity();
+    flushNewBridges();
+    // No road laid here runs through a landmark or within its footway (landmarks.ts
+    // LANDMARK_STREET_MARGIN_M): one that would is not built. A spur already ends at its own
+    // landmark's edge.
+    const crossesLandmark = (line: { pts: Pt[]; widthM: number }): boolean => {
+      const reach = line.widthM / 2 + LANDMARK_STREET_MARGIN_M + 0.25;
+      return samples(line.pts).some((p) => landmarks.some((lm, o) => lm.kind !== 'plaza' && distToLandmark(o, p) < reach));
+    };
+    // Nor over the railway: streets cross it only where the crossing pass above draws a bridge or
+    // level crossing, and that pass has run.
+    const crossesStation = (line: { pts: Pt[]; widthM: number }): boolean => {
+      if (!station) return false;
+      for (let m = 0; m + 1 < line.pts.length; m++) {
+        const a = line.pts[m]!;
+        const b = line.pts[m + 1]!;
+        if (segmentNearStation(station, a[0], a[1], b[0], b[1], line.widthM / 2)) return true;
+      }
+      return false;
+    };
+    for (let k = startLen; k < rawLines.length; k++) {
+      const line = rawLines[k]!;
+      if (line.tier !== 'bridge' && line.pts.length >= 2 && (crossesLandmark(line) || crossesStation(line))) line.pts.length = 0;
+    }
+    // A bridge laid for a road that is not built goes with it.
+    const touchesRoad = (p: Pt, self: number): boolean =>
+      rawLines.some((other, o) => {
+        if (o === self || other.pts.length < 2 || other.tier === 'bridge') return false;
+        for (let m = 0; m + 1 < other.pts.length; m++) {
+          const q = other.pts[m]!;
+          const r = other.pts[m + 1]!;
+          if (distPointToSegmentSq(p[0], p[1], q[0], q[1], r[0], r[1]) < 9) return true;
+        }
+        return false;
+      });
+    for (let k = startLen; k < rawLines.length; k++) {
+      const line = rawLines[k]!;
+      if (line.tier !== 'bridge' || line.pts.length < 2) continue;
+      if (crossesLandmark(line) || crossesStation(line) || !touchesRoad(line.pts[0]!, k) || !touchesRoad(line.pts[line.pts.length - 1]!, k)) line.pts.length = 0;
+    }
+    encodeNewRawLines();
+  };
+
+  return { streets, rawLines, gatePoints: uniqueGates, railAnchor, connectKeyLandmarks };
 }

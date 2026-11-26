@@ -1,0 +1,148 @@
+import type {
+  RealizedSettlementGeometry,
+  Settlement,
+  TileCoord,
+  WorldState,
+} from '@fantasy-maps/core';
+import { synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import {
+  TilePipeline,
+  type CompiledTilePayload,
+  type SdfGlyphAtlas,
+  type TerrainCacheSnapshot,
+  type WorldGeoJsonCollections,
+} from '@fantasy-maps/tiles';
+
+export type TileWorkerRequest =
+  | {
+      type: 'initWorld';
+      worldGen: number;
+      state: WorldState;
+      glyphAtlas: SdfGlyphAtlas;
+      precomputedSources: WorldGeoJsonCollections;
+      terrainSnapshot: TerrainCacheSnapshot;
+    }
+  | {
+      type: 'putCityGeometry';
+      worldGen: number;
+      settlementId: number;
+      geometry: RealizedSettlementGeometry;
+    }
+  | {
+      type: 'invalidateSettlement';
+      worldGen: number;
+      settlementId: number;
+    }
+  | {
+      type: 'compileTile';
+      jobId: number;
+      worldGen: number;
+      coord: TileCoord;
+    };
+
+export type TileWorkerResponse =
+  | { type: 'ready'; worldGen: number }
+  | {
+      type: 'tileDone';
+      jobId: number;
+      worldGen: number;
+      payload: CompiledTilePayload;
+      newlySynthesized: Array<{ id: number; geometry: RealizedSettlementGeometry }>;
+    }
+  | { type: 'tileError'; jobId: number; worldGen: number; message: string };
+
+const MAX_CACHED_CITIES = 256;
+const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
+
+let activeWorldGen = -1;
+let pipeline: TilePipeline | null = null;
+let currentNewlySynthesized: Array<{ id: number; geometry: RealizedSettlementGeometry }> = [];
+
+function resolveSettlementGeometry(
+  state: WorldState,
+  settlement: Settlement,
+): RealizedSettlementGeometry {
+  if (settlement.realizedGeometry) return settlement.realizedGeometry;
+  const cached = cityGeometryCache.get(settlement.id);
+  if (cached) {
+    cityGeometryCache.delete(settlement.id);
+    cityGeometryCache.set(settlement.id, cached);
+    return cached;
+  }
+  const synthesized = synthesizeSettlementGeometry(state, settlement);
+  cityGeometryCache.set(settlement.id, synthesized);
+  if (cityGeometryCache.size > MAX_CACHED_CITIES) {
+    const oldestKey = cityGeometryCache.keys().next().value as number;
+    cityGeometryCache.delete(oldestKey);
+  }
+  currentNewlySynthesized.push({ id: settlement.id, geometry: synthesized });
+  return synthesized;
+}
+
+self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
+  const msg = event.data;
+  try {
+    if (msg.type === 'initWorld') {
+      activeWorldGen = msg.worldGen;
+      cityGeometryCache.clear();
+      pipeline = new TilePipeline(msg.state, msg.glyphAtlas, resolveSettlementGeometry, {
+        precomputedSources: msg.precomputedSources,
+        terrainSnapshot: msg.terrainSnapshot,
+      });
+      const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
+      self.postMessage(ready);
+      return;
+    }
+
+    if (msg.type === 'putCityGeometry') {
+      if (msg.worldGen !== activeWorldGen) return;
+      cityGeometryCache.set(msg.settlementId, msg.geometry);
+      if (cityGeometryCache.size > MAX_CACHED_CITIES) {
+        const oldestKey = cityGeometryCache.keys().next().value as number;
+        cityGeometryCache.delete(oldestKey);
+      }
+      return;
+    }
+
+    if (msg.type === 'invalidateSettlement') {
+      if (msg.worldGen !== activeWorldGen) return;
+      cityGeometryCache.delete(msg.settlementId);
+      return;
+    }
+
+    if (msg.type === 'compileTile') {
+      if (!pipeline || msg.worldGen !== activeWorldGen) {
+        const err: TileWorkerResponse = {
+          type: 'tileError',
+          jobId: msg.jobId,
+          worldGen: msg.worldGen,
+          message: 'Tile worker world generation mismatch',
+        };
+        self.postMessage(err);
+        return;
+      }
+      currentNewlySynthesized = [];
+      const { payload, transferables } = pipeline.getTile(msg.coord);
+      const newlySynthesized = currentNewlySynthesized;
+      currentNewlySynthesized = [];
+      const done: TileWorkerResponse = {
+        type: 'tileDone',
+        jobId: msg.jobId,
+        worldGen: msg.worldGen,
+        payload,
+        newlySynthesized,
+      };
+      (self as unknown as DedicatedWorkerGlobalScope).postMessage(done, transferables);
+    }
+  } catch (err) {
+    if (msg.type === 'compileTile') {
+      const reply: TileWorkerResponse = {
+        type: 'tileError',
+        jobId: msg.jobId,
+        worldGen: msg.worldGen,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      self.postMessage(reply);
+    }
+  }
+};

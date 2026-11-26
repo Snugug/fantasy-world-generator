@@ -559,10 +559,12 @@ export function placeCityLandmarks(
   };
 
   // Precompute drivable dry street midpoints to align & anchor civic/commercial landmarks organically along streets
-  const streetAnchors: Array<{ pos: Pt; angleRad: number; distFromCenter: number; halfW: number }> = [];
+  // (major and monumental institutions prefer the paved arterial and causeway boulevards).
+  const streetAnchors: Array<{ pos: Pt; angleRad: number; distFromCenter: number; halfW: number; isMainRoad: boolean }> = [];
   for (const line of streets.rawLines) {
     if (line.tier !== 'arterial' && line.tier !== 'secondary' && line.tier !== 'causeway') continue;
     if (line.railCrossing) continue;
+    const isMainRoad = line.tier === 'arterial' || line.tier === 'causeway';
     for (let i = 0; i < line.pts.length - 1; i++) {
       const a = line.pts[i]!;
       const b = line.pts[i + 1]!;
@@ -577,10 +579,12 @@ export function placeCityLandmarks(
         angleRad: Math.atan2(dy, dx),
         distFromCenter: Math.hypot(mx - center[0], my - center[1]),
         halfW: line.widthM / 2,
+        isMainRoad,
       });
     }
   }
   streetAnchors.sort((a, b) => a.distFromCenter - b.distFromCenter);
+  const mainStreetAnchors = streetAnchors.filter((a) => a.isMainRoad);
 
   // Authoritative institutions + missing site-eligible style signature institutions
   const centralStationScale: InstitutionScale =
@@ -743,12 +747,18 @@ export function placeCityLandmarks(
           : Math.max(minR + 80, baseRadiusM * 0.56);
 
       // First try snapping beside real street segments inside [minR, maxR], set back from the street
-      // far enough that no part reaches it or its footway.
+      // far enough that no part reaches it or its footway: for major and monumental institutions the
+      // paved arterial and causeway boulevards first, then every drivable street.
       const besideStreet = (scale: InstitutionScale): { pos: Pt; angle: number } | null => {
         const rad = scaleSizeMeters(scale, styleSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
+        const pools =
+          (item.scale === 'monumental' || item.scale === 'major') && mainStreetAnchors.length > 0
+            ? [mainStreetAnchors, streetAnchors]
+            : [streetAnchors];
+        for (const pool of pools) {
         let checkedAnchors = 0;
-        for (let sa = 0; sa < streetAnchors.length && checkedAnchors < 32; sa++) {
-          const cand = streetAnchors[(sa + i * 3) % streetAnchors.length]!;
+        for (let sa = 0; sa < pool.length && checkedAnchors < 36; sa++) {
+          const cand = pool[(sa + i * 3) % pool.length]!;
           if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
           checkedAnchors++;
           const side = sa % 2 === 0 ? 1 : -1;
@@ -761,6 +771,7 @@ export function placeCityLandmarks(
           if (occupancy.overlaps(cx, cy, rad, 6)) continue;
           if (isBlockedSpot(cx, cy, rad)) continue;
           return { pos: [cx, cy], angle: cand.angleRad };
+        }
         }
         return null;
       };
