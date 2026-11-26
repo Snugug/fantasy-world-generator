@@ -12,7 +12,6 @@ import {
   type Settlement,
   type SettlementScaleBand,
   type WorldState,
-  VICTORIAN_RAIL_PARAMS,
 } from '@fantasy-maps/core';
 import { getArchitecturalStyleSpec, type ArchitecturalStyleSpec } from '../architectural-styles.js';
 import { groundElevationAt } from '../terrain-ground.js';
@@ -1579,8 +1578,11 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       isWaterNear(x, y, m) || isSea(x + m, y) || isSea(x - m, y) || isSea(x, y + m) || isSea(x, y - m);
     // Keep the station (throats, yard, building, branch) off the town's central plaza.
     const plazaKeepR = Math.max(16, Math.min(84, baseRadiusM * 0.16)) * 1.3 + 20;
-    // Where a dock branch's depot may stand: back from the quays, beside the harbour building first
-    // (found only when a plan asks for a dock branch).
+    // Where a dock branch's depot may stand (plan rule 9d): at the quays, on their side of any water
+    // (owner 2026-11-26: a dock branch goes to the quays; a depot across a river from them would have
+    // its goods carted over a bridge). Back from the quays, beside the harbour building first, then
+    // along the rest of the quays; each kept only where it is dry and the straight line from it to the
+    // quays' edge crosses no water (river, sea or lake). Found only when a plan asks for a dock branch.
     let quayTargets: Pt[] | null = null;
     const depotTargetsAtQuays = (): Pt[] => {
       if (quayTargets) return quayTargets;
@@ -1588,54 +1590,30 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       if (!harborWaterfront) return depotTargets;
       const [ax, ay] = harborWaterfront.anchorPoint;
       const [wnx, wny] = harborWaterfront.waterNormal;
-      for (const back of [50, 95]) {
-        for (const off of [130, -130, 230, -230, 0]) {
-          const px = ax - wnx * back - wny * off;
-          const py = ay - wny * back + wnx * off;
-          if (!isWaterAround(px, py, 12)) depotTargets.push([px, py]);
+      // The quays' edge: just inland of the harbour anchor.
+      const qx = ax - wnx * 12;
+      const qy = ay - wny * 12;
+      const onQuaySide = (px: number, py: number): boolean => {
+        const n = Math.max(1, Math.ceil(Math.hypot(px - qx, py - qy) / 10));
+        for (let k = 0; k < n; k++) {
+          const x = px + ((qx - px) * k) / n;
+          const y = py + ((qy - py) * k) / n;
+          if (isInRiver(x, y, 0) || isSea(x, y)) return false;
         }
+        return true;
+      };
+      const keep = (px: number, py: number): void => {
+        if (!isWaterAround(px, py, 12) && onQuaySide(px, py)) depotTargets.push([px, py]);
+      };
+      for (const back of [50, 95]) {
+        for (const off of [130, -130, 230, -230, 0]) keep(ax - wnx * back - wny * off, ay - wny * back + wnx * off);
       }
       // Then along the rest of the quays (the shore the harbour faces): six points spread along it.
       const arc = harborWaterfront.shoreArc;
       for (let i = 0, step = Math.max(1, Math.floor(arc.length / 6)); i < arc.length; i += step) {
-        const px = arc[i]![0] - wnx * 60;
-        const py = arc[i]![1] - wny * 60;
-        if (!isWaterAround(px, py, 12)) depotTargets.push([px, py]);
+        keep(arc[i]![0] - wnx * 60, arc[i]![1] - wny * 60);
       }
       return depotTargets;
-    };
-    // A port's quays may lie across a river from the station: then the depot stands on the station's
-    // own waterfront. Rays out from the station every 15°: on each, the first point within 120 m of the
-    // water reached over dry ground (no river crossed on the way), kept where that water is the sea or
-    // a lake, or a river bank within 300 m of the quays, and at least the dock distance from the
-    // station (nearer, it would be a yard beside it); nearest the quays first.
-    const nearBankDepots = (hub: Pt): Pt[] => {
-      if (!harborWaterfront) return [];
-      const [ax, ay] = harborWaterfront.anchorPoint;
-      const found: Array<[number, number, number]> = [];
-      for (let k = 0; k < 24; k++) {
-        const a = (k * Math.PI) / 12;
-        const cx = Math.cos(a);
-        const cy = Math.sin(a);
-        for (let dist = 200; dist <= 1800; dist += 100) {
-          const px = hub[0] + cx * dist;
-          const py = hub[1] + cy * dist;
-          if (isWaterNear(px, py, 12)) break;
-          let bySea = false;
-          for (let q = 0; q < 4 && !bySea; q++) {
-            const b = (q * Math.PI) / 2;
-            bySea = isSea(px + Math.cos(b) * 120, py + Math.sin(b) * 120);
-          }
-          const byRiver = !bySea && isInRiver(px, py, 120);
-          if (bySea || byRiver) {
-            const dq = Math.hypot(px - ax, py - ay);
-            if ((bySea || dq <= 300) && dist >= VICTORIAN_RAIL_PARAMS.dockBranchMinDistanceM) found.push([px, py, dq]);
-            break;
-          }
-        }
-      }
-      found.sort((p, q) => p[2] - q[2]);
-      return found.slice(0, 4).map(([x, y]) => [x, y] as Pt);
     };
     const capacities = railStretchCapacities(state);
     const mainLineServiceIds = railMainLineServiceIds(state);
@@ -1649,7 +1627,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       townNormal: railSideNormal,
       terminus: !railIsThrough,
       goodsTarget: harborWaterfront ? harborWaterfront.anchorPoint : null,
-      depotTargets: () => [...depotTargetsAtQuays(), ...nearBankDepots(hub)],
+      depotTargets: depotTargetsAtQuays,
       // The commercial side: towards the town centre from the station.
       commercialTarget: [hub[0] + (center[0] - hub[0]) * 0.6, hub[1] + (center[1] - hub[1]) * 0.6],
       isWet: (x, y, m) => {
@@ -1666,6 +1644,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
         return false;
       },
       isWater: isWaterNear,
+      isOpenWater: isSea,
       keepClear: (x, y, m) => Math.hypot(x - center[0], y - center[1]) < plazaKeepR + m,
       stretchCapacity: (id) => capacities.get(id),
       mainLineServiceIds,
@@ -1699,10 +1678,16 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     const plazaHit = (lay: StationLayout, ox: number, oy: number): boolean =>
       onStationFootprint(lay, center[0] - ox, center[1] - oy, plazaKeepR);
     // The whole footprint on dry land and off the plaza (the first layout's core was just tested in place).
+    // A freight branch's river bridge (plan rule 9d) stands over water.
+    const notBridged = (lay: StationLayout): typeof lay.footprintSegs => {
+      if (lay.bridgeSegs.length === 0) return lay.footprintSegs;
+      const bridged = new Set(lay.bridgeSegs);
+      return lay.footprintSegs.filter((sg) => !bridged.has(sg));
+    };
     const fullyClear = (lay: StationLayout): boolean => {
       if (lay.building === null || plazaHit(lay, 0, 0)) return false;
       const core = lay === first ? new Set(lay.coreSegs) : null;
-      const segs = core ? lay.footprintSegs.filter((sg) => !core.has(sg)) : lay.footprintSegs;
+      const segs = notBridged(lay).filter((sg) => !core || !core.has(sg));
       return !wetAt(0, 0, footprintOutlineSamples(segs, 8));
     };
     const rux2 = Math.cos(railHubAngleRad);
@@ -1752,7 +1737,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
         if (along !== 0 || acrossM !== 0) stationLayout = layoutAt([hub0[0] + ox, hub0[1] + oy]);
         break;
       }
-      stationLayout.onDryLand = !wetAt(0, 0, footprintOutlineSamples(stationLayout.footprintSegs, 8));
+      stationLayout.onDryLand = !wetAt(0, 0, footprintOutlineSamples(notBridged(stationLayout), 8));
     }
     stationLayout.movedM = Math.hypot(stationLayout.hub[0] - hub0[0], stationLayout.hub[1] - hub0[1]);
     railHubMeters = stationLayout.hub;

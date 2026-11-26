@@ -17,6 +17,9 @@ import { LANDMARK_STREET_MARGIN_M, railStationBuilding, transitPrecinctRadiusM }
 import { onStationFootprint, onStationPlatform, onStationStreetBlock, segmentNearStation, STATION_TRACK_DRAW_WIDTH_M } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 
+/** Width of a railway bridge's parapet and the deck beside the track, each side, metres. E. */
+const RAIL_BRIDGE_PARAPET_M = 1.5;
+
 export interface RailStationAnchor {
   pos: Pt;
   angleRad: number;
@@ -1841,6 +1844,22 @@ export function generateStreetNetwork(
           : 12;
   const streets: CityStreetSegment[] = [];
   let idSeq = 1;
+  // A freight branch's river bridge (station-layout.ts, rule 9d of core rail-stations.ts): its deck,
+  // the track's width and a parapet each side, first so it is drawn beneath the track it carries.
+  for (const t of station?.tracks ?? []) {
+    for (const span of t.bridges ?? []) {
+      if (span.length < 2 || polylineLength(span) < 1) continue;
+      streets.push({
+        id: idSeq++,
+        tier: 'rail-spur',
+        coords: encodeMeterPolyline(span),
+        widthMeters: STATION_TRACK_DRAW_WIDTH_M + 2 * RAIL_BRIDGE_PARAPET_M,
+        minZoom: minZoomOf('rail-spur', true),
+        freight: true,
+        railBridge: true,
+      });
+    }
+  }
   for (const item of rawLines) {
     if (item.pts.length < 2) continue;
     // A crossing's rails are as long as the street is wide.

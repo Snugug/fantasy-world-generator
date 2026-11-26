@@ -93,6 +93,13 @@ export interface RailEraParams {
   wagonTonnes: number;
   /** Length of one goods wagon over buffers, metres. E (a Victorian four-wheel wagon, about 15–18 ft). */
   wagonLengthM: number;
+  /**
+   * Longest river crossing a freight branch may bridge to reach its goods station (rule 9d), bank to
+   * bank with the abutments, metres. E: Victorian dock and harbour lines bridged town rivers and dock
+   * entrances on a few girder spans and a swing span (Bristol Harbour Railway's Ashton swing bridge
+   * over the New Cut, 1906); never the open sea or a lake.
+   */
+  branchBridgeMaxSpanM: number;
 
   // ---- Line capacity and holding points (rule 11)
   /** Passenger train speed on the open line, km/h. S: 16 mph, Liverpool & Manchester 1831 (T). Goods run at this ÷ goodsPathWeight (8 mph, S 1831). */
@@ -201,6 +208,7 @@ export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   dockBranchMinSidings: 2,
   wagonTonnes: 4.1,
   wagonLengthM: 5.5,
+  branchBridgeMaxSpanM: 300,
   passengerSpeedKmh: 25.75,
   headwayMinutes: 10,
   crossingMarginMinutes: 3,
@@ -290,8 +298,14 @@ export interface StationPlan {
   bays: { a: number; b: number };
   /** Through (non-platform) tracks per direction, for trains that pass without stopping. */
   throughTracks: number;
-  /** A loop for an engine to run round its train (a terminus or a turnback with no bay to reverse in). */
+  /** A loop for an engine to run round its train (rule 6): wherever `runRoundFor` gives a reason. */
   runRound: boolean;
+  /**
+   * Why the station has a run-round loop (rule 6): `turnback`, trains turn back here; `branch`, its
+   * goods go to a separate goods station on a freight branch whose junction faces one way, so goods
+   * trains from the other direction run round here to take the branch engine first.
+   */
+  runRoundFor: { turnback: boolean; branch: boolean };
   /** Platform length, metres: the longest train plus the margin. */
   platformLengthM: number;
   /** Island platforms rather than side platforms. */
@@ -360,7 +374,12 @@ export interface StationSite {
 //    The report's lag walk needs speeds and distances between stations; this station-only test is E.
 // 6. Run-round loop wherever any train (passenger or goods) turns back here: a locomotive-hauled train
 //    must have its engine change ends to leave (T, "implies a run-round loop or a release crossover
-//    at termini and bays", E).
+//    at termini and bays", E). Also wherever the goods go to a separate goods station (rule 9): its
+//    freight branch leaves the station by one turnout, which trains from one direction take engine
+//    first; a goods train from the other direction would have to propel the whole branch, so it runs
+//    round here first (owner 2026-11-26: "trains have no way to get their engine to the front
+//    again"). That loop holds the era's longest goods train (`goodsTrainLengthFor`) and stands at the
+//    branch's end of the station, between the platforms and the branch's turnout.
 // 7. Island platforms where a direction (or, at a terminus, an end) has two or more platform tracks:
 //    only a platform between them reaches both, so islands take fewer platforms there (L, island is
 //    "standard at any station with many through platforms"). With one track a direction two side
@@ -384,6 +403,20 @@ export interface StationSite {
 //    A goods shed and cattle dock from two sidings up (L, "Halt: none or 1 siding. Village or small
 //    town: 2–4 sidings, goods shed, loading bank, cattle dock"). Sidings are always entered by
 //    reversing (L, trailing connections, "reversing was the default at every size").
+//    c. A separate goods station is worked like a terminus (owner 2026-11-26): a goods train arrives
+//       engine first, its engine runs round it on a run-round loop on the branch's approach to the
+//       depot (each road holding the era's longest goods train, `goodsTrainLengthFor`), and it leaves
+//       engine first. Wagons are shunted into the sidings from a headshunt beyond the depot's neck as
+//       long as the longest siding plus the engine and the margin (`headshuntLengthFor`: standard
+//       yard practice, a headshunt holds the engine and the longest rake it draws out of a siding).
+//       Where the branch leaves the station by a reversal, its reversing neck holds the whole train
+//       beyond the branch's points and their clearance point (`reversingNeckLengthFor`): the train
+//       must clear the points before it sets back.
+//    d. The depot stands at the quays it serves (owner 2026-11-26: a dock branch goes to the quays,
+//       never to the station's own bank across the water from them): on dry land on the quays' side of
+//       any water. The branch may cross a river to get there, on a bridge of at most
+//       `branchBridgeMaxSpanM` (Victorian dock lines did: Bristol Harbour Railway's Ashton swing
+//       bridge); never the open sea or a lake. Where no such branch exists the goods go to a yard.
 // 10. A station no train uses is a halt: one platform track a direction, nothing else, goods by its
 //    tonnes as in rule 9 (E).
 // 11. Line capacity and holding points, per stretch of track between two stations (`stretchCapacity`;
@@ -549,10 +582,32 @@ export function planGoods(
   };
 }
 
+/** Length of the era's engine (with tender), metres. */
+export function engineLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+  return params.engineLengthM ?? DEFAULT_ENGINE_LENGTH_M;
+}
+
+/**
+ * Headshunt beyond a goods yard's or depot's neck (rule 9c), metres: the engine draws the longest
+ * siding's rake out onto it and sets it back, so it holds that siding's length, the engine and the
+ * platform margin.
+ */
+export function headshuntLengthFor(longestSidingM: number, params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+  return Math.max(0, longestSidingM) + engineLengthFor(params) + params.platformMarginM;
+}
+
+/**
+ * Reversing neck beyond a branch's points (rule 9c), metres: the era's longest goods train stands
+ * wholly beyond the points' clearance point (`clearancePointM` from the points) before it sets back.
+ */
+export function reversingNeckLengthFor(clearancePointM: number, params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+  return goodsTrainLengthFor(params) + Math.max(0, clearancePointM);
+}
+
 /** Length of the era's longest goods train, metres: its wagons, a brake van, the engine and the platform margin. */
 export function goodsTrainLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
   const wagons = Math.ceil(params.goodsTonnesPerTrain / Math.max(params.wagonTonnes, 1e-9) - 1e-9);
-  return (wagons + 1) * params.wagonLengthM + (params.engineLengthM ?? DEFAULT_ENGINE_LENGTH_M) + params.platformMarginM;
+  return (wagons + 1) * params.wagonLengthM + engineLengthFor(params) + params.platformMarginM;
 }
 
 /** Traffic over one stretch of track between two stations, trains a day each way. */
@@ -688,6 +743,8 @@ export function planStation(
     calls.some((c) => c.kind === 'passenger' && c.stops && c.trainsPerDay > 0 && c.mainLine === true),
   );
   const cap = params.utilisationCap;
+  // Rule 6: goods trains run round at a station whose goods go to a separate goods station.
+  const branchRunRound = goods.kind === 'separate';
 
   if (!loads.throughRunning && !loads.anyTurnback) {
     // Rule 10: a halt.
@@ -695,7 +752,8 @@ export function planStation(
       platformTracks: { aToB: 1, bToA: 1 },
       bays: { a: 0, b: 0 },
       throughTracks: 0,
-      runRound: false,
+      runRound: branchRunRound,
+      runRoundFor: { turnback: false, branch: branchRunRound },
       platformLengthM,
       island: false,
       goods,
@@ -727,7 +785,8 @@ export function planStation(
     platformTracks: { aToB, bToA },
     bays,
     throughTracks,
-    runRound: loads.anyTurnback,
+    runRound: loads.anyTurnback || branchRunRound,
+    runRoundFor: { turnback: loads.anyTurnback, branch: branchRunRound },
     platformLengthM,
     island,
     goods,

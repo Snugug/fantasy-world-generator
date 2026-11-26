@@ -193,6 +193,11 @@ export interface CityStreetSegment {
    * through that surface. `tier` is the street carried; the street itself runs on beneath.
    */
   railCrossing?: CityRailCrossing;
+  /**
+   * The deck of a railway bridge (rail-spur, with `freight`): a freight branch's river crossing
+   * (core rail-stations.ts rule 9d), drawn beneath the track it carries, with parapets.
+   */
+  railBridge?: boolean;
 }
 
 /** How a street crosses a railway (CityStreetSegment.railCrossing). */

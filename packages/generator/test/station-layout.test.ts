@@ -94,7 +94,8 @@ describe('stations laid out from their trains', () => {
 
   it('every station draws exactly its laid-out tracks (rail-spur) and platforms (platform ground)', () => {
     for (const s of stations) {
-      expect(s.geom.streets.filter((x) => x.tier === 'rail-spur').length, s.name).toBe(s.st.tracks.length);
+      // A freight branch's river bridge deck (drawn beneath its track) is not a track.
+      expect(s.geom.streets.filter((x) => x.tier === 'rail-spur' && !x.railBridge).length, s.name).toBe(s.st.tracks.length);
       expect(s.geom.groundAreas.filter((g) => g.kind === 'platform').length, s.name).toBe(s.st.platforms.length);
     }
   });

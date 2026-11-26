@@ -370,6 +370,10 @@ void main() {
   } else if (lineKind == 34) {
     // The rails through a level crossing: a station track's width at least
     desiredWidthPx = max(physWidthPx, 2.0);
+  } else if (lineKind == 35) {
+    // A railway bridge's deck (tiles RAIL_BRIDGE_DECK_LINE_KIND): wider than the track it carries
+    // (drawn at 2 px at least, kind 25) by a parapet each side
+    desiredWidthPx = max(physWidthPx, 5.0);
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
@@ -537,6 +541,18 @@ void main() {
     col = vec3(0.07, 0.09, 0.12);
     alpha = rail * 0.95;
     mask = 1.0;
+  } else if (lineKind == 35) {
+    // A railway bridge's deck beneath the freight track it carries: dark parapets along both edges
+    // with a pale stone coping inside them and the deck's stone between, so the track reads carried
+    // over the water (as a river bridge's deck, kind 3, reads for a street)
+    float aaB = clamp(0.8 / halfW, 0.02, 0.2);
+    vec3 parapet = vec3(0.14, 0.10, 0.07);
+    vec3 coping = vec3(0.88, 0.85, 0.78);
+    vec3 deckCol = vec3(0.62, 0.58, 0.52);
+    float deckIn = 1.0 - smoothstep(0.62 - aaB, 0.62 + aaB, absY);
+    float copingIn = 1.0 - smoothstep(0.74 - aaB, 0.74 + aaB, absY);
+    col = mix(parapet, mix(coping, deckCol, deckIn), copingIn);
+    alpha = 1.0;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = smoothstep(9.2, 10.8, u_zoom) * 0.94;

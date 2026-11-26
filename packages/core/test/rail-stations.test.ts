@@ -73,6 +73,24 @@ describe('trains that turn back', () => {
   it('a station where no train turns back needs no run-round loop', () => {
     expect(planStation([through(1, 9), through(2, 4)], 0).runRound).toBe(false);
   });
+
+  // Owner 2026-11-26: a freight branch's junction faces one way, so goods trains from the other
+  // direction must run round at the station to take the branch engine first.
+  it('a station whose goods go to a separate goods station has a run-round loop for its branch, though no train turns back', () => {
+    const calls = [through(1, 9), through(2, 1, 'goods')];
+    const overflowing = (P.maxYardSidings + 1) * P.goodsTonnesPerSiding;
+    const bySidings = planStation(calls, overflowing);
+    expect(bySidings.goods.kind).toBe('separate');
+    expect(bySidings.runRound).toBe(true);
+    expect(bySidings.runRoundFor).toEqual({ turnback: false, branch: true });
+    const dock = planStation(calls, P.dockBranchMinSidings * P.goodsTonnesPerSiding, P, { quayDistanceM: P.dockBranchMinDistanceM });
+    expect(dock.goods.separateReason).toBe('dock');
+    expect(dock.runRoundFor.branch).toBe(true);
+    // A yard beside the platforms is entered by reversing off the running line: no loop for it.
+    const yard = planStation(calls, P.goodsTonnesPerSiding);
+    expect(yard.goods.kind).toBe('yard');
+    expect(yard.runRound).toBe(false);
+  });
 });
 
 describe('through tracks are for non-stopping trains passing stopping ones', () => {

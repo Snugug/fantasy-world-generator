@@ -543,7 +543,7 @@ export function compileCityTileLayers(
           tags: {
             category: styleIndex,
             scalarA: st.widthMeters * tileUnitsPerMeter,
-            scalarB: st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
+            scalarB: st.railBridge ? RAIL_BRIDGE_DECK_LINE_KIND : st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
           },
           geometry: runs,
         });
@@ -1077,6 +1077,12 @@ export const PLATFORM_EDGE_LINE_KIND = 24;
  * station track at every city zoom, never faded (no overworld line runs there in its place).
  */
 export const FREIGHT_TRACK_LINE_KIND = 25;
+/**
+ * City line kind of a railway bridge's deck (core CityStreetSegment.railBridge: a freight branch's
+ * river crossing), drawn beneath the track it carries (renderer city-shaders.ts): a stone deck with
+ * dark parapets, at every city zoom like the branch.
+ */
+export const RAIL_BRIDGE_DECK_LINE_KIND = 35;
 /**
  * City line kinds of a street's crossing of a railway (core CityStreetSegment.railCrossing), drawn in
  * city-details above the rail layers (renderer city-shaders.ts): a road bridge's deck with parapets
