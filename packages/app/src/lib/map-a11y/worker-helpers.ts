@@ -1,4 +1,5 @@
 import {
+  CITY_METER_SCALE,
   degToRad,
   lonLatToMercatorNormalized,
   mercatorNormalizedToLonLat,
@@ -133,12 +134,25 @@ export function extractCityA11yDetails(
       w.centroid[1],
       planetRadiusMeters,
     );
+    const outline: number[] = [];
+    for (let i = 0; i + 1 < w.ring.length; i += 2) {
+      outline.push(
+        ...cityMetersToLonLat(
+          settlement.lon,
+          settlement.lat,
+          w.ring[i]! / CITY_METER_SCALE,
+          w.ring[i + 1]! / CITY_METER_SCALE,
+          planetRadiusMeters,
+        ),
+      );
+    }
     return {
       id: w.wardId,
       name: w.name,
       landUse: w.landUse,
       lon,
       lat,
+      outline,
     };
   });
 

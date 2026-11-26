@@ -64,7 +64,7 @@
       step="1"
       class="field-input count-input tabular"
       value={polityDraft ?? store.polityCount}
-      disabled={store.isGenerating}
+      disabled={store.worldBusy}
       oninput={(e) => (polityDraft = e.currentTarget.value)}
       onkeydown={enterCommits(commitPolity)}
       onchange={commitPolity}
@@ -88,7 +88,7 @@
       step="1"
       aria-valuetext={burgReadout}
       class="studio-range"
-      disabled={store.isGenerating}
+      disabled={store.worldBusy}
       value={activeBurgSlider}
       oninput={(e) => (burgSliderDraft = Number(e.currentTarget.value))}
       onchange={(e) => commitBurgSlider(Number(e.currentTarget.value))}
@@ -117,7 +117,7 @@
           role="switch"
           class="switch"
           checked={store.transportTech[t.key]}
-          disabled={store.isGenerating}
+          disabled={store.worldBusy}
           onchange={(e) => store.setTransportTech(t.key, e.currentTarget.checked)}
         />
       </label>

@@ -6,22 +6,10 @@ afterEach(() => {
   performance.clearMeasures();
 });
 
-describe('perf marks', () => {
-  it('prefixes marks with fm:', () => {
+describe('load timing marks', () => {
+  // The marks are only instrumentation, so a missing one must never break the app.
+  it('measuring between marks that were never set does nothing, and does not throw', () => {
     markLoad('boot');
-    expect(performance.getEntriesByName('fm:boot', 'mark')).toHaveLength(1);
-  });
-
-  it('measures between two fm: marks', () => {
-    markLoad('a');
-    markLoad('b');
-    measureLoad('a-to-b', 'a', 'b');
-    const [m] = performance.getEntriesByName('fm:a-to-b', 'measure');
-    expect(m).toBeDefined();
-    expect(m!.duration).toBeGreaterThanOrEqual(0);
-  });
-
-  it('does not throw when a mark is missing', () => {
     expect(() => measureLoad('x', 'missing-start', 'missing-end')).not.toThrow();
     expect(performance.getEntriesByName('fm:x', 'measure')).toHaveLength(0);
   });

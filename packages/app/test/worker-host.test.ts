@@ -43,7 +43,7 @@ function setup() {
 }
 
 describe('WorkerHost', () => {
-  it('spawns a worker, forwards replies and posts requests', () => {
+  it('requests reach the worker and its replies reach the app', () => {
     const { host, workers, onMessage } = setup();
     expect(workers).toHaveLength(1);
     host.post(hit);
@@ -81,14 +81,14 @@ describe('WorkerHost', () => {
     expect(workers[0]!.posted).toEqual([]);
   });
 
-  it('restartIfCrashed is a no-op for a live worker', () => {
+  it('a worker that has not crashed is not restarted', () => {
     const { host, workers } = setup();
     expect(host.restartIfCrashed()).toBe(false);
     expect(workers).toHaveLength(1);
     expect(workers[0]!.terminated).toBe(false);
   });
 
-  it('restartIfCrashed terminates the dead worker and wires a fresh one', () => {
+  it('restarting after a crash ends the dead worker and puts a working one in its place', () => {
     const { host, workers, onMessage, onCrash } = setup();
     workers[0]!.fail();
     expect(host.restartIfCrashed()).toBe(true);

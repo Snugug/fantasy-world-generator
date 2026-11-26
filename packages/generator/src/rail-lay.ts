@@ -272,7 +272,42 @@ function buildLayers(
   return { cands, cellOf, throatStart, throatEnd };
 }
 
+/**
+ * For three gates in a row (and the cell between the last two), by `p`, `a`, `b` (a point of each):
+ * the turn at the middle gate, the cost and breach of the chord on from it, and whether that chord is
+ * tunnelled. NaN in `turn`: not yet worked out.
+ */
+interface GateSteps {
+  turn: Float64Array;
+  cost: Float64Array;
+  breach: Float64Array;
+  tunnel: Uint8Array;
+}
+/** Kept for one set of rules (one plan of the network): the gates' points and the ground are fixed, the rules price them. */
+const gateSteps = new WeakMap<LayRules, Map<string, GateSteps>>();
+function gateStepsOf(rules: LayRules, key: string, pairs: number, into: number): GateSteps {
+  let all = gateSteps.get(rules);
+  if (!all) gateSteps.set(rules, (all = new Map()));
+  let steps = all.get(key);
+  if (!steps) {
+    steps = { turn: new Float64Array(pairs * into).fill(NaN), cost: new Float64Array(pairs * into), breach: new Float64Array(pairs * into), tunnel: new Uint8Array(pairs) };
+    all.set(key, steps);
+  }
+  return steps;
+}
+/** Whether a layer's points are a gate's (fixed by the two cells it lies between), not a station's or a throat's. */
+function isGateLayer(layer: ReadonlyArray<Cand>): boolean {
+  const first = layer[0]!.key.charCodeAt(0);
+  return first === 103 || first === 109; // 'g…' gate points, 'm…' the midpoint where two cells share no edge
+}
+
 const DRY_CACHE = new WeakMap<WorldState, Uint8Array>();
+
+/** Drops the chords and dry cells kept for `state`: its cells have moved (see `forgetGround`). */
+export function forgetLaidGround(state: WorldState): void {
+  chordCache.delete(state);
+  DRY_CACHE.delete(state);
+}
 function isDry(state: WorldState, c: number): boolean {
   let d = DRY_CACHE.get(state);
   if (!d) {
@@ -307,7 +342,17 @@ export function layStretch(
   const { cands, cellOf, throatStart, throatEnd } = buildLayers(state, cells, start, end, startOut, endOut, junctionEnds);
   const L = cands.length;
 
+  // The chord between two of this stretch's points, once read, is the same each time it is asked for:
+  // kept by the points themselves, so only the first asking builds the key and looks the world's cache up.
+  const chordsHere = new Map<Cand, Map<Cand, Chord>>();
   const chordOf = (a: Cand, b: Cand): Chord => {
+    let from = chordsHere.get(a);
+    if (!from) chordsHere.set(a, (from = new Map()));
+    let chord = from.get(b);
+    if (!chord) from.set(b, (chord = chordOfAnew(a, b)));
+    return chord;
+  };
+  const chordOfAnew = (a: Cand, b: Cand): Chord => {
     const key = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
     let c = cache!.get(key);
     if (!c) {
@@ -320,8 +365,9 @@ export function layStretch(
   };
 
   /** Cost of the chord a→b in `cell` after a turn of `turn` at a; [cost, breach] where breach > 0 means a rule is broken. */
-  const chordCost = (a: Cand, b: Cand, cell: number, turn: number): [number, number, Chord] => {
-    const ch = chordOf(a, b);
+  const chordCost = (a: Cand, b: Cand, cell: number, turn: number): [number, number, Chord] => chordCostOf(chordOf(a, b), cell, turn);
+  /** chordCost for a chord already read. */
+  const chordCostOf = (ch: Chord, cell: number, turn: number): [number, number, Chord] => {
     const d = ch.lengthMeters;
     if (!isDry(state, cell)) return [d * rules.bridgeCostFactor, 0, ch];
     let breach = 0;
@@ -365,23 +411,64 @@ export function layStretch(
     const tun = new Uint8Array(Kb * Ka);
     const cell = cellOf[i - 1]!;
     const P = i >= 2 ? cands[i - 2]! : null;
+    // Between three gates the turn and the chord's cost are the same every time these cells are laid
+    // (a branch is laid over one run of cells many times, from one junction point after another): kept.
+    const steps = P && isGateLayer(P) && isGateLayer(A) && isGateLayer(B) ? gateStepsOf(rules, `${P[0]!.key}|${A[0]!.key}|${B[0]!.key}|${cell}`, Ka * Kb, prevK) : null;
     for (let a = 0; a < Ka; a++) {
+      // The turn at A[a] (see turnAt) is between two unit pieces read at its latitude: the piece in
+      // from each P[p], worked out once here when first wanted, and the piece out to each B[b], once per b below.
+      let cosLatA = 0;
+      let inU: Array<[number, number]> | null = null;
       for (let b = 0; b < Kb; b++) {
         let bestBr = BIG;
         let bestC = BIG;
         let bestP = -1;
         let bestTun = 0;
+        // The chord A[a]→B[b] is the same whichever way the line came in: read when first wanted.
+        let chAB: Chord | null = null;
+        let outV: [number, number] | null = null;
+        const pair = a * Kb + b;
         for (let p = 0; p < prevK; p++) {
           const sb = prevBreach[a * prevK + p]!;
           if (sb >= BIG) continue;
-          const turn = P ? turnAt(P[p]!, A[a]!, B[b]!) : 0;
+          let turn = 0;
+          let cc: number;
+          let cb: number;
+          let isTun: number;
+          const at = pair * prevK + p;
+          if (steps && steps.turn[at] === steps.turn[at]) {
+            turn = steps.turn[at]!;
+            cc = steps.cost[at]!;
+            cb = steps.breach[at]!;
+            isTun = steps.tunnel[pair]!;
+          } else {
+            if (P) {
+              if (!inU) {
+                cosLatA = detCos((A[a]!.lat * Math.PI) / 180);
+                inU = [];
+                for (let q = 0; q < prevK; q++) inU.push(unitLocal(P[q]!.lon, P[q]!.lat, A[a]!.lon, A[a]!.lat, cosLatA));
+              }
+              outV ??= unitLocal(A[a]!.lon, A[a]!.lat, B[b]!.lon, B[b]!.lat, cosLatA);
+              turn = detAcos(Math.max(-1, Math.min(1, inU[p]![0] * outV[0] + inU[p]![1] * outV[1])));
+            }
+            chAB ??= chordOf(A[a]!, B[b]!);
+            const priced = chordCostOf(chAB, cell, turn);
+            cc = priced[0];
+            cb = priced[1];
+            isTun = chAB.tunnelMeters > 0 && rules.tunnelGrade !== null && chAB.sustainedGrade > rules.rulingGradient && isDry(state, cell) ? 1 : 0;
+            if (steps) {
+              steps.turn[at] = turn;
+              steps.cost[at] = cc;
+              steps.breach[at] = cb;
+              steps.tunnel[pair] = isTun;
+            }
+          }
           let br = sb;
           if (turn > MAX_TURN_RAD) br += 1 + (turn - MAX_TURN_RAD);
-          const [cc, cb, ch] = chordCost(A[a]!, B[b]!, cell, turn);
           br += cb;
-          const isTun = ch.tunnelMeters > 0 && rules.tunnelGrade !== null && ch.sustainedGrade > rules.rulingGradient && isDry(state, cell) ? 1 : 0;
           // Two tunnels back to back are one tunnel: together they keep to the cap.
           if (isTun && tunnelled[i - 1]![a * prevK + p] === 1 && P) {
+            const ch = (chAB ??= chordOf(A[a]!, B[b]!));
             const before = chordOf(P[p]!, A[a]!);
             if (before.tunnelTo >= 0.999 && ch.tunnelFrom <= 0.001 && before.tunnelMeters + ch.tunnelMeters > rules.tunnelCapMeters(cell)) br += 1;
           }

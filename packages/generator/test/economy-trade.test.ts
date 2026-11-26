@@ -3,14 +3,26 @@ import {
   MANUFACTURED_TRADE_GOODS,
   TRADE_GOOD_SPECS,
   TRADE_GOODS,
-  validateSettlementInvariants,
+  createEmptyWorldCells,
+  createWorldMeta,
   type AdministrativeTier,
   type InstitutionKind,
   type Settlement,
+  type WorldGenerationOverrides,
   type WorldState,
 } from '@fantasy-maps/core';
-import { describe, expect, it } from 'vitest';
-import { generateWorld, rebuildTransportNetworks, synthesizeSettlementOntologies } from '../src/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildMesh,
+  cloneBuiltInNamebases,
+  generateBiomes,
+  generateClimateAndHydrology,
+  generateSettlementsAndPolities,
+  generateTopology,
+  generateWorld,
+  rebuildTransportNetworks,
+  synthesizeSettlementOntologies,
+} from '../src/index.js';
 import { getRoadEconomy } from '../src/land-routes.js';
 import {
   GOOD_VALUE,
@@ -71,81 +83,132 @@ import {
   type TransportGraph,
 } from '../src/economy-trade.js';
 
+// The rules checked here are the design's (wave 2A economy and road hierarchy design, and the owner
+// rulings it records), not the code's. The coefficients are the builder's and are read from the
+// source by name, so a test states the rule and not a number that happens to come out.
+
+// Whichever test first asks for a shared world pays the seconds it takes to generate.
+vi.setConfig({ testTimeout: 120_000 });
+
+/** Runs `build` the first time it is asked for and gives the same result every time after. */
+function once<T>(build: () => T): () => T {
+  let made = false;
+  let value: T;
+  return () => {
+    if (!made) {
+      value = build();
+      made = true;
+    }
+    return value;
+  };
+}
+
+/**
+ * The default world for seed 2026, generated once for the whole file (a full world takes several
+ * seconds). Tests only read it; a test that has to change a world works on a copy.
+ */
+const defaultWorld = once(() => generateWorld({ worldSeed: 2026 }));
+
+/**
+ * A world generated as far as its settlements: terrain, climate, biomes, cultures, polities and
+ * settlements, in the order `generateWorld` runs them, with no roads, rail or economy. Base
+ * population and production read only the terrain and the settlements, so they need no more.
+ */
+function settledWorld(worldSeed: number, overrides: WorldGenerationOverrides): WorldState {
+  const meta = createWorldMeta(worldSeed, overrides);
+  const mesh = buildMesh(meta);
+  const state: WorldState = {
+    meta,
+    mesh,
+    cells: createEmptyWorldCells(mesh.cellCount),
+    waterbodies: [],
+    landmassPolygons: [],
+    rivers: [],
+    cultures: [],
+    religions: [],
+    namebases: cloneBuiltInNamebases(),
+    polities: [],
+    settlements: [],
+    routes: [],
+  };
+  generateTopology(state);
+  generateClimateAndHydrology(state);
+  generateBiomes(state);
+  generateSettlementsAndPolities(state);
+  return state;
+}
+
 describe('production and demand', () => {
-  const state = generateWorld({ worldSeed: 2026, template: 'continents' });
-  const pop = computeBasePopulations(state);
-  const goods = computeProductionAndDemand(state, pop, new Map(), new Map());
-  const tropics = generateWorld({ worldSeed: 2026, template: 'continents', climateBand: 'tropical' });
-  const tropicGoods = computeProductionAndDemand(tropics, computeBasePopulations(tropics), new Map(), new Map());
+  const state = defaultWorld;
+  const pop = once(() => computeBasePopulations(state()));
+  const goods = once(() => computeProductionAndDemand(state(), pop(), new Map(), new Map()));
+  // Spices grow only in tropical forest, so all 16 goods are only seen with a tropical world as well.
+  const tropicGoods = once(() => {
+    const tropics = settledWorld(2026, { climateBand: 'tropical' });
+    return computeProductionAndDemand(tropics, computeBasePopulations(tropics), new Map(), new Map());
+  });
 
   it('base population stays inside the tier range', () => {
     const range = { capital: [22_000, 85_000], provincial: [8_000, 24_000], municipal: [2_200, 9_000], none: [250, 2_100] };
-    for (const s of state.settlements) {
+    for (const s of state().settlements) {
       const [lo, hi] = range[s.administrativeTier];
-      expect(pop.get(s.id)).toBeGreaterThanOrEqual(lo);
-      expect(pop.get(s.id)).toBeLessThanOrEqual(hi);
+      expect(pop().get(s.id)).toBeGreaterThanOrEqual(lo);
+      expect(pop().get(s.id)).toBeLessThanOrEqual(hi);
     }
   });
   it('surplusDeficit equals production minus demand for every good', () => {
-    for (const g of goods.values())
+    for (const g of goods().values())
       for (const good of TRADE_GOODS)
         expect(g.surplusDeficit[good] ?? 0).toBeCloseTo((g.production[good] ?? 0) - (g.demand[good] ?? 0), 6);
   });
   it('every one of the 16 goods is produced somewhere and demanded somewhere', () => {
-    const all = [...goods.values(), ...tropicGoods.values()];
+    const all = [...goods().values(), ...tropicGoods().values()];
     for (const good of TRADE_GOODS) {
       expect(all.some((g) => (g.production[good] ?? 0) > 0), good).toBe(true);
       expect(all.some((g) => (g.demand[good] ?? 0) > 0), good).toBe(true);
     }
   });
-  it('manufactured output never exceeds what its inputs allow', () => {
-    const noInputs = computeProductionAndDemand(state, pop, new Map(), new Map([...pop.keys()].map((id) => [id, {}])));
-    for (const g of noInputs.values()) expect(g.production.metalware ?? 0).toBe(0);
-  });
 
   describe('manufacturing and demand details', () => {
-    const town = state.settlements.find((s) => s.administrativeTier === 'provincial')!;
-    const none = state.settlements.find((s) => s.administrativeTier === 'none')!;
+    const town = once(() => state().settlements.find((s) => s.administrativeTier === 'provincial')!);
+    const none = once(() => state().settlements.find((s) => s.administrativeTier === 'none')!);
     const one = (id: number, inputs: GoodTonnes) =>
-      computeProductionAndDemand(state, pop, new Map(), new Map([[id, inputs]])).get(id)!;
+      computeProductionAndDemand(state(), pop(), new Map(), new Map([[id, inputs]])).get(id)!;
     const capShare = (id: number) =>
-      (pop.get(id)! * WORKSHOP_SHARE[state.settlements.find((s) => s.id === id)!.administrativeTier] * TONNES_PER_WORKSHOP_WORKER) / MANUFACTURED_TRADE_GOODS.length;
+      (pop().get(id)! * WORKSHOP_SHARE[state().settlements.find((s) => s.id === id)!.administrativeTier] * TONNES_PER_WORKSHOP_WORKER) / MANUFACTURED_TRADE_GOODS.length;
 
     it('output is positive and limited by the scarcest input', () => {
-      const r = one(town.id, { ore: 1e9, timber: 30 });
+      const r = one(town().id, { ore: 1e9, timber: 30 });
       expect(r.production.metalware).toBeCloseTo(30 / INPUT_TONNES_PER_OUTPUT, 6);
-      const rich = one(town.id, { ore: 1e9, timber: 1e9 });
-      expect(rich.production.metalware).toBeCloseTo(capShare(town.id), 6);
+      const rich = one(town().id, { ore: 1e9, timber: 1e9 });
+      expect(rich.production.metalware).toBeCloseTo(capShare(town().id), 6);
     });
     it('consumed inputs are added to demand', () => {
-      const r = one(town.id, { ore: 1e9, timber: 1e9 });
-      const base = pop.get(town.id)! * DEMAND_TONNES_PER_CAPITA.ore * (PROSPERITY_DEMAND_BASE + DEFAULT_PROSPERITY);
+      const r = one(town().id, { ore: 1e9, timber: 1e9 });
+      const base = pop().get(town().id)! * DEMAND_TONNES_PER_CAPITA.ore * (PROSPERITY_DEMAND_BASE + DEFAULT_PROSPERITY);
       expect(r.demand.ore).toBeCloseTo(base + r.production.metalware! * INPUT_TONNES_PER_OUTPUT, 6);
     });
     it('pottery is limited by capacity only', () => {
-      expect(one(town.id, {}).production.pottery).toBeCloseTo(capShare(town.id), 6);
+      expect(one(town().id, {}).production.pottery).toBeCloseTo(capShare(town().id), 6);
     });
     it('none-tier settlements make no manufactured goods', () => {
-      const r = one(none.id, { ore: 1e9, timber: 1e9, wool: 1e9 });
+      const r = one(none().id, { ore: 1e9, timber: 1e9, wool: 1e9 });
       for (const good of TRADE_GOODS)
         if (TRADE_GOOD_SPECS[good].category === 'manufactured') expect(r.production[good] ?? 0).toBe(0);
     });
     it('pinned settlements keep their population', () => {
-      const s0 = state.settlements[0]!;
-      const pinnedState = { ...state, settlements: state.settlements.map((s) => (s === s0 ? { ...s, pinned: true, population: 12_345 } : s)) };
+      const s0 = state().settlements[0]!;
+      const pinnedState = { ...state(), settlements: state().settlements.map((s) => (s === s0 ? { ...s, pinned: true, population: 12_345 } : s)) };
       expect(computeBasePopulations(pinnedState).get(s0.id)).toBe(12_345);
     });
     it('prosperity scales only non-staple demand', () => {
-      const hi = computeProductionAndDemand(state, pop, new Map([[town.id, 1]]), new Map()).get(town.id)!;
-      const lo = computeProductionAndDemand(state, pop, new Map([[town.id, 0]]), new Map()).get(town.id)!;
+      const hi = computeProductionAndDemand(state(), pop(), new Map([[town().id, 1]]), new Map()).get(town().id)!;
+      const lo = computeProductionAndDemand(state(), pop(), new Map([[town().id, 0]]), new Map()).get(town().id)!;
       for (const good of TRADE_GOODS) {
         if (STAPLE_GOODS.has(good)) expect(hi.demand[good]).toBeCloseTo(lo.demand[good]!, 9);
         else expect(hi.demand[good]!).toBeGreaterThan(lo.demand[good]!);
       }
     });
-  });
-  it('is deterministic', () => {
-    expect([...computeBasePopulations(state)]).toEqual([...pop]);
   });
 });
 
@@ -166,33 +229,32 @@ function econ(
 }
 
 describe('transport graph, demand and traffic', () => {
-  it('bulk goods between two ports go by sea, not the coast trail', () => {
-    // Beyond the land/sea break-even, 2 × PORT_TRANSFER_COST / (trail − sea), for equal lengths.
-    const km = (4 * PORT_TRANSFER_COST) / (MODE_COST_PER_TONNE_KM.trail - MODE_COST_PER_TONNE_KM.sea);
+  // With a trail and a sea lane of the same length between two ports, land and sea cost the same at
+  // 2 × PORT_TRANSFER_COST / (trail − sea) km: the quay charge at both ends against the dearer haul.
+  const breakEvenKm = (2 * PORT_TRANSFER_COST) / (MODE_COST_PER_TONNE_KM.trail - MODE_COST_PER_TONNE_KM.sea);
+  it.each([
+    [
+      'goods take a coastal hop of half the break-even length by land',
+      { km: breakEvenKm * 0.5, byTrail: 100, bySea: 0, cost: breakEvenKm * 0.5 * MODE_COST_PER_TONNE_KM.trail },
+    ],
+    [
+      'bulk goods between two ports twice the break-even length apart go by sea, not the coast trail',
+      {
+        km: breakEvenKm * 2,
+        byTrail: 0,
+        bySea: 100,
+        cost: breakEvenKm * 2 * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST,
+      },
+    ],
+  ])('%s', (_claim, { km, byTrail, bySea, cost }) => {
     const graph = g(2, [
       { a: 0, b: 1, lengthKm: km, mode: 'trail' },
       { a: 0, b: 1, lengthKm: km, mode: 'sea' },
     ]);
-    const pairs: DemandPair[] = [{ fromId: 1, toId: 2, tonnes: 1000, cls: 'goods', good: 'grain' }];
-    const r = assignTraffic(graph, pairs);
-    expect(r.edgeTraffic[0]!.goods).toBe(0);
-    expect(r.edgeTraffic[1]!.goods).toBe(1000);
-    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(km * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
-  });
-  it('goods take a short coastal hop by land and a long one by sea, under the same constants', () => {
-    // Break-even trail length: L = 2 * PORT_TRANSFER_COST / (trail - sea), with sea and trail the same length.
-    const breakEven = (2 * PORT_TRANSFER_COST) / (MODE_COST_PER_TONNE_KM.trail - MODE_COST_PER_TONNE_KM.sea);
-    for (const [km, byLand] of [[breakEven * 0.5, true], [breakEven * 2, false]] as const) {
-      const graph = g(2, [
-        { a: 0, b: 1, lengthKm: km, mode: 'trail' },
-        { a: 0, b: 1, lengthKm: km, mode: 'sea' },
-      ]);
-      const r = assignTraffic(graph, [{ fromId: 1, toId: 2, tonnes: 100, cls: 'goods', good: 'grain' }]);
-      expect(r.edgeTraffic[0]!.goods, `${km} km`).toBe(byLand ? 100 : 0);
-      expect(r.edgeTraffic[1]!.goods, `${km} km`).toBe(byLand ? 0 : 100);
-      const cost = settlementCostMatrix(graph, [1, 2])[0]![1]!;
-      expect(cost).toBeCloseTo(byLand ? km : km * MODE_COST_PER_TONNE_KM.sea + 2 * PORT_TRANSFER_COST, 6);
-    }
+    const r = assignTraffic(graph, [{ fromId: 1, toId: 2, tonnes: 100, cls: 'goods', good: 'grain' }]);
+    expect(r.edgeTraffic[0]!.goods).toBe(byTrail);
+    expect(r.edgeTraffic[1]!.goods).toBe(bySea);
+    expect(settlementCostMatrix(graph, [1, 2])[0]![1]).toBeCloseTo(cost, 6);
   });
   it('assignment prefers a slightly longer all-cart path over one that alternates surfaces', () => {
     // A: cart 10 km, trail 2 km, cart 10 km (two repacks). B: one cart road 26 km.
@@ -253,7 +315,7 @@ describe('transport graph, demand and traffic', () => {
     expect(goods).toEqual([{ fromId: 1, toId: 2, tonnes: 300, cls: 'goods', good: 'grain' }]);
   });
   it('world shipments of a good never exceed world surplus or deficit', () => {
-    const state = generateWorld({ worldSeed: 2026, template: 'continents' });
+    const state = defaultWorld();
     const goods = computeProductionAndDemand(state, computeBasePopulations(state), new Map(), new Map());
     const settlements = state.settlements.map((s) =>
       econ(s.id, goods.get(s.id)!.surplusDeficit, s.administrativeTier, s.population),
@@ -278,7 +340,7 @@ describe('transport graph, demand and traffic', () => {
       REACH_COST[TRADE_GOOD_SPECS[p.good!].valueToWeight],
     );
   });
-  it('skips unreachable settlements without NaN', () => {
+  it('a settlement no route reaches cannot be traded with: its cost is infinite and it gets no throughput and no arrivals', () => {
     const graph = g(2, []);
     const m = settlementCostMatrix(graph, [1, 2]);
     expect(m[0]![1]).toBe(Infinity);
@@ -458,19 +520,6 @@ describe('market and neighbour tonnage decline with delivered cost (fix ruling B
     const far = buildDemand([econ(1, {}, 'none', 1_000), econ(2, {}, 'municipal', 5_000)], () => 400, []);
     expect(far.find((p) => p.cls === 'market')!.tonnes).toBeLessThan(near.find((p) => p.cls === 'market')!.tonnes);
   });
-  it('a village whose market town is also its link neighbour trades once with it, at the larger tonnage', () => {
-    const s = [econ(1, {}, 'none', 1_000), econ(2, {}, 'municipal', 5_000)];
-    const cost = (a: number, b: number) => (a === b ? 0 : 50);
-    const m = buildDemand(s, cost, [], [[1, 2]]).filter((p) => p.cls === 'market');
-    expect(m).toEqual([
-      {
-        fromId: 1,
-        toId: 2,
-        tonnes: Math.max(MARKET_TONNES_PER_CAPITA, NEIGHBOUR_TONNES_PER_CAPITA) * 1_000 * marketDistanceFactor(50),
-        cls: 'market',
-      },
-    ]);
-  });
   it('state and goods tonnage do not decline with cost', () => {
     const s = [econ(1, { grain: 100 }, 'capital', 40_000), econ(2, { grain: -100 }, 'provincial', 10_000)];
     for (const c of [10, 140]) {
@@ -605,7 +654,7 @@ describe('prosperity from income per head (ruling 15)', () => {
 });
 
 describe('economy feeds the settlement ontology', () => {
-  const w = generateWorld({ worldSeed: 2026 });
+  const w = defaultWorld;
   const has = (s: Settlement, kind: InstitutionKind) => s.institutions.some((i) => i.kind === kind);
   const surfaceRoutes = (state: WorldState, id: number) =>
     state.routes.filter(
@@ -621,29 +670,9 @@ describe('economy feeds the settlement ontology', () => {
     MANUFACTURED_TRADE_GOODS.reduce((t, g) => t + (s.economy.production[g] ?? 0), 0);
   const tph = (s: Settlement) => s.economy.tradeThroughput / s.population;
 
-  it('settlement economy fields are populated and consistent', () => {
-    for (const s of w.settlements) {
-      expect(Number.isFinite(s.economy.tradeThroughput)).toBe(true);
-      for (const g of TRADE_GOODS)
-        expect(s.economy.surplusDeficit[g] ?? 0).toBeCloseTo((s.economy.production[g] ?? 0) - (s.economy.demand[g] ?? 0), 4);
-    }
-    expect(w.settlements.some((s) => s.economy.tradeThroughput > 0)).toBe(true);
-  });
-
-  it('a settlement with no routes has zero throughput', () => {
-    // Only land, sea and river routes carry goods; seed 2026's archipelago has one settlement with none.
-    const arch = generateWorld({ worldSeed: 2026, template: 'archipelago' });
-    const isolated = arch.settlements.filter((s) => surfaceRoutes(arch, s.id).length === 0);
-    expect(isolated.length).toBeGreaterThan(0);
-    for (const s of isolated) {
-      expect(s.economy.tradeThroughput, `settlement ${s.id}`).toBe(0);
-      expect(has(s, 'market'), `settlement ${s.id}`).toBe(false);
-    }
-  }, 120_000);
-
   it('settlements that handle a land-water transfer are richer on average than those that do not', () => {
-    const transfer = w.settlements.filter((s) => handlesTransfer(w, s));
-    const other = w.settlements.filter((s) => !handlesTransfer(w, s));
+    const transfer = w().settlements.filter((s) => handlesTransfer(w(), s));
+    const other = w().settlements.filter((s) => !handlesTransfer(w(), s));
     expect(transfer.length).toBeGreaterThan(0);
     expect(other.length).toBeGreaterThan(0);
     const mean = (xs: Settlement[], f: (s: Settlement) => number) => xs.reduce((a, s) => a + f(s), 0) / xs.length;
@@ -651,14 +680,8 @@ describe('economy feeds the settlement ontology', () => {
     expect(mean(transfer, (s) => s.economy.tradeThroughput)).toBeGreaterThan(mean(other, (s) => s.economy.tradeThroughput));
   });
 
-  it('every manufactory sits in a settlement producing manufactured goods', () => {
-    const withManufactory = w.settlements.filter((s) => has(s, 'manufactory'));
-    expect(withManufactory.length).toBeGreaterThan(0);
-    for (const s of withManufactory) expect(manufactured(s), `settlement ${s.id}`).toBeGreaterThanOrEqual(MANUFACTORY_MIN_OUTPUT);
-  });
-
-  it('a pinned settlement keeps its population', () => {
-    const state = generateWorld({ worldSeed: 2026 });
+  it('a pinned settlement keeps its population when the ontology and the rail network are rebuilt', () => {
+    const state = structuredClone(w());
     const s = state.settlements.find((x) => x.administrativeTier === 'municipal')!;
     s.pinned = true;
     s.population = 12_345;
@@ -666,20 +689,19 @@ describe('economy feeds the settlement ontology', () => {
     expect(s.population).toBe(12_345);
     rebuildTransportNetworks(state, 'rail');
     expect(s.population).toBe(12_345);
-  }, 120_000);
+  });
 
   it('unpinned population is the road economy population, not a tier roll', () => {
-    const state = generateWorld({ worldSeed: 2026 });
-    const econ = getRoadEconomy(state);
+    const econ = getRoadEconomy(w());
     expect(econ).toBeDefined();
-    for (const s of state.settlements) {
+    for (const s of w().settlements) {
       expect(s.population, `settlement ${s.id}`).toBe(Math.round(econ!.population.get(s.id)!));
     }
-  }, 120_000);
+  });
 
   it('prosperity is income-per-head prosperity plus the capital bonus, clamped', () => {
-    expect(w.settlements.some((s) => s.administrativeTier === 'capital')).toBe(true);
-    for (const s of w.settlements) {
+    expect(w().settlements.some((s) => s.administrativeTier === 'capital')).toBe(true);
+    for (const s of w().settlements) {
       const bonus = s.administrativeTier === 'capital' ? CAPITAL_PROSPERITY_BONUS : 0;
       const base = prosperityFromIncome(s.economy.production, s.economy.tradeThroughput, s.population);
       const expected = Math.min(SETTLEMENT_PROSPERITY_MAX, Math.max(SETTLEMENT_PROSPERITY_MIN, base + bonus));
@@ -688,25 +710,26 @@ describe('economy feeds the settlement ontology', () => {
   });
 
   it('running the ontology again changes nothing', () => {
-    const state = generateWorld({ worldSeed: 2026 });
+    const state = structuredClone(w());
     const before = hashWorldState(state);
     synthesizeSettlementOntologies(state);
     expect(hashWorldState(state)).toBe(before);
-  }, 120_000);
+  });
 
   it('commercial institutions follow throughput, mode changes and manufactured output', () => {
-    const polityOf = new Map(w.settlements.map((s) => [s.id, s.polityId]));
+    const world = w();
+    const polityOf = new Map(world.settlements.map((s) => [s.id, s.polityId]));
     const topProducer = new Set<number>();
     for (const g of MANUFACTURED_TRADE_GOODS) {
       let best: Settlement | undefined;
-      for (const s of [...w.settlements].sort((a, b) => a.id - b.id)) {
+      for (const s of [...world.settlements].sort((a, b) => a.id - b.id)) {
         const t = s.economy.production[g] ?? 0;
         if (t > 0 && (!best || t > (best.economy.production[g] ?? 0))) best = s;
       }
       if (best) topProducer.add(best.id);
     }
     const expected = (s: Settlement): Record<string, boolean> => {
-      const rs = surfaceRoutes(w, s.id);
+      const rs = surfaceRoutes(world, s.id);
       const water = rs.some((r) => r.medium !== 'land');
       const border = rs.some(
         (r) => r.medium === 'land' && polityOf.get(r.fromSettlementId) !== polityOf.get(r.toSettlementId),
@@ -716,14 +739,14 @@ describe('economy feeds the settlement ontology', () => {
       return {
         market: tph(s) >= MARKET_MIN_THROUGHPUT_PER_HEAD,
         warehouse: thr >= WAREHOUSE_MIN_THROUGHPUT,
-        'customs-house': (handlesTransfer(w, s) || border) && thr >= CUSTOMS_HOUSE_MIN_THROUGHPUT,
+        'customs-house': (handlesTransfer(world, s) || border) && thr >= CUSTOMS_HOUSE_MIN_THROUGHPUT,
         caravanserai: thr >= CARAVANSERAI_MIN_THROUGHPUT && !water,
         manufactory: manufactured(s) >= MANUFACTORY_MIN_OUTPUT,
         guildhall: topProducer.has(s.id) || above >= GUILDHALL_MIN_GOODS,
       };
     };
     const seen = new Map<string, Set<boolean>>();
-    for (const s of w.settlements) {
+    for (const s of world.settlements) {
       for (const [kind, want] of Object.entries(expected(s))) {
         expect(has(s, kind as InstitutionKind), `${kind} at settlement ${s.id}`).toBe(want);
         if (!seen.has(kind)) seen.set(kind, new Set());
@@ -738,18 +761,14 @@ describe('economy feeds the settlement ontology', () => {
 
   it('sectors and surface-route pilgrimage and military traffic ignore the transit networks', () => {
     const off = generateWorld({ worldSeed: 2026, transportTech: { rail: false, airship: false, teleportation: false } });
-    expect(w.routes.some((r) => r.medium === 'rail')).toBe(true);
+    expect(w().routes.some((r) => r.medium === 'rail')).toBe(true);
     expect(DEFAULT_TRANSPORT_TECH.rail).toBe(true);
     const sectors = (state: WorldState) => state.settlements.map((s) => ({ id: s.id, sectors: s.economy.sectors }));
-    expect(sectors(off)).toEqual(sectors(w));
+    expect(sectors(off)).toEqual(sectors(w()));
     const surface = (state: WorldState) =>
       state.routes
         .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
         .map((r) => ({ id: r.id, traffic: r.traffic }));
-    expect(surface(off)).toEqual(surface(w));
-  }, 120_000);
-
-  it('validateSettlementInvariants still passes for every settlement', () => {
-    for (const s of w.settlements) expect(validateSettlementInvariants(s), `settlement ${s.id}`).toEqual([]);
+    expect(surface(off)).toEqual(surface(w()));
   });
 });

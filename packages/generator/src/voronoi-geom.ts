@@ -66,9 +66,15 @@ interface CellSpatialGrid {
 
 const gridCache = new WeakMap<MeshGraph, CellSpatialGrid>();
 
+/** The mesh last asked about and its grid: most calls in a row are for one mesh. */
+let lastGridMesh: MeshGraph | null = null;
+let lastGrid: CellSpatialGrid | undefined;
+
 function getCellSpatialGrid(mesh: MeshGraph): CellSpatialGrid {
   const n = mesh.cellCount;
-  const cached = gridCache.get(mesh);
+  const cached = mesh === lastGridMesh ? lastGrid : gridCache.get(mesh);
+  lastGridMesh = mesh;
+  lastGrid = cached;
   if (
     cached &&
     n > 0 &&
@@ -180,6 +186,8 @@ function getCellSpatialGrid(mesh: MeshGraph): CellSpatialGrid {
     safeRadiusSq,
   };
   gridCache.set(mesh, built);
+  lastGridMesh = mesh;
+  lastGrid = built;
   return built;
 }
 

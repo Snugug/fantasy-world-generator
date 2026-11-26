@@ -1,148 +1,154 @@
+// Expected values come from the city tile design spec (section 1.2: city shapes are stored in
+// metres from the settlement centre, in steps of 0.25 m, clamped to 16-bit integers) and from
+// plain geometry, not from the code. If one fails, fix the code.
 import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_LABEL_EXTRA_CHARS,
   ARCHITECTURAL_STYLES,
-  CITY_MAX_QUANTIZED,
-  CITY_METER_SCALE,
   computeQuantizedBoundsMeters,
   decodeMeterPolyline,
-  decodeMeterRing,
   dequantizeCityMeters,
   encodeMeterPolyline,
   encodeMeterRing,
   localMetersToLonLat,
   lonLatToLocalMeters,
   pointInQuantizedPolygon,
-  pointInQuantizedRing,
   quantizeCityMeters,
   resolveInstitutionLabel,
   type InstitutionKind,
   type InstitutionScale,
 } from '../src/index.js';
 
-const ALL_INSTITUTION_KINDS: readonly InstitutionKind[] = [
-  'palace',
-  'parliament',
-  'town-hall',
-  'chancellery',
-  'courthouse',
-  'treasury',
-  'mint',
-  'embassy',
-  'prison',
-  'granary',
-  'park',
-  'garden',
-  'plaza',
-  'racecourse',
-  'arena',
-  'theater',
-  'bathhouse',
-  'waterworks',
-  'guardhouse',
-  'barracks',
-  'armory',
-  'naval-yard',
-  'citadel',
-  'shrine',
-  'temple',
-  'monastery',
-  'necropolis',
-  'school',
-  'scriptorium',
-  'library',
-  'archive',
-  'academy',
-  'university',
-  'observatory',
-  'arcane-spire',
-  'market',
-  'guildhall',
-  'bank',
-  'customs-house',
-  'warehouse',
-  'caravanserai',
-  'harbor',
-  'tavern',
-  'inn',
-  'manufactory',
-  'rail-station',
-  'skyport',
-  'teleportation-circle',
-];
-
+// Written as a record so an editor's type check flags a kind that is added to core but not
+// listed here. Core has no runtime list of kinds to import.
+const INSTITUTION_KINDS: Record<InstitutionKind, true> = {
+  palace: true,
+  parliament: true,
+  'town-hall': true,
+  chancellery: true,
+  courthouse: true,
+  treasury: true,
+  mint: true,
+  embassy: true,
+  prison: true,
+  granary: true,
+  park: true,
+  garden: true,
+  plaza: true,
+  racecourse: true,
+  arena: true,
+  theater: true,
+  bathhouse: true,
+  waterworks: true,
+  guardhouse: true,
+  barracks: true,
+  armory: true,
+  'naval-yard': true,
+  citadel: true,
+  shrine: true,
+  temple: true,
+  monastery: true,
+  necropolis: true,
+  school: true,
+  scriptorium: true,
+  library: true,
+  archive: true,
+  academy: true,
+  university: true,
+  observatory: true,
+  'arcane-spire': true,
+  market: true,
+  guildhall: true,
+  bank: true,
+  'customs-house': true,
+  warehouse: true,
+  caravanserai: true,
+  harbor: true,
+  tavern: true,
+  inn: true,
+  manufactory: true,
+  'rail-station': true,
+  skyport: true,
+  'teleportation-circle': true,
+};
+const ALL_INSTITUTION_KINDS = Object.keys(INSTITUTION_KINDS) as InstitutionKind[];
 const ALL_SCALES: readonly InstitutionScale[] = ['minor', 'standard', 'major', 'monumental'];
 
-describe('City Geometry Quantization & Tangent-Plane Seam', () => {
-  it('quantizes and dequantizes meters within <= 0.125 m and clamps to Int16 bounds', () => {
-    expect(CITY_METER_SCALE).toBe(4);
-    expect(CITY_MAX_QUANTIZED).toBe(32767);
+const SQUARE: Array<[number, number]> = [
+  [-100, -100],
+  [100, -100],
+  [100, 100],
+  [-100, 100],
+];
+const SQUARE_HOLE: Array<[number, number]> = [
+  [-30, -30],
+  [-30, 30],
+  [30, 30],
+  [30, -30],
+];
 
+describe('city shapes stored as quarter-metre integers', () => {
+  it('a stored distance reads back within half a step (0.125 m) of the original', () => {
+    const errors: number[] = [];
     for (let m = -8000; m <= 8000; m += 137.37) {
-      const q = quantizeCityMeters(m);
-      const back = dequantizeCityMeters(q);
-      expect(Math.abs(back - m)).toBeLessThanOrEqual(0.125 + 1e-9);
+      errors.push(Math.abs(dequantizeCityMeters(quantizeCityMeters(m)) - m));
     }
-
-    expect(quantizeCityMeters(-0.01)).toBe(0);
-    expect(Object.is(quantizeCityMeters(-0.01), -0)).toBe(false);
-    expect(quantizeCityMeters(20_000)).toBe(32767);
-    expect(quantizeCityMeters(-20_000)).toBe(-32767);
+    expect(Math.max(...errors)).toBeLessThanOrEqual(0.125 + 1e-9);
   });
 
-  it('round-trips tangent-plane meters <-> (lon, lat) within < 0.05 m across latitudes', () => {
-    for (const lat of [0, 41, 62, -33]) {
+  it.each([
+    ['east of', 20_000, 32767],
+    ['west of', -20_000, -32767],
+  ])('a point far %s the storable span is clamped to the 16-bit limit', (_side, metres, stored) => {
+    expect(quantizeCityMeters(metres)).toBe(stored);
+  });
+
+  it('points on the quarter-metre grid survive storing and reading exactly', () => {
+    const line: Array<[number, number]> = [
+      [0, 0],
+      [50.25, -20.5],
+    ];
+    expect(decodeMeterPolyline(encodeMeterPolyline(line))).toEqual(line);
+  });
+
+  it('the bounds of a stored ring are its smallest and largest metres on each axis', () => {
+    expect(computeQuantizedBoundsMeters(encodeMeterRing(SQUARE))).toEqual([-100, -100, 100, 100]);
+  });
+
+  it.each([
+    ['between the outer ring and the hole', 60, 0, true],
+    ['inside the hole', 0, 0, false],
+    ['outside the outer ring', 150, 0, false],
+  ])('a point %s of a courtyard shape is inside: %s', (_where, x, y, inside) => {
+    const outer = encodeMeterRing(SQUARE);
+    const hole = encodeMeterRing(SQUARE_HOLE);
+    expect(pointInQuantizedPolygon(x, y, outer, [hole])).toBe(inside);
+  });
+});
+
+describe('metres from a settlement centre and longitude/latitude', () => {
+  it.each([0, 41, 62, -33])(
+    'at latitude %i an offset in metres converted to lon/lat and back moves less than 5 cm',
+    (lat) => {
       const originLon = 12.45;
-      for (const [dx, dy] of [
+      const offsets: Array<[number, number]> = [
         [0, 0],
         [450.5, -310.25],
         [-1250, 980.75],
         [2400, 1800],
-      ] as const) {
+      ];
+      const drift = offsets.map(([dx, dy]) => {
         const [lon, resLat] = localMetersToLonLat(originLon, lat, dx, dy);
         const [rx, ry] = lonLatToLocalMeters(originLon, lat, lon, resLat);
-        expect(Math.hypot(rx - dx, ry - dy)).toBeLessThan(0.05);
-      }
-    }
-  });
+        return Math.hypot(rx - dx, ry - dy);
+      });
+      expect(Math.max(...drift)).toBeLessThan(0.05);
+    },
+  );
+});
 
-  it('encodes/decodes rings & polylines, computes meter bounds, and tests polygons with holes', () => {
-    const outer = encodeMeterRing([
-      [-100, -100],
-      [100, -100],
-      [100, 100],
-      [-100, 100],
-    ]);
-    const hole = encodeMeterRing([
-      [-30, -30],
-      [-30, 30],
-      [30, 30],
-      [30, -30],
-    ]);
-    expect(decodeMeterRing(outer)).toEqual([
-      [-100, -100],
-      [100, -100],
-      [100, 100],
-      [-100, 100],
-    ]);
-
-    const line = encodeMeterPolyline([
-      [0, 0],
-      [50.25, -20.5],
-    ]);
-    expect(decodeMeterPolyline(line)).toEqual([
-      [0, 0],
-      [50.25, -20.5],
-    ]);
-
-    expect(computeQuantizedBoundsMeters(outer)).toEqual([-100, -100, 100, 100]);
-    expect(pointInQuantizedRing(0, 0, outer)).toBe(true);
-    expect(pointInQuantizedPolygon(60, 0, outer, [hole])).toBe(true);
-    expect(pointInQuantizedPolygon(0, 0, outer, [hole])).toBe(false);
-    expect(pointInQuantizedPolygon(150, 0, outer, [hole])).toBe(false);
-  });
-
-  it('covers every non-ASCII character from resolveInstitutionLabel across all 27 styles and 48 kinds', () => {
+describe('label glyph coverage', () => {
+  it('every non-ASCII character in any institution label, for any style and size, is in the extra glyph set', () => {
     const extra = new Set(Array.from(ARCHITECTURAL_LABEL_EXTRA_CHARS));
     const missing = new Set<string>();
     for (const style of ARCHITECTURAL_STYLES) {

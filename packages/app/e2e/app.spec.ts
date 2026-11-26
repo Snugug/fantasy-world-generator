@@ -177,62 +177,31 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     await expect(page.locator(`[data-testid="overlay-toggle-${structural}"]`)).toHaveCount(0);
   }
 
-  // 6. Bottom-left HUD stack: no regime next to country name, zero hover layout shift across sweep
+  // 6. The inspector (owner, 2026-11-25) is closed until a place on the map is clicked, then opens
+  // as a popover by that place; its close button stays put while its content scrolls.
   const inspector = page.getByTestId('feature-inspector');
   const scaleHud = page.getByTestId('scale-hud');
-  await expect(inspector).toBeVisible();
   await expect(scaleHud).toBeVisible();
+  await expect(inspector).toBeHidden();
 
+  await mapCanvas.click({ position: { x: 900, y: 460 } });
+  await expect(inspector).toBeVisible();
+  expect(await inspector.evaluate((el) => el.matches(':popover-open'))).toBe(true);
   await expect(page.getByTestId('metric-elevation')).toBeVisible();
   await expect(page.getByTestId('metric-temperature')).toBeVisible();
   await expect(page.getByTestId('metric-precipitation')).toBeVisible();
-
-  // Sweep mouse across diverse canvas points (ocean, plains, rivers, routes) excluding settlements,
-  // verifying zero regime labels and 0px height/position/telemetry-column shift!
-  let baseInspectorHeight: number | null = null;
-  let baseInspectorY: number | null = null;
-  let baseMetricX: [number, number, number] | null = null;
-  for (const [mx, my] of [
-    [450, 220],
-    [540, 320],
-    [640, 420],
-    [720, 500],
-    [820, 380],
-    [900, 460],
-    [980, 300],
-  ] as [number, number][]) {
-    await page.mouse.move(mx, my);
-    await page.waitForTimeout(35);
-    const hasSettlement = (await page.locator('[data-testid="inspector-settlement"]').count()) > 0;
-    const text = (await inspector.textContent()) ?? '';
-    expect(text).not.toMatch(/\((monarchy|republic|theocracy|oligarchy|tribal|federation|empire)\)/i);
-    expect(text).not.toContain('Feature Inspector');
-    expect(text).not.toContain('Cell #');
-    const elevBox = await page.getByTestId('metric-elevation').boundingBox();
-    const tempBox = await page.getByTestId('metric-temperature').boundingBox();
-    const precipBox = await page.getByTestId('metric-precipitation').boundingBox();
-    expect(elevBox).not.toBeNull();
-    expect(tempBox).not.toBeNull();
-    expect(precipBox).not.toBeNull();
-    if (baseMetricX === null) {
-      baseMetricX = [elevBox!.x, tempBox!.x, precipBox!.x];
-    } else {
-      expect(Math.abs(elevBox!.x - baseMetricX[0])).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(tempBox!.x - baseMetricX[1])).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(precipBox!.x - baseMetricX[2])).toBeLessThanOrEqual(0.5);
-    }
-    if (!hasSettlement) {
-      const box = await inspector.boundingBox();
-      expect(box).not.toBeNull();
-      if (baseInspectorHeight === null) {
-        baseInspectorHeight = box!.height;
-        baseInspectorY = box!.y;
-      } else {
-        expect(Math.abs(box!.height - baseInspectorHeight)).toBeLessThanOrEqual(0.5);
-        expect(Math.abs(box!.y - baseInspectorY!)).toBeLessThanOrEqual(0.5);
-      }
-    }
-  }
+  const inspectorText = (await inspector.textContent()) ?? '';
+  expect(inspectorText).not.toMatch(/\((monarchy|republic|theocracy|oligarchy|tribal|federation|empire)\)/i);
+  expect(inspectorText).not.toContain('Cell #');
+  // It does not sit on the scale bar.
+  const inspectorBox = (await inspector.boundingBox())!;
+  const scaleBox = (await scaleHud.boundingBox())!;
+  expect(
+    inspectorBox.x + inspectorBox.width <= scaleBox.x ||
+      inspectorBox.x >= scaleBox.x + scaleBox.width ||
+      inspectorBox.y + inspectorBox.height <= scaleBox.y ||
+      inspectorBox.y >= scaleBox.y + scaleBox.height,
+  ).toBe(true);
 
   await trainsPill.click();
   await airshipsPill.click();
@@ -267,6 +236,9 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await toggleStyleBtn.click();
   await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'false');
 
+  await page.getByTestId('inspector-close').click();
+  await expect(inspector).toBeHidden();
+
   // 8. Hover & Click-to-Center on a capital settlement + IndexedDB camera reload persistence
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
   let capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
@@ -282,13 +254,21 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
   }
 
-  await page.mouse.move(capX, capY);
+  // A click on the capital's name (drawn above its marker) inspects the capital and centres it.
+  const zoomBeforeClick = await mapCanvas.getAttribute('data-zoom');
+  await mapCanvas.click({ position: { x: capX, y: capY - 16 } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
   await expect(inspector).toContainText('Wards');
   await expect(inspector).toContainText('Institutions');
-
-  const zoomBeforeClick = await mapCanvas.getAttribute('data-zoom');
-  await mapCanvas.click({ position: { x: capX, y: capY } });
+  // The close button stays where it is while the content scrolls under it.
+  const closeBtn = page.getByTestId('inspector-close');
+  const closeBefore = (await closeBtn.boundingBox())!;
+  await inspector.locator('.inspector-body').evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  expect((await closeBtn.boundingBox())!.y).toBeCloseTo(closeBefore.y, 0);
+  await closeBtn.click();
+  await expect(inspector).toBeHidden();
 
   const bookmarkedLon = Number(await mapCanvas.getAttribute('data-center-lon'));
   const bookmarkedLat = Number(await mapCanvas.getAttribute('data-center-lat'));
@@ -445,8 +425,10 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     postZoomCapY > 50 &&
     postZoomCapY < 850
   ) {
-    await mapCanvas.hover({ position: { x: postZoomCapX, y: postZoomCapY } });
+    await mapCanvas.click({ position: { x: postZoomCapX, y: postZoomCapY } });
     await expect(inspector.getByTestId('inspector-biome')).not.toHaveText('Ocean');
+    await page.keyboard.press('Escape');
+    await expect(inspector).toBeHidden();
   }
 
   // 13. Top-right Biome Guide info button (38×38px) & corner-expanding panel

@@ -4,6 +4,7 @@
   let {
     groups,
     focusedFeature,
+    focusFrame = null,
     htmlInCanvas,
     onFocusFeature,
     onActivateFeature,
@@ -13,6 +14,8 @@
   }: {
     groups: readonly RealmA11yGroup[];
     focusedFeature: MapA11yFeature | null;
+    /** Size of the focused item's name as the map draws it, and whether the map is drawing it. */
+    focusFrame?: { width: number; height: number; labelDrawn: boolean } | null;
     htmlInCanvas: boolean;
     onFocusFeature: (feature: MapA11yFeature) => void;
     onActivateFeature: (feature: MapA11yFeature) => void;
@@ -52,6 +55,10 @@
     onfocus={() => onFocusFeature(feature)}
     onclick={() => onActivateFeature(feature)}
     onkeydown={(e) => onFeatureKeyDown(e, feature)}
+    onkeyup={(e) => {
+      // Space shows or hides the item's details (MapViewport.svelte); it must not also press the button.
+      if (e.key === ' ') e.preventDefault();
+    }}
   >
     {feature.name}
   </button>
@@ -121,23 +128,30 @@
 </nav>
 
 {#if focusedFeature}
+  <!-- Where the map item with keyboard focus is: a ring on a town's marker, a frame round the name
+       the map itself draws for a realm, ward or landmark. No second name: the map has it, and the
+       inspector's header says what it is (owner, 2026-11-25). -->
   <div
     bind:this={badgeEl}
     class="map-focus-badge"
     class:is-realm={focusedFeature.kind === 'realm'}
+    class:is-ward={focusedFeature.kind === 'ward'}
     data-testid="map-focus-badge"
     data-feature-id={focusedFeature.id}
     data-feature-kind={focusedFeature.kind}
+    data-feature-name={focusedFeature.name}
     aria-hidden="true"
     drawable={drawableAttr}
   >
-    {#if focusedFeature.kind !== 'realm'}
+    {#if focusedFeature.kind === 'city'}
       <span class="focus-reticle"></span>
+    {:else}
+      {#if focusFrame?.labelDrawn}
+        <span class="focus-frame" style:width="{focusFrame.width.toFixed(1)}px" style:height="{focusFrame.height.toFixed(1)}px"></span>
+      {:else}
+        <span class="focus-frame named">{focusedFeature.name}</span>
+      {/if}
     {/if}
-    <span class="focus-pill">
-      <span class="focus-title">{focusedFeature.name}</span>
-      <span class="focus-subtitle">{focusedFeature.subtitle}</span>
-    </span>
   </div>
 {/if}
 
@@ -216,42 +230,30 @@
     background: rgba(212, 180, 117, 0.18);
   }
 
-  .focus-pill {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
+  /* The frame is the size of the name as the map draws it (map-label-box.ts), with room round it. */
+  .focus-frame {
+    display: block;
+    box-sizing: content-box;
     padding: 0.25rem 0.5rem;
-    border-radius: 4px;
-    border: 1px solid var(--accent-brass);
+    border: 3px solid var(--accent-brass-strong);
+    border-radius: 0.5rem;
+    box-shadow: 0 0 0 2px rgba(18, 22, 29, 0.94);
+    background: rgba(212, 180, 117, 0.12);
+  }
+
+  /* Where the map draws no name for the item (its labels are off, or not shown at this zoom), the frame carries it. */
+  .focus-frame.named {
     background: rgba(18, 22, 29, 0.95);
     color: var(--text-primary);
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
-    white-space: nowrap;
-  }
-
-  .map-focus-badge.is-realm .focus-pill {
-    border: 2px solid var(--accent-brass-strong);
-    padding: 0.25rem 0.75rem;
-    box-shadow: 0 0 0 2px rgba(18, 22, 29, 0.9), 0 2px 5px rgba(0, 0, 0, 0.7);
-  }
-
-  .map-focus-badge.is-realm .focus-title {
-    font-size: 1rem;
-  }
-
-  .focus-title {
     font-family: var(--font-display);
     font-size: 0.75rem;
     font-weight: 600;
     line-height: 1.2;
-    color: var(--text-primary);
+    white-space: nowrap;
   }
 
-  .focus-subtitle {
-    font-family: var(--font-sans);
-    font-size: 0.75rem;
-    line-height: 1.2;
-    color: var(--accent-brass);
+  .is-realm .focus-frame.named {
+    font-size: 1rem;
   }
 
   @media (prefers-reduced-motion: reduce) {

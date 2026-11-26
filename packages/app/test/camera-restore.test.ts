@@ -10,14 +10,16 @@ import {
 
 const settings = (): WorldSettings => worldSettingsSlice.value;
 
-describe('resolveInitialCamera', () => {
+// Session persistence design, camera rule: a saved camera is restored only for the world it was
+// saved for; for any other world the view fits the world bounds (null here).
+describe('restoring the saved camera', () => {
   it('restores the saved camera when the fingerprint matches the world settings', () => {
     const s = settings();
     const saved: ViewCamera = { lon: 12.5, lat: -8, zoom: 7.25, worldFingerprint: worldFingerprint(s) };
     expect(resolveInitialCamera(saved, s)).toEqual({ lon: 12.5, lat: -8, zoom: 7.25 });
   });
 
-  it('returns null (fit bounds) when the saved camera belongs to a different world', () => {
+  it('a camera saved for a different world is not restored', () => {
     const s = settings();
     const saved: ViewCamera = {
       lon: 12.5,
@@ -28,13 +30,13 @@ describe('resolveInitialCamera', () => {
     expect(resolveInitialCamera(saved, s)).toBeNull();
   });
 
-  it('returns null when no camera has been saved (empty fingerprint)', () => {
+  it('with no camera saved yet, none is restored', () => {
     const saved: ViewCamera = { lon: 0, lat: 41, zoom: 5, worldFingerprint: '' };
     expect(resolveInitialCamera(saved, settings())).toBeNull();
   });
 });
 
-describe('renderedWorldFingerprint', () => {
+describe('which world a camera is saved for', () => {
   const bounds = { minLon: -10, maxLon: 10, minLat: 30, maxLat: 50 };
   const meta = (s: WorldSettings): WorldMeta => ({
     worldSeed: s.seed,

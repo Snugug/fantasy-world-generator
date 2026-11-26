@@ -290,15 +290,23 @@ export function computeGroundField(state: WorldState): GroundField {
 }
 
 /**
- * Elevation of the ground at (lon, lat), metres: Renka's modified Shepard method. Each cell within
- * GROUND_CANDIDATE_RINGS rings of `nearestCell` contributes its plane (elevation and limited slope) with the
- * Franke–Little weight ((R − d)₊ / (R·d))², R its own reach, so the ground passes through every
- * cell's elevation, is smooth everywhere, and has no triangle facets or starbursts (owner,
- * 2026-11-20: the relief must show what is really there). Land stays above sea level where the
- * nearby cells are mostly land (the coastal shelf).
+ * For each nearest cell, the cells searched around it (see smoothGroundElevation), in the order they
+ * are summed, and for each how far a point may lie from the nearest cell's centre before that cell's
+ * reach could cover it: its centre's distance from the nearest cell's, less its reach (a little under,
+ * so rounding never leaves out a cell that counts).
  */
-export function smoothGroundElevation(state: WorldState, field: GroundField, nearestCell: number, lon: number, lat: number): number {
-  const { mesh, cells } = state;
+interface GroundCandidates {
+  ids: Int32Array;
+  slack: Float32Array;
+}
+const groundCandidates = new WeakMap<GroundField, Array<GroundCandidates | undefined>>();
+
+function groundCandidatesOf(state: WorldState, field: GroundField, nearestCell: number): GroundCandidates {
+  let all = groundCandidates.get(field);
+  if (!all) groundCandidates.set(field, (all = new Array<GroundCandidates | undefined>(state.mesh.cellCount)));
+  const had = all[nearestCell];
+  if (had) return had;
+  const { mesh } = state;
   const seen = new Set<number>([nearestCell]);
   let ring = [nearestCell];
   // Every cell whose reach can cover the point, whichever cell it lies nearest: the same set from
@@ -316,17 +324,52 @@ export function smoothGroundElevation(state: WorldState, field: GroundField, nea
     }
     ring = next;
   }
+  const ids = Int32Array.from(seen);
+  const slack = new Float32Array(ids.length);
+  for (let k = 0; k < ids.length; k++) {
+    const c = ids[k]!;
+    const apart = Math.hypot(mesh.cellLon[c]! - mesh.cellLon[nearestCell]!, mesh.cellLat[c]! - mesh.cellLat[nearestCell]!);
+    const x = apart - field.reach[c]! * 1.000001;
+    slack[k] = x - Math.abs(x) * 1e-6 - 1e-9;
+  }
+  const list: GroundCandidates = { ids, slack };
+  all[nearestCell] = list;
+  return list;
+}
+
+/**
+ * Elevation of the ground at (lon, lat), metres: Renka's modified Shepard method. Each cell within
+ * GROUND_CANDIDATE_RINGS rings of `nearestCell` contributes its plane (elevation and limited slope) with the
+ * Franke–Little weight ((R − d)₊ / (R·d))², R its own reach, so the ground passes through every
+ * cell's elevation, is smooth everywhere, and has no triangle facets or starbursts (owner,
+ * 2026-11-20: the relief must show what is really there). Land stays above sea level where the
+ * nearby cells are mostly land (the coastal shelf).
+ */
+export function smoothGroundElevation(state: WorldState, field: GroundField, nearestCell: number, lon: number, lat: number): number {
+  const { mesh, cells } = state;
+  const candidates = groundCandidatesOf(state, field, nearestCell);
+  const seen = candidates.ids;
+  const slack = candidates.slack;
+  // A cell whose centre lies farther from the nearest cell's than its reach plus the point's own
+  // distance from the nearest cell's centre cannot cover the point (most of the cells searched).
+  const nearDx = lon - mesh.cellLon[nearestCell]!;
+  const nearDy = lat - mesh.cellLat[nearestCell]!;
+  const nearD = Math.sqrt(nearDx * nearDx + nearDy * nearDy) * 1.000001 + 1e-9;
   let wSum = 0;
   let hSum = 0;
   let landW = 0;
   let landH = 0;
-  for (const c of seen) {
+  for (let k = 0; k < seen.length; k++) {
+    if (slack[k]! > nearD) continue;
+    const c = seen[k]!;
     const dx = lon - mesh.cellLon[c]!;
     const dy = lat - mesh.cellLat[c]!;
+    const R = field.reach[c]!;
+    // Well beyond the cell's reach (most of the cells searched): no part in the sum, and no need for the distance.
+    if (dx * dx + dy * dy > R * R * 1.000001) continue;
     const d = Math.hypot(dx, dy);
     const h0 = cells.elevationMeters[c]!;
     if (d < 1e-9) return h0;
-    const R = field.reach[c]!;
     if (d >= R) continue;
     const t = (R - d) / (R * d);
     const w = t * t;

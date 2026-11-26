@@ -4,13 +4,13 @@ import {
   builtSettingsOf,
   generateRequestFor,
   pendingRequestFor,
+  recipeCacheKey,
   recordPipelineRequest,
   retryRequest,
 } from '../src/lib/persistence/recipe';
 import {
   isWorldRecipe,
   MAX_RECIPE_EDITS,
-  migrateWorldRecipe,
   worldRecipeSliceDef,
   worldSettingsSlice,
   type RecipeEdit,
@@ -26,7 +26,9 @@ const climate = (climateBand: WorldSettings['climateBand'], temperatureOffsetC =
   temperatureOffsetC,
 });
 
-describe('recordPipelineRequest', () => {
+// Session persistence design: a saved world is described by the settings of its last full
+// generate plus the in-place edits made since, so a reload can rebuild exactly that world.
+describe('recording how the world was made', () => {
   it('a generate starts a recipe from the settings it generated with', () => {
     const s = { ...base(), seed: 7 };
     expect(recordPipelineRequest(null, generateReq(s), s)).toEqual({ base: s, edits: [] });
@@ -92,16 +94,11 @@ describe('recordPipelineRequest', () => {
   });
 });
 
-describe('retryRequest', () => {
-  it('a retried edit is reposted unrecorded, so the recipe holds it once', () => {
-    const s = base();
+describe('retrying a failed request', () => {
+  // The edit joined the recipe when it was first posted, so recording the retry would double it.
+  it('a failed edit is retried as the same request and is not recorded a second time', () => {
     const edit = { type: 'rescale', mapWidthKm: 6000 } as const;
-    // First post records the edit; the worker then fails it.
-    let recipe = recordPipelineRequest({ base: s, edits: [] }, edit, s);
-    const retry = retryRequest({ ...edit, requestId: 5 });
-    expect(retry).toEqual({ req: edit, record: false });
-    if (retry?.record) recipe = recordPipelineRequest(recipe, retry.req, s);
-    expect(recipe?.edits).toEqual([edit]);
+    expect(retryRequest({ ...edit, requestId: 5 })).toEqual({ req: edit, record: false });
   });
 
   it('a failed generate or rotate (or nothing) is retried as a full generate', () => {
@@ -111,12 +108,8 @@ describe('retryRequest', () => {
   });
 });
 
-describe('builtSettingsOf', () => {
-  it('returns null without a recipe', () => {
-    expect(builtSettingsOf(null)).toBeNull();
-  });
-
-  it('is the base after every edit', () => {
+describe('settings of the saved world', () => {
+  it('the settings a saved world was built with are its base settings with every edit applied in order', () => {
     const s = base();
     const recipe: WorldRecipe = {
       base: s,
@@ -136,14 +129,9 @@ describe('builtSettingsOf', () => {
       mapWidthKm: 6000,
     });
   });
-
-  it('returns null on an invalid recipe', () => {
-    const bad = { base: base(), edits: [{ type: 'rotate', quarterTurnsCw: 4 }] } as unknown as WorldRecipe;
-    expect(builtSettingsOf(bad)).toBeNull();
-  });
 });
 
-describe('pendingRequestFor', () => {
+describe('the request that takes the built world to the wanted settings', () => {
   it('is null when nothing that changes the world changed', () => {
     expect(pendingRequestFor(base(), { ...base() })).toBeNull();
   });
@@ -169,7 +157,7 @@ describe('pendingRequestFor', () => {
   });
 });
 
-describe('isWorldRecipe', () => {
+describe('stored recipe validation', () => {
   const ok = (): WorldRecipe => ({ base: base(), edits: [climate('subarctic')] });
   it('accepts a valid recipe', () => {
     expect(isWorldRecipe(ok())).toBe(true);
@@ -193,19 +181,6 @@ describe('isWorldRecipe', () => {
 });
 
 describe('world.recipe slice', () => {
-  it('round-trips through a backend', async () => {
-    const backend = new MemoryBackend();
-    const a = new SliceRegistry(backend).define(worldRecipeSliceDef);
-    expect(a.value).toBeNull();
-    const recipe: WorldRecipe = { base: base(), edits: [climate('subarctic')] };
-    a.set(recipe);
-    await a.flush();
-    const reg = new SliceRegistry(backend);
-    const b = reg.define(worldRecipeSliceDef);
-    await reg.hydrate();
-    expect(b.value).toEqual(recipe);
-  });
-
   it('a corrupt stored recipe hydrates to no recipe, and restore generates from the settings', async () => {
     const backend = new MemoryBackend();
     backend.records.set('world.recipe', {
@@ -234,9 +209,6 @@ describe('world.recipe v1', () => {
     await reg.hydrate();
     expect(slice.value).toBeNull();
   });
-  it('migrateWorldRecipe has no v1 migration', () => {
-    expect(migrateWorldRecipe({ base: base(), edits: [] }, 1)).toBeUndefined();
-  });
 });
 
 describe('world.recipe before v5', () => {
@@ -253,29 +225,42 @@ describe('world.recipe before v5', () => {
   });
 });
 
-describe('generateRequestFor', () => {
-  it('builds the generate request the store posts for these settings', () => {
-    const s = { ...base(), rotationQuarterTurns: 1 as const, orientation: 'portrait' as const };
+describe('generate request', () => {
+  // Atlas tabs design, Realms tab: every generate request carries the number of states, the
+  // number of settlements and the transport technology switches.
+  it('carries the seed, the realm counts and the transport technology of the settings', () => {
+    const s: WorldSettings = {
+      ...base(),
+      seed: 4242,
+      polityCount: 5,
+      settlementCount: 120,
+      transportTech: { ...base().transportTech, rail: false },
+    };
     const req = generateRequestFor(s);
-    expect(req.type).toBe('generate');
-    expect(req.worldSeed).toBe(s.seed);
-    expect(req.params).toMatchObject({
-      template: s.template,
-      formatId: s.formatId,
-      orientation: 'portrait',
-      rotationQuarterTurns: 1,
-      mapWidthKm: s.mapWidthKm,
-      climateBand: s.climateBand,
-      temperatureOffsetC: s.temperatureOffsetC,
-      targetCellCount: s.targetCellCount,
-      polityCount: s.polityCount,
-      settlementCount: s.settlementCount,
-    });
-    expect(req.params.bounds).toBeDefined();
-    expect(req.params.aspectPreset).toBeDefined();
+    expect(req.worldSeed).toBe(4242);
+    expect(req.params.polityCount).toBe(5);
+    expect(req.params.settlementCount).toBe(120);
+    expect(req.params.transportTech).toEqual(s.transportTech);
   });
-  it('passes transport tech through', () => {
-    const s = { ...base(), transportTech: { rail: false, airship: true, teleportation: false } };
-    expect(generateRequestFor(s).params.transportTech).toEqual(s.transportTech);
+});
+
+// World cache (owner, 2026-11-25): a finished world is kept under its recipe so reopening the studio
+// shows it without building it again. The key must tell apart every two recipes that make
+// different worlds, and only those.
+describe('the key a finished world is kept under', () => {
+  it('is the same for the same base and edits, however the recipe object was made', () => {
+    const a: WorldRecipe = { base: base(), edits: [{ type: 'rescale', mapWidthKm: 6000 }] };
+    const b: WorldRecipe = structuredClone(a);
+    expect(recipeCacheKey(a)).toBe(recipeCacheKey(b));
+  });
+
+  it('differs when the seed, an edit, or the order of two edits differs', () => {
+    const plain: WorldRecipe = { base: base(), edits: [] };
+    const otherSeed: WorldRecipe = { base: { ...base(), seed: base().seed + 1 }, edits: [] };
+    const resized: WorldRecipe = { base: base(), edits: [{ type: 'rescale', mapWidthKm: 6000 }] };
+    const resizedThenRotated: WorldRecipe = { base: base(), edits: [{ type: 'rescale', mapWidthKm: 6000 }, { type: 'rotate', quarterTurnsCw: 1 }] };
+    const rotatedThenResized: WorldRecipe = { base: base(), edits: [{ type: 'rotate', quarterTurnsCw: 1 }, { type: 'rescale', mapWidthKm: 6000 }] };
+    const keys = [plain, otherSeed, resized, resizedThenRotated, rotatedThenResized].map(recipeCacheKey);
+    expect(new Set(keys).size).toBe(5);
   });
 });

@@ -1,0 +1,176 @@
+import type { TransportTechParams } from '@fantasy-maps/core';
+import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import { BIOME_GUIDE_ENTRIES } from './studioHelpers.js';
+
+/** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
+export type LegendSample =
+  | { kind: 'swatch'; color: string }
+  | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
+  | {
+      kind: 'line';
+      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'airship' | 'teleport';
+      color: string;
+      /** Casing, halo or fill beside the main colour, where the pattern has one. */
+      accent?: string;
+      widthPx?: number;
+      /** Dash and gap in px, for `dashed`. */
+      dash?: readonly [number, number];
+    };
+
+export interface LegendEntry {
+  id: string;
+  label: string;
+  description: string;
+  sample: LegendSample;
+}
+
+export interface LegendSection {
+  id: string;
+  title: string;
+  entries: LegendEntry[];
+}
+
+type Rgba = readonly number[];
+
+function css(c: Rgba, alpha = c[3] ?? 1): string {
+  return `rgb(${Math.round(c[0]! * 255)} ${Math.round(c[1]! * 255)} ${Math.round(c[2]! * 255)} / ${alpha})`;
+}
+
+function mix(a: Rgba, b: Rgba, t: number): number[] {
+  return [0, 1, 2].map((i) => a[i]! * (1 - t) + b[i]! * t);
+}
+
+/** A colour uniform of one of the style's layers, or `fallback` where the style leaves it to the shader. */
+function uniformOf(style: MapStyleSpec, layerId: string, name: string, fallback: Rgba): Rgba {
+  const v = style.layers.find((l) => l.id === layerId)?.uniforms?.[name];
+  return Array.isArray(v) && v.length >= 3 && (v[3] ?? 1) > 0.001 ? v : fallback;
+}
+
+// The line shader's own constants (renderer/src/default-shaders.ts): what it draws where a style sets no colour.
+const PAVED_KERB: Rgba = [0.26, 0.13, 0.06, 1];
+const PAVED_FILL: Rgba = [0.94, 0.6, 0.22, 1];
+const SEA_LANE: Rgba = [0.88, 0.94, 1.0, 0.62];
+const LIGHT_CASING: Rgba = [0.98, 0.99, 1.0, 1];
+const TELEPORT_CASING: Rgba = [1.0, 0.96, 0.76, 1];
+const INK: Rgba = [0.2, 0.2, 0.2, 1];
+
+/**
+ * Everything the map draws, in the colours of the style shown, grouped for the map key. Ways of
+ * travel the world was built without are left out (the map has none of them to show).
+ */
+export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): LegendSection[] {
+  const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
+  const sections: LegendSection[] = [
+    {
+      id: 'settlements',
+      title: 'Settlements',
+      entries: [
+        { id: 'settlement-capital', label: 'Capital', description: 'Seat of a realm.', sample: { kind: 'marker', shape: 'star' } },
+        { id: 'settlement-provincial', label: 'Provincial seat', description: 'Governs one of a realm’s provinces.', sample: { kind: 'marker', shape: 'ring-dot' } },
+        { id: 'settlement-municipal', label: 'Municipal seat', description: 'A town that governs the country round it.', sample: { kind: 'marker', shape: 'dot' } },
+        { id: 'settlement-none', label: 'Town or village', description: 'Every other settlement.', sample: { kind: 'marker', shape: 'ring' } },
+      ],
+    },
+    {
+      id: 'roads',
+      title: 'Roads & sea lanes',
+      entries: [
+        {
+          id: 'paved-road',
+          label: 'Paved road',
+          description: 'A built highway; the fastest way by land.',
+          sample: { kind: 'line', pattern: 'cased', color: css(PAVED_KERB), accent: css(mix(road, PAVED_FILL, 0.72), 1), widthPx: 5 },
+        },
+        {
+          id: 'unpaved-road',
+          label: 'Cart road',
+          description: 'An unpaved road wide enough for carts.',
+          sample: { kind: 'line', pattern: 'dashed', color: css(road), widthPx: 2.2, dash: [6.6, 4.4] },
+        },
+        {
+          id: 'trail',
+          label: 'Trail',
+          description: 'A footpath or pack trail; drawn from closer in.',
+          sample: { kind: 'line', pattern: 'dashed', color: css(road, (road[3] ?? 1) * 0.66), widthPx: 1.4, dash: [2.9, 3.6] },
+        },
+        {
+          id: 'sea-lane',
+          label: 'Sea or river lane',
+          description: 'A shipping route between ports.',
+          sample: { kind: 'line', pattern: 'dashed', color: css(uniformOf(style, 'routes', 'u_seaStrokeColor', SEA_LANE)), widthPx: 1.8, dash: [5.8, 6.2] },
+        },
+      ],
+    },
+  ];
+
+  const travel: LegendEntry[] = [];
+  if (tech.rail) {
+    const rail = css(uniformOf(style, 'rails', 'u_strokeColor', INK));
+    const casing = css(uniformOf(style, 'rails', 'u_accentColor', LIGHT_CASING), 1);
+    travel.push({ id: 'railway', label: 'Railway', description: 'Track, drawn as two rails on sleepers.', sample: { kind: 'line', pattern: 'rail', color: rail, accent: casing } });
+    if (tech.railTunnels) {
+      travel.push({ id: 'railway-tunnel', label: 'Railway tunnel', description: 'Track under a hill, between the ticks at its portals.', sample: { kind: 'line', pattern: 'tunnel', color: rail, accent: casing } });
+    }
+    travel.push({
+      id: 'train-routes',
+      label: 'Train routes',
+      description: 'One colour for each train service; services sharing track run side by side.',
+      sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)' },
+    });
+  }
+  if (tech.airship) {
+    travel.push({
+      id: 'airship',
+      label: 'Airship skyway',
+      description: 'A scheduled airship run between skyports.',
+      sample: { kind: 'line', pattern: 'airship', color: css(uniformOf(style, 'airships', 'u_strokeColor', INK)), accent: css(uniformOf(style, 'airships', 'u_accentColor', LIGHT_CASING), 1) },
+    });
+  }
+  if (tech.teleportation) {
+    travel.push({
+      id: 'teleportation',
+      label: 'Teleportation link',
+      description: 'A link between two teleportation circles.',
+      sample: { kind: 'line', pattern: 'teleport', color: css(uniformOf(style, 'teleportation', 'u_strokeColor', INK)), accent: css(uniformOf(style, 'teleportation', 'u_accentColor', TELEPORT_CASING), 1) },
+    });
+  }
+  if (travel.length > 0) sections.push({ id: 'travel', title: 'Rail & other travel', entries: travel });
+
+  sections.push(
+    {
+      id: 'lines',
+      title: 'Borders & water',
+      entries: [
+        {
+          id: 'border',
+          label: 'Realm border',
+          description: 'Where one realm’s land meets another’s.',
+          sample: { kind: 'line', pattern: 'border', color: css(uniformOf(style, 'borders', 'u_strokeColor', INK)), accent: css(uniformOf(style, 'borders', 'u_accentColor', LIGHT_CASING)) },
+        },
+        {
+          id: 'river',
+          label: 'River',
+          description: 'Wider where it carries more water.',
+          sample: { kind: 'line', pattern: 'solid', color: css(uniformOf(style, 'rivers', 'u_strokeColor', INK)), widthPx: 2.4 },
+        },
+        {
+          id: 'coastline',
+          label: 'Coastline',
+          description: 'The edge of the land.',
+          sample: { kind: 'line', pattern: 'solid', color: css(uniformOf(style, 'coastlines', 'u_strokeColor', INK)), widthPx: 1.6 },
+        },
+      ],
+    },
+    {
+      id: 'biomes',
+      title: 'Biomes',
+      entries: BIOME_GUIDE_ENTRIES.map((b) => ({
+        id: `biome-${b.id}`,
+        label: b.label,
+        description: b.description,
+        sample: { kind: 'swatch', color: b.swatchHex },
+      })),
+    },
+  );
+  return sections;
+}

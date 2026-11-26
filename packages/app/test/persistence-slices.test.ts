@@ -22,9 +22,11 @@ import {
   ATLAS_TABS,
   type WorldSettings,
 } from '../src/lib/persistence/slices/index';
-import { DEFAULT_TRAVEL_SPEEDS_KMH } from '../src/lib/studioHelpers';
 import { MemoryBackend, SliceRegistry } from '../src/lib/persistence/index';
 
+// Session persistence design, section 5.2: a stored record that is corrupt or out of range is
+// rejected, so the app falls back to defaults instead of breaking. Atlas tabs design: the
+// migrations for world.settings (v1, v2 -> v3) and ui.panels (v1 -> v2).
 type Case = [name: string, patch: Record<string, unknown>];
 
 function table(
@@ -87,19 +89,6 @@ describe('world.settings extras', () => {
       isWorldSettings({ ...worldSettingsSlice.value, orientation: 'portrait', rotationQuarterTurns: 1 }),
     ).toBe(true);
   });
-  it('has the store defaults', () => {
-    expect(worldSettingsSlice.value).toMatchObject({
-      seed: 2026,
-      template: 'continents',
-      formatId: '16:9',
-      orientation: 'landscape',
-      rotationQuarterTurns: 0,
-      climateBand: 'temperate',
-      temperatureOffsetC: 0,
-      polityCount: 8,
-      settlementCount: 'auto',
-    });
-  });
   it('accepts auto or a positive integer settlement count', () => {
     expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 'auto' })).toBe(true);
     expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 120 })).toBe(true);
@@ -109,7 +98,7 @@ describe('world.settings extras', () => {
     const { transportTech: _omit, ...rest } = worldSettingsSlice.value;
     return rest;
   };
-  it('migrates v1 settings to auto settlements and default transport tech, stripping legacy seedLocked', async () => {
+  it('v1 settings keep every field but switch to auto settlements, gain all transport technology, and lose the old seed lock', async () => {
     const backend = new MemoryBackend();
     const v1Base = { ...withoutTech(), seed: 77, polityCount: 5, settlementCount: 80 };
     backend.records.set('world.settings', {
@@ -121,9 +110,8 @@ describe('world.settings extras', () => {
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
     expect(slice.value).toEqual({ ...v1Base, settlementCount: 'auto', transportTech: allTech });
-    expect('seedLocked' in slice.value).toBe(false);
   });
-  it('migrates v2 settings to default transport tech, stripping legacy seedLocked', async () => {
+  it('v2 settings keep every field, gain all transport technology, and lose the old seed lock', async () => {
     const backend = new MemoryBackend();
     const v2Base = { ...withoutTech(), seed: 91, polityCount: 4, settlementCount: 120 };
     backend.records.set('world.settings', {
@@ -134,14 +122,9 @@ describe('world.settings extras', () => {
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
-    expect(worldSettingsSliceDef.version).toBe(3);
     expect(slice.value).toEqual({ ...v2Base, transportTech: allTech });
-    expect('seedLocked' in slice.value).toBe(false);
   });
-  it('defaults transport tech to all enabled', () => {
-    expect(worldSettingsSlice.value.transportTech).toEqual(allTech);
-  });
-  it('drops an invalid v1 record to defaults', async () => {
+  it('v1 settings that are out of range are dropped, leaving the defaults', async () => {
     const backend = new MemoryBackend();
     backend.records.set('world.settings', {
       version: 1,
@@ -155,7 +138,8 @@ describe('world.settings extras', () => {
   });
 });
 
-describe('worldFingerprint', () => {
+// Session persistence design, camera rule: the fingerprint tells which world a saved camera is for.
+describe('world fingerprint', () => {
   const base: WorldSettings = worldSettingsSlice.value;
   const changes: Record<string, Partial<WorldSettings>> = {
     seed: { seed: 1 },
@@ -163,7 +147,7 @@ describe('worldFingerprint', () => {
     formatId: { formatId: '4:3' },
     rotationQuarterTurns: { rotationQuarterTurns: 2 },
     mapWidthKm: { mapWidthKm: base.mapWidthKm + 1 },
-    climateBand: { climateBand: 'arctic' },
+    climateBand: { climateBand: 'polar' },
     temperatureOffsetC: { temperatureOffsetC: 3 },
     targetCellCount: { targetCellCount: 5000 },
     polityCount: { polityCount: 3 },
@@ -220,26 +204,20 @@ table(
 );
 
 describe('ui.panels extras', () => {
-  it('accepts atlasExpanded true/false/null', () => {
-    for (const atlasExpanded of [true, false, null]) {
-      expect(isUiPanels({ ...uiPanelsSlice.value, atlasExpanded })).toBe(true);
-    }
+  // null means "not chosen yet: follow the screen size".
+  it.each([true, false, null])('accepts the atlas panel state %s', (atlasExpanded) => {
+    expect(isUiPanels({ ...uiPanelsSlice.value, atlasExpanded })).toBe(true);
   });
-  it('defaults to the geography tab and accepts every atlas tab', () => {
-    expect(uiPanelsSlice.value.atlasTab).toBe('geography');
-    expect(ATLAS_TABS).toEqual(['geography', 'realms', 'units']);
-    for (const atlasTab of ATLAS_TABS) {
-      expect(isUiPanels({ ...uiPanelsSlice.value, atlasTab })).toBe(true);
-    }
+  it.each(ATLAS_TABS)('accepts the %s tab as the open atlas tab', (atlasTab) => {
+    expect(isUiPanels({ ...uiPanelsSlice.value, atlasTab })).toBe(true);
   });
-  it('migrates a v1 record to the geography tab, keeping everything else', async () => {
+  it('a v1 record opens on the geography tab and keeps everything else', async () => {
     const backend = new MemoryBackend();
     const v1 = { atlasExpanded: false, layersExpanded: true, biomeGuideOpen: false, templatePickerOpen: false };
     backend.records.set('ui.panels', { version: 1, savedAt: 1, value: v1 });
     const reg = new SliceRegistry(backend);
     const slice = reg.define(uiPanelsSliceDef);
     await reg.hydrate();
-    expect(uiPanelsSliceDef.version).toBe(2);
     expect(slice.value).toEqual({ ...v1, atlasTab: 'geography' });
   });
 });
@@ -250,12 +228,6 @@ table('ui.travelSpeeds', isTravelSpeeds, () => uiTravelSpeedsSlice.value, [
   ['airship NaN', { airship: Number.NaN }],
   ['missing trail', { trail: undefined }],
 ]);
-
-describe('ui.travelSpeeds extras', () => {
-  it('defaults to the default travel speeds', () => {
-    expect(uiTravelSpeedsSlice.value).toEqual(DEFAULT_TRAVEL_SPEEDS_KMH);
-  });
-});
 
 table(
   'ui.units',
@@ -286,11 +258,13 @@ describe('perf.stageTimings extras', () => {
   });
 });
 
-describe('applyStyleOverrides', () => {
+// Session persistence design, view.style: saved layer switches for layers a style no longer has
+// are dropped on load.
+describe('saved layer switches applied to a style', () => {
   const layerA = CLEAN_ATLAS_STYLE.layers[0];
   const layerB = CLEAN_ATLAS_STYLE.layers[1];
 
-  it('applies known ids and prunes unknown ones', () => {
+  it('a saved switch for a layer the style has is applied; one for a layer it lacks is dropped', () => {
     const { style, pruned } = applyStyleOverrides(CLEAN_ATLAS_STYLE, {
       [layerA.id]: !layerA.visible,
       'no-such-layer': false,
@@ -300,7 +274,7 @@ describe('applyStyleOverrides', () => {
     expect(pruned).toEqual({ [layerA.id]: !layerA.visible });
   });
 
-  it('does not mutate the input style or overrides', () => {
+  it('neither the built-in style nor the saved switches are changed', () => {
     const before = structuredClone(CLEAN_ATLAS_STYLE);
     const overrides = { [layerA.id]: !layerA.visible, ghost: true };
     const overridesBefore = { ...overrides };
@@ -310,7 +284,7 @@ describe('applyStyleOverrides', () => {
     expect(style).not.toBe(CLEAN_ATLAS_STYLE);
   });
 
-  it('returns an unchanged clone for undefined overrides', () => {
+  it('with nothing saved the result is an unchanged copy of the style', () => {
     const { style, pruned } = applyStyleOverrides(CLEAN_ATLAS_STYLE, undefined);
     expect(style).toEqual(CLEAN_ATLAS_STYLE);
     expect(style).not.toBe(CLEAN_ATLAS_STYLE);

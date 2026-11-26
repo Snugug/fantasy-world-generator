@@ -189,6 +189,110 @@ test('loading overlay shows stages and progress then hides', async ({ page }) =>
   await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert');
 });
 
+// Design 2026-11-24 (staged world reveal): the map is shown before rail is planned, a toast says
+// rail is still being planned, the controls that change the world wait, and the finished world follows.
+// How long rail takes against the first tiles varies with the machine, so the page is watched
+// from the start and every state it passed through is checked, not one moment.
+test('the map is shown before rail is planned, then the finished world arrives', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    interface Seen {
+      overlay: boolean;
+      shown: boolean;
+      finished: boolean;
+      pending: string | null;
+      regenerateWaits: boolean;
+    }
+    const seen: Seen[] = [];
+    (window as unknown as { __seen: Seen[] }).__seen = seen;
+    const read = (): void => {
+      const summary = document.querySelector('[data-testid="world-summary"]');
+      const pending = document.querySelector('[data-testid="transport-pending"]');
+      const regenerate = document.querySelector<HTMLButtonElement>('[data-testid="regenerate"]');
+      seen.push({
+        overlay: document.querySelector('[data-testid="loading-overlay"]') !== null,
+        shown: summary?.getAttribute('data-map-shown') === 'true',
+        finished: summary?.hasAttribute('data-settlements') ?? false,
+        pending: pending ? pending.getAttribute('aria-label') : null,
+        regenerateWaits: regenerate?.disabled ?? false,
+      });
+    };
+    new MutationObserver(read).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await page.goto('/');
+
+  const summary = page.getByTestId('world-summary');
+  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: READY_TIMEOUT });
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
+  await expect(page.getByTestId('transport-pending')).toHaveCount(0);
+  await expect(page.getByTestId('regenerate')).toBeEnabled();
+
+  const seen = await page.evaluate(
+    () =>
+      (window as unknown as { __seen: Array<{ overlay: boolean; shown: boolean; finished: boolean; pending: string | null; regenerateWaits: boolean }> })
+        .__seen,
+  );
+  const unfinished = seen.filter((s) => s.shown && !s.finished);
+  // The map was shown while the world was not yet finished.
+  expect(unfinished.length).toBeGreaterThan(0);
+  // Whenever the unfinished map was uncovered, the toast said so and Regenerate waited.
+  const uncovered = unfinished.filter((s) => !s.overlay);
+  expect(uncovered.filter((s) => s.pending !== 'Planning railways')).toEqual([]);
+  expect(uncovered.filter((s) => !s.regenerateWaits)).toEqual([]);
+  // The toast never outlived the planning.
+  expect(seen.filter((s) => s.finished && s.pending !== null)).toEqual([]);
+});
+
+// World cache (owner, 2026-11-25): opening the studio again shows the saved world without building
+// it again. The generator reports each stage it runs as a performance mark, so a page that built
+// nothing has no mark for the first stage.
+test('a reload opens the saved world without generating it again, edits included', async ({ page }) => {
+  test.setTimeout(300_000);
+  const builtAWorld = () =>
+    page.evaluate(() => performance.getEntriesByType('mark').some((m) => m.name === 'fm:stage:mesh:start'));
+  const summaryOf = () =>
+    page.getByTestId('world-summary').evaluate((el) => {
+      const { settlements, polities, rivers, bounds, widthKm, climate, rotation } = (el as HTMLElement).dataset;
+      return { settlements, polities, rivers, bounds, widthKm, climate, rotation };
+    });
+  // The worker writes a finished world to the cache a moment after it is shown.
+  const KEPT_AFTER_MS = 4_000;
+
+  await page.goto('/');
+  await waitForWorld(page);
+  expect(await builtAWorld()).toBe(true);
+  const made = await summaryOf();
+  await page.waitForTimeout(KEPT_AFTER_MS);
+
+  await page.reload();
+  await waitForWorld(page);
+  expect(await builtAWorld()).toBe(false);
+  expect(await summaryOf()).toEqual(made);
+
+  // Going back to settings built before opens that world too: only the new seed's world is built.
+  const worldsBuilt = () =>
+    page.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name === 'fm:stage:mesh:start').length);
+  const seed = page.getByTestId('seed-input');
+  await seed.fill('4242');
+  await regenerate(page, () => seed.press('Enter'));
+  expect(await worldsBuilt()).toBe(1);
+  await seed.fill('2026');
+  await regenerate(page, () => seed.press('Enter'));
+  expect(await worldsBuilt()).toBe(1);
+  expect(await summaryOf()).toEqual(made);
+
+  // An edited world is kept as edited.
+  await regenerate(page, () => page.getByTestId('climate-band-select').selectOption('subarctic'));
+  const edited = await summaryOf();
+  expect(edited.climate).toBe('subarctic');
+  await page.waitForTimeout(KEPT_AFTER_MS);
+
+  await page.reload();
+  await waitForWorld(page);
+  expect(await builtAWorld()).toBe(false);
+  expect(await summaryOf()).toEqual(edited);
+});
+
 test('compact overlay on climate change', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');

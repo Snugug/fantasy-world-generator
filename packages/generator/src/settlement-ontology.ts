@@ -728,9 +728,18 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
   }
 }
 
-export function generateRoutesAndEconomies(state: WorldState): void {
-  generateRoutes(state);
+export function generateRoutesAndEconomies(state: WorldState, opts: { transport?: boolean } = {}): void {
+  generateRoutes(state, opts);
   synthesizeSettlementOntologies(state);
+}
+
+/**
+ * Adds rail, airships and teleportation to a world generated without them
+ * (`generateWorld(..., { stopBeforeTransport: true })`). The result is the world a one-go
+ * `generateWorld` gives; it may be run on a copy of the world (the app does, on another worker).
+ */
+export function completeTransportNetworks(state: WorldState): void {
+  rebuildTransportNetworks(state, 'rail');
 }
 
 /**

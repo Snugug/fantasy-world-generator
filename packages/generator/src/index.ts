@@ -22,7 +22,10 @@ import { buildMesh, projectSheetUvToBounds, rotateSheetUvCw } from './mesh.js';
 import { cloneBuiltInNamebases } from './namebases.js';
 import { generateSettlementsAndPolities } from './polities.js';
 import { polylineLengthMeters } from './routes.js';
+import { forgetRailGround } from './rail.js';
+import { forgetLaidGround } from './rail-lay.js';
 import { generateRoutesAndEconomies } from './settlement-ontology.js';
+import { forgetGround } from './terrain-ground.js';
 import { generateTopology } from './topology.js';
 
 export * from './noise.js';
@@ -68,6 +71,11 @@ export interface GenerationProgressEvent {
 
 export interface GenerateWorldOptions {
   onProgress?: (e: GenerationProgressEvent) => void;
+  /**
+   * Stop once roads and sea lanes are built, before rail, airships and teleportation: the world can
+   * be shown, and `completeTransportNetworks` adds the rest (giving the same world as one go).
+   */
+  stopBeforeTransport?: boolean;
 }
 
 export function generateWorld(
@@ -104,7 +112,7 @@ export function generateWorld(
   stage('climate-hydrology', () => generateClimateAndHydrology(state));
   stage('biomes', () => generateBiomes(state));
   stage('settlements-polities', () => generateSettlementsAndPolities(state));
-  stage('routes-economies', () => generateRoutesAndEconomies(state));
+  stage('routes-economies', () => generateRoutesAndEconomies(state, { transport: !hooks?.stopBeforeTransport }));
   return state;
 }
 
@@ -223,6 +231,13 @@ function remapWorldGeometry(
     }
     route.lengthMeters = polylineLengthMeters(coords, radius);
   }
+  // What was measured on the ground where the cells stood is no longer true of them: without this,
+  // the roads and rail planned after a resize read the ground of the map before it, and a world
+  // handed between workers or read back from the world cache (which keeps none of it) came out
+  // different from the same world edited where it was made.
+  forgetGround(state);
+  forgetRailGround(state);
+  forgetLaidGround(state);
 }
 
 /**

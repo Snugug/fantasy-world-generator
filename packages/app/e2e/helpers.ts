@@ -3,12 +3,17 @@ import { expect, type Page } from '@playwright/test';
 /** Generation can take tens of seconds under swiftshader with parallel workers. */
 export const WORLD_READY_TIMEOUT = 90_000;
 
-/** Wait until a world is generated and the loading overlay (which makes the studio inert) is gone. */
+/**
+ * Wait until the loading overlay (which makes the studio inert) is gone and the world on screen is
+ * finished. The overlay first: while it is up the summary may still describe the world before, and
+ * once it is gone the summary describes the new one, which reports its settlements only when its
+ * transport networks are planned too (staged world reveal, 2026-11-24).
+ */
 export async function waitForWorld(page: Page, timeout = WORLD_READY_TIMEOUT): Promise<void> {
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout });
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
     timeout,
   });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout });
 }
 
 /** Apply changed settings with the Atlas's Regenerate button (changing a setting never rebuilds the world). */

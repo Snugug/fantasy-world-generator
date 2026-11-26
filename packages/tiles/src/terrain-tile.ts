@@ -239,12 +239,22 @@ export function sampleWorldTerrainAt(
   lon: number,
   lat: number,
 ): [number, number, number, number] {
+  return sampleTerrainWith(state, kd, getCachedDelaunayTerrain(state, kd), lon, lat);
+}
+
+/** sampleWorldTerrainAt with the world's terrain cache already in hand (a tile looks it up once, not per sample). */
+function sampleTerrainWith(
+  state: WorldState,
+  kd: KDBush,
+  cache: CachedDelaunayTerrain,
+  lon: number,
+  lat: number,
+): [number, number, number, number] {
   const { meta } = state;
   const dxOut = Math.max(0, meta.bounds.minLon - lon, lon - meta.bounds.maxLon);
   const dyOut = Math.max(0, meta.bounds.minLat - lat, lat - meta.bounds.maxLat);
   const distOut = Math.hypot(dxOut, dyOut);
 
-  const cache = getCachedDelaunayTerrain(state, kd);
   if (distOut >= cache.decayScale * 4.5) {
     return [-2400, 400, 12, 0];
   }
@@ -288,7 +298,6 @@ export function sampleWorldTerrainAt(
       }
     }
 
-    finalElev = surfaceElevationInTriangle(pts, elev, gradLon, gradLat, a, b, c, rawWa, rawWb, rawWc, lon, lat);
     // Inside the map the ground is the smooth one the railway reads too (no triangle facets); beyond
     // its edge the fade to the deep sea starts from that ground at the nearest point of the edge.
     {
@@ -303,7 +312,11 @@ export function sampleWorldTerrainAt(
           if (d < best) (best = d), (near = id);
         }
       } else cache.lastCell = near;
-      if (near < realCellCount) finalElev = smoothGroundElevation(state, cache.ground, near, qLon, qLat);
+      // The triangle's own surface only where no real cell is near (it is not read otherwise).
+      finalElev =
+        near < realCellCount
+          ? smoothGroundElevation(state, cache.ground, near, qLon, qLat)
+          : surfaceElevationInTriangle(pts, elev, gradLon, gradLat, a, b, c, rawWa, rawWb, rawWc, lon, lat);
     }
     const cwa = Math.max(0, rawWa);
     const cwb = Math.max(0, rawWb);
@@ -341,8 +354,14 @@ export function sampleWorldTerrainAt(
 
 export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Float32Array {
   const kd = getCellKdIndex(state);
+  const terrain = getCachedDelaunayTerrain(state, kd);
   const out = new Float32Array(TERRAIN_TILE_SIZE * TERRAIN_TILE_SIZE * 4);
   const scale = 2 ** coord.z;
+  // A sample's longitude depends on its column alone, its latitude on its row alone.
+  const lonOfCol = new Float64Array(TERRAIN_TILE_SIZE);
+  for (let col = 0; col < TERRAIN_TILE_SIZE; col++) {
+    lonOfCol[col] = mercatorNormalizedToLonLat((coord.x + (col - 0.5) / TERRAIN_TILE_INNER) / scale, 0.5)[0];
+  }
 
   // Row/col 1..256 cover [0..1] inside tile at texel centers ((i - 0.5) / 256).
   // Row/col 0 samples (-0.5 / 256) == neighbor tile's col 256 ((255.5 / 256) - 1), guaranteeing exact skirt equality!
@@ -350,11 +369,10 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
     const localV = (row - 0.5) / TERRAIN_TILE_INNER;
     const ny = Math.min(1 - 1e-9, Math.max(1e-9, (coord.y + localV) / scale));
 
+    const lat = mercatorNormalizedToLonLat(0.5, ny)[1];
     for (let col = 0; col < TERRAIN_TILE_SIZE; col++) {
-      const localU = (col - 0.5) / TERRAIN_TILE_INNER;
-      const nx = (coord.x + localU) / scale;
-      const [lon, lat] = mercatorNormalizedToLonLat(nx, ny);
-      const [elev, precip, temp, landMask] = sampleWorldTerrainAt(state, kd, lon, lat);
+      const lon = lonOfCol[col]!;
+      const [elev, precip, temp, landMask] = sampleTerrainWith(state, kd, terrain, lon, lat);
 
       const base = (row * TERRAIN_TILE_SIZE + col) * 4;
       out[base] = elev;

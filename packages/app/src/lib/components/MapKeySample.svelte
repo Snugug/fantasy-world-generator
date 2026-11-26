@@ -1,0 +1,93 @@
+<script lang="ts">
+  import type { LegendSample } from '../map-legend.js';
+
+  let { sample }: { sample: LegendSample } = $props();
+
+  // A 48 by 14 px strip; lines run along y = 7. Each pattern is the map's own (default-shaders.ts)
+  // drawn small: the same order of casing and core, the same rhythm of dashes, ticks and beads.
+  const W = 48;
+  const Y = 7;
+  const SLEEPERS = [4, 12, 20, 28, 36, 44];
+</script>
+
+<svg class="sample" viewBox="0 0 {W} 14" width={W} height="14" aria-hidden="true" focusable="false">
+  {#if sample.kind === 'swatch'}
+    <rect x="18" y="1" width="12" height="12" rx="3" fill={sample.color} stroke="rgba(255,255,255,0.24)" />
+  {:else if sample.kind === 'marker'}
+    {#if sample.shape === 'star'}
+      <path
+        d="M24 1.2l1.72 3.74 4.08.48-3.02 2.8.8 4.03L24 10.24l-3.58 2.01.8-4.03-3.02-2.8 4.08-.48z"
+        fill="currentColor"
+      />
+    {:else if sample.shape === 'ring-dot'}
+      <circle cx="24" cy={Y} r="4.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+      <circle cx="24" cy={Y} r="2" fill="currentColor" />
+    {:else if sample.shape === 'dot'}
+      <circle cx="24" cy={Y} r="3" fill="currentColor" />
+    {:else}
+      <circle cx="24" cy={Y} r="2.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+    {/if}
+  {:else if sample.pattern === 'solid'}
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width={sample.widthPx ?? 2} stroke-linecap="round" />
+  {:else if sample.pattern === 'dashed'}
+    <line
+      x1="1"
+      y1={Y}
+      x2={W - 1}
+      y2={Y}
+      stroke={sample.color}
+      stroke-width={sample.widthPx ?? 2}
+      stroke-dasharray={(sample.dash ?? [6, 4]).join(' ')}
+    />
+  {:else if sample.pattern === 'cased'}
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width={sample.widthPx ?? 5} />
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width={(sample.widthPx ?? 5) * 0.52} />
+  {:else if sample.pattern === 'border'}
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="6" stroke-linecap="round" />
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width="2.2" stroke-linecap="round" />
+  {:else if sample.pattern === 'rail'}
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="6.4" />
+    {#each SLEEPERS as x (x)}
+      <line x1={x} y1="1.6" x2={x} y2="12.4" stroke={sample.accent} stroke-width="3.2" />
+      <line x1={x} y1="2.2" x2={x} y2="11.8" stroke={sample.color} stroke-width="1.9" />
+    {/each}
+    <line x1="1" y1="5.2" x2={W - 1} y2="5.2" stroke={sample.color} stroke-width="1.1" />
+    <line x1="1" y1="8.8" x2={W - 1} y2="8.8" stroke={sample.color} stroke-width="1.1" />
+  {:else if sample.pattern === 'tunnel'}
+    <line x1="5" y1={Y} x2={W - 5} y2={Y} stroke={sample.accent} stroke-width="3.6" stroke-dasharray="5.2 3.8" />
+    <line x1="5" y1={Y} x2={W - 5} y2={Y} stroke={sample.color} stroke-opacity="0.55" stroke-width="2.2" stroke-dasharray="5.2 3.8" />
+    {#each [4, W - 4] as x (x)}
+      <line x1={x} y1="1.4" x2={x} y2="12.6" stroke={sample.accent} stroke-width="3.4" />
+      <line x1={x} y1="2" x2={x} y2="12" stroke={sample.color} stroke-width="2" />
+    {/each}
+  {:else if sample.pattern === 'services'}
+    {#each [[4.6, sample.color], [9.4, sample.accent]] as [y, colour] (y)}
+      <line x1="1" y1={y} x2={W - 1} y2={y} stroke="rgb(250 250 245)" stroke-width="4.2" stroke-linecap="round" />
+      <line x1="1" y1={y} x2={W - 1} y2={y} stroke={colour} stroke-width="3" stroke-linecap="round" />
+    {/each}
+  {:else if sample.pattern === 'airship'}
+    {#each [0, 24] as x0 (x0)}
+      <line x1={x0 + 1.4} y1={Y} x2={x0 + 14.1} y2={Y} stroke={sample.accent} stroke-width="4.6" />
+      <line x1={x0 + 2} y1={Y} x2={x0 + 13.5} y2={Y} stroke={sample.color} stroke-width="2.6" />
+      <path d="M{x0 + 15.2} {Y}l3.8-3.6 3.8 3.6-3.8 3.6z" fill={sample.accent} />
+      <path d="M{x0 + 16.5} {Y}l2.5-2.4 2.5 2.4-2.5 2.4z" fill={sample.color} />
+    {/each}
+  {:else if sample.pattern === 'teleport'}
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-opacity="0.5" stroke-width="1.6" />
+    {#each [2, 22] as x0 (x0)}
+      <line x1={x0 + 1.4} y1={Y} x2={x0 + 11.8} y2={Y} stroke={sample.accent} stroke-width="4.2" />
+      <line x1={x0 + 2} y1={Y} x2={x0 + 11.2} y2={Y} stroke={sample.color} stroke-width="2.4" />
+      <path d="M{x0 + 12.9} {Y}l2.7-3.1 2.7 3.1-2.7 3.1z" fill={sample.accent} />
+      <path d="M{x0 + 13.9} {Y}l1.7-2 1.7 2-1.7 2z" fill={sample.color} />
+    {/each}
+  {/if}
+</svg>
+
+<style>
+  .sample {
+    flex-shrink: 0;
+    display: block;
+    color: var(--text-primary);
+    overflow: visible;
+  }
+</style>

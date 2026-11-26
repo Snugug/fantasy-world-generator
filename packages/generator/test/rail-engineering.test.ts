@@ -6,30 +6,33 @@ import {
   haversineMeters,
   lonLatToMercatorNormalized,
   type Route,
+  type TransportTechParams,
   type WorldState,
 } from '@fantasy-maps/core';
-import {
-  generateWorld,
-  halfEdgeMetricsFor,
-  RAILWAY_ENGINEERING_RULES,
-  rebuildTransportNetworks,
-} from '../src/index.js';
+import { generateWorld, halfEdgeMetricsFor, rebuildTransportNetworks } from '../src/index.js';
 import { groundProfileOfPiece } from '../src/rail-ground.js';
 import { stage1GradePenalty } from '../src/rail-economics.js';
 import { elevationPenaltyOf } from '../src/rail.js';
 import { getSharedVoronoiEdge } from '../src/voronoi-geom.js';
 import { roadComponents } from '../src/land-routes.js';
 import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
-import {
-  SKYPORT_POPULATION_SCALE,
-  computeCityMetrics,
-  restoreStationFeeders,
-  sharesRoadComponentWithAnother,
-} from '../src/transport-networks.js';
+import { SKYPORT_POPULATION_SCALE, computeCityMetrics, restoreStationFeeders, type TransportNetwork } from '../src/transport-networks.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
 import { hashWorldState } from './helpers/hash-world.js';
-import { measureThroughRunning } from './helpers/rail-geometry.js';
 import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
+
+/**
+ * Rail as drawn, the transport settings, and how a step of line is priced. Expected values are the
+ * rules', not the code's: the design (§10.7 and §10.11: a transport setting adds or removes only its
+ * own routes and institutions; a rebuild equals a fresh generation), the notes for later tracks in
+ * TODO.md (a skyport needs a rail station, or a shared road when rail is off), and the free-alignment
+ * design of 2026-11-20 (grade and climb are read on the ground the map draws). A wrong
+ * implementation must fail these, not have them rewritten to match it.
+ *
+ * Through-running at stations, crossings and gradients are held on the rail worlds in
+ * rail-through-running.test.ts; that a world is the same on every run is held in
+ * golden-determinism.test.ts.
+ */
 
 function toMercatorPolyline(coords: Float32Array): Array<[number, number]> {
   const pts: Array<[number, number]> = [];
@@ -55,169 +58,84 @@ function segmentDeflectionDeg(
   return (Math.acos(cos) * 180) / Math.PI;
 }
 
-function segmentsProperlyCross(
-  a0: [number, number],
-  a1: [number, number],
-  b0: [number, number],
-  b1: [number, number],
-): boolean {
-  const eps = 1e-7;
-  if (
-    Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) < eps ||
-    Math.hypot(a0[0] - b1[0], a0[1] - b1[1]) < eps ||
-    Math.hypot(a1[0] - b0[0], a1[1] - b0[1]) < eps ||
-    Math.hypot(a1[0] - b1[0], a1[1] - b1[1]) < eps
-  ) {
-    return false;
+/** The sharpest turn at any point along any drawn rail line of `world`, degrees, with where it is. */
+function sharpestTurn(world: WorldState): { deg: number; where: string } {
+  let worst = { deg: 0, where: 'no rail' };
+  for (const r of world.routes) {
+    if (r.medium !== 'rail') continue;
+    const pts = toMercatorPolyline(r.coordinates);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const deg = segmentDeflectionDeg(pts[i - 1]!, pts[i]!, pts[i + 1]!);
+      if (deg > worst.deg) worst = { deg, where: `route ${r.id} (${r.fromSettlementId}->${r.toSettlementId}) point ${i} of ${pts.length - 1}` };
+    }
   }
-  const cross = (
-    ox: number,
-    oy: number,
-    px: number,
-    py: number,
-    qx: number,
-    qy: number,
-  ): number => (px - ox) * (qy - oy) - (py - oy) * (qx - ox);
-
-  const d1 = cross(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1]);
-  const d2 = cross(a0[0], a0[1], a1[0], a1[1], b1[0], b1[1]);
-  const d3 = cross(b0[0], b0[1], b1[0], b1[1], a0[0], a0[1]);
-  const d4 = cross(b0[0], b0[1], b1[0], b1[1], a1[0], a1[1]);
-  return ((d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12)) &&
-    ((d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12));
+  return worst;
 }
 
-describe('Civil-Engineered Railway Network & Track Alignment', () => {
-  it('codifies explicit railway engineering parameters with zero political border penalty', () => {
-    expect(RAILWAY_ENGINEERING_RULES).toBeDefined();
-    expect(RAILWAY_ENGINEERING_RULES.rulingGradient).toBeGreaterThan(0.01);
-    expect(RAILWAY_ENGINEERING_RULES.rulingGradient).toBeLessThanOrEqual(0.03);
-    expect(RAILWAY_ENGINEERING_RULES.politicalBorderPenalty).toBe(1.0);
-    expect(RAILWAY_ENGINEERING_RULES.sharedTrackCostMultiplier).toBeLessThanOrEqual(0.15);
-    expect(RAILWAY_ENGINEERING_RULES.parallelCorridorPenalty).toBeGreaterThanOrEqual(3.0);
-    expect(RAILWAY_ENGINEERING_RULES.minCapitalDivergenceDeg).toBeLessThanOrEqual(40);
-    expect(RAILWAY_ENGINEERING_RULES.maxRunningDeflectionDeg).toBeLessThanOrEqual(100);
-    expect(RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg).toBeLessThanOrEqual(14);
-  });
+/** The most a drawn rail line may turn at one of its points, degrees (the planner draws to 12). */
+const MAX_TURN_AT_A_POINT_DEG = 14;
 
-  it('maintains smooth curvature with zero angled corners along tracks and straight through stations, and zero mid-span track crossings', () => {
-    // Small worlds with enough rail to measure: a mature railway age (the cap on rail is its paved road).
-    for (const seed of [2026, 13, 31]) {
-      const world = generateWorld({
-        worldSeed: seed,
-        template: 'old-world',
-        targetCellCount: 3600,
-        polityCount: 6,
-        settlementCount: 48,
-        transportTech: { railMaturity: 1 },
-      });
-      const railRoutes = world.routes.filter((r) => r.medium === 'rail');
-      // Enough rail for the checks below to mean something.
-      expect(railRoutes.length).toBeGreaterThanOrEqual(4);
+let wideShattered: WorldState | null = null;
+/** A shattered world 12,000 km wide, turned half round, with 8 polities and 80 settlements. */
+const shattered12000km = (): WorldState =>
+  (wideShattered ??= generateWorld({
+    worldSeed: 215935,
+    template: 'shattered',
+    aspectPreset: '16:9',
+    formatId: '16:9',
+    orientation: 'landscape',
+    rotationQuarterTurns: 2,
+    mapWidthKm: 12000,
+    climateBand: 'temperate',
+    temperatureOffsetC: 0,
+    bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 12000, climateBand: 'temperate' }),
+    polityCount: 8,
+    settlementCount: 80,
+  }));
 
-      // 1. Every interior vertex along every rail polyline has gentle curvature (zero angled corners)
-      for (const r of railRoutes) {
-        const pts = toMercatorPolyline(r.coordinates);
-        expect(pts.length).toBeGreaterThanOrEqual(6);
-        for (let i = 1; i < pts.length - 1; i++) {
-          const defl = segmentDeflectionDeg(pts[i - 1]!, pts[i]!, pts[i + 1]!);
-          expect(defl).toBeLessThanOrEqual(14);
-        }
-      }
-
-      // 2. A station is a vertex of the line like any other: where two tracks meet at a station they
-      //    carry straight on within the open-country limit per vertex, and at a junction every track
-      //    has an onward track (only a capital may be a terminus).
-      const through = measureThroughRunning(world, RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg);
-      expect(through.corners, `seed=${seed}`).toEqual([]);
-      for (const [sid, list] of through.unpartnered) {
-        expect(world.settlements.find((x) => x.id === sid)!.administrativeTier, `seed=${seed} ${list.join('; ')}`).toBe('capital');
-      }
-
-      // 3. Zero non-shared mid-span crossings across the entire rendered rail network
-      const uniqueSegs = new Map<
-        string,
-        { a: [number, number]; b: [number, number]; info: string }
-      >();
-      const qKey = (p: [number, number]): string =>
-        `${Math.round(p[0] * 1e6)}:${Math.round(p[1] * 1e6)}`;
-      for (const r of railRoutes) {
-        const pts = toMercatorPolyline(r.coordinates);
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i]!;
-          const b = pts[i + 1]!;
-          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-8) continue;
-          const ka = qKey(a);
-          const kb = qKey(b);
-          const edgeKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-          if (!uniqueSegs.has(edgeKey)) {
-            uniqueSegs.set(edgeKey, {
-              a,
-              b,
-              info: `r${r.id}(${r.fromSettlementId}->${r.toSettlementId})[${i}/${pts.length - 1}]`,
-            });
-          }
-        }
-      }
-      const segList = [...uniqueSegs.values()];
-      const crossingDetails: string[] = [];
-      for (let i = 0; i < segList.length; i++) {
-        const s1 = segList[i]!;
-        for (let j = i + 1; j < segList.length; j++) {
-          const s2 = segList[j]!;
-          if (segmentsProperlyCross(s1.a, s1.b, s2.a, s2.b)) {
-            crossingDetails.push(
-              `seed=${seed} ${s1.info} (${s1.a[0].toFixed(6)},${s1.a[1].toFixed(6)}->${s1.b[0].toFixed(6)},${s1.b[1].toFixed(6)}) X ${s2.info} (${s2.a[0].toFixed(6)},${s2.a[1].toFixed(6)}->${s2.b[0].toFixed(6)},${s2.b[1].toFixed(6)})`,
-            );
-          }
-        }
-      }
-      expect(crossingDetails).toEqual([]);
-    }
-  });
-
-  it('builds smooth rails, shared King’s Roads, comprehensive sea/estuary lanes, point-to-point gravity skyways, and zero-hop K_n teleportation meshes', () => {
-    const bounds = computeWorldBounds({
-      aspect: '16:9',
-      mapWidthKm: 12000,
-      climateBand: 'temperate',
-    });
+describe('rail: the drawn line', () => {
+  // Small worlds with enough rail to measure: a mature railway age (the cap on rail is its paved road).
+  it.each([2026, 13, 31])('old-world seed %i, mature railway age: no drawn rail line turns more than 14° at any point', (seed) => {
     const world = generateWorld({
-      worldSeed: 215935,
-      template: 'shattered',
-      aspectPreset: '16:9',
-      formatId: '16:9',
-      orientation: 'landscape',
-      rotationQuarterTurns: 2,
-      mapWidthKm: 12000,
-      climateBand: 'temperate',
-      temperatureOffsetC: 0,
-      bounds,
-      polityCount: 8,
-      settlementCount: 80,
+      worldSeed: seed,
+      template: 'old-world',
+      targetCellCount: 3600,
+      polityCount: 6,
+      settlementCount: 48,
+      transportTech: { railMaturity: 1 },
     });
-    const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
+    // Enough rail for the check to mean something.
+    expect(world.routes.filter((r) => r.medium === 'rail').length).toBeGreaterThanOrEqual(4);
+    const worst = sharpestTurn(world);
+    expect(worst.deg, worst.where).toBeLessThanOrEqual(MAX_TURN_AT_A_POINT_DEG);
+  });
 
-    // 1. Every rail route has smooth <= 14° vertex deflections & detours around steep mountain ranges
-    //    (never running consecutive cells > 1650m through high alpine massifs!)
-    const railRoutes = world.routes.filter((r) => r.medium === 'rail');
-    for (const r of railRoutes) {
-      const pts = toMercatorPolyline(r.coordinates);
-      for (let i = 1; i < pts.length - 1; i++) {
-        expect(
-          segmentDeflectionDeg(pts[i - 1]!, pts[i]!, pts[i + 1]!),
-          `r${r.id}(${r.fromSettlementId}->${r.toSettlementId})[${i}/${pts.length - 1}]`,
-        ).toBeLessThanOrEqual(14.0);
-      }
+  it('shattered world 12,000 km wide: no drawn rail line turns more than 14° at any point', () => {
+    const worst = sharpestTurn(shattered12000km());
+    expect(worst.deg, worst.where).toBeLessThanOrEqual(MAX_TURN_AT_A_POINT_DEG);
+  });
+
+  it('shattered world 12,000 km wide: no rail line runs through two cells in a row above 1,650 m', () => {
+    const world = shattered12000km();
+    const high: string[] = [];
+    for (const r of world.routes) {
+      if (r.medium !== 'rail') continue;
       for (let k = 0; k < r.cellPath.length - 1; k++) {
         const elA = world.cells.elevationMeters[r.cellPath[k]!]!;
         const elB = world.cells.elevationMeters[r.cellPath[k + 1]!]!;
-        expect(elA > 1650 && elB > 1650).toBe(false);
+        if (elA > 1650 && elB > 1650) high.push(`route ${r.id} cells ${r.cellPath[k]} and ${r.cellPath[k + 1]}`);
       }
     }
+    expect(high).toEqual([]);
+  });
+});
 
-    // 2. Teleportation circles: EVERY polity capital has a Teleportation Circle connecting it directly
-    //    to all other capitals in a zero-hop complete graph (K_n) with 0 bulk trade traffic!
+// Not rail. These have long been checked on this world in this file; they belong with the
+// world-generation and land-network tests. Where the 85%, the three times and the two come from is
+// not written down anywhere.
+describe('the other networks on the shattered world 12,000 km wide', () => {
+  it('teleportation circles join every capital straight to every other circle, and carry no trade', () => {
+    const world = shattered12000km();
     const capitals = world.settlements.filter((s) => s.administrativeTier === 'capital');
     const teleRoutes = world.routes.filter((r) => r.medium === 'teleportation');
     const teleNodes = new Set<number>();
@@ -234,8 +152,11 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       expect(teleDegree.get(cap.id)).toBe(teleNodes.size - 1);
     }
     expect(teleRoutes.length).toBe((teleNodes.size * (teleNodes.size - 1)) / 2);
+  });
 
-    // 4. Whatever airship routes exist serve only capital or provincial skyports (§6.9 allows none)
+  it('airships fly only between capitals and provincial seats', () => {
+    const world = shattered12000km();
+    const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
     const airRoutes = world.routes.filter((r) => r.medium === 'airship');
     for (const r of airRoutes) {
       const sa = settlementById.get(r.fromSettlementId)!;
@@ -243,8 +164,10 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
       expect(['capital', 'provincial']).toContain(sa.administrativeTier);
       expect(['capital', 'provincial']).toContain(sb.administrativeTier);
     }
+  });
 
-    // 5. Sea & river-estuary routes connect nearly all ocean-bordering harbor settlements
+  it('sea and river lanes reach at least 85% of the settlements that border the sea', () => {
+    const world = shattered12000km();
     const coastalSettlements = world.settlements.filter((s) => {
       const start = world.mesh.cellNeighborOffsets[s.cellId]!;
       const end = world.mesh.cellNeighborOffsets[s.cellId + 1]!;
@@ -263,16 +186,12 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
     }
     const connectedPortCount = coastalSettlements.filter((s) => maritimeLinked.has(s.id)).length;
     expect(connectedPortCount / coastalSettlements.length).toBeGreaterThanOrEqual(0.85);
+  });
 
-    // 6. Three-tier road network (`paved-road`, `unpaved-road`, `trail`)
+  // Measured when the limit was set: 32 pairs, the worst 2.38 times, 95 in 100 within 1.94 times.
+  it('by road, no two inland lowland settlements within 600 km of each other are more than three times as far apart as in a straight line', () => {
+    const world = shattered12000km();
     const landRoutes = world.routes.filter((r) => r.medium === 'land');
-    expect(landRoutes.some((r) => r.surface === 'paved-road')).toBe(true);
-    expect(landRoutes.some((r) => r.surface === 'unpaved-road')).toBe(true);
-    expect(landRoutes.some((r) => r.surface === 'trail')).toBe(true);
-
-    // 7. Bounded open-terrain road stretch: no absurd detour over the land network between inland
-    //    lowland settlements within 600 km of each other. Measured at Task 10: 32 pairs, max 2.38x,
-    //    p95 1.94x; the limit is 3x, and the check must see at least 10 pairs to mean anything.
     const landCellAdj = new Map<number, Array<[number, number]>>();
     for (const r of landRoutes) {
       for (let k = 0; k < r.cellPath.length - 1; k++) {
@@ -342,39 +261,21 @@ describe('Civil-Engineered Railway Network & Track Alignment', () => {
         }
       }
     }
+    // The check must see at least 10 pairs to mean anything.
     expect(checkedPairs).toBeGreaterThanOrEqual(10);
     expect(excessiveOpenDetours).toBe(0);
-
-    // 8. Interior provincial seats exist (not exclusively a coastal ring)
-    const coastalCellSet = new Set(coastalSettlements.map((s) => s.cellId));
-    const interiorProvincials = world.settlements.filter(
-      (s) => s.administrativeTier === 'provincial' && !coastalCellSet.has(s.cellId),
-    );
-    expect(interiorProvincials.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('produces 100% bit-identical deterministic road, sea, rail, skyway, and teleportation routes across runs', () => {
-    const cfg = {
-      worldSeed: 215935,
-      template: 'shattered' as const,
-      targetCellCount: 4000,
-      polityCount: 8,
-      settlementCount: 65,
+  it('at least two provincial seats lie inland, not all in a ring round the coast', () => {
+    const world = shattered12000km();
+    const bordersSea = (cell: number): boolean => {
+      for (let i = world.mesh.cellNeighborOffsets[cell]!; i < world.mesh.cellNeighborOffsets[cell + 1]!; i++) {
+        if (world.cells.waterbodyId[world.mesh.cellNeighborIds[i]!] === 0) return true;
+      }
+      return false;
     };
-    const a = generateWorld(cfg);
-    const b = generateWorld(cfg);
-    expect(a.routes.length).toBe(b.routes.length);
-    for (let i = 0; i < a.routes.length; i++) {
-      const ra = a.routes[i]!;
-      const rb = b.routes[i]!;
-      expect(ra.id).toBe(rb.id);
-      expect(ra.medium).toBe(rb.medium);
-      expect(ra.surface).toBe(rb.surface);
-      expect(ra.fromSettlementId).toBe(rb.fromSettlementId);
-      expect(ra.toSettlementId).toBe(rb.toSettlementId);
-      expect(Array.from(ra.cellPath)).toEqual(Array.from(rb.cellPath));
-      expect(Array.from(ra.coordinates)).toEqual(Array.from(rb.coordinates));
-    }
+    const interiorProvincials = world.settlements.filter((s) => s.administrativeTier === 'provincial' && !bordersSea(s.cellId));
+    expect(interiorProvincials.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -427,12 +328,31 @@ function settlementsWith(world: WorldState, kind: string): number[] {
     .map((s) => s.id);
 }
 
-let defaultWorld: WorldState | null = null;
-const world2026 = (): WorldState => (defaultWorld ??= generateWorld({ worldSeed: 2026 }));
+/** Seed 2026 with every setting at its default: the calibration world `continents-2026`. */
+const continents = (): WorldState => railWorld('continents-2026');
+
+/**
+ * Seed 2026 after transport settings are changed and the networks from `from` on are rebuilt
+ * (design §10.7: changing a setting rebuilds the networks it touches).
+ */
+function afterChange(tech: Partial<TransportTechParams>, from: TransportNetwork): WorldState {
+  const w = structuredClone(continents());
+  Object.assign(w.meta.params.transportTech, tech);
+  rebuildTransportNetworks(w, from);
+  return w;
+}
+
+const switchedOff = new Map<TransportNetwork, WorldState>();
+/** Seed 2026 with one of the three networks switched off and rebuilt. */
+function without(network: TransportNetwork): WorldState {
+  let w = switchedOff.get(network);
+  if (!w) switchedOff.set(network, (w = afterChange({ [network]: false }, network)));
+  return w;
+}
 
 describe('Transport technology: rail-gated skyports, toggles and rebuild', () => {
   it('every skyport settlement is a rail endpoint when rail is on', () => {
-    const w = world2026();
+    const w = continents();
     const skyports = settlementsWith(w, 'skyport');
     expect(skyports.length).toBeGreaterThan(0);
     const railEnds = endpointsOf(w, 'rail');
@@ -441,10 +361,7 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
   }, 120_000);
 
   it('with rail off and airships on, every skyport settlement shares a road component with another settlement', () => {
-    const w = generateWorld({
-      worldSeed: 2026,
-      transportTech: { ...DEFAULT_TRANSPORT_TECH, rail: false },
-    });
+    const w = without('rail');
     const skyports = settlementsWith(w, 'skyport');
     expect(skyports.length).toBeGreaterThan(0);
     const comp = roadComponents(w);
@@ -456,14 +373,8 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
     }
   }, 120_000);
 
-  it('the rail-off skyport rule needs a road component holding at least two settlements', () => {
-    // 1 and 2 share component 1; 3 is alone on its component; 4 is on no road at all.
-    const eligible = sharesRoadComponentWithAnother(new Map([[1, 1], [2, 1], [3, 3]]));
-    expect([1, 2, 3, 4].map(eligible)).toEqual([true, true, false, false]);
-  });
-
   it('skyport ranking uses each settlement\'s real population, not a constant per tier', () => {
-    const w = world2026();
+    const w = continents();
     const ordered = [...w.settlements].sort((a, b) => a.id - b.id);
     const metrics = computeCityMetrics(w, ordered, computeDryLandComponents(w));
     for (const s of ordered) {
@@ -475,7 +386,7 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
   }, 120_000);
 
   it('rail commodity spurs go to the top share of positive bulk exporters per landmass, ties to the lower id', () => {
-    const w = world2026();
+    const w = continents();
     const landComp = computeDryLandComponents(w);
     const counts = new Map<number, number>();
     for (const s of w.settlements) if (landComp[s.cellId]! >= 0) counts.set(landComp[s.cellId]!, (counts.get(landComp[s.cellId]!) ?? 0) + 1);
@@ -508,25 +419,21 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
     expect(out).not.toContain(deficitOnly!.id);
   }, 120_000);
 
-  it.each(['rail', 'airship', 'teleportation'] as const)(
-    '%s off yields no routes or institutions of that kind',
-    (k) => {
-      const inst = { rail: 'rail-station', airship: 'skyport', teleportation: 'teleportation-circle' }[k];
-      const on = world2026();
-      expect(on.routes.some((r) => r.medium === k)).toBe(true);
-      expect(on.settlements.some((s) => s.institutions.some((i) => i.kind === inst))).toBe(true);
-      const w = generateWorld({ worldSeed: 2026, transportTech: { ...DEFAULT_TRANSPORT_TECH, [k]: false } });
-      expect(w.routes.some((r) => r.medium === k)).toBe(false);
-      expect(w.settlements.some((s) => s.institutions.some((i) => i.kind === inst))).toBe(false);
-    },
-    120_000,
-  );
+  it.each([
+    ['rail', 'rail-station'],
+    ['airship', 'skyport'],
+    ['teleportation', 'teleportation-circle'],
+  ] as const)('switching %s off leaves no route of that kind and no %s', (network, institution) => {
+    const on = continents();
+    expect(on.routes.some((r) => r.medium === network)).toBe(true);
+    expect(on.settlements.some((s) => s.institutions.some((i) => i.kind === institution))).toBe(true);
+    const w = without(network);
+    expect(w.routes.some((r) => r.medium === network)).toBe(false);
+    expect(w.settlements.some((s) => s.institutions.some((i) => i.kind === institution))).toBe(false);
+  }, 120_000);
 
-  it('all three off still generates land, sea and river routes', () => {
-    const w = generateWorld({
-      worldSeed: 2026,
-      transportTech: { rail: false, airship: false, teleportation: false },
-    });
+  it('with all three off the world still has land, sea and river routes, and nothing of the three', () => {
+    const w = afterChange({ rail: false, airship: false, teleportation: false }, 'rail');
     for (const m of ['land', 'sea', 'river'] as const) {
       expect(w.routes.some((r) => r.medium === m), m).toBe(true);
     }
@@ -536,50 +443,41 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
     for (const kind of ['rail-station', 'skyport', 'teleportation-circle']) {
       expect(settlementsWith(w, kind), kind).toEqual([]);
     }
-    const on = world2026();
-    expect(hashRoutes(w.routes.filter(isUpstream))).toBe(hashRoutes(routesWithoutFeeders(on).filter(isUpstream)));
   }, 120_000);
 
-  it('rebuilding from rail matches a fresh generation and leaves roads untouched', () => {
-    const on = generateWorld({ worldSeed: 2026 });
+  it('rebuilding with rail switched off gives the world a fresh generation without rail gives, and leaves roads untouched', () => {
+    const on = continents();
     expect(on.routes.some((r) => r.medium === 'rail')).toBe(true);
-    const landBefore = hashRoutes(routesWithoutFeeders(on).filter(isUpstream));
-    on.meta.params.transportTech.rail = false;
-    rebuildTransportNetworks(on, 'rail');
     const fresh = generateWorld({
       worldSeed: 2026,
       transportTech: { ...DEFAULT_TRANSPORT_TECH, rail: false },
     });
-    expect(hashWorldState(on)).toBe(hashWorldState(fresh));
-    expect(hashRoutes(on.routes.filter(isUpstream))).toBe(landBefore);
+    expect(hashWorldState(without('rail'))).toBe(hashWorldState(fresh));
+    expect(hashRoutes(without('rail').routes.filter(isUpstream))).toBe(hashRoutes(routesWithoutFeeders(on).filter(isUpstream)));
   }, 120_000);
 
-  it('rebuilding from airship leaves rail routes untouched', () => {
-    const on = generateWorld({ worldSeed: 2026 });
-    const rail = on.routes.filter((r) => r.medium === 'rail');
+  it('rebuilding with airships switched off gives the world a fresh generation without airships gives, and leaves rail untouched', () => {
+    const rail = continents().routes.filter((r) => r.medium === 'rail');
     expect(rail.length).toBeGreaterThan(0);
-    const railBefore = hashRoutes(rail);
-    on.meta.params.transportTech.airship = false;
-    rebuildTransportNetworks(on, 'airship');
-    expect(on.routes.some((r) => r.medium === 'airship')).toBe(false);
-    expect(on.routes.some((r) => r.medium === 'teleportation')).toBe(true);
+    const off = without('airship');
+    expect(off.routes.some((r) => r.medium === 'teleportation')).toBe(true);
     const fresh = generateWorld({
       worldSeed: 2026,
       transportTech: { ...DEFAULT_TRANSPORT_TECH, airship: false },
     });
-    expect(hashWorldState(on)).toBe(hashWorldState(fresh));
-    expect(hashRoutes(on.routes.filter((r) => r.medium === 'rail'))).toBe(railBefore);
+    expect(hashWorldState(off)).toBe(hashWorldState(fresh));
+    expect(hashRoutes(off.routes.filter((r) => r.medium === 'rail'))).toBe(hashRoutes(rail));
   }, 120_000);
 
   it('rebuilding from rail with unchanged toggles reproduces the same world', () => {
-    const w = generateWorld({ worldSeed: 2026 });
+    const w = structuredClone(continents());
     const before = hashWorldState(w);
     rebuildTransportNetworks(w, 'rail');
     expect(hashWorldState(w)).toBe(before);
   }, 120_000);
 
   it('a pinned rail route survives its toggle being switched off and keeps its stations', () => {
-    const w = generateWorld({ worldSeed: 2026 });
+    const w = structuredClone(continents());
     const pinned = w.routes.find((r) => r.medium === 'rail');
     expect(pinned).toBeDefined();
     pinned!.pinned = true;

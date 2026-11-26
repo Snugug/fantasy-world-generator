@@ -30,6 +30,146 @@ function areMeshNeighborsOrEqual(mesh: WorldState['mesh'], a: number, b: number)
   return false;
 }
 
+/**
+ * A coarse grid over the map saying how far every point of a square is, at least, from the nearest
+ * cell centre that is not ocean (degrees). Lets segmentStaysOcean pass over samples that lie in open
+ * sea without looking each one up.
+ */
+interface OceanClearance {
+  minLon: number;
+  minLat: number;
+  invStepLon: number;
+  invStepLat: number;
+  size: number;
+  /** Per square: every centre that is not ocean is at least this far from any point of the square. */
+  clearDeg: Float32Array;
+  /** Side of a square, degrees (the shorter one). */
+  stepDeg: number;
+  /** The centres that are not ocean, by square: square `b` holds `landCells[landOffsets[b] .. landOffsets[b + 1])`. */
+  landOffsets: Uint32Array;
+  landCells: Uint32Array;
+}
+
+/** Rings of squares searched for the nearest centre that is not ocean before settling for a lower bound. */
+const OCEAN_CLEARANCE_MAX_RINGS = 6;
+
+/**
+ * How far (lon, lat) is, at least, from the nearest cell centre that is not ocean, degrees: exact
+ * where one lies within a few squares, else the distance those squares rule out.
+ */
+function landClearanceAt(state: WorldState, clearance: OceanClearance, lon: number, lat: number): number {
+  const { mesh } = state;
+  const { size, landOffsets, landCells } = clearance;
+  const bx = Math.max(0, Math.min(size - 1, Math.floor((lon - clearance.minLon) * clearance.invStepLon)));
+  const by = Math.max(0, Math.min(size - 1, Math.floor((lat - clearance.minLat) * clearance.invStepLat)));
+  let best = Infinity;
+  for (let ring = 0; ring <= OCEAN_CLEARANCE_MAX_RINGS; ring++) {
+    // Squares `ring` away (in either direction): the frame of the box of that half-width.
+    for (let y = by - ring; y <= by + ring; y++) {
+      if (y < 0 || y >= size) continue;
+      const edgeRow = y === by - ring || y === by + ring;
+      for (let x = bx - ring; x <= bx + ring; x += edgeRow ? 1 : 2 * ring) {
+        if (x >= 0 && x < size) {
+          const b = y * size + x;
+          for (let k = landOffsets[b]!; k < landOffsets[b + 1]!; k++) {
+            const c = landCells[k]!;
+            const dx = mesh.cellLon[c]! - lon;
+            const dy = mesh.cellLat[c]! - lat;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < best) best = d2;
+          }
+        }
+        if (ring === 0) break;
+      }
+    }
+    // Centres in squares not yet searched are more than `ring - 1` squares away (one given up for rounding).
+    const ruledOut = Math.max(0, ring - 1) * clearance.stepDeg;
+    if (best <= ruledOut * ruledOut) return Math.sqrt(best);
+    if (ring === OCEAN_CLEARANCE_MAX_RINGS) return Math.min(Math.sqrt(best), ruledOut);
+  }
+  return 0;
+}
+
+const OCEAN_CLEARANCE_GRID = 256;
+const oceanClearanceCache = new WeakMap<object, OceanClearance>();
+
+function oceanClearanceOf(state: WorldState): OceanClearance {
+  // Kept with the route spatial cache, which is rebuilt whenever the mesh or the water changes.
+  const owner = getRouteSpatialCache(state);
+  const had = oceanClearanceCache.get(owner);
+  if (had) return had;
+  const { mesh } = state;
+  const n = mesh.cellCount;
+  const size = OCEAN_CLEARANCE_GRID;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (let c = 0; c < n; c++) {
+    const x = mesh.cellLon[c]!;
+    const y = mesh.cellLat[c]!;
+    if (x < minLon) minLon = x;
+    if (x > maxLon) maxLon = x;
+    if (y < minLat) minLat = y;
+    if (y > maxLat) maxLat = y;
+  }
+  const stepLon = Math.max(1e-6, maxLon - minLon) / size;
+  const stepLat = Math.max(1e-6, maxLat - minLat) / size;
+  const invStepLon = 1 / stepLon;
+  const invStepLat = 1 / stepLat;
+  // Rings of squares (in either direction) to the nearest square holding a centre that is not ocean.
+  const rings = new Int32Array(size * size).fill(-1);
+  let frontier: number[] = [];
+  const squareOf = new Int32Array(n).fill(-1);
+  const landOffsets = new Uint32Array(size * size + 1);
+  for (let c = 0; c < n; c++) {
+    if (isOceanCell(state, c)) continue;
+    const bx = Math.max(0, Math.min(size - 1, Math.floor((mesh.cellLon[c]! - minLon) * invStepLon)));
+    const by = Math.max(0, Math.min(size - 1, Math.floor((mesh.cellLat[c]! - minLat) * invStepLat)));
+    squareOf[c] = by * size + bx;
+    landOffsets[by * size + bx + 1]!++;
+    if (rings[by * size + bx] !== 0) {
+      rings[by * size + bx] = 0;
+      frontier.push(by * size + bx);
+    }
+  }
+  for (let b = 0; b < size * size; b++) landOffsets[b + 1] = landOffsets[b + 1]! + landOffsets[b]!;
+  const landCells = new Uint32Array(landOffsets[size * size]!);
+  {
+    const cursor = Uint32Array.from(landOffsets);
+    for (let c = 0; c < n; c++) if (squareOf[c]! >= 0) landCells[cursor[squareOf[c]!]!++] = c;
+  }
+  for (let ring = 1; frontier.length > 0; ring++) {
+    const next: number[] = [];
+    for (const b of frontier) {
+      const bx = b % size;
+      const by = (b - bx) / size;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = bx + dx;
+          const y = by + dy;
+          if (x < 0 || y < 0 || x >= size || y >= size) continue;
+          if (rings[y * size + x] !== -1) continue;
+          rings[y * size + x] = ring;
+          next.push(y * size + x);
+        }
+      }
+    }
+    frontier = next;
+  }
+  // A square `r` rings from the nearest such square has at least `r - 1` whole squares between; one
+  // more is given up for rounding at the squares' edges.
+  const clearDeg = new Float32Array(size * size);
+  const step = Math.min(stepLon, stepLat);
+  for (let b = 0; b < clearDeg.length; b++) {
+    const r = rings[b]!;
+    clearDeg[b] = r < 0 ? 1e9 : Math.max(0, r - 2) * step;
+  }
+  const built: OceanClearance = { minLon, minLat, invStepLon, invStepLat, size, clearDeg, stepDeg: step, landOffsets, landCells };
+  oceanClearanceCache.set(owner, built);
+  return built;
+}
+
 function segmentStaysOcean(
   state: WorldState,
   p0: Point2D,
@@ -53,6 +193,9 @@ function segmentStaysOcean(
   const eps = 3.5e-5; // ~3.5m shoreline clearance so Float32/Float64 interpolation never grazes coastal cells
   const span = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.max(48, Math.min(512, Math.ceil(span / 0.00075)));
+  const clearance = oceanClearanceOf(state);
+  const { mesh } = state;
+  const stepDeg = span / steps;
   let hint = hintCell;
   for (let s = 0; s <= steps; s++) {
     const t = s / steps;
@@ -60,6 +203,23 @@ function segmentStaysOcean(
     const lat64 = y0 + (y1 - y0) * t;
     hint = findNearestCell(state.mesh, lon64, lat64, hint);
     if (!isOceanCell(state, hint)) return false;
+    {
+      // Open sea: every centre within `clear` of this sample is ocean, and the sample's own cell
+      // centre is `d` away. A point within `reach` of the sample is nearer to that centre than
+      // `d + reach`, so its nearest centre is within `d + 2·reach` of the sample: ocean, while that
+      // is under `clear`. The checks round this sample, and the samples that close, need no lookup.
+      const bx = Math.max(0, Math.min(clearance.size - 1, Math.floor((lon64 - clearance.minLon) * clearance.invStepLon)));
+      const by = Math.max(0, Math.min(clearance.size - 1, Math.floor((lat64 - clearance.minLat) * clearance.invStepLat)));
+      const d = Math.hypot(mesh.cellLon[hint]! - lon64, mesh.cellLat[hint]! - lat64);
+      // 2e-4 covers the shoreline clearance (eps), Float32 rounding of the sample, and rounding here.
+      let reach = (clearance.clearDeg[by * clearance.size + bx]! - d) / 2 - 2e-4;
+      // Nearer the coast, the same with the distance to the nearest centre that is not ocean itself.
+      if (!(reach > 0)) reach = (landClearanceAt(state, clearance, lon64, lat64) * (1 - 1e-9) - d) / 2 - 2e-4;
+      if (reach > 0) {
+        if (stepDeg > 0) s += Math.floor(reach / stepDeg);
+        continue;
+      }
+    }
     const lon = Math.fround(lon64);
     const lat = Math.fround(lat64);
     if (
@@ -500,7 +660,7 @@ function shortestLandNetworkDistance(
   return Infinity;
 }
 
-export function generateRoutes(state: WorldState): void {
+export function generateRoutes(state: WorldState, opts: { transport?: boolean } = {}): void {
   const { meta, mesh, settlements } = state;
   const routes: Route[] = state.routes.filter((r) => r.pinned);
   let nextRouteId = routes.reduce((m, r) => Math.max(m, r.id), 0) + 1;
@@ -890,8 +1050,9 @@ export function generateRoutes(state: WorldState): void {
   }
   applyWaterLaneTraffic(routes, roadEconomy, land.busiestTonnes);
 
-  // Rail, airships and teleportation follow the roads and the transport-tech toggles (§6.9).
-  generateTransportNetworks(state, routes, 'rail');
+  // Rail, airships and teleportation follow the roads and the transport-tech toggles (§6.9). A caller
+  // may leave them for later (`completeTransportNetworks`), to show the world before rail is planned.
+  if (opts.transport !== false) generateTransportNetworks(state, routes, 'rail');
 
   for (const r of routes) {
     if (r.lengthMeters === undefined) {

@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     resolveInstitutionLabel,
+    resolveSettlementScaleBand,
+    type AdministrativeTier,
     type ArchitecturalStyle,
     type Institution,
     type Route,
@@ -14,9 +16,125 @@
     isOverlayChecked,
   } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import type { HitTestResult } from '@fantasy-maps/tiles';
+  import type { MapA11yFeature } from '../map-a11y/model.js';
+  import { townCharacter, townSummary, townTrade, wealthBucket } from '../town-standing.js';
   import AirshipIcon from './AirshipIcon.svelte';
 
-  let { store }: { store: WorldStudioStore } = $props();
+  // The inspector is a popover the map opens on the place clicked (MapInspector.svelte; owner,
+  // 2026-11-25). `el` is its root, for the map to show, hide and anchor.
+  let {
+    store,
+    hit: shownHit,
+    feature = null,
+    onclose,
+    onkeydown,
+    clearBadge = false,
+    el = $bindable(),
+  }: {
+    store: WorldStudioStore;
+    hit: HitTestResult | null;
+    /** The map item the inspector was opened on from the keyboard, if it was. */
+    feature?: MapA11yFeature | null;
+    onclose: () => void;
+    onkeydown?: (e: KeyboardEvent) => void;
+    /** The place has the keyboard focus badge on it (a ring with a name pill below): open clear of it. */
+    clearBadge?: boolean;
+    el?: HTMLElement;
+  } = $props();
+
+  /**
+   * What the inspector is about, for its header: the map item focused from the keyboard, else the
+   * most particular thing at the place (a landmark, building or ward at street level, a town, a
+   * river or route), else the ground itself.
+   */
+  /** What each tier of town is called, and its sign. The lowest tier is a village (owner, 2026-11-25). */
+  const TIER: Record<AdministrativeTier, { label: string; icon: string }> = {
+    capital: { label: 'Capital', icon: 'castle' },
+    provincial: { label: 'Provincial seat', icon: 'things_to_do' },
+    municipal: { label: 'Municipal seat', icon: 'gate' },
+    none: { label: 'Village', icon: 'camping' },
+  };
+
+  const WARD_ICON = 'holiday_village';
+  const wardOf = (hit: HitTestResult): { id: string; name: string } | null => (hit.ward ? { id: hit.ward.id, name: hit.ward.name } : null);
+
+  /** The five wealth strata, richest first, as the wealth chart names them. */
+  const STRATA = [
+    { id: 'elite', label: 'Elite' },
+    { id: 'affluent', label: 'Well-off' },
+    { id: 'modest', label: 'Modest' },
+    { id: 'poor', label: 'Poor' },
+    { id: 'destitute', label: 'Destitute' },
+  ] as const;
+
+  /** How rich per person every town of this world is, to place the inspected town among them. */
+  const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
+
+  type Subject = {
+    kind: 'realm' | 'settlement' | 'street' | 'line' | 'ground';
+    icon: string;
+    title: string;
+    kicker: string | null;
+    /** The ward it stands in (a landmark or building), or its land use (a ward). */
+    ward: { id: string; name: string } | null;
+    landUse: string | null;
+  };
+  const subject = $derived.by((): Subject => {
+    const hit = shownHit;
+    if (!hit) return { kind: 'ground', icon: 'explore', title: 'Location details', kicker: null, ward: null, landUse: null };
+    if (feature?.kind === 'realm') {
+      return { kind: 'realm', icon: 'flag', title: feature.name, kicker: 'Realm', ward: null, landUse: null };
+    }
+    if (feature?.kind === 'ward') {
+      return { kind: 'street', icon: WARD_ICON, title: feature.name, kicker: 'Ward', ward: null, landUse: feature.landUseLabel };
+    }
+    if (feature?.kind === 'landmark') {
+      return { kind: 'street', icon: 'account_balance', title: feature.name, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
+    }
+    // A town focused from the keyboard is the subject, whatever building stands at its very centre.
+    if (feature?.kind === 'city' && hit.settlement) {
+      const tier = TIER[hit.settlement.administrativeTier];
+      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+    }
+    if (hit.landmark) {
+      return { kind: 'street', icon: 'account_balance', title: hit.landmark.localizedLabel, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
+    }
+    if (hit.building) {
+      return { kind: 'street', icon: 'home', title: formatSlugLabel(hit.building.kind), kicker: 'Building', ward: wardOf(hit), landUse: null };
+    }
+    if (hit.ward) {
+      return { kind: 'street', icon: WARD_ICON, title: hit.ward.name, kicker: 'Ward', ward: null, landUse: formatSlugLabel(hit.ward.landUse) };
+    }
+    if (hit.settlement) {
+      const tier = TIER[hit.settlement.administrativeTier];
+      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+    }
+    if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
+    if (hit.route && isRouteOverlayActive(hit.route)) {
+      const rt = formatRouteSummary(hit.route);
+      return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
+    }
+    return { kind: 'ground', icon: 'landscape', title: formatSlugLabel(hit.biome), kicker: 'Open ground', ward: null, landUse: null };
+  });
+
+  // A new thing inspected is read from its top.
+  let bodyEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    void subject.title;
+    if (bodyEl) bodyEl.scrollTop = 0;
+  });
+
+  /** What the map knows of the realm inspected: how many settlements, how many people, its capital. */
+  const realm = $derived.by(() => {
+    if (feature?.kind !== 'realm' || !store.summary) return null;
+    const towns = store.summary.settlements.filter((t) => t.polityId === feature.polityId);
+    return {
+      settlements: towns.length,
+      population: towns.reduce((sum, t) => sum + t.population, 0),
+      capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
+    };
+  });
 
   const FEATURED_INSTITUTION_KINDS = new Set<string>([
     'palace',
@@ -114,13 +232,196 @@
 </script>
 
 <aside
+  bind:this={el}
+  popover="manual"
   data-testid="feature-inspector"
-  aria-label="Hovered Location Telemetry"
-  class="studio-panel studio-scroller inspector-card"
+  aria-labelledby="inspector-title"
+  class="studio-panel inspector-card"
+  class:clear-badge={clearBadge}
+  {onkeydown}
 >
-  <h2 class="visually-hidden">Hovered Location Telemetry</h2>
-  {#if store.hoveredHit}
-    {@const hit = store.hoveredHit}
+  <!-- The header stays put: what is inspected, and the close button. The body scrolls under it. -->
+  <header class="inspector-head">
+    <span class="material-symbols-outlined head-icon" title={subject.kicker} aria-hidden="true" data-testid="inspector-kind" data-kind={subject.kicker}>{subject.icon}</span>
+    <h2 class="head-title" id="inspector-title">
+      <span data-testid="inspector-title">{subject.title}</span>{#if subject.kicker}<span class="visually-hidden">, {subject.kicker}</span>{/if}
+    </h2>
+  </header>
+  <!-- The body takes focus (it scrolls from the keyboard). -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div bind:this={bodyEl} class="inspector-body studio-scroller" data-testid="inspector-body" role="region" aria-labelledby="inspector-title" tabindex="0">
+  {#if shownHit}
+    {@const hit = shownHit}
+    {@const showRiver = Boolean(hit.river)}
+    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
+    <!-- First the thing inspected, then the ground it stands on. -->
+    {#if subject.kind === 'realm' && realm}
+      <div class="fact-row tabular" data-testid="inspector-realm">
+        {#if realm.capital}
+          <abbr class="metric-chip" title="Capital">
+            <span class="material-symbols-outlined" aria-hidden="true">castle</span>
+            <span><span class="visually-hidden">Capital: </span>{realm.capital}</span>
+          </abbr>
+        {/if}
+        <abbr class="metric-chip" title="Settlements">
+          <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
+          <span>{realm.settlements.toLocaleString('en-US')}<span class="visually-hidden"> settlements</span></span>
+        </abbr>
+        <abbr class="metric-chip" title="Population">
+          <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+          <span>{realm.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
+        </abbr>
+      </div>
+    {/if}
+    {#if hit.settlement && (subject.ward || subject.landUse)}
+      {@const townId = hit.settlement.id}
+      <div class="fact-row" data-testid="inspector-street-focus">
+        {#if subject.ward}
+          {@const ward = subject.ward}
+          <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
+            <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
+            <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
+          </button>
+        {/if}
+        {#if subject.landUse}
+          <abbr class="metric-chip" title="Land use">
+            <span class="material-symbols-outlined" aria-hidden="true">category</span>
+            <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
+          </abbr>
+        {/if}
+      </div>
+    {/if}
+
+    {#if hit.settlement}
+      {@const s = hit.settlement}
+      {@const settlementPolity =
+        hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
+      {@const settlementCulture =
+        hit.culture ?? store.summary?.cultures?.find((c) => c.id === s.cultureId) ?? null}
+      {@const archStyle: ArchitecturalStyle =
+        settlementCulture?.architecturalStyle ?? 'medieval-european'}
+      {@const topInstitutions = prioritizeInstitutions(s.institutions)}
+      {@const tier = TIER[s.administrativeTier]}
+      {@const bucket = wealthBucket(s.economy.prosperity, worldProsperity)}
+      {@const trade = townTrade(s.economy.surplusDeficit)}
+      {@const character = townCharacter(s.economy.sectors, resolveSettlementScaleBand(s.population, s.administrativeTier))}
+      {@const maxShare = Math.max(0.01, ...STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
+      <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
+        {#if subject.kind !== 'settlement'}
+          <div class="settlement-header">
+            <div class="settlement-title-group">
+              <span class="material-symbols-outlined city-icon" title={tier.label} aria-hidden="true">{tier.icon}</span>
+              <span class="settlement-name">{s.name}<span class="visually-hidden">, {tier.label}</span></span>
+            </div>
+          </div>
+        {/if}
+        <div class="fact-row tabular">
+          <abbr class="metric-chip" title="Population">
+            <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+            <span>{s.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
+          </abbr>
+        </div>
+
+        <div class="fact-row" data-testid="settlement-culture-style">
+          {#if settlementCulture}
+            <abbr class="metric-chip" title="Culture">
+              <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
+              <span><span class="visually-hidden">Culture: </span>{settlementCulture.name}</span>
+            </abbr>
+          {/if}
+          <abbr class="metric-chip" title="Building style">
+            <span class="material-symbols-outlined" aria-hidden="true">architecture</span>
+            <span><span class="visually-hidden">Building style: </span>{formatSlugLabel(archStyle)}</span>
+          </abbr>
+        </div>
+
+        {#if settlementPolity && !hit.polity}
+          <div class="settlement-polity">
+            Realm: <span class="polity-name">{settlementPolity.name}</span>
+          </div>
+        {/if}
+
+
+        <section class="figure-block" data-testid="inspector-wealth" aria-labelledby="inspector-wealth-label">
+          <h3 class="figure-title" id="inspector-wealth-label" title="How rich the town is per person, against the other towns of this world">
+            <span data-testid="inspector-character">{townSummary(bucket, character)}</span>
+          </h3>
+          <ol class="strata">
+            {#each STRATA as stratum (stratum.id)}
+              {@const share = s.economy.wealthShares[stratum.id] ?? 0}
+              <li>
+                <span class="stratum-plot">
+                  <span class="stratum-share">{Math.round(share * 100)}%</span>
+                  <span class="stratum-bar ws-{stratum.id}" style:height="{Math.max(0.125, (share / maxShare) * 4).toFixed(3)}rem"></span>
+                </span>
+                <span class="stratum-label">{stratum.label}</span>
+              </li>
+            {/each}
+          </ol>
+          {#if trade.sells.length > 0 || trade.buys.length > 0}
+            <dl class="trade-lines" data-testid="inspector-trade">
+              {#if trade.sells.length > 0}
+                <div><dt>Sells</dt><dd>{trade.sells.map(formatSlugLabel).join(', ')}</dd></div>
+              {/if}
+              {#if trade.buys.length > 0}
+                <div><dt>Buys</dt><dd>{trade.buys.map(formatSlugLabel).join(', ')}</dd></div>
+              {/if}
+            </dl>
+          {/if}
+        </section>
+
+        <div class="form-line" data-testid="settlement-physical-form">
+          {formatPhysicalForm(s)}
+        </div>
+
+        {#if s.wards.length > 0}
+          <div class="compact-group">
+            <span class="group-label" id="inspector-wards-label" title="Wards">
+              <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
+              <span class="visually-hidden">Wards</span>
+            </span>
+            <ul class="item-chips" aria-labelledby="inspector-wards-label" data-testid="inspector-wards">
+              {#each s.wards as w (w.id)}
+                <li>
+                  <button
+                    type="button"
+                    class="item-chip"
+                    title={formatSlugLabel(w.landUse)}
+                    onclick={() => store.goToCityItem(s.id, { kind: 'ward', wardId: w.id })}
+                  >
+                    {w.name}<span class="visually-hidden">, {formatSlugLabel(w.landUse)}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+
+        {#if topInstitutions.length > 0}
+          <div class="compact-group">
+            <span class="group-label" id="inspector-institutions-label" title="Institutions">
+              <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
+              <span class="visually-hidden">Institutions</span>
+            </span>
+            <ul class="item-chips" aria-labelledby="inspector-institutions-label" data-testid="inspector-institutions">
+              {#each topInstitutions as inst (inst.id)}
+                <li>
+                  <button
+                    type="button"
+                    class="item-chip"
+                    onclick={() => store.goToCityItem(s.id, { kind: 'landmark', institutionId: inst.id, wardId: inst.anchoredWardId })}
+                  >
+                    {resolveInstitutionLabel(inst.kind, archStyle, inst.scale)}{inst.tag ? ` (${inst.tag})` : ''}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    <section class="ground" aria-label="The ground here">
     <div class="context-line">
       <span data-testid="inspector-biome" class="biome-tag">{formatSlugLabel(hit.biome)}</span>
       {#if hit.polity}
@@ -171,8 +472,6 @@
       </abbr>
     </div>
 
-    {@const showRiver = Boolean(hit.river)}
-    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
     <div class="linear-features-slot" data-testid="inspector-linear-slot">
       {#if showRiver || showRoute}
         {#if showRiver && hit.river}
@@ -199,141 +498,167 @@
         </span>
       {/if}
     </div>
-
-    {#if hit.settlement}
-      {@const s = hit.settlement}
-      {@const settlementPolity =
-        hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
-      {@const settlementCulture =
-        hit.culture ?? store.summary?.cultures?.find((c) => c.id === s.cultureId) ?? null}
-      {@const archStyle: ArchitecturalStyle =
-        settlementCulture?.architecturalStyle ?? 'medieval-european'}
-      {@const topInstitutions = prioritizeInstitutions(s.institutions)}
-      <div class="settlement-card tabular" data-testid="inspector-settlement">
-        <div class="settlement-header">
-          <div class="settlement-title-group">
-            <span class="material-symbols-outlined city-icon" aria-hidden="true">
-              location_city
-            </span>
-            <span class="settlement-name">{s.name}</span>
-            <span class="tier-pill">{formatSlugLabel(s.administrativeTier)}</span>
-          </div>
-          <span class="pop-label">{s.population.toLocaleString('en-US')} pop.</span>
-        </div>
-
-        <div class="culture-style-line" data-testid="settlement-culture-style">
-          {settlementCulture ? `${settlementCulture.name} · ` : ''}{formatSlugLabel(archStyle)}
-        </div>
-
-        {#if settlementPolity && !hit.polity}
-          <div class="settlement-polity">
-            Realm: <span class="polity-name">{settlementPolity.name}</span>
-          </div>
-        {/if}
-
-        {#if hit.landmark || hit.building || hit.ward}
-          <div class="street-focus" data-testid="inspector-street-focus">
-            {#if hit.landmark}
-              <span class="focus-item focus-landmark" data-testid="inspector-landmark">
-                {hit.landmark.localizedLabel}
-              </span>
-            {:else if hit.building}
-              <span class="focus-item focus-building" data-testid="inspector-building">
-                {formatSlugLabel(hit.building.kind)}
-              </span>
-            {/if}
-            {#if hit.ward}
-              <span class="focus-item focus-ward" data-testid="inspector-ward">
-                {hit.ward.name} ({formatSlugLabel(hit.ward.landUse)})
-              </span>
-            {/if}
-          </div>
-        {/if}
-
-        <div class="form-line" data-testid="settlement-physical-form">
-          {formatPhysicalForm(s)}
-        </div>
-
-        <div class="wealth-row">
-          <div class="wealth-bar" title="Wealth strata: Elite / Affluent / Modest / Poor / Destitute">
-            <span
-              class="ws-elite"
-              style:width="{(s.economy.wealthShares.elite ?? 0) * 100}%"
-            ></span>
-            <span
-              class="ws-affluent"
-              style:width="{(s.economy.wealthShares.affluent ?? 0) * 100}%"
-            ></span>
-            <span
-              class="ws-modest"
-              style:width="{(s.economy.wealthShares.modest ?? 0) * 100}%"
-            ></span>
-            <span
-              class="ws-poor"
-              style:width="{(s.economy.wealthShares.poor ?? 0) * 100}%"
-            ></span>
-            <span
-              class="ws-destitute"
-              style:width="{(s.economy.wealthShares.destitute ?? 0) * 100}%"
-            ></span>
-          </div>
-          <span class="prosperity-text">
-            Prosperity {(s.economy.prosperity * 100).toFixed(0)}%
-          </span>
-        </div>
-
-        {#if s.wards.length > 0}
-          <div class="compact-group">
-            <span class="group-label">Wards ({s.wards.length}):</span>
-            <span class="group-items">
-              {s.wards
-                .slice(0, 4)
-                .map((w) => `${w.name} (${formatSlugLabel(w.landUse)})`)
-                .join(' · ')}{s.wards.length > 4 ? ` · +${s.wards.length - 4} more` : ''}
-            </span>
-          </div>
-        {/if}
-
-        {#if topInstitutions.length > 0}
-          <div class="compact-group">
-            <span class="group-label">Institutions ({s.institutions.length}):</span>
-            <div class="inst-chips">
-              {#each topInstitutions.slice(0, 6) as inst (inst.id)}
-                <span class="inst-chip">
-                  {resolveInstitutionLabel(inst.kind, archStyle, inst.scale)}{inst.tag
-                    ? ` (${inst.tag})`
-                    : ''}
-                </span>
-              {/each}
-              {#if topInstitutions.length > 6}
-                <span class="inst-chip more-chip">+{topInstitutions.length - 6}</span>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      </div>
-    {/if}
-  {:else}
-    <div class="loading-telemetry">Charting regional telemetry…</div>
+    </section>
   {/if}
+  </div>
+  <!-- Last in the tab order (after the body and its buttons), drawn in the header's corner. -->
+  <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
+    <span class="material-symbols-outlined" aria-hidden="true">close</span>
+  </button>
 </aside>
 
 <style>
+  /* A popover in the top layer, tethered to the place inspected (the map's `--map-inspected` anchor).
+     The card itself does not scroll: the close button stays put while the body scrolls under it. */
   .inspector-card {
-    width: 100%;
-    max-height: 17.5rem;
+    width: 22.5rem;
+    max-width: calc(100% - 1.5rem);
+    max-height: min(17.5rem, calc(100% - 1.5rem));
+    padding: 0;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    position-anchor: --map-inspected;
+    /* Hidden while the place it describes is off the map's edge. */
+    position-visibility: anchor-visible;
+  }
+
+  .inspector-card:popover-open {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Tethered only where the browser can: elsewhere the popover keeps its default place, centred. */
+  @supports (position-area: block-end) {
+    .inspector-card {
+      inset: auto;
+      margin: 1rem;
+      position-area: block-end;
+      position-try-fallbacks: flip-block, inline-end, inline-start;
+    }
+
+    /* The focus ring or frame reaches about 1.25rem below the place (MapA11yContent.svelte). */
+    .inspector-card.clear-badge {
+      margin: 1.75rem;
+    }
+  }
+
+  .inspector-body {
+    min-height: 0;
     overflow-y: auto;
     scrollbar-gutter: stable;
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
-    font-size: 0.75rem;
-    line-height: 1.35;
-    pointer-events: auto;
   }
 
-  .inspector-card > * {
+  /* Focus in the scrolling body is shown round the whole card, whose outline follows its corners. */
+  .inspector-body:focus-visible {
+    outline: none;
+  }
+
+  .inspector-card:has(.inspector-body:focus-visible) {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: 0;
+  }
+
+  .inspector-body > * {
     flex-shrink: 0;
+  }
+
+  .inspector-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 2.75rem 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .head-icon {
+    flex-shrink: 0;
+    color: var(--accent-brass);
+  }
+
+  .head-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .inspector-head .tier-pill {
+    flex-shrink: 0;
+  }
+
+  .close-btn {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    padding: 0.25rem;
+    display: inline-flex;
+    background: transparent;
+    border: 0;
+    border-radius: 0.5rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .fact-list {
+    margin: 0;
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .fact-list > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .fact-list dt {
+    color: var(--text-secondary);
+  }
+
+  .fact-list dd {
+    margin: 0;
+    color: var(--text-primary);
+  }
+
+  .subject-detail {
+    margin: 0 0 0.5rem;
+    color: var(--text-secondary);
+  }
+
+  /* The ground the thing stands on comes after the thing itself. */
+  .ground {
+    margin-top: 0.75rem;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 0.75rem;
+  }
+
+  .ground:first-child {
+    margin-top: 0;
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .settlement-card.leads {
+    margin-top: 0;
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .close-btn:hover {
+    color: var(--accent-brass);
   }
 
   .context-line {
@@ -567,20 +892,84 @@
     color: var(--text-muted);
   }
 
-  .wealth-row {
+  .figure-block {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .figure-title {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .trade-lines {
+    margin: 0.25rem 0 0;
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .trade-lines > div {
     display: flex;
-    align-items: center;
     gap: 0.5rem;
   }
 
-  .wealth-bar {
-    flex: 1;
-    height: 0.5rem;
-    border-radius: 99rem;
-    overflow: hidden;
+  .trade-lines dt {
+    flex: 0 0 2.5rem;
+    color: var(--text-secondary);
+  }
+
+  .trade-lines dd {
+    margin: 0;
+    color: var(--text-primary);
+  }
+
+  /* Five columns, richest first: the share above, a bar as tall as the share, the stratum's name below. */
+  .strata {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.25rem;
+  }
+
+  .strata li {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  /* The plot: 4rem tall for the tallest bar, with room above it for its value, standing on a baseline. */
+  .stratum-plot {
+    width: 100%;
+    height: 5.25rem;
+    padding: 0 0.25rem;
     display: flex;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-subtle);
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--text-secondary);
+  }
+
+  .stratum-share {
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+  }
+
+  .stratum-bar {
+    width: 100%;
+    max-height: 4rem;
+    flex: 0 0 auto;
+    border-radius: 2px 2px 0 0;
+  }
+
+  .stratum-label {
+    color: var(--text-secondary);
+    white-space: nowrap;
   }
 
   .ws-elite {
@@ -599,44 +988,67 @@
     background: #594b47;
   }
 
-  .prosperity-text {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    white-space: nowrap;
+  .item-chip.with-sign {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .item-chip.with-sign .material-symbols-outlined {
+    color: var(--accent-brass);
   }
 
   .compact-group {
     font-size: 0.75rem;
     color: var(--text-secondary);
     display: grid;
-    gap: 0.25rem;
+    grid-template-columns: auto 1fr;
+    align-items: start;
+    gap: 0.5rem;
   }
 
   .group-label {
-    font-weight: 400;
-    color: var(--text-primary);
+    padding-top: 0.25rem;
+    color: var(--accent-brass);
   }
 
-  .group-items {
-    line-height: 1.3;
+  .fact-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
   }
 
-  .inst-chips {
+  .item-chips {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
   }
 
-  .inst-chip {
+  .item-chip {
     background: var(--panel-elevated);
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 4px;
     padding: 0.25rem 0.5rem;
+    font: inherit;
     font-size: 0.75rem;
+    text-align: start;
+    cursor: pointer;
   }
 
-  .more-chip {
+  .item-chip:hover {
+    border-color: var(--accent-brass);
+  }
+
+  .item-chip:focus-visible {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: 1px;
+  }
+
+  .chip-note {
     color: var(--text-secondary);
   }
 

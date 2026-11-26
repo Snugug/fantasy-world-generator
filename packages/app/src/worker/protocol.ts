@@ -16,6 +16,8 @@ import type { CompiledTilePayload, HitTestResult, SdfGlyphAtlas } from '@fantasy
 
 export type LoadStage =
   | GenerationStage
+  /** Rail, airships and teleportation, planned after the map is first shown (see `generated.complete`). */
+  | 'transport-networks'
   | 'remap'
   | 'climate'
   | 'tile-pipeline'
@@ -30,6 +32,11 @@ export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' |
  */
 interface DeferBuild {
   deferBuild?: true;
+  /**
+   * The recipe of the world this request ends with (`recipeCacheKey`): once that world is finished
+   * the worker keeps it under this key, for `restore`. Unset: the world is not kept.
+   */
+  cacheKey?: string;
 }
 
 export type WorkerRequest =
@@ -47,6 +54,8 @@ export type WorkerRequest =
       temperatureOffsetC: number;
     } & DeferBuild)
   | ({ type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 } & DeferBuild)
+  /** Open the finished world kept under `cacheKey`: replies `generated`, or `cacheMiss` when it is not kept. */
+  | { type: 'restore'; requestId: number; cacheKey: string }
   | { type: 'requestTile'; requestId: number; epoch: number; coord: TileCoord }
   | { type: 'cancelBelowZoom'; minEpoch: number }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
@@ -64,6 +73,8 @@ export interface CityA11yWard {
   landUse: WardLandUse;
   lon: number;
   lat: number;
+  /** The ward's boundary as drawn on the map: lon, lat pairs round the ring. */
+  outline: number[];
 }
 
 export interface CityA11yLandmark {
@@ -87,7 +98,16 @@ export interface WorldSummary {
 }
 
 export type WorkerResponse =
-  | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode }
+  /**
+   * A world is built for display. `complete: false`: it is shown before its rail, airships and
+   * teleportation are planned, and a second `generated` for the same request follows with the
+   * finished world (`complete: true`).
+   */
+  | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode; complete: boolean }
+  /** No world is kept under a `restore` request's key: it must be built. */
+  | { type: 'cacheMiss'; requestId: number }
+  /** The world asked for was kept from before and is being opened, not made. */
+  | { type: 'madeBefore'; requestId: number }
   /** A `deferBuild` step was applied; its world is not built for display. */
   | { type: 'replayed'; requestId: number; mode: WorkerGenerationMode }
   | { type: 'tile'; requestId: number; epoch: number; payload: CompiledTilePayload }

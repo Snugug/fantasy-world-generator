@@ -19,6 +19,10 @@
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import MapA11yContent from './MapA11yContent.svelte';
   import MapLocationFinder from './MapLocationFinder.svelte';
+  import MapInspector from './MapInspector.svelte';
+  import { townAtClick } from '../inspect-target.js';
+  import { mapLabelBox } from '../map-label-box.js';
+  import { isOverlayChecked } from '../studioHelpers.js';
 
   type FallbackComponent = typeof import('./MapA11yFallbackOverlay.svelte').default;
 
@@ -73,6 +77,23 @@
   const cameraKey = $derived(
     `${store.centerLon.toFixed(5)}|${store.centerLat.toFixed(5)}|${store.zoom.toFixed(4)}|${store.viewportWidth}|${store.viewportHeight}`,
   );
+
+  /**
+   * The frame round the focused realm, ward or landmark: the size of its name as the map draws it,
+   * and whether the map is drawing that name now (its labels switched on, at a zoom that shows them).
+   * Where it is not, the frame carries the name itself.
+   */
+  const focusFrame = $derived.by((): { width: number; height: number; labelDrawn: boolean } | null => {
+    const f = store.focusedFeature;
+    const atlas = store.summary?.glyphAtlas;
+    if (!f || f.kind === 'city' || !atlas) return null;
+    const zoom = store.zoom;
+    const labelDrawn =
+      f.kind === 'realm'
+        ? isOverlayChecked(store.activeStyle, 'country-labels') && zoom < 15
+        : isOverlayChecked(store.activeStyle, 'city-labels') && zoom >= (f.kind === 'ward' ? 14.3 : 15.3);
+    return { ...mapLabelBox(f.name, f.kind, zoom, atlas), labelDrawn };
+  });
 
   function projectFeature(lon: number, lat: number): [number, number] | null {
     const r = store.getRenderer();
@@ -501,6 +522,30 @@
   function onFeatureKeyDown(e: KeyboardEvent, feature: MapA11yFeature) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const layer = activeLayer ?? getLayerForFeature(feature);
+    // With the inspector open on this feature: Escape closes it and nothing else (focus and layer
+    // stay), and Tab moves into it (owner, 2026-11-25: the popup must be reachable and closable
+    // without losing the place on the map).
+    if (store.inspected && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      store.closeInspector();
+      return;
+    }
+    // Space shows the item's details, or hides them if they are showing (owner, 2026-11-25: a
+    // closed popup needs a way back; letters are taken by jump-to-name).
+    if (e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (store.inspected) store.closeInspector();
+      else store.inspectPlace(feature.lon, feature.lat, feature);
+      return;
+    }
+    if (store.inspected && e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      inspector?.enter(e.currentTarget as HTMLElement);
+      return;
+    }
     const siblings = getLayerFeatures(a11yGroups, layer);
     if (siblings.length === 0) return;
     const idx = siblings.findIndex((f) => f.id === feature.id);
@@ -559,11 +604,27 @@
     }
   }
 
+  let inspector: MapInspector | undefined = $state();
+
+  /** Focus comes back from the inspector to the map feature it left, without moving the map or reopening the inspector. */
+  function restoreFocusFromInspector(from: HTMLElement | null) {
+    const id = from?.dataset.mapFeatureId;
+    if (from?.isConnected && id) {
+      store.suppressNextFocusCenterId = id;
+      from.focus({ preventScroll: true });
+      return;
+    }
+    canvasEl?.focus({ preventScroll: true });
+  }
+
   function onShellFocusOut(e: FocusEvent) {
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('[data-testid="map-location-finder"]')) {
       return;
     }
+    // Focus moving on to something else in the map (into the inspector, or within it) has not left it.
+    const next = e.relatedTarget as Node | null;
+    if (next && shellEl?.contains(next)) return;
     queueMicrotask(() => {
       if (finderOpen) return;
       const active = document.activeElement;
@@ -856,6 +917,11 @@
         break;
       }
       case 'Escape': {
+        if (store.inspected) {
+          e.preventDefault();
+          store.closeInspector();
+          break;
+        }
         if (target === canvasEl) {
           const res = store.stepBackFromMapView();
           if (res) {
@@ -999,7 +1065,17 @@
           if (e.target === canvasEl) {
             activeLayer = null;
             store.clearFocusedFeature();
-            store.centerAndBookmarkAt(lon, lat);
+            // A click on a town's name or marker is a click on the town.
+            const sx = e.clientX - rect.left;
+            const sy = e.clientY - rect.top;
+            const towns = (store.summary?.settlements ?? []).map((s) => {
+              const [x, y] = r.camera.lonLatToScreen(s.lon, s.lat);
+              return { id: s.id, name: s.name, tier: s.administrativeTier, x, y, lon: s.lon, lat: s.lat };
+            });
+            const town = townAtClick(sx, sy, r.camera.zoom, towns);
+            const [toLon, toLat] = town ? [town.lon, town.lat] : [lon, lat];
+            store.centerAndBookmarkAt(toLon, toLat);
+            store.inspectPlace(toLon, toLat);
           }
         } else {
           store.cursorLon = lon;
@@ -1083,6 +1159,7 @@
       <MapA11yContent
         groups={a11yGroups}
         focusedFeature={store.focusedFeature}
+        {focusFrame}
         htmlInCanvas={true}
         {onFocusFeature}
         {onActivateFeature}
@@ -1098,6 +1175,7 @@
       groups={a11yGroups}
       {featureById}
       focusedFeature={store.focusedFeature}
+      {focusFrame}
       {focusedScreenPos}
       {projectFeature}
       viewportWidth={store.viewportWidth}
@@ -1110,6 +1188,8 @@
     />
   {/if}
 
+  <MapInspector bind:this={inspector} {store} {cameraKey} restoreFocus={restoreFocusFromInspector} />
+
   <MapLocationFinder
     open={finderOpen}
     groups={a11yGroups}
@@ -1121,7 +1201,7 @@
   />
 
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, arrow keys move between items, Enter goes deeper, Escape steps back out, and Tab leaves the map.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, arrow keys move between items, Enter goes deeper, Escape steps back out, and Tab leaves the map. On an item, Space shows or hides its details popup. While the popup is open, Tab moves into it, Shift+Tab or Escape comes back to the item, and Escape on the item closes the popup.
   </p>
   <div
     class="visually-hidden map-live-region"

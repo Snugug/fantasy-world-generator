@@ -34,6 +34,7 @@ import type {
 } from '../worker/protocol.js';
 import {
   applyProgress,
+  markMadeBefore,
   cellBucket,
   failProgress,
   recordTimings,
@@ -45,9 +46,12 @@ import {
 import { markLoad, measureLoad } from './perf-marks.js';
 import {
   STREET_A11Y_MIN_ZOOM,
+  cityItemFeature,
+  type CityItemRef,
   type CityA11yCacheEntry,
   type MapA11yFeature,
 } from './map-a11y/model.js';
+import { generatedAction, incompleteAfter, mustHoldRequest } from './staged-world.js';
 import { WorkerHost } from './worker-host.js';
 import {
   applyOverlayVisibility,
@@ -83,6 +87,7 @@ import {
   builtSettingsOf,
   generateRequestFor,
   pendingRequestFor,
+  recipeCacheKey,
   recordPipelineRequest,
   retryRequest,
   type PipelineRequestBody,
@@ -109,6 +114,17 @@ export class WorldStudioStore {
 
   isGenerating = $state(false);
   errorMessage = $state<string | null>(null);
+  /**
+   * The request whose world is shown but whose rail, airships and teleportation are still being
+   * planned (see lib/staged-world.ts), or null. The finished world follows in a second reply.
+   */
+  incompleteRequestId = $state<number | null>(null);
+  /** False while the world shown still lacks its rail, airships and teleportation. */
+  worldComplete = $derived(this.incompleteRequestId === null);
+  /** True while a world is being generated or finished: requests that change the world wait. */
+  worldBusy = $derived(this.isGenerating || this.incompleteRequestId !== null);
+  /** A world-changing request made while the world was unfinished; sent when it is finished. */
+  private heldPipelineRequest: { req: PipelineRequestBody; record: boolean } | null = null;
 
   /** Loading progress of the latest pipeline request; null when nothing is loading. */
   progress = $state.raw<ProgressState | null>(null);
@@ -141,6 +157,12 @@ export class WorldStudioStore {
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
   hoveredHit = $state<HitTestResult | null>(null);
+  /**
+   * The place the inspector shows: where the map was last clicked (or the town whose name or marker
+   * was clicked), or the feature last focused from the keyboard. Null while the inspector is closed.
+   */
+  inspected = $state.raw<{ lon: number; lat: number; hit: HitTestResult; feature: MapA11yFeature | null } | null>(null);
+  private inspectRequest: { requestId: number; lon: number; lat: number; feature: MapA11yFeature | null } | null = null;
   focusedFeature = $state.raw<MapA11yFeature | null>(null);
   liveAnnouncement = $state('');
   cityA11yVersion = $state(0);
@@ -345,15 +367,38 @@ export class WorldStudioStore {
       this.generate();
       return;
     }
+    // The worker keeps finished worlds: the saved one is opened if it is there (`generated`), and
+    // rebuilt from its recipe if not (`cacheMiss`, then `replayRecipe`).
+    this.worker.restartIfCrashed();
+    this.replayRequestIds = [];
+    this.preparePipelineTransition();
+    const requestId = this.nextRequestId++;
+    this.activePipelineRequestId = requestId;
+    this.lastPipelineRequest = null;
+    this.builtSettings = built;
+    const { weights, hasHistory } = weightsFromTimings(perfStageTimingsSlice.value, cellBucket(this.targetCellCount));
+    this.progress = startProgress(requestId, 'generate', weights, performance.now(), hasHistory);
+    this.post({ type: 'restore', requestId, cacheKey: recipeCacheKey(recipe) });
+  }
+
+  /** Rebuilds the saved world from its recipe: its base generate, then its edits in the same overlay run. */
+  private replayRecipe(): void {
+    const recipe = worldRecipeSlice.value;
+    const built = builtSettingsOf(recipe);
+    if (!recipe || !built) {
+      this.generate();
+      return;
+    }
     const [base, ...edits] = replaySteps(recipe);
     this.postPipeline(base, false);
     this.builtSettings = built;
     // Posted now so the worker applies them before anything the user does next.
-    for (const edit of edits) {
+    edits.forEach((edit, i) => {
       const requestId = this.nextRequestId++;
       this.replayRequestIds.push(requestId);
-      this.post({ ...edit, requestId });
-    }
+      // The last step's world is the one shown: kept by the worker under the recipe.
+      this.post({ ...edit, requestId, ...(i === edits.length - 1 ? { cacheKey: recipeCacheKey(recipe) } : {}) });
+    });
   }
 
   syncCameraFromRenderer(): void {
@@ -485,6 +530,11 @@ export class WorldStudioStore {
     req: PipelineRequestBody,
     record = true,
   ): void {
+    if (mustHoldRequest({ activeRequestId: this.activePipelineRequestId, incompleteRequestId: this.incompleteRequestId })) {
+      // The latest request wins; it is sent once the world shown is finished.
+      this.heldPipelineRequest = { req, record };
+      return;
+    }
     if (record) {
       worldRecipeSlice.set(
         recordPipelineRequest(worldRecipeSlice.value, req, worldSettingsOf(this)),
@@ -499,7 +549,10 @@ export class WorldStudioStore {
     this.replayRequestIds = [];
     this.preparePipelineTransition();
     const requestId = this.nextRequestId++;
-    const full = { ...req, requestId } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
+    // A world to be shown is kept by the worker under its recipe, for the next time the studio opens.
+    const recipeNow = worldRecipeSlice.value;
+    const cacheKey = recipeNow && !req.deferBuild ? { cacheKey: recipeCacheKey(recipeNow) } : {};
+    const full = { ...req, requestId, ...cacheKey } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
     this.activePipelineRequestId = requestId;
     this.lastPipelineRequest = full;
     const { weights, hasHistory } = weightsFromTimings(
@@ -597,12 +650,42 @@ export class WorldStudioStore {
     this.progress = null;
   }
 
+  /**
+   * The finished form of the world already shown has arrived: its tiles replace the ones on screen
+   * where the camera stands, and any request held meanwhile is sent.
+   */
+  private finishShownWorld(summary: WorldSummary): void {
+    markLoad('world-complete');
+    this.summary = summary;
+    // Tiles and hit tests asked of the unfinished world are no longer wanted.
+    this.hitTestInFlight = false;
+    this.minValidHitRequestId = this.nextRequestId;
+    this.tileRequestQueue = [];
+    this.queuedTileKeys.clear();
+    this.inFlightTiles = 0;
+    this.pendingTileCount = 0;
+    this.tileEpoch++;
+    this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
+    if (this.renderer) {
+      this.renderer.clearTiles();
+      this.renderer.uploadGlyphAtlas(summary.glyphAtlas);
+      this.renderer.renderFrame(performance.now());
+    }
+    this.inspectAt(this.cursorLon, this.cursorLat);
+    this.maybeFinishFirstTiles();
+    const held = this.heldPipelineRequest;
+    this.heldPipelineRequest = null;
+    if (held) this.postPipeline(held.req, held.record);
+  }
+
   private preparePipelineTransition(): void {
     this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
     this.hitTestInFlight = false;
     this.minValidHitRequestId = this.nextRequestId;
     this.pendingHitCoords = null;
+    this.pendingCityItem = null;
+    this.closeInspector();
     this.tileRequestQueue = [];
     this.queuedTileKeys.clear();
     this.inFlightTiles = 0;
@@ -739,6 +822,43 @@ export class WorldStudioStore {
     this.dispatchHitTest(lon, lat);
   }
 
+  /** Opens the inspector on the place at `lon`, `lat` (once the worker has looked it up). */
+  inspectPlace(lon: number, lat: number, feature: MapA11yFeature | null = null): void {
+    if (!this.summary) return;
+    const requestId = this.nextRequestId++;
+    this.inspectRequest = { requestId, lon, lat, feature };
+    // Never the place before under the new place's name: closed until the new place is looked up.
+    if (this.inspected && (this.inspected.lon !== lon || this.inspected.lat !== lat)) this.inspected = null;
+    this.post({ type: 'hitTest', requestId, lon, lat, zoom: this.zoom });
+  }
+
+  private pendingCityItem: { settlementId: number; item: CityItemRef } | null = null;
+
+  /**
+   * Zooms to a ward or an institution of a town and opens the inspector on it (the inspector's ward
+   * and institution buttons). The town's street-level details are fetched first where they are not
+   * loaded yet. Keyboard focus follows to the item on the map.
+   */
+  goToCityItem(settlementId: number, item: CityItemRef): void {
+    const cached = this.cityA11yCache.get(settlementId);
+    if (!cached) {
+      this.pendingCityItem = { settlementId, item };
+      this.ensureCityA11y(settlementId);
+      return;
+    }
+    this.pendingCityItem = null;
+    const cityName = this.summary?.settlements.find((s) => s.id === settlementId)?.name ?? '';
+    const feature = cityItemFeature(settlementId, cityName, cached, item);
+    if (!feature) return;
+    this.activateMapFeature(feature);
+    this.pendingFocusFeatureId = feature.id;
+  }
+
+  closeInspector(): void {
+    this.inspectRequest = null;
+    this.inspected = null;
+  }
+
   private dispatchHitTest(lon: number, lat: number): void {
     this.hitTestInFlight = true;
     this.post({
@@ -834,6 +954,8 @@ export class WorldStudioStore {
     this.cursorLon = lon;
     this.cursorLat = lat;
     this.inspectAt(lon, lat);
+    // A feature reached from the keyboard is inspected as a clicked one is.
+    this.inspectPlace(lon, lat, feature);
     this.saveCamera();
     if (announcement !== null) {
       this.liveAnnouncement = announcement;
@@ -1131,6 +1253,9 @@ export class WorldStudioStore {
     this.clearFirstTilesTimer();
     if (this.progress) this.progress = failProgress(this.progress, message);
     this.isGenerating = false;
+    // A world being finished is lost with the worker: the studio is free to build one again.
+    this.incompleteRequestId = null;
+    this.heldPipelineRequest = null;
     this.hitTestInFlight = false;
     this.inFlightTiles = 0;
     this.cityA11yInFlight.clear();
@@ -1145,6 +1270,11 @@ export class WorldStudioStore {
       this.resolveWorkerStarted();
     }
     if (msg.type === 'progress') {
+      // Stages of finishing a world already shown are not part of the loading overlay's run.
+      if (msg.requestId === this.incompleteRequestId) {
+        if (msg.stage === 'transport-networks') markLoad(`stage:${msg.stage}:${msg.phase}`);
+        return;
+      }
       markLoad(`stage:${msg.stage}:${msg.phase}`);
       if (msg.phase === 'end') {
         measureLoad(`stage:${msg.stage}`, `stage:${msg.stage}:start`, `stage:${msg.stage}:end`);
@@ -1164,11 +1294,26 @@ export class WorldStudioStore {
         this.progress = failProgress(this.progress, msg.message);
       }
       this.isGenerating = false;
+      // Finishing the world shown failed: it stays as shown, and the studio is free again.
+      if (msg.requestId === this.incompleteRequestId) {
+        this.incompleteRequestId = null;
+        this.heldPipelineRequest = null;
+      }
       this.hitTestInFlight = false;
       this.inFlightTiles = 0;
       this.cityA11yInFlight.clear();
       this.errorMessage = msg.message;
       this.maybeFinishFirstTiles();
+      return;
+    }
+
+    if (msg.type === 'madeBefore') {
+      if (this.progress) this.progress = markMadeBefore(this.progress, msg.requestId, performance.now());
+      return;
+    }
+
+    if (msg.type === 'cacheMiss') {
+      if (msg.requestId === this.activePipelineRequestId) this.replayRecipe();
       return;
     }
 
@@ -1184,7 +1329,16 @@ export class WorldStudioStore {
       // Only non-final replay steps defer their build, so a final step always sends `generated`.
       if (msg.type === 'replayed') return;
       if (!this.renderer) {
+        // Before the canvas exists only the newest reply matters: a finished world replaces the unfinished one.
         this.generatedBeforeCanvas = msg;
+        return;
+      }
+      const staged = { activeRequestId: this.activePipelineRequestId, incompleteRequestId: this.incompleteRequestId };
+      const action = generatedAction(msg, staged);
+      if (action === 'ignore') return;
+      this.incompleteRequestId = incompleteAfter(msg, action, staged);
+      if (action === 'finish') {
+        this.finishShownWorld(msg.summary);
         return;
       }
       markLoad('generated');
@@ -1268,6 +1422,9 @@ export class WorldStudioStore {
         landmarks: msg.landmarks,
       });
       this.cityA11yVersion++;
+      if (this.pendingCityItem?.settlementId === msg.settlementId) {
+        this.goToCityItem(msg.settlementId, this.pendingCityItem.item);
+      }
       if (
         this.pendingEnterSettlementId === msg.settlementId &&
         this.zoom >= STREET_A11Y_MIN_ZOOM
@@ -1281,6 +1438,12 @@ export class WorldStudioStore {
     }
 
     if (msg.type === 'hitResult') {
+      if (this.inspectRequest && msg.requestId === this.inspectRequest.requestId) {
+        const { lon, lat, feature } = this.inspectRequest;
+        this.inspectRequest = null;
+        this.inspected = { lon, lat, hit: msg.result, feature };
+        return;
+      }
       if (msg.requestId >= this.minValidHitRequestId) {
         this.hoveredHit = msg.result;
       }

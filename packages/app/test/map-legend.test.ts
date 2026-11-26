@@ -1,0 +1,69 @@
+import { BIOMES, type TransportTechParams } from '@fantasy-maps/core';
+import { CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE, type MapStyleSpec } from '@fantasy-maps/renderer';
+import { describe, expect, it } from 'vitest';
+import { mapLegend, type LegendSection } from '../src/lib/map-legend';
+
+// Owner, 2026-11-25: the Info panel is a key to everything the map draws (biomes, roads and
+// paths, rail and the rest), not biomes alone.
+
+const tech = (on: Partial<TransportTechParams>): TransportTechParams => ({
+  rail: false,
+  airship: false,
+  teleportation: false,
+  railTunnels: false,
+  ...on,
+});
+const idsOf = (sections: LegendSection[]): string[] => sections.flatMap((s) => s.entries.map((e) => e.id));
+const entry = (sections: LegendSection[], id: string) => sections.flatMap((s) => s.entries).find((e) => e.id === id);
+const strokeOf = (style: MapStyleSpec, layerId: string): number[] =>
+  style.layers.find((l) => l.id === layerId)!.uniforms!.u_strokeColor as number[];
+const css = ([r, g, b, a]: number[]): string =>
+  `rgb(${Math.round(r! * 255)} ${Math.round(g! * 255)} ${Math.round(b! * 255)} / ${a})`;
+
+describe('the map key', () => {
+  it('names every biome a world can hold', () => {
+    const ids = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({})));
+    for (const biome of BIOMES) expect(ids).toContain(`biome-${biome}`);
+  });
+
+  it('shows the three road surfaces and the sea lane the map draws', () => {
+    const ids = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({})));
+    expect(ids).toEqual(expect.arrayContaining(['paved-road', 'unpaved-road', 'trail', 'sea-lane']));
+  });
+
+  it('shows a marker for each of the four administrative tiers', () => {
+    const ids = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({})));
+    expect(ids).toEqual(
+      expect.arrayContaining(['settlement-capital', 'settlement-provincial', 'settlement-municipal', 'settlement-none']),
+    );
+  });
+
+  it('leaves out the ways of travel the world was built without', () => {
+    const ids = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({})));
+    for (const id of ['railway', 'railway-tunnel', 'train-routes', 'airship', 'teleportation']) expect(ids).not.toContain(id);
+  });
+
+  it('shows rail without tunnels where tunnels are switched off, and each other way of travel when built', () => {
+    const railOnly = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({ rail: true })));
+    expect(railOnly).toEqual(expect.arrayContaining(['railway', 'train-routes']));
+    expect(railOnly).not.toContain('railway-tunnel');
+    expect(railOnly).not.toContain('airship');
+
+    const all = idsOf(mapLegend(CLEAN_ATLAS_STYLE, tech({ rail: true, railTunnels: true, airship: true, teleportation: true })));
+    expect(all).toEqual(expect.arrayContaining(['railway', 'railway-tunnel', 'train-routes', 'airship', 'teleportation']));
+  });
+
+  it("draws each sample in the active style's own colours", () => {
+    // The two styles colour their roads and rivers differently; the key must follow the one shown.
+    expect(strokeOf(CLEAN_ATLAS_STYLE, 'routes')).not.toEqual(strokeOf(FANTASY_PARCHMENT_STYLE, 'routes'));
+    for (const style of [CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE]) {
+      const sections = mapLegend(style, tech({ rail: true }));
+      const road = entry(sections, 'unpaved-road')!.sample;
+      const river = entry(sections, 'river')!.sample;
+      const rail = entry(sections, 'railway')!.sample;
+      expect(road.kind === 'line' && road.color).toBe(css(strokeOf(style, 'routes')));
+      expect(river.kind === 'line' && river.color).toBe(css(strokeOf(style, 'rivers')));
+      expect(rail.kind === 'line' && rail.color).toBe(css(strokeOf(style, 'rails')));
+    }
+  });
+});

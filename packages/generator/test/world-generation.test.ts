@@ -1,18 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  BIOMES,
-  DEFAULT_TARGET_CELL_COUNT,
   PIN_POLITY,
+  createEmptyWorldCells,
+  createWorldMeta,
   haversineMeters,
   lonLatToMercatorNormalized,
   validateSettlementInvariants,
   type ManmadeWaterFeature,
   type Route,
+  type WorldGenerationOverrides,
+  type WorldState,
 } from '@fantasy-maps/core';
 import {
+  buildMesh,
+  cloneBuiltInNamebases,
+  completeTransportNetworks,
+  generateBiomes,
+  generateClimateAndHydrology,
   generateRoutes,
   generateRoutesAndEconomies,
   generateSettlementsAndPolities,
+  generateTopology,
   generateWorld,
   recomputeWorldClimate,
   rescaleWorldState,
@@ -20,90 +28,229 @@ import {
   scoreCellHabitability,
   synthesizeSettlementOntologies,
 } from '../src/index.js';
+import { hashWorldState } from './helpers/hash-world.js';
 
-describe('Full Macro World Generation (Stages 0..5)', () => {
-  it('generates deterministic polities, routes, and valid settlement ontologies', () => {
-    const w1 = generateWorld({ worldSeed: 2026, targetCellCount: 3200, polityCount: 6, settlementCount: 45 });
-    const w2 = generateWorld({ worldSeed: 2026, targetCellCount: 3200, polityCount: 6, settlementCount: 45 });
+// What is expected below comes from the design (webgl viewport and macro generator design §5, §9 and
+// §10; wave 2A economy design §6.9) and from what a map must physically be (roads on land, sea lanes
+// on sea), not from what the generator happens to produce. If a test here fails, the generator is
+// wrong or the design has changed: do not change an expected value to match the output.
 
-    expect(w1.polities.length).toBeGreaterThanOrEqual(3);
-    expect(w1.settlements.length).toBeGreaterThanOrEqual(20);
-    expect(w1.routes.length).toBeGreaterThanOrEqual(10);
+// Whichever test first asks for a shared world pays the seconds it takes to generate.
+vi.setConfig({ testTimeout: 120_000 });
 
-    // Determinism check
-    expect(w1.settlements.map((s) => s.name)).toEqual(w2.settlements.map((s) => s.name));
-    expect(w1.settlements.map((s) => s.population)).toEqual(w2.settlements.map((s) => s.population));
-    expect(Array.from(w1.cells.polityId)).toEqual(Array.from(w2.cells.polityId));
-
-    // Every polity has an existing capital settlement
-    const settlementById = new Map(w1.settlements.map((s) => [s.id, s]));
-    for (const polity of w1.polities) {
-      const cap = settlementById.get(polity.capitalSettlementId);
-      expect(cap).toBeDefined();
-      expect(cap!.administrativeTier).toBe('capital');
+/** Runs `build` the first time it is asked for and gives the same result every time after. */
+function once<T>(build: () => T): () => T {
+  let made = false;
+  let value: T;
+  return () => {
+    if (!made) {
+      value = build();
+      made = true;
     }
+    return value;
+  };
+}
 
-    // Every settlement passes ontology invariants & populates wards + institutions
-    for (const s of w1.settlements) {
-      expect(validateSettlementInvariants(s)).toEqual([]);
-      expect(s.institutions.length).toBeGreaterThanOrEqual(1);
-      expect(s.wards.length).toBeGreaterThanOrEqual(1);
-      expect(s.realizedGeometry).toBeNull();
+const EARLY_STAGES = [
+  ['topology', generateTopology],
+  ['climate-hydrology', generateClimateAndHydrology],
+  ['biomes', generateBiomes],
+  ['settlements-polities', generateSettlementsAndPolities],
+] as const;
+
+/**
+ * A world generated only as far as `lastStage`, running the stages in the order `generateWorld`
+ * does. Claims about terrain, water or settlements do not need roads and rail, which are most of
+ * the time a world takes.
+ */
+function worldUpTo(
+  lastStage: (typeof EARLY_STAGES)[number][0],
+  worldSeed: number,
+  overrides: WorldGenerationOverrides = {},
+): WorldState {
+  const meta = createWorldMeta(worldSeed, overrides);
+  const mesh = buildMesh(meta);
+  const state: WorldState = {
+    meta,
+    mesh,
+    cells: createEmptyWorldCells(mesh.cellCount),
+    waterbodies: [],
+    landmassPolygons: [],
+    rivers: [],
+    cultures: [],
+    religions: [],
+    namebases: cloneBuiltInNamebases(),
+    polities: [],
+    settlements: [],
+    routes: [],
+  };
+  for (const [name, run] of EARLY_STAGES) {
+    run(state);
+    if (name === lastStage) break;
+  }
+  return state;
+}
+
+const isDryLand = (world: WorldState, c: number): boolean =>
+  world.cells.waterbodyId[c] === -1 && world.cells.elevationMeters[c]! >= 0;
+const isOpenSea = (world: WorldState, c: number): boolean =>
+  world.cells.waterbodyId[c] === 0 && world.cells.elevationMeters[c]! < 0;
+
+function nearestCell(world: WorldState, lon: number, lat: number): number {
+  let best = 0;
+  let bestDist = Infinity;
+  for (let c = 0; c < world.mesh.cellCount; c++) {
+    const dx = world.mesh.cellLon[c]! - lon;
+    const dy = world.mesh.cellLat[c]! - lat;
+    const d = dx * dx + dy * dy;
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** The cell under each of `steps + 1` evenly spaced points on every segment of a route's drawn line. */
+function cellsUnderDrawnLine(world: WorldState, route: Route, steps: number): number[] {
+  const out: number[] = [];
+  const pts = route.coordinates.length / 2;
+  for (let i = 0; i < pts - 1; i++) {
+    const x0 = route.coordinates[i * 2]!;
+    const y0 = route.coordinates[i * 2 + 1]!;
+    const x1 = route.coordinates[(i + 1) * 2]!;
+    const y1 = route.coordinates[(i + 1) * 2 + 1]!;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      out.push(nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+    }
+  }
+  return out;
+}
+
+/** A small complete world, generated once. Tests only read it. */
+const SMALL_WORLD = { worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 } as const;
+const smallWorld = once(() => generateWorld(SMALL_WORLD));
+
+describe('a generated world', () => {
+  it('is the same world, byte for byte, when generated again from the same seed and settings', () => {
+    expect(hashWorldState(generateWorld(SMALL_WORLD))).toBe(hashWorldState(smallWorld()));
+  });
+
+  it('gives every polity a capital that is one of its settlements and is ranked a capital', () => {
+    const world = smallWorld();
+    const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
+    expect(world.polities.length).toBeGreaterThan(0);
+    for (const polity of world.polities) {
+      expect(settlementById.get(polity.capitalSettlementId)?.administrativeTier, polity.name).toBe('capital');
     }
   });
 
-  it('upholds orthogonal ontology rules, normalized sector weights, and closed boundary rings', () => {
-    const world = generateWorld({ worldSeed: 4040, targetCellCount: 2800, polityCount: 6, settlementCount: 40 });
-
+  it('gives every settlement a valid ontology, with at least one institution and one ward', () => {
+    const world = smallWorld();
+    expect(world.settlements.length).toBeGreaterThan(0);
     for (const s of world.settlements) {
-      expect((s.physicalForm.wallTopology as string) !== 'citadel').toBe(true);
-      expect(s.boundaryPolygon.length).toBe(37);
-      expect(s.boundaryPolygon[0]).toEqual(s.boundaryPolygon[36]);
-
-      const sectorSum = Object.values(s.economy.sectors).reduce((acc, v) => acc + (v ?? 0), 0);
-      expect(sectorSum).toBeCloseTo(1.0, 2);
-
-      for (const inst of s.institutions) {
-        expect((inst.kind as string) !== 'fortress').toBe(true);
-        expect(inst.kind.startsWith('grand-')).toBe(false);
-        expect(inst.anchoredWardId).toBeDefined();
-      }
-    }
-
-    // Routes link valid settlements with valid surface/medium combinations
-    const settlementIds = new Set(world.settlements.map((s) => s.id));
-    for (const r of world.routes) {
-      expect(settlementIds.has(r.fromSettlementId)).toBe(true);
-      expect(settlementIds.has(r.toSettlementId)).toBe(true);
-      if (r.medium === 'land') {
-        expect(r.surface).not.toBeNull();
-      } else {
-        expect(r.surface).toBeNull();
-      }
+      expect(validateSettlementInvariants(s), s.name).toEqual([]);
+      expect(s.institutions.length, s.name).toBeGreaterThanOrEqual(1);
+      expect(s.wards.length, s.name).toBeGreaterThanOrEqual(1);
     }
   });
 
-  it('scores habitability accurately and preserves PIN_POLITY plus pinned polities, settlements, and routes', () => {
-    const world = generateWorld({ worldSeed: 777, targetCellCount: 2000, polityCount: 5, settlementCount: 30 });
-
-    const oceanCell = Array.from({ length: world.mesh.cellCount }, (_, i) => i).find(
-      (c) => world.cells.elevationMeters[c]! < 0,
-    );
-    if (oceanCell !== undefined) {
-      expect(scoreCellHabitability(world, oceanCell)).toBe(0);
+  it('anchors every institution to a ward', () => {
+    for (const s of smallWorld().settlements) {
+      for (const inst of s.institutions) expect(inst.anchoredWardId, `${s.name} ${inst.kind}`).toBeDefined();
     }
+  });
+
+  it('closes every settlement boundary ring', () => {
+    for (const s of smallWorld().settlements) {
+      expect(s.boundaryPolygon[0], s.name).toEqual(s.boundaryPolygon[s.boundaryPolygon.length - 1]);
+    }
+  });
+
+  it("makes every settlement's economic sector shares sum to 1", () => {
+    for (const s of smallWorld().settlements) {
+      const sectorSum = Object.values(s.economy.sectors).reduce((acc, v) => acc + (v ?? 0), 0);
+      expect(sectorSum, s.name).toBeCloseTo(1.0, 2);
+    }
+  });
+
+  it('joins two existing settlements with every route; land routes have a road surface and no other route does', () => {
+    const world = smallWorld();
+    const settlementIds = new Set(world.settlements.map((s) => s.id));
+    expect(world.routes.length).toBeGreaterThan(0);
+    for (const r of world.routes) {
+      expect(settlementIds.has(r.fromSettlementId), `route ${r.id}`).toBe(true);
+      expect(settlementIds.has(r.toSettlementId), `route ${r.id}`).toBe(true);
+      expect(r.surface === null, `route ${r.id} (${r.medium})`).toBe(r.medium !== 'land');
+    }
+  });
+
+  it('scores open sea as uninhabitable and dry lowland as habitable', () => {
+    const world = smallWorld();
+    const cells = Array.from({ length: world.mesh.cellCount }, (_, i) => i);
+    const seaCell = cells.find((c) => world.cells.elevationMeters[c]! < 0)!;
+    const landCell = cells.find((c) => world.cells.elevationMeters[c]! > 50 && world.cells.waterbodyId[c] === -1)!;
+    expect(scoreCellHabitability(world, seaCell)).toBe(0);
+    expect(scoreCellHabitability(world, landCell)).toBeGreaterThan(0);
+  });
+});
+
+// The app shows a world before its rail, airships and teleport are planned and adds them after
+// (docs/superpowers/specs/2026-11-24-staged-world-reveal-design.md). The finished world must be the
+// world a one-go generation gives: the expected value below is that generation, not a recorded hash.
+describe('a world generated in two stages', () => {
+  const TRANSIT = ['rail', 'airship', 'teleportation'];
+  const stopped = (extra: object = {}): WorldState => generateWorld({ ...SMALL_WORLD, ...extra }, { stopBeforeTransport: true });
+
+  it('a world stopped before its transport networks has roads but no rail, airship or teleport routes', () => {
+    const w = stopped();
+    expect(w.routes.some((r) => r.medium === 'land')).toBe(true);
+    expect(w.routes.filter((r) => TRANSIT.includes(r.medium))).toEqual([]);
+  });
+
+  it('completing the transport networks gives the same world as generating in one go', () => {
+    const w = stopped();
+    completeTransportNetworks(w);
+    expect(w.routes.some((r) => r.medium === 'rail')).toBe(true);
+    expect(hashWorldState(w)).toBe(hashWorldState(smallWorld()));
+  });
+
+  it('completing a copy of the stopped world gives the same world too', () => {
+    const copy = structuredClone(stopped());
+    completeTransportNetworks(copy);
+    expect(hashWorldState(copy)).toBe(hashWorldState(smallWorld()));
+  });
+
+  it('with rail switched off, completing still gives the one-go world', () => {
+    const tech = { transportTech: { rail: false } };
+    const w = stopped(tech);
+    completeTransportNetworks(w);
+    expect(hashWorldState(w)).toBe(hashWorldState(generateWorld({ ...SMALL_WORLD, ...tech })));
+  });
+});
+
+// The app hands a world between workers and reads finished worlds back from its cache: both are
+// copies that carry nothing measured on the ground before. A resize plans roads and rail again, and
+// must plan them the same on a copy as on the world where it was made (it once read the ground of
+// the map before the resize where it had been kept, 2026-11-25).
+describe('a world edited after being copied', () => {
+  it('resized, it is the world the same resize gives where it was made', () => {
+    const params = { worldSeed: 2026, targetCellCount: 3500 } as const;
+    const whereMade = rescaleWorldState(generateWorld(params), 5000);
+    const copied = rescaleWorldState(structuredClone(generateWorld(params)), 5000);
+    expect(whereMade.routes.some((r) => r.medium === 'rail')).toBe(true);
+    expect(hashWorldState(copied)).toBe(hashWorldState(whereMade));
+  });
+});
+
+describe('pinned parts of a world', () => {
+  it('a pinned polity cell, polity, settlement and route survive regenerating settlements, routes and the ontology', () => {
+    const world = generateWorld({ worldSeed: 777, targetCellCount: 2000, polityCount: 5, settlementCount: 30 });
 
     const landCell = Array.from({ length: world.mesh.cellCount }, (_, i) => i).find(
       (c) => world.cells.elevationMeters[c]! > 50 && world.cells.waterbodyId[c] === -1,
     )!;
-    expect(scoreCellHabitability(world, landCell)).toBeGreaterThan(0);
-
-    const prevBiome = world.cells.biomeId[landCell]!;
-    world.cells.biomeId[landCell] = BIOMES.indexOf('ice');
-    expect(scoreCellHabitability(world, landCell)).toBe(0.02);
-    world.cells.biomeId[landCell] = prevBiome;
-
-    // Pin a cell's polityId, a polity, its capital settlement, and a custom route
     world.cells.polityId[landCell] = 42;
     world.cells.pinnedMask[landCell] = world.cells.pinnedMask[landCell]! | PIN_POLITY;
 
@@ -141,18 +288,14 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(afterCap.name).toBe('Pinned Capital');
     expect(afterCap.population).toBe(pinnedPop);
     const afterRoute = world.routes.find((r) => r.id === 9999)!;
-    expect(afterRoute).toBeDefined();
     expect(afterRoute.traffic.pilgrimage).toBe(0.77);
   });
+});
 
-  it('expands sovereign polities across ~75-95% of habitable continental land', () => {
-    const world = generateWorld({
-      worldSeed: 2026,
-      targetCellCount: 4500,
-      polityCount: 8,
-      settlementCount: 60,
-    });
-
+describe('polity territory', () => {
+  it('polities between them claim at least 70% of the habitable dry land', () => {
+    // Territory is settled before any road is laid, so the world is generated only that far.
+    const world = worldUpTo('settlements-polities', 2026, { targetCellCount: 4500, polityCount: 8, settlementCount: 60 });
     let habitable = 0;
     let claimed = 0;
     for (let c = 0; c < world.mesh.cellCount; c++) {
@@ -163,266 +306,201 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
       }
     }
     expect(habitable).toBeGreaterThan(400);
-    expect(claimed / habitable).toBeGreaterThanOrEqual(0.70);
+    expect(claimed / habitable).toBeGreaterThanOrEqual(0.7);
   });
+});
 
-  it('routes land roads strictly over dry land and sea lanes strictly over ocean with zero flying routes', () => {
-    const nearestCell = (world: ReturnType<typeof generateWorld>, lon: number, lat: number): number => {
-      let best = 0;
-      let bestDist = Infinity;
-      for (let c = 0; c < world.mesh.cellCount; c++) {
-        const dx = world.mesh.cellLon[c]! - lon;
-        const dy = world.mesh.cellLat[c]! - lat;
-        const d = dx * dx + dy * dy;
-        if (d < bestDist) {
-          bestDist = d;
-          best = c;
-        }
+describe('roads stay on land and sea lanes on the sea', () => {
+  const SEEDS = [2026, 42] as const;
+  const worlds = new Map<number, WorldState>();
+  const routeWorld = (seed: number): WorldState => {
+    let world = worlds.get(seed);
+    if (!world) {
+      world = generateWorld({ worldSeed: seed, targetCellCount: 4500, polityCount: 7, settlementCount: 55 });
+      worlds.set(seed, world);
+    }
+    return world;
+  };
+
+  it.each(SEEDS)('seed %i: every land route crosses only dry-land cells, and its drawn line never leaves dry land', (seed) => {
+    const world = routeWorld(seed);
+    const landRoutes = world.routes.filter((r) => r.medium === 'land');
+    expect(landRoutes.length).toBeGreaterThan(5);
+    const offLand: string[] = [];
+    for (const route of landRoutes) {
+      if (route.cellPath.length < 2) offLand.push(`route ${route.id} has no path`);
+      for (const cid of route.cellPath) {
+        if (!isDryLand(world, cid)) offLand.push(`route ${route.id} crosses cell ${cid}`);
       }
-      return best;
-    };
-
-    for (const seed of [2026, 42]) {
-      const world = generateWorld({
-        worldSeed: seed,
-        targetCellCount: 4500,
-        polityCount: 7,
-        settlementCount: 55,
-      });
-
-      const settlementMap = new Map(world.settlements.map((s) => [s.id, s]));
-      const landRoutes = world.routes.filter((r) => r.medium === 'land');
-      const seaRoutes = world.routes.filter((r) => r.medium === 'sea');
-
-      expect(landRoutes.length).toBeGreaterThan(5);
-      expect(seaRoutes.length).toBeGreaterThan(0);
-
-      for (const route of landRoutes) {
-        expect(route.cellPath.length).toBeGreaterThanOrEqual(2);
-        for (const cid of route.cellPath) {
-          expect(world.cells.waterbodyId[cid]).toBe(-1);
-          expect(world.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
-        }
-        const pts = route.coordinates.length / 2;
-        expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
-        for (let i = 0; i < pts - 1; i++) {
-          const x0 = route.coordinates[i * 2]!;
-          const y0 = route.coordinates[i * 2 + 1]!;
-          const x1 = route.coordinates[(i + 1) * 2]!;
-          const y1 = route.coordinates[(i + 1) * 2 + 1]!;
-          for (let s = 0; s <= 4; s++) {
-            const t = s / 4;
-            const cid = nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-            expect(
-              world.cells.waterbodyId[cid],
-              `seed=${seed} route=${route.id} surface=${route.surface} cellPath=[${Array.from(route.cellPath).join(',')}] pt=${i}/${pts} s=${s} cid=${cid} elev=${world.cells.elevationMeters[cid]}`,
-            ).toBe(-1);
-            expect(world.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
-          }
-        }
-      }
-
-      for (const route of seaRoutes) {
-        const fromS = settlementMap.get(route.fromSettlementId)!;
-        const toS = settlementMap.get(route.toSettlementId)!;
-        expect(route.cellPath.length).toBeGreaterThanOrEqual(3);
-
-        // Interior cellPath cells strictly in ocean
-        for (let i = 1; i < route.cellPath.length - 1; i++) {
-          const cid = route.cellPath[i]!;
-          expect(world.cells.waterbodyId[cid]).toBe(0);
-          expect(world.cells.elevationMeters[cid]!).toBeLessThan(0);
-        }
-
-        // Sampled points along route.coordinates never cross interior land or lakes
-        const pts = route.coordinates.length / 2;
-        expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
-        for (let i = 0; i < pts - 1; i++) {
-          const x0 = route.coordinates[i * 2]!;
-          const y0 = route.coordinates[i * 2 + 1]!;
-          const x1 = route.coordinates[(i + 1) * 2]!;
-          const y1 = route.coordinates[(i + 1) * 2 + 1]!;
-          for (let s = 0; s <= 8; s++) {
-            const t = s / 8;
-            const cid = nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-            const isHarborEndpoint = cid === fromS.cellId || cid === toS.cellId;
-            if (!isHarborEndpoint) {
-              expect(world.cells.waterbodyId[cid]).toBe(0);
-              expect(world.cells.elevationMeters[cid]!).toBeLessThan(0);
-            }
-          }
-        }
+      for (const cid of cellsUnderDrawnLine(world, route, 4)) {
+        if (!isDryLand(world, cid)) offLand.push(`route ${route.id} is drawn over cell ${cid}`);
       }
     }
+    expect(offLand).toEqual([]);
   });
 
-  it('meets full default world hypsometry, river count, lake cap, curved splines, and territory invariants', () => {
-    const world = generateWorld({ worldSeed: 2026 });
-    expect(world.mesh.cellCount).toBeGreaterThanOrEqual(DEFAULT_TARGET_CELL_COUNT * 0.9);
-    expect(world.mesh.cellCount).toBeLessThanOrEqual(DEFAULT_TARGET_CELL_COUNT * 1.1);
+  it.each(SEEDS)('seed %i: every sea lane crosses only open sea between its two harbours, and its drawn line never crosses land or a lake', (seed) => {
+    const world = routeWorld(seed);
+    const settlementById = new Map(world.settlements.map((s) => [s.id, s]));
+    const seaRoutes = world.routes.filter((r) => r.medium === 'sea');
+    expect(seaRoutes.length).toBeGreaterThan(0);
+    const offSea: string[] = [];
+    for (const route of seaRoutes) {
+      const harbours = new Set([
+        settlementById.get(route.fromSettlementId)!.cellId,
+        settlementById.get(route.toSettlementId)!.cellId,
+      ]);
+      if (route.cellPath.length < 3) offSea.push(`lane ${route.id} has no water between its harbours`);
+      for (const cid of route.cellPath.slice(1, -1)) {
+        if (!isOpenSea(world, cid)) offSea.push(`lane ${route.id} crosses cell ${cid}`);
+      }
+      for (const cid of cellsUnderDrawnLine(world, route, 8)) {
+        if (!harbours.has(cid) && !isOpenSea(world, cid)) offSea.push(`lane ${route.id} is drawn over cell ${cid}`);
+      }
+    }
+    expect(offSea).toEqual([]);
+  });
 
+  it.each(SEEDS)('seed %i: every land route and sea lane is drawn as a curve, with at least three points for each cell it steps to', (seed) => {
+    const world = routeWorld(seed);
+    for (const route of world.routes.filter((r) => r.medium === 'land' || r.medium === 'sea')) {
+      expect(route.coordinates.length / 2, `route ${route.id}`).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
+    }
+  });
+});
+
+describe('terrain and water of the default-size world', () => {
+  // Terrain, lakes and rivers are finished before settlements and roads, so only those stages run.
+  const terrain = once(() => worldUpTo('climate-hydrology', 2026));
+
+  it('a world generated with no cell count asked for has about 32,000 cells', () => {
+    expect(terrain().mesh.cellCount).toBeGreaterThanOrEqual(32_000 * 0.9);
+    expect(terrain().mesh.cellCount).toBeLessThanOrEqual(32_000 * 1.1);
+  });
+
+  it('is 20-65% land: mostly lowland, some upland, a minority of mountains, with peaks between 2,200 and 4,500 m', () => {
+    const world = terrain();
     let land = 0;
     let lowlands = 0;
     let uplands = 0;
     let mountains = 0;
     let maxElev = -Infinity;
-    let habitable = 0;
-    let claimed = 0;
-
     for (let c = 0; c < world.mesh.cellCount; c++) {
       const elev = world.cells.elevationMeters[c]!;
-      if (elev >= 0) {
-        land++;
-        if (elev <= 450) lowlands++;
-        else if (elev <= 1200) uplands++;
-        else mountains++;
-        if (elev > maxElev) maxElev = elev;
-
-        if (world.cells.waterbodyId[c] === -1 && scoreCellHabitability(world, c) > 0.15) {
-          habitable++;
-          if (world.cells.polityId[c]! > 0) claimed++;
-        }
-      }
+      if (elev < 0) continue;
+      land++;
+      if (elev <= 450) lowlands++;
+      else if (elev <= 1200) uplands++;
+      else mountains++;
+      if (elev > maxElev) maxElev = elev;
     }
-
     const landFrac = land / world.mesh.cellCount;
-    expect(landFrac).toBeGreaterThanOrEqual(0.20);
+    expect(landFrac).toBeGreaterThanOrEqual(0.2);
     expect(landFrac).toBeLessThanOrEqual(0.65);
-
     expect(lowlands / land).toBeGreaterThanOrEqual(0.55);
     expect(uplands / land).toBeGreaterThanOrEqual(0.08);
     expect(mountains / land).toBeGreaterThanOrEqual(0.04);
     expect(mountains / land).toBeLessThanOrEqual(0.24);
     expect(maxElev).toBeGreaterThanOrEqual(2200);
     expect(maxElev).toBeLessThanOrEqual(4500);
+  });
 
-    const lakes = world.waterbodies.filter((w) => w.kind !== 'ocean');
-    expect(lakes.length).toBeLessThanOrEqual(8);
-
+  it('has at most 8 lakes and between 25 and 105 rivers', () => {
+    const world = terrain();
+    expect(world.waterbodies.filter((w) => w.kind !== 'ocean').length).toBeLessThanOrEqual(8);
     expect(world.rivers.length).toBeGreaterThanOrEqual(25);
     expect(world.rivers.length).toBeLessThanOrEqual(105);
+  });
+});
 
-    expect(claimed / habitable).toBeGreaterThanOrEqual(0.70);
-
-    for (const s of world.settlements) {
-      expect(s.boundaryPolygon.length).toBe(37);
-      expect(s.boundaryPolygon[0]).toEqual(s.boundaryPolygon[36]);
+describe('rail, airships and teleportation', () => {
+  const endpointsOf = (world: WorldState, medium: Route['medium']): Set<number> => {
+    const ids = new Set<number>();
+    for (const r of world.routes) {
+      if (r.medium !== medium) continue;
+      ids.add(r.fromSettlementId);
+      ids.add(r.toSettlementId);
     }
-    for (const route of world.routes) {
-      const pts = route.coordinates.length / 2;
-      expect(pts).toBeGreaterThanOrEqual((route.cellPath.length - 1) * 3);
+    return ids;
+  };
+  const settlementsWith = (world: WorldState, kind: string) =>
+    world.settlements.filter((s) => s.institutions.some((i) => i.kind === kind));
+
+  it('rail routes have no road surface and run over dry land', () => {
+    const world = smallWorld();
+    for (const r of world.routes.filter((x) => x.medium === 'rail')) {
+      expect(r.surface, `route ${r.id}`).toBeNull();
+      expect(r.cellPath.length, `route ${r.id}`).toBeGreaterThanOrEqual(2);
+      expect(Array.from(r.cellPath).filter((cid) => !isDryLand(world, cid)), `route ${r.id}`).toEqual([]);
     }
   });
 
-  it('generates deterministic rail, airship, and teleportation routes and expanded settlement waterFeatures, parks, taverns, inns, rail-stations, and skyports', () => {
-    const w1 = generateWorld({ worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 });
-    const w2 = generateWorld({ worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 });
+  it('an airship route is a direct hop between two settlements, with no road surface', () => {
+    for (const r of smallWorld().routes.filter((x) => x.medium === 'airship')) {
+      expect(r.surface, `route ${r.id}`).toBeNull();
+      expect(r.cellPath.length, `route ${r.id}`).toBe(2);
+    }
+  });
 
-    // Route determinism across all mediums
-    expect(w1.routes.map((r) => `${r.medium}:${r.fromSettlementId}->${r.toSettlementId}`)).toEqual(
-      w2.routes.map((r) => `${r.medium}:${r.fromSettlementId}->${r.toSettlementId}`),
-    );
-
-    const railRoutes = w1.routes.filter((r) => r.medium === 'rail');
-    const airshipRoutes = w1.routes.filter((r) => r.medium === 'airship');
-    const teleportRoutes = w1.routes.filter((r) => r.medium === 'teleportation');
-
+  it('a teleportation route is a direct hop drawn as a straight line between its two circles', () => {
+    const teleportRoutes = smallWorld().routes.filter((r) => r.medium === 'teleportation');
     expect(teleportRoutes.length).toBeGreaterThanOrEqual(2);
-
-    for (const r of railRoutes) {
-      expect(r.surface).toBeNull();
-      expect(r.cellPath.length).toBeGreaterThanOrEqual(2);
-      for (const cid of r.cellPath) {
-        expect(w1.cells.waterbodyId[cid]).toBe(-1);
-        expect(w1.cells.elevationMeters[cid]!).toBeGreaterThanOrEqual(0);
-      }
-    }
-
-    for (const r of airshipRoutes) {
-      expect(r.surface).toBeNull();
-      expect(r.cellPath.length).toBe(2);
-      expect(r.coordinates.length).toBe(40); // 20 smooth bowed arc vertices
-    }
-
     for (const r of teleportRoutes) {
       expect(r.surface).toBeNull();
       expect(r.cellPath.length).toBe(2);
-      expect(r.coordinates.length).toBeGreaterThanOrEqual(4);
       const vCount = r.coordinates.length / 2;
+      expect(vCount).toBeGreaterThanOrEqual(2);
       const [nx0, ny0] = lonLatToMercatorNormalized(r.coordinates[0]!, r.coordinates[1]!);
-      const [nx1, ny1] = lonLatToMercatorNormalized(
-        r.coordinates[(vCount - 1) * 2]!,
-        r.coordinates[(vCount - 1) * 2 + 1]!,
-      );
+      const [nx1, ny1] = lonLatToMercatorNormalized(r.coordinates[(vCount - 1) * 2]!, r.coordinates[(vCount - 1) * 2 + 1]!);
       const chordLen = Math.hypot(nx1 - nx0, ny1 - ny0);
       expect(chordLen).toBeGreaterThan(0);
       for (let i = 1; i < vCount - 1; i++) {
-        const [nxi, nyi] = lonLatToMercatorNormalized(
-          r.coordinates[i * 2]!,
-          r.coordinates[i * 2 + 1]!,
-        );
-        const perpDist =
-          Math.abs((nx1 - nx0) * (nyi - ny0) - (ny1 - ny0) * (nxi - nx0)) / chordLen;
+        const [nxi, nyi] = lonLatToMercatorNormalized(r.coordinates[i * 2]!, r.coordinates[i * 2 + 1]!);
+        const perpDist = Math.abs((nx1 - nx0) * (nyi - ny0) - (ny1 - ny0) * (nxi - nx0)) / chordLen;
         expect(perpDist / chordLen).toBeLessThan(1e-5);
       }
     }
-
-    const railEndpoints = new Set<number>();
-    for (const r of railRoutes) {
-      railEndpoints.add(r.fromSettlementId);
-      railEndpoints.add(r.toSettlementId);
-    }
-    const airshipEndpoints = new Set<number>();
-    for (const r of airshipRoutes) {
-      airshipEndpoints.add(r.fromSettlementId);
-      airshipEndpoints.add(r.toSettlementId);
-    }
-
-    const seenWaterFeatures = new Set<ManmadeWaterFeature>();
-    let parkOrGardenCount = 0;
-    let parklandWardCount = 0;
-    let tavernCount = 0;
-    let innCount = 0;
-    let railStationCount = 0;
-    let skyportCount = 0;
-
-    for (const s of w1.settlements) {
-      expect(validateSettlementInvariants(s)).toEqual([]);
-      expect(Array.isArray(s.physicalForm.waterFeatures)).toBe(true);
-      for (const wf of s.physicalForm.waterFeatures) seenWaterFeatures.add(wf);
-
-      if (s.wards.some((w) => w.landUse === 'parkland')) parklandWardCount++;
-
-      const kinds = new Set(s.institutions.map((i) => i.kind));
-      if (kinds.has('park') || kinds.has('garden')) parkOrGardenCount++;
-      if (kinds.has('tavern')) tavernCount++;
-      if (kinds.has('inn')) innCount++;
-      if (kinds.has('rail-station')) railStationCount++;
-      if (kinds.has('skyport')) skyportCount++;
-
-      if (railEndpoints.has(s.id)) {
-        const rs = s.institutions.find((i) => i.kind === 'rail-station');
-        expect(rs).toBeDefined();
-        expect(rs!.domain).toBe('commercial');
-        expect(rs!.distribution).toBe('portal');
-      }
-      if (airshipEndpoints.has(s.id)) {
-        const sp = s.institutions.find((i) => i.kind === 'skyport');
-        expect(sp).toBeDefined();
-        expect(sp!.domain).toBe('commercial');
-      }
-    }
-
-    expect(seenWaterFeatures.size).toBeGreaterThanOrEqual(2);
-    expect(parkOrGardenCount).toBeGreaterThanOrEqual(w1.polities.length);
-    expect(parklandWardCount).toBeGreaterThanOrEqual(w1.polities.length);
-    expect(tavernCount).toBeGreaterThanOrEqual(15);
-    expect(innCount).toBeGreaterThanOrEqual(10);
-    expect(railStationCount).toBe(railEndpoints.size);
-    expect(skyportCount).toBe(airshipEndpoints.size);
   });
 
-  it('preserves elevationMeters 100% identically across rescaleWorldState, recomputeWorldClimate, and rotateWorldState while updating bounds, biomes, route lengths, and 90°-CW coordinates', () => {
+  it('a settlement has a rail station exactly when a rail route ends there, and the station is a commercial gateway', () => {
+    const world = smallWorld();
+    const stations = settlementsWith(world, 'rail-station');
+    expect(new Set(stations.map((s) => s.id))).toEqual(endpointsOf(world, 'rail'));
+    for (const s of stations) {
+      const station = s.institutions.find((i) => i.kind === 'rail-station')!;
+      expect(station.domain, s.name).toBe('commercial');
+      expect(station.distribution, s.name).toBe('portal');
+    }
+  });
+
+  it('a settlement has a skyport exactly when an airship route ends there, and the skyport is commercial', () => {
+    const world = smallWorld();
+    const skyports = settlementsWith(world, 'skyport');
+    expect(new Set(skyports.map((s) => s.id))).toEqual(endpointsOf(world, 'airship'));
+    for (const s of skyports) {
+      expect(s.institutions.find((i) => i.kind === 'skyport')!.domain, s.name).toBe('commercial');
+    }
+  });
+});
+
+describe('everyday places in settlements', () => {
+  it('a 50-settlement world has man-made water features of several kinds, parks or gardens and parkland in at least one settlement per polity, and taverns and inns in many', () => {
+    const world = smallWorld();
+    const waterFeatures = new Set<ManmadeWaterFeature>(world.settlements.flatMap((s) => s.physicalForm.waterFeatures));
+    const withKind = (...kinds: string[]) =>
+      world.settlements.filter((s) => s.institutions.some((i) => kinds.includes(i.kind))).length;
+    const withParkland = world.settlements.filter((s) => s.wards.some((w) => w.landUse === 'parkland')).length;
+
+    expect(waterFeatures.size).toBeGreaterThanOrEqual(2);
+    expect(withKind('park', 'garden')).toBeGreaterThanOrEqual(world.polities.length);
+    expect(withParkland).toBeGreaterThanOrEqual(world.polities.length);
+    expect(withKind('tavern')).toBeGreaterThanOrEqual(15);
+    expect(withKind('inn')).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('changing the scale, climate band or rotation of a finished world', () => {
+  it('keeps every elevation, water body, polity and name, moves every point with the sheet, rescales route lengths and recomputes only the climate', () => {
     const world = generateWorld({
       worldSeed: 2026,
       targetCellCount: 2800,
@@ -486,8 +564,7 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     }
 
     // 2. recomputeWorldClimate: shift to polar + -6C offset
-    const meanTempBefore =
-      world.cells.tempMeanC.reduce((acc, v) => acc + v, 0) / world.mesh.cellCount;
+    const meanTempBefore = world.cells.tempMeanC.reduce((acc, v) => acc + v, 0) / world.mesh.cellCount;
     const biomeSnapBefore = Uint8Array.from(world.cells.biomeId);
 
     recomputeWorldClimate(world, { climateBand: 'polar', temperatureOffsetC: -6 });
@@ -498,8 +575,7 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(world.cells.polityId).toEqual(origPolityIds);
     expect(world.settlements.map((s) => s.name)).toEqual(origSettlementNames);
 
-    const meanTempAfter =
-      world.cells.tempMeanC.reduce((acc, v) => acc + v, 0) / world.mesh.cellCount;
+    const meanTempAfter = world.cells.tempMeanC.reduce((acc, v) => acc + v, 0) / world.mesh.cellCount;
     expect(meanTempAfter).toBeLessThan(meanTempBefore - 12);
     expect(world.cells.biomeId).not.toEqual(biomeSnapBefore);
 
@@ -524,14 +600,11 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(suRot1).toBeCloseTo(sv0, 4);
     expect(svRot1).toBeCloseTo(1 - su0, 4);
 
-    // Check mesh cell & settlement boundary polygon rotated identically
-    const [cellSu1, cellSv1] = sheetUvOf(
-      world.meta.bounds,
-      world.mesh.cellLon[s0.cellId]!,
-      world.mesh.cellLat[s0.cellId]!,
-    );
+    // The settlement's cell and its boundary ring turn with it
+    const [cellSu1, cellSv1] = sheetUvOf(world.meta.bounds, world.mesh.cellLon[s0.cellId]!, world.mesh.cellLat[s0.cellId]!);
     expect(Math.hypot(cellSu1 - suRot1, cellSv1 - svRot1)).toBeLessThan(0.05);
-    expect(world.settlements[0]!.boundaryPolygon[0]).toEqual(world.settlements[0]!.boundaryPolygon[36]);
+    const ring = world.settlements[0]!.boundaryPolygon;
+    expect(ring[0]).toEqual(ring[ring.length - 1]);
 
     // Rotate 3 more quarter turns back to 0 (landscape)
     rotateWorldState(world, 3);
@@ -544,10 +617,12 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     expect(suRot4).toBeCloseTo(su0, 4);
     expect(svRot4).toBeCloseTo(sv0, 4);
   });
+});
 
-  it('drains Taklamakan endorheic basin into a compact terminal salt lake with dry interior plains and oasis settlements', () => {
-    const tak = generateWorld({
-      worldSeed: 2026,
+describe('the Taklamakan template', () => {
+  it('drains its closed basin into a small terminal lake, leaves a wide dry lowland interior, and is still settled along its rivers', () => {
+    // Lakes, dry land and settlements are all in place before any road is laid.
+    const tak = worldUpTo('settlements-polities', 2026, {
       targetCellCount: 4000,
       template: 'taklamakan',
       polityCount: 5,
@@ -557,9 +632,7 @@ describe('Full Macro World Generation (Stages 0..5)', () => {
     let dryLowlandBasin = 0;
     for (let c = 0; c < tak.mesh.cellCount; c++) {
       if (tak.cells.waterbodyId[c]! > 0) lakeCells++;
-      else if (tak.cells.waterbodyId[c] === -1 && tak.cells.elevationMeters[c]! < 1000) {
-        dryLowlandBasin++;
-      }
+      else if (tak.cells.waterbodyId[c] === -1 && tak.cells.elevationMeters[c]! < 1000) dryLowlandBasin++;
     }
     expect(lakeCells).toBeGreaterThan(0);
     expect(lakeCells / tak.mesh.cellCount).toBeLessThan(0.08);

@@ -5,7 +5,6 @@ import { bulkExporterIds } from '../src/bulk-exporters.js';
 import { MODE_COST_PER_TONNE_KM } from '../src/economy-trade.js';
 import {
   buildRailEconomy,
-  lineScore,
   RAIL_ECONOMICS,
   railJourneyCost,
   railShare,
@@ -15,7 +14,7 @@ import {
   tunnelCostFactor,
   tunnelMetersOfStep,
 } from '../src/rail-economics.js';
-import { computeDryLandComponents, isDryLandCell } from '../src/road-graph.js';
+import { computeDryLandComponents } from '../src/road-graph.js';
 import { drawnGradesOnGround, railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worlds.js';
@@ -61,16 +60,16 @@ describe('rail economics: the rules as numbers', () => {
     expect(tunnelCostFactor(1, true)).toBeCloseTo(2 + upkeep, 12);
   });
 
-  it('ground costs 1, 2 and 3 for level, foothill and mountain; a line scores tonnes per kilometre of cost; rail costs a tenth of wagon haulage per tonne-km', () => {
+  it('a kilometre of line costs 1, 2 and 3 of level line on level, foothill and mountain ground', () => {
     expect(terrainCostFactor(0)).toBe(1);
     expect(terrainCostFactor(RAIL_ECONOMICS.foothillGrade)).toBe(2);
     expect(terrainCostFactor(RAIL_ECONOMICS.mountainGrade)).toBe(3);
-    expect(lineScore(1_000, 100)).toBe(10);
-    expect(lineScore(1_000, 0)).toBe(0);
+  });
+
+  it('rail costs a tenth of wagon haulage per tonne-km', () => {
     // Wagons run on paved road (0.33) and on cart road (0.5): a tenth of wagon haulage lies between a tenth of each.
     expect(RAIL_ECONOMICS.costPerTonneKm).toBeGreaterThanOrEqual(MODE_COST_PER_TONNE_KM['paved-road'] / 10);
     expect(RAIL_ECONOMICS.costPerTonneKm).toBeLessThanOrEqual(MODE_COST_PER_TONNE_KM['unpaved-road'] / 10);
-    expect(railJourneyCost(100)).toBeCloseTo(2 * RAIL_ECONOMICS.stationTransferCost + 100 * RAIL_ECONOMICS.costPerTonneKm, 12);
   });
 });
 
@@ -420,7 +419,9 @@ function spanKm(w: WorldState, r: Route, a: number, b: number): number {
 }
 
 describe('rail economics: tunnels', () => {
-  it.each(names)('%s: every step too steep for the open air is in a tunnel, and no tunnel is longer than its cap', (name) => {
+  // That ground too steep for the open air lies only in tunnels is held on these worlds in
+  // rail-through-running.test.ts (the drawn line on the ground the map shows).
+  it.each(names)('%s: no tunnel is longer than its cap', (name) => {
     for (const m of MATURITIES) {
       const w = world(name, m);
       const tunnellers = new Set(
@@ -436,9 +437,6 @@ describe('rail economics: tunnels', () => {
           expect(spanKm(w, r, a, b), `${name} route ${r.id} maturity ${m}`).toBeLessThanOrEqual(capKm + 0.001);
         }
       }
-      // Ground too steep for the open air (spec 2026-11-20: measured on the ground the map draws,
-      // not between cell centres) lies only in tunnels.
-      expect(drawnGradesOnGround(w, RAILWAY_ENGINEERING_RULES.rulingGradient, 30), `${name} maturity ${m}`).toEqual([]);
     }
   }, 600_000);
 

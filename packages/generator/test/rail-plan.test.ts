@@ -8,7 +8,6 @@ import {
   junctionTrackDensity,
   linesStoppingShort,
   railOf,
-  roundaboutNeighbours,
   shortRings,
   throughRunningDetours,
   townsPassedBy,
@@ -18,7 +17,7 @@ import { buildRailEconomy } from '../src/rail-economics.js';
 import { railPlanReportFor } from '../src/rail.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { RAIL_SHAPE_LIMITS } from './helpers/rail-shapes.js';
-import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
+import { generatedWorld, RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
 import { ownerApproved } from './helpers/owner-approved.js';
 
 /**
@@ -166,21 +165,25 @@ describe('rail plan: no ping-pong lines', () => {
 });
 
 describe('rail plan: roads answer the railway', () => {
-  const cartKm = (x: WorldState): number =>
-    x.routes.filter((r) => r.medium === 'land' && r.surface === 'unpaved-road').reduce((t, r) => t + r.lengthMeters / 1000, 0);
-  const withoutRail = (w: WorldState): WorldState => {
-    const off = structuredClone(w);
-    off.meta.params.transportTech.rail = false;
-    rebuildTransportNetworks(off, 'rail');
+  const railOff = new Map<string, WorldState>();
+  /** The world `name` with rail switched off and its networks rebuilt; made once and only read. */
+  const withoutRail = (name: string): WorldState => {
+    let off = railOff.get(name);
+    if (!off) {
+      off = structuredClone(railWorld(name, 0.5));
+      off.meta.params.transportTech.rail = false;
+      rebuildTransportNetworks(off, 'rail');
+      railOff.set(name, off);
+    }
     return off;
   };
-
 
   it('somewhere across the calibration worlds a road out of a station town is made a cart road by the station', () => {
     let upgraded = 0;
     for (const name of Object.keys(CALIBRATION_WORLDS)) {
-      const w = railWorld(name, 0.5);
-      const off = withoutRail(w);
+      // Generated in this run: the station rule reads the feeder tonnes, which a world read back from disk has not got.
+      const w = generatedWorld(name);
+      const off = withoutRail(name);
       const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
       // The station rule on its own (transport-networks.ts upgradeStationFeeders), over the roads as
       // they are without rail and the rail laid: where more road is then paved for rail's share, a
@@ -203,7 +206,7 @@ describe('rail plan: roads answer the railway', () => {
     const paved = (x: WorldState): number[] =>
       x.routes.filter((r) => r.medium === 'land' && r.surface === 'paved-road').map((r) => r.id).sort((a, b) => a - b);
     const withRail = new Set(paved(w));
-    expect(paved(withoutRail(w)).filter((id) => !withRail.has(id))).toEqual([]);
+    expect(paved(withoutRail(name)).filter((id) => !withRail.has(id))).toEqual([]);
   }, 900_000);
 });
 

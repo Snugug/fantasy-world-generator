@@ -107,7 +107,7 @@
           type="button"
           class="regen-btn"
           data-testid="regenerate"
-          disabled={store.isGenerating}
+          disabled={store.worldBusy}
           aria-label={store.needsRegenerate ? 'Regenerate (settings changed)' : 'Regenerate'}
           title={store.needsRegenerate ? 'Settings changed: regenerate to apply them' : 'Regenerate'}
           onclick={() => store.regenerate()}
@@ -176,7 +176,8 @@
     data-cells={store.summary.meta.params.targetCellCount}
     data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
     data-polities={store.summary.polities.length}
-    data-settlements={store.summary.settlements.length}
+    data-map-shown="true"
+    data-settlements={store.worldComplete ? store.summary.settlements.length : undefined}
     data-rivers={store.summary.riverCount}
   ></div>
 {/if}

@@ -12,6 +12,11 @@ interface Ground {
 
 const cache = new WeakMap<WorldState, Ground>();
 
+/** Drops the ground kept for `state`: its cells have moved (a resize, a new latitude band, a rotation). */
+export function forgetGround(state: WorldState): void {
+  cache.delete(state);
+}
+
 /** Elevation of the ground at (lon, lat), metres. */
 export function groundElevationAt(state: WorldState, lon: number, lat: number): number {
   let g = cache.get(state);

@@ -14,6 +14,7 @@ import {
   getRouteSpatialCache,
   roadEdgeKey,
   type RouteSearchScratch,
+  type RouteSpatialCache,
   type SettlementEdge,
 } from './road-graph.js';
 
@@ -97,7 +98,11 @@ const FOREST_BIOMES = new Set<number>(
  * rise, a ridge between two level cells counts both the climb and the descent.
  */
 export function halfEdgeRiseFallMeters(state: WorldState, u: number, v: number, halfEdgeIndex: number): number {
-  const spatial = getRouteSpatialCache(state);
+  return riseFallOn(getRouteSpatialCache(state), u, v, halfEdgeIndex);
+}
+
+/** halfEdgeRiseFallMeters with the state's spatial cache already in hand. */
+function riseFallOn(spatial: RouteSpatialCache, u: number, v: number, halfEdgeIndex: number): number {
   const eff = spatial.halfEdgeEffElev[halfEdgeIndex]!;
   const elevU = Math.max(0, spatial.cellVisualElev[u]!);
   const elevV = Math.max(0, spatial.cellVisualElev[v]!);
@@ -109,11 +114,16 @@ export function halfEdgeRiseFallMeters(state: WorldState, u: number, v: number, 
  * slope gives rise/run; a ridge between two level cells counts both the climb and the descent.
  */
 export function halfEdgeGrade(state: WorldState, u: number, v: number, halfEdgeIndex: number): number {
+  return gradeOn(getRouteSpatialCache(state), u, v, halfEdgeIndex);
+}
+
+/** halfEdgeGrade with the state's spatial cache already in hand. */
+function gradeOn(spatial: RouteSpatialCache, u: number, v: number, halfEdgeIndex: number): number {
   const run = Math.min(
     GRADE_MAX_RUN_METERS,
-    Math.max(GRADE_MIN_RUN_METERS, getRouteSpatialCache(state).halfEdgeDistMeters[halfEdgeIndex]!),
+    Math.max(GRADE_MIN_RUN_METERS, spatial.halfEdgeDistMeters[halfEdgeIndex]!),
   );
-  return halfEdgeRiseFallMeters(state, u, v, halfEdgeIndex) / run;
+  return riseFallOn(spatial, u, v, halfEdgeIndex) / run;
 }
 
 /** Switchback lengthening of a road at `tier` on `grade`: sqrt(1 + (grade / SWITCHBACK_GRADE)^2), 1 on the flat. */
@@ -136,11 +146,13 @@ export function roadEffectiveKm(
   halfEdgeIndex: number,
   tier: 'unpaved-road' | 'paved-road',
 ): number {
-  const km = getRouteSpatialCache(state).halfEdgeDistMeters[halfEdgeIndex]! / 1000;
-  const grade = halfEdgeGrade(state, u, v, halfEdgeIndex);
+  // Asked for at every step of the road searches: the spatial cache is looked up once.
+  const spatial = getRouteSpatialCache(state);
+  const km = spatial.halfEdgeDistMeters[halfEdgeIndex]! / 1000;
+  const grade = gradeOn(spatial, u, v, halfEdgeIndex);
   return (
     km * switchbackFactor(grade, tier) +
-    RISE_AND_FALL_KM_PER_METER * halfEdgeRiseFallMeters(state, u, v, halfEdgeIndex)
+    RISE_AND_FALL_KM_PER_METER * riseFallOn(spatial, u, v, halfEdgeIndex)
   );
 }
 
@@ -237,6 +249,58 @@ export interface LandLink {
   fromSettlementId: number;
   toSettlementId: number;
   cells: number[];
+}
+
+const SURFACE_CODE: Record<RoadSurface, number> = { trail: 1, 'unpaved-road': 2, 'paved-road': 3 };
+const SURFACE_OF_CODE: Array<RoadSurface | undefined> = [undefined, 'trail', 'unpaved-road', 'paved-road'];
+
+/**
+ * A network's road surfaces by edge key (a plain Map to everything that reads or writes it), which
+ * also keeps them by mesh half-edge, so the searches that ask about millions of steps need build no
+ * key for each. `ofStep` answers what `get(roadEdgeKey(u, v))` answers.
+ */
+export class EdgeSurfaces extends Map<string, RoadSurface> {
+  private readonly byHalfEdge: Uint8Array;
+
+  constructor(private readonly mesh: WorldState['mesh']) {
+    super();
+    this.byHalfEdge = new Uint8Array(mesh.cellNeighborIds.length);
+  }
+
+  private mirror(key: string, code: number): void {
+    const at = key.indexOf(':');
+    const u = Number(key.slice(0, at));
+    const v = Number(key.slice(at + 1));
+    const { cellNeighborOffsets: offsets, cellNeighborIds: ids } = this.mesh;
+    if (!(u >= 0 && v >= 0 && u < this.mesh.cellCount && v < this.mesh.cellCount)) return;
+    for (let i = offsets[u]!; i < offsets[u + 1]!; i++) if (ids[i] === v) this.byHalfEdge[i] = code;
+    for (let i = offsets[v]!; i < offsets[v + 1]!; i++) if (ids[i] === u) this.byHalfEdge[i] = code;
+  }
+
+  override set(key: string, surface: RoadSurface): this {
+    super.set(key, surface);
+    this.mirror(key, SURFACE_CODE[surface]);
+    return this;
+  }
+
+  override delete(key: string): boolean {
+    this.mirror(key, 0);
+    return super.delete(key);
+  }
+
+  override clear(): void {
+    this.byHalfEdge.fill(0);
+    super.clear();
+  }
+
+  /** The surface of the edge that half-edge `i` (from `u` to its neighbour `v`) lies on, if it has one. */
+  ofStep(u: number, v: number, i: number): RoadSurface | undefined {
+    // A caller's `i` is trusted only where it is that step's half-edge.
+    if (this.mesh.cellNeighborIds[i] !== v || i < this.mesh.cellNeighborOffsets[u]! || i >= this.mesh.cellNeighborOffsets[u + 1]!) {
+      return this.get(u < v ? `${u}:${v}` : `${v}:${u}`);
+    }
+    return SURFACE_OF_CODE[this.byHalfEdge[i]!];
+  }
 }
 
 export interface LandNetwork {
@@ -337,7 +401,7 @@ export function buildTrailWeb(state: WorldState, riverThreshold: number): LandNe
 
   const roadGraph = new PlanarRoadGraphState(state, nodeNx, nodeNy);
   const links: LandLink[] = [];
-  const surfaceOfEdge = new Map<string, RoadSurface>();
+  const surfaceOfEdge = new EdgeSurfaces(state.mesh);
   const pinnedEdges = new Set<string>();
   const icePhase2LinkIds: number[] = [];
   const joined = new CellUnion(mesh.cellCount);

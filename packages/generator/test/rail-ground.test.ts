@@ -68,7 +68,6 @@ describe('ground profile of a piece of line', () => {
     let climb = 0;
     for (let i = 1; i < h.length; i++) climb += Math.abs(h[i]! - h[i - 1]!);
     expect(profile(p).climbMeters).toBeCloseTo(climb, 0);
-    expect(Math.abs(profile(p).climbMeters - climb)).toBeLessThan(1);
   });
 
   it('the highest point is the highest ground sampled along the piece', () => {

@@ -13,6 +13,9 @@ async function saveShot(page: Page, name: string): Promise<void> {
 }
 
 async function zoomCenterTo(page: Page, mapCanvas: Locator, targetZoom: number): Promise<void> {
+  // The wheel must reach the map, not an inspector left open by the place last clicked.
+  const close = page.getByTestId('inspector-close');
+  if (await close.isVisible()) await close.click();
   await page.mouse.move(720, 450);
   for (let step = 0; step < 28; step++) {
     const cur = Number(await mapCanvas.getAttribute('data-zoom'));
@@ -48,14 +51,14 @@ async function centerCapital(page: Page, mapCanvas: Locator): Promise<void> {
     capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
   }
 
-  await page.mouse.move(capX, capY);
+  // A click on the capital centres it and opens the inspector on it.
+  await mapCanvas.click({ position: { x: capX, y: capY } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('settlement-culture-style')).toBeVisible();
-  await mapCanvas.click({ position: { x: capX, y: capY } });
   await page.waitForTimeout(300);
 }
 
-async function hoverUntilStreetFocus(page: Page): Promise<void> {
+async function clickUntilStreetFocus(page: Page): Promise<void> {
   const streetFocus = page.getByTestId('inspector-street-focus');
   const offsets: Array<[number, number]> = [
     [720, 450],
@@ -70,7 +73,10 @@ async function hoverUntilStreetFocus(page: Page): Promise<void> {
     [720, 520],
   ];
   for (const [x, y] of offsets) {
-    await page.mouse.move(x, y);
+    // The inspector opens by the place clicked: closed first, so the next click lands on the map.
+    const close = page.getByTestId('inspector-close');
+    if (await close.isVisible()) await close.click();
+    await page.mouse.click(x, y);
     try {
       await streetFocus.waitFor({ state: 'visible', timeout: 1200 });
       return;
@@ -109,6 +115,7 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
   await centerCapital(page, mapCanvas);
   const styleText1 = ((await page.getByTestId('settlement-culture-style').textContent()) ?? '').trim();
   expect(styleText1.length).toBeGreaterThan(2);
+  await page.getByTestId('inspector-close').click();
 
   if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
     await toggleAtlasBtn.click();
@@ -128,7 +135,7 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
   // 4. Street-level z16 check (buildings, outlines, walls, micro-labels & inspector street focus)
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
-  await hoverUntilStreetFocus(page);
+  await clickUntilStreetFocus(page);
   await expect(inspector.getByTestId('settlement-culture-style')).toHaveText(styleText1);
   await saveShot(page, 'city-z16-political.png');
 
@@ -202,7 +209,7 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
   }
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
-  await hoverUntilStreetFocus(page);
+  await clickUntilStreetFocus(page);
   await saveShot(page, 'city-z16-seed2-political.png');
 
   expect(pageErrors).toEqual([]);

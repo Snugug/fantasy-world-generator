@@ -3,6 +3,7 @@ import type { Route, Settlement, WorldState } from '@fantasy-maps/core';
 import { rebuildTransportNetworks } from '../src/index.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
+import { railWorld as world } from './helpers/rail-worlds.js';
 
 /**
  * The rail network is a set of lines through stations (rail rework, design §10):
@@ -12,16 +13,6 @@ import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
  * stations is strictly wrong"); the branch marks the track it shares (`sharedSpans`). (Which pieces a
  * network may be in is in rail-economics.test.ts: one grows from every capital, and they join later.)
  */
-
-const cache = new Map<string, WorldState>();
-const world = (name: string): WorldState => {
-  let w = cache.get(name);
-  if (!w) {
-    w = CALIBRATION_WORLDS[name]!();
-    cache.set(name, w);
-  }
-  return w;
-};
 
 const railOf = (w: WorldState): Route[] => w.routes.filter((r) => r.medium === 'rail');
 

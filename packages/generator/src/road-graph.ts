@@ -262,22 +262,34 @@ export interface RouteSpatialCache {
 
 const routeSpatialCache = new WeakMap<WorldState, RouteSpatialCache>();
 
+let lastSpatialState: WorldState | null = null;
+let lastSpatialCache: RouteSpatialCache | undefined;
+
+/** Object.is for two numbers: equal, with +0 and -0 apart and NaN equal to NaN. */
+function sameNumber(a: number, b: number): boolean {
+  return a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b;
+}
+
 export function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
   const { meta, mesh, cells } = state;
   const n = mesh.cellCount;
   const last = Math.max(0, n - 1);
-  const cached = routeSpatialCache.get(state);
+  // Asked for at every step of the road searches: the state last asked about is kept at hand, and
+  // its stamp compared without Object.is (`sameNumber` is the same test).
+  const cached = state === lastSpatialState ? lastSpatialCache : routeSpatialCache.get(state);
   if (cached) {
     const sv = cached.stampValues;
     if (
       sv[0] === n &&
-      Object.is(sv[1], mesh.cellLon[0] ?? 0) &&
-      Object.is(sv[2], mesh.cellLat[0] ?? 0) &&
-      Object.is(sv[3], mesh.cellLon[last] ?? 0) &&
-      Object.is(sv[4], mesh.cellLat[last] ?? 0) &&
-      Object.is(sv[5], cells.waterbodyId[0] ?? -2) &&
-      Object.is(sv[6], cells.waterbodyId[last] ?? -2)
+      sameNumber(sv[1]!, mesh.cellLon[0] ?? 0) &&
+      sameNumber(sv[2]!, mesh.cellLat[0] ?? 0) &&
+      sameNumber(sv[3]!, mesh.cellLon[last] ?? 0) &&
+      sameNumber(sv[4]!, mesh.cellLat[last] ?? 0) &&
+      sameNumber(sv[5]!, cells.waterbodyId[0] ?? -2) &&
+      sameNumber(sv[6]!, cells.waterbodyId[last] ?? -2)
     ) {
+      lastSpatialState = state;
+      lastSpatialCache = cached;
       return cached;
     }
   }
@@ -447,6 +459,8 @@ export function getRouteSpatialCache(state: WorldState): RouteSpatialCache {
     halfEdgeEffElev,
   };
   routeSpatialCache.set(state, built);
+  lastSpatialState = state;
+  lastSpatialCache = built;
   return built;
 }
 
@@ -697,6 +711,7 @@ export class PlanarRoadGraphState {
       const key = roadEdgeKey(u, v);
       if (this.edges.has(key)) continue;
       this.edges.add(key);
+      this.edgeNumbers.add(u < v ? u * this.state.mesh.cellCount + v : v * this.state.mesh.cellCount + u);
       const ax = this.nodeNx[u]!;
       const ay = this.nodeNy[u]!;
       const bx = this.nodeNx[v]!;
@@ -754,8 +769,23 @@ export class PlanarRoadGraphState {
     }
   }
 
+  /** `edges` again, as `low * cellCount + high`, for the crossing check (no key to build). Kept with `edges` in addPath. */
+  private readonly edgeNumbers = new Set<number>();
+  /** wouldCrossExisting's answers by `u * cellCount + v`, as `2 * segments then + (1 if it crossed)`: good until more road is laid. */
+  private readonly crossKnown = new Map<number, number>();
+
   wouldCrossExisting(u: number, v: number): boolean {
-    if (this.edges.has(roadEdgeKey(u, v))) return false;
+    const knownKey = u * this.state.mesh.cellCount + v;
+    const had = this.crossKnown.get(knownKey);
+    const segmentsNow = this.segments.length;
+    if (had !== undefined && had >> 1 === segmentsNow) return (had & 1) === 1;
+    const crosses = this.crossesExisting(u, v);
+    this.crossKnown.set(knownKey, segmentsNow * 2 + (crosses ? 1 : 0));
+    return crosses;
+  }
+
+  private crossesExisting(u: number, v: number): boolean {
+    if (this.edgeNumbers.has(u < v ? u * this.state.mesh.cellCount + v : v * this.state.mesh.cellCount + u)) return false;
     const ax = this.nodeNx[u]!;
     const ay = this.nodeNy[u]!;
     const bx = this.nodeNx[v]!;

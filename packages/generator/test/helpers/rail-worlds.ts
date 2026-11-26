@@ -1,13 +1,14 @@
 import { computeWorldBounds, type Route, type WorldState } from '@fantasy-maps/core';
 import { generateWorld, rebuildTransportNetworks } from '../../src/index.js';
-import { CALIBRATION_WORLDS } from './golden-worlds.js';
+import { CALIBRATION_BUILDERS } from './golden-worlds.js';
+import { cachedWorld } from './world-cache.js';
 
 /** The owner's world: the app's options for seed 2026, continents, 3,200 km wide. */
 export const OWNER_WORLD = 'owner-continents-2026-3200km';
 
-/** The six calibration worlds and the owner's world. */
-export const RAIL_WORLDS: Readonly<Record<string, () => WorldState>> = {
-  ...CALIBRATION_WORLDS,
+/** How the six calibration worlds and the owner's world are generated. */
+const RAIL_BUILDERS: Readonly<Record<string, () => WorldState>> = {
+  ...CALIBRATION_BUILDERS,
   [OWNER_WORLD]: () =>
     generateWorld({
       worldSeed: 2026,
@@ -26,6 +27,24 @@ export const RAIL_WORLDS: Readonly<Record<string, () => WorldState>> = {
     }),
 };
 
+/** The six calibration worlds and the owner's world: each call gives a world of its own, read back from the worlds kept on disk once generated. */
+export const RAIL_WORLDS: Readonly<Record<string, () => WorldState>> = Object.fromEntries(
+  Object.entries(RAIL_BUILDERS).map(([name, build]) => [name, () => cachedWorld(name, build, RAIL_BUILDERS)]),
+);
+
+const generated = new Map<string, WorldState>();
+
+/**
+ * One of RAIL_WORLDS generated in this run (once per test file), never read back from disk: for the
+ * few tests that read what generation keeps beside a world (the road economy's result, the rail
+ * feeder tonnes). Slower than `railWorld`; do not change the world it gives.
+ */
+export function generatedWorld(name: string): WorldState {
+  let w = generated.get(name);
+  if (!w) generated.set(name, (w = RAIL_BUILDERS[name]!()));
+  return w;
+}
+
 const base = new Map<string, WorldState>();
 const variants = new Map<string, WorldState>();
 
@@ -34,18 +53,24 @@ export function railWorld(name: string, maturity = 0.5, tunnels = true): WorldSt
   const key = `${name}|${maturity}|${tunnels}`;
   let w = variants.get(key);
   if (w) return w;
-  let b = base.get(name);
-  if (!b) {
-    b = RAIL_WORLDS[name]!();
-    base.set(name, b);
-  }
+  const baseOf = (): WorldState => {
+    let b = base.get(name);
+    if (!b) {
+      b = RAIL_WORLDS[name]!();
+      base.set(name, b);
+    }
+    return b;
+  };
   if (maturity === 0.5 && tunnels) {
-    w = b;
+    w = baseOf();
   } else {
-    w = structuredClone(b);
-    w.meta.params.transportTech.railMaturity = maturity;
-    w.meta.params.transportTech.railTunnels = tunnels;
-    rebuildTransportNetworks(w, 'rail');
+    w = cachedWorld(key, () => {
+      const rebuilt = structuredClone(baseOf());
+      rebuilt.meta.params.transportTech.railMaturity = maturity;
+      rebuilt.meta.params.transportTech.railTunnels = tunnels;
+      rebuildTransportNetworks(rebuilt, 'rail');
+      return rebuilt;
+    });
   }
   variants.set(key, w);
   return w;

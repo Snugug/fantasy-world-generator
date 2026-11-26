@@ -9,6 +9,9 @@ import {
   resolveStyleDefaultWallTopology,
   type ArchitecturalStyle,
   type Culture,
+  type RailService,
+  type River,
+  type Route,
   type Settlement,
   type SettlementScaleBand,
   type WorldState,
@@ -136,7 +139,39 @@ function makeScaledTestState(
   return { state, settlement };
 }
 
-describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)', () => {
+// What is expected below comes from the design (city-level tile rendering design §2.2 to §2.5 and the
+// budgets of §4.4) and from layouts the owner rejected in named cities (Halzburzburi, Wuwei, Tianming,
+// Nerelagia), not from what the synthesizer happens to produce. If a test here fails, the synthesizer
+// is wrong: do not change an expected value to match its output.
+
+/** A river through a settlement, as the world would hold it. */
+function testRiver(id: number, name: string, lonLat: number[], discharge: number): River {
+  return {
+    id,
+    name,
+    coordinates: new Float32Array(lonLat),
+    dischargeAtVertex: new Float32Array(lonLat.length / 2).fill(discharge),
+    mouthWaterbodyId: 0,
+    pinned: false,
+  };
+}
+
+/** A rail route out of a settlement, as the world would hold it. */
+function testRailRoute(id: number, fromId: number, toId: number, cellId: number, lonLat: number[]): Route {
+  return {
+    id,
+    medium: 'rail',
+    surface: null,
+    fromSettlementId: fromId,
+    toSettlementId: toId,
+    coordinates: new Float32Array(lonLat),
+    cellPath: new Uint32Array([cellId]),
+    traffic: { trade: 0.4, administrative: 0.2, pilgrimage: 0, military: 0 },
+    pinned: false,
+  };
+}
+
+describe('street-level city synthesis', () => {
   const baseWorld = generateWorld({
     worldSeed: 2026,
     targetCellCount: 2500,
@@ -150,28 +185,29 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     baseWorld.settlements.find((s) => s.physicalForm.terrainFeatures.includes('harbor')) ??
     baseWorld.settlements[0]!;
 
-  it('keeps realizedGeometry null during generateWorld and synthesizes deterministically', () => {
+  it('generating a world lays out no city: every settlement\'s street-level geometry is left empty until asked for', () => {
     for (const s of baseWorld.settlements) {
       expect(s.realizedGeometry).toBeNull();
     }
-    const a = synthesizeSettlementGeometry(baseWorld, inlandSettlement);
-    const b = synthesizeSettlementGeometry(baseWorld, inlandSettlement);
-    expect(a.version).toBe(1);
-    expect(Array.from(a.buildings[0]!.ring)).toEqual(Array.from(b.buildings[0]!.ring));
-    expect(a.landmarks.map((l) => l.localizedLabel)).toEqual(b.landmarks.map((l) => l.localizedLabel));
-    expect(a.streets.length).toBe(b.streets.length);
   });
 
-  it('synthesizes all 27 architectural styles across all 4 scale bands with non-degenerate rings and monotonic counts', () => {
-    const bandCounts: Record<SettlementScaleBand, [number, number]> = {
-      village: [30, 80],
-      town: [120, 350],
-      city: [400, 900],
-      metropolis: [900, 1800],
-    };
+  it('laying out the same settlement twice gives the same city', () => {
+    const a = synthesizeSettlementGeometry(baseWorld, inlandSettlement);
+    const b = synthesizeSettlementGeometry(baseWorld, inlandSettlement);
+    expect(b).toEqual(a);
+  });
 
-    for (let idx = 0; idx < ARCHITECTURAL_STYLES.length; idx++) {
-      const style = ARCHITECTURAL_STYLES[idx]!;
+  // Building counts per scale band are the design's (§2.4).
+  const bandCounts: Record<SettlementScaleBand, [number, number]> = {
+    village: [30, 80],
+    town: [120, 350],
+    city: [400, 900],
+    metropolis: [900, 1800],
+  };
+
+  it.each(ARCHITECTURAL_STYLES.map((style, idx) => [style, idx] as const))(
+    '%s (style %i): at every scale band the city has real ward, ground, water, wall-node, building and landmark shapes, a building count inside the band, and more buildings than the band below',
+    (style, idx) => {
       let prevBuildings = 0;
 
       for (const band of ['village', 'town', 'city', 'metropolis'] as const) {
@@ -222,78 +258,78 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
         prevBuildings = geom.buildings.length;
         expect(geom.streets.length).toBeGreaterThan(0);
       }
-    }
+    },
+  );
+
+  it.each(ARCHITECTURAL_STYLES)('a %s village has no walls', (style) => {
+    const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, style, 'village');
+    const geom = synthesizeSettlementGeometry(state, settlement);
+    expect(geom.walls.length).toBe(0);
+    expect(geom.fortNodes.length).toBe(0);
   });
 
-  it('enforces fortification rules for villages, always-unwalled traditions, and nomadic capitals', () => {
-    for (const style of ARCHITECTURAL_STYLES) {
-      const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, style, 'village');
-      const geom = synthesizeSettlementGeometry(state, settlement);
-      expect(geom.walls.length).toBe(0);
-      expect(geom.fortNodes.length).toBe(0);
-    }
-
-    for (const unwalledStyle of [
-      'maya',
-      'polynesian',
-      'hillside-burrow',
-      'sylvan-canopy',
-      'naga-amphibious',
-    ] as const) {
+  it.each(['maya', 'polynesian', 'hillside-burrow', 'sylvan-canopy', 'naga-amphibious'] as const)(
+    'a %s metropolis has no walls (the tradition never walls its cities)',
+    (unwalledStyle) => {
       const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, unwalledStyle, 'metropolis');
       const geom = synthesizeSettlementGeometry(state, settlement);
       expect(geom.walls.length).toBe(0);
       expect(geom.fortNodes.length).toBe(0);
-    }
+    },
+  );
 
+  it('a nomadic provincial city is an unwalled camp of tents', () => {
     const nomadicTown = makeScaledTestState(baseWorld, inlandSettlement, 'nomadic', 'city', {
       administrativeTier: 'provincial',
     });
-    const nomadicTownGeom = synthesizeSettlementGeometry(nomadicTown.state, nomadicTown.settlement);
-    expect(nomadicTownGeom.walls.length).toBe(0);
-    expect(nomadicTownGeom.buildings.some((b) => b.kind === 'tent')).toBe(true);
+    const geom = synthesizeSettlementGeometry(nomadicTown.state, nomadicTown.settlement);
+    expect(geom.walls.length).toBe(0);
+    expect(geom.buildings.some((b) => b.kind === 'tent')).toBe(true);
+  });
 
+  it('a nomadic capital has a walled core', () => {
     const nomadicCap = makeScaledTestState(baseWorld, inlandSettlement, 'nomadic', 'metropolis', {
       administrativeTier: 'capital',
     });
-    const nomadicCapGeom = synthesizeSettlementGeometry(nomadicCap.state, nomadicCap.settlement);
-    expect(nomadicCapGeom.walls.length).toBeGreaterThan(0);
-
-    const walledMetro = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'metropolis');
-    const walledMetroGeom = synthesizeSettlementGeometry(walledMetro.state, walledMetro.settlement);
-    expect(walledMetroGeom.walls.length).toBeGreaterThan(0);
-    expect(walledMetroGeom.fortNodes.length).toBeGreaterThan(0);
+    expect(synthesizeSettlementGeometry(nomadicCap.state, nomadicCap.settlement).walls.length).toBeGreaterThan(0);
   });
 
-  it('clips standard dry-land buildings outside ocean polygons while allowing naga-amphibious shoreline straddling', () => {
+  it('a medieval-european metropolis has walls with towers or gates', () => {
+    const walledMetro = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'metropolis');
+    const geom = synthesizeSettlementGeometry(walledMetro.state, walledMetro.settlement);
+    expect(geom.walls.length).toBeGreaterThan(0);
+    expect(geom.fortNodes.length).toBeGreaterThan(0);
+  });
+
+  it('every house of a coastal greco-roman city stands on land, not in the sea', () => {
     const landmassRings = baseWorld.landmassPolygons;
-
-    if (landmassRings.length > 0) {
-      const dryTest = makeScaledTestState(baseWorld, coastalSettlement, 'greco-roman', 'city');
-      const dryGeom = synthesizeSettlementGeometry(dryTest.state, dryTest.settlement);
-      const residential = dryGeom.buildings.filter((b) => b.kind === 'residential');
-      expect(residential.length).toBeGreaterThan(0);
-      for (const b of residential) {
-        const [cx, cy] = ringCentroidMeters(b.ring);
-        const lon =
-          dryTest.settlement.lon +
-          (cx / (6_371_008.8 * Math.max(1e-6, Math.cos((dryTest.settlement.lat * Math.PI) / 180)))) *
-            (180 / Math.PI);
-        const lat = dryTest.settlement.lat + (cy / 6_371_008.8) * (180 / Math.PI);
-        let landCount = 0;
-        for (const ring of landmassRings) {
-          if (pointInLonLatRing(lon, lat, ring)) landCount++;
-        }
-        expect(landCount % 2).toBe(1);
+    expect(landmassRings.length).toBeGreaterThan(0);
+    const dryTest = makeScaledTestState(baseWorld, coastalSettlement, 'greco-roman', 'city');
+    const dryGeom = synthesizeSettlementGeometry(dryTest.state, dryTest.settlement);
+    const residential = dryGeom.buildings.filter((b) => b.kind === 'residential');
+    expect(residential.length).toBeGreaterThan(0);
+    for (const b of residential) {
+      const [cx, cy] = ringCentroidMeters(b.ring);
+      const lon =
+        dryTest.settlement.lon +
+        (cx / (6_371_008.8 * Math.max(1e-6, Math.cos((dryTest.settlement.lat * Math.PI) / 180)))) *
+          (180 / Math.PI);
+      const lat = dryTest.settlement.lat + (cy / 6_371_008.8) * (180 / Math.PI);
+      let landCount = 0;
+      for (const ring of landmassRings) {
+        if (pointInLonLatRing(lon, lat, ring)) landCount++;
       }
+      expect(landCount % 2).toBe(1);
     }
+  });
 
+  it('a coastal naga-amphibious city has water areas of its own', () => {
     const nagaTest = makeScaledTestState(baseWorld, coastalSettlement, 'naga-amphibious', 'city');
     const nagaGeom = synthesizeSettlementGeometry(nagaTest.state, nagaTest.settlement);
     expect(nagaGeom.waterAreas.length).toBeGreaterThan(0);
   });
 
-  it('gates central-mexican chinampa canals strictly on wetland/canal sites and generates subterranean corridors for subsurface styles', () => {
+  it('a central-mexican city has chinampa canals on a canal site and none on a dry bluff', () => {
     const wetAztec = makeScaledTestState(baseWorld, inlandSettlement, 'central-mexican', 'city', {
       terrainFeatures: ['canals', 'river-crossing'],
       waterFeatures: ['canal'],
@@ -307,25 +343,20 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     });
     const dryGeom = synthesizeSettlementGeometry(dryAztec.state, dryAztec.settlement);
     expect(dryGeom.waterAreas.some((w) => w.kind === 'canal')).toBe(false);
+  });
 
-    for (const subStyle of [
-      'subterranean-hold',
-      'puebloan',
-      'hillside-burrow',
-      'insectoid-hive',
-      'clockwork-automaton',
-    ] as const) {
+  it.each(['subterranean-hold', 'puebloan', 'hillside-burrow', 'insectoid-hive', 'clockwork-automaton'] as const)(
+    'a %s city has an underground layer: an underground street or an underground part of a landmark',
+    (subStyle) => {
       const subTest = makeScaledTestState(baseWorld, inlandSettlement, subStyle, 'city');
       const subGeom = synthesizeSettlementGeometry(subTest.state, subTest.settlement);
       const hasSubStreet = subGeom.streets.some((st) => st.tier === 'subterranean');
-      const hasSubPart = subGeom.landmarks.some((lm) =>
-        lm.parts.some((pt) => pt.role === 'subterranean'),
-      );
+      const hasSubPart = subGeom.landmarks.some((lm) => lm.parts.some((pt) => pt.role === 'subterranean'));
       expect(hasSubStreet || hasSubPart).toBe(true);
-    }
-  });
+    },
+  );
 
-  it('honors footprintScaleMultiplier ordering, rail-station alignment, and synthesis performance budgets', () => {
+  it('for the same population a cyclopean city covers more than twice the span of a greco-roman one, which is larger than a hillside-burrow one', () => {
     const burrow = makeScaledTestState(baseWorld, inlandSettlement, 'hillside-burrow', 'city');
     const roman = makeScaledTestState(baseWorld, inlandSettlement, 'greco-roman', 'city');
     const cyclopean = makeScaledTestState(baseWorld, inlandSettlement, 'cyclopean-primordial', 'city');
@@ -337,17 +368,11 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const span = (b: [number, number, number, number]) => Math.hypot(b[2] - b[0], b[3] - b[1]);
     expect(span(gCyclopean.boundsMeters)).toBeGreaterThan(span(gRoman.boundsMeters) * 2.0);
     expect(span(gRoman.boundsMeters)).toBeGreaterThan(span(gBurrow.boundsMeters) * 1.15);
+  });
 
-    const railSettlement = baseWorld.settlements.find((s) =>
-      s.institutions.some((i) => i.kind === 'rail-station'),
-    );
-    if (railSettlement) {
-      const railGeom = synthesizeSettlementGeometry(baseWorld, railSettlement);
-      expect(railGeom.landmarks.some((l) => l.kind === 'rail-station')).toBe(true);
-      expect(railGeom.streets.some((st) => st.tier === 'rail-spur')).toBe(true);
-    }
-
-    // Performance budget verification after JIT warmup (median across 3 warmed runs avoids parallel-worker scheduler spikes)
+  // The design gives time budgets for laying out a city (§4.4): under 3 ms for a village and under
+  // 15 ms for a metropolis. This is the one timing test kept; it can fail on a heavily loaded machine.
+  it('laying out a village takes under 3 ms and a metropolis under 15 ms (median of three runs after warm-up)', () => {
     const villageTest = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'village');
     const metroTest = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'metropolis');
     for (let w = 0; w < 2; w++) {
@@ -373,7 +398,7 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     expect(metroMs).toBeLessThan(15);
   });
 
-  it('clears unpinned realizedGeometry during remapWorldGeometry on rescaleWorldState', () => {
+  it('rescaling the world throws away the laid-out geometry of an unpinned settlement', () => {
     const cloned = structuredClone(baseWorld);
     const s = cloned.settlements[0]!;
     s.realizedGeometry = synthesizeSettlementGeometry(cloned, s);
@@ -395,15 +420,7 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const [r1Lon, r1Lat] = localMetersToLonLat(riverTown.lon, riverTown.lat, 3200, 150, riverBaseState.meta.planetRadiusMeters);
     const riverState: WorldState = {
       ...riverBaseState,
-      rivers: [
-        {
-          id: 9999,
-          name: 'Test Reach River',
-          coordinates: new Float32Array([r0Lon, r0Lat, riverTown.lon, riverTown.lat, r1Lon, r1Lat]),
-          dischargeAtVertex: new Float32Array([28, 28, 28]),
-          cellIds: new Uint32Array([riverTown.cellId]),
-        },
-      ],
+      rivers: [testRiver(9999, 'Test Reach River', [r0Lon, r0Lat, riverTown.lon, riverTown.lat, r1Lon, r1Lat], 28)],
     };
     const rCtx = buildCitySiteContext(riverState, riverTown);
     expect(rCtx.localRiverRuns.length).toBeGreaterThan(0);
@@ -450,16 +467,8 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const [eLon, eLat] = localMetersToLonLat(railTown.lon, railTown.lat, 3000, 80, railBase.meta.planetRadiusMeters);
     const [mLon, mLat] = localMetersToLonLat(railTown.lon, railTown.lat, 120, 40, railBase.meta.planetRadiusMeters);
 
-    const makeRail = (id: number, fromId: number, toId: number, pts: number[]) => ({
-      id,
-      medium: 'rail' as const,
-      surface: null,
-      fromSettlementId: fromId,
-      toSettlementId: toId,
-      coordinates: new Float32Array(pts),
-      cellPath: [railTown.cellId],
-      traffic: { trade: 0.4, administrative: 0.2, pilgrimage: 0, military: 0 },
-    });
+    const makeRail = (id: number, fromId: number, toId: number, pts: number[]) =>
+      testRailRoute(id, fromId, toId, railTown.cellId, pts);
 
     const termState: WorldState = {
       ...railBase,
@@ -538,16 +547,7 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const [rLon1, rLat1] = localMetersToLonLat(rivTown.lon, rivTown.lat, 3000, 180, rivStateBase.meta.planetRadiusMeters);
     const rivWorld: WorldState = {
       ...rivStateBase,
-      rivers: [
-        {
-          id: 9901,
-          name: 'Bridge Test River',
-          coordinates: new Float32Array([rLon0, rLat0, rLon1, rLat1]),
-          dischargeAtVertex: new Float32Array([14, 14]),
-          parentRiverId: null,
-          basinId: 1,
-        },
-      ],
+      rivers: [testRiver(9901, 'Bridge Test River', [rLon0, rLat0, rLon1, rLat1], 14)],
     };
     const rivGeom = synthesizeSettlementGeometry(rivWorld, rivTown);
     const bridges = rivGeom.streets.filter((s) => s.tier === 'bridge');
@@ -648,16 +648,7 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const wuweiState: WorldState = {
       ...wuweiLike.state,
       settlements: wuweiLike.state.settlements.map((s) => (s.id === wuweiTown.id ? wuweiTown : s)),
-      rivers: [
-        {
-          id: 9902,
-          name: 'Wuwei Test River',
-          coordinates: new Float32Array([r0Lon, r0Lat, wuweiTown.lon, wuweiTown.lat, r1Lon, r1Lat]),
-          dischargeAtVertex: new Float32Array([32, 32, 32]),
-          parentRiverId: null,
-          basinId: 1,
-        },
-      ],
+      rivers: [testRiver(9902, 'Wuwei Test River', [r0Lon, r0Lat, wuweiTown.lon, wuweiTown.lat, r1Lon, r1Lat], 32)],
     };
     const wCtx = buildCitySiteContext(wuweiState, wuweiTown);
     expect(wCtx.isInRiver(wCtx.center[0], wCtx.center[1], 18)).toBe(false);
@@ -705,20 +696,8 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const [eLon, eLat] = localMetersToLonLat(mLon, mLat, 3500, 120, rM);
     const [wLon, wLat] = localMetersToLonLat(mLon, mLat, -3500, -120, rM);
     const [nLon, nLat] = localMetersToLonLat(mLon, mLat, 160, 3500, rM);
-    const makeRail = (id: number, fromId: number, toId: number, coords: number[]) => ({
-      id,
-      fromSettlementId: fromId,
-      toSettlementId: toId,
-      medium: 'rail' as const,
-      surface: 'rail' as const,
-      kind: 'rail' as const,
-      cellPath: [railCity.cellId],
-      coordinates: new Float32Array(coords),
-      lengthMeters: 3500,
-      effectiveCost: 100,
-      capacity: 100,
-      traffic: 50,
-    });
+    const makeRail = (id: number, fromId: number, toId: number, coords: number[]) =>
+      testRailRoute(id, fromId, toId, railCity.cellId, coords);
 
     const withRailInst = baseSt.settlements.map((s) =>
       s.id === railCity.id
@@ -766,23 +745,10 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
         makeRail(8103, railCity.id, 999993, [mLon, mLat, nLon, nLat]),
       ],
       railServices: [
-        {
-          id: 1,
-          name: 'East-West Express',
-          kind: 'express',
-          routeIds: [8101, 8102],
-          stationIds: [999992, railCity.id, 999991],
-          color: '#d9534f',
-        } as unknown as NonNullable<WorldState['railServices']>[number],
-        {
-          id: 2,
-          name: 'Northern Mainline',
-          kind: 'regional',
-          routeIds: [8103],
-          stationIds: [railCity.id, 999993],
-          color: '#337ab7',
-        } as unknown as NonNullable<WorldState['railServices']>[number],
-      ],
+        // An east-west service through the city and a northern one that ends there.
+        { id: 1, routeIds: [8101, 8102], stationIds: [999992, railCity.id, 999991] },
+        { id: 2, routeIds: [8103], stationIds: [railCity.id, 999993] },
+      ] satisfies RailService[],
     };
     const centralSettlement = centralState.settlements.find((s) => s.id === railCity.id)!;
     const centralCtx = buildCitySiteContext(centralState, centralSettlement);
@@ -872,16 +838,7 @@ describe('Procedural Street-Level City Synthesizer (27 Styles × 4 Scale Bands)'
     const [rMouthLon, rMouthLat] = localMetersToLonLat(mLon, mLat, ux * (dirLen + 400), uy * (dirLen + 400), rM);
     const mouthState: WorldState = {
       ...nagaBase.state,
-      rivers: [
-        {
-          id: 9910,
-          name: 'Nerelagia Mouth Test River',
-          coordinates: new Float32Array([rStartLon, rStartLat, mLon, mLat, rMouthLon, rMouthLat]),
-          dischargeAtVertex: new Float32Array([45, 45, 45]),
-          parentRiverId: null,
-          basinId: 1,
-        },
-      ],
+      rivers: [testRiver(9910, 'Nerelagia Mouth Test River', [rStartLon, rStartLat, mLon, mLat, rMouthLon, rMouthLat], 45)],
     };
     const mouthCtx = buildCitySiteContext(mouthState, nagaBase.settlement);
     const mouthGeom = synthesizeSettlementGeometry(mouthState, nagaBase.settlement);

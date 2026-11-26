@@ -93,7 +93,7 @@ async function verifyNoExtraChromeAndNativeDialogSearch(page: Page, canvas: Loca
   await expect(finder).toBeVisible();
   await expect(finderInput).toBeFocused();
   await page.keyboard.type('Tirilmar');
-  await expect(page.getByTestId('map-focus-badge')).toContainText('Tirilmar');
+  await expect(page.getByTestId('map-focus-badge')).toHaveAttribute('data-feature-name', 'Tirilmar');
   // Repeat Ctrl+F while open keeps focus in the search input and selects the query text
   await page.keyboard.press('Control+f');
   await expect(finderInput).toBeFocused();
@@ -118,7 +118,10 @@ async function verifyLayeredMapNavigation(
 ): Promise<void> {
   const shell = page.locator('.map-viewport-shell');
 
-  // Layer 0: Page Tab order has ONLY 1 stop for the map (<canvas>) -> straight to Atlas
+  // Layer 0: Page Tab order has ONLY 1 stop for the map (<canvas>) -> straight to Atlas.
+  // (With nothing inspected: an open inspector popup is a stop of its own, after the map.)
+  const inspectorClose = page.getByTestId('inspector-close');
+  if (await inspectorClose.isVisible()) await inspectorClose.click();
   await canvas.focus();
   await expect(canvas).toBeFocused();
   await expect(shell).toHaveAttribute('data-map-layer', 'canvas');
@@ -279,6 +282,13 @@ async function verifyLayeredMapNavigation(
   await page.keyboard.press('Enter');
   await expect(shell).toHaveAttribute('data-map-layer', 'streets');
 
+  // An item's popup, where one has opened, takes the first Escape for itself (owner, 2026-11-25).
+  await page.waitForTimeout(600);
+  if (await page.getByTestId('feature-inspector').isVisible()) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('feature-inspector')).toBeHidden();
+  }
+
   // Escape #1: Layer 3 (Wards) -> Layer 2 (Parent City) restoring pre-city zoom
   await page.keyboard.press('Escape');
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
@@ -310,7 +320,13 @@ async function verifyLayeredMapNavigation(
   await page.keyboard.type(searchCityName);
   await page.keyboard.press('Enter');
   await expect(finder).not.toBeVisible();
-  await expect(page.getByTestId('map-focus-badge')).toContainText(searchCityName);
+  await expect(page.getByTestId('map-focus-badge')).toHaveAttribute('data-feature-name', searchCityName);
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+
+  // The city found is inspected; the first Escape closes its popup and nothing else (owner, 2026-11-25).
+  await expect(page.getByTestId('feature-inspector')).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('feature-inspector')).toBeHidden();
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
 
   // Escape steps up from searched city -> parent realm -> canvas cleanly
@@ -434,11 +450,11 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
   const firstCityName = ((await firstCity.textContent()) ?? '').trim();
   await firstCity.focus();
 
-  await expect(page.getByTestId('inspector-settlement')).toContainText(firstCityName, {
+  await expect(page.getByTestId('inspector-title')).toContainText(firstCityName, {
     timeout: 10_000,
   });
   await expect(page.getByTestId('map-live-region')).toContainText(firstCityName);
-  await expect(page.getByTestId('map-focus-badge')).toContainText(firstCityName);
+  await expect(page.getByTestId('map-focus-badge')).toHaveAttribute('data-feature-name', firstCityName);
 
   await expect
     .poll(
@@ -470,7 +486,7 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
   const secondCity = cityButtons.nth(1);
   const secondCityName = ((await secondCity.textContent()) ?? '').trim();
   await secondCity.focus();
-  await expect(page.getByTestId('inspector-settlement')).toContainText(secondCityName, {
+  await expect(page.getByTestId('inspector-title')).toContainText(secondCityName, {
     timeout: 10_000,
   });
   const centerAfterSecond = await getCameraCenter(canvas);
@@ -589,8 +605,8 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
 
   const focusBadge = page.getByTestId('map-focus-badge');
   await expect(focusBadge).toBeVisible();
-  await expect(focusBadge).toContainText(firstCityName);
-  await expect(page.getByTestId('inspector-settlement')).toContainText(firstCityName, {
+  await expect(focusBadge).toHaveAttribute('data-feature-name', firstCityName);
+  await expect(page.getByTestId('inspector-title')).toContainText(firstCityName, {
     timeout: 10_000,
   });
 
@@ -615,10 +631,129 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
   const thirdCityName = ((await thirdCity.textContent()) ?? '').trim();
   await simulateFindInPageSelection(thirdCity);
   await expect(thirdCity).toBeFocused();
-  await expect(focusBadge).toContainText(thirdCityName);
+  await expect(focusBadge).toHaveAttribute('data-feature-name', thirdCityName);
 
   await verifyNoExtraChromeAndNativeDialogSearch(page, canvas);
   await verifyLayeredMapNavigation(page, canvas, nav, secondCityName);
 
   expect(pageErrors).toEqual([]);
+});
+
+// Owner, 2026-11-25: the inspector popup must be usable from the keyboard without losing the place
+// on the map: Tab goes into it, Shift+Tab and Escape come back to the same item, and Escape on the
+// item closes the popup and nothing else.
+test('the inspector popup is reached and closed from the keyboard without losing the place on the map', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorld(page, WORLD_TIMEOUT);
+
+  const canvas = page.getByTestId('map-canvas');
+  const shell = page.locator('.map-viewport-shell');
+  const inspector = page.getByTestId('feature-inspector');
+  const city = page.locator('button[data-map-feature-kind="city"]').first();
+  const cityName = ((await city.textContent()) ?? '').trim();
+
+  await city.focus();
+  await expect(page.getByTestId('inspector-title')).toContainText(cityName, { timeout: 10_000 });
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+  const centred = await getCameraCenter(canvas);
+
+  // Into the popup, through it, and back to the same item: the map has not moved and the layer is kept.
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('inspector-body')).toBeFocused();
+  // On through the popup: its ward and institution buttons, then its close button last.
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('inspector-wards').getByRole('button').first()).toBeFocused();
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+  await page.getByTestId('inspector-close').focus();
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+  // And back out the way it came in.
+  await page.getByTestId('inspector-body').focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(city).toBeFocused();
+  await expect(inspector).toBeVisible();
+  expect(await getCameraCenter(canvas)).toEqual(centred);
+
+  // Escape inside the popup closes it and comes back to the item.
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('inspector-body')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(inspector).toBeHidden();
+  await expect(city).toBeFocused();
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+
+  // Escape on an item closes the popup only: focus and the layer stay, and the arrows carry on from there.
+  await page.keyboard.press('ArrowRight');
+  await expect(inspector).toBeVisible({ timeout: 10_000 });
+  const next = page.locator('button[data-map-feature-kind="city"]:focus');
+  const nextId = await next.getAttribute('data-map-feature-id');
+  expect(nextId).not.toBe(await city.getAttribute('data-map-feature-id'));
+  await page.keyboard.press('Escape');
+  await expect(inspector).toBeHidden();
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.mapFeatureId)).toBe(nextId);
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+
+  // Space brings the popup back on the same item, and hides it again, without going into the city.
+  const zoom = await canvas.getAttribute('data-zoom');
+  await page.keyboard.press('Space');
+  await expect(inspector).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('inspector-title')).toHaveText(((await next.textContent()) ?? '').trim());
+  await page.keyboard.press('Space');
+  await expect(inspector).toBeHidden();
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.mapFeatureId)).toBe(nextId);
+  expect(await canvas.getAttribute('data-zoom')).toBe(zoom);
+
+  // The item's name pill carries the name alone: what it is and where is in the popup.
+  await expect(page.getByTestId('map-focus-badge')).toHaveAttribute('data-feature-name', ((await next.textContent()) ?? '').trim());
+});
+
+// Owner, 2026-11-25: in a town's inspector every ward and every institution is a button that zooms
+// straight to it with the inspector open on it; a ward inspected is outlined on the map, and a
+// landmark's inspector says which ward it is in.
+test('a ward or institution button in the inspector zooms to it, with the inspector open on it', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorld(page, WORLD_TIMEOUT);
+
+  const canvas = page.getByTestId('map-canvas');
+  const inspector = page.getByTestId('feature-inspector');
+  const title = page.getByTestId('inspector-title');
+  const summary = page.getByTestId('world-summary');
+  await expect(canvas).toHaveAttribute('data-capital-screen-x', /.+/);
+
+  // The capital, by its marker.
+  const capX = Number(await canvas.getAttribute('data-capital-screen-x'));
+  const capY = Number(await canvas.getAttribute('data-capital-screen-y'));
+  await canvas.click({ position: { x: capX, y: capY } });
+  await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('inspector-kind')).toHaveAttribute('data-kind', 'Capital');
+  const city = ((await title.textContent()) ?? '').trim();
+
+  // Every ward and institution is there, none folded into "+N more".
+  const wards = page.getByTestId('inspector-wards').getByRole('button');
+  const institutions = page.getByTestId('inspector-institutions').getByRole('button');
+  expect(await wards.count()).toBeGreaterThan(0);
+  expect(await institutions.count()).toBeGreaterThan(6);
+  await expect(inspector).not.toContainText('more');
+  void summary;
+
+  // A ward: zoomed to, inspected, outlined.
+  const wardName = ((await wards.first().textContent()) ?? '').split(',')[0]!.trim();
+  await wards.first().click();
+  await expect(title).toHaveText(wardName, { timeout: 15_000 });
+  await expect(page.getByTestId('inspector-kind')).toHaveAttribute('data-kind', 'Ward');
+  await expect(page.getByTestId('ward-outline')).toBeAttached();
+  expect(Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThanOrEqual(16.5);
+  await expect(inspector).toBeVisible();
+
+  // An institution: zoomed closer still, inspected as a landmark, with the ward it stands in.
+  const landmarkButton = page.getByTestId('inspector-institutions').getByRole('button').first();
+  const landmarkName = ((await landmarkButton.textContent()) ?? '').trim();
+  await landmarkButton.click();
+  await expect(page.getByTestId('inspector-kind')).toHaveAttribute('data-kind', 'Landmark', { timeout: 15_000 });
+  await expect(title).not.toHaveText(wardName);
+  expect(landmarkName.length).toBeGreaterThan(0);
+  expect(Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThanOrEqual(17.5);
+  // Its ward is a button of its own, and its town follows.
+  await expect(page.getByTestId('inspector-street-focus').getByRole('button')).toHaveCount(1);
+  await expect(page.getByTestId('inspector-settlement')).toContainText(city);
+  await expect(page.getByTestId('ward-outline')).toHaveCount(0);
 });

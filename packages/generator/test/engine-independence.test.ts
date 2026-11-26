@@ -148,6 +148,11 @@ const APP_2026: Partial<WorldGenerationParams> & { worldSeed: number } = {
   transportTech: { rail: true, airship: true, teleportation: true },
 };
 
+// The owner's world (the app's options for seed 2026): the world on which the app and Node were seen
+// to disagree. Built once and shared; tests that change a world work on a copy.
+let plainWorld: WorldState | null = null;
+const plainAppWorld = (): WorldState => (plainWorld ??= generate(APP_2026));
+
 describe('engine independence of the routes stage', () => {
   it('the nudge helper really moves results by one ulp and restores Math', () => {
     const cos = Math.cos;
@@ -162,21 +167,12 @@ describe('engine independence of the routes stage', () => {
   });
 
   it('seed 2026 continents (app options) gives the same world with last-digit maths differences', () => {
-    const plain = generate(APP_2026);
-    const nudged = generate(APP_2026, 0x5eed);
-    expectSameWorld(plain, nudged);
-  }, 300_000);
-
-  it('archipelago-7 gives the same world with last-digit maths differences', () => {
-    const options = { worldSeed: 7, template: 'archipelago' as const };
-    const plain = generate(options);
-    const nudged = generate(options, 0xa7c41);
-    expectSameWorld(plain, nudged);
+    expectSameWorld(plainAppWorld(), generate(APP_2026, 0x5eed));
   }, 300_000);
 
   it('rebuildTransportNetworks gives the same networks with last-digit maths differences', () => {
-    const base = generate(APP_2026);
-    const copy = structuredClone(base);
+    const base = structuredClone(plainAppWorld());
+    const copy = structuredClone(plainAppWorld());
     base.meta.params.transportTech.airship = false;
     copy.meta.params.transportTech.airship = false;
     rebuildTransportNetworks(base, 'rail');

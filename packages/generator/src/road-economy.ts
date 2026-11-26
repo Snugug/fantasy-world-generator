@@ -8,6 +8,7 @@ import {
   type LandLink,
   type LandNetwork,
   type RoadSurface,
+  EdgeSurfaces,
 } from './land-network.js';
 import {
   MODE_COST_PER_TONNE_KM,
@@ -596,12 +597,12 @@ export function findUpgradeLine(
     v: number,
     i: number,
   ): { existing: boolean; build: number; searchBuild: number; perTonne: number; surface: RoadSurface } => {
-    const key = roadEdgeKey(u, v);
-    const surface = net.surfaceOfEdge.get(key);
+    const surfaces = net.surfaceOfEdge;
+    const surface = surfaces instanceof EdgeSurfaces ? surfaces.ofStep(u, v, i) : surfaces.get(roadEdgeKey(u, v));
     if (surface !== undefined && SURFACE_RANK[surface] >= SURFACE_RANK[tier]) {
       return { existing: true, build: 0, searchBuild: 0, perTonne: perTonneCost(state, u, v, i, surface, () => 1), surface };
     }
-    if (net.pinnedEdges.has(key)) {
+    if (net.pinnedEdges.size > 0 && net.pinnedEdges.has(roadEdgeKey(u, v))) {
       return { existing: false, build: Infinity, searchBuild: Infinity, perTonne: Infinity, surface: surface ?? 'trail' };
     }
     // An existing road below `tier`: the decision pays the full build cost, but the search counts
@@ -699,21 +700,70 @@ export function findUpgradeLine(
  * of the lowest surfaces of the links whose lines use it (trail when none does), never rising. A
  * shared stretch carries the best tier of the links using it, and nothing more.
  */
-function settleSurfaces(net: LandNetwork, keys: Iterable<string>): void {
+/** The edge keys along a link's cells. A link's `cells` array is replaced, never changed in place, so they are kept per array. */
+const edgeKeysByCells = new WeakMap<readonly number[], string[]>();
+function edgeKeysOf(cells: readonly number[]): string[] {
+  let keys = edgeKeysByCells.get(cells);
+  if (!keys) {
+    keys = [];
+    for (let k = 0; k < cells.length - 1; k++) keys.push(roadEdgeKey(cells[k]!, cells[k + 1]!));
+    edgeKeysByCells.set(cells, keys);
+  }
+  return keys;
+}
+
+/** The links that use each edge (by link id), kept up by the callers that move links. */
+interface EdgeUsers {
+  usersOf: Map<string, Set<number>>;
+  linkById: Map<number, LandLink>;
+}
+
+function buildEdgeUsers(net: LandNetwork): EdgeUsers {
+  const usersOf = new Map<string, Set<number>>();
+  for (const l of net.links) {
+    for (const key of edgeKeysOf(l.cells)) (usersOf.get(key) ?? usersOf.set(key, new Set()).get(key)!).add(l.id);
+  }
+  return { usersOf, linkById: new Map(net.links.map((l) => [l.id, l])) };
+}
+
+/** Gives `link` new cells, keeping `users` in step. */
+function moveLink(users: EdgeUsers, link: LandLink, cells: number[]): void {
+  for (const key of edgeKeysOf(link.cells)) {
+    const set = users.usersOf.get(key);
+    if (set) {
+      set.delete(link.id);
+      if (set.size === 0) users.usersOf.delete(key);
+    }
+  }
+  link.cells = cells;
+  for (const key of edgeKeysOf(cells)) (users.usersOf.get(key) ?? users.usersOf.set(key, new Set()).get(key)!).add(link.id);
+}
+
+function settleSurfaces(net: LandNetwork, keys: Iterable<string>, users?: EdgeUsers): void {
   const wanted = new Map<string, number>();
   for (const key of keys) if (!net.pinnedEdges.has(key)) wanted.set(key, 0);
   if (wanted.size === 0) return;
-  for (const link of net.links) {
+  // Only links that use one of the edges count: with `users` they are looked up, else every link is read.
+  let touching: Iterable<LandLink> = net.links;
+  if (users) {
+    const ids = new Set<number>();
+    for (const key of wanted.keys()) for (const id of users.usersOf.get(key) ?? []) ids.add(id);
+    const list: LandLink[] = [];
+    for (const id of ids) list.push(users.linkById.get(id)!);
+    touching = list;
+  }
+  for (const link of touching) {
+    const linkKeys = edgeKeysOf(link.cells);
     let lowest = 2;
     let touches = false;
-    for (let k = 0; k < link.cells.length - 1; k++) {
-      const key = roadEdgeKey(link.cells[k]!, link.cells[k + 1]!);
+    for (let k = 0; k < linkKeys.length; k++) {
+      const key = linkKeys[k]!;
       lowest = Math.min(lowest, SURFACE_RANK[net.surfaceOfEdge.get(key) ?? 'trail']);
       if (wanted.has(key)) touches = true;
     }
     if (!touches) continue;
-    for (let k = 0; k < link.cells.length - 1; k++) {
-      const key = roadEdgeKey(link.cells[k]!, link.cells[k + 1]!);
+    for (let k = 0; k < linkKeys.length; k++) {
+      const key = linkKeys[k]!;
       if (wanted.has(key) && lowest > wanted.get(key)!) wanted.set(key, lowest);
     }
   }
@@ -1033,30 +1083,31 @@ export function consolidateRedundantRoads(state: WorldState, net: LandNetwork, r
   const settlementCells = new Set(state.settlements.map((s) => s.cellId));
   const km = (u: number, v: number): number => dist[halfEdgeIndex(state, u, v)]! / 1000;
   let removed = 0;
+  // Edges on some link line and their users: built once, and kept up as links are moved below.
+  const users = buildEdgeUsers(net);
+  const usersOf = users.usersOf;
+  const linkById = users.linkById;
   for (let changed = true; changed; ) {
     changed = false;
-    // Edges on some link line, their users, and each cell's degree over them.
-    const usersOf = new Map<string, Set<number>>();
-    for (const link of net.links) {
-      for (let k = 0; k < link.cells.length - 1; k++) {
-        const u = link.cells[k]!;
-        const v = link.cells[k + 1]!;
-        const key = roadEdgeKey(u, v);
-        (usersOf.get(key) ?? usersOf.set(key, new Set()).get(key)!).add(link.id);
-      }
-    }
-    const linkById = new Map(net.links.map((l) => [l.id, l]));
     for (const link of [...net.links].sort((x, y) => x.id - y.id)) {
       const cells = link.cells;
-      const userKey = (k: number): string => {
-        const key = roadEdgeKey(cells[k]!, cells[k + 1]!);
-        return `${net.surfaceOfEdge.get(key) ?? 'trail'}|${Math.min(...usersOf.get(key)!)}`;
+      const cellKeys = edgeKeysOf(cells);
+      const lowestUser = (key: string): number => {
+        let low = Infinity;
+        for (const id of usersOf.get(key)!) if (id < low) low = id;
+        return low;
+      };
+      /** Whether edges k - 1 and k of the line differ in surface or in their lowest user. */
+      const differ = (k: number): boolean => {
+        const before = cellKeys[k - 1]!;
+        const after = cellKeys[k]!;
+        return (net.surfaceOfEdge.get(before) ?? 'trail') !== (net.surfaceOfEdge.get(after) ?? 'trail') || lowestUser(before) !== lowestUser(after);
       };
       const isBreak = (k: number): boolean =>
         k === 0 ||
         k === cells.length - 1 ||
         settlementCells.has(cells[k]!) ||
-        userKey(k - 1) !== userKey(k);
+        differ(k);
       let start = 0;
       for (let k = 1; k < cells.length && !changed; k++) {
         if (!isBreak(k)) continue;
@@ -1184,9 +1235,9 @@ export function consolidateRedundantRoads(state: WorldState, net: LandNetwork, r
         const before = new Set<string>(give);
         for (const m of moves) {
           for (let q = 0; q < m.user.cells.length - 1; q++) before.add(roadEdgeKey(m.user.cells[q]!, m.user.cells[q + 1]!));
-          m.user.cells = m.cells;
+          moveLink(users, m.user, m.cells);
         }
-        settleSurfaces(net, before);
+        settleSurfaces(net, before, users);
         removed++;
         changed = true;
       }
@@ -1282,16 +1333,12 @@ export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): nu
   const km = (u: number, v: number): number => dist[halfEdgeIndex(state, u, v)]! / 1000;
   const smallLoopKm = SMALL_LOOP_EDGES * medianDryEdgeKm(state);
   let moved = 0;
+  // The links that use each edge: built once, and kept up as a link is moved below (only then do they change).
+  const users = buildEdgeUsers(net);
+  const usersOf = users.usersOf;
   for (const link of [...net.links].sort((a, b) => a.id - b.id)) {
     for (let again = true; again; ) {
       again = false;
-      const usersOf = new Map<string, Set<number>>();
-      for (const l of net.links) {
-        for (let k = 0; k < l.cells.length - 1; k++) {
-          const key = roadEdgeKey(l.cells[k]!, l.cells[k + 1]!);
-          (usersOf.get(key) ?? usersOf.set(key, new Set()).get(key)!).add(l.id);
-        }
-      }
       const cells = link.cells;
       const keys = cells.slice(1).map((c, k) => roadEdgeKey(cells[k]!, c));
       if (keys.some((key) => net.pinnedEdges.has(key))) break;
@@ -1361,8 +1408,8 @@ export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): nu
           return true;
         });
         if (stranded || next[0] !== cells[0] || next[next.length - 1] !== cells[cells.length - 1]) continue;
-        link.cells = next;
-        settleSurfaces(net, keys);
+        moveLink(users, link, next);
+        settleSurfaces(net, keys, users);
         moved++;
         again = true;
       }

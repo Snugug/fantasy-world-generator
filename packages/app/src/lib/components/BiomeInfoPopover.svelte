@@ -1,10 +1,15 @@
 <script lang="ts">
   import { uiPanelsSlice } from '../persistence/slices/index.js';
   import { createCornerPanelTransition } from '../panelTransition.js';
-  import { BIOME_GUIDE_ENTRIES } from '../studioHelpers.js';
+  import { mapLegend } from '../map-legend.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import MapKeySample from './MapKeySample.svelte';
 
-  let { store: _store }: { store: WorldStudioStore } = $props();
+  let { store }: { store: WorldStudioStore } = $props();
+
+  // The key to everything the map draws, in the colours of the style shown (owner, 2026-11-25:
+  // "all of the visuals", not biomes alone). The test ids keep the names the biome guide had.
+  const sections = $derived(mapLegend(store.activeStyle, store.builtTransportTech));
 
   let open = $state(uiPanelsSlice.value.biomeGuideOpen);
   let showContent = $state(uiPanelsSlice.value.biomeGuideOpen);
@@ -56,14 +61,14 @@
   bind:this={shellEl}
   class="biome-shell"
   class:collapsed={!showContent}
-  aria-label="Biome Guide"
+  aria-label="Map Key"
 >
   <div bind:this={surfaceEl} class="panel-surface studio-panel" aria-hidden="true"></div>
 
   <div bind:this={clipEl} class="panel-clip">
     <div class="panel-bar">
       {#if showContent}
-        <h2 bind:this={titleEl} id="biome-guide-heading" class="panel-title">Biome Guide</h2>
+        <h2 bind:this={titleEl} id="biome-guide-heading" class="panel-title">Map Key</h2>
       {/if}
       <button
         bind:this={toggleBtnEl}
@@ -73,8 +78,8 @@
         class:active={open}
         aria-expanded={open}
         aria-controls={showContent ? 'biome-info-popover' : undefined}
-        aria-label={open ? 'Collapse Biome Guide' : 'Biome Guide'}
-        title={open ? 'Collapse Biome Guide' : 'Biome Guide'}
+        aria-label={open ? 'Collapse Map Key' : 'Map Key'}
+        title={open ? 'Collapse Map Key' : 'Map Key'}
         onclick={toggleBiomeGuide}
       >
         <span class="material-symbols-outlined" aria-hidden="true">info</span>
@@ -90,21 +95,27 @@
         aria-labelledby="biome-guide-heading"
         class="panel-body studio-scroller"
       >
-        <dl class="biome-list">
-          {#each BIOME_GUIDE_ENTRIES as biome (biome.id)}
-            <div class="biome-item" data-testid="biome-guide-item-{biome.id}">
-              <dt class="biome-term">
-                <span
-                  class="biome-swatch"
-                  style:background-color={biome.swatchHex}
-                  aria-hidden="true"
-                ></span>
-                <span class="biome-name">{biome.label}</span>
-              </dt>
-              <dd class="biome-desc">{biome.description}</dd>
-            </div>
-          {/each}
-        </dl>
+        {#each sections as section (section.id)}
+          <section class="key-section" data-testid="map-key-section-{section.id}" aria-labelledby="map-key-{section.id}">
+            <h3 id="map-key-{section.id}" class="key-heading">{section.title}</h3>
+            <dl class="biome-list">
+              {#each section.entries as entry (entry.id)}
+                <div
+                  class="biome-item"
+                  data-testid={entry.id.startsWith('biome-')
+                    ? `biome-guide-item-${entry.id.slice(6)}`
+                    : `map-key-item-${entry.id}`}
+                >
+                  <dt class="biome-term">
+                    <MapKeySample sample={entry.sample} />
+                    <span class="biome-name">{entry.label}</span>
+                  </dt>
+                  <dd class="biome-desc">{entry.description}</dd>
+                </div>
+              {/each}
+            </dl>
+          </section>
+        {/each}
       </div>
     {/if}
   </div>
@@ -200,6 +211,20 @@
     padding: 0.75rem;
   }
 
+  .key-section + .key-section {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .key-heading {
+    margin: 0 0 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    color: var(--accent-brass);
+  }
+
   .biome-list {
     margin: 0;
     display: grid;
@@ -228,14 +253,6 @@
     gap: 0.5rem;
   }
 
-  .biome-swatch {
-    width: 0.75rem;
-    height: 0.75rem;
-    border-radius: 3px;
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    flex-shrink: 0;
-  }
-
   .biome-name {
     font-size: 0.75rem;
     font-weight: 500;
@@ -245,7 +262,7 @@
 
   .biome-desc {
     margin: 0;
-    padding-left: 1.25rem;
+    padding-left: 3.5rem;
     font-size: 0.75rem;
     font-weight: 400;
     line-height: 1.4;

@@ -182,12 +182,17 @@ export function drawnStopShortEnds(state: WorldState, rail: ReadonlyArray<Route>
 }
 
 /** Rail km from `from` to every station reachable over `rail`. */
-function railKmFrom(rail: ReadonlyArray<Route>, from: number, kmOf: (r: Route) => number): Map<number, number> {
+function railLinksOf(rail: ReadonlyArray<Route>, kmOf: (r: Route) => number): Map<number, Array<[number, number]>> {
   const links = new Map<number, Array<[number, number]>>();
   for (const r of rail) {
-    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, kmOf(r)]);
-    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, kmOf(r)]);
+    const km = kmOf(r);
+    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, km]);
+    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, km]);
   }
+  return links;
+}
+
+function railKmFrom(links: ReadonlyMap<number, ReadonlyArray<readonly [number, number]>>, from: number): Map<number, number> {
   const best = new Map<number, number>([[from, 0]]);
   const heap = new MinHeap();
   heap.push(from, 0);
@@ -224,8 +229,28 @@ export function drawnCrowded(state: WorldState, rail: ReadonlyArray<Route>, radi
   for (const r of rail) for (const id of [r.fromSettlementId, r.toSettlementId]) tracksAt.set(id, (tracksAt.get(id) ?? 0) + 1);
   const ids = [...tracksAt.keys()].sort((a, b) => a - b);
   const cache = new Map<number, Map<number, number>>();
-  const railKm = (id: number): Map<number, number> => cache.get(id) ?? cache.set(id, railKmFrom(rail, id, kmOf)).get(id)!;
+  let links: Map<number, Array<[number, number]>> | null = null;
+  const railKm = (id: number): Map<number, number> => cache.get(id) ?? cache.set(id, railKmFrom((links ??= railLinksOf(rail, kmOf)), id)).get(id)!;
   const shared = (r: Route, i: number): boolean => (r.sharedSpans ?? []).some(([a, b]) => i >= Math.min(a, b) && i < Math.max(a, b));
+  // Each counted route's box (lon, lat): a route whose box lies clear of a station's circle has no track in it.
+  const counted = rail.filter((r) => !skip(r));
+  const boxes = new Float64Array(counted.length * 4);
+  counted.forEach((r, k) => {
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    const cs = r.coordinates;
+    for (let i = 0; i + 1 < cs.length; i += 2) {
+      if (cs[i]! < minLon) minLon = cs[i]!;
+      if (cs[i]! > maxLon) maxLon = cs[i]!;
+      if (cs[i + 1]! < minLat) minLat = cs[i + 1]!;
+      if (cs[i + 1]! > maxLat) maxLat = cs[i + 1]!;
+    }
+    boxes.set([minLon, maxLon, minLat, maxLat], k * 4);
+  });
+  // Clear by a margin, so no piece left out could have counted.
+  const reachKm = radiusKm * 1.01 + 1;
   const out = new Set<string>();
   for (const cid of ids) {
     const c = byId.get(cid)!;
@@ -236,8 +261,15 @@ export function drawnCrowded(state: WorldState, rail: ReadonlyArray<Route>, radi
       return Math.sqrt(p[0] * p[0] + p[1] * p[1]) <= radiusKm;
     });
     let track = 0;
-    for (const r of rail) {
-      if (skip(r)) continue;
+    for (let k = 0; k < counted.length; k++) {
+      const r = counted[k]!;
+      {
+        const lo = xy(boxes[k * 4]!, boxes[k * 4 + 2]!);
+        const hi = xy(boxes[k * 4 + 1]!, boxes[k * 4 + 3]!);
+        const gapX = lo[0] > 0 ? lo[0] : hi[0] < 0 ? -hi[0] : 0;
+        const gapY = lo[1] > 0 ? lo[1] : hi[1] < 0 ? -hi[1] : 0;
+        if (gapX > reachKm || gapY > reachKm || gapX * gapX + gapY * gapY > reachKm * reachKm) continue;
+      }
       for (let i = 0; i + 3 < r.coordinates.length; i += 2) {
         if (shared(r, i / 2)) continue;
         const a = xy(r.coordinates[i]!, r.coordinates[i + 1]!);

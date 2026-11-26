@@ -23,11 +23,30 @@ export class MinHeap {
     this.keys[idx] = key;
   }
 
+  /** The key of the entry `pop` would return (NaN when empty). */
+  peekKey(): number {
+    return this.keys.length > 0 ? this.keys[0]! : NaN;
+  }
+
+  /** `pop` returning the id alone (-1 when empty): no object is made. Read the key first with `peekKey`. */
+  popId(): number {
+    const n = this.ids.length;
+    if (n === 0) return -1;
+    const topId = this.ids[0]!;
+    this.removeTop(n);
+    return topId;
+  }
+
   pop(): { id: number; key: number } | undefined {
     const n = this.ids.length;
     if (n === 0) return undefined;
     const topId = this.ids[0]!;
     const topKey = this.keys[0]!;
+    this.removeTop(n);
+    return { id: topId, key: topKey };
+  }
+
+  private removeTop(n: number): void {
     const lastId = this.ids.pop()!;
     const lastKey = this.keys.pop()!;
     if (n > 1) {
@@ -55,6 +74,5 @@ export class MinHeap {
       this.ids[idx] = lastId;
       this.keys[idx] = lastKey;
     }
-    return { id: topId, key: topKey };
   }
 }

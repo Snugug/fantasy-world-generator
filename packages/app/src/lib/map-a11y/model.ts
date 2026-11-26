@@ -92,7 +92,7 @@ const TIER_RANK: Record<AdministrativeTier, number> = {
 };
 
 function formatTierLabel(tier: AdministrativeTier): string {
-  return tier === 'none' ? 'Settlement' : formatSlugLabel(tier);
+  return tier === 'none' ? 'Village' : formatSlugLabel(tier);
 }
 
 function buildCityWards(
@@ -145,6 +145,28 @@ function buildCityLandmarks(
         description: `${scaleLabel} landmark in ${cityName}. Press Enter to zoom closer.`,
       };
     });
+}
+
+/** One ward or one institution of a city, named by its id (the inspector's ward and institution buttons). */
+export type CityItemRef = { kind: 'ward'; wardId: string } | { kind: 'landmark'; institutionId: string; wardId?: string };
+
+/**
+ * The map feature for a ward or an institution's landmark of a city, from the city's street-level
+ * details. An institution with no building of its own on the map gives the ward it stands in.
+ */
+export function cityItemFeature(
+  settlementId: number,
+  cityName: string,
+  cached: CityA11yCacheEntry | undefined,
+  item: CityItemRef,
+): WardA11yFeature | LandmarkA11yFeature | null {
+  const wardOf = (wardId: string | undefined) =>
+    wardId === undefined ? null : (buildCityWards(settlementId, cityName, cached).find((w) => w.wardId === wardId) ?? null);
+  if (item.kind === 'ward') return wardOf(item.wardId);
+  return (
+    buildCityLandmarks(settlementId, cityName, cached).find((l) => l.institutionId === item.institutionId) ??
+    wardOf(item.wardId)
+  );
 }
 
 /** Groups world polities, settlements, and optional street-level districts/landmarks for map accessibility navigation. */

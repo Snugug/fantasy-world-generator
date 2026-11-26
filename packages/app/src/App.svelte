@@ -1,11 +1,11 @@
 <script lang="ts">
   import BiomeInfoPopover from './lib/components/BiomeInfoPopover.svelte';
-  import FeatureInspector from './lib/components/FeatureInspector.svelte';
   import GeneratorPanel from './lib/components/GeneratorPanel.svelte';
   import LoadingOverlay from './lib/components/LoadingOverlay.svelte';
   import MapViewport from './lib/components/MapViewport.svelte';
   import ScaleHud from './lib/components/ScaleHud.svelte';
   import StyleAndLayersPanel from './lib/components/StyleAndLayersPanel.svelte';
+  import TransportToast from './lib/components/TransportToast.svelte';
   import { WorldStudioStore } from './lib/worldStore.svelte.js';
 
   const store = new WorldStudioStore();
@@ -25,7 +25,7 @@
       </div>
 
       <div data-testid="bottom-left-hud" class="bottom-left-hud">
-        <FeatureInspector {store} />
+        <TransportToast {store} />
         <ScaleHud {store} />
       </div>
     </div>

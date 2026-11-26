@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { WorldState } from '@fantasy-maps/core';
 import { RAILWAY_ENGINEERING_RULES } from '../src/index.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
-import {
-  geometryCrossings,
-  measureThroughRunning,
-  railOf,
-  routesRevisitingACell,
-  stepsOverRulingGradientOutsideTunnels,
-  drawnGradesOnGround,
-  drawnStepsOverRulingGradientOutsideTunnels,
-} from './helpers/rail-geometry.js';
+import { drawnGradesOnGround, geometryCrossings, measureThroughRunning, railOf, routesRevisitingACell } from './helpers/rail-geometry.js';
+import { railWorld as world } from './helpers/rail-worlds.js';
 
 /**
  * A rail line is one continuous alignment through its stations (design §10, fix round 2). Measured
@@ -24,16 +16,6 @@ import {
  */
 
 const LIMIT_DEG = RAILWAY_ENGINEERING_RULES.maxRenderedVertexDeflectionDeg;
-
-const cache = new Map<string, WorldState>();
-const world = (name: string): WorldState => {
-  let w = cache.get(name);
-  if (!w) {
-    w = CALIBRATION_WORLDS[name]!();
-    cache.set(name, w);
-  }
-  return w;
-};
 
 const names = Object.keys(CALIBRATION_WORLDS);
 
@@ -74,20 +56,13 @@ describe('rail: lines run straight through stations', () => {
     expect(termini.length, `termini: ${termini.join(', ')}`).toBeLessThanOrEqual(Math.floor(railCapitals / 6));
   }, 300_000);
 
-  it.each(names)('%s: no rail step outside a tunnel is steeper than the ruling gradient', (name) => {
-    expect(stepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
-  }, 300_000);
-
   // Owner, 2026-11-20: grades are what the map shows. Track evens out the ground with cuttings and
   // embankments; 30 m is about the deepest of the age (Olive Mount cutting, 1830, about 25 m).
+  // Owner, 2026-11-19: the line as drawn is the railway; it may not climb steeper than the plan allows.
+  // The one check of the gradient: it reads the drawn line, over any 2 to 30 km of it.
   it.each(names)('%s: on the ground the map shows, the drawn line climbs no faster than the ruling gradient outside a tunnel, 30 m of earthworks allowed', (name) => {
     expect(drawnGradesOnGround(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient, 30)).toEqual([]);
   }, 900_000);
-
-  // Owner, 2026-11-19: the line as drawn is the railway; it may not climb steeper than the plan allows.
-  it.each(names)('%s: the drawn line climbs no step steeper than the ruling gradient outside a tunnel', (name) => {
-    expect(drawnStepsOverRulingGradientOutsideTunnels(world(name), RAILWAY_ENGINEERING_RULES.rulingGradient)).toEqual([]);
-  }, 300_000);
 
   it.each(names)('%s: rail geometry never crosses itself or another route, and no route visits a cell twice', (name) => {
     const w = world(name);

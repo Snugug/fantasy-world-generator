@@ -90,6 +90,14 @@ export function retryRequest(
   return { req, record: false };
 }
 
+/**
+ * The key the finished world of `recipe` is kept under (with the generator's fingerprint, added by
+ * the worker): the same base and the same edits in the same order, and nothing else, give the same key.
+ */
+export function recipeCacheKey(recipe: WorldRecipe): string {
+  return JSON.stringify([recipe.base, recipe.edits]);
+}
+
 /** The settings the world has after applying `edits` to `base`. */
 function settingsAfter(base: WorldSettings, edits: readonly RecipeEdit[]): WorldSettings {
   const s = { ...base };

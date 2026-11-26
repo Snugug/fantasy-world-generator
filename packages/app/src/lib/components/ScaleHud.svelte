@@ -43,6 +43,7 @@
   <span data-testid="cursor-coords" class="coord-readout">
     {store.cursorLat.toFixed(2)}°, {store.cursorLon.toFixed(2)}°
   </span>
+
 </div>
 
 <style>

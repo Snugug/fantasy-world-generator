@@ -9,6 +9,7 @@ export const STAGE_LABELS: Record<LoadStage, string> = {
   biomes: 'Painting biomes',
   'settlements-polities': 'Founding realms',
   'routes-economies': 'Building roads & trade',
+  'transport-networks': 'Planning railways',
   remap: 'Reshaping the map',
   climate: 'Recomputing climate',
   'tile-pipeline': 'Preparing map tiles',
@@ -28,21 +29,25 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
   return [...head, ...TAIL_STAGES];
 }
 
-// Measured medians (ms) of 5 cold loads of the default 32k-cell world, production build,
-// desktop Chrome (docs/perf/2026-11-16-load-audit.md). climate/remap: medians of in-app edits.
-// All values are browser medians measured after Tasks 11 and 12 ("After (Task 13)" in the audit).
+// Measured (ms) on cold loads of the default 32k-cell world, production build, desktop Chrome.
+// routes-economies (roads and sea lanes only), tile-pipeline and spatial-index: one cold load on
+// 2026-11-24 with the staged reveal; first-tiles: mean of two cold loads that day (TODO.md). The rest: medians of five cold loads
+// (docs/perf/2026-11-16-load-audit.md); climate/remap: medians of in-app edits.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
   mesh: 223,
   topology: 212,
   'climate-hydrology': 219,
   biomes: 11,
   'settlements-polities': 68,
-  'routes-economies': 4478,
+  // Roads and sea lanes only: the map is shown before rail is planned (transport-networks, below).
+  'routes-economies': 1750,
+  // Not part of the loading overlay: planned after the map is shown.
+  'transport-networks': 5000,
   remap: 29,
   climate: 96,
-  'tile-pipeline': 694,
-  'spatial-index': 183,
-  'first-tiles': 1305,
+  'tile-pipeline': 410,
+  'spatial-index': 85,
+  'first-tiles': 1100,
 };
 
 // Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).
@@ -142,6 +147,18 @@ export function applyProgress(
     actualMs[ev.stage] = ev.elapsedMs;
   }
   return computeProgress({ ...s, current, currentStartedAt, done, actualMs }, now);
+}
+
+/**
+ * The world asked for was made before and is being opened from the kept worlds: every stage that
+ * makes it is already done (owner, 2026-11-25: "the things that are already done should have green
+ * checkboxes"). They get no measured time, so they stay out of the timing history.
+ */
+export function markMadeBefore(s: ProgressState, requestId: number, now: number): ProgressState {
+  if (requestId !== s.requestId) return s;
+  const done = new Set(s.done);
+  for (const stage of s.stages) if (!TAIL_STAGES.includes(stage)) done.add(stage);
+  return computeProgress({ ...s, done }, now);
 }
 
 /** Advance percent/ETA with the clock between worker events. Returns `s` when nothing changes. */

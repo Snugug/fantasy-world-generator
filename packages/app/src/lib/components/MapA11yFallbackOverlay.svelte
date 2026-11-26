@@ -6,6 +6,7 @@
     groups,
     featureById,
     focusedFeature,
+    focusFrame,
     focusedScreenPos,
     projectFeature,
     viewportWidth,
@@ -19,6 +20,7 @@
     groups: readonly RealmA11yGroup[];
     featureById: ReadonlyMap<string, MapA11yFeature>;
     focusedFeature: MapA11yFeature | null;
+    focusFrame: { width: number; height: number; labelDrawn: boolean } | null;
     focusedScreenPos: [number, number] | null;
     projectFeature: (lon: number, lat: number) => [number, number] | null;
     viewportWidth: number;
@@ -77,6 +79,7 @@
   <MapA11yContent
     {groups}
     {focusedFeature}
+    {focusFrame}
     htmlInCanvas={false}
     {onFocusFeature}
     {onActivateFeature}

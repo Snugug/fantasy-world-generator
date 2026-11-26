@@ -75,7 +75,7 @@
         data-testid="seed-input"
         type="number"
         class="field-input seed-input tabular"
-        disabled={store.isGenerating}
+        disabled={store.worldBusy}
         value={seedDraft ?? store.worldSeed}
         oninput={(e) => (seedDraft = e.currentTarget.value)}
         onkeydown={onSeedKeydown}
@@ -85,7 +85,7 @@
         type="button"
         data-testid="new-map-button"
         class="icon-btn"
-        disabled={store.isGenerating}
+        disabled={store.worldBusy}
         aria-label="Randomize and generate"
         title="Randomize and generate"
         onclick={onRandomizeClick}
@@ -105,7 +105,7 @@
       type="button"
       data-testid="rotate-map-button"
       class="icon-btn"
-      disabled={store.isGenerating}
+      disabled={store.worldBusy}
       aria-label="Rotate map 90° clockwise"
       title="Rotate map 90° clockwise"
       onclick={() => store.rotateMap()}

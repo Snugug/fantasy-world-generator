@@ -63,6 +63,8 @@ describe('map-a11y worker helpers', () => {
           name: 'Market Quarter',
           landUse: 'commercial',
           centroid: [250, -120] as [number, number],
+          // A 100 m square with a corner on the town's centre (rings are in quarter metres).
+          ring: new Int16Array([0, 0, 400, 0, 400, 400, 0, 400]),
         },
       ],
       landmarks: [
@@ -90,6 +92,14 @@ describe('map-a11y worker helpers', () => {
     );
     expect(details.wards[0]!.lon).toBeCloseTo(expectedWardLon, 6);
     expect(details.wards[0]!.lat).toBeCloseTo(expectedWardLat, 6);
+    // The ward's boundary, for its outline on the map: each corner where the map draws it.
+    const outline = details.wards[0]!.outline;
+    expect(outline).toHaveLength(8);
+    expect(outline[0]).toBeCloseTo(10, 6);
+    expect(outline[1]).toBeCloseTo(45, 6);
+    const [cornerLon, cornerLat] = localMetersToLonLat(10, 45, 100, 100, EARTH_RADIUS_METERS);
+    expect(outline[4]).toBeCloseTo(cornerLon, 6);
+    expect(outline[5]).toBeCloseTo(cornerLat, 6);
 
     expect(details.landmarks).toHaveLength(1);
     expect(details.landmarks[0]!.localizedLabel).toBe('Sun Palace');

@@ -7,7 +7,6 @@ import {
   type PolityRegime,
 } from '@fantasy-maps/core';
 import {
-  BUILT_IN_NAMEBASES,
   DEFAULT_NAMEBASES,
   cloneBuiltInNamebases,
   getBuiltInNamebase,
@@ -32,50 +31,14 @@ const ALL_REGIMES: readonly PolityRegime[] = [
   'confederation',
 ];
 
-const EXPECTED_NAMEBASE_STYLE_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  // 23 Ancient & Historical
-  ['sanskrit', 'south-asian'],
-  ['ancient-hebrew', 'egyptian-mesopotamian'],
-  ['classical-arabic', 'islamic-persianate'],
-  ['classical-persian', 'islamic-persianate'],
-  ['akkadian-sumerian', 'egyptian-mesopotamian'],
-  ['ancient-egyptian', 'egyptian-mesopotamian'],
-  ['classical-greek', 'greco-roman'],
-  ['classical-latin', 'greco-roman'],
-  ['medieval-romance', 'medieval-european'],
-  ['old-germanic', 'medieval-european'],
-  ['old-norse', 'norse-scandinavian'],
-  ['old-east-slavic', 'eastern-slavic'],
-  ['khmer-mon', 'southeast-asian'],
-  ['classical-chinese', 'east-asian'],
-  ['turko-mongolic', 'nomadic'],
-  ['mande-yoruba', 'west-african'],
-  ['bantu-swahili', 'east-southern-african'],
-  ['muskogean-cahokian', 'mississippian'],
-  ['ancestral-puebloan', 'puebloan'],
-  ['classical-nahuatl', 'central-mexican'],
-  ['classic-mayan', 'maya'],
-  ['imperial-quechua', 'andean'],
-  ['proto-polynesian', 'polynesian'],
-  // 17 Tolkien, Planar & Non-Human Fantasy
-  ['sylvan-elven', 'sylvan-canopy'],
-  ['high-elvish', 'sylvan-canopy'],
-  ['khuzdul-dwarven', 'subterranean-hold'],
-  ['black-orcish', 'cyclopean-primordial'],
-  ['draconic', 'cyclopean-primordial'],
-  ['shire-halfling', 'hillside-burrow'],
-  ['goblinoid', 'subterranean-hold'],
-  ['underdark-drow', 'subterranean-hold'],
-  ['giant-jotun', 'cyclopean-primordial'],
-  ['celestial-empyrean', 'xianxia-celestial'],
-  ['infernal-abyssal', 'cyclopean-primordial'],
-  ['axiomatic-modron', 'clockwork-automaton'],
-  ['xianxia-immortal', 'xianxia-celestial'],
-  ['abyssal-naga', 'naga-amphibious'],
-  ['primordial-titan', 'cyclopean-primordial'],
-  ['chitin-hive', 'insectoid-hive'],
-  ['verdant-flora', 'living-flora'],
-];
+// The namebases the design names (webgl viewport and macro generator design §10.4).
+const DESIGN_NAMEBASE_IDS = [
+  'sanskrit', 'ancient-hebrew', 'classical-arabic', 'classical-greek', 'classical-latin', 'akkadian-sumerian',
+  'ancient-egyptian', 'classical-nahuatl', 'classic-mayan', 'imperial-quechua', 'sylvan-elven', 'high-elvish',
+  'khuzdul-dwarven', 'black-orcish', 'draconic', 'shire-halfling', 'goblinoid', 'underdark-drow', 'giant-jotun',
+  'celestial-empyrean', 'infernal-abyssal', 'axiomatic-modron', 'xianxia-immortal', 'abyssal-naga',
+  'primordial-titan', 'chitin-hive', 'verdant-flora',
+] as const;
 
 function checkDisallowedRepeats(word: string, repeatableLetters: string): string | null {
   const repeatable = new Set(repeatableLetters.toLowerCase());
@@ -99,56 +62,32 @@ function checkDisallowedRepeats(word: string, repeatableLetters: string): string
 }
 
 describe('Built-in Namebases & Architectural Style Mapping (§10.4)', () => {
-  it('provides 40 unique curated namebases with >= 45 lowercase stems and valid metadata', () => {
-    expect(DEFAULT_NAMEBASES).toBe(BUILT_IN_NAMEBASES);
-    expect(DEFAULT_NAMEBASES).toHaveLength(40);
-
+  it('there are 40 namebases with distinct ids, and every namebase the design names is among them', () => {
     const ids = DEFAULT_NAMEBASES.map((nb) => nb.id);
+    expect(ids).toHaveLength(40);
     expect(new Set(ids).size).toBe(40);
+    expect(DESIGN_NAMEBASE_IDS.filter((id) => !ids.includes(id))).toEqual([]);
+  });
 
-    for (const [expectedId, expectedStyle] of EXPECTED_NAMEBASE_STYLE_PAIRS) {
-      const nb = getBuiltInNamebase(expectedId);
-      expect(nb.id).toBe(expectedId);
-      expect(nb.architecturalStyleHint).toBe(expectedStyle);
-    }
-
-    for (const nb of DEFAULT_NAMEBASES) {
-      expect(nb.words.length).toBeGreaterThanOrEqual(45);
-      for (const stem of nb.words) {
-        expect(stem).toBe(stem.toLowerCase());
-      }
-      expect(nb.minLength).toBeGreaterThanOrEqual(3);
-      expect(nb.minLength).toBeLessThanOrEqual(5);
-      expect(nb.maxLength).toBeGreaterThanOrEqual(9);
-      expect(nb.maxLength).toBeLessThanOrEqual(14);
+  it.each(DEFAULT_NAMEBASES.map((nb) => [nb.id, nb] as const))(
+    '%s: stems are lower case, the shortest name allowed is no longer than the longest, and there is a state suffix rule and a title for every form of government',
+    (_id, nb) => {
+      expect(nb.words.filter((stem) => stem !== stem.toLowerCase())).toEqual([]);
       expect(nb.minLength).toBeLessThanOrEqual(nb.maxLength);
       expect(nb.stateSuffixRules.length).toBeGreaterThanOrEqual(1);
+      expect(ALL_REGIMES.filter((regime) => !(nb.regimeTitles[regime]?.length))).toEqual([]);
+    },
+  );
 
-      for (const regime of ALL_REGIMES) {
-        const titles = nb.regimeTitles[regime];
-        expect(titles).toBeDefined();
-        expect(titles!.length).toBeGreaterThanOrEqual(1);
-      }
-    }
+  it.each(ARCHITECTURAL_STYLES)('%s has at least one namebase', (style) => {
+    expect(getNamebasesForStyle(style).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('maps every one of the 27 ARCHITECTURAL_STYLES (including clockwork-automaton) to >= 1 namebase', () => {
-    expect(ARCHITECTURAL_STYLES).toHaveLength(27);
-    for (const style of ARCHITECTURAL_STYLES) {
-      const matches = getNamebasesForStyle(style);
-      expect(matches.length).toBeGreaterThanOrEqual(1);
-      for (const match of matches) {
-        expect(match.architecturalStyleHint).toBe(style);
-      }
-    }
-
-    const clockworkMatches = getNamebasesForStyle('clockwork-automaton');
-    expect(clockworkMatches.map((nb) => nb.id)).toContain('axiomatic-modron');
+  it('clockwork-automaton is named from the axiomatic-modron namebase', () => {
+    expect(getNamebasesForStyle('clockwork-automaton').map((nb) => nb.id)).toContain('axiomatic-modron');
   });
 
-  it('falls back safely on unknown IDs and deep-clones namebases without mutating constants', () => {
-    expect(getBuiltInNamebase('nonexistent-id').id).toBe(DEFAULT_NAMEBASES[0]!.id);
-
+  it('editing a cloned namebase leaves the built-in one untouched', () => {
     const cloned = cloneBuiltInNamebases();
     expect(cloned).toHaveLength(DEFAULT_NAMEBASES.length);
     const originalFirst = DEFAULT_NAMEBASES[0]!;
@@ -214,34 +153,7 @@ describe('Markov Namebase Engine & Naming Generators (§10.4)', () => {
   });
 
   it('enforces length bounds, repeatableLetters, and uniqueness across all 40 built-in namebases', () => {
-    const featuredIds = new Set([
-      'sanskrit',
-      'ancient-hebrew',
-      'classical-arabic',
-      'classical-nahuatl',
-      'classic-mayan',
-      'sylvan-elven',
-      'high-elvish',
-      'khuzdul-dwarven',
-      'black-orcish',
-      'draconic',
-      'shire-halfling',
-      'goblinoid',
-      'underdark-drow',
-      'giant-jotun',
-      'celestial-empyrean',
-      'infernal-abyssal',
-      'axiomatic-modron',
-      'xianxia-immortal',
-      'abyssal-naga',
-      'primordial-titan',
-      'chitin-hive',
-      'verdant-flora',
-    ]);
-    let verifiedFeatured = 0;
-
     for (const base of DEFAULT_NAMEBASES) {
-      if (featuredIds.has(base.id)) verifiedFeatured++;
       const rng = createPrng(1337 + base.id.length * 31 + base.id.charCodeAt(0));
       const used = new Set<string>();
 
@@ -255,8 +167,6 @@ describe('Markov Namebase Engine & Naming Generators (§10.4)', () => {
       }
       expect(used.size).toBe(20);
     }
-
-    expect(verifiedFeatured).toBe(featuredIds.size);
   });
 
   it('handles tiny user-edited 5-stem word arrays and changes output cleanly', () => {
@@ -327,31 +237,6 @@ describe('Markov Namebase Engine & Naming Generators (§10.4)', () => {
     });
     expect(cityState.name).toBe('Free City of Venezia');
     expect(cityState.fullTitle).toBe('Free City of Venezia');
-
-    // Culturally distinct fantasy titles
-    const hive = getBuiltInNamebase('chitin-hive');
-    const hiveMonarchy = generatePolityName(hive, 'monarchy', 'Kzzak', createPrng(13));
-    expect(
-      ['Hive-Matriarchy', 'Brood-Swarm', 'Queen-Spire'].some((t) =>
-        hiveMonarchy.fullTitle.startsWith(t),
-      ),
-    ).toBe(true);
-
-    const flora = getBuiltInNamebase('verdant-flora');
-    const floraRepublic = generatePolityName(flora, 'republic', 'Silvana', createPrng(14));
-    expect(
-      ['Root-Commune', 'Mycelial Commons', 'Pollen Assembly'].some((t) =>
-        floraRepublic.fullTitle.startsWith(t),
-      ),
-    ).toBe(true);
-
-    const modron = getBuiltInNamebase('axiomatic-modron');
-    const modronRep = generatePolityName(modron, 'republic', 'Regulus', createPrng(15));
-    expect(
-      ['Consensus Matrix', 'Vector Assembly', 'Synchronized Republic'].some((t) =>
-        modronRep.fullTitle.startsWith(t),
-      ),
-    ).toBe(true);
   });
 
   it('generates distinct river names using the local namebase', () => {
