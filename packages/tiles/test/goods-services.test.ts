@@ -64,6 +64,7 @@ describe('goods train services', () => {
     };
     const allGoods = { ...world, railServices: world.railServices!.map((sv) => ({ ...sv, kind: 'goods' as const })) };
     expect(kinds(allGoods)).toEqual(['goods']);
-    expect(kinds(RAIL_WORLDS[OWNER_WORLD]!())).toEqual(['passenger']);
+    // In the real world passenger trains run over this stretch (goods trains may too): not a goods-only line.
+    expect(kinds(RAIL_WORLDS[OWNER_WORLD]!())).toContain('passenger');
   });
 });

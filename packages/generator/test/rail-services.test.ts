@@ -83,15 +83,18 @@ function endStations(w: WorldState): Set<number> {
 describe('rail services', () => {
   // R16: a trunk carries two to four services; owner, 2026-11-19: four on one stretch is too many
   // ("four lines between Jiuquang and Xuzhou"), and none is no service.
-  it.each(names)('%s: every stretch of track has a service unless lines serve both its stations, and none more than three', (name) => {
+  // Passenger services (goods services run over the same track and are counted apart). Owner,
+  // 2026-11-25: a stretch may carry more than three services; that was never a rule.
+  it.each(names)('%s: every stretch of track has a passenger service unless lines serve both its stations', (name) => {
     const w = railWorld(name);
+    const passenger = (w.railServices ?? []).filter((s) => s.kind === 'passenger');
     const count = new Map<number, number>();
-    for (const s of w.railServices ?? []) for (const id of s.routeIds) count.set(id, (count.get(id) ?? 0) + 1);
-    const longAt = new Set((w.railServices ?? []).filter((s) => new Set(s.stationIds).size >= MIN_STATIONS).flatMap((s) => s.stationIds));
+    for (const s of passenger) for (const id of s.routeIds) count.set(id, (count.get(id) ?? 0) + 1);
+    const longAt = new Set(passenger.filter((s) => new Set(s.stationIds).size >= MIN_STATIONS).flatMap((s) => s.stationIds));
     const bad = railOf(w)
       // A stretch both of whose stations a line of four stations or more serves may carry no line of
       // its own (a triangle's chord or other side; owner, 2026-11-19: no shuttle beside a line).
-      .filter((r) => (!count.get(r.id) && !(longAt.has(r.fromSettlementId) && longAt.has(r.toSettlementId))) || count.get(r.id)! > 3)
+      .filter((r) => !count.get(r.id) && !(longAt.has(r.fromSettlementId) && longAt.has(r.toSettlementId)))
       .map((r) => `${nameOf(w, r.fromSettlementId)}–${nameOf(w, r.toSettlementId)}: ${count.get(r.id) ?? 0} services`);
     expect(bad).toEqual([]);
   }, 900_000);
@@ -100,13 +103,16 @@ describe('rail services', () => {
   // shuttle, a link between lines it meets at about a right angle (owner: such a line ends there),
   // or a branch whose way on is taken by a straighter line (two branches into one line at Celdir:
   // the straighter carries on).
-  it.each(names)('%s: a service over a single stretch could carry on only into track that carries on straighter already', (name) => {
+  // Owner, 2026-11-25: a passenger service over a single stretch is what is disliked; a goods train
+  // may serve a single stretch (the pick-up goods).
+  it.each(names)('%s: a passenger service over a single stretch could carry on only into track that carries on straighter already', (name) => {
     const w = railWorld(name);
+    const passenger = (w.railServices ?? []).filter((s) => s.kind === 'passenger');
     const tracks = tracksByStation(railOf(w));
     const routeById = new Map(railOf(w).map((r) => [r.id, r]));
     // Where each stretch carries on at each of its stations, by the services.
     const next = new Map<string, Route>();
-    for (const sv of w.railServices ?? []) {
+    for (const sv of passenger) {
       for (let k = 0; k + 1 < sv.routeIds.length; k++) {
         const at = sv.stationIds[k + 1]!;
         next.set(`${sv.routeIds[k]}@${at}`, routeById.get(sv.routeIds[k + 1]!)!);
@@ -114,7 +120,7 @@ describe('rail services', () => {
       }
     }
     const bad: string[] = [];
-    for (const sv of w.railServices ?? []) {
+    for (const sv of passenger) {
       if (sv.routeIds.length !== 1) continue;
       const r = routeById.get(sv.routeIds[0]!)!;
       for (const id of sv.stationIds) {
