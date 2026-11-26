@@ -291,22 +291,38 @@ export function computeGroundField(state: WorldState): GroundField {
 
 /**
  * For each nearest cell, the cells searched around it (see smoothGroundElevation), in the order they
- * are summed, and for each how far a point may lie from the nearest cell's centre before that cell's
- * reach could cover it: its centre's distance from the nearest cell's, less its reach (a little under,
- * so rounding never leaves out a cell that counts).
+ * are summed, packed into a single compact interleaved Float32Array (stride 7:
+ * [slack, lon, lat, reach, elev, gradLon, gradLat]) for minimal allocations and L1 cache locality.
  */
-interface GroundCandidates {
+export const GROUND_CAND_STRIDE = 7;
+
+export interface GroundCandidates {
   ids: Int32Array;
-  slack: Float32Array;
+  count: number;
+  /** Interleaved stride-7: [slack, lon, lat, reach, elev, gradLon, gradLat]. */
+  data: Float32Array;
 }
 const groundCandidates = new WeakMap<GroundField, Array<GroundCandidates | undefined>>();
 
-function groundCandidatesOf(state: WorldState, field: GroundField, nearestCell: number): GroundCandidates {
+export function getGroundCandidatesTable(
+  state: WorldState,
+  field: GroundField,
+): Array<GroundCandidates | undefined> {
   let all = groundCandidates.get(field);
   if (!all) groundCandidates.set(field, (all = new Array<GroundCandidates | undefined>(state.mesh.cellCount)));
+  return all;
+}
+
+export function groundCandidatesOf(
+  state: WorldState,
+  field: GroundField,
+  nearestCell: number,
+  table?: Array<GroundCandidates | undefined>,
+): GroundCandidates {
+  const all = table ?? getGroundCandidatesTable(state, field);
   const had = all[nearestCell];
   if (had) return had;
-  const { mesh } = state;
+  const { mesh, cells } = state;
   const seen = new Set<number>([nearestCell]);
   let ring = [nearestCell];
   // Every cell whose reach can cover the point, whichever cell it lies nearest: the same set from
@@ -325,16 +341,125 @@ function groundCandidatesOf(state: WorldState, field: GroundField, nearestCell: 
     ring = next;
   }
   const ids = Int32Array.from(seen);
-  const slack = new Float32Array(ids.length);
-  for (let k = 0; k < ids.length; k++) {
+  const len = ids.length;
+  const data = new Float32Array(len * GROUND_CAND_STRIDE);
+  const nearLon = mesh.cellLon[nearestCell]!;
+  const nearLat = mesh.cellLat[nearestCell]!;
+  for (let k = 0; k < len; k++) {
     const c = ids[k]!;
-    const apart = Math.hypot(mesh.cellLon[c]! - mesh.cellLon[nearestCell]!, mesh.cellLat[c]! - mesh.cellLat[nearestCell]!);
-    const x = apart - field.reach[c]! * 1.000001;
-    slack[k] = x - Math.abs(x) * 1e-6 - 1e-9;
+    const cx = mesh.cellLon[c]!;
+    const cy = mesh.cellLat[c]!;
+    const R = field.reach[c]!;
+    const apart = Math.hypot(cx - nearLon, cy - nearLat);
+    const x = apart - R * 1.000001;
+    const base = k * GROUND_CAND_STRIDE;
+    data[base] = x - Math.abs(x) * 1e-6 - 1e-9;
+    data[base + 1] = cx;
+    data[base + 2] = cy;
+    data[base + 3] = R;
+    data[base + 4] = cells.elevationMeters[c]!;
+    data[base + 5] = field.gradLon[c]!;
+    data[base + 6] = field.gradLat[c]!;
   }
-  const list: GroundCandidates = { ids, slack };
+  const list: GroundCandidates = { ids, count: len, data };
   all[nearestCell] = list;
   return list;
+}
+
+/**
+ * Exact subset of `candidates` whose reach disks intersect `[minLon, maxLon] x [minLat, maxLat]`,
+ * preserving summation order so floating-point results remain identical.
+ */
+export function filterGroundCandidatesForBox(
+  cands: GroundCandidates,
+  minLon: number,
+  maxLon: number,
+  minLat: number,
+  maxLat: number,
+): GroundCandidates {
+  const len = cands.count;
+  const src = cands.data;
+  let kept = 0;
+  const keepIdx = new Int32Array(len);
+  for (let k = 0; k < len; k++) {
+    const base = k * GROUND_CAND_STRIDE;
+    const cx = src[base + 1]!;
+    const cy = src[base + 2]!;
+    const R = src[base + 3]!;
+    const bx = cx < minLon ? minLon : cx > maxLon ? maxLon : cx;
+    const by = cy < minLat ? minLat : cy > maxLat ? maxLat : cy;
+    const dx = cx - bx;
+    const dy = cy - by;
+    if (dx * dx + dy * dy <= R * R * 1.000001) {
+      keepIdx[kept++] = k;
+    }
+  }
+  if (kept === len) return cands;
+  const ids = new Int32Array(kept);
+  const data = new Float32Array(kept * GROUND_CAND_STRIDE);
+  for (let i = 0; i < kept; i++) {
+    const k = keepIdx[i]!;
+    ids[i] = cands.ids[k]!;
+    const sBase = k * GROUND_CAND_STRIDE;
+    const dBase = i * GROUND_CAND_STRIDE;
+    data[dBase] = src[sBase]!;
+    data[dBase + 1] = src[sBase + 1]!;
+    data[dBase + 2] = src[sBase + 2]!;
+    data[dBase + 3] = src[sBase + 3]!;
+    data[dBase + 4] = src[sBase + 4]!;
+    data[dBase + 5] = src[sBase + 5]!;
+    data[dBase + 6] = src[sBase + 6]!;
+  }
+  return { ids, count: kept, data };
+}
+
+/** Evaluates smooth ground elevation from pre-packed candidates (identical to `smoothGroundElevation`). */
+export function smoothGroundElevationWithCandidates(
+  candidates: GroundCandidates,
+  nearLon: number,
+  nearLat: number,
+  nearElev: number,
+  lon: number,
+  lat: number,
+): number {
+  const data = candidates.data;
+  const end = candidates.count * GROUND_CAND_STRIDE;
+  const nearDx = lon - nearLon;
+  const nearDy = lat - nearLat;
+  const nearD = Math.sqrt(nearDx * nearDx + nearDy * nearDy) * 1.000001 + 1e-9;
+  let wSum = 0;
+  let hSum = 0;
+  let landW = 0;
+  let landH = 0;
+  for (let base = 0; base < end; base += GROUND_CAND_STRIDE) {
+    if (data[base]! > nearD) continue;
+    const dx = lon - data[base + 1]!;
+    const dy = lat - data[base + 2]!;
+    const R = data[base + 3]!;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > R * R * 1.000001) continue;
+    const d = Math.sqrt(d2);
+    const h0 = data[base + 4]!;
+    if (d < 1e-9) return h0;
+    if (d >= R) continue;
+    const t = (R - d) / (R * d);
+    const w = t * t;
+    const plane = h0 + data[base + 5]! * dx + data[base + 6]! * dy;
+    wSum += w;
+    hSum += w * plane;
+    if (h0 >= 0) {
+      landW += w;
+      landH += w * (plane > 0 ? plane : 0);
+    }
+  }
+  if (wSum <= 0) return nearElev;
+  const raw = hSum / wSum;
+  const landShare = landW / wSum;
+  if (landShare <= 0.3) return raw;
+  const landAvg = landW > 0 ? landH / landW : 0;
+  const coastalFloor = landShare > 0.42 ? landAvg * ((landShare - 0.42) / 0.58) : 0;
+  const shelfBlend = smoothstep01((landShare - 0.3) / 0.16);
+  return raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
 }
 
 /**
@@ -348,45 +473,12 @@ function groundCandidatesOf(state: WorldState, field: GroundField, nearestCell: 
 export function smoothGroundElevation(state: WorldState, field: GroundField, nearestCell: number, lon: number, lat: number): number {
   const { mesh, cells } = state;
   const candidates = groundCandidatesOf(state, field, nearestCell);
-  const seen = candidates.ids;
-  const slack = candidates.slack;
-  // A cell whose centre lies farther from the nearest cell's than its reach plus the point's own
-  // distance from the nearest cell's centre cannot cover the point (most of the cells searched).
-  const nearDx = lon - mesh.cellLon[nearestCell]!;
-  const nearDy = lat - mesh.cellLat[nearestCell]!;
-  const nearD = Math.sqrt(nearDx * nearDx + nearDy * nearDy) * 1.000001 + 1e-9;
-  let wSum = 0;
-  let hSum = 0;
-  let landW = 0;
-  let landH = 0;
-  for (let k = 0; k < seen.length; k++) {
-    if (slack[k]! > nearD) continue;
-    const c = seen[k]!;
-    const dx = lon - mesh.cellLon[c]!;
-    const dy = lat - mesh.cellLat[c]!;
-    const R = field.reach[c]!;
-    // Well beyond the cell's reach (most of the cells searched): no part in the sum, and no need for the distance.
-    if (dx * dx + dy * dy > R * R * 1.000001) continue;
-    const d = Math.hypot(dx, dy);
-    const h0 = cells.elevationMeters[c]!;
-    if (d < 1e-9) return h0;
-    if (d >= R) continue;
-    const t = (R - d) / (R * d);
-    const w = t * t;
-    const plane = h0 + field.gradLon[c]! * dx + field.gradLat[c]! * dy;
-    wSum += w;
-    hSum += w * plane;
-    if (h0 >= 0) {
-      landW += w;
-      landH += w * Math.max(0, plane);
-    }
-  }
-  if (wSum <= 0) return cells.elevationMeters[nearestCell]!;
-  const raw = hSum / wSum;
-  const landShare = landW / wSum;
-  if (landShare <= 0.3) return raw;
-  const landAvg = landW > 0 ? landH / landW : 0;
-  const coastalFloor = landShare > 0.42 ? landAvg * ((landShare - 0.42) / 0.58) : 0;
-  const shelfBlend = smoothstep01((landShare - 0.3) / 0.16);
-  return raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
+  return smoothGroundElevationWithCandidates(
+    candidates,
+    mesh.cellLon[nearestCell]!,
+    mesh.cellLat[nearestCell]!,
+    cells.elevationMeters[nearestCell]!,
+    lon,
+    lat,
+  );
 }

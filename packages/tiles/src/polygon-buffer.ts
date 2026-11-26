@@ -21,11 +21,33 @@ function signedRingArea(ring: ReadonlyArray<[number, number]>): number {
 }
 
 export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): PolygonGpuBuffers {
-  const verts: number[] = [];
-  const indices: number[] = [];
+  let vertCap = 256 * 6;
+  let vertLen = 0;
+  let verts = new Float32Array(vertCap);
+  let idxCap = 512;
+  let idxLen = 0;
+  let indices = new Uint32Array(idxCap);
   let vertexBase = 0;
+  const flatSingle: number[] = [];
 
-  for (const f of features) {
+  const ensureVerts = (needed: number): void => {
+    if (vertLen + needed <= vertCap) return;
+    while (vertCap < vertLen + needed) vertCap *= 2;
+    const next = new Float32Array(vertCap);
+    next.set(verts.subarray(0, vertLen));
+    verts = next;
+  };
+
+  const ensureIndices = (needed: number): void => {
+    if (idxLen + needed <= idxCap) return;
+    while (idxCap < idxLen + needed) idxCap *= 2;
+    const next = new Uint32Array(idxCap);
+    next.set(indices.subarray(0, idxLen));
+    indices = next;
+  };
+
+  for (let fi = 0; fi < features.length; fi++) {
+    const f = features[fi]!;
     if (f.type !== 3) continue;
     const rings = f.geometry as Array<Array<[number, number]>>;
     if (rings.length === 0) continue;
@@ -35,11 +57,12 @@ export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): P
     let currentPoly: Array<Array<[number, number]>> | null = null;
     let outerSign = 0;
 
-    for (const ring of rings) {
+    for (let ri = 0; ri < rings.length; ri++) {
+      const ring = rings[ri]!;
       if (ring.length < 4) continue;
       const area = signedRingArea(ring);
       if (area === 0) continue;
-      const sign = Math.sign(area);
+      const sign = area > 0 ? 1 : -1;
       if (!currentPoly || sign === outerSign) {
         currentPoly = [ring];
         outerSign = sign;
@@ -54,31 +77,51 @@ export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): P
     const scalarA = Number(f.tags?.scalarA ?? 0);
     const scalarB = Number(f.tags?.scalarB ?? 0);
 
-    for (const poly of polygons) {
-      const flat = flatten(poly);
-      const tris = earcut(flat.vertices, flat.holes, flat.dimensions);
-      if (tris.length === 0) continue;
-
-      const ptCount = flat.vertices.length / 2;
-      for (let i = 0; i < ptCount; i++) {
-        verts.push(
-          flat.vertices[i * 2]!,
-          flat.vertices[i * 2 + 1]!,
-          fid,
-          cat,
-          scalarA,
-          scalarB,
-        );
+    for (let pi = 0; pi < polygons.length; pi++) {
+      const poly = polygons[pi]!;
+      let flatVerts: number[];
+      let holes: number[] | undefined;
+      if (poly.length === 1) {
+        const ring = poly[0]!;
+        const rLen = ring.length;
+        flatSingle.length = rLen * 2;
+        for (let i = 0; i < rLen; i++) {
+          const pt = ring[i]!;
+          flatSingle[i * 2] = pt[0];
+          flatSingle[i * 2 + 1] = pt[1];
+        }
+        flatVerts = flatSingle;
+        holes = undefined;
+      } else {
+        const flat = flatten(poly);
+        flatVerts = flat.vertices;
+        holes = flat.holes;
       }
-      for (let i = 0; i < tris.length; i++) {
-        indices.push(vertexBase + tris[i]!);
+
+      const tris = earcut(flatVerts, holes, 2);
+      const tLen = tris.length;
+      if (tLen === 0) continue;
+
+      const ptCount = flatVerts.length >>> 1;
+      ensureVerts(ptCount * 6);
+      for (let i = 0; i < ptCount; i++) {
+        verts[vertLen++] = flatVerts[i * 2]!;
+        verts[vertLen++] = flatVerts[i * 2 + 1]!;
+        verts[vertLen++] = fid;
+        verts[vertLen++] = cat;
+        verts[vertLen++] = scalarA;
+        verts[vertLen++] = scalarB;
+      }
+      ensureIndices(tLen);
+      for (let i = 0; i < tLen; i++) {
+        indices[idxLen++] = vertexBase + tris[i]!;
       }
       vertexBase += ptCount;
     }
   }
 
   return {
-    vertices: Float32Array.from(verts),
-    indices: Uint32Array.from(indices),
+    vertices: vertLen === 0 ? new Float32Array(0) : verts.slice(0, vertLen),
+    indices: idxLen === 0 ? new Uint32Array(0) : indices.slice(0, idxLen),
   };
 }

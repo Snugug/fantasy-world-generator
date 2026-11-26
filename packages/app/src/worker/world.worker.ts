@@ -1,7 +1,9 @@
-import type {
-  RealizedSettlementGeometry,
-  Settlement,
-  WorldState,
+import {
+  tileXYToBounds,
+  type RealizedSettlementGeometry,
+  type Settlement,
+  type TileCoord,
+  type WorldState,
 } from '@fantasy-maps/core';
 import {
   completeTransportNetworks,
@@ -12,9 +14,11 @@ import {
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
+  exportTerrainCacheSnapshot,
   invalidateWorldTerrainCache,
   SpatialQueryEngine,
   TilePipeline,
+  type CompiledTilePayload,
 } from '@fantasy-maps/tiles';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 import {
@@ -22,11 +26,57 @@ import {
   extractCityA11yDetails,
 } from '../lib/map-a11y/worker-helpers.js';
 import type { TransportJob, TransportJobResult } from './transport.worker.js';
+import type { TileWorkerRequest, TileWorkerResponse } from './tile.worker.js';
 import worldVersion from 'virtual:world-cache-version';
+import tileVersion from 'virtual:tile-cache-version';
 import { loadCachedWorld, saveCachedWorld } from './world-cache.js';
+import {
+  buildTileScopeKey,
+  collectTileTransferables,
+  computeSettlementSignature,
+  TileCacheDb,
+} from './tile-cache-db.js';
 
-const MAX_CACHED_CITIES = 24;
+const MAX_CACHED_CITIES = 256;
 const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
+
+const tileCacheDb = new TileCacheDb();
+
+let currentState: WorldState | null = null;
+let tilePipeline: TilePipeline | null = null;
+let spatialIndex: SpatialQueryEngine | null = null;
+let minActiveEpoch = 0;
+
+/** Incremented every time a new `TilePipeline` is installed (generation, edit, transport complete). */
+let worldGeneration = 0;
+/** Monotonic edit counter for future user-specific in-place edits that mutate the active world. */
+let editRevision = 0;
+/** Recipe cache key for the currently displayed world (if any). */
+let activeRecipeKey: string | undefined;
+/**
+ * IndexedDB cache scope key for the active *complete* world, or null while a staged world is still
+ * planning transport networks (so incomplete pre-railway tiles are never persisted to IndexedDB).
+ */
+let activeTileScopeKey: string | null = null;
+
+function rememberCityGeometry(
+  settlementId: number,
+  geometry: RealizedSettlementGeometry,
+  persist: boolean,
+): void {
+  cityGeometryCache.set(settlementId, geometry);
+  if (cityGeometryCache.size > MAX_CACHED_CITIES) {
+    const oldestKey = cityGeometryCache.keys().next().value as number;
+    cityGeometryCache.delete(oldestKey);
+  }
+  if (persist && activeTileScopeKey && currentState) {
+    const settlement = currentState.settlements.find((s) => s.id === settlementId);
+    if (settlement && !settlement.realizedGeometry) {
+      const sig = computeSettlementSignature(currentState, settlement);
+      tileCacheDb.queueCitySave(activeTileScopeKey, settlementId, sig, geometry);
+    }
+  }
+}
 
 function resolveSettlementGeometry(
   state: WorldState,
@@ -40,18 +90,450 @@ function resolveSettlementGeometry(
     return cached;
   }
   const synthesized = synthesizeSettlementGeometry(state, settlement);
-  cityGeometryCache.set(settlement.id, synthesized);
-  if (cityGeometryCache.size > MAX_CACHED_CITIES) {
-    const oldestKey = cityGeometryCache.keys().next().value as number;
-    cityGeometryCache.delete(oldestKey);
-  }
+  rememberCityGeometry(settlement.id, synthesized, true);
+  broadcastCityGeometry(settlement.id, synthesized);
   return synthesized;
 }
 
-let currentState: WorldState | null = null;
-let tilePipeline: TilePipeline | null = null;
-let spatialIndex: SpatialQueryEngine | null = null;
-let minActiveEpoch = 0;
+// --- Parallel Tile Worker Pool ---
+
+interface PendingTileJob {
+  jobId: number;
+  requestId: number;
+  epoch: number;
+  worldGen: number;
+  coord: TileCoord;
+  coordKey: string;
+  priority: 'visible' | 'prefetch';
+  /** Settlement IDs overlapping this z>=7 tile (empty for z<7). */
+  overlappingSettlementIds: number[];
+}
+
+interface PoolSlot {
+  worker: Worker;
+  worldGen: number;
+  ready: boolean;
+  hydratingGen: number;
+  busyJob: PendingTileJob | null;
+  claimedCityIds: number[];
+}
+
+const POOL_SIZE = (() => {
+  try {
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    return Math.max(2, Math.min(4, cores - 1));
+  } catch {
+    return 2;
+  }
+})();
+
+let poolSlots: PoolSlot[] = [];
+let poolDisabled = false;
+let poolHydrationTimers: Array<ReturnType<typeof setTimeout>> = [];
+let poolHydrationStartedGen = -1;
+let activeWorldComplete = false;
+let nextTileJobId = 1;
+const pendingTileQueue: PendingTileJob[] = [];
+const cancelledKeysByEpoch = new Map<number, Set<string>>();
+/** Uncached settlement IDs currently being synthesized by a worker (prevents N-way duplicate synthesis). */
+const synthesizingCityIds = new Set<number>();
+
+function tileCoordKey(c: TileCoord): string {
+  return `${c.z}/${c.x}/${c.y}`;
+}
+
+function isJobCancelled(epoch: number, coordKey: string): boolean {
+  if (epoch < minActiveEpoch) return true;
+  return cancelledKeysByEpoch.get(epoch)?.has(coordKey) === true;
+}
+
+function clearPoolHydrationTimers(): void {
+  for (const t of poolHydrationTimers) clearTimeout(t);
+  poolHydrationTimers = [];
+}
+
+function releaseSlotCityClaims(slot: PoolSlot): void {
+  for (const sid of slot.claimedCityIds) {
+    synthesizingCityIds.delete(sid);
+  }
+  slot.claimedCityIds = [];
+}
+
+function broadcastCityGeometry(
+  settlementId: number,
+  geometry: RealizedSettlementGeometry,
+  skipSlot?: PoolSlot,
+): void {
+  const gen = worldGeneration;
+  for (const slot of poolSlots) {
+    if (slot === skipSlot || !slot.ready || slot.worldGen !== gen) continue;
+    const msg: TileWorkerRequest = {
+      type: 'putCityGeometry',
+      worldGen: gen,
+      settlementId,
+      geometry,
+    };
+    slot.worker.postMessage(msg);
+  }
+}
+
+function deliverTilePayload(
+  requestId: number,
+  epoch: number,
+  priority: 'visible' | 'prefetch',
+  payload: CompiledTilePayload,
+  fromCache: boolean,
+  persistScopeKey: string | null,
+): void {
+  if (epoch < minActiveEpoch) return;
+  if (!fromCache && persistScopeKey) {
+    tileCacheDb.queueTileSave(persistScopeKey, payload);
+  }
+  const transferables = collectTileTransferables(payload);
+  const response: WorkerResponse = {
+    type: 'tile',
+    requestId,
+    epoch,
+    payload,
+    priority,
+    fromCache,
+  };
+  (self as unknown as DedicatedWorkerGlobalScope).postMessage(response, transferables);
+}
+
+function createPoolSlot(): PoolSlot | null {
+  if (poolDisabled || typeof Worker === 'undefined') return null;
+  try {
+    const worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
+    const slot: PoolSlot = {
+      worker,
+      worldGen: -1,
+      ready: false,
+      hydratingGen: -1,
+      busyJob: null,
+      claimedCityIds: [],
+    };
+    worker.onmessage = (event: MessageEvent<TileWorkerResponse>) => {
+      const msg = event.data;
+      if (msg.type === 'ready') {
+        if (msg.worldGen === worldGeneration) {
+          slot.worldGen = msg.worldGen;
+          slot.ready = true;
+          // Seed worker with any cities already synthesized for this world
+          for (const [sid, geom] of cityGeometryCache.entries()) {
+            const put: TileWorkerRequest = {
+              type: 'putCityGeometry',
+              worldGen: msg.worldGen,
+              settlementId: sid,
+              geometry: geom,
+            };
+            slot.worker.postMessage(put);
+          }
+          drainTileQueue();
+        }
+        return;
+      }
+
+      const job = slot.busyJob;
+      slot.busyJob = null;
+      releaseSlotCityClaims(slot);
+
+      if (msg.type === 'tileDone' && job && msg.jobId === job.jobId) {
+        if (msg.worldGen === worldGeneration) {
+          for (const item of msg.newlySynthesized) {
+            rememberCityGeometry(item.id, item.geometry, true);
+            broadcastCityGeometry(item.id, item.geometry, slot);
+          }
+          if (!isJobCancelled(job.epoch, job.coordKey)) {
+            deliverTilePayload(
+              job.requestId,
+              job.epoch,
+              job.priority,
+              msg.payload,
+              false,
+              activeTileScopeKey,
+            );
+          }
+        }
+      } else if (msg.type === 'tileError' && job && msg.jobId === job.jobId) {
+        // Fallback to inline compilation if worker missed a world sync
+        if (job.worldGen === worldGeneration && tilePipeline && !isJobCancelled(job.epoch, job.coordKey)) {
+          try {
+            const { payload } = tilePipeline.getTile(job.coord);
+            deliverTilePayload(
+              job.requestId,
+              job.epoch,
+              job.priority,
+              payload,
+              false,
+              activeTileScopeKey,
+            );
+          } catch (err) {
+            postError(job.requestId, err);
+          }
+        }
+      }
+      drainTileQueue();
+    };
+    worker.onerror = () => {
+      const failedJob = slot.busyJob;
+      slot.busyJob = null;
+      slot.ready = false;
+      releaseSlotCityClaims(slot);
+      try {
+        worker.terminate();
+      } catch {
+        // Ignore
+      }
+      poolSlots = poolSlots.filter((s) => s !== slot);
+      if (poolSlots.length === 0) {
+        // Nested workers failed to load (e.g., restricted runtime): fall back cleanly to inline.
+        poolDisabled = true;
+      }
+      if (failedJob && failedJob.worldGen === worldGeneration && !isJobCancelled(failedJob.epoch, failedJob.coordKey)) {
+        pendingTileQueue.unshift(failedJob);
+      }
+      drainTileQueue();
+    };
+    return slot;
+  } catch {
+    poolDisabled = true;
+    return null;
+  }
+}
+
+/**
+ * Lazily and staggeredly hydrates the parallel tile worker pool for a completed world.
+ * Never runs while staged transport planning is in progress (`complete === false`) or on warm
+ * IndexedDB reloads where every visible tile hits cache.
+ */
+function ensurePoolHydratedForCurrentWorld(): void {
+  if (poolDisabled || !activeWorldComplete || !currentState || !tilePipeline) return;
+  const targetGen = worldGeneration;
+  if (poolHydrationStartedGen === targetGen) return;
+  poolHydrationStartedGen = targetGen;
+  clearPoolHydrationTimers();
+
+  const state = currentState;
+  const pipeline = tilePipeline;
+  const terrainSnapshot = exportTerrainCacheSnapshot(state);
+  const initMsg: TileWorkerRequest = {
+    type: 'initWorld',
+    worldGen: targetGen,
+    state,
+    glyphAtlas: pipeline.glyphAtlas,
+    precomputedSources: pipeline.geoJsonSources,
+    terrainSnapshot,
+  };
+
+  // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
+  // responsive to incoming tile requests, IDB lookups, and hit-tests.
+  for (let i = 0; i < POOL_SIZE; i++) {
+    const delayMs = i === 0 ? 0 : i * 28;
+    const timer = setTimeout(() => {
+      if (targetGen !== worldGeneration || currentState !== state || tilePipeline !== pipeline || poolDisabled) {
+        return;
+      }
+      let slot = poolSlots[i];
+      if (!slot) {
+        const created = createPoolSlot();
+        if (!created) return;
+        poolSlots.push(created);
+        slot = created;
+      }
+      if (slot.hydratingGen === targetGen) return;
+      slot.hydratingGen = targetGen;
+      slot.ready = false;
+      slot.busyJob = null;
+      releaseSlotCityClaims(slot);
+      slot.worker.postMessage(initMsg);
+    }, delayMs);
+    poolHydrationTimers.push(timer);
+  }
+}
+
+function jobBlockedByInFlightCity(job: PendingTileJob): boolean {
+  if (job.overlappingSettlementIds.length === 0) return false;
+  for (const sid of job.overlappingSettlementIds) {
+    if (!cityGeometryCache.has(sid) && synthesizingCityIds.has(sid)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function popNextPendingJob(respectCityDedup: boolean): PendingTileJob | null {
+  // Always serve visible tiles ahead of background prefetches, skipping cancelled/stale jobs.
+  let bestIdx = -1;
+  for (let i = 0; i < pendingTileQueue.length; i++) {
+    const job = pendingTileQueue[i]!;
+    if (job.worldGen !== worldGeneration || isJobCancelled(job.epoch, job.coordKey)) {
+      pendingTileQueue.splice(i, 1);
+      i--;
+      continue;
+    }
+    if (respectCityDedup && jobBlockedByInFlightCity(job)) {
+      continue;
+    }
+    if (job.priority === 'visible') {
+      bestIdx = i;
+      break;
+    }
+    if (bestIdx < 0) bestIdx = i;
+  }
+  if (bestIdx < 0) return null;
+  return pendingTileQueue.splice(bestIdx, 1)[0] ?? null;
+}
+
+function drainTileQueue(): void {
+  if (!tilePipeline || pendingTileQueue.length === 0) return;
+
+  const readySlots = poolSlots.filter((s) => s.ready && s.worldGen === worldGeneration);
+  if (readySlots.length > 0) {
+    for (const slot of readySlots) {
+      if (slot.busyJob !== null) continue;
+      const job = popNextPendingJob(true);
+      if (!job) break;
+      slot.busyJob = job;
+      slot.claimedCityIds = [];
+      for (const sid of job.overlappingSettlementIds) {
+        if (!cityGeometryCache.has(sid) && !synthesizingCityIds.has(sid)) {
+          synthesizingCityIds.add(sid);
+          slot.claimedCityIds.push(sid);
+        }
+      }
+      const req: TileWorkerRequest = {
+        type: 'compileTile',
+        jobId: job.jobId,
+        worldGen: job.worldGen,
+        coord: job.coord,
+      };
+      slot.worker.postMessage(req);
+    }
+    return;
+  }
+
+  // No pool worker ready yet (staged reveal, initial warm-up window, or nested workers unavailable):
+  // compile one tile per tick on the coordinator so first tiles never wait for pool init.
+  const job = popNextPendingJob(false);
+  if (!job) return;
+  try {
+    const { payload } = tilePipeline.getTile(job.coord);
+    if (!isJobCancelled(job.epoch, job.coordKey)) {
+      deliverTilePayload(
+        job.requestId,
+        job.epoch,
+        job.priority,
+        payload,
+        false,
+        activeTileScopeKey,
+      );
+    }
+  } catch (err) {
+    postError(job.requestId, err);
+  }
+  if (pendingTileQueue.length > 0) {
+    setTimeout(drainTileQueue, 0);
+  }
+}
+
+/** Finds settlements whose bounding box overlaps `coord` (for z >= 7 city tiles). */
+function findOverlappingSettlements(pipeline: TilePipeline, coord: TileCoord): Settlement[] {
+  if (coord.z < 7) return [];
+  const bounds = tileXYToBounds(coord);
+  const padLon = (bounds.maxLon - bounds.minLon) * 0.04;
+  const padLat = (bounds.maxLat - bounds.minLat) * 0.04;
+  return pipeline.settlementBboxIndex.searchBounds(
+    bounds.minLon - padLon,
+    bounds.minLat - padLat,
+    bounds.maxLon + padLon,
+    bounds.maxLat + padLat,
+  );
+}
+
+/** Pre-hydrates any cached city geometries overlapping `coord` from IndexedDB before dispatching. */
+async function hydrateOverlappingCitiesFromCache(
+  scopeKey: string,
+  state: WorldState,
+  candidates: Settlement[],
+  gen: number,
+): Promise<void> {
+  if (candidates.length === 0) return;
+
+  const missing: Array<{ settlement: Settlement; sig: string }> = [];
+  for (const s of candidates) {
+    if (s.realizedGeometry || cityGeometryCache.has(s.id)) continue;
+    missing.push({ settlement: s, sig: computeSettlementSignature(state, s) });
+  }
+  if (missing.length === 0) return;
+
+  const loaded = await Promise.all(
+    missing.map(({ settlement, sig }) => tileCacheDb.loadCity(scopeKey, settlement.id, sig)),
+  );
+  if (gen !== worldGeneration) return;
+  for (let i = 0; i < missing.length; i++) {
+    const geom = loaded[i];
+    if (!geom) continue;
+    const sid = missing[i]!.settlement.id;
+    if (!cityGeometryCache.has(sid)) {
+      rememberCityGeometry(sid, geom, false);
+      broadcastCityGeometry(sid, geom);
+    }
+  }
+}
+
+function handleTileRequest(msg: Extract<WorkerRequest, { type: 'requestTile' }>): void {
+  if (!tilePipeline || !currentState || msg.epoch < minActiveEpoch) return;
+  const coordKey = tileCoordKey(msg.coord);
+  // A fresh request for a previously cancelled tile un-cancels it for this epoch.
+  cancelledKeysByEpoch.get(msg.epoch)?.delete(coordKey);
+  const priority = msg.priority ?? 'visible';
+  const gen = worldGeneration;
+  const scopeKey = activeTileScopeKey;
+  const state = currentState;
+  const pipeline = tilePipeline;
+
+  const enqueueCompile = (overlappingSettlementIds: number[]): void => {
+    if (gen !== worldGeneration || isJobCancelled(msg.epoch, coordKey)) return;
+    ensurePoolHydratedForCurrentWorld();
+    pendingTileQueue.push({
+      jobId: nextTileJobId++,
+      requestId: msg.requestId,
+      epoch: msg.epoch,
+      worldGen: gen,
+      coord: msg.coord,
+      coordKey,
+      priority,
+      overlappingSettlementIds,
+    });
+    drainTileQueue();
+  };
+
+  if (!scopeKey) {
+    const candidates = findOverlappingSettlements(pipeline, msg.coord);
+    enqueueCompile(candidates.filter((s) => !s.realizedGeometry).map((s) => s.id));
+    return;
+  }
+
+  void tileCacheDb.loadTile(scopeKey, msg.coord).then((cached) => {
+    if (gen !== worldGeneration || isJobCancelled(msg.epoch, coordKey)) return;
+    if (cached) {
+      deliverTilePayload(msg.requestId, msg.epoch, priority, cached, true, null);
+      return;
+    }
+    const candidates = findOverlappingSettlements(pipeline, msg.coord);
+    const overlappingIds = candidates.filter((s) => !s.realizedGeometry).map((s) => s.id);
+    if (candidates.length > 0) {
+      void hydrateOverlappingCitiesFromCache(scopeKey, state, candidates, gen).then(() => {
+        enqueueCompile(overlappingIds);
+      });
+    } else {
+      enqueueCompile(overlappingIds);
+    }
+  });
+}
+
+// --- World Lifecycle & Caching ---
 
 function timed<T>(requestId: number, stage: LoadStage, run: () => T): T {
   const post = (phase: 'start' | 'end', elapsedMs: number) => {
@@ -119,9 +601,20 @@ function postGenerated(
  * spatial index (the last step builds them) and drop any built for an older world.
  */
 function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
+  worldGeneration++;
+  pendingTileQueue.length = 0;
+  synthesizingCityIds.clear();
+  clearPoolHydrationTimers();
+  for (const slot of poolSlots) {
+    slot.ready = false;
+    slot.busyJob = null;
+    releaseSlotCityClaims(slot);
+  }
+  activeWorldComplete = false;
   cityGeometryCache.clear();
   tilePipeline = null;
   spatialIndex = null;
+  activeTileScopeKey = null;
   const response: WorkerResponse = { type: 'replayed', requestId, mode };
   self.postMessage(response);
 }
@@ -147,6 +640,45 @@ const versionNow: Promise<string> = import.meta.env.DEV
       .catch(() => worldVersion)
   : Promise.resolve(worldVersion);
 const cacheKeyOf = async (recipeKey: string): Promise<string> => `${await versionNow}|${recipeKey}`;
+
+/** Fingerprint of core + generator + tiles source for compiled tile and city caching. */
+let resolvedTileVersion: string = tileVersion;
+const tileVersionNow: Promise<string> = import.meta.env.DEV
+  ? fetch('/__tile-cache-version', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.text() : tileVersion))
+      .catch(() => tileVersion)
+  : Promise.resolve(tileVersion);
+void tileVersionNow.then((v) => {
+  resolvedTileVersion = v;
+  if (currentState && activeTileScopeKey !== null) {
+    activeTileScopeKey = buildTileScopeKey(v, activeRecipeKey, currentState, true, editRevision);
+  }
+});
+
+function installActiveWorldPipeline(
+  state: WorldState,
+  pipeline: TilePipeline,
+  recipeKey: string | undefined,
+  complete: boolean,
+): void {
+  worldGeneration++;
+  editRevision = 0;
+  pendingTileQueue.length = 0;
+  synthesizingCityIds.clear();
+  clearPoolHydrationTimers();
+  for (const slot of poolSlots) {
+    slot.ready = false;
+    slot.busyJob = null;
+    releaseSlotCityClaims(slot);
+  }
+  activeWorldComplete = complete;
+  currentState = state;
+  tilePipeline = pipeline;
+  activeRecipeKey = recipeKey;
+  activeTileScopeKey = complete
+    ? buildTileScopeKey(resolvedTileVersion, recipeKey, state, true, editRevision)
+    : null;
+}
 
 /** Keeps the finished world `state` under `recipeKey`, once the first tiles are out and if it is still the world shown. */
 function keepWorld(requestId: number, recipeKey: string | undefined, state: WorldState): void {
@@ -184,10 +716,10 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   postProgress(requestId, 'transport-networks', 'end', planningMs);
   const reusableAtlas = tilePipeline?.glyphAtlas;
   cityGeometryCache.clear();
-  currentState = state;
-  tilePipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
+  const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
   spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
-  postGenerated(requestId, 'generate', state, tilePipeline, true);
+  installActiveWorldPipeline(state, nextPipeline, transportCacheKey, true);
+  postGenerated(requestId, 'generate', state, nextPipeline, true);
   keepWorld(requestId, transportCacheKey, state);
 }
 
@@ -258,24 +790,23 @@ function openKeptWorld(requestId: number, recipeKey: string | undefined, mode: W
     }
   };
   if (recipeKey === undefined) return fallBack();
-  void cacheKeyOf(recipeKey)
-    .then(loadCachedWorld)
-    .then((state) => {
-      if (requestId !== latestWorldRequestId) return;
-      if (!state) return fallBack();
-      try {
-        const kept: WorkerResponse = { type: 'madeBefore', requestId };
-        self.postMessage(kept);
-        const reusableAtlas = tilePipeline?.glyphAtlas;
-        cityGeometryCache.clear();
-        currentState = state;
-        tilePipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
-        spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
-        postGenerated(requestId, mode, state, tilePipeline, true);
-      } catch (err) {
-        postError(requestId, err);
-      }
-    });
+  void Promise.all([cacheKeyOf(recipeKey).then(loadCachedWorld), tileVersionNow]).then(([state, tv]) => {
+    resolvedTileVersion = tv;
+    if (requestId !== latestWorldRequestId) return;
+    if (!state) return fallBack();
+    try {
+      const kept: WorkerResponse = { type: 'madeBefore', requestId };
+      self.postMessage(kept);
+      const reusableAtlas = tilePipeline?.glyphAtlas;
+      cityGeometryCache.clear();
+      const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
+      spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
+      installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
+      postGenerated(requestId, mode, state, nextPipeline, true);
+    } catch (err) {
+      postError(requestId, err);
+    }
+  });
 }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
@@ -283,6 +814,72 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
     if (msg.type === 'cancelBelowZoom') {
       minActiveEpoch = Math.max(minActiveEpoch, msg.minEpoch);
+      for (const ep of [...cancelledKeysByEpoch.keys()]) {
+        if (ep < minActiveEpoch) cancelledKeysByEpoch.delete(ep);
+      }
+      return;
+    }
+
+    if (msg.type === 'cancelTiles') {
+      if (msg.epoch < minActiveEpoch || msg.coords.length === 0) return;
+      let set = cancelledKeysByEpoch.get(msg.epoch);
+      if (!set) {
+        set = new Set();
+        cancelledKeysByEpoch.set(msg.epoch, set);
+      }
+      for (const c of msg.coords) {
+        set.add(tileCoordKey(c));
+      }
+      return;
+    }
+
+    if (msg.type === 'prewarmSettlement') {
+      if (!currentState || msg.epoch < minActiveEpoch) return;
+      const settlement = currentState.settlements.find((s) => s.id === msg.settlementId);
+      if (!settlement || settlement.realizedGeometry || cityGeometryCache.has(settlement.id)) return;
+      const state = currentState;
+      const gen = worldGeneration;
+      const scopeKey = activeTileScopeKey;
+      if (scopeKey) {
+        const sig = computeSettlementSignature(state, settlement);
+        void tileCacheDb.loadCity(scopeKey, settlement.id, sig).then((cached) => {
+          if (gen !== worldGeneration || currentState !== state) return;
+          if (cached) {
+            rememberCityGeometry(settlement.id, cached, false);
+            broadcastCityGeometry(settlement.id, cached);
+          } else {
+            resolveSettlementGeometry(state, settlement);
+          }
+        });
+      } else {
+        resolveSettlementGeometry(state, settlement);
+      }
+      return;
+    }
+
+    if (msg.type === 'invalidateRegion') {
+      editRevision++;
+      if (activeTileScopeKey) {
+        void tileCacheDb.invalidateRegion(activeTileScopeKey, msg.bounds);
+      }
+      return;
+    }
+
+    if (msg.type === 'invalidateSettlement') {
+      editRevision++;
+      cityGeometryCache.delete(msg.settlementId);
+      for (const slot of poolSlots) {
+        if (slot.ready && slot.worldGen === worldGeneration) {
+          slot.worker.postMessage({
+            type: 'invalidateSettlement',
+            worldGen: worldGeneration,
+            settlementId: msg.settlementId,
+          } satisfies TileWorkerRequest);
+        }
+      }
+      if (activeTileScopeKey) {
+        void tileCacheDb.invalidateSettlement(activeTileScopeKey, msg.settlementId, msg.bounds);
+      }
       return;
     }
 
@@ -308,7 +905,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         const state = generateWithProgress(msg.requestId, { worldSeed: msg.worldSeed, ...msg.params }, staged);
         currentState = state;
         if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
-        tilePipeline = timed(
+        const nextPipeline = timed(
           msg.requestId,
           'tile-pipeline',
           () => new TilePipeline(state, undefined, resolveSettlementGeometry),
@@ -318,7 +915,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           'spatial-index',
           () => new SpatialQueryEngine(state, resolveSettlementGeometry),
         );
-        postGenerated(msg.requestId, 'generate', currentState, tilePipeline, false);
+        installActiveWorldPipeline(state, nextPipeline, msg.cacheKey, false);
+        postGenerated(msg.requestId, 'generate', state, nextPipeline, false);
         planTransport(msg.requestId, state);
       };
       // A replay step is made in order with the steps after it; a world to be shown is opened from
@@ -349,9 +947,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
             rotationQuarterTurns: msg.quarterTurnsCw ?? 1,
           });
         }
-        tilePipeline = new TilePipeline(currentState, undefined, resolveSettlementGeometry);
+        const nextPipeline = new TilePipeline(currentState, undefined, resolveSettlementGeometry);
         spatialIndex = new SpatialQueryEngine(currentState, resolveSettlementGeometry);
-        postGenerated(msg.requestId, msg.type, currentState, tilePipeline);
+        installActiveWorldPipeline(currentState, nextPipeline, msg.cacheKey, true);
+        postGenerated(msg.requestId, msg.type, currentState, nextPipeline);
         return;
       }
 
@@ -373,7 +972,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         invalidateWorldTerrainCache(state);
         if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
 
-        tilePipeline = timed(
+        const nextPipeline = timed(
           msg.requestId,
           'tile-pipeline',
           () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry),
@@ -383,7 +982,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           'spatial-index',
           () => new SpatialQueryEngine(state, resolveSettlementGeometry),
         );
-        postGenerated(msg.requestId, msg.type, state, tilePipeline);
+        installActiveWorldPipeline(state, nextPipeline, msg.cacheKey, true);
+        postGenerated(msg.requestId, msg.type, state, nextPipeline);
         keepWorld(msg.requestId, msg.cacheKey, state);
       };
       // As with a generate: an edit that leads to a world built before opens that world.
@@ -393,15 +993,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === 'requestTile') {
-      if (!tilePipeline || msg.epoch < minActiveEpoch) return;
-      const { payload, transferables } = tilePipeline.getTile(msg.coord);
-      const response: WorkerResponse = {
-        type: 'tile',
-        requestId: msg.requestId,
-        epoch: msg.epoch,
-        payload,
-      };
-      (self as unknown as DedicatedWorkerGlobalScope).postMessage(response, transferables);
+      handleTileRequest(msg);
       return;
     }
 

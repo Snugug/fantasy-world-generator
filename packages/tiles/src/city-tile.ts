@@ -211,26 +211,51 @@ function clipSegmentLiangBarsky(
   const dy = by - ay;
   let t0 = 0;
   let t1 = 1;
-  const checks: Array<[number, number]> = [
-    [-dx, ax - minX],
-    [dx, maxX - ax],
-    [-dy, ay - minY],
-    [dy, maxY - ay],
-  ];
-  for (const [p, q] of checks) {
-    if (Math.abs(p) < 1e-12) {
-      if (q < 0) return null;
+
+  // Check -dx, ax - minX
+  if (Math.abs(dx) < 1e-12) {
+    if (ax - minX < 0 || maxX - ax < 0) return null;
+  } else {
+    const r0 = (ax - minX) / -dx;
+    if (-dx < 0) {
+      if (r0 > t1) return null;
+      if (r0 > t0) t0 = r0;
     } else {
-      const r = q / p;
-      if (p < 0) {
-        if (r > t1) return null;
-        if (r > t0) t0 = r;
-      } else {
-        if (r < t0) return null;
-        if (r < t1) t1 = r;
-      }
+      if (r0 < t0) return null;
+      if (r0 < t1) t1 = r0;
+    }
+    const r1 = (maxX - ax) / dx;
+    if (dx < 0) {
+      if (r1 > t1) return null;
+      if (r1 > t0) t0 = r1;
+    } else {
+      if (r1 < t0) return null;
+      if (r1 < t1) t1 = r1;
     }
   }
+
+  // Check -dy, ay - minY and dy, maxY - ay
+  if (Math.abs(dy) < 1e-12) {
+    if (ay - minY < 0 || maxY - ay < 0) return null;
+  } else {
+    const r2 = (ay - minY) / -dy;
+    if (-dy < 0) {
+      if (r2 > t1) return null;
+      if (r2 > t0) t0 = r2;
+    } else {
+      if (r2 < t0) return null;
+      if (r2 < t1) t1 = r2;
+    }
+    const r3 = (maxY - ay) / dy;
+    if (dy < 0) {
+      if (r3 > t1) return null;
+      if (r3 > t0) t0 = r3;
+    } else {
+      if (r3 < t0) return null;
+      if (r3 < t1) t1 = r3;
+    }
+  }
+
   return [
     [ax + t0 * dx, ay + t0 * dy],
     [ax + t1 * dx, ay + t1 * dy],
@@ -349,6 +374,69 @@ function emptyCityLayers(): CityCompiledTileLayers {
   };
 }
 
+function shiftProjectedRing(ring: ReadonlyArray<Pt2>, dx: number, dy: number): Pt2[] {
+  const n = ring.length;
+  const out: Pt2[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = ring[i]!;
+    out[i] = [p[0] + dx, p[1] + dy];
+  }
+  return out;
+}
+
+interface CityQuantizedBBoxes {
+  groundAreas: Int16Array;
+  waterAreas: Int16Array;
+  waterLines: Int16Array;
+  streets: Int16Array;
+  walls: Int16Array;
+  fortNodes: Int16Array;
+  buildings: Int16Array;
+}
+
+const cityBBoxCache = new WeakMap<RealizedSettlementGeometry, CityQuantizedBBoxes>();
+
+function computeQuantizedArrayBBoxes(items: ReadonlyArray<{ ring?: Int16Array; coords?: Int16Array }>): Int16Array {
+  const out = new Int16Array(items.length * 4);
+  for (let i = 0; i < items.length; i++) {
+    const buf = items[i]!.ring ?? items[i]!.coords!;
+    let minX = 32767;
+    let minY = 32767;
+    let maxX = -32768;
+    let maxY = -32768;
+    for (let k = 0; k + 1 < buf.length; k += 2) {
+      const x = buf[k]!;
+      const y = buf[k + 1]!;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+    const base = i * 4;
+    out[base] = minX;
+    out[base + 1] = minY;
+    out[base + 2] = maxX;
+    out[base + 3] = maxY;
+  }
+  return out;
+}
+
+function getCityQuantizedBBoxes(geom: RealizedSettlementGeometry): CityQuantizedBBoxes {
+  let cached = cityBBoxCache.get(geom);
+  if (cached) return cached;
+  cached = {
+    groundAreas: computeQuantizedArrayBBoxes(geom.groundAreas),
+    waterAreas: computeQuantizedArrayBBoxes(geom.waterAreas),
+    waterLines: computeQuantizedArrayBBoxes(geom.waterLines),
+    streets: computeQuantizedArrayBBoxes(geom.streets),
+    walls: computeQuantizedArrayBBoxes(geom.walls),
+    fortNodes: computeQuantizedArrayBBoxes(geom.fortNodes),
+    buildings: computeQuantizedArrayBBoxes(geom.buildings),
+  };
+  cityBBoxCache.set(geom, cached);
+  return cached;
+}
+
 export function compileCityTileLayers(
   state: WorldState,
   coord: TileCoord,
@@ -416,14 +504,54 @@ export function compileCityTileLayers(
     return projOuter;
   };
 
+  const pushClippedProjectedPoly = (
+    target: VtLikeFeature[],
+    id: number,
+    projOuter: Pt2[],
+    projHoles: ReadonlyArray<Pt2[]> | null,
+    category: number,
+    scalarA: number,
+    scalarB: number,
+  ): boolean => {
+    const clippedOuter = clipPolygonToRect(projOuter, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX, true);
+    if (!clippedOuter) return false;
+    const rings: Pt2[][] = [clippedOuter];
+    if (projHoles) {
+      for (let hi = 0; hi < projHoles.length; hi++) {
+        const clippedHole = clipPolygonToRect(projHoles[hi]!, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX, false);
+        if (clippedHole) rings.push(clippedHole);
+      }
+    }
+    target.push({
+      id,
+      type: 3,
+      tags: { category, scalarA, scalarB },
+      geometry: rings,
+    });
+    return true;
+  };
+
   const pushClosedOutline = (
     id: number,
     rawRing: ReadonlyArray<Pt2>,
     styleIndex: number,
     widthTileUnits: number,
     lineKind: number,
+    strictlyInside = false,
   ): void => {
     if (rawRing.length < 3) return;
+    if (strictlyInside) {
+      const closed: Pt2[] = new Array(rawRing.length + 1);
+      for (let i = 0; i < rawRing.length; i++) closed[i] = rawRing[i]!;
+      closed[rawRing.length] = rawRing[0]!;
+      detailFeats.push({
+        id,
+        type: 2,
+        tags: { category: styleIndex, scalarA: widthTileUnits, scalarB: lineKind },
+        geometry: [closed],
+      });
+      return;
+    }
     const closed = [...rawRing, rawRing[0]!];
     const runs = clipPolylineToRect(closed, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
     if (runs.length === 0) return;
@@ -454,11 +582,34 @@ export function compileCityTileLayers(
       continue;
     }
 
+    // Tile clip rect in quantized city coordinates (with 1-unit rounding slack for exactness)
+    const invScaleQ = CITY_METER_SCALE / tileUnitsPerMeter;
+    const qTileMinX = (CLIP_MIN - originX) * invScaleQ - 1;
+    const qTileMaxX = (CLIP_MAX - originX) * invScaleQ + 1;
+    const qTileMinY = (originY - CLIP_MAX) * invScaleQ - 1;
+    const qTileMaxY = (originY - CLIP_MIN) * invScaleQ + 1;
+    // Strict interior bounds (no clipping needed when inside)
+    const qStrictMinX = (CLIP_MIN - originX) * invScaleQ + 1;
+    const qStrictMaxX = (CLIP_MAX - originX) * invScaleQ - 1;
+    const qStrictMinY = (originY - CLIP_MAX) * invScaleQ + 1;
+    const qStrictMaxY = (originY - CLIP_MIN) * invScaleQ - 1;
+
+    const qBoxes = getCityQuantizedBBoxes(geom);
     const styleIndex = geom.styleIndex;
 
     // 1. Ground areas
-    for (const g of geom.groundAreas) {
+    for (let gi = 0; gi < geom.groundAreas.length; gi++) {
+      const g = geom.groundAreas[gi]!;
       if (g.minZoom > zoomMax) continue;
+      const bb = gi * 4;
+      if (
+        qBoxes.groundAreas[bb + 2]! < qTileMinX ||
+        qBoxes.groundAreas[bb]! > qTileMaxX ||
+        qBoxes.groundAreas[bb + 3]! < qTileMinY ||
+        qBoxes.groundAreas[bb + 1]! > qTileMaxY
+      ) {
+        continue;
+      }
       pushClippedPoly(
         groundFeats,
         g.id,
@@ -474,8 +625,18 @@ export function compileCityTileLayers(
     }
 
     // 2. Water areas
-    for (const w of geom.waterAreas) {
+    for (let wi = 0; wi < geom.waterAreas.length; wi++) {
+      const w = geom.waterAreas[wi]!;
       if (w.minZoom > zoomMax) continue;
+      const bb = wi * 4;
+      if (
+        qBoxes.waterAreas[bb + 2]! < qTileMinX ||
+        qBoxes.waterAreas[bb]! > qTileMaxX ||
+        qBoxes.waterAreas[bb + 3]! < qTileMinY ||
+        qBoxes.waterAreas[bb + 1]! > qTileMaxY
+      ) {
+        continue;
+      }
       pushClippedPoly(
         waterFeats,
         w.id,
@@ -491,8 +652,18 @@ export function compileCityTileLayers(
     }
 
     // 3. Water lines & Streets
-    for (const wl of geom.waterLines) {
+    for (let wli = 0; wli < geom.waterLines.length; wli++) {
+      const wl = geom.waterLines[wli]!;
       if (wl.minZoom > zoomMax) continue;
+      const bb = wli * 4;
+      if (
+        qBoxes.waterLines[bb + 2]! < qTileMinX ||
+        qBoxes.waterLines[bb]! > qTileMaxX ||
+        qBoxes.waterLines[bb + 3]! < qTileMinY ||
+        qBoxes.waterLines[bb + 1]! > qTileMaxY
+      ) {
+        continue;
+      }
       const proj = projectQuantizedPairs(wl.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
       if (runs.length > 0) {
@@ -509,8 +680,18 @@ export function compileCityTileLayers(
       }
     }
 
-    for (const st of geom.streets) {
+    for (let sti = 0; sti < geom.streets.length; sti++) {
+      const st = geom.streets[sti]!;
       if (st.minZoom > zoomMax) continue;
+      const bb = sti * 4;
+      if (
+        qBoxes.streets[bb + 2]! < qTileMinX ||
+        qBoxes.streets[bb]! > qTileMaxX ||
+        qBoxes.streets[bb + 3]! < qTileMinY ||
+        qBoxes.streets[bb + 1]! > qTileMaxY
+      ) {
+        continue;
+      }
       const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
       if (runs.length > 0) {
@@ -528,8 +709,18 @@ export function compileCityTileLayers(
     }
 
     // 4. Walls & Fort nodes
-    for (const wall of geom.walls) {
+    for (let wi = 0; wi < geom.walls.length; wi++) {
+      const wall = geom.walls[wi]!;
       if (wall.minZoom > zoomMax) continue;
+      const bb = wi * 4;
+      if (
+        qBoxes.walls[bb + 2]! < qTileMinX ||
+        qBoxes.walls[bb]! > qTileMaxX ||
+        qBoxes.walls[bb + 3]! < qTileMinY ||
+        qBoxes.walls[bb + 1]! > qTileMaxY
+      ) {
+        continue;
+      }
       const proj = projectQuantizedPairs(wall.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
       if (runs.length > 0) {
@@ -548,8 +739,18 @@ export function compileCityTileLayers(
       }
     }
 
-    for (const fn of geom.fortNodes) {
+    for (let fi = 0; fi < geom.fortNodes.length; fi++) {
+      const fn = geom.fortNodes[fi]!;
       if (fn.minZoom > zoomMax) continue;
+      const bb = fi * 4;
+      if (
+        qBoxes.fortNodes[bb + 2]! < qTileMinX ||
+        qBoxes.fortNodes[bb]! > qTileMaxX ||
+        qBoxes.fortNodes[bb + 3]! < qTileMinY ||
+        qBoxes.fortNodes[bb + 1]! > qTileMaxY
+      ) {
+        continue;
+      }
       const role =
         fn.kind === 'gatehouse'
           ? CITY_POLY_ROLE['fort-gatehouse']
@@ -573,47 +774,73 @@ export function compileCityTileLayers(
     // 5. Buildings + shadows + crisp outlines
     const outlineWidth = Math.max(0.6, 0.7 * tileUnitsPerMeter);
     const lmOutlineWidth = Math.max(0.8, 0.95 * tileUnitsPerMeter);
+    // Max shadow shift in quantized city meters: 1.8 * heightClass(<=3) * CITY_METER_SCALE + 2
+    const maxShQ = 1.8 * 3 * CITY_METER_SCALE + 2;
 
-    for (const b of geom.buildings) {
+    for (let bi = 0; bi < geom.buildings.length; bi++) {
+      const b = geom.buildings[bi]!;
       if (b.minZoom > zoomMax) continue;
+      const bb = bi * 4;
+      const bx0 = qBoxes.buildings[bb]!;
+      const by0 = qBoxes.buildings[bb + 1]!;
+      const bx1 = qBoxes.buildings[bb + 2]!;
+      const by1 = qBoxes.buildings[bb + 3]!;
+      // Shadow shifts +shOff in tile X (+qX) and +shOff in tile Y (-qY)
+      if (
+        bx1 + maxShQ < qTileMinX ||
+        bx0 > qTileMaxX ||
+        by1 < qTileMinY ||
+        by0 - maxShQ > qTileMaxY
+      ) {
+        continue;
+      }
+
       const shOff = 1.8 * b.heightClass * tileUnitsPerMeter;
-      pushClippedPoly(
+      const projOuter = projectQuantizedPairs(b.ring, originX, originY, tileUnitsPerMeter);
+      const projHoles = b.holes
+        ? b.holes.map((h) => projectQuantizedPairs(h, originX, originY, tileUnitsPerMeter))
+        : null;
+
+      // Shadow reuses projected coordinates shifted by (+shOff, +shOff)
+      pushClippedProjectedPoly(
         shadowFeats,
         b.id,
-        b.ring,
-        b.holes,
-        originX,
-        originY,
-        tileUnitsPerMeter,
+        shiftProjectedRing(projOuter, shOff, shOff),
+        projHoles ? projHoles.map((h) => shiftProjectedRing(h, shOff, shOff)) : null,
         styleIndex,
         CITY_POLY_ROLE.shadow,
         b.minZoom * 10 + b.heightClass,
-        shOff,
-        shOff,
       );
 
-      const projOuter = pushClippedPoly(
+      const emittedBuilding = pushClippedProjectedPoly(
         buildingFeats,
         b.id,
-        b.ring,
-        b.holes,
-        originX,
-        originY,
-        tileUnitsPerMeter,
+        projOuter,
+        projHoles,
         styleIndex,
         buildingRoleCode(b.kind),
         b.minZoom * 10 + (b.roofTone & 3),
       );
-      if (projOuter && coord.z >= 11) {
-        pushClosedOutline(b.id, projOuter, styleIndex, outlineWidth, CITY_LINE_KIND['building-outline']);
-        if (b.holes) {
-          for (const h of b.holes) {
+      if (emittedBuilding && coord.z >= 11) {
+        const strictlyInside =
+          bx0 >= qStrictMinX && bx1 <= qStrictMaxX && by0 >= qStrictMinY && by1 <= qStrictMaxY;
+        pushClosedOutline(
+          b.id,
+          projOuter,
+          styleIndex,
+          outlineWidth,
+          CITY_LINE_KIND['building-outline'],
+          strictlyInside,
+        );
+        if (projHoles) {
+          for (let hi = 0; hi < projHoles.length; hi++) {
             pushClosedOutline(
               b.id,
-              projectQuantizedPairs(h, originX, originY, tileUnitsPerMeter),
+              projHoles[hi]!,
               styleIndex,
               outlineWidth * 0.85,
               CITY_LINE_KIND['courtyard-outline'],
+              strictlyInside,
             );
           }
         }
@@ -621,8 +848,17 @@ export function compileCityTileLayers(
     }
 
     // 6. Landmarks + shadows + outlines
-    for (const lm of geom.landmarks) {
+    for (let li = 0; li < geom.landmarks.length; li++) {
+      const lm = geom.landmarks[li]!;
       if (lm.minZoom > zoomMax) continue;
+      const [lMinX, lMinY, lMaxX, lMaxY] = lm.boundsMeters;
+      const ltMinX = originX + lMinX * tileUnitsPerMeter;
+      const ltMaxX = originX + lMaxX * tileUnitsPerMeter + 8 * tileUnitsPerMeter;
+      const ltMinY = originY - lMaxY * tileUnitsPerMeter;
+      const ltMaxY = originY - lMinY * tileUnitsPerMeter + 8 * tileUnitsPerMeter;
+      if (ltMaxX < CLIP_MIN || ltMinX > CLIP_MAX || ltMaxY < CLIP_MIN || ltMinY > CLIP_MAX) {
+        continue;
+      }
       for (let pi = 0; pi < lm.parts.length; pi++) {
         const part = lm.parts[pi]!;
         const fid = 50_000 + lm.id * 16 + pi;
@@ -633,38 +869,35 @@ export function compileCityTileLayers(
           part.role !== 'subterranean' &&
           part.role !== 'precinct';
 
+        const projOuter = projectQuantizedPairs(part.ring, originX, originY, tileUnitsPerMeter);
+        const projHoles = part.holes
+          ? part.holes.map((h) => projectQuantizedPairs(h, originX, originY, tileUnitsPerMeter))
+          : null;
+
         if (castsShadow) {
           const shOff = 1.8 * part.heightClass * tileUnitsPerMeter;
-          pushClippedPoly(
+          pushClippedProjectedPoly(
             shadowFeats,
             fid,
-            part.ring,
-            part.holes,
-            originX,
-            originY,
-            tileUnitsPerMeter,
+            shiftProjectedRing(projOuter, shOff, shOff),
+            projHoles ? projHoles.map((h) => shiftProjectedRing(h, shOff, shOff)) : null,
             styleIndex,
             CITY_POLY_ROLE.shadow,
             lm.minZoom * 10 + part.heightClass,
-            shOff,
-            shOff,
           );
         }
 
-        const projOuter = pushClippedPoly(
+        const emittedPart = pushClippedProjectedPoly(
           buildingFeats,
           fid,
-          part.ring,
-          part.holes,
-          originX,
-          originY,
-          tileUnitsPerMeter,
+          projOuter,
+          projHoles,
           styleIndex,
           landmarkRoleCode(part.role),
           lm.minZoom * 10 + (part.roofTone & 3),
         );
 
-        if (projOuter && coord.z >= 11) {
+        if (emittedPart && coord.z >= 11) {
           pushClosedOutline(
             fid,
             projOuter,
@@ -973,12 +1206,23 @@ export function compileCityAdjustedMacroLines(
   const searchPadLat = radToDeg(10_500 / radiusM);
   const searchPadLon = radToDeg(10_500 / (radiusM * cosMid));
 
-  const candidates = bboxIndex.searchBounds(
-    bounds.minLon - searchPadLon,
-    bounds.minLat - searchPadLat,
-    bounds.maxLon + searchPadLon,
-    bounds.maxLat + searchPadLat,
-  );
+  const qMinLon = bounds.minLon - searchPadLon;
+  const qMaxLon = bounds.maxLon + searchPadLon;
+  const qMinLat = bounds.minLat - searchPadLat;
+  const qMaxLat = bounds.maxLat + searchPadLat;
+
+  // Check if any feature of this macro transit source overlaps this tile BEFORE resolving cities.
+  const overlappingFeatures: IndexedMacroLineFeature[] = [];
+  for (let fi = 0; fi < indexedFeatures.length; fi++) {
+    const f = indexedFeatures[fi]!;
+    if (f.maxLon < qMinLon || f.minLon > qMaxLon || f.maxLat < qMinLat || f.minLat > qMaxLat) {
+      continue;
+    }
+    overlappingFeatures.push(f);
+  }
+  if (overlappingFeatures.length === 0) return [];
+
+  const candidates = bboxIndex.searchBounds(qMinLon, qMinLat, qMaxLon, qMaxLat);
   if (candidates.length === 0 && source !== 'teleportation') return null;
 
   interface ActiveCityHub {
@@ -1054,19 +1298,12 @@ export function compileCityAdjustedMacroLines(
 
   if (activeCities.length === 0 && source !== 'teleportation') return null;
 
-  const qMinLon = bounds.minLon - searchPadLon;
-  const qMaxLon = bounds.maxLon + searchPadLon;
-  const qMinLat = bounds.minLat - searchPadLat;
-  const qMaxLat = bounds.maxLat + searchPadLat;
   const out: VtLikeFeature[] = [];
   const drawnFor =
     source === 'rails' ? railStationsOf(state).rails : source === 'rail-services' ? railStationsOf(state).services : null;
 
-  for (let fi = 0; fi < indexedFeatures.length; fi++) {
-    const f = indexedFeatures[fi]!;
-    if (f.maxLon < qMinLon || f.minLon > qMaxLon || f.maxLat < qMinLat || f.minLat > qMaxLat) {
-      continue;
-    }
+  for (let fi = 0; fi < overlappingFeatures.length; fi++) {
+    const f = overlappingFeatures[fi]!;
 
     const cat = Number(f.tags.category ?? 0);
 

@@ -7,48 +7,67 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/**
- * `virtual:world-cache-version`: a fingerprint of the source that decides what a world is (core and
- * generator). The worker keeps finished worlds under it, so a world built by other code is never
- * opened. The module holds the fingerprint of the build (or of the dev server's start); the dev
- * server also answers `/__world-cache-version` with the fingerprint of the files as they are at
- * that moment, which the worker asks for when it starts. That does not lean on the file watcher,
- * which can miss a write.
- */
-function worldCacheVersion(): Plugin {
-  const id = 'virtual:world-cache-version';
-  const resolved = `\0${id}`;
-  const roots = ['core', 'generator'].map((p) => resolve(here, '..', p, 'src'));
-  const fingerprint = (): string => {
-    const hash = createHash('sha1');
-    const walk = (dir: string): void => {
-      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) walk(path);
-        else hash.update(path).update(readFileSync(path));
-      }
-    };
-    for (const root of roots) walk(root);
-    return hash.digest('hex').slice(0, 16);
+function hashSourceRoots(packages: readonly string[]): string {
+  const hash = createHash('sha1');
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else hash.update(path).update(readFileSync(path));
+    }
   };
+  for (const pkg of packages) {
+    walk(resolve(here, '..', pkg, 'src'));
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+/**
+ * `virtual:world-cache-version` and `virtual:tile-cache-version`: fingerprints of the source that
+ * decides what a world (`core` + `generator`) or a compiled tile (`core` + `generator` + `tiles`)
+ * is. Cached worlds and tiles are kept under these fingerprints so data built by different code is
+ * never opened. On the dev server, `/__world-cache-version` and `/__tile-cache-version` compute the
+ * live fingerprint on demand so edits are noticed immediately without relying on file watchers.
+ */
+function cacheVersionPlugin(): Plugin {
+  const worldId = 'virtual:world-cache-version';
+  const worldResolved = `\0${worldId}`;
+  const tileId = 'virtual:tile-cache-version';
+  const tileResolved = `\0${tileId}`;
+  const worldFingerprint = () => hashSourceRoots(['core', 'generator']);
+  const tileFingerprint = () => hashSourceRoots(['core', 'generator', 'tiles']);
+
   return {
     name: 'world-cache-version',
-    resolveId: (source) => (source === id ? resolved : null),
-    load: (loaded) => (loaded === resolved ? `export default ${JSON.stringify(fingerprint())};` : null),
+    resolveId(source) {
+      if (source === worldId) return worldResolved;
+      if (source === tileId) return tileResolved;
+      return null;
+    },
+    load(loaded) {
+      if (loaded === worldResolved) return `export default ${JSON.stringify(worldFingerprint())};`;
+      if (loaded === tileResolved) return `export default ${JSON.stringify(tileFingerprint())};`;
+      return null;
+    },
     configureServer(server) {
       server.middlewares.use('/__world-cache-version', (_req, res) => {
         res.setHeader('Content-Type', 'text/plain');
         res.setHeader('Cache-Control', 'no-store');
-        res.end(fingerprint());
+        res.end(worldFingerprint());
+      });
+      server.middlewares.use('/__tile-cache-version', (_req, res) => {
+        res.setHeader('Content-Type', 'text/plain');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(tileFingerprint());
       });
     },
   };
 }
 
 export default defineConfig({
-  plugins: [svelte(), worldCacheVersion()],
+  plugins: [svelte(), cacheVersionPlugin()],
   worker: {
     format: 'es',
-    plugins: () => [worldCacheVersion()],
+    plugins: () => [cacheVersionPlugin()],
   },
 });

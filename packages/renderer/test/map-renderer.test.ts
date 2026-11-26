@@ -342,6 +342,50 @@ describe('tile requests', () => {
     expect(requested.length).toBeGreaterThan(0);
     expect(requested.every((k) => k.startsWith('20/'))).toBe(true);
   });
+
+  it('invalidateTilesKeepVisuals re-requests visible tiles while keeping existing tiles rendered', () => {
+    const { gl, renderer, requested } = setup();
+    renderer.camera.centerAt(4, 46, 4);
+    const vis = renderer.camera.visibleTiles(20);
+    for (const coord of vis) {
+      renderer.uploadTile({
+        coord,
+        terrainField: new Float32Array(66 * 66 * 4),
+        polygons: { 'map-ocean': triangle(1) },
+        lines: {},
+        symbols: {},
+      });
+    }
+    requested.length = 0;
+    renderer.invalidateTilesKeepVisuals();
+    const drawsBefore = gl.drawArraysCalls;
+    renderer.renderFrame(16);
+    expect(requested.length).toBe(vis.length);
+    // Terrain and post-process still drew using the stale placeholders (no blank black frame!)
+    expect(gl.drawArraysCalls).toBeGreaterThan(drawsBefore);
+  });
+
+  it('zooming out renders cached child tiles immediately while requesting parent tiles', () => {
+    const { gl, renderer, requested } = setup();
+    renderer.camera.centerAt(4, 46, 5);
+    const z5Tiles = renderer.camera.visibleTiles(20);
+    for (const coord of z5Tiles) {
+      renderer.uploadTile({
+        coord,
+        terrainField: new Float32Array(66 * 66 * 4),
+        polygons: { 'map-ocean': triangle(1) },
+        lines: {},
+        symbols: {},
+      });
+    }
+    requested.length = 0;
+    renderer.camera.centerAt(4, 46, 4);
+    const drawsBefore = gl.drawArraysCalls;
+    renderer.renderFrame(32);
+    // Requests z4 parent tiles while immediately drawing z5 children as fallback
+    expect(requested.some((k) => k.startsWith('4/'))).toBe(true);
+    expect(gl.drawArraysCalls).toBeGreaterThan(drawsBefore);
+  });
 });
 
 describe('WebGL context', () => {
