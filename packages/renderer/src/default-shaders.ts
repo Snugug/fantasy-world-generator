@@ -1,3 +1,4 @@
+import { STATION_TRACKS_SHOWN_GLSL } from './city-shaders.js';
 import type { PrimitiveKind } from './style-spec.js';
 
 export const TERRAIN_VERTEX_GLSL = `#version 300 es
@@ -292,6 +293,7 @@ out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
 out vec2 v_tunnel;
+${STATION_TRACKS_SHOWN_GLSL}
 void main() {
   v_uv = a_uv;
   float desiredWidthPx = max(u_lineWidthPx, 0.25);
@@ -330,6 +332,9 @@ void main() {
     }
     // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
     if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
+    // The running line between a station's throat ends (tiles city-tile.ts STATION_THROUGH_SCALAR_B)
+    // gives way to the station's own tracks as they fade in (city-shaders.ts lineKind 7)
+    if (a_meta.w < -0.5) visibility = 1.0 - stationTracksShown(u_pxPerMeter);
   } else if (isAirship) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isTeleport) {

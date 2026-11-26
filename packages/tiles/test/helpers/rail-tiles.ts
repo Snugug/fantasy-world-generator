@@ -103,19 +103,33 @@ export function distToSegment(p: TilePt, a: TilePt, b: TilePt): number {
   return Math.hypot(p[0] - a[0] - u * (b[0] - a[0]), p[1] - a[1] - u * (b[1] - a[1]));
 }
 
-/** The tiles round each station at `zoom` (a station bends track within about 2 km), each once. */
-export function tilesRoundStations(world: WorldState, zoom: number, span = 2): Array<{ coord: TileCoord; town: Settlement }> {
+/**
+ * The tiles round each station at `zoom` (a station bends track within about 2 km), each once: round
+ * its town's centre and, given `resolve`, round its rail hub too (at street zoom a hub can lie some
+ * tiles from the centre).
+ */
+export function tilesRoundStations(
+  world: WorldState,
+  zoom: number,
+  span = 2,
+  resolve?: Resolver,
+): Array<{ coord: TileCoord; town: Settlement }> {
   const out: Array<{ coord: TileCoord; town: Settlement }> = [];
   const seen = new Set<string>();
   for (const town of railStations(world)) {
     const centre = lonLatToTileXY(town.lon, town.lat, zoom);
-    for (let dx = -span; dx <= span; dx++) {
-      for (let dy = -span; dy <= span; dy++) {
-        const coord = { z: zoom, x: centre.x + dx, y: centre.y + dy };
-        const key = `${coord.x}/${coord.y}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ coord, town });
+    const centres = [centre];
+    const hub = resolve ? stationInTile(world, town, { z: zoom, ...centre }, resolve).hub : null;
+    if (hub) centres.push({ x: centre.x + Math.floor(hub[0] / 4096), y: centre.y + Math.floor(hub[1] / 4096) });
+    for (const c of centres) {
+      for (let dx = -span; dx <= span; dx++) {
+        for (let dy = -span; dy <= span; dy++) {
+          const coord = { z: zoom, x: c.x + dx, y: c.y + dy };
+          const key = `${coord.x}/${coord.y}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({ coord, town });
+        }
       }
     }
   }
@@ -125,7 +139,8 @@ export function tilesRoundStations(world: WorldState, zoom: number, span = 2): A
 /**
  * Every drawn end of rail track round the stations at `zoom` that is neither at a station nor on other
  * track. Where track may end: each station's town centre and rail hub where it has no throat, else
- * its throat ends.
+ * its throat ends and its hub (below the zoom its own tracks are told apart the running track is
+ * drawn on to the hub, where a stretch ends at its station; city-tile.ts throatBetween).
  */
 export function looseTrackEnds(
   world: WorldState,
@@ -136,15 +151,17 @@ export function looseTrackEnds(
   const { compile } = compiler;
   const stations = railStations(world);
   const loose: string[] = [];
-  for (const { coord, town } of tilesRoundStations(world, zoom)) {
+  for (const { coord, town } of tilesRoundStations(world, zoom, 2, resolve)) {
     const runs = runsOf(compile('rails', coord));
     if (runs.length === 0) continue;
     const stops: TilePt[] = [];
     for (const t of stations) {
       const st = stationInTile(world, t, coord, resolve);
-      const [ox, oy] = st.centre;
-      if (ox < -8192 || oy < -8192 || ox > 12288 || oy > 12288) continue;
+      // Near the tile by its town centre or its rail hub (at street zoom they can lie tiles apart).
+      const far = ([x, y]: TilePt): boolean => x < -8192 || y < -8192 || x > 12288 || y > 12288;
+      if (far(st.centre) && (!st.hub || far(st.hub))) continue;
       if (st.endA || st.endB) {
+        if (st.hub) stops.push(st.hub);
         if (st.endA) stops.push(st.endA);
         if (st.endB) stops.push(st.endB);
       } else {

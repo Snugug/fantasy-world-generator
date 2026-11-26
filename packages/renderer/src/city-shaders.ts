@@ -12,6 +12,21 @@ void main() {
 }
 `;
 
+/**
+ * How far a station's own tracks (and platforms) are shown, 0..1, from the pixel geometry: they
+ * replace the running line through the station once neighbouring tracks (3.4 m apart) lie twice the
+ * narrowest track (2 px) apart on screen, fading in from 3/4 of that. Mirrors tiles city-tile.ts
+ * STATION_TRACK_SPACING_M, STATION_TRACK_MIN_PX, STATION_TRACKS_APART_PX and
+ * STATION_TRACKS_FADE_FROM; the overworld rail between the throat ends fades out by the same amount
+ * (default-shaders.ts).
+ */
+export const STATION_TRACKS_SHOWN_GLSL = `
+float stationTracksShown(float pxPerMeter) {
+  float apartPx = 2.0 * 2.0;
+  return smoothstep(0.75 * apartPx, apartPx, 3.4 * pxPerMeter);
+}
+`;
+
 const CITY_PALETTE_FN_GLSL = `
 void getStylePalette(
   int s,
@@ -161,12 +176,14 @@ vec3 harmonizeCityTheme(vec3 rgb, float themeMode) {
 export const CITY_POLYGON_FRAGMENT_GLSL = `#version 300 es
 precision highp float;
 uniform float u_themeMode;
+uniform float u_pxPerMeter;
 in vec4 v_meta;
 in vec2 v_tilePos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
 ${CITY_PALETTE_FN_GLSL}
+${STATION_TRACKS_SHOWN_GLSL}
 
 void main() {
   int styleIdx = clamp(int(floor(v_meta.y + 0.5)), 0, 26);
@@ -224,8 +241,13 @@ void main() {
       alpha = 0.36;
     }
   } else if (role == 8) {
-    col = mix(plaza, flora, 0.24);
-    alpha = 0.74;
+    // Station platform (tone 0 side/island, 1 concourse, 2 loading bank or dock): pale dressed
+    // stone, lighter and cooler than any plaza, with a dark coping edge (city-streets lineKind 24).
+    // Shown with the station's own tracks.
+    // Greyer than the white bed of the tracks beside it.
+    vec3 stone = tone > 1.5 ? vec3(0.78, 0.74, 0.67) : (tone > 0.5 ? vec3(0.91, 0.89, 0.84) : vec3(0.88, 0.88, 0.86));
+    col = mix(stone, plaza, 0.10);
+    alpha = 0.97 * stationTracksShown(u_pxPerMeter);
   } else if (role >= 10 && role <= 17) {
     if (role == 15) {
       // Quay / pier / breakwater: crisp warm cut-stone masonry wharf
@@ -305,9 +327,11 @@ layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec2 a_extrude;
 layout(location = 2) in vec2 a_uv;
 layout(location = 3) in vec4 a_meta;
+uniform float u_pxPerMeter;
 out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
+${STATION_TRACKS_SHOWN_GLSL}
 void main() {
   v_uv = a_uv;
   // Exact pixel scale per tile unit even when displaying a parent ancestor fallback tile
@@ -328,7 +352,11 @@ void main() {
   } else if (lineKind == 4) {
     desiredWidthPx = max(physWidthPx, mix(1.4, 2.8, smoothstep(9.6, 14.0, u_zoom)));
   } else if (lineKind == 7) {
-    desiredWidthPx = max(physWidthPx, mix(2.2, 4.8, smoothstep(8.8, 14.0, u_zoom)));
+    // One station track: its physical width, never narrower than 2 px (STATION_TRACK_MIN_PX)
+    desiredWidthPx = max(physWidthPx, 2.0);
+  } else if (lineKind == 24) {
+    // Platform edge (coping)
+    desiredWidthPx = max(physWidthPx, 1.1);
   } else if (lineKind >= 10 && lineKind <= 18) {
     desiredWidthPx = max(physWidthPx, mix(1.5, 3.8, smoothstep(7.8, 13.5, u_zoom)));
   }
@@ -336,6 +364,8 @@ void main() {
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
   float geomWidthPx = max(desiredWidthPx, minRasterPx);
   float subpixelAlpha = clamp(desiredWidthPx / max(geomWidthPx, 0.001), 0.0, 1.0);
+  // A station's tracks and platform edges replace the running line through it once its tracks can be told apart
+  if (lineKind == 7 || lineKind == 24) subpixelAlpha *= stationTracksShown(u_pxPerMeter);
 
   v_meta = vec4(a_meta.x, a_meta.y, a_meta.w, subpixelAlpha);
   v_lineMetrics = vec2(a_uv.x * pxPerTileUnit, geomWidthPx * 0.5);
@@ -427,13 +457,33 @@ void main() {
     vec3 deck = vec3(0.87, 0.58, 0.26);
     col = mix(kerb, deck, core);
   } else if (lineKind == 7) {
-    // Miniature twin rail + sleeper ties
-    alpha = smoothstep(8.8, 10.2, u_zoom);
-    float tieDist = abs(mod(sPx, 7.5) - 3.75);
-    float tie = 1.0 - smoothstep(0.9, 1.5, tieDist);
-    float rail = (1.0 - smoothstep(0.25, 0.40, abs(absY - 0.52))) * (1.0 - smoothstep(0.75, 0.95, absY));
-    col = mix(vec3(0.84, 0.80, 0.72), vec3(0.14, 0.14, 0.18), max(rail, tie * 0.8));
-    mask *= max(rail, tie);
+    // One station track in the overworld rail's language (default-shaders.ts isRail, the rails
+    // layer's u_strokeColor / u_accentColor in every theme): a light bed, two dark rails at gauge
+    // (about half the sleeper length apart) and dark sleepers across it. Narrow, the rails merge
+    // into one dark core between light edges, still read as track beside the running line.
+    vec3 railDark = vec3(0.07, 0.09, 0.12);
+    vec3 railLight = vec3(0.98, 0.99, 1.0);
+    float pxHalfW = v_lineMetrics.y;
+    float detail = smoothstep(1.4, 2.2, pxHalfW);
+    float aaR = clamp(0.6 / max(pxHalfW, 0.5), 0.02, 0.4);
+    // Each rail at least 1.2 px thick so it reads on a light ground
+    float railHalf = max(0.13, 0.6 / max(pxHalfW, 0.5));
+    float twinRail = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(absY - 0.53));
+    float core = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, absY);
+    float rails = mix(core, twinRail, detail);
+    float tiePeriod = clamp(2.8 * pxHalfW, 4.5, 10.5);
+    float tieHalf = min(1.1, tiePeriod * 0.2);
+    float tieDist = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
+    float tie = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
+    float dark = clamp(max(rails, tie * mix(0.55, 1.0, detail)), 0.0, 1.0);
+    outColor = vec4(mix(railLight, railDark, dark), 0.98 * mask * v_meta.w * u_layerOpacity);
+    if (outColor.a < 0.01) discard;
+    outAux = vec4(0.0, 0.0, 0.0, 0.0);
+    return;
+  } else if (lineKind == 24) {
+    // Platform edge: dark coping stone
+    col = mix(vec3(0.33, 0.31, 0.29), plaza, 0.15);
+    alpha = 0.92;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = smoothstep(9.2, 10.8, u_zoom) * 0.94;
