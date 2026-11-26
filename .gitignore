@@ -5,6 +5,8 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 .worktrees/
+reports
+research_notes
 
 # pnpm content-addressable store (local cache)
 .pnpm-store/
