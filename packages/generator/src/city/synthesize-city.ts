@@ -16,7 +16,7 @@ import { buildCitySiteContext } from './site-context.js';
 import { CITY_STYLE_PROFILES } from './style-profiles.js';
 import { generateStreetNetwork } from './street-networks.js';
 import { generateWallsAndWater } from './walls-and-water.js';
-import { partitionCityWards } from './wards-and-blocks.js';
+import { buildRealizedUrbanPad, partitionCityWards } from './wards-and-blocks.js';
 
 function expandBoundsFromBuffer(
   buf: Int16Array,
@@ -68,6 +68,23 @@ export function synthesizeSettlementGeometry(
     occupancy,
     bldgRng,
   );
+
+  // Build urban-pad AFTER streets, walls, landmarks, and buildings exist so the subtle cleared-ground
+  // wash wraps the actual realized urban core (including outer-ring buildings) with zero belt pinch
+  // and without stretching into empty countryside toward distant harbors.
+  if (profile.emitUrbanPad || ctx.style === 'naga-amphibious' || ctx.style === 'nomadic') {
+    const padPoly = buildRealizedUrbanPad(ctx, streets, wallsWater, landmarks, buildings);
+    if (padPoly) {
+      wardPart.groundAreas.unshift({
+        id: 1,
+        kind: 'urban-pad',
+        wardId: settlement.wards[0]?.id ?? 'ward-0',
+        ring: encodeMeterRing(padPoly),
+        tone: 0,
+        minZoom: 7,
+      });
+    }
+  }
 
   // Micro-labels: ward names at z14+ and localized institution names at z15..z16+
   const labels: CityMicroLabel[] = [];

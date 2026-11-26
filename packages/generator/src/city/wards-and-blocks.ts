@@ -1,6 +1,9 @@
 import {
+  dequantizeCityMeters,
   encodeMeterRing,
+  type CityBuildingFootprint,
   type CityGroundArea,
+  type CityLandmarkFeature,
   type CityWardPolygon,
   type Ward,
 } from '@fantasy-maps/core';
@@ -19,6 +22,8 @@ import {
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
 import type { CityStyleProfile } from './style-profiles.js';
+import type { StreetNetworkResult } from './street-networks.js';
+import type { WallsAndWaterResult } from './walls-and-water.js';
 
 export interface WardPartitionResult {
   wards: CityWardPolygon[];
@@ -178,20 +183,7 @@ export function partitionCityWards(
   const wards: CityWardPolygon[] = [];
   const wardRingsById = new Map<string, Pt[]>();
   const groundAreas: CityGroundArea[] = [];
-  let groundId = 1;
-
-  // Soft subtle urban-ground wash over the core dry footprint (world rivers & coasts cut naturally above city-ground)
-  if (profile.emitUrbanPad || ctx.style === 'naga-amphibious' || ctx.style === 'nomadic') {
-    const padPoly = ensureClosedUniqueRing(insetPoly(basePoly, 0.84, ctx.center), 40) ?? basePoly;
-    groundAreas.push({
-      id: groundId++,
-      kind: 'urban-pad',
-      wardId: sourceWards[0]?.id ?? 'ward-0',
-      ring: encodeMeterRing(padPoly),
-      tone: 0,
-      minZoom: 7,
-    });
-  }
+  let groundId = 2; // Reserve id 1 for the realized urban-pad prepended after buildings are placed
 
   for (let i = 0; i < sourceWards.length; i++) {
     const w = sourceWards[i]!;
@@ -450,4 +442,172 @@ export function partitionCityWards(
     plazaRadiusM: plaza.radiusM,
     plazaRing: plaza.ring,
   };
+}
+
+/**
+ * Builds a smooth, dry-land-clamped `urban-pad` polygon tightly wrapping the city's actual
+ * realized built-up footprint (placed buildings — including outer-ring cottages — plus core
+ * streets, walls, and in-town landmarks). Avoids both concave harbor-lobe "belt pinches" inside
+ * the outer ring and giant empty countryside blobs along distant harbor or highway approaches.
+ */
+export function buildRealizedUrbanPad(
+  ctx: CitySiteContext,
+  streets: StreetNetworkResult,
+  wallsWater: WallsAndWaterResult,
+  landmarks: ReadonlyArray<CityLandmarkFeature>,
+  buildings: ReadonlyArray<CityBuildingFootprint>,
+): Pt[] | null {
+  const [cx, cy] = ctx.center;
+  const N = 48;
+  const twoPi = Math.PI * 2;
+  const rawR = new Float64Array(N);
+  const bldgFloorR = new Float64Array(N);
+
+  const recordSample = (x: number, y: number, padM: number, spreadNeighbors: boolean, isFloor: boolean): void => {
+    const dx = x - cx;
+    const dy = y - cy;
+    const r = Math.hypot(dx, dy);
+    if (r < 1) return;
+    let a = Math.atan2(dy, dx);
+    if (a < 0) a += twoPi;
+    const f = (a / twoPi) * N;
+    const k = Math.floor(f) % N;
+    const target = r + padM;
+    if (target > rawR[k]!) rawR[k] = target;
+    if (isFloor) {
+      const fl = r + 14;
+      if (fl > bldgFloorR[k]!) bldgFloorR[k] = fl;
+      // Also guard the nearest neighboring sector center so chord interpolation never clips a building
+      const frac = f - Math.floor(f);
+      const adj = frac < 0.5 ? (k + N - 1) % N : (k + 1) % N;
+      if (fl > bldgFloorR[adj]!) bldgFloorR[adj] = fl;
+    }
+    if (spreadNeighbors) {
+      const sideTarget = r + padM * 0.72;
+      const prev = (k + N - 1) % N;
+      const next = (k + 1) % N;
+      if (sideTarget > rawR[prev]!) rawR[prev] = sideTarget;
+      if (sideTarget > rawR[next]!) rawR[next] = sideTarget;
+    }
+  };
+
+  // 1. All placed buildings (covers interior blocks AND buildings just outside the outer ring)
+  const bldgRadii: number[] = [];
+  for (let i = 0; i < buildings.length; i++) {
+    const ring = buildings[i]!.ring;
+    const vc = ring.length >>> 1;
+    if (vc === 0) continue;
+    let sx = 0;
+    let sy = 0;
+    for (let j = 0; j < ring.length; j += 2) {
+      const vx = dequantizeCityMeters(ring[j]!);
+      const vy = dequantizeCityMeters(ring[j + 1]!);
+      sx += vx;
+      sy += vy;
+      recordSample(vx, vy, 26, true, true);
+    }
+    bldgRadii.push(Math.hypot(sx / vc - cx, sy / vc - cy));
+  }
+
+  bldgRadii.sort((a, b) => a - b);
+  const p90BldgR =
+    bldgRadii.length > 0 ? bldgRadii[Math.min(bldgRadii.length - 1, Math.floor(bldgRadii.length * 0.9))]! : 0;
+  const maxBldgR = bldgRadii.length > 0 ? bldgRadii[bldgRadii.length - 1]! : 0;
+  const coreArterialCap = Math.max(p90BldgR + 28, Math.min(ctx.baseRadiusM * 0.72, maxBldgR + 12));
+
+  // 2. City walls (always part of the core urban perimeter)
+  for (let i = 0; i < wallsWater.walls.length; i++) {
+    const coords = wallsWater.walls[i]!.coords;
+    for (let j = 0; j + 1 < coords.length; j += 2) {
+      recordSample(dequantizeCityMeters(coords[j]!), dequantizeCityMeters(coords[j + 1]!), 20, true, true);
+    }
+  }
+
+  // 3. Urban core streets (secondary, alley, canopy-walk, plus arterial/causeway strictly inside the
+  //    urban core — excluding long external regional gate highways & distant harbor approach roads!)
+  for (let i = 0; i < streets.rawLines.length; i++) {
+    const line = streets.rawLines[i]!;
+    if (line.tier === 'subterranean' || line.tier === 'rail-spur' || line.tier === 'bridge') continue;
+    const isInteriorGrid =
+      line.tier === 'secondary' || line.tier === 'alley' || line.tier === 'canopy-walk';
+    for (let j = 0; j < line.pts.length; j++) {
+      const pt = line.pts[j]!;
+      const r = Math.hypot(pt[0] - cx, pt[1] - cy);
+      if (isInteriorGrid || r <= coreArterialCap) {
+        recordSample(pt[0], pt[1], 18, false, true);
+      }
+    }
+  }
+
+  // 4. In-town landmarks (skip distant isolated waterfront harbors far out in empty countryside)
+  const landmarkCap = Math.max(maxBldgR + 36, coreArterialCap + 30);
+  for (let i = 0; i < landmarks.length; i++) {
+    const lm = landmarks[i]!;
+    const dist = Math.hypot(lm.centroid[0] - cx, lm.centroid[1] - cy);
+    if (dist > landmarkCap) continue;
+    const [minX, minY, maxX, maxY] = lm.boundsMeters;
+    recordSample(minX, minY, 22, true, true);
+    recordSample(maxX, minY, 22, true, true);
+    recordSample(maxX, maxY, 22, true, true);
+    recordSample(minX, maxY, 22, true, true);
+  }
+
+  // Fill any empty angular sector by interpolating across neighboring populated sectors
+  let populatedCount = 0;
+  for (let k = 0; k < N; k++) {
+    if (rawR[k]! > 0) populatedCount++;
+  }
+  if (populatedCount < 4) {
+    return ensureClosedUniqueRing(insetPoly(ctx.dryEnvelope, 0.84, ctx.center), 40);
+  }
+  if (populatedCount < N) {
+    const filled = new Float64Array(rawR);
+    for (let k = 0; k < N; k++) {
+      if (filled[k]! > 0) continue;
+      let prevStep = 1;
+      while (prevStep < N && rawR[(k - prevStep + N) % N]! <= 0) prevStep++;
+      let nextStep = 1;
+      while (nextStep < N && rawR[(k + nextStep) % N]! <= 0) nextStep++;
+      const rPrev = rawR[(k - prevStep + N) % N]!;
+      const rNext = rawR[(k + nextStep) % N]!;
+      const t = prevStep / (prevStep + nextStep);
+      filled[k] = rPrev * (1 - t) + rNext * t;
+    }
+    rawR.set(filled);
+  }
+
+  // 3 circular Gaussian smoothing passes while preserving the outward building/street floor
+  let cur = new Float64Array(rawR);
+  let nextArr = new Float64Array(N);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let k = 0; k < N; k++) {
+      const sm = cur[(k + N - 1) % N]! * 0.25 + cur[k]! * 0.5 + cur[(k + 1) % N]! * 0.25;
+      nextArr[k] = Math.max(sm, bldgFloorR[k]!);
+    }
+    const tmp = cur;
+    cur = nextArr;
+    nextArr = tmp;
+  }
+
+  // Build final polygon vertices and clamp strictly onto dry land (never bleeding into ocean/lakes)
+  const poly: Pt[] = new Array(N);
+  for (let k = 0; k < N; k++) {
+    const a = ((k + 0.5) / N) * twoPi;
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    let r = cur[k]!;
+    if (ctx.hasOceanOrLakeWater && ctx.isInOceanOrLake(cx + ux * r, cy + uy * r)) {
+      let lo = 0;
+      let hi = r;
+      for (let step = 0; step < 10; step++) {
+        const mid = (lo + hi) * 0.5;
+        if (ctx.isInOceanOrLake(cx + ux * mid, cy + uy * mid)) hi = mid;
+        else lo = mid;
+      }
+      r = Math.max(12, lo - 4);
+    }
+    poly[k] = [cx + ux * r, cy + uy * r];
+  }
+
+  return ensureClosedUniqueRing(poly, 40);
 }

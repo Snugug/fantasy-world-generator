@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_STYLES,
   CITY_METER_SCALE,
+  dequantizeCityMeters,
   localMetersToLonLat,
   lonLatToLocalMeters,
   resolveInstitutionLabel,
@@ -990,6 +991,53 @@ describe('street-level city synthesis', () => {
     const hPts = harborApproaches[0]!.pts;
     const innerR = Math.min(Math.hypot(hPts[0]![0], hPts[0]![1]), Math.hypot(hPts[hPts.length - 1]![0], hPts[hPts.length - 1]![1]));
     expect(innerR).toBeGreaterThan(ringMinR - 10);
+
+    // 5. Urban pad cleanly wraps the circular city AND buildings just outside the outer ring,
+    //    without a concave belt pinch inside the ring or a giant empty countryside blob toward the harbor
+    const urbanPad = geom.groundAreas.find((g) => g.kind === 'urban-pad');
+    expect(urbanPad).toBeDefined();
+    const padPts: Array<[number, number]> = [];
+    for (let i = 0; i + 1 < urbanPad!.ring.length; i += 2) {
+      padPts.push([dequantizeCityMeters(urbanPad!.ring[i]!), dequantizeCityMeters(urbanPad!.ring[i + 1]!)]);
+    }
+    const padRadii = padPts.map(([x, y]) => Math.hypot(x, y));
+    expect(Math.min(...padRadii)).toBeGreaterThan(ringMaxR);
+    // Tracks the actual outermost building closely instead of ballooning into an empty harbor blob
+    let maxBldgVertexR = 0;
+    for (const b of geom.buildings) {
+      for (let i = 0; i + 1 < b.ring.length; i += 2) {
+        const r = Math.hypot(dequantizeCityMeters(b.ring[i]!), dequantizeCityMeters(b.ring[i + 1]!));
+        if (r > maxBldgVertexR) maxBldgVertexR = r;
+      }
+    }
+    expect(Math.max(...padRadii)).toBeLessThan(maxBldgVertexR + 36);
+    expect(Math.max(...padRadii)).toBeLessThan(820);
+    // Every placed building centroid (including outer-ring cottages) sits inside the urban pad
+    const ptInPad = (px: number, py: number): boolean => {
+      let inside = false;
+      for (let i = 0, n = padPts.length, j = n - 1; i < n; j = i++) {
+        const xi = padPts[i]![0];
+        const yi = padPts[i]![1];
+        const xj = padPts[j]![0];
+        const yj = padPts[j]![1];
+        if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    };
+    let insideCount = 0;
+    for (const b of geom.buildings) {
+      let sx = 0;
+      let sy = 0;
+      const vc = b.ring.length >>> 1;
+      for (let i = 0; i + 1 < b.ring.length; i += 2) {
+        sx += dequantizeCityMeters(b.ring[i]!);
+        sy += dequantizeCityMeters(b.ring[i + 1]!);
+      }
+      if (vc > 0 && ptInPad(sx / vc, sy / vc)) insideCount++;
+    }
+    expect(insideCount).toBe(geom.buildings.length);
   });
 
   it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {
