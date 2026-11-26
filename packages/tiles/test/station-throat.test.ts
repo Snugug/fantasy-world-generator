@@ -172,12 +172,18 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
 
   it('where a station has no throat, its axis changes nothing', () => {
     const { w, plain } = throated(name);
-    const turned: Resolver = (state, s) => {
+    // Both without throats (stations now have real ones): the same station, one with its axis turned.
+    const unthroated: Resolver = (state, s) => {
       const g = plain(state, s);
       const hubs = g.transitHubs;
-      return hubs ? { ...g, transitHubs: { ...hubs, railAxisRad: hubs.railAxisRad + 1, railThroatEndsM: { a: 0, b: 0 } } } : g;
+      return hubs ? { ...g, transitHubs: { ...hubs, railThroatEndsM: { a: 0, b: 0 } } } : g;
     };
-    const a = macroLineCompiler(w, plain);
+    const turned: Resolver = (state, s) => {
+      const g = unthroated(state, s);
+      const hubs = g.transitHubs;
+      return hubs ? { ...g, transitHubs: { ...hubs, railAxisRad: hubs.railAxisRad + 1 } } : g;
+    };
+    const a = macroLineCompiler(w, unthroated);
     const b = macroLineCompiler(w, turned);
     for (const { coord } of tilesRoundStations(w, STREET_ZOOM, 0)) {
       expect(runsOf(b.compile('rails', coord))).toEqual(runsOf(a.compile('rails', coord)));
