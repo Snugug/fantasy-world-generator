@@ -1078,6 +1078,131 @@ export function generateStreetNetwork(
     if (hd > innerRingR + 18) transitHubAngles.push(Math.atan2(hPt[1] - cy, hPt[0] - cx));
   }
 
+  // Assign real external highway gates & harbor approaches onto the 4 cardinal cross arms of
+  // geometric grid / axial cities so internal main avenues adapt naturally to external roads
+  // instead of looking stamped on at a fixed rotation with offset stubs.
+  const matchExternalApproachesToAxes = (
+    maxSnapRad: number,
+    minHarborDistM: number,
+  ): {
+    nomAngles: [number, number, number, number];
+    armTargets: [number | null, number | null, number | null, number | null];
+    extraGateAngles: number[];
+  } => {
+    const nomAngles: [number, number, number, number] = [
+      primaryAxisRad,
+      primaryAxisRad + Math.PI * 0.5,
+      primaryAxisRad + Math.PI,
+      primaryAxisRad - Math.PI * 0.5,
+    ];
+    const armTargets: [number | null, number | null, number | null, number | null] = [
+      null,
+      null,
+      null,
+      null,
+    ];
+
+    interface ExtApproach {
+      angleRad: number;
+      kind: 'gate' | 'harbor';
+    }
+    const gates: ExtApproach[] = ctx.roadGateEntries.map((g) => ({
+      angleRad: Math.atan2(g.pos[1] - cy, g.pos[0] - cx),
+      kind: 'gate',
+    }));
+    // Sort gates by closest alignment to any nominal arm so naturally-aligned gates claim their exact arm first
+    gates.sort((a, b) => {
+      const da = Math.min(...nomAngles.map((na) => angularDist(a.angleRad, na)));
+      const db = Math.min(...nomAngles.map((na) => angularDist(b.angleRad, na)));
+      return da - db;
+    });
+
+    const extraGateAngles: number[] = [];
+    const pickArm = (angleRad: number): number => {
+      let bestK = -1;
+      let bestScore = Infinity;
+      for (let k = 0; k < 4; k++) {
+        if (armTargets[k] !== null) continue;
+        const d = angularDist(angleRad, nomAngles[k]!);
+        if (d > maxSnapRad) continue;
+        // When two arms are nearly tied (e.g., harbor at ~45 deg between SW and SE), prefer the
+        // cross axis (arms 1 & 3) so the primary straight through-axis (arms 0 & 2) remains unbroken.
+        const crossBonus = k === 1 || k === 3 ? -0.14 : 0;
+        const score = d + crossBonus;
+        if (score < bestScore) {
+          bestScore = score;
+          bestK = k;
+        }
+      }
+      return bestK;
+    };
+
+    for (const g of gates) {
+      const k = pickArm(g.angleRad);
+      if (k >= 0) {
+        armTargets[k] = g.angleRad;
+      } else {
+        extraGateAngles.push(g.angleRad);
+      }
+    }
+
+    if (ctx.harborWaterfront) {
+      const { anchorPoint, waterNormal } = ctx.harborWaterfront;
+      const px = anchorPoint[0] - waterNormal[0] * 16;
+      const py = anchorPoint[1] - waterNormal[1] * 16;
+      if (Math.hypot(px - cx, py - cy) >= minHarborDistM) {
+        const hAng = Math.atan2(py - cy, px - cx);
+        const k = pickArm(hAng);
+        if (k >= 0) {
+          armTargets[k] = hAng;
+        }
+      }
+    }
+
+    return { nomAngles, armTargets, extraGateAngles };
+  };
+
+  // Sample a smooth C1 cubic Bézier leaving `p0` along `startAng` and arriving collinearly at `p3` along `endAng`.
+  const sampleAdaptiveCurve = (
+    p0: Pt,
+    startAng: number,
+    p3: Pt,
+    endAng: number,
+    segs = 14,
+  ): Pt[] => {
+    const chordLen = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]);
+    if (chordLen < 4 || angularDist(startAng, endAng) < 0.012) {
+      return [p0, p3];
+    }
+    const h0 = chordLen * 0.40;
+    const h3 = chordLen * 0.34;
+    const p1: Pt = [p0[0] + Math.cos(startAng) * h0, p0[1] + Math.sin(startAng) * h0];
+    const p2: Pt = [p3[0] - Math.cos(endAng) * h3, p3[1] - Math.sin(endAng) * h3];
+    const pts: Pt[] = new Array(segs + 1);
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const u = 1 - t;
+      const b0 = u * u * u;
+      const b1 = 3 * u * u * t;
+      const b2 = 3 * u * t * t;
+      const b3 = t * t * t;
+      pts[i] = [
+        b0 * p0[0] + b1 * p1[0] + b2 * p2[0] + b3 * p3[0],
+        b0 * p0[1] + b1 * p1[1] + b2 * p2[1] + b3 * p3[1],
+      ];
+    }
+    return pts;
+  };
+
+  const rayToRectPerim = (angleRad: number): Pt => {
+    const lx = Math.cos(angleRad - primaryAxisRad);
+    const ly = Math.sin(angleRad - primaryAxisRad);
+    const tx = Math.abs(lx) > 1e-6 ? rectHalfW / Math.abs(lx) : Infinity;
+    const ty = Math.abs(ly) > 1e-6 ? rectHalfH / Math.abs(ly) : Infinity;
+    const t = Math.min(tx, ty);
+    return rotPt(lx * t, ly * t);
+  };
+
   if (isOrthoGrid) {
     const step = profile.blockSizeM;
     const innerSq = Math.min(innerRingR, isRectGrid ? Math.min(rectHalfW, rectHalfH) * 0.45 : outerRingR * 0.45);
@@ -1111,15 +1236,39 @@ export function generateStreetNetwork(
         true,
         false,
       );
-      // Cardo & Decumanus main boulevards terminating cleanly on the Rectangular Perimeter Boulevard
-      addLine('arterial', [rotPt(-rectHalfW, 0), rotPt(rectHalfW, 0)], profile.arterialWidthM, true, false);
-      addLine('arterial', [rotPt(0, -rectHalfH), rotPt(0, rectHalfH)], profile.arterialWidthM, true, false);
-      gatePoints.push(
-        { pos: rotPt(rectHalfW, 0), angleRad: primaryAxisRad },
-        { pos: rotPt(-rectHalfW, 0), angleRad: primaryAxisRad + Math.PI },
-        { pos: rotPt(0, rectHalfH), angleRad: primaryAxisRad + Math.PI * 0.5 },
-        { pos: rotPt(0, -rectHalfH), angleRad: primaryAxisRad - Math.PI * 0.5 },
+      // Inner orthogonal cross inside civic square + adaptive outer cardinal avenues aligning to real gates/harbor
+      addLine('arterial', [rotPt(-innerSq, 0), rotPt(innerSq, 0)], profile.arterialWidthM, true, false);
+      addLine('arterial', [rotPt(0, -innerSq), rotPt(0, innerSq)], profile.arterialWidthM, true, false);
+      const { nomAngles, armTargets, extraGateAngles } = matchExternalApproachesToAxes(
+        0.78,
+        Math.min(rectHalfW, rectHalfH) * 0.72,
       );
+      const innerStarts: [Pt, Pt, Pt, Pt] = [
+        rotPt(innerSq, 0),
+        rotPt(0, innerSq),
+        rotPt(-innerSq, 0),
+        rotPt(0, -innerSq),
+      ];
+      for (let k = 0; k < 4; k++) {
+        const nomA = nomAngles[k]!;
+        const targetA = armTargets[k] ?? nomA;
+        const p3 = rayToRectPerim(targetA);
+        const pts = sampleAdaptiveCurve(innerStarts[k]!, nomA, p3, targetA, 12);
+        addLine('arterial', pts, profile.arterialWidthM, true, false);
+        gatePoints.push({ pos: p3, angleRad: targetA });
+      }
+      for (const extraA of extraGateAngles) {
+        const p3 = rayToRectPerim(extraA);
+        const lx = Math.cos(extraA - primaryAxisRad);
+        const ly = Math.sin(extraA - primaryAxisRad);
+        const tIn = Math.min(
+          Math.abs(lx) > 1e-6 ? innerSq / Math.abs(lx) : Infinity,
+          Math.abs(ly) > 1e-6 ? innerSq / Math.abs(ly) : Infinity,
+        );
+        const pIn = rotPt(lx * tIn, ly * tIn);
+        addLine('arterial', [pIn, p3], profile.arterialWidthM * 0.94, true, false);
+        gatePoints.push({ pos: p3, angleRad: extraA });
+      }
 
       const nX = Math.max(1, Math.min(9, Math.floor((rectHalfW * 0.94) / step)));
       const nY = Math.max(1, Math.min(9, Math.floor((rectHalfH * 0.94) / step)));
@@ -1144,11 +1293,40 @@ export function generateStreetNetwork(
       // Smooth circular Perimeter Boulevard sized to the unstretched town core
       // (never squeezed inward like a belt, never faceted at z16+, and never shredded on dry land!)
       addArcRing(outerRingR, isVillage ? 32 : 56, 'arterial', profile.arterialWidthM, 0);
-      // Cardo & Decumanus terminate EXACTLY on the ring road centerline (0m overshoot -> zero stubs!)
-      addLine('arterial', [rotPt(-halfSpan, 0), rotPt(halfSpan, 0)], profile.arterialWidthM, true, false);
-      addLine('arterial', [rotPt(0, -halfSpan), rotPt(0, halfSpan)], profile.arterialWidthM, true, false);
-      for (const a of [primaryAxisRad, primaryAxisRad + Math.PI * 0.5, primaryAxisRad + Math.PI, primaryAxisRad - Math.PI * 0.5]) {
-        gatePoints.push({ pos: [cx + Math.cos(a) * halfSpan, cy + Math.sin(a) * halfSpan], angleRad: a });
+
+      // Adaptive Cardo & Decumanus: keep the orthogonal Roman cross through the central Forum while
+      // curving each arm seamlessly to meet real incoming external roads & harbor approaches on the
+      // ring road (with 0m offset and exact collinear tangent handoff!).
+      const { nomAngles, armTargets, extraGateAngles } = matchExternalApproachesToAxes(
+        0.84,
+        halfSpan * 0.72,
+      );
+      const buildArmPts = (k: number): { pts: Pt[]; endPt: Pt; targetA: number } => {
+        const nomA = nomAngles[k]!;
+        const targetA = armTargets[k] ?? nomA;
+        const endPt: Pt = [cx + Math.cos(targetA) * halfSpan, cy + Math.sin(targetA) * halfSpan];
+        return { pts: sampleAdaptiveCurve([cx, cy], nomA, endPt, targetA, 14), endPt, targetA };
+      };
+      // Pair opposite arms (0↔2 primary axis, 1↔3 cross axis) into C1-continuous through-boulevards
+      // across the central Forum so there is never a cap seam at (cx, cy).
+      for (const [kA, kB] of [
+        [0, 2],
+        [1, 3],
+      ] as const) {
+        const a = buildArmPts(kA);
+        const b = buildArmPts(kB);
+        const isBothStraight = a.pts.length === 2 && b.pts.length === 2;
+        const combined: Pt[] = isBothStraight
+          ? [a.endPt, b.endPt]
+          : [...a.pts.slice().reverse(), ...b.pts.slice(1)];
+        addLine('arterial', combined, profile.arterialWidthM, true, false);
+        gatePoints.push({ pos: a.endPt, angleRad: a.targetA }, { pos: b.endPt, angleRad: b.targetA });
+      }
+      // Extra external highway gates not claimed by the 4 main arms converge cleanly into the central Forum
+      for (const extraA of extraGateAngles) {
+        const endPt: Pt = [cx + Math.cos(extraA) * halfSpan, cy + Math.sin(extraA) * halfSpan];
+        addLine('arterial', [[cx, cy], endPt], profile.arterialWidthM * 0.94, true, false);
+        gatePoints.push({ pos: endPt, angleRad: extraA });
       }
 
       const nLines = Math.max(1, Math.min(9, Math.floor((halfSpan * 0.94) / step)));
@@ -1219,8 +1397,9 @@ export function generateStreetNetwork(
       addLine(tier, [rotPt(-rad, -rad), rotPt(rad, -rad), rotPt(rad, rad), rotPt(-rad, rad), rotPt(-rad, -rad)], w);
     };
     sqRing(innerSq, 'arterial', profile.arterialWidthM);
-    const axisAngles = [primaryAxisRad, primaryAxisRad + Math.PI * 0.5, primaryAxisRad + Math.PI, primaryAxisRad - Math.PI * 0.5];
-    for (const a of axisAngles) {
+    const { nomAngles, armTargets } = matchExternalApproachesToAxes(0.72, coreOuterRingR * 0.72);
+    for (let k = 0; k < 4; k++) {
+      const a = armTargets[k] ?? nomAngles[k]!;
       addSpoke(a, innerSq, outerRingR, 'arterial', profile.arterialWidthM, 0, true);
       gatePoints.push({ pos: [cx + Math.cos(a) * outerRingR, cy + Math.sin(a) * outerRingR], angleRad: a });
     }

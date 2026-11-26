@@ -1038,6 +1038,60 @@ describe('street-level city synthesis', () => {
       if (vc > 0 && ptInPad(sx / vc, sy / vc)) insideCount++;
     }
     expect(insideCount).toBe(geom.buildings.length);
+
+    // 6. Adaptive Greco-Roman main roads: external highway gates & harbor approaches align
+    //    directly with internal Forum-connected arterials in Kenas, Chios, and Tragasos
+    for (const cityName of ['kenas', 'chios', 'tragasos']) {
+      const city = world.settlements.find((s) => s.name.toLowerCase() === cityName);
+      expect(city).toBeDefined();
+      const cCtx = buildCitySiteContext(world, city!);
+      const cGeom = synthesizeSettlementGeometry(world, city!);
+      const cArterials = cGeom.streets
+        .filter((st) => st.tier === 'arterial')
+        .map((st) => {
+          const pts: Array<[number, number]> = [];
+          for (let i = 0; i + 1 < st.coords.length; i += 2) {
+            pts.push([dequantizeCityMeters(st.coords[i]!), dequantizeCityMeters(st.coords[i + 1]!)]);
+          }
+          return pts;
+        });
+      // Internal Forum-connected arterials (passing within 10m of center, non-closed)
+      const forumArms = cArterials.filter((pts) => {
+        if (pts.length < 2) return false;
+        const closed = Math.hypot(pts[0]![0] - pts[pts.length - 1]![0], pts[0]![1] - pts[pts.length - 1]![1]) < 15;
+        if (closed) return false;
+        for (let k = 0; k < pts.length - 1; k++) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const u = l2 > 1e-8 ? Math.max(0, Math.min(1, (-a[0] * dx - a[1] * dy) / l2)) : 0;
+          if (Math.hypot(a[0] + u * dx, a[1] + u * dy) < 10) return true;
+        }
+        return false;
+      });
+      const armEndpoints = forumArms.flatMap((pts) => [pts[0]!, pts[pts.length - 1]!]);
+      const ringR = Math.hypot(armEndpoints[0]![0], armEndpoints[0]![1]);
+      // Every external gate aligns directly with a Forum-connected arterial endpoint on the ring
+      for (const gate of cCtx.roadGateEntries) {
+        const expectedOnRing: [number, number] = [Math.cos(gate.angleRad) * ringR, Math.sin(gate.angleRad) * ringR];
+        const minEpDist = Math.min(
+          ...armEndpoints.map(([ex, ey]) => Math.hypot(ex - expectedOnRing[0], ey - expectedOnRing[1])),
+        );
+        expect(minEpDist).toBeLessThan(8);
+      }
+      // Harbor approach also aligns directly with a Forum-connected arterial endpoint on the ring
+      if (cCtx.harborWaterfront) {
+        const { anchorPoint, waterNormal } = cCtx.harborWaterfront;
+        const hAng = Math.atan2(anchorPoint[1] - waterNormal[1] * 16, anchorPoint[0] - waterNormal[0] * 16);
+        const expectedHarborOnRing: [number, number] = [Math.cos(hAng) * ringR, Math.sin(hAng) * ringR];
+        const minHarborEpDist = Math.min(
+          ...armEndpoints.map(([ex, ey]) => Math.hypot(ex - expectedHarborOnRing[0], ey - expectedHarborOnRing[1])),
+        );
+        expect(minHarborEpDist).toBeLessThan(8);
+      }
+    }
   });
 
   it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {
