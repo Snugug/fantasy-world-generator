@@ -271,7 +271,11 @@ async function verifyLayeredMapNavigation(
     ).toBe(firstStreetId);
   }
 
-  // Tab NEVER traps focus: pressing Tab while zoomed into a city exits straight to Atlas without losing city zoom
+  // Tab NEVER traps focus: pressing Tab while zoomed into a city exits straight to Atlas without losing city zoom.
+  // (With the item's popup open, Tab goes into the popup first (owner, 2026-11-25): it is closed here.)
+  await expect(page.getByTestId('feature-inspector')).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('feature-inspector')).toBeHidden();
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('toggle-generator-panel')).toBeFocused();
   expect(Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThanOrEqual(14.5);
@@ -329,8 +333,12 @@ async function verifyLayeredMapNavigation(
   await expect(page.getByTestId('feature-inspector')).toBeHidden();
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
 
-  // Escape steps up from searched city -> parent realm -> canvas cleanly
+  // Escape steps up from searched city -> parent realm -> canvas cleanly. The realm stepped back to
+  // is inspected in its turn, so its popup takes the next Escape (closed even while still opening).
   await page.keyboard.press('Escape');
+  await expect(shell).toHaveAttribute('data-map-layer', 'realms');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('feature-inspector')).toBeHidden();
   await expect(shell).toHaveAttribute('data-map-layer', 'realms');
   await page.keyboard.press('Escape');
   await expect(shell).toHaveAttribute('data-map-layer', 'canvas');

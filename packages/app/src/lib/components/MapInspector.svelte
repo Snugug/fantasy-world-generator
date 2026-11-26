@@ -109,7 +109,7 @@
 <svelte:window
   onkeydown={(e) => {
     // Escape anywhere else on the page (the map handles its own, MapViewport.svelte).
-    if (e.key === 'Escape' && !e.defaultPrevented && store.inspected) close();
+    if (e.key === 'Escape' && !e.defaultPrevented && store.inspectorShown) close();
   }}
 />
 

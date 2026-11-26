@@ -162,7 +162,16 @@ export class WorldStudioStore {
    * was clicked), or the feature last focused from the keyboard. Null while the inspector is closed.
    */
   inspected = $state.raw<{ lon: number; lat: number; hit: HitTestResult; feature: MapA11yFeature | null } | null>(null);
-  private inspectRequest: { requestId: number; lon: number; lat: number; feature: MapA11yFeature | null } | null = null;
+  private inspectRequest = $state.raw<{ requestId: number; lon: number; lat: number; feature: MapA11yFeature | null } | null>(null);
+
+  /**
+   * The inspector is open, or opening (its place is being looked up). Escape and Space treat both
+   * alike: otherwise an Escape pressed while a place is looked up would step out of the map layer,
+   * and the inspector would then open on a place no longer focused.
+   */
+  get inspectorShown(): boolean {
+    return this.inspected !== null || this.inspectRequest !== null;
+  }
   focusedFeature = $state.raw<MapA11yFeature | null>(null);
   liveAnnouncement = $state('');
   cityA11yVersion = $state(0);

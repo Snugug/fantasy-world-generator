@@ -926,6 +926,31 @@ function deflectPolylineToHub(
 }
 
 /**
+ * The stations each piece of rail is drawn for: a track piece's stretch (its feature id is the
+ * route id) runs between its two stations, a service line (its id is the service id) calls at its
+ * stations. A piece is bent to a station's rail hub when it is drawn for that station.
+ *
+ * Track shared by two stretches is drawn once (world-geojson.ts), so a stretch's drawn piece can
+ * stop short of its station where its last segments are another stretch's; found by nearness alone
+ * (within 260 m of the town) that piece was left unbent while the track it meets was bent to the
+ * hub, and the track stopped in the open at street zoom (owner, 2026-11-25: the Ryasladogdal line
+ * into Yanovgorskol).
+ */
+const railStationsByState = new WeakMap<WorldState, { rails: Map<number, number[]>; services: Map<number, number[]> }>();
+function railStationsOf(state: WorldState): { rails: Map<number, number[]>; services: Map<number, number[]> } {
+  let entry = railStationsByState.get(state);
+  if (!entry) {
+    const rails = new Map<number, number[]>();
+    for (const r of state.routes) if (r.medium === 'rail') rails.set(r.id, [r.fromSettlementId, r.toSettlementId]);
+    const services = new Map<number, number[]>();
+    for (const sv of state.railServices ?? []) services.set(sv.id, sv.stationIds);
+    entry = { rails, services };
+    railStationsByState.set(state, entry);
+  }
+  return entry;
+}
+
+/**
  * Adjusts macro regional transit polylines (`routes`, `rails`, `rail-services`, `airships`,
  * `teleportation`) at city-emergence zooms (`z >= 7`) so they integrate seamlessly with each city's
  * physical gates & distinct transit hubs instead of converging on `(0, 0)`.
@@ -1034,6 +1059,8 @@ export function compileCityAdjustedMacroLines(
   const qMinLat = bounds.minLat - searchPadLat;
   const qMaxLat = bounds.maxLat + searchPadLat;
   const out: VtLikeFeature[] = [];
+  const drawnFor =
+    source === 'rails' ? railStationsOf(state).rails : source === 'rail-services' ? railStationsOf(state).services : null;
 
   for (let fi = 0; fi < indexedFeatures.length; fi++) {
     const f = indexedFeatures[fi]!;
@@ -1105,9 +1132,11 @@ export function compileCityAdjustedMacroLines(
         const visitThresh = Math.min(260 * city.scale, city.deflectR * 0.28);
         const visitThreshSq = visitThresh * visitThresh;
         const maxStep = Math.max(18, Math.min(45 * city.scale, city.deflectR / 24));
+        // Rail drawn for this station is bent to its hub however far short of the town it stops.
+        const forThisStation = drawnFor?.get(f.id)?.includes(city.settlementId) ?? false;
         for (let ri = 0; ri < runs.length; ri++) {
           const run = runs[ri]!;
-          if (minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
+          if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
             runs[ri] = deflectPolylineToHub(
               run,
               city.originX,

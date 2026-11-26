@@ -525,7 +525,7 @@
     // With the inspector open on this feature: Escape closes it and nothing else (focus and layer
     // stay), and Tab moves into it (owner, 2026-11-25: the popup must be reachable and closable
     // without losing the place on the map).
-    if (store.inspected && e.key === 'Escape') {
+    if (store.inspectorShown && e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       store.closeInspector();
@@ -536,7 +536,7 @@
     if (e.key === ' ') {
       e.preventDefault();
       e.stopPropagation();
-      if (store.inspected) store.closeInspector();
+      if (store.inspectorShown) store.closeInspector();
       else store.inspectPlace(feature.lon, feature.lat, feature);
       return;
     }
@@ -917,7 +917,7 @@
         break;
       }
       case 'Escape': {
-        if (store.inspected) {
+        if (store.inspectorShown) {
           e.preventDefault();
           store.closeInspector();
           break;
