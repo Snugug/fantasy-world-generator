@@ -159,7 +159,7 @@ function divergePts(s0: number, y0: number, dirS: number, delta: number, n: numb
   const total = divergeLength(delta, n);
   const out: Array<[number, number]> = [];
   if (total <= 0) return [[s0, y0]];
-  const steps = Math.max(2, Math.ceil(total / 3));
+  const steps = Math.max(2, Math.ceil(total / 6));
   const sign = delta >= 0 ? 1 : -1;
   for (let i = 0; i <= steps; i++) {
     const x = (total * i) / steps;

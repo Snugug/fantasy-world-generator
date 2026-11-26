@@ -183,10 +183,6 @@ export function generateCityBuildings(
       }
     }
   }
-  // The station: tracks, platforms, throats, goods yard and shed, with a few metres to spare.
-  if (ctx.station) {
-    for (const sg of ctx.station.footprintSegs) clearanceGrid.insertSegment(sg[0], sg[1], sg[2], sg[3], sg[4] + 4);
-  }
   for (const w of wallsWater.walls) {
     const n = w.coords.length >>> 1;
     const clearR = Math.max(5, w.thicknessMeters * 0.75);
@@ -270,7 +266,7 @@ export function generateCityBuildings(
         const a = cleanRing[vi]!;
         const b = cleanRing[(vi + 1) % cleanRing.length]!;
         for (const t of [0, 0.25, 0.5, 0.75]) {
-          if (onStationFootprint(ctx.station, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 1.5)) return false;
+          if (onStationFootprint(ctx.station, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 3)) return false;
         }
       }
     }

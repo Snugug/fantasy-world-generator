@@ -1570,12 +1570,20 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     // Keep the station (throats and yard too) off the town's central plaza: move it away from the
     // town in 25 m steps until it clears.
     const plazaKeepR = Math.max(16, Math.min(84, baseRadiusM * 0.16)) * 1.3 + 20;
+    // Moving the hub moves the whole layout, so the clear spot is found on the first layout (the
+    // centre moved the other way) and the station laid out again only there.
     stationLayout = layoutAt(railHubMeters);
+    let moveK = 0;
     for (let k = 1; k <= 12; k++) {
-      if (!onStationFootprint(stationLayout, center[0], center[1], plazaKeepR)) break;
-      const moved: Pt = [railHubMeters[0] - snx * 25 * k, railHubMeters[1] - sny * 25 * k];
-      if (!isDry(moved[0], moved[1], 10)) continue;
-      stationLayout = layoutAt(moved);
+      const shiftedCenterX = center[0] + snx * 25 * moveK;
+      const shiftedCenterY = center[1] + sny * 25 * moveK;
+      if (!onStationFootprint(stationLayout, shiftedCenterX, shiftedCenterY, plazaKeepR)) break;
+      const mx = railHubMeters[0] - snx * 25 * k;
+      const my = railHubMeters[1] - sny * 25 * k;
+      if (isDry(mx, my, 10)) moveK = k;
+    }
+    if (moveK > 0) {
+      stationLayout = layoutAt([railHubMeters[0] - snx * 25 * moveK, railHubMeters[1] - sny * 25 * moveK]);
     }
     railHubMeters = stationLayout.hub;
     railDeflectRadiusM = Math.min(
