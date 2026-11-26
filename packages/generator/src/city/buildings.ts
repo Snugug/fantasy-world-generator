@@ -9,6 +9,9 @@ import {
 import {
   CircleOccupancyGrid,
   SegmentClearanceGrid,
+  ensureClosedUniqueRing,
+  ensureWinding,
+  polygonCentroid,
   ellipsePoly,
   insetPoly,
   lShapePoly,
@@ -21,6 +24,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
+import { onStationFootprint } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 import type { StreetNetworkResult } from './street-networks.js';
 import type { WallsAndWaterResult } from './walls-and-water.js';
@@ -150,12 +154,9 @@ export function generateCityBuildings(
   const clearanceGrid = new SegmentClearanceGrid(96);
   for (const line of streets.rawLines) {
     if (line.tier === 'subterranean') continue;
-    const clearR =
-      line.tier === 'rail-spur'
-        ? ctx.railStationMode === 'central'
-          ? 18
-          : 14
-        : Math.max(4.5, line.widthM * 0.6);
+    // Station tracks are cleared through the station footprint below.
+    if (line.tier === 'rail-spur') continue;
+    const clearR = Math.max(4.5, line.widthM * 0.6);
     for (let i = 0; i < line.pts.length - 1; i++) {
       const a = line.pts[i]!;
       const b = line.pts[i + 1]!;
@@ -164,7 +165,7 @@ export function generateCityBuildings(
   }
   // Eminent-domain railway right-of-way clearance (strictly outside trackside vegetated embankments)
   if (ctx.deflectedRailCorridors.length > 0) {
-    const railClearR = ctx.railStationMode === 'central' ? 28 : 24;
+    const railClearR = 24;
     const cityBound = baseRadiusM * 1.1;
     for (const corrPts of ctx.deflectedRailCorridors) {
       for (let i = 0; i < corrPts.length - 1; i++) {
@@ -181,6 +182,10 @@ export function generateCityBuildings(
         clearanceGrid.insertSegment(a[0], a[1], b[0], b[1], railClearR);
       }
     }
+  }
+  // The station: tracks, platforms, throats, goods yard and shed, with a few metres to spare.
+  if (ctx.station) {
+    for (const sg of ctx.station.footprintSegs) clearanceGrid.insertSegment(sg[0], sg[1], sg[2], sg[3], sg[4] + 4);
   }
   for (const w of wallsWater.walls) {
     const n = w.coords.length >>> 1;
@@ -259,6 +264,16 @@ export function generateCityBuildings(
     const geom = buildFootprintGeometry(profile, px, py, w, d, angleRad, rng);
     const cleanRing = geom.ring;
     if (cleanRing.length < 3) return false;
+    // Nothing of the building on the station (its outline, not just its centre circle).
+    if (ctx.station && onStationFootprint(ctx.station, px, py, footprintRadius * 2 + 4)) {
+      for (let vi = 0; vi < cleanRing.length; vi++) {
+        const a = cleanRing[vi]!;
+        const b = cleanRing[(vi + 1) % cleanRing.length]!;
+        for (const t of [0, 0.25, 0.5, 0.75]) {
+          if (onStationFootprint(ctx.station, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 1.5)) return false;
+        }
+      }
+    }
 
     if ((checkOceanLake && ctx.hasOceanOrLakeWater) || nearWaterArea) {
       for (let vi = 0; vi < cleanRing.length; vi++) {
@@ -446,6 +461,25 @@ export function generateCityBuildings(
       const w = rng.range(profile.bldgMinW, profile.bldgMaxW) * sizeMult;
       const d = rng.range(profile.bldgMinD, profile.bldgMaxD) * sizeMult;
       tryPlaceBuilding(px, py, w, d, angleRad, gap, pass === 0 ? 0.62 : 0.42);
+    }
+  }
+
+  // The goods shed straddles its siding (station-layout.ts), so it is placed here, not by the
+  // clearance rules above.
+  const shed = ctx.station?.goodsShed;
+  if (shed) {
+    const ring = ensureClosedUniqueRing(ensureWinding(shed, true), 4);
+    if (ring) {
+      const c = polygonCentroid(ring);
+      buildings.push({
+        id: bldgId++,
+        wardId: findWardIdAt(c[0], c[1], wardEntries),
+        kind: 'warehouse',
+        ring: encodeMeterRing(ring),
+        roofTone: 2,
+        heightClass: 2,
+        minZoom: 11,
+      });
     }
   }
 

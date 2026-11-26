@@ -29,6 +29,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
+import { onStationFootprint, stationBuildingSite } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 import type { StreetNetworkResult } from './street-networks.js';
 import type { WallsAndWaterResult } from './walls-and-water.js';
@@ -54,7 +55,6 @@ function buildLandmarkParts(
   cy: number,
   angleRad: number,
   railMode: 'terminus' | 'through' | 'central' = 'terminus',
-  railHeadhouseOffsetM = 0,
 ): CityLandmarkPart[] {
   const { style, styleSpec } = ctx;
   const s = scaleSizeMeters(scale, styleSpec.tileAnchor.footprintScaleMultiplier);
@@ -147,34 +147,50 @@ function buildLandmarkParts(
     pushPart(outer, 'precinct', 1, 0, inner);
     pushPart(regularPoly(8, s * 0.28, angleRad, cx, cy), kind === 'skyport' ? 'tower' : 'dome', 4, 3);
   } else if (kind === 'rail-station') {
+    // Local +y faces the town, local −y the platforms (placed from the laid-out station).
     if (railMode === 'central') {
-      // Monumental multi-line Grand Central Station complex:
-      // 1. Wide city-facing forecourt plaza
+      // Monumental station: forecourt, concourse headhouse, flanking pavilions and a clock dome.
       const plazaOff = rotateTranslate([[0, s * 0.44]], angleRad, cx, cy)[0]!;
       pushPart(rectPoly(s * 2.65, s * 0.82, angleRad, plazaOff[0], plazaOff[1]), 'precinct', 1, 0);
-      // 2. Grand concourse headhouse + symmetric flanking terminal pavilions + central clock-dome rotunda
       pushPart(rectPoly(s * 2.35, s * 0.72, angleRad, cx, cy), 'main', 3, 1);
       const leftWing = rotateTranslate([[-s * 1.02, s * 0.06]], angleRad, cx, cy)[0]!;
       const rightWing = rotateTranslate([[s * 1.02, s * 0.06]], angleRad, cx, cy)[0]!;
       pushPart(rectPoly(s * 0.48, s * 0.88, angleRad, leftWing[0], leftWing[1]), 'wing', 3, 2);
       pushPart(rectPoly(s * 0.48, s * 0.88, angleRad, rightWing[0], rightWing[1]), 'wing', 3, 2);
       pushPart(regularPoly(12, s * 0.32, angleRad, cx, cy), 'dome', 4, 3);
-      // 3. Vaulted multi-track train shed + twin outer boarding platform canopies straddling the 5-track yard
-      const shedDist = railHeadhouseOffsetM > 0 ? railHeadhouseOffsetM : 24 + s * 0.36;
-      const shedCenter = rotateTranslate([[0, -shedDist]], angleRad, cx, cy)[0]!;
-      pushPart(rectPoly(s * 2.95, 42, angleRad, shedCenter[0], shedCenter[1]), 'track', 2, 0);
-      const nearPlat = rotateTranslate([[0, -shedDist + 18]], angleRad, cx, cy)[0]!;
-      const farPlat = rotateTranslate([[0, -shedDist - 18]], angleRad, cx, cy)[0]!;
-      pushPart(rectPoly(s * 2.70, 6.5, angleRad, nearPlat[0], nearPlat[1]), 'plinth', 1, 2);
-      pushPart(rectPoly(s * 2.70, 6.5, angleRad, farPlat[0], farPlat[1]), 'plinth', 1, 2);
     } else {
-      // Compact single-line pass-through or terminus headhouse + boarding canopy
+      // Single-storey or two-storey station house.
       pushPart(rectPoly(s * 1.65, s * 0.62, angleRad, cx, cy), 'main', 3, 1);
-      const platOff = rotateTranslate([[0, -(s * 0.38)]], angleRad, cx, cy)[0]!;
-      pushPart(rectPoly(s * 2.05, s * 0.24, angleRad, platOff[0], platOff[1]), 'track', 1, 0);
-      if (railMode === 'through') {
-        const oppOff = rotateTranslate([[0, -(s * 0.72 + 20)]], angleRad, cx, cy)[0]!;
-        pushPart(rectPoly(s * 1.85, s * 0.24, angleRad, oppOff[0], oppOff[1]), 'track', 1, 0);
+    }
+    // Platform canopies over the middle of the platforms (all of them at a monumental station, the
+    // platform by the building elsewhere), never over the tracks.
+    const station = ctx.station;
+    if (station) {
+      const pax = station.platforms.filter((p) => p.kind === 'side' || p.kind === 'island');
+      let chosen = pax;
+      if (railMode !== 'central' && pax.length > 0) {
+        let best = pax[0]!;
+        let bestD = Infinity;
+        for (const p of pax) {
+          const c = polygonCentroid(p.ring);
+          const dd = Math.hypot(c[0] - cx, c[1] - cy);
+          if (dd < bestD) {
+            bestD = dd;
+            best = p;
+          }
+        }
+        chosen = [best];
+      }
+      for (const p of chosen) {
+        const r = p.ring;
+        const e01: Pt = [r[1]![0] - r[0]![0], r[1]![1] - r[0]![1]];
+        const e12: Pt = [r[2]![0] - r[1]![0], r[2]![1] - r[1]![1]];
+        const len = Math.hypot(e01[0], e01[1]);
+        const wid = Math.hypot(e12[0], e12[1]);
+        if (len < 20 || wid < 1.6) continue;
+        const c = polygonCentroid(r);
+        const ang = Math.atan2(e01[1], e01[0]);
+        pushPart(rectPoly(len * 0.45, wid - 0.8, ang, c[0], c[1]), 'wing', 1, 2);
       }
     }
   } else if (kind === 'harbor' || kind === 'naval-yard') {
@@ -217,6 +233,49 @@ function buildLandmarkParts(
     pushPart(rectPoly(s * 0.85, s * 0.65, angleRad, cx, cy), 'main', 2, 1);
   }
   return parts;
+}
+
+/**
+ * The station building: its scale (as the landmark list gives it), size and site on the town side
+ * behind the platforms, and the forecourt point in front of it where the station approach starts.
+ */
+export function railStationBuilding(ctx: CitySiteContext): {
+  center: Pt;
+  angleRad: number;
+  scale: InstitutionScale;
+  mode: 'terminus' | 'through' | 'central';
+  forecourt: Pt;
+} | null {
+  const station = ctx.station;
+  if (!station) return null;
+  const mode: 'terminus' | 'through' | 'central' =
+    ctx.railStationMode === 'central' ? 'central' : ctx.transitHubs.railIsThrough ? 'through' : 'terminus';
+  const inst = ctx.settlement.institutions.find((i) => i.kind === 'rail-station');
+  const scale: InstitutionScale =
+    mode === 'central'
+      ? ctx.scaleBand === 'village'
+        ? 'standard'
+        : ctx.scaleBand === 'town'
+          ? 'major'
+          : 'monumental'
+      : inst
+        ? inst.scale
+        : ctx.scaleBand === 'village'
+          ? 'minor'
+          : 'major';
+  const sz = scaleSizeMeters(scale, ctx.styleSpec.tileAnchor.footprintScaleMultiplier);
+  const lengthM = mode === 'central' ? sz * 2.6 : sz * 1.65;
+  const backHalf = mode === 'central' ? sz * 0.38 : sz * 0.31;
+  const front = mode === 'central' ? sz * 0.86 : sz * 0.31;
+  const site = stationBuildingSite(station, lengthM, backHalf, 3);
+  const n: Pt = [station.l[0] * station.townSide, station.l[1] * station.townSide];
+  return {
+    center: site.center,
+    angleRad: site.angleRad,
+    scale,
+    mode,
+    forecourt: [site.center[0] + n[0] * (front + 8), site.center[1] + n[1] * (front + 8)],
+  };
 }
 
 export function placeCityLandmarks(
@@ -286,7 +345,7 @@ export function placeCityLandmarks(
         if (distPointToSegmentSq(x, y, a[0], a[1], b[0], b[1]) <= reachSq) return true;
       }
     }
-    const railClearBase = ctx.railStationMode === 'central' ? 24 : 20;
+    const railClearBase = 20;
     for (let ri = 0; ri < ctx.deflectedRailCorridors.length; ri++) {
       const railPts = ctx.deflectedRailCorridors[ri]!;
       const reach = railClearBase + r * 0.65;
@@ -302,11 +361,9 @@ export function placeCityLandmarks(
         if (distPointToSegmentSq(x, y, a[0], a[1], b[0], b[1]) <= reachSq) return true;
       }
     }
-    if (ctx.transitHubs.railHubMeters) {
-      const rh = ctx.transitHubs.railHubMeters;
-      const hubExcl = (ctx.railStationMode === 'central' ? 115 : 52) + r * 0.55;
-      if ((x - rh[0]) ** 2 + (y - rh[1]) ** 2 <= hubExcl * hubExcl) return true;
-    }
+    // The station: its tracks, platforms, throats and goods yard.
+    // r is 0.72 × the landmark's size; its parts reach up to about 0.95 × size from the centre.
+    if (onStationFootprint(ctx.station, x, y, r * 1.35 + 4)) return true;
     return false;
   };
 
@@ -424,19 +481,14 @@ export function placeCityLandmarks(
     let pos: Pt | null = null;
     let angle = primaryAxisRad;
     let railMode: 'terminus' | 'through' | 'central' = 'terminus';
-    let railHeadhouseOffsetM = 0;
 
-    if (item.kind === 'rail-station' && streets.railAnchor) {
-      const { pos: rPos, angleRad: rAng, mode, sideNormal } = streets.railAnchor;
-      railMode = mode;
-      railHeadhouseOffsetM = mode === 'central' ? 24 + s * 0.36 : 10 + s * 0.34;
-      pos = [
-        rPos[0] + sideNormal[0] * railHeadhouseOffsetM,
-        rPos[1] + sideNormal[1] * railHeadhouseOffsetM,
-      ];
-      // Orient so local +Y aligns with +sideNormal and local -Y faces directly onto the railway tracks
-      const nyDot = -Math.sin(rAng) * sideNormal[0] + Math.cos(rAng) * sideNormal[1];
-      angle = nyDot >= 0 ? rAng : rAng + Math.PI;
+    const stationBuilding = item.kind === 'rail-station' ? railStationBuilding(ctx) : null;
+    if (stationBuilding) {
+      // The building stands on the town side behind the platforms, clear of everything the station
+      // occupies over its length.
+      railMode = stationBuilding.mode;
+      pos = stationBuilding.center;
+      angle = stationBuilding.angleRad;
     } else if (item.kind === 'skyport' && ctx.transitHubs.skyportHubMeters) {
       pos = [ctx.transitHubs.skyportHubMeters[0], ctx.transitHubs.skyportHubMeters[1]];
       angle = Math.atan2(pos[1] - center[1], pos[0] - center[0]);
@@ -550,27 +602,18 @@ export function placeCityLandmarks(
       }
     }
 
-    if (item.kind === 'rail-station' && railMode === 'central') {
-      // Reserve full Grand Central Station footprint (headhouse, wings, forecourt, and vaulted 5-track shed)
+    if (item.kind === 'rail-station') {
+      // Reserve the building (and the forecourt of a monumental station).
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);
       const nx = -uy;
       const ny = ux;
-      for (const along of [-s * 0.9, 0, s * 0.9]) {
-        occupancy.insert(pos[0] + ux * along, pos[1] + uy * along, s * 0.78);
-        occupancy.insert(
-          pos[0] + ux * along - nx * railHeadhouseOffsetM,
-          pos[1] + uy * along - ny * railHeadhouseOffsetM,
-          36,
-        );
+      const span = railMode === 'central' ? s * 1.1 : s * 0.6;
+      const rr = railMode === 'central' ? s * 0.5 : s * 0.4;
+      for (const along of [-span, 0, span]) {
+        occupancy.insert(pos[0] + ux * along, pos[1] + uy * along, rr);
       }
-      occupancy.insert(pos[0] + nx * (s * 0.45), pos[1] + ny * (s * 0.45), s * 0.75);
-    } else if (item.kind === 'rail-station') {
-      const ux = Math.cos(angle);
-      const uy = Math.sin(angle);
-      for (const along of [-s * 0.6, 0, s * 0.6]) {
-        occupancy.insert(pos[0] + ux * along, pos[1] + uy * along, s * 0.56);
-      }
+      if (railMode === 'central') occupancy.insert(pos[0] + nx * (s * 0.6), pos[1] + ny * (s * 0.6), s * 0.6);
     } else {
       occupancy.insert(pos[0], pos[1], radius);
     }
@@ -582,7 +625,6 @@ export function placeCityLandmarks(
       pos[1],
       angle,
       railMode,
-      railHeadhouseOffsetM,
     );
 
     let minX = Infinity;

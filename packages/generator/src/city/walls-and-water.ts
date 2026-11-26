@@ -21,6 +21,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
+import { onStationFootprint } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 import type { StreetNetworkResult } from './street-networks.js';
 
@@ -172,6 +173,7 @@ export function generateWallsAndWater(
     }
   }
   const isNearRoadOrRailCorridor = (x: number, y: number, clearanceM: number): boolean => {
+    if (onStationFootprint(ctx.station, x, y, clearanceM)) return true;
     for (let i = 0; i < majorSegs.length; i++) {
       const s = majorSegs[i]!;
       const effClear = clearanceM + s[8];

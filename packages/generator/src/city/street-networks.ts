@@ -12,6 +12,8 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
+import { railStationBuilding } from './landmarks.js';
+import { onStationFootprint, STATION_TRACK_DRAW_WIDTH_M } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 
 export interface RailStationAnchor {
@@ -99,14 +101,9 @@ export function generateStreetNetwork(
       }
     }
   }
-  const railHubPos = ctx.transitHubs.railHubMeters;
-  const stationBlockR = ctx.railStationMode === 'central' ? 76 : 38;
-  const stationBlockRSq = stationBlockR * stationBlockR;
-  const stationCoreCenter: Pt | null =
-    railHubPos && ctx.railStationMode === 'central'
-      ? [railHubPos[0] + ctx.railSideNormal[0] * 24, railHubPos[1] + ctx.railSideNormal[1] * 24]
-      : null;
-  const stationCoreRSq = 44 * 44;
+  // The station's own footprint (tracks, platforms, throats, goods yard) keeps every street off it:
+  // streets are cut against it once laid out (below).
+  const station = ctx.station;
   const teleportHubPos = ctx.transitHubs.teleportHubMeters;
   const skyportHubPos = ctx.transitHubs.skyportHubMeters;
   const teleportPrecinctRSq = 34 * 34;
@@ -119,11 +116,6 @@ export function generateStreetNetwork(
     allowStation: boolean,
   ): boolean => {
     if (tier === 'secondary' || tier === 'alley') {
-      if (railHubPos) {
-        const dx = x - railHubPos[0];
-        const dy = y - railHubPos[1];
-        if (dx * dx + dy * dy <= stationBlockRSq) return true;
-      }
       if (!allowStation && teleportHubPos) {
         const dx = x - teleportHubPos[0];
         const dy = y - teleportHubPos[1];
@@ -161,11 +153,6 @@ export function generateStreetNetwork(
       }
       return false;
     }
-    if (tier === 'arterial' && !allowStation && stationCoreCenter) {
-      const dx = x - stationCoreCenter[0];
-      const dy = y - stationCoreCenter[1];
-      if (dx * dx + dy * dy <= stationCoreRSq) return true;
-    }
     return false;
   };
 
@@ -186,8 +173,7 @@ export function generateStreetNetwork(
     const checkWater = checkDry && tier !== 'bridge' && tier !== 'canopy-walk' && tier !== 'subterranean';
     const checkRail =
       ((tier === 'secondary' || tier === 'alley') &&
-        (railBlockSegs.length > 0 || railHubPos !== null || teleportHubPos !== null || skyportHubPos !== null)) ||
-      (tier === 'arterial' && !allowStation && stationCoreCenter !== null);
+        (railBlockSegs.length > 0 || teleportHubPos !== null || skyportHubPos !== null));
     const allowBridge =
       checkWater &&
       ctx.localRiverRuns.length > 0 &&
@@ -359,18 +345,6 @@ export function generateStreetNetwork(
           sMinY <= railBMaxY + railCorridorHalfW
         ) {
           segNearRail = true;
-        }
-        if (!segNearRail && railHubPos) {
-          const stPad = tier === 'arterial' ? 48 : stationBlockR + 4;
-          const stRef = tier === 'arterial' && stationCoreCenter ? stationCoreCenter : railHubPos;
-          if (
-            sMaxX >= stRef[0] - stPad &&
-            sMinX <= stRef[0] + stPad &&
-            sMaxY >= stRef[1] - stPad &&
-            sMinY <= stRef[1] + stPad
-          ) {
-            segNearRail = true;
-          }
         }
         if (!segNearRail && !allowStation && (tier === 'secondary' || tier === 'alley')) {
           if (
@@ -1108,36 +1082,28 @@ export function generateStreetNetwork(
     );
   }
 
-  // 7. Distinct Rail Quarter siding tracks + Station Boulevard linking railHubMeters cleanly to Inner Ring
+  // 7. The station's tracks (laid out from its trains, station-layout.ts), its yard roads, and the
+  // station approach from the forecourt in front of the building to the inner ring.
   let railAnchor: RailStationAnchor | null = null;
-  if (ctx.transitHubs.railHubMeters) {
+  const yardRoadLines = new Set<{ tier: CityStreetTier; pts: Pt[]; widthM: number }>();
+  if (ctx.transitHubs.railHubMeters && station) {
     const anchorPos: Pt = [ctx.transitHubs.railHubMeters[0], ctx.transitHubs.railHubMeters[1]];
-    const railAng = ctx.railHubAngleRad;
     const isThrough = ctx.transitHubs.railIsThrough;
     const mode: 'terminus' | 'through' | 'central' =
       ctx.railStationMode === 'central' ? 'central' : isThrough ? 'through' : 'terminus';
-    const [snx, sny] = ctx.railSideNormal;
-    railAnchor = { pos: anchorPos, angleRad: railAng, isThrough, mode, sideNormal: [snx, sny] };
+    const sideNormal: Pt = [station.l[0] * station.townSide, station.l[1] * station.townSide];
+    railAnchor = { pos: anchorPos, angleRad: station.axisRad, isThrough, mode, sideNormal };
 
-    const ux = Math.cos(railAng);
-    const uy = Math.sin(railAng);
-    // Multi-line central hubs get a wide 5-track Grand Central yard; through stations get 2 sidings;
-    // terminus stations get sidings only along the arriving track.
-    const trackOffsets = mode === 'central' ? [-16, -8, 0, 8, 16] : [-5.5, 5.5];
-    const lenBack = mode === 'central' ? -140 : isThrough ? -95 : 0;
-    const lenFwd = mode === 'central' ? 140 : isThrough ? 95 : 110;
-    for (const off of trackOffsets) {
-      rawLines.push({
-        tier: 'rail-spur',
-        pts: [
-          [anchorPos[0] + snx * off + ux * lenBack, anchorPos[1] + sny * off + uy * lenBack],
-          [anchorPos[0] + snx * off + ux * lenFwd, anchorPos[1] + sny * off + uy * lenFwd],
-        ],
-        widthM: mode === 'central' ? 4.8 : 4.5,
-      });
+    for (const t of station.tracks) {
+      rawLines.push({ tier: 'rail-spur', pts: t.pts, widthM: STATION_TRACK_DRAW_WIDTH_M });
     }
-    const forecourtDist = mode === 'central' ? 46 : 22;
-    const forecourt: Pt = [anchorPos[0] + snx * forecourtDist, anchorPos[1] + sny * forecourtDist];
+    for (const r of station.yardRoads) {
+      const line = { tier: 'secondary' as CityStreetTier, pts: r, widthM: 6 };
+      rawLines.push(line);
+      yardRoadLines.add(line);
+    }
+    // Forecourt: in front of the station building (landmarks.ts places the building on the same site).
+    const forecourt = railStationBuilding(ctx)!.forecourt;
     connectHubToInnerRing(
       forecourt,
       'arterial',
@@ -1165,6 +1131,78 @@ export function generateStreetNetwork(
     if (!uniqueGates.some((u) => Math.hypot(u.pos[0] - g.pos[0], u.pos[1] - g.pos[1]) < 40)) {
       uniqueGates.push(g);
     }
+  }
+
+  // No street on the station: cut every street where it would touch the station's footprint (the
+  // pass above samples coarsely, so a narrow throat could be stepped over).
+  if (station) {
+    const sb = station.bbox;
+    const out: typeof rawLines = [];
+    for (const item of rawLines) {
+      if (item.tier === 'rail-spur' || yardRoadLines.has(item)) {
+        out.push(item);
+        continue;
+      }
+      const pad = item.widthM * 0.5 + 1.5;
+      let near = false;
+      for (let i = 0; i + 1 < item.pts.length && !near; i++) {
+        const a = item.pts[i]!;
+        const b = item.pts[i + 1]!;
+        near =
+          Math.max(a[0], b[0]) >= sb[0] - pad &&
+          Math.min(a[0], b[0]) <= sb[2] + pad &&
+          Math.max(a[1], b[1]) >= sb[1] - pad &&
+          Math.min(a[1], b[1]) <= sb[3] + pad;
+      }
+      if (!near) {
+        out.push(item);
+        continue;
+      }
+      let run: Pt[] = [];
+      const flush = (): void => {
+        if (run.length >= 2 && polylineLength(run) >= 5) out.push({ tier: item.tier, pts: run, widthM: item.widthM });
+        run = [];
+      };
+      for (let i = 0; i < item.pts.length; i++) {
+        const b = item.pts[i]!;
+        if (i === 0) {
+          if (!onStationFootprint(station, b[0], b[1], pad)) run.push(b);
+          continue;
+        }
+        const a = item.pts[i - 1]!;
+        const segMinX = Math.min(a[0], b[0]);
+        const segMaxX = Math.max(a[0], b[0]);
+        const segMinY = Math.min(a[1], b[1]);
+        const segMaxY = Math.max(a[1], b[1]);
+        const touchesBox =
+          segMaxX >= sb[0] - pad && segMinX <= sb[2] + pad && segMaxY >= sb[1] - pad && segMinY <= sb[3] + pad;
+        if (!touchesBox) {
+          if (run.length === 0) run.push(a);
+          run.push(b);
+          continue;
+        }
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const steps = Math.max(1, Math.ceil(len / 1.5));
+        let prevOk = run.length > 0;
+        for (let k = 1; k <= steps; k++) {
+          const t = k / steps;
+          const p: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          const ok = !onStationFootprint(station, p[0], p[1], pad);
+          if (ok) {
+            if (!prevOk) run.push(p);
+            else if (k === steps) run.push(p);
+          } else if (prevOk) {
+            const q: Pt = [a[0] + (b[0] - a[0]) * ((k - 1) / steps), a[1] + (b[1] - a[1]) * ((k - 1) / steps)];
+            run.push(q);
+            flush();
+          }
+          prevOk = ok;
+        }
+      }
+      flush();
+    }
+    rawLines.length = 0;
+    rawLines.push(...out);
   }
 
   // Filter out tiny fragments & encode

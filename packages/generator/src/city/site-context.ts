@@ -24,6 +24,7 @@ import {
   ringBbox,
   type Pt,
 } from './geom-helpers.js';
+import { layoutStation, onStationFootprint, type StationApproach, type StationLayout } from './station-layout.js';
 
 interface MeterRingWithBbox {
   bbox: [number, number, number, number];
@@ -178,6 +179,8 @@ export interface CitySiteContext {
   railServiceCount: number;
   railHubAngleRad: number;
   railSideNormal: Pt;
+  /** The station laid out from the trains that use it (station-layout.ts), or null without rail. */
+  station: StationLayout | null;
   harborWaterfront: HarborWaterfront | null;
   transitHubs: CityTransitHubs;
   landBearings: number[];
@@ -1300,10 +1303,33 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     return Math.hypot(sx, sy) > 1e-4 ? Math.atan2(sy, sx) : angles[0]!;
   };
 
+  // The station's rail node: where its stretches of track end (the first rail route naming it, as
+  // tiles/src/city-tile.ts finds it). The overworld line is bent about it onto the hub, so the hub
+  // sits near it where it can.
+  let railNode: Pt | null = null;
+  for (const route of state.routes) {
+    if (route.medium !== 'rail') continue;
+    const c = route.coordinates;
+    if (c.length < 4) continue;
+    let lon: number | null = null;
+    let lat: number | null = null;
+    if (route.fromSettlementId === settlement.id) {
+      lon = c[0]!;
+      lat = c[1]!;
+    } else if (route.toSettlementId === settlement.id) {
+      lon = c[c.length - 2]!;
+      lat = c[c.length - 1]!;
+    }
+    if (lon === null || lat === null) continue;
+    railNode = [(lon - settlement.lon) * mPerDegLon, (lat - settlement.lat) * mPerDegLat];
+    break;
+  }
+
   let railHubMeters: Pt | null = null;
   let railHubAngleRad = railCorridors[0]?.tangentAngleRad ?? railBearings[0] ?? primaryAxisRad + Math.PI * 0.25;
   let railSideNormal: Pt = [-Math.sin(railHubAngleRad), Math.cos(railHubAngleRad)];
   let railDeflectRadiusM = 0;
+  let stationLayout: StationLayout | null = null;
   const hasRailHub = railStationMode !== 'none';
   const railIsThrough = railStationMode === 'through' || railStationMode === 'central';
   const isCentralStation = railStationMode === 'central';
@@ -1348,7 +1374,24 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       const dryClearPrimary = isCentralStation ? 36 : 24;
       let bestCand: Pt | null = null;
       let bestScore = -Infinity;
-      for (const dryClear of isCentralStation ? [dryClearPrimary, 24] : [dryClearPrimary]) {
+      if (railNode) {
+        // Nearest dry spot to the rail node, across or along the axis, off the town's centre.
+        const minFromCenter = Math.min(baseRadiusM * 0.3, 220);
+        let bestD = Infinity;
+        for (const across of [0, 30, -30, 60, -60, 100, -100, 150, -150, 220, -220, 300, -300, 420, -420]) {
+          for (const along of [0, 60, -60, 120, -120]) {
+            const px = railNode[0] + nx * across + ux * along;
+            const py = railNode[1] + ny * across + uy * along;
+            const dd = Math.hypot(across, along);
+            if (dd >= bestD) continue;
+            if (Math.hypot(px - center[0], py - center[1]) < minFromCenter) continue;
+            if (!isDry(px, py, dryClearPrimary) || !isInsideDry(px, py)) continue;
+            bestD = dd;
+            bestCand = [px, py];
+          }
+        }
+      }
+      for (const dryClear of bestCand ? [] : isCentralStation ? [dryClearPrimary, 24] : [dryClearPrimary]) {
         for (const mult of [1.0, 0.78, 1.22, 0.56]) {
           for (const side of [1, -1]) {
             for (const along of [0, 75, -75]) {
@@ -1388,6 +1431,8 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       let bestPt: Pt | null = null;
       let bestScore = Infinity;
       let bestAng = railBearings[0] ?? primaryAxisRad + Math.PI * 0.25;
+      // The track's own direction where the station sits (the terminus axis runs along the line).
+      let bestTangent: number | null = null;
       if (corridor && corridor.pts.length >= 2) {
         const pts = corridor.pts;
         for (let i = 0; i < pts.length - 1; i++) {
@@ -1402,11 +1447,13 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
             if (!isDry(px, py, 18) || !isInsideDry(px, py)) continue;
             const dC = Math.hypot(px - center[0], py - center[1]);
             if (dC < Math.min(85, baseRadiusM * 0.20) || dC > baseRadiusM * 0.78) continue;
-            const sc = Math.abs(dC - termD);
+            // Buffers near the rail node where the line ends, else at the usual distance out.
+            const sc = railNode ? Math.abs(Math.hypot(px - railNode[0], py - railNode[1]) - 45) : Math.abs(dC - termD);
             if (sc < bestScore) {
               bestScore = sc;
               bestPt = [px, py];
               bestAng = Math.atan2(py - center[1], px - center[0]);
+              bestTangent = Math.atan2(b[1] - a[1], b[0] - a[0]);
             }
           }
         }
@@ -1428,7 +1475,12 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
         center[0] + Math.cos(bestAng) * Math.min(termD, baseRadiusM * 0.42),
         center[1] + Math.sin(bestAng) * Math.min(termD, baseRadiusM * 0.42),
       ];
-      railHubAngleRad = bestAng;
+      // Axis along the line, pointing from where the line comes in (the a end, the throat) towards
+      // the buffer stops.
+      const inBearing = railBearings[0] ?? bestAng;
+      let axis = bestTangent ?? inBearing + Math.PI;
+      if (Math.cos(axis - inBearing) > 0) axis += Math.PI;
+      railHubAngleRad = Math.atan2(Math.sin(axis), Math.cos(axis));
     }
 
     // Orient station headhouse side normal toward the city center (flip if water blocks that side)
@@ -1447,6 +1499,44 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       sny = -sny;
     }
     railSideNormal = [snx, sny];
+    const approaches: StationApproach[] = [];
+    for (const corr of railCorridors) {
+      for (const a of corr.entryAngles) approaches.push({ routeId: corr.routeId, bearingRad: a });
+    }
+    const layoutAt = (hub: Pt): StationLayout => layoutStation({
+      settlement,
+      railServices: state.railServices ?? [],
+      approaches,
+      hub,
+      axisRad: railHubAngleRad,
+      townNormal: railSideNormal,
+      terminus: !railIsThrough,
+      goodsTarget: harborWaterfront ? harborWaterfront.anchorPoint : null,
+      isWet: (x, y, m) => {
+        if (isInWater(x, y, m)) return true;
+        // Keep the yard off the regional roads coming into town.
+        for (const road of incomingRoads) {
+          const reach = road.widthM * 0.5 + m + 4;
+          for (let i = 0; i < road.pts.length - 1; i++) {
+            const a = road.pts[i]!;
+            const b = road.pts[i + 1]!;
+            if (distPointToSegmentSq(x, y, a[0], a[1], b[0], b[1]) < reach * reach) return true;
+          }
+        }
+        return false;
+      },
+    });
+    // Keep the station (throats and yard too) off the town's central plaza: move it away from the
+    // town in 25 m steps until it clears.
+    const plazaKeepR = Math.max(16, Math.min(84, baseRadiusM * 0.16)) * 1.3 + 20;
+    stationLayout = layoutAt(railHubMeters);
+    for (let k = 1; k <= 12; k++) {
+      if (!onStationFootprint(stationLayout, center[0], center[1], plazaKeepR)) break;
+      const moved: Pt = [railHubMeters[0] - snx * 25 * k, railHubMeters[1] - sny * 25 * k];
+      if (!isDry(moved[0], moved[1], 10)) continue;
+      stationLayout = layoutAt(moved);
+    }
+    railHubMeters = stationLayout.hub;
     railDeflectRadiusM = Math.min(
       9_200,
       Math.max(baseRadiusM * 1.25, Math.hypot(railHubMeters[0], railHubMeters[1]) * 2.45),
@@ -1520,8 +1610,113 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     }
     return sub;
   };
+  // Where the station has a throat the drawn line (tiles/src/city-tile.ts) is bent about the rail node
+  // onto the hub, then swung onto the station axis out to each throat end (and a 60 m lead), curving
+  // back to its own heading over max(320 m, 1.5 × the longer throat end), and left out between the
+  // throat ends where the station's own tracks are drawn. Mirrored here so clearances follow it.
+  const throatEnds = stationLayout?.throatEndsM ?? { a: 0, b: 0 };
+  const stationThroat =
+    stationLayout && railNode && railHubMeters && railDeflectRadiusM > 0 && (throatEnds.a > 0 || throatEnds.b > 0)
+      ? (() => {
+          const sx = railHubMeters[0] - railNode[0];
+          const sy = railHubMeters[1] - railNode[1];
+          const axisToA = stationLayout.axisRad + Math.PI;
+          const lead = 60;
+          const bend = Math.max(320, 1.5 * Math.max(throatEnds.a, throatEnds.b));
+          return {
+            cx: railNode[0],
+            cy: railNode[1],
+            sx,
+            sy,
+            bellR: Math.max(railDeflectRadiusM, 2.5 * Math.hypot(sx, sy)),
+            hx: railHubMeters[0],
+            hy: railHubMeters[1],
+            ux: Math.cos(axisToA),
+            uy: Math.sin(axisToA),
+            la: throatEnds.a,
+            lb: throatEnds.b,
+            lead,
+            bend,
+            reach: Math.max(throatEnds.a, throatEnds.b) + lead + bend,
+          };
+        })()
+      : null;
+  const throatSide = (dx: number, dy: number): 1 | -1 => {
+    const st = stationThroat!;
+    if (st.la > 0 && st.lb > 0) return dx * st.ux + dy * st.uy >= 0 ? 1 : -1;
+    return st.la > 0 ? 1 : -1;
+  };
+  const ontoAxis = (x: number, y: number): Pt => {
+    const st = stationThroat!;
+    const dx = x - st.hx;
+    const dy = y - st.hy;
+    const r = Math.hypot(dx, dy);
+    if (r >= st.reach || r === 0) return [x, y];
+    const side = throatSide(dx, dy);
+    const ex = st.ux * side;
+    const ey = st.uy * side;
+    const inner = (side > 0 ? st.la : st.lb) + st.lead;
+    if (r <= inner) return [st.hx + ex * r, st.hy + ey * r];
+    if (r >= inner + st.bend) return [x, y];
+    const g = 0.5 * (1 + Math.cos((Math.PI * (r - inner)) / st.bend));
+    const phi = Math.atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1 - g);
+    const c = Math.cos(phi);
+    const sn = Math.sin(phi);
+    return [st.hx + r * (c * ex - sn * ey), st.hy + r * (c * ey + sn * ex)];
+  };
+  const insideThroat = (p: Pt): boolean => {
+    const st = stationThroat!;
+    const dx = p[0] - st.hx;
+    const dy = p[1] - st.hy;
+    const len = throatSide(dx, dy) > 0 ? st.la : st.lb;
+    return dx * dx + dy * dy < len * len;
+  };
+  const deflectThroughThroat = (rawPts: ReadonlyArray<Pt>): Pt[][] => {
+    const st = stationThroat!;
+    // Finely only where the city is (as the old bend did); far segments keep their ends.
+    const step = 24;
+    const keep = baseRadiusM * 1.25;
+    const sub: Pt[] = [[rawPts[0]![0], rawPts[0]![1]]];
+    for (let i = 0; i < rawPts.length - 1; i++) {
+      const a = rawPts[i]!;
+      const b = rawPts[i + 1]!;
+      if (
+        Math.max(a[0], b[0]) < -keep ||
+        Math.min(a[0], b[0]) > keep ||
+        Math.max(a[1], b[1]) < -keep ||
+        Math.min(a[1], b[1]) > keep
+      ) {
+        sub.push([b[0], b[1]]);
+        continue;
+      }
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const n = Math.max(1, Math.min(48, Math.ceil(len / step)));
+      for (let k = 1; k <= n; k++) sub.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    }
+    const out: Pt[][] = [];
+    let cur: Pt[] = [];
+    for (const p of sub) {
+      const r = Math.hypot(p[0] - st.cx, p[1] - st.cy);
+      let x = p[0];
+      let y = p[1];
+      if (r < st.bellR) {
+        const w = 0.5 * (1 + Math.cos((Math.PI * r) / st.bellR));
+        x += w * st.sx;
+        y += w * st.sy;
+      }
+      const q = ontoAxis(x, y);
+      if (insideThroat(q)) {
+        if (cur.length >= 2) out.push(cur);
+        cur = [];
+      } else cur.push(q);
+    }
+    if (cur.length >= 2) out.push(cur);
+    return out;
+  };
   for (const corr of railCorridors) {
-    if (corr.pts.length >= 2) deflectedRailCorridors.push(deflectLocalRailPolyline(corr.pts));
+    if (corr.pts.length < 2) continue;
+    if (stationThroat) deflectedRailCorridors.push(...deflectThroughThroat(corr.pts));
+    else deflectedRailCorridors.push(deflectLocalRailPolyline(corr.pts));
   }
 
   const isClearOfMajorCorridors = (px: number, py: number, roadClearM: number): boolean => {
@@ -1572,6 +1767,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
         if (!isDry(px, py, marginM) || !isInsideDry(px, py)) continue;
         if (usedHubPositions.some((u) => Math.hypot(u[0] - px, u[1] - py) < minClearanceM)) continue;
         if (!isClearOfMajorCorridors(px, py, 88)) continue;
+        if (onStationFootprint(stationLayout, px, py, 60)) continue;
         return [px, py];
       }
     }
@@ -1648,9 +1844,9 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     railHubMeters,
     railIsThrough,
     railDeflectRadiusM,
-    // Placeholder until the station layout lands: the axis as planned, no throat.
-    railAxisRad: railHubAngleRad,
-    railThroatEndsM: { a: 0, b: 0 },
+    // tiles/src/city-tile.ts: +axis points to the a end (the layout's own u points a→b).
+    railAxisRad: stationLayout ? Math.atan2(-stationLayout.u[1], -stationLayout.u[0]) : 0,
+    railThroatEndsM: stationLayout ? { ...stationLayout.throatEndsM } : { a: 0, b: 0 },
     harborHubMeters,
     harborDeflectRadiusM,
     skyportHubMeters,
@@ -1685,6 +1881,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     railServiceCount,
     railHubAngleRad,
     railSideNormal,
+    station: stationLayout,
     harborWaterfront,
     transitHubs,
     landBearings,

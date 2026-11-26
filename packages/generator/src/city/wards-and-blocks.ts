@@ -18,6 +18,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
+import { onStationFootprint } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 
 export interface WardPartitionResult {
@@ -309,7 +310,7 @@ export function partitionCityWards(
   // Eminent-domain railway right-of-way greenway & trackside vegetation along deflected rail corridors
   if (ctx.deflectedRailCorridors.length > 0 && ctx.style !== 'subterranean-hold') {
     const primaryWardId = sourceWards[0]?.id ?? 'ward-0';
-    const halfW = ctx.railStationMode === 'central' ? 27 : 21;
+    const halfW = 21;
     const biomeStr = String(ctx.biome);
     const lushVegetation =
       !biomeStr.includes('desert') &&
@@ -318,8 +319,6 @@ export function partitionCityWards(
       !biomeStr.includes('glacier') &&
       !biomeStr.includes('barren') &&
       !biomeStr.includes('snow');
-    const railHub = ctx.transitHubs.railHubMeters;
-    const stationClearR = ctx.railStationMode === 'central' ? 98 : 52;
     let railTreeCount = 0;
     const maxRailTrees = 40;
 
@@ -389,9 +388,7 @@ export function partitionCityWards(
           while (posAlong <= segLen && railTreeCount < maxRailTrees) {
             const mx = a[0] + ux * posAlong;
             const my = a[1] + uy * posAlong;
-            const nearStation =
-              railHub !== null &&
-              Math.hypot(mx - railHub[0], my - railHub[1]) < stationClearR;
+            const nearStation = onStationFootprint(ctx.station, mx, my, halfW + 16);
             if (!nearStation) {
               const side = sideStep++ % 2 === 0 ? 1 : -1;
               const edgeOff = halfW - 6.5 + rng.range(-2.5, 2.5);
@@ -421,7 +418,11 @@ export function partitionCityWards(
       let currentRun: Pt[] = [];
       for (let i = 0; i < corrPts.length; i++) {
         const p = corrPts[i]!;
-        const insideDry = pointInPoly(p[0], p[1], basePoly) && ctx.isDry(p[0], p[1], 6);
+        // The embankment greenway stops where the station (platforms, throats, yard) begins.
+        const insideDry =
+          pointInPoly(p[0], p[1], basePoly) &&
+          ctx.isDry(p[0], p[1], 6) &&
+          !onStationFootprint(ctx.station, p[0], p[1], halfW + 6);
         if (insideDry) {
           if (currentRun.length > 0) {
             const prev = currentRun[currentRun.length - 1]!;
@@ -439,6 +440,23 @@ export function partitionCityWards(
         }
       }
       if (currentRun.length > 0) pushRibbon(currentRun);
+    }
+  }
+
+  // Station platforms, the terminus concourse, loading banks and cattle docks (station-layout.ts).
+  if (ctx.station) {
+    const wardId = sourceWards[0]?.id ?? 'ward-0';
+    for (const p of ctx.station.platforms) {
+      const ring = ensureClosedUniqueRing(p.ring, 2);
+      if (!ring) continue;
+      groundAreas.push({
+        id: groundId++,
+        kind: 'platform',
+        wardId,
+        ring: encodeMeterRing(ring),
+        tone: p.kind === 'side' || p.kind === 'island' ? 0 : p.kind === 'concourse' ? 1 : 2,
+        minZoom: 11,
+      });
     }
   }
 
