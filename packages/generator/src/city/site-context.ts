@@ -1041,8 +1041,9 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     if (!matched) distinctRailBranches.push(b);
   }
   const railBranchCount = distinctRailBranches.length;
+  // Passenger lines calling here (goods services run over the same track).
   const railServiceCount = (state.railServices ?? []).filter((sv) =>
-    sv.stationIds.includes(settlement.id),
+    sv.kind !== 'goods' && sv.stationIds.includes(settlement.id),
   ).length;
 
   let hasThroughAnglePair = false;

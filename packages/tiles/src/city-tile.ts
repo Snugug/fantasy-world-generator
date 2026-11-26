@@ -943,7 +943,7 @@ function railStationsOf(state: WorldState): { rails: Map<number, number[]>; serv
     const rails = new Map<number, number[]>();
     for (const r of state.routes) if (r.medium === 'rail') rails.set(r.id, [r.fromSettlementId, r.toSettlementId]);
     const services = new Map<number, number[]>();
-    for (const sv of state.railServices ?? []) services.set(sv.id, sv.stationIds);
+    for (const sv of state.railServices ?? []) if (sv.kind !== 'goods') services.set(sv.id, sv.stationIds);
     entry = { rails, services };
     railStationsByState.set(state, entry);
   }
