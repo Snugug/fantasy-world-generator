@@ -1103,7 +1103,7 @@ export function generateStreetNetwork(
       yardRoadLines.add(line);
     }
     // Forecourt: in front of the station building (landmarks.ts places the building on the same site).
-    const forecourt = railStationBuilding(ctx)!.forecourt;
+    const forecourt = railStationBuilding(ctx)?.forecourt ?? anchorPos;
     connectHubToInnerRing(
       forecourt,
       'arterial',
@@ -1167,7 +1167,7 @@ export function generateStreetNetwork(
       for (let i = 0; i < item.pts.length; i++) {
         const b = item.pts[i]!;
         if (i === 0) {
-          if (!onStationFootprint(station, b[0], b[1], pad)) run.push(b);
+          if (!onStationFootprint(station, b[0], b[1], pad, true)) run.push(b);
           continue;
         }
         const a = item.pts[i - 1]!;
@@ -1192,7 +1192,7 @@ export function generateStreetNetwork(
         for (let k = 1; k <= steps; k++) {
           const t = k / steps;
           const p: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-          const ok = !onStationFootprint(station, p[0], p[1], pad);
+          const ok = !onStationFootprint(station, p[0], p[1], pad, true);
           if (ok) {
             if (!prevOk) run.push(p);
             else if (k === steps) run.push(p);

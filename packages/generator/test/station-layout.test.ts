@@ -208,8 +208,9 @@ describe('stations laid out from their trains', () => {
       if (s.st.terminus) expect(b, s.name).toBe(0);
       else expect(b, s.name).toBeGreaterThan(0);
       const ends: P[] = [];
-      for (const t of s.st.tracks) {
-        if (t.role === 'goods-branch') continue;
+      for (const [ti, t] of s.st.tracks.entries()) {
+        // A freight branch and its depot run out beyond the throats, into the town.
+        if (s.st.freightTracks.includes(ti)) continue;
         for (const p of t.pts as P[]) {
           const al = alongToA(s, p);
           if (al > a + 0.01) bad.push(`${s.name}: ${t.role} beyond throat a`);
@@ -236,8 +237,8 @@ describe('stations laid out from their trains', () => {
       const tracks = s.st.tracks.map((t) => t.pts as P[]);
       // No segment of a station or yard track runs at more than 1 in N to the axis.
       s.st.tracks.forEach((t, i) => {
-        if (t.role === 'goods-branch') return;
-        if (s.st.plan.goods.kind === 'separate' && t.role === 'siding') return;
+        // A freight branch and its depot lie along the branch, not along the station's axis.
+        if (s.st.freightTracks.includes(i)) return;
         const pts = tracks[i]!;
         for (let k = 0; k + 1 < pts.length; k++) {
           const dl = Math.abs(alongToA(s, pts[k + 1]!) - alongToA(s, pts[k]!));
@@ -284,7 +285,7 @@ describe('stations laid out from their trains', () => {
     const bad: string[] = [];
     let yards = 0;
     for (const s of stations) {
-      if (s.st.plan.goods.kind !== 'yard') continue;
+      if (s.st.goodsLayout !== 'yard') continue;
       yards++;
       const main = s.st.tracks.filter((t) => MAIN_ROLES.has(t.role)).map((t) => t.pts as P[]);
       const leads = s.st.tracks.filter((t) => t.role === 'goods-lead');
@@ -333,8 +334,11 @@ describe('stations laid out from their trains', () => {
       }
       // Track segments in 16 m cells (any reach used below is under 8 m).
       const cell = 16;
-      const grid = new Map<string, Array<[P, P]>>();
-      for (const t of tracks) {
+      // Streets cross a freight branch at level crossings or run along it (owner 2026-11-25; L,
+      // Weymouth harbour tramway), so its own line is left out of the street check.
+      const grid = new Map<string, Array<[P, P, boolean]>>();
+      for (const [ti, t] of tracks.entries()) {
+        const branch = s.st.tracks[ti]!.role === 'goods-branch';
         for (let i = 0; i + 1 < t.length; i++) {
           const a = t[i]!;
           const b = t[i + 1]!;
@@ -343,15 +347,16 @@ describe('stations laid out from their trains', () => {
               const k = `${gx},${gy}`;
               let l = grid.get(k);
               if (!l) grid.set(k, (l = []));
-              l.push([a, b]);
+              l.push([a, b, branch]);
             }
           }
         }
       }
-      const onStation = (p: P, r: number): boolean => {
+      const onStation = (p: P, r: number, street = false): boolean => {
         const m = r + 4;
         if (p[0] < x0 - m || p[0] > x1 + m || p[1] < y0 - m || p[1] > y1 + m) return false;
-        for (const [a, b] of grid.get(`${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`) ?? []) {
+        for (const [a, b, branch] of grid.get(`${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`) ?? []) {
+          if (street && branch) continue;
           if (distToSeg(p, a, b) < TRACK_HALF_WIDTH_M - 0.6 + r) return true;
         }
         for (const ring of pfs) if (pointInRing(p, ring)) return true;
@@ -381,7 +386,7 @@ describe('stations laid out from their trains', () => {
           if (Math.max(a[0], b[0]) < x0 - m || Math.min(a[0], b[0]) > x1 + m) continue;
           if (Math.max(a[1], b[1]) < y0 - m || Math.min(a[1], b[1]) > y1 + m) continue;
           for (const p of densify([a, b], 1)) {
-            if (onStation(p, stt.widthMeters / 2)) bad.push(`${s.name}: ${stt.tier} street on the station`);
+            if (onStation(p, stt.widthMeters / 2, true)) bad.push(`${s.name}: ${stt.tier} street on the station`);
           }
         }
       }
