@@ -1,3 +1,4 @@
+import type { RailServiceKind } from './rail-stations.js';
 import {
   degToRad,
   EARTH_RADIUS_METERS,
@@ -377,6 +378,10 @@ export interface RailService {
   id: number;
   stationIds: number[];
   routeIds: number[];
+  /** Passengers or goods; both run over the same track (rail-stations.ts). */
+  kind: RailServiceKind;
+  /** Trains a day in each direction, the same both ways (Victorian all-day service, no rush hour). */
+  trainsPerDay: number;
 }
 
 export const GENERATOR_VERSION = '0.1.0';

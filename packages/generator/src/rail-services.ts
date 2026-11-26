@@ -734,7 +734,8 @@ export function deriveRailServices(
     if (new Set(l.stations).size < SERVICE_LENGTH_RULES.minStations && l.stations.every((v) => servedByLong.has(v))) services.splice(i, 1);
   }
 
-  return services.map((l, id) => ({ id, stationIds: l.stations, routeIds: l.stretches.map((s) => stretches[s]!.route.id) }));
+  // Service kind and trains a day are set by the service-level calculation (placeholder until it lands).
+  return services.map((l, id) => ({ id, stationIds: l.stations, routeIds: l.stretches.map((s) => stretches[s]!.route.id), kind: 'passenger' as const, trainsPerDay: 0 }));
 }
 
 /** Unit direction (east, north) in which the drawn track leaves the station at (lon, lat), `km` out. */

@@ -1648,6 +1648,9 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     railHubMeters,
     railIsThrough,
     railDeflectRadiusM,
+    // Placeholder until the station layout lands: the axis as planned, no throat.
+    railAxisRad: railHubAngleRad,
+    railThroatEndsM: { a: 0, b: 0 },
     harborHubMeters,
     harborDeflectRadiusM,
     skyportHubMeters,

@@ -746,8 +746,8 @@ describe('street-level city synthesis', () => {
       ],
       railServices: [
         // An east-west service through the city and a northern one that ends there.
-        { id: 1, routeIds: [8101, 8102], stationIds: [999992, railCity.id, 999991] },
-        { id: 2, routeIds: [8103], stationIds: [railCity.id, 999993] },
+        { id: 1, routeIds: [8101, 8102], stationIds: [999992, railCity.id, 999991], kind: 'passenger', trainsPerDay: 9 },
+        { id: 2, routeIds: [8103], stationIds: [railCity.id, 999993], kind: 'passenger', trainsPerDay: 4 },
       ] satisfies RailService[],
     };
     const centralSettlement = centralState.settlements.find((s) => s.id === railCity.id)!;

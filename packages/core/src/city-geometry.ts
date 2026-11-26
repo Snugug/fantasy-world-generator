@@ -255,6 +255,14 @@ export interface CityTransitHubs {
   railIsThrough: boolean;
   /** Radius of smooth C1 rail deflection influence in local meters. */
   railDeflectRadiusM: number;
+  /**
+   * The station's track axis, radians in local metres (east = 0, counter-clockwise), and how far out
+   * along it from `railHubMeters` each throat ends, where the station's tracks have gathered back
+   * into the running line(s). The macro line is drawn onto the axis at those points so it runs into
+   * the station's tracks (rail-stations.ts). Zero lengths where there is no station.
+   */
+  railAxisRad: number;
+  railThroatEndsM: { a: number; b: number };
   /** Maritime / river harbor dock approach point in local meters, or null if no harbor. */
   harborHubMeters: [number, number] | null;
   /** Radius of smooth C1 sea-lane deflection influence in local meters. */
