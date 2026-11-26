@@ -29,7 +29,7 @@ import {
   type Pt,
 } from './geom-helpers.js';
 import type { CitySiteContext } from './site-context.js';
-import { onStationFootprint, stationBuildingSite } from './station-layout.js';
+import { onStationFootprint } from './station-layout.js';
 import type { CityStyleProfile } from './style-profiles.js';
 import type { StreetNetworkResult } from './street-networks.js';
 import type { WallsAndWaterResult } from './walls-and-water.js';
@@ -148,18 +148,10 @@ function buildLandmarkParts(
     pushPart(regularPoly(8, s * 0.28, angleRad, cx, cy), kind === 'skyport' ? 'tower' : 'dome', 4, 3);
   } else if (kind === 'rail-station') {
     // Local +y faces the town, local −y the platforms (placed from the laid-out station).
-    if (railMode === 'central') {
-      // Monumental station: forecourt, concourse headhouse, flanking pavilions and a clock dome.
-      const plazaOff = rotateTranslate([[0, s * 0.44]], angleRad, cx, cy)[0]!;
-      pushPart(rectPoly(s * 2.65, s * 0.82, angleRad, plazaOff[0], plazaOff[1]), 'precinct', 1, 0);
-      pushPart(rectPoly(s * 2.35, s * 0.72, angleRad, cx, cy), 'main', 3, 1);
-      const leftWing = rotateTranslate([[-s * 1.02, s * 0.06]], angleRad, cx, cy)[0]!;
-      const rightWing = rotateTranslate([[s * 1.02, s * 0.06]], angleRad, cx, cy)[0]!;
-      pushPart(rectPoly(s * 0.48, s * 0.88, angleRad, leftWing[0], leftWing[1]), 'wing', 3, 2);
-      pushPart(rectPoly(s * 0.48, s * 0.88, angleRad, rightWing[0], rightWing[1]), 'wing', 3, 2);
-      pushPart(regularPoly(12, s * 0.32, angleRad, cx, cy), 'dome', 4, 3);
+    if (ctx.station?.building) {
+      stationBuildingParts(ctx, (pts, role, h, tone) => pushPart(pts, role, h, tone));
     } else {
-      // Single-storey or two-storey station house.
+      // No dry site for the building beside this station: a station house at the given point.
       pushPart(rectPoly(s * 1.65, s * 0.62, angleRad, cx, cy), 'main', 3, 1);
     }
     // Platform canopies over the middle of the platforms (all of them at a monumental station, the
@@ -250,32 +242,40 @@ export function railStationBuilding(ctx: CitySiteContext): {
   if (!station) return null;
   const mode: 'terminus' | 'through' | 'central' =
     ctx.railStationMode === 'central' ? 'central' : ctx.transitHubs.railIsThrough ? 'through' : 'terminus';
-  const inst = ctx.settlement.institutions.find((i) => i.kind === 'rail-station');
+  const b = station.building;
+  if (!b) return null;
+  // The building's size and site come from the station plan (station-layout.ts, core rule 12); the
+  // town's size is only a style cue (stationBuildingParts).
   const scale: InstitutionScale =
-    mode === 'central'
-      ? ctx.scaleBand === 'village'
-        ? 'standard'
-        : ctx.scaleBand === 'town'
-          ? 'major'
-          : 'monumental'
-      : inst
-        ? inst.scale
-        : ctx.scaleBand === 'village'
-          ? 'minor'
-          : 'major';
-  const sz = scaleSizeMeters(scale, ctx.styleSpec.tileAnchor.footprintScaleMultiplier);
-  const lengthM = mode === 'central' ? sz * 2.6 : sz * 1.65;
-  const backHalf = mode === 'central' ? sz * 0.38 : sz * 0.31;
-  const front = mode === 'central' ? sz * 0.86 : sz * 0.31;
-  const site = stationBuildingSite(station, lengthM, backHalf, 3);
-  const n: Pt = [station.l[0] * station.townSide, station.l[1] * station.townSide];
-  return {
-    center: site.center,
-    angleRad: site.angleRad,
-    scale,
-    mode,
-    forecourt: [site.center[0] + n[0] * (front + 8), site.center[1] + n[1] * (front + 8)],
-  };
+    ctx.scaleBand === 'village' ? 'minor' : ctx.scaleBand === 'town' ? 'standard' : ctx.scaleBand === 'city' ? 'major' : 'monumental';
+  return { center: b.center, angleRad: b.angleRad, scale, mode, forecourt: b.approach };
+}
+
+/**
+ * The station building's parts inside the building and forecourt rectangles the plan gives (core
+ * rule 12): a forecourt (precinct) in front, the station house, and by the town's size only a style
+ * cue within the same footprint: a village or town house plain, a city's with end pavilions, a
+ * metropolis's with a clock tower too.
+ */
+function stationBuildingParts(ctx: CitySiteContext, push: (pts: Pt[], role: CityLandmarkPart['role'], h: 1 | 2 | 3 | 4, tone: number) => void): void {
+  const b = ctx.station?.building;
+  if (!b) return;
+  const { center, angleRad, lengthM, depthM, forecourtDepthM } = b;
+  const at = (x: number, y: number): Pt => rotateTranslate([[x, y]], angleRad, center[0], center[1])[0]!;
+  push(rectPoly(lengthM, forecourtDepthM, angleRad, ...at(0, depthM / 2 + forecourtDepthM / 2)), 'precinct', 1, 0);
+  const grand = ctx.scaleBand === 'city' || ctx.scaleBand === 'metropolis';
+  if (!grand) {
+    push(rectPoly(lengthM, depthM, angleRad, center[0], center[1]), 'main', ctx.scaleBand === 'village' ? 2 : 3, 1);
+    return;
+  }
+  const pav = Math.min(lengthM * 0.22, 10);
+  push(rectPoly(lengthM - 2 * pav, depthM * 0.85, angleRad, center[0], center[1]), 'main', 3, 1);
+  push(rectPoly(pav, depthM, angleRad, ...at(-(lengthM - pav) / 2, 0)), 'wing', 3, 2);
+  push(rectPoly(pav, depthM, angleRad, ...at((lengthM - pav) / 2, 0)), 'wing', 3, 2);
+  if (ctx.scaleBand === 'metropolis') {
+    const t = Math.min(depthM * 0.45, 6);
+    push(rectPoly(t, t, angleRad, ...at(0, depthM * 0.5 - t / 2)), 'tower', 4, 3);
+  }
 }
 
 export function placeCityLandmarks(
@@ -497,13 +497,23 @@ export function placeCityLandmarks(
       angle = primaryAxisRad;
     } else if ((item.kind === 'harbor' || item.kind === 'naval-yard') && ctx.harborWaterfront) {
       const wf = ctx.harborWaterfront;
-      const sideOffset = (i % 3 - 1) * Math.min(85, s * 1.4);
+      const step = Math.min(85, s * 1.4);
       const tx = -wf.waterNormal[1];
       const ty = wf.waterNormal[0];
-      pos = [
-        wf.anchorPoint[0] + tx * sideOffset - wf.waterNormal[0] * (s * 0.24),
-        wf.anchorPoint[1] + ty * sideOffset - wf.waterNormal[1] * (s * 0.24),
+      const at = (off: number): Pt => [
+        wf.anchorPoint[0] + tx * off - wf.waterNormal[0] * (s * 0.24),
+        wf.anchorPoint[1] + ty * off - wf.waterNormal[1] * (s * 0.24),
       ];
+      // Along the quays, off a goods depot or dock branch standing there.
+      const base = (i % 3 - 1) * step;
+      pos = at(base);
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const p = at(base + k * step);
+        if (!onStationFootprint(ctx.station, p[0], p[1], s * 0.9)) {
+          pos = p;
+          break;
+        }
+      }
       angle = wf.tangentAngleRad;
       // Double-check orientation so local +Y pier wing dot waterNormal > 0
       const wDir = rotateTranslate([[0, 1]], angle, 0, 0)[0]!;
@@ -602,18 +612,23 @@ export function placeCityLandmarks(
       }
     }
 
-    if (item.kind === 'rail-station') {
-      // Reserve the building (and the forecourt of a monumental station).
+    if (item.kind === 'rail-station' && ctx.station?.building) {
+      // Reserve the building and its forecourt (circles along each, half its depth across).
+      const b = ctx.station.building;
       const ux = Math.cos(angle);
       const uy = Math.sin(angle);
       const nx = -uy;
       const ny = ux;
-      const span = railMode === 'central' ? s * 1.1 : s * 0.6;
-      const rr = railMode === 'central' ? s * 0.5 : s * 0.4;
-      for (const along of [-span, 0, span]) {
-        occupancy.insert(pos[0] + ux * along, pos[1] + uy * along, rr);
+      for (const [off, depth] of [[0, b.depthM], [b.depthM / 2 + b.forecourtDepthM / 2, b.forecourtDepthM]] as const) {
+        const rr = depth / 2;
+        const n = Math.max(1, Math.ceil(b.lengthM / Math.max(rr, 1)));
+        for (let k = 0; k <= n; k++) {
+          const along = -b.lengthM / 2 + rr + ((b.lengthM - 2 * rr) * k) / n;
+          occupancy.insert(pos[0] + ux * along + nx * off, pos[1] + uy * along + ny * off, rr);
+        }
       }
-      if (railMode === 'central') occupancy.insert(pos[0] + nx * (s * 0.6), pos[1] + ny * (s * 0.6), s * 0.6);
+    } else if (item.kind === 'rail-station') {
+      occupancy.insert(pos[0], pos[1], s * 0.4);
     } else {
       occupancy.insert(pos[0], pos[1], radius);
     }

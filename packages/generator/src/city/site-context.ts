@@ -12,6 +12,7 @@ import {
   type Settlement,
   type SettlementScaleBand,
   type WorldState,
+  VICTORIAN_RAIL_PARAMS,
 } from '@fantasy-maps/core';
 import { getArchitecturalStyleSpec, type ArchitecturalStyleSpec } from '../architectural-styles.js';
 import { groundElevationAt } from '../terrain-ground.js';
@@ -24,7 +25,8 @@ import {
   ringBbox,
   type Pt,
 } from './geom-helpers.js';
-import { layoutStation, onStationFootprint, type StationApproach, type StationLayout } from './station-layout.js';
+import { footprintOutlineSamples, STATION_BANK_CLEARANCE_M, layoutStation, onStationFootprint, type StationApproach, type StationLayout } from './station-layout.js';
+import { railStretchCapacities } from '../rail-capacity.js';
 
 interface MeterRingWithBbox {
   bbox: [number, number, number, number];
@@ -1547,6 +1549,75 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     }
     const railRouteEnds = new Map<number, readonly [number, number]>();
     for (const r of state.routes) if (r.medium === 'rail') railRouteEnds.set(r.id, [r.fromSettlementId, r.toSettlementId]);
+    // Water within a margin: rivers by distance (plus the bank clearance), sea and lakes at the point
+    // (callers sample densely; the station's whole outline is checked once laid out, below) ...
+    const isSea = isInOceanOrLake;
+    const isWaterNear = (x: number, y: number, m: number): boolean =>
+      isInRiver(x, y, m + STATION_BANK_CLEARANCE_M) || isSea(x, y);
+    // ... or at four points round it too, for single points standing for an area.
+    const isWaterAround = (x: number, y: number, m: number): boolean =>
+      isWaterNear(x, y, m) || isSea(x + m, y) || isSea(x - m, y) || isSea(x, y + m) || isSea(x, y - m);
+    // Keep the station (throats, yard, building, branch) off the town's central plaza.
+    const plazaKeepR = Math.max(16, Math.min(84, baseRadiusM * 0.16)) * 1.3 + 20;
+    // Where a dock branch's depot may stand: back from the quays, beside the harbour building first
+    // (found only when a plan asks for a dock branch).
+    let quayTargets: Pt[] | null = null;
+    const depotTargetsAtQuays = (): Pt[] => {
+      if (quayTargets) return quayTargets;
+      const depotTargets: Pt[] = (quayTargets = []);
+      if (!harborWaterfront) return depotTargets;
+      const [ax, ay] = harborWaterfront.anchorPoint;
+      const [wnx, wny] = harborWaterfront.waterNormal;
+      for (const back of [50, 95]) {
+        for (const off of [130, -130, 230, -230, 0]) {
+          const px = ax - wnx * back - wny * off;
+          const py = ay - wny * back + wnx * off;
+          if (!isWaterAround(px, py, 12)) depotTargets.push([px, py]);
+        }
+      }
+      // Then along the rest of the quays (the shore the harbour faces): six points spread along it.
+      const arc = harborWaterfront.shoreArc;
+      for (let i = 0, step = Math.max(1, Math.floor(arc.length / 6)); i < arc.length; i += step) {
+        const px = arc[i]![0] - wnx * 60;
+        const py = arc[i]![1] - wny * 60;
+        if (!isWaterAround(px, py, 12)) depotTargets.push([px, py]);
+      }
+      return depotTargets;
+    };
+    // A port's quays may lie across a river from the station: then the depot stands on the station's
+    // own waterfront. Rays out from the station every 15°: on each, the first point within 120 m of the
+    // water reached over dry ground (no river crossed on the way), kept where that water is the sea or
+    // a lake, or a river bank within 300 m of the quays, and at least the dock distance from the
+    // station (nearer, it would be a yard beside it); nearest the quays first.
+    const nearBankDepots = (hub: Pt): Pt[] => {
+      if (!harborWaterfront) return [];
+      const [ax, ay] = harborWaterfront.anchorPoint;
+      const found: Array<[number, number, number]> = [];
+      for (let k = 0; k < 24; k++) {
+        const a = (k * Math.PI) / 12;
+        const cx = Math.cos(a);
+        const cy = Math.sin(a);
+        for (let dist = 200; dist <= 1800; dist += 100) {
+          const px = hub[0] + cx * dist;
+          const py = hub[1] + cy * dist;
+          if (isWaterNear(px, py, 12)) break;
+          let bySea = false;
+          for (let q = 0; q < 4 && !bySea; q++) {
+            const b = (q * Math.PI) / 2;
+            bySea = isSea(px + Math.cos(b) * 120, py + Math.sin(b) * 120);
+          }
+          const byRiver = !bySea && isInRiver(px, py, 120);
+          if (bySea || byRiver) {
+            const dq = Math.hypot(px - ax, py - ay);
+            if ((bySea || dq <= 300) && dist >= VICTORIAN_RAIL_PARAMS.dockBranchMinDistanceM) found.push([px, py, dq]);
+            break;
+          }
+        }
+      }
+      found.sort((p, q) => p[2] - q[2]);
+      return found.slice(0, 4).map(([x, y]) => [x, y] as Pt);
+    };
+    const capacities = railStretchCapacities(state);
     const layoutAt = (hub: Pt): StationLayout => layoutStation({
       settlement,
       railServices: state.railServices ?? [],
@@ -1557,6 +1628,9 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       townNormal: railSideNormal,
       terminus: !railIsThrough,
       goodsTarget: harborWaterfront ? harborWaterfront.anchorPoint : null,
+      depotTargets: () => [...depotTargetsAtQuays(), ...nearBankDepots(hub)],
+      // The commercial side: towards the town centre from the station.
+      commercialTarget: [hub[0] + (center[0] - hub[0]) * 0.6, hub[1] + (center[1] - hub[1]) * 0.6],
       isWet: (x, y, m) => {
         if (isInWater(x, y, m)) return true;
         // Keep the yard off the regional roads coming into town.
@@ -1570,25 +1644,82 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
         }
         return false;
       },
+      isWater: isWaterNear,
+      keepClear: (x, y, m) => Math.hypot(x - center[0], y - center[1]) < plazaKeepR + m,
+      stretchCapacity: (id) => capacities.get(id),
     });
-    // Keep the station (throats and yard too) off the town's central plaza: move it away from the
-    // town in 25 m steps until it clears.
-    const plazaKeepR = Math.max(16, Math.min(84, baseRadiusM * 0.16)) * 1.3 + 20;
-    // Moving the hub moves the whole layout, so the clear spot is found on the first layout (the
-    // centre moved the other way) and the station laid out again only there.
-    stationLayout = layoutAt(railHubMeters);
-    let moveK = 0;
-    for (let k = 1; k <= 12; k++) {
-      const shiftedCenterX = center[0] + snx * 25 * moveK;
-      const shiftedCenterY = center[1] + sny * 25 * moveK;
-      if (!onStationFootprint(stationLayout, shiftedCenterX, shiftedCenterY, plazaKeepR)) break;
-      const mx = railHubMeters[0] - snx * 25 * k;
-      const my = railHubMeters[1] - sny * 25 * k;
-      if (isDry(mx, my, 10)) moveK = k;
+    // Site the station on dry land (owner 2026-11-25: no station track, platform, yard, branch,
+    // building or forecourt in a river, lake or the sea; the line may bridge water on the open line
+    // beyond the throats, never inside them) and off the plaza. Moving the hub moves the layout
+    // rigidly, so positions are tested by moving the first layout's outline: along the line first
+    // (the overworld line is bent onto the axis there), then across it, nearest first. The station is
+    // laid out again at the first clear position and checked whole (a new hub can move the yard or
+    // the branch); a few such tries, then the original position is kept and the station reported.
+    const hub0: Pt = [railHubMeters[0], railHubMeters[1]];
+    const first = layoutAt(hub0);
+    const outline = footprintOutlineSamples(first.coreSegs, 8);
+    let lastWet = 0;
+    const wetAt = (ox: number, oy: number, pts: Float64Array): boolean => {
+      const n = pts.length >> 1;
+      if (n === 0) return false;
+      const k0 = lastWet < n ? lastWet : 0;
+      for (let k = 0; k < n; k++) {
+        const i = (k0 + k) % n;
+        const x = pts[i * 2]! + ox;
+        const y = pts[i * 2 + 1]! + oy;
+        if (isInRiver(x, y, STATION_BANK_CLEARANCE_M) || isSea(x, y)) {
+          lastWet = i;
+          return true;
+        }
+      }
+      return false;
+    };
+    const plazaHit = (lay: StationLayout, ox: number, oy: number): boolean =>
+      onStationFootprint(lay, center[0] - ox, center[1] - oy, plazaKeepR);
+    // The whole footprint on dry land and off the plaza (the first layout's core was just tested in place).
+    const fullyClear = (lay: StationLayout): boolean => {
+      if (lay.building === null || plazaHit(lay, 0, 0)) return false;
+      const core = lay === first ? new Set(lay.coreSegs) : null;
+      const segs = core ? lay.footprintSegs.filter((sg) => !core.has(sg)) : lay.footprintSegs;
+      return !wetAt(0, 0, footprintOutlineSamples(segs, 8));
+    };
+    const rux2 = Math.cos(railHubAngleRad);
+    const ruy2 = Math.sin(railHubAngleRad);
+    const offsets: Array<[number, number, number]> = [];
+    for (const along of [0, 30, -30, 60, -60, 100, -100, 150, -150, 220, -220, 300, -300, 400, -400, 520, -520, 680, -680, 850, -850]) {
+      for (const acrossM of [0, 20, -20, 45, -45, 80, -80, 130, -130]) {
+        offsets.push([along, acrossM, Math.hypot(along, acrossM * 1.5)]);
+      }
     }
-    if (moveK > 0) {
-      stationLayout = layoutAt([railHubMeters[0] - snx * 25 * moveK, railHubMeters[1] - sny * 25 * moveK]);
+    offsets.sort((p, q) => p[2] - q[2]);
+    stationLayout = null;
+    let tries = 0;
+    for (const [along, acrossM] of offsets) {
+      const ox = rux2 * along - ruy2 * acrossM;
+      const oy = ruy2 * along + rux2 * acrossM;
+      if (plazaHit(first, ox, oy) || wetAt(ox, oy, outline)) continue;
+      const lay = along === 0 && acrossM === 0 ? first : layoutAt([hub0[0] + ox, hub0[1] + oy]);
+      if (fullyClear(lay)) {
+        stationLayout = lay;
+        break;
+      }
+      if (++tries >= 6) break;
     }
+    if (stationLayout) {
+      stationLayout.onDryLand = true;
+    } else {
+      // Nothing clear within reach: keep the first layout, moved off the plaza if it can be.
+      stationLayout = first;
+      for (const [along, acrossM] of offsets) {
+        const ox = rux2 * along - ruy2 * acrossM;
+        const oy = ruy2 * along + rux2 * acrossM;
+        if (plazaHit(first, ox, oy)) continue;
+        if (along !== 0 || acrossM !== 0) stationLayout = layoutAt([hub0[0] + ox, hub0[1] + oy]);
+        break;
+      }
+      stationLayout.onDryLand = !wetAt(0, 0, footprintOutlineSamples(stationLayout.footprintSegs, 8));
+    }
+    stationLayout.movedM = Math.hypot(stationLayout.hub[0] - hub0[0], stationLayout.hub[1] - hub0[1]);
     railHubMeters = stationLayout.hub;
     railDeflectRadiusM = Math.min(
       9_200,

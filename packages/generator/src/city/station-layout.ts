@@ -39,11 +39,30 @@
  *   lead off the outermost station track to a neck with a headshunt beyond, sidings fanning back
  *   alongside, in pairs with a cart road between, a goods shed straddling a siding, a loading bank and
  *   a cattle dock (L, "freight shares the running lines but leaves them backwards"; village yard: goods
- *   shed, loading bank, cattle dock). A separate goods station (heavy goods) is a short freight branch
- *   off the station, entered the same way, to a depot towards the harbour or town (L).
+ *   shed, loading bank, cattle dock). The yard side is the first (far side, then town side; b end, then
+ *   a) whose whole yard is dry and off the regional roads.
+ * - A separate goods station (plan rule 9: more sidings than a yard holds, or a port's quays away from
+ *   the station) is a depot at the end of a freight branch (`planDepot`): a trailing lead off the
+ *   outermost station track, then either one curve and a straight to the depot, or a reversal (the
+ *   lead runs on to a reversing neck and the branch trails back from it, L: "a reversal from an
+ *   inner-city branch"); the depot's sidings fan back from its neck beside a headshunt, so wagons are
+ *   set back into them. The branch and depot keep to dry land, off the plaza and the station; streets
+ *   cross the branch at level crossings (or run along it, L: Weymouth harbour tramway) but are cut by
+ *   the depot. Where no such branch exists the goods go to a yard (`goodsFallback` says why).
+ * - Refuge loops (plan rule 11) beyond the throat at the end a direction leaves by, on that line's
+ *   outer side, each as long as the era's longest goods train (`goodsTrainLengthFor`), joined at both
+ *   ends by turnouts; the throat end moves out past them.
+ * - The station building (plan rule 12) and its forecourt stand behind the platforms, on the town side
+ *   where that is dry and clear (else the far side), along the platforms, clear of every track,
+ *   platform, yard, branch and of water.
+ * - Siting (site-context.ts) moves the hub along and across the line until the whole footprint is on
+ *   dry land, with `STATION_BANK_CLEARANCE_M` kept from river banks.
  */
 import {
+  goodsTrainLengthFor,
   planStation,
+  platformFaces,
+  stationBuildingSize,
   stationsAlongService,
   VICTORIAN_RAIL_PARAMS,
   NO_GOODS_TONNES_PER_DAY,
@@ -52,6 +71,7 @@ import {
   type Settlement,
   type StationCall,
   type StationPlan,
+  type StretchCapacity,
 } from '@fantasy-maps/core';
 import { SegmentClearanceGrid, type Pt } from './geom-helpers.js';
 
@@ -66,7 +86,8 @@ export type StationTrackRole =
   | 'goods-lead'
   | 'headshunt'
   | 'siding'
-  | 'goods-branch';
+  | 'goods-branch'
+  | 'refuge';
 
 export interface StationTrack {
   role: StationTrackRole;
@@ -83,6 +104,22 @@ export interface StationPlatformArea {
 
 /** A rectangle in station coordinates [s0, s1, y0, y1]. */
 export type StationRect = [number, number, number, number];
+
+/** The station building and its forecourt (rule 12 of core rail-stations.ts), in world metres. */
+export interface StationBuilding {
+  center: Pt;
+  /** Angle whose local +y faces the town (away from the tracks), local −y the platforms. */
+  angleRad: number;
+  lengthM: number;
+  depthM: number;
+  forecourtDepthM: number;
+  /** Platform faces the size was taken from. */
+  faces: number;
+  ring: Pt[];
+  forecourt: Pt[];
+  /** Point in front of the forecourt where the station approach starts. */
+  approach: Pt;
+}
 
 export interface StationLayout {
   plan: StationPlan;
@@ -106,11 +143,29 @@ export interface StationLayout {
   platforms: StationPlatformArea[];
   goodsShed: Pt[] | null;
   yardRoads: Pt[][];
+  /** The station building and forecourt, clear of every track, platform and water; null if no dry site was found. */
+  building: StationBuilding | null;
+  /**
+   * How the goods are laid out: 'yard' beside the platforms, 'depot' at the end of a freight branch,
+   * or 'none'. A plan's separate goods station falls back to a yard (`goodsFallback` says why) only
+   * where no dry branch to a depot exists.
+   */
+  goodsLayout: 'none' | 'yard' | 'depot';
+  goodsFallback: string | null;
+  /** Indexes into `tracks` of the freight branch and its depot's tracks (they lie beyond the throats, along the branch). */
+  freightTracks: number[];
+  /** Set by site-context: whether the whole footprint (branch and building too) is on dry land, and how far the hub was moved to get there. */
+  onDryLand?: boolean;
+  movedM?: number;
   /** Everything the station occupies, in station coordinates (for the building's placement). */
   rects: StationRect[];
   /** Tracks, platforms and shed as segments with a half-width, for clearances. */
   footprint: SegmentClearanceGrid;
+  /** The footprint less the freight branch line (streets cross it at level crossings). */
+  streetCut: SegmentClearanceGrid;
   footprintSegs: Array<[number, number, number, number, number]>;
+  /** The station proper (not the freight branch or depot): building, forecourt, tracks, platforms, yard. */
+  coreSegs: Array<[number, number, number, number, number]>;
   bbox: [number, number, number, number];
   /** Extent in station coordinates [s0, s1, y0, y1] of everything in the footprint. */
   localBox: [number, number, number, number];
@@ -118,6 +173,8 @@ export interface StationLayout {
 
 /** Half the width a track takes (sleepers ~2.7 m plus a shoulder of ballast), metres. E. */
 export const TRACK_HALF_WIDTH_M = 2.0;
+/** Ground kept between a river's bank and anything of the station (a towpath or embankment), metres. E. */
+export const STATION_BANK_CLEARANCE_M = 6;
 /** Width drawn for one station track (the sleeper length, 9 ft). S. */
 export const STATION_TRACK_DRAW_WIDTH_M = 2.7;
 
@@ -181,6 +238,82 @@ function ladderToes(deltas: readonly number[], n: number, gap: number, start: nu
   return toes;
 }
 
+/** Most sidings drawn at one yard or depot (beyond this a yard would be a marshalling yard). E. */
+const MAX_DRAWN_SIDINGS = 12;
+
+/** A freight branch and its depot, in station coordinates. */
+interface DepotPlan {
+  end: 'a' | 'b';
+  /** The whole branch from its toe on the station track to the depot neck. */
+  branch: Array<[number, number]>;
+  /** Points of `branch` that are its lead off the station track. */
+  leadPts: number;
+  /** By a reversal: the lead off the station track running on to the reversing neck (the branch trails back from it). */
+  neck: Array<[number, number]> | null;
+  /** Depot neck, the direction along the depot (towards the headshunt) and across (towards the sidings). */
+  J: [number, number];
+  hd: [number, number];
+  n: [number, number];
+  hsLen: number;
+  leadReach: number;
+}
+
+/**
+ * A circular arc of radius R from P (heading along s by `sE`) turning towards side `side` (of y),
+ * until its heading points at T; null if T lies inside the circle or the turn would pass 200°.
+ * Points every 5° or so.
+ */
+function arcTowards(
+  P: [number, number],
+  sE: number,
+  side: 1 | -1,
+  R: number,
+  T: [number, number],
+  maxTurnDeg = 200,
+): Array<[number, number]> | null {
+  const C: [number, number] = [P[0], P[1] + side * R];
+  if (Math.hypot(T[0] - C[0], T[1] - C[1]) <= R + 1) return null;
+  const phi0 = Math.atan2(P[1] - C[1], P[0] - C[0]);
+  const dir = side * sE; // +1: φ increases along the arc
+  const out: Array<[number, number]> = [P];
+  const step = (5 * Math.PI) / 180;
+  const crossAt = (phi: number): number => {
+    const px = C[0] + R * Math.cos(phi);
+    const py = C[1] + R * Math.sin(phi);
+    const hx = -dir * Math.sin(phi);
+    const hy = dir * Math.cos(phi);
+    return hx * (T[1] - py) - hy * (T[0] - px);
+  };
+  const c0 = crossAt(phi0);
+  if (Math.abs(c0) < 1e-6) return out;
+  const want = Math.sign(c0);
+  let prev = phi0;
+  for (let k = 1; k * step <= (maxTurnDeg * Math.PI) / 180 + 1e-9; k++) {
+    const phi = phi0 + dir * k * step;
+    const c = crossAt(phi);
+    if (Math.sign(c) !== want) {
+      // Bisect the heading that points at T.
+      let lo = prev;
+      let hi = phi;
+      for (let i = 0; i < 20; i++) {
+        const mid = (lo + hi) / 2;
+        if (Math.sign(crossAt(mid)) === want) lo = mid;
+        else hi = mid;
+      }
+      out.push([C[0] + R * Math.cos(hi), C[1] + R * Math.sin(hi)]);
+      // Facing T, not away from it.
+      const e = out[out.length - 1]!;
+      const hx = -dir * Math.sin(hi);
+      const hy = dir * Math.cos(hi);
+      if (hx * (T[0] - e[0]) + hy * (T[1] - e[1]) <= 0) return null;
+      return out;
+    }
+    out.push([C[0] + R * Math.cos(phi), C[1] + R * Math.sin(phi)]);
+    prev = phi;
+  }
+  return null;
+}
+
 /** A station's rail approach: one way a line leaves it. */
 export interface StationApproach {
   routeId: number;
@@ -199,9 +332,20 @@ export interface StationLayoutInput {
   /** Unit normal from the tracks towards the town. */
   townNormal: Pt;
   terminus: boolean;
-  /** Point the heavy-goods depot heads for (harbour), if any. */
+  /** The town's quays (harbour anchor), if any: the plan's dock rule measures from the station to it. */
   goodsTarget: Pt | null;
+  /** Where a dock branch's goods depot may stand (dry points by the quays), nearest first. */
+  depotTargets?: readonly Pt[] | (() => readonly Pt[]);
+  /** Where a separate goods station for overflowing sidings heads (the commercial side of town). */
+  commercialTarget?: Pt | null;
+  /** Water or a regional road (keeps the yard off both). */
   isWet: (x: number, y: number, marginM: number) => boolean;
+  /** Water alone (sea, lakes, rivers), within a margin. Defaults to `isWet`. */
+  isWater?: (x: number, y: number, marginM: number) => boolean;
+  /** Places the freight branch and depot must keep off (the town's central plaza). */
+  keepClear?: (x: number, y: number, marginM: number) => boolean;
+  /** Capacity of a stretch of track by route id (rail-capacity.ts), for refuge loops. */
+  stretchCapacity?: (routeId: number) => StretchCapacity | undefined;
   params?: RailEraParams;
 }
 
@@ -340,7 +484,27 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     goodsTonnesPerDay,
     params,
   );
-  const plan = planStation(calls, goodsTonnesPerDay, params);
+  const isWater = input.isWater ?? input.isWet;
+  // Rule 9b measures from the station to the quays; rule 11's refuge loops come from the stretches
+  // out of the station, each for the direction leaving by the end that stretch comes in at (a
+  // terminus is left by its a end, on the b→a line).
+  const quayDistanceM = input.goodsTarget
+    ? Math.hypot(input.goodsTarget[0] - hub[0], input.goodsTarget[1] - hub[1])
+    : null;
+  const refugeAsked = { aToB: 0, bToA: 0 };
+  if (input.stretchCapacity) {
+    const seen = new Set<string>();
+    for (const ap of input.approaches) {
+      const c = input.stretchCapacity(ap.routeId);
+      if (!c || !(c.refugeLoopsAtEnds > 0)) continue;
+      const dir: 'aToB' | 'bToA' = terminus ? 'bToA' : endOf(ap.bearingRad, axisRad) === 'b' ? 'aToB' : 'bToA';
+      const key = `${ap.routeId}|${dir}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      refugeAsked[dir] = Math.max(refugeAsked[dir], c.refugeLoopsAtEnds);
+    }
+  }
+  const plan = planStation(calls, goodsTonnesPerDay, params, { quayDistanceM, refugeLoops: refugeAsked });
 
   const d = params.trackSpacingM;
   const N = params.stationTurnoutN;
@@ -629,11 +793,14 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
 
   // ---- Goods placement (its lead and headshunt must lie inside the throat end at their end).
   const leadReach = { a: 0, b: 0 };
-  const outerOn = (side: 1 | -1): { y: number; lane: number } => {
+  /** The outermost track on `side` that runs out to `end` (a bay or loop ending short of it cannot carry a lead). */
+  const outerOn = (side: 1 | -1, end?: 'a' | 'b'): { y: number; lane: number } => {
     let best = -Infinity;
     let lane = -1;
     for (let i = 0; i < lanes.length; i++) {
-      const v = lanes[i]!.y * side;
+      const ln = lanes[i]!;
+      if (end && !(end === 'a' ? ln.connA : ln.connB)) continue;
+      const v = ln.y * side;
       if (v > best) {
         best = v;
         lane = i;
@@ -647,13 +814,172 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     for (const bx of boxes) e = Math.max(e, bx.y0 * side, bx.y1 * side);
     return e;
   };
-  const sidings = goods.kind === 'separate' ? Math.min(goods.sidings, 12) : goods.sidings;
   // Between pairs of sidings: a loading bank and a cart road (12 m).
   const roadW = 12;
   const sidingOffset = (j: number): number => j * d + Math.floor(j / 2) * roadW;
-  const yardWidth = sidingOffset(Math.max(0, sidings - 1)) + 14;
   const yardLen = Math.max(60, L);
+  /** Whether a rectangle in station coordinates is on dry land (sampled every 12 m, edges and inside; the whole footprint is checked again once laid out). */
+  const rectDry = (s0: number, s1: number, y0: number, y1: number, margin: number): boolean => {
+    const ns = Math.max(1, Math.ceil(Math.abs(s1 - s0) / 12));
+    const ny = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 12));
+    for (let i = 0; i <= ns; i++) {
+      for (let j = 0; j <= ny; j++) {
+        const p = toWorld(s0 + ((s1 - s0) * i) / ns, y0 + ((y1 - y0) * j) / ny);
+        if (isWater(p[0], p[1], margin)) return false;
+      }
+    }
+    return true;
+  };
 
+  // A separate goods station: a freight branch from the station to a depot (rule 9 of the plan).
+  let goodsLayout: 'none' | 'yard' | 'depot' = goods.kind === 'none' ? 'none' : goods.kind === 'yard' ? 'yard' : 'depot';
+  let goodsFallback: string | null = null;
+  const sidings = Math.min(goods.sidings, MAX_DRAWN_SIDINGS);
+  const depot = goodsLayout === 'depot' ? planDepot() : null;
+  if (goodsLayout === 'depot' && !depot) {
+    goodsLayout = 'yard';
+    goodsFallback =
+      goods.separateReason === 'dock'
+        ? 'no dry branch clear of the plaza reaches the quays'
+        : 'no dry branch clear of the plaza reaches the commercial side';
+  }
+  if (depot) leadReach[depot.end] = depot.leadReach;
+  const yardWidth = sidingOffset(Math.max(0, sidings - 1)) + 14;
+
+  /**
+   * The freight branch and its depot (rule 9a/9b): a trailing lead off the outermost station track at
+   * the end nearer the target (as a yard lead: trains pass it and set back), 12 m on along the line, a
+   * curve of radius R away from the line towards the target, and a straight to the depot. The depot's
+   * neck line is reached by an S off the branch; a headshunt runs on beyond the neck and the sidings fan
+   * back alongside the branch, so wagons are set back into them (L, reversing at every size). Targets:
+   * the dry points by the quays for a dock branch, the commercial side for an overflowing yard. Ends
+   * (nearer first), a curve radius of 200 m (E: Victorian goods and dock lines) and the depot's side are
+   * tried in order; the first branch and depot on dry land, clear of the plaza and of the station, is
+   * taken. Null when none is.
+   */
+  function planDepot(): DepotPlan | null {
+    const targets: Pt[] =
+      goods.separateReason === 'dock'
+        ? [...(typeof input.depotTargets === "function" ? input.depotTargets() : (input.depotTargets ?? []))]
+        : input.commercialTarget
+          ? [input.commercialTarget]
+          : [];
+    const keep = input.keepClear;
+    const D = 2 * d;
+    const XD = divergeLength(D, N);
+    const fanDeltas: number[] = [];
+    for (let j = 1; j < sidings; j++) fanDeltas.push(sidingOffset(j));
+    const fanToes = ladderToes(fanDeltas, N, ladderGap, 0);
+    const fanLen = fanToes.length ? fanToes[fanToes.length - 1]! : 0;
+    const depotBack = fanLen + 2 + yardLen + 8;
+    const depotWide = sidingOffset(Math.max(0, sidings - 1)) + sideEdge + 6 + 4.5 + 4;
+    const hsLen = 40;
+    const throatGuess = Math.max(platEndA, platEndB) + P2P + 120;
+    for (const T of targets) {
+      const dx = T[0] - hub[0];
+      const dy = T[1] - hub[1];
+      // A branch keeps near the straight line to its target (one curve and a straight, or a reversal
+      // alongside the station first): a target that line crosses water to (tested every 25 m) is
+      // across a river or bay from the station and is not tried.
+      const steps = Math.ceil(Math.hypot(dx, dy) / 25);
+      let crosses = false;
+      for (let k = 1; k < steps && !crosses; k++) crosses = isWater(hub[0] + (dx * k) / steps, hub[1] + (dy * k) / steps, 0);
+      if (crosses) continue;
+      const ts = dx * u[0] + dy * u[1];
+      const ty = dx * l[0] + dy * l[1];
+      const sideT: 1 | -1 = ty >= 0 ? 1 : -1;
+      const prefEnd: 'a' | 'b' = terminus ? 'a' : ts >= 0 ? 'b' : 'a';
+      const endsTry: Array<'a' | 'b'> = terminus ? ['a'] : [prefEnd, prefEnd === 'a' ? 'b' : 'a'];
+      const extSide = extentOn(sideT);
+      const extOther = extentOn((-sideT) as 1 | -1);
+      const check = (ps: number, py: number, r: number, offStation: boolean): boolean => {
+        if (offStation && Math.abs(ps) < throatGuess && py * sideT < extSide + 4 && -py * sideT < extOther + 4) return false;
+        const w = toWorld(ps, py);
+        if (keep && keep(w[0], w[1], r)) return false;
+        if (isWater(w[0], w[1], r)) return false;
+        return true;
+      };
+      // Ways off the station, in order: straight off the lead with a turn of at most 100°; by a reversal
+      // (the lead runs on to a reversing neck, and the branch trails back from it alongside the station,
+      // L: "a reversal from an inner-city branch", Dallam branch: trains "had no option but to set back");
+      // straight off the lead with any turn up to 200°.
+      const modes: Array<{ reverse: boolean; maxTurn: number }> = [
+        { reverse: false, maxTurn: 100 },
+        { reverse: true, maxTurn: 200 },
+        { reverse: false, maxTurn: 200 },
+      ];
+      for (const mode of modes) {
+        for (const end of endsTry) {
+          const sE = end === 'a' ? -1 : 1;
+          const platEnd = end === 'a' ? platEndA : platEndB;
+          const outer = outerOn(sideT, end);
+          if (outer.lane < 0) continue;
+          const yBranch = extSide + 8;
+          const dc = yBranch - outer.y;
+          const lc = divergeLength(dc, N);
+          const sToe = sE * (platEnd + 8);
+          const lead = divergePts(sToe, sideT * outer.y, sE, sideT * dc, N);
+          let start: [number, number];
+          let startHeading: number;
+          let head: Array<[number, number]>;
+          let neck: Array<[number, number]> | null = null;
+          let reach: number;
+          if (!mode.reverse) {
+            start = [sToe + sE * (lc + 12), sideT * yBranch];
+            startHeading = sE;
+            head = [start];
+            reach = platEnd + 8 + lc + 12;
+          } else {
+            const sNeckEnd = sToe + sE * lc;
+            const sBranchToe = sNeckEnd + sE * (XD + 20);
+            neck = [...lead, [sBranchToe + sE * 40, sideT * yBranch]];
+            head = divergePts(sBranchToe, sideT * yBranch, -sE, sideT * D, N);
+            start = head[head.length - 1]!;
+            startHeading = -sE;
+            reach = Math.abs(sBranchToe) + 44;
+          }
+          for (const R of [200]) {
+            const arc = arcTowards(start, startHeading, sideT, R, [ts, ty], mode.maxTurn);
+            if (!arc) continue;
+            const arcEnd = arc[arc.length - 1]!;
+            const straightLen = Math.hypot(ts - arcEnd[0], ty - arcEnd[1]);
+            if (straightLen < XD + 20) continue;
+            const hd: [number, number] = [(ts - arcEnd[0]) / straightLen, (ty - arcEnd[1]) / straightLen];
+            for (const depSide of [1, -1] as const) {
+              // Depot frame in station coordinates: neck J, along hd, across n (sidings on +n). The branch
+              // runs at −D from the neck line, through the target, and joins it by an S ending at J.
+              const n: [number, number] = [-hd[1] * depSide, hd[0] * depSide];
+              const J: [number, number] = [ts + n[0] * D, ty + n[1] * D];
+              const at = (aa: number, cc: number): [number, number] => [J[0] + hd[0] * aa + n[0] * cc, J[1] + hd[1] * aa + n[1] * cc];
+              const sPts = divergePts(-XD, -D, 1, D, N).map(([aa, cc]) => at(aa, cc));
+              const tail: Array<[number, number]> = [...head, ...arc.slice(1), ...sPts];
+              const firstFree = head.length; // the reversal's S may pass close to the neck
+              let ok = true;
+              for (let i = 0; i + 1 < tail.length && ok; i++) {
+                const p0 = tail[i]!;
+                const p1 = tail[i + 1]!;
+                const k = Math.max(1, Math.ceil(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 8));
+                for (let q = 0; q <= k && ok; q++) {
+                  if (!check(p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k, 3, i >= firstFree)) ok = false;
+                }
+              }
+              // The depot: from the headshunt end back past the buffers, across the sidings and roads.
+              for (let aa = -depotBack; aa <= hsLen + 0.01 && ok; aa += 8) {
+                for (let cc = -2; cc <= depotWide + 0.01 && ok; cc += 6) {
+                  const [ps, py] = at(aa, cc);
+                  if (!check(ps, py, 2, true)) ok = false;
+                }
+              }
+              if (!ok) continue;
+              const branch: Array<[number, number]> = neck ? tail : [...lead, ...tail];
+              return { end, branch, neck, leadPts: neck ? 0 : lead.length, J, hd, n, hsLen, leadReach: reach };
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
   let yardChoice: {
     side: 1 | -1;
     end: 'a' | 'b';
@@ -664,8 +990,8 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     dc: number;
     lc: number;
   } | null = null;
-  if (goods.kind === 'yard') {
-    // Try the far side at each end, then the town side.
+  if (goodsLayout === 'yard') {
+    // Try the far side at each end, then the town side: the first whose yard is dry and off the roads.
     const endsTry: Array<'a' | 'b'> = terminus ? ['a'] : ['b', 'a'];
     const options: Array<{ side: 1 | -1; end: 'a' | 'b' }> = [];
     for (const side of [farSide, townSide]) for (const end of endsTry) options.push({ side, end });
@@ -686,6 +1012,13 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
         if (input.isWet(p[0], p[1], 4)) wet = true;
       }
       if (!wet) {
+        // The whole yard, from its headshunt to the buffers, on dry land.
+        const pe = opt.end === 'a' ? platEndA : platEndB;
+        const sFar = sE * (pe + 8 + 110);
+        const sBack = sE * (pe - yardLen - 30);
+        wet = !rectDry(Math.min(sFar, sBack), Math.max(sFar, sBack), opt.side * base, opt.side * (base + yardWidth), 2);
+      }
+      if (!wet) {
         chosen = opt;
         break;
       }
@@ -693,7 +1026,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     const side = chosen.side;
     const sE = chosen.end === 'a' ? -1 : 1;
     const platEnd = chosen.end === 'a' ? platEndA : platEndB;
-    const outer = outerOn(side);
+    const outer = outerOn(side, chosen.end);
     const yOuter = outer.y; // a positive distance on `side`
     const yNeck = extentOn(side) + 6;
     const dc = yNeck - yOuter;
@@ -708,8 +1041,20 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const fanB = terminus ? null : fanAt('b');
   const xoverLen = doubleTrack ? divergeLength(d, N) : 0;
   const throatLen = (fan: EndFan): number => fan.fan + (doubleTrack ? 6 + xoverLen : 0) + 6;
-  const throatA = Math.max(zoneA + throatLen(fanA), leadReach.a);
-  const throatB = fanB ? Math.max(zoneB + throatLen(fanB), leadReach.b) : 0;
+  const throatA0 = Math.max(zoneA + throatLen(fanA), leadReach.a);
+  const throatB0 = fanB ? Math.max(zoneB + throatLen(fanB), leadReach.b) : 0;
+  // Refuge loops (plan rule 11) beyond the throat at the end trains leave by into the stretch that
+  // asks for them: the a→b line's loops beyond the b throat on its own (+y) side, the b→a line's
+  // beyond the a throat on −y (a terminus is left by its a end). Each loop holds the era's longest
+  // goods train and is joined to the running line (an outer loop to the loop inside it) by a turnout
+  // at either end; the throat end moves out past them.
+  const refugeX = divergeLength(d, N);
+  const refugeLen = goodsTrainLengthFor(params);
+  const refugeAtA = doubleTrack ? plan.refugeLoops.bToA : 0;
+  const refugeAtB = doubleTrack && fanB ? plan.refugeLoops.aToB : 0;
+  const refugeExt = (k: number): number => (k > 0 ? 6 + refugeLen + 2 * k * refugeX + 6 : 0);
+  const throatA = throatA0 + refugeExt(refugeAtA);
+  const throatB = fanB ? throatB0 + refugeExt(refugeAtB) : 0;
 
   // Lanes → polylines (a side to b side).
   const zoneOf = (end: 'a' | 'b'): number => (end === 'a' ? zoneA : zoneB);
@@ -794,6 +1139,23 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   runningStubs('a', fanA, throatA);
   if (fanB) runningStubs('b', fanB, throatB);
 
+  const layRefuges = (end: 'a' | 'b', k: number, throat0: number): void => {
+    if (k <= 0) return;
+    const sgn = end === 'a' ? -1 : 1;
+    const sigma = end === 'a' ? -1 : 1;
+    const runY = (sigma * d) / 2;
+    const r0 = throat0 + 6;
+    const r1 = r0 + refugeLen + 2 * k * refugeX;
+    for (let j = 1; j <= k; j++) {
+      const y0 = runY + sigma * d * (j - 1);
+      const inn = divergePts(sgn * (r0 + (j - 1) * refugeX), y0, sgn, sigma * d, N);
+      const out = divergePts(sgn * (r1 - (j - 1) * refugeX), y0, -sgn, sigma * d, N).reverse();
+      addTrack('refuge', [...inn, ...out]);
+    }
+  };
+  layRefuges('a', refugeAtA, throatA0);
+  if (fanB) layRefuges('b', refugeAtB, throatB0);
+
   // Junctions: tiles/src/city-tile.ts brings every line meeting one end of the station onto the axis
   // at the throat end (a 60 m straight lead beyond it, then each line curving off to its own heading),
   // so lines from one end join just outside the throat and one pair of running lines enters it. Nothing
@@ -814,220 +1176,210 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   };
   for (const b of boxes) pushBox(b);
 
-  if (goods.kind !== 'none') {
-    if (goods.kind === 'yard' && yardChoice) {
-      const { side, sE, platEnd, yOuter, yNeck, dc, lc } = yardChoice;
-      // Trailing lead: toe inward, diverging leg heading out towards the end (trains from that end
-      // pass it, stop, and reverse into the yard).
-      const sToe = sE * (platEnd + 8);
-      const lead = divergePts(sToe, side * yOuter, sE, side * dc, N);
-      addTrack('goods-lead', lead);
-      const jS = sToe + sE * lc;
-      // Headshunt beyond the neck, parallel to the running lines, ending short of the throat end.
-      const throatHere = yardChoice.end === 'a' ? throatA : throatB;
-      const hsEnd = Math.min(Math.abs(jS) + 50, throatHere - 4);
-      if (hsEnd - Math.abs(jS) > 8) {
-        addTrack('headshunt', [
-          [jS, side * yNeck],
-          [sE * hsEnd, side * yNeck],
-        ]);
+  /**
+   * A goods yard laid in a frame (a along the yard, positive towards the headshunt; c across it,
+   * positive away from the lead): the neck at (0, 0), a headshunt on beyond it, siding 0 back from the
+   * neck and the others fanning off it in pairs with a cart road between, a goods shed straddling the
+   * second siding at the neck end, a loading bank beside it towards the buffers, a cattle dock at the
+   * buffer end of the outermost, and cart roads between pairs and along the outer side.
+   * `station` maps the frame to station coordinates for a yard beside the platforms (so the yard
+   * joins the station's rectangles); a depot maps it to world points only.
+   */
+  const layYard = (
+    frame: { at: (a: number, c: number) => Pt; station?: (a: number, c: number) => [number, number] },
+    hsLen: number,
+  ): void => {
+    const track = (role: StationTrackRole, ac: Array<[number, number]>): number => {
+      if (frame.station) return addTrack(role, ac.map(([a, c]) => frame.station!(a, c)));
+      return tracksOut.push({ role, pts: ac.map(([a, c]) => frame.at(a, c)) }) - 1;
+    };
+    const box = (a0: number, a1: number, c0: number, c1: number, kind: StationPlatformArea['kind'], trackIdx: number): void => {
+      const ring: Pt[] = [frame.at(a0, c0), frame.at(a1, c0), frame.at(a1, c1), frame.at(a0, c1)];
+      if (frame.station) {
+        const p = frame.station(a0, c0);
+        const q = frame.station(a1, c1);
+        rects.push([Math.min(p[0], q[0]), Math.max(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[1], q[1])]);
       }
-      // Sidings fan back from the neck alongside the platforms.
-      const deltas = [] as number[];
-      for (let j = 1; j < sidings; j++) deltas.push(sidingOffset(j));
-      const toes = ladderToes(deltas, N, ladderGap, 0);
-      const fanLen = toes.length ? toes[toes.length - 1]! : 0;
-      const sZone = jS - sE * (fanLen + 2); // where all sidings run parallel
-      const sBuf = sZone - sE * yardLen;
-      const sidingY = (j: number): number => side * (yNeck + sidingOffset(j));
-      const sidingTrack: number[] = [];
-      sidingTrack.push(addTrack('siding', [
-        [jS, sidingY(0)],
-        [sBuf, sidingY(0)],
-      ]));
-      for (let j = 1; j < sidings; j++) {
-        const toeS = sZone + sE * toes[j - 1]!;
-        const pts = divergePts(toeS, sidingY(0), -sE, side * sidingOffset(j), N);
-        pts.push([sBuf, sidingY(j)]);
-        sidingTrack.push(addTrack('siding', pts));
-      }
-      const sLo = Math.min(sZone, sBuf);
-      const sHi = Math.max(sZone, sBuf);
-      // Goods shed straddling a siding (the second, with the cart road on its outer side), at the
-      // neck end; loading bank beside the same siding towards the buffers; cattle dock at the buffer
-      // end of the outermost siding.
-      const js = Math.min(1, sidings - 1);
-      const shedLen = Math.min(30, yardLen * 0.45);
-      const shedNear = sZone - sE * 4; // shed's end nearer the fan
-      const shedFar = shedNear - sE * shedLen;
-      if (goods.shed) {
-        const yA = sidingY(js) - side * 2;
-        const yB = sidingY(js) + side * 6;
-        const y0 = Math.min(yA, yB);
-        const y1 = Math.max(yA, yB);
-        const s0 = Math.min(shedNear, shedFar);
-        const s1 = Math.max(shedNear, shedFar);
-        goodsShed = [toWorld(s0, y0), toWorld(s1, y0), toWorld(s1, y1), toWorld(s0, y1)];
-        rects.push([s0, s1, y0, y1]);
-      }
-      const bankFrom = sBuf + sE * 14;
-      const bankTo = goods.shed ? shedFar - sE * 3 : sBuf + sE * (14 + Math.min(30, yardLen * 0.4));
-      if ((bankTo - bankFrom) * sE > 6) {
-        const bankY0 = sidingY(js) + side * sideEdge;
-        const bankY1 = sidingY(js) + side * (sideEdge + 3);
-        pushBox({
-          s0: Math.min(bankFrom, bankTo),
-          s1: Math.max(bankFrom, bankTo),
-          y0: Math.min(bankY0, bankY1),
-          y1: Math.max(bankY0, bankY1),
-          lanes: [],
-          kind: 'loading-bank',
-        });
-        platforms[platforms.length - 1]!.tracks = [sidingTrack[js]!];
-      }
-      const jo = sidings - 1;
-      if (goods.cattleDock) {
-        const cy0 = sidingY(jo) + side * sideEdge;
-        const cy1 = sidingY(jo) + side * (sideEdge + 6);
-        const ds0 = sBuf + sE * 1;
-        const ds1 = sBuf + sE * 12;
-        pushBox({ s0: Math.min(ds0, ds1), s1: Math.max(ds0, ds1), y0: Math.min(cy0, cy1), y1: Math.max(cy0, cy1), lanes: [], kind: 'cattle-dock' });
-        platforms[platforms.length - 1]!.tracks = [sidingTrack[jo]!];
-      }
-      // Cart roads between pairs of sidings and along the yard's outer side.
-      for (let j = 1; j < sidings; j += 2) {
-        const yr = sidingY(j) + side * (sideEdge + 3 + 0.5 + 3);
-        if (j + 1 < sidings) yardRoads.push([toWorld(sLo, yr), toWorld(sHi, yr)]);
-      }
-      const yOut = sidingY(jo) + side * (sideEdge + (goods.cattleDock ? 6 : 3) + 4.5);
-      yardRoads.push([toWorld(sLo - 6, yOut), toWorld(sHi + 6, yOut)]);
-    } else {
-      // Separate goods station: a freight branch off the station to a depot.
-      let side: 1 | -1 = townSide;
-      let end: 'a' | 'b' = terminus ? 'a' : 'b';
-      if (input.goodsTarget) {
-        const tx = input.goodsTarget[0] - hub[0];
-        const ty = input.goodsTarget[1] - hub[1];
-        side = tx * l[0] + ty * l[1] >= 0 ? 1 : -1;
-        if (!terminus) end = tx * u[0] + ty * u[1] >= 0 ? 'b' : 'a';
-      }
-      const sE = end === 'a' ? -1 : 1;
-      const platEnd = end === 'a' ? platEndA : platEndB;
-      const outer = outerOn(side);
-      const yOuter = outer.y;
-      const yBranch = extentOn(side) + 8;
-      const dc = yBranch - yOuter;
-      const sToe = sE * (platEnd + 8);
-      const lead = divergePts(sToe, side * yOuter, sE, side * dc, N);
-      // Branch: on out along the axis, then a curve of 180 m radius turning 50 degrees away from the line.
-      const R = 180;
-      const turn = (50 * Math.PI) / 180;
-      const last = lead[lead.length - 1]!;
-      const branch: Array<[number, number]> = [...lead, [last[0] + sE * 30, last[1]]];
-      const cs = last[0] + sE * 30;
-      const cy = last[1];
-      const steps = 12;
-      for (let i = 1; i <= steps; i++) {
-        const a = (turn * i) / steps;
-        branch.push([cs + sE * R * Math.sin(a), cy + side * R * (1 - Math.cos(a))]);
-      }
-      const end0 = branch[branch.length - 1]!;
-      const dirS = sE * Math.cos(turn);
-      const dirY = side * Math.sin(turn);
-      let reach = 150;
-      if (input.goodsTarget) {
-        const tx = input.goodsTarget[0] - hub[0];
-        const ty = input.goodsTarget[1] - hub[1];
-        const ts = tx * u[0] + ty * u[1];
-        const tyy = tx * l[0] + ty * l[1];
-        reach = Math.max(80, Math.min(400, Math.hypot(ts - end0[0], tyy - end0[1]) - yardLen));
-      }
-      const depot: [number, number] = [end0[0] + dirS * reach, end0[1] + dirY * reach];
-      branch.push(depot);
-      addTrack('goods-branch', branch);
-      // Depot sidings fan from the branch end along its heading (local frame rotated by the heading).
-      const hs = dirS;
-      const hy = dirY;
-      const ns = -hy * side;
-      const ny = hs * side;
-      const deltas = [] as number[];
-      for (let j = 1; j < sidings; j++) deltas.push(sidingOffset(j));
-      const toes = ladderToes(deltas, N, ladderGap, 0);
-      const fanLen = toes.length ? toes[toes.length - 1]! : 0;
-      const at = (along: number, across: number): [number, number] => [
-        depot[0] + hs * along + ns * across,
-        depot[1] + hy * along + ny * across,
-      ];
-      addTrack('siding', [at(0, 0), at(fanLen + yardLen, 0)]);
-      for (let j = 1; j < sidings; j++) {
-        const toeAlong = fanLen - toes[j - 1]!;
-        const local = divergePts(toeAlong, 0, 1, sidingOffset(j), N);
-        const pts = local.map(([a, c]) => at(a, c));
-        pts.push(at(fanLen + yardLen, sidingOffset(j)));
-        addTrack('siding', pts);
-      }
-      if (goods.shed) {
-        const js = Math.min(1, sidings - 1);
-        const c0 = sidingOffset(js) - 2;
-        const c1 = sidingOffset(js) + 6;
-        const a0 = fanLen + 6;
-        const a1 = a0 + Math.min(36, yardLen * 0.5);
-        const ring = [at(a0, c0), at(a1, c0), at(a1, c1), at(a0, c1)];
-        goodsShed = ring.map(([s, y]) => toWorld(s, y));
-        let s0 = Infinity;
-        let s1 = -Infinity;
-        let y0 = Infinity;
-        let y1 = -Infinity;
-        for (const [s, y] of ring) {
-          s0 = Math.min(s0, s);
-          s1 = Math.max(s1, s);
-          y0 = Math.min(y0, y);
-          y1 = Math.max(y1, y);
-        }
-        rects.push([s0, s1, y0, y1]);
-      }
-      const jo = sidings - 1;
-      const bank = [
-        at(fanLen + yardLen * 0.5, sidingOffset(jo) + sideEdge),
-        at(fanLen + yardLen - 2, sidingOffset(jo) + sideEdge),
-        at(fanLen + yardLen - 2, sidingOffset(jo) + sideEdge + 3),
-        at(fanLen + yardLen * 0.5, sidingOffset(jo) + sideEdge + 3),
-      ];
-      platforms.push({ ring: bank.map(([s, y]) => toWorld(s, y)), tracks: [tracksOut.length - 1], kind: 'loading-bank' });
-      const yr = sidingOffset(jo) + sideEdge + 3 + 4.5;
-      yardRoads.push([toWorld(...at(fanLen, yr)), toWorld(...at(fanLen + yardLen + 6, yr))]);
-      void yardWidth;
+      platforms.push({ ring, tracks: trackIdx >= 0 ? [trackIdx] : [], kind });
+    };
+    if (hsLen > 8) track('headshunt', [[0, 0], [hsLen, 0]]);
+    const deltas = [] as number[];
+    for (let j = 1; j < sidings; j++) deltas.push(sidingOffset(j));
+    const toes = ladderToes(deltas, N, ladderGap, 0);
+    const fanLen = toes.length ? toes[toes.length - 1]! : 0;
+    const aZone = -(fanLen + 2); // where all sidings run parallel
+    const aBuf = aZone - yardLen;
+    const sidingTrack: number[] = [track('siding', [[0, 0], [aBuf, 0]])];
+    for (let j = 1; j < sidings; j++) {
+      const pts = divergePts(aZone + toes[j - 1]!, 0, -1, sidingOffset(j), N);
+      pts.push([aBuf, sidingOffset(j)]);
+      sidingTrack.push(track('siding', pts));
     }
-  }
+    const js = Math.min(1, sidings - 1);
+    const shedLen = Math.min(30, yardLen * 0.45);
+    const shedNear = aZone - 4;
+    const shedFar = shedNear - shedLen;
+    if (goods.shed) {
+      const ring: Pt[] = [
+        frame.at(shedFar, sidingOffset(js) - 2),
+        frame.at(shedNear, sidingOffset(js) - 2),
+        frame.at(shedNear, sidingOffset(js) + 6),
+        frame.at(shedFar, sidingOffset(js) + 6),
+      ];
+      goodsShed = ring;
+      if (frame.station) {
+        const p = frame.station(shedFar, sidingOffset(js) - 2);
+        const q = frame.station(shedNear, sidingOffset(js) + 6);
+        rects.push([Math.min(p[0], q[0]), Math.max(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[1], q[1])]);
+      }
+    }
+    const bankFrom = aBuf + 14;
+    const bankTo = goods.shed ? shedFar - 3 : aBuf + 14 + Math.min(30, yardLen * 0.4);
+    if (bankTo - bankFrom > 6) {
+      box(bankFrom, bankTo, sidingOffset(js) + sideEdge, sidingOffset(js) + sideEdge + 3, 'loading-bank', sidingTrack[js]!);
+    }
+    const jo = sidings - 1;
+    if (goods.cattleDock) {
+      box(aBuf + 1, aBuf + 12, sidingOffset(jo) + sideEdge, sidingOffset(jo) + sideEdge + 6, 'cattle-dock', sidingTrack[jo]!);
+    }
+    for (let j = 1; j < sidings; j += 2) {
+      const cr = sidingOffset(j) + sideEdge + 3 + 0.5 + 3;
+      if (j + 1 < sidings) yardRoads.push([frame.at(aBuf, cr), frame.at(aZone, cr)]);
+    }
+    const cOut = sidingOffset(jo) + sideEdge + (goods.cattleDock ? 6 : 3) + 4.5;
+    yardRoads.push([frame.at(aBuf - 6, cOut), frame.at(aZone + 6, cOut)]);
+  };
 
+  const branchTracks = new Set<number>();
+  let depotFrom = -1;
+  if (goodsLayout === 'yard' && yardChoice) {
+    const { side, sE, platEnd, yOuter, yNeck, dc, lc } = yardChoice;
+    // Trailing lead: toe inward, diverging leg heading out towards the end (trains from that end
+    // pass it, stop, and reverse into the yard).
+    const sToe = sE * (platEnd + 8);
+    const lead = divergePts(sToe, side * yOuter, sE, side * dc, N);
+    addTrack('goods-lead', lead);
+    const jS = sToe + sE * lc;
+    // Headshunt beyond the neck, parallel to the running lines, ending short of the throat end.
+    const throatHere = yardChoice.end === 'a' ? throatA0 : throatB0;
+    const hsEnd = Math.min(Math.abs(jS) + 50, throatHere - 4);
+    const station = (a: number, c: number): [number, number] => [jS + sE * a, side * (yNeck + c)];
+    layYard({ at: (a, c) => toWorld(...station(a, c)), station }, hsEnd - Math.abs(jS));
+  } else if (goodsLayout === 'depot' && depot) {
+    // Separate goods station: the freight branch off the station to its depot (planDepot).
+    if (depot.neck) addTrack('goods-lead', depot.neck);
+    branchTracks.add(addTrack('goods-branch', depot.branch));
+    depotFrom = tracksOut.length;
+    const { J, hd, n } = depot;
+    const at = (a: number, c: number): Pt => toWorld(J[0] + hd[0] * a + n[0] * c, J[1] + hd[1] * a + n[1] * c);
+    layYard({ at }, depot.hsLen);
+  }
+  if (depotFrom >= 0) for (let i = depotFrom; i < tracksOut.length; i++) branchTracks.add(i);
+  const depotPlatformsFrom = goodsLayout === 'depot' ? platforms.findIndex((p) => p.kind === 'loading-bank' || p.kind === 'cattle-dock') : -1;
   // ---- Footprint for clearances.
   const footprint = new SegmentClearanceGrid(48);
+  /** The footprint without the freight branch line: streets cross the branch at level crossings or run along it (L: Weymouth harbour tramway), never the station or depot. */
+  const streetCut = new SegmentClearanceGrid(48);
   const footprintSegs: Array<[number, number, number, number, number]> = [];
+  /** Segments of the station proper (not the freight branch or its depot) whose ground the hub search moves: x0, y0, x1, y1, r. */
+  const coreSegs: Array<[number, number, number, number, number]> = [];
   let bx0 = Infinity;
   let by0 = Infinity;
   let bx1 = -Infinity;
   let by1 = -Infinity;
-  const addSeg = (a: Pt, b: Pt, r: number): void => {
+  const addSeg = (a: Pt, b: Pt, r: number, part: 'core' | 'depot' | 'branch'): void => {
     footprint.insertSegment(a[0], a[1], b[0], b[1], r);
-    footprintSegs.push([a[0], a[1], b[0], b[1], r]);
+    if (part !== 'branch') streetCut.insertSegment(a[0], a[1], b[0], b[1], r);
+    const seg: [number, number, number, number, number] = [a[0], a[1], b[0], b[1], r];
+    footprintSegs.push(seg);
+    if (part === 'core') coreSegs.push(seg);
     bx0 = Math.min(bx0, a[0] - r, b[0] - r);
     by0 = Math.min(by0, a[1] - r, b[1] - r);
     bx1 = Math.max(bx1, a[0] + r, b[0] + r);
     by1 = Math.max(by1, a[1] + r, b[1] + r);
   };
-  for (const t of tracksOut) {
-    for (let i = 0; i < t.pts.length - 1; i++) addSeg(t.pts[i]!, t.pts[i + 1]!, TRACK_HALF_WIDTH_M);
-  }
-  const addRingFootprint = (ring: Pt[]): void => {
+  tracksOut.forEach((t, ti) => {
+    const part = !branchTracks.has(ti) ? 'core' : t.role === 'goods-branch' ? 'branch' : 'depot';
+    // The branch's lead off the station track is the station's ground too.
+    const leadSegs = part === 'branch' && depot ? depot.leadPts - 1 : 0;
+    for (let i = 0; i < t.pts.length - 1; i++) {
+      addSeg(t.pts[i]!, t.pts[i + 1]!, TRACK_HALF_WIDTH_M, i < leadSegs ? 'core' : part);
+    }
+  });
+  const addRingFootprint = (ring: Pt[], part: 'core' | 'depot'): void => {
     // A rectangle: its long centre line with half its short side.
     const e01 = Math.hypot(ring[1]![0] - ring[0]![0], ring[1]![1] - ring[0]![1]);
     const e12 = Math.hypot(ring[2]![0] - ring[1]![0], ring[2]![1] - ring[1]![1]);
     const mid = (p: Pt, q: Pt): Pt => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    if (e01 >= e12) addSeg(mid(ring[0]!, ring[3]!), mid(ring[1]!, ring[2]!), e12 / 2);
-    else addSeg(mid(ring[0]!, ring[1]!), mid(ring[3]!, ring[2]!), e01 / 2);
+    if (e01 >= e12) addSeg(mid(ring[0]!, ring[3]!), mid(ring[1]!, ring[2]!), e12 / 2, part);
+    else addSeg(mid(ring[0]!, ring[1]!), mid(ring[3]!, ring[2]!), e01 / 2, part);
   };
-  for (const p of platforms) addRingFootprint(p.ring);
-  if (goodsShed) addRingFootprint(goodsShed);
+  platforms.forEach((p, i) => addRingFootprint(p.ring, depotPlatformsFrom >= 0 && i >= depotPlatformsFrom ? 'depot' : 'core'));
+  if (goodsShed) addRingFootprint(goodsShed, goodsLayout === 'depot' ? 'depot' : 'core');
+
+  // ---- The station building and forecourt (plan rule 12), behind the platforms on the town side
+  // (the far side where the town side is wet or taken), along the platforms, clear of every track,
+  // platform, yard and branch and of water. Offsets along the platforms are tried centre first.
+  const faces = platformFaces(plan, terminus);
+  const size = stationBuildingSize(faces, L, params);
+  let building: StationBuilding | null = null;
+  const halfB = size.lengthM / 2;
+  const fits = (s0: number, s1: number, y0: number, y1: number): boolean => {
+    const ns = Math.max(1, Math.ceil((s1 - s0) / 6));
+    const ny = Math.max(1, Math.ceil(Math.abs(y1 - y0) / 6));
+    for (let i = 0; i <= ns; i++) {
+      for (let j = 0; j <= ny; j++) {
+        const p = toWorld(s0 + ((s1 - s0) * i) / ns, y0 + ((y1 - y0) * j) / ny);
+        if (isWater(p[0], p[1], 1)) return false;
+        if (footprint.overlaps(p[0], p[1], 0.5, 0)) return false;
+      }
+    }
+    return true;
+  };
+  search: for (const side of [townSide, farSide]) {
+    for (const k of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75]) {
+      const sc = k * L;
+      let extent = 0;
+      for (const r of rects) {
+        if (r[1] < sc - halfB || r[0] > sc + halfB) continue;
+        extent = Math.max(extent, r[2] * side, r[3] * side);
+      }
+      const yIn = extent + 3;
+      const yMid = yIn + size.depthM;
+      const yOut = yMid + size.forecourtDepthM;
+      if (!fits(sc - halfB, sc + halfB, side * yIn, side * yOut)) continue;
+      const ring: Pt[] = [
+        toWorld(sc - halfB, side * yIn),
+        toWorld(sc + halfB, side * yIn),
+        toWorld(sc + halfB, side * yMid),
+        toWorld(sc - halfB, side * yMid),
+      ];
+      const forecourt: Pt[] = [
+        toWorld(sc - halfB, side * yMid),
+        toWorld(sc + halfB, side * yMid),
+        toWorld(sc + halfB, side * yOut),
+        toWorld(sc - halfB, side * yOut),
+      ];
+      building = {
+        center: toWorld(sc, side * (yIn + size.depthM / 2)),
+        // Local +y (rotate (0,1) by angle) must equal side·l: angle = axis on +y, axis + π otherwise.
+        angleRad: side > 0 ? axisRad : axisRad + Math.PI,
+        lengthM: size.lengthM,
+        depthM: size.depthM,
+        forecourtDepthM: size.forecourtDepthM,
+        faces,
+        ring,
+        forecourt,
+        approach: toWorld(sc, side * (yOut + 8)),
+      };
+      break search;
+    }
+  }
+  if (building) {
+    addRingFootprint(building.ring, 'core');
+    addRingFootprint(building.forecourt, 'core');
+  }
+
   const localBox: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const sg of footprintSegs) {
     for (const [px, py] of [[sg[0], sg[1]], [sg[2], sg[3]]] as const) {
@@ -1060,43 +1412,48 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     platforms,
     goodsShed,
     yardRoads,
+    building,
+    goodsLayout,
+    goodsFallback,
+    freightTracks: [...branchTracks].sort((p, q) => p - q),
     rects,
     footprint,
+    streetCut,
     footprintSegs,
+    coreSegs,
     bbox: [bx0, by0, bx1, by1],
     localBox,
   };
 }
 
 /**
- * Where the station building goes: on the town side behind the platforms, clear of everything the
- * station occupies over the building's length. Returns its centre and the angle whose local +y faces
- * the town (local −y faces the tracks).
+ * Points round the outline of a footprint's segments, about every `stepM` metres along each side and
+ * across each end: [x, y, …] pairs, for testing ground the footprint would stand on.
  */
-export function stationBuildingSite(
-  layout: StationLayout,
-  lengthM: number,
-  backHalfDepthM: number,
-  gapM = 3,
-): { center: Pt; angleRad: number } {
-  const t = layout.townSide;
-  const half = lengthM / 2;
-  let extent = 0;
-  for (const r of layout.rects) {
-    if (r[1] < -half || r[0] > half) continue;
-    extent = Math.max(extent, r[2] * t, r[3] * t);
+export function footprintOutlineSamples(segs: ReadonlyArray<readonly [number, number, number, number, number]>, stepM = 8): Float64Array {
+  const out: number[] = [];
+  for (const [ax, ay, bx, by, r] of segs) {
+    const len = Math.hypot(bx - ax, by - ay);
+    const ux = len > 1e-9 ? (bx - ax) / len : 1;
+    const uy = len > 1e-9 ? (by - ay) / len : 0;
+    const nx = -uy;
+    const ny = ux;
+    const k = Math.max(1, Math.ceil(len / stepM));
+    for (let i = 0; i <= k; i++) {
+      const x = ax + ((bx - ax) * i) / k;
+      const y = ay + ((by - ay) * i) / k;
+      out.push(x + nx * r, y + ny * r, x - nx * r, y - ny * r);
+      if (i === 0) out.push(x - ux * r, y - uy * r);
+      if (i === k) out.push(x + ux * r, y + uy * r);
+    }
   }
-  const y = t * (extent + gapM + backHalfDepthM);
-  const center: Pt = [
-    layout.hub[0] + layout.l[0] * y,
-    layout.hub[1] + layout.l[1] * y,
-  ];
-  // Local +y (rotate (0,1) by angle) must equal t·l, i.e. angle = axis when t = 1, axis + π otherwise.
-  return { center, angleRad: t > 0 ? layout.axisRad : layout.axisRad + Math.PI };
+  return Float64Array.from(out);
 }
-
-/** Whether a point (with a radius) touches the station's tracks, platforms or goods shed. */
-export function onStationFootprint(layout: StationLayout | null, x: number, y: number, r: number): boolean {
+/**
+ * Whether a point (with a radius) touches the station's tracks, platforms, goods shed, building or
+ * forecourt. `forStreets`: leave out the freight branch line, which streets cross at level crossings.
+ */
+export function onStationFootprint(layout: StationLayout | null, x: number, y: number, r: number, forStreets = false): boolean {
   if (!layout) return false;
   const b = layout.bbox;
   if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
@@ -1107,7 +1464,7 @@ export function onStationFootprint(layout: StationLayout | null, x: number, y: n
   if (s < e[0] - r || s > e[1] + r) return false;
   const c = dx * layout.l[0] + dy * layout.l[1];
   if (c < e[2] - r || c > e[3] + r) return false;
-  return layout.footprint.overlaps(x, y, r, 0);
+  return (forStreets ? layout.streetCut : layout.footprint).overlaps(x, y, r, 0);
 }
 
 /** Whether a segment may come within r of the station (its box along the axis); false means it cannot. */

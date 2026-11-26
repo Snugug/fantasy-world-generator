@@ -65,10 +65,51 @@ export interface RailEraParams {
   minGoodsTrains: number;
   /** One goods train takes the track of this many passenger trains (it runs at half the speed). S: 16 vs 8 mph, 1831. */
   goodsPathWeight: number;
-  /** Goods tonnes a day at a town from which it gets a separate goods station rather than a yard beside the platforms. E. */
-  separateGoodsStationTonnesPerDay: number;
   /** Goods tonnes a day handled per siding in a goods yard. E. */
   goodsTonnesPerSiding: number;
+  /**
+   * Most sidings a goods yard beside the passenger station holds; a town whose goods need more gets a
+   * separate goods station on a freight branch. E (site limit: the strip behind a platform, L "the
+   * combined yard would overflow"; a village or small town yard is 2–4 sidings, L).
+   */
+  maxYardSidings: number;
+  /**
+   * A port's goods go to a goods depot at its quays on a dock branch where its station is at least
+   * this far from the quays (beyond a short cart haul) ... E.
+   */
+  dockBranchMinDistanceM: number;
+  /** ... and its goods fill at least this many sidings (a town yard, not a halt's siding). E (L: village or small town yard 2–4 sidings). */
+  dockBranchMinSidings: number;
+  /** Tonnes one goods wagon carries. S: S&DR 1838, 116 t in 28 wagons ≈ 4.1 t (T). */
+  wagonTonnes: number;
+  /** Length of one goods wagon over buffers, metres. E (a Victorian four-wheel wagon, about 15–18 ft). */
+  wagonLengthM: number;
+
+  // ---- Line capacity and holding points (rule 11)
+  /** Passenger train speed on the open line, km/h. S: 16 mph, Liverpool & Manchester 1831 (T). Goods run at this ÷ goodsPathWeight (8 mph, S 1831). */
+  passengerSpeedKmh: number;
+  /** Minutes one train holds a double-track line before the next may follow (block or time-interval working). E (T: h_min 10 min, Victorian block working unsourced). */
+  headwayMinutes: number;
+  /** Minutes a single-track train adds to its running time for the crossing at each end (token, points). E (T: t_m 3 min). */
+  crossingMarginMinutes: number;
+  /** Highest share of the day a single-track section may be occupied. B: US NCRRP 2014, half the theoretical capacity (T). */
+  singleTrackUtilisationCap: number;
+
+  // ---- Station building (rule 12)
+  /** Building length along the platforms for a station's first face, metres: booking office, booking hall, one waiting room. E. */
+  buildingBaseLengthM: number;
+  /** Building length added per platform face beyond it (another waiting room, porters' and parcels rooms), metres. E. */
+  buildingLengthPerFaceM: number;
+  /** Building depth for the first face, metres. E (a two-room-deep station house). */
+  buildingBaseDepthM: number;
+  /** Building depth added per platform face beyond the first, metres, up to `buildingMaxDepthM`. E. */
+  buildingDepthPerFaceM: number;
+  /** Deepest station building, metres. E. */
+  buildingMaxDepthM: number;
+  /** Forecourt (cab yard) depth in front of the building for the first face, metres. E. */
+  forecourtBaseDepthM: number;
+  /** Forecourt depth added per platform face beyond the first, metres. E. */
+  forecourtDepthPerFaceM: number;
 
   // ---- Platform occupation
   /** Hours a day trains run. E. */
@@ -126,8 +167,23 @@ export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   goodsTonnesPerTrain: 180,
   minGoodsTrains: 1,
   goodsPathWeight: 2,
-  separateGoodsStationTonnesPerDay: 1500,
   goodsTonnesPerSiding: 120,
+  maxYardSidings: 6,
+  dockBranchMinDistanceM: 400,
+  dockBranchMinSidings: 2,
+  wagonTonnes: 4.1,
+  wagonLengthM: 5.5,
+  passengerSpeedKmh: 25.75,
+  headwayMinutes: 10,
+  crossingMarginMinutes: 3,
+  singleTrackUtilisationCap: 0.5,
+  buildingBaseLengthM: 12,
+  buildingLengthPerFaceM: 6,
+  buildingBaseDepthM: 8,
+  buildingDepthPerFaceM: 1,
+  buildingMaxDepthM: 16,
+  forecourtBaseDepthM: 8,
+  forecourtDepthPerFaceM: 2,
   operatingHours: 16,
   dwellMinutes: 2.5,
   turnbackMinutes: 20,
@@ -207,12 +263,30 @@ export interface StationPlan {
   /** Goods handling: none, a yard beside the passenger station, or a separate goods station. */
   goods: {
     kind: 'none' | 'yard' | 'separate';
+    /**
+     * Why the goods go to a separate goods station (rule 9): 'sidings', more sidings than a yard
+     * beside the platforms holds; 'dock', a port whose quays lie away from the station. Null otherwise.
+     */
+    separateReason: 'sidings' | 'dock' | null;
     sidings: number;
     shed: boolean;
     cattleDock: boolean;
     /** Sidings are entered by reversing from a headshunt or the running line. */
     reversingAccess: boolean;
   };
+  /**
+   * Refuge loops (rule 11): loops off the running line where a goods train is held for a faster
+   * train to pass, per direction of travel out of the station (a→b leaves by the b end).
+   */
+  refugeLoops: { aToB: number; bToA: number };
+}
+
+/** Where a station stands, as far as its plan depends on it. */
+export interface StationSite {
+  /** Metres from the station to its town's quays, or null for a town without a harbour. */
+  quayDistanceM?: number | null;
+  /** Refuge loops the stretches out of the station ask of it, per direction (`stretchCapacity`). */
+  refugeLoops?: { aToB: number; bToA: number };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -258,15 +332,47 @@ export interface StationPlan {
 //    `islandPlatformTrackSpacingM`, no slew), so side platforms (L, "the basic design").
 // 8. Platform length = carriagesPerTrain × carriageLengthM + engineLengthM + platformMarginM (T,
 //    "L_platform = L_train,max + 5 m"; engine 15 m is E).
-// 9. Goods: none where no goods train calls and no goods tonnes are handled; a yard beside the
-//    passenger station otherwise; a separate goods station from `separateGoodsStationTonnesPerDay`
-//    (L, "Freight shares the running lines but leaves them backwards"; the threshold is E).
-//    Sidings = ceil(tonnes ÷ goodsTonnesPerSiding), at least 1, at most MAX_GOODS_SIDINGS (E). A goods
-//    shed and cattle dock from two sidings up (L, "Halt: none or 1 siding. Village or small town: 2–4
-//    sidings, goods shed, loading bank, cattle dock"). Sidings are always entered by reversing (L,
-//    trailing connections, "reversing was the default at every size").
+// 9. Goods: none where no goods train calls and no goods tonnes are handled. Otherwise sidings =
+//    ceil(tonnes ÷ goodsTonnesPerSiding), at least 1, at most MAX_GOODS_SIDINGS (E), and:
+//    a. a yard beside the passenger station (L, "Freight shares the running lines but leaves them
+//       backwards") holding at most `maxYardSidings`; a town needing more sidings gets a separate
+//       goods station on a freight branch instead (L, "Separate goods station when the combined yard
+//       would overflow"; the site limit is E). Reason 'sidings'.
+//    b. a port (a town with a harbour) whose quays are at least `dockBranchMinDistanceM` from the
+//       station and whose goods fill at least `dockBranchMinSidings` sidings has its goods station at
+//       the quays, on a dock branch from the station (L, "City or port: ... dock branch ... to the
+//       quays"; Weymouth harbour tramway; the two thresholds are E: past a short cart haul, and a town
+//       yard's traffic rather than a halt's siding). Reason 'dock'.
+//    A goods shed and cattle dock from two sidings up (L, "Halt: none or 1 siding. Village or small
+//    town: 2–4 sidings, goods shed, loading bank, cattle dock"). Sidings are always entered by
+//    reversing (L, trailing connections, "reversing was the default at every size").
 // 10. A station no train uses is a halt: one platform track a direction, nothing else, goods by its
 //    tonnes as in rule 9 (E).
+// 11. Line capacity and holding points, per stretch of track between two stations (`stretchCapacity`;
+//    T, "Section capacity caps the sum and places the loops"; "Through roads and goods loops exist for
+//    speed differences"). Trains a day each way: every service over the stretch (all-stations,
+//    expresses, short workings, goods). Running time T = length ÷ passengerSpeedKmh; a goods train
+//    takes goodsPathWeight × T (it runs at half the speed: 8 against 16 mph, S 1831), so it holds the
+//    faster trains behind it for lag = (goodsPathWeight − 1) × T.
+//    a. Double track, per direction: a passenger train holds the line for `headwayMinutes`; a goods
+//       train for headway + lag, where nothing lets it step aside. Utilisation = Σ over the day ÷
+//       (operatingHours × 60). Over `utilisationCap`, with both goods and faster trains on it, the
+//       goods trains must be held for the faster ones: each end station gets refuge loops for the
+//       direction leaving it into the stretch (sized by the station test of rule 3 on the goods
+//       trains held, at least one), and the stretch gets k holding points between (refuge sidings at
+//       block posts, at equal running-time fractions, T), k the fewest that bring the utilisation with
+//       lag ÷ (k + 1) per section under the cap. Without both kinds of train holding cannot help: the
+//       stretch is flagged over capacity (T: lengthen trains or add tracks).
+//    b. Single track (the last stretch into a terminus laid single, station-layout's rule): both
+//       directions share it, each train holding a section for its running time + `crossingMarginMinutes`.
+//       Passing loops k = the fewest that split it into k + 1 sections of equal running time each
+//       under `singleTrackUtilisationCap` (T, "N_loops = ceil(T_run / T_sec,max) − 1").
+//    More trains never give fewer loops (each count is the least meeting a bound its load only raises).
+// 12. Station building (`stationBuildingSize`): booking hall, offices and waiting rooms grow with the
+//    platform faces the station serves (E). Length = buildingBaseLengthM + buildingLengthPerFaceM ×
+//    (faces − 1), never longer than the platforms; depth = buildingBaseDepthM + buildingDepthPerFaceM ×
+//    (faces − 1), at most buildingMaxDepthM; a forecourt in front, forecourtBaseDepthM +
+//    forecourtDepthPerFaceM × (faces − 1) deep. The town's size picks only the style, never the size.
 // ---------------------------------------------------------------------------------------------
 
 /** Most sidings at one goods yard or goods station. E. */
@@ -355,17 +461,150 @@ export function planGoods(
   goodsTonnesPerDay: number,
   goodsStops: boolean,
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+  quayDistanceM: number | null = null,
 ): StationPlan['goods'] {
   const tonnes = Number.isFinite(goodsTonnesPerDay) ? Math.max(0, goodsTonnesPerDay) : 0;
   if (!goodsStops && tonnes <= NO_GOODS_TONNES_PER_DAY) {
-    return { kind: 'none', sidings: 0, shed: false, cattleDock: false, reversingAccess: false };
+    return { kind: 'none', separateReason: null, sidings: 0, shed: false, cattleDock: false, reversingAccess: false };
   }
-  const kind = tonnes >= params.separateGoodsStationTonnesPerDay ? 'separate' : 'yard';
   const sidings = Math.min(
     MAX_GOODS_SIDINGS,
     Math.max(1, Math.ceil(tonnes / Math.max(params.goodsTonnesPerSiding, 1e-9) - 1e-9)),
   );
-  return { kind, sidings, shed: sidings >= 2, cattleDock: sidings >= 2, reversingAccess: true };
+  const separateReason: StationPlan['goods']['separateReason'] =
+    sidings > params.maxYardSidings
+      ? 'sidings'
+      : quayDistanceM !== null &&
+          Number.isFinite(quayDistanceM) &&
+          quayDistanceM >= params.dockBranchMinDistanceM &&
+          sidings >= params.dockBranchMinSidings
+        ? 'dock'
+        : null;
+  return {
+    kind: separateReason ? 'separate' : 'yard',
+    separateReason,
+    sidings,
+    shed: sidings >= 2,
+    cattleDock: sidings >= 2,
+    reversingAccess: true,
+  };
+}
+
+/** Length of the era's longest goods train, metres: its wagons, a brake van, the engine and the platform margin. */
+export function goodsTrainLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+  const wagons = Math.ceil(params.goodsTonnesPerTrain / Math.max(params.wagonTonnes, 1e-9) - 1e-9);
+  return (wagons + 1) * params.wagonLengthM + (params.engineLengthM ?? DEFAULT_ENGINE_LENGTH_M) + params.platformMarginM;
+}
+
+/** Traffic over one stretch of track between two stations, trains a day each way. */
+export interface StretchTraffic {
+  lengthM: number;
+  passengerTrainsPerDay: number;
+  goodsTrainsPerDay: number;
+  singleTrack: boolean;
+}
+
+/** What a stretch needs to carry its trains (rule 11). */
+export interface StretchCapacity {
+  /** Share of the day the stretch is held, per direction on double track, both ways on single track, with no holding point. */
+  utilisation: number;
+  /** The cap it is held to (utilisationCap or singleTrackUtilisationCap). */
+  cap: number;
+  /** Holding points between the end stations: refuge sidings at block posts (double track) or passing loops (single track). */
+  holdingPoints: number;
+  /** Metres along the stretch from its first station to each holding point (equal running-time fractions). */
+  holdingAlongM: number[];
+  /** Refuge loops each end station gets for the direction leaving it into the stretch (double track only). */
+  refugeLoopsAtEnds: number;
+  /** No number of holding points brings it under the cap (only one speed of train, or headways alone fill the day). */
+  overCapacity: boolean;
+}
+
+/** Most holding points one stretch is given: a guard only (a stretch needing more is flagged over capacity). */
+export const MAX_HOLDING_POINTS = 100;
+
+/** Line capacity of one stretch and the holding points it needs (rule 11). O(1). */
+export function stretchCapacity(
+  traffic: StretchTraffic,
+  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+): StretchCapacity {
+  const day = Math.max(params.operatingHours, 1e-9) * 60;
+  const np = Math.max(0, traffic.passengerTrainsPerDay || 0);
+  const ng = Math.max(0, traffic.goodsTrainsPerDay || 0);
+  const runP = (Math.max(0, traffic.lengthM) / 1000 / Math.max(params.passengerSpeedKmh, 1e-9)) * 60;
+  const runG = runP * Math.max(1, params.goodsPathWeight);
+  const along = (k: number): number[] =>
+    Array.from({ length: k }, (_, i) => (traffic.lengthM * (i + 1)) / (k + 1));
+  if (traffic.singleTrack) {
+    const cap = params.singleTrackUtilisationCap;
+    const m = params.crossingMarginMinutes;
+    const utilisation = (2 * (np * (runP + m) + ng * (runG + m))) / day;
+    let k = 0;
+    let overCapacity = false;
+    if (utilisation > cap) {
+      const room = cap * day - 2 * (np + ng) * m;
+      if (room <= 0) {
+        overCapacity = true;
+        k = MAX_HOLDING_POINTS;
+      } else {
+        k = Math.max(0, Math.ceil((2 * (np * runP + ng * runG)) / room - 1e-9) - 1);
+        if (k > MAX_HOLDING_POINTS) {
+          k = MAX_HOLDING_POINTS;
+          overCapacity = true;
+        }
+      }
+    }
+    return { utilisation, cap, holdingPoints: k, holdingAlongM: along(k), refugeLoopsAtEnds: 0, overCapacity };
+  }
+  const cap = params.utilisationCap;
+  const h = params.headwayMinutes;
+  const lag = runG - runP;
+  const utilisation = (np * h + ng * (h + lag)) / day;
+  if (utilisation <= cap) {
+    return { utilisation, cap, holdingPoints: 0, holdingAlongM: [], refugeLoopsAtEnds: 0, overCapacity: false };
+  }
+  if (np === 0 || ng === 0) {
+    return { utilisation, cap, holdingPoints: 0, holdingAlongM: [], refugeLoopsAtEnds: 0, overCapacity: true };
+  }
+  const room = cap * day - (np + ng) * h;
+  let k: number;
+  let overCapacity = false;
+  if (room <= 0) {
+    k = MAX_HOLDING_POINTS;
+    overCapacity = true;
+  } else {
+    k = Math.max(1, Math.ceil((ng * lag) / room - 1e-9) - 1);
+    if (k > MAX_HOLDING_POINTS) {
+      k = MAX_HOLDING_POINTS;
+      overCapacity = true;
+    }
+  }
+  // A goods train held at an end stands while a faster train clears the headway ahead and behind it.
+  const held = ((ng / (day / 60)) * 2 * h) / 60;
+  const refugeLoopsAtEnds = tracksForLoad(held, cap, 1);
+  return { utilisation, cap, holdingPoints: k, holdingAlongM: along(k), refugeLoopsAtEnds, overCapacity };
+}
+
+/** Building, forecourt (metres) from the platform faces a station serves (rule 12). */
+export function stationBuildingSize(
+  faces: number,
+  platformLengthM: number,
+  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+): { lengthM: number; depthM: number; forecourtDepthM: number } {
+  const extra = Math.max(0, Math.round(faces) - 1);
+  return {
+    lengthM: Math.min(platformLengthM, params.buildingBaseLengthM + params.buildingLengthPerFaceM * extra),
+    depthM: Math.min(params.buildingMaxDepthM, params.buildingBaseDepthM + params.buildingDepthPerFaceM * extra),
+    forecourtDepthM: params.forecourtBaseDepthM + params.forecourtDepthPerFaceM * extra,
+  };
+}
+
+/** Platform faces a plan builds: every platform track and bay (a terminus: its dead-end faces, at least one). */
+export function platformFaces(plan: StationPlan, terminus: boolean): number {
+  if (terminus) {
+    return Math.max(1, plan.bays.a + plan.bays.b + Math.max(plan.platformTracks.aToB, plan.platformTracks.bToA));
+  }
+  return plan.platformTracks.aToB + plan.platformTracks.bToA + plan.bays.a + plan.bays.b;
 }
 
 /** What a station is built with, from the trains that use it and the goods it handles. O(calls). */
@@ -373,9 +612,14 @@ export function planStation(
   calls: readonly StationCall[],
   goodsTonnesPerDay: number,
   params: RailEraParams = VICTORIAN_RAIL_PARAMS,
+  site: StationSite = {},
 ): StationPlan {
   const loads = stationLoads(calls, params);
-  const goods = planGoods(goodsTonnesPerDay, loads.goodsStops, params);
+  const goods = planGoods(goodsTonnesPerDay, loads.goodsStops, params, site.quayDistanceM ?? null);
+  const refugeLoops = {
+    aToB: Math.max(0, Math.round(site.refugeLoops?.aToB ?? 0)),
+    bToA: Math.max(0, Math.round(site.refugeLoops?.bToA ?? 0)),
+  };
   const platformLengthM = platformLengthFor(params);
   const cap = params.utilisationCap;
 
@@ -389,6 +633,7 @@ export function planStation(
       platformLengthM,
       island: false,
       goods,
+      refugeLoops,
     };
   }
 
@@ -420,5 +665,6 @@ export function planStation(
     platformLengthM,
     island,
     goods,
+    refugeLoops,
   };
 }
