@@ -44,8 +44,6 @@ export const SERVICE_LENGTH_RULES = {
   /** Owner, 2026-11-19: no one- or two-stop services. */
   minStations: 4,
 } as const;
-/** Owner, 2026-11-19: four services on one stretch is too many ("four lines between Jiuquang and Xuzhou"). */
-const MAX_SERVICES_PER_STRETCH = 3;
 /** A line carries on from one track into another turning at most this far, degrees. */
 export const THROUGH_RUNNING_MAX_TURN_DEG = 60;
 /** How far out a line's heading is read to rank the ways on at a station, km. */
@@ -650,9 +648,9 @@ export function deriveRailServices(
       while (s >= 0 && !line.stretches.includes(s) && !addS.includes(s)) {
         const nextAt = otherEnd(s, at);
         if (line.stations.includes(nextAt) || addV.includes(nextAt)) break;
-        // Within the length caps (R15), and never a fourth service on one stretch (owner, 2026-11-19).
+        // Within the length caps (R15). Any number of services may share a stretch (owner, 2026-11-25:
+        // "four trains sharing the same track is fine"; the 2026-11-19 remark was about overlapping lines).
         if (new Set(line.stations).size + addV.length + 1 > capsAt(v).stations) break;
-        if (services.filter((l) => l !== line && l.stretches.includes(s)).length >= MAX_SERVICES_PER_STRETCH) break;
         addS.push(s);
         addV.push(nextAt);
         const cur = s;
