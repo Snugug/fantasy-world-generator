@@ -909,7 +909,7 @@ describe('street-level city synthesis', () => {
         return { st, pts };
       });
 
-    // 1. Perimeter ring road is a single closed continuous loop (not shredded by dryEnvelope)
+    // 1. Perimeter ring road is a single closed, uniform circular loop (no gaps, no belt-squeezed waist)
     const closedRings = arterials.filter(({ pts }) => {
       if (pts.length < 12) return false;
       const a = pts[0]!;
@@ -917,6 +917,10 @@ describe('street-level city synthesis', () => {
       return Math.hypot(a[0] - b[0], a[1] - b[1]) < 4;
     });
     expect(closedRings.length).toBeGreaterThanOrEqual(1);
+    const ringRadii = closedRings[0]!.pts.map(([x, y]) => Math.hypot(x, y));
+    const ringMinR = Math.min(...ringRadii);
+    const ringMaxR = Math.max(...ringRadii);
+    expect(ringMaxR - ringMinR).toBeLessThan(8);
 
     // 2. Every external highway gate connects flush onto the arterial network
     const minDistToArterials = (px: number, py: number, skipIdx = -1): number => {
@@ -982,10 +986,10 @@ describe('street-level city synthesis', () => {
       return Math.max(r0, r1) > 900 && Math.min(r0, r1) < 600;
     });
     expect(harborApproaches.length).toBe(1);
-    // Must begin near the southern perimeter (~520m), NOT overlapping 40m parallel inside the city
+    // Must begin right at Cardo's southern ring-road intersection (not overlapping parallel inside the city)
     const hPts = harborApproaches[0]!.pts;
     const innerR = Math.min(Math.hypot(hPts[0]![0], hPts[0]![1]), Math.hypot(hPts[hPts.length - 1]![0], hPts[hPts.length - 1]![1]));
-    expect(innerR).toBeGreaterThan(500);
+    expect(innerR).toBeGreaterThan(ringMinR - 10);
   });
 
   it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {

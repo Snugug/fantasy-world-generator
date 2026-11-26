@@ -204,7 +204,8 @@ export function generateStreetNetwork(
       return pointInPoly(x, y, ctx.dryEnvelope);
     };
 
-    if (!checkWater && !clipToCity && !checkRail) {
+    const hasWaterHazard = checkWater && (ctx.hasOceanOrLakeWater || ctx.localRiverRuns.length > 0);
+    if (!hasWaterHazard && !clipToCity && !checkRail) {
       rawLines.push({ tier, pts, widthM });
       return;
     }
@@ -401,9 +402,10 @@ export function generateStreetNetwork(
       const bothInInnerDry =
         segWaterFree &&
         segRailFree &&
-        dryInnerRSq > 0 &&
-        (a[0] - cx) * (a[0] - cx) + (a[1] - cy) * (a[1] - cy) <= dryInnerRSq &&
-        (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy) <= dryInnerRSq;
+        (!clipToCity ||
+          (dryInnerRSq > 0 &&
+            (a[0] - cx) * (a[0] - cx) + (a[1] - cy) * (a[1] - cy) <= dryInnerRSq &&
+            (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy) <= dryInnerRSq));
 
       const stepDist = bothInInnerDry
         ? Math.max(len, 1)
@@ -541,18 +543,15 @@ export function generateStreetNetwork(
     }
   };
 
-  // Exact ray-polygon distance from `center` to `ctx.dryEnvelope` along `angle`, used to fit
-  // perimeter ring boulevards smoothly inside the actual dry city outline instead of clipping them
-  // into broken fragments on elliptical or coastal sites (e.g., Kenas on seed 956257).
-  const dryRadiusAtAngle = (angle: number): number => {
-    const env = ctx.dryEnvelope;
-    if (env.length < 3) return baseRadiusM;
+  // Exact ray-polygon distance from `center` to a polygon along `angle`.
+  const rayPolyRadiusAtAngle = (poly: ReadonlyArray<Pt>, angle: number): number => {
+    if (poly.length < 3) return baseRadiusM;
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
     let bestT = Infinity;
-    for (let i = 0, n = env.length, j = n - 1; i < n; j = i++) {
-      const a = env[j]!;
-      const b = env[i]!;
+    for (let i = 0, n = poly.length, j = n - 1; i < n; j = i++) {
+      const a = poly[j]!;
+      const b = poly[i]!;
       const ex = b[0] - a[0];
       const ey = b[1] - a[1];
       const denom = dx * ey - dy * ex;
@@ -568,49 +567,25 @@ export function generateStreetNetwork(
     return Number.isFinite(bestT) ? bestT : baseRadiusM;
   };
 
-  /**
-   * Builds a smooth closed ring radius table fitted cleanly inside `ctx.dryEnvelope` so perimeter
-   * boulevards stay continuous on dry land rather than getting shredded by dryEnvelope clipping.
-   */
-  const buildDryFittedRingRadii = (
-    targetRadius: number,
-    segs: number,
-    wobble = 0,
-    insetM = 14,
-  ): number[] => {
-    const raw: number[] = new Array(segs);
-    const minR = Math.min(targetRadius, Math.max(innerRingR + 18, baseRadiusM * 0.32));
-    for (let i = 0; i < segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      const desired = targetRadius * (1 + (wobble > 0 ? Math.sin(a * 3 + targetRadius * 0.02) * wobble : 0));
-      const maxDry = Math.max(minR, dryRadiusAtAngle(a) - insetM);
-      raw[i] = Math.min(desired, maxDry);
+  // Compute the true unstretched urban core radius from `ctx.envelope` (ignoring harbor tail
+  // stretching, which inflates mean `baseRadiusM` on ports like Kenas while leaving N/W/E smaller).
+  // Using a uniform circular radius keeps geometric ring boulevards clean, unpinched circles on
+  // dry land while still clipping naturally at genuine ocean/lake shorelines.
+  const coreOuterRingR = (() => {
+    const env = ctx.envelope;
+    if (env.length < 3) return outerRingR;
+    const samples: number[] = new Array(env.length);
+    for (let i = 0; i < env.length; i++) {
+      const p = env[i]!;
+      samples[i] = Math.hypot(p[0] - cx, p[1] - cy);
     }
-    // Two inward-only smoothing passes keep the boulevard graceful without pushing back outside dryEnvelope
-    let cur = raw;
-    for (let pass = 0; pass < 2; pass++) {
-      const next: number[] = new Array(segs);
-      for (let i = 0; i < segs; i++) {
-        const prev = cur[(i + segs - 1) % segs]!;
-        const self = cur[i]!;
-        const nxt = cur[(i + 1) % segs]!;
-        next[i] = Math.min(self, prev * 0.25 + self * 0.5 + nxt * 0.25);
-      }
-      cur = next;
-    }
-    return cur;
-  };
-
-  const sampleRingRadius = (radii: ReadonlyArray<number>, angle: number): number => {
-    const n = radii.length;
-    let norm = angle % (Math.PI * 2);
-    if (norm < 0) norm += Math.PI * 2;
-    const f = (norm / (Math.PI * 2)) * n;
-    const i0 = Math.floor(f) % n;
-    const i1 = (i0 + 1) % n;
-    const t = f - Math.floor(f);
-    return radii[i0]! * (1 - t) + radii[i1]! * t;
-  };
+    samples.sort((a, b) => a - b);
+    const p25 = samples[Math.floor(samples.length * 0.25)] ?? baseRadiusM;
+    const minEnv = samples[0] ?? p25;
+    // Stay cleanly inside the unstretched town envelope without ever shrinking below innerRingR
+    const capped = Math.min(outerRingR, p25 * 0.88, minEnv * 0.96);
+    return Math.max(innerRingR + 24, capped);
+  })();
 
   const addArcRing = (
     radius: number,
@@ -618,24 +593,18 @@ export function generateStreetNetwork(
     tier: CityStreetTier,
     w: number,
     wobble = 0,
-    fitToDry = true,
-  ): number[] => {
-    const radii = fitToDry
-      ? buildDryFittedRingRadii(radius, segs, wobble, tier === 'arterial' || tier === 'causeway' ? 14 : 18)
-      : Array.from({ length: segs }, (_, i) => {
-          const a = (i / segs) * Math.PI * 2;
-          return radius * (1 + (wobble > 0 ? Math.sin(a * 3 + radius * 0.02) * wobble : 0));
-        });
+  ): void => {
+    // Scale radii proportionally when harbor-lobe stretching inflated outerRingR above coreOuterRingR
+    const effRadius = outerRingR > 1 ? radius * Math.min(1, coreOuterRingR / outerRingR) : radius;
     const pts: Pt[] = [];
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
-      const rr = radii[i % segs]!;
+      const rr = effRadius * (1 + (wobble > 0 ? Math.sin(a * 3 + effRadius * 0.02) * wobble : 0));
       pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
     }
-    // Perimeter rings fitted to dryEnvelope pass clipToCity=false so ocean/river clipping still
-    // applies while boundary rounding never tears holes in the ring road.
-    addLine(tier, pts, w, true, !fitToDry);
-    return radii;
+    // Use clipToCity=false so dry land never tears holes in a circular ring road, while
+    // checkDry=true still clips cleanly at genuine ocean/lake shorelines and bridges rivers.
+    addLine(tier, pts, w, true, false);
   };
 
   const addArcSegment = (
@@ -648,14 +617,14 @@ export function generateStreetNetwork(
     let diff = a1 - a0;
     while (diff < 0) diff += Math.PI * 2;
     if (diff < 0.08 || diff > Math.PI * 1.5) return;
-    const steps = Math.max(2, Math.ceil((diff * radius) / 60));
+    const effRadius = outerRingR > 1 ? radius * Math.min(1, coreOuterRingR / outerRingR) : radius;
+    const steps = Math.max(2, Math.ceil((diff * effRadius) / 60));
     const pts: Pt[] = [];
     for (let s = 0; s <= steps; s++) {
       const a = a0 + (diff * s) / steps;
-      const rr = Math.min(radius, Math.max(innerRingR + 12, dryRadiusAtAngle(a) - 18));
-      pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+      pts.push([cx + Math.cos(a) * effRadius, cy + Math.sin(a) * effRadius]);
     }
-    addLine(tier, pts, w, true, true);
+    addLine(tier, pts, w, true, false);
   };
 
   const pattern = styleSpec.streetPattern;
@@ -669,18 +638,12 @@ export function generateStreetNetwork(
   };
   const isOrthoGrid = pattern === 'orthogonal-grid' || pattern === 'cardinal-ward-grid';
   const isRectGrid = isOrthoGrid && profile.wallShape === 'rect';
-  // Shrink rectangular perimeter if dryEnvelope is tighter along the primary/transverse axes
   const fitRectExtent = (desired: number, axisAngle: number): number => {
-    const dPos = dryRadiusAtAngle(axisAngle) - 16;
-    const dNeg = dryRadiusAtAngle(axisAngle + Math.PI) - 16;
-    const dDiag1 = (dryRadiusAtAngle(axisAngle + Math.PI * 0.25) - 16) * 0.72;
-    const dDiag2 = (dryRadiusAtAngle(axisAngle - Math.PI * 0.25) - 16) * 0.72;
-    const dDiag3 = (dryRadiusAtAngle(axisAngle + Math.PI * 0.75) - 16) * 0.72;
-    const dDiag4 = (dryRadiusAtAngle(axisAngle - Math.PI * 0.75) - 16) * 0.72;
-    return Math.max(
-      innerRingR + 24,
-      Math.min(desired, dPos, dNeg, dDiag1, dDiag2, dDiag3, dDiag4),
-    );
+    const dPos = rayPolyRadiusAtAngle(ctx.envelope, axisAngle) - 16;
+    const dNeg = rayPolyRadiusAtAngle(ctx.envelope, axisAngle + Math.PI) - 16;
+    // Also respect coreOuterRingR so harbor-lobe stretching never inflates a rectangular grid
+    // past the unstretched dry town core.
+    return Math.max(innerRingR + 24, Math.min(desired, coreOuterRingR * 0.92, dPos, dNeg));
   };
   const rectHalfW = isRectGrid ? fitRectExtent(baseRadiusM * 0.72, primaryAxisRad) : baseRadiusM * 0.72;
   const rectHalfH = isRectGrid ? fitRectExtent(baseRadiusM * 0.64, primaryAxisRad + Math.PI * 0.5) : baseRadiusM * 0.64;
@@ -1001,8 +964,8 @@ export function generateStreetNetwork(
         const dist = Math.hypot(vx, vy);
         const ux = vx / dist;
         const uy = vy / dist;
-        // Overlap 6m back into the continued road centerline for a seamless welded join
-        const startOnRoad: Pt = [bestExt.ep[0] - bestExt.dir[0] * 6, bestExt.ep[1] - bestExt.dir[1] * 6];
+        // Overlap 2m back along the continued road's own centerline (collinear, never crossing out)
+        const startOnRoad: Pt = [bestExt.ep[0] - bestExt.dir[0] * 2, bestExt.ep[1] - bestExt.dir[1] * 2];
         const endAtHub: Pt =
           edgeOffsetM > 0 && dist > edgeOffsetM + 4
             ? [hubPt[0] - ux * edgeOffsetM, hubPt[1] - uy * edgeOffsetM]
@@ -1013,7 +976,8 @@ export function generateStreetNetwork(
         return emitPath([startOnRoad, bestExt.ep, endAtHub]);
       }
 
-      // 3. Emit flush T-junction into the best main arterial segment
+      // 3. Emit flush T-junction terminating EXACTLY at the receiving road's centerline (0m overshoot,
+      //    so two-pass rendering welds seamlessly with ZERO stub poking out the far side!)
       if (bestJoin && (!bestJoin.crossesOcean || bestJoin.dist < 60)) {
         const dux = (bestJoin.pt[0] - hubPt[0]) / bestJoin.dist;
         const duy = (bestJoin.pt[1] - hubPt[1]) / bestJoin.dist;
@@ -1021,10 +985,7 @@ export function generateStreetNetwork(
           edgeOffsetM > 0 && bestJoin.dist > edgeOffsetM + 4
             ? [hubPt[0] + dux * edgeOffsetM, hubPt[1] + duy * edgeOffsetM]
             : hubPt;
-        // Extend 6m past receiving road centerline so two-pass casing/fill welds with zero seam
-        const overPt: Pt = [bestJoin.pt[0] + dux * 6, bestJoin.pt[1] + duy * 6];
-        const endPt: Pt = ctx.isDry(overPt[0], overPt[1], 0) ? overPt : bestJoin.pt;
-        return emitPath([startPt, endPt]);
+        return emitPath([startPt, bestJoin.pt]);
       }
     }
 
@@ -1093,14 +1054,9 @@ export function generateStreetNetwork(
           }
         }
         if (bestPair && bestPair.dist > 4) {
-          const ux = (bestPair.b[0] - bestPair.a[0]) / bestPair.dist;
-          const uy = (bestPair.b[1] - bestPair.a[1]) / bestPair.dist;
-          const p0: Pt = [bestPair.a[0] - ux * 5, bestPair.a[1] - uy * 5];
-          const p1: Pt = [bestPair.b[0] + ux * 5, bestPair.b[1] + uy * 5];
-          const s0 = ctx.isDry(p0[0], p0[1], 0) ? p0 : bestPair.a;
-          const s1 = ctx.isDry(p1[0], p1[1], 0) ? p1 : bestPair.b;
           const before = rawLines.length;
-          addLine('arterial', [s0, s1], profile.arterialWidthM * 0.92, true, false, true);
+          // End cleanly at both receiving road centerlines (0m overshoot -> zero stub poking through)
+          addLine('arterial', [bestPair.a, bestPair.b], profile.arterialWidthM * 0.92, true, false, true);
           if (rawLines.length > before) linkedAny = true;
         }
       }
@@ -1127,6 +1083,7 @@ export function generateStreetNetwork(
     const innerSq = Math.min(innerRingR, isRectGrid ? Math.min(rectHalfW, rectHalfH) * 0.45 : outerRingR * 0.45);
     if (isRectGrid) {
       // Rectangular Perimeter Boulevard hugging cleanly inside rectangular city walls
+      // (clipToCity=false so dry-land corners are never chopped into disconnected fragments!)
       addLine(
         'arterial',
         [
@@ -1137,6 +1094,8 @@ export function generateStreetNetwork(
           rotPt(-rectHalfW, -rectHalfH),
         ],
         profile.arterialWidthM,
+        true,
+        false,
       );
       // Inner Civic Square Boulevard around dry central plaza
       addLine(
@@ -1149,10 +1108,12 @@ export function generateStreetNetwork(
           rotPt(-innerSq, -innerSq),
         ],
         profile.arterialWidthM * 0.9,
+        true,
+        false,
       );
       // Cardo & Decumanus main boulevards terminating cleanly on the Rectangular Perimeter Boulevard
-      addLine('arterial', [rotPt(-rectHalfW, 0), rotPt(rectHalfW, 0)], profile.arterialWidthM);
-      addLine('arterial', [rotPt(0, -rectHalfH), rotPt(0, rectHalfH)], profile.arterialWidthM);
+      addLine('arterial', [rotPt(-rectHalfW, 0), rotPt(rectHalfW, 0)], profile.arterialWidthM, true, false);
+      addLine('arterial', [rotPt(0, -rectHalfH), rotPt(0, rectHalfH)], profile.arterialWidthM, true, false);
       gatePoints.push(
         { pos: rotPt(rectHalfW, 0), angleRad: primaryAxisRad },
         { pos: rotPt(-rectHalfW, 0), angleRad: primaryAxisRad + Math.PI },
@@ -1168,7 +1129,7 @@ export function generateStreetNetwork(
         const isMajor = Math.abs(k) % 2 === 0;
         const tier: CityStreetTier = isMajor ? 'secondary' : allowAlley ? 'alley' : 'secondary';
         const w = isMajor ? profile.secondaryWidthM : profile.alleyWidthM;
-        addLine(tier, [rotPt(off, -rectHalfH), rotPt(off, rectHalfH)], w);
+        addLine(tier, [rotPt(off, -rectHalfH), rotPt(off, rectHalfH)], w, true, false);
       }
       for (let k = -nY; k <= nY; k++) {
         if (k === 0) continue;
@@ -1176,78 +1137,31 @@ export function generateStreetNetwork(
         const isMajor = Math.abs(k) % 2 === 0;
         const tier: CityStreetTier = isMajor ? 'secondary' : allowAlley ? 'alley' : 'secondary';
         const w = isMajor ? profile.secondaryWidthM : profile.alleyWidthM;
-        addLine(tier, [rotPt(-rectHalfW, off), rotPt(rectHalfW, off)], w);
+        addLine(tier, [rotPt(-rectHalfW, off), rotPt(rectHalfW, off)], w, true, false);
       }
     } else {
-      const halfSpan = outerRingR;
-      // Smooth dry-fitted Perimeter Boulevard hugging the actual city outline so North/West/East arcs
-      // never get shredded by an elliptical or coastal dryEnvelope!
-      const perimRadii = addArcRing(halfSpan, 36, 'arterial', profile.arterialWidthM, 0, true);
-      const rPosX = sampleRingRadius(perimRadii, primaryAxisRad);
-      const rNegX = sampleRingRadius(perimRadii, primaryAxisRad + Math.PI);
-      const rPosY = sampleRingRadius(perimRadii, primaryAxisRad + Math.PI * 0.5);
-      const rNegY = sampleRingRadius(perimRadii, primaryAxisRad - Math.PI * 0.5);
-      // Cardo & Decumanus main boulevards extend cleanly to the actual perimeter boulevard (+5m weld)
-      addLine('arterial', [rotPt(-(rNegX + 5), 0), rotPt(rPosX + 5, 0)], profile.arterialWidthM, true, false);
-      addLine('arterial', [rotPt(0, -(rNegY + 5)), rotPt(0, rPosY + 5)], profile.arterialWidthM, true, false);
+      const halfSpan = coreOuterRingR;
+      // Smooth circular Perimeter Boulevard sized to the unstretched town core
+      // (never squeezed inward like a belt, never faceted at z16+, and never shredded on dry land!)
+      addArcRing(outerRingR, isVillage ? 32 : 56, 'arterial', profile.arterialWidthM, 0);
+      // Cardo & Decumanus terminate EXACTLY on the ring road centerline (0m overshoot -> zero stubs!)
+      addLine('arterial', [rotPt(-halfSpan, 0), rotPt(halfSpan, 0)], profile.arterialWidthM, true, false);
+      addLine('arterial', [rotPt(0, -halfSpan), rotPt(0, halfSpan)], profile.arterialWidthM, true, false);
       for (const a of [primaryAxisRad, primaryAxisRad + Math.PI * 0.5, primaryAxisRad + Math.PI, primaryAxisRad - Math.PI * 0.5]) {
-        const rr = sampleRingRadius(perimRadii, a);
-        gatePoints.push({ pos: [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr], angleRad: a });
+        gatePoints.push({ pos: [cx + Math.cos(a) * halfSpan, cy + Math.sin(a) * halfSpan], angleRad: a });
       }
 
-      // Build the closed perimeter polygon so interior grid streets terminate cleanly ON the ring road
-      const perimPoly: Pt[] = [];
-      for (let i = 0; i < perimRadii.length; i++) {
-        const a = (i / perimRadii.length) * Math.PI * 2;
-        const rr = perimRadii[i]!;
-        perimPoly.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
-      }
-      const clipGridLineToPerim = (pA: Pt, pB: Pt): [Pt, Pt] | null => {
-        const hits: number[] = [];
-        const dx = pB[0] - pA[0];
-        const dy = pB[1] - pA[1];
-        for (let i = 0, n = perimPoly.length, j = n - 1; i < n; j = i++) {
-          const e0 = perimPoly[j]!;
-          const e1 = perimPoly[i]!;
-          const ex = e1[0] - e0[0];
-          const ey = e1[1] - e0[1];
-          const denom = dx * ey - dy * ex;
-          if (Math.abs(denom) < 1e-9) continue;
-          const rx = e0[0] - pA[0];
-          const ry = e0[1] - pA[1];
-          const t = (rx * ey - ry * ex) / denom;
-          const u = (rx * dy - ry * dx) / denom;
-          if (t >= 0 && t <= 1 && u >= -1e-6 && u <= 1 + 1e-6) {
-            hits.push(t);
-          }
-        }
-        if (hits.length < 2) return null;
-        hits.sort((a, b) => a - b);
-        const t0 = hits[0]!;
-        const t1 = hits[hits.length - 1]!;
-        if (t1 - t0 < 1e-3) return null;
-        return [
-          [pA[0] + dx * t0, pA[1] + dy * t0],
-          [pA[0] + dx * t1, pA[1] + dy * t1],
-        ];
-      };
-
-      const maxSpan = Math.max(rPosX, rNegX, rPosY, rNegY);
-      const nLines = Math.max(1, Math.min(9, Math.floor((maxSpan * 0.94) / step)));
+      const nLines = Math.max(1, Math.min(9, Math.floor((halfSpan * 0.94) / step)));
       for (let k = -nLines; k <= nLines; k++) {
         if (k === 0) continue;
         const off = k * step;
+        const chord = Math.sqrt(Math.max(0, halfSpan * halfSpan - off * off));
+        if (chord < step * 0.65) continue;
         const isMajor = Math.abs(k) % 2 === 0;
         const tier: CityStreetTier = isMajor ? 'secondary' : allowAlley ? 'alley' : 'secondary';
         const w = isMajor ? profile.secondaryWidthM : profile.alleyWidthM;
-        const vClip = clipGridLineToPerim(rotPt(off, -(maxSpan + 40)), rotPt(off, maxSpan + 40));
-        if (vClip && Math.hypot(vClip[1][0] - vClip[0][0], vClip[1][1] - vClip[0][1]) >= step * 0.65) {
-          addLine(tier, vClip, w, true, false);
-        }
-        const hClip = clipGridLineToPerim(rotPt(-(maxSpan + 40), off), rotPt(maxSpan + 40, off));
-        if (hClip && Math.hypot(hClip[1][0] - hClip[0][0], hClip[1][1] - hClip[0][1]) >= step * 0.65) {
-          addLine(tier, hClip, w, true, false);
-        }
+        addLine(tier, [rotPt(off, -chord), rotPt(off, chord)], w, true, false);
+        addLine(tier, [rotPt(-chord, off), rotPt(chord, off)], w, true, false);
       }
     }
   } else if (pattern === 'radial-burgage' || pattern === 'cul-de-sac-tree') {
@@ -1418,7 +1332,7 @@ export function generateStreetNetwork(
     // When paved regional highways enter a Sylvan Canopy city, provide a ground-level arterial
     // ring encircling the core so every gate road & transit hub connects continuously!
     if (ctx.roadGateEntries.length > 0 || ctx.transitHubs.railHubMeters || ctx.transitHubs.teleportHubMeters) {
-      addArcRing(innerRingR, 24, 'arterial', profile.arterialWidthM, 0.02, true);
+      addArcRing(innerRingR, 24, 'arterial', profile.arterialWidthM, 0.02);
     }
     for (let i = 0; i < spokes; i++) {
       const a = primaryAxisRad + (i / spokes) * Math.PI * 2;
@@ -1577,15 +1491,8 @@ export function generateStreetNetwork(
     }
 
     if (bestRayHit && !segmentCrossesOceanOrLake(gate.pos, bestRayHit.pt)) {
-      const rdx = bestRayHit.pt[0] - gate.pos[0];
-      const rdy = bestRayHit.pt[1] - gate.pos[1];
-      const rLen = Math.hypot(rdx, rdy);
-      // Extend 6m past the receiving road centerline so two-pass rendering welds seamlessly
-      const weldPt: Pt =
-        rLen > 1e-3 && ctx.isDry(bestRayHit.pt[0] + (rdx / rLen) * 6, bestRayHit.pt[1] + (rdy / rLen) * 6, 0)
-          ? [bestRayHit.pt[0] + (rdx / rLen) * 6, bestRayHit.pt[1] + (rdy / rLen) * 6]
-          : bestRayHit.pt;
-      addLine('arterial', [outerOverlapPt, gate.pos, weldPt], w, true, false, true);
+      // Terminate EXACTLY on the receiving ring/arterial centerline (0m overshoot -> zero interior stub!)
+      addLine('arterial', [outerOverlapPt, gate.pos, bestRayHit.pt], w, true, false, true);
       radialArterialRays.push({
         angleRad: gate.angleRad,
         maxR: Math.hypot(gate.pos[0] - cx, gate.pos[1] - cy),
