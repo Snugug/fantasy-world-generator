@@ -1,5 +1,5 @@
-import type { PersistenceBackend, StoredRecord } from './backend';
-import { createDefaultBackend } from './idb-backend';
+import type { PersistenceBackend, StoredRecord } from "./backend";
+import { createDefaultBackend } from "./idb-backend";
 
 export interface SliceDefinition<T> {
   key: string;
@@ -22,7 +22,10 @@ export interface PersistedSlice<T> {
 
 const DEFAULT_DEBOUNCE_MS = 250;
 
+export type HydrateOutcome = { ok: true } | { ok: false; error: unknown };
+
 interface SliceInternal {
+  markDirty(): void;
   apply(record: StoredRecord): void;
   flush(): Promise<void>;
 }
@@ -34,17 +37,24 @@ export class SliceRegistry {
   private warnedLateDefine = false;
   /** Pending hydrate; slice writes wait on it so stored data is never clobbered. */
   private gate: Promise<void> | null = null;
+  private releaseGate: (() => void) | null = null;
+  private abandoned = false;
+  private canWrite = true;
 
   constructor(private backend: PersistenceBackend) {}
 
   private warn(err: unknown): void {
     if (this.warned) return;
     this.warned = true;
-    console.warn('[persistence] storage unavailable, using defaults for this session', err);
+    console.warn(
+      "[persistence] storage unavailable, using defaults for this session",
+      err,
+    );
   }
 
   define<T>(def: SliceDefinition<T>): PersistedSlice<T> {
-    if (this.slices.has(def.key)) throw new Error(`Duplicate persisted slice key: ${def.key}`);
+    if (this.slices.has(def.key))
+      throw new Error(`Duplicate persisted slice key: ${def.key}`);
     if (this.hydrateStarted && !this.warnedLateDefine) {
       this.warnedLateDefine = true;
       console.warn(
@@ -69,11 +79,15 @@ export class SliceRegistry {
       }
       if (this.gate) await this.gate;
       while (inflight) await inflight;
-      if (!dirty) return;
+      if (!dirty || !this.canWrite) return;
       dirty = false;
       const p = (async () => {
         try {
-          await this.backend.write(def.key, { version: def.version, savedAt: Date.now(), value });
+          await this.backend.write(def.key, {
+            version: def.version,
+            savedAt: Date.now(),
+            value,
+          });
         } catch (err) {
           this.warn(err);
         }
@@ -89,7 +103,10 @@ export class SliceRegistry {
       // Schedule the save before notifying, so a throwing subscriber cannot skip it.
       dirty = true;
       if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => void flush(), def.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+      timer = setTimeout(
+        () => void flush(),
+        def.debounceMs ?? DEFAULT_DEBOUNCE_MS,
+      );
       notify();
     };
 
@@ -117,15 +134,22 @@ export class SliceRegistry {
     };
 
     this.slices.set(def.key, {
+      markDirty: () => {
+        dirty = true;
+      },
       apply: (record) => {
         if (touched) return;
         let next: T | undefined;
         try {
           if (record.version === def.version) {
-            next = !def.validate || def.validate(record.value) ? (record.value as T) : undefined;
+            next =
+              !def.validate || def.validate(record.value)
+                ? (record.value as T)
+                : undefined;
           } else {
             next = def.migrate?.(record.value, record.version);
-            if (next !== undefined && def.validate && !def.validate(next)) next = undefined;
+            if (next !== undefined && def.validate && !def.validate(next))
+              next = undefined;
           }
         } catch {
           next = undefined;
@@ -135,7 +159,7 @@ export class SliceRegistry {
         try {
           notify();
         } catch (err) {
-          console.error('[persistence] subscriber threw during hydrate', err);
+          console.error("[persistence] subscriber threw during hydrate", err);
         }
       },
       flush,
@@ -143,35 +167,65 @@ export class SliceRegistry {
     return slice;
   }
 
-  async hydrate(timeoutMs = 300): Promise<void> {
+  /** Resolves when the stored session has been read (however long that takes). */
+  async hydrate(): Promise<HydrateOutcome> {
     this.hydrateStarted = true;
     const keys = [...this.slices.keys()];
-    if (keys.length === 0) return;
-    let timedOut = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = this.backend
+    if (keys.length === 0) return { ok: true };
+    const abandoned = new Promise<void>((resolve) => {
+      this.releaseGate = resolve;
+    });
+    const read: Promise<HydrateOutcome> = this.backend
       .readAll(keys)
-      .then((records) => {
-        if (timedOut) return;
+      .then((records): HydrateOutcome => {
+        if (this.abandoned) return { ok: true };
         for (const [key, record] of records) {
           try {
             this.slices.get(key)?.apply(record);
           } catch (err) {
-            console.error('[persistence] failed to apply slice', key, err);
+            console.error("[persistence] failed to apply slice", key, err);
           }
         }
+        return { ok: true };
       })
-      .catch((err) => this.warn(err));
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        timedOut = true;
-        resolve();
-      }, timeoutMs);
-    });
-    const settled = Promise.race([read, timeout]).then(() => clearTimeout(timer));
-    this.gate = settled;
-    await settled;
-    if (this.gate === settled) this.gate = null;
+      .catch((err): HydrateOutcome => {
+        if (!this.abandoned) {
+          this.warn(err);
+          this.canWrite = false;
+        }
+        return { ok: false, error: err };
+      });
+    const settled = read.then(() => {});
+    this.gate = Promise.race([settled, abandoned]);
+    const gate = this.gate;
+    const outcome = await Promise.race([
+      read,
+      abandoned.then((): HydrateOutcome => ({ ok: true })),
+    ]);
+    if (this.gate === gate) this.gate = null;
+    return outcome;
+  }
+
+  /** Stop waiting for the stored session: a late read is ignored and writes are enabled. */
+  abandonHydrate(): void {
+    this.abandoned = true;
+    this.canWrite = true;
+    this.releaseGate?.();
+  }
+
+  get writable(): boolean {
+    return this.canWrite;
+  }
+
+  setWritable(on: boolean): void {
+    this.canWrite = on;
+  }
+
+  /** Mark every slice dirty and flush; used when a tab takes ownership of the session. */
+  async writeAll(): Promise<void> {
+    const all = [...this.slices.values()];
+    for (const s of all) s.markDirty();
+    await Promise.all(all.map((s) => s.flush()));
   }
 
   async flushAll(): Promise<void> {
@@ -180,4 +234,5 @@ export class SliceRegistry {
 }
 
 export const registry = new SliceRegistry(createDefaultBackend());
-export const defineSlice = <T>(def: SliceDefinition<T>): PersistedSlice<T> => registry.define(def);
+export const defineSlice = <T>(def: SliceDefinition<T>): PersistedSlice<T> =>
+  registry.define(def);
