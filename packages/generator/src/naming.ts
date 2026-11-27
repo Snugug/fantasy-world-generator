@@ -1,6 +1,9 @@
 import type {
   Biome,
+  CultureType,
   Deity,
+  LanguageKind,
+  LanguageStatus,
   Namebase,
   PolityRegime,
   Prng,
@@ -1182,4 +1185,93 @@ export function generateReligionTenets(
   }
 
   return out.slice(0, 3);
+}
+
+const DIALECT_QUALIFIERS: Readonly<Record<CultureType, readonly string[]>> = {
+  naval: ['Coastal', 'Maritime', 'Pelagic', 'Seaboard'],
+  highland: ['Highland', 'Upland', 'Mountain', 'Crag'],
+  river: ['River', 'Valley', 'Delta', 'Riparian'],
+  lake: ['Lakeshore', 'Basin', 'Mere', 'Inland'],
+  nomadic: ['Steppe', 'Plains', 'Nomad', 'Frontier'],
+  hunting: ['Forest', 'Woodland', 'Timber', 'Sylvan'],
+  generic: ['Low', 'Court', 'Marcher', 'Northern', 'Southern', 'Eastern', 'Western'],
+};
+
+const CLASSICAL_PREFIXES = ['Classical', 'Old', 'High'] as const;
+
+function formGlottonym(stem: string, rng: Prng): string {
+  const clean = stem.replace(/[^a-zA-Z\u00C0-\u024F]/g, '');
+  const baseWord = clean.length >= 3 ? clean : 'Vael';
+  const endsVowel = /[aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū]$/i.test(baseWord);
+  if (endsVowel) {
+    const trimmed = baseWord.replace(TRAILING_VOWELS_RE, '');
+    const root = trimmed.length >= 3 ? trimmed : baseWord;
+    const suffix = rng.pick(['an', 'ic', 'ian', 'ish', 'i', 'ese'] as const);
+    return `${root}${suffix}`;
+  }
+  const suffix = rng.pick(['ic', 'ian', 'an', 'ish', 'i', 'ese'] as const);
+  return `${baseWord}${suffix}`;
+}
+
+export interface LanguageNamingOptions {
+  kind?: LanguageKind;
+  status?: LanguageStatus;
+  parentName?: string;
+  cultureType?: CultureType;
+}
+
+/**
+ * Generates an in-world language, classical liturgical, or dialect name from a Namebase's Markov
+ * syllables (never emitting Earth nationality strings).
+ */
+export function generateLanguageName(
+  base: Namebase,
+  rng: Prng,
+  usedNames: Set<string>,
+  options: LanguageNamingOptions = {},
+): string {
+  const kind = options.kind ?? 'language';
+  const status = options.status ?? 'living';
+  const parentBase = options.parentName
+    ? options.parentName.replace(/^(Classical|Old|High)\s+/i, '').trim()
+    : undefined;
+
+  for (let attempt = 0; attempt < 16; attempt++) {
+    let candidate: string;
+    if (status === 'liturgical' || status === 'extinct') {
+      const root =
+        attempt < 6 && parentBase
+          ? parentBase
+          : formGlottonym(generateMarkovWord(base, rng), rng);
+      const prefix = CLASSICAL_PREFIXES[(rng.int(0, CLASSICAL_PREFIXES.length - 1) + attempt) % CLASSICAL_PREFIXES.length]!;
+      candidate = `${prefix} ${root}`;
+    } else if (kind === 'dialect' && parentBase) {
+      const useRegional = attempt < 10 && rng.next() < 0.6;
+      if (useRegional) {
+        const quals = DIALECT_QUALIFIERS[options.cultureType ?? 'generic'];
+        const qual = quals[(rng.int(0, quals.length - 1) + attempt) % quals.length]!;
+        candidate = `${qual} ${parentBase}`;
+      } else {
+        candidate = formGlottonym(generateMarkovWord(base, rng), rng);
+      }
+    } else {
+      candidate = formGlottonym(generateMarkovWord(base, rng), rng);
+    }
+
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+  }
+
+  const fallbackRoot = parentBase ?? formGlottonym(generateMarkovWord(base, rng), rng);
+  for (let i = 2; i <= 99; i++) {
+    const fallback = `${fallbackRoot} ${toRoman(i)}`;
+    if (!usedNames.has(fallback)) {
+      usedNames.add(fallback);
+      return fallback;
+    }
+  }
+  usedNames.add(fallbackRoot);
+  return fallbackRoot;
 }

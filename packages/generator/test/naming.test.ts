@@ -16,6 +16,7 @@ import {
   PANTHEON_SPHERES,
   generateBurgName,
   generateDeitySet,
+  generateLanguageName,
   generateMarkovWord,
   generatePolityName,
   generateReligionName,
@@ -347,5 +348,32 @@ describe('Markov Namebase Engine & Naming Generators (§10.4)', () => {
     expect(schismName.length).toBeGreaterThan(3);
     expect(syncreticName.length).toBeGreaterThan(3);
     expect(used.size).toBe(RELIGION_FORMS.length + 2);
+  });
+
+  it('generates deterministic in-world language, classical liturgical, and dialect names without Earth nationality leaks', () => {
+    const base = getBuiltInNamebase('medieval-romance');
+    const run = () => {
+      const rng = createPrng(101);
+      const used = new Set<string>();
+      const root = generateLanguageName(base, rng, used, { kind: 'language', status: 'living' });
+      const classical = generateLanguageName(base, rng, used, {
+        kind: 'language',
+        status: 'liturgical',
+        parentName: root,
+      });
+      const dialect = generateLanguageName(base, rng, used, {
+        kind: 'dialect',
+        status: 'living',
+        parentName: root,
+        cultureType: 'naval',
+      });
+      return { root, classical, dialect };
+    };
+    const a = run();
+    const b = run();
+    expect(a).toEqual(b);
+    expect(new Set([a.root, a.classical, a.dialect]).size).toBe(3);
+    expect(a.classical).toMatch(/^(Classical|Old|High) /);
+    expect(a.root).not.toMatch(/Medieval|Romance|French|English|Chinese|Greek|Latin/i);
   });
 });
