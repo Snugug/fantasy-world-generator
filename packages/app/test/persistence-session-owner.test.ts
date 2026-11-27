@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createSessionOwner } from '../src/lib/persistence/session-owner';
+import type { BroadcastChannelLike, SessionMessage } from '../src/lib/persistence/session-channel';
+
+type Fn = (ev: MessageEvent<SessionMessage>) => void;
+
+function bus() {
+  const channels = new Set<{ fns: Set<Fn> }>();
+  return () => {
+    const me = { fns: new Set<Fn>() };
+    channels.add(me);
+    const ch: BroadcastChannelLike = {
+      postMessage(m) {
+        for (const other of channels)
+          if (other !== me) for (const f of other.fns) f({ data: m } as MessageEvent<SessionMessage>);
+      },
+      addEventListener: (_t, f) => void me.fns.add(f),
+      removeEventListener: (_t, f) => void me.fns.delete(f),
+      close: () => void channels.delete(me),
+    };
+    return ch;
+  };
+}
+
+function tab(id: string, channel: BroadcastChannelLike) {
+  const docL: Record<string, () => void> = {};
+  const winL: Record<string, () => void> = {};
+  const doc = {
+    visibilityState: 'visible',
+    addEventListener: (t: string, f: () => void) => void (docL[t] = f),
+  };
+  const win = { addEventListener: (t: string, f: () => void) => void (winL[t] = f) };
+  let writable = false;
+  const registry = {
+    setWritable: vi.fn((on: boolean) => void (writable = on)),
+    writeAll: vi.fn(async () => {}),
+  };
+  const owner = createSessionOwner({ registry, channel, tabId: id, doc, win });
+  return {
+    owner,
+    registry,
+    doc,
+    focus: () => winL.focus(),
+    visible: () => docL.visibilitychange(),
+    get writable() {
+      return writable;
+    },
+  };
+}
+
+describe('createSessionOwner', () => {
+  it('a new tab claims and the old tab stops writing', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.claim();
+    expect(a.writable).toBe(true);
+    const b = tab('b', open());
+    b.owner.claim();
+    expect(b.writable).toBe(true);
+    expect(a.writable).toBe(false);
+    expect(a.owner.owner).toBe(false);
+    expect(b.owner.owner).toBe(true);
+  });
+
+  it('focusing the old tab takes ownership back and writes its whole state', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.claim();
+    const b = tab('b', open());
+    b.owner.claim();
+    a.registry.writeAll.mockClear();
+    a.focus();
+    expect(a.writable).toBe(true);
+    expect(a.registry.writeAll).toHaveBeenCalledTimes(1);
+    expect(b.writable).toBe(false);
+  });
+
+  it('a tab claims ownership on focus after the owner closes', () => {
+    const open = bus();
+    const chA = open();
+    const a = tab('a', chA);
+    a.owner.claim();
+    const b = tab('b', open());
+    b.owner.claim();
+    const c = tab('c', open());
+    c.owner.claim();
+    expect(b.writable).toBe(false);
+    a.owner.dispose();
+    chA.close();
+    c.owner.dispose();
+    b.focus();
+    expect(b.writable).toBe(true);
+    expect(b.registry.writeAll).toHaveBeenCalledTimes(2);
+  });
+
+  it('becoming visible claims, becoming hidden does not', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.claim();
+    a.registry.writeAll.mockClear();
+    a.doc.visibilityState = 'hidden';
+    a.visible();
+    expect(a.registry.writeAll).not.toHaveBeenCalled();
+    a.doc.visibilityState = 'visible';
+    a.visible();
+    expect(a.registry.writeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores unrelated messages and its own id; dispose stops reacting', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.claim();
+    const other = open();
+    other.postMessage({ type: 'savesChanged' });
+    expect(a.writable).toBe(true);
+    other.postMessage({ type: 'claim', tabId: 'a' });
+    expect(a.writable).toBe(true);
+    a.owner.dispose();
+    other.postMessage({ type: 'claim', tabId: 'z' });
+    expect(a.writable).toBe(true);
+  });
+});

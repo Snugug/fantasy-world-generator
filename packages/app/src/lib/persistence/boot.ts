@@ -1,4 +1,4 @@
-import type { SliceRegistry } from './registry';
+import type { HydrateOutcome, SliceRegistry } from './registry';
 
 export type BootStatus =
   | { kind: 'waiting' }
@@ -53,7 +53,13 @@ export function bootSession(opts: {
     if (!finished) view.show({ kind: 'slow' }, actions);
   }, opts.slowMs ?? DEFAULT_SLOW_MS);
 
-  return registry.hydrate().then(
+  let read: Promise<HydrateOutcome>;
+  try {
+    read = registry.hydrate();
+  } catch (err) {
+    read = Promise.reject(err);
+  }
+  return read.then(
     (outcome) => {
       if (finished) return;
       if (timer !== null) clearTimeout(timer);
@@ -69,28 +75,41 @@ export function bootSession(opts: {
 }
 
 export function domBootView(root: HTMLElement): BootView {
+  // One live region for the whole boot: only its content changes, so assistive tech announces
+  // each state instead of a fresh node.
+  let box: HTMLElement | null = null;
   return {
     show(status, actions) {
-      root.replaceChildren();
-      if (status.kind === 'done') return;
-      const box = document.createElement('div');
-      box.id = 'boot-status';
-      box.setAttribute('role', 'status');
-      const line = (text: string) => {
+      if (status.kind === 'done') {
+        box?.remove();
+        box = null;
+        return;
+      }
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'boot-status';
+        box.setAttribute('role', 'status');
+        root.append(box);
+      }
+      const content: HTMLElement[] = [];
+      const line = (text: string, role?: string) => {
         const p = document.createElement('p');
         p.textContent = text;
-        box.append(p);
+        if (role) p.setAttribute('role', role);
+        content.push(p);
       };
+      const buttons: HTMLButtonElement[] = [];
       const button = (label: string, onClick: () => void, note?: string) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
         b.addEventListener('click', onClick);
-        box.append(b);
+        buttons.push(b);
+        content.push(b);
         if (note) {
           const small = document.createElement('small');
           small.textContent = note;
-          box.append(small);
+          content.push(small);
         }
       };
       if (status.kind === 'waiting') {
@@ -100,11 +119,12 @@ export function domBootView(root: HTMLElement): BootView {
         line('This is taking longer than usual.');
         button('Start a new world', actions.startNew, 'Replaces your saved session');
       } else {
-        line(`Your saved session could not be opened: ${status.message}`);
+        line(`Your saved session could not be opened: ${status.message}`, 'alert');
         button('Try again', actions.retry);
         button('Start a new world', actions.startNew, 'Replaces your saved session');
       }
-      root.append(box);
+      box.replaceChildren(...content);
+      buttons[0]?.focus();
     },
   };
 }

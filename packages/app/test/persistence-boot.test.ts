@@ -83,3 +83,21 @@ describe('bootSession', () => {
     expect(t.onReady).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('bootSession synchronous failure', () => {
+  it('a synchronous throw from hydrate is treated as a failed read', async () => {
+    const registry = {
+      hydrate: vi.fn((): Promise<HydrateOutcome> => {
+        throw new Error('no idb');
+      }),
+      abandonHydrate: vi.fn(),
+      setWritable: vi.fn(),
+    };
+    const shown: BootStatus[] = [];
+    const onReady = vi.fn();
+    void bootSession({ registry, view: { show: (s) => void shown.push(s) }, onReady });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(shown[shown.length - 1]).toEqual({ kind: 'failed', message: 'no idb' });
+    expect(onReady).not.toHaveBeenCalled();
+  });
+});

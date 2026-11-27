@@ -3,7 +3,21 @@ import App from './App.svelte';
 import { registry } from './lib/persistence/registry';
 import { bootSession, domBootView } from './lib/persistence/boot';
 import './lib/persistence/slices/index';
+import { createSessionOwner } from './lib/persistence/session-owner';
+import { SESSION_CHANNEL_NAME } from './lib/persistence/session-channel';
 import { markLoad } from './lib/perf-marks';
+
+// The tab used last owns the session; tabs that never claim (or lost it) write nothing.
+function claimSession(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  createSessionOwner({
+    registry,
+    channel: new BroadcastChannel(SESSION_CHANNEL_NAME),
+    tabId: crypto.randomUUID(),
+    doc: document,
+    win: window,
+  }).claim();
+}
 
 async function boot(): Promise<void> {
   markLoad('boot');
@@ -16,6 +30,7 @@ async function boot(): Promise<void> {
       markLoad('hydrated');
       mount(App, { target: root });
       markLoad('mounted');
+      claimSession();
     },
   });
 }
