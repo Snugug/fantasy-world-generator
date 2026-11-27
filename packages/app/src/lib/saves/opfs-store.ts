@@ -29,6 +29,7 @@ type IterableDirectory = FileSystemDirectoryHandle & {
 
 const DIR = 'saves';
 const SUFFIX = '.fantasymap.json';
+const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function createSaveStore(opts: {
   root: Promise<FileSystemDirectoryHandle> | null;
@@ -48,13 +49,32 @@ export function createSaveStore(opts: {
     if (!root) throw new Error('Saved worlds are not available in this browser.');
     return (await root).getDirectoryHandle(DIR, { create: true });
   };
-  const fileName = (id: string) => `${id}${SUFFIX}`;
+  const noSuchSave = () => new Error('No such save');
+  const fileName = (id: string) => {
+    if (!ID_PATTERN.test(id)) throw noSuchSave();
+    return `${id}${SUFFIX}`;
+  };
+  // Existing files only: a missing file (or invalid id) is "No such save", never created.
+  const open = async (d: FileSystemDirectoryHandle, id: string, create = false) => {
+    const name = fileName(id);
+    try {
+      return await d.getFileHandle(name, { create });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'NotFoundError') throw noSuchSave();
+      throw e;
+    }
+  };
 
   const readText = async (d: FileSystemDirectoryHandle, id: string): Promise<string> =>
-    (await (await d.getFileHandle(fileName(id))).getFile()).text();
+    (await (await open(d, id)).getFile()).text();
 
-  const write = async (d: FileSystemDirectoryHandle, id: string, text: string) => {
-    const w = await (await d.getFileHandle(fileName(id), { create: true })).createWritable();
+  const write = async (
+    d: FileSystemDirectoryHandle,
+    id: string,
+    text: string,
+    create = false,
+  ) => {
+    const w = await (await open(d, id, create)).createWritable();
     await w.write(text);
     await w.close();
   };
@@ -97,7 +117,7 @@ export function createSaveStore(opts: {
     async create(text) {
       const d = await dir();
       const id = crypto.randomUUID();
-      await write(d, id, text);
+      await write(d, id, text, true);
       changed();
       return id;
     },
@@ -116,7 +136,14 @@ export function createSaveStore(opts: {
     },
 
     async remove(id) {
-      await (await dir()).removeEntry(fileName(id));
+      const d = await dir();
+      const name = fileName(id);
+      try {
+        await d.removeEntry(name);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'NotFoundError') throw noSuchSave();
+        throw e;
+      }
       changed();
     },
 

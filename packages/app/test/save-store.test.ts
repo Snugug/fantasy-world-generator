@@ -145,4 +145,23 @@ describe('save store', () => {
     await expect(store.list()).rejects.toThrow();
     await expect(store.create('x')).rejects.toThrow();
   });
+
+  it('overwrite of a deleted save fails and does not recreate it', async () => {
+    const { store, saves } = setup();
+    const id = await store.create(text('A'));
+    await store.remove(id);
+    await expect(store.overwrite(id, text('B'))).rejects.toThrow('No such save');
+    await expect(store.rename(id, 'C')).rejects.toThrow('No such save');
+    expect(saves().files.size).toBe(0);
+  });
+
+  it('an invalid id is rejected with a plain message', async () => {
+    const { store } = setup();
+    for (const id of ['', '../x', 'a/b', 'not-a-uuid']) {
+      await expect(store.read(id)).rejects.toThrow('No such save');
+      await expect(store.overwrite(id, 'x')).rejects.toThrow('No such save');
+      await expect(store.rename(id, 'x')).rejects.toThrow('No such save');
+      await expect(store.remove(id)).rejects.toThrow('No such save');
+    }
+  });
 });
