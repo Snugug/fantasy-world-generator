@@ -4,6 +4,7 @@ import type {
   GeoBounds,
   InstitutionKind,
   InstitutionScale,
+  Language,
   Polity,
   Religion,
   Settlement,
@@ -72,7 +73,9 @@ export type WorkerRequest =
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
   /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Languages GeoJSON overlay (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableLanguagesOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -105,6 +108,9 @@ export interface WorldSummary {
   polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
   religions: Religion[];
+  languages: Language[];
+  /** Lookup of namebase id -> human-readable sound preset label (e.g. "Germanic"). */
+  namebaseNames: Record<number, string>;
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
@@ -136,7 +142,7 @@ export type WorkerResponse =
       type: 'tilePolygonPatch';
       epoch: number;
       coord: TileCoord;
-      source: 'religions';
+      source: 'religions' | 'languages';
       buffer: PolygonGpuBuffers;
     }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
