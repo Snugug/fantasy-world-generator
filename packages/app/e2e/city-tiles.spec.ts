@@ -153,7 +153,8 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
     for (let dx = -180; dx <= 180; dx += 30) {
       for (let dy = -180; dy <= 180; dy += 30) {
         gl.readPixels(cx + dx, cy + dy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        colors.add(`${px[0] >> 3},${px[1] >> 3},${px[2] >> 3}`);
+        const [r = 0, g = 0, b = 0] = px;
+        colors.add(`${r >> 3},${g >> 3},${b >> 3}`);
       }
     }
     return colors.size;

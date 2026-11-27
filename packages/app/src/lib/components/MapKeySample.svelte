@@ -69,7 +69,7 @@
       <line x1={x} y1="2" x2={x} y2="12" stroke={sample.color} stroke-width="2" />
     {/each}
   {:else if sample.pattern === 'services'}
-    {#each [[4.6, sample.color], [9.4, sample.accent]] as [y, colour] (y)}
+    {#each [{ y: 4.6, colour: sample.color }, { y: 9.4, colour: sample.accent }] as { y, colour } (y)}
       <line x1="1" y1={y} x2={W - 1} y2={y} stroke={sample.casing} stroke-width="4.2" stroke-linecap="round" />
       <line x1="1" y1={y} x2={W - 1} y2={y} stroke={colour} stroke-width="3" stroke-linecap="round" />
     {/each}

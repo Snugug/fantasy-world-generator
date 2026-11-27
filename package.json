@@ -7,6 +7,7 @@
     "test": "vitest run",
     "bench": "vitest bench --run",
     "test:e2e": "pnpm --filter @fantasy-maps/app test:e2e",
+    "check": "pnpm --filter @fantasy-maps/app check",
     "dev": "pnpm --filter @fantasy-maps/app dev"
   },
   "devDependencies": {

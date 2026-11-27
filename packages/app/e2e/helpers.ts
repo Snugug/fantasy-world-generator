@@ -28,7 +28,7 @@ export async function applySettings(page: Page): Promise<void> {
  */
 export async function regenerate(
   page: Page,
-  action: () => Promise<void>,
+  action: () => Promise<unknown>,
   timeout = WORLD_READY_TIMEOUT,
 ): Promise<void> {
   const started = page.getByTestId('loading-overlay').waitFor({ state: 'attached', timeout });

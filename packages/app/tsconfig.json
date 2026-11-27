@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
-    "types": ["vite/client", "geojson"]
+    "types": ["vite/client", "geojson", "node"]
   },
   "include": ["src/**/*", "e2e/**/*"]
 }

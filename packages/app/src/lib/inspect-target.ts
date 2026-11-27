@@ -50,8 +50,8 @@ export function townClickBox(name: string, tier: AdministrativeTier): { left: nu
  * The town a click at `x`, `y` is on, or null. Where the boxes of several towns hold the click, the
  * one whose marker is nearest wins. Towns the map does not draw at `zoom` cannot be clicked.
  */
-export function townAtClick(x: number, y: number, zoom: number, towns: Iterable<TownOnScreen>): TownOnScreen | null {
-  let best: TownOnScreen | null = null;
+export function townAtClick<T extends TownOnScreen>(x: number, y: number, zoom: number, towns: Iterable<T>): T | null {
+  let best: T | null = null;
   let bestDist = Infinity;
   for (const t of towns) {
     if (t.tier !== 'capital' && zoom < TOWN_MIN_ZOOM) continue;
