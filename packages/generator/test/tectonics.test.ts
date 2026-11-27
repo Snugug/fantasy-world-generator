@@ -127,15 +127,12 @@ describe('plate-tectonic continent generation', () => {
       expect(landFrac).toBeGreaterThanOrEqual(0.2);
       expect(landFrac).toBeLessThanOrEqual(0.62);
 
-      // Either >= 2 distinct major landmasses (each >= 7% of land), OR >= 2 major continental plates
-      // (allowing Americas-style volcanic-arc isthmus links) — never a single monolithic Pangea blob
-      const majorLandmasses = comps.filter((cnt) => cnt >= land * 0.07);
-      const majorPlates = majorContinentalPlates(state);
-      expect(majorLandmasses.length >= 2 || majorPlates.length >= 2).toBe(true);
-      // Seed 2026 specifically must have >= 2 ocean-separated major continents (never a single Pangea!)
-      if (seed === 2026) {
-        expect(majorLandmasses.length).toBeGreaterThanOrEqual(2);
-      }
+      // Genuine multi-continent separation (NEVER a Pangea with a tiny 3% island!):
+      // At least 2 distinct ocean-separated continents each carrying >= 15% of total land,
+      // and no single landmass hoarding > 75% of all land!
+      const realContinents = comps.filter((cnt) => cnt >= land * 0.15);
+      expect(realContinents.length).toBeGreaterThanOrEqual(2);
+      expect(comps[0]! / land).toBeLessThanOrEqual(0.75);
 
       // Hypsometry: mostly lowland, realistic alpine peaks
       let lowlands = 0;

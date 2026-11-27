@@ -1651,9 +1651,12 @@ export function generateRoutes(state: WorldState, opts: { transport?: boolean } 
               const capB = b.administrativeTier === 'capital' ? 6 : b.administrativeTier === 'provincial' ? 5 : 4;
               if (degA >= capA || degB >= capB) continue;
 
-              // Cheap graph pre-filter BEFORE running ocean A* (since seaResult.lengthMeters >= candDist)
+              // Cheap graph pre-filter BEFORE running ocean A* (since seaResult.lengthMeters >= candDist).
+              // On wide planetary oceans (8,000-12,000 km), a 1,000 km coastal detour adds only ~15%
+              // to a 6,000 km crossing, so use a tighter detour factor so major ports still run direct lanes!
+              const detourFactor = mapScaleKm >= 8000 ? 1.08 : mapScaleKm >= 5000 ? 1.16 : 1.26;
               const existingSeaDistPre = shortestLandNetworkDistance(seaNetworkAdj, a.id, b.id);
-              if (existingSeaDistPre <= candDist * 1.28) continue;
+              if (existingSeaDistPre <= candDist * detourFactor) continue;
 
               pathAttempts++;
               const seaResult = findSeaPath(
@@ -1669,7 +1672,7 @@ export function generateRoutes(state: WorldState, opts: { transport?: boolean } 
               );
               if (!seaResult || seaResult.oceanPath.length === 0) continue;
 
-              if (existingSeaDistPre <= seaResult.lengthMeters * 1.28) continue;
+              if (existingSeaDistPre <= seaResult.lengthMeters * detourFactor) continue;
 
               emitSeaRoute(a, b, seaResult);
               usedA.add(a.id);

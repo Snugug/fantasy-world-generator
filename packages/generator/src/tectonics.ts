@@ -66,7 +66,7 @@ export const TECTONIC_REGIMES: Readonly<Record<TectonicTemplateId, TectonicRegim
     seaRinged: true,
     plateCount: [10, 16],
     riftClearance: 0.095,
-    orogenyScale: 1.04,
+    orogenyScale: 1.14,
     islandArcScale: 0.85,
     volcanoCount: [10, 22],
   },
@@ -75,7 +75,7 @@ export const TECTONIC_REGIMES: Readonly<Record<TectonicTemplateId, TectonicRegim
     seaRinged: true,
     plateCount: [10, 16],
     riftClearance: 0.095,
-    orogenyScale: 1.04,
+    orogenyScale: 1.14,
     islandArcScale: 0.85,
     volcanoCount: [10, 22],
   },
@@ -406,36 +406,40 @@ function buildRegimePlates(
       }
     }
 
-    // 2. Coherent mantle convection spreading axis at ANY random angle (N-S, E-W, diagonal)
+    // 2. Coherent mantle convection spreading axis at ANY random angle (N-S, E-W, diagonal),
+    //    passing near the interior so BOTH hemispheres have real continental room (never 85% vs 15%!)
     const riftAngle = rng.range(0, Math.PI);
     const riftNx = Math.cos(riftAngle);
     const riftNy = Math.sin(riftAngle);
     const riftTx = -riftNy;
     const riftTy = riftNx;
-    const riftOx = rng.range(0.38, 0.62) * R;
-    const riftOy = rng.range(0.38, 0.62);
-    const globalShear = rng.range(-0.20, 0.20);
+    const riftOx = rng.range(0.44, 0.56) * R;
+    const riftOy = rng.range(0.44, 0.56);
+    const globalShear = rng.range(-0.18, 0.18);
 
-    // 3. Classify 3-4 continental plates across BOTH sides of the mantle upwelling axis with
-    //    natural asymmetric scale contrast (1 primary sprawling continent + 1-2 secondary + optional micro)
+    // 3. Classify 3-4 well-spaced interior continental plates balanced across BOTH sides of the
+    //    spreading axis so every seed produces 2-4 genuine continents (NEVER a Pangea + tiny island!)
     const annotated = rawPts.map((pt, idx) => {
       const sideSigned = (pt.x - riftOx) * riftNx + (pt.y - riftOy) * riftNy;
       const u = pt.x / R;
       const v = pt.y;
       const edgeClear = Math.min(u, 1 - u, v, 1 - v);
+      const ellipR = Math.hypot((u - 0.5) / 0.42, (v - 0.5) / 0.40);
       const riftOffset = Math.abs(sideSigned);
+      // Strongly prefer plates well inside the elliptical water rim and cleanly offset from the rift
       const contFit =
-        (edgeClear > 0.09 ? 1.0 : -2.0) +
-        Math.min(0.42, riftOffset) * 1.4 -
-        Math.max(0, 0.20 - edgeClear) * 2.8;
-      return { idx, pt, sideSigned, edgeClear, riftOffset, contFit };
+        (ellipR < 0.92 ? 1.5 : -2.5) -
+        ellipR * 1.4 +
+        Math.min(0.40, riftOffset) * 1.5 -
+        Math.max(0, 0.18 - edgeClear) * 3.5;
+      return { idx, pt, sideSigned, edgeClear, ellipR, riftOffset, contFit };
     });
 
     const sideA = annotated
-      .filter((a) => a.sideSigned > 0.07 && a.edgeClear > 0.08)
+      .filter((a) => a.sideSigned > 0.06 && a.ellipR < 0.95)
       .sort((a, b) => b.contFit - a.contFit);
     const sideB = annotated
-      .filter((a) => a.sideSigned < -0.07 && a.edgeClear > 0.08)
+      .filter((a) => a.sideSigned < -0.06 && a.ellipR < 0.95)
       .sort((a, b) => b.contFit - a.contFit);
     const allSorted = [...annotated].sort((a, b) => b.contFit - a.contFit);
 
@@ -443,10 +447,10 @@ function buildRegimePlates(
     const contSet = new Set<number>();
     const targetCont = rng.int(3, 4);
     const countA = clamp(rng.int(1, Math.min(2, Math.max(1, sideA.length))), 1, targetCont - 1);
-    const countB = Math.max(1, targetCont - countA);
+    const countB = Math.max(1, Math.min(2, targetCont - countA));
 
     const pickFrom = (list: typeof sideA, want: number) => {
-      const pool = list.slice(0, Math.min(list.length, want + 2));
+      const pool = list.slice(0, Math.min(list.length, want + 1));
       for (let i = pool.length - 1; i > 0; i--) {
         const j = rng.int(0, i);
         const tmp = pool[i]!;
@@ -471,21 +475,26 @@ function buildRegimePlates(
       }
     }
 
-    // Assign asymmetric tiers so maps have real continental scale contrast (never equal chunks!)
+    // Balance continental tiers across BOTH sides of the primary ocean rift:
+    // the side with fewer plates gets primary/strong-secondary weight so both hemispheres carry
+    // genuine major continents (with natural ~55/45 or ~45/32/23 scale contrast, never 85/15!).
     const tierByRawIdx = new Map<number, ContinentTier>();
-    const primaryIdx = contIndices[rng.int(0, contIndices.length - 1)]!;
-    for (const idx of contIndices) {
-      if (idx === primaryIdx) {
-        tierByRawIdx.set(idx, 'primary');
-      } else {
-        tierByRawIdx.set(idx, rng.next() < 0.7 ? 'secondary' : 'micro');
+    const contsA = contIndices.filter((i) => annotated[i]!.sideSigned >= 0);
+    const contsB = contIndices.filter((i) => annotated[i]!.sideSigned < 0);
+    for (const group of [contsA, contsB]) {
+      if (group.length === 1) {
+        tierByRawIdx.set(group[0]!, 'primary');
+      } else if (group.length >= 2) {
+        tierByRawIdx.set(group[0]!, 'primary');
+        for (let k = 1; k < group.length; k++) {
+          tierByRawIdx.set(group[k]!, 'secondary');
+        }
       }
     }
-    // Guarantee at least one secondary (not all micro) on the opposite side of primary
-    const primarySign = annotated[primaryIdx]!.sideSigned >= 0 ? 1 : -1;
-    const oppConts = contIndices.filter((i) => (annotated[i]!.sideSigned >= 0 ? 1 : -1) !== primarySign);
-    if (oppConts.length > 0 && oppConts.every((i) => tierByRawIdx.get(i) === 'micro')) {
-      tierByRawIdx.set(oppConts[0]!, 'secondary');
+    // Slight natural asymmetry between hemispheres
+    if (contsA.length === 1 && contsB.length === 1) {
+      if (rng.next() < 0.5) tierByRawIdx.set(contsB[0]!, 'secondary');
+      else tierByRawIdx.set(contsA[0]!, 'secondary');
     }
 
     // 4. Create continental plates first (drifting away from the primary spreading axis), then
@@ -500,15 +509,18 @@ function buildRegimePlates(
       const { pt, sideSigned } = annotated[i]!;
       const sign = sideSigned >= 0 ? 1 : -1;
       const tier = tierByRawIdx.get(i) ?? 'secondary';
+      // Gently nudge outer continental plate centers inward so every continent has full interior room
+      const px = clamp(pt.x, 0.19 * R, 0.81 * R);
+      const py = clamp(pt.y, 0.21, 0.79);
       const speed = rng.range(0.56, 0.84);
       const tanDrift = rng.range(-0.26, 0.26) + globalShear;
       const vx = riftNx * sign * speed + riftTx * tanDrift;
       const vy = riftNy * sign * speed + riftTy * tanDrift;
-      const weight = tier === 'primary' ? rng.range(1.16, 1.32) : tier === 'secondary' ? rng.range(0.98, 1.14) : rng.range(0.84, 0.98);
-      const p = addPlate(pt.x, pt.y, 'continental', vx, vy, weight, tier === 'primary' ? 0.28 : 0.22, tier, sign as -1 | 1);
+      const weight = tier === 'primary' ? rng.range(1.14, 1.28) : rng.range(1.02, 1.16);
+      const p = addPlate(px, py, 'continental', vx, vy, weight, tier === 'primary' ? 0.25 : 0.21, tier, sign as -1 | 1);
       createdByRawIdx[i] = p;
       sideOfPlate.set(p.id, sign);
-      contSpecs.push({ x: pt.x, y: pt.y, vx, vy });
+      contSpecs.push({ x: px, y: py, vx, vy });
     }
 
     const computeOceanicVelocity = (
@@ -579,17 +591,26 @@ function buildRegimePlates(
       addPlate(ax, ay, 'oceanic', vx, vy, 0.78, 0.22, 'none', sign as -1 | 1);
     }
 
-    // 5. Mark divergent spreading pairs across the primary rift (plus ~55% of same-side pairs,
-    //    allowing natural same-side collisions like India-Eurasia or Americas-style links!)
+    // 5. Mark divergent spreading pairs across the primary rift AND same-side continental pairs
+    //    when a hemisphere has >=2 plates vs 1 opposite plate (preventing 80/20 Pangea-bias while
+    //    still allowing occasional same-side collisions or isthmuses on balanced 2v2 worlds!)
     const contPlates = createdByRawIdx.filter((p): p is InternalPlate => p != null && p.crustKind === 'continental');
+    const sideCountA = contPlates.filter((p) => sideOfPlate.get(p.id) === 1).length;
+    const sideCountB = contPlates.filter((p) => sideOfPlate.get(p.id) === -1).length;
     for (let i = 0; i < contPlates.length; i++) {
       for (let j = i + 1; j < contPlates.length; j++) {
         const a = contPlates[i]!;
         const b = contPlates[j]!;
-        if (sideOfPlate.get(a.id) !== sideOfPlate.get(b.id)) {
+        const sA = sideOfPlate.get(a.id)!;
+        const sB = sideOfPlate.get(b.id)!;
+        if (sA !== sB) {
           divergentPairs.add(pairKey(a.id, b.id));
-        } else if (rng.next() < 0.55) {
-          divergentPairs.add(pairKey(a.id, b.id));
+        } else {
+          const ownCount = sA === 1 ? sideCountA : sideCountB;
+          const oppCount = sA === 1 ? sideCountB : sideCountA;
+          if (ownCount > oppCount || rng.next() < 0.85) {
+            divergentPairs.add(pairKey(a.id, b.id));
+          }
         }
       }
     }
@@ -1482,20 +1503,22 @@ export function generateTectonicTopology(
 
   // --- 4A. Sculpt solid, broad FMG continental crusts inside each continental plate ---
   if (tpl === 'continents' || tpl === 'continent') {
+    const bayPitPower = Math.pow(0.922, hopScale);
     for (const plate of plates) {
       if (plate.crustKind !== 'continental') continue;
-      // Interior safe cells for this plate (elliptical margin — never a flat rectangular box!)
+      // Interior safe cells for this plate (generous elliptical margin so EVERY continent gets a
+      // full interior heart — never clipped to a tiny corner island!)
       const pCells = plateCells[plate.id]!;
       const safeCells = pCells.filter((c) => {
-        const er = Math.hypot((cellU[c]! - 0.5) / 0.36, (cellV[c]! - 0.5) / 0.32);
-        return er < 1.0 && riftClearField.dist[c]! >= regime.riftClearance * 0.95;
+        const er = Math.hypot((cellU[c]! - 0.5) / 0.39, (cellV[c]! - 0.5) / 0.36);
+        return er < 1.0 && riftClearField.dist[c]! >= regime.riftClearance * 0.85;
       });
       const fallbackCells =
-        safeCells.length >= 10
+        safeCells.length >= 16
           ? safeCells
           : pCells.filter((c) => {
-              const er = Math.hypot((cellU[c]! - 0.5) / 0.41, (cellV[c]! - 0.5) / 0.38);
-              return er < 1.0;
+              const er = Math.hypot((cellU[c]! - 0.5) / 0.43, (cellV[c]! - 0.5) / 0.40);
+              return er < 1.0 && riftClearField.dist[c]! >= regime.riftClearance * 0.45;
             });
       if (fallbackCells.length === 0) continue;
 
@@ -1510,21 +1533,11 @@ export function generateTectonicTopology(
       const coreY = sumY / fallbackCells.length;
       const coreCell = findNearestCell(coreX, coreY, fallbackCells);
 
-      const hillCount =
-        plate.tier === 'primary'
-          ? rng.int(5, 7)
-          : plate.tier === 'secondary'
-            ? rng.int(4, 5)
-            : rng.int(2, 3);
-      const peakRange: [number, number] =
-        plate.tier === 'primary'
-          ? [38, 50]
-          : plate.tier === 'secondary'
-            ? [34, 46]
-            : [30, 42];
+      const hillCount = plate.tier === 'primary' ? rng.int(5, 7) : rng.int(4, 6);
+      const peakRange: [number, number] = plate.tier === 'primary' ? [40, 52] : [36, 48];
 
       // 1st hill right on the core centroid -> guarantees a solid continental heart (NO atoll hole!)
-      sculptPlateHill(coreCell, rng.range(peakRange[0] + 3, peakRange[1]), plate.id, regime.riftClearance, contBlobPower);
+      sculptPlateHill(coreCell, rng.range(peakRange[0] + 4, peakRange[1]), plate.id, regime.riftClearance, contBlobPower);
 
       // Remaining hills organically spread across the plate's interior to build sprawling asymmetric
       // sub-regions, broad coastal plains, and tapered peninsulas!
@@ -1541,42 +1554,29 @@ export function generateTectonicTopology(
             if (d < minD) minD = d;
           }
           chosen = cand;
-          if (minD >= 0.09 && minD <= 0.36) break;
+          if (minD >= 0.08 && minD <= 0.34) break;
         }
         pickedSeeds.push(chosen);
         const hPeak =
           hIdx <= 2
             ? rng.range(peakRange[0], peakRange[1])
-            : rng.range(peakRange[0] - 6, peakRange[1] - 4);
+            : rng.range(peakRange[0] - 5, peakRange[1] - 3);
         sculptPlateHill(chosen, hPeak, plate.id, regime.riftClearance, contBlobPower);
       }
-    }
 
-    // Coastal embayments ONLY along outer shores (h in 15..29) — carves deep sweeping bays,
-    // gulfs, and dramatic peninsulas without EVER punching an atoll lagoon hole in the interior!
-    const coastCells: number[] = [];
-    const outerCoastCells: number[] = [];
-    const polarCoastCells: number[] = [];
-    for (let c = 0; c < n; c++) {
-      const h = gen.h[c]!;
-      const eu = Math.min(cellU[c]!, 1 - cellU[c]!);
-      const ev = Math.min(cellV[c]!, 1 - cellV[c]!);
-      if (h >= 15 && h <= 29 && eu > 0.08 && ev > 0.08) {
-        coastCells.push(c);
-        if (eu < 0.26 || ev < 0.26) outerCoastCells.push(c);
-        if (ev < 0.24 && cellU[c]! > 0.20 && cellU[c]! < 0.80) polarCoastCells.push(c);
+      // Carve 1-2 compact coastal embayment bays along THIS continent's shoreline so EVERY
+      // continent has ragged bays & capes without any oversized pit deleting a whole continent!
+      const plateShore = pCells.filter((c) => {
+        const h = gen.h[c]!;
+        const eu = Math.min(cellU[c]!, 1 - cellU[c]!);
+        const ev = Math.min(cellV[c]!, 1 - cellV[c]!);
+        return h >= 16 && h <= 27 && eu > 0.09 && ev > 0.09;
+      });
+      const bayCount = plate.tier === 'primary' ? 3 : 2;
+      for (let bIdx = 0; bIdx < bayCount && plateShore.length > 0; bIdx++) {
+        const bayCell = plateShore[rng.int(0, plateShore.length - 1)]!;
+        sculptPit(bayCell, rng.range(20, 31), bayPitPower);
       }
-    }
-    const pitCount = rng.int(6, 8);
-    for (let i = 0; i < pitCount && coastCells.length > 0; i++) {
-      const pool =
-        i < 2 && polarCoastCells.length > 0
-          ? polarCoastCells
-          : i < 4 && outerCoastCells.length > 0
-            ? outerCoastCells
-            : coastCells;
-      const c = pool[rng.int(0, pool.length - 1)]!;
-      sculptPit(c, rng.range(26, 42), i < 3 ? contBlobPower : shelfBlobPower);
     }
 
     // Natural offshore shelf island clusters (Britain / Japan / Madagascar / Caribbean feel)
