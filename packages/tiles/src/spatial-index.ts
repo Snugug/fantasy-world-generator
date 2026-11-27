@@ -4,6 +4,7 @@ import RBush from 'rbush';
 import {
   BIOMES,
   CITY_METER_SCALE,
+  classifySeismicHazard,
   degToRad,
   lonLatToLocalMeters,
   lonLatToMercatorNormalized,
@@ -21,9 +22,12 @@ import {
   type Religion,
   type River,
   type Route,
+  type SeismicHazardLevel,
   type Settlement,
   type SettlementGeometryResolver,
+  type TectonicPlate,
   type UrbanDensity,
+  type Volcano,
   type WardLandUse,
   type WealthStratum,
   type WorldState,
@@ -72,6 +76,10 @@ export interface HitTestResult {
   building: HitBuildingDetails | null;
   river: River | null;
   route: Route | null;
+  volcano: Volcano | null;
+  seismicHazard: number;
+  seismicHazardLevel: SeismicHazardLevel;
+  tectonicPlateName: string | null;
   /** For a railway: what the train services over it carry (passengers, goods), each kind once. */
   routeServiceKinds?: RailServiceKind[];
   /** For a railway: whether an express (`pattern: 'express'`) runs over it. */
@@ -196,6 +204,7 @@ export class SpatialQueryEngine {
   >;
   private readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
   private readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
+  private readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
   private readonly riverSegmentTree = new RBush<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
@@ -205,6 +214,7 @@ export class SpatialQueryEngine {
   private readonly polityById = new Map<number, Polity>();
   private readonly cultureById = new Map<number, Culture>();
   private readonly religionById = new Map<number, Religion>();
+  private readonly plateById = new Map<number, TectonicPlate>();
 
   constructor(
     private readonly state: WorldState,
@@ -246,6 +256,16 @@ export class SpatialQueryEngine {
     for (const p of state.polities) this.polityById.set(p.id, p);
     for (const c of state.cultures) this.cultureById.set(c.id, c);
     for (const r of state.religions) this.religionById.set(r.id, r);
+    for (const pl of state.tectonicPlates ?? []) this.plateById.set(pl.id, pl);
+
+    const vItems: Array<IndexedEntity<Volcano>> = (state.volcanoes ?? []).map((v) => ({
+      minX: v.lon,
+      minY: v.lat,
+      maxX: v.lon,
+      maxY: v.lat,
+      entity: v,
+    }));
+    this.volcanoTree.load(vItems);
 
     const radiusM = meta.planetRadiusMeters;
     const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
@@ -419,6 +439,10 @@ export class SpatialQueryEngine {
         building: null,
         river: null,
         route: null,
+        volcano: null,
+        seismicHazard: 0,
+        seismicHazardLevel: 'minimal',
+        tectonicPlateName: null,
       };
     }
 
@@ -674,6 +698,29 @@ export class SpatialQueryEngine {
       }
     }
 
+    let bestVolcano: Volcano | null = null;
+    if ((this.state.volcanoes?.length ?? 0) > 0) {
+      const volcTolSq = (degTol * 1.15) ** 2;
+      let bestVolcD = volcTolSq;
+      for (const item of this.volcanoTree.search({
+        minX: lon - degTol * 1.15,
+        minY: lat - degTol * 1.15,
+        maxX: lon + degTol * 1.15,
+        maxY: lat + degTol * 1.15,
+      })) {
+        const v = item.entity;
+        const d = (v.lon - lon) ** 2 + (v.lat - lat) ** 2;
+        if (d <= bestVolcD) {
+          bestVolcD = d;
+          bestVolcano = v;
+        }
+      }
+    }
+
+    const rawSeismic = cells.seismicHazard?.[cellId] ?? 0;
+    const rawPlateId = cells.plateId?.[cellId] ?? 0;
+    const tectonicPlateName = rawPlateId > 0 ? (this.plateById.get(rawPlateId)?.name ?? null) : null;
+
     return {
       lon,
       lat,
@@ -696,6 +743,10 @@ export class SpatialQueryEngine {
       building: hitBuilding,
       river: bestRiver,
       route: bestRoute,
+      volcano: bestVolcano,
+      seismicHazard: rawSeismic,
+      seismicHazardLevel: classifySeismicHazard(rawSeismic),
+      tectonicPlateName,
       ...(routeServiceKinds ? { routeServiceKinds } : {}),
       ...(routeHasExpress ? { routeHasExpress } : {}),
     };

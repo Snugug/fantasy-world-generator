@@ -1,7 +1,12 @@
 /// <reference path="./vendor-types.d.ts" />
 import RBush from 'rbush';
 import type { VtLikeFeature } from './polygon-buffer.js';
-import { RANK_MARKER_CHARS, type SdfGlyphAtlas } from './sdf-atlas.js';
+import {
+  RANK_MARKER_CHARS,
+  VOLCANO_ACTIVE_CHAR,
+  VOLCANO_DORMANT_CHAR,
+  type SdfGlyphAtlas,
+} from './sdf-atlas.js';
 
 export interface SymbolGpuBuffers {
   // 10 floats/vertex: [anchorX, anchorY, offsetX, offsetY, u, v, fontSize, haloWidth, priority, category]
@@ -107,17 +112,92 @@ export function layoutTileSymbols(
     const category = Number(f.tags?.category ?? 1);
     const priority = Number(f.tags?.priority ?? category);
     const isRealmTitle = category >= 4.5 && category < 5.5;
-    const isMicroLabel = category >= 19.5;
+    const isVolcano = category >= 29.5 && category < 34.5;
+    const isMicroLabel = category >= 19.5 && category < 29.5;
     const minZoom =
       f.tags?.minZoom !== undefined
         ? Number(f.tags.minZoom)
         : isMicroLabel
           ? 14
-          : isRealmTitle || category >= 4
+          : isVolcano || isRealmTitle || category >= 4
             ? 0
             : 4;
     if (tileZoom < minZoom) continue;
     if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
+
+    if (isVolcano) {
+      const isActive = category >= 30.5;
+      const iconSize = isActive ? 12.5 : 10.5;
+      const halfIcon = iconSize * 0.5;
+      const haloWidth = 1.65;
+      const iconCategory = isActive ? 33 : 32;
+      const textCategory = isActive ? 31 : 30;
+
+      const iconPad = (halfIcon + 1.5) * pxToTile;
+      const iconBox: BBoxItem = {
+        minX: pt[0] - iconPad,
+        minY: pt[1] - iconPad,
+        maxX: pt[0] + iconPad,
+        maxY: pt[1] + iconPad,
+      };
+      if (collisionTree.collides(iconBox)) continue;
+      collisionTree.insert(iconBox);
+
+      const markerGlyph = atlas.glyphs[isActive ? VOLCANO_ACTIVE_CHAR : VOLCANO_DORMANT_CHAR];
+      if (markerGlyph && inTileBounds) {
+        verts.push(
+          pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, iconCategory,
+          pt[0], pt[1], halfIcon, -halfIcon, markerGlyph.u1, markerGlyph.v0, iconSize, haloWidth, priority, iconCategory,
+          pt[0], pt[1], halfIcon, halfIcon, markerGlyph.u1, markerGlyph.v1, iconSize, haloWidth, priority, iconCategory,
+          pt[0], pt[1], -halfIcon, halfIcon, markerGlyph.u0, markerGlyph.v1, iconSize, haloWidth, priority, iconCategory,
+        );
+        indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
+        vBase += 4;
+      }
+
+      if (tileZoom >= 5 && inTileBounds) {
+        const fontSize = isActive ? 12.2 : 11.2;
+        const scale = fontSize / atlasBase;
+        const fallbackAdvance = atlasBase * 0.5;
+        let totalAdvance = 0;
+        for (const ch of name) {
+          totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
+        }
+        const baselineY = -(halfIcon + 3.5);
+        const halfW = (totalAdvance * 0.5 + 4) * pxToTile;
+        const labelBox: BBoxItem = {
+          minX: pt[0] - halfW,
+          minY: pt[1] - (halfIcon + 3.5 + fontSize + 2.0) * pxToTile,
+          maxX: pt[0] + halfW,
+          maxY: pt[1] - (halfIcon + 2.0) * pxToTile,
+        };
+        if (!collisionTree.collides(labelBox)) {
+          collisionTree.insert(labelBox);
+          let cursorX = -totalAdvance * 0.5;
+          for (const ch of name) {
+            const g = atlas.glyphs[ch];
+            if (!g) {
+              cursorX += (atlasBase / 3) * scale;
+              continue;
+            }
+            const x0 = cursorX + (g.glyphLeft - atlasPad) * scale;
+            const y0 = baselineY - (g.glyphTop + atlasPad) * scale;
+            const x1 = x0 + g.width * scale;
+            const y1 = y0 + g.height * scale;
+            verts.push(
+              pt[0], pt[1], x0, y0, g.u0, g.v0, fontSize, haloWidth, priority, textCategory,
+              pt[0], pt[1], x1, y0, g.u1, g.v0, fontSize, haloWidth, priority, textCategory,
+              pt[0], pt[1], x1, y1, g.u1, g.v1, fontSize, haloWidth, priority, textCategory,
+              pt[0], pt[1], x0, y1, g.u0, g.v1, fontSize, haloWidth, priority, textCategory,
+            );
+            indices.push(vBase, vBase + 1, vBase + 2, vBase, vBase + 2, vBase + 3);
+            vBase += 4;
+            cursorX += g.glyphAdvance * scale;
+          }
+        }
+      }
+      continue;
+    }
 
     if (isRealmTitle) {
       emitCenteredText(pt, inTileBounds, name, 18.5, 2.2, 2.0 * (18.5 / 24), priority, category, 1.0);

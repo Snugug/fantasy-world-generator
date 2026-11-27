@@ -280,6 +280,96 @@ export class MapRenderer {
     return true;
   }
 
+  /**
+   * Attaches or replaces a single line layer VBO on an already-cached tile in place
+   * (used for zero-cold-load lazy overlays like Seismic Fault Lines).
+   */
+  patchTileLine(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
+    const entry = this.tileCache.peek(coord);
+    if (!entry) return false;
+    const key = tileKey(coord);
+    const retained = this.rawTileRetention.get(key);
+    if (retained) {
+      retained.tile.lines[source] = raw;
+    }
+    if (this.contextLost) return true;
+
+    const { gl } = this;
+    const prev = entry.lines.get(source);
+    if (prev) {
+      gl.deleteVertexArray(prev.vao);
+      gl.deleteBuffer(prev.vbo);
+      gl.deleteBuffer(prev.ibo);
+      entry.lines.delete(source);
+    }
+    if (raw.indices.length === 0) return true;
+
+    const vao = gl.createVertexArray()!;
+    const vbo = gl.createBuffer()!;
+    const ibo = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, raw.vertices, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, raw.indices, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 40, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 40, 8);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 40, 16);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 40, 24);
+    gl.bindVertexArray(null);
+    entry.lines.set(source, { vao, vbo, ibo, indexCount: raw.indices.length });
+    return true;
+  }
+
+  /**
+   * Attaches or replaces a single symbol layer VBO on an already-cached tile in place
+   * (used for zero-cold-load lazy overlays like Volcanoes).
+   */
+  patchTileSymbol(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
+    const entry = this.tileCache.peek(coord);
+    if (!entry) return false;
+    const key = tileKey(coord);
+    const retained = this.rawTileRetention.get(key);
+    if (retained) {
+      retained.tile.symbols[source] = raw;
+    }
+    if (this.contextLost) return true;
+
+    const { gl } = this;
+    const prev = entry.symbols.get(source);
+    if (prev) {
+      gl.deleteVertexArray(prev.vao);
+      gl.deleteBuffer(prev.vbo);
+      gl.deleteBuffer(prev.ibo);
+      entry.symbols.delete(source);
+    }
+    if (raw.indices.length === 0) return true;
+
+    const vao = gl.createVertexArray()!;
+    const vbo = gl.createBuffer()!;
+    const ibo = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, raw.vertices, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, raw.indices, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 40, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 40, 8);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 40, 16);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 40, 24);
+    gl.bindVertexArray(null);
+    entry.symbols.set(source, { vao, vbo, ibo, indexCount: raw.indices.length });
+    return true;
+  }
+
   pinTile(coord: TileCoord): void {
     this.tileCache.pin(coord);
     const k = tileKey(coord);
