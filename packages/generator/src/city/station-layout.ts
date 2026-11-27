@@ -76,13 +76,15 @@
 import {
   goodsTrainLengthFor,
   headshuntLengthFor,
+  tripTrainLengthFor,
+  engineLengthFor,
   planStation,
-  reversingNeckLengthFor,
   platformFaces,
   stationBuildingSize,
   stationsAlongService,
   VICTORIAN_RAIL_PARAMS,
   NO_GOODS_TONNES_PER_DAY,
+  tripServiceIdFor,
   type RailEraParams,
   type RailService,
   type Settlement,
@@ -104,7 +106,11 @@ export type StationTrackRole =
   | 'headshunt'
   | 'siding'
   | 'goods-branch'
-  | 'refuge';
+  | 'refuge'
+  /** The road from a station track to its engine turntable (rule 14). */
+  | 'engine-road'
+  /** The turntable's bridge (rule 14): the track across its pit. */
+  | 'turntable';
 
 export interface StationTrack {
   role: StationTrackRole;
@@ -129,10 +135,12 @@ export interface StationTrackService {
  * One service's way through the station on its assigned track, for drawing (`assignStationServices`):
  * world metres in its direction of travel, from the throat end it comes in by (`from`, null where it
  * starts inside the station: out of a bay, along a goods branch) to the one it leaves by (`to`, null
- * where it ends inside). Its stripe is drawn on the left of travel (left-hand running), `rank` places
- * it beside the others on that side of its track, and `endWeights` (one per point) blends that rank
- * into the one its line has on the open line at each end: −1 at and near `from`, 0 along the
- * track, +1 at and near `to`.
+ * where it ends inside). It is drawn on the track it runs on, as one of the bands the services using
+ * that track share across it: `bands` (one per point) gives its band and the band count there,
+ * [k, n], from the left of travel. Along its own track that is its place among the services on the
+ * track (by service id); at a throat end it is its place among the services on the running line it
+ * comes in or leaves by there (by service id, as the open line beyond orders them), blended between
+ * the two by `endWeights` (−1 at and near `from`, 0 along the track, +1 at and near `to`).
  */
 export interface StationServicePath {
   serviceId: number;
@@ -141,16 +149,21 @@ export interface StationServicePath {
   track: number;
   from: 'a' | 'b' | null;
   to: 'a' | 'b' | null;
-  rank: number;
   pts: Pt[];
   endWeights: number[];
+  bands: Array<[number, number]>;
+  /** Its band [k, n] along its own track, and at each throat end it meets (on the running line there; null where it has none). */
+  trackBand: [number, number];
+  /** A goods or trip train's move (role 'branch'): whether its engine leads (false: it pushes, shunting). */
+  engineLeads?: boolean;
+  endBands: { from: [number, number] | null; to: [number, number] | null };
 }
 
 export interface StationPlatformArea {
   ring: Pt[];
   /** Indexes into `tracks` of the tracks whose faces it serves. */
   tracks: number[];
-  kind: 'side' | 'island' | 'concourse' | 'loading-bank' | 'cattle-dock';
+  kind: 'side' | 'island' | 'concourse' | 'loading-bank' | 'cattle-dock' | 'turntable-pit';
 }
 
 /** A rectangle in station coordinates [s0, s1, y0, y1]. */
@@ -191,6 +204,8 @@ export interface StationLayout {
   doubleTrackAt: { a: boolean; b: boolean };
   /** Metres out along the axis from the hub to each throat end (0: no throat at that end). */
   throatEndsM: { a: number; b: number };
+  /** The end each stretch of track coming in to the station comes in by, by route id (a terminus: all a). */
+  routeEnds: Record<number, 'a' | 'b'>;
   /** Platform zone end at each end (|s| of the outermost platform end). */
   platformEndsM: { a: number; b: number };
   tracks: StationTrack[];
@@ -208,6 +223,19 @@ export interface StationLayout {
   goodsFallback: string | null;
   /** Indexes into `tracks` of the freight branch and its depot's tracks (they lie beyond the throats, along the branch). */
   freightTracks: number[];
+  /**
+   * A depot station's exchange sidings (rule 9c of the plan): every track of the exchange yard (its
+   * lead, headshunt and roads), and its roads alone, where the main-line goods train leaves and takes
+   * the depot's wagons and the trip train meets them. Empty where the goods do not go to a depot.
+   */
+  exchangeTracks: number[];
+  exchangeSidingTracks: number[];
+  /** Why a depot station has no exchange sidings (its main-line goods trains then work the branch themselves), or null. */
+  exchangeFallback: string | null;
+  /** The engine turntable (rule 14 of core rail-stations.ts) where trains turn back: its centre, diameter and its road and bridge (indexes into `tracks`); null where none turn back. */
+  turntable: { center: Pt; diameterM: number; tracks: number[] } | null;
+  /** Why a station where trains turn back has no turntable, or null. */
+  turntableFallback: string | null;
   /** Each service's way through the station on the track it is assigned (`assignStationServices`). */
   servicePaths: StationServicePath[];
   /** Set by site-context: whether the whole footprint (branch and building too) is on dry land, and how far the hub was moved to get there. */
@@ -232,6 +260,8 @@ export interface StationLayout {
   bridgeSegs: Array<[number, number, number, number, number]>;
   /** The station proper (not the freight branch or depot): building, forecourt, tracks, platforms, yard. */
   coreSegs: Array<[number, number, number, number, number]>;
+  /** The exchange sidings' segments (within `coreSegs`): laid where each site has room, so the hub search does not carry them from one site to the next. */
+  exchangeSegs: Array<[number, number, number, number, number]>;
   bbox: [number, number, number, number];
   /** Extent in station coordinates [s0, s1, y0, y1] of everything in the footprint. */
   localBox: [number, number, number, number];
@@ -418,6 +448,10 @@ export interface StationLayoutInput {
   isOpenWater?: (x: number, y: number) => boolean;
   /** Places the freight branch and depot must keep off (the town's central plaza). */
   keepClear?: (x: number, y: number, marginM: number) => boolean;
+  /** Laid without an engine turntable or an end moved out for it or for exchange sidings: the station's plain shape (site-context.ts slides it to find dry ground). */
+  plain?: boolean;
+  /** Internal (`layoutStation`): the end moved out to take the engine turntable where it fits nowhere else (rule 14). */
+  turntableExtAt?: 'a' | 'b';
   /** Capacity of a stretch of track by route id (rail-capacity.ts), for refuge loops and whether it is single track. */
   stretchCapacity?: (routeId: number) => (StretchCapacity & { singleTrack?: boolean }) | undefined;
   /** Passenger services whose trains are main-line trains (rail-capacity.ts `railMainLineServiceIds`): they set the platform length. */
@@ -545,6 +579,21 @@ interface PlatformBox {
 }
 
 export function layoutStation(input: StationLayoutInput): StationLayout {
+  const laid = layoutStationOnce(input);
+  if (input.plain || !laid.turntableFallback || input.turntableExtAt) return laid;
+  // Rule 14: where the engine turntable fits nowhere within the station's ends, an end moves out to
+  // take it (beyond everything else there, off the plain running line), trains' turning end first.
+  const ends: Array<'a' | 'b'> = [];
+  for (const c of laid.calls) if (c.trainsPerDay > 0 && c.ends.length > 0 && (laid.terminus || c.ends.length === 1)) ends.push(laid.terminus ? 'a' : c.ends[0]!);
+  if (!laid.terminus) ends.push('a', 'b');
+  for (const e of [...new Set(ends)]) {
+    const again = layoutStationOnce({ ...input, turntableExtAt: e });
+    if (!again.turntableFallback) return again;
+  }
+  return laid;
+}
+
+function layoutStationOnce(input: StationLayoutInput): StationLayout {
   const params = input.params ?? VICTORIAN_RAIL_PARAMS;
   const { settlement, hub, terminus } = input;
   const axisRad = input.axisRad;
@@ -838,7 +887,9 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
       if (y < y0) y0 = y;
       if (y > y1) y1 = y;
     }
-    rects.push([s0, s1, y0 - TRACK_HALF_WIDTH_M, y1 + TRACK_HALF_WIDTH_M]);
+    // A curving freight branch's box would take in the ground inside its curve (the building was
+    // pushed half a kilometre off): it is kept clear by its own line in the footprint instead.
+    if (role !== 'goods-branch') rects.push([s0, s1, y0 - TRACK_HALF_WIDTH_M, y1 + TRACK_HALF_WIDTH_M]);
     return tracksOut.push({ role, pts: local.map(([s, y]) => toWorld(s, y)) }) - 1;
   };
 
@@ -939,9 +990,28 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const goodsTrainM = goodsTrainLengthFor(params);
   const loopRampM = divergeLength(d, N);
   const loopLenM = goodsTrainM + 2 * loopRampM;
-  // The station's loop for the branch lies between the platform end and the branch's turnout, which
-  // moves out past it.
-  const stationLoopExt = goods.kind === 'separate' && plan.runRoundFor.branch ? loopLenM + 8 : 0;
+  // The station's run-round for the branch (plan rule 6) must not lengthen the station (owner
+  // 2026-11-26: a 1.4 km throat could not be drawn into the main line). A through station has a
+  // platform track each way joined to the running line(s) at both throats (over the crossovers where
+  // double), and a terminus its run-round lane: an engine runs round its train on them, so no loop is
+  // laid for the branch.
+  const stationLoopExtAt = (_end: 'a' | 'b'): number => 0;
+  // How far out each throat ends as the station's own tracks lay it, before any goods lead: a
+  // reversing neck must fit inside it (it may not lengthen the station either).
+  const naturalThroat = (end: 'a' | 'b'): number =>
+    (end === 'a' ? zoneA : zoneB) + fanAt(end).fan + (doubleAt[end] ? 6 + divergeLength(d, N) : 0) + 6;
+  // The depot's sidings: siding 0 with the branch alongside is its run-round loop, which holds the
+  // trip train with room for the engine to get past it at each end (rule 9c; G rule 15: "trip × 6.4
+  // m + 2 × 20 m", the 20 m an engine and its margin here), past the 4 m to the loop's points.
+  const tripTrainM = tripTrainLengthFor(params);
+  const depotFanLen = (() => {
+    const deltas: number[] = [];
+    for (let j = 1; j < sidings; j++) deltas.push(sidingOffset(j));
+    const toes = ladderToes(deltas, N, ladderGap, 0);
+    return toes.length ? toes[toes.length - 1]! : 0;
+  })();
+  const engineRoomM = engineLengthFor(params) + params.platformMarginM;
+  const depotYardLen = Math.max(yardLen, tripTrainM + 2 * engineRoomM + 4 - depotFanLen - 2);
   const depot = goodsLayout === 'depot' ? planDepot() : null;
   if (goodsLayout === 'depot' && !depot) {
     goodsLayout = 'yard';
@@ -955,8 +1025,9 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     if (depot.stationLoop) {
       // The plain track at the branch's end runs on past the loop to the branch's turnout.
       const pe = depot.end === 'a' ? platEndA : platEndB;
-      if (depot.end === 'a') zoneA = Math.max(zoneA, pe + 8 + stationLoopExt + 8);
-      else zoneB = Math.max(zoneB, pe + 8 + stationLoopExt + 8);
+      const ext = stationLoopExtAt(depot.end);
+      if (depot.end === 'a') zoneA = Math.max(zoneA, pe + 8 + ext + 8);
+      else zoneB = Math.max(zoneB, pe + 8 + ext + 8);
     }
   }
   const yardWidth = sidingOffset(Math.max(0, sidings - 1)) + 14;
@@ -969,10 +1040,11 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
    * the straight, just short of the depot, a run-round loop beside the branch (on the side away from
    * the sidings) holds a goods train on each road, so trains arrive and leave engine first. The
    * depot's neck line is reached by an S off the branch; a headshunt as long as the longest siding,
-   * the engine and the margin (`headshuntLengthFor`) runs on beyond the neck and the sidings fan back
+   * the wagons for the longest loading platform and the margin (`headshuntLengthFor`) runs on beyond the neck and the sidings fan back
    * alongside the branch, so wagons are set back into them (L, reversing at every size). By a
-   * reversal, the lead runs on to a reversing neck that holds a goods train beyond the branch's
-   * points (`reversingNeckLengthFor`). Targets: the dry points at the quays for a dock branch (on the
+   * reversal, the branch trails back off the outermost running track at the throat; trains draw
+   * forward clear of its points on the running line and set back onto it (no neck track: the
+   * station is no longer for it). Targets: the dry points at the quays for a dock branch (on the
    * quays' side of any water, site-context.ts), the commercial side for an overflowing yard. Ends
    * (nearer first), a curve radius of 200 m (E: Victorian goods and dock lines) and the depot's side
    * are tried in order, the depot's neck at the target or set back until its headshunt ends there;
@@ -996,20 +1068,38 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     const fanToes = ladderToes(fanDeltas, N, ladderGap, 0);
     const fanLen = fanToes.length ? fanToes[fanToes.length - 1]! : 0;
     // Siding 0, the longest, runs from the neck back past the fan to the buffers (layYard).
-    const longestSidingM = fanLen + 2 + yardLen;
+    const longestSidingM = fanLen + 2 + depotYardLen;
     const depotBack = longestSidingM + 8;
     const depotWide = sidingOffset(Math.max(0, sidings - 1)) + sideEdge + 6 + 4.5 + 4;
-    const hsLen = headshuntLengthFor(longestSidingM, params);
-    // The reversing neck beyond the branch's points: a goods train beyond their clearance point (a
-    // turnout's leg is a track spacing clear of the straight at the end of its ramp).
-    const neckBeyond = reversingNeckLengthFor(loopRampM, params);
+    // The longest loading platform the depot lays (layYard): its loading bank (from 14 m inside the
+    // buffers to the goods shed or 30 m on) or its cattle dock (11 m).
+    const shedLenM = Math.min(30, depotYardLen * 0.45);
+    const bankM = goods.shed ? depotYardLen - 21 - shedLenM : Math.min(30, depotYardLen * 0.4);
+    const hsLen = headshuntLengthFor(Math.max(bankM, goods.cattleDock ? 11 : 0), params);
     // The depot's loop in the depot frame (a along the branch towards the neck, c across): its depot
     // end 6 m short of the S up to the neck, a goods train's length and two ramps long.
-    const loopD = -XD - 6;
-    const loopS = loopD - loopLenM;
+    // The depot's run-round (rule 9c): a goods train working to the depot is set into one of its
+    // sidings, so it is no longer than the longest siding; siding 0 (the longest, from the neck back
+    // to its buffers) is joined again to the branch at its far end, so siding and branch alongside
+    // make a loop that holds such a train: the engine runs round it beside the depot, with no loop on
+    // the approach (owner 2026-11-26: a train-long loop on the approach sent Tirilmar's branch round
+    // the town). The branch runs straight alongside the depot from that connection to the neck.
+    const loopS = -longestSidingM + 4 - XD - 2;
     const minStraight = -loopS + 6;
     const maxSpan = params.branchBridgeMaxSpanM;
-    const throatGuess = Math.max(platEndA, platEndB) + P2P + 120 + stationLoopExt;
+    const throatGuess = Math.max(platEndA, platEndB) + P2P + 120 + Math.max(stationLoopExtAt('a'), stationLoopExtAt('b'));
+    // Ways off the station, in order: straight off the lead with a turn of at most 100°; by a reversal
+    // (the branch trails back off the running line alongside the station,
+    // L: "a reversal from an inner-city branch", Dallam branch: trains "had no option but to set back");
+    // straight off the lead with any turn up to 200°.
+    const modes: Array<{ reverse: boolean; maxTurn: number }> = [
+      { reverse: false, maxTurn: 100 },
+      { reverse: true, maxTurn: 200 },
+      { reverse: false, maxTurn: 200 },
+    ];
+    // The simplest way off the station to any of the targets first (a nearer quay by a loop round the
+    // town is no better than a farther one by one curve).
+    for (const mode of modes) {
     for (const T of targets) {
       const dx = T[0] - hub[0];
       const dy = T[1] - hub[1];
@@ -1036,19 +1126,11 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
         if (isWater(w[0], w[1], r)) return false;
         return true;
       };
-      // Ways off the station, in order: straight off the lead with a turn of at most 100°; by a reversal
-      // (the lead runs on to a reversing neck, and the branch trails back from it alongside the station,
-      // L: "a reversal from an inner-city branch", Dallam branch: trains "had no option but to set back");
-      // straight off the lead with any turn up to 200°.
-      const modes: Array<{ reverse: boolean; maxTurn: number }> = [
-        { reverse: false, maxTurn: 100 },
-        { reverse: true, maxTurn: 200 },
-        { reverse: false, maxTurn: 200 },
-      ];
-      for (const mode of modes) {
+      {
         for (const end of endsTry) {
           const sE = end === 'a' ? -1 : 1;
           const platEnd = end === 'a' ? platEndA : platEndB;
+          const stationLoopExt = stationLoopExtAt(end);
           const outer = outerOn(sideT, end);
           if (outer.lane < 0) continue;
           const yBranch = extSide + 8;
@@ -1067,13 +1149,18 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
             head = [start];
             reach = platEnd + 8 + stationLoopExt + lc + 12;
           } else {
-            const sNeckEnd = sToe + sE * lc;
-            const sBranchToe = sNeckEnd + sE * (XD + 20);
-            neck = [...lead, [sBranchToe, sideT * yBranch], [sBranchToe + sE * neckBeyond, sideT * yBranch]];
-            head = divergePts(sBranchToe, sideT * yBranch, -sE, sideT * D, N);
+            // By a reversal (L: "a reversal from an inner-city branch"; trailing connections, trains
+            // "set back"): the branch trails off the outermost running track at the throat, heading back
+            // alongside the station; a goods train draws forward clear of its points on the running line
+            // itself, as any train standing at the station does, and sets back onto it. No neck track is
+            // laid, so the station is no longer for it (owner 2026-11-26).
+            // Its points on the plain running line of that side, between the fan and the crossover.
+            const runY = doubleAt[end] ? d / 2 : 0;
+            const sBranchToe = sE * ((end === 'a' ? zoneA : zoneB) + fanAt(end).fan + 3);
+            head = divergePts(sBranchToe, sideT * runY, -sE, sideT * (yBranch + D - runY), N);
             start = head[head.length - 1]!;
             startHeading = -sE;
-            reach = Math.abs(sBranchToe) + neckBeyond + 4;
+            reach = Math.abs(sBranchToe) + 4;
           }
           for (const R of [200]) {
             const arc = arcTowards(start, startHeading, sideT, R, [ts, ty], mode.maxTurn);
@@ -1146,11 +1233,9 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
                 const J: [number, number] = [T0[0] + n[0] * D, T0[1] + n[1] * D];
                 const at = (aa: number, cc: number): [number, number] => [J[0] + hd[0] * aa + n[0] * cc, J[1] + hd[1] * aa + n[1] * cc];
                 const sPts = divergePts(-XD, -D, 1, D, N).map(([aa, cc]) => at(aa, cc));
-                // The run-round loop beside the branch, on the side away from the sidings.
-                const loopAc: Array<[number, number]> = [
-                  ...divergePts(loopS, -D, 1, -d, N),
-                  ...divergePts(loopD, -D, -1, -d, N).reverse(),
-                ];
+                // The connection closing the loop: off siding 0 just inside its buffers, heading away from
+                // the neck, across to the branch (c = −D) beyond the depot.
+                const loopAc: Array<[number, number]> = divergePts(-longestSidingM + 4, 0, -1, -D, N);
                 const loop = loopAc.map(([aa, cc]) => at(aa, cc));
                 let fine = true;
                 for (const pts of [sPts, loop]) {
@@ -1164,7 +1249,10 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
                   }
                 }
                 // The depot: from the headshunt end back past the buffers, across the sidings and roads.
-                for (let aa = -depotBack; aa <= hsLen + 0.01 && fine; aa += 8) {
+                // Every 8 m or so, ending exactly at the headshunt's end.
+                const stepsA = Math.max(1, Math.ceil((hsLen + depotBack) / 8));
+                for (let q = 0; q <= stepsA && fine; q++) {
+                  const aa = -depotBack + ((hsLen + depotBack) * q) / stepsA;
                   for (let cc = -2; cc <= depotWide + 0.01 && fine; cc += 6) {
                     const [ps, py] = at(aa, cc);
                     if (!check(ps, py, 2, true)) fine = false;
@@ -1174,9 +1262,9 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
                 // The straight, with the bridge's ends and the loop's turnouts on it.
                 const straight: Array<[number, number]> = [];
                 for (const [p, q] of bridge) straight.push(p, q);
-                straight.push(atS(loopS - shift), atS(loopD - shift));
+                straight.push(atS(loopS + 2 - shift));
                 const tail: Array<[number, number]> = [...curve, ...straight, ...sPts];
-                const branch: Array<[number, number]> = neck ? tail : [...lead, ...tail];
+                const branch: Array<[number, number]> = mode.reverse ? tail : [...lead, ...tail];
                 let stationLoop: Array<[number, number]> | null = null;
                 if (stationLoopExt > 0) {
                   // The station's loop for the branch (rule 6), outside the track the lead leaves.
@@ -1191,7 +1279,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
                   end,
                   branch,
                   neck,
-                  leadPts: neck ? 0 : lead.length,
+                  leadPts: mode.reverse ? 0 : lead.length,
                   J,
                   hd,
                   n,
@@ -1206,6 +1294,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
           }
         }
       }
+    }
     }
     return null;
   }
@@ -1265,6 +1354,151 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     leadReach[chosen.end] = platEnd + 8 + lc + 34;
   }
 
+  // Exchange sidings (rule 9c of the plan; G = reports/Steam goods working and engine turning.md): at a
+  // station whose goods go to a depot, the main-line goods train sets the depot's wagons down and
+  // takes the depot's wagons up on sidings here (G rule 1), entered by a trailing lead (G rule 12),
+  // and a trip train works them to and from the depot (G rule 2). They are a yard laid as rule 9a's
+  // beside the platforms (so the station is no longer for them), with `exchangeSidings` roads each
+  // holding a trip train (G rule 13) and nothing loaded there. The far side first, then the town side,
+  // at each end: the first on dry land and clear of the depot's branch.
+  let exchangeChoice: (NonNullable<typeof yardChoice> & { sToe: number; outward: boolean }) | null = null;
+  let exchangeFallback: string | null = null;
+  const exchangeN = Math.max(1, Math.round(params.exchangeSidings));
+  const exchangeLenM = tripTrainM;
+  if (goodsLayout === 'depot' && depot) {
+    const exFan = (() => {
+      const deltas: number[] = [];
+      for (let j = 1; j < exchangeN; j++) deltas.push(sidingOffset(j));
+      const toes = ladderToes(deltas, N, ladderGap, 0);
+      return toes.length ? toes[toes.length - 1]! : 0;
+    })();
+    const exWidth = sidingOffset(exchangeN - 1);
+    // The depot's tracks at the station end, sampled every 4 m (station coordinates).
+    const branchPts: Array<[number, number]> = [];
+    for (const line of [depot.branch, depot.neck ?? [], depot.stationLoop ?? []]) {
+      for (let i = 0; i + 1 < line.length; i++) {
+        const p0 = line[i]!;
+        const p1 = line[i + 1]!;
+        const k = Math.max(1, Math.ceil(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 4));
+        for (let q = 0; q <= k; q++) branchPts.push([p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k]);
+      }
+    }
+    // Two ways to lay them, in order: beyond the platform end on either side, inside the station's
+    // ends as its own tracks lay them (clear of the building, which stands along the platforms); then
+    // alongside the platforms on the far side (never on the town side, between the platforms and the
+    // building, where passengers would cross them).
+    const endsTry: Array<'a' | 'b'> = terminus ? ['a'] : ['b', 'a'];
+    // Last, beyond the platform end with the station's end moved out to take them where nothing else
+    // fits (owner 2026-11-26, "a is fine": a depot no train can work is worse than a longer station).
+    for (const [outward, lengthen] of [[true, false], [false, false], ...(input.plain ? [] : [[true, true] as const])] as const) {
+    for (const side of [farSide, townSide] as const) {
+      if (!outward && side !== farSide) continue;
+      // Alongside the platforms on the far side only where the building can stand on the town side.
+      if (!outward) {
+        const sz = stationBuildingSize(platformFaces(plan, terminus), L, params, input.tier ?? settlement.administrativeTier ?? 'none');
+        const yIn = extentOn(townSide) + 3;
+        const yOut = yIn + sz.depthM + sz.forecourtDepthM;
+        if (!rectDry(-sz.lengthM / 2, sz.lengthM / 2, Math.min(townSide * yIn, townSide * yOut), Math.max(townSide * yIn, townSide * yOut), 1)) continue;
+      }
+      for (const end of endsTry) {
+        if (exchangeChoice) break;
+        const sE = end === 'a' ? -1 : 1;
+        const platEnd = end === 'a' ? platEndA : platEndB;
+        const outer = outerOn(side, end);
+        if (outer.lane < 0) continue;
+        const fanHere = fanAt(end);
+        const ownToe = fanHere.toe.get(outer.lane);
+        const zoneHere = end === 'a' ? zoneA : zoneB;
+        /** The outermost track's y (as a positive distance on `side`) at |s|: it may curve in to its running line in the fan. */
+        const outerYAt = (sAbs: number): number => {
+          if (!ownToe) return outer.y;
+          const curve = divergePts(zoneHere + ownToe.toe, ownToe.runY, -1, side * outer.y - ownToe.runY, N);
+          if (sAbs <= curve[curve.length - 1]![0]) return outer.y;
+          for (let i = 0; i + 1 < curve.length; i++) {
+            const [s0, y0] = curve[i + 1]!;
+            const [s1, y1] = curve[i]!;
+            if (sAbs >= s0 && sAbs <= s1) return (y0 + ((y1 - y0) * (sAbs - s0)) / Math.max(1e-9, s1 - s0)) * side;
+          }
+          return ownToe.runY * side;
+        };
+        let sToeAbs = -1;
+        let yToe = 0;
+        let lengthenTo = 0;
+        let yNeck: number;
+        let sBufAbs: number;
+        if (!outward) {
+          // Alongside the platforms: the roads clear the outermost platform's edge as a platform track
+          // does (sideEdge). The lead's toe on the outermost track beyond the platform end, before that
+          // track's own turnout in the fan, its heel (the neck) in towards the platforms: a train leaving
+          // by this end passes it, stops on its running line clear of it and sets back into the roads
+          // (G rule 12), so no headshunt is laid and the throat is no longer for it (owner 2026-11-26).
+          yNeck = extentOn(side) + Math.max(sideEdge, 1.5) + 0.5;
+          const lastS = ownToe ? zoneHere + ownToe.toe - 4 : naturalThroat(end) - 4;
+          // The toe as far in as the S across to the neck allows (the neck 8 m past the platform end).
+          for (let sa = platEnd + 8 + divergeLength(yNeck - outer.y, N); sa <= lastS + 1e-9; sa += 2) {
+            const y = outerYAt(sa);
+            if (platEnd + 8 + divergeLength(yNeck - y, N) <= sa + 1e-9) {
+              sToeAbs = sa;
+              yToe = y;
+              break;
+            }
+          }
+          if (sToeAbs < 0) continue;
+          sBufAbs = sToeAbs - divergeLength(yNeck - yToe, N) - exFan - 2 - exchangeLenM;
+        } else {
+          // Beyond the platform end: the toe 8 m past it on the outermost track, the lead heading out to
+          // the neck a track spacing outside it, the roads on out to their buffers short of the throat's
+          // end: a train coming in by this end passes the lead, stops at the platform and sets back into
+          // the roads (G rule 12).
+          sToeAbs = platEnd + 8;
+          yToe = outerYAt(sToeAbs);
+          yNeck = yToe + d;
+          sBufAbs = sToeAbs + divergeLength(yNeck - yToe, N) + exFan + 2 + exchangeLenM;
+          // The station's end as it is laid without them: its throat, and beyond it any refuge loops
+          // (plan rule 11) on the other side of the running lines, beside which the roads may run.
+          const refugeK = end === 'a' ? (doubleAt.a ? plan.refugeLoops.bToA : 0) : doubleAt.b && !terminus ? plan.refugeLoops.aToB : 0;
+          const refugeSide = end === 'a' ? -1 : 1;
+          const refugeExtM = refugeK > 0 && side !== refugeSide ? 6 + goodsTrainLengthFor(params) + 2 * refugeK * divergeLength(d, N) + 6 : 0;
+          const within = Math.max(naturalThroat(end), leadReach[end]) + refugeExtM;
+          if (sBufAbs + 4 > within && !lengthen) continue;
+          lengthenTo = sBufAbs + 4 > within ? sBufAbs + 4 - refugeExtM : 0;
+          // Clear of the outermost track all along (it only curves in, away from them, in the fan).
+        }
+        const yOuter = yToe;
+        const dc = yNeck - yOuter;
+        const lc = divergeLength(dc, N);
+        const sToe = sE * sToeAbs;
+        const sBuf = sE * sBufAbs;
+        const s0 = Math.min(sBuf, sToe);
+        const s1 = Math.max(sBuf, sToe);
+        const yIn = side * (yOuter + TRACK_HALF_WIDTH_M);
+        const yFar = side * (yNeck + exWidth + TRACK_HALF_WIDTH_M + 2);
+        const y0 = Math.min(yIn, yFar);
+        const y1 = Math.max(yIn, yFar);
+        if (branchPts.some(([ps, py]) => ps > s0 - 6 && ps < s1 + 6 && py > y0 - 6 && py < y1 + 6 && Math.abs(py) > Math.abs(yOuter) + 1)) continue;
+        // Dry with the bank kept clear as for the whole station (site-context.ts tests its footprint so).
+        if (!rectDry(s0, s1, Math.min(yIn, yFar), Math.max(yIn, yFar), STATION_BANK_CLEARANCE_M + TRACK_HALF_WIDTH_M)) continue;
+        // Off the plaza (site-context.ts keeps the whole station off it).
+        if (input.keepClear) {
+          let onPlaza = false;
+          for (let sa = s0; sa <= s1 + 1e-9 && !onPlaza; sa += 8) {
+            for (let yy = Math.min(yIn, yFar); yy <= Math.max(yIn, yFar) + 1e-9 && !onPlaza; yy += 4) {
+              const w = toWorld(sa, yy);
+              onPlaza = input.keepClear(w[0], w[1], TRACK_HALF_WIDTH_M);
+            }
+          }
+          if (onPlaza) continue;
+        }
+        exchangeChoice = { side, end, sE, platEnd, yOuter, yNeck, dc, lc, sToe, outward };
+        if (lengthenTo > 0) leadReach[end] = Math.max(leadReach[end], lengthenTo);
+      }
+    }
+    }
+    if (!exchangeChoice) {
+      exchangeFallback = 'no dry ground beside the platforms (far side) or beyond them within the throat, clear of the goods branch, for exchange sidings';
+    }
+  }
+
   // Plain track before the goods lead: the lead leaves the outermost far-side track in the plain stretch.
   const fanA = fanAt('a');
   const fanB = terminus ? null : fanAt('b');
@@ -1282,8 +1516,10 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const refugeAtA = doubleAt.a ? plan.refugeLoops.bToA : 0;
   const refugeAtB = doubleAt.b && fanB ? plan.refugeLoops.aToB : 0;
   const refugeExt = (k: number): number => (k > 0 ? 6 + refugeLen + 2 * k * refugeX + 6 : 0);
-  const throatA = throatA0 + refugeExt(refugeAtA);
-  const throatB = fanB ? throatB0 + refugeExt(refugeAtB) : 0;
+  // The engine turntable's ground beyond everything else at an end (rule 14), where it is moved out for it.
+  const ttExt = divergeLength(params.turntableDiameterM / 2 + TRACK_HALF_WIDTH_M + 2.5, N) + 3 + params.turntableDiameterM + 12;
+  const throatA = throatA0 + refugeExt(refugeAtA) + (input.turntableExtAt === 'a' ? ttExt : 0);
+  const throatB = fanB ? throatB0 + refugeExt(refugeAtB) + (input.turntableExtAt === 'b' ? ttExt : 0) : 0;
 
   // Lanes → polylines (a side to b side).
   const zoneOf = (end: 'a' | 'b'): number => (end === 'a' ? zoneA : zoneB);
@@ -1420,7 +1656,12 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const layYard = (
     frame: { at: (a: number, c: number) => Pt; station?: (a: number, c: number) => [number, number] },
     hsLen: number,
-  ): void => {
+    opts: { sidings: number; lenM: number; handling: boolean } = { sidings, lenM: yardLen, handling: true },
+  ): number[] => {
+    // An exchange yard (rule 9c of the plan) handles no goods: no shed, bank, cattle dock or cart roads.
+    const sidings = opts.sidings;
+    const yardLen = opts.lenM;
+    const handling = opts.handling;
     const track = (role: StationTrackRole, ac: Array<[number, number]>): number => {
       if (frame.station) return addTrack(role, ac.map(([a, c]) => frame.station!(a, c)));
       return tracksOut.push({ role, pts: ac.map(([a, c]) => frame.at(a, c)) }) - 1;
@@ -1447,6 +1688,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
       pts.push([aBuf, sidingOffset(j)]);
       sidingTrack.push(track('siding', pts));
     }
+    if (!handling) return sidingTrack;
     const js = Math.min(1, sidings - 1);
     const shedLen = Math.min(30, yardLen * 0.45);
     const shedNear = aZone - 4;
@@ -1480,6 +1722,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     }
     const cOut = sidingOffset(jo) + sideEdge + (goods.cattleDock ? 6 : 3) + 4.5;
     yardRoads.push([frame.at(aBuf - 6, cOut), frame.at(aZone + 6, cOut)]);
+    return sidingTrack;
   };
 
   const branchTracks = new Set<number>();
@@ -1508,11 +1751,31 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     depotFrom = tracksOut.length;
     const { J, hd, n } = depot;
     const at = (a: number, c: number): Pt => toWorld(J[0] + hd[0] * a + n[0] * c, J[1] + hd[1] * a + n[1] * c);
-    layYard({ at }, depot.hsLen);
+    layYard({ at }, depot.hsLen, { sidings, lenM: depotYardLen, handling: true });
     // The depot's run-round loop beside the branch's approach (rule 9c).
     tracksOut.push({ role: 'run-round', pts: depot.loop.map(([s, y]) => toWorld(s, y)) });
   }
   if (depotFrom >= 0) for (let i = depotFrom; i < tracksOut.length; i++) branchTracks.add(i);
+  // The exchange sidings (rule 9c of the plan): a trailing lead off the outermost track, a headshunt
+  // beyond the neck, the roads back alongside the platforms; part of the station.
+  const exchangeTracks: number[] = [];
+  const exchangeSidingTracks: number[] = [];
+  if (exchangeChoice) {
+    const { side, sE, platEnd, yOuter, yNeck, dc, lc } = exchangeChoice;
+    void platEnd;
+    const { sToe, outward } = exchangeChoice;
+    // Alongside the platforms the lead runs in from its toe to the neck and the roads on in; beyond the
+    // platform end it runs out from its toe and the roads on out.
+    const way = outward ? sE : -sE;
+    const jS = sToe + way * lc;
+    const from = tracksOut.length;
+    addTrack('goods-lead', divergePts(sToe, side * yOuter, way, side * dc, N));
+    const station = (a: number, c: number): [number, number] => [jS - way * a, side * (yNeck + c)];
+    exchangeSidingTracks.push(
+      ...layYard({ at: (a, c) => toWorld(...station(a, c)), station }, 0, { sidings: exchangeN, lenM: exchangeLenM, handling: false }),
+    );
+    for (let i = from; i < tracksOut.length; i++) exchangeTracks.push(i);
+  }
   const depotPlatformsFrom = goodsLayout === 'depot' ? platforms.findIndex((p) => p.kind === 'loading-bank' || p.kind === 'cattle-dock') : -1;
   // ---- Footprint for clearances.
   const footprint = new SegmentClearanceGrid(48);
@@ -1542,8 +1805,11 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     bx1 = Math.max(bx1, a[0] + r, b[0] + r);
     by1 = Math.max(by1, a[1] + r, b[1] + r);
   };
+  /** The exchange sidings' segments (part of the core), each site choosing its own. */
+  const exchangeSegs: Array<[number, number, number, number, number]> = [];
   tracksOut.forEach((t, ti) => {
     const part = !branchTracks.has(ti) ? 'core' : t.role === 'goods-branch' ? 'branch' : 'depot';
+    const fromSeg = footprintSegs.length;
     // The branch's lead off the station track is the station's ground too.
     const leadSegs = part === 'branch' && depot ? depot.leadPts - 1 : 0;
     const bridged = t.bridges ?? [];
@@ -1556,6 +1822,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
         bridgeSegs.push(footprintSegs[footprintSegs.length - 1]!);
       }
     }
+    if (exchangeTracks.includes(ti)) exchangeSegs.push(...footprintSegs.slice(fromSeg));
   });
   const addRingFootprint = (ring: Pt[], part: 'core' | 'depot', street: 'bridge' | 'block'): void => {
     // A rectangle: its long centre line with half its short side.
@@ -1592,6 +1859,8 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     return true;
   };
   search: for (const side of [townSide, farSide]) {
+    // Not across exchange roads laid alongside the platforms (passengers would cross them).
+    if (exchangeChoice && !exchangeChoice.outward && side === exchangeChoice.side) continue;
     for (const k of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75]) {
       const sc = k * L;
       let extent = 0;
@@ -1635,6 +1904,127 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     addRingFootprint(building.forecourt, 'core', 'block');
   }
 
+  // ---- Engine turntable (rule 14 of core rail-stations.ts): where any train turns back, its engine
+  // runs round it and is turned here, so it never leaves tender first (owner 2026-11-26). A short
+  // engine road off the outermost station track, turning out a pit's radius and more from it, then
+  // straight to the pit; beyond the platform end at an end trains turn back by first (outwards, inside
+  // the station's ends), then the other end, then alongside the platforms (inwards); either side.
+  let turntable: StationLayout['turntable'] = null;
+  let turntableFallback: string | null = null;
+  const turnEnds = new Set<'a' | 'b'>();
+  for (const c of calls) if (c.trainsPerDay > 0 && c.ends.length > 0 && (terminus || c.ends.length === 1)) turnEnds.add(terminus ? 'a' : c.ends[0]!);
+  if (turnEnds.size > 0 && !input.plain) {
+    const R = params.turntableDiameterM / 2;
+    const local = (p: Pt): [number, number] => {
+      const dx = p[0] - hub[0];
+      const dy = p[1] - hub[1];
+      return [dx * u[0] + dy * u[1], dx * l[0] + dy * l[1]];
+    };
+    // The station's own tracks (not its goods branch, depot or exchange roads), in station coordinates.
+    // Any track of the station proper (a goods yard's or exchange roads' too: engine roads left yards
+    // as often as running lines), never the goods branch or its depot.
+    const mains = tracksOut
+      .map((t, i) => ({ i, t }))
+      .filter(({ i, t }) => !branchTracks.has(i) && t.role !== 'crossover' && t.role !== 'junction')
+      .map(({ i, t }) => ({ i, pts: t.pts.map(local) }));
+    /** y of a local polyline at s, or null where it does not reach s. */
+    const yAt = (pts: Array<[number, number]>, sv: number): number | null => {
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const [s0, y0] = pts[k]!;
+        const [s1, y1] = pts[k + 1]!;
+        if ((sv - s0) * (sv - s1) <= 0 && Math.abs(s1 - s0) > 1e-9) return y0 + ((y1 - y0) * (sv - s0)) / (s1 - s0);
+      }
+      return null;
+    };
+    const throatOf = (e: 'a' | 'b'): number => (e === 'a' ? throatA : terminus ? platEndB : throatB);
+    const dc = R + TRACK_HALF_WIDTH_M + 2.5;
+    const lc = divergeLength(dc, N);
+    // Dry (the bank kept clear), off the station's tracks, platforms and building, its yard's cart
+    // roads and the plaza.
+    const clearOf = (p: Pt, r: number): boolean =>
+      !isWater(p[0], p[1], STATION_BANK_CLEARANCE_M) &&
+      !footprint.overlaps(p[0], p[1], r, 0) &&
+      !yardRoadGrid.overlaps(p[0], p[1], r, 0) &&
+      !(input.keepClear && input.keepClear(p[0], p[1], r));
+    const ends: Array<'a' | 'b'> = [...turnEnds];
+    if (!terminus) for (const e of ['a', 'b'] as const) if (!turnEnds.has(e)) ends.push(e);
+    search: for (const way of ['out', 'in'] as const) {
+      for (const e of ends) {
+        const sE = e === 'a' ? -1 : 1;
+        const platEnd = e === 'a' ? platEndA : platEndB;
+        const limit = throatOf(e) - 2;
+        for (const side of [farSide, townSide] as const) {
+          for (let sa = platEnd + 8; sa <= limit; sa += 4) {
+            // The outermost station track on this side here, straight along the engine road's turnout.
+            let best: { i: number; y: number } | null = null;
+            for (const m of mains) {
+              const y = yAt(m.pts, sE * sa);
+              if (y !== null && (!best || y * side > best.y * side)) best = { i: m.i, y };
+            }
+            if (!best || best.y * side < -0.1) continue;
+            const track = mains.find((m) => m.i === best!.i)!;
+            const span = way === 'out' ? [sa, sa + lc + 2] : [sa - lc - 2, sa];
+            const straight = [span[0]!, (span[0]! + span[1]!) / 2, span[1]!].every((q) => {
+              const y = yAt(track.pts, sE * q);
+              return y !== null && Math.abs(y - best!.y) < 0.05;
+            });
+            if (!straight) continue;
+            const dir = way === 'out' ? sE : -sE;
+            const road = divergePts(sE * sa, best.y, dir, side * dc, N);
+            const neck = road[road.length - 1]!;
+            const cS = neck[0] + dir * (3 + R);
+            const cY = neck[1];
+            const farS = cS + dir * R;
+            if (way === 'out' && Math.abs(farS) > limit) continue;
+            // Clear of everything but the track it leaves (from half the turnout on), dry, off the plaza.
+            let ok = true;
+            for (let k = Math.floor(road.length / 2); k < road.length && ok; k++) ok = clearOf(toWorld(...road[k]!), TRACK_HALF_WIDTH_M + 0.5);
+            for (let q = 0; q <= 3 && ok; q++) ok = clearOf(toWorld(neck[0] + (dir * (3 * q)) / 3, cY), TRACK_HALF_WIDTH_M + 0.5);
+            for (let a = 0; a < 16 && ok; a++) {
+              const ang = (a / 16) * 2 * Math.PI;
+              ok = clearOf(toWorld(cS + Math.cos(ang) * R, cY + Math.sin(ang) * R), 1);
+            }
+            if (ok) ok = clearOf(toWorld(cS, cY), R);
+            if (!ok) continue;
+            const roadTrack = addTrack('engine-road', [...road, [cS - dir * R, cY]]);
+            const bridgeTrack = addTrack('turntable', [[cS - dir * R, cY], [cS + dir * R, cY]]);
+            const center = toWorld(cS, cY);
+            const ring: Pt[] = [];
+            for (let a = 0; a < 24; a++) {
+              const ang = (a / 24) * 2 * Math.PI;
+              ring.push(toWorld(cS + Math.cos(ang) * R, cY + Math.sin(ang) * R));
+            }
+            platforms.push({ ring, tracks: [bridgeTrack], kind: 'turntable-pit' });
+            for (const ti of [roadTrack, bridgeTrack]) {
+              const tp = tracksOut[ti]!.pts;
+              for (let k = 0; k + 1 < tp.length; k++) addSeg(tp[k]!, tp[k + 1]!, TRACK_HALF_WIDTH_M, 'core');
+            }
+            addSeg(center, center, R, 'core', 'bridge');
+            turntable = { center, diameterM: params.turntableDiameterM, tracks: [roadTrack, bridgeTrack] };
+            break search;
+          }
+        }
+      }
+    }
+    if (!turntable) turntableFallback = 'no dry ground clear of the station for an engine turntable beyond or beside its platforms within its ends';
+    // An end moved out for it runs its tracks on over dry land only.
+    const ext = input.turntableExtAt;
+    if (turntable && ext) {
+      const sE = ext === 'a' ? -1 : 1;
+      const to = ext === 'a' ? throatA : throatB;
+      for (let sa = to - ttExt; sa <= to + 1e-9 && turntable; sa += 4) {
+        for (const yy of [-d, 0, d]) {
+          const w = toWorld(sE * sa, yy);
+          if (isWater(w[0], w[1], STATION_BANK_CLEARANCE_M)) {
+            turntable = null;
+            turntableFallback = 'the end moved out for the engine turntable would run onto water';
+            break;
+          }
+        }
+      }
+    }
+  }
+
   // ---- Which track each service uses, and its way through the station on it.
   const buildingSide: 1 | -1 = building
     ? ((building.center[0] - hub[0]) * l[0] + (building.center[1] - hub[1]) * l[1] >= 0 ? 1 : -1)
@@ -1657,6 +2047,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     })),
     tracks: tracksOut,
     freightTracks: [...branchTracks],
+    goodsPlatformTracks: platforms.filter((p) => p.kind === 'loading-bank' || p.kind === 'cattle-dock').flatMap((p) => p.tracks),
     doubleAt,
     trackSpacingM: d,
     turnoutN: N,
@@ -1668,7 +2059,12 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     },
     platformEndsM: { a: platEndA, b: platEndB },
     platformHalfM: halfL,
-    goodsSide: goodsLayout === 'yard' && yardChoice ? yardChoice.side : null,
+    goodsSide: goodsLayout === 'yard' && yardChoice ? yardChoice.side : exchangeChoice ? exchangeChoice.side : null,
+    exchangeSidings: exchangeSidingTracks,
+    tripServiceId: tripServiceIdFor(settlement.id),
+    // The way along the axis the exchange lead trails (from its heel towards its toe): trains running
+    // that way pass it and set back into the roads (G rule 12).
+    exchangeTrailing: exchangeChoice ? ((exchangeChoice.outward ? -exchangeChoice.sE : exchangeChoice.sE) > 0 ? 'aToB' : 'bToA') : undefined,
     buildingSide,
     toWorld,
   });
@@ -1701,6 +2097,7 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     doubleTrack,
     doubleTrackAt: { ...doubleAt },
     throatEndsM: { a: throatA, b: terminus ? 0 : throatB },
+    routeEnds: Object.fromEntries(input.approaches.map((ap) => [ap.routeId, terminus ? 'a' : endOf(ap.bearingRad, axisRad)])),
     platformEndsM: { a: platEndA, b: platEndB },
     tracks: tracksOut,
     platforms,
@@ -1709,6 +2106,11 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     building,
     goodsLayout,
     goodsFallback,
+    exchangeTracks,
+    exchangeSidingTracks,
+    exchangeFallback,
+    turntable,
+    turntableFallback,
     freightTracks: [...branchTracks].sort((p, q) => p - q),
     servicePaths,
     rects,
@@ -1719,9 +2121,297 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
     footprintSegs,
     bridgeSegs,
     coreSegs,
+    exchangeSegs,
     bbox: [bx0, by0, bx1, by1],
     localBox,
   };
+}
+
+/**
+ * Part of a service's path: from the point of it nearest `from` (or its start) to the point nearest
+ * `to` (or its end), its per-point weights carried with it; a cut end is inside the station (no throat end).
+ */
+function cutPath(p: StationServicePath, from: Pt | null, to: Pt | null): StationServicePath {
+  const cum = [0];
+  for (let i = 1; i < p.pts.length; i++) cum.push(cum[i - 1]! + Math.hypot(p.pts[i]![0] - p.pts[i - 1]![0], p.pts[i]![1] - p.pts[i - 1]![1]));
+  const posOf = (q: Pt): number => {
+    let best = { pos: 0, d: Infinity };
+    for (let i = 0; i + 1 < p.pts.length; i++) {
+      const a = p.pts[i]!;
+      const b = p.pts[i + 1]!;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) : 0;
+      const d = Math.hypot(a[0] + dx * t - q[0], a[1] + dy * t - q[1]);
+      if (d < best.d) best = { pos: cum[i]! + t * Math.sqrt(l2), d };
+    }
+    return best.pos;
+  };
+  const total = cum[cum.length - 1]!;
+  const lo = from ? posOf(from) : 0;
+  const hi = to ? posOf(to) : total;
+  const at = (pos: number): { pt: Pt; w: number } => {
+    let i = 0;
+    while (i + 2 < cum.length && cum[i + 1]! < pos) i++;
+    const seg = cum[i + 1]! - cum[i]!;
+    const t = seg > 0 ? Math.max(0, Math.min(1, (pos - cum[i]!) / seg)) : 0;
+    const a = p.pts[i]!;
+    const b = p.pts[i + 1]!;
+    return { pt: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], w: p.endWeights[i]! + (p.endWeights[i + 1]! - p.endWeights[i]!) * t };
+  };
+  const pts: Pt[] = [];
+  const weights: number[] = [];
+  const s0 = at(lo);
+  pts.push(s0.pt);
+  weights.push(from ? 0 : s0.w);
+  for (let i = 0; i < p.pts.length; i++) {
+    if (cum[i]! > lo + 1e-6 && cum[i]! < hi - 1e-6) {
+      pts.push(p.pts[i]!);
+      weights.push(p.endWeights[i]!);
+    }
+  }
+  const s1 = at(hi);
+  pts.push(s1.pt);
+  weights.push(to ? 0 : s1.w);
+  return {
+    ...p,
+    role: from && !to ? 'out' : to && !from ? 'in' : p.role,
+    from: from ? null : p.from,
+    to: to ? null : p.to,
+    pts,
+    endWeights: weights,
+    bands: [],
+  };
+}
+
+/** A train's state on a station track for `routeTrain`. */
+interface TrainState {
+  track: number;
+  /** +1 running the way the track's points run, −1 against. */
+  heading: 1 | -1;
+  /** Whether the train is within the span of `pts` (a path drawn on this track). */
+  onPath: (pts: readonly Pt[]) => boolean;
+  /** Whether the train has reached the end of its track it is heading for, with no track beyond (buffers). */
+  atFarEnd: boolean;
+  /** Whether its engine is at the end it is heading for (leading), not pushing from the rear. */
+  engineAhead: boolean;
+}
+
+/** How a train may reverse at a place: by setting back (its engine stays at its end) or by its engine running round it (the engine changes ends). */
+interface TurnAllowed {
+  shunt: boolean;
+  runRound: boolean;
+}
+
+/**
+ * The way a train runs over a station's tracks, from the first stretch of any `starts` (each a run of
+ * points on a track, travelled in their order; the train may leave it anywhere along it) until
+ * `goal`: along tracks and through the turnouts that join them (where one track's end lies on
+ * another) only the way a train runs through a turnout, never doubling back on itself, and reversing
+ * only where `canTurn` allows (on a track where its engine can run round it, or at the far end of a
+ * headshunt). Each piece is
+ * the part of one track run along, in the order travelled; null where no such way exists.
+ */
+function routeTrain(
+  tracks: readonly StationTrack[],
+  starts: ReadonlyArray<{ track: number; pts: readonly Pt[]; engineAhead?: boolean; atStart?: boolean }>,
+  goal: (st: TrainState) => boolean,
+  canTurn: (track: number, atFarEnd: boolean, at: Pt, arrivedAlong: boolean) => TurnAllowed,
+): Array<{ track: number; pts: Pt[]; engineAhead: boolean }> | null {
+  const JOIN_M = 0.5;
+  const TURN_COST_M = 400;
+  // An engine running round its train: off it, along another track past it and back on (E).
+  const RUN_ROUND_COST_M = 300;
+  // Pushing wagons (shunting, at walking pace) costs more than drawing them, so the engine leads
+  // wherever it can (owner 2026-11-26: engine first; G rule 10: propelling only on short siding trips).
+  const PROPEL_FACTOR = 3;
+  /** Track a train may not be pushed along: the open goods branch (G rule 10). */
+  const leadOnly = (ti: number): boolean => tracks[ti]!.role === 'goods-branch';
+  const cum = tracks.map((t) => {
+    const c = [0];
+    for (let i = 1; i < t.pts.length; i++) c.push(c[i - 1]! + Math.hypot(t.pts[i]![0] - t.pts[i - 1]![0], t.pts[i]![1] - t.pts[i - 1]![1]));
+    return c;
+  });
+  const lenOf = (ti: number): number => cum[ti]![cum[ti]!.length - 1]!;
+  const project = (ti: number, p: Pt): { pos: number; dist: number } => {
+    const pts = tracks[ti]!.pts;
+    let best = { pos: 0, dist: Infinity };
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
+      const dist = Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+      if (dist < best.dist) best = { pos: cum[ti]![i]! + t * Math.sqrt(len2), dist };
+    }
+    return best;
+  };
+  const pointAt = (ti: number, pos: number): Pt => {
+    const pts = tracks[ti]!.pts;
+    const c = cum[ti]!;
+    let i = 0;
+    while (i + 2 < c.length && c[i + 1]! < pos) i++;
+    const seg = c[i + 1]! - c[i]!;
+    const t = seg > 0 ? Math.max(0, Math.min(1, (pos - c[i]!) / seg)) : 0;
+    return [pts[i]![0] + (pts[i + 1]![0] - pts[i]![0]) * t, pts[i]![1] + (pts[i + 1]![1] - pts[i]![1]) * t];
+  };
+  /** The track's unit tangent at pos, the way its points run. */
+  const tangent = (ti: number, pos: number): Pt => {
+    const len = lenOf(ti);
+    const a = pointAt(ti, Math.max(0, Math.min(len, pos - 1)));
+    const b = pointAt(ti, Math.max(0, Math.min(len, pos + 1)));
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+  };
+  const nodes: Array<{ track: number; pos: number }> = [];
+  const nodeAt = new Map<string, number>();
+  const node = (track: number, pos: number): number => {
+    const key = `${track}|${pos.toFixed(2)}`;
+    let k = nodeAt.get(key);
+    if (k === undefined) nodeAt.set(key, (k = nodes.push({ track, pos }) - 1));
+    return k;
+  };
+  const joins: Array<[number, number]> = [];
+  for (let i = 0; i < tracks.length; i++) {
+    const pts = tracks[i]!.pts;
+    if (pts.length < 2) continue;
+    node(i, 0);
+    node(i, lenOf(i));
+    for (const [end, pos] of [
+      [pts[0]!, 0],
+      [pts[pts.length - 1]!, lenOf(i)],
+    ] as const) {
+      for (let j = 0; j < tracks.length; j++) {
+        if (j === i || tracks[j]!.pts.length < 2) continue;
+        const q = project(j, end);
+        if (q.dist <= JOIN_M) joins.push([node(i, pos), node(j, q.pos)]);
+      }
+    }
+  }
+  // Start states: every node within each start run (and its ends), heading the way the run goes.
+  const startStates: Array<[number, 1 | -1, 0 | 1]> = [];
+  for (const st of starts) {
+    if (!tracks[st.track] || st.pts.length < 2) continue;
+    const p0 = project(st.track, st.pts[0]!).pos;
+    const p1 = project(st.track, st.pts[st.pts.length - 1]!).pos;
+    const h: 1 | -1 = p1 >= p0 ? 1 : -1;
+    node(st.track, p0);
+    node(st.track, p1);
+    const lo = Math.min(p0, p1);
+    const hi = Math.max(p0, p1);
+    // A train standing at the start of its run (`atStart`: at a siding's buffers) sets off from there;
+    // one running along it (its own line) may leave it anywhere along it.
+    nodes.forEach((n, k) => {
+      const at = st.atStart ? Math.abs(n.pos - p0) <= 1e-6 : n.pos >= lo - 1e-6 && n.pos <= hi + 1e-6;
+      if (n.track === st.track && at) startStates.push([k, h, st.engineAhead === false ? 0 : 1]);
+    });
+  }
+  if (startStates.length === 0) return null;
+  const byTrack = new Map<number, number[]>();
+  nodes.forEach((n, k) => (byTrack.get(n.track) ?? byTrack.set(n.track, []).get(n.track)!).push(k));
+  for (const ks of byTrack.values()) ks.sort((x, y) => nodes[x]!.pos - nodes[y]!.pos);
+  const motion = (k: number, h: 1 | -1): Pt => {
+    const t = tangent(nodes[k]!.track, nodes[k]!.pos);
+    return [t[0] * h, t[1] * h];
+  };
+  // A state: the node, the heading, whether the engine leads (e), and whether the train came to the
+  // node by running along its track (m: not just over a turnout onto it, or by reversing there).
+  const stateKey = (k: number, h: 1 | -1, e: 0 | 1, m: 0 | 1 = 0): number => ((k * 2 + (h > 0 ? 1 : 0)) * 2 + e) * 2 + m;
+  const nodeOf = (key: number): number => key >> 3;
+  const headingOf = (key: number): 1 | -1 => ((key >> 2) & 1 ? 1 : -1);
+  const engineOf = (key: number): 0 | 1 => ((key >> 1) & 1) as 0 | 1;
+  const dist = new Map<number, number>();
+  const prev = new Map<number, number>();
+  const open: Array<[number, number, 1 | -1, 0 | 1, 0 | 1]> = [];
+  for (const [k, h, e] of startStates) {
+    dist.set(stateKey(k, h, e), 0);
+    open.push([0, k, h, e, 0]);
+  }
+  const done = new Set<number>();
+  const relax = (fromKey: number, d: number, k: number, h: 1 | -1, e: 0 | 1, m: 0 | 1 = 0): void => {
+    const key = stateKey(k, h, e, m);
+    if (d < (dist.get(key) ?? Infinity)) {
+      dist.set(key, d);
+      prev.set(key, fromKey);
+      open.push([d, k, h, e, m]);
+    }
+  };
+  let reached = -1;
+  const isGoal = (k: number, h: 1 | -1, e: 0 | 1): boolean => {
+    const n = nodes[k]!;
+    const ks = byTrack.get(n.track)!;
+    const farEnd = h > 0 ? n.pos >= lenOf(n.track) - 1e-6 : n.pos <= 1e-6;
+    const beyond = joins.some(([a, b]) => a === k || b === k);
+    return goal({
+      track: n.track,
+      heading: h,
+      atFarEnd: farEnd && !beyond,
+      engineAhead: e === 1,
+      onPath: (pts) => {
+        const p0 = project(n.track, pts[0]!).pos;
+        const p1 = project(n.track, pts[pts.length - 1]!).pos;
+        return n.pos >= Math.min(p0, p1) - 1e-6 && n.pos <= Math.max(p0, p1) + 1e-6 && (p1 >= p0 ? 1 : -1) === h;
+      },
+    }) && ks.length > 0;
+  };
+  while (open.length > 0) {
+    let bi = 0;
+    for (let i = 1; i < open.length; i++) if (open[i]![0] < open[bi]![0]) bi = i;
+    const [d, k, h, e, m] = open.splice(bi, 1)[0]!;
+    const key = stateKey(k, h, e, m);
+    if (done.has(key) || d > (dist.get(key) ?? Infinity)) continue;
+    done.add(key);
+    if (isGoal(k, h, e)) {
+      reached = key;
+      break;
+    }
+    const n = nodes[k]!;
+    const ks = byTrack.get(n.track)!;
+    const idx = ks.indexOf(k);
+    const next = ks[idx + h];
+    if (next !== undefined && (e === 1 || !leadOnly(n.track))) relax(key, d + Math.abs(nodes[next]!.pos - n.pos) * (e === 1 ? 1 : PROPEL_FACTOR), next, h, e, 1);
+    const atEnd = h > 0 ? n.pos >= lenOf(n.track) - 1e-6 : n.pos <= 1e-6;
+    const turn = canTurn(n.track, atEnd, pointAt(n.track, n.pos), m === 1);
+    // Setting back: the engine stays at its end, so it now pushes (or leads, if it pushed).
+    if (turn.shunt) relax(key, d + TURN_COST_M, k, (-h) as 1 | -1, (1 - e) as 0 | 1);
+    // Running round: the engine changes ends, so it is at the same end of the train's travel as before.
+    if (turn.runRound) relax(key, d + TURN_COST_M + RUN_ROUND_COST_M, k, (-h) as 1 | -1, e);
+    for (const [a, b] of joins) {
+      if (a !== k && b !== k) continue;
+      const o = a === k ? b : a;
+      if (e === 0 && leadOnly(nodes[o]!.track)) continue;
+      const mv = motion(k, h);
+      for (const ho of [1, -1] as const) {
+        const mo = motion(o, ho);
+        if (mv[0] * mo[0] + mv[1] * mo[1] > 0.7) relax(key, d, o, ho, e);
+      }
+    }
+  }
+  if (reached < 0) return null;
+  const chain: number[] = [];
+  for (let key: number | undefined = reached; key !== undefined; key = prev.get(key)) chain.unshift(key);
+  const out: Array<{ track: number; pts: Pt[]; engineAhead: boolean }> = [];
+  for (let i = 0; i + 1 < chain.length; i++) {
+    const a = nodes[nodeOf(chain[i]!)]!;
+    const b = nodes[nodeOf(chain[i + 1]!)]!;
+    if (a.track !== b.track || Math.abs(b.pos - a.pos) < 1e-6) continue;
+    const pts = tracks[a.track]!.pts;
+    const c = cum[a.track]!;
+    const lo = Math.min(a.pos, b.pos);
+    const hi = Math.max(a.pos, b.pos);
+    const seg: Pt[] = [pointAt(a.track, lo)];
+    for (let j = 0; j < pts.length; j++) if (c[j]! > lo && c[j]! < hi) seg.push(pts[j]!);
+    seg.push(pointAt(a.track, hi));
+    if (b.pos < a.pos) seg.reverse();
+    const last = out[out.length - 1];
+    const sameRun = last && last.track === a.track && headingOf(chain[i]!) === headingOf(chain[i - 1]!) && engineOf(chain[i]!) === engineOf(chain[i - 1]!);
+    if (sameRun) last!.pts.push(...seg.slice(1));
+    else out.push({ track: a.track, pts: seg, engineAhead: engineOf(chain[i]!) === 1 });
+  }
+  return out;
 }
 
 /** A main-line lane of the layout as `assignStationServices` reads it (station coordinates). */
@@ -1745,6 +2435,8 @@ interface AssignInput {
   lanes: readonly AssignLane[];
   tracks: StationTrack[];
   freightTracks: readonly number[];
+  /** Tracks the goods depot's loading bank and cattle dock serve (where its wagons are set back to). */
+  goodsPlatformTracks?: readonly number[];
   doubleAt: { a: boolean; b: boolean };
   trackSpacingM: number;
   turnoutN: number;
@@ -1755,8 +2447,14 @@ interface AssignInput {
   crossoverM: { a: number; b: number };
   platformEndsM: { a: number; b: number };
   platformHalfM: number;
-  /** Side (sign of y) of the goods yard beside the platforms, or null. */
+  /** Side (sign of y) of the goods yard (or a depot station's exchange yard) beside the platforms, or null. */
   goodsSide: 1 | -1 | null;
+  /** A depot station's exchange sidings (empty: none, its goods trains work the branch themselves). */
+  exchangeSidings?: readonly number[];
+  /** The service id its trip train is drawn under (`tripServiceIdFor`). */
+  tripServiceId?: number;
+  /** The way of travel along the axis for which the exchange lead trails. */
+  exchangeTrailing?: 'aToB' | 'bToA';
   /** Side of the station building (the town side where it has none). */
   buildingSide: 1 | -1;
   toWorld: (s: number, y: number) => Pt;
@@ -1788,19 +2486,21 @@ interface AssignInput {
  *    terminus) uses a bay at that end, both ways, balanced as rule 1 (L: "a service that terminates
  *    at a through station gets a bay"; a terminus is all bays). A goods train turning back takes the
  *    bay or track nearest the goods side (rule 3); a train turning back where its end has no bay
- *    comes in on its arriving direction's track to the far platform end and leaves on the other
- *    direction's (rules 1 and 3).
+ *    comes in on its arriving direction's track to the far platform end and leaves back along it
+ *    (rules 1 and 3), crossing to its own running line at the throat as from a bay, so its line at
+ *    the station is one (owner 2026-11-26: broken lines).
  * 5. A service is one line at the station: its calls that use it alike (its own trains and short
  *    workings over the same ends) are taken together, with their trains a day added, and a service
  *    already on a track one way keeps its one place there (its trains are one line on the map).
  * Drawing: each assignment's path runs from the throat end it comes in by along the running line
  * of its direction (left-hand running: a→b on +y at a double end), over a crossover where its track
  * is reached from the other running line, through the turnouts onto its track, and out the same
- * way at the other end (or to the buffers of a bay, or the far platform end). Its stripe lies on
- * the left of travel; services on one side of a track sit side by side in assignment order
- * (`rank`), blending at each end into the order their line has on the open line beyond (tiles).
- * At a single-track end the open line's stripes sit beside a double line's ground, so a path is
- * moved half a track spacing to the left of travel there, back to its track over the turnout.
+ * way at the other end (or to the buffers of a bay, or the far platform end). It is drawn on that
+ * track (owner 2026-11-26: lines must run on the rail and into the platforms), as one band of the
+ * services sharing the track, side by side across it by service id (`bands`), blending at each end
+ * into its band on the running line there, which is the open line's order beyond (by id), so the
+ * two meet. The open line is drawn double, so at a single-track end a path is moved half a track
+ * spacing to the left of travel there, onto the open line's track, back to its own over the turnout.
  */
 export function assignStationServices(inp: AssignInput): StationServicePath[] {
   const { calls, lanes, tracks, params } = inp;
@@ -1913,8 +2613,7 @@ export function assignStationServices(inp: AssignInput): StationServicePath[] {
   };
 
   const paths: StationServicePath[] = [];
-  const rankOn = new Map<string, number>();
-  const rankOf = new Map<string, number>();
+  const onTrack = new Set<string>();
   const assign = (
     serviceId: number,
     dir: 'aToB' | 'bToA',
@@ -1929,13 +2628,9 @@ export function assignStationServices(inp: AssignInput): StationServicePath[] {
     // A service already on this track this way (its through trains, where its short workings also
     // turn back on it) keeps its one place there: the paths coincide on the track.
     const own = `${li}|${dir}|${serviceId}`;
-    let rank = rankOf.get(own);
-    if (rank === undefined) {
+    if (!onTrack.has(own)) {
+      onTrack.add(own);
       (t.services ??= []).push({ serviceId, dir });
-      const key = `${li}|${dir}`;
-      rank = rankOn.get(key) ?? 0;
-      rankOn.set(key, rank + 1);
-      rankOf.set(own, rank);
     }
     let local: Array<[number, number]>;
     let from: 'a' | 'b' | null;
@@ -1952,9 +2647,25 @@ export function assignStationServices(inp: AssignInput): StationServicePath[] {
       from = role === 'in' ? e : null;
       to = role === 'out' ? e : null;
     }
+    // Points where the blend into each end begins and ends (the platform zone's edge, the plain
+    // track's), so a straight path's band settles to its own track's between them.
+    const breaks = [-inp.zoneM.a, -inp.platformEndsM.a, inp.platformEndsM.b, inp.zoneM.b];
+    const dense: Array<[number, number]> = [];
+    for (let i = 0; i < local.length; i++) {
+      const q = local[i]!;
+      if (i > 0) {
+        const o = local[i - 1]!;
+        const cuts = breaks.filter((b) => (b - o[0]) * (b - q[0]) < 0).sort((x, y2) => (q[0] > o[0] ? x - y2 : y2 - x));
+        for (const b of cuts) {
+          const t = (b - o[0]) / (q[0] - o[0]);
+          dense.push([b, o[1] + (q[1] - o[1]) * t]);
+        }
+      }
+      dense.push(q);
+    }
     const pts: Pt[] = [];
     const endWeights: number[] = [];
-    for (const [s, y] of local) {
+    for (const [s, y] of dense) {
       const sideEnd: 'a' | 'b' = s < 0 ? 'a' : 'b';
       const w = blend(sideEnd, s, li);
       const q = from === sideEnd ? -w : to === sideEnd ? w : 0;
@@ -1963,7 +2674,7 @@ export function assignStationServices(inp: AssignInput): StationServicePath[] {
       pts.push(inp.toWorld(s, y + shift));
       endWeights.push(q);
     }
-    if (pts.length >= 2) paths.push({ serviceId, dir, role, track: ln.track, from, to, rank, pts, endWeights });
+    if (pts.length >= 2) paths.push({ serviceId, dir, role, track: ln.track, from, to, pts, endWeights, bands: [], trackBand: [0, 1], endBands: { from: null, to: null } });
   };
 
   // A service's calls that use the station alike (its own trains and short workings over the same
@@ -2009,33 +2720,293 @@ export function assignStationServices(inp: AssignInput): StationServicePath[] {
       addLoad(li);
       continue;
     }
-    for (const [dir, role] of [
-      [inDir, 'in'],
-      [other(inDir), 'out'],
-    ] as const) {
-      const cands = [...ofDir(dir, ['platform', 'running']), ...ofDir(dir, ['through'])];
-      const li = goods ? nearestGoods(cands) : pick(cands);
-      if (li < 0) continue;
-      assign(call.serviceId, dir, role, li, e, true);
-      addLoad(li);
-    }
+    // No bay: it stands at its arriving direction's track to the far platform end and leaves back
+    // along the same track (its engine having run round it), crossing to its own running line at the
+    // throat as a train leaving a bay does, so its line is one (owner 2026-11-26: broken lines).
+    const cands = [...ofDir(inDir, ['platform', 'running']), ...ofDir(inDir, ['through'])];
+    const li = goods ? nearestGoods(cands) : pick(cands);
+    if (li < 0) continue;
+    assign(call.serviceId, inDir, 'in', li, e, true);
+    assign(call.serviceId, other(inDir), 'out', li, e, true);
+    addLoad(li);
   }
-  // Goods trains calling at a station whose goods go to a depot: along the goods branch too (rule 3).
+  // Goods at a station whose goods go to a depot (rule 3; rule 9c of the plan; G =
+  // reports/Steam goods working and engine turning.md; owner 2026-11-26: every train works engine
+  // first, never propelled along a running line). Each train is drawn on the tracks it actually runs
+  // over (`routeTrain`: along tracks and through turnouts only the way a train can run, reversing
+  // only where its engine can run round it or at a headshunt's end):
+  // - With exchange sidings, a goods train calling runs no further than them (G rule 1): from where
+  //   it leaves its own path at the station, it sets back into the inward road to its buffers (G rule
+  //   12: by the trailing lead and the headshunt), leaving the depot's wagons; draws out and sets back
+  //   into the outward road for the depot's wagons; and leaves from there to the running line it
+  //   leaves by. The trip train (G rule 2, drawn under `tripServiceId`) takes the inward road's
+  //   wagons to the depot engine first (its engine runs round on the station's tracks where it must),
+  //   along the branch to the neck, on to the end of the headshunt, and sets them back to the loading
+  //   bank; it leaves with the depot's wagons made up in the longest siding, by its far end over the
+  //   depot's loop (its engine runs round on it, G rule 15), and runs back along the branch into the
+  //   outward road.
+  // - Without them (`exchangeFallback`), each goods train calling works the branch itself in the same
+  //   way: in off its own path onto the branch, the depot, and out to the running line it leaves by.
+  const exchange = inp.exchangeSidings ?? [];
   if (branchTrack !== undefined && goodsCalling.length > 0) {
-    const t = tracks[branchTrack]!;
-    goodsCalling.forEach((serviceId, rank) => {
-      (t.services ??= []).push({ serviceId, dir: 'aToB' });
+    const toLocal = (() => {
+      const o = inp.toWorld(0, 0);
+      const ux = inp.toWorld(1, 0);
+      const ax: Pt = [ux[0] - o[0], ux[1] - o[1]];
+      return (q: Pt): number => (q[0] - o[0]) * ax[0] + (q[1] - o[1]) * ax[1];
+    })();
+    // Where a train may reverse: on a station running or platform track (its engine runs round it over
+    // the crossovers at both throats), in a bay or on its run-round loop (laid for that), or at the far
+    // end of a headshunt (drawn out onto it, set back).
+    const trackLenOf = (ti: number): number => {
+      const q = tracks[ti]!.pts;
+      let len = 0;
+      for (let i = 1; i < q.length; i++) len += Math.hypot(q[i]![0] - q[i - 1]![0], q[i]![1] - q[i - 1]![1]);
+      return len;
+    };
+    /** Where a train `trainM` metres long may reverse. */
+    const canTurnFor = (trainM: number) => (ti: number, atFarEnd: boolean, at: Pt, arrivedAlong: boolean): TurnAllowed => {
+      const r = tracks[ti]!.role;
+      const none = { shunt: false, runRound: false };
+      // Drawn out onto a headshunt and set back from its far end.
+      if (r === 'headshunt') return { shunt: atFarEnd, runRound: false };
+      // The station's loop where it holds the train (the depot's loop is worked by the depot's own
+      // moves), or a bay (its release crossover): set back, or the engine runs round its train.
+      // (Run round there once it has run along the loop to its far end, the whole train on it.)
+      if (r === 'run-round') return inp.freightTracks.includes(ti) ? none : { shunt: true, runRound: arrivedAlong && atFarEnd && trackLenOf(ti) >= trainM };
+      if (r === 'bay') return { shunt: true, runRound: true };
+      // A station's own running or platform track: set back anywhere; its engine can run round it only
+      // where it stands between the turnouts that join the tracks at each throat, and they are far
+      // enough apart to hold it (the engine leaves it at one end, passes it on another track and comes
+      // back on at the other).
+      if (r === 'platform' || r === 'running' || r === 'through') {
+        const sAt = toLocal(at);
+        const zb = inp.terminus ? inp.zoneM.a : inp.zoneM.b;
+        const between = arrivedAlong && sAt >= -inp.zoneM.a - 1e-6 && sAt <= zb + 1e-6 && inp.zoneM.a + zb >= trainM;
+        return { shunt: true, runRound: between };
+      }
+      return none;
+    };
+    const goodsTrainM = goodsTrainLengthFor(params);
+    const tripM = tripTrainLengthFor(params);
+    let canTurn = canTurnFor(goodsTrainM);
+    const push = (serviceId: number, piece: { track: number; pts: Pt[]; engineAhead?: boolean }): void => {
+      if (piece.pts.length < 2) return;
+      const dir: 'aToB' | 'bToA' = toLocal(piece.pts[piece.pts.length - 1]!) >= toLocal(piece.pts[0]!) ? 'aToB' : 'bToA';
+      const t = tracks[piece.track]!;
+      if (!(t.services ?? []).some((x) => x.serviceId === serviceId)) (t.services ??= []).push({ serviceId, dir });
       paths.push({
         serviceId,
-        dir: 'aToB',
+        dir,
         role: 'branch',
-        track: branchTrack,
+        track: piece.track,
         from: null,
         to: null,
-        rank,
-        pts: t.pts.map((p): Pt => [p[0], p[1]]),
-        endWeights: t.pts.map(() => 0),
+        pts: piece.pts,
+        engineLeads: piece.engineAhead ?? true,
+        endWeights: piece.pts.map(() => 0),
+        bands: [],
+        trackBand: [0, 1],
+        endBands: { from: null, to: null },
       });
+    };
+    const branchLen = tracks[branchTrack]!.pts.length;
+    const trackLen = (ti: number): number => {
+      const q = tracks[ti]!.pts;
+      let l = 0;
+      for (let i = 1; i < q.length; i++) l += Math.hypot(q[i]![0] - q[i - 1]![0], q[i]![1] - q[i - 1]![1]);
+      return l;
+    };
+    const sidingsAtBank = (inp.goodsPlatformTracks ?? []).filter((ti) => tracks[ti]?.role === 'siding');
+    const depotSidings = inp.freightTracks.filter((ti) => tracks[ti]?.role === 'siding');
+    const bankSidings = sidingsAtBank.length > 0 ? sidingsAtBank : depotSidings;
+    /** A start in a siding at its buffers, heading out of it (its last 12 m, travelled away from the buffers). */
+    const fromBuffers = (ti: number): { track: number; pts: Pt[]; atStart: true } => {
+      const sp = tracks[ti]!.pts;
+      const e1 = sp[sp.length - 1]!;
+      const e0 = sp[sp.length - 2]!;
+      const sl = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) || 1;
+      const back: Pt = [e1[0] + ((e0[0] - e1[0]) * Math.min(12, sl)) / sl, e1[1] + ((e0[1] - e1[1]) * Math.min(12, sl)) / sl];
+      return { track: ti, pts: [e1, back], atStart: true };
+    };
+    /** From a train's own lines into the station: where it leaves them for the goods and rejoins them. */
+    /** Routes a train off its own lines to the goods and back; whether it gets there and away. */
+    const leaveOwn = (serviceId: number, goal: (st: TrainState) => boolean, startOut: { track: number; pts: Pt[]; atStart?: boolean }, trailing?: 'aToB' | 'bToA'): boolean => {
+      const own = paths.filter((p) => p.serviceId === serviceId && p.role !== 'branch');
+      let ins = own.filter((p) => p.role === 'in' || p.role === 'through');
+      let outs = own.filter((p) => p.role === 'out' || p.role === 'through');
+      // G rule 12: "A facing connection needs a run-round loop, or is served on the return trip." A
+      // train running through both ways works the exchange only the way its lead trails, and passes
+      // it the other way; one that only ever comes in facing it runs round on the station's tracks.
+      if (trailing && ins.some((p) => p.dir === trailing)) {
+        ins = ins.filter((p) => p.dir === trailing);
+        outs = outs.filter((p) => p.role === 'out' || p.dir === trailing);
+      }
+      // Its own lines at the station run only as far as it really goes on them (owner 2026-11-26: a
+      // goods train for the depot was drawn on into the passenger platform): the line it comes in on
+      // ends where it turns off for the goods, the line it leaves by starts where it rejoins it.
+      const routeIn = new Map<StationServicePath, Array<{ track: number; pts: Pt[]; engineAhead: boolean }>>();
+      const routeOut = new Map<StationServicePath, Array<{ track: number; pts: Pt[]; engineAhead: boolean }>>();
+      for (const inP of ins) {
+        const r = routeTrain(tracks, [{ track: inP.track, pts: inP.pts }], goal, canTurn);
+        if (r && r.length > 0) routeIn.set(inP, r);
+      }
+      for (const outP of outs) {
+        // Away engine first.
+        const r = routeTrain(tracks, [startOut], (st) => st.track === outP.track && st.onPath(outP.pts) && st.engineAhead, canTurn);
+        if (r && r.length > 0) routeOut.set(outP, r);
+      }
+      // A train goes in only where it can also come out (a through train's line is cut only where both
+      // its way in and its way out exist; otherwise it passes the station that way unbroken).
+      const anyIn = [...routeIn.keys()].some((p) => p.role !== 'through' || routeOut.has(p));
+      const anyOut = [...routeOut.keys()].some((p) => p.role !== 'through' || routeIn.has(p));
+      const usable = (p: StationServicePath): boolean => (p.role === 'through' ? routeIn.has(p) && routeOut.has(p) : p.role === 'in' ? routeIn.has(p) && anyOut : routeOut.has(p) && anyIn);
+      const keepTo = new Map<StationServicePath, Pt>();
+      const keepFrom = new Map<StationServicePath, Pt>();
+      for (const [p, r] of routeIn) {
+        if (!usable(p)) continue;
+        for (const piece of r) push(serviceId, piece);
+        keepTo.set(p, r[0]!.pts[0]!);
+      }
+      for (const [p, r] of routeOut) {
+        if (!usable(p)) continue;
+        for (const piece of r) push(serviceId, piece);
+        const last = r[r.length - 1]!;
+        keepFrom.set(p, last.pts[last.pts.length - 1]!);
+      }
+      for (const p of own) {
+        const to = keepTo.get(p);
+        const from = keepFrom.get(p);
+        if (!to && !from) continue;
+        paths.splice(paths.indexOf(p), 1);
+        // A through train's line is cut into the part it comes in on and the part it leaves by.
+        if (to) paths.push(cutPath(p, null, to));
+        if (from) paths.push(cutPath(p, from, null));
+      }
+      return keepTo.size > 0 && keepFrom.size > 0;
+    };
+    const branchStart = { track: branchTrack, pts: [tracks[branchTrack]!.pts[1]!, tracks[branchTrack]!.pts[0]!] };
+    /** The depot's working, from the branch's station end: along it, to the loading bank, and away over the loop. */
+    const workDepot = (serviceId: number): void => {
+      push(serviceId, { track: branchTrack, pts: tracks[branchTrack]!.pts.map((q): Pt => [q[0], q[1]]) });
+      const branchEnd = tracks[branchTrack]!.pts;
+      const toBank = routeTrain(
+        tracks,
+        [{ track: branchTrack, pts: [branchEnd[branchLen - 2]!, branchEnd[branchLen - 1]!] }],
+        (st) => bankSidings.includes(st.track) && st.atFarEnd && !st.engineAhead,
+        canTurn,
+      );
+      for (const piece of toBank ?? []) push(serviceId, piece);
+      const bankRoad = toBank && toBank.length > 0 ? toBank[toBank.length - 1]!.track : -1;
+      // Leaving engine first: the train is made up in the longest siding and leaves by its far end over
+      // the depot's loop onto the branch towards the station (the engine runs round it on the loop).
+      // The siding the depot's loop leaves (siding 0, laid the longest): where the loop's points lie on
+      // it; else the longest by measure.
+      const loopTrack = inp.freightTracks.find((ti) => tracks[ti]?.role === 'run-round');
+      const loopToe = loopTrack !== undefined ? tracks[loopTrack]!.pts[0] : undefined;
+      const distToPolyline = (q: Pt, pts: readonly Pt[]): number => {
+        let m = Infinity;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const [ax, ay] = pts[i]!;
+          const [bx, by] = pts[i + 1]!;
+          const dx = bx - ax;
+          const dy = by - ay;
+          const l2 = dx * dx + dy * dy;
+          const t = l2 > 0 ? Math.max(0, Math.min(1, ((q[0] - ax) * dx + (q[1] - ay) * dy) / l2)) : 0;
+          m = Math.min(m, Math.hypot(ax + dx * t - q[0], ay + dy * t - q[1]));
+        }
+        return m;
+      };
+      const onLoop = loopToe ? depotSidings.find((ti) => distToPolyline(loopToe, tracks[ti]!.pts) <= 0.5) : undefined;
+      const longest = onLoop ?? depotSidings.reduce<number>((a, b) => (a < 0 || (tracks[b]!.pts.length > 1 && trackLen(b) > trackLen(a)) ? b : a), -1);
+      if (longest >= 0) {
+        // Out of the loading road engine first and set back into the longest siding, where the depot's
+        // wagons are made up (its line runs on unbroken from the bank to the loop, owner 2026-11-26).
+        let stood: Pt | null = null;
+        if (bankRoad >= 0 && bankRoad !== longest) {
+          // Set back along it past the loop's points (its end there is joined to the loop, no buffer stop).
+          const lp = tracks[longest]!.pts;
+          const past: readonly Pt[] = loopToe ? [loopToe, lp[lp.length - 1]!] : [lp[lp.length - 2]!, lp[lp.length - 1]!];
+          const toLongest = routeTrain(tracks, [fromBuffers(bankRoad)], (st) => st.track === longest && st.heading > 0 && !st.engineAhead && st.onPath(past), canTurn);
+          for (const piece of toLongest ?? []) push(serviceId, piece);
+          const last = toLongest?.[toLongest.length - 1];
+          if (last && last.track === longest) stood = last.pts[last.pts.length - 1]!;
+        }
+        // From its buffer end (the last 12 m of it, past the loop's points), heading for the buffers.
+        const sp = tracks[longest]!.pts;
+        const e1 = sp[sp.length - 1]!;
+        const e0 = sp[sp.length - 2]!;
+        const sl = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) || 1;
+        const back: Pt = [e1[0] + ((e0[0] - e1[0]) * Math.min(12, sl)) / sl, e1[1] + ((e0[1] - e1[1]) * Math.min(12, sl)) / sl];
+        // From where it was set back to, where it was (its line runs on from there).
+        const from = stood ? { track: longest, pts: [stood, e1], atStart: true } : { track: longest, pts: [back, e1] };
+        const away = routeTrain(tracks, [from], (st) => st.track === branchTrack && st.heading < 0 && st.engineAhead, () => ({ shunt: false, runRound: false }));
+        for (const piece of away ?? []) push(serviceId, piece);
+      }
+    };
+    if (exchange.length > 0) {
+      const inRoad = exchange[0]!;
+      const outRoad = exchange[Math.min(1, exchange.length - 1)]!;
+      for (const serviceId of goodsCalling) {
+        // Wagons first into the road (the engine pushing them in from its end).
+        const worked = leaveOwn(serviceId, (st) => st.track === inRoad && st.atFarEnd && !st.engineAhead, fromBuffers(outRoad), inp.exchangeTrailing);
+        if (worked && outRoad !== inRoad) {
+          const shunt = routeTrain(tracks, [fromBuffers(inRoad)], (st) => st.track === outRoad && st.atFarEnd && !st.engineAhead, canTurn);
+          for (const piece of shunt ?? []) push(serviceId, piece);
+        }
+      }
+      const trip = inp.tripServiceId;
+      if (trip !== undefined) {
+        canTurn = canTurnFor(tripM);
+        const out = routeTrain(tracks, [fromBuffers(inRoad)], (st) => st.track === branchTrack && st.heading > 0 && st.engineAhead, canTurn);
+        for (const piece of out ?? []) push(trip, piece);
+        workDepot(trip);
+        const home = routeTrain(tracks, [branchStart], (st) => st.track === outRoad && st.atFarEnd && !st.engineAhead, canTurn);
+        for (const piece of home ?? []) push(trip, piece);
+      }
+    } else {
+      for (const serviceId of goodsCalling) {
+        if (leaveOwn(serviceId, (st) => st.track === branchTrack && st.heading > 0 && st.engineAhead, branchStart)) workDepot(serviceId);
+      }
+    }
+  }
+
+  // Bands (rule 5: a service is one line on a track): each track's services side by side by id;
+  // at each throat end, each running line's (the services coming in or leaving by that end that way)
+  // by id, the order the open line beyond has them in (tiles world-geojson.ts `band`).
+  const onTrackIds = new Map<number, number[]>();
+  const onRunIds = new Map<string, number[]>();
+  const addId = <K>(m: Map<K, number[]>, k: K, id: number): void => {
+    const l = m.get(k);
+    if (!l) m.set(k, [id]);
+    else if (!l.includes(id)) l.push(id);
+  };
+  for (const p of paths) {
+    addId(onTrackIds, p.track, p.serviceId);
+    if (p.from) addId(onRunIds, `${p.from}|${p.dir}`, p.serviceId);
+    if (p.to) addId(onRunIds, `${p.to}|${p.dir}`, p.serviceId);
+  }
+  for (const l of [...onTrackIds.values(), ...onRunIds.values()]) l.sort((x, y) => x - y);
+  for (const p of paths) {
+    const own = onTrackIds.get(p.track)!;
+    const nT = own.length;
+    // A track's bands lie in one order across it whichever way a train runs on it (by id from its
+    // +y side, the left of a→b travel), so a service turning back in a bay keeps its band; a path's
+    // bands are counted from the left of its own travel, so a b→a path counts them from the other side.
+    const kFixed = own.indexOf(p.serviceId);
+    const kT = p.dir === 'aToB' ? kFixed : nT - 1 - kFixed;
+    const runAt = (e: 'a' | 'b' | null): [number, number] => {
+      const l = e ? onRunIds.get(`${e}|${p.dir}`) : undefined;
+      return l ? [l.indexOf(p.serviceId), l.length] : [kT, nT];
+    };
+    const [kF, nF] = runAt(p.from);
+    const [kE, nE] = runAt(p.to);
+    p.trackBand = [kT, nT];
+    p.endBands = { from: p.from ? [kF, nF] : null, to: p.to ? [kE, nE] : null };
+    p.bands = p.endWeights.map((q): [number, number] => {
+      const w = Math.abs(q);
+      const [k1, n1] = q < 0 ? [kF, nF] : [kE, nE];
+      return [kT + (k1 - kT) * w, nT + (n1 - nT) * w];
     });
   }
   return paths;

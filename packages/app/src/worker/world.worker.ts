@@ -38,6 +38,13 @@ import {
 } from './tile-cache-db.js';
 
 const MAX_CACHED_CITIES = 256;
+/**
+ * Each town's street-level geometry, by the world it was made for and the town: a world being
+ * replaced keeps being drawn (and its towns made) while the next one is built, and the next world's
+ * towns share its ids, so a cache by town alone handed the new world the old one's towns (owner
+ * 2026-11-26: Tirilmar's station drawn off the main line after a rescale until the page reloaded).
+ */
+let cityGeometryState: WorldState | null = null;
 const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
 
 const tileCacheDb = new TileCacheDb();
@@ -83,6 +90,10 @@ function resolveSettlementGeometry(
   settlement: Settlement,
 ): RealizedSettlementGeometry {
   if (settlement.realizedGeometry) return settlement.realizedGeometry;
+  if (cityGeometryState !== state) {
+    cityGeometryState = state;
+    cityGeometryCache.clear();
+  }
   const cached = cityGeometryCache.get(settlement.id);
   if (cached) {
     cityGeometryCache.delete(settlement.id);

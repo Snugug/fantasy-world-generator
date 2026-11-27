@@ -120,7 +120,7 @@ export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): Legen
       id: 'train-routes',
       label: 'Passenger trains',
       description:
-        'One colour for each train service; services sharing track run side by side. Zoomed in to the streets, each is a stripe beside the track it uses, one each way, and through a station beside the platform, through or bay track its trains use.',
+        'One colour for each train service; services sharing track run side by side. Zoomed in to the streets, each is drawn on the track its trains run on: on both running tracks of the line, and through a station along the platform, through or bay track its trains use, sharing the track with the others that use it.',
       sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)', casing: css(SERVICE_CASING) },
     });
     travel.push({
@@ -132,7 +132,7 @@ export function mapLegend(style: MapStyleSpec, tech: TransportTechParams): Legen
     travel.push({
       id: 'goods-trains',
       label: 'Goods trains',
-      description: 'A goods service, drawn as a chain of wagons; it runs on the same track as passenger trains.',
+      description: 'A goods service, drawn as a chain of wagons; it runs on the same track as passenger trains. At street zoom, where a town\'s goods go to a depot, a short trip train of its own colour carries the wagons between the station\'s exchange sidings and the depot.',
       sample: { kind: 'line', pattern: 'goods', color: 'rgb(217 28 28)', accent: css(GOODS_COUPLING), casing: css(GOODS_CASING) },
     });
   }

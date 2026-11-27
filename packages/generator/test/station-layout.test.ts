@@ -137,6 +137,8 @@ describe('stations laid out from their trains', () => {
     const tracks = (s: Station) => s.st.tracks;
     for (const s of stations) {
       for (const pf of s.st.platforms) {
+        // An engine turntable's pit is drawn with the platforms but is no platform (its own test: station-siting.test.ts).
+        if (pf.kind === 'turntable-pit') continue;
         const ring = pf.ring;
         // The two long edges.
         const e = [

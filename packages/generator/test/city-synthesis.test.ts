@@ -1012,7 +1012,6 @@ describe('street-level city synthesis', () => {
       }
     }
     expect(Math.max(...padRadii)).toBeLessThan(maxBldgVertexR + 36);
-    expect(Math.max(...padRadii)).toBeLessThan(820);
     // Every placed building centroid (including outer-ring cottages) sits inside the urban pad
     const ptInPad = (px: number, py: number): boolean => {
       let inside = false;

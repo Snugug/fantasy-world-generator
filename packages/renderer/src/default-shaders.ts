@@ -280,32 +280,23 @@ void main() {
 `;
 
 /**
- * Train services as stripes beside the track from the zoom station tracks are shown (tiles
- * service-stripes.ts has the rule and mirrors these values): a stripe is `SERVICE_STRIPE_M` wide on
- * the ground, never under `SERVICE_STRIPE_PX` (an express `SERVICE_EXPRESS_STRIPE_M`, never under
- * `SERVICE_EXPRESS_STRIPE_PX`, wide enough for its double line); stripes side by side lie an
- * express stripe and a pixel apart.
+ * Train services on the track they run on, from the zoom station tracks are shown (tiles
+ * service-stripes.ts has the rule and mirrors these values): the services using a track share
+ * `SERVICE_BAND_M` across it, each band never under `SERVICE_BAND_MIN_PX`; the open line's two running
+ * tracks lie `OPEN_TRACK_CENTRE_M` either side of its centre line, each `OPEN_TRACK_HALF_M` wide each
+ * side (a station track's 2.7 m of sleepers), so the open line is drawn as the station's running
+ * lines are (city-shaders.ts lineKind 7) and the tracks meet at the throat ends.
  */
-export const SERVICE_STRIPE_M = 0.9;
-export const SERVICE_STRIPE_PX = 2.5;
-export const SERVICE_EXPRESS_STRIPE_M = 1.2;
-export const SERVICE_EXPRESS_STRIPE_PX = 3.2;
-/**
- * Half the width the open line's tracks take on the ground, metres: two tracks 3.4 m apart, each
- * 2.7 m of sleepers (tiles STATION_TRACK_SPACING_M, generator STATION_TRACK_DRAW_WIDTH_M); its
- * stripes run just outside it.
- */
-export const SERVICE_TRACK_HALF_M = 3.05;
-/** Half a station track's drawn width (2.7 m sleepers), metres: stripes along station tracks run just outside it. */
-export const SERVICE_STATION_TRACK_HALF_M = 1.35;
+export const SERVICE_BAND_M = 2.7;
+export const SERVICE_BAND_MIN_PX = 3;
+export const OPEN_TRACK_CENTRE_M = 1.7;
+export const OPEN_TRACK_HALF_M = 1.35;
 
 export const LINE_VERTEX_GLSL = `#version 300 es
-#define SERVICE_STRIPE_M ${SERVICE_STRIPE_M.toFixed(2)}
-#define SERVICE_STRIPE_PX ${SERVICE_STRIPE_PX.toFixed(2)}
-#define SERVICE_EXPRESS_STRIPE_M ${SERVICE_EXPRESS_STRIPE_M.toFixed(2)}
-#define SERVICE_EXPRESS_STRIPE_PX ${SERVICE_EXPRESS_STRIPE_PX.toFixed(2)}
-#define SERVICE_TRACK_HALF_M ${SERVICE_TRACK_HALF_M.toFixed(2)}
-#define SERVICE_STATION_TRACK_HALF_M ${SERVICE_STATION_TRACK_HALF_M.toFixed(2)}
+#define SERVICE_BAND_M ${SERVICE_BAND_M.toFixed(2)}
+#define SERVICE_BAND_MIN_PX ${SERVICE_BAND_MIN_PX.toFixed(2)}
+#define OPEN_TRACK_CENTRE_M ${OPEN_TRACK_CENTRE_M.toFixed(2)}
+#define OPEN_TRACK_HALF_M ${OPEN_TRACK_HALF_M.toFixed(2)}
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec2 a_extrude;
 layout(location = 2) in vec2 a_uv;
@@ -331,14 +322,34 @@ void main() {
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = (u_routeMode > 3.5 && u_routeMode < 4.5) || (u_routeMode > 0.5 && u_routeMode < 4.5 && cat > 6.5);
   // Train services (route mode 5): scalarA = service index (its colour), scalarB = its code (tiles
-  // service-stripes.ts): an open-line copy (1 left, 2 right, x 10000; + 30000 between a station's
-  // throat ends; + 100 x lanes + 2 x slot + 50), a piece along a station track (5000 + rank), or a bare slot
+  // service-stripes.ts): an open-line copy (through x 4e6 + copy x 1e6 + band x 1e4 + lanes x 100 +
+  // 2 x slot + 50), a point along a station track (-(1e4 + 10 n x 1000 + 10 k)), or a bare slot
   bool isService = u_routeMode > 4.5;
   float svcCode = a_meta.w;
-  bool svcOnStation = isService && svcCode > 4999.5 && svcCode < 6000.0;
-  bool svcOpen = isService && svcCode > 9999.5;
-  float svcThrough = svcOpen && svcCode > 29999.5 ? 1.0 : 0.0;
-  float svcCopy = svcOpen && (svcCode - svcThrough * 30000.0) > 19999.5 ? 2.0 : 1.0;
+  bool svcOnStation = isService && svcCode < -9999.5;
+  bool svcOpen = isService && svcCode > 999999.5;
+  float svcThrough = svcOpen && svcCode > 3999999.5 ? 1.0 : 0.0;
+  float svcCopy = svcOpen && (svcCode - svcThrough * 4000000.0) > 1999999.5 ? 2.0 : 1.0;
+  float svcK = 0.0;
+  float svcN = 1.0;
+  float svcSlot = svcCode;
+  // A point on a goods branch or depot (tiles service-stripes.ts SERVICE_STATION_SHOWN_CODE) is drawn
+  // at every city zoom, not faded in with the station's own tracks.
+  bool svcShown = svcOnStation && svcCode < -2009999.5;
+  if (svcOnStation) {
+    float c = -svcCode - 10000.0 - (svcShown ? 2000000.0 : 0.0);
+    float nq = floor((c + 0.5) / 1000.0);
+    svcN = nq / 10.0;
+    svcK = (c - nq * 1000.0) / 10.0;
+    svcSlot = 0.0;
+  } else if (svcOpen) {
+    float c = svcCode - svcThrough * 4000000.0 - svcCopy * 1000000.0;
+    svcK = floor((c + 0.5) / 10000.0);
+    float r2 = c - svcK * 10000.0;
+    svcN = floor((r2 + 0.5) / 100.0);
+    svcSlot = (r2 - 100.0 * svcN - 50.0) * 0.5;
+  }
+  float svcBandW = max(SERVICE_BAND_M / max(svcN, 1.0) * u_pxPerMeter, SERVICE_BAND_MIN_PX);
 
   if (u_taperByScalarA > 0.5) {
     // Hydrological river tapering at macro zooms, transitioning smoothly to true 1:1 physical meter
@@ -358,16 +369,13 @@ void main() {
   } else if (isService) {
     desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
     // From the zoom a station's own tracks are shown (stationTracksShown, tiles
-    // stationTracksApartZoom), every service is a stripe beside the track it runs on instead of a
-    // lane over it, so the tracks, platforms and buildings stay in view: on the open line a stripe
-    // each way (copy 2 only shows as a stripe), through a station along the tracks it uses (shown
-    // with them), the open line's stripes between the throat ends fading out as they fade in.
+    // stationTracksApartZoom), every service is drawn on the track its trains run on, one band of the
+    // services sharing it, instead of a lane over the line: on the open line on each running track
+    // (copy 2 only shows from then), through a station along the tracks it uses (shown with them),
+    // the open line's copies between the throat ends fading out as they fade in.
     float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
-    float stripeW = cat > 9.5
-      ? max(SERVICE_EXPRESS_STRIPE_M * u_pxPerMeter, SERVICE_EXPRESS_STRIPE_PX)
-      : max(SERVICE_STRIPE_M * u_pxPerMeter, SERVICE_STRIPE_PX);
-    desiredWidthPx = svcOnStation ? stripeW : mix(desiredWidthPx, stripeW, stripe);
-    if (svcOnStation) visibility = stripe;
+    desiredWidthPx = svcOnStation ? svcBandW : mix(desiredWidthPx, svcBandW, stripe);
+    if (svcOnStation) visibility = svcShown ? 1.0 : stripe;
     if (svcThrough > 0.5) visibility *= 1.0 - stripe;
     if (svcCopy > 1.5) visibility *= stripe;
   } else if (isRail) {
@@ -375,6 +383,10 @@ void main() {
     if (u_pxPerMeter > 0.0) {
       float physRailPx = clamp(6.5 * u_pxPerMeter, 3.8, 44.0);
       desiredWidthPx = mix(desiredWidthPx, physRailPx, smoothstep(11.5, 14.5, u_zoom));
+      // From the zoom a station's tracks are shown, the open line is its two running tracks at their
+      // true width (fragment shader), so the tracks run on into the station's at the throat ends.
+      float twoTracks = stationTracksShown(u_pxPerMeter);
+      desiredWidthPx = mix(desiredWidthPx, 2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M) * u_pxPerMeter, twoTracks);
     }
     // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
     if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
@@ -419,39 +431,25 @@ void main() {
   v_tunnel = vec2(a_meta.w, a_meta.z * pxPerTileUnit);
   float tilePerPx = 1.0 / pxPerTileUnit;
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
+  if (isRail && a_meta.w < 0.5 && u_pxPerMeter > 0.0) v_tunnel.y = stationTracksShown(u_pxPerMeter);
   if (isService) {
     // Services sharing a stretch are drawn side by side: as lanes, the centre line moves along the
     // normal (to the right of the drawn direction) by its slot.
     vec2 normal = a_extrude * a_uv.y;
     float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
-    float pitch = max(SERVICE_EXPRESS_STRIPE_M * u_pxPerMeter, SERVICE_EXPRESS_STRIPE_PX) + 1.0;
-    // As stripes, left-hand running: each stripe on the left of the trains it shows, just clear of
-    // its track (a pixel past its drawn half width), the rest a pitch further out each by rank.
+    // On the track: band k of n from the left of travel. A station path runs in its trains'
+    // direction along its track; on the open line copy 1's trains run the piece's way on the track to
+    // its left (left-hand running), copy 2's the other way on the track to its right.
     float leftPx = 0.0;
-    float slot = svcCode;
+    float bandFromLeft = ((svcN - 1.0) * 0.5 - svcK) * svcBandW;
     if (svcOnStation) {
-      // Along a station track (drawn in the trains' direction): rank = code - 5000, per vertex.
-      float rank = svcCode - 5000.0;
-      leftPx = max(SERVICE_STATION_TRACK_HALF_M * u_pxPerMeter, 1.0) + 1.0 + 0.5 * geomWidthPx + rank * pitch;
-      slot = 0.0;
+      leftPx = bandFromLeft;
       stripe = 1.0;
     } else if (svcOpen) {
-      // On the open line: copy 1 shows the trains running the way the piece is drawn (on its left),
-      // copy 2 the others (on its right), each just clear of the double line's ground, ranked from
-      // the track out in one order whichever way a piece is drawn.
-      float c = svcCode - svcThrough * 30000.0 - svcCopy * 10000.0;
-      float lanes = floor((c + 0.5) / 100.0);
-      slot = (c - 100.0 * lanes - 50.0) * 0.5;
       float side = svcCopy > 1.5 ? -1.0 : 1.0;
-      float rank = (lanes - 1.0) * 0.5 + side * slot;
-      leftPx = side * (SERVICE_TRACK_HALF_M * u_pxPerMeter + 1.0 + 0.5 * geomWidthPx + rank * pitch);
-    } else {
-      // A bare slot (no lane count): one stripe a service, by the sign of its slot, a lone middle one on the axis.
-      float aslot = abs(slot);
-      bool odd = fract(aslot + 0.001) < 0.25;
-      leftPx = aslot < 0.25 ? 0.0 : -sign(slot) * (SERVICE_TRACK_HALF_M * u_pxPerMeter + 1.0 + 0.5 * geomWidthPx + (aslot - (odd ? 1.0 : 0.5)) * pitch);
+      leftPx = side * (OPEN_TRACK_CENTRE_M * u_pxPerMeter + bandFromLeft);
     }
-    float laneOffsetPx = slot * geomWidthPx * 1.15;
+    float laneOffsetPx = svcSlot * geomWidthPx * 1.15;
     offsetPos += normal * (mix(laneOffsetPx, -leftPx, stripe) * tilePerPx);
     v_tunnel = vec2(stripe, 0.0);
   }
@@ -461,6 +459,8 @@ void main() {
 
 export const LINE_DEFAULT_FRAGMENT_GLSL = `#version 300 es
 precision highp float;
+#define OPEN_TRACK_CENTRE_M ${OPEN_TRACK_CENTRE_M.toFixed(2)}
+#define OPEN_TRACK_HALF_M ${OPEN_TRACK_HALF_M.toFixed(2)}
 uniform vec4 u_strokeColor;
 uniform vec4 u_seaStrokeColor;
 uniform vec4 u_accentColor;
@@ -516,9 +516,9 @@ void main() {
       vec3(0.85, 0.11, 0.11), vec3(0.96, 0.52, 0.04), vec3(0.85, 0.72, 0.00), vec3(0.13, 0.59, 0.20), vec3(0.62, 0.85, 0.10),
       vec3(0.89, 0.13, 0.62), vec3(0.58, 0.29, 0.84), vec3(0.08, 0.08, 0.08), vec3(0.99, 0.60, 0.72), vec3(0.00, 0.80, 0.80));
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
-    // As a stripe (v_tunnel.x: 0 a lane, 1 a stripe; vertex shader) the casings drop away: a
-    // passenger stripe is its colour, a goods stripe its colour in wagon-long dashes with dark
-    // couplings, an express stripe two colour lines either side of a light rule.
+    // On the track (v_tunnel.x: 0 a lane over the line, 1 a band on its track; vertex shader) the
+    // casings drop away: a passenger band is its colour, a goods band its colour in wagon-long dashes
+    // with dark couplings, an express band two colour lines either side of a light rule.
     float asStripe = v_tunnel.x;
     float stripeAA = 1.0 - smoothstep(0.75, 1.0, absY);
     if (cat > 9.5) {
@@ -546,6 +546,11 @@ void main() {
       stroke.rgb = mix(vec3(0.98, 0.98, 0.96), palette[k], core);
       stroke.rgb = mix(stroke.rgb, palette[k], asStripe);
     }
+    // On its track a band has a thin light edge (about half a pixel), so the one dark colour still
+    // reads on the dark sleepers and the bands sharing a track stay apart.
+    float bandHalfPx = max(v_lineMetrics.y, 0.5);
+    float bandEdge = smoothstep(1.0 - 0.9 / bandHalfPx, 1.0 - 0.35 / bandHalfPx, absY);
+    stroke.rgb = mix(stroke.rgb, vec3(0.98, 0.98, 0.96), bandEdge * asStripe);
     stroke.a = 0.95;
     aa = mix(1.0 - smoothstep(0.86, 1.0, absY), stripeAA, asStripe);
   } else if (isRail && v_tunnel.x > 0.5) {
@@ -594,10 +599,33 @@ void main() {
       * (1.0 - smoothstep(0.96 - aaY, 0.96 + aaY, absY));
 
     float railMask = max(spineMask, tieMask);
-    if (railMask < 0.02) discard;
     float darkFactor = clamp(max(twinRail * spineMask, crosstie), 0.0, 1.0);
     stroke.rgb = mix(railLight, railDark, darkFactor);
     aa = railMask;
+    // From the zoom a station's tracks are shown (v_tunnel.y, vertex shader) the line is its two
+    // running tracks, drawn as a station track is (city-shaders.ts lineKind 7): each a light bed,
+    // two dark rails at gauge and dark sleepers, OPEN_TRACK_CENTRE_M either side of the centre line.
+    float twoTracks = v_tunnel.y;
+    if (twoTracks > 0.001) {
+      float halfM = OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M;
+      float t = abs(absY * halfM - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
+      float trHalfPx = v_lineMetrics.y * (OPEN_TRACK_HALF_M / halfM);
+      float detail = smoothstep(1.4, 2.2, trHalfPx);
+      float aaR = clamp(0.6 / max(trHalfPx, 0.5), 0.02, 0.4);
+      float railHalf = max(0.13, 0.6 / max(trHalfPx, 0.5));
+      float twin = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(t - 0.53));
+      float coreT = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, t);
+      float rails2 = mix(coreT, twin, detail);
+      float tiePeriod = clamp(2.8 * trHalfPx, 4.5, 10.5);
+      float tieHalf = min(1.1, tiePeriod * 0.2);
+      float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
+      float tie2 = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
+      float dark2 = clamp(max(rails2, tie2 * mix(0.55, 1.0, detail)), 0.0, 1.0);
+      float bed2 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
+      stroke.rgb = mix(stroke.rgb, mix(railLight, railDark, dark2), twoTracks);
+      aa = mix(railMask, bed2, twoTracks);
+    }
+    if (aa < 0.02) discard;
   } else if (isAirship) {
     // High-contrast white-cased royal cobalt corridor bar + navigator diamond (━━ ◆ ━━)
     float localX = mod(sPx, 24.0);

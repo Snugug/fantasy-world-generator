@@ -241,12 +241,15 @@ void main() {
       alpha = 0.36;
     }
   } else if (role == 8) {
-    // Station platform (tone 0 side/island, 1 concourse, 2 loading bank or dock): pale dressed
+    // Station platform (tone 0 side/island, 1 concourse, 2 loading bank or dock, 3 turntable pit): pale dressed
     // stone, lighter and cooler than any plaza, with a dark coping edge (city-streets lineKind 24).
     // Shown with the station's own tracks.
     // Greyer than the white bed of the tracks beside it.
     vec3 stone = tone > 1.5 ? vec3(0.78, 0.74, 0.67) : (tone > 0.5 ? vec3(0.91, 0.89, 0.84) : vec3(0.88, 0.88, 0.86));
     col = mix(stone, plaza, 0.10);
+    // Tone 3: an engine turntable's pit (station-layout.ts, rule 14 of core rail-stations.ts): a
+    // sunken ring of dark ash and ballast inside its coping, the bridge's track across it.
+    if (tone > 2.5) col = vec3(0.42, 0.39, 0.35);
     alpha = 0.97 * stationTracksShown(u_pxPerMeter);
   } else if (role >= 10 && role <= 17) {
     if (role == 15) {

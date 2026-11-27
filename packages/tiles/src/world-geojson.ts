@@ -1586,22 +1586,24 @@ export function buildWorldGeoJsonSources(
       const last = along.findIndex((p) => p[0] === pts[pts.length - 1]![0] && p[1] === pts[pts.length - 1]![1]);
       return first >= 0 && last >= 0 && first > last ? [...pts].reverse() : pts;
     };
-    const emit = (sv: number, slot: number, coords: Point2D[], lanes: number): void => {
+    const emit = (sv: number, slot: number, coords: Point2D[], lanes: number, band: number, route: number): void => {
       if (coords.length < 2) return;
       // Goods services are category 9 (drawn as a chain of wagons) and tagged `goods: 1`; expresses
       // category 10 (a double line: two bands of the colour with a light rule between) with `express: 1`.
       // `lanes`: how many services share the stretch (slots run from -(lanes - 1) / 2 to (lanes - 1) / 2),
-      // for the stripes each way beside the track at street zoom (line-buffer.ts serviceStripeCode).
+      // `route`: the stretch of track it is drawn along; and `band`: its place among them by service id, its band across each running track at street
+      // zoom (line-buffer.ts serviceLaneCode; the stations' tracks order theirs the same way,
+      // generator station-layout.ts `assignStationServices`).
       const goods = goodsIds.has(sv);
       const express = expressIds.has(sv);
       railServiceFeatures.push({
         type: 'Feature',
         id: sv,
         properties: goods
-          ? { category: 9, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, goods: 1 }
+          ? { category: 9, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, band, route, goods: 1 }
           : express
-            ? { category: 10, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, express: 1 }
-            : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes },
+            ? { category: 10, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, band, route, express: 1 }
+            : { category: 8, scalarA: colour.get(sv) ?? sv, scalarB: slot, serviceId: sv, lanes, band, route },
         geometry: { type: 'LineString', coordinates: coords },
       });
     };
@@ -1633,6 +1635,7 @@ export function buildWorldGeoJsonSources(
     }
     const slotOnTrunk = new Map<string, number>();
     const lanesOnTrunk = new Map<string, number>();
+    const bandOnTrunk = new Map<string, number>();
     const lineIds = new Set([...byRoute.keys(), ...riders.keys(), ...branchRiders.keys()]);
     for (const id of [...lineIds].sort((a, b) => a - b)) {
       const r = routeById.get(id);
@@ -1651,12 +1654,14 @@ export function buildWorldGeoJsonSources(
       const slotOf = (sv: number): number => lanes.indexOf(sv) - (lanes.length - 1) / 2;
       for (const x of bRide) slotOnTrunk.set(`${x.route}:${x.sv}`, slotOf(x.sv));
       for (const x of bRide) lanesOnTrunk.set(`${x.route}:${x.sv}`, lanes.length);
+      const byId = [...lanes].sort((a, b) => a - b);
+      for (const x of bRide) bandOnTrunk.set(`${x.route}:${x.sv}`, byId.indexOf(x.sv));
       if (ownPart.has(id)) {
-        own.sort((a, b) => a - b).forEach((sv, k) => emit(sv, k - (own.length - 1) / 2, pts, own.length));
+        own.sort((a, b) => a - b).forEach((sv, k) => emit(sv, k - (own.length - 1) / 2, pts, own.length, k, id));
         continue;
       }
-      for (const sv of own) emit(sv, slotOf(sv), pts, lanes.length);
-      for (const x of ride) emit(x.sv, slotOf(x.sv), sameWay(x.pts, pts), lanes.length);
+      for (const sv of own) emit(sv, slotOf(sv), pts, lanes.length, byId.indexOf(sv), id);
+      for (const x of ride) emit(x.sv, slotOf(x.sv), sameWay(x.pts, pts), lanes.length, byId.indexOf(x.sv), id);
     }
     // A branch is drawn whole, shared run and its own track, at the lane it has on the trunk, so its
     // line runs on unbroken where it leaves the track.
@@ -1671,7 +1676,7 @@ export function buildWorldGeoJsonSources(
       for (const sv of byRoute.get(id) ?? []) {
         const slot = slotOnTrunk.get(`${id}:${sv}`);
         if (slot === undefined) continue;
-        emit(sv, same ? slot : -slot, pts, lanesOnTrunk.get(`${id}:${sv}`) ?? 1);
+        emit(sv, same ? slot : -slot, pts, lanesOnTrunk.get(`${id}:${sv}`) ?? 1, bandOnTrunk.get(`${id}:${sv}`) ?? 0, id);
       }
       void b;
     }

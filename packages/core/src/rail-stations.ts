@@ -100,6 +100,31 @@ export interface RailEraParams {
    * over the New Cut, 1906); never the open sea or a lake.
    */
   branchBridgeMaxSpanM: number;
+  /**
+   * Wagons in a trip train working a dock branch between the station's exchange sidings and the
+   * depot (rule 9c). I: reports/Steam goods working and engine turning.md rule 5, "10–30 wagons on
+   * an open dock branch" (no period working timetable gives one).
+   */
+  tripTrainWagons: number;
+  /**
+   * Wagons the depot's engine draws onto its headshunt at once to set them to a loading bank or quay
+   * siding (rule 9c). I: the same report, rule 16, "the length of the engine plus one quay cut (6–12
+   * wagons)".
+   */
+  quayCutWagons: number;
+  /**
+   * Exchange sidings at a station whose goods go to a depot, where the main-line goods train leaves
+   * and collects the depot's wagons and the trip train meets them (rule 9c). S: the same report,
+   * rule 1 (the main-line goods "stops at the town station and sets down or collects dock wagons on
+   * sidings there"); the count is E (one road for wagons in, one for wagons out).
+   */
+  exchangeSidings: number;
+  /**
+   * Diameter of the engine turntable at a station where trains turn back (rule 13), metres. S:
+   * reports/Steam goods working and engine turning.md rule 20 (Britain 50–55 ft 1880–1900; Swanage
+   * branch terminus 55 ft); 55 ft = 16.8 m, turning the era's engine and tender (15 m).
+   */
+  turntableDiameterM: number;
 
   // ---- Line capacity and holding points (rule 11)
   /** Passenger train speed on the open line, km/h. S: 16 mph, Liverpool & Manchester 1831 (T). Goods run at this ÷ goodsPathWeight (8 mph, S 1831). */
@@ -209,6 +234,10 @@ export const VICTORIAN_RAIL_PARAMS: RailEraParams = {
   wagonTonnes: 4.1,
   wagonLengthM: 5.5,
   branchBridgeMaxSpanM: 300,
+  tripTrainWagons: 20,
+  quayCutWagons: 8,
+  exchangeSidings: 2,
+  turntableDiameterM: 16.8,
   passengerSpeedKmh: 25.75,
   headwayMinutes: 10,
   crossingMarginMinutes: 3,
@@ -403,15 +432,43 @@ export interface StationSite {
 //    A goods shed and cattle dock from two sidings up (L, "Halt: none or 1 siding. Village or small
 //    town: 2–4 sidings, goods shed, loading bank, cattle dock"). Sidings are always entered by
 //    reversing (L, trailing connections, "reversing was the default at every size").
-//    c. A separate goods station is worked like a terminus (owner 2026-11-26): a goods train arrives
-//       engine first, its engine runs round it on a run-round loop on the branch's approach to the
-//       depot (each road holding the era's longest goods train, `goodsTrainLengthFor`), and it leaves
-//       engine first. Wagons are shunted into the sidings from a headshunt beyond the depot's neck as
-//       long as the longest siding plus the engine and the margin (`headshuntLengthFor`: standard
-//       yard practice, a headshunt holds the engine and the longest rake it draws out of a siding).
-//       Where the branch leaves the station by a reversal, its reversing neck holds the whole train
-//       beyond the branch's points and their clearance point (`reversingNeckLengthFor`): the train
-//       must clear the points before it sets back.
+//    c. How a separate goods station is worked (G = reports/Steam goods working and engine
+//       turning.md, owner 2026-11-26: every train works engine first and as railways really did):
+//       - The main-line goods train does not run to the depot (G rule 1, S: Bristol, Übergabezug,
+//         Calcutta, Victoria, NZ). It calls at the station and sets its depot wagons down, and takes
+//         the depot's wagons up, on `exchangeSidings` exchange sidings there, entered by a trailing
+//         connection: it passes the points, stops and sets back (G rule 12, S). A train running
+//         through both ways works them only the way the connection trails and passes them the other
+//         way, and one that only comes in facing it runs round on the station's tracks first (G rule
+//         12: "A facing connection needs a run-round loop, or is served on the return trip"). They
+//         lie beyond the platform end within the station's ends as its own tracks lay them, or
+//         alongside the platforms on the far side (never between the platforms and the building),
+//         with no goods handled there (nothing is loaded at them), and each holds one trip train
+//         (`tripTrainLengthFor`; G rule 13, I).
+//       - A trip train of `tripTrainWagons` wagons (G rule 5, I) works the branch between the
+//         exchange sidings and the depot (G rule 2, S). Its engine is a tank engine (G rule 3, S),
+//         which runs either way round without turning (G rule 7, S), so no engine turntable is laid
+//         at the depot or the station for it (G rules 19–20). It still leads its train: it runs
+//         round it on the station's own tracks (a through station's platform track each way, joined
+//         to the running line(s) at both throats, over the crossovers where double; a terminus's
+//         run-round lane) and on the depot's loop, never propelling it along the branch (G rule 10:
+//         propelling only on short siding trips).
+//       - At the depot its run-round loop holds the trip train with room for the engine to get past
+//         it at each end (G rule 15, I): siding 0, the longest, is joined again to the branch at its
+//         far end, and with the branch alongside makes the loop (no train-long loop on the approach:
+//         owner 2026-11-26, it sent Tirilmar's branch round the town). Wagons are set back to the
+//         loading bank, the cattle dock or a quay siding from a headshunt beyond the depot's neck
+//         holding the engine and a quay cut of `quayCutWagons` wagons (G rule 16, I), and at least
+//         the wagons standing at the longest platform (owner 2026-11-26: the train must fit in the Y
+//         and then back up to the platform; `headshuntLengthFor`).
+//       - Where the branch leaves the station by a reversal, it trails off the outermost running
+//         track at the throat: a train draws forward clear of its points on the running line itself
+//         and sets back onto it, so no neck track is laid. Nothing for the branch lengthens the
+//         station (owner 2026-11-26: a 1.4 km throat could not be drawn into the main line).
+//       - Where they fit nowhere beside the platforms or beyond them inside the station's ends, the
+//         station's end moves out beyond the platform end to take them (owner 2026-11-26: "a is
+//         fine"). Only where even that fails does the main-line goods train work the branch itself
+//         as the trip train would (the station's `exchangeFallback` says so).
 //    d. The depot stands at the quays it serves (owner 2026-11-26: a dock branch goes to the quays,
 //       never to the station's own bank across the water from them): on dry land on the quays' side of
 //       any water. The branch may cross a river to get there, on a bridge of at most
@@ -453,6 +510,19 @@ export interface StationSite {
 //    service-level main-line rule picks) runs over it, or where, laid single, its traffic would need
 //    more than `maxPassingLoopsPerStretch` passing loops between its stations; any other (branch
 //    services only) is single.
+// 14. Engine turntable wherever a train turns back (it comes in and leaves by one end: a terminus, a
+//    short working's end, a goods train ending here): its engine runs round its train (rule 6) and is
+//    turned, so it never leaves tender first (owner 2026-11-26; reports/Steam goods working and
+//    engine turning.md: Board of Trade Requirements clause 17, turntables "at terminal stations,
+//    junctions and other places at which the engines require to be turned", S; tender-first running
+//    only as a short slow fallback, G rules 8–9, S). One table of `turntableDiameterM` at the
+//    station (G rule 20: at the town station's engine shed, S), on a short engine road off the
+//    station's outermost track there (its goods yard's or exchange roads' too, never the goods
+//    branch) beyond the platform end at the end trains turn back by (or the other end, or alongside
+//    the platforms), clear of every track, platform, building, the plaza and water. Where it fits
+//    nowhere within the station's ends, an end moves out to take it beyond everything else there,
+//    off the plain running line (the turning end first). The trip train's tank engine needs none
+//    (rule 9c; G rule 7).
 // ---------------------------------------------------------------------------------------------
 
 /** Most sidings at one goods yard or goods station. E. */
@@ -588,20 +658,25 @@ export function engineLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS): 
 }
 
 /**
- * Headshunt beyond a goods yard's or depot's neck (rule 9c), metres: the engine draws the longest
- * siding's rake out onto it and sets it back, so it holds that siding's length, the engine and the
- * platform margin.
+ * Headshunt beyond a goods yard's or depot's neck (rule 9c), metres: the engine draws wagons onto it
+ * and sets them back alongside, so it holds the engine, the platform margin and the longer of a
+ * quay cut (`quayCutWagons`, G rule 16) and the wagons standing at the longest loading bank or
+ * cattle dock.
  */
-export function headshuntLengthFor(longestSidingM: number, params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
-  return Math.max(0, longestSidingM) + engineLengthFor(params) + params.platformMarginM;
+export function headshuntLengthFor(longestPlatformM: number, params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+  const cutM = Math.max(0, Math.round(params.quayCutWagons)) * params.wagonLengthM;
+  return Math.max(0, longestPlatformM, cutM) + engineLengthFor(params) + params.platformMarginM;
 }
 
+
 /**
- * Reversing neck beyond a branch's points (rule 9c), metres: the era's longest goods train stands
- * wholly beyond the points' clearance point (`clearancePointM` from the points) before it sets back.
+ * Length of a dock branch's trip train (rule 9c), metres: `tripTrainWagons` wagons, a brake van, the
+ * engine and the platform margin. Exchange sidings each hold one (report rule 13: "hold at least one
+ * trip train"); the depot's run-round loop holds one with room for the engine past it at each end
+ * (rule 15).
  */
-export function reversingNeckLengthFor(clearancePointM: number, params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
-  return goodsTrainLengthFor(params) + Math.max(0, clearancePointM);
+export function tripTrainLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS): number {
+  return (Math.max(1, Math.round(params.tripTrainWagons)) + 1) * params.wagonLengthM + engineLengthFor(params) + params.platformMarginM;
 }
 
 /** Length of the era's longest goods train, metres: its wagons, a brake van, the engine and the platform margin. */

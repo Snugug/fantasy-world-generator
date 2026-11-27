@@ -5,6 +5,7 @@ import {
   CITY_METER_SCALE,
   CITY_POLY_ROLE,
   degToRad,
+  isTripServiceId,
   lonLatToTileLocal,
   radToDeg,
   tileXYToBounds,
@@ -21,7 +22,7 @@ import { extrudeVtLines, type LineGpuBuffers } from './line-buffer.js';
 import { triangulateVtPolygons, type PolygonGpuBuffers, type VtLikeFeature } from './polygon-buffer.js';
 import type { SdfGlyphAtlas } from './sdf-atlas.js';
 import { layoutTileSymbols, type SymbolGpuBuffers } from './symbol-buffer.js';
-import { SERVICE_STATION_CODE, stripeRank } from './service-stripes.js';
+import { serviceStationCode } from './service-stripes.js';
 
 export const CITY_POLYGON_SOURCES = ['city-ground', 'city-water', 'city-buildings'] as const;
 export const CITY_LINE_SOURCES = ['city-streets', 'city-walls', 'city-details'] as const;
@@ -1550,29 +1551,35 @@ function stationServicePaths(geom: RealizedSettlementGeometry): CityRailServiceP
   return rs.paths;
 }
 
-/** A polyline with a value per point clipped to a rectangle, the value interpolated at the cuts. */
-function clipValuedPolylineToRect(
-  pts: ReadonlyArray<readonly [number, number, number]>,
+/**
+ * A polyline with values per point (after x, y) kept where it touches a rectangle: the runs of whole
+ * segments that cross it, never cut. A station path's band changes along it (its offset is not
+ * linear in the values), so a cut would put a point in one tile that its neighbour does not have and
+ * the two would draw it apart at their edge; whole segments are drawn alike by both tiles (the
+ * renderer crops each tile to its own square).
+ */
+function keepSegmentsInRect(
+  pts: ReadonlyArray<readonly number[]>,
   x0: number,
   y0: number,
   x1: number,
   y1: number,
-): Array<Array<[number, number, number]>> {
-  const out: Array<Array<[number, number, number]>> = [];
-  let cur: Array<[number, number, number]> = [];
+): number[][][] {
+  const out: number[][][] = [];
+  let cur: number[][] = [];
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i]!;
     const b = pts[i + 1]!;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
+    const dx = b[0]! - a[0]!;
+    const dy = b[1]! - a[1]!;
     let t0 = 0;
     let t1 = 1;
     let ok = true;
     for (const [pp, qq] of [
-      [-dx, a[0] - x0],
-      [dx, x1 - a[0]],
-      [-dy, a[1] - y0],
-      [dy, y1 - a[1]],
+      [-dx, a[0]! - x0],
+      [dx, x1 - a[0]!],
+      [-dy, a[1]! - y0],
+      [dy, y1 - a[1]!],
     ] as const) {
       if (Math.abs(pp) < 1e-12) {
         if (qq < 0) ok = false;
@@ -1587,16 +1594,8 @@ function clipValuedPolylineToRect(
       cur = [];
       continue;
     }
-    const at = (t: number): [number, number, number] => [a[0] + dx * t, a[1] + dy * t, a[2] + (b[2] - a[2]) * t];
-    if (cur.length === 0 || t0 > 0) {
-      if (cur.length >= 2) out.push(cur);
-      cur = [at(t0)];
-    }
-    cur.push(at(t1));
-    if (t1 < 1) {
-      out.push(cur);
-      cur = [];
-    }
+    if (cur.length === 0) cur.push([...a]);
+    cur.push([...b]);
   }
   if (cur.length >= 2) out.push(cur);
   return out;
@@ -1653,76 +1652,110 @@ function railStationsOf(state: WorldState): RailStations {
   return entry;
 }
 
-/** A service's open-line piece at a throat end: its slot, its stretch's lanes, and whether it is drawn into the station there. */
-interface ServiceMeet {
-  slot: number;
-  lanes: number;
-  inward: boolean;
-}
-
 /**
- * Records where a service's open-line piece (on the axis, split at the throat) ends at a throat end,
- * by `${serviceId}|${end}`: a line can come in to one end on more than one stretch (a branch's short
- * workings joining it there), each its own piece.
+ * Each service's band on the open line at a station's throat ends: by `${serviceId}|${end}`, the
+ * [band, lanes] of every open-line piece of it drawn along a stretch of track that comes in to the
+ * station by that end (world-geojson.ts tags each piece with its stretch, `route`; the station layout
+ * knows the end each stretch comes in by, CityTransitHubs.railServices.routeEnds), so a station path
+ * meets the open line's band there. From the tags alone, never from the pieces a tile holds, so every
+ * tile draws a path alike; worked out once per station.
  */
-function noteThroatMeet(meets: Map<string, ServiceMeet[]>, st: StationThroat, f: IndexedMacroLineFeature, piece: Pt2[]): void {
-  if (piece.length < 2) return;
-  for (const [p, inward] of [
-    [piece[piece.length - 1]!, true],
-    [piece[0]!, false],
-  ] as const) {
-    const dx = p[0] - st.hx;
-    const dy = p[1] - st.hy;
-    const side = throatSideOf(st, dx, dy);
-    const len = side > 0 ? st.la : st.lb;
-    if (len <= 0 || Math.abs(Math.hypot(dx, dy) - len) > 0.05) continue;
-    const key = `${f.id}|${side > 0 ? 'a' : 'b'}`;
-    const m: ServiceMeet = { slot: Number(f.tags.scalarB ?? 0), lanes: Number(f.tags.lanes ?? 1), inward };
-    const list = meets.get(key);
-    if (!list) meets.set(key, [m]);
-    else if (!list.some((x) => x.slot === m.slot && x.lanes === m.lanes && x.inward === m.inward)) list.push(m);
+const openEndBandsCache = new WeakMap<ReadonlyArray<IndexedMacroLineFeature>, Map<number, Map<string, Array<[number, number]>>>>();
+function openLineEndBands(
+  indexed: ReadonlyArray<IndexedMacroLineFeature>,
+  s: Settlement,
+  hubs: NonNullable<RealizedSettlementGeometry['transitHubs']>,
+): Map<string, Array<[number, number]>> {
+  let bySettlement = openEndBandsCache.get(indexed);
+  if (!bySettlement) openEndBandsCache.set(indexed, (bySettlement = new Map()));
+  let out = bySettlement.get(s.id);
+  if (out) return out;
+  out = new Map();
+  bySettlement.set(s.id, out);
+  const routeEnds = hubs.railServices?.routeEnds;
+  if (!routeEnds) return out;
+  const services = new Set((hubs.railServices?.paths ?? []).map((p) => p.serviceId));
+  for (const f of indexed) {
+    if (!services.has(f.id) || !(Number(f.tags.lanes ?? 0) > 0)) continue;
+    const end = routeEnds[Number(f.tags.route ?? -1)];
+    if (!end) continue;
+    const band: [number, number] = [Number(f.tags.band ?? 0), Number(f.tags.lanes ?? 1)];
+    const key = `${f.id}|${end}`;
+    const list = out.get(key);
+    if (!list) out.set(key, [band]);
+    else if (!list.some((x) => x[0] === band[0] && x[1] === band[1])) list.push(band);
   }
+  return out;
 }
 
 /**
- * A station's train services along its own tracks (service-stripes.ts): each path in tile units,
- * coded per point with its rank beside its track, blended at each throat end into the rank its
- * line's stripe of that direction has there (so the two meet), in the service's colour and look.
- * Where a line comes in to an end on more than one stretch, the path is drawn from each.
+ * A station's train services along its own tracks (service-stripes.ts): each path in tile units, its
+ * band [k, n] per point (its band on its track, blended at each throat end into the open line's band
+ * there, `openLineEndBands`, or the station's running line's where the open line has none) carried
+ * through the clip and coded per point, in the service's colour and look. Where a line runs into an
+ * end on more than one open-line piece with different bands, the path is drawn to meet each. Nothing
+ * here depends on the other pieces in the tile, so a path is drawn the same in every tile it crosses.
  */
 function pushStationServicePieces(
-  city: { originX: number; originY: number; scale: number; meets: ReadonlyMap<string, ServiceMeet[]> },
+  city: { originX: number; originY: number; scale: number },
   paths: readonly CityRailServicePath[],
+  openEnds: ReadonlyMap<string, Array<[number, number]>>,
   serviceTags: ReadonlyMap<number, Record<string, unknown>>,
+  stationShown: boolean,
   out: VtLikeFeature[],
 ): void {
+  // A station's trip train (generator station-layout.ts `tripServiceIdFor`: the train working its
+  // goods branch between its exchange sidings and its depot) is no world service: it is drawn as a
+  // goods line (a chain of wagons) in the palette colour (of ten, world-geojson.ts) least used by the
+  // other trains drawn at the station, the first such where several tie, so it is told from them.
+  const tagsOf = new Map<number, Record<string, unknown>>();
+  const used = new Array<number>(10).fill(0);
+  for (const path of paths) {
+    const t = serviceTags.get(path.serviceId);
+    if (t && !tagsOf.has(path.serviceId)) {
+      tagsOf.set(path.serviceId, t);
+      const c = Number(t.scalarA);
+      if (Number.isInteger(c) && c >= 0 && c < used.length) used[c]!++;
+    }
+  }
+  for (const path of paths) {
+    if (tagsOf.has(path.serviceId) || !isTripServiceId(path.serviceId)) continue;
+    let colour = 0;
+    for (let c = 1; c < used.length; c++) if (used[c]! < used[colour]!) colour = c;
+    used[colour]!++;
+    tagsOf.set(path.serviceId, { category: 9, scalarA: colour, scalarB: 0, serviceId: path.serviceId, goods: 1, trip: 1 });
+  }
   const byService = new Map<number, Array<Array<[number, number, number]>>>();
   for (const path of paths) {
-    if (!serviceTags.has(path.serviceId)) continue;
-    const ranksAt = (end: 'a' | 'b' | null, travelInward: boolean): number[] => {
-      const list = end ? city.meets.get(`${path.serviceId}|${end}`) : undefined;
-      if (!list || list.length === 0) return [path.rank];
-      // The copy running the way its piece is drawn is on the piece's left (line-buffer.ts copy 1).
-      return list.map((m) => stripeRank(m.slot, m.lanes, m.inward === travelInward ? 1 : -1));
-    };
+    if (!tagsOf.has(path.serviceId)) continue;
+    // A path on the goods branch or depot is drawn from the zoom the branch is (with the rest of the
+    // town's tracks); one on the station's own tracks once those are told apart (owner 2026-11-26).
+    if (!stationShown && !path.freight) continue;
     let list = byService.get(path.serviceId);
     if (!list) byService.set(path.serviceId, (list = []));
-    for (const fromRank of ranksAt(path.from, true)) {
-      for (const toRank of ranksAt(path.to, false)) {
-        const pts = path.pts.map(([x, y], k): [number, number, number] => {
-          const q = path.endWeights[k] ?? 0;
-          const rank = q < 0 ? path.rank - q * (fromRank - path.rank) : path.rank + q * (toRank - path.rank);
-          return [city.originX + x * city.scale, city.originY - y * city.scale, SERVICE_STATION_CODE + Math.max(0, rank)];
+    const at = (end: 'a' | 'b' | null, own: [number, number] | null): Array<[number, number]> =>
+      end ? (openEnds.get(`${path.serviceId}|${end}`) ?? [own ?? path.trackBand]) : [path.trackBand];
+    const [kT, nT] = path.trackBand;
+    for (const [kF, nF] of at(path.from, path.endBands.from)) {
+      for (const [kE, nE] of at(path.to, path.endBands.to)) {
+        const pts = path.pts.map(([x, y], i) => {
+          const q = path.endWeights[i] ?? 0;
+          const w = Math.abs(q);
+          const [k1, n1] = q < 0 ? [kF, nF] : [kE, nE];
+          return [city.originX + x * city.scale, city.originY - y * city.scale, kT + (k1 - kT) * w, nT + (n1 - nT) * w];
         });
-        list.push(...clipValuedPolylineToRect(pts, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX));
+        for (const run of keepSegmentsInRect(pts, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX)) {
+          list.push(run.map((p): [number, number, number] => [p[0]!, p[1]!, serviceStationCode(p[2]!, p[3]!, path.freight === true)]));
+        }
       }
     }
   }
   for (const [sv, runs] of byService) {
     if (runs.length === 0) continue;
     // Not an open-line piece: no copies (line-buffer.ts), its code per point.
-    const { lanes: _lanes, ...tags } = serviceTags.get(sv)!;
+    const { lanes: _lanes, band: _band, ...tags } = tagsOf.get(sv)!;
     void _lanes;
+    void _band;
     out.push({ id: sv, type: 2, tags: { ...tags, scalarB: 0, stationService: 1 }, geometry: runs as unknown as Pt2[][] });
   }
 }
@@ -1783,11 +1816,13 @@ export function compileCityAdjustedMacroLines(
     throat: StationThroat | null;
     /** The station proper in tile units, for regional roads (routes), which are never drawn across it; null where there is none. */
     station: Pt2[] | null;
-    /** Train services' ways along the station's own tracks (rail-services where it gives way to them), and the services they hold. */
+    /** Train services' ways along the station's own tracks (rail-services), and the services they hold. */
     servicePaths: CityRailServicePath[] | null;
+    /** Whether the station's own tracks may be told apart in this tile (its paths on them drawn); its paths on the goods branch and depot are drawn regardless. */
+    stationPathsShown: boolean;
+    /** Each service's band on the open line at the station's throat ends (openLineEndBands). */
+    openEnds: ReadonlyMap<string, Array<[number, number]>>;
     servicesOnTracks: Set<number>;
-    /** Where each service's open-line pieces meet a throat end (noteThroatMeet). */
-    meets: Map<string, ServiceMeet[]>;
   }
 
   const activeCities: ActiveCityHub[] = [];
@@ -1888,8 +1923,8 @@ export function compileCityAdjustedMacroLines(
       continue;
     }
 
-    const servicePaths =
-      source === 'rail-services' && throat && throat.between !== 'keep' ? stationServicePaths(geom!) : null;
+    const servicePaths = source === 'rail-services' && throat ? stationServicePaths(geom!) : null;
+    const stationPathsShown = throat !== null && throat.between !== 'keep';
     const entry: ActiveCityHub = {
       settlementId: s.id,
       originX,
@@ -1903,8 +1938,9 @@ export function compileCityAdjustedMacroLines(
       throat,
       station,
       servicePaths,
+      stationPathsShown,
+      openEnds: servicePaths && stationPathsShown && hubs ? openLineEndBands(indexedFeatures, s, hubs) : new Map(),
       servicesOnTracks: new Set(servicePaths?.map((p) => p.serviceId) ?? []),
-      meets: new Map(),
     };
     activeCities.push(entry);
     activeById.set(s.id, entry);
@@ -1958,10 +1994,11 @@ export function compileCityAdjustedMacroLines(
     const throughRuns: Pt2[][] = [];
     const isTunnel = Number(f.tags.tunnel ?? 0) === 1;
 
-    const isRiverRoute = source === 'routes' && cat > 3.5 && Number(f.tags.scalarB ?? 0) > 1.5;
+    const isWaterRoute = source === 'routes' && cat > 3.5;
 
-    if (isRiverRoute) {
-      // River routes naturally follow the river centerline — NEVER deflect them laterally onto dry land!
+    if (isWaterRoute) {
+      // Sea and river routes already follow water channels and offshore harbor approaches —
+      // NEVER deflect them laterally onto dry land!
     } else if (source === 'routes' && cat <= 3.5) {
       // Regional land highways hand off cleanly at roadHandOffRadiusM into city gate avenues
       for (let ci = 0; ci < activeCities.length; ci++) {
@@ -2018,11 +2055,7 @@ export function compileCityAdjustedMacroLines(
               const outside: Pt2[][] = [];
               const inside: Pt2[][] | null = between === 'fade' ? [] : null;
               splitAtThroat(fine, throat, outside, inside);
-              for (const piece of outside) {
-                const mapped = onAxis(piece);
-                nextRuns.push(mapped);
-                if (source === 'rail-services') noteThroatMeet(city.meets, throat, f, mapped);
-              }
+              for (const piece of outside) nextRuns.push(onAxis(piece));
               for (const piece of inside ?? []) throughRuns.push(onAxis(piece));
             }
           } else if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
@@ -2103,7 +2136,7 @@ export function compileCityAdjustedMacroLines(
   }
 
   if (source === 'rail-services') {
-    for (const city of activeCities) if (city.servicePaths) pushStationServicePieces(city, city.servicePaths, serviceTags, out);
+    for (const city of activeCities) if (city.servicePaths) pushStationServicePieces(city, city.servicePaths, city.openEnds, serviceTags, city.stationPathsShown, out);
   }
 
   return out;

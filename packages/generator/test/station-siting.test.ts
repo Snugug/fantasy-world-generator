@@ -4,6 +4,7 @@ import {
   engineLengthFor,
   goodsTrainLengthFor,
   platformFaces,
+  tripTrainLengthFor,
   stationBuildingSize,
   VICTORIAN_RAIL_PARAMS,
   type WorldState,
@@ -229,15 +230,17 @@ describe('goods stations and freight branches', () => {
       expect(branchIdx, town).toBeGreaterThanOrEqual(0);
       const branch = tracks[branchIdx]!;
       const main = st.tracks.filter((t) => MAIN_ROLES.has(t.role)).map((t) => t.pts as P[]);
-      // The connection off the station: the branch itself, or the lead to its reversing neck, starts on
-      // a station track with its toe nearer the platforms and heads outwards (trains pass and set back).
-      const neck = st.tracks.find((t, i) => t.role === 'goods-lead' && !st.freightTracks.includes(i))?.pts as P[] | undefined;
+      // The connection off the station starts on a station track beyond the platform end: a lead heading
+      // outwards (trains from the platforms set back into it), or, by a reversal, the branch trailing
+      // back off the running line (trains draw forward clear of its points and set back; owner
+      // 2026-11-26: no neck track that lengthens the station).
+      const neck = st.tracks.find((t, i) => t.role === 'goods-lead' && !st.freightTracks.includes(i) && !st.exchangeTracks.includes(i))?.pts as P[] | undefined;
       const lead = neck ?? branch;
       expect(main.some((m) => distToLine(lead[0]!, m) < 0.05), `${town}: joins a station track`).toBe(true);
       // Heads out from its toe: the connection's first 10 m run away from the platforms (the branch
       // beyond may curve back past them to its depot).
-      const next = lead.find((p) => Math.hypot(p[0] - lead[0]![0], p[1] - lead[0]![1]) >= 10) ?? lead[lead.length - 1]!;
-      expect(Math.abs(local(st, next)[0]), `${town}: heads out`).toBeGreaterThan(Math.abs(local(st, lead[0]!)[0]));
+      const toeS = Math.abs(local(st, lead[0]!)[0]);
+      expect(toeS, `${town}: points beyond the platforms`).toBeGreaterThanOrEqual(Math.min(st.platformEndsM.a, st.platformEndsM.b));
       if (neck) expect(distToLine(branch[0]!, neck), `${town}: branch trails off the neck`).toBeLessThan(0.05);
       // At the depot: the branch ends at the neck, a headshunt runs on beyond it, and every siding
       // leaves back the other way, so wagons are set back into them.
@@ -454,9 +457,11 @@ describe('goods depots at the quays, worked engine first', () => {
     expect(bad).toEqual([]);
   });
 
-  it.each(WORLDS)("%s: a depot has a run-round loop on its branch's approach, each road holding the era's longest goods train", (name) => {
+  it.each(WORLDS)("%s: a depot has a run-round loop beside it, each road holding its longest siding's train and a trip train with room for the engine past it at each end", (name) => {
+    // A train working to a depot is set into one of its sidings, so it is no longer than the longest.
+    // reports/Steam goods working and engine turning.md rule 15: the loop's clear length is at least
+    // the trip train plus room for the engine to get past at each end (an engine and its margin).
     const { stations } = stationsOf(name);
-    const train = goodsTrainLengthFor(PARAMS);
     const bad: string[] = [];
     for (const { name: town, st } of stations) {
       if (st.goodsLayout !== 'depot') continue;
@@ -466,72 +471,208 @@ describe('goods depots at the quays, worked engine first', () => {
         bad.push(`${town}: ${loops.length} depot loops`);
         continue;
       }
-      const loop = loops[0]!;
-      const ends = [loop[0]!, loop[loop.length - 1]!];
-      if (ends.some((p) => distToLine(p, branch) > 0.05)) bad.push(`${town}: depot loop not joined to the branch at both ends`);
-      // The branch between the loop's turnouts and the loop road itself each hold a goods train.
-      const main = Math.abs(alongLine(branch, ends[1]!) - alongLine(branch, ends[0]!));
-      if (main < train) bad.push(`${town}: depot loop's main road ${main.toFixed(0)} m`);
-      if (lengthOf(loop) < train) bad.push(`${town}: depot loop road ${lengthOf(loop).toFixed(0)} m`);
-      // On the approach: short of the branch's end at the depot's neck.
-      if (ends.some((p) => alongLine(branch, p) > lengthOf(branch) - 1)) bad.push(`${town}: depot loop beyond the neck`);
+      // The connection joins the longest siding (near its buffers) to the branch; with the siding and
+      // the branch from there to the neck it makes the loop, and each road holds the longest siding.
+      const conn = loops[0]!;
+      const sidings = freightOf(st, 'siding');
+      const longest = sidings.reduce((a, b) => (lengthOf(b) > lengthOf(a) ? b : a));
+      const train = lengthOf(longest) - 8;
+      if (distToLine(conn[0]!, longest) > 0.05) bad.push(`${town}: depot loop not joined to the longest siding`);
+      if (distToLine(conn[conn.length - 1]!, branch) > 0.05) bad.push(`${town}: depot loop not joined to the branch`);
+      const main = lengthOf(branch) - alongLine(branch, conn[conn.length - 1]!);
+      if (main < train) bad.push(`${town}: branch alongside the depot ${main.toFixed(0)} m < ${train.toFixed(0)} m`);
+      const clear = alongLine(longest, conn[0]!);
+      const need = tripTrainLengthFor(PARAMS) + 2 * (engineLengthFor(PARAMS) + PARAMS.platformMarginM);
+      if (clear < need - 1e-6) bad.push(`${town}: depot loop ${clear.toFixed(0)} m clear < ${need.toFixed(0)} m for a trip train`);
     }
     expect(bad).toEqual([]);
   });
 
-  it.each(WORLDS)("%s: a depot's headshunt holds the engine and the longest siding's rake", (name) => {
+  it.each(WORLDS)("%s: a depot's headshunt holds the engine and the longer of a quay cut and the wagons for its longest loading bank or cattle dock", (name) => {
+    // Owner 2026-11-26: "isn't long enough for a train to actually fully get into it then back into the
+    // platform". The platform is the loading bank (or cattle dock) the wagons are set back to. Report
+    // rule 16: "about the length of the engine plus one quay cut (6–12 wagons)".
     const { stations } = stationsOf(name);
     const bad: string[] = [];
     for (const { name: town, st } of stations) {
       if (st.goodsLayout !== 'depot') continue;
       const hs = freightOf(st, 'headshunt')[0]!;
-      const longest = Math.max(...freightOf(st, 'siding').map(lengthOf));
-      const need = longest + engineLengthFor(PARAMS) + PARAMS.platformMarginM;
+      const banks = st.platforms.filter((p) => p.kind === 'loading-bank' || p.kind === 'cattle-dock');
+      const side = (r: P[]): number => Math.max(...r.map((q, i) => Math.hypot(r[(i + 1) % r.length]![0] - q[0], r[(i + 1) % r.length]![1] - q[1])));
+      const longest = Math.max(0, ...banks.map((b) => side(b.ring as P[])));
+      const need = Math.max(longest, PARAMS.quayCutWagons * PARAMS.wagonLengthM) + engineLengthFor(PARAMS) + PARAMS.platformMarginM;
       if (lengthOf(hs) < need - 1e-6) bad.push(`${town}: headshunt ${lengthOf(hs).toFixed(0)} m < ${need.toFixed(0)} m`);
     }
     expect(bad).toEqual([]);
   });
 
-  it.each(WORLDS)("%s: a reversing neck holds a goods train beyond the branch's points", (name) => {
+  it.each(WORLDS)("%s: a goods branch never lengthens its station: it leaves a running track near the platforms, and the throat at its end reaches no further than its points", (name) => {
+    // Owner 2026-11-26: a goods run-round loop, reversing neck and refuge loop laid in a row stretched
+    // Tirilmar's throat to 1.4 km and the main line could no longer be drawn into it. The branch's
+    // points lie within the plain track a turnout and a lead past the platform end, and the station's
+    // throat at that end ends at its own tracks' needs, not further out for the branch.
     const { stations } = stationsOf(name);
-    const train = goodsTrainLengthFor(PARAMS);
     const bad: string[] = [];
+    let seen = 0;
     for (const { name: town, st } of stations) {
       if (st.goodsLayout !== 'depot') continue;
-      const neck = st.tracks.find((t, i) => t.role === 'goods-lead' && !st.freightTracks.includes(i))?.pts as P[] | undefined;
-      if (!neck) continue;
+      seen++;
       const branch = freightOf(st, 'goods-branch')[0]!;
-      const beyond = lengthOf(neck) - alongLine(neck, branch[0]!);
-      if (beyond < train) bad.push(`${town}: reversing neck ${beyond.toFixed(0)} m beyond the branch's points`);
+      const toe = local(st, branch[0]!);
+      const end: 'a' | 'b' = toe[0] < 0 ? 'a' : 'b';
+      const platEnd = st.platformEndsM[end];
+      // Within the platform end, a turnout's lead across the station's side (1 in 8 over up to ~25 m:
+      // ~200 m) and the plain track before it.
+      if (Math.abs(toe[0]) > platEnd + 260) bad.push(`${town}: branch points ${(Math.abs(toe[0]) - platEnd).toFixed(0)} m past the platform end`);
+      if (st.tracks.some((t, i) => t.role === 'goods-lead' && !st.exchangeTracks.includes(i))) bad.push(`${town}: a neck track is laid for the branch`);
     }
+    expect(seen).toBeGreaterThan(0);
     expect(bad).toEqual([]);
   });
 
-  it.each(WORLDS)("%s: a station whose goods go to a depot has a run-round loop holding a goods train on the track the branch leaves, between its platforms and the branch's turnout", (name) => {
+  it.each(WORLDS)("%s: a station whose goods go to a depot lets an engine run round its train on its own tracks: two tracks joined at both throats (or a terminus's run-round lane), and no loop laid for the branch", (name) => {
     const { stations } = stationsOf(name);
-    const train = goodsTrainLengthFor(PARAMS);
     const bad: string[] = [];
     for (const { name: town, st } of stations) {
       if (st.goodsLayout !== 'depot') continue;
       if (!st.plan.runRound || !st.plan.runRoundFor.branch) bad.push(`${town}: plan has no run-round for the branch`);
-      const neck = st.tracks.find((t, i) => t.role === 'goods-lead' && !st.freightTracks.includes(i))?.pts as P[] | undefined;
-      const toe = (neck ?? freightOf(st, 'goods-branch')[0]!)[0]!;
-      const toeAlong = local(st, toe)[0];
-      // The station track the branch's turnout is on.
-      const carriers = st.tracks
-        .filter((t, i) => !st.freightTracks.includes(i) && t.role !== 'goods-lead' && distToLine(toe, t.pts as P[]) < 0.05)
-        .map((t) => t.pts as P[]);
-      const fits = st.tracks
-        .filter((t, i) => t.role === 'run-round' && !st.freightTracks.includes(i))
-        .map((t) => t.pts as P[])
-        .some((lp) => {
-          const ends = [lp[0]!, lp[lp.length - 1]!];
-          const onCarrier = carriers.some((c) => c !== lp && ends.every((p) => distToLine(p, c) < 0.05));
-          const shortOfToe = ends.every((p) => Math.sign(local(st, p)[0]) === Math.sign(toeAlong) && Math.abs(local(st, p)[0]) <= Math.abs(toeAlong));
-          const holds = Math.abs(local(st, ends[1]!)[0] - local(st, ends[0]!)[0]) >= train && lengthOf(lp) >= train;
-          return onCarrier && shortOfToe && holds;
+      const through = st.tracks.filter((t) => (t.role === 'platform' || t.role === 'running' || t.role === 'through') && Math.abs(local(st, t.pts[0] as P)[0]) >= st.throatEndsM.a - 1 && Math.abs(local(st, t.pts[t.pts.length - 1] as P)[0]) >= (st.terminus ? 0 : st.throatEndsM.b - 1));
+      const lane = st.tracks.some((t) => t.role === 'run-round');
+      if (st.terminus ? !lane : through.length < 2 && !st.tracks.some((t) => t.role === 'crossover')) bad.push(`${town}: no two tracks joined at both throats to run round on`);
+    }
+    expect(bad).toEqual([]);
+  });
+  it.each(WORLDS)("%s: a station whose goods go to a depot has exchange sidings beside its platforms or beyond them, never on the building's side of the platforms, each road holding a trip train, off a station track, inside its throats", (name) => {
+    // reports/Steam goods working and engine turning.md rule 1 (the main-line goods "stops at the
+    // town station and sets down or collects dock wagons on sidings there"), rule 12 (the connection
+    // trails, "so the through goods sets back into it"), rule 13 (they "hold at least one trip
+    // train"); owner 2026-11-26: nothing for the depot lengthens the station.
+    const { stations } = stationsOf(name);
+    const bad: string[] = [];
+    for (const { name: town, st } of stations) {
+      if (st.goodsLayout !== 'depot') {
+        if (st.exchangeTracks.length > 0) bad.push(`${town}: exchange sidings without a depot`);
+        continue;
+      }
+      if (st.exchangeSidingTracks.length === 0) {
+        if (!st.exchangeFallback) bad.push(`${town}: no exchange sidings and no reason given`);
+        continue;
+      }
+      if (st.exchangeSidingTracks.length !== PARAMS.exchangeSidings) bad.push(`${town}: ${st.exchangeSidingTracks.length} exchange roads`);
+      // Each road's parallel stretch (from where the roads run side by side to the buffers) holds a trip train.
+      for (const r of st.exchangeSidingTracks) {
+        const pts = st.tracks[r]!.pts as P[];
+        const y = local(st, pts[pts.length - 1]!)[1];
+        let parallel = 0;
+        for (let i = pts.length - 1; i > 0 && Math.abs(local(st, pts[i - 1]!)[1] - y) < 0.05; i--) parallel += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]);
+        if (parallel < tripTrainLengthFor(PARAMS) - 1e-6) bad.push(`${town}: exchange road ${parallel.toFixed(0)} m < a trip train ${tripTrainLengthFor(PARAMS).toFixed(0)} m`);
+      }
+      // One lead off a station track (trains set back into it from that track: the goods train's
+      // working to the roads' buffers is tested in station-services.test.ts).
+      const lead = st.exchangeTracks.map((i) => st.tracks[i]!).find((t) => t.role === 'goods-lead');
+      if (!lead) bad.push(`${town}: exchange sidings without a lead`);
+      else if (!st.tracks.some((t, i) => !st.exchangeTracks.includes(i) && distToLine(lead.pts[0] as P, t.pts as P[]) < 0.05)) bad.push(`${town}: exchange lead's toe not on a station track`);
+      // Never between the platforms and the building, where passengers would cross them.
+      if (st.building) {
+        const bSide = Math.sign(local(st, st.building.center as P)[1]);
+        const pe = Math.max(st.platformEndsM.a, st.platformEndsM.b);
+        for (const i of st.exchangeTracks) {
+          if ((st.tracks[i]!.pts as P[]).some((p) => Math.abs(local(st, p)[0]) < pe && Math.sign(local(st, p)[1]) === bSide)) bad.push(`${town}: exchange track alongside the platforms on the building's side`);
+        }
+      }
+      // Inside the throat at their end; beside the platforms (on the far side of the outermost track).
+      for (const i of st.exchangeTracks) {
+        for (const p of st.tracks[i]!.pts as P[]) {
+          const [s0] = local(st, p);
+          const end: 'a' | 'b' = st.terminus || s0 < 0 ? 'a' : 'b';
+          if (Math.abs(s0) > st.throatEndsM[end] + 0.5) bad.push(`${town}: exchange track ${(Math.abs(s0) - st.throatEndsM[end]).toFixed(0)} m past the throat`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+  it.each(WORLDS)("%s: every goods depot is worked: a train runs its branch, and every goods train calling reaches the exchange sidings or the branch", (name) => {
+    // Owner 2026-11-26: goods worked engine first, as railways really did (reports/Steam goods working
+    // and engine turning.md). A depot no train can reach engine first is a depot nobody works.
+    const { stations } = stationsOf(name);
+    const bad: string[] = [];
+    for (const { name: town, st } of stations) {
+      if (st.goodsLayout !== 'depot') continue;
+      const branch = st.tracks.findIndex((t) => t.role === 'goods-branch');
+      if (!st.servicePaths.some((p) => p.track === branch)) bad.push(`${town}: no train works the depot`);
+      for (const c of st.calls) {
+        if (c.kind !== 'goods' || !c.stops) continue;
+        const reaches = st.servicePaths.some((p) => p.serviceId === c.serviceId && (p.track === branch || st.exchangeSidingTracks.includes(p.track)));
+        if (!reaches) bad.push(`${town}: goods ${c.serviceId} never reaches the exchange sidings or the branch`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+  it.each(WORLDS)("%s: every station where a train turns back has an engine turntable of the era's size, joined to a station track, its pit clear of every other track", (name) => {
+    // Owner 2026-11-26: engines never run tender first. Rule 14 of core rail-stations.ts (BoT
+    // Requirements clause 17: turntables at terminal stations and wherever engines must be turned).
+    const { stations } = stationsOf(name);
+    const bad: string[] = [];
+    let turning = 0;
+    for (const { name: town, st } of stations) {
+      if (!st.calls.some((c) => c.trainsPerDay > 0 && c.ends.length > 0 && (st.terminus || c.ends.length === 1))) continue;
+      turning++;
+      const tt = st.turntable;
+      if (!tt) {
+        bad.push(`${town}: trains turn back but there is no turntable (${st.turntableFallback})`);
+        continue;
+      }
+      const R = tt.diameterM / 2;
+      if (tt.diameterM < PARAMS.turntableDiameterM - 1e-6) bad.push(`${town}: turntable ${tt.diameterM} m across`);
+      const [roadI, bridgeI] = tt.tracks as [number, number];
+      const road = st.tracks[roadI]!.pts as P[];
+      const bridge = st.tracks[bridgeI]!.pts as P[];
+      const own = new Set(tt.tracks);
+      // A track of the station proper (its goods yard's or exchange roads' too), not its goods branch or depot.
+      if (!st.tracks.some((t, i) => !own.has(i) && !st.freightTracks.includes(i) && distToLine(road[0]!, t.pts as P[]) <= 0.5)) bad.push(`${town}: turntable road joins no station track`);
+      if (distToLine(road[road.length - 1]!, bridge) > 0.5) bad.push(`${town}: turntable road does not reach the table`);
+      if (Math.abs(Math.hypot(bridge[0]![0] - tt.center[0], bridge[0]![1] - tt.center[1]) - R) > 0.5) bad.push(`${town}: turntable bridge not across the pit`);
+      st.tracks.forEach((t, i) => {
+        if (own.has(i)) return;
+        if (distToLine(tt.center as P, t.pts as P[]) < R + 1.35) bad.push(`${town}: turntable pit on ${t.role} ${i}`);
+      });
+      for (const p of st.platforms) {
+        if (p.kind === 'turntable-pit') continue;
+        if (p.ring.some((q) => Math.hypot(q[0] - tt.center[0], q[1] - tt.center[1]) < R)) bad.push(`${town}: turntable pit on a ${p.kind} platform`);
+      }
+    }
+    expect(turning).toBeGreaterThan(0);
+    expect(bad).toEqual([]);
+  });
+  it.each(WORLDS)("%s: every train's line at a station is unbroken: it ends only at the line beyond, at a buffer stop or the end of a headshunt, or where its own line carries on", (name) => {
+    // Owner 2026-11-26: "I'm seeing some broken tracks in the cargo terminal". A line drawn along a
+    // station's tracks shows where its trains run: an end of it in the middle of the tracks, or at
+    // points where nothing of it carries on, is a train appearing or vanishing there.
+    const { stations } = stationsOf(name);
+    const bad: string[] = [];
+    for (const { name: town, st } of stations) {
+      /** A track's end that is joined to no other track: its buffers (or a headshunt's end). */
+      const deadEnd = (ti: number, q: P): boolean => {
+        const t = st.tracks[ti]!.pts as P[];
+        const end = [t[0]!, t[t.length - 1]!].find((e) => Math.hypot(e[0] - q[0], e[1] - q[1]) <= 0.5);
+        return end !== undefined && st.tracks.every((o, j) => j === ti || o.pts.length < 2 || distToLine(end, o.pts as P[]) > 0.5);
+      };
+      const ids = new Set(st.servicePaths.map((p) => p.serviceId));
+      for (const id of ids) {
+        const ways = st.servicePaths.filter((p) => p.serviceId === id);
+        ways.forEach((p, i) => {
+          const pts = p.pts as P[];
+          for (const [q, beyond] of [
+            [pts[0]!, p.from],
+            [pts[pts.length - 1]!, p.to],
+          ] as const) {
+            if (beyond !== null) continue;
+            if (ways.some((o, j) => j !== i && distToLine(q, o.pts as P[]) <= 0.5)) continue;
+            if (deadEnd(p.track, q)) continue;
+            bad.push(`${town}: ${id}'s line ends on ${st.tracks[p.track]!.role} ${p.track} at (${q[0].toFixed(1)}, ${q[1].toFixed(1)})`);
+          }
         });
-      if (!fits) bad.push(`${town}: no goods run-round loop on the track the branch leaves, short of its turnout`);
+      }
     }
     expect(bad).toEqual([]);
   });

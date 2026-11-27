@@ -1617,7 +1617,8 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     };
     const capacities = railStretchCapacities(state);
     const mainLineServiceIds = railMainLineServiceIds(state);
-    const layoutAt = (hub: Pt): StationLayout => layoutStation({
+    const layoutAt = (hub: Pt, plain = false): StationLayout => layoutStation({
+      plain,
       settlement,
       railServices: state.railServices ?? [],
       routeEnds: (id) => railRouteEnds.get(id),
@@ -1658,7 +1659,13 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     // the branch); a few such tries, then the original position is kept and the station reported.
     const hub0: Pt = [railHubMeters[0], railHubMeters[1]];
     const first = layoutAt(hub0);
-    const outline = footprintOutlineSamples(first.coreSegs, 8);
+    // The station proper as the first site lays it, less its exchange sidings and engine turntable,
+    // and without an end moved out for them (each site lays its own where it has room, so they are
+    // tested at each site, below).
+    const firstPlain = layoutAt(hub0, true);
+    const firstExchange = new Set(firstPlain.exchangeSegs);
+    const firstCore = firstPlain.coreSegs.filter((sg) => !firstExchange.has(sg));
+    const outline = footprintOutlineSamples(firstCore, 8);
     let lastWet = 0;
     const wetAt = (ox: number, oy: number, pts: Float64Array): boolean => {
       const n = pts.length >> 1;
@@ -1686,9 +1693,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     };
     const fullyClear = (lay: StationLayout): boolean => {
       if (lay.building === null || plazaHit(lay, 0, 0)) return false;
-      const core = lay === first ? new Set(lay.coreSegs) : null;
-      const segs = notBridged(lay).filter((sg) => !core || !core.has(sg));
-      return !wetAt(0, 0, footprintOutlineSamples(segs, 8));
+      return !wetAt(0, 0, footprintOutlineSamples(notBridged(lay), 8));
     };
     const rux2 = Math.cos(railHubAngleRad);
     const ruy2 = Math.sin(railHubAngleRad);
@@ -2055,13 +2060,16 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     railServices: stationLayout
       ? {
           throatEndsM: { ...stationLayout.throatEndsM },
+          routeEnds: { ...stationLayout.routeEnds },
           paths: stationLayout.servicePaths.map((p) => ({
             serviceId: p.serviceId,
             from: p.from,
             to: p.to,
-            rank: p.rank,
             pts: p.pts,
             endWeights: p.endWeights,
+            trackBand: p.trackBand,
+            endBands: p.endBands,
+            ...(stationLayout.freightTracks.includes(p.track) ? { freight: true } : {}),
           })),
         }
       : null,

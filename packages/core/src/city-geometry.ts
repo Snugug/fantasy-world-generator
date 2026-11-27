@@ -263,20 +263,42 @@ export interface CityMicroLabel {
 }
 
 /**
+ * The service id a station's trip train is drawn under (rule 9c of the plan: the trip working between
+ * a depot station's exchange sidings and its depot is a train of its own, not one of the world's
+ * services, which number from 1). One per station, from its town's id.
+ */
+// Under 2^24 with any town id, so it survives a float32 vertex attribute.
+export const TRIP_SERVICE_ID_BASE = 1_000_000;
+export function tripServiceIdFor(settlementId: number): number {
+  return TRIP_SERVICE_ID_BASE + settlementId;
+}
+export function isTripServiceId(id: number): boolean {
+  return id >= TRIP_SERVICE_ID_BASE;
+}
+
+/**
  * One train service's way through a station on its assigned track (CityTransitHubs.railServices),
  * in local metres in its direction of travel. `from` / `to`: the throat end it comes in by and
  * leaves by, null where it starts or ends inside the station (a bay's buffers, a goods branch).
- * Its stripe lies on the left of travel at `rank` among the services on that side of the track;
- * `endWeights` (one per point, −1..1) blend that rank into the one its line has on the open line at
- * `from` (−1) and `to` (+1).
+ * It is drawn on the track as one of the bands the services there share across it, counted from
+ * the left of travel: `trackBand` [k, n] along its own track; at a throat end it blends (by
+ * `endWeights`, one per point: −1 at and near `from`, 0 along the track, +1 at and near `to`) into
+ * its band on the running line there, which the open line beyond gives where it is drawn (tiles),
+ * else `endBands` (generator station-layout.ts `assignStationServices`).
  */
 export interface CityRailServicePath {
   serviceId: number;
   from: 'a' | 'b' | null;
   to: 'a' | 'b' | null;
-  rank: number;
   pts: Array<[number, number]>;
   endWeights: number[];
+  trackBand: [number, number];
+  endBands: { from: [number, number] | null; to: [number, number] | null };
+  /**
+   * On the station's goods branch or its depot (a freight track, drawn at every city zoom): drawn
+   * from the zoom the branch is, not only once the station's own tracks are told apart.
+   */
+  freight?: boolean;
 }
 
 export interface CityTransitHubs {
@@ -303,12 +325,17 @@ export interface CityTransitHubs {
   railStationOutlineM?: Array<[number, number]> | null;
   /**
    * Each train service's way through the station on the track it is assigned (generator
-   * station-layout.ts `assignStationServices`), for drawing it beside that track from the zoom the
+   * station-layout.ts `assignStationServices`), for drawing it on that track from the zoom the
    * station's own tracks are shown (tiles city-tile.ts). `throatEndsM` are the throat ends the paths
    * were laid to (a path is only drawn while they are `railThroatEndsM`). Absent where there is no
    * station.
    */
-  railServices?: { throatEndsM: { a: number; b: number }; paths: CityRailServicePath[] } | null;
+  railServices?: {
+    throatEndsM: { a: number; b: number };
+    /** The end each stretch of track coming in to the station comes in by, by route id. */
+    routeEnds?: Record<number, 'a' | 'b'>;
+    paths: CityRailServicePath[];
+  } | null;
   /** Maritime / river harbor dock approach point in local meters, or null if no harbor. */
   harborHubMeters: [number, number] | null;
   /** Radius of smooth C1 sea-lane deflection influence in local meters. */

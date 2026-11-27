@@ -435,7 +435,8 @@ export function partitionCityWards(
     }
   }
 
-  // Station platforms, the terminus concourse, loading banks and cattle docks (station-layout.ts).
+  // Station platforms, the terminus concourse, loading banks and cattle docks, and the engine
+  // turntable's pit (tone 3) (station-layout.ts).
   if (ctx.station) {
     const wardId = sourceWards[0]?.id ?? 'ward-0';
     for (const p of ctx.station.platforms) {
@@ -446,7 +447,7 @@ export function partitionCityWards(
         kind: 'platform',
         wardId,
         ring: encodeMeterRing(ring),
-        tone: p.kind === 'side' || p.kind === 'island' ? 0 : p.kind === 'concourse' ? 1 : 2,
+        tone: p.kind === 'side' || p.kind === 'island' ? 0 : p.kind === 'concourse' ? 1 : p.kind === 'turntable-pit' ? 3 : 2,
         minZoom: 11,
       });
     }

@@ -57,13 +57,16 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         (Number(f.tags?.portalEnd ?? 0) === 1 && clipEnd >= 1 - 1e-9 ? 2 : 0)
       : 0;
 
-    // Train services (service-stripes.ts): an open-line piece (`lanes` tagged) is drawn twice, a
-    // stripe each way at street zoom, its scalarB the copy's code; a piece along a station track
-    // (`stationService`) carries its code per point (the point's third value).
+    // Train services (service-stripes.ts): an open-line piece (`lanes` tagged) is drawn twice, its
+    // trains each way on their own running track at street zoom, its scalarB the copy's code; a piece
+    // along a station track (`stationService`) carries its code per point (the point's third value).
     const lanes = Number(f.tags?.lanes ?? 0);
+    const band = Number(f.tags?.band ?? 0);
     const stationService = Number(f.tags?.stationService ?? 0) === 1;
     const copies: Array<number | null> =
-      lanes > 0 ? [1, 2].map((copy) => serviceLaneCode(copy as 1 | 2, scalarB, lanes, Number(f.tags?.stationThrough ?? 0) === 1)) : [null];
+      lanes > 0
+        ? [1, 2].map((copy) => serviceLaneCode(copy as 1 | 2, scalarB, lanes, band, Number(f.tags?.stationThrough ?? 0) === 1))
+        : [null];
     const drawn = copies.flatMap((copyCode) => lines.map((rawPts) => ({ copyCode, rawPts })));
     for (const { copyCode, rawPts } of drawn) {
       // Deduplicate zero-length consecutive points
