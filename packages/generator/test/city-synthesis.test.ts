@@ -17,7 +17,7 @@ import {
   type SettlementScaleBand,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld, rescaleWorldState, synthesizeSettlementGeometry } from '../src/index.js';
+import { completeTransportNetworks, generateWorld, rescaleWorldState, synthesizeSettlementGeometry } from '../src/index.js';
 import { buildCitySiteContext } from '../src/city/site-context.js';
 import { CITY_STYLE_PROFILES } from '../src/city/style-profiles.js';
 import { landmarkPartRing } from '../src/city/landmarks.js';
@@ -1092,7 +1092,110 @@ describe('street-level city synthesis', () => {
         expect(minHarborEpDist).toBeLessThan(8);
       }
     }
-  });
+
+    // Capture Kenas's pre-rail Forum-connected arterials so section 7 can verify rail siting leaves
+    // every external highway completely unbroken and un-jogged (not wrapped tightly around the station).
+    const preRailArterials = geom.streets
+      .filter((st) => st.tier === 'arterial')
+      .map((st) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < st.coords.length; i += 2) {
+          pts.push([st.coords[i]! / CITY_METER_SCALE, st.coords[i + 1]! / CITY_METER_SCALE]);
+        }
+        return pts;
+      });
+
+    // 7. After rail comes in and upgrades Kenas's roads, every external connection road towards the
+    //    center (including route 296 past the terminus station) remains unbroken into the Forum [0, 0]
+    //    and keeps its natural pre-rail alignment without an unrealistic jog around the station.
+    completeTransportNetworks(world);
+    const kenasRailCtx = buildCitySiteContext(world, kenas!);
+    expect(kenasRailCtx.station).not.toBeNull();
+    const kenasRailGeom = synthesizeSettlementGeometry(world, kenas!);
+    const railMain = kenasRailGeom.streets
+      .filter((st) => (st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge') && !st.railCrossing)
+      .map((st) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < st.coords.length; i += 2) {
+          pts.push([st.coords[i]! / CITY_METER_SCALE, st.coords[i + 1]! / CITY_METER_SCALE]);
+        }
+        return pts;
+      });
+    // Every external gate reaches a Forum-connected arterial on the ring without breaking at the station
+    const railForumArms = railMain.filter((pts) => {
+      if (pts.length < 2) return false;
+      const closed = Math.hypot(pts[0]![0] - pts[pts.length - 1]![0], pts[0]![1] - pts[pts.length - 1]![1]) < 15;
+      if (closed) return false;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const a = pts[k]!;
+        const b = pts[k + 1]!;
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const l2 = dx * dx + dy * dy;
+        const u = l2 > 1e-8 ? Math.max(0, Math.min(1, (-a[0] * dx - a[1] * dy) / l2)) : 0;
+        if (Math.hypot(a[0] + u * dx, a[1] + u * dy) < 10) return true;
+      }
+      return false;
+    });
+    const distToPolylines = (px: number, py: number, lines: ReadonlyArray<ReadonlyArray<[number, number]>>): number => {
+      let best = Infinity;
+      for (const pts of lines) {
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+          const d = Math.hypot(px - a[0] - u * dx, py - a[1] - u * dy);
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+    for (const gate of kenasRailCtx.roadGateEntries) {
+      const expectedOnRing: [number, number] = [Math.cos(gate.angleRad) * ringMaxR, Math.sin(gate.angleRad) * ringMaxR];
+      let bestArm: Array<[number, number]> | null = null;
+      let minEpDist = Infinity;
+      for (const arm of railForumArms) {
+        for (const [ex, ey] of [arm[0]!, arm[arm.length - 1]!]) {
+          const d = Math.hypot(ex - expectedOnRing[0], ey - expectedOnRing[1]);
+          if (d < minEpDist) {
+            minEpDist = d;
+            bestArm = arm;
+          }
+        }
+      }
+      expect(minEpDist, `Kenas post-rail gate route ${gate.routeId}`).toBeLessThan(12);
+      expect(bestArm).not.toBeNull();
+      const maxDevFromPreRail = Math.max(...bestArm!.map(([px, py]) => distToPolylines(px, py, preRailArterials)));
+      expect(
+        maxDevFromPreRail,
+        `Kenas post-rail route ${gate.routeId} (hub=${JSON.stringify(kenasRailCtx.station!.hub.map((v) => +v.toFixed(1)))})`,
+      ).toBeLessThan(2);
+    }
+
+    // 8. Harbor Quays sits strictly on Kenas's actual southern waterfront (both pre-rail and post-rail),
+    //    never dumped inland in the middle of the city, and is shaped as a long shoreline quay wall.
+    for (const [label, g, c] of [
+      ['pre-rail', geom, ctx],
+      ['post-rail', kenasRailGeom, kenasRailCtx],
+    ] as const) {
+      const quayLm = g.landmarks.find((lm) => lm.kind === 'harbor');
+      expect(quayLm, `Kenas ${label} Harbor Quays`).toBeDefined();
+      const wf = c.harborWaterfront!;
+      const distToShore = Math.hypot(
+        quayLm!.centroid[0] - wf.anchorPoint[0],
+        quayLm!.centroid[1] - wf.anchorPoint[1],
+      );
+      expect(distToShore, `Kenas ${label} Harbor Quays distance to waterfront`).toBeLessThan(65);
+      // Shaped as a stone quay embankment (plinth + waterward coping wall + low landward portico)
+      const plinth = quayLm!.parts.find((p) => p.role === 'plinth');
+      const seaWall = quayLm!.parts.find((p) => p.role === 'wing');
+      expect(plinth, `Kenas ${label} quay embankment plinth`).toBeDefined();
+      expect(seaWall, `Kenas ${label} quay sea wall`).toBeDefined();
+    }
+  }, 120_000);
 
   it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {
     const withTeleport = baseWorld.settlements.filter((s) =>

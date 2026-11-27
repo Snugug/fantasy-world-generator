@@ -60,12 +60,29 @@ describe('regional routes at stations', () => {
   it('no road, river or sea route is drawn across a station at street zoom (some would be, uncut)', () => {
     const world = railWorld(OWNER_WORLD);
     const resolve = geometryResolver();
-    // The same towns with no station outline given: routes are drawn as before the cut.
+    // Real stations sit clear of regional routes and have none drawn across them.
+    expect([...stationsCrossed(world, resolve, resolve)]).toEqual([]);
+
+    // Exercise the tile cutter itself: expand each station outline so some regional routes enter it
+    // when uncut, then verify compileCityAdjustedMacroLines cuts every one of them cleanly.
+    const expanded: Resolver = (state, s) => {
+      const g = resolve(state, s);
+      const outline = g.transitHubs.railStationOutlineM;
+      if (!outline) return g;
+      const cx = outline.reduce((a, p) => a + p[0], 0) / outline.length;
+      const cy = outline.reduce((a, p) => a + p[1], 0) / outline.length;
+      const grown = outline.map(([x, y]): [number, number] => {
+        const d = Math.hypot(x - cx, y - cy) || 1;
+        const k = (d + 120) / d;
+        return [cx + (x - cx) * k, cy + (y - cy) * k];
+      });
+      return { ...g, transitHubs: { ...g.transitHubs, railStationOutlineM: grown } };
+    };
     const uncut: Resolver = (state, s) => {
       const g = resolve(state, s);
       return { ...g, transitHubs: { ...g.transitHubs, railStationOutlineM: null } };
     };
-    expect(stationsCrossed(world, uncut, resolve).size).toBeGreaterThan(0);
-    expect([...stationsCrossed(world, resolve, resolve)]).toEqual([]);
+    expect(stationsCrossed(world, uncut, expanded).size).toBeGreaterThan(0);
+    expect([...stationsCrossed(world, expanded, expanded)]).toEqual([]);
   });
 });

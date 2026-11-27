@@ -394,7 +394,7 @@ export function partitionCityWards(
                   wardId: primaryWardId,
                   ring: encodeMeterRing(regularPoly(6, crownR, rng.range(0, 1.5), tx, ty)),
                   tone: 3,
-                  minZoom: 11,
+                  minZoom: 10,
                 });
                 railTreeCount++;
               }
@@ -448,7 +448,7 @@ export function partitionCityWards(
         wardId,
         ring: encodeMeterRing(ring),
         tone: p.kind === 'side' || p.kind === 'island' ? 0 : p.kind === 'concourse' ? 1 : p.kind === 'turntable-pit' ? 3 : 2,
-        minZoom: 11,
+        minZoom: 7,
       });
     }
   }

@@ -90,8 +90,8 @@
     const zoom = store.zoom;
     const labelDrawn =
       f.kind === 'realm'
-        ? isOverlayChecked(store.activeStyle, 'country-labels') && zoom < 15
-        : isOverlayChecked(store.activeStyle, 'city-labels') && zoom >= (f.kind === 'ward' ? 14.3 : 15.3);
+        ? isOverlayChecked(store.activeStyle, 'country-labels')
+        : isOverlayChecked(store.activeStyle, 'city-labels') && zoom >= (f.kind === 'ward' ? 14.0 : 15.0);
     return { ...mapLabelBox(f.name, f.kind, zoom, atlas), labelDrawn };
   });
 

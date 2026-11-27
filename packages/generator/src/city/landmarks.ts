@@ -342,10 +342,35 @@ function buildLandmarkParts(
       }
     }
   } else if (kind === 'harbor' || kind === 'naval-yard') {
-    // Main maritime hall on dry landward bank, with timber/stone pier wing projecting into +waterNormal (+Y)
-    pushPart(rectPoly(s * 1.25, s * 0.48, angleRad, cx, cy), 'main', 2, 1);
-    const pierOff = rotateTranslate([[0, s * 0.62]], angleRad, cx, cy)[0]!;
-    pushPart(rectPoly(s * 0.26, s * 0.92, angleRad, pierOff[0], pierOff[1]), 'wing', 1, 2);
+    const isBoathouseOrDock =
+      kind === 'naval-yard' ||
+      style === 'norse-scandinavian' ||
+      style === 'polynesian' ||
+      style === 'living-flora' ||
+      style === 'clockwork-automaton' ||
+      style === 'naga-amphibious';
+    if (isBoathouseOrDock) {
+      // Boathouses, canoe sheds, docks & naval yards: compact landward shed with waterward slipway/jetty (+Y)
+      const hallD = Math.min(9.5, s * 0.34);
+      const hallOff = rotateTranslate([[0, -hallD * 0.25]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 1.18, hallD, angleRad, hallOff[0], hallOff[1]), 'main', 2, 1);
+      const pierLen = Math.min(24, s * 0.72);
+      const pierOff = rotateTranslate([[0, hallD * 0.25 + pierLen * 0.42]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(Math.min(7, s * 0.22), pierLen, angleRad, pierOff[0], pierOff[1]), 'wing', 1, 2);
+    } else {
+      // Stone harbor quay: long masonry embankment running parallel along the shoreline, with a heavy
+      // stone sea-wall coping along the waterward edge (+Y = +waterNormal) where vessels moor broadside
+      // and a low customs portico / port storehouse set on the landward side of the quay deck.
+      const quayL = Math.min(96, Math.max(36, s * 2.2));
+      const quayD = Math.min(10.5, Math.max(6.5, s * 0.32));
+      const wallD = Math.min(3.2, quayD * 0.3);
+      pushPart(rectPoly(quayL, quayD, angleRad, cx, cy), 'plinth', 1, 0);
+      const seaWallOff = rotateTranslate([[0, quayD * 0.5 - wallD * 0.5]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(quayL, wallD, angleRad, seaWallOff[0], seaWallOff[1]), 'wing', 1, 2);
+      const houseD = Math.min(5.2, quayD * 0.48);
+      const houseOff = rotateTranslate([[0, -quayD * 0.5 + houseD * 0.5 + 0.5]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(quayL * 0.48, houseD, angleRad, houseOff[0], houseOff[1]), 'main', 2, 1);
+    }
   } else if (kind === 'palace' || kind === 'parliament' || kind === 'citadel' || kind === 'barracks') {
     const outer =
       kind === 'citadel'
@@ -692,39 +717,106 @@ export function placeCityLandmarks(
     } else if (item.kind === 'teleportation-circle' && ctx.transitHubs.teleportHubMeters) {
       pos = [ctx.transitHubs.teleportHubMeters[0], ctx.transitHubs.teleportHubMeters[1]];
       angle = primaryAxisRad;
-    } else if ((item.kind === 'harbor' || item.kind === 'naval-yard') && ctx.harborWaterfront) {
-      const wf = ctx.harborWaterfront;
-      const step = Math.min(85, s * 1.4);
-      const tx = -wf.waterNormal[1];
-      const ty = wf.waterNormal[0];
-      const at = (off: number): Pt => [
-        wf.anchorPoint[0] + tx * off - wf.waterNormal[0] * (s * 0.24),
-        wf.anchorPoint[1] + ty * off - wf.waterNormal[1] * (s * 0.24),
-      ];
-      // Along the quays, off a goods depot or dock branch standing there.
-      const base = (i % 3 - 1) * step;
-      pos = at(base);
-      angle = wf.tangentAngleRad;
-      // Double-check orientation so local +Y pier wing dot waterNormal > 0
-      const wDir = rotateTranslate([[0, 1]], angle, 0, 0)[0]!;
-      if (wDir[0] * wf.waterNormal[0] + wDir[1] * wf.waterNormal[1] < 0) angle += Math.PI;
-      let clear = false;
-      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
-        const p = at(base + k * step);
-        if (onStationFootprint(ctx.station, p[0], p[1], s * 0.9)) continue;
-        if (!clearOfStreets(item.kind, item.scale, p[0], p[1], angle)) continue;
-        pos = p;
-        clear = true;
-        break;
+    } else if (item.kind === 'harbor' || item.kind === 'naval-yard') {
+      // A harbor quay, boathouse, or naval yard belongs strictly on the waterfront (never inland in the
+      // middle of town). Sample berths right along the real shoreline (waterward of the 16 m promenade
+      // road) following shoreArc so curved coasts and riverbanks stay hugging the water's edge.
+      if (ctx.harborWaterfront) {
+        const wf = ctx.harborWaterfront;
+        const arc = wf.shoreArc;
+        const sampleShoreBerths = (): Array<{ p: Pt; ang: number; nx: number; ny: number }> => {
+          const out: Array<{ p: Pt; ang: number; nx: number; ny: number }> = [];
+          const orient = (rawAng: number, nx: number, ny: number): number => {
+            const wDir = rotateTranslate([[0, 1]], rawAng, 0, 0)[0]!;
+            return wDir[0] * nx + wDir[1] * ny < 0 ? rawAng + Math.PI : rawAng;
+          };
+          // 1. Primary berths along the tangent at anchorPoint (closest to harbor center first)
+          const tx0 = -wf.waterNormal[1];
+          const ty0 = wf.waterNormal[0];
+          const ang0 = orient(wf.tangentAngleRad, wf.waterNormal[0], wf.waterNormal[1]);
+          const step = Math.min(60, Math.max(22, s * 1.1));
+          const offsets = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 3, -3];
+          for (const k of offsets) {
+            const off = k * step;
+            out.push({
+              p: [wf.anchorPoint[0] + tx0 * off, wf.anchorPoint[1] + ty0 * off],
+              ang: ang0,
+              nx: wf.waterNormal[0],
+              ny: wf.waterNormal[1],
+            });
+          }
+          // 2. Follow the actual curved shoreline segments of shoreArc
+          for (let ai = 0; ai + 1 < arc.length; ai++) {
+            const a = arc[ai]!;
+            const b = arc[ai + 1]!;
+            const dx = b[0] - a[0];
+            const dy = b[1] - a[1];
+            const segL = Math.hypot(dx, dy);
+            if (segL < 8) continue;
+            let nx = -dy / segL;
+            let ny = dx / segL;
+            if (nx * wf.waterNormal[0] + ny * wf.waterNormal[1] < 0) {
+              nx = -nx;
+              ny = -ny;
+            }
+            const segAng = orient(Math.atan2(-nx, ny), nx, ny);
+            const steps = Math.max(1, Math.min(6, Math.ceil(segL / 35)));
+            for (let k = 0; k <= steps; k++) {
+              const t = k / steps;
+              out.push({
+                p: [a[0] + dx * t, a[1] + dy * t],
+                ang: segAng,
+                nx,
+                ny,
+              });
+            }
+          }
+          return out;
+        };
+        const berths = sampleShoreBerths();
+        const SMALLER_HARBOR: Record<InstitutionScale, InstitutionScale | null> = {
+          monumental: 'major',
+          major: 'standard',
+          standard: 'minor',
+          minor: null,
+        };
+        let found = false;
+        const nudges = wf.isOcean ? [1, 3, -1, 5, -3] : [0, 2, -2, 4];
+        for (let sc: InstitutionScale | null = item.scale; sc && !found; sc = SMALLER_HARBOR[sc]) {
+          const scSize = scaleSizeMeters(sc, styleSpec.tileAnchor.footprintScaleMultiplier);
+          for (const nudge of nudges) {
+            for (const b of berths) {
+              const px = b.p[0] + b.nx * nudge;
+              const py = b.p[1] + b.ny * nudge;
+              // Keep ocean harbor quays clear of river mouths and rail station footprints
+              if (wf.isOcean && ctx.localRiverRuns.length > 0 && ctx.isInRiver(px, py, 14)) continue;
+              if (onStationFootprint(ctx.station, px, py, scSize * 0.65)) continue;
+              if (occupancy.overlaps(px, py, scSize * 0.45, 2)) continue;
+              if (!clearOfStreets(item.kind, sc, px, py, b.ang)) continue;
+              // Verify berth actually sits on the water's edge (waterward side near water, landward side dry)
+              if (!ctx.isDry(px - b.nx * 6, py - b.ny * 6, 0)) continue;
+              if (!ctx.isInWater(px + b.nx * 18, py + b.ny * 18, 0)) continue;
+              pos = [px, py];
+              angle = b.ang;
+              item.scale = sc;
+              found = true;
+              break;
+            }
+            if (found) break;
+          }
+        }
+      } else if (ctx.shorelinePoints.length > 0) {
+        const sp = ctx.shorelinePoints[i % ctx.shorelinePoints.length]!;
+        const wx = Math.cos(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
+        const wy = Math.sin(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
+        const candAng = Math.atan2(-wx, wy);
+        if (clearOfStreets(item.kind, item.scale, sp[0], sp[1], candAng)) {
+          pos = sp;
+          angle = candAng;
+        }
       }
-      // No clear berth along the quays: placed as any other landmark (below).
-      if (!clear) pos = null;
-    } else if ((item.kind === 'harbor' || item.kind === 'naval-yard') && ctx.shorelinePoints.length > 0) {
-      const sp = ctx.shorelinePoints[i % ctx.shorelinePoints.length]!;
-      const wx = Math.cos(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
-      const wy = Math.sin(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
-      pos = sp;
-      angle = Math.atan2(-wx, wy);
+      // Never place a harbor quay or naval yard inland away from water.
+      if (!pos) continue;
     } else if (
       item.kind === 'plaza' &&
       !ctx.isInRiver(wardPart.plazaCenter[0], wardPart.plazaCenter[1], 4)
@@ -892,7 +984,7 @@ export function placeCityLandmarks(
     }
 
     const localizedLabel = resolveInstitutionLabel(item.kind, style, item.scale);
-    const minZoom = item.scale === 'monumental' || item.scale === 'major' ? 10 : 11;
+    const minZoom = 10;
 
     landmarks.push({
       id: lmSeq++,

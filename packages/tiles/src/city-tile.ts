@@ -847,7 +847,7 @@ export function compileCityTileLayers(
         buildingRoleCode(b.kind),
         b.minZoom * 10 + (b.roofTone & 3),
       );
-      if (emittedBuilding && coord.z >= 11) {
+      if (emittedBuilding && coord.z >= 10) {
         const strictlyInside =
           bx0 >= qStrictMinX && bx1 <= qStrictMaxX && by0 >= qStrictMinY && by1 <= qStrictMaxY;
         pushClosedOutline(
@@ -925,7 +925,7 @@ export function compileCityTileLayers(
           lm.minZoom * 10 + (part.roofTone & 3),
         );
 
-        if (emittedPart && coord.z >= 11) {
+        if (emittedPart && coord.z >= 10) {
           pushClosedOutline(
             fid,
             projOuter,
@@ -1330,16 +1330,15 @@ interface StationThroat {
  */
 export const STATION_TRACK_SPACING_M = 3.4;
 /** Narrowest a station track is drawn on screen, px (renderer city-shaders.ts lineKind 7). */
-export const STATION_TRACK_MIN_PX = 2;
+export const STATION_TRACK_MIN_PX = 1;
 /**
- * The station's own tracks replace the running line through it once neighbouring tracks lie this far
- * apart on screen (twice the narrowest track: a track, then a track's width of ground, then the
- * next); below that they would merge into one band, so the running line is drawn through the station
- * instead. The renderer fades from 3/4 of this to all of it.
+ * The station's own tracks replace the running line through it as soon as the town approaches
+ * street view (3.4 m reaches 0.125 px, z ~11 at 40°N on an Earth-sized world), with no zoom
+ * fade-in: the station's tracks and platforms are already solid as you zoom in like a real map.
  */
-export const STATION_TRACKS_APART_PX = 2 * STATION_TRACK_MIN_PX;
-/** Where the renderer starts the fade, as a fraction of STATION_TRACKS_APART_PX. */
-export const STATION_TRACKS_FADE_FROM = 0.75;
+export const STATION_TRACKS_APART_PX = 0.125;
+/** No fade band: crisp handoff at STATION_TRACKS_APART_PX. */
+export const STATION_TRACKS_FADE_FROM = 1;
 /** scalarB of a running-line piece between a station's throat ends, faded out by the renderer. */
 export const STATION_THROUGH_SCALAR_B = -1;
 /** City line kind of a platform's edge (renderer city-shaders.ts; not one of core's CITY_LINE_KIND). */
@@ -1534,7 +1533,7 @@ function throatBetween(
   if (!drawnOnTracks || z + 1 <= stationTracksMinZoom(geom)) return 'keep';
   const apart = stationTracksApartZoom(latDeg, radiusM);
   if (z >= apart && z >= stationTracksMinZoom(geom)) return 'cut';
-  return z + 1 > apart + Math.log2(STATION_TRACKS_FADE_FROM) ? 'fade' : 'keep';
+  return 'keep';
 }
 
 /**
@@ -1907,9 +1906,20 @@ export function compileCityAdjustedMacroLines(
         return [originX + (mx + (x - mx) * k) * scale, originY - (my + (y - my) * k) * scale];
       });
     }
+    const servicePaths = source === 'rail-services' && throat ? stationServicePaths(geom!) : null;
+    let serviceReach = 0;
+    if (servicePaths) {
+      for (const path of servicePaths) {
+        for (const p of path.pts) {
+          const r = Math.hypot(p[0], p[1]) * scale;
+          if (r > serviceReach) serviceReach = r;
+        }
+      }
+    }
     const maxInfluence = Math.max(
       roadHandOffR,
       deflectR,
+      serviceReach,
       throat ? Math.hypot(throat.cx - originX, throat.cy - originY) + Math.max(throat.bellR, Math.hypot(throat.sx, throat.sy) + throat.reach) : 0,
     );
 
@@ -1923,7 +1933,6 @@ export function compileCityAdjustedMacroLines(
       continue;
     }
 
-    const servicePaths = source === 'rail-services' && throat ? stationServicePaths(geom!) : null;
     const stationPathsShown = throat !== null && throat.between !== 'keep';
     const entry: ActiveCityHub = {
       settlementId: s.id,

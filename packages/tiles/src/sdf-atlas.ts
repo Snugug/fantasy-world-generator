@@ -30,6 +30,8 @@ export interface SdfGlyphAtlas {
   alphaTexels: Uint8Array;
   glyphs: Record<string, GlyphMetrics>;
   baseFontSize: number;
+  /** Padding around each glyph's ink box in atlas pixels (TinySDF `buffer`). */
+  buffer?: number;
 }
 
 const DEFAULT_CHARSET =
@@ -156,13 +158,16 @@ function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
 
 export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
   let tinySdf: TinySDF | null = null;
+  const atlasFontSize = 48;
+  const atlasBuffer = 12;
   if (typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined') {
     try {
       const candidate = new TinySDF({
-        fontSize: 36,
-        fontFamily: 'Georgia, serif',
-        buffer: 4,
-        radius: 10,
+        fontSize: atlasFontSize,
+        fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+        fontWeight: '600',
+        buffer: atlasBuffer,
+        radius: 12,
         cutoff: 0.25,
       });
       const probe = candidate.draw('M');
@@ -229,5 +234,12 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
     };
   }
 
-  return { width, height, alphaTexels, glyphs, baseFontSize: tinySdf ? 36 : 24 };
+  return {
+    width,
+    height,
+    alphaTexels,
+    glyphs,
+    baseFontSize: tinySdf ? atlasFontSize : 24,
+    buffer: tinySdf ? atlasBuffer : 3,
+  };
 }
