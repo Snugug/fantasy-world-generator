@@ -22,11 +22,11 @@ function bus() {
   };
 }
 
-function tab(id: string, channel: BroadcastChannelLike) {
+function tab(id: string, channel: BroadcastChannelLike, visibility = 'visible') {
   const docL: Record<string, () => void> = {};
   const winL: Record<string, () => void> = {};
   const doc = {
-    visibilityState: 'visible',
+    visibilityState: visibility,
     addEventListener: (t: string, f: () => void) => void (docL[t] = f),
   };
   const win = { addEventListener: (t: string, f: () => void) => void (winL[t] = f) };
@@ -97,6 +97,8 @@ describe('createSessionOwner', () => {
     const open = bus();
     const a = tab('a', open());
     a.owner.claim();
+    const b = tab('b', open());
+    b.owner.claim();
     a.registry.writeAll.mockClear();
     a.doc.visibilityState = 'hidden';
     a.visible();
@@ -106,7 +108,31 @@ describe('createSessionOwner', () => {
     expect(a.registry.writeAll).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores unrelated messages and its own id; dispose stops reacting', () => {
+  it('a tab started in the background does not claim until it is shown', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.claim();
+    const b = tab('b', open(), 'hidden');
+    b.owner.start();
+    expect(b.registry.writeAll).not.toHaveBeenCalled();
+    expect(a.writable).toBe(true);
+    b.doc.visibilityState = 'visible';
+    b.visible();
+    expect(b.writable).toBe(true);
+    expect(a.writable).toBe(false);
+  });
+
+  it('repeated focus while already owner does not rewrite', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.start();
+    a.focus();
+    a.visible();
+    a.focus();
+    expect(a.registry.writeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores unrelated messages and its own id', () => {
     const open = bus();
     const a = tab('a', open());
     a.owner.claim();
@@ -115,8 +141,24 @@ describe('createSessionOwner', () => {
     expect(a.writable).toBe(true);
     other.postMessage({ type: 'claim', tabId: 'a' });
     expect(a.writable).toBe(true);
+  });
+
+  it('dispose stops reacting to other tabs and to focus', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.claim();
+    const other = open();
     a.owner.dispose();
     other.postMessage({ type: 'claim', tabId: 'z' });
     expect(a.writable).toBe(true);
+    const b = tab('b', open());
+    b.owner.claim();
+    const c = tab('c', open());
+    c.owner.claim();
+    b.owner.dispose();
+    b.registry.writeAll.mockClear();
+    c.owner.claim();
+    b.focus();
+    expect(b.registry.writeAll).not.toHaveBeenCalled();
   });
 });

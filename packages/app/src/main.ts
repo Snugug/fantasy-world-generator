@@ -16,7 +16,7 @@ function claimSession(): void {
     tabId: crypto.randomUUID(),
     doc: document,
     win: window,
-  }).claim();
+  }).start();
 }
 
 async function boot(): Promise<void> {

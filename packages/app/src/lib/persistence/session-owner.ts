@@ -2,6 +2,8 @@ import type { SliceRegistry } from './registry';
 import type { BroadcastChannelLike, SessionMessage } from './session-channel';
 
 export interface SessionOwner {
+  /** Claim now unless the tab is hidden; a background tab claims when first shown. */
+  start(): void;
   claim(): void;
   dispose(): void;
   readonly owner: boolean;
@@ -24,7 +26,7 @@ export function createSessionOwner(opts: {
   let disposed = false;
 
   const claim = () => {
-    if (disposed) return;
+    if (disposed || owner) return;
     owner = true;
     registry.setWritable(true);
     channel.postMessage({ type: 'claim', tabId });
@@ -44,6 +46,9 @@ export function createSessionOwner(opts: {
   });
 
   return {
+    start() {
+      if (doc.visibilityState === 'visible') claim();
+    },
     claim,
     dispose() {
       disposed = true;
