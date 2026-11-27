@@ -137,6 +137,7 @@
       feature?.kind === 'landmark' ? feature.institutionId : (hit.landmark?.institutionId ?? null);
     return resolveStreetBuildingReligion(hit.settlement, store.summary?.religions ?? [], {
       institutionId,
+      landmarkKind: hit.landmark?.kind ?? null,
       buildingKind: !institutionId ? (hit.building?.kind ?? null) : null,
       wardId: hit.building?.wardId ?? hit.ward?.id ?? null,
     });
@@ -412,30 +413,58 @@
         {/if}
       </div>
     {/if}
+    {@const holyStatus = hit.settlement ? holyStatusFor(hit.settlement) : null}
+    {@const streetHolyStatus =
+      streetReligion?.religion && holyStatus && streetReligion.religion.id === holyStatus.religion.id
+        ? holyStatus
+        : null}
     {#if hit.settlement && (subject.ward || subject.landUse || streetReligion)}
       {@const townId = hit.settlement.id}
-      <div class="fact-row" data-testid="inspector-street-focus">
+      <div class="street-focus-block" data-testid="inspector-street-focus">
         {#if streetReligion}
-          <abbr class="metric-chip" title="Religion" data-testid="inspector-building-religion">
-            <span class="material-symbols-outlined" aria-hidden="true">flare</span>
+          <div class="street-religion-row" data-testid="inspector-building-religion">
+            <span class="material-symbols-outlined realm-row-icon" title="Religion" aria-hidden="true">flare</span>
             {#if streetReligion.religion}
               <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
             {/if}
-            <span><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
-          </abbr>
+            <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
+          </div>
+          {#if streetHolyStatus}
+            {@const supreme = streetHolyStatus.religion.deities[0]}
+            {@const litLang = liturgicalLanguageFor(streetHolyStatus.religion)}
+            {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
+            <div class="holy-callout street-holy-callout" data-testid="inspector-holy-site">
+              <div class="holy-copy">
+                <span class="holy-role">{streetHolyStatus.role}</span>
+                {#if supreme}
+                  <span class="holy-figure">{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</span>
+                {/if}
+                {#if streetHolyStatus.religion.tenets.length > 0}
+                  <span class="holy-tenets">{streetHolyStatus.religion.tenets.join(' · ')}</span>
+                {/if}
+                {#if litLang && litLang.id !== topSpoken?.language.id}
+                  <span class="holy-liturgical" data-testid="inspector-liturgical-language">Liturgical: {litLang.name}</span>
+                {/if}
+              </div>
+            </div>
+          {/if}
         {/if}
-        {#if subject.ward}
-          {@const ward = subject.ward}
-          <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
-            <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
-            <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
-          </button>
-        {/if}
-        {#if subject.landUse}
-          <abbr class="metric-chip" title="Land use">
-            <span class="material-symbols-outlined" aria-hidden="true">category</span>
-            <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
-          </abbr>
+        {#if subject.ward || subject.landUse}
+          <div class="fact-row">
+            {#if subject.ward}
+              {@const ward = subject.ward}
+              <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
+                <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
+                <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
+              </button>
+            {/if}
+            {#if subject.landUse}
+              <abbr class="metric-chip" title="Land use">
+                <span class="material-symbols-outlined" aria-hidden="true">category</span>
+                <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
+              </abbr>
+            {/if}
+          </div>
         {/if}
       </div>
     {/if}
@@ -457,7 +486,6 @@
       {@const faiths = sortedSettlementFaiths(s)}
       {@const spokenLanguages = sortedSettlementLanguages(s)}
       {@const allLanguages = store.summary?.languages ?? []}
-      {@const holyStatus = holyStatusFor(s)}
       <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
         {#if subject.kind !== 'settlement'}
           <div class="settlement-header">
@@ -528,7 +556,7 @@
               <span class="material-symbols-outlined" aria-hidden="true">flare</span>
               <span>Religions</span>
             </h3>
-            {#if holyStatus}
+            {#if holyStatus && !streetHolyStatus}
               {@const supreme = holyStatus.religion.deities[0]}
               {@const litLang = liturgicalLanguageFor(holyStatus.religion)}
               <div class="holy-callout" data-testid="inspector-holy-site">
@@ -1297,7 +1325,8 @@
   }
 
   .realm-faith-row,
-  .realm-language-row {
+  .realm-language-row,
+  .street-religion-row {
     display: flex;
     align-items: center;
     gap: 0.25rem;
@@ -1305,6 +1334,18 @@
     padding-bottom: 0.25rem;
     font-size: 0.75rem;
     min-width: 0;
+  }
+
+  .street-focus-block {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .street-holy-callout {
+    padding: 0.5rem;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.25rem;
   }
 
   .realm-row-icon {

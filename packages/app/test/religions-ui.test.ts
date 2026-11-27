@@ -194,5 +194,14 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
         wardId: 'w-sacred',
       }),
     ).toBeNull();
+
+    // Style-signature religious landmark without an authoritative institution entry still resolves religion
+    const sigMonastery = resolveStreetBuildingReligion(settlement, sampleReligions, {
+      institutionId: 'sig-1',
+      landmarkKind: 'monastery',
+      wardId: 'w-harbor',
+    });
+    expect(sigMonastery?.label).toBe('Vael (Court of Vael)');
+    expect(sigMonastery?.religion?.id).toBe(2);
   });
 });
