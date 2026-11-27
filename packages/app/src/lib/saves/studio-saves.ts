@@ -1,0 +1,71 @@
+/**
+ * The studio's save decisions, kept pure (no OPFS, no worker, no Svelte) so they are tested
+ * directly: whether the world shown differs from its save, the settings a loaded save is shown
+ * with, and a save store usable before the generator fingerprint is known.
+ */
+import { builtSettingsOf, recipeCacheKey } from '../persistence/recipe';
+import type { WorldRecipe } from '../persistence/slices/world-recipe';
+import type { WorldSettings } from '../persistence/slices/world-settings';
+import type { SaveStore } from './opfs-store';
+
+/**
+ * True unless the world shown is exactly the one its save describes: the same recipe (base and
+ * edits in order) built by the same generator. With no save, or no recipe to save, it is unsaved.
+ */
+export function hasUnsavedChanges(
+  current: { recipe: WorldRecipe | null; fingerprint: string },
+  saved: { recipe: WorldRecipe; fingerprint: string } | null,
+): boolean {
+  if (!saved || !current.recipe) return true;
+  return (
+    current.fingerprint !== saved.fingerprint ||
+    recipeCacheKey(current.recipe) !== recipeCacheKey(saved.recipe)
+  );
+}
+
+/** The settings a loaded save's world was built with: its base after its edits, in order. */
+export function settingsForLoad(recipe: WorldRecipe): WorldSettings {
+  const settings = builtSettingsOf(recipe);
+  if (!settings) throw new Error('This world file is damaged: its world recipe is invalid.');
+  return settings;
+}
+
+/**
+ * A save store whose calls wait for `store` (made once the generator fingerprint is known), so
+ * the studio has one from the start. `available` is known up front: it only depends on OPFS.
+ */
+export function deferredSaveStore(available: boolean, store: Promise<SaveStore>): SaveStore {
+  return {
+    available,
+    list: async () => (await store).list(),
+    read: async (id) => (await store).read(id),
+    create: async (text) => (await store).create(text),
+    overwrite: async (id, text) => (await store).overwrite(id, text),
+    rename: async (id, name) => (await store).rename(id, name),
+    remove: async (id) => (await store).remove(id),
+    onChange(fn) {
+      let off: (() => void) | null = null;
+      let unsubscribed = false;
+      void store.then((s) => {
+        if (!unsubscribed) off = s.onChange(fn);
+      });
+      return () => {
+        unsubscribed = true;
+        off?.();
+      };
+    },
+  };
+}
+
+/** Hands `text` to the browser as a file download named `fileName`, byte for byte. */
+export function downloadText(text: string, fileName: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  // Revoked after the click has been handled, so the download has started.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}

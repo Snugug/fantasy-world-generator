@@ -60,6 +60,19 @@ export function retryPlan(
 }
 
 /**
+ * A world-changing request made while the world shown is unfinished, sent once it is finished:
+ * a pipeline request, or loading a save.
+ */
+export type HeldRequest =
+  | { kind: 'pipeline'; req: PipelineRequestBody; record: boolean }
+  | { kind: 'load'; id: string };
+
+/** The held slot after `incoming` is held: there is one slot, and the latest request wins. */
+export function nextHeld(_held: HeldRequest | null, incoming: HeldRequest): HeldRequest {
+  return incoming;
+}
+
+/**
  * The overlay after a worker crash: the running run fails, and a crash while idle starts a failed
  * run (`idle`) so the overlay's Retry is offered either way.
  */
