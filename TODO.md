@@ -15,7 +15,7 @@
 ## In Progress (Active Worktrees)
 
 - [ ] **`[IN PROGRESS — feat/tectonic-continents]` Audit every landmass template (owner 2026-11-24)** — "Continents" tended to make one connected landmass instead of separate continents; audit all generation templates so each matches its name (tectonic continents & geological overlays in progress on `.worktrees/tectonic-continents`).
-- [ ] **`[IN PROGRESS — worktree-world-saves]` World saves (OPFS save/load picker), Atlas footer Regenerate + New world, and Session Persistence & App Hardening** — `.claude/worktrees/world-saves` plus per-track agent worktrees. Also fixes "place names drift within one session" (may touch generator naming files).
+- [ ] **`[IN PROGRESS — worktree-world-saves]` World saves (OPFS save/load picker), Atlas footer Regenerate + New world, and Session Persistence & App Hardening** — `.claude/worktrees/world-saves` plus per-track agent worktrees. Final-review fixes in progress; the deterministic-settings follow-up (below) waits on one owner answer.
 - [ ] **`[IN PROGRESS — fix/road-rail-zoom]` City street, road & rail zoom polish** — Active edits to city streets/buildings/landmarks/shaders on `.worktrees/fix-road-rail-zoom`.
 
 ---
@@ -28,7 +28,7 @@
   - [x] Stop-short ends: the planner's drawn check now flags ends within 40° (`drawnStopShortConeDeg`, as the test) so they get the run-on second try (archipelago Ropereyatkal, rescale Styub→Vyshl fixed); the test no longer counts a station across the sea as ahead (pangea Petalysapli, a port facing Zellenaia over 98% water). Run-ons are recorded in the plan report (`runOns`).
   - [x] Mediterranean Kergui–Takambor (owner 2026-11-27, passenger trains: "a gentler turn left and terminating at Takeo"): `squareEnds` ran the Dvarbhashti home line on past Takeo to Kergui (the 2026-11-22 run-on-to-a-line's-end rule). The run-on now applies only where trains coming in on that track cannot carry on through the station; at Takeo they carry on to the main line. Line is Dvarbhashti–Takambor–Takeo. Freight: Kergui's goods are its bulk line to Takeo along the coast; a chord for Takambor-side goods to Kergui only if that flow is regular (research 2026-11-27: Röll 1912 Verbindungsbahnen/Gleisdreieck; Droege 1912; Wellington 1887; Hayhill curve goods 1866 before passengers 1870; Japanese deltas lifted when freight ended). Not built.
   - [ ] Village layout over its 3 ms design budget (now a `pnpm bench` report, not a test): ~3.2–6 ms warmed up on this machine (load from other sessions swings it 2x). The bench village (Chaid, a capital with rail, scaled to 900 people) sites a station: ~1.7 ms of site context, station laid out up to 3 times (`layoutAt`, ~0.65–0.95 ms). Box checks in `street-networks.ts` and `site-context.ts` took it from ~6.8 ms.
-  - [ ] **Owner ruling needed — same settings, two worlds (found 2026-11-27, was "place names drift within one session"):** not worker history (generation in one process is independent of earlier worlds; module caches checked). "Seed 2026 at 3200 km, then rescale to 6000 km" (the test world: Leim, Erburt) and "generate seed 2026 at 6000 km" (Nectalinnia, Hederna) are different worlds: rescale keeps climate and cultures and redoes settlements. Regenerate posts a full generate when the width changes along with another setting (`pendingRequestFor`, `recipe.ts`). Saves are unaffected (the recipe records which path was taken). Options: (a) accept, maybe show that a world was rescaled; (b) always generate at a fixed base width and apply width as a rescale (changes output for every non-default width: recipe bump, golden worlds change); (c) make rescale rebuild climate and cultures.
+  - [ ] **Same settings, two worlds — owner ruled 2026-11-27: identical settings must give an identical world** (only user overrides such as edited cultures or countries may differ). Cause: "seed 2026 at 3200 km, then rescale to 6000 km" and "generate seed 2026 at 6000 km" take different routes and give different worlds (not worker history; `packages/generator/test/generation-independent-of-history.test.ts` guards that). Proposed fix: one canonical route — base world at 3200 km / temperate / no rotation, then always rescale(width) → recomputeClimate(band, offset) → rotate(turns), each stage cached in the worker; recipe becomes settings-only (recipe version bump; calibration worlds at non-default widths/climates change). Open owner question: does a climate change re-place settlements, or keep them (today)? Planned on `worktree-world-saves` after the saves work.
   - [x] Tirilmar–Goslar joined (owner 2026-11-27: pass a village without calling only where there is no other way through; no sharper station turns; no reversing mid-line; bridges stay at 3 km; no precedent for swinging round in open country to enter a town from the far side). The last try at joining bordering capitals may pass villages (never a seat, a town of 5,000+, or a station), held as the second try's join is (crowding-exempt, checked on the drawn network). rescale: Breipzig–Erburt–Augsburt–Aachensc–Konsburt–Leig passing Magderfurg. Recorded in `villagesPassed`/`relaxedJoins`; the adjacency and crowding tests read them.
   - [ ] Seat lines dropped by the drawn checks: now logged in the plan report (`barredLines`). In mediterranean at 5 km bridges (not adopted), Dvarbhashti–Takambor–Takeo and Cantunhaquir–Ucan–Balak were dropped when the replans ran out (far round: Kergui~Takambor, Xunhak-Ha~Ucan); long late lines are blamed for faults all over the network (taking them away splits it). Proposed: out of rounds, a seat keeps its only line and the fault is reported. New replan round: a seat's late line with a stretch on no faster trade journey is barred from the station beyond it (rescale Vyshl–Brestrov–Puts after the Styub→Vyshl run-on).
   - [x] Clock tests replaced by a report (owner 2026-11-27: flaky timing tests are not useful tests): the four design time budgets (village 3 ms / metropolis 15 ms, religions 30 ms, zoom-16 city tile 12 ms, hit test 1 ms) are `*.bench.ts` files run by `pnpm bench`, which reports and never fails. Helpers moved to `test/helpers/city-test-states.ts`, `religion-worlds.ts` (generator) and `city-fixture.ts` (tiles).
@@ -70,17 +70,6 @@
   - [ ] Junction bends & sharp turns (> 60° within 3 km: 33 across six worlds, 8 on owner world including `Monks – Wintella` 117°, `Tanost – Fornorienel` 92°, `Okintelle – Pakanaskia` 61° where the junction cell starts 7 km out, `Kremenezhere` cricks, `Alinda – Tire` 64°).
   - [ ] Idle junction chords flagged by fastest-journey test: owner world `Changzi – Abilley`, archipelago `Acaia – Ornaia` (1.40× straight V round Balsaplia).
   - [ ] Remaining 150 km detours on owner world (`Tanascaid ~ Thal`, `Kasi ~ Toqua`, `Derdahlingk ~ Yara`) are network shapes rather than drawing faults.
-
----
-
-## Session Persistence & App Hardening (`@fantasy-maps/app`)
-
-- [ ] Hydrate timeout (300 ms): a slow IndexedDB open starts with defaults and can overwrite the saved session.
-- [ ] Retrying a failed replay edit regenerates from settings instead of the edited world.
-- [ ] Multi-tab: two tabs overwrite each other's slices (no `BroadcastChannel`/locking).
-- [ ] Unit tests for the store ignoring stale worker replies.
-- [ ] `WorkerHost` edge cases: messages from a crashed worker are applied until replaced; a throwing `Worker` constructor leaves the host inconsistent; a crash while idle shows no Retry.
-- [ ] Add `svelte-check` (no type checking of `.svelte` files today).
 
 ---
 
@@ -169,7 +158,7 @@ flowchart TD
 
 ### Sub-project 4: Compact Binary Persistence & Browser Storage *(Can run in **`[PARALLEL]`** with Sub-project 3)*
 - [ ] **`[PARALLEL — SP4, Track A]` Columnar Binary Codec (`@fantasy-maps/core`)** — Compact binary serializer/deserializer (~300 KB editor saves with seeds/pins; ~1.5 MB fully baked snapshots).
-- [ ] **`[PARALLEL — SP4, Track B]` Workspace Persistence (`@fantasy-maps/app`)** — Multi-project library, file import/export, and world saves stored in **OPFS** (like files on disk, with pointers/index in IndexedDB) plus save/load UI/UX.
+- [ ] **`[PARALLEL — SP4, Track B]` Workspace Persistence (`@fantasy-maps/app`)** — Multi-project library, file import/export, and world saves stored in **OPFS** (like files on disk, with pointers/index in IndexedDB) plus save/load UI/UX. *(World saves in OPFS — one JSON file per world, the same bytes download/upload — and the save/load picker are done on `worktree-world-saves`; still open: multi-project library.)*
 
 ### Sub-project 5: Play-Optimized Embed Viewer & Print Export *(Sequential after Sub-project 4 baked format)*
 - [ ] **`[PARALLEL — SP5, Track A]` Standalone Embed Bundle (`@fantasy-maps/embed`)** — Read-only ~40 KB gzipped WebGL2 viewer shipping zero generator or editor code.
