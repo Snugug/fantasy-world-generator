@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDefaultBackend,
   IdbBackend,
@@ -6,12 +6,12 @@ import {
   SliceRegistry,
   type PersistenceBackend,
   type StoredRecord,
-} from "../src/lib/persistence/index";
+} from '../src/lib/persistence/index';
 
 interface Prefs {
   n: number;
 }
-const def = { key: "prefs", version: 1, defaults: (): Prefs => ({ n: 0 }) };
+const def = { key: 'prefs', version: 1, defaults: (): Prefs => ({ n: 0 }) };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -24,13 +24,13 @@ afterEach(() => {
 // Session persistence design, section 5.1 and the anti-goals: saved state survives a reload;
 // writes are debounced; old records are migrated or dropped; storage that is missing, slow,
 // blocked or corrupt never breaks the app, it only falls back to defaults.
-describe("SliceRegistry", () => {
-  it("a slice holds its defaults until stored data is loaded", () => {
+describe('SliceRegistry', () => {
+  it('a slice holds its defaults until stored data is loaded', () => {
     const slice = new SliceRegistry(new MemoryBackend()).define(def);
     expect(slice.value).toEqual({ n: 0 });
   });
 
-  it("a value saved in one session is the value after a reload", async () => {
+  it('a value saved in one session is the value after a reload', async () => {
     const backend = new MemoryBackend();
     const a = new SliceRegistry(backend).define(def);
     a.set({ n: 7 });
@@ -41,9 +41,9 @@ describe("SliceRegistry", () => {
     expect(b.value).toEqual({ n: 7 });
   });
 
-  it("debounces writes: 5 sets within 250ms -> 1 backend write with last value", async () => {
+  it('debounces writes: 5 sets within 250ms -> 1 backend write with last value', async () => {
     const backend = new MemoryBackend();
-    const spy = vi.spyOn(backend, "write");
+    const spy = vi.spyOn(backend, 'write');
     const slice = new SliceRegistry(backend).define(def);
     for (let i = 1; i <= 5; i++) {
       slice.set({ n: i });
@@ -55,9 +55,9 @@ describe("SliceRegistry", () => {
     expect(spy.mock.calls[0][1].value).toEqual({ n: 5 });
   });
 
-  it("a record stored by an older version is converted by the slice migration", async () => {
+  it('a record stored by an older version is converted by the slice migration', async () => {
     const backend = new MemoryBackend();
-    backend.records.set("prefs", { version: 0, savedAt: 1, value: { old: 3 } });
+    backend.records.set('prefs', { version: 0, savedAt: 1, value: { old: 3 } });
     const reg = new SliceRegistry(backend);
     const slice = reg.define({
       ...def,
@@ -68,37 +68,33 @@ describe("SliceRegistry", () => {
     expect(slice.value).toEqual({ n: 3 });
   });
 
-  it("an older record the migration cannot convert is dropped, leaving the defaults", async () => {
+  it('an older record the migration cannot convert is dropped, leaving the defaults', async () => {
     const backend = new MemoryBackend();
-    backend.records.set("prefs", { version: 0, savedAt: 1, value: { old: 3 } });
+    backend.records.set('prefs', { version: 0, savedAt: 1, value: { old: 3 } });
     const reg = new SliceRegistry(backend);
     const slice = reg.define({ ...def, migrate: () => undefined });
     await reg.hydrate();
     expect(slice.value).toEqual({ n: 0 });
   });
 
-  it("a stored record that fails validation is dropped, leaving the defaults", async () => {
+  it('a stored record that fails validation is dropped, leaving the defaults', async () => {
     const backend = new MemoryBackend();
-    backend.records.set("prefs", {
-      version: 1,
-      savedAt: 1,
-      value: { n: "bad" },
-    });
+    backend.records.set('prefs', { version: 1, savedAt: 1, value: { n: 'bad' } });
     const reg = new SliceRegistry(backend);
     const slice = reg.define({
       ...def,
-      validate: (v: unknown): v is Prefs => typeof (v as Prefs)?.n === "number",
+      validate: (v: unknown): v is Prefs => typeof (v as Prefs)?.n === 'number',
     });
     await reg.hydrate();
     expect(slice.value).toEqual({ n: 0 });
   });
 
-  it("when storage fails on every call the app keeps working in memory and warns once", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it('when storage fails on every call the app keeps working in memory and warns once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failing: PersistenceBackend = {
-      readAll: () => Promise.reject(new Error("nope")),
-      write: () => Promise.reject(new Error("nope")),
-      remove: () => Promise.reject(new Error("nope")),
+      readAll: () => Promise.reject(new Error('nope')),
+      write: () => Promise.reject(new Error('nope')),
+      remove: () => Promise.reject(new Error('nope')),
     };
     const reg = new SliceRegistry(failing);
     const slice = reg.define(def);
@@ -109,7 +105,7 @@ describe("SliceRegistry", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  describe("hydrate with a controllable read", () => {
+  describe('hydrate with a controllable read', () => {
     function setup() {
       let resolve!: (m: Map<string, StoredRecord>) => void;
       let reject!: (e: unknown) => void;
@@ -130,10 +126,10 @@ describe("SliceRegistry", () => {
       };
     }
     const stored = new Map<string, StoredRecord>([
-      ["prefs", { version: 1, savedAt: 1, value: { n: 1 } }],
+      ['prefs', { version: 1, savedAt: 1, value: { n: 1 } }],
     ]);
 
-    it("hydrate waits for a slow read and applies it", async () => {
+    it('hydrate waits for a slow read and applies it', async () => {
       const { reg, slice, resolve } = setup();
       const done = reg.hydrate();
       await vi.advanceTimersByTimeAsync(5000);
@@ -142,11 +138,11 @@ describe("SliceRegistry", () => {
       expect(slice.value).toEqual({ n: 1 });
     });
 
-    it("a failed read leaves the registry read-only", async () => {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
+    it('a failed read leaves the registry read-only', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       const { backend, reg, slice, reject } = setup();
       const done = reg.hydrate();
-      reject(new Error("nope"));
+      reject(new Error('nope'));
       expect(await done).toMatchObject({ ok: false });
       expect(reg.writable).toBe(false);
       slice.set({ n: 3 });
@@ -154,10 +150,10 @@ describe("SliceRegistry", () => {
       expect(backend.records.size).toBe(0);
       reg.setWritable(true);
       await slice.flush();
-      expect(backend.records.get("prefs")?.value).toEqual({ n: 3 });
+      expect(backend.records.get('prefs')?.value).toEqual({ n: 3 });
     });
 
-    it("abandonHydrate ignores a late read and lets writes through", async () => {
+    it('abandonHydrate ignores a late read and lets writes through', async () => {
       const { backend, reg, slice, resolve } = setup();
       const done = reg.hydrate();
       reg.abandonHydrate();
@@ -167,27 +163,27 @@ describe("SliceRegistry", () => {
       expect(slice.value).toEqual({ n: 0 });
       slice.set({ n: 9 });
       await slice.flush();
-      expect(backend.records.get("prefs")?.value).toEqual({ n: 9 });
+      expect(backend.records.get('prefs')?.value).toEqual({ n: 9 });
     });
 
-    it("writeAll writes untouched slices too", async () => {
+    it('writeAll writes untouched slices too', async () => {
       const backend = new MemoryBackend();
       const reg = new SliceRegistry(backend);
       reg.define(def);
-      reg.define({ ...def, key: "other" });
+      reg.define({ ...def, key: 'other' });
       await reg.hydrate();
       await reg.writeAll();
-      expect([...backend.records.keys()].sort()).toEqual(["other", "prefs"]);
+      expect([...backend.records.keys()].sort()).toEqual(['other', 'prefs']);
     });
   });
 
-  it("two slices may not share a key", () => {
+  it('two slices may not share a key', () => {
     const reg = new SliceRegistry(new MemoryBackend());
     reg.define(def);
     expect(() => reg.define(def)).toThrow();
   });
 
-  it("a subscriber hears each change until it unsubscribes", () => {
+  it('a subscriber hears each change until it unsubscribes', () => {
     const slice = new SliceRegistry(new MemoryBackend()).define(def);
     const fn = vi.fn();
     const off = slice.subscribe(fn);
@@ -198,7 +194,7 @@ describe("SliceRegistry", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  it("update edits a copy, so the previous value object is untouched; reset restores the defaults", () => {
+  it('update edits a copy, so the previous value object is untouched; reset restores the defaults', () => {
     const slice = new SliceRegistry(new MemoryBackend()).define(def);
     const before = slice.value;
     slice.update((d) => {
@@ -210,19 +206,19 @@ describe("SliceRegistry", () => {
     expect(slice.value).toEqual({ n: 0 });
   });
 
-  it("a change made before stored data loads wins over the stored data and is what gets saved", async () => {
+  it('a change made before stored data loads wins over the stored data and is what gets saved', async () => {
     const backend = new MemoryBackend();
-    backend.records.set("prefs", { version: 1, savedAt: 1, value: { n: 1 } });
+    backend.records.set('prefs', { version: 1, savedAt: 1, value: { n: 1 } });
     const reg = new SliceRegistry(backend);
     const slice = reg.define(def);
     slice.set({ n: 5 });
     await reg.hydrate();
     expect(slice.value).toEqual({ n: 5 });
     await reg.flushAll();
-    expect(backend.records.get("prefs")?.value).toEqual({ n: 5 });
+    expect(backend.records.get('prefs')?.value).toEqual({ n: 5 });
   });
 
-  it("a flush during a write in progress finishes only after the newest value is written too", async () => {
+  it('a flush during a write in progress finishes only after the newest value is written too', async () => {
     let finish!: () => void;
     const writes: unknown[] = [];
     const backend: PersistenceBackend = {
@@ -254,17 +250,17 @@ describe("SliceRegistry", () => {
     expect(done).toBe(true);
   });
 
-  it("a throwing subscriber does not stop other slices hydrating", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it('a throwing subscriber does not stop other slices hydrating', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const backend = new MemoryBackend();
-    backend.records.set("a", { version: 1, savedAt: 1, value: { n: 1 } });
-    backend.records.set("b", { version: 1, savedAt: 1, value: { n: 2 } });
+    backend.records.set('a', { version: 1, savedAt: 1, value: { n: 1 } });
+    backend.records.set('b', { version: 1, savedAt: 1, value: { n: 2 } });
     const reg = new SliceRegistry(backend);
-    const a = reg.define({ ...def, key: "a" });
-    const b = reg.define({ ...def, key: "b" });
+    const a = reg.define({ ...def, key: 'a' });
+    const b = reg.define({ ...def, key: 'b' });
     a.subscribe(() => {
-      throw new Error("boom");
+      throw new Error('boom');
     });
     await reg.hydrate();
     expect(a.value).toEqual({ n: 1 });
@@ -273,34 +269,34 @@ describe("SliceRegistry", () => {
     expect(error).toHaveBeenCalled();
   });
 
-  it("a throwing subscriber on set does not stop the value being persisted", async () => {
+  it('a throwing subscriber on set does not stop the value being persisted', async () => {
     const backend = new MemoryBackend();
     const slice = new SliceRegistry(backend).define(def);
     slice.subscribe(() => {
-      throw new Error("boom");
+      throw new Error('boom');
     });
-    expect(() => slice.set({ n: 4 })).toThrow("boom");
+    expect(() => slice.set({ n: 4 })).toThrow('boom');
     await vi.advanceTimersByTimeAsync(250);
-    expect(backend.records.get("prefs")?.value).toEqual({ n: 4 });
+    expect(backend.records.get('prefs')?.value).toEqual({ n: 4 });
   });
 
-  it("warns once when a slice is defined after hydrate has run", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it('warns once when a slice is defined after hydrate has run', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reg = new SliceRegistry(new MemoryBackend());
     reg.define(def);
     await reg.hydrate();
     expect(warn).not.toHaveBeenCalled();
-    reg.define({ ...def, key: "late-a" });
-    reg.define({ ...def, key: "late-b" });
+    reg.define({ ...def, key: 'late-a' });
+    reg.define({ ...def, key: 'late-b' });
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain("[persistence]");
-    expect(warn.mock.calls[0].join(" ")).toContain("late-a");
+    expect(String(warn.mock.calls[0][0])).toContain('[persistence]');
+    expect(warn.mock.calls[0].join(' ')).toContain('late-a');
   });
 
-  it("flushAll issues the backend write synchronously when a debounced value is pending", () => {
+  it('flushAll issues the backend write synchronously when a debounced value is pending', () => {
     // pagehide handlers cannot await: the write must start inside the handler.
     const backend = new MemoryBackend();
-    const spy = vi.spyOn(backend, "write");
+    const spy = vi.spyOn(backend, 'write');
     const reg = new SliceRegistry(backend);
     const slice = reg.define(def);
     slice.set({ n: 3 });
@@ -317,20 +313,20 @@ function stubIndexedDb(): string[] {
   const db = {
     objectStoreNames: { contains: () => true },
     transaction: () => {
-      calls.push("transaction");
+      calls.push('transaction');
       const tx: Record<string, unknown> & { oncomplete?: () => void } = {
         objectStore: () => ({
-          get: () => (calls.push("get"), request(undefined)),
-          put: () => (calls.push("put"), request(undefined)),
-          delete: () => (calls.push("delete"), request(undefined)),
+          get: () => (calls.push('get'), request(undefined)),
+          put: () => (calls.push('put'), request(undefined)),
+          delete: () => (calls.push('delete'), request(undefined)),
         }),
-        commit: () => calls.push("commit"),
+        commit: () => calls.push('commit'),
       };
       queueMicrotask(() => tx.oncomplete?.());
       return tx;
     },
   };
-  vi.stubGlobal("indexedDB", {
+  vi.stubGlobal('indexedDB', {
     open: () => {
       const req: { result?: unknown; onsuccess?: () => void } = {};
       queueMicrotask(() => {
@@ -343,41 +339,41 @@ function stubIndexedDb(): string[] {
   return calls;
 }
 
-describe("IdbBackend", () => {
+describe('IdbBackend', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("issues and commits a write synchronously once the connection is open", async () => {
+  it('issues and commits a write synchronously once the connection is open', async () => {
     // A page unload aborts a transaction that has not committed, so a pagehide flush must
     // create, fill and commit its transaction before the handler returns.
     const calls = stubIndexedDb();
     const backend = new IdbBackend();
-    await backend.readAll(["prefs"]); // hydrate opens the connection at boot
+    await backend.readAll(['prefs']); // hydrate opens the connection at boot
     calls.length = 0;
-    void backend.write("prefs", { version: 1, savedAt: 1, value: { n: 1 } });
-    expect([...calls]).toEqual(["transaction", "put", "commit"]);
+    void backend.write('prefs', { version: 1, savedAt: 1, value: { n: 1 } });
+    expect([...calls]).toEqual(['transaction', 'put', 'commit']);
   });
 });
 
-describe("createDefaultBackend", () => {
+describe('createDefaultBackend', () => {
   afterEach(() => {
     delete (globalThis as { indexedDB?: unknown }).indexedDB;
   });
 
-  it("where the browser blocks IndexedDB the app keeps state in memory and warns once", async () => {
+  it('where the browser blocks IndexedDB the app keeps state in memory and warns once', async () => {
     // Storage-blocked and sandboxed contexts throw a SecurityError from the getter.
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    Object.defineProperty(globalThis, "indexedDB", {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.defineProperty(globalThis, 'indexedDB', {
       get() {
-        throw new Error("SecurityError");
+        throw new Error('SecurityError');
       },
       configurable: true,
     });
     const backend = createDefaultBackend();
     expect(backend).toBeInstanceOf(MemoryBackend);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain("[persistence]");
+    expect(String(warn.mock.calls[0][0])).toContain('[persistence]');
 
     const reg = new SliceRegistry(backend);
     const slice = reg.define(def);
@@ -388,8 +384,8 @@ describe("createDefaultBackend", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("where IndexedDB does not exist the app keeps state in memory without a warning", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it('where IndexedDB does not exist the app keeps state in memory without a warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(createDefaultBackend()).toBeInstanceOf(MemoryBackend);
     expect(warn).not.toHaveBeenCalled();
   });

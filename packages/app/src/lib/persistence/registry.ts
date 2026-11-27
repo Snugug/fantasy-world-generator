@@ -1,5 +1,5 @@
-import type { PersistenceBackend, StoredRecord } from "./backend";
-import { createDefaultBackend } from "./idb-backend";
+import type { PersistenceBackend, StoredRecord } from './backend';
+import { createDefaultBackend } from './idb-backend';
 
 export interface SliceDefinition<T> {
   key: string;
@@ -46,15 +46,11 @@ export class SliceRegistry {
   private warn(err: unknown): void {
     if (this.warned) return;
     this.warned = true;
-    console.warn(
-      "[persistence] storage unavailable, using defaults for this session",
-      err,
-    );
+    console.warn('[persistence] storage unavailable, using defaults for this session', err);
   }
 
   define<T>(def: SliceDefinition<T>): PersistedSlice<T> {
-    if (this.slices.has(def.key))
-      throw new Error(`Duplicate persisted slice key: ${def.key}`);
+    if (this.slices.has(def.key)) throw new Error(`Duplicate persisted slice key: ${def.key}`);
     if (this.hydrateStarted && !this.warnedLateDefine) {
       this.warnedLateDefine = true;
       console.warn(
@@ -83,11 +79,7 @@ export class SliceRegistry {
       dirty = false;
       const p = (async () => {
         try {
-          await this.backend.write(def.key, {
-            version: def.version,
-            savedAt: Date.now(),
-            value,
-          });
+          await this.backend.write(def.key, { version: def.version, savedAt: Date.now(), value });
         } catch (err) {
           this.warn(err);
         }
@@ -103,10 +95,7 @@ export class SliceRegistry {
       // Schedule the save before notifying, so a throwing subscriber cannot skip it.
       dirty = true;
       if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(
-        () => void flush(),
-        def.debounceMs ?? DEFAULT_DEBOUNCE_MS,
-      );
+      timer = setTimeout(() => void flush(), def.debounceMs ?? DEFAULT_DEBOUNCE_MS);
       notify();
     };
 
@@ -142,14 +131,10 @@ export class SliceRegistry {
         let next: T | undefined;
         try {
           if (record.version === def.version) {
-            next =
-              !def.validate || def.validate(record.value)
-                ? (record.value as T)
-                : undefined;
+            next = !def.validate || def.validate(record.value) ? (record.value as T) : undefined;
           } else {
             next = def.migrate?.(record.value, record.version);
-            if (next !== undefined && def.validate && !def.validate(next))
-              next = undefined;
+            if (next !== undefined && def.validate && !def.validate(next)) next = undefined;
           }
         } catch {
           next = undefined;
@@ -159,7 +144,7 @@ export class SliceRegistry {
         try {
           notify();
         } catch (err) {
-          console.error("[persistence] subscriber threw during hydrate", err);
+          console.error('[persistence] subscriber threw during hydrate', err);
         }
       },
       flush,
@@ -183,7 +168,7 @@ export class SliceRegistry {
           try {
             this.slices.get(key)?.apply(record);
           } catch (err) {
-            console.error("[persistence] failed to apply slice", key, err);
+            console.error('[persistence] failed to apply slice', key, err);
           }
         }
         return { ok: true };
@@ -234,5 +219,4 @@ export class SliceRegistry {
 }
 
 export const registry = new SliceRegistry(createDefaultBackend());
-export const defineSlice = <T>(def: SliceDefinition<T>): PersistedSlice<T> =>
-  registry.define(def);
+export const defineSlice = <T>(def: SliceDefinition<T>): PersistedSlice<T> => registry.define(def);
