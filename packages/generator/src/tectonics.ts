@@ -297,6 +297,15 @@ function sampleGrid(arr: Float32Array, g: WarpGrid, x: number, y: number): numbe
  * Generates emergent, Poisson-relaxed tectonic plates for all five Wilson-cycle regimes.
  * Never hardcodes Earth-clone blueprints or artificial circular ocean plates.
  */
+interface RiftAxis {
+  ox: number;
+  oy: number;
+  nx: number;
+  ny: number;
+  tx: number;
+  ty: number;
+}
+
 function buildRegimePlates(
   template: TectonicTemplateId,
   R: number,
@@ -307,11 +316,13 @@ function buildRegimePlates(
   flipX: boolean;
   flipY: boolean;
   divergentPairs: Set<number>;
+  riftAxis: RiftAxis | null;
 } {
   const usedNames = new Set<string>();
   const plates: InternalPlate[] = [];
   const hotspots: Hotspot[] = [];
   const divergentPairs = new Set<number>();
+  let riftAxis: RiftAxis | null = null;
 
   const flipX = rng.next() < 0.5;
   const flipY = rng.next() < 0.5;
@@ -417,6 +428,7 @@ function buildRegimePlates(
     const riftOx = rng.range(0.44, 0.56) * R;
     const riftOy = rng.range(0.44, 0.56);
     const globalShear = rng.range(-0.18, 0.18);
+    riftAxis = { ox: riftOx, oy: riftOy, nx: riftNx, ny: riftNy, tx: riftTx, ty: riftTy };
 
     // 3. Classify 2-3 chunky, well-spaced interior continental plates balanced across BOTH sides
     //    of the spreading axis so EVERY continent has broad interior room — NEVER pinched against
@@ -739,7 +751,7 @@ function buildRegimePlates(
     });
   }
 
-  return { plates, hotspots, flipX, flipY, divergentPairs };
+  return { plates, hotspots, flipX, flipY, divergentPairs, riftAxis };
 }
 
 function evalPlatePartition(
@@ -1002,8 +1014,111 @@ export function generateTectonicTopology(
   const detailNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:tectonics-detail'));
 
   const warp = buildWarpGrid(R, noise);
-  const { plates, hotspots, flipX, flipY, divergentPairs } = buildRegimePlates(tpl, R, rng);
+  const { plates, hotspots, flipX, flipY, divergentPairs, riftAxis } = buildRegimePlates(tpl, R, rng);
   const pairKey = (a: number, b: number) => (a < b ? a * 64 + b : b * 64 + a);
+
+  // Build continuous, edge-to-edge meandering S-curved fractal sea axes for `continents`:
+  //   1) The primary inter-hemisphere ocean-spreading axis (`riftAxis`), and
+  //   2) Any secondary sea axis separating two divergent continental plates on the SAME hemisphere
+  //      (running from the primary ocean all the way out to the outer sea — NEVER stopping at a
+  //      triple junction, so ZERO straight-edged rounded-end "eraser brush" bays can EVER form!).
+  interface FractalSeaChannel {
+    ox: number;
+    oy: number;
+    nx: number;
+    ny: number;
+    tx: number;
+    ty: number;
+    hemiGate: -1 | 0 | 1;
+    amp1: number;
+    amp2: number;
+    phase1: number;
+    phase2: number;
+    salt: number;
+    widthScale: number;
+  }
+  const seaChannels: FractalSeaChannel[] = [];
+  if (riftAxis) {
+    seaChannels.push({
+      ...riftAxis,
+      hemiGate: 0,
+      amp1: rng.range(0.035, 0.072) * (rng.next() < 0.5 ? 1 : -1),
+      amp2: rng.range(0.015, 0.038) * (rng.next() < 0.5 ? 1 : -1),
+      phase1: rng.range(0, Math.PI * 2),
+      phase2: rng.range(0, Math.PI * 2),
+      salt: 11.3,
+      widthScale: 0.62,
+    });
+    const contList = plates.filter((p) => p.crustKind === 'continental');
+    for (let i = 0; i < contList.length; i++) {
+      for (let j = i + 1; j < contList.length; j++) {
+        const a = contList[i]!;
+        const b = contList[j]!;
+        if (a.hemisphere === 0 || a.hemisphere !== b.hemisphere) continue;
+        if (!divergentPairs.has(pairKey(a.id, b.id))) continue;
+        const dx = b.cx - a.cx;
+        const dy = b.cy - a.cy;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = dx / len;
+        const ny = dy / len;
+        seaChannels.push({
+          ox: 0.5 * (a.cx + b.cx),
+          oy: 0.5 * (a.cy + b.cy),
+          nx,
+          ny,
+          tx: -ny,
+          ty: nx,
+          hemiGate: a.hemisphere,
+          amp1: rng.range(0.030, 0.062) * (rng.next() < 0.5 ? 1 : -1),
+          amp2: rng.range(0.015, 0.032) * (rng.next() < 0.5 ? 1 : -1),
+          phase1: rng.range(0, Math.PI * 2),
+          phase2: rng.range(0, Math.PI * 2),
+          salt: 27.1 + i * 7.3 + j * 4.1,
+          widthScale: 0.54,
+        });
+      }
+    }
+  }
+
+  const evalRiftOceanRatio = (x: number, y: number): number => {
+    if (seaChannels.length === 0) return 99;
+    let minRatio = 99;
+    const primary = seaChannels[0]!;
+    const primaryAcross = (x - primary.ox) * primary.nx + (y - primary.oy) * primary.ny;
+    for (let ci = 0; ci < seaChannels.length; ci++) {
+      const ch = seaChannels[ci]!;
+      // Gate secondary same-hemisphere sea channels smoothly to their own hemisphere so they
+      // open cleanly into the primary spreading ocean without slicing across the opposite continent!
+      if (ch.hemiGate !== 0) {
+        const hemiSigned = primaryAcross * ch.hemiGate;
+        if (hemiSigned < -0.05) continue;
+      }
+      const along = (x - ch.ox) * ch.tx + (y - ch.oy) * ch.ty;
+      const across = (x - ch.ox) * ch.nx + (y - ch.oy) * ch.ny;
+      const meander =
+        ch.amp1 * Math.sin(along * 2.9 + ch.phase1) +
+        ch.amp2 * Math.sin(along * 6.3 + ch.phase2) +
+        0.072 * noise.fbm(x * 2.3 + ch.salt, y * 2.3 - ch.salt * 0.6, 3) +
+        0.032 * detailNoise.fbm(x * 5.8 - ch.salt * 0.4, y * 5.8 + ch.salt * 0.8, 2);
+      const signed = across - meander;
+      const sideSeed = signed >= 0 ? ch.salt : -ch.salt * 1.43;
+      const bankNoise =
+        0.95 +
+        0.54 * noise.fbm(x * 3.0 + sideSeed, y * 3.0 - sideSeed * 0.7, 3) +
+        0.30 * detailNoise.fbm(x * 6.8 - sideSeed * 0.5, y * 6.8 + sideSeed * 0.9, 3);
+      const bankMod = clamp(bankNoise, 0.40, 1.56);
+      const mouthFlare = 1 + 0.34 * along * along;
+      const halfWidth = regime.riftClearance * ch.widthScale * mouthFlare * bankMod;
+      let r = Math.abs(signed) / Math.max(0.018, halfWidth);
+      if (ch.hemiGate !== 0) {
+        const hemiSigned = primaryAcross * ch.hemiGate;
+        const gateT = smoothstep(-0.05, 0.08, hemiSigned);
+        r = r / Math.max(0.08, gateT);
+      }
+      if (r < minRatio) minRatio = r;
+    }
+    return minRatio;
+  };
 
   const cellX = new Float32Array(n);
   const cellY = new Float32Array(n);
@@ -1096,14 +1211,15 @@ export function generateTectonicTopology(
       let intensity: number;
       let overridingPlateId: number | null = null;
 
-      // Clear ONLY along (1) the single primary inter-hemisphere ocean-spreading axis separating
-      // opposing drifting sides, and (2) direct divergent boundaries between continental plates —
-      // NEVER slicing random parallel trenches through continental shelves or peninsulas!
-      const isInterHemisphereRift =
-        plateU.hemisphere !== 0 &&
-        plateV.hemisphere !== 0 &&
-        plateU.hemisphere !== plateV.hemisphere;
-      const isPrimaryRiftPair = divergentPairs.has(pairKey(pU, pV)) || isInterHemisphereRift;
+      // On `continents`, NEVER seed `riftClearSeeds` from continental-vs-oceanic `isInterHemisphereRift`
+      // boundaries (which dead-end at triple junctions and stamp rounded-end "eraser brush" bays!).
+      // Inter-hemisphere ocean separation is handled by the continuous edge-to-edge fractal spreading
+      // ocean (`evalRiftOceanRatio`), while `riftClearSeeds` ONLY separates directly touching
+      // divergent continental plate pairs!
+      const isPrimaryRiftPair =
+        tpl === 'continents' || tpl === 'continent'
+          ? bothCont && divergentPairs.has(pairKey(pU, pV))
+          : divergentPairs.has(pairKey(pU, pV));
       if (isPrimaryRiftPair && vn < 0.25) {
         riftClearSeeds.push(u, v);
         riftClearInten.push(0.88, 0.88);
@@ -1293,24 +1409,39 @@ export function generateTectonicTopology(
         let stepPow = basePow;
         let damp = 1.0;
 
-        // Keep divergent continents separated by wide, deep blue ocean
+        // Keep divergent continents separated organically via continuous S-curved fractal sea
+        // channels (`evalRiftOceanRatio`) — ZERO Euclidean capsule walls, ZERO straight Voronoi cuts!
         if (riftBlockDist > 0) {
-          const dRift = riftClearField.dist[nb]!;
-          if (dRift < riftBlockDist) {
-            const tR = smoothstep(riftBlockDist * 0.25, riftBlockDist, dRift);
-            damp *= 0.28 + 0.72 * tR;
-            if (dRift < riftBlockDist * 0.48) damp *= 0.30;
+          if (tpl === 'continents' || tpl === 'continent') {
+            const oceanRatio = evalRiftOceanRatio(cellX[nb]!, cellY[nb]!);
+            if (oceanRatio < 1.30) {
+              damp *= 0.18 + 0.82 * smoothstep(0.32, 1.30, oceanRatio);
+            }
+            if (oceanRatio < 0.45) continue;
+          } else {
+            const dRift = riftClearField.dist[nb]!;
+            if (dRift < riftBlockDist) {
+              const tR = smoothstep(riftBlockDist * 0.25, riftBlockDist, dRift);
+              damp *= 0.28 + 0.72 * tR;
+              if (dRift < riftBlockDist * 0.48) damp *= 0.30;
+            }
           }
         }
 
         const nbPlateId = plateIdArr[nb]!;
         if (ownerPlateId > 0 && nbPlateId !== ownerPlateId) {
           if (divergentPairs.has(pairKey(ownerPlateId, nbPlateId))) {
-            // Hard tectonic rift wall against an opposite drifting continent
-            damp *= 0.22;
+            // On `continents`, let the meandering fractal sea channel shape the coast organically
+            // (no straight Voronoi wall!). On other regimes, gently damp across divergent pairs.
+            if (tpl !== 'continents' && tpl !== 'continent') {
+              damp *= 0.22;
+            }
           } else if (plates[nbPlateId - 1]!.crustKind === 'oceanic') {
-            // Gentle shelf taper off into neighboring oceanic crust -> natural varied shelves & coastal islands
-            stepPow = Math.min(basePow, shelfBlobPower);
+            // Natural shelf taper into neighboring oceanic crust
+            stepPow = Math.min(
+              basePow,
+              tpl === 'continents' || tpl === 'continent' ? Math.pow(0.86, hopScale) : shelfBlobPower,
+            );
           }
         }
 
@@ -1579,27 +1710,28 @@ export function generateTectonicTopology(
       const isPairVsLone = ownHemiCount >= 2 && oppHemiCount === 1;
       const pCells = plateCells[plate.id]!;
       const safeCells = pCells.filter((c) => {
-        const er = Math.hypot((cellU[c]! - 0.5) / 0.36, (cellV[c]! - 0.5) / 0.34);
-        return er < 1.0 && riftClearField.dist[c]! >= regime.riftClearance * 0.95;
+        const er = Math.hypot((cellU[c]! - 0.5) / 0.37, (cellV[c]! - 0.5) / 0.35);
+        return er < 1.0 && evalRiftOceanRatio(cellX[c]!, cellY[c]!) >= 1.25;
       });
       const fallbackCells =
         safeCells.length >= 16
           ? safeCells
           : pCells.filter((c) => {
-              const er = Math.hypot((cellU[c]! - 0.5) / 0.41, (cellV[c]! - 0.5) / 0.38);
-              return er < 1.0 && riftClearField.dist[c]! >= regime.riftClearance * 0.50;
+              const er = Math.hypot((cellU[c]! - 0.5) / 0.42, (cellV[c]! - 0.5) / 0.39);
+              return er < 1.0 && evalRiftOceanRatio(cellX[c]!, cellY[c]!) >= 0.85;
             });
       if (fallbackCells.length === 0) continue;
 
-      // Pick the TRUE deepest interior cell (maximizing clearance from map rim, rift, & plate boundary)
+      // Pick the TRUE deepest interior cell (maximizing clearance from map rim, sea channels, & plate boundary)
       let coreCell = fallbackCells[0]!;
       let bestDepth = -Infinity;
       for (let i = 0; i < fallbackCells.length; i++) {
         const c = fallbackCells[i]!;
         const edgeMargin = Math.min(cellU[c]!, 1 - cellU[c]!, cellV[c]!, 1 - cellV[c]!);
+        const seaClear = Math.min(3.5, evalRiftOceanRatio(cellX[c]!, cellY[c]!)) * 0.09;
         const depthScore =
-          Math.min(0.24, plateEdgeField.dist[c]!) * 1.4 +
-          Math.min(0.28, riftClearField.dist[c]!) * 1.3 +
+          Math.min(0.24, plateEdgeField.dist[c]!) * 1.2 +
+          seaClear * 1.5 +
           Math.min(0.24, edgeMargin) * 1.3;
         if (depthScore > bestDepth) {
           bestDepth = depthScore;
@@ -1999,10 +2131,21 @@ export function generateTectonicTopology(
       seis = Math.max(seis, (64 + 38 * iRidge) * Math.exp(-dRidge / 0.03));
     }
 
-    // Divergent spreading clearance with wide, strongly asymmetric per-plate bank modulation:
-    // prevents parallel knife-cut canals and tapers softly through shelf bathymetry!
-    const dClear = riftClearField.dist[c]!;
-    if (regime.riftClearance > 0.02) {
+    // Organic ocean separation: on `continents`, use ONLY the continuous edge-to-edge S-curved
+    // fractal sea channels (`evalRiftOceanRatio`) — ZERO Euclidean `riftClearField` capsules,
+    // ZERO dead-end stubs, ZERO straight parallel cliffs, ZERO rounded-end eraser brush tips!
+    if (tpl === 'continents' || tpl === 'continent') {
+      const oceanRatio = evalRiftOceanRatio(x, y);
+      if (oceanRatio < 1.38) {
+        const uO = 1 - clamp(oceanRatio / 1.38, 0, 1);
+        const sO = uO * uO * (3 - 2 * uO);
+        const isletKeep =
+          uO < 0.68 && detailNoise.ridge(x * 11.5 + 2.4, y * 11.5 - 3.8, 2) > 0.80 ? 0.38 : 1.0;
+        const effO = sO * isletKeep;
+        h = Math.max(4.5 + Math.max(0, fbmMed) * 3.0, h * (1 - 0.78 * effO) - 13.0 * effO);
+      }
+    } else if (regime.riftClearance > 0.02) {
+      const dClear = riftClearField.dist[c]!;
       const pid = plateIdArr[c]!;
       const bankMod = clamp(
         0.98 + 0.56 * noise.fbm(x * 2.8 + pid * 3.7, y * 2.8 - pid * 2.9, 3),
@@ -2129,7 +2272,7 @@ export function generateTectonicTopology(
 
   // 5. Authentic FMG coastal detail & smooth!
   //    Gives crisp multi-scale fractal bays, headlands & peninsulas while keeping interiors solid!
-  gen.applyCoastalDetail(tpl === 'continents' || tpl === 'continent' ? 8.8 : 10.0);
+  gen.applyCoastalDetail(tpl === 'continents' || tpl === 'continent' ? 10.6 : 10.0);
   gen.smooth(2.0);
   if (tpl === 'pangea') {
     gen.mask(1.16);
