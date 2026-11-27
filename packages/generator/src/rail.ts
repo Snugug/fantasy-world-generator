@@ -2245,7 +2245,9 @@ function stepsTunnelledOverCap(
   const { mesh, cells } = state;
   const R = state.meta.planetRadiusMeters;
   const tunnellerCultures = new Set(
-    state.cultures.filter((c) => RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle)).map((c) => c.id),
+    state.cultures
+      .filter((c) => (c.status ?? 'living') === 'living' && RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle))
+      .map((c) => c.id),
   );
   const tunnellerPolities = new Set(state.polities.filter((p) => tunnellerCultures.has(p.dominantCultureId)).map((p) => p.id));
   const out: number[] = [];
@@ -2450,7 +2452,9 @@ function planEngineeredRailRoutes(
   // grade from the foot of the step and runs under the part of it the ground has risen past.
   const tunnelGrade = GROUND_PROFILE_OPTS.tunnelGrade;
   const tunnellerCultures = new Set(
-    state.cultures.filter((c) => RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle)).map((c) => c.id),
+    state.cultures
+      .filter((c) => (c.status ?? 'living') === 'living' && RAIL_ECONOMICS.tunnellerStyles.includes(c.architecturalStyle))
+      .map((c) => c.id),
   );
   const tunnellerPolities = new Set(state.polities.filter((p) => tunnellerCultures.has(p.dominantCultureId)).map((p) => p.id));
   /** Ground a tunnel is driven through: 1 sound rock, 2 wet (heavy rain), 3 water-bearing (a river over it). */

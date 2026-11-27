@@ -162,10 +162,17 @@ export function partitionCityWards(
   profile: CityStyleProfile,
   rng: Prng,
 ): WardPartitionResult {
-  const { settlement, styleSpec, dryEnvelope, baseRadiusM } = ctx;
+  const { settlement, dryEnvelope, baseRadiusM } = ctx;
   const sourceWards = settlement.wards;
   const seeds: Pt[] = sourceWards.map((w, idx) =>
-    chooseWardSeed(w, idx, sourceWards.length, ctx, findMatchingWardRule(w, styleSpec.wards), rng),
+    chooseWardSeed(
+      w,
+      idx,
+      sourceWards.length,
+      ctx,
+      findMatchingWardRule(w, ctx.palimpsest.wardStyleSpec(w, idx).wards),
+      rng,
+    ),
   );
 
   // Separate identical/nearly identical seeds slightly so Voronoi bisectors remain crisp
@@ -201,6 +208,8 @@ export function partitionCityWards(
       valid = regularPoly(8, Math.max(24, baseRadiusM * 0.22), i * 0.4, seedA[0], seedA[1]);
     }
     const centroid = polygonCentroid(valid);
+    const wardStyle = ctx.palimpsest.wardStyle(w, i);
+    const wardStyleIdx = ctx.palimpsest.wardStyleIndex(w, i);
     wards.push({
       wardId: w.id,
       name: w.name,
@@ -210,11 +219,12 @@ export function partitionCityWards(
       enclosureRank: w.enclosureRank,
       ring: encodeMeterRing(valid),
       centroid,
+      styleIndex: wardStyleIdx,
     });
     wardRingsById.set(w.id, valid);
 
     // Organic, parcel-scaled ground features (never opaque geometric Voronoi pie slices)
-    if (ctx.style === 'sylvan-canopy' || ctx.style === 'living-flora') {
+    if (wardStyle === 'sylvan-canopy' || wardStyle === 'living-flora') {
       const baseCrowns = ctx.scaleBand === 'village' ? 5 : ctx.scaleBand === 'town' ? 8 : 12;
       const crownCount = baseCrowns + (w.landUse === 'parkland' ? 3 : 0);
       const clusterMaxR = Math.min(baseRadiusM * 0.82, 1100);
@@ -232,12 +242,13 @@ export function partitionCityWards(
             ring: encodeMeterRing(regularPoly(12, crownR, rng.range(0, 1), cx, cy)),
             tone: 3,
             minZoom: 10,
+            styleIndex: wardStyleIdx,
           });
         }
       }
     } else if (w.landUse === 'parkland' || w.landUse === 'agrarian') {
       // Organic rounded park/garden patch inside the ward (never a sharp geometric Voronoi pie slice!)
-      const kind = w.landUse === 'parkland' ? 'park' : ctx.style === 'andean' ? 'terrace' : 'field';
+      const kind = w.landUse === 'parkland' ? 'park' : wardStyle === 'andean' ? 'terrace' : 'field';
       let minEdgeD = Infinity;
       for (let ei = 0, en = valid.length, ej = en - 1; ei < en; ej = ei++) {
         const ea = valid[ej]!;
@@ -272,9 +283,10 @@ export function partitionCityWards(
           ring: encodeMeterRing(inner),
           tone: i % 4,
           minZoom: 10,
+          styleIndex: wardStyleIdx,
         });
       }
-    } else if (ctx.style === 'andean' || ctx.style === 'puebloan') {
+    } else if (wardStyle === 'andean' || wardStyle === 'puebloan') {
       const inner = ensureClosedUniqueRing(insetPoly(valid, 0.68, centroid), 30);
       if (inner && ctx.isDry(centroid[0], centroid[1], 8)) {
         groundAreas.push({
@@ -284,12 +296,13 @@ export function partitionCityWards(
           ring: encodeMeterRing(inner),
           tone: (i + 1) % 4,
           minZoom: 10,
+          styleIndex: wardStyleIdx,
         });
       }
     }
   }
 
-  const plaza = buildPlazaRing(ctx, profile, ctx.center);
+  const plaza = buildPlazaRing(ctx, ctx.palimpsest.streetProfile(), ctx.center);
   groundAreas.push({
     id: groundId++,
     kind: 'plaza',
@@ -297,6 +310,7 @@ export function partitionCityWards(
     ring: encodeMeterRing(plaza.ring),
     tone: 0,
     minZoom: 10,
+    styleIndex: ctx.palimpsest.streetStyleIndex(),
   });
 
   // Eminent-domain railway right-of-way greenway & trackside vegetation along deflected rail corridors
@@ -358,6 +372,7 @@ export function partitionCityWards(
           ring: encodeMeterRing(validRibbon),
           tone: 2,
           minZoom: 9,
+          styleIndex: ctx.styleIndex,
         });
       }
 
@@ -449,6 +464,7 @@ export function partitionCityWards(
         ring: encodeMeterRing(ring),
         tone: p.kind === 'side' || p.kind === 'island' ? 0 : p.kind === 'concourse' ? 1 : p.kind === 'turntable-pit' ? 3 : 2,
         minZoom: 7,
+        styleIndex: ctx.styleIndex,
       });
     }
   }

@@ -4,6 +4,7 @@ import {
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
+  DEFAULT_WORLD_TONE,
   lonLatToMercatorNormalized,
   MAP_ASPECT_PRESETS,
   MAX_MAP_WIDTH_KM,
@@ -18,6 +19,7 @@ import {
   type SettlementCountParam,
   type TileCoord,
   type TransportTechParams,
+  type WorldTone,
 } from '@fantasy-maps/core';
 import {
   CLEAN_ATLAS_STYLE,
@@ -160,6 +162,7 @@ export class WorldStudioStore {
   polityCount = $state(8);
   settlementCount = $state<SettlementCountParam>('auto');
   transportTech = $state<TransportTechParams>({ ...DEFAULT_TRANSPORT_TECH });
+  worldTone = $state<WorldTone>(DEFAULT_WORLD_TONE);
 
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
@@ -232,6 +235,7 @@ export class WorldStudioStore {
   private worldSeq = 0;
   private religionsOverlayRequestedWorldSeq = 0;
   private languagesOverlayRequestedWorldSeq = 0;
+  private culturesOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -309,6 +313,7 @@ export class WorldStudioStore {
     this.polityCount = world.polityCount;
     this.settlementCount = world.settlementCount;
     this.transportTech = { ...world.transportTech };
+    this.worldTone = world.worldTone;
 
     const units = uiUnitsSlice.value;
     this.distanceUnit = units.distanceUnit;
@@ -508,6 +513,10 @@ export class WorldStudioStore {
 
   setTransportTech(mode: keyof TransportTechParams, on: boolean): void {
     this.transportTech = { ...this.transportTech, [mode]: on };
+  }
+
+  setWorldTone(tone: WorldTone): void {
+    this.worldTone = tone;
   }
 
   /**
@@ -863,6 +872,7 @@ export class WorldStudioStore {
     this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
     this.ensureReligionsOverlayLoaded();
     this.ensureLanguagesOverlayLoaded();
+    this.ensureCulturesOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1023,6 +1033,7 @@ export class WorldStudioStore {
       this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
       this.ensureReligionsOverlayLoaded();
       this.ensureLanguagesOverlayLoaded();
+      this.ensureCulturesOverlayLoaded();
       this.requestRender();
     }
   }
@@ -1089,6 +1100,37 @@ export class WorldStudioStore {
     this.post({ type: 'enableLanguagesOverlay', epoch: this.tileEpoch, coords: ordered });
   }
 
+  /**
+   * Lazily triggers Cultures overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureCulturesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'cultures')) return;
+    if (this.culturesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.culturesOverlayRequestedWorldSeq = this.worldSeq;
+
+    const cached = this.renderer.getCachedTileCoords();
+    const cachedByKey = new Map<string, TileCoord>();
+    for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
+
+    // Order visible tiles first so on-screen tiles patch in the very first batch
+    const ordered: TileCoord[] = [];
+    const seen = new Set<string>();
+    for (const v of this.renderer.camera.visibleTiles(20)) {
+      const k = tileCoordKey(v);
+      if (cachedByKey.has(k) && !seen.has(k)) {
+        seen.add(k);
+        ordered.push(cachedByKey.get(k)!);
+      }
+    }
+    for (const [k, c] of cachedByKey) {
+      if (!seen.has(k)) ordered.push(c);
+    }
+
+    this.post({ type: 'enableCulturesOverlay', epoch: this.tileEpoch, coords: ordered });
+  }
+
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
@@ -1097,6 +1139,9 @@ export class WorldStudioStore {
     }
     if (overlayId === 'languages' && visible) {
       this.ensureLanguagesOverlayLoaded();
+    }
+    if (overlayId === 'cultures' && visible) {
+      this.ensureCulturesOverlayLoaded();
     }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
@@ -1122,6 +1167,9 @@ export class WorldStudioStore {
     }
     if (layerId === 'languages' && visible) {
       this.ensureLanguagesOverlayLoaded();
+    }
+    if (layerId === 'cultures' && visible) {
+      this.ensureCulturesOverlayLoaded();
     }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
@@ -1606,6 +1654,7 @@ export class WorldStudioStore {
     this.worldSeq++;
     this.religionsOverlayRequestedWorldSeq = 0;
     this.languagesOverlayRequestedWorldSeq = 0;
+    this.culturesOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 
@@ -1705,6 +1754,12 @@ export class WorldStudioStore {
           this.orientation = msg.summary.meta.params.orientation;
         }
       }
+      if (
+        this.builtSettings?.worldTone === this.worldTone &&
+        msg.summary.meta.params.worldTone !== undefined
+      ) {
+        this.worldTone = msg.summary.meta.params.worldTone;
+      }
 
       if (this.renderer) {
         this.renderer.clearTiles();
@@ -1742,7 +1797,8 @@ export class WorldStudioStore {
 
       if (this.renderer) {
         this.ensureReligionsOverlayLoaded();
-    this.ensureLanguagesOverlayLoaded();
+        this.ensureLanguagesOverlayLoaded();
+        this.ensureCulturesOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();

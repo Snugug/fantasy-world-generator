@@ -101,7 +101,10 @@ export function generateWallsAndWater(
   streets: StreetNetworkResult,
   rng: Prng,
 ): WallsAndWaterResult {
-  const { settlement, style, styleSpec, scaleBand, center, baseRadiusM, primaryAxisRad, biome } = ctx;
+  const { settlement, scaleBand, center, baseRadiusM, primaryAxisRad, biome } = ctx;
+  const style = ctx.palimpsest.wallStyle();
+  const styleSpec = ctx.palimpsest.wallStyleSpec();
+  const wallStyleIndex = ctx.palimpsest.wallStyleIndex();
   const { wallTopology, terrainFeatures, waterFeatures } = settlement.physicalForm;
   const [cx, cy] = center;
 
@@ -235,6 +238,7 @@ export function generateWallsAndWater(
             thicknessMeters: cSpec.thickness,
             enclosureRank: cSpec.rank,
             minZoom: cSpec.rank === 1 ? 8 : 9,
+            styleIndex: wallStyleIndex,
           });
         }
         run = [];
@@ -284,6 +288,7 @@ export function generateWallsAndWater(
             material,
             ring: encodeMeterRing(clean),
             minZoom: 11,
+            styleIndex: wallStyleIndex,
           });
         }
       }
@@ -304,6 +309,7 @@ export function generateWallsAndWater(
               material,
               ring: encodeMeterRing(cleanGate),
               minZoom: 11,
+              styleIndex: wallStyleIndex,
             });
           }
         };

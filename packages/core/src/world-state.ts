@@ -6,15 +6,18 @@ import {
   mercatorNormalizedToLonLat,
   type GeoBounds,
 } from './geo.js';
-import type {
-  Culture,
-  Language,
-  Namebase,
-  Polity,
-  Religion,
-  River,
-  Route,
-  Settlement,
+import {
+  DEFAULT_WORLD_TONE,
+  type ArchitecturalSphere,
+  type Culture,
+  type Language,
+  type Namebase,
+  type Polity,
+  type Religion,
+  type River,
+  type Route,
+  type Settlement,
+  type WorldTone,
 } from './ontology.js';
 
 export const PIN_ELEVATION = 1 << 0;
@@ -304,6 +307,7 @@ export interface WorldGenerationParams {
   bounds: GeoBounds;
   polityCount: number;
   settlementCount: SettlementCountParam;
+  worldTone?: WorldTone;
   transportTech: TransportTechParams;
   seaLevelOffsetMeters: number;
   rainfallMultiplier: number;
@@ -346,6 +350,16 @@ export interface WorldCells {
   polityId: Uint16Array;
   provinceId: Uint16Array;
   cultureId: Uint16Array;
+  /** CSR offsets (length `cellCount + 1`) into `cultureShareIds` / `cultureShareWeights`. */
+  cultureShareOffsets: Uint32Array;
+  /** Unbounded per-cell living culture IDs, ordered descending by share within each cell's CSR range. */
+  cultureShareIds: Uint16Array;
+  /** Quantized shares (`0..255`) corresponding to `cultureShareIds`. */
+  cultureShareWeights: Uint8Array;
+  /** Precursor or conquered former culture ID on this cell (`0` = none). */
+  substrateCultureId: Uint16Array;
+  /** Ward-Perkins architectural/urban survival strength (`0..255`, `0` = outside substrate footprint). */
+  substrateStrength: Uint8Array;
   religionId: Uint16Array;
   /** CSR offsets (length `cellCount + 1`) into `religionShareIds` / `religionShareWeights`. */
   religionShareOffsets: Uint32Array;
@@ -377,6 +391,7 @@ export interface WorldState {
   waterbodies: Waterbody[];
   landmassPolygons: Array<Array<[number, number]>>;
   rivers: River[];
+  architecturalSpheres?: ArchitecturalSphere[];
   cultures: Culture[];
   languages: Language[];
   religions: Religion[];
@@ -499,6 +514,7 @@ export function createDefaultGenerationParams(
     seaLevelOffsetMeters: 0,
     rainfallMultiplier: 1.0,
     ...overrides,
+    worldTone: overrides.worldTone ?? DEFAULT_WORLD_TONE,
     transportTech: {
       ...DEFAULT_TRANSPORT_TECH,
       ...overrides.transportTech,
@@ -543,6 +559,11 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     polityId: new Uint16Array(cellCount),
     provinceId: new Uint16Array(cellCount),
     cultureId: new Uint16Array(cellCount),
+    cultureShareOffsets: new Uint32Array(cellCount + 1),
+    cultureShareIds: new Uint16Array(0),
+    cultureShareWeights: new Uint8Array(0),
+    substrateCultureId: new Uint16Array(cellCount),
+    substrateStrength: new Uint8Array(cellCount),
     religionId: new Uint16Array(cellCount),
     religionShareOffsets: new Uint32Array(cellCount + 1),
     religionShareIds: new Uint16Array(0),
@@ -563,6 +584,7 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    architecturalSpheres: [],
     cultures: [],
     languages: [],
     religions: [],
@@ -575,7 +597,11 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
 
 export function validateSettlementInvariants(
   settlement: Settlement,
-  options: { requireReligionShares?: boolean; requireLanguageShares?: boolean } = {},
+  options: {
+    requireReligionShares?: boolean;
+    requireLanguageShares?: boolean;
+    requireCultureShares?: boolean;
+  } = {},
 ): string[] {
   const errors: string[] = [];
   if (settlement.population <= 0) {
@@ -619,6 +645,37 @@ export function validateSettlementInvariants(
     }
     if (!(Math.abs(langSum - 1.0) <= 1e-3)) {
       errors.push(`Settlement ${settlement.id} languageShares sum to ${langSum}, expected 1.0`);
+    }
+  }
+
+  const cultEntries = Object.entries(settlement.cultureShares ?? {});
+  if (options.requireCultureShares && cultEntries.length === 0) {
+    errors.push(`Settlement ${settlement.id} has empty cultureShares`);
+  } else if (cultEntries.length > 0) {
+    let cultSum = 0;
+    for (const [cid, val] of cultEntries) {
+      if (!(Number.isFinite(val) && val >= 0 && val <= 1)) {
+        errors.push(`Settlement ${settlement.id} has invalid culture share for culture ${cid}: ${val}`);
+      }
+      cultSum += val;
+    }
+    if (!(Math.abs(cultSum - 1.0) <= 2e-3)) {
+      errors.push(`Settlement ${settlement.id} cultureShares sum to ${cultSum}, expected 1.0`);
+    }
+  }
+
+  if (settlement.architecture) {
+    const { primaryStyle, substrateStyle, layeringMode } = settlement.architecture;
+    if (layeringMode === 'native') {
+      if (substrateStyle !== undefined) {
+        errors.push(
+          `Settlement ${settlement.id} has native architecture with unexpected substrateStyle ${substrateStyle}`,
+        );
+      }
+    } else if (substrateStyle === undefined || substrateStyle === primaryStyle) {
+      errors.push(
+        `Settlement ${settlement.id} has ${layeringMode} architecture requiring substrateStyle !== ${primaryStyle}`,
+      );
     }
   }
 

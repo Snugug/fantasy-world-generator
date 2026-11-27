@@ -22,6 +22,7 @@ import {
 import { offsetLonLatMeters } from './det-geo.js';
 import { detCos, detSin } from './det-math.js';
 import { getArchitecturalStyleSpec } from './architectural-styles.js';
+import { generateCulturesSpread } from './cultures.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { computePilgrimageTraffic, generateReligions } from './religions.js';
 import { generateLanguagesSpread } from './languages.js';
@@ -206,6 +207,12 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
   // Land, sea and river routes only: nothing below that feeds sectors reads a transit network.
   const tradeContexts = computeSettlementTradeContexts(state);
   const topManufacturers = topManufacturerIds(state);
+  const positiveTrades = settlements
+    .map((st) => st.economy.tradeThroughput)
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b);
+  const medianTrade =
+    positiveTrades.length > 0 ? positiveTrades[Math.floor(positiveTrades.length / 2)]! : 0;
 
   for (const s of settlements) {
     if (s.pinned) continue;
@@ -220,9 +227,12 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
     // 1. Population is the road economy's (base from hinterland and tier, grown by throughput).
 
-    // 2. Wall topology, inequality & manmade water features
-    const style: ArchitecturalStyle =
-      cultureById.get(s.cultureId)?.architecturalStyle ?? 'medieval-european';
+    // 2. Wall topology, inequality & manmade water features (palimpsest-aware)
+    const arch = s.architecture ?? {
+      primaryStyle: cultureById.get(s.cultureId)?.architecturalStyle ?? 'medieval-european',
+      layeringMode: 'native' as const,
+    };
+    const style: ArchitecturalStyle = arch.primaryStyle;
     const styleSpec = getArchitecturalStyleSpec(style);
     const prosperity = settlementProsperity(s);
     const rawInequality =
@@ -233,11 +243,19 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
     const inequality = Math.min(0.92, Math.max(0.08, rawInequality));
 
     const scaleBand = resolveSettlementScaleBand(s.population, s.administrativeTier);
-    const wallTopology: WallTopology = resolveStyleDefaultWallTopology(style, scaleBand, {
-      administrativeTier: s.administrativeTier,
-      inequality,
-      hasBluffs: features.includes('bluffs'),
-    });
+    const wallStyleForTopology: ArchitecturalStyle =
+      arch.layeringMode === 'reoccupied-ruin' || arch.layeringMode === 'conquest-overlay'
+        ? (arch.substrateStyle ?? arch.primaryStyle)
+        : arch.primaryStyle;
+    const wallTopology: WallTopology = resolveStyleDefaultWallTopology(
+      wallStyleForTopology,
+      scaleBand,
+      {
+        administrativeTier: s.administrativeTier,
+        inequality,
+        hasBluffs: features.includes('bluffs'),
+      },
+    );
 
     const elev = cells.elevationMeters[s.cellId]!;
     const precip = cells.precipMm[s.cellId]!;
@@ -760,6 +778,14 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         inst.anchoredWardId = target.id;
         target.institutionIds.push(inst.id);
       }
+
+      if (arch.layeringMode === 'dual-city') {
+        center.cultureTag = 'citadel-enclave';
+        center.cultureId = polity?.dominantCultureId ?? s.cultureId;
+      } else if (arch.layeringMode === 'conquest-overlay' && arch.substrateCultureId) {
+        center.cultureTag = 'old-town';
+        center.cultureId = arch.substrateCultureId;
+      }
     } else {
       const maxEnclosure =
         wallTopology === 'concentric-rings' ? 3 : wallTopology === 'ward-walls' ? 2 : wallTopology === 'ring-wall' ? 1 : 0;
@@ -822,6 +848,48 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
         inst.anchoredWardId = target.id;
         target.institutionIds.push(inst.id);
+      }
+
+      // Cultural ward tagging honoring outside-in enclosureRank (0 = Outer Sprawl, maxEnclosure = Upper Ward)
+      if (arch.layeringMode === 'dual-city') {
+        highWard.cultureTag = 'citadel-enclave';
+        highWard.cultureId = polity?.dominantCultureId ?? s.cultureId;
+      } else if (arch.layeringMode === 'conquest-overlay' && arch.substrateCultureId) {
+        const coreTarget = marketWard.enclosureRank > 0 ? marketWard : highWard;
+        coreTarget.cultureTag = 'old-town';
+        coreTarget.cultureId = arch.substrateCultureId;
+      }
+
+      const isCosmopolitanHub =
+        features.includes('harbor') || s.economy.tradeThroughput > medianTrade;
+      if (isCosmopolitanHub && s.cultureShares) {
+        const minorityEntries = Object.entries(s.cultureShares)
+          .map(([k, v]) => [Number(k), v] as const)
+          .filter(
+            ([cid, share]) =>
+              cid !== s.cultureId &&
+              cid !== arch.substrateCultureId &&
+              share >= 0.1 &&
+              cultureById.has(cid),
+          )
+          .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+        if (minorityEntries.length > 0) {
+          const minCid = minorityEntries[0]![0];
+          const minCult = cultureById.get(minCid)!;
+          const fqTarget =
+            outerWard.landUse === 'maritime' && !outerWard.cultureTag
+              ? outerWard
+              : !marketWard.cultureTag
+                ? marketWard
+                : !outerWard.cultureTag
+                  ? outerWard
+                  : null;
+          if (fqTarget) {
+            fqTarget.cultureTag = 'foreign-quarter';
+            fqTarget.cultureId = minCid;
+            fqTarget.name = `${minCult.name} Quarter`;
+          }
+        }
       }
     }
 
@@ -908,6 +976,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
 export function generateRoutesAndEconomies(state: WorldState, opts: { transport?: boolean } = {}): void {
   generateRoutes(state, opts);
+  generateCulturesSpread(state);
   generateReligions(state);
   generateLanguagesSpread(state);
   synthesizeSettlementOntologies(state);

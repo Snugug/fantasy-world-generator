@@ -103,6 +103,7 @@ export function generateWorld(
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    architecturalSpheres: [],
     cultures: [],
     languages: [],
     religions: [],

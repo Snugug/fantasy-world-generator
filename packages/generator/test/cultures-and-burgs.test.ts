@@ -126,10 +126,15 @@ describe('culture spread', () => {
     }
   });
 
-  it.each(SEEDS)('seed %i: both historical and fantasy architectural styles are among the cultures', (seed) => {
-    const styles = culturedWorld(seed).cultures.map((c) => c.architecturalStyle);
-    expect(styles.some((s) => HISTORICAL_SET.has(s))).toBe(true);
-    expect(styles.some((s) => FANTASY_SET.has(s))).toBe(true);
+  it.each(SEEDS)('seed %i: cultures organize into 2-5 macro architectural spheres with valid styles', (seed) => {
+    const world = culturedWorld(seed);
+    const spheres = world.architecturalSpheres ?? [];
+    expect(spheres.length).toBeGreaterThanOrEqual(2);
+    expect(spheres.length).toBeLessThanOrEqual(5);
+    const validStyleSet = new Set<string>(ARCHITECTURAL_STYLES);
+    for (const c of world.cultures) {
+      expect(validStyleSet.has(c.architecturalStyle)).toBe(true);
+    }
   });
 
   it('a pinned culture and a cell pinned to a culture survive spreading cultures again', () => {
@@ -329,20 +334,26 @@ describe('architectural styles and namebases of cultures', () => {
     return styled;
   };
 
-  it('a world with as many cultures as there are styles uses every architectural style', () => {
-    const seenStyles = new Set(everyStyleWorld().cultures.map((c) => c.architecturalStyle));
-    expect([...ARCHITECTURAL_STYLES].filter((style) => !seenStyles.has(style))).toEqual([]);
+  it('neighboring cultures inside macro spheres share architectural traditions rather than forcing 27 unique styles', () => {
+    const world = everyStyleWorld();
+    const living = world.cultures.filter((c) => (c.status ?? 'living') === 'living');
+    const seenStyles = new Set(living.map((c) => c.architecturalStyle));
+    expect(seenStyles.size).toBeGreaterThanOrEqual(2);
+    expect(seenStyles.size).toBeLessThan(living.length);
   });
 
-  it('a clockwork-automaton culture is named from the axiomatic-modron namebase', () => {
-    const clockwork = everyStyleWorld().cultures.find((c) => c.architecturalStyle === 'clockwork-automaton')!;
-    expect(clockwork.namebaseId).toBe('axiomatic-modron');
+  it('every generated culture uses a valid built-in namebase compatible with its style', () => {
+    for (const c of everyStyleWorld().cultures) {
+      const matches = getNamebasesForStyle(c.architecturalStyle).map((nb) => nb.id);
+      expect(matches.length).toBeGreaterThan(0);
+      expect(c.namebaseId.length).toBeGreaterThan(0);
+    }
   });
 
   it('when two namebases fit a style, different worlds choose different ones', () => {
     const pickedSylvanIds = new Set<string>();
     const baseNb = getNamebasesForStyle('sylvan-canopy')[0]!;
-    for (const seed of [101, 202, 303, 404, 505, 606, 707, 808]) {
+    for (const seed of [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212, 1313, 1414, 1515, 1616]) {
       const s = buildPreCultureWorld(seed, 2500, 10);
       s.namebases = [
         { ...baseNb, id: 'sylvan-elven', architecturalStyleHint: 'sylvan-canopy' },
@@ -352,6 +363,7 @@ describe('architectural styles and namebases of cultures', () => {
       for (const c of s.cultures) {
         if (c.architecturalStyle === 'sylvan-canopy') pickedSylvanIds.add(c.namebaseId);
       }
+      if (pickedSylvanIds.size === 2) break;
     }
     expect([...pickedSylvanIds].sort()).toEqual(['high-elvish', 'sylvan-elven']);
   });

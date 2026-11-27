@@ -40,6 +40,30 @@ export const ARCHITECTURAL_STYLES = [
 
 export type ArchitecturalStyle = (typeof ARCHITECTURAL_STYLES)[number];
 
+export const WORLD_TONES = ['historical', 'low-fantasy', 'high-fantasy'] as const;
+export type WorldTone = (typeof WORLD_TONES)[number];
+
+export const DEFAULT_WORLD_TONE: WorldTone = 'high-fantasy';
+
+export const LOW_FANTASY_EXTRA_STYLES = [
+  'subterranean-hold',
+  'hillside-burrow',
+  'sylvan-canopy',
+  'xianxia-celestial',
+  'cyclopean-primordial',
+] as const;
+
+const LOW_FANTASY_ARCHITECTURAL_STYLES: readonly ArchitecturalStyle[] = [
+  ...HISTORICAL_ARCHITECTURAL_STYLES,
+  ...LOW_FANTASY_EXTRA_STYLES,
+];
+
+export function getStylesForTone(tone: WorldTone): readonly ArchitecturalStyle[] {
+  if (tone === 'historical') return HISTORICAL_ARCHITECTURAL_STYLES;
+  if (tone === 'low-fantasy') return LOW_FANTASY_ARCHITECTURAL_STYLES;
+  return ARCHITECTURAL_STYLES;
+}
+
 export const CULTURE_TYPES = [
   'naval',
   'highland',
@@ -97,9 +121,53 @@ export interface Language {
   pinned: boolean;
 }
 
+export const CULTURE_STATUSES = ['living', 'subsumed', 'extinct'] as const;
+export type CultureStatus = (typeof CULTURE_STATUSES)[number];
+
+/** 16 perceptually distinct cartographic culture colors shared across generator, renderer shader, and UI. */
+export const CULTURE_PALETTE = [
+  '#c95b4e',
+  '#3f82a8',
+  '#4e9b68',
+  '#cf8d34',
+  '#805ec4',
+  '#be6091',
+  '#2ea198',
+  '#8f6f5e',
+  '#5d6ec2',
+  '#88b04b',
+  '#d46a84',
+  '#4a8c7b',
+  '#b5923e',
+  '#6a7fb8',
+  '#a65e46',
+  '#3e9cb5',
+] as const;
+
+export const CULTURE_PALETTE_RGB: readonly (readonly [number, number, number])[] =
+  CULTURE_PALETTE.map((hex) => [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ]);
+
+export interface ArchitecturalSphere {
+  id: number;
+  architecturalStyle: ArchitecturalStyle;
+  originCellId: number;
+}
+
+export function isLivingCulture(c: Pick<Culture, 'status'>): boolean {
+  return (c.status ?? 'living') === 'living';
+}
+
 export interface Culture {
   id: number;
   name: string;
+  status?: CultureStatus;
+  sphereId?: number;
+  parentCultureId?: number;
+  subsumedByCultureId?: number;
   primaryLanguageId: number;
   secondaryLanguageIds?: number[];
   namebaseId: string;
@@ -408,6 +476,90 @@ export type WardLandUse =
 export type WealthStratum = 'destitute' | 'poor' | 'modest' | 'affluent' | 'elite';
 export type UrbanDensity = 'sparse' | 'moderate' | 'dense';
 
+export const ARCHITECTURE_LAYERING_MODES = [
+  'native',
+  'conquest-overlay',
+  'dual-city',
+  'reoccupied-ruin',
+  'syncretic',
+] as const;
+
+export type ArchitectureLayeringMode = (typeof ARCHITECTURE_LAYERING_MODES)[number];
+
+export interface SettlementArchitecture {
+  /** Dominant/newer/ruling visible architectural tradition. */
+  primaryStyle: ArchitecturalStyle;
+  /** Older/conquered/precursor or secondary blended stratum; always !== primaryStyle when set. */
+  substrateStyle?: ArchitecturalStyle;
+  /** Precursor, conquered, or secondary culture responsible for substrateStyle (when applicable). */
+  substrateCultureId?: number;
+  layeringMode: ArchitectureLayeringMode;
+}
+
+export const WARD_CULTURE_TAGS = ['foreign-quarter', 'citadel-enclave', 'old-town'] as const;
+export type WardCultureTag = (typeof WARD_CULTURE_TAGS)[number];
+
+const CONQUEST_SUBSTRATE_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
+  'market',
+  'bathhouse',
+  'waterworks',
+  'theater',
+  'tavern',
+  'inn',
+  'arena',
+  'granary',
+  'warehouse',
+  'caravanserai',
+  'guildhall',
+  'manufactory',
+]);
+
+const SYNCRETIC_SUBSTRATE_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
+  'market',
+  'bathhouse',
+  'theater',
+  'caravanserai',
+  'guildhall',
+  'tavern',
+]);
+
+/** Resolves the architectural style for a settlement landmark/institution under a palimpsest layering mode. */
+export function resolveLandmarkPalimpsestStyle(
+  arch: SettlementArchitecture,
+  kind: InstitutionKind,
+  ward?: Pick<Ward, 'cultureTag' | 'enclosureRank'>,
+): ArchitecturalStyle {
+  if (
+    !arch.substrateStyle ||
+    arch.layeringMode === 'native' ||
+    arch.layeringMode === 'reoccupied-ruin'
+  ) {
+    return arch.primaryStyle;
+  }
+  if (arch.layeringMode === 'conquest-overlay') {
+    if (
+      CONQUEST_SUBSTRATE_KINDS.has(kind) &&
+      ward?.cultureTag !== 'citadel-enclave' &&
+      (ward === undefined || ward.cultureTag === 'old-town' || (ward.enclosureRank ?? 1) > 0)
+    ) {
+      return arch.substrateStyle;
+    }
+    return arch.primaryStyle;
+  }
+  if (arch.layeringMode === 'dual-city') {
+    if (
+      ward?.cultureTag === 'citadel-enclave' ||
+      kind === 'citadel' ||
+      kind === 'palace' ||
+      kind === 'chancellery'
+    ) {
+      return arch.primaryStyle;
+    }
+    return arch.substrateStyle;
+  }
+  return SYNCRETIC_SUBSTRATE_KINDS.has(kind) ? arch.substrateStyle : arch.primaryStyle;
+}
+
 export interface Ward {
   id: string;
   name: string;
@@ -416,6 +568,8 @@ export interface Ward {
   density: UrbanDensity;
   enclosureRank: number;
   institutionIds: string[];
+  cultureTag?: WardCultureTag;
+  cultureId?: number;
   pinned: boolean;
 }
 
@@ -923,6 +1077,8 @@ export interface Settlement {
   lat: number;
   polityId: number;
   cultureId: number;
+  cultureShares?: Record<number, number>;
+  architecture?: SettlementArchitecture;
   religionShares: Record<number, number>;
   languageShares: Record<number, number>;
   citySeed: number;

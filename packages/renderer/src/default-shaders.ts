@@ -1,4 +1,4 @@
-import { LANGUAGE_PALETTE_RGB, RELIGION_PALETTE_RGB } from '@fantasy-maps/core';
+import { CULTURE_PALETTE_RGB, LANGUAGE_PALETTE_RGB, RELIGION_PALETTE_RGB } from '@fantasy-maps/core';
 import { STATION_TRACKS_SHOWN_GLSL } from './city-shaders.js';
 import type { PrimitiveKind } from './style-spec.js';
 
@@ -12,6 +12,13 @@ const RELIGION_COLOR_GLSL = RELIGION_PALETTE_RGB.map(
 const LANGUAGE_COLOR_GLSL = LANGUAGE_PALETTE_RGB.map(
   ([r, g, b], idx) =>
     idx < LANGUAGE_PALETTE_RGB.length - 1
+      ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
+      : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
+).join('\n');
+
+const CULTURE_COLOR_GLSL = CULTURE_PALETTE_RGB.map(
+  ([r, g, b], idx) =>
+    idx < CULTURE_PALETTE_RGB.length - 1
       ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
       : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
 ).join('\n');
@@ -240,6 +247,7 @@ uniform float u_useCategoryPalette;
 uniform float u_useBiomePalette;
 uniform float u_useReligionPalette;
 uniform float u_useLanguagePalette;
+uniform float u_useCulturePalette;
 uniform float u_writeLandAux;
 uniform float u_clearLandAux;
 flat in vec4 v_meta;
@@ -256,8 +264,15 @@ vec3 languageColor(float rawIdx) {
 ${LANGUAGE_COLOR_GLSL}
 }
 
-vec3 shareOverlayColor(float rawIdx, bool useLanguage) {
-  return useLanguage ? languageColor(rawIdx) : religionColor(rawIdx);
+vec3 cultureColor(float rawIdx) {
+  int idx = int(mod(max(0.0, floor(rawIdx + 0.5) - 1.0), 16.0));
+${CULTURE_COLOR_GLSL}
+}
+
+vec3 shareOverlayColor(float rawIdx, int paletteMode) {
+  if (paletteMode == 2) return cultureColor(rawIdx);
+  if (paletteMode == 1) return languageColor(rawIdx);
+  return religionColor(rawIdx);
 }
 
 vec3 polityColor(float rawIdx) {
@@ -297,8 +312,8 @@ vec3 biomeColor(float rawIdx) {
 
 void main() {
   vec3 rgb;
-  if (u_useReligionPalette > 0.5 || u_useLanguagePalette > 0.5) {
-    bool useLanguage = u_useLanguagePalette > 0.5;
+  if (u_useReligionPalette > 0.5 || u_useLanguagePalette > 0.5 || u_useCulturePalette > 0.5) {
+    int paletteMode = u_useCulturePalette > 0.5 ? 2 : (u_useLanguagePalette > 0.5 ? 1 : 0);
     uint m0 = uint(round(max(0.0, v_meta.y)));
     uint m1 = uint(round(max(0.0, v_meta.z)));
     uint m2 = uint(round(max(0.0, v_meta.w)));
@@ -328,18 +343,18 @@ void main() {
     if (count == 0) {
       rgb = u_fillColor.rgb;
     } else if (count == 1) {
-      rgb = shareOverlayColor(float(activeIdx[0] + 1), useLanguage);
+      rgb = shareOverlayColor(float(activeIdx[0] + 1), paletteMode);
     } else {
       float period = (6.0 + 3.5 * float(count)) * max(u_pixelRatio, 1.0);
       float band = fract((gl_FragCoord.x + gl_FragCoord.y) / period);
       float aa = 1.15 / period;
 
       // Start from the final band's color so the wrap at band = 0/1 transitions seamlessly into band 0
-      vec3 col = shareOverlayColor(float(activeIdx[count - 1] + 1), useLanguage);
+      vec3 col = shareOverlayColor(float(activeIdx[count - 1] + 1), paletteMode);
       float acc = 0.0;
       for (int k = 0; k < 16; k++) {
         if (k >= count) break;
-        vec3 cK = shareOverlayColor(float(activeIdx[k] + 1), useLanguage);
+        vec3 cK = shareOverlayColor(float(activeIdx[k] + 1), paletteMode);
         float edge = k == 0 ? smoothstep(0.0, aa, band) : smoothstep(acc - aa, acc + aa, band);
         col = mix(col, cK, edge);
         acc += activeW[k] / totalW;

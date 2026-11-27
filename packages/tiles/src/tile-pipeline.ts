@@ -29,6 +29,8 @@ export interface TilePipelineInitOptions {
   religionsSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Languages GeoJSON collection; omit on cold load for 0 ms overhead. */
   languagesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Cultures GeoJSON collection; omit on cold load for 0 ms overhead. */
+  culturesSource?: GeoJSON.FeatureCollection | null;
 }
 
 export interface CompiledTilePayload {
@@ -66,6 +68,7 @@ export class TilePipeline {
   private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
   private religionsVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private languagesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private culturesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly geoJsonSources: WorldGeoJsonCollections;
   public readonly glyphAtlas: SdfGlyphAtlas;
@@ -108,6 +111,9 @@ export class TilePipeline {
     }
     if (options?.languagesSource) {
       this.setLanguagesSource(options.languagesSource);
+    }
+    if (options?.culturesSource) {
+      this.setCulturesSource(options.culturesSource);
     }
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
@@ -181,6 +187,33 @@ export class TilePipeline {
     return { buffer, transferables };
   }
 
+  /** Installs or clears the lazy Cultures overlay vector-tile index on demand. */
+  setCulturesSource(collection: GeoJSON.FeatureCollection | null): void {
+    if (!collection || collection.features.length === 0) {
+      this.culturesVtIndex = null;
+      return;
+    }
+    this.culturesVtIndex = geojsonvt(collection, {
+      maxZoom: 20,
+      indexMaxZoom: 7,
+      indexMaxPoints: 200_000,
+      tolerance: 0.25,
+      extent: 4096,
+      buffer: 128,
+      lineMetrics: false,
+    });
+  }
+
+  /** Compiles ONLY the lazy `cultures` polygon buffer for `coord` (used to patch cached tiles). */
+  compileCulturesTile(coord: TileCoord): { buffer: PolygonGpuBuffers; transferables: ArrayBuffer[] } {
+    const vtTile = this.culturesVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const buffer = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const transferables: ArrayBuffer[] = [];
+    if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
+    if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
+    return { buffer, transferables };
+  }
+
   getTile(coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
     const terrainField = buildTerrainFieldTile(this.state, coord);
     const polygons: Record<string, PolygonGpuBuffers> = {};
@@ -220,6 +253,13 @@ export class TilePipeline {
       const vtTile = this.languagesVtIndex.getTile(coord.z, coord.x, coord.y);
       const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
       polygons['languages'] = buf;
+      pushBuf(buf);
+    }
+
+    if (this.culturesVtIndex) {
+      const vtTile = this.culturesVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      polygons['cultures'] = buf;
       pushBuf(buf);
     }
 

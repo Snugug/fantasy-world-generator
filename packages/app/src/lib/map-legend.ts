@@ -1,6 +1,17 @@
-import type { Language, Religion, TransportTechParams } from '@fantasy-maps/core';
+import {
+  isLivingCulture,
+  type Culture,
+  type Language,
+  type Religion,
+  type TransportTechParams,
+} from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
-import { BIOME_GUIDE_ENTRIES, formatLanguageMeta, formatSlugLabel } from './studioHelpers.js';
+import {
+  BIOME_GUIDE_ENTRIES,
+  formatLanguageMeta,
+  formatSlugLabel,
+  formatStyleLabel,
+} from './studioHelpers.js';
 
 /** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
 export type LegendSample =
@@ -69,6 +80,7 @@ export function mapLegend(
   tech: TransportTechParams,
   religions: readonly Religion[] = [],
   languages: readonly Language[] = [],
+  cultures: readonly Culture[] = [],
 ): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const sections: LegendSection[] = [
@@ -232,6 +244,20 @@ export function mapLegend(
           sample: { kind: 'swatch' as const, color: l.colorHex },
         };
       }),
+    });
+  }
+
+  const livingCultures = cultures.filter(isLivingCulture);
+  if (livingCultures.length > 0) {
+    sections.push({
+      id: 'cultures',
+      title: 'Cultures',
+      entries: livingCultures.map((c) => ({
+        id: `culture-${c.id}`,
+        label: c.name,
+        description: c.architecturalStyle ? `${formatStyleLabel(c.architecturalStyle)}.` : '',
+        sample: { kind: 'swatch' as const, color: c.colorHex },
+      })),
     });
   }
 

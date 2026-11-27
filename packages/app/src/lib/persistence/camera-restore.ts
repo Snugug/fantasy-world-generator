@@ -33,5 +33,6 @@ export function renderedWorldFingerprint(meta: WorldMeta, store: WorldSettings):
     polityCount: p.polityCount,
     settlementCount: p.settlementCount,
     transportTech: p.transportTech ?? store.transportTech,
+    worldTone: p.worldTone ?? store.worldTone,
   });
 }

@@ -4,16 +4,19 @@ import {
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
+  DEFAULT_WORLD_TONE,
   MAP_FORMAT_IDS,
   MAP_ORIENTATIONS,
   MAX_MAP_WIDTH_KM,
   MIN_MAP_WIDTH_KM,
+  WORLD_TONES,
   type ClimateBandId,
   type LandmassTemplate,
   type MapFormatId,
   type MapOrientation,
   type SettlementCountParam,
   type TransportTechParams,
+  type WorldTone,
 } from '@fantasy-maps/core';
 import { defineSlice, type SliceDefinition } from '../registry';
 
@@ -30,6 +33,7 @@ export interface WorldSettings {
   polityCount: number;
   settlementCount: SettlementCountParam;
   transportTech: TransportTechParams;
+  worldTone: WorldTone;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -70,6 +74,7 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
   }
   if (!isInt(v.targetCellCount, 1000, 200_000)) return false;
   if (!isTransportTech(v.transportTech)) return false;
+  if (!(WORLD_TONES as readonly unknown[]).includes(v.worldTone)) return false;
   return isPositiveInt(v.polityCount) && (v.settlementCount === 'auto' || isPositiveInt(v.settlementCount));
 }
 
@@ -77,18 +82,23 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
  * v2: v1 stored a numeric settlementCount that could only ever be the old fixed default (80); the
  * generator now defaults to 'auto', so v1 records keep every other field and switch to 'auto'.
  * v3: added transportTech; v1 and v2 records gain the default (everything enabled).
+ * v4: added worldTone; v3 records keep their stored transportTech and gain DEFAULT_WORLD_TONE,
+ * while v1 and v2 records gain both defaults.
  */
 function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettings | undefined {
-  if (!isObject(stored) || (fromVersion !== 1 && fromVersion !== 2)) return undefined;
+  if (!isObject(stored) || (fromVersion !== 1 && fromVersion !== 2 && fromVersion !== 3)) return undefined;
   const { seedLocked: _omitSeedLocked, ...rest } = stored;
-  const next: Record<string, unknown> = { ...rest, transportTech: { ...DEFAULT_TRANSPORT_TECH } };
+  const next: Record<string, unknown> = { ...rest, worldTone: DEFAULT_WORLD_TONE };
+  if (fromVersion === 1 || fromVersion === 2) {
+    next.transportTech = { ...DEFAULT_TRANSPORT_TECH };
+  }
   if (fromVersion === 1) next.settlementCount = 'auto';
   return isWorldSettings(next) ? next : undefined;
 }
 
 export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
   key: 'world.settings',
-  version: 3,
+  version: 4,
   defaults: () => ({
     seed: 2026,
     template: 'continents',
@@ -102,6 +112,7 @@ export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
     polityCount: 8,
     settlementCount: 'auto',
     transportTech: { ...DEFAULT_TRANSPORT_TECH },
+    worldTone: DEFAULT_WORLD_TONE,
   }),
   migrate: migrateWorldSettings,
   validate: isWorldSettings,
@@ -125,5 +136,6 @@ export function worldFingerprint(s: WorldSettings): string {
     s.transportTech.rail,
     s.transportTech.airship,
     s.transportTech.teleportation,
+    s.worldTone,
   ]);
 }

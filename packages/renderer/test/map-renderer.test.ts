@@ -278,15 +278,22 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(ids[0]).toBe('map-ocean');
   });
 
-  it('draws relief shading after biomes, countries, religions, and languages, so their fills never hide it', () => {
+  it('draws relief shading after biomes, countries, religions, languages, and cultures, so their fills never hide it', () => {
     expect(at('terrain')).toBeGreaterThan(at('biomes'));
     expect(at('terrain')).toBeGreaterThan(at('polities'));
     expect(at('religions')).toBeGreaterThan(at('polities'));
     expect(at('languages')).toBe(at('religions') + 1);
-    expect(at('terrain')).toBeGreaterThan(at('languages'));
+    expect(at('cultures')).toBe(at('languages') + 1);
+    expect(at('terrain')).toBeGreaterThan(at('cultures'));
     const langLayer = style.layers.find((l) => l.id === 'languages');
     expect(langLayer?.uniforms?.u_useLanguagePalette).toBe(1);
+    expect(langLayer?.uniforms?.u_useCulturePalette).toBe(0);
     expect(langLayer?.stencilMode).toBe('test-mask');
+    const cultLayer = style.layers.find((l) => l.id === 'cultures');
+    expect(cultLayer?.uniforms?.u_useCulturePalette).toBe(1);
+    expect(cultLayer?.uniforms?.u_useLanguagePalette).toBe(0);
+    expect(cultLayer?.uniforms?.u_useReligionPalette).toBe(0);
+    expect(cultLayer?.stencilMode).toBe('test-mask');
   });
 
   it('draws rail, train services, airships and teleportation straight after roads, in that order', () => {
@@ -310,7 +317,7 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(at('city-micro-labels')).toBe(at('city-labels') + 1);
   });
 
-  it.each(['religions', 'languages', 'rails', 'airships', 'teleportation'])('keeps the %s layer hidden until the user turns it on', (id) => {
+  it.each(['religions', 'languages', 'cultures', 'rails', 'airships', 'teleportation'])('keeps the %s layer hidden until the user turns it on', (id) => {
     const layer = style.layers.find((l) => l.id === id);
     expect(layer).toBeDefined();
     expect(layer?.visible).toBe(false);
@@ -433,8 +440,10 @@ describe('tile requests', () => {
     expect(renderer.getCachedTileCoords()).toContainEqual(coord);
     expect(renderer.patchTilePolygon(coord, 'religions', triangle(2))).toBe(true);
     expect(renderer.patchTilePolygon(coord, 'languages', triangle(3))).toBe(true);
+    expect(renderer.patchTilePolygon(coord, 'cultures', triangle(4))).toBe(true);
     expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'religions', triangle(2))).toBe(false);
     expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'languages', triangle(3))).toBe(false);
+    expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'cultures', triangle(4))).toBe(false);
     expect(renderer.hasFreshTile(coord)).toBe(true);
   });
 });

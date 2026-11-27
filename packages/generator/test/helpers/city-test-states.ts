@@ -65,9 +65,24 @@ export function makeScaledTestState(
     pinned: false,
   };
 
+  const scaledInstitutions =
+    scaleBand === 'village'
+      ? baseSettlement.institutions.slice(0, 8)
+      : scaleBand === 'town'
+        ? baseSettlement.institutions.slice(0, 14)
+        : baseSettlement.institutions;
+
   const settlement: Settlement = {
     ...baseSettlement,
     cultureId,
+    cultureShares: { [cultureId]: 1 },
+    architecture: { primaryStyle: style, layeringMode: 'native' },
+    institutions: scaledInstitutions,
+    wards: baseSettlement.wards.map((w) => ({
+      ...w,
+      cultureTag: undefined,
+      cultureId: undefined,
+    })),
     population: pop,
     administrativeTier: tier,
     boundaryPolygon: scaledBoundary,

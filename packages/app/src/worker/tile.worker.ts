@@ -23,6 +23,7 @@ export type TileWorkerRequest =
       terrainSnapshot: TerrainCacheSnapshot;
       religionsSource?: GeoJSON.FeatureCollection | null;
       languagesSource?: GeoJSON.FeatureCollection | null;
+      culturesSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
@@ -31,6 +32,11 @@ export type TileWorkerRequest =
     }
   | {
       type: 'setLanguagesSource';
+      worldGen: number;
+      source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setCulturesSource';
       worldGen: number;
       source: GeoJSON.FeatureCollection | null;
     }
@@ -102,6 +108,7 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         terrainSnapshot: msg.terrainSnapshot,
         religionsSource: msg.religionsSource ?? null,
         languagesSource: msg.languagesSource ?? null,
+        culturesSource: msg.culturesSource ?? null,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
@@ -117,6 +124,12 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setLanguagesSource') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setLanguagesSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setCulturesSource') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setCulturesSource(msg.source);
       return;
     }
 

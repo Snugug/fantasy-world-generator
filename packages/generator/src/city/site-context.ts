@@ -14,6 +14,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { getArchitecturalStyleSpec, type ArchitecturalStyleSpec } from '../architectural-styles.js';
+import { resolveCityPalimpsest, type CityPalimpsest } from './palimpsest.js';
 import { groundElevationAt } from '../terrain-ground.js';
 import {
   clipRingToSquareBox,
@@ -168,6 +169,7 @@ export interface CitySiteContext {
   style: ArchitecturalStyle;
   styleIndex: number;
   styleSpec: ArchitecturalStyleSpec;
+  palimpsest: CityPalimpsest;
   scaleBand: SettlementScaleBand;
   biome: Biome;
   baseRadiusM: number;
@@ -490,9 +492,11 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
   const radiusM = meta.planetRadiusMeters;
 
   const culture = state.cultures.find((c) => c.id === settlement.cultureId);
-  const style: ArchitecturalStyle = culture?.architecturalStyle ?? 'medieval-european';
+  const style: ArchitecturalStyle =
+    settlement.architecture?.primaryStyle ?? culture?.architecturalStyle ?? 'medieval-european';
   const styleIndex = Math.max(0, ARCHITECTURAL_STYLES.indexOf(style));
   const styleSpec = getArchitecturalStyleSpec(style);
+  const palimpsest = resolveCityPalimpsest(state, settlement, style);
   const scaleBand = resolveSettlementScaleBand(settlement.population, settlement.administrativeTier);
   const biome: Biome =
     settlement.cellId < cells.biomeId.length
@@ -1289,21 +1293,34 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     return x >= envMinX && x <= envMaxX && y >= envMinY && y <= envMaxY && pointInPoly(x, y, envelope);
   };
 
+  const streetAxisStyle = palimpsest.streetStyle();
+  const streetAxisSpec = palimpsest.streetStyleSpec();
   let primaryAxisRad = contourAngleRad;
-  if (styleSpec.tileAnchor.snapAxesToIncomingRoutes && landBearings.length > 0) {
+  if (streetAxisSpec.tileAnchor.snapAxesToIncomingRoutes && landBearings.length > 0) {
     primaryAxisRad = landBearings[0]!;
-  } else if (style === 'east-asian' || style === 'mississippian' || style === 'central-mexican') {
+  } else if (
+    streetAxisStyle === 'east-asian' ||
+    streetAxisStyle === 'mississippian' ||
+    streetAxisStyle === 'central-mexican'
+  ) {
     primaryAxisRad = 0; // cardinal / astronomical axis
-  } else if (harborWaterfront && (style === 'norse-scandinavian' || style === 'polynesian')) {
-    primaryAxisRad = Math.atan2(harborWaterfront.waterNormal[1], harborWaterfront.waterNormal[0]) + Math.PI * 0.5;
-  } else if (waterBearingRad !== null && (style === 'norse-scandinavian' || style === 'polynesian')) {
+  } else if (
+    harborWaterfront &&
+    (streetAxisStyle === 'norse-scandinavian' || streetAxisStyle === 'polynesian')
+  ) {
+    primaryAxisRad =
+      Math.atan2(harborWaterfront.waterNormal[1], harborWaterfront.waterNormal[0]) + Math.PI * 0.5;
+  } else if (
+    waterBearingRad !== null &&
+    (streetAxisStyle === 'norse-scandinavian' || streetAxisStyle === 'polynesian')
+  ) {
     primaryAxisRad = waterBearingRad + Math.PI * 0.5;
   }
 
   // Exact circle-crossing gate entries right at the city wall / outer ring
   const isRectGridStyle =
-    styleSpec.streetPattern === 'orthogonal-grid' ||
-    styleSpec.streetPattern === 'cardinal-ward-grid';
+    streetAxisSpec.streetPattern === 'orthogonal-grid' ||
+    streetAxisSpec.streetPattern === 'cardinal-ward-grid';
   const handOffFrac = isRectGridStyle ? 0.85 : 0.78;
   const roadHandOffRadiusM = Math.max(120, Math.min(baseRadiusM * handOffFrac, baseRadiusM - 16));
   const roadGateEntries: RoadGateEntry[] = [];
@@ -2308,6 +2325,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     style,
     styleIndex,
     styleSpec,
+    palimpsest,
     scaleBand,
     biome,
     baseRadiusM,

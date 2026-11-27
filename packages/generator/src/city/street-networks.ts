@@ -645,7 +645,7 @@ export function generateStreetNetwork(
     addLine(tier, pts, w, true, false);
   };
 
-  const pattern = styleSpec.streetPattern;
+  const pattern = ctx.palimpsest.streetStyleSpec().streetPattern;
   const cosA = Math.cos(primaryAxisRad);
   const sinA = Math.sin(primaryAxisRad);
   const rotPt = (lx: number, ly: number): Pt => [cx + lx * cosA - ly * sinA, cy + lx * sinA + ly * cosA];

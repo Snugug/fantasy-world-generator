@@ -1,10 +1,16 @@
 <script lang="ts">
-  import type { SettlementCountParam } from '@fantasy-maps/core';
+  import type { SettlementCountParam, WorldTone } from '@fantasy-maps/core';
   import { parseCountDraft } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
   import AirshipIcon from '../AirshipIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
+
+  const WORLD_TONE_OPTIONS: readonly { id: WorldTone; label: string }[] = [
+    { id: 'high-fantasy', label: 'High Fantasy' },
+    { id: 'low-fantasy', label: 'Low Fantasy' },
+    { id: 'historical', label: 'Historical' },
+  ];
 
   const TECH = [
     { key: 'rail', label: 'Rail', icon: 'train' },
@@ -52,6 +58,23 @@
 </script>
 
 <div class="section-group">
+  <div class="field-row">
+    <label for="world-tone-select" class="field-label">Tone</label>
+    <select
+      id="world-tone-select"
+      name="worldTone"
+      data-testid="world-tone-select"
+      class="field-select tone-select"
+      value={store.worldTone}
+      disabled={store.worldBusy}
+      onchange={(e) => store.setWorldTone(e.currentTarget.value as WorldTone)}
+    >
+      {#each WORLD_TONE_OPTIONS as opt (opt.id)}
+        <option value={opt.id}>{opt.label}</option>
+      {/each}
+    </select>
+  </div>
+
   <div class="field-row">
     <label for="polity-count-input" class="field-label">States</label>
     <input
@@ -138,6 +161,12 @@
     font-family: var(--font-mono);
   }
 
+  .tone-select {
+    width: auto;
+    min-width: 8.25rem;
+  }
+
+  .tone-select:disabled,
   .count-input:disabled {
     opacity: 0.6;
     cursor: not-allowed;

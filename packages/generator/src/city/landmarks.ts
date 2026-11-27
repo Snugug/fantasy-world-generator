@@ -3,13 +3,17 @@ import {
   dequantizeCityMeters,
   encodeMeterRing,
   resolveInstitutionLabel,
+  type ArchitecturalStyle,
   type CityLandmarkFeature,
   type CityLandmarkPart,
   type InstitutionKind,
   type InstitutionScale,
   type Prng,
 } from '@fantasy-maps/core';
-import { selectStyleSignatureInstitutions } from '../architectural-styles.js';
+import {
+  selectStyleSignatureInstitutions,
+  type ArchitecturalStyleSpec,
+} from '../architectural-styles.js';
 import {
   CircleOccupancyGrid,
   crossPoly,
@@ -154,9 +158,15 @@ class StreetSegmentIndex {
  */
 export function transitPrecinctRadiusM(ctx: CitySiteContext, kind: 'skyport' | 'teleportation-circle'): number | null {
   const { settlement } = ctx;
-  let scale: InstitutionScale | null = settlement.institutions.find((i) => i.kind === kind)?.scale ?? null;
+  const inst = settlement.institutions.find((i) => i.kind === kind);
+  const ward = inst?.anchoredWardId
+    ? settlement.wards.find((w) => w.id === inst.anchoredWardId)
+    : undefined;
+  const lmStyle = ctx.palimpsest.landmarkStyle(kind, ward);
+  const lmSpec = ctx.palimpsest.landmarkStyleSpec(kind, ward);
+  let scale: InstitutionScale | null = inst?.scale ?? null;
   if (!scale) {
-    const sig = selectStyleSignatureInstitutions(ctx.style, {
+    const sig = selectStyleSignatureInstitutions(lmStyle, {
       scaleBand: ctx.scaleBand,
       terrainFeatures: settlement.physicalForm.terrainFeatures,
       waterFeatures: settlement.physicalForm.waterFeatures,
@@ -166,7 +176,7 @@ export function transitPrecinctRadiusM(ctx: CitySiteContext, kind: 'skyport' | '
     scale = sig?.defaultScale ?? null;
   }
   if (!scale) return null;
-  return scaleSizeMeters(scale, ctx.styleSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
+  return scaleSizeMeters(scale, lmSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
 }
 
 function scaleSizeMeters(scale: InstitutionScale, mult: number): number {
@@ -183,8 +193,11 @@ function buildLandmarkParts(
   angleRad: number,
   railMode: 'terminus' | 'through' | 'central' = 'terminus',
   streets: StreetSegmentIndex | null = null,
+  styleOverride?: ArchitecturalStyle,
+  styleSpecOverride?: ArchitecturalStyleSpec,
 ): CityLandmarkPart[] {
-  const { style, styleSpec } = ctx;
+  const style = styleOverride ?? ctx.style;
+  const styleSpec = styleSpecOverride ?? ctx.styleSpec;
   const s = scaleSizeMeters(scale, styleSpec.tileAnchor.footprintScaleMultiplier);
   const parts: CityLandmarkPart[] = [];
 
@@ -558,11 +571,27 @@ export function placeCityLandmarks(
   /** Whether a landmark of this kind and scale, placed here and turned so, stands clear of every street. */
   // Each kind's outline laid out once at the origin, unturned; a candidate turns and moves it.
   const localRings = new Map<string, { rings: Pt[][]; reach: number }>();
-  const localOf = (kind: InstitutionKind, scale: InstitutionScale): { rings: Pt[][]; reach: number } => {
-    const k = `${kind}|${scale}`;
+  const localOf = (
+    kind: InstitutionKind,
+    scale: InstitutionScale,
+    lmStyle: ArchitecturalStyle,
+    lmSpec: ArchitecturalStyleSpec,
+  ): { rings: Pt[][]; reach: number } => {
+    const k = `${lmStyle}|${kind}|${scale}`;
     let local = localRings.get(k);
     if (!local) {
-      const rings = buildLandmarkParts(kind, scale, ctx, 0, 0, 0).map(landmarkPartRing);
+      const rings = buildLandmarkParts(
+        kind,
+        scale,
+        ctx,
+        0,
+        0,
+        0,
+        'terminus',
+        null,
+        lmStyle,
+        lmSpec,
+      ).map(landmarkPartRing);
       let reach = 0;
       for (const r of rings) for (const p of r) reach = Math.max(reach, Math.hypot(p[0], p[1]));
       localRings.set(k, (local = { rings, reach }));
@@ -570,9 +599,22 @@ export function placeCityLandmarks(
     return local;
   };
   /** How far a landmark's parts reach from its centre, metres. */
-  const reachOf = (kind: InstitutionKind, scale: InstitutionScale): number => localOf(kind, scale).reach;
-  const clearOfStreets = (kind: InstitutionKind, scale: InstitutionScale, x: number, y: number, angleRad: number): boolean => {
-    const local = localOf(kind, scale);
+  const reachOf = (
+    kind: InstitutionKind,
+    scale: InstitutionScale,
+    lmStyle: ArchitecturalStyle,
+    lmSpec: ArchitecturalStyleSpec,
+  ): number => localOf(kind, scale, lmStyle, lmSpec).reach;
+  const clearOfStreets = (
+    kind: InstitutionKind,
+    scale: InstitutionScale,
+    x: number,
+    y: number,
+    angleRad: number,
+    lmStyle: ArchitecturalStyle,
+    lmSpec: ArchitecturalStyleSpec,
+  ): boolean => {
+    const local = localOf(kind, scale, lmStyle, lmSpec);
     // Nothing within reach of any part: clear.
     if (!streetIndex.near(x, y, local.reach + LANDMARK_STREET_MARGIN_M)) return true;
     const c = Math.cos(angleRad);
@@ -690,14 +732,20 @@ export function placeCityLandmarks(
     'warehouse',
   ]);
 
+  const wardById = new Map(settlement.wards.map((w) => [w.id, w]));
+
   for (let i = 0; i < pending.length; i++) {
     const item = pending[i]!;
+    const itemWard = wardById.get(item.wardId);
+    const lmStyle = ctx.palimpsest.landmarkStyle(item.kind, itemWard);
+    const lmSpec = ctx.palimpsest.landmarkStyleSpec(item.kind, itemWard);
+    const lmStyleIndex = ctx.palimpsest.landmarkStyleIndex(item.kind, itemWard);
     const wardRing =
       wardPart.wardRingsById.get(item.wardId) ??
       wardPart.wardRingsById.values().next().value ??
       ctx.dryEnvelope;
     const wardCenter = polygonCentroid(wardRing);
-    const s = scaleSizeMeters(item.scale, styleSpec.tileAnchor.footprintScaleMultiplier);
+    const s = scaleSizeMeters(item.scale, lmSpec.tileAnchor.footprintScaleMultiplier);
     const radius = s * 0.72;
 
     let pos: Pt | null = null;
@@ -783,7 +831,7 @@ export function placeCityLandmarks(
         let found = false;
         const nudges = wf.isOcean ? [1, 3, -1, 5, -3] : [0, 2, -2, 4];
         for (let sc: InstitutionScale | null = item.scale; sc && !found; sc = SMALLER_HARBOR[sc]) {
-          const scSize = scaleSizeMeters(sc, styleSpec.tileAnchor.footprintScaleMultiplier);
+          const scSize = scaleSizeMeters(sc, lmSpec.tileAnchor.footprintScaleMultiplier);
           for (const nudge of nudges) {
             for (const b of berths) {
               const px = b.p[0] + b.nx * nudge;
@@ -792,7 +840,7 @@ export function placeCityLandmarks(
               if (wf.isOcean && ctx.localRiverRuns.length > 0 && ctx.isInRiver(px, py, 14)) continue;
               if (onStationFootprint(ctx.station, px, py, scSize * 0.65)) continue;
               if (occupancy.overlaps(px, py, scSize * 0.45, 2)) continue;
-              if (!clearOfStreets(item.kind, sc, px, py, b.ang)) continue;
+              if (!clearOfStreets(item.kind, sc, px, py, b.ang, lmStyle, lmSpec)) continue;
               // Verify berth actually sits on the water's edge (waterward side near water, landward side dry)
               if (!ctx.isDry(px - b.nx * 6, py - b.ny * 6, 0)) continue;
               if (!ctx.isInWater(px + b.nx * 18, py + b.ny * 18, 0)) continue;
@@ -810,7 +858,7 @@ export function placeCityLandmarks(
         const wx = Math.cos(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
         const wy = Math.sin(ctx.waterBearingRad ?? Math.atan2(sp[1] - center[1], sp[0] - center[0]));
         const candAng = Math.atan2(-wx, wy);
-        if (clearOfStreets(item.kind, item.scale, sp[0], sp[1], candAng)) {
+        if (clearOfStreets(item.kind, item.scale, sp[0], sp[1], candAng, lmStyle, lmSpec)) {
           pos = sp;
           angle = candAng;
         }
@@ -842,7 +890,7 @@ export function placeCityLandmarks(
       // far enough that no part reaches it or its footway: for major and monumental institutions the
       // paved arterial and causeway boulevards first, then every drivable street.
       const besideStreet = (scale: InstitutionScale): { pos: Pt; angle: number } | null => {
-        const rad = scaleSizeMeters(scale, styleSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
+        const rad = scaleSizeMeters(scale, lmSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
         const pools =
           (item.scale === 'monumental' || item.scale === 'major') && mainStreetAnchors.length > 0
             ? [mainStreetAnchors, streetAnchors]
@@ -854,10 +902,10 @@ export function placeCityLandmarks(
           if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
           checkedAnchors++;
           const side = sa % 2 === 0 ? 1 : -1;
-          const off = Math.max(rad + 10, reachOf(item.kind, scale) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
+          const off = Math.max(rad + 10, reachOf(item.kind, scale, lmStyle, lmSpec) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
           const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
           const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
-          if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad)) continue;
+          if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad, lmStyle, lmSpec)) continue;
           if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
           if (!ctx.isInsideEnvelope(cx, cy)) continue;
           if (occupancy.overlaps(cx, cy, rad, 6)) continue;
@@ -880,7 +928,7 @@ export function placeCityLandmarks(
           const r = minR * (isCore ? 1.0 : 0.45) + (attempt / 28) * (maxR - minR) * 0.75;
           const cx = anchor[0] + Math.cos(a) * r;
           const cy = anchor[1] + Math.sin(a) * r;
-          if (!clearOfStreets(item.kind, item.scale, cx, cy, angle)) continue;
+          if (!clearOfStreets(item.kind, item.scale, cx, cy, angle, lmStyle, lmSpec)) continue;
           if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
           if (!ctx.isInsideEnvelope(cx, cy)) continue;
           if (attempt < 14 && !pointInPoly(cx, cy, wardRing)) continue;
@@ -909,7 +957,7 @@ export function placeCityLandmarks(
           const r = rng.range(wardPart.plazaRadiusM + 18, baseRadiusM * 0.58);
           const cx = center[0] + Math.cos(a) * r;
           const cy = center[1] + Math.sin(a) * r;
-          if (!clearOfStreets(item.kind, item.scale, cx, cy, angle)) continue;
+          if (!clearOfStreets(item.kind, item.scale, cx, cy, angle, lmStyle, lmSpec)) continue;
           if (ctx.isInWater(cx, cy, radius * 0.4)) continue;
           if (occupancy.overlaps(cx, cy, radius * 0.75, 2)) continue;
           if (isBlockedSpot(cx, cy, radius * 0.8)) continue;
@@ -927,7 +975,7 @@ export function placeCityLandmarks(
             const a = primaryAxisRad + (k / n) * Math.PI * 2;
             const cx = center[0] + Math.cos(a) * r;
             const cy = center[1] + Math.sin(a) * r;
-            if (!clearOfStreets(item.kind, item.scale, cx, cy, angle)) continue;
+            if (!clearOfStreets(item.kind, item.scale, cx, cy, angle, lmStyle, lmSpec)) continue;
             if (ctx.isInWater(cx, cy, radius * 0.45)) continue;
             if (!ctx.isInsideEnvelope(cx, cy)) continue;
             if (isBlockedSpot(cx, cy, radius * 0.6)) continue;
@@ -969,6 +1017,8 @@ export function placeCityLandmarks(
       angle,
       railMode,
       streetIndex,
+      lmStyle,
+      lmSpec,
     );
 
     let minX = Infinity;
@@ -983,7 +1033,7 @@ export function placeCityLandmarks(
       if (b[3] > maxY) maxY = b[3];
     }
 
-    const localizedLabel = resolveInstitutionLabel(item.kind, style, item.scale);
+    const localizedLabel = resolveInstitutionLabel(item.kind, lmStyle, item.scale);
     const minZoom = 10;
 
     landmarks.push({
@@ -997,6 +1047,7 @@ export function placeCityLandmarks(
       centroid: pos,
       boundsMeters: [minX, minY, maxX, maxY],
       minZoom,
+      styleIndex: lmStyleIndex,
     });
   }
 

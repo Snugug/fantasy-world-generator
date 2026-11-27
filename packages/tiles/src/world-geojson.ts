@@ -1,4 +1,5 @@
 import {
+  CULTURE_PALETTE,
   LANGUAGE_PALETTE,
   RELIGION_PALETTE,
   deriveSeed,
@@ -1993,5 +1994,21 @@ export function buildLanguageGeoJsonSource(state: WorldState): GeoJSON.FeatureCo
     shareIds: state.cells.languageShareIds,
     shareWeights: state.cells.languageShareWeights,
     seedKey: 'tiles:languages',
+  });
+}
+
+/**
+ * Standalone on-demand GeoJSON builder for the Cultures map overlay.
+ * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while hidden.
+ */
+export function buildCultureGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  return buildShareOverlayGeoJsonSource(state, {
+    palette: CULTURE_PALETTE,
+    entities: state.cultures,
+    primaryIdArr: state.cells.cultureId,
+    shareOffsets: state.cells.cultureShareOffsets,
+    shareIds: state.cells.cultureShareIds,
+    shareWeights: state.cells.cultureShareWeights,
+    seedKey: 'tiles:cultures',
   });
 }

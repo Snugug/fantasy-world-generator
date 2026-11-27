@@ -112,4 +112,58 @@ describe('the map key', () => {
     expect(langSection!.entries.map((e) => e.label)).toEqual(['Tirilmic', 'Karic']);
     expect(langSection!.entries.every((e) => e.description === '')).toBe(true);
   });
+
+  it('adds a Cultures section listing only living cultures when supplied', () => {
+    const sections = mapLegend(
+      CLEAN_ATLAS_STYLE,
+      tech({}),
+      [],
+      [],
+      [
+        {
+          id: 1,
+          name: 'Tirilmi',
+          cultureType: 'Generic',
+          primaryLanguageId: 1,
+          namebaseId: 'medieval-romance',
+          colorHex: '#3b7ea1',
+          originCellId: 10,
+          expansionism: 1,
+          status: 'living',
+          architecturalStyle: 'greco-roman',
+          pinned: false,
+        },
+        {
+          id: 2,
+          name: 'Aureli',
+          cultureType: 'Highland',
+          primaryLanguageId: 2,
+          namebaseId: 'roman',
+          colorHex: '#888888',
+          originCellId: 20,
+          expansionism: 1,
+          status: 'extinct',
+          architecturalStyle: 'cyclopean-primordial',
+          pinned: false,
+        },
+        {
+          id: 3,
+          name: 'Vaelori',
+          cultureType: 'River',
+          primaryLanguageId: 3,
+          namebaseId: 'germanic',
+          colorHex: '#aa6644',
+          originCellId: 30,
+          expansionism: 1,
+          status: 'subsumed',
+          architecturalStyle: 'east-asian',
+          pinned: false,
+        },
+      ],
+    );
+    const cultSection = sections.find((s) => s.id === 'cultures');
+    expect(cultSection).toBeDefined();
+    expect(cultSection!.entries.map((e) => e.label)).toEqual(['Tirilmi']);
+    expect(cultSection!.entries[0]!.description).toBe('Greco-Roman.');
+  });
 });

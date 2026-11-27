@@ -6,6 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_STYLES,
+  CULTURE_PALETTE,
+  CULTURE_PALETTE_RGB,
+  CULTURE_STATUSES,
+  DEFAULT_WORLD_TONE,
   LANGUAGE_KINDS,
   LANGUAGE_PALETTE,
   LANGUAGE_PALETTE_RGB,
@@ -24,6 +28,7 @@ import {
   RELIGION_PALETTE,
   RELIGION_PALETTE_RGB,
   SACRED_FIGURE_KINDS,
+  WORLD_TONES,
   computeBoundsForAspect,
   computeSettlementTechLevel,
   computeWorldBounds,
@@ -31,9 +36,12 @@ import {
   createEmptyWorldCells,
   createEmptyWorldState,
   createWorldMeta,
+  getStylesForTone,
   haversineMeters,
+  isLivingCulture,
   lonLatToMercatorNormalized,
   resolveInstitutionLabel,
+  resolveLandmarkPalimpsestStyle,
   resolveSettlementScaleBand,
   resolveStyleDefaultWallTopology,
   validateSettlementInvariants,
@@ -44,6 +52,7 @@ import {
   type MeshGraph,
   type Religion,
   type Settlement,
+  type SettlementArchitecture,
 } from '../src/index.js';
 
 /** Width divided by height of a map sheet as drawn (Web Mercator). */
@@ -491,5 +500,112 @@ describe('language ontology, palette, and cell arrays', () => {
       pinned: false,
     };
     expect(sample.kind).toBe('language');
+  });
+});
+
+describe('world tone, culture palette, architectural palimpsest & cell arrays', () => {
+  it('filters architectural styles cleanly by WorldTone', () => {
+    expect(WORLD_TONES).toEqual(['historical', 'low-fantasy', 'high-fantasy']);
+    expect(DEFAULT_WORLD_TONE).toBe('high-fantasy');
+    expect(getStylesForTone('historical')).toHaveLength(18);
+    expect(getStylesForTone('low-fantasy')).toHaveLength(23);
+    expect(getStylesForTone('high-fantasy')).toHaveLength(27);
+    expect(getStylesForTone('low-fantasy')).not.toContain('clockwork-automaton');
+    expect(getStylesForTone('low-fantasy')).not.toContain('insectoid-hive');
+    expect(getStylesForTone('low-fantasy')).toContain('subterranean-hold');
+    expect(getStylesForTone('low-fantasy')).toContain('sylvan-canopy');
+  });
+
+  it('exports 16-slot CULTURE_PALETTE and initializes culture share & substrate cell arrays', () => {
+    expect(CULTURE_STATUSES).toEqual(['living', 'subsumed', 'extinct']);
+    expect(CULTURE_PALETTE).toHaveLength(16);
+    expect(CULTURE_PALETTE_RGB).toHaveLength(16);
+    for (let i = 0; i < 16; i++) {
+      const hex = CULTURE_PALETTE[i]!;
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+      const [r, g, b] = CULTURE_PALETTE_RGB[i]!;
+      expect(Math.round(r * 255)).toBe(parseInt(hex.slice(1, 3), 16));
+      expect(Math.round(g * 255)).toBe(parseInt(hex.slice(3, 5), 16));
+      expect(Math.round(b * 255)).toBe(parseInt(hex.slice(5, 7), 16));
+    }
+
+    const state = createEmptyWorldState(createWorldMeta(7), makeTinyMesh(5));
+    expect(state.architecturalSpheres).toEqual([]);
+    expect(state.meta.params.worldTone).toBe('high-fantasy');
+    expect(state.cells.cultureShareOffsets).toBeInstanceOf(Uint32Array);
+    expect(state.cells.cultureShareOffsets).toHaveLength(6);
+    expect(state.cells.cultureShareIds).toBeInstanceOf(Uint16Array);
+    expect(state.cells.cultureShareIds).toHaveLength(0);
+    expect(state.cells.cultureShareWeights).toBeInstanceOf(Uint8Array);
+    expect(state.cells.cultureShareWeights).toHaveLength(0);
+    expect(state.cells.substrateCultureId).toBeInstanceOf(Uint16Array);
+    expect(state.cells.substrateCultureId).toHaveLength(5);
+    expect(state.cells.substrateStrength).toBeInstanceOf(Uint8Array);
+    expect(state.cells.substrateStrength).toHaveLength(5);
+    expect(isLivingCulture({ status: undefined })).toBe(true);
+    expect(isLivingCulture({ status: 'living' })).toBe(true);
+    expect(isLivingCulture({ status: 'subsumed' })).toBe(false);
+    expect(isLivingCulture({ status: 'extinct' })).toBe(false);
+  });
+
+  it('validates settlement cultureShares sums and SettlementArchitecture invariants', () => {
+    expect(validateSettlementInvariants({ ...validCity, cultureShares: { 1: 0.7, 2: 0.3 } })).toEqual([]);
+    expect(validateSettlementInvariants({ ...validCity, cultureShares: { 1: 0.5, 2: 0.2 } }).length).toBeGreaterThan(0);
+    expect(validateSettlementInvariants({ ...validCity, cultureShares: {} }, { requireCultureShares: true }).length).toBeGreaterThan(0);
+    expect(
+      validateSettlementInvariants({
+        ...validCity,
+        architecture: { primaryStyle: 'east-asian', substrateStyle: 'greco-roman', layeringMode: 'native' },
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateSettlementInvariants({
+        ...validCity,
+        architecture: { primaryStyle: 'east-asian', substrateStyle: 'east-asian', layeringMode: 'conquest-overlay' },
+      }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateSettlementInvariants({
+        ...validCity,
+        architecture: { primaryStyle: 'east-asian', substrateStyle: 'greco-roman', layeringMode: 'conquest-overlay' },
+      }),
+    ).toEqual([]);
+  });
+
+  it('resolves palimpsest landmark styles cleanly across all 5 layering modes', () => {
+    const conquest: SettlementArchitecture = {
+      primaryStyle: 'islamic-persianate',
+      substrateStyle: 'greco-roman',
+      layeringMode: 'conquest-overlay',
+    };
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'temple')).toBe('islamic-persianate');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'barracks')).toBe('islamic-persianate');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'university')).toBe('islamic-persianate');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'bathhouse', { cultureTag: 'old-town' })).toBe('greco-roman');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'market', { cultureTag: 'old-town' })).toBe('greco-roman');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'market', { cultureTag: 'citadel-enclave' })).toBe('islamic-persianate');
+
+    const dual: SettlementArchitecture = {
+      primaryStyle: 'medieval-european',
+      substrateStyle: 'east-asian',
+      layeringMode: 'dual-city',
+    };
+    expect(resolveLandmarkPalimpsestStyle(dual, 'citadel', { cultureTag: 'citadel-enclave' })).toBe('medieval-european');
+    expect(resolveLandmarkPalimpsestStyle(dual, 'market', { cultureTag: undefined })).toBe('east-asian');
+
+    const ruin: SettlementArchitecture = {
+      primaryStyle: 'sylvan-canopy',
+      substrateStyle: 'cyclopean-primordial',
+      layeringMode: 'reoccupied-ruin',
+    };
+    expect(resolveLandmarkPalimpsestStyle(ruin, 'market')).toBe('sylvan-canopy');
+
+    const syncretic: SettlementArchitecture = {
+      primaryStyle: 'east-asian',
+      substrateStyle: 'greco-roman',
+      layeringMode: 'syncretic',
+    };
+    expect(resolveLandmarkPalimpsestStyle(syncretic, 'temple')).toBe('east-asian');
+    expect(resolveLandmarkPalimpsestStyle(syncretic, 'bathhouse')).toBe('greco-roman');
   });
 });

@@ -208,6 +208,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       uniforms: {
         u_useReligionPalette: 1,
         u_useLanguagePalette: 0,
+        u_useCulturePalette: 0,
         u_useCategoryPalette: 0,
         u_useBiomePalette: 0,
         u_fillColor: [1, 1, 1, 1],
@@ -222,6 +223,23 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       opacity: 0.36,
       uniforms: {
         u_useLanguagePalette: 1,
+        u_useReligionPalette: 0,
+        u_useCulturePalette: 0,
+        u_useCategoryPalette: 0,
+        u_useBiomePalette: 0,
+        u_fillColor: [1, 1, 1, 1],
+      },
+    },
+    {
+      id: 'cultures',
+      source: 'cultures',
+      primitive: 'polygon',
+      stencilMode: 'test-mask',
+      visible: false,
+      opacity: 0.36,
+      uniforms: {
+        u_useCulturePalette: 1,
+        u_useLanguagePalette: 0,
         u_useReligionPalette: 0,
         u_useCategoryPalette: 0,
         u_useBiomePalette: 0,

@@ -40,6 +40,7 @@ export function generateRequestFor(s: WorldSettings): GenerateRequest {
       polityCount: s.polityCount,
       settlementCount: s.settlementCount,
       transportTech: { ...s.transportTech },
+      worldTone: s.worldTone,
     },
   };
 }

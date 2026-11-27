@@ -25,6 +25,7 @@ import {
   type Settlement,
   type SettlementGeometryResolver,
   type UrbanDensity,
+  type WardCultureTag,
   type WardLandUse,
   type WealthStratum,
   type WorldState,
@@ -37,6 +38,8 @@ export interface HitWardDetails {
   landUse: WardLandUse;
   wealth: WealthStratum;
   density: UrbanDensity;
+  cultureTag?: WardCultureTag;
+  cultureId?: number;
 }
 
 export interface HitLandmarkDetails {
@@ -63,6 +66,10 @@ export interface HitTestResult {
   biome: Biome;
   polity: Polity | null;
   culture: Culture | null;
+  /** Ordered living cultures present at this place (settlements and open ground). */
+  cultures: Array<{ culture: Culture; share: number }>;
+  /** Contiguous precursor or conquered former culture on this cell (when present). */
+  substrateCulture: { culture: Culture; strength: number } | null;
   religion: Religion | null;
   secondaryReligion: { religion: Religion; share: number } | null;
   /** Ordered faiths present at this place (unbounded breakdown for both settlements and open ground). */
@@ -415,6 +422,8 @@ export class SpatialQueryEngine {
         biome: 'ocean',
         polity: null,
         culture: null,
+        cultures: [],
+        substrateCulture: null,
         religion: null,
         secondaryReligion: null,
         religions: [],
@@ -561,12 +570,15 @@ export class SpatialQueryEngine {
         for (let wi = 0; wi < geom.wards.length; wi++) {
           const w = geom.wards[wi]!;
           if (pointInQuantizedRing(dxM, dyM, w.ring)) {
+            const rawWard = cand.wards.find((sw) => sw.id === w.wardId);
             hitWard = {
               id: w.wardId,
               name: w.name,
               landUse: w.landUse,
               wealth: w.wealth,
               density: w.density,
+              ...(rawWard?.cultureTag ? { cultureTag: rawWard.cultureTag } : {}),
+              ...(rawWard?.cultureId !== undefined ? { cultureId: rawWard.cultureId } : {}),
             };
             break;
           }
@@ -636,12 +648,56 @@ export class SpatialQueryEngine {
     }
 
     const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
+    const isDryGround = resolvedBiome !== 'ocean' && resolvedBiome !== 'lake';
     const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
     const cid = bestSettlement
       ? bestSettlement.cultureId
-      : resolvedBiome === 'ocean'
-        ? 0
-        : cells.cultureId[cellId]!;
+      : isDryGround
+        ? cells.cultureId[cellId]!
+        : 0;
+
+    const cultures: Array<{ culture: Culture; share: number }> = [];
+    if (bestSettlement) {
+      for (const [k, v] of Object.entries(bestSettlement.cultureShares ?? {})) {
+        if (v <= 0) continue;
+        const c = this.cultureById.get(Number(k));
+        if (c) cultures.push({ culture: c, share: v });
+      }
+      if (cultures.length === 0 && cid > 0) {
+        const c = this.cultureById.get(cid);
+        if (c) cultures.push({ culture: c, share: 1 });
+      }
+      cultures.sort((a, b) => b.share - a.share || a.culture.id - b.culture.id);
+    } else if (isDryGround) {
+      if (cells.cultureShareOffsets && cells.cultureShareOffsets.length === mesh.cellCount + 1) {
+        const start = cells.cultureShareOffsets[cellId]!;
+        const end = cells.cultureShareOffsets[cellId + 1]!;
+        for (let k = start; k < end; k++) {
+          const entryCid = cells.cultureShareIds[k]!;
+          const w = cells.cultureShareWeights[k]! / 255;
+          if (entryCid <= 0 || w <= 0) continue;
+          const c = this.cultureById.get(entryCid);
+          if (c) cultures.push({ culture: c, share: w });
+        }
+      }
+      if (cultures.length === 0 && cid > 0) {
+        const c = this.cultureById.get(cid);
+        if (c) cultures.push({ culture: c, share: 1 });
+      }
+      cultures.sort((a, b) => b.share - a.share || a.culture.id - b.culture.id);
+    }
+
+    let substrateCulture: { culture: Culture; strength: number } | null = null;
+    if (isDryGround && cells.substrateCultureId && cells.substrateStrength) {
+      const subCid = cells.substrateCultureId[cellId]!;
+      const subStr = cells.substrateStrength[cellId]!;
+      if (subCid > 0 && subStr > 0) {
+        const subC = this.cultureById.get(subCid);
+        if (subC) {
+          substrateCulture = { culture: subC, strength: subStr / 255 };
+        }
+      }
+    }
 
     let primaryReligion: Religion | null = null;
     let secondaryReligion: { religion: Religion; share: number } | null = null;
@@ -721,6 +777,8 @@ export class SpatialQueryEngine {
       biome: resolvedBiome,
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
       culture: cid > 0 ? (this.cultureById.get(cid) ?? null) : null,
+      cultures,
+      substrateCulture,
       religion: primaryReligion,
       secondaryReligion,
       religions,

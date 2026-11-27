@@ -14,6 +14,7 @@ import {
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
+  buildCultureGeoJsonSource,
   buildLanguageGeoJsonSource,
   buildReligionGeoJsonSource,
   exportTerrainCacheSnapshot,
@@ -154,6 +155,10 @@ let languagesOverlayActive = false;
 let languagesOverlayEnabledGen = -1;
 let cachedLanguagesSource: GeoJSON.FeatureCollection | null = null;
 let pendingLanguagePatchTimer: ReturnType<typeof setTimeout> | null = null;
+let culturesOverlayActive = false;
+let culturesOverlayEnabledGen = -1;
+let cachedCulturesSource: GeoJSON.FeatureCollection | null = null;
+let pendingCulturePatchTimer: ReturnType<typeof setTimeout> | null = null;
 let nextTileJobId = 1;
 const pendingTileQueue: PendingTileJob[] = [];
 const cancelledKeysByEpoch = new Map<number, Set<string>>();
@@ -188,13 +193,20 @@ function clearLanguagePatchTimer(): void {
   }
 }
 
+function clearCulturePatchTimer(): void {
+  if (pendingCulturePatchTimer !== null) {
+    clearTimeout(pendingCulturePatchTimer);
+    pendingCulturePatchTimer = null;
+  }
+}
+
 function withoutLazyOverlayPolygons(
   polygons: Record<string, PolygonGpuBuffers>,
 ): Record<string, PolygonGpuBuffers> {
-  if (!('religions' in polygons) && !('languages' in polygons)) return polygons;
+  if (!('religions' in polygons) && !('languages' in polygons) && !('cultures' in polygons)) return polygons;
   const copy: Record<string, PolygonGpuBuffers> = {};
   for (const [k, v] of Object.entries(polygons)) {
-    if (k !== 'religions' && k !== 'languages') copy[k] = v;
+    if (k !== 'religions' && k !== 'languages' && k !== 'cultures') copy[k] = v;
   }
   return copy;
 }
@@ -235,18 +247,21 @@ function deliverTilePayload(
   if (epoch < minActiveEpoch) return;
   if (!fromCache && persistScopeKey) {
     const basePayload: CompiledTilePayload =
-      'religions' in payload.polygons || 'languages' in payload.polygons
+      'religions' in payload.polygons || 'languages' in payload.polygons || 'cultures' in payload.polygons
         ? { ...payload, polygons: withoutLazyOverlayPolygons(payload.polygons) }
         : payload;
     tileCacheDb.queueTileSave(persistScopeKey, basePayload);
   }
   // Ensure every delivered tile (IDB cache hit, in-flight pool worker, or inline compile)
-  // carries the lazy religions / languages polygon layers whenever those overlays are active.
+  // carries the lazy religions / languages / cultures polygon layers whenever those overlays are active.
   if (religionsOverlayEnabledGen === worldGeneration && tilePipeline && !payload.polygons.religions) {
     payload.polygons.religions = tilePipeline.compileReligionsTile(payload.coord).buffer;
   }
   if (languagesOverlayEnabledGen === worldGeneration && tilePipeline && !payload.polygons.languages) {
     payload.polygons.languages = tilePipeline.compileLanguagesTile(payload.coord).buffer;
+  }
+  if (culturesOverlayEnabledGen === worldGeneration && tilePipeline && !payload.polygons.cultures) {
+    payload.polygons.cultures = tilePipeline.compileCulturesTile(payload.coord).buffer;
   }
   const transferables = collectTileTransferables(payload);
   const response: WorkerResponse = {
@@ -293,6 +308,14 @@ function createPoolSlot(): PoolSlot | null {
               source: cachedLanguagesSource,
             };
             slot.worker.postMessage(setLang);
+          }
+          if (culturesOverlayEnabledGen === worldGeneration && cachedCulturesSource) {
+            const setCult: TileWorkerRequest = {
+              type: 'setCulturesSource',
+              worldGen: msg.worldGen,
+              source: cachedCulturesSource,
+            };
+            slot.worker.postMessage(setCult);
           }
           // Seed worker with any cities already synthesized for this world
           for (const [sid, geom] of cityGeometryCache.entries()) {
@@ -401,6 +424,7 @@ function ensurePoolHydratedForCurrentWorld(): void {
     terrainSnapshot,
     religionsSource: religionsOverlayEnabledGen === targetGen ? cachedReligionsSource : null,
     languagesSource: languagesOverlayEnabledGen === targetGen ? cachedLanguagesSource : null,
+    culturesSource: culturesOverlayEnabledGen === targetGen ? cachedCulturesSource : null,
   };
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
@@ -664,6 +688,7 @@ function postGenerated(
       polities: state.polities,
       polityGeo: computePolityGeoSummaries(state),
       cultures: state.cultures,
+      architecturalSpheres: state.architecturalSpheres ?? [],
       religions: state.religions,
       languages: state.languages,
       namebaseNames: Object.fromEntries(state.namebases.map((nb) => [nb.id, nb.name])),
@@ -688,6 +713,9 @@ function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
   clearLanguagePatchTimer();
   cachedLanguagesSource = null;
   languagesOverlayEnabledGen = -1;
+  clearCulturePatchTimer();
+  cachedCulturesSource = null;
+  culturesOverlayEnabledGen = -1;
   pendingTileQueue.length = 0;
   synthesizingCityIds.clear();
   clearPoolHydrationTimers();
@@ -748,6 +776,7 @@ function installActiveWorldPipeline(
   complete: boolean,
   preserveReligionsSource = false,
   preserveLanguagesSource = false,
+  preserveCulturesSource = false,
 ): void {
   worldGeneration++;
   clearReligionPatchTimer();
@@ -763,6 +792,13 @@ function installActiveWorldPipeline(
   } else {
     cachedLanguagesSource = null;
     languagesOverlayEnabledGen = -1;
+  }
+  clearCulturePatchTimer();
+  if (preserveCulturesSource && culturesOverlayActive && cachedCulturesSource) {
+    culturesOverlayEnabledGen = worldGeneration;
+  } else {
+    cachedCulturesSource = null;
+    culturesOverlayEnabledGen = -1;
   }
   editRevision = 0;
   pendingTileQueue.length = 0;
@@ -819,11 +855,13 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   const reusableAtlas = tilePipeline?.glyphAtlas;
   const preservedReligions = religionsOverlayActive ? cachedReligionsSource : null;
   const preservedLanguages = languagesOverlayActive ? cachedLanguagesSource : null;
+  const preservedCultures = culturesOverlayActive ? cachedCulturesSource : null;
   cityGeometryCache.clear();
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, reusableAtlas, resolveSettlementGeometry, {
       religionsSource: preservedReligions,
       languagesSource: preservedLanguages,
+      culturesSource: preservedCultures,
     }),
   );
   spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
@@ -834,6 +872,7 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
     true,
     Boolean(preservedReligions),
     Boolean(preservedLanguages),
+    Boolean(preservedCultures),
   );
   postGenerated(requestId, 'generate', state, nextPipeline, true);
   keepWorld(requestId, transportCacheKey, state);
@@ -1201,6 +1240,54 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (end < coords.length) {
           pendingLanguagePatchTimer = setTimeout(() => {
             pendingLanguagePatchTimer = null;
+            emitBatch(end);
+          }, 0);
+        }
+      };
+      if (coords.length > 0) emitBatch(0);
+      return;
+    }
+
+    if (msg.type === 'enableCulturesOverlay') {
+      if (!tilePipeline || !currentState || msg.epoch < minActiveEpoch) return;
+      culturesOverlayActive = true;
+      const gen = worldGeneration;
+      if (culturesOverlayEnabledGen !== gen || !cachedCulturesSource) {
+        cachedCulturesSource = buildCultureGeoJsonSource(currentState);
+        tilePipeline.setCulturesSource(cachedCulturesSource);
+        culturesOverlayEnabledGen = gen;
+        for (const slot of poolSlots) {
+          if (slot.ready && slot.worldGen === gen) {
+            const setCult: TileWorkerRequest = {
+              type: 'setCulturesSource',
+              worldGen: gen,
+              source: cachedCulturesSource,
+            };
+            slot.worker.postMessage(setCult);
+          }
+        }
+      }
+      clearCulturePatchTimer();
+      const coords = msg.coords;
+      const BATCH_SIZE = 16;
+      const emitBatch = (startIdx: number): void => {
+        if (gen !== worldGeneration || !tilePipeline || msg.epoch < minActiveEpoch) return;
+        const end = Math.min(coords.length, startIdx + BATCH_SIZE);
+        for (let i = startIdx; i < end; i++) {
+          const coord = coords[i]!;
+          const { buffer, transferables } = tilePipeline.compileCulturesTile(coord);
+          const patch: WorkerResponse = {
+            type: 'tilePolygonPatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'cultures',
+            buffer,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(patch, transferables);
+        }
+        if (end < coords.length) {
+          pendingCulturePatchTimer = setTimeout(() => {
+            pendingCulturePatchTimer = null;
             emitBatch(end);
           }, 0);
         }

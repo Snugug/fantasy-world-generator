@@ -1,4 +1,5 @@
 import {
+  DEFAULT_WORLD_TONE,
   tileXYToBounds,
   type GeoBounds,
   type RealizedSettlementGeometry,
@@ -93,6 +94,7 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   let h = 0x811c9dc5;
   h = fnv1aUpdate(h, complete ? 1 : 0);
   h = fnv1aUpdate(h, meta.worldSeed);
+  h = fnv1aString(h, meta.params.worldTone ?? DEFAULT_WORLD_TONE);
   h = fnv1aUpdate(h, Math.round(meta.planetRadiusMeters));
   h = fnv1aUpdate(h, Math.round(meta.bounds.minLon * 1e4));
   h = fnv1aUpdate(h, Math.round(meta.bounds.minLat * 1e4));
@@ -106,6 +108,14 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   h = fnv1aUpdate(h, state.rivers.length);
   h = fnv1aUpdate(h, state.routes.length);
   h = fnv1aUpdate(h, state.railServices?.length ?? 0);
+  const spheres = state.architecturalSpheres ?? [];
+  h = fnv1aUpdate(h, spheres.length);
+  for (let i = 0; i < spheres.length; i++) {
+    const sp = spheres[i]!;
+    h = fnv1aUpdate(h, sp.id);
+    h = fnv1aUpdate(h, sp.originCellId);
+    h = fnv1aString(h, sp.architecturalStyle);
+  }
 
   // Sample cell arrays across 64 evenly-spaced probes + count pinned cells for user edits
   const n = mesh.cellCount;
@@ -115,6 +125,20 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
       h = fnv1aUpdate(h, Math.round(cells.elevationMeters[i]! * 10));
       h = fnv1aUpdate(h, cells.polityId[i]!);
       h = fnv1aUpdate(h, cells.cultureId[i]!);
+      if (cells.cultureShareOffsets && cells.cultureShareOffsets.length === n + 1) {
+        const cs = cells.cultureShareOffsets[i]!;
+        const ce = cells.cultureShareOffsets[i + 1]!;
+        h = fnv1aUpdate(h, ce - cs);
+        for (let k = cs; k < ce; k++) {
+          h = fnv1aUpdate(h, (cells.cultureShareIds[k]! << 8) | cells.cultureShareWeights[k]!);
+        }
+      }
+      if (cells.substrateCultureId && cells.substrateCultureId.length === n) {
+        h = fnv1aUpdate(h, cells.substrateCultureId[i]!);
+      }
+      if (cells.substrateStrength && cells.substrateStrength.length === n) {
+        h = fnv1aUpdate(h, cells.substrateStrength[i]!);
+      }
       h = fnv1aUpdate(h, cells.religionId[i]!);
       if (cells.religionShareOffsets.length === n + 1) {
         const rs = cells.religionShareOffsets[i]!;
@@ -153,6 +177,7 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   for (let i = 0; i < state.cultures.length; i++) {
     const c = state.cultures[i]!;
     h = fnv1aUpdate(h, c.id);
+    h = fnv1aString(h, c.status ?? 'living');
     if (c.architecturalStyle) h = fnv1aString(h, c.architecturalStyle);
   }
 
@@ -164,7 +189,10 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
  * wards, or institutions automatically misses stale cached city geometry.
  */
 export function computeSettlementSignature(state: WorldState, s: Settlement): string {
-  const culture = state.cultures.find((c) => c.id === s.cultureId);
+  const cultureById = new Map(state.cultures.map((c) => [c.id, c]));
+  const culture = cultureById.get(s.cultureId);
+  const polity = state.polities.find((p) => p.id === s.polityId);
+  const rulerCulture = polity ? cultureById.get(polity.dominantCultureId) : undefined;
   let h = 0x811c9dc5;
   h = fnv1aUpdate(h, s.id);
   h = fnv1aUpdate(h, s.citySeed);
@@ -176,7 +204,35 @@ export function computeSettlementSignature(state: WorldState, s: Settlement): st
   h = fnv1aUpdate(h, s.wards.length);
   h = fnv1aUpdate(h, s.institutions.length);
   h = fnv1aString(h, s.administrativeTier);
+  h = fnv1aString(h, s.physicalForm.wallTopology);
   if (culture?.architecturalStyle) h = fnv1aString(h, culture.architecturalStyle);
+  if (rulerCulture?.architecturalStyle) h = fnv1aString(h, rulerCulture.architecturalStyle);
+  if (s.architecture) {
+    h = fnv1aString(h, s.architecture.primaryStyle);
+    h = fnv1aString(h, s.architecture.layeringMode);
+    if (s.architecture.substrateStyle) h = fnv1aString(h, s.architecture.substrateStyle);
+    if (s.architecture.substrateCultureId !== undefined) {
+      h = fnv1aUpdate(h, s.architecture.substrateCultureId);
+    }
+  }
+  if (s.cultureShares) {
+    const entries = Object.entries(s.cultureShares).sort((a, b) => Number(a[0]) - Number(b[0]));
+    h = fnv1aUpdate(h, entries.length);
+    for (const [cid, share] of entries) {
+      h = fnv1aUpdate(h, Number(cid));
+      h = fnv1aUpdate(h, Math.round(share * 1000));
+    }
+  }
+  for (let i = 0; i < s.wards.length; i++) {
+    const w = s.wards[i]!;
+    h = fnv1aUpdate(h, w.enclosureRank);
+    if (w.cultureTag) h = fnv1aString(h, w.cultureTag);
+    if (w.cultureId !== undefined) {
+      h = fnv1aUpdate(h, w.cultureId);
+      const wc = cultureById.get(w.cultureId);
+      if (wc?.architecturalStyle) h = fnv1aString(h, wc.architecturalStyle);
+    }
+  }
   return h.toString(36);
 }
 

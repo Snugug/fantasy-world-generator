@@ -15,6 +15,7 @@
       store.builtTransportTech,
       store.summary?.religions ?? [],
       store.summary?.languages ?? [],
+      store.summary?.cultures ?? [],
     ),
   );
 

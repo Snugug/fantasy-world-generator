@@ -80,10 +80,14 @@ table(
     ['settlementCount unknown string', { settlementCount: 'many' }],
     ['transportTech missing', { transportTech: undefined }],
     ['transportTech non-boolean', { transportTech: { rail: 1, airship: true, teleportation: true } }],
+    ['unknown worldTone', { worldTone: 'grimdark' }],
   ],
 );
 
 describe('world.settings extras', () => {
+  it('uses settings version 4', () => {
+    expect(worldSettingsSliceDef.version).toBe(4);
+  });
   it('accepts a consistent portrait rotation', () => {
     expect(
       isWorldSettings({ ...worldSettingsSlice.value, orientation: 'portrait', rotationQuarterTurns: 1 }),
@@ -94,13 +98,17 @@ describe('world.settings extras', () => {
     expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 120 })).toBe(true);
   });
   const allTech = { rail: true, airship: true, teleportation: true, railTunnels: true, railMaturity: 0.5 };
-  const withoutTech = (): Record<string, unknown> => {
-    const { transportTech: _omit, ...rest } = worldSettingsSlice.value;
+  const withoutTechAndTone = (): Record<string, unknown> => {
+    const { transportTech: _omitTech, worldTone: _omitTone, ...rest } = worldSettingsSlice.value;
     return rest;
   };
-  it('v1 settings keep every field but switch to auto settlements, gain all transport technology, and lose the old seed lock', async () => {
+  const withoutTone = (): Record<string, unknown> => {
+    const { worldTone: _omitTone, ...rest } = worldSettingsSlice.value;
+    return rest;
+  };
+  it('v1 settings keep every field but switch to auto settlements, gain all transport technology and default tone, and lose the old seed lock', async () => {
     const backend = new MemoryBackend();
-    const v1Base = { ...withoutTech(), seed: 77, polityCount: 5, settlementCount: 80 };
+    const v1Base = { ...withoutTechAndTone(), seed: 77, polityCount: 5, settlementCount: 80 };
     backend.records.set('world.settings', {
       version: 1,
       savedAt: 1,
@@ -109,11 +117,16 @@ describe('world.settings extras', () => {
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
-    expect(slice.value).toEqual({ ...v1Base, settlementCount: 'auto', transportTech: allTech });
+    expect(slice.value).toEqual({
+      ...v1Base,
+      settlementCount: 'auto',
+      transportTech: allTech,
+      worldTone: 'high-fantasy',
+    });
   });
-  it('v2 settings keep every field, gain all transport technology, and lose the old seed lock', async () => {
+  it('v2 settings keep every field, gain all transport technology and default tone, and lose the old seed lock', async () => {
     const backend = new MemoryBackend();
-    const v2Base = { ...withoutTech(), seed: 91, polityCount: 4, settlementCount: 120 };
+    const v2Base = { ...withoutTechAndTone(), seed: 91, polityCount: 4, settlementCount: 120 };
     backend.records.set('world.settings', {
       version: 2,
       savedAt: 1,
@@ -122,7 +135,21 @@ describe('world.settings extras', () => {
     const reg = new SliceRegistry(backend);
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
-    expect(slice.value).toEqual({ ...v2Base, transportTech: allTech });
+    expect(slice.value).toEqual({ ...v2Base, transportTech: allTech, worldTone: 'high-fantasy' });
+  });
+  it('v3 settings preserve stored transportTech and gain default worldTone', async () => {
+    const backend = new MemoryBackend();
+    const customTech = { rail: false, airship: true, teleportation: false, railTunnels: false, railMaturity: 0.2 };
+    const v3Base = { ...withoutTone(), seed: 103, transportTech: customTech };
+    backend.records.set('world.settings', {
+      version: 3,
+      savedAt: 1,
+      value: v3Base,
+    });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldSettingsSliceDef);
+    await reg.hydrate();
+    expect(slice.value).toEqual({ ...v3Base, worldTone: 'high-fantasy' });
   });
   it('v1 settings that are out of range are dropped, leaving the defaults', async () => {
     const backend = new MemoryBackend();
@@ -153,6 +180,7 @@ describe('world fingerprint', () => {
     polityCount: { polityCount: 3 },
     settlementCount: { settlementCount: 5 },
     transportTech: { transportTech: { ...base.transportTech, rail: !base.transportTech.rail } },
+    worldTone: { worldTone: 'historical' },
   };
   it.each(Object.entries(changes))('differs when %s changes', (_k, patch) => {
     expect(worldFingerprint({ ...base, ...patch })).not.toBe(worldFingerprint(base));

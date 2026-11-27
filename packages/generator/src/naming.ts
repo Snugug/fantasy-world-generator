@@ -1275,3 +1275,93 @@ export function generateLanguageName(
   usedNames.add(fallbackRoot);
   return fallbackRoot;
 }
+
+const ETHNONYM_VOWEL_SUFFIXES = ['n', 'an', 'i', 'te', 'ni', 'ri'] as const;
+const ETHNONYM_CONSONANT_SUFFIXES = ['i', 'an', 'ian', 'ite', 'en', 'ai', 'ish', 'ic'] as const;
+const ETHNONYM_QUALIFIERS: Readonly<Record<CultureType, readonly string[]>> = {
+  naval: ['Coastal', 'Maritime', 'Pelagic'],
+  highland: ['Highland', 'Upland', 'Alpine'],
+  river: ['River', 'Valley', 'Delta'],
+  lake: ['Lakeshore', 'Basin', 'Mere'],
+  nomadic: ['Steppe', 'Plains', 'Veld'],
+  hunting: ['Woodland', 'Forest', 'Weald'],
+  generic: ['Marcher', 'Lowland', 'Northern', 'Southern'],
+};
+
+function formEthnonym(stem: string, rng: Prng, suffixOffset: number): string {
+  const clean = stem.replace(/[^a-zA-Z\u00C0-\u024F]/g, '');
+  const baseWord = clean.length >= 3 ? clean : 'Vael';
+  const endsVowel = /[aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū]$/i.test(baseWord);
+  if (endsVowel) {
+    const trimmed = baseWord.replace(TRAILING_VOWELS_RE, '');
+    const root = trimmed.length >= 3 ? trimmed : baseWord;
+    const suffix =
+      ETHNONYM_VOWEL_SUFFIXES[
+        (rng.int(0, ETHNONYM_VOWEL_SUFFIXES.length - 1) + suffixOffset) %
+          ETHNONYM_VOWEL_SUFFIXES.length
+      ]!;
+    return `${root}${suffix}`;
+  }
+  const suffix =
+    ETHNONYM_CONSONANT_SUFFIXES[
+      (rng.int(0, ETHNONYM_CONSONANT_SUFFIXES.length - 1) + suffixOffset) %
+        ETHNONYM_CONSONANT_SUFFIXES.length
+    ]!;
+  return `${baseWord}${suffix}`;
+}
+
+export interface CultureEthnonymOptions {
+  avoidNames?: ReadonlySet<string>;
+  qualifier?: boolean;
+  parentStem?: string;
+}
+
+/**
+ * Generates an in-world culture ethnonym directly from its own Language/Namebase Markov roots
+ * (never emitting Earth nationality strings or terrain+Earth-stem composites).
+ */
+export function generateCultureEthnonym(
+  base: Namebase,
+  cultureType: CultureType,
+  rng: Prng,
+  usedNames: Set<string>,
+  options: CultureEthnonymOptions = {},
+): string {
+  const avoid = options.avoidNames;
+  const isTaken = (name: string): boolean => usedNames.has(name) || Boolean(avoid?.has(name));
+
+  for (let attempt = 0; attempt < 24; attempt++) {
+    let candidate: string;
+    if (options.qualifier && options.parentStem) {
+      const quals = ETHNONYM_QUALIFIERS[cultureType];
+      const qual = quals[(rng.int(0, quals.length - 1) + attempt) % quals.length]!;
+      candidate = `${qual} ${options.parentStem}`;
+    } else {
+      const stem = generateMarkovWord(base, rng);
+      candidate = formEthnonym(stem, rng, attempt);
+    }
+    if (!isTaken(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+  }
+
+  const fallbackStem = options.parentStem ?? formEthnonym(generateMarkovWord(base, rng), rng, 0);
+  const quals = ETHNONYM_QUALIFIERS[cultureType];
+  for (const qual of quals) {
+    const qualified = `${qual} ${fallbackStem}`;
+    if (!isTaken(qualified)) {
+      usedNames.add(qualified);
+      return qualified;
+    }
+  }
+  for (let i = 2; i <= 99; i++) {
+    const fallback = `${fallbackStem} ${toRoman(i)}`;
+    if (!isTaken(fallback)) {
+      usedNames.add(fallback);
+      return fallback;
+    }
+  }
+  usedNames.add(fallbackStem);
+  return fallbackStem;
+}
