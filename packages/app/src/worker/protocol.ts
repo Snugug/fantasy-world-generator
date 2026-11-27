@@ -110,7 +110,7 @@ export interface WorldSummary {
   religions: Religion[];
   languages: Language[];
   /** Lookup of namebase id -> human-readable sound preset label (e.g. "Germanic"). */
-  namebaseNames: Record<number, string>;
+  namebaseNames: Record<string, string>;
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;

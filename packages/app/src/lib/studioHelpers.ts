@@ -6,6 +6,8 @@ import {
   EARTH_RADIUS_METERS,
   lonLatToMercatorNormalized,
   type Biome,
+  type Language,
+  type Polity,
   type Settlement,
   type TransportTechParams,
   type TravelMode,
@@ -184,6 +186,7 @@ export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
 export type CartographicOverlayId =
   | 'polities'
   | 'religions'
+  | 'languages'
   | 'borders'
   | 'biomes'
   | 'terrain'
@@ -221,6 +224,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayReligions',
     testId: 'overlay-toggle-religions',
     layerIds: ['religions'],
+  },
+  {
+    id: 'languages',
+    label: 'Languages',
+    inputId: 'overlay-toggle-languages',
+    inputName: 'overlayLanguages',
+    testId: 'overlay-toggle-languages',
+    layerIds: ['languages'],
   },
   {
     id: 'borders',
@@ -617,4 +628,69 @@ export function parseCountDraft(draft: string, min: number, max: number): number
   if (!/^\d+$/.test(t)) return null;
   const n = Number(t);
   return n >= min && n <= max ? n : null;
+}
+
+/**
+ * Formats subtle secondary metadata for a language: dialect lineage or classical status plus its
+ * underlying sound preset label (e.g. "Dialect of Tirilmic · Medieval Romance").
+ */
+export function formatLanguageMeta(
+  lang: Language,
+  allLanguages: readonly Language[],
+  namebaseNames?: Readonly<Record<string, string>>,
+): string {
+  const parts: string[] = [];
+  if (lang.status === 'liturgical') {
+    parts.push('Classical');
+  } else if (lang.status === 'extinct') {
+    parts.push('Extinct');
+  }
+  if (lang.kind === 'dialect') {
+    const parent =
+      lang.parentLanguageId != null
+        ? allLanguages.find((l) => l.id === lang.parentLanguageId)
+        : undefined;
+    parts.push(parent ? `Dialect of ${parent.name}` : 'Dialect');
+  }
+  const soundLabel = namebaseNames?.[lang.namebaseId] ?? formatSlugLabel(lang.namebaseId);
+  if (soundLabel) parts.push(soundLabel);
+  return parts.join(' · ');
+}
+
+/**
+ * Computes the population-weighted dominant living spoken language across a polity's settlements
+ * for display when a polity has no de jure official language (`officialLanguageIds` is empty).
+ */
+export function resolveDeFactoPolityLanguage(
+  polity: Polity,
+  settlements: readonly Settlement[],
+  languages: readonly Language[],
+): Language | null {
+  const livingById = new Map<number, Language>();
+  for (const l of languages) {
+    if (l.status === 'living') livingById.set(l.id, l);
+  }
+  if (livingById.size === 0) return null;
+
+  const totals = new Map<number, number>();
+  for (const s of settlements) {
+    if (s.polityId !== polity.id || !s.languageShares) continue;
+    const pop = Math.max(1, s.population);
+    for (const [key, share] of Object.entries(s.languageShares)) {
+      if (!(share > 0)) continue;
+      const lid = Number(key);
+      if (!livingById.has(lid)) continue;
+      totals.set(lid, (totals.get(lid) ?? 0) + pop * share);
+    }
+  }
+
+  let bestId = -1;
+  let bestScore = -1;
+  for (const [lid, score] of totals) {
+    if (score > bestScore || (score === bestScore && (bestId < 0 || lid < bestId))) {
+      bestScore = score;
+      bestId = lid;
+    }
+  }
+  return bestId >= 0 ? (livingById.get(bestId) ?? null) : null;
 }

@@ -1,6 +1,6 @@
-import type { Religion, TransportTechParams } from '@fantasy-maps/core';
+import type { Language, Religion, TransportTechParams } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
-import { BIOME_GUIDE_ENTRIES, formatSlugLabel } from './studioHelpers.js';
+import { BIOME_GUIDE_ENTRIES, formatLanguageMeta, formatSlugLabel } from './studioHelpers.js';
 
 /** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
 export type LegendSample =
@@ -68,6 +68,8 @@ export function mapLegend(
   style: MapStyleSpec,
   tech: TransportTechParams,
   religions: readonly Religion[] = [],
+  languages: readonly Language[] = [],
+  namebaseNames?: Readonly<Record<string, string>>,
 ): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const sections: LegendSection[] = [
@@ -221,6 +223,37 @@ export function mapLegend(
           label: r.name,
           description: `${formatSlugLabel(r.form)}${r.originKind !== 'original' ? ` (${formatSlugLabel(r.originKind)})` : ''} · ${r.tenets.slice(0, 2).join(', ')}.`,
           sample: { kind: 'swatch' as const, color: r.colorHex },
+        })),
+      ],
+    });
+  }
+
+  const livingLanguages = languages.filter((l) => l.status === 'living');
+  if (livingLanguages.length > 0) {
+    const firstColor = livingLanguages[0]!.colorHex;
+    const secondColor = livingLanguages[1]?.colorHex ?? '#c96846';
+    const thirdColor = livingLanguages[2]?.colorHex;
+    sections.push({
+      id: 'languages',
+      title: 'Languages',
+      entries: [
+        {
+          id: 'language-mixed',
+          label: 'Multilingual borderland',
+          description:
+            'Diagonal stripes show overlapping spoken languages (10% or more each), sized in proportion to their share.',
+          sample: {
+            kind: 'swatch-hatch',
+            color: firstColor,
+            accent: secondColor,
+            ...(thirdColor ? { tertiary: thirdColor } : {}),
+          },
+        },
+        ...livingLanguages.map((l) => ({
+          id: `language-${l.id}`,
+          label: l.name,
+          description: `${formatLanguageMeta(l, languages, namebaseNames)}.`,
+          sample: { kind: 'swatch' as const, color: l.colorHex },
         })),
       ],
     });
