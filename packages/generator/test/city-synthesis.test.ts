@@ -816,6 +816,7 @@ describe('street-level city synthesis', () => {
         });
         testWorld = res.state;
         kenas = res.settlement;
+        kenas.pinned = true;
       }
     }
     expect(kenas).toBeDefined();
@@ -901,12 +902,15 @@ describe('street-level city synthesis', () => {
     expect(ctx.harborWaterfront).not.toBeNull();
     const harborAnchor = ctx.harborWaterfront!.anchorPoint;
     expect(minDistToArterials(harborAnchor[0], harborAnchor[1])).toBeLessThan(24);
+    const harborR = Math.hypot(harborAnchor[0], harborAnchor[1]);
     const harborApproaches = arterials.filter(({ pts }) => {
       const first = pts[0]!;
       const last = pts[pts.length - 1]!;
       const r0 = Math.hypot(first[0], first[1]);
       const r1 = Math.hypot(last[0], last[1]);
-      return Math.max(r0, r1) > 900 && Math.min(r0, r1) < 600;
+      const d0 = Math.hypot(first[0] - harborAnchor[0], first[1] - harborAnchor[1]);
+      const d1 = Math.hypot(last[0] - harborAnchor[0], last[1] - harborAnchor[1]);
+      return Math.min(d0, d1) < 60 && Math.max(r0, r1) > ringMaxR + 60 && Math.min(r0, r1) < harborR - 100;
     });
     expect(harborApproaches.length).toBe(1);
     // Must begin right at Cardo's southern ring-road intersection (not overlapping parallel inside the city)
@@ -1045,10 +1049,10 @@ describe('street-level city synthesis', () => {
     // 7. After rail comes in and upgrades Kenas's roads, every external connection road towards the
     //    center (including route 296 past the terminus station) remains unbroken into the Forum [0, 0]
     //    and keeps its natural pre-rail alignment without an unrealistic jog around the station.
-    completeTransportNetworks(world);
-    const kenasRailCtx = buildCitySiteContext(world, kenas!);
+    completeTransportNetworks(testWorld);
+    const kenasRailCtx = buildCitySiteContext(testWorld, kenas!);
     expect(kenasRailCtx.station).not.toBeNull();
-    const kenasRailGeom = synthesizeSettlementGeometry(world, kenas!);
+    const kenasRailGeom = synthesizeSettlementGeometry(testWorld, kenas!);
     const railMain = kenasRailGeom.streets
       .filter((st) => (st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge') && !st.railCrossing)
       .map((st) => {

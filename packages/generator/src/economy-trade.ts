@@ -753,11 +753,11 @@ export function assignTraffic(
 /** Paving weights state traffic this many times over, since the state moves what it must move. */
 export const STATE_TRAFFIC_PREMIUM = 8;
 /**
- * Paving budget in cost units per (person x prosperity). 13 since the roads rework (was 20): whole
- * links fill the gaps the piecemeal model left, so the same budget paved far more road (over 40% of
- * land route length on archipelago-7).
+ * Paving budget in cost units per (person x prosperity). 11 with tectonic continents (was 13 after
+ * the roads rework, 20 before): cleaner coastal corridors lower per-km build costs, so 13 paved
+ * more road than cart road on continents-2026; 11 keeps trails > cart roads > paved roads.
  */
-export const PAVING_BUDGET_PER_CAPITA = 13;
+export const PAVING_BUDGET_PER_CAPITA = 11;
 
 export interface UpgradeCandidate {
   linkId: number;

@@ -1916,10 +1916,14 @@ export function compileCityAdjustedMacroLines(
         }
       }
     }
+    const stationReach = station
+      ? station.reduce((best, p) => Math.max(best, Math.hypot(p[0] - originX, p[1] - originY)), 0)
+      : 0;
     const maxInfluence = Math.max(
       roadHandOffR,
       deflectR,
       serviceReach,
+      stationReach,
       throat ? Math.hypot(throat.cx - originX, throat.cy - originY) + Math.max(throat.bellR, Math.hypot(throat.sx, throat.sy) + throat.reach) : 0,
     );
 

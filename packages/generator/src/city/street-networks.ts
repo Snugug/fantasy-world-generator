@@ -1077,9 +1077,33 @@ export function generateStreetNetwork(
         }
         if (bestPair && bestPair.dist > 4) {
           const before = rawLines.length;
+          const beforeBr = emittedBridges.length;
           // End cleanly at both receiving road centerlines (0m overshoot -> zero stub poking through)
           addLine('arterial', [bestPair.a, bestPair.b], profile.arterialWidthM * 0.92, true, false, true);
-          if (rawLines.length > before) linkedAny = true;
+          if (rawLines.length > before || emittedBridges.length > beforeBr) {
+            linkedAny = true;
+          } else if (bestPair.crossesRiv && bestPair.dist >= 8 && bestPair.dist <= 420) {
+            // Endpoints sit directly on opposite river banks (leaving < 6 m dry bank on one side for
+            // addLine's bank-length threshold): emit a bank-to-bank bridge directly.
+            const bdx = bestPair.b[0] - bestPair.a[0];
+            const bdy = bestPair.b[1] - bestPair.a[1];
+            const span = Math.hypot(bdx, bdy);
+            const ux = bdx / span;
+            const uy = bdy / span;
+            const abut = 4.5;
+            const b0: Pt = [bestPair.a[0] - ux * abut, bestPair.a[1] - uy * abut];
+            const b1: Pt = [bestPair.b[0] + ux * abut, bestPair.b[1] + uy * abut];
+            const mid: Pt = [(bestPair.a[0] + bestPair.b[0]) * 0.5, (bestPair.a[1] + bestPair.b[1]) * 0.5];
+            const conflict = emittedBridges.some((br) => {
+              const e0 = br.pts[0]!;
+              const e1 = br.pts[1]!;
+              return Math.hypot(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 18 || segmentIntersection(b0[0], b0[1], b1[0], b1[1], e0[0], e0[1], e1[0], e1[1]) !== null;
+            });
+            if (!conflict) {
+              emittedBridges.push({ tier: 'bridge', pts: [b0, b1], widthM: profile.arterialWidthM * 0.92, mid });
+              linkedAny = true;
+            }
+          }
         }
       }
       if (!linkedAny) break;
@@ -2339,6 +2363,7 @@ export function generateStreetNetwork(
     // Cut ends: to the station approach, or to the nearest street, within a block; else drop short pieces.
     const approach = station.building?.approach ?? null;
     const clearWay = (a: Pt, b: Pt, pad: number): boolean => {
+      if (onStationFootprint(station, b[0], b[1], 0.5, true)) return false;
       const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
       for (let k = 1; k < n; k++) {
         const x = a[0] + ((b[0] - a[0]) * k) / n;
@@ -2409,6 +2434,7 @@ export function generateStreetNetwork(
      */
     const tailToJunction = (line: RawLine, atStart: boolean, maxLen = blockM): { len: number; rest: Pt[] } | null => {
       const mainOnly = isMainLine(line);
+      const linePad = line.widthM * 0.5;
       const pts = atStart ? line.pts : [...line.pts].reverse();
       let walked = 0;
       for (let i = 0; i + 1 < pts.length; i++) {
@@ -2427,6 +2453,7 @@ export function generateStreetNetwork(
             const hits: Pt[] = hit ? [[hit.x, hit.y]] : [];
             for (const e of [c, d]) if (distPointToSegmentSq(e[0], e[1], a[0], a[1], b[0], b[1]) < 9) hits.push(e);
             for (const h of hits) {
+              if (onStationFootprint(station, h[0], h[1], linePad, true)) continue;
               const t = Math.hypot(h[0] - a[0], h[1] - a[1]);
               if (walked + t > 3 && t < best) {
                 best = t;
@@ -2490,40 +2517,45 @@ export function generateStreetNetwork(
         }
       }
     }
-    for (const pc of pieces) {
-      if (dropped.has(pc.line)) continue;
-      for (const atStart of cutEnds(pc)) {
-        const j = joinOf(pc, atStart);
-        if (j === 'joined') continue;
-        if (j === null) {
-          // No way on within a block: the street ends at its last junction short of the station (its
-          // tail would dangle at the fence); a piece meeting no other street at all goes.
-          const tail = tailToJunction(pc.line, atStart, Infinity);
-          if (tail && tail.rest.length >= 2 && polylineLength(tail.rest) >= 4) pc.line.pts = tail.rest;
-          else dropped.add(pc.line);
-          if (dropped.has(pc.line)) break;
-          continue;
+    for (let pass = 0; pass < 3; pass++) {
+      let passChanged = false;
+      for (const pc of pieces) {
+        if (dropped.has(pc.line)) continue;
+        for (const atStart of cutEnds(pc)) {
+          const j = joinOf(pc, atStart);
+          if (j === 'joined') continue;
+          passChanged = true;
+          if (j === null) {
+            // No way on within a block: the street ends at its last junction short of the station (its
+            // tail would dangle at the fence); a piece meeting no other street at all goes.
+            const tail = tailToJunction(pc.line, atStart, Infinity);
+            if (tail && tail.rest.length >= 2 && polylineLength(tail.rest) >= 4) pc.line.pts = tail.rest;
+            else dropped.add(pc.line);
+            if (dropped.has(pc.line)) break;
+            continue;
+          }
+          if ('trim' in j) {
+            // A tail trimmed to nothing (the junction at its far end) goes whole.
+            if (polylineLength(j.trim) < 4) dropped.add(pc.line);
+            else pc.line.pts = j.trim;
+            if (dropped.has(pc.line)) break;
+            continue;
+          }
+          if ('bypass' in j) {
+            const linkLine: RawLine = { tier: pc.line.tier, pts: j.bypass.pts, widthM: pc.line.widthM };
+            links.push(linkLine);
+            for (const cr of j.bypass.crossings) addCrossing(cr.from, cr.to, linkLine, cr.bridge, cr.rails);
+            continue;
+          }
+          const e = atStart ? pc.line.pts[0]! : pc.line.pts[pc.line.pts.length - 1]!;
+          const q = j.link;
+          // Run a metre into the street joined, so a short link is kept (streets under 4 m are dropped below).
+          const d = Math.hypot(q[0] - e[0], q[1] - e[1]);
+          const over: Pt = d > 1e-6 ? [q[0] + ((q[0] - e[0]) / d) * 1, q[1] + ((q[1] - e[1]) / d) * 1] : q;
+          links.push({ tier: pc.line.tier, pts: [e, d < 4 ? over : q], widthM: pc.line.widthM });
         }
-        if ('trim' in j) {
-          // A tail trimmed to nothing (the junction at its far end) goes whole.
-          if (polylineLength(j.trim) < 4) dropped.add(pc.line);
-          else pc.line.pts = j.trim;
-          if (dropped.has(pc.line)) break;
-          continue;
-        }
-        if ('bypass' in j) {
-          const linkLine: RawLine = { tier: pc.line.tier, pts: j.bypass.pts, widthM: pc.line.widthM };
-          links.push(linkLine);
-          for (const cr of j.bypass.crossings) addCrossing(cr.from, cr.to, linkLine, cr.bridge, cr.rails);
-          continue;
-        }
-        const e = atStart ? pc.line.pts[0]! : pc.line.pts[pc.line.pts.length - 1]!;
-        const q = j.link;
-        // Run a metre into the street joined, so a short link is kept (streets under 4 m are dropped below).
-        const d = Math.hypot(q[0] - e[0], q[1] - e[1]);
-        const over: Pt = d > 1e-6 ? [q[0] + ((q[0] - e[0]) / d) * 1, q[1] + ((q[1] - e[1]) / d) * 1] : q;
-        links.push({ tier: pc.line.tier, pts: [e, d < 4 ? over : q], widthM: pc.line.widthM });
       }
+      if (!passChanged) break;
     }
     // Trimming one street back to a junction can leave another short street ending where it was:
     // drop any piece shorter than a block left with an end on nothing (until none goes).
@@ -2687,6 +2719,10 @@ export function generateStreetNetwork(
       crossings.length = 0;
       crossings.push(...keep);
     }
+    // Reconnect any external-gate or main arterial severed from the primary network by station
+    // cutting, before landmarks are placed so landmarks naturally clear the reconnected avenue.
+    ensureMainRoadConnectivity();
+    flushNewBridges();
   }
 
   // The running line through the town beyond the station (as drawn: site-context mirrors tiles' bend

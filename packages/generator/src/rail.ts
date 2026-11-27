@@ -13,7 +13,7 @@ import { deriveRailServices, THROUGH_RUNNING_MAX_TURN_DEG } from './rail-service
 import { withServiceLevels } from './rail-service-levels.js';
 import { junctionTriangleChords } from './rail-triangles.js';
 import { BULK_EXPORT_GOODS, bulkExporterIds } from './bulk-exporters.js';
-import type { TrafficByClass } from './economy-trade.js';
+import { MODE_COST_PER_TONNE_KM, type TrafficByClass } from './economy-trade.js';
 import { scaleTraffic } from './land-routes.js';
 import {
   buildRailEconomy,
@@ -1948,12 +1948,12 @@ export function generateEngineeredRailRoutes(
     majorPopulation: RAIL_PLAN_RULES.majorPopulation,
   };
   /** Seats whose home line, as drawn in `routes`, adds a journey far round by rail. */
-  const homeLinesFarRound = (routes: ReadonlyArray<Route>): Array<{ seat: number; late: boolean; call: boolean; stations: number[]; faults: string[] }> => {
+  const homeLinesFarRound = (routes: ReadonlyArray<Route>): Array<{ seat: number; late: boolean; call: boolean; join: boolean; stations: number[]; faults: string[] }> => {
     const rep = railPlanReports.get(state);
-    const homes: Array<{ kind: RailLineKind; stationIds: number[]; seatId?: number; call?: boolean }> = [
+    const homes: Array<{ kind: RailLineKind; stationIds: number[]; seatId?: number; call?: boolean; join?: boolean }> = [
       ...(rep?.lines ?? []).filter((l) => l.kind === 'home' || l.kind === 'late'),
       ...(rep?.seatCalls ?? []).map((c) => ({ kind: 'late' as RailLineKind, stationIds: c.stationIds, seatId: c.seatId, call: true })),
-      ...(rep?.relaxedJoins ?? []).map((c) => ({ kind: 'late' as RailLineKind, stationIds: c.stationIds, seatId: c.seatId })),
+      ...(rep?.relaxedJoins ?? []).map((c) => ({ kind: 'late' as RailLineKind, stationIds: c.stationIds, seatId: c.seatId, join: true })),
     ];
     if (homes.length === 0) return [];
     const all = [...existingPinnedRailRoutes, ...routes];
@@ -1972,7 +1972,8 @@ export function generateEngineeredRailRoutes(
       return set;
     };
     const withAll = drawnBad(all);
-    const bad: Array<{ seat: number; late: boolean; call: boolean; stations: number[]; faults: string[] }> = [];
+    const baseCapApart = drawnCapitalsApart(state, all, borders, landOf);
+    const bad: Array<{ seat: number; late: boolean; call: boolean; join: boolean; stations: number[]; faults: string[] }> = [];
     // A stretch another planned line runs over too is not this line's alone: a line laid out over
     // track already there (out to a junction, or on through it) lists every station on that track,
     // and taking that track away would take the other lines' faults with it.
@@ -1989,19 +1990,26 @@ export function generateEngineeredRailRoutes(
         if ((linesOn.get(key) ?? 0) <= 1) pairs.add(key);
       }
       if (pairs.size === 0) continue;
-      const without = drawnBad(all.filter((r) => !pairs.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`)));
+      const withoutRoutes = all.filter((r) => !pairs.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`));
+      // Never drop a capital-joining link if doing so would split bordering capitals.
+      if (h.join) {
+        const afterCapApart = drawnCapitalsApart(state, withoutRoutes, borders, landOf);
+        if ([...afterCapApart].some((k) => !baseCapApart.has(k))) continue;
+      }
+      const without = drawnBad(withoutRoutes);
       const seatId = h.seatId ?? h.stationIds[0]!;
       const faults = [...withAll].filter((k) => !without.has(k));
-      if (faults.length > 0) bad.push({ seat: seatId, late: h.kind === 'late', call: !!h.call, stations: h.stationIds.filter((x) => x !== seatId), faults });
+      if (faults.length > 0) bad.push({ seat: seatId, late: h.kind === 'late', call: !!h.call, join: !!h.join, stations: h.stationIds.filter((x) => x !== seatId), faults });
     }
     return bad;
   };
-  let homeRounds = 0;
+  const seatHomeRounds = new Map<number, number>();
   let seatRounds = 0;
   let runOnRounds = 0;
   let movedRounds = 0;
   let crowdRounds = 0;
   let idleRounds = 0;
+  let mainDetourRounds = 0;
   /** `a:b` ends of a main or bulk line whose track crowds a station on the drawn track and whose stations all keep rail without it, if any. */
   const crowdingLine = (routes: ReadonlyArray<Route>): string | null => {
     const rep = railPlanReports.get(state);
@@ -2025,6 +2033,180 @@ export function generateEngineeredRailRoutes(
       if (!l.stationIds.every((id) => served.has(id))) continue;
       const after = drawnCrowded(state, rest, DENSITY_KM, DENSITY_LIMIT, skip);
       if ([...crowded].some((k) => !after.has(k)) && [...after].every((k) => crowded.has(k))) return ends;
+    }
+    return null;
+  };
+  /**
+   * `a:b` ends of a main or bulk line whose drawn geometry creates a far-round detour, an unfixable
+   * stop-short end, an idle stretch, or a winding (> 1.4x) stretch, and whose removal does not strand
+   * a capital or split bordering capitals, if any.
+   */
+  const badMainLine = (
+    routes: ReadonlyArray<Route>,
+    kind: 'farRound' | 'stopShort' | 'idle' | 'winding' | 'crowded',
+    idleStretches?: ReadonlySet<string>,
+  ): { ends: string[]; faults: string[] } | null => {
+    const rep = railPlanReports.get(state);
+    if (!rep) return null;
+    const pair = (r: Route): string => `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`;
+    const all = [...existingPinnedRailRoutes, ...routes];
+    const bulkLine = new Set(rep.bulkStationIds ?? []);
+    const seatTrack = new Set<string>();
+    for (const l of rep.lines) if (l.kind === 'home' || l.kind === 'late') for (let k = 1; k < l.stationIds.length; k++) seatTrack.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+    const skipCrowd = (r: Route): boolean => seatTrack.has(pair(r));
+    const linesOn = new Map<string, number>();
+    for (const l of rep.lines) {
+      const seen = new Set<string>();
+      for (let k = 1; k < l.stationIds.length; k++) seen.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+      for (const key of seen) linesOn.set(key, (linesOn.get(key) ?? 0) + 1);
+    }
+    const capIds = new Set(orderedSettlements.filter((s) => s.administrativeTier === 'capital').map((s) => s.id));
+    const servedCaps = new Set<number>();
+    for (const r of all) {
+      if (capIds.has(r.fromSettlementId)) servedCaps.add(r.fromSettlementId);
+      if (capIds.has(r.toSettlementId)) servedCaps.add(r.toSettlementId);
+    }
+    const baseCapApart = drawnCapitalsApart(state, all, borders, landOf);
+    const baseBadEnds = drawnBadEnds(state, all, ports, exporters, bulkLine);
+    const basePassedSeats = new Set(seatsPassedOverIn(routes));
+    const baseFar = kind === 'farRound' ? drawnFarRoundPairs(state, all, ports, farLimits) : null;
+    const baseShort =
+      kind === 'stopShort'
+        ? new Set(
+            [...drawnStopShortEnds(state, all, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.drawnStopShortConeDeg)].filter(
+              (k) => runOnFirst.has(k) || lateBanned.has(k) || (rep.unreachableAhead ?? []).includes(k),
+            ),
+          )
+        : null;
+    const baseCrowded = kind === 'crowded' ? drawnCrowded(state, all, DENSITY_KM, DENSITY_LIMIT, skipCrowd) : null;
+    const coordsMeters = (r: Route): number => {
+      if (r.lengthMeters !== undefined) return r.lengthMeters;
+      const c = r.coordinates;
+      let m = 0;
+      for (let i = 2; i < c.length; i += 2) m += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, state.meta.planetRadiusMeters);
+      return m;
+    };
+    const baseWinding =
+      kind === 'winding'
+        ? new Set(
+            all
+              .filter((r) => {
+                const sa = byId.get(r.fromSettlementId);
+                const sb = byId.get(r.toSettlementId);
+                if (!sa || !sb) return false;
+                const d = haversineMeters(sa.lon, sa.lat, sb.lon, sb.lat, state.meta.planetRadiusMeters);
+                return d > 1e-6 && coordsMeters(r) > 1.4 * d;
+              })
+              .map(pair),
+          )
+        : null;
+    if (baseFar && baseFar.size === 0) return null;
+    if (baseShort && baseShort.size === 0) return null;
+    if (baseCrowded && baseCrowded.size === 0) return null;
+    if (baseWinding && baseWinding.size === 0) return null;
+    if (kind === 'idle' && (!idleStretches || idleStretches.size === 0)) return null;
+
+    let best: { ends: string[]; faults: string[]; score: number } | null = null;
+    // Prefer removing later-laid (lower-value) main/bulk lines first.
+    for (let li = rep.lines.length - 1; li >= 0; li--) {
+      const l = rep.lines[li]!;
+      if (l.kind !== 'main' && l.kind !== 'bulk') continue;
+      if (l.stationIds.length < 2) continue;
+      const ends = `${Math.min(l.stationIds[0]!, l.stationIds[l.stationIds.length - 1]!)}:${Math.max(l.stationIds[0]!, l.stationIds[l.stationIds.length - 1]!)}`;
+      if (crowdingLines.has(ends)) continue;
+      const own = new Set<string>();
+      for (let k = 1; k < l.stationIds.length; k++) {
+        const key = `${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`;
+        if ((linesOn.get(key) ?? 0) <= 1) own.add(key);
+      }
+      if (own.size === 0) continue;
+      if (kind === 'idle' && ![...own].some((k) => idleStretches!.has(k))) continue;
+      if (kind === 'winding' && ![...own].some((k) => baseWinding!.has(k))) continue;
+      const rest = all.filter((r) => !own.has(pair(r)));
+      const restServed = new Set<number>();
+      for (const r of rest) restServed.add(r.fromSettlementId).add(r.toSettlementId);
+      // Never strand a capital that has rail.
+      if ([...servedCaps].some((id) => !restServed.has(id))) continue;
+      // Never split bordering capitals that are currently joined.
+      const afterCapApart = drawnCapitalsApart(state, rest, borders, landOf);
+      if ([...afterCapApart].some((k) => !baseCapApart.has(k))) continue;
+      // Never introduce a new bad line end.
+      const afterBadEnds = drawnBadEnds(state, rest, ports, exporters, bulkLine);
+      if ([...afterBadEnds].some((k) => !baseBadEnds.has(k))) continue;
+      // Never strand a provincial seat that already exhausted its fallback retries while a <5,000 town ends a line.
+      if (seatsPassedOverIn(rest).some((id) => !basePassedSeats.has(id) && noHomeSeats.has(id))) continue;
+
+      if (kind === 'farRound') {
+        const afterFar = drawnFarRoundPairs(state, rest, ports, farLimits);
+        if ([...afterFar].some((k) => !baseFar!.has(k))) continue;
+        const fixed = [...baseFar!].filter((k) => !afterFar.has(k));
+        if (fixed.length === 0) continue;
+        // Prefer removing the line that fixes the most detours, breaking ties by later-laid line.
+        const score = fixed.length * 1000 + li;
+        if (!best || score > best.score) best = { ends: [ends], faults: fixed, score };
+      } else if (kind === 'stopShort') {
+        const afterShort = drawnStopShortEnds(state, rest, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.drawnStopShortConeDeg);
+        const fixed = [...baseShort!].filter((k) => !afterShort.has(k));
+        if (fixed.length === 0) continue;
+        // Strongly prefer barring the line that owns the stopping-short end station rather than the target station.
+        const ownsEnd = fixed.some((k) => l.stationIds.includes(Number(k.split('>')[0])));
+        const score = (ownsEnd ? 5000 : 0) + fixed.length * 1000 + li;
+        if (!best || score > best.score) best = { ends: [ends], faults: fixed, score };
+      } else if (kind === 'crowded') {
+        const afterCrowded = drawnCrowded(state, rest, DENSITY_KM, DENSITY_LIMIT, skipCrowd);
+        if ([...afterCrowded].some((k) => !baseCrowded!.has(k))) continue;
+        const fixed = [...baseCrowded!].filter((k) => !afterCrowded.has(k));
+        if (fixed.length === 0) continue;
+        const score = fixed.length * 1000 + li;
+        if (!best || score > best.score) best = { ends: [ends], faults: fixed, score };
+      } else if (kind === 'winding') {
+        const fixed = [...own].filter((k) => baseWinding!.has(k));
+        return { ends: [ends], faults: fixed };
+      } else {
+        const fixed = [...own].filter((k) => idleStretches!.has(k));
+        return { ends: [ends], faults: fixed };
+      }
+    }
+    if (best) return { ends: best.ends, faults: best.faults };
+    // Ring detour fallback: when two parallel main/bulk lines through the same non-seat station
+    // both carry a far-round pair (so removing just one leaves the other), verify that removing
+    // all main/bulk lines touching that non-seat station strictly fixes faults with zero regressions.
+    if (kind === 'farRound' && baseFar) {
+      const nonSeats = new Set<number>();
+      for (const k of baseFar) {
+        for (const id of k.split('~').map(Number)) {
+          const s = byId.get(id);
+          if (s && s.administrativeTier !== 'capital' && s.administrativeTier !== 'provincial') nonSeats.add(id);
+        }
+      }
+      for (const sid of nonSeats) {
+        const touch = rep.lines.filter(
+          (l) => (l.kind === 'main' || l.kind === 'bulk') && l.stationIds.length >= 2 && l.stationIds.includes(sid),
+        );
+        if (touch.length < 2) continue;
+        const endsList: string[] = [];
+        const own = new Set<string>();
+        for (const l of touch) {
+          const e = `${Math.min(l.stationIds[0]!, l.stationIds[l.stationIds.length - 1]!)}:${Math.max(l.stationIds[0]!, l.stationIds[l.stationIds.length - 1]!)}`;
+          if (!crowdingLines.has(e) && !endsList.includes(e)) endsList.push(e);
+          for (let k = 1; k < l.stationIds.length; k++) {
+            const key = `${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`;
+            if ((linesOn.get(key) ?? 0) <= 1) own.add(key);
+          }
+        }
+        if (endsList.length === 0 || own.size === 0) continue;
+        const rest = all.filter((r) => !own.has(pair(r)));
+        const restServed = new Set<number>();
+        for (const r of rest) restServed.add(r.fromSettlementId).add(r.toSettlementId);
+        if ([...servedCaps].some((id) => !restServed.has(id))) continue;
+        if ([...drawnCapitalsApart(state, rest, borders, landOf)].some((k) => !baseCapApart.has(k))) continue;
+        if ([...drawnBadEnds(state, rest, ports, exporters, bulkLine)].some((k) => !baseBadEnds.has(k))) continue;
+        if (seatsPassedOverIn(rest).some((id) => !basePassedSeats.has(id) && noHomeSeats.has(id))) continue;
+        const afterFar = drawnFarRoundPairs(state, rest, ports, farLimits);
+        if ([...afterFar].some((k) => !baseFar.has(k))) continue;
+        const fixed = [...baseFar].filter((k) => !afterFar.has(k));
+        if (fixed.length > 0) return { ends: endsList, faults: fixed };
+      }
     }
     return null;
   };
@@ -2066,7 +2248,7 @@ export function generateEngineeredRailRoutes(
   };
   let out = plan();
   const seat = new Set(orderedSettlements.filter((x) => x.administrativeTier === 'capital' || x.administrativeTier === 'provincial').map((x) => x.id));
-  for (let round = 0; round < MAX_GRADE_REPLANS + 2 * MAX_HOME_REPLANS; round++) {
+  for (let round = 0; round < MAX_GRADE_REPLANS + 5 * MAX_HOME_REPLANS; round++) {
     for (const { end, he } of spurSteps) (stepsOf.get(end) ?? stepsOf.set(end, []).get(end)!).push(he);
     const fresh = [...stepsTooSteepAsDrawn(state, out), ...stepsTunnelledOverCap(state, out, tech, barred, pairProfiles), ...spurSteps.map((x) => x.he)].filter((he) => !barred.has(he));
     if (fresh.length > 0) {
@@ -2075,19 +2257,20 @@ export function generateEngineeredRailRoutes(
       // A home line that makes a journey far round on the drawn track (a loop a train runs round
       // without reversing, where the plan's reading of station sides saw none) is not laid.
       const homeBad = homeLinesFarRound(out);
-      if (homeBad.length > 0 && homeRounds >= MAX_HOME_REPLANS && homeBad.some((b) => !noHomeSeats.has(b.seat))) {
-        // Out of rounds: the seats whose lines still break a rule get none, and the network is
-        // planned again without them.
-        for (const b of homeBad) {
-          if (!noHomeSeats.has(b.seat)) barredLog.push({ what: 'seat gets no line (out of rounds)', ids: [b.seat, ...b.stations], check: 'home line far round on the drawn network', faults: b.faults });
+      const exhaustedBad = homeBad.filter((b) => !b.join && (seatHomeRounds.get(b.seat) ?? 0) >= MAX_HOME_REPLANS && !noHomeSeats.has(b.seat));
+      if (exhaustedBad.length > 0) {
+        // Out of rounds for these seats: they get no home/late line, and the network is planned again.
+        for (const b of exhaustedBad) {
+          barredLog.push({ what: 'seat gets no line (out of rounds)', ids: [b.seat, ...b.stations], check: 'home line far round on the drawn network', faults: b.faults });
           noHomeSeats.add(b.seat);
         }
         out = plan();
         continue;
       }
-      if (homeBad.length > 0 && homeRounds < MAX_HOME_REPLANS) {
-        homeRounds++;
-        for (const b of homeBad) {
+      const retryBad = homeBad.filter((b) => (seatHomeRounds.get(b.seat) ?? 0) < MAX_HOME_REPLANS);
+      if (retryBad.length > 0) {
+        for (const b of retryBad) {
+          seatHomeRounds.set(b.seat, (seatHomeRounds.get(b.seat) ?? 0) + 1);
           barredLog.push({ what: b.call ? 'seat call' : b.late ? 'late line' : 'home line', ids: [b.seat, ...b.stations], check: 'home line far round on the drawn network', faults: b.faults });
           // A seat's second-pass line is barred to the stations it reached, so the next plan tries the
           // next way; a home line's seat gets none.
@@ -2147,31 +2330,72 @@ export function generateEngineeredRailRoutes(
       // Styub to Vyshl left Vyshl's line on to Puts carrying nothing).
       if (idleRounds < MAX_HOME_REPLANS) {
         const rep = railPlanReports.get(state);
+        const pairs = (memo.economy ??= buildRailEconomy(state, baseRoutes)).pairs;
+        const idleLandRoutes = baseRoutes
+          .filter((r) => r.medium !== 'rail')
+          .map((r) => (r.medium === 'land' && r.surface !== 'paved-road' ? { ...r, surface: 'unpaved-road' as const } : r));
+        const idle = drawnIdleRailStretches(state, [...idleLandRoutes, ...existingPinnedRailRoutes, ...out], pairs);
         const late = (rep?.lines ?? []).filter((l) => l.kind === 'late' && l.seatId !== undefined);
-        if (late.length > 0) {
-          const pairs = (memo.economy ??= buildRailEconomy(state, baseRoutes)).pairs;
-          const idle = drawnIdleRailStretches(state, [...baseRoutes.filter((r) => r.medium !== 'rail'), ...existingPinnedRailRoutes, ...out], pairs);
-          const keys: string[] = [];
-          for (const l of late) {
-            const ids = l.stationIds;
-            const from = ids.indexOf(l.seatId!);
-            for (let k = 1; k < ids.length; k++) {
-              if (!idle.has(`${Math.min(ids[k - 1]!, ids[k]!)}:${Math.max(ids[k - 1]!, ids[k]!)}`)) continue;
-              // The stretch's station farther along the line from the seat.
-              const far = from >= 0 && from >= k ? ids[k - 1]! : ids[k]!;
-              const key = `${l.seatId}>${far}`;
-              if (!lateBanned.has(key) && !keys.includes(key)) keys.push(key);
+        const keys: string[] = [];
+        for (const l of late) {
+          const ids = l.stationIds;
+          const from = ids.indexOf(l.seatId!);
+          for (let k = 1; k < ids.length; k++) {
+            if (!idle.has(`${Math.min(ids[k - 1]!, ids[k]!)}:${Math.max(ids[k - 1]!, ids[k]!)}`)) continue;
+            // The stretch's station farther along the line from the seat.
+            const far = from >= 0 && from >= k ? ids[k - 1]! : ids[k]!;
+            const key = `${l.seatId}>${far}`;
+            if (!lateBanned.has(key) && !keys.includes(key)) keys.push(key);
+          }
+        }
+        if (keys.length > 0) {
+          idleRounds++;
+          for (const key of keys) {
+            lateBanned.add(key);
+            barredLog.push({ what: 'late line', ids: key.split('>').map(Number), check: 'a stretch on no faster journey of two places that trade', faults: [key] });
+          }
+          out = plan();
+          continue;
+        }
+        const idleHomeSeats: number[] = [];
+        for (const l of (rep?.lines ?? []).filter((x) => x.kind === 'home' && x.seatId !== undefined)) {
+          if (noHomeSeats.has(l.seatId!) || idleHomeSeats.includes(l.seatId!)) continue;
+          const ids = l.stationIds;
+          for (let k = 1; k < ids.length; k++) {
+            if (idle.has(`${Math.min(ids[k - 1]!, ids[k]!)}:${Math.max(ids[k - 1]!, ids[k]!)}`)) {
+              idleHomeSeats.push(l.seatId!);
+              break;
             }
           }
-          if (keys.length > 0) {
-            idleRounds++;
-            for (const key of keys) {
-              lateBanned.add(key);
-              barredLog.push({ what: 'late line', ids: key.split('>').map(Number), check: 'a stretch on no faster journey of two places that trade', faults: [key] });
-            }
-            out = plan();
-            continue;
+        }
+        if (idleHomeSeats.length > 0) {
+          idleRounds++;
+          for (const seatId of idleHomeSeats) {
+            noHomeSeats.add(seatId);
+            barredLog.push({ what: 'home line', ids: [seatId], check: 'a stretch on no faster journey of two places that trade', faults: [...idle] });
           }
+          out = plan();
+          continue;
+        }
+        const idleMain = badMainLine(out, 'idle', idle);
+        if (idleMain) {
+          idleRounds++;
+          for (const e of idleMain.ends) crowdingLines.add(e);
+          barredLog.push({ what: 'main or bulk line', ids: idleMain.ends.flatMap((e) => e.split(':').map(Number)), check: 'a stretch on no faster journey of two places that trade', faults: idleMain.faults });
+          out = plan();
+          continue;
+        }
+      }
+      // A main or bulk line whose drawn geometry creates a far-round detour, an unfixable
+      // stop-short end, crowding, or a winding (> 1.4x) stretch is barred and the network planned again.
+      if (mainDetourRounds < 2 * MAX_HOME_REPLANS) {
+        const detourMain = badMainLine(out, 'farRound') ?? badMainLine(out, 'stopShort') ?? badMainLine(out, 'crowded') ?? badMainLine(out, 'winding');
+        if (detourMain) {
+          mainDetourRounds++;
+          for (const e of detourMain.ends) crowdingLines.add(e);
+          barredLog.push({ what: 'main or bulk line', ids: detourMain.ends.flatMap((e) => e.split(':').map(Number)), check: 'far-round detour, stop-short end, or winding stretch on the drawn track', faults: detourMain.faults });
+          out = plan();
+          continue;
         }
       }
       const now = served(out);
@@ -4207,8 +4431,32 @@ function planEngineeredRailRoutes(
         inDir = dirOf(leg[leg.length - 2]!, leg[leg.length - 1]!);
       }
       if (failedAt >= 0 && ellipse.get(pairKeyOf(stops[failedAt - 1]!.id, stops[failedAt]!.id))?.length) {
-        // The leg cannot be straightened within its ellipse: keep it as the ground allows.
-        ellipse.set(pairKeyOf(stops[failedAt - 1]!.id, stops[failedAt]!.id), new Uint8Array(0));
+        // The leg cannot be straightened within the 1.3x ellipse: try 1.37x before relaxing to full band.
+        const pairK = pairKeyOf(stops[failedAt - 1]!.id, stops[failedAt]!.id);
+        const curEll = ellipse.get(pairK)!;
+        const sa = stops[failedAt - 1]!;
+        const sb = stops[failedAt]!;
+        const wideKey = `${sa.id}>${sb.id}:w`;
+        if (!memo.ellipse.has(wideKey) || curEll !== memo.ellipse.get(wideKey)) {
+          let wide = memo.ellipse.get(wideKey);
+          if (!wide) {
+            wide = new Uint8Array(mesh.cellCount);
+            const reach = 1.37 * dist(sa, sb);
+            for (let c = 0; c < mesh.cellCount; c++) {
+              const lon = mesh.cellLon[c]!;
+              const lat = mesh.cellLat[c]!;
+              if (haversineMeters(sa.lon, sa.lat, lon, lat, R) + haversineMeters(lon, lat, sb.lon, sb.lat, R) <= reach) wide[c] = 1;
+            }
+            wide[sa.cellId] = 1;
+            wide[sb.cellId] = 1;
+            memo.ellipse.set(wideKey, wide);
+          }
+          ellipse.set(pairK, wide);
+        } else {
+          ellipse.set(pairK, new Uint8Array(0));
+        }
+        forbid.fill(0);
+        keepClear();
         continue;
       }
       if (failedAt >= 0) {
@@ -4234,7 +4482,11 @@ function planEngineeredRailRoutes(
         continue;
       }
       if (path.length < 2) return { path: null, why: 'no line', cleared: droppedOrder };
-      const passed = placesPassed(path).filter((n) => !cleared.has(n.s.id) && !passBy?.has(n.s.id));
+      const allPassed = placesPassed(path);
+      // A settlement previously dropped as a call must stay clear of the line (not brushed via shared track).
+      const brushedCleared = allPassed.find((n) => cleared.has(n.s.id) && !passBy?.has(n.s.id));
+      if (brushedCleared) return { path: null, why: `could not keep clear of ${brushedCleared.s.name}`, cleared: droppedOrder };
+      const passed = allPassed.filter((n) => !cleared.has(n.s.id) && !passBy?.has(n.s.id));
       if (passed.length === 0) {
         // No stretch between two stations winds: a winding one is searched again within its ellipse.
         let winding = false;
@@ -4830,6 +5082,8 @@ function planEngineeredRailRoutes(
       const c = i === n ? b : findNearestCell(mesh, lonA + (lonB - lonA) * t, latA + (latB - latA) * t, out[out.length - 1]!);
       if (c === out[out.length - 1]) continue;
       if (halfEdgeOf(out[out.length - 1]!, c) < 0) return null;
+      // Drop any grazing corner cell when the previous and next cells are already direct neighbors.
+      if (out.length >= 2 && halfEdgeOf(out[out.length - 2]!, c) >= 0) out.pop();
       out.push(c);
     }
     return out[out.length - 1] === b ? out : null;
@@ -5779,7 +6033,7 @@ function planEngineeredRailRoutes(
   const layBestWhere = (want: (c: Candidate) => boolean, kind: RailLineKind = 'main', seat?: number): boolean => {
     const list = candidates
       .map((c, i) => ({ c, i }))
-      .filter(({ c }) => !c.dead && want(c))
+      .filter(({ c }) => !c.dead && (kind === 'link' || !crowdingLines.has(pairKeyOf(c.a.id, c.b.id))) && want(c))
       .map(({ c, i }) => ({ c, i, s: estimate(c) }))
       .sort((p, q) => q.s - p.s || p.i - q.i);
     for (const { c } of list) {
@@ -5864,6 +6118,8 @@ function planEngineeredRailRoutes(
   const joinsNetwork = (c: Candidate): boolean => {
     const capRoots = new Set(capitals.filter((x) => stations.has(x.id)).map((x) => find(x.id)));
     if (capRoots.has(find(c.a.id)) || capRoots.has(find(c.b.id))) return true;
+    // A lone bulk-to-port line stands as a single two-end line without a capital, never a branching tree.
+    if (stations.has(c.a.id) || stations.has(c.b.id)) return false;
     const bulkToPort = (x: Settlement, y: Settlement): boolean => bulkIds.has(x.id) && waterPortIds.has(y.id);
     return (bulkToPort(c.a, c.b) || bulkToPort(c.b, c.a)) && dist(c.a, c.b) <= RULES.maxLoneBulkKm * 1000;
   };
@@ -5897,6 +6153,14 @@ function planEngineeredRailRoutes(
       c.path = null;
       c.gen = -1;
       pq.push(ci, -c.score);
+      continue;
+    }
+    // A lone bulk line (touching no capital piece) must stay a single line within maxLoneBulkKm,
+    // never joining another lone bulk line into a disconnected multi-branch piece.
+    const capRootsNow = new Set(capitals.filter((x) => stations.has(x.id)).map((x) => find(x.id)));
+    const touchesCap = stopsOn(c.path).some((s) => capRootsNow.has(find(s.id)));
+    if (!touchesCap && (stopsOn(c.path).some((s) => stations.has(s.id)) || pathMeters(c.path) > RULES.maxLoneBulkKm * 1000)) {
+      c.dead = true;
       continue;
     }
     layLine(c.path, bulkIds.has(c.a.id) || bulkIds.has(c.b.id) ? 'bulk' : 'main');
@@ -5948,7 +6212,8 @@ function planEngineeredRailRoutes(
     for (const m of ringsOk ? [...majorPlaces, ...seatsPassedOver()] : majorPlaces) {
       const land = landComp[m.cellId]!;
       if (!hasPaved(m.polityId, land) || stations.has(m.id) || (ringsOk && noHomeSeats.has(m.id))) continue;
-      const banned = (x: Settlement): boolean => ringsOk && lateBanned.has(`${m.id}>${x.id}`);
+      const banned = (x: Settlement): boolean =>
+        (ringsOk && lateBanned.has(`${m.id}>${x.id}`)) || (!ringsOk && crowdingLines.has(pairKeyOf(m.id, x.id)));
       if (layBestWhere((c) => (c.a === m || c.b === m) && joinsNetwork(c) && !banned(c.a === m ? c.b : c.a), ringsOk ? 'late' : 'main', ringsOk ? m.id : undefined)) continue;
       // Else a line to the nearest station that takes one within the rules, nearest first.
       let why = 'no station on its landmass';
@@ -6372,7 +6637,7 @@ function planEngineeredRailRoutes(
         const t = targets[0];
         if (!t) continue;
         const key = pairKeyOf(me.id, t.id);
-        if (tried.has(key) || railGraph.edges.has(edgeKey(endCell, t.cellId))) continue;
+        if (tried.has(key) || crowdingLines.has(key) || railGraph.edges.has(edgeKey(endCell, t.cellId))) continue;
         tried.add(key);
         let r = routeLine([me, t], gapCorridor(me, t));
         if (!r.path) r = routeLine([me, t], null);
@@ -6487,10 +6752,13 @@ function planEngineeredRailRoutes(
             tries.push({ start: A, before: beforeA, stops: [A, C] });
           }
           {
+            // Cutting line p back to A leaves A as a line end if the replacement starts at j instead of A:
+            // only allow that where A is a valid line end (or already has other tracks).
+            const aOkAsEnd = isLineEnd(settlementByCell.get(A)!) || (g.nodeNeighbors.get(A)?.size ?? 0) >= 2;
             const lq = linePaths[list[q]!.line]!.path;
             const ij = lq.indexOf(j);
             const beforeJ = lq[ij === 0 ? 1 : ij - 1]!;
-            const t1 = aheadOf(j, dirOf(C, j), [A, C]);
+            const t1 = aOkAsEnd ? aheadOf(j, dirOf(C, j), [A, C]) : null;
             if (t1 !== null) {
               const t2 = aheadOf(t1, dirOf(j, t1), [A, C, j]);
               if (t2 !== null) tries.push({ start: j, before: beforeJ, stops: [j, t1, t2] });
@@ -6645,6 +6913,8 @@ function planEngineeredRailRoutes(
         const J = [...nb.get(T)!][0]!;
         const atJ = nb.get(J)!;
         if (atJ.size !== 2 || carriesOn(J, T, atJ)) continue;
+        // Detaching T from a degree-2 station J turns J into a line end: only where J may end a line.
+        if (!isLineEnd(settlementByCell.get(J)!)) continue;
         // Each dead end is moved at most once (it never swings back).
         if (tried.has(T)) continue;
         tried.add(T);
@@ -7051,6 +7321,15 @@ function planEngineeredRailRoutes(
         if ((routesAt.get(end)?.length ?? 0) !== 1 || spurExempt.has(end)) continue;
         const others = (routesAt.get(j) ?? []).filter((x) => x !== r && !drop.has(x));
         if (others.length < 1) continue;
+        // At a capital, dropping the only other track off a 2-track terminus would leave a lone 2-station
+        // ping-pong line; a capital may act as a head-on terminus instead.
+        if (
+          settlementById.get(j)!.administrativeTier === 'capital' &&
+          others.length === 1 &&
+          (routesAt.get(others[0]!.fromSettlementId === j ? others[0]!.toSettlementId : others[0]!.fromSettlementId)?.length ?? 0) === 1
+        ) {
+          continue;
+        }
         const mine = headingAt(r, j, 15);
         // Carrying on from the spur into track x turns 180° less the angle between them.
         if (others.some((x) => { const h = headingAt(x, j, 15); return mine[0] * h[0] + mine[1] * h[1] <= 0; })) continue;
@@ -7363,7 +7642,17 @@ function emitStationToStationRoutes(
       const maxOff = STATION_OFF_CENTRE_SHARE * townR;
       if (off < 1) continue;
       if (off > maxOff) (px *= maxOff / off), (py *= maxOff / off);
-      stationPoint.set(station, [st.lon + px / (cl * m), st.lat + py / m]);
+      // Keep the shifted station point strictly inside its own Voronoi cell so both track throats stay valid.
+      for (let shrink = 0; shrink < 8; shrink++) {
+        const candLon = st.lon + px / (cl * m);
+        const candLat = st.lat + py / m;
+        if (findNearestCell(mesh, candLon, candLat, station) === station) {
+          stationPoint.set(station, [candLon, candLat]);
+          break;
+        }
+        px *= 0.5;
+        py *= 0.5;
+      }
     }
   }
   const emittedPairs = new Set<string>();
@@ -7645,4 +7934,117 @@ function emitStationToStationRoutes(
     }
   }
   return out;
+}
+
+/**
+ * Re-assigns `traffic.trade` and `traffic.administrative` on unpinned rail routes after road paving
+ * (`paveForRail`) updates base-route surfaces so rail traffic matches the final transport graph.
+ */
+export function refreshRailTraffic(state: WorldState, routes: ReadonlyArray<Route>): void {
+  const railRoutes = routes.filter((r) => r.medium === 'rail');
+  if (railRoutes.length === 0) return;
+  const baseRoutes = routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
+  const economy = buildRailEconomy(state, baseRoutes);
+  const { mesh, meta } = state;
+  const R = meta.planetRadiusMeters;
+  const links = new Map<number, Array<[number, number]>>();
+  for (const r of railRoutes) {
+    let m = 0;
+    if (r.cellPath.length >= 2) {
+      for (let i = 0; i + 1 < r.cellPath.length; i++) {
+        const u = r.cellPath[i]!;
+        const v = r.cellPath[i + 1]!;
+        m += haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, R);
+      }
+    } else {
+      for (let i = 2; i < r.coordinates.length; i += 2) {
+        m += haversineMeters(r.coordinates[i - 2]!, r.coordinates[i - 1]!, r.coordinates[i]!, r.coordinates[i + 1]!, R);
+      }
+    }
+    if (m <= 0) continue;
+    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, m]);
+    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, m]);
+  }
+  // Best single-hop feeder from any non-station settlement to an adjacent rail station, matching
+  // the feeder model used by `upgradeStationFeeders` (`railFeederTonnes`).
+  const nearestStation = new Map<number, { stationId: number; legCost: number }>();
+  for (const r of baseRoutes) {
+    const mode = r.medium === 'land' ? r.surface : r.medium;
+    const rate = mode && mode in MODE_COST_PER_TONNE_KM ? MODE_COST_PER_TONNE_KM[mode as keyof typeof MODE_COST_PER_TONNE_KM] : null;
+    if (rate === null) continue;
+    let km = 0;
+    for (let i = 2; i < r.coordinates.length; i += 2) {
+      km += haversineMeters(r.coordinates[i - 2]!, r.coordinates[i - 1]!, r.coordinates[i]!, r.coordinates[i + 1]!, R) / 1000;
+    }
+    const legCost = km * rate;
+    for (const [sId, stId] of [
+      [r.fromSettlementId, r.toSettlementId],
+      [r.toSettlementId, r.fromSettlementId],
+    ] as const) {
+      if (links.has(sId) || !links.has(stId)) continue;
+      const cur = nearestStation.get(sId);
+      if (!cur || legCost < cur.legCost) nearestStation.set(sId, { stationId: stId, legCost });
+    }
+  }
+  const railMetersCache = new Map<number, { meters: Map<number, number>; via: Map<number, number> }>();
+  const railMetersOver = (from: number): { meters: Map<number, number>; via: Map<number, number> } => {
+    const cached = railMetersCache.get(from);
+    if (cached) return cached;
+    const meters = new Map<number, number>([[from, 0]]);
+    const via = new Map<number, number>();
+    const done = new Set<number>();
+    for (;;) {
+      let u = -1;
+      let d = Infinity;
+      for (const [id, m] of meters) {
+        if (!done.has(id) && (m < d || (m === d && id < u))) {
+          d = m;
+          u = id;
+        }
+      }
+      if (u < 0) break;
+      done.add(u);
+      for (const [v, m] of links.get(u) ?? []) {
+        if ((meters.get(v) ?? Infinity) > d + m) {
+          meters.set(v, d + m);
+          via.set(v, u);
+        }
+      }
+    }
+    const res = { meters, via };
+    railMetersCache.set(from, res);
+    return res;
+  };
+  const carriedByPair = new Map<string, TrafficByClass>();
+  for (const p of economy.pairs) {
+    const stA = links.has(p.a) ? { stationId: p.a, legCost: 0 } : nearestStation.get(p.a);
+    const stB = links.has(p.b) ? { stationId: p.b, legCost: 0 } : nearestStation.get(p.b);
+    if (!stA || !stB || stA.stationId === stB.stationId) continue;
+    const search = railMetersOver(stA.stationId);
+    const meters = search.meters.get(stB.stationId);
+    if (meters === undefined) continue;
+    const byRail = p.tonnes * shareByRail(stA.legCost + stB.legCost + railJourneyCost(meters / 1000), p.presentCost);
+    if (!(byRail > 0)) continue;
+    for (let at = stB.stationId; at !== stA.stationId; ) {
+      const before = search.via.get(at)!;
+      const key = `${Math.min(before, at)}:${Math.max(before, at)}`;
+      const t = carriedByPair.get(key) ?? carriedByPair.set(key, { market: 0, goods: 0, state: 0 }).get(key)!;
+      t[p.cls] += byRail;
+      at = before;
+    }
+  }
+  for (const r of railRoutes) {
+    if (r.pinned) continue;
+    const key = `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`;
+    const carried = carriedByPair.get(key);
+    const nextTrade = scaleTraffic((carried?.market ?? 0) + (carried?.goods ?? 0), economy.busiestTonnes);
+    const nextAdm = scaleTraffic(carried?.state ?? 0, economy.busiestTonnes);
+    if (r.sharedSpans?.length) {
+      r.traffic.trade = Math.max(r.traffic.trade, nextTrade);
+      r.traffic.administrative = Math.max(r.traffic.administrative, nextAdm);
+    } else {
+      r.traffic.trade = nextTrade;
+      r.traffic.administrative = nextAdm;
+    }
+  }
 }

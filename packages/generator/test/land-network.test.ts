@@ -172,9 +172,9 @@ function linkEdgeKeys(net: LandNetwork): string[] {
 }
 
 let frozen: WorldState | undefined;
-/** Seed 2026 in a subarctic band and 5 °C colder, so much of the land is ice. Built once. */
+/** Seed 2026 in a subarctic band and 8 °C colder, so much of the land is ice. Built once. */
 function frozenWorld(): WorldState {
-  frozen ??= generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -5 });
+  frozen ??= generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -8 });
   return frozen;
 }
 

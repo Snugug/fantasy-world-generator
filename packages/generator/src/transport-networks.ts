@@ -1,5 +1,6 @@
 import {
   DEFAULT_TRANSPORT_TECH,
+  DEFAULT_TRAVEL_SPEEDS_KMH,
   isSharedSegment,
   type GeoBounds,
   type Polity,
@@ -11,7 +12,7 @@ import {
 import { MinHeap } from './min-heap.js';
 import { haversineMeters, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from './det-geo.js';
 import { roadComponents } from './land-routes.js';
-import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes, railFeederTonnesFor } from './rail.js';
+import { computeSettlementCommodityProfiles, generateEngineeredRailRoutes, railFeederTonnesFor, refreshRailTraffic } from './rail.js';
 import { decideCartUpgrades, MODE_COST_PER_TONNE_KM } from './economy-trade.js';
 import { buildCost } from './land-network.js';
 import { computeDryLandComponents, riverThresholdFor } from './road-graph.js';
@@ -228,6 +229,7 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
   }
   upgradeStationFeeders(state, routes);
   paveForRail(state, routes);
+  refreshRailTraffic(state, routes);
 }
 
 const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
@@ -425,6 +427,13 @@ export function paveForRail(state: WorldState, routes: Route[]): void {
     for (let i = 0; i + 1 < r.cellPath.length; i++) km += stepKm(r.cellPath[i]!, r.cellPath[i + 1]!);
     return km;
   };
+  const railPairKm = new Map<string, number>();
+  for (const r of routes) {
+    if (r.medium !== 'rail') continue;
+    const key = `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`;
+    const km = routeKm(r);
+    if (km < (railPairKm.get(key) ?? Infinity)) railPairKm.set(key, km);
+  }
   const rank = (r: Route): number => (stations.has(r.fromSettlementId) ? 1 : 0) + (stations.has(r.toSettlementId) ? 1 : 0);
   const busy = (r: Route): number => r.traffic.trade + r.traffic.administrative;
   const candidates = routes
@@ -434,9 +443,15 @@ export function paveForRail(state: WorldState, routes: Route[]): void {
     const l = land[r.cellPath[0]!]!;
     const need = (rail.get(l) ?? 0) / RAIL_SHARE_OF_PAVED;
     if ((paved.get(l) ?? 0) >= need) continue;
+    // Never pave a truncated road segment between two stations if paving it would make that segment's
+    // travel time beat a direct rail stretch between the same two settlements.
+    const rKey = `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`;
+    const directRailKm = railPairKm.get(rKey);
+    const km = routeKm(r);
+    if (directRailKm !== undefined && km / DEFAULT_TRAVEL_SPEEDS_KMH['paved-road'] <= directRailKm / DEFAULT_TRAVEL_SPEEDS_KMH.rail) continue;
     r.surfaceBeforeRail ??= r.surface as 'trail' | 'unpaved-road';
     r.surface = 'paved-road';
-    paved.set(l, (paved.get(l) ?? 0) + routeKm(r));
+    paved.set(l, (paved.get(l) ?? 0) + km);
   }
 }
 

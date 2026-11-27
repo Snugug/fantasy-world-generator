@@ -452,6 +452,8 @@ export interface StationLayoutInput {
   plain?: boolean;
   /** Internal (`layoutStation`): the end moved out to take the engine turntable where it fits nowhere else (rule 14). */
   turntableExtAt?: 'a' | 'b';
+  /** Internal (`layoutStation`): custom extension length (metres) for `turntableExtAt` when full `ttExt` would hit water. */
+  turntableExtM?: number;
   /** Capacity of a stretch of track by route id (rail-capacity.ts), for refuge loops and whether it is single track. */
   stretchCapacity?: (routeId: number) => (StretchCapacity & { singleTrack?: boolean }) | undefined;
   /** Passenger services whose trains are main-line trains (rail-capacity.ts `railMainLineServiceIds`): they set the platform length. */
@@ -586,7 +588,14 @@ export function layoutStation(input: StationLayoutInput): StationLayout {
   const ends: Array<'a' | 'b'> = [];
   for (const c of laid.calls) if (c.trainsPerDay > 0 && c.ends.length > 0 && (laid.terminus || c.ends.length === 1)) ends.push(laid.terminus ? 'a' : c.ends[0]!);
   if (!laid.terminus) ends.push('a', 'b');
+  const params = input.params ?? VICTORIAN_RAIL_PARAMS;
+  const ttMin = divergeLength(params.turntableDiameterM / 2 + TRACK_HALF_WIDTH_M + 2.5, params.stationTurnoutN) + 3 + params.turntableDiameterM + 4;
   for (const e of [...new Set(ends)]) {
+    const need = Math.max(0, laid.platformEndsM[e] + 8 + ttMin - laid.throatEndsM[e]);
+    if (need > 1 && need < ttMin + 8) {
+      const tight = layoutStationOnce({ ...input, turntableExtAt: e, turntableExtM: need });
+      if (!tight.turntableFallback) return tight;
+    }
     const again = layoutStationOnce({ ...input, turntableExtAt: e });
     if (!again.turntableFallback) return again;
   }
@@ -1518,8 +1527,9 @@ function layoutStationOnce(input: StationLayoutInput): StationLayout {
   const refugeExt = (k: number): number => (k > 0 ? 6 + refugeLen + 2 * k * refugeX + 6 : 0);
   // The engine turntable's ground beyond everything else at an end (rule 14), where it is moved out for it.
   const ttExt = divergeLength(params.turntableDiameterM / 2 + TRACK_HALF_WIDTH_M + 2.5, N) + 3 + params.turntableDiameterM + 12;
-  const throatA = throatA0 + refugeExt(refugeAtA) + (input.turntableExtAt === 'a' ? ttExt : 0);
-  const throatB = fanB ? throatB0 + refugeExt(refugeAtB) + (input.turntableExtAt === 'b' ? ttExt : 0) : 0;
+  const ttAdd = input.turntableExtM ?? ttExt;
+  const throatA = throatA0 + refugeExt(refugeAtA) + (input.turntableExtAt === 'a' ? ttAdd : 0);
+  const throatB = fanB ? throatB0 + refugeExt(refugeAtB) + (input.turntableExtAt === 'b' ? ttAdd : 0) : 0;
 
   // Lanes → polylines (a side to b side).
   const zoneOf = (end: 'a' | 'b'): number => (end === 'a' ? zoneA : zoneB);
@@ -1861,42 +1871,44 @@ function layoutStationOnce(input: StationLayoutInput): StationLayout {
   search: for (const side of [townSide, farSide]) {
     // Not across exchange roads laid alongside the platforms (passengers would cross them).
     if (exchangeChoice && !exchangeChoice.outward && side === exchangeChoice.side) continue;
-    for (const k of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75]) {
-      const sc = k * L;
-      let extent = 0;
-      for (const r of rects) {
-        if (r[1] < sc - halfB || r[0] > sc + halfB) continue;
-        extent = Math.max(extent, r[2] * side, r[3] * side);
+    for (const extraY of [0, 8, 18, 30]) {
+      for (const k of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1]) {
+        const sc = k * L;
+        let extent = 0;
+        for (const r of rects) {
+          if (r[1] < sc - halfB || r[0] > sc + halfB) continue;
+          extent = Math.max(extent, r[2] * side, r[3] * side);
+        }
+        const yIn = extent + 3 + extraY;
+        const yMid = yIn + size.depthM;
+        const yOut = yMid + size.forecourtDepthM;
+        if (!fits(sc - halfB, sc + halfB, side * yIn, side * yOut)) continue;
+        const ring: Pt[] = [
+          toWorld(sc - halfB, side * yIn),
+          toWorld(sc + halfB, side * yIn),
+          toWorld(sc + halfB, side * yMid),
+          toWorld(sc - halfB, side * yMid),
+        ];
+        const forecourt: Pt[] = [
+          toWorld(sc - halfB, side * yMid),
+          toWorld(sc + halfB, side * yMid),
+          toWorld(sc + halfB, side * yOut),
+          toWorld(sc - halfB, side * yOut),
+        ];
+        building = {
+          center: toWorld(sc, side * (yIn + size.depthM / 2)),
+          // Local +y (rotate (0,1) by angle) must equal side·l: angle = axis on +y, axis + π otherwise.
+          angleRad: side > 0 ? axisRad : axisRad + Math.PI,
+          lengthM: size.lengthM,
+          depthM: size.depthM,
+          forecourtDepthM: size.forecourtDepthM,
+          faces,
+          ring,
+          forecourt,
+          approach: toWorld(sc, side * (yOut + 8)),
+        };
+        break search;
       }
-      const yIn = extent + 3;
-      const yMid = yIn + size.depthM;
-      const yOut = yMid + size.forecourtDepthM;
-      if (!fits(sc - halfB, sc + halfB, side * yIn, side * yOut)) continue;
-      const ring: Pt[] = [
-        toWorld(sc - halfB, side * yIn),
-        toWorld(sc + halfB, side * yIn),
-        toWorld(sc + halfB, side * yMid),
-        toWorld(sc - halfB, side * yMid),
-      ];
-      const forecourt: Pt[] = [
-        toWorld(sc - halfB, side * yMid),
-        toWorld(sc + halfB, side * yMid),
-        toWorld(sc + halfB, side * yOut),
-        toWorld(sc - halfB, side * yOut),
-      ];
-      building = {
-        center: toWorld(sc, side * (yIn + size.depthM / 2)),
-        // Local +y (rotate (0,1) by angle) must equal side·l: angle = axis on +y, axis + π otherwise.
-        angleRad: side > 0 ? axisRad : axisRad + Math.PI,
-        lengthM: size.lengthM,
-        depthM: size.depthM,
-        forecourtDepthM: size.forecourtDepthM,
-        faces,
-        ring,
-        forecourt,
-        approach: toWorld(sc, side * (yOut + 8)),
-      };
-      break search;
     }
   }
   if (building) {
@@ -2012,7 +2024,7 @@ function layoutStationOnce(input: StationLayoutInput): StationLayout {
     if (turntable && ext) {
       const sE = ext === 'a' ? -1 : 1;
       const to = ext === 'a' ? throatA : throatB;
-      for (let sa = to - ttExt; sa <= to + 1e-9 && turntable; sa += 4) {
+      for (let sa = to - ttAdd; sa <= to + 1e-9 && turntable; sa += 4) {
         for (const yy of [-d, 0, d]) {
           const w = toWorld(sE * sa, yy);
           if (isWater(w[0], w[1], STATION_BANK_CLEARANCE_M)) {
@@ -2029,6 +2041,7 @@ function layoutStationOnce(input: StationLayoutInput): StationLayout {
   const buildingSide: 1 | -1 = building
     ? ((building.center[0] - hub[0]) * l[0] + (building.center[1] - hub[1]) * l[1] >= 0 ? 1 : -1)
     : townSide;
+  const tracksBeforeAssign = tracksOut.length;
   const servicePaths = assignStationServices({
     calls,
     params,
@@ -2068,6 +2081,11 @@ function layoutStationOnce(input: StationLayoutInput): StationLayout {
     buildingSide,
     toWorld,
   });
+  // Facing crossovers added by assignStationServices are part of the station's core track footprint.
+  for (let ti = tracksBeforeAssign; ti < tracksOut.length; ti++) {
+    const tp = tracksOut[ti]!.pts;
+    for (let k = 0; k + 1 < tp.length; k++) addSeg(tp[k]!, tp[k + 1]!, TRACK_HALF_WIDTH_M, 'core');
+  }
 
   const localBox: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const sg of footprintSegs) {
@@ -2163,6 +2181,10 @@ function cutPath(p: StationServicePath, from: Pt | null, to: Pt | null): Station
   const pts: Pt[] = [];
   const weights: number[] = [];
   const s0 = at(lo);
+  if (from && Math.hypot(s0.pt[0] - from[0], s0.pt[1] - from[1]) > 0.05) {
+    pts.push([from[0], from[1]]);
+    weights.push(0);
+  }
   pts.push(s0.pt);
   weights.push(from ? 0 : s0.w);
   for (let i = 0; i < p.pts.length; i++) {
@@ -2174,6 +2196,10 @@ function cutPath(p: StationServicePath, from: Pt | null, to: Pt | null): Station
   const s1 = at(hi);
   pts.push(s1.pt);
   weights.push(to ? 0 : s1.w);
+  if (to && Math.hypot(s1.pt[0] - to[0], s1.pt[1] - to[1]) > 0.05) {
+    pts.push([to[0], to[1]]);
+    weights.push(0);
+  }
   return {
     ...p,
     role: from && !to ? 'out' : to && !from ? 'in' : p.role,
@@ -2287,6 +2313,9 @@ function routeTrain(
       for (let j = 0; j < tracks.length; j++) {
         if (j === i || tracks[j]!.pts.length < 2) continue;
         const q = project(j, end);
+        // A reversing goods-branch leaves its parent track by a turnout at pos 0; don't let an
+        // adjacent track endpoint grazing the diverging lead a few metres past pos 0 bypass the toe.
+        if (tracks[j]!.role === 'goods-branch' && q.pos > 0.5 && q.pos < 20) continue;
         if (q.dist <= JOIN_M) joins.push([node(i, pos), node(j, q.pos)]);
       }
     }
@@ -3073,9 +3102,32 @@ export function segmentNearStation(layout: StationLayout, ax: number, ay: number
   const h = layout.hub;
   const s0 = (ax - h[0]) * layout.u[0] + (ay - h[1]) * layout.u[1];
   const s1 = (bx - h[0]) * layout.u[0] + (by - h[1]) * layout.u[1];
-  if ((s0 < e[0] - r && s1 < e[0] - r) || (s0 > e[1] + r && s1 > e[1] + r)) return false;
   const c0 = (ax - h[0]) * layout.l[0] + (ay - h[1]) * layout.l[1];
   const c1 = (bx - h[0]) * layout.l[0] + (by - h[1]) * layout.l[1];
-  if ((c0 < e[2] - r && c1 < e[2] - r) || (c0 > e[3] + r && c1 > e[3] + r)) return false;
+  // Exact Liang-Barsky slab intersection against [e[0]-r, e[1]+r] x [e[2]-r, e[3]+r] in station coords.
+  let tMin = 0;
+  let tMax = 1;
+  const ds = s1 - s0;
+  if (Math.abs(ds) < 1e-12) {
+    if (s0 < e[0] - r || s0 > e[1] + r) return false;
+  } else {
+    let a = (e[0] - r - s0) / ds;
+    let b = (e[1] + r - s0) / ds;
+    if (a > b) [a, b] = [b, a];
+    if (a > tMin) tMin = a;
+    if (b < tMax) tMax = b;
+    if (tMin > tMax) return false;
+  }
+  const dc = c1 - c0;
+  if (Math.abs(dc) < 1e-12) {
+    if (c0 < e[2] - r || c0 > e[3] + r) return false;
+  } else {
+    let a = (e[2] - r - c0) / dc;
+    let b = (e[3] + r - c0) / dc;
+    if (a > b) [a, b] = [b, a];
+    if (a > tMin) tMin = a;
+    if (b < tMax) tMax = b;
+    if (tMin > tMax) return false;
+  }
   return true;
 }
