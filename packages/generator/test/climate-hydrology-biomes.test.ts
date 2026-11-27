@@ -33,6 +33,9 @@ function emptyWorld(meta: WorldMeta): WorldState {
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    tectonicPlates: [],
+    tectonicBoundaries: [],
+    volcanoes: [],
     cultures: [],
     languages: [],
     religions: [],
@@ -395,6 +398,25 @@ describe('rivers stay on land', () => {
       let bestD = Infinity;
       for (let c = 0; c < mesh.cellCount; c++) {
         if (state.cells.elevationMeters[c]! > 220) {
+          let allInterior = true;
+          const ns = mesh.cellNeighborOffsets[c]!;
+          const ne = mesh.cellNeighborOffsets[c + 1]!;
+          for (let i = ns; i < ne && allInterior; i++) {
+            const nb = mesh.cellNeighborIds[i]!;
+            if (state.cells.elevationMeters[nb]! <= 120) {
+              allInterior = false;
+              break;
+            }
+            const ns2 = mesh.cellNeighborOffsets[nb]!;
+            const ne2 = mesh.cellNeighborOffsets[nb + 1]!;
+            for (let j = ns2; j < ne2; j++) {
+              if (state.cells.elevationMeters[mesh.cellNeighborIds[j]!]! <= 80) {
+                allInterior = false;
+                break;
+              }
+            }
+          }
+          if (!allInterior) continue;
           const d = (mesh.cellLon[c]! - midLon) ** 2 + (mesh.cellLat[c]! - midLat) ** 2;
           if (d < bestD) {
             bestD = d;

@@ -346,10 +346,26 @@ export class MapRenderer {
 
   /**
    * Attaches or replaces a single polygon layer VBO on an already-cached tile in place
-   * (used for zero-cold-load lazy overlays like Religions/Languages without rebuilding terrain or cities).
+   * (used for zero-cold-load lazy overlays like Religions/Languages/Seismic Zones without rebuilding terrain or cities).
    */
   patchTilePolygon(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
     return this.patchTileLayers(coord, { polygons: { [source]: raw } });
+  }
+
+  /**
+   * Attaches or replaces a single line layer VBO on an already-cached tile in place
+   * (used for zero-cold-load lazy overlays like Seismic Fault Lines).
+   */
+  patchTileLine(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
+    return this.patchTileLayers(coord, { lines: { [source]: raw } });
+  }
+
+  /**
+   * Attaches or replaces a single symbol layer VBO on an already-cached tile in place
+   * (used for zero-cold-load lazy overlays like Volcanoes).
+   */
+  patchTileSymbol(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
+    return this.patchTileLayers(coord, { symbols: { [source]: raw } });
   }
 
   pinTile(coord: TileCoord): void {

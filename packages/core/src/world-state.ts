@@ -18,6 +18,7 @@ import type {
   Route,
   Settlement,
 } from './ontology.js';
+import type { TectonicBoundary, TectonicPlate, Volcano } from './tectonics.js';
 
 export const PIN_ELEVATION = 1 << 0;
 export const PIN_CLIMATE = 1 << 1;
@@ -358,6 +359,12 @@ export interface WorldCells {
   religionShareIds: Uint16Array;
   /** Quantized shares (`0..255`) corresponding to `religionShareIds`. */
   religionShareWeights: Uint8Array;
+  /** Tectonic plate ID (`0` on non-tectonic templates, `1..N` on tectonic templates). */
+  plateId: Uint8Array;
+  /** Crust classification (`0` = oceanic, `1` = continental shelf/margin, `2` = continental). */
+  crustType: Uint8Array;
+  /** Quantized seismic hazard intensity (`0..255`, `0` on non-tectonic templates). */
+  seismicHazard: Uint8Array;
   languageId: Uint16Array;
   /** CSR offsets (length `cellCount + 1`) into `languageShareIds` / `languageShareWeights`. */
   languageShareOffsets: Uint32Array;
@@ -382,6 +389,9 @@ export interface WorldState {
   waterbodies: Waterbody[];
   landmassPolygons: Array<Array<[number, number]>>;
   rivers: River[];
+  tectonicPlates: TectonicPlate[];
+  tectonicBoundaries: TectonicBoundary[];
+  volcanoes: Volcano[];
   cultures: Culture[];
   languages: Language[];
   religions: Religion[];
@@ -555,6 +565,9 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     religionShareOffsets: new Uint32Array(cellCount + 1),
     religionShareIds: new Uint16Array(0),
     religionShareWeights: new Uint8Array(0),
+    plateId: new Uint8Array(cellCount),
+    crustType: new Uint8Array(cellCount),
+    seismicHazard: new Uint8Array(cellCount),
     languageId: new Uint16Array(cellCount),
     languageShareOffsets: new Uint32Array(cellCount + 1),
     languageShareIds: new Uint16Array(0),
@@ -571,6 +584,9 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    tectonicPlates: [],
+    tectonicBoundaries: [],
+    volcanoes: [],
     cultures: [],
     languages: [],
     religions: [],

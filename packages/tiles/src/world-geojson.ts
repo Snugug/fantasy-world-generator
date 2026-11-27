@@ -2326,3 +2326,127 @@ export function buildMunicipalityOverlaySources(
     labels: { type: 'FeatureCollection', features: labelFeatures },
   };
 }
+
+/**
+ * Lazily builds the Volcanoes point GeoJSON source (0 ms overhead when the Volcanoes overlay is off).
+ * Categories: `30` = dormant volcano, `31` = active volcano.
+ */
+export function buildVolcanoesGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  if (!state.volcanoes || state.volcanoes.length === 0) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  const features: GeoJSON.Feature[] = state.volcanoes.map((v) => ({
+    type: 'Feature',
+    id: v.id,
+    properties: {
+      name: v.name,
+      kind: v.kind,
+      activity: v.activity,
+      tectonicSetting: v.tectonicSetting,
+      elevationMeters: v.elevationMeters,
+      category: v.activity === 'active' ? 31 : 30,
+      priority: v.activity === 'active' ? 100 + v.elevationMeters * 0.01 : 50 + v.elevationMeters * 0.01,
+      minZoom: 0,
+    },
+    geometry: {
+      type: 'Point',
+      coordinates: [v.lon, v.lat],
+    },
+  }));
+  return { type: 'FeatureCollection', features };
+}
+
+/**
+ * Lazily builds the Seismic Zones dissolved polygon GeoJSON source (0 ms overhead when off).
+ * Categories: `1` = moderate (65..124), `2` = high (125..189), `3` = severe (190..255).
+ */
+export function buildSeismicZonesGeoJsonSource(
+  state: WorldState,
+  prebuiltTopo?: VoronoiTopology,
+): GeoJSON.FeatureCollection {
+  const { meta, mesh, cells } = state;
+  if (mesh.cellCount === 0 || !cells.seismicHazard || cells.seismicHazard.length !== mesh.cellCount) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  let anySeismic = false;
+  const bandByCell = new Int32Array(mesh.cellCount);
+  for (let c = 0; c < mesh.cellCount; c++) {
+    const h = cells.seismicHazard[c]!;
+    if (h >= 190) {
+      bandByCell[c] = 3;
+      anySeismic = true;
+    } else if (h >= 125) {
+      bandByCell[c] = 2;
+      anySeismic = true;
+    } else if (h >= 65) {
+      bandByCell[c] = 1;
+      anySeismic = true;
+    }
+  }
+  if (!anySeismic) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const topo = prebuiltTopo ?? buildVoronoiTopology(state);
+  const seisGraph = extractSmoothedRegionGraph(
+    state,
+    topo,
+    (c) => bandByCell[c]!,
+    deriveSeed(meta.worldSeed, 'tiles:seismic-zones'),
+  );
+
+  const features: GeoJSON.Feature[] = [];
+  for (const band of [1, 2, 3]) {
+    const polys = seisGraph.polygonsByRegion.get(band);
+    if (!polys) continue;
+    for (const polyRings of polys) {
+      features.push({
+        type: 'Feature',
+        id: features.length + 1,
+        properties: { category: band, scalarA: band / 3, scalarB: 0 },
+        geometry: { type: 'Polygon', coordinates: polyRings },
+      });
+    }
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/**
+ * Lazily builds the active Fault Lines GeoJSON source from `state.tectonicBoundaries`
+ * (0 ms overhead when Seismic Zones overlay is off).
+ */
+export function buildFaultLinesGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  if (!state.tectonicBoundaries || state.tectonicBoundaries.length === 0) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  const features: GeoJSON.Feature[] = [];
+  for (const b of state.tectonicBoundaries) {
+    if (b.intensity < 0.25) continue;
+    const pts = flatCoordsToLine(b.coordinates);
+    if (pts.length < 2) continue;
+    const cat =
+      b.kind === 'convergent-subduction'
+        ? 1
+        : b.kind === 'convergent-collision'
+          ? 2
+          : b.kind === 'transform'
+            ? 3
+            : 4;
+    features.push({
+      type: 'Feature',
+      id: b.id,
+      properties: {
+        kind: b.kind,
+        category: cat,
+        scalarA: b.intensity,
+        scalarB: 0,
+      },
+      geometry: {
+        type: 'LineString',
+        coordinates: pts,
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}

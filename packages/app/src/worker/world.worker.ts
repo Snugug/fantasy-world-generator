@@ -14,10 +14,13 @@ import {
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
+  buildFaultLinesGeoJsonSource,
   buildLanguageGeoJsonSource,
   buildMunicipalityOverlaySources,
   buildProvinceOverlaySources,
   buildReligionGeoJsonSource,
+  buildSeismicZonesGeoJsonSource,
+  buildVolcanoesGeoJsonSource,
   buildVoronoiTopology,
   exportTerrainCacheSnapshot,
   invalidateWorldTerrainCache,
@@ -168,6 +171,15 @@ let cachedMunicipalitiesSources: SubdivisionOverlaySources | null = null;
 let pendingMunicipalityPatchTimer: ReturnType<typeof setTimeout> | null = null;
 let cachedVoronoiTopo: VoronoiTopology | null = null;
 let cachedVoronoiTopoGen = -1;
+let volcanoesOverlayActive = false;
+let volcanoesOverlayEnabledGen = -1;
+let cachedVolcanoesSource: GeoJSON.FeatureCollection | null = null;
+let pendingVolcanoesPatchTimer: ReturnType<typeof setTimeout> | null = null;
+let seismicOverlayActive = false;
+let seismicOverlayEnabledGen = -1;
+let cachedSeismicZonesSource: GeoJSON.FeatureCollection | null = null;
+let cachedFaultLinesSource: GeoJSON.FeatureCollection | null = null;
+let pendingSeismicPatchTimer: ReturnType<typeof setTimeout> | null = null;
 let nextTileJobId = 1;
 const pendingTileQueue: PendingTileJob[] = [];
 const cancelledKeysByEpoch = new Map<number, Set<string>>();
@@ -216,6 +228,20 @@ function clearMunicipalityPatchTimer(): void {
   }
 }
 
+function clearVolcanoesPatchTimer(): void {
+  if (pendingVolcanoesPatchTimer !== null) {
+    clearTimeout(pendingVolcanoesPatchTimer);
+    pendingVolcanoesPatchTimer = null;
+  }
+}
+
+function clearSeismicPatchTimer(): void {
+  if (pendingSeismicPatchTimer !== null) {
+    clearTimeout(pendingSeismicPatchTimer);
+    pendingSeismicPatchTimer = null;
+  }
+}
+
 function getOrBuildVoronoiTopology(state: WorldState, gen: number): VoronoiTopology {
   if (cachedVoronoiTopo && cachedVoronoiTopoGen === gen) {
     return cachedVoronoiTopo;
@@ -225,9 +251,9 @@ function getOrBuildVoronoiTopology(state: WorldState, gen: number): VoronoiTopol
   return cachedVoronoiTopo;
 }
 
-const LAZY_POLYGON_KEYS = new Set(['religions', 'languages', 'provinces', 'municipalities']);
-const LAZY_LINE_KEYS = new Set(['province-borders', 'municipality-borders']);
-const LAZY_SYMBOL_KEYS = new Set(['province-labels', 'municipality-labels']);
+const LAZY_POLYGON_KEYS = new Set(['religions', 'languages', 'provinces', 'municipalities', 'seismic-zones']);
+const LAZY_LINE_KEYS = new Set(['province-borders', 'municipality-borders', 'fault-lines']);
+const LAZY_SYMBOL_KEYS = new Set(['province-labels', 'municipality-labels', 'volcanoes']);
 
 function stripKeys<T>(dict: Record<string, T>, excluded: ReadonlySet<string>): Record<string, T> {
   let hasExcluded = false;
@@ -293,7 +319,7 @@ function deliverTilePayload(
     tileCacheDb.queueTileSave(persistScopeKey, withoutLazyOverlayLayers(payload));
   }
   // Ensure every delivered tile (IDB cache hit, in-flight pool worker, or inline compile)
-  // carries any active lazy overlay layers.
+  // carries any active lazy overlay layers for this world.
   if (religionsOverlayEnabledGen === worldGeneration && tilePipeline && !payload.polygons.religions) {
     payload.polygons.religions = tilePipeline.compileReligionsTile(payload.coord).buffer;
   }
@@ -315,6 +341,18 @@ function deliverTilePayload(
     Object.assign(payload.polygons, patch.polygons);
     Object.assign(payload.lines, patch.lines);
     Object.assign(payload.symbols, patch.symbols);
+  }
+  if (volcanoesOverlayEnabledGen === worldGeneration && tilePipeline && !payload.symbols.volcanoes) {
+    payload.symbols.volcanoes = tilePipeline.compileVolcanoesTile(payload.coord).buffer;
+  }
+  if (
+    seismicOverlayEnabledGen === worldGeneration &&
+    tilePipeline &&
+    (!payload.polygons['seismic-zones'] || !payload.lines['fault-lines'])
+  ) {
+    const compiled = tilePipeline.compileSeismicTile(payload.coord);
+    payload.polygons['seismic-zones'] = compiled.zones;
+    payload.lines['fault-lines'] = compiled.faults;
   }
   const transferables = collectTileTransferables(payload);
   const response: WorkerResponse = {
@@ -377,6 +415,26 @@ function createPoolSlot(): PoolSlot | null {
               sources: cachedMunicipalitiesSources,
             };
             slot.worker.postMessage(setMuni);
+          }
+          if (volcanoesOverlayEnabledGen === worldGeneration && cachedVolcanoesSource) {
+            const setVolc: TileWorkerRequest = {
+              type: 'setVolcanoesSource',
+              worldGen: msg.worldGen,
+              source: cachedVolcanoesSource,
+            };
+            slot.worker.postMessage(setVolc);
+          }
+          if (
+            seismicOverlayEnabledGen === worldGeneration &&
+            (cachedSeismicZonesSource || cachedFaultLinesSource)
+          ) {
+            const setSeis: TileWorkerRequest = {
+              type: 'setSeismicSources',
+              worldGen: msg.worldGen,
+              zones: cachedSeismicZonesSource,
+              faults: cachedFaultLinesSource,
+            };
+            slot.worker.postMessage(setSeis);
           }
           // Seed worker with any cities already synthesized for this world
           for (const [sid, geom] of cityGeometryCache.entries()) {
@@ -488,6 +546,9 @@ function ensurePoolHydratedForCurrentWorld(): void {
     provincesSources: provincesOverlayEnabledGen === targetGen ? cachedProvincesSources : null,
     municipalitiesSources:
       municipalitiesOverlayEnabledGen === targetGen ? cachedMunicipalitiesSources : null,
+    volcanoesSource: volcanoesOverlayEnabledGen === targetGen ? cachedVolcanoesSource : null,
+    seismicZonesSource: seismicOverlayEnabledGen === targetGen ? cachedSeismicZonesSource : null,
+    faultLinesSource: seismicOverlayEnabledGen === targetGen ? cachedFaultLinesSource : null,
   };
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
@@ -756,6 +817,8 @@ function postGenerated(
       religions: state.religions,
       languages: state.languages,
       namebaseNames: Object.fromEntries(state.namebases.map((nb) => [nb.id, nb.name])),
+      hasTectonics: (state.tectonicPlates?.length ?? 0) > 0,
+      volcanoes: state.volcanoes ?? [],
       settlements: state.settlements,
       riverCount: state.rivers.length,
       routeCount: state.routes.length,
@@ -774,6 +837,8 @@ function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
   cachedVoronoiTopo = null;
   cachedVoronoiTopoGen = -1;
   clearReligionPatchTimer();
+  clearVolcanoesPatchTimer();
+  clearSeismicPatchTimer();
   cachedReligionsSource = null;
   religionsOverlayEnabledGen = -1;
   clearLanguagePatchTimer();
@@ -785,6 +850,11 @@ function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
   clearMunicipalityPatchTimer();
   cachedMunicipalitiesSources = null;
   municipalitiesOverlayEnabledGen = -1;
+  cachedVolcanoesSource = null;
+  volcanoesOverlayEnabledGen = -1;
+  cachedSeismicZonesSource = null;
+  cachedFaultLinesSource = null;
+  seismicOverlayEnabledGen = -1;
   pendingTileQueue.length = 0;
   synthesizingCityIds.clear();
   clearPoolHydrationTimers();
@@ -847,11 +917,14 @@ function installActiveWorldPipeline(
   preserveLanguagesSource = false,
   preserveProvincesSources = false,
   preserveMunicipalitiesSources = false,
+  preserveTectonicSources = false,
 ): void {
   worldGeneration++;
   cachedVoronoiTopo = null;
   cachedVoronoiTopoGen = -1;
   clearReligionPatchTimer();
+  clearVolcanoesPatchTimer();
+  clearSeismicPatchTimer();
   if (preserveReligionsSource && religionsOverlayActive && cachedReligionsSource) {
     religionsOverlayEnabledGen = worldGeneration;
   } else {
@@ -878,6 +951,19 @@ function installActiveWorldPipeline(
   } else {
     cachedMunicipalitiesSources = null;
     municipalitiesOverlayEnabledGen = -1;
+  }
+  if (preserveTectonicSources && volcanoesOverlayActive && cachedVolcanoesSource) {
+    volcanoesOverlayEnabledGen = worldGeneration;
+  } else {
+    cachedVolcanoesSource = null;
+    volcanoesOverlayEnabledGen = -1;
+  }
+  if (preserveTectonicSources && seismicOverlayActive && (cachedSeismicZonesSource || cachedFaultLinesSource)) {
+    seismicOverlayEnabledGen = worldGeneration;
+  } else {
+    cachedSeismicZonesSource = null;
+    cachedFaultLinesSource = null;
+    seismicOverlayEnabledGen = -1;
   }
   editRevision = 0;
   pendingTileQueue.length = 0;
@@ -936,6 +1022,9 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   const preservedLanguages = languagesOverlayActive ? cachedLanguagesSource : null;
   const preservedProvinces = provincesOverlayActive ? cachedProvincesSources : null;
   const preservedMunicipalities = municipalitiesOverlayActive ? cachedMunicipalitiesSources : null;
+  const preservedVolcanoes = volcanoesOverlayActive ? cachedVolcanoesSource : null;
+  const preservedSeismicZones = seismicOverlayActive ? cachedSeismicZonesSource : null;
+  const preservedFaultLines = seismicOverlayActive ? cachedFaultLinesSource : null;
   cityGeometryCache.clear();
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, reusableAtlas, resolveSettlementGeometry, {
@@ -943,6 +1032,9 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
       languagesSource: preservedLanguages,
       provincesSources: preservedProvinces,
       municipalitiesSources: preservedMunicipalities,
+      volcanoesSource: preservedVolcanoes,
+      seismicZonesSource: preservedSeismicZones,
+      faultLinesSource: preservedFaultLines,
     }),
   );
   spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
@@ -955,6 +1047,7 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
     Boolean(preservedLanguages),
     Boolean(preservedProvinces),
     Boolean(preservedMunicipalities),
+    Boolean(preservedVolcanoes || preservedSeismicZones || preservedFaultLines),
   );
   postGenerated(requestId, 'generate', state, nextPipeline, true);
   keepWorld(requestId, transportCacheKey, state);
@@ -1426,6 +1519,120 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (end < coords.length) {
           pendingMunicipalityPatchTimer = setTimeout(() => {
             pendingMunicipalityPatchTimer = null;
+            emitBatch(end);
+          }, 0);
+        }
+      };
+      if (coords.length > 0) emitBatch(0);
+      return;
+    }
+
+    if (msg.type === 'enableVolcanoesOverlay') {
+      if (!tilePipeline || !currentState || msg.epoch < minActiveEpoch) return;
+      volcanoesOverlayActive = true;
+      const gen = worldGeneration;
+      if (volcanoesOverlayEnabledGen !== gen || !cachedVolcanoesSource) {
+        cachedVolcanoesSource = buildVolcanoesGeoJsonSource(currentState);
+        tilePipeline.setVolcanoesSource(cachedVolcanoesSource);
+        volcanoesOverlayEnabledGen = gen;
+        for (const slot of poolSlots) {
+          if (slot.ready && slot.worldGen === gen) {
+            const setVolc: TileWorkerRequest = {
+              type: 'setVolcanoesSource',
+              worldGen: gen,
+              source: cachedVolcanoesSource,
+            };
+            slot.worker.postMessage(setVolc);
+          }
+        }
+      }
+      clearVolcanoesPatchTimer();
+      const coords = msg.coords;
+      const BATCH_SIZE = 16;
+      const emitBatch = (startIdx: number): void => {
+        if (gen !== worldGeneration || !tilePipeline || msg.epoch < minActiveEpoch) return;
+        const end = Math.min(coords.length, startIdx + BATCH_SIZE);
+        for (let i = startIdx; i < end; i++) {
+          const coord = coords[i]!;
+          const { buffer, transferables } = tilePipeline.compileVolcanoesTile(coord);
+          const patch: WorkerResponse = {
+            type: 'tileSymbolPatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'volcanoes',
+            buffer,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(patch, transferables);
+        }
+        if (end < coords.length) {
+          pendingVolcanoesPatchTimer = setTimeout(() => {
+            pendingVolcanoesPatchTimer = null;
+            emitBatch(end);
+          }, 0);
+        }
+      };
+      if (coords.length > 0) emitBatch(0);
+      return;
+    }
+
+    if (msg.type === 'enableSeismicOverlay') {
+      if (!tilePipeline || !currentState || msg.epoch < minActiveEpoch) return;
+      seismicOverlayActive = true;
+      const gen = worldGeneration;
+      if (seismicOverlayEnabledGen !== gen || !cachedSeismicZonesSource) {
+        const topo = getOrBuildVoronoiTopology(currentState, gen);
+        cachedSeismicZonesSource = buildSeismicZonesGeoJsonSource(currentState, topo);
+        cachedFaultLinesSource = buildFaultLinesGeoJsonSource(currentState);
+        tilePipeline.setSeismicSources(cachedSeismicZonesSource, cachedFaultLinesSource);
+        seismicOverlayEnabledGen = gen;
+        for (const slot of poolSlots) {
+          if (slot.ready && slot.worldGen === gen) {
+            const setSeis: TileWorkerRequest = {
+              type: 'setSeismicSources',
+              worldGen: gen,
+              zones: cachedSeismicZonesSource,
+              faults: cachedFaultLinesSource,
+            };
+            slot.worker.postMessage(setSeis);
+          }
+        }
+      }
+      clearSeismicPatchTimer();
+      const coords = msg.coords;
+      const BATCH_SIZE = 16;
+      const emitBatch = (startIdx: number): void => {
+        if (gen !== worldGeneration || !tilePipeline || msg.epoch < minActiveEpoch) return;
+        const end = Math.min(coords.length, startIdx + BATCH_SIZE);
+        for (let i = startIdx; i < end; i++) {
+          const coord = coords[i]!;
+          const { zones, faults } = tilePipeline.compileSeismicTile(coord);
+          const zTransfer: ArrayBuffer[] = [];
+          if (zones.vertices.byteLength > 0) zTransfer.push(zones.vertices.buffer as ArrayBuffer);
+          if (zones.indices.byteLength > 0) zTransfer.push(zones.indices.buffer as ArrayBuffer);
+          const zPatch: WorkerResponse = {
+            type: 'tilePolygonPatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'seismic-zones',
+            buffer: zones,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(zPatch, zTransfer);
+
+          const fTransfer: ArrayBuffer[] = [];
+          if (faults.vertices.byteLength > 0) fTransfer.push(faults.vertices.buffer as ArrayBuffer);
+          if (faults.indices.byteLength > 0) fTransfer.push(faults.indices.buffer as ArrayBuffer);
+          const fPatch: WorkerResponse = {
+            type: 'tileLinePatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'fault-lines',
+            buffer: faults,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(fPatch, fTransfer);
+        }
+        if (end < coords.length) {
+          pendingSeismicPatchTimer = setTimeout(() => {
+            pendingSeismicPatchTimer = null;
             emitBatch(end);
           }, 0);
         }

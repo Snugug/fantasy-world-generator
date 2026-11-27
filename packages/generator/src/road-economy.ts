@@ -1532,6 +1532,7 @@ export function buildPostRoads(
   for (const [ida, idb] of borderingCapitalPairs(state)) {
     const a = byId.get(ida)!;
     const b = byId.get(idb)!;
+    if (a.population <= 0 || b.population <= 0) continue;
     if (landComp[a.cellId]! < 0 || landComp[a.cellId] !== landComp[b.cellId]) continue;
     const entry: PostRoadPair = { capitals: [ida, idb], status: 'road', builtLinkIds: [], blockedLinkIds: [] };
     out.push(entry);

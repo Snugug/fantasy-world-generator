@@ -392,16 +392,20 @@ export function deriveRailServices(
   // on (no tight bend: Amana), the two are one line: joined, not overlaid.
   for (let joined = true; joined; ) {
     joined = false;
-    for (const line of readLines()) {
+    const currentLines = readLines();
+    const servedByLongNow = new Set<number>();
+    for (const l of currentLines) if (new Set(l.stations).size >= SERVICE_LENGTH_RULES.minStations) for (const x of l.stations) servedByLongNow.add(x);
+    for (const line of currentLines) {
       if (new Set(line.stations).size >= SERVICE_LENGTH_RULES.minStations) continue;
       for (const side of [0, 1] as const) {
         const v = side === 1 ? line.stations[line.stations.length - 1]! : line.stations[0]!;
         const e = side === 1 ? line.stretches[line.stretches.length - 1]! : line.stretches[0]!;
         if (partner[slot(e, v)] !== -1) continue;
+        const maxTurn = line.stretches.length === 1 && legsAt.get(v)!.length === 2 && !servedByLongNow.has(v) ? JUNCTION_RUN_ON_MAX_TURN_DEG : THROUGH_RUNNING_MAX_TURN_DEG;
         const free = legsAt
           .get(v)!
           .map((l) => l.s)
-          .filter((f) => f !== e && !line.stretches.includes(f) && partner[slot(f, v)] === -1 && runsOn(v, e, f) && turnDeg(v, e, f) <= THROUGH_RUNNING_MAX_TURN_DEG)
+          .filter((f) => f !== e && !line.stretches.includes(f) && partner[slot(f, v)] === -1 && runsOn(v, e, f) && turnDeg(v, e, f) <= maxTurn)
           .sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)[0];
         if (free === undefined) continue;
         pair(v, e, free);

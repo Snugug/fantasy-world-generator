@@ -702,7 +702,7 @@ export function compileCityTileLayers(
       }
       const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-      if (runs.length > 0 && st.railCrossing) {
+      if (runs.length > 0 && st.railCrossing && coord.z >= 10) {
         // Over the railway: drawn above the rail layers (city-details), the street running on beneath.
         const tierKey = st.tier === 'secondary' || st.tier === 'alley' || st.tier === 'canopy-walk' ? st.tier : 'arterial';
         const bridge = st.railCrossing === 'bridge';
@@ -1916,10 +1916,14 @@ export function compileCityAdjustedMacroLines(
         }
       }
     }
+    const stationReach = station
+      ? station.reduce((best, p) => Math.max(best, Math.hypot(p[0] - originX, p[1] - originY)), 0)
+      : 0;
     const maxInfluence = Math.max(
       roadHandOffR,
       deflectR,
       serviceReach,
+      stationReach,
       throat ? Math.hypot(throat.cx - originX, throat.cy - originY) + Math.max(throat.bellR, Math.hypot(throat.sx, throat.sy) + throat.reach) : 0,
     );
 

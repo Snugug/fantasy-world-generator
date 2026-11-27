@@ -9,11 +9,7 @@ import { OWNER_WORLD } from './rail-worlds.js';
  */
 const APPROVED: Readonly<Record<string, ReadonlyArray<string>>> = {
   /** Pairs under 150 km apart a train links without reversing, more than twice that apart along the run. */
-  neighbourDetour: [
-    // A U at Towasi and three sides of a square: network shapes, not drawing faults (TODO.md, rail open items).
-    'Derdahlingk ~ Yara',
-    'Kasi ~ Toqua',
-  ],
+  neighbourDetour: [],
   /**
    * Lines ending pointed at a station far round by rail. Mart→Augsburg and Grov→Kremenezhere came off
    * on 2026-11-27: read with north up (the reading had north and south swapped), neither line points

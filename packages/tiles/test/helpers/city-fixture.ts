@@ -23,13 +23,27 @@ export const resolveGeometry = (state: WorldState, settlement: Settlement): Real
 export function fixture() {
   if (!shared) {
     const world = generateWorld({ worldSeed: 73, targetCellCount: 1800, polityCount: 5, settlementCount: 28 });
-    const city = [...world.settlements]
+    const pipeline = new TilePipeline(world, undefined, resolveGeometry);
+    const candidates = [...world.settlements]
       .sort((a, b) => b.population - a.population)
-      .find((s) => {
+      .filter((s) => {
         const g = resolveGeometry(world, s);
         return g.landmarks.length > 0 && g.buildings.length > 0 && g.wards.length > 0;
-      })!;
-    shared = { world, city, geometry: resolveGeometry(world, city), pipeline: new TilePipeline(world, undefined, resolveGeometry) };
+      });
+    // Prefer a city whose zoom-20 centre tile contains ground, buildings, details, and labels
+    // (not an empty plaza or waterfront corner).
+    const city =
+      candidates.find((s) => {
+        const z20 = pipeline.getTile(lonLatToTileXY(s.lon, s.lat, 20)).payload;
+        return (
+          z20.polygons['city-ground']!.vertices.length > 0 &&
+          z20.polygons['city-buildings']!.vertices.length > 0 &&
+          z20.lines['city-streets']!.vertices.length > 0 &&
+          z20.lines['city-details']!.vertices.length > 0 &&
+          z20.symbols['city-micro-labels']!.vertices.length > 0
+        );
+      }) ?? candidates[0]!;
+    shared = { world, city, geometry: resolveGeometry(world, city), pipeline };
   }
   return shared;
 }

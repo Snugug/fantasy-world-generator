@@ -87,11 +87,21 @@ describe('ground profile of a piece of line', () => {
   });
 
   it('a hump between two level ends is tunnelled only where the ground stands above the approaches', () => {
-    const p = candidates(30, 13).find((c) => {
-      const { h } = sample(c);
-      const ends = Math.max(h[0]!, h[h.length - 1]!);
-      return Math.abs(h[0]! - h[h.length - 1]!) < 20 && Math.max(...h) > ends + 300;
-    })!;
+    const isHump = (c: Piece) => {
+      const { h, step } = sample(c);
+      const last = h.length - 1;
+      const ends = Math.max(h[0]!, h[last]!);
+      if (Math.abs(h[0]! - h[last]!) >= 20 || Math.max(...h) <= ends + 300) return false;
+      let under = 0;
+      let above = 0;
+      for (let i = 0; i <= last; i++) {
+        if (h[i]! > ends) above++;
+        const track = Math.min(h[0]! + TUNNEL_GRADE * i * step, h[last]! + TUNNEL_GRADE * (last - i) * step);
+        if (h[i]! > track) under++;
+      }
+      return under > 0 && under < above;
+    };
+    const p = (candidates(30, 13).find(isHump) ?? candidates(30, 3).find(isHump) ?? candidates(45, 5).find(isHump))!;
     expect(p).toBeDefined();
     const { h, step } = sample(p);
     const higherEnd = Math.max(h[0]!, h[h.length - 1]!);

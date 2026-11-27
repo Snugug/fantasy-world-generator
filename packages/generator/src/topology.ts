@@ -16,6 +16,11 @@ import {
 } from '@fantasy-maps/core';
 import { buildMesh, invertSheetUvRotation, rotateSheetUvCw } from './mesh.js';
 import { createNoise2D } from './noise.js';
+import {
+  finalizeTectonicVolcanoes,
+  generateTectonicTopology,
+  TECTONIC_TEMPLATES,
+} from './tectonics.js';
 
 export const BOUNDARY_OPEN_TEMPLATES: ReadonlySet<LandmassTemplate> = new Set<LandmassTemplate>([
   'old-world',
@@ -1590,9 +1595,52 @@ export function generateTopology(state: WorldState): void {
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:topology'));
   const microNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:topology-detail'));
 
+  // Reset tectonic metadata cleanly before generating
+  state.tectonicPlates = [];
+  state.tectonicBoundaries = [];
+  state.volcanoes = [];
+  cells.plateId.fill(0);
+  cells.crustType.fill(0);
+  cells.seismicHazard.fill(0);
+
   const gen = new HeightmapGenerator(mesh, meta, rng);
-  const [minFrac, maxFrac] = runTemplateScript(gen, meta, rng);
+  const [minFrac, maxFrac] = TECTONIC_TEMPLATES.has(tpl)
+    ? generateTectonicTopology(state, gen, meta)
+    : runTemplateScript(gen, meta, rng);
   calibrateSeaContour(gen, mesh, minFrac, maxFrac, boundaryOpen);
+  // Post-calibration enclosed-lagoon fill on `continents`: guarantees ZERO hollow interior seawater
+  // holes ("atoll lagoons") can re-open after sea-level calibration (freshwater lakes are carved
+  // properly later by hydrology where rivers actually drain!).
+  if (tpl === 'continents' || tpl === 'continent') {
+    const n = mesh.cellCount;
+    const oceanReach = new Uint8Array(n);
+    const oq: number[] = [];
+    for (let c = 0; c < n; c++) {
+      if (mesh.cellBoundaryFlags[c] === 1 && gen.h[c]! < 20) {
+        oceanReach[c] = 1;
+        oq.push(c);
+      }
+    }
+    for (let qi = 0; qi < oq.length; qi++) {
+      const u = oq[qi]!;
+      const s = mesh.cellNeighborOffsets[u]!;
+      const e = mesh.cellNeighborOffsets[u + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (oceanReach[nb] === 0 && gen.h[nb]! < 20) {
+          oceanReach[nb] = 1;
+          oq.push(nb);
+        }
+      }
+    }
+    for (let c = 0; c < n; c++) {
+      if (gen.h[c]! < 20 && oceanReach[c] === 0) {
+        const nx = gen.rawNx[c]!;
+        const ny = gen.rawNy[c]!;
+        gen.h[c] = 22.4 + Math.max(0, microNoise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6);
+      }
+    }
+  }
   if (tpl === 'mediterranean' || tpl === 'inland-sea') {
     gen.preserveStraitAndIslands();
   }
@@ -1650,6 +1698,10 @@ export function generateTopology(state: WorldState): void {
     }
 
     cells.elevationMeters[c] = elevMeters;
+  }
+
+  if (TECTONIC_TEMPLATES.has(tpl)) {
+    finalizeTectonicVolcanoes(state);
   }
 }
 
@@ -1874,6 +1926,9 @@ export function renderTemplatePreviewRgba(
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    tectonicPlates: [],
+    tectonicBoundaries: [],
+    volcanoes: [],
     cultures: [],
     languages: [],
     religions: [],

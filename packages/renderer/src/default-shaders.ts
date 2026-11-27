@@ -259,12 +259,20 @@ uniform float u_useCategoryPalette;
 uniform float u_useSubdivisionTint;
 uniform float u_useBiomePalette;
 uniform float u_useReligionPalette;
+uniform float u_useSeismicPalette;
 uniform float u_useLanguagePalette;
 uniform float u_writeLandAux;
 uniform float u_clearLandAux;
 flat in vec4 v_meta;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
+
+vec3 seismicColor(float rawIdx) {
+  int band = int(floor(rawIdx + 0.5));
+  if (band <= 1) return vec3(0.902, 0.659, 0.227); // moderate (amber)
+  if (band == 2) return vec3(0.875, 0.357, 0.149); // high (burnt orange)
+  return vec3(0.702, 0.106, 0.173);                // severe (crimson)
+}
 
 vec3 religionColor(float rawIdx) {
   int idx = int(mod(max(0.0, floor(rawIdx + 0.5) - 1.0), 16.0));
@@ -366,6 +374,8 @@ void main() {
     }
   } else if (u_useSubdivisionTint > 0.5) {
     rgb = subdivisionColor(v_meta.y, v_meta.z, u_useSubdivisionTint);
+  } else if (u_useSeismicPalette > 0.5) {
+    rgb = seismicColor(v_meta.y);
   } else if (u_useBiomePalette > 0.5) {
     rgb = biomeColor(v_meta.y);
   } else if (u_useCategoryPalette > 0.5) {
@@ -966,7 +976,10 @@ void main() {
   float isMunicipality = step(6.5, cat) * (1.0 - step(7.5, cat));
   float isBurgIcon = step(10.5, cat) * (1.0 - step(14.5, cat));
   float isWard = step(19.5, cat) * (1.0 - step(20.5, cat));
-  float isLandmark = step(20.5, cat);
+  float isLandmark = step(20.5, cat) * (1.0 - step(29.5, cat));
+  float isVolcText = step(29.5, cat) * (1.0 - step(31.5, cat));
+  float isVolcDormantIcon = step(31.5, cat) * (1.0 - step(32.5, cat));
+  float isVolcActiveIcon = step(32.5, cat);
 
   // Crisp zoom cutoffs (no semi-transparent fading text that blurs into the map).
   float macroShown = 1.0 - step(14.5, u_zoom);
@@ -983,7 +996,9 @@ void main() {
     isMunicipality * municipalityShown +
     isBurgIcon * iconShown +
     isWard * wardShown +
-    isLandmark * landmarkShown;
+    isLandmark * landmarkShown +
+    isVolcText * macroShown +
+    (isVolcDormantIcon + isVolcActiveIcon) * 1.0;
   if (visible < 0.5) discard;
 
   float dist = texture(u_glyphAtlasTex, v_uv).r;
@@ -996,7 +1011,13 @@ void main() {
   float fillAlpha = smoothstep(fillEdge - edgeW, fillEdge + edgeW, dist);
   float haloAlpha = smoothstep(haloEdge - edgeW * 1.5, haloEdge + edgeW * 1.3, dist);
 
-  vec3 col = mix(u_haloColor.rgb, u_textColor.rgb, fillAlpha);
+  vec3 inkRgb = u_textColor.rgb;
+  if (isVolcActiveIcon > 0.5) {
+    inkRgb = vec3(0.78, 0.18, 0.12);
+  } else if (isVolcDormantIcon > 0.5) {
+    inkRgb = vec3(0.32, 0.27, 0.25);
+  }
+  vec3 col = mix(u_haloColor.rgb, inkRgb, fillAlpha);
   float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a) * u_layerOpacity;
   if (a < 0.02) discard;
   outColor = vec4(col, a);

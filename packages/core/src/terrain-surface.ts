@@ -455,10 +455,10 @@ export function smoothGroundElevationWithCandidates(
   if (wSum <= 0) return nearElev;
   const raw = hSum / wSum;
   const landShare = landW / wSum;
-  if (landShare <= 0.3) return raw;
+  if (landShare <= 0.12) return raw;
   const landAvg = landW > 0 ? landH / landW : 0;
-  const coastalFloor = landShare > 0.42 ? landAvg * ((landShare - 0.42) / 0.58) : 0;
-  const shelfBlend = smoothstep01((landShare - 0.3) / 0.16);
+  const coastalFloor = landShare > 0.36 ? landAvg * ((landShare - 0.36) / 0.64) : 0;
+  const shelfBlend = smoothstep01((landShare - 0.12) / 0.08);
   return raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
 }
 

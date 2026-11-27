@@ -104,6 +104,7 @@ export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): P
 
       const ptCount = flatVerts.length >>> 1;
       ensureVerts(ptCount * 6);
+      const vStart = vertLen;
       for (let i = 0; i < ptCount; i++) {
         verts[vertLen++] = flatVerts[i * 2]!;
         verts[vertLen++] = flatVerts[i * 2 + 1]!;
@@ -113,10 +114,29 @@ export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): P
         verts[vertLen++] = scalarB;
       }
       ensureIndices(tLen);
-      for (let i = 0; i < tLen; i++) {
-        indices[idxLen++] = vertexBase + tris[i]!;
+      let kept = 0;
+      for (let i = 0; i < tLen; i += 3) {
+        const i0 = tris[i]!;
+        const i1 = tris[i + 1]!;
+        const i2 = tris[i + 2]!;
+        const ax = verts[vStart + i0 * 6]!;
+        const ay = verts[vStart + i0 * 6 + 1]!;
+        const bx = verts[vStart + i1 * 6]!;
+        const by = verts[vStart + i1 * 6 + 1]!;
+        const cx = verts[vStart + i2 * 6]!;
+        const cy = verts[vStart + i2 * 6 + 1]!;
+        // Drop degenerate / collinear earcut triangles (including after Float32 rounding).
+        if (Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) <= 1e-5) continue;
+        indices[idxLen++] = vertexBase + i0;
+        indices[idxLen++] = vertexBase + i1;
+        indices[idxLen++] = vertexBase + i2;
+        kept += 3;
       }
-      vertexBase += ptCount;
+      if (kept === 0) {
+        vertLen = vStart;
+      } else {
+        vertexBase += ptCount;
+      }
     }
   }
 

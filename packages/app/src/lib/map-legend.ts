@@ -6,7 +6,7 @@ import { BIOME_GUIDE_ENTRIES, formatLanguageMeta, formatSlugLabel } from './stud
 export type LegendSample =
   | { kind: 'swatch'; color: string }
   | { kind: 'swatch-hatch'; color: string; accent: string; tertiary?: string }
-  | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
+  | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' | 'volcano-active' | 'volcano-dormant' }
   | {
       kind: 'line';
       pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'border-province' | 'border-municipality' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
@@ -69,6 +69,7 @@ export function mapLegend(
   tech: TransportTechParams,
   religions: readonly Religion[] = [],
   languages: readonly Language[] = [],
+  options: { hasTectonics?: boolean } = {},
 ): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const sections: LegendSection[] = [
@@ -268,6 +269,63 @@ export function mapLegend(
         };
       }),
     });
+  }
+
+  if (options.hasTectonics) {
+    const showVolcanoes = style.layers.some((l) => l.id === 'volcanoes' && l.visible !== false);
+    const showSeismic = style.layers.some((l) => l.id === 'seismic-zones' && l.visible !== false);
+    const geoEntries: LegendEntry[] = [];
+    if (showVolcanoes) {
+      geoEntries.push(
+        {
+          id: 'volcano-active',
+          label: 'Active volcano',
+          description: 'Active subduction-arc, island-arc, rift, or mantle-hotspot peak.',
+          sample: { kind: 'marker', shape: 'volcano-active' },
+        },
+        {
+          id: 'volcano-dormant',
+          label: 'Dormant volcano',
+          description: 'Quiescent or aging volcanic cone along a tectonic belt or hotspot trail.',
+          sample: { kind: 'marker', shape: 'volcano-dormant' },
+        },
+      );
+    }
+    if (showSeismic) {
+      geoEntries.push(
+        {
+          id: 'seismic-moderate',
+          label: 'Moderate seismic zone',
+          description: 'Rift flanks, mid-ocean ridges, and outer deformation belts.',
+          sample: { kind: 'swatch', color: '#e6a83a' },
+        },
+        {
+          id: 'seismic-high',
+          label: 'High seismic zone',
+          description: 'Active transform faults, collision ranges, and volcanic arcs.',
+          sample: { kind: 'swatch', color: '#df5b26' },
+        },
+        {
+          id: 'seismic-severe',
+          label: 'Severe seismic zone',
+          description: 'Megathrust subduction trenches and major plate collision sutures.',
+          sample: { kind: 'swatch', color: '#b31b2c' },
+        },
+        {
+          id: 'fault-line',
+          label: 'Active plate boundary',
+          description: 'Primary subduction, collision, transform, or rift fault zone.',
+          sample: { kind: 'line', pattern: 'dashed', color: '#a81f29', widthPx: 1.8, dash: [6, 4] },
+        },
+      );
+    }
+    if (geoEntries.length > 0) {
+      sections.push({
+        id: 'geology',
+        title: 'Geology & Hazards',
+        entries: geoEntries,
+      });
+    }
   }
 
   return sections;
