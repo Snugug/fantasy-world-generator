@@ -15,8 +15,11 @@ import {
   PIN_CULTURE,
   PIN_ELEVATION,
   PIN_LANGUAGE,
+  PIN_MUNICIPALITY,
   PIN_POLITY,
+  PIN_PROVINCE,
   PIN_RELIGION,
+  POLITY_FILL_PALETTE_RGB,
   RELIGION_EXCLUSIVITIES,
   RELIGION_FORMS,
   RELIGION_ORIGIN_KINDS,
@@ -24,6 +27,8 @@ import {
   RELIGION_PALETTE,
   RELIGION_PALETTE_RGB,
   SACRED_FIGURE_KINDS,
+  SUBDIVISION_TINT_COUNT,
+  SUBDIVISION_TINT_SHIFTS_RGB,
   computeBoundsForAspect,
   computeSettlementTechLevel,
   computeWorldBounds,
@@ -31,6 +36,7 @@ import {
   createEmptyWorldCells,
   createEmptyWorldState,
   createWorldMeta,
+  deriveSubdivisionColorHex,
   haversineMeters,
   lonLatToMercatorNormalized,
   resolveInstitutionLabel,
@@ -491,5 +497,43 @@ describe('language ontology, palette, and cell arrays', () => {
       pinned: false,
     };
     expect(sample.kind).toBe('language');
+  });
+});
+
+describe('province and municipality schema, palette, and cell arrays', () => {
+  it('allocates provinces, municipalities, municipalityId, Uint16Array pinnedMask, and disjoint PIN_PROVINCE/PIN_MUNICIPALITY', () => {
+    const state = createEmptyWorldState(createWorldMeta(123), makeTinyMesh(12));
+    expect(state.provinces).toEqual([]);
+    expect(state.municipalities).toEqual([]);
+    expect(state.cells.provinceId).toBeInstanceOf(Uint16Array);
+    expect(state.cells.municipalityId).toBeInstanceOf(Uint16Array);
+    expect(state.cells.municipalityId).toHaveLength(12);
+    expect(state.cells.pinnedMask).toBeInstanceOf(Uint16Array);
+
+    const lowerPins =
+      PIN_ELEVATION | PIN_CLIMATE | PIN_BIOME | PIN_POLITY | PIN_CULTURE | PIN_RELIGION | PIN_LANGUAGE;
+    expect(PIN_PROVINCE).toBe(1 << 7);
+    expect(PIN_MUNICIPALITY).toBe(1 << 8);
+    expect(PIN_PROVINCE & lowerPins).toBe(0);
+    expect(PIN_MUNICIPALITY & (lowerPins | PIN_PROVINCE)).toBe(0);
+
+    state.cells.pinnedMask[0] = PIN_PROVINCE | PIN_MUNICIPALITY;
+    expect(state.cells.pinnedMask[0]).toBe((1 << 7) | (1 << 8));
+  });
+
+  it('exports 12-entry POLITY_FILL_PALETTE_RGB and derives distinct tonal hex colors for slots 0..5', () => {
+    expect(POLITY_FILL_PALETTE_RGB).toHaveLength(12);
+    expect(SUBDIVISION_TINT_SHIFTS_RGB).toHaveLength(SUBDIVISION_TINT_COUNT);
+    const provColors = Array.from({ length: SUBDIVISION_TINT_COUNT }, (_, t) =>
+      deriveSubdivisionColorHex(1, t, 'province'),
+    );
+    const muniColors = Array.from({ length: SUBDIVISION_TINT_COUNT }, (_, t) =>
+      deriveSubdivisionColorHex(1, t, 'municipality'),
+    );
+    for (const hex of [...provColors, ...muniColors]) {
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    expect(new Set(provColors).size).toBe(SUBDIVISION_TINT_COUNT);
+    expect(provColors[0]).toBe(muniColors[0]);
   });
 });
