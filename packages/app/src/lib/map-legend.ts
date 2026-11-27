@@ -69,7 +69,6 @@ export function mapLegend(
   tech: TransportTechParams,
   religions: readonly Religion[] = [],
   languages: readonly Language[] = [],
-  namebaseNames?: Readonly<Record<string, string>>,
 ): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const sections: LegendSection[] = [
@@ -249,12 +248,23 @@ export function mapLegend(
             ...(thirdColor ? { tertiary: thirdColor } : {}),
           },
         },
-        ...livingLanguages.map((l) => ({
-          id: `language-${l.id}`,
-          label: l.name,
-          description: `${formatLanguageMeta(l, languages, namebaseNames)}.`,
-          sample: { kind: 'swatch' as const, color: l.colorHex },
-        })),
+        ...livingLanguages.map((l) => {
+          const meta = formatLanguageMeta(l, languages);
+          const childDialects = livingLanguages
+            .filter((d) => d.kind === 'dialect' && d.parentLanguageId === l.id)
+            .map((d) => d.name);
+          const description = meta
+            ? `${meta}.`
+            : childDialects.length > 0
+              ? `Spoken language · Dialects: ${childDialects.join(', ')}.`
+              : 'Spoken language.';
+          return {
+            id: `language-${l.id}`,
+            label: l.name,
+            description,
+            sample: { kind: 'swatch' as const, color: l.colorHex },
+          };
+        }),
       ],
     });
   }

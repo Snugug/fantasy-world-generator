@@ -631,13 +631,12 @@ export function parseCountDraft(draft: string, min: number, max: number): number
 }
 
 /**
- * Formats subtle secondary metadata for a language: dialect lineage or classical status plus its
- * underlying sound preset label (e.g. "Dialect of Tirilmic · Medieval Romance").
+ * Formats purely in-world secondary metadata for a language: classical/extinct status and dialect
+ * lineage (e.g. "Dialect of Tirilmic", "Classical"). Never leaks Earth-coded sound preset labels.
  */
 export function formatLanguageMeta(
   lang: Language,
   allLanguages: readonly Language[],
-  namebaseNames?: Readonly<Record<string, string>>,
 ): string {
   const parts: string[] = [];
   if (lang.status === 'liturgical') {
@@ -652,8 +651,6 @@ export function formatLanguageMeta(
         : undefined;
     parts.push(parent ? `Dialect of ${parent.name}` : 'Dialect');
   }
-  const soundLabel = namebaseNames?.[lang.namebaseId] ?? formatSlugLabel(lang.namebaseId);
-  if (soundLabel) parts.push(soundLabel);
   return parts.join(' · ');
 }
 

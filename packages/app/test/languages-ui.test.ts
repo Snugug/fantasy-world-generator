@@ -50,10 +50,6 @@ const sampleLanguages: Language[] = [
   },
 ];
 
-const namebaseNames: Record<string, string> = {
-  'medieval-romance': 'Medieval Romance',
-};
-
 describe('Languages overlay, Map Key, and Inspector helpers', () => {
   it('exposes a Languages overlay toggle mapped to the languages layer, off by default across all 4 themes', () => {
     const def = CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'languages');
@@ -72,7 +68,7 @@ describe('Languages overlay, Map Key, and Inspector helpers', () => {
     }
   });
 
-  it('includes a Languages section with multilingual hatch key and living languages when provided', () => {
+  it('includes a Languages section with multilingual hatch key and in-world descriptions (no Earth sound preset names)', () => {
     const withoutLanguages = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH, []);
     expect(withoutLanguages.some((s) => s.id === 'languages')).toBe(false);
 
@@ -81,27 +77,24 @@ describe('Languages overlay, Map Key, and Inspector helpers', () => {
       DEFAULT_TRANSPORT_TECH,
       [],
       sampleLanguages,
-      namebaseNames,
     );
     const section = withLanguages.find((s) => s.id === 'languages');
     expect(section).toBeDefined();
     expect(section!.entries.some((e) => e.sample.kind === 'swatch-hatch')).toBe(true);
-    expect(section!.entries.some((e) => e.label === 'Tirilmic')).toBe(true);
-    expect(section!.entries.some((e) => e.label === 'West Tirilmic')).toBe(true);
+    const tirilmic = section!.entries.find((e) => e.label === 'Tirilmic');
+    const westTirilmic = section!.entries.find((e) => e.label === 'West Tirilmic');
+    expect(tirilmic?.description).toBe('Spoken language · Dialects: West Tirilmic.');
+    expect(westTirilmic?.description).toBe('Dialect of Tirilmic.');
+    // Never leak Earth-coded sound presets into the Map Key
+    expect(section!.entries.every((e) => !e.description.includes('Romance'))).toBe(true);
     // Liturgical-only classical languages are not spoken on the map overlay
     expect(section!.entries.some((e) => e.label === 'Old Tirilmic')).toBe(false);
   });
 
-  it('formatLanguageMeta formats standalone living languages, dialects, and classical liturgical tongues', () => {
-    expect(formatLanguageMeta(sampleLanguages[0]!, sampleLanguages, namebaseNames)).toBe(
-      'Medieval Romance',
-    );
-    expect(formatLanguageMeta(sampleLanguages[1]!, sampleLanguages, namebaseNames)).toBe(
-      'Dialect of Tirilmic · Medieval Romance',
-    );
-    expect(formatLanguageMeta(sampleLanguages[2]!, sampleLanguages, namebaseNames)).toBe(
-      'Classical · Medieval Romance',
-    );
+  it('formatLanguageMeta returns purely in-world metadata without Earth sound preset labels', () => {
+    expect(formatLanguageMeta(sampleLanguages[0]!, sampleLanguages)).toBe('');
+    expect(formatLanguageMeta(sampleLanguages[1]!, sampleLanguages)).toBe('Dialect of Tirilmic');
+    expect(formatLanguageMeta(sampleLanguages[2]!, sampleLanguages)).toBe('Classical');
   });
 
   it('resolveDeFactoPolityLanguage picks the population-weighted dominant living language for a polity', () => {

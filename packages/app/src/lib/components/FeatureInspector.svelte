@@ -381,6 +381,7 @@
         {/if}
       </div>
       <div class="realm-faith-row" data-testid="inspector-realm-religion">
+        <span class="material-symbols-outlined realm-row-icon" title="Official religions" aria-hidden="true">self_improvement</span>
         {#if realm.officialReligions.length > 0}
           <span class="realm-inline-list">
             {#each realm.officialReligions as rel, idx (rel.id)}
@@ -437,7 +438,6 @@
       {@const faiths = sortedSettlementFaiths(s)}
       {@const spokenLanguages = sortedSettlementLanguages(s)}
       {@const allLanguages = store.summary?.languages ?? []}
-      {@const namebaseNames = store.summary?.namebaseNames}
       {@const holyStatus = holyStatusFor(s)}
       <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
         {#if subject.kind !== 'settlement'}
@@ -504,7 +504,11 @@
         </section>
 
         {#if faiths.length > 0}
-          <section class="faith-block" data-testid="inspector-religions" aria-label="Faiths">
+          <section class="faith-block" data-testid="inspector-religions" aria-labelledby="inspector-religions-heading">
+            <h3 class="block-heading" id="inspector-religions-heading">
+              <span class="material-symbols-outlined" aria-hidden="true">self_improvement</span>
+              <span>Religions</span>
+            </h3>
             {#if holyStatus}
               {@const supreme = holyStatus.religion.deities[0]}
               {@const litLang = liturgicalLanguageFor(holyStatus.religion)}
@@ -548,7 +552,11 @@
         {/if}
 
         {#if spokenLanguages.length > 0}
-          <section class="faith-block" data-testid="inspector-languages" aria-label="Spoken languages">
+          <section class="faith-block" data-testid="inspector-languages" aria-labelledby="inspector-languages-heading">
+            <h3 class="block-heading" id="inspector-languages-heading">
+              <span class="material-symbols-outlined" aria-hidden="true">translate</span>
+              <span>Languages</span>
+            </h3>
             <div class="faith-bar" aria-hidden="true">
               {#each spokenLanguages as entry (entry.language.id)}
                 <span
@@ -561,10 +569,13 @@
             </div>
             <ul class="faith-list">
               {#each spokenLanguages as entry (entry.language.id)}
+                {@const langMeta = formatLanguageMeta(entry.language, allLanguages)}
                 <li class="faith-row">
                   <span class="faith-swatch" style:background-color={entry.language.colorHex} aria-hidden="true"></span>
                   <span class="faith-name">{entry.language.name}</span>
-                  <span class="faith-meta">{formatLanguageMeta(entry.language, allLanguages, namebaseNames)}</span>
+                  {#if langMeta}
+                    <span class="faith-meta">{langMeta}</span>
+                  {/if}
                   <span class="faith-share">{Math.round(entry.share * 100)}%</span>
                 </li>
               {/each}
@@ -648,6 +659,10 @@
       {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
       {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
       <div class="ground-faith-block tabular" data-testid="inspector-ground-religion">
+        <div class="block-heading">
+          <span class="material-symbols-outlined" aria-hidden="true">self_improvement</span>
+          <span>Religions</span>
+        </div>
         <div class="faith-bar compact" aria-hidden="true">
           {#each hit.religions as entry (entry.religion.id)}
             <span
@@ -681,8 +696,11 @@
       {@const groundLangSum = hit.languages.reduce((acc, entry) => acc + entry.share, 0)}
       {@const groundLangRemainder = Math.max(0, 1 - groundLangSum)}
       {@const allLanguages = store.summary?.languages ?? []}
-      {@const namebaseNames = store.summary?.namebaseNames}
       <div class="ground-faith-block tabular" data-testid="inspector-ground-languages">
+        <div class="block-heading">
+          <span class="material-symbols-outlined" aria-hidden="true">translate</span>
+          <span>Languages</span>
+        </div>
         <div class="faith-bar compact" aria-hidden="true">
           {#each hit.languages as entry (entry.language.id)}
             <span
@@ -702,10 +720,13 @@
         </div>
         <ul class="faith-list">
           {#each hit.languages as entry (entry.language.id)}
+            {@const langMeta = formatLanguageMeta(entry.language, allLanguages)}
             <li class="faith-row">
               <span class="faith-swatch" style:background-color={entry.language.colorHex} aria-hidden="true"></span>
               <span class="faith-name">{entry.language.name}</span>
-              <span class="faith-meta">{formatLanguageMeta(entry.language, allLanguages, namebaseNames)}</span>
+              {#if langMeta}
+                <span class="faith-meta">{langMeta}</span>
+              {/if}
               <span class="faith-share">{Math.round(entry.share * 100)}%</span>
             </li>
           {/each}
@@ -1302,6 +1323,21 @@
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
+  }
+
+  .block-heading {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .block-heading .material-symbols-outlined {
+    color: var(--accent-brass);
+    flex-shrink: 0;
   }
 
   .faith-bar {
