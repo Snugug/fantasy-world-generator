@@ -361,6 +361,171 @@ describe('roads stay on land and sea lanes on the sea', () => {
     expect(offSea).toEqual([]);
   });
 
+  it.each(SEEDS)('seed %i: every sea lane stays strictly outside the drawn landmass polygons (never crossing coasts or peninsulas)', (seed) => {
+    const world = routeWorld(seed);
+    const seaRoutes = world.routes.filter((r) => r.medium === 'sea');
+    expect(seaRoutes.length).toBeGreaterThan(0);
+
+    const pointInRing = (px: number, py: number, ring: ReadonlyArray<[number, number]>): boolean => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i]![0];
+        const yi = ring[i]![1];
+        const xj = ring[j]![0];
+        const yj = ring[j]![1];
+        if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      return inside;
+    };
+    const ringBoxes = world.landmassPolygons.map((ring) => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [x, y] of ring) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      return { ring, minX, minY, maxX, maxY };
+    });
+    const inLandmass = (px: number, py: number): boolean => {
+      let parity = 0;
+      for (const b of ringBoxes) {
+        if (px < b.minX || px > b.maxX || py < b.minY || py > b.maxY) continue;
+        if (pointInRing(px, py, b.ring)) parity ^= 1;
+      }
+      return parity === 1;
+    };
+    const segCross = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean => {
+      if (Math.max(ax, bx) < Math.min(cx, dx) || Math.max(cx, dx) < Math.min(ax, bx)) return false;
+      if (Math.max(ay, by) < Math.min(cy, dy) || Math.max(cy, dy) < Math.min(ay, by)) return false;
+      const o = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+        (qx - px) * (ry - py) - (qy - py) * (rx - px);
+      const o1 = o(ax, ay, bx, by, cx, cy);
+      const o2 = o(ax, ay, bx, by, dx, dy);
+      const o3 = o(cx, cy, dx, dy, ax, ay);
+      const o4 = o(cx, cy, dx, dy, bx, by);
+      return (o1 > 0) !== (o2 > 0) && (o3 > 0) !== (o4 > 0);
+    };
+    const crossesCoast = (ax: number, ay: number, bx: number, by: number): boolean => {
+      const minX = Math.min(ax, bx);
+      const maxX = Math.max(ax, bx);
+      const minY = Math.min(ay, by);
+      const maxY = Math.max(ay, by);
+      for (const b of ringBoxes) {
+        if (maxX < b.minX || minX > b.maxX || maxY < b.minY || minY > b.maxY) continue;
+        const ring = b.ring;
+        for (let i = 0; i < ring.length - 1; i++) {
+          if (segCross(ax, ay, bx, by, ring[i]![0], ring[i]![1], ring[i + 1]![0], ring[i + 1]![1])) return true;
+        }
+      }
+      return false;
+    };
+
+    const hits: string[] = [];
+    for (const route of seaRoutes) {
+      const c = route.coordinates;
+      const nPts = c.length / 2;
+      for (let i = 0; i < nPts; i++) {
+        if (inLandmass(c[i * 2]!, c[i * 2 + 1]!)) {
+          hits.push(`lane ${route.id} vertex ${i}/${nPts - 1} lies on drawn land`);
+          break;
+        }
+      }
+      for (let i = 0; i < nPts - 1; i++) {
+        if (crossesCoast(c[i * 2]!, c[i * 2 + 1]!, c[(i + 1) * 2]!, c[(i + 1) * 2 + 1]!)) {
+          hits.push(`lane ${route.id} segment ${i}/${nPts - 2} crosses coastline`);
+          break;
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it.each(SEEDS)('seed %i: every river route stays on its river channel or open sea, never cutting across dry land', (seed) => {
+    const world = routeWorld(seed);
+    const riverRoutes = world.routes.filter((r) => r.medium === 'river');
+    expect(riverRoutes.length).toBeGreaterThan(0);
+
+    const pointInRing = (px: number, py: number, ring: ReadonlyArray<[number, number]>): boolean => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i]![0];
+        const yi = ring[i]![1];
+        const xj = ring[j]![0];
+        const yj = ring[j]![1];
+        if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      return inside;
+    };
+    const ringBoxes = world.landmassPolygons.map((ring) => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [x, y] of ring) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      return { ring, minX, minY, maxX, maxY };
+    });
+    const inLandmass = (px: number, py: number): boolean => {
+      let parity = 0;
+      for (const b of ringBoxes) {
+        if (px < b.minX || px > b.maxX || py < b.minY || py > b.maxY) continue;
+        if (pointInRing(px, py, b.ring)) parity ^= 1;
+      }
+      return parity === 1;
+    };
+    const distPtSegMeters = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 1e-18 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+      return haversineMeters(px, py, ax + t * dx, ay + t * dy, world.meta.planetRadiusMeters);
+    };
+    const minDistToRiverMeters = (px: number, py: number): number => {
+      let best = Infinity;
+      for (const rv of world.rivers) {
+        const c = rv.coordinates;
+        for (let i = 0; i + 3 < c.length; i += 2) {
+          const d = distPtSegMeters(px, py, c[i]!, c[i + 1]!, c[i + 2]!, c[i + 3]!);
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+
+    const offWater: string[] = [];
+    for (const route of riverRoutes) {
+      const c = route.coordinates;
+      const nPts = c.length / 2;
+      for (let i = 0; i < nPts - 1; i++) {
+        const x0 = c[i * 2]!;
+        const y0 = c[i * 2 + 1]!;
+        const x1 = c[(i + 1) * 2]!;
+        const y1 = c[(i + 1) * 2 + 1]!;
+        for (let s = 0; s <= 12; s++) {
+          const t = s / 12;
+          const px = x0 + (x1 - x0) * t;
+          const py = y0 + (y1 - y0) * t;
+          if (!inLandmass(px, py)) continue;
+          const dRiver = minDistToRiverMeters(px, py);
+          if (dRiver > 1500) {
+            offWater.push(`river route ${route.id} seg ${i}/${nPts - 2} crosses dry land ${(dRiver / 1000).toFixed(1)}km from any river`);
+            break;
+          }
+        }
+        if (offWater.length > 0 && offWater[offWater.length - 1]!.startsWith(`river route ${route.id} `)) break;
+      }
+    }
+    expect(offWater).toEqual([]);
+  });
+
   it.each(SEEDS)('seed %i: every land route and sea lane is drawn as a curve, with at least three points for each cell it steps to', (seed) => {
     const world = routeWorld(seed);
     for (const route of world.routes.filter((r) => r.medium === 'land' || r.medium === 'sea')) {
