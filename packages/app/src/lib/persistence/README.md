@@ -36,7 +36,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 - Changing the stored shape: bump `version` and add `migrate(stored, fromVersion)`. Records with a different version and no `migrate` are dropped (defaults used).
 - Always provide `validate`. Stored data is untrusted; invalid records fall back to defaults.
 - Values must be structured-cloneable (plain data, no functions or class instances).
-- Never store world data here. Future OPFS saves will keep only a pointer slice in this registry.
+- Never store world data here. Saved worlds live in OPFS (`saves/<uuid>.fantasymap.json`); the registry keeps only the `world.currentSave` pointer slice, `{ id: string } | null`, naming the save the open world came from.
 
 ## API at a glance
 
