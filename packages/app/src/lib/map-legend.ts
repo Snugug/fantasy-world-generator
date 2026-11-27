@@ -160,17 +160,54 @@ export function mapLegend(
   }
   if (travel.length > 0) sections.push({ id: 'travel', title: 'Rail & other travel', entries: travel });
 
+  const borderEntries: LegendEntry[] = [
+    {
+      id: 'border',
+      label: 'Realm border',
+      description: 'Where one realm’s land meets another’s.',
+      sample: {
+        kind: 'line',
+        pattern: 'border',
+        color: css(uniformOf(style, 'borders', 'u_strokeColor', INK)),
+        accent: css(uniformOf(style, 'borders', 'u_accentColor', LIGHT_CASING)),
+      },
+    },
+  ];
+  if (style.layers.find((l) => l.id === 'province-borders')?.visible === true) {
+    borderEntries.push({
+      id: 'border-province',
+      label: 'Provincial border',
+      description: 'Divides provinces within a realm.',
+      sample: {
+        kind: 'line',
+        pattern: 'border',
+        color: css(uniformOf(style, 'province-borders', 'u_strokeColor', INK)),
+        accent: css(uniformOf(style, 'province-borders', 'u_accentColor', LIGHT_CASING)),
+        dash: [6, 4],
+      },
+    });
+  }
+  if (style.layers.find((l) => l.id === 'municipality-borders')?.visible === true) {
+    borderEntries.push({
+      id: 'border-municipality',
+      label: 'Municipal border',
+      description: 'Divides local districts within a province.',
+      sample: {
+        kind: 'line',
+        pattern: 'border',
+        color: css(uniformOf(style, 'municipality-borders', 'u_strokeColor', INK)),
+        accent: css(uniformOf(style, 'municipality-borders', 'u_accentColor', LIGHT_CASING)),
+        dash: [2.2, 3.6],
+      },
+    });
+  }
+
   sections.push(
     {
       id: 'lines',
       title: 'Borders & water',
       entries: [
-        {
-          id: 'border',
-          label: 'Realm border',
-          description: 'Where one realm’s land meets another’s.',
-          sample: { kind: 'line', pattern: 'border', color: css(uniformOf(style, 'borders', 'u_strokeColor', INK)), accent: css(uniformOf(style, 'borders', 'u_accentColor', LIGHT_CASING)) },
-        },
+        ...borderEntries,
         {
           id: 'river',
           label: 'River',

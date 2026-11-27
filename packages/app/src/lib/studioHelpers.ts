@@ -186,6 +186,8 @@ export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
 
 export type CartographicOverlayId =
   | 'polities'
+  | 'provinces'
+  | 'municipalities'
   | 'religions'
   | 'languages'
   | 'borders'
@@ -217,6 +219,22 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayPolities',
     testId: 'overlay-toggle-polities',
     layerIds: ['polities'],
+  },
+  {
+    id: 'provinces',
+    label: 'Provinces',
+    inputId: 'overlay-toggle-provinces',
+    inputName: 'overlayProvinces',
+    testId: 'overlay-toggle-provinces',
+    layerIds: ['provinces', 'province-borders', 'province-labels'],
+  },
+  {
+    id: 'municipalities',
+    label: 'Municipalities',
+    inputId: 'overlay-toggle-municipalities',
+    inputName: 'overlayMunicipalities',
+    testId: 'overlay-toggle-municipalities',
+    layerIds: ['municipalities', 'municipality-borders', 'municipality-labels'],
   },
   {
     id: 'religions',

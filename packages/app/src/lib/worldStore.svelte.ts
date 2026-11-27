@@ -232,6 +232,8 @@ export class WorldStudioStore {
   private worldSeq = 0;
   private religionsOverlayRequestedWorldSeq = 0;
   private languagesOverlayRequestedWorldSeq = 0;
+  private provincesOverlayRequestedWorldSeq = 0;
+  private municipalitiesOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -863,6 +865,8 @@ export class WorldStudioStore {
     this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
     this.ensureReligionsOverlayLoaded();
     this.ensureLanguagesOverlayLoaded();
+    this.ensureProvincesOverlayLoaded();
+    this.ensureMunicipalitiesOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1023,6 +1027,8 @@ export class WorldStudioStore {
       this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
       this.ensureReligionsOverlayLoaded();
       this.ensureLanguagesOverlayLoaded();
+      this.ensureProvincesOverlayLoaded();
+      this.ensureMunicipalitiesOverlayLoaded();
       this.requestRender();
     }
   }
@@ -1089,6 +1095,59 @@ export class WorldStudioStore {
     this.post({ type: 'enableLanguagesOverlay', epoch: this.tileEpoch, coords: ordered });
   }
 
+  private collectOrderedCachedCoords(): TileCoord[] {
+    if (!this.renderer) return [];
+    const cached = this.renderer.getCachedTileCoords();
+    const cachedByKey = new Map<string, TileCoord>();
+    for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
+
+    const ordered: TileCoord[] = [];
+    const seen = new Set<string>();
+    for (const v of this.renderer.camera.visibleTiles(20)) {
+      const k = tileCoordKey(v);
+      if (cachedByKey.has(k) && !seen.has(k)) {
+        seen.add(k);
+        ordered.push(cachedByKey.get(k)!);
+      }
+    }
+    for (const [k, c] of cachedByKey) {
+      if (!seen.has(k)) ordered.push(c);
+    }
+    return ordered;
+  }
+
+  /**
+   * Lazily triggers Provinces overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureProvincesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'provinces')) return;
+    if (this.provincesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.provincesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableProvincesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
+  /**
+   * Lazily triggers Municipalities overlay GeoJSON compilation & cached-tile patching only when
+   * enabled (or persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureMunicipalitiesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'municipalities')) return;
+    if (this.municipalitiesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.municipalitiesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableMunicipalitiesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
@@ -1097,6 +1156,12 @@ export class WorldStudioStore {
     }
     if (overlayId === 'languages' && visible) {
       this.ensureLanguagesOverlayLoaded();
+    }
+    if (overlayId === 'provinces' && visible) {
+      this.ensureProvincesOverlayLoaded();
+    }
+    if (overlayId === 'municipalities' && visible) {
+      this.ensureMunicipalitiesOverlayLoaded();
     }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
@@ -1122,6 +1187,20 @@ export class WorldStudioStore {
     }
     if (layerId === 'languages' && visible) {
       this.ensureLanguagesOverlayLoaded();
+    }
+    if (
+      (layerId === 'provinces' || layerId === 'province-borders' || layerId === 'province-labels') &&
+      visible
+    ) {
+      this.ensureProvincesOverlayLoaded();
+    }
+    if (
+      (layerId === 'municipalities' ||
+        layerId === 'municipality-borders' ||
+        layerId === 'municipality-labels') &&
+      visible
+    ) {
+      this.ensureMunicipalitiesOverlayLoaded();
     }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
@@ -1606,6 +1685,8 @@ export class WorldStudioStore {
     this.worldSeq++;
     this.religionsOverlayRequestedWorldSeq = 0;
     this.languagesOverlayRequestedWorldSeq = 0;
+    this.provincesOverlayRequestedWorldSeq = 0;
+    this.municipalitiesOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 
@@ -1742,7 +1823,9 @@ export class WorldStudioStore {
 
       if (this.renderer) {
         this.ensureReligionsOverlayLoaded();
-    this.ensureLanguagesOverlayLoaded();
+        this.ensureLanguagesOverlayLoaded();
+        this.ensureProvincesOverlayLoaded();
+        this.ensureMunicipalitiesOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();
@@ -1788,6 +1871,20 @@ export class WorldStudioStore {
     if (msg.type === 'tilePolygonPatch') {
       if (msg.epoch < this.tileEpoch) return;
       if (this.renderer?.patchTilePolygon(msg.coord, msg.source, msg.buffer)) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileLayerPatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (
+        this.renderer?.patchTileLayers(msg.coord, {
+          polygons: msg.polygons,
+          lines: msg.lines,
+          symbols: msg.symbols,
+        })
+      ) {
         this.scheduleTileRender();
       }
       return;

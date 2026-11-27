@@ -51,8 +51,26 @@
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width={sample.widthPx ?? 5} />
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width={(sample.widthPx ?? 5) * 0.52} />
   {:else if sample.pattern === 'border'}
-    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="6" stroke-linecap="round" />
-    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width="2.2" stroke-linecap="round" />
+    <line
+      x1="1"
+      y1={Y}
+      x2={W - 1}
+      y2={Y}
+      stroke={sample.accent}
+      stroke-width={sample.dash ? '4.8' : '6'}
+      stroke-linecap={sample.dash ? undefined : 'round'}
+      stroke-dasharray={sample.dash?.join(' ')}
+    />
+    <line
+      x1="1"
+      y1={Y}
+      x2={W - 1}
+      y2={Y}
+      stroke={sample.color}
+      stroke-width="2.2"
+      stroke-linecap={sample.dash ? undefined : 'round'}
+      stroke-dasharray={sample.dash?.join(' ')}
+    />
   {:else if sample.pattern === 'rail'}
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="6.4" />
     {#each SLEEPERS as x (x)}

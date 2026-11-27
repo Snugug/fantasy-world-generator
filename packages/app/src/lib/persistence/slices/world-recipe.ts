@@ -71,6 +71,7 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * rail), so no older recipe can replay to the world it recorded: none migrates, all hydrate to `null`.
  * v6: Wave 2B religions, multi-faith settlement shares, faith-tagged institutions and pilgrimage.
  * v7: Group 1A first-class languages, sociolinguistic roles, official/co-official faiths, and spoken language shares.
+ * v8: Group 1B nested provinces & municipalities subdivisions and overlays.
  */
 export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): WorldRecipe | null | undefined {
   return undefined;
@@ -78,7 +79,7 @@ export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): Worl
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 7,
+  version: 8,
   defaults: () => null,
   migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),

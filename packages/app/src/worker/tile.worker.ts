@@ -9,6 +9,7 @@ import {
   TilePipeline,
   type CompiledTilePayload,
   type SdfGlyphAtlas,
+  type SubdivisionOverlaySources,
   type TerrainCacheSnapshot,
   type WorldGeoJsonCollections,
 } from '@fantasy-maps/tiles';
@@ -23,6 +24,8 @@ export type TileWorkerRequest =
       terrainSnapshot: TerrainCacheSnapshot;
       religionsSource?: GeoJSON.FeatureCollection | null;
       languagesSource?: GeoJSON.FeatureCollection | null;
+      provincesSources?: SubdivisionOverlaySources | null;
+      municipalitiesSources?: SubdivisionOverlaySources | null;
     }
   | {
       type: 'setReligionsSource';
@@ -33,6 +36,16 @@ export type TileWorkerRequest =
       type: 'setLanguagesSource';
       worldGen: number;
       source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setProvincesSources';
+      worldGen: number;
+      sources: SubdivisionOverlaySources | null;
+    }
+  | {
+      type: 'setMunicipalitiesSources';
+      worldGen: number;
+      sources: SubdivisionOverlaySources | null;
     }
   | {
       type: 'putCityGeometry';
@@ -102,6 +115,8 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         terrainSnapshot: msg.terrainSnapshot,
         religionsSource: msg.religionsSource ?? null,
         languagesSource: msg.languagesSource ?? null,
+        provincesSources: msg.provincesSources ?? null,
+        municipalitiesSources: msg.municipalitiesSources ?? null,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
@@ -117,6 +132,18 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setLanguagesSource') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setLanguagesSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setProvincesSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setProvincesSources(msg.sources);
+      return;
+    }
+
+    if (msg.type === 'setMunicipalitiesSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setMunicipalitiesSources(msg.sources);
       return;
     }
 
