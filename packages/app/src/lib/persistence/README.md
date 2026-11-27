@@ -47,7 +47,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 - `subscribe(fn)`: returns an unsubscribe function
 - `flush()`: write now (writes are otherwise debounced 250ms)
 
-`registry.hydrate(timeoutMs = 300)` and `registry.flushAll()` are called by `main.ts`; feature code should not need them. Values changed before hydrate completes are not overwritten by stored data.
+`registry.hydrate()` and `registry.flushAll()` are called by `main.ts`; feature code should not need them. `hydrate()` has no timeout: it resolves with `{ ok: true }` or `{ ok: false, error }` when the storage read settles, and writes wait for it so stored data is never clobbered. Values changed before hydrate completes are not overwritten by stored data. After a failed read the registry is read-only (`registry.writable === false`): `flush()` keeps slices dirty and writes nothing, so defaults never replace a stored session. `registry.abandonHydrate()` stops waiting (a late read is ignored) and enables writes; `registry.setWritable(true)` re-enables writes; `registry.writeAll()` marks every slice dirty and flushes, for a tab taking ownership of the session.
 
 ## Using a slice from Svelte
 

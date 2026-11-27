@@ -98,29 +98,83 @@ describe('SliceRegistry', () => {
     };
     const reg = new SliceRegistry(failing);
     const slice = reg.define(def);
-    await expect(reg.hydrate()).resolves.toBeUndefined();
+    await expect(reg.hydrate()).resolves.toMatchObject({ ok: false });
     expect(() => slice.set({ n: 2 })).not.toThrow();
     await slice.flush();
     expect(slice.value).toEqual({ n: 2 });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('loading that takes too long gives up, and its late result does not overwrite newer changes', async () => {
-    let release!: (m: Map<string, StoredRecord>) => void;
-    const slow: PersistenceBackend = {
-      readAll: () => new Promise((r) => (release = r)),
-      write: async () => {},
-      remove: async () => {},
-    };
-    const reg = new SliceRegistry(slow);
-    const slice = reg.define(def);
-    const done = reg.hydrate(300);
-    await vi.advanceTimersByTimeAsync(300);
-    await done;
-    slice.set({ n: 9 });
-    release(new Map([['prefs', { version: 1, savedAt: 1, value: { n: 1 } }]]));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(slice.value).toEqual({ n: 9 });
+  describe('hydrate with a controllable read', () => {
+    function setup() {
+      let resolve!: (m: Map<string, StoredRecord>) => void;
+      let reject!: (e: unknown) => void;
+      const backend = new MemoryBackend();
+      backend.readAll = () =>
+        new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+      const reg = new SliceRegistry(backend);
+      const slice = reg.define(def);
+      return {
+        backend,
+        reg,
+        slice,
+        resolve: (m: Map<string, StoredRecord>) => resolve(m),
+        reject: (e: unknown) => reject(e),
+      };
+    }
+    const stored = new Map<string, StoredRecord>([
+      ['prefs', { version: 1, savedAt: 1, value: { n: 1 } }],
+    ]);
+
+    it('hydrate waits for a slow read and applies it', async () => {
+      const { reg, slice, resolve } = setup();
+      const done = reg.hydrate();
+      await vi.advanceTimersByTimeAsync(5000);
+      resolve(stored);
+      await expect(done).resolves.toEqual({ ok: true });
+      expect(slice.value).toEqual({ n: 1 });
+    });
+
+    it('a failed read leaves the registry read-only', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { backend, reg, slice, reject } = setup();
+      const done = reg.hydrate();
+      reject(new Error('nope'));
+      expect(await done).toMatchObject({ ok: false });
+      expect(reg.writable).toBe(false);
+      slice.set({ n: 3 });
+      await slice.flush();
+      expect(backend.records.size).toBe(0);
+      reg.setWritable(true);
+      await slice.flush();
+      expect(backend.records.get('prefs')?.value).toEqual({ n: 3 });
+    });
+
+    it('abandonHydrate ignores a late read and lets writes through', async () => {
+      const { backend, reg, slice, resolve } = setup();
+      const done = reg.hydrate();
+      reg.abandonHydrate();
+      await done;
+      resolve(stored);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(slice.value).toEqual({ n: 0 });
+      slice.set({ n: 9 });
+      await slice.flush();
+      expect(backend.records.get('prefs')?.value).toEqual({ n: 9 });
+    });
+
+    it('writeAll writes untouched slices too', async () => {
+      const backend = new MemoryBackend();
+      const reg = new SliceRegistry(backend);
+      reg.define(def);
+      reg.define({ ...def, key: 'other' });
+      await reg.hydrate();
+      await reg.writeAll();
+      expect([...backend.records.keys()].sort()).toEqual(['other', 'prefs']);
+    });
   });
 
   it('two slices may not share a key', () => {
