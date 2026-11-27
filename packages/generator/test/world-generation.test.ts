@@ -78,6 +78,7 @@ function worldUpTo(
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],

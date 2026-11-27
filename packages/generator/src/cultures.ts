@@ -998,6 +998,7 @@ export function generateCultures(state: WorldState): void {
     cultures.push({
       id,
       name,
+      primaryLanguageId: 0,
       namebaseId,
       architecturalStyle,
       cultureType,

@@ -6,10 +6,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_STYLES,
+  LANGUAGE_KINDS,
+  LANGUAGE_PALETTE,
+  LANGUAGE_PALETTE_RGB,
+  LANGUAGE_STATUSES,
   PIN_BIOME,
   PIN_CLIMATE,
   PIN_CULTURE,
   PIN_ELEVATION,
+  PIN_LANGUAGE,
   PIN_POLITY,
   PIN_RELIGION,
   RELIGION_EXCLUSIVITIES,
@@ -24,6 +29,7 @@ import {
   computeWorldBounds,
   createDefaultGenerationParams,
   createEmptyWorldCells,
+  createEmptyWorldState,
   createWorldMeta,
   haversineMeters,
   lonLatToMercatorNormalized,
@@ -33,7 +39,9 @@ import {
   validateSettlementInvariants,
   type GeoBounds,
   type InstitutionKind,
+  type Language,
   type MapAspectId,
+  type MeshGraph,
   type Religion,
   type Settlement,
 } from '../src/index.js';
@@ -132,6 +140,7 @@ const validCity: Settlement = {
   polityId: 1,
   cultureId: 1,
   religionShares: { 1: 0.7, 2: 0.3 },
+  languageShares: { 1: 0.8, 2: 0.2 },
   citySeed: 99911,
   population: 18500,
   administrativeTier: 'capital',
@@ -255,6 +264,23 @@ describe('settlement rules', () => {
     const unseeded: Settlement = { ...validCity, religionShares: {} };
     expect(validateSettlementInvariants(unseeded)).toEqual([]);
     expect(validateSettlementInvariants(unseeded, { requireReligionShares: true })).toHaveLength(1);
+  });
+
+  it('validates languageShares sum, non-negativity, and optional requirement', () => {
+    expect(
+      validateSettlementInvariants({ ...validCity, languageShares: { 1: 0.6, 2: 0.4 } }),
+    ).toEqual([]);
+    const badSum = validateSettlementInvariants({ ...validCity, languageShares: { 1: 0.7, 2: 0.5 } });
+    expect(badSum).toHaveLength(1);
+    expect(badSum[0]).toMatch(/languageShares sum/);
+
+    const negShare = validateSettlementInvariants({ ...validCity, languageShares: { 1: 1.1, 2: -0.1 } });
+    expect(negShare).toHaveLength(1);
+    expect(negShare[0]).toMatch(/language 2/);
+
+    const unseeded: Settlement = { ...validCity, languageShares: {} };
+    expect(validateSettlementInvariants(unseeded)).toEqual([]);
+    expect(validateSettlementInvariants(unseeded, { requireLanguageShares: true })).toHaveLength(1);
   });
 });
 
@@ -403,5 +429,67 @@ describe('religion ontology, palette, and cell arrays', () => {
       pinned: false,
     };
     expect(sample.form).toBe('patron');
+  });
+});
+
+function makeTinyMesh(cellCount: number): MeshGraph {
+  return {
+    cellCount,
+    vertexCount: 0,
+    cellLon: new Float32Array(cellCount),
+    cellLat: new Float32Array(cellCount),
+    vertexLon: new Float32Array(0),
+    vertexLat: new Float32Array(0),
+    cellVertexOffsets: new Uint32Array(cellCount + 1),
+    cellVertexIds: new Uint32Array(0),
+    cellNeighborOffsets: new Uint32Array(cellCount + 1),
+    cellNeighborIds: new Uint32Array(0),
+    cellBoundaryFlags: new Uint8Array(cellCount),
+  };
+}
+
+describe('language ontology, palette, and cell arrays', () => {
+  it('defines language kinds, statuses, and 16 matching hex and normalized RGB palette entries', () => {
+    expect(LANGUAGE_KINDS).toEqual(['language', 'dialect']);
+    expect(LANGUAGE_STATUSES).toEqual(['living', 'liturgical', 'extinct']);
+    expect(LANGUAGE_PALETTE).toHaveLength(16);
+    expect(LANGUAGE_PALETTE_RGB).toHaveLength(16);
+    for (let i = 0; i < 16; i++) {
+      const hex = LANGUAGE_PALETTE[i]!;
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+      const [r, g, b] = LANGUAGE_PALETTE_RGB[i]!;
+      expect(Math.round(r * 255)).toBe(parseInt(hex.slice(1, 3), 16));
+      expect(Math.round(g * 255)).toBe(parseInt(hex.slice(3, 5), 16));
+      expect(Math.round(b * 255)).toBe(parseInt(hex.slice(5, 7), 16));
+    }
+  });
+
+  it('allocates zeroed language cell CSR arrays, empty WorldState.languages, and a disjoint PIN_LANGUAGE bitflag', () => {
+    const otherPins =
+      PIN_ELEVATION | PIN_CLIMATE | PIN_BIOME | PIN_POLITY | PIN_CULTURE | PIN_RELIGION;
+    expect(PIN_LANGUAGE).toBe(1 << 6);
+    expect(PIN_LANGUAGE & otherPins).toBe(0);
+
+    const state = createEmptyWorldState(createWorldMeta(42), makeTinyMesh(10));
+    expect(state.languages).toEqual([]);
+    expect(state.cells.languageId).toBeInstanceOf(Uint16Array);
+    expect(state.cells.languageId).toHaveLength(10);
+    expect(state.cells.languageShareOffsets).toBeInstanceOf(Uint32Array);
+    expect(state.cells.languageShareOffsets).toHaveLength(11);
+    expect(state.cells.languageShareIds).toBeInstanceOf(Uint16Array);
+    expect(state.cells.languageShareIds).toHaveLength(0);
+    expect(state.cells.languageShareWeights).toBeInstanceOf(Uint8Array);
+    expect(state.cells.languageShareWeights).toHaveLength(0);
+
+    const sample: Language = {
+      id: 1,
+      name: 'Tirilmic',
+      kind: 'language',
+      status: 'living',
+      namebaseId: 'medieval-romance',
+      colorHex: LANGUAGE_PALETTE[0]!,
+      pinned: false,
+    };
+    expect(sample.kind).toBe('language');
   });
 });

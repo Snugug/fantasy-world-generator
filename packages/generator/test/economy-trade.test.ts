@@ -125,6 +125,7 @@ function settledWorld(worldSeed: number, overrides: WorldGenerationOverrides): W
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],

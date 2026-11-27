@@ -103,6 +103,7 @@ export function generateWorld(
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],

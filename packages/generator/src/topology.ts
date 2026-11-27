@@ -1875,6 +1875,7 @@ export function renderTemplatePreviewRgba(
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],

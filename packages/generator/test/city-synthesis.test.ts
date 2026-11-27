@@ -109,6 +109,7 @@ function makeScaledTestState(
   const testCulture: Culture = {
     id: cultureId,
     name: `Test ${style}`,
+    primaryLanguageId: 0,
     namebaseId: 'classical-latin',
     architecturalStyle: style,
     cultureType: 'generic',

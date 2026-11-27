@@ -37,6 +37,7 @@ function emptyWorld(meta: WorldMeta, mesh = buildMesh(meta)): WorldState {
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],

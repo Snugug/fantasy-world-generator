@@ -468,6 +468,8 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       regime,
       capitalSettlementId: sid,
       dominantCultureId,
+      officialLanguageIds: [],
+      officialReligionIds: [],
       stateReligionId: null,
       pinned: false,
     });
@@ -901,6 +903,7 @@ function createStubSettlement(
     polityId,
     cultureId,
     religionShares: {},
+    languageShares: {},
     citySeed: deriveSeed(worldSeed, `settlement:${id}`),
     population: 500,
     administrativeTier,

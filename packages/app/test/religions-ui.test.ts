@@ -91,6 +91,7 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
       landmassPolygons: [],
       rivers: [],
       cultures: [],
+      languages: [],
       religions: [],
       namebases: [],
       polities: [],
