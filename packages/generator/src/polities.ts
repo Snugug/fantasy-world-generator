@@ -23,6 +23,7 @@ import { resolveCultureLanguageNamebase } from './languages.js';
 import { MinHeap } from './min-heap.js';
 import { cloneBuiltInNamebases } from './namebases.js';
 import { generateBurgName, generatePolityName, generateRiverName } from './naming.js';
+import { generateSubdivisions } from './subdivisions.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 export { scoreCellHabitability };
@@ -874,6 +875,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
 
   state.polities = polities;
   state.settlements = settlements;
+  generateSubdivisions(state);
 }
 
 function createStubSettlement(
@@ -894,6 +896,8 @@ function createStubSettlement(
     lon,
     lat,
     polityId,
+    provinceId: 0,
+    municipalityId: 0,
     cultureId,
     religionShares: {},
     languageShares: {},

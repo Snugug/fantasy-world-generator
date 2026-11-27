@@ -54,6 +54,8 @@ function emptyWorld(meta: WorldMeta, namebases: Namebase[] = []): WorldState {
     religions: [],
     namebases,
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

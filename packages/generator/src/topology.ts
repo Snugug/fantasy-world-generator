@@ -1879,6 +1879,8 @@ export function renderTemplatePreviewRgba(
     religions: [],
     namebases: [],
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

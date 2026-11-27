@@ -41,6 +41,7 @@ export * from './architectural-styles.js';
 export * from './cultures.js';
 export * from './languages.js';
 export * from './polities.js';
+export * from './subdivisions.js';
 export * from './religions.js';
 export * from './rail.js';
 export * from './routes.js';
@@ -108,6 +109,8 @@ export function generateWorld(
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

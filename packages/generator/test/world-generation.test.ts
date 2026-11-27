@@ -82,6 +82,8 @@ function worldUpTo(
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };
