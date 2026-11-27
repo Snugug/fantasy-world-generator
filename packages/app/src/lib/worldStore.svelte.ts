@@ -52,6 +52,7 @@ import {
   type MapA11yFeature,
 } from './map-a11y/model.js';
 import { generatedAction, incompleteAfter, mustHoldRequest } from './staged-world.js';
+import { crashProgress, retryPlan, routePipelineReply } from './pipeline-replies.js';
 import {
   computeOverviewTiles,
   computePrefetchCandidates,
@@ -96,7 +97,6 @@ import {
   pendingRequestFor,
   recipeCacheKey,
   recordPipelineRequest,
-  retryRequest,
   type PipelineRequestBody,
 } from './persistence/recipe.js';
 import {
@@ -267,6 +267,10 @@ export class WorldStudioStore {
   private firstTilesTimer: ReturnType<typeof setTimeout> | null = null;
   /** requestIds of restore-replay edits already posted after the restore generate, in order. */
   private replayRequestIds: number[] = [];
+  /** The last run rebuilt the world from its recipe (restore or replay) rather than a recorded request. */
+  private lastRunWasReplay = false;
+  /** The message of the worker's last crash, for a restart that fails without a new report. */
+  private lastCrashMessage: string | null = null;
   private static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
   private awaitingFirstPaint = false;
   private workerReadyMarked = false;
@@ -398,7 +402,11 @@ export class WorldStudioStore {
     }
     // The worker keeps finished worlds: the saved one is opened if it is there (`generated`), and
     // rebuilt from its recipe if not (`cacheMiss`, then `replayRecipe`).
-    this.worker.restartIfCrashed();
+    if (this.worker.crashed && !this.worker.restartIfCrashed()) {
+      this.failStillCrashed();
+      return;
+    }
+    this.lastRunWasReplay = true;
     this.replayRequestIds = [];
     this.preparePipelineTransition();
     const requestId = this.nextRequestId++;
@@ -419,6 +427,7 @@ export class WorldStudioStore {
       return;
     }
     const [base, ...edits] = replaySteps(recipe);
+    this.lastRunWasReplay = true;
     this.postPipeline(base, false);
     this.builtSettings = built;
     // Posted now so the worker applies them before anything the user does next.
@@ -572,11 +581,18 @@ export class WorldStudioStore {
         recordPipelineRequest(worldRecipeSlice.value, req, worldSettingsOf(this)),
       );
       this.builtSettings = worldSettingsOf(this);
+      this.lastRunWasReplay = false;
     }
-    // A fresh worker has no world to edit: rebuild it from the recipe, which holds this edit.
-    if (this.worker.restartIfCrashed() && req.type !== 'generate') {
-      this.restoreWorld();
-      return;
+    if (this.worker.crashed) {
+      if (!this.worker.restartIfCrashed()) {
+        this.failStillCrashed();
+        return;
+      }
+      // A fresh worker has no world to edit: rebuild it from the recipe, which holds this edit.
+      if (req.type !== 'generate') {
+        this.restoreWorld();
+        return;
+      }
     }
     this.replayRequestIds = [];
     this.preparePipelineTransition();
@@ -596,19 +612,34 @@ export class WorldStudioStore {
     if (req.type === 'generate') markLoad('generate-posted');
   }
 
-  /** Re-posts the last pipeline request (after an error). */
+  /** Re-runs the failed run (after an error). */
   retryGeneration(): void {
-    // A crashed worker lost its world: rebuild the recorded one (postPipeline restarts the worker).
+    // A crashed worker lost its world: rebuild the recorded one (restoreWorld restarts the worker).
     if (this.worker.crashed) {
       this.restoreWorld();
       return;
     }
-    const retry = retryRequest(this.lastPipelineRequest);
-    if (!retry) {
-      this.generate();
-      return;
-    }
-    this.postPipeline(retry.req, retry.record);
+    const plan = retryPlan(this.lastRunWasReplay, this.lastPipelineRequest);
+    if (plan === 'restore') this.restoreWorld();
+    else if (plan === 'generate') this.generate();
+    else this.postPipeline(plan.req, false);
+  }
+
+  /**
+   * A restart left the worker crashed: nothing can run, so the studio shows the failure with
+   * Retry instead of a run that never finishes.
+   */
+  private failStillCrashed(): void {
+    const message = this.lastCrashMessage ?? 'The world worker could not start.';
+    this.progress = crashProgress(this.progress, message, () => this.idleCrashProgress());
+    this.isGenerating = false;
+    this.errorMessage = message;
+  }
+
+  /** The run a crash while idle is shown as (then failed), so the overlay offers Retry. */
+  private idleCrashProgress(): ProgressState {
+    const { weights, hasHistory } = weightsFromTimings(perfStageTimingsSlice.value, cellBucket(this.targetCellCount));
+    return startProgress(this.activePipelineRequestId, 'generate', weights, performance.now(), hasHistory);
   }
 
   /** Hides a failed loading overlay without retrying. */
@@ -1595,7 +1626,9 @@ export class WorldStudioStore {
     this.replayRequestIds = [];
     this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
-    if (this.progress) this.progress = failProgress(this.progress, message);
+    this.lastCrashMessage = message;
+    // A crash while idle still offers Retry: the world shown is gone with the worker.
+    this.progress = crashProgress(this.progress, message, () => this.idleCrashProgress());
     this.isGenerating = false;
     // A world being finished is lost with the worker: the studio is free to build one again.
     this.incompleteRequestId = null;
@@ -1607,6 +1640,15 @@ export class WorldStudioStore {
     this.religionsOverlayRequestedWorldSeq = 0;
     this.languagesOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
+  }
+
+  private pipelineRouting() {
+    return {
+      activeRequestId: this.activePipelineRequestId,
+      incompleteRequestId: this.incompleteRequestId,
+      replayRequestIds: this.replayRequestIds,
+      isGenerating: this.isGenerating,
+    };
   }
 
   private handleWorkerMessage(msg: WorkerResponse): void {
@@ -1633,8 +1675,8 @@ export class WorldStudioStore {
     }
 
     if (msg.type === 'error') {
-      // A superseded pipeline request failing must not end the one still running.
-      if (this.isGenerating && msg.requestId !== this.activePipelineRequestId) return;
+      const route = routePipelineReply(msg, this.pipelineRouting());
+      if (route === 'ignore') return;
       if (msg.requestId === this.activePipelineRequestId) this.replayRequestIds = [];
       if (this.progress && msg.requestId === this.activePipelineRequestId) {
         this.clearFirstTilesTimer();
@@ -1642,7 +1684,7 @@ export class WorldStudioStore {
       }
       this.isGenerating = false;
       // Finishing the world shown failed: it stays as shown, and the studio is free again.
-      if (msg.requestId === this.incompleteRequestId) {
+      if (route === 'failIncomplete') {
         this.incompleteRequestId = null;
         this.heldPipelineRequest = null;
       }
@@ -1665,16 +1707,15 @@ export class WorldStudioStore {
     }
 
     if (msg.type === 'generated' || msg.type === 'replayed') {
-      if (msg.requestId !== this.activePipelineRequestId) return;
-      const nextReplay = this.replayRequestIds.shift();
-      if (nextReplay !== undefined) {
+      const route = routePipelineReply(msg, this.pipelineRouting());
+      if (route === 'advanceReplay') {
         // Intermediate restore step: keep the same overlay run going for the next edit.
+        const nextReplay = this.replayRequestIds.shift()!;
         this.activePipelineRequestId = nextReplay;
         if (this.progress) this.progress = { ...this.progress, requestId: nextReplay };
         return;
       }
-      // Only non-final replay steps defer their build, so a final step always sends `generated`.
-      if (msg.type === 'replayed') return;
+      if (route === 'ignore' || msg.type === 'replayed') return;
       if (!this.renderer) {
         // Before the canvas exists only the newest reply matters: a finished world replaces the unfinished one.
         this.generatedBeforeCanvas = msg;
