@@ -297,7 +297,7 @@ export function generateCityBuildings(
       holes: cleanHole ? [encodeMeterRing(cleanHole)] : undefined,
       roofTone: bldgId % 4,
       heightClass: geom.heightClass,
-      minZoom: bldgId % 5 === 0 ? 11 : 12,
+      minZoom: 10,
     });
     return true;
   };
@@ -474,7 +474,7 @@ export function generateCityBuildings(
         ring: encodeMeterRing(ring),
         roofTone: 2,
         heightClass: 2,
-        minZoom: 11,
+        minZoom: 10,
       });
     }
   }

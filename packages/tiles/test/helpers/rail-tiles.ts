@@ -1,3 +1,4 @@
+import geojsonvt from 'geojson-vt';
 import {
   localMetersToLonLat,
   lonLatToTileLocal,
@@ -88,6 +89,7 @@ export function macroLineCompiler(world: WorldState, resolve: Resolver) {
   const sources = buildWorldGeoJsonSources(world) as unknown as Record<string, GeoJSON.FeatureCollection>;
   const bbox = buildSettlementBBoxIndex(world);
   const indexed = new Map<MacroTransitSource, ReturnType<typeof indexMacroLineCollection>>();
+  const vtIndexes = new Map<MacroTransitSource, ReturnType<typeof geojsonvt>>();
   const compiled = new Map<string, ReturnType<typeof compileCityAdjustedMacroLines> & object>();
   return {
     sources,
@@ -98,7 +100,26 @@ export function macroLineCompiler(world: WorldState, resolve: Resolver) {
       if (!out) {
         let idx = indexed.get(source);
         if (!idx) indexed.set(source, (idx = indexMacroLineCollection(sources[source])));
-        compiled.set(key, (out = compileCityAdjustedMacroLines(source, idx, coord, world, bbox, resolve) ?? []));
+        let res = compileCityAdjustedMacroLines(source, idx, coord, world, bbox, resolve);
+        if (res === null) {
+          let vt = vtIndexes.get(source);
+          if (!vt) {
+            vt = geojsonvt(sources[source] as Parameters<typeof geojsonvt>[0], {
+              maxZoom: 20,
+              indexMaxZoom: 7,
+              indexMaxPoints: 200_000,
+              tolerance: 0.25,
+              extent: 4096,
+              buffer: 128,
+              lineMetrics: true,
+            });
+            vtIndexes.set(source, vt);
+          }
+          res = (vt.getTile(coord.z, coord.x, coord.y)?.features ?? []) as unknown as NonNullable<
+            ReturnType<typeof compileCityAdjustedMacroLines>
+          >;
+        }
+        compiled.set(key, (out = res));
       }
       return out;
     },

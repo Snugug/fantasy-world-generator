@@ -379,7 +379,7 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,
-      uniforms: { u_textColor: [0.16, 0.11, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+      uniforms: { u_textColor: [0.11, 0.07, 0.03, 1.0], u_haloColor: [0.97, 0.94, 0.85, 0.98] },
     },
     {
       id: 'cells',
@@ -402,16 +402,16 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,
-      uniforms: { u_textColor: [0.16, 0.11, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+      uniforms: { u_textColor: [0.11, 0.07, 0.03, 1.0], u_haloColor: [0.97, 0.94, 0.85, 0.98] },
     },
     {
       id: 'city-micro-labels',
       source: 'city-micro-labels',
       primitive: 'symbol',
-      minZoom: 13.5,
+      minZoom: 14,
       visible: true,
       opacity: 1.0,
-      uniforms: { u_textColor: [0.19, 0.13, 0.08, 0.96], u_haloColor: [0.96, 0.92, 0.82, 0.92] },
+      uniforms: { u_textColor: [0.11, 0.07, 0.03, 1.0], u_haloColor: [0.97, 0.94, 0.85, 0.98] },
     },
   ],
   postProcess: [

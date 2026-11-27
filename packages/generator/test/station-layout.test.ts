@@ -434,4 +434,154 @@ describe('stations laid out from their trains', () => {
     }
     expect(bad).toEqual([]);
   });
+
+  // Owner 2026-11-26: seed 956257 Kenas — when roads upgrade as rail comes in, an external
+  // connection road towards the center of the city must NEVER break at the rail station, nor may
+  // any arterial/causeway be severed into dead-end fragments by a station.
+  it('no arterial or external connection road breaks or dead-ends at a rail station', () => {
+    const segDist = (a: P, b: P, c: P, d: P): number => {
+      const cross = (p: P, q: P, r: P) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      const d1 = cross(c, d, a);
+      const d2 = cross(c, d, b);
+      const d3 = cross(a, b, c);
+      const d4 = cross(a, b, d);
+      if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+      return Math.min(distToSeg(a, c, d), distToSeg(b, c, d), distToSeg(c, a, b), distToSeg(d, a, b));
+    };
+    const polyDist = (p1: readonly P[], p2: readonly P[]): number => {
+      let best = Infinity;
+      for (let i = 0; i + 1 < p1.length; i++) {
+        for (let j = 0; j + 1 < p2.length; j++) {
+          const d = segDist(p1[i]!, p1[i + 1]!, p2[j]!, p2[j + 1]!);
+          if (d < best) best = d;
+          if (best === 0) return 0;
+        }
+      }
+      return best;
+    };
+    const checkStation = (s: Station): string[] => {
+      const bad: string[] = [];
+      const main = s.geom.streets
+        .filter((x) => (x.tier === 'arterial' || x.tier === 'causeway' || x.tier === 'bridge') && !x.railCrossing)
+        .map((x) => ({ id: x.id, tier: x.tier, pts: decode(x.coords) }));
+      const adj = main.map(() => new Set<number>());
+      for (let i = 0; i < main.length; i++) {
+        for (let j = i + 1; j < main.length; j++) {
+          if (polyDist(main[i]!.pts, main[j]!.pts) <= 11) {
+            adj[i]!.add(j);
+            adj[j]!.add(i);
+          }
+        }
+      }
+      const comp = new Int32Array(main.length).fill(-1);
+      const compLen: number[] = [];
+      for (let i = 0; i < main.length; i++) {
+        if (comp[i] !== -1) continue;
+        const cid = compLen.length;
+        const q = [i];
+        comp[i] = cid;
+        let total = 0;
+        while (q.length) {
+          const u = q.pop()!;
+          const pts = main[u]!.pts;
+          for (let k = 1; k < pts.length; k++) total += Math.hypot(pts[k]![0] - pts[k - 1]![0], pts[k]![1] - pts[k - 1]![1]);
+          for (const v of adj[u]!) {
+            if (comp[v] === -1) {
+              comp[v] = cid;
+              q.push(v);
+            }
+          }
+        }
+        compLen.push(total);
+      }
+      let primaryComp = 0;
+      for (let c = 1; c < compLen.length; c++) if (compLen[c]! > compLen[primaryComp]!) primaryComp = c;
+
+      // Every dry external road gate that connects to the primary arterial network without a station
+      // must remain connected to the primary arterial network with the station (never severed by rail).
+      for (const gate of s.ctx.roadGateEntries) {
+        if (!s.ctx.isDry(gate.pos[0], gate.pos[1], 0.5)) continue;
+        let bestIdx = -1;
+        let bestD = Infinity;
+        for (let i = 0; i < main.length; i++) {
+          const d = distToLine(gate.pos as P, main[i]!.pts);
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx < 0 || bestD > 12 || comp[bestIdx] !== primaryComp) {
+          // Verify whether ocean/water already separated this gate even without rail
+          const noRailWorld: WorldState = { ...world, routes: world.routes.filter((r) => r.medium !== 'rail'), railServices: [] };
+          const noRailGeom = synthesizeSettlementGeometry(noRailWorld, s.ctx.settlement);
+          const nrMain = noRailGeom.streets
+            .filter((x) => (x.tier === 'arterial' || x.tier === 'causeway' || x.tier === 'bridge') && !x.railCrossing)
+            .map((x) => decode(x.coords));
+          const nrAdj = nrMain.map(() => new Set<number>());
+          for (let i = 0; i < nrMain.length; i++) {
+            for (let j = i + 1; j < nrMain.length; j++) {
+              if (polyDist(nrMain[i]!, nrMain[j]!) <= 11) {
+                nrAdj[i]!.add(j);
+                nrAdj[j]!.add(i);
+              }
+            }
+          }
+          const nrComp = new Int32Array(nrMain.length).fill(-1);
+          const nrLen: number[] = [];
+          for (let i = 0; i < nrMain.length; i++) {
+            if (nrComp[i] !== -1) continue;
+            const cid = nrLen.length;
+            const q = [i];
+            nrComp[i] = cid;
+            let total = 0;
+            while (q.length) {
+              const u = q.pop()!;
+              for (let k = 1; k < nrMain[u]!.length; k++) total += Math.hypot(nrMain[u]![k]![0] - nrMain[u]![k - 1]![0], nrMain[u]![k]![1] - nrMain[u]![k - 1]![1]);
+              for (const v of nrAdj[u]!) if (nrComp[v] === -1) { nrComp[v] = cid; q.push(v); }
+            }
+            nrLen.push(total);
+          }
+          let nrPrim = 0;
+          for (let c = 1; c < nrLen.length; c++) if (nrLen[c]! > nrLen[nrPrim]!) nrPrim = c;
+          let nrBest = -1;
+          let nrBestD = Infinity;
+          for (let i = 0; i < nrMain.length; i++) {
+            const d = distToLine(gate.pos as P, nrMain[i]!);
+            if (d < nrBestD) { nrBestD = d; nrBest = i; }
+          }
+          if (nrBest >= 0 && nrBestD <= 12 && nrComp[nrBest] === nrPrim) {
+            bad.push(`${s.name}: external gate route ${gate.routeId} was connected pre-rail but broken by rail (bestD=${bestD.toFixed(1)}, comp=${bestIdx >= 0 ? comp[bestIdx] : -1} vs primary=${primaryComp})`);
+          }
+        }
+      }
+
+      // No non-closed arterial/causeway may dead-end against the station (except the station's own forecourt approach).
+      const fc = (s.st.building?.forecourt ?? []) as P[];
+      const app = (s.st.building?.approach ?? null) as P | null;
+      for (let i = 0; i < main.length; i++) {
+        const l = main[i]!;
+        if (l.tier === 'bridge' || l.pts.length < 2) continue;
+        const p0 = l.pts[0]!;
+        const p1 = l.pts[l.pts.length - 1]!;
+        if (Math.hypot(p0[0] - p1[0], p0[1] - p1[1]) < 4) continue; // closed ring
+        for (const e of [p0, p1]) {
+          const nearTracks = s.st.tracks.some((t, ti) => !s.st.freightTracks.includes(ti) && distToLine(e, t.pts as P[]) < 20);
+          const nearBuilding = s.st.building !== null && distToLine(e, [...(s.st.building.ring as P[]), s.st.building.ring[0] as P]) < 16;
+          if (!nearTracks && !nearBuilding) continue;
+          const isForecourtApproach =
+            (app !== null && Math.hypot(e[0] - app[0], e[1] - app[1]) < 14) ||
+            (fc.length > 0 && distToLine(e, [...fc, fc[0]!]) < 10);
+          const touchesOtherArterial = main.some((o, oi) => oi !== i && distToLine(e, o.pts) < 4.5);
+          if (!touchesOtherArterial && !isForecourtApproach) {
+            bad.push(`${s.name}: arterial id=${l.id} dead-ends near station at (${e[0].toFixed(0)}, ${e[1].toFixed(0)})`);
+          }
+        }
+      }
+      return bad;
+    };
+
+    const bad: string[] = [];
+    for (const s of stations) bad.push(...checkStation(s));
+    expect(bad).toEqual([]);
+  });
 });

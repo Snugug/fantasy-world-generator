@@ -242,7 +242,7 @@ export const BIOMES_CLIMATE_STYLE: MapStyleSpec = {
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,
-      uniforms: { u_textColor: [0.13, 0.15, 0.2, 1.0], u_haloColor: [0.98, 0.97, 0.95, 0.94] },
+      uniforms: { u_textColor: [0.08, 0.1, 0.14, 1.0], u_haloColor: [0.99, 0.99, 0.97, 0.98] },
     },
     {
       id: 'cells',
@@ -265,16 +265,16 @@ export const BIOMES_CLIMATE_STYLE: MapStyleSpec = {
       primitive: 'symbol',
       visible: true,
       opacity: 1.0,
-      uniforms: { u_textColor: [0.13, 0.15, 0.2, 1.0], u_haloColor: [0.98, 0.97, 0.95, 0.94] },
+      uniforms: { u_textColor: [0.08, 0.1, 0.14, 1.0], u_haloColor: [0.99, 0.99, 0.97, 0.98] },
     },
     {
       id: 'city-micro-labels',
       source: 'city-micro-labels',
       primitive: 'symbol',
-      minZoom: 13.5,
+      minZoom: 14,
       visible: true,
       opacity: 1.0,
-      uniforms: { u_textColor: [0.16, 0.18, 0.23, 0.96], u_haloColor: [0.99, 0.98, 0.96, 0.92] },
+      uniforms: { u_textColor: [0.08, 0.1, 0.14, 1.0], u_haloColor: [0.99, 0.99, 0.97, 0.98] },
     },
   ],
   postProcess: [

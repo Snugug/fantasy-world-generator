@@ -37,7 +37,7 @@ export function layoutTileSymbols(
   // Approximate collision box in 0..4096 tile space (assuming ~512 CSS px/tile -> 8 tile units/px)
   const pxToTile = 8;
   const atlasBase = atlas.baseFontSize ?? 24;
-  const atlasPad = atlasBase >= 36 ? 4 : 3;
+  const atlasPad = atlas.buffer ?? (atlasBase >= 48 ? 12 : atlasBase >= 36 ? 4 : 3);
 
   const emitCenteredText = (
     pt: [number, number],
@@ -120,24 +120,24 @@ export function layoutTileSymbols(
     if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
 
     if (isRealmTitle) {
-      emitCenteredText(pt, inTileBounds, name, 18.5, 2.2, 2.0 * (18.5 / 24), priority, category, 1.0);
+      emitCenteredText(pt, inTileBounds, name, 21.0, 3.2, 2.4 * (21.0 / 24), priority, category, 1.0);
       continue;
     }
 
     if (isMicroLabel) {
       const isWard = category < 20.5;
       const text = isWard ? name.toUpperCase() : name;
-      const fontSize = isWard ? 12.6 : 14.0;
-      const haloWidth = isWard ? 1.25 : 1.3;
-      const tracking = isWard ? 1.6 : 0.45;
+      const fontSize = isWard ? 15.5 : 16.5;
+      const haloWidth = isWard ? 2.8 : 2.9;
+      const tracking = isWard ? 1.8 : 0.35;
       emitCenteredText(pt, inTileBounds, text, fontSize, haloWidth, tracking, priority, category, 0.95);
       continue;
     }
 
     // Macro settlement burg markers (emitted with category = 10 + category) & city text (1..4)
-    const iconSize = category >= 4 ? 13.0 : category === 3 ? 10.0 : category === 2 ? 8.0 : 6.8;
+    const iconSize = category >= 4 ? 14.5 : category === 3 ? 11.5 : category === 2 ? 9.5 : 8.0;
     const halfIcon = iconSize * 0.5;
-    const haloWidth = category >= 3 ? 1.85 : 1.4;
+    const haloWidth = category >= 4 ? 3.2 : category === 3 ? 3.0 : category === 2 ? 2.7 : 2.6;
     const iconCategory = 10 + category;
 
     const iconPad = (halfIcon + 1.5) * pxToTile;
@@ -167,7 +167,7 @@ export function layoutTileSymbols(
       vBase += 4;
     }
 
-    const fontSize = category >= 4 ? 15.5 : category === 3 ? 13.5 : category === 2 ? 12.2 : 11.4;
+    const fontSize = category >= 4 ? 19.0 : category === 3 ? 16.8 : category === 2 ? 15.2 : 14.0;
     const scale = fontSize / atlasBase;
     const fallbackAdvance = atlasBase * 0.5;
 
