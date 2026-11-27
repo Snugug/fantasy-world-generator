@@ -1,6 +1,25 @@
-import { LANGUAGE_PALETTE_RGB, RELIGION_PALETTE_RGB } from '@fantasy-maps/core';
+import {
+  LANGUAGE_PALETTE_RGB,
+  POLITY_FILL_PALETTE_RGB,
+  RELIGION_PALETTE_RGB,
+  SUBDIVISION_TINT_SHIFTS_RGB,
+} from '@fantasy-maps/core';
 import { STATION_TRACKS_SHOWN_GLSL } from './city-shaders.js';
 import type { PrimitiveKind } from './style-spec.js';
+
+const POLITY_COLOR_GLSL = POLITY_FILL_PALETTE_RGB.map(
+  ([r, g, b], idx) =>
+    idx < POLITY_FILL_PALETTE_RGB.length - 1
+      ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
+      : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
+).join('\n');
+
+const SUBDIVISION_SHIFT_GLSL = SUBDIVISION_TINT_SHIFTS_RGB.map(
+  ([r, g, b], idx) =>
+    idx < SUBDIVISION_TINT_SHIFTS_RGB.length - 1
+      ? `  if (t == ${idx}) shift = vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
+      : `  else shift = vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
+).join('\n');
 
 const RELIGION_COLOR_GLSL = RELIGION_PALETTE_RGB.map(
   ([r, g, b], idx) =>
@@ -237,6 +256,7 @@ export const POLYGON_DEFAULT_FRAGMENT_GLSL = `#version 300 es
 precision highp float;
 uniform vec4 u_fillColor;
 uniform float u_useCategoryPalette;
+uniform float u_useSubdivisionTint;
 uniform float u_useBiomePalette;
 uniform float u_useReligionPalette;
 uniform float u_useLanguagePalette;
@@ -262,18 +282,16 @@ vec3 shareOverlayColor(float rawIdx, bool useLanguage) {
 
 vec3 polityColor(float rawIdx) {
   int idx = int(mod(floor(rawIdx + 0.5), 12.0));
-  if (idx == 0) return vec3(0.895, 0.620, 0.595);
-  if (idx == 1) return vec3(0.585, 0.710, 0.875);
-  if (idx == 2) return vec3(0.640, 0.795, 0.605);
-  if (idx == 3) return vec3(0.905, 0.805, 0.565);
-  if (idx == 4) return vec3(0.745, 0.655, 0.845);
-  if (idx == 5) return vec3(0.565, 0.800, 0.765);
-  if (idx == 6) return vec3(0.920, 0.705, 0.540);
-  if (idx == 7) return vec3(0.625, 0.665, 0.875);
-  if (idx == 8) return vec3(0.765, 0.835, 0.565);
-  if (idx == 9) return vec3(0.885, 0.630, 0.720);
-  if (idx == 10) return vec3(0.575, 0.775, 0.875);
-  return vec3(0.865, 0.810, 0.615);
+${POLITY_COLOR_GLSL}
+}
+
+vec3 subdivisionColor(float polityIdx, float rawTintIdx, float mode) {
+  vec3 base = polityColor(polityIdx);
+  int t = int(mod(max(0.0, floor(rawTintIdx + 0.5)), 6.0));
+  vec3 shift = vec3(0.0);
+${SUBDIVISION_SHIFT_GLSL}
+  float amp = mode > 1.5 ? 0.75 : 1.0;
+  return clamp(base + shift * amp, vec3(0.04), vec3(0.98));
 }
 
 vec3 biomeColor(float rawIdx) {
@@ -346,6 +364,8 @@ void main() {
       }
       rgb = col;
     }
+  } else if (u_useSubdivisionTint > 0.5) {
+    rgb = subdivisionColor(v_meta.y, v_meta.z, u_useSubdivisionTint);
   } else if (u_useBiomePalette > 0.5) {
     rgb = biomeColor(v_meta.y);
   } else if (u_useCategoryPalette > 0.5) {
@@ -449,8 +469,17 @@ void main() {
       desiredWidthPx = mix(desiredWidthPx, physRiverPx, smoothstep(7.2, 9.8, u_zoom));
     }
   } else if (isBorder) {
-    float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
-    desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
+    if (u_borderMode > 2.5) {
+      // Municipal sub-border (dash–double-dot): fades in smoothly from regional zoom
+      desiredWidthPx = max(u_lineWidthPx, 2.5) * pow(1.13, clamp(u_zoom - 5.5, -0.6, 4.0));
+      visibility = smoothstep(4.2, 5.2, u_zoom);
+    } else if (u_borderMode > 1.5) {
+      // Provincial sub-border (dash–dot): lighter than national border
+      desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.15, clamp(u_zoom - 4.5, -0.8, 4.5));
+    } else {
+      float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
+      desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
+    }
   } else if (isService) {
     desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
     // From the zoom a station's own tracks are shown (stationTracksShown, tiles
@@ -576,18 +605,49 @@ void main() {
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
   if (isBorder) {
-    // Continuous muted ink boundary with a subtle feathered ambient halo (no dashes or striping)
-    float coreMask = 1.0 - smoothstep(0.38 - aaY, 0.38 + aaY, absY);
-    float haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.6);
+    // 3-tier administrative border hierarchy (visually distinct from plain-dashed roads & trails):
+    //   mode 1: solid realm ink + wide feathered ivory halo (━━━━━━━━━━)
+    //   mode 2: classic cartographic dash–dot provincial border + continuous halo (━━━ • ━━━ •)
+    //   mode 3: classic cartographic dash–double-dot municipal border + continuous halo (━━ • • ━━ • •)
     vec3 haloRgb = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.97, 0.96, 0.93);
-    float haloBaseA = u_accentColor.a > 0.001 ? u_accentColor.a : 0.44;
+    float haloBaseA = u_accentColor.a > 0.001 ? u_accentColor.a : 0.48;
+    float coreMask = 0.0;
+    float haloFalloff = 0.0;
+
+    if (u_borderMode > 2.5) {
+      float halfPx = max(v_lineMetrics.y, 0.75);
+      float yPx = absY * halfPx;
+      float barHalfY = clamp(halfPx * 0.38, 0.55, 1.05);
+      float dotR = clamp(barHalfY * 1.28, 0.85, 1.45);
+      float u = mod(sPx + 3.2, 24.0);
+      float dashDx = max(abs(u - 3.2) - max(3.2 - barHalfY, 0.0), 0.0);
+      float dashCore = 1.0 - smoothstep(barHalfY - 0.42, barHalfY + 0.42, length(vec2(dashDx, yPx)));
+      float dot1 = 1.0 - smoothstep(dotR - 0.42, dotR + 0.42, length(vec2(u - 12.2, yPx)));
+      float dot2 = 1.0 - smoothstep(dotR - 0.42, dotR + 0.42, length(vec2(u - 18.2, yPx)));
+      coreMask = max(dashCore, max(dot1, dot2));
+      haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.55) * (0.60 + 0.40 * coreMask);
+    } else if (u_borderMode > 1.5) {
+      float halfPx = max(v_lineMetrics.y, 0.75);
+      float yPx = absY * halfPx;
+      float barHalfY = clamp(halfPx * 0.42, 0.65, 1.35);
+      float dotR = clamp(barHalfY * 1.25, 0.95, 1.75);
+      float u = mod(sPx + 4.5, 20.0);
+      float dashDx = max(abs(u - 4.5) - max(4.5 - barHalfY, 0.0), 0.0);
+      float dashCore = 1.0 - smoothstep(barHalfY - 0.45, barHalfY + 0.45, length(vec2(dashDx, yPx)));
+      float dotCore = 1.0 - smoothstep(dotR - 0.45, dotR + 0.45, length(vec2(u - 14.5, yPx)));
+      coreMask = max(dashCore, dotCore);
+      haloFalloff = pow(1.0 - smoothstep(0.30, 1.0, absY), 1.45) * (0.65 + 0.35 * coreMask);
+    } else {
+      coreMask = 1.0 - smoothstep(0.38 - aaY, 0.38 + aaY, absY);
+      haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.6);
+    }
 
     float coreA = u_strokeColor.a * coreMask;
     float haloA = haloBaseA * haloFalloff * (1.0 - coreMask);
     float outA = coreA + haloA;
     if (outA < 0.01) discard;
 
-    stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / outA;
+    stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / max(outA, 0.0001);
     stroke.a = outA;
     aa = 1.0;
   } else if (isService) {
@@ -865,12 +925,24 @@ void main() {
   vec4 anchorClip = u_tileMatrix * vec4(a_anchor, 0.0, 1.0);
   float cat = a_sdfParams.w;
   float isRealm = step(4.5, cat) * (1.0 - step(5.5, cat));
+  float isProvince = step(5.5, cat) * (1.0 - step(6.5, cat));
+  float isMunicipality = step(6.5, cat) * (1.0 - step(7.5, cat));
   float isMicro = step(19.5, cat);
   // Labels stay comfortably legible at every zoom and grow steadily as you zoom in (never shrinking).
   float settlementScale = mix(1.0, 1.48, smoothstep(4.0, 12.0, u_zoom));
   float realmScale = mix(1.0, 1.38, smoothstep(3.5, 8.0, u_zoom));
+  float provinceScale = mix(1.0, 1.30, smoothstep(4.0, 9.0, u_zoom));
+  float municipalityScale = mix(1.0, 1.26, smoothstep(6.0, 11.0, u_zoom));
   float microScale = mix(1.0, 1.38, smoothstep(13.5, 18.0, u_zoom));
-  float zoomScale = mix(mix(settlementScale, realmScale, isRealm), microScale, isMicro);
+  float zoomScale = mix(
+    mix(
+      mix(mix(settlementScale, realmScale, isRealm), provinceScale, isProvince),
+      municipalityScale,
+      isMunicipality
+    ),
+    microScale,
+    isMicro
+  );
   vec2 scaledOffset = a_offset * zoomScale;
   vec2 ndcOffset = vec2(scaledOffset.x * 2.0 / u_viewportSize.x, -scaledOffset.y * 2.0 / u_viewportSize.y);
   gl_Position = vec4(anchorClip.xy + ndcOffset * anchorClip.w, 0.0, anchorClip.w);
@@ -890,12 +962,16 @@ void main() {
   float cat = v_sdfParams.w;
   float isMacroText = 1.0 - step(4.5, cat);
   float isRealm = step(4.5, cat) * (1.0 - step(5.5, cat));
+  float isProvince = step(5.5, cat) * (1.0 - step(6.5, cat));
+  float isMunicipality = step(6.5, cat) * (1.0 - step(7.5, cat));
   float isBurgIcon = step(10.5, cat) * (1.0 - step(14.5, cat));
   float isWard = step(19.5, cat) * (1.0 - step(20.5, cat));
   float isLandmark = step(20.5, cat);
 
   // Crisp zoom cutoffs (no semi-transparent fading text that blurs into the map).
   float macroShown = 1.0 - step(14.5, u_zoom);
+  float provinceShown = step(4.8, u_zoom) * (1.0 - step(12.5, u_zoom));
+  float municipalityShown = step(5.8, u_zoom) * (1.0 - step(13.5, u_zoom));
   float iconShown = 1.0 - step(11.0, u_zoom);
   float wardShown = step(14.0, u_zoom);
   float landmarkShown = step(15.0, u_zoom);
@@ -903,6 +979,8 @@ void main() {
   float visible =
     isMacroText * macroShown +
     isRealm * 1.0 +
+    isProvince * provinceShown +
+    isMunicipality * municipalityShown +
     isBurgIcon * iconShown +
     isWard * wardShown +
     isLandmark * landmarkShown;

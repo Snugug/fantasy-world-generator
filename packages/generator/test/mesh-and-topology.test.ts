@@ -41,6 +41,8 @@ function emptyWorld(meta: WorldMeta, mesh = buildMesh(meta)): WorldState {
     religions: [],
     namebases: [],
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

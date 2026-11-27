@@ -9,8 +9,10 @@ import {
 import type {
   Culture,
   Language,
+  Municipality,
   Namebase,
   Polity,
+  Province,
   Religion,
   River,
   Route,
@@ -24,6 +26,8 @@ export const PIN_POLITY = 1 << 3;
 export const PIN_CULTURE = 1 << 4;
 export const PIN_RELIGION = 1 << 5;
 export const PIN_LANGUAGE = 1 << 6;
+export const PIN_PROVINCE = 1 << 7;
+export const PIN_MUNICIPALITY = 1 << 8;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -345,6 +349,7 @@ export interface WorldCells {
   biomeId: Uint8Array;
   polityId: Uint16Array;
   provinceId: Uint16Array;
+  municipalityId: Uint16Array;
   cultureId: Uint16Array;
   religionId: Uint16Array;
   /** CSR offsets (length `cellCount + 1`) into `religionShareIds` / `religionShareWeights`. */
@@ -360,7 +365,7 @@ export interface WorldCells {
   languageShareIds: Uint16Array;
   /** Quantized shares (`0..255`) corresponding to `languageShareIds`. */
   languageShareWeights: Uint8Array;
-  pinnedMask: Uint8Array;
+  pinnedMask: Uint16Array;
 }
 
 export interface Waterbody {
@@ -382,6 +387,8 @@ export interface WorldState {
   religions: Religion[];
   namebases: Namebase[];
   polities: Polity[];
+  provinces: Province[];
+  municipalities: Municipality[];
   settlements: Settlement[];
   routes: Route[];
   /** Train services over the rail routes, when rail is on (owner request 2026-11-19). */
@@ -542,6 +549,7 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     biomeId: new Uint8Array(cellCount),
     polityId: new Uint16Array(cellCount),
     provinceId: new Uint16Array(cellCount),
+    municipalityId: new Uint16Array(cellCount),
     cultureId: new Uint16Array(cellCount),
     religionId: new Uint16Array(cellCount),
     religionShareOffsets: new Uint32Array(cellCount + 1),
@@ -551,7 +559,7 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     languageShareOffsets: new Uint32Array(cellCount + 1),
     languageShareIds: new Uint16Array(0),
     languageShareWeights: new Uint8Array(0),
-    pinnedMask: new Uint8Array(cellCount),
+    pinnedMask: new Uint16Array(cellCount),
   };
 }
 
@@ -568,6 +576,8 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     religions: [],
     namebases: [],
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

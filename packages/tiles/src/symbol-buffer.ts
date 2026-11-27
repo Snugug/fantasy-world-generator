@@ -107,20 +107,36 @@ export function layoutTileSymbols(
     const category = Number(f.tags?.category ?? 1);
     const priority = Number(f.tags?.priority ?? category);
     const isRealmTitle = category >= 4.5 && category < 5.5;
+    const isProvinceLabel = category >= 5.5 && category < 6.5;
+    const isMunicipalityLabel = category >= 6.5 && category < 7.5;
     const isMicroLabel = category >= 19.5;
     const minZoom =
       f.tags?.minZoom !== undefined
         ? Number(f.tags.minZoom)
         : isMicroLabel
           ? 14
-          : isRealmTitle || category >= 4
-            ? 0
-            : 4;
+          : isMunicipalityLabel
+            ? 6
+            : isProvinceLabel
+              ? 4
+              : isRealmTitle || category >= 4
+                ? 0
+                : 4;
     if (tileZoom < minZoom) continue;
     if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
 
     if (isRealmTitle) {
       emitCenteredText(pt, inTileBounds, name, 21.0, 3.2, 2.4 * (21.0 / 24), priority, category, 1.0);
+      continue;
+    }
+
+    if (isProvinceLabel) {
+      emitCenteredText(pt, inTileBounds, name.toUpperCase(), 15.5, 2.7, 1.6, priority, category, 0.95);
+      continue;
+    }
+
+    if (isMunicipalityLabel) {
+      emitCenteredText(pt, inTileBounds, name, 12.8, 2.4, 0.35, priority, category, 0.92);
       continue;
     }
 

@@ -25,6 +25,8 @@ export function makeMacroPreReligionWorld(seed: number, targetCellCount = 4_000)
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

@@ -129,6 +129,8 @@ function settledWorld(worldSeed: number, overrides: WorldGenerationOverrides): W
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

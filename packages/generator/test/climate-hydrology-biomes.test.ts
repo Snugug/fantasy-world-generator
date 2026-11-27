@@ -38,6 +38,8 @@ function emptyWorld(meta: WorldMeta): WorldState {
     religions: [],
     namebases: [],
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };

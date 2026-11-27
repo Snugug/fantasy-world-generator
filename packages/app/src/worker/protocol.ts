@@ -5,7 +5,9 @@ import type {
   InstitutionKind,
   InstitutionScale,
   Language,
+  Municipality,
   Polity,
+  Province,
   Religion,
   Settlement,
   TileCoord,
@@ -14,7 +16,14 @@ import type {
   WorldMeta,
 } from '@fantasy-maps/core';
 import type { GenerationStage } from '@fantasy-maps/generator';
-import type { CompiledTilePayload, HitTestResult, PolygonGpuBuffers, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type {
+  CompiledTilePayload,
+  HitTestResult,
+  LineGpuBuffers,
+  PolygonGpuBuffers,
+  SdfGlyphAtlas,
+  SymbolGpuBuffers,
+} from '@fantasy-maps/tiles';
 
 export type LoadStage =
   | GenerationStage
@@ -75,7 +84,11 @@ export type WorkerRequest =
   /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the Languages GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableLanguagesOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableLanguagesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Provinces GeoJSON overlay bundle (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableProvincesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Municipalities GeoJSON overlay bundle (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableMunicipalitiesOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -105,6 +118,8 @@ export interface CityA11yLandmark {
 export interface WorldSummary {
   meta: WorldMeta;
   polities: Polity[];
+  provinces: Province[];
+  municipalities: Municipality[];
   polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
   religions: Religion[];
@@ -144,6 +159,14 @@ export type WorkerResponse =
       coord: TileCoord;
       source: 'religions' | 'languages';
       buffer: PolygonGpuBuffers;
+    }
+  | {
+      type: 'tileLayerPatch';
+      epoch: number;
+      coord: TileCoord;
+      polygons?: Record<string, PolygonGpuBuffers>;
+      lines?: Record<string, LineGpuBuffers>;
+      symbols?: Record<string, SymbolGpuBuffers>;
     }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | {

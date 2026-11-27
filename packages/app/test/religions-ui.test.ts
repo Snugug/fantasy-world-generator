@@ -99,6 +99,8 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
       religions: [],
       namebases: [],
       polities: [],
+      provinces: [],
+      municipalities: [],
       settlements: [],
       routes: [],
     } as WorldState;

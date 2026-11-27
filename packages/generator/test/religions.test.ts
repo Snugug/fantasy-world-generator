@@ -249,6 +249,8 @@ function makeSyntheticWorld(opts: {
     religions: opts.religions ? opts.religions.map((r) => ({ ...r })) : [],
     namebases: cloneBuiltInNamebases(),
     polities,
+    provinces: [],
+    municipalities: [],
     settlements,
     routes,
   };
