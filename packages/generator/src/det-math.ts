@@ -328,3 +328,11 @@ export function detSinh(x: number): number {
   if (Math.abs(x) < 1e-5) return x + (x * x * x) / 6;
   return 0.5 * (detExp(x) - detExp(-x));
 }
+
+/** Non-negative base raised to a finite real exponent via detExp/detLog (engine-independent). */
+export function detPow(base: number, exp: number): number {
+  if (exp === 0) return 1;
+  if (base <= 0) return 0;
+  if (exp === 1) return base;
+  return detExp(exp * detLog(base));
+}

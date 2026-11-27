@@ -69,6 +69,7 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * then the road rework). Both lines of v3 exist in stored data and mean different things.
  * v5: the merge of the two. Base has transportTech and generator output changed (Wave 2A roads and
  * rail), so no older recipe can replay to the world it recorded: none migrates, all hydrate to `null`.
+ * v6: Wave 2B religions, multi-faith settlement shares, faith-tagged institutions and pilgrimage.
  */
 export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): WorldRecipe | null | undefined {
   return undefined;
@@ -76,7 +77,7 @@ export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): Worl
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 5,
+  version: 6,
   defaults: () => null,
   migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),

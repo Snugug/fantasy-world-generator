@@ -211,10 +211,10 @@ describe('world.recipe v1', () => {
   });
 });
 
-describe('world.recipe before v5', () => {
-  // v2 (Wave 1), v3 on main (transportTech added), v3 and v4 on the Wave 2A branch: all were recorded by
-  // a generator whose output has since changed, so none can replay to the world it recorded.
-  it.each([2, 3, 4])('a stored v%i recipe hydrates to no recipe, so restore regenerates', async (version) => {
+describe('world.recipe before v6', () => {
+  // v2..v5 were recorded by generators whose output has since changed (Wave 1, Wave 2A, Wave 2B religions),
+  // so none can replay to the world it recorded.
+  it.each([2, 3, 4, 5])('a stored v%i recipe hydrates to no recipe, so restore regenerates', async (version) => {
     const backend = new MemoryBackend();
     const edits: RecipeEdit[] = [{ type: 'rotate', quarterTurnsCw: 1 }];
     backend.records.set('world.recipe', { version, savedAt: 1, value: { base: base(), edits } });

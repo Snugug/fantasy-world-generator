@@ -1,4 +1,11 @@
-import { deriveSeed, type GeoBounds, type RailService, type Route, type WorldState } from '@fantasy-maps/core';
+import {
+  RELIGION_PALETTE,
+  deriveSeed,
+  type GeoBounds,
+  type RailService,
+  type Route,
+  type WorldState,
+} from '@fantasy-maps/core';
 
 type Point2D = [number, number];
 
@@ -1814,3 +1821,139 @@ export function buildWorldGeoJsonSources(
 }
 
 export const buildWorldGeoJson = buildWorldGeoJsonSources;
+
+const RELIGION_STRIPE_MIN_SHARE = 0.1;
+
+/**
+ * Standalone on-demand GeoJSON builder for the Religions map overlay.
+ * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while the
+ * Religions layer is hidden.
+ *
+ * Feature properties pack quantized 4-bit proportional weights (`0..10`) for ALL 16 palette slots
+ * simultaneously across `category`, `scalarA`, and `scalarB` (20 + 20 + 24 = 64 exact integer bits
+ * in IEEE-754 float32), supporting arbitrarily many overlapping faiths per region with zero hard-coded
+ * overlap cap:
+ * - `category`: palette slots 0..4 (`4` bits each, bits 0..19)
+ * - `scalarA`: palette slots 5..9 (`4` bits each, bits 0..19)
+ * - `scalarB`: palette slots 10..15 (`4` bits each, bits 0..23)
+ */
+export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  const { meta, mesh, cells, religions } = state;
+  if (religions.length === 0 || mesh.cellCount === 0) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const paletteLookup = new Map<string, number>();
+  for (let i = 0; i < RELIGION_PALETTE.length; i++) {
+    paletteLookup.set(RELIGION_PALETTE[i]!.toLowerCase(), i);
+  }
+  const slotByReligionId = new Map<number, number>();
+  for (const r of religions) {
+    const slot = paletteLookup.get(r.colorHex.toLowerCase()) ?? ((r.id - 1) & 15);
+    slotByReligionId.set(r.id, slot);
+  }
+
+  // Precompute deterministic per-cell region IDs keyed by exact packed 16-slot weight tuple
+  const n = mesh.cellCount;
+  const cellReg = new Int32Array(n);
+  const mixToRegId = new Map<string, number>();
+  const regPacked: Array<[number, number, number]> = [[0, 0, 0]]; // 1-indexed
+  const slotShares = new Float64Array(16);
+  const slotQuant = new Uint8Array(16);
+  const hasCsr = cells.religionShareOffsets.length === n + 1;
+
+  for (let c = 0; c < n; c++) {
+    if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+    const rid = cells.religionId[c]!;
+    if (rid <= 0) continue;
+
+    slotShares.fill(0);
+    if (hasCsr) {
+      const start = cells.religionShareOffsets[c]!;
+      const end = cells.religionShareOffsets[c + 1]!;
+      for (let k = start; k < end; k++) {
+        const entryRid = cells.religionShareIds[k]!;
+        const w = cells.religionShareWeights[k]! / 255;
+        if (entryRid <= 0 || w <= 0) continue;
+        const slot = slotByReligionId.get(entryRid) ?? ((entryRid - 1) & 15);
+        slotShares[slot] = slotShares[slot]! + w;
+      }
+    }
+    let bestSlot = slotByReligionId.get(rid) ?? ((rid - 1) & 15);
+    let bestVal = slotShares[bestSlot]!;
+    if (bestVal <= 0) {
+      slotShares[bestSlot] = 1;
+      bestVal = 1;
+    }
+
+    slotQuant.fill(0);
+    let anyActive = false;
+    for (let s = 0; s < 16; s++) {
+      const sh = slotShares[s]!;
+      if (sh > bestVal) {
+        bestVal = sh;
+        bestSlot = s;
+      }
+      if (sh >= RELIGION_STRIPE_MIN_SHARE) {
+        slotQuant[s] = Math.max(1, Math.min(10, Math.round(sh * 10)));
+        anyActive = true;
+      }
+    }
+    if (!anyActive) {
+      slotQuant[bestSlot] = 10;
+    }
+
+    const w0 =
+      slotQuant[0]! |
+      (slotQuant[1]! << 4) |
+      (slotQuant[2]! << 8) |
+      (slotQuant[3]! << 12) |
+      (slotQuant[4]! << 16);
+    const w1 =
+      slotQuant[5]! |
+      (slotQuant[6]! << 4) |
+      (slotQuant[7]! << 8) |
+      (slotQuant[8]! << 12) |
+      (slotQuant[9]! << 16);
+    const w2 =
+      slotQuant[10]! |
+      (slotQuant[11]! << 4) |
+      (slotQuant[12]! << 8) |
+      (slotQuant[13]! << 12) |
+      (slotQuant[14]! << 16) |
+      (slotQuant[15]! << 20);
+
+    const key = `${w0}:${w1}:${w2}`;
+    let regId = mixToRegId.get(key);
+    if (regId === undefined) {
+      regId = regPacked.length;
+      mixToRegId.set(key, regId);
+      regPacked.push([w0, w1, w2]);
+    }
+    cellReg[c] = regId;
+  }
+
+  const topo = buildVoronoiTopology(state);
+  const relGraph = extractSmoothedRegionGraph(
+    state,
+    topo,
+    (c) => cellReg[c]!,
+    deriveSeed(meta.worldSeed, 'tiles:religions'),
+  );
+
+  const features: GeoJSON.Feature[] = [];
+  const sortedRegs = Array.from(relGraph.polygonsByRegion.keys()).sort((a, b) => a - b);
+  for (const reg of sortedRegs) {
+    const [w0, w1, w2] = regPacked[reg] ?? [0, 0, 0];
+    for (const polyRings of relGraph.polygonsByRegion.get(reg)!) {
+      features.push({
+        type: 'Feature',
+        id: features.length + 1,
+        properties: { category: w0, scalarA: w1, scalarB: w2 },
+        geometry: { type: 'Polygon', coordinates: polyRings },
+      });
+    }
+  }
+
+  return { type: 'FeatureCollection', features };
+}

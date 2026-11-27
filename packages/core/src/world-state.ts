@@ -21,6 +21,7 @@ export const PIN_CLIMATE = 1 << 1;
 export const PIN_BIOME = 1 << 2;
 export const PIN_POLITY = 1 << 3;
 export const PIN_CULTURE = 1 << 4;
+export const PIN_RELIGION = 1 << 5;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -343,6 +344,13 @@ export interface WorldCells {
   polityId: Uint16Array;
   provinceId: Uint16Array;
   cultureId: Uint16Array;
+  religionId: Uint16Array;
+  /** CSR offsets (length `cellCount + 1`) into `religionShareIds` / `religionShareWeights`. */
+  religionShareOffsets: Uint32Array;
+  /** Unbounded per-cell religion IDs, ordered descending by share within each cell's CSR range. */
+  religionShareIds: Uint16Array;
+  /** Quantized shares (`0..255`) corresponding to `religionShareIds`. */
+  religionShareWeights: Uint8Array;
   pinnedMask: Uint8Array;
 }
 
@@ -525,6 +533,10 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     polityId: new Uint16Array(cellCount),
     provinceId: new Uint16Array(cellCount),
     cultureId: new Uint16Array(cellCount),
+    religionId: new Uint16Array(cellCount),
+    religionShareOffsets: new Uint32Array(cellCount + 1),
+    religionShareIds: new Uint16Array(0),
+    religionShareWeights: new Uint8Array(0),
     pinnedMask: new Uint8Array(cellCount),
   };
 }

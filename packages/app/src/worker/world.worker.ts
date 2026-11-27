@@ -14,11 +14,13 @@ import {
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
+  buildReligionGeoJsonSource,
   exportTerrainCacheSnapshot,
   invalidateWorldTerrainCache,
   SpatialQueryEngine,
   TilePipeline,
   type CompiledTilePayload,
+  type PolygonGpuBuffers,
 } from '@fantasy-maps/tiles';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
 import {
@@ -143,6 +145,10 @@ let poolDisabled = false;
 let poolHydrationTimers: Array<ReturnType<typeof setTimeout>> = [];
 let poolHydrationStartedGen = -1;
 let activeWorldComplete = false;
+let religionsOverlayActive = false;
+let religionsOverlayEnabledGen = -1;
+let cachedReligionsSource: GeoJSON.FeatureCollection | null = null;
+let pendingReligionPatchTimer: ReturnType<typeof setTimeout> | null = null;
 let nextTileJobId = 1;
 const pendingTileQueue: PendingTileJob[] = [];
 const cancelledKeysByEpoch = new Map<number, Set<string>>();
@@ -161,6 +167,24 @@ function isJobCancelled(epoch: number, coordKey: string): boolean {
 function clearPoolHydrationTimers(): void {
   for (const t of poolHydrationTimers) clearTimeout(t);
   poolHydrationTimers = [];
+}
+
+function clearReligionPatchTimer(): void {
+  if (pendingReligionPatchTimer !== null) {
+    clearTimeout(pendingReligionPatchTimer);
+    pendingReligionPatchTimer = null;
+  }
+}
+
+function withoutReligionsPolygon(
+  polygons: Record<string, PolygonGpuBuffers>,
+): Record<string, PolygonGpuBuffers> {
+  if (!('religions' in polygons)) return polygons;
+  const copy: Record<string, PolygonGpuBuffers> = {};
+  for (const [k, v] of Object.entries(polygons)) {
+    if (k !== 'religions') copy[k] = v;
+  }
+  return copy;
 }
 
 function releaseSlotCityClaims(slot: PoolSlot): void {
@@ -198,7 +222,16 @@ function deliverTilePayload(
 ): void {
   if (epoch < minActiveEpoch) return;
   if (!fromCache && persistScopeKey) {
-    tileCacheDb.queueTileSave(persistScopeKey, payload);
+    const basePayload: CompiledTilePayload =
+      'religions' in payload.polygons
+        ? { ...payload, polygons: withoutReligionsPolygon(payload.polygons) }
+        : payload;
+    tileCacheDb.queueTileSave(persistScopeKey, basePayload);
+  }
+  // Ensure every delivered tile (IDB cache hit, in-flight pool worker, or inline compile)
+  // carries the lazy religions polygon layer whenever the overlay is active for this world.
+  if (religionsOverlayEnabledGen === worldGeneration && tilePipeline && !payload.polygons.religions) {
+    payload.polygons.religions = tilePipeline.compileReligionsTile(payload.coord).buffer;
   }
   const transferables = collectTileTransferables(payload);
   const response: WorkerResponse = {
@@ -230,6 +263,14 @@ function createPoolSlot(): PoolSlot | null {
         if (msg.worldGen === worldGeneration) {
           slot.worldGen = msg.worldGen;
           slot.ready = true;
+          if (religionsOverlayEnabledGen === worldGeneration && cachedReligionsSource) {
+            const setRel: TileWorkerRequest = {
+              type: 'setReligionsSource',
+              worldGen: msg.worldGen,
+              source: cachedReligionsSource,
+            };
+            slot.worker.postMessage(setRel);
+          }
           // Seed worker with any cities already synthesized for this world
           for (const [sid, geom] of cityGeometryCache.entries()) {
             const put: TileWorkerRequest = {
@@ -335,6 +376,7 @@ function ensurePoolHydratedForCurrentWorld(): void {
     glyphAtlas: pipeline.glyphAtlas,
     precomputedSources: pipeline.geoJsonSources,
     terrainSnapshot,
+    religionsSource: religionsOverlayEnabledGen === targetGen ? cachedReligionsSource : null,
   };
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
@@ -598,6 +640,7 @@ function postGenerated(
       polities: state.polities,
       polityGeo: computePolityGeoSummaries(state),
       cultures: state.cultures,
+      religions: state.religions,
       settlements: state.settlements,
       riverCount: state.rivers.length,
       routeCount: state.routes.length,
@@ -613,6 +656,9 @@ function postGenerated(
  */
 function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
   worldGeneration++;
+  clearReligionPatchTimer();
+  cachedReligionsSource = null;
+  religionsOverlayEnabledGen = -1;
   pendingTileQueue.length = 0;
   synthesizingCityIds.clear();
   clearPoolHydrationTimers();
@@ -671,8 +717,16 @@ function installActiveWorldPipeline(
   pipeline: TilePipeline,
   recipeKey: string | undefined,
   complete: boolean,
+  preserveReligionsSource = false,
 ): void {
   worldGeneration++;
+  clearReligionPatchTimer();
+  if (preserveReligionsSource && religionsOverlayActive && cachedReligionsSource) {
+    religionsOverlayEnabledGen = worldGeneration;
+  } else {
+    cachedReligionsSource = null;
+    religionsOverlayEnabledGen = -1;
+  }
   editRevision = 0;
   pendingTileQueue.length = 0;
   synthesizingCityIds.clear();
@@ -726,10 +780,15 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   transportJobId = -1;
   postProgress(requestId, 'transport-networks', 'end', planningMs);
   const reusableAtlas = tilePipeline?.glyphAtlas;
+  const preservedReligions = religionsOverlayActive ? cachedReligionsSource : null;
   cityGeometryCache.clear();
-  const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
+  const nextPipeline = timed(requestId, 'tile-pipeline', () =>
+    new TilePipeline(state, reusableAtlas, resolveSettlementGeometry, {
+      religionsSource: preservedReligions,
+    }),
+  );
   spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
-  installActiveWorldPipeline(state, nextPipeline, transportCacheKey, true);
+  installActiveWorldPipeline(state, nextPipeline, transportCacheKey, true, Boolean(preservedReligions));
   postGenerated(requestId, 'generate', state, nextPipeline, true);
   keepWorld(requestId, transportCacheKey, state);
 }
@@ -1005,6 +1064,54 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
     if (msg.type === 'requestTile') {
       handleTileRequest(msg);
+      return;
+    }
+
+    if (msg.type === 'enableReligionsOverlay') {
+      if (!tilePipeline || !currentState || msg.epoch < minActiveEpoch) return;
+      religionsOverlayActive = true;
+      const gen = worldGeneration;
+      if (religionsOverlayEnabledGen !== gen || !cachedReligionsSource) {
+        cachedReligionsSource = buildReligionGeoJsonSource(currentState);
+        tilePipeline.setReligionsSource(cachedReligionsSource);
+        religionsOverlayEnabledGen = gen;
+        for (const slot of poolSlots) {
+          if (slot.ready && slot.worldGen === gen) {
+            const setRel: TileWorkerRequest = {
+              type: 'setReligionsSource',
+              worldGen: gen,
+              source: cachedReligionsSource,
+            };
+            slot.worker.postMessage(setRel);
+          }
+        }
+      }
+      clearReligionPatchTimer();
+      const coords = msg.coords;
+      const BATCH_SIZE = 16;
+      const emitBatch = (startIdx: number): void => {
+        if (gen !== worldGeneration || !tilePipeline || msg.epoch < minActiveEpoch) return;
+        const end = Math.min(coords.length, startIdx + BATCH_SIZE);
+        for (let i = startIdx; i < end; i++) {
+          const coord = coords[i]!;
+          const { buffer, transferables } = tilePipeline.compileReligionsTile(coord);
+          const patch: WorkerResponse = {
+            type: 'tilePolygonPatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'religions',
+            buffer,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(patch, transferables);
+        }
+        if (end < coords.length) {
+          pendingReligionPatchTimer = setTimeout(() => {
+            pendingReligionPatchTimer = null;
+            emitBatch(end);
+          }, 0);
+        }
+      };
+      if (coords.length > 0) emitBatch(0);
       return;
     }
 

@@ -40,6 +40,7 @@ export * from './naming.js';
 export * from './architectural-styles.js';
 export * from './cultures.js';
 export * from './polities.js';
+export * from './religions.js';
 export * from './rail.js';
 export * from './routes.js';
 export * from './settlement-ontology.js';

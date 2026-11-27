@@ -5,6 +5,7 @@
     type AdministrativeTier,
     type ArchitecturalStyle,
     type Institution,
+    type Religion,
     type Route,
     type Settlement,
   } from '@fantasy-maps/core';
@@ -125,16 +126,50 @@
     if (bodyEl) bodyEl.scrollTop = 0;
   });
 
-  /** What the map knows of the realm inspected: how many settlements, how many people, its capital. */
+  /** What the map knows of the realm inspected: how many settlements, how many people, its capital, its state religion. */
   const realm = $derived.by(() => {
     if (feature?.kind !== 'realm' || !store.summary) return null;
     const towns = store.summary.settlements.filter((t) => t.polityId === feature.polityId);
+    const polity = store.summary.polities.find((p) => p.id === feature.polityId) ?? null;
+    const stateReligion =
+      polity?.stateReligionId != null
+        ? (store.summary.religions ?? []).find((r) => r.id === polity.stateReligionId) ?? null
+        : null;
     return {
       settlements: towns.length,
       population: towns.reduce((sum, t) => sum + t.population, 0),
       capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
+      stateReligion,
     };
   });
+
+  function sortedSettlementFaiths(s: Settlement): Array<{ religion: Religion; share: number }> {
+    const list = store.summary?.religions ?? [];
+    if (list.length === 0) return [];
+    const byId = new Map(list.map((r) => [r.id, r]));
+    return Object.entries(s.religionShares)
+      .map(([k, share]) => ({ religion: byId.get(Number(k)), share }))
+      .filter((x): x is { religion: Religion; share: number } => Boolean(x.religion && x.share > 0))
+      .sort((a, b) => b.share - a.share || a.religion.id - b.religion.id);
+  }
+
+  function holyStatusFor(s: Settlement): { role: string; religion: Religion } | null {
+    const list = store.summary?.religions ?? [];
+    for (const r of list) {
+      if (r.centerSettlementId === s.id) {
+        return {
+          role: r.form === 'patron' ? "Patron's Seat" : r.form === 'mystery' ? 'Covenant Seat' : 'Holy Hearth',
+          religion: r,
+        };
+      }
+    }
+    for (const r of list) {
+      if (r.holySiteSettlementIds?.includes(s.id)) {
+        return { role: 'Holy See', religion: r };
+      }
+    }
+    return null;
+  }
 
   const FEATURED_INSTITUTION_KINDS = new Set<string>([
     'palace',
@@ -279,6 +314,15 @@
           <span>{realm.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
         </abbr>
       </div>
+      <div class="realm-faith-row" data-testid="inspector-realm-religion">
+        {#if realm.stateReligion}
+          <span class="faith-dot" style:background-color={realm.stateReligion.colorHex} aria-hidden="true"></span>
+          <span class="faith-name">{realm.stateReligion.name}</span>
+          <span class="faith-meta">{formatSlugLabel(realm.stateReligion.form)}</span>
+        {:else}
+          <span class="faith-meta">Secular / Pluralist</span>
+        {/if}
+      </div>
     {/if}
     {#if hit.settlement && (subject.ward || subject.landUse)}
       {@const townId = hit.settlement.id}
@@ -313,6 +357,8 @@
       {@const trade = townTrade(s.economy.surplusDeficit)}
       {@const character = townCharacter(s.economy.sectors, resolveSettlementScaleBand(s.population, s.administrativeTier))}
       {@const maxShare = Math.max(0.01, ...STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
+      {@const faiths = sortedSettlementFaiths(s)}
+      {@const holyStatus = holyStatusFor(s)}
       <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
         {#if subject.kind !== 'settlement'}
           <div class="settlement-header">
@@ -376,6 +422,46 @@
             </dl>
           {/if}
         </section>
+
+        {#if faiths.length > 0}
+          <section class="faith-block" data-testid="inspector-religions" aria-label="Faiths">
+            {#if holyStatus}
+              {@const supreme = holyStatus.religion.deities[0]}
+              <div class="holy-callout" data-testid="inspector-holy-site">
+                <span class="material-symbols-outlined holy-icon" aria-hidden="true">account_balance</span>
+                <div class="holy-copy">
+                  <span class="holy-role">{holyStatus.role} · {holyStatus.religion.name}</span>
+                  {#if supreme}
+                    <span class="holy-figure">{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</span>
+                  {/if}
+                  {#if holyStatus.religion.tenets.length > 0}
+                    <span class="holy-tenets">{holyStatus.religion.tenets.join(' · ')}</span>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+            <div class="faith-bar" aria-hidden="true">
+              {#each faiths as entry (entry.religion.id)}
+                <span
+                  class="faith-bar-seg"
+                  style:flex-grow={entry.share}
+                  style:background-color={entry.religion.colorHex}
+                  title="{entry.religion.name} ({Math.round(entry.share * 100)}%)"
+                ></span>
+              {/each}
+            </div>
+            <ul class="faith-list">
+              {#each faiths as entry (entry.religion.id)}
+                <li class="faith-row">
+                  <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
+                  <span class="faith-name">{entry.religion.name}</span>
+                  <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
+                  <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
 
         <div class="form-line" data-testid="settlement-physical-form">
           {formatPhysicalForm(s)}
@@ -449,6 +535,39 @@
         <span class="unclaimed-label">Unclaimed Frontier</span>
       {/if}
     </div>
+    {#if !hit.settlement && hit.religions.length > 0}
+      {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
+      {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
+      <div class="ground-faith-block tabular" data-testid="inspector-ground-religion">
+        <div class="faith-bar compact" aria-hidden="true">
+          {#each hit.religions as entry (entry.religion.id)}
+            <span
+              class="faith-bar-seg"
+              style:flex-grow={entry.share}
+              style:background-color={entry.religion.colorHex}
+              title="{entry.religion.name} ({Math.round(entry.share * 100)}%)"
+            ></span>
+          {/each}
+          {#if groundFaithRemainder >= 0.02}
+            <span
+              class="faith-bar-seg faith-bar-other"
+              style:flex-grow={groundFaithRemainder}
+              title="Other minor faiths ({Math.round(groundFaithRemainder * 100)}%)"
+            ></span>
+          {/if}
+        </div>
+        <ul class="faith-list">
+          {#each hit.religions as entry (entry.religion.id)}
+            <li class="faith-row">
+              <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
+              <span class="faith-name">{entry.religion.name}</span>
+              <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
+              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
 
     <div class="telemetry-row tabular">
       <abbr
@@ -993,6 +1112,143 @@
   }
   .ws-destitute {
     background: #594b47;
+  }
+
+  .realm-faith-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+    font-size: 0.75rem;
+    min-width: 0;
+  }
+
+  .ground-faith-block {
+    display: grid;
+    gap: 0.25rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .faith-block {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.25rem;
+  }
+
+  .faith-bar {
+    width: 100%;
+    height: 0.5rem;
+    display: flex;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--panel-elevated);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .faith-bar.compact {
+    height: 0.25rem;
+  }
+
+  .faith-bar-seg {
+    flex-basis: 0;
+    min-width: 0;
+  }
+
+  .faith-bar-seg + .faith-bar-seg {
+    box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.35);
+  }
+
+  .faith-bar-other {
+    background: var(--border-subtle);
+  }
+
+  .holy-callout {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.25rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .holy-icon {
+    color: var(--accent-brass);
+    flex-shrink: 0;
+  }
+
+  .holy-copy {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .holy-role {
+    color: var(--accent-brass);
+    font-weight: 500;
+  }
+
+  .holy-figure {
+    color: var(--text-primary);
+  }
+
+  .holy-tenets {
+    color: var(--text-secondary);
+  }
+
+  .faith-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .faith-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .faith-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    flex-shrink: 0;
+  }
+
+  .faith-swatch {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    flex-shrink: 0;
+  }
+
+  .faith-name {
+    color: var(--text-primary);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .faith-meta {
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .faith-share {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    flex-shrink: 0;
   }
 
   .item-chip.with-sign {
