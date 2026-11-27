@@ -381,16 +381,13 @@
         {/if}
       </div>
       <div class="realm-faith-row" data-testid="inspector-realm-religion">
-        <span class="material-symbols-outlined realm-row-icon" title="Official religions" aria-hidden="true">self_improvement</span>
+        <span class="material-symbols-outlined realm-row-icon" title="Official religions" aria-hidden="true">flare</span>
         {#if realm.officialReligions.length > 0}
           <span class="realm-inline-list">
             {#each realm.officialReligions as rel, idx (rel.id)}
               <span class="realm-inline-item">
                 <span class="faith-dot" style:background-color={rel.colorHex} aria-hidden="true"></span>
                 <span class="faith-name">{rel.name}</span>
-                {#if realm.officialReligions.length === 1}
-                  <span class="faith-meta">{formatSlugLabel(rel.form)}</span>
-                {/if}
               </span>
               {#if idx < realm.officialReligions.length - 1}
                 <span class="context-sep" aria-hidden="true">·</span>
@@ -506,7 +503,7 @@
         {#if faiths.length > 0}
           <section class="faith-block" data-testid="inspector-religions" aria-labelledby="inspector-religions-heading">
             <h3 class="block-heading" id="inspector-religions-heading">
-              <span class="material-symbols-outlined" aria-hidden="true">self_improvement</span>
+              <span class="material-symbols-outlined" aria-hidden="true">flare</span>
               <span>Religions</span>
             </h3>
             {#if holyStatus}
@@ -543,7 +540,6 @@
                 <li class="faith-row">
                   <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
                   <span class="faith-name">{entry.religion.name}</span>
-                  <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
                   <span class="faith-share">{Math.round(entry.share * 100)}%</span>
                 </li>
               {/each}
@@ -660,7 +656,7 @@
       {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
       <div class="ground-faith-block tabular" data-testid="inspector-ground-religion">
         <div class="block-heading">
-          <span class="material-symbols-outlined" aria-hidden="true">self_improvement</span>
+          <span class="material-symbols-outlined" aria-hidden="true">flare</span>
           <span>Religions</span>
         </div>
         <div class="faith-bar compact" aria-hidden="true">
@@ -685,7 +681,6 @@
             <li class="faith-row">
               <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
               <span class="faith-name">{entry.religion.name}</span>
-              <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
               <span class="faith-share">{Math.round(entry.share * 100)}%</span>
             </li>
           {/each}

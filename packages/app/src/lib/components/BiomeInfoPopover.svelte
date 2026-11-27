@@ -117,7 +117,9 @@
                     <MapKeySample sample={entry.sample} />
                     <span class="biome-name">{entry.label}</span>
                   </dt>
-                  <dd class="biome-desc">{entry.description}</dd>
+                  {#if entry.description}
+                    <dd class="biome-desc">{entry.description}</dd>
+                  {/if}
                 </div>
               {/each}
             </dl>

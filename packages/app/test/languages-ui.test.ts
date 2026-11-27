@@ -68,7 +68,7 @@ describe('Languages overlay, Map Key, and Inspector helpers', () => {
     }
   });
 
-  it('includes a Languages section with multilingual hatch key and in-world descriptions (no Earth sound preset names)', () => {
+  it('includes a Languages section with in-world dialect metadata and no borderland or Earth preset blurbs', () => {
     const withoutLanguages = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH, []);
     expect(withoutLanguages.some((s) => s.id === 'languages')).toBe(false);
 
@@ -80,10 +80,10 @@ describe('Languages overlay, Map Key, and Inspector helpers', () => {
     );
     const section = withLanguages.find((s) => s.id === 'languages');
     expect(section).toBeDefined();
-    expect(section!.entries.some((e) => e.sample.kind === 'swatch-hatch')).toBe(true);
+    expect(section!.entries.some((e) => e.id === 'language-mixed')).toBe(false);
     const tirilmic = section!.entries.find((e) => e.label === 'Tirilmic');
     const westTirilmic = section!.entries.find((e) => e.label === 'West Tirilmic');
-    expect(tirilmic?.description).toBe('Spoken language · Dialects: West Tirilmic.');
+    expect(tirilmic?.description).toBe('Dialects: West Tirilmic.');
     expect(westTirilmic?.description).toBe('Dialect of Tirilmic.');
     // Never leak Earth-coded sound presets into the Map Key
     expect(section!.entries.every((e) => !e.description.includes('Romance'))).toBe(true);

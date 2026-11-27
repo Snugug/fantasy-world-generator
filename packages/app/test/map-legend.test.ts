@@ -86,7 +86,7 @@ describe('the map key', () => {
     }
   });
 
-  it('adds a Languages section with a multilingual hatch sample when living languages are supplied', () => {
+  it('adds a Languages section listing living languages when supplied', () => {
     const sections = mapLegend(CLEAN_ATLAS_STYLE, tech({}), [], [
       {
         id: 1,
@@ -109,7 +109,7 @@ describe('the map key', () => {
     ]);
     const langSection = sections.find((s) => s.id === 'languages');
     expect(langSection).toBeDefined();
-    expect(langSection!.entries[0]!.id).toBe('language-mixed');
-    expect(langSection!.entries[0]!.sample.kind).toBe('swatch-hatch');
+    expect(langSection!.entries.map((e) => e.label)).toEqual(['Tirilmic', 'Karic']);
+    expect(langSection!.entries.every((e) => e.description === '')).toBe(true);
   });
 });

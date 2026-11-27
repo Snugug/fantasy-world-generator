@@ -56,14 +56,14 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
     expect(getVisibleOverlays(DEFAULT_TRANSPORT_TECH).some((o) => o.id === 'religions')).toBe(true);
   });
 
-  it('includes a Religions section with multi-faith hatch key and world faiths when religions are provided', () => {
+  it('includes a Religions section listing world faiths when religions are provided', () => {
     const withoutReligions = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH);
     expect(withoutReligions.some((s) => s.id === 'religions')).toBe(false);
 
     const withReligions = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH, sampleReligions);
     const section = withReligions.find((s) => s.id === 'religions');
     expect(section).toBeDefined();
-    expect(section!.entries.some((e) => e.sample.kind === 'swatch-hatch')).toBe(true);
+    expect(section!.entries.some((e) => e.id === 'religion-mixed')).toBe(false);
     expect(section!.entries.some((e) => e.label === 'Faith of Sol')).toBe(true);
     expect(section!.entries.some((e) => e.label === 'Court of Vael')).toBe(true);
   });

@@ -198,74 +198,40 @@ export function mapLegend(
   );
 
   if (religions.length > 0) {
-    const firstColor = religions[0]!.colorHex;
-    const secondColor = religions[1]?.colorHex ?? '#3e7db0';
-    const thirdColor = religions[2]?.colorHex;
     sections.push({
       id: 'religions',
       title: 'Religions',
-      entries: [
-        {
-          id: 'religion-mixed',
-          label: 'Multi-faith borderland',
-          description:
-            'Diagonal stripes show overlapping faiths (10% or more each), sized in proportion to their share.',
-          sample: {
-            kind: 'swatch-hatch',
-            color: firstColor,
-            accent: secondColor,
-            ...(thirdColor ? { tertiary: thirdColor } : {}),
-          },
-        },
-        ...religions.map((r) => ({
-          id: `religion-${r.id}`,
-          label: r.name,
-          description: `${formatSlugLabel(r.form)}${r.originKind !== 'original' ? ` (${formatSlugLabel(r.originKind)})` : ''} · ${r.tenets.slice(0, 2).join(', ')}.`,
-          sample: { kind: 'swatch' as const, color: r.colorHex },
-        })),
-      ],
+      entries: religions.map((r) => ({
+        id: `religion-${r.id}`,
+        label: r.name,
+        description: `${formatSlugLabel(r.form)}${r.originKind !== 'original' ? ` (${formatSlugLabel(r.originKind)})` : ''} · ${r.tenets.slice(0, 2).join(', ')}.`,
+        sample: { kind: 'swatch' as const, color: r.colorHex },
+      })),
     });
   }
 
   const livingLanguages = languages.filter((l) => l.status === 'living');
   if (livingLanguages.length > 0) {
-    const firstColor = livingLanguages[0]!.colorHex;
-    const secondColor = livingLanguages[1]?.colorHex ?? '#c96846';
-    const thirdColor = livingLanguages[2]?.colorHex;
     sections.push({
       id: 'languages',
       title: 'Languages',
-      entries: [
-        {
-          id: 'language-mixed',
-          label: 'Multilingual borderland',
-          description:
-            'Diagonal stripes show overlapping spoken languages (10% or more each), sized in proportion to their share.',
-          sample: {
-            kind: 'swatch-hatch',
-            color: firstColor,
-            accent: secondColor,
-            ...(thirdColor ? { tertiary: thirdColor } : {}),
-          },
-        },
-        ...livingLanguages.map((l) => {
-          const meta = formatLanguageMeta(l, languages);
-          const childDialects = livingLanguages
-            .filter((d) => d.kind === 'dialect' && d.parentLanguageId === l.id)
-            .map((d) => d.name);
-          const description = meta
-            ? `${meta}.`
-            : childDialects.length > 0
-              ? `Spoken language · Dialects: ${childDialects.join(', ')}.`
-              : 'Spoken language.';
-          return {
-            id: `language-${l.id}`,
-            label: l.name,
-            description,
-            sample: { kind: 'swatch' as const, color: l.colorHex },
-          };
-        }),
-      ],
+      entries: livingLanguages.map((l) => {
+        const meta = formatLanguageMeta(l, languages);
+        const childDialects = livingLanguages
+          .filter((d) => d.kind === 'dialect' && d.parentLanguageId === l.id)
+          .map((d) => d.name);
+        const description = meta
+          ? `${meta}.`
+          : childDialects.length > 0
+            ? `Dialects: ${childDialects.join(', ')}.`
+            : '';
+        return {
+          id: `language-${l.id}`,
+          label: l.name,
+          description,
+          sample: { kind: 'swatch' as const, color: l.colorHex },
+        };
+      }),
     });
   }
 
