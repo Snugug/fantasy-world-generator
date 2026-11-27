@@ -1,6 +1,6 @@
 # Persisted state
 
-Small, per-feature UI state (settings, panel layout, last-used params) survives reloads via IndexedDB. Slices are hydrated before the app mounts and flushed on `pagehide` / tab hidden. If storage is unavailable, the app warns once and uses defaults.
+Small, per-feature UI state (settings, panel layout, last-used params) survives reloads via IndexedDB. Slices are hydrated before the app mounts and flushed on `pagehide` / tab hidden. If storage is unavailable (blocked, missing, or failing to open or read), hydrate fails and the boot prompt says the saved session could not be opened; nothing is written until the user chooses to start a new world.
 
 ## Add a slice (one file)
 

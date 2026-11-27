@@ -389,6 +389,8 @@ test('a typed but uncommitted seed is not saved', async ({ page }) => {
   await expect(seed).toHaveValue('4242');
 });
 
+// Storage that is blocked or refuses to open never shows or writes defaults without telling the
+// user (spec §6.1): the studio asks, and starting a new world is the user's choice.
 const IDB_FAILURES: { name: string; init: () => void }[] = [
   {
     name: 'reading indexedDB throws',
@@ -402,50 +404,34 @@ const IDB_FAILURES: { name: string; init: () => void }[] = [
       });
     },
   },
+  {
+    name: 'indexedDB.open throws',
+    init: () => {
+      IDBFactory.prototype.open = () => {
+        throw new DOMException('IndexedDB blocked', 'SecurityError');
+      };
+    },
+  },
 ];
 
 for (const failure of IDB_FAILURES) {
-  test(`loads with defaults when ${failure.name}`, async ({ page }) => {
+  test(`asks before starting a new world when ${failure.name}`, async ({ page }) => {
     test.setTimeout(180_000);
     const pageErrors: string[] = [];
-    const persistenceWarnings: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
-    page.on('console', (msg) => {
-      if (msg.type() === 'warning' && msg.text().includes('[persistence]')) {
-        persistenceWarnings.push(msg.text());
-      }
-    });
-
     await page.addInitScript(failure.init);
     await page.goto('/');
 
-    const summary = page.getByTestId('world-summary');
-    await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: READY_TIMEOUT });
-    await expect(summary).toHaveAttribute('data-template', 'continents');
-    await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
+    await expect(page.getByRole('alert')).toContainText(
+      'Your saved session could not be opened: IndexedDB blocked',
+    );
+    await expect(page.getByTestId('world-summary')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Start a new world' }).click();
+    await waitForWorld(page);
+    await expect(page.getByTestId('world-summary')).toHaveAttribute('data-template', 'continents');
     expect(pageErrors).toEqual([]);
-    // The persistence layer reached its memory fallback and said so exactly once.
-    expect(persistenceWarnings).toHaveLength(1);
   });
 }
-
-// A storage that refuses to open never shows or writes defaults without telling the user (spec §4):
-// the studio asks, and starting a new world is the user's choice.
-test('asks before starting a new world when indexedDB.open throws', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.addInitScript(() => {
-    IDBFactory.prototype.open = () => {
-      throw new DOMException('IndexedDB blocked', 'SecurityError');
-    };
-  });
-  await page.goto('/');
-
-  await expect(page.getByRole('alert')).toContainText('Your saved session could not be opened');
-  await expect(page.getByTestId('world-summary')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Start a new world' }).click();
-  await waitForWorld(page);
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-template', 'continents');
-});
 
 // World saves (design 2026-11-27): named worlds in OPFS, the Atlas footer, and New world.
 

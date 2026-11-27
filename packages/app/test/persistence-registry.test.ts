@@ -23,7 +23,7 @@ afterEach(() => {
 
 // Session persistence design, section 5.1 and the anti-goals: saved state survives a reload;
 // writes are debounced; old records are migrated or dropped; storage that is missing, slow,
-// blocked or corrupt never breaks the app, it only falls back to defaults.
+// blocked or corrupt never breaks the app, and never silently replaces the session with defaults.
 describe('SliceRegistry', () => {
   it('a slice holds its defaults until stored data is loaded', () => {
     const slice = new SliceRegistry(new MemoryBackend()).define(def);
@@ -361,32 +361,35 @@ describe('createDefaultBackend', () => {
     delete (globalThis as { indexedDB?: unknown }).indexedDB;
   });
 
-  it('where the browser blocks IndexedDB the app keeps state in memory and warns once', async () => {
-    // Storage-blocked and sandboxed contexts throw a SecurityError from the getter.
+  // Spec section 6.1: a blocked or missing IndexedDB is a storage failure. It never silently
+  // falls back to defaults: hydrate fails, so the boot prompt asks before anything is written.
+  it('a throwing indexedDB getter is a failed hydrate, and nothing is written', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Storage-blocked and sandboxed contexts throw a SecurityError from the getter.
     Object.defineProperty(globalThis, 'indexedDB', {
       get() {
-        throw new Error('SecurityError');
+        throw new DOMException('IndexedDB blocked', 'SecurityError');
       },
       configurable: true,
     });
     const backend = createDefaultBackend();
-    expect(backend).toBeInstanceOf(MemoryBackend);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('[persistence]');
-
     const reg = new SliceRegistry(backend);
     const slice = reg.define(def);
-    await reg.hydrate();
-    slice.set({ n: 2 });
-    await slice.flush();
-    expect(slice.value).toEqual({ n: 2 });
+    const outcome = await reg.hydrate();
+    expect(outcome.ok).toBe(false);
+    expect(String((outcome as { error: unknown }).error)).toContain('IndexedDB blocked');
+    expect(reg.writable).toBe(false);
+    expect(slice.value).toEqual({ n: 0 });
+    await expect(backend.write('prefs', { version: 1, savedAt: 0, value: 1 })).rejects.toThrow();
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('where IndexedDB does not exist the app keeps state in memory without a warning', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(createDefaultBackend()).toBeInstanceOf(MemoryBackend);
-    expect(warn).not.toHaveBeenCalled();
+  it('a missing indexedDB is a failed hydrate too', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reg = new SliceRegistry(createDefaultBackend());
+    reg.define(def);
+    const outcome = await reg.hydrate();
+    expect(outcome.ok).toBe(false);
+    expect(String((outcome as { error: unknown }).error)).toContain('not available');
   });
 });

@@ -1,4 +1,4 @@
-import { MemoryBackend, type PersistenceBackend, type StoredRecord } from './backend';
+import type { PersistenceBackend, StoredRecord } from './backend';
 
 const DB_NAME = 'fantasy-maps-studio';
 const DB_VERSION = 1;
@@ -83,14 +83,36 @@ export class IdbBackend implements PersistenceBackend {
 }
 
 /**
- * IndexedDB when the context has it, memory otherwise. Storage-blocked and sandboxed
- * contexts throw from the `indexedDB` getter itself; that must not break module load.
+ * A storage that cannot be used at all (no IndexedDB, or a context that blocks it). Every call
+ * rejects with why, so hydrate fails and the boot prompt asks the user (spec section 6.1): a
+ * blocked storage never silently becomes a fresh session of defaults.
+ */
+export class UnavailableBackend implements PersistenceBackend {
+  constructor(readonly reason: unknown) {}
+
+  readAll(): Promise<Map<string, StoredRecord>> {
+    return Promise.reject(this.reason);
+  }
+
+  write(): Promise<void> {
+    return Promise.reject(this.reason);
+  }
+
+  remove(): Promise<void> {
+    return Promise.reject(this.reason);
+  }
+}
+
+/**
+ * IndexedDB when the context has it; otherwise a backend that fails every call. Storage-blocked
+ * and sandboxed contexts throw from the `indexedDB` getter itself; that must not break module
+ * load, and it is a storage failure like an open error.
  */
 export function createDefaultBackend(): PersistenceBackend {
   try {
     if (typeof indexedDB !== 'undefined') return new IdbBackend();
   } catch (err) {
-    console.warn('[persistence] storage unavailable, using defaults for this session', err);
+    return new UnavailableBackend(err);
   }
-  return new MemoryBackend();
+  return new UnavailableBackend(new Error('IndexedDB is not available in this browser'));
 }
