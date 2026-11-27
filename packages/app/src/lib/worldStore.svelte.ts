@@ -52,7 +52,13 @@ import {
   type MapA11yFeature,
 } from './map-a11y/model.js';
 import { generatedAction, incompleteAfter, mustHoldRequest } from './staged-world.js';
-import { crashProgress, retryPlan, routePipelineReply } from './pipeline-replies.js';
+import {
+  crashProgress,
+  nextHeld,
+  retryPlan,
+  routePipelineReply,
+  type HeldRequest,
+} from './pipeline-replies.js';
 import {
   computeOverviewTiles,
   computePrefetchCandidates,
@@ -85,9 +91,11 @@ import {
   uiUnitsSlice,
   viewCameraSlice,
   viewStyleSlice,
+  worldCurrentSaveSlice,
   worldRecipeSlice,
   worldSettingsSlice,
   type AtlasTab,
+  type WorldRecipe,
   type WorldSettings,
 } from './persistence/slices/index.js';
 import { replaySteps } from './persistence/replay.js';
@@ -105,6 +113,50 @@ import {
   recordLayerVisibility,
   worldSettingsOf,
 } from './persistence/studio-session.svelte.js';
+import { reactiveSlice } from './persistence/svelte.svelte.js';
+import { SESSION_CHANNEL_NAME } from './persistence/session-channel.js';
+import {
+  buildSave,
+  parseSave,
+  saveFileName,
+  serializeSave,
+  type WorldSave,
+} from './saves/format.js';
+import { BUILD_GENERATOR_FINGERPRINT, generatorFingerprint } from './saves/generator-version.js';
+import { createSaveStore, type SaveEntry, type SaveStore } from './saves/opfs-store.js';
+import {
+  deferredSaveStore,
+  downloadText,
+  hasUnsavedChanges,
+  settingsForLoad,
+} from './saves/studio-saves.js';
+
+/** Shown when a loaded save was made by a different generator than the one running. */
+export const VERSION_NOTICE =
+  'Saved with a different version of the generator; this world may differ from when it was saved.';
+
+const TOO_LONG_TO_SAVE = 'Edit history too long to save; Regenerate to save this world.';
+
+/**
+ * The studio's save store: OPFS when the browser has it, told of other tabs' changes over the
+ * session channel. Its calls wait for the generator fingerprint, which saves are checked against.
+ */
+function studioSaveStore(): SaveStore {
+  const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  const root = typeof storage?.getDirectory === 'function' ? storage.getDirectory() : null;
+  // A refused OPFS (e.g. a private window) is reported by the call that needs it.
+  root?.catch(() => {});
+  const channel =
+    typeof BroadcastChannel !== 'undefined'
+      ? new BroadcastChannel(SESSION_CHANNEL_NAME)
+      : undefined;
+  return deferredSaveStore(
+    root !== null,
+    generatorFingerprint().then((runningFingerprint) =>
+      createSaveStore({ root, runningFingerprint, channel }),
+    ),
+  );
+}
 
 export interface MapViewReturnEntry {
   lon: number;
@@ -130,8 +182,8 @@ export class WorldStudioStore {
   worldComplete = $derived(this.incompleteRequestId === null);
   /** True while a world is being generated or finished: requests that change the world wait. */
   worldBusy = $derived(this.isGenerating || this.incompleteRequestId !== null);
-  /** A world-changing request made while the world was unfinished; sent when it is finished. */
-  private heldPipelineRequest: { req: PipelineRequestBody; record: boolean } | null = null;
+  /** A world-changing request or load made while the world was unfinished; run when it is finished. */
+  private heldRequest: HeldRequest | null = null;
 
   /** Loading progress of the latest pipeline request; null when nothing is loading. */
   progress = $state.raw<ProgressState | null>(null);
@@ -209,6 +261,32 @@ export class WorldStudioStore {
   needsRegenerate = $derived(
     this.builtSettings !== null && pendingRequestFor(this.builtSettings, worldSettingsOf(this)) !== null,
   );
+
+  /** Named worlds kept in OPFS. Without OPFS `available` is false and every call rejects. */
+  readonly saves: SaveStore = studioSaveStore();
+  /** Every save, newest first; refreshed whenever this or another tab changes them. */
+  saveEntries = $state<SaveEntry[]>([]);
+  /** The name of the save the world shown came from (`world.currentSave`), or null. */
+  currentSaveName = $state<string | null>(null);
+  /** The notice shown after loading a save made by a different generator; null when none. */
+  versionNotice = $state<string | null>(null);
+  /** The running generator's fingerprint, once known. */
+  private runningFingerprint = $state<string | null>(null);
+  /** What the current save holds, kept when it is loaded or written (never re-read per change). */
+  private savedWorld = $state.raw<{ recipe: WorldRecipe; fingerprint: string } | null>(null);
+  private readonly recipeView = reactiveSlice(worldRecipeSlice);
+  /** The world shown differs from its save, or has none. False before a world exists. */
+  unsaved = $derived(
+    this.builtSettings !== null &&
+      hasUnsavedChanges(
+        { recipe: this.recipeView.current, fingerprint: this.runningFingerprint ?? '' },
+        this.savedWorld,
+      ),
+  );
+  /** A recipe too long to record (`null`) cannot be saved exactly. */
+  canSave = $derived(this.recipeView.current !== null && this.saves.available && !this.worldBusy);
+  /** The next world shown is a loaded save: framed afresh, never remapped from the one before. */
+  private frameNextWorldAfresh = false;
 
   inspectableCapitalScreen = $derived.by((): [number, number] | null => {
     if (!this.summary || this.summary.settlements.length === 0) return null;
@@ -295,24 +373,14 @@ export class WorldStudioStore {
     );
     // Start now so generation overlaps mount and WebGL setup; attachCanvas applies the result.
     this.restoreWorld();
+    void this.startSaves();
   }
 
   init(): void {
     if (typeof window === 'undefined') return;
 
     const world = worldSettingsSlice.value;
-    this.worldSeed = world.seed;
-    this.template = world.template;
-    this.formatId = world.formatId;
-    this.orientation = world.orientation;
-    this.rotationQuarterTurns = world.rotationQuarterTurns;
-    this.mapWidthKm = world.mapWidthKm;
-    this.climateBand = world.climateBand;
-    this.temperatureOffsetC = world.temperatureOffsetC;
-    this.targetCellCount = world.targetCellCount;
-    this.polityCount = world.polityCount;
-    this.settlementCount = world.settlementCount;
-    this.transportTech = { ...world.transportTech };
+    this.applySettings(world);
 
     const units = uiUnitsSlice.value;
     this.distanceUnit = units.distanceUnit;
@@ -337,6 +405,22 @@ export class WorldStudioStore {
       this.cursorLat = camera.lat;
       this.zoom = camera.zoom;
     }
+  }
+
+  /** Sets every studio setting from `world` (the fields `world.settings` mirrors). */
+  private applySettings(world: WorldSettings): void {
+    this.worldSeed = world.seed;
+    this.template = world.template;
+    this.formatId = world.formatId;
+    this.orientation = world.orientation;
+    this.rotationQuarterTurns = world.rotationQuarterTurns;
+    this.mapWidthKm = world.mapWidthKm;
+    this.climateBand = world.climateBand;
+    this.temperatureOffsetC = world.temperatureOffsetC;
+    this.targetCellCount = world.targetCellCount;
+    this.polityCount = world.polityCount;
+    this.settlementCount = world.settlementCount;
+    this.transportTech = { ...world.transportTech };
   }
 
   /** Saves the on-screen camera against the world it belongs to. */
@@ -437,6 +521,181 @@ export class WorldStudioStore {
       // The last step's world is the one shown: kept by the worker under the recipe.
       this.post({ ...edit, requestId, ...(i === edits.length - 1 ? { cacheKey: recipeCacheKey(recipe) } : {}) });
     });
+  }
+
+  /** Learns the running fingerprint, lists the saves, and reads what the current save holds. */
+  private async startSaves(): Promise<void> {
+    this.runningFingerprint = await generatorFingerprint();
+    if (!this.saves.available) return;
+    this.saves.onChange(() => void this.refreshSaveEntries());
+    await this.refreshSaveEntries();
+    const current = worldCurrentSaveSlice.value;
+    if (!current) return;
+    try {
+      const { parsed } = await this.saves.read(current.id);
+      // A save loaded or written meanwhile is already remembered.
+      if (parsed.ok && worldCurrentSaveSlice.value?.id === current.id && !this.savedWorld) {
+        this.rememberSave(parsed.save);
+      }
+    } catch {
+      // A deleted save is dropped by refreshSaveEntries; the world stays unsaved.
+    }
+  }
+
+  /** Re-lists the saves. A current save that no longer exists stops being the current save. */
+  private async refreshSaveEntries(): Promise<void> {
+    const pointer = worldCurrentSaveSlice.value;
+    let entries: SaveEntry[];
+    try {
+      entries = await this.saves.list();
+    } catch {
+      return;
+    }
+    this.saveEntries = entries;
+    const now = worldCurrentSaveSlice.value;
+    // Only against the pointer listed for: a save made since may be missing from this list.
+    if (now && now === pointer && !entries.some((e) => e.id === now.id)) {
+      worldCurrentSaveSlice.set(null);
+      this.savedWorld = null;
+      this.currentSaveName = null;
+    }
+  }
+
+  /** Keeps what `save` holds as the current save's, for `unsaved`. */
+  private rememberSave(save: WorldSave): void {
+    this.savedWorld = {
+      recipe: structuredClone(save.recipe),
+      fingerprint: save.generator.fingerprint,
+    };
+    this.currentSaveName = save.name;
+  }
+
+  /** Why the world shown cannot be saved now, or null. */
+  private saveBlocker(): string | null {
+    if (!this.saves.available) return "Saving isn't available in this browser";
+    if (worldRecipeSlice.value === null) return TOO_LONG_TO_SAVE;
+    if (this.worldBusy) return 'Wait for the world to finish before saving it.';
+    return null;
+  }
+
+  /** The save file of the world shown as it is now, camera and style included. */
+  private currentWorldSave(name: string, fingerprint: string): WorldSave {
+    const recipe = worldRecipeSlice.value;
+    if (!recipe) throw new Error(TOO_LONG_TO_SAVE);
+    return buildSave({
+      name,
+      recipe: structuredClone(recipe),
+      fingerprint,
+      view: {
+        camera: { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom },
+        style: structuredClone(viewStyleSlice.value),
+      },
+    });
+  }
+
+  /**
+   * Saves the world shown: over the current save when no name is given and there is one, else
+   * as a new save (named `name`, or after its seed) that becomes the current save.
+   */
+  async saveWorld(name?: string): Promise<void> {
+    const blocker = this.saveBlocker();
+    if (blocker) throw new Error(blocker);
+    const current = worldCurrentSaveSlice.value;
+    if (name !== undefined || !current) {
+      return this.saveWorldAs(name ?? `World ${worldRecipeSlice.value!.base.seed}`);
+    }
+    const save = this.currentWorldSave(this.currentSaveName ?? '', await generatorFingerprint());
+    if (this.currentSaveName === null) {
+      const { parsed } = await this.saves.read(current.id);
+      save.name = parsed.ok ? parsed.save.name : `World ${save.recipe.base.seed}`;
+    }
+    await this.saves.overwrite(current.id, serializeSave(save));
+    if (worldCurrentSaveSlice.value?.id === current.id) this.rememberSave(save);
+  }
+
+  /** Saves the world shown as a new save named `name`, which becomes the current save. */
+  async saveWorldAs(name: string): Promise<void> {
+    const blocker = this.saveBlocker();
+    if (blocker) throw new Error(blocker);
+    const save = this.currentWorldSave(name, await generatorFingerprint());
+    const id = await this.saves.create(serializeSave(save));
+    worldCurrentSaveSlice.set({ id });
+    this.rememberSave(save);
+  }
+
+  /**
+   * Opens a save: its settings, recipe, camera and style become the studio's, and its world is
+   * rebuilt through the restore path. While the world shown is unfinished the load waits (the
+   * latest held request wins). An unreadable save rejects and is shown as the error.
+   */
+  async loadSave(id: string): Promise<void> {
+    let opened: { save: WorldSave; differentGenerator: boolean };
+    try {
+      const { parsed } = await this.saves.read(id);
+      if (!parsed.ok) throw new Error(parsed.message);
+      opened = parsed;
+    } catch (e) {
+      this.errorMessage = e instanceof Error ? e.message : String(e);
+      throw e;
+    }
+    const staged = {
+      activeRequestId: this.activePipelineRequestId,
+      incompleteRequestId: this.incompleteRequestId,
+    };
+    if (mustHoldRequest(staged)) {
+      this.heldRequest = nextHeld(this.heldRequest, { kind: 'load', id });
+      return;
+    }
+    this.openSave(id, opened.save, opened.differentGenerator);
+  }
+
+  private openSave(id: string, save: WorldSave, differentGenerator: boolean): void {
+    const settings = settingsForLoad(save.recipe);
+    // Every setting world.settings holds, so the Atlas shows what was built and nothing waits.
+    this.applySettings(settings);
+    worldRecipeSlice.set(structuredClone(save.recipe));
+    worldCurrentSaveSlice.set({ id });
+    this.rememberSave(save);
+    const style = save.view?.style;
+    if (style) {
+      viewStyleSlice.set(structuredClone(style));
+      const next = loadStyleWithOverrides(style.activeStyleId);
+      if (next) {
+        this.activeStyle = next;
+        this.renderer?.setStyle(applyTransportTechToStyle(next, settings.transportTech));
+      }
+    }
+    // Without a saved camera the world is fitted to the view, as a new world is.
+    this.pendingInitialCamera = save.view?.camera ? { ...save.view.camera } : null;
+    this.frameNextWorldAfresh = true;
+    this.versionNotice = differentGenerator ? VERSION_NOTICE : null;
+    this.restoreWorld();
+  }
+
+  /** Stores an uploaded save file as-is under a new id, then opens it. */
+  async importSaveFile(file: File): Promise<{ ok: true } | { ok: false; message: string }> {
+    try {
+      const text = await file.text();
+      const parsed = parseSave(text, await generatorFingerprint());
+      if (!parsed.ok) return { ok: false, message: parsed.message };
+      const id = await this.saves.create(text);
+      await this.loadSave(id);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** Downloads a stored save's file byte for byte. */
+  async downloadSave(id: string): Promise<void> {
+    const { text, parsed } = await this.saves.read(id);
+    downloadText(text, saveFileName(parsed.ok ? parsed.save.name : ''));
+  }
+
+  /** Downloads the world shown as a save file named `name`, built in memory (no OPFS needed). */
+  downloadCurrentWorld(name: string): void {
+    const fingerprint = this.runningFingerprint ?? BUILD_GENERATOR_FINGERPRINT;
+    downloadText(serializeSave(this.currentWorldSave(name, fingerprint)), saveFileName(name));
   }
 
   syncCameraFromRenderer(): void {
@@ -573,7 +832,7 @@ export class WorldStudioStore {
   ): void {
     if (mustHoldRequest({ activeRequestId: this.activePipelineRequestId, incompleteRequestId: this.incompleteRequestId })) {
       // The latest request wins; it is sent once the world shown is finished.
-      this.heldPipelineRequest = { req, record };
+      this.heldRequest = nextHeld(this.heldRequest, { kind: 'pipeline', req, record });
       return;
     }
     if (record) {
@@ -582,6 +841,7 @@ export class WorldStudioStore {
       );
       this.builtSettings = worldSettingsOf(this);
       this.lastRunWasReplay = false;
+      this.frameNextWorldAfresh = false;
     }
     if (this.worker.crashed) {
       if (!this.worker.restartIfCrashed()) {
@@ -903,9 +1163,10 @@ export class WorldStudioStore {
     }
     this.inspectAt(this.cursorLon, this.cursorLat);
     this.maybeFinishFirstTiles();
-    const held = this.heldPipelineRequest;
-    this.heldPipelineRequest = null;
-    if (held) this.postPipeline(held.req, held.record);
+    const held = this.heldRequest;
+    this.heldRequest = null;
+    if (held?.kind === 'pipeline') this.postPipeline(held.req, held.record);
+    else if (held?.kind === 'load') this.loadSave(held.id).catch(() => {});
   }
 
   private preparePipelineTransition(): void {
@@ -1632,7 +1893,7 @@ export class WorldStudioStore {
     this.isGenerating = false;
     // A world being finished is lost with the worker: the studio is free to build one again.
     this.incompleteRequestId = null;
-    this.heldPipelineRequest = null;
+    this.heldRequest = null;
     this.hitTestInFlight = false;
     this.resetTileQueues();
     this.cityA11yInFlight.clear();
@@ -1686,7 +1947,7 @@ export class WorldStudioStore {
       // Finishing the world shown failed: it stays as shown, and the studio is free again.
       if (route === 'failIncomplete') {
         this.incompleteRequestId = null;
-        this.heldPipelineRequest = null;
+        this.heldRequest = null;
       }
       this.hitTestInFlight = false;
       this.resetTileQueues();
@@ -1753,7 +2014,10 @@ export class WorldStudioStore {
         this.renderer.uploadGlyphAtlas(msg.summary.glyphAtlas);
 
         const isNonDestructiveReframe =
-          (msg.mode === 'rescale' || msg.mode === 'recomputeClimate') && prevBounds !== null;
+          (msg.mode === 'rescale' || msg.mode === 'recomputeClimate') &&
+          prevBounds !== null &&
+          !this.frameNextWorldAfresh;
+        this.frameNextWorldAfresh = false;
 
         if (isNonDestructiveReframe && prevBounds) {
           this.remapCameraAcrossBounds(prevBounds, msg.summary.meta.bounds);

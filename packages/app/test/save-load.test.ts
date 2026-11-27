@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { nextHeld, type HeldRequest } from '../src/lib/pipeline-replies.js';
+import { mustHoldRequest } from '../src/lib/staged-world.js';
+import { generateRequestFor } from '../src/lib/persistence/recipe.js';
+import {
+  worldSettingsSlice,
+  type WorldRecipe,
+  type WorldSettings,
+} from '../src/lib/persistence/slices/index.js';
+import {
+  deferredSaveStore,
+  hasUnsavedChanges,
+  settingsForLoad,
+} from '../src/lib/saves/studio-saves.js';
+import type { SaveStore } from '../src/lib/saves/opfs-store.js';
+
+const base = (): WorldSettings => ({ ...worldSettingsSlice.value, seed: 77 });
+const recipe = (edits: WorldRecipe['edits'] = []): WorldRecipe => ({ base: base(), edits });
+
+describe('unsaved changes', () => {
+  it('hasUnsavedChanges is false only for the same recipe and fingerprint', () => {
+    const saved = { recipe: recipe([{ type: 'rescale', mapWidthKm: 4000 }]), fingerprint: 'abc' };
+    // A structurally equal recipe (a fresh object, as after a reload) is the same world.
+    const same = { recipe: structuredClone(saved.recipe), fingerprint: 'abc' };
+    expect(hasUnsavedChanges(same, saved)).toBe(false);
+    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'abc' }, saved)).toBe(true);
+    const otherSeed = { ...saved.recipe, base: { ...base(), seed: 78 } };
+    expect(hasUnsavedChanges({ recipe: otherSeed, fingerprint: 'abc' }, saved)).toBe(true);
+    // No save yet, or a recipe too long to record: nothing on disk describes the world.
+    expect(hasUnsavedChanges({ recipe: saved.recipe, fingerprint: 'abc' }, null)).toBe(true);
+    expect(hasUnsavedChanges({ recipe: null, fingerprint: 'abc' }, saved)).toBe(true);
+  });
+
+  it('a different fingerprint counts as unsaved', () => {
+    const saved = { recipe: recipe(), fingerprint: 'old' };
+    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'new' }, saved)).toBe(true);
+  });
+});
+
+describe('load settings', () => {
+  it('settingsForLoad applies edits in order', () => {
+    const s = settingsForLoad(
+      recipe([
+        { type: 'rescale', mapWidthKm: 3000 },
+        { type: 'recomputeClimate', climateBand: 'polar', temperatureOffsetC: -4 },
+        { type: 'rescale', mapWidthKm: 5000 },
+        { type: 'rotate', quarterTurnsCw: 1 },
+      ]),
+    );
+    expect(s.seed).toBe(77);
+    expect(s.mapWidthKm).toBe(5000);
+    expect(s.climateBand).toBe('polar');
+    expect(s.temperatureOffsetC).toBe(-4);
+    expect(s.rotationQuarterTurns).toBe((base().rotationQuarterTurns + 1) % 4);
+  });
+});
+
+describe('held requests', () => {
+  it('load while busy is held and runs after the world finishes', () => {
+    // While the shown world is still being finished, world-changing requests wait.
+    expect(mustHoldRequest({ activeRequestId: 3, incompleteRequestId: 3 })).toBe(true);
+    expect(mustHoldRequest({ activeRequestId: 3, incompleteRequestId: null })).toBe(false);
+
+    const req = generateRequestFor(base());
+    const pipeline: HeldRequest = { kind: 'pipeline', req, record: true };
+    const load: HeldRequest = { kind: 'load', id: 'a' };
+    const otherLoad: HeldRequest = { kind: 'load', id: 'b' };
+    // One slot; the latest wins, whichever kind it is.
+    expect(nextHeld(null, load)).toEqual(load);
+    expect(nextHeld(pipeline, load)).toEqual(load);
+    expect(nextHeld(load, pipeline)).toEqual(pipeline);
+    expect(nextHeld(load, otherLoad)).toEqual(otherLoad);
+  });
+});
+
+describe('deferred save store', () => {
+  it('calls wait for the store and change listeners attach once it exists', async () => {
+    let resolve!: (s: SaveStore) => void;
+    const inner = new Promise<SaveStore>((r) => (resolve = r));
+    const listeners = new Set<() => void>();
+    const store = deferredSaveStore(true, inner);
+    expect(store.available).toBe(true);
+
+    let calls = 0;
+    const off = store.onChange(() => calls++);
+    const listed = store.list();
+    resolve({
+      available: true,
+      list: async () => [
+        { id: 'x', name: 'X', savedAt: '2026-11-27T00:00:00.000Z', differentGenerator: false },
+      ],
+      onChange: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    } as unknown as SaveStore);
+    expect((await listed).map((e) => e.id)).toEqual(['x']);
+    listeners.forEach((fn) => fn());
+    expect(calls).toBe(1);
+    off();
+    expect(listeners.size).toBe(0);
+
+    // Unsubscribing before the store exists never attaches the listener.
+    const late = deferredSaveStore(true, inner);
+    late.onChange(() => calls++)();
+    await inner;
+    await Promise.resolve();
+    expect(listeners.size).toBe(0);
+  });
+});
