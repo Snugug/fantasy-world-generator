@@ -113,6 +113,9 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
   if (typeof raw.name !== 'string' || typeof raw.savedAt !== 'string') {
     return fail('This world file is damaged: its name or date is missing.');
   }
+  if (Number.isNaN(Date.parse(raw.savedAt))) {
+    return fail('This world file is damaged: its save date is invalid.');
+  }
 
   const rec = raw.recipe;
   if (!isObject(rec) || !Array.isArray(rec.edits)) {

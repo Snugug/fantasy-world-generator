@@ -21,7 +21,7 @@
   let failure = $state<string | null>(null);
   let working = $state(false);
 
-  const unavailable = $derived(store.saves.available ? null : SAVES_UNAVAILABLE);
+  const unavailable = $derived(store.savesAvailable ? null : SAVES_UNAVAILABLE);
   const loadBlocker = $derived(
     unavailable ?? (store.worldBusy ? 'Wait for the world to finish before loading another.' : null),
   );
@@ -30,6 +30,14 @@
   );
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  /** A save date as shown; one that is not a date (format.ts rejects those) is shown as stored. */
+  function shownDate(savedAt: string): string {
+    const t = Date.parse(savedAt);
+    return Number.isNaN(t) ? savedAt : dateFormat.format(t);
+  }
+  const saveOverLabel = $derived(
+    store.currentSaveName === null ? 'Save over the current save' : `Save over “${store.currentSaveName}”`,
+  );
 
   /** Opens the dialog; `askName` focuses the name field (Save with no current save). */
   export function open(askName = false): void {
@@ -180,14 +188,14 @@
     >
       <span class="material-symbols-outlined" aria-hidden="true">save_as</span>
     </button>
-    {#if store.currentSaveName !== null}
+    {#if store.currentSaveId !== null}
       <button
         type="button"
         class="icon-btn"
         data-testid="save-current"
         disabled={!store.canSave || working}
-        aria-label="Save over “{store.currentSaveName}”"
-        title={store.saveBlockedReason ?? `Save over “${store.currentSaveName}”`}
+        aria-label={saveOverLabel}
+        title={store.saveBlockedReason ?? saveOverLabel}
         onclick={() => attempt(() => store.saveWorld())}
       >
         <span class="material-symbols-outlined" aria-hidden="true">save</span>
@@ -287,7 +295,7 @@
               <span class="save-name" aria-current={isCurrent ? 'true' : undefined}>{entry.name}</span>
             {/if}
             <span class="save-meta">
-              <time datetime={entry.savedAt}>{dateFormat.format(new Date(entry.savedAt))}</time>
+              <time datetime={entry.savedAt}>{shownDate(entry.savedAt)}</time>
               {#if entry.differentGenerator}
                 <span class="version-mark" role="img" aria-label={VERSION_NOTICE} title={VERSION_NOTICE}>
                   <span class="material-symbols-outlined" aria-hidden="true">history</span>

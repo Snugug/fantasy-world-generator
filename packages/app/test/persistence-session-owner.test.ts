@@ -30,7 +30,8 @@ function tab(id: string, channel: BroadcastChannelLike, visibility = 'visible') 
     addEventListener: (t: string, f: () => void) => void (docL[t] = f),
   };
   const win = { addEventListener: (t: string, f: () => void) => void (winL[t] = f) };
-  let writable = false;
+  // A hydrated registry is writable until something turns it off.
+  let writable = true;
   const registry = {
     setWritable: vi.fn((on: boolean) => void (writable = on)),
     writeAll: vi.fn(async () => {}),
@@ -115,11 +116,21 @@ describe('createSessionOwner', () => {
     const b = tab('b', open(), 'hidden');
     b.owner.start();
     expect(b.registry.writeAll).not.toHaveBeenCalled();
+    expect(b.writable).toBe(false);
     expect(a.writable).toBe(true);
     b.doc.visibilityState = 'visible';
     b.visible();
     expect(b.writable).toBe(true);
     expect(a.writable).toBe(false);
+  });
+
+  it('a tab started while visible claims', () => {
+    const open = bus();
+    const a = tab('a', open());
+    a.owner.start();
+    expect(a.writable).toBe(true);
+    expect(a.owner.owner).toBe(true);
+    expect(a.registry.writeAll).toHaveBeenCalledTimes(1);
   });
 
   it('repeated focus while already owner does not rewrite', () => {

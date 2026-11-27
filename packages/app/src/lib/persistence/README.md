@@ -51,7 +51,7 @@ export const panelPrefs = defineSlice<PanelPrefs>({
 
 ## Tabs
 
-The tab used last owns the session. After boot, `session-owner.ts` claims on start, on window focus and when the tab becomes visible: it enables writes, broadcasts `claim` on the `fantasy-maps-session` channel and calls `registry.writeAll()`, so the claiming tab's whole state is what reloads. A tab that hears another tab's claim calls `setWritable(false)` and stops writing (its `pagehide` flush becomes a no-op) until it is focused again. A tab whose boot failed never claims. Without `BroadcastChannel` the single tab simply stays the owner.
+The tab used last owns the session. After boot, `session-owner.ts` claims on start when the tab is visible, on window focus and when the tab becomes visible: it enables writes, broadcasts `claim` on the `fantasy-maps-session` channel and calls `registry.writeAll()`, so the claiming tab's whole state is what reloads. A tab that hears another tab's claim calls `setWritable(false)` and stops writing (its `pagehide` flush becomes a no-op) until it is focused again. A tab opened in the background does not claim on start: it calls `setWritable(false)` and stays read-only until it claims on focus or when first shown, so it cannot overwrite the owner's session. A tab whose boot failed never claims. Without `BroadcastChannel` the single tab simply stays the owner.
 
 ## Using a slice from Svelte
 

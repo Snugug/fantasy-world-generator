@@ -2,6 +2,7 @@ import type {
   BroadcastChannelLike,
   SessionMessage,
 } from '../persistence/session-channel';
+import { WORLD_SETTINGS_VERSION } from '../persistence/slices/world-settings';
 import { parseSave, serializeSave, type ParseResult } from './format';
 
 export interface SaveEntry {
@@ -131,7 +132,10 @@ export function createSaveStore(opts: {
       const d = await dir();
       const parsed = parseSave(await readText(d, id), runningFingerprint);
       if (!parsed.ok) throw new Error(parsed.message);
-      await write(d, id, serializeSave({ ...parsed.save, name }));
+      const { save } = parsed;
+      // parseSave migrated the settings to the current shape; the file now says so.
+      const generator = { ...save.generator, settingsVersion: WORLD_SETTINGS_VERSION };
+      await write(d, id, serializeSave({ ...save, name, generator }));
       changed();
     },
 

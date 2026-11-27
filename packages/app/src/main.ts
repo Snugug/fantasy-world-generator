@@ -7,7 +7,8 @@ import { createSessionOwner } from './lib/persistence/session-owner';
 import { SESSION_CHANNEL_NAME } from './lib/persistence/session-channel';
 import { markLoad } from './lib/perf-marks';
 
-// The tab used last owns the session; tabs that never claim (or lost it) write nothing.
+// The tab used last owns the session; tabs that never claim (or lost it) write nothing, and a
+// tab opened in the background stays read-only until it is shown or focused.
 function claimSession(): void {
   if (typeof BroadcastChannel === 'undefined') return;
   createSessionOwner({

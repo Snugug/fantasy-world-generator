@@ -89,7 +89,7 @@ describe('SliceRegistry', () => {
     expect(slice.value).toEqual({ n: 0 });
   });
 
-  it('when storage fails on every call the app keeps working in memory and warns once', async () => {
+  it('when storage fails on every call, hydrate fails and changes stay in memory without breaking the app, warning once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failing: PersistenceBackend = {
       readAll: () => Promise.reject(new Error('nope')),
@@ -361,8 +361,8 @@ describe('createDefaultBackend', () => {
     delete (globalThis as { indexedDB?: unknown }).indexedDB;
   });
 
-  // Spec section 6.1: a blocked or missing IndexedDB is a storage failure. It never silently
-  // falls back to defaults: hydrate fails, so the boot prompt asks before anything is written.
+  // Spec section 6.1: a blocked or missing IndexedDB is a storage failure, not an empty store:
+  // hydrate fails, so the boot prompt asks before anything is written.
   it('a throwing indexedDB getter is a failed hydrate, and nothing is written', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // Storage-blocked and sandboxed contexts throw a SecurityError from the getter.

@@ -11,8 +11,9 @@
   );
 
   function save(): void {
-    // With no current save, Save asks for a name in the Saves dialog.
-    if (store.currentSaveName === null) {
+    // With no current save, Save asks for a name in the Saves dialog; with one it is overwritten
+    // (its name may not be known yet, before the saves are listed).
+    if (store.currentSaveId === null) {
       onOpenSaves(true);
       return;
     }

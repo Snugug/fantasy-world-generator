@@ -2,7 +2,10 @@ import type { SliceRegistry } from './registry';
 import type { BroadcastChannelLike, SessionMessage } from './session-channel';
 
 export interface SessionOwner {
-  /** Claim now unless the tab is hidden; a background tab claims when first shown. */
+  /**
+   * Claim now unless the tab is hidden. A background tab must not steal ownership, so it turns
+   * writes off and stays read-only until it claims (on focus or when first shown).
+   */
   start(): void;
   claim(): void;
   dispose(): void;
@@ -10,7 +13,7 @@ export interface SessionOwner {
 }
 
 /**
- * The tab used last owns the session. Claiming (on start, focus, or becoming visible) enables
+ * The tab used last owns the session. Claiming (on a visible start, focus, or becoming visible) enables
  * writes, tells the other tabs, and writes this tab's whole state; hearing another tab's claim
  * turns writes off.
  */
@@ -48,6 +51,7 @@ export function createSessionOwner(opts: {
   return {
     start() {
       if (doc.visibilityState === 'visible') claim();
+      else if (!owner) registry.setWritable(false);
     },
     claim,
     dispose() {
