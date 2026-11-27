@@ -350,18 +350,18 @@ describe('Religions generator — core invariants & determinism', () => {
       expect(nonBoundaryErrors).toEqual([]);
     }
 
-    // 100% of dry land cells get a valid religionId; water cells get 0
+    // 100% of dry land cells get a valid religionId and non-empty CSR slice; water cells get 0
     for (let c = 0; c < a.mesh.cellCount; c++) {
       const isDry = a.cells.elevationMeters[c]! >= 0 && a.cells.waterbodyId[c] === -1;
+      const cs = a.cells.religionShareOffsets[c]!;
+      const ce = a.cells.religionShareOffsets[c + 1]!;
       if (isDry) {
         expect(validIds.has(a.cells.religionId[c]!)).toBe(true);
+        expect(ce).toBeGreaterThan(cs);
+        expect(a.cells.religionShareIds[cs]).toBe(a.cells.religionId[c]);
       } else {
         expect(a.cells.religionId[c]).toBe(0);
-        expect(a.cells.secondaryReligionId[c]).toBe(0);
-        expect(a.cells.secondaryReligionShare[c]).toBe(0);
-      }
-      if (a.cells.secondaryReligionId[c] === 0) {
-        expect(a.cells.secondaryReligionShare[c]).toBe(0);
+        expect(ce).toBe(cs);
       }
     }
 

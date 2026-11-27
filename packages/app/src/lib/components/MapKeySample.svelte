@@ -15,7 +15,12 @@
     <rect x="18" y="1" width="12" height="12" rx="3" fill={sample.color} stroke="rgba(255,255,255,0.24)" />
   {:else if sample.kind === 'swatch-hatch'}
     <rect x="18" y="1" width="12" height="12" rx="3" fill={sample.color} stroke="rgba(255,255,255,0.24)" />
-    <path d="M19 6l5-5M19 12l10-10M24 13l5-5" stroke={sample.accent} stroke-width="2" stroke-linecap="round" />
+    <path d="M19 6l5-5M22 13l7-7" stroke={sample.accent} stroke-width="2" stroke-linecap="round" />
+    {#if sample.tertiary}
+      <path d="M19 11l10-10" stroke={sample.tertiary} stroke-width="1.6" stroke-linecap="round" />
+    {:else}
+      <path d="M19 12l10-10" stroke={sample.accent} stroke-width="2" stroke-linecap="round" />
+    {/if}
   {:else if sample.kind === 'marker'}
     {#if sample.shape === 'star'}
       <path

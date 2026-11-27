@@ -345,8 +345,12 @@ export interface WorldCells {
   provinceId: Uint16Array;
   cultureId: Uint16Array;
   religionId: Uint16Array;
-  secondaryReligionId: Uint16Array;
-  secondaryReligionShare: Uint8Array;
+  /** CSR offsets (length `cellCount + 1`) into `religionShareIds` / `religionShareWeights`. */
+  religionShareOffsets: Uint32Array;
+  /** Unbounded per-cell religion IDs, ordered descending by share within each cell's CSR range. */
+  religionShareIds: Uint16Array;
+  /** Quantized shares (`0..255`) corresponding to `religionShareIds`. */
+  religionShareWeights: Uint8Array;
   pinnedMask: Uint8Array;
 }
 
@@ -530,8 +534,9 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     provinceId: new Uint16Array(cellCount),
     cultureId: new Uint16Array(cellCount),
     religionId: new Uint16Array(cellCount),
-    secondaryReligionId: new Uint16Array(cellCount),
-    secondaryReligionShare: new Uint8Array(cellCount),
+    religionShareOffsets: new Uint32Array(cellCount + 1),
+    religionShareIds: new Uint16Array(0),
+    religionShareWeights: new Uint8Array(0),
     pinnedMask: new Uint8Array(cellCount),
   };
 }

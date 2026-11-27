@@ -368,13 +368,14 @@ describe('religion ontology, palette, and cell arrays', () => {
     const cells = createEmptyWorldCells(16);
     expect(cells.religionId).toBeInstanceOf(Uint16Array);
     expect(cells.religionId).toHaveLength(16);
-    expect(cells.secondaryReligionId).toBeInstanceOf(Uint16Array);
-    expect(cells.secondaryReligionId).toHaveLength(16);
-    expect(cells.secondaryReligionShare).toBeInstanceOf(Uint8Array);
-    expect(cells.secondaryReligionShare).toHaveLength(16);
+    expect(cells.religionShareOffsets).toBeInstanceOf(Uint32Array);
+    expect(cells.religionShareOffsets).toHaveLength(17);
+    expect(cells.religionShareIds).toBeInstanceOf(Uint16Array);
+    expect(cells.religionShareIds).toHaveLength(0);
+    expect(cells.religionShareWeights).toBeInstanceOf(Uint8Array);
+    expect(cells.religionShareWeights).toHaveLength(0);
     expect(Array.from(cells.religionId).every((v) => v === 0)).toBe(true);
-    expect(Array.from(cells.secondaryReligionId).every((v) => v === 0)).toBe(true);
-    expect(Array.from(cells.secondaryReligionShare).every((v) => v === 0)).toBe(true);
+    expect(Array.from(cells.religionShareOffsets).every((v) => v === 0)).toBe(true);
 
     const sample: Religion = {
       id: 1,

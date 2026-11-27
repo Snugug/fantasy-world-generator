@@ -440,10 +440,20 @@
                 </div>
               </div>
             {/if}
+            <div class="faith-bar" aria-hidden="true">
+              {#each faiths as entry (entry.religion.id)}
+                <span
+                  class="faith-bar-seg"
+                  style:flex-grow={entry.share}
+                  style:background-color={entry.religion.colorHex}
+                  title="{entry.religion.name} ({Math.round(entry.share * 100)}%)"
+                ></span>
+              {/each}
+            </div>
             <ul class="faith-list">
               {#each faiths as entry (entry.religion.id)}
                 <li class="faith-row">
-                  <span class="faith-dot" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
+                  <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
                   <span class="faith-name">{entry.religion.name}</span>
                   <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
                   <span class="faith-share">{Math.round(entry.share * 100)}%</span>
@@ -525,15 +535,37 @@
         <span class="unclaimed-label">Unclaimed Frontier</span>
       {/if}
     </div>
-    {#if !hit.settlement && hit.religion}
-      <div class="faith-context-line" data-testid="inspector-ground-religion">
-        <span class="faith-dot" style:background-color={hit.religion.colorHex} aria-hidden="true"></span>
-        <span class="faith-name">{hit.religion.name}</span>
-        {#if hit.secondaryReligion}
-          <span class="context-sep" aria-hidden="true">·</span>
-          <span class="faith-dot" style:background-color={hit.secondaryReligion.religion.colorHex} aria-hidden="true"></span>
-          <span class="faith-meta">{hit.secondaryReligion.religion.name} ({Math.round(hit.secondaryReligion.share * 100)}%)</span>
-        {/if}
+    {#if !hit.settlement && hit.religions.length > 0}
+      {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
+      {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
+      <div class="ground-faith-block tabular" data-testid="inspector-ground-religion">
+        <div class="faith-bar compact" aria-hidden="true">
+          {#each hit.religions as entry (entry.religion.id)}
+            <span
+              class="faith-bar-seg"
+              style:flex-grow={entry.share}
+              style:background-color={entry.religion.colorHex}
+              title="{entry.religion.name} ({Math.round(entry.share * 100)}%)"
+            ></span>
+          {/each}
+          {#if groundFaithRemainder >= 0.02}
+            <span
+              class="faith-bar-seg faith-bar-other"
+              style:flex-grow={groundFaithRemainder}
+              title="Other minor faiths ({Math.round(groundFaithRemainder * 100)}%)"
+            ></span>
+          {/if}
+        </div>
+        <ul class="faith-list">
+          {#each hit.religions as entry (entry.religion.id)}
+            <li class="faith-row">
+              <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
+              <span class="faith-name">{entry.religion.name}</span>
+              <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
+              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+            </li>
+          {/each}
+        </ul>
       </div>
     {/if}
 
@@ -1082,8 +1114,7 @@
     background: #594b47;
   }
 
-  .realm-faith-row,
-  .faith-context-line {
+  .realm-faith-row {
     display: flex;
     align-items: center;
     gap: 0.25rem;
@@ -1093,13 +1124,46 @@
     min-width: 0;
   }
 
-  .faith-block {
+  .ground-faith-block {
     display: grid;
     gap: 0.25rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .faith-block {
+    display: grid;
+    gap: 0.5rem;
     padding: 0.5rem;
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
+  }
+
+  .faith-bar {
+    width: 100%;
+    height: 0.5rem;
+    display: flex;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--panel-elevated);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .faith-bar.compact {
+    height: 0.25rem;
+  }
+
+  .faith-bar-seg {
+    flex-basis: 0;
+    min-width: 0;
+  }
+
+  .faith-bar-seg + .faith-bar-seg {
+    box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.35);
+  }
+
+  .faith-bar-other {
+    background: var(--border-subtle);
   }
 
   .holy-callout {
@@ -1154,6 +1218,14 @@
     height: 0.5rem;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.35);
+    flex-shrink: 0;
+  }
+
+  .faith-swatch {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
     flex-shrink: 0;
   }
 

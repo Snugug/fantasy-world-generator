@@ -5,7 +5,7 @@ import { BIOME_GUIDE_ENTRIES, formatSlugLabel } from './studioHelpers.js';
 /** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
 export type LegendSample =
   | { kind: 'swatch'; color: string }
-  | { kind: 'swatch-hatch'; color: string; accent: string }
+  | { kind: 'swatch-hatch'; color: string; accent: string; tertiary?: string }
   | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
   | {
       kind: 'line';
@@ -199,6 +199,7 @@ export function mapLegend(
   if (religions.length > 0) {
     const firstColor = religions[0]!.colorHex;
     const secondColor = religions[1]?.colorHex ?? '#3e7db0';
+    const thirdColor = religions[2]?.colorHex;
     sections.push({
       id: 'religions',
       title: 'Religions',
@@ -206,8 +207,14 @@ export function mapLegend(
         {
           id: 'religion-mixed',
           label: 'Multi-faith borderland',
-          description: 'Hatched stripes show a significant minority faith (20% or more) alongside the dominant faith.',
-          sample: { kind: 'swatch-hatch', color: firstColor, accent: secondColor },
+          description:
+            'Diagonal stripes show overlapping faiths (10% or more each), sized in proportion to their share.',
+          sample: {
+            kind: 'swatch-hatch',
+            color: firstColor,
+            accent: secondColor,
+            ...(thirdColor ? { tertiary: thirdColor } : {}),
+          },
         },
         ...religions.map((r) => ({
           id: `religion-${r.id}`,

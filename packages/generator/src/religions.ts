@@ -65,9 +65,9 @@ const DEFAULT_OUTREACH: Readonly<Record<ReligionForm, ReligionOutreach>> = {
 };
 
 const EXCLUSIVITY_EXPONENT: Readonly<Record<ReligionExclusivity, number>> = {
-  exclusive: 1.45,
+  exclusive: 1.4,
   pluralist: 1.0,
-  syncretic: 0.78,
+  syncretic: 0.86,
 };
 
 const BORDER_MULTIPLIER: Readonly<Record<ReligionOutreach, { polity: number; culture: number }>> = {
@@ -409,7 +409,7 @@ function seedFoundingReligions(state: WorldState, graph: SettlementGraph, rng: P
     settlements.length,
     Math.max(
       Math.min(4, settlements.length),
-      Math.min(14, Math.round(polities.length * 0.8 + cultures.length * 0.35)),
+      Math.min(10, Math.round(polities.length * 0.65 + cultures.length * 0.25)),
     ),
   );
 
@@ -717,8 +717,8 @@ function computeRawInfluences(
         }
         if (crossesCulture) {
           if (r.form === 'animism') {
-            // Animism follows ecology rather than culture
-            cost *= 1.1;
+            // Animism follows ecology more than culture, but still slows across foreign peoples
+            cost *= 1.45;
           } else if (r.form === 'veneration') {
             cost *= sv.cultureId === r.originCultureId ? 0.55 : 3.2;
           } else {
@@ -729,7 +729,7 @@ function computeRawInfluences(
         // Paradigm-specific edge mechanics
         if (r.form === 'animism') {
           const sameEco = sBiome[v] === hearthBiome || (hearthRiparian && sFlux[v]! >= 8);
-          cost *= sameEco ? 0.55 : 2.8;
+          cost *= sameEco ? 0.95 : 3.2;
         } else if (r.form === 'veneration') {
           if (sv.cultureId === r.originCultureId) {
             cost *= edge.medium === 'sea' ? 0.48 : 0.45;
@@ -745,7 +745,7 @@ function computeRawInfluences(
             cost *= 1.35;
           }
         } else if (r.form === 'mystery') {
-          if (edge.trade >= 0.5 || edge.medium === 'sea') cost *= 0.45;
+          if (edge.trade >= 0.5 || edge.medium === 'sea') cost *= 0.62;
         } else if (r.form === 'sovereign' && vPolity?.stateReligionId === r.id) {
           cost *= 0.72;
         }
@@ -761,18 +761,21 @@ function computeRawInfluences(
     // Convert effective distance + paradigm affinities into raw influence scores
     const scaleKm =
       r.form === 'sovereign'
-        ? 430 * expansionism
+        ? 410 * expansionism
         : r.form === 'pantheon'
-          ? 380 * expansionism
+          ? 360 * expansionism
           : r.form === 'discipline'
-            ? 420 * expansionism
+            ? 380 * expansionism
             : r.form === 'communion'
-              ? 350 * expansionism
+              ? 340 * expansionism
               : r.form === 'patron'
-                ? 230 * expansionism
+                ? 220 * expansionism
                 : r.form === 'mystery'
-                  ? 520 * expansionism
-                  : 320 * expansionism;
+                  ? 240 * expansionism
+                  : r.form === 'animism'
+                    ? 210 * expansionism
+                    : 300 * expansionism;
+    const maxReachEff = scaleKm * (r.form === 'animism' ? 2.8 : r.form === 'mystery' ? 2.5 : 3.4);
 
     for (let i = 0; i < sCount; i++) {
       const s = settlements[i]!;
@@ -786,7 +789,8 @@ function computeRawInfluences(
       }
 
       const effD = dist[i]!;
-      let score = Number.isFinite(effD) ? detExp(-effD / scaleKm) : 0;
+      const withinReach = Number.isFinite(effD) && (effD <= maxReachEff || isStateFaith || (r.form === 'veneration' && s.cultureId === r.originCultureId));
+      let score = withinReach && Number.isFinite(effD) ? detExp(-effD / scaleKm) : 0;
 
       if (i === hearthIdx) {
         score = Math.max(score, r.form === 'patron' ? 2.6 : r.form === 'mystery' ? 0.85 : 1.55);
@@ -820,10 +824,10 @@ function computeRawInfluences(
         score *= 1 + Math.min(0.28, sTradeSum[i]! * 0.12);
       } else if (r.form === 'mystery') {
         const urbanPull =
-          (s.population >= 10_000 ? 0.55 : s.population >= 5_000 ? 0.35 : 0.2) +
-          (sHarbor[i] ? 0.2 : 0) +
-          s.economy.inequality * 0.35 +
-          Math.min(0.25, sTradeSum[i]! * 0.12);
+          (s.population >= 15_000 ? 0.48 : s.population >= 6_000 ? 0.24 : 0.09) +
+          (sHarbor[i] ? 0.14 : 0) +
+          s.economy.inequality * 0.22 +
+          Math.min(0.18, sTradeSum[i]! * 0.09);
         score *= urbanPull;
       }
 
@@ -897,9 +901,14 @@ function normalizeSettlementShares(
     const pol = polityById.get(s.polityId);
     const weights = new Float64Array(rCount);
     let total = 0;
+    let maxRaw = 0;
+    for (let ri = 0; ri < rCount; ri++) {
+      if (raw[i]![ri]! > maxRaw) maxRaw = raw[i]![ri]!;
+    }
+    const minRawThreshold = Math.min(0.04, maxRaw * 0.15);
     for (let ri = 0; ri < rCount; ri++) {
       const v = raw[i]![ri]!;
-      if (v <= 0) continue;
+      if (v <= 0 || v < minRawThreshold) continue;
       const exp = EXCLUSIVITY_EXPONENT[religions[ri]!.exclusivity];
       const w = detPow(v, exp);
       weights[ri] = w;
@@ -960,7 +969,7 @@ function normalizeSettlementShares(
       }
     }
 
-    // Re-enforce mystery cap after dust removal if dropping dust bumped mystery over 0.25
+    // Re-enforce mystery cap so mystery orders stay true minorities (never #1 plurality unless state-adopted)
     const out: Record<number, number> = {};
     let roundedSum = 0;
     let topRid = religions[bestIdx]!.id;
@@ -974,6 +983,28 @@ function normalizeSettlementShares(
       const isCappedMystery = r.form === 'mystery' && pol?.stateReligionId !== r.id;
       if (isCappedMystery && val > 0.25) val = 0.25;
       entries.push({ rid: r.id, val, isCappedMystery });
+    }
+
+    // Ensure non-state mystery orders stay true minorities (never #1 plurality, and combined <= 25%)
+    const maxNonMyst = entries
+      .filter((e) => !e.isCappedMystery)
+      .reduce((m, e) => (e.val > m ? e.val : m), 0);
+    if (maxNonMyst > 0) {
+      let totalMyst = 0;
+      for (const e of entries) {
+        if (e.isCappedMystery) {
+          if (e.val > maxNonMyst * 0.8) {
+            e.val = Math.min(0.25, maxNonMyst * 0.8);
+          }
+          totalMyst += e.val;
+        }
+      }
+      if (totalMyst > 0.25) {
+        const mScale = 0.25 / totalMyst;
+        for (const e of entries) {
+          if (e.isCappedMystery) e.val *= mScale;
+        }
+      }
     }
 
     // Re-normalize non-mystery entries if any mystery was clamped to 0.25
@@ -1379,61 +1410,75 @@ export function computePilgrimageTraffic(state: WorldState): void {
 }
 
 /**
- * Projects settlement religion shares onto `WorldCells` using flat typed arrays and `MinHeap.popId()`
- * (~2-4 ms at 32k cells), with an uninhabited-island nearest-settlement fallback so 100% of dry
- * land cells receive a valid `religionId > 0`. Respects `PIN_RELIGION`.
+ * Projects full, unbounded settlement religion shares onto `WorldCells` using Dial's 4-bucket
+ * integer Dijkstra and CSR typed arrays (`religionShareOffsets` / `religionShareIds` /
+ * `religionShareWeights`), with an uninhabited-island nearest-settlement fallback so 100% of dry
+ * land cells receive valid faiths. Respects `PIN_RELIGION`.
  */
 export function projectReligionsToCells(state: WorldState): void {
-  const { mesh, cells, settlements, meta } = state;
+  const { mesh, cells, settlements } = state;
   const n = mesh.cellCount;
 
-  // Clear unpinned cells; zero all water cells
-  for (let c = 0; c < n; c++) {
-    const isDry = cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1;
-    if (!isDry) {
-      cells.religionId[c] = 0;
-      cells.secondaryReligionId[c] = 0;
-      cells.secondaryReligionShare[c] = 0;
-    } else if ((cells.pinnedMask[c]! & PIN_RELIGION) === 0) {
-      cells.religionId[c] = 0;
-      cells.secondaryReligionId[c] = 0;
-      cells.secondaryReligionShare[c] = 0;
+  const prevOffsets = cells.religionShareOffsets;
+  const prevIds = cells.religionShareIds;
+  const prevWeights = cells.religionShareWeights;
+  const hasPrevCsr = prevOffsets.length === n + 1;
+
+  if (settlements.length === 0 || state.religions.length === 0) {
+    const newOffsets = new Uint32Array(n + 1);
+    let totalPinned = 0;
+    for (let c = 0; c < n; c++) {
+      const isDry = cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1;
+      const keep = isDry && (cells.pinnedMask[c]! & PIN_RELIGION) !== 0;
+      if (!keep) {
+        cells.religionId[c] = 0;
+      } else if (hasPrevCsr) {
+        totalPinned += prevOffsets[c + 1]! - prevOffsets[c]!;
+      }
+      newOffsets[c + 1] = totalPinned;
     }
+    const newIds = new Uint16Array(totalPinned);
+    const newWeights = new Uint8Array(totalPinned);
+    if (totalPinned > 0 && hasPrevCsr) {
+      for (let c = 0; c < n; c++) {
+        const dst = newOffsets[c]!;
+        const cnt = newOffsets[c + 1]! - dst;
+        if (cnt === 0) continue;
+        const src = prevOffsets[c]!;
+        for (let k = 0; k < cnt; k++) {
+          newIds[dst + k] = prevIds[src + k]!;
+          newWeights[dst + k] = prevWeights[src + k]!;
+        }
+      }
+    }
+    cells.religionShareOffsets = newOffsets;
+    cells.religionShareIds = newIds;
+    cells.religionShareWeights = newWeights;
+    return;
   }
 
-  if (settlements.length === 0 || state.religions.length === 0) return;
-
-  // Precompute top-1 and top-2 religion per settlement
+  // Precompute unbounded sorted religion CSR per settlement (all faiths with share > 0)
   const sCount = settlements.length;
-  const sTop1 = new Uint16Array(sCount);
-  const sTop2 = new Uint16Array(sCount);
-  const sTop2Byte = new Uint8Array(sCount);
+  const sOffsets = new Uint32Array(sCount + 1);
+  const sIdsList: number[] = [];
+  const sWeightsList: number[] = [];
   const sPolity = new Uint16Array(sCount);
   for (let i = 0; i < sCount; i++) {
     const s = settlements[i]!;
     sPolity[i] = s.polityId;
-    let bestId = 0;
-    let bestVal = -1;
-    let secId = 0;
-    let secVal = -1;
-    for (const [k, v] of Object.entries(s.religionShares)) {
-      const rid = Number(k);
-      if (v > bestVal) {
-        secId = bestId;
-        secVal = bestVal;
-        bestId = rid;
-        bestVal = v;
-      } else if (v > secVal) {
-        secId = rid;
-        secVal = v;
-      }
+    const sorted = Object.entries(s.religionShares)
+      .map(([k, v]) => [Number(k), v] as const)
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    for (let k = 0; k < sorted.length; k++) {
+      const [rid, share] = sorted[k]!;
+      sIdsList.push(rid);
+      sWeightsList.push(Math.min(255, Math.max(1, Math.round(share * 255))));
     }
-    sTop1[i] = bestId;
-    if (secId > 0 && secVal >= 0.2) {
-      sTop2[i] = secId;
-      sTop2Byte[i] = Math.min(255, Math.max(1, Math.round(secVal * 255)));
-    }
+    sOffsets[i + 1] = sIdsList.length;
   }
+  const sIds = Uint16Array.from(sIdsList);
+  const sWeights = Uint8Array.from(sWeightsList);
 
   // Dial's 4-bucket integer Dijkstra with pre-allocated Int32Array buckets (zero JS array churn)
   const INF = 0x3fffffff;
@@ -1509,8 +1554,6 @@ export function projectReligionsToCells(state: WorldState): void {
 
   const pinArr = cells.pinnedMask;
   const relArr = cells.religionId;
-  const secArr = cells.secondaryReligionId;
-  const shareArr = cells.secondaryReligionShare;
   const cellLon = mesh.cellLon;
   const cellLat = mesh.cellLat;
 
@@ -1529,13 +1572,28 @@ export function projectReligionsToCells(state: WorldState): void {
   const cosLat = Math.max(0.2, 1 - (radLat * radLat) / 2 + (radLat * radLat * radLat * radLat) / 24);
   const cosLatSq = cosLat * cosLat;
 
+  // Pass 1: resolve island owners & compute CSR offsets
+  const newOffsets = new Uint32Array(n + 1);
+  let totalEntries = 0;
   for (let c = 0; c < n; c++) {
-    if (elevArr[c]! < 0 || wbArr[c] !== -1) continue;
-    if ((pinArr[c]! & PIN_RELIGION) !== 0) continue;
+    if (elevArr[c]! < 0 || wbArr[c] !== -1) {
+      relArr[c] = 0;
+      newOffsets[c + 1] = totalEntries;
+      continue;
+    }
+    if ((pinArr[c]! & PIN_RELIGION) !== 0) {
+      if (hasPrevCsr) {
+        const cnt = prevOffsets[c + 1]! - prevOffsets[c]!;
+        totalEntries += cnt > 0 ? cnt : relArr[c]! > 0 ? 1 : 0;
+      } else if (relArr[c]! > 0) {
+        totalEntries += 1;
+      }
+      newOffsets[c + 1] = totalEntries;
+      continue;
+    }
 
     let ownIdx = owner[c]!;
     if (ownIdx < 0) {
-      // Uninhabited island fallback: nearest settlement using fast squared equirectangular distance
       const lon = cellLon[c]!;
       const lat = cellLat[c]!;
       let bestDist = Infinity;
@@ -1548,13 +1606,52 @@ export function projectReligionsToCells(state: WorldState): void {
           ownIdx = i;
         }
       }
+      owner[c] = ownIdx;
     }
     if (ownIdx >= 0) {
-      relArr[c] = sTop1[ownIdx]!;
-      secArr[c] = sTop2[ownIdx]!;
-      shareArr[c] = sTop2Byte[ownIdx]!;
+      totalEntries += sOffsets[ownIdx + 1]! - sOffsets[ownIdx]!;
+    }
+    newOffsets[c + 1] = totalEntries;
+  }
+
+  // Pass 2: pack flat CSR arrays
+  const newIds = new Uint16Array(totalEntries);
+  const newWeights = new Uint8Array(totalEntries);
+  for (let c = 0; c < n; c++) {
+    const dst = newOffsets[c]!;
+    const dstEnd = newOffsets[c + 1]!;
+    if (dst === dstEnd) {
+      if (elevArr[c]! < 0 || wbArr[c] !== -1 || (pinArr[c]! & PIN_RELIGION) === 0) {
+        relArr[c] = 0;
+      }
+      continue;
+    }
+    if ((pinArr[c]! & PIN_RELIGION) !== 0) {
+      if (hasPrevCsr && prevOffsets[c + 1]! - prevOffsets[c]! === dstEnd - dst) {
+        const src = prevOffsets[c]!;
+        for (let k = 0; k < dstEnd - dst; k++) {
+          newIds[dst + k] = prevIds[src + k]!;
+          newWeights[dst + k] = prevWeights[src + k]!;
+        }
+      } else {
+        newIds[dst] = relArr[c]!;
+        newWeights[dst] = 255;
+      }
+      continue;
+    }
+    const ownIdx = owner[c]!;
+    const src = sOffsets[ownIdx]!;
+    const cnt = dstEnd - dst;
+    relArr[c] = sIds[src]!;
+    for (let k = 0; k < cnt; k++) {
+      newIds[dst + k] = sIds[src + k]!;
+      newWeights[dst + k] = sWeights[src + k]!;
     }
   }
+
+  cells.religionShareOffsets = newOffsets;
+  cells.religionShareIds = newIds;
+  cells.religionShareWeights = newWeights;
 }
 
 function runSpreadAndFinalize(state: WorldState, graph: SettlementGraph, allowEmergence: boolean, rng: Prng): void {

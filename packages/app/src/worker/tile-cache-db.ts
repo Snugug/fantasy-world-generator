@@ -114,6 +114,14 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
       h = fnv1aUpdate(h, cells.polityId[i]!);
       h = fnv1aUpdate(h, cells.cultureId[i]!);
       h = fnv1aUpdate(h, cells.religionId[i]!);
+      if (cells.religionShareOffsets.length === n + 1) {
+        const rs = cells.religionShareOffsets[i]!;
+        const re = cells.religionShareOffsets[i + 1]!;
+        h = fnv1aUpdate(h, re - rs);
+        for (let k = rs; k < re; k++) {
+          h = fnv1aUpdate(h, (cells.religionShareIds[k]! << 8) | cells.religionShareWeights[k]!);
+        }
+      }
       h = fnv1aUpdate(h, cells.biomeId[i]!);
       h = fnv1aUpdate(h, cells.pinnedMask[i]!);
     }

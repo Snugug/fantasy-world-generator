@@ -219,7 +219,7 @@ void main() {
 export const POLYGON_VERTEX_GLSL = `#version 300 es
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec4 a_meta;
-out vec4 v_meta;
+flat out vec4 v_meta;
 void main() {
   v_meta = a_meta;
   gl_Position = u_tileMatrix * vec4(a_pos, 0.0, 1.0);
@@ -234,7 +234,7 @@ uniform float u_useBiomePalette;
 uniform float u_useReligionPalette;
 uniform float u_writeLandAux;
 uniform float u_clearLandAux;
-in vec4 v_meta;
+flat in vec4 v_meta;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
@@ -281,17 +281,52 @@ vec3 biomeColor(float rawIdx) {
 void main() {
   vec3 rgb;
   if (u_useReligionPalette > 0.5) {
-    vec3 primary = religionColor(v_meta.y);
-    if (v_meta.z > 0.5 && abs(v_meta.z - v_meta.y) > 0.5 && v_meta.w >= 0.20) {
-      vec3 secondary = religionColor(v_meta.z);
-      float period = 10.0 * max(u_pixelRatio, 1.0);
-      float band = fract((gl_FragCoord.x + gl_FragCoord.y) / period);
-      float w = clamp(v_meta.w, 0.20, 0.50);
-      float aa = 1.25 / period;
-      float stripe = smoothstep(0.0, aa, band) * (1.0 - smoothstep(w - aa, w + aa, band));
-      rgb = mix(primary, secondary, stripe);
+    uint m0 = uint(round(max(0.0, v_meta.y)));
+    uint m1 = uint(round(max(0.0, v_meta.z)));
+    uint m2 = uint(round(max(0.0, v_meta.w)));
+
+    int activeIdx[16];
+    float activeW[16];
+    int count = 0;
+    float totalW = 0.0;
+
+    for (int i = 0; i < 16; i++) {
+      uint nibble;
+      if (i < 5) {
+        nibble = (m0 >> uint(i * 4)) & 15u;
+      } else if (i < 10) {
+        nibble = (m1 >> uint((i - 5) * 4)) & 15u;
+      } else {
+        nibble = (m2 >> uint((i - 10) * 4)) & 15u;
+      }
+      if (nibble > 0u) {
+        activeIdx[count] = i;
+        activeW[count] = float(nibble);
+        totalW += float(nibble);
+        count++;
+      }
+    }
+
+    if (count == 0) {
+      rgb = u_fillColor.rgb;
+    } else if (count == 1) {
+      rgb = religionColor(float(activeIdx[0] + 1));
     } else {
-      rgb = primary;
+      float period = (6.0 + 3.5 * float(count)) * max(u_pixelRatio, 1.0);
+      float band = fract((gl_FragCoord.x + gl_FragCoord.y) / period);
+      float aa = 1.15 / period;
+
+      // Start from the final band's color so the wrap at band = 0/1 transitions seamlessly into band 0
+      vec3 col = religionColor(float(activeIdx[count - 1] + 1));
+      float acc = 0.0;
+      for (int k = 0; k < 16; k++) {
+        if (k >= count) break;
+        vec3 cK = religionColor(float(activeIdx[k] + 1));
+        float edge = k == 0 ? smoothstep(0.0, aa, band) : smoothstep(acc - aa, acc + aa, band);
+        col = mix(col, cK, edge);
+        acc += activeW[k] / totalW;
+      }
+      rgb = col;
     }
   } else if (u_useBiomePalette > 0.5) {
     rgb = biomeColor(v_meta.y);

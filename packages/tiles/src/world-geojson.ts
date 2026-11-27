@@ -1817,76 +1817,134 @@ export function buildWorldGeoJsonSources(
 
 export const buildWorldGeoJson = buildWorldGeoJsonSources;
 
-const RELIGION_SHARE_BUCKETS = [0, 0.25, 0.35, 0.45] as const;
-
-function quantizeSecondaryShareBucket(shareByte: number): number {
-  const share = shareByte / 255;
-  if (share < 0.2) return 0;
-  if (share < 0.3) return 1;
-  if (share < 0.4) return 2;
-  return 3;
-}
+const RELIGION_STRIPE_MIN_SHARE = 0.1;
 
 /**
  * Standalone on-demand GeoJSON builder for the Religions map overlay.
  * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while the
  * Religions layer is hidden.
  *
- * Feature properties encode:
- * - `category`: primary religion palette index (`1..16`)
- * - `scalarA`: secondary religion palette index (`1..16`, or `0` when monolithic / same color)
- * - `scalarB`: quantized secondary share (`0`, `0.25`, `0.35`, `0.45`)
+ * Feature properties pack quantized 4-bit proportional weights (`0..10`) for ALL 16 palette slots
+ * simultaneously across `category`, `scalarA`, and `scalarB` (20 + 20 + 24 = 64 exact integer bits
+ * in IEEE-754 float32), supporting arbitrarily many overlapping faiths per region with zero hard-coded
+ * overlap cap:
+ * - `category`: palette slots 0..4 (`4` bits each, bits 0..19)
+ * - `scalarA`: palette slots 5..9 (`4` bits each, bits 0..19)
+ * - `scalarB`: palette slots 10..15 (`4` bits each, bits 0..23)
  */
 export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
-  const { meta, cells, religions } = state;
-  if (religions.length === 0 || state.mesh.cellCount === 0) {
+  const { meta, mesh, cells, religions } = state;
+  if (religions.length === 0 || mesh.cellCount === 0) {
     return { type: 'FeatureCollection', features: [] };
   }
 
   const paletteLookup = new Map<string, number>();
   for (let i = 0; i < RELIGION_PALETTE.length; i++) {
-    paletteLookup.set(RELIGION_PALETTE[i]!.toLowerCase(), i + 1);
+    paletteLookup.set(RELIGION_PALETTE[i]!.toLowerCase(), i);
   }
-  const colorIdxByReligionId = new Map<number, number>();
+  const slotByReligionId = new Map<number, number>();
   for (const r of religions) {
-    const idx = paletteLookup.get(r.colorHex.toLowerCase()) ?? (((r.id - 1) % 16) + 1);
-    colorIdxByReligionId.set(r.id, idx);
+    const slot = paletteLookup.get(r.colorHex.toLowerCase()) ?? ((r.id - 1) & 15);
+    slotByReligionId.set(r.id, slot);
+  }
+
+  // Precompute deterministic per-cell region IDs keyed by exact packed 16-slot weight tuple
+  const n = mesh.cellCount;
+  const cellReg = new Int32Array(n);
+  const mixToRegId = new Map<string, number>();
+  const regPacked: Array<[number, number, number]> = [[0, 0, 0]]; // 1-indexed
+  const slotShares = new Float64Array(16);
+  const slotQuant = new Uint8Array(16);
+  const hasCsr = cells.religionShareOffsets.length === n + 1;
+
+  for (let c = 0; c < n; c++) {
+    if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+    const rid = cells.religionId[c]!;
+    if (rid <= 0) continue;
+
+    slotShares.fill(0);
+    if (hasCsr) {
+      const start = cells.religionShareOffsets[c]!;
+      const end = cells.religionShareOffsets[c + 1]!;
+      for (let k = start; k < end; k++) {
+        const entryRid = cells.religionShareIds[k]!;
+        const w = cells.religionShareWeights[k]! / 255;
+        if (entryRid <= 0 || w <= 0) continue;
+        const slot = slotByReligionId.get(entryRid) ?? ((entryRid - 1) & 15);
+        slotShares[slot] = slotShares[slot]! + w;
+      }
+    }
+    let bestSlot = slotByReligionId.get(rid) ?? ((rid - 1) & 15);
+    let bestVal = slotShares[bestSlot]!;
+    if (bestVal <= 0) {
+      slotShares[bestSlot] = 1;
+      bestVal = 1;
+    }
+
+    slotQuant.fill(0);
+    let anyActive = false;
+    for (let s = 0; s < 16; s++) {
+      const sh = slotShares[s]!;
+      if (sh > bestVal) {
+        bestVal = sh;
+        bestSlot = s;
+      }
+      if (sh >= RELIGION_STRIPE_MIN_SHARE) {
+        slotQuant[s] = Math.max(1, Math.min(10, Math.round(sh * 10)));
+        anyActive = true;
+      }
+    }
+    if (!anyActive) {
+      slotQuant[bestSlot] = 10;
+    }
+
+    const w0 =
+      slotQuant[0]! |
+      (slotQuant[1]! << 4) |
+      (slotQuant[2]! << 8) |
+      (slotQuant[3]! << 12) |
+      (slotQuant[4]! << 16);
+    const w1 =
+      slotQuant[5]! |
+      (slotQuant[6]! << 4) |
+      (slotQuant[7]! << 8) |
+      (slotQuant[8]! << 12) |
+      (slotQuant[9]! << 16);
+    const w2 =
+      slotQuant[10]! |
+      (slotQuant[11]! << 4) |
+      (slotQuant[12]! << 8) |
+      (slotQuant[13]! << 12) |
+      (slotQuant[14]! << 16) |
+      (slotQuant[15]! << 20);
+
+    const key = `${w0}:${w1}:${w2}`;
+    let regId = mixToRegId.get(key);
+    if (regId === undefined) {
+      regId = regPacked.length;
+      mixToRegId.set(key, regId);
+      regPacked.push([w0, w1, w2]);
+    }
+    cellReg[c] = regId;
   }
 
   const topo = buildVoronoiTopology(state);
   const relGraph = extractSmoothedRegionGraph(
     state,
     topo,
-    (c) => {
-      if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) return 0;
-      const rid = cells.religionId[c]!;
-      if (rid <= 0) return 0;
-      const primaryIdx = colorIdxByReligionId.get(rid) ?? (((rid - 1) % 16) + 1);
-      const secRid = cells.secondaryReligionId[c]!;
-      const bucket = secRid > 0 ? quantizeSecondaryShareBucket(cells.secondaryReligionShare[c]!) : 0;
-      let secIdx = 0;
-      if (bucket > 0 && secRid > 0) {
-        const mapped = colorIdxByReligionId.get(secRid) ?? (((secRid - 1) % 16) + 1);
-        if (mapped !== primaryIdx) secIdx = mapped;
-      }
-      const effBucket = secIdx > 0 ? bucket : 0;
-      return (primaryIdx << 12) | (secIdx << 4) | effBucket;
-    },
+    (c) => cellReg[c]!,
     deriveSeed(meta.worldSeed, 'tiles:religions'),
   );
 
   const features: GeoJSON.Feature[] = [];
   const sortedRegs = Array.from(relGraph.polygonsByRegion.keys()).sort((a, b) => a - b);
   for (const reg of sortedRegs) {
-    const primaryIdx = (reg >>> 12) & 0x1f;
-    const secIdx = (reg >>> 4) & 0xff;
-    const bucket = reg & 0x0f;
-    const secShare = RELIGION_SHARE_BUCKETS[bucket] ?? 0;
+    const [w0, w1, w2] = regPacked[reg] ?? [0, 0, 0];
     for (const polyRings of relGraph.polygonsByRegion.get(reg)!) {
       features.push({
         type: 'Feature',
         id: features.length + 1,
-        properties: { category: primaryIdx, scalarA: secIdx, scalarB: secShare },
+        properties: { category: w0, scalarA: w1, scalarB: w2 },
         geometry: { type: 'Polygon', coordinates: polyRings },
       });
     }

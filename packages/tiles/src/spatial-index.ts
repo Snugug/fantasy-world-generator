@@ -64,6 +64,8 @@ export interface HitTestResult {
   culture: Culture | null;
   religion: Religion | null;
   secondaryReligion: { religion: Religion; share: number } | null;
+  /** Ordered faiths present at this place (unbounded breakdown for both settlements and open ground). */
+  religions: Array<{ religion: Religion; share: number }>;
   settlement: Settlement | null;
   ward: HitWardDetails | null;
   landmark: HitLandmarkDetails | null;
@@ -410,6 +412,7 @@ export class SpatialQueryEngine {
         culture: null,
         religion: null,
         secondaryReligion: null,
+        religions: [],
         settlement: null,
         ward: null,
         landmark: null,
@@ -636,36 +639,38 @@ export class SpatialQueryEngine {
 
     let primaryReligion: Religion | null = null;
     let secondaryReligion: { religion: Religion; share: number } | null = null;
+    const religions: Array<{ religion: Religion; share: number }> = [];
     if (bestSettlement) {
-      let bestRid = 0;
-      let bestVal = -1;
-      let secRid = 0;
-      let secVal = -1;
       for (const [k, v] of Object.entries(bestSettlement.religionShares)) {
-        const rid = Number(k);
-        if (v > bestVal) {
-          secRid = bestRid;
-          secVal = bestVal;
-          bestRid = rid;
-          bestVal = v;
-        } else if (v > secVal) {
-          secRid = rid;
-          secVal = v;
-        }
+        if (v <= 0) continue;
+        const r = this.religionById.get(Number(k));
+        if (r) religions.push({ religion: r, share: v });
       }
-      primaryReligion = bestRid > 0 ? (this.religionById.get(bestRid) ?? null) : null;
-      if (secRid > 0 && secVal >= 0.2) {
-        const sec = this.religionById.get(secRid);
-        if (sec) secondaryReligion = { religion: sec, share: secVal };
+      religions.sort((a, b) => b.share - a.share || a.religion.id - b.religion.id);
+      primaryReligion = religions[0]?.religion ?? null;
+      if (religions.length >= 2 && religions[1]!.share >= 0.1) {
+        secondaryReligion = religions[1]!;
       }
     } else if (resolvedBiome !== 'ocean' && resolvedBiome !== 'lake') {
-      const rid = cells.religionId[cellId]!;
-      primaryReligion = rid > 0 ? (this.religionById.get(rid) ?? null) : null;
-      const secRid = cells.secondaryReligionId[cellId]!;
-      const secByte = cells.secondaryReligionShare[cellId]!;
-      if (secRid > 0 && secByte > 0) {
-        const sec = this.religionById.get(secRid);
-        if (sec) secondaryReligion = { religion: sec, share: secByte / 255 };
+      if (cells.religionShareOffsets.length === mesh.cellCount + 1) {
+        const start = cells.religionShareOffsets[cellId]!;
+        const end = cells.religionShareOffsets[cellId + 1]!;
+        for (let k = start; k < end; k++) {
+          const entryRid = cells.religionShareIds[k]!;
+          const w = cells.religionShareWeights[k]! / 255;
+          if (entryRid <= 0 || w <= 0) continue;
+          const r = this.religionById.get(entryRid);
+          if (r) religions.push({ religion: r, share: w });
+        }
+      }
+      if (religions.length === 0) {
+        const rid = cells.religionId[cellId]!;
+        const pRel = rid > 0 ? this.religionById.get(rid) : undefined;
+        if (pRel) religions.push({ religion: pRel, share: 1 });
+      }
+      primaryReligion = religions[0]?.religion ?? null;
+      if (religions.length >= 2 && religions[1]!.share >= 0.1) {
+        secondaryReligion = religions[1]!;
       }
     }
 
@@ -684,6 +689,7 @@ export class SpatialQueryEngine {
       culture: cid > 0 ? (this.cultureById.get(cid) ?? null) : null,
       religion: primaryReligion,
       secondaryReligion,
+      religions,
       settlement: bestSettlement,
       ward: hitWard,
       landmark: hitLandmark,

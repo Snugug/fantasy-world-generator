@@ -44,17 +44,16 @@ describe('Religions zero-cold-load tile pipeline & spatial hit-test', () => {
     expect(buffer.indices.length).toBeGreaterThan(0);
     expect(buffer.vertices.length % 6).toBe(0);
     for (let i = 0; i < buffer.vertices.length; i += 6) {
-      const cat = buffer.vertices[i + 3]!;
-      const secCat = buffer.vertices[i + 4]!;
-      const secShare = buffer.vertices[i + 5]!;
+      const w0 = buffer.vertices[i + 3]!;
+      const w1 = buffer.vertices[i + 4]!;
+      const w2 = buffer.vertices[i + 5]!;
       expect(Number.isFinite(buffer.vertices[i]!)).toBe(true);
       expect(Number.isFinite(buffer.vertices[i + 1]!)).toBe(true);
-      expect(cat).toBeGreaterThanOrEqual(1);
-      expect(cat).toBeLessThanOrEqual(16);
-      expect(secCat).toBeGreaterThanOrEqual(0);
-      expect(secCat).toBeLessThanOrEqual(16);
-      expect(secShare).toBeGreaterThanOrEqual(0);
-      expect(secShare).toBeLessThanOrEqual(0.5);
+      // 16 palette slots x 4-bit weights (0..10) packed across 20 + 20 + 24 exact float32 bits
+      expect(Number.isInteger(w0) && w0 >= 0 && w0 <= 0xaaaaa).toBe(true);
+      expect(Number.isInteger(w1) && w1 >= 0 && w1 <= 0xaaaaa).toBe(true);
+      expect(Number.isInteger(w2) && w2 >= 0 && w2 <= 0xaaaaaa).toBe(true);
+      expect(w0 + w1 + w2).toBeGreaterThan(0);
     }
 
     // Subsequent getTile calls also include polygons.religions
@@ -63,21 +62,24 @@ describe('Religions zero-cold-load tile pipeline & spatial hit-test', () => {
     expect(payload.polygons.religions!.indices.length).toBe(buffer.indices.length);
   });
 
-  it('resolves settlement and open-ground religions in SpatialQueryEngine', () => {
+  it('resolves unbounded settlement and open-ground religions in SpatialQueryEngine', () => {
     const engine = new SpatialQueryEngine(state);
     const s = state.settlements[0]!;
     const hit = engine.queryFeaturesAt(s.lon, s.lat, 8);
     expect(hit.religion).not.toBeNull();
+    expect(hit.religions.length).toBeGreaterThanOrEqual(1);
 
     const sorted = Object.entries(s.religionShares).sort((a, b) => b[1] - a[1]);
     expect(hit.religion!.id).toBe(Number(sorted[0]![0]));
-    if (sorted.length >= 2 && sorted[1]![1] >= 0.2) {
+    expect(hit.religions[0]!.religion.id).toBe(Number(sorted[0]![0]));
+    if (sorted.length >= 2 && sorted[1]![1] >= 0.1) {
       expect(hit.secondaryReligion?.religion.id).toBe(Number(sorted[1]![0]));
     }
 
-    // Out-of-bounds query returns null religions cleanly
+    // Out-of-bounds query returns null/empty religions cleanly
     const oob = engine.queryFeaturesAt(179.9, -85, 2);
     expect(oob.religion).toBeNull();
     expect(oob.secondaryReligion).toBeNull();
+    expect(oob.religions).toEqual([]);
   });
 });
