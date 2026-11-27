@@ -19,8 +19,8 @@ import {
 } from '@fantasy-maps/core';
 import { haversineMeters } from './det-geo.js';
 import { detExp, detLog1p, detPow } from './det-math.js';
+import { resolveCultureLanguageNamebase } from './languages.js';
 import { MinHeap } from './min-heap.js';
-import { getBuiltInNamebase } from './namebases.js';
 import {
   generateDeitySet,
   generateReligionName,
@@ -78,18 +78,7 @@ const NON_MYSTERY_FORMS: readonly ReligionForm[] = [
 ];
 
 function resolveNamebaseForCulture(state: WorldState, cultureId: number | undefined): Namebase {
-  const culture = cultureId !== undefined ? state.cultures.find((c) => c.id === cultureId) : undefined;
-  const nbId = culture?.namebaseId;
-  if (nbId) {
-    const fromState = state.namebases.find((nb) => nb.id === nbId);
-    if (fromState) return fromState;
-    try {
-      return getBuiltInNamebase(nbId);
-    } catch {
-      // fall through
-    }
-  }
-  return state.namebases[0] ?? getBuiltInNamebase('classical-greek');
+  return resolveCultureLanguageNamebase(state, cultureId);
 }
 
 function settlementHasHarbor(state: WorldState, s: Settlement): boolean {

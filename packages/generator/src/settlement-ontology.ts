@@ -24,6 +24,7 @@ import { detCos, detSin } from './det-math.js';
 import { getArchitecturalStyleSpec } from './architectural-styles.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { computePilgrimageTraffic, generateReligions } from './religions.js';
+import { generateLanguagesSpread } from './languages.js';
 import { generateRoutes, polylineLengthMeters } from './routes.js';
 import {
   MANUFACTORY_MAJOR_OUTPUT,
@@ -908,6 +909,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 export function generateRoutesAndEconomies(state: WorldState, opts: { transport?: boolean } = {}): void {
   generateRoutes(state, opts);
   generateReligions(state);
+  generateLanguagesSpread(state);
   synthesizeSettlementOntologies(state);
 }
 
