@@ -39,7 +39,10 @@ export class WorkerHost {
   ) {
     if (!this.spawn()) {
       // Deferred so the owner has finished constructing before it hears about the crash.
-      queueMicrotask(() => this.handlers.onCrash(this.spawnFailure));
+      // Not sent if a restart has recovered the host by then.
+      queueMicrotask(() => {
+        if (this.crashed && this.worker === null) this.handlers.onCrash(this.spawnFailure);
+      });
     }
   }
 

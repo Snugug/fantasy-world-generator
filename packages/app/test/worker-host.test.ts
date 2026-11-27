@@ -139,6 +139,22 @@ describe('WorkerHost', () => {
     host.post(hit);
   });
 
+  it('a start failure is not reported if the host recovered before the report', async () => {
+    let failing = true;
+    const onCrash = vi.fn();
+    const host = new WorkerHost(
+      () => {
+        if (failing) throw new Error('boom');
+        return new FakeWorker();
+      },
+      { onMessage: vi.fn(), onCrash },
+    );
+    failing = false;
+    expect(host.restartIfCrashed()).toBe(true);
+    await Promise.resolve();
+    expect(onCrash).not.toHaveBeenCalled();
+  });
+
   it('restart after a throwing constructor retries create', async () => {
     const workers: FakeWorker[] = [];
     let failing = true;
@@ -155,6 +171,7 @@ describe('WorkerHost', () => {
     await Promise.resolve();
     expect(host.restartIfCrashed()).toBe(false);
     expect(host.crashed).toBe(true);
+    expect(onCrash).toHaveBeenCalledTimes(1);
     failing = false;
     expect(host.restartIfCrashed()).toBe(true);
     expect(host.crashed).toBe(false);
