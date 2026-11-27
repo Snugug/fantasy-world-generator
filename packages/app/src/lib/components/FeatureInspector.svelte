@@ -8,6 +8,7 @@
     type Language,
     type Religion,
     type Route,
+    type SacredFigureKind,
     type Settlement,
   } from '@fantasy-maps/core';
   import {
@@ -202,6 +203,16 @@
       .filter((x): x is { language: Language; share: number } => Boolean(x.language && x.share > 0))
       .sort((a, b) => b.share - a.share || a.language.id - b.language.id);
   }
+
+  const FIGURE_LABEL: Record<SacredFigureKind, string> = {
+    deity: 'Deity',
+    patron: 'Patron',
+    spirit: 'Spirit',
+    ancestor: 'Ancestor',
+    master: 'Founder',
+    chorus: 'Chorus',
+    covenant: 'Covenant',
+  };
 
   function liturgicalLanguageFor(r: Religion): Language | null {
     if (r.liturgicalLanguageId == null) return null;
@@ -424,39 +435,48 @@
       {@const townId = hit.settlement.id}
       <div class="street-focus-block" data-testid="inspector-street-focus">
         {#if streetReligion}
-          <div class="street-religion-row" data-testid="inspector-building-religion">
-            <span class="material-symbols-outlined realm-row-icon" title="Religion" aria-hidden="true">flare</span>
-            {#if streetReligion.religion}
-              <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
-            {/if}
-            <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
-          </div>
-          {#if streetReligion.religion}
-            {@const rel = streetReligion.religion}
-            {@const supreme = rel.deities[0]}
-            {@const litLang = liturgicalLanguageFor(rel)}
-            {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
-            {@const traits = [
-              ...(streetHolyStatus ? [streetHolyStatus.role] : []),
-              formatSlugLabel(rel.form),
-              formatSlugLabel(rel.exclusivity),
-              formatSlugLabel(rel.outreach),
-            ]}
-            <div class="holy-callout street-holy-callout" data-testid="inspector-building-religion-details">
-              <div class="holy-copy">
-                <span class="holy-role">{traits.join(' · ')}</span>
-                {#if supreme}
-                  <span class="holy-figure">{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</span>
-                {/if}
-                {#if rel.tenets.length > 0}
-                  <span class="holy-tenets">{rel.tenets.join(' · ')}</span>
-                {/if}
-                {#if litLang && litLang.id !== topSpoken?.language.id}
-                  <span class="holy-liturgical" data-testid="inspector-liturgical-language">Liturgical: {litLang.name}</span>
-                {/if}
-              </div>
+          <div class="street-religion-section" data-testid="inspector-building-religion">
+            <div class="street-religion-row">
+              <span class="material-symbols-outlined realm-row-icon" title="Religion" aria-hidden="true">flare</span>
+              {#if streetReligion.religion}
+                <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
+              {/if}
+              <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
+              {#if streetHolyStatus}
+                <span class="context-sep" aria-hidden="true">·</span>
+                <span class="holy-role">{streetHolyStatus.role}</span>
+              {/if}
             </div>
-          {/if}
+            {#if streetReligion.religion}
+              {@const rel = streetReligion.religion}
+              {@const supreme = rel.deities[0]}
+              {@const litLang = liturgicalLanguageFor(rel)}
+              {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
+              {@const showLiturgical = Boolean(litLang && litLang.id !== topSpoken?.language.id)}
+              {#if supreme || rel.tenets.length > 0 || showLiturgical}
+                <dl class="religion-facts" data-testid="inspector-building-religion-details">
+                  {#if supreme}
+                    <div>
+                      <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                      <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
+                    </div>
+                  {/if}
+                  {#if rel.tenets.length > 0}
+                    <div>
+                      <dt>Tenets</dt>
+                      <dd>{rel.tenets.join(', ')}</dd>
+                    </div>
+                  {/if}
+                  {#if showLiturgical && litLang}
+                    <div data-testid="inspector-liturgical-language">
+                      <dt>Liturgy</dt>
+                      <dd>{litLang.name}</dd>
+                    </div>
+                  {/if}
+                </dl>
+              {/if}
+            {/if}
+          </div>
         {/if}
         {#if subject.ward || subject.landUse}
           <div class="fact-row">
@@ -568,20 +588,34 @@
             {#if holyStatus && !streetHolyStatus}
               {@const supreme = holyStatus.religion.deities[0]}
               {@const litLang = liturgicalLanguageFor(holyStatus.religion)}
+              {@const showLiturgical = Boolean(litLang && litLang.id !== spokenLanguages[0]?.language.id)}
               <div class="holy-callout" data-testid="inspector-holy-site">
-                <span class="material-symbols-outlined holy-icon" aria-hidden="true">account_balance</span>
-                <div class="holy-copy">
+                <div class="holy-head">
+                  <span class="material-symbols-outlined holy-icon" aria-hidden="true">account_balance</span>
                   <span class="holy-role">{holyStatus.role} · {holyStatus.religion.name}</span>
-                  {#if supreme}
-                    <span class="holy-figure">{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</span>
-                  {/if}
-                  {#if holyStatus.religion.tenets.length > 0}
-                    <span class="holy-tenets">{holyStatus.religion.tenets.join(' · ')}</span>
-                  {/if}
-                  {#if litLang && litLang.id !== spokenLanguages[0]?.language.id}
-                    <span class="holy-liturgical" data-testid="inspector-liturgical-language">Liturgical: {litLang.name}</span>
-                  {/if}
                 </div>
+                {#if supreme || holyStatus.religion.tenets.length > 0 || showLiturgical}
+                  <dl class="religion-facts">
+                    {#if supreme}
+                      <div>
+                        <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                        <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
+                      </div>
+                    {/if}
+                    {#if holyStatus.religion.tenets.length > 0}
+                      <div>
+                        <dt>Tenets</dt>
+                        <dd>{holyStatus.religion.tenets.join(', ')}</dd>
+                      </div>
+                    {/if}
+                    {#if showLiturgical && litLang}
+                      <div data-testid="inspector-liturgical-language">
+                        <dt>Liturgy</dt>
+                        <dd>{litLang.name}</dd>
+                      </div>
+                    {/if}
+                  </dl>
+                {/if}
               </div>
             {/if}
             <div class="faith-bar" aria-hidden="true">
@@ -1350,11 +1384,34 @@
     gap: 0.5rem;
   }
 
-  .street-holy-callout {
-    padding: 0.5rem;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-subtle);
-    border-radius: 0.25rem;
+  .street-religion-section {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .religion-facts {
+    margin: 0;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  .religion-facts > div {
+    display: flex;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .religion-facts dt {
+    flex: 0 0 4rem;
+    color: var(--text-secondary);
+  }
+
+  .religion-facts dd {
+    margin: 0;
+    color: var(--text-primary);
+    min-width: 0;
   }
 
   .realm-row-icon {
@@ -1435,11 +1492,17 @@
   }
 
   .holy-callout {
-    display: flex;
-    align-items: flex-start;
+    display: grid;
     gap: 0.25rem;
-    padding-bottom: 0.25rem;
+    padding-bottom: 0.5rem;
     border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .holy-head {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
   }
 
   .holy-icon {
@@ -1447,28 +1510,9 @@
     flex-shrink: 0;
   }
 
-  .holy-copy {
-    display: grid;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
   .holy-role {
     color: var(--accent-brass);
     font-weight: 500;
-  }
-
-  .holy-figure {
-    color: var(--text-primary);
-  }
-
-  .holy-tenets {
-    color: var(--text-secondary);
-  }
-
-  .holy-liturgical {
-    color: var(--text-secondary);
-    font-style: italic;
   }
 
   .faith-list {
