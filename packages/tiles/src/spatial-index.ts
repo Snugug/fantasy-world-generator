@@ -15,6 +15,7 @@ import {
   type Culture,
   type InstitutionKind,
   type InstitutionScale,
+  type Language,
   type Polity,
   type RailServiceKind,
   type RealizedSettlementGeometry,
@@ -66,6 +67,8 @@ export interface HitTestResult {
   secondaryReligion: { religion: Religion; share: number } | null;
   /** Ordered faiths present at this place (unbounded breakdown for both settlements and open ground). */
   religions: Array<{ religion: Religion; share: number }>;
+  /** Ordered spoken languages present at this place (settlements and open ground). */
+  languages: Array<{ language: Language; share: number }>;
   settlement: Settlement | null;
   ward: HitWardDetails | null;
   landmark: HitLandmarkDetails | null;
@@ -204,6 +207,7 @@ export class SpatialQueryEngine {
   >();
   private readonly polityById = new Map<number, Polity>();
   private readonly cultureById = new Map<number, Culture>();
+  private readonly languageById = new Map<number, Language>();
   private readonly religionById = new Map<number, Religion>();
 
   constructor(
@@ -245,6 +249,7 @@ export class SpatialQueryEngine {
 
     for (const p of state.polities) this.polityById.set(p.id, p);
     for (const c of state.cultures) this.cultureById.set(c.id, c);
+    for (const l of state.languages ?? []) this.languageById.set(l.id, l);
     for (const r of state.religions) this.religionById.set(r.id, r);
 
     const radiusM = meta.planetRadiusMeters;
@@ -413,6 +418,7 @@ export class SpatialQueryEngine {
         religion: null,
         secondaryReligion: null,
         religions: [],
+        languages: [],
         settlement: null,
         ward: null,
         landmark: null,
@@ -674,6 +680,34 @@ export class SpatialQueryEngine {
       }
     }
 
+    const languages: Array<{ language: Language; share: number }> = [];
+    if (bestSettlement) {
+      for (const [k, v] of Object.entries(bestSettlement.languageShares ?? {})) {
+        if (v <= 0) continue;
+        const l = this.languageById.get(Number(k));
+        if (l) languages.push({ language: l, share: v });
+      }
+      languages.sort((a, b) => b.share - a.share || a.language.id - b.language.id);
+    } else if (resolvedBiome !== 'ocean' && resolvedBiome !== 'lake') {
+      if (cells.languageShareOffsets && cells.languageShareOffsets.length === mesh.cellCount + 1) {
+        const start = cells.languageShareOffsets[cellId]!;
+        const end = cells.languageShareOffsets[cellId + 1]!;
+        for (let k = start; k < end; k++) {
+          const entryLid = cells.languageShareIds[k]!;
+          const w = cells.languageShareWeights[k]! / 255;
+          if (entryLid <= 0 || w <= 0) continue;
+          const l = this.languageById.get(entryLid);
+          if (l) languages.push({ language: l, share: w });
+        }
+      }
+      if (languages.length === 0 && cells.languageId) {
+        const lid = cells.languageId[cellId]!;
+        const pLang = lid > 0 ? this.languageById.get(lid) : undefined;
+        if (pLang) languages.push({ language: pLang, share: 1 });
+      }
+      languages.sort((a, b) => b.share - a.share || a.language.id - b.language.id);
+    }
+
     return {
       lon,
       lat,
@@ -690,6 +724,7 @@ export class SpatialQueryEngine {
       religion: primaryReligion,
       secondaryReligion,
       religions,
+      languages,
       settlement: bestSettlement,
       ward: hitWard,
       landmark: hitLandmark,
