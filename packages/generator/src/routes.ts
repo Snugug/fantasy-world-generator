@@ -972,7 +972,10 @@ function buildSafeSeaCoordinates(
   ) {
     pushAnchor(fromSeaPt, firstOcean);
     pushAnchor(fromHarborPt, firstOcean);
-  } else if (fromHarborPt[0] !== firstCenter[0] || fromHarborPt[1] !== firstCenter[1]) {
+  } else if (
+    (fromHarborPt[0] !== firstCenter[0] || fromHarborPt[1] !== firstCenter[1]) &&
+    segmentStaysOcean(state, fromHarborPt, firstCenter, firstOcean)
+  ) {
     pushAnchor(fromHarborPt, firstOcean);
   }
   pushAnchor(firstCenter, firstOcean);
@@ -997,7 +1000,10 @@ function buildSafeSeaCoordinates(
   ) {
     pushAnchor(toHarborPt, lastOcean);
     pushAnchor(toSeaPt, lastOcean);
-  } else if (toHarborPt[0] !== lastCenter[0] || toHarborPt[1] !== lastCenter[1]) {
+  } else if (
+    (toHarborPt[0] !== lastCenter[0] || toHarborPt[1] !== lastCenter[1]) &&
+    segmentStaysOcean(state, lastCenter, toHarborPt, lastOcean)
+  ) {
     pushAnchor(toHarborPt, lastOcean);
   }
 
@@ -1061,6 +1067,14 @@ function buildSafeSeaCoordinates(
     }
     nextPts.push(lastPt);
     nextHints.push(lastHint);
+    let passSafe = true;
+    for (let k = 0; k < nextPts.length - 1; k++) {
+      if (!segmentStaysOcean(state, nextPts[k]!, nextPts[k + 1]!, nextHints[k]!)) {
+        passSafe = false;
+        break;
+      }
+    }
+    if (!passSafe) break;
     oceanPts = nextPts;
     curHints = nextHints;
   }
