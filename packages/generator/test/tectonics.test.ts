@@ -134,6 +134,31 @@ describe('plate-tectonic continent generation', () => {
       expect(realContinents.length).toBeGreaterThanOrEqual(2);
       expect(comps[0]! / land).toBeLessThanOrEqual(0.75);
 
+      // Anti-atoll guard: ZERO enclosed seawater lagoons inside continents!
+      const oceanReach = new Uint8Array(mesh.cellCount);
+      const oq: number[] = [];
+      for (let c = 0; c < mesh.cellCount; c++) {
+        if (mesh.cellBoundaryFlags[c] === 1 && cells.elevationMeters[c]! < 0) {
+          oceanReach[c] = 1;
+          oq.push(c);
+        }
+      }
+      for (let qi = 0; qi < oq.length; qi++) {
+        const u = oq[qi]!;
+        for (let i = mesh.cellNeighborOffsets[u]!; i < mesh.cellNeighborOffsets[u + 1]!; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (oceanReach[nb] === 0 && cells.elevationMeters[nb]! < 0) {
+            oceanReach[nb] = 1;
+            oq.push(nb);
+          }
+        }
+      }
+      let enclosedWater = 0;
+      for (let c = 0; c < mesh.cellCount; c++) {
+        if (cells.elevationMeters[c]! < 0 && oceanReach[c] === 0) enclosedWater++;
+      }
+      expect(enclosedWater).toBe(0);
+
       // Hypsometry: mostly lowland, realistic alpine peaks
       let lowlands = 0;
       let mountains = 0;
