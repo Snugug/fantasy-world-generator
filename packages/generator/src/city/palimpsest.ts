@@ -11,6 +11,12 @@ import {
 import { getArchitecturalStyleSpec, type ArchitecturalStyleSpec } from '../architectural-styles.js';
 import { CITY_STYLE_PROFILES, type CityStyleProfile } from './style-profiles.js';
 
+export interface ResolvedBuildingStyle {
+  style: ArchitecturalStyle;
+  styleIndex: number;
+  profile: CityStyleProfile;
+}
+
 export interface CityPalimpsest {
   primaryStyle: ArchitecturalStyle;
   primaryStyleIndex: number;
@@ -35,6 +41,13 @@ export interface CityPalimpsest {
   wardStyleIndex(ward: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'>, wardIndex: number): number;
   wardStyleSpec(ward: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'>, wardIndex: number): ArchitecturalStyleSpec;
   wardProfile(ward: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'>, wardIndex: number): CityStyleProfile;
+  buildingStyle(
+    ward: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'> | undefined,
+    wardIndex: number,
+    xMeters: number,
+    yMeters: number,
+    buildingSeq: number,
+  ): ResolvedBuildingStyle;
   landmarkStyle(kind: InstitutionKind, ward?: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'>): ArchitecturalStyle;
   landmarkStyleIndex(kind: InstitutionKind, ward?: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'>): number;
   landmarkStyleSpec(kind: InstitutionKind, ward?: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'>): ArchitecturalStyleSpec;
@@ -140,6 +153,67 @@ export function resolveCityPalimpsest(
     return wardIndex % 3 === 1 ? substrateStyle : resolvedPrimary;
   };
 
+  const rawSyncreticShare =
+    arch.substrateCultureId !== undefined && settlement.cultureShares
+      ? (settlement.cultureShares[arch.substrateCultureId] ?? 0.4)
+      : 0.4;
+  const syncreticBaseShare = Math.max(0.32, Math.min(0.5, rawSyncreticShare));
+  const seedMix = (settlement.citySeed >>> 0) || 1;
+
+  const buildingStyle = (
+    ward: Pick<Ward, 'id' | 'enclosureRank' | 'landUse' | 'cultureTag'> | undefined,
+    wardIndex: number,
+    xMeters: number,
+    yMeters: number,
+    buildingSeq: number,
+  ): ResolvedBuildingStyle => {
+    if (ward) {
+      const foreign = foreignStyleByWardId.get(ward.id);
+      if (foreign) {
+        return {
+          style: foreign,
+          styleIndex: styleIndexOf(foreign),
+          profile: CITY_STYLE_PROFILES[foreign],
+        };
+      }
+    }
+    if (layeringMode === 'syncretic' && substrateStyle && substrateProfile && substrateStyleIndex !== undefined) {
+      // Interweave both traditions across every ward (including 1-ward & 2-ward settlements) in
+      // organic ~52 m neighborhood pockets, leaning slightly more substrate in secondary wards.
+      const gx = Math.floor(xMeters / 52);
+      const gy = Math.floor(yMeters / 52);
+      let pocket = Math.imul(gx ^ 0x9e3779b1, 0x85ebca6b) ^ Math.imul(gy ^ 0xc2b2ae35, 0x27d4eb2d) ^ seedMix;
+      pocket = Math.imul(pocket ^ (pocket >>> 15), 0x735a2d97);
+      const pocketVal = ((pocket ^ (pocket >>> 16)) >>> 0) / 0x100000000;
+
+      let local = Math.imul((buildingSeq + 1) ^ seedMix, 0x9e3779b1);
+      local = Math.imul(local ^ (local >>> 13), 0x85ebca6b);
+      const localVal = ((local ^ (local >>> 16)) >>> 0) / 0x100000000;
+
+      // 65% spatial pocket coherence + 35% per-plot blend => natural 2-4 building cultural clusters
+      const score = pocketVal * 0.65 + localVal * 0.35;
+      const threshold = wardIndex % 3 === 1 ? Math.min(0.68, syncreticBaseShare + 0.18) : syncreticBaseShare;
+      if (score < threshold) {
+        return {
+          style: substrateStyle,
+          styleIndex: substrateStyleIndex,
+          profile: substrateProfile,
+        };
+      }
+      return {
+        style: resolvedPrimary,
+        styleIndex: primaryStyleIndex,
+        profile: primaryProfile,
+      };
+    }
+    const resolved = ward ? wardStyle(ward, wardIndex) : resolvedPrimary;
+    return {
+      style: resolved,
+      styleIndex: styleIndexOf(resolved),
+      profile: CITY_STYLE_PROFILES[resolved],
+    };
+  };
+
   const normalizedArch = {
     primaryStyle: resolvedPrimary,
     ...(substrateStyle ? { substrateStyle } : {}),
@@ -176,6 +250,7 @@ export function resolveCityPalimpsest(
     wardStyleIndex: (ward, idx) => styleIndexOf(wardStyle(ward, idx)),
     wardStyleSpec: (ward, idx) => getArchitecturalStyleSpec(wardStyle(ward, idx)),
     wardProfile: (ward, idx) => CITY_STYLE_PROFILES[wardStyle(ward, idx)],
+    buildingStyle,
     landmarkStyle,
     landmarkStyleIndex: (kind, ward) => styleIndexOf(landmarkStyle(kind, ward)),
     landmarkStyleSpec: (kind, ward) => getArchitecturalStyleSpec(landmarkStyle(kind, ward)),

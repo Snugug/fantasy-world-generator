@@ -58,7 +58,8 @@ export function generateStreetNetwork(
   profile: CityStyleProfile,
   rng: Prng,
 ): StreetNetworkResult {
-  const { center, baseRadiusM, styleSpec, scaleBand, primaryAxisRad, contourAngleRad } = ctx;
+  const { center, baseRadiusM, scaleBand, primaryAxisRad, contourAngleRad } = ctx;
+  const styleSpec = ctx.palimpsest.streetStyleSpec();
   const rawLines: RawStreetLine[] = [];
   const gatePoints: Array<{ pos: Pt; angleRad: number }> = [];
   const [cx, cy] = center;

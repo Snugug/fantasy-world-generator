@@ -580,12 +580,6 @@
         </div>
 
         <div class="fact-row" data-testid="settlement-culture-style">
-          {#if settlementCulture}
-            <abbr class="metric-chip" title="Culture">
-              <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
-              <span><span class="visually-hidden">Culture: </span>{settlementCulture.name}</span>
-            </abbr>
-          {/if}
           <abbr class="metric-chip" data-testid="settlement-architecture" title="Architectural style">
             <span class="material-symbols-outlined" aria-hidden="true">architecture</span>
             <span><span class="visually-hidden">Architectural style: </span>{archHeritageLabel}</span>

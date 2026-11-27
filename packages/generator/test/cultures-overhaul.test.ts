@@ -656,4 +656,71 @@ describe('Group 1C: Street-Level CityPalimpsest Multi-Style Synthesis', () => {
     }
     expect(geom.buildings.length).toBeGreaterThan(20);
   });
+
+  it('interweaves both styles across syncretic cores (even 1-ward villages) with canopy crowns and octagonal sylvan landmarks', () => {
+    const { state, settlement } = makePalimpsestCityFixture({
+      primaryStyle: 'east-asian',
+      substrateStyle: 'sylvan-canopy',
+      layeringMode: 'syncretic',
+      wallTopology: 'unwalled',
+    });
+    // Collapse to a 1-ward village with 60/40 cultural mix
+    settlement.population = 1_200;
+    settlement.administrativeTier = 'village';
+    settlement.cultureShares = { 1: 0.6, 2: 0.4 };
+    settlement.wards = [settlement.wards[0]!];
+    settlement.wards[0]!.enclosureRank = 0;
+    settlement.institutions = [
+      {
+        id: 'inst-market',
+        domain: 'commercial',
+        kind: 'market',
+        scale: 'standard',
+        distribution: 'landmark',
+        fortified: false,
+        anchoredWardId: 'ward-0',
+        pinned: false,
+      },
+      {
+        id: 'inst-temple',
+        domain: 'religious',
+        kind: 'temple',
+        scale: 'standard',
+        distribution: 'landmark',
+        fortified: false,
+        anchoredWardId: 'ward-0',
+        pinned: false,
+      },
+    ];
+
+    const geom = synthesizeSettlementGeometry(state, settlement);
+    const eastAsianIdx = idxOf('east-asian');
+    const sylvanIdx = idxOf('sylvan-canopy');
+
+    const coreEastAsian = geom.buildings.filter((b) => b.wardId === 'ward-0' && b.styleIndex === eastAsianIdx);
+    const coreSylvan = geom.buildings.filter((b) => b.wardId === 'ward-0' && b.styleIndex === sylvanIdx);
+    expect(coreEastAsian.length).toBeGreaterThan(5);
+    expect(coreSylvan.length).toBeGreaterThan(5);
+    expect(coreSylvan.some((b) => b.kind === 'canopy-deck')).toBe(true);
+
+    // Sylvan canopy-deck clusters must have green canopy-zone crowns anchored beneath them
+    const canopyZones = geom.groundAreas.filter((g) => g.kind === 'canopy-zone');
+    expect(canopyZones.length).toBeGreaterThan(0);
+
+    // Sylvan market landmark uses an octagonal ring (8+ vertices, not a 4-vertex generic rectangle)
+    const market = geom.landmarks.find((l) => l.kind === 'market');
+    expect(market?.styleIndex).toBe(sylvanIdx);
+    expect((market?.parts[0]?.ring.length ?? 0) / 2).toBeGreaterThanOrEqual(8);
+  });
+
+  it('uses substrate street layout pattern in conquest-overlay and reoccupied-ruin settlements', () => {
+    const { state, settlement } = makePalimpsestCityFixture({
+      primaryStyle: 'east-asian',
+      substrateStyle: 'sylvan-canopy',
+      layeringMode: 'conquest-overlay',
+      wallTopology: 'unwalled',
+    });
+    const geom = synthesizeSettlementGeometry(state, settlement);
+    expect(geom.streets.some((st) => st.tier === 'canopy-walk')).toBe(true);
+  });
 });

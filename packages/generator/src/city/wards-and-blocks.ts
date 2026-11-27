@@ -1,4 +1,5 @@
 import {
+  ARCHITECTURAL_STYLES,
   dequantizeCityMeters,
   encodeMeterRing,
   type CityBuildingFootprint,
@@ -231,8 +232,10 @@ export function partitionCityWards(
       for (let c = 0; c < crownCount; c++) {
         const ang = (c / crownCount) * Math.PI * 2 + i * 0.7;
         const dist = (0.12 + rng.next() * 0.80) * clusterMaxR;
-        const cx = ctx.center[0] + Math.cos(ang) * dist;
-        const cy = ctx.center[1] + Math.sin(ang) * dist;
+        const anchor = c % 2 === 0 ? centroid : ctx.center;
+        const radiusScale = c % 2 === 0 ? 0.45 : 1.0;
+        const cx = anchor[0] + Math.cos(ang) * dist * radiusScale;
+        const cy = anchor[1] + Math.sin(ang) * dist * radiusScale;
         if (pointInPoly(cx, cy, valid) && ctx.isDry(cx, cy)) {
           const crownR = rng.range(30, 82);
           groundAreas.push({
@@ -645,4 +648,108 @@ export function buildRealizedUrbanPad(
   }
 
   return ensureClosedUniqueRing(poly, 40);
+}
+
+const SYLVAN_CANOPY_STYLE_INDEX = ARCHITECTURAL_STYLES.indexOf('sylvan-canopy');
+const LIVING_FLORA_STYLE_INDEX = ARCHITECTURAL_STYLES.indexOf('living-flora');
+
+/**
+ * Anchors organic `canopy-zone` tree crowns directly underneath placed `canopy-deck` / `flora-pod`
+ * buildings and sylvan/flora landmarks when no canopy crown already covers that cluster.
+ * Ensures syncretic, foreign-quarter, and outer-ward arboreal architecture visibly sits within
+ * lush canopy crowns instead of floating bare on a rectilinear street grid.
+ */
+export function appendArborealCanopyCrowns(
+  ctx: CitySiteContext,
+  groundAreas: CityGroundArea[],
+  buildings: ReadonlyArray<CityBuildingFootprint>,
+  landmarks: ReadonlyArray<CityLandmarkFeature>,
+  rng: Prng,
+): void {
+  const existingCenters: Array<[number, number, number]> = [];
+  let maxId = 1;
+  for (let i = 0; i < groundAreas.length; i++) {
+    const g = groundAreas[i]!;
+    if (g.id > maxId) maxId = g.id;
+    if (g.kind !== 'canopy-zone') continue;
+    const ring = g.ring;
+    const vc = ring.length >>> 1;
+    if (vc < 3) continue;
+    let sx = 0;
+    let sy = 0;
+    let maxR2 = 0;
+    for (let j = 0; j < ring.length; j += 2) {
+      sx += dequantizeCityMeters(ring[j]!);
+      sy += dequantizeCityMeters(ring[j + 1]!);
+    }
+    const cx = sx / vc;
+    const cy = sy / vc;
+    for (let j = 0; j < ring.length; j += 2) {
+      const dx = dequantizeCityMeters(ring[j]!) - cx;
+      const dy = dequantizeCityMeters(ring[j + 1]!) - cy;
+      if (dx * dx + dy * dy > maxR2) maxR2 = dx * dx + dy * dy;
+    }
+    existingCenters.push([cx, cy, Math.sqrt(maxR2)]);
+  }
+
+  const isCovered = (x: number, y: number, minGapM: number): boolean => {
+    for (let i = 0; i < existingCenters.length; i++) {
+      const e = existingCenters[i]!;
+      const dx = x - e[0];
+      const dy = y - e[1];
+      const thresh = Math.max(minGapM, e[2] * 0.72);
+      if (dx * dx + dy * dy <= thresh * thresh) return true;
+    }
+    return false;
+  };
+
+  let nextId = maxId + 1;
+
+  for (let i = 0; i < landmarks.length; i++) {
+    const lm = landmarks[i]!;
+    const sIdx = lm.styleIndex ?? ctx.styleIndex;
+    if (sIdx !== SYLVAN_CANOPY_STYLE_INDEX && sIdx !== LIVING_FLORA_STYLE_INDEX) continue;
+    const [cx, cy] = lm.centroid;
+    if (!ctx.isDry(cx, cy) || isCovered(cx, cy, 24)) continue;
+    const [x0, y0, x1, y1] = lm.boundsMeters;
+    const crownR = Math.max(24, Math.min(48, Math.hypot(x1 - x0, y1 - y0) * 0.58 + rng.range(4, 10)));
+    groundAreas.push({
+      id: nextId++,
+      kind: 'canopy-zone',
+      wardId: lm.wardId,
+      ring: encodeMeterRing(regularPoly(12, crownR, rng.range(0, 1), cx, cy)),
+      tone: 3,
+      minZoom: 10,
+      styleIndex: sIdx,
+    });
+    existingCenters.push([cx, cy, crownR]);
+  }
+
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i]!;
+    if (b.kind !== 'canopy-deck' && b.kind !== 'flora-pod') continue;
+    const vc = b.ring.length >>> 1;
+    if (vc < 3) continue;
+    let sx = 0;
+    let sy = 0;
+    for (let j = 0; j < b.ring.length; j += 2) {
+      sx += dequantizeCityMeters(b.ring[j]!);
+      sy += dequantizeCityMeters(b.ring[j + 1]!);
+    }
+    const cx = sx / vc;
+    const cy = sy / vc;
+    if (!ctx.isDry(cx, cy) || isCovered(cx, cy, 26)) continue;
+    const crownR = rng.range(22, 36);
+    const sIdx = b.styleIndex ?? (b.kind === 'flora-pod' ? LIVING_FLORA_STYLE_INDEX : SYLVAN_CANOPY_STYLE_INDEX);
+    groundAreas.push({
+      id: nextId++,
+      kind: 'canopy-zone',
+      wardId: b.wardId,
+      ring: encodeMeterRing(regularPoly(12, crownR, rng.range(0, 1), cx, cy)),
+      tone: 3,
+      minZoom: 10,
+      styleIndex: sIdx,
+    });
+    existingCenters.push([cx, cy, crownR]);
+  }
 }

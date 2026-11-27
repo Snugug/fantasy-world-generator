@@ -254,6 +254,11 @@ function buildLandmarkParts(
           : regularPoly(6, s * 0.72, angleRad, cx, cy);
       pushPart(outer, 'main', 3, 1);
       pushPart(regularPoly(8, s * 0.28, angleRad, cx, cy), 'tower', 4, 3);
+    } else if (style === 'sylvan-canopy' || style === 'living-flora') {
+      // Elevated octagonal bough-sanctuary / living grove pavilion
+      pushPart(regularPoly(8, s * 0.82, angleRad + Math.PI / 8, cx, cy), 'plinth', 1, 0);
+      pushPart(regularPoly(8, s * 0.56, angleRad, cx, cy), 'main', 3, 1);
+      pushPart(regularPoly(8, s * 0.24, angleRad + Math.PI / 8, cx, cy), 'dome', 4, 3);
     } else {
       pushPart(rectPoly(s * 1.2, s * 0.8, angleRad, cx, cy), 'plinth', 1, 0);
       pushPart(rectPoly(s * 0.9, s * 0.56, angleRad, cx, cy), 'main', 3, 2);
@@ -403,6 +408,17 @@ function buildLandmarkParts(
     pushPart(regularPoly(8, s * 0.3, angleRad, cx, cy), 'tower', 4, 3);
   } else if (style === 'subterranean-hold' && (kind === 'manufactory' || kind === 'armory' || kind === 'treasury')) {
     pushPart(rectPoly(s * 0.95, s * 0.72, angleRad, cx, cy), 'subterranean', 2, 2);
+  } else if (style === 'sylvan-canopy' || style === 'living-flora') {
+    // Octagonal canopy-deck hall / open-air bough market
+    const useCourtyard = kind === 'caravanserai' || kind === 'market' || kind === 'university';
+    const outer = regularPoly(8, s * 0.72, angleRad + Math.PI / 8, cx, cy);
+    if (useCourtyard) {
+      const inner = insetPoly(outer, 0.48, [cx, cy]);
+      pushPart(outer, 'main', 2, 1, inner);
+    } else {
+      pushPart(outer, 'main', 2, 1);
+      pushPart(regularPoly(8, s * 0.28, angleRad, cx, cy), 'dome', 3, 2);
+    }
   } else {
     // Market, caravanserai, guildhall, town-hall, bank, university, warehouse, etc.
     const useCourtyard = kind === 'caravanserai' || kind === 'market' || kind === 'university';

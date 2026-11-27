@@ -213,15 +213,16 @@ export function generateCityBuildings(
   const wardEntries: WardEntryWithBbox[] = Array.from(wardPart.wardRingsById.entries()).map(
     ([id, ring]) => ({ id, ring, bbox: ringBbox(ring) }),
   );
-  const fallbackWardStyle = { profile, styleIndex: ctx.styleIndex };
-  const wardStyleMap = new Map<string, { profile: CityStyleProfile; styleIndex: number }>();
+  const wardById = new Map<string, { ward: (typeof ctx.settlement.wards)[number]; index: number }>();
   for (let wi = 0; wi < ctx.settlement.wards.length; wi++) {
     const w = ctx.settlement.wards[wi]!;
-    wardStyleMap.set(w.id, {
-      profile: ctx.palimpsest.wardProfile(w, wi),
-      styleIndex: ctx.palimpsest.wardStyleIndex(w, wi),
-    });
+    wardById.set(w.id, { ward: w, index: wi });
   }
+  const resolvePlotStyle = (wardId: string, px: number, py: number, seq: number): { profile: CityStyleProfile; styleIndex: number } => {
+    const entry = wardById.get(wardId);
+    const resolved = ctx.palimpsest.buildingStyle(entry?.ward, entry?.index ?? 0, px, py, seq);
+    return { profile: resolved.profile, styleIndex: resolved.styleIndex };
+  };
   const buildings: CityBuildingFootprint[] = [];
   let bldgId = 1;
 
@@ -234,8 +235,10 @@ export function generateCityBuildings(
 
   const bandSizeMult =
     scaleBand === 'metropolis' ? 1.48 : scaleBand === 'city' ? 1.50 : scaleBand === 'town' ? 1.40 : 1.18;
-  const maxClampedW = Math.max(profile.bldgMaxW * bandSizeMult * 1.35, 36);
-  const maxClampedD = Math.max(profile.bldgMaxD * bandSizeMult * 1.35, 36);
+  const maxProfileW = Math.max(profile.bldgMaxW, ctx.palimpsest.substrateProfile?.bldgMaxW ?? 0);
+  const maxProfileD = Math.max(profile.bldgMaxD, ctx.palimpsest.substrateProfile?.bldgMaxD ?? 0);
+  const maxClampedW = Math.max(maxProfileW * bandSizeMult * 1.35, 36);
+  const maxClampedD = Math.max(maxProfileD * bandSizeMult * 1.35, 36);
 
   const tryPlaceBuilding = (
     px: number,
@@ -271,7 +274,7 @@ export function generateCityBuildings(
     if (clearanceGrid.overlaps(px, py, footprintRadius * streetScale, 0)) return false;
 
     const wardId = resolvedWardId ?? findWardIdAt(px, py, wardEntries);
-    const activeWardStyle = wardStyleOverride ?? wardStyleMap.get(wardId) ?? fallbackWardStyle;
+    const activeWardStyle = wardStyleOverride ?? resolvePlotStyle(wardId, px, py, bldgId);
     const geom = buildFootprintGeometry(activeWardStyle.profile, px, py, w, d, angleRad, rng);
     const cleanRing = geom.ring;
     if (cleanRing.length < 3) return false;
@@ -385,7 +388,7 @@ export function generateCityBuildings(
         }
         const coreSizeBoost = distC < baseRadiusM * 0.48 ? 1.12 : 0.94;
         const probeWardId = findWardIdAt(baseX, baseY, wardEntries);
-        const probeStyle = wardStyleMap.get(probeWardId) ?? fallbackWardStyle;
+        const probeStyle = resolvePlotStyle(probeWardId, baseX, baseY, bldgId);
         const wardSetback = probeStyle.profile.archetype === 'canopy-deck' ? 4.5 : setback;
         const w = Math.min(
           maxClampedW,
@@ -407,7 +410,7 @@ export function generateCityBuildings(
           const px = baseX + nx * off * sgn;
           const py = baseY + ny * off * sgn;
           const finalWardId = findWardIdAt(px, py, wardEntries);
-          const finalStyle = wardStyleMap.get(finalWardId) ?? probeStyle;
+          const finalStyle = resolvePlotStyle(finalWardId, px, py, bldgId);
           if (
             tryPlaceBuilding(
               px,
@@ -487,7 +490,7 @@ export function generateCityBuildings(
 
       const sizeMult = (pass === 0 ? (inInnerCore ? 1.04 : 0.88) : 0.78) * bandSizeMult;
       const candWardId = findWardIdAt(px, py, wardEntries);
-      const candStyle = wardStyleMap.get(candWardId) ?? fallbackWardStyle;
+      const candStyle = resolvePlotStyle(candWardId, px, py, bldgId);
       const w = Math.min(
         maxClampedW,
         rng.range(candStyle.profile.bldgMinW, candStyle.profile.bldgMaxW) * sizeMult,

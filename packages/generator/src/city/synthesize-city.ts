@@ -16,7 +16,7 @@ import { buildCitySiteContext } from './site-context.js';
 import { CITY_STYLE_PROFILES } from './style-profiles.js';
 import { generateStreetNetwork } from './street-networks.js';
 import { generateWallsAndWater } from './walls-and-water.js';
-import { buildRealizedUrbanPad, partitionCityWards } from './wards-and-blocks.js';
+import { appendArborealCanopyCrowns, buildRealizedUrbanPad, partitionCityWards } from './wards-and-blocks.js';
 
 function expandBoundsFromBuffer(
   buf: Int16Array,
@@ -68,6 +68,8 @@ export function synthesizeSettlementGeometry(
     occupancy,
     bldgRng,
   );
+
+  appendArborealCanopyCrowns(ctx, wardPart.groundAreas, buildings, landmarks, wardRng);
 
   // Build urban-pad AFTER streets, walls, landmarks, and buildings exist so the subtle cleared-ground
   // wash wraps the actual realized urban core (including outer-ring buildings) with zero belt pinch
