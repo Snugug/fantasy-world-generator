@@ -115,4 +115,50 @@ describe('WorkerHost', () => {
     expect(onMessage).not.toHaveBeenCalled();
     expect(onCrash).toHaveBeenCalledTimes(1);
   });
+
+  it('replies after a crash are dropped', () => {
+    const { workers, onMessage } = setup();
+    workers[0]!.fail();
+    workers[0]!.reply(reply);
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it('a throwing Worker constructor reports a crash', async () => {
+    const onCrash = vi.fn();
+    const host = new WorkerHost(
+      () => {
+        throw new Error('no workers here');
+      },
+      { onMessage: vi.fn(), onCrash },
+    );
+    expect(host.crashed).toBe(true);
+    expect(onCrash).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(onCrash).toHaveBeenCalledTimes(1);
+    expect(onCrash.mock.calls[0]![0]).toContain('no workers here');
+    host.post(hit);
+  });
+
+  it('restart after a throwing constructor retries create', async () => {
+    const workers: FakeWorker[] = [];
+    let failing = true;
+    const onCrash = vi.fn();
+    const host = new WorkerHost(
+      () => {
+        if (failing) throw new Error('boom');
+        const w = new FakeWorker();
+        workers.push(w);
+        return w;
+      },
+      { onMessage: vi.fn(), onCrash },
+    );
+    await Promise.resolve();
+    expect(host.restartIfCrashed()).toBe(false);
+    expect(host.crashed).toBe(true);
+    failing = false;
+    expect(host.restartIfCrashed()).toBe(true);
+    expect(host.crashed).toBe(false);
+    host.post(hit);
+    expect(workers[0]!.posted).toEqual([hit]);
+  });
 });

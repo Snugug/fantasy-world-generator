@@ -29,27 +29,47 @@ function crashMessage(ev: ErrorEvent): string {
  * the host reports it and keeps the dead worker until `restartIfCrashed`.
  */
 export class WorkerHost {
-  private worker: WorkerLike;
+  /** Null only when `create` threw; the host is then crashed. */
+  private worker: WorkerLike | null = null;
   crashed = false;
 
   constructor(
     private readonly create: () => WorkerLike,
     private readonly handlers: WorkerHostHandlers,
   ) {
-    this.worker = this.spawn();
+    if (!this.spawn()) {
+      // Deferred so the owner has finished constructing before it hears about the crash.
+      queueMicrotask(() => this.handlers.onCrash(this.spawnFailure));
+    }
   }
 
-  private spawn(): WorkerLike {
-    const w = this.create();
+  private spawnFailure = '';
+
+  /** Creates and wires a worker. False (host left crashed) when `create` throws. */
+  private spawn(): boolean {
+    let w: WorkerLike;
+    try {
+      w = this.create();
+    } catch (err) {
+      this.worker = null;
+      this.crashed = true;
+      const detail = err instanceof Error ? err.message : '';
+      this.spawnFailure = detail
+        ? `The world worker could not start: ${detail}`
+        : 'The world worker could not start.';
+      return false;
+    }
+    this.worker = w;
+    this.crashed = false;
     w.onmessage = (ev) => {
-      if (w === this.worker) this.handlers.onMessage(ev.data);
+      if (w === this.worker && !this.crashed) this.handlers.onMessage(ev.data);
     };
     w.onerror = (ev) => {
       ev.preventDefault();
       this.crash(w, crashMessage(ev));
     };
     w.onmessageerror = () => this.crash(w, 'The world worker sent an unreadable reply.');
-    return w;
+    return true;
   }
 
   private crash(w: WorkerLike, message: string): void {
@@ -60,15 +80,16 @@ export class WorkerHost {
 
   /** Posts to the live worker; dropped while crashed. */
   post(req: WorkerRequest): void {
-    if (!this.crashed) this.worker.postMessage(req);
+    if (!this.crashed) this.worker?.postMessage(req);
   }
 
-  /** Replaces a crashed worker with a fresh one. True when it did; the new worker has no world. */
+  /**
+   * Replaces a crashed worker with a fresh one. True when it did; the new worker has no
+   * world. False when nothing was crashed, or when `create` threw again (still crashed).
+   */
   restartIfCrashed(): boolean {
     if (!this.crashed) return false;
-    this.worker.terminate();
-    this.crashed = false;
-    this.worker = this.spawn();
-    return true;
+    this.worker?.terminate();
+    return this.spawn();
   }
 }
