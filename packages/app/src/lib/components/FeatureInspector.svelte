@@ -18,6 +18,7 @@
     formatTemperature,
     isOverlayChecked,
     resolveDeFactoPolityLanguage,
+    resolveStreetBuildingReligion,
   } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import type { HitTestResult } from '@fantasy-maps/tiles';
@@ -127,6 +128,18 @@
   $effect(() => {
     void subject.title;
     if (bodyEl) bodyEl.scrollTop = 0;
+  });
+
+  const streetReligion = $derived.by(() => {
+    const hit = shownHit;
+    if (!hit?.settlement || subject.kind !== 'street') return null;
+    const institutionId =
+      feature?.kind === 'landmark' ? feature.institutionId : (hit.landmark?.institutionId ?? null);
+    return resolveStreetBuildingReligion(hit.settlement, store.summary?.religions ?? [], {
+      institutionId,
+      buildingKind: !institutionId ? (hit.building?.kind ?? null) : null,
+      wardId: hit.building?.wardId ?? hit.ward?.id ?? null,
+    });
   });
 
   /** What the map knows of the realm inspected: settlements, population, capital, official languages & faiths. */
@@ -399,9 +412,18 @@
         {/if}
       </div>
     {/if}
-    {#if hit.settlement && (subject.ward || subject.landUse)}
+    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion)}
       {@const townId = hit.settlement.id}
       <div class="fact-row" data-testid="inspector-street-focus">
+        {#if streetReligion}
+          <abbr class="metric-chip" title="Religion" data-testid="inspector-building-religion">
+            <span class="material-symbols-outlined" aria-hidden="true">flare</span>
+            {#if streetReligion.religion}
+              <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
+            {/if}
+            <span><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
+          </abbr>
+        {/if}
         {#if subject.ward}
           {@const ward = subject.ward}
           <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>

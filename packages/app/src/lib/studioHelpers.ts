@@ -8,6 +8,7 @@ import {
   type Biome,
   type Language,
   type Polity,
+  type Religion,
   type Settlement,
   type TransportTechParams,
   type TravelMode,
@@ -690,4 +691,91 @@ export function resolveDeFactoPolityLanguage(
     }
   }
   return bestId >= 0 ? (livingById.get(bestId) ?? null) : null;
+}
+
+export interface StreetBuildingReligion {
+  label: string;
+  religion: Religion | null;
+}
+
+function matchReligionByTag(tag: string, religions: readonly Religion[]): Religion | null {
+  for (const r of religions) {
+    if (r.name === tag) return r;
+  }
+  for (const r of religions) {
+    if (tag.endsWith(`(${r.name})`)) return r;
+  }
+  return null;
+}
+
+function dominantSettlementReligion(
+  settlement: Settlement,
+  religions: readonly Religion[],
+): Religion | null {
+  if (religions.length === 0 || !settlement.religionShares) return null;
+  const byId = new Map(religions.map((r) => [r.id, r]));
+  let best: Religion | null = null;
+  let bestShare = -1;
+  for (const [k, share] of Object.entries(settlement.religionShares)) {
+    if (!(share > 0)) continue;
+    const rel = byId.get(Number(k));
+    if (!rel) continue;
+    if (share > bestShare || (share === bestShare && best && rel.id < best.id)) {
+      bestShare = share;
+      best = rel;
+    }
+  }
+  return best;
+}
+
+/**
+ * Resolves the dedicated religion (and matched `Religion` record) for an inspected religious
+ * landmark or shrine building in a city street view. Returns `null` for non-religious structures.
+ */
+export function resolveStreetBuildingReligion(
+  settlement: Settlement,
+  religions: readonly Religion[],
+  opts: {
+    institutionId?: string | null;
+    buildingKind?: string | null;
+    wardId?: string | null;
+  },
+): StreetBuildingReligion | null {
+  if (opts.institutionId) {
+    const inst = settlement.institutions.find((i) => i.id === opts.institutionId);
+    if (!inst || inst.domain !== 'religious') return null;
+    if (inst.tag) {
+      return {
+        label: inst.tag,
+        religion: matchReligionByTag(inst.tag, religions),
+      };
+    }
+    const dom = dominantSettlementReligion(settlement, religions);
+    return dom ? { label: dom.name, religion: dom } : null;
+  }
+
+  if (opts.buildingKind === 'shrine') {
+    if (opts.wardId) {
+      const wardInst = settlement.institutions.find(
+        (i) => i.domain === 'religious' && i.anchoredWardId === opts.wardId && i.tag,
+      );
+      if (wardInst?.tag) {
+        return {
+          label: wardInst.tag,
+          religion: matchReligionByTag(wardInst.tag, religions),
+        };
+      }
+    }
+    const dom = dominantSettlementReligion(settlement, religions);
+    if (dom) return { label: dom.name, religion: dom };
+    const anyRelInst = settlement.institutions.find((i) => i.domain === 'religious' && i.tag);
+    if (anyRelInst?.tag) {
+      return {
+        label: anyRelInst.tag,
+        religion: matchReligionByTag(anyRelInst.tag, religions),
+      };
+    }
+  }
+
+  return null;
 }
