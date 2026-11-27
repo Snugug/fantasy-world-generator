@@ -702,7 +702,7 @@ export function compileCityTileLayers(
       }
       const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-      if (runs.length > 0 && st.railCrossing) {
+      if (runs.length > 0 && st.railCrossing && coord.z >= 10) {
         // Over the railway: drawn above the rail layers (city-details), the street running on beneath.
         const tierKey = st.tier === 'secondary' || st.tier === 'alley' || st.tier === 'canopy-walk' ? st.tier : 'arterial';
         const bridge = st.railCrossing === 'bridge';
