@@ -46,11 +46,9 @@ export interface TectonicRegimeConfig {
   seaRinged: boolean;
   /** Super-domain plate count range [min, max]. */
   plateCount: [number, number];
-  /** Base retro-drift distance in canonical sheet units. */
-  driftScale: number;
   /** Minimum divergent rift clearance half-width in canonical units. */
   riftClearance: number;
-  /** Relative mountain relief multiplier. */
+  /** Relative mountain spine height multiplier. */
   orogenyScale: number;
   /** Relative volcanic island arc prominence. */
   islandArcScale: number;
@@ -66,30 +64,27 @@ export const TECTONIC_REGIMES: Readonly<Record<TectonicTemplateId, TectonicRegim
   continents: {
     targetLandFrac: [0.30, 0.44],
     seaRinged: true,
-    plateCount: [10, 12],
-    driftScale: 0.15,
+    plateCount: [10, 16],
     riftClearance: 0.095,
-    orogenyScale: 1.06,
-    islandArcScale: 0.88,
+    orogenyScale: 1.04,
+    islandArcScale: 0.85,
     volcanoCount: [10, 22],
   },
   continent: {
     targetLandFrac: [0.30, 0.44],
     seaRinged: true,
-    plateCount: [10, 12],
-    driftScale: 0.15,
+    plateCount: [10, 16],
     riftClearance: 0.095,
-    orogenyScale: 1.06,
-    islandArcScale: 0.88,
+    orogenyScale: 1.04,
+    islandArcScale: 0.85,
     volcanoCount: [10, 22],
   },
   pangea: {
-    targetLandFrac: [0.46, 0.60],
+    targetLandFrac: [0.46, 0.62],
     seaRinged: true,
     plateCount: [6, 8],
-    driftScale: 0.045,
     riftClearance: 0.015,
-    orogenyScale: 1.10,
+    orogenyScale: 1.04,
     islandArcScale: 0.72,
     volcanoCount: [10, 18],
   },
@@ -97,29 +92,26 @@ export const TECTONIC_REGIMES: Readonly<Record<TectonicTemplateId, TectonicRegim
     targetLandFrac: [0.44, 0.64],
     seaRinged: false,
     plateCount: [7, 9],
-    driftScale: 0.115,
-    riftClearance: 0.055,
-    orogenyScale: 0.96,
-    islandArcScale: 0.85,
+    riftClearance: 0.045,
+    orogenyScale: 0.74,
+    islandArcScale: 0.82,
     volcanoCount: [10, 20],
   },
   shattered: {
-    targetLandFrac: [0.24, 0.39],
+    targetLandFrac: [0.22, 0.38],
     seaRinged: true,
     plateCount: [10, 13],
-    driftScale: 0.185,
-    riftClearance: 0.085,
-    orogenyScale: 1.18,
+    riftClearance: 0.072,
+    orogenyScale: 0.96,
     islandArcScale: 1.0,
     volcanoCount: [10, 22],
   },
   fractious: {
-    targetLandFrac: [0.36, 0.56],
+    targetLandFrac: [0.34, 0.54],
     seaRinged: false,
     plateCount: [10, 13],
-    driftScale: 0.13,
-    riftClearance: 0.056,
-    orogenyScale: 1.14,
+    riftClearance: 0.052,
+    orogenyScale: 1.0,
     islandArcScale: 1.0,
     volcanoCount: [12, 24],
   },
@@ -140,10 +132,15 @@ interface PlateSeed {
   weight: number;
 }
 
+type ContinentTier = 'primary' | 'secondary' | 'micro' | 'none';
+
 interface InternalPlate {
   id: number; // 1..N
   name: string;
   crustKind: TectonicCrustKind;
+  tier: ContinentTier;
+  /** Primary spreading-axis side (+1 / -1) for `continents`, or 0 for other regimes. */
+  hemisphere: -1 | 0 | 1;
   cx: number;
   cy: number;
   seeds: PlateSeed[];
@@ -153,30 +150,6 @@ interface InternalPlate {
   omega: number;
   pivotX: number;
   pivotY: number;
-  /** Retro-drift multiplier specific to this plate. */
-  driftScale: number;
-  /** Noise phase for independent secondary coastal erosion. */
-  coastSalt: number;
-}
-
-/**
- * Angular tectonic craton spine segment (tapered ridge/capsule rather than a round Gaussian blob)
- * or negative gulf/sea carve cutting bays and epicontinental seas into a landmass.
- */
-interface CratonSpine {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  /** Half-width at start endpoint (canonical units). */
-  r0: number;
-  /** Half-width at end endpoint (canonical units) — tapering creates realistic angular peninsulas! */
-  r1: number;
-  strength: number;
-  /** When true, carves an inland sea, bay, or epicontinental gulf into continental crust. */
-  carve?: boolean;
-  /** Optional restriction to a specific plate index (0-based). */
-  plateIdx?: number;
 }
 
 interface Hotspot {
@@ -209,20 +182,13 @@ const VOLCANO_STEMS_B = [
   'ia', 'ir', 'is', 'oa', 'on', 'or', 'os', 'ua', 'ul', 'ur',
 ] as const;
 
-const VOLCANO_SUFFIX_FORMS: Readonly<Record<VolcanoKind, readonly string[]>> = {
-  stratovolcano: ['Mount {S}', '{S} Peak', '{S} Cone', '{S}horn'],
-  shield: ['{S} Dome', 'Mauna {S}', '{S} Shield', 'Mount {S}'],
-  caldera: ['{S} Caldera', '{S} Crater', '{S} Basin', 'Mount {S}'],
-  'rift-fissure': ['{S} Ridge', '{S} Rift', '{S} Crag', '{S} Vent'],
-};
-
 function generatePlateName(rng: Prng, crustKind: TectonicCrustKind, used: Set<string>): string {
-  for (let attempt = 0; attempt < 30; attempt++) {
+  for (let attempt = 0; attempt < 32; attempt++) {
     const base = rng.pick(PLATE_PREFIXES) + rng.pick(PLATE_SUFFIXES);
-    const full = crustKind === 'oceanic' ? `${base} Oceanic Plate` : `${base} Plate`;
-    if (!used.has(full)) {
-      used.add(full);
-      return full;
+    const label = crustKind === 'oceanic' && rng.next() < 0.35 ? `${base} Basin Plate` : `${base} Plate`;
+    if (!used.has(label)) {
+      used.add(label);
+      return label;
     }
   }
   const fallback = `Plate ${used.size + 1}`;
@@ -231,20 +197,24 @@ function generatePlateName(rng: Prng, crustKind: TectonicCrustKind, used: Set<st
 }
 
 function generateVolcanoName(rng: Prng, kind: VolcanoKind, used: Set<string>): string {
-  const forms = VOLCANO_SUFFIX_FORMS[kind];
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const stem =
-      rng.pick(VOLCANO_STEMS_A) +
-      rng.pick(VOLCANO_STEMS_B) +
-      (rng.next() < 0.35 ? rng.pick(['a', 'o', 'n', 'r', 's']) : '');
-    const tpl = rng.pick(forms);
-    const candidate = tpl.replace('{S}', stem);
-    if (!used.has(candidate)) {
-      used.add(candidate);
-      return candidate;
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const core = rng.pick(VOLCANO_STEMS_A) + rng.pick(VOLCANO_STEMS_B);
+    let label: string;
+    if (kind === 'caldera') {
+      label = rng.next() < 0.65 ? `${core} Caldera` : `Lake ${core}`;
+    } else if (kind === 'rift-fissure') {
+      label = rng.next() < 0.6 ? `${core} Fissure` : `${core} Rift`;
+    } else if (kind === 'shield') {
+      label = rng.next() < 0.55 ? `Mauna ${core}` : `Mount ${core}`;
+    } else {
+      label = rng.next() < 0.72 ? `Mount ${core}` : `${core} Peak`;
+    }
+    if (!used.has(label)) {
+      used.add(label);
+      return label;
     }
   }
-  const fallback = `Mount Caldera ${used.size + 1}`;
+  const fallback = `Mount Volc-${used.size + 1}`;
   used.add(fallback);
   return fallback;
 }
@@ -255,102 +225,9 @@ function plateVelocityAt(plate: InternalPlate, x: number, y: number): [number, n
   return [vx, vy];
 }
 
-function makeSpine(
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  r0: number,
-  r1: number,
-  strength: number = 1.0,
-  carve: boolean = false,
-  plateIdx?: number,
-): CratonSpine {
-  return { x0, y0, x1, y1, r0, r1, strength, carve, plateIdx };
-}
-
 /**
- * Helper to create an angular tectonic craton skeleton (main ridge + 1-2 protruding peninsular
- * arms + an indented bay/gulf carve) around `(cx, cy)` so landmasses have realistic irregular
- * continental geometry rather than smooth elliptical blobs.
- */
-function addFractalCratonSpines(
-  spines: CratonSpine[],
-  cx: number,
-  cy: number,
-  scaleX: number,
-  scaleY: number,
-  rng: Prng,
-  plateIdx?: number,
-  strength: number = 1.05,
-  withCarve: boolean = true,
-): void {
-  // Primary elongated craton axis (solid core, tapering from broad shield head to angular tail)
-  const mainAng = rng.range(0, Math.PI * 2);
-  const halfLen = rng.range(0.14, 0.23) * Math.sqrt(scaleX * scaleY);
-  const cosA = Math.cos(mainAng);
-  const sinA = Math.sin(mainAng);
-  const x0 = cx - cosA * halfLen * 0.9;
-  const y0 = cy - sinA * halfLen * 0.9;
-  const x1 = cx + cosA * halfLen * 1.1;
-  const y1 = cy + sinA * halfLen * 1.1;
-  const baseR = rng.range(0.145, 0.205) * Math.sqrt(scaleX * scaleY);
-  spines.push(makeSpine(x0, y0, x1, y1, baseR * 1.18, baseR * 0.72, strength * 1.12, false, plateIdx));
-
-  // Secondary branching tectonic arm / peninsula at 55-125 degrees off the main axis
-  const armCount = rng.next() < 0.7 ? 2 : 1;
-  for (let a = 0; a < armCount; a++) {
-    const side = a === 0 ? (rng.next() < 0.5 ? 1 : -1) : -1;
-    const armAng = mainAng + side * rng.range(0.85, 2.05);
-    const tAnchor = rng.range(0.18, 0.82);
-    const ax0 = x0 + (x1 - x0) * tAnchor;
-    const ay0 = y0 + (y1 - y0) * tAnchor;
-    const armLen = rng.range(0.12, 0.22) * Math.sqrt(scaleX * scaleY);
-    const ax1 = ax0 + Math.cos(armAng) * armLen;
-    const ay1 = ay0 + Math.sin(armAng) * armLen;
-    spines.push(
-      makeSpine(
-        ax0,
-        ay0,
-        ax1,
-        ay1,
-        baseR * rng.range(0.72, 0.94),
-        baseR * rng.range(0.34, 0.56),
-        strength * rng.range(0.98, 1.08),
-        false,
-        plateIdx,
-      ),
-    );
-  }
-
-  // Carve an organic coastal bay / epicontinental sea (Hudson Bay / Gulf / Baltic style)
-  if (withCarve) {
-    const carveSide = rng.next() < 0.5 ? 1 : -1;
-    const perpAng = mainAng + carveSide * Math.PI * 0.5 + rng.range(-0.35, 0.35);
-    const gx0 = cx + Math.cos(perpAng) * baseR * 1.45;
-    const gy0 = cy + Math.sin(perpAng) * baseR * 1.45;
-    const gx1 = cx + Math.cos(perpAng) * baseR * 0.52;
-    const gy1 = cy + Math.sin(perpAng) * baseR * 0.52;
-    spines.push(
-      makeSpine(
-        gx0,
-        gy0,
-        gx1,
-        gy1,
-        baseR * rng.range(0.42, 0.65),
-        baseR * rng.range(0.20, 0.36),
-        rng.range(0.68, 0.88),
-        true,
-        plateIdx,
-      ),
-    );
-  }
-}
-
-/**
- * Fast bilinearly interpolated 2-stage iterative domain-warp table covering the super-domain.
- * Breaks circular/elliptical symmetry completely so both plate boundaries and coastlines sweep
- * with sharp, organic planetary-scale curvature while keeping 32k-cell generation fast.
+ * Fast bilinearly interpolated domain-warp grid for organic curved plate boundaries
+ * (no straight Voronoi polygons, no round ocean bubbles).
  */
 interface WarpGrid {
   readonly cols: number;
@@ -361,48 +238,32 @@ interface WarpGrid {
   readonly invSpanY: number;
   readonly dx: Float32Array;
   readonly dy: Float32Array;
-  readonly crustDx: Float32Array;
-  readonly crustDy: Float32Array;
 }
 
 function buildWarpGrid(R: number, noise: ReturnType<typeof createNoise2D>): WarpGrid {
-  const cols = 80;
-  const rows = 48;
-  const minX = -0.45 * R;
-  const maxX = 1.45 * R;
-  const minY = -0.45;
-  const maxY = 1.45;
+  const cols = 72;
+  const rows = 44;
+  const minX = -0.35 * R;
+  const maxX = 1.35 * R;
+  const minY = -0.35;
+  const maxY = 1.35;
   const spanX = maxX - minX;
   const spanY = maxY - minY;
   const total = cols * rows;
   const dx = new Float32Array(total);
   const dy = new Float32Array(total);
-  const crustDx = new Float32Array(total);
-  const crustDy = new Float32Array(total);
 
   for (let j = 0; j < rows; j++) {
     const y = minY + (j / (rows - 1)) * spanY;
     for (let i = 0; i < cols; i++) {
       const x = minX + (i / (cols - 1)) * spanX;
       const idx = j * cols + i;
-
-      // Plate-boundary macro sweep (smooth large-scale fault arcs, never jittery circles)
       dx[idx] =
-        0.165 * noise.fbm(x * 1.35 + 2.3, y * 1.35 - 4.1, 2) +
-        0.042 * noise.fbm(x * 3.0 - 7.2, y * 3.0 + 1.9, 2);
+        0.155 * noise.fbm(x * 1.35 + 2.3, y * 1.35 - 4.1, 2) +
+        0.040 * noise.fbm(x * 3.1 - 7.2, y * 3.1 + 1.9, 2);
       dy[idx] =
-        0.165 * noise.fbm(x * 1.35 - 5.7, y * 1.35 + 3.4, 2) +
-        0.042 * noise.fbm(x * 3.0 + 4.8, y * 3.0 - 6.1, 2);
-
-      // Two-stage iterative Quilez warp for angular, non-blobby continental silhouettes
-      const qx = noise.fbm(x * 1.9 + 3.7, y * 1.9 - 5.1, 2);
-      const qy = noise.fbm(x * 1.9 - 6.3, y * 1.9 + 2.9, 2);
-      crustDx[idx] =
-        0.18 * noise.fbm((x + 0.28 * qx) * 2.4 + 1.1, (y + 0.28 * qy) * 2.4 - 2.3, 2) +
-        0.068 * noise.fbm(x * 5.2 - 2.9, y * 5.2 + 8.3, 2);
-      crustDy[idx] =
-        0.18 * noise.fbm((x + 0.28 * qx) * 2.4 - 4.4, (y + 0.28 * qy) * 2.4 + 5.7, 2) +
-        0.068 * noise.fbm(x * 5.2 + 7.1, y * 5.2 - 3.6, 2);
+        0.155 * noise.fbm(x * 1.35 - 5.7, y * 1.35 + 3.4, 2) +
+        0.040 * noise.fbm(x * 3.1 + 4.8, y * 3.1 - 6.1, 2);
     }
   }
 
@@ -415,8 +276,6 @@ function buildWarpGrid(R: number, noise: ReturnType<typeof createNoise2D>): Warp
     invSpanY: (rows - 1) / spanY,
     dx,
     dy,
-    crustDx,
-    crustDy,
   };
 }
 
@@ -435,72 +294,22 @@ function sampleGrid(arr: Float32Array, g: WarpGrid, x: number, y: number): numbe
 }
 
 /**
- * Evaluates distance to a tapered spine segment `(x0, y0) -> (x1, y1)` normalized by the
- * interpolated half-width `r(t)` along the segment, returning `0` on the spine and `1` at the rim.
+ * Generates emergent, Poisson-relaxed tectonic plates for all five Wilson-cycle regimes.
+ * Never hardcodes Earth-clone blueprints or artificial circular ocean plates.
  */
-function evalSpineNormDist(px: number, py: number, s: CratonSpine): number {
-  const vx = s.x1 - s.x0;
-  const vy = s.y1 - s.y0;
-  const l2 = vx * vx + vy * vy;
-  const t = l2 > 1e-8 ? clamp(((px - s.x0) * vx + (py - s.y0) * vy) / l2, 0, 1) : 0;
-  const qx = s.x0 + vx * t;
-  const qy = s.y0 + vy * t;
-  const r = s.r0 + (s.r1 - s.r0) * t;
-  return Math.hypot(px - qx, py - qy) / Math.max(1e-4, r);
-}
-
-function evalProtoContinent(
-  x: number,
-  y: number,
-  spines: readonly CratonSpine[],
-  warp: WarpGrid,
-  plateIdx: number,
-): number {
-  const wx = x + sampleGrid(warp.crustDx, warp, x, y);
-  const wy = y + sampleGrid(warp.crustDy, warp, x, y);
-  let acc = 0;
-  let carveAcc = 0;
-
-  for (let i = 0; i < spines.length; i++) {
-    const s = spines[i]!;
-    if (s.plateIdx !== undefined && s.plateIdx !== plateIdx) continue;
-    const nd = evalSpineNormDist(wx, wy, s);
-    if (nd < 1.85) {
-      // Flatter craton plateau with a steeper, non-Gaussian shelf drop-off so fractal noise
-      // carves sharp bays & capes instead of smooth rounded jellybean contours!
-      const val = s.strength * (1 - smoothstep(0.32, 1.55, nd));
-      if (s.carve) {
-        if (val > carveAcc) carveAcc = val;
-      } else if (val > acc) {
-        acc = acc + (val - acc) * 0.88;
-      } else {
-        acc += val * 0.18;
-      }
-    }
-  }
-  return clamp(acc - carveAcc * 0.92, 0, 1.35);
-}
-
-/**
- * Generates emergent, Poisson-relaxed tectonic plates and angular fractal craton skeletons
- * for all five Wilson-cycle regimes. Never hardcodes Earth-clone blueprints or round ocean bubbles.
- */
-function buildRegimePlatesAndCrust(
+function buildRegimePlates(
   template: TectonicTemplateId,
   R: number,
   rng: Prng,
 ): {
   plates: InternalPlate[];
-  spines: CratonSpine[];
   hotspots: Hotspot[];
   flipX: boolean;
   flipY: boolean;
   divergentPairs: Set<number>;
 } {
-  const regime = TECTONIC_REGIMES[template];
   const usedNames = new Set<string>();
   const plates: InternalPlate[] = [];
-  const spines: CratonSpine[] = [];
   const hotspots: Hotspot[] = [];
   const divergentPairs = new Set<number>();
 
@@ -515,11 +324,11 @@ function buildRegimePlatesAndCrust(
     vx: number,
     vy: number,
     weight: number = 1.0,
-    driftScale: number = regime.driftScale,
     subSeedSpread: number = 0.22,
+    tier: ContinentTier = crustKind === 'continental' ? 'secondary' : 'none',
+    hemisphere: -1 | 0 | 1 = 0,
   ): InternalPlate => {
     const id = plates.length + 1;
-    // Directional elongated sub-seeds so plates have sweeping realistic shapes (never round bubbles!)
     const strike = rng.range(0, Math.PI);
     const cosS = Math.cos(strike);
     const sinS = Math.sin(strike);
@@ -549,37 +358,34 @@ function buildRegimePlatesAndCrust(
       id,
       name: generatePlateName(rng, crustKind, usedNames),
       crustKind,
+      tier,
+      hemisphere,
       cx,
       cy,
       seeds,
       vx,
       vy,
-      omega: rng.range(-0.16, 0.16),
+      omega: rng.range(-0.14, 0.14),
       pivotX: cx + rng.range(-0.2, 0.2) * R,
       pivotY: cy + rng.range(-0.2, 0.2),
-      driftScale,
-      coastSalt: rng.range(1.0, 60.0),
     };
     plates.push(p);
     return p;
   };
 
   if (template === 'continents' || template === 'continent') {
-    // Truly emergent tectonic plate tessellation:
-    // 1. Generate 10-12 organically relaxed plate centers across the super-domain (NO round ocean
-    //    bubble plate in the middle, NO hardcoded Atlantic/Americas blueprints!).
+    // 1. Organically relaxed 4x3 interlocking plate grid (NO round ocean bubble, NO Earth clones)
     const cols = 4;
     const rows = 3;
-    const rawPts: Array<{ x: number; y: number; interior: boolean }> = [];
+    const rawPts: Array<{ x: number; y: number }> = [];
     for (let gy = 0; gy < rows; gy++) {
       for (let gx = 0; gx < cols; gx++) {
-        const px = ((gx + 0.5 + rng.range(-0.34, 0.34)) / cols) * (R * 1.12) - 0.06 * R;
-        const py = ((gy + 0.5 + rng.range(-0.34, 0.34)) / rows) * 1.12 - 0.06;
-        rawPts.push({ x: px, y: py, interior: false });
+        const px = ((gx + 0.5 + rng.range(-0.32, 0.32)) / cols) * (R * 1.06) - 0.03 * R;
+        const py = ((gy + 0.5 + rng.range(-0.32, 0.32)) / rows) * 1.06 - 0.03;
+        rawPts.push({ x: px, y: py });
       }
     }
-    // 2 Lloyd-style repulsion passes to guarantee well-proportioned interlocking plates (no tiny bubbles)
-    const minSep = Math.sqrt((R * 1.12 * 1.12) / rawPts.length) * 0.72;
+    const minSep = Math.sqrt((R * 1.06 * 1.06) / rawPts.length) * 0.74;
     for (let iter = 0; iter < 2; iter++) {
       for (let i = 0; i < rawPts.length; i++) {
         let fx = 0;
@@ -595,36 +401,33 @@ function buildRegimePlatesAndCrust(
             fy += (dy / d) * push;
           }
         }
-        rawPts[i]!.x = clamp(rawPts[i]!.x + fx, -0.08 * R, 1.08 * R);
-        rawPts[i]!.y = clamp(rawPts[i]!.y + fy, -0.08, 1.08);
+        rawPts[i]!.x = clamp(rawPts[i]!.x + fx, -0.05 * R, 1.05 * R);
+        rawPts[i]!.y = clamp(rawPts[i]!.y + fy, -0.05, 1.05);
       }
     }
 
-    // 2. Coherent mantle convection spreading axis at ANY random angle (N-S, E-W, diagonal!)
-    //    passing near the interior so plates on opposite sides diverge naturally along a real ridge.
+    // 2. Coherent mantle convection spreading axis at ANY random angle (N-S, E-W, diagonal)
     const riftAngle = rng.range(0, Math.PI);
-    const riftNx = Math.cos(riftAngle); // normal to spreading ridge
+    const riftNx = Math.cos(riftAngle);
     const riftNy = Math.sin(riftAngle);
-    const riftTx = -riftNy; // tangent along ridge
+    const riftTx = -riftNy;
     const riftTy = riftNx;
-    const riftOx = rng.range(0.36, 0.64) * R;
-    const riftOy = rng.range(0.36, 0.64);
+    const riftOx = rng.range(0.38, 0.62) * R;
+    const riftOy = rng.range(0.38, 0.62);
+    const globalShear = rng.range(-0.20, 0.20);
 
-    // Optional secondary shear / subduction drift so outer plates subduct cleanly under continents
-    const globalShear = rng.range(-0.22, 0.22);
-
-    // 3. Classify 3-5 continental plates spread across BOTH sides of the mantle upwelling axis —
-    //    NOT clumped in the center! Keep plates sitting right on the spreading axis oceanic or
-    //    clearly separated across the rift so genuine wide, deep-blue oceans open between continents
-    //    at ANY random orientation (N-S, E-W, diagonal, or triple-junction)!
+    // 3. Classify 3-4 continental plates across BOTH sides of the mantle upwelling axis with
+    //    natural asymmetric scale contrast (1 primary sprawling continent + 1-2 secondary + optional micro)
     const annotated = rawPts.map((pt, idx) => {
       const sideSigned = (pt.x - riftOx) * riftNx + (pt.y - riftOy) * riftNy;
       const u = pt.x / R;
       const v = pt.y;
       const edgeClear = Math.min(u, 1 - u, v, 1 - v);
-      // Prefer plates comfortably inside the water rim AND well offset from the central spreading rift!
       const riftOffset = Math.abs(sideSigned);
-      const contFit = (edgeClear > 0.09 ? 1.0 : -2.0) + Math.min(0.42, riftOffset) * 1.5 - Math.max(0, 0.20 - edgeClear) * 3.0;
+      const contFit =
+        (edgeClear > 0.09 ? 1.0 : -2.0) +
+        Math.min(0.42, riftOffset) * 1.4 -
+        Math.max(0, 0.20 - edgeClear) * 2.8;
       return { idx, pt, sideSigned, edgeClear, riftOffset, contFit };
     });
 
@@ -634,11 +437,12 @@ function buildRegimePlatesAndCrust(
     const sideB = annotated
       .filter((a) => a.sideSigned < -0.07 && a.edgeClear > 0.08)
       .sort((a, b) => b.contFit - a.contFit);
-
     const allSorted = [...annotated].sort((a, b) => b.contFit - a.contFit);
+
+    const contIndices: number[] = [];
     const contSet = new Set<number>();
-    const targetCont = rng.int(4, 5);
-    const countA = clamp(rng.int(1, Math.min(3, Math.max(1, sideA.length))), 1, targetCont - 1);
+    const targetCont = rng.int(3, 4);
+    const countA = clamp(rng.int(1, Math.min(2, Math.max(1, sideA.length))), 1, targetCont - 1);
     const countB = Math.max(1, targetCont - countA);
 
     const pickFrom = (list: typeof sideA, want: number) => {
@@ -649,22 +453,44 @@ function buildRegimePlatesAndCrust(
         pool[i] = pool[j]!;
         pool[j] = tmp;
       }
-      for (let i = 0; i < Math.min(want, pool.length); i++) contSet.add(pool[i]!.idx);
+      for (let i = 0; i < Math.min(want, pool.length); i++) {
+        const idx = pool[i]!.idx;
+        if (!contSet.has(idx)) {
+          contSet.add(idx);
+          contIndices.push(idx);
+        }
+      }
     };
     pickFrom(sideA, countA);
     pickFrom(sideB, countB);
     for (const item of allSorted) {
       if (contSet.size >= targetCont) break;
-      contSet.add(item.idx);
+      if (!contSet.has(item.idx)) {
+        contSet.add(item.idx);
+        contIndices.push(item.idx);
+      }
     }
 
-    // 4. Create the plates with coherent mantle-convection velocities:
-    //    - First assign continental plates drifting away from the primary spreading axis.
-    //    - Then assign each oceanic plate (plus 4 abyssal rim plates beyond the sheet border so
-    //      outward-drifting continents always meet a real oceanic plate!) physically: if an
-    //      adjacent continental plate is drifting TOWARD this oceanic plate (leading active margin),
-    //      the oceanic plate subducts cleanly under it (building an authentic Andean cordillera);
-    //      otherwise (trailing/central rift margin) it flows passively with the spreading cell!
+    // Assign asymmetric tiers so maps have real continental scale contrast (never equal chunks!)
+    const tierByRawIdx = new Map<number, ContinentTier>();
+    const primaryIdx = contIndices[rng.int(0, contIndices.length - 1)]!;
+    for (const idx of contIndices) {
+      if (idx === primaryIdx) {
+        tierByRawIdx.set(idx, 'primary');
+      } else {
+        tierByRawIdx.set(idx, rng.next() < 0.7 ? 'secondary' : 'micro');
+      }
+    }
+    // Guarantee at least one secondary (not all micro) on the opposite side of primary
+    const primarySign = annotated[primaryIdx]!.sideSigned >= 0 ? 1 : -1;
+    const oppConts = contIndices.filter((i) => (annotated[i]!.sideSigned >= 0 ? 1 : -1) !== primarySign);
+    if (oppConts.length > 0 && oppConts.every((i) => tierByRawIdx.get(i) === 'micro')) {
+      tierByRawIdx.set(oppConts[0]!, 'secondary');
+    }
+
+    // 4. Create continental plates first (drifting away from the primary spreading axis), then
+    //    assign oceanic plates physically: leading oceanic plates subduct cleanly under advancing
+    //    continents while trailing/central oceanic plates flow passively with the spreading cell.
     const createdByRawIdx: Array<InternalPlate | undefined> = new Array(rawPts.length);
     const sideOfPlate = new Map<number, number>();
     const contSpecs: Array<{ x: number; y: number; vx: number; vy: number }> = [];
@@ -673,20 +499,13 @@ function buildRegimePlatesAndCrust(
       if (!contSet.has(i)) continue;
       const { pt, sideSigned } = annotated[i]!;
       const sign = sideSigned >= 0 ? 1 : -1;
-      const speed = rng.range(0.58, 0.86);
-      const tanDrift = rng.range(-0.28, 0.28) + globalShear;
+      const tier = tierByRawIdx.get(i) ?? 'secondary';
+      const speed = rng.range(0.56, 0.84);
+      const tanDrift = rng.range(-0.26, 0.26) + globalShear;
       const vx = riftNx * sign * speed + riftTx * tanDrift;
       const vy = riftNy * sign * speed + riftTy * tanDrift;
-      const p = addPlate(
-        pt.x,
-        pt.y,
-        'continental',
-        vx,
-        vy,
-        rng.range(0.98, 1.15),
-        regime.driftScale * rng.range(0.88, 1.16),
-        0.22,
-      );
+      const weight = tier === 'primary' ? rng.range(1.16, 1.32) : tier === 'secondary' ? rng.range(0.98, 1.14) : rng.range(0.84, 0.98);
+      const p = addPlate(pt.x, pt.y, 'continental', vx, vy, weight, tier === 'primary' ? 0.28 : 0.22, tier, sign as -1 | 1);
       createdByRawIdx[i] = p;
       sideOfPlate.set(p.id, sign);
       contSpecs.push({ x: pt.x, y: pt.y, vx, vy });
@@ -712,7 +531,7 @@ function buildRegimePlatesAndCrust(
           leadCont = cSpec;
         }
       }
-      if (leadCont && bestLeadDot > 0.10) {
+      if (leadCont && bestLeadDot > 0.12) {
         const toCx = leadCont.x - px;
         const toCy = leadCont.y - py;
         const toLen = Math.hypot(toCx, toCy) || 1;
@@ -728,7 +547,7 @@ function buildRegimePlatesAndCrust(
           riftNy * sign * spd * 0.60 + riftTy * tanDir * spd * 0.78,
         ];
       }
-      const spd = rng.range(0.36, 0.62);
+      const spd = rng.range(0.36, 0.60);
       return [
         riftNx * sign * spd + riftTx * rng.range(-0.22, 0.22),
         riftNy * sign * spd + riftTy * rng.range(-0.22, 0.22),
@@ -740,13 +559,13 @@ function buildRegimePlatesAndCrust(
       const { pt, sideSigned, edgeClear } = annotated[i]!;
       const sign = sideSigned >= 0 ? 1 : -1;
       const [vx, vy] = computeOceanicVelocity(pt.x, pt.y, sign, edgeClear, 1.95);
-      const p = addPlate(pt.x, pt.y, 'oceanic', vx, vy, rng.range(0.92, 1.08), 0, 0.26);
+      const p = addPlate(pt.x, pt.y, 'oceanic', vx, vy, rng.range(0.90, 1.06), 0.25, 'none', sign as -1 | 1);
       createdByRawIdx[i] = p;
       sideOfPlate.set(p.id, sign);
     }
 
-    // Add 4 lightweight abyssal rim oceanic plates beyond the sheet margins so continents drifting
-    // toward any edge meet real subducting oceanic lithosphere (never an unplated void).
+    // 4 lightweight outer abyssal rim plates beyond the frame so outward-drifting continents
+    // always meet real subducting oceanic lithosphere (never an unplated sheet edge).
     const abyssalRims: Array<[number, number]> = [
       [-0.14 * R, 0.5 + rng.range(-0.12, 0.12)],
       [1.14 * R, 0.5 + rng.range(-0.12, 0.12)],
@@ -757,12 +576,11 @@ function buildRegimePlatesAndCrust(
       const sideSigned = (ax - riftOx) * riftNx + (ay - riftOy) * riftNy;
       const sign = sideSigned >= 0 ? 1 : -1;
       const [vx, vy] = computeOceanicVelocity(ax, ay, sign, 0, 2.35);
-      addPlate(ax, ay, 'oceanic', vx, vy, 0.80, 0, 0.22);
+      addPlate(ax, ay, 'oceanic', vx, vy, 0.78, 0.22, 'none', sign as -1 | 1);
     }
 
-    // 5. Mark divergent spreading pairs across the primary mantle upwelling axis (plus ~65% of
-    //    same-side continental pairs so 2-4 genuinely distinct continents emerge, while still
-    //    naturally allowing same-side collisions or Americas-style volcanic isthmus links!).
+    // 5. Mark divergent spreading pairs across the primary rift (plus ~55% of same-side pairs,
+    //    allowing natural same-side collisions like India-Eurasia or Americas-style links!)
     const contPlates = createdByRawIdx.filter((p): p is InternalPlate => p != null && p.crustKind === 'continental');
     for (let i = 0; i < contPlates.length; i++) {
       for (let j = i + 1; j < contPlates.length; j++) {
@@ -770,78 +588,32 @@ function buildRegimePlatesAndCrust(
         const b = contPlates[j]!;
         if (sideOfPlate.get(a.id) !== sideOfPlate.get(b.id)) {
           divergentPairs.add(pairKey(a.id, b.id));
-        } else if (rng.next() < 0.68) {
+        } else if (rng.next() < 0.55) {
           divergentPairs.add(pairKey(a.id, b.id));
         }
       }
     }
-
-    // 6. Build solid-core angular fractal craton spines per continental plate (anchored comfortably
-    //    inside the water rim so outer coasts taper organically into bays & headlands, never boxy!).
-    for (let pIdx = 0; pIdx < plates.length; pIdx++) {
-      const p = plates[pIdx]!;
-      if (p.crustKind !== 'continental') continue;
-      const retroX = p.cx - p.vx * p.driftScale * 0.68;
-      const retroY = p.cy - p.vy * p.driftScale * 0.68;
-      const clampedX = clamp(retroX, 0.21 * R, 0.79 * R);
-      const clampedY = clamp(retroY, 0.23, 0.77);
-      const sizeMult = rng.range(0.94, 1.22);
-      addFractalCratonSpines(
-        spines,
-        clampedX,
-        clampedY,
-        R * 0.84 * sizeMult,
-        0.84 * sizeMult,
-        rng,
-        pIdx,
-        rng.range(1.10, 1.24),
-        true,
-      );
-    }
   } else if (template === 'pangea') {
-    // Supercontinent assembly: TWO primary asymmetric plates + outer Panthalassa oceanic plates
     const cx = 0.50 * R;
     const cy = 0.50;
     const tilt = rng.range(-0.22, 0.22);
-    addPlate(cx - 0.06 * R, cy + 0.22 + tilt * 0.2, 'continental', rng.range(-0.15, 0.22), -rng.range(0.45, 0.65), 1.12, regime.driftScale, 0.24);
-    addPlate(cx + 0.05 * R, cy - 0.22 - tilt * 0.2, 'continental', rng.range(-0.22, 0.15), rng.range(0.45, 0.65), 1.10, regime.driftScale, 0.24);
-    addPlate(0.94 * R, 0.50 + rng.range(-0.08, 0.08), 'oceanic', -rng.range(0.45, 0.68), rng.range(-0.14, 0.14), 0.94, 0, 0.22);
-    addPlate(0.06 * R, 0.50 + rng.range(-0.1, 0.1), 'oceanic', rng.range(0.55, 0.80), rng.range(-0.16, 0.16), 0.96, 0, 0.22);
-    addPlate(0.50 * R, 1.16, 'oceanic', rng.range(-0.15, 0.15), rng.range(0.05, 0.18), 0.92, 0, 0.24);
-    addPlate(0.50 * R, -0.16, 'oceanic', rng.range(-0.15, 0.15), -rng.range(0.05, 0.18), 0.92, 0, 0.24);
-
-    // Solid cohesive supercontinent core with jagged fractal outer coasts & eastern Tethys bay
-    spines.push(
-      makeSpine(cx - 0.24 * R, cy + 0.10, cx + 0.20 * R, cy + 0.16, 0.28, 0.24, 1.28),
-      makeSpine(cx - 0.22 * R, cy - 0.12, cx + 0.16 * R, cy - 0.16, 0.27, 0.23, 1.26),
-      makeSpine(cx - 0.12 * R, cy + 0.18, cx - 0.10 * R, cy - 0.18, 0.26, 0.26, 1.24),
-    );
-    addFractalCratonSpines(spines, cx - 0.04 * R, cy + 0.14, R * 0.98, 0.88, rng, undefined, 1.16, false);
-    addFractalCratonSpines(spines, cx - 0.04 * R, cy - 0.14, R * 0.96, 0.86, rng, undefined, 1.14, false);
-    // Classic eastern Tethys gulf carving a C-shaped Pangea
-    spines.push(makeSpine(cx + 0.36 * R, cy, cx + 0.14 * R, cy + rng.range(-0.05, 0.05), 0.18, 0.10, 0.92, true));
+    addPlate(cx - 0.06 * R, cy + 0.20 + tilt * 0.2, 'continental', rng.range(-0.15, 0.22), -rng.range(0.45, 0.65), 1.15, 0.24, 'primary');
+    addPlate(cx + 0.05 * R, cy - 0.20 - tilt * 0.2, 'continental', rng.range(-0.22, 0.15), rng.range(0.45, 0.65), 1.12, 0.24, 'primary');
+    addPlate(0.95 * R, 0.50 + rng.range(-0.08, 0.08), 'oceanic', -rng.range(0.45, 0.68), rng.range(-0.14, 0.14), 0.92, 0.22, 'none');
+    addPlate(0.05 * R, 0.50 + rng.range(-0.1, 0.1), 'oceanic', rng.range(0.55, 0.80), rng.range(-0.16, 0.16), 0.94, 0.22, 'none');
+    addPlate(0.50 * R, 1.16, 'oceanic', rng.range(-0.15, 0.15), rng.range(0.05, 0.18), 0.90, 0.24, 'none');
+    addPlate(0.50 * R, -0.16, 'oceanic', rng.range(-0.15, 0.15), -rng.range(0.05, 0.18), 0.90, 0.24, 'none');
   } else if (template === 'old-world') {
-    // Eurasia + Afro-Arabia hemisphere reaching north, east & south borders, open western ocean & Mediterranean bay
-    const pEurasia = addPlate(0.66 * R, 0.80, 'continental', rng.range(-0.12, 0.16), -rng.range(0.42, 0.62), 1.22, regime.driftScale * 0.65, 0.26);
-    const pAfrica = addPlate(0.68 * R, 0.16, 'continental', rng.range(-0.14, 0.14), rng.range(0.48, 0.68), 1.16, regime.driftScale * 0.72, 0.24);
-    addPlate(0.42 * R, 0.48 + rng.range(-0.05, 0.05), 'oceanic', -rng.range(0.28, 0.45), rng.range(0.18, 0.35), 0.74, 0, 0.16);
-    const pWestN = addPlate(0.06 * R, 0.72, 'oceanic', -rng.range(0.55, 0.80), rng.range(-0.14, 0.14), 1.04, 0, 0.22);
-    const pWestS = addPlate(0.08 * R, 0.24, 'oceanic', -rng.range(0.55, 0.80), rng.range(-0.14, 0.14), 1.04, 0, 0.22);
-    addPlate(1.24 * R, 0.50, 'oceanic', rng.range(0.10, 0.25), rng.range(-0.10, 0.10), 0.90, 0, 0.22);
-    addPlate(0.55 * R, -0.22, 'oceanic', rng.range(-0.15, 0.15), -rng.range(0.08, 0.20), 0.86, 0, 0.22);
-
+    const pEurasia = addPlate(0.68 * R, 0.78, 'continental', rng.range(-0.12, 0.16), -rng.range(0.42, 0.62), 1.24, 0.26, 'primary');
+    const pAfrica = addPlate(0.70 * R, 0.18, 'continental', rng.range(-0.14, 0.14), rng.range(0.48, 0.68), 1.16, 0.24, 'secondary');
+    addPlate(0.40 * R, 0.48 + rng.range(-0.05, 0.05), 'oceanic', -rng.range(0.28, 0.45), rng.range(0.18, 0.35), 0.74, 0.16, 'none');
+    const pWestN = addPlate(0.06 * R, 0.72, 'oceanic', -rng.range(0.55, 0.80), rng.range(-0.14, 0.14), 1.04, 0.22, 'none');
+    const pWestS = addPlate(0.08 * R, 0.24, 'oceanic', -rng.range(0.55, 0.80), rng.range(-0.14, 0.14), 1.04, 0.22, 'none');
+    addPlate(1.24 * R, 0.50, 'oceanic', rng.range(0.10, 0.25), rng.range(-0.10, 0.10), 0.90, 0.22, 'none');
+    addPlate(0.55 * R, -0.22, 'oceanic', rng.range(-0.15, 0.15), -rng.range(0.08, 0.20), 0.86, 0.22, 'none');
     divergentPairs.add(pairKey(pEurasia.id, pWestN.id));
     divergentPairs.add(pairKey(pAfrica.id, pWestS.id));
-
-    spines.push(
-      makeSpine(0.36 * R, 0.78, 1.06 * R, 0.76, 0.24, 0.30, 1.16),
-      makeSpine(0.86 * R, 0.86, 0.92 * R, 0.16, 0.26, 0.28, 1.12),
-      makeSpine(0.44 * R, 0.18, 0.96 * R, 0.18, 0.22, 0.26, 1.10),
-      // Mediterranean sea gulf opening west
-      makeSpine(0.24 * R, 0.48, 0.62 * R, 0.48 + rng.range(-0.04, 0.04), 0.18, 0.10, 0.98, true),
-    );
   } else if (template === 'shattered') {
-    // Advanced breakup: 6-7 clearly separated angular continental fragments + active outer subduction rims
     const fragCount = rng.int(6, 7);
     const cols = 3;
     const rows = Math.ceil(fragCount / cols);
@@ -849,38 +621,26 @@ function buildRegimePlatesAndCrust(
     for (let i = 0; i < fragCount; i++) {
       const gx = i % cols;
       const gy = Math.floor(i / cols);
-      const px = ((gx + 0.5 + rng.range(-0.18, 0.18)) / cols) * R * 0.74 + 0.13 * R;
-      const py = ((gy + 0.5 + rng.range(-0.18, 0.18)) / rows) * 0.70 + 0.15;
+      const px = ((gx + 0.5 + rng.range(-0.18, 0.18)) / cols) * R * 0.72 + 0.14 * R;
+      const py = ((gy + 0.5 + rng.range(-0.18, 0.18)) / rows) * 0.68 + 0.16;
       const dx = px - 0.5 * R;
       const dy = py - 0.5;
       const len = Math.hypot(dx, dy) || 1;
       const vx = (dx / len) * rng.range(0.62, 0.92) + rng.range(-0.18, 0.18);
       const vy = (dy / len) * rng.range(0.62, 0.92) + rng.range(-0.18, 0.18);
-      const p = addPlate(px, py, 'continental', vx, vy, rng.range(0.84, 1.02), regime.driftScale, 0.12);
-      contPlates.push(p);
-      addFractalCratonSpines(
-        spines,
-        px - vx * regime.driftScale * 0.68,
-        py - vy * regime.driftScale * 0.68,
-        R * 0.52,
-        0.52,
-        rng,
-        plates.length - 1,
-        rng.range(1.06, 1.18),
-        false,
-      );
+      contPlates.push(addPlate(px, py, 'continental', vx, vy, rng.range(0.84, 1.02), 0.12, 'micro'));
     }
     for (let i = 0; i < contPlates.length; i++) {
       for (let j = i + 1; j < contPlates.length; j++) {
         divergentPairs.add(pairKey(contPlates[i]!.id, contPlates[j]!.id));
       }
     }
-    addPlate(0.00 * R, 0.50, 'oceanic', 0.82, rng.range(-0.16, 0.16), 1.06, 0, 0.22);
-    addPlate(1.00 * R, 0.50, 'oceanic', -0.82, rng.range(-0.16, 0.16), 1.06, 0, 0.22);
-    addPlate(0.50 * R, 1.00, 'oceanic', rng.range(-0.16, 0.16), -0.78, 1.04, 0, 0.22);
-    addPlate(0.50 * R, 0.00, 'oceanic', rng.range(-0.16, 0.16), 0.78, 1.04, 0, 0.22);
+    addPlate(0.00 * R, 0.50, 'oceanic', 0.82, rng.range(-0.16, 0.16), 1.06, 0.22, 'none');
+    addPlate(1.00 * R, 0.50, 'oceanic', -0.82, rng.range(-0.16, 0.16), 1.06, 0.22, 'none');
+    addPlate(0.50 * R, 1.00, 'oceanic', rng.range(-0.16, 0.16), -0.78, 1.04, 0.22, 'none');
+    addPlate(0.50 * R, 0.00, 'oceanic', rng.range(-0.16, 0.16), 0.78, 1.04, 0.22, 'none');
   } else {
-    // fractious: active tectonic mosaic across open borders (SE Asia / Aegean / Mediterranean style)
+    // fractious: active tectonic mosaic across open borders
     const contSpecs: Array<[number, number]> = [
       [0.14, 0.78],
       [0.54, 0.84],
@@ -895,46 +655,34 @@ function buildRegimePlatesAndCrust(
       const py = by + rng.range(-0.08, 0.08);
       const ang = rng.range(0, Math.PI * 2);
       const spd = rng.range(0.45, 0.82);
-      const p = addPlate(px, py, 'continental', Math.cos(ang) * spd, Math.sin(ang) * spd, rng.range(0.92, 1.12), regime.driftScale, 0.18);
-      contPlates.push(p);
-      addFractalCratonSpines(
-        spines,
-        px - p.vx * regime.driftScale * 0.55,
-        py - p.vy * regime.driftScale * 0.55,
-        R * 0.64,
-        0.64,
-        rng,
-        undefined,
-        rng.range(1.0, 1.14),
-        true,
-      );
+      contPlates.push(addPlate(px, py, 'continental', Math.cos(ang) * spd, Math.sin(ang) * spd, rng.range(0.92, 1.12), 0.18, 'secondary'));
     }
     for (let i = 0; i < contPlates.length; i++) {
       for (let j = i + 1; j < contPlates.length; j++) {
         if ((i + j) % 2 === 1) divergentPairs.add(pairKey(contPlates[i]!.id, contPlates[j]!.id));
       }
     }
-    addPlate(0.36 * R, 0.50 + rng.range(-0.08, 0.08), 'oceanic', rng.range(-0.45, 0.45), rng.range(-0.45, 0.45), 0.88, 0, 0.20);
-    addPlate(0.74 * R, 0.48 + rng.range(-0.08, 0.08), 'oceanic', rng.range(-0.45, 0.45), rng.range(-0.45, 0.45), 0.86, 0, 0.20);
-    addPlate(-0.08 * R, 0.50, 'oceanic', rng.range(0.55, 0.82), rng.range(-0.2, 0.2), 0.94, 0, 0.22);
-    addPlate(1.08 * R, 0.50, 'oceanic', -rng.range(0.55, 0.82), rng.range(-0.2, 0.2), 0.94, 0, 0.22);
-    addPlate(0.50 * R, 1.16, 'oceanic', rng.range(-0.2, 0.2), rng.range(0.05, 0.2), 0.88, 0, 0.22);
-    addPlate(0.50 * R, -0.16, 'oceanic', rng.range(-0.2, 0.2), -rng.range(0.05, 0.2), 0.88, 0, 0.22);
+    addPlate(0.36 * R, 0.50 + rng.range(-0.08, 0.08), 'oceanic', rng.range(-0.45, 0.45), rng.range(-0.45, 0.45), 0.88, 0.20, 'none');
+    addPlate(0.74 * R, 0.48 + rng.range(-0.08, 0.08), 'oceanic', rng.range(-0.45, 0.45), rng.range(-0.45, 0.45), 0.86, 0.20, 'none');
+    addPlate(-0.08 * R, 0.50, 'oceanic', rng.range(0.55, 0.82), rng.range(-0.2, 0.2), 0.94, 0.22, 'none');
+    addPlate(1.08 * R, 0.50, 'oceanic', -rng.range(0.55, 0.82), rng.range(-0.2, 0.2), 0.94, 0.22, 'none');
+    addPlate(0.50 * R, 1.16, 'oceanic', rng.range(-0.2, 0.2), rng.range(0.05, 0.2), 0.88, 0.22, 'none');
+    addPlate(0.50 * R, -0.16, 'oceanic', rng.range(-0.2, 0.2), -rng.range(0.05, 0.2), 0.88, 0.22, 'none');
   }
 
   // Mantle hotspots (1-3 stationary plumes whose trails align with overriding plate drift)
   const hsCount = rng.int(1, 3);
   for (let i = 0; i < hsCount; i++) {
     hotspots.push({
-      x: rng.range(0.18, 0.82) * R,
-      y: rng.range(0.18, 0.82),
-      strength: rng.range(0.72, 1.08),
-      trailLen: rng.range(0.15, 0.28),
+      x: rng.range(0.20, 0.80) * R,
+      y: rng.range(0.20, 0.80),
+      strength: rng.range(0.72, 1.05),
+      trailLen: rng.range(0.14, 0.25),
       plateIdx: 0,
     });
   }
 
-  return { plates, spines, hotspots, flipX, flipY, divergentPairs };
+  return { plates, hotspots, flipX, flipY, divergentPairs };
 }
 
 function evalPlatePartition(
@@ -942,7 +690,7 @@ function evalPlatePartition(
   y: number,
   plates: readonly InternalPlate[],
   warp: WarpGrid,
-): { bestIdx: number; bestDist: number; secondDist: number; wx: number; wy: number } {
+): { bestIdx: number; bestDist: number; secondDist: number } {
   const wx = x + sampleGrid(warp.dx, warp, x, y);
   const wy = y + sampleGrid(warp.dy, warp, x, y);
 
@@ -966,18 +714,7 @@ function evalPlatePartition(
       secondDist = pDist;
     }
   }
-  return { bestIdx, bestDist, secondDist, wx, wy };
-}
-
-function evalSinglePlateDistWarped(wx: number, wy: number, plate: InternalPlate): number {
-  const seeds = plate.seeds;
-  let pDist = Infinity;
-  for (let s = 0; s < seeds.length; s++) {
-    const sd = seeds[s]!;
-    const d = Math.hypot(wx - sd.x, wy - sd.y) / sd.weight;
-    if (d < pDist) pDist = d;
-  }
-  return pDist;
+  return { bestIdx, bestDist, secondDist };
 }
 
 function propagateBoundaryField(
@@ -1179,9 +916,14 @@ export interface TectonicHeightmapTarget {
 }
 
 /**
- * Runs the Emergent Fractal Plate-Tectonic Engine for the five Wilson-cycle templates,
- * writing `gen.h` (`0..100`, sea level = `20`), `cells.plateId`, `cells.crustType`,
- * `cells.seismicHazard`, `state.tectonicPlates`, `state.tectonicBoundaries`, and `state.volcanoes`.
+ * Runs the Tectonics-Driven FMG Sculpting Engine for the five Wilson-cycle templates:
+ *   1. Real plate-tectonic kinematics (interlocking plates, spreading axes, convergent/divergent/
+ *      transform boundaries, subduction arcs, trenches, rifts, and hotspots).
+ *   2. Plate-constrained Azgaar FMG Voronoi-BFS hill percolation (`sculptPlateHill`) for solid,
+ *      broad, asymmetric continental cores with natural fractal coasts, offshore island clusters,
+ *      and varied continental shelves (zero atoll/donut rings!).
+ *   3. Boundary-guided FMG branching alpine spines (`sculptTectonicRidge`) with mountain passes
+ *      and lateral spurs along real subduction cordilleras and collision sutures.
  */
 export function generateTectonicTopology(
   state: WorldState,
@@ -1203,11 +945,7 @@ export function generateTectonicTopology(
   const detailNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:tectonics-detail'));
 
   const warp = buildWarpGrid(R, noise);
-  const { plates, spines, hotspots, flipX, flipY, divergentPairs } = buildRegimePlatesAndCrust(
-    tpl,
-    R,
-    rng,
-  );
+  const { plates, hotspots, flipX, flipY, divergentPairs } = buildRegimePlates(tpl, R, rng);
   const pairKey = (a: number, b: number) => (a < b ? a * 64 + b : b * 64 + a);
 
   const cellX = new Float32Array(n);
@@ -1227,106 +965,22 @@ export function generateTectonicTopology(
     hs.plateIdx = evalPlatePartition(hs.x, hs.y, plates, warp).bestIdx;
   }
 
-  // 1. Assign present-day plates & multi-octave fractal retro-drifted continental crust
+  // 1. Assign tectonic plates to all Voronoi cells
   const plateIdArr = cells.plateId;
   const crustTypeArr = cells.crustType;
-  const slabStrengthArr = new Float32Array(n);
-  const cratonThickArr = new Float32Array(n);
-  const collisionOverlapArr = new Float32Array(n);
-
-  const contPlateIndices: number[] = [];
-  for (let p = 0; p < plates.length; p++) {
-    if (plates[p]!.crustKind === 'continental') contPlateIndices.push(p);
-  }
-
-  const coastCutoff = tpl === 'shattered' ? 0.42 : tpl === 'pangea' ? 0.28 : 0.40;
-  const shelfBand = 0.075;
-  const fractalScale = tpl === 'pangea' ? 0.65 : 1.0;
+  const plateCells: number[][] = Array.from({ length: plates.length + 1 }, () => []);
+  const contPlateMask = new Uint8Array(n);
+  const oceanPlateMask = new Uint8Array(n);
 
   for (let c = 0; c < n; c++) {
-    const x = cellX[c]!;
-    const y = cellY[c]!;
-    const u = cellU[c]!;
-    const v = cellV[c]!;
-
-    const basePart = evalPlatePartition(x, y, plates, warp);
-
-    // Rich 5-octave fractal coastline signal (sculpts jagged bays, capes, peninsulas & shelf islands
-    // while keeping continental craton interiors solid and non-spongy!)
-    const coastMacro = noise.fbm(x * 3.1 + 1.7, y * 3.1 - 3.3, 3);
-    const coastFine = detailNoise.fbm(x * 8.4 - 5.1, y * 8.4 + 4.4, 3);
-    const coastMicro = detailNoise.noise2D(x * 18.0 + 2.2, y * 18.0 - 6.7);
-    const fractalCoast = (0.19 * coastMacro + 0.115 * coastFine + 0.044 * coastMicro) * fractalScale;
-
-    // Organic soft-cornered superellipse water rim falloff with strong macro coastline warp:
-    // keeps the full interior at 100% continental height while ensuring coasts near the sheet
-    // edges curve naturally into capes & bays — NEVER flattened straight against the frame!
-    let rimFade = 1.0;
-    if (regime.seaRinged) {
-      const dxEdge = Math.abs(u - 0.5) * 2;
-      const dyEdge = Math.abs(v - 0.5) * 2;
-      const superDist = 1 - Math.pow(Math.pow(dxEdge, 2.4) + Math.pow(dyEdge, 2.4), 1 / 2.4);
-      const rimWarp = 0.132 * coastMacro + 0.045 * coastFine;
-      const edgeDist = superDist * 0.5 + rimWarp;
-      rimFade = smoothstep(0.034, 0.185, edgeDist);
-    }
-
-    let bestContIdx = -1;
-    let bestSlab = 0;
-    let secondSlab = 0;
-    let bestCraton = 0;
-
-    if (rimFade > 0.02) {
-      for (let k = 0; k < contPlateIndices.length; k++) {
-        const pIdx = contPlateIndices[k]!;
-        const plate = plates[pIdx]!;
-        const [vx, vy] = plateVelocityAt(plate, x, y);
-        const rx = x - plate.driftScale * vx;
-        const ry = y - plate.driftScale * vy;
-
-        const retroPart = evalPlatePartition(rx, ry, plates, warp);
-        const signedMargin =
-          retroPart.bestIdx === pIdx
-            ? retroPart.secondDist - retroPart.bestDist
-            : retroPart.bestDist - evalSinglePlateDistWarped(retroPart.wx, retroPart.wy, plate);
-
-        // Secondary rifted-margin erosion so conjugate coasts fit suggestively, never identically
-        const plateErode =
-          0.034 * detailNoise.noise2D(x * 6.2 + plate.coastSalt, y * 6.2 - plate.coastSalt * 0.7) +
-          fractalCoast * 0.22;
-        const riftedMask = smoothstep(-shelfBand, 0.046, signedMargin + plateErode);
-        if (riftedMask <= 0.02) continue;
-
-        const rawCrust = evalProtoContinent(rx, ry, spines, warp, pIdx);
-        // Combine angular craton skeleton + strong 5-octave fractal coastline modulation
-        const crustVal = rawCrust + fractalCoast;
-        const outerMask = smoothstep(coastCutoff - 0.14, coastCutoff + 0.14, crustVal);
-        const slab = riftedMask * outerMask * rimFade;
-
-        if (slab > bestSlab) {
-          secondSlab = bestSlab;
-          bestSlab = slab;
-          bestContIdx = pIdx;
-          bestCraton = clamp((crustVal - coastCutoff) * 1.45, 0, 1);
-        } else if (slab > secondSlab) {
-          secondSlab = slab;
-        }
-      }
-    }
-
-    if (bestContIdx >= 0 && bestSlab > 0.28) {
-      plateIdArr[c] = plates[bestContIdx]!.id;
-      slabStrengthArr[c] = bestSlab;
-      cratonThickArr[c] = bestCraton;
-      crustTypeArr[c] = bestSlab >= 0.56 ? 2 : 1;
-      if (secondSlab > 0.28) {
-        collisionOverlapArr[c] = Math.min(bestSlab, secondSlab);
-      }
+    const part = evalPlatePartition(cellX[c]!, cellY[c]!, plates, warp);
+    const pid = plates[part.bestIdx]!.id;
+    plateIdArr[c] = pid;
+    plateCells[pid]!.push(c);
+    if (plates[part.bestIdx]!.crustKind === 'continental') {
+      contPlateMask[c] = 1;
     } else {
-      plateIdArr[c] = plates[basePart.bestIdx]!.id;
-      slabStrengthArr[c] = bestSlab;
-      cratonThickArr[c] = 0;
-      crustTypeArr[c] = bestSlab > 0.12 ? 1 : 0;
+      oceanPlateMask[c] = 1;
     }
   }
 
@@ -1347,13 +1001,6 @@ export function generateTectonicTopology(
   const transformInten: number[] = [];
   const riftClearSeeds: number[] = [];
   const riftClearInten: number[] = [];
-
-  const oceanicMask = new Uint8Array(n);
-  const contMask = new Uint8Array(n);
-  for (let c = 0; c < n; c++) {
-    if (crustTypeArr[c] === 0) oceanicMask[c] = 1;
-    else contMask[c] = 1;
-  }
 
   const boundaryEdgeSegs: BoundaryEdgeSeg[] = [];
 
@@ -1384,26 +1031,29 @@ export function generateTectonicTopology(
       const vn = dvx * nx + dvy * ny;
       const vt = Math.abs(dvx * ny - dvy * nx);
 
-      const cU = crustTypeArr[u]!;
-      const cV = crustTypeArr[v]!;
-      const bothCont = cU >= 1 && cV >= 1;
       const plateContU = plateU.crustKind === 'continental';
       const plateContV = plateV.crustKind === 'continental';
+      const bothCont = plateContU && plateContV;
 
       let kind: TectonicBoundaryKind;
       let intensity: number;
       let overridingPlateId: number | null = null;
 
-      const isPrimaryRiftPair = divergentPairs.has(pairKey(pU, pV));
-      // Always seed ocean-spreading clearance along every boundary between divergent continental
-      // plates (regardless of local edge angle) so rifted continents open into true blue oceans!
+      // Clear ONLY along (1) the single primary inter-hemisphere ocean-spreading axis separating
+      // opposing drifting sides, and (2) direct divergent boundaries between continental plates —
+      // NEVER slicing random parallel trenches through continental shelves or peninsulas!
+      const isInterHemisphereRift =
+        plateU.hemisphere !== 0 &&
+        plateV.hemisphere !== 0 &&
+        plateU.hemisphere !== plateV.hemisphere;
+      const isPrimaryRiftPair = divergentPairs.has(pairKey(pU, pV)) || isInterHemisphereRift;
       if (isPrimaryRiftPair && vn < 0.25) {
         riftClearSeeds.push(u, v);
-        riftClearInten.push(0.85, 0.85);
+        riftClearInten.push(0.88, 0.88);
       }
 
-      if (vn > 0.16 && vn >= vt * 0.58) {
-        intensity = clamp(vn / 1.35, 0.2, 1.0);
+      if (vn > 0.14 && vn >= vt * 0.55) {
+        intensity = clamp(vn / 1.35, 0.22, 1.0);
         if (bothCont) {
           kind = 'convergent-collision';
           collisionSeeds.push(u, v);
@@ -1418,9 +1068,6 @@ export function generateTectonicTopology(
             subOverrideContInten.push(intensity);
             subOceanSeeds.push(subCell);
             subOceanInten.push(intensity);
-          } else if (plateContU && plateContV) {
-            collisionSeeds.push(u, v);
-            collisionInten.push(intensity, intensity);
           } else {
             const uOverrides = (pU + pV) % 2 === 0 ? pU > pV : pU < pV;
             const ovCell = uOverrides ? u : v;
@@ -1432,8 +1079,8 @@ export function generateTectonicTopology(
             subOceanInten.push(intensity);
           }
         }
-      } else if (vn < -0.15 && -vn >= vt * 0.52) {
-        intensity = clamp(-vn / 1.35, 0.2, 1.0);
+      } else if (vn < -0.14 && -vn >= vt * 0.50) {
+        intensity = clamp(-vn / 1.35, 0.22, 1.0);
         if (bothCont) {
           kind = 'divergent-rift';
           riftSeeds.push(u, v);
@@ -1473,33 +1120,724 @@ export function generateTectonicTopology(
     }
   }
 
-  // 3. Geodesic propagation restricted to relevant crustal domains
-  const subOceanField = propagateBoundaryField(mesh, cellX, cellY, subOceanSeeds, subOceanInten, 0.11, oceanicMask);
-  const subContPlateMask = new Uint8Array(n);
-  for (let c = 0; c < n; c++) {
-    if (plates[plateIdArr[c]! - 1]!.crustKind === 'continental') subContPlateMask[c] = 1;
-  }
-  const subContField = propagateBoundaryField(mesh, cellX, cellY, subOverrideContSeeds, subOverrideContInten, 0.30, subContPlateMask);
-  const subArcField = propagateBoundaryField(mesh, cellX, cellY, subOverrideOceanSeeds, subOverrideOceanInten, 0.13, oceanicMask);
-  const collisionField = propagateBoundaryField(mesh, cellX, cellY, collisionSeeds, collisionInten, 0.26, subContPlateMask);
-  const ridgeField = propagateBoundaryField(mesh, cellX, cellY, ridgeSeeds, ridgeInten, 0.25, oceanicMask);
-  const riftField = propagateBoundaryField(mesh, cellX, cellY, riftSeeds, riftInten, 0.12, contMask);
-  const transformField = propagateBoundaryField(mesh, cellX, cellY, transformSeeds, transformInten, 0.08);
+  // Only clear ocean along divergent continental plate boundaries (NOT every oceanic-oceanic ridge,
+  // which previously sliced dark parallel canals through continental shelves & peninsulas!).
+  // If two opposite-side continental plates are separated by an intervening oceanic plate, the
+  // oceanic plate itself already forms a wide natural ocean without needing extra trench slashes!
+
+  // 3. Geodesic propagation restricted to relevant tectonic domains
+  const subOceanField = propagateBoundaryField(mesh, cellX, cellY, subOceanSeeds, subOceanInten, 0.11, oceanPlateMask);
+  const subContField = propagateBoundaryField(mesh, cellX, cellY, subOverrideContSeeds, subOverrideContInten, 0.24, contPlateMask);
+  const subArcField = propagateBoundaryField(mesh, cellX, cellY, subOverrideOceanSeeds, subOverrideOceanInten, 0.12, oceanPlateMask);
+  const collisionField = propagateBoundaryField(mesh, cellX, cellY, collisionSeeds, collisionInten, 0.22, contPlateMask);
+  const ridgeField = propagateBoundaryField(mesh, cellX, cellY, ridgeSeeds, ridgeInten, 0.24, oceanPlateMask);
+  const riftField = propagateBoundaryField(mesh, cellX, cellY, riftSeeds, riftInten, 0.11, contPlateMask);
+  const transformField = propagateBoundaryField(mesh, cellX, cellY, transformSeeds, transformInten, 0.075);
   const riftClearField = propagateBoundaryField(
     mesh,
     cellX,
     cellY,
     riftClearSeeds,
     riftClearInten,
-    regime.riftClearance * 1.35,
+    regime.riftClearance * 1.45,
   );
 
-  // 4. Synthesize FMG heightmap `gen.h` (0..100, sea level = 20) & per-cell `seismicHazard` (0..255)
-  const seismicArr = cells.seismicHazard;
+  // 4. Tectonics-Driven FMG Voronoi-BFS Sculptor!
+  //    Uses Azgaar FMG's exact cell-count-invariant `blobPower` & `linePower` FIFO BFS propagation
+  //    so continents grow from solid broad interiors out to organic fractal coasts, varied shelves,
+  //    and scattered offshore island clusters — ZERO atoll rings, ZERO hollow donuts!
+  const hopScale = Math.sqrt(5000 / Math.max(500, n));
+  const blobPower = Math.pow(0.968, hopScale);
+  const contBlobPower = Math.pow(0.956, hopScale);
+  const shelfBlobPower = Math.pow(0.938, hopScale);
+  const islandBlobPower = Math.pow(0.930, hopScale);
+  const linePower = Math.pow(0.85, hopScale);
+
+  const bfsStamp = new Uint32Array(n);
+  const bfsChange = new Float32Array(n);
+  let bfsRunId = 0;
+  const nextBfsId = (): number => {
+    bfsRunId += 1;
+    if (bfsRunId >= 0xfffffff0) {
+      bfsStamp.fill(0);
+      bfsRunId = 1;
+    }
+    return bfsRunId;
+  };
+
+  // Start with gentle deep abyssal ocean floor (3..5) so shelves emerge organically from BFS decay
+  for (let c = 0; c < n; c++) {
+    gen.h[c] = 3.2 + noise.fbm(cellX[c]! * 2.8 + 4.2, cellY[c]! * 2.8 - 6.1, 2) * 1.4;
+  }
+
+  // Fast nearest-cell lookup in canonical space for seeding hills/pits at exact positions
+  const findNearestCell = (tx: number, ty: number, candidates?: readonly number[]): number => {
+    let best = 0;
+    let bestD = Infinity;
+    if (candidates && candidates.length > 0) {
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i]!;
+        const dx = cellX[c]! - tx;
+        const dy = cellY[c]! - ty;
+        const d = dx * dx + dy * dy;
+        if (d < bestD) {
+          bestD = d;
+          best = c;
+        }
+      }
+      return best;
+    }
+    for (let c = 0; c < n; c++) {
+      const dx = cellX[c]! - tx;
+      const dy = cellY[c]! - ty;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  };
+
+  /**
+   * Plate-constrained FMG Voronoi-BFS Hill: builds solid continental shields & asymmetric shelves
+   * while halting cleanly at active divergent ocean rifts so continents never merge into a Pangea.
+   */
+  const sculptPlateHill = (
+    startCell: number,
+    peakH: number,
+    ownerPlateId: number,
+    riftBlockDist: number,
+    basePow: number = blobPower,
+    sharpPeak: boolean = false,
+  ): void => {
+    const id = nextBfsId();
+    bfsStamp[startCell] = id;
+    bfsChange[startCell] = peakH;
+    const saltX = (id & 63) * 1.37;
+    const saltY = (id & 63) * 1.13;
+
+    const queue: number[] = [startCell];
+    const touched: number[] = [startCell];
+    let head = 0;
+
+    while (head < queue.length) {
+      const q = queue[head++]!;
+      const curChange = bfsChange[q]!;
+      const s = mesh.cellNeighborOffsets[q]!;
+      const e = mesh.cellNeighborOffsets[q + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (bfsStamp[nb] === id) continue;
+        bfsStamp[nb] = id;
+
+        const fbmBias =
+          1 + 0.038 * detailNoise.fbm(cellX[nb]! * 4.5 + saltX, cellY[nb]! * 4.5 - saltY, 3);
+        let stepPow = basePow;
+        let damp = 1.0;
+
+        // Keep divergent continents separated by wide, deep blue ocean
+        if (riftBlockDist > 0) {
+          const dRift = riftClearField.dist[nb]!;
+          if (dRift < riftBlockDist) {
+            const tR = smoothstep(riftBlockDist * 0.25, riftBlockDist, dRift);
+            damp *= 0.28 + 0.72 * tR;
+            if (dRift < riftBlockDist * 0.48) damp *= 0.30;
+          }
+        }
+
+        const nbPlateId = plateIdArr[nb]!;
+        if (ownerPlateId > 0 && nbPlateId !== ownerPlateId) {
+          if (divergentPairs.has(pairKey(ownerPlateId, nbPlateId))) {
+            // Hard tectonic rift wall against an opposite drifting continent
+            damp *= 0.22;
+          } else if (plates[nbPlateId - 1]!.crustKind === 'oceanic') {
+            // Gentle shelf taper off into neighboring oceanic crust -> natural varied shelves & coastal islands
+            stepPow = Math.min(basePow, shelfBlobPower);
+          }
+        }
+
+        // Gentle organic elliptical edge damping near the outer sheet margin on `continents`
+        // (pangea & shattered use gen.mask; no flat horizontal/vertical box walls!).
+        if (tpl === 'continents' || tpl === 'continent') {
+          const dxE = (cellU[nb]! - 0.5) * 2;
+          const dyE = (cellV[nb]! - 0.5) * 2;
+          const ellipDist = 1 - Math.hypot(dxE, dyE);
+          const edgeWarp =
+            0.145 * noise.fbm(cellX[nb]! * 2.4 + 1.5, cellY[nb]! * 2.4 - 2.4, 3) +
+            0.048 * detailNoise.fbm(cellX[nb]! * 6.0 - 3.1, cellY[nb]! * 6.0 + 4.2, 2);
+          const effClear = ellipDist * 0.5 + edgeWarp;
+          if (effClear < 0.115) {
+            damp *= 0.20 + 0.80 * smoothstep(-0.02, 0.115, effClear);
+          }
+        }
+
+        const val = Math.pow(curChange, stepPow) * (0.9 + rng.next() * 0.2) * fbmBias * damp;
+        bfsChange[nb] = val;
+        touched.push(nb);
+        if (val > 1.0) queue.push(nb);
+      }
+    }
+
+    for (let i = 0; i < touched.length; i++) {
+      const c = touched[i]!;
+      const delta = bfsChange[c]!;
+      if (delta <= 0) continue;
+      const cur = gen.h[c]!;
+      if (sharpPeak) {
+        gen.h[c] = Math.min(96, cur + delta);
+      } else {
+        // Asymptotic continental shield ceiling (h <= ~40): stacking overlapping BFS hills builds
+        // broad, solid, lush green lowlands & rolling hills (100-650 m) and NEVER creates artificial
+        // snow-capped plateaus — reserving alpine mountains strictly for tectonic ridge spines!
+        const maxShield = tpl === 'old-world' || tpl === 'pangea' ? 47.0 : 40.0;
+        const headroom = Math.max(0, (maxShield - cur) / maxShield);
+        const effDelta = cur < 22 ? delta : delta * (0.30 + 0.70 * headroom);
+        gen.h[c] = Math.min(maxShield, cur + effDelta * (cur < 20 ? 1.0 : Math.max(0.10, headroom * 1.18)));
+      }
+    }
+  };
+
+  /**
+   * FMG Voronoi-BFS Pit: carves organic coastal embayments, bays, and oceanic basins WITHOUT
+   * punching artificial lagoon holes in the center of a continent!
+   */
+  const sculptPit = (startCell: number, depthH: number, pitPow: number = blobPower): void => {
+    const id = nextBfsId();
+    bfsStamp[startCell] = id;
+    bfsChange[startCell] = depthH;
+    const saltX = (id & 63) * 1.19;
+    const saltY = (id & 63) * 1.43;
+
+    const queue: number[] = [startCell];
+    const touched: number[] = [startCell];
+    let head = 0;
+
+    while (head < queue.length) {
+      const q = queue[head++]!;
+      const curChange = bfsChange[q]!;
+      const s = mesh.cellNeighborOffsets[q]!;
+      const e = mesh.cellNeighborOffsets[q + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (bfsStamp[nb] === id) continue;
+        bfsStamp[nb] = id;
+        const fbmBias =
+          1 + 0.04 * detailNoise.fbm(cellX[nb]! * 5.0 - saltX, cellY[nb]! * 5.0 + saltY, 3);
+        const val = Math.pow(curChange, pitPow) * (0.9 + rng.next() * 0.2) * fbmBias;
+        bfsChange[nb] = val;
+        touched.push(nb);
+        if (val > 1.0) queue.push(nb);
+      }
+    }
+
+    for (let i = 0; i < touched.length; i++) {
+      const c = touched[i]!;
+      gen.h[c] = Math.max(1.5, gen.h[c]! - bfsChange[c]!);
+    }
+  };
+
+  /**
+   * Walks an organic jittered cell path between two cells, preferring a target zone / land.
+   */
+  const walkSpine = (
+    fromCell: number,
+    toCell: number,
+    used: Set<number>,
+    preferLand: boolean,
+    bandMask?: Uint8Array,
+  ): number[] => {
+    const seg: number[] = [];
+    let cur = fromCell;
+    const tx = cellX[toCell]!;
+    const ty = cellY[toCell]!;
+    let guard = 0;
+    const maxSteps = Math.ceil(Math.sqrt(n) * 3.0);
+
+    while (cur !== toCell && guard++ < maxSteps) {
+      seg.push(cur);
+      used.add(cur);
+      const curDist = Math.hypot(tx - cellX[cur]!, ty - cellY[cur]!);
+      if (curDist < 0.015) break;
+
+      const s = mesh.cellNeighborOffsets[cur]!;
+      const e = mesh.cellNeighborOffsets[cur + 1]!;
+      let bestNb = -1;
+      let bestScore = Infinity;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (used.has(nb) && nb !== toCell) continue;
+        const d = Math.hypot(tx - cellX[nb]!, ty - cellY[nb]!);
+        const progressPenalty = d > curDist * 0.98 ? 0.032 : 0;
+        const waterPenalty = preferLand && gen.h[nb]! < 19.5 ? 0.07 : 0;
+        const offBandPenalty = bandMask && bandMask[nb] === 0 ? 0.045 : 0;
+        const jitter = (rng.next() - 0.5) * 0.026;
+        const score = d * 0.85 + progressPenalty + waterPenalty + offBandPenalty + jitter;
+        if (score < bestScore) {
+          bestScore = score;
+          bestNb = nb;
+        }
+      }
+      if (bestNb < 0) break;
+      cur = bestNb;
+    }
+    seg.push(toCell);
+    used.add(toCell);
+    return seg;
+  };
+
+  /**
+   * Authentic FMG `expandRidgeAlongSpine`: sculpts a sharp, branching alpine mountain range with
+   * natural passes, lateral spur ridges, and exponential `linePower` foothills along a tectonic spine!
+   */
+  const sculptTectonicRidge = (
+    spine: readonly number[],
+    peakBase: number,
+    ridgeSalt: number,
+    preferLand: boolean,
+    volcSettingCode: number,
+    volcScoreOut: Float32Array,
+    volcSettingOut: Uint8Array,
+  ): void => {
+    if (spine.length < 3) return;
+    const id = nextBfsId();
+    const passPosA = rng.range(0.26, 0.46);
+    const passPosB = rng.range(0.56, 0.78);
+
+    const queue: number[] = [];
+    const touched: number[] = [];
+
+    for (let i = 0; i < spine.length; i++) {
+      const c = spine[i]!;
+      if (bfsStamp[c] === id) continue;
+      const u = i / Math.max(1, spine.length - 1);
+      const endTaper = Math.sin(Math.PI * clamp(u, 0.06, 0.94));
+      const passDipA = 1 - 0.44 * Math.exp(-((u - passPosA) ** 2) / 0.0028);
+      const passDipB = 1 - 0.40 * Math.exp(-((u - passPosB) ** 2) / 0.0028);
+      const ridgeMod =
+        0.78 +
+        0.44 * detailNoise.ridge(cellX[c]! * 10.5 + ridgeSalt * 3.1, cellY[c]! * 10.5 - ridgeSalt * 2.3, 3);
+      const prominence = (0.62 + 0.38 * endTaper) * passDipA * passDipB * ridgeMod;
+
+      bfsStamp[c] = id;
+      bfsChange[c] = peakBase * prominence;
+      queue.push(c);
+      touched.push(c);
+
+      if (volcSettingCode > 0 && gen.h[c]! >= 19.5) {
+        const vs = clamp(prominence * 0.85, 0.25, 1.0);
+        if (vs > volcScoreOut[c]!) {
+          volcScoreOut[c] = vs;
+          volcSettingOut[c] = volcSettingCode;
+        }
+      }
+
+      // Sprout natural branching lateral spur ridges (FMG signature!)
+      if (i % 5 === 0 && i > 1 && i < spine.length - 2) {
+        let spurCur = c;
+        for (let step = 0; step < 2; step++) {
+          const s = mesh.cellNeighborOffsets[spurCur]!;
+          const e = mesh.cellNeighborOffsets[spurCur + 1]!;
+          if (e <= s) break;
+          const nb = mesh.cellNeighborIds[rng.int(s, e - 1)]!;
+          if (bfsStamp[nb] === id) break;
+          if (preferLand && gen.h[nb]! < 19.0) break;
+          bfsStamp[nb] = id;
+          bfsChange[nb] = bfsChange[spurCur]! * (0.70 + rng.next() * 0.16);
+          queue.push(nb);
+          touched.push(nb);
+          spurCur = nb;
+        }
+      }
+    }
+
+    let head = 0;
+    while (head < queue.length) {
+      const q = queue[head++]!;
+      const curVal = bfsChange[q]!;
+      if (curVal <= 1.8) continue;
+      const s = mesh.cellNeighborOffsets[q]!;
+      const e = mesh.cellNeighborOffsets[q + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        if (bfsStamp[nb] === id) continue;
+        const nextVal = Math.pow(curVal, linePower) * (0.87 + rng.next() * 0.26);
+        if (nextVal > 1.6) {
+          bfsStamp[nb] = id;
+          bfsChange[nb] = nextVal;
+          touched.push(nb);
+          queue.push(nb);
+        }
+      }
+    }
+
+    for (let i = 0; i < touched.length; i++) {
+      const c = touched[i]!;
+      const boost = bfsChange[c]!;
+      if (boost <= 0) continue;
+      const factor = preferLand ? (gen.h[c]! >= 19.5 ? 1.0 : 0.30) : 1.0;
+      gen.h[c] = Math.min(97, gen.h[c]! + boost * factor);
+    }
+  };
+
+  // --- 4A. Sculpt solid, broad FMG continental crusts inside each continental plate ---
+  if (tpl === 'continents' || tpl === 'continent') {
+    for (const plate of plates) {
+      if (plate.crustKind !== 'continental') continue;
+      // Interior safe cells for this plate (elliptical margin — never a flat rectangular box!)
+      const pCells = plateCells[plate.id]!;
+      const safeCells = pCells.filter((c) => {
+        const er = Math.hypot((cellU[c]! - 0.5) / 0.36, (cellV[c]! - 0.5) / 0.32);
+        return er < 1.0 && riftClearField.dist[c]! >= regime.riftClearance * 0.95;
+      });
+      const fallbackCells =
+        safeCells.length >= 10
+          ? safeCells
+          : pCells.filter((c) => {
+              const er = Math.hypot((cellU[c]! - 0.5) / 0.41, (cellV[c]! - 0.5) / 0.38);
+              return er < 1.0;
+            });
+      if (fallbackCells.length === 0) continue;
+
+      // Compute interior centroid so the continental core is ALWAYS solid & substantial!
+      let sumX = 0;
+      let sumY = 0;
+      for (let i = 0; i < fallbackCells.length; i++) {
+        sumX += cellX[fallbackCells[i]!]!;
+        sumY += cellY[fallbackCells[i]!]!;
+      }
+      const coreX = sumX / fallbackCells.length;
+      const coreY = sumY / fallbackCells.length;
+      const coreCell = findNearestCell(coreX, coreY, fallbackCells);
+
+      const hillCount =
+        plate.tier === 'primary'
+          ? rng.int(5, 7)
+          : plate.tier === 'secondary'
+            ? rng.int(4, 5)
+            : rng.int(2, 3);
+      const peakRange: [number, number] =
+        plate.tier === 'primary'
+          ? [38, 50]
+          : plate.tier === 'secondary'
+            ? [34, 46]
+            : [30, 42];
+
+      // 1st hill right on the core centroid -> guarantees a solid continental heart (NO atoll hole!)
+      sculptPlateHill(coreCell, rng.range(peakRange[0] + 3, peakRange[1]), plate.id, regime.riftClearance, contBlobPower);
+
+      // Remaining hills organically spread across the plate's interior to build sprawling asymmetric
+      // sub-regions, broad coastal plains, and tapered peninsulas!
+      const pickedSeeds: number[] = [coreCell];
+      for (let hIdx = 1; hIdx < hillCount; hIdx++) {
+        let chosen = fallbackCells[rng.int(0, fallbackCells.length - 1)]!;
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const cand = fallbackCells[rng.int(0, fallbackCells.length - 1)]!;
+          const cx = cellX[cand]!;
+          const cy = cellY[cand]!;
+          let minD = Infinity;
+          for (const prev of pickedSeeds) {
+            const d = Math.hypot(cx - cellX[prev]!, cy - cellY[prev]!);
+            if (d < minD) minD = d;
+          }
+          chosen = cand;
+          if (minD >= 0.09 && minD <= 0.36) break;
+        }
+        pickedSeeds.push(chosen);
+        const hPeak =
+          hIdx <= 2
+            ? rng.range(peakRange[0], peakRange[1])
+            : rng.range(peakRange[0] - 6, peakRange[1] - 4);
+        sculptPlateHill(chosen, hPeak, plate.id, regime.riftClearance, contBlobPower);
+      }
+    }
+
+    // Coastal embayments ONLY along outer shores (h in 15..29) — carves deep sweeping bays,
+    // gulfs, and dramatic peninsulas without EVER punching an atoll lagoon hole in the interior!
+    const coastCells: number[] = [];
+    const outerCoastCells: number[] = [];
+    const polarCoastCells: number[] = [];
+    for (let c = 0; c < n; c++) {
+      const h = gen.h[c]!;
+      const eu = Math.min(cellU[c]!, 1 - cellU[c]!);
+      const ev = Math.min(cellV[c]!, 1 - cellV[c]!);
+      if (h >= 15 && h <= 29 && eu > 0.08 && ev > 0.08) {
+        coastCells.push(c);
+        if (eu < 0.26 || ev < 0.26) outerCoastCells.push(c);
+        if (ev < 0.24 && cellU[c]! > 0.20 && cellU[c]! < 0.80) polarCoastCells.push(c);
+      }
+    }
+    const pitCount = rng.int(6, 8);
+    for (let i = 0; i < pitCount && coastCells.length > 0; i++) {
+      const pool =
+        i < 2 && polarCoastCells.length > 0
+          ? polarCoastCells
+          : i < 4 && outerCoastCells.length > 0
+            ? outerCoastCells
+            : coastCells;
+      const c = pool[rng.int(0, pool.length - 1)]!;
+      sculptPit(c, rng.range(26, 42), i < 3 ? contBlobPower : shelfBlobPower);
+    }
+
+    // Natural offshore shelf island clusters (Britain / Japan / Madagascar / Caribbean feel)
+    const shelfCells: number[] = [];
+    for (let c = 0; c < n; c++) {
+      const h = gen.h[c]!;
+      const eu = Math.min(cellU[c]!, 1 - cellU[c]!);
+      const ev = Math.min(cellV[c]!, 1 - cellV[c]!);
+      if (h >= 9 && h <= 16.5 && eu > 0.11 && ev > 0.11 && riftClearField.dist[c]! > regime.riftClearance * 0.7) {
+        shelfCells.push(c);
+      }
+    }
+    const islandCount = rng.int(3, 5);
+    for (let i = 0; i < islandCount && shelfCells.length > 0; i++) {
+      const c = shelfCells[rng.int(0, shelfCells.length - 1)]!;
+      sculptPlateHill(c, rng.range(24, 34), 0, regime.riftClearance * 0.6, islandBlobPower);
+    }
+  } else if (tpl === 'pangea') {
+    // Solid sprawling central supercontinent sculpted with overlapping FMG hills + eastern Tethys bay
+    for (let i = 0; i < 10; i++) {
+      const tx = rng.range(0.18, 0.56) * R;
+      const ty = rng.range(0.18, 0.82);
+      sculptPlateHill(findNearestCell(tx, ty), rng.range(44, 60), 0, 0);
+    }
+    for (let i = 0; i < 9; i++) {
+      const tx = rng.range(0.44, 0.82) * R;
+      const ty = rng.range(0.18, 0.82);
+      sculptPlateHill(findNearestCell(tx, ty), rng.range(42, 58), 0, 0);
+    }
+    // Open-sided eastern Tethys embayment + gentle coastal bays
+    for (let i = 0; i < 3; i++) {
+      const tx = rng.range(0.70, 0.90) * R;
+      const ty = rng.range(0.38, 0.62);
+      sculptPit(findNearestCell(tx, ty), rng.range(24, 38), shelfBlobPower);
+    }
+  } else if (tpl === 'old-world') {
+    // Eurasia + Afro-Arabia reaching N/E/S borders, open western ocean & deep Mediterranean/Black sea bays
+    for (let i = 0; i < 8; i++) {
+      sculptPlateHill(findNearestCell(rng.range(0.46, 0.96) * R, rng.range(0.10, 0.90)), rng.range(42, 56), 0, 0);
+    }
+    for (let i = 0; i < 6; i++) {
+      sculptPlateHill(findNearestCell(rng.range(0.24, 0.74) * R, rng.range(0.60, 0.94)), rng.range(38, 52), 0, 0);
+    }
+    for (let i = 0; i < 5; i++) {
+      sculptPlateHill(findNearestCell(rng.range(0.26, 0.76) * R, rng.range(0.06, 0.36)), rng.range(36, 50), 0, 0);
+    }
+    // Deep western Atlantic ocean + central Mediterranean & Black Sea bays bringing moisture inland
+    for (let i = 0; i < 4; i++) {
+      sculptPit(findNearestCell(rng.range(0.02, 0.20) * R, rng.range(0.10, 0.90)), rng.range(24, 38));
+    }
+    for (let i = 0; i < 4; i++) {
+      sculptPit(findNearestCell(rng.range(0.22, 0.66) * R, rng.range(0.38, 0.62)), rng.range(24, 38), shelfBlobPower);
+    }
+  } else if (tpl === 'shattered') {
+    // 6-7 clearly separated continental fragments sculpted with compact FMG hills
+    for (const plate of plates) {
+      if (plate.crustKind !== 'continental') continue;
+      const pCells = plateCells[plate.id]!.filter((c) => {
+        const eu = Math.min(cellU[c]!, 1 - cellU[c]!);
+        const ev = Math.min(cellV[c]!, 1 - cellV[c]!);
+        return eu > 0.12 && ev > 0.12 && riftClearField.dist[c]! >= regime.riftClearance * 0.85;
+      });
+      if (pCells.length === 0) continue;
+      const cnt = rng.int(3, 4);
+      for (let k = 0; k < cnt; k++) {
+        const seed = pCells[rng.int(0, pCells.length - 1)]!;
+        sculptPlateHill(seed, rng.range(32, 46), plate.id, regime.riftClearance, shelfBlobPower);
+      }
+    }
+  } else {
+    // fractious: active tectonic mosaic across open borders
+    for (const plate of plates) {
+      if (plate.crustKind !== 'continental') continue;
+      const pCells = plateCells[plate.id]!.filter(
+        (c) => riftClearField.dist[c]! >= regime.riftClearance * 0.75,
+      );
+      if (pCells.length === 0) continue;
+      const cnt = rng.int(3, 4);
+      for (let k = 0; k < cnt; k++) {
+        const seed = pCells[rng.int(0, pCells.length - 1)]!;
+        sculptPlateHill(seed, rng.range(34, 48), plate.id, regime.riftClearance, shelfBlobPower);
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      sculptPit(findNearestCell(rng.range(0.14, 0.86) * R, rng.range(0.14, 0.86)), rng.range(22, 34), shelfBlobPower);
+    }
+  }
+
+  // --- 4B. Sculpt sharp branching FMG Mountain Ranges guided by REAL tectonic boundaries! ---
   const volcanoCandidateScore = new Float32Array(n);
   const volcanoCandidateSetting = new Uint8Array(n);
-
   const orog = regime.orogenyScale;
+
+  /**
+   * Finds connected clusters of land cells inside an active tectonic orogenic belt and traces
+   * authentic FMG mountain spines (`sculptTectonicRidge`) with passes & lateral spurs!
+   */
+  const sculptBeltRanges = (
+    beltMask: Uint8Array,
+    peakRange: [number, number],
+    maxRanges: number,
+    minSpan: number,
+    volcSettingCode: number,
+    saltOffset: number,
+  ): number => {
+    const visited = new Uint8Array(n);
+    const clusters: number[][] = [];
+    for (let c = 0; c < n; c++) {
+      if (beltMask[c] === 0 || visited[c] === 1) continue;
+      visited[c] = 1;
+      const q = [c];
+      for (let qi = 0; qi < q.length; qi++) {
+        const u = q[qi]!;
+        const s = mesh.cellNeighborOffsets[u]!;
+        const e = mesh.cellNeighborOffsets[u + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (beltMask[nb] === 1 && visited[nb] === 0) {
+            visited[nb] = 1;
+            q.push(nb);
+          }
+        }
+      }
+      if (q.length >= 6) clusters.push(q);
+    }
+
+    clusters.sort((a, b) => b.length - a.length);
+    let built = 0;
+
+    for (let ci = 0; ci < clusters.length && built < maxRanges; ci++) {
+      const comp = clusters[ci]!;
+      // Approximate diameter endpoints of this tectonic belt cluster
+      const p0 = comp[0]!;
+      let endA = p0;
+      let maxD = -1;
+      for (const c of comp) {
+        const d = Math.hypot(cellX[c]! - cellX[p0]!, cellY[c]! - cellY[p0]!);
+        if (d > maxD) {
+          maxD = d;
+          endA = c;
+        }
+      }
+      let endB = endA;
+      maxD = -1;
+      for (const c of comp) {
+        const d = Math.hypot(cellX[c]! - cellX[endA]!, cellY[c]! - cellY[endA]!);
+        if (d > maxD) {
+          maxD = d;
+          endB = c;
+        }
+      }
+      if (maxD < minSpan) continue;
+
+      // Pick a slightly deflected interior waypoint inside the cluster so the cordillera arcs naturally
+      const midX = 0.5 * (cellX[endA]! + cellX[endB]!);
+      const midY = 0.5 * (cellY[endA]! + cellY[endB]!);
+      const dx = cellX[endB]! - cellX[endA]!;
+      const dy = cellY[endB]! - cellY[endA]!;
+      const bend = rng.range(-0.22, 0.22);
+      const wpCell = findNearestCell(midX - dy * bend, midY + dx * bend, comp);
+
+      const used = new Set<number>();
+      const s1 = walkSpine(endA, wpCell, used, true, beltMask);
+      const s2 = walkSpine(wpCell, endB, used, true, beltMask);
+      const spine = [...s1, ...s2.slice(1)];
+      if (spine.length >= 4) {
+        sculptTectonicRidge(
+          spine,
+          rng.range(peakRange[0], peakRange[1]) * orog,
+          saltOffset + built,
+          true,
+          volcSettingCode,
+          volcanoCandidateScore,
+          volcanoCandidateSetting,
+        );
+        built++;
+      }
+    }
+    return built;
+  };
+
+  // 1) Inland subduction cordilleras (Wadati-Benioff offset 0.032..0.145 INLAND on overriding land,
+  //    NOT glued right on the outer shoreline like a crater rim!)
+  const subBeltMask = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    const d = subContField.dist[c]!;
+    if (gen.h[c]! >= 20.0 && d >= 0.025 && d <= 0.145) {
+      subBeltMask[c] = 1;
+    }
+  }
+    // Only build the E-W Alpine/Himalayan collision suture on `old-world` (no vertical coastal
+    // rain-shadow wall blocking subtropical trade winds across Eurasia/Africa).
+    if (tpl === 'old-world') {
+      subBeltMask.fill(0);
+    }
+    const subRangesBuilt = sculptBeltRanges(subBeltMask, [46, 62], 4, 0.09, 1, 10);
+
+  // 2) Continent-continent collision sutures (Himalayan/Alpine spines)
+  const collBeltMask = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    if (gen.h[c]! >= 20.0 && collisionField.dist[c]! <= 0.085) {
+      collBeltMask[c] = 1;
+    }
+  }
+  const collRangesBuilt = sculptBeltRanges(collBeltMask, [50, 66], 3, 0.08, 0, 30);
+
+  // 3) Ancient craton interior ranges (Appalachian / Ural style) on broad continents so every world
+  //    has realistic interior mountain divides even on quieter passive plates!
+  //    Skip on `old-world` when its E-W collision belt is already built so prevailing westerlies
+  //    aren't blocked by an artificial N-S western rain-shadow wall across subtropical Eurasia/Africa.
+  const targetInteriorRanges =
+    tpl === 'old-world' && subRangesBuilt + collRangesBuilt >= 1
+      ? 0
+      : subRangesBuilt + collRangesBuilt < 2
+        ? 3
+        : 1;
+  let interiorBuilt = 0;
+  for (const plate of plates) {
+    if (interiorBuilt >= targetInteriorRanges) break;
+    if (plate.crustKind !== 'continental') continue;
+    const landCells = plateCells[plate.id]!.filter((c) => gen.h[c]! >= 20.5);
+    if (landCells.length < 20) continue;
+    let bestA = -1;
+    let bestB = -1;
+    let bestD = 0;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const a = landCells[rng.int(0, landCells.length - 1)]!;
+      const b = landCells[rng.int(0, landCells.length - 1)]!;
+      const d = Math.hypot(cellX[b]! - cellX[a]!, cellY[b]! - cellY[a]!);
+      if (d >= 0.12 && d <= 0.44 && d > bestD) {
+        bestA = a;
+        bestB = b;
+        bestD = d;
+      }
+    }
+    if (bestA >= 0 && bestB >= 0) {
+      const midX = 0.5 * (cellX[bestA]! + cellX[bestB]!);
+      const midY = 0.5 * (cellY[bestA]! + cellY[bestB]!);
+      const dx = cellX[bestB]! - cellX[bestA]!;
+      const dy = cellY[bestB]! - cellY[bestA]!;
+      const bend = rng.range(-0.26, 0.26);
+      const wpCell = findNearestCell(midX - dy * bend, midY + dx * bend, landCells);
+      const used = new Set<number>();
+      const s1 = walkSpine(bestA, wpCell, used, true);
+      const s2 = walkSpine(wpCell, bestB, used, true);
+      const peakRng: [number, number] = subRangesBuilt + collRangesBuilt < 2 ? [46, 62] : [26, 38];
+      sculptTectonicRidge(
+        [...s1, ...s2.slice(1)],
+        rng.range(peakRng[0], peakRng[1]) * orog,
+        60 + interiorBuilt,
+        true,
+        0,
+        volcanoCandidateScore,
+        volcanoCandidateSetting,
+      );
+      interiorBuilt++;
+    }
+  }
+
+  // --- 4C. Tectonic ocean bathymetry, volcanic island arcs, rifts, hotspots & seismic hazard ---
+  const seismicArr = cells.seismicHazard;
   const arcScale = regime.islandArcScale;
 
   for (let c = 0; c < n; c++) {
@@ -1507,77 +1845,59 @@ export function generateTectonicTopology(
     const y = cellY[c]!;
     const u = cellU[c]!;
     const v = cellV[c]!;
-    const slab = slabStrengthArr[c]!;
-    const craton = cratonThickArr[c]!;
-    const overlap = collisionOverlapArr[c]!;
-    const crust = crustTypeArr[c]!;
-
-    const fbmLow = noise.fbm(x * 3.1 + 7.4, y * 3.1 - 3.9, 3);
+    let h = gen.h[c]!;
+    const isOcean = h < 19.5;
     const fbmMed = detailNoise.fbm(x * 7.6 - 2.1, y * 7.6 + 5.7, 2);
     const ridgeN = detailNoise.ridge(x * 8.4 + 1.5, y * 8.4 - 6.2, 3);
-    const massifEnv = smoothstep(-0.50, 0.44, noise.fbm(x * 3.5 + 13.7, y * 3.5 - 9.2, 2));
     const arcBead = detailNoise.fbm(x * 12.0 - 4.2, y * 12.0 + 8.6, 2) * 0.5 + 0.5;
 
-    // Base elevation from crustal type
-    let h: number;
-    if (slab >= 0.42) {
-      const shieldHills = Math.max(0, fbmLow + 0.15) * 10.5 * (0.45 + 0.55 * craton);
-      const ancientBelt =
-        craton > 0.44 ? Math.pow(Math.max(0, ridgeN - 0.54) / 0.46, 1.6) * 17.5 * craton * (0.45 + 0.55 * massifEnv) : 0;
-      h = 21.6 + craton * 7.4 + shieldHills + ancientBelt + fbmMed * 3.4;
-    } else if (slab > 0.12) {
-      // Passive continental shelf & offshore islands/archipelagos!
-      const tShelf = smoothstep(0.12, 0.42, slab);
-      const shelfIslands = tShelf > 0.42 ? Math.max(0, detailNoise.fbm(x * 13.5 + 4.4, y * 13.5 - 3.1, 2) - 0.34) * 14.0 : 0;
-      h = 11.2 + tShelf * 11.2 + shelfIslands + fbmMed * 1.8;
-    } else {
-      h = 4.0 + fbmLow * 1.8 + fbmMed * 0.8;
-    }
-
     let seis = 0;
-    let volcScore = 0;
-    let volcSetting = 0;
+    let volcScore = volcanoCandidateScore[c]!;
+    let volcSetting = volcanoCandidateSetting[c]!;
 
-    // Mid-ocean ridge bathymetry
+    // Mid-ocean ridge bathymetry (stays cleanly underwater)
     const dRidge = ridgeField.dist[c]!;
-    if (crust === 0 && dRidge < 0.24) {
+    if (isOcean && dRidge < 0.22) {
       const iRidge = ridgeField.intensity[c]!;
-      const thermal = Math.exp(-dRidge / 0.10);
+      const thermal = Math.exp(-dRidge / 0.09);
       const axialNotch = dRidge < 0.014 ? -1.6 * (1 - dRidge / 0.014) : 0;
-      h += (6.6 * thermal + axialNotch) * (0.65 + 0.35 * iRidge);
+      h = Math.min(16.5, h + (5.8 * thermal + axialNotch) * (0.65 + 0.35 * iRidge));
       seis = Math.max(seis, (64 + 38 * iRidge) * Math.exp(-dRidge / 0.03));
     }
 
-    // Divergent-only spreading clearance: guarantees rifted continents stay separated by deep blue ocean
+    // Divergent spreading clearance with asymmetric per-hemisphere bank modulation: guarantees
+    // genuine wide deep-blue oceans between rifted continents with non-parallel irregular shores!
     const dClear = riftClearField.dist[c]!;
-    if (regime.riftClearance > 0.02 && dClear < regime.riftClearance) {
-      const tClear = smoothstep(regime.riftClearance, regime.riftClearance * 0.22, dClear);
-      const clearFloor = tpl === 'shattered' || tpl === 'continents' || tpl === 'continent' ? 2.5 : 7.5;
-      h = h * (1 - tClear) + Math.min(h, clearFloor) * tClear;
-      if (tClear > 0.55) crustTypeArr[c] = 0;
+    if (regime.riftClearance > 0.02) {
+      const hemi = plates[plateIdArr[c]! - 1]!.hemisphere;
+      const bankMod = clamp(
+        0.92 + 0.55 * noise.fbm(x * 3.8 + hemi * 4.7, y * 3.8 - hemi * 3.1, 3),
+        0.48,
+        1.52,
+      );
+      const effClear = regime.riftClearance * 0.92 * bankMod;
+      if (dClear < effClear) {
+        const tClear = smoothstep(effClear, effClear * 0.20, dClear);
+        const oceanFloor = 4.2 + Math.max(0, fbmMed) * 3.2;
+        h = h * (1 - tClear) + Math.min(h, oceanFloor) * tClear;
+      }
     }
 
     // Offshore subduction trench
     const dSubOcean = subOceanField.dist[c]!;
-    if (crust === 0 && dSubOcean < 0.095) {
+    if (isOcean && dSubOcean < 0.095) {
       const iSub = subOceanField.intensity[c]!;
       const trench = Math.exp(-Math.pow((dSubOcean - 0.026) / 0.024, 2));
-      h -= 3.6 * trench * iSub;
+      h -= 3.8 * trench * iSub;
       seis = Math.max(seis, (182 + 70 * iSub) * Math.exp(-dSubOcean / 0.04));
     }
 
-    // Andean/Rocky-style coastal subduction cordillera (crisp linear spine + foothills, leaving interior plains green!)
+    // Subduction zone seismicity & volcanic arc score on overriding continental plate
     const dSubCont = subContField.dist[c]!;
-    if (dSubCont < 0.25 && slab > 0.28) {
-      const iSub = Math.max(0.50, subContField.intensity[c]!);
-      const band = Math.exp(-Math.pow((dSubCont - 0.066) / 0.052, 2));
-      const piedmont = Math.exp(-dSubCont / 0.088);
-      const massifFactor = (0.42 + 0.58 * massifEnv) * (0.52 + 0.80 * ridgeN);
-      const alpineCrest = Math.pow(ridgeN, 2.2) * 14.0 * band;
-      h += (47.0 * band * massifFactor + alpineCrest + 5.8 * piedmont * (0.5 + 0.5 * massifEnv)) * iSub * orog;
-      seis = Math.max(seis, (175 + 78 * iSub) * Math.exp(-dSubCont / 0.075));
-
-      const arcBand = Math.exp(-Math.pow((dSubCont - 0.066) / 0.038, 2));
+    if (dSubCont < 0.20 && !isOcean) {
+      const iSub = Math.max(0.45, subContField.intensity[c]!);
+      seis = Math.max(seis, (175 + 78 * iSub) * Math.exp(-dSubCont / 0.072));
+      const arcBand = Math.exp(-Math.pow((dSubCont - 0.068) / 0.036, 2));
       const vSub = arcBand * iSub * (0.45 + 0.55 * ridgeN);
       if (vSub > volcScore) {
         volcScore = vSub;
@@ -1585,18 +1905,17 @@ export function generateTectonicTopology(
       }
     }
 
-    // Beaded oceanic volcanic island arc (only inside sea-ringed inner area if seaRinged!)
+    // Beaded oceanic volcanic island arc (compact volcanic cones well inside the water rim)
     const dArc = subArcField.dist[c]!;
-    const arcRimOk = !regime.seaRinged || Math.min(u, 1 - u, v, 1 - v) > 0.09;
-    if (crust === 0 && dArc < 0.12 && arcRimOk) {
+    const arcRimOk = !regime.seaRinged || Math.min(u, 1 - u, v, 1 - v) > 0.11;
+    if (isOcean && dArc < 0.11 && arcRimOk) {
       const iArc = Math.max(0.40, subArcField.intensity[c]!);
-      const arcBand = Math.exp(-Math.pow((dArc - 0.042) / 0.018, 2));
-      const submergedRidge = 9.5 * arcBand * iArc;
-      const islandCone = smoothstep(0.56, 0.86, arcBead * 0.68 + ridgeN * 0.36);
-      const emergentPeak = 22.0 * islandCone * arcBand * iArc * arcScale;
+      const arcBand = Math.exp(-Math.pow((dArc - 0.040) / 0.016, 2));
+      const submergedRidge = 6.5 * arcBand * iArc;
+      const islandCone = smoothstep(0.62, 0.88, arcBead * 0.68 + ridgeN * 0.36);
+      const emergentPeak = 20.0 * islandCone * arcBand * iArc * arcScale;
       h += submergedRidge + emergentPeak;
       seis = Math.max(seis, (152 + 70 * iArc) * Math.exp(-dArc / 0.045));
-
       const vArc = arcBand * iArc * islandCone;
       if (vArc > volcScore) {
         volcScore = vArc;
@@ -1604,27 +1923,21 @@ export function generateTectonicTopology(
       }
     }
 
-    // Himalayan-style continent-continent collision belt
+    // Collision belt seismicity
     const dColl = collisionField.dist[c]!;
-    if ((dColl < 0.23 && slab > 0.28) || overlap > 0.05) {
-      const iColl = Math.max(0.50, Math.max(collisionField.intensity[c]!, overlap * 0.9));
-      const corePeak = Math.exp(-dColl / 0.050);
-      const plateau = Math.exp(-dColl / 0.096);
-      const massifFactor = (0.38 + 0.62 * massifEnv) * (0.54 + 0.72 * ridgeN);
-      const alpineCrest = Math.pow(ridgeN, 2.2) * 13.0 * corePeak;
-      h += (43.5 * corePeak * massifFactor + alpineCrest + 6.5 * plateau * (0.5 + 0.5 * massifEnv) + overlap * 9.0) * iColl * orog;
-      seis = Math.max(seis, (150 + 82 * iColl) * Math.exp(-dColl / 0.075));
+    if (dColl < 0.18 && !isOcean) {
+      const iColl = Math.max(0.45, collisionField.intensity[c]!);
+      seis = Math.max(seis, (150 + 82 * iColl) * Math.exp(-dColl / 0.072));
     }
 
-    // Continental rift valley + uplifted shoulders
+    // Continental rift valley (gentle East-African-Rift trough + shoulders, NEVER an atoll lagoon!)
     const dRift = riftField.dist[c]!;
-    if (dRift < 0.115 && slab > 0.28) {
+    if (dRift < 0.095 && !isOcean) {
       const iRift = riftField.intensity[c]!;
-      const valley = Math.exp(-dRift / 0.02);
-      const shoulder = Math.exp(-Math.pow((dRift - 0.045) / 0.025, 2));
-      h += (-13.0 * valley + 10.0 * shoulder * (0.5 + 0.5 * massifEnv)) * iRift;
+      const valley = Math.exp(-dRift / 0.018);
+      const shoulder = Math.exp(-Math.pow((dRift - 0.040) / 0.022, 2));
+      h = Math.max(21.2, h - 6.5 * valley * iRift) + 5.5 * shoulder * iRift;
       seis = Math.max(seis, (108 + 52 * iRift) * Math.exp(-dRift / 0.045));
-
       const vRift = (0.72 * valley + 0.48 * shoulder) * iRift;
       if (vRift > volcScore) {
         volcScore = vRift;
@@ -1634,14 +1947,14 @@ export function generateTectonicTopology(
 
     // Transform fault scarp & linear seismic zone
     const dTrans = transformField.dist[c]!;
-    if (dTrans < 0.07) {
+    if (dTrans < 0.065) {
       const iTrans = transformField.intensity[c]!;
-      const scarp = Math.exp(-dTrans / 0.020);
-      h += (fbmMed > 0 ? 4.2 : -3.6) * scarp * iTrans;
+      const scarp = Math.exp(-dTrans / 0.018);
+      h += (fbmMed > 0 ? 3.2 : -2.8) * scarp * iTrans;
       seis = Math.max(seis, (136 + 68 * iTrans) * Math.exp(-dTrans / 0.032));
     }
 
-    // Mantle hotspot chains (age-progressed volcanic islands / continental calderas)
+    // Mantle hotspot volcanic chains
     if (arcRimOk) {
       for (let hi = 0; hi < hotspots.length; hi++) {
         const hs = hotspots[hi]!;
@@ -1654,12 +1967,12 @@ export function generateTectonicTopology(
         const dy = y - hs.y;
         const along = dx * dirX + dy * dirY;
         const across = Math.abs(-dx * dirY + dy * dirX);
-        if (along >= -0.045 && along <= hs.trailLen && across < 0.065) {
+        if (along >= -0.04 && along <= hs.trailLen && across < 0.055) {
           const age = clamp(along / hs.trailLen, 0, 1);
           const pulse = 0.52 + 0.48 * Math.cos(along * 74.0 + hi * 2.1);
-          const swell = Math.exp(-(across * across) / 0.00055) * (1 - age * 0.72) * pulse;
-          const headBonus = Math.exp(-(dx * dx + dy * dy) / 0.00085);
-          const boost = (17.0 * swell + 21.0 * headBonus) * hs.strength;
+          const swell = Math.exp(-(across * across) / 0.00048) * (1 - age * 0.72) * pulse;
+          const headBonus = Math.exp(-(dx * dx + dy * dy) / 0.00072);
+          const boost = (15.5 * swell + 20.0 * headBonus) * hs.strength;
           h += boost;
           if (headBonus > 0.35 || (swell > 0.45 && age < 0.55)) {
             const vHs = Math.max(headBonus, swell * 0.85) * hs.strength;
@@ -1673,32 +1986,51 @@ export function generateTectonicTopology(
       }
     }
 
-    // Guarantee the outermost border ring stays ocean on sea-ringed templates without slicing a straight edge
-    if (regime.seaRinged) {
-      const rawEdge = Math.min(u, 1 - u, v, 1 - v);
-      const warpedSafety = rawEdge + 0.012 * fbmMed;
-      if (rawEdge < 0.018 || warpedSafety < 0.042) {
-        const tRim = rawEdge < 0.014 ? 0 : smoothstep(0.014, 0.042, warpedSafety);
-        h = 5.0 + (h - 5.0) * tRim;
-      }
-    }
-
-    gen.h[c] = clamp(h, 0, 96);
+    gen.h[c] = clamp(h, 0, 97);
     const seisNoise = 0.88 + 0.24 * detailNoise.noise2D(x * 9.0 + 3.1, y * 9.0 - 2.7);
     seismicArr[c] = Math.round(clamp(seis * seisNoise, 0, 255));
     volcanoCandidateScore[c] = volcScore;
     volcanoCandidateSetting[c] = volcSetting;
   }
 
-  // 5. Crisp organic coastal detail & LIGHT smoothing (preserving angular bays, capes & peninsulas!).
-  //    Note: `continents` uses our organic domain-warped `rimFade` water rim rather than radial
-  //    `gen.mask()`, so continents spread naturally across the full sheet instead of clumping center!
-  gen.applyCoastalDetail(6.0);
-  gen.smooth(1.45);
+  // 5. Authentic FMG coastal detail & smooth!
+  //    Gives crisp multi-scale fractal bays, headlands & peninsulas while keeping interiors solid!
+  gen.applyCoastalDetail(10.0);
+  gen.smooth(2.0);
   if (tpl === 'pangea') {
-    gen.mask(1.18);
+    gen.mask(1.16);
   } else if (tpl === 'shattered') {
     gen.mask(1.12);
+  } else if (regime.seaRinged) {
+    // Organic soft-cornered superellipse water rim ONLY on the outermost margin so continents never
+    // clip off-screen AND never flatten into a straight rectangular edge (NO radial gen.mask squishing!)
+    for (let c = 0; c < n; c++) {
+      const u = cellU[c]!;
+      const v = cellV[c]!;
+      const rawEdge = Math.min(u, 1 - u, v, 1 - v);
+      if (rawEdge < 0.16) {
+        const dxEdge = (u - 0.5) * 2;
+        const dyEdge = (v - 0.5) * 2;
+        const ellipDist = 1 - Math.hypot(dxEdge, dyEdge);
+        const warpRim =
+          0.175 * noise.fbm(cellX[c]! * 2.2 + 3.1, cellY[c]! * 2.2 - 4.7, 3) +
+          0.048 * detailNoise.fbm(cellX[c]! * 6.8 - 1.9, cellY[c]! * 6.8 + 2.3, 2);
+        const effEdge = ellipDist * 0.5 + warpRim;
+        const tRim = rawEdge < 0.016 ? 0 : smoothstep(-0.04, 0.11, effEdge);
+        gen.h[c] = 3.5 + (gen.h[c]! - 3.5) * tRim;
+      }
+      if (mesh.cellBoundaryFlags[c] === 1) {
+        gen.h[c] = Math.min(gen.h[c]!, 6.0);
+      }
+    }
+  }
+
+  // Sync per-cell crust type from sculpted terrain
+  for (let c = 0; c < n; c++) {
+    const h = gen.h[c]!;
+    if (h >= 20) crustTypeArr[c] = 2;
+    else if (h >= 12) crustTypeArr[c] = 1;
+    else crustTypeArr[c] = 0;
   }
 
   // 6. Populate lean `TectonicPlate[]` metadata
@@ -1881,8 +2213,8 @@ function selectVolcanoes(
 }
 
 /**
- * Finalizes volcano elevations, cleans 1-cell spikes, and ensures realistic nearshore
- * continental/insular shelf bathymetry after sea-contour calibration.
+ * Finalizes volcano elevations and cleans 1-cell coastal spikes after sea-contour calibration.
+ * Preserves natural FMG asymmetric shelf bathymetry (no artificial uniform cyan halo!).
  */
 export function finalizeTectonicVolcanoes(state: WorldState): void {
   const { mesh, cells } = state;
@@ -1905,7 +2237,8 @@ export function finalizeTectonicVolcanoes(state: WorldState): void {
     for (const c of demote) cells.elevationMeters[c] = -60;
   }
 
-  // 2. Gentle two-ring continental/insular shelf floor so deep abyssal trenches stay offshore
+  // 2. Two-ring offshore trench guard so deep abyssal cliffs don't sit directly on the beach
+  //    (preserves asymmetric BFS shelves while keeping coastal terrain-surface interpolation >= 0 m).
   const ring1 = new Uint8Array(mesh.cellCount);
   for (let c = 0; c < mesh.cellCount; c++) {
     if (cells.elevationMeters[c]! >= 0) continue;
