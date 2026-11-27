@@ -16,7 +16,9 @@ import {
   type InstitutionKind,
   type InstitutionScale,
   type Language,
+  type Municipality,
   type Polity,
+  type Province,
   type RailServiceKind,
   type RealizedSettlementGeometry,
   type Religion,
@@ -62,6 +64,8 @@ export interface HitTestResult {
   precipMm: number;
   biome: Biome;
   polity: Polity | null;
+  province: Province | null;
+  municipality: Municipality | null;
   culture: Culture | null;
   religion: Religion | null;
   secondaryReligion: { religion: Religion; share: number } | null;
@@ -206,6 +210,8 @@ export class SpatialQueryEngine {
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
   private readonly polityById = new Map<number, Polity>();
+  private readonly provinceById = new Map<number, Province>();
+  private readonly municipalityById = new Map<number, Municipality>();
   private readonly cultureById = new Map<number, Culture>();
   private readonly languageById = new Map<number, Language>();
   private readonly religionById = new Map<number, Religion>();
@@ -248,6 +254,8 @@ export class SpatialQueryEngine {
     this.lakeTree = buildPolygonTree(groupedLakes);
 
     for (const p of state.polities) this.polityById.set(p.id, p);
+    for (const prov of state.provinces ?? []) this.provinceById.set(prov.id, prov);
+    for (const muni of state.municipalities ?? []) this.municipalityById.set(muni.id, muni);
     for (const c of state.cultures) this.cultureById.set(c.id, c);
     for (const l of state.languages ?? []) this.languageById.set(l.id, l);
     for (const r of state.religions) this.religionById.set(r.id, r);
@@ -414,6 +422,8 @@ export class SpatialQueryEngine {
         precipMm: cells.precipMm[refId]!,
         biome: 'ocean',
         polity: null,
+        province: null,
+        municipality: null,
         culture: null,
         religion: null,
         secondaryReligion: null,
@@ -636,7 +646,18 @@ export class SpatialQueryEngine {
     }
 
     const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
+    const isWater = resolvedBiome === 'ocean' || resolvedBiome === 'lake';
     const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
+    const provId = bestSettlement
+      ? (bestSettlement.provinceId ?? cells.provinceId[cellId] ?? 0)
+      : isWater
+        ? 0
+        : (cells.provinceId[cellId] ?? 0);
+    const muniId = bestSettlement
+      ? (bestSettlement.municipalityId ?? cells.municipalityId?.[cellId] ?? 0)
+      : isWater
+        ? 0
+        : (cells.municipalityId?.[cellId] ?? 0);
     const cid = bestSettlement
       ? bestSettlement.cultureId
       : resolvedBiome === 'ocean'
@@ -720,6 +741,8 @@ export class SpatialQueryEngine {
       precipMm: cells.precipMm[cellId]!,
       biome: resolvedBiome,
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
+      province: provId > 0 ? (this.provinceById.get(provId) ?? null) : null,
+      municipality: muniId > 0 ? (this.municipalityById.get(muniId) ?? null) : null,
       culture: cid > 0 ? (this.cultureById.get(cid) ?? null) : null,
       religion: primaryReligion,
       secondaryReligion,
