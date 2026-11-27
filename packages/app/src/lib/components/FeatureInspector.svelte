@@ -135,9 +135,11 @@
     if (!hit?.settlement || subject.kind !== 'street') return null;
     const institutionId =
       feature?.kind === 'landmark' ? feature.institutionId : (hit.landmark?.institutionId ?? null);
+    const landmarkKind =
+      feature?.kind === 'landmark' ? feature.landmarkKind : (hit.landmark?.kind ?? null);
     return resolveStreetBuildingReligion(hit.settlement, store.summary?.religions ?? [], {
       institutionId,
-      landmarkKind: hit.landmark?.kind ?? null,
+      landmarkKind,
       buildingKind: !institutionId ? (hit.building?.kind ?? null) : null,
       wardId: hit.building?.wardId ?? hit.ward?.id ?? null,
     });
@@ -429,18 +431,25 @@
             {/if}
             <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
           </div>
-          {#if streetHolyStatus}
-            {@const supreme = streetHolyStatus.religion.deities[0]}
-            {@const litLang = liturgicalLanguageFor(streetHolyStatus.religion)}
+          {#if streetReligion.religion}
+            {@const rel = streetReligion.religion}
+            {@const supreme = rel.deities[0]}
+            {@const litLang = liturgicalLanguageFor(rel)}
             {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
-            <div class="holy-callout street-holy-callout" data-testid="inspector-holy-site">
+            {@const traits = [
+              ...(streetHolyStatus ? [streetHolyStatus.role] : []),
+              formatSlugLabel(rel.form),
+              formatSlugLabel(rel.exclusivity),
+              formatSlugLabel(rel.outreach),
+            ]}
+            <div class="holy-callout street-holy-callout" data-testid="inspector-building-religion-details">
               <div class="holy-copy">
-                <span class="holy-role">{streetHolyStatus.role}</span>
+                <span class="holy-role">{traits.join(' · ')}</span>
                 {#if supreme}
                   <span class="holy-figure">{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</span>
                 {/if}
-                {#if streetHolyStatus.religion.tenets.length > 0}
-                  <span class="holy-tenets">{streetHolyStatus.religion.tenets.join(' · ')}</span>
+                {#if rel.tenets.length > 0}
+                  <span class="holy-tenets">{rel.tenets.join(' · ')}</span>
                 {/if}
                 {#if litLang && litLang.id !== topSpoken?.language.id}
                   <span class="holy-liturgical" data-testid="inspector-liturgical-language">Liturgical: {litLang.name}</span>
