@@ -1,0 +1,166 @@
+import { MAX_MERCATOR_LAT } from '@fantasy-maps/core';
+import pkg from '../../../package.json';
+import {
+  isRecipeEdit,
+  MAX_RECIPE_EDITS,
+  WORLD_RECIPE_VERSION,
+  type WorldRecipe,
+} from '../persistence/slices/world-recipe';
+import {
+  isWorldSettings,
+  migrateWorldSettings,
+  WORLD_SETTINGS_VERSION,
+  type WorldSettings,
+} from '../persistence/slices/world-settings';
+import { isViewStyle, type ViewStyle } from '../persistence/slices/view-style';
+
+export const SAVE_FORMAT = 'fantasy-maps-world';
+export const SAVE_FORMAT_VERSION = 1;
+
+export const NEWER_SAVE_MESSAGE = 'This world was saved with a newer version of Fantasy Maps.';
+
+export interface WorldSave {
+  format: typeof SAVE_FORMAT;
+  formatVersion: 1;
+  name: string;
+  savedAt: string;
+  generator: { fingerprint: string; appVersion: string; recipeVersion: number; settingsVersion: number };
+  recipe: WorldRecipe;
+  view?: { camera?: { lon: number; lat: number; zoom: number }; style?: ViewStyle };
+}
+
+export type ParseResult =
+  | { ok: true; save: WorldSave; differentGenerator: boolean }
+  | { ok: false; message: string };
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const inRange = (v: unknown, min: number, max: number): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+const isVersion = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
+
+export function buildSave(input: {
+  name: string;
+  recipe: WorldRecipe;
+  fingerprint: string;
+  view?: WorldSave['view'];
+  now?: Date;
+}): WorldSave {
+  const save: WorldSave = {
+    format: SAVE_FORMAT,
+    formatVersion: SAVE_FORMAT_VERSION,
+    name: input.name,
+    savedAt: (input.now ?? new Date()).toISOString(),
+    generator: {
+      fingerprint: input.fingerprint,
+      appVersion: pkg.version,
+      recipeVersion: WORLD_RECIPE_VERSION,
+      settingsVersion: WORLD_SETTINGS_VERSION,
+    },
+    recipe: input.recipe,
+  };
+  if (input.view) save.view = input.view;
+  return save;
+}
+
+export function serializeSave(save: WorldSave): string {
+  return JSON.stringify(save, null, 2) + '\n';
+}
+
+function parseView(v: unknown): WorldSave['view'] | undefined {
+  if (!isObject(v)) return undefined;
+  const view: NonNullable<WorldSave['view']> = {};
+  const c = v.camera;
+  if (
+    isObject(c) &&
+    inRange(c.lon, -180, 180) &&
+    inRange(c.lat, -MAX_MERCATOR_LAT, MAX_MERCATOR_LAT) &&
+    inRange(c.zoom, 1, 20)
+  ) {
+    view.camera = { lon: c.lon, lat: c.lat, zoom: c.zoom };
+  }
+  if (isViewStyle(v.style)) view.style = v.style;
+  return view;
+}
+
+/** Never throws: any unreadable or invalid file becomes `{ ok: false }` with a plain message. */
+export function parseSave(text: string, runningFingerprint: string): ParseResult {
+  const fail = (message: string): ParseResult => ({ ok: false, message });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return fail('This file is not a Fantasy Maps world: it is not valid JSON.');
+  }
+  if (!isObject(raw) || raw.format !== SAVE_FORMAT) {
+    return fail('This file is not a Fantasy Maps world.');
+  }
+  if (!isVersion(raw.formatVersion)) return fail('This world file is damaged: its format version is missing.');
+  if (raw.formatVersion > SAVE_FORMAT_VERSION) return fail(NEWER_SAVE_MESSAGE);
+
+  const gen = raw.generator;
+  if (
+    !isObject(gen) ||
+    typeof gen.fingerprint !== 'string' ||
+    typeof gen.appVersion !== 'string' ||
+    !isVersion(gen.recipeVersion) ||
+    !isVersion(gen.settingsVersion)
+  ) {
+    return fail('This world file is damaged: its generator details are missing or invalid.');
+  }
+  if (gen.recipeVersion > WORLD_RECIPE_VERSION || gen.settingsVersion > WORLD_SETTINGS_VERSION) {
+    return fail(NEWER_SAVE_MESSAGE);
+  }
+  if (typeof raw.name !== 'string' || typeof raw.savedAt !== 'string') {
+    return fail('This world file is damaged: its name or date is missing.');
+  }
+
+  const rec = raw.recipe;
+  if (!isObject(rec) || !Array.isArray(rec.edits)) {
+    return fail('This world file is damaged: its world recipe is missing or invalid.');
+  }
+  let base: WorldSettings | undefined;
+  try {
+    base =
+      gen.settingsVersion < WORLD_SETTINGS_VERSION
+        ? migrateWorldSettings(rec.base, gen.settingsVersion)
+        : isWorldSettings(rec.base)
+          ? rec.base
+          : undefined;
+  } catch {
+    base = undefined;
+  }
+  if (!base) return fail('This world file is damaged: its world settings are invalid.');
+  if (rec.edits.length > MAX_RECIPE_EDITS || !rec.edits.every(isRecipeEdit)) {
+    return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
+  }
+
+  const save: WorldSave = {
+    format: SAVE_FORMAT,
+    formatVersion: SAVE_FORMAT_VERSION,
+    name: raw.name,
+    savedAt: raw.savedAt,
+    generator: {
+      fingerprint: gen.fingerprint,
+      appVersion: gen.appVersion,
+      recipeVersion: gen.recipeVersion,
+      settingsVersion: gen.settingsVersion,
+    },
+    recipe: { base, edits: rec.edits },
+  };
+  const view = parseView(raw.view);
+  if (view) save.view = view;
+  return {
+    ok: true,
+    save,
+    differentGenerator:
+      gen.fingerprint !== runningFingerprint || gen.recipeVersion < WORLD_RECIPE_VERSION,
+  };
+}
+
+export function saveFileName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${slug || 'world'}.fantasymap.json`;
+}

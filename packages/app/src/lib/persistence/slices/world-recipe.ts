@@ -76,9 +76,11 @@ export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): Worl
   return undefined;
 }
 
+export const WORLD_RECIPE_VERSION = 7;
+
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 7,
+  version: WORLD_RECIPE_VERSION,
   defaults: () => null,
   migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),
