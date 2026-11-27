@@ -240,44 +240,116 @@ export class MapRenderer {
   }
 
   /**
-   * Attaches or replaces a single polygon layer VBO on an already-cached tile in place
-   * (used for zero-cold-load lazy overlays like Religions without rebuilding terrain or cities).
+   * Patches lazy polygon, line, and/or symbol GPU buffers onto an already-cached tile without
+   * discarding or re-uploading any other layer geometry. Returns `true` if the tile was cached.
    */
-  patchTilePolygon(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
+  patchTileLayers(
+    coord: TileCoord,
+    patch: {
+      polygons?: Record<string, RawIndexedBuffers>;
+      lines?: Record<string, RawIndexedBuffers>;
+      symbols?: Record<string, RawIndexedBuffers>;
+    },
+  ): boolean {
     const entry = this.tileCache.peek(coord);
     if (!entry) return false;
     const key = tileKey(coord);
     const retained = this.rawTileRetention.get(key);
     if (retained) {
-      retained.tile.polygons[source] = raw;
+      if (patch.polygons) {
+        for (const [src, raw] of Object.entries(patch.polygons)) {
+          retained.tile.polygons[src] = raw;
+        }
+      }
+      if (patch.lines) {
+        for (const [src, raw] of Object.entries(patch.lines)) {
+          retained.tile.lines[src] = raw;
+        }
+      }
+      if (patch.symbols) {
+        for (const [src, raw] of Object.entries(patch.symbols)) {
+          retained.tile.symbols[src] = raw;
+        }
+      }
     }
     if (this.contextLost) return true;
 
     const { gl } = this;
-    const prev = entry.polygons.get(source);
-    if (prev) {
-      gl.deleteVertexArray(prev.vao);
-      gl.deleteBuffer(prev.vbo);
-      gl.deleteBuffer(prev.ibo);
-      entry.polygons.delete(source);
-    }
-    if (raw.indices.length === 0) return true;
+    const upsertMap = (
+      target: Map<string, GpuMeshEntry>,
+      dict: Record<string, RawIndexedBuffers> | undefined,
+      layout: ReadonlyArray<{ size: number; offsetBytes: number }>,
+      strideBytes: number,
+    ) => {
+      if (!dict) return;
+      for (const [source, raw] of Object.entries(dict)) {
+        const prev = target.get(source);
+        if (prev) {
+          gl.deleteVertexArray(prev.vao);
+          gl.deleteBuffer(prev.vbo);
+          gl.deleteBuffer(prev.ibo);
+          target.delete(source);
+        }
+        if (raw.indices.length === 0) continue;
 
-    const vao = gl.createVertexArray()!;
-    const vbo = gl.createBuffer()!;
-    const ibo = gl.createBuffer()!;
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, raw.vertices, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, raw.indices, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
-    gl.bindVertexArray(null);
-    entry.polygons.set(source, { vao, vbo, ibo, indexCount: raw.indices.length });
+        const vao = gl.createVertexArray()!;
+        const vbo = gl.createBuffer()!;
+        const ibo = gl.createBuffer()!;
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, raw.vertices, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, raw.indices, gl.STATIC_DRAW);
+        layout.forEach((attr, loc) => {
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, attr.size, gl.FLOAT, false, strideBytes, attr.offsetBytes);
+        });
+        gl.bindVertexArray(null);
+        target.set(source, { vao, vbo, ibo, indexCount: raw.indices.length });
+      }
+    };
+
+    upsertMap(
+      entry.polygons,
+      patch.polygons,
+      [
+        { size: 2, offsetBytes: 0 },
+        { size: 4, offsetBytes: 8 },
+      ],
+      24,
+    );
+    upsertMap(
+      entry.lines,
+      patch.lines,
+      [
+        { size: 2, offsetBytes: 0 },
+        { size: 2, offsetBytes: 8 },
+        { size: 2, offsetBytes: 16 },
+        { size: 4, offsetBytes: 24 },
+      ],
+      40,
+    );
+    upsertMap(
+      entry.symbols,
+      patch.symbols,
+      [
+        { size: 2, offsetBytes: 0 },
+        { size: 2, offsetBytes: 8 },
+        { size: 2, offsetBytes: 16 },
+        { size: 4, offsetBytes: 24 },
+      ],
+      40,
+    );
+
     return true;
+  }
+
+  /**
+   * Attaches or replaces a single polygon layer VBO on an already-cached tile in place
+   * (used for zero-cold-load lazy overlays like Religions/Languages without rebuilding terrain or cities).
+   */
+  patchTilePolygon(coord: TileCoord, source: string, raw: RawIndexedBuffers): boolean {
+    return this.patchTileLayers(coord, { polygons: { [source]: raw } });
   }
 
   pinTile(coord: TileCoord): void {
