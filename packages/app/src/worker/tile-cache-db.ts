@@ -100,6 +100,8 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   h = fnv1aUpdate(h, Math.round(meta.bounds.maxLat * 1e4));
   h = fnv1aUpdate(h, mesh.cellCount);
   h = fnv1aUpdate(h, state.polities.length);
+  h = fnv1aUpdate(h, state.religions.length);
+  h = fnv1aUpdate(h, state.languages.length);
   h = fnv1aUpdate(h, state.settlements.length);
   h = fnv1aUpdate(h, state.rivers.length);
   h = fnv1aUpdate(h, state.routes.length);
@@ -120,6 +122,15 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
         h = fnv1aUpdate(h, re - rs);
         for (let k = rs; k < re; k++) {
           h = fnv1aUpdate(h, (cells.religionShareIds[k]! << 8) | cells.religionShareWeights[k]!);
+        }
+      }
+      h = fnv1aUpdate(h, cells.languageId[i]!);
+      if (cells.languageShareOffsets.length === n + 1) {
+        const ls = cells.languageShareOffsets[i]!;
+        const le = cells.languageShareOffsets[i + 1]!;
+        h = fnv1aUpdate(h, le - ls);
+        for (let k = ls; k < le; k++) {
+          h = fnv1aUpdate(h, (cells.languageShareIds[k]! << 8) | cells.languageShareWeights[k]!);
         }
       }
       h = fnv1aUpdate(h, cells.biomeId[i]!);

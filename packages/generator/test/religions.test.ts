@@ -158,6 +158,7 @@ function makeSyntheticWorld(opts: {
   const cultures: Culture[] = opts.cultures.map((c, idx) => ({
     id: c.id,
     name: c.name,
+    primaryLanguageId: 0,
     namebaseId: c.namebaseId ?? 'classical-greek',
     architecturalStyle: 'greco-roman',
     cultureType: 'generic',
@@ -176,6 +177,8 @@ function makeSyntheticWorld(opts: {
     regime: p.regime,
     capitalSettlementId: p.capitalId,
     dominantCultureId: p.dominantCultureId,
+    officialLanguageIds: [],
+    officialReligionIds: p.stateReligionId != null ? [p.stateReligionId] : [],
     stateReligionId: p.stateReligionId ?? null,
     pinned: p.pinned ?? false,
   }));
@@ -189,6 +192,7 @@ function makeSyntheticWorld(opts: {
     polityId: s.polityId,
     cultureId: s.cultureId,
     religionShares: s.religionShares ? { ...s.religionShares } : {},
+    languageShares: {},
     citySeed: 100 + s.id,
     population: s.population,
     administrativeTier: s.tier ?? 'none',
@@ -246,6 +250,7 @@ function makeSyntheticWorld(opts: {
     landmassPolygons: [],
     rivers: [],
     cultures,
+    languages: [],
     religions: opts.religions ? opts.religions.map((r) => ({ ...r })) : [],
     namebases: cloneBuiltInNamebases(),
     polities,
@@ -304,6 +309,7 @@ function makeMacroPreReligionWorld(seed: number, targetCellCount = 4_000): World
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],
@@ -623,6 +629,42 @@ describe('Religions generator — 8 distinct paradigm mechanics', () => {
     const surfaceAfter = state.routes.slice(0, 2).map((r) => r.traffic.pilgrimage);
     expect(surfaceAfter).toEqual(surfaceBefore);
     expect(state.routes[2]!.traffic.pilgrimage).toBeGreaterThan(0);
+  });
+
+  it('syncs Polity.officialReligionIds with stateReligionId, adopts co-official faiths with 0.5x spread boost, and respects pinned officialReligionIds', () => {
+    const state = makeSyntheticWorld({
+      cultures: [{ id: 1, name: 'Folk' }],
+      polities: [{ id: 1, name: 'Free League', regime: 'confederation', capitalId: 1, dominantCultureId: 1, stateReligionId: null, pinned: false }],
+      settlements: [
+        { id: 1, name: 'WestCap', lon: 0, lat: 40, polityId: 1, cultureId: 1, population: 12000, tier: 'capital' },
+        { id: 2, name: 'MidTown', lon: 1.5, lat: 40, polityId: 1, cultureId: 1, population: 10000 },
+        { id: 3, name: 'EastHub', lon: 3.0, lat: 40, polityId: 1, cultureId: 1, population: 12000, tier: 'provincial' },
+      ],
+      routes: [
+        { id: 1, from: 1, to: 2, medium: 'land', surface: 'paved-road', lengthKm: 130 },
+        { id: 2, from: 2, to: 3, medium: 'land', surface: 'paved-road', lengthKm: 130 },
+      ],
+      religions: [
+        makePinnedReligion({ id: 1, form: 'pantheon', exclusivity: 'pluralist', outreach: 'communal', centerSettlementId: 1 }),
+        makePinnedReligion({ id: 2, form: 'discipline', exclusivity: 'syncretic', outreach: 'communal', centerSettlementId: 3 }),
+      ],
+    });
+
+    recomputeReligions(state);
+    const pol = state.polities[0]!;
+    expect(pol.officialReligionIds).toEqual([1, 2]);
+    expect(pol.stateReligionId).toBe(1);
+
+    // Compare MidTown share of religion 2 when co-official vs when pinned to [1] only: 0.5x bonus raises its share
+    const shareWithCoOfficial = state.settlements[1]!.religionShares[2] ?? 0;
+    pol.pinned = true;
+    pol.officialReligionIds = [1];
+    pol.stateReligionId = 1;
+    recomputeReligions(state);
+    expect(pol.officialReligionIds).toEqual([1]);
+    expect(pol.stateReligionId).toBe(1);
+    const shareWithoutCoOfficial = state.settlements[1]!.religionShares[2] ?? 0;
+    expect(shareWithCoOfficial).toBeGreaterThan(shareWithoutCoOfficial);
   });
 });
 

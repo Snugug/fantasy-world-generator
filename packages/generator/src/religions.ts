@@ -19,28 +19,19 @@ import {
 } from '@fantasy-maps/core';
 import { haversineMeters } from './det-geo.js';
 import { detExp, detLog1p, detPow } from './det-math.js';
+import { resolveCultureLanguageNamebase } from './languages.js';
 import { MinHeap } from './min-heap.js';
-import { getBuiltInNamebase } from './namebases.js';
 import {
   generateDeitySet,
   generateReligionName,
   generateReligionTenets,
   type ReligionNamingContext,
 } from './naming.js';
-
-interface GraphEdge {
-  toIdx: number;
-  routeIdx: number; // -1 for synthetic overland/open-sea fallback
-  medium: Route['medium'] | 'overland' | 'open-sea';
-  lengthKm: number;
-  baseCost: number;
-  trade: number;
-}
-
-interface SettlementGraph {
-  adj: GraphEdge[][];
-  idxById: Map<number, number>;
-}
+import {
+  buildSettlementGraph,
+  isSurfaceRoute,
+  type SettlementGraph,
+} from './settlement-graph.js';
 
 const DEFAULT_EXCLUSIVITY: Readonly<Record<ReligionForm, ReligionExclusivity>> = {
   pantheon: 'pluralist',
@@ -86,147 +77,8 @@ const NON_MYSTERY_FORMS: readonly ReligionForm[] = [
   'communion',
 ];
 
-function isSurfaceRoute(r: Route): boolean {
-  return r.medium === 'land' || r.medium === 'river' || r.medium === 'sea';
-}
-
-function surfaceCostPerKm(r: Route): { perKm: number; fixed: number } {
-  if (r.medium === 'sea') return { perKm: 1.8, fixed: 120 };
-  if (r.medium === 'river') return { perKm: 1.1, fixed: 0 };
-  const surface = r.surfaceBeforeRail ?? r.surface;
-  if (surface === 'paved-road') return { perKm: 1.0, fixed: 0 };
-  if (surface === 'unpaved-road') return { perKm: 1.5, fixed: 0 };
-  return { perKm: 2.5, fixed: 0 };
-}
-
-function transitCostPerKm(r: Route): { perKm: number; fixed: number } {
-  if (r.medium === 'rail') return { perKm: 0.55, fixed: 15 };
-  if (r.medium === 'airship') return { perKm: 0.35, fixed: 45 };
-  if (r.medium === 'teleportation') return { perKm: 0.02, fixed: 35 };
-  return surfaceCostPerKm(r);
-}
-
-/** Lazily computes connected dry-land components only if at least one settlement lacks routes. */
-function computeDryLandComponents(state: WorldState): Int32Array {
-  const { mesh, cells } = state;
-  const n = mesh.cellCount;
-  const comp = new Int32Array(n);
-  comp.fill(-1);
-  const queue = new Int32Array(n);
-  let nextComp = 0;
-
-  for (let start = 0; start < n; start++) {
-    if (comp[start] !== -1) continue;
-    if (cells.elevationMeters[start]! < 0 || cells.waterbodyId[start] !== -1) continue;
-    const cid = nextComp++;
-    comp[start] = cid;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
-    while (head < tail) {
-      const c = queue[head++]!;
-      const s = mesh.cellNeighborOffsets[c]!;
-      const e = mesh.cellNeighborOffsets[c + 1]!;
-      for (let i = s; i < e; i++) {
-        const nb = mesh.cellNeighborIds[i]!;
-        if (comp[nb] !== -1) continue;
-        if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb] !== -1) continue;
-        comp[nb] = cid;
-        queue[tail++] = nb;
-      }
-    }
-  }
-  return comp;
-}
-
-function buildSettlementGraph(state: WorldState, includeTransit: boolean): SettlementGraph {
-  const { settlements, routes, meta } = state;
-  const count = settlements.length;
-  const adj: GraphEdge[][] = Array.from({ length: count }, () => []);
-  const idxById = new Map<number, number>();
-  for (let i = 0; i < count; i++) {
-    idxById.set(settlements[i]!.id, i);
-  }
-
-  for (let ri = 0; ri < routes.length; ri++) {
-    const r = routes[ri]!;
-    if (!includeTransit && !isSurfaceRoute(r)) continue;
-    const u = idxById.get(r.fromSettlementId);
-    const v = idxById.get(r.toSettlementId);
-    if (u === undefined || v === undefined || u === v) continue;
-    const su = settlements[u]!;
-    const sv = settlements[v]!;
-    const lengthKm = Math.max(
-      1,
-      (r.lengthMeters ?? haversineMeters(su.lon, su.lat, sv.lon, sv.lat, meta.planetRadiusMeters)) / 1000,
-    );
-    const { perKm, fixed } = includeTransit ? transitCostPerKm(r) : surfaceCostPerKm(r);
-    const trade = Math.max(0, Math.min(1, r.traffic.trade || 0));
-    const trafficDiscount = 1 / (1 + 0.85 * trade);
-    const baseCost = (lengthKm * perKm + fixed) * trafficDiscount;
-    adj[u]!.push({ toIdx: v, routeIdx: ri, medium: r.medium, lengthKm, baseCost, trade });
-    adj[v]!.push({ toIdx: u, routeIdx: ri, medium: r.medium, lengthKm, baseCost, trade });
-  }
-
-  // Only scan landmass components if any settlement has degree 0
-  let hasIsolated = false;
-  for (let i = 0; i < count; i++) {
-    if (adj[i]!.length === 0) {
-      hasIsolated = true;
-      break;
-    }
-  }
-  if (hasIsolated && count > 1) {
-    const comp = computeDryLandComponents(state);
-    for (let i = 0; i < count; i++) {
-      if (adj[i]!.length > 0) continue;
-      const si = settlements[i]!;
-      const ci = comp[si.cellId] ?? -1;
-      const sameLand: Array<{ idx: number; km: number }> = [];
-      let bestCrossIdx = -1;
-      let bestCrossKm = Infinity;
-      for (let j = 0; j < count; j++) {
-        if (i === j) continue;
-        const sj = settlements[j]!;
-        const km = Math.max(1, haversineMeters(si.lon, si.lat, sj.lon, sj.lat, meta.planetRadiusMeters) / 1000);
-        if (ci >= 0 && comp[sj.cellId] === ci) {
-          sameLand.push({ idx: j, km });
-        } else if (km < bestCrossKm) {
-          bestCrossKm = km;
-          bestCrossIdx = j;
-        }
-      }
-      sameLand.sort((a, b) => a.km - b.km);
-      const links = sameLand.slice(0, 2);
-      for (const link of links) {
-        const baseCost = link.km * 4.5;
-        adj[i]!.push({ toIdx: link.idx, routeIdx: -1, medium: 'overland', lengthKm: link.km, baseCost, trade: 0 });
-        adj[link.idx]!.push({ toIdx: i, routeIdx: -1, medium: 'overland', lengthKm: link.km, baseCost, trade: 0 });
-      }
-      if (links.length === 0 && bestCrossIdx >= 0) {
-        const baseCost = bestCrossKm * 18.0 + 300;
-        adj[i]!.push({ toIdx: bestCrossIdx, routeIdx: -1, medium: 'open-sea', lengthKm: bestCrossKm, baseCost, trade: 0 });
-        adj[bestCrossIdx]!.push({ toIdx: i, routeIdx: -1, medium: 'open-sea', lengthKm: bestCrossKm, baseCost, trade: 0 });
-      }
-    }
-  }
-
-  return { adj, idxById };
-}
-
 function resolveNamebaseForCulture(state: WorldState, cultureId: number | undefined): Namebase {
-  const culture = cultureId !== undefined ? state.cultures.find((c) => c.id === cultureId) : undefined;
-  const nbId = culture?.namebaseId;
-  if (nbId) {
-    const fromState = state.namebases.find((nb) => nb.id === nbId);
-    if (fromState) return fromState;
-    try {
-      return getBuiltInNamebase(nbId);
-    } catch {
-      // fall through
-    }
-  }
-  return state.namebases[0] ?? getBuiltInNamebase('classical-greek');
+  return resolveCultureLanguageNamebase(state, cultureId);
 }
 
 function settlementHasHarbor(state: WorldState, s: Settlement): boolean {
@@ -567,18 +419,31 @@ function assignStateReligions(
   const radius = meta.planetRadiusMeters;
 
   for (const p of polities) {
-    if (p.pinned && p.stateReligionId !== null && validIds.has(p.stateReligionId)) continue;
-    if (p.pinned && p.stateReligionId === null) continue;
+    if (p.pinned) {
+      const cleaned: number[] = [];
+      for (const rid of p.officialReligionIds ?? []) {
+        if (validIds.has(rid) && !cleaned.includes(rid)) cleaned.push(rid);
+      }
+      if (cleaned.length === 0 && p.stateReligionId !== null && validIds.has(p.stateReligionId)) {
+        cleaned.push(p.stateReligionId);
+      }
+      p.officialReligionIds = cleaned;
+      p.stateReligionId = cleaned[0] ?? null;
+      continue;
+    }
 
     // 10% chance a merchant republic/oligarchy stays formally pluralist/secular
     if ((p.regime === 'republic' || p.regime === 'oligarchy') && rng.next() < 0.1) {
+      p.officialReligionIds = [];
       p.stateReligionId = null;
       continue;
     }
 
     const cap = settlementById.get(p.capitalSettlementId);
     if (!cap) {
-      p.stateReligionId = religions.find((r) => r.form !== 'mystery')?.id ?? religions[0]!.id;
+      const fallbackId = religions.find((r) => r.form !== 'mystery')?.id ?? religions[0]!.id;
+      p.officialReligionIds = [fallbackId];
+      p.stateReligionId = fallbackId;
       continue;
     }
 
@@ -615,8 +480,89 @@ function assignStateReligions(
       }
     }
 
-    p.stateReligionId = bestId ?? religions.find((r) => r.form !== 'mystery')?.id ?? null;
+    const chosen = bestId ?? religions.find((r) => r.form !== 'mystery')?.id ?? null;
+    p.officialReligionIds = chosen !== null ? [chosen] : [];
+    p.stateReligionId = chosen;
   }
+}
+
+function polityOfficialReligionWeight(pol: Polity | undefined, religionId: number): number {
+  if (!pol) return 0;
+  const list = pol.officialReligionIds;
+  if (list && list.length > 0) {
+    const idx = list.indexOf(religionId);
+    if (idx === 0) return 1.0;
+    if (idx > 0) return 0.5;
+    return 0;
+  }
+  return pol.stateReligionId === religionId ? 1.0 : 0;
+}
+
+/**
+ * Evaluates Pass 1 settlement shares to adopt co-official religions in pluralist/syncretic or
+ * confederation/republic/oligarchy realms when a second compatible faith holds >= 25% of polity
+ * population. Returns true if any polity's officialReligionIds changed.
+ */
+function assignCoOfficialReligions(
+  state: WorldState,
+  religions: readonly Religion[],
+  passShares: readonly Record<number, number>[],
+): boolean {
+  const { polities, settlements } = state;
+  const relById = new Map(religions.map((r) => [r.id, r]));
+  let changed = false;
+
+  for (const p of polities) {
+    if (p.pinned) continue;
+    const primaryId = p.officialReligionIds[0] ?? p.stateReligionId;
+    if (primaryId === null) continue;
+    const primary = relById.get(primaryId);
+    if (!primary || primary.exclusivity === 'exclusive') continue;
+    const eligibleRegime =
+      p.regime === 'confederation' || p.regime === 'republic' || p.regime === 'oligarchy';
+    const eligibleFaith = primary.exclusivity === 'pluralist' || primary.exclusivity === 'syncretic';
+    if (!eligibleRegime && !eligibleFaith) continue;
+
+    const popByRel = new Map<number, number>();
+    let totalPop = 0;
+    for (let i = 0; i < settlements.length; i++) {
+      const s = settlements[i]!;
+      if (s.polityId !== p.id) continue;
+      const pop = Math.max(1, s.population);
+      totalPop += pop;
+      const sh = passShares[i] ?? {};
+      for (const [k, v] of Object.entries(sh)) {
+        if (v <= 0) continue;
+        const rid = Number(k);
+        popByRel.set(rid, (popByRel.get(rid) ?? 0) + pop * v);
+      }
+    }
+    if (totalPop <= 0) continue;
+
+    let bestSecondId: number | null = null;
+    let bestSecondShare = 0;
+    for (const [rid, pop] of popByRel.entries()) {
+      if (rid === primaryId) continue;
+      const rel = relById.get(rid);
+      if (!rel || rel.form === 'mystery' || rel.exclusivity === 'exclusive') continue;
+      const share = pop / totalPop;
+      if (share >= 0.25 && (share > bestSecondShare || (share === bestSecondShare && (bestSecondId === null || rid < bestSecondId)))) {
+        bestSecondShare = share;
+        bestSecondId = rid;
+      }
+    }
+
+    const nextOfficial = bestSecondId !== null ? [primaryId, bestSecondId] : [primaryId];
+    if (
+      nextOfficial.length !== p.officialReligionIds.length ||
+      nextOfficial.some((id, idx) => p.officialReligionIds[idx] !== id)
+    ) {
+      p.officialReligionIds = nextOfficial;
+      p.stateReligionId = nextOfficial[0] ?? null;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function stateHierarchyBonus(regime: PolityRegime | undefined, tier: Settlement['administrativeTier'], form: ReligionForm): number {
@@ -746,8 +692,8 @@ function computeRawInfluences(
           }
         } else if (r.form === 'mystery') {
           if (edge.trade >= 0.5 || edge.medium === 'sea') cost *= 0.62;
-        } else if (r.form === 'sovereign' && vPolity?.stateReligionId === r.id) {
-          cost *= 0.72;
+        } else if (r.form === 'sovereign' && polityOfficialReligionWeight(vPolity, r.id) > 0) {
+          cost *= polityOfficialReligionWeight(vPolity, r.id) >= 1 ? 0.72 : 0.85;
         }
 
         const nextD = d + Math.max(1, cost);
@@ -780,7 +726,8 @@ function computeRawInfluences(
     for (let i = 0; i < sCount; i++) {
       const s = settlements[i]!;
       const pol = polityById.get(s.polityId);
-      const isStateFaith = pol?.stateReligionId === r.id;
+      const stateWeight = polityOfficialReligionWeight(pol, r.id);
+      const isStateFaith = stateWeight > 0;
 
       // Mystery orders skip small villages (< 2500) unless state-adopted
       if (r.form === 'mystery' && s.population < 2_500 && !isStateFaith) {
@@ -832,7 +779,7 @@ function computeRawInfluences(
       }
 
       if (isStateFaith) {
-        const stateBonus = stateHierarchyBonus(pol?.regime, s.administrativeTier, r.form);
+        const stateBonus = stateHierarchyBonus(pol?.regime, s.administrativeTier, r.form) * stateWeight;
         // A physical patron's state authority also weakens far from its seat
         score += r.form === 'patron' ? stateBonus * (0.35 + 0.65 * patronRadial) : stateBonus;
       }
@@ -1660,16 +1607,18 @@ function runSpreadAndFinalize(state: WorldState, graph: SettlementGraph, allowEm
 
   // Pass 1 spread
   const rawPass1 = computeRawInfluences(state, graph, religions);
-  const pass1Shares = normalizeSettlementShares(state, religions, rawPass1, !allowEmergence);
+  const pass1Shares = normalizeSettlementShares(state, religions, rawPass1, false);
 
-  if (allowEmergence) {
-    const spawned = spawnEmergentReligions(state, graph, religions, pass1Shares, rng);
-    if (spawned) {
-      const rawPass2 = computeRawInfluences(state, graph, religions);
-      normalizeSettlementShares(state, religions, rawPass2, true);
-    } else {
-      normalizeSettlementShares(state, religions, rawPass1, true);
-    }
+  const coOfficialChanged = assignCoOfficialReligions(state, religions, pass1Shares);
+  const spawned = allowEmergence
+    ? spawnEmergentReligions(state, graph, religions, pass1Shares, rng)
+    : false;
+
+  if (spawned || coOfficialChanged) {
+    const rawPass2 = computeRawInfluences(state, graph, religions);
+    normalizeSettlementShares(state, religions, rawPass2, true);
+  } else {
+    normalizeSettlementShares(state, religions, rawPass1, true);
   }
 
   assignHolySites(state, religions);

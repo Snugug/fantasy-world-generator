@@ -50,6 +50,7 @@ function emptyWorld(meta: WorldMeta, namebases: Namebase[] = []): WorldState {
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases,
     polities: [],

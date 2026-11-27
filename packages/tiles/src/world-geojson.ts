@@ -1,4 +1,5 @@
 import {
+  LANGUAGE_PALETTE,
   RELIGION_PALETTE,
   deriveSeed,
   type GeoBounds,
@@ -1822,64 +1823,69 @@ export function buildWorldGeoJsonSources(
 
 export const buildWorldGeoJson = buildWorldGeoJsonSources;
 
-const RELIGION_STRIPE_MIN_SHARE = 0.1;
+const OVERLAY_STRIPE_MIN_SHARE = 0.1;
+
+interface ShareOverlayConfig {
+  palette: readonly string[];
+  entities: ReadonlyArray<{ id: number; colorHex: string }>;
+  primaryIdArr: Uint16Array;
+  shareOffsets: Uint32Array;
+  shareIds: Uint16Array;
+  shareWeights: Uint8Array;
+  seedKey: string;
+}
 
 /**
- * Standalone on-demand GeoJSON builder for the Religions map overlay.
- * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while the
- * Religions layer is hidden.
- *
- * Feature properties pack quantized 4-bit proportional weights (`0..10`) for ALL 16 palette slots
- * simultaneously across `category`, `scalarA`, and `scalarB` (20 + 20 + 24 = 64 exact integer bits
- * in IEEE-754 float32), supporting arbitrarily many overlapping faiths per region with zero hard-coded
- * overlap cap:
- * - `category`: palette slots 0..4 (`4` bits each, bits 0..19)
- * - `scalarA`: palette slots 5..9 (`4` bits each, bits 0..19)
- * - `scalarB`: palette slots 10..15 (`4` bits each, bits 0..23)
+ * Shared on-demand GeoJSON builder for multi-share hatched map overlays (Religions, Languages,
+ * and future Cultures). Packs quantized 4-bit proportional weights (`0..10`) for ALL 16 palette
+ * slots simultaneously across `category`, `scalarA`, and `scalarB` (20 + 20 + 24 = 64 exact
+ * integer bits in IEEE-754 float32), supporting arbitrarily many overlapping shares per region.
  */
-export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
-  const { meta, mesh, cells, religions } = state;
-  if (religions.length === 0 || mesh.cellCount === 0) {
+function buildShareOverlayGeoJsonSource(
+  state: WorldState,
+  config: ShareOverlayConfig,
+): GeoJSON.FeatureCollection {
+  const { meta, mesh, cells } = state;
+  if (config.entities.length === 0 || mesh.cellCount === 0) {
     return { type: 'FeatureCollection', features: [] };
   }
 
   const paletteLookup = new Map<string, number>();
-  for (let i = 0; i < RELIGION_PALETTE.length; i++) {
-    paletteLookup.set(RELIGION_PALETTE[i]!.toLowerCase(), i);
+  for (let i = 0; i < config.palette.length; i++) {
+    paletteLookup.set(config.palette[i]!.toLowerCase(), i);
   }
-  const slotByReligionId = new Map<number, number>();
-  for (const r of religions) {
-    const slot = paletteLookup.get(r.colorHex.toLowerCase()) ?? ((r.id - 1) & 15);
-    slotByReligionId.set(r.id, slot);
+  const slotById = new Map<number, number>();
+  for (const e of config.entities) {
+    const slot = paletteLookup.get(e.colorHex.toLowerCase()) ?? ((e.id - 1) & 15);
+    slotById.set(e.id, slot);
   }
 
-  // Precompute deterministic per-cell region IDs keyed by exact packed 16-slot weight tuple
   const n = mesh.cellCount;
   const cellReg = new Int32Array(n);
   const mixToRegId = new Map<string, number>();
   const regPacked: Array<[number, number, number]> = [[0, 0, 0]]; // 1-indexed
   const slotShares = new Float64Array(16);
   const slotQuant = new Uint8Array(16);
-  const hasCsr = cells.religionShareOffsets.length === n + 1;
+  const hasCsr = config.shareOffsets.length === n + 1;
 
   for (let c = 0; c < n; c++) {
     if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
-    const rid = cells.religionId[c]!;
-    if (rid <= 0) continue;
+    const primaryId = config.primaryIdArr[c]!;
+    if (primaryId <= 0) continue;
 
     slotShares.fill(0);
     if (hasCsr) {
-      const start = cells.religionShareOffsets[c]!;
-      const end = cells.religionShareOffsets[c + 1]!;
+      const start = config.shareOffsets[c]!;
+      const end = config.shareOffsets[c + 1]!;
       for (let k = start; k < end; k++) {
-        const entryRid = cells.religionShareIds[k]!;
-        const w = cells.religionShareWeights[k]! / 255;
-        if (entryRid <= 0 || w <= 0) continue;
-        const slot = slotByReligionId.get(entryRid) ?? ((entryRid - 1) & 15);
+        const entryId = config.shareIds[k]!;
+        const w = config.shareWeights[k]! / 255;
+        if (entryId <= 0 || w <= 0) continue;
+        const slot = slotById.get(entryId) ?? ((entryId - 1) & 15);
         slotShares[slot] = slotShares[slot]! + w;
       }
     }
-    let bestSlot = slotByReligionId.get(rid) ?? ((rid - 1) & 15);
+    let bestSlot = slotById.get(primaryId) ?? ((primaryId - 1) & 15);
     let bestVal = slotShares[bestSlot]!;
     if (bestVal <= 0) {
       slotShares[bestSlot] = 1;
@@ -1894,7 +1900,7 @@ export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCo
         bestVal = sh;
         bestSlot = s;
       }
-      if (sh >= RELIGION_STRIPE_MIN_SHARE) {
+      if (sh >= OVERLAY_STRIPE_MIN_SHARE) {
         slotQuant[s] = Math.max(1, Math.min(10, Math.round(sh * 10)));
         anyActive = true;
       }
@@ -1934,18 +1940,18 @@ export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCo
   }
 
   const topo = buildVoronoiTopology(state);
-  const relGraph = extractSmoothedRegionGraph(
+  const graph = extractSmoothedRegionGraph(
     state,
     topo,
     (c) => cellReg[c]!,
-    deriveSeed(meta.worldSeed, 'tiles:religions'),
+    deriveSeed(meta.worldSeed, config.seedKey),
   );
 
   const features: GeoJSON.Feature[] = [];
-  const sortedRegs = Array.from(relGraph.polygonsByRegion.keys()).sort((a, b) => a - b);
+  const sortedRegs = Array.from(graph.polygonsByRegion.keys()).sort((a, b) => a - b);
   for (const reg of sortedRegs) {
     const [w0, w1, w2] = regPacked[reg] ?? [0, 0, 0];
-    for (const polyRings of relGraph.polygonsByRegion.get(reg)!) {
+    for (const polyRings of graph.polygonsByRegion.get(reg)!) {
       features.push({
         type: 'Feature',
         id: features.length + 1,
@@ -1956,4 +1962,36 @@ export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCo
   }
 
   return { type: 'FeatureCollection', features };
+}
+
+/**
+ * Standalone on-demand GeoJSON builder for the Religions map overlay.
+ * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while hidden.
+ */
+export function buildReligionGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  return buildShareOverlayGeoJsonSource(state, {
+    palette: RELIGION_PALETTE,
+    entities: state.religions,
+    primaryIdArr: state.cells.religionId,
+    shareOffsets: state.cells.religionShareOffsets,
+    shareIds: state.cells.religionShareIds,
+    shareWeights: state.cells.religionShareWeights,
+    seedKey: 'tiles:religions',
+  });
+}
+
+/**
+ * Standalone on-demand GeoJSON builder for the Languages map overlay.
+ * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms while hidden.
+ */
+export function buildLanguageGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  return buildShareOverlayGeoJsonSource(state, {
+    palette: LANGUAGE_PALETTE,
+    entities: state.languages,
+    primaryIdArr: state.cells.languageId,
+    shareOffsets: state.cells.languageShareOffsets,
+    shareIds: state.cells.languageShareIds,
+    shareWeights: state.cells.languageShareWeights,
+    seedKey: 'tiles:languages',
+  });
 }

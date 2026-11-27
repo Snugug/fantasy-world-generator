@@ -39,6 +39,7 @@ export * from './namebases.js';
 export * from './naming.js';
 export * from './architectural-styles.js';
 export * from './cultures.js';
+export * from './languages.js';
 export * from './polities.js';
 export * from './religions.js';
 export * from './rail.js';
@@ -103,6 +104,7 @@ export function generateWorld(
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],

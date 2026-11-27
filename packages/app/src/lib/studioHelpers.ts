@@ -6,6 +6,9 @@ import {
   EARTH_RADIUS_METERS,
   lonLatToMercatorNormalized,
   type Biome,
+  type Language,
+  type Polity,
+  type Religion,
   type Settlement,
   type TransportTechParams,
   type TravelMode,
@@ -184,6 +187,7 @@ export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
 export type CartographicOverlayId =
   | 'polities'
   | 'religions'
+  | 'languages'
   | 'borders'
   | 'biomes'
   | 'terrain'
@@ -221,6 +225,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayReligions',
     testId: 'overlay-toggle-religions',
     layerIds: ['religions'],
+  },
+  {
+    id: 'languages',
+    label: 'Languages',
+    inputId: 'overlay-toggle-languages',
+    inputName: 'overlayLanguages',
+    testId: 'overlay-toggle-languages',
+    layerIds: ['languages'],
   },
   {
     id: 'borders',
@@ -617,4 +629,153 @@ export function parseCountDraft(draft: string, min: number, max: number): number
   if (!/^\d+$/.test(t)) return null;
   const n = Number(t);
   return n >= min && n <= max ? n : null;
+}
+
+/**
+ * Formats purely in-world secondary metadata for a language: classical/extinct status and dialect
+ * lineage (e.g. "Dialect of Tirilmic", "Classical"). Never leaks Earth-coded sound preset labels.
+ */
+export function formatLanguageMeta(
+  lang: Language,
+  allLanguages: readonly Language[],
+): string {
+  const parts: string[] = [];
+  if (lang.status === 'liturgical') {
+    parts.push('Classical');
+  } else if (lang.status === 'extinct') {
+    parts.push('Extinct');
+  }
+  if (lang.kind === 'dialect') {
+    const parent =
+      lang.parentLanguageId != null
+        ? allLanguages.find((l) => l.id === lang.parentLanguageId)
+        : undefined;
+    parts.push(parent ? `Dialect of ${parent.name}` : 'Dialect');
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Computes the population-weighted dominant living spoken language across a polity's settlements
+ * for display when a polity has no de jure official language (`officialLanguageIds` is empty).
+ */
+export function resolveDeFactoPolityLanguage(
+  polity: Polity,
+  settlements: readonly Settlement[],
+  languages: readonly Language[],
+): Language | null {
+  const livingById = new Map<number, Language>();
+  for (const l of languages) {
+    if (l.status === 'living') livingById.set(l.id, l);
+  }
+  if (livingById.size === 0) return null;
+
+  const totals = new Map<number, number>();
+  for (const s of settlements) {
+    if (s.polityId !== polity.id || !s.languageShares) continue;
+    const pop = Math.max(1, s.population);
+    for (const [key, share] of Object.entries(s.languageShares)) {
+      if (!(share > 0)) continue;
+      const lid = Number(key);
+      if (!livingById.has(lid)) continue;
+      totals.set(lid, (totals.get(lid) ?? 0) + pop * share);
+    }
+  }
+
+  let bestId = -1;
+  let bestScore = -1;
+  for (const [lid, score] of totals) {
+    if (score > bestScore || (score === bestScore && (bestId < 0 || lid < bestId))) {
+      bestScore = score;
+      bestId = lid;
+    }
+  }
+  return bestId >= 0 ? (livingById.get(bestId) ?? null) : null;
+}
+
+export interface StreetBuildingReligion {
+  label: string;
+  religion: Religion | null;
+}
+
+function matchReligionByTag(tag: string, religions: readonly Religion[]): Religion | null {
+  for (const r of religions) {
+    if (r.name === tag) return r;
+  }
+  for (const r of religions) {
+    if (tag.endsWith(`(${r.name})`)) return r;
+  }
+  return null;
+}
+
+function dominantSettlementReligion(
+  settlement: Settlement,
+  religions: readonly Religion[],
+): Religion | null {
+  if (religions.length === 0 || !settlement.religionShares) return null;
+  const byId = new Map(religions.map((r) => [r.id, r]));
+  let best: Religion | null = null;
+  let bestShare = -1;
+  for (const [k, share] of Object.entries(settlement.religionShares)) {
+    if (!(share > 0)) continue;
+    const rel = byId.get(Number(k));
+    if (!rel) continue;
+    if (share > bestShare || (share === bestShare && best && rel.id < best.id)) {
+      bestShare = share;
+      best = rel;
+    }
+  }
+  return best;
+}
+
+/**
+ * Resolves the dedicated religion (and matched `Religion` record) for an inspected religious
+ * landmark or shrine building in a city street view. Returns `null` for non-religious structures.
+ */
+export function resolveStreetBuildingReligion(
+  settlement: Settlement,
+  religions: readonly Religion[],
+  opts: {
+    institutionId?: string | null;
+    buildingKind?: string | null;
+    wardId?: string | null;
+  },
+): StreetBuildingReligion | null {
+  if (opts.institutionId) {
+    const inst = settlement.institutions.find((i) => i.id === opts.institutionId);
+    if (!inst || inst.domain !== 'religious') return null;
+    if (inst.tag) {
+      return {
+        label: inst.tag,
+        religion: matchReligionByTag(inst.tag, religions),
+      };
+    }
+    const dom = dominantSettlementReligion(settlement, religions);
+    return dom ? { label: dom.name, religion: dom } : null;
+  }
+
+  if (opts.buildingKind === 'shrine') {
+    if (opts.wardId) {
+      const wardInst = settlement.institutions.find(
+        (i) => i.domain === 'religious' && i.anchoredWardId === opts.wardId && i.tag,
+      );
+      if (wardInst?.tag) {
+        return {
+          label: wardInst.tag,
+          religion: matchReligionByTag(wardInst.tag, religions),
+        };
+      }
+    }
+    const dom = dominantSettlementReligion(settlement, religions);
+    if (dom) return { label: dom.name, religion: dom };
+    const anyRelInst = settlement.institutions.find((i) => i.domain === 'religious' && i.tag);
+    if (anyRelInst?.tag) {
+      return {
+        label: anyRelInst.tag,
+        religion: matchReligionByTag(anyRelInst.tag, religions),
+      };
+    }
+  }
+
+  return null;
 }

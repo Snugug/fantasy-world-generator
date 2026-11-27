@@ -34,6 +34,7 @@ function emptyWorld(meta: WorldMeta): WorldState {
     landmassPolygons: [],
     rivers: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],
