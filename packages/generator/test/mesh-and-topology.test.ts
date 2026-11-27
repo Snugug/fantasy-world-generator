@@ -275,7 +275,7 @@ describe('terrain heights', () => {
     expect(coastalIrregularity(state).cv).toBeGreaterThan(0.18);
   });
 
-  it.each(MAP_ASPECT_IDS)('on a %s sheet a continents world has mixed natural borders, is 20-65% land and has peaks over 1,500 m', (aspectPreset) => {
+  it.each(MAP_ASPECT_IDS)('on a %s sheet a continents world is ringed by sea, 20-65% land and has peaks over 1,500 m', (aspectPreset) => {
     const state = terrainWorld(createWorldMeta(2026, { targetCellCount: 2400, template: 'continents', aspectPreset }));
     const { mesh } = state;
     let land = 0;
@@ -283,6 +283,7 @@ describe('terrain heights', () => {
     for (let c = 0; c < mesh.cellCount; c++) {
       const elev = state.cells.elevationMeters[c]!;
       expect(Number.isFinite(elev)).toBe(true);
+      if (mesh.cellBoundaryFlags[c] === 1) expect(elev).toBeLessThan(0);
       if (elev < 0) continue;
       land++;
       if (elev > maxElev) maxElev = elev;
@@ -292,7 +293,7 @@ describe('terrain heights', () => {
     expect(maxElev).toBeGreaterThan(1500);
   });
 
-  it.each(['pangea'] as const)('%s: the land keeps clear of the map edge, has no one-cell spikes, and its west and north margins are not straight lines along the frame', (tpl) => {
+  it.each(['continents', 'pangea'] as const)('%s: the land keeps clear of the map edge, has no one-cell spikes, and its west and north margins are not straight lines along the frame', (tpl) => {
     const meta = createWorldMeta(2026, { targetCellCount: 4000, template: tpl });
     const state = terrainWorld(meta);
     const { mesh } = state;

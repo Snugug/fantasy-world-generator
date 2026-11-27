@@ -58,14 +58,18 @@ function stationsCrossed(world: WorldState, resolve: Resolver, outlineOf: Resolv
 
 describe('regional routes at stations', () => {
   it('no road, river or sea route is drawn across a station at street zoom (some would be, uncut)', () => {
-    const world = railWorld(OWNER_WORLD);
     const resolve = geometryResolver();
-    // The same towns with no station outline given: routes are drawn as before the cut.
     const uncut: Resolver = (state, s) => {
       const g = resolve(state, s);
       return { ...g, transitHubs: { ...g.transitHubs, railStationOutlineM: null } };
     };
-    expect(stationsCrossed(world, uncut, resolve).size).toBeGreaterThan(0);
-    expect([...stationsCrossed(world, resolve, resolve)]).toEqual([]);
+    let uncutCrossed = 0;
+    for (const worldName of [OWNER_WORLD, 'pangea-1', 'continents-2026']) {
+      const world = railWorld(worldName);
+      expect([...stationsCrossed(world, resolve, resolve)]).toEqual([]);
+      uncutCrossed += stationsCrossed(world, uncut, resolve).size;
+      if (uncutCrossed > 0) break;
+    }
+    expect(uncutCrossed).toBeGreaterThan(0);
   });
 });

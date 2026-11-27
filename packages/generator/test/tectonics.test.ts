@@ -9,6 +9,7 @@ import {
 import {
   buildMesh,
   generateTopology,
+  generateWorld,
   rescaleWorldState,
   rotateWorldState,
   TECTONIC_TEMPLATES,
@@ -111,6 +112,13 @@ describe('plate-tectonic continent generation', () => {
       const plateIds = new Set(state.tectonicPlates.map((p) => p.id));
       for (let c = 0; c < mesh.cellCount; c++) {
         expect(plateIds.has(cells.plateId[c]!)).toBe(true);
+      }
+
+      // Sea-ringed water rim around continents (no landmass cut off by the map edge)
+      for (let c = 0; c < mesh.cellCount; c++) {
+        if (mesh.cellBoundaryFlags[c] === 1) {
+          expect(cells.elevationMeters[c]!).toBeLessThan(0);
+        }
       }
 
       // Land share, hypsometry, and non-Pangea separation
@@ -266,5 +274,55 @@ describe('plate-tectonic continent generation', () => {
     rotateWorldState(copy, 1);
     expect(copy.tectonicPlates[0]!.velocityX).toBeCloseTo(origVy0, 5);
     expect(copy.tectonicPlates[0]!.velocityY).toBeCloseTo(-origVx0, 5);
+  });
+
+  it('builds rich multi-corridor inter-continental sea routes on wide 12,000 km continents worlds', () => {
+    const state = generateWorld(
+      { worldSeed: 2026, targetCellCount: 3200, template: 'continents', mapWidthKm: 12000 },
+      { stopBeforeTransport: true },
+    );
+    const { mesh, cells, settlements, routes } = state;
+
+    // Partition dry land into connected landmasses
+    const cellComp = new Int32Array(mesh.cellCount).fill(-1);
+    const compSizes: number[] = [];
+    for (let c = 0; c < mesh.cellCount; c++) {
+      if (cellComp[c] !== -1 || cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+      const cid = compSizes.length;
+      cellComp[c] = cid;
+      const q = [c];
+      for (let qi = 0; qi < q.length; qi++) {
+        const u = q[qi]!;
+        const s = mesh.cellNeighborOffsets[u]!;
+        const e = mesh.cellNeighborOffsets[u + 1]!;
+        for (let i = s; i < e; i++) {
+          const nb = mesh.cellNeighborIds[i]!;
+          if (cellComp[nb] === -1 && cells.elevationMeters[nb]! >= 0 && cells.waterbodyId[nb] === -1) {
+            cellComp[nb] = cid;
+            q.push(nb);
+          }
+        }
+      }
+      compSizes.push(q.length);
+    }
+
+    const majorComps = new Set<number>();
+    compSizes.forEach((sz, idx) => {
+      if (sz / mesh.cellCount >= 0.03) majorComps.add(idx);
+    });
+    expect(majorComps.size).toBeGreaterThanOrEqual(2);
+
+    const settleById = new Map(settlements.map((s) => [s.id, s]));
+    const seaRoutes = routes.filter((r) => r.medium === 'sea');
+    let crossMajor = 0;
+    for (const r of seaRoutes) {
+      const a = settleById.get(r.fromSettlementId);
+      const b = settleById.get(r.toSettlementId);
+      if (!a || !b) continue;
+      const ca = cellComp[a.cellId] ?? -1;
+      const cb = cellComp[b.cellId] ?? -1;
+      if (ca !== cb && majorComps.has(ca) && majorComps.has(cb)) crossMajor++;
+    }
+    expect(crossMajor).toBeGreaterThanOrEqual(4);
   });
 });

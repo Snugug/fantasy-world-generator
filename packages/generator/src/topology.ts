@@ -23,8 +23,6 @@ import {
 } from './tectonics.js';
 
 export const BOUNDARY_OPEN_TEMPLATES: ReadonlySet<LandmassTemplate> = new Set<LandmassTemplate>([
-  'continents',
-  'continent',
   'old-world',
   'mediterranean',
   'inland-sea',

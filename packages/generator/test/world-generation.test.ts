@@ -594,12 +594,25 @@ describe('rail, airships and teleportation', () => {
   const settlementsWith = (world: WorldState, kind: string) =>
     world.settlements.filter((s) => s.institutions.some((i) => i.kind === kind));
 
-  it('rail routes have no road surface and run over dry land', () => {
+  it('rail routes have no road surface and run over dry land (except isolated <=3 km railway bridges)', () => {
     const world = smallWorld();
     for (const r of world.routes.filter((x) => x.medium === 'rail')) {
       expect(r.surface, `route ${r.id}`).toBeNull();
       expect(r.cellPath.length, `route ${r.id}`).toBeGreaterThanOrEqual(2);
-      expect(Array.from(r.cellPath).filter((cid) => !isDryLand(world, cid)), `route ${r.id}`).toEqual([]);
+      // Endpoints must be dry land, and any intermediate water cell must be a single-cell
+      // railway bridge (RAILWAY_ENGINEERING_RULES.bridgeMaxWaterKm) flanked by dry land.
+      const invalidWaterCells: number[] = [];
+      for (let i = 0; i < r.cellPath.length; i++) {
+        const cid = r.cellPath[i]!;
+        if (isDryLand(world, cid)) continue;
+        const isIsolatedBridge =
+          i > 0 &&
+          i < r.cellPath.length - 1 &&
+          isDryLand(world, r.cellPath[i - 1]!) &&
+          isDryLand(world, r.cellPath[i + 1]!);
+        if (!isIsolatedBridge) invalidWaterCells.push(cid);
+      }
+      expect(invalidWaterCells, `route ${r.id}`).toEqual([]);
     }
   });
 
