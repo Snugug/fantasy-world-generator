@@ -78,7 +78,7 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
  * generator now defaults to 'auto', so v1 records keep every other field and switch to 'auto'.
  * v3: added transportTech; v1 and v2 records gain the default (everything enabled).
  */
-function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettings | undefined {
+export function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettings | undefined {
   if (!isObject(stored) || (fromVersion !== 1 && fromVersion !== 2)) return undefined;
   const { seedLocked: _omitSeedLocked, ...rest } = stored;
   const next: Record<string, unknown> = { ...rest, transportTech: { ...DEFAULT_TRANSPORT_TECH } };
@@ -86,9 +86,11 @@ function migrateWorldSettings(stored: unknown, fromVersion: number): WorldSettin
   return isWorldSettings(next) ? next : undefined;
 }
 
+export const WORLD_SETTINGS_VERSION = 3;
+
 export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
   key: 'world.settings',
-  version: 3,
+  version: WORLD_SETTINGS_VERSION,
   defaults: () => ({
     seed: 2026,
     template: 'continents',

@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { buildSave, parseSave, saveFileName, serializeSave } from '../src/lib/saves/format';
+import {
+  WORLD_SETTINGS_VERSION,
+  worldSettingsSliceDef,
+} from '../src/lib/persistence/slices/world-settings';
+import { WORLD_RECIPE_VERSION, type WorldRecipe } from '../src/lib/persistence/slices/world-recipe';
+
+const recipe = (): WorldRecipe => ({
+  base: worldSettingsSliceDef.defaults(),
+  edits: [{ type: 'rescale', mapWidthKm: 3000 }],
+});
+const FP = 'fp-1';
+const edit = (fn: (o: any) => void): string => {
+  const o = JSON.parse(serializeSave(buildSave({ name: 'W', recipe: recipe(), fingerprint: FP })));
+  fn(o);
+  return JSON.stringify(o);
+};
+
+describe('save format', () => {
+  it('round-trips a save', () => {
+    const save = buildSave({
+      name: 'My World',
+      recipe: recipe(),
+      fingerprint: FP,
+      view: { camera: { lon: 1, lat: 2, zoom: 5 } },
+      now: new Date('2026-01-02T03:04:05Z'),
+    });
+    const text = serializeSave(save);
+    expect(text.endsWith('\n')).toBe(true);
+    expect(save.savedAt).toBe('2026-01-02T03:04:05.000Z');
+    expect(save.generator.recipeVersion).toBe(WORLD_RECIPE_VERSION);
+    expect(parseSave(text, FP)).toEqual({ ok: true, save, differentGenerator: false });
+  });
+
+  it('flags a different generator', () => {
+    const r = parseSave(serializeSave(buildSave({ name: 'W', recipe: recipe(), fingerprint: FP })), 'other');
+    expect(r.ok && r.differentGenerator).toBe(true);
+  });
+
+  it('flags an older recipe version as different', () => {
+    const r = parseSave(edit((o) => (o.generator.recipeVersion = WORLD_RECIPE_VERSION - 1)), FP);
+    expect(r.ok && r.differentGenerator).toBe(true);
+  });
+
+  it('rejects a newer save with the newer-version message', () => {
+    const msg = 'This world was saved with a newer version of Fantasy Maps.';
+    for (const fn of [
+      (o: any) => (o.formatVersion = 2),
+      (o: any) => (o.generator.recipeVersion = WORLD_RECIPE_VERSION + 1),
+      (o: any) => (o.generator.settingsVersion = WORLD_SETTINGS_VERSION + 1),
+    ]) {
+      expect(parseSave(edit(fn), FP)).toEqual({ ok: false, message: msg });
+    }
+  });
+
+  it('migrates an older settings shape', () => {
+    const r = parseSave(
+      edit((o) => {
+        o.generator.settingsVersion = 2;
+        delete o.recipe.base.transportTech;
+      }),
+      FP,
+    );
+    expect(r.ok && r.save.recipe.base.transportTech).toEqual(worldSettingsSliceDef.defaults().transportTech);
+  });
+
+  it('rejects truncated JSON and wrong types without throwing', () => {
+    const good = edit(() => {});
+    const bad = [
+      good.slice(0, good.length / 2),
+      '',
+      'null',
+      '[]',
+      '42',
+      edit((o) => (o.format = 'other')),
+      edit((o) => delete o.format),
+      edit((o) => (o.recipe = 'x')),
+      edit((o) => (o.recipe.base.seed = 'x')),
+      edit((o) => (o.recipe.edits = [{ type: 'bogus' }])),
+      edit((o) => (o.name = 5)),
+      edit((o) => (o.generator = null)),
+      edit((o) => (o.generator.fingerprint = 5)),
+    ];
+    for (const text of bad) {
+      const r = parseSave(text, FP);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.message.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('drops an invalid view and keeps the world', () => {
+    const r = parseSave(
+      edit((o) => (o.view = { camera: { lon: 999, lat: 0, zoom: 5 }, style: { activeStyleId: 'nope' } })),
+      FP,
+    );
+    expect(r.ok && r.save.view).toEqual({});
+    const r2 = parseSave(edit((o) => (o.view = 'junk')), FP);
+    expect(r2.ok && r2.save.view).toBeUndefined();
+  });
+
+  it('saveFileName slugs and falls back', () => {
+    expect(saveFileName('My  World! 2')).toBe('my-world-2.fantasymap.json');
+    expect(saveFileName('!!!')).toBe('world.fantasymap.json');
+    expect(saveFileName('')).toBe('world.fantasymap.json');
+  });
+});
