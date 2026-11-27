@@ -10,3 +10,4 @@ research_notes
 
 # pnpm content-addressable store (local cache)
 .pnpm-store/
+.claude/worktrees
