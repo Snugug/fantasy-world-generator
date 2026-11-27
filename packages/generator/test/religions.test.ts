@@ -20,16 +20,11 @@ import {
   cloneBuiltInNamebases,
   completeTransportNetworks,
   computePilgrimageTraffic,
-  generateBiomes,
-  generateClimateAndHydrology,
   generateReligions,
-  generateRoutes,
-  generateSettlementsAndPolities,
-  generateTopology,
   generateWorld,
   recomputeReligions,
-  buildMesh,
 } from '../src/index.js';
+import { makeMacroPreReligionWorld } from './helpers/religion-worlds.js';
 
 function biomeIdx(name: Biome): number {
   return BIOMES.indexOf(name);
@@ -297,33 +292,6 @@ function makePinnedReligion(overrides: Partial<Religion> & Pick<Religion, 'id' |
   };
 }
 
-/** Builds a fast pre-religion world (small mesh) to test full generateReligions behavior cheaply. */
-function makeMacroPreReligionWorld(seed: number, targetCellCount = 4_000): WorldState {
-  const meta = createWorldMeta(seed, { targetCellCount, transportTech: { rail: false, airship: false, teleportation: false } });
-  const mesh = buildMesh(meta);
-  const state: WorldState = {
-    meta,
-    mesh,
-    cells: createEmptyWorldCells(mesh.cellCount),
-    waterbodies: [],
-    landmassPolygons: [],
-    rivers: [],
-    cultures: [],
-    languages: [],
-    religions: [],
-    namebases: cloneBuiltInNamebases(),
-    polities: [],
-    settlements: [],
-    routes: [],
-  };
-  generateTopology(state);
-  generateClimateAndHydrology(state);
-  generateBiomes(state);
-  generateSettlementsAndPolities(state);
-  generateRoutes(state, { transport: false });
-  return state;
-}
-
 describe('Religions generator — core invariants & determinism', () => {
   it('generates deterministic religions, valid 1.0 religionShares, and 100% dry-land cell coverage', () => {
     const a = makeMacroPreReligionWorld(2026);
@@ -376,20 +344,6 @@ describe('Religions generator — core invariants & determinism', () => {
     expect(paradigms.size).toBeGreaterThanOrEqual(3);
   });
 
-  it('stays strictly within the < 30 ms budget on a full 32,000-cell world', () => {
-    const state = makeMacroPreReligionWorld(2026, 32_000);
-    // Warm JIT once and take fastest of 3 rounds (matches mesh-and-topology timing convention under parallel load)
-    let bestMs = Infinity;
-    for (let round = 0; round < 3; round++) {
-      state.religions = [];
-      const t0 = performance.now();
-      generateReligions(state);
-      const elapsed = performance.now() - t0;
-      if (elapsed < bestMs) bestMs = elapsed;
-    }
-    expect(bestMs).toBeLessThan(30);
-    expect(state.religions.length).toBeGreaterThanOrEqual(4);
-  });
 });
 
 describe('Religions generator — 8 distinct paradigm mechanics', () => {

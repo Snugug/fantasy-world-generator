@@ -703,8 +703,21 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       for (let j = 0; j < pts.length - 1; j++) {
         const a = pts[j]!;
         const b = pts[j + 1]!;
+        // Off the segment's box by more than the reach: not within it.
+        if ((x < a[0] - reach && x < b[0] - reach) || (x > a[0] + reach && x > b[0] + reach)) continue;
+        if ((y < a[1] - reach && y < b[1] - reach) || (y > a[1] + reach && y > b[1] + reach)) continue;
         if (distPointToSegmentSq(x, y, a[0], a[1], b[0], b[1]) <= reachSq) return true;
       }
+    }
+    return false;
+  };
+  /** Whether a box (local metres) comes within `extraMarginM` of any river's box: if not, no point in it is in a river. */
+  const boxNearRiver = (minX: number, minY: number, maxX: number, maxY: number, extraMarginM: number): boolean => {
+    for (let i = 0; i < localRiverRuns.length; i++) {
+      const run = localRiverRuns[i]!;
+      const reach = run.halfWidthM + extraMarginM;
+      const [bMinX, bMinY, bMaxX, bMaxY] = run.bbox;
+      if (maxX >= bMinX - reach && minX <= bMaxX + reach && maxY >= bMinY - reach && minY <= bMaxY + reach) return true;
     }
     return false;
   };
@@ -1676,15 +1689,59 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     const firstCore = firstPlain.coreSegs.filter((sg) => !firstExchange.has(sg));
     const outline = footprintOutlineSamples(firstCore, 8);
     let lastWet = 0;
+    // Each sample set's box: where it is dry land all round and clear of every river's box, it is dry.
+    const sampleBoxes = new WeakMap<Float64Array, readonly [number, number, number, number]>();
+    const boxOf = (pts: Float64Array): readonly [number, number, number, number] => {
+      let b = sampleBoxes.get(pts);
+      if (!b) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (let i = 0; i < pts.length; i += 2) {
+          const x = pts[i]!;
+          const y = pts[i + 1]!;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+        b = [minX, minY, maxX, maxY] as const;
+        sampleBoxes.set(pts, b);
+      }
+      return b;
+    };
     const wetAt = (ox: number, oy: number, pts: Float64Array): boolean => {
       const n = pts.length >> 1;
       if (n === 0) return false;
+      const [minX, minY, maxX, maxY] = boxOf(pts);
+      const riverNear = boxNearRiver(minX + ox, minY + oy, maxX + ox, maxY + oy, STATION_BANK_CLEARANCE_M);
+      if (fullBoxDryLand && !riverNear) return false;
+      // The river segments that come within reach of the samples' box: only those are tested.
+      const segs: number[] = [];
+      if (riverNear) {
+        for (const run of localRiverRuns) {
+          const reach = run.halfWidthM + STATION_BANK_CLEARANCE_M;
+          const rp = run.pts;
+          for (let j = 0; j + 1 < rp.length; j++) {
+            const a = rp[j]!;
+            const b = rp[j + 1]!;
+            if (Math.min(a[0], b[0]) > maxX + ox + reach || Math.max(a[0], b[0]) < minX + ox - reach) continue;
+            if (Math.min(a[1], b[1]) > maxY + oy + reach || Math.max(a[1], b[1]) < minY + oy - reach) continue;
+            segs.push(a[0], a[1], b[0], b[1], reach * reach);
+          }
+        }
+      }
+      const inNearRiver = (x: number, y: number): boolean => {
+        for (let j = 0; j < segs.length; j += 5) if (distPointToSegmentSq(x, y, segs[j]!, segs[j + 1]!, segs[j + 2]!, segs[j + 3]!) <= segs[j + 4]!) return true;
+        return false;
+      };
       const k0 = lastWet < n ? lastWet : 0;
       for (let k = 0; k < n; k++) {
         const i = (k0 + k) % n;
         const x = pts[i * 2]! + ox;
         const y = pts[i * 2 + 1]! + oy;
-        if (isInRiver(x, y, STATION_BANK_CLEARANCE_M) || isSea(x, y)) {
+        if ((segs.length > 0 && inNearRiver(x, y)) || isSea(x, y)) {
           lastWet = i;
           return true;
         }

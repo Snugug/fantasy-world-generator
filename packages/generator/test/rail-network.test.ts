@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Route, Settlement, WorldState } from '@fantasy-maps/core';
 import { rebuildTransportNetworks } from '../src/index.js';
+import { railPlanReportFor } from '../src/rail.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { railWorld as world } from './helpers/rail-worlds.js';
@@ -205,9 +206,13 @@ describe('rail network: lines through stations', () => {
     const track = trackNeighbours(rail);
     const stations = stationsOf(rail);
     const { mesh } = w;
+    // A village beside the only way through, passed on the last try at joining two bordering
+    // capitals (owner, 2026-11-27, Magderfurg): the plan report names it.
+    const passedOnPurpose = new Set((railPlanReportFor(w)?.villagesPassed ?? []).flatMap((v) => v.villageIds));
     const passedBy: string[] = [];
     for (const s of w.settlements) {
       if (stations.has(s.id)) continue;
+      if (passedOnPurpose.has(s.id) && s.administrativeTier === 'none' && s.population < 5_000 && !track.has(s.cellId)) continue;
       if (track.has(s.cellId)) passedBy.push(`${s.name} is on the track but not a station`);
       for (let k = mesh.cellNeighborOffsets[s.cellId]!; k < mesh.cellNeighborOffsets[s.cellId + 1]!; k++) {
         if (track.has(mesh.cellNeighborIds[k]!)) {

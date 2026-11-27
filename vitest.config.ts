@@ -12,5 +12,8 @@ export default defineConfig({
   },
   test: {
     include: ['packages/*/test/**/*.test.ts'],
+    // Time budgets are reported, not tested (`pnpm bench`): on a shared machine the clock measures
+    // the machine's load as much as the code (owner, 2026-11-27).
+    benchmark: { include: ['packages/*/test/**/*.bench.ts'] },
   },
 });

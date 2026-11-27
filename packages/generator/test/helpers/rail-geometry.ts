@@ -672,6 +672,20 @@ function runKm(tracks: Map<number, StationTrack[]>, from: number, limitDeg: numb
  * pointing at others they never met (owner, 2026-11-19: still spaghetti); a fan of branches from a
  * hub ends pointing outward, with the other branches to the side.
  */
+/** The share of the straight line from `a` to `b` that lies over water (sampled every few km); 0 for a labelled example, which has no ground. */
+function seaShareOfStraight(w: WorldState, a: { lon: number; lat: number; cellId: number }, b: { lon: number; lat: number }): number {
+  if (!w.mesh || !w.cells) return 0;
+  const n = 100;
+  let at = a.cellId;
+  let sea = 0;
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    at = findNearestCell(w.mesh, a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t, at);
+    if (w.cells.elevationMeters[at]! < 0) sea++;
+  }
+  return sea / (n - 1);
+}
+
 export function linesStoppingShort(w: WorldState, maxStraightKm: number, limit: number, coneDeg: number, focus?: (stationId: number) => boolean): string[] {
   const rail = railOf(w);
   const tracks = tracksByStation(rail);
@@ -687,8 +701,9 @@ export function linesStoppingShort(w: WorldState, maxStraightKm: number, limit: 
   for (const [id, list] of [...tracks].sort((p, q) => p[0] - q[0])) {
     if (list.length !== 1 || (focus && !focus(id))) continue;
     const me = byId.get(id)!;
-    // The track's tangent at the station points along the track; carried on past the end is the other way.
-    const ahead: Vec = [-list[0]!.tangent[0], -list[0]!.tangent[1]];
+    // The track's tangent at the station points along the track; carried on past the end is the other
+    // way. The tangent is in Mercator (y grows southward) and `v` below is east/north km, so y flips.
+    const ahead: Vec = [-list[0]!.tangent[0], list[0]!.tangent[1]];
     const best = new Map<number, number>([[id, 0]]);
     const done = new Set<number>();
     for (;;) {
@@ -707,7 +722,9 @@ export function linesStoppingShort(w: WorldState, maxStraightKm: number, limit: 
       const straight = Math.hypot(v[0], v[1]);
       if (straight >= maxStraightKm || byRail <= limit * straight) continue;
       const offDeg = (Math.acos(Math.max(-1, Math.min(1, (ahead[0] * v[0] + ahead[1] * v[1]) / straight))) * 180) / Math.PI;
-      if (offDeg <= coneDeg) {
+      // A station across the sea is not ahead of a line that ends at the coast (pangea-1: Petalysapli,
+      // a port, faces Zellenaia over 98% water): only one the line could carry on to over land is.
+      if (offDeg <= coneDeg && seaShareOfStraight(w, me, s) <= 0.5) {
         out.push(`${me.name} ends heading at ${s.name}: ${Math.round(straight)} km ahead, ${Math.round(byRail)} km by rail`);
       }
     }

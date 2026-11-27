@@ -5,6 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
+    "bench": "vitest bench --run",
     "test:e2e": "pnpm --filter @fantasy-maps/app test:e2e",
     "dev": "pnpm --filter @fantasy-maps/app dev"
   },

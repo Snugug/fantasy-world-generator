@@ -2890,6 +2890,32 @@ export function generateStreetNetwork(
     const spurWidth = Math.max(8.5, profile.arterialWidthM * 0.85);
     // Each landmark's outline (landmarks.ts parts), for keeping roads at its edge.
     const outlines = landmarks.map((lm) => lm.parts.filter((pt) => pt.role !== 'subterranean').map(landmarkPartRing));
+    // Each landmark's outline box: a point farther from the box than a reach is farther from the
+    // landmark too, so the exact distance is worked out only near it.
+    const boxes = outlines.map((rings) => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const ring of rings) {
+        for (const [x, y] of ring) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+      return [minX, minY, maxX, maxY] as const;
+    });
+    /** Distance from a point to a landmark's outline box (a lower bound on distToLandmark). */
+    const distToBox = (li: number, p: Pt): number => {
+      const [minX, minY, maxX, maxY] = boxes[li]!;
+      const dx = Math.max(minX - p[0], 0, p[0] - maxX);
+      const dy = Math.max(minY - p[1], 0, p[1] - maxY);
+      return Math.hypot(dx, dy);
+    };
+    /** Whether a point lies within `reach` of a landmark's nearest part. */
+    const withinOfLandmark = (li: number, p: Pt, reach: number): boolean => distToBox(li, p) < reach && distToLandmark(li, p) < reach;
     /** Distance from a point to a landmark's nearest part (0 inside one). */
     const distToLandmark = (li: number, p: Pt): number => {
       let best = Infinity;
@@ -2918,7 +2944,16 @@ export function generateStreetNetwork(
     const mainRoadNear = (li: number, reach: number): boolean => {
       for (const line of rawLines) {
         if (line.tier !== 'arterial' && line.tier !== 'causeway') continue;
-        for (const p of samples(line.pts)) if (distToLandmark(li, p) - line.widthM / 2 <= reach) return true;
+        const r = reach + line.widthM / 2;
+        const [minX, minY, maxX, maxY] = boxes[li]!;
+        const pts = line.pts;
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const q = pts[k]!;
+          const w = pts[k + 1]!;
+          // A segment whose box is farther than r from the landmark's box has no sample within r.
+          if (Math.min(q[0], w[0]) > maxX + r || Math.max(q[0], w[0]) < minX - r || Math.min(q[1], w[1]) > maxY + r || Math.max(q[1], w[1]) < minY - r) continue;
+          for (const p of samples([q, w])) if (distToBox(li, p) <= r && distToLandmark(li, p) <= r) return true;
+        }
       }
       return false;
     };
@@ -2978,7 +3013,7 @@ export function generateStreetNetwork(
     // landmark's edge.
     const crossesLandmark = (line: { pts: Pt[]; widthM: number }): boolean => {
       const reach = line.widthM / 2 + LANDMARK_STREET_MARGIN_M + 0.25;
-      return samples(line.pts).some((p) => landmarks.some((lm, o) => lm.kind !== 'plaza' && distToLandmark(o, p) < reach));
+      return samples(line.pts).some((p) => landmarks.some((lm, o) => lm.kind !== 'plaza' && withinOfLandmark(o, p, reach)));
     };
     // Nor over the railway: streets cross it only where the crossing pass above draws a bridge or
     // level crossing, and that pass has run.

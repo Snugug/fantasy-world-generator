@@ -7,9 +7,7 @@ import {
   lonLatToLocalMeters,
   resolveInstitutionLabel,
   resolveSettlementScaleBand,
-  resolveStyleDefaultWallTopology,
   type ArchitecturalStyle,
-  type Culture,
   type RailService,
   type River,
   type Route,
@@ -23,6 +21,7 @@ import { CITY_STYLE_PROFILES } from '../src/city/style-profiles.js';
 import { landmarkPartRing } from '../src/city/landmarks.js';
 import { generateStreetNetwork } from '../src/city/street-networks.js';
 import { createPrng, deriveSeed } from '@fantasy-maps/core';
+import { makeScaledTestState } from './helpers/city-test-states.js';
 
 function polygonAreaMeters(ring: Int16Array): number {
   const n = ring.length >>> 1;
@@ -61,85 +60,6 @@ function ringCentroidMeters(ring: Int16Array): [number, number] {
     sy += ring[i * 2 + 1]! / CITY_METER_SCALE;
   }
   return [sx / n, sy / n];
-}
-
-function makeScaledTestState(
-  baseWorld: WorldState,
-  baseSettlement: Settlement,
-  style: ArchitecturalStyle,
-  scaleBand: SettlementScaleBand,
-  options: {
-    administrativeTier?: Settlement['administrativeTier'];
-    terrainFeatures?: Settlement['physicalForm']['terrainFeatures'];
-    waterFeatures?: Settlement['physicalForm']['waterFeatures'];
-  } = {},
-): { state: WorldState; settlement: Settlement } {
-  const popByBand: Record<SettlementScaleBand, number> = {
-    village: 900,
-    town: 5_200,
-    city: 16_000,
-    metropolis: 36_000,
-  };
-  const tier =
-    options.administrativeTier ??
-    (scaleBand === 'metropolis'
-      ? 'capital'
-      : scaleBand === 'city'
-        ? 'provincial'
-        : scaleBand === 'town'
-          ? 'municipal'
-          : 'none');
-  const pop = popByBand[scaleBand];
-  const terrainFeatures = options.terrainFeatures ?? baseSettlement.physicalForm.terrainFeatures;
-  const waterFeatures = options.waterFeatures ?? baseSettlement.physicalForm.waterFeatures;
-  const wallTopology = resolveStyleDefaultWallTopology(style, scaleBand, {
-    administrativeTier: tier,
-    inequality: 0.45,
-    hasBluffs: terrainFeatures.includes('bluffs'),
-  });
-
-  // Scale base boundaryPolygon smoothly by expected population radius vs base population
-  const radiusFactor = Math.sqrt(Math.max(500, pop) / Math.max(500, baseSettlement.population));
-  const scaledBoundary: Array<[number, number]> = baseSettlement.boundaryPolygon.map(([lon, lat]) => [
-    baseSettlement.lon + (lon - baseSettlement.lon) * Math.max(0.25, Math.min(2.4, radiusFactor)),
-    baseSettlement.lat + (lat - baseSettlement.lat) * Math.max(0.25, Math.min(2.4, radiusFactor)),
-  ]);
-
-  const cultureId = 900 + ARCHITECTURAL_STYLES.indexOf(style);
-  const testCulture: Culture = {
-    id: cultureId,
-    name: `Test ${style}`,
-    primaryLanguageId: 0,
-    namebaseId: 'classical-latin',
-    architecturalStyle: style,
-    cultureType: 'generic',
-    expansionism: 1.0,
-    colorHex: '#886644',
-    originCellId: baseSettlement.cellId,
-    pinned: false,
-  };
-
-  const settlement: Settlement = {
-    ...baseSettlement,
-    cultureId,
-    population: pop,
-    administrativeTier: tier,
-    boundaryPolygon: scaledBoundary,
-    physicalForm: {
-      wallTopology,
-      terrainFeatures: [...terrainFeatures],
-      waterFeatures: [...waterFeatures],
-    },
-    realizedGeometry: null,
-  };
-
-  const state: WorldState = {
-    ...baseWorld,
-    cultures: [...baseWorld.cultures, testCulture],
-    settlements: baseWorld.settlements.map((s) => (s.id === settlement.id ? settlement : s)),
-  };
-
-  return { state, settlement };
 }
 
 // What is expected below comes from the design (city-level tile rendering design §2.2 to §2.5 and the
@@ -371,34 +291,6 @@ describe('street-level city synthesis', () => {
     const span = (b: [number, number, number, number]) => Math.hypot(b[2] - b[0], b[3] - b[1]);
     expect(span(gCyclopean.boundsMeters)).toBeGreaterThan(span(gRoman.boundsMeters) * 2.0);
     expect(span(gRoman.boundsMeters)).toBeGreaterThan(span(gBurrow.boundsMeters) * 1.15);
-  });
-
-  // The design gives time budgets for laying out a city (§4.4): under 3 ms for a village and under
-  // 15 ms for a metropolis. This is the one timing test kept; it can fail on a heavily loaded machine.
-  it('laying out a village takes under 3 ms and a metropolis under 15 ms (median of three runs after warm-up)', () => {
-    const villageTest = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'village');
-    const metroTest = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'metropolis');
-    for (let w = 0; w < 2; w++) {
-      synthesizeSettlementGeometry(villageTest.state, villageTest.settlement);
-      synthesizeSettlementGeometry(metroTest.state, metroTest.settlement);
-    }
-
-    const measureMedian = (fn: () => void): number => {
-      const samples: number[] = [];
-      for (let i = 0; i < 3; i++) {
-        const t0 = performance.now();
-        fn();
-        samples.push(performance.now() - t0);
-      }
-      samples.sort((a, b) => a - b);
-      return samples[1]!;
-    };
-
-    const villageMs = measureMedian(() => synthesizeSettlementGeometry(villageTest.state, villageTest.settlement));
-    const metroMs = measureMedian(() => synthesizeSettlementGeometry(metroTest.state, metroTest.settlement));
-
-    expect(villageMs).toBeLessThan(3);
-    expect(metroMs).toBeLessThan(15);
   });
 
   it('rescaling the world throws away the laid-out geometry of an unpinned settlement', () => {

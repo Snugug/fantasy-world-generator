@@ -245,16 +245,7 @@ const CAPITALS_WITHOUT_RAIL_AT_DEFAULT: Readonly<Record<string, Readonly<Record<
  * world. A pair is listed only where it is shown that no line within the grade and tunnel rules
  * joins them (rail round 5: bordering capitals are joined unless the terrain forbids it).
  */
-const BORDERING_CAPITALS_NOT_JOINED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'mediterranean-424242-a4-portrait': {
-    // Looked at 2026-11-24: the joining search (lineTo over the whole landmass, within the grade and
-    // tunnel rules, a second try held as a late line) from every station of Peluxor's and Dzibal's
-    // pieces settles every cell it can reach and comes no nearer than 369 km to Tola's and Smolots'.
-    'Peluxor – Tola': 'no leg within the grade and tunnel rules comes within 369 km of the Tola piece',
-    'Dzibal – Smolots': 'no leg within the grade and tunnel rules comes within 369 km of the Smolots piece',
-    'Dzibal – Tola': 'no leg within the grade and tunnel rules comes within 369 km of the Tola piece',
-  },
-};
+const BORDERING_CAPITALS_NOT_JOINED: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 /** Seats with no station while a place under 5,000 of their polity ends a line, by world, each with why no line can reach the seat. */
 const SEATS_OUT_OF_REACH: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   // Looked at 2026-11-24: the planner's second pass tries a line from the seat to every station within

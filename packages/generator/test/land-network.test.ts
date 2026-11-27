@@ -178,6 +178,16 @@ function frozenWorld(): WorldState {
   return frozen;
 }
 
+/**
+ * The surface the road economy gave a land route, before the railway paved it. Roads keep up with
+ * the railway (owner ruling 2026-11-19, `paveForRail`): where a landmass has more rail than half its
+ * paved road, existing roads are paved until rail is half the paved road again. That is a separate
+ * rule from the road economy's own (traffic repays the surface; no redundant road, small loops or
+ * loose ends), so the road economy's rules are judged on the surfaces it built.
+ */
+const trafficSurface = (r: { surface?: RoadSurface | null; surfaceBeforeRail?: RoadSurface }): RoadSurface | null | undefined =>
+  r.surfaceBeforeRail ?? r.surface;
+
 describe('land-network trail web', () => {
   it('case (a): on a frozen world, trails that cross ice or summits have no way round them', () => {
     const state = frozenWorld();
@@ -1307,7 +1317,7 @@ describe('land-network emitted land routes', () => {
           if (i < 0) break;
           const r = left.splice(i, 1)[0]!;
           at = r.cellPath[0] === at ? r.cellPath.at(-1)! : r.cellPath[0]!;
-          surfaces.push(r.surface);
+          surfaces.push(trafficSurface(r));
         }
         if (left.length === 0 && at === to) {
           chainedPairs++;
@@ -1583,12 +1593,12 @@ describe('calibration targets on six independent worlds', () => {
       const km: Record<RoadSurface, number> = { trail: 0, 'unpaved-road': 0, 'paved-road': 0 };
       let coastalPavedKm = 0;
       const pavedPolities = new Set<number>();
-      const pavedRoutes = state.routes.filter((r) => r.medium === 'land' && r.surface === 'paved-road');
+      const pavedRoutes = state.routes.filter((r) => r.medium === 'land' && trafficSurface(r) === 'paved-road');
       for (const r of state.routes) {
         if (r.medium !== 'land') continue;
         const len = (r.lengthMeters ?? 0) / 1000;
-        km[r.surface ?? 'trail'] += len;
-        if (r.surface !== 'paved-road') continue;
+        km[trafficSurface(r) ?? 'trail'] += len;
+        if (trafficSurface(r) !== 'paved-road') continue;
         let co = 0;
         for (const c of r.cellPath) {
           if (coastal(c)) co++;
@@ -1762,12 +1772,12 @@ describe('calibration targets on six independent worlds', () => {
               }
             }
           }
-          if (found <= limit) out.push(`route ${r.id} (${r.surface}, ${Math.round(len)} km) has a ${Math.round(found)} km alternative`);
+          if (found <= limit) out.push(`route ${r.id} (${trafficSurface(r)}, ${Math.round(len)} km) has a ${Math.round(found)} km alternative`);
         }
         return out;
       };
-      const redundantPaved = redundant((r) => r.surface === 'paved-road');
-      const redundantCartOrBetter = redundant((r) => r.surface !== 'trail');
+      const redundantPaved = redundant((r) => trafficSurface(r) === 'paved-road');
+      const redundantCartOrBetter = redundant((r) => trafficSurface(r) !== 'trail');
       // 8. A paved link line that passes next to a settlement on paved road goes through it.
       const pavedCells = new Set<number>();
       for (const r of pavedRoutes) for (const c of r.cellPath) pavedCells.add(c);
@@ -1858,12 +1868,12 @@ describe('calibration targets on six independent worlds', () => {
           const cycle = [...path, ...alt.slice(1, -1)];
           const onCycle = new Set(cycle);
           if (state.settlements.some((x) => !onCycle.has(x.cellId) && insideCycle(cycle, x.lon, x.lat))) continue;
-          out.push(`route ${r.id} (${r.surface}, ${len.toFixed(1)} km) closes a ${(len + found).toFixed(0)} km loop (limit ${perimeter.toFixed(0)} km)`);
+          out.push(`route ${r.id} (${trafficSurface(r)}, ${len.toFixed(1)} km) closes a ${(len + found).toFixed(0)} km loop (limit ${perimeter.toFixed(0)} km)`);
         }
         return out;
       };
-      const smallPavedLoops = smallLoops((r) => r.surface === 'paved-road');
-      const smallCartOrBetterLoops = smallLoops((r) => r.surface !== 'trail');
+      const smallPavedLoops = smallLoops((r) => trafficSurface(r) === 'paved-road');
+      const smallCartOrBetterLoops = smallLoops((r) => trafficSurface(r) !== 'trail');
       // 4. No cart or paved edge over its own absolute grade limit; no road edge touching ice.
       const iceId = BIOMES.indexOf('ice');
       const roadEdgesOverLimitOrOnIce: string[] = [];
@@ -1881,7 +1891,7 @@ describe('calibration targets on six independent worlds', () => {
         return x;
       };
       for (const r of landRoutes) {
-        if (r.surface === 'trail') continue;
+        if (trafficSurface(r) === 'trail') continue;
         for (const c of r.cellPath) if (!roadParent.has(c)) roadParent.set(c, c);
         for (let k = 0; k < r.cellPath.length - 1; k++) roadParent.set(rfind(r.cellPath[k]!), rfind(r.cellPath[k + 1]!));
       }

@@ -14,12 +14,12 @@ const APPROVED: Readonly<Record<string, ReadonlyArray<string>>> = {
     'Derdahlingk ~ Yara',
     'Kasi ~ Toqua',
   ],
-  /** Lines ending pointed at a station far round by rail. */
-  stopsShort: [
-    'Mart ends heading at Augsburg',
-    // The owner's drawing (kpg-line.png): Grov joins Ugano, Kremenezhere is a line of its own to Ugano.
-    'Grov ends heading at Kremenezhere',
-  ],
+  /**
+   * Lines ending pointed at a station far round by rail. Mart→Augsburg and Grov→Kremenezhere came off
+   * on 2026-11-27: read with north up (the reading had north and south swapped), neither line points
+   * at that station.
+   */
+  stopsShort: [],
   /** Stretches bowed off an open straight line (none: every bow has its rule in the plan report). */
   bowed: [],
 };

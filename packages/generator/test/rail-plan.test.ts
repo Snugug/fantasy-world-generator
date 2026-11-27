@@ -52,7 +52,13 @@ function homeLineOf(w: WorldState): (r: Route) => boolean {
   // A seat's line laid in the major places' second pass (`late`) is held as a home line is.
   const home = lineStretchesOf(w, 'home');
   const late = lineStretchesOf(w, 'late');
-  return (r) => home(r) || late(r);
+  // A join of bordering capitals laid on a later try is held as a seat's late line (rail.ts
+  // homeLinesFarRound: its track is not held to the crowding limit either).
+  const joins = new Set<string>();
+  for (const j of railPlanReportFor(w)?.relaxedJoins ?? []) {
+    for (let k = 1; k < j.stationIds.length; k++) joins.add(`${Math.min(j.stationIds[k - 1]!, j.stationIds[k]!)}:${Math.max(j.stationIds[k - 1]!, j.stationIds[k]!)}`);
+  }
+  return (r) => home(r) || late(r) || joins.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
 }
 
 /** Whether a stretch is on a planned line of `kind`. */

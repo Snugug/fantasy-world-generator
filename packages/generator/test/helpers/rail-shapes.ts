@@ -14,7 +14,7 @@ import { junctionTrackDensity, linesStoppingShort, shortRings, throughRunningDet
  * - a line that wanders back: two stations a train links without reversing that are under 150 km
  *   apart and more than twice that apart along the run, or under 220 km apart and more than three
  *   times (a U or a lattice);
- * - a line that stops short: it ends heading within 30 degrees of a station under 220 km ahead that
+ * - a line that stops short: it ends heading within 40 degrees of a station under 220 km ahead that
  *   is more than three times that far by rail (round 5's lattice: dead-end lines pointing at lines
  *   they never meet; owner 2026-11-19, still spaghetti).
  * Round 5 fix 2 weighed those two detours for every pair of stations. Owner ruling 2026-11-19: that
@@ -30,7 +30,8 @@ export const RAIL_SHAPE_LIMITS = {
   neighbourDetour: 2,
   farKm: 220,
   farDetour: 3,
-  stopShortConeDeg: 30,
+  /** 40: the least that finds bad-r5's Suvara end (38° off Ornaia) with headings read north up (2026-11-27). */
+  stopShortConeDeg: 40,
 } as const;
 
 /** Every spaghetti defect of the rail in `w`, each named by its measure; `focus` picks the stations weighed. */
