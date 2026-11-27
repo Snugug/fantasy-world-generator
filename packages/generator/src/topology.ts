@@ -16,8 +16,15 @@ import {
 } from '@fantasy-maps/core';
 import { buildMesh, invertSheetUvRotation, rotateSheetUvCw } from './mesh.js';
 import { createNoise2D } from './noise.js';
+import {
+  finalizeTectonicVolcanoes,
+  generateTectonicTopology,
+  TECTONIC_TEMPLATES,
+} from './tectonics.js';
 
 export const BOUNDARY_OPEN_TEMPLATES: ReadonlySet<LandmassTemplate> = new Set<LandmassTemplate>([
+  'continents',
+  'continent',
   'old-world',
   'mediterranean',
   'inland-sea',
@@ -1590,8 +1597,18 @@ export function generateTopology(state: WorldState): void {
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:topology'));
   const microNoise = createNoise2D(deriveSeed(meta.worldSeed, 'stage:topology-detail'));
 
+  // Reset tectonic metadata cleanly before generating
+  state.tectonicPlates = [];
+  state.tectonicBoundaries = [];
+  state.volcanoes = [];
+  cells.plateId.fill(0);
+  cells.crustType.fill(0);
+  cells.seismicHazard.fill(0);
+
   const gen = new HeightmapGenerator(mesh, meta, rng);
-  const [minFrac, maxFrac] = runTemplateScript(gen, meta, rng);
+  const [minFrac, maxFrac] = TECTONIC_TEMPLATES.has(tpl)
+    ? generateTectonicTopology(state, gen, meta)
+    : runTemplateScript(gen, meta, rng);
   calibrateSeaContour(gen, mesh, minFrac, maxFrac, boundaryOpen);
   if (tpl === 'mediterranean' || tpl === 'inland-sea') {
     gen.preserveStraitAndIslands();
@@ -1650,6 +1667,10 @@ export function generateTopology(state: WorldState): void {
     }
 
     cells.elevationMeters[c] = elevMeters;
+  }
+
+  if (TECTONIC_TEMPLATES.has(tpl)) {
+    finalizeTectonicVolcanoes(state);
   }
 }
 

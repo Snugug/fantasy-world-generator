@@ -32,6 +32,7 @@ export * from './noise.js';
 export * from './spline.js';
 export * from './mesh.js';
 export * from './topology.js';
+export * from './tectonics.js';
 export * from './climate.js';
 export * from './hydrology.js';
 export * from './biomes.js';
@@ -210,6 +211,36 @@ function remapWorldGeometry(
       const [lon, lat] = remapPoint(coords[i]!, coords[i + 1]!);
       coords[i] = lon;
       coords[i + 1] = lat;
+    }
+  }
+
+  for (const boundary of state.tectonicBoundaries) {
+    const coords = boundary.coordinates;
+    for (let i = 0; i < coords.length - 1; i += 2) {
+      const [lon, lat] = remapPoint(coords[i]!, coords[i + 1]!);
+      coords[i] = lon;
+      coords[i + 1] = lat;
+    }
+  }
+
+  for (const volcano of state.volcanoes) {
+    const [vLon, vLat] = remapPoint(volcano.lon, volcano.lat);
+    volcano.lon = vLon;
+    volcano.lat = vLat;
+  }
+
+  if (quarterTurnsCw !== 0) {
+    for (const plate of state.tectonicPlates) {
+      let vx = plate.velocityX;
+      let vy = plate.velocityY;
+      for (let t = 0; t < quarterTurnsCw; t++) {
+        const nextVx = vy;
+        const nextVy = -vx;
+        vx = nextVx;
+        vy = nextVy;
+      }
+      plate.velocityX = vx;
+      plate.velocityY = vy;
     }
   }
 
