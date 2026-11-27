@@ -46,7 +46,7 @@ export class SliceRegistry {
   private warn(err: unknown): void {
     if (this.warned) return;
     this.warned = true;
-    console.warn('[persistence] storage unavailable, using defaults for this session', err);
+    console.warn('[persistence] storage unavailable, not saving until a new world is chosen', err);
   }
 
   define<T>(def: SliceDefinition<T>): PersistedSlice<T> {

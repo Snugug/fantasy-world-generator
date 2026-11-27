@@ -229,6 +229,47 @@
         border: 0;
         white-space: nowrap;
       }
+
+      #boot-status {
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: 22rem;
+        max-width: calc(100% - 2rem);
+        height: fit-content;
+        padding: 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        align-items: center;
+        text-align: center;
+        background: var(--panel-bg);
+        border: 1px solid var(--border-subtle);
+        border-radius: 0.5rem;
+        color: var(--text-primary);
+      }
+
+      #boot-status p {
+        margin: 0;
+      }
+
+      #boot-status button {
+        padding: 0.5rem 1rem;
+        border: 0;
+        border-radius: 0.25rem;
+        background: var(--accent-brass);
+        color: var(--accent-brass-ink);
+        font: inherit;
+        cursor: pointer;
+      }
+
+      #boot-status button:hover {
+        background: var(--accent-brass-strong);
+      }
+
+      #boot-status small {
+        opacity: 0.75;
+      }
     </style>
   </head>
   <body>
