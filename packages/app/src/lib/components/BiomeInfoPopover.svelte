@@ -10,7 +10,9 @@
   // The key to everything the map draws, in the colours of the style shown (owner, 2026-11-25:
   // "all of the visuals", not biomes alone). The test ids keep the names the biome guide had.
   const sections = $derived(
-    mapLegend(store.activeStyle, store.builtTransportTech, store.summary?.religions ?? []),
+    mapLegend(store.activeStyle, store.builtTransportTech, store.summary?.religions ?? [], {
+      hasTectonics: store.summary?.hasTectonics ?? false,
+    }),
   );
 
   let open = $state(uiPanelsSlice.value.biomeGuideOpen);

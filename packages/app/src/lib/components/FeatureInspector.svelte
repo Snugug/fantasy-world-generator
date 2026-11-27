@@ -73,7 +73,7 @@
   const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
 
   type Subject = {
-    kind: 'realm' | 'settlement' | 'street' | 'line' | 'ground';
+    kind: 'realm' | 'settlement' | 'street' | 'line' | 'volcano' | 'ground';
     icon: string;
     title: string;
     kicker: string | null;
@@ -110,6 +110,17 @@
     if (hit.settlement) {
       const tier = TIER[hit.settlement.administrativeTier];
       return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+    }
+    if (hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
+      const act = hit.volcano.activity === 'active' ? 'Active' : 'Dormant';
+      return {
+        kind: 'volcano',
+        icon: 'volcano',
+        title: hit.volcano.name,
+        kicker: `${act} ${formatSlugLabel(hit.volcano.kind)}`,
+        ward: null,
+        landUse: null,
+      };
     }
     if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
     if (hit.route && isRouteOverlayActive(hit.route)) {
@@ -340,6 +351,19 @@
             <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
           </abbr>
         {/if}
+      </div>
+    {/if}
+
+    {#if hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')}
+      <div class="fact-row" data-testid="inspector-volcano">
+        <abbr class="metric-chip" title="Tectonic setting">
+          <span class="material-symbols-outlined" aria-hidden="true">volcano</span>
+          <span>{formatSlugLabel(hit.volcano.tectonicSetting)}</span>
+        </abbr>
+        <abbr class="metric-chip" title="Summit elevation">
+          <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
+          <span>{formatElevation(hit.volcano.elevationMeters, store.distanceUnit)}</span>
+        </abbr>
       </div>
     {/if}
 
@@ -596,6 +620,17 @@
         <span class="material-symbols-outlined" aria-hidden="true">rainy</span>
         <span>{formatPrecipitation(hit.precipMm, store.distanceUnit)}</span>
       </abbr>
+
+      {#if hit.seismicHazard > 0}
+        <abbr
+          class="metric-chip"
+          title="Seismic hazard ({hit.tectonicPlateName ?? 'Tectonic zone'})"
+          data-testid="metric-seismic"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
+          <span>Seismic: {formatSlugLabel(hit.seismicHazardLevel)}</span>
+        </abbr>
+      {/if}
     </div>
 
     <div class="linear-features-slot" data-testid="inspector-linear-slot">

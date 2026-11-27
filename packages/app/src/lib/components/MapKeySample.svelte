@@ -32,6 +32,10 @@
       <circle cx="24" cy={Y} r="2" fill="currentColor" />
     {:else if sample.shape === 'dot'}
       <circle cx="24" cy={Y} r="3" fill="currentColor" />
+    {:else if sample.shape === 'volcano-active'}
+      <path d="M18.2 11.8L22.2 2.5L24 4.4L25.8 2.5L29.8 11.8Z" fill="#c72e1f" />
+    {:else if sample.shape === 'volcano-dormant'}
+      <path d="M18.2 11.8L22.2 2.5L24 4.4L25.8 2.5L29.8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
     {:else}
       <circle cx="24" cy={Y} r="2.6" fill="none" stroke="currentColor" stroke-width="1.3" />
     {/if}

@@ -8,12 +8,20 @@ import type {
   Religion,
   Settlement,
   TileCoord,
+  Volcano,
   WardLandUse,
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
 import type { GenerationStage } from '@fantasy-maps/generator';
-import type { CompiledTilePayload, HitTestResult, PolygonGpuBuffers, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type {
+  CompiledTilePayload,
+  HitTestResult,
+  LineGpuBuffers,
+  PolygonGpuBuffers,
+  SdfGlyphAtlas,
+  SymbolGpuBuffers,
+} from '@fantasy-maps/tiles';
 
 export type LoadStage =
   | GenerationStage
@@ -72,7 +80,11 @@ export type WorkerRequest =
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
   /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Volcanoes symbol overlay (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableVolcanoesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Seismic Zones + Fault Lines overlays (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableSeismicOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -105,6 +117,8 @@ export interface WorldSummary {
   polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
   religions: Religion[];
+  hasTectonics: boolean;
+  volcanoes: Volcano[];
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
@@ -136,8 +150,22 @@ export type WorkerResponse =
       type: 'tilePolygonPatch';
       epoch: number;
       coord: TileCoord;
-      source: 'religions';
+      source: 'religions' | 'seismic-zones';
       buffer: PolygonGpuBuffers;
+    }
+  | {
+      type: 'tileLinePatch';
+      epoch: number;
+      coord: TileCoord;
+      source: 'fault-lines';
+      buffer: LineGpuBuffers;
+    }
+  | {
+      type: 'tileSymbolPatch';
+      epoch: number;
+      coord: TileCoord;
+      source: 'volcanoes';
+      buffer: SymbolGpuBuffers;
     }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | {

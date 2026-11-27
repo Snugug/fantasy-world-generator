@@ -22,11 +22,25 @@ export type TileWorkerRequest =
       precomputedSources: WorldGeoJsonCollections;
       terrainSnapshot: TerrainCacheSnapshot;
       religionsSource?: GeoJSON.FeatureCollection | null;
+      volcanoesSource?: GeoJSON.FeatureCollection | null;
+      seismicZonesSource?: GeoJSON.FeatureCollection | null;
+      faultLinesSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
       worldGen: number;
       source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setVolcanoesSource';
+      worldGen: number;
+      source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setSeismicSources';
+      worldGen: number;
+      zones: GeoJSON.FeatureCollection | null;
+      faults: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'putCityGeometry';
@@ -95,6 +109,9 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         precomputedSources: msg.precomputedSources,
         terrainSnapshot: msg.terrainSnapshot,
         religionsSource: msg.religionsSource ?? null,
+        volcanoesSource: msg.volcanoesSource ?? null,
+        seismicZonesSource: msg.seismicZonesSource ?? null,
+        faultLinesSource: msg.faultLinesSource ?? null,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
@@ -104,6 +121,18 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setReligionsSource') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setReligionsSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setVolcanoesSource') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setVolcanoesSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setSeismicSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setSeismicSources(msg.zones, msg.faults);
       return;
     }
 

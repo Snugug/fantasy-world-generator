@@ -187,6 +187,8 @@ export type CartographicOverlayId =
   | 'borders'
   | 'biomes'
   | 'terrain'
+  | 'volcanoes'
+  | 'seismic-zones'
   | 'routes'
   | 'country-labels'
   | 'city-labels'
@@ -245,6 +247,22 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayTerrain',
     testId: 'overlay-toggle-terrain',
     layerIds: ['terrain'],
+  },
+  {
+    id: 'volcanoes',
+    label: 'Volcanoes',
+    inputId: 'overlay-toggle-volcanoes',
+    inputName: 'overlayVolcanoes',
+    testId: 'overlay-toggle-volcanoes',
+    layerIds: ['volcanoes'],
+  },
+  {
+    id: 'seismic-zones',
+    label: 'Seismic Zones',
+    inputId: 'overlay-toggle-seismic-zones',
+    inputName: 'overlaySeismicZones',
+    testId: 'overlay-toggle-seismic-zones',
+    layerIds: ['seismic-zones', 'fault-lines'],
   },
   {
     id: 'routes',
@@ -321,10 +339,14 @@ export const OVERLAY_TRANSPORT_TECH_KEY: Partial<
   teleportation: 'teleportation',
 };
 
+const TECTONIC_OVERLAY_IDS = new Set<CartographicOverlayId>(['volcanoes', 'seismic-zones']);
+
 export function getVisibleOverlays(
   transportTech: TransportTechParams,
+  hasTectonics: boolean = true,
 ): readonly CartographicOverlayDef[] {
   return CARTOGRAPHIC_OVERLAYS.filter((o) => {
+    if (!hasTectonics && TECTONIC_OVERLAY_IDS.has(o.id)) return false;
     const key = OVERLAY_TRANSPORT_TECH_KEY[o.id];
     return key === undefined || transportTech[key];
   });
