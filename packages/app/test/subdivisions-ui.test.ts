@@ -50,8 +50,7 @@ describe('Provinces & Municipalities UI overlays and Map Key', () => {
     expect(provEntry).toBeDefined();
     expect(provEntry!.sample.kind).toBe('line');
     if (provEntry!.sample.kind === 'line') {
-      expect(provEntry!.sample.pattern).toBe('border');
-      expect(provEntry!.sample.dash).toEqual([6, 4]);
+      expect(provEntry!.sample.pattern).toBe('border-province');
     }
     expect(withProvLines.entries.some((e) => e.id === 'border-municipality')).toBe(false);
 
@@ -61,8 +60,7 @@ describe('Provinces & Municipalities UI overlays and Map Key', () => {
     expect(muniEntry).toBeDefined();
     expect(muniEntry!.sample.kind).toBe('line');
     if (muniEntry!.sample.kind === 'line') {
-      expect(muniEntry!.sample.pattern).toBe('border');
-      expect(muniEntry!.sample.dash).toEqual([2.2, 3.6]);
+      expect(muniEntry!.sample.pattern).toBe('border-municipality');
     }
   });
 });

@@ -470,12 +470,12 @@ void main() {
     }
   } else if (isBorder) {
     if (u_borderMode > 2.5) {
-      // Municipal sub-border hairline: fades in smoothly from regional zoom
-      desiredWidthPx = max(u_lineWidthPx, 1.8) * pow(1.12, clamp(u_zoom - 5.5, -0.6, 4.0));
+      // Municipal sub-border (dash–double-dot): fades in smoothly from regional zoom
+      desiredWidthPx = max(u_lineWidthPx, 2.5) * pow(1.13, clamp(u_zoom - 5.5, -0.6, 4.0));
       visibility = smoothstep(4.2, 5.2, u_zoom);
     } else if (u_borderMode > 1.5) {
-      // Provincial sub-border: lighter than national border
-      desiredWidthPx = max(u_lineWidthPx, 2.4) * pow(1.14, clamp(u_zoom - 4.5, -0.8, 4.5));
+      // Provincial sub-border (dash–dot): lighter than national border
+      desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.15, clamp(u_zoom - 4.5, -0.8, 4.5));
     } else {
       float frontierScale = a_meta.z > 1.5 ? 1.0 : 0.85;
       desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
@@ -605,33 +605,49 @@ void main() {
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 
   if (isBorder) {
-    // 3-tier administrative border hierarchy:
-    //   mode 1: solid national ink + feathered halo
-    //   mode 2: dashed provincial ink + tight halo (centered at sPx = 0 so triple junctions anchor cleanly)
-    //   mode 3: dotted municipal hairline + delicate halo (centered at sPx = 0)
-    float coreEdge = u_borderMode > 2.5 ? 0.60 : (u_borderMode > 1.5 ? 0.52 : 0.38);
-    float haloStart = u_borderMode > 2.5 ? 0.48 : (u_borderMode > 1.5 ? 0.42 : 0.28);
-    float coreMask = 1.0 - smoothstep(coreEdge - aaY, coreEdge + aaY, absY);
-    float haloFalloff = pow(1.0 - smoothstep(haloStart, 1.0, absY), 1.6);
+    // 3-tier administrative border hierarchy (visually distinct from plain-dashed roads & trails):
+    //   mode 1: solid realm ink + wide feathered ivory halo (━━━━━━━━━━)
+    //   mode 2: classic cartographic dash–dot provincial border + continuous halo (━━━ • ━━━ •)
+    //   mode 3: classic cartographic dash–double-dot municipal border + continuous halo (━━ • • ━━ • •)
     vec3 haloRgb = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.97, 0.96, 0.93);
-    float haloBaseA = u_accentColor.a > 0.001 ? u_accentColor.a : 0.44;
+    float haloBaseA = u_accentColor.a > 0.001 ? u_accentColor.a : 0.48;
+    float coreMask = 0.0;
+    float haloFalloff = 0.0;
 
-    float dashMask = 1.0;
     if (u_borderMode > 2.5) {
-      float dPx = abs(mod(sPx + 3.5, 7.0) - 3.5);
-      dashMask = 1.0 - smoothstep(1.3 - 0.45, 1.3 + 0.45, dPx);
+      float halfPx = max(v_lineMetrics.y, 0.75);
+      float yPx = absY * halfPx;
+      float barHalfY = clamp(halfPx * 0.38, 0.55, 1.05);
+      float dotR = clamp(barHalfY * 1.28, 0.85, 1.45);
+      float u = mod(sPx + 3.2, 24.0);
+      float dashDx = max(abs(u - 3.2) - max(3.2 - barHalfY, 0.0), 0.0);
+      float dashCore = 1.0 - smoothstep(barHalfY - 0.42, barHalfY + 0.42, length(vec2(dashDx, yPx)));
+      float dot1 = 1.0 - smoothstep(dotR - 0.42, dotR + 0.42, length(vec2(u - 12.2, yPx)));
+      float dot2 = 1.0 - smoothstep(dotR - 0.42, dotR + 0.42, length(vec2(u - 18.2, yPx)));
+      coreMask = max(dashCore, max(dot1, dot2));
+      haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.55) * (0.60 + 0.40 * coreMask);
     } else if (u_borderMode > 1.5) {
-      float dPx = abs(mod(sPx + 6.5, 13.0) - 6.5);
-      dashMask = 1.0 - smoothstep(3.9 - 0.45, 3.9 + 0.45, dPx);
+      float halfPx = max(v_lineMetrics.y, 0.75);
+      float yPx = absY * halfPx;
+      float barHalfY = clamp(halfPx * 0.42, 0.65, 1.35);
+      float dotR = clamp(barHalfY * 1.25, 0.95, 1.75);
+      float u = mod(sPx + 4.5, 20.0);
+      float dashDx = max(abs(u - 4.5) - max(4.5 - barHalfY, 0.0), 0.0);
+      float dashCore = 1.0 - smoothstep(barHalfY - 0.45, barHalfY + 0.45, length(vec2(dashDx, yPx)));
+      float dotCore = 1.0 - smoothstep(dotR - 0.45, dotR + 0.45, length(vec2(u - 14.5, yPx)));
+      coreMask = max(dashCore, dotCore);
+      haloFalloff = pow(1.0 - smoothstep(0.30, 1.0, absY), 1.45) * (0.65 + 0.35 * coreMask);
+    } else {
+      coreMask = 1.0 - smoothstep(0.38 - aaY, 0.38 + aaY, absY);
+      haloFalloff = pow(1.0 - smoothstep(0.28, 1.0, absY), 1.6);
     }
 
     float coreA = u_strokeColor.a * coreMask;
     float haloA = haloBaseA * haloFalloff * (1.0 - coreMask);
-    float baseOutA = coreA + haloA;
-    float outA = baseOutA * dashMask;
+    float outA = coreA + haloA;
     if (outA < 0.01) discard;
 
-    stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / max(baseOutA, 0.0001);
+    stroke.rgb = (u_strokeColor.rgb * coreA + haloRgb * haloA) / max(outA, 0.0001);
     stroke.a = outA;
     aa = 1.0;
   } else if (isService) {

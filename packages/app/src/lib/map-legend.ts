@@ -9,7 +9,7 @@ export type LegendSample =
   | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
   | {
       kind: 'line';
-      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
+      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'border-province' | 'border-municipality' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
       color: string;
       /** Casing, halo or fill beside the main colour, where the pattern has one. */
       accent?: string;
@@ -180,10 +180,9 @@ export function mapLegend(
       description: 'Divides provinces within a realm.',
       sample: {
         kind: 'line',
-        pattern: 'border',
+        pattern: 'border-province',
         color: css(uniformOf(style, 'province-borders', 'u_strokeColor', INK)),
         accent: css(uniformOf(style, 'province-borders', 'u_accentColor', LIGHT_CASING)),
-        dash: [6, 4],
       },
     });
   }
@@ -194,10 +193,9 @@ export function mapLegend(
       description: 'Divides local districts within a province.',
       sample: {
         kind: 'line',
-        pattern: 'border',
+        pattern: 'border-municipality',
         color: css(uniformOf(style, 'municipality-borders', 'u_strokeColor', INK)),
         accent: css(uniformOf(style, 'municipality-borders', 'u_accentColor', LIGHT_CASING)),
-        dash: [2.2, 3.6],
       },
     });
   }

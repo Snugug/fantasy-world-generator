@@ -51,26 +51,24 @@
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width={sample.widthPx ?? 5} />
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width={(sample.widthPx ?? 5) * 0.52} />
   {:else if sample.pattern === 'border'}
-    <line
-      x1="1"
-      y1={Y}
-      x2={W - 1}
-      y2={Y}
-      stroke={sample.accent}
-      stroke-width={sample.dash ? '4.8' : '6'}
-      stroke-linecap={sample.dash ? undefined : 'round'}
-      stroke-dasharray={sample.dash?.join(' ')}
-    />
-    <line
-      x1="1"
-      y1={Y}
-      x2={W - 1}
-      y2={Y}
-      stroke={sample.color}
-      stroke-width="2.2"
-      stroke-linecap={sample.dash ? undefined : 'round'}
-      stroke-dasharray={sample.dash?.join(' ')}
-    />
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="6" stroke-linecap="round" />
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width="2.2" stroke-linecap="round" />
+  {:else if sample.pattern === 'border-province'}
+    <!-- Dash–dot in a continuous light halo, matching LINE_DEFAULT_FRAGMENT_GLSL mode 2 (20 px period). -->
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="5.2" stroke-linecap="round" />
+    {#each [2, 22] as x0 (x0)}
+      <line x1={x0} y1={Y} x2={x0 + 9} y2={Y} stroke={sample.color} stroke-width="2" stroke-linecap="round" />
+      <circle cx={x0 + 14.5} cy={Y} r="1.4" fill={sample.color} />
+    {/each}
+    <line x1="42" y1={Y} x2={W - 1} y2={Y} stroke={sample.color} stroke-width="2" stroke-linecap="round" />
+  {:else if sample.pattern === 'border-municipality'}
+    <!-- Dash–double-dot in a continuous delicate halo, matching LINE_DEFAULT_FRAGMENT_GLSL mode 3 (24 px period). -->
+    <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="4.4" stroke-linecap="round" />
+    {#each [2, 26] as x0 (x0)}
+      <line x1={x0} y1={Y} x2={x0 + 6.4} y2={Y} stroke={sample.color} stroke-width="1.6" stroke-linecap="round" />
+      <circle cx={x0 + 12.2} cy={Y} r="1.15" fill={sample.color} />
+      <circle cx={x0 + 18.2} cy={Y} r="1.15" fill={sample.color} />
+    {/each}
   {:else if sample.pattern === 'rail'}
     <line x1="1" y1={Y} x2={W - 1} y2={Y} stroke={sample.accent} stroke-width="6.4" />
     {#each SLEEPERS as x (x)}
