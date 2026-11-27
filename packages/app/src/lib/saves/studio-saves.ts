@@ -32,11 +32,24 @@ export function settingsForLoad(recipe: WorldRecipe): WorldSettings {
 
 /**
  * A save store whose calls wait for `store` (made once the generator fingerprint is known), so
- * the studio has one from the start. `available` is known up front: it only depends on OPFS.
+ * the studio has one from the start. It is available while there is an OPFS `root` (null when the
+ * browser has none); a root the browser refuses (e.g. a private window) makes it unavailable and
+ * calls `onUnavailable`.
  */
-export function deferredSaveStore(available: boolean, store: Promise<SaveStore>): SaveStore {
+export function deferredSaveStore(
+  root: Promise<unknown> | null,
+  store: Promise<SaveStore>,
+  onUnavailable?: () => void,
+): SaveStore {
+  let available = root !== null;
+  root?.catch(() => {
+    available = false;
+    onUnavailable?.();
+  });
   return {
-    available,
+    get available() {
+      return available;
+    },
     list: async () => (await store).list(),
     read: async (id) => (await store).read(id),
     create: async (text) => (await store).create(text),

@@ -89,6 +89,11 @@ describe('save format', () => {
     }
   });
 
+  it('rejects a savedAt that is not a date, so the saves list can always show it', () => {
+    const r = parseSave(edit((o) => (o.savedAt = 'yesterday')), FP);
+    expect(r).toEqual({ ok: false, message: 'This world file is damaged: its save date is invalid.' });
+  });
+
   it('drops an invalid view and keeps the world', () => {
     const r = parseSave(
       edit((o) => (o.view = { camera: { lon: 999, lat: 0, zoom: 5 }, style: { activeStyleId: 'nope' } })),

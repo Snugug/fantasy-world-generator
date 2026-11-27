@@ -119,7 +119,7 @@ describe('deferred save store', () => {
     let resolve!: (s: SaveStore) => void;
     const inner = new Promise<SaveStore>((r) => (resolve = r));
     const listeners = new Set<() => void>();
-    const store = deferredSaveStore(true, inner);
+    const store = deferredSaveStore(Promise.resolve(), inner);
     expect(store.available).toBe(true);
 
     let calls = 0;
@@ -142,10 +142,27 @@ describe('deferred save store', () => {
     expect(listeners.size).toBe(0);
 
     // Unsubscribing before the store exists never attaches the listener.
-    const late = deferredSaveStore(true, inner);
+    const late = deferredSaveStore(Promise.resolve(), inner);
     late.onChange(() => calls++)();
     await inner;
     await Promise.resolve();
     expect(listeners.size).toBe(0);
+  });
+
+  it('is unavailable without an OPFS root, and becomes unavailable when the root is refused', async () => {
+    const never = new Promise<SaveStore>(() => {});
+    expect(deferredSaveStore(null, never).available).toBe(false);
+
+    let refuse!: (e: Error) => void;
+    const root = new Promise<unknown>((_, r) => (refuse = r));
+    let told = 0;
+    const store = deferredSaveStore(root, never, () => told++);
+    // Until the browser answers, saving is offered.
+    expect(store.available).toBe(true);
+    refuse(new DOMException('denied', 'SecurityError'));
+    await root.catch(() => {});
+    await Promise.resolve();
+    expect(store.available).toBe(false);
+    expect(told).toBe(1);
   });
 });

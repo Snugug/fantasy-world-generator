@@ -144,21 +144,21 @@ const WAIT_TO_SAVE = 'Wait for the world to finish before saving it.';
 /**
  * The studio's save store: OPFS when the browser has it, told of other tabs' changes over the
  * session channel. Its calls wait for the generator fingerprint, which saves are checked against.
+ * A refused OPFS (e.g. a private window) makes it unavailable and calls `onUnavailable`.
  */
-function studioSaveStore(): SaveStore {
+function studioSaveStore(onUnavailable: () => void): SaveStore {
   const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
   const root = typeof storage?.getDirectory === 'function' ? storage.getDirectory() : null;
-  // A refused OPFS (e.g. a private window) is reported by the call that needs it.
-  root?.catch(() => {});
   const channel =
     typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(SESSION_CHANNEL_NAME)
       : undefined;
   return deferredSaveStore(
-    root !== null,
+    root,
     generatorFingerprint().then((runningFingerprint) =>
       createSaveStore({ root, runningFingerprint, channel }),
     ),
+    onUnavailable,
   );
 }
 
@@ -267,7 +267,9 @@ export class WorldStudioStore {
   );
 
   /** Named worlds kept in OPFS. Without OPFS `available` is false and every call rejects. */
-  readonly saves: SaveStore = studioSaveStore();
+  readonly saves: SaveStore = studioSaveStore(() => (this.savesAvailable = false));
+  /** `saves.available`, reactively: false without OPFS or once the browser refuses it. */
+  savesAvailable = $state(this.saves.available);
   /** Every save, newest first; refreshed whenever this or another tab changes them. */
   saveEntries = $state<SaveEntry[]>([]);
   /** The name of the save the world shown came from (`world.currentSave`), or null. */
@@ -288,15 +290,7 @@ export class WorldStudioStore {
       ),
   );
   /** Why the world shown cannot be saved now (shown as the Save button's title), or null. */
-  saveBlockedReason = $derived(
-    !this.saves.available
-      ? SAVES_UNAVAILABLE
-      : this.recipeView.current === null
-        ? TOO_LONG_TO_SAVE
-        : this.worldBusy
-          ? WAIT_TO_SAVE
-          : null,
-  );
+  saveBlockedReason = $derived(this.saveBlocker(this.recipeView.current));
   /** A recipe too long to record (`null`) cannot be saved exactly. */
   canSave = $derived(this.saveBlockedReason === null);
   /** The world shown can be written as a file (no OPFS needed): it has a recipe. */
@@ -549,7 +543,7 @@ export class WorldStudioStore {
   /** Learns the running fingerprint, lists the saves, and reads what the current save holds. */
   private async startSaves(): Promise<void> {
     this.runningFingerprint = await generatorFingerprint();
-    if (!this.saves.available) return;
+    if (!this.savesAvailable) return;
     this.saves.onChange(() => void this.refreshSaveEntries());
     await this.refreshSaveEntries();
     const current = worldCurrentSaveSlice.value;
@@ -602,10 +596,10 @@ export class WorldStudioStore {
     this.currentSaveName = save.name;
   }
 
-  /** Why the world shown cannot be saved now, or null. */
-  private saveBlocker(): string | null {
-    if (!this.saves.available) return SAVES_UNAVAILABLE;
-    if (worldRecipeSlice.value === null) return TOO_LONG_TO_SAVE;
+  /** Why the world shown (whose recipe is `recipe`) cannot be saved now, or null. */
+  private saveBlocker(recipe = worldRecipeSlice.value): string | null {
+    if (!this.savesAvailable) return SAVES_UNAVAILABLE;
+    if (recipe === null) return TOO_LONG_TO_SAVE;
     if (this.worldBusy) return WAIT_TO_SAVE;
     return null;
   }

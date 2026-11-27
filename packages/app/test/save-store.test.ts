@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSaveStore } from '../src/lib/saves/opfs-store';
 import { buildSave, serializeSave } from '../src/lib/saves/format';
-import { worldSettingsSliceDef } from '../src/lib/persistence/slices/world-settings';
+import {
+  WORLD_SETTINGS_VERSION,
+  worldSettingsSliceDef,
+} from '../src/lib/persistence/slices/world-settings';
 import type {
   BroadcastChannelLike,
   SessionMessage,
@@ -101,6 +104,19 @@ describe('save store', () => {
     const r = await store.read(id);
     expect(JSON.parse(r.text)).toEqual({ ...JSON.parse(text('Before')), name: 'After' });
     expect((await store.list()).map((e) => e.id)).toEqual([id]);
+  });
+
+  it('renaming an older save stores its settings in the current shape, read back as stored', async () => {
+    const { store } = setup();
+    const old = JSON.parse(text('Old'));
+    old.generator.settingsVersion = 2;
+    delete old.recipe.base.transportTech;
+    // Rename writes the migrated settings, so the file must say they are the current version.
+    const id = await store.create(JSON.stringify(old));
+    await store.rename(id, 'Renamed');
+    const stored = JSON.parse((await store.read(id)).text);
+    expect(stored.generator.settingsVersion).toBe(WORLD_SETTINGS_VERSION);
+    expect(stored.recipe.base).toEqual(worldSettingsSliceDef.defaults());
   });
 
   it('overwrite replaces the bytes', async () => {

@@ -605,25 +605,40 @@ test('New world changes the seed and rebuilds', async ({ page }) => {
   await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
 });
 
-test('saves controls disabled without OPFS', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.addInitScript(() => {
-    delete (StorageManager.prototype as { getDirectory?: unknown }).getDirectory;
+// Without OPFS, or with an OPFS the browser refuses (e.g. a private window), saving is unavailable.
+for (const [label, init] of [
+  [
+    'without OPFS',
+    () => {
+      delete (StorageManager.prototype as { getDirectory?: unknown }).getDirectory;
+    },
+  ],
+  [
+    'when OPFS access is refused',
+    () => {
+      StorageManager.prototype.getDirectory = () =>
+        Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+    },
+  ],
+] as const) {
+  test(`saves controls disabled ${label}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(init);
+    await page.goto('/');
+    await waitForWorld(page);
+    const unavailable = "Saving isn't available in this browser";
+    await expect(page.getByTestId('save-world')).toBeDisabled();
+    await expect(page.getByTestId('save-world')).toHaveAttribute('title', unavailable);
+    await page.getByTestId('open-saves').click();
+    await expect(page.getByTestId('saves-dialog')).toBeVisible();
+    await expect(page.getByTestId('save-as')).toBeDisabled();
+    await expect(page.getByTestId('save-as')).toHaveAttribute('title', unavailable);
+    await expect(page.getByTestId('upload-save')).toBeDisabled();
+    // The world shown can still leave as a file.
+    const file = await downloaded(page, () => page.getByTestId('download-current').click());
+    expect(JSON.parse(file.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
   });
-  await page.goto('/');
-  await waitForWorld(page);
-  const unavailable = "Saving isn't available in this browser";
-  await expect(page.getByTestId('save-world')).toBeDisabled();
-  await expect(page.getByTestId('save-world')).toHaveAttribute('title', unavailable);
-  await page.getByTestId('open-saves').click();
-  await expect(page.getByTestId('saves-dialog')).toBeVisible();
-  await expect(page.getByTestId('save-as')).toBeDisabled();
-  await expect(page.getByTestId('save-as')).toHaveAttribute('title', unavailable);
-  await expect(page.getByTestId('upload-save')).toBeDisabled();
-  // The world shown can still leave as a file.
-  const file = await downloaded(page, () => page.getByTestId('download-current').click());
-  expect(JSON.parse(file.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
-});
+}
 
 test('idle worker crash offers Retry', async ({ page }) => {
   test.setTimeout(180_000);
