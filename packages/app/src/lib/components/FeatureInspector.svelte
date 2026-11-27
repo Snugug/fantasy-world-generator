@@ -1368,13 +1368,20 @@
   }
 
   .realm-faith-row,
-  .realm-language-row,
-  .street-religion-row {
+  .realm-language-row {
     display: flex;
     align-items: center;
     gap: 0.25rem;
     padding-top: 0.25rem;
     padding-bottom: 0.25rem;
+    font-size: 0.75rem;
+    min-width: 0;
+  }
+
+  .street-religion-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
     font-size: 0.75rem;
     min-width: 0;
   }
@@ -1391,21 +1398,21 @@
 
   .religion-facts {
     margin: 0;
-    padding-left: 1.25rem;
     display: grid;
-    gap: 0.25rem;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    align-items: baseline;
     font-size: 0.75rem;
   }
 
   .religion-facts > div {
-    display: flex;
-    gap: 0.5rem;
-    min-width: 0;
+    display: contents;
   }
 
   .religion-facts dt {
-    flex: 0 0 4rem;
     color: var(--text-secondary);
+    white-space: nowrap;
   }
 
   .religion-facts dd {
