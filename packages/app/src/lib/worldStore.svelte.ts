@@ -125,17 +125,21 @@ import {
 import { BUILD_GENERATOR_FINGERPRINT, generatorFingerprint } from './saves/generator-version.js';
 import { createSaveStore, type SaveEntry, type SaveStore } from './saves/opfs-store.js';
 import {
+  CallOrder,
   deferredSaveStore,
   downloadText,
   hasUnsavedChanges,
   settingsForLoad,
+  versionNoticeAfter,
 } from './saves/studio-saves.js';
 
 /** Shown when a loaded save was made by a different generator than the one running. */
 export const VERSION_NOTICE =
   'Saved with a different version of the generator; this world may differ from when it was saved.';
 
-const TOO_LONG_TO_SAVE = 'Edit history too long to save; Regenerate to save this world.';
+export const TOO_LONG_TO_SAVE = 'Edit history too long to save; Regenerate to save this world.';
+export const SAVES_UNAVAILABLE = "Saving isn't available in this browser";
+const WAIT_TO_SAVE = 'Wait for the world to finish before saving it.';
 
 /**
  * The studio's save store: OPFS when the browser has it, told of other tabs' changes over the
@@ -283,8 +287,27 @@ export class WorldStudioStore {
         this.savedWorld,
       ),
   );
+  /** Why the world shown cannot be saved now (shown as the Save button's title), or null. */
+  saveBlockedReason = $derived(
+    !this.saves.available
+      ? SAVES_UNAVAILABLE
+      : this.recipeView.current === null
+        ? TOO_LONG_TO_SAVE
+        : this.worldBusy
+          ? WAIT_TO_SAVE
+          : null,
+  );
   /** A recipe too long to record (`null`) cannot be saved exactly. */
-  canSave = $derived(this.recipeView.current !== null && this.saves.available && !this.worldBusy);
+  canSave = $derived(this.saveBlockedReason === null);
+  /** The world shown can be written as a file (no OPFS needed): it has a recipe. */
+  canDownload = $derived(this.recipeView.current !== null);
+  private readonly currentSaveView = reactiveSlice(worldCurrentSaveSlice);
+  /** The id of the save the world shown came from, or null. */
+  get currentSaveId(): string | null {
+    return this.currentSaveView.current?.id ?? null;
+  }
+  /** Loads and new saves, in the order they were asked for: a later one wins the current save. */
+  private readonly saveOrder = new CallOrder();
   /** The next world shown is a loaded save: framed afresh, never remapped from the one before. */
   private frameNextWorldAfresh = false;
 
@@ -553,12 +576,21 @@ export class WorldStudioStore {
     }
     this.saveEntries = entries;
     const now = worldCurrentSaveSlice.value;
+    const listed = now ? entries.find((e) => e.id === now.id) : undefined;
+    // A rename here or in another tab is the current save's name from now on.
+    if (listed) this.currentSaveName = listed.name;
     // Only against the pointer listed for: a save made since may be missing from this list.
-    if (now && now === pointer && !entries.some((e) => e.id === now.id)) {
+    if (now && now === pointer && !listed) {
       worldCurrentSaveSlice.set(null);
       this.savedWorld = null;
       this.currentSaveName = null;
     }
+  }
+
+  /** Renames a save; the current save's name follows, so Save keeps the new name. */
+  async renameSave(id: string, name: string): Promise<void> {
+    await this.saves.rename(id, name);
+    if (worldCurrentSaveSlice.value?.id === id) this.currentSaveName = name;
   }
 
   /** Keeps what `save` holds as the current save's, for `unsaved`. */
@@ -572,9 +604,9 @@ export class WorldStudioStore {
 
   /** Why the world shown cannot be saved now, or null. */
   private saveBlocker(): string | null {
-    if (!this.saves.available) return "Saving isn't available in this browser";
+    if (!this.saves.available) return SAVES_UNAVAILABLE;
     if (worldRecipeSlice.value === null) return TOO_LONG_TO_SAVE;
-    if (this.worldBusy) return 'Wait for the world to finish before saving it.';
+    if (this.worldBusy) return WAIT_TO_SAVE;
     return null;
   }
 
@@ -613,12 +645,17 @@ export class WorldStudioStore {
     if (worldCurrentSaveSlice.value?.id === current.id) this.rememberSave(save);
   }
 
-  /** Saves the world shown as a new save named `name`, which becomes the current save. */
+  /**
+   * Saves the world shown as a new save named `name`, which becomes the current save unless a
+   * load or another save was asked for while it was being written.
+   */
   async saveWorldAs(name: string): Promise<void> {
     const blocker = this.saveBlocker();
     if (blocker) throw new Error(blocker);
+    const token = this.saveOrder.begin();
     const save = this.currentWorldSave(name, await generatorFingerprint());
     const id = await this.saves.create(serializeSave(save));
+    if (!this.saveOrder.isLatest(token)) return;
     worldCurrentSaveSlice.set({ id });
     this.rememberSave(save);
   }
@@ -626,18 +663,22 @@ export class WorldStudioStore {
   /**
    * Opens a save: its settings, recipe, camera and style become the studio's, and its world is
    * rebuilt through the restore path. While the world shown is unfinished the load waits (the
-   * latest held request wins). An unreadable save rejects and is shown as the error.
+   * latest held request wins). An unreadable save rejects and is shown as the error. Only the
+   * latest load applies: an earlier one whose read finishes later is dropped.
    */
   async loadSave(id: string): Promise<void> {
+    const token = this.saveOrder.begin();
     let opened: { save: WorldSave; differentGenerator: boolean };
     try {
       const { parsed } = await this.saves.read(id);
       if (!parsed.ok) throw new Error(parsed.message);
       opened = parsed;
     } catch (e) {
+      if (!this.saveOrder.isLatest(token)) return;
       this.errorMessage = e instanceof Error ? e.message : String(e);
       throw e;
     }
+    if (!this.saveOrder.isLatest(token)) return;
     const staged = {
       activeRequestId: this.activePipelineRequestId,
       incompleteRequestId: this.incompleteRequestId,
@@ -842,6 +883,7 @@ export class WorldStudioStore {
       this.builtSettings = worldSettingsOf(this);
       this.lastRunWasReplay = false;
       this.frameNextWorldAfresh = false;
+      this.versionNotice = versionNoticeAfter(this.versionNotice, req.type);
     }
     if (this.worker.crashed) {
       if (!this.worker.restartIfCrashed()) {

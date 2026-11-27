@@ -59,9 +59,10 @@
     }
   }
 
-  function onRandomizeClick() {
+  function onNewWorldClick() {
     seedDraft = null;
     store.randomizeSeed();
+    store.regenerate();
   }
 </script>
 
@@ -83,14 +84,14 @@
       />
       <button
         type="button"
-        data-testid="new-map-button"
+        data-testid="new-world"
         class="icon-btn"
         disabled={store.worldBusy}
-        aria-label="Randomize and generate"
-        title="Randomize and generate"
-        onclick={onRandomizeClick}
+        aria-label="New world"
+        title="New world"
+        onclick={onNewWorldClick}
       >
-        <span class="material-symbols-outlined" aria-hidden="true">autorenew</span>
+        <span class="material-symbols-outlined" aria-hidden="true">casino</span>
       </button>
     </div>
   </div>

@@ -8,9 +8,11 @@ import {
   type WorldSettings,
 } from '../src/lib/persistence/slices/index.js';
 import {
+  CallOrder,
   deferredSaveStore,
   hasUnsavedChanges,
   settingsForLoad,
+  versionNoticeAfter,
 } from '../src/lib/saves/studio-saves.js';
 import type { SaveStore } from '../src/lib/saves/opfs-store.js';
 
@@ -70,6 +72,45 @@ describe('held requests', () => {
     expect(nextHeld(pipeline, load)).toEqual(load);
     expect(nextHeld(load, pipeline)).toEqual(pipeline);
     expect(nextHeld(load, otherLoad)).toEqual(otherLoad);
+  });
+});
+
+describe('ordered save calls', () => {
+  it('only the latest call applies: a slower earlier read never overrides a later one', async () => {
+    const calls = new CallOrder();
+    const applied: string[] = [];
+    let finishSlow!: () => void;
+    const slowRead = new Promise<void>((r) => (finishSlow = r));
+    const load = async (id: string, read: Promise<void>) => {
+      const token = calls.begin();
+      await read;
+      if (calls.isLatest(token)) applied.push(id);
+    };
+    const first = load('slow', slowRead);
+    const second = load('fast', Promise.resolve());
+    await second;
+    finishSlow();
+    await first;
+    expect(applied).toEqual(['fast']);
+  });
+
+  it('a save made current only if nothing else changed the current save meanwhile', () => {
+    const calls = new CallOrder();
+    const save = calls.begin();
+    expect(calls.isLatest(save)).toBe(true);
+    // A load clicked while the save was being written owns the pointer.
+    const load = calls.begin();
+    expect(calls.isLatest(save)).toBe(false);
+    expect(calls.isLatest(load)).toBe(true);
+  });
+});
+
+describe('version notice', () => {
+  it('clears when a new world is generated and stays through in-place edits', () => {
+    expect(versionNoticeAfter('notice', 'generate')).toBeNull();
+    expect(versionNoticeAfter('notice', 'rescale')).toBe('notice');
+    expect(versionNoticeAfter('notice', 'recomputeClimate')).toBe('notice');
+    expect(versionNoticeAfter(null, 'rotate')).toBeNull();
   });
 });
 

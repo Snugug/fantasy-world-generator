@@ -3,9 +3,11 @@
   import { createCornerPanelTransition } from '../panelTransition.js';
   import type { AtlasTab } from '../persistence/slices/ui-panels.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
+  import AtlasFooter from './atlas/AtlasFooter.svelte';
   import AtlasGeographyTab from './atlas/AtlasGeographyTab.svelte';
   import AtlasRealmsTab from './atlas/AtlasRealmsTab.svelte';
   import AtlasUnitsTab from './atlas/AtlasUnitsTab.svelte';
+  import SavesDialog from './SavesDialog.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
@@ -23,6 +25,7 @@
   let toggleBtnEl: HTMLButtonElement | undefined = $state();
   let titleEl: HTMLElement | undefined = $state();
   let bodyEl: HTMLElement | undefined = $state();
+  let savesDialog: SavesDialog | undefined = $state();
 
   const panelTx = createCornerPanelTransition('top-left');
 
@@ -103,17 +106,6 @@
       </button>
       {#if showContent}
         <h2 bind:this={titleEl} id="generator-heading" class="panel-title">Atlas</h2>
-        <button
-          type="button"
-          class="regen-btn"
-          data-testid="regenerate"
-          disabled={store.worldBusy}
-          aria-label={store.needsRegenerate ? 'Regenerate (settings changed)' : 'Regenerate'}
-          title={store.needsRegenerate ? 'Settings changed: regenerate to apply them' : 'Regenerate'}
-          onclick={() => store.regenerate()}
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
-        </button>
       {/if}
     </div>
 
@@ -153,14 +145,35 @@
           {/if}
         </div>
 
+        {#if store.versionNotice}
+          <div class="version-notice" role="status" data-testid="version-notice">
+            <span class="material-symbols-outlined notice-icon" aria-hidden="true">history</span>
+            <span class="notice-text">{store.versionNotice}</span>
+            <button
+              type="button"
+              class="icon-btn"
+              data-testid="dismiss-version-notice"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onclick={() => (store.versionNotice = null)}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
+            </button>
+          </div>
+        {/if}
+
         <!-- The loading overlay shows the error while it is up; one alert at a time. -->
         {#if store.errorMessage && !store.progress?.error}
           <div class="error-banner" role="alert">{store.errorMessage}</div>
         {/if}
+
+        <AtlasFooter {store} onOpenSaves={(askName) => savesDialog?.open(askName)} />
       </div>
     {/if}
   </div>
 </section>
+
+<SavesDialog bind:this={savesDialog} {store} />
 
 <!-- Machine-readable world facts for E2E; rendered once, never visible. -->
 {#if store.summary}
@@ -242,31 +255,6 @@
 
   .corner-toggle {
     position: relative;
-  }
-
-  .regen-btn {
-    position: relative;
-    margin-left: auto;
-    padding: 0.5rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 0.5rem;
-    color: var(--text-secondary);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: color 120ms ease;
-  }
-
-  .regen-btn:hover:not(:disabled) {
-    color: var(--accent-brass);
-  }
-
-  .regen-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 
   /* Settings changed and not yet applied: a dot on the Atlas icon. */
@@ -353,6 +341,30 @@
   .panel-sections {
     display: grid;
     gap: 0;
+  }
+
+  .version-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.5rem 0.25rem 0.5rem 0.75rem;
+    background: rgba(212, 180, 117, 0.1);
+    border: 1px solid rgba(212, 180, 117, 0.42);
+    border-radius: 4px;
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    line-height: 1.35;
+  }
+
+  .notice-icon {
+    flex-shrink: 0;
+    font-size: 1rem;
+    color: var(--accent-brass);
+  }
+
+  .notice-text {
+    flex: 1;
+    min-width: 0;
   }
 
   .error-banner {

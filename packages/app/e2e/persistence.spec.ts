@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { applySettings, regenerate, waitForWorld } from './helpers.js';
 
@@ -435,3 +436,222 @@ for (const failure of IDB_FAILURES) {
     expect(persistenceWarnings).toHaveLength(1);
   });
 }
+
+// World saves (design 2026-11-27): named worlds in OPFS, the Atlas footer, and New world.
+
+/** The world shown, as the summary and the map's accessible list of realms and cities name it. */
+async function worldShown(page: Page) {
+  const summary = await page.getByTestId('world-summary').evaluate((el) => {
+    const { seed, template, aspect, rotation, climate, widthKm, bounds, polities, settlements, rivers } =
+      (el as HTMLElement).dataset;
+    return { seed, template, aspect, rotation, climate, widthKm, bounds, polities, settlements, rivers };
+  });
+  const names = await page
+    .getByTestId('map-a11y-nav')
+    .locator('button[data-map-feature-kind="realm"], button[data-map-feature-kind="city"]')
+    .allTextContents();
+  return { summary, names: names.map((n) => n.trim()) };
+}
+
+/** Runs `action`, which starts a new world (or a load), and waits for that world to finish. */
+async function buildWith(page: Page, action: () => Promise<unknown>): Promise<void> {
+  const started = page
+    .getByTestId('loading-overlay')
+    .waitFor({ state: 'attached', timeout: READY_TIMEOUT });
+  await action();
+  await started;
+  await waitForWorld(page);
+}
+
+async function saveRowIds(page: Page): Promise<string[]> {
+  return page
+    .getByTestId('saves-dialog')
+    .locator('[data-testid^="save-row-"]')
+    .evaluateAll((rows) =>
+      rows.map((r) => r.getAttribute('data-testid')!.slice('save-row-'.length)),
+    );
+}
+
+/** Saves the world shown under `name` from the Saves dialog (left open); returns the save's id. */
+async function saveAs(page: Page, name: string): Promise<string> {
+  const dialog = page.getByTestId('saves-dialog');
+  if (!(await dialog.isVisible())) await page.getByTestId('open-saves').click();
+  await expect(dialog).toBeVisible();
+  const before = await saveRowIds(page);
+  await page.getByTestId('save-as-name').fill(name);
+  await page.getByTestId('save-as').click();
+  await expect.poll(async () => (await saveRowIds(page)).length).toBe(before.length + 1);
+  return (await saveRowIds(page)).find((id) => !before.includes(id))!;
+}
+
+async function downloaded(
+  page: Page,
+  click: () => Promise<unknown>,
+): Promise<{ name: string; text: string }> {
+  const download = page.waitForEvent('download');
+  await click();
+  const d = await download;
+  return { name: d.suggestedFilename(), text: await readFile(await d.path(), 'utf8') };
+}
+
+test('save, build another world, load: same world', async ({ page }) => {
+  test.setTimeout(360_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  // An edited world: the save holds its base generate and the in-place edit.
+  await regenerate(page, () => page.getByTestId('climate-band-select').selectOption('subarctic'));
+  const saved = await worldShown(page);
+  expect(saved.names.length).toBeGreaterThan(0);
+
+  // With no current save, Save asks for a name in the Saves dialog.
+  await page.getByTestId('save-world').click();
+  await expect(page.getByTestId('saves-dialog')).toBeVisible();
+  await expect(page.getByTestId('save-as-name')).toBeFocused();
+  const id = await saveAs(page, 'Alpha');
+  await expect(page.getByTestId(`save-row-${id}`)).toContainText('Alpha');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('saves-dialog')).toBeHidden();
+
+  await buildWith(page, () => page.getByTestId('new-world').click());
+  expect((await worldShown(page)).summary.seed).not.toBe(saved.summary.seed);
+
+  await page.getByTestId('open-saves').click();
+  const row = page.getByTestId(`save-row-${id}`);
+  await row.getByTestId('load-save').click();
+  // The world shown is not saved: loading asks first, inside the dialog.
+  await expect(row).toContainText('Discard the current world?');
+  await buildWith(page, () => row.getByTestId('confirm-load').click());
+  await expect(page.getByTestId('saves-dialog')).toBeHidden();
+
+  expect(await worldShown(page)).toEqual(saved);
+  await expect(page.getByTestId('seed-input')).toHaveValue(saved.summary.seed!);
+  await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
+  await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
+});
+
+test('download then upload makes an identical save', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const id = await saveAs(page, 'Round trip');
+  const first = await downloaded(page, () =>
+    page.getByTestId(`save-row-${id}`).getByTestId('download-save').click(),
+  );
+  expect(first.name).toBe('round-trip.fantasymap.json');
+  expect(JSON.parse(first.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
+
+  await buildWith(page, () =>
+    page.getByTestId('upload-save').setInputFiles({
+      name: first.name,
+      mimeType: 'application/json',
+      buffer: Buffer.from(first.text),
+    }),
+  );
+  if (!(await page.getByTestId('saves-dialog').isVisible())) {
+    await page.getByTestId('open-saves').click();
+  }
+  const ids = await saveRowIds(page);
+  expect(ids).toHaveLength(2);
+  const uploaded = ids.find((i) => i !== id)!;
+  const second = await downloaded(page, () =>
+    page.getByTestId(`save-row-${uploaded}`).getByTestId('download-save').click(),
+  );
+  expect(second.text).toBe(first.text);
+});
+
+test('a save is renamed and deleted from the Saves dialog', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const id = await saveAs(page, 'Draft');
+  const row = page.getByTestId(`save-row-${id}`);
+  await row.getByTestId('rename-save').click();
+  await row.getByRole('textbox').fill('Final');
+  await row.getByRole('textbox').press('Enter');
+  await expect(row).toContainText('Final');
+  await row.getByTestId('delete-save').click();
+  await expect(row).toContainText('Delete this save?');
+  await row.getByTestId('confirm-delete').click();
+  await expect(row).toHaveCount(0);
+});
+
+test('footer Regenerate is on every Atlas tab', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const footer = page.getByTestId('atlas-footer');
+  for (const tab of ['geography', 'realms', 'units']) {
+    await page.getByTestId(`atlas-tab-${tab}`).click();
+    await expect(footer.getByTestId('regenerate')).toBeVisible();
+    await expect(footer.getByTestId('regenerate')).toHaveText('Regenerate');
+    await expect(footer.getByTestId('save-world')).toBeVisible();
+    await expect(footer.getByTestId('open-saves')).toBeVisible();
+    // Outside the tab panel, so switching tabs never moves it.
+    await expect(page.locator('#atlas-tabpanel [data-testid="atlas-footer"]')).toHaveCount(0);
+  }
+  // A setting waiting to be applied emphasizes Regenerate.
+  await page.getByTestId('atlas-tab-geography').click();
+  await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'false');
+  await page.getByTestId('climate-band-select').selectOption('subarctic');
+  await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'true');
+});
+
+test('New world changes the seed and rebuilds', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const summary = page.getByTestId('world-summary');
+  const before = await summary.getAttribute('data-seed');
+  await buildWith(page, () => page.getByTestId('new-world').click());
+  const seed = await page.getByTestId('seed-input').inputValue();
+  expect(seed).not.toBe(before);
+  await expect(summary).toHaveAttribute('data-seed', seed);
+  await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
+});
+
+test('saves controls disabled without OPFS', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    delete (StorageManager.prototype as { getDirectory?: unknown }).getDirectory;
+  });
+  await page.goto('/');
+  await waitForWorld(page);
+  const unavailable = "Saving isn't available in this browser";
+  await expect(page.getByTestId('save-world')).toBeDisabled();
+  await expect(page.getByTestId('save-world')).toHaveAttribute('title', unavailable);
+  await page.getByTestId('open-saves').click();
+  await expect(page.getByTestId('saves-dialog')).toBeVisible();
+  await expect(page.getByTestId('save-as')).toBeDisabled();
+  await expect(page.getByTestId('save-as')).toHaveAttribute('title', unavailable);
+  await expect(page.getByTestId('upload-save')).toBeDisabled();
+  // The world shown can still leave as a file.
+  const file = await downloaded(page, () => page.getByTestId('download-current').click());
+  expect(JSON.parse(file.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
+});
+
+test('idle worker crash offers Retry', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    const Native = window.Worker;
+    const worlds: Worker[] = [];
+    (window as unknown as { __worldWorkers: Worker[] }).__worldWorkers = worlds;
+    window.Worker = class extends Native {
+      constructor(url: string | URL, opts?: WorkerOptions) {
+        super(url, opts);
+        if (String(url).includes('world.worker')) worlds.push(this);
+      }
+    };
+  });
+  await page.goto('/');
+  await waitForWorld(page);
+  const before = await page.getByTestId('world-summary').getAttribute('data-seed');
+  await page.evaluate(() => {
+    const worlds = (window as unknown as { __worldWorkers: Worker[] }).__worldWorkers;
+    worlds.at(-1)!.dispatchEvent(new ErrorEvent('error', { message: 'test crash', cancelable: true }));
+  });
+  const retry = page.getByTestId('loading-retry');
+  await expect(retry).toBeVisible({ timeout: READY_TIMEOUT });
+  await retry.click();
+  await waitForWorld(page);
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', before!);
+});
