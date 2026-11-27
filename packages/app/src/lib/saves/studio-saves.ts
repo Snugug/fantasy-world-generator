@@ -57,6 +57,30 @@ export function deferredSaveStore(available: boolean, store: Promise<SaveStore>)
   };
 }
 
+/**
+ * Orders calls that finish out of order. `begin` starts a call and supersedes every earlier one;
+ * a call applies its result only while `isLatest` still holds for its token.
+ */
+export class CallOrder {
+  private latest = 0;
+
+  begin(): number {
+    return ++this.latest;
+  }
+
+  isLatest(token: number): boolean {
+    return token === this.latest;
+  }
+}
+
+/**
+ * The version notice once a request runs: a new world (a full generate) is no longer the loaded
+ * save's, so its notice goes; an in-place edit still shows that save's world.
+ */
+export function versionNoticeAfter(notice: string | null, requestType: string): string | null {
+  return requestType === 'generate' ? null : notice;
+}
+
 /** Hands `text` to the browser as a file download named `fileName`, byte for byte. */
 export function downloadText(text: string, fileName: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));

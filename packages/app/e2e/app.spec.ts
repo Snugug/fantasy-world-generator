@@ -334,14 +334,13 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 
-  // 10. New Map button randomizes seed & typing a seed deterministically regenerates
+  // 10. New world picks a new seed and builds it; typing a seed deterministically regenerates
   await page.getByTestId('atlas-tab-geography').click();
   await expect(page.getByTestId('seed-lock-button')).toHaveCount(0);
   const seedInput = page.getByTestId('seed-input');
   await expect(seedInput).toHaveValue('2026');
 
-  await page.getByTestId('new-map-button').click();
-  await applySettings(page);
+  await page.getByTestId('new-world').click();
   await expect(seedInput).not.toHaveValue('2026');
   const rolledSeed = await seedInput.inputValue();
   await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
@@ -484,7 +483,7 @@ test('atlas tabs switch by click and keyboard and persist across reload', async 
   const geo = page.getByTestId('atlas-tab-geography');
   await expect(geo).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('seed-input')).toBeVisible();
-  await expect(page.getByTestId('new-map-button')).toBeVisible();
+  await expect(page.getByTestId('new-world')).toBeVisible();
   await geo.focus();
   await expect(geo).toBeFocused();
   await page.keyboard.press('ArrowRight');

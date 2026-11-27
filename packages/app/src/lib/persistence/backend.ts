@@ -10,7 +10,7 @@ export interface PersistenceBackend {
   remove(key: string): Promise<void>;
 }
 
-/** In-memory backend: used when IndexedDB is unavailable and in tests. */
+/** In-memory backend, for tests. */
 export class MemoryBackend implements PersistenceBackend {
   readonly records = new Map<string, StoredRecord>();
 
