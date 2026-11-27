@@ -19,8 +19,9 @@ import {
   isCellTooClose,
   scoreCellHabitability,
 } from './cultures.js';
+import { resolveCultureLanguageNamebase } from './languages.js';
 import { MinHeap } from './min-heap.js';
-import { cloneBuiltInNamebases, getBuiltInNamebase } from './namebases.js';
+import { cloneBuiltInNamebases } from './namebases.js';
 import { generateBurgName, generatePolityName, generateRiverName } from './naming.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -334,16 +335,8 @@ export function generateSettlementsAndPolities(state: WorldState): void {
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:polities'));
   const n = mesh.cellCount;
 
-  const namebaseById = new Map<string, Namebase>(state.namebases.map((nb) => [nb.id, nb]));
-  const cultureById = new Map(state.cultures.map((c) => [c.id, c]));
-  const resolveCultureNamebase = (cultureId: number): Namebase => {
-    const nbId = cultureById.get(cultureId)?.namebaseId;
-    if (nbId) {
-      const match = namebaseById.get(nbId);
-      if (match) return match;
-    }
-    return namebaseById.get('medieval-romance') ?? getBuiltInNamebase(nbId ?? 'medieval-romance');
-  };
+  const resolveCultureNamebase = (cultureId: number): Namebase =>
+    resolveCultureLanguageNamebase(state, cultureId);
 
   const scores = new Float32Array(n);
   const candidates: number[] = [];
@@ -468,6 +461,8 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       regime,
       capitalSettlementId: sid,
       dominantCultureId,
+      officialLanguageIds: [],
+      officialReligionIds: [],
       stateReligionId: null,
       pinned: false,
     });
@@ -901,6 +896,7 @@ function createStubSettlement(
     polityId,
     cultureId,
     religionShares: {},
+    languageShares: {},
     citySeed: deriveSeed(worldSeed, `settlement:${id}`),
     population: 500,
     administrativeTier,

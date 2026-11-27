@@ -40,6 +40,7 @@ function emptyWorld(meta: WorldMeta, mesh = buildMesh(meta)): WorldState {
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],

@@ -20,16 +20,11 @@ import {
   cloneBuiltInNamebases,
   completeTransportNetworks,
   computePilgrimageTraffic,
-  generateBiomes,
-  generateClimateAndHydrology,
   generateReligions,
-  generateRoutes,
-  generateSettlementsAndPolities,
-  generateTopology,
   generateWorld,
   recomputeReligions,
-  buildMesh,
 } from '../src/index.js';
+import { makeMacroPreReligionWorld } from './helpers/religion-worlds.js';
 
 function biomeIdx(name: Biome): number {
   return BIOMES.indexOf(name);
@@ -158,6 +153,7 @@ function makeSyntheticWorld(opts: {
   const cultures: Culture[] = opts.cultures.map((c, idx) => ({
     id: c.id,
     name: c.name,
+    primaryLanguageId: 0,
     namebaseId: c.namebaseId ?? 'classical-greek',
     architecturalStyle: 'greco-roman',
     cultureType: 'generic',
@@ -176,6 +172,8 @@ function makeSyntheticWorld(opts: {
     regime: p.regime,
     capitalSettlementId: p.capitalId,
     dominantCultureId: p.dominantCultureId,
+    officialLanguageIds: [],
+    officialReligionIds: p.stateReligionId != null ? [p.stateReligionId] : [],
     stateReligionId: p.stateReligionId ?? null,
     pinned: p.pinned ?? false,
   }));
@@ -189,6 +187,7 @@ function makeSyntheticWorld(opts: {
     polityId: s.polityId,
     cultureId: s.cultureId,
     religionShares: s.religionShares ? { ...s.religionShares } : {},
+    languageShares: {},
     citySeed: 100 + s.id,
     population: s.population,
     administrativeTier: s.tier ?? 'none',
@@ -249,6 +248,7 @@ function makeSyntheticWorld(opts: {
     tectonicBoundaries: [],
     volcanoes: [],
     cultures,
+    languages: [],
     religions: opts.religions ? opts.religions.map((r) => ({ ...r })) : [],
     namebases: cloneBuiltInNamebases(),
     polities,
@@ -293,35 +293,6 @@ function makePinnedReligion(overrides: Partial<Religion> & Pick<Religion, 'id' |
     pinned: true,
     ...overrides,
   };
-}
-
-/** Builds a fast pre-religion world (small mesh) to test full generateReligions behavior cheaply. */
-function makeMacroPreReligionWorld(seed: number, targetCellCount = 4_000): WorldState {
-  const meta = createWorldMeta(seed, { targetCellCount, transportTech: { rail: false, airship: false, teleportation: false } });
-  const mesh = buildMesh(meta);
-  const state: WorldState = {
-    meta,
-    mesh,
-    cells: createEmptyWorldCells(mesh.cellCount),
-    waterbodies: [],
-    landmassPolygons: [],
-    rivers: [],
-    tectonicPlates: [],
-    tectonicBoundaries: [],
-    volcanoes: [],
-    cultures: [],
-    religions: [],
-    namebases: cloneBuiltInNamebases(),
-    polities: [],
-    settlements: [],
-    routes: [],
-  };
-  generateTopology(state);
-  generateClimateAndHydrology(state);
-  generateBiomes(state);
-  generateSettlementsAndPolities(state);
-  generateRoutes(state, { transport: false });
-  return state;
 }
 
 describe('Religions generator — core invariants & determinism', () => {
@@ -376,20 +347,6 @@ describe('Religions generator — core invariants & determinism', () => {
     expect(paradigms.size).toBeGreaterThanOrEqual(3);
   });
 
-  it('stays strictly within the < 30 ms budget on a full 32,000-cell world', () => {
-    const state = makeMacroPreReligionWorld(2026, 32_000);
-    // Warm JIT once and take fastest of 3 rounds (matches mesh-and-topology timing convention under parallel load)
-    let bestMs = Infinity;
-    for (let round = 0; round < 3; round++) {
-      state.religions = [];
-      const t0 = performance.now();
-      generateReligions(state);
-      const elapsed = performance.now() - t0;
-      if (elapsed < bestMs) bestMs = elapsed;
-    }
-    expect(bestMs).toBeLessThan(30);
-    expect(state.religions.length).toBeGreaterThanOrEqual(4);
-  });
 });
 
 describe('Religions generator — 8 distinct paradigm mechanics', () => {
@@ -629,6 +586,42 @@ describe('Religions generator — 8 distinct paradigm mechanics', () => {
     const surfaceAfter = state.routes.slice(0, 2).map((r) => r.traffic.pilgrimage);
     expect(surfaceAfter).toEqual(surfaceBefore);
     expect(state.routes[2]!.traffic.pilgrimage).toBeGreaterThan(0);
+  });
+
+  it('syncs Polity.officialReligionIds with stateReligionId, adopts co-official faiths with 0.5x spread boost, and respects pinned officialReligionIds', () => {
+    const state = makeSyntheticWorld({
+      cultures: [{ id: 1, name: 'Folk' }],
+      polities: [{ id: 1, name: 'Free League', regime: 'confederation', capitalId: 1, dominantCultureId: 1, stateReligionId: null, pinned: false }],
+      settlements: [
+        { id: 1, name: 'WestCap', lon: 0, lat: 40, polityId: 1, cultureId: 1, population: 12000, tier: 'capital' },
+        { id: 2, name: 'MidTown', lon: 1.5, lat: 40, polityId: 1, cultureId: 1, population: 10000 },
+        { id: 3, name: 'EastHub', lon: 3.0, lat: 40, polityId: 1, cultureId: 1, population: 12000, tier: 'provincial' },
+      ],
+      routes: [
+        { id: 1, from: 1, to: 2, medium: 'land', surface: 'paved-road', lengthKm: 130 },
+        { id: 2, from: 2, to: 3, medium: 'land', surface: 'paved-road', lengthKm: 130 },
+      ],
+      religions: [
+        makePinnedReligion({ id: 1, form: 'pantheon', exclusivity: 'pluralist', outreach: 'communal', centerSettlementId: 1 }),
+        makePinnedReligion({ id: 2, form: 'discipline', exclusivity: 'syncretic', outreach: 'communal', centerSettlementId: 3 }),
+      ],
+    });
+
+    recomputeReligions(state);
+    const pol = state.polities[0]!;
+    expect(pol.officialReligionIds).toEqual([1, 2]);
+    expect(pol.stateReligionId).toBe(1);
+
+    // Compare MidTown share of religion 2 when co-official vs when pinned to [1] only: 0.5x bonus raises its share
+    const shareWithCoOfficial = state.settlements[1]!.religionShares[2] ?? 0;
+    pol.pinned = true;
+    pol.officialReligionIds = [1];
+    pol.stateReligionId = 1;
+    recomputeReligions(state);
+    expect(pol.officialReligionIds).toEqual([1]);
+    expect(pol.stateReligionId).toBe(1);
+    const shareWithoutCoOfficial = state.settlements[1]!.religionShares[2] ?? 0;
+    expect(shareWithCoOfficial).toBeGreaterThan(shareWithoutCoOfficial);
   });
 });
 

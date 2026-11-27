@@ -1324,8 +1324,9 @@ function medianDryEdgeKm(state: WorldState): number {
  * is no longer than REDUNDANT_DETOUR_RATIO times its line (rule 1, decided again now that the other
  * road exists). So that a long link is never sent far round to save a short run, the other road must
  * also be within REDUNDANT_DETOUR_RATIO of the run, or close a small loop with it (shorter than
- * SMALL_LOOP_EDGES median edges round). A town on the run must keep road of that surface by another
- * link. Returns the number of runs given up.
+ * SMALL_LOOP_EDGES median edges round). A run is tried whole and, failing that, each stretch of it
+ * between its ends and the junctions on it. A town on the run must keep road of that surface by
+ * another link. Returns the number of runs given up.
  */
 export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): number {
   const dist = getRouteSpatialCache(state).halfEdgeDistMeters;
@@ -1359,16 +1360,43 @@ export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): nu
         let e = k;
         while (e + 1 < keys.length && usersOf.get(keys[e + 1]!)!.size === 1) e++;
         const runKeys = new Set(keys.slice(k, e + 1));
-        const from = cells[k]!;
+        const runStart = k;
+        const runEnd = e + 1;
+        k = e + 1;
+        // Other road can leave the run only where road of the link's surface or better branches off
+        // it, so the run is tried whole and then cut at those junctions, longest stretch first: two
+        // roads into one town from the same cell part at a junction inside the run, not at its ends.
+        const atJunction = (q: number): boolean => {
+          for (const nb of net.roadGraph.nodeNeighbors.get(cells[q]!) ?? []) {
+            const ek = roadEdgeKey(cells[q]!, nb);
+            if (!runKeys.has(ek) && SURFACE_RANK[net.surfaceOfEdge.get(ek) ?? 'trail'] >= SURFACE_RANK[tier]) return true;
+          }
+          return false;
+        };
+        const cuts: number[] = [];
+        for (let q = runStart; q <= runEnd; q++) if (q === runStart || q === runEnd || atJunction(q)) cuts.push(q);
+        const stretches: Array<[number, number]> = [];
+        for (let a = 0; a < cuts.length; a++) for (let b = a + 1; b < cuts.length; b++) stretches.push([cuts[a]!, cuts[b]!]);
+        stretches.sort((x, y) => y[1] - y[0] - (x[1] - x[0]) || x[0] - y[0]);
+        for (const [i, j] of stretches) {
+          if (tryStretch(i, j - 1)) {
+            again = true;
+            break;
+          }
+        }
+      }
+      function tryStretch(start: number, e: number): boolean {
+        const runKeys = new Set(keys.slice(start, e + 1));
+        const from = cells[start]!;
         const to = cells[e + 1]!;
         let runKm = 0;
-        for (let q = k; q <= e; q++) runKm += km(cells[q]!, cells[q + 1]!);
+        for (let q = start; q <= e; q++) runKm += km(cells[q]!, cells[q + 1]!);
+        // The link's own limit is judged below on the link as it would be, with the run replaced and
+        // any cells it then visits twice cut out: other road that doubles back along the link (two
+        // roads into one town from the same cell) can be long itself and still shorten the link.
         const altLimit = Math.max(REDUNDANT_DETOUR_RATIO * runKm, smallLoopKm - runKm, 0);
-        const linkLimit = REDUNDANT_DETOUR_RATIO * lineKm - (lineKm - runKm);
-        const limit = Math.min(altLimit, linkLimit) * (1 + 1e-12);
-        const start = k;
-        k = e + 1;
-        if (!(limit > 0) || from === to) continue;
+        const limit = altLimit * (1 + 1e-12);
+        if (!(limit > 0) || from === to) return false;
         const best = new Map<number, number>([[from, 0]]);
         const prev = new Map<number, number>();
         const heap = new MinHeap();
@@ -1391,11 +1419,14 @@ export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): nu
             heap.push(nb, d);
           }
         }
-        if (!reached) continue;
+        if (!reached) return false;
         const alt = [to];
         while (alt[alt.length - 1] !== from) alt.push(prev.get(alt[alt.length - 1]!)!);
         alt.reverse();
         const next = withoutLoops([...cells.slice(0, start), ...alt, ...cells.slice(e + 2)]);
+        let nextKm = 0;
+        for (let q = 0; q < next.length - 1; q++) nextKm += km(next[q]!, next[q + 1]!);
+        if (nextKm > REDUNDANT_DETOUR_RATIO * lineKm * (1 + 1e-12)) return false;
         // Towns the run went through keep road of the link's surface through another link.
         const kept = new Set(next);
         const stranded = cells.slice(start + 1, e + 1).some((town) => {
@@ -1407,11 +1438,11 @@ export function rerouteOntoExistingRoad(state: WorldState, net: LandNetwork): nu
           }
           return true;
         });
-        if (stranded || next[0] !== cells[0] || next[next.length - 1] !== cells[cells.length - 1]) continue;
+        if (stranded || next[0] !== cells[0] || next[next.length - 1] !== cells[cells.length - 1]) return false;
         moveLink(users, link, next);
         settleSurfaces(net, keys, users);
         moved++;
-        again = true;
+        return true;
       }
     }
   }

@@ -1,4 +1,4 @@
-import type { AdministrativeTier, GeoBounds } from '@fantasy-maps/core';
+import type { AdministrativeTier, GeoBounds, InstitutionKind } from '@fantasy-maps/core';
 import type { CityA11yLandmark, CityA11yWard, WorldSummary } from '../../worker/protocol.js';
 import { formatSlugLabel } from '../studioHelpers.js';
 
@@ -51,6 +51,7 @@ export interface LandmarkA11yFeature {
   id: string;
   settlementId: number;
   institutionId: string;
+  landmarkKind: InstitutionKind;
   name: string;
   cityName: string;
   scaleLabel: string;
@@ -136,6 +137,7 @@ function buildCityLandmarks(
         id: `landmark-${settlementId}-${lm.institutionId}`,
         settlementId,
         institutionId: lm.institutionId,
+        landmarkKind: lm.kind,
         name: lm.localizedLabel,
         cityName,
         scaleLabel,

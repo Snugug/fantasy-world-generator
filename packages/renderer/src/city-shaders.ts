@@ -13,17 +13,13 @@ void main() {
 `;
 
 /**
- * How far a station's own tracks (and platforms) are shown, 0..1, from the pixel geometry: they
- * replace the running line through the station once neighbouring tracks (3.4 m apart) lie twice the
- * narrowest track (2 px) apart on screen, fading in from 3/4 of that. Mirrors tiles city-tile.ts
- * STATION_TRACK_SPACING_M, STATION_TRACK_MIN_PX, STATION_TRACKS_APART_PX and
- * STATION_TRACKS_FADE_FROM; the overworld rail between the throat ends fades out by the same amount
- * (default-shaders.ts).
+ * Whether open-line rails and train services are in street-level multi-track geometry (0 or 1,
+ * never faded): matches tiles city-tile.ts STATION_TRACK_SPACING_M and STATION_TRACKS_APART_PX
+ * (z ~11 at 40°N). Station tracks and platforms themselves are always drawn at full opacity.
  */
 export const STATION_TRACKS_SHOWN_GLSL = `
 float stationTracksShown(float pxPerMeter) {
-  float apartPx = 2.0 * 2.0;
-  return smoothstep(0.75 * apartPx, apartPx, 3.4 * pxPerMeter);
+  return step(0.125, 3.4 * pxPerMeter);
 }
 `;
 
@@ -183,16 +179,11 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
 ${CITY_PALETTE_FN_GLSL}
-${STATION_TRACKS_SHOWN_GLSL}
 
 void main() {
   int styleIdx = clamp(int(floor(v_meta.y + 0.5)), 0, 26);
   int role = int(floor(v_meta.z + 0.5));
-  float minZoom = floor(v_meta.w / 10.0 + 0.01);
   float tone = floor(mod(v_meta.w + 0.01, 10.0));
-
-  float lodFade = smoothstep(minZoom - 0.6, minZoom + 0.4, u_zoom);
-  if (lodFade < 0.01) discard;
 
   vec3 ground, blockCol, plaza, flora, roofA, roofB, accent, waterCol;
   getStylePalette(styleIdx, ground, blockCol, plaza, flora, roofA, roofB, accent, waterCol);
@@ -209,9 +200,10 @@ void main() {
     col = blockCol * (0.97 + fidHash * 0.06);
     alpha = 0.38;
   } else if (role == 2) {
-    // Paved plaza flagstone texture
+    // Paved plaza flagstone texture (derivative-antialiased so it resolves cleanly without zoom fade)
+    float pFreq = max(fwidth(v_tilePos.x * 0.18), fwidth(v_tilePos.y * 0.18));
     float pGrid = smoothstep(0.92, 1.0, max(abs(fract(v_tilePos.x * 0.18) - 0.5), abs(fract(v_tilePos.y * 0.18) - 0.5)) * 2.0);
-    col = mix(plaza, plaza * 0.90, pGrid * smoothstep(13.5, 16.5, u_zoom) * 0.45);
+    col = mix(plaza, plaza * 0.90, pGrid * (1.0 - smoothstep(0.20, 0.55, pFreq)) * 0.45);
     alpha = 0.88;
   } else if (role == 3) {
     if (tone >= 1.5 && tone < 2.5) {
@@ -226,8 +218,9 @@ void main() {
     col = mix(flora, accent, 0.14);
     alpha = 0.56;
   } else if (role == 5) {
+    float fFreq = fwidth((v_tilePos.x + v_tilePos.y) * 0.45);
     float furrow = 0.5 + 0.5 * sin((v_tilePos.x + v_tilePos.y) * 0.45);
-    col = mix(flora, ground, 0.34) * (0.92 + furrow * 0.10 * smoothstep(13.0, 16.0, u_zoom));
+    col = mix(flora, ground, 0.34) * (0.92 + furrow * 0.10 * (1.0 - smoothstep(0.35, 0.90, fFreq)));
     alpha = 0.44;
   } else if (role == 6) {
     col = mix(plaza, blockCol, 0.30 + clamp(tone, 0.0, 3.0) * 0.12);
@@ -243,14 +236,13 @@ void main() {
   } else if (role == 8) {
     // Station platform (tone 0 side/island, 1 concourse, 2 loading bank or dock, 3 turntable pit): pale dressed
     // stone, lighter and cooler than any plaza, with a dark coping edge (city-streets lineKind 24).
-    // Shown with the station's own tracks.
-    // Greyer than the white bed of the tracks beside it.
+    // Always drawn at full opacity so fine rail detail scales seamlessly as you approach.
     vec3 stone = tone > 1.5 ? vec3(0.78, 0.74, 0.67) : (tone > 0.5 ? vec3(0.91, 0.89, 0.84) : vec3(0.88, 0.88, 0.86));
     col = mix(stone, plaza, 0.10);
     // Tone 3: an engine turntable's pit (station-layout.ts, rule 14 of core rail-stations.ts): a
     // sunken ring of dark ash and ballast inside its coping, the bridge's track across it.
     if (tone > 2.5) col = vec3(0.42, 0.39, 0.35);
-    alpha = 0.97 * stationTracksShown(u_pxPerMeter);
+    alpha = 0.97;
   } else if (role >= 10 && role <= 17) {
     if (role == 15) {
       // Quay / pier / breakwater: crisp warm cut-stone masonry wharf
@@ -275,7 +267,7 @@ void main() {
   } else if (role == 20) {
     // Drop shadow underneath elevated roofs (tone carries heightClass 1..4)
     col = (u_themeMode > 0.5 && u_themeMode < 1.5) ? vec3(0.19, 0.13, 0.09) : vec3(0.09, 0.09, 0.12);
-    alpha = clamp(0.18 + clamp(tone, 1.0, 4.0) * 0.035, 0.18, 0.32) * smoothstep(11.5, 13.5, u_zoom);
+    alpha = clamp(0.18 + clamp(tone, 1.0, 4.0) * 0.035, 0.18, 0.32);
   } else if (role == 21) {
     float tMix = clamp(tone / 3.0, 0.0, 1.0);
     col = mix(roofA, roofB, tMix) * (0.93 + fidHash * 0.12);
@@ -318,7 +310,7 @@ void main() {
   }
 
   col = harmonizeCityTheme(col, u_themeMode);
-  float finalAlpha = alpha * lodFade * u_layerOpacity;
+  float finalAlpha = alpha * u_layerOpacity;
   if (finalAlpha < 0.01) discard;
   outColor = vec4(col, finalAlpha);
   outAux = vec4(0.0, 0.0, 0.0, 0.0);
@@ -334,7 +326,6 @@ uniform float u_pxPerMeter;
 out vec2 v_uv;
 out vec2 v_lineMetrics;
 out vec4 v_meta;
-${STATION_TRACKS_SHOWN_GLSL}
 void main() {
   v_uv = a_uv;
   // Exact pixel scale per tile unit even when displaying a parent ancestor fallback tile
@@ -347,20 +338,22 @@ void main() {
   if (lineKind == 0 || lineKind == 6) {
     desiredWidthPx = max(physWidthPx, mix(1.9, 4.4, smoothstep(7.2, 13.5, u_zoom)));
   } else if (lineKind == 1) {
-    desiredWidthPx = max(physWidthPx, mix(1.4, 3.0, smoothstep(9.6, 14.0, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(1.0, 2.6, smoothstep(9.6, 14.0, u_zoom)));
   } else if (lineKind == 2) {
-    desiredWidthPx = max(physWidthPx, mix(1.0, 2.0, smoothstep(11.8, 15.0, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(0.7, 1.8, smoothstep(11.0, 15.0, u_zoom)));
   } else if (lineKind == 3) {
     desiredWidthPx = max(physWidthPx, mix(2.4, 5.4, smoothstep(7.2, 13.5, u_zoom)));
   } else if (lineKind == 4) {
-    desiredWidthPx = max(physWidthPx, mix(1.4, 2.8, smoothstep(9.6, 14.0, u_zoom)));
-  } else if (lineKind == 7 || lineKind == 25) {
-    // One station track (25: a freight branch or depot track, tiles FREIGHT_TRACK_LINE_KIND): its
-    // physical width, never narrower than 2 px (STATION_TRACK_MIN_PX)
-    desiredWidthPx = max(physWidthPx, 2.0);
+    desiredWidthPx = max(physWidthPx, mix(1.0, 2.4, smoothstep(9.6, 14.0, u_zoom)));
+  } else if (lineKind == 7) {
+    // One station track: true physical width, crisp 1 px floor so parallel tracks stay distinct as you approach
+    desiredWidthPx = max(physWidthPx, 1.0);
+  } else if (lineKind == 25) {
+    // A freight branch or depot track (tiles FREIGHT_TRACK_LINE_KIND)
+    desiredWidthPx = max(physWidthPx, 1.4);
   } else if (lineKind == 24) {
-    // Platform edge (coping)
-    desiredWidthPx = max(physWidthPx, 1.1);
+    // Platform edge (coping): true physical width with subpixel AA
+    desiredWidthPx = physWidthPx;
   } else if (lineKind >= 10 && lineKind <= 18) {
     desiredWidthPx = max(physWidthPx, mix(1.5, 3.8, smoothstep(7.8, 13.5, u_zoom)));
   } else if (lineKind >= 26 && lineKind <= 33) {
@@ -368,22 +361,19 @@ void main() {
     // narrower than the street it carries is drawn (kinds 0, 1, 2, 4 above); a bridge (its deck,
     // parapets and shadow) wider by the parapets and shadow
     int t = (lineKind - 26) - 4 * ((lineKind - 26) / 4);
-    float streetPx = t == 0 ? mix(1.9, 4.4, smoothstep(7.2, 13.5, u_zoom)) : t == 1 ? mix(1.4, 3.0, smoothstep(9.6, 14.0, u_zoom)) : t == 2 ? mix(1.0, 2.0, smoothstep(11.8, 15.0, u_zoom)) : mix(1.4, 2.8, smoothstep(9.6, 14.0, u_zoom));
+    float streetPx = t == 0 ? mix(1.9, 4.4, smoothstep(7.2, 13.5, u_zoom)) : t == 1 ? mix(1.0, 2.6, smoothstep(9.6, 14.0, u_zoom)) : t == 2 ? mix(0.7, 1.8, smoothstep(11.0, 15.0, u_zoom)) : mix(1.0, 2.4, smoothstep(9.6, 14.0, u_zoom));
     desiredWidthPx = max(physWidthPx, lineKind <= 29 ? streetPx * 1.25 + 3.0 : streetPx);
   } else if (lineKind == 34) {
-    // The rails through a level crossing: a station track's width at least
-    desiredWidthPx = max(physWidthPx, 2.0);
+    // The rails through a level crossing: physical width with crisp 1 px floor
+    desiredWidthPx = max(physWidthPx, 1.0);
   } else if (lineKind == 35) {
     // A railway bridge's deck (tiles RAIL_BRIDGE_DECK_LINE_KIND): wider than the track it carries
-    // (drawn at 2 px at least, kind 25) by a parapet each side
-    desiredWidthPx = max(physWidthPx, 5.0);
+    desiredWidthPx = max(physWidthPx, 3.6);
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
   float geomWidthPx = max(desiredWidthPx, minRasterPx);
   float subpixelAlpha = clamp(desiredWidthPx / max(geomWidthPx, 0.001), 0.0, 1.0);
-  // A station's tracks and platform edges replace the running line through it once its tracks can be told apart
-  if (lineKind == 7 || lineKind == 24) subpixelAlpha *= stationTracksShown(u_pxPerMeter);
 
   v_meta = vec4(a_meta.x, a_meta.y, a_meta.w, subpixelAlpha);
   v_lineMetrics = vec2(a_uv.x * pxPerTileUnit, geomWidthPx * 0.5);
@@ -437,11 +427,11 @@ void main() {
 
   if (lineKind == 0) {
     // Primary arterial boulevard: matches overworld paved highway amber-terracotta deck & dark umber kerbs
-    alpha = smoothstep(7.1, 7.9, u_zoom);
+    alpha = 1.0;
     float core = 1.0 - smoothstep(0.56 - aaY, 0.56 + aaY, absY);
     vec3 kerb = vec3(0.26, 0.13, 0.06);
     vec3 road = vec3(0.85, 0.53, 0.20);
-    float centerDash = (1.0 - smoothstep(0.08, 0.15, absY)) * step(0.45, fract(sPx / 16.0)) * smoothstep(15.2, 16.8, u_zoom);
+    float centerDash = (1.0 - smoothstep(0.08, 0.15, absY)) * step(0.45, fract(sPx / 16.0)) * smoothstep(3.5, 5.0, halfW);
     road = mix(road, kerb, centerDash * 0.22);
     if (passCasing) {
       col = kerb;
@@ -453,7 +443,7 @@ void main() {
     }
   } else if (lineKind == 1) {
     // Secondary street: lighter warm amber-ochre deck in the same overworld road family
-    alpha = smoothstep(9.6, 11.0, u_zoom);
+    alpha = 1.0;
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
     vec3 kerb = vec3(0.36, 0.21, 0.11);
     vec3 road = vec3(0.91, 0.72, 0.44);
@@ -467,7 +457,7 @@ void main() {
     }
   } else if (lineKind == 2) {
     // Alleyway / neighborhood lane
-    alpha = smoothstep(11.8, 13.2, u_zoom) * 0.90;
+    alpha = 0.90;
     float core = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
     vec3 kerb = vec3(0.46, 0.31, 0.19);
     vec3 road = vec3(0.90, 0.79, 0.59);
@@ -481,16 +471,16 @@ void main() {
     }
   } else if (lineKind == 3) {
     // River/canal bridge: overworld-matched roadway deck framed by bold dark parapets
-    alpha = smoothstep(7.1, 7.9, u_zoom);
+    alpha = 1.0;
     float deck = 1.0 - smoothstep(0.56 - aaY, 0.56 + aaY, absY);
     vec3 parapet = vec3(0.20, 0.11, 0.06);
     vec3 deckCol = vec3(0.86, 0.56, 0.23);
-    float joint = (1.0 - smoothstep(0.8, 1.6, abs(mod(sPx, 14.0) - 7.0))) * smoothstep(13.5, 16.0, u_zoom);
+    float joint = (1.0 - smoothstep(0.8, 1.6, abs(mod(sPx, 14.0) - 7.0))) * smoothstep(3.0, 4.5, halfW);
     deckCol = mix(deckCol, parapet, joint * 0.18);
     col = mix(parapet, deckCol, deck);
   } else if (lineKind == 4) {
     // Sylvan canopy walk / living root bridge
-    alpha = smoothstep(9.6, 11.2, u_zoom) * 0.95;
+    alpha = 0.95;
     float core = 1.0 - smoothstep(0.64 - aaY, 0.64 + aaY, absY);
     if (passCasing) {
       col = roofB * 0.55;
@@ -502,7 +492,7 @@ void main() {
     }
   } else if (lineKind == 5) {
     // Dashed subterranean corridor / kiva gallery / mainspring conduit
-    alpha = smoothstep(11.0, 12.6, u_zoom) * 0.88;
+    alpha = 0.88;
     float period = max(10.0, halfW * 3.2);
     float phase = fract(sPx / period);
     if (phase > 0.56) discard;
@@ -510,7 +500,7 @@ void main() {
     col = mix(vec3(0.18, 0.14, 0.12), accent, core);
   } else if (lineKind == 6) {
     // Raised causeway (sacbe / amphibious boulevard) harmonized with overworld roads
-    alpha = smoothstep(7.1, 7.9, u_zoom);
+    alpha = 1.0;
     float core = 1.0 - smoothstep(0.58 - aaY, 0.58 + aaY, absY);
     vec3 kerb = vec3(0.26, 0.13, 0.06);
     vec3 deck = vec3(0.87, 0.58, 0.26);
@@ -523,14 +513,13 @@ void main() {
       col = mix(kerb, deck, core);
     }
   } else if (lineKind == 7 || lineKind == 25) {
-    // One station track in the overworld rail's language (default-shaders.ts isRail, the rails
-    // layer's u_strokeColor / u_accentColor in every theme): a light bed, two dark rails at gauge
-    // (about half the sleeper length apart) and dark sleepers across it. Narrow, the rails merge
-    // into one dark core between light edges, still read as track beside the running line.
+    // One station track in the overworld rail's language (default-shaders.ts isRail): a light bed,
+    // two dark rails at gauge (about half the sleeper length apart) and dark sleepers across it.
+    // Always drawn at full opacity; resolves smoothly from a crisp dark rail core to twin rails as pixel width grows.
     vec3 railDark = vec3(0.07, 0.09, 0.12);
     vec3 railLight = vec3(0.98, 0.99, 1.0);
     float pxHalfW = v_lineMetrics.y;
-    float detail = smoothstep(1.4, 2.2, pxHalfW);
+    float detail = smoothstep(1.1, 1.8, pxHalfW);
     float aaR = clamp(0.6 / max(pxHalfW, 0.5), 0.02, 0.4);
     // Each rail at least 1.2 px thick so it reads on a light ground
     float railHalf = max(0.13, 0.6 / max(pxHalfW, 0.5));
@@ -541,7 +530,7 @@ void main() {
     float tieHalf = min(1.1, tiePeriod * 0.2);
     float tieDist = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
     float tie = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
-    float dark = clamp(max(rails, tie * mix(0.55, 1.0, detail)), 0.0, 1.0);
+    float dark = clamp(max(rails, tie), 0.0, 1.0);
     outColor = vec4(mix(railLight, railDark, dark), 0.98 * mask * v_meta.w * u_layerOpacity);
     if (outColor.a < 0.01) discard;
     outAux = vec4(0.0, 0.0, 0.0, 0.0);
@@ -551,14 +540,13 @@ void main() {
     col = mix(vec3(0.33, 0.31, 0.29), plaza, 0.15);
     alpha = 0.92;
   } else if (lineKind >= 26 && lineKind <= 33) {
-    // A street over a railway, drawn above the rail layers. The carried street's surface and kerbs
-    // (kinds 0, 1, 2, 4) and its fade-in; a bridge (26..29) adds a pale stone deck edge, dark
-    // parapets and, beyond them on one side, the shadow it casts on the tracks below, so it reads raised.
+    // A street over a railway, drawn above the rail layers. Matches the carried street's surface and kerbs
+    // at full opacity; a bridge (26..29) adds a pale stone deck edge, dark parapets and a shadow on the tracks below.
     int t = (lineKind - 26) - 4 * ((lineKind - 26) / 4);
     bool bridge = lineKind <= 29;
     vec3 kerb = t == 0 ? vec3(0.26, 0.13, 0.06) : t == 1 ? vec3(0.36, 0.21, 0.11) : t == 2 ? vec3(0.46, 0.31, 0.19) : roofB * 0.55;
     vec3 road = t == 0 ? vec3(0.85, 0.53, 0.20) : t == 1 ? vec3(0.91, 0.72, 0.44) : t == 2 ? vec3(0.90, 0.79, 0.59) : roofA;
-    alpha = t == 0 ? smoothstep(7.1, 7.9, u_zoom) : t == 1 ? smoothstep(9.6, 11.0, u_zoom) : t == 2 ? smoothstep(11.8, 13.2, u_zoom) * 0.95 : smoothstep(9.6, 11.2, u_zoom) * 0.95;
+    alpha = t == 2 ? 0.90 : t == 3 ? 0.95 : 1.0;
     if (bridge) {
       // uv.y in [-1, 1] over deck and shadow: the deck to 0.8 (1 / RAIL_BRIDGE_SHADOW_SCALE), its
       // dark parapets from 0.52 with a pale stone coping inside them, the shadow beyond on the +y
@@ -606,12 +594,12 @@ void main() {
     alpha = 1.0;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
-    alpha = smoothstep(9.2, 10.8, u_zoom) * 0.94;
+    alpha = 0.94;
     float core = 1.0 - smoothstep(0.70 - aaY, 0.70 + aaY, absY);
     col = mix(plaza * 0.62, waterCol, core);
   } else if (lineKind >= 10 && lineKind <= 18) {
     // Fortification walls (10..18)
-    alpha = smoothstep(7.8, 9.0, u_zoom);
+    alpha = 1.0;
     float core = 1.0 - smoothstep(0.68 - aaY, 0.68 + aaY, absY);
     vec3 edgeInk = vec3(0.16, 0.14, 0.12);
     vec3 coreCol = vec3(0.56, 0.52, 0.47);
@@ -638,19 +626,19 @@ void main() {
     col = mix(edgeInk, coreCol, core);
   } else if (lineKind == 20) {
     // Crisp building outline
-    alpha = smoothstep(12.2, 13.5, u_zoom) * 0.78;
+    alpha = 0.78;
     col = (u_themeMode > 0.5 && u_themeMode < 1.5) ? vec3(0.20, 0.14, 0.09) : vec3(0.16, 0.16, 0.20);
   } else if (lineKind == 21) {
     // Crisp landmark outline
-    alpha = smoothstep(11.0, 12.2, u_zoom) * 0.86;
+    alpha = 0.86;
     col = (u_themeMode > 0.5 && u_themeMode < 1.5) ? vec3(0.18, 0.12, 0.08) : vec3(0.13, 0.13, 0.17);
   } else if (lineKind == 22) {
     // Courtyard rim stroke
-    alpha = smoothstep(13.0, 14.2, u_zoom) * 0.65;
+    alpha = 0.65;
     col = (u_themeMode > 0.5 && u_themeMode < 1.5) ? vec3(0.26, 0.19, 0.13) : vec3(0.24, 0.23, 0.25);
   } else {
     // 23: Subterranean outline (dashed)
-    alpha = smoothstep(12.5, 13.8, u_zoom) * 0.82;
+    alpha = 0.82;
     if (fract(sPx / 8.0) > 0.55) discard;
     col = mix(accent, vec3(0.22, 0.18, 0.15), 0.45);
   }
@@ -734,7 +722,7 @@ export function createCityStructureLayers(themeMode: 0 | 1 | 2 | 3): StyleLayerS
       id: 'city-details',
       source: 'city-details',
       primitive: 'line',
-      minZoom: 11,
+      minZoom: 7,
       visible: true,
       opacity: 1.0,
       uniforms: { u_themeMode: themeMode },

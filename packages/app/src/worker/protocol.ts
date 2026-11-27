@@ -4,6 +4,7 @@ import type {
   GeoBounds,
   InstitutionKind,
   InstitutionScale,
+  Language,
   Polity,
   Religion,
   Settlement,
@@ -81,6 +82,8 @@ export type WorkerRequest =
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
   /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Languages GeoJSON overlay (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableLanguagesOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the Volcanoes symbol overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableVolcanoesOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the Seismic Zones + Fault Lines overlays (0 ms when unused) and patches cached tiles. */
@@ -117,6 +120,9 @@ export interface WorldSummary {
   polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
   religions: Religion[];
+  languages: Language[];
+  /** Lookup of namebase id -> human-readable sound preset label (e.g. "Germanic"). */
+  namebaseNames: Record<string, string>;
   hasTectonics: boolean;
   volcanoes: Volcano[];
   settlements: Settlement[];
@@ -150,7 +156,7 @@ export type WorkerResponse =
       type: 'tilePolygonPatch';
       epoch: number;
       coord: TileCoord;
-      source: 'religions' | 'seismic-zones';
+      source: 'religions' | 'languages' | 'seismic-zones';
       buffer: PolygonGpuBuffers;
     }
   | {

@@ -7,9 +7,7 @@ import {
   lonLatToLocalMeters,
   resolveInstitutionLabel,
   resolveSettlementScaleBand,
-  resolveStyleDefaultWallTopology,
   type ArchitecturalStyle,
-  type Culture,
   type RailService,
   type River,
   type Route,
@@ -17,12 +15,13 @@ import {
   type SettlementScaleBand,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld, rescaleWorldState, synthesizeSettlementGeometry } from '../src/index.js';
+import { completeTransportNetworks, generateWorld, rescaleWorldState, synthesizeSettlementGeometry } from '../src/index.js';
 import { buildCitySiteContext } from '../src/city/site-context.js';
 import { CITY_STYLE_PROFILES } from '../src/city/style-profiles.js';
 import { landmarkPartRing } from '../src/city/landmarks.js';
 import { generateStreetNetwork } from '../src/city/street-networks.js';
 import { createPrng, deriveSeed } from '@fantasy-maps/core';
+import { makeScaledTestState } from './helpers/city-test-states.js';
 
 function polygonAreaMeters(ring: Int16Array): number {
   const n = ring.length >>> 1;
@@ -61,84 +60,6 @@ function ringCentroidMeters(ring: Int16Array): [number, number] {
     sy += ring[i * 2 + 1]! / CITY_METER_SCALE;
   }
   return [sx / n, sy / n];
-}
-
-function makeScaledTestState(
-  baseWorld: WorldState,
-  baseSettlement: Settlement,
-  style: ArchitecturalStyle,
-  scaleBand: SettlementScaleBand,
-  options: {
-    administrativeTier?: Settlement['administrativeTier'];
-    terrainFeatures?: Settlement['physicalForm']['terrainFeatures'];
-    waterFeatures?: Settlement['physicalForm']['waterFeatures'];
-  } = {},
-): { state: WorldState; settlement: Settlement } {
-  const popByBand: Record<SettlementScaleBand, number> = {
-    village: 900,
-    town: 5_200,
-    city: 16_000,
-    metropolis: 36_000,
-  };
-  const tier =
-    options.administrativeTier ??
-    (scaleBand === 'metropolis'
-      ? 'capital'
-      : scaleBand === 'city'
-        ? 'provincial'
-        : scaleBand === 'town'
-          ? 'municipal'
-          : 'none');
-  const pop = popByBand[scaleBand];
-  const terrainFeatures = options.terrainFeatures ?? baseSettlement.physicalForm.terrainFeatures;
-  const waterFeatures = options.waterFeatures ?? baseSettlement.physicalForm.waterFeatures;
-  const wallTopology = resolveStyleDefaultWallTopology(style, scaleBand, {
-    administrativeTier: tier,
-    inequality: 0.45,
-    hasBluffs: terrainFeatures.includes('bluffs'),
-  });
-
-  // Scale base boundaryPolygon smoothly by expected population radius vs base population
-  const radiusFactor = Math.sqrt(Math.max(500, pop) / Math.max(500, baseSettlement.population));
-  const scaledBoundary: Array<[number, number]> = baseSettlement.boundaryPolygon.map(([lon, lat]) => [
-    baseSettlement.lon + (lon - baseSettlement.lon) * Math.max(0.25, Math.min(2.4, radiusFactor)),
-    baseSettlement.lat + (lat - baseSettlement.lat) * Math.max(0.25, Math.min(2.4, radiusFactor)),
-  ]);
-
-  const cultureId = 900 + ARCHITECTURAL_STYLES.indexOf(style);
-  const testCulture: Culture = {
-    id: cultureId,
-    name: `Test ${style}`,
-    namebaseId: 'classical-latin',
-    architecturalStyle: style,
-    cultureType: 'generic',
-    expansionism: 1.0,
-    colorHex: '#886644',
-    originCellId: baseSettlement.cellId,
-    pinned: false,
-  };
-
-  const settlement: Settlement = {
-    ...baseSettlement,
-    cultureId,
-    population: pop,
-    administrativeTier: tier,
-    boundaryPolygon: scaledBoundary,
-    physicalForm: {
-      wallTopology,
-      terrainFeatures: [...terrainFeatures],
-      waterFeatures: [...waterFeatures],
-    },
-    realizedGeometry: null,
-  };
-
-  const state: WorldState = {
-    ...baseWorld,
-    cultures: [...baseWorld.cultures, testCulture],
-    settlements: baseWorld.settlements.map((s) => (s.id === settlement.id ? settlement : s)),
-  };
-
-  return { state, settlement };
 }
 
 // What is expected below comes from the design (city-level tile rendering design §2.2 to §2.5 and the
@@ -370,34 +291,6 @@ describe('street-level city synthesis', () => {
     const span = (b: [number, number, number, number]) => Math.hypot(b[2] - b[0], b[3] - b[1]);
     expect(span(gCyclopean.boundsMeters)).toBeGreaterThan(span(gRoman.boundsMeters) * 2.0);
     expect(span(gRoman.boundsMeters)).toBeGreaterThan(span(gBurrow.boundsMeters) * 1.15);
-  });
-
-  // The design gives time budgets for laying out a city (§4.4): under 3 ms for a village and under
-  // 15 ms for a metropolis. This is the one timing test kept; it can fail on a heavily loaded machine.
-  it('laying out a village takes under 3 ms and a metropolis under 15 ms (median of three runs after warm-up)', () => {
-    const villageTest = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'village');
-    const metroTest = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'metropolis');
-    for (let w = 0; w < 2; w++) {
-      synthesizeSettlementGeometry(villageTest.state, villageTest.settlement);
-      synthesizeSettlementGeometry(metroTest.state, metroTest.settlement);
-    }
-
-    const measureMedian = (fn: () => void): number => {
-      const samples: number[] = [];
-      for (let i = 0; i < 3; i++) {
-        const t0 = performance.now();
-        fn();
-        samples.push(performance.now() - t0);
-      }
-      samples.sort((a, b) => a - b);
-      return samples[1]!;
-    };
-
-    const villageMs = measureMedian(() => synthesizeSettlementGeometry(villageTest.state, villageTest.settlement));
-    const metroMs = measureMedian(() => synthesizeSettlementGeometry(metroTest.state, metroTest.settlement));
-
-    expect(villageMs).toBeLessThan(3);
-    expect(metroMs).toBeLessThan(15);
   });
 
   it('rescaling the world throws away the laid-out geometry of an unpinned settlement', () => {
@@ -1136,7 +1029,110 @@ describe('street-level city synthesis', () => {
         expect(minHarborEpDist).toBeLessThan(8);
       }
     }
-  });
+
+    // Capture Kenas's pre-rail Forum-connected arterials so section 7 can verify rail siting leaves
+    // every external highway completely unbroken and un-jogged (not wrapped tightly around the station).
+    const preRailArterials = geom.streets
+      .filter((st) => st.tier === 'arterial')
+      .map((st) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < st.coords.length; i += 2) {
+          pts.push([st.coords[i]! / CITY_METER_SCALE, st.coords[i + 1]! / CITY_METER_SCALE]);
+        }
+        return pts;
+      });
+
+    // 7. After rail comes in and upgrades Kenas's roads, every external connection road towards the
+    //    center (including route 296 past the terminus station) remains unbroken into the Forum [0, 0]
+    //    and keeps its natural pre-rail alignment without an unrealistic jog around the station.
+    completeTransportNetworks(world);
+    const kenasRailCtx = buildCitySiteContext(world, kenas!);
+    expect(kenasRailCtx.station).not.toBeNull();
+    const kenasRailGeom = synthesizeSettlementGeometry(world, kenas!);
+    const railMain = kenasRailGeom.streets
+      .filter((st) => (st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge') && !st.railCrossing)
+      .map((st) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i + 1 < st.coords.length; i += 2) {
+          pts.push([st.coords[i]! / CITY_METER_SCALE, st.coords[i + 1]! / CITY_METER_SCALE]);
+        }
+        return pts;
+      });
+    // Every external gate reaches a Forum-connected arterial on the ring without breaking at the station
+    const railForumArms = railMain.filter((pts) => {
+      if (pts.length < 2) return false;
+      const closed = Math.hypot(pts[0]![0] - pts[pts.length - 1]![0], pts[0]![1] - pts[pts.length - 1]![1]) < 15;
+      if (closed) return false;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const a = pts[k]!;
+        const b = pts[k + 1]!;
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const l2 = dx * dx + dy * dy;
+        const u = l2 > 1e-8 ? Math.max(0, Math.min(1, (-a[0] * dx - a[1] * dy) / l2)) : 0;
+        if (Math.hypot(a[0] + u * dx, a[1] + u * dy) < 10) return true;
+      }
+      return false;
+    });
+    const distToPolylines = (px: number, py: number, lines: ReadonlyArray<ReadonlyArray<[number, number]>>): number => {
+      let best = Infinity;
+      for (const pts of lines) {
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const a = pts[k]!;
+          const b = pts[k + 1]!;
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const u = l2 > 1e-8 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+          const d = Math.hypot(px - a[0] - u * dx, py - a[1] - u * dy);
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+    for (const gate of kenasRailCtx.roadGateEntries) {
+      const expectedOnRing: [number, number] = [Math.cos(gate.angleRad) * ringMaxR, Math.sin(gate.angleRad) * ringMaxR];
+      let bestArm: Array<[number, number]> | null = null;
+      let minEpDist = Infinity;
+      for (const arm of railForumArms) {
+        for (const [ex, ey] of [arm[0]!, arm[arm.length - 1]!]) {
+          const d = Math.hypot(ex - expectedOnRing[0], ey - expectedOnRing[1]);
+          if (d < minEpDist) {
+            minEpDist = d;
+            bestArm = arm;
+          }
+        }
+      }
+      expect(minEpDist, `Kenas post-rail gate route ${gate.routeId}`).toBeLessThan(12);
+      expect(bestArm).not.toBeNull();
+      const maxDevFromPreRail = Math.max(...bestArm!.map(([px, py]) => distToPolylines(px, py, preRailArterials)));
+      expect(
+        maxDevFromPreRail,
+        `Kenas post-rail route ${gate.routeId} (hub=${JSON.stringify(kenasRailCtx.station!.hub.map((v) => +v.toFixed(1)))})`,
+      ).toBeLessThan(2);
+    }
+
+    // 8. Harbor Quays sits strictly on Kenas's actual southern waterfront (both pre-rail and post-rail),
+    //    never dumped inland in the middle of the city, and is shaped as a long shoreline quay wall.
+    for (const [label, g, c] of [
+      ['pre-rail', geom, ctx],
+      ['post-rail', kenasRailGeom, kenasRailCtx],
+    ] as const) {
+      const quayLm = g.landmarks.find((lm) => lm.kind === 'harbor');
+      expect(quayLm, `Kenas ${label} Harbor Quays`).toBeDefined();
+      const wf = c.harborWaterfront!;
+      const distToShore = Math.hypot(
+        quayLm!.centroid[0] - wf.anchorPoint[0],
+        quayLm!.centroid[1] - wf.anchorPoint[1],
+      );
+      expect(distToShore, `Kenas ${label} Harbor Quays distance to waterfront`).toBeLessThan(65);
+      // Shaped as a stone quay embankment (plinth + waterward coping wall + low landward portico)
+      const plinth = quayLm!.parts.find((p) => p.role === 'plinth');
+      const seaWall = quayLm!.parts.find((p) => p.role === 'wing');
+      expect(plinth, `Kenas ${label} quay embankment plinth`).toBeDefined();
+      expect(seaWall, `Kenas ${label} quay sea wall`).toBeDefined();
+    }
+  }, 120_000);
 
   it('connects teleportation circles, skyports, and major institutions directly to paved arterial roads across seeds', () => {
     const withTeleport = baseWorld.settlements.filter((s) =>

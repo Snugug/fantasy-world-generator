@@ -27,6 +27,8 @@ export interface TilePipelineInitOptions {
   terrainSnapshot?: TerrainCacheSnapshot;
   /** Optional lazy Religions GeoJSON collection; omit on cold load for 0 ms overhead. */
   religionsSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Languages GeoJSON collection; omit on cold load for 0 ms overhead. */
+  languagesSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Volcanoes GeoJSON collection; omit on cold load for 0 ms overhead. */
   volcanoesSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Seismic Zones polygon GeoJSON collection; omit on cold load for 0 ms overhead. */
@@ -69,6 +71,7 @@ export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
   private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
   private religionsVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private languagesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private volcanoesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private faultLinesVtIndex: ReturnType<typeof geojsonvt> | null = null;
@@ -111,6 +114,9 @@ export class TilePipeline {
 
     if (options?.religionsSource) {
       this.setReligionsSource(options.religionsSource);
+    }
+    if (options?.languagesSource) {
+      this.setLanguagesSource(options.languagesSource);
     }
     if (options?.volcanoesSource) {
       this.setVolcanoesSource(options.volcanoesSource);
@@ -157,6 +163,33 @@ export class TilePipeline {
   /** Compiles ONLY the lazy `religions` polygon buffer for `coord` (used to patch cached tiles). */
   compileReligionsTile(coord: TileCoord): { buffer: PolygonGpuBuffers; transferables: ArrayBuffer[] } {
     const vtTile = this.religionsVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const buffer = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const transferables: ArrayBuffer[] = [];
+    if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
+    if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
+    return { buffer, transferables };
+  }
+
+  /** Installs or clears the lazy Languages overlay vector-tile index on demand. */
+  setLanguagesSource(collection: GeoJSON.FeatureCollection | null): void {
+    if (!collection || collection.features.length === 0) {
+      this.languagesVtIndex = null;
+      return;
+    }
+    this.languagesVtIndex = geojsonvt(collection, {
+      maxZoom: 20,
+      indexMaxZoom: 7,
+      indexMaxPoints: 200_000,
+      tolerance: 0.25,
+      extent: 4096,
+      buffer: 128,
+      lineMetrics: false,
+    });
+  }
+
+  /** Compiles ONLY the lazy `languages` polygon buffer for `coord` (used to patch cached tiles). */
+  compileLanguagesTile(coord: TileCoord): { buffer: PolygonGpuBuffers; transferables: ArrayBuffer[] } {
+    const vtTile = this.languagesVtIndex?.getTile(coord.z, coord.x, coord.y);
     const buffer = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
     const transferables: ArrayBuffer[] = [];
     if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
@@ -245,7 +278,6 @@ export class TilePipeline {
     push(faults);
     return { zones, faults, transferables };
   }
-
   getTile(coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
     const terrainField = buildTerrainFieldTile(this.state, coord);
     const polygons: Record<string, PolygonGpuBuffers> = {};
@@ -278,6 +310,13 @@ export class TilePipeline {
       const vtTile = this.religionsVtIndex.getTile(coord.z, coord.x, coord.y);
       const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
       polygons['religions'] = buf;
+      pushBuf(buf);
+    }
+
+    if (this.languagesVtIndex) {
+      const vtTile = this.languagesVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      polygons['languages'] = buf;
       pushBuf(buf);
     }
 

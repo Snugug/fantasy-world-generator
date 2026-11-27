@@ -1,4 +1,4 @@
-import type { Route, WorldState } from '@fantasy-maps/core';
+import { DEFAULT_TRAVEL_SPEEDS_KMH, type Route, type WorldState } from '@fantasy-maps/core';
 import { haversineMeters, lonLatToMercatorNormalized } from './det-geo.js';
 import { detCos } from './det-math.js';
 import { MinHeap } from './min-heap.js';
@@ -154,7 +154,10 @@ export function drawnStopShortEnds(state: WorldState, rail: ReadonlyArray<Route>
     if (list.length !== 1) continue;
     const me = byId.get(id)!;
     const t = tangentAt(list[0]!, id);
-    const ahead: [number, number] = [-t[0], -t[1]];
+    // Carried on past the end, north up: the tangent is in Mercator (y grows southward) and `v` below
+    // is east/north km, so y changes sign (Zelia's line, heading north-north-west, read as heading
+    // south-south-west at Yarrosamelv).
+    const ahead: [number, number] = [-t[0], t[1]];
     const best = new Map<number, number>([[id, 0]]);
     const heap = new MinHeap();
     heap.push(id, 0);
@@ -348,4 +351,79 @@ export function drawnCapitalsApart(state: WorldState, rail: ReadonlyArray<Route>
     if (find(a.id) !== find(b.id)) out.add(`apart:${a.id}~${b.id}`);
   }
   return out;
+}
+
+/**
+ * Rail stretches (as `a:b` station ids, a < b) on the fastest journey of none of `pairs` made faster
+ * than by road and water alone, over `routes` (land, water and rail) at the default speeds (owner
+ * ruling 2026-11-19: rail is judged by travel time with the roads and the water).
+ */
+export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<Route>, pairs: ReadonlyArray<{ a: number; b: number }>): Set<string> {
+  const R = state.meta.planetRadiusMeters;
+  const speed = (r: Route): number | null => {
+    const mode = r.medium === 'land' ? r.surface : r.medium === 'sea' || r.medium === 'river' || r.medium === 'rail' ? r.medium : null;
+    return mode && mode in DEFAULT_TRAVEL_SPEEDS_KMH ? DEFAULT_TRAVEL_SPEEDS_KMH[mode as keyof typeof DEFAULT_TRAVEL_SPEEDS_KMH] : null;
+  };
+  const hoursOf = new Map<Route, number>();
+  const usable: Route[] = [];
+  for (const r of routes) {
+    const v = speed(r);
+    if (v === null || r.fromSettlementId === r.toSettlementId) continue;
+    let m = 0;
+    for (let i = 0; i + 3 < r.coordinates.length; i += 2) m += haversineMeters(r.coordinates[i]!, r.coordinates[i + 1]!, r.coordinates[i + 2]!, r.coordinates[i + 3]!, R);
+    hoursOf.set(r, m / 1000 / v);
+    usable.push(r);
+  }
+  const adjOf = (list: ReadonlyArray<Route>): Map<number, Array<[number, Route]>> => {
+    const adj = new Map<number, Array<[number, Route]>>();
+    for (const r of list) {
+      (adj.get(r.fromSettlementId) ?? adj.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, r]);
+      (adj.get(r.toSettlementId) ?? adj.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, r]);
+    }
+    return adj;
+  };
+  const all = adjOf(usable);
+  const noRail = adjOf(usable.filter((r) => r.medium !== 'rail'));
+  const fastest = (adj: Map<number, Array<[number, Route]>>, from: number): { hours: Map<number, number>; via: Map<number, Route> } => {
+    const hours = new Map<number, number>([[from, 0]]);
+    const via = new Map<number, Route>();
+    const heap = new MinHeap();
+    heap.push(from, 0);
+    const done = new Set<number>();
+    for (let top = heap.pop(); top; top = heap.pop()) {
+      const u = top.id;
+      if (done.has(u)) continue;
+      done.add(u);
+      const h = hours.get(u)!;
+      for (const [v, r] of adj.get(u) ?? []) {
+        const nh = h + hoursOf.get(r)!;
+        if (nh < (hours.get(v) ?? Infinity) - 1e-9) {
+          hours.set(v, nh);
+          via.set(v, r);
+          heap.push(v, nh);
+        }
+      }
+    }
+    return { hours, via };
+  };
+  const used = new Set<Route>();
+  const bySource = new Map<number, number[]>();
+  for (const p of pairs) (bySource.get(p.a) ?? bySource.set(p.a, []).get(p.a)!).push(p.b);
+  for (const [a, targets] of [...bySource].sort((x, y) => x[0] - y[0])) {
+    const withRail = fastest(all, a);
+    const without = fastest(noRail, a);
+    for (const b of targets) {
+      const h = withRail.hours.get(b);
+      if (h === undefined || !(h < (without.hours.get(b) ?? Infinity) - 1e-9)) continue;
+      let at = b;
+      for (let guard = 0; at !== a && guard < 10_000; guard++) {
+        const r = withRail.via.get(at)!;
+        if (r.medium === 'rail') used.add(r);
+        at = r.fromSettlementId === at ? r.toSettlementId : r.fromSettlementId;
+      }
+    }
+  }
+  const idle = new Set<string>();
+  for (const r of usable) if (r.medium === 'rail' && !used.has(r)) idle.add(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
+  return idle;
 }

@@ -1,10 +1,17 @@
-import { RELIGION_PALETTE_RGB } from '@fantasy-maps/core';
+import { LANGUAGE_PALETTE_RGB, RELIGION_PALETTE_RGB } from '@fantasy-maps/core';
 import { STATION_TRACKS_SHOWN_GLSL } from './city-shaders.js';
 import type { PrimitiveKind } from './style-spec.js';
 
 const RELIGION_COLOR_GLSL = RELIGION_PALETTE_RGB.map(
   ([r, g, b], idx) =>
     idx < RELIGION_PALETTE_RGB.length - 1
+      ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
+      : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
+).join('\n');
+
+const LANGUAGE_COLOR_GLSL = LANGUAGE_PALETTE_RGB.map(
+  ([r, g, b], idx) =>
+    idx < LANGUAGE_PALETTE_RGB.length - 1
       ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
       : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
 ).join('\n');
@@ -233,6 +240,7 @@ uniform float u_useCategoryPalette;
 uniform float u_useBiomePalette;
 uniform float u_useReligionPalette;
 uniform float u_useSeismicPalette;
+uniform float u_useLanguagePalette;
 uniform float u_writeLandAux;
 uniform float u_clearLandAux;
 flat in vec4 v_meta;
@@ -249,6 +257,15 @@ vec3 seismicColor(float rawIdx) {
 vec3 religionColor(float rawIdx) {
   int idx = int(mod(max(0.0, floor(rawIdx + 0.5) - 1.0), 16.0));
 ${RELIGION_COLOR_GLSL}
+}
+
+vec3 languageColor(float rawIdx) {
+  int idx = int(mod(max(0.0, floor(rawIdx + 0.5) - 1.0), 16.0));
+${LANGUAGE_COLOR_GLSL}
+}
+
+vec3 shareOverlayColor(float rawIdx, bool useLanguage) {
+  return useLanguage ? languageColor(rawIdx) : religionColor(rawIdx);
 }
 
 vec3 polityColor(float rawIdx) {
@@ -288,7 +305,8 @@ vec3 biomeColor(float rawIdx) {
 
 void main() {
   vec3 rgb;
-  if (u_useReligionPalette > 0.5) {
+  if (u_useReligionPalette > 0.5 || u_useLanguagePalette > 0.5) {
+    bool useLanguage = u_useLanguagePalette > 0.5;
     uint m0 = uint(round(max(0.0, v_meta.y)));
     uint m1 = uint(round(max(0.0, v_meta.z)));
     uint m2 = uint(round(max(0.0, v_meta.w)));
@@ -318,18 +336,18 @@ void main() {
     if (count == 0) {
       rgb = u_fillColor.rgb;
     } else if (count == 1) {
-      rgb = religionColor(float(activeIdx[0] + 1));
+      rgb = shareOverlayColor(float(activeIdx[0] + 1), useLanguage);
     } else {
       float period = (6.0 + 3.5 * float(count)) * max(u_pixelRatio, 1.0);
       float band = fract((gl_FragCoord.x + gl_FragCoord.y) / period);
       float aa = 1.15 / period;
 
       // Start from the final band's color so the wrap at band = 0/1 transitions seamlessly into band 0
-      vec3 col = religionColor(float(activeIdx[count - 1] + 1));
+      vec3 col = shareOverlayColor(float(activeIdx[count - 1] + 1), useLanguage);
       float acc = 0.0;
       for (int k = 0; k < 16; k++) {
         if (k >= count) break;
-        vec3 cK = religionColor(float(activeIdx[k] + 1));
+        vec3 cK = shareOverlayColor(float(activeIdx[k] + 1), useLanguage);
         float edge = k == 0 ? smoothstep(0.0, aa, band) : smoothstep(acc - aa, acc + aa, band);
         col = mix(col, cK, edge);
         acc += activeW[k] / totalW;
@@ -456,19 +474,16 @@ void main() {
     if (svcThrough > 0.5) visibility *= 1.0 - stripe;
     if (svcCopy > 1.5) visibility *= stripe;
   } else if (isRail) {
-    desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.26, clamp(u_zoom - 4.5, -1.0, 5.5));
+    desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.18, clamp(u_zoom - 4.5, -1.0, 3.5));
     if (u_pxPerMeter > 0.0) {
-      float physRailPx = clamp(6.5 * u_pxPerMeter, 3.8, 44.0);
-      desiredWidthPx = mix(desiredWidthPx, physRailPx, smoothstep(11.5, 14.5, u_zoom));
-      // From the zoom a station's tracks are shown, the open line is its two running tracks at their
-      // true width (fragment shader), so the tracks run on into the station's at the throat ends.
+      float physDoublePx = max(2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M) * u_pxPerMeter, 2.4);
+      desiredWidthPx = mix(desiredWidthPx, physDoublePx, smoothstep(9.0, 11.2, u_zoom));
       float twoTracks = stationTracksShown(u_pxPerMeter);
-      desiredWidthPx = mix(desiredWidthPx, 2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M) * u_pxPerMeter, twoTracks);
+      desiredWidthPx = mix(desiredWidthPx, physDoublePx, twoTracks);
     }
     // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
     if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
-    // The running line between a station's throat ends (tiles city-tile.ts STATION_THROUGH_SCALAR_B)
-    // gives way to the station's own tracks as they fade in (city-shaders.ts lineKind 7)
+    // The running line between a station's throat ends gives way cleanly to the station's own tracks
     if (a_meta.w < -0.5) visibility = 1.0 - stationTracksShown(u_pxPerMeter);
   } else if (isAirship) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
@@ -679,15 +694,14 @@ void main() {
     float darkFactor = clamp(max(twinRail * spineMask, crosstie), 0.0, 1.0);
     stroke.rgb = mix(railLight, railDark, darkFactor);
     aa = railMask;
-    // From the zoom a station's tracks are shown (v_tunnel.y, vertex shader) the line is its two
-    // running tracks, drawn as a station track is (city-shaders.ts lineKind 7): each a light bed,
-    // two dark rails at gauge and dark sleepers, OPEN_TRACK_CENTRE_M either side of the centre line.
+    // From city approach zoom (v_tunnel.y = 1.0) the line is its two running tracks at true physical
+    // spacing, resolving seamlessly from a tight double-track line to individual rails & sleepers as you zoom in.
     float twoTracks = v_tunnel.y;
-    if (twoTracks > 0.001) {
+    if (twoTracks > 0.5) {
       float halfM = OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M;
       float t = abs(absY * halfM - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
       float trHalfPx = v_lineMetrics.y * (OPEN_TRACK_HALF_M / halfM);
-      float detail = smoothstep(1.4, 2.2, trHalfPx);
+      float detail = smoothstep(1.1, 1.8, trHalfPx);
       float aaR = clamp(0.6 / max(trHalfPx, 0.5), 0.02, 0.4);
       float railHalf = max(0.13, 0.6 / max(trHalfPx, 0.5));
       float twin = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(t - 0.53));
@@ -697,10 +711,10 @@ void main() {
       float tieHalf = min(1.1, tiePeriod * 0.2);
       float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
       float tie2 = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
-      float dark2 = clamp(max(rails2, tie2 * mix(0.55, 1.0, detail)), 0.0, 1.0);
+      float dark2 = clamp(max(rails2, tie2), 0.0, 1.0);
       float bed2 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
-      stroke.rgb = mix(stroke.rgb, mix(railLight, railDark, dark2), twoTracks);
-      aa = mix(railMask, bed2, twoTracks);
+      stroke.rgb = mix(railLight, railDark, dark2);
+      aa = bed2;
     }
     if (aa < 0.02) discard;
   } else if (isAirship) {
@@ -808,7 +822,7 @@ void main() {
     float edgeAa = clamp(1.05 / pxHalfW, 0.0025, 0.36);
     aa = 1.0 - smoothstep(1.0 - edgeAa, 1.0, absY);
 
-    float detail = smoothstep(8.8, 12.6, u_zoom) * smoothstep(2.0, 5.5, pxHalfW);
+    float detail = smoothstep(2.0, 5.5, pxHalfW);
     if (detail > 0.01) {
       float distFromBankPx = max(0.0, (1.0 - absY) * pxHalfW);
       // Shallow sunlit shelf near banks transitioning to richer deeper thalweg center
@@ -819,8 +833,8 @@ void main() {
       vec3 riverCol = mix(stroke.rgb, deepCol, thalweg * 0.78);
       riverCol = mix(riverCol, shallowCol, shallow * 0.65);
 
-      // Subtle flowing current striations & shoreline water-line shimmer at city zoom
-      float flowVis = detail * smoothstep(11.0, 14.5, u_zoom);
+      // Subtle flowing current striations & shoreline water-line shimmer once river width resolves cleanly
+      float flowVis = detail * smoothstep(4.5, 9.0, pxHalfW);
       if (flowVis > 0.01) {
         float w1 = sin(sPx * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + sPx * 0.02);
         float w2 = sin(sPx * 0.19 - v_uv.y * 17.0) * 0.5;
@@ -862,9 +876,10 @@ void main() {
   float cat = a_sdfParams.w;
   float isRealm = step(4.5, cat) * (1.0 - step(5.5, cat));
   float isMicro = step(19.5, cat);
-  float settlementScale = mix(0.96, 1.65, smoothstep(3.6, 10.5, u_zoom));
-  float realmScale = mix(0.95, 1.32, smoothstep(3.5, 7.5, u_zoom));
-  float microScale = mix(0.92, 1.12, smoothstep(14.0, 18.0, u_zoom));
+  // Labels stay comfortably legible at every zoom and grow steadily as you zoom in (never shrinking).
+  float settlementScale = mix(1.0, 1.48, smoothstep(4.0, 12.0, u_zoom));
+  float realmScale = mix(1.0, 1.38, smoothstep(3.5, 8.0, u_zoom));
+  float microScale = mix(1.0, 1.38, smoothstep(13.5, 18.0, u_zoom));
   float zoomScale = mix(mix(settlementScale, realmScale, isRealm), microScale, isMicro);
   vec2 scaledOffset = a_offset * zoomScale;
   vec2 ndcOffset = vec2(scaledOffset.x * 2.0 / u_viewportSize.x, -scaledOffset.y * 2.0 / u_viewportSize.y);
@@ -892,35 +907,31 @@ void main() {
   float isVolcDormantIcon = step(31.5, cat) * (1.0 - step(32.5, cat));
   float isVolcActiveIcon = step(32.5, cat);
 
-  float macroFade = 1.0 - smoothstep(14.5, 15.5, u_zoom);
-  float iconFade = 1.0 - smoothstep(10.8, 12.2, u_zoom);
-  float wardFade = smoothstep(13.8, 14.8, u_zoom);
-  float landmarkFade = smoothstep(14.8, 15.8, u_zoom);
+  // Crisp zoom cutoffs (no semi-transparent fading text that blurs into the map).
+  float macroShown = 1.0 - step(14.5, u_zoom);
+  float iconShown = 1.0 - step(11.0, u_zoom);
+  float wardShown = step(14.0, u_zoom);
+  float landmarkShown = step(15.0, u_zoom);
 
-  float zoomFade =
-    isMacroText * macroFade +
+  float visible =
+    isMacroText * macroShown +
     isRealm * 1.0 +
-    isBurgIcon * iconFade +
-    isWard * wardFade +
-    isLandmark * landmarkFade +
-    isVolcText * macroFade +
+    isBurgIcon * iconShown +
+    isWard * wardShown +
+    isLandmark * landmarkShown +
+    isVolcText * macroShown +
     (isVolcDormantIcon + isVolcActiveIcon) * 1.0;
-  if (zoomFade < 0.02) discard;
-
-  float textOpacity =
-    isMacroText * 1.0 +
-    isRealm * 0.86 +
-    isBurgIcon * 1.0 +
-    isWard * 0.90 +
-    isLandmark * 0.96 +
-    isVolcText * 0.95 +
-    (isVolcDormantIcon + isVolcActiveIcon) * 1.0;
+  if (visible < 0.5) discard;
 
   float dist = texture(u_glyphAtlasTex, v_uv).r;
-  float edgeW = clamp(fwidth(dist) * 0.85, 0.022, 0.055);
-  float haloEdge = 0.75 - clamp(v_sdfParams.y * 0.115, 0.05, 0.28);
-  float fillAlpha = smoothstep(0.75 - edgeW, 0.75 + edgeW, dist);
-  float haloAlpha = smoothstep(haloEdge - edgeW * 1.4, haloEdge + edgeW * 1.2, dist);
+  float edgeW = clamp(fwidth(dist) * 0.72, 0.015, 0.048);
+  // Text glyphs use a 12-px SDF buffer so a strong, solid halo wraps every stroke without clipping;
+  // analytical 28x28 settlement rank markers keep their calibrated 0.75/0.50 SDF thresholds.
+  float fillEdge = mix(0.735, 0.75, isBurgIcon);
+  float textHaloEdge = clamp(0.75 - clamp(v_sdfParams.y * 0.165, 0.18, 0.54), 0.20, 0.58);
+  float haloEdge = mix(textHaloEdge, 0.50, isBurgIcon);
+  float fillAlpha = smoothstep(fillEdge - edgeW, fillEdge + edgeW, dist);
+  float haloAlpha = smoothstep(haloEdge - edgeW * 1.5, haloEdge + edgeW * 1.3, dist);
 
   vec3 inkRgb = u_textColor.rgb;
   if (isVolcActiveIcon > 0.5) {
@@ -929,7 +940,7 @@ void main() {
     inkRgb = vec3(0.32, 0.27, 0.25);
   }
   vec3 col = mix(u_haloColor.rgb, inkRgb, fillAlpha);
-  float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a * textOpacity) * zoomFade * u_layerOpacity;
+  float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a) * u_layerOpacity;
   if (a < 0.02) discard;
   outColor = vec4(col, a);
   outAux = vec4(0.0, 0.0, 0.0, 0.0);

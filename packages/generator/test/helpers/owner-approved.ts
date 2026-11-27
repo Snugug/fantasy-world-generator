@@ -10,7 +10,11 @@ import { OWNER_WORLD } from './rail-worlds.js';
 const APPROVED: Readonly<Record<string, ReadonlyArray<string>>> = {
   /** Pairs under 150 km apart a train links without reversing, more than twice that apart along the run. */
   neighbourDetour: [],
-  /** Lines ending pointed at a station far round by rail. */
+  /**
+   * Lines ending pointed at a station far round by rail. Mart→Augsburg and Grov→Kremenezhere came off
+   * on 2026-11-27: read with north up (the reading had north and south swapped), neither line points
+   * at that station.
+   */
   stopsShort: [],
   /** Stretches bowed off an open straight line (none: every bow has its rule in the plan report). */
   bowed: [],

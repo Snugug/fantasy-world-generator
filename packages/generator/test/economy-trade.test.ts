@@ -128,6 +128,7 @@ function settledWorld(worldSeed: number, overrides: WorldGenerationOverrides): W
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],

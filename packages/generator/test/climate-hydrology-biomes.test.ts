@@ -37,6 +37,7 @@ function emptyWorld(meta: WorldMeta): WorldState {
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],

@@ -291,7 +291,12 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
 
     // Simulating a user polity paint edit mutating pinnedMask changes the fingerprint
     world.cells.pinnedMask[0] = PIN_POLITY;
-    expect(computeWorldContentFingerprint(world, true)).not.toBe(baseFp);
+    const fpAfterPin = computeWorldContentFingerprint(world, true);
+    expect(fpAfterPin).not.toBe(baseFp);
+
+    // Simulating a language edit changes the fingerprint
+    world.cells.languageId[0] = (world.cells.languageId[0]! + 1) & 0xffff;
+    expect(computeWorldContentFingerprint(world, true)).not.toBe(fpAfterPin);
 
     // Simulating a user editing a culture's architectural style changes that settlement's signature
     const s = world.settlements[0]!;

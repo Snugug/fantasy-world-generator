@@ -81,6 +81,7 @@ function worldUpTo(
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: cloneBuiltInNamebases(),
     polities: [],

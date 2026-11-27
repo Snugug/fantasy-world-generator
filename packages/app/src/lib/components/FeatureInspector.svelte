@@ -5,16 +5,21 @@
     type AdministrativeTier,
     type ArchitecturalStyle,
     type Institution,
+    type Language,
     type Religion,
     type Route,
+    type SacredFigureKind,
     type Settlement,
   } from '@fantasy-maps/core';
   import {
     formatElevation,
+    formatLanguageMeta,
     formatPrecipitation,
     formatSlugLabel,
     formatTemperature,
     isOverlayChecked,
+    resolveDeFactoPolityLanguage,
+    resolveStreetBuildingReligion,
   } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import type { HitTestResult } from '@fantasy-maps/tiles';
@@ -137,20 +142,56 @@
     if (bodyEl) bodyEl.scrollTop = 0;
   });
 
-  /** What the map knows of the realm inspected: how many settlements, how many people, its capital, its state religion. */
+  const streetReligion = $derived.by(() => {
+    const hit = shownHit;
+    if (!hit?.settlement || subject.kind !== 'street') return null;
+    const institutionId =
+      feature?.kind === 'landmark' ? feature.institutionId : (hit.landmark?.institutionId ?? null);
+    const landmarkKind =
+      feature?.kind === 'landmark' ? feature.landmarkKind : (hit.landmark?.kind ?? null);
+    return resolveStreetBuildingReligion(hit.settlement, store.summary?.religions ?? [], {
+      institutionId,
+      landmarkKind,
+      buildingKind: !institutionId ? (hit.building?.kind ?? null) : null,
+      wardId: hit.building?.wardId ?? hit.ward?.id ?? null,
+    });
+  });
+
+  /** What the map knows of the realm inspected: settlements, population, capital, official languages & faiths. */
   const realm = $derived.by(() => {
     if (feature?.kind !== 'realm' || !store.summary) return null;
     const towns = store.summary.settlements.filter((t) => t.polityId === feature.polityId);
     const polity = store.summary.polities.find((p) => p.id === feature.polityId) ?? null;
-    const stateReligion =
-      polity?.stateReligionId != null
-        ? (store.summary.religions ?? []).find((r) => r.id === polity.stateReligionId) ?? null
+
+    const allReligions = store.summary.religions ?? [];
+    const religionById = new Map(allReligions.map((r) => [r.id, r]));
+    const officialReligionIds =
+      polity?.officialReligionIds && polity.officialReligionIds.length > 0
+        ? polity.officialReligionIds
+        : polity?.stateReligionId != null
+          ? [polity.stateReligionId]
+          : [];
+    const officialReligions = officialReligionIds
+      .map((id) => religionById.get(id))
+      .filter((r): r is Religion => Boolean(r));
+
+    const allLanguages = store.summary.languages ?? [];
+    const languageById = new Map(allLanguages.map((l) => [l.id, l]));
+    const officialLanguages = (polity?.officialLanguageIds ?? [])
+      .map((id) => languageById.get(id))
+      .filter((l): l is Language => Boolean(l));
+    const deFactoLanguage =
+      officialLanguages.length === 0 && polity
+        ? resolveDeFactoPolityLanguage(polity, store.summary.settlements, allLanguages)
         : null;
+
     return {
       settlements: towns.length,
       population: towns.reduce((sum, t) => sum + t.population, 0),
       capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
-      stateReligion,
+      officialReligions,
+      officialLanguages,
+      deFactoLanguage,
     };
   });
 
@@ -162,6 +203,31 @@
       .map(([k, share]) => ({ religion: byId.get(Number(k)), share }))
       .filter((x): x is { religion: Religion; share: number } => Boolean(x.religion && x.share > 0))
       .sort((a, b) => b.share - a.share || a.religion.id - b.religion.id);
+  }
+
+  function sortedSettlementLanguages(s: Settlement): Array<{ language: Language; share: number }> {
+    const list = store.summary?.languages ?? [];
+    if (list.length === 0 || !s.languageShares) return [];
+    const byId = new Map(list.map((l) => [l.id, l]));
+    return Object.entries(s.languageShares)
+      .map(([k, share]) => ({ language: byId.get(Number(k)), share }))
+      .filter((x): x is { language: Language; share: number } => Boolean(x.language && x.share > 0))
+      .sort((a, b) => b.share - a.share || a.language.id - b.language.id);
+  }
+
+  const FIGURE_LABEL: Record<SacredFigureKind, string> = {
+    deity: 'Deity',
+    patron: 'Patron',
+    spirit: 'Spirit',
+    ancestor: 'Ancestor',
+    master: 'Founder',
+    chorus: 'Chorus',
+    covenant: 'Covenant',
+  };
+
+  function liturgicalLanguageFor(r: Religion): Language | null {
+    if (r.liturgicalLanguageId == null) return null;
+    return (store.summary?.languages ?? []).find((l) => l.id === r.liturgicalLanguageId) ?? null;
   }
 
   function holyStatusFor(s: Settlement): { role: string; religion: Religion } | null {
@@ -325,31 +391,120 @@
           <span>{realm.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
         </abbr>
       </div>
+      <div class="realm-language-row" data-testid="inspector-realm-languages">
+        <span class="material-symbols-outlined realm-row-icon" title="Official languages" aria-hidden="true">translate</span>
+        {#if realm.officialLanguages.length > 0}
+          <span class="realm-inline-list">
+            {#each realm.officialLanguages as lang, idx (lang.id)}
+              <span class="realm-inline-item">
+                <span class="faith-dot" style:background-color={lang.colorHex} aria-hidden="true"></span>
+                <span class="faith-name">{lang.name}</span>
+                {#if lang.status === 'liturgical'}
+                  <span class="faith-meta">(Classical)</span>
+                {/if}
+              </span>
+              {#if idx < realm.officialLanguages.length - 1}
+                <span class="context-sep" aria-hidden="true">·</span>
+              {/if}
+            {/each}
+          </span>
+        {:else if realm.deFactoLanguage}
+          <span class="realm-inline-item">
+            <span class="faith-dot" style:background-color={realm.deFactoLanguage.colorHex} aria-hidden="true"></span>
+            <span class="faith-meta">De facto:</span>
+            <span class="faith-name">{realm.deFactoLanguage.name}</span>
+          </span>
+        {:else}
+          <span class="faith-meta">No official language</span>
+        {/if}
+      </div>
       <div class="realm-faith-row" data-testid="inspector-realm-religion">
-        {#if realm.stateReligion}
-          <span class="faith-dot" style:background-color={realm.stateReligion.colorHex} aria-hidden="true"></span>
-          <span class="faith-name">{realm.stateReligion.name}</span>
-          <span class="faith-meta">{formatSlugLabel(realm.stateReligion.form)}</span>
+        <span class="material-symbols-outlined realm-row-icon" title="Official religions" aria-hidden="true">flare</span>
+        {#if realm.officialReligions.length > 0}
+          <span class="realm-inline-list">
+            {#each realm.officialReligions as rel, idx (rel.id)}
+              <span class="realm-inline-item">
+                <span class="faith-dot" style:background-color={rel.colorHex} aria-hidden="true"></span>
+                <span class="faith-name">{rel.name}</span>
+              </span>
+              {#if idx < realm.officialReligions.length - 1}
+                <span class="context-sep" aria-hidden="true">·</span>
+              {/if}
+            {/each}
+          </span>
         {:else}
           <span class="faith-meta">Secular / Pluralist</span>
         {/if}
       </div>
     {/if}
-    {#if hit.settlement && (subject.ward || subject.landUse)}
+    {@const holyStatus = hit.settlement ? holyStatusFor(hit.settlement) : null}
+    {@const streetHolyStatus =
+      streetReligion?.religion && holyStatus && streetReligion.religion.id === holyStatus.religion.id
+        ? holyStatus
+        : null}
+    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion)}
       {@const townId = hit.settlement.id}
-      <div class="fact-row" data-testid="inspector-street-focus">
-        {#if subject.ward}
-          {@const ward = subject.ward}
-          <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
-            <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
-            <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
-          </button>
+      <div class="street-focus-block" data-testid="inspector-street-focus">
+        {#if streetReligion}
+          <div class="street-religion-section" data-testid="inspector-building-religion">
+            <div class="street-religion-row">
+              <span class="material-symbols-outlined realm-row-icon" title="Religion" aria-hidden="true">flare</span>
+              {#if streetReligion.religion}
+                <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
+              {/if}
+              <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
+              {#if streetHolyStatus}
+                <span class="context-sep" aria-hidden="true">·</span>
+                <span class="holy-role">{streetHolyStatus.role}</span>
+              {/if}
+            </div>
+            {#if streetReligion.religion}
+              {@const rel = streetReligion.religion}
+              {@const supreme = rel.deities[0]}
+              {@const litLang = liturgicalLanguageFor(rel)}
+              {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
+              {@const showLiturgical = Boolean(litLang && litLang.id !== topSpoken?.language.id)}
+              {#if supreme || rel.tenets.length > 0 || showLiturgical}
+                <dl class="religion-facts" data-testid="inspector-building-religion-details">
+                  {#if supreme}
+                    <div>
+                      <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                      <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
+                    </div>
+                  {/if}
+                  {#if rel.tenets.length > 0}
+                    <div>
+                      <dt>Tenets</dt>
+                      <dd>{rel.tenets.join(', ')}</dd>
+                    </div>
+                  {/if}
+                  {#if showLiturgical && litLang}
+                    <div data-testid="inspector-liturgical-language">
+                      <dt>Liturgy</dt>
+                      <dd>{litLang.name}</dd>
+                    </div>
+                  {/if}
+                </dl>
+              {/if}
+            {/if}
+          </div>
         {/if}
-        {#if subject.landUse}
-          <abbr class="metric-chip" title="Land use">
-            <span class="material-symbols-outlined" aria-hidden="true">category</span>
-            <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
-          </abbr>
+        {#if subject.ward || subject.landUse}
+          <div class="fact-row">
+            {#if subject.ward}
+              {@const ward = subject.ward}
+              <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
+                <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
+                <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
+              </button>
+            {/if}
+            {#if subject.landUse}
+              <abbr class="metric-chip" title="Land use">
+                <span class="material-symbols-outlined" aria-hidden="true">category</span>
+                <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
+              </abbr>
+            {/if}
+          </div>
         {/if}
       </div>
     {/if}
@@ -382,7 +537,8 @@
       {@const character = townCharacter(s.economy.sectors, resolveSettlementScaleBand(s.population, s.administrativeTier))}
       {@const maxShare = Math.max(0.01, ...STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
       {@const faiths = sortedSettlementFaiths(s)}
-      {@const holyStatus = holyStatusFor(s)}
+      {@const spokenLanguages = sortedSettlementLanguages(s)}
+      {@const allLanguages = store.summary?.languages ?? []}
       <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
         {#if subject.kind !== 'settlement'}
           <div class="settlement-header">
@@ -448,20 +604,42 @@
         </section>
 
         {#if faiths.length > 0}
-          <section class="faith-block" data-testid="inspector-religions" aria-label="Faiths">
-            {#if holyStatus}
+          <section class="faith-block" data-testid="inspector-religions" aria-labelledby="inspector-religions-heading">
+            <h3 class="block-heading" id="inspector-religions-heading">
+              <span class="material-symbols-outlined" aria-hidden="true">flare</span>
+              <span>Religions</span>
+            </h3>
+            {#if holyStatus && !streetHolyStatus}
               {@const supreme = holyStatus.religion.deities[0]}
+              {@const litLang = liturgicalLanguageFor(holyStatus.religion)}
+              {@const showLiturgical = Boolean(litLang && litLang.id !== spokenLanguages[0]?.language.id)}
               <div class="holy-callout" data-testid="inspector-holy-site">
-                <span class="material-symbols-outlined holy-icon" aria-hidden="true">account_balance</span>
-                <div class="holy-copy">
+                <div class="holy-head">
+                  <span class="material-symbols-outlined holy-icon" aria-hidden="true">account_balance</span>
                   <span class="holy-role">{holyStatus.role} · {holyStatus.religion.name}</span>
-                  {#if supreme}
-                    <span class="holy-figure">{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</span>
-                  {/if}
-                  {#if holyStatus.religion.tenets.length > 0}
-                    <span class="holy-tenets">{holyStatus.religion.tenets.join(' · ')}</span>
-                  {/if}
                 </div>
+                {#if supreme || holyStatus.religion.tenets.length > 0 || showLiturgical}
+                  <dl class="religion-facts">
+                    {#if supreme}
+                      <div>
+                        <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                        <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
+                      </div>
+                    {/if}
+                    {#if holyStatus.religion.tenets.length > 0}
+                      <div>
+                        <dt>Tenets</dt>
+                        <dd>{holyStatus.religion.tenets.join(', ')}</dd>
+                      </div>
+                    {/if}
+                    {#if showLiturgical && litLang}
+                      <div data-testid="inspector-liturgical-language">
+                        <dt>Liturgy</dt>
+                        <dd>{litLang.name}</dd>
+                      </div>
+                    {/if}
+                  </dl>
+                {/if}
               </div>
             {/if}
             <div class="faith-bar" aria-hidden="true">
@@ -479,7 +657,38 @@
                 <li class="faith-row">
                   <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
                   <span class="faith-name">{entry.religion.name}</span>
-                  <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
+                  <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+
+        {#if spokenLanguages.length > 0}
+          <section class="faith-block" data-testid="inspector-languages" aria-labelledby="inspector-languages-heading">
+            <h3 class="block-heading" id="inspector-languages-heading">
+              <span class="material-symbols-outlined" aria-hidden="true">translate</span>
+              <span>Languages</span>
+            </h3>
+            <div class="faith-bar" aria-hidden="true">
+              {#each spokenLanguages as entry (entry.language.id)}
+                <span
+                  class="faith-bar-seg"
+                  style:flex-grow={entry.share}
+                  style:background-color={entry.language.colorHex}
+                  title="{entry.language.name} ({Math.round(entry.share * 100)}%)"
+                ></span>
+              {/each}
+            </div>
+            <ul class="faith-list">
+              {#each spokenLanguages as entry (entry.language.id)}
+                {@const langMeta = formatLanguageMeta(entry.language, allLanguages)}
+                <li class="faith-row">
+                  <span class="faith-swatch" style:background-color={entry.language.colorHex} aria-hidden="true"></span>
+                  <span class="faith-name">{entry.language.name}</span>
+                  {#if langMeta}
+                    <span class="faith-meta">{langMeta}</span>
+                  {/if}
                   <span class="faith-share">{Math.round(entry.share * 100)}%</span>
                 </li>
               {/each}
@@ -563,6 +772,10 @@
       {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
       {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
       <div class="ground-faith-block tabular" data-testid="inspector-ground-religion">
+        <div class="block-heading">
+          <span class="material-symbols-outlined" aria-hidden="true">flare</span>
+          <span>Religions</span>
+        </div>
         <div class="faith-bar compact" aria-hidden="true">
           {#each hit.religions as entry (entry.religion.id)}
             <span
@@ -585,7 +798,47 @@
             <li class="faith-row">
               <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
               <span class="faith-name">{entry.religion.name}</span>
-              <span class="faith-meta">{formatSlugLabel(entry.religion.form)}</span>
+              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+    {#if !hit.settlement && hit.languages.length > 0}
+      {@const groundLangSum = hit.languages.reduce((acc, entry) => acc + entry.share, 0)}
+      {@const groundLangRemainder = Math.max(0, 1 - groundLangSum)}
+      {@const allLanguages = store.summary?.languages ?? []}
+      <div class="ground-faith-block tabular" data-testid="inspector-ground-languages">
+        <div class="block-heading">
+          <span class="material-symbols-outlined" aria-hidden="true">translate</span>
+          <span>Languages</span>
+        </div>
+        <div class="faith-bar compact" aria-hidden="true">
+          {#each hit.languages as entry (entry.language.id)}
+            <span
+              class="faith-bar-seg"
+              style:flex-grow={entry.share}
+              style:background-color={entry.language.colorHex}
+              title="{entry.language.name} ({Math.round(entry.share * 100)}%)"
+            ></span>
+          {/each}
+          {#if groundLangRemainder >= 0.02}
+            <span
+              class="faith-bar-seg faith-bar-other"
+              style:flex-grow={groundLangRemainder}
+              title="Other minor languages ({Math.round(groundLangRemainder * 100)}%)"
+            ></span>
+          {/if}
+        </div>
+        <ul class="faith-list">
+          {#each hit.languages as entry (entry.language.id)}
+            {@const langMeta = formatLanguageMeta(entry.language, allLanguages)}
+            <li class="faith-row">
+              <span class="faith-swatch" style:background-color={entry.language.colorHex} aria-hidden="true"></span>
+              <span class="faith-name">{entry.language.name}</span>
+              {#if langMeta}
+                <span class="faith-meta">{langMeta}</span>
+              {/if}
               <span class="faith-share">{Math.round(entry.share * 100)}%</span>
             </li>
           {/each}
@@ -1149,13 +1402,77 @@
     background: #594b47;
   }
 
-  .realm-faith-row {
+  .realm-faith-row,
+  .realm-language-row {
     display: flex;
     align-items: center;
     gap: 0.25rem;
     padding-top: 0.25rem;
     padding-bottom: 0.25rem;
     font-size: 0.75rem;
+    min-width: 0;
+  }
+
+  .street-religion-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    min-width: 0;
+  }
+
+  .street-focus-block {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .street-religion-section {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .religion-facts {
+    margin: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    align-items: baseline;
+    font-size: 0.75rem;
+  }
+
+  .religion-facts > div {
+    display: contents;
+  }
+
+  .religion-facts dt {
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .religion-facts dd {
+    margin: 0;
+    color: var(--text-primary);
+    min-width: 0;
+  }
+
+  .realm-row-icon {
+    color: var(--accent-brass);
+    flex-shrink: 0;
+  }
+
+  .realm-inline-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .realm-inline-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
     min-width: 0;
   }
 
@@ -1172,6 +1489,21 @@
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
+  }
+
+  .block-heading {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .block-heading .material-symbols-outlined {
+    color: var(--accent-brass);
+    flex-shrink: 0;
   }
 
   .faith-bar {
@@ -1202,11 +1534,17 @@
   }
 
   .holy-callout {
-    display: flex;
-    align-items: flex-start;
+    display: grid;
     gap: 0.25rem;
-    padding-bottom: 0.25rem;
+    padding-bottom: 0.5rem;
     border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .holy-head {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
   }
 
   .holy-icon {
@@ -1214,23 +1552,9 @@
     flex-shrink: 0;
   }
 
-  .holy-copy {
-    display: grid;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
   .holy-role {
     color: var(--accent-brass);
     font-weight: 500;
-  }
-
-  .holy-figure {
-    color: var(--text-primary);
-  }
-
-  .holy-tenets {
-    color: var(--text-secondary);
   }
 
   .faith-list {

@@ -8,6 +8,7 @@ import {
 } from './geo.js';
 import type {
   Culture,
+  Language,
   Namebase,
   Polity,
   Religion,
@@ -23,6 +24,7 @@ export const PIN_BIOME = 1 << 2;
 export const PIN_POLITY = 1 << 3;
 export const PIN_CULTURE = 1 << 4;
 export const PIN_RELIGION = 1 << 5;
+export const PIN_LANGUAGE = 1 << 6;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -358,6 +360,13 @@ export interface WorldCells {
   crustType: Uint8Array;
   /** Quantized seismic hazard intensity (`0..255`, `0` on non-tectonic templates). */
   seismicHazard: Uint8Array;
+  languageId: Uint16Array;
+  /** CSR offsets (length `cellCount + 1`) into `languageShareIds` / `languageShareWeights`. */
+  languageShareOffsets: Uint32Array;
+  /** Unbounded per-cell spoken language IDs, ordered descending by share within each cell's CSR range. */
+  languageShareIds: Uint16Array;
+  /** Quantized shares (`0..255`) corresponding to `languageShareIds`. */
+  languageShareWeights: Uint8Array;
   pinnedMask: Uint8Array;
 }
 
@@ -379,6 +388,7 @@ export interface WorldState {
   tectonicBoundaries: TectonicBoundary[];
   volcanoes: Volcano[];
   cultures: Culture[];
+  languages: Language[];
   religions: Religion[];
   namebases: Namebase[];
   polities: Polity[];
@@ -550,6 +560,10 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     plateId: new Uint8Array(cellCount),
     crustType: new Uint8Array(cellCount),
     seismicHazard: new Uint8Array(cellCount),
+    languageId: new Uint16Array(cellCount),
+    languageShareOffsets: new Uint32Array(cellCount + 1),
+    languageShareIds: new Uint16Array(0),
+    languageShareWeights: new Uint8Array(0),
     pinnedMask: new Uint8Array(cellCount),
   };
 }
@@ -566,6 +580,7 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],
@@ -576,7 +591,7 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
 
 export function validateSettlementInvariants(
   settlement: Settlement,
-  options: { requireReligionShares?: boolean } = {},
+  options: { requireReligionShares?: boolean; requireLanguageShares?: boolean } = {},
 ): string[] {
   const errors: string[] = [];
   if (settlement.population <= 0) {
@@ -604,6 +619,22 @@ export function validateSettlementInvariants(
     }
     if (!(Math.abs(relSum - 1.0) <= 1e-3)) {
       errors.push(`Settlement ${settlement.id} religionShares sum to ${relSum}, expected 1.0`);
+    }
+  }
+
+  const langEntries = Object.entries(settlement.languageShares ?? {});
+  if (options.requireLanguageShares && langEntries.length === 0) {
+    errors.push(`Settlement ${settlement.id} has empty languageShares`);
+  } else if (langEntries.length > 0) {
+    let langSum = 0;
+    for (const [lid, val] of langEntries) {
+      if (!(Number.isFinite(val) && val >= 0)) {
+        errors.push(`Settlement ${settlement.id} has invalid language share for language ${lid}: ${val}`);
+      }
+      langSum += val;
+    }
+    if (!(Math.abs(langSum - 1.0) <= 1e-3)) {
+      errors.push(`Settlement ${settlement.id} languageShares sum to ${langSum}, expected 1.0`);
     }
   }
 

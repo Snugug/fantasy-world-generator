@@ -1930,6 +1930,7 @@ export function renderTemplatePreviewRgba(
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases: [],
     polities: [],

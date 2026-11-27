@@ -15,6 +15,7 @@ import {
 } from '@fantasy-maps/core';
 import { MinHeap } from './min-heap.js';
 import { getNamebasesForStyle } from './namebases.js';
+import { seedLanguages } from './languages.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -998,6 +999,7 @@ export function generateCultures(state: WorldState): void {
     cultures.push({
       id,
       name,
+      primaryLanguageId: 0,
       namebaseId,
       architecturalStyle,
       cultureType,
@@ -1164,4 +1166,5 @@ export function generateCultures(state: WorldState): void {
   }
 
   state.cultures = cultures;
+  seedLanguages(state);
 }

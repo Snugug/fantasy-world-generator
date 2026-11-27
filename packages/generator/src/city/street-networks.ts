@@ -1869,7 +1869,13 @@ export function generateStreetNetwork(
     const maxStationCrossingM = 240;
     const out: RawLine[] = [];
     const pieces: Array<{ line: RawLine; cutStart: boolean; cutEnd: boolean }> = [];
+    const isMainLine = (l: RawLine): boolean => l.tier === 'arterial' || l.tier === 'causeway';
     const alongOf = (p: Pt): number => (p[0] - station.hub[0]) * station.u[0] + (p[1] - station.hub[1]) * station.u[1];
+    const acrossOf = (p: Pt): number => (p[0] - station.hub[0]) * station.l[0] + (p[1] - station.hub[1]) * station.l[1];
+    const toWorld = (s: number, y: number): Pt => [
+      station.hub[0] + s * station.u[0] + y * station.l[0],
+      station.hub[1] + s * station.u[1] + y * station.l[1],
+    ];
     const near = (a: Pt, b: Pt, pad: number): boolean =>
       Math.max(a[0], b[0]) >= sb[0] - pad &&
       Math.min(a[0], b[0]) <= sb[2] + pad &&
@@ -1893,6 +1899,174 @@ export function generateStreetNetwork(
       });
       return hits;
     };
+
+    // Building + forecourt bounds in station local (s, y) coordinates, for routing arterials smoothly around them.
+    let bS0 = Infinity;
+    let bS1 = -Infinity;
+    let bY0 = Infinity;
+    let bY1 = -Infinity;
+    if (station.building) {
+      for (const p of [...station.building.ring, ...station.building.forecourt]) {
+        const s = alongOf(p);
+        const y = acrossOf(p);
+        if (s < bS0) bS0 = s;
+        if (s > bS1) bS1 = s;
+        if (y < bY0) bY0 = y;
+        if (y > bY1) bY1 = y;
+      }
+    }
+
+    type ValidBypass = {
+      pts: Pt[];
+      crossings: Array<{ from: Pt; to: Pt; bridge: boolean; rails: Array<{ at: Pt; dir: Pt }> }>;
+      score: number;
+    };
+    const validateMainBypass = (candPts: Pt[], pad: number): ValidBypass | null => {
+      // Collapse consecutive duplicate points
+      const clean: Pt[] = [candPts[0]!];
+      for (let i = 1; i < candPts.length; i++) {
+        const p = candPts[i]!;
+        const last = clean[clean.length - 1]!;
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.5) clean.push(p);
+      }
+      if (clean.length < 2) return null;
+      const foundCrossings: ValidBypass['crossings'] = [];
+      let gap: { from: Pt; platform: boolean } | null = null;
+      let prevClear: Pt | null = null;
+      const checkPt = (p: Pt): boolean => {
+        if (!ctx.isDry(p[0], p[1], 0.5)) return false;
+        if (onStationStreetBlock(station, p[0], p[1], pad)) return false;
+        const onFp = onStationFootprint(station, p[0], p[1], pad, true);
+        if (!onFp) {
+          if (gap) {
+            const span = Math.hypot(p[0] - gap.from[0], p[1] - gap.from[1]);
+            const along =
+              span > 1e-9
+                ? Math.abs(((p[0] - gap.from[0]) * station.u[0] + (p[1] - gap.from[1]) * station.u[1]) / span)
+                : 1;
+            if (span > maxStationCrossingM || along > Math.cos(minCrossingAngleRad)) return false;
+            const mid: Pt = [(gap.from[0] + p[0]) / 2, (gap.from[1] + p[1]) / 2];
+            const end = station.terminus || alongOf(mid) < 0 ? 'a' : 'b';
+            foundCrossings.push({
+              from: gap.from,
+              to: p,
+              bridge: gap.platform || station.doubleTrackAt[end],
+              rails: railsBetween(gap.from, p),
+            });
+            gap = null;
+          }
+          prevClear = p;
+        } else {
+          if (!gap) {
+            if (!prevClear) return false;
+            gap = { from: prevClear, platform: false };
+          }
+          if (!gap.platform) gap.platform = onStationPlatform(station, p[0], p[1], pad - 1.5);
+        }
+        return true;
+      };
+      if (!checkPt(clean[0]!)) return null;
+      for (let i = 1; i < clean.length; i++) {
+        // Never bend a street while inside the station footprint: every crossing must be a straight
+        // bridge or level crossing lying directly on its street segment.
+        if (gap !== null) return null;
+        const a = clean[i - 1]!;
+        const b = clean[i]!;
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const steps = Math.max(1, Math.ceil(len / 1.5));
+        for (let k = 1; k <= steps; k++) {
+          const t = k / steps;
+          if (!checkPt([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])) return null;
+        }
+      }
+      if (gap !== null) return null;
+      const len = polylineLength(clean);
+      return { pts: clean, crossings: foundCrossings, score: len + foundCrossings.length * 35 };
+    };
+
+    /**
+     * Fallback diversion for the rare constrained site where a main road still cannot cross the station
+     * straight: sweeps gently around the station (1-2 waypoints) or across on a perpendicular overbridge,
+     * never emitting tight multi-corner zig-zags glued to the building walls.
+     */
+    const routeMainBypass = (from: Pt, to: Pt, pad: number): ValidBypass | null => {
+      const s0 = alongOf(from);
+      const y0 = acrossOf(from);
+      const s1 = alongOf(to);
+      const y1 = acrossOf(to);
+      const [sMin, sMax, yMin, yMax] = station.localBox;
+      let best: ValidBypass | null = null;
+
+      for (const extraM of [8, 16, 26]) {
+        const m = pad + extraM;
+        const sLo = sMin - m;
+        const sHi = sMax + m;
+        const yLo = yMin - m;
+        const yHi = yMax + m;
+        const ySides: number[] = [yHi, yLo];
+        const cands: Array<{ pts: Pt[]; len: number }> = [];
+        const addCand = (pts: Pt[]): void => {
+          for (let i = 1; i + 1 < pts.length; i++) {
+            const p = pts[i]!;
+            if (!ctx.isDry(p[0], p[1], 0.5) || onStationStreetBlock(station, p[0], p[1], pad)) return;
+          }
+          // Penalize extra bends so clean 1-waypoint sweeps beat multi-bend routes
+          const bendPenalty = Math.max(0, pts.length - 3) * 18;
+          cands.push({ pts, len: polylineLength(pts) + bendPenalty });
+        };
+
+        if (station.building && Number.isFinite(bS0)) {
+          const yFront = station.townSide > 0 ? bY1 + m : bY0 - m;
+          const yBack = station.townSide > 0 ? bY0 - m : bY1 + m;
+          const bLo = bS0 - m;
+          const bHi = bS1 + m;
+          ySides.push(yFront, yBack);
+          addCand([from, toWorld((s0 + s1) * 0.5, yFront), to]);
+          addCand([from, toWorld(bLo, yFront), to]);
+          addCand([from, toWorld(bHi, yFront), to]);
+          addCand([from, toWorld(s0, yFront), toWorld(s1, yFront), to]);
+        }
+
+        // Gentle 1- or 2-waypoint sweep around the station flank or buffer/throat end
+        for (const ySide of ySides) {
+          addCand([from, toWorld((s0 + s1) * 0.5, ySide), to]);
+          addCand([from, toWorld(s0, ySide), toWorld(s1, ySide), to]);
+          for (const sEnd of [sHi, sLo]) {
+            addCand([from, toWorld(sEnd, ySide), to]);
+            addCand([from, toWorld(s0, ySide), toWorld(sEnd, ySide), to]);
+            addCand([from, toWorld(sEnd, ySide), toWorld(s1, ySide), to]);
+          }
+        }
+        for (const sEnd of [sHi, sLo]) {
+          addCand([from, toWorld(sEnd, (y0 + y1) * 0.5), to]);
+          addCand([from, toWorld(sEnd, y0), toWorld(sEnd, y1), to]);
+        }
+
+        // Clean perpendicular overbridge across the tracks (when `from` and `to` lie on opposite sides)
+        const yA = y0 >= 0 ? yHi : yLo;
+        const yB = y1 >= 0 ? yHi : yLo;
+        if (yA !== yB) {
+          const sCrosses: number[] = [(s0 + s1) * 0.5, s0, s1, 0, sMin + 16, sMax - 16];
+          if (station.building && Number.isFinite(bS0)) {
+            sCrosses.push(bS0 - m - 4, bS1 + m + 4);
+          }
+          for (let k = 1; k <= 5; k++) sCrosses.push(sMin + ((sMax - sMin) * k) / 6);
+          for (const sC of sCrosses) {
+            addCand([from, toWorld(sC, yA), toWorld(sC, yB), to]);
+          }
+        }
+
+        cands.sort((a, b) => a.len - b.len);
+        for (const c of cands) {
+          if (best && c.len >= best.score) break;
+          const res = validateMainBypass(c.pts, pad);
+          if (res && (!best || res.score < best.score)) best = res;
+        }
+        if (best) break;
+      }
+      return best;
+    };
+
     const cutLine = (item: RawLine): void => {
       if (item.tier === 'rail-spur' || yardRoadLines.has(item)) {
         out.push(item);
@@ -1906,6 +2080,196 @@ export function generateStreetNetwork(
         return;
       }
       const isOk = (p: Pt): boolean => !onStationFootprint(station, p[0], p[1], pad, true);
+
+      // Rotate closed loops (perimeter/inner ring boulevards) so their seam vertex lies clear of the
+      // station; otherwise a seam inside the station turns an interior crossing into two open ends.
+      let srcPts = item.pts;
+      if (srcPts.length >= 4 && Math.hypot(srcPts[0]![0] - srcPts[srcPts.length - 1]![0], srcPts[0]![1] - srcPts[srcPts.length - 1]![1]) < 1 && !isOk(srcPts[0]!)) {
+        const ring = srcPts.slice(0, -1);
+        const okIdx = ring.findIndex(isOk);
+        if (okIdx > 0) srcPts = [...ring.slice(okIdx), ...ring.slice(0, okIdx), ring[okIdx]!];
+      }
+
+      const simplifyRun = (pts: Pt[]): Pt[] => {
+        if (pts.length <= 2) return pts;
+        const kept: Pt[] = [pts[0]!];
+        for (let i = 1; i + 1 < pts.length; i++) {
+          const o = kept[kept.length - 1]!;
+          const p = pts[i]!;
+          const q = pts[i + 1]!;
+          const cross = (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+          if (Math.abs(cross) > 1e-3 * Math.hypot(q[0] - o[0], q[1] - o[1])) kept.push(p);
+        }
+        kept.push(pts[pts.length - 1]!);
+        return kept;
+      };
+
+      // For main roads (arterial / causeway), sample once and merge closely-spaced station gaps so
+      // a road clipping both the tracks and the station building/forecourt (e.g. Kenas) gets ONE
+      // smooth bypass instead of being shattered into stubs.
+      if (isMainLine(item)) {
+        const samples: Pt[] = [srcPts[0]!];
+        for (let i = 1; i < srcPts.length; i++) {
+          const a = srcPts[i - 1]!;
+          const b = srcPts[i]!;
+          if (!near(a, b, pad)) {
+            samples.push(b);
+            continue;
+          }
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const steps = Math.max(1, Math.ceil(len / 1.5));
+          for (let k = 1; k <= steps; k++) {
+            const t = k / steps;
+            samples.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+          }
+        }
+        const okFlags = samples.map(isOk);
+        interface GapSpan {
+          s: number; // first bad index
+          e: number; // last bad index
+          blocked: boolean;
+          platform: boolean;
+          canStraight: boolean;
+        }
+        const evalGap = (s: number, e: number): GapSpan => {
+          let blocked = false;
+          let platform = false;
+          for (let k = s; k <= e; k++) {
+            const p = samples[k]!;
+            if (!blocked && onStationStreetBlock(station, p[0], p[1], pad)) blocked = true;
+            if (!platform && onStationPlatform(station, p[0], p[1], pad - 1.5)) platform = true;
+          }
+          let canStraight = false;
+          if (!blocked && s > 0 && e + 1 < samples.length) {
+            const from = samples[s - 1]!;
+            const to = samples[e + 1]!;
+            const span = Math.hypot(to[0] - from[0], to[1] - from[1]);
+            const along =
+              span > 1e-9
+                ? Math.abs(((to[0] - from[0]) * station.u[0] + (to[1] - from[1]) * station.u[1]) / span)
+                : 1;
+            canStraight = span <= maxStationCrossingM && along <= Math.cos(minCrossingAngleRad);
+          }
+          return { s, e, blocked, platform, canStraight };
+        };
+        const rawGaps: GapSpan[] = [];
+        for (let i = 0; i < samples.length; ) {
+          if (okFlags[i]) {
+            i++;
+            continue;
+          }
+          let j = i;
+          while (j + 1 < samples.length && !okFlags[j + 1]) j++;
+          rawGaps.push(evalGap(i, j));
+          i = j + 1;
+        }
+        // Merge consecutive gaps separated by a trapped clear pocket (< 55 m) whenever either gap cannot cross straight
+        const mergedGaps: GapSpan[] = [];
+        for (const g of rawGaps) {
+          const prevG = mergedGaps[mergedGaps.length - 1];
+          if (prevG && (!prevG.canStraight || !g.canStraight)) {
+            let pocketLen = 0;
+            for (let k = prevG.e + 1; k + 1 < g.s; k++) {
+              pocketLen += Math.hypot(samples[k + 1]![0] - samples[k]![0], samples[k + 1]![1] - samples[k]![1]);
+            }
+            if (pocketLen < 55) {
+              mergedGaps[mergedGaps.length - 1] = evalGap(prevG.s, g.e);
+              continue;
+            }
+          }
+          mergedGaps.push(g);
+        }
+
+        let run: Pt[] = [];
+        let runCutStart = false;
+        const pushPt = (p: Pt): void => {
+          const last = run[run.length - 1];
+          if (!last || Math.abs(last[0] - p[0]) + Math.abs(last[1] - p[1]) > 1e-6) run.push(p);
+        };
+        const finish = (cutEnd: boolean): void => {
+          run = simplifyRun(run);
+          if (run.length >= 2 && polylineLength(run) >= 5) {
+            const line: RawLine = { tier: item.tier, pts: run, widthM: item.widthM };
+            out.push(line);
+            if (runCutStart || cutEnd) pieces.push({ line, cutStart: runCutStart, cutEnd });
+          }
+          run = [];
+          runCutStart = false;
+        };
+
+        let cursor = 0;
+        for (let gi = 0; gi < mergedGaps.length; gi++) {
+          const g = mergedGaps[gi]!;
+          if (g.s === 0) {
+            runCutStart = true;
+            cursor = g.e + 1;
+            continue;
+          }
+          if (g.e + 1 >= samples.length) {
+            for (let k = cursor; k < g.s; k++) pushPt(samples[k]!);
+            finish(true);
+            cursor = g.e + 1;
+            continue;
+          }
+          if (g.canStraight) {
+            for (let k = cursor; k < g.s; k++) pushPt(samples[k]!);
+            const from = samples[g.s - 1]!;
+            const to = samples[g.e + 1]!;
+            const mid: Pt = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+            const end = station.terminus || alongOf(mid) < 0 ? 'a' : 'b';
+            addCrossing(from, to, item, g.platform || station.doubleTrackAt[end], railsBetween(from, to));
+            cursor = g.e + 1;
+            continue;
+          }
+          // Pull anchor points back up to 45 m along the road so any unavoidable realignment sweeps
+          // smoothly instead of kinking sharply at the station fence.
+          const pullM = 45;
+          let fromIdx = g.s - 1;
+          let walkedBack = 0;
+          while (fromIdx > cursor && walkedBack < pullM) {
+            const d = Math.hypot(
+              samples[fromIdx]![0] - samples[fromIdx - 1]![0],
+              samples[fromIdx]![1] - samples[fromIdx - 1]![1],
+            );
+            if (walkedBack + d > pullM && fromIdx < g.s - 1) break;
+            walkedBack += d;
+            fromIdx--;
+          }
+          const nextLimit = gi + 1 < mergedGaps.length ? mergedGaps[gi + 1]!.s - 1 : samples.length - 1;
+          let toIdx = g.e + 1;
+          let walkedFwd = 0;
+          while (toIdx < nextLimit && walkedFwd < pullM) {
+            const d = Math.hypot(
+              samples[toIdx + 1]![0] - samples[toIdx]![0],
+              samples[toIdx + 1]![1] - samples[toIdx]![1],
+            );
+            if (walkedFwd + d > pullM && toIdx > g.e + 1) break;
+            walkedFwd += d;
+            toIdx++;
+          }
+          const bypass =
+            routeMainBypass(samples[fromIdx]!, samples[toIdx]!, pad) ??
+            (fromIdx !== g.s - 1 || toIdx !== g.e + 1 ? routeMainBypass(samples[g.s - 1]!, samples[g.e + 1]!, pad) : null);
+          if (bypass) {
+            const usePulled = bypass.pts[0] === samples[fromIdx]!;
+            const startPush = usePulled ? fromIdx : g.s - 1;
+            const endResume = usePulled ? toIdx : g.e + 1;
+            for (let k = cursor; k <= startPush; k++) pushPt(samples[k]!);
+            for (let k = 1; k + 1 < bypass.pts.length; k++) pushPt(bypass.pts[k]!);
+            for (const cr of bypass.crossings) addCrossing(cr.from, cr.to, item, cr.bridge, cr.rails);
+            cursor = endResume;
+          } else {
+            for (let k = cursor; k < g.s; k++) pushPt(samples[k]!);
+            finish(true);
+            runCutStart = true;
+            cursor = g.e + 1;
+          }
+        }
+        for (let k = cursor; k < samples.length; k++) pushPt(samples[k]!);
+        finish(false);
+        return;
+      }
+
       let run: Pt[] = [];
       let runCutStart = false;
       const pushPt = (p: Pt): void => {
@@ -1913,19 +2277,7 @@ export function generateStreetNetwork(
         if (!last || Math.abs(last[0] - p[0]) + Math.abs(last[1] - p[1]) > 1e-6) run.push(p);
       };
       const finish = (cutEnd: boolean): void => {
-        // The 1.5 m samples along a straight segment are collinear: keep only the points that shape the run.
-        if (run.length > 2) {
-          const kept: Pt[] = [run[0]!];
-          for (let i = 1; i + 1 < run.length; i++) {
-            const o = kept[kept.length - 1]!;
-            const p = run[i]!;
-            const q = run[i + 1]!;
-            const cross = (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-            if (Math.abs(cross) > 1e-3 * Math.hypot(q[0] - o[0], q[1] - o[1])) kept.push(p);
-          }
-          kept.push(run[run.length - 1]!);
-          run = kept;
-        }
+        run = simplifyRun(run);
         if (run.length >= 2 && polylineLength(run) >= 5) {
           const line: RawLine = { tier: item.tier, pts: run, widthM: item.widthM };
           out.push(line);
@@ -1936,7 +2288,7 @@ export function generateStreetNetwork(
       };
       // The gap the street is in, from its last clear point: whether it met the building or forecourt, and a platform or shed.
       let gap: { from: Pt; blocked: boolean; platform: boolean } | null = null;
-      let prev: Pt = item.pts[0]!;
+      let prev: Pt = srcPts[0]!;
       const visit = (p: Pt): void => {
         if (isOk(p)) {
           if (gap) {
@@ -1964,10 +2316,10 @@ export function generateStreetNetwork(
         }
         prev = p;
       };
-      visit(item.pts[0]!);
-      for (let i = 1; i < item.pts.length; i++) {
-        const a = item.pts[i - 1]!;
-        const b = item.pts[i]!;
+      visit(srcPts[0]!);
+      for (let i = 1; i < srcPts.length; i++) {
+        const a = srcPts[i - 1]!;
+        const b = srcPts[i]!;
         if (!gap && !near(a, b, pad)) {
           // Wholly clear of the station: straight on (a is already in the run).
           pushPt(b);
@@ -2001,10 +2353,12 @@ export function generateStreetNetwork(
     // Streets under 4 m are dropped below: nothing joins to them.
     const targets = out.filter((l) => l.tier !== 'rail-spur' && !yardRoadLines.has(l) && polylineLength(l.pts) >= 4);
     /** Distance from e to the nearest street other than `self`, and the point there. */
-    const nearestOn = (e: Pt, self: RawLine): Array<[number, Pt]> => {
+    const nearestOn = (e: Pt, self: RawLine, maxD = blockM, mainOnly = false): Array<[number, Pt]> => {
       const candidates: Array<[number, Pt]> = [];
-      for (const l of [...targets, ...links, ...yardRoadLines]) {
+      const pool = mainOnly ? [...targets, ...links] : [...targets, ...links, ...yardRoadLines];
+      for (const l of pool) {
         if (l === self || dropped.has(l)) continue;
+        if (mainOnly && !isMainRoadTier(l.tier)) continue;
         for (let i = 0; i + 1 < l.pts.length; i++) {
           const a = l.pts[i]!;
           const b = l.pts[i + 1]!;
@@ -2014,7 +2368,7 @@ export function generateStreetNetwork(
           const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) : 0;
           const q: Pt = [a[0] + dx * t, a[1] + dy * t];
           const d = Math.hypot(q[0] - e[0], q[1] - e[1]);
-          if (d <= blockM) candidates.push([d, q]);
+          if (d <= maxD) candidates.push([d, q]);
         }
       }
       return candidates.sort((p, q) => p[0] - q[0]);
@@ -2027,6 +2381,7 @@ export function generateStreetNetwork(
       const pad = l.widthM * 0.5 + 1.5;
       const e0 = l.pts[0]!;
       const e1 = l.pts[l.pts.length - 1]!;
+      if (Math.hypot(e0[0] - e1[0], e0[1] - e1[1]) < 4) continue; // closed loop
       const c0 = onStationFootprint(station, e0[0], e0[1], pad + 10, true);
       const c1 = onStationFootprint(station, e1[0], e1[1], pad + 10, true);
       const pc = listed.get(l);
@@ -2053,6 +2408,7 @@ export function generateStreetNetwork(
      * or ends on it), more than 3 m in: the tail beyond that junction and the piece without it.
      */
     const tailToJunction = (line: RawLine, atStart: boolean, maxLen = blockM): { len: number; rest: Pt[] } | null => {
+      const mainOnly = isMainLine(line);
       const pts = atStart ? line.pts : [...line.pts].reverse();
       let walked = 0;
       for (let i = 0; i + 1 < pts.length; i++) {
@@ -2062,7 +2418,8 @@ export function generateStreetNetwork(
         let best = Infinity;
         let bestPt: Pt | null = null;
         for (const l of [...targets, ...links]) {
-          if (l === line || dropped.has(l) || l.tier === 'bridge') continue;
+          if (l === line || dropped.has(l)) continue;
+          if (mainOnly ? !isMainRoadTier(l.tier) : l.tier === 'bridge') continue;
           for (let k = 0; k + 1 < l.pts.length; k++) {
             const c = l.pts[k]!;
             const d = l.pts[k + 1]!;
@@ -2088,7 +2445,7 @@ export function generateStreetNetwork(
       }
       return null;
     };
-    type Join = 'joined' | { link: Pt } | { trim: Pt[] } | null;
+    type Join = 'joined' | { link: Pt } | { bypass: ValidBypass } | { trim: Pt[] } | null;
     /**
      * How a cut end joins the network: it is on a street or the forecourt's front already; a link to
      * the station approach within a block; trimmed back to the last junction (the street turns off
@@ -2096,15 +2453,28 @@ export function generateStreetNetwork(
      * block a clear way off; or not at all.
      */
     const joinOf = (pc: (typeof pieces)[number], atStart: boolean): Join => {
+      const mainOnly = isMainLine(pc.line);
       const e = atStart ? pc.line.pts[0]! : pc.line.pts[pc.line.pts.length - 1]!;
       const pad = pc.line.widthM * 0.5 + 1.5;
       if (atForecourt(e, pad)) return 'joined';
-      const cands = nearestOn(e, pc.line);
+      const cands = nearestOn(e, pc.line, blockM, mainOnly);
       if (cands.length > 0 && cands[0]![0] < 3) return 'joined';
       if (approachJoined && Math.hypot(approach![0] - e[0], approach![1] - e[1]) <= blockM && clearWay(e, approach!, pad)) return { link: approach! };
+      const q = cands.find(([, p]) => clearWay(e, p, pad))?.[1];
+      if (mainOnly) {
+        if (q) return { link: q };
+        // Try routing the arterial smoothly around or squarely over the station to a nearby arterial
+        const wideCands = nearestOn(e, pc.line, baseRadiusM * 0.85, true);
+        for (const [, p] of wideCands.slice(0, 12)) {
+          const bp = routeMainBypass(e, p, pad);
+          if (bp) return { bypass: bp };
+        }
+        const tail = tailToJunction(pc.line, atStart);
+        if (tail && tail.len < blockM && tail.rest.length >= 2) return { trim: tail.rest };
+        return null;
+      }
       const tail = tailToJunction(pc.line, atStart);
       if (tail && tail.len < blockM && tail.rest.length >= 2) return { trim: tail.rest };
-      const q = cands.find(([, p]) => clearWay(e, p, pad))?.[1];
       return q ? { link: q } : null;
     };
     const cutEnds = (pc: (typeof pieces)[number]): boolean[] => [...(pc.cutStart ? [true] : []), ...(pc.cutEnd ? [false] : [])];
@@ -2113,7 +2483,7 @@ export function generateStreetNetwork(
     for (let changed = true, round = 0; changed && round < 4; round++) {
       changed = false;
       for (const pc of pieces) {
-        if (dropped.has(pc.line) || polylineLength(pc.line.pts) >= blockM) continue;
+        if (dropped.has(pc.line) || isMainLine(pc.line) || polylineLength(pc.line.pts) >= blockM) continue;
         if (cutEnds(pc).some((atStart) => joinOf(pc, atStart) === null)) {
           dropped.add(pc.line);
           changed = true;
@@ -2139,6 +2509,12 @@ export function generateStreetNetwork(
           if (polylineLength(j.trim) < 4) dropped.add(pc.line);
           else pc.line.pts = j.trim;
           if (dropped.has(pc.line)) break;
+          continue;
+        }
+        if ('bypass' in j) {
+          const linkLine: RawLine = { tier: pc.line.tier, pts: j.bypass.pts, widthM: pc.line.widthM };
+          links.push(linkLine);
+          for (const cr of j.bypass.crossings) addCrossing(cr.from, cr.to, linkLine, cr.bridge, cr.rails);
           continue;
         }
         const e = atStart ? pc.line.pts[0]! : pc.line.pts[pc.line.pts.length - 1]!;
@@ -2459,16 +2835,10 @@ export function generateStreetNetwork(
   }
 
   // Filter out tiny fragments & encode
-  const minZoomOf = (tier: CityStreetTier, freight: boolean): number =>
-    tier === 'arterial' || tier === 'causeway' || tier === 'bridge'
+  const minZoomOf = (tier: CityStreetTier, _freight: boolean): number =>
+    tier === 'arterial' || tier === 'causeway' || tier === 'bridge' || tier === 'rail-spur'
       ? 7
-      : tier === 'rail-spur'
-        ? freight
-          ? 7 // a freight branch and its depot are drawn at every city zoom
-          : 9
-        : tier === 'secondary' || tier === 'canopy-walk' || tier === 'subterranean'
-          ? 10
-          : 12;
+      : 10;
   const streets: CityStreetSegment[] = [];
   let idSeq = 1;
   // A freight branch's river bridge (station-layout.ts, rule 9d of core rail-stations.ts): its deck,
@@ -2520,6 +2890,32 @@ export function generateStreetNetwork(
     const spurWidth = Math.max(8.5, profile.arterialWidthM * 0.85);
     // Each landmark's outline (landmarks.ts parts), for keeping roads at its edge.
     const outlines = landmarks.map((lm) => lm.parts.filter((pt) => pt.role !== 'subterranean').map(landmarkPartRing));
+    // Each landmark's outline box: a point farther from the box than a reach is farther from the
+    // landmark too, so the exact distance is worked out only near it.
+    const boxes = outlines.map((rings) => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const ring of rings) {
+        for (const [x, y] of ring) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+      return [minX, minY, maxX, maxY] as const;
+    });
+    /** Distance from a point to a landmark's outline box (a lower bound on distToLandmark). */
+    const distToBox = (li: number, p: Pt): number => {
+      const [minX, minY, maxX, maxY] = boxes[li]!;
+      const dx = Math.max(minX - p[0], 0, p[0] - maxX);
+      const dy = Math.max(minY - p[1], 0, p[1] - maxY);
+      return Math.hypot(dx, dy);
+    };
+    /** Whether a point lies within `reach` of a landmark's nearest part. */
+    const withinOfLandmark = (li: number, p: Pt, reach: number): boolean => distToBox(li, p) < reach && distToLandmark(li, p) < reach;
     /** Distance from a point to a landmark's nearest part (0 inside one). */
     const distToLandmark = (li: number, p: Pt): number => {
       let best = Infinity;
@@ -2548,7 +2944,16 @@ export function generateStreetNetwork(
     const mainRoadNear = (li: number, reach: number): boolean => {
       for (const line of rawLines) {
         if (line.tier !== 'arterial' && line.tier !== 'causeway') continue;
-        for (const p of samples(line.pts)) if (distToLandmark(li, p) - line.widthM / 2 <= reach) return true;
+        const r = reach + line.widthM / 2;
+        const [minX, minY, maxX, maxY] = boxes[li]!;
+        const pts = line.pts;
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const q = pts[k]!;
+          const w = pts[k + 1]!;
+          // A segment whose box is farther than r from the landmark's box has no sample within r.
+          if (Math.min(q[0], w[0]) > maxX + r || Math.max(q[0], w[0]) < minX - r || Math.min(q[1], w[1]) > maxY + r || Math.max(q[1], w[1]) < minY - r) continue;
+          for (const p of samples([q, w])) if (distToBox(li, p) <= r && distToLandmark(li, p) <= r) return true;
+        }
       }
       return false;
     };
@@ -2608,7 +3013,7 @@ export function generateStreetNetwork(
     // landmark's edge.
     const crossesLandmark = (line: { pts: Pt[]; widthM: number }): boolean => {
       const reach = line.widthM / 2 + LANDMARK_STREET_MARGIN_M + 0.25;
-      return samples(line.pts).some((p) => landmarks.some((lm, o) => lm.kind !== 'plaza' && distToLandmark(o, p) < reach));
+      return samples(line.pts).some((p) => landmarks.some((lm, o) => lm.kind !== 'plaza' && withinOfLandmark(o, p, reach)));
     };
     // Nor over the railway: streets cross it only where the crossing pass above draws a bridge or
     // level crossing, and that pass has run.

@@ -52,9 +52,56 @@ export const CULTURE_TYPES = [
 
 export type CultureType = (typeof CULTURE_TYPES)[number];
 
+export const LANGUAGE_KINDS = ['language', 'dialect'] as const;
+export type LanguageKind = (typeof LANGUAGE_KINDS)[number];
+
+export const LANGUAGE_STATUSES = ['living', 'liturgical', 'extinct'] as const;
+export type LanguageStatus = (typeof LANGUAGE_STATUSES)[number];
+
+/** 16 perceptually distinct cartographic language colors shared across generator, renderer shader, and UI. */
+export const LANGUAGE_PALETTE = [
+  '#3b7ea1',
+  '#c96846',
+  '#4e9368',
+  '#b98b2f',
+  '#7b5db8',
+  '#2d9699',
+  '#b8557f',
+  '#6e8f3d',
+  '#9e6b43',
+  '#4f62b5',
+  '#c25656',
+  '#3d8572',
+  '#c49a45',
+  '#8c5a9c',
+  '#557d9e',
+  '#7d7a47',
+] as const;
+
+export const LANGUAGE_PALETTE_RGB: readonly (readonly [number, number, number])[] =
+  LANGUAGE_PALETTE.map((hex) => [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ]);
+
+export interface Language {
+  id: number;
+  name: string;
+  kind: LanguageKind;
+  status: LanguageStatus;
+  parentLanguageId?: number;
+  namebaseId: string;
+  originCultureId?: number;
+  colorHex: string;
+  pinned: boolean;
+}
+
 export interface Culture {
   id: number;
   name: string;
+  primaryLanguageId: number;
+  secondaryLanguageIds?: number[];
   namebaseId: string;
   architecturalStyle: ArchitecturalStyle;
   cultureType: CultureType;
@@ -167,6 +214,7 @@ export interface Religion {
   centerSettlementId: number;
   holySiteSettlementIds: number[];
   originCultureId?: number;
+  liturgicalLanguageId?: number;
   expansionism: number;
   colorHex: string;
   isCult: boolean;
@@ -193,6 +241,8 @@ export interface Polity {
   regime: PolityRegime;
   capitalSettlementId: number;
   dominantCultureId: number;
+  officialLanguageIds: number[];
+  officialReligionIds: number[];
   stateReligionId: number | null;
   pinned: boolean;
 }
@@ -874,6 +924,7 @@ export interface Settlement {
   polityId: number;
   cultureId: number;
   religionShares: Record<number, number>;
+  languageShares: Record<number, number>;
   citySeed: number;
   population: number;
   administrativeTier: AdministrativeTier;

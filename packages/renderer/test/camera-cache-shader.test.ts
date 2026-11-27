@@ -12,8 +12,15 @@ import {
   offsetLonLatMeters,
 } from '@fantasy-maps/core';
 import {
+  CITY_LINE_FRAGMENT_GLSL,
+  CITY_LINE_VERTEX_GLSL,
+  CITY_POLYGON_FRAGMENT_GLSL,
   compileGuardedProgram,
   injectSceneHeader,
+  LINE_DEFAULT_FRAGMENT_GLSL,
+  LINE_VERTEX_GLSL,
+  SYMBOL_DEFAULT_FRAGMENT_GLSL,
+  SYMBOL_VERTEX_GLSL,
   TileGpuCache,
   ViewportCamera,
   type ViewportInsets,
@@ -279,5 +286,26 @@ describe('guarded shader compiler', () => {
     const once = injectSceneHeader('#version 300 es\nvoid main() { gl_Position = u_tileMatrix * vec4(0.0); }');
     expect(once).toContain('uniform mat4 u_tileMatrix;');
     expect(injectSceneHeader(once)).toBe(once);
+  });
+
+  // Owner 2026-11-26: fine rail detail and city infrastructure must not fade in with zoom;
+  // they should simply be present at full opacity as you approach like real maps.
+  it('city and rail shaders do not alpha-fade station tracks, platforms, or city detail in on zoom', () => {
+    expect(CITY_POLYGON_FRAGMENT_GLSL).not.toMatch(/smoothstep\([^)]*u_zoom\)/);
+    expect(CITY_POLYGON_FRAGMENT_GLSL).not.toContain('stationTracksShown(');
+    expect(CITY_LINE_VERTEX_GLSL).not.toContain('stationTracksShown(');
+    expect(CITY_LINE_FRAGMENT_GLSL).not.toMatch(/alpha\s*=\s*[^;]*smoothstep\([^)]*u_zoom\)/);
+    expect(LINE_VERTEX_GLSL).not.toContain('smoothstep(0.75 * apartPx');
+    expect(LINE_DEFAULT_FRAGMENT_GLSL).not.toMatch(/smoothstep\([^)]*u_zoom\)[^;]*pxHalfW/);
+    expect(SYMBOL_DEFAULT_FRAGMENT_GLSL).not.toMatch(/smoothstep\([^)]*u_zoom\)/);
+  });
+
+  it('map labels stay full size or grow as you zoom in and never scale below 1.0', () => {
+    const scales = [...SYMBOL_VERTEX_GLSL.matchAll(/mix\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*smoothstep/g)];
+    expect(scales.length).toBeGreaterThanOrEqual(3);
+    for (const [, lo, hi] of scales) {
+      expect(Number(lo)).toBeGreaterThanOrEqual(1.0);
+      expect(Number(hi)).toBeGreaterThanOrEqual(Number(lo));
+    }
   });
 });

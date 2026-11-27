@@ -85,4 +85,31 @@ describe('the map key', () => {
       expect(rail.kind === 'line' && rail.color).toBe(css(strokeOf(style, 'rails')));
     }
   });
+
+  it('adds a Languages section listing living languages when supplied', () => {
+    const sections = mapLegend(CLEAN_ATLAS_STYLE, tech({}), [], [
+      {
+        id: 1,
+        name: 'Tirilmic',
+        kind: 'language',
+        status: 'living',
+        namebaseId: 'medieval-romance',
+        colorHex: '#3b7ea1',
+        pinned: false,
+      },
+      {
+        id: 2,
+        name: 'Karic',
+        kind: 'language',
+        status: 'living',
+        namebaseId: 'germanic',
+        colorHex: '#c96846',
+        pinned: false,
+      },
+    ]);
+    const langSection = sections.find((s) => s.id === 'languages');
+    expect(langSection).toBeDefined();
+    expect(langSection!.entries.map((e) => e.label)).toEqual(['Tirilmic', 'Karic']);
+    expect(langSection!.entries.every((e) => e.description === '')).toBe(true);
+  });
 });

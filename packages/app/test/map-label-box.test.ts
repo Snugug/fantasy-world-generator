@@ -10,23 +10,23 @@ import { mapLabelBox, mapLabelZoomScale } from '../src/lib/map-label-box';
 const atlas = { baseFontSize: 24, glyphs: Object.fromEntries([...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ '].map((c) => [c, { glyphAdvance: 12 }])) } as never;
 
 describe('the size the map draws a name', () => {
-  it('a realm name is as wide as its letters at 18.5 px plus the spacing between them, at the zoom scale', () => {
-    // 4 letters x (12 x 18.5/24) + 3 gaps x (2 x 18.5/24), times 0.95 below zoom 3.5.
+  it('a realm name is as wide as its letters at 21 px plus the spacing between them, at the zoom scale', () => {
+    // 4 letters x (12 x 21/24) + 3 gaps x (2.4 x 21/24), times 1.0 below zoom 3.5.
     const box = mapLabelBox('Abcd', 'realm', 3, atlas);
-    expect(box.width).toBeCloseTo((4 * 9.25 + 3 * (2 * 18.5) / 24) * 0.95, 5);
-    expect(box.height).toBeCloseTo(18.5 * 0.95, 5);
+    expect(box.width).toBeCloseTo(4 * 10.5 + 3 * ((2.4 * 21) / 24), 5);
+    expect(box.height).toBeCloseTo(21.0, 5);
   });
 
-  it('a realm name is drawn 1.32 times its set size from zoom 7.5', () => {
-    expect(mapLabelZoomScale('realm', 7.5)).toBeCloseTo(1.32, 5);
-    expect(mapLabelZoomScale('realm', 12)).toBeCloseTo(1.32, 5);
-    expect(mapLabelBox('Abcd', 'realm', 9, atlas).width).toBeCloseTo((4 * 9.25 + 3 * (2 * 18.5) / 24) * 1.32, 5);
+  it('a realm name is drawn 1.38 times its set size from zoom 8.0', () => {
+    expect(mapLabelZoomScale('realm', 8.0)).toBeCloseTo(1.38, 5);
+    expect(mapLabelZoomScale('realm', 12)).toBeCloseTo(1.38, 5);
+    expect(mapLabelBox('Abcd', 'realm', 9, atlas).width).toBeCloseTo((4 * 10.5 + 3 * ((2.4 * 21) / 24)) * 1.38, 5);
   });
 
   it('a ward name is measured in capitals, which the map draws it in', () => {
     const narrowLower = { baseFontSize: 24, glyphs: { a: { glyphAdvance: 6 }, A: { glyphAdvance: 18 } } } as never;
-    // 2 letters x (18 x 12.6/24) + 1 gap x 1.6, times 0.92 below zoom 14.
-    expect(mapLabelBox('aa', 'ward', 13, narrowLower).width).toBeCloseTo((2 * 18 * (12.6 / 24) + 1.6) * 0.92, 5);
+    // 2 letters x (18 x 15.5/24) + 1 gap x 1.8, times 1.0 below zoom 13.5.
+    expect(mapLabelBox('aa', 'ward', 13, narrowLower).width).toBeCloseTo(2 * 18 * (15.5 / 24) + 1.8, 5);
   });
 
   it('a longer name is wider', () => {

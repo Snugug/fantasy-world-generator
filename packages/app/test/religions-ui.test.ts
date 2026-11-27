@@ -8,7 +8,11 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
-import { CARTOGRAPHIC_OVERLAYS, getVisibleOverlays } from '../src/lib/studioHelpers.js';
+import {
+  CARTOGRAPHIC_OVERLAYS,
+  getVisibleOverlays,
+  resolveStreetBuildingReligion,
+} from '../src/lib/studioHelpers.js';
 import { mapLegend } from '../src/lib/map-legend.js';
 import { computeWorldContentFingerprint } from '../src/worker/tile-cache-db.js';
 
@@ -56,14 +60,14 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
     expect(getVisibleOverlays(DEFAULT_TRANSPORT_TECH).some((o) => o.id === 'religions')).toBe(true);
   });
 
-  it('includes a Religions section with multi-faith hatch key and world faiths when religions are provided', () => {
+  it('includes a Religions section listing world faiths when religions are provided', () => {
     const withoutReligions = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH);
     expect(withoutReligions.some((s) => s.id === 'religions')).toBe(false);
 
     const withReligions = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH, sampleReligions);
     const section = withReligions.find((s) => s.id === 'religions');
     expect(section).toBeDefined();
-    expect(section!.entries.some((e) => e.sample.kind === 'swatch-hatch')).toBe(true);
+    expect(section!.entries.some((e) => e.id === 'religion-mixed')).toBe(false);
     expect(section!.entries.some((e) => e.label === 'Faith of Sol')).toBe(true);
     expect(section!.entries.some((e) => e.label === 'Court of Vael')).toBe(true);
   });
@@ -94,6 +98,7 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
       tectonicBoundaries: [],
       volcanoes: [],
       cultures: [],
+      languages: [],
       religions: [],
       namebases: [],
       polities: [],
@@ -105,5 +110,101 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
     baseState.cells.religionId[0] = 3;
     const fpAfter = computeWorldContentFingerprint(baseState, true);
     expect(fpAfter).not.toBe(fpBefore);
+  });
+
+  it('resolves the religion for religious landmarks and shrine buildings in a city inspector', () => {
+    const settlement = {
+      id: 1,
+      religionShares: { 1: 0.65, 2: 0.35 },
+      institutions: [
+        {
+          id: 'inst-temple-1',
+          domain: 'religious',
+          kind: 'temple',
+          scale: 'major',
+          distribution: 'compound',
+          fortified: false,
+          tag: 'Faith of Sol',
+          anchoredWardId: 'w-sacred',
+          pinned: false,
+        },
+        {
+          id: 'inst-shrine-2',
+          domain: 'religious',
+          kind: 'shrine',
+          scale: 'minor',
+          distribution: 'dispersed',
+          fortified: false,
+          tag: 'Vael (Court of Vael)',
+          anchoredWardId: 'w-harbor',
+          pinned: false,
+        },
+        {
+          id: 'inst-market',
+          domain: 'economic',
+          kind: 'market',
+          scale: 'major',
+          distribution: 'landmark',
+          fortified: false,
+          tag: 'Grand Exchange',
+          anchoredWardId: 'w-trade',
+          pinned: false,
+        },
+      ],
+    } as unknown as WorldState['settlements'][number];
+
+    // Direct religion name on a temple landmark
+    const temple = resolveStreetBuildingReligion(settlement, sampleReligions, {
+      institutionId: 'inst-temple-1',
+    });
+    expect(temple?.label).toBe('Faith of Sol');
+    expect(temple?.religion?.id).toBe(1);
+
+    // Pantheon/patron "Deity (Religion)" tag matches the underlying religion
+    const patronShrine = resolveStreetBuildingReligion(settlement, sampleReligions, {
+      institutionId: 'inst-shrine-2',
+    });
+    expect(patronShrine?.label).toBe('Vael (Court of Vael)');
+    expect(patronShrine?.religion?.id).toBe(2);
+
+    // Non-religious landmark returns null
+    expect(
+      resolveStreetBuildingReligion(settlement, sampleReligions, {
+        institutionId: 'inst-market',
+      }),
+    ).toBeNull();
+
+    // Non-landmark 'shrine' building in a ward with a tagged religious institution picks that ward's faith
+    const harborShrine = resolveStreetBuildingReligion(settlement, sampleReligions, {
+      buildingKind: 'shrine',
+      wardId: 'w-harbor',
+    });
+    expect(harborShrine?.label).toBe('Vael (Court of Vael)');
+    expect(harborShrine?.religion?.id).toBe(2);
+
+    // Non-landmark 'shrine' building in a ward without a dedicated religious institution falls back to dominant faith
+    const genericShrine = resolveStreetBuildingReligion(settlement, sampleReligions, {
+      buildingKind: 'shrine',
+      wardId: 'w-residential',
+    });
+    expect(genericShrine?.label).toBe('Faith of Sol');
+    expect(genericShrine?.religion?.id).toBe(1);
+
+    // Non-religious regular building returns null
+    expect(
+      resolveStreetBuildingReligion(settlement, sampleReligions, {
+        buildingKind: 'residential',
+        wardId: 'w-sacred',
+      }),
+    ).toBeNull();
+
+    // Style-signature religious landmark without an authoritative institution entry still resolves religion
+    const sigMonastery = resolveStreetBuildingReligion(settlement, sampleReligions, {
+      institutionId: 'sig-1',
+      landmarkKind: 'monastery',
+      wardId: 'w-harbor',
+    });
+    expect(sigMonastery?.label).toBe('Vael (Court of Vael)');
+    expect(sigMonastery?.religion?.id).toBe(2);
   });
 });

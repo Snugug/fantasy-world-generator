@@ -32,14 +32,14 @@ describe('Tectonic overlays and Map Key', () => {
   });
 
   it('adds Geology & Hazards legend entries only when Volcanoes or Seismic Zones overlays are enabled', () => {
-    const baseLegend = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH, [], { hasTectonics: true });
+    const baseLegend = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH, [], [], { hasTectonics: true });
     expect(baseLegend.find((s) => s.id === 'geology')).toBeUndefined();
 
     const styleWithGeo = structuredClone(CLEAN_ATLAS_STYLE);
     applyOverlayVisibility(styleWithGeo, 'volcanoes', true);
     applyOverlayVisibility(styleWithGeo, 'seismic-zones', true);
 
-    const geoLegend = mapLegend(styleWithGeo, DEFAULT_TRANSPORT_TECH, [], { hasTectonics: true });
+    const geoLegend = mapLegend(styleWithGeo, DEFAULT_TRANSPORT_TECH, [], [], { hasTectonics: true });
     const geo = geoLegend.find((s) => s.id === 'geology');
     expect(geo).toBeDefined();
     expect(geo!.entries.map((e) => e.id)).toEqual([

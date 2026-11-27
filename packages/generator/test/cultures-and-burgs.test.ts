@@ -53,6 +53,7 @@ function emptyWorld(meta: WorldMeta, namebases: Namebase[] = []): WorldState {
     tectonicBoundaries: [],
     volcanoes: [],
     cultures: [],
+    languages: [],
     religions: [],
     namebases,
     polities: [],

@@ -31,7 +31,7 @@ import {
 import { collectSettlementHinterland, computeDryLandComponents, riverThresholdFor } from './road-graph.js';
 import { groundProfileOfPiece, type GroundProfile } from './rail-ground.js';
 import { layStretch, type LaidStretch, type LayRules } from './rail-lay.js';
-import { drawnBadEnds, drawnCapitalsApart, drawnCrowded, drawnFarRoundPairs, drawnStopShortEnds, type FarRoundLimits } from './rail-drawn-journeys.js';
+import { drawnBadEnds, drawnCapitalsApart, drawnCrowded, drawnFarRoundPairs, drawnIdleRailStretches, drawnStopShortEnds, type FarRoundLimits } from './rail-drawn-journeys.js';
 import { groundElevationAt } from './terrain-ground.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -76,7 +76,8 @@ export const RAILWAY_ENGINEERING_RULES = {
   /**
    * A line may bridge water where the straight span between the land either side crosses at most
    * this much of it, km (owner, 2026-11-19: a short bridge over a bay's corner, not a climb over
-   * the hills behind it). The longest railway bridges of the age were about 3 km (Tay, 1878).
+   * the hills behind it). The longest railway bridges of the age were about 3 km (Tay, 1878); the
+   * owner keeps it there (2026-11-27).
    */
   bridgeMaxWaterKm: 3,
   /** A kilometre of bridge costs this many kilometres of level line. */
@@ -1701,6 +1702,8 @@ export const RAIL_PLAN_RULES = {
   maxBandCells: 10,
   /** Searches a corridor makes, calls added and dropped, before it is given up. */
   maxCorridorAttempts: 12,
+  /** Villages a last-resort join of bordering capitals may pass without calling, and tries of each kind (see routeLine). */
+  lastResortPassTries: 3,
   /** A major place's station is laid out along its trunks' bearings, sighted this far along each. */
   axisSightKm: 40,
   /** A line is laid until a landmass has its share of rail; one that would take it more than this share past it is left out. */
@@ -1738,6 +1741,12 @@ export const RAIL_PLAN_RULES = {
   densityLimit: 1.5,
   /** A line may not end heading within this many degrees of a station under farKm ahead that is farDetour times that by rail. */
   stopShortConeDeg: 30,
+  /**
+   * The same check on the drawn network, where a flagged end gets a second try run on to the
+   * station it points at: within this many degrees (the end the owner rejected in round 5, Suvara,
+   * points 38° off Ornaia; rail-shapes stopShortConeDeg).
+   */
+  drawnStopShortConeDeg: 40,
   /** Candidate lines join line ends no farther apart than this, km. */
   maxLineKm: 400,
   /** Candidate lines planned in each round of the ranking before the round gives up. */
@@ -1781,14 +1790,31 @@ export interface RailPlanReport {
   seatCalls?: Array<{ seatId: number; stationIds: number[] }>;
   /** `end>station` a line end points at that no line within the rules reaches from it (no stop-short). */
   unreachableAhead?: string[];
+  /**
+   * Line ends that stopped short on the drawn track run on to the station they pointed at, on a
+   * second try (owner, 2026-11-22: a line ending pointed at a station runs on to it; laid for the
+   * line's shape, whatever the trade): the end, the station and the run-on's stations.
+   */
+  runOns?: Array<{ endId: number; toId: number; stationIds: number[] }>;
   /** Joins of bordering capitals laid on a second try (held as a late line): the capital and the line's stations. */
   relaxedJoins?: Array<{ seatId: number; stationIds: number[] }>;
+  /**
+   * Joins of bordering capitals laid as a last resort, passing a village without calling there
+   * (owner, 2026-11-27): the two capitals, the village and the line's stations.
+   */
+  villagesPassed?: Array<{ capitalIds: [number, number]; villageIds: number[]; stationIds: number[] }>;
   /**
    * Stretches the straightening could not pull straight end to end, keyed `a:b` (station ids, a < b), with
    * the rule that held the straight line back (owner ruling 2026-11-20: straight only where no dearer
    * on the ground and within every track rule).
    */
   notStraight?: Record<string, string>;
+  /**
+   * Lines the drawn-network checks barred between plans, in order: what was barred (seat or line
+   * ends, by station ids), the check, and the faults it found (owner, 2026-11-27: an important line
+   * is never dropped without its reason on record).
+   */
+  barredLines?: Array<{ what: string; ids: number[]; check: string; faults: string[] }>;
   /** Dead-end branches laid again (the jogging branches pass): the dead end, the station it left and the one it joined. */
   movedBranches?: Array<{ endId: number; fromId: number; toId: number }>;
   /** The mature plan's build order: units of lines by landmass, laid whole or not at all. */
@@ -1884,6 +1910,8 @@ export function generateEngineeredRailRoutes(
   const crowdingLines = new Set<string>();
   let spurSteps: SpurStep[] = [];
   const memo = createRailPlanMemo();
+  /** Every line barred between plans, with its check and faults: put on the last plan's report. */
+  const barredLog: NonNullable<RailPlanReport['barredLines']> = [];
   const plan = (): Route[] => {
     spurSteps = [];
     return planEngineeredRailRoutes(state, orderedSettlements, riverThreshold, startRouteId, existingPinnedRailRoutes, waterPortIds, baseRoutes, tech, barred, spurSteps, exempt, pairProfiles, noHomeSeats, seatsFirst, lateBanned, runOnFirst, crowdingLines, memo);
@@ -1920,7 +1948,7 @@ export function generateEngineeredRailRoutes(
     majorPopulation: RAIL_PLAN_RULES.majorPopulation,
   };
   /** Seats whose home line, as drawn in `routes`, adds a journey far round by rail. */
-  const homeLinesFarRound = (routes: ReadonlyArray<Route>): Array<{ seat: number; late: boolean; call: boolean; stations: number[] }> => {
+  const homeLinesFarRound = (routes: ReadonlyArray<Route>): Array<{ seat: number; late: boolean; call: boolean; stations: number[]; faults: string[] }> => {
     const rep = railPlanReports.get(state);
     const homes: Array<{ kind: RailLineKind; stationIds: number[]; seatId?: number; call?: boolean }> = [
       ...(rep?.lines ?? []).filter((l) => l.kind === 'home' || l.kind === 'late'),
@@ -1944,13 +1972,27 @@ export function generateEngineeredRailRoutes(
       return set;
     };
     const withAll = drawnBad(all);
-    const bad: Array<{ seat: number; late: boolean; call: boolean; stations: number[] }> = [];
+    const bad: Array<{ seat: number; late: boolean; call: boolean; stations: number[]; faults: string[] }> = [];
+    // A stretch another planned line runs over too is not this line's alone: a line laid out over
+    // track already there (out to a junction, or on through it) lists every station on that track,
+    // and taking that track away would take the other lines' faults with it.
+    const linesOn = new Map<string, number>();
+    for (const l of rep?.lines ?? []) {
+      const own = new Set<string>();
+      for (let k = 1; k < l.stationIds.length; k++) own.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+      for (const key of own) linesOn.set(key, (linesOn.get(key) ?? 0) + 1);
+    }
     for (const h of homes) {
       const pairs = new Set<string>();
-      for (let k = 1; k < h.stationIds.length; k++) pairs.add(`${Math.min(h.stationIds[k - 1]!, h.stationIds[k]!)}:${Math.max(h.stationIds[k - 1]!, h.stationIds[k]!)}`);
+      for (let k = 1; k < h.stationIds.length; k++) {
+        const key = `${Math.min(h.stationIds[k - 1]!, h.stationIds[k]!)}:${Math.max(h.stationIds[k - 1]!, h.stationIds[k]!)}`;
+        if ((linesOn.get(key) ?? 0) <= 1) pairs.add(key);
+      }
+      if (pairs.size === 0) continue;
       const without = drawnBad(all.filter((r) => !pairs.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`)));
       const seatId = h.seatId ?? h.stationIds[0]!;
-      if ([...withAll].some((k) => !without.has(k))) bad.push({ seat: seatId, late: h.kind === 'late', call: !!h.call, stations: h.stationIds.filter((x) => x !== seatId) });
+      const faults = [...withAll].filter((k) => !without.has(k));
+      if (faults.length > 0) bad.push({ seat: seatId, late: h.kind === 'late', call: !!h.call, stations: h.stationIds.filter((x) => x !== seatId), faults });
     }
     return bad;
   };
@@ -1959,6 +2001,7 @@ export function generateEngineeredRailRoutes(
   let runOnRounds = 0;
   let movedRounds = 0;
   let crowdRounds = 0;
+  let idleRounds = 0;
   /** `a:b` ends of a main or bulk line whose track crowds a station on the drawn track and whose stations all keep rail without it, if any. */
   const crowdingLine = (routes: ReadonlyArray<Route>): string | null => {
     const rep = railPlanReports.get(state);
@@ -2035,13 +2078,17 @@ export function generateEngineeredRailRoutes(
       if (homeBad.length > 0 && homeRounds >= MAX_HOME_REPLANS && homeBad.some((b) => !noHomeSeats.has(b.seat))) {
         // Out of rounds: the seats whose lines still break a rule get none, and the network is
         // planned again without them.
-        for (const b of homeBad) noHomeSeats.add(b.seat);
+        for (const b of homeBad) {
+          if (!noHomeSeats.has(b.seat)) barredLog.push({ what: 'seat gets no line (out of rounds)', ids: [b.seat, ...b.stations], check: 'home line far round on the drawn network', faults: b.faults });
+          noHomeSeats.add(b.seat);
+        }
         out = plan();
         continue;
       }
       if (homeBad.length > 0 && homeRounds < MAX_HOME_REPLANS) {
         homeRounds++;
         for (const b of homeBad) {
+          barredLog.push({ what: b.call ? 'seat call' : b.late ? 'late line' : 'home line', ids: [b.seat, ...b.stations], check: 'home line far round on the drawn network', faults: b.faults });
           // A seat's second-pass line is barred to the stations it reached, so the next plan tries the
           // next way; a home line's seat gets none.
           if (b.call) lateBanned.add(`${b.seat}>${Math.min(b.stations[0]!, b.stations[1]!)}+${Math.max(b.stations[0]!, b.stations[1]!)}`);
@@ -2069,6 +2116,7 @@ export function generateEngineeredRailRoutes(
       if (movedBad.length > 0 && movedRounds < MAX_HOME_REPLANS) {
         movedRounds++;
         for (const k of movedBad) lateBanned.add(k);
+        barredLog.push({ what: 'moved branch', ids: [], check: 'moved branch stops short or ends where no line may', faults: movedBad });
         out = plan();
         continue;
       }
@@ -2078,12 +2126,13 @@ export function generateEngineeredRailRoutes(
       if (crowder && crowdRounds < MAX_HOME_REPLANS) {
         crowdRounds++;
         crowdingLines.add(crowder);
+        barredLog.push({ what: 'main or bulk line', ids: crowder.split(':').map(Number), check: 'crowds a station on the drawn track', faults: [crowder] });
         out = plan();
         continue;
       }
       // A line end that stops short of a station on the drawn track: planned again with that end run on
       // to it in a second try (held as a seat's late line, and checked on the drawn network after).
-      const shortNow = [...drawnStopShortEnds(state, [...existingPinnedRailRoutes, ...out], RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.stopShortConeDeg)].filter(
+      const shortNow = [...drawnStopShortEnds(state, [...existingPinnedRailRoutes, ...out], RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.drawnStopShortConeDeg)].filter(
         (k) => !runOnFirst.has(k) && !lateBanned.has(k) && !(railPlanReports.get(state)?.unreachableAhead ?? []).includes(k),
       );
       if (shortNow.length > 0 && runOnRounds < MAX_HOME_REPLANS) {
@@ -2091,6 +2140,39 @@ export function generateEngineeredRailRoutes(
         for (const k of shortNow) runOnFirst.add(k);
         out = plan();
         continue;
+      }
+      // A seat's second-pass line with a stretch that, on the drawn network, is on no faster journey
+      // of two places that trade (owner ruling 2026-11-19: rail is judged by travel time) is barred
+      // from the station beyond that stretch, and the network planned again (rescale: a run-on from
+      // Styub to Vyshl left Vyshl's line on to Puts carrying nothing).
+      if (idleRounds < MAX_HOME_REPLANS) {
+        const rep = railPlanReports.get(state);
+        const late = (rep?.lines ?? []).filter((l) => l.kind === 'late' && l.seatId !== undefined);
+        if (late.length > 0) {
+          const pairs = (memo.economy ??= buildRailEconomy(state, baseRoutes)).pairs;
+          const idle = drawnIdleRailStretches(state, [...baseRoutes.filter((r) => r.medium !== 'rail'), ...existingPinnedRailRoutes, ...out], pairs);
+          const keys: string[] = [];
+          for (const l of late) {
+            const ids = l.stationIds;
+            const from = ids.indexOf(l.seatId!);
+            for (let k = 1; k < ids.length; k++) {
+              if (!idle.has(`${Math.min(ids[k - 1]!, ids[k]!)}:${Math.max(ids[k - 1]!, ids[k]!)}`)) continue;
+              // The stretch's station farther along the line from the seat.
+              const far = from >= 0 && from >= k ? ids[k - 1]! : ids[k]!;
+              const key = `${l.seatId}>${far}`;
+              if (!lateBanned.has(key) && !keys.includes(key)) keys.push(key);
+            }
+          }
+          if (keys.length > 0) {
+            idleRounds++;
+            for (const key of keys) {
+              lateBanned.add(key);
+              barredLog.push({ what: 'late line', ids: key.split('>').map(Number), check: 'a stretch on no faster journey of two places that trade', faults: [key] });
+            }
+            out = plan();
+            continue;
+          }
+        }
       }
       const now = served(out);
       const lost = [...stepsOf.keys()].filter((id) => seat.has(id) && !now.has(id) && !exempt.has(id) && passedBeside(id, out));
@@ -2102,6 +2184,8 @@ export function generateEngineeredRailRoutes(
     }
     out = plan();
   }
+  const finalReport = railPlanReports.get(state);
+  if (finalReport && barredLog.length > 0) finalReport.barredLines = barredLog;
   return out;
 }
 
@@ -3627,6 +3711,10 @@ function planEngineeredRailRoutes(
   };
   /** Whether a leg may run on track out to a junction in open country (off while lines already laid are reshaped). */
   let junctionsAllowed = true;
+  /** While the last try at joining bordering capitals runs: a line may pass a village it cannot call at (see routeLine). */
+  let villagesPassedAsLastResort = false;
+  /** Villages the last try passes without calling from the start (see routeLine). */
+  const villagesToPass = new Set<number>();
   /** Cheapest leg within the rules: no fork off track, no crossing, a turn limit, the ruling gradient. */
   const legTouchStamp = new Uint32Array(mesh.cellCount);
   let legTouched: number[] = [];
@@ -4035,20 +4123,54 @@ function planEngineeredRailRoutes(
    * on from the heading the last one arrived with. Every place the line passes becomes a call and
    * the line is searched again; a call that cannot be made is dropped and kept clear of.
    * `endGoals`, when given, replaces the last stop: the line may end at any of those cells.
+   *
+   * While villagesPassedAsLastResort is set (the last try at joining bordering capitals), the line
+   * passes the villages in villagesToPass without calling, and one that cannot be laid is tried
+   * again passing as well one village it dropped (see routeLineOnce's `passBy`), the villages in
+   * the order they were dropped.
    */
   const routeLine = (
     stopsIn: ReadonlyArray<Settlement>,
     band: Uint8Array | null,
     opts: { endGoals?: ReadonlyMap<number, number>; fixed?: ReadonlySet<number>; clear?: ReadonlyArray<number> } = {},
   ): { path: number[]; why: string } | { path: null; why: string } => {
+    const base = villagesPassedAsLastResort && villagesToPass.size > 0 ? villagesToPass : null;
+    const first = routeLineOnce(stopsIn, band, opts, base);
+    if (first.path || !villagesPassedAsLastResort) return first;
+    const ends = new Set([stopsIn[0]!.id, stopsIn[stopsIn.length - 1]!.id]);
+    const villages = first.cleared.filter((id) => !ends.has(id) && !isCallingPlace(settlementById.get(id)!)).slice(0, RULES.lastResortPassTries);
+    for (const id of villages) {
+      const r = routeLineOnce(stopsIn, band, opts, new Set([...villagesToPass, id]));
+      if (r.path) return r;
+    }
+    return first;
+  };
+  /**
+   * routeLine's search. `passBy`, when given, holds villages the line may pass without calling
+   * (owner, 2026-11-27, Magderfurg: where a village beside the only way through cannot be called at
+   * within the rules, the line passes it rather than leave two networks apart): they are no stops,
+   * and only their own cells are kept clear. Returns, with the result, the places dropped and kept clear of, in
+   * the order they were dropped.
+   */
+  const routeLineOnce = (
+    stopsIn: ReadonlyArray<Settlement>,
+    band: Uint8Array | null,
+    opts: { endGoals?: ReadonlyMap<number, number>; fixed?: ReadonlySet<number>; clear?: ReadonlyArray<number> },
+    passBy: ReadonlySet<number> | null,
+  ): ({ path: number[]; why: string } | { path: null; why: string }) & { cleared: number[] } => {
     const land = landComp[stopsIn[0]!.cellId]!;
-    let stops = stopsIn.slice();
+    let stops = passBy ? stopsIn.filter((s, i) => !passBy.has(s.id) || i === 0 || i === stopsIn.length - 1) : stopsIn.slice();
     const fixed = new Set<number>(opts.fixed ?? []);
     fixed.add(stops[0]!.id);
     if (!opts.endGoals) fixed.add(stops[stops.length - 1]!.id);
     const forbid = new Uint8Array(mesh.cellCount);
-    const cleared = new Set<number>(opts.clear ?? []);
-    for (const id of cleared) for (const c of clearanceOf(settlementById.get(id)!)) forbid[c] = 1;
+    const cleared = new Set<number>((opts.clear ?? []).filter((id) => !passBy?.has(id)));
+    const droppedOrder: number[] = [];
+    const keepClear = (): void => {
+      for (const id of cleared) for (const c of clearanceOf(settlementById.get(id)!)) forbid[c] = 1;
+      for (const id of passBy ?? []) forbid[settlementById.get(id)!.cellId] = 1;
+    };
+    keepClear();
     const legFailures = new Map<number, number>();
     /** Legs found winding, by station pair: searched again kept to the ellipse a straight-enough stretch fits in. */
     const ellipse = new Map<string, Uint8Array>();
@@ -4101,17 +4223,18 @@ function planEngineeredRailRoutes(
         const victim =
           pair.find((s) => legFailures.get(s.id)! >= 2 && pair.length > 1 && s.population >= Math.max(...pair.map((p) => p.population))) ??
           pair.sort((x, y) => x.population - y.population || x.id - y.id)[0];
-        if (!victim) return { path: null, why: why || `no leg ${stops[failedAt - 1]!.name}–${stops[failedAt]!.name} (${legStats})` };
+        if (!victim) return { path: null, why: why || `no leg ${stops[failedAt - 1]!.name}–${stops[failedAt]!.name} (${legStats})`, cleared: droppedOrder };
         why = `could not call at ${victim.name}`;
         report.skipped.push({ targetId: victim.id, why: `call dropped by ${stops[0]!.name}–${stops[stops.length - 1]!.name}: no leg ${stops[failedAt - 1]!.name}–${stops[failedAt]!.name} (${legStats})`, score: 0 });
         stops = stops.filter((s) => s !== victim);
         cleared.add(victim.id);
+        droppedOrder.push(victim.id);
         forbid.fill(0);
-        for (const id of cleared) for (const c of clearanceOf(settlementById.get(id)!)) forbid[c] = 1;
+        keepClear();
         continue;
       }
-      if (path.length < 2) return { path: null, why: 'no line' };
-      const passed = placesPassed(path).filter((n) => !cleared.has(n.s.id));
+      if (path.length < 2) return { path: null, why: 'no line', cleared: droppedOrder };
+      const passed = placesPassed(path).filter((n) => !cleared.has(n.s.id) && !passBy?.has(n.s.id));
       if (passed.length === 0) {
         // No stretch between two stations winds: a winding one is searched again within its ellipse.
         let winding = false;
@@ -4139,14 +4262,14 @@ function planEngineeredRailRoutes(
           ellipse.set(key, mask);
           winding = true;
         }
-        if (!winding) return { path, why: '' };
+        if (!winding) return { path, why: '', cleared: droppedOrder };
         stops = stopsOn(path);
         if (opts.endGoals) {
           stops.pop();
           stops.push(settlementByCell.get(path[path.length - 1]!)!);
         }
         forbid.fill(0);
-        for (const id of cleared) for (const c of clearanceOf(settlementById.get(id)!)) forbid[c] = 1;
+        keepClear();
         continue;
       }
       // Insert each passed place between the stops either side of where it is passed.
@@ -4167,9 +4290,9 @@ function planEngineeredRailRoutes(
         stops.push(settlementByCell.get(path[path.length - 1]!)!);
       }
       forbid.fill(0);
-      for (const id of cleared) for (const c of clearanceOf(settlementById.get(id)!)) forbid[c] = 1;
+      keepClear();
     }
-    return { path: null, why: why || 'calls did not settle' };
+    return { path: null, why: why || 'calls did not settle', cleared: droppedOrder };
   };
 
   // New track may carry on from a station's track at up to the open-country limit, at a cost.
@@ -5241,6 +5364,17 @@ function planEngineeredRailRoutes(
         }
         return null;
       };
+      /**
+       * Whether a train coming in to `st` on its track from `t` carries on through it onto another of its
+       * tracks. Running on along that track to the end of a line is for a line that would otherwise turn
+       * back at `st` (Abilley at Chaoxian, run on to Jing); where trains coming in that way carry on
+       * through `st`, the line ends at `st` (owner, 2026-11-27: Dvarbhashti's line "should be making a
+       * gentler turn left and terminating at Takeo", not running on to Kergui, the coast line's end).
+       */
+      const carriesThrough = (st: number, t: number): boolean => {
+        for (const o of g.nodeNeighbors.get(st) ?? []) if (o !== t && dot(dirOf(t, st), dirOf(st, o)) >= MAX_STATION_TURN_COS) return true;
+        return false;
+      };
       /** A train through `st` can run onto its track to `t`: from `before` (or, with none, straight on from a track at the other end). */
       const throughOn = (st: number, t: number, before: number): boolean => {
         if (before >= 0) return dot(dirOf(before, st), dirOf(st, t)) >= MAX_STATION_TURN_COS;
@@ -5288,7 +5422,7 @@ function planEngineeredRailRoutes(
       if (runOn && si === 0 && a === path[0]) {
         for (const t of [...(g.nodeNeighbors.get(a) ?? [])].sort((x, y) => x - y)) {
           const run = runToEnd(a, t);
-          if (!run) continue;
+          if (!run || carriesThrough(a, t)) continue;
           const [along, far] = run;
           runOnFar.push(far);
           const inward = [far, ...[...along].reverse()];
@@ -5348,7 +5482,7 @@ function planEngineeredRailRoutes(
       if (runOn && si === segs.length - 1 && b === path[path.length - 1]) {
         for (const t of [...(g.nodeNeighbors.get(b) ?? [])].sort((x, y) => x - y)) {
           const run = runToEnd(b, t);
-          if (!run) continue;
+          if (!run || carriesThrough(b, t)) continue;
           const [along, far] = run;
           runOnFar.push(far);
           // Anywhere along it: the branch merges where it meets the track at a gentle angle.
@@ -5934,6 +6068,78 @@ function planEngineeredRailRoutes(
           }
           ringsAreNoJourney = false;
         }
+        // Last, where neither try joined them: the same lines, each allowed to pass a village it
+        // cannot call at without calling there (owner, 2026-11-27, Magderfurg: a village beside the
+        // only way through does not keep two networks apart). A line that could call at a village
+        // only by winding round to come in from its far side passes that village too: no railway
+        // swung round in open country just to enter a town from the far side, and no train reverses
+        // mid-line (owner, 2026-11-27, Erburt). Laid only within every other rule, passing no seat or
+        // town and no village that has a station.
+        if (!joined && find(p.id) !== find(q.id)) {
+          villagesPassedAsLastResort = true;
+          // Held as the second try's join is: as a seat's late line, checked on the drawn network after.
+          ringsAreNoJourney = true;
+          const passedOf = (path: ReadonlyArray<number>): Settlement[] => placesPassed(path).map((n) => n.s);
+          const windingVillages = (path: ReadonlyArray<number>): Settlement[] => {
+            const out: Settlement[] = [];
+            const lineEnds = new Set([path[0]!, path[path.length - 1]!]);
+            for (const seg of splitAtStations(path)) {
+              const a = settlementByCell.get(seg[0]!)!;
+              const b = settlementByCell.get(seg[seg.length - 1]!)!;
+              if (pathMeters(seg) <= 1.33 * dist(a, b)) continue;
+              for (const x of [a, b]) if (!lineEnds.has(x.cellId) && !stations.has(x.id) && !isCallingPlace(x) && !out.includes(x)) out.push(x);
+            }
+            return out;
+          };
+          const tries: Array<() => number[] | null> = [
+            ...candidates
+              .filter((c) => (find(c.a.id) === P && find(c.b.id) === Q) || (find(c.a.id) === Q && find(c.b.id) === P))
+              .sort((x, y) => estimate(y) - estimate(x))
+              .map((c) => () => route(c)),
+            ...starts.map((a) => () => lineTo(a, pieceQ, 2000, new Set(), true).path),
+          ];
+          for (const attempt of tries) {
+            villagesToPass.clear();
+            let path = attempt();
+            // A stretch that winds into a village: tried again passing that village.
+            for (let more = 0; path && more < RULES.lastResortPassTries; more++) {
+              const wind = windingVillages(path).filter((x) => !villagesToPass.has(x.id));
+              if (wind.length === 0) break;
+              for (const x of wind) villagesToPass.add(x.id);
+              path = attempt();
+            }
+            const tag = `join ${p.name}–${q.name} as a last resort${villagesToPass.size ? ` passing ${[...villagesToPass].map((id) => settlementById.get(id)!.name).join(', ')}` : ''}`;
+            if (!path) {
+              report.skipped.push({ targetId: p.id, why: `${tag}: no line`, score: 0 });
+              continue;
+            }
+            const broken = rulesHold(path);
+            if (broken) {
+              report.skipped.push({ targetId: p.id, why: `${tag}: ${broken}`, score: 0 });
+              continue;
+            }
+            const passed = passedOf(path);
+            // Villages passed, and nothing else: no seat or town, and no village with a station.
+            if (passed.length === 0 || passed.length > RULES.lastResortPassTries || passed.some((x) => isCallingPlace(x) || stations.has(x.id))) {
+              report.skipped.push({ targetId: p.id, why: `${tag}: passes ${passed.map((x) => x.name).join(', ') || 'nothing'}`, score: 0 });
+              continue;
+            }
+            // No stretch of it winds (the limit routeLine straightens to).
+            const winds = splitAtStations(path).some((seg) => pathMeters(seg) > 1.33 * dist(settlementByCell.get(seg[0]!)!, settlementByCell.get(seg[seg.length - 1]!)!));
+            if (winds) {
+              report.skipped.push({ targetId: p.id, why: `join ${p.name}–${q.name} passing ${passed.map((x) => x.name).join(', ')}: a stretch winds`, score: 0 });
+              continue;
+            }
+            layLine(path, 'link', p.id);
+            (report.relaxedJoins ??= []).push({ seatId: p.id, stationIds: stopsOn(path).map((x) => x.id) });
+            (report.villagesPassed ??= []).push({ capitalIds: [p.id, q.id], villageIds: passed.map((x) => x.id), stationIds: stopsOn(path).map((x) => x.id) });
+            joined = true;
+            break;
+          }
+          villagesToPass.clear();
+          villagesPassedAsLastResort = false;
+          ringsAreNoJourney = false;
+        }
         if (!joined) report.skipped.push({ targetId: p.id, why: `join ${p.name}–${q.name}: no line within the rules`, score: 0 });
       }
     }
@@ -6203,6 +6409,7 @@ function planEngineeredRailRoutes(
             continue;
           }
           layLine(r.path, 'late', me.id);
+          (report.runOns ??= []).push({ endId: me.id, toId: t.id, stationIds: stopsOn(r.path).map((x) => x.id) });
           break;
         }
       }

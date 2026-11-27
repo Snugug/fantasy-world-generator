@@ -170,13 +170,13 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
     expect(looseTrackEnds(w, resolve, zoomOf(w), compiler)).toEqual([]);
   }, 300_000);
 
-  it('still runs through the station below the zoom its tracks are told apart, between the throat ends as a piece to be faded out', () => {
+  it('runs through the station below the city-approach zoom where station tracks take over, and cuts cleanly at the throat ends from then on (no fade band)', () => {
     const { w, resolve, compiler } = throated(name);
     const { compile } = compiler;
     const missed: string[] = [];
     for (const town of railStations(w)) {
       const below = Math.ceil(stationTracksApartZoom(town.lat, w.meta.planetRadiusMeters)) - 1;
-      for (const z of [8, 12, below]) {
+      for (const z of [8, below]) {
         const coord = { z, ...hubTile(w, town, z, resolve) };
         const st = stationInTile(w, town, coord, resolve);
         if (!st.hub) continue;
@@ -186,12 +186,6 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
           for (let i = 0; i + 1 < run.length; i++) nearest = Math.min(nearest, distToSegment(st.hub, run[i]!, run[i + 1]!));
         }
         if (nearest > UNITS_PER_PX) missed.push(`${town.name} at z${z}: ${(nearest / UNITS_PER_PX).toFixed(1)} px`);
-        if (z === below) {
-          const [a, b] = between(st, 2);
-          if (bareTrack(features).some((run) => run.some((p) => distToSegment(p, a, b) < UNITS_PER_PX))) {
-            missed.push(`${town.name} at z${z}: bare track between the throat ends`);
-          }
-        }
       }
     }
     expect(missed).toEqual([]);

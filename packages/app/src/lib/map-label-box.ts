@@ -13,9 +13,9 @@ import type { SdfGlyphAtlas } from '@fantasy-maps/tiles';
 export type MapLabelKind = 'realm' | 'ward' | 'landmark';
 
 const LAYOUT: Record<MapLabelKind, { fontPx: number; trackingPx: number; upper: boolean }> = {
-  realm: { fontPx: 18.5, trackingPx: 2.0 * (18.5 / 24), upper: false },
-  ward: { fontPx: 12.6, trackingPx: 1.6, upper: true },
-  landmark: { fontPx: 14, trackingPx: 0.45, upper: false },
+  realm: { fontPx: 21.0, trackingPx: 2.4 * (21.0 / 24), upper: false },
+  ward: { fontPx: 15.5, trackingPx: 1.8, upper: true },
+  landmark: { fontPx: 16.5, trackingPx: 0.35, upper: false },
 };
 
 const smoothstep = (a: number, b: number, x: number): number => {
@@ -26,8 +26,8 @@ const smoothstep = (a: number, b: number, x: number): number => {
 /** How much the label shader enlarges a name of `kind` at `zoom`. */
 export function mapLabelZoomScale(kind: MapLabelKind, zoom: number): number {
   return kind === 'realm'
-    ? 0.95 + (1.32 - 0.95) * smoothstep(3.5, 7.5, zoom)
-    : 0.92 + (1.12 - 0.92) * smoothstep(14, 18, zoom);
+    ? 1.0 + (1.38 - 1.0) * smoothstep(3.5, 8.0, zoom)
+    : 1.0 + (1.38 - 1.0) * smoothstep(13.5, 18.0, zoom);
 }
 
 /** Width and height, in CSS px, of `name` as the map draws it at `zoom`. */

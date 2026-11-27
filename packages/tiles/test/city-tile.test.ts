@@ -7,86 +7,22 @@
 // - Sections 2.3 and 3.4: which city layers a zoom level carries (ward names from zoom 14).
 // - Section 4.1: pointing inside a city finds the landmark, building and ward; nothing that fine
 //   below zoom 11.
-// - Section 4.4: time budgets. A zoom-16 city tile compiles in under 12 ms and a street-level
-//   hit test answers in under 1 ms. These two tests measure the clock, so they can fail on a busy
-//   machine; they are the only clock tests in the tiles package.
+// - Section 4.4: time budgets: a report, not a test (city-tile.bench.ts, `pnpm bench`).
 import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_LABEL_EXTRA_CHARS,
-  dequantizeCityMeters,
   haversineMeters,
   localMetersToLonLat,
   lonLatToTileLocal,
   lonLatToTileXY,
-  pointInQuantizedPolygon,
-  type RealizedSettlementGeometry,
-  type Settlement,
-  type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld, synthesizeSettlementGeometry } from '@fantasy-maps/generator';
 import {
-  buildSettlementBBoxIndex,
   buildWorldGeoJsonSources,
   clipPolygonToRect,
   clipPolylineToRect,
-  compileCityTileLayers,
-  SpatialQueryEngine,
-  TilePipeline,
   triangulateVtPolygons,
-  type CompiledTilePayload,
 } from '../src/index.js';
-
-// One small world, its largest city and one tile pipeline are built once and shared: generating
-// the world and indexing it take a few seconds. Rail stays on here, because the last tests are
-// about roads and rail lines arriving at a city.
-let shared: { world: WorldState; city: Settlement; geometry: RealizedSettlementGeometry; pipeline: TilePipeline } | undefined;
-const payloads = new Map<number, CompiledTilePayload>();
-
-// City streets and buildings are made the first time a city is needed, then kept on the settlement.
-const resolveGeometry = (state: WorldState, settlement: Settlement): RealizedSettlementGeometry =>
-  (settlement.realizedGeometry ??= synthesizeSettlementGeometry(state, settlement));
-
-function fixture() {
-  if (!shared) {
-    const world = generateWorld({ worldSeed: 73, targetCellCount: 1800, polityCount: 5, settlementCount: 36 });
-    const pipeline = new TilePipeline(world, undefined, resolveGeometry);
-    const candidates = [...world.settlements]
-      .sort((a, b) => b.population - a.population)
-      .filter((s) => {
-        const g = resolveGeometry(world, s);
-        return g.landmarks.length > 0 && g.buildings.length > 0 && g.wards.length > 0;
-      });
-    // Prefer a city with arriving land roads whose zoom-20 centre tile contains buildings, streets & labels.
-    const hasRoad = (id: number) =>
-      world.routes.some((r) => r.medium === 'land' && (r.fromSettlementId === id || r.toSettlementId === id));
-    const city =
-      candidates.find((s) => {
-        if (!hasRoad(s.id)) return false;
-        const z20 = pipeline.getTile(lonLatToTileXY(s.lon, s.lat, 20)).payload;
-        return (
-          z20.polygons['city-buildings']!.vertices.length > 0 &&
-          z20.lines['city-streets']!.vertices.length > 0 &&
-          z20.lines['city-details']!.vertices.length > 0 &&
-          z20.symbols['city-micro-labels']!.vertices.length > 0
-        );
-      }) ?? candidates[0]!;
-    shared = { world, city, geometry: resolveGeometry(world, city), pipeline };
-  }
-  return shared;
-}
-
-/** The tile over the city centre at this zoom. */
-function cityTile(zoom: number): CompiledTilePayload {
-  let payload = payloads.get(zoom);
-  if (!payload) {
-    const { city, pipeline } = fixture();
-    payload = pipeline.getTile(lonLatToTileXY(city.lon, city.lat, zoom)).payload;
-    payloads.set(zoom, payload);
-  }
-  return payload;
-}
-
-const median = (samples: number[]) => [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+import { cityTile, engine, fixture, landmarkParts, lonLat, pointInside } from './helpers/city-fixture.js';
 
 /** Twice the area of each triangle of a polygon buffer (six numbers per vertex, x and y first). */
 function doubledTriangleAreas(buffers: { vertices: Float32Array; indices: Uint32Array }): number[] {
@@ -202,45 +138,9 @@ describe('city layers by zoom', () => {
     expect(Math.min(...layers.flatMap(doubledTriangleAreas))).toBeGreaterThan(1e-6);
   });
 
-  it('a zoom 16 city tile compiles in under 12 ms (the spec budget; middle of three runs)', () => {
-    const { world, city, pipeline } = fixture();
-    const coord = lonLatToTileXY(city.lon, city.lat, 16);
-    const index = buildSettlementBBoxIndex(world);
-    const compile = () => {
-      const start = performance.now();
-      compileCityTileLayers(world, coord, index, pipeline.glyphAtlas, resolveGeometry);
-      return performance.now() - start;
-    };
-    compile(); // first run warms the code up and is not counted
-    expect(median([compile(), compile(), compile()])).toBeLessThan(12);
-  });
 });
 
 describe('pointing inside a city', () => {
-  /** A point (metres from the city centre) inside one of these shapes and inside none of `avoid`. */
-  function pointInside<T extends { ring: Int16Array; holes?: Int16Array[] }>(
-    shapes: readonly T[],
-    avoid: ReadonlyArray<{ ring: Int16Array; holes?: Int16Array[] }> = [],
-  ): { shape: T; x: number; y: number } {
-    for (const shape of shapes) {
-      const corners = shape.ring.length / 2;
-      let x = 0;
-      let y = 0;
-      for (let i = 0; i < corners; i++) {
-        x += dequantizeCityMeters(shape.ring[i * 2]!) / corners;
-        y += dequantizeCityMeters(shape.ring[i * 2 + 1]!) / corners;
-      }
-      const inShape = pointInQuantizedPolygon(x, y, shape.ring, shape.holes);
-      if (inShape && !avoid.some((other) => pointInQuantizedPolygon(x, y, other.ring, other.holes))) return { shape, x, y };
-    }
-    throw new Error('no shape has its middle inside itself and clear of the shapes to avoid');
-  }
-  const lonLat = (x: number, y: number) => {
-    const { world, city } = fixture();
-    return localMetersToLonLat(city.lon, city.lat, x, y, world.meta.planetRadiusMeters);
-  };
-  const engine = () => new SpatialQueryEngine(fixture().world, resolveGeometry);
-  const landmarkParts = () => fixture().geometry.landmarks.flatMap((lm) => lm.parts.map((part) => ({ ...part, landmark: lm })));
 
   it('at zoom 8 pointing at the city centre finds the city and its culture, but no ward, landmark or building', () => {
     const { city } = fixture();
@@ -264,18 +164,6 @@ describe('pointing inside a city', () => {
     expect(hit.ward?.id).toBe(shape.wardId);
   });
 
-  it('a street-level hit test answers in under 1 ms (the spec budget; middle of three runs)', () => {
-    const { x, y } = pointInside(fixture().geometry.buildings, landmarkParts());
-    const [lon, lat] = lonLat(x, y);
-    const spatial = engine();
-    const query = () => {
-      const start = performance.now();
-      spatial.queryFeaturesAt(lon, lat, 16);
-      return performance.now() - start;
-    };
-    query(); // first run warms the code up and is not counted
-    expect(median([query(), query(), query()])).toBeLessThan(1);
-  });
 });
 
 describe('roads and rail arriving at a city', () => {

@@ -1,6 +1,6 @@
-import type { Religion, TransportTechParams } from '@fantasy-maps/core';
+import type { Language, Religion, TransportTechParams } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
-import { BIOME_GUIDE_ENTRIES, formatSlugLabel } from './studioHelpers.js';
+import { BIOME_GUIDE_ENTRIES, formatLanguageMeta, formatSlugLabel } from './studioHelpers.js';
 
 /** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
 export type LegendSample =
@@ -68,6 +68,7 @@ export function mapLegend(
   style: MapStyleSpec,
   tech: TransportTechParams,
   religions: readonly Religion[] = [],
+  languages: readonly Language[] = [],
   options: { hasTectonics?: boolean } = {},
 ): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
@@ -198,32 +199,40 @@ export function mapLegend(
   );
 
   if (religions.length > 0) {
-    const firstColor = religions[0]!.colorHex;
-    const secondColor = religions[1]?.colorHex ?? '#3e7db0';
-    const thirdColor = religions[2]?.colorHex;
     sections.push({
       id: 'religions',
       title: 'Religions',
-      entries: [
-        {
-          id: 'religion-mixed',
-          label: 'Multi-faith borderland',
-          description:
-            'Diagonal stripes show overlapping faiths (10% or more each), sized in proportion to their share.',
-          sample: {
-            kind: 'swatch-hatch',
-            color: firstColor,
-            accent: secondColor,
-            ...(thirdColor ? { tertiary: thirdColor } : {}),
-          },
-        },
-        ...religions.map((r) => ({
-          id: `religion-${r.id}`,
-          label: r.name,
-          description: `${formatSlugLabel(r.form)}${r.originKind !== 'original' ? ` (${formatSlugLabel(r.originKind)})` : ''} · ${r.tenets.slice(0, 2).join(', ')}.`,
-          sample: { kind: 'swatch' as const, color: r.colorHex },
-        })),
-      ],
+      entries: religions.map((r) => ({
+        id: `religion-${r.id}`,
+        label: r.name,
+        description: `${formatSlugLabel(r.form)}${r.originKind !== 'original' ? ` (${formatSlugLabel(r.originKind)})` : ''} · ${r.tenets.slice(0, 2).join(', ')}.`,
+        sample: { kind: 'swatch' as const, color: r.colorHex },
+      })),
+    });
+  }
+
+  const livingLanguages = languages.filter((l) => l.status === 'living');
+  if (livingLanguages.length > 0) {
+    sections.push({
+      id: 'languages',
+      title: 'Languages',
+      entries: livingLanguages.map((l) => {
+        const meta = formatLanguageMeta(l, languages);
+        const childDialects = livingLanguages
+          .filter((d) => d.kind === 'dialect' && d.parentLanguageId === l.id)
+          .map((d) => d.name);
+        const description = meta
+          ? `${meta}.`
+          : childDialects.length > 0
+            ? `Dialects: ${childDialects.join(', ')}.`
+            : '';
+        return {
+          id: `language-${l.id}`,
+          label: l.name,
+          description,
+          sample: { kind: 'swatch' as const, color: l.colorHex },
+        };
+      }),
     });
   }
 

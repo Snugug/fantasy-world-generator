@@ -22,12 +22,18 @@ export type TileWorkerRequest =
       precomputedSources: WorldGeoJsonCollections;
       terrainSnapshot: TerrainCacheSnapshot;
       religionsSource?: GeoJSON.FeatureCollection | null;
+      languagesSource?: GeoJSON.FeatureCollection | null;
       volcanoesSource?: GeoJSON.FeatureCollection | null;
       seismicZonesSource?: GeoJSON.FeatureCollection | null;
       faultLinesSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
+      worldGen: number;
+      source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setLanguagesSource';
       worldGen: number;
       source: GeoJSON.FeatureCollection | null;
     }
@@ -109,6 +115,7 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         precomputedSources: msg.precomputedSources,
         terrainSnapshot: msg.terrainSnapshot,
         religionsSource: msg.religionsSource ?? null,
+        languagesSource: msg.languagesSource ?? null,
         volcanoesSource: msg.volcanoesSource ?? null,
         seismicZonesSource: msg.seismicZonesSource ?? null,
         faultLinesSource: msg.faultLinesSource ?? null,
@@ -121,6 +128,12 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setReligionsSource') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setReligionsSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setLanguagesSource') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setLanguagesSource(msg.source);
       return;
     }
 

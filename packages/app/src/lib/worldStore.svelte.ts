@@ -231,6 +231,7 @@ export class WorldStudioStore {
   private tileEpoch = 1;
   private worldSeq = 0;
   private religionsOverlayRequestedWorldSeq = 0;
+  private languagesOverlayRequestedWorldSeq = 0;
   private volcanoesOverlayRequestedWorldSeq = 0;
   private seismicOverlayRequestedWorldSeq = 0;
 
@@ -863,6 +864,7 @@ export class WorldStudioStore {
     this.tileEpoch++;
     this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
     this.ensureReligionsOverlayLoaded();
+    this.ensureLanguagesOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1022,6 +1024,7 @@ export class WorldStudioStore {
     if (this.renderer) {
       this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
       this.ensureReligionsOverlayLoaded();
+      this.ensureLanguagesOverlayLoaded();
       this.requestRender();
     }
   }
@@ -1091,6 +1094,37 @@ export class WorldStudioStore {
     }
   }
 
+  /**
+   * Lazily triggers Languages overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureLanguagesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'languages')) return;
+    if (this.languagesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.languagesOverlayRequestedWorldSeq = this.worldSeq;
+
+    const cached = this.renderer.getCachedTileCoords();
+    const cachedByKey = new Map<string, TileCoord>();
+    for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
+
+    // Order visible tiles first so on-screen tiles patch in the very first batch
+    const ordered: TileCoord[] = [];
+    const seen = new Set<string>();
+    for (const v of this.renderer.camera.visibleTiles(20)) {
+      const k = tileCoordKey(v);
+      if (cachedByKey.has(k) && !seen.has(k)) {
+        seen.add(k);
+        ordered.push(cachedByKey.get(k)!);
+      }
+    }
+    for (const [k, c] of cachedByKey) {
+      if (!seen.has(k)) ordered.push(c);
+    }
+
+    this.post({ type: 'enableLanguagesOverlay', epoch: this.tileEpoch, coords: ordered });
+  }
+
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
@@ -1099,6 +1133,9 @@ export class WorldStudioStore {
       (overlayId === 'religions' || overlayId === 'volcanoes' || overlayId === 'seismic-zones')
     ) {
       this.ensureReligionsOverlayLoaded();
+    }
+    if (overlayId === 'languages' && visible) {
+      this.ensureLanguagesOverlayLoaded();
     }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
@@ -1127,6 +1164,9 @@ export class WorldStudioStore {
         layerId === 'fault-lines')
     ) {
       this.ensureReligionsOverlayLoaded();
+    }
+    if (layerId === 'languages' && visible) {
+      this.ensureLanguagesOverlayLoaded();
     }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
@@ -1610,6 +1650,7 @@ export class WorldStudioStore {
     this.cityA11yInFlight.clear();
     this.worldSeq++;
     this.religionsOverlayRequestedWorldSeq = 0;
+    this.languagesOverlayRequestedWorldSeq = 0;
     this.volcanoesOverlayRequestedWorldSeq = 0;
     this.seismicOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
@@ -1748,6 +1789,7 @@ export class WorldStudioStore {
 
       if (this.renderer) {
         this.ensureReligionsOverlayLoaded();
+    this.ensureLanguagesOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();
