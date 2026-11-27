@@ -1067,5 +1067,113 @@ export function placeCityLandmarks(
     });
   }
 
+  // Reoccupied ruins: place 1-2 inspectable ancient precursor ruin monuments (broken sanctum /
+  // ruined watchtower / crumbling colonnade) so the ruin heritage is unmistakably visible on screen.
+  if (
+    ctx.palimpsest.layeringMode === 'reoccupied-ruin' &&
+    ctx.palimpsest.substrateStyle !== undefined &&
+    ctx.palimpsest.substrateStyleIndex !== undefined
+  ) {
+    const ruinStyleIndex = ctx.palimpsest.substrateStyleIndex;
+    const ruinCount = scaleBand === 'village' ? 1 : 2;
+    const ruinLabels = ['Ruined Sanctuary', 'Ancient Watchtower', 'Crumbling Colonnade'] as const;
+    const primaryWardId = settlement.wards[0]?.id ?? 'ward-0';
+
+    for (let ri = 0; ri < ruinCount; ri++) {
+      const s = scaleBand === 'village' ? 20 : scaleBand === 'town' ? 24 : 28;
+      const rad = s * 0.72;
+      let pos: Pt | null = null;
+      let ang = primaryAxisRad + ri * 0.85;
+
+      // Prefer a visible dry site near the town's inner-to-mid ring clear of streets & landmarks
+      const minR = Math.max(wardPart.plazaRadiusM + rad + 12, baseRadiusM * 0.24);
+      const maxR = Math.max(minR + 50, baseRadiusM * 0.62);
+      for (let attempt = 0; attempt < 36; attempt++) {
+        const a = primaryAxisRad + ri * Math.PI + (attempt / 36) * Math.PI * 2;
+        const r = minR + ((attempt % 6) / 6) * (maxR - minR);
+        const rx = center[0] + Math.cos(a) * r;
+        const ry = center[1] + Math.sin(a) * r;
+        if (!ctx.isInsideEnvelope(rx, ry)) continue;
+        if (ctx.isInWater(rx, ry, rad * 0.5)) continue;
+        if (occupancy.overlaps(rx, ry, rad, 5)) continue;
+        if (isBlockedSpot(rx, ry, rad)) continue;
+        const testOuter =
+          ri === 0
+            ? rectPoly(s * 1.15, s * 0.9, ang, rx, ry)
+            : regularPoly(8, s * 0.68, ang, rx, ry);
+        if (!streetIndex.clear([testOuter], LANDMARK_STREET_MARGIN_M)) continue;
+        pos = [rx, ry];
+        break;
+      }
+      if (!pos) continue;
+
+      occupancy.insert(pos[0], pos[1], rad);
+      const parts: CityLandmarkPart[] = [];
+      const pushRuinPart = (
+        rawPts: Pt[],
+        role: CityLandmarkPart['role'],
+        heightClass: 1 | 2 | 3 | 4,
+        roofTone: number,
+        holePts?: Pt[],
+      ): void => {
+        const clean = ensureClosedUniqueRing(rawPts, 2);
+        if (!clean) return;
+        const cleanHole = holePts ? ensureClosedUniqueRing(holePts, 1) : null;
+        parts.push({
+          ring: encodeMeterRing(clean),
+          holes: cleanHole ? [encodeMeterRing(ensureWinding(cleanHole, false))] : undefined,
+          role,
+          roofTone,
+          heightClass,
+        });
+      };
+
+      if (ri === 0) {
+        // Broken precursor sanctuary: stone plinth + hollow ruined perimeter wall + corner monolith stub
+        pushRuinPart(rectPoly(s * 1.24, s * 0.98, ang, pos[0], pos[1]), 'precinct', 1, 0);
+        const wallOuter = rectPoly(s * 1.04, s * 0.80, ang, pos[0], pos[1]);
+        const wallInner = insetPoly(wallOuter, 0.56, pos);
+        pushRuinPart(wallOuter, 'main', 2, 2, wallInner);
+        const stubOff = rotateTranslate([[s * 0.34, s * 0.22]], ang, pos[0], pos[1])[0]!;
+        pushRuinPart(regularPoly(6, s * 0.22, ang, stubOff[0], stubOff[1]), 'tower', 3, 3);
+      } else {
+        // Ruined watchtower / crumbling octagonal ring
+        const outer = regularPoly(8, s * 0.68, ang, pos[0], pos[1]);
+        const inner = insetPoly(outer, 0.52, pos);
+        pushRuinPart(outer, 'main', 2, 2, inner);
+        const stubOff = rotateTranslate([[s * 0.26, -s * 0.14]], ang, pos[0], pos[1])[0]!;
+        pushRuinPart(regularPoly(8, s * 0.24, ang, stubOff[0], stubOff[1]), 'tower', 3, 3);
+      }
+
+      if (parts.length === 0) continue;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const part of parts) {
+        const b = computeQuantizedBoundsMeters(part.ring);
+        if (b[0] < minX) minX = b[0];
+        if (b[1] < minY) minY = b[1];
+        if (b[2] > maxX) maxX = b[2];
+        if (b[3] > maxY) maxY = b[3];
+      }
+
+      landmarks.push({
+        id: lmSeq++,
+        institutionId: `ruin-${ri + 1}`,
+        wardId: primaryWardId,
+        kind: ri === 0 ? 'temple' : 'citadel',
+        localizedLabel: ruinLabels[ri % ruinLabels.length]!,
+        scale: 'standard',
+        parts,
+        centroid: pos,
+        boundsMeters: [minX, minY, maxX, maxY],
+        minZoom: 10,
+        styleIndex: ruinStyleIndex,
+        ruined: true,
+      });
+    }
+  }
+
   return landmarks;
 }

@@ -33,6 +33,123 @@ import {
   type SettlementGraph,
 } from './settlement-graph.js';
 
+export type ReligionEcology =
+  | 'universal'
+  | 'forest'
+  | 'riparian'
+  | 'maritime'
+  | 'highland'
+  | 'arid'
+  | 'tundra'
+  | 'steppe';
+
+const FOREST_RELIGION_BIOMES: ReadonlySet<Biome> = new Set<Biome>([
+  'temperate-deciduous-forest',
+  'temperate-rainforest',
+  'boreal-forest',
+  'tropical-rainforest',
+  'tropical-seasonal-forest',
+]);
+
+/**
+ * Classifies a religion's ecological affinity from its paradigm, tenets, sacred figures, and hearth.
+ * Doctrinal faiths (`sovereign`, `communion`, `mystery`, `veneration`, generic `pantheon`) stay
+ * `'universal'`, while nature- and place-bound faiths carry a concrete biome/hydrology affinity.
+ */
+export function deriveReligionEcology(
+  r: Pick<Religion, 'form' | 'tenets' | 'deities'>,
+  hearthBiome: Biome,
+  hearthElev: number,
+  hearthFlux: number,
+  hearthHarbor: boolean,
+): ReligionEcology {
+  const tenets = r.tenets ?? [];
+  const spheres = (r.deities ?? []).map((d) => d.sphere);
+  if (r.form === 'animism') {
+    if (tenets.includes('Sacred Waters') || spheres.some((s) => s.includes('Rivers'))) return 'riparian';
+    if (tenets.includes('Tidal Offerings') || spheres.some((s) => s.includes('Tides'))) return 'maritime';
+    if (tenets.includes('Sacred Groves') || spheres.some((s) => s.includes('Groves'))) return 'forest';
+    if (tenets.includes('Highland Sanctuaries') || spheres.some((s) => s.includes('Peaks'))) return 'highland';
+    if (tenets.includes('Oasis Custodianship') || spheres.some((s) => s.includes('Oases'))) return 'arid';
+    if (tenets.includes('Hearth-Keeping') || spheres.some((s) => s.includes('Frost'))) return 'tundra';
+    if (tenets.includes('Open-Sky Rites') || spheres.some((s) => s.includes('Sky & Thunder'))) return 'steppe';
+    if (hearthFlux >= 6 || hearthBiome === 'wetland') return 'riparian';
+    if (FOREST_RELIGION_BIOMES.has(hearthBiome)) return 'forest';
+    if (hearthHarbor) return 'maritime';
+    if (hearthElev >= 600 || hearthBiome === 'alpine') return 'highland';
+    if (hearthBiome === 'desert') return 'arid';
+    if (hearthBiome === 'tundra' || hearthBiome === 'ice') return 'tundra';
+    if (hearthBiome === 'temperate-grassland' || hearthBiome === 'savanna') return 'steppe';
+    return 'universal';
+  }
+  if (r.form === 'patron' || r.form === 'pantheon' || r.form === 'discipline') {
+    if (tenets.includes('Tidal Offerings') || spheres.some((s) => s.includes('Tides') || s.includes('Seas'))) {
+      return 'maritime';
+    }
+    if (tenets.includes('Highland Sanctuaries') && (hearthElev >= 600 || hearthBiome === 'alpine')) {
+      return 'highland';
+    }
+    if (tenets.includes('Oasis Custodianship') && hearthBiome === 'desert') {
+      return 'arid';
+    }
+  }
+  return 'universal';
+}
+
+/**
+ * Returns ecological compatibility `[0.16..1.12]` of a religion's ecology with a settlement's biome,
+ * elevation, river flux, and coastal access. Note: riparian water-worship thrives along desert
+ * river valleys (`flux >= 6`, Nile/Euphrates style) while fading in dry deserts and frozen tundra.
+ */
+export function ecologicalCompatibility(
+  ecology: ReligionEcology,
+  biome: Biome,
+  elev: number,
+  flux: number,
+  hasHarbor: boolean,
+): number {
+  switch (ecology) {
+    case 'universal':
+      return 1.0;
+    case 'riparian':
+      if (flux >= 6 || biome === 'wetland') return 1.1;
+      if (FOREST_RELIGION_BIOMES.has(biome) || hasHarbor) return 0.72;
+      if (biome === 'desert' || biome === 'tundra' || biome === 'ice') return 0.16;
+      return 0.48;
+    case 'forest':
+      if (FOREST_RELIGION_BIOMES.has(biome)) return 1.1;
+      if (biome === 'wetland') return 0.75;
+      if (biome === 'desert' || biome === 'tundra' || biome === 'ice' || biome === 'alpine') return 0.16;
+      return 0.36;
+    case 'maritime':
+      if (hasHarbor) return 1.12;
+      if (flux >= 12 || biome === 'wetland') return 0.68;
+      return 0.22;
+    case 'highland':
+      if (elev >= 550 || biome === 'alpine') return 1.1;
+      if (elev >= 300) return 0.68;
+      return 0.28;
+    case 'arid':
+      if (biome === 'desert' || biome === 'mediterranean-scrub') return 1.1;
+      if (biome === 'savanna' || biome === 'temperate-grassland') return 0.72;
+      if (biome === 'tundra' || biome === 'ice' || biome === 'tropical-rainforest' || biome === 'temperate-rainforest') {
+        return 0.18;
+      }
+      return 0.42;
+    case 'tundra':
+      if (biome === 'tundra' || biome === 'ice' || biome === 'boreal-forest' || biome === 'alpine') return 1.1;
+      if (biome === 'temperate-deciduous-forest' || biome === 'temperate-grassland') return 0.48;
+      return 0.16;
+    case 'steppe':
+      if (biome === 'temperate-grassland' || biome === 'savanna' || biome === 'mediterranean-scrub') return 1.1;
+      if (biome === 'desert' || biome === 'tundra') return 0.55;
+      if (biome === 'tropical-rainforest' || biome === 'temperate-rainforest' || biome === 'wetland' || biome === 'ice') {
+        return 0.24;
+      }
+      return 0.5;
+  }
+}
+
 const DEFAULT_EXCLUSIVITY: Readonly<Record<ReligionForm, ReligionExclusivity>> = {
   pantheon: 'pluralist',
   sovereign: 'exclusive',
@@ -175,6 +292,8 @@ function pickParadigmForHearth(
     flux >= 10
   ) {
     weights.animism += 1.2;
+  } else if (biome === 'desert' || biome === 'tundra' || biome === 'ice') {
+    weights.animism *= 0.55;
   }
   if (elev >= 600 || biome === 'alpine') {
     weights.discipline += 1.1;
@@ -470,6 +589,25 @@ function assignStateReligions(
       if (r.form === 'sovereign') score += p.regime === 'theocracy' ? 1.2 : 0.4;
       if (r.form === 'patron' && hearth.id === cap.id) score += 2.8;
       if (r.form === 'animism') score -= 0.35;
+
+      // Penalize adopting a place-bound religion whose ecology clashes with the polity's capital
+      const hBiome = BIOMES[state.cells.biomeId[hearth.cellId]!] ?? 'temperate-grassland';
+      const hElev = state.cells.elevationMeters[hearth.cellId] ?? 0;
+      const hFlux = state.cells.runoffFlux[hearth.cellId] ?? 0;
+      const rEcology = deriveReligionEcology(r, hBiome, hElev, hFlux, settlementHasHarbor(state, hearth));
+      if (rEcology !== 'universal') {
+        const capBiome = BIOMES[state.cells.biomeId[cap.cellId]!] ?? 'temperate-grassland';
+        const capCompat = ecologicalCompatibility(
+          rEcology,
+          capBiome,
+          state.cells.elevationMeters[cap.cellId] ?? 0,
+          state.cells.runoffFlux[cap.cellId] ?? 0,
+          settlementHasHarbor(state, cap),
+        );
+        if (capCompat < 0.45) {
+          score -= 2.4 * (1 - capCompat);
+        }
+      }
       // Small deterministic tie-breaker from graph degree
       const hIdx = graph.idxById.get(hearth.id);
       if (hIdx !== undefined) score += Math.min(0.3, (graph.adj[hIdx]?.length ?? 0) * 0.05);
@@ -630,8 +768,15 @@ function computeRawInfluences(
     if (hearthIdx === undefined) continue;
 
     const hearth = settlements[hearthIdx]!;
-    const hearthBiome = sBiome[hearthIdx]!;
-    const hearthRiparian = sFlux[hearthIdx]! >= 8;
+    const hearthBiomeId = sBiome[hearthIdx]!;
+    const hearthBiome = BIOMES[hearthBiomeId] ?? 'temperate-grassland';
+    const rEcology = deriveReligionEcology(
+      r,
+      hearthBiome,
+      sElev[hearthIdx]!,
+      sFlux[hearthIdx]!,
+      sHarbor[hearthIdx] === 1,
+    );
     const borderMul = BORDER_MULTIPLIER[r.outreach];
     const expansionism = Math.max(0.4, r.expansionism || 1);
 
@@ -672,10 +817,15 @@ function computeRawInfluences(
           }
         }
 
-        // Paradigm-specific edge mechanics
+        // Paradigm-specific edge mechanics & ecological affinity
+        const vBiome = BIOMES[sBiome[v]!] ?? 'temperate-grassland';
+        const vEcoCompat =
+          rEcology !== 'universal'
+            ? ecologicalCompatibility(rEcology, vBiome, sElev[v]!, sFlux[v]!, sHarbor[v] === 1)
+            : 1.0;
+
         if (r.form === 'animism') {
-          const sameEco = sBiome[v] === hearthBiome || (hearthRiparian && sFlux[v]! >= 8);
-          cost *= sameEco ? 0.95 : 3.2;
+          cost *= vEcoCompat >= 0.85 ? 0.92 : Math.min(4.2, 1.15 / Math.max(0.22, vEcoCompat));
         } else if (r.form === 'veneration') {
           if (sv.cultureId === r.originCultureId) {
             cost *= edge.medium === 'sea' ? 0.48 : 0.45;
@@ -683,17 +833,21 @@ function computeRawInfluences(
             cost *= 2.4;
           }
         } else if (r.form === 'patron') {
-          if (edge.medium === 'sea' || edge.medium === 'open-sea') cost *= 4.0;
+          if (edge.medium === 'sea' || edge.medium === 'open-sea') cost *= rEcology === 'maritime' ? 1.25 : 4.0;
+          else if (rEcology !== 'universal' && vEcoCompat < 0.5) cost *= 1.9;
         } else if (r.form === 'discipline') {
           if (sv.population >= 6_000 || sElev[v]! >= 600 || sv.administrativeTier !== 'none') {
             cost *= 0.6;
           } else {
             cost *= 1.35;
           }
+          if (rEcology !== 'universal' && vEcoCompat < 0.5) cost *= 1.5;
         } else if (r.form === 'mystery') {
           if (edge.trade >= 0.5 || edge.medium === 'sea') cost *= 0.62;
         } else if (r.form === 'sovereign' && polityOfficialReligionWeight(vPolity, r.id) > 0) {
           cost *= polityOfficialReligionWeight(vPolity, r.id) >= 1 ? 0.72 : 0.85;
+        } else if (rEcology !== 'universal' && vEcoCompat < 0.5) {
+          cost *= 1.65;
         }
 
         const nextD = d + Math.max(1, cost);
@@ -744,16 +898,24 @@ function computeRawInfluences(
       }
 
       let patronRadial = 1;
+      const iBiome = BIOMES[sBiome[i]!] ?? 'temperate-grassland';
+      const iEcoCompat =
+        rEcology !== 'universal'
+          ? ecologicalCompatibility(rEcology, iBiome, sElev[i]!, sFlux[i]!, sHarbor[i] === 1)
+          : 1.0;
+
       if (r.form === 'patron') {
         const directKm = haversineMeters(hearth.lon, hearth.lat, s.lon, s.lat, radius) / 1000;
         patronRadial = detExp(-directKm / (210 * expansionism));
         score = score * 0.55 + patronRadial * 0.75 * (i === hearthIdx ? 2.0 : 1.0);
+        if (rEcology !== 'universal' && i !== hearthIdx) {
+          score *= 0.45 + 0.55 * iEcoCompat;
+        }
       } else if (r.form === 'animism') {
-        const sameEco = sBiome[i] === hearthBiome || (hearthRiparian && sFlux[i]! >= 8);
-        if (sameEco && effD < 520) {
+        if (iEcoCompat >= 0.85 && effD < 520) {
           score += i === hearthIdx ? 0.5 : 0.28 * detExp(-effD / 360);
-        } else if (!sameEco) {
-          score *= 0.28;
+        } else if (iEcoCompat < 0.85) {
+          score *= iEcoCompat;
         }
       } else if (r.form === 'veneration') {
         if (s.cultureId === r.originCultureId) {
@@ -767,8 +929,14 @@ function computeRawInfluences(
         } else if (s.population < 2_500 && sElev[i]! < 450) {
           score *= 0.45;
         }
+        if (rEcology !== 'universal' && i !== hearthIdx) {
+          score *= 0.55 + 0.45 * iEcoCompat;
+        }
       } else if (r.form === 'pantheon') {
         score *= 1 + Math.min(0.28, sTradeSum[i]! * 0.12);
+        if (rEcology !== 'universal' && i !== hearthIdx) {
+          score *= 0.55 + 0.45 * iEcoCompat;
+        }
       } else if (r.form === 'mystery') {
         const urbanPull =
           (s.population >= 15_000 ? 0.48 : s.population >= 6_000 ? 0.24 : 0.09) +

@@ -773,13 +773,20 @@ export interface ReligionNamingContext {
   secondaryParentName?: string;
 }
 
-const ANIMISM_SPIRIT_SPHERES: readonly { sphere: string; epithets: readonly string[] }[] = [
-  { sphere: 'Rivers & Springs', epithets: ['Voice of the Current', 'Keeper of the Confluence', 'Watcher of the Ford'] },
-  { sphere: 'Peaks & Stone', epithets: ['Old Father of Crags', 'Warden of the Ridge', 'Breath of the Summit'] },
-  { sphere: 'Groves & Roots', epithets: ['Heart of the Canopy', 'Keeper of the Deep Woods', 'Mother of Sap'] },
-  { sphere: 'Tides & Shoals', epithets: ['Mistress of the Reef', 'Whisper of the Undertow', 'Keeper of the Salt-Mist'] },
-  { sphere: 'Winds & Sky', epithets: ['Rider of the Monsoon', 'Shepherd of Clouds', 'Voice of the Gale'] },
-  { sphere: 'Hearth & Soil', epithets: ['Keeper of the Furrow', 'Spirit of the Warm Stone', 'Guardian of the Loam'] },
+const ANIMISM_SPIRIT_SPHERES: readonly {
+  sphere: string;
+  epithets: readonly string[];
+  niche: 'riparian' | 'highland' | 'forest' | 'maritime' | 'arid' | 'tundra' | 'steppe' | 'universal';
+}[] = [
+  { sphere: 'Rivers & Springs', epithets: ['Voice of the Current', 'Keeper of the Confluence', 'Watcher of the Ford'], niche: 'riparian' },
+  { sphere: 'Peaks & Stone', epithets: ['Old Father of Crags', 'Warden of the Ridge', 'Breath of the Summit'], niche: 'highland' },
+  { sphere: 'Groves & Roots', epithets: ['Heart of the Canopy', 'Keeper of the Deep Woods', 'Mother of Sap'], niche: 'forest' },
+  { sphere: 'Tides & Shoals', epithets: ['Mistress of the Reef', 'Whisper of the Undertow', 'Keeper of the Salt-Mist'], niche: 'maritime' },
+  { sphere: 'Oases & Dunes', epithets: ['Keeper of the Wellspring', 'Walker of the Salt-Flats', 'Voice of the Mirage'], niche: 'arid' },
+  { sphere: 'Frost & Aurora', epithets: ['Keeper of the Hearth-Flame', 'Watcher of the Thaw', 'Shepherd of the White Wastes'], niche: 'tundra' },
+  { sphere: 'Sky & Thunder', epithets: ['Lord of the Open Sky', 'Rider of the Storm', 'Voice of the Tallgrass'], niche: 'steppe' },
+  { sphere: 'Winds & Sky', epithets: ['Rider of the Monsoon', 'Shepherd of Clouds', 'Voice of the Gale'], niche: 'universal' },
+  { sphere: 'Hearth & Soil', epithets: ['Keeper of the Furrow', 'Spirit of the Warm Stone', 'Guardian of the Loam'], niche: 'universal' },
 ];
 
 const VENERATION_ANCESTOR_SPHERES: readonly { sphere: string; epithets: readonly string[] }[] = [
@@ -878,15 +885,40 @@ export function generateDeitySet(
   }
 
   if (form === 'animism') {
-    const pool = [...ANIMISM_SPIRIT_SPHERES];
-    // Prefer context-matched spirits first
-    pool.sort((a, b) => {
-      const score = (s: string) =>
-        (context.hasHarbor && s.includes('Tides') ? 3 : 0) +
-        (context.hasRiver && s.includes('Rivers') ? 3 : 0) +
-        (context.isHighland && s.includes('Peaks') ? 3 : 0) +
-        (context.biome?.includes('forest') && s.includes('Groves') ? 3 : 0);
-      return score(b.sphere) - score(a.sphere);
+    const b = context.biome;
+    const isForest = Boolean(b && b.includes('forest'));
+    const isArid = b === 'desert';
+    const isTundra = b === 'tundra' || b === 'ice';
+    const isSteppe = b === 'temperate-grassland' || b === 'savanna' || b === 'mediterranean-scrub';
+    const isWet = Boolean(context.hasRiver || b === 'wetland');
+
+    // Only allow spirit spheres that actually exist in the hearth's environment (no forest groves in desert/tundra!)
+    const allowed = ANIMISM_SPIRIT_SPHERES.filter((entry) => {
+      if (entry.niche === 'universal') return true;
+      if (entry.niche === 'forest') return isForest;
+      if (entry.niche === 'riparian') return isWet;
+      if (entry.niche === 'maritime') return Boolean(context.hasHarbor);
+      if (entry.niche === 'highland') return Boolean(context.isHighland || b === 'alpine');
+      if (entry.niche === 'arid') return isArid;
+      if (entry.niche === 'tundra') return isTundra;
+      if (entry.niche === 'steppe') return isSteppe;
+      return true;
+    });
+    const pool = [...(allowed.length > 0 ? allowed : ANIMISM_SPIRIT_SPHERES)];
+    // Rank matched ecological niches above generic universal spheres
+    pool.sort((a, bSpec) => {
+      const score = (entry: (typeof ANIMISM_SPIRIT_SPHERES)[number]) => {
+        if (entry.niche === 'universal') return 0;
+        if (entry.niche === 'arid' && isArid) return isWet ? 2 : 4;
+        if (entry.niche === 'tundra' && isTundra) return 4;
+        if (entry.niche === 'forest' && isForest) return 3.5;
+        if (entry.niche === 'riparian' && isWet) return 3.5;
+        if (entry.niche === 'maritime' && context.hasHarbor) return 3;
+        if (entry.niche === 'highland' && (context.isHighland || b === 'alpine')) return 3;
+        if (entry.niche === 'steppe' && isSteppe) return 3;
+        return 1;
+      };
+      return score(bSpec) - score(a);
     });
     const supremeSpec = pool[0]!;
     const out: Deity[] = [
@@ -899,7 +931,7 @@ export function generateDeitySet(
         rank: 'supreme',
       },
     ];
-    const lesserCount = rng.int(2, 3);
+    const lesserCount = Math.min(pool.length - 1, rng.int(2, 3));
     for (let i = 0; i < lesserCount; i++) {
       const spec = pool[(i + 1) % pool.length]!;
       out.push({
@@ -1168,13 +1200,26 @@ export function generateReligionTenets(
 
   const out: string[] = [rng.pick(paradigmTenets[form])];
 
-  // Add ecological or outreach tenet as second
+  // Add biome-authentic ecological or outreach tenet as second
+  const b = context.biome;
+  const isForest = Boolean(b && b.includes('forest'));
+  const isArid = b === 'desert';
+  const isTundra = b === 'tundra' || b === 'ice';
+  const isSteppe = b === 'temperate-grassland' || b === 'savanna' || b === 'mediterranean-scrub';
   if (context.hasHarbor && (form === 'animism' || form === 'pantheon' || form === 'patron')) {
     out.push('Tidal Offerings');
   } else if (context.isHighland && (form === 'discipline' || form === 'animism')) {
     out.push('Highland Sanctuaries');
-  } else if (context.hasRiver && form === 'animism') {
+  } else if ((context.hasRiver || b === 'wetland') && form === 'animism') {
     out.push('Sacred Waters');
+  } else if (isArid && (form === 'animism' || form === 'discipline' || form === 'veneration')) {
+    out.push('Oasis Custodianship');
+  } else if (isTundra && (form === 'animism' || form === 'veneration')) {
+    out.push('Hearth-Keeping');
+  } else if (isForest && form === 'animism') {
+    out.push('Sacred Groves');
+  } else if (isSteppe && form === 'animism') {
+    out.push('Open-Sky Rites');
   } else {
     out.push(outreachTenet[outreach]);
   }

@@ -468,9 +468,27 @@
             store.summary?.cultures ?? [],
           )
         : null}
-    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel)}
+    {@const ruinedPrecursorCulture =
+      hit.settlement?.architecture?.layeringMode === 'reoccupied-ruin' &&
+      hit.settlement.architecture.substrateCultureId !== undefined
+        ? (store.summary?.cultures ?? []).find(
+            (c) => c.id === hit.settlement?.architecture?.substrateCultureId,
+          ) ?? null
+        : null}
+    {@const isRuinedLandmarkHit = Boolean(hit.landmark?.ruined)}
+    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit)}
       {@const townId = hit.settlement.id}
       <div class="street-focus-block" data-testid="inspector-street-focus">
+        {#if isRuinedLandmarkHit}
+          <div class="fact-row">
+            <abbr class="metric-chip" data-testid="inspector-ruin-badge" title="Ancient precursor ruin">
+              <span class="material-symbols-outlined" aria-hidden="true">castle</span>
+              <span>
+                <span class="visually-hidden">Heritage: </span>Ancient Ruin{ruinedPrecursorCulture ? ` · ${ruinedPrecursorCulture.name}` : ''}
+              </span>
+            </abbr>
+          </div>
+        {/if}
         {#if streetReligion}
           <div class="street-religion-section" data-testid="inspector-building-religion">
             <div class="street-religion-row">

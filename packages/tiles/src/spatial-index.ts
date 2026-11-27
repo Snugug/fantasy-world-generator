@@ -47,6 +47,7 @@ export interface HitLandmarkDetails {
   kind: InstitutionKind;
   localizedLabel: string;
   scale: InstitutionScale;
+  ruined?: boolean;
 }
 
 export interface HitBuildingDetails {
@@ -537,6 +538,7 @@ export class SpatialQueryEngine {
               kind: lm.kind,
               localizedLabel: lm.localizedLabel,
               scale: lm.scale,
+              ...(lm.ruined ? { ruined: true } : {}),
             };
             break;
           }

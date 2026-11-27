@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BIOMES,
   ARCHITECTURAL_STYLES,
   FANTASY_ARCHITECTURAL_STYLES,
   PIN_CULTURE,
   createEmptyWorldState,
+  createPrng,
   createWorldMeta,
   getStylesForTone,
   isLivingCulture,
@@ -16,9 +18,16 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import {
+  HARD_BIOME_STYLES,
+  deriveReligionEcology,
+  ecologicalCompatibility,
   generateCultures,
   generateCulturesSpread,
+  generateDeitySet,
+  generateReligionTenets,
   generateWorld,
+  getBuiltInNamebase,
+  isStyleBiomicallyPlausible,
   recomputeCultures,
   resolveSettlementArchitecture,
   synthesizeSettlementGeometry,
@@ -722,5 +731,138 @@ describe('Group 1C: Street-Level CityPalimpsest Multi-Style Synthesis', () => {
     });
     const geom = synthesizeSettlementGeometry(state, settlement);
     expect(geom.streets.some((st) => st.tier === 'canopy-walk')).toBe(true);
+  });
+
+  it('renders visible fragmented ruined walls and inspectable ruined monuments even in unwalled reoccupied-ruin villages', () => {
+    const { state, settlement } = makePalimpsestCityFixture({
+      primaryStyle: 'medieval-european',
+      substrateStyle: 'cyclopean-primordial',
+      layeringMode: 'reoccupied-ruin',
+      wallTopology: 'unwalled',
+    });
+    settlement.population = 950;
+    settlement.administrativeTier = 'none';
+    settlement.wards = [settlement.wards[0]!];
+    settlement.wards[0]!.enclosureRank = 0;
+    settlement.institutions = [];
+
+    const geom = synthesizeSettlementGeometry(state, settlement);
+    const subIdx = idxOf('cyclopean-primordial');
+
+    expect(geom.walls.length).toBeGreaterThan(0);
+    expect(geom.walls.every((w) => w.ruined === true && w.styleIndex === subIdx)).toBe(true);
+    const ruinedLandmarks = geom.landmarks.filter((l) => l.ruined === true);
+    expect(ruinedLandmarks.length).toBeGreaterThanOrEqual(1);
+    expect(ruinedLandmarks[0]!.styleIndex).toBe(subIdx);
+    expect(ruinedLandmarks[0]!.parts.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('prevents biome-locked styles like sylvan-canopy from appearing on open grassland settlements', () => {
+    const { state, settlement } = makePalimpsestCityFixture({
+      primaryStyle: 'sylvan-canopy',
+      substrateStyle: 'east-asian',
+      layeringMode: 'native',
+    });
+    // Place settlement on temperate-grassland (index 5)
+    state.cells.biomeId[0] = BIOMES.indexOf('temperate-grassland');
+    const pMap = new Map(state.polities.map((p) => [p.id, p]));
+    const cMap = new Map(state.cultures.map((c) => [c.id, c]));
+
+    const arch = resolveSettlementArchitecture(state, settlement, pMap, cMap);
+    expect(arch.primaryStyle).not.toBe('sylvan-canopy');
+    expect(HARD_BIOME_STYLES.has('sylvan-canopy')).toBe(true);
+    expect(
+      isStyleBiomicallyPlausible('sylvan-canopy', 120, 'temperate-grassland', 14, 600, 1, {
+        oceanNeighbors: 0,
+        lakeNeighbors: 0,
+        landNeighbors: 6,
+        maxRelief: 40,
+      }),
+    ).toBe(false);
+    expect(
+      isStyleBiomicallyPlausible('hillside-burrow', 120, 'temperate-grassland', 14, 600, 1, {
+        oceanNeighbors: 0,
+        lakeNeighbors: 0,
+        landNeighbors: 6,
+        maxRelief: 40,
+      }),
+    ).toBe(true);
+    expect(
+      isStyleBiomicallyPlausible('hillside-burrow', 120, 'desert', 30, 80, 0, {
+        oceanNeighbors: 0,
+        lakeNeighbors: 0,
+        landNeighbors: 6,
+        maxRelief: 40,
+      }),
+    ).toBe(false);
+    expect(
+      isStyleBiomicallyPlausible('subterranean-hold', 120, 'temperate-grassland', 14, 600, 1, {
+        oceanNeighbors: 0,
+        lakeNeighbors: 0,
+        landNeighbors: 6,
+        maxRelief: 40,
+      }),
+    ).toBe(false);
+
+    // Every generated settlement in a full world respects hard-biome architectural plausibility
+    const world = generateWorld({
+      worldSeed: 2026,
+      targetCellCount: 2_800,
+      polityCount: 8,
+      settlementCount: 48,
+      transportTech: { rail: false, airship: false, teleportation: false },
+    });
+    for (const s of world.settlements) {
+      const biome = BIOMES[world.cells.biomeId[s.cellId]!]!;
+      if (s.architecture?.primaryStyle === 'sylvan-canopy') {
+        expect(biome.includes('forest')).toBe(true);
+      }
+      if (s.architecture?.substrateStyle === 'sylvan-canopy') {
+        expect(biome.includes('forest')).toBe(true);
+      }
+    }
+  });
+
+  it('grounds animist spirits, tenets, and ecological spread in hearth biomes while letting riparian faiths thrive along desert rivers', () => {
+    const base = getBuiltInNamebase('classical-greek');
+    const rng = createPrng(9911);
+
+    const desertSpirits = generateDeitySet(base, 'animism', rng, {
+      biome: 'desert',
+      hasRiver: false,
+      hasHarbor: false,
+      isHighland: false,
+    });
+    expect(desertSpirits.some((d) => d.sphere.includes('Groves') || d.sphere.includes('Rivers') || d.sphere.includes('Tides'))).toBe(false);
+    expect(desertSpirits.some((d) => d.sphere.includes('Oases'))).toBe(true);
+
+    const tundraSpirits = generateDeitySet(base, 'animism', rng, {
+      biome: 'tundra',
+      hasRiver: false,
+      hasHarbor: false,
+      isHighland: false,
+    });
+    expect(tundraSpirits.some((d) => d.sphere.includes('Groves') || d.sphere.includes('Rivers'))).toBe(false);
+    expect(tundraSpirits.some((d) => d.sphere.includes('Frost'))).toBe(true);
+
+    const desertTenets = generateReligionTenets('animism', 'syncretic', 'insular', rng, {
+      biome: 'desert',
+      hasRiver: false,
+    });
+    expect(desertTenets).toContain('Oasis Custodianship');
+
+    const riparianEcology = deriveReligionEcology(
+      { form: 'animism', tenets: ['Sacred Landmarks', 'Sacred Waters'], deities: [] },
+      'temperate-deciduous-forest',
+      120,
+      12,
+      false,
+    );
+    expect(riparianEcology).toBe('riparian');
+    // Nile/Euphrates effect: river-worship thrives in a desert settlement on a major river, fades in dry desert/tundra
+    expect(ecologicalCompatibility('riparian', 'desert', 100, 10, false)).toBeGreaterThan(1.0);
+    expect(ecologicalCompatibility('riparian', 'desert', 100, 0, false)).toBeLessThan(0.25);
+    expect(ecologicalCompatibility('riparian', 'tundra', 100, 0, false)).toBeLessThan(0.25);
+    expect(ecologicalCompatibility('forest', 'desert', 100, 0, false)).toBeLessThan(0.25);
   });
 });

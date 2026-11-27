@@ -758,8 +758,11 @@ export function compileCityTileLayers(
       const proj = projectQuantizedPairs(wall.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
       if (runs.length > 0) {
-        const lineKind =
-          wall.material === 'none' ? CITY_LINE_KIND['ashlar-masonry'] : CITY_LINE_KIND[wall.material];
+        const lineKind = wall.ruined
+          ? CITY_LINE_KIND['ruined-wall']
+          : wall.material === 'none'
+            ? CITY_LINE_KIND['ashlar-masonry']
+            : CITY_LINE_KIND[wall.material];
         wallFeats.push({
           id: wall.id,
           type: 2,
@@ -785,8 +788,9 @@ export function compileCityTileLayers(
       ) {
         continue;
       }
-      const role =
-        fn.kind === 'gatehouse'
+      const role = fn.ruined
+        ? CITY_POLY_ROLE['ruin-masonry']
+        : fn.kind === 'gatehouse'
           ? CITY_POLY_ROLE['fort-gatehouse']
           : fn.kind === 'bastion'
             ? CITY_POLY_ROLE['fort-bastion']
@@ -801,7 +805,7 @@ export function compileCityTileLayers(
         tileUnitsPerMeter,
         fn.styleIndex ?? wallStyleIdx,
         role,
-        fn.minZoom * 10,
+        fn.minZoom * 10 + (fn.ruined ? 3 : 0),
       );
     }
 
@@ -925,14 +929,26 @@ export function compileCityTileLayers(
           );
         }
 
+        const partRoleCode = lm.ruined
+          ? CITY_POLY_ROLE['ruin-masonry']
+          : landmarkRoleCode(part.role);
+        const partTone = lm.ruined
+          ? part.role === 'precinct' || part.role === 'plinth'
+            ? 0
+            : part.role === 'courtyard'
+              ? 1
+              : part.role === 'tower' || part.role === 'dome'
+                ? 3
+                : 2
+          : part.roofTone & 3;
         const emittedPart = pushClippedProjectedPoly(
           buildingFeats,
           fid,
           projOuter,
           projHoles,
           lmStyleIdx,
-          landmarkRoleCode(part.role),
-          lm.minZoom * 10 + (part.roofTone & 3),
+          partRoleCode,
+          lm.minZoom * 10 + partTone,
         );
 
         if (emittedPart && coord.z >= 10) {
@@ -941,7 +957,7 @@ export function compileCityTileLayers(
             projOuter,
             lmStyleIdx,
             lmOutlineWidth,
-            part.role === 'subterranean'
+            lm.ruined || part.role === 'subterranean'
               ? CITY_LINE_KIND['subterranean-outline']
               : CITY_LINE_KIND['landmark-outline'],
           );

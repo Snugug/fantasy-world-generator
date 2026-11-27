@@ -84,6 +84,89 @@ const FOREST_BIOMES: ReadonlySet<Biome> = new Set<Biome>([
   'tropical-seasonal-forest',
 ]);
 
+/**
+ * Architectural styles whose physical premise requires a specific ecological environment
+ * (e.g., giant canopy trees require forests; mountain delves require high relief/elevation;
+ * amphibious canal-cities require coasts, lakes, wetlands, or major rivers).
+ */
+export const HARD_BIOME_STYLES: ReadonlySet<ArchitecturalStyle> = new Set<ArchitecturalStyle>([
+  'sylvan-canopy',
+  'living-flora',
+  'subterranean-hold',
+  'xianxia-celestial',
+  'hillside-burrow',
+  'naga-amphibious',
+  'polynesian',
+]);
+
+export function isStyleBiomicallyPlausible(
+  style: ArchitecturalStyle,
+  elev: number,
+  biome: Biome,
+  temp: number,
+  precip: number,
+  flux: number,
+  hood: CellNeighborhood,
+): boolean {
+  switch (style) {
+    case 'sylvan-canopy':
+      return FOREST_BIOMES.has(biome);
+    case 'living-flora':
+      return (FOREST_BIOMES.has(biome) || biome === 'wetland') && precip >= 600;
+    case 'subterranean-hold':
+    case 'xianxia-celestial':
+      return elev >= 450 || hood.maxRelief >= 180 || biome === 'alpine';
+    case 'hillside-burrow':
+      return (
+        (biome === 'temperate-deciduous-forest' ||
+          biome === 'temperate-grassland' ||
+          biome === 'mediterranean-scrub' ||
+          biome === 'temperate-rainforest') &&
+        elev < 900 &&
+        temp >= 2 &&
+        temp <= 24
+      );
+    case 'naga-amphibious':
+      return hood.oceanNeighbors > 0 || hood.lakeNeighbors > 0 || biome === 'wetland' || flux >= 8;
+    case 'polynesian':
+      return hood.oceanNeighbors > 0 && temp >= 10;
+    default:
+      return true;
+  }
+}
+
+function adaptStyleToCellBiome(
+  style: ArchitecturalStyle,
+  state: WorldState,
+  cellId: number,
+  stylePool: readonly ArchitecturalStyle[],
+): ArchitecturalStyle {
+  if (!HARD_BIOME_STYLES.has(style)) return style;
+  if (cellId < 0 || cellId >= state.mesh.cellCount) return style;
+  const { cells } = state;
+  const elev = cells.elevationMeters[cellId]!;
+  const biome = BIOMES[cells.biomeId[cellId]!]!;
+  const temp = cells.tempMeanC[cellId]!;
+  const precip = cells.precipMm[cellId]!;
+  const flux = cells.runoffFlux[cellId]!;
+  const hood = inspectCellNeighborhood(state, cellId);
+  if (isStyleBiomicallyPlausible(style, elev, biome, temp, precip, flux, hood)) {
+    return style;
+  }
+  let bestStyle: ArchitecturalStyle = 'medieval-european';
+  let bestScore = -Infinity;
+  for (const cand of stylePool) {
+    if (!isStyleBiomicallyPlausible(cand, elev, biome, temp, precip, flux, hood)) continue;
+    let score = scoreStyleEcologicalFit(cand, elev, biome, temp, precip, flux, hood);
+    if (HARD_BIOME_STYLES.has(cand)) score -= 0.45;
+    if (score > bestScore) {
+      bestScore = score;
+      bestStyle = cand;
+    }
+  }
+  return bestStyle;
+}
+
 type EcologicalNiche = 'mountain' | 'forest' | 'coast-wetland' | 'arid' | 'grassland';
 
 const NICHE_ORDER: readonly EcologicalNiche[] = [
@@ -549,6 +632,7 @@ function cultureStepMultiplier(
   toCell: number,
   majorRiverFlux: number,
   hoodTo: CellNeighborhood,
+  architecturalStyle?: ArchitecturalStyle,
 ): number {
   const { cells } = state;
   const widFrom = cells.waterbodyId[fromCell]!;
@@ -623,6 +707,22 @@ function cultureStepMultiplier(
     } else if (biome === 'ice' || biome === 'alpine') {
       biomeFactor = 2.3;
     }
+  }
+
+  if (
+    architecturalStyle &&
+    HARD_BIOME_STYLES.has(architecturalStyle) &&
+    !isStyleBiomicallyPlausible(
+      architecturalStyle,
+      elevTo,
+      biome,
+      cells.tempMeanC[toCell]!,
+      cells.precipMm[toCell]!,
+      cells.runoffFlux[toCell]!,
+      hoodTo,
+    )
+  ) {
+    biomeFactor *= 3.8;
   }
 
   const fluxTo = cells.runoffFlux[toCell]!;
@@ -753,10 +853,50 @@ function buildArchitecturalSpheres(
   const spheres: ArchitecturalSphere[] = [];
   for (let i = 0; i < anchorCells.length; i++) {
     const anchor = anchorCells[i]!;
+    const aElev = cells.elevationMeters[anchor]!;
+    const aBiome = BIOMES[cells.biomeId[anchor]!]!;
+    const aTemp = cells.tempMeanC[anchor]!;
+    const aPrecip = cells.precipMm[anchor]!;
+    const aFlux = cells.runoffFlux[anchor]!;
+    const aHood = neighborhoods[anchor] ?? inspectCellNeighborhood(state, anchor);
+
+    // Sample neighborhood plausibility so macro-spheres spanning mixed biomes prefer adaptable styles
+    const sampleCells: number[] = [anchor];
+    const ns = mesh.cellNeighborOffsets[anchor]!;
+    const ne = mesh.cellNeighborOffsets[anchor + 1]!;
+    for (let k = ns; k < ne; k++) {
+      const nb = mesh.cellNeighborIds[k]!;
+      if (dryLandMask[nb] === 1) sampleCells.push(nb);
+    }
+
     let bestStyle: ArchitecturalStyle = stylePool[0]!;
     let bestScore = -Infinity;
     for (const style of stylePool) {
       let score = scoreRegionalEcologicalFit(state, style, anchor, dryLandMask, neighborhoods);
+      if (HARD_BIOME_STYLES.has(style)) {
+        const anchorOk = isStyleBiomicallyPlausible(style, aElev, aBiome, aTemp, aPrecip, aFlux, aHood);
+        let matchCount = 0;
+        for (const sc of sampleCells) {
+          const sh = neighborhoods[sc] ?? inspectCellNeighborhood(state, sc);
+          if (
+            isStyleBiomicallyPlausible(
+              style,
+              cells.elevationMeters[sc]!,
+              BIOMES[cells.biomeId[sc]!]!,
+              cells.tempMeanC[sc]!,
+              cells.precipMm[sc]!,
+              cells.runoffFlux[sc]!,
+              sh,
+            )
+          ) {
+            matchCount++;
+          }
+        }
+        const matchRatio = matchCount / Math.max(1, sampleCells.length);
+        if (!anchorOk) score -= 5.0;
+        else if (matchRatio < 0.75) score -= 2.6;
+        else score -= 0.85;
+      }
       if (usedSphereStyles.has(style)) score -= 2.2;
       score += rng.range(0, 0.55);
       if (score > bestScore) {
@@ -961,10 +1101,22 @@ export function generateCultures(state: WorldState): void {
     extinctOrigins.push(origin);
 
     const sphereStyle = sphereById.get(cellSphereId[origin]!)?.architecturalStyle;
+    const oElev = cells.elevationMeters[origin]!;
+    const oBiome = BIOMES[cells.biomeId[origin]!]!;
+    const oTemp = cells.tempMeanC[origin]!;
+    const oPrecip = cells.precipMm[origin]!;
+    const oFlux = cells.runoffFlux[origin]!;
+    const oHood = neighborhoods[origin] ?? inspectCellNeighborhood(state, origin);
     let bestStyle: ArchitecturalStyle = stylePool[0]!;
     let bestScore = -Infinity;
     for (const style of stylePool) {
       let score = scoreRegionalEcologicalFit(state, style, origin, dryLandMask, neighborhoods);
+      if (
+        HARD_BIOME_STYLES.has(style) &&
+        !isStyleBiomicallyPlausible(style, oElev, oBiome, oTemp, oPrecip, oFlux, oHood)
+      ) {
+        score -= 5.0;
+      }
       if (stylePool.length > 1 && style === sphereStyle) score -= 4.0;
       if (ANCIENT_MONUMENTAL_STYLES.has(style)) score += 0.5;
       score += epochRng.range(0, 0.5);
@@ -1170,12 +1322,21 @@ export function generateCultures(state: WorldState): void {
     const sphere = sphereById.get(sid) ?? spheres[0]!;
     let architecturalStyle: ArchitecturalStyle = sphere.architecturalStyle;
 
-    // Optional ecological niche override (no forced uniqueness, no forced fantasy mixing)
+    // Enforce biome plausibility on inherited sphere styles, plus specialist ecological niche overrides
     const elev = cells.elevationMeters[cellId]!;
     const biome = BIOMES[cells.biomeId[cellId]!]!;
     const temp = cells.tempMeanC[cellId]!;
     const precip = cells.precipMm[cellId]!;
     const flux = cells.runoffFlux[cellId]!;
+    const inheritedPlausible = isStyleBiomicallyPlausible(
+      architecturalStyle,
+      elev,
+      biome,
+      temp,
+      precip,
+      flux,
+      hood,
+    );
     const isSpecialistSite =
       !isMajor ||
       elev > 850 ||
@@ -1183,29 +1344,34 @@ export function generateCultures(state: WorldState): void {
       biome === 'alpine' ||
       biome === 'desert' ||
       biome === 'wetland' ||
+      FOREST_BIOMES.has(biome) ||
       (hood.oceanNeighbors > 0 && hood.landNeighbors <= 2);
 
-    if (isSpecialistSite && stylePool.length > 1) {
-      const sphereFit = scoreStyleEcologicalFit(
-        architecturalStyle,
-        elev,
-        biome,
-        temp,
-        precip,
-        flux,
-        hood,
-      );
+    if ((!inheritedPlausible || isSpecialistSite) && stylePool.length > 1) {
+      const sphereFit = inheritedPlausible
+        ? scoreStyleEcologicalFit(architecturalStyle, elev, biome, temp, precip, flux, hood)
+        : -10;
       let bestAlt = architecturalStyle;
-      let bestAltFit = sphereFit;
+      let bestAltFit = -Infinity;
       for (const candidate of stylePool) {
-        if (candidate === architecturalStyle) continue;
-        const fit = scoreStyleEcologicalFit(candidate, elev, biome, temp, precip, flux, hood);
+        if (!isStyleBiomicallyPlausible(candidate, elev, biome, temp, precip, flux, hood)) {
+          continue;
+        }
+        if (inheritedPlausible && candidate === architecturalStyle) continue;
+        let fit = scoreStyleEcologicalFit(candidate, elev, biome, temp, precip, flux, hood);
+        if (!isMajor && HARD_BIOME_STYLES.has(candidate)) fit += 0.45;
         if (fit > bestAltFit) {
           bestAltFit = fit;
           bestAlt = candidate;
         }
       }
-      if (bestAlt !== architecturalStyle && bestAltFit >= sphereFit + 0.9 && epochRng.next() < 0.35) {
+      if (!inheritedPlausible && bestAltFit > -Infinity) {
+        architecturalStyle = bestAlt;
+      } else if (
+        bestAlt !== architecturalStyle &&
+        bestAltFit >= sphereFit + 0.75 &&
+        epochRng.next() < (isMajor ? 0.3 : 0.55)
+      ) {
         architecturalStyle = bestAlt;
       }
     }
@@ -1302,6 +1468,7 @@ export function generateCultures(state: WorldState): void {
         nb,
         majorRiverFlux,
         hoodTo,
+        culture.architecturalStyle,
       );
       const nextCost = currCost + (stepDist * mult) / expFactor;
 
@@ -1335,12 +1502,16 @@ export function generateCultures(state: WorldState): void {
   const unpinnedLiving = livingCultures.filter((c) => !c.pinned);
   if (unpinnedLiving.length >= 3) {
     const waveCount = majorCount <= 5 ? 1 : majorCount <= 11 ? 2 : 3;
-    const waveCandidates = [...unpinnedLiving].sort(
-      (a, b) =>
+    const waveCandidates = [...unpinnedLiving].sort((a, b) => {
+      const aPen = HARD_BIOME_STYLES.has(a.architecturalStyle) ? -0.9 : 0;
+      const bPen = HARD_BIOME_STYLES.has(b.architecturalStyle) ? -0.9 : 0;
+      return (
         b.expansionism +
+        bPen +
         habitability[b.originCellId]! * 0.5 -
-        (a.expansionism + habitability[a.originCellId]! * 0.5) || a.id - b.id,
-    );
+        (a.expansionism + aPen + habitability[a.originCellId]! * 0.5) || a.id - b.id
+      );
+    });
     const waveConquerors: Culture[] = [];
     const waveOrigins: number[] = [];
     for (const cand of waveCandidates) {
@@ -1412,6 +1583,21 @@ export function generateCultures(state: WorldState): void {
             mult = elev > 950 || hoodTo.maxRelief > 280 ? 4.2 : 2.9;
           } else {
             mult = cells.runoffFlux[nb]! >= 6 || hoodTo.oceanNeighbors > 0 ? 0.68 : 0.82;
+          }
+          if (
+            isDry &&
+            HARD_BIOME_STYLES.has(conq.architecturalStyle) &&
+            !isStyleBiomicallyPlausible(
+              conq.architecturalStyle,
+              cells.elevationMeters[nb]!,
+              BIOMES[cells.biomeId[nb]!]!,
+              cells.tempMeanC[nb]!,
+              cells.precipMm[nb]!,
+              cells.runoffFlux[nb]!,
+              hoodTo,
+            )
+          ) {
+            mult *= 3.8;
           }
 
           const nextCost = top.key + (step * mult) / expFactor;
@@ -1722,11 +1908,18 @@ export function resolveSettlementArchitecture(
   polityById: ReadonlyMap<number, Polity>,
   cultureById: ReadonlyMap<number, Culture>,
 ): SettlementArchitecture {
+  const stylePool = getStylesForTone(state.meta.params.worldTone ?? DEFAULT_WORLD_TONE);
+  const adapt = (st: ArchitecturalStyle): ArchitecturalStyle =>
+    adaptStyleToCellBiome(st, state, s.cellId, stylePool);
+
   const livingCulture = cultureById.get(s.cultureId);
-  const livingStyle: ArchitecturalStyle = livingCulture?.architecturalStyle ?? 'medieval-european';
+  const livingStyle: ArchitecturalStyle = adapt(
+    livingCulture?.architecturalStyle ?? 'medieval-european',
+  );
   const scaleBand = resolveSettlementScaleBand(s.population, s.administrativeTier);
   const polity = polityById.get(s.polityId);
   const rulerCulture = polity ? cultureById.get(polity.dominantCultureId) : undefined;
+  const rulerStyle = rulerCulture ? adapt(rulerCulture.architecturalStyle) : undefined;
 
   const subCid =
     s.cellId >= 0 && s.cellId < state.cells.substrateCultureId.length
@@ -1737,19 +1930,21 @@ export function resolveSettlementArchitecture(
       ? state.cells.substrateStrength[s.cellId]! / 255
       : 0;
   const subCulture = subCid > 0 ? cultureById.get(subCid) : undefined;
+  const subStyle = subCulture ? adapt(subCulture.architecturalStyle) : undefined;
   const survivalScore = subStr + TIER_SURVIVAL_BONUS[s.administrativeTier];
 
   // 1. Reoccupied Ruin (extinct precursor heartland/mid-ring)
   if (
     subCulture &&
+    subStyle &&
     subCulture.status === 'extinct' &&
     subStr >= 0.42 &&
     survivalScore >= 0.45 &&
-    subCulture.architecturalStyle !== livingStyle
+    subStyle !== livingStyle
   ) {
     return {
       primaryStyle: livingStyle,
-      substrateStyle: subCulture.architecturalStyle,
+      substrateStyle: subStyle,
       substrateCultureId: subCulture.id,
       layeringMode: 'reoccupied-ruin',
     };
@@ -1758,8 +1953,9 @@ export function resolveSettlementArchitecture(
   // 2. Dual City (ruling superstrate minority in an urban seat over majority conquered civilian town)
   if (
     rulerCulture &&
+    rulerStyle &&
     rulerCulture.id !== s.cultureId &&
-    rulerCulture.architecturalStyle !== livingStyle &&
+    rulerStyle !== livingStyle &&
     (scaleBand === 'city' ||
       scaleBand === 'metropolis' ||
       s.administrativeTier === 'capital' ||
@@ -1768,7 +1964,7 @@ export function resolveSettlementArchitecture(
     const rulerShare = s.cultureShares?.[rulerCulture.id] ?? 0;
     if (rulerShare >= 0.08 && rulerShare <= 0.48) {
       return {
-        primaryStyle: rulerCulture.architecturalStyle,
+        primaryStyle: rulerStyle,
         substrateStyle: livingStyle,
         substrateCultureId: s.cultureId,
         layeringMode: 'dual-city',
@@ -1779,14 +1975,15 @@ export function resolveSettlementArchitecture(
   // 3. Conquest Overlay (conquered/subsumed urban core with strong substrate survival)
   if (
     subCulture &&
+    subStyle &&
     subCulture.status !== 'extinct' &&
     subStr >= 0.5 &&
     survivalScore >= 0.56 &&
-    subCulture.architecturalStyle !== livingStyle
+    subStyle !== livingStyle
   ) {
     return {
       primaryStyle: livingStyle,
-      substrateStyle: subCulture.architecturalStyle,
+      substrateStyle: subStyle,
       substrateCultureId: subCulture.id,
       layeringMode: 'conquest-overlay',
     };
@@ -1800,25 +1997,29 @@ export function resolveSettlementArchitecture(
   for (const [minCid, share] of sortedShares) {
     if (share < 0.22) break;
     const minCult = cultureById.get(minCid);
-    if (minCult && minCult.architecturalStyle !== livingStyle) {
-      return {
-        primaryStyle: livingStyle,
-        substrateStyle: minCult.architecturalStyle,
-        substrateCultureId: minCult.id,
-        layeringMode: 'syncretic',
-      };
+    if (minCult) {
+      const minStyle = adapt(minCult.architecturalStyle);
+      if (minStyle !== livingStyle) {
+        return {
+          primaryStyle: livingStyle,
+          substrateStyle: minStyle,
+          substrateCultureId: minCult.id,
+          layeringMode: 'syncretic',
+        };
+      }
     }
   }
   if (
     subCulture &&
+    subStyle &&
     subStr >= 0.35 &&
     subStr < 0.5 &&
     scaleBand !== 'village' &&
-    subCulture.architecturalStyle !== livingStyle
+    subStyle !== livingStyle
   ) {
     return {
       primaryStyle: livingStyle,
-      substrateStyle: subCulture.architecturalStyle,
+      substrateStyle: subStyle,
       substrateCultureId: subCulture.id,
       layeringMode: 'syncretic',
     };
