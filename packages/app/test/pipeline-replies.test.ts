@@ -6,13 +6,11 @@ import type { WorldSummary } from '@fantasy-maps/generator';
 const summary = {} as WorldSummary;
 const generated = (requestId: number, complete = true) =>
   ({ type: 'generated', requestId, summary, mode: 'generate', complete }) as const;
-const replayed = (requestId: number) => ({ type: 'replayed', requestId, mode: 'recomputeClimate' }) as const;
 const error = (requestId: number) => ({ type: 'error', requestId, message: 'boom' }) as const;
 
 const routing = (s: Partial<PipelineRouting> = {}): PipelineRouting => ({
   activeRequestId: 8,
   incompleteRequestId: null,
-  replayRequestIds: [],
   isGenerating: true,
   ...s,
 });
@@ -21,23 +19,11 @@ describe('pipeline reply routing', () => {
   it('a reply to a superseded request is ignored', () => {
     const s = routing({ activeRequestId: 8 });
     expect(routePipelineReply(generated(7), s)).toBe('ignore');
-    expect(routePipelineReply(replayed(7), s)).toBe('ignore');
     expect(routePipelineReply(error(7), s)).toBe('ignore');
-    // Even while a replay is under way, an older request cannot advance it.
-    expect(routePipelineReply(generated(7), routing({ replayRequestIds: [9] }))).toBe('ignore');
   });
 
-  it('an intermediate replay step advances to the next replay id', () => {
-    const s = routing({ activeRequestId: 8, replayRequestIds: [9, 10] });
-    expect(routePipelineReply(replayed(8), s)).toBe('advanceReplay');
-    // The base generate of a replay also hands on to the first edit.
-    expect(routePipelineReply(generated(8, true), s)).toBe('advanceReplay');
-  });
-
-  it('the final step of a run applies its world', () => {
+  it("the running request's world is applied", () => {
     expect(routePipelineReply(generated(8), routing())).toBe('apply');
-    // A deferred-build reply with nothing left to replay has no world to show.
-    expect(routePipelineReply(replayed(8), routing())).toBe('ignore');
   });
 
   it('an error for the running request fails it', () => {

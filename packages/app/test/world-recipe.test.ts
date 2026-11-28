@@ -166,6 +166,17 @@ describe('world.recipe slice', () => {
     expect(outcome.ok).toBe(false);
   });
 
+  // v9: every world is built by the fixed route, so a v8 recipe's settings may now give another
+  // world; the settings themselves still hold.
+  it('a v8 recipe keeps its settings', async () => {
+    const wide = { ...base(), mapWidthKm: 6000 };
+    expect(worldRecipeSliceDef.version).toBe(9);
+    expect(await hydrateStoredRecipe(8, { base: wide, edits: [] })).toEqual({
+      outcome: { ok: true },
+      recipe: { base: wide, edits: [] },
+    });
+  });
+
   it('a stored “no recipe” hydrates as no recipe', async () => {
     expect(await hydrateStoredRecipe(worldRecipeSliceDef.version, null)).toEqual({ outcome: { ok: true }, recipe: null });
   });
@@ -195,16 +206,15 @@ describe('world.recipe slice', () => {
   });
 });
 
-// Until the worker builds every world by the fixed route, an in-place edit is not the world a
-// generate of the same settings makes, so only a shown generate is kept under the recipe's key.
+// Every world is built by one fixed route from its settings, so whatever a request is labelled,
+// the world it builds is the world of those settings and is kept under their recipe.
 describe('which worlds are kept under their recipe', () => {
-  it('only a shown generate', () => {
+  it('every built world, whatever its label', () => {
     const wide = { ...base(), mapWidthKm: 6000 };
     const recipe: WorldRecipe = { base: wide, edits: [] };
-    expect(keptWorldKey(generateRequestFor(wide), recipe)).toBe(recipeCacheKey(recipe));
-    expect(keptWorldKey(requestFor('rescale', wide), recipe)).toBeUndefined();
-    expect(keptWorldKey(requestFor('recomputeClimate', wide), recipe)).toBeUndefined();
-    expect(keptWorldKey({ ...generateRequestFor(wide), deferBuild: true }, recipe)).toBeUndefined();
+    for (const type of ['generate', 'rescale', 'recomputeClimate'] as const) {
+      expect(keptWorldKey(requestFor(type, wide), recipe)).toBe(recipeCacheKey(recipe));
+    }
     expect(keptWorldKey(generateRequestFor(wide), null)).toBeUndefined();
   });
 });

@@ -1,31 +1,15 @@
-import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { hashSources, TILE_SOURCES, WORLD_SOURCES } from './scripts/cache-fingerprints';
 
-const here = dirname(fileURLToPath(import.meta.url));
-
-function hashSourceRoots(packages: readonly string[]): string {
-  const hash = createHash('sha1');
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else hash.update(path).update(readFileSync(path));
-    }
-  };
-  for (const pkg of packages) {
-    walk(resolve(here, '..', pkg, 'src'));
-  }
-  return hash.digest('hex').slice(0, 16);
-}
+const packagesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * `virtual:world-cache-version` and `virtual:tile-cache-version`: fingerprints of the source that
- * decides what a world (`core` + `generator`) or a compiled tile (`core` + `generator` + `tiles`)
- * is. Cached worlds and tiles are kept under these fingerprints so data built by different code is
+ * decides what a world (`core` + `generator` + the worker's fixed route) or a compiled tile (that
+ * + `tiles`) is (`scripts/cache-fingerprints.ts`). Cached worlds and tiles are kept under these fingerprints so data built by different code is
  * never opened. On the dev server, `/__world-cache-version` and `/__tile-cache-version` compute the
  * live fingerprint on demand so edits are noticed immediately without relying on file watchers.
  */
@@ -34,8 +18,8 @@ function cacheVersionPlugin(): Plugin {
   const worldResolved = `\0${worldId}`;
   const tileId = 'virtual:tile-cache-version';
   const tileResolved = `\0${tileId}`;
-  const worldFingerprint = () => hashSourceRoots(['core', 'generator']);
-  const tileFingerprint = () => hashSourceRoots(['core', 'generator', 'tiles']);
+  const worldFingerprint = () => hashSources(packagesDir, WORLD_SOURCES);
+  const tileFingerprint = () => hashSources(packagesDir, TILE_SOURCES);
 
   return {
     name: 'world-cache-version',

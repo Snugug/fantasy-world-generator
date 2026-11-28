@@ -104,13 +104,17 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * edits are folded into its settings; the world those settings make is the one shown.
  * From v8, a stored recipe that cannot be used (invalid, or older than v7) is not dropped: it fails
  * hydrate (`unusableStoredFailsHydrate`), so the boot prompt says the session could not be opened.
+ * v9: every world is built by one fixed route from its settings (base, Width, Latitude/Regime), so
+ * a v8 recipe at a non-default Width or Latitude may now make another world. Its settings migrate
+ * unchanged; a v8 save opens with the version notice.
  */
 export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | undefined {
+  if (fromVersion === 8) return isWorldRecipe(stored) ? stored : undefined;
   if (fromVersion !== 7 || !isV7WorldRecipe(stored)) return undefined;
   return { base: settingsAfterV7Edits(stored), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 8;
+export const WORLD_RECIPE_VERSION = 9;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',

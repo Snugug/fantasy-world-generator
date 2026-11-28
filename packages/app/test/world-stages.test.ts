@@ -5,8 +5,15 @@ import {
   type ClimateBandId,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/generator';
-import { WorldStages, type GenerateParams, type StageFns } from '../src/worker/world-stages.js';
+import {
+  completeTransportNetworks,
+  generateWorld,
+  recomputeWorldClimate,
+  rescaleWorldState,
+} from '@fantasy-maps/generator';
+import { baseParamsOf, WorldStages, type GenerateParams, type StageFns } from '../src/worker/world-stages.js';
+import { generateRequestFor } from '../src/lib/persistence/recipe.js';
+import { worldSettingsSlice } from '../src/lib/persistence/slices/index.js';
 
 // Identical settings → identical world (docs/superpowers/specs/2026-11-27-identical-settings-identical-world-design.md):
 // whatever order Width/Latitude were changed in, the same final settings give the same world.
@@ -14,7 +21,7 @@ import { WorldStages, type GenerateParams, type StageFns } from '../src/worker/w
 const SEED = 2026;
 
 const realFns: StageFns = {
-  generate: (seed, params) => generateWorld({ worldSeed: seed, ...params }),
+  generate: (seed, params, o) => generateWorld({ worldSeed: seed, ...params }, o),
   rescale: (state, mapWidthKm) => void rescaleWorldState(state, mapWidthKm),
   climate: (state, o) => void recomputeWorldClimate(state, o),
   clone: (state) => structuredClone(state),
@@ -25,6 +32,7 @@ function paramsFor(
   mapWidthKm = 3200,
   climateBand: ClimateBandId = 'temperate',
   rotationQuarterTurns: 0 | 1 | 2 | 3 = 0,
+  settlementCount: number | 'auto' = 'auto',
 ): GenerateParams {
   const orientation = rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
   const aspectPreset = resolveAspectId('16:9', orientation);
@@ -40,7 +48,7 @@ function paramsFor(
     bounds: computeWorldBounds({ aspect: aspectPreset, mapWidthKm, climateBand }),
     targetCellCount: 2000,
     polityCount: 6,
-    settlementCount: 'auto',
+    settlementCount,
   };
 }
 
@@ -55,7 +63,26 @@ function fingerprint(state: WorldState) {
     settlements: state.settlements.map((s) => s.name),
     realms: state.polities.map((p) => p.name),
     cells: hashBytes(hashBytes(2166136261, state.cells.elevationMeters), state.cells.biomeId),
+    routes: state.routes.map((r) => `${r.medium}:${r.coordinates.length}`),
+    railServices: state.railServices?.length ?? 0,
   };
+}
+
+/** Stage fns that count their calls, on stand-in worlds. */
+function counting() {
+  const calls = { generate: 0, staged: 0, rescale: 0, climate: 0 };
+  const fns: StageFns = {
+    generate: (seed, params, o) => {
+      calls.generate += 1;
+      calls.staged += o?.stopBeforeTransport ? 1 : 0;
+      return { meta: { worldSeed: seed, params: structuredClone(params) } } as unknown as WorldState;
+    },
+    rescale: () => void (calls.rescale += 1),
+    climate: () => void (calls.climate += 1),
+    clone: (state) => structuredClone(state),
+  };
+  const reset = () => Object.assign(calls, { generate: 0, staged: 0, rescale: 0, climate: 0 });
+  return { stages: new WorldStages(fns), calls, reset };
 }
 
 describe('one fixed route from settings to world', () => {
@@ -98,51 +125,58 @@ describe('one fixed route from settings to world', () => {
   });
 });
 
+describe('a world shown before its rail is planned', () => {
+  // The worker shows a fresh base world before its rail, airships and teleportation are planned,
+  // and keeps it as the base only once they are: Width rescales the finished world.
+  it('a Width change from the finished staged world equals the direct build', () => {
+    for (const settlementCount of ['auto', 60] as const) {
+      const stages = new WorldStages(realFns);
+      const shown = stages.build(SEED, paramsFor(3200, 'temperate', 0, settlementCount), { stageTransport: true });
+      expect(shown.unfinished).toBe(true);
+      // The transport worker plans on a copy and hands the finished copy back.
+      const finished = structuredClone(shown.state);
+      completeTransportNetworks(finished);
+      stages.keep(SEED, paramsFor(3200, 'temperate', 0, settlementCount), finished);
+
+      const routed = stages.build(SEED, paramsFor(6000, 'temperate', 0, settlementCount));
+      expect(routed.resumedFrom).toBe('base');
+      const direct = new WorldStages(realFns).build(SEED, paramsFor(6000, 'temperate', 0, settlementCount));
+      expect(fingerprint(routed.state)).toEqual(fingerprint(direct.state));
+    }
+  });
+});
+
 describe('the stage cache', () => {
-  function counting() {
-    const calls = { generate: 0, rescale: 0, climate: 0 };
-    const fns: StageFns = {
-      generate: (seed, params) => {
-        calls.generate += 1;
-        return { meta: { worldSeed: seed, params: structuredClone(params) } } as unknown as WorldState;
-      },
-      rescale: () => void (calls.rescale += 1),
-      climate: () => void (calls.climate += 1),
-      clone: (state) => structuredClone(state),
-    };
-    const reset = () => Object.assign(calls, { generate: 0, rescale: 0, climate: 0 });
-    return { stages: new WorldStages(fns), calls, reset };
-  }
 
   it('resumes from the deepest valid stage', () => {
     const { stages, calls, reset } = counting();
     stages.build(SEED, paramsFor(6000));
-    expect(calls).toEqual({ generate: 1, rescale: 1, climate: 0 });
+    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 1, climate: 0 });
 
     reset();
     const latitude = stages.build(SEED, paramsFor(6000, 'polar'));
-    expect(calls).toEqual({ generate: 0, rescale: 0, climate: 1 });
+    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 1 });
     expect(latitude.resumedFrom).toBe('width');
 
     reset();
     const width = stages.build(SEED, paramsFor(4500, 'polar'));
-    expect(calls).toEqual({ generate: 0, rescale: 1, climate: 1 });
+    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 1, climate: 1 });
     expect(width.resumedFrom).toBe('base');
 
     reset();
     const rotation = stages.build(SEED, paramsFor(4500, 'polar', 1));
-    expect(calls).toEqual({ generate: 1, rescale: 1, climate: 1 });
+    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 1, climate: 1 });
     expect(rotation.resumedFrom).toBeNull();
   });
 
   it('skips a stage whose setting is the base value, and a repeat build reuses the last stage', () => {
     const { stages, calls, reset } = counting();
     stages.build(SEED, paramsFor(3200, 'polar'));
-    expect(calls).toEqual({ generate: 1, rescale: 0, climate: 1 });
+    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 0, climate: 1 });
 
     reset();
     expect(stages.build(SEED, paramsFor(3200, 'polar')).resumedFrom).toBe('climate');
-    expect(calls).toEqual({ generate: 0, rescale: 0, climate: 0 });
+    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 0 });
   });
 
   it('clear forgets every stage', () => {
@@ -152,5 +186,55 @@ describe('the stage cache', () => {
     reset();
     expect(stages.build(SEED, paramsFor(6000)).resumedFrom).toBeNull();
     expect(calls.generate).toBe(1);
+  });
+
+  it('an unfinished world is never kept: a build before it is finished makes its base again', () => {
+    const { stages, calls, reset } = counting();
+    const shown = stages.build(SEED, paramsFor(), { stageTransport: true });
+    expect(shown.unfinished).toBe(true);
+    expect(calls).toEqual({ generate: 1, staged: 1, rescale: 0, climate: 0 });
+
+    reset();
+    expect(stages.build(SEED, paramsFor(6000)).resumedFrom).toBeNull();
+    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 1, climate: 0 });
+  });
+
+  it('only a world that is the base alone is shown before it is finished', () => {
+    const { stages, calls } = counting();
+    const wide = stages.build(SEED, paramsFor(6000), { stageTransport: true });
+    expect(wide.unfinished).toBe(false);
+    expect(calls.staged).toBe(0);
+  });
+
+  it('a world kept from before is the last stage of its settings: a Latitude change resumes from it', () => {
+    const { stages, calls } = counting();
+    const kept = { meta: { kept: true } } as unknown as WorldState;
+    stages.keep(SEED, paramsFor(6000), kept);
+    expect(stages.build(SEED, paramsFor(6000, 'polar')).resumedFrom).toBe('width');
+    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 1 });
+  });
+});
+
+// The params the store sends, after the trip to the worker, must find the stages they made.
+describe('stage keys and the requests the store sends', () => {
+  const settings = () => ({ ...worldSettingsSlice.value, targetCellCount: 2000 });
+
+  it("the base's bounds are those a generate request at the base settings sends", () => {
+    const s = { ...settings(), mapWidthKm: 6000, climateBand: 'polar' as const, temperatureOffsetC: -4 };
+    const atBase = { ...s, mapWidthKm: 3200, climateBand: 'temperate' as const, temperatureOffsetC: 0 };
+    expect(baseParamsOf(generateRequestFor(s).params)).toEqual(generateRequestFor(atBase).params);
+  });
+
+  it('a request copied as the worker receives it, its keys in any order, finds the same stages', () => {
+    const { stages, calls, reset } = counting();
+    const { params } = generateRequestFor({ ...settings(), mapWidthKm: 6000, climateBand: 'polar' as const });
+    stages.build(SEED, params);
+    reset();
+    const reordered = Object.fromEntries(Object.entries(structuredClone(params)).reverse()) as GenerateParams;
+    reordered.transportTech = Object.fromEntries(
+      Object.entries(params.transportTech!).reverse(),
+    ) as GenerateParams['transportTech'];
+    expect(stages.build(SEED, reordered).resumedFrom).toBe('climate');
+    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 0 });
   });
 });

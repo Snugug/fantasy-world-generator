@@ -42,6 +42,17 @@ describe('unsaved changes', () => {
 });
 
 describe('opening a save', () => {
+  // A save made before every world was built by the fixed route (recipe v8, the old fingerprint)
+  // at a non-default Width may have been a different world: it opens with the version notice.
+  it('a save from before the fixed route shows the version notice', () => {
+    const save = buildSave({ name: 'Old', recipe: recipe({ mapWidthKm: 6000 }), fingerprint: 'before' });
+    const v8 = { ...save, generator: { ...save.generator, recipeVersion: 8 } };
+    const parsed = parseSave(JSON.stringify(v8), 'before');
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(settingsForLoad(parsed.save.recipe)).toEqual(recipe({ mapWidthKm: 6000 }).base);
+    expect(opensWithVersionNotice(parsed)).toBe(true);
+  });
+
   // A save made earlier on this branch (recipe v7) recorded in-place edits after its generate.
   it('a v7 save loads and shows the version notice', () => {
     const save = buildSave({ name: 'Old', recipe: recipe(), fingerprint: 'fp' });

@@ -139,7 +139,8 @@ import {
 export const VERSION_NOTICE =
   'Saved with a different version of the generator; this world may differ from when it was saved.';
 
-export const TOO_LONG_TO_SAVE = 'Edit history too long to save; Regenerate to save this world.';
+/** Shown while no world has been built yet: there is nothing to save. */
+export const NO_WORLD_TO_SAVE = 'There is no world to save yet.';
 export const SAVES_UNAVAILABLE = "Saving isn't available in this browser";
 const WAIT_TO_SAVE = 'Wait for the world to finish before saving it.';
 
@@ -362,8 +363,6 @@ export class WorldStudioStore {
   private activePipelineRequestId = 0;
   private lastPipelineRequest: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null = null;
   private firstTilesTimer: ReturnType<typeof setTimeout> | null = null;
-  /** requestIds of restore-replay edits already posted after the restore generate, in order. */
-  private replayRequestIds: number[] = [];
   /** The last run rebuilt the world from its recipe (restore or replay) rather than a recorded request. */
   private lastRunWasReplay = false;
   /** The message of the worker's last crash, for a restart that fails without a new report. */
@@ -510,7 +509,6 @@ export class WorldStudioStore {
       return;
     }
     this.lastRunWasReplay = true;
-    this.replayRequestIds = [];
     this.preparePipelineTransition();
     const requestId = this.nextRequestId++;
     this.activePipelineRequestId = requestId;
@@ -518,7 +516,8 @@ export class WorldStudioStore {
     this.builtSettings = built;
     const { weights, hasHistory } = weightsFromTimings(perfStageTimingsSlice.value, cellBucket(this.targetCellCount));
     this.progress = startProgress(requestId, 'generate', weights, performance.now(), hasHistory);
-    this.post({ type: 'restore', requestId, cacheKey: recipeCacheKey(recipe) });
+    const { worldSeed, params } = generateRequestFor(built);
+    this.post({ type: 'restore', requestId, cacheKey: recipeCacheKey(recipe), worldSeed, params });
   }
 
   /** Rebuilds the saved world from its recipe: one generate of the settings it was built with. */
@@ -595,7 +594,7 @@ export class WorldStudioStore {
   /** Why the world shown (whose recipe is `recipe`) cannot be saved now, or null. */
   private saveBlocker(recipe = worldRecipeSlice.value): string | null {
     if (!this.savesAvailable) return SAVES_UNAVAILABLE;
-    if (recipe === null) return TOO_LONG_TO_SAVE;
+    if (recipe === null) return NO_WORLD_TO_SAVE;
     if (this.worldBusy) return WAIT_TO_SAVE;
     return null;
   }
@@ -603,7 +602,7 @@ export class WorldStudioStore {
   /** The save file of the world shown as it is now, camera and style included. */
   private currentWorldSave(name: string, fingerprint: string): WorldSave {
     const recipe = worldRecipeSlice.value;
-    if (!recipe) throw new Error(TOO_LONG_TO_SAVE);
+    if (!recipe) throw new Error(NO_WORLD_TO_SAVE);
     return buildSave({
       name,
       recipe: structuredClone(recipe),
@@ -873,18 +872,11 @@ export class WorldStudioStore {
       this.frameNextWorldAfresh = false;
       this.versionNotice = versionNoticeAfter(this.versionNotice, req.type);
     }
-    if (this.worker.crashed) {
-      if (!this.worker.restartIfCrashed()) {
-        this.failStillCrashed();
-        return;
-      }
-      // A fresh worker has no world to edit: rebuild it from the recipe, which holds these settings.
-      if (req.type !== 'generate') {
-        this.restoreWorld();
-        return;
-      }
+    // A fresh worker builds the world from the request's settings, as any worker does.
+    if (this.worker.crashed && !this.worker.restartIfCrashed()) {
+      this.failStillCrashed();
+      return;
     }
-    this.replayRequestIds = [];
     this.preparePipelineTransition();
     const requestId = this.nextRequestId++;
     // A world to be shown is kept by the worker under its recipe, for the next time the studio opens.
@@ -1914,7 +1906,6 @@ export class WorldStudioStore {
   /** The worker died mid-request: show the error state (Retry restarts it) instead of hanging. */
   private handleWorkerCrash(message: string): void {
     this.resolveWorkerStarted();
-    this.replayRequestIds = [];
     this.awaitingFirstPaint = false;
     this.clearFirstTilesTimer();
     this.lastCrashMessage = message;
@@ -1937,7 +1928,6 @@ export class WorldStudioStore {
     return {
       activeRequestId: this.activePipelineRequestId,
       incompleteRequestId: this.incompleteRequestId,
-      replayRequestIds: this.replayRequestIds,
       isGenerating: this.isGenerating,
     };
   }
@@ -1968,7 +1958,6 @@ export class WorldStudioStore {
     if (msg.type === 'error') {
       const route = routePipelineReply(msg, this.pipelineRouting());
       if (route === 'ignore') return;
-      if (msg.requestId === this.activePipelineRequestId) this.replayRequestIds = [];
       if (this.progress && msg.requestId === this.activePipelineRequestId) {
         this.clearFirstTilesTimer();
         this.progress = failProgress(this.progress, msg.message);
@@ -1997,16 +1986,8 @@ export class WorldStudioStore {
       return;
     }
 
-    if (msg.type === 'generated' || msg.type === 'replayed') {
-      const route = routePipelineReply(msg, this.pipelineRouting());
-      if (route === 'advanceReplay') {
-        // Intermediate restore step: keep the same overlay run going for the next edit.
-        const nextReplay = this.replayRequestIds.shift()!;
-        this.activePipelineRequestId = nextReplay;
-        if (this.progress) this.progress = { ...this.progress, requestId: nextReplay };
-        return;
-      }
-      if (route === 'ignore' || msg.type === 'replayed') return;
+    if (msg.type === 'generated') {
+      if (routePipelineReply(msg, this.pipelineRouting()) === 'ignore') return;
       if (!this.renderer) {
         // Before the canvas exists only the newest reply matters: a finished world replaces the unfinished one.
         this.generatedBeforeCanvas = msg;

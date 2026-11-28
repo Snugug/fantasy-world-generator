@@ -525,6 +525,38 @@ test('save, build another world, load: same world', async ({ page }) => {
   await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
 });
 
+test('same settings in a different order give the same world', async ({ page, browser }) => {
+  test.setTimeout(420_000);
+  const worldsBuilt = (p: Page) =>
+    p.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name === 'fm:stage:mesh:start').length);
+
+  // A: Width, Regenerate, then Latitude, Regenerate.
+  await page.goto('/');
+  await waitForWorld(page);
+  await regenerate(page, () => page.getByTestId('map-width-slider').fill('6000'));
+  await regenerate(page, () => page.getByTestId('climate-band-select').selectOption('subtropical'));
+  const a = await worldShown(page);
+  expect(a.summary.widthKm).toBe('6000');
+  expect(a.summary.climate).toBe('subtropical');
+
+  // B, with storage of its own (nothing kept from A): both settings, then one Regenerate.
+  const { baseURL, viewport } = test.info().project.use;
+  const context = await browser.newContext({ baseURL, viewport });
+  try {
+    const b = await context.newPage();
+    await b.goto('/');
+    await waitForWorld(b);
+    expect(await worldsBuilt(b)).toBe(1);
+    await regenerate(b, async () => {
+      await b.getByTestId('climate-band-select').selectOption('subtropical');
+      await b.getByTestId('map-width-slider').fill('6000');
+    });
+    expect(await worldShown(b)).toEqual(a);
+  } finally {
+    await context.close();
+  }
+});
+
 test('download then upload makes an identical save', async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto('/');
