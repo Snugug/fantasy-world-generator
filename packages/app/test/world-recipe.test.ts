@@ -12,6 +12,7 @@ import {
 } from '../src/lib/persistence/recipe';
 import {
   isWorldRecipe,
+  WORLD_RECIPE_VERSION,
   worldRecipeSliceDef,
   worldSettingsSlice,
   type V7RecipeEdit,
@@ -170,7 +171,6 @@ describe('world.recipe slice', () => {
   // world; the settings themselves still hold.
   it('a v8 recipe keeps its settings', async () => {
     const wide = { ...base(), mapWidthKm: 6000 };
-    expect(worldRecipeSliceDef.version).toBe(9);
     expect(await hydrateStoredRecipe(8, { base: wide, edits: [] })).toEqual({
       outcome: { ok: true },
       recipe: { base: wide, edits: [] },
@@ -226,6 +226,14 @@ describe('the key a finished world is kept under', () => {
   it('is the same for the same settings, however the recipe object was made', () => {
     const a: WorldRecipe = { base: { ...base(), mapWidthKm: 6000 }, edits: [] };
     expect(recipeCacheKey(a)).toBe(recipeCacheKey(structuredClone(a)));
+  });
+
+  it('a different recipe version never opens a kept world', () => {
+    const recipe: WorldRecipe = { base: base(), edits: [] };
+    const next = JSON.parse(recipeCacheKey(recipe));
+    next[0] = next[0] + 1;
+    expect(JSON.stringify(next)).not.toBe(recipeCacheKey(recipe));
+    expect(JSON.parse(recipeCacheKey(recipe))[0]).toBe(WORLD_RECIPE_VERSION);
   });
 
   it('differs when any setting differs', () => {

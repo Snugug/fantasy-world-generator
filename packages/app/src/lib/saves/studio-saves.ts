@@ -96,7 +96,7 @@ export function opensWithVersionNotice(parsed: { differentGenerator: boolean; ve
 
 /**
  * The version notice once a request runs: a new world (a full generate) is no longer the loaded
- * save's, so its notice goes; an in-place edit still shows that save's world.
+ * save's, so its notice goes; a Width or Latitude change rebuilds from that save's base by the fixed route, so it still shows that save's world.
  */
 export function versionNoticeAfter(notice: string | null, requestType: string): string | null {
   return requestType === 'generate' ? null : notice;

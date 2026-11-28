@@ -3,6 +3,7 @@ import type { WorkerGenerationMode, WorkerRequest } from '../../worker/protocol'
 import {
   isV7WorldRecipe,
   settingsAfterV7Edits,
+  WORLD_RECIPE_VERSION,
   type V7WorldRecipe,
   type WorldRecipe,
 } from './slices/world-recipe';
@@ -87,10 +88,11 @@ export function keptWorldKey(_req: PipelineRequestBody, recipe: WorldRecipe | nu
 
 /**
  * The key the finished world of `recipe` is kept under (with the generator's fingerprint, added by
- * the worker): the same settings, and nothing else, give the same key.
+ * the worker): the same settings under the same recipe version, and nothing else, give the same
+ * key, so bumping `WORLD_RECIPE_VERSION` stops every older kept world from opening.
  */
 export function recipeCacheKey(recipe: WorldRecipe): string {
-  return JSON.stringify([recipe.base, recipe.edits]);
+  return JSON.stringify([WORLD_RECIPE_VERSION, recipe.base, recipe.edits]);
 }
 
 /**
