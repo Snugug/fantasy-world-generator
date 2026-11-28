@@ -138,7 +138,7 @@ describe('version notice', () => {
     expect(versionNoticeAfter('notice', 'generate')).toBeNull();
     expect(versionNoticeAfter('notice', 'rescale')).toBe('notice');
     expect(versionNoticeAfter('notice', 'recomputeClimate')).toBe('notice');
-    expect(versionNoticeAfter(null, 'rotate')).toBeNull();
+    expect(versionNoticeAfter(null, 'generate')).toBeNull();
   });
 });
 
