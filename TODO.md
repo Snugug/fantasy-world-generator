@@ -15,7 +15,7 @@
 ## In Progress (Active Worktrees)
 
 - [ ] **`[IN PROGRESS — feat/tectonic-continents]` Audit every landmass template (owner 2026-11-24)** — "Continents" tended to make one connected landmass instead of separate continents; audit all generation templates so each matches its name (tectonic continents & geological overlays in progress on `.worktrees/tectonic-continents`).
-- [ ] **`[IN PROGRESS — worktree-world-saves]` World saves (OPFS save/load picker), Atlas footer Regenerate + New world, and Session Persistence & App Hardening** — `.claude/worktrees/world-saves` plus per-track agent worktrees. Saves, hardening and identical settings → identical world are done (fixed route: base → Width → Latitude/Regime, settings-only recipe v9). Remaining: the footer Save / Save-as-new control — waiting on the owner's pick among prototypes A–D.
+- [ ] **`[IN PROGRESS — worktree-world-saves]` World saves (OPFS save/load picker), Atlas footer Regenerate + New world, and Session Persistence & App Hardening** — `.claude/worktrees/world-saves` plus per-track agent worktrees. Saves, hardening and identical settings → identical world are done (fixed route: base → Width → Latitude/Regime, settings-only recipe v9). Footer Regenerate · Save (Save | + new copy) · Open per the owner's design, and the Atlas title as the editable world name (saves named by slug), are built; final-review fixes in progress.
 - [ ] **`[IN PROGRESS — fix/road-rail-zoom]` City street, road & rail zoom polish** — Active edits to city streets/buildings/landmarks/shaders on `.worktrees/fix-road-rail-zoom`.
 
 ---
