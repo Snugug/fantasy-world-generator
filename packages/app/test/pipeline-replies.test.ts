@@ -57,15 +57,15 @@ describe('retry', () => {
     expect(retryPlan(true, null)).toBe('restore');
   });
 
-  it('retry after a failed recorded generate generates from the settings', () => {
-    const gen = { type: 'generate', requestId: 3 } as unknown as Parameters<typeof retryPlan>[1];
-    expect(retryPlan(false, gen)).toBe('generate');
-    expect(retryPlan(false, null)).toBe('generate');
+  it('retry after a failed recorded request re-posts that request', () => {
+    for (const type of ['generate', 'rescale'] as const) {
+      const req = { type, worldSeed: 9, params: { mapWidthKm: 900 } };
+      expect(retryPlan(false, { ...req, requestId: 4 })).toEqual({ req });
+    }
   });
 
-  it('retry after a failed recorded edit re-posts that edit', () => {
-    const edit = { type: 'rescale', requestId: 4, mapWidthKm: 900 } as unknown as Parameters<typeof retryPlan>[1];
-    expect(retryPlan(false, edit)).toEqual({ req: { type: 'rescale', mapWidthKm: 900 } });
+  it('with nothing posted yet, retry generates from the settings', () => {
+    expect(retryPlan(false, null)).toBe('generate');
   });
 });
 

@@ -23,7 +23,7 @@ export function hasUnsavedChanges(
   );
 }
 
-/** The settings a loaded save's world was built with: its base after its edits, in order. */
+/** The settings a loaded save's world is built with. */
 export function settingsForLoad(recipe: WorldRecipe): WorldSettings {
   const settings = builtSettingsOf(recipe);
   if (!settings) throw new Error('This world file is damaged: its world recipe is invalid.');
@@ -84,6 +84,14 @@ export class CallOrder {
   isLatest(token: number): boolean {
     return token === this.latest;
   }
+}
+
+/**
+ * Whether a save opens with the version notice: it was made by a different generator, or it
+ * recorded in-place edits (recipe v7) that were folded into its settings.
+ */
+export function opensWithVersionNotice(parsed: { differentGenerator: boolean; versionNotice: boolean }): boolean {
+  return parsed.differentGenerator || parsed.versionNotice;
 }
 
 /**

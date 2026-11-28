@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAP_WIDTH_KM,
   tileXYToBounds,
   type RealizedSettlementGeometry,
   type Settlement,
@@ -10,7 +11,6 @@ import {
   generateWorld,
   recomputeWorldClimate,
   rescaleWorldState,
-  rotateWorldState,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
@@ -1042,26 +1042,18 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       return;
     }
 
-    if (msg.type === 'rescale' || msg.type === 'recomputeClimate' || msg.type === 'rotate') {
+    if (msg.type === 'rescale' || msg.type === 'recomputeClimate') {
       beginWorldRequest(msg.requestId);
       cityGeometryCache.clear();
       // The store sends no edit while a world's transport is being planned; if one arrives all the
       // same, the edit is of the world as shown and the unfinished plan is dropped.
       dropTransportJob();
+      const { mapWidthKm = DEFAULT_MAP_WIDTH_KM, climateBand = 'temperate', temperatureOffsetC = 0 } = msg.params;
       if (!currentState) {
         if (msg.type === 'rescale') {
-          currentState = generateWorld({ worldSeed: 2026, mapWidthKm: msg.mapWidthKm });
-        } else if (msg.type === 'recomputeClimate') {
-          currentState = generateWorld({
-            worldSeed: 2026,
-            climateBand: msg.climateBand,
-            temperatureOffsetC: msg.temperatureOffsetC,
-          });
+          currentState = generateWorld({ worldSeed: 2026, mapWidthKm });
         } else {
-          currentState = generateWorld({
-            worldSeed: 2026,
-            rotationQuarterTurns: msg.quarterTurnsCw ?? 1,
-          });
+          currentState = generateWorld({ worldSeed: 2026, climateBand, temperatureOffsetC });
         }
         const nextPipeline = new TilePipeline(currentState, undefined, resolveSettlementGeometry);
         spatialIndex = new SpatialQueryEngine(currentState, resolveSettlementGeometry);
@@ -1075,14 +1067,9 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         const reusableAtlas = tilePipeline?.glyphAtlas;
         timed(msg.requestId, msg.type === 'recomputeClimate' ? 'climate' : 'remap', () => {
           if (msg.type === 'rescale') {
-            rescaleWorldState(state, msg.mapWidthKm);
-          } else if (msg.type === 'recomputeClimate') {
-            recomputeWorldClimate(state, {
-              climateBand: msg.climateBand,
-              temperatureOffsetC: msg.temperatureOffsetC,
-            });
+            rescaleWorldState(state, mapWidthKm);
           } else {
-            rotateWorldState(state, msg.quarterTurnsCw ?? 1);
+            recomputeWorldClimate(state, { climateBand, temperatureOffsetC });
           }
         });
         invalidateWorldTerrainCache(state);

@@ -11,22 +11,24 @@ import {
   CallOrder,
   deferredSaveStore,
   hasUnsavedChanges,
+  opensWithVersionNotice,
   settingsForLoad,
   versionNoticeAfter,
 } from '../src/lib/saves/studio-saves.js';
 import type { SaveStore } from '../src/lib/saves/opfs-store.js';
+import { buildSave, parseSave, serializeSave } from '../src/lib/saves/format.js';
 
 const base = (): WorldSettings => ({ ...worldSettingsSlice.value, seed: 77 });
-const recipe = (edits: WorldRecipe['edits'] = []): WorldRecipe => ({ base: base(), edits });
+const recipe = (settings: Partial<WorldSettings> = {}): WorldRecipe => ({ base: { ...base(), ...settings }, edits: [] });
 
 describe('unsaved changes', () => {
   it('hasUnsavedChanges is false only for the same recipe and fingerprint', () => {
-    const saved = { recipe: recipe([{ type: 'rescale', mapWidthKm: 4000 }]), fingerprint: 'abc' };
+    const saved = { recipe: recipe({ mapWidthKm: 4000 }), fingerprint: 'abc' };
     // A structurally equal recipe (a fresh object, as after a reload) is the same world.
     const same = { recipe: structuredClone(saved.recipe), fingerprint: 'abc' };
     expect(hasUnsavedChanges(same, saved)).toBe(false);
     expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'abc' }, saved)).toBe(true);
-    const otherSeed = { ...saved.recipe, base: { ...base(), seed: 78 } };
+    const otherSeed = recipe({ mapWidthKm: 4000, seed: 78 });
     expect(hasUnsavedChanges({ recipe: otherSeed, fingerprint: 'abc' }, saved)).toBe(true);
     // No save yet, or a recipe too long to record: nothing on disk describes the world.
     expect(hasUnsavedChanges({ recipe: saved.recipe, fingerprint: 'abc' }, null)).toBe(true);
@@ -39,21 +41,36 @@ describe('unsaved changes', () => {
   });
 });
 
-describe('load settings', () => {
-  it('settingsForLoad applies edits in order', () => {
-    const s = settingsForLoad(
-      recipe([
-        { type: 'rescale', mapWidthKm: 3000 },
-        { type: 'recomputeClimate', climateBand: 'polar', temperatureOffsetC: -4 },
-        { type: 'rescale', mapWidthKm: 5000 },
-        { type: 'rotate', quarterTurnsCw: 1 },
-      ]),
-    );
-    expect(s.seed).toBe(77);
-    expect(s.mapWidthKm).toBe(5000);
-    expect(s.climateBand).toBe('polar');
-    expect(s.temperatureOffsetC).toBe(-4);
-    expect(s.rotationQuarterTurns).toBe((base().rotationQuarterTurns + 1) % 4);
+describe('opening a save', () => {
+  // A save made earlier on this branch (recipe v7) recorded in-place edits after its generate.
+  it('a v7 save loads and shows the version notice', () => {
+    const save = buildSave({ name: 'Old', recipe: recipe(), fingerprint: 'fp' });
+    const v7 = {
+      ...save,
+      generator: { ...save.generator, recipeVersion: 7 },
+      recipe: {
+        base: base(),
+        edits: [
+          { type: 'rescale', mapWidthKm: 5000 },
+          { type: 'recomputeClimate', climateBand: 'polar', temperatureOffsetC: -4 },
+        ],
+      },
+    };
+    const parsed = parseSave(JSON.stringify(v7), 'fp');
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(settingsForLoad(parsed.save.recipe)).toEqual({
+      ...base(),
+      mapWidthKm: 5000,
+      climateBand: 'polar',
+      temperatureOffsetC: -4,
+    });
+    expect(opensWithVersionNotice(parsed)).toBe(true);
+  });
+
+  it('a save from this generator opens without the version notice', () => {
+    const parsed = parseSave(serializeSave(buildSave({ name: 'New', recipe: recipe(), fingerprint: 'fp' })), 'fp');
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(opensWithVersionNotice(parsed)).toBe(false);
   });
 });
 
