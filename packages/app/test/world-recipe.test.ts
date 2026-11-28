@@ -166,6 +166,17 @@ describe('world.recipe slice', () => {
     expect(outcome.ok).toBe(false);
   });
 
+  // v9: every world is built by the fixed route, so a v8 recipe's settings may now give another
+  // world; the settings themselves still hold.
+  it('a v8 recipe keeps its settings', async () => {
+    const wide = { ...base(), mapWidthKm: 6000 };
+    expect(worldRecipeSliceDef.version).toBe(9);
+    expect(await hydrateStoredRecipe(8, { base: wide, edits: [] })).toEqual({
+      outcome: { ok: true },
+      recipe: { base: wide, edits: [] },
+    });
+  });
+
   it('a stored “no recipe” hydrates as no recipe', async () => {
     expect(await hydrateStoredRecipe(worldRecipeSliceDef.version, null)).toEqual({ outcome: { ok: true }, recipe: null });
   });
