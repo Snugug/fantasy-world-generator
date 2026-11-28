@@ -3,6 +3,7 @@ import { MemoryBackend, SliceRegistry } from '../src/lib/persistence/index';
 import {
   builtSettingsOf,
   generateRequestFor,
+  keptWorldKey,
   pendingRequestFor,
   recipeCacheKey,
   recordPipelineRequest,
@@ -25,13 +26,13 @@ const climate = (climateBand: WorldSettings['climateBand'], temperatureOffsetC =
   temperatureOffsetC,
 });
 
-async function hydrateStoredRecipe(version: number, value: unknown): Promise<WorldRecipe | null> {
+async function hydrateStoredRecipe(version: number, value: unknown) {
   const backend = new MemoryBackend();
   backend.records.set('world.recipe', { version, savedAt: 1, value });
   const reg = new SliceRegistry(backend);
   const slice = reg.define(worldRecipeSliceDef);
-  await reg.hydrate();
-  return slice.value;
+  const outcome = await reg.hydrate();
+  return { outcome, recipe: slice.value };
 }
 
 // Identical settings → identical world (owner 2026-11-27): a world is its settings (plus user
@@ -96,7 +97,7 @@ describe('retrying a failed request', () => {
   it('reposts the failed request, whatever its type, unrecorded', () => {
     const wide = { ...base(), mapWidthKm: 6000 };
     for (const req of [requestFor('rescale', wide), generateRequestFor(wide)]) {
-      expect(retryRequest({ ...req, requestId: 5 })).toEqual({ req, record: false });
+      expect(retryRequest({ ...req, requestId: 5, cacheKey: 'k' })).toEqual({ req, record: false });
     }
   });
 
@@ -154,10 +155,19 @@ describe('stored recipe validation', () => {
 });
 
 describe('world.recipe slice', () => {
-  it('a corrupt stored recipe hydrates to no recipe, and restore generates from the settings', async () => {
-    const stored = await hydrateStoredRecipe(worldRecipeSliceDef.version, { base: { ...base(), seed: 'x' }, edits: [] });
-    expect(stored).toBeNull();
-    expect(builtSettingsOf(stored)).toBeNull();
+  // Owner 2026-11-27: startup never silently falls back. A stored recipe that cannot be used is a
+  // failed hydrate (the boot prompt says the session could not be opened), not a fresh world.
+  it.each<[string, number, unknown]>([
+    ['a corrupt current recipe', worldRecipeSliceDef.version, { base: { ...base(), seed: 'x' }, edits: [] }],
+    ['an invalid v7 recipe', 7, { base: base(), edits: [{ type: 'rescale', mapWidthKm: 'wide' }] }],
+    ...[1, 2, 3, 4, 5, 6].map((v): [string, number, unknown] => [`a v${v} recipe`, v, { base: base(), edits: [] }]),
+  ])('%s fails hydrate', async (_name, version, value) => {
+    const { outcome } = await hydrateStoredRecipe(version, value);
+    expect(outcome.ok).toBe(false);
+  });
+
+  it('a stored “no recipe” hydrates as no recipe', async () => {
+    expect(await hydrateStoredRecipe(worldRecipeSliceDef.version, null)).toEqual({ outcome: { ok: true }, recipe: null });
   });
 
   // The session from main, or one made earlier on this branch, recorded in-place edits.
@@ -169,7 +179,9 @@ describe('world.recipe slice', () => {
       { type: 'rotate', quarterTurnsCw: 2 },
       climate('temperate-south', -5),
     ];
-    expect(await hydrateStoredRecipe(7, { base: base(), edits })).toEqual({
+    const { outcome, recipe } = await hydrateStoredRecipe(7, { base: base(), edits });
+    expect(outcome.ok).toBe(true);
+    expect(recipe).toEqual({
       base: {
         ...base(),
         climateBand: 'temperate-south',
@@ -181,15 +193,19 @@ describe('world.recipe slice', () => {
       edits: [],
     });
   });
+});
 
-  it('an invalid v7 recipe hydrates to no recipe', async () => {
-    expect(await hydrateStoredRecipe(7, { base: base(), edits: [{ type: 'rescale', mapWidthKm: 'wide' }] })).toBeNull();
-  });
-
-  // v1..v6 were recorded by generators whose output has since changed (Wave 1, Wave 2A, Wave 2B
-  // religions, Group 1A languages), so none can be rebuilt as it was.
-  it.each([1, 2, 3, 4, 5, 6])('a stored v%i recipe hydrates to no recipe, so restore regenerates', async (version) => {
-    expect(await hydrateStoredRecipe(version, { base: base(), edits: [] })).toBeNull();
+// Until the worker builds every world by the fixed route, an in-place edit is not the world a
+// generate of the same settings makes, so only a shown generate is kept under the recipe's key.
+describe('which worlds are kept under their recipe', () => {
+  it('only a shown generate', () => {
+    const wide = { ...base(), mapWidthKm: 6000 };
+    const recipe: WorldRecipe = { base: wide, edits: [] };
+    expect(keptWorldKey(generateRequestFor(wide), recipe)).toBe(recipeCacheKey(recipe));
+    expect(keptWorldKey(requestFor('rescale', wide), recipe)).toBeUndefined();
+    expect(keptWorldKey(requestFor('recomputeClimate', wide), recipe)).toBeUndefined();
+    expect(keptWorldKey({ ...generateRequestFor(wide), deferBuild: true }, recipe)).toBeUndefined();
+    expect(keptWorldKey(generateRequestFor(wide), null)).toBeUndefined();
   });
 });
 

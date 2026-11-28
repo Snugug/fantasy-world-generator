@@ -71,8 +71,19 @@ export function retryRequest(
   last: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null,
 ): { req: PipelineRequestBody; record: false } | null {
   if (!last) return null;
-  const { requestId: _ignored, ...req } = last;
+  // The key it is kept under is decided again when it is posted (`keptWorldKey`).
+  const { requestId: _ignored, cacheKey: _key, ...req } = last;
   return { req, record: false };
+}
+
+/**
+ * The key the world `req` makes is kept under, or undefined when it is not kept. Only a shown
+ * generate is kept: until the worker builds every world by the fixed route, a `rescale` or
+ * `recomputeClimate` edits the world shown in place, which need not be the world a generate of
+ * the same settings makes, so it must not be kept (or have its tiles cached) under their key.
+ */
+export function keptWorldKey(req: PipelineRequestBody, recipe: WorldRecipe | null): string | undefined {
+  return recipe && req.type === 'generate' && !req.deferBuild ? recipeCacheKey(recipe) : undefined;
 }
 
 /**

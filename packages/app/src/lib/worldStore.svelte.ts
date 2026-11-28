@@ -102,6 +102,7 @@ import { replaySteps } from './persistence/replay.js';
 import {
   builtSettingsOf,
   generateRequestFor,
+  keptWorldKey,
   pendingRequestFor,
   recipeCacheKey,
   recordPipelineRequest,
@@ -888,8 +889,8 @@ export class WorldStudioStore {
     const requestId = this.nextRequestId++;
     // A world to be shown is kept by the worker under its recipe, for the next time the studio opens.
     const recipeNow = worldRecipeSlice.value;
-    const cacheKey = recipeNow && !req.deferBuild ? { cacheKey: recipeCacheKey(recipeNow) } : {};
-    const full = { ...req, requestId, ...cacheKey } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
+    const key = keptWorldKey(req, recipeNow);
+    const full = { ...req, requestId, ...(key === undefined ? {} : { cacheKey: key }) } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
     this.activePipelineRequestId = requestId;
     this.lastPipelineRequest = full;
     const { weights, hasHistory } = weightsFromTimings(

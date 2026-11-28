@@ -102,10 +102,12 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * v7: Group 1A first-class languages, sociolinguistic roles, official/co-official faiths, and spoken language shares.
  * v8: settings-only (identical settings make the identical world, owner 2026-11-27). A v7 recipe's
  * edits are folded into its settings; the world those settings make is the one shown.
+ * From v8, a stored recipe that cannot be used (invalid, or older than v7) is not dropped: it fails
+ * hydrate (`unusableStoredFailsHydrate`), so the boot prompt says the session could not be opened.
  */
-export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
-  if (fromVersion !== 7) return undefined;
-  return isV7WorldRecipe(stored) ? { base: settingsAfterV7Edits(stored), edits: [] } : null;
+export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | undefined {
+  if (fromVersion !== 7 || !isV7WorldRecipe(stored)) return undefined;
+  return { base: settingsAfterV7Edits(stored), edits: [] };
 }
 
 export const WORLD_RECIPE_VERSION = 8;
@@ -116,6 +118,8 @@ export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   defaults: () => null,
   migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),
+  // A stored recipe that cannot be used must not quietly become a fresh world (owner 2026-11-27).
+  unusableStoredFailsHydrate: true,
 };
 
 export const worldRecipeSlice = defineSlice(worldRecipeSliceDef);
