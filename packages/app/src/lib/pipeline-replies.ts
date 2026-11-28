@@ -1,5 +1,5 @@
 /**
- * The store's decisions about pipeline replies (`generated`, `replayed`, `error`), about what
+ * The store's decisions about pipeline replies (`generated`, `error`), about what
  * Retry does, and about the overlay a worker crash leaves. Kept pure so the decisions are tested
  * without a worker or a canvas.
  */
@@ -9,23 +9,19 @@ import { retryRequest, type PipelineRequestBody } from './persistence/recipe.js'
 
 export type PipelineRequest = Extract<WorkerRequest, { type: WorkerGenerationMode }>;
 
-export type PipelineReply = Extract<WorkerResponse, { type: 'generated' | 'replayed' | 'error' }>;
+export type PipelineReply = Extract<WorkerResponse, { type: 'generated' | 'error' }>;
 
 export interface PipelineRouting {
   /** The pipeline request the studio is waiting on or last showed. */
   activeRequestId: number;
   /** The request whose world is shown but not yet finished, or null. */
   incompleteRequestId: number | null;
-  /** Restore-replay edits still to come after the active one, in order. */
-  replayRequestIds: readonly number[];
   isGenerating: boolean;
 }
 
 export type ReplyRoute =
   /** Stale (superseded request) or carries nothing to show. */
   | 'ignore'
-  /** An intermediate replay step finished: the run continues with the next replay id. */
-  | 'advanceReplay'
   /** A world for the active request: hand it to `generatedAction`. */
   | 'apply'
   /** An error the studio reports (the running request's, or one while idle). */
@@ -40,9 +36,6 @@ export function routePipelineReply(msg: PipelineReply, s: PipelineRouting): Repl
     return msg.requestId === s.incompleteRequestId ? 'failIncomplete' : 'fail';
   }
   if (msg.requestId !== s.activeRequestId) return 'ignore';
-  if (s.replayRequestIds.length > 0) return 'advanceReplay';
-  // Only non-final replay steps defer their build, so a final step always sends `generated`.
-  if (msg.type === 'replayed') return 'ignore';
   return 'apply';
 }
 

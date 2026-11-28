@@ -1,5 +1,4 @@
 import {
-  DEFAULT_MAP_WIDTH_KM,
   tileXYToBounds,
   type RealizedSettlementGeometry,
   type Settlement,
@@ -23,7 +22,14 @@ import {
   type CompiledTilePayload,
   type PolygonGpuBuffers,
 } from '@fantasy-maps/tiles';
-import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from './protocol.js';
+import type {
+  GenerateParams,
+  LoadStage,
+  WorkerGenerationMode,
+  WorkerRequest,
+  WorkerResponse,
+} from './protocol.js';
+import { WorldStages } from './world-stages.js';
 import {
   computePolityGeoSummaries,
   extractCityA11yDetails,
@@ -676,39 +682,28 @@ function postGenerated(
   self.postMessage(response);
 }
 
-/**
- * A restore-replay step whose world is not shown: skip the tile pipeline and the
- * spatial index (the last step builds them) and drop any built for an older world.
- */
-function postReplayed(requestId: number, mode: WorkerGenerationMode): void {
-  worldGeneration++;
-  clearReligionPatchTimer();
-  cachedReligionsSource = null;
-  religionsOverlayEnabledGen = -1;
-  clearLanguagePatchTimer();
-  cachedLanguagesSource = null;
-  languagesOverlayEnabledGen = -1;
-  pendingTileQueue.length = 0;
-  synthesizingCityIds.clear();
-  clearPoolHydrationTimers();
-  for (const slot of poolSlots) {
-    slot.ready = false;
-    slot.busyJob = null;
-    releaseSlotCityClaims(slot);
-  }
-  activeWorldComplete = false;
-  cityGeometryCache.clear();
-  tilePipeline = null;
-  spatialIndex = null;
-  activeTileScopeKey = null;
-  const response: WorkerResponse = { type: 'replayed', requestId, mode };
-  self.postMessage(response);
-}
-
-/** The generate request whose transport networks are being planned; a finished world for any other is dropped. */
+/** The request whose transport networks are being planned; a finished world for any other is dropped. */
 let transportJobId = -1;
-/** The key that request's finished world is to be kept under, if any. */
-let transportCacheKey: string | undefined;
+
+/** A pipeline request: the world of `worldSeed` and `params`; its `type` only labels progress. */
+type PipelineRequest = Extract<WorkerRequest, { type: WorkerGenerationMode }>;
+/** The world whose transport networks are being planned: its request's settings, label and key. */
+let transportBuild: Pick<PipelineRequest, 'worldSeed' | 'params' | 'type' | 'cacheKey'> | null = null;
+
+/** The request whose world is being built, for the progress its stages report. */
+let buildingRequestId = -1;
+/**
+ * Every world is built from its settings by one fixed route (base, then Width, then
+ * Latitude/Regime), resuming from the latest world of each stage it keeps: identical settings
+ * give the identical world, whatever order they were changed in.
+ */
+const stages = new WorldStages({
+  generate: (seed, params, o) =>
+    generateWithProgress(buildingRequestId, { worldSeed: seed, ...params }, o?.stopBeforeTransport),
+  rescale: (state, mapWidthKm) => void timed(buildingRequestId, 'remap', () => rescaleWorldState(state, mapWidthKm)),
+  climate: (state, o) => void timed(buildingRequestId, 'climate', () => recomputeWorldClimate(state, o)),
+  clone: (state) => structuredClone(state),
+});
 
 /** The newest request that makes or opens a world: an answer for an older one is dropped. */
 let latestWorldRequestId = -1;
@@ -811,10 +806,12 @@ function postError(requestId: number, err: unknown): void {
   self.postMessage(response);
 }
 
-/** Swaps in the finished world of generate request `requestId` and builds it for display. */
+/** Swaps in the finished world of request `requestId` and builds it for display. */
 function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: number): void {
-  if (requestId !== transportJobId) return;
+  if (requestId !== transportJobId || !transportBuild) return;
+  const build = transportBuild;
   transportJobId = -1;
+  transportBuild = null;
   postProgress(requestId, 'transport-networks', 'end', planningMs);
   const reusableAtlas = tilePipeline?.glyphAtlas;
   const preservedReligions = religionsOverlayActive ? cachedReligionsSource : null;
@@ -830,21 +827,24 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   installActiveWorldPipeline(
     state,
     nextPipeline,
-    transportCacheKey,
+    build.cacheKey,
     true,
     Boolean(preservedReligions),
     Boolean(preservedLanguages),
   );
-  postGenerated(requestId, 'generate', state, nextPipeline, true);
-  keepWorld(requestId, transportCacheKey, state);
+  // Finished, it is the base world later Width and Latitude/Regime changes start from.
+  stages.keep(build.worldSeed, build.params, state);
+  postGenerated(requestId, build.type, state, nextPipeline, true);
+  keepWorld(requestId, build.cacheKey, state);
 }
 
 /**
  * Plans the transport networks of the world just shown, on a second worker so this one keeps
  * serving tiles; where no second worker can be made, here.
  */
-function planTransport(requestId: number, state: WorldState): void {
+function planTransport(requestId: number, state: WorldState, build: NonNullable<typeof transportBuild>): void {
   transportJobId = requestId;
+  transportBuild = build;
   postProgress(requestId, 'transport-networks', 'start', 0);
   const inline = (): void => {
     try {
@@ -888,15 +888,23 @@ function planTransport(requestId: number, state: WorldState): void {
 /** Forgets any transport job under way: the world it was for is being replaced or edited. */
 function dropTransportJob(): void {
   transportJobId = -1;
+  transportBuild = null;
   transportWorker?.terminate();
   transportWorker = null;
 }
 
 /**
- * Opens the finished world kept under `recipeKey` as the answer to request `requestId`, if one is
- * kept; otherwise (or with no key) calls `otherwise`, unless a newer world request has come in.
+ * Opens the finished world kept under `recipeKey` (the world of `world`'s settings) as the answer
+ * to request `requestId`, if one is kept; otherwise (or with no key) calls `otherwise`, unless a
+ * newer world request has come in.
  */
-function openKeptWorld(requestId: number, recipeKey: string | undefined, mode: WorkerGenerationMode, otherwise: () => void): void {
+function openKeptWorld(
+  requestId: number,
+  recipeKey: string | undefined,
+  mode: WorkerGenerationMode,
+  world: { worldSeed: number; params: GenerateParams },
+  otherwise: () => void,
+): void {
   const fallBack = (): void => {
     if (requestId !== latestWorldRequestId) return;
     try {
@@ -918,11 +926,31 @@ function openKeptWorld(requestId: number, recipeKey: string | undefined, mode: W
       const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
       spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
       installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
+      // The world of these settings, so later changes resume from it as from the world built here.
+      stages.keep(world.worldSeed, world.params, state);
       postGenerated(requestId, mode, state, nextPipeline, true);
     } catch (err) {
       postError(requestId, err);
     }
   });
+}
+
+/**
+ * Builds the world of `msg`'s settings by the fixed route and shows it. A fresh base world is
+ * shown before its transport networks are planned, then finished on the transport worker.
+ */
+function buildWorld(msg: PipelineRequest): void {
+  const { requestId, worldSeed, params, cacheKey, type: mode } = msg;
+  buildingRequestId = requestId;
+  const { state, unfinished } = stages.build(worldSeed, params, { stageTransport: true });
+  invalidateWorldTerrainCache(state);
+  // A fresh glyph atlas: a world built here may have names the world shown before did not.
+  const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, undefined, resolveSettlementGeometry));
+  spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
+  installActiveWorldPipeline(state, nextPipeline, cacheKey, !unfinished);
+  postGenerated(requestId, mode, state, nextPipeline, !unfinished);
+  if (unfinished) planTransport(requestId, state, { worldSeed, params, type: mode, cacheKey });
+  else keepWorld(requestId, cacheKey, state);
 }
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
@@ -1002,91 +1030,22 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     if (msg.type === 'restore') {
       beginWorldRequest(msg.requestId);
       dropTransportJob();
-      const { requestId } = msg;
-      openKeptWorld(requestId, msg.cacheKey, 'generate', () => {
+      const { requestId, worldSeed, params } = msg;
+      openKeptWorld(requestId, msg.cacheKey, 'generate', { worldSeed, params }, () => {
         const miss: WorkerResponse = { type: 'cacheMiss', requestId };
         self.postMessage(miss);
       });
       return;
     }
 
-    if (msg.type === 'generate') {
+    if (msg.type === 'generate' || msg.type === 'rescale' || msg.type === 'recomputeClimate') {
       beginWorldRequest(msg.requestId);
       cityGeometryCache.clear();
+      // The store sends nothing while a world's transport is being planned; if a request arrives
+      // all the same, that plan is for a world being replaced, and is dropped.
       dropTransportJob();
-      transportCacheKey = msg.deferBuild ? undefined : msg.cacheKey;
-      // A world to be shown is shown before its rail is planned; a replay step (never shown) is finished at once.
-      const staged = !msg.deferBuild;
-      const make = (): void => {
-        const state = generateWithProgress(msg.requestId, { worldSeed: msg.worldSeed, ...msg.params }, staged);
-        currentState = state;
-        if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
-        const nextPipeline = timed(
-          msg.requestId,
-          'tile-pipeline',
-          () => new TilePipeline(state, undefined, resolveSettlementGeometry),
-        );
-        spatialIndex = timed(
-          msg.requestId,
-          'spatial-index',
-          () => new SpatialQueryEngine(state, resolveSettlementGeometry),
-        );
-        installActiveWorldPipeline(state, nextPipeline, msg.cacheKey, false);
-        postGenerated(msg.requestId, 'generate', state, nextPipeline, false);
-        planTransport(msg.requestId, state);
-      };
-      // A replay step is made in order with the steps after it; a world to be shown is opened from
-      // the kept worlds where these settings were built before (going back to a seed or template).
-      if (msg.deferBuild) make();
-      else openKeptWorld(msg.requestId, msg.cacheKey, 'generate', make);
-      return;
-    }
-
-    if (msg.type === 'rescale' || msg.type === 'recomputeClimate') {
-      beginWorldRequest(msg.requestId);
-      cityGeometryCache.clear();
-      // The store sends no edit while a world's transport is being planned; if one arrives all the
-      // same, the edit is of the world as shown and the unfinished plan is dropped.
-      dropTransportJob();
-      const { mapWidthKm = DEFAULT_MAP_WIDTH_KM, climateBand = 'temperate', temperatureOffsetC = 0 } = msg.params;
-      // An in-place edit is not the world a generate of these settings makes, so it is never kept
-      // or tile-cached under their key (until the worker builds every world by the fixed route).
-      if (!currentState) {
-        currentState = generateWorld({ worldSeed: msg.worldSeed, ...msg.params });
-        const nextPipeline = new TilePipeline(currentState, undefined, resolveSettlementGeometry);
-        spatialIndex = new SpatialQueryEngine(currentState, resolveSettlementGeometry);
-        installActiveWorldPipeline(currentState, nextPipeline, undefined, true);
-        postGenerated(msg.requestId, msg.type, currentState, nextPipeline);
-        return;
-      }
-
-      const state = currentState;
-      const edit = (): void => {
-        const reusableAtlas = tilePipeline?.glyphAtlas;
-        timed(msg.requestId, msg.type === 'recomputeClimate' ? 'climate' : 'remap', () => {
-          if (msg.type === 'rescale') {
-            rescaleWorldState(state, mapWidthKm);
-          } else {
-            recomputeWorldClimate(state, { climateBand, temperatureOffsetC });
-          }
-        });
-        invalidateWorldTerrainCache(state);
-        if (msg.deferBuild) return postReplayed(msg.requestId, msg.type);
-
-        const nextPipeline = timed(
-          msg.requestId,
-          'tile-pipeline',
-          () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry),
-        );
-        spatialIndex = timed(
-          msg.requestId,
-          'spatial-index',
-          () => new SpatialQueryEngine(state, resolveSettlementGeometry),
-        );
-        installActiveWorldPipeline(state, nextPipeline, undefined, true);
-        postGenerated(msg.requestId, msg.type, state, nextPipeline);
-      };
-      edit();
+      // Settings built before (going back to a seed, or reopening) open the world kept for them.
+      openKeptWorld(msg.requestId, msg.cacheKey, msg.type, msg, () => buildWorld(msg));
       return;
     }
 

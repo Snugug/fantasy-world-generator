@@ -34,15 +34,10 @@ export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate';
 /** The settings a pipeline request builds its world from (with its `worldSeed`). */
 export type GenerateParams = Partial<WorldGenerationParams>;
 
-/**
- * Set on restore-replay steps whose world is not shown: the worker applies the step
- * but skips building tiles and the spatial index, and replies `replayed`.
- */
-interface DeferBuild {
-  deferBuild?: true;
+interface KeptUnder {
   /**
-   * The recipe of the world this request ends with (`recipeCacheKey`): once that world is finished
-   * the worker keeps it under this key, for `restore`. Unset: the world is not kept.
+   * The recipe of the world this request builds (`recipeCacheKey`): the worker opens the world kept
+   * under it if there is one, and keeps the world it builds under it. Unset: the world is not kept.
    */
   cacheKey?: string;
 }
@@ -54,9 +49,12 @@ export type WorkerRequest =
       requestId: number;
       worldSeed: number;
       params: GenerateParams;
-    } & DeferBuild)
-  /** Open the finished world kept under `cacheKey`: replies `generated`, or `cacheMiss` when it is not kept. */
-  | { type: 'restore'; requestId: number; cacheKey: string }
+    } & KeptUnder)
+  /**
+   * Open the finished world kept under `cacheKey`, the world of `worldSeed` and `params`: replies
+   * `generated`, or `cacheMiss` when it is not kept.
+   */
+  | { type: 'restore'; requestId: number; cacheKey: string; worldSeed: number; params: GenerateParams }
   | {
       type: 'requestTile';
       requestId: number;
@@ -127,8 +125,6 @@ export type WorkerResponse =
   | { type: 'cacheMiss'; requestId: number }
   /** The world asked for was kept from before and is being opened, not made. */
   | { type: 'madeBefore'; requestId: number }
-  /** A `deferBuild` step was applied; its world is not built for display. */
-  | { type: 'replayed'; requestId: number; mode: WorkerGenerationMode }
   | {
       type: 'tile';
       requestId: number;

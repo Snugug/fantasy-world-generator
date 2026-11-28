@@ -4,16 +4,19 @@ import {
   type ClimateBandId,
   type WorldState,
 } from '@fantasy-maps/core';
-import type { WorkerRequest } from './protocol.js';
+import type { GenerateParams } from './protocol.js';
 
-/** The `params` of a generate request. */
-export type GenerateParams = Extract<WorkerRequest, { type: 'generate' }>['params'];
+export type { GenerateParams };
 
 export type StageName = 'base' | 'width' | 'climate';
 
 /** What each stage of the route does; the worker passes the generator's, tests may count calls. */
 export interface StageFns {
-  generate(seed: number, params: GenerateParams): WorldState;
+  /**
+   * The base world. With `stopBeforeTransport` it may stop before rail, airships and teleportation
+   * are planned (`generateWorld`'s option); finishing it then gives the one-go world.
+   */
+  generate(seed: number, params: GenerateParams, o?: { stopBeforeTransport?: boolean }): WorldState;
   rescale(state: WorldState, mapWidthKm: number): void;
   climate(state: WorldState, o: { climateBand: ClimateBandId; temperatureOffsetC: number }): void;
   clone(state: WorldState): WorldState;
@@ -53,6 +56,24 @@ function keyOf(value: unknown): string {
   );
 }
 
+export interface BuildOptions {
+  /**
+   * When the world is the base alone and must be generated, generate it without its rail,
+   * airships and teleportation (`unfinished`), to be shown sooner. It is not kept: `keep` it once
+   * finished. A world with later stages is always generated finished, since Width and
+   * Latitude/Regime act on the finished base.
+   */
+  stageTransport?: boolean;
+}
+
+export interface Built {
+  state: WorldState;
+  /** The kept stage the build resumed from, or null when it generated the base. */
+  resumedFrom: StageName | null;
+  /** Generated before its transport networks were planned (`stageTransport`), and not kept. */
+  unfinished: boolean;
+}
+
 interface Kept {
   key: string;
   state: WorldState;
@@ -71,7 +92,60 @@ export class WorldStages {
   constructor(private readonly fns: StageFns) {}
 
   /** The world for `params`; never returns a kept stage object itself. */
-  build(seed: number, params: GenerateParams): { state: WorldState; resumedFrom: StageName | null } {
+  build(seed: number, params: GenerateParams, opts: BuildOptions = {}): Built {
+    const { baseParams, baseKey, route } = this.routeOf(seed, params);
+
+    let resumeAt = route.length;
+    while (resumeAt > 0 && this.kept.get(route[resumeAt - 1]!.name)?.key !== route[resumeAt - 1]!.key) {
+      resumeAt -= 1;
+    }
+
+    let state: WorldState;
+    let resumedFrom: StageName | null;
+    if (resumeAt > 0) {
+      resumedFrom = route[resumeAt - 1]!.name;
+      state = this.fns.clone(this.kept.get(resumedFrom)!.state);
+    } else if (this.kept.get('base')?.key === baseKey) {
+      resumedFrom = 'base';
+      state = this.fns.clone(this.kept.get('base')!.state);
+    } else {
+      // A new base: the stages kept are of another base, and are dropped before it is made.
+      this.kept.clear();
+      resumedFrom = null;
+      const unfinished = opts.stageTransport === true && route.length === 0;
+      state = this.fns.generate(seed, baseParams, unfinished ? { stopBeforeTransport: true } : undefined);
+      if (unfinished) return { state, resumedFrom, unfinished };
+      this.keepStage('base', baseKey, state);
+    }
+
+    for (const stage of route.slice(resumeAt)) {
+      stage.run(state);
+      this.keepStage(stage.name, stage.key, state);
+    }
+    return { state, resumedFrom, unfinished: false };
+  }
+
+  /**
+   * Keeps `state`, the finished world of `params` (a staged world once finished, or a world kept
+   * from before), as the last stage of their route, for builds that resume from it.
+   */
+  keep(seed: number, params: GenerateParams, state: WorldState): void {
+    const { baseKey, route } = this.routeOf(seed, params);
+    const last = route[route.length - 1];
+    this.keepStage(last?.name ?? 'base', last?.key ?? baseKey, state);
+  }
+
+  /** Forgets every kept stage. */
+  clear(): void {
+    this.kept.clear();
+  }
+
+  private keepStage(name: StageName, key: string, state: WorldState): void {
+    this.kept.set(name, { key, state: this.fns.clone(state) });
+  }
+
+  /** The base params and key of `params`, and the stages after the base, each keyed by all it depends on. */
+  private routeOf(seed: number, params: GenerateParams) {
     const mapWidthKm = params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
     const climateBand = params.climateBand ?? BASE_CLIMATE_BAND;
     const temperatureOffsetC = params.temperatureOffsetC ?? BASE_TEMPERATURE_OFFSET_C;
@@ -93,39 +167,6 @@ export class WorldStages {
         run: (s) => this.fns.climate(s, { climateBand, temperatureOffsetC }),
       });
     }
-
-    let resumeAt = route.length;
-    while (resumeAt > 0 && this.kept.get(route[resumeAt - 1]!.name)?.key !== route[resumeAt - 1]!.key) {
-      resumeAt -= 1;
-    }
-
-    let state: WorldState;
-    let resumedFrom: StageName | null;
-    if (resumeAt > 0) {
-      resumedFrom = route[resumeAt - 1]!.name;
-      state = this.fns.clone(this.kept.get(resumedFrom)!.state);
-    } else if (this.kept.get('base')?.key === baseKey) {
-      resumedFrom = 'base';
-      state = this.fns.clone(this.kept.get('base')!.state);
-    } else {
-      resumedFrom = null;
-      state = this.fns.generate(seed, baseParams);
-      this.keep('base', baseKey, state);
-    }
-
-    for (const stage of route.slice(resumeAt)) {
-      stage.run(state);
-      this.keep(stage.name, stage.key, state);
-    }
-    return { state, resumedFrom };
-  }
-
-  /** Forgets every kept stage. */
-  clear(): void {
-    this.kept.clear();
-  }
-
-  private keep(name: StageName, key: string, state: WorldState): void {
-    this.kept.set(name, { key, state: this.fns.clone(state) });
+    return { baseParams, baseKey, route };
   }
 }
