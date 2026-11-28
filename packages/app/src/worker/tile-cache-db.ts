@@ -6,7 +6,7 @@ import {
   type TileCoord,
   type WorldState,
 } from '@fantasy-maps/core';
-import type { CompiledTilePayload } from '@fantasy-maps/tiles';
+import type { CompiledTilePayload, SdfGlyphAtlas } from '@fantasy-maps/tiles';
 
 /**
  * Reload-resistant, edit-safe IndexedDB cache for compiled GPU tiles and synthesized city geometries.
@@ -16,7 +16,7 @@ import type { CompiledTilePayload } from '@fantasy-maps/tiles';
  *   sampling, earcut, line extrusion, or city synthesis.
  * - Edit-safe for current and future user-specific edits:
  *   1. Keys include `tileCodeVersion` (SHA-1 of core + generator + tiles) + world scope key +
- *      content fingerprint + monotonic `editRevision`.
+ *      content fingerprint + glyph atlas fingerprint + monotonic `editRevision`.
  *   2. City geometries also carry a per-settlement input signature (seed, pop, culture style, wards,
  *      institutions, position) and NEVER shadow user-edited `settlement.realizedGeometry`.
  *   3. Surgical regional invalidation (`invalidateRegion(scopeKey, bounds)`) and per-settlement
@@ -180,16 +180,39 @@ export function computeSettlementSignature(state: WorldState, s: Settlement): st
   return h.toString(36);
 }
 
+/**
+ * Fingerprint of where each glyph sits in `atlas`. A compiled tile's labels point into the atlas it
+ * was compiled against; the atlas is made at run time (from the world's names and the browser's
+ * fonts), so the same world and code can have another atlas next time.
+ */
+export function computeGlyphAtlasFingerprint(atlas: Pick<SdfGlyphAtlas, 'glyphs' | 'width' | 'height'>): string {
+  let h = fnv1aUpdate(fnv1aUpdate(0x811c9dc5, atlas.width), atlas.height);
+  for (const ch of Object.keys(atlas.glyphs).sort()) {
+    const g = atlas.glyphs[ch]!;
+    h = fnv1aString(h, ch);
+    for (const v of [g.u0, g.v0, g.u1, g.v1, g.width, g.height, g.glyphWidth, g.glyphHeight, g.glyphTop, g.glyphLeft, g.glyphAdvance]) {
+      h = fnv1aString(h, String(v));
+    }
+  }
+  return h.toString(36);
+}
+
+/**
+ * The key a world's compiled tiles are kept under: the tile code, the world and its edits, and the
+ * glyph atlas its labels were compiled against (a tile compiled against another atlas draws its
+ * labels with the wrong glyphs).
+ */
 export function buildTileScopeKey(
   tileCodeVersion: string,
   worldRecipeKey: string | undefined,
   state: WorldState,
   complete: boolean,
+  glyphAtlas: Pick<SdfGlyphAtlas, 'glyphs' | 'width' | 'height'>,
   editRevision: number = 0,
 ): string {
   const fp = computeWorldContentFingerprint(state, complete);
   const base = worldRecipeKey ?? `adhoc:${state.meta.worldSeed}`;
-  return `${CACHE_SCHEMA_TAG}|${tileCodeVersion}|${base}|${fp}|r${editRevision}`;
+  return `${CACHE_SCHEMA_TAG}|${tileCodeVersion}|${base}|${fp}|g${computeGlyphAtlasFingerprint(glyphAtlas)}|r${editRevision}`;
 }
 
 export function estimateTilePayloadBytes(payload: CompiledTilePayload): number {

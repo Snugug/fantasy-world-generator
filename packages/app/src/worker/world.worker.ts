@@ -731,8 +731,8 @@ const tileVersionNow: Promise<string> = import.meta.env.DEV
   : Promise.resolve(tileVersion);
 void tileVersionNow.then((v) => {
   resolvedTileVersion = v;
-  if (currentState && activeTileScopeKey !== null) {
-    activeTileScopeKey = buildTileScopeKey(v, activeRecipeKey, currentState, true, editRevision);
+  if (currentState && tilePipeline && activeTileScopeKey !== null) {
+    activeTileScopeKey = buildTileScopeKey(v, activeRecipeKey, currentState, true, tilePipeline.glyphAtlas, editRevision);
   }
 });
 
@@ -773,7 +773,7 @@ function installActiveWorldPipeline(
   tilePipeline = pipeline;
   activeRecipeKey = recipeKey;
   activeTileScopeKey = complete
-    ? buildTileScopeKey(resolvedTileVersion, recipeKey, state, true, editRevision)
+    ? buildTileScopeKey(resolvedTileVersion, recipeKey, state, true, pipeline.glyphAtlas, editRevision)
     : null;
 }
 
@@ -921,9 +921,10 @@ function openKeptWorld(
     try {
       const kept: WorkerResponse = { type: 'madeBefore', requestId };
       self.postMessage(kept);
-      const reusableAtlas = tilePipeline?.glyphAtlas;
       cityGeometryCache.clear();
-      const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, reusableAtlas, resolveSettlementGeometry));
+      // A fresh glyph atlas, as for a world built here: the kept world may have names the world
+      // shown before did not.
+      const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, undefined, resolveSettlementGeometry));
       spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
       installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
       // The world of these settings, so later changes resume from it as from the world built here.
