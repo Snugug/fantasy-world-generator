@@ -477,17 +477,34 @@ async function nameWorld(page: Page, name: string): Promise<void> {
   await expect(page.getByTestId('world-name')).toHaveText(name);
 }
 
-/** The save files in OPFS, sorted. */
+/**
+ * The save files in OPFS, sorted. Read under the app's saves lock, as the app reads them, so a
+ * save being written is never seen half-made.
+ */
 async function savedFiles(page: Page): Promise<string[]> {
-  return page.evaluate(async () => {
-    const root = await navigator.storage.getDirectory();
-    const dir = (await root.getDirectoryHandle('saves', { create: true })) as unknown as {
-      keys(): AsyncIterable<string>;
-    };
-    const names: string[] = [];
-    for await (const name of dir.keys()) names.push(name);
-    return names.sort();
-  });
+  return page.evaluate(() =>
+    navigator.locks.request('fantasy-maps-saves', async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = (await root.getDirectoryHandle('saves', { create: true })) as unknown as {
+        keys(): AsyncIterable<string>;
+      };
+      const names: string[] = [];
+      for await (const name of dir.keys()) names.push(name);
+      return names.sort();
+    }),
+  );
+}
+
+/** The text of the save file `name` in OPFS, read under the saves lock. */
+async function savedText(page: Page, name: string): Promise<string> {
+  return page.evaluate(
+    (file) =>
+      navigator.locks.request('fantasy-maps-saves', async () => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('saves');
+        return (await (await dir.getFileHandle(file)).getFile()).text();
+      }),
+    name,
+  );
 }
 
 /**
@@ -633,6 +650,100 @@ test('a save is renamed and deleted from the Saves dialog', async ({ page }) => 
   await expect(row).toHaveCount(0);
 });
 
+test('a world renamed in its title is unsaved: opening a save asks first, and Save writes the name', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const id = await saveAs(page, 'Alpha');
+  await page.keyboard.press('Escape');
+  await nameWorld(page, 'Beta');
+
+  await page.getByTestId('open-saves').click();
+  const row = page.getByTestId(`save-row-${id}`);
+  await row.getByTestId('load-save').click();
+  await expect(row).toContainText('Discard the current world?');
+  await row.getByTestId('cancel-confirm').click();
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('save-world').click();
+  await expect.poll(() => savedFiles(page)).toEqual(['beta.fantasymap.json']);
+});
+
+
+test("a save changed in another tab is followed when moved, and never written over when replaced", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(420_000);
+  // Tab A hears nothing from other tabs (as when it sleeps in the background).
+  await page.addInitScript(() => {
+    delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+  });
+  await page.goto('/');
+  await waitForWorld(page);
+  await nameWorld(page, 'Elder Coast');
+  await page.getByTestId('save-world').click();
+  await expect.poll(() => savedFiles(page)).toEqual(['elder-coast.fantasymap.json']);
+
+  // Tab B renames that save to Other, then saves a new world named Elder Coast at its old file.
+  const b = await context.newPage();
+  await b.goto('/');
+  await waitForWorld(b);
+  await b.getByTestId('open-saves').click();
+  const row = b.getByTestId('save-row-elder-coast');
+  await row.getByTestId('rename-save').click();
+  await row.getByRole('textbox').fill('Other');
+  await row.getByRole('textbox').press('Enter');
+  await expect(b.getByTestId('save-row-other')).toBeVisible();
+  await b.keyboard.press('Escape');
+  await buildWith(b, () => b.getByTestId('new-world').click());
+  await nameWorld(b, 'Elder Coast');
+  await b.getByTestId('save-world').click();
+  await expect
+    .poll(() => savedFiles(b))
+    .toEqual(['elder-coast.fantasymap.json', 'other.fantasymap.json']);
+  const worldB = await savedText(b, 'elder-coast.fantasymap.json');
+
+  // A's Save follows its own save to Other (moved to its name's next free file); B's is untouched.
+  await page.getByTestId('save-world').click();
+  await expect
+    .poll(() => savedFiles(page))
+    .toEqual(['elder-coast-2.fantasymap.json', 'elder-coast.fantasymap.json']);
+  expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
+  await expect(page.getByTestId('world-name')).toHaveText('Elder Coast');
+
+  // A's save deleted elsewhere and another save stored at its file: Save writes nothing over,
+  // says so, and offers a new copy.
+  const other = worldB.replace(/"uuid": "[^"]+"/, '"uuid": "00000000-0000-4000-8000-000000000000"');
+  expect(other).not.toBe(worldB);
+  await b.evaluate(
+    (text) =>
+      navigator.locks.request('fantasy-maps-saves', async () => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('saves');
+        await dir.removeEntry('elder-coast-2.fantasymap.json');
+        const file = await dir.getFileHandle('elder-coast-2.fantasymap.json', { create: true });
+        const w = await file.createWritable();
+        await w.write(text);
+        await w.close();
+      }),
+    other,
+  );
+  await page.getByTestId('save-world').click();
+  const notice = page.getByTestId('save-link-notice');
+  await expect(notice).toBeVisible();
+  expect(await savedText(page, 'elder-coast-2.fantasymap.json')).toBe(other);
+  expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
+  await page.getByTestId('save-link-copy').click();
+  await expect
+    .poll(() => savedFiles(page))
+    .toEqual(['elder-coast-2.fantasymap.json', 'elder-coast-3.fantasymap.json', 'elder-coast.fantasymap.json']);
+  await expect(notice).toHaveCount(0);
+  expect(await savedText(page, 'elder-coast-2.fantasymap.json')).toBe(other);
+  expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
+});
+
 test('footer offers Regenerate, Save and Open', async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto('/');
@@ -646,8 +757,18 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
       .getByRole('button')
       .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()));
 
+  // Every footer control (Regenerate, the Save group, Open), borders included, is one height.
+  const controlHeights = () =>
+    footer.evaluate((f) => [...f.children].map((c) => c.getBoundingClientRect().height));
+  const oneHeight = async () => {
+    const heights = await controlHeights();
+    expect(heights).toHaveLength(3);
+    expect(new Set(heights).size).toBe(1);
+  };
+
   // A world with no save: Regenerate, one Save, Open; the title is the panel's name.
   expect(await footerButtons()).toEqual(['Regenerate', 'Save this world', 'Open a saved world']);
+  await oneHeight();
   // Save and Open carry their word beside the icon (the icon's ligature is lowercase).
   await expect(save).toContainText('Save');
   await expect(footer.getByTestId('open-saves')).toContainText('Open');
@@ -683,14 +804,11 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
     'Save a new copy',
     'Open a saved world',
   ]);
+  await oneHeight();
 
   // Save overwrites that save.
-  const savedAt = () =>
-    page.evaluate(async () => {
-      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('saves');
-      const file = await (await dir.getFileHandle('elan-vital.fantasymap.json')).getFile();
-      return (JSON.parse(await file.text()) as { savedAt: string }).savedAt;
-    });
+  const savedAt = async () =>
+    (JSON.parse(await savedText(page, 'elan-vital.fantasymap.json')) as { savedAt: string }).savedAt;
   const first = await savedAt();
   await save.click();
   await expect.poll(savedAt).not.toBe(first);
@@ -774,8 +892,15 @@ test('New world changes the seed and rebuilds', async ({ page }) => {
   await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
 });
 
-// Without OPFS, or with an OPFS the browser refuses (e.g. a private window), saving is unavailable.
+// Without OPFS, with an OPFS the browser refuses (e.g. a private window), or without Web Locks
+// (nothing would stop two tabs writing one file), saving is unavailable.
 for (const [label, init] of [
+  [
+    'without Web Locks',
+    () => {
+      delete (Navigator.prototype as { locks?: unknown }).locks;
+    },
+  ],
   [
     'without OPFS',
     () => {

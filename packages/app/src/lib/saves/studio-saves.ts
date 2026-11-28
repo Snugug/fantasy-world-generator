@@ -7,21 +7,36 @@ import { builtSettingsOf, recipeCacheKey } from '../persistence/recipe';
 import type { WorldRecipe } from '../persistence/slices/world-recipe';
 import type { WorldSettings } from '../persistence/slices/world-settings';
 import { WORLD_NAME_MAX, type WorldName } from '../persistence/slices/world-name';
-import type { SaveStore } from './opfs-store';
+import type { WorldCurrentSave } from '../persistence/slices/world-current-save';
+import type { SaveEntry, SaveStore } from './opfs-store';
 
 /**
- * True unless the world shown is exactly the one its save describes: the same recipe (base and
- * edits in order) built by the same generator. With no save, or no recipe to save, it is unsaved.
+ * True unless the world shown is exactly the one its save describes: the same name, and the same
+ * recipe (base and edits in order) built by the same generator. With no save, or no recipe to
+ * save, it is unsaved.
  */
 export function hasUnsavedChanges(
-  current: { recipe: WorldRecipe | null; fingerprint: string },
-  saved: { recipe: WorldRecipe; fingerprint: string } | null,
+  current: { recipe: WorldRecipe | null; fingerprint: string; name: string | null },
+  saved: { recipe: WorldRecipe; fingerprint: string; name: string } | null,
 ): boolean {
   if (!saved || !current.recipe) return true;
   return (
+    current.name !== saved.name ||
     current.fingerprint !== saved.fingerprint ||
     recipeCacheKey(current.recipe) !== recipeCacheKey(saved.recipe)
   );
+}
+
+/**
+ * The listed save the world's pointer `link` names, wherever it is now: the save with its
+ * identity, so one moved to another file (renamed, in this tab or another) is still found, and a
+ * different save that has since taken its file never is. A pointer stored before pointers kept
+ * the identity (`uuid` absent) names the save at its file. Undefined when the save is gone.
+ */
+export function linkedSave(link: NonNullable<WorldCurrentSave>, entries: readonly SaveEntry[]): SaveEntry | undefined {
+  if (link.uuid === undefined) return entries.find((e) => e.id === link.id);
+  if (link.uuid === null) return entries.find((e) => e.id === link.id && e.uuid === null);
+  return entries.find((e) => e.uuid === link.uuid);
 }
 
 /** The settings a loaded save's world is built with. */

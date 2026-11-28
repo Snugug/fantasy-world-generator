@@ -23,22 +23,30 @@ const base = (): WorldSettings => ({ ...worldSettingsSlice.value, seed: 77 });
 const recipe = (settings: Partial<WorldSettings> = {}): WorldRecipe => ({ base: { ...base(), ...settings }, edits: [] });
 
 describe('unsaved changes', () => {
-  it('hasUnsavedChanges is false only for the same recipe and fingerprint', () => {
-    const saved = { recipe: recipe({ mapWidthKm: 4000 }), fingerprint: 'abc' };
+  it('hasUnsavedChanges is false only for the same name, recipe and fingerprint', () => {
+    const saved = { recipe: recipe({ mapWidthKm: 4000 }), fingerprint: 'abc', name: 'Alpha' };
     // A structurally equal recipe (a fresh object, as after a reload) is the same world.
-    const same = { recipe: structuredClone(saved.recipe), fingerprint: 'abc' };
+    const same = { recipe: structuredClone(saved.recipe), fingerprint: 'abc', name: 'Alpha' };
     expect(hasUnsavedChanges(same, saved)).toBe(false);
-    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'abc' }, saved)).toBe(true);
+    expect(hasUnsavedChanges({ ...same, recipe: recipe() }, saved)).toBe(true);
     const otherSeed = recipe({ mapWidthKm: 4000, seed: 78 });
-    expect(hasUnsavedChanges({ recipe: otherSeed, fingerprint: 'abc' }, saved)).toBe(true);
+    expect(hasUnsavedChanges({ ...same, recipe: otherSeed }, saved)).toBe(true);
     // No save yet, or a recipe too long to record: nothing on disk describes the world.
-    expect(hasUnsavedChanges({ recipe: saved.recipe, fingerprint: 'abc' }, null)).toBe(true);
-    expect(hasUnsavedChanges({ recipe: null, fingerprint: 'abc' }, saved)).toBe(true);
+    expect(hasUnsavedChanges(same, null)).toBe(true);
+    expect(hasUnsavedChanges({ ...same, recipe: null }, saved)).toBe(true);
   });
 
   it('a different fingerprint counts as unsaved', () => {
-    const saved = { recipe: recipe(), fingerprint: 'old' };
-    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'new' }, saved)).toBe(true);
+    const saved = { recipe: recipe(), fingerprint: 'old', name: 'Alpha' };
+    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'new', name: 'Alpha' }, saved)).toBe(true);
+  });
+
+  // Renaming the world in the title is a change its save does not hold yet: opening another save
+  // asks first, and Save writes the new name.
+  it('a world renamed (or its name cleared) since its save counts as unsaved', () => {
+    const saved = { recipe: recipe(), fingerprint: 'fp', name: 'Alpha' };
+    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'fp', name: 'Beta' }, saved)).toBe(true);
+    expect(hasUnsavedChanges({ recipe: recipe(), fingerprint: 'fp', name: null }, saved)).toBe(true);
   });
 });
 
@@ -157,7 +165,7 @@ describe('deferred save store', () => {
     resolve({
       available: true,
       list: async () => [
-        { id: 'x', name: 'X', savedAt: '2026-11-27T00:00:00.000Z', differentGenerator: false },
+        { id: 'x', uuid: null, name: 'X', savedAt: '2026-11-27T00:00:00.000Z', differentGenerator: false },
       ],
       onChange: (fn) => {
         listeners.add(fn);
