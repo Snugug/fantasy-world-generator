@@ -308,21 +308,22 @@ void main() {
     col = mix(accent, vec3(0.42, 0.36, 0.31), 0.42);
     alpha = 0.98;
   } else if (role == 43) {
-    // Ancient weathered precursor ruin masonry (tone 0=plinth, 1=overgrown court, 2=broken walls, 3=remnant tower)
-    float moss = smoothstep(0.45, 0.92, fract(sin(dot(floor(v_tilePos * 0.25), vec2(12.9898, 78.233))) * 43758.5453));
-    vec3 agedStone = mix(plaza, vec3(0.44, 0.43, 0.39), 0.56);
+    // Ancient bleached precursor ruin masonry: high-contrast pale weathered limestone with subtle moss flecks
+    float moss = smoothstep(0.62, 0.96, fract(sin(dot(floor(v_tilePos * 0.22), vec2(12.9898, 78.233))) * 43758.5453));
+    vec3 limestone = vec3(0.84, 0.81, 0.74);
+    vec3 rubble = vec3(0.71, 0.68, 0.61);
     if (tone < 0.5) {
-      col = mix(agedStone * 1.06, flora * 0.78, 0.24 + moss * 0.14);
-      alpha = 0.84;
+      col = mix(rubble, flora * 0.82, 0.12 + moss * 0.16);
+      alpha = 0.90;
     } else if (tone < 1.5) {
-      col = mix(flora * 0.75, agedStone, 0.42);
-      alpha = 0.82;
+      col = mix(rubble * 0.92, flora * 0.76, 0.25 + moss * 0.14);
+      alpha = 0.88;
     } else if (tone < 2.5) {
-      col = mix(agedStone * 0.86, flora * 0.66, 0.16 + moss * 0.18);
-      alpha = 0.95;
+      col = mix(limestone, flora * 0.70, moss * 0.14);
+      alpha = 0.98;
     } else {
-      col = mix(agedStone * 0.76, accent, 0.14);
-      alpha = 0.96;
+      col = mix(limestone * 1.04, vec3(0.92, 0.89, 0.82), 0.35);
+      alpha = 0.99;
     }
   }
 
@@ -620,16 +621,16 @@ void main() {
     float core = 1.0 - smoothstep(0.68 - aaY, 0.68 + aaY, absY);
     vec3 edgeInk = vec3(0.16, 0.14, 0.12);
     vec3 coreCol = vec3(0.56, 0.52, 0.47);
-    if (lineKind == 19) { // ruined-wall: broken weathered masonry blocks with crumbled gaps & moss tint
-      float period = max(14.0, halfW * 4.2);
+    if (lineKind == 19) { // ruined-wall: high-contrast weathered limestone blocks with crumbled breaches
+      float period = max(14.0, halfW * 3.8);
       float blockIdx = floor(sPx / period);
       float phase = fract(sPx / period);
       float gapRoll = fract(sin(blockIdx * 91.7 + v_meta.x * 13.1) * 43758.5453);
-      if (phase > 0.74 || (gapRoll > 0.76 && phase > 0.46)) discard;
-      vec3 aged = mix(plaza, vec3(0.45, 0.44, 0.40), 0.58);
-      coreCol = mix(aged, flora * 0.68, 0.20 + gapRoll * 0.14);
-      edgeInk = vec3(0.22, 0.21, 0.18);
-      alpha = 0.90;
+      if (phase > 0.72 || (gapRoll > 0.74 && phase > 0.44)) discard;
+      vec3 weathered = vec3(0.82, 0.79, 0.72);
+      coreCol = mix(weathered, flora * 0.70, gapRoll * 0.14);
+      edgeInk = vec3(0.18, 0.17, 0.15);
+      alpha = 0.96;
     } else if (lineKind == 10) { // ashlar-masonry
       float merlon = 1.0 - smoothstep(0.45, 0.65, fract(sPx / max(8.0, halfW * 2.4)));
       coreCol = mix(vec3(0.62, 0.58, 0.53), vec3(0.78, 0.74, 0.68), merlon * 0.35);

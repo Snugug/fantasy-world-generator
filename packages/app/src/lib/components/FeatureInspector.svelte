@@ -604,6 +604,26 @@
           </abbr>
         </div>
 
+        {#if settlementArch.layeringMode === 'reoccupied-ruin'}
+          <div class="fact-row">
+            <button
+              type="button"
+              class="item-chip with-sign"
+              data-testid="settlement-ruin-jump"
+              title="Jump to ancient precursor ruins on the map"
+              onclick={() =>
+                store.goToCityItem(s.id, {
+                  kind: 'landmark',
+                  institutionId: 'ruin-1',
+                  wardId: s.wards[0]?.id,
+                })}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">castle</span>
+              <span>Ruined Sanctuary</span>
+            </button>
+          </div>
+        {/if}
+
         {#if settlementPolity && !hit.polity}
           <div class="settlement-polity">
             Realm: <span class="polity-name">{settlementPolity.name}</span>
@@ -772,14 +792,15 @@
             </span>
             <ul class="item-chips" aria-labelledby="inspector-wards-label" data-testid="inspector-wards">
               {#each s.wards as w (w.id)}
+                {@const wTag = w.cultureTag ? formatWardCultureTag(w.cultureTag, w.cultureId, allCultures) : null}
                 <li>
                   <button
                     type="button"
                     class="item-chip"
-                    title={formatSlugLabel(w.landUse)}
+                    title={wTag ? `${formatSlugLabel(w.landUse)} · ${wTag}` : formatSlugLabel(w.landUse)}
                     onclick={() => store.goToCityItem(s.id, { kind: 'ward', wardId: w.id })}
                   >
-                    {w.name}<span class="visually-hidden">, {formatSlugLabel(w.landUse)}</span>
+                    {w.name}<span class="visually-hidden">, {formatSlugLabel(w.landUse)}{wTag ? `, ${wTag}` : ''}</span>
                   </button>
                 </li>
               {/each}

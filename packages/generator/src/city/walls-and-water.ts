@@ -203,7 +203,12 @@ export function generateWallsAndWater(
         wallTopology === 'unwalled' ||
         !nomadicCanWall);
     const circuitScales: Array<{ scale: number; rank: number; thickness: number }> = ruinOnlyCircuit
-      ? [{ scale: scaleBand === 'village' ? 0.72 : 0.78, rank: 1, thickness: scaleBand === 'village' ? 5.2 : 6.8 }]
+      ? scaleBand === 'village'
+        ? [{ scale: 0.68, rank: 1, thickness: 6.2 }]
+        : [
+            { scale: 0.42, rank: 2, thickness: 7.5 },
+            { scale: 0.76, rank: 1, thickness: 8.5 },
+          ]
       : wallTopology === 'concentric-rings'
         ? [
             { scale: 0.38, rank: 3, thickness: 6.5 },
@@ -215,7 +220,12 @@ export function generateWallsAndWater(
               { scale: 0.45, rank: 2, thickness: 6.5 },
               { scale: 0.78, rank: 1, thickness: 8.5 },
             ]
-          : [{ scale: 0.78, rank: 1, thickness: 8.0 }];
+          : isReoccupiedRuin
+            ? [
+                { scale: 0.44, rank: 2, thickness: 7.2 },
+                { scale: 0.78, rank: 1, thickness: 8.5 },
+              ]
+            : [{ scale: 0.78, rank: 1, thickness: 8.0 }];
     outerWallScale = circuitScales[circuitScales.length - 1]!.scale;
 
     const isBastionStyle =
@@ -237,7 +247,7 @@ export function generateWallsAndWater(
       let wasOk = false;
       let lastX = 0;
       let lastY = 0;
-      const isRuinedCircuit = isReoccupiedRuin && (ruinOnlyCircuit || cSpec.rank === 1);
+      const isRuinedCircuit = isReoccupiedRuin;
       const flushWallRun = () => {
         if (wasOk && run.length > 0) {
           const tail = run[run.length - 1]!;

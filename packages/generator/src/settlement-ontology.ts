@@ -868,11 +868,16 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
           .filter(
             ([cid, share]) =>
               cid !== s.cultureId &&
-              cid !== arch.substrateCultureId &&
-              share >= 0.1 &&
+              (arch.layeringMode !== 'conquest-overlay' || cid !== arch.substrateCultureId) &&
+              share >= 0.08 &&
               cultureById.has(cid),
           )
-          .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+          .sort((a, b) => {
+            const aDiff = cultureById.get(a[0])?.architecturalStyle !== arch.primaryStyle ? 1 : 0;
+            const bDiff = cultureById.get(b[0])?.architecturalStyle !== arch.primaryStyle ? 1 : 0;
+            if (bDiff !== aDiff) return bDiff - aDiff;
+            return b[1] - a[1] || a[0] - b[0];
+          });
         if (minorityEntries.length > 0) {
           const minCid = minorityEntries[0]![0];
           const minCult = cultureById.get(minCid)!;
