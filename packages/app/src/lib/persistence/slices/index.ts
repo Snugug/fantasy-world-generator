@@ -8,3 +8,4 @@ export * from './perf-stage-timings';
 export * from './world-recipe';
 export * from './ui-travel-speeds';
 export * from './world-current-save';
+export * from './world-name';

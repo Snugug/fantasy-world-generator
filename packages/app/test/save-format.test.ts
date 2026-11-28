@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildSave, parseSave, saveFileName, serializeSave } from '../src/lib/saves/format';
+import {
+  buildSave,
+  freeSaveId,
+  parseSave,
+  saveFileName,
+  serializeSave,
+  worldSlug,
+} from '../src/lib/saves/format';
 import {
   WORLD_SETTINGS_VERSION,
   worldSettingsSliceDef,
@@ -142,5 +149,25 @@ describe('save format', () => {
     expect(saveFileName('My  World! 2')).toBe('my-world-2.fantasymap.json');
     expect(saveFileName('!!!')).toBe('world.fantasymap.json');
     expect(saveFileName('')).toBe('world.fantasymap.json');
+  });
+
+  it('a world slug is lowercase ASCII words joined by hyphens', () => {
+    expect(worldSlug('Élan Vital')).toBe('elan-vital');
+    expect(worldSlug('  The Ærsk Isles — 2nd Age ')).toBe('the-rsk-isles-2nd-age');
+    expect(worldSlug('世界')).toBe('world');
+    for (const name of ['Ünïcode Ëverywhere!', 'a'.repeat(200), '--x--', 'Q']) {
+      expect(worldSlug(name)).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    }
+  });
+
+  it('a clash takes the next free suffix; a save keeps its own file', () => {
+    expect(freeSaveId('alpha', new Set())).toBe('alpha');
+    expect(freeSaveId('alpha', new Set(['alpha']))).toBe('alpha-2');
+    expect(freeSaveId('alpha', new Set(['alpha', 'alpha-2', 'alpha-4']))).toBe('alpha-3');
+    // A save already at a free spot for its slug stays there.
+    expect(freeSaveId('alpha', new Set(['alpha', 'alpha-2']), 'alpha-2')).toBe('alpha-2');
+    expect(freeSaveId('alpha', new Set(['alpha']), 'alpha')).toBe('alpha');
+    // Renamed: it moves to the new slug's first free spot.
+    expect(freeSaveId('beta', new Set(['alpha', 'beta']), 'alpha')).toBe('beta-2');
   });
 });

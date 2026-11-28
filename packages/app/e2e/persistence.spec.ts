@@ -468,16 +468,44 @@ async function saveRowIds(page: Page): Promise<string[]> {
     );
 }
 
-/** Saves the world shown under `name` from the Saves dialog (left open); returns the save's id. */
+/** Names the world in the Atlas title: click it, type, Enter. */
+async function nameWorld(page: Page, name: string): Promise<void> {
+  await page.getByTestId('world-name').click();
+  const input = page.getByTestId('world-name-input');
+  await input.fill(name);
+  await input.press('Enter');
+  await expect(page.getByTestId('world-name')).toHaveText(name);
+}
+
+/** The save files in OPFS, sorted. */
+async function savedFiles(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = (await root.getDirectoryHandle('saves', { create: true })) as unknown as {
+      keys(): AsyncIterable<string>;
+    };
+    const names: string[] = [];
+    for await (const name of dir.keys()) names.push(name);
+    return names.sort();
+  });
+}
+
+/**
+ * Saves the world shown as a new save named `name` (the footer's Save, or its + when the world
+ * already has a save), then opens the Saves dialog; returns the new save's id.
+ */
 async function saveAs(page: Page, name: string): Promise<string> {
   const dialog = page.getByTestId('saves-dialog');
-  if (!(await dialog.isVisible())) await page.getByTestId('open-saves').click();
+  if (await dialog.isVisible()) await page.keyboard.press('Escape');
+  const before = await savedFiles(page);
+  await nameWorld(page, name);
+  const copy = page.getByTestId('save-copy');
+  await ((await copy.count()) > 0 ? copy : page.getByTestId('save-world')).click();
+  await expect.poll(async () => (await savedFiles(page)).length).toBe(before.length + 1);
+  const file = (await savedFiles(page)).find((f) => !before.includes(f))!;
+  await page.getByTestId('open-saves').click();
   await expect(dialog).toBeVisible();
-  const before = await saveRowIds(page);
-  await page.getByTestId('save-as-name').fill(name);
-  await page.getByTestId('save-as').click();
-  await expect.poll(async () => (await saveRowIds(page)).length).toBe(before.length + 1);
-  return (await saveRowIds(page)).find((id) => !before.includes(id))!;
+  return file.slice(0, -'.fantasymap.json'.length);
 }
 
 async function downloaded(
@@ -499,10 +527,6 @@ test('save, build another world, load: same world', async ({ page }) => {
   const saved = await worldShown(page);
   expect(saved.names.length).toBeGreaterThan(0);
 
-  // With no current save, Save asks for a name in the Saves dialog.
-  await page.getByTestId('save-world').click();
-  await expect(page.getByTestId('saves-dialog')).toBeVisible();
-  await expect(page.getByTestId('save-as-name')).toBeFocused();
   const id = await saveAs(page, 'Alpha');
   await expect(page.getByTestId(`save-row-${id}`)).toContainText('Alpha');
   await page.keyboard.press('Escape');
@@ -592,15 +616,105 @@ test('a save is renamed and deleted from the Saves dialog', async ({ page }) => 
   await page.goto('/');
   await waitForWorld(page);
   const id = await saveAs(page, 'Draft');
-  const row = page.getByTestId(`save-row-${id}`);
-  await row.getByTestId('rename-save').click();
-  await row.getByRole('textbox').fill('Final');
-  await row.getByRole('textbox').press('Enter');
+  const draft = page.getByTestId(`save-row-${id}`);
+  await draft.getByTestId('rename-save').click();
+  await draft.getByRole('textbox').fill('Final');
+  await draft.getByRole('textbox').press('Enter');
+  // The save moves to its new name's file; the world it is the save of takes the name too.
+  const row = page.getByTestId('save-row-final');
   await expect(row).toContainText('Final');
+  expect(await savedFiles(page)).toEqual(['final.fantasymap.json']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('world-name')).toHaveText('Final');
+  await page.getByTestId('open-saves').click();
   await row.getByTestId('delete-save').click();
   await expect(row).toContainText('Delete this save?');
   await row.getByTestId('confirm-delete').click();
   await expect(row).toHaveCount(0);
+});
+
+test('footer offers Regenerate, Save and Open', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const footer = page.getByTestId('atlas-footer');
+  const save = footer.getByTestId('save-world');
+  const copy = footer.getByTestId('save-copy');
+  const title = page.getByTestId('world-name');
+  const footerButtons = () =>
+    footer
+      .getByRole('button')
+      .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()));
+
+  // A world with no save: Regenerate, one Save, Open; the title is the panel's name.
+  expect(await footerButtons()).toEqual(['Regenerate', 'Save this world', 'Open a saved world']);
+  // Save and Open carry their word beside the icon (the icon's ligature is lowercase).
+  await expect(save).toContainText('Save');
+  await expect(footer.getByTestId('open-saves')).toContainText('Open');
+  await expect(copy).toHaveCount(0);
+  await expect(title).toHaveText('Atlas');
+
+  // Save asks for the world's name in the title; Escape cancels the save.
+  await save.click();
+  const input = page.getByTestId('world-name-input');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAttribute('placeholder', 'Name this world');
+  await input.press('Escape');
+  await expect(title).toHaveText('Atlas');
+  expect(await savedFiles(page)).toEqual([]);
+
+  // Naming it completes the save, under the name's slug.
+  await save.click();
+  await input.fill('Élan Vital');
+  await input.press('Enter');
+  await expect(title).toHaveText('Élan Vital');
+  await expect.poll(() => savedFiles(page)).toEqual(['elan-vital.fantasymap.json']);
+  await page.getByTestId('open-saves').click();
+  await expect(page.getByTestId('save-row-elan-vital')).toContainText('Élan Vital');
+  await page.keyboard.press('Escape');
+
+  // Now it has a save: Save | + .
+  await expect(save).toHaveAttribute('aria-label', 'Save this world');
+  await expect(copy).toHaveAttribute('aria-label', 'Save a new copy');
+  expect(await footerButtons()).toEqual([
+    'Regenerate',
+    'Save this world',
+    'Save a new copy',
+    'Open a saved world',
+  ]);
+
+  // Save overwrites that save.
+  const savedAt = () =>
+    page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('saves');
+      const file = await (await dir.getFileHandle('elan-vital.fantasymap.json')).getFile();
+      return (JSON.parse(await file.text()) as { savedAt: string }).savedAt;
+    });
+  const first = await savedAt();
+  await save.click();
+  await expect.poll(savedAt).not.toBe(first);
+  expect(await savedFiles(page)).toEqual(['elan-vital.fantasymap.json']);
+
+  // + makes a new copy, which is the world's save from then on.
+  await copy.click();
+  await expect
+    .poll(() => savedFiles(page))
+    .toEqual(['elan-vital-2.fantasymap.json', 'elan-vital.fantasymap.json']);
+  await page.getByTestId('open-saves').click();
+  await expect(page.locator('[data-testid^="save-row-"]')).toHaveCount(2);
+  await expect(page.getByTestId('save-row-elan-vital-2')).toHaveClass(/current/);
+  await page.keyboard.press('Escape');
+
+  // The name is part of the session.
+  await page.reload();
+  await waitForWorld(page);
+  await expect(title).toHaveText('Élan Vital');
+  await expect(copy).toBeVisible();
+
+  // A new world has no name and no save yet.
+  await buildWith(page, () => page.getByTestId('new-world').click());
+  await expect(title).toHaveText('Atlas');
+  await expect(copy).toHaveCount(0);
 });
 
 test('footer Regenerate is on every Atlas tab', async ({ page }) => {
@@ -663,8 +777,6 @@ for (const [label, init] of [
     await expect(page.getByTestId('save-world')).toHaveAttribute('title', unavailable);
     await page.getByTestId('open-saves').click();
     await expect(page.getByTestId('saves-dialog')).toBeVisible();
-    await expect(page.getByTestId('save-as')).toBeDisabled();
-    await expect(page.getByTestId('save-as')).toHaveAttribute('title', unavailable);
     await expect(page.getByTestId('upload-save')).toBeDisabled();
     // The world shown can still leave as a file.
     const file = await downloaded(page, () => page.getByTestId('download-current').click());

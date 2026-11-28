@@ -3,7 +3,7 @@ import type {
   SessionMessage,
 } from '../persistence/session-channel';
 import { WORLD_SETTINGS_VERSION } from '../persistence/slices/world-settings';
-import { parseSave, serializeSave, type ParseResult } from './format';
+import { freeSaveId, parseSave, serializeSave, worldSlug, type ParseResult } from './format';
 
 export interface SaveEntry {
   id: string;
@@ -16,9 +16,12 @@ export interface SaveStore {
   available: boolean;
   list(): Promise<SaveEntry[]>;
   read(id: string): Promise<{ text: string; parsed: ParseResult }>;
+  /** Stores a new save under its name's slug (the next free suffix on a clash); returns its id. */
   create(text: string): Promise<string>;
-  overwrite(id: string, text: string): Promise<void>;
-  rename(id: string, name: string): Promise<void>;
+  /** Replaces a save; under a new name it moves to that name's slug. Returns its id now. */
+  overwrite(id: string, text: string): Promise<string>;
+  /** Renames a save, moving it to the new name's slug. Returns its id now. */
+  rename(id: string, name: string): Promise<string>;
   remove(id: string): Promise<void>;
   onChange(fn: () => void): () => void;
 }
@@ -30,7 +33,9 @@ type IterableDirectory = FileSystemDirectoryHandle & {
 
 const DIR = 'saves';
 const SUFFIX = '.fantasymap.json';
-const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// A save's id is its file name stem: its name's slug (`elan-vital`, `elan-vital-2`), or the uuid
+// saves were stored under before they were named by slug.
+const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function createSaveStore(opts: {
   root: Promise<FileSystemDirectoryHandle> | null;
@@ -85,6 +90,35 @@ export function createSaveStore(opts: {
     channel?.postMessage({ type: 'savesChanged' });
   };
 
+  /** The ids of every save file in `d`. */
+  const ids = async (d: FileSystemDirectoryHandle): Promise<Set<string>> => {
+    const found = new Set<string>();
+    for await (const [name, handle] of (d as IterableDirectory).entries()) {
+      if (handle.kind === 'file' && name.endsWith(SUFFIX)) found.add(name.slice(0, -SUFFIX.length));
+    }
+    return found;
+  };
+
+  /** The save's name, from its text; a text that is not a save is refused. */
+  const nameIn = (text: string): string => {
+    const parsed = parseSave(text, runningFingerprint);
+    if (!parsed.ok) throw new Error(parsed.message);
+    return parsed.save.name;
+  };
+
+  /**
+   * Writes `text` as the save `id` (which must exist), at its name's slug: in place, or moved to
+   * the slug's first free place, the new file written before the old one is removed.
+   */
+  const writeAt = async (d: FileSystemDirectoryHandle, id: string, text: string): Promise<string> => {
+    await open(d, id);
+    const target = freeSaveId(worldSlug(nameIn(text)), await ids(d), id);
+    await write(d, target, text, target !== id);
+    if (target !== id) await d.removeEntry(fileName(id));
+    changed();
+    return target;
+  };
+
   return {
     available: root !== null,
 
@@ -117,15 +151,14 @@ export function createSaveStore(opts: {
 
     async create(text) {
       const d = await dir();
-      const id = crypto.randomUUID();
+      const id = freeSaveId(worldSlug(nameIn(text)), await ids(d));
       await write(d, id, text, true);
       changed();
       return id;
     },
 
     async overwrite(id, text) {
-      await write(await dir(), id, text);
-      changed();
+      return writeAt(await dir(), id, text);
     },
 
     async rename(id, name) {
@@ -135,8 +168,7 @@ export function createSaveStore(opts: {
       const { save } = parsed;
       // parseSave migrated the settings to the current shape; the file now says so.
       const generator = { ...save.generator, settingsVersion: WORLD_SETTINGS_VERSION };
-      await write(d, id, serializeSave({ ...save, name, generator }));
-      changed();
+      return writeAt(d, id, serializeSave({ ...save, name, generator }));
     },
 
     async remove(id) {

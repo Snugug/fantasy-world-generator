@@ -61,8 +61,7 @@
 
   function onNewWorldClick() {
     seedDraft = null;
-    store.randomizeSeed();
-    store.regenerate();
+    store.newWorld();
   }
 </script>
 

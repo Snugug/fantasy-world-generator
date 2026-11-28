@@ -92,8 +92,10 @@ import {
   viewCameraSlice,
   viewStyleSlice,
   worldCurrentSaveSlice,
+  worldNameSlice,
   worldRecipeSlice,
   worldSettingsSlice,
+  WORLD_NAME_MAX,
   type AtlasTab,
   type WorldRecipe,
   type WorldSettings,
@@ -143,6 +145,8 @@ export const VERSION_NOTICE =
 export const NO_WORLD_TO_SAVE = 'There is no world to save yet.';
 export const SAVES_UNAVAILABLE = "Saving isn't available in this browser";
 const WAIT_TO_SAVE = 'Wait for the world to finish before saving it.';
+/** Saving needs the world's name (the Atlas title asks for it first). */
+export const NAME_TO_SAVE = 'Name the world to save it.';
 
 /**
  * The studio's save store: OPFS when the browser has it, told of other tabs' changes over the
@@ -275,8 +279,14 @@ export class WorldStudioStore {
   savesAvailable = $state(this.saves.available);
   /** Every save, newest first; refreshed whenever this or another tab changes them. */
   saveEntries = $state<SaveEntry[]>([]);
-  /** The name of the save the world shown came from (`world.currentSave`), or null. */
-  currentSaveName = $state<string | null>(null);
+  private readonly worldNameView = reactiveSlice(worldNameSlice);
+  /**
+   * The world's name (`world.name`), shown as the Atlas title, or null while it has none. A save
+   * is stored under it, and a loaded save brings its own.
+   */
+  get worldName(): string | null {
+    return this.worldNameView.current;
+  }
   /** The notice shown after loading a save made by a different generator; null when none. */
   versionNotice = $state<string | null>(null);
   /** The running generator's fingerprint, once known. */
@@ -548,6 +558,8 @@ export class WorldStudioStore {
       // A save loaded or written meanwhile is already remembered.
       if (parsed.ok && worldCurrentSaveSlice.value?.id === current.id && !this.savedWorld) {
         this.rememberSave(parsed.save);
+        // A session from before the world had a name of its own: its save's name is the world's.
+        if (worldNameSlice.value === null) this.setWorldName(parsed.save.name);
       }
     } catch {
       // A deleted save is dropped by refreshSaveEntries; the world stays unsaved.
@@ -566,20 +578,30 @@ export class WorldStudioStore {
     this.saveEntries = entries;
     const now = worldCurrentSaveSlice.value;
     const listed = now ? entries.find((e) => e.id === now.id) : undefined;
-    // A rename here or in another tab is the current save's name from now on.
-    if (listed) this.currentSaveName = listed.name;
-    // Only against the pointer listed for: a save made since may be missing from this list.
+    // Only against the pointer listed for: a save made since (or moved to its new name since)
+    // may be missing from this list.
     if (now && now === pointer && !listed) {
       worldCurrentSaveSlice.set(null);
       this.savedWorld = null;
-      this.currentSaveName = null;
     }
   }
 
-  /** Renames a save; the current save's name follows, so Save keeps the new name. */
+  /**
+   * Names the world (the Atlas title): trimmed, and empty is no name. The save is renamed the
+   * next time it is saved.
+   */
+  setWorldName(name: string): void {
+    const trimmed = name.trim().slice(0, WORLD_NAME_MAX).trim();
+    worldNameSlice.set(trimmed === '' ? null : trimmed);
+  }
+
+  /** Renames a save, which moves to its new name's file; the world it is the save of takes the name. */
   async renameSave(id: string, name: string): Promise<void> {
-    await this.saves.rename(id, name);
-    if (worldCurrentSaveSlice.value?.id === id) this.currentSaveName = name;
+    const moved = await this.saves.rename(id, name);
+    if (worldCurrentSaveSlice.value?.id === id) {
+      worldCurrentSaveSlice.set({ id: moved });
+      this.setWorldName(name);
+    }
   }
 
   /** Keeps what `save` holds as the current save's, for `unsaved`. */
@@ -588,7 +610,6 @@ export class WorldStudioStore {
       recipe: structuredClone(save.recipe),
       fingerprint: save.generator.fingerprint,
     };
-    this.currentSaveName = save.name;
   }
 
   /** Why the world shown (whose recipe is `recipe`) cannot be saved now, or null. */
@@ -614,35 +635,38 @@ export class WorldStudioStore {
     });
   }
 
-  /**
-   * Saves the world shown: over the current save when no name is given and there is one, else
-   * as a new save (named `name`, or after its seed) that becomes the current save.
-   */
-  async saveWorld(name?: string): Promise<void> {
-    const blocker = this.saveBlocker();
-    if (blocker) throw new Error(blocker);
-    const current = worldCurrentSaveSlice.value;
-    if (name !== undefined || !current) {
-      return this.saveWorldAs(name ?? `World ${worldRecipeSlice.value!.base.seed}`);
-    }
-    const save = this.currentWorldSave(this.currentSaveName ?? '', await generatorFingerprint());
-    if (this.currentSaveName === null) {
-      const { parsed } = await this.saves.read(current.id);
-      save.name = parsed.ok ? parsed.save.name : `World ${save.recipe.base.seed}`;
-    }
-    await this.saves.overwrite(current.id, serializeSave(save));
-    if (worldCurrentSaveSlice.value?.id === current.id) this.rememberSave(save);
+  /** The world's name, which saving needs; the Atlas title asks for it before saving. */
+  private nameToSave(): string {
+    const name = worldNameSlice.value;
+    if (name === null) throw new Error(NAME_TO_SAVE);
+    return name;
   }
 
   /**
-   * Saves the world shown as a new save named `name`, which becomes the current save unless a
-   * load or another save was asked for while it was being written.
+   * Saves the world shown under its name: over its save when it has one (which moves to the
+   * name's file if the world was renamed since), else as a new save that becomes its save.
    */
-  async saveWorldAs(name: string): Promise<void> {
+  async saveWorld(): Promise<void> {
+    const blocker = this.saveBlocker();
+    if (blocker) throw new Error(blocker);
+    const current = worldCurrentSaveSlice.value;
+    if (!current) return this.saveWorldCopy();
+    const save = this.currentWorldSave(this.nameToSave(), await generatorFingerprint());
+    const id = await this.saves.overwrite(current.id, serializeSave(save));
+    if (worldCurrentSaveSlice.value?.id !== current.id) return;
+    if (id !== current.id) worldCurrentSaveSlice.set({ id });
+    this.rememberSave(save);
+  }
+
+  /**
+   * Saves the world shown as a new save under its name (the next free file for it), which becomes
+   * its save unless a load or another save was asked for while it was being written.
+   */
+  async saveWorldCopy(): Promise<void> {
     const blocker = this.saveBlocker();
     if (blocker) throw new Error(blocker);
     const token = this.saveOrder.begin();
-    const save = this.currentWorldSave(name, await generatorFingerprint());
+    const save = this.currentWorldSave(this.nameToSave(), await generatorFingerprint());
     const id = await this.saves.create(serializeSave(save));
     if (!this.saveOrder.isLatest(token)) return;
     worldCurrentSaveSlice.set({ id });
@@ -686,6 +710,7 @@ export class WorldStudioStore {
     worldRecipeSlice.set(structuredClone(save.recipe));
     worldCurrentSaveSlice.set({ id });
     this.rememberSave(save);
+    this.setWorldName(save.name);
     const style = save.view?.style;
     if (style) {
       viewStyleSlice.set(structuredClone(style));
@@ -749,6 +774,18 @@ export class WorldStudioStore {
     this.prewarmVisibleSettlements();
     this.saveCamera();
     this.ensureVisibleCityA11y();
+  }
+
+  /**
+   * Starts a new world: a new seed, built now. It is a different world from the one shown, so it
+   * has no name and no save yet.
+   */
+  newWorld(): void {
+    this.randomizeSeed();
+    worldNameSlice.set(null);
+    worldCurrentSaveSlice.set(null);
+    this.savedWorld = null;
+    this.regenerate();
   }
 
   /** Picks a new seed; the world is rebuilt with it on `regenerate`. */

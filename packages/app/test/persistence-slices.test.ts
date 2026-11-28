@@ -19,6 +19,7 @@ import {
   worldFingerprint,
   worldSettingsSlice,
   worldSettingsSliceDef,
+  worldNameSliceDef,
   ATLAS_TABS,
   type WorldSettings,
 } from '../src/lib/persistence/slices/index';
@@ -289,5 +290,27 @@ describe('saved layer switches applied to a style', () => {
     expect(style).toEqual(CLEAN_ATLAS_STYLE);
     expect(style).not.toBe(CLEAN_ATLAS_STYLE);
     expect(pruned).toEqual({});
+  });
+});
+
+// The world's name (the Atlas title) is part of the session: it survives a reload.
+describe('world.name', () => {
+  it('a stored name comes back after a reload; no name is null', async () => {
+    const backend = new MemoryBackend();
+    const first = new SliceRegistry(backend);
+    const name = first.define(worldNameSliceDef);
+    await first.hydrate();
+    expect(name.value).toBeNull();
+    name.set('Élan Vital');
+    await name.flush();
+
+    const second = new SliceRegistry(backend);
+    const restored = second.define(worldNameSliceDef);
+    await second.hydrate();
+    expect(restored.value).toBe('Élan Vital');
+  });
+
+  it.each([[''], ['   '], [5], [{ name: 'x' }], ['x'.repeat(121)]])('rejects %j', (v) => {
+    expect(worldNameSliceDef.validate!(v)).toBe(false);
   });
 });

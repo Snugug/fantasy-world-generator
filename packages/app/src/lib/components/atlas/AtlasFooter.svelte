@@ -3,28 +3,25 @@
 
   let {
     store,
+    onSave,
     onOpenSaves,
-  }: { store: WorldStudioStore; onOpenSaves: (askName: boolean) => void } = $props();
+  }: {
+    store: WorldStudioStore;
+    /** Save (`save`) or + (`copy`); the panel asks for the world's name first when it has none. */
+    onSave: (kind: 'save' | 'copy') => void;
+    onOpenSaves: () => void;
+  } = $props();
 
-  const saveLabel = $derived(
-    store.currentSaveName ? `Save “${store.currentSaveName}”` : 'Save this world',
-  );
+  const SAVE_LABEL = 'Save this world';
+  const COPY_LABEL = 'Save a new copy';
+  const OPEN_LABEL = 'Open a saved world';
 
-  function save(): void {
-    // With no current save, Save asks for a name in the Saves dialog; with one it is overwritten
-    // (its name may not be known yet, before the saves are listed).
-    if (store.currentSaveId === null) {
-      onOpenSaves(true);
-      return;
-    }
-    store.saveWorld().catch((e: unknown) => {
-      store.errorMessage = e instanceof Error ? e.message : String(e);
-    });
-  }
+  /** Once the world has a save, Save overwrites it and + makes a new copy. */
+  const hasSave = $derived(store.currentSaveId !== null);
 </script>
 
+<!-- Regenerate, Save and Open carry text (owner's design, 2026-11-27); every other control is an icon. -->
 <div class="atlas-footer" data-testid="atlas-footer">
-  <!-- The one control with visible text (owner, 2026-11-27): Regenerate is the Atlas's main action. -->
   <button
     type="button"
     class="regenerate-btn"
@@ -37,26 +34,41 @@
   >
     Regenerate
   </button>
+  <div class="save-group" class:split={hasSave}>
+    <button
+      type="button"
+      class="gold-btn"
+      data-testid="save-world"
+      disabled={!store.canSave}
+      aria-label={SAVE_LABEL}
+      title={store.saveBlockedReason ?? SAVE_LABEL}
+      onclick={() => onSave('save')}
+    >
+      <span class="material-symbols-outlined" aria-hidden="true">save</span>Save
+    </button>
+    {#if hasSave}
+      <button
+        type="button"
+        class="gold-btn copy-btn"
+        data-testid="save-copy"
+        disabled={!store.canSave}
+        aria-label={COPY_LABEL}
+        title={store.saveBlockedReason ?? COPY_LABEL}
+        onclick={() => onSave('copy')}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      </button>
+    {/if}
+  </div>
   <button
     type="button"
-    class="icon-btn footer-icon"
-    data-testid="save-world"
-    disabled={!store.canSave}
-    aria-label={saveLabel}
-    title={store.saveBlockedReason ?? saveLabel}
-    onclick={save}
-  >
-    <span class="material-symbols-outlined" aria-hidden="true">save</span>
-  </button>
-  <button
-    type="button"
-    class="icon-btn footer-icon"
+    class="gold-btn open-btn"
     data-testid="open-saves"
-    aria-label="Saved worlds"
-    title="Saved worlds"
-    onclick={() => onOpenSaves(false)}
+    aria-label={OPEN_LABEL}
+    title={OPEN_LABEL}
+    onclick={onOpenSaves}
   >
-    <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>
+    <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>Open
   </button>
 </div>
 
@@ -68,8 +80,8 @@
     z-index: 1;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 0.25rem;
+    align-items: stretch;
+    gap: 0.5rem;
     margin: 0 -0.75rem -0.75rem;
     padding: 0.75rem;
     background: var(--panel-bg);
@@ -106,18 +118,69 @@
     background: var(--accent-brass-strong);
   }
 
-  .regenerate-btn:focus-visible {
-    outline: 2px solid var(--accent-brass-strong);
-    outline-offset: 2px;
-  }
-
   .regenerate-btn:disabled {
     opacity: 0.5;
     cursor: progress;
   }
 
-  .footer-icon {
-    min-width: 2rem;
+  /* Save and Open: gold outline, gold icon and text, dark fill, as tall as Regenerate. */
+  .save-group,
+  .gold-btn.open-btn {
+    border: 1px solid var(--accent-brass);
+    border-radius: 4px;
+    background: var(--panel-inset);
+  }
+
+  .save-group {
+    display: inline-flex;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .gold-btn {
     min-height: 2rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.75rem 0.25rem 0.5rem;
+    background: transparent;
+    color: var(--accent-brass);
+    border: none;
+    border-radius: 0;
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .gold-btn .material-symbols-outlined {
+    font-size: 1.25rem;
+  }
+
+  /* The split: a rule in the same gold between Save and +. */
+  .copy-btn {
+    padding: 0.25rem 0.5rem;
+    border-left: 1px solid var(--accent-brass);
+  }
+
+  .gold-btn:hover:not(:disabled) {
+    background: var(--panel-elevated);
+    color: var(--accent-brass-strong);
+  }
+
+  .gold-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .regenerate-btn:focus-visible,
+  .gold-btn:focus-visible {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: 2px;
+  }
+
+  .save-group:has(:focus-visible) {
+    overflow: visible;
   }
 </style>
