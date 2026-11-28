@@ -1258,9 +1258,18 @@ export function bendLinesThroughTowns(state: WorldState, net: LandNetwork, river
   const settlementCells = new Set(state.settlements.map((s) => s.cellId));
   let bent = 0;
   for (const link of [...net.links].sort((a, b) => a.id - b.id)) {
-    // Only stretches of road are bent; the legs take the lowest surface of the stretch they replace.
+    // A link may only bend (and raise new steps) up to its own lowest surface: a trail link that
+    // borrows a paved stretch from another link must never invent unowned paved detour edges.
+    let linkTier: RoadSurface = 'paved-road';
+    for (let k = 0; k < link.cells.length - 1; k++) {
+      const sf = net.surfaceOfEdge.get(roadEdgeKey(link.cells[k]!, link.cells[k + 1]!)) ?? 'trail';
+      if (SURFACE_RANK[sf] < SURFACE_RANK[linkTier]) linkTier = sf;
+    }
+    if (linkTier === 'trail') continue;
+    // Only stretches of road are bent; the legs take the lowest surface of the stretch they replace,
+    // capped at the link's own surface.
     const windowTier = (p: readonly number[], a: number, b: number): RoadSurface | null => {
-      let t: RoadSurface = 'paved-road';
+      let t: RoadSurface = linkTier;
       for (let k = a; k < b; k++) {
         const key = roadEdgeKey(p[k]!, p[k + 1]!);
         if (net.pinnedEdges.has(key)) return null;
@@ -1532,6 +1541,7 @@ export function buildPostRoads(
   for (const [ida, idb] of borderingCapitalPairs(state)) {
     const a = byId.get(ida)!;
     const b = byId.get(idb)!;
+    if (a.population <= 0 || b.population <= 0) continue;
     if (landComp[a.cellId]! < 0 || landComp[a.cellId] !== landComp[b.cellId]) continue;
     const entry: PostRoadPair = { capitals: [ida, idb], status: 'road', builtLinkIds: [], blockedLinkIds: [] };
     out.push(entry);

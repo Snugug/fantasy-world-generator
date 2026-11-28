@@ -84,7 +84,7 @@
   const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
 
   type Subject = {
-    kind: 'realm' | 'settlement' | 'street' | 'line' | 'ground';
+    kind: 'realm' | 'settlement' | 'street' | 'line' | 'volcano' | 'ground';
     icon: string;
     title: string;
     kicker: string | null;
@@ -121,6 +121,17 @@
     if (hit.settlement) {
       const tier = TIER[hit.settlement.administrativeTier];
       return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+    }
+    if (hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
+      const act = hit.volcano.activity === 'active' ? 'Active' : 'Dormant';
+      return {
+        kind: 'volcano',
+        icon: 'volcano',
+        title: hit.volcano.name,
+        kicker: `${act} ${formatSlugLabel(hit.volcano.kind)}`,
+        ward: null,
+        landUse: null,
+      };
     }
     if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
     if (hit.route && isRouteOverlayActive(hit.route)) {
@@ -181,6 +192,7 @@
         : null;
 
     return {
+      provinces: (store.summary.provinces ?? []).filter((p) => p.polityId === feature.polityId).length,
       settlements: towns.length,
       population: towns.reduce((sum, t) => sum + t.population, 0),
       capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
@@ -393,6 +405,12 @@
             <span><span class="visually-hidden">Capital: </span>{realm.capital}</span>
           </abbr>
         {/if}
+        {#if realm.provinces > 0}
+          <abbr class="metric-chip" title="Provinces" data-testid="inspector-realm-provinces">
+            <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>
+            <span>{realm.provinces.toLocaleString('en-US')}<span class="visually-hidden"> {realm.provinces === 1 ? 'province' : 'provinces'}</span></span>
+          </abbr>
+        {/if}
         <abbr class="metric-chip" title="Settlements">
           <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
           <span>{realm.settlements.toLocaleString('en-US')}<span class="visually-hidden"> settlements</span></span>
@@ -559,11 +577,34 @@
       </div>
     {/if}
 
+    {#if hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')}
+      <div class="fact-row" data-testid="inspector-volcano">
+        <abbr class="metric-chip" title="Tectonic setting">
+          <span class="material-symbols-outlined" aria-hidden="true">volcano</span>
+          <span>{formatSlugLabel(hit.volcano.tectonicSetting)}</span>
+        </abbr>
+        <abbr class="metric-chip" title="Summit elevation">
+          <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
+          <span>{formatElevation(hit.volcano.elevationMeters, store.distanceUnit)}</span>
+        </abbr>
+      </div>
+    {/if}
+
     {#if hit.settlement}
       {@const s = hit.settlement}
       {@const settlementPolity =
         hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
       {@const allCultures = store.summary?.cultures ?? []}
+      {@const settlementProvince =
+        hit.province ??
+        (s.provinceId
+          ? (store.summary?.provinces ?? []).find((p) => p.id === s.provinceId) ?? null
+          : null)}
+      {@const settlementMunicipality =
+        hit.municipality ??
+        (s.municipalityId
+          ? (store.summary?.municipalities ?? []).find((m) => m.id === s.municipalityId) ?? null
+          : null)}
       {@const settlementCulture =
         hit.culture ?? allCultures.find((c) => c.id === s.cultureId) ?? null}
       {@const settlementArch: SettlementArchitecture = s.architecture ?? {
@@ -627,6 +668,29 @@
         {#if settlementPolity && !hit.polity}
           <div class="settlement-polity">
             Realm: <span class="polity-name">{settlementPolity.name}</span>
+          </div>
+        {/if}
+
+        {#if settlementProvince || settlementMunicipality}
+          <div class="subdivision-lines">
+            {#if settlementProvince}
+              <div class="subdivision-row" data-testid="inspector-province">
+                <span class="polity-dot" style:background-color={settlementProvince.colorHex} aria-hidden="true"></span>
+                <span class="subdivision-name">{settlementProvince.fullName}</span>
+                {#if settlementProvince.seatSettlementId === s.id}
+                  <span class="subdivision-role">Seat</span>
+                {/if}
+              </div>
+            {/if}
+            {#if settlementMunicipality}
+              <div class="subdivision-row" data-testid="inspector-municipality">
+                <span class="polity-dot" style:background-color={settlementMunicipality.colorHex} aria-hidden="true"></span>
+                <span class="subdivision-name">{settlementMunicipality.fullName}</span>
+                {#if settlementMunicipality.seatSettlementId === s.id}
+                  <span class="subdivision-role">Seat</span>
+                {/if}
+              </div>
+            {/if}
           </div>
         {/if}
 
@@ -855,6 +919,22 @@
         <span class="unclaimed-label">Unclaimed Frontier</span>
       {/if}
     </div>
+    {#if !hit.settlement && (hit.province || hit.municipality)}
+      <div class="subdivision-lines ground-subdivisions">
+        {#if hit.province}
+          <div class="subdivision-row" data-testid="inspector-ground-province">
+            <span class="polity-dot" style:background-color={hit.province.colorHex} aria-hidden="true"></span>
+            <span class="subdivision-name">{hit.province.fullName}</span>
+          </div>
+        {/if}
+        {#if hit.municipality}
+          <div class="subdivision-row" data-testid="inspector-ground-municipality">
+            <span class="polity-dot" style:background-color={hit.municipality.colorHex} aria-hidden="true"></span>
+            <span class="subdivision-name">{hit.municipality.fullName}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
     {#if !hit.settlement && hit.religions.length > 0}
       {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
       {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
@@ -1001,6 +1081,17 @@
         <span class="material-symbols-outlined" aria-hidden="true">rainy</span>
         <span>{formatPrecipitation(hit.precipMm, store.distanceUnit)}</span>
       </abbr>
+
+      {#if hit.seismicHazard > 0}
+        <abbr
+          class="metric-chip"
+          title="Seismic hazard ({hit.tectonicPlateName ?? 'Tectonic zone'})"
+          data-testid="metric-seismic"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
+          <span>Seismic: {formatSlugLabel(hit.seismicHazardLevel)}</span>
+        </abbr>
+      {/if}
     </div>
 
     <div class="linear-features-slot" data-testid="inspector-linear-slot">
@@ -1386,6 +1477,38 @@
   .form-line {
     font-size: 0.75rem;
     color: var(--text-secondary);
+  }
+
+  .subdivision-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+
+  .ground-subdivisions {
+    margin-top: 0.25rem;
+  }
+
+  .subdivision-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .subdivision-name {
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subdivision-role {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    flex-shrink: 0;
   }
 
   .culture-style-line {

@@ -9,6 +9,7 @@ import {
   TilePipeline,
   type CompiledTilePayload,
   type SdfGlyphAtlas,
+  type SubdivisionOverlaySources,
   type TerrainCacheSnapshot,
   type WorldGeoJsonCollections,
 } from '@fantasy-maps/tiles';
@@ -24,6 +25,11 @@ export type TileWorkerRequest =
       religionsSource?: GeoJSON.FeatureCollection | null;
       languagesSource?: GeoJSON.FeatureCollection | null;
       culturesSource?: GeoJSON.FeatureCollection | null;
+      provincesSources?: SubdivisionOverlaySources | null;
+      municipalitiesSources?: SubdivisionOverlaySources | null;
+      volcanoesSource?: GeoJSON.FeatureCollection | null;
+      seismicZonesSource?: GeoJSON.FeatureCollection | null;
+      faultLinesSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
@@ -39,6 +45,27 @@ export type TileWorkerRequest =
       type: 'setCulturesSource';
       worldGen: number;
       source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setProvincesSources';
+      worldGen: number;
+      sources: SubdivisionOverlaySources | null;
+    }
+  | {
+      type: 'setMunicipalitiesSources';
+      worldGen: number;
+      sources: SubdivisionOverlaySources | null;
+    }
+  | {
+      type: 'setVolcanoesSource';
+      worldGen: number;
+      source: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setSeismicSources';
+      worldGen: number;
+      zones: GeoJSON.FeatureCollection | null;
+      faults: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'putCityGeometry';
@@ -109,6 +136,11 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         religionsSource: msg.religionsSource ?? null,
         languagesSource: msg.languagesSource ?? null,
         culturesSource: msg.culturesSource ?? null,
+        provincesSources: msg.provincesSources ?? null,
+        municipalitiesSources: msg.municipalitiesSources ?? null,
+        volcanoesSource: msg.volcanoesSource ?? null,
+        seismicZonesSource: msg.seismicZonesSource ?? null,
+        faultLinesSource: msg.faultLinesSource ?? null,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
@@ -130,6 +162,30 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setCulturesSource') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setCulturesSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setProvincesSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setProvincesSources(msg.sources);
+      return;
+    }
+
+    if (msg.type === 'setMunicipalitiesSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setMunicipalitiesSources(msg.sources);
+      return;
+    }
+
+    if (msg.type === 'setVolcanoesSource') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setVolcanoesSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setSeismicSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setSeismicSources(msg.zones, msg.faults);
       return;
     }
 

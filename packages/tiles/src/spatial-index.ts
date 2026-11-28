@@ -4,6 +4,7 @@ import RBush from 'rbush';
 import {
   BIOMES,
   CITY_METER_SCALE,
+  classifySeismicHazard,
   degToRad,
   lonLatToLocalMeters,
   lonLatToMercatorNormalized,
@@ -16,15 +17,20 @@ import {
   type InstitutionKind,
   type InstitutionScale,
   type Language,
+  type Municipality,
   type Polity,
+  type Province,
   type RailServiceKind,
   type RealizedSettlementGeometry,
   type Religion,
   type River,
   type Route,
+  type SeismicHazardLevel,
   type Settlement,
   type SettlementGeometryResolver,
+  type TectonicPlate,
   type UrbanDensity,
+  type Volcano,
   type WardCultureTag,
   type WardLandUse,
   type WealthStratum,
@@ -66,6 +72,8 @@ export interface HitTestResult {
   precipMm: number;
   biome: Biome;
   polity: Polity | null;
+  province: Province | null;
+  municipality: Municipality | null;
   culture: Culture | null;
   /** Ordered living cultures present at this place (settlements and open ground). */
   cultures: Array<{ culture: Culture; share: number }>;
@@ -83,6 +91,10 @@ export interface HitTestResult {
   building: HitBuildingDetails | null;
   river: River | null;
   route: Route | null;
+  volcano: Volcano | null;
+  seismicHazard: number;
+  seismicHazardLevel: SeismicHazardLevel;
+  tectonicPlateName: string | null;
   /** For a railway: what the train services over it carry (passengers, goods), each kind once. */
   routeServiceKinds?: RailServiceKind[];
   /** For a railway: whether an express (`pattern: 'express'`) runs over it. */
@@ -207,6 +219,7 @@ export class SpatialQueryEngine {
   >;
   private readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
   private readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
+  private readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
   private readonly riverSegmentTree = new RBush<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
@@ -214,9 +227,12 @@ export class SpatialQueryEngine {
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
   private readonly polityById = new Map<number, Polity>();
+  private readonly provinceById = new Map<number, Province>();
+  private readonly municipalityById = new Map<number, Municipality>();
   private readonly cultureById = new Map<number, Culture>();
   private readonly languageById = new Map<number, Language>();
   private readonly religionById = new Map<number, Religion>();
+  private readonly plateById = new Map<number, TectonicPlate>();
 
   constructor(
     private readonly state: WorldState,
@@ -256,9 +272,21 @@ export class SpatialQueryEngine {
     this.lakeTree = buildPolygonTree(groupedLakes);
 
     for (const p of state.polities) this.polityById.set(p.id, p);
+    for (const prov of state.provinces ?? []) this.provinceById.set(prov.id, prov);
+    for (const muni of state.municipalities ?? []) this.municipalityById.set(muni.id, muni);
     for (const c of state.cultures) this.cultureById.set(c.id, c);
     for (const l of state.languages ?? []) this.languageById.set(l.id, l);
     for (const r of state.religions) this.religionById.set(r.id, r);
+    for (const pl of state.tectonicPlates ?? []) this.plateById.set(pl.id, pl);
+
+    const vItems: Array<IndexedEntity<Volcano>> = (state.volcanoes ?? []).map((v) => ({
+      minX: v.lon,
+      minY: v.lat,
+      maxX: v.lon,
+      maxY: v.lat,
+      entity: v,
+    }));
+    this.volcanoTree.load(vItems);
 
     const radiusM = meta.planetRadiusMeters;
     const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
@@ -422,6 +450,8 @@ export class SpatialQueryEngine {
         precipMm: cells.precipMm[refId]!,
         biome: 'ocean',
         polity: null,
+        province: null,
+        municipality: null,
         culture: null,
         cultures: [],
         substrateCulture: null,
@@ -435,6 +465,10 @@ export class SpatialQueryEngine {
         building: null,
         river: null,
         route: null,
+        volcano: null,
+        seismicHazard: 0,
+        seismicHazardLevel: 'minimal',
+        tectonicPlateName: null,
       };
     }
 
@@ -650,8 +684,19 @@ export class SpatialQueryEngine {
     }
 
     const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
-    const isDryGround = resolvedBiome !== 'ocean' && resolvedBiome !== 'lake';
+    const isWater = resolvedBiome === 'ocean' || resolvedBiome === 'lake';
+    const isDryGround = !isWater;
     const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
+    const provId = bestSettlement
+      ? (bestSettlement.provinceId ?? cells.provinceId[cellId] ?? 0)
+      : isWater
+        ? 0
+        : (cells.provinceId[cellId] ?? 0);
+    const muniId = bestSettlement
+      ? (bestSettlement.municipalityId ?? cells.municipalityId?.[cellId] ?? 0)
+      : isWater
+        ? 0
+        : (cells.municipalityId?.[cellId] ?? 0);
     const cid = bestSettlement
       ? bestSettlement.cultureId
       : isDryGround
@@ -738,6 +783,29 @@ export class SpatialQueryEngine {
       }
     }
 
+    let bestVolcano: Volcano | null = null;
+    if ((this.state.volcanoes?.length ?? 0) > 0) {
+      const volcTolSq = (degTol * 1.15) ** 2;
+      let bestVolcD = volcTolSq;
+      for (const item of this.volcanoTree.search({
+        minX: lon - degTol * 1.15,
+        minY: lat - degTol * 1.15,
+        maxX: lon + degTol * 1.15,
+        maxY: lat + degTol * 1.15,
+      })) {
+        const v = item.entity;
+        const d = (v.lon - lon) ** 2 + (v.lat - lat) ** 2;
+        if (d <= bestVolcD) {
+          bestVolcD = d;
+          bestVolcano = v;
+        }
+      }
+    }
+
+    const rawSeismic = cells.seismicHazard?.[cellId] ?? 0;
+    const rawPlateId = cells.plateId?.[cellId] ?? 0;
+    const tectonicPlateName = rawPlateId > 0 ? (this.plateById.get(rawPlateId)?.name ?? null) : null;
+
     const languages: Array<{ language: Language; share: number }> = [];
     if (bestSettlement) {
       for (const [k, v] of Object.entries(bestSettlement.languageShares ?? {})) {
@@ -765,7 +833,6 @@ export class SpatialQueryEngine {
       }
       languages.sort((a, b) => b.share - a.share || a.language.id - b.language.id);
     }
-
     return {
       lon,
       lat,
@@ -778,6 +845,8 @@ export class SpatialQueryEngine {
       precipMm: cells.precipMm[cellId]!,
       biome: resolvedBiome,
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
+      province: provId > 0 ? (this.provinceById.get(provId) ?? null) : null,
+      municipality: muniId > 0 ? (this.municipalityById.get(muniId) ?? null) : null,
       culture: cid > 0 ? (this.cultureById.get(cid) ?? null) : null,
       cultures,
       substrateCulture,
@@ -791,6 +860,10 @@ export class SpatialQueryEngine {
       building: hitBuilding,
       river: bestRiver,
       route: bestRoute,
+      volcano: bestVolcano,
+      seismicHazard: rawSeismic,
+      seismicHazardLevel: classifySeismicHazard(rawSeismic),
+      tectonicPlateName,
       ...(routeServiceKinds ? { routeServiceKinds } : {}),
       ...(routeHasExpress ? { routeHasExpress } : {}),
     };

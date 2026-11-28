@@ -278,10 +278,12 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(ids[0]).toBe('map-ocean');
   });
 
-  it('draws relief shading after biomes, countries, religions, languages, and cultures, so their fills never hide it', () => {
+  it('draws relief shading after biomes, countries, subdivisions, religions, languages, and cultures, so their fills never hide it', () => {
     expect(at('terrain')).toBeGreaterThan(at('biomes'));
     expect(at('terrain')).toBeGreaterThan(at('polities'));
-    expect(at('religions')).toBeGreaterThan(at('polities'));
+    expect(at('provinces')).toBeGreaterThan(at('polities'));
+    expect(at('municipalities')).toBeGreaterThan(at('provinces'));
+    expect(at('religions')).toBeGreaterThan(at('municipalities'));
     expect(at('languages')).toBe(at('religions') + 1);
     expect(at('cultures')).toBe(at('languages') + 1);
     expect(at('terrain')).toBeGreaterThan(at('cultures'));
@@ -294,6 +296,38 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(cultLayer?.uniforms?.u_useLanguagePalette).toBe(0);
     expect(cultLayer?.uniforms?.u_useReligionPalette).toBe(0);
     expect(cultLayer?.stencilMode).toBe('test-mask');
+    const provLayer = style.layers.find((l) => l.id === 'provinces');
+    expect(provLayer?.uniforms?.u_useSubdivisionTint).toBe(1);
+    expect(provLayer?.stencilMode).toBe('test-mask');
+    const muniLayer = style.layers.find((l) => l.id === 'municipalities');
+    expect(muniLayer?.uniforms?.u_useSubdivisionTint).toBe(2);
+    expect(muniLayer?.stencilMode).toBe('test-mask');
+  });
+
+  it('draws subdivision borders below national borders with maxZoom 13.5 and explicit ink colors', () => {
+    expect(at('municipality-borders')).toBeGreaterThan(-1);
+    expect(at('province-borders')).toBeGreaterThan(at('municipality-borders'));
+    expect(at('borders')).toBeGreaterThan(at('province-borders'));
+    const provBorder = style.layers.find((l) => l.id === 'province-borders');
+    const muniBorder = style.layers.find((l) => l.id === 'municipality-borders');
+    expect(provBorder?.maxZoom).toBe(13.5);
+    expect(muniBorder?.maxZoom).toBe(13.5);
+    expect(provBorder?.uniforms?.u_borderMode).toBe(2);
+    expect(muniBorder?.uniforms?.u_borderMode).toBe(3);
+    expect(provBorder?.uniforms?.u_strokeColor).toBeDefined();
+    expect(muniBorder?.uniforms?.u_strokeColor).toBeDefined();
+  });
+
+  it('draws subdivision labels below country labels with explicit ink and halo colors', () => {
+    expect(at('municipality-labels')).toBeGreaterThan(-1);
+    expect(at('province-labels')).toBeGreaterThan(at('municipality-labels'));
+    expect(at('country-labels')).toBeGreaterThan(at('province-labels'));
+    const provLbl = style.layers.find((l) => l.id === 'province-labels');
+    const muniLbl = style.layers.find((l) => l.id === 'municipality-labels');
+    expect(provLbl?.uniforms?.u_textColor).toBeDefined();
+    expect(provLbl?.uniforms?.u_haloColor).toBeDefined();
+    expect(muniLbl?.uniforms?.u_textColor).toBeDefined();
+    expect(muniLbl?.uniforms?.u_haloColor).toBeDefined();
   });
 
   it('draws rail, train services, airships and teleportation straight after roads, in that order', () => {
@@ -317,7 +351,20 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(at('city-micro-labels')).toBe(at('city-labels') + 1);
   });
 
-  it.each(['religions', 'languages', 'cultures', 'rails', 'airships', 'teleportation'])('keeps the %s layer hidden until the user turns it on', (id) => {
+  it.each([
+    'provinces',
+    'municipalities',
+    'province-borders',
+    'municipality-borders',
+    'province-labels',
+    'municipality-labels',
+    'religions',
+    'languages',
+    'cultures',
+    'rails',
+    'airships',
+    'teleportation',
+  ])('keeps the %s layer hidden until the user turns it on', (id) => {
     const layer = style.layers.find((l) => l.id === id);
     expect(layer).toBeDefined();
     expect(layer?.visible).toBe(false);
@@ -427,7 +474,7 @@ describe('tile requests', () => {
     expect(gl.roadPassValues).toEqual([1, 2, 3, 1, 2]);
   });
 
-  it('patchTilePolygon attaches a lazy polygon layer to an already-cached tile without discarding existing geometry', () => {
+  it('patchTilePolygon and patchTileLayers attach lazy polygon, line, and symbol layers to cached tiles without discarding existing geometry', () => {
     const { renderer } = setup();
     const coord = { z: 4, x: 8, y: 5 };
     renderer.uploadTile({
@@ -441,6 +488,23 @@ describe('tile requests', () => {
     expect(renderer.patchTilePolygon(coord, 'religions', triangle(2))).toBe(true);
     expect(renderer.patchTilePolygon(coord, 'languages', triangle(3))).toBe(true);
     expect(renderer.patchTilePolygon(coord, 'cultures', triangle(4))).toBe(true);
+    const dummyLineOrSym = {
+      vertices: new Float32Array(30),
+      indices: new Uint32Array([0, 1, 2]),
+    };
+    expect(
+      renderer.patchTileLayers(coord, {
+        polygons: { provinces: triangle(4) },
+        lines: { 'province-borders': dummyLineOrSym },
+        symbols: { 'province-labels': dummyLineOrSym },
+      }),
+    ).toBe(true);
+    expect(
+      renderer.patchTileLayers(
+        { z: 4, x: 99, y: 99 },
+        { polygons: { provinces: triangle(4) } },
+      ),
+    ).toBe(false);
     expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'religions', triangle(2))).toBe(false);
     expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'languages', triangle(3))).toBe(false);
     expect(renderer.patchTilePolygon({ z: 4, x: 99, y: 99 }, 'cultures', triangle(4))).toBe(false);

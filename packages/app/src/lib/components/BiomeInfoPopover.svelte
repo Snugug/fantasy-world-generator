@@ -16,6 +16,7 @@
       store.summary?.religions ?? [],
       store.summary?.languages ?? [],
       store.summary?.cultures ?? [],
+      { hasTectonics: store.summary?.hasTectonics ?? false },
     ),
   );
 

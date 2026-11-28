@@ -20,7 +20,11 @@ import { triangulateVtPolygons, type PolygonGpuBuffers, type VtLikeFeature } fro
 import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from './sdf-atlas.js';
 import { layoutTileSymbols, type SymbolGpuBuffers } from './symbol-buffer.js';
 import { buildTerrainFieldTile, hydrateTerrainCache, type TerrainCacheSnapshot } from './terrain-tile.js';
-import { buildWorldGeoJsonSources, type WorldGeoJsonCollections } from './world-geojson.js';
+import {
+  buildWorldGeoJsonSources,
+  type SubdivisionOverlaySources,
+  type WorldGeoJsonCollections,
+} from './world-geojson.js';
 
 export interface TilePipelineInitOptions {
   precomputedSources?: WorldGeoJsonCollections;
@@ -31,6 +35,23 @@ export interface TilePipelineInitOptions {
   languagesSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Cultures GeoJSON collection; omit on cold load for 0 ms overhead. */
   culturesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Provinces GeoJSON bundle; omit on cold load for 0 ms overhead. */
+  provincesSources?: SubdivisionOverlaySources | null;
+  /** Optional lazy Municipalities GeoJSON bundle; omit on cold load for 0 ms overhead. */
+  municipalitiesSources?: SubdivisionOverlaySources | null;
+  /** Optional lazy Volcanoes GeoJSON collection; omit on cold load for 0 ms overhead. */
+  volcanoesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Seismic Zones polygon GeoJSON collection; omit on cold load for 0 ms overhead. */
+  seismicZonesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Fault Lines GeoJSON collection; omit on cold load for 0 ms overhead. */
+  faultLinesSource?: GeoJSON.FeatureCollection | null;
+}
+
+export interface CompiledTileLayerPatch {
+  polygons: Record<string, PolygonGpuBuffers>;
+  lines: Record<string, LineGpuBuffers>;
+  symbols: Record<string, SymbolGpuBuffers>;
+  transferables: ArrayBuffer[];
 }
 
 export interface CompiledTilePayload {
@@ -63,12 +84,23 @@ const MACRO_TRANSIT_SOURCES = new Set<string>([
 ]);
 const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
 
+interface SubdivisionVtBundle {
+  polygons: ReturnType<typeof geojsonvt> | null;
+  borders: ReturnType<typeof geojsonvt> | null;
+  labels: ReturnType<typeof geojsonvt> | null;
+}
+
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
   private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
   private religionsVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private languagesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private culturesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private provincesVt: SubdivisionVtBundle | null = null;
+  private municipalitiesVt: SubdivisionVtBundle | null = null;
+  private volcanoesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private faultLinesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly geoJsonSources: WorldGeoJsonCollections;
   public readonly glyphAtlas: SdfGlyphAtlas;
@@ -115,6 +147,18 @@ export class TilePipeline {
     if (options?.culturesSource) {
       this.setCulturesSource(options.culturesSource);
     }
+    if (options?.provincesSources) {
+      this.setProvincesSources(options.provincesSources);
+    }
+    if (options?.municipalitiesSources) {
+      this.setMunicipalitiesSources(options.municipalitiesSources);
+    }
+    if (options?.volcanoesSource) {
+      this.setVolcanoesSource(options.volcanoesSource);
+    }
+    if (options?.seismicZonesSource || options?.faultLinesSource) {
+      this.setSeismicSources(options.seismicZonesSource ?? null, options.faultLinesSource ?? null);
+    }
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
 
@@ -125,7 +169,10 @@ export class TilePipeline {
         ARCHITECTURAL_LABEL_EXTRA_CHARS +
         state.settlements.map((s) => s.name + s.wards.map((w) => w.name).join('')).join('') +
         state.polities.map((p) => p.name).join('') +
-        state.rivers.map((r) => r.name).join('');
+        (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
+        (state.municipalities ?? []).map((m) => m.name).join('') +
+        state.rivers.map((r) => r.name).join('') +
+        (state.volcanoes ?? []).map((v) => v.name).join('');
       this.glyphAtlas = buildSdfGlyphAtlas(
         " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" +
           extraChars,
@@ -214,6 +261,207 @@ export class TilePipeline {
     return { buffer, transferables };
   }
 
+  private buildSubdivisionVtBundle(
+    sources: SubdivisionOverlaySources | null,
+  ): SubdivisionVtBundle | null {
+    if (!sources) return null;
+    const hasAny =
+      sources.polygons.features.length > 0 ||
+      sources.borders.features.length > 0 ||
+      sources.labels.features.length > 0;
+    if (!hasAny) return null;
+    return {
+      polygons:
+        sources.polygons.features.length > 0
+          ? geojsonvt(sources.polygons, {
+              maxZoom: 20,
+              indexMaxZoom: 7,
+              indexMaxPoints: 200_000,
+              tolerance: 0.25,
+              extent: 4096,
+              buffer: 128,
+              lineMetrics: false,
+            })
+          : null,
+      borders:
+        sources.borders.features.length > 0
+          ? geojsonvt(sources.borders, {
+              maxZoom: 20,
+              indexMaxZoom: 7,
+              indexMaxPoints: 200_000,
+              tolerance: 0.25,
+              extent: 4096,
+              buffer: 128,
+              lineMetrics: true,
+            })
+          : null,
+      labels:
+        sources.labels.features.length > 0
+          ? geojsonvt(sources.labels, {
+              maxZoom: 20,
+              indexMaxZoom: 7,
+              indexMaxPoints: 200_000,
+              tolerance: 0.25,
+              extent: 4096,
+              buffer: 1024,
+              lineMetrics: false,
+            })
+          : null,
+    };
+  }
+
+  private compileSubdivisionBundle(
+    vt: SubdivisionVtBundle | null,
+    coord: TileCoord,
+    keys: { polygon: string; border: string; label: string },
+  ): CompiledTileLayerPatch {
+    const polyVt = vt?.polygons?.getTile(coord.z, coord.x, coord.y);
+    const borderVt = vt?.borders?.getTile(coord.z, coord.x, coord.y);
+    const labelVt = vt?.labels?.getTile(coord.z, coord.x, coord.y);
+
+    const polyBuf = triangulateVtPolygons((polyVt?.features ?? []) as unknown as VtLikeFeature[]);
+    const borderBuf = extrudeVtLines((borderVt?.features ?? []) as unknown as VtLikeFeature[]);
+    const labelBuf = layoutTileSymbols(
+      (labelVt?.features ?? []) as unknown as VtLikeFeature[],
+      this.glyphAtlas,
+      coord.z,
+    );
+
+    const transferables: ArrayBuffer[] = [];
+    const seen = new Set<ArrayBuffer>();
+    const pushBuf = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
+      const vb = buf.vertices.buffer as ArrayBuffer;
+      const ib = buf.indices.buffer as ArrayBuffer;
+      if (buf.vertices.byteLength > 0 && !seen.has(vb)) {
+        seen.add(vb);
+        transferables.push(vb);
+      }
+      if (buf.indices.byteLength > 0 && !seen.has(ib)) {
+        seen.add(ib);
+        transferables.push(ib);
+      }
+    };
+    pushBuf(polyBuf);
+    pushBuf(borderBuf);
+    pushBuf(labelBuf);
+
+    return {
+      polygons: { [keys.polygon]: polyBuf },
+      lines: { [keys.border]: borderBuf },
+      symbols: { [keys.label]: labelBuf },
+      transferables,
+    };
+  }
+
+  /** Installs or clears the lazy Provinces overlay vector-tile bundle on demand. */
+  setProvincesSources(sources: SubdivisionOverlaySources | null): void {
+    this.provincesVt = this.buildSubdivisionVtBundle(sources);
+  }
+
+  /** Compiles ONLY the lazy Provinces overlay layers (`provinces`, `province-borders`, `province-labels`). */
+  compileProvincesTile(coord: TileCoord): CompiledTileLayerPatch {
+    return this.compileSubdivisionBundle(this.provincesVt, coord, {
+      polygon: 'provinces',
+      border: 'province-borders',
+      label: 'province-labels',
+    });
+  }
+
+  /** Installs or clears the lazy Municipalities overlay vector-tile bundle on demand. */
+  setMunicipalitiesSources(sources: SubdivisionOverlaySources | null): void {
+    this.municipalitiesVt = this.buildSubdivisionVtBundle(sources);
+  }
+
+  /** Compiles ONLY the lazy Municipalities overlay layers (`municipalities`, `municipality-borders`, `municipality-labels`). */
+  compileMunicipalitiesTile(coord: TileCoord): CompiledTileLayerPatch {
+    return this.compileSubdivisionBundle(this.municipalitiesVt, coord, {
+      polygon: 'municipalities',
+      border: 'municipality-borders',
+      label: 'municipality-labels',
+    });
+  }
+
+  /** Installs or clears the lazy Volcanoes symbol vector-tile index on demand. */
+  setVolcanoesSource(collection: GeoJSON.FeatureCollection | null): void {
+    if (!collection || collection.features.length === 0) {
+      this.volcanoesVtIndex = null;
+      return;
+    }
+    this.volcanoesVtIndex = geojsonvt(collection, {
+      maxZoom: 20,
+      indexMaxZoom: 7,
+      indexMaxPoints: 200_000,
+      tolerance: 0.25,
+      extent: 4096,
+      buffer: 1024,
+      lineMetrics: false,
+    });
+  }
+
+  /** Compiles ONLY the lazy `volcanoes` symbol buffer for `coord` (used to patch cached tiles). */
+  compileVolcanoesTile(coord: TileCoord): { buffer: SymbolGpuBuffers; transferables: ArrayBuffer[] } {
+    const vtTile = this.volcanoesVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const buffer = layoutTileSymbols(
+      (vtTile?.features ?? []) as unknown as VtLikeFeature[],
+      this.glyphAtlas,
+      coord.z,
+    );
+    const transferables: ArrayBuffer[] = [];
+    if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
+    if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
+    return { buffer, transferables };
+  }
+
+  /** Installs or clears the lazy Seismic Zones + Fault Lines vector-tile indexes on demand. */
+  setSeismicSources(
+    zones: GeoJSON.FeatureCollection | null,
+    faults: GeoJSON.FeatureCollection | null,
+  ): void {
+    this.seismicZonesVtIndex =
+      zones && zones.features.length > 0
+        ? geojsonvt(zones, {
+            maxZoom: 20,
+            indexMaxZoom: 7,
+            indexMaxPoints: 200_000,
+            tolerance: 0.25,
+            extent: 4096,
+            buffer: 128,
+            lineMetrics: false,
+          })
+        : null;
+    this.faultLinesVtIndex =
+      faults && faults.features.length > 0
+        ? geojsonvt(faults, {
+            maxZoom: 20,
+            indexMaxZoom: 7,
+            indexMaxPoints: 200_000,
+            tolerance: 0.25,
+            extent: 4096,
+            buffer: 128,
+            lineMetrics: true,
+          })
+        : null;
+  }
+
+  /** Compiles ONLY the lazy `seismic-zones` polygon and `fault-lines` line buffers for `coord`. */
+  compileSeismicTile(coord: TileCoord): {
+    zones: PolygonGpuBuffers;
+    faults: LineGpuBuffers;
+    transferables: ArrayBuffer[];
+  } {
+    const zTile = this.seismicZonesVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const zones = triangulateVtPolygons((zTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const fTile = this.faultLinesVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const faults = extrudeVtLines((fTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const transferables: ArrayBuffer[] = [];
+    const push = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
+      if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);
+      if (buf.indices.byteLength > 0) transferables.push(buf.indices.buffer as ArrayBuffer);
+    };
+    push(zones);
+    push(faults);
+    return { zones, faults, transferables };
+  }
   getTile(coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
     const terrainField = buildTerrainFieldTile(this.state, coord);
     const polygons: Record<string, PolygonGpuBuffers> = {};
@@ -263,6 +511,45 @@ export class TilePipeline {
       pushBuf(buf);
     }
 
+    if (this.provincesVt) {
+      const provPatch = this.compileProvincesTile(coord);
+      for (const [k, buf] of Object.entries(provPatch.polygons)) {
+        polygons[k] = buf;
+        pushBuf(buf);
+      }
+      for (const [k, buf] of Object.entries(provPatch.lines)) {
+        lines[k] = buf;
+        pushBuf(buf);
+      }
+      for (const [k, buf] of Object.entries(provPatch.symbols)) {
+        symbols[k] = buf;
+        pushBuf(buf);
+      }
+    }
+
+    if (this.municipalitiesVt) {
+      const muniPatch = this.compileMunicipalitiesTile(coord);
+      for (const [k, buf] of Object.entries(muniPatch.polygons)) {
+        polygons[k] = buf;
+        pushBuf(buf);
+      }
+      for (const [k, buf] of Object.entries(muniPatch.lines)) {
+        lines[k] = buf;
+        pushBuf(buf);
+      }
+      for (const [k, buf] of Object.entries(muniPatch.symbols)) {
+        symbols[k] = buf;
+        pushBuf(buf);
+      }
+    }
+
+    if (this.seismicZonesVtIndex) {
+      const vtTile = this.seismicZonesVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      polygons['seismic-zones'] = buf;
+      pushBuf(buf);
+    }
+
     for (const src of LINE_SOURCES) {
       let adjusted: VtLikeFeature[] | null = null;
       if (coord.z >= 7 && MACRO_TRANSIT_SOURCES.has(src)) {
@@ -287,6 +574,13 @@ export class TilePipeline {
       pushBuf(buf);
     }
 
+    if (this.faultLinesVtIndex) {
+      const vtTile = this.faultLinesVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      lines['fault-lines'] = buf;
+      pushBuf(buf);
+    }
+
     for (const src of SYMBOL_SOURCES) {
       const vtTile = this.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
       const buf = layoutTileSymbols(
@@ -295,6 +589,17 @@ export class TilePipeline {
         coord.z,
       );
       symbols[src] = buf;
+      pushBuf(buf);
+    }
+
+    if (this.volcanoesVtIndex) {
+      const vtTile = this.volcanoesVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = layoutTileSymbols(
+        (vtTile?.features ?? []) as unknown as VtLikeFeature[],
+        this.glyphAtlas,
+        coord.z,
+      );
+      symbols['volcanoes'] = buf;
       pushBuf(buf);
     }
 

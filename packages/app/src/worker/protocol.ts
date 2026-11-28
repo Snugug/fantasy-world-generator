@@ -6,16 +6,26 @@ import type {
   InstitutionKind,
   InstitutionScale,
   Language,
+  Municipality,
   Polity,
+  Province,
   Religion,
   Settlement,
   TileCoord,
+  Volcano,
   WardLandUse,
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
 import type { GenerationStage } from '@fantasy-maps/generator';
-import type { CompiledTilePayload, HitTestResult, PolygonGpuBuffers, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type {
+  CompiledTilePayload,
+  HitTestResult,
+  LineGpuBuffers,
+  PolygonGpuBuffers,
+  SdfGlyphAtlas,
+  SymbolGpuBuffers,
+} from '@fantasy-maps/tiles';
 
 export type LoadStage =
   | GenerationStage
@@ -78,7 +88,15 @@ export type WorkerRequest =
   /** Lazily builds the Languages GeoJSON overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableLanguagesOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the Cultures GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableCulturesOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableCulturesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Provinces GeoJSON overlay bundle (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableProvincesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Municipalities GeoJSON overlay bundle (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableMunicipalitiesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Volcanoes symbol overlay (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableVolcanoesOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Seismic Zones + Fault Lines overlays (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableSeismicOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -108,6 +126,8 @@ export interface CityA11yLandmark {
 export interface WorldSummary {
   meta: WorldMeta;
   polities: Polity[];
+  provinces: Province[];
+  municipalities: Municipality[];
   polityGeo: Record<number, PolityGeoSummary>;
   cultures: Culture[];
   architecturalSpheres: ArchitecturalSphere[];
@@ -115,6 +135,8 @@ export interface WorldSummary {
   languages: Language[];
   /** Lookup of namebase id -> human-readable sound preset label (e.g. "Germanic"). */
   namebaseNames: Record<string, string>;
+  hasTectonics: boolean;
+  volcanoes: Volcano[];
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
@@ -146,8 +168,30 @@ export type WorkerResponse =
       type: 'tilePolygonPatch';
       epoch: number;
       coord: TileCoord;
-      source: 'religions' | 'languages' | 'cultures';
+      source: 'religions' | 'languages' | 'cultures' | 'seismic-zones';
       buffer: PolygonGpuBuffers;
+    }
+  | {
+      type: 'tileLayerPatch';
+      epoch: number;
+      coord: TileCoord;
+      polygons?: Record<string, PolygonGpuBuffers>;
+      lines?: Record<string, LineGpuBuffers>;
+      symbols?: Record<string, SymbolGpuBuffers>;
+    }
+  | {
+      type: 'tileLinePatch';
+      epoch: number;
+      coord: TileCoord;
+      source: 'fault-lines';
+      buffer: LineGpuBuffers;
+    }
+  | {
+      type: 'tileSymbolPatch';
+      epoch: number;
+      coord: TileCoord;
+      source: 'volcanoes';
+      buffer: SymbolGpuBuffers;
     }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }
   | {

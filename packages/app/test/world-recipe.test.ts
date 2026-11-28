@@ -211,10 +211,11 @@ describe('world.recipe v1', () => {
   });
 });
 
-describe('world.recipe before v8', () => {
-  // v2..v7 were recorded by generators whose output has since changed (Wave 1, Wave 2A, Wave 2B religions,
-  // Group 1A languages, Group 1C cultures & architecture), so none can replay to the world it recorded.
-  it.each([2, 3, 4, 5, 6, 7])('a stored v%i recipe hydrates to no recipe, so restore regenerates', async (version) => {
+describe('world.recipe before v10', () => {
+  // v2..v9 were recorded by generators whose output has since changed (Wave 1, Wave 2A, Wave 2B religions,
+  // Group 1A languages, Group 1B provinces & municipalities, tectonic continents, Group 1C cultures & architecture),
+  // so none can replay to the world it recorded.
+  it.each([2, 3, 4, 5, 6, 7, 8, 9])('a stored v%i recipe hydrates to no recipe, so restore regenerates', async (version) => {
     const backend = new MemoryBackend();
     const edits: RecipeEdit[] = [{ type: 'rotate', quarterTurnsCw: 1 }];
     backend.records.set('world.recipe', { version, savedAt: 1, value: { base: base(), edits } });
@@ -224,8 +225,8 @@ describe('world.recipe before v8', () => {
     expect(slice.value).toBeNull();
   });
 
-  it('uses recipe version 8', () => {
-    expect(worldRecipeSliceDef.version).toBe(8);
+  it('uses recipe version 10', () => {
+    expect(worldRecipeSliceDef.version).toBe(10);
   });
 });
 

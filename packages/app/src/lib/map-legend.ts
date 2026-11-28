@@ -17,10 +17,10 @@ import {
 export type LegendSample =
   | { kind: 'swatch'; color: string }
   | { kind: 'swatch-hatch'; color: string; accent: string; tertiary?: string }
-  | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' }
+  | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' | 'volcano-active' | 'volcano-dormant' }
   | {
       kind: 'line';
-      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
+      pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'border-province' | 'border-municipality' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
       color: string;
       /** Casing, halo or fill beside the main colour, where the pattern has one. */
       accent?: string;
@@ -81,6 +81,7 @@ export function mapLegend(
   religions: readonly Religion[] = [],
   languages: readonly Language[] = [],
   cultures: readonly Culture[] = [],
+  options: { hasTectonics?: boolean } = {},
 ): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
   const sections: LegendSection[] = [
@@ -172,17 +173,52 @@ export function mapLegend(
   }
   if (travel.length > 0) sections.push({ id: 'travel', title: 'Rail & other travel', entries: travel });
 
+  const borderEntries: LegendEntry[] = [
+    {
+      id: 'border',
+      label: 'Realm border',
+      description: 'Where one realm’s land meets another’s.',
+      sample: {
+        kind: 'line',
+        pattern: 'border',
+        color: css(uniformOf(style, 'borders', 'u_strokeColor', INK)),
+        accent: css(uniformOf(style, 'borders', 'u_accentColor', LIGHT_CASING)),
+      },
+    },
+  ];
+  if (style.layers.find((l) => l.id === 'province-borders')?.visible === true) {
+    borderEntries.push({
+      id: 'border-province',
+      label: 'Provincial border',
+      description: 'Divides provinces within a realm.',
+      sample: {
+        kind: 'line',
+        pattern: 'border-province',
+        color: css(uniformOf(style, 'province-borders', 'u_strokeColor', INK)),
+        accent: css(uniformOf(style, 'province-borders', 'u_accentColor', LIGHT_CASING)),
+      },
+    });
+  }
+  if (style.layers.find((l) => l.id === 'municipality-borders')?.visible === true) {
+    borderEntries.push({
+      id: 'border-municipality',
+      label: 'Municipal border',
+      description: 'Divides local districts within a province.',
+      sample: {
+        kind: 'line',
+        pattern: 'border-municipality',
+        color: css(uniformOf(style, 'municipality-borders', 'u_strokeColor', INK)),
+        accent: css(uniformOf(style, 'municipality-borders', 'u_accentColor', LIGHT_CASING)),
+      },
+    });
+  }
+
   sections.push(
     {
       id: 'lines',
       title: 'Borders & water',
       entries: [
-        {
-          id: 'border',
-          label: 'Realm border',
-          description: 'Where one realm’s land meets another’s.',
-          sample: { kind: 'line', pattern: 'border', color: css(uniformOf(style, 'borders', 'u_strokeColor', INK)), accent: css(uniformOf(style, 'borders', 'u_accentColor', LIGHT_CASING)) },
-        },
+        ...borderEntries,
         {
           id: 'river',
           label: 'River',
@@ -259,6 +295,63 @@ export function mapLegend(
         sample: { kind: 'swatch' as const, color: c.colorHex },
       })),
     });
+  }
+
+  if (options.hasTectonics) {
+    const showVolcanoes = style.layers.some((l) => l.id === 'volcanoes' && l.visible !== false);
+    const showSeismic = style.layers.some((l) => l.id === 'seismic-zones' && l.visible !== false);
+    const geoEntries: LegendEntry[] = [];
+    if (showVolcanoes) {
+      geoEntries.push(
+        {
+          id: 'volcano-active',
+          label: 'Active volcano',
+          description: 'Active subduction-arc, island-arc, rift, or mantle-hotspot peak.',
+          sample: { kind: 'marker', shape: 'volcano-active' },
+        },
+        {
+          id: 'volcano-dormant',
+          label: 'Dormant volcano',
+          description: 'Quiescent or aging volcanic cone along a tectonic belt or hotspot trail.',
+          sample: { kind: 'marker', shape: 'volcano-dormant' },
+        },
+      );
+    }
+    if (showSeismic) {
+      geoEntries.push(
+        {
+          id: 'seismic-moderate',
+          label: 'Moderate seismic zone',
+          description: 'Rift flanks, mid-ocean ridges, and outer deformation belts.',
+          sample: { kind: 'swatch', color: '#e6a83a' },
+        },
+        {
+          id: 'seismic-high',
+          label: 'High seismic zone',
+          description: 'Active transform faults, collision ranges, and volcanic arcs.',
+          sample: { kind: 'swatch', color: '#df5b26' },
+        },
+        {
+          id: 'seismic-severe',
+          label: 'Severe seismic zone',
+          description: 'Megathrust subduction trenches and major plate collision sutures.',
+          sample: { kind: 'swatch', color: '#b31b2c' },
+        },
+        {
+          id: 'fault-line',
+          label: 'Active plate boundary',
+          description: 'Primary subduction, collision, transform, or rift fault zone.',
+          sample: { kind: 'line', pattern: 'dashed', color: '#a81f29', widthPx: 1.8, dash: [6, 4] },
+        },
+      );
+    }
+    if (geoEntries.length > 0) {
+      sections.push({
+        id: 'geology',
+        title: 'Geology & Hazards',
+        entries: geoEntries,
+      });
+    }
   }
 
   return sections;

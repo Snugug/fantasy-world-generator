@@ -158,8 +158,12 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
         }
       }
       h = fnv1aUpdate(h, cells.biomeId[i]!);
+      h = fnv1aUpdate(h, cells.provinceId[i]!);
+      if (cells.municipalityId) h = fnv1aUpdate(h, cells.municipalityId[i]!);
       h = fnv1aUpdate(h, cells.pinnedMask[i]!);
     }
+    h = fnv1aUpdate(h, (state.provinces ?? []).length);
+    h = fnv1aUpdate(h, (state.municipalities ?? []).length);
     let pinnedCount = 0;
     for (let i = 0; i < n; i++) {
       if (cells.pinnedMask[i] !== 0) pinnedCount++;

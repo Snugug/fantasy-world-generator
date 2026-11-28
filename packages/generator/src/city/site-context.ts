@@ -1644,8 +1644,8 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       const keep = (px: number, py: number): void => {
         if (!isWaterAround(px, py, 12) && onQuaySide(px, py)) depotTargets.push([px, py]);
       };
-      for (const back of [50, 95]) {
-        for (const off of [130, -130, 230, -230, 0]) keep(ax - wnx * back - wny * off, ay - wny * back + wnx * off);
+      for (const back of [50, 95, 150]) {
+        for (const off of [130, -130, 230, -230, 330, -330, 0]) keep(ax - wnx * back - wny * off, ay - wny * back + wnx * off);
       }
       // Then along the rest of the quays (the shore the harbour faces): six points spread along it.
       const arc = harborWaterfront.shoreArc;
@@ -1956,13 +1956,15 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
         ) {
           fallbackSite = lay;
         }
-        if (++depotTries >= 6) break;
+        const maxFallbackTries = fallbackSite?.turntableFallback !== null ? 16 : 6;
+        if (++depotTries >= maxFallbackTries) break;
         continue;
       }
       if (bestTier1 || bestTier2) {
         if (++roadTries >= maxRoadTries) break;
       } else if (fallbackSite) {
-        if (++depotTries >= 6) break;
+        const maxFallbackTries = fallbackSite.turntableFallback !== null ? 16 : 6;
+        if (++depotTries >= maxFallbackTries) break;
       } else if (++tries >= 6) {
         break;
       }

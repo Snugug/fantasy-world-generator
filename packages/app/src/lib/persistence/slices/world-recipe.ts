@@ -71,7 +71,10 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * rail), so no older recipe can replay to the world it recorded: none migrates, all hydrate to `null`.
  * v6: Wave 2B religions, multi-faith settlement shares, faith-tagged institutions and pilgrimage.
  * v7: Group 1A first-class languages, sociolinguistic roles, official/co-official faiths, and spoken language shares.
- * v8: Group 1C cultures & architecture overhaul (worldTone, architectural spheres, multi-culture shares, substrates & city palimpsests).
+ * v8 (main): Group 1B nested provinces & municipalities subdivisions and overlays.
+ * v8 (branch): Plate-tectonic continents, Wilson-cycle templates, volcanoes and seismic hazard overlays.
+ * v9: Merge of Group 1B subdivisions and plate-tectonic continents; older recipes hydrate to `null`.
+ * v10: Group 1C cultures & architecture overhaul (worldTone, architectural spheres, multi-culture shares, substrates & city palimpsests).
  */
 export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): WorldRecipe | null | undefined {
   return undefined;
@@ -79,7 +82,7 @@ export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): Worl
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
-  version: 8,
+  version: 10,
   defaults: () => null,
   migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),

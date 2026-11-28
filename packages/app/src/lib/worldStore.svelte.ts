@@ -236,6 +236,10 @@ export class WorldStudioStore {
   private religionsOverlayRequestedWorldSeq = 0;
   private languagesOverlayRequestedWorldSeq = 0;
   private culturesOverlayRequestedWorldSeq = 0;
+  private provincesOverlayRequestedWorldSeq = 0;
+  private municipalitiesOverlayRequestedWorldSeq = 0;
+  private volcanoesOverlayRequestedWorldSeq = 0;
+  private seismicOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -873,6 +877,8 @@ export class WorldStudioStore {
     this.ensureReligionsOverlayLoaded();
     this.ensureLanguagesOverlayLoaded();
     this.ensureCulturesOverlayLoaded();
+    this.ensureProvincesOverlayLoaded();
+    this.ensureMunicipalitiesOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1034,20 +1040,14 @@ export class WorldStudioStore {
       this.ensureReligionsOverlayLoaded();
       this.ensureLanguagesOverlayLoaded();
       this.ensureCulturesOverlayLoaded();
+      this.ensureProvincesOverlayLoaded();
+      this.ensureMunicipalitiesOverlayLoaded();
       this.requestRender();
     }
   }
 
-  /**
-   * Lazily triggers Religions overlay GeoJSON compilation & cached-tile patching only when the
-   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
-   */
-  private ensureReligionsOverlayLoaded(): void {
-    if (!this.summary || !this.renderer) return;
-    if (!isOverlayChecked(this.activeStyle, 'religions')) return;
-    if (this.religionsOverlayRequestedWorldSeq === this.worldSeq) return;
-    this.religionsOverlayRequestedWorldSeq = this.worldSeq;
-
+  private collectOrderedCachedTileCoords(): TileCoord[] {
+    if (!this.renderer) return [];
     const cached = this.renderer.getCachedTileCoords();
     const cachedByKey = new Map<string, TileCoord>();
     for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
@@ -1065,8 +1065,50 @@ export class WorldStudioStore {
     for (const [k, c] of cachedByKey) {
       if (!seen.has(k)) ordered.push(c);
     }
+    return ordered;
+  }
 
-    this.post({ type: 'enableReligionsOverlay', epoch: this.tileEpoch, coords: ordered });
+  /**
+   * Lazily triggers Religions, Volcanoes, and Seismic Zones overlay compilation & cached-tile
+   * patching only when enabled (or reloaded with them persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureReligionsOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (
+      isOverlayChecked(this.activeStyle, 'religions') &&
+      this.religionsOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.religionsOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableReligionsOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
+    if (
+      this.summary.hasTectonics &&
+      isOverlayChecked(this.activeStyle, 'volcanoes') &&
+      this.volcanoesOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.volcanoesOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableVolcanoesOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
+    if (
+      this.summary.hasTectonics &&
+      isOverlayChecked(this.activeStyle, 'seismic-zones') &&
+      this.seismicOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.seismicOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableSeismicOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
   }
 
   /**
@@ -1100,16 +1142,8 @@ export class WorldStudioStore {
     this.post({ type: 'enableLanguagesOverlay', epoch: this.tileEpoch, coords: ordered });
   }
 
-  /**
-   * Lazily triggers Cultures overlay GeoJSON compilation & cached-tile patching only when the
-   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
-   */
-  private ensureCulturesOverlayLoaded(): void {
-    if (!this.summary || !this.renderer) return;
-    if (!isOverlayChecked(this.activeStyle, 'cultures')) return;
-    if (this.culturesOverlayRequestedWorldSeq === this.worldSeq) return;
-    this.culturesOverlayRequestedWorldSeq = this.worldSeq;
-
+  private collectOrderedCachedCoords(): TileCoord[] {
+    if (!this.renderer) return [];
     const cached = this.renderer.getCachedTileCoords();
     const cachedByKey = new Map<string, TileCoord>();
     for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
@@ -1127,14 +1161,64 @@ export class WorldStudioStore {
     for (const [k, c] of cachedByKey) {
       if (!seen.has(k)) ordered.push(c);
     }
+    return ordered;
+  }
 
-    this.post({ type: 'enableCulturesOverlay', epoch: this.tileEpoch, coords: ordered });
+  /**
+   * Lazily triggers Cultures overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureCulturesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'cultures')) return;
+    if (this.culturesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.culturesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableCulturesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
+  /**
+   * Lazily triggers Provinces overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureProvincesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'provinces')) return;
+    if (this.provincesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.provincesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableProvincesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
+  /**
+   * Lazily triggers Municipalities overlay GeoJSON compilation & cached-tile patching only when
+   * enabled (or persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureMunicipalitiesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'municipalities')) return;
+    if (this.municipalitiesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.municipalitiesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableMunicipalitiesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
   }
 
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
-    if (overlayId === 'religions' && visible) {
+    if (
+      visible &&
+      (overlayId === 'religions' || overlayId === 'volcanoes' || overlayId === 'seismic-zones')
+    ) {
       this.ensureReligionsOverlayLoaded();
     }
     if (overlayId === 'languages' && visible) {
@@ -1142,6 +1226,12 @@ export class WorldStudioStore {
     }
     if (overlayId === 'cultures' && visible) {
       this.ensureCulturesOverlayLoaded();
+    }
+    if (overlayId === 'provinces' && visible) {
+      this.ensureProvincesOverlayLoaded();
+    }
+    if (overlayId === 'municipalities' && visible) {
+      this.ensureMunicipalitiesOverlayLoaded();
     }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
@@ -1162,7 +1252,13 @@ export class WorldStudioStore {
     if (!layer) return;
     layer.visible = visible;
     recordLayerVisibility(this.activeStyle, [layerId]);
-    if (layerId === 'religions' && visible) {
+    if (
+      visible &&
+      (layerId === 'religions' ||
+        layerId === 'volcanoes' ||
+        layerId === 'seismic-zones' ||
+        layerId === 'fault-lines')
+    ) {
       this.ensureReligionsOverlayLoaded();
     }
     if (layerId === 'languages' && visible) {
@@ -1170,6 +1266,20 @@ export class WorldStudioStore {
     }
     if (layerId === 'cultures' && visible) {
       this.ensureCulturesOverlayLoaded();
+    }
+    if (
+      (layerId === 'provinces' || layerId === 'province-borders' || layerId === 'province-labels') &&
+      visible
+    ) {
+      this.ensureProvincesOverlayLoaded();
+    }
+    if (
+      (layerId === 'municipalities' ||
+        layerId === 'municipality-borders' ||
+        layerId === 'municipality-labels') &&
+      visible
+    ) {
+      this.ensureMunicipalitiesOverlayLoaded();
     }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
@@ -1655,6 +1765,10 @@ export class WorldStudioStore {
     this.religionsOverlayRequestedWorldSeq = 0;
     this.languagesOverlayRequestedWorldSeq = 0;
     this.culturesOverlayRequestedWorldSeq = 0;
+    this.provincesOverlayRequestedWorldSeq = 0;
+    this.municipalitiesOverlayRequestedWorldSeq = 0;
+    this.volcanoesOverlayRequestedWorldSeq = 0;
+    this.seismicOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 
@@ -1799,6 +1913,8 @@ export class WorldStudioStore {
         this.ensureReligionsOverlayLoaded();
         this.ensureLanguagesOverlayLoaded();
         this.ensureCulturesOverlayLoaded();
+        this.ensureProvincesOverlayLoaded();
+        this.ensureMunicipalitiesOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();
@@ -1844,6 +1960,36 @@ export class WorldStudioStore {
     if (msg.type === 'tilePolygonPatch') {
       if (msg.epoch < this.tileEpoch) return;
       if (this.renderer?.patchTilePolygon(msg.coord, msg.source, msg.buffer)) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileLayerPatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (
+        this.renderer?.patchTileLayers(msg.coord, {
+          polygons: msg.polygons,
+          lines: msg.lines,
+          symbols: msg.symbols,
+        })
+      ) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileLinePatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (this.renderer?.patchTileLine(msg.coord, msg.source, msg.buffer)) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileSymbolPatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (this.renderer?.patchTileSymbol(msg.coord, msg.source, msg.buffer)) {
         this.scheduleTileRender();
       }
       return;

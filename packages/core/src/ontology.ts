@@ -315,6 +315,100 @@ export interface Polity {
   pinned: boolean;
 }
 
+/** Exact 12-slot pastel polity fill RGB table shared with WebGL `polityColor(rawIdx)` (`idx = mod(polityId, 12)`). */
+export const POLITY_FILL_PALETTE_RGB: readonly (readonly [number, number, number])[] = [
+  [0.895, 0.620, 0.595],
+  [0.585, 0.710, 0.875],
+  [0.640, 0.795, 0.605],
+  [0.905, 0.805, 0.565],
+  [0.745, 0.655, 0.845],
+  [0.565, 0.800, 0.765],
+  [0.920, 0.705, 0.540],
+  [0.625, 0.665, 0.875],
+  [0.765, 0.835, 0.565],
+  [0.885, 0.630, 0.720],
+  [0.575, 0.775, 0.875],
+  [0.865, 0.810, 0.615],
+] as const;
+
+export const SUBDIVISION_TINT_COUNT = 6;
+
+/** Exact 6-slot RGB shifts shared between `deriveSubdivisionColorHex` and WebGL `subdivisionColor`. */
+export const SUBDIVISION_TINT_SHIFTS_RGB: readonly (readonly [number, number, number])[] = [
+  [0.0, 0.0, 0.0],
+  [0.14, 0.11, 0.04],
+  [-0.15, -0.12, -0.05],
+  [0.04, 0.11, 0.15],
+  [-0.08, -0.13, -0.15],
+  [0.16, 0.16, 0.12],
+] as const;
+
+export function deriveSubdivisionColorHex(
+  polityId: number,
+  tintIndex: number,
+  tier: 'province' | 'municipality',
+): string {
+  const n = POLITY_FILL_PALETTE_RGB.length;
+  const baseIdx = ((Math.floor(polityId) % n) + n) % n;
+  const base = POLITY_FILL_PALETTE_RGB[baseIdx]!;
+  const slot =
+    ((Math.floor(tintIndex) % SUBDIVISION_TINT_COUNT) + SUBDIVISION_TINT_COUNT) %
+    SUBDIVISION_TINT_COUNT;
+  const shift = SUBDIVISION_TINT_SHIFTS_RGB[slot]!;
+  const amp = tier === 'municipality' ? 0.75 : 1.0;
+  const toByte = (v: number): string =>
+    Math.round(Math.max(0.04, Math.min(0.98, v)) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(base[0] + shift[0] * amp)}${toByte(base[1] + shift[1] * amp)}${toByte(base[2] + shift[2] * amp)}`;
+}
+
+export interface Province {
+  /** 1-indexed unique province ID (0 = unclaimed / no province). */
+  id: number;
+  /** Parent Polity.id. */
+  polityId: number;
+  /** Anchor settlement ID (the polity's capital or a provincial seat). */
+  seatSettlementId: number;
+  /** Short regional name (e.g. "Valenmark"). */
+  name: string;
+  /** Regime- and context-matched administrative form (e.g. "Duchy", "March", "Diocese", "Crownland"). */
+  form: string;
+  /** Formal full title (e.g. "Duchy of Valenmark"). */
+  fullName: string;
+  /** Tonal hex variant matching the exact WebGL subdivision fill color. */
+  colorHex: string;
+  /** 0..5 graph-colored tonal variation slot within the parent polity. */
+  tintIndex: number;
+  /** True for the province anchored on the polity's national capital. */
+  isCapitalProvince: boolean;
+  /** Protects name, form, seat, tintIndex, and colorHex across selective recompute. */
+  pinned: boolean;
+}
+
+export interface Municipality {
+  /** 1-indexed unique municipality ID (0 = unclaimed / no municipality). */
+  id: number;
+  /** Parent Polity.id. */
+  polityId: number;
+  /** Parent Province.id (strictly nested). */
+  provinceId: number;
+  /** Anchor settlement ID (capital, provincial seat, or municipal seat). */
+  seatSettlementId: number;
+  /** Local seat-derived name (e.g. "Oakhaven"). */
+  name: string;
+  /** Regime-matched local administrative form (e.g. "Shire", "Commune", "Parish", "Borough"). */
+  form: string;
+  /** Formal full title (e.g. "Shire of Oakhaven"). */
+  fullName: string;
+  /** Tonal hex variant matching the exact WebGL subdivision fill color. */
+  colorHex: string;
+  /** 0..5 graph-colored tonal variation slot within the parent province. */
+  tintIndex: number;
+  /** Protects name, form, seat, tintIndex, and colorHex across selective recompute. */
+  pinned: boolean;
+}
+
 export type AdministrativeTier = 'none' | 'municipal' | 'provincial' | 'capital';
 
 export type InstitutionDomain = 'civic' | 'military' | 'religious' | 'education' | 'commercial';
@@ -1076,6 +1170,8 @@ export interface Settlement {
   lon: number;
   lat: number;
   polityId: number;
+  provinceId?: number;
+  municipalityId?: number;
   cultureId: number;
   cultureShares?: Record<number, number>;
   architecture?: SettlementArchitecture;
