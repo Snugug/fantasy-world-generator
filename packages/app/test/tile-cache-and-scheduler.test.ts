@@ -7,7 +7,7 @@ import {
   type TileCoord,
 } from '@fantasy-maps/core';
 import { generateWorld } from '@fantasy-maps/generator';
-import type { CompiledTilePayload } from '@fantasy-maps/tiles';
+import { buildSdfGlyphAtlas, type CompiledTilePayload } from '@fantasy-maps/tiles';
 import {
   computeOverviewTiles,
   computePrefetchCandidates,
@@ -285,8 +285,9 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
       transportTech: { rail: false },
     });
     const baseFp = computeWorldContentFingerprint(world, true);
-    const scopeIncomplete = buildTileScopeKey('code1', 'rec1', world, false);
-    const scopeComplete = buildTileScopeKey('code1', 'rec1', world, true);
+    const atlas = buildSdfGlyphAtlas('ABC ');
+    const scopeIncomplete = buildTileScopeKey('code1', 'rec1', world, false, atlas);
+    const scopeComplete = buildTileScopeKey('code1', 'rec1', world, true, atlas);
     expect(scopeIncomplete).not.toBe(scopeComplete);
 
     // Simulating a user polity paint edit mutating pinnedMask changes the fingerprint
@@ -305,6 +306,22 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
     culture.architecturalStyle =
       culture.architecturalStyle === 'east-asian' ? 'norse-scandinavian' : 'east-asian';
     expect(computeSettlementSignature(world, s)).not.toBe(sigBefore);
+  });
+
+  // A compiled tile's labels point into the glyph atlas it was compiled against. The atlas is made at
+  // run time, so a reopened world can have another one: its kept tiles must not be drawn with it
+  // (owner, 2026-11-27: every label garbled after a reload).
+  it('tiles kept for a world are replayed only with the glyph atlas they were compiled against', () => {
+    const world = generateWorld({
+      worldSeed: 99,
+      targetCellCount: 600,
+      polityCount: 4,
+      settlementCount: 12,
+      transportTech: { rail: false },
+    });
+    const scope = (charset: string) => buildTileScopeKey('code1', 'rec1', world, true, buildSdfGlyphAtlas(charset));
+    expect(scope('Abc ')).toBe(scope('Abc '));
+    expect(scope('Abc ')).not.toBe(scope('Abcø '));
   });
 });
 
