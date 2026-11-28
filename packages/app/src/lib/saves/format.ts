@@ -204,3 +204,33 @@ export function freeSaveId(slug: string, taken: ReadonlySet<string>, own?: strin
     if (id === own || !taken.has(id)) return id;
   }
 }
+
+/** A uuid, as `crypto.randomUUID()` makes them: the form a save's identity takes. */
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The identity a save file carries in its `uuid` field: given to it when it is first stored and
+ * kept through every overwrite, rename and move, so a save is told apart from another that later
+ * takes its file. Null when the file has none (or the text is not JSON).
+ */
+export function saveIdentity(text: string): string | null {
+  try {
+    const raw: unknown = JSON.parse(text);
+    const uuid = isObject(raw) ? raw.uuid : undefined;
+    return typeof uuid === 'string' && UUID_PATTERN.test(uuid) ? uuid : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The save `text` with its identity set to `uuid` (or removed, for null); every other field is
+ * kept as it is, in its order. A file written by `serializeSave` comes back byte for byte once
+ * the identity it was given is removed again.
+ */
+export function withSaveIdentity(text: string, uuid: string | null): string {
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  if (uuid === null) delete raw.uuid;
+  else raw.uuid = uuid;
+  return JSON.stringify(raw, null, 2) + '\n';
+}

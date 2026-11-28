@@ -89,9 +89,18 @@
     border-radius: 0 0 0.5rem 0.5rem;
   }
 
-  /* One height and corner for the whole row (owner's mock: Save and Open are 0.5rem-round). */
+  /*
+   * One height and corner for the whole row (owner's mock: Save and Open are 0.5rem-round): each
+   * of Regenerate, the Save group and Open is 2.5rem tall, its border included.
+   */
+  .regenerate-btn,
+  .save-group,
+  .open-btn {
+    box-sizing: border-box;
+    height: 2.5rem;
+  }
+
   .regenerate-btn {
-    min-height: 2.5rem;
     padding: 0.25rem 0.5rem;
     background: var(--panel-inset);
     color: var(--text-primary);
@@ -142,8 +151,12 @@
     overflow: hidden;
   }
 
+  /* Save and + fill the group's height, inside its border. */
+  .save-group .gold-btn {
+    height: 100%;
+  }
+
   .gold-btn {
-    min-height: 2.5rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;

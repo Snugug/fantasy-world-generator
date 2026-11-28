@@ -258,6 +258,34 @@
           </div>
         {/if}
 
+        {#if store.saveLinkNotice}
+          <div class="version-notice" role="alert" data-testid="save-link-notice">
+            <span class="material-symbols-outlined notice-icon" aria-hidden="true">link_off</span>
+            <span class="notice-text">{store.saveLinkNotice}</span>
+            <button
+              type="button"
+              class="icon-btn"
+              data-testid="save-link-copy"
+              disabled={!store.canSave}
+              aria-label="Save a new copy"
+              title={store.saveBlockedReason ?? 'Save a new copy'}
+              onclick={() => save('copy')}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">add</span>
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              data-testid="dismiss-save-link-notice"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onclick={() => (store.saveLinkNotice = null)}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
+            </button>
+          </div>
+        {/if}
+
         <!-- The loading overlay shows the error while it is up; one alert at a time. -->
         {#if store.errorMessage && !store.progress?.error}
           <div class="error-banner" role="alert">{store.errorMessage}</div>

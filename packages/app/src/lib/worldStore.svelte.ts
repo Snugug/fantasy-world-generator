@@ -123,15 +123,24 @@ import {
   parseSave,
   saveFileName,
   serializeSave,
+  withSaveIdentity,
   type WorldSave,
 } from './saves/format.js';
 import { BUILD_GENERATOR_FINGERPRINT, generatorFingerprint } from './saves/generator-version.js';
-import { createSaveStore, type SaveEntry, type SaveStore } from './saves/opfs-store.js';
+import {
+  browserHasSaves,
+  createSaveStore,
+  NoSuchSaveError,
+  type SaveEntry,
+  type SaveRef,
+  type SaveStore,
+} from './saves/opfs-store.js';
 import {
   CallOrder,
   deferredSaveStore,
   downloadText,
   hasUnsavedChanges,
+  linkedSave,
   opensWithVersionNotice,
   settingsForLoad,
   versionNoticeAfter,
@@ -150,15 +159,21 @@ const WAIT_TO_SAVE = 'Wait for the world to finish before saving it.';
 export const SAVING = 'Saving…';
 /** Saving needs the world's name (the Atlas title asks for it first). */
 export const NAME_TO_SAVE = 'Name the world to save it.';
+/**
+ * Shown when Save found the world's save gone, or another save in its place (changed in another
+ * tab): nothing was written over, and the world is no longer linked to a save.
+ */
+export const SAVE_LINK_LOST =
+  "This world's save was deleted or replaced in another tab, so it was not saved over. Save it as a new copy to keep it.";
 
 /**
- * The studio's save store: OPFS when the browser has it, told of other tabs' changes over the
- * session channel. Its calls wait for the generator fingerprint, which saves are checked against.
- * A refused OPFS (e.g. a private window) makes it unavailable and calls `onUnavailable`.
+ * The studio's save store: OPFS when the browser has it and Web Locks (without them two tabs
+ * could write one file, so saving is unavailable), told of other tabs' changes over the session
+ * channel. Its calls wait for the generator fingerprint, which saves are checked against. A
+ * refused OPFS (e.g. a private window) makes it unavailable and calls `onUnavailable`.
  */
 function studioSaveStore(onUnavailable: () => void): SaveStore {
-  const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
-  const root = typeof storage?.getDirectory === 'function' ? storage.getDirectory() : null;
+  const root = browserHasSaves() ? navigator.storage.getDirectory() : null;
   const channel =
     typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(SESSION_CHANNEL_NAME)
@@ -295,16 +310,28 @@ export class WorldStudioStore {
   /** The running generator's fingerprint, once known. */
   private runningFingerprint = $state<string | null>(null);
   /** What the current save holds, kept when it is loaded or written (never re-read per change). */
-  private savedWorld = $state.raw<{ recipe: WorldRecipe; fingerprint: string } | null>(null);
+  private savedWorld = $state.raw<{ recipe: WorldRecipe; fingerprint: string; name: string } | null>(null);
   private readonly recipeView = reactiveSlice(worldRecipeSlice);
-  /** The world shown differs from its save, or has none. False before a world exists. */
+  /**
+   * The world shown differs from its save (its name included), or has none. False before a world
+   * exists.
+   */
   unsaved = $derived(
     this.builtSettings !== null &&
       hasUnsavedChanges(
-        { recipe: this.recipeView.current, fingerprint: this.runningFingerprint ?? '' },
+        {
+          recipe: this.recipeView.current,
+          fingerprint: this.runningFingerprint ?? '',
+          name: this.worldName,
+        },
         this.savedWorld,
       ),
   );
+  /**
+   * Shown (with Save as a new copy) when Save found the world's save deleted or replaced in
+   * another tab and wrote nothing; null when none.
+   */
+  saveLinkNotice = $state<string | null>(null);
   /** A save is being written: Save and + wait for it, so one press makes one save. */
   saving = $state(false);
   /** Why the world shown cannot be saved now (shown as the Save button's title), or null. */
@@ -559,20 +586,31 @@ export class WorldStudioStore {
     const current = worldCurrentSaveSlice.value;
     if (!current) return;
     try {
-      const { parsed } = await this.saves.read(current.id);
-      // A save loaded or written meanwhile is already remembered.
-      if (parsed.ok && worldCurrentSaveSlice.value?.id === current.id && !this.savedWorld) {
-        this.rememberSave(parsed.save);
+      const { parsed, uuid } = await this.saves.read(current.id);
+      // A save loaded or written meanwhile is already remembered; refreshSaveEntries gave the
+      // pointer its save's identity, so a different save now at its file is never taken for it.
+      if (
+        parsed.ok &&
+        worldCurrentSaveSlice.value === current &&
+        (current.uuid ?? null) === uuid &&
+        !this.savedWorld
+      ) {
         // A session from before the world had a name of its own: its save's name is the world's.
         worldNameSlice.set(worldNameOnStart(worldNameSlice.value, parsed.save.name));
+        this.rememberSave(parsed.save);
       }
     } catch {
       // A deleted save is dropped by refreshSaveEntries; the world stays unsaved.
     }
   }
 
-  /** Re-lists the saves. A current save that no longer exists stops being the current save. */
-  private async refreshSaveEntries(): Promise<void> {
+  /**
+   * Re-lists the saves. The current save is followed by its identity: one moved to another file
+   * (renamed, here or in another tab) stays the current save, at its new file; one that no longer
+   * exists stops being the current save. `whileSaving`: Save is writing the world under its own
+   * name, which it keeps.
+   */
+  private async refreshSaveEntries(whileSaving = false): Promise<void> {
     const pointer = worldCurrentSaveSlice.value;
     let entries: SaveEntry[];
     try {
@@ -582,12 +620,23 @@ export class WorldStudioStore {
     }
     this.saveEntries = entries;
     const now = worldCurrentSaveSlice.value;
-    const listed = now ? entries.find((e) => e.id === now.id) : undefined;
-    // Only against the pointer listed for: a save made since (or moved to its new name since)
-    // may be missing from this list.
-    if (now && now === pointer && !listed) {
+    // Only against the pointer listed for: a save made or loaded since may be missing from this list.
+    if (!now || now !== pointer) return;
+    const linked = linkedSave(now, entries);
+    if (!linked) {
       worldCurrentSaveSlice.set(null);
       this.savedWorld = null;
+      return;
+    }
+    if (linked.id !== now.id || linked.uuid !== now.uuid) {
+      worldCurrentSaveSlice.set({ id: linked.id, uuid: linked.uuid });
+    }
+    // Renamed elsewhere: a world still under its save's old name takes the new one, as a rename
+    // in the Saves dialog gives it; a name changed here since stays, and counts as unsaved.
+    const saved = this.savedWorld;
+    if (saved && linked.name !== saved.name) {
+      if (!whileSaving && this.worldName === saved.name) this.setWorldName(linked.name);
+      this.savedWorld = { ...saved, name: linked.name };
     }
   }
 
@@ -600,12 +649,18 @@ export class WorldStudioStore {
     worldNameSlice.set({ name: trimmed === '' ? null : trimmed });
   }
 
-  /** Renames a save, which moves to its new name's file; the world it is the save of takes the name. */
-  async renameSave(id: string, name: string): Promise<void> {
-    const moved = await this.saves.rename(id, name);
-    if (worldCurrentSaveSlice.value?.id === id) {
-      worldCurrentSaveSlice.set({ id: moved });
+  /**
+   * Renames the save `ref`, which moves to its new name's file; the world it is the save of takes
+   * the name. A save deleted or replaced since `ref` was listed is refused, never renamed.
+   */
+  async renameSave(ref: SaveRef, name: string): Promise<void> {
+    const moved = await this.saves.rename(ref, name);
+    const link = worldCurrentSaveSlice.value;
+    // The re-list this rename triggers may already have followed the save to its new file.
+    if (link && (link.uuid ? link.uuid === moved.uuid : link.id === ref.id)) {
+      worldCurrentSaveSlice.set(moved);
       this.setWorldName(name);
+      if (this.savedWorld) this.savedWorld = { ...this.savedWorld, name };
     }
   }
 
@@ -614,6 +669,7 @@ export class WorldStudioStore {
     this.savedWorld = {
       recipe: structuredClone(save.recipe),
       fingerprint: save.generator.fingerprint,
+      name: save.name,
     };
   }
 
@@ -664,16 +720,51 @@ export class WorldStudioStore {
   /**
    * Saves the world shown under its name: over its save when it has one (which moves to the
    * name's file if the world was renamed since), else as a new save that becomes its save.
+   *
+   * Only the world's own save is written over. Moved to another file since (renamed in another
+   * tab), it is followed there. Deleted, or replaced by another save at its file, nothing is
+   * written: the world is no longer linked to a save, and `saveLinkNotice` says so and offers
+   * Save as a new copy.
    */
   async saveWorld(): Promise<void> {
     await this.writeSave(async (name) => {
       const current = worldCurrentSaveSlice.value;
       if (!current) return this.createSave(name);
       const save = this.currentWorldSave(name, await generatorFingerprint());
-      const id = await this.saves.overwrite(current.id, serializeSave(save));
-      if (worldCurrentSaveSlice.value?.id !== current.id) return;
-      if (id !== current.id) worldCurrentSaveSlice.set({ id });
-      this.rememberSave(save);
+      const text = serializeSave(save);
+      const overwrite = async (link: NonNullable<typeof current>): Promise<void> => {
+        const ref = await this.saves.overwrite({ id: link.id, uuid: link.uuid ?? null }, text);
+        const now = worldCurrentSaveSlice.value;
+        // A load or new world since: that is the world shown now, and keeps its own link.
+        if (!now || (now.uuid ? now.uuid !== ref.uuid : now.id !== link.id)) return;
+        worldCurrentSaveSlice.set(ref);
+        this.rememberSave(save);
+      };
+      try {
+        await overwrite(current);
+      } catch (e) {
+        if (!(e instanceof NoSuchSaveError) || worldCurrentSaveSlice.value !== current) throw e;
+        // Not at its file: re-listing follows it if it moved, and unlinks it if it is gone.
+        await this.refreshSaveEntries(true);
+        const after = worldCurrentSaveSlice.value;
+        const followed =
+          after !== null &&
+          after !== current &&
+          typeof after.uuid === 'string' &&
+          (current.uuid === undefined || after.uuid === current.uuid);
+        if (followed) {
+          try {
+            return await overwrite(after);
+          } catch (again) {
+            if (!(again instanceof NoSuchSaveError) || worldCurrentSaveSlice.value !== after) throw again;
+          }
+        } else if (after !== null && after !== current) {
+          return; // superseded by a load
+        }
+        worldCurrentSaveSlice.set(null);
+        this.savedWorld = null;
+        this.saveLinkNotice = SAVE_LINK_LOST;
+      }
     });
   }
 
@@ -688,10 +779,11 @@ export class WorldStudioStore {
   private async createSave(name: string): Promise<void> {
     const token = this.saveOrder.begin();
     const save = this.currentWorldSave(name, await generatorFingerprint());
-    const id = await this.saves.create(serializeSave(save));
+    const ref = await this.saves.create(serializeSave(save));
     if (!this.saveOrder.isLatest(token)) return;
-    worldCurrentSaveSlice.set({ id });
+    worldCurrentSaveSlice.set(ref);
     this.rememberSave(save);
+    this.saveLinkNotice = null;
   }
 
   /**
@@ -703,10 +795,12 @@ export class WorldStudioStore {
   async loadSave(id: string): Promise<void> {
     const token = this.saveOrder.begin();
     let opened: { save: WorldSave; differentGenerator: boolean; versionNotice: boolean };
+    let uuid: string | null;
     try {
-      const { parsed } = await this.saves.read(id);
-      if (!parsed.ok) throw new Error(parsed.message);
-      opened = parsed;
+      const read = await this.saves.read(id);
+      if (!read.parsed.ok) throw new Error(read.parsed.message);
+      opened = read.parsed;
+      uuid = read.uuid;
     } catch (e) {
       if (!this.saveOrder.isLatest(token)) return;
       this.errorMessage = e instanceof Error ? e.message : String(e);
@@ -721,17 +815,18 @@ export class WorldStudioStore {
       this.heldRequest = nextHeld(this.heldRequest, { kind: 'load', id });
       return;
     }
-    this.openSave(id, opened.save, opensWithVersionNotice(opened));
+    this.openSave({ id, uuid }, opened.save, opensWithVersionNotice(opened));
   }
 
-  private openSave(id: string, save: WorldSave, withVersionNotice: boolean): void {
+  private openSave(ref: SaveRef, save: WorldSave, withVersionNotice: boolean): void {
     const settings = settingsForLoad(save.recipe);
     // Every setting world.settings holds, so the Atlas shows what was built and nothing waits.
     this.applySettings(settings);
     worldRecipeSlice.set(structuredClone(save.recipe));
-    worldCurrentSaveSlice.set({ id });
-    this.rememberSave(save);
+    worldCurrentSaveSlice.set(ref);
     this.setWorldName(save.name);
+    this.rememberSave(save);
+    this.saveLinkNotice = null;
     const style = save.view?.style;
     if (style) {
       viewStyleSlice.set(structuredClone(style));
@@ -748,13 +843,13 @@ export class WorldStudioStore {
     this.restoreWorld();
   }
 
-  /** Stores an uploaded save file as-is under a new id, then opens it. */
+  /** Stores an uploaded save file as a new save (an identity of its own), then opens it. */
   async importSaveFile(file: File): Promise<{ ok: true } | { ok: false; message: string }> {
     try {
       const text = await file.text();
       const parsed = parseSave(text, await generatorFingerprint());
       if (!parsed.ok) return { ok: false, message: parsed.message };
-      const id = await this.saves.create(text);
+      const { id } = await this.saves.create(text);
       await this.loadSave(id);
       return { ok: true };
     } catch (e) {
@@ -762,10 +857,13 @@ export class WorldStudioStore {
     }
   }
 
-  /** Downloads a stored save's file byte for byte. */
+  /**
+   * Downloads a stored save's file as stored, less its identity, which belongs to this browser's
+   * copy: uploaded again it becomes a save of its own.
+   */
   async downloadSave(id: string): Promise<void> {
     const { text, parsed } = await this.saves.read(id);
-    downloadText(text, saveFileName(parsed.ok ? parsed.save.name : ''));
+    downloadText(parsed.ok ? withSaveIdentity(text, null) : text, saveFileName(parsed.ok ? parsed.save.name : ''));
   }
 
   /** Downloads the world shown as a save file named `name`, built in memory (no OPFS needed). */
@@ -806,6 +904,7 @@ export class WorldStudioStore {
     worldNameSlice.set({ name: null });
     worldCurrentSaveSlice.set(null);
     this.savedWorld = null;
+    this.saveLinkNotice = null;
     this.regenerate();
   }
 

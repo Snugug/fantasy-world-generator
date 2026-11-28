@@ -1,5 +1,6 @@
 <script lang="ts">
   import { saveFileName } from '../saves/format.js';
+  import type { SaveRef } from '../saves/opfs-store.js';
   import {
     SAVES_UNAVAILABLE,
     VERSION_NOTICE,
@@ -15,7 +16,8 @@
   let confirming = $state<
     { kind: 'load'; id: string } | { kind: 'delete'; id: string } | { kind: 'upload'; file: File } | null
   >(null);
-  let renaming = $state<{ id: string; name: string } | null>(null);
+  /** The save being renamed, as listed (its identity too, so a save replaced since is refused). */
+  let renaming = $state<{ id: string; uuid: string | null; name: string } | null>(null);
   let failure = $state<string | null>(null);
   let working = $state(false);
 
@@ -87,16 +89,16 @@
     else failure = result.message;
   }
 
-  function startRename(id: string, name: string): void {
+  function startRename(entry: SaveRef & { name: string }): void {
     confirming = null;
-    renaming = { id, name };
+    renaming = { id: entry.id, uuid: entry.uuid, name: entry.name };
   }
 
   function commitRename(): void {
     const r = renaming;
     renaming = null;
     if (!r || r.name.trim() === '') return;
-    void attempt(() => store.renameSave(r.id, r.name.trim()));
+    void attempt(() => store.renameSave({ id: r.id, uuid: r.uuid }, r.name.trim()));
   }
 
   function onRenameKeydown(e: KeyboardEvent): void {
@@ -111,9 +113,10 @@
     }
   }
 
-  function remove(id: string): void {
+  /** Deletes the save as listed: one replaced at its file since is refused, never deleted. */
+  function remove(ref: SaveRef): void {
     confirming = null;
-    void attempt(() => store.saves.remove(id));
+    void attempt(() => store.saves.remove({ id: ref.id, uuid: ref.uuid }));
   }
 
   function onDialogClose(): void {
@@ -270,7 +273,7 @@
                   data-testid="confirm-delete"
                   aria-label="Delete {entry.name}"
                   title="Delete {entry.name}"
-                  onclick={() => remove(entry.id)}
+                  onclick={() => remove(entry)}
                 >
                   <span class="material-symbols-outlined" aria-hidden="true">delete</span>
                 </button>
@@ -305,7 +308,7 @@
                 data-testid="rename-save"
                 aria-label="Rename {entry.name}"
                 title="Rename {entry.name}"
-                onclick={() => startRename(entry.id, entry.name)}
+                onclick={() => startRename(entry)}
               >
                 <span class="material-symbols-outlined" aria-hidden="true">edit</span>
               </button>
