@@ -171,10 +171,36 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
   };
 }
 
-export function saveFileName(name: string): string {
+/** The longest slug a save's file is named with. */
+const MAX_SLUG = 64;
+
+/**
+ * A world's name as a file name: lowercase ASCII letters and digits joined by single hyphens
+ * (accents dropped, so "Élan Vital" is `elan-vital`); `world` when nothing is left.
+ */
+export function worldSlug(name: string): string {
   const slug = name
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, MAX_SLUG)
     .replace(/^-+|-+$/g, '');
-  return `${slug || 'world'}.fantasymap.json`;
+  return slug || 'world';
+}
+
+/** The file a world named `name` downloads as. */
+export function saveFileName(name: string): string {
+  return `${worldSlug(name)}.fantasymap.json`;
+}
+
+/**
+ * The id (file name stem) for a save whose slug is `slug`: the slug, or the first of `slug-2`,
+ * `slug-3`, … not `taken` by another save. A save already at that place (`own`) keeps it.
+ */
+export function freeSaveId(slug: string, taken: ReadonlySet<string>, own?: string): string {
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? slug : `${slug}-${n}`;
+    if (id === own || !taken.has(id)) return id;
+  }
 }

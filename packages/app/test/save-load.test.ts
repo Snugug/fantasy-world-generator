@@ -14,6 +14,7 @@ import {
   opensWithVersionNotice,
   settingsForLoad,
   versionNoticeAfter,
+  worldNameOnStart,
 } from '../src/lib/saves/studio-saves.js';
 import type { SaveStore } from '../src/lib/saves/opfs-store.js';
 import { buildSave, parseSave, serializeSave } from '../src/lib/saves/format.js';
@@ -192,5 +193,16 @@ describe('deferred save store', () => {
     await Promise.resolve();
     expect(store.available).toBe(false);
     expect(told).toBe(1);
+  });
+});
+
+// A session from before worlds had names takes its save's name once; a name cleared since stays cleared.
+describe('the world name on start', () => {
+  it("a session that never stored a name takes its save's name", () => {
+    expect(worldNameOnStart(null, 'Élan Vital')).toEqual({ name: 'Élan Vital' });
+  });
+  it('a stored name, or a name cleared on purpose, is kept', () => {
+    expect(worldNameOnStart({ name: 'Mine' }, 'Saved')).toEqual({ name: 'Mine' });
+    expect(worldNameOnStart({ name: null }, 'Saved')).toEqual({ name: null });
   });
 });

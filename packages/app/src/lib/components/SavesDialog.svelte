@@ -9,10 +9,8 @@
   let { store }: { store: WorldStudioStore } = $props();
 
   let dialogEl: HTMLDialogElement | undefined = $state();
-  let nameInputEl: HTMLInputElement | undefined = $state();
   let uploadEl: HTMLInputElement | undefined = $state();
 
-  let nameDraft = $state('');
   /** A load, upload or delete waiting for the user's yes, shown inline where it was asked. */
   let confirming = $state<
     { kind: 'load'; id: string } | { kind: 'delete'; id: string } | { kind: 'upload'; file: File } | null
@@ -25,9 +23,6 @@
   const loadBlocker = $derived(
     unavailable ?? (store.worldBusy ? 'Wait for the world to finish before loading another.' : null),
   );
-  const saveAsBlocker = $derived(
-    store.saveBlockedReason ?? (nameDraft.trim() === '' ? 'Name the world to save it' : null),
-  );
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   /** A save date as shown; one that is not a date (format.ts rejects those) is shown as stored. */
@@ -35,22 +30,13 @@
     const t = Date.parse(savedAt);
     return Number.isNaN(t) ? savedAt : dateFormat.format(t);
   }
-  const saveOverLabel = $derived(
-    store.currentSaveName === null ? 'Save over the current save' : `Save over “${store.currentSaveName}”`,
-  );
-
-  /** Opens the dialog; `askName` focuses the name field (Save with no current save). */
-  export function open(askName = false): void {
+  /** Opens the dialog: the saved worlds, to open, upload, download, rename or delete. */
+  export function open(): void {
     if (!dialogEl) return;
-    nameDraft = store.currentSaveName ?? `World ${store.worldSeed}`;
     confirming = null;
     renaming = null;
     failure = null;
     if (!dialogEl.open) dialogEl.showModal();
-    if (askName) {
-      nameInputEl?.focus();
-      nameInputEl?.select();
-    }
   }
 
   function close(): void {
@@ -69,12 +55,6 @@
     } finally {
       working = false;
     }
-  }
-
-  function saveAs(e: SubmitEvent): void {
-    e.preventDefault();
-    if (saveAsBlocker) return;
-    void attempt(() => store.saveWorldAs(nameDraft.trim()));
   }
 
   function askLoad(id: string): void {
@@ -163,45 +143,7 @@
     </button>
   </header>
 
-  <form class="save-bar" onsubmit={saveAs}>
-    <input
-      bind:this={nameInputEl}
-      bind:value={nameDraft}
-      id="save-as-name"
-      name="saveName"
-      class="name-input"
-      data-testid="save-as-name"
-      aria-label="World name"
-      placeholder="World name"
-      autocomplete="off"
-      spellcheck="false"
-      maxlength="120"
-      disabled={unavailable !== null}
-    />
-    <button
-      type="submit"
-      class="icon-btn"
-      data-testid="save-as"
-      disabled={saveAsBlocker !== null || working}
-      aria-label="Save as a new world"
-      title={saveAsBlocker ?? 'Save as a new world'}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">save_as</span>
-    </button>
-    {#if store.currentSaveId !== null}
-      <button
-        type="button"
-        class="icon-btn"
-        data-testid="save-current"
-        disabled={!store.canSave || working}
-        aria-label={saveOverLabel}
-        title={store.saveBlockedReason ?? saveOverLabel}
-        onclick={() => attempt(() => store.saveWorld())}
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">save</span>
-      </button>
-    {/if}
-    <span class="bar-rule" aria-hidden="true"></span>
+  <div class="save-bar">
     <button
       type="button"
       class="icon-btn"
@@ -232,11 +174,11 @@
       aria-label="Download this world"
       title={store.canDownload ? 'Download this world' : store.saveBlockedReason}
       onclick={() =>
-        store.downloadCurrentWorld(store.currentSaveName ?? `World ${store.worldSeed}`)}
+        store.downloadCurrentWorld(store.worldName ?? `World ${store.worldSeed}`)}
     >
       <span class="material-symbols-outlined" aria-hidden="true">download</span>
     </button>
-  </form>
+  </div>
 
   {#if confirming?.kind === 'upload'}
     <div class="confirm-bar" role="group" aria-label="Confirm upload">
@@ -439,12 +381,6 @@
     align-items: center;
     gap: 0.25rem;
     margin: 0;
-  }
-
-  .bar-rule {
-    align-self: stretch;
-    margin: 0.25rem;
-    border-left: 1px solid var(--border-subtle);
   }
 
   .name-input {

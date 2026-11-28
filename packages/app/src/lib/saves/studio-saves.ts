@@ -6,6 +6,7 @@
 import { builtSettingsOf, recipeCacheKey } from '../persistence/recipe';
 import type { WorldRecipe } from '../persistence/slices/world-recipe';
 import type { WorldSettings } from '../persistence/slices/world-settings';
+import { WORLD_NAME_MAX, type WorldName } from '../persistence/slices/world-name';
 import type { SaveStore } from './opfs-store';
 
 /**
@@ -100,6 +101,16 @@ export function opensWithVersionNotice(parsed: { differentGenerator: boolean; ve
  */
 export function versionNoticeAfter(notice: string | null, requestType: string): string | null {
   return requestType === 'generate' ? null : notice;
+}
+
+/**
+ * The world's name once its save is read on start: a session that never stored a name (from
+ * before worlds had names) takes its save's name, once; a stored name, even a cleared one, stays.
+ */
+export function worldNameOnStart(stored: WorldName, saveName: string): WorldName {
+  if (stored !== null) return stored;
+  const name = saveName.trim().slice(0, WORLD_NAME_MAX).trim();
+  return { name: name === '' ? null : name };
 }
 
 /** Hands `text` to the browser as a file download named `fileName`, byte for byte. */

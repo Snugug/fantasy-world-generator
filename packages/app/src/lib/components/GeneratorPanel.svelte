@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { createCornerPanelTransition } from '../panelTransition.js';
   import type { AtlasTab } from '../persistence/slices/ui-panels.js';
+  import { WORLD_NAME_MAX } from '../persistence/slices/world-name.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import AtlasFooter from './atlas/AtlasFooter.svelte';
   import AtlasGeographyTab from './atlas/AtlasGeographyTab.svelte';
@@ -26,6 +27,73 @@
   let titleEl: HTMLElement | undefined = $state();
   let bodyEl: HTMLElement | undefined = $state();
   let savesDialog: SavesDialog | undefined = $state();
+  let nameInputEl: HTMLInputElement | undefined = $state();
+  let nameBtnEl: HTMLButtonElement | undefined = $state();
+
+  /**
+   * The title is being edited (it is the world's name); `then` is the save that waits for the
+   * name: Save or + pressed while the world had none.
+   */
+  let naming = $state<{ draft: string; then: 'save' | 'copy' | null } | null>(null);
+
+  $effect(() => {
+    if (!nameInputEl) return;
+    nameInputEl.focus();
+    nameInputEl.select();
+  });
+
+  function startNaming(then: 'save' | 'copy' | null = null): void {
+    naming = { draft: store.worldName ?? '', then };
+  }
+
+  /** Ends editing the title; focus goes back to it unless it moved on to another control. */
+  async function endNaming(refocus: boolean): Promise<void> {
+    naming = null;
+    if (!refocus) return;
+    await tick();
+    nameBtnEl?.focus();
+  }
+
+  function commitName(refocus: boolean): void {
+    const n = naming;
+    if (!n) return;
+    store.setWorldName(n.draft);
+    // The save starts before anything else runs, so the Save click that blurred the field finds
+    // it under way (`store.saving`) and does not start a second one.
+    if (n.then && store.worldName !== null) runSave(n.then);
+    void endNaming(refocus);
+  }
+
+  function onNameKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitName(true);
+    } else if (e.key === 'Escape') {
+      // Cancels the edit, and the save that waited for it.
+      e.preventDefault();
+      e.stopPropagation();
+      void endNaming(true);
+    }
+  }
+
+  function onNameBlur(e: FocusEvent): void {
+    // Focus leaving for nowhere (not another control) comes back to the title.
+    commitName(e.relatedTarget === null);
+  }
+
+  function runSave(kind: 'save' | 'copy'): void {
+    (kind === 'save' ? store.saveWorld() : store.saveWorldCopy()).catch((e: unknown) => {
+      store.errorMessage = e instanceof Error ? e.message : String(e);
+    });
+  }
+
+  /** Saving needs the world's name: with none, the title asks for it, and the save follows. */
+  function save(kind: 'save' | 'copy'): void {
+    // One press, one save: ignored while a save is being written or waits for the name.
+    if (store.saving || naming?.then) return;
+    if (store.worldName === null) startNaming(kind);
+    else runSave(kind);
+  }
 
   const panelTx = createCornerPanelTransition('top-left');
 
@@ -105,7 +173,35 @@
         {/if}
       </button>
       {#if showContent}
-        <h2 bind:this={titleEl} id="generator-heading" class="panel-title">Atlas</h2>
+        <!-- The title is the world's name ("Atlas" until it has one), edited in place. -->
+        <h2 bind:this={titleEl} id="generator-heading" class="panel-title">
+          {#if naming}
+            <input
+              bind:this={nameInputEl}
+              bind:value={naming.draft}
+              id="world-name-input"
+              name="worldName"
+              class="title-input"
+              data-testid="world-name-input"
+              aria-label="World name"
+              placeholder="Name this world"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength={WORLD_NAME_MAX}
+              onkeydown={onNameKeydown}
+              onblur={onNameBlur}
+            />
+          {:else}
+            <button
+              bind:this={nameBtnEl}
+              type="button"
+              class="title-btn"
+              data-testid="world-name"
+              title={store.worldName === null ? 'Name this world' : 'Rename this world'}
+              onclick={() => startNaming()}
+            >{store.worldName ?? 'Atlas'}</button>
+          {/if}
+        </h2>
       {/if}
     </div>
 
@@ -167,7 +263,7 @@
           <div class="error-banner" role="alert">{store.errorMessage}</div>
         {/if}
 
-        <AtlasFooter {store} onOpenSaves={(askName) => savesDialog?.open(askName)} />
+        <AtlasFooter {store} onSave={save} onOpenSaves={() => savesDialog?.open()} />
       </div>
     {/if}
   </div>
@@ -278,6 +374,53 @@
     color: var(--text-primary);
     padding-right: 0.75rem;
     user-select: none;
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* The world's name: reads as the title, edits in place. */
+  .title-btn,
+  .title-input {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0.25rem;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+  }
+
+  .title-btn {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: text;
+  }
+
+  .title-btn:hover {
+    border-color: var(--border-subtle);
+  }
+
+  .title-btn:focus-visible {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: 2px;
+  }
+
+  .title-input {
+    background: var(--panel-inset);
+    border-color: var(--accent-brass);
+    user-select: text;
+  }
+
+  .title-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .title-input:focus-visible {
+    outline: none;
   }
 
   .atlas-body {
