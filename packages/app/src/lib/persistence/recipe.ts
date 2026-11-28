@@ -1,9 +1,9 @@
 import { computeWorldBounds, resolveAspectId } from '@fantasy-maps/core';
 import type { WorkerGenerationMode, WorkerRequest } from '../../worker/protocol';
 import {
-  isWorldRecipe,
-  MAX_RECIPE_EDITS,
-  type RecipeEdit,
+  isV7WorldRecipe,
+  settingsAfterV7Edits,
+  type V7WorldRecipe,
   type WorldRecipe,
 } from './slices/world-recipe';
 import { worldFingerprint, type WorldSettings } from './slices/world-settings';
@@ -14,13 +14,15 @@ export type PipelineRequestBody = DistributiveOmit<
   Extract<WorkerRequest, { type: WorkerGenerationMode }>,
   'requestId'
 >;
-type GenerateRequest = Extract<PipelineRequestBody, { type: 'generate' }>;
 
-/** The full generate request for `s`. */
-export function generateRequestFor(s: WorldSettings): GenerateRequest {
+/**
+ * The pipeline request that builds the world of `s`, shown in progress as `type`. Every type
+ * carries the same body: the whole settings, never a change relative to the world shown.
+ */
+export function requestFor(type: WorkerGenerationMode, s: WorldSettings): PipelineRequestBody {
   const aspectPreset = resolveAspectId(s.formatId, s.orientation);
   return {
-    type: 'generate',
+    type,
     worldSeed: s.seed,
     params: {
       template: s.template,
@@ -44,86 +46,66 @@ export function generateRequestFor(s: WorldSettings): GenerateRequest {
   };
 }
 
-function toEdit(req: Exclude<PipelineRequestBody, { type: 'generate' }>): RecipeEdit {
-  switch (req.type) {
-    case 'recomputeClimate':
-      return {
-        type: 'recomputeClimate',
-        climateBand: req.climateBand,
-        temperatureOffsetC: req.temperatureOffsetC,
-      };
-    case 'rescale':
-      return { type: 'rescale', mapWidthKm: req.mapWidthKm };
-    case 'rotate':
-      return { type: 'rotate', quarterTurnsCw: req.quarterTurnsCw ?? 1 };
-  }
+/** The full generate request for `s`. */
+export function generateRequestFor(s: WorldSettings): PipelineRequestBody {
+  return requestFor('generate', s);
 }
 
 /**
- * The recipe after `req` is posted. A generate starts a new recipe from `settings`
- * (the settings it was built from). Edits are appended unmerged: the generator's
- * in-place edits are not bit-exact when combined (e.g. rotate 1 + rotate 1 differs
- * from rotate 2), so merging would restore a different world. Past
- * MAX_RECIPE_EDITS, or with no known base, there is no recipe.
+ * The recipe after a request is posted: the settings it builds (`settings`), whatever the request.
+ * Identical settings make the identical world, so how they were reached is not recorded.
  */
 export function recordPipelineRequest(
-  recipe: WorldRecipe | null,
-  req: PipelineRequestBody,
+  _recipe: WorldRecipe | null,
+  _req: PipelineRequestBody,
   settings: WorldSettings,
-): WorldRecipe | null {
-  if (req.type === 'generate') return { base: structuredClone(settings), edits: [] };
-  if (!recipe || recipe.edits.length >= MAX_RECIPE_EDITS) return null;
-  return { base: recipe.base, edits: [...recipe.edits, toEdit(req)] };
+): WorldRecipe {
+  return { base: structuredClone(settings), edits: [] };
 }
 
 /**
- * What retrying the failed request `last` posts. A failed edit is reposted as is and
- * not recorded again: it joined the recipe when it was first posted. Null means retry
- * with a full generate (nothing to retry, a failed generate, or a rotate, which is
- * relative and so is retried as a generate with the target settings).
+ * What retrying the failed request `last` posts: the same request, not recorded again (it joined
+ * the recipe when it was first posted). Null when nothing was posted: retry generates.
  */
 export function retryRequest(
   last: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null,
 ): { req: PipelineRequestBody; record: false } | null {
-  if (!last || last.type === 'generate' || last.type === 'rotate') return null;
-  const { requestId: _ignored, ...req } = last;
+  if (!last) return null;
+  // The key it is kept under is decided again when it is posted (`keptWorldKey`).
+  const { requestId: _ignored, cacheKey: _key, ...req } = last;
   return { req, record: false };
 }
 
 /**
+ * The key the world `req` makes is kept under, or undefined when it is not kept. Only a shown
+ * generate is kept: until the worker builds every world by the fixed route, a `rescale` or
+ * `recomputeClimate` edits the world shown in place, which need not be the world a generate of
+ * the same settings makes, so it must not be kept (or have its tiles cached) under their key.
+ */
+export function keptWorldKey(req: PipelineRequestBody, recipe: WorldRecipe | null): string | undefined {
+  return recipe && req.type === 'generate' && !req.deferBuild ? recipeCacheKey(recipe) : undefined;
+}
+
+/**
  * The key the finished world of `recipe` is kept under (with the generator's fingerprint, added by
- * the worker): the same base and the same edits in the same order, and nothing else, give the same key.
+ * the worker): the same settings, and nothing else, give the same key.
  */
 export function recipeCacheKey(recipe: WorldRecipe): string {
   return JSON.stringify([recipe.base, recipe.edits]);
 }
 
-/** The settings the world has after applying `edits` to `base`. */
-function settingsAfter(base: WorldSettings, edits: readonly RecipeEdit[]): WorldSettings {
-  const s = { ...base };
-  for (const e of edits) {
-    if (e.type === 'recomputeClimate') {
-      s.climateBand = e.climateBand;
-      s.temperatureOffsetC = e.temperatureOffsetC;
-    } else if (e.type === 'rescale') {
-      s.mapWidthKm = e.mapWidthKm;
-    } else {
-      s.rotationQuarterTurns = ((s.rotationQuarterTurns + e.quarterTurnsCw) % 4) as 0 | 1 | 2 | 3;
-      s.orientation = s.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
-    }
-  }
-  return s;
-}
-
-/** The settings the saved world was built with (its base after its edits), or null without a usable recipe. */
-export function builtSettingsOf(recipe: WorldRecipe | null): WorldSettings | null {
-  return isWorldRecipe(recipe) ? settingsAfter(recipe.base, recipe.edits) : null;
+/**
+ * The settings the recipe's world is built with, or null without a usable recipe. A v7 recipe
+ * (in-place edits after its generate) gives its base after its edits, in order.
+ */
+export function builtSettingsOf(recipe: WorldRecipe | V7WorldRecipe | null): WorldSettings | null {
+  return isV7WorldRecipe(recipe) ? settingsAfterV7Edits(recipe) : null;
 }
 
 /**
- * The one request that takes the world built with `built` to `wanted`, or null when they make the
- * same world. Where only the width, only the climate or only the rotation changed it is that
- * in-place edit; anything else is a full generate from `wanted`.
+ * The request that takes the world built with `built` to `wanted`, or null when they make the
+ * same world. It always builds `wanted`; it is labelled as the width or climate change where only
+ * that changed, else as a full generate (a rotation is a generation input, owner 2026-11-27).
  */
 export function pendingRequestFor(built: WorldSettings, wanted: WorldSettings): PipelineRequestBody | null {
   if (worldFingerprint(built) === worldFingerprint(wanted)) return null;
@@ -131,13 +113,7 @@ export function pendingRequestFor(built: WorldSettings, wanted: WorldSettings): 
     (k) => JSON.stringify(built[k]) !== JSON.stringify(wanted[k]),
   );
   const only = (...keys: (keyof WorldSettings)[]) => changed.every((k) => keys.includes(k));
-  if (only('mapWidthKm')) return { type: 'rescale', mapWidthKm: wanted.mapWidthKm };
-  if (only('climateBand', 'temperatureOffsetC')) {
-    return { type: 'recomputeClimate', climateBand: wanted.climateBand, temperatureOffsetC: wanted.temperatureOffsetC };
-  }
-  if (only('rotationQuarterTurns', 'orientation')) {
-    const turns = (wanted.rotationQuarterTurns - built.rotationQuarterTurns + 4) % 4;
-    if (turns !== 0) return { type: 'rotate', quarterTurnsCw: turns as 1 | 2 | 3 };
-  }
-  return generateRequestFor(wanted);
+  if (only('mapWidthKm')) return requestFor('rescale', wanted);
+  if (only('climateBand', 'temperatureOffsetC')) return requestFor('recomputeClimate', wanted);
+  return requestFor('generate', wanted);
 }

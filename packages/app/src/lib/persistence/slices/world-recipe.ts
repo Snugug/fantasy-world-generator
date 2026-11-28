@@ -7,25 +7,33 @@ import {
 import { defineSlice, type SliceDefinition } from '../registry';
 import { isWorldSettings, type WorldSettings } from './world-settings';
 
-/** An in-place edit, with the same payload as its worker request. */
-export type RecipeEdit =
+/** An in-place edit a v7 recipe recorded, with the payload of its old worker request. Read only to migrate. */
+export type V7RecipeEdit =
   | { type: 'recomputeClimate'; climateBand: ClimateBandId; temperatureOffsetC: number }
   | { type: 'rescale'; mapWidthKm: number }
   | { type: 'rotate'; quarterTurnsCw: 1 | 2 | 3 };
 
-/** How the on-screen world was made: one full generate, then in-place edits in order. */
-export interface WorldRecipe {
-  /** Settings of the last full generate. */
+/** A v7 recipe: one full generate, then in-place edits in order. */
+export interface V7WorldRecipe {
   base: WorldSettings;
-  edits: RecipeEdit[];
+  edits: V7RecipeEdit[];
 }
 
-/** Longer edit histories are dropped; restore then regenerates from world.settings. */
-export const MAX_RECIPE_EDITS = 64;
+/**
+ * How the on-screen world is made. Identical settings make the identical world, so the recipe is
+ * the settings the world was built with; `edits` is reserved for user overrides and always empty.
+ */
+export interface WorldRecipe {
+  base: WorldSettings;
+  edits: [];
+}
+
+/** A v7 recipe with more edits than this was never recorded, so it is not read. */
+export const MAX_V7_RECIPE_EDITS = 64;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-export function isRecipeEdit(v: unknown): v is RecipeEdit {
+export function isV7RecipeEdit(v: unknown): v is V7RecipeEdit {
   if (!isObject(v)) return false;
   switch (v.type) {
     case 'recomputeClimate':
@@ -50,14 +58,35 @@ export function isRecipeEdit(v: unknown): v is RecipeEdit {
   }
 }
 
-export function isWorldRecipe(v: unknown): v is WorldRecipe {
+export function isV7WorldRecipe(v: unknown): v is V7WorldRecipe {
   return (
     isObject(v) &&
     isWorldSettings(v.base) &&
     Array.isArray(v.edits) &&
-    v.edits.length <= MAX_RECIPE_EDITS &&
-    v.edits.every(isRecipeEdit)
+    v.edits.length <= MAX_V7_RECIPE_EDITS &&
+    v.edits.every(isV7RecipeEdit)
   );
+}
+
+export function isWorldRecipe(v: unknown): v is WorldRecipe {
+  return isObject(v) && isWorldSettings(v.base) && Array.isArray(v.edits) && v.edits.length === 0;
+}
+
+/** The settings a v7 recipe's world was built with: its base after its edits, in order. */
+export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
+  const s = { ...recipe.base };
+  for (const e of recipe.edits) {
+    if (e.type === 'recomputeClimate') {
+      s.climateBand = e.climateBand;
+      s.temperatureOffsetC = e.temperatureOffsetC;
+    } else if (e.type === 'rescale') {
+      s.mapWidthKm = e.mapWidthKm;
+    } else {
+      s.rotationQuarterTurns = ((s.rotationQuarterTurns + e.quarterTurnsCw) % 4) as 0 | 1 | 2 | 3;
+      s.orientation = s.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+    }
+  }
+  return s;
 }
 
 /**
@@ -71,12 +100,17 @@ export function isWorldRecipe(v: unknown): v is WorldRecipe {
  * rail), so no older recipe can replay to the world it recorded: none migrates, all hydrate to `null`.
  * v6: Wave 2B religions, multi-faith settlement shares, faith-tagged institutions and pilgrimage.
  * v7: Group 1A first-class languages, sociolinguistic roles, official/co-official faiths, and spoken language shares.
+ * v8: settings-only (identical settings make the identical world, owner 2026-11-27). A v7 recipe's
+ * edits are folded into its settings; the world those settings make is the one shown.
+ * From v8, a stored recipe that cannot be used (invalid, or older than v7) is not dropped: it fails
+ * hydrate (`unusableStoredFailsHydrate`), so the boot prompt says the session could not be opened.
  */
-export function migrateWorldRecipe(_stored: unknown, _fromVersion: number): WorldRecipe | null | undefined {
-  return undefined;
+export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | undefined {
+  if (fromVersion !== 7 || !isV7WorldRecipe(stored)) return undefined;
+  return { base: settingsAfterV7Edits(stored), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 7;
+export const WORLD_RECIPE_VERSION = 8;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
@@ -84,6 +118,8 @@ export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   defaults: () => null,
   migrate: migrateWorldRecipe,
   validate: (v): v is WorldRecipe | null => v === null || isWorldRecipe(v),
+  // A stored recipe that cannot be used must not quietly become a fresh world (owner 2026-11-27).
+  unusableStoredFailsHydrate: true,
 };
 
 export const worldRecipeSlice = defineSlice(worldRecipeSliceDef);

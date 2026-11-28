@@ -1,5 +1,4 @@
 import type {
-  ClimateBandId,
   Culture,
   GeoBounds,
   InstitutionKind,
@@ -26,7 +25,14 @@ export type LoadStage =
   | 'spatial-index'
   | 'first-tiles';
 
-export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate' | 'rotate';
+/**
+ * What a pipeline request is shown as in progress. Every pipeline request carries the whole target
+ * settings, so the label never changes which world is built.
+ */
+export type WorkerGenerationMode = 'generate' | 'rescale' | 'recomputeClimate';
+
+/** The settings a pipeline request builds its world from (with its `worldSeed`). */
+export type GenerateParams = Partial<WorldGenerationParams>;
 
 /**
  * Set on restore-replay steps whose world is not shown: the worker applies the step
@@ -42,20 +48,13 @@ interface DeferBuild {
 }
 
 export type WorkerRequest =
+  /** Build the world of `worldSeed` and `params`; `type` only labels progress. */
   | ({
-      type: 'generate';
+      type: WorkerGenerationMode;
       requestId: number;
       worldSeed: number;
-      params: Partial<WorldGenerationParams>;
+      params: GenerateParams;
     } & DeferBuild)
-  | ({ type: 'rescale'; requestId: number; mapWidthKm: number } & DeferBuild)
-  | ({
-      type: 'recomputeClimate';
-      requestId: number;
-      climateBand: ClimateBandId;
-      temperatureOffsetC: number;
-    } & DeferBuild)
-  | ({ type: 'rotate'; requestId: number; quarterTurnsCw?: 1 | 2 | 3 } & DeferBuild)
   /** Open the finished world kept under `cacheKey`: replies `generated`, or `cacheMiss` when it is not kept. */
   | { type: 'restore'; requestId: number; cacheKey: string }
   | {

@@ -8,7 +8,7 @@ import { WORLD_RECIPE_VERSION, type WorldRecipe } from '../src/lib/persistence/s
 
 const recipe = (): WorldRecipe => ({
   base: worldSettingsSliceDef.defaults(),
-  edits: [{ type: 'rescale', mapWidthKm: 3000 }],
+  edits: [],
 });
 const FP = 'fp-1';
 const edit = (fn: (o: any) => void): string => {
@@ -30,7 +30,7 @@ describe('save format', () => {
     expect(text.endsWith('\n')).toBe(true);
     expect(save.savedAt).toBe('2026-01-02T03:04:05.000Z');
     expect(save.generator.recipeVersion).toBe(WORLD_RECIPE_VERSION);
-    expect(parseSave(text, FP)).toEqual({ ok: true, save, differentGenerator: false });
+    expect(parseSave(text, FP)).toEqual({ ok: true, save, differentGenerator: false, versionNotice: false });
   });
 
   it('flags a different generator', () => {
@@ -41,6 +41,35 @@ describe('save format', () => {
   it('flags an older recipe version as different', () => {
     const r = parseSave(edit((o) => (o.generator.recipeVersion = WORLD_RECIPE_VERSION - 1)), FP);
     expect(r.ok && r.differentGenerator).toBe(true);
+  });
+
+  // A save made earlier on this branch recorded in-place edits; it is opened as the settings they led to.
+  it('a v7 save with edits loads as its final settings, with the version notice', () => {
+    const r = parseSave(
+      edit((o) => {
+        o.generator.recipeVersion = 7;
+        o.recipe.edits = [
+          { type: 'rescale', mapWidthKm: 6000 },
+          { type: 'recomputeClimate', climateBand: 'polar', temperatureOffsetC: -4 },
+          { type: 'rotate', quarterTurnsCw: 1 },
+        ];
+      }),
+      FP,
+    );
+    const base = worldSettingsSliceDef.defaults();
+    const turns = (base.rotationQuarterTurns + 1) % 4;
+    expect(r.ok && r.save.recipe).toEqual({
+      base: {
+        ...base,
+        mapWidthKm: 6000,
+        climateBand: 'polar',
+        temperatureOffsetC: -4,
+        rotationQuarterTurns: turns,
+        orientation: turns % 2 === 1 ? 'portrait' : 'landscape',
+      },
+      edits: [],
+    });
+    expect(r.ok && r.versionNotice).toBe(true);
   });
 
   it('rejects a newer save with the newer-version message', () => {
@@ -78,6 +107,11 @@ describe('save format', () => {
       edit((o) => (o.recipe = 'x')),
       edit((o) => (o.recipe.base.seed = 'x')),
       edit((o) => (o.recipe.edits = [{ type: 'bogus' }])),
+      edit((o) => (o.recipe.edits = [{ type: 'rescale', mapWidthKm: 6000 }])),
+      edit((o) => {
+        o.generator.recipeVersion = 7;
+        o.recipe.edits = [{ type: 'rescale', mapWidthKm: 'wide' }];
+      }),
       edit((o) => (o.name = 5)),
       edit((o) => (o.generator = null)),
       edit((o) => (o.generator.fingerprint = 5)),

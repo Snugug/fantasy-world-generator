@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAP_WIDTH_KM,
   tileXYToBounds,
   type RealizedSettlementGeometry,
   type Settlement,
@@ -10,7 +11,6 @@ import {
   generateWorld,
   recomputeWorldClimate,
   rescaleWorldState,
-  rotateWorldState,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
@@ -1042,30 +1042,20 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       return;
     }
 
-    if (msg.type === 'rescale' || msg.type === 'recomputeClimate' || msg.type === 'rotate') {
+    if (msg.type === 'rescale' || msg.type === 'recomputeClimate') {
       beginWorldRequest(msg.requestId);
       cityGeometryCache.clear();
       // The store sends no edit while a world's transport is being planned; if one arrives all the
       // same, the edit is of the world as shown and the unfinished plan is dropped.
       dropTransportJob();
+      const { mapWidthKm = DEFAULT_MAP_WIDTH_KM, climateBand = 'temperate', temperatureOffsetC = 0 } = msg.params;
+      // An in-place edit is not the world a generate of these settings makes, so it is never kept
+      // or tile-cached under their key (until the worker builds every world by the fixed route).
       if (!currentState) {
-        if (msg.type === 'rescale') {
-          currentState = generateWorld({ worldSeed: 2026, mapWidthKm: msg.mapWidthKm });
-        } else if (msg.type === 'recomputeClimate') {
-          currentState = generateWorld({
-            worldSeed: 2026,
-            climateBand: msg.climateBand,
-            temperatureOffsetC: msg.temperatureOffsetC,
-          });
-        } else {
-          currentState = generateWorld({
-            worldSeed: 2026,
-            rotationQuarterTurns: msg.quarterTurnsCw ?? 1,
-          });
-        }
+        currentState = generateWorld({ worldSeed: msg.worldSeed, ...msg.params });
         const nextPipeline = new TilePipeline(currentState, undefined, resolveSettlementGeometry);
         spatialIndex = new SpatialQueryEngine(currentState, resolveSettlementGeometry);
-        installActiveWorldPipeline(currentState, nextPipeline, msg.cacheKey, true);
+        installActiveWorldPipeline(currentState, nextPipeline, undefined, true);
         postGenerated(msg.requestId, msg.type, currentState, nextPipeline);
         return;
       }
@@ -1075,14 +1065,9 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         const reusableAtlas = tilePipeline?.glyphAtlas;
         timed(msg.requestId, msg.type === 'recomputeClimate' ? 'climate' : 'remap', () => {
           if (msg.type === 'rescale') {
-            rescaleWorldState(state, msg.mapWidthKm);
-          } else if (msg.type === 'recomputeClimate') {
-            recomputeWorldClimate(state, {
-              climateBand: msg.climateBand,
-              temperatureOffsetC: msg.temperatureOffsetC,
-            });
+            rescaleWorldState(state, mapWidthKm);
           } else {
-            rotateWorldState(state, msg.quarterTurnsCw ?? 1);
+            recomputeWorldClimate(state, { climateBand, temperatureOffsetC });
           }
         });
         invalidateWorldTerrainCache(state);
@@ -1098,13 +1083,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           'spatial-index',
           () => new SpatialQueryEngine(state, resolveSettlementGeometry),
         );
-        installActiveWorldPipeline(state, nextPipeline, msg.cacheKey, true);
+        installActiveWorldPipeline(state, nextPipeline, undefined, true);
         postGenerated(msg.requestId, msg.type, state, nextPipeline);
-        keepWorld(msg.requestId, msg.cacheKey, state);
       };
-      // As with a generate: an edit that leads to a world built before opens that world.
-      if (msg.deferBuild) edit();
-      else openKeptWorld(msg.requestId, msg.cacheKey, msg.type, edit);
+      edit();
       return;
     }
 

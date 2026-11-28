@@ -1,8 +1,8 @@
 import { MAX_MERCATOR_LAT } from '@fantasy-maps/core';
 import pkg from '../../../package.json';
 import {
-  isRecipeEdit,
-  MAX_RECIPE_EDITS,
+  isV7WorldRecipe,
+  settingsAfterV7Edits,
   WORLD_RECIPE_VERSION,
   type WorldRecipe,
 } from '../persistence/slices/world-recipe';
@@ -30,7 +30,13 @@ export interface WorldSave {
 }
 
 export type ParseResult =
-  | { ok: true; save: WorldSave; differentGenerator: boolean }
+  | {
+      ok: true;
+      save: WorldSave;
+      differentGenerator: boolean;
+      /** The save recorded in-place edits (recipe v7), now folded into its settings. */
+      versionNotice: boolean;
+    }
   | { ok: false; message: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -133,9 +139,13 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
     base = undefined;
   }
   if (!base) return fail('This world file is damaged: its world settings are invalid.');
-  if (rec.edits.length > MAX_RECIPE_EDITS || !rec.edits.every(isRecipeEdit)) {
+  // Before v8 a recipe recorded in-place edits after its generate: the world is the settings they led to.
+  const recorded = { base, edits: rec.edits };
+  const legacy = gen.recipeVersion < WORLD_RECIPE_VERSION;
+  if (legacy ? !isV7WorldRecipe(recorded) : rec.edits.length !== 0) {
     return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
   }
+  if (legacy && isV7WorldRecipe(recorded)) base = settingsAfterV7Edits(recorded);
 
   const save: WorldSave = {
     format: SAVE_FORMAT,
@@ -148,7 +158,7 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
       recipeVersion: gen.recipeVersion,
       settingsVersion: gen.settingsVersion,
     },
-    recipe: { base, edits: rec.edits },
+    recipe: { base, edits: [] },
   };
   const view = parseView(raw.view);
   if (view) save.view = view;
@@ -157,6 +167,7 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
     save,
     differentGenerator:
       gen.fingerprint !== runningFingerprint || gen.recipeVersion < WORLD_RECIPE_VERSION,
+    versionNotice: legacy && rec.edits.length > 0,
   };
 }
 

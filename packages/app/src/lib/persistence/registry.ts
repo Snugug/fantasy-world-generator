@@ -8,6 +8,13 @@ export interface SliceDefinition<T> {
   migrate?: (stored: unknown, fromVersion: number) => T | undefined;
   validate?: (v: unknown) => v is T;
   debounceMs?: number;
+  /**
+   * A stored record this slice cannot use (it fails `validate`, or `migrate` cannot take its
+   * version) fails hydrate, so the boot prompt says the session could not be opened, instead of
+   * the slice quietly keeping its defaults. Set where the defaults would silently replace what
+   * the user had (the world recipe).
+   */
+  unusableStoredFailsHydrate?: true;
 }
 
 export interface PersistedSlice<T> {
@@ -21,6 +28,9 @@ export interface PersistedSlice<T> {
 }
 
 const DEFAULT_DEBOUNCE_MS = 250;
+
+/** A stored record a `unusableStoredFailsHydrate` slice cannot use. */
+class UnusableStoredRecord extends Error {}
 
 export type HydrateOutcome = { ok: true } | { ok: false; error: unknown };
 
@@ -139,6 +149,10 @@ export class SliceRegistry {
         } catch {
           next = undefined;
         }
+        if (next === undefined && def.unusableStoredFailsHydrate) {
+          console.error(`[persistence] stored ${def.key} cannot be used`, record);
+          throw new UnusableStoredRecord('part of it is damaged or from a version this app cannot open');
+        }
         if (next === undefined) return;
         value = next;
         try {
@@ -164,12 +178,19 @@ export class SliceRegistry {
       .readAll(keys)
       .then((records): HydrateOutcome => {
         if (this.abandoned) return { ok: true };
+        let unusable: UnusableStoredRecord | null = null;
         for (const [key, record] of records) {
           try {
             this.slices.get(key)?.apply(record);
           } catch (err) {
-            console.error('[persistence] failed to apply slice', key, err);
+            if (err instanceof UnusableStoredRecord) unusable ??= err;
+            else console.error('[persistence] failed to apply slice', key, err);
           }
+        }
+        if (unusable) {
+          // As with a failed read: nothing is written until the user chooses to start a new world.
+          this.canWrite = false;
+          return { ok: false, error: unusable };
         }
         return { ok: true };
       })

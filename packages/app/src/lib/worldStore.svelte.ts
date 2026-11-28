@@ -102,6 +102,7 @@ import { replaySteps } from './persistence/replay.js';
 import {
   builtSettingsOf,
   generateRequestFor,
+  keptWorldKey,
   pendingRequestFor,
   recipeCacheKey,
   recordPipelineRequest,
@@ -129,6 +130,7 @@ import {
   deferredSaveStore,
   downloadText,
   hasUnsavedChanges,
+  opensWithVersionNotice,
   settingsForLoad,
   versionNoticeAfter,
 } from './saves/studio-saves.js';
@@ -356,7 +358,7 @@ export class WorldStudioStore {
   private cityA11yInFlight = new Set<number>();
   private renderScheduler: (() => void) | null = null;
 
-  /** requestId of the latest generate/rescale/climate/rotate; older pipeline replies are ignored. */
+  /** requestId of the latest generate/rescale/climate; older pipeline replies are ignored. */
   private activePipelineRequestId = 0;
   private lastPipelineRequest: Extract<WorkerRequest, { type: WorkerGenerationMode }> | null = null;
   private firstTilesTimer: ReturnType<typeof setTimeout> | null = null;
@@ -490,8 +492,8 @@ export class WorldStudioStore {
   }
 
   /**
-   * Rebuilds the saved world: generate from the recipe base, then replay its edits in the same
-   * overlay run. Settings changed since and not yet applied stay waiting for `regenerate`.
+   * Rebuilds the saved world from its recipe (the settings it was built with). Settings changed
+   * since and not yet applied stay waiting for `regenerate`.
    * Without a usable recipe, generates from the settings.
    */
   private restoreWorld(): void {
@@ -519,7 +521,7 @@ export class WorldStudioStore {
     this.post({ type: 'restore', requestId, cacheKey: recipeCacheKey(recipe) });
   }
 
-  /** Rebuilds the saved world from its recipe: its base generate, then its edits in the same overlay run. */
+  /** Rebuilds the saved world from its recipe: one generate of the settings it was built with. */
   private replayRecipe(): void {
     const recipe = worldRecipeSlice.value;
     const built = builtSettingsOf(recipe);
@@ -527,17 +529,11 @@ export class WorldStudioStore {
       this.generate();
       return;
     }
-    const [base, ...edits] = replaySteps(recipe);
+    const [step] = replaySteps(recipe);
     this.lastRunWasReplay = true;
-    this.postPipeline(base, false);
+    // The world shown is kept by the worker under the recipe (postPipeline adds its cacheKey).
+    this.postPipeline(step, false);
     this.builtSettings = built;
-    // Posted now so the worker applies them before anything the user does next.
-    edits.forEach((edit, i) => {
-      const requestId = this.nextRequestId++;
-      this.replayRequestIds.push(requestId);
-      // The last step's world is the one shown: kept by the worker under the recipe.
-      this.post({ ...edit, requestId, ...(i === edits.length - 1 ? { cacheKey: recipeCacheKey(recipe) } : {}) });
-    });
   }
 
   /** Learns the running fingerprint, lists the saves, and reads what the current save holds. */
@@ -662,7 +658,7 @@ export class WorldStudioStore {
    */
   async loadSave(id: string): Promise<void> {
     const token = this.saveOrder.begin();
-    let opened: { save: WorldSave; differentGenerator: boolean };
+    let opened: { save: WorldSave; differentGenerator: boolean; versionNotice: boolean };
     try {
       const { parsed } = await this.saves.read(id);
       if (!parsed.ok) throw new Error(parsed.message);
@@ -681,10 +677,10 @@ export class WorldStudioStore {
       this.heldRequest = nextHeld(this.heldRequest, { kind: 'load', id });
       return;
     }
-    this.openSave(id, opened.save, opened.differentGenerator);
+    this.openSave(id, opened.save, opensWithVersionNotice(opened));
   }
 
-  private openSave(id: string, save: WorldSave, differentGenerator: boolean): void {
+  private openSave(id: string, save: WorldSave, withVersionNotice: boolean): void {
     const settings = settingsForLoad(save.recipe);
     // Every setting world.settings holds, so the Atlas shows what was built and nothing waits.
     this.applySettings(settings);
@@ -703,7 +699,7 @@ export class WorldStudioStore {
     // Without a saved camera the world is fitted to the view, as a new world is.
     this.pendingInitialCamera = save.view?.camera ? { ...save.view.camera } : null;
     this.frameNextWorldAfresh = true;
-    this.versionNotice = differentGenerator ? VERSION_NOTICE : null;
+    this.versionNotice = withVersionNotice ? VERSION_NOTICE : null;
     this.restoreWorld();
   }
 
@@ -814,10 +810,10 @@ export class WorldStudioStore {
   }
 
   /**
-   * Applies the settings changed since the world was built: the in-place edit where only the
-   * width, the climate or the rotation changed, else a full generate. With nothing waiting it
-   * generates the world afresh. The camera stays where it is unless the land itself moves (a new
-   * seed, template, format, rotation or width).
+   * Applies the settings changed since the world was built: a request for the wanted settings,
+   * labelled as the width or climate change where only that changed, else a full generate (a
+   * rotation too). With nothing waiting it generates the world afresh. The camera stays where it
+   * is unless the land itself moves (a new seed, template, format, rotation or width).
    */
   regenerate(): void {
     this.commitSeed();
@@ -832,8 +828,6 @@ export class WorldStudioStore {
         );
       this.pendingInitialCamera =
         landMoves || !this.summary ? null : { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom };
-    } else if (req.type === 'rotate') {
-      this.pendingInitialCamera = null;
     }
     this.syncRendererTransportLayers();
     this.postPipeline(req);
@@ -884,7 +878,7 @@ export class WorldStudioStore {
         this.failStillCrashed();
         return;
       }
-      // A fresh worker has no world to edit: rebuild it from the recipe, which holds this edit.
+      // A fresh worker has no world to edit: rebuild it from the recipe, which holds these settings.
       if (req.type !== 'generate') {
         this.restoreWorld();
         return;
@@ -895,8 +889,8 @@ export class WorldStudioStore {
     const requestId = this.nextRequestId++;
     // A world to be shown is kept by the worker under its recipe, for the next time the studio opens.
     const recipeNow = worldRecipeSlice.value;
-    const cacheKey = recipeNow && !req.deferBuild ? { cacheKey: recipeCacheKey(recipeNow) } : {};
-    const full = { ...req, requestId, ...cacheKey } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
+    const key = keptWorldKey(req, recipeNow);
+    const full = { ...req, requestId, ...(key === undefined ? {} : { cacheKey: key }) } as Extract<WorkerRequest, { type: WorkerGenerationMode }>;
     this.activePipelineRequestId = requestId;
     this.lastPipelineRequest = full;
     const { weights, hasHistory } = weightsFromTimings(

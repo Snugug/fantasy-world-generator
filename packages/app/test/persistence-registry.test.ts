@@ -89,6 +89,23 @@ describe('SliceRegistry', () => {
     expect(slice.value).toEqual({ n: 0 });
   });
 
+  // Owner 2026-11-27: startup never silently falls back. A slice whose defaults would quietly
+  // replace what the user had opts in, and a record it cannot use is a failed hydrate.
+  it('a stored record a strict slice cannot use fails hydrate and nothing is written; other slices still load', async () => {
+    const backend = new MemoryBackend();
+    backend.records.set('prefs', { version: 0, savedAt: 1, value: { old: 3 } });
+    backend.records.set('other', { version: 1, savedAt: 1, value: { n: 7 } });
+    const reg = new SliceRegistry(backend);
+    const strict = reg.define({ ...def, migrate: () => undefined, unusableStoredFailsHydrate: true });
+    const other = reg.define({ ...def, key: 'other' });
+    expect(await reg.hydrate()).toMatchObject({ ok: false });
+    expect(other.value).toEqual({ n: 7 });
+    expect(reg.writable).toBe(false);
+    strict.set({ n: 1 });
+    await strict.flush();
+    expect(backend.records.get('prefs')?.value).toEqual({ old: 3 });
+  });
+
   it('when storage fails on every call, hydrate fails and changes stay in memory without breaking the app, warning once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failing: PersistenceBackend = {
