@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { createCornerPanelTransition } from '../panelTransition.js';
   import type { AtlasTab } from '../persistence/slices/ui-panels.js';
   import { WORLD_NAME_MAX } from '../persistence/slices/world-name.js';
@@ -28,6 +28,7 @@
   let bodyEl: HTMLElement | undefined = $state();
   let savesDialog: SavesDialog | undefined = $state();
   let nameInputEl: HTMLInputElement | undefined = $state();
+  let nameBtnEl: HTMLButtonElement | undefined = $state();
 
   /**
    * The title is being edited (it is the world's name); `then` is the save that waits for the
@@ -45,24 +46,39 @@
     naming = { draft: store.worldName ?? '', then };
   }
 
-  function commitName(): void {
+  /** Ends editing the title; focus goes back to it unless it moved on to another control. */
+  async function endNaming(refocus: boolean): Promise<void> {
+    naming = null;
+    if (!refocus) return;
+    await tick();
+    nameBtnEl?.focus();
+  }
+
+  function commitName(refocus: boolean): void {
     const n = naming;
     if (!n) return;
-    naming = null;
     store.setWorldName(n.draft);
+    // The save starts before anything else runs, so the Save click that blurred the field finds
+    // it under way (`store.saving`) and does not start a second one.
     if (n.then && store.worldName !== null) runSave(n.then);
+    void endNaming(refocus);
   }
 
   function onNameKeydown(e: KeyboardEvent): void {
     if (e.key === 'Enter') {
       e.preventDefault();
-      commitName();
+      commitName(true);
     } else if (e.key === 'Escape') {
       // Cancels the edit, and the save that waited for it.
       e.preventDefault();
       e.stopPropagation();
-      naming = null;
+      void endNaming(true);
     }
+  }
+
+  function onNameBlur(e: FocusEvent): void {
+    // Focus leaving for nowhere (not another control) comes back to the title.
+    commitName(e.relatedTarget === null);
   }
 
   function runSave(kind: 'save' | 'copy'): void {
@@ -73,6 +89,8 @@
 
   /** Saving needs the world's name: with none, the title asks for it, and the save follows. */
   function save(kind: 'save' | 'copy'): void {
+    // One press, one save: ignored while a save is being written or waits for the name.
+    if (store.saving || naming?.then) return;
     if (store.worldName === null) startNaming(kind);
     else runSave(kind);
   }
@@ -171,10 +189,11 @@
               spellcheck="false"
               maxlength={WORLD_NAME_MAX}
               onkeydown={onNameKeydown}
-              onblur={commitName}
+              onblur={onNameBlur}
             />
           {:else}
             <button
+              bind:this={nameBtnEl}
               type="button"
               class="title-btn"
               data-testid="world-name"

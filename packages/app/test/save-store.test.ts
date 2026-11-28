@@ -67,7 +67,52 @@ function setup(channel?: BroadcastChannelLike) {
   return { root, store, saves: () => root.dirs.get('saves')! };
 }
 
+/** A Web Locks stand-in shared by several stores, as tabs share `navigator.locks`. */
+function sharedLocks() {
+  const queues = new Map<string, Promise<unknown>>();
+  return {
+    request<T>(name: string, run: () => Promise<T>): Promise<T> {
+      const prev = queues.get(name) ?? Promise.resolve();
+      const next = prev.then(run, run);
+      queues.set(name, next.catch(() => {}));
+      return next;
+    },
+  };
+}
+
 describe('save store', () => {
+  it('saves of one name made at once, in one tab or two, are distinct saves', async () => {
+    const root = new FakeDir();
+    const locks = sharedLocks();
+    const tab = () =>
+      createSaveStore({
+        root: Promise.resolve(root as unknown as FileSystemDirectoryHandle),
+        runningFingerprint: FP,
+        locks,
+      });
+    const [a, b] = [tab(), tab()];
+    const ids = await Promise.all([
+      a.create(text('Foo', new Date('2026-01-01T00:00:00Z'))),
+      b.create(text('Foo', new Date('2026-01-02T00:00:00Z'))),
+      a.create(text('Foo', new Date('2026-01-03T00:00:00Z'))),
+    ]);
+    expect(new Set(ids).size).toBe(3);
+    const files = root.dirs.get('saves')!.files;
+    expect([...files.keys()].sort()).toEqual([
+      'foo-2.fantasymap.json',
+      'foo-3.fantasymap.json',
+      'foo.fantasymap.json',
+    ]);
+    // Every save kept its own bytes: none was written over another.
+    expect(new Set([...files.values()]).size).toBe(3);
+
+    // Without Web Locks, one tab's saves still never land on each other.
+    const { store, saves } = setup();
+    const solo = await Promise.all([store.create(text('Bar')), store.create(text('Bar'))]);
+    expect(new Set(solo).size).toBe(2);
+    expect(saves().files.size).toBe(2);
+  });
+
   it('create then read returns identical bytes', async () => {
     const { store, saves } = setup();
     const t = text('A');

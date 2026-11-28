@@ -89,13 +89,14 @@
     border-radius: 0 0 0.5rem 0.5rem;
   }
 
+  /* One height and corner for the whole row (owner's mock: Save and Open are 0.5rem-round). */
   .regenerate-btn {
-    min-height: 2rem;
-    padding: 0.25rem 0.75rem;
+    min-height: 2.5rem;
+    padding: 0.25rem 0.5rem;
     background: var(--panel-inset);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
+    border-radius: 0.5rem;
     font-size: 0.75rem;
     font-weight: 500;
     cursor: pointer;
@@ -123,11 +124,15 @@
     cursor: progress;
   }
 
-  /* Save and Open: gold outline, gold icon and text, dark fill, as tall as Regenerate. */
+  /*
+   * Save and Open, as the owner's mock draws them: gold outline, gold filled icon and gold text
+   * on a dark fill, 0.5rem corners. The mock's proportions (60px tall, 24px icon) at the Atlas's
+   * 20rem width.
+   */
   .save-group,
   .gold-btn.open-btn {
-    border: 1px solid var(--accent-brass);
-    border-radius: 4px;
+    border: 1px solid var(--accent-gold);
+    border-radius: 0.5rem;
     background: var(--panel-inset);
   }
 
@@ -138,14 +143,14 @@
   }
 
   .gold-btn {
-    min-height: 2rem;
+    min-height: 2.5rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.25rem;
-    padding: 0.25rem 0.75rem 0.25rem 0.5rem;
+    gap: 0.5rem;
+    padding: 0.25rem 0.75rem;
     background: transparent;
-    color: var(--accent-brass);
+    color: var(--accent-gold);
     border: none;
     border-radius: 0;
     font-size: 0.75rem;
@@ -156,17 +161,23 @@
 
   .gold-btn .material-symbols-outlined {
     font-size: 1.25rem;
+    font-variation-settings:
+      'FILL' 1,
+      'wght' 400,
+      'GRAD' 200,
+      'opsz' 20;
   }
 
   /* The split: a rule in the same gold between Save and +. */
   .copy-btn {
-    padding: 0.25rem 0.5rem;
-    border-left: 1px solid var(--accent-brass);
+    width: 2.25rem;
+    padding: 0.25rem;
+    border-left: 1px solid var(--accent-gold);
   }
 
   .gold-btn:hover:not(:disabled) {
     background: var(--panel-elevated);
-    color: var(--accent-brass-strong);
+    color: var(--accent-gold-strong);
   }
 
   .gold-btn:disabled {

@@ -295,22 +295,32 @@ describe('saved layer switches applied to a style', () => {
 
 // The world's name (the Atlas title) is part of the session: it survives a reload.
 describe('world.name', () => {
-  it('a stored name comes back after a reload; no name is null', async () => {
+  it('a stored name, and a name cleared on purpose, come back after a reload', async () => {
     const backend = new MemoryBackend();
     const first = new SliceRegistry(backend);
     const name = first.define(worldNameSliceDef);
     await first.hydrate();
+    // Never stored: null, told apart from a cleared name.
     expect(name.value).toBeNull();
-    name.set('Élan Vital');
-    await name.flush();
-
-    const second = new SliceRegistry(backend);
-    const restored = second.define(worldNameSliceDef);
-    await second.hydrate();
-    expect(restored.value).toBe('Élan Vital');
+    for (const value of [{ name: 'Élan Vital' }, { name: null }]) {
+      name.set(value);
+      await name.flush();
+      const next = new SliceRegistry(backend);
+      const restored = next.define(worldNameSliceDef);
+      await next.hydrate();
+      expect(restored.value).toEqual(value);
+    }
   });
 
-  it.each([[''], ['   '], [5], [{ name: 'x' }], ['x'.repeat(121)]])('rejects %j', (v) => {
+  it.each([
+    [''],
+    ['x'],
+    [{ name: '' }],
+    [{ name: '   ' }],
+    [{ name: 5 }],
+    [{}],
+    [{ name: 'x'.repeat(121) }],
+  ])('rejects %j', (v) => {
     expect(worldNameSliceDef.validate!(v)).toBe(false);
   });
 });

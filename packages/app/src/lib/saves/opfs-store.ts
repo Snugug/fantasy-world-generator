@@ -37,12 +37,46 @@ const SUFFIX = '.fantasymap.json';
 // saves were stored under before they were named by slug.
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/** The part of the Web Locks API the store uses: `run` holds the lock `name` until it settles. */
+export interface SaveLocks {
+  request<T>(name: string, run: () => Promise<T>): Promise<T>;
+}
+
+/** The lock every tab takes to choose a save's file and write it, as one step. */
+const LOCK = 'fantasy-maps-saves';
+
+/** This tab's lock when the browser has no Web Locks: one write at a time, in order. */
+function tabLocks(): SaveLocks {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    request(_name, run) {
+      const next = last.then(run, run);
+      last = next.catch(() => {});
+      return next;
+    },
+  };
+}
+
+function browserLocks(): SaveLocks | undefined {
+  const locks = (globalThis as { navigator?: { locks?: LockManager } }).navigator?.locks;
+  if (!locks) return undefined;
+  return {
+    // The lock is held until `run`'s promise settles; the request resolves with its result.
+    request: <T>(name: string, run: () => Promise<T>) => locks.request(name, run) as Promise<T>,
+  };
+}
+
 export function createSaveStore(opts: {
   root: Promise<FileSystemDirectoryHandle> | null;
   runningFingerprint: string;
   channel?: BroadcastChannelLike;
+  /** Shared by every tab (`navigator.locks` by default), so two tabs never pick one file. */
+  locks?: SaveLocks;
 }): SaveStore {
   const { root, runningFingerprint, channel } = opts;
+  const locks = opts.locks ?? browserLocks() ?? tabLocks();
+  /** Runs `run` holding the saves lock: no other tab or call picks a file or writes meanwhile. */
+  const locked = <T>(run: () => Promise<T>): Promise<T> => locks.request(LOCK, run);
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
 
@@ -119,6 +153,26 @@ export function createSaveStore(opts: {
     return target;
   };
 
+  const renameIn = async (d: FileSystemDirectoryHandle, id: string, name: string): Promise<string> => {
+    const parsed = parseSave(await readText(d, id), runningFingerprint);
+    if (!parsed.ok) throw new Error(parsed.message);
+    const { save } = parsed;
+    // parseSave migrated the settings to the current shape; the file now says so.
+    const generator = { ...save.generator, settingsVersion: WORLD_SETTINGS_VERSION };
+    return writeAt(d, id, serializeSave({ ...save, name, generator }));
+  };
+
+  const removeIn = async (d: FileSystemDirectoryHandle, id: string): Promise<void> => {
+    const name = fileName(id);
+    try {
+      await d.removeEntry(name);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'NotFoundError') throw noSuchSave();
+      throw e;
+    }
+    changed();
+  };
+
   return {
     available: root !== null,
 
@@ -151,36 +205,28 @@ export function createSaveStore(opts: {
 
     async create(text) {
       const d = await dir();
-      const id = freeSaveId(worldSlug(nameIn(text)), await ids(d));
-      await write(d, id, text, true);
-      changed();
-      return id;
+      const slug = worldSlug(nameIn(text));
+      return locked(async () => {
+        const id = freeSaveId(slug, await ids(d));
+        await write(d, id, text, true);
+        changed();
+        return id;
+      });
     },
 
     async overwrite(id, text) {
-      return writeAt(await dir(), id, text);
+      const d = await dir();
+      return locked(() => writeAt(d, id, text));
     },
 
     async rename(id, name) {
       const d = await dir();
-      const parsed = parseSave(await readText(d, id), runningFingerprint);
-      if (!parsed.ok) throw new Error(parsed.message);
-      const { save } = parsed;
-      // parseSave migrated the settings to the current shape; the file now says so.
-      const generator = { ...save.generator, settingsVersion: WORLD_SETTINGS_VERSION };
-      return writeAt(d, id, serializeSave({ ...save, name, generator }));
+      return locked(() => renameIn(d, id, name));
     },
 
     async remove(id) {
       const d = await dir();
-      const name = fileName(id);
-      try {
-        await d.removeEntry(name);
-      } catch (e) {
-        if (e instanceof DOMException && e.name === 'NotFoundError') throw noSuchSave();
-        throw e;
-      }
-      changed();
+      return locked(() => removeIn(d, id));
     },
 
     onChange(fn) {

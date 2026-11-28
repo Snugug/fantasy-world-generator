@@ -668,6 +668,7 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
   await input.fill('Élan Vital');
   await input.press('Enter');
   await expect(title).toHaveText('Élan Vital');
+  await expect(title).toBeFocused();
   await expect.poll(() => savedFiles(page)).toEqual(['elan-vital.fantasymap.json']);
   await page.getByTestId('open-saves').click();
   await expect(page.getByTestId('save-row-elan-vital')).toContainText('Élan Vital');
@@ -715,6 +716,28 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
   await buildWith(page, () => page.getByTestId('new-world').click());
   await expect(title).toHaveText('Atlas');
   await expect(copy).toHaveCount(0);
+
+  // Asked for a name, pressing Save again (not Enter) makes one save, not two.
+  await save.click();
+  await input.fill('Second');
+  await save.click();
+  await expect(title).toHaveText('Second');
+  await expect(copy).toBeVisible();
+  await expect(save).toBeEnabled();
+  expect((await savedFiles(page)).filter((f) => f.startsWith('second'))).toEqual(['second.fantasymap.json']);
+
+  // A named world with no save, saved with a double click: one save.
+  await buildWith(page, () => page.getByTestId('new-world').click());
+  await title.click();
+  await input.fill('Third');
+  await input.press('Escape');
+  await expect(title).toHaveText('Atlas');
+  await expect(title).toBeFocused();
+  await nameWorld(page, 'Third');
+  await save.dblclick();
+  await expect(copy).toBeVisible();
+  await expect(save).toBeEnabled();
+  expect((await savedFiles(page)).filter((f) => f.startsWith('third'))).toEqual(['third.fantasymap.json']);
 });
 
 test('footer Regenerate is on every Atlas tab', async ({ page }) => {
