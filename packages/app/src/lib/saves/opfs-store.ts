@@ -247,7 +247,12 @@ export function createSaveStore(opts: {
         // unreadable file: skipped
       }
     }
-    return entries.sort((a, b) => (a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0));
+    return entries.sort((a, b) => {
+      const ta = Date.parse(a.savedAt);
+      const tb = Date.parse(b.savedAt);
+      if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return tb - ta;
+      return a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0;
+    });
   };
 
   return {

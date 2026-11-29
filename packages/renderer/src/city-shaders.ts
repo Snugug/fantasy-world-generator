@@ -307,6 +307,24 @@ void main() {
   } else if (role == 42) {
     col = mix(accent, vec3(0.42, 0.36, 0.31), 0.42);
     alpha = 0.98;
+  } else if (role == 43) {
+    // Ancient bleached precursor ruin masonry: high-contrast pale weathered limestone with subtle moss flecks
+    float moss = smoothstep(0.62, 0.96, fract(sin(dot(floor(v_tilePos * 0.22), vec2(12.9898, 78.233))) * 43758.5453));
+    vec3 limestone = vec3(0.84, 0.81, 0.74);
+    vec3 rubble = vec3(0.71, 0.68, 0.61);
+    if (tone < 0.5) {
+      col = mix(rubble, flora * 0.82, 0.12 + moss * 0.16);
+      alpha = 0.90;
+    } else if (tone < 1.5) {
+      col = mix(rubble * 0.92, flora * 0.76, 0.25 + moss * 0.14);
+      alpha = 0.88;
+    } else if (tone < 2.5) {
+      col = mix(limestone, flora * 0.70, moss * 0.14);
+      alpha = 0.98;
+    } else {
+      col = mix(limestone * 1.04, vec3(0.92, 0.89, 0.82), 0.35);
+      alpha = 0.99;
+    }
   }
 
   col = harmonizeCityTheme(col, u_themeMode);
@@ -354,7 +372,7 @@ void main() {
   } else if (lineKind == 24) {
     // Platform edge (coping): true physical width with subpixel AA
     desiredWidthPx = physWidthPx;
-  } else if (lineKind >= 10 && lineKind <= 18) {
+  } else if (lineKind >= 10 && lineKind <= 19) {
     desiredWidthPx = max(physWidthPx, mix(1.5, 3.8, smoothstep(7.8, 13.5, u_zoom)));
   } else if (lineKind >= 26 && lineKind <= 33) {
     // A street's crossing of a railway (tiles RAIL_BRIDGE_LINE_KIND, LEVEL_CROSSING_LINE_KIND): never
@@ -597,13 +615,23 @@ void main() {
     alpha = 0.94;
     float core = 1.0 - smoothstep(0.70 - aaY, 0.70 + aaY, absY);
     col = mix(plaza * 0.62, waterCol, core);
-  } else if (lineKind >= 10 && lineKind <= 18) {
-    // Fortification walls (10..18)
+  } else if (lineKind >= 10 && lineKind <= 19) {
+    // Fortification walls (10..18) & weathered ruined precursor walls (19)
     alpha = 1.0;
     float core = 1.0 - smoothstep(0.68 - aaY, 0.68 + aaY, absY);
     vec3 edgeInk = vec3(0.16, 0.14, 0.12);
     vec3 coreCol = vec3(0.56, 0.52, 0.47);
-    if (lineKind == 10) { // ashlar-masonry
+    if (lineKind == 19) { // ruined-wall: high-contrast weathered limestone blocks with crumbled breaches
+      float period = max(14.0, halfW * 3.8);
+      float blockIdx = floor(sPx / period);
+      float phase = fract(sPx / period);
+      float gapRoll = fract(sin(blockIdx * 91.7 + v_meta.x * 13.1) * 43758.5453);
+      if (phase > 0.72 || (gapRoll > 0.74 && phase > 0.44)) discard;
+      vec3 weathered = vec3(0.82, 0.79, 0.72);
+      coreCol = mix(weathered, flora * 0.70, gapRoll * 0.14);
+      edgeInk = vec3(0.18, 0.17, 0.15);
+      alpha = 0.96;
+    } else if (lineKind == 10) { // ashlar-masonry
       float merlon = 1.0 - smoothstep(0.45, 0.65, fract(sPx / max(8.0, halfW * 2.4)));
       coreCol = mix(vec3(0.62, 0.58, 0.53), vec3(0.78, 0.74, 0.68), merlon * 0.35);
     } else if (lineKind == 11) { // dry-stone

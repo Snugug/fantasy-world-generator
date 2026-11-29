@@ -16,7 +16,7 @@ import { buildCitySiteContext } from './site-context.js';
 import { CITY_STYLE_PROFILES } from './style-profiles.js';
 import { generateStreetNetwork } from './street-networks.js';
 import { generateWallsAndWater } from './walls-and-water.js';
-import { buildRealizedUrbanPad, partitionCityWards } from './wards-and-blocks.js';
+import { appendArborealCanopyCrowns, buildRealizedUrbanPad, partitionCityWards } from './wards-and-blocks.js';
 
 function expandBoundsFromBuffer(
   buf: Int16Array,
@@ -51,8 +51,8 @@ export function synthesizeSettlementGeometry(
   const bldgRng = createPrng(deriveSeed(settlement.citySeed, 'micro-geometry:buildings'));
 
   const wardPart = partitionCityWards(ctx, profile, wardRng);
-  const streets = generateStreetNetwork(ctx, profile, streetRng);
-  const wallsWater = generateWallsAndWater(ctx, profile, streets, wallRng);
+  const streets = generateStreetNetwork(ctx, ctx.palimpsest.streetProfile(), streetRng);
+  const wallsWater = generateWallsAndWater(ctx, ctx.palimpsest.wallProfile(), streets, wallRng);
 
   const occupancy = new CircleOccupancyGrid(Math.max(24, profile.blockSizeM * 0.5));
   const landmarks = placeCityLandmarks(ctx, profile, wardPart, streets, wallsWater, occupancy, landmarkRng);
@@ -69,6 +69,8 @@ export function synthesizeSettlementGeometry(
     bldgRng,
   );
 
+  appendArborealCanopyCrowns(ctx, wardPart.groundAreas, buildings, landmarks, wardRng);
+
   // Build urban-pad AFTER streets, walls, landmarks, and buildings exist so the subtle cleared-ground
   // wash wraps the actual realized urban core (including outer-ring buildings) with zero belt pinch
   // and without stretching into empty countryside toward distant harbors.
@@ -82,6 +84,7 @@ export function synthesizeSettlementGeometry(
         ring: encodeMeterRing(padPoly),
         tone: 0,
         minZoom: 7,
+        styleIndex: ctx.styleIndex,
       });
     }
   }
@@ -143,6 +146,8 @@ export function synthesizeSettlementGeometry(
     version: 1,
     style: ctx.style,
     styleIndex: ctx.styleIndex,
+    streetStyleIndex: ctx.palimpsest.streetStyleIndex(),
+    wallStyleIndex: ctx.palimpsest.wallStyleIndex(),
     scaleBand: ctx.scaleBand,
     boundsMeters: bounds,
     wards: wardPart.wards,

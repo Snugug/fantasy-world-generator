@@ -55,6 +55,7 @@ describe('which world a camera is saved for', () => {
       polityCount: s.polityCount,
       settlementCount: s.settlementCount,
       transportTech: { ...s.transportTech },
+      worldTone: s.worldTone,
       bounds,
       seaLevelOffsetMeters: 0,
       rainfallMultiplier: 1,
@@ -68,8 +69,12 @@ describe('which world a camera is saved for', () => {
       climateBand: 'subantarctic',
       seed: 99,
       transportTech: { ...generated.transportTech, airship: !generated.transportTech.airship },
+      worldTone: 'historical',
     };
     expect(renderedWorldFingerprint(meta(generated), storeNow)).toBe(worldFingerprint(generated));
+    expect(renderedWorldFingerprint(meta({ ...generated, worldTone: 'low-fantasy' }), generated)).not.toBe(
+      worldFingerprint(generated),
+    );
   });
 
   it('matches the store fingerprint when the store describes the rendered world', () => {

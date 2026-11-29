@@ -40,6 +40,30 @@ export const ARCHITECTURAL_STYLES = [
 
 export type ArchitecturalStyle = (typeof ARCHITECTURAL_STYLES)[number];
 
+export const WORLD_TONES = ['historical', 'low-fantasy', 'high-fantasy'] as const;
+export type WorldTone = (typeof WORLD_TONES)[number];
+
+export const DEFAULT_WORLD_TONE: WorldTone = 'high-fantasy';
+
+export const LOW_FANTASY_EXTRA_STYLES = [
+  'subterranean-hold',
+  'hillside-burrow',
+  'sylvan-canopy',
+  'xianxia-celestial',
+  'cyclopean-primordial',
+] as const;
+
+const LOW_FANTASY_ARCHITECTURAL_STYLES: readonly ArchitecturalStyle[] = [
+  ...HISTORICAL_ARCHITECTURAL_STYLES,
+  ...LOW_FANTASY_EXTRA_STYLES,
+];
+
+export function getStylesForTone(tone: WorldTone): readonly ArchitecturalStyle[] {
+  if (tone === 'historical') return HISTORICAL_ARCHITECTURAL_STYLES;
+  if (tone === 'low-fantasy') return LOW_FANTASY_ARCHITECTURAL_STYLES;
+  return ARCHITECTURAL_STYLES;
+}
+
 export const CULTURE_TYPES = [
   'naval',
   'highland',
@@ -97,9 +121,53 @@ export interface Language {
   pinned: boolean;
 }
 
+export const CULTURE_STATUSES = ['living', 'subsumed', 'extinct'] as const;
+export type CultureStatus = (typeof CULTURE_STATUSES)[number];
+
+/** 16 perceptually distinct cartographic culture colors shared across generator, renderer shader, and UI. */
+export const CULTURE_PALETTE = [
+  '#c95b4e',
+  '#3f82a8',
+  '#4e9b68',
+  '#cf8d34',
+  '#805ec4',
+  '#be6091',
+  '#2ea198',
+  '#8f6f5e',
+  '#5d6ec2',
+  '#88b04b',
+  '#d46a84',
+  '#4a8c7b',
+  '#b5923e',
+  '#6a7fb8',
+  '#a65e46',
+  '#3e9cb5',
+] as const;
+
+export const CULTURE_PALETTE_RGB: readonly (readonly [number, number, number])[] =
+  CULTURE_PALETTE.map((hex) => [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ]);
+
+export interface ArchitecturalSphere {
+  id: number;
+  architecturalStyle: ArchitecturalStyle;
+  originCellId: number;
+}
+
+export function isLivingCulture(c: Pick<Culture, 'status'>): boolean {
+  return (c.status ?? 'living') === 'living';
+}
+
 export interface Culture {
   id: number;
   name: string;
+  status?: CultureStatus;
+  sphereId?: number;
+  parentCultureId?: number;
+  subsumedByCultureId?: number;
   primaryLanguageId: number;
   secondaryLanguageIds?: number[];
   namebaseId: string;
@@ -244,6 +312,100 @@ export interface Polity {
   officialLanguageIds: number[];
   officialReligionIds: number[];
   stateReligionId: number | null;
+  pinned: boolean;
+}
+
+/** Exact 12-slot pastel polity fill RGB table shared with WebGL `polityColor(rawIdx)` (`idx = mod(polityId, 12)`). */
+export const POLITY_FILL_PALETTE_RGB: readonly (readonly [number, number, number])[] = [
+  [0.895, 0.620, 0.595],
+  [0.585, 0.710, 0.875],
+  [0.640, 0.795, 0.605],
+  [0.905, 0.805, 0.565],
+  [0.745, 0.655, 0.845],
+  [0.565, 0.800, 0.765],
+  [0.920, 0.705, 0.540],
+  [0.625, 0.665, 0.875],
+  [0.765, 0.835, 0.565],
+  [0.885, 0.630, 0.720],
+  [0.575, 0.775, 0.875],
+  [0.865, 0.810, 0.615],
+] as const;
+
+export const SUBDIVISION_TINT_COUNT = 6;
+
+/** Exact 6-slot RGB shifts shared between `deriveSubdivisionColorHex` and WebGL `subdivisionColor`. */
+export const SUBDIVISION_TINT_SHIFTS_RGB: readonly (readonly [number, number, number])[] = [
+  [0.0, 0.0, 0.0],
+  [0.14, 0.11, 0.04],
+  [-0.15, -0.12, -0.05],
+  [0.04, 0.11, 0.15],
+  [-0.08, -0.13, -0.15],
+  [0.16, 0.16, 0.12],
+] as const;
+
+export function deriveSubdivisionColorHex(
+  polityId: number,
+  tintIndex: number,
+  tier: 'province' | 'municipality',
+): string {
+  const n = POLITY_FILL_PALETTE_RGB.length;
+  const baseIdx = ((Math.floor(polityId) % n) + n) % n;
+  const base = POLITY_FILL_PALETTE_RGB[baseIdx]!;
+  const slot =
+    ((Math.floor(tintIndex) % SUBDIVISION_TINT_COUNT) + SUBDIVISION_TINT_COUNT) %
+    SUBDIVISION_TINT_COUNT;
+  const shift = SUBDIVISION_TINT_SHIFTS_RGB[slot]!;
+  const amp = tier === 'municipality' ? 0.75 : 1.0;
+  const toByte = (v: number): string =>
+    Math.round(Math.max(0.04, Math.min(0.98, v)) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(base[0] + shift[0] * amp)}${toByte(base[1] + shift[1] * amp)}${toByte(base[2] + shift[2] * amp)}`;
+}
+
+export interface Province {
+  /** 1-indexed unique province ID (0 = unclaimed / no province). */
+  id: number;
+  /** Parent Polity.id. */
+  polityId: number;
+  /** Anchor settlement ID (the polity's capital or a provincial seat). */
+  seatSettlementId: number;
+  /** Short regional name (e.g. "Valenmark"). */
+  name: string;
+  /** Regime- and context-matched administrative form (e.g. "Duchy", "March", "Diocese", "Crownland"). */
+  form: string;
+  /** Formal full title (e.g. "Duchy of Valenmark"). */
+  fullName: string;
+  /** Tonal hex variant matching the exact WebGL subdivision fill color. */
+  colorHex: string;
+  /** 0..5 graph-colored tonal variation slot within the parent polity. */
+  tintIndex: number;
+  /** True for the province anchored on the polity's national capital. */
+  isCapitalProvince: boolean;
+  /** Protects name, form, seat, tintIndex, and colorHex across selective recompute. */
+  pinned: boolean;
+}
+
+export interface Municipality {
+  /** 1-indexed unique municipality ID (0 = unclaimed / no municipality). */
+  id: number;
+  /** Parent Polity.id. */
+  polityId: number;
+  /** Parent Province.id (strictly nested). */
+  provinceId: number;
+  /** Anchor settlement ID (capital, provincial seat, or municipal seat). */
+  seatSettlementId: number;
+  /** Local seat-derived name (e.g. "Oakhaven"). */
+  name: string;
+  /** Regime-matched local administrative form (e.g. "Shire", "Commune", "Parish", "Borough"). */
+  form: string;
+  /** Formal full title (e.g. "Shire of Oakhaven"). */
+  fullName: string;
+  /** Tonal hex variant matching the exact WebGL subdivision fill color. */
+  colorHex: string;
+  /** 0..5 graph-colored tonal variation slot within the parent province. */
+  tintIndex: number;
+  /** Protects name, form, seat, tintIndex, and colorHex across selective recompute. */
   pinned: boolean;
 }
 
@@ -408,6 +570,90 @@ export type WardLandUse =
 export type WealthStratum = 'destitute' | 'poor' | 'modest' | 'affluent' | 'elite';
 export type UrbanDensity = 'sparse' | 'moderate' | 'dense';
 
+export const ARCHITECTURE_LAYERING_MODES = [
+  'native',
+  'conquest-overlay',
+  'dual-city',
+  'reoccupied-ruin',
+  'syncretic',
+] as const;
+
+export type ArchitectureLayeringMode = (typeof ARCHITECTURE_LAYERING_MODES)[number];
+
+export interface SettlementArchitecture {
+  /** Dominant/newer/ruling visible architectural tradition. */
+  primaryStyle: ArchitecturalStyle;
+  /** Older/conquered/precursor or secondary blended stratum; always !== primaryStyle when set. */
+  substrateStyle?: ArchitecturalStyle;
+  /** Precursor, conquered, or secondary culture responsible for substrateStyle (when applicable). */
+  substrateCultureId?: number;
+  layeringMode: ArchitectureLayeringMode;
+}
+
+export const WARD_CULTURE_TAGS = ['foreign-quarter', 'citadel-enclave', 'old-town'] as const;
+export type WardCultureTag = (typeof WARD_CULTURE_TAGS)[number];
+
+const CONQUEST_SUBSTRATE_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
+  'market',
+  'bathhouse',
+  'waterworks',
+  'theater',
+  'tavern',
+  'inn',
+  'arena',
+  'granary',
+  'warehouse',
+  'caravanserai',
+  'guildhall',
+  'manufactory',
+]);
+
+const SYNCRETIC_SUBSTRATE_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
+  'market',
+  'bathhouse',
+  'theater',
+  'caravanserai',
+  'guildhall',
+  'tavern',
+]);
+
+/** Resolves the architectural style for a settlement landmark/institution under a palimpsest layering mode. */
+export function resolveLandmarkPalimpsestStyle(
+  arch: SettlementArchitecture,
+  kind: InstitutionKind,
+  ward?: Pick<Ward, 'cultureTag' | 'enclosureRank'>,
+): ArchitecturalStyle {
+  if (
+    !arch.substrateStyle ||
+    arch.layeringMode === 'native' ||
+    arch.layeringMode === 'reoccupied-ruin'
+  ) {
+    return arch.primaryStyle;
+  }
+  if (arch.layeringMode === 'conquest-overlay') {
+    if (
+      CONQUEST_SUBSTRATE_KINDS.has(kind) &&
+      ward?.cultureTag !== 'citadel-enclave' &&
+      (ward === undefined || ward.cultureTag === 'old-town' || (ward.enclosureRank ?? 1) > 0)
+    ) {
+      return arch.substrateStyle;
+    }
+    return arch.primaryStyle;
+  }
+  if (arch.layeringMode === 'dual-city') {
+    if (
+      ward?.cultureTag === 'citadel-enclave' ||
+      kind === 'citadel' ||
+      kind === 'palace' ||
+      kind === 'chancellery'
+    ) {
+      return arch.primaryStyle;
+    }
+    return arch.substrateStyle;
+  }
+  return SYNCRETIC_SUBSTRATE_KINDS.has(kind) ? arch.substrateStyle : arch.primaryStyle;
+}
+
 export interface Ward {
   id: string;
   name: string;
@@ -416,6 +662,8 @@ export interface Ward {
   density: UrbanDensity;
   enclosureRank: number;
   institutionIds: string[];
+  cultureTag?: WardCultureTag;
+  cultureId?: number;
   pinned: boolean;
 }
 
@@ -922,7 +1170,11 @@ export interface Settlement {
   lon: number;
   lat: number;
   polityId: number;
+  provinceId?: number;
+  municipalityId?: number;
   cultureId: number;
+  cultureShares?: Record<number, number>;
+  architecture?: SettlementArchitecture;
   religionShares: Record<number, number>;
   languageShares: Record<number, number>;
   citySeed: number;

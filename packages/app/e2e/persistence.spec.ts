@@ -422,11 +422,9 @@ for (const failure of IDB_FAILURES) {
     await page.addInitScript(failure.init);
     await page.goto('/');
 
-    await expect(page.getByRole('alert')).toContainText(
-      'Your saved session could not be opened: IndexedDB blocked',
-    );
+    await expect(page.getByRole('alert')).toContainText('IndexedDB blocked');
     await expect(page.getByTestId('world-summary')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Start a new world' }).click();
+    await page.getByRole('button', { name: 'New world' }).click();
     await waitForWorld(page);
     await expect(page.getByTestId('world-summary')).toHaveAttribute('data-template', 'continents');
     expect(pageErrors).toEqual([]);
@@ -525,6 +523,12 @@ async function saveAs(page: Page, name: string): Promise<string> {
   return file.slice(0, -'.fantasymap.json'.length);
 }
 
+async function resetWorld(page: Page): Promise<void> {
+  await page.getByTestId('new-world').click();
+  const confirm = page.getByTestId('confirm-reset');
+  if (await confirm.isVisible()) await confirm.click();
+}
+
 async function downloaded(
   page: Page,
   click: () => Promise<unknown>,
@@ -549,15 +553,15 @@ test('save, build another world, load: same world', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('saves-dialog')).toBeHidden();
 
-  await buildWith(page, () => page.getByTestId('new-world').click());
+  await buildWith(page, () => resetWorld(page));
   expect((await worldShown(page)).summary.seed).not.toBe(saved.summary.seed);
 
   await page.getByTestId('open-saves').click();
   const row = page.getByTestId(`save-row-${id}`);
   await row.getByTestId('load-save').click();
-  // The world shown is not saved: loading asks first, inside the dialog.
-  await expect(row).toContainText('Discard the current world?');
-  await buildWith(page, () => row.getByTestId('confirm-load').click());
+  // The world shown is not saved: loading asks first in a confirmation dialog.
+  await expect(page.getByTestId('confirm-load')).toBeVisible();
+  await buildWith(page, () => page.getByTestId('confirm-load').click());
   await expect(page.getByTestId('saves-dialog')).toBeHidden();
 
   expect(await worldShown(page)).toEqual(saved);
@@ -628,25 +632,16 @@ test('download then upload makes an identical save', async ({ page }) => {
   expect(second.text).toBe(first.text);
 });
 
-test('a save is renamed and deleted from the Saves dialog', async ({ page }) => {
+test('a save is deleted from the Saves dialog', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');
   await waitForWorld(page);
   const id = await saveAs(page, 'Draft');
-  const draft = page.getByTestId(`save-row-${id}`);
-  await draft.getByTestId('rename-save').click();
-  await draft.getByRole('textbox').fill('Final');
-  await draft.getByRole('textbox').press('Enter');
-  // The save moves to its new name's file; the world it is the save of takes the name too.
-  const row = page.getByTestId('save-row-final');
-  await expect(row).toContainText('Final');
-  expect(await savedFiles(page)).toEqual(['final.fantasymap.json']);
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('world-name')).toHaveText('Final');
-  await page.getByTestId('open-saves').click();
+  const row = page.getByTestId(`save-row-${id}`);
+  await expect(row).toContainText('Draft');
   await row.getByTestId('delete-save').click();
-  await expect(row).toContainText('Delete this save?');
-  await row.getByTestId('confirm-delete').click();
+  await expect(page.getByTestId('confirm-delete')).toBeVisible();
+  await page.getByTestId('confirm-delete').click();
   await expect(row).toHaveCount(0);
 });
 
@@ -663,8 +658,9 @@ test('a world renamed in its title is unsaved: opening a save asks first, and Sa
   await page.getByTestId('open-saves').click();
   const row = page.getByTestId(`save-row-${id}`);
   await row.getByTestId('load-save').click();
-  await expect(row).toContainText('Discard the current world?');
-  await row.getByTestId('cancel-confirm').click();
+  const confirm = page.locator('[data-testid="confirm-dialog"][open]');
+  await expect(confirm.getByTestId('confirm-load')).toBeVisible();
+  await confirm.getByTestId('cancel-confirm').click();
   await page.keyboard.press('Escape');
 
   await page.getByTestId('save-world').click();
@@ -687,18 +683,21 @@ test("a save changed in another tab is followed when moved, and never written ov
   await page.getByTestId('save-world').click();
   await expect.poll(() => savedFiles(page)).toEqual(['elder-coast.fantasymap.json']);
 
-  // Tab B renames that save to Other, then saves a new world named Elder Coast at its old file.
+  // Tab B opens that save, renames it via the title + Save to Other, then resets and saves a new Elder Coast.
   const b = await context.newPage();
   await b.goto('/');
   await waitForWorld(b);
   await b.getByTestId('open-saves').click();
-  const row = b.getByTestId('save-row-elder-coast');
-  await row.getByTestId('rename-save').click();
-  await row.getByRole('textbox').fill('Other');
-  await row.getByRole('textbox').press('Enter');
-  await expect(b.getByTestId('save-row-other')).toBeVisible();
-  await b.keyboard.press('Escape');
-  await buildWith(b, () => b.getByTestId('new-world').click());
+  await b.getByTestId('save-row-elder-coast').getByTestId('load-save').click();
+  if (await b.getByTestId('confirm-load').isVisible()) {
+    await buildWith(b, () => b.getByTestId('confirm-load').click());
+  } else {
+    await waitForWorld(b);
+  }
+  await nameWorld(b, 'Other');
+  await b.getByTestId('save-world').click();
+  await expect.poll(() => savedFiles(b)).toEqual(['other.fantasymap.json']);
+  await buildWith(b, () => resetWorld(b));
   await nameWorld(b, 'Elder Coast');
   await b.getByTestId('save-world').click();
   await expect
@@ -714,8 +713,8 @@ test("a save changed in another tab is followed when moved, and never written ov
   expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
   await expect(page.getByTestId('world-name')).toHaveText('Elder Coast');
 
-  // A's save deleted elsewhere and another save stored at its file: Save writes nothing over,
-  // says so, and offers a new copy.
+  // A's save deleted elsewhere and another save stored at its file: Save never overwrites the
+  // other world; it creates a new copy under the next free slug.
   const other = worldB.replace(/"uuid": "[^"]+"/, '"uuid": "00000000-0000-4000-8000-000000000000"');
   expect(other).not.toBe(worldB);
   await b.evaluate(
@@ -731,20 +730,14 @@ test("a save changed in another tab is followed when moved, and never written ov
     other,
   );
   await page.getByTestId('save-world').click();
-  const notice = page.getByTestId('save-link-notice');
-  await expect(notice).toBeVisible();
-  expect(await savedText(page, 'elder-coast-2.fantasymap.json')).toBe(other);
-  expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
-  await page.getByTestId('save-link-copy').click();
   await expect
     .poll(() => savedFiles(page))
     .toEqual(['elder-coast-2.fantasymap.json', 'elder-coast-3.fantasymap.json', 'elder-coast.fantasymap.json']);
-  await expect(notice).toHaveCount(0);
   expect(await savedText(page, 'elder-coast-2.fantasymap.json')).toBe(other);
   expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
 });
 
-test('footer offers Regenerate, Save and Open', async ({ page }) => {
+test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   test.setTimeout(240_000);
   await page.goto('/');
   await waitForWorld(page);
@@ -757,21 +750,16 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
       .getByRole('button')
       .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()));
 
-  // Every footer control (Regenerate, the Save group, Open), borders included, is one height.
-  const controlHeights = () =>
-    footer.evaluate((f) => [...f.children].map((c) => c.getBoundingClientRect().height));
-  const oneHeight = async () => {
-    const heights = await controlHeights();
-    expect(heights).toHaveLength(3);
-    expect(new Set(heights).size).toBe(1);
-  };
-
-  // A world with no save: Regenerate, one Save, Open; the title is the panel's name.
-  expect(await footerButtons()).toEqual(['Regenerate', 'Save this world', 'Open a saved world']);
-  await oneHeight();
-  // Save and Open carry their word beside the icon (the icon's ligature is lowercase).
+  // A world with no save: Regenerate, Save (unsplit — progressive disclosure), Open, Reset; the title is the panel's name.
+  expect(await footerButtons()).toEqual([
+    'Regenerate',
+    'Save this world (unsaved changes)',
+    'Open a saved world',
+    'Reset to a new world',
+  ]);
   await expect(save).toContainText('Save');
   await expect(footer.getByTestId('open-saves')).toContainText('Open');
+  await expect(footer.getByTestId('new-world')).toContainText('Reset');
   await expect(copy).toHaveCount(0);
   await expect(title).toHaveText('Atlas');
 
@@ -803,8 +791,8 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
     'Save this world',
     'Save a new copy',
     'Open a saved world',
+    'Reset to a new world',
   ]);
-  await oneHeight();
 
   // Save overwrites that save.
   const savedAt = async () =>
@@ -830,8 +818,8 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
   await expect(title).toHaveText('Élan Vital');
   await expect(copy).toBeVisible();
 
-  // A new world has no name and no save yet.
-  await buildWith(page, () => page.getByTestId('new-world').click());
+  // Reset starts a new world with no name and no save yet.
+  await buildWith(page, () => resetWorld(page));
   await expect(title).toHaveText('Atlas');
   await expect(copy).toHaveCount(0);
 
@@ -845,7 +833,7 @@ test('footer offers Regenerate, Save and Open', async ({ page }) => {
   expect((await savedFiles(page)).filter((f) => f.startsWith('second'))).toEqual(['second.fantasymap.json']);
 
   // A named world with no save, saved with a double click: one save.
-  await buildWith(page, () => page.getByTestId('new-world').click());
+  await buildWith(page, () => resetWorld(page));
   await title.click();
   await input.fill('Third');
   await input.press('Escape');
@@ -879,13 +867,15 @@ test('footer Regenerate is on every Atlas tab', async ({ page }) => {
   await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'true');
 });
 
-test('New world changes the seed and rebuilds', async ({ page }) => {
+test('Reset confirms when unsaved, changes the seed, and rebuilds', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');
   await waitForWorld(page);
   const summary = page.getByTestId('world-summary');
   const before = await summary.getAttribute('data-seed');
-  await buildWith(page, () => page.getByTestId('new-world').click());
+  await page.getByTestId('new-world').click();
+  await expect(page.getByTestId('confirm-reset')).toBeVisible();
+  await buildWith(page, () => page.getByTestId('confirm-reset').click());
   const seed = await page.getByTestId('seed-input').inputValue();
   expect(seed).not.toBe(before);
   await expect(summary).toHaveAttribute('data-seed', seed);
@@ -925,8 +915,8 @@ for (const [label, init] of [
     await expect(page.getByTestId('save-world')).toHaveAttribute('title', unavailable);
     await page.getByTestId('open-saves').click();
     await expect(page.getByTestId('saves-dialog')).toBeVisible();
-    await expect(page.getByTestId('upload-save')).toBeDisabled();
-    // The world shown can still leave as a file.
+    // Even without OPFS, the user can still download or upload a world file directly in memory.
+    await expect(page.getByTestId('upload-save')).toBeEnabled();
     const file = await downloaded(page, () => page.getByTestId('download-current').click());
     expect(JSON.parse(file.text)).toMatchObject({ format: 'fantasy-maps-world', formatVersion: 1 });
   });

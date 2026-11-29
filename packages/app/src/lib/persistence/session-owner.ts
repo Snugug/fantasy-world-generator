@@ -21,8 +21,15 @@ export function createSessionOwner(opts: {
   registry: Pick<SliceRegistry, 'setWritable' | 'writeAll'>;
   channel: BroadcastChannelLike;
   tabId: string;
-  doc: { visibilityState: string; addEventListener(t: string, f: () => void): void };
-  win: { addEventListener(t: string, f: () => void): void };
+  doc: {
+    visibilityState: string;
+    addEventListener(t: string, f: () => void): void;
+    removeEventListener?(t: string, f: () => void): void;
+  };
+  win: {
+    addEventListener(t: string, f: () => void): void;
+    removeEventListener?(t: string, f: () => void): void;
+  };
 }): SessionOwner {
   const { registry, channel, tabId, doc, win } = opts;
   let owner = false;
@@ -41,12 +48,13 @@ export function createSessionOwner(opts: {
     owner = false;
     registry.setWritable(false);
   };
+  const onVisibilityChange = () => {
+    if (doc.visibilityState === 'visible') claim();
+  };
 
   channel.addEventListener('message', onMessage);
   win.addEventListener('focus', claim);
-  doc.addEventListener('visibilitychange', () => {
-    if (doc.visibilityState === 'visible') claim();
-  });
+  doc.addEventListener('visibilitychange', onVisibilityChange);
 
   return {
     start() {
@@ -57,6 +65,8 @@ export function createSessionOwner(opts: {
     dispose() {
       disposed = true;
       channel.removeEventListener('message', onMessage);
+      win.removeEventListener?.('focus', claim);
+      doc.removeEventListener?.('visibilitychange', onVisibilityChange);
     },
     get owner() {
       return owner;

@@ -1,22 +1,28 @@
 <script lang="ts">
   import {
+    isLivingCulture,
     resolveInstitutionLabel,
+    resolveLandmarkPalimpsestStyle,
     resolveSettlementScaleBand,
     type AdministrativeTier,
-    type ArchitecturalStyle,
+    type Culture,
     type Institution,
     type Language,
     type Religion,
     type Route,
     type SacredFigureKind,
     type Settlement,
+    type SettlementArchitecture,
   } from '@fantasy-maps/core';
   import {
+    formatArchitectureHeritage,
     formatElevation,
     formatLanguageMeta,
     formatPrecipitation,
     formatSlugLabel,
+    formatSubstrateSummary,
     formatTemperature,
+    formatWardCultureTag,
     isOverlayChecked,
     resolveDeFactoPolityLanguage,
     resolveStreetBuildingReligion,
@@ -78,7 +84,7 @@
   const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
 
   type Subject = {
-    kind: 'realm' | 'settlement' | 'street' | 'line' | 'ground';
+    kind: 'realm' | 'settlement' | 'street' | 'line' | 'volcano' | 'ground';
     icon: string;
     title: string;
     kicker: string | null;
@@ -115,6 +121,17 @@
     if (hit.settlement) {
       const tier = TIER[hit.settlement.administrativeTier];
       return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+    }
+    if (hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
+      const act = hit.volcano.activity === 'active' ? 'Active' : 'Dormant';
+      return {
+        kind: 'volcano',
+        icon: 'volcano',
+        title: hit.volcano.name,
+        kicker: `${act} ${formatSlugLabel(hit.volcano.kind)}`,
+        ward: null,
+        landUse: null,
+      };
     }
     if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
     if (hit.route && isRouteOverlayActive(hit.route)) {
@@ -175,6 +192,7 @@
         : null;
 
     return {
+      provinces: (store.summary.provinces ?? []).filter((p) => p.polityId === feature.polityId).length,
       settlements: towns.length,
       population: towns.reduce((sum, t) => sum + t.population, 0),
       capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
@@ -202,6 +220,22 @@
       .map(([k, share]) => ({ language: byId.get(Number(k)), share }))
       .filter((x): x is { language: Language; share: number } => Boolean(x.language && x.share > 0))
       .sort((a, b) => b.share - a.share || a.language.id - b.language.id);
+  }
+
+  function sortedSettlementCultures(s: Settlement): Array<{ culture: Culture; share: number }> {
+    const list = store.summary?.cultures ?? [];
+    if (list.length === 0) return [];
+    const byId = new Map(list.map((c) => [c.id, c]));
+    const entries = Object.entries(s.cultureShares ?? {})
+      .map(([k, share]) => ({ culture: byId.get(Number(k)), share }))
+      .filter(
+        (x): x is { culture: Culture; share: number } =>
+          Boolean(x.culture && isLivingCulture(x.culture) && x.share > 0),
+      )
+      .sort((a, b) => b.share - a.share || a.culture.id - b.culture.id);
+    if (entries.length > 0) return entries;
+    const primary = byId.get(s.cultureId);
+    return primary && isLivingCulture(primary) ? [{ culture: primary, share: 1 }] : [];
   }
 
   const FIGURE_LABEL: Record<SacredFigureKind, string> = {
@@ -371,6 +405,12 @@
             <span><span class="visually-hidden">Capital: </span>{realm.capital}</span>
           </abbr>
         {/if}
+        {#if realm.provinces > 0}
+          <abbr class="metric-chip" title="Provinces" data-testid="inspector-realm-provinces">
+            <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>
+            <span>{realm.provinces.toLocaleString('en-US')}<span class="visually-hidden"> {realm.provinces === 1 ? 'province' : 'provinces'}</span></span>
+          </abbr>
+        {/if}
         <abbr class="metric-chip" title="Settlements">
           <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
           <span>{realm.settlements.toLocaleString('en-US')}<span class="visually-hidden"> settlements</span></span>
@@ -431,9 +471,42 @@
       streetReligion?.religion && holyStatus && streetReligion.religion.id === holyStatus.religion.id
         ? holyStatus
         : null}
-    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion)}
+    {@const activeWard =
+      hit.settlement && subject.kind === 'street'
+        ? (hit.ward ??
+          (subject.ward
+            ? (hit.settlement.wards.find((w) => w.id === subject.ward?.id) ?? null)
+            : null))
+        : null}
+    {@const activeWardTagLabel =
+      activeWard?.cultureTag
+        ? formatWardCultureTag(
+            activeWard.cultureTag,
+            activeWard.cultureId,
+            store.summary?.cultures ?? [],
+          )
+        : null}
+    {@const ruinedPrecursorCulture =
+      hit.settlement?.architecture?.layeringMode === 'reoccupied-ruin' &&
+      hit.settlement.architecture.substrateCultureId !== undefined
+        ? (store.summary?.cultures ?? []).find(
+            (c) => c.id === hit.settlement?.architecture?.substrateCultureId,
+          ) ?? null
+        : null}
+    {@const isRuinedLandmarkHit = Boolean(hit.landmark?.ruined)}
+    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit)}
       {@const townId = hit.settlement.id}
       <div class="street-focus-block" data-testid="inspector-street-focus">
+        {#if isRuinedLandmarkHit}
+          <div class="fact-row">
+            <abbr class="metric-chip" data-testid="inspector-ruin-badge" title="Ancient precursor ruin">
+              <span class="material-symbols-outlined" aria-hidden="true">castle</span>
+              <span>
+                <span class="visually-hidden">Heritage: </span>Ancient Ruin{ruinedPrecursorCulture ? ` · ${ruinedPrecursorCulture.name}` : ''}
+              </span>
+            </abbr>
+          </div>
+        {/if}
         {#if streetReligion}
           <div class="street-religion-section" data-testid="inspector-building-religion">
             <div class="street-religion-row">
@@ -478,7 +551,7 @@
             {/if}
           </div>
         {/if}
-        {#if subject.ward || subject.landUse}
+        {#if subject.ward || subject.landUse || activeWardTagLabel}
           <div class="fact-row">
             {#if subject.ward}
               {@const ward = subject.ward}
@@ -493,8 +566,27 @@
                 <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
               </abbr>
             {/if}
+            {#if activeWardTagLabel}
+              <abbr class="metric-chip" data-testid="inspector-ward-culture-tag" title="Cultural heritage">
+                <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
+                <span><span class="visually-hidden">Cultural quarter: </span>{activeWardTagLabel}</span>
+              </abbr>
+            {/if}
           </div>
         {/if}
+      </div>
+    {/if}
+
+    {#if hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')}
+      <div class="fact-row" data-testid="inspector-volcano">
+        <abbr class="metric-chip" title="Tectonic setting">
+          <span class="material-symbols-outlined" aria-hidden="true">volcano</span>
+          <span>{formatSlugLabel(hit.volcano.tectonicSetting)}</span>
+        </abbr>
+        <abbr class="metric-chip" title="Summit elevation">
+          <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
+          <span>{formatElevation(hit.volcano.elevationMeters, store.distanceUnit)}</span>
+        </abbr>
       </div>
     {/if}
 
@@ -502,10 +594,25 @@
       {@const s = hit.settlement}
       {@const settlementPolity =
         hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
+      {@const allCultures = store.summary?.cultures ?? []}
+      {@const settlementProvince =
+        hit.province ??
+        (s.provinceId
+          ? (store.summary?.provinces ?? []).find((p) => p.id === s.provinceId) ?? null
+          : null)}
+      {@const settlementMunicipality =
+        hit.municipality ??
+        (s.municipalityId
+          ? (store.summary?.municipalities ?? []).find((m) => m.id === s.municipalityId) ?? null
+          : null)}
       {@const settlementCulture =
-        hit.culture ?? store.summary?.cultures?.find((c) => c.id === s.cultureId) ?? null}
-      {@const archStyle: ArchitecturalStyle =
-        settlementCulture?.architecturalStyle ?? 'medieval-european'}
+        hit.culture ?? allCultures.find((c) => c.id === s.cultureId) ?? null}
+      {@const settlementArch: SettlementArchitecture = s.architecture ?? {
+        primaryStyle: settlementCulture?.architecturalStyle ?? 'medieval-european',
+        layeringMode: 'native',
+      }}
+      {@const archHeritageLabel = formatArchitectureHeritage(settlementArch, allCultures)}
+      {@const settlementCultures = sortedSettlementCultures(s)}
       {@const topInstitutions = prioritizeInstitutions(s.institutions)}
       {@const tier = TIER[s.administrativeTier]}
       {@const bucket = wealthBucket(s.economy.prosperity, worldProsperity)}
@@ -532,21 +639,58 @@
         </div>
 
         <div class="fact-row" data-testid="settlement-culture-style">
-          {#if settlementCulture}
-            <abbr class="metric-chip" title="Culture">
-              <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
-              <span><span class="visually-hidden">Culture: </span>{settlementCulture.name}</span>
-            </abbr>
-          {/if}
-          <abbr class="metric-chip" title="Building style">
+          <abbr class="metric-chip" data-testid="settlement-architecture" title="Architectural style">
             <span class="material-symbols-outlined" aria-hidden="true">architecture</span>
-            <span><span class="visually-hidden">Building style: </span>{formatSlugLabel(archStyle)}</span>
+            <span><span class="visually-hidden">Architectural style: </span>{archHeritageLabel}</span>
           </abbr>
         </div>
+
+        {#if settlementArch.layeringMode === 'reoccupied-ruin'}
+          <div class="fact-row">
+            <button
+              type="button"
+              class="item-chip with-sign"
+              data-testid="settlement-ruin-jump"
+              title="Jump to ancient precursor ruins on the map"
+              onclick={() =>
+                store.goToCityItem(s.id, {
+                  kind: 'landmark',
+                  institutionId: 'ruin-1',
+                  wardId: s.wards[0]?.id,
+                })}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">castle</span>
+              <span>Ruined Sanctuary</span>
+            </button>
+          </div>
+        {/if}
 
         {#if settlementPolity && !hit.polity}
           <div class="settlement-polity">
             Realm: <span class="polity-name">{settlementPolity.name}</span>
+          </div>
+        {/if}
+
+        {#if settlementProvince || settlementMunicipality}
+          <div class="subdivision-lines">
+            {#if settlementProvince}
+              <div class="subdivision-row" data-testid="inspector-province">
+                <span class="polity-dot" style:background-color={settlementProvince.colorHex} aria-hidden="true"></span>
+                <span class="subdivision-name">{settlementProvince.fullName}</span>
+                {#if settlementProvince.seatSettlementId === s.id}
+                  <span class="subdivision-role">Seat</span>
+                {/if}
+              </div>
+            {/if}
+            {#if settlementMunicipality}
+              <div class="subdivision-row" data-testid="inspector-municipality">
+                <span class="polity-dot" style:background-color={settlementMunicipality.colorHex} aria-hidden="true"></span>
+                <span class="subdivision-name">{settlementMunicipality.fullName}</span>
+                {#if settlementMunicipality.seatSettlementId === s.id}
+                  <span class="subdivision-role">Seat</span>
+                {/if}
+              </div>
+            {/if}
           </div>
         {/if}
 
@@ -672,6 +816,34 @@
           </section>
         {/if}
 
+        {#if settlementCultures.length > 0}
+          <section class="faith-block" data-testid="inspector-cultures" aria-labelledby="inspector-cultures-heading">
+            <h3 class="block-heading" id="inspector-cultures-heading">
+              <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
+              <span>Cultures</span>
+            </h3>
+            <div class="faith-bar" aria-hidden="true">
+              {#each settlementCultures as entry (entry.culture.id)}
+                <span
+                  class="faith-bar-seg"
+                  style:flex-grow={entry.share}
+                  style:background-color={entry.culture.colorHex}
+                  title="{entry.culture.name} ({Math.round(entry.share * 100)}%)"
+                ></span>
+              {/each}
+            </div>
+            <ul class="faith-list">
+              {#each settlementCultures as entry (entry.culture.id)}
+                <li class="faith-row">
+                  <span class="faith-swatch" style:background-color={entry.culture.colorHex} aria-hidden="true"></span>
+                  <span class="faith-name">{entry.culture.name}</span>
+                  <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+
         <div class="form-line" data-testid="settlement-physical-form">
           {formatPhysicalForm(s)}
         </div>
@@ -684,14 +856,15 @@
             </span>
             <ul class="item-chips" aria-labelledby="inspector-wards-label" data-testid="inspector-wards">
               {#each s.wards as w (w.id)}
+                {@const wTag = w.cultureTag ? formatWardCultureTag(w.cultureTag, w.cultureId, allCultures) : null}
                 <li>
                   <button
                     type="button"
                     class="item-chip"
-                    title={formatSlugLabel(w.landUse)}
+                    title={wTag ? `${formatSlugLabel(w.landUse)} · ${wTag}` : formatSlugLabel(w.landUse)}
                     onclick={() => store.goToCityItem(s.id, { kind: 'ward', wardId: w.id })}
                   >
-                    {w.name}<span class="visually-hidden">, {formatSlugLabel(w.landUse)}</span>
+                    {w.name}<span class="visually-hidden">, {formatSlugLabel(w.landUse)}{wTag ? `, ${wTag}` : ''}</span>
                   </button>
                 </li>
               {/each}
@@ -707,13 +880,15 @@
             </span>
             <ul class="item-chips" aria-labelledby="inspector-institutions-label" data-testid="inspector-institutions">
               {#each topInstitutions as inst (inst.id)}
+                {@const instWard = s.wards.find((w) => w.id === inst.anchoredWardId)}
+                {@const instStyle = resolveLandmarkPalimpsestStyle(settlementArch, inst.kind, instWard)}
                 <li>
                   <button
                     type="button"
                     class="item-chip"
                     onclick={() => store.goToCityItem(s.id, { kind: 'landmark', institutionId: inst.id, wardId: inst.anchoredWardId })}
                   >
-                    {resolveInstitutionLabel(inst.kind, archStyle, inst.scale)}{inst.tag ? ` (${inst.tag})` : ''}
+                    {resolveInstitutionLabel(inst.kind, instStyle, inst.scale)}{inst.tag ? ` (${inst.tag})` : ''}
                   </button>
                 </li>
               {/each}
@@ -744,6 +919,22 @@
         <span class="unclaimed-label">Unclaimed Frontier</span>
       {/if}
     </div>
+    {#if !hit.settlement && (hit.province || hit.municipality)}
+      <div class="subdivision-lines ground-subdivisions">
+        {#if hit.province}
+          <div class="subdivision-row" data-testid="inspector-ground-province">
+            <span class="polity-dot" style:background-color={hit.province.colorHex} aria-hidden="true"></span>
+            <span class="subdivision-name">{hit.province.fullName}</span>
+          </div>
+        {/if}
+        {#if hit.municipality}
+          <div class="subdivision-row" data-testid="inspector-ground-municipality">
+            <span class="polity-dot" style:background-color={hit.municipality.colorHex} aria-hidden="true"></span>
+            <span class="subdivision-name">{hit.municipality.fullName}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
     {#if !hit.settlement && hit.religions.length > 0}
       {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
       {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
@@ -821,6 +1012,47 @@
         </ul>
       </div>
     {/if}
+    {#if !hit.settlement && hit.cultures.length > 0}
+      {@const groundCultureSum = hit.cultures.reduce((acc, entry) => acc + entry.share, 0)}
+      {@const groundCultureRemainder = Math.max(0, 1 - groundCultureSum)}
+      <div class="ground-faith-block tabular" data-testid="inspector-ground-cultures">
+        <div class="block-heading">
+          <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
+          <span>Cultures</span>
+        </div>
+        <div class="faith-bar compact" aria-hidden="true">
+          {#each hit.cultures as entry (entry.culture.id)}
+            <span
+              class="faith-bar-seg"
+              style:flex-grow={entry.share}
+              style:background-color={entry.culture.colorHex}
+              title="{entry.culture.name} ({Math.round(entry.share * 100)}%)"
+            ></span>
+          {/each}
+          {#if groundCultureRemainder >= 0.02}
+            <span
+              class="faith-bar-seg faith-bar-other"
+              style:flex-grow={groundCultureRemainder}
+              title="Other minor cultures ({Math.round(groundCultureRemainder * 100)}%)"
+            ></span>
+          {/if}
+        </div>
+        <ul class="faith-list">
+          {#each hit.cultures as entry (entry.culture.id)}
+            <li class="faith-row">
+              <span class="faith-swatch" style:background-color={entry.culture.colorHex} aria-hidden="true"></span>
+              <span class="faith-name">{entry.culture.name}</span>
+              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+    {#if !hit.settlement && hit.substrateCulture}
+      <p class="substrate-note" data-testid="inspector-ground-substrate">
+        {formatSubstrateSummary(hit.substrateCulture)}
+      </p>
+    {/if}
 
     <div class="telemetry-row tabular">
       <abbr
@@ -849,6 +1081,17 @@
         <span class="material-symbols-outlined" aria-hidden="true">rainy</span>
         <span>{formatPrecipitation(hit.precipMm, store.distanceUnit)}</span>
       </abbr>
+
+      {#if hit.seismicHazard > 0}
+        <abbr
+          class="metric-chip"
+          title="Seismic hazard ({hit.tectonicPlateName ?? 'Tectonic zone'})"
+          data-testid="metric-seismic"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
+          <span>Seismic: {formatSlugLabel(hit.seismicHazardLevel)}</span>
+        </abbr>
+      {/if}
     </div>
 
     <div class="linear-features-slot" data-testid="inspector-linear-slot">
@@ -1236,6 +1479,38 @@
     color: var(--text-secondary);
   }
 
+  .subdivision-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+
+  .ground-subdivisions {
+    margin-top: 0.25rem;
+  }
+
+  .subdivision-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .subdivision-name {
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subdivision-role {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
   .culture-style-line {
     color: var(--accent-brass);
     font-weight: 500;
@@ -1573,6 +1848,13 @@
     font-family: var(--font-mono);
     color: var(--text-primary);
     flex-shrink: 0;
+  }
+
+  .substrate-note {
+    margin: 0.25rem 0 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-style: italic;
   }
 
   .item-chip.with-sign {

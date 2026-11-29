@@ -334,15 +334,17 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 
-  // 10. New world picks a new seed and builds it; typing a seed deterministically regenerates
+  // 10. Dice rolls a random seed (applied on Regenerate); Reset starts a fresh world; typing a seed deterministically regenerates
   await page.getByTestId('atlas-tab-geography').click();
   await expect(page.getByTestId('seed-lock-button')).toHaveCount(0);
   const seedInput = page.getByTestId('seed-input');
   await expect(seedInput).toHaveValue('2026');
 
-  await page.getByTestId('new-world').click();
+  await page.getByTestId('randomize-seed').click();
   await expect(seedInput).not.toHaveValue('2026');
   const rolledSeed = await seedInput.inputValue();
+  await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'true');
+  await applySettings(page);
   await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 

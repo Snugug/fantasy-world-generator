@@ -3,6 +3,7 @@ import {
   PIN_LANGUAGE,
   createPrng,
   deriveSeed,
+  isLivingCulture,
   type Culture,
   type Language,
   type Namebase,
@@ -154,9 +155,42 @@ export function seedLanguages(state: WorldState): void {
   const cultureAdj = buildCultureAdjacency(state);
   const retainedById = new Map(languages.map((l) => [l.id, l]));
 
-  // Group cultures that still need a primaryLanguageId by namebaseId
+  // Pass 1: Seed non-living (extinct / subsumed) cultures' classical/extinct tongues first
+  // so they never become lead = group[0] for living dialects sharing a namebase.
+  for (const c of cultures) {
+    if (isLivingCulture(c)) continue;
+    if (c.pinned && c.primaryLanguageId > 0 && retainedById.has(c.primaryLanguageId)) {
+      const lang = retainedById.get(c.primaryLanguageId)!;
+      c.namebaseId = lang.namebaseId;
+      continue;
+    }
+    const base = resolveNamebaseById(state, c.namebaseId);
+    const langStatus =
+      c.status === 'subsumed' || c.expansionism >= 1.15 ? 'liturgical' : 'extinct';
+    const id = allocId();
+    const name = generateLanguageName(base, rng, usedNames, {
+      kind: 'language',
+      status: langStatus,
+      cultureType: c.cultureType,
+    });
+    languages.push({
+      id,
+      name,
+      kind: 'language',
+      status: langStatus,
+      namebaseId: base.id,
+      originCultureId: c.id,
+      colorHex: pickPaletteColor(paletteCounts, id - 1),
+      pinned: false,
+    });
+    c.primaryLanguageId = id;
+    c.namebaseId = base.id;
+  }
+
+  // Pass 2: Group living cultures that still need a primaryLanguageId by namebaseId
   const groups = new Map<string, Culture[]>();
   for (const c of cultures) {
+    if (!isLivingCulture(c)) continue;
     if (c.pinned && c.primaryLanguageId > 0 && retainedById.has(c.primaryLanguageId)) {
       const lang = retainedById.get(c.primaryLanguageId)!;
       c.namebaseId = lang.namebaseId;
@@ -441,6 +475,24 @@ function assignLiturgicalLanguages(state: WorldState): void {
       continue;
     }
 
+    // Liturgical refugium fallback: if founding settlement sits on a strong subsumed/precursor
+    // substrate whose culture carries a 'liturgical' tongue, adopt that lingua sacra.
+    if (hearth && hearth.cellId >= 0 && hearth.cellId < state.cells.substrateCultureId.length) {
+      const subCid = state.cells.substrateCultureId[hearth.cellId]!;
+      const subStr = state.cells.substrateStrength[hearth.cellId]!;
+      if (subCid > 0 && subStr >= 140) {
+        const subCult = cultureById.get(subCid);
+        const subLang =
+          subCult && subCult.primaryLanguageId > 0
+            ? langById.get(subCult.primaryLanguageId)
+            : undefined;
+        if (subLang && subLang.status === 'liturgical') {
+          r.liturgicalLanguageId = subLang.id;
+          continue;
+        }
+      }
+    }
+
     const baseLang = langById.get(baseLangId);
     if (
       r.form === 'sovereign' &&
@@ -612,12 +664,25 @@ function computeSpokenLanguageShares(state: WorldState, graph: SettlementGraph):
       weights.set(lid, (weights.get(lid) ?? 0) + delta);
     };
 
-    // 1. Local cultural vernacular
-    const c = cultureById.get(s.cultureId);
+    // 1. Local cultural vernacular (driven by multi-cultural cultureShares when present)
     const localLid = primaryLiving[i]!;
-    addWeight(localLid, 1.0);
-    for (const secId of c?.secondaryLanguageIds ?? []) {
-      addWeight(secId, 0.15);
+    const cultShareEntries = Object.entries(s.cultureShares ?? {}).filter(([, v]) => v > 0);
+    if (cultShareEntries.length > 0) {
+      for (const [cidKey, cShare] of cultShareEntries) {
+        const cult = cultureById.get(Number(cidKey));
+        if (!cult) continue;
+        const cLid = resolveLivingLanguageId(cult.primaryLanguageId, langById, fallbackLivingId);
+        addWeight(cLid, cShare * 1.0);
+        for (const secId of cult.secondaryLanguageIds ?? []) {
+          addWeight(secId, cShare * 0.15);
+        }
+      }
+    } else {
+      const c = cultureById.get(s.cultureId);
+      addWeight(localLid, 1.0);
+      for (const secId of c?.secondaryLanguageIds ?? []) {
+        addWeight(secId, 0.15);
+      }
     }
 
     // 2. State official language administrative prestige

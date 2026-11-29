@@ -101,7 +101,10 @@ export function generateWallsAndWater(
   streets: StreetNetworkResult,
   rng: Prng,
 ): WallsAndWaterResult {
-  const { settlement, style, styleSpec, scaleBand, center, baseRadiusM, primaryAxisRad, biome } = ctx;
+  const { settlement, scaleBand, center, baseRadiusM, primaryAxisRad, biome } = ctx;
+  const style = ctx.palimpsest.wallStyle();
+  const styleSpec = ctx.palimpsest.wallStyleSpec();
+  const wallStyleIndex = ctx.palimpsest.wallStyleIndex();
   const { wallTopology, terrainFeatures, waterFeatures } = settlement.physicalForm;
   const [cx, cy] = center;
 
@@ -118,11 +121,16 @@ export function generateWallsAndWater(
     (settlement.administrativeTier === 'capital' &&
       (scaleBand === 'city' || scaleBand === 'metropolis'));
 
+  const isReoccupiedRuin =
+    ctx.palimpsest.layeringMode === 'reoccupied-ruin' &&
+    ctx.palimpsest.substrateStyle !== undefined;
+
   const allowWalls =
-    scaleBand !== 'village' &&
-    !ALWAYS_UNWALLED_STYLES.has(style) &&
-    wallTopology !== 'unwalled' &&
-    nomadicCanWall;
+    (scaleBand !== 'village' &&
+      !ALWAYS_UNWALLED_STYLES.has(style) &&
+      wallTopology !== 'unwalled' &&
+      nomadicCanWall) ||
+    isReoccupiedRuin;
 
   let wallId = 1;
   let fortId = 1;
@@ -188,8 +196,20 @@ export function generateWallsAndWater(
   if (allowWalls) {
     const material: WallMaterial =
       styleSpec.wallMaterial === 'none' ? 'ashlar-masonry' : styleSpec.wallMaterial;
-    const circuitScales: Array<{ scale: number; rank: number; thickness: number }> =
-      wallTopology === 'concentric-rings'
+    const ruinOnlyCircuit =
+      isReoccupiedRuin &&
+      (scaleBand === 'village' ||
+        ALWAYS_UNWALLED_STYLES.has(style) ||
+        wallTopology === 'unwalled' ||
+        !nomadicCanWall);
+    const circuitScales: Array<{ scale: number; rank: number; thickness: number }> = ruinOnlyCircuit
+      ? scaleBand === 'village'
+        ? [{ scale: 0.68, rank: 1, thickness: 6.2 }]
+        : [
+            { scale: 0.42, rank: 2, thickness: 7.5 },
+            { scale: 0.76, rank: 1, thickness: 8.5 },
+          ]
+      : wallTopology === 'concentric-rings'
         ? [
             { scale: 0.38, rank: 3, thickness: 6.5 },
             { scale: 0.60, rank: 2, thickness: 7.5 },
@@ -200,7 +220,12 @@ export function generateWallsAndWater(
               { scale: 0.45, rank: 2, thickness: 6.5 },
               { scale: 0.78, rank: 1, thickness: 8.5 },
             ]
-          : [{ scale: 0.78, rank: 1, thickness: 8.0 }];
+          : isReoccupiedRuin
+            ? [
+                { scale: 0.44, rank: 2, thickness: 7.2 },
+                { scale: 0.78, rank: 1, thickness: 8.5 },
+              ]
+            : [{ scale: 0.78, rank: 1, thickness: 8.0 }];
     outerWallScale = circuitScales[circuitScales.length - 1]!.scale;
 
     const isBastionStyle =
@@ -222,6 +247,7 @@ export function generateWallsAndWater(
       let wasOk = false;
       let lastX = 0;
       let lastY = 0;
+      const isRuinedCircuit = isReoccupiedRuin;
       const flushWallRun = () => {
         if (wasOk && run.length > 0) {
           const tail = run[run.length - 1]!;
@@ -235,12 +261,19 @@ export function generateWallsAndWater(
             thicknessMeters: cSpec.thickness,
             enclosureRank: cSpec.rank,
             minZoom: cSpec.rank === 1 ? 8 : 9,
+            styleIndex: wallStyleIndex,
+            ...(isRuinedCircuit ? { ruined: true } : {}),
           });
         }
         run = [];
         wasOk = false;
       };
       for (let seg = 0; seg < rawLoop.length - 1; seg++) {
+        // Reoccupied ruins have ancient crumbled breaches along their perimeter rather than intact rings
+        if (isRuinedCircuit && (seg % 3 === 1 || (ruinOnlyCircuit && seg % 5 === 3))) {
+          flushWallRun();
+          continue;
+        }
         const a = rawLoop[seg]!;
         const b = rawLoop[seg + 1]!;
         const dx = b[0] - a[0];
@@ -268,8 +301,9 @@ export function generateWallsAndWater(
 
       // Towers / Bastions on dry vertices of outer & major circuits
       const towerRadius = cSpec.thickness * (isBastionStyle ? 1.15 : 0.9);
-      const step = Math.max(1, Math.floor(pts.length / (cSpec.rank === 1 ? 10 : 6)));
+      const step = Math.max(1, Math.floor(pts.length / (ruinOnlyCircuit ? 4 : cSpec.rank === 1 ? 10 : 6)));
       for (let i = 0; i < pts.length; i += step) {
+        if (isRuinedCircuit && i % 2 === 1) continue;
         const p = pts[i]!;
         if (ctx.isInWater(p[0], p[1], 6) || isNearRoadOrRailCorridor(p[0], p[1], 12)) continue;
         const ang = Math.atan2(p[1] - cy, p[0] - cx);
@@ -284,12 +318,14 @@ export function generateWallsAndWater(
             material,
             ring: encodeMeterRing(clean),
             minZoom: 11,
+            styleIndex: wallStyleIndex,
+            ...(isRuinedCircuit ? { ruined: true } : {}),
           });
         }
       }
 
       // Gatehouses at exact intersections of incoming highways & major axes with outer wall circuit
-      if (cSpec.rank === 1) {
+      if (cSpec.rank === 1 && !ruinOnlyCircuit) {
         const placedGates: Pt[] = [];
         const addGate = (gx: number, gy: number, gAng: number) => {
           if (ctx.isInWater(gx, gy, 5)) return;
@@ -304,6 +340,7 @@ export function generateWallsAndWater(
               material,
               ring: encodeMeterRing(cleanGate),
               minZoom: 11,
+              styleIndex: wallStyleIndex,
             });
           }
         };

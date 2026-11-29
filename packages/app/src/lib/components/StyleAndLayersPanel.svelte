@@ -93,7 +93,7 @@
 
         <div class="section-group" role="group" aria-label="Overlays">
           <div class="overlay-pills">
-            {#each getVisibleOverlays(store.builtTransportTech) as overlay (overlay.id)}
+            {#each getVisibleOverlays(store.builtTransportTech, store.summary?.hasTectonics ?? false) as overlay (overlay.id)}
               {@const active = isOverlayChecked(store.activeStyle, overlay.id)}
               <button
                 type="button"

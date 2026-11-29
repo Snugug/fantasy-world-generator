@@ -49,10 +49,11 @@ export const CITY_POLY_ROLE = {
   'landmark-court': 33,
   'landmark-water': 34,
   'landmark-subterranean': 35,
-  // Fort nodes (40..42)
+  // Fort nodes & ruins (40..43)
   'fort-tower': 40,
   'fort-bastion': 41,
   'fort-gatehouse': 42,
+  'ruin-masonry': 43,
 } as const;
 
 export const CITY_LINE_KIND = {
@@ -66,7 +67,7 @@ export const CITY_LINE_KIND = {
   causeway: 6,
   'rail-spur': 7,
   'water-line': 8,
-  // Walls (10..18)
+  // Walls (10..19)
   'ashlar-masonry': 10,
   'dry-stone': 11,
   mudbrick: 12,
@@ -76,6 +77,7 @@ export const CITY_LINE_KIND = {
   'chitin-resin': 16,
   'living-thorn': 17,
   'brass-lattice': 18,
+  'ruined-wall': 19,
   // Details (20..23)
   'building-outline': 20,
   'landmark-outline': 21,
@@ -151,6 +153,7 @@ export interface CityWardPolygon {
   enclosureRank: number;
   ring: Int16Array;
   centroid: [number, number];
+  styleIndex?: number;
 }
 
 export interface CityGroundArea {
@@ -161,6 +164,7 @@ export interface CityGroundArea {
   holes?: Int16Array[];
   tone: number;
   minZoom: number;
+  styleIndex?: number;
 }
 
 export interface CityWaterArea {
@@ -210,6 +214,8 @@ export interface CityWallSegment {
   thicknessMeters: number;
   enclosureRank: number;
   minZoom: number;
+  styleIndex?: number;
+  ruined?: boolean;
 }
 
 export interface CityFortNode {
@@ -218,6 +224,8 @@ export interface CityFortNode {
   material: WallMaterial;
   ring: Int16Array;
   minZoom: number;
+  styleIndex?: number;
+  ruined?: boolean;
 }
 
 export interface CityBuildingFootprint {
@@ -229,6 +237,7 @@ export interface CityBuildingFootprint {
   roofTone: number;
   heightClass: 1 | 2 | 3;
   minZoom: number;
+  styleIndex?: number;
 }
 
 export interface CityLandmarkPart {
@@ -250,6 +259,8 @@ export interface CityLandmarkFeature {
   centroid: [number, number];
   boundsMeters: [number, number, number, number];
   minZoom: number;
+  styleIndex?: number;
+  ruined?: boolean;
 }
 
 export interface CityMicroLabel {
@@ -354,6 +365,8 @@ export interface RealizedSettlementGeometry {
   version: 1;
   style: ArchitecturalStyle;
   styleIndex: number;
+  streetStyleIndex?: number;
+  wallStyleIndex?: number;
   scaleBand: SettlementScaleBand;
   boundsMeters: [number, number, number, number];
   wards: CityWardPolygon[];

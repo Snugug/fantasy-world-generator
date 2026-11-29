@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
+  import ConfirmDialog from '../ConfirmDialog.svelte';
 
   let {
     store,
@@ -15,12 +16,29 @@
   const SAVE_LABEL = 'Save this world';
   const COPY_LABEL = 'Save a new copy';
   const OPEN_LABEL = 'Open a saved world';
+  const RESET_LABEL = 'Reset to a new world';
 
-  /** Once the world has a save, Save overwrites it and + makes a new copy. */
+  /** Once the world has a save, Save overwrites it and + makes a new copy inside the same slot. */
   const hasSave = $derived(store.currentSaveId !== null);
+  const showUnsaved = $derived(store.unsaved && store.canSave);
+
+  let confirmDialog: ConfirmDialog | undefined = $state();
+
+  async function askReset(): Promise<void> {
+    if (store.worldBusy) return;
+    if (store.unsaved) {
+      const ok = await confirmDialog?.ask({
+        title: 'Discard unsaved changes?',
+        confirmLabel: 'Reset',
+        danger: true,
+        confirmTestId: 'confirm-reset',
+      });
+      if (!ok || store.worldBusy) return;
+    }
+    store.newWorld();
+  }
 </script>
 
-<!-- Regenerate, Save and Open carry text (owner's design, 2026-11-27); every other control is an icon. -->
 <div class="atlas-footer" data-testid="atlas-footer">
   <button
     type="button"
@@ -34,43 +52,62 @@
   >
     Regenerate
   </button>
-  <div class="save-group" class:split={hasSave}>
-    <button
-      type="button"
-      class="gold-btn"
-      data-testid="save-world"
-      disabled={!store.canSave}
-      aria-label={SAVE_LABEL}
-      title={store.saveBlockedReason ?? SAVE_LABEL}
-      onclick={() => onSave('save')}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">save</span>Save
-    </button>
-    {#if hasSave}
+
+  <div class="file-row">
+    <div class="save-group" data-unsaved={showUnsaved}>
       <button
         type="button"
-        class="gold-btn copy-btn"
-        data-testid="save-copy"
+        class="brass-btn save-btn"
+        data-testid="save-world"
+        data-unsaved={store.unsaved}
         disabled={!store.canSave}
-        aria-label={COPY_LABEL}
-        title={store.saveBlockedReason ?? COPY_LABEL}
-        onclick={() => onSave('copy')}
+        aria-label={store.unsaved ? `${SAVE_LABEL} (unsaved changes)` : SAVE_LABEL}
+        title={store.saveBlockedReason ?? (store.unsaved ? 'Unsaved changes — save this world' : SAVE_LABEL)}
+        onclick={() => onSave('save')}
       >
-        <span class="material-symbols-outlined" aria-hidden="true">add</span>
+        <span class="material-symbols-outlined footer-icon" aria-hidden="true">history_edu</span>Save
       </button>
-    {/if}
+      {#if hasSave}
+        <button
+          type="button"
+          class="brass-btn copy-btn"
+          data-testid="save-copy"
+          disabled={!store.canSave}
+          aria-label={COPY_LABEL}
+          title={store.saveBlockedReason ?? COPY_LABEL}
+          onclick={() => onSave('copy')}
+        >
+          <span class="material-symbols-outlined footer-icon" aria-hidden="true">add</span>
+        </button>
+      {/if}
+    </div>
+
+    <button
+      type="button"
+      class="open-btn"
+      data-testid="open-saves"
+      aria-label={OPEN_LABEL}
+      title={OPEN_LABEL}
+      onclick={onOpenSaves}
+    >
+      <span class="material-symbols-outlined footer-icon open-icon" aria-hidden="true">travel_explore</span>Open
+    </button>
+
+    <button
+      type="button"
+      class="reset-btn"
+      data-testid="new-world"
+      disabled={store.worldBusy}
+      aria-label={RESET_LABEL}
+      title={RESET_LABEL}
+      onclick={askReset}
+    >
+      <span class="material-symbols-outlined footer-icon" aria-hidden="true">restart_alt</span>Reset
+    </button>
   </div>
-  <button
-    type="button"
-    class="gold-btn open-btn"
-    data-testid="open-saves"
-    aria-label={OPEN_LABEL}
-    title={OPEN_LABEL}
-    onclick={onOpenSaves}
-  >
-    <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>Open
-  </button>
 </div>
+
+<ConfirmDialog bind:this={confirmDialog} />
 
 <style>
   /* Pinned to the bottom of the Atlas while the dock scrolls, on every tab. */
@@ -79,53 +116,64 @@
     bottom: 0;
     z-index: 1;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: stretch;
     gap: 0.5rem;
     margin: 0 -0.75rem -0.75rem;
-    padding: 0.75rem;
-    background: var(--panel-bg);
+    padding: 0.5rem 0.75rem 0.75rem;
+    background: var(--panel-bg-opaque);
     border-top: 1px solid var(--border-subtle);
     border-radius: 0 0 0.5rem 0.5rem;
   }
 
-  /*
-   * One height and corner for the whole row (owner's mock: Save and Open are 0.5rem-round): each
-   * of Regenerate, the Save group and Open is 2.5rem tall, its border included.
-   */
+  /* Save and Open evenly proportioned, with Reset slightly narrower on the far right. */
+  .file-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.85fr);
+    gap: 0.25rem;
+    align-items: stretch;
+  }
+
   .regenerate-btn,
   .save-group,
-  .open-btn {
+  .open-btn,
+  .reset-btn {
     box-sizing: border-box;
-    height: 2.5rem;
+    height: 2rem;
+  }
+
+  .footer-icon {
+    font-size: 1rem;
+    width: 1rem;
+    height: 1rem;
   }
 
   .regenerate-btn {
-    padding: 0.25rem 0.5rem;
+    width: 100%;
+    padding: 0 0.5rem;
     background: var(--panel-inset);
     color: var(--text-primary);
     border: 1px solid var(--border-strong);
-    border-radius: 0.5rem;
+    border-radius: 4px;
     font-size: 0.75rem;
     font-weight: 500;
     cursor: pointer;
     transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   }
 
-  .regenerate-btn:hover:not(:disabled) {
-    border-color: var(--accent-brass);
-    background: var(--panel-elevated);
+  @media (hover: hover) {
+    .regenerate-btn:hover:not(:disabled) {
+      border-color: var(--accent-brass);
+      background: var(--panel-elevated);
+    }
+
+    .regenerate-btn[data-needed='true']:hover:not(:disabled) {
+      background: var(--accent-brass-strong);
+    }
   }
 
-  /* Settings are waiting: the accent fill, as the dot on the collapsed Atlas toggle says too. */
   .regenerate-btn[data-needed='true'] {
     background: var(--accent-brass);
     border-color: var(--accent-brass-strong);
     color: var(--accent-brass-ink);
-  }
-
-  .regenerate-btn[data-needed='true']:hover:not(:disabled) {
-    background: var(--accent-brass-strong);
   }
 
   .regenerate-btn:disabled {
@@ -133,78 +181,129 @@
     cursor: progress;
   }
 
-  /*
-   * Save and Open, as the owner's mock draws them: gold outline, gold filled icon and gold text
-   * on a dark fill, 0.5rem corners. The mock's proportions (60px tall, 24px icon) at the Atlas's
-   * 20rem width.
-   */
-  .save-group,
-  .gold-btn.open-btn {
-    border: 1px solid var(--accent-gold);
-    border-radius: 0.5rem;
-    background: var(--panel-inset);
-  }
-
+  /* Save group: progressive split (+) expands inside the same fixed grid column (0px shift). */
   .save-group {
-    display: inline-flex;
+    display: flex;
     align-items: stretch;
+    border: 1px solid rgba(212, 180, 117, 0.55);
+    border-radius: 4px;
+    background: var(--panel-inset);
     overflow: hidden;
+    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
   }
 
-  /* Save and + fill the group's height, inside its border. */
-  .save-group .gold-btn {
-    height: 100%;
-  }
-
-  .gold-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    padding: 0.25rem 0.75rem;
-    background: transparent;
-    color: var(--accent-gold);
-    border: none;
-    border-radius: 0;
-    font-size: 0.75rem;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-
-  .gold-btn .material-symbols-outlined {
-    font-size: 1.25rem;
-    font-variation-settings:
-      'FILL' 1,
-      'wght' 400,
-      'GRAD' 200,
-      'opsz' 20;
-  }
-
-  /* The split: a rule in the same gold between Save and +. */
-  .copy-btn {
-    width: 2.25rem;
-    padding: 0.25rem;
-    border-left: 1px solid var(--accent-gold);
-  }
-
-  .gold-btn:hover:not(:disabled) {
-    background: var(--panel-elevated);
-    color: var(--accent-gold-strong);
-  }
-
-  .gold-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .regenerate-btn:focus-visible,
-  .gold-btn:focus-visible {
-    outline: 2px solid var(--accent-brass-strong);
-    outline-offset: 2px;
+  .save-group[data-unsaved='true'] {
+    background: rgba(212, 180, 117, 0.1);
+    border-color: var(--accent-brass);
+    box-shadow: inset 0 -2px 0 0 var(--accent-brass-strong);
   }
 
   .save-group:has(:focus-visible) {
     overflow: visible;
+  }
+
+  .brass-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    height: 100%;
+    min-width: 0;
+    flex: 1;
+    padding: 0 0.25rem;
+    background: transparent;
+    color: var(--accent-brass);
+    border: none;
+    border-radius: 0;
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .save-group[data-unsaved='true'] .brass-btn {
+    color: var(--accent-brass-strong);
+  }
+
+  .copy-btn {
+    flex: 0 0 1.5rem;
+    padding: 0;
+    border-left: 1px solid rgba(212, 180, 117, 0.35);
+  }
+
+  .save-group[data-unsaved='true'] .copy-btn {
+    border-left-color: rgba(212, 180, 117, 0.45);
+  }
+
+  .open-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0 0.5rem;
+    background: var(--panel-inset);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .open-icon {
+    color: var(--accent-brass);
+  }
+
+  /* Reset: WCAG AA/AAA text (>10:1) and border (>4:1) contrast in default and hover states. */
+  .reset-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0 0.25rem;
+    background: var(--panel-inset);
+    color: var(--danger-text);
+    border: 1px solid var(--danger-border);
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  @media (hover: hover) {
+    .brass-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--accent-brass-strong);
+    }
+
+    .open-btn:hover:not(:disabled) {
+      background: var(--panel-elevated);
+      border-color: var(--accent-brass);
+    }
+
+    .reset-btn:hover:not(:disabled) {
+      background: var(--danger-bg);
+      border-color: var(--danger-text);
+      color: var(--danger-text);
+    }
+  }
+
+  .brass-btn:disabled,
+  .reset-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .regenerate-btn:focus-visible,
+  .brass-btn:focus-visible,
+  .open-btn:focus-visible,
+  .reset-btn:focus-visible {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: 2px;
   }
 </style>

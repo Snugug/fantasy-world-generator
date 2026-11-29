@@ -1,6 +1,6 @@
 import { computeWorldBounds, type WorldGenerationParams, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { generateWorld, rebuildTransportNetworks } from '../src/index.js';
+import { generateWorld, rebuildTransportNetworks, recomputeSubdivisions } from '../src/index.js';
 import { hashWorldState } from './helpers/hash-world.js';
 
 /**
@@ -183,5 +183,21 @@ describe('engine independence of the routes stage', () => {
       restore();
     }
     expectSameWorld(base, copy);
+  }, 300_000);
+
+  it('recomputeSubdivisions gives identical provinces and municipalities with last-digit maths differences', () => {
+    const base = structuredClone(plainAppWorld());
+    const copy = structuredClone(plainAppWorld());
+    recomputeSubdivisions(base);
+    const restore = installNudge(0xcafe);
+    try {
+      recomputeSubdivisions(copy);
+    } finally {
+      restore();
+    }
+    expect(copy.provinces).toEqual(base.provinces);
+    expect(copy.municipalities).toEqual(base.municipalities);
+    expect(Array.from(copy.cells.provinceId)).toEqual(Array.from(base.cells.provinceId));
+    expect(Array.from(copy.cells.municipalityId)).toEqual(Array.from(base.cells.municipalityId));
   }, 300_000);
 });

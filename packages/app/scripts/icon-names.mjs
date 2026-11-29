@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 const NAME = /^[a-z0-9_]+$/;
 const ICON_ELEMENT =
   /<(\w+)\b[^>]*\bclass="[^"]*\bmaterial-symbols-outlined\b[^"]*"[^>]*>([\s\S]*?)<\/\1>/g;
+const CSS_ICON_BLOCK = /\{[^{}]*font-family:\s*['"]Material Symbols Outlined['"][^{}]*\}/g;
+const CSS_CONTENT = /\bcontent:\s*['"]([a-z0-9_]+)['"]/;
 const QUOTED = /'([^'\\]*)'|"([^"\\]*)"/g;
 
 function literalsIn(code) {
@@ -59,6 +61,10 @@ export function iconNamesInSource(source, file = '<source>') {
       );
     }
     names.push(...resolved);
+  }
+  for (const [block] of source.matchAll(CSS_ICON_BLOCK)) {
+    const m = block.match(CSS_CONTENT);
+    if (m && NAME.test(m[1])) names.push(m[1]);
   }
   return names;
 }

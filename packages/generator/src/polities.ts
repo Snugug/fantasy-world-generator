@@ -4,6 +4,7 @@ import {
   DEFAULT_MAP_WIDTH_KM,
   deriveSeed,
   haversineMeters,
+  isLivingCulture,
   PIN_CULTURE,
   PIN_POLITY,
   type AdministrativeTier,
@@ -23,6 +24,7 @@ import { resolveCultureLanguageNamebase } from './languages.js';
 import { MinHeap } from './min-heap.js';
 import { cloneBuiltInNamebases } from './namebases.js';
 import { generateBurgName, generatePolityName, generateRiverName } from './naming.js';
+import { generateSubdivisions } from './subdivisions.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
 export { scoreCellHabitability };
@@ -247,7 +249,12 @@ function enforcePolityCultureMajority(
 ): void {
   const { mesh, cells } = state;
   const n = mesh.cellCount;
-  const validCultureIds = new Set<number>(state.cultures.map((c) => c.id));
+  const validCultureIds = new Set<number>(
+    state.cultures.filter(isLivingCulture).map((c) => c.id),
+  );
+  if (validCultureIds.size === 0) {
+    for (const c of state.cultures) validCultureIds.add(c.id);
+  }
   if (validCultureIds.size === 0) return;
 
   const settlementById = new Map<number, Settlement>(settlements.map((s) => [s.id, s]));
@@ -304,12 +311,37 @@ function enforcePolityCultureMajority(
       const flippable = claimed.filter(
         (c) => cells.cultureId[c] !== domId && (cells.pinnedMask[c]! & PIN_CULTURE) === 0,
       );
-      flippable.sort((a, b) =>
-        bestCost[a]! !== bestCost[b]! ? bestCost[a]! - bestCost[b]! : a - b,
-      );
+      const isRefugium = (c: number): number => {
+        const elev = cells.elevationMeters[c]!;
+        const b = BIOMES[cells.biomeId[c]!]!;
+        if (
+          elev > 750 ||
+          b === 'alpine' ||
+          b === 'wetland' ||
+          b === 'boreal-forest' ||
+          b === 'temperate-rainforest' ||
+          b === 'tropical-rainforest'
+        ) {
+          return 2;
+        }
+        if (cells.substrateStrength[c]! >= 120) return 1;
+        return 0;
+      };
+      flippable.sort((a, b) => {
+        const ra = isRefugium(a);
+        const rb = isRefugium(b);
+        if (ra !== rb) return ra - rb;
+        return bestCost[a]! !== bestCost[b]! ? bestCost[a]! - bestCost[b]! : a - b;
+      });
       const toFlip = Math.min(flippable.length, targetCount - domCount);
       for (let i = 0; i < toFlip; i++) {
-        cells.cultureId[flippable[i]!] = domId;
+        const cell = flippable[i]!;
+        const prevCid = cells.cultureId[cell]!;
+        if (prevCid > 0 && prevCid !== domId && 145 > cells.substrateStrength[cell]!) {
+          cells.substrateCultureId[cell] = prevCid;
+          cells.substrateStrength[cell] = 145;
+        }
+        cells.cultureId[cell] = domId;
       }
       if (
         (domCount + toFlip) * 2 <= total &&
@@ -333,6 +365,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
 
   const { meta, mesh, cells } = state;
   const rng = createPrng(deriveSeed(meta.worldSeed, 'stage:polities'));
+  const toponymRng = createPrng(deriveSeed(meta.worldSeed, 'stage:polities:toponyms'));
   const n = mesh.cellCount;
 
   const resolveCultureNamebase = (cultureId: number): Namebase =>
@@ -426,10 +459,18 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
     const sid = nextSettlementId++;
     const pid = nextPolityId++;
-    const dominantCultureId =
-      cellCulture > 0 ? cellCulture : (state.cultures[0]?.id ?? 0);
+    const firstLivingCultureId =
+      state.cultures.find(isLivingCulture)?.id ?? state.cultures[0]?.id ?? 0;
+    const dominantCultureId = cellCulture > 0 ? cellCulture : firstLivingCultureId;
+    const subCid = cells.substrateCultureId[c]!;
+    const subStr = cells.substrateStrength[c]!;
+    const useSubstrateToponym =
+      subCid > 0 && subStr >= 150 && toponymRng.next() < 0.55;
     const capNamebase = resolveCultureNamebase(dominantCultureId);
-    const capName = generateBurgName(capNamebase, rng, usedSettlementNames);
+    const burgToponymBase = useSubstrateToponym
+      ? resolveCultureNamebase(subCid)
+      : capNamebase;
+    const capName = generateBurgName(burgToponymBase, rng, usedSettlementNames);
     const regime = rng.pick(REGIMES);
     const isCityState =
       regime === 'oligarchy' &&
@@ -635,7 +676,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       cultureId = cells.cultureId[midCell]!;
     }
     if (cultureId <= 0) {
-      cultureId = state.cultures[0]?.id ?? 0;
+      cultureId = state.cultures.find(isLivingCulture)?.id ?? state.cultures[0]?.id ?? 0;
     }
     river.name = generateRiverName(resolveCultureNamebase(cultureId), riverRng, usedRiverNames);
   }
@@ -677,6 +718,13 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
   }
 
+  const top40HabThreshold =
+    candidates.length > 0
+      ? scores[candidates[Math.min(candidates.length - 1, Math.floor(candidates.length * 0.4))]!]!
+      : 0;
+  const fallbackLivingCultureId =
+    state.cultures.find(isLivingCulture)?.id ?? state.cultures[0]?.id ?? 0;
+
   const placeCandidateBurg = (c: number): void => {
     const [lon, lat] = resolveSettlementAnchor(state, c, riverMouthByCell);
     const pid = cells.polityId[c]!;
@@ -702,8 +750,19 @@ export function generateSettlementsAndPolities(state: WorldState): void {
     }
 
     const burgCultureId = cells.cultureId[c]!;
+    const subCid = cells.substrateCultureId[c]!;
+    const subStr = cells.substrateStrength[c]!;
+    const useSubstrateToponym =
+      subCid > 0 &&
+      subStr >= 150 &&
+      (tier === 'provincial' || scores[c]! >= top40HabThreshold) &&
+      toponymRng.next() < 0.55;
     const burgNamebase = resolveCultureNamebase(
-      burgCultureId > 0 ? burgCultureId : (state.cultures[0]?.id ?? 0),
+      useSubstrateToponym
+        ? subCid
+        : burgCultureId > 0
+          ? burgCultureId
+          : fallbackLivingCultureId,
     );
     const burgName = generateBurgName(burgNamebase, rng, usedSettlementNames);
 
@@ -874,6 +933,7 @@ export function generateSettlementsAndPolities(state: WorldState): void {
 
   state.polities = polities;
   state.settlements = settlements;
+  generateSubdivisions(state);
 }
 
 function createStubSettlement(
@@ -894,7 +954,10 @@ function createStubSettlement(
     lon,
     lat,
     polityId,
+    provinceId: 0,
+    municipalityId: 0,
     cultureId,
+    cultureShares: {},
     religionShares: {},
     languageShares: {},
     citySeed: deriveSeed(worldSeed, `settlement:${id}`),

@@ -1,42 +1,78 @@
 <script lang="ts">
-  import { saveFileName } from '../saves/format.js';
+  import { onMount } from 'svelte';
   import type { SaveRef } from '../saves/opfs-store.js';
   import {
     SAVES_UNAVAILABLE,
     VERSION_NOTICE,
     type WorldStudioStore,
   } from '../worldStore.svelte.js';
+  import ConfirmDialog from './ConfirmDialog.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
   let dialogEl: HTMLDialogElement | undefined = $state();
   let uploadEl: HTMLInputElement | undefined = $state();
+  let confirmDialog: ConfirmDialog | undefined = $state();
 
-  /** A load, upload or delete waiting for the user's yes, shown inline where it was asked. */
-  let confirming = $state<
-    { kind: 'load'; id: string } | { kind: 'delete'; id: string } | { kind: 'upload'; file: File } | null
-  >(null);
-  /** The save being renamed, as listed (its identity too, so a save replaced since is refused). */
-  let renaming = $state<{ id: string; uuid: string | null; name: string } | null>(null);
   let failure = $state<string | null>(null);
   let working = $state(false);
 
   const unavailable = $derived(store.savesAvailable ? null : SAVES_UNAVAILABLE);
-  const loadBlocker = $derived(
-    unavailable ?? (store.worldBusy ? 'Wait for the world to finish before loading another.' : null),
+  const busyBlocker = $derived(
+    store.worldBusy ? 'Wait for the world to finish before loading another.' : null,
   );
+  const loadBlocker = $derived(unavailable ?? busyBlocker);
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  /** A save date as shown; one that is not a date (format.ts rejects those) is shown as stored. */
-  function shownDate(savedAt: string): string {
+  const dateWithSecondsFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+  function shownDate(savedAt: string, withSeconds = false): string {
     const t = Date.parse(savedAt);
-    return Number.isNaN(t) ? savedAt : dateFormat.format(t);
+    if (Number.isNaN(t)) return savedAt;
+    return (withSeconds ? dateWithSecondsFormat : dateFormat).format(t);
   }
-  /** Opens the dialog: the saved worlds, to open, upload, download, rename or delete. */
+
+  /** Detect entries sharing the same name and minute-level timestamp so copies stay distinguishable. */
+  const duplicateLabelKeys = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const e of store.saveEntries) {
+      const k = `${e.name}\0${shownDate(e.savedAt)}`;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [k, n] of counts) {
+      if (n > 1) dups.add(k);
+    }
+    return dups;
+  });
+
+  // Fallback for browsers without native <dialog closedby="any"> light-dismiss support (matches MapLocationFinder).
+  onMount(() => {
+    const dialog = dialogEl;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e) && dialog.open) dialog.close();
+      pressedOutside = false;
+    };
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
+    };
+  });
+
+  /** Opens the dialog: click a saved world to open it, or upload, download, or delete. */
   export function open(): void {
     if (!dialogEl) return;
-    confirming = null;
-    renaming = null;
     failure = null;
     if (!dialogEl.open) dialogEl.showModal();
   }
@@ -59,28 +95,43 @@
     }
   }
 
-  function askLoad(id: string): void {
-    if (store.unsaved) confirming = { kind: 'load', id };
-    else load(id);
+  async function askLoad(id: string): Promise<void> {
+    if (working) return;
+    if (store.unsaved) {
+      const ok = await confirmDialog?.ask({
+        title: 'Discard unsaved changes?',
+        confirmLabel: 'Discard',
+        danger: true,
+        confirmTestId: 'confirm-load',
+      });
+      if (!ok) return;
+    }
+    load(id);
   }
 
   function load(id: string): void {
-    confirming = null;
     close();
     // An unreadable save is shown as the studio's error (loadSave sets it).
     store.loadSave(id).catch(() => {});
   }
 
-  function onUploadChosen(): void {
+  async function onUploadChosen(): Promise<void> {
     const file = uploadEl?.files?.[0];
     if (uploadEl) uploadEl.value = '';
     if (!file) return;
-    if (store.unsaved) confirming = { kind: 'upload', file };
-    else void upload(file);
+    if (store.unsaved) {
+      const ok = await confirmDialog?.ask({
+        title: 'Discard unsaved changes?',
+        confirmLabel: 'Discard',
+        danger: true,
+        confirmTestId: 'confirm-upload',
+      });
+      if (!ok) return;
+    }
+    await upload(file);
   }
 
   async function upload(file: File): Promise<void> {
-    confirming = null;
     failure = null;
     working = true;
     const result = await store.importSaveFile(file);
@@ -89,39 +140,17 @@
     else failure = result.message;
   }
 
-  function startRename(entry: SaveRef & { name: string }): void {
-    confirming = null;
-    renaming = { id: entry.id, uuid: entry.uuid, name: entry.name };
-  }
-
-  function commitRename(): void {
-    const r = renaming;
-    renaming = null;
-    if (!r || r.name.trim() === '') return;
-    void attempt(() => store.renameSave({ id: r.id, uuid: r.uuid }, r.name.trim()));
-  }
-
-  function onRenameKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commitRename();
-    } else if (e.key === 'Escape') {
-      // Cancels the rename only; the dialog stays open.
-      e.preventDefault();
-      e.stopPropagation();
-      renaming = null;
-    }
-  }
-
-  /** Deletes the save as listed: one replaced at its file since is refused, never deleted. */
-  function remove(ref: SaveRef): void {
-    confirming = null;
-    void attempt(() => store.saves.remove({ id: ref.id, uuid: ref.uuid }));
-  }
-
-  function onDialogClose(): void {
-    confirming = null;
-    renaming = null;
+  /** Deletes the save as listed after modal confirmation: one replaced at its file since is refused. */
+  async function askDelete(entry: SaveRef & { name: string }): Promise<void> {
+    if (working) return;
+    const ok = await confirmDialog?.ask({
+      title: `Delete "${entry.name}"?`,
+      confirmLabel: 'Delete',
+      danger: true,
+      confirmTestId: 'confirm-delete',
+    });
+    if (!ok) return;
+    await attempt(() => store.saves.remove({ id: entry.id, uuid: entry.uuid }));
   }
 </script>
 
@@ -129,85 +158,62 @@
   bind:this={dialogEl}
   class="saves-dialog studio-panel"
   data-testid="saves-dialog"
+  closedby="any"
   aria-labelledby="saves-dialog-title"
-  onclose={onDialogClose}
 >
   <header class="saves-header">
     <h2 id="saves-dialog-title" class="saves-title">Saved worlds</h2>
-    <button
-      type="button"
-      class="icon-btn"
-      data-testid="close-saves"
-      aria-label="Close"
-      title="Close"
-      onclick={close}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">close</span>
-    </button>
-  </header>
-
-  <div class="save-bar">
-    <button
-      type="button"
-      class="icon-btn"
-      data-testid="upload-save-button"
-      disabled={loadBlocker !== null || working}
-      aria-label="Upload a world file"
-      title={loadBlocker ?? 'Upload a world file'}
-      onclick={() => uploadEl?.click()}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">upload</span>
-    </button>
-    <input
-      bind:this={uploadEl}
-      type="file"
-      id="upload-save"
-      name="uploadSave"
-      accept=".json,.fantasymap.json"
-      hidden
-      data-testid="upload-save"
-      disabled={loadBlocker !== null || working}
-      onchange={onUploadChosen}
-    />
-    <button
-      type="button"
-      class="icon-btn"
-      data-testid="download-current"
-      disabled={!store.canDownload}
-      aria-label="Download this world"
-      title={store.canDownload ? 'Download this world' : store.saveBlockedReason}
-      onclick={() =>
-        store.downloadCurrentWorld(store.worldName ?? `World ${store.worldSeed}`)}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">download</span>
-    </button>
-  </div>
-
-  {#if confirming?.kind === 'upload'}
-    <div class="confirm-bar" role="group" aria-label="Confirm upload">
-      <span class="confirm-text">Discard the current world?</span>
-      <button
-        type="button"
-        class="icon-btn confirm-yes"
-        data-testid="confirm-upload"
-        aria-label="Discard and open {confirming.file.name}"
-        title="Discard and open {confirming.file.name}"
-        onclick={() => confirming?.kind === 'upload' && upload(confirming.file)}
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">check</span>
-      </button>
+    <div class="header-actions">
       <button
         type="button"
         class="icon-btn"
-        data-testid="cancel-confirm"
-        aria-label="Keep the current world"
-        title="Keep the current world"
-        onclick={() => (confirming = null)}
+        data-testid="upload-save-button"
+        disabled={busyBlocker !== null || working}
+        aria-label="Upload a world file"
+        title={busyBlocker ?? 'Upload a world file'}
+        onclick={() => uploadEl?.click()}
       >
-        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        <span class="material-symbols-outlined" aria-hidden="true">upload</span>
       </button>
+      <input
+        bind:this={uploadEl}
+        type="file"
+        id="upload-save"
+        name="uploadSave"
+        accept=".json,.fantasymap.json"
+        hidden
+        data-testid="upload-save"
+        disabled={busyBlocker !== null || working}
+        onchange={onUploadChosen}
+      />
+      {#if !store.savesAvailable}
+        <button
+          type="button"
+          class="icon-btn"
+          data-testid="download-current"
+          disabled={!store.canDownload || working}
+          aria-label="Download this world"
+          title={store.canDownload ? 'Download this world' : store.saveBlockedReason}
+          onclick={() =>
+            store.downloadCurrentWorld(store.worldName ?? `World ${store.worldSeed}`)}
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">download</span>
+        </button>
+      {/if}
+      <form method="dialog" class="close-form">
+        <button
+          type="submit"
+          value="cancel"
+          class="icon-btn"
+          data-testid="close-saves"
+          aria-label="Close"
+          title="Close"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+      </form>
     </div>
-  {/if}
+  </header>
 
   {#if failure}
     <p class="saves-error" role="alert">{failure}</p>
@@ -221,152 +227,103 @@
     <ul class="save-list studio-scroller" aria-label="Saved worlds">
       {#each store.saveEntries as entry (entry.id)}
         {@const isCurrent = store.currentSaveId === entry.id}
-        <li class="save-row" class:current={isCurrent} data-testid="save-row-{entry.id}">
-          <div class="save-main">
-            {#if renaming?.id === entry.id}
-              <!-- svelte-ignore a11y_autofocus -->
-              <input
-                id="rename-save-{entry.id}"
-                name="renameSave"
-                class="name-input rename-input"
-                aria-label="New name for {entry.name}"
-                bind:value={renaming.name}
-                maxlength="120"
-                autofocus
-                onkeydown={onRenameKeydown}
-                onblur={commitRename}
-              />
-            {:else}
-              <span class="save-name" aria-current={isCurrent ? 'true' : undefined}>{entry.name}</span>
-            {/if}
+        {@const isDup = duplicateLabelKeys.has(`${entry.name}\0${shownDate(entry.savedAt)}`)}
+        <li
+          class="save-row"
+          class:current={isCurrent}
+          aria-current={isCurrent ? 'true' : undefined}
+          data-testid="save-row-{entry.id}"
+        >
+          <button
+            type="button"
+            class="save-open-btn"
+            data-testid="load-save"
+            disabled={loadBlocker !== null || working}
+            aria-label="Open {entry.name}"
+            title={loadBlocker ?? `Open ${entry.name}`}
+            onclick={() => askLoad(entry.id)}
+          >
+            <span class="save-name">{entry.name}</span>
             <span class="save-meta">
-              <time datetime={entry.savedAt}>{shownDate(entry.savedAt)}</time>
+              <time datetime={entry.savedAt}>{shownDate(entry.savedAt, isDup)}</time>
+              {#if isDup}
+                <span class="save-slug">{entry.id}</span>
+              {/if}
               {#if entry.differentGenerator}
-                <span class="version-mark" role="img" aria-label={VERSION_NOTICE} title={VERSION_NOTICE}>
+                <span class="version-mark" title={VERSION_NOTICE}>
                   <span class="material-symbols-outlined" aria-hidden="true">history</span>
                 </span>
               {/if}
             </span>
-          </div>
+          </button>
 
-          {#if confirming && confirming.kind !== 'upload' && confirming.id === entry.id}
-            <div class="row-confirm" role="group" aria-label="Confirm">
-              <span class="confirm-text">
-                {confirming.kind === 'load' ? 'Discard the current world?' : 'Delete this save?'}
-              </span>
-              {#if confirming.kind === 'load'}
-                <button
-                  type="button"
-                  class="icon-btn confirm-yes"
-                  data-testid="confirm-load"
-                  disabled={loadBlocker !== null}
-                  aria-label="Discard and load {entry.name}"
-                  title={loadBlocker ?? `Discard and load ${entry.name}`}
-                  onclick={() => load(entry.id)}
-                >
-                  <span class="material-symbols-outlined" aria-hidden="true">check</span>
-                </button>
-              {:else}
-                <button
-                  type="button"
-                  class="icon-btn confirm-danger"
-                  data-testid="confirm-delete"
-                  aria-label="Delete {entry.name}"
-                  title="Delete {entry.name}"
-                  onclick={() => remove(entry)}
-                >
-                  <span class="material-symbols-outlined" aria-hidden="true">delete</span>
-                </button>
-              {/if}
-              <button
-                type="button"
-                class="icon-btn"
-                data-testid="cancel-confirm"
-                aria-label="Cancel"
-                title="Cancel"
-                onclick={() => (confirming = null)}
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">close</span>
-              </button>
-            </div>
-          {:else}
-            <div class="row-actions">
-              <button
-                type="button"
-                class="icon-btn"
-                data-testid="load-save"
-                disabled={loadBlocker !== null}
-                aria-label="Load {entry.name}"
-                title={loadBlocker ?? `Load ${entry.name}`}
-                onclick={() => askLoad(entry.id)}
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">file_open</span>
-              </button>
-              <button
-                type="button"
-                class="icon-btn"
-                data-testid="rename-save"
-                aria-label="Rename {entry.name}"
-                title="Rename {entry.name}"
-                onclick={() => startRename(entry)}
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">edit</span>
-              </button>
-              <button
-                type="button"
-                class="icon-btn"
-                data-testid="download-save"
-                aria-label="Download {saveFileName(entry.name)}"
-                title="Download {saveFileName(entry.name)}"
-                onclick={() => attempt(() => store.downloadSave(entry.id))}
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">download</span>
-              </button>
-              <button
-                type="button"
-                class="icon-btn"
-                data-testid="delete-save"
-                aria-label="Delete {entry.name}"
-                title="Delete {entry.name}"
-                onclick={() => (confirming = { kind: 'delete', id: entry.id })}
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
-              </button>
-            </div>
-          {/if}
+          <div class="row-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              data-testid="download-save"
+              disabled={working}
+              aria-label="Download {entry.id}.fantasymap.json"
+              title="Download {entry.id}.fantasymap.json"
+              onclick={() => void attempt(() => store.downloadSave(entry.id))}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">download</span>
+            </button>
+            <button
+              type="button"
+              class="icon-btn danger-btn"
+              data-testid="delete-save"
+              disabled={working}
+              aria-label="Delete {entry.name}"
+              title="Delete {entry.name}"
+              onclick={() => askDelete(entry)}
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+            </button>
+          </div>
         </li>
       {/each}
     </ul>
   {/if}
 </dialog>
 
+<ConfirmDialog bind:this={confirmDialog} />
+
 <style>
   .saves-dialog {
-    margin: 4rem auto auto;
-    width: 26rem;
-    max-width: calc(100% - 2rem);
-    max-height: calc(100% - 6rem);
-    padding: 0.75rem;
+    width: min(28rem, calc(100% - 2rem));
+    max-height: calc(100% - 3rem);
+    margin: 1.5rem auto auto;
+    padding: 0.75rem 1rem 1rem;
     color: var(--text-primary);
-    border-color: var(--border-strong);
     font-size: 0.75rem;
+    overflow: hidden;
   }
 
   .saves-dialog[open] {
-    display: grid;
-    grid-template-rows: auto auto auto 1fr;
-    gap: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .saves-dialog:modal {
+    overscroll-behavior: contain;
   }
 
   .saves-dialog::backdrop {
-    background: rgba(10, 13, 18, 0.32);
+    background: rgba(12, 16, 22, 0.24);
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
 
   .saves-header {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .saves-title {
@@ -374,54 +331,22 @@
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 500;
-    line-height: 1.25;
     color: var(--text-primary);
   }
 
-  .save-bar,
-  .confirm-bar {
-    display: flex;
+  .header-actions {
+    display: inline-flex;
     align-items: center;
     gap: 0.25rem;
+  }
+
+  .close-form {
     margin: 0;
-  }
-
-  .name-input {
-    flex: 1;
-    min-width: 0;
-    min-height: 2rem;
-    padding: 0.25rem 0.5rem;
-    background: var(--panel-inset);
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    font-size: 0.75rem;
-    line-height: 1.25;
-  }
-
-  .name-input::placeholder {
-    color: var(--text-muted);
-  }
-
-  .name-input:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  .confirm-bar {
-    padding: 0.25rem 0.25rem 0.25rem 0.5rem;
-    background: rgba(212, 180, 117, 0.1);
-    border: 1px solid rgba(212, 180, 117, 0.42);
-    border-radius: 4px;
-  }
-
-  .confirm-text {
-    flex: 1;
-    min-width: 0;
-    color: var(--text-primary);
+    display: inline-flex;
   }
 
   .saves-error {
+    flex-shrink: 0;
     margin: 0;
     background: var(--danger-bg);
     border: 1px solid var(--danger-border);
@@ -438,10 +363,11 @@
   }
 
   .save-list {
+    flex: 1;
+    min-height: 0;
     list-style: none;
     margin: 0;
     padding: 0;
-    min-height: 0;
     overflow-y: auto;
     display: grid;
     align-content: start;
@@ -451,32 +377,60 @@
   .save-row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    min-height: 2.75rem;
-    padding: 0.25rem 0.25rem 0.25rem 0.5rem;
+    gap: 0.25rem;
+    min-height: 3rem;
+    padding: 0 0.25rem 0 0;
     background: var(--panel-inset);
     border: 1px solid transparent;
     border-radius: 4px;
-    transition: border-color 120ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease;
   }
 
-  .save-row:hover,
+  @media (hover: hover) {
+    .save-row:hover {
+      border-color: var(--border-strong);
+      background: var(--panel-elevated);
+    }
+  }
+
   .save-row:focus-within {
     border-color: var(--border-strong);
   }
 
   .save-row.current {
-    border-color: rgba(212, 180, 117, 0.42);
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
   }
 
-  .save-main {
+  .save-open-btn {
     flex: 1;
     min-width: 0;
+    min-height: 3rem;
+    padding: 0.25rem 0.5rem;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    text-align: left;
     display: grid;
+    align-content: center;
     gap: 0;
+    cursor: pointer;
+  }
+
+  .save-open-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .save-open-btn:focus-visible {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: -2px;
   }
 
   .save-name {
+    display: block;
+    line-height: 1.5rem;
+    font-size: 0.75rem;
     font-weight: 600;
     color: var(--text-primary);
     overflow: hidden;
@@ -488,47 +442,55 @@
     color: var(--accent-brass);
   }
 
-  .rename-input {
-    min-height: 1.5rem;
-    padding: 0 0.25rem;
-  }
-
   .save-meta {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: 0.5rem;
+    min-width: 0;
+    height: 1rem;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .save-meta time {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .save-slug {
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .version-mark {
     display: inline-flex;
     color: var(--accent-brass);
     cursor: help;
+    flex-shrink: 0;
   }
 
   .version-mark .material-symbols-outlined {
     font-size: 1rem;
+    width: 1rem;
+    height: 1rem;
   }
 
-  .row-actions,
-  .row-confirm {
+  .row-actions {
     display: inline-flex;
     align-items: center;
-    flex-shrink: 0;
-    gap: 0;
-  }
-
-  .row-confirm {
     gap: 0.25rem;
-  }
-
-  .row-confirm .confirm-text {
-    flex: none;
+    flex-shrink: 0;
   }
 
   .icon-btn {
     padding: 0.25rem;
+    min-width: 2rem;
+    min-height: 2rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -540,27 +502,26 @@
     transition: color 120ms ease, background-color 120ms ease;
   }
 
-  .icon-btn:hover:not(:disabled) {
-    color: var(--accent-brass);
+  @media (hover: hover) {
+    .icon-btn:hover:not(:disabled) {
+      color: var(--accent-brass);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .danger-btn:hover:not(:disabled) {
+      color: var(--danger-text);
+      background: var(--danger-bg);
+    }
   }
 
   .icon-btn:focus-visible {
     outline: 2px solid var(--accent-brass-strong);
-    outline-offset: 2px;
+    outline-offset: -2px;
     color: var(--accent-brass-strong);
   }
 
   .icon-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
-  }
-
-  .confirm-yes:not(:disabled) {
-    color: var(--accent-brass);
-  }
-
-  .confirm-danger,
-  .confirm-danger:hover:not(:disabled) {
-    color: var(--danger-text);
   }
 </style>

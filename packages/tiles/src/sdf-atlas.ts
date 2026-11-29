@@ -9,6 +9,8 @@ export const RANK_MARKER_CHARS: Record<1 | 2 | 3 | 4, string> = {
 };
 export const BURG_ICON_CHAR = RANK_MARKER_CHARS[1];
 export const CAPITAL_ICON_CHAR = RANK_MARKER_CHARS[4];
+export const VOLCANO_ACTIVE_CHAR = '\uE004';
+export const VOLCANO_DORMANT_CHAR = '\uE005';
 
 export interface GlyphMetrics {
   u0: number;
@@ -156,6 +158,78 @@ function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
   };
 }
 
+function renderVolcanoMarkerGlyph(active: boolean) {
+  // Analytical 28x28 SDF cartographic volcano peak (truncated triangle with summit crater notch)
+  const size = 28;
+  const center = (size - 1) * 0.5;
+  const data = new Uint8ClampedArray(size * size);
+
+  // Volcano silhouette polygon (trapezoidal volcanic cone with shallow summit crater dip)
+  const pts: Array<[number, number]> = [
+    [-10.2, 8.2],
+    [10.2, 8.2],
+    [3.6, -7.8],
+    [0.0, -5.0],
+    [-3.6, -7.8],
+  ];
+  const polySigned = (px: number, py: number) => {
+    let minD = Infinity;
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [ax, ay] = pts[j]!;
+      const [bx, by] = pts[i]!;
+      const ex = bx - ax;
+      const ey = by - ay;
+      const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey)));
+      minD = Math.min(minD, Math.hypot(px - ax - t * ex, py - ay - t * ey));
+      if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) inside = !inside;
+    }
+    return inside ? minD : -minD;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x - center;
+      const dy = y - center;
+      const sd = polySigned(dx, dy);
+      let val = 0;
+      if (active) {
+        if (sd >= 0) {
+          val = Math.min(255, Math.round(194 + sd * 38));
+        } else if (sd >= -2.1) {
+          val = 172;
+        } else {
+          val = Math.max(0, Math.round(172 - (-sd - 2.1) * 38));
+        }
+      } else {
+        // Dormant: hollow outlined volcanic cone (ivory interior, crisp dark rim, subtle outer halo)
+        const rim = 1.65 - Math.abs(sd - 1.15);
+        if (sd > 2.8) {
+          val = 172;
+        } else if (rim >= 0) {
+          val = Math.min(255, Math.round(192 + rim * 38));
+        } else if (sd >= -1.8) {
+          val = 172;
+        } else {
+          val = Math.max(0, Math.round(172 - (-sd - 1.8) * 36));
+        }
+      }
+      data[y * size + x] = val;
+    }
+  }
+
+  return {
+    data,
+    width: size,
+    height: size,
+    glyphWidth: 22,
+    glyphHeight: 22,
+    glyphTop: 11,
+    glyphLeft: 3,
+    glyphAdvance: 24,
+  };
+}
+
 export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
   let tinySdf: TinySDF | null = null;
   const atlasFontSize = 48;
@@ -189,13 +263,22 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
   }
 
   const uniqueChars = Array.from(
-    new Set([...Array.from(charset), ...Object.values(RANK_MARKER_CHARS)]),
+    new Set([
+      ...Array.from(charset),
+      ...Object.values(RANK_MARKER_CHARS),
+      VOLCANO_ACTIVE_CHAR,
+      VOLCANO_DORMANT_CHAR,
+    ]),
   );
   const boxes: BoxItem[] = uniqueChars.map((ch) => {
     let raw: ReturnType<typeof renderSyntheticFallbackGlyph>;
     const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
     if (rank) {
       raw = renderRankMarkerGlyph(rank);
+    } else if (ch === VOLCANO_ACTIVE_CHAR) {
+      raw = renderVolcanoMarkerGlyph(true);
+    } else if (ch === VOLCANO_DORMANT_CHAR) {
+      raw = renderVolcanoMarkerGlyph(false);
     } else {
       raw = tinySdf
         ? (tinySdf.draw(ch) as ReturnType<typeof renderSyntheticFallbackGlyph>)

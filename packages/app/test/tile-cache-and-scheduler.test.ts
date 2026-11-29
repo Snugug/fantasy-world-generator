@@ -297,7 +297,16 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
 
     // Simulating a language edit changes the fingerprint
     world.cells.languageId[0] = (world.cells.languageId[0]! + 1) & 0xffff;
-    expect(computeWorldContentFingerprint(world, true)).not.toBe(fpAfterPin);
+    const fpAfterLang = computeWorldContentFingerprint(world, true);
+    expect(fpAfterLang).not.toBe(fpAfterPin);
+
+    // Simulating a province or municipality edit changes the fingerprint
+    world.cells.provinceId[0] = (world.cells.provinceId[0]! + 1) & 0xffff;
+    const fpAfterProv = computeWorldContentFingerprint(world, true);
+    expect(fpAfterProv).not.toBe(fpAfterLang);
+
+    world.cells.municipalityId[0] = (world.cells.municipalityId[0]! + 1) & 0xffff;
+    expect(computeWorldContentFingerprint(world, true)).not.toBe(fpAfterProv);
 
     // Simulating a user editing a culture's architectural style changes that settlement's signature
     const s = world.settlements[0]!;

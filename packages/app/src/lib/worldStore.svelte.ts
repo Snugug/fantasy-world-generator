@@ -4,6 +4,7 @@ import {
   DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
+  DEFAULT_WORLD_TONE,
   lonLatToMercatorNormalized,
   MAP_ASPECT_PRESETS,
   MAX_MAP_WIDTH_KM,
@@ -18,6 +19,7 @@ import {
   type SettlementCountParam,
   type TileCoord,
   type TransportTechParams,
+  type WorldTone,
 } from '@fantasy-maps/core';
 import {
   CLEAN_ATLAS_STYLE,
@@ -148,8 +150,7 @@ import {
 } from './saves/studio-saves.js';
 
 /** Shown when a loaded save was made by a different generator than the one running. */
-export const VERSION_NOTICE =
-  'Saved with a different version of the generator; this world may differ from when it was saved.';
+export const VERSION_NOTICE = 'Older generator used, world may differ';
 
 /** Shown while no world has been built yet: there is nothing to save. */
 export const NO_WORLD_TO_SAVE = 'There is no world to save yet.';
@@ -159,12 +160,6 @@ const WAIT_TO_SAVE = 'Wait for the world to finish before saving it.';
 export const SAVING = 'Saving…';
 /** Saving needs the world's name (the Atlas title asks for it first). */
 export const NAME_TO_SAVE = 'Name the world to save it.';
-/**
- * Shown when Save found the world's save gone, or another save in its place (changed in another
- * tab): nothing was written over, and the world is no longer linked to a save.
- */
-export const SAVE_LINK_LOST =
-  "This world's save was deleted or replaced in another tab, so it was not saved over. Save it as a new copy to keep it.";
 
 /**
  * The studio's save store: OPFS when the browser has it and Web Locks (without them two tabs
@@ -241,6 +236,7 @@ export class WorldStudioStore {
   polityCount = $state(8);
   settlementCount = $state<SettlementCountParam>('auto');
   transportTech = $state<TransportTechParams>({ ...DEFAULT_TRANSPORT_TECH });
+  worldTone = $state<WorldTone>(DEFAULT_WORLD_TONE);
 
   summary = $state<WorldSummary | null>(null);
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
@@ -327,11 +323,6 @@ export class WorldStudioStore {
         this.savedWorld,
       ),
   );
-  /**
-   * Shown (with Save as a new copy) when Save found the world's save deleted or replaced in
-   * another tab and wrote nothing; null when none.
-   */
-  saveLinkNotice = $state<string | null>(null);
   /** A save is being written: Save and + wait for it, so one press makes one save. */
   saving = $state(false);
   /** Why the world shown cannot be saved now (shown as the Save button's title), or null. */
@@ -372,6 +363,11 @@ export class WorldStudioStore {
   private worldSeq = 0;
   private religionsOverlayRequestedWorldSeq = 0;
   private languagesOverlayRequestedWorldSeq = 0;
+  private culturesOverlayRequestedWorldSeq = 0;
+  private provincesOverlayRequestedWorldSeq = 0;
+  private municipalitiesOverlayRequestedWorldSeq = 0;
+  private volcanoesOverlayRequestedWorldSeq = 0;
+  private seismicOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -481,6 +477,7 @@ export class WorldStudioStore {
     this.polityCount = world.polityCount;
     this.settlementCount = world.settlementCount;
     this.transportTech = { ...world.transportTech };
+    this.worldTone = world.worldTone;
   }
 
   /** Saves the on-screen camera against the world it belongs to. */
@@ -653,7 +650,7 @@ export class WorldStudioStore {
    * Renames the save `ref`, which moves to its new name's file; the world it is the save of takes
    * the name. A save deleted or replaced since `ref` was listed is refused, never renamed.
    */
-  async renameSave(ref: SaveRef, name: string): Promise<void> {
+  async renameSave(ref: SaveRef, name: string): Promise<SaveRef> {
     const moved = await this.saves.rename(ref, name);
     const link = worldCurrentSaveSlice.value;
     // The re-list this rename triggers may already have followed the save to its new file.
@@ -662,6 +659,8 @@ export class WorldStudioStore {
       this.setWorldName(name);
       if (this.savedWorld) this.savedWorld = { ...this.savedWorld, name };
     }
+    await this.refreshSaveEntries();
+    return moved;
   }
 
   /** Keeps what `save` holds as the current save's, for `unsaved`. */
@@ -722,9 +721,8 @@ export class WorldStudioStore {
    * name's file if the world was renamed since), else as a new save that becomes its save.
    *
    * Only the world's own save is written over. Moved to another file since (renamed in another
-   * tab), it is followed there. Deleted, or replaced by another save at its file, nothing is
-   * written: the world is no longer linked to a save, and `saveLinkNotice` says so and offers
-   * Save as a new copy.
+   * tab), it is followed there. Deleted, or replaced by another save at its file, a new save is
+   * created under the next free slug so the user's save succeeds without clobbering another world.
    */
   async saveWorld(): Promise<void> {
     await this.writeSave(async (name) => {
@@ -739,6 +737,7 @@ export class WorldStudioStore {
         if (!now || (now.uuid ? now.uuid !== ref.uuid : now.id !== link.id)) return;
         worldCurrentSaveSlice.set(ref);
         this.rememberSave(save);
+        this.versionNotice = null;
       };
       try {
         await overwrite(current);
@@ -761,9 +760,8 @@ export class WorldStudioStore {
         } else if (after !== null && after !== current) {
           return; // superseded by a load
         }
-        worldCurrentSaveSlice.set(null);
-        this.savedWorld = null;
-        this.saveLinkNotice = SAVE_LINK_LOST;
+        // The linked save was deleted or replaced elsewhere: save as a new copy without clobbering.
+        await this.createSave(name);
       }
     });
   }
@@ -783,7 +781,7 @@ export class WorldStudioStore {
     if (!this.saveOrder.isLatest(token)) return;
     worldCurrentSaveSlice.set(ref);
     this.rememberSave(save);
-    this.saveLinkNotice = null;
+    this.versionNotice = null;
   }
 
   /**
@@ -818,15 +816,15 @@ export class WorldStudioStore {
     this.openSave({ id, uuid }, opened.save, opensWithVersionNotice(opened));
   }
 
-  private openSave(ref: SaveRef, save: WorldSave, withVersionNotice: boolean): void {
+  private openSave(ref: SaveRef | null, save: WorldSave, withVersionNotice: boolean): void {
     const settings = settingsForLoad(save.recipe);
     // Every setting world.settings holds, so the Atlas shows what was built and nothing waits.
     this.applySettings(settings);
     worldRecipeSlice.set(structuredClone(save.recipe));
     worldCurrentSaveSlice.set(ref);
     this.setWorldName(save.name);
-    this.rememberSave(save);
-    this.saveLinkNotice = null;
+    if (ref) this.rememberSave(save);
+    else this.savedWorld = null;
     const style = save.view?.style;
     if (style) {
       viewStyleSlice.set(structuredClone(style));
@@ -843,14 +841,22 @@ export class WorldStudioStore {
     this.restoreWorld();
   }
 
-  /** Stores an uploaded save file as a new save (an identity of its own), then opens it. */
+  /**
+   * Imports an uploaded save file: when OPFS saves are available, stores it as a new save and
+   * opens it; otherwise opens the file directly in memory so downloaded files still work without OPFS.
+   */
   async importSaveFile(file: File): Promise<{ ok: true } | { ok: false; message: string }> {
     try {
       const text = await file.text();
       const parsed = parseSave(text, await generatorFingerprint());
       if (!parsed.ok) return { ok: false, message: parsed.message };
-      const { id } = await this.saves.create(text);
-      await this.loadSave(id);
+      if (this.savesAvailable) {
+        const { id } = await this.saves.create(text);
+        await this.loadSave(id);
+      } else {
+        this.saveOrder.begin();
+        this.openSave(null, parsed.save, opensWithVersionNotice(parsed));
+      }
       return { ok: true };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };
@@ -900,11 +906,11 @@ export class WorldStudioStore {
    * has no name and no save yet.
    */
   newWorld(): void {
+    this.saveOrder.begin();
     this.randomizeSeed();
     worldNameSlice.set({ name: null });
     worldCurrentSaveSlice.set(null);
     this.savedWorld = null;
-    this.saveLinkNotice = null;
     this.regenerate();
   }
 
@@ -965,6 +971,10 @@ export class WorldStudioStore {
     this.transportTech = { ...this.transportTech, [mode]: on };
   }
 
+  setWorldTone(tone: WorldTone): void {
+    this.worldTone = tone;
+  }
+
   /**
    * Applies the settings changed since the world was built: a request for the wanted settings,
    * labelled as the width or climate change where only that changed, else a full generate (a
@@ -985,7 +995,6 @@ export class WorldStudioStore {
       this.pendingInitialCamera =
         landMoves || !this.summary ? null : { lon: this.centerLon, lat: this.centerLat, zoom: this.zoom };
     }
-    this.syncRendererTransportLayers();
     this.postPipeline(req);
   }
 
@@ -1028,6 +1037,7 @@ export class WorldStudioStore {
       this.lastRunWasReplay = false;
       this.frameNextWorldAfresh = false;
       this.versionNotice = versionNoticeAfter(this.versionNotice, req.type);
+      this.syncRendererTransportLayers();
     }
     // A fresh worker builds the world from the request's settings, as any worker does.
     if (this.worker.crashed && !this.worker.restartIfCrashed()) {
@@ -1333,6 +1343,9 @@ export class WorldStudioStore {
     this.post({ type: 'cancelBelowZoom', minEpoch: this.tileEpoch });
     this.ensureReligionsOverlayLoaded();
     this.ensureLanguagesOverlayLoaded();
+    this.ensureCulturesOverlayLoaded();
+    this.ensureProvincesOverlayLoaded();
+    this.ensureMunicipalitiesOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1494,20 +1507,15 @@ export class WorldStudioStore {
       this.renderer.setStyle(applyTransportTechToStyle(next, this.builtTransportTech));
       this.ensureReligionsOverlayLoaded();
       this.ensureLanguagesOverlayLoaded();
+      this.ensureCulturesOverlayLoaded();
+      this.ensureProvincesOverlayLoaded();
+      this.ensureMunicipalitiesOverlayLoaded();
       this.requestRender();
     }
   }
 
-  /**
-   * Lazily triggers Religions overlay GeoJSON compilation & cached-tile patching only when the
-   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
-   */
-  private ensureReligionsOverlayLoaded(): void {
-    if (!this.summary || !this.renderer) return;
-    if (!isOverlayChecked(this.activeStyle, 'religions')) return;
-    if (this.religionsOverlayRequestedWorldSeq === this.worldSeq) return;
-    this.religionsOverlayRequestedWorldSeq = this.worldSeq;
-
+  private collectOrderedCachedTileCoords(): TileCoord[] {
+    if (!this.renderer) return [];
     const cached = this.renderer.getCachedTileCoords();
     const cachedByKey = new Map<string, TileCoord>();
     for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
@@ -1525,8 +1533,50 @@ export class WorldStudioStore {
     for (const [k, c] of cachedByKey) {
       if (!seen.has(k)) ordered.push(c);
     }
+    return ordered;
+  }
 
-    this.post({ type: 'enableReligionsOverlay', epoch: this.tileEpoch, coords: ordered });
+  /**
+   * Lazily triggers Religions, Volcanoes, and Seismic Zones overlay compilation & cached-tile
+   * patching only when enabled (or reloaded with them persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureReligionsOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (
+      isOverlayChecked(this.activeStyle, 'religions') &&
+      this.religionsOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.religionsOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableReligionsOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
+    if (
+      this.summary.hasTectonics &&
+      isOverlayChecked(this.activeStyle, 'volcanoes') &&
+      this.volcanoesOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.volcanoesOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableVolcanoesOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
+    if (
+      this.summary.hasTectonics &&
+      isOverlayChecked(this.activeStyle, 'seismic-zones') &&
+      this.seismicOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.seismicOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableSeismicOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
   }
 
   /**
@@ -1560,14 +1610,96 @@ export class WorldStudioStore {
     this.post({ type: 'enableLanguagesOverlay', epoch: this.tileEpoch, coords: ordered });
   }
 
+  private collectOrderedCachedCoords(): TileCoord[] {
+    if (!this.renderer) return [];
+    const cached = this.renderer.getCachedTileCoords();
+    const cachedByKey = new Map<string, TileCoord>();
+    for (const c of cached) cachedByKey.set(tileCoordKey(c), c);
+
+    // Order visible tiles first so on-screen tiles patch in the very first batch
+    const ordered: TileCoord[] = [];
+    const seen = new Set<string>();
+    for (const v of this.renderer.camera.visibleTiles(20)) {
+      const k = tileCoordKey(v);
+      if (cachedByKey.has(k) && !seen.has(k)) {
+        seen.add(k);
+        ordered.push(cachedByKey.get(k)!);
+      }
+    }
+    for (const [k, c] of cachedByKey) {
+      if (!seen.has(k)) ordered.push(c);
+    }
+    return ordered;
+  }
+
+  /**
+   * Lazily triggers Cultures overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureCulturesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'cultures')) return;
+    if (this.culturesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.culturesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableCulturesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
+  /**
+   * Lazily triggers Provinces overlay GeoJSON compilation & cached-tile patching only when the
+   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureProvincesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'provinces')) return;
+    if (this.provincesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.provincesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableProvincesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
+  /**
+   * Lazily triggers Municipalities overlay GeoJSON compilation & cached-tile patching only when
+   * enabled (or persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureMunicipalitiesOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'municipalities')) return;
+    if (this.municipalitiesOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.municipalitiesOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableMunicipalitiesOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
-    if (overlayId === 'religions' && visible) {
+    if (
+      visible &&
+      (overlayId === 'religions' || overlayId === 'volcanoes' || overlayId === 'seismic-zones')
+    ) {
       this.ensureReligionsOverlayLoaded();
     }
     if (overlayId === 'languages' && visible) {
       this.ensureLanguagesOverlayLoaded();
+    }
+    if (overlayId === 'cultures' && visible) {
+      this.ensureCulturesOverlayLoaded();
+    }
+    if (overlayId === 'provinces' && visible) {
+      this.ensureProvincesOverlayLoaded();
+    }
+    if (overlayId === 'municipalities' && visible) {
+      this.ensureMunicipalitiesOverlayLoaded();
     }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
@@ -1575,7 +1707,7 @@ export class WorldStudioStore {
         if (layer) {
           this.renderer.setLayerVisibility(
             lid,
-            effectiveLayerVisibility(lid, layer.visible !== false, this.transportTech),
+            effectiveLayerVisibility(lid, layer.visible !== false, this.builtTransportTech),
           );
         }
       }
@@ -1588,16 +1720,39 @@ export class WorldStudioStore {
     if (!layer) return;
     layer.visible = visible;
     recordLayerVisibility(this.activeStyle, [layerId]);
-    if (layerId === 'religions' && visible) {
+    if (
+      visible &&
+      (layerId === 'religions' ||
+        layerId === 'volcanoes' ||
+        layerId === 'seismic-zones' ||
+        layerId === 'fault-lines')
+    ) {
       this.ensureReligionsOverlayLoaded();
     }
     if (layerId === 'languages' && visible) {
       this.ensureLanguagesOverlayLoaded();
     }
+    if (layerId === 'cultures' && visible) {
+      this.ensureCulturesOverlayLoaded();
+    }
+    if (
+      (layerId === 'provinces' || layerId === 'province-borders' || layerId === 'province-labels') &&
+      visible
+    ) {
+      this.ensureProvincesOverlayLoaded();
+    }
+    if (
+      (layerId === 'municipalities' ||
+        layerId === 'municipality-borders' ||
+        layerId === 'municipality-labels') &&
+      visible
+    ) {
+      this.ensureMunicipalitiesOverlayLoaded();
+    }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
         layerId,
-        effectiveLayerVisibility(layerId, visible, this.transportTech),
+        effectiveLayerVisibility(layerId, visible, this.builtTransportTech),
       );
       this.requestRender();
     }
@@ -2078,6 +2233,11 @@ export class WorldStudioStore {
     this.worldSeq++;
     this.religionsOverlayRequestedWorldSeq = 0;
     this.languagesOverlayRequestedWorldSeq = 0;
+    this.culturesOverlayRequestedWorldSeq = 0;
+    this.provincesOverlayRequestedWorldSeq = 0;
+    this.municipalitiesOverlayRequestedWorldSeq = 0;
+    this.volcanoesOverlayRequestedWorldSeq = 0;
+    this.seismicOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 
@@ -2175,8 +2335,15 @@ export class WorldStudioStore {
           this.orientation = msg.summary.meta.params.orientation;
         }
       }
+      if (
+        this.builtSettings?.worldTone === this.worldTone &&
+        msg.summary.meta.params.worldTone !== undefined
+      ) {
+        this.worldTone = msg.summary.meta.params.worldTone;
+      }
 
       if (this.renderer) {
+        this.syncRendererTransportLayers();
         this.renderer.clearTiles();
         this.renderer.setPlanetRadiusMeters(msg.summary.meta.planetRadiusMeters);
         this.renderer.uploadGlyphAtlas(msg.summary.glyphAtlas);
@@ -2215,7 +2382,10 @@ export class WorldStudioStore {
 
       if (this.renderer) {
         this.ensureReligionsOverlayLoaded();
-    this.ensureLanguagesOverlayLoaded();
+        this.ensureLanguagesOverlayLoaded();
+        this.ensureCulturesOverlayLoaded();
+        this.ensureProvincesOverlayLoaded();
+        this.ensureMunicipalitiesOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();
@@ -2261,6 +2431,36 @@ export class WorldStudioStore {
     if (msg.type === 'tilePolygonPatch') {
       if (msg.epoch < this.tileEpoch) return;
       if (this.renderer?.patchTilePolygon(msg.coord, msg.source, msg.buffer)) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileLayerPatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (
+        this.renderer?.patchTileLayers(msg.coord, {
+          polygons: msg.polygons,
+          lines: msg.lines,
+          symbols: msg.symbols,
+        })
+      ) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileLinePatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (this.renderer?.patchTileLine(msg.coord, msg.source, msg.buffer)) {
+        this.scheduleTileRender();
+      }
+      return;
+    }
+
+    if (msg.type === 'tileSymbolPatch') {
+      if (msg.epoch < this.tileEpoch) return;
+      if (this.renderer?.patchTileSymbol(msg.coord, msg.source, msg.buffer)) {
         this.scheduleTileRender();
       }
       return;

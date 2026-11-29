@@ -41,9 +41,18 @@
     return { preset, wPct, hPct, badge };
   }
 
-  // What the user has typed but not committed (blur/Enter). Kept out of the store so an
-  // uncommitted seed is never persisted or used for generation.
+  // What the user has typed when not yet a valid non-negative integer; valid integers sync to the
+  // store immediately so Regenerate lights up live while typing, without clobbering on empty input.
   let seedDraft = $state<string | null>(null);
+
+  function onSeedInput(raw: string) {
+    seedDraft = raw;
+    if (raw.trim() === '') return;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) {
+      store.worldSeed = Math.trunc(n) >>> 0;
+    }
+  }
 
   function commitSeedDraft() {
     if (seedDraft === null) return;
@@ -59,9 +68,9 @@
     }
   }
 
-  function onNewWorldClick() {
+  function onRandomizeSeedClick() {
     seedDraft = null;
-    store.newWorld();
+    store.randomizeSeed();
   }
 </script>
 
@@ -75,20 +84,18 @@
         data-testid="seed-input"
         type="number"
         class="field-input seed-input tabular"
-        disabled={store.worldBusy}
         value={seedDraft ?? store.worldSeed}
-        oninput={(e) => (seedDraft = e.currentTarget.value)}
+        oninput={(e) => onSeedInput(e.currentTarget.value)}
         onkeydown={onSeedKeydown}
         onchange={commitSeedDraft}
       />
       <button
         type="button"
-        data-testid="new-world"
+        data-testid="randomize-seed"
         class="icon-btn"
-        disabled={store.worldBusy}
-        aria-label="New world"
-        title="New world"
-        onclick={onNewWorldClick}
+        aria-label="Randomize seed"
+        title="Randomize seed"
+        onclick={onRandomizeSeedClick}
       >
         <span class="material-symbols-outlined" aria-hidden="true">casino</span>
       </button>
@@ -105,7 +112,6 @@
       type="button"
       data-testid="rotate-map-button"
       class="icon-btn"
-      disabled={store.worldBusy}
       aria-label="Rotate map 90° clockwise"
       title="Rotate map 90° clockwise"
       onclick={() => store.rotateMap()}

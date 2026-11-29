@@ -91,7 +91,13 @@ export function domBootView(root: HTMLElement): BootView {
         box.setAttribute('role', 'status');
         root.append(box);
       }
+      box.dataset.state = status.kind;
       const content: HTMLElement[] = [];
+      const heading = (text: string) => {
+        const h = document.createElement('h2');
+        h.textContent = text;
+        content.push(h);
+      };
       const line = (text: string, role?: string) => {
         const p = document.createElement('p');
         p.textContent = text;
@@ -99,32 +105,33 @@ export function domBootView(root: HTMLElement): BootView {
         content.push(p);
       };
       const buttons: HTMLButtonElement[] = [];
-      const button = (label: string, onClick: () => void, note?: string) => {
+      const actionBar = document.createElement('div');
+      actionBar.className = 'boot-actions';
+      const button = (label: string, onClick: () => void, variant: 'primary' | 'ghost' = 'primary', title?: string) => {
         const b = document.createElement('button');
         b.type = 'button';
+        if (variant === 'ghost') b.className = 'ghost-btn';
         b.textContent = label;
+        if (title) b.title = title;
         b.addEventListener('click', onClick);
         buttons.push(b);
-        content.push(b);
-        if (note) {
-          const small = document.createElement('small');
-          small.textContent = note;
-          content.push(small);
-        }
+        actionBar.append(b);
       };
       if (status.kind === 'waiting') {
-        line('Opening your saved session…');
+        heading('Opening session…');
       } else if (status.kind === 'slow') {
-        line('Opening your saved session…');
-        line('This is taking longer than usual.');
-        button('Start a new world', actions.startNew, 'Replaces your saved session');
+        heading('Opening session…');
+        line('Taking longer than usual.');
+        button('New world', actions.startNew, 'ghost', 'Replaces your saved session');
       } else {
-        line(`Your saved session could not be opened: ${status.message}`, 'alert');
-        button('Try again', actions.retry);
-        button('Start a new world', actions.startNew, 'Replaces your saved session');
+        heading('Session unavailable');
+        line(status.message, 'alert');
+        button('New world', actions.startNew, 'ghost', 'Replaces your saved session');
+        button('Try again', actions.retry, 'primary');
       }
+      if (buttons.length > 0) content.push(actionBar);
       box.replaceChildren(...content);
-      buttons[0]?.focus();
+      buttons[buttons.length - 1]?.focus();
     },
   };
 }

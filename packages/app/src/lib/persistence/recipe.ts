@@ -1,4 +1,5 @@
 import { computeWorldBounds, resolveAspectId } from '@fantasy-maps/core';
+import { canonicalJson } from '@fantasy-maps/generator';
 import type { WorkerGenerationMode, WorkerRequest } from '../../worker/protocol';
 import {
   isV7WorldRecipe,
@@ -43,6 +44,7 @@ export function requestFor(type: WorkerGenerationMode, s: WorldSettings): Pipeli
       polityCount: s.polityCount,
       settlementCount: s.settlementCount,
       transportTech: { ...s.transportTech },
+      worldTone: s.worldTone,
     },
   };
 }
@@ -92,7 +94,7 @@ export function keptWorldKey(_req: PipelineRequestBody, recipe: WorldRecipe | nu
  * key, so bumping `WORLD_RECIPE_VERSION` stops every older kept world from opening.
  */
 export function recipeCacheKey(recipe: WorldRecipe): string {
-  return JSON.stringify([WORLD_RECIPE_VERSION, recipe.base, recipe.edits]);
+  return canonicalJson([WORLD_RECIPE_VERSION, recipe.base, recipe.edits]);
 }
 
 /**

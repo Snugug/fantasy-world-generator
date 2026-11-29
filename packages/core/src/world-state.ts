@@ -6,16 +6,22 @@ import {
   mercatorNormalizedToLonLat,
   type GeoBounds,
 } from './geo.js';
-import type {
-  Culture,
-  Language,
-  Namebase,
-  Polity,
-  Religion,
-  River,
-  Route,
-  Settlement,
+import {
+  DEFAULT_WORLD_TONE,
+  type ArchitecturalSphere,
+  type Culture,
+  type Language,
+  type Municipality,
+  type Namebase,
+  type Polity,
+  type Province,
+  type Religion,
+  type River,
+  type Route,
+  type Settlement,
+  type WorldTone,
 } from './ontology.js';
+import type { TectonicBoundary, TectonicPlate, Volcano } from './tectonics.js';
 
 export const PIN_ELEVATION = 1 << 0;
 export const PIN_CLIMATE = 1 << 1;
@@ -24,6 +30,8 @@ export const PIN_POLITY = 1 << 3;
 export const PIN_CULTURE = 1 << 4;
 export const PIN_RELIGION = 1 << 5;
 export const PIN_LANGUAGE = 1 << 6;
+export const PIN_PROVINCE = 1 << 7;
+export const PIN_MUNICIPALITY = 1 << 8;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -304,6 +312,7 @@ export interface WorldGenerationParams {
   bounds: GeoBounds;
   polityCount: number;
   settlementCount: SettlementCountParam;
+  worldTone?: WorldTone;
   transportTech: TransportTechParams;
   seaLevelOffsetMeters: number;
   rainfallMultiplier: number;
@@ -345,7 +354,18 @@ export interface WorldCells {
   biomeId: Uint8Array;
   polityId: Uint16Array;
   provinceId: Uint16Array;
+  municipalityId: Uint16Array;
   cultureId: Uint16Array;
+  /** CSR offsets (length `cellCount + 1`) into `cultureShareIds` / `cultureShareWeights`. */
+  cultureShareOffsets: Uint32Array;
+  /** Unbounded per-cell living culture IDs, ordered descending by share within each cell's CSR range. */
+  cultureShareIds: Uint16Array;
+  /** Quantized shares (`0..255`) corresponding to `cultureShareIds`. */
+  cultureShareWeights: Uint8Array;
+  /** Precursor or conquered former culture ID on this cell (`0` = none). */
+  substrateCultureId: Uint16Array;
+  /** Ward-Perkins architectural/urban survival strength (`0..255`, `0` = outside substrate footprint). */
+  substrateStrength: Uint8Array;
   religionId: Uint16Array;
   /** CSR offsets (length `cellCount + 1`) into `religionShareIds` / `religionShareWeights`. */
   religionShareOffsets: Uint32Array;
@@ -353,6 +373,12 @@ export interface WorldCells {
   religionShareIds: Uint16Array;
   /** Quantized shares (`0..255`) corresponding to `religionShareIds`. */
   religionShareWeights: Uint8Array;
+  /** Tectonic plate ID (`0` on non-tectonic templates, `1..N` on tectonic templates). */
+  plateId: Uint8Array;
+  /** Crust classification (`0` = oceanic, `1` = continental shelf/margin, `2` = continental). */
+  crustType: Uint8Array;
+  /** Quantized seismic hazard intensity (`0..255`, `0` on non-tectonic templates). */
+  seismicHazard: Uint8Array;
   languageId: Uint16Array;
   /** CSR offsets (length `cellCount + 1`) into `languageShareIds` / `languageShareWeights`. */
   languageShareOffsets: Uint32Array;
@@ -360,7 +386,7 @@ export interface WorldCells {
   languageShareIds: Uint16Array;
   /** Quantized shares (`0..255`) corresponding to `languageShareIds`. */
   languageShareWeights: Uint8Array;
-  pinnedMask: Uint8Array;
+  pinnedMask: Uint16Array;
 }
 
 export interface Waterbody {
@@ -377,11 +403,17 @@ export interface WorldState {
   waterbodies: Waterbody[];
   landmassPolygons: Array<Array<[number, number]>>;
   rivers: River[];
+  architecturalSpheres?: ArchitecturalSphere[];
+  tectonicPlates: TectonicPlate[];
+  tectonicBoundaries: TectonicBoundary[];
+  volcanoes: Volcano[];
   cultures: Culture[];
   languages: Language[];
   religions: Religion[];
   namebases: Namebase[];
   polities: Polity[];
+  provinces: Province[];
+  municipalities: Municipality[];
   settlements: Settlement[];
   routes: Route[];
   /** Train services over the rail routes, when rail is on (owner request 2026-11-19). */
@@ -499,6 +531,7 @@ export function createDefaultGenerationParams(
     seaLevelOffsetMeters: 0,
     rainfallMultiplier: 1.0,
     ...overrides,
+    worldTone: overrides.worldTone ?? DEFAULT_WORLD_TONE,
     transportTech: {
       ...DEFAULT_TRANSPORT_TECH,
       ...overrides.transportTech,
@@ -542,16 +575,25 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     biomeId: new Uint8Array(cellCount),
     polityId: new Uint16Array(cellCount),
     provinceId: new Uint16Array(cellCount),
+    municipalityId: new Uint16Array(cellCount),
     cultureId: new Uint16Array(cellCount),
+    cultureShareOffsets: new Uint32Array(cellCount + 1),
+    cultureShareIds: new Uint16Array(0),
+    cultureShareWeights: new Uint8Array(0),
+    substrateCultureId: new Uint16Array(cellCount),
+    substrateStrength: new Uint8Array(cellCount),
     religionId: new Uint16Array(cellCount),
     religionShareOffsets: new Uint32Array(cellCount + 1),
     religionShareIds: new Uint16Array(0),
     religionShareWeights: new Uint8Array(0),
+    plateId: new Uint8Array(cellCount),
+    crustType: new Uint8Array(cellCount),
+    seismicHazard: new Uint8Array(cellCount),
     languageId: new Uint16Array(cellCount),
     languageShareOffsets: new Uint32Array(cellCount + 1),
     languageShareIds: new Uint16Array(0),
     languageShareWeights: new Uint8Array(0),
-    pinnedMask: new Uint8Array(cellCount),
+    pinnedMask: new Uint16Array(cellCount),
   };
 }
 
@@ -563,11 +605,17 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     waterbodies: [],
     landmassPolygons: [],
     rivers: [],
+    architecturalSpheres: [],
+    tectonicPlates: [],
+    tectonicBoundaries: [],
+    volcanoes: [],
     cultures: [],
     languages: [],
     religions: [],
     namebases: [],
     polities: [],
+    provinces: [],
+    municipalities: [],
     settlements: [],
     routes: [],
   };
@@ -575,7 +623,11 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
 
 export function validateSettlementInvariants(
   settlement: Settlement,
-  options: { requireReligionShares?: boolean; requireLanguageShares?: boolean } = {},
+  options: {
+    requireReligionShares?: boolean;
+    requireLanguageShares?: boolean;
+    requireCultureShares?: boolean;
+  } = {},
 ): string[] {
   const errors: string[] = [];
   if (settlement.population <= 0) {
@@ -619,6 +671,37 @@ export function validateSettlementInvariants(
     }
     if (!(Math.abs(langSum - 1.0) <= 1e-3)) {
       errors.push(`Settlement ${settlement.id} languageShares sum to ${langSum}, expected 1.0`);
+    }
+  }
+
+  const cultEntries = Object.entries(settlement.cultureShares ?? {});
+  if (options.requireCultureShares && cultEntries.length === 0) {
+    errors.push(`Settlement ${settlement.id} has empty cultureShares`);
+  } else if (cultEntries.length > 0) {
+    let cultSum = 0;
+    for (const [cid, val] of cultEntries) {
+      if (!(Number.isFinite(val) && val >= 0 && val <= 1)) {
+        errors.push(`Settlement ${settlement.id} has invalid culture share for culture ${cid}: ${val}`);
+      }
+      cultSum += val;
+    }
+    if (!(Math.abs(cultSum - 1.0) <= 2e-3)) {
+      errors.push(`Settlement ${settlement.id} cultureShares sum to ${cultSum}, expected 1.0`);
+    }
+  }
+
+  if (settlement.architecture) {
+    const { primaryStyle, substrateStyle, layeringMode } = settlement.architecture;
+    if (layeringMode === 'native') {
+      if (substrateStyle !== undefined) {
+        errors.push(
+          `Settlement ${settlement.id} has native architecture with unexpected substrateStyle ${substrateStyle}`,
+        );
+      }
+    } else if (substrateStyle === undefined || substrateStyle === primaryStyle) {
+      errors.push(
+        `Settlement ${settlement.id} has ${layeringMode} architecture requiring substrateStyle !== ${primaryStyle}`,
+      );
     }
   }
 

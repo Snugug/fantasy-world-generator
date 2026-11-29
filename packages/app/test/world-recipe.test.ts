@@ -76,20 +76,22 @@ describe('the pipeline request for some settings', () => {
   });
 
   // Atlas tabs design, Realms tab: every request carries the number of states, the number of
-  // settlements and the transport technology switches.
-  it('carries the seed, the realm counts and the transport technology of the settings', () => {
+  // settlements, the world tone, and the transport technology switches.
+  it('carries the seed, the realm counts, world tone, and the transport technology of the settings', () => {
     const s: WorldSettings = {
       ...base(),
       seed: 4242,
       polityCount: 5,
       settlementCount: 120,
       transportTech: { ...base().transportTech, rail: false },
+      worldTone: 'low-fantasy',
     };
     const req = generateRequestFor(s);
     expect(req.worldSeed).toBe(4242);
     expect(req.params.polityCount).toBe(5);
     expect(req.params.settlementCount).toBe(120);
     expect(req.params.transportTech).toEqual(s.transportTech);
+    expect(req.params.worldTone).toBe('low-fantasy');
   });
 });
 
@@ -177,8 +179,25 @@ describe('world.recipe slice', () => {
     });
   });
 
-  it('a stored “no recipe” hydrates as no recipe', async () => {
-    expect(await hydrateStoredRecipe(worldRecipeSliceDef.version, null)).toEqual({ outcome: { ok: true }, recipe: null });
+  it('a stored “no recipe” hydrates as no recipe at current and older versions', async () => {
+    for (const version of [7, 8, 9, 10, worldRecipeSliceDef.version]) {
+      expect(await hydrateStoredRecipe(version, null)).toEqual({ outcome: { ok: true }, recipe: null });
+    }
+  });
+
+  it('a v10 recipe from main folds any recorded edits into final settings', async () => {
+    const edits: V7RecipeEdit[] = [{ type: 'rescale', mapWidthKm: 5000 }];
+    expect(await hydrateStoredRecipe(10, { base: base(), edits })).toEqual({
+      outcome: { ok: true },
+      recipe: { base: { ...base(), mapWidthKm: 5000 }, edits: [] },
+    });
+  });
+
+  it('a v8/v9 recipe stored before worldTone existed gains DEFAULT_WORLD_TONE', async () => {
+    const { worldTone: _omit, ...v3Settings } = base();
+    const res = await hydrateStoredRecipe(9, { base: v3Settings, edits: [] });
+    expect(res.outcome).toEqual({ ok: true });
+    expect(res.recipe?.base.worldTone).toBe(base().worldTone);
   });
 
   // The session from main, or one made earlier on this branch, recorded in-place edits.
@@ -223,9 +242,14 @@ describe('which worlds are kept under their recipe', () => {
 // shows it without building it again. The key must tell apart every two recipes that make
 // different worlds, and only those.
 describe('the key a finished world is kept under', () => {
-  it('is the same for the same settings, however the recipe object was made', () => {
+  it('is the same for the same settings, however the recipe object keys are ordered', () => {
     const a: WorldRecipe = { base: { ...base(), mapWidthKm: 6000 }, edits: [] };
+    const reversedBase = Object.fromEntries(Object.entries(a.base).reverse()) as WorldSettings;
+    reversedBase.transportTech = Object.fromEntries(
+      Object.entries(a.base.transportTech).reverse(),
+    ) as WorldSettings['transportTech'];
     expect(recipeCacheKey(a)).toBe(recipeCacheKey(structuredClone(a)));
+    expect(recipeCacheKey(a)).toBe(recipeCacheKey({ base: reversedBase, edits: [] }));
   });
 
   it('a different recipe version never opens a kept world', () => {

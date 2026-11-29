@@ -362,4 +362,13 @@ describe('a save taken for another', () => {
     const ref = await store.create(text('Kept'));
     expect(linkedSave({ id: ref.id }, await store.list())).toMatchObject(ref);
   });
+
+  it('lists saves newest first by instant even with differing timezone offsets', async () => {
+    const { store } = setup();
+    const earlierUtc = text('Earlier').replace(/"savedAt": "[^"]+"/, '"savedAt": "2026-01-01T12:00:00Z"');
+    const laterOffset = text('Later').replace(/"savedAt": "[^"]+"/, '"savedAt": "2026-01-01T10:30:00-02:00"');
+    await store.create(earlierUtc);
+    await store.create(laterOffset);
+    expect((await store.list()).map((e) => e.name)).toEqual(['Later', 'Earlier']);
+  });
 });

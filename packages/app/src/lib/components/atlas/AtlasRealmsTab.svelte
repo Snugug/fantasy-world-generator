@@ -1,10 +1,16 @@
 <script lang="ts">
-  import type { SettlementCountParam } from '@fantasy-maps/core';
+  import type { SettlementCountParam, WorldTone } from '@fantasy-maps/core';
   import { parseCountDraft } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
   import AirshipIcon from '../AirshipIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
+
+  const WORLD_TONE_OPTIONS: readonly { id: WorldTone; label: string }[] = [
+    { id: 'high-fantasy', label: 'High Fantasy' },
+    { id: 'low-fantasy', label: 'Low Fantasy' },
+    { id: 'historical', label: 'Historical' },
+  ];
 
   const TECH = [
     { key: 'rail', label: 'Rail', icon: 'train' },
@@ -15,19 +21,24 @@
   const MAX_POLITIES = 64;
   const AUTO_BURGS_SLIDER_MAX = 1000;
 
-  // Uncommitted typing; committed on Enter/change, invalid drafts revert to the stored value.
+  // Uncommitted invalid typing; valid integers update the store immediately so Regenerate lights
+  // up live without breaking invalid intermediate edits.
   let polityDraft = $state<string | null>(null);
-  let burgSliderDraft = $state<number | null>(null);
 
-  const committedBurgSlider = $derived(
+  const activeBurgSlider = $derived(
     store.settlementCount === 'auto'
       ? AUTO_BURGS_SLIDER_MAX
       : Math.min(AUTO_BURGS_SLIDER_MAX - 1, Math.max(1, store.settlementCount)),
   );
-  const activeBurgSlider = $derived(burgSliderDraft ?? committedBurgSlider);
   const burgReadout = $derived(
     activeBurgSlider >= AUTO_BURGS_SLIDER_MAX ? 'Auto' : String(activeBurgSlider),
   );
+
+  function onPolityInput(raw: string) {
+    polityDraft = raw;
+    const n = parseCountDraft(raw, 1, MAX_POLITIES);
+    if (n !== null) store.setPolityCount(n);
+  }
 
   function commitPolity() {
     if (polityDraft === null) return;
@@ -36,8 +47,7 @@
     if (n !== null) store.setPolityCount(n);
   }
 
-  function commitBurgSlider(rawVal: number) {
-    burgSliderDraft = null;
+  function setBurgSlider(rawVal: number) {
     const next: SettlementCountParam =
       rawVal >= AUTO_BURGS_SLIDER_MAX ? 'auto' : Math.max(1, Math.round(rawVal));
     store.setSettlementCount(next);
@@ -53,6 +63,22 @@
 
 <div class="section-group">
   <div class="field-row">
+    <label for="world-tone-select" class="field-label">Tone</label>
+    <select
+      id="world-tone-select"
+      name="worldTone"
+      data-testid="world-tone-select"
+      class="field-select tone-select"
+      value={store.worldTone}
+      onchange={(e) => store.setWorldTone(e.currentTarget.value as WorldTone)}
+    >
+      {#each WORLD_TONE_OPTIONS as opt (opt.id)}
+        <option value={opt.id}>{opt.label}</option>
+      {/each}
+    </select>
+  </div>
+
+  <div class="field-row">
     <label for="polity-count-input" class="field-label">States</label>
     <input
       id="polity-count-input"
@@ -64,8 +90,7 @@
       step="1"
       class="field-input count-input tabular"
       value={polityDraft ?? store.polityCount}
-      disabled={store.worldBusy}
-      oninput={(e) => (polityDraft = e.currentTarget.value)}
+      oninput={(e) => onPolityInput(e.currentTarget.value)}
       onkeydown={enterCommits(commitPolity)}
       onchange={commitPolity}
     />
@@ -88,10 +113,9 @@
       step="1"
       aria-valuetext={burgReadout}
       class="studio-range"
-      disabled={store.worldBusy}
       value={activeBurgSlider}
-      oninput={(e) => (burgSliderDraft = Number(e.currentTarget.value))}
-      onchange={(e) => commitBurgSlider(Number(e.currentTarget.value))}
+      oninput={(e) => setBurgSlider(Number(e.currentTarget.value))}
+      onchange={(e) => setBurgSlider(Number(e.currentTarget.value))}
     />
   </div>
 </div>
@@ -117,7 +141,6 @@
           role="switch"
           class="switch"
           checked={store.transportTech[t.key]}
-          disabled={store.worldBusy}
           onchange={(e) => store.setTransportTech(t.key, e.currentTarget.checked)}
         />
       </label>
@@ -138,6 +161,12 @@
     font-family: var(--font-mono);
   }
 
+  .tone-select {
+    width: auto;
+    min-width: 8.25rem;
+  }
+
+  .tone-select:disabled,
   .count-input:disabled {
     opacity: 0.6;
     cursor: not-allowed;

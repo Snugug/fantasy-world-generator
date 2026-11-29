@@ -773,13 +773,20 @@ export interface ReligionNamingContext {
   secondaryParentName?: string;
 }
 
-const ANIMISM_SPIRIT_SPHERES: readonly { sphere: string; epithets: readonly string[] }[] = [
-  { sphere: 'Rivers & Springs', epithets: ['Voice of the Current', 'Keeper of the Confluence', 'Watcher of the Ford'] },
-  { sphere: 'Peaks & Stone', epithets: ['Old Father of Crags', 'Warden of the Ridge', 'Breath of the Summit'] },
-  { sphere: 'Groves & Roots', epithets: ['Heart of the Canopy', 'Keeper of the Deep Woods', 'Mother of Sap'] },
-  { sphere: 'Tides & Shoals', epithets: ['Mistress of the Reef', 'Whisper of the Undertow', 'Keeper of the Salt-Mist'] },
-  { sphere: 'Winds & Sky', epithets: ['Rider of the Monsoon', 'Shepherd of Clouds', 'Voice of the Gale'] },
-  { sphere: 'Hearth & Soil', epithets: ['Keeper of the Furrow', 'Spirit of the Warm Stone', 'Guardian of the Loam'] },
+const ANIMISM_SPIRIT_SPHERES: readonly {
+  sphere: string;
+  epithets: readonly string[];
+  niche: 'riparian' | 'highland' | 'forest' | 'maritime' | 'arid' | 'tundra' | 'steppe' | 'universal';
+}[] = [
+  { sphere: 'Rivers & Springs', epithets: ['Voice of the Current', 'Keeper of the Confluence', 'Watcher of the Ford'], niche: 'riparian' },
+  { sphere: 'Peaks & Stone', epithets: ['Old Father of Crags', 'Warden of the Ridge', 'Breath of the Summit'], niche: 'highland' },
+  { sphere: 'Groves & Roots', epithets: ['Heart of the Canopy', 'Keeper of the Deep Woods', 'Mother of Sap'], niche: 'forest' },
+  { sphere: 'Tides & Shoals', epithets: ['Mistress of the Reef', 'Whisper of the Undertow', 'Keeper of the Salt-Mist'], niche: 'maritime' },
+  { sphere: 'Oases & Dunes', epithets: ['Keeper of the Wellspring', 'Walker of the Salt-Flats', 'Voice of the Mirage'], niche: 'arid' },
+  { sphere: 'Frost & Aurora', epithets: ['Keeper of the Hearth-Flame', 'Watcher of the Thaw', 'Shepherd of the White Wastes'], niche: 'tundra' },
+  { sphere: 'Sky & Thunder', epithets: ['Lord of the Open Sky', 'Rider of the Storm', 'Voice of the Tallgrass'], niche: 'steppe' },
+  { sphere: 'Winds & Sky', epithets: ['Rider of the Monsoon', 'Shepherd of Clouds', 'Voice of the Gale'], niche: 'universal' },
+  { sphere: 'Hearth & Soil', epithets: ['Keeper of the Furrow', 'Spirit of the Warm Stone', 'Guardian of the Loam'], niche: 'universal' },
 ];
 
 const VENERATION_ANCESTOR_SPHERES: readonly { sphere: string; epithets: readonly string[] }[] = [
@@ -878,15 +885,40 @@ export function generateDeitySet(
   }
 
   if (form === 'animism') {
-    const pool = [...ANIMISM_SPIRIT_SPHERES];
-    // Prefer context-matched spirits first
-    pool.sort((a, b) => {
-      const score = (s: string) =>
-        (context.hasHarbor && s.includes('Tides') ? 3 : 0) +
-        (context.hasRiver && s.includes('Rivers') ? 3 : 0) +
-        (context.isHighland && s.includes('Peaks') ? 3 : 0) +
-        (context.biome?.includes('forest') && s.includes('Groves') ? 3 : 0);
-      return score(b.sphere) - score(a.sphere);
+    const b = context.biome;
+    const isForest = Boolean(b && b.includes('forest'));
+    const isArid = b === 'desert';
+    const isTundra = b === 'tundra' || b === 'ice';
+    const isSteppe = b === 'temperate-grassland' || b === 'savanna' || b === 'mediterranean-scrub';
+    const isWet = Boolean(context.hasRiver || b === 'wetland');
+
+    // Only allow spirit spheres that actually exist in the hearth's environment (no forest groves in desert/tundra!)
+    const allowed = ANIMISM_SPIRIT_SPHERES.filter((entry) => {
+      if (entry.niche === 'universal') return true;
+      if (entry.niche === 'forest') return isForest;
+      if (entry.niche === 'riparian') return isWet;
+      if (entry.niche === 'maritime') return Boolean(context.hasHarbor);
+      if (entry.niche === 'highland') return Boolean(context.isHighland || b === 'alpine');
+      if (entry.niche === 'arid') return isArid;
+      if (entry.niche === 'tundra') return isTundra;
+      if (entry.niche === 'steppe') return isSteppe;
+      return true;
+    });
+    const pool = [...(allowed.length > 0 ? allowed : ANIMISM_SPIRIT_SPHERES)];
+    // Rank matched ecological niches above generic universal spheres
+    pool.sort((a, bSpec) => {
+      const score = (entry: (typeof ANIMISM_SPIRIT_SPHERES)[number]) => {
+        if (entry.niche === 'universal') return 0;
+        if (entry.niche === 'arid' && isArid) return isWet ? 2 : 4;
+        if (entry.niche === 'tundra' && isTundra) return 4;
+        if (entry.niche === 'forest' && isForest) return 3.5;
+        if (entry.niche === 'riparian' && isWet) return 3.5;
+        if (entry.niche === 'maritime' && context.hasHarbor) return 3;
+        if (entry.niche === 'highland' && (context.isHighland || b === 'alpine')) return 3;
+        if (entry.niche === 'steppe' && isSteppe) return 3;
+        return 1;
+      };
+      return score(bSpec) - score(a);
     });
     const supremeSpec = pool[0]!;
     const out: Deity[] = [
@@ -899,7 +931,7 @@ export function generateDeitySet(
         rank: 'supreme',
       },
     ];
-    const lesserCount = rng.int(2, 3);
+    const lesserCount = Math.min(pool.length - 1, rng.int(2, 3));
     for (let i = 0; i < lesserCount; i++) {
       const spec = pool[(i + 1) % pool.length]!;
       out.push({
@@ -1168,13 +1200,26 @@ export function generateReligionTenets(
 
   const out: string[] = [rng.pick(paradigmTenets[form])];
 
-  // Add ecological or outreach tenet as second
+  // Add biome-authentic ecological or outreach tenet as second
+  const b = context.biome;
+  const isForest = Boolean(b && b.includes('forest'));
+  const isArid = b === 'desert';
+  const isTundra = b === 'tundra' || b === 'ice';
+  const isSteppe = b === 'temperate-grassland' || b === 'savanna' || b === 'mediterranean-scrub';
   if (context.hasHarbor && (form === 'animism' || form === 'pantheon' || form === 'patron')) {
     out.push('Tidal Offerings');
   } else if (context.isHighland && (form === 'discipline' || form === 'animism')) {
     out.push('Highland Sanctuaries');
-  } else if (context.hasRiver && form === 'animism') {
+  } else if ((context.hasRiver || b === 'wetland') && form === 'animism') {
     out.push('Sacred Waters');
+  } else if (isArid && (form === 'animism' || form === 'discipline' || form === 'veneration')) {
+    out.push('Oasis Custodianship');
+  } else if (isTundra && (form === 'animism' || form === 'veneration')) {
+    out.push('Hearth-Keeping');
+  } else if (isForest && form === 'animism') {
+    out.push('Sacred Groves');
+  } else if (isSteppe && form === 'animism') {
+    out.push('Open-Sky Rites');
   } else {
     out.push(outreachTenet[outreach]);
   }
@@ -1274,4 +1319,288 @@ export function generateLanguageName(
   }
   usedNames.add(fallbackRoot);
   return fallbackRoot;
+}
+
+const ETHNONYM_VOWEL_SUFFIXES = ['n', 'an', 'i', 'te', 'ni', 'ri'] as const;
+const ETHNONYM_CONSONANT_SUFFIXES = ['i', 'an', 'ian', 'ite', 'en', 'ai', 'ish', 'ic'] as const;
+const ETHNONYM_QUALIFIERS: Readonly<Record<CultureType, readonly string[]>> = {
+  naval: ['Coastal', 'Maritime', 'Pelagic'],
+  highland: ['Highland', 'Upland', 'Alpine'],
+  river: ['River', 'Valley', 'Delta'],
+  lake: ['Lakeshore', 'Basin', 'Mere'],
+  nomadic: ['Steppe', 'Plains', 'Veld'],
+  hunting: ['Woodland', 'Forest', 'Weald'],
+  generic: ['Marcher', 'Lowland', 'Northern', 'Southern'],
+};
+
+function formEthnonym(stem: string, rng: Prng, suffixOffset: number): string {
+  const clean = stem.replace(/[^a-zA-Z\u00C0-\u024F]/g, '');
+  const baseWord = clean.length >= 3 ? clean : 'Vael';
+  const endsVowel = /[aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū]$/i.test(baseWord);
+  if (endsVowel) {
+    const trimmed = baseWord.replace(TRAILING_VOWELS_RE, '');
+    const root = trimmed.length >= 3 ? trimmed : baseWord;
+    const suffix =
+      ETHNONYM_VOWEL_SUFFIXES[
+        (rng.int(0, ETHNONYM_VOWEL_SUFFIXES.length - 1) + suffixOffset) %
+          ETHNONYM_VOWEL_SUFFIXES.length
+      ]!;
+    return `${root}${suffix}`;
+  }
+  const suffix =
+    ETHNONYM_CONSONANT_SUFFIXES[
+      (rng.int(0, ETHNONYM_CONSONANT_SUFFIXES.length - 1) + suffixOffset) %
+        ETHNONYM_CONSONANT_SUFFIXES.length
+    ]!;
+  return `${baseWord}${suffix}`;
+}
+
+export interface CultureEthnonymOptions {
+  avoidNames?: ReadonlySet<string>;
+  qualifier?: boolean;
+  parentStem?: string;
+}
+
+/**
+ * Generates an in-world culture ethnonym directly from its own Language/Namebase Markov roots
+ * (never emitting Earth nationality strings or terrain+Earth-stem composites).
+ */
+export function generateCultureEthnonym(
+  base: Namebase,
+  cultureType: CultureType,
+  rng: Prng,
+  usedNames: Set<string>,
+  options: CultureEthnonymOptions = {},
+): string {
+  const avoid = options.avoidNames;
+  const isTaken = (name: string): boolean => usedNames.has(name) || Boolean(avoid?.has(name));
+
+  for (let attempt = 0; attempt < 24; attempt++) {
+    let candidate: string;
+    if (options.qualifier && options.parentStem) {
+      const quals = ETHNONYM_QUALIFIERS[cultureType];
+      const qual = quals[(rng.int(0, quals.length - 1) + attempt) % quals.length]!;
+      candidate = `${qual} ${options.parentStem}`;
+    } else {
+      const stem = generateMarkovWord(base, rng);
+      candidate = formEthnonym(stem, rng, attempt);
+    }
+    if (!isTaken(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+  }
+
+  const fallbackStem = options.parentStem ?? formEthnonym(generateMarkovWord(base, rng), rng, 0);
+  const quals = ETHNONYM_QUALIFIERS[cultureType];
+  for (const qual of quals) {
+    const qualified = `${qual} ${fallbackStem}`;
+    if (!isTaken(qualified)) {
+      usedNames.add(qualified);
+      return qualified;
+    }
+  }
+  for (let i = 2; i <= 99; i++) {
+    const fallback = `${fallbackStem} ${toRoman(i)}`;
+    if (!isTaken(fallback)) {
+      usedNames.add(fallback);
+      return fallback;
+    }
+  }
+  usedNames.add(fallbackStem);
+  return fallbackStem;
+}
+
+const CITY_STATE_PROVINCE_FORMS = ['Free Territory', 'City-District'] as const;
+
+const CAPITAL_PROVINCE_FORMS: Readonly<Record<PolityRegime, readonly string[]>> = {
+  monarchy: ['Crownland', 'Royal Demesne', 'Grand Duchy'],
+  republic: ['Capital District', 'Metropolitan Province', 'Federal District'],
+  oligarchy: ['Charter-District', 'High Bailiwick', 'Council Territory'],
+  theocracy: ['High See', 'Archdiocese', 'Sacred See'],
+  magocracy: ['Grand Conclave', 'High Circle', 'Spire-District'],
+  stratocracy: ['High Command', 'Citadel District', 'Central Command'],
+  confederation: ['Federal Canton', 'Capital Shire', 'Seat-Land'],
+};
+
+const BORDER_PROVINCE_FORMS: Partial<Readonly<Record<PolityRegime, readonly string[]>>> = {
+  monarchy: ['March', 'Margraviate'],
+  stratocracy: ['Border Command', 'March'],
+};
+
+const STANDARD_PROVINCE_FORMS: Readonly<Record<PolityRegime, readonly string[]>> = {
+  monarchy: ['Duchy', 'County', 'Earldom', 'Principality', 'Barony'],
+  republic: ['Province', 'State', 'Department', 'Canton', 'District'],
+  oligarchy: ['Bailiwick', 'Prefecture', 'Territory', 'Charter-Land'],
+  theocracy: ['Diocese', 'Bishopric', 'Prelature', 'Exarchate'],
+  magocracy: ['Circle', 'Reach', 'Conclave', 'Canton'],
+  stratocracy: ['Command', 'Military District', 'Garrison', 'Prefecture'],
+  confederation: ['Canton', 'Free Land', 'Shire', 'League-Land'],
+};
+
+const PROVINCE_REGIONAL_SUFFIXES = ['ia', 'land', 'mark', 'shire', 'vale', 'reach', 'an'] as const;
+
+export interface ProvinceNamingOptions {
+  isCapitalProvince?: boolean;
+  isBorderProvince?: boolean;
+  isCityState?: boolean;
+  usedNames?: Set<string>;
+}
+
+/**
+ * Generates a culturally and regime-matched Province name, form, and formal fullName.
+ * Form precedence: `isCityState` > `isCapitalProvince` > `isBorderProvince` > standard.
+ */
+export function generateProvinceName(
+  base: Namebase,
+  regime: PolityRegime,
+  seatName: string,
+  rng: Prng,
+  options: ProvinceNamingOptions = {},
+): { name: string; form: string; fullName: string } {
+  const usedNames = options.usedNames;
+  let form: string;
+  if (options.isCityState) {
+    form = rng.pick(CITY_STATE_PROVINCE_FORMS);
+  } else if (options.isCapitalProvince) {
+    form = rng.pick(CAPITAL_PROVINCE_FORMS[regime]);
+  } else if (options.isBorderProvince && BORDER_PROVINCE_FORMS[regime]) {
+    const borderChance = regime === 'stratocracy' ? 0.55 : 0.45;
+    form =
+      rng.next() < borderChance
+        ? rng.pick(BORDER_PROVINCE_FORMS[regime]!)
+        : rng.pick(STANDARD_PROVINCE_FORMS[regime]);
+  } else {
+    form = rng.pick(STANDARD_PROVINCE_FORMS[regime]);
+  }
+
+  const cleanSeat =
+    seatName.trim().length > 0 ? capitalizeWord(seatName.trim()) : generateMarkovWord(base, rng);
+
+  const regimeRules = base.stateSuffixRules.filter(
+    (r) => r.regimes && r.regimes.length > 0 && r.regimes.includes(regime),
+  );
+  const unconditionalRules = base.stateSuffixRules.filter(
+    (r) => !r.regimes || r.regimes.length === 0,
+  );
+  const suffixPool: readonly StateSuffixRule[] =
+    regimeRules.length > 0
+      ? regimeRules
+      : unconditionalRules.length > 0
+        ? unconditionalRules
+        : [{ suffix: 'ia', weight: 1 }];
+
+  const tryAccept = (cand: string): string | null => {
+    const trimmed = cand.trim();
+    if (!trimmed) return null;
+    if (usedNames && usedNames.has(trimmed)) return null;
+    usedNames?.add(trimmed);
+    return trimmed;
+  };
+
+  let name: string | null = null;
+  const preferSeatDerived = rng.next() < 0.55;
+
+  if (preferSeatDerived) {
+    const pickedRule = pickWeightedRule(suffixPool, rng);
+    name = tryAccept(applyStateSuffix(cleanSeat, pickedRule.suffix));
+    if (!name) {
+      for (const rule of [...suffixPool, ...unconditionalRules]) {
+        name = tryAccept(applyStateSuffix(cleanSeat, rule.suffix));
+        if (name) break;
+      }
+    }
+    if (!name) {
+      for (const suf of PROVINCE_REGIONAL_SUFFIXES) {
+        name = tryAccept(applyStateSuffix(cleanSeat, suf));
+        if (name) break;
+      }
+    }
+  }
+
+  if (!name) {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const stem = generateMarkovWord(base, rng);
+      const cand =
+        attempt < 8 && rng.next() < 0.45
+          ? applyStateSuffix(stem, pickWeightedRule(suffixPool, rng).suffix)
+          : stem;
+      name = tryAccept(cand);
+      if (name) break;
+    }
+  }
+
+  if (!name) {
+    const fallbackBase = applyStateSuffix(cleanSeat, suffixPool[0]?.suffix ?? 'ia');
+    for (let i = 2; i <= 99; i++) {
+      name = tryAccept(`${fallbackBase} ${toRoman(i)}`);
+      if (name) break;
+    }
+    if (!name) {
+      name = fallbackBase;
+      usedNames?.add(name);
+    }
+  }
+
+  return { name, form, fullName: `${form} of ${name}` };
+}
+
+const MUNICIPALITY_FORMS: Readonly<Record<PolityRegime, readonly string[]>> = {
+  monarchy: ['Shire', 'Borough', 'Barony', 'Hundred'],
+  republic: ['Commune', 'Municipality', 'Township', 'District'],
+  oligarchy: ['Ward', 'Bailiwick', 'Charter-Town', 'Borough'],
+  theocracy: ['Parish', 'Deanery', 'Chapter'],
+  magocracy: ['Precinct', 'Canton', 'Ward', 'Circle-Town'],
+  stratocracy: ['Sector', 'Garrison', 'Post', 'District'],
+  confederation: ['Commune', 'Parish', 'Township', 'Borough'],
+};
+
+const CAPITAL_MUNICIPALITY_FORMS: Readonly<Record<PolityRegime, readonly string[]>> = {
+  monarchy: ['Royal Borough'],
+  republic: ['Metropolis', 'Capital Commune'],
+  oligarchy: ['Free Borough'],
+  theocracy: ['Cathedral Parish'],
+  magocracy: ['High Precinct'],
+  stratocracy: ['Central Garrison'],
+  confederation: ['Capital Commune'],
+};
+
+export interface MunicipalityNamingOptions {
+  isCapital?: boolean;
+  isProvincialSeat?: boolean;
+  usedNames?: Set<string>;
+}
+
+/**
+ * Generates a seat-anchored, regime-matched Municipality name, form, and formal fullName.
+ */
+export function generateMunicipalityName(
+  regime: PolityRegime,
+  seatName: string,
+  rng: Prng,
+  options: MunicipalityNamingOptions = {},
+): { name: string; form: string; fullName: string } {
+  let form: string;
+  if (options.isCapital) {
+    form = rng.pick(CAPITAL_MUNICIPALITY_FORMS[regime]);
+  } else if (options.isProvincialSeat && regime === 'monarchy') {
+    form = rng.pick(['Shire', 'Borough'] as const);
+  } else {
+    form = rng.pick(MUNICIPALITY_FORMS[regime]);
+  }
+
+  const baseName = seatName.trim().length > 0 ? capitalizeWord(seatName.trim()) : 'Township';
+  const usedNames = options.usedNames;
+  let name = baseName;
+  if (usedNames && usedNames.has(name)) {
+    for (let i = 2; i <= 99; i++) {
+      const cand = `${baseName} ${toRoman(i)}`;
+      if (!usedNames.has(cand)) {
+        name = cand;
+        break;
+      }
+    }
+  }
+  usedNames?.add(name);
+  return { name, form, fullName: `${form} of ${name}` };
 }

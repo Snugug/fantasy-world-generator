@@ -34,6 +34,11 @@ describe('iconNamesInSource', () => {
     expect(iconNamesInSource(src)).toEqual(['check_circle', 'radio_button_unchecked']);
   });
 
+  it('reads CSS pseudo-element Material Symbols content literals', () => {
+    const css = `.title-btn::after { content: 'edit'; font-family: 'Material Symbols Outlined'; }`;
+    expect(iconNamesInSource(css)).toEqual(['edit']);
+  });
+
   it('fails loudly on an icon expression it cannot resolve', () => {
     expect(() => iconNamesInSource(span('{pickIcon(kind)}'), 'X.svelte')).toThrow(/X\.svelte/);
   });

@@ -1,4 +1,5 @@
 export * from './geom-helpers.js';
+export * from './palimpsest.js';
 export * from './site-context.js';
 export * from './style-profiles.js';
 export * from './wards-and-blocks.js';

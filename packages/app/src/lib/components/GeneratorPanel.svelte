@@ -31,45 +31,60 @@
   let nameBtnEl: HTMLButtonElement | undefined = $state();
 
   /**
-   * The title is being edited (it is the world's name); `then` is the save that waits for the
-   * name: Save or + pressed while the world had none.
+   * The title is being edited (it is the world's name); `namingThen` is the save that waits for
+   * the name when Save or + is pressed while the world has none. Kept as separate primitives so
+   * `bind:value={nameDraft}` never dereferences a nulled object during Svelte teardown.
    */
-  let naming = $state<{ draft: string; then: 'save' | 'copy' | null } | null>(null);
+  let isNaming = $state(false);
+  let nameDraft = $state('');
+  let namingThen = $state<'save' | 'copy' | null>(null);
+  let nameInvalid = $state(false);
 
   $effect(() => {
-    if (!nameInputEl) return;
+    if (!isNaming || !nameInputEl) return;
     nameInputEl.focus();
     nameInputEl.select();
   });
 
   function startNaming(then: 'save' | 'copy' | null = null): void {
-    naming = { draft: store.worldName ?? '', then };
+    nameDraft = store.worldName ?? '';
+    namingThen = then;
+    nameInvalid = false;
+    isNaming = true;
   }
 
   /** Ends editing the title; focus goes back to it unless it moved on to another control. */
   async function endNaming(refocus: boolean): Promise<void> {
-    naming = null;
+    isNaming = false;
+    namingThen = null;
+    nameInvalid = false;
     if (!refocus) return;
     await tick();
     nameBtnEl?.focus();
   }
 
-  function commitName(refocus: boolean): void {
-    const n = naming;
-    if (!n) return;
-    store.setWorldName(n.draft);
-    // The save starts before anything else runs, so the Save click that blurred the field finds
-    // it under way (`store.saving`) and does not start a second one.
-    if (n.then && store.worldName !== null) runSave(n.then);
+  function commitName(refocus: boolean, triggerPendingSave: boolean): void {
+    if (!isNaming) return;
+    const then = namingThen;
+    const trimmed = nameDraft.trim();
+    if (triggerPendingSave && then && trimmed === '') {
+      nameInvalid = true;
+      nameInputEl?.focus();
+      return;
+    }
+    store.setWorldName(nameDraft);
+    // Start the save before ending edit mode so a Save click that blurred the input sees
+    // `store.saving` and does not start a second save.
+    if (triggerPendingSave && then && store.worldName !== null) runSave(then);
     void endNaming(refocus);
   }
 
   function onNameKeydown(e: KeyboardEvent): void {
     if (e.key === 'Enter') {
       e.preventDefault();
-      commitName(true);
+      commitName(true, true);
     } else if (e.key === 'Escape') {
-      // Cancels the edit, and the save that waited for it.
+      // Cancels the edit, and any save waiting for it.
       e.preventDefault();
       e.stopPropagation();
       void endNaming(true);
@@ -77,8 +92,10 @@
   }
 
   function onNameBlur(e: FocusEvent): void {
-    // Focus leaving for nowhere (not another control) comes back to the title.
-    commitName(e.relatedTarget === null);
+    const nextTarget = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null;
+    const nextTestId = nextTarget?.getAttribute('data-testid');
+    const clickedSave = nextTestId === 'save-world' || nextTestId === 'save-copy';
+    commitName(nextTarget === null, clickedSave);
   }
 
   function runSave(kind: 'save' | 'copy'): void {
@@ -90,7 +107,7 @@
   /** Saving needs the world's name: with none, the title asks for it, and the save follows. */
   function save(kind: 'save' | 'copy'): void {
     // One press, one save: ignored while a save is being written or waits for the name.
-    if (store.saving || naming?.then) return;
+    if (store.saving || namingThen !== null) return;
     if (store.worldName === null) startNaming(kind);
     else runSave(kind);
   }
@@ -175,19 +192,22 @@
       {#if showContent}
         <!-- The title is the world's name ("Atlas" until it has one), edited in place. -->
         <h2 bind:this={titleEl} id="generator-heading" class="panel-title">
-          {#if naming}
+          {#if isNaming}
             <input
               bind:this={nameInputEl}
-              bind:value={naming.draft}
+              bind:value={nameDraft}
               id="world-name-input"
               name="worldName"
               class="title-input"
+              class:invalid={nameInvalid}
               data-testid="world-name-input"
               aria-label="World name"
+              aria-invalid={nameInvalid || undefined}
               placeholder="Name this world"
               autocomplete="off"
               spellcheck="false"
               maxlength={WORLD_NAME_MAX}
+              oninput={() => (nameInvalid = false)}
               onkeydown={onNameKeydown}
               onblur={onNameBlur}
             />
@@ -196,10 +216,12 @@
               bind:this={nameBtnEl}
               type="button"
               class="title-btn"
+              class:unnamed={store.worldName === null}
               data-testid="world-name"
+              aria-label={store.worldName === null ? 'Name this world' : `Rename world: ${store.worldName}`}
               title={store.worldName === null ? 'Name this world' : 'Rename this world'}
               onclick={() => startNaming()}
-            >{store.worldName ?? 'Atlas'}</button>
+            ><span class="title-text">{store.worldName ?? 'Atlas'}</span></button>
           {/if}
         </h2>
       {/if}
@@ -252,34 +274,6 @@
               aria-label="Dismiss"
               title="Dismiss"
               onclick={() => (store.versionNotice = null)}
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">close</span>
-            </button>
-          </div>
-        {/if}
-
-        {#if store.saveLinkNotice}
-          <div class="version-notice" role="alert" data-testid="save-link-notice">
-            <span class="material-symbols-outlined notice-icon" aria-hidden="true">link_off</span>
-            <span class="notice-text">{store.saveLinkNotice}</span>
-            <button
-              type="button"
-              class="icon-btn"
-              data-testid="save-link-copy"
-              disabled={!store.canSave}
-              aria-label="Save a new copy"
-              title={store.saveBlockedReason ?? 'Save a new copy'}
-              onclick={() => save('copy')}
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">add</span>
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              data-testid="dismiss-save-link-notice"
-              aria-label="Dismiss"
-              title="Dismiss"
-              onclick={() => (store.saveLinkNotice = null)}
             >
               <span class="material-symbols-outlined" aria-hidden="true">close</span>
             </button>
@@ -406,14 +400,17 @@
     min-width: 0;
   }
 
-  /* The world's name: reads as the title, edits in place. */
+  /* The world's name: reads as the title, edits in place with zero box-model shift. */
   .title-btn,
   .title-input {
-    display: block;
+    display: flex;
+    align-items: center;
     width: 100%;
+    height: 1.75rem;
     margin: 0;
-    padding: 0.25rem;
+    padding: 0 0.25rem;
     font: inherit;
+    line-height: 1.25;
     color: inherit;
     text-align: left;
     border: 1px solid transparent;
@@ -422,14 +419,49 @@
   }
 
   .title-btn {
+    justify-content: space-between;
+    gap: 0.25rem;
+    cursor: text;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .title-text {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: text;
   }
 
-  .title-btn:hover {
-    border-color: var(--border-subtle);
+  .title-btn::after {
+    content: 'edit';
+    font-family: 'Material Symbols Outlined';
+    font-weight: 200;
+    font-style: normal;
+    font-size: 1rem;
+    font-variation-settings:
+      'FILL' 0,
+      'wght' 200,
+      'GRAD' 200,
+      'opsz' 20;
+    width: 1rem;
+    height: 1rem;
+    line-height: 1;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    opacity: 0.4;
+    transition: opacity 120ms ease, color 120ms ease;
+  }
+
+  @media (hover: hover) {
+    .title-btn:hover {
+      border-color: var(--border-subtle);
+      background: rgba(17, 22, 30, 0.55);
+    }
+
+    .title-btn:hover::after {
+      opacity: 1;
+      color: var(--accent-brass);
+    }
   }
 
   .title-btn:focus-visible {
@@ -437,10 +469,20 @@
     outline-offset: 2px;
   }
 
+  .title-btn:focus-visible::after {
+    opacity: 1;
+    color: var(--accent-brass);
+  }
+
   .title-input {
+    display: block;
     background: var(--panel-inset);
     border-color: var(--accent-brass);
     user-select: text;
+  }
+
+  .title-input.invalid {
+    border-color: var(--danger-border);
   }
 
   .title-input::placeholder {

@@ -600,6 +600,13 @@ export function compileCityTileLayers(
 
     const qBoxes = getCityQuantizedBBoxes(geom);
     const styleIndex = geom.styleIndex;
+    const streetStyleIdx = geom.streetStyleIndex ?? styleIndex;
+    const wallStyleIdx = geom.wallStyleIndex ?? styleIndex;
+    const wardStyleIndexById = new Map<string, number>();
+    for (let wi = 0; wi < geom.wards.length; wi++) {
+      const w = geom.wards[wi]!;
+      wardStyleIndexById.set(w.wardId, w.styleIndex ?? styleIndex);
+    }
 
     // 1. Ground areas
     for (let gi = 0; gi < geom.groundAreas.length; gi++) {
@@ -614,6 +621,7 @@ export function compileCityTileLayers(
       ) {
         continue;
       }
+      const gStyleIdx = g.styleIndex ?? wardStyleIndexById.get(g.wardId) ?? styleIndex;
       const projOuter = pushClippedPoly(
         groundFeats,
         g.id,
@@ -622,13 +630,13 @@ export function compileCityTileLayers(
         originX,
         originY,
         tileUnitsPerMeter,
-        styleIndex,
+        gStyleIdx,
         CITY_POLY_ROLE[g.kind],
         g.minZoom * 10 + (g.tone & 3),
       );
       // A platform's edge: its coping, drawn with the station's tracks (city-streets).
       if (projOuter && g.kind === 'platform') {
-        pushClosedOutline(g.id, projOuter, styleIndex, PLATFORM_EDGE_WIDTH_M * tileUnitsPerMeter, PLATFORM_EDGE_LINE_KIND, streetFeats);
+        pushClosedOutline(g.id, projOuter, gStyleIdx, PLATFORM_EDGE_WIDTH_M * tileUnitsPerMeter, PLATFORM_EDGE_LINE_KIND, streetFeats);
       }
     }
 
@@ -653,7 +661,7 @@ export function compileCityTileLayers(
         originX,
         originY,
         tileUnitsPerMeter,
-        styleIndex,
+        wallStyleIdx,
         CITY_POLY_ROLE[w.kind],
         w.minZoom * 10,
       );
@@ -679,7 +687,7 @@ export function compileCityTileLayers(
           id: wl.id,
           type: 2,
           tags: {
-            category: styleIndex,
+            category: wallStyleIdx,
             scalarA: wl.widthMeters * tileUnitsPerMeter,
             scalarB: CITY_LINE_KIND['water-line'],
           },
@@ -702,7 +710,7 @@ export function compileCityTileLayers(
       }
       const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-      if (runs.length > 0 && st.railCrossing) {
+      if (runs.length > 0 && st.railCrossing && coord.z >= 10) {
         // Over the railway: drawn above the rail layers (city-details), the street running on beneath.
         const tierKey = st.tier === 'secondary' || st.tier === 'alley' || st.tier === 'canopy-walk' ? st.tier : 'arterial';
         const bridge = st.railCrossing === 'bridge';
@@ -710,7 +718,7 @@ export function compileCityTileLayers(
           id: st.id,
           type: 2,
           tags: {
-            category: styleIndex,
+            category: streetStyleIdx,
             scalarA: st.widthMeters * tileUnitsPerMeter * (bridge ? RAIL_BRIDGE_SHADOW_SCALE : 1),
             scalarB: bridge
               ? RAIL_BRIDGE_LINE_KIND[tierKey]
@@ -725,7 +733,7 @@ export function compileCityTileLayers(
           id: st.id,
           type: 2,
           tags: {
-            category: styleIndex,
+            category: streetStyleIdx,
             scalarA: st.widthMeters * tileUnitsPerMeter,
             scalarB: st.railBridge ? RAIL_BRIDGE_DECK_LINE_KIND : st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
           },
@@ -750,13 +758,16 @@ export function compileCityTileLayers(
       const proj = projectQuantizedPairs(wall.coords, originX, originY, tileUnitsPerMeter);
       const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
       if (runs.length > 0) {
-        const lineKind =
-          wall.material === 'none' ? CITY_LINE_KIND['ashlar-masonry'] : CITY_LINE_KIND[wall.material];
+        const lineKind = wall.ruined
+          ? CITY_LINE_KIND['ruined-wall']
+          : wall.material === 'none'
+            ? CITY_LINE_KIND['ashlar-masonry']
+            : CITY_LINE_KIND[wall.material];
         wallFeats.push({
           id: wall.id,
           type: 2,
           tags: {
-            category: styleIndex,
+            category: wall.styleIndex ?? wallStyleIdx,
             scalarA: wall.thicknessMeters * tileUnitsPerMeter,
             scalarB: lineKind,
           },
@@ -777,8 +788,9 @@ export function compileCityTileLayers(
       ) {
         continue;
       }
-      const role =
-        fn.kind === 'gatehouse'
+      const role = fn.ruined
+        ? CITY_POLY_ROLE['ruin-masonry']
+        : fn.kind === 'gatehouse'
           ? CITY_POLY_ROLE['fort-gatehouse']
           : fn.kind === 'bastion'
             ? CITY_POLY_ROLE['fort-bastion']
@@ -791,9 +803,9 @@ export function compileCityTileLayers(
         originX,
         originY,
         tileUnitsPerMeter,
-        styleIndex,
+        fn.styleIndex ?? wallStyleIdx,
         role,
-        fn.minZoom * 10,
+        fn.minZoom * 10 + (fn.ruined ? 3 : 0),
       );
     }
 
@@ -821,6 +833,7 @@ export function compileCityTileLayers(
         continue;
       }
 
+      const bStyleIdx = b.styleIndex ?? wardStyleIndexById.get(b.wardId) ?? styleIndex;
       const shOff = 1.8 * b.heightClass * tileUnitsPerMeter;
       const projOuter = projectQuantizedPairs(b.ring, originX, originY, tileUnitsPerMeter);
       const projHoles = b.holes
@@ -833,7 +846,7 @@ export function compileCityTileLayers(
         b.id,
         shiftProjectedRing(projOuter, shOff, shOff),
         projHoles ? projHoles.map((h) => shiftProjectedRing(h, shOff, shOff)) : null,
-        styleIndex,
+        bStyleIdx,
         CITY_POLY_ROLE.shadow,
         b.minZoom * 10 + b.heightClass,
       );
@@ -843,7 +856,7 @@ export function compileCityTileLayers(
         b.id,
         projOuter,
         projHoles,
-        styleIndex,
+        bStyleIdx,
         buildingRoleCode(b.kind),
         b.minZoom * 10 + (b.roofTone & 3),
       );
@@ -853,7 +866,7 @@ export function compileCityTileLayers(
         pushClosedOutline(
           b.id,
           projOuter,
-          styleIndex,
+          bStyleIdx,
           outlineWidth,
           CITY_LINE_KIND['building-outline'],
           detailFeats,
@@ -864,7 +877,7 @@ export function compileCityTileLayers(
             pushClosedOutline(
               b.id,
               projHoles[hi]!,
-              styleIndex,
+              bStyleIdx,
               outlineWidth * 0.85,
               CITY_LINE_KIND['courtyard-outline'],
               detailFeats,
@@ -887,6 +900,7 @@ export function compileCityTileLayers(
       if (ltMaxX < CLIP_MIN || ltMinX > CLIP_MAX || ltMaxY < CLIP_MIN || ltMinY > CLIP_MAX) {
         continue;
       }
+      const lmStyleIdx = lm.styleIndex ?? wardStyleIndexById.get(lm.wardId) ?? styleIndex;
       for (let pi = 0; pi < lm.parts.length; pi++) {
         const part = lm.parts[pi]!;
         const fid = 50_000 + lm.id * 16 + pi;
@@ -909,29 +923,41 @@ export function compileCityTileLayers(
             fid,
             shiftProjectedRing(projOuter, shOff, shOff),
             projHoles ? projHoles.map((h) => shiftProjectedRing(h, shOff, shOff)) : null,
-            styleIndex,
+            lmStyleIdx,
             CITY_POLY_ROLE.shadow,
             lm.minZoom * 10 + part.heightClass,
           );
         }
 
+        const partRoleCode = lm.ruined
+          ? CITY_POLY_ROLE['ruin-masonry']
+          : landmarkRoleCode(part.role);
+        const partTone = lm.ruined
+          ? part.role === 'precinct' || part.role === 'plinth'
+            ? 0
+            : part.role === 'courtyard'
+              ? 1
+              : part.role === 'tower' || part.role === 'dome'
+                ? 3
+                : 2
+          : part.roofTone & 3;
         const emittedPart = pushClippedProjectedPoly(
           buildingFeats,
           fid,
           projOuter,
           projHoles,
-          styleIndex,
-          landmarkRoleCode(part.role),
-          lm.minZoom * 10 + (part.roofTone & 3),
+          lmStyleIdx,
+          partRoleCode,
+          lm.minZoom * 10 + partTone,
         );
 
         if (emittedPart && coord.z >= 10) {
           pushClosedOutline(
             fid,
             projOuter,
-            styleIndex,
+            lmStyleIdx,
             lmOutlineWidth,
-            part.role === 'subterranean'
+            lm.ruined || part.role === 'subterranean'
               ? CITY_LINE_KIND['subterranean-outline']
               : CITY_LINE_KIND['landmark-outline'],
           );
@@ -1916,10 +1942,14 @@ export function compileCityAdjustedMacroLines(
         }
       }
     }
+    const stationReach = station
+      ? station.reduce((best, p) => Math.max(best, Math.hypot(p[0] - originX, p[1] - originY)), 0)
+      : 0;
     const maxInfluence = Math.max(
       roadHandOffR,
       deflectR,
       serviceReach,
+      stationReach,
       throat ? Math.hypot(throat.cx - originX, throat.cy - originY) + Math.max(throat.bellR, Math.hypot(throat.sx, throat.sy) + throat.reach) : 0,
     );
 

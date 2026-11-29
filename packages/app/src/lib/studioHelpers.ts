@@ -5,14 +5,18 @@ import {
   CANONICAL_LANDMASS_TEMPLATES,
   EARTH_RADIUS_METERS,
   lonLatToMercatorNormalized,
+  type ArchitecturalStyle,
   type Biome,
+  type Culture,
   type Language,
   type Polity,
   type Religion,
   type Settlement,
+  type SettlementArchitecture,
   type TransportTechParams,
   type TravelMode,
   type TravelSpeedsKmh,
+  type WardCultureTag,
 } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
 
@@ -186,11 +190,16 @@ export const LANDMASS_TEMPLATE_OPTIONS: readonly LandmassTemplateOption[] = [
 
 export type CartographicOverlayId =
   | 'polities'
+  | 'provinces'
+  | 'municipalities'
   | 'religions'
   | 'languages'
+  | 'cultures'
   | 'borders'
   | 'biomes'
   | 'terrain'
+  | 'volcanoes'
+  | 'seismic-zones'
   | 'routes'
   | 'country-labels'
   | 'city-labels'
@@ -219,6 +228,22 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     layerIds: ['polities'],
   },
   {
+    id: 'provinces',
+    label: 'Provinces',
+    inputId: 'overlay-toggle-provinces',
+    inputName: 'overlayProvinces',
+    testId: 'overlay-toggle-provinces',
+    layerIds: ['provinces', 'province-borders', 'province-labels'],
+  },
+  {
+    id: 'municipalities',
+    label: 'Municipalities',
+    inputId: 'overlay-toggle-municipalities',
+    inputName: 'overlayMunicipalities',
+    testId: 'overlay-toggle-municipalities',
+    layerIds: ['municipalities', 'municipality-borders', 'municipality-labels'],
+  },
+  {
     id: 'religions',
     label: 'Religions',
     inputId: 'overlay-toggle-religions',
@@ -233,6 +258,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayLanguages',
     testId: 'overlay-toggle-languages',
     layerIds: ['languages'],
+  },
+  {
+    id: 'cultures',
+    label: 'Cultures',
+    inputId: 'overlay-toggle-cultures',
+    inputName: 'overlayCultures',
+    testId: 'overlay-toggle-cultures',
+    layerIds: ['cultures'],
   },
   {
     id: 'borders',
@@ -257,6 +290,22 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayTerrain',
     testId: 'overlay-toggle-terrain',
     layerIds: ['terrain'],
+  },
+  {
+    id: 'volcanoes',
+    label: 'Volcanoes',
+    inputId: 'overlay-toggle-volcanoes',
+    inputName: 'overlayVolcanoes',
+    testId: 'overlay-toggle-volcanoes',
+    layerIds: ['volcanoes'],
+  },
+  {
+    id: 'seismic-zones',
+    label: 'Seismic Zones',
+    inputId: 'overlay-toggle-seismic-zones',
+    inputName: 'overlaySeismicZones',
+    testId: 'overlay-toggle-seismic-zones',
+    layerIds: ['seismic-zones', 'fault-lines'],
   },
   {
     id: 'routes',
@@ -333,10 +382,14 @@ export const OVERLAY_TRANSPORT_TECH_KEY: Partial<
   teleportation: 'teleportation',
 };
 
+const TECTONIC_OVERLAY_IDS = new Set<CartographicOverlayId>(['volcanoes', 'seismic-zones']);
+
 export function getVisibleOverlays(
   transportTech: TransportTechParams,
+  hasTectonics: boolean = true,
 ): readonly CartographicOverlayDef[] {
   return CARTOGRAPHIC_OVERLAYS.filter((o) => {
+    if (!hasTectonics && TECTONIC_OVERLAY_IDS.has(o.id)) return false;
     const key = OVERLAY_TRANSPORT_TECH_KEY[o.id];
     return key === undefined || transportTech[key];
   });
@@ -785,4 +838,75 @@ export function resolveStreetBuildingReligion(
   }
 
   return null;
+}
+
+const HYPHENATED_STYLE_LABELS: Partial<Record<ArchitecturalStyle, string>> = {
+  'greco-roman': 'Greco-Roman',
+};
+
+/** Formats an architectural style slug cleanly, preserving hyphenated proper compounds. */
+export function formatStyleLabel(style: ArchitecturalStyle): string {
+  return HYPHENATED_STYLE_LABELS[style] ?? formatSlugLabel(style);
+}
+
+/**
+ * Formats a settlement's architectural heritage in plain English (never exposing raw enum jargon).
+ */
+export function formatArchitectureHeritage(
+  arch: SettlementArchitecture,
+  cultures: readonly Culture[],
+): string {
+  const primary = formatStyleLabel(arch.primaryStyle);
+  const subStyle = arch.substrateStyle ? formatStyleLabel(arch.substrateStyle) : null;
+  const subCulture =
+    arch.substrateCultureId !== undefined
+      ? cultures.find((c) => c.id === arch.substrateCultureId)
+      : undefined;
+  const subSuffix = subCulture ? ` (${subCulture.name})` : '';
+
+  switch (arch.layeringMode) {
+    case 'conquest-overlay':
+      return subStyle ? `${primary} over ${subStyle}${subSuffix}` : primary;
+    case 'dual-city':
+      return subStyle ? `${primary} citadel over ${subStyle}${subSuffix}` : primary;
+    case 'reoccupied-ruin':
+      return subStyle ? `${primary} inside ${subStyle} ruins${subSuffix}` : primary;
+    case 'syncretic':
+      return subStyle ? `${primary} & ${subStyle} blend` : primary;
+    case 'native':
+    default:
+      return primary;
+  }
+}
+
+const WARD_TAG_LABELS: Record<WardCultureTag, string> = {
+  'foreign-quarter': 'Foreign Quarter',
+  'citadel-enclave': 'Citadel Enclave',
+  'old-town': 'Old Town',
+};
+
+/** Formats a ward's palimpsest cultural role chip in plain English. */
+export function formatWardCultureTag(
+  tag: WardCultureTag,
+  cultureId: number | undefined,
+  cultures: readonly Culture[],
+): string {
+  const label = WARD_TAG_LABELS[tag];
+  if (cultureId === undefined) return label;
+  const culture = cultures.find((c) => c.id === cultureId);
+  return culture ? `${label} · ${culture.name}` : label;
+}
+
+/** Formats an open-ground cultural substrate note in plain English. */
+export function formatSubstrateSummary(sub: { culture: Culture; strength: number }): string {
+  const c = sub.culture;
+  const styleLabel = c.architecturalStyle ? formatStyleLabel(c.architecturalStyle) : 'Ancient';
+  const status = c.status ?? 'living';
+  if (status === 'extinct') {
+    return `Ancient substrate: ${c.name} (Extinct · ${styleLabel})`;
+  }
+  if (status === 'subsumed') {
+    return `Former heartland: ${c.name} (Subsumed · ${styleLabel})`;
+  }
+  return `Former heartland: ${c.name} (${styleLabel})`;
 }

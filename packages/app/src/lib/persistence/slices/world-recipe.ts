@@ -5,7 +5,7 @@ import {
   type ClimateBandId,
 } from '@fantasy-maps/core';
 import { defineSlice, type SliceDefinition } from '../registry';
-import { isWorldSettings, type WorldSettings } from './world-settings';
+import { isWorldSettings, migrateWorldSettings, type WorldSettings } from './world-settings';
 
 /** An in-place edit a v7 recipe recorded, with the payload of its old worker request. Read only to migrate. */
 export type V7RecipeEdit =
@@ -100,21 +100,33 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * rail), so no older recipe can replay to the world it recorded: none migrates, all hydrate to `null`.
  * v6: Wave 2B religions, multi-faith settlement shares, faith-tagged institutions and pilgrimage.
  * v7: Group 1A first-class languages, sociolinguistic roles, official/co-official faiths, and spoken language shares.
- * v8: settings-only (identical settings make the identical world, owner 2026-11-27). A v7 recipe's
- * edits are folded into its settings; the world those settings make is the one shown.
- * From v8, a stored recipe that cannot be used (invalid, or older than v7) is not dropped: it fails
- * hydrate (`unusableStoredFailsHydrate`), so the boot prompt says the session could not be opened.
- * v9: every world is built by one fixed route from its settings (base, Width, Latitude/Regime), so
- * a v8 recipe at a non-default Width or Latitude may now make another world. Its settings migrate
- * unchanged; a v8 save opens with the version notice.
+ * v8 (main): Group 1B nested provinces & municipalities subdivisions and overlays.
+ * v8 (branch): Plate-tectonic continents, Wilson-cycle templates, volcanoes and seismic hazard overlays;
+ * also settings-only on the world-saves branch.
+ * v9 (main): Merge of Group 1B subdivisions and plate-tectonic continents.
+ * v9 (world-saves): Fixed route from settings (base, Width, Latitude/Regime).
+ * v10 (main): Group 1C cultures & architecture overhaul (worldTone, architectural spheres, multi-culture shares, substrates & city palimpsests).
+ * v11: Merge of Group 1C (`main` v10) with settings-only fixed-route world saves (`world-saves` v9).
+ * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v10 records fold any recorded
+ * in-place edits into their final settings (filling `worldTone` where absent). Older or corrupt
+ * records fail hydrate (`unusableStoredFailsHydrate`), so the boot prompt asks the user.
  */
-export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | undefined {
-  if (fromVersion === 8) return isWorldRecipe(stored) ? stored : undefined;
-  if (fromVersion !== 7 || !isV7WorldRecipe(stored)) return undefined;
-  return { base: settingsAfterV7Edits(stored), edits: [] };
+export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
+  if (stored === null) return null;
+  if (fromVersion < 7 || fromVersion > 10 || !isObject(stored)) return undefined;
+  const rawBase = stored.base;
+  const base = isWorldSettings(rawBase)
+    ? rawBase
+    : fromVersion < 10
+      ? migrateWorldSettings(rawBase, 3)
+      : undefined;
+  if (!base) return undefined;
+  const candidate = { base, edits: stored.edits };
+  if (!isV7WorldRecipe(candidate)) return undefined;
+  return { base: settingsAfterV7Edits(candidate), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 9;
+export const WORLD_RECIPE_VERSION = 11;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',
