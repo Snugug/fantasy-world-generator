@@ -104,6 +104,7 @@
     'clockwork-module': 'Clockwork Module',
     shrine: 'Shrine',
     barn: 'Barn',
+    granary: 'Granary',
     mill: 'Grain Mill',
     smithy: 'Smithy',
     bakery: 'Bakehouse',
@@ -718,16 +719,8 @@
             </div>
           {/if}
           <div>
-            <dt>Type</dt>
-            <dd>{ruralSiteTypeLabel(site)}</dd>
-          </div>
-          <div>
             <dt>Produces</dt>
             <dd>{site.specialty}</dd>
-          </div>
-          <div>
-            <dt>Technique</dt>
-            <dd>{site.technique}</dd>
           </div>
         </dl>
       </div>

@@ -3,6 +3,7 @@ import {
   encodeMeterRing,
   type CityBuildingFootprint,
   type CityBuildingKind,
+  type CityLandmarkFeature,
   type Prng,
   type SettlementScaleBand,
 } from '@fantasy-maps/core';
@@ -203,6 +204,7 @@ export function generateCityBuildings(
   wallsWater: WallsAndWaterResult,
   occupancy: CircleOccupancyGrid,
   rng: Prng,
+  landmarks: ReadonlyArray<CityLandmarkFeature> = [],
 ): CityBuildingFootprint[] {
   const { style, scaleBand, center, baseRadiusM, primaryAxisRad, contourAngleRad } = ctx;
   const [minTarget, maxTarget, idealTarget] = TARGET_RANGE_BY_BAND[scaleBand];
@@ -299,6 +301,76 @@ export function generateCityBuildings(
   const maxClampedW = Math.max(maxProfileW * bandSizeMult * 1.35, 36);
   const maxClampedD = Math.max(maxProfileD * bandSizeMult * 1.35, 36);
 
+  // Pre-collect functional hub centroids so support buildings naturally cluster around them:
+  // warehouses & dockhouses by harbors/rail stations/markets, granaries & bakeries by mills,
+  // and workshops/warehouses around craft & industrial landmarks!
+  const freightHubs: Pt[] = [];
+  const grainHubs: Pt[] = [];
+  const craftHubs: Pt[] = [];
+  for (const lm of landmarks) {
+    if (lm.kind === 'harbor' || lm.kind === 'naval-yard' || lm.kind === 'rail-station' || lm.kind === 'market') {
+      freightHubs.push(lm.centroid);
+    }
+    if (lm.kind === 'mill' || lm.kind === 'granary') {
+      grainHubs.push(lm.centroid);
+    }
+    if (
+      lm.kind === 'smithy' ||
+      lm.kind === 'kiln' ||
+      lm.kind === 'tannery' ||
+      lm.kind === 'brewery' ||
+      lm.kind === 'distillery' ||
+      lm.kind === 'carpenter' ||
+      lm.kind === 'tailor' ||
+      lm.kind === 'glassworks' ||
+      lm.kind === 'stonemason' ||
+      lm.kind === 'manufactory'
+    ) {
+      craftHubs.push(lm.centroid);
+    }
+  }
+  const nearAnyPt = (x: number, y: number, pts: readonly Pt[], radiusM: number): boolean => {
+    const r2 = radiusM * radiusM;
+    for (let i = 0; i < pts.length; i++) {
+      const dx = x - pts[i]![0];
+      const dy = y - pts[i]![1];
+      if (dx * dx + dy * dy <= r2) return true;
+    }
+    return false;
+  };
+
+  const resolveSupportBuildingKind = (
+    px: number,
+    py: number,
+    baseKind: CityBuildingKind,
+    landUse: string | undefined,
+  ): CityBuildingKind => {
+    if (
+      baseKind === 'residential' ||
+      baseKind === 'commercial' ||
+      baseKind === 'workshop'
+    ) {
+      if (grainHubs.length > 0 && nearAnyPt(px, py, grainHubs, 95)) {
+        const gr = rng.next();
+        if (gr < 0.36) return 'granary';
+        if (gr < 0.58) return 'warehouse';
+        if (gr < 0.72) return 'bakery';
+      }
+      if (freightHubs.length > 0 && nearAnyPt(px, py, freightHubs, 110)) {
+        const fr = rng.next();
+        if (fr < 0.44) return 'warehouse';
+        if (fr < 0.56 && landUse === 'maritime') return 'dock';
+        if (fr < 0.68) return 'commercial';
+      }
+      if (craftHubs.length > 0 && nearAnyPt(px, py, craftHubs, 82)) {
+        const cr = rng.next();
+        if (cr < 0.36) return 'workshop';
+        if (cr < 0.54) return 'warehouse';
+      }
+    }
+    return resolveWardBuildingKind(baseKind, landUse, ctx.settlement.economy, rng);
+  };
+
   const tryPlaceBuilding = (
     px: number,
     py: number,
@@ -336,7 +408,7 @@ export function generateCityBuildings(
     const wardInfo = wardById.get(wardId)?.ward;
     const activeWardStyle = wardStyleOverride ?? resolvePlotStyle(wardId, px, py, bldgId);
     const geom = buildFootprintGeometry(activeWardStyle.profile, px, py, w, d, angleRad, rng);
-    const resolvedKind = resolveWardBuildingKind(geom.kind, wardInfo?.landUse, ctx.settlement.economy, rng);
+    const resolvedKind = resolveSupportBuildingKind(px, py, geom.kind, wardInfo?.landUse);
     const cleanRing = geom.ring;
     if (cleanRing.length < 3) return false;
     // Nothing of the building on the station (its outline, not just its centre circle).

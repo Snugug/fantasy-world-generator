@@ -111,13 +111,14 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * v13: Gemstone deposits, mine access routes, olive oil & cider trade goods, single-crop cadastral fields, peri-urban mines/quarries.
  * v14: First-class rural routes, always-visible mines/quarries, mine-adjacent smelters, peri-urban industrial quarters, intramural gardens, full contiguous orchards/vineyards.
  * v15: Systemic label/type audit, ward-aware artisanal quarters & buildings, economy-aligned farmland & trade ranking, proximity-grounded rural siting, and minimum parcel size floors.
- * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v14 records fold any recorded
+ * v16: Expanded urban craft institutions (carpenter, tailor, jeweler, distillery, general-store, glassworks, stonemason), support-building clustering, diamond diversity, unpaved rural lanes, and streamlined rural inspector/legend.
+ * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v15 records fold any recorded
  * in-place edits into their final settings (filling `worldTone` where absent). Older or corrupt
  * records fail hydrate (`unusableStoredFailsHydrate`), so the boot prompt asks the user.
  */
 export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
   if (stored === null) return null;
-  if (fromVersion < 7 || fromVersion > 14 || !isObject(stored)) return undefined;
+  if (fromVersion < 7 || fromVersion > 15 || !isObject(stored)) return undefined;
   const rawBase = stored.base;
   const base = isWorldSettings(rawBase)
     ? rawBase
@@ -130,7 +131,7 @@ export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldR
   return { base: settingsAfterV7Edits(candidate), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 15;
+export const WORLD_RECIPE_VERSION = 16;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',

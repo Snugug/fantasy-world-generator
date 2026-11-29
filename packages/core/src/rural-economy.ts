@@ -206,9 +206,10 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
       return 'Orchard';
     case 'pastoral-ranch':
       if (sp.includes('horse')) return 'Horse Ranch';
-      if (sp.includes('sheep') || sp.includes('wool') || sp.includes('alpaca')) return 'Sheepfold';
-      if (sp.includes('dairy')) return 'Dairy Farm';
-      if (sp.includes('reindeer')) return 'Reindeer Camp';
+      if (sp.includes('alpaca')) return 'Alpaca Fold';
+      if (sp.includes('sheep') || sp.includes('wool') || sp.includes('mutton')) return 'Sheepfold';
+      if (sp.includes('dairy') || sp.includes('milk') || sp.includes('cheese')) return 'Dairy Farm';
+      if (sp.includes('reindeer') || sp.includes('venison')) return 'Reindeer Camp';
       return 'Cattle Ranch';
     case 'mine':
       if (site.goods.includes('gems')) return 'Gem Mine';

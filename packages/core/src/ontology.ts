@@ -466,9 +466,16 @@ export type CommercialInstitutionKind =
   | 'mill'
   | 'bakery'
   | 'brewery'
+  | 'distillery'
   | 'smithy'
   | 'tannery'
   | 'kiln'
+  | 'carpenter'
+  | 'tailor'
+  | 'jeweler'
+  | 'general-store'
+  | 'glassworks'
+  | 'stonemason'
   | 'rail-station'
   | 'skyport'
   | 'teleportation-circle';
@@ -1134,6 +1141,101 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     andean: 'Ceramic Kilns',
     'subterranean-hold': 'Firebrick Kiln',
     'clockwork-automaton': 'Ceramic Kiln',
+  },
+  distillery: {
+    'greco-roman': 'Cordial Distillery',
+    'medieval-european': 'Distillery',
+    'norse-scandinavian': 'Aquavit Distillery',
+    'eastern-slavic': 'Vinokurnya Distillery',
+    'islamic-persianate': 'Rosewater Alembic',
+    'south-asian': 'Arrack Distillery',
+    'southeast-asian': 'Rice-Spirit Distillery',
+    'east-asian': 'Baijiu Distillery',
+    'central-mexican': 'Agave Distillery',
+    andean: 'Pisco Distillery',
+    'hillside-burrow': 'Brandy Stillhouse',
+    'subterranean-hold': 'Firewater Still',
+  },
+  carpenter: {
+    'greco-roman': 'Joiner Workshop',
+    'medieval-european': 'Carpenter Workshop',
+    'norse-scandinavian': 'Timberwright Hall',
+    'eastern-slavic': 'Plotnitskaya Joinery',
+    'islamic-persianate': 'Najjar Woodworks',
+    'egyptian-mesopotamian': 'Cabinetmaker Yard',
+    'south-asian': 'Woodcarver Workshop',
+    'southeast-asian': 'Teak Joinery',
+    'east-asian': 'Master Joinery',
+    'west-african': 'Carver Compound',
+    'hillside-burrow': 'Furniture Workshop',
+    'sylvan-canopy': 'Woodshaper Bower',
+    'clockwork-automaton': 'Chassis Joinery',
+  },
+  tailor: {
+    'greco-roman': 'Fullonica Clothiers',
+    'medieval-european': 'Tailor Guildhouse',
+    'norse-scandinavian': 'Weaver Hall',
+    'eastern-slavic': 'Portnoy Clothiers',
+    'islamic-persianate': 'Silk Weaver Bazaar',
+    'egyptian-mesopotamian': 'Linen Loomhouse',
+    'south-asian': 'Weavers Courtyard',
+    'southeast-asian': 'Silk Loomhouse',
+    'east-asian': 'Brocade Tailor',
+    'west-african': 'Cloth-Weaving Yard',
+    'central-mexican': 'Cotton Loomhouse',
+    andean: 'Andean Weaver Hall',
+    'hillside-burrow': 'Woollen Tailor',
+  },
+  jeweler: {
+    'greco-roman': 'Goldsmith Workshop',
+    'medieval-european': 'Jeweler Guildhouse',
+    'norse-scandinavian': 'Silversmith Hall',
+    'eastern-slavic': 'Zolotar Goldsmiths',
+    'islamic-persianate': 'Lapidary Bazaar',
+    'egyptian-mesopotamian': 'Goldsmith Court',
+    'south-asian': 'Gemcutter House',
+    'southeast-asian': 'Goldsmith Pavilion',
+    'east-asian': 'Jade Carver Workshop',
+    'west-african': 'Goldsmith Compound',
+    'central-mexican': 'Lapidary Workshop',
+    andean: 'Goldsmith Kancha',
+    'subterranean-hold': 'Master Lapidary Hall',
+  },
+  'general-store': {
+    'greco-roman': 'Provisioner Shop',
+    'medieval-european': 'General Goods',
+    'norse-scandinavian': 'Trading Post',
+    'eastern-slavic': 'Lavka General Goods',
+    'islamic-persianate': 'Attar Provisioner',
+    'egyptian-mesopotamian': 'Supply House',
+    'south-asian': 'Kirana Provisioner',
+    'southeast-asian': 'Provisioner Stall',
+    'east-asian': 'General Emporium',
+    'west-african': 'Sundries House',
+    'hillside-burrow': 'Village Provisioner',
+    'clockwork-automaton': 'Supply Depot',
+  },
+  glassworks: {
+    'greco-roman': 'Glasshouse',
+    'medieval-european': 'Glassworks',
+    'eastern-slavic': 'Stekolnaya Glassworks',
+    'islamic-persianate': 'Enamel Glassworks',
+    'egyptian-mesopotamian': 'Glass Furnace',
+    'south-asian': 'Bangle Glassworks',
+    'east-asian': 'Liuli Glassworks',
+    'subterranean-hold': 'Crystal Furnace',
+    'clockwork-automaton': 'Lens Glassworks',
+  },
+  stonemason: {
+    'greco-roman': 'Marble Masons',
+    'medieval-european': 'Stonemason Yard',
+    'eastern-slavic': 'Kamenshchik Yard',
+    'islamic-persianate': 'Stonecarver Court',
+    'egyptian-mesopotamian': 'Quarry Masons',
+    'south-asian': 'Shilpi Stoneworks',
+    'east-asian': 'Stonecarver Yard',
+    andean: 'Ashlar Masons',
+    'subterranean-hold': 'Master Stonecutters',
   },
 };
 

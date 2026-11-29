@@ -110,9 +110,6 @@ export function mapLegend(
         { id: 'settlement-provincial', label: 'Provincial seat', description: 'Governs one of a realm’s provinces.', sample: { kind: 'marker', shape: 'ring-dot' } },
         { id: 'settlement-municipal', label: 'Municipal seat', description: 'A town that governs the country round it.', sample: { kind: 'marker', shape: 'dot' } },
         { id: 'settlement-none', label: 'Town or village', description: 'Every other settlement.', sample: { kind: 'marker', shape: 'ring' } },
-        ...(style.layers.some((l) => l.id === 'mines-quarries' && l.visible !== false)
-          ? [{ id: 'place-mine-quarry', label: 'Mine, quarry, or saltworks', description: 'Ore workings, gemstone mine, quarry, or saltern.', sample: { kind: 'marker' as const, shape: 'rural-mining' as const } }]
-          : []),
       ],
     },
     {
@@ -374,48 +371,56 @@ export function mapLegend(
     }
   }
 
-  const showLandUse = style.layers.some(
+  const showLandUseOverlay = style.layers.some(
     (l) => (l.id === 'land-use' || l.id === 'rural-sites') && l.visible !== false,
   );
-  if (showLandUse) {
-    const landUseEntries: LegendEntry[] = [
-      ...RURAL_LAND_USE_SPECS.map((spec) => ({
-        id: `land-use-${spec.kind}`,
-        label: spec.label,
-        description: spec.description,
-        sample: { kind: 'swatch' as const, color: spec.colorHex },
-      })),
-      {
-        id: 'rural-site-agriculture',
-        label: 'Farmstead',
-        description: 'Arable estate, grain farm, or wetland terrace complex.',
-        sample: { kind: 'marker', shape: 'rural-agriculture' },
-      },
-      {
-        id: 'rural-site-orchard',
-        label: 'Orchard or timber camp',
-        description: 'Vineyard, grove estate, or forestry logging camp.',
-        sample: { kind: 'marker', shape: 'rural-orchard' },
-      },
-      {
-        id: 'rural-site-livestock',
-        label: 'Pastoral ranch',
-        description: 'Herding station, stockyard, or seasonal grazing camp.',
-        sample: { kind: 'marker', shape: 'rural-livestock' },
-      },
-      {
+  const showMines = style.layers.some((l) => l.id === 'mines-quarries' && l.visible !== false);
+  if (showLandUseOverlay || showMines) {
+    const landUseEntries: LegendEntry[] = [];
+    if (showLandUseOverlay) {
+      landUseEntries.push(
+        ...RURAL_LAND_USE_SPECS.map((spec) => ({
+          id: `land-use-${spec.kind}`,
+          label: spec.label,
+          description: spec.description,
+          sample: { kind: 'swatch' as const, color: spec.colorHex },
+        })),
+        {
+          id: 'rural-site-agriculture',
+          label: 'Farmstead',
+          description: 'Arable estate, grain farm, or wetland terrace complex.',
+          sample: { kind: 'marker', shape: 'rural-agriculture' },
+        },
+        {
+          id: 'rural-site-orchard',
+          label: 'Orchard or timber camp',
+          description: 'Vineyard, grove estate, charcoal works, or logging camp.',
+          sample: { kind: 'marker', shape: 'rural-orchard' },
+        },
+        {
+          id: 'rural-site-livestock',
+          label: 'Ranch or pasture',
+          description: 'Sheepfold, dairy farm, horse ranch, or cattle range.',
+          sample: { kind: 'marker', shape: 'rural-livestock' },
+        },
+      );
+    }
+    if (showLandUseOverlay || showMines) {
+      landUseEntries.push({
         id: 'rural-site-mining',
         label: 'Mine, quarry, or saltworks',
-        description: 'Ore workings, stone quarry, or coastal/brine evaporation pans.',
+        description: 'Ore workings, gemstone mine, quarry, or evaporation pans.',
         sample: { kind: 'marker', shape: 'rural-mining' },
-      },
-      {
+      });
+    }
+    if (showLandUseOverlay) {
+      landUseEntries.push({
         id: 'rural-site-industry',
         label: 'Rural industry',
-        description: 'Watermill, windmill, smelter, kiln works, brewery, or tannery.',
+        description: 'Watermill, windmill, smelter, kiln, winery, or tannery.',
         sample: { kind: 'marker', shape: 'rural-industry' },
-      },
-    ];
+      });
+    }
     sections.push({
       id: 'land-use',
       title: 'Land Use & Rural Economy',

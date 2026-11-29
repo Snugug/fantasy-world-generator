@@ -1229,8 +1229,10 @@ export function compileCityTileLayers(
         type: 2,
         tags: {
           category: rStyleIdx,
-          scalarA: Math.max(1.2, st.widthMeters * tileUnitsPerMeter),
-          scalarB: CITY_LINE_KIND[st.tier],
+          scalarA: Math.max(0.8, st.widthMeters * tileUnitsPerMeter),
+          // Render countryside internal farm/mine/ranch lanes as unpaved dirt tracks (lineKind 39)
+          // matching incoming trails & cart roads instead of bright paved urban streets!
+          scalarB: 39,
         },
         geometry: runs,
       });

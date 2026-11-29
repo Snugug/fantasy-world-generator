@@ -26,9 +26,12 @@ describe('Land Use & Rural Economy overlay and Map Key', () => {
     }
   });
 
-  it('emits Land Use & Rural Economy Map Key entries only when the overlay is enabled', () => {
+  it('places mine/quarry icons under Land Use rather than Settlements and expands full entries when Land Use is enabled', () => {
     const baseLegend = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH);
-    expect(baseLegend.find((s) => s.id === 'land-use')).toBeUndefined();
+    const settlementsSection = baseLegend.find((s) => s.id === 'settlements');
+    expect(settlementsSection?.entries.some((e) => e.id.includes('mine'))).toBe(false);
+    const baseLandUse = baseLegend.find((s) => s.id === 'land-use');
+    expect(baseLandUse?.entries.map((e) => e.id)).toEqual(['rural-site-mining']);
 
     const styleWithLandUse = structuredClone(CLEAN_ATLAS_STYLE);
     applyOverlayVisibility(styleWithLandUse, 'land-use', true);

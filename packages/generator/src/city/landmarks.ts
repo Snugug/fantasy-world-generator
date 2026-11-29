@@ -749,10 +749,20 @@ export function placeCityLandmarks(
     });
   }
 
-  // Place transit hubs first so their physical footprints reserve occupancy before generic civic landmarks
+  // Place transit hubs first, then primary markets/mills/crafts, and support storage/processing
+  // landmarks (warehouse, customs-house, granary, bakery) right after so they can cluster near their parent hubs!
+  const SUPPORT_KINDS = new Set<InstitutionKind>(['warehouse', 'customs-house', 'granary', 'bakery']);
   pending.sort((a, b) => {
     const prio = (k: InstitutionKind): number =>
-      k === 'rail-station' ? 0 : k === 'harbor' || k === 'skyport' || k === 'teleportation-circle' ? 1 : 2;
+      k === 'rail-station'
+        ? 0
+        : k === 'harbor' || k === 'skyport' || k === 'teleportation-circle'
+          ? 1
+          : k === 'market' || k === 'mill' || k === 'manufactory'
+            ? 2
+            : SUPPORT_KINDS.has(k)
+              ? 4
+              : 3;
     return prio(a.kind) - prio(b.kind);
   });
 
@@ -957,9 +967,32 @@ export function placeCityLandmarks(
           ? Math.max(minR + 80, baseRadiusM * 0.65)
           : Math.max(minR + 80, baseRadiusM * 0.56);
 
-      // First try snapping beside real street segments inside the institution's assigned ward
-      // (so Artisans Quarter, Temple Precinct, Collegiate Precinct, and Outer Sprawl actually contain
-      // their own landmarks!) before falling back to city-wide streets in [minR, maxR].
+      // Functional support landmarks prefer street anchors near their parent hub
+      // (warehouses/customs-houses by docks, rail stations & markets; granaries/bakeries by mills & grain yards!)
+      const preferredHubPoints: Pt[] = [];
+      if (item.kind === 'warehouse' || item.kind === 'customs-house') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'harbor' || lm.kind === 'rail-station' || lm.kind === 'market') {
+            preferredHubPoints.push(lm.centroid);
+          }
+        }
+      } else if (item.kind === 'granary') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'mill' || lm.kind === 'market' || lm.kind === 'harbor') {
+            preferredHubPoints.push(lm.centroid);
+          }
+        }
+      } else if (item.kind === 'bakery') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'mill' || lm.kind === 'granary') {
+            preferredHubPoints.push(lm.centroid);
+          }
+        }
+      }
+
+      // First try snapping beside real street segments near a parent functional hub (if any),
+      // then inside the institution's assigned ward (so Artisans Quarter, Temple Precinct,
+      // Collegiate Precinct, and Outer Sprawl contain their own landmarks!), then city-wide streets.
       const preferAssignedWard =
         wardRing.length >= 3 &&
         (itemWard?.landUse === 'artisanal' ||
@@ -974,21 +1007,34 @@ export function placeCityLandmarks(
           (item.scale === 'monumental' || item.scale === 'major') && mainStreetAnchors.length > 0
             ? [mainStreetAnchors, streetAnchors]
             : [streetAnchors];
-        const wardPasses = preferAssignedWard ? [true, false] : [false];
-        for (const requireWard of wardPasses) {
+        const passes: Array<'hub' | 'ward' | 'any'> = [];
+        if (preferredHubPoints.length > 0) passes.push('hub');
+        if (preferAssignedWard) passes.push('ward');
+        passes.push('any');
+        for (const mode of passes) {
           for (const pool of pools) {
             let checkedAnchors = 0;
-            const scanLimit = requireWard ? pool.length : 36;
+            const scanLimit = mode === 'any' ? 36 : pool.length;
             for (let sa = 0; sa < pool.length && checkedAnchors < scanLimit; sa++) {
               const cand = pool[(sa + i * 3) % pool.length]!;
-              if (!requireWard && (cand.distFromCenter < minR || cand.distFromCenter > maxR)) continue;
-              if (requireWard && !pointInPoly(cand.pos[0], cand.pos[1], wardRing)) continue;
+              if (mode === 'any' && (cand.distFromCenter < minR || cand.distFromCenter > maxR)) continue;
+              if (mode === 'ward' && !pointInPoly(cand.pos[0], cand.pos[1], wardRing)) continue;
+              if (mode === 'hub') {
+                let nearHub = false;
+                for (const hp of preferredHubPoints) {
+                  if (Math.hypot(cand.pos[0] - hp[0], cand.pos[1] - hp[1]) <= 175) {
+                    nearHub = true;
+                    break;
+                  }
+                }
+                if (!nearHub) continue;
+              }
               checkedAnchors++;
               const side = sa % 2 === 0 ? 1 : -1;
               const off = Math.max(rad + 10, reachOf(item.kind, scale, lmStyle, lmSpec) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
               const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
               const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
-              if (requireWard && !pointInPoly(cx, cy, wardRing)) continue;
+              if (mode === 'ward' && !pointInPoly(cx, cy, wardRing)) continue;
               if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad, lmStyle, lmSpec)) continue;
               if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
               if (!ctx.isInsideEnvelope(cx, cy)) continue;

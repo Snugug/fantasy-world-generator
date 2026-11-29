@@ -145,6 +145,7 @@ export type CityBuildingKind =
   | 'clockwork-module'
   | 'shrine'
   | 'barn'
+  | 'granary'
   | 'mill'
   | 'smithy'
   | 'bakery'

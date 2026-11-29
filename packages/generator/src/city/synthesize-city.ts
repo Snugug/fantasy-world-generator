@@ -69,6 +69,7 @@ export function synthesizeSettlementGeometry(
     wallsWater,
     occupancy,
     bldgRng,
+    landmarks,
   );
 
   appendArborealCanopyCrowns(ctx, wardPart.groundAreas, buildings, landmarks, wardRng);

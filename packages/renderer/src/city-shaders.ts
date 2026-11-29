@@ -438,6 +438,9 @@ void main() {
     // Field hedgerows, dry-stone field walls & timber fences: pure true physical width + smooth subpixel AA
     // so field boundaries scale continuously from z7..z20 with zero abrupt pop-in!
     desiredWidthPx = physWidthPx;
+  } else if (lineKind == 39) {
+    // Unpaved rural dirt track / cart lane through countryside sites (matches incoming trail/cart road)
+    desiredWidthPx = max(physWidthPx, mix(0.65, 1.5, smoothstep(8.5, 15.0, u_zoom)));
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
@@ -684,6 +687,13 @@ void main() {
       col = vec3(0.48, 0.38, 0.27);
       alpha = 0.74;
     }
+  } else if (lineKind == 39) {
+    // Unpaved rural dirt track / cart lane (warm earthy brown, no heavy urban kerb or yellow paved deck!)
+    if (passCasing) discard;
+    float edgeFade = 1.0 - smoothstep(0.62 - aaY, 0.96, absY);
+    float rut = 0.08 * smoothstep(0.18, 0.44, absY) * (1.0 - smoothstep(0.44, 0.68, absY));
+    col = mix(vec3(0.56, 0.45, 0.34), vec3(0.44, 0.33, 0.23), rut * 3.5);
+    alpha = 0.72 * edgeFade;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = 0.94;
