@@ -4,12 +4,15 @@
     resolveInstitutionLabel,
     resolveLandmarkPalimpsestStyle,
     resolveSettlementScaleBand,
+    RURAL_LAND_USE_SPECS,
     type AdministrativeTier,
     type Culture,
     type Institution,
     type Language,
     type Religion,
     type Route,
+    type RuralLandUseKind,
+    type RuralSiteCategory,
     type SacredFigureKind,
     type Settlement,
     type SettlementArchitecture,
@@ -71,6 +74,28 @@
   const WARD_ICON = 'holiday_village';
   const wardOf = (hit: HitTestResult): { id: string; name: string } | null => (hit.ward ? { id: hit.ward.id, name: hit.ward.name } : null);
 
+  const RURAL_CATEGORY_ICON: Record<RuralSiteCategory, { icon: string }> = {
+    agriculture: { icon: 'grass' },
+    orchard: { icon: 'park' },
+    livestock: { icon: 'fence' },
+    mining: { icon: 'diamond' },
+    industry: { icon: 'handyman' },
+  };
+
+  const RURAL_LAND_USE_BY_KIND = new Map(RURAL_LAND_USE_SPECS.map((s) => [s.kind, s]));
+
+  function ruralLandUseSpec(kind: RuralLandUseKind | undefined) {
+    if (!kind || kind === 'none') return null;
+    return RURAL_LAND_USE_BY_KIND.get(kind) ?? null;
+  }
+
+  function periUrbanIcon(kind: string): string {
+    if (kind === 'orchard') return RURAL_CATEGORY_ICON.orchard.icon;
+    if (kind === 'pasture') return RURAL_CATEGORY_ICON.livestock.icon;
+    if (kind === 'industrial-yard') return RURAL_CATEGORY_ICON.industry.icon;
+    return RURAL_CATEGORY_ICON.agriculture.icon;
+  }
+
   /** The five wealth strata, richest first, as the wealth chart names them. */
   const STRATA = [
     { id: 'elite', label: 'Elite' },
@@ -84,7 +109,7 @@
   const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
 
   type Subject = {
-    kind: 'realm' | 'settlement' | 'street' | 'line' | 'volcano' | 'ground';
+    kind: 'realm' | 'settlement' | 'street' | 'rural-site' | 'line' | 'volcano' | 'ground';
     icon: string;
     title: string;
     kicker: string | null;
@@ -109,14 +134,41 @@
       const tier = TIER[hit.settlement.administrativeTier];
       return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
     }
+    if (hit.ruralSite) {
+      return {
+        kind: 'rural-site',
+        icon: RURAL_CATEGORY_ICON[hit.ruralSite.category].icon,
+        title: hit.ruralSite.name,
+        kicker: formatSlugLabel(hit.ruralSite.kind),
+        ward: null,
+        landUse: null,
+      };
+    }
     if (hit.landmark) {
       return { kind: 'street', icon: 'account_balance', title: hit.landmark.localizedLabel, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
     }
     if (hit.building) {
-      return { kind: 'street', icon: 'home', title: formatSlugLabel(hit.building.kind), kicker: 'Building', ward: wardOf(hit), landUse: null };
+      return {
+        kind: 'street',
+        icon: 'home',
+        title: formatSlugLabel(hit.building.kind),
+        kicker: hit.periUrbanKind ? 'Peri-urban building' : 'Building',
+        ward: wardOf(hit),
+        landUse: null,
+      };
     }
     if (hit.ward) {
       return { kind: 'street', icon: WARD_ICON, title: hit.ward.name, kicker: 'Ward', ward: null, landUse: formatSlugLabel(hit.ward.landUse) };
+    }
+    if (hit.periUrbanKind) {
+      return {
+        kind: 'street',
+        icon: periUrbanIcon(hit.periUrbanKind),
+        title: formatSlugLabel(hit.periUrbanKind),
+        kicker: 'Peri-urban',
+        ward: null,
+        landUse: null,
+      };
     }
     if (hit.settlement) {
       const tier = TIER[hit.settlement.administrativeTier];
@@ -577,6 +629,40 @@
       </div>
     {/if}
 
+    {#if hit.ruralSite}
+      {@const site = hit.ruralSite}
+      <div class="rural-site-card" data-testid="inspector-rural-site">
+        {#if hit.building}
+          <div class="fact-row">
+            <abbr class="metric-chip" title="Structure">
+              <span class="material-symbols-outlined" aria-hidden="true">home</span>
+              <span>{formatSlugLabel(hit.building.kind)}</span>
+            </abbr>
+          </div>
+        {/if}
+        <dl class="fact-list">
+          <div>
+            <dt>Type</dt>
+            <dd>{formatSlugLabel(site.kind)}</dd>
+          </div>
+          <div>
+            <dt>Specialty</dt>
+            <dd>{site.specialty}</dd>
+          </div>
+          <div>
+            <dt>Technique</dt>
+            <dd>{site.technique}</dd>
+          </div>
+          {#if site.goods.length > 0}
+            <div>
+              <dt>Produces</dt>
+              <dd>{site.goods.map(formatSlugLabel).join(', ')}</dd>
+            </div>
+          {/if}
+        </dl>
+      </div>
+    {/if}
+
     {#if hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')}
       <div class="fact-row" data-testid="inspector-volcano">
         <abbr class="metric-chip" title="Tectonic setting">
@@ -919,6 +1005,17 @@
         <span class="unclaimed-label">Unclaimed Frontier</span>
       {/if}
     </div>
+    {#if !hit.settlement && hit.ruralLandUse && hit.ruralLandUse !== 'none'}
+      {@const luSpec = ruralLandUseSpec(hit.ruralLandUse)}
+      {#if luSpec}
+        <div class="subdivision-lines ground-subdivisions" data-testid="inspector-rural-land-use">
+          <div class="subdivision-row">
+            <span class="polity-dot" style:background-color={luSpec.colorHex} aria-hidden="true"></span>
+            <span class="subdivision-name">{luSpec.label}</span>
+          </div>
+        </div>
+      {/if}
+    {/if}
     {#if !hit.settlement && (hit.province || hit.municipality)}
       <div class="subdivision-lines ground-subdivisions">
         {#if hit.province}
@@ -1253,6 +1350,12 @@
   .fact-list dd {
     margin: 0;
     color: var(--text-primary);
+    text-align: right;
+  }
+
+  .rural-site-card {
+    display: grid;
+    gap: 0.5rem;
   }
 
   .subject-detail {

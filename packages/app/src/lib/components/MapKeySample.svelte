@@ -36,6 +36,20 @@
       <path d="M18.2 11.8L22.2 2.5L24 4.4L25.8 2.5L29.8 11.8Z" fill="#c72e1f" />
     {:else if sample.shape === 'volcano-dormant'}
       <path d="M18.2 11.8L22.2 2.5L24 4.4L25.8 2.5L29.8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+    {:else if sample.shape === 'rural-agriculture'}
+      <polygon points="24,1.6 29.4,7 24,12.4 18.6,7" fill="#c7953b" stroke="#efe9dc" stroke-width="1" />
+    {:else if sample.shape === 'rural-orchard'}
+      <circle cx="24" cy="5.4" r="3.6" fill="#be5578" stroke="#efe9dc" stroke-width="0.9" />
+      <line x1="24" y1="8.8" x2="24" y2="12.5" stroke="#efe9dc" stroke-width="1.5" stroke-linecap="round" />
+    {:else if sample.shape === 'rural-livestock'}
+      <circle cx="24" cy={Y} r="4.4" fill="none" stroke="#6db35f" stroke-width="1.8" />
+      <circle cx="24" cy={Y} r="1.4" fill="#efe9dc" />
+    {:else if sample.shape === 'rural-mining'}
+      <path d="M20.2 3.2L27.8 10.8M27.8 3.2L20.2 10.8" stroke="#efe9dc" stroke-width="2.1" stroke-linecap="round" />
+      <path d="M20.2 3.2L27.8 10.8M27.8 3.2L20.2 10.8" stroke="#5a4f4a" stroke-width="1.1" stroke-linecap="round" />
+    {:else if sample.shape === 'rural-industry'}
+      <circle cx="24" cy={Y} r="4.1" fill="#c86842" stroke="#efe9dc" stroke-width="1" />
+      <circle cx="24" cy={Y} r="1.5" fill="#151a22" />
     {:else}
       <circle cx="24" cy={Y} r="2.6" fill="none" stroke="currentColor" stroke-width="1.3" />
     {/if}

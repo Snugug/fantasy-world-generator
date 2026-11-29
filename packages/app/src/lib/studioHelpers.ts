@@ -195,6 +195,7 @@ export type CartographicOverlayId =
   | 'religions'
   | 'languages'
   | 'cultures'
+  | 'land-use'
   | 'borders'
   | 'biomes'
   | 'terrain'
@@ -266,6 +267,14 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputName: 'overlayCultures',
     testId: 'overlay-toggle-cultures',
     layerIds: ['cultures'],
+  },
+  {
+    id: 'land-use',
+    label: 'Land Use',
+    inputId: 'overlay-toggle-land-use',
+    inputName: 'overlayLandUse',
+    testId: 'overlay-toggle-land-use',
+    layerIds: ['land-use', 'rural-sites'],
   },
   {
     id: 'borders',

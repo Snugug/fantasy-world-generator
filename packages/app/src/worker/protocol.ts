@@ -9,6 +9,7 @@ import type {
   Polity,
   Province,
   Religion,
+  RuralSite,
   Settlement,
   TileCoord,
   Volcano,
@@ -95,7 +96,9 @@ export type WorkerRequest =
   /** Lazily builds the Seismic Zones + Fault Lines overlays (0 ms when unused) and patches cached tiles. */
   | { type: 'enableSeismicOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the land-cell grid outlines overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableCellsOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableCellsOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the Rural Land Use + Countryside Sites overlays (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableLandUseOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -136,6 +139,7 @@ export interface WorldSummary {
   namebaseNames: Record<string, string>;
   hasTectonics: boolean;
   volcanoes: Volcano[];
+  ruralSites: RuralSite[];
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
@@ -165,7 +169,7 @@ export type WorkerResponse =
       type: 'tilePolygonPatch';
       epoch: number;
       coord: TileCoord;
-      source: 'religions' | 'languages' | 'cultures' | 'seismic-zones';
+      source: 'religions' | 'languages' | 'cultures' | 'seismic-zones' | 'land-use';
       buffer: PolygonGpuBuffers;
     }
   | {
@@ -187,7 +191,7 @@ export type WorkerResponse =
       type: 'tileSymbolPatch';
       epoch: number;
       coord: TileCoord;
-      source: 'volcanoes';
+      source: 'volcanoes' | 'rural-sites';
       buffer: SymbolGpuBuffers;
     }
   | { type: 'hitResult'; requestId: number; result: HitTestResult }

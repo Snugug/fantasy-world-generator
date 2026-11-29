@@ -107,13 +107,14 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * v9 (world-saves): Fixed route from settings (base, Width, Latitude/Regime).
  * v10 (main): Group 1C cultures & architecture overhaul (worldTone, architectural spheres, multi-culture shares, substrates & city palimpsests).
  * v11: Merge of Group 1C (`main` v10) with settings-only fixed-route world saves (`world-saves` v9).
- * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v10 records fold any recorded
+ * v12: Agriculture, livestock, orchards, mining, rural/peri-urban industry, land use belts, and craft institutions.
+ * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v11 records fold any recorded
  * in-place edits into their final settings (filling `worldTone` where absent). Older or corrupt
  * records fail hydrate (`unusableStoredFailsHydrate`), so the boot prompt asks the user.
  */
 export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
   if (stored === null) return null;
-  if (fromVersion < 7 || fromVersion > 10 || !isObject(stored)) return undefined;
+  if (fromVersion < 7 || fromVersion > 11 || !isObject(stored)) return undefined;
   const rawBase = stored.base;
   const base = isWorldSettings(rawBase)
     ? rawBase
@@ -126,7 +127,7 @@ export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldR
   return { base: settingsAfterV7Edits(candidate), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 11;
+export const WORLD_RECIPE_VERSION = 12;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',

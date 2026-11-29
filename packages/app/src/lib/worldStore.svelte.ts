@@ -369,6 +369,7 @@ export class WorldStudioStore {
   private volcanoesOverlayRequestedWorldSeq = 0;
   private seismicOverlayRequestedWorldSeq = 0;
   private cellsOverlayRequestedWorldSeq = 0;
+  private landUseOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -1347,6 +1348,7 @@ export class WorldStudioStore {
     this.ensureCulturesOverlayLoaded();
     this.ensureProvincesOverlayLoaded();
     this.ensureMunicipalitiesOverlayLoaded();
+    this.ensureLandUseOverlayLoaded();
     if (this.renderer) {
       // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
       this.hasStalePlaceholderTiles = true;
@@ -1511,6 +1513,7 @@ export class WorldStudioStore {
       this.ensureCulturesOverlayLoaded();
       this.ensureProvincesOverlayLoaded();
       this.ensureMunicipalitiesOverlayLoaded();
+      this.ensureLandUseOverlayLoaded();
       this.requestRender();
     }
   }
@@ -1692,6 +1695,22 @@ export class WorldStudioStore {
     });
   }
 
+  /**
+   * Lazily triggers Land Use & Rural Sites overlay compilation & cached-tile patching only when
+   * enabled (or persisted ON). Cold loads pay 0 ms when off.
+   */
+  private ensureLandUseOverlayLoaded(): void {
+    if (!this.summary || !this.renderer) return;
+    if (!isOverlayChecked(this.activeStyle, 'land-use')) return;
+    if (this.landUseOverlayRequestedWorldSeq === this.worldSeq) return;
+    this.landUseOverlayRequestedWorldSeq = this.worldSeq;
+    this.post({
+      type: 'enableLandUseOverlay',
+      epoch: this.tileEpoch,
+      coords: this.collectOrderedCachedCoords(),
+    });
+  }
+
   toggleOverlay(overlayId: string, visible: boolean): void {
     const mutatedLayerIds = applyOverlayVisibility(this.activeStyle, overlayId, visible);
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
@@ -1715,6 +1734,9 @@ export class WorldStudioStore {
     }
     if (overlayId === 'municipalities' && visible) {
       this.ensureMunicipalitiesOverlayLoaded();
+    }
+    if (overlayId === 'land-use' && visible) {
+      this.ensureLandUseOverlayLoaded();
     }
     if (this.renderer && mutatedLayerIds.length > 0) {
       for (const lid of mutatedLayerIds) {
@@ -1764,6 +1786,9 @@ export class WorldStudioStore {
       visible
     ) {
       this.ensureMunicipalitiesOverlayLoaded();
+    }
+    if ((layerId === 'land-use' || layerId === 'rural-sites') && visible) {
+      this.ensureLandUseOverlayLoaded();
     }
     if (this.renderer) {
       this.renderer.setLayerVisibility(
@@ -2255,6 +2280,7 @@ export class WorldStudioStore {
     this.volcanoesOverlayRequestedWorldSeq = 0;
     this.seismicOverlayRequestedWorldSeq = 0;
     this.cellsOverlayRequestedWorldSeq = 0;
+    this.landUseOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 
@@ -2403,6 +2429,7 @@ export class WorldStudioStore {
         this.ensureCulturesOverlayLoaded();
         this.ensureProvincesOverlayLoaded();
         this.ensureMunicipalitiesOverlayLoaded();
+        this.ensureLandUseOverlayLoaded();
         this.ensureVisibleCityA11y();
         this.awaitingFirstPaint = this.renderScheduler !== null;
         this.requestRender();

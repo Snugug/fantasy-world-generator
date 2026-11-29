@@ -1,5 +1,6 @@
 import {
   isLivingCulture,
+  RURAL_LAND_USE_SPECS,
   type Culture,
   type Language,
   type Religion,
@@ -17,7 +18,21 @@ import {
 export type LegendSample =
   | { kind: 'swatch'; color: string }
   | { kind: 'swatch-hatch'; color: string; accent: string; tertiary?: string }
-  | { kind: 'marker'; shape: 'star' | 'ring-dot' | 'dot' | 'ring' | 'volcano-active' | 'volcano-dormant' }
+  | {
+      kind: 'marker';
+      shape:
+        | 'star'
+        | 'ring-dot'
+        | 'dot'
+        | 'ring'
+        | 'volcano-active'
+        | 'volcano-dormant'
+        | 'rural-agriculture'
+        | 'rural-orchard'
+        | 'rural-livestock'
+        | 'rural-mining'
+        | 'rural-industry';
+    }
   | {
       kind: 'line';
       pattern: 'solid' | 'dashed' | 'cased' | 'border' | 'border-province' | 'border-municipality' | 'rail' | 'tunnel' | 'services' | 'express' | 'goods' | 'airship' | 'teleport';
@@ -352,6 +367,55 @@ export function mapLegend(
         entries: geoEntries,
       });
     }
+  }
+
+  const showLandUse = style.layers.some(
+    (l) => (l.id === 'land-use' || l.id === 'rural-sites') && l.visible !== false,
+  );
+  if (showLandUse) {
+    const landUseEntries: LegendEntry[] = [
+      ...RURAL_LAND_USE_SPECS.map((spec) => ({
+        id: `land-use-${spec.kind}`,
+        label: spec.label,
+        description: spec.description,
+        sample: { kind: 'swatch' as const, color: spec.colorHex },
+      })),
+      {
+        id: 'rural-site-agriculture',
+        label: 'Farmstead',
+        description: 'Arable estate, grain farm, or wetland terrace complex.',
+        sample: { kind: 'marker', shape: 'rural-agriculture' },
+      },
+      {
+        id: 'rural-site-orchard',
+        label: 'Orchard or timber camp',
+        description: 'Vineyard, grove estate, or forestry logging camp.',
+        sample: { kind: 'marker', shape: 'rural-orchard' },
+      },
+      {
+        id: 'rural-site-livestock',
+        label: 'Pastoral ranch',
+        description: 'Herding station, stockyard, or seasonal grazing camp.',
+        sample: { kind: 'marker', shape: 'rural-livestock' },
+      },
+      {
+        id: 'rural-site-mining',
+        label: 'Mine, quarry, or saltworks',
+        description: 'Ore workings, stone quarry, or coastal/brine evaporation pans.',
+        sample: { kind: 'marker', shape: 'rural-mining' },
+      },
+      {
+        id: 'rural-site-industry',
+        label: 'Rural industry',
+        description: 'Watermill, windmill, smelter, kiln works, brewery, or tannery.',
+        sample: { kind: 'marker', shape: 'rural-industry' },
+      },
+    ];
+    sections.push({
+      id: 'land-use',
+      title: 'Land Use & Rural Economy',
+      entries: landUseEntries,
+    });
   }
 
   return sections;
