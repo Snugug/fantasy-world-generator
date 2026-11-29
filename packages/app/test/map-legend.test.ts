@@ -11,6 +11,7 @@ const tech = (on: Partial<TransportTechParams>): TransportTechParams => ({
   airship: false,
   teleportation: false,
   railTunnels: false,
+  railMaturity: 0.5,
   ...on,
 });
 const idsOf = (sections: LegendSection[]): string[] => sections.flatMap((s) => s.entries.map((e) => e.id));
@@ -113,6 +114,21 @@ describe('the map key', () => {
     expect(langSection!.entries.every((e) => e.description === '')).toBe(true);
   });
 
+  it('assigns theme-matched land or ocean backdrops to every line sample for dark-panel legibility', () => {
+    for (const style of [CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE]) {
+      const sections = mapLegend(style, tech({ rail: true, railTunnels: true, airship: true, teleportation: true }), [], [], [], { hasTectonics: true });
+      const landFill = style.layers.find((l) => l.id === 'landmass')!.uniforms!.u_fillColor as number[];
+      const oceanFill = style.layers.find((l) => l.id === 'map-ocean')!.uniforms!.u_fillColor as number[];
+      const lineEntries = sections.flatMap((s) => s.entries).filter((e) => e.sample.kind === 'line');
+      expect(lineEntries.length).toBeGreaterThanOrEqual(8);
+      for (const e of lineEntries) {
+        expect(e.sample.kind === 'line' && e.sample.backdrop).toBe(
+          e.id === 'sea-lane' ? css(oceanFill) : css(landFill),
+        );
+      }
+    }
+  });
+
   it('adds a Cultures section listing only living cultures when supplied', () => {
     const sections = mapLegend(
       CLEAN_ATLAS_STYLE,
@@ -123,7 +139,7 @@ describe('the map key', () => {
         {
           id: 1,
           name: 'Tirilmi',
-          cultureType: 'Generic',
+          cultureType: 'generic',
           primaryLanguageId: 1,
           namebaseId: 'medieval-romance',
           colorHex: '#3b7ea1',
@@ -136,7 +152,7 @@ describe('the map key', () => {
         {
           id: 2,
           name: 'Aureli',
-          cultureType: 'Highland',
+          cultureType: 'highland',
           primaryLanguageId: 2,
           namebaseId: 'roman',
           colorHex: '#888888',
@@ -149,7 +165,7 @@ describe('the map key', () => {
         {
           id: 3,
           name: 'Vaelori',
-          cultureType: 'River',
+          cultureType: 'river',
           primaryLanguageId: 3,
           namebaseId: 'germanic',
           colorHex: '#aa6644',

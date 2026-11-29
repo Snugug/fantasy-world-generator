@@ -29,6 +29,9 @@ export function makeMacroPreReligionWorld(seed: number, targetCellCount = 4_000)
     municipalities: [],
     settlements: [],
     routes: [],
+    tectonicPlates: [],
+    tectonicBoundaries: [],
+    volcanoes: [],
   };
   generateTopology(state);
   generateClimateAndHydrology(state);

@@ -243,7 +243,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await page.getByTestId('inspector-close').click();
   await expect(inspector).toBeHidden();
 
-  // 8. Hover & Click-to-Center on a capital settlement + IndexedDB camera reload persistence
+  // 8. Click-to-Inspect without recentering on a capital settlement + IndexedDB camera reload persistence
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
   let capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
   let capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
@@ -258,12 +258,16 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
   }
 
-  // A click on the capital's name (drawn above its marker) inspects the capital and centres it.
+  // A click on the capital's name (drawn above its marker) inspects the capital without moving the camera.
+  const lonBeforeClick = Number(await mapCanvas.getAttribute('data-center-lon'));
+  const latBeforeClick = Number(await mapCanvas.getAttribute('data-center-lat'));
   const zoomBeforeClick = await mapCanvas.getAttribute('data-zoom');
   await mapCanvas.click({ position: { x: capX, y: capY - 16 } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
   await expect(inspector).toContainText('Wards');
   await expect(inspector).toContainText('Institutions');
+  expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(lonBeforeClick, 4);
+  expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(latBeforeClick, 4);
   // The close button stays where it is while the content scrolls under it.
   const closeBtn = page.getByTestId('inspector-close');
   const closeBefore = (await closeBtn.boundingBox())!;
@@ -274,6 +278,11 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await closeBtn.click();
   await expect(inspector).toBeHidden();
 
+  // Pan slightly to test IndexedDB camera persistence across reload
+  await page.mouse.move(760, 450);
+  await page.mouse.down();
+  await page.mouse.move(680, 410, { steps: 5 });
+  await page.mouse.up();
   const bookmarkedLon = Number(await mapCanvas.getAttribute('data-center-lon'));
   const bookmarkedLat = Number(await mapCanvas.getAttribute('data-center-lat'));
   const bookmarkedZoom = Number(await mapCanvas.getAttribute('data-zoom'));

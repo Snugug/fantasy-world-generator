@@ -20,7 +20,6 @@
   import MapA11yContent from './MapA11yContent.svelte';
   import MapLocationFinder from './MapLocationFinder.svelte';
   import MapInspector from './MapInspector.svelte';
-  import { townAtClick } from '../inspect-target.js';
   import { mapLabelBox } from '../map-label-box.js';
   import { isOverlayChecked } from '../studioHelpers.js';
 
@@ -57,6 +56,7 @@
   const activePointers = new Map<number, { x: number; y: number }>();
   const capturedPointers = new Set<number>();
   let isInteracting = $state(false);
+  let hoveredLabel = $state<MapA11yFeature | null>(null);
   let downClientX = 0;
   let downClientY = 0;
   let maxMoveDist = 0;
@@ -959,6 +959,50 @@
     }
   }
 
+  /**
+   * Finds the visible clickable map label (landmark, ward, city, or realm) actually drawn on screen
+   * under `(sx, sy)` by querying the renderer's non-culled symbol quads directly, then resolving the
+   * matching feature from `a11yGroups`. Culled/hidden labels can never intercept hovers or clicks.
+   */
+  function findClickableLabelAt(sx: number, sy: number): MapA11yFeature | null {
+    const r = store.getRenderer();
+    if (!r) return null;
+    const hit = r.queryVisibleSymbolAt(sx, sy);
+    if (!hit) return null;
+
+    const cam = r.camera;
+    const maxSnapPx = 8;
+    let best: MapA11yFeature | null = null;
+    let bestDist = maxSnapPx;
+
+    const check = (f: MapA11yFeature) => {
+      const [fx, fy] = cam.lonLatToScreen(f.lon, f.lat);
+      const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = f;
+      }
+    };
+
+    for (const group of a11yGroups) {
+      if (hit.kind === 'realm') {
+        if (group.realm) check(group.realm);
+        continue;
+      }
+      for (const cityNode of group.cities) {
+        if (hit.kind === 'city') {
+          check(cityNode.feature);
+        } else if (hit.kind === 'ward') {
+          for (const w of cityNode.wards) check(w);
+        } else if (hit.kind === 'landmark') {
+          for (const lm of cityNode.landmarks) check(lm);
+        }
+      }
+    }
+
+    return best;
+  }
+
   function onPointerMove(e: PointerEvent) {
     const r = store.getRenderer();
     if (!r) return;
@@ -968,6 +1012,7 @@
 
     // Hover path (mouse moving with 0 buttons pressed)
     if (!activePointers.has(e.pointerId)) {
+      hoveredLabel = findClickableLabelAt(sx, sy);
       const [lon, lat] = r.camera.screenToLonLat(sx, sy);
       store.cursorLon = lon;
       store.cursorLat = lat;
@@ -1060,22 +1105,27 @@
       const r = store.getRenderer();
       if (r) {
         const rect = canvasEl.getBoundingClientRect();
-        const [lon, lat] = r.camera.screenToLonLat(e.clientX - rect.left, e.clientY - rect.top);
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const [lon, lat] = r.camera.screenToLonLat(sx, sy);
+        hoveredLabel = findClickableLabelAt(sx, sy);
         if (!hadMultiTouch && totalDist < 6) {
           if (e.target === canvasEl) {
             activeLayer = null;
             store.clearFocusedFeature();
-            // A click on a town's name or marker is a click on the town.
-            const sx = e.clientX - rect.left;
-            const sy = e.clientY - rect.top;
-            const towns = (store.summary?.settlements ?? []).map((s) => {
-              const [x, y] = r.camera.lonLatToScreen(s.lon, s.lat);
-              return { id: s.id, name: s.name, tier: s.administrativeTier, x, y, lon: s.lon, lat: s.lat };
-            });
-            const town = townAtClick(sx, sy, r.camera.zoom, towns);
-            const [toLon, toLat] = town ? [town.lon, town.lat] : [lon, lat];
-            store.centerAndBookmarkAt(toLon, toLat);
-            store.inspectPlace(toLon, toLat);
+            // Clicking any drawn label (realm, city, ward, landmark) inspects that feature directly.
+            const clickedFeature = hoveredLabel;
+            if (clickedFeature) {
+              store.cursorLon = clickedFeature.lon;
+              store.cursorLat = clickedFeature.lat;
+              store.inspectAt(clickedFeature.lon, clickedFeature.lat);
+              store.inspectPlace(clickedFeature.lon, clickedFeature.lat, clickedFeature);
+            } else {
+              store.cursorLon = lon;
+              store.cursorLat = lat;
+              store.inspectAt(lon, lat);
+              store.inspectPlace(lon, lat);
+            }
           }
         } else {
           store.cursorLon = lon;
@@ -1107,6 +1157,7 @@
     r.camera.zoomAtScreenPoint(delta, sx, sy);
     store.onCameraMoved();
     const [lon, lat] = r.camera.screenToLonLat(sx, sy);
+    hoveredLabel = findClickableLabelAt(sx, sy);
     store.cursorLon = lon;
     store.cursorLat = lat;
     store.inspectAt(lon, lat);
@@ -1148,12 +1199,16 @@
         store.clearFocusedFeature();
       }
     }}
+    data-hovered-label={hoveredLabel?.id ?? undefined}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
     onpointercancel={onPointerCancel}
+    onpointerleave={() => {
+      hoveredLabel = null;
+    }}
     onwheel={onWheel}
-    style:cursor={isInteracting ? 'grabbing' : 'grab'}
+    style:cursor={isInteracting ? 'grabbing' : hoveredLabel ? 'pointer' : 'grab'}
   >
     {#if htmlInCanvas}
       <MapA11yContent

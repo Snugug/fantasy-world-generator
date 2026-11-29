@@ -30,6 +30,11 @@ export function mapLabelZoomScale(kind: MapLabelKind, zoom: number): number {
     : 1.0 + (1.38 - 1.0) * smoothstep(13.5, 18.0, zoom);
 }
 
+/** How much the label shader enlarges a settlement's marker & name at `zoom` (SYMBOL_VERTEX_GLSL). */
+export function settlementLabelZoomScale(zoom: number): number {
+  return 1.0 + (1.48 - 1.0) * smoothstep(4.0, 12.0, zoom);
+}
+
 /** Width and height, in CSS px, of `name` as the map draws it at `zoom`. */
 export function mapLabelBox(
   name: string,

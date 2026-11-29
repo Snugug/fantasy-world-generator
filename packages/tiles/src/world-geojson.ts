@@ -2,12 +2,18 @@ import {
   CULTURE_PALETTE,
   LANGUAGE_PALETTE,
   RELIGION_PALETTE,
+  VICTORIAN_RAIL_PARAMS,
   deriveSeed,
+  goodsTrainLengthFor,
+  railStretchCapacities,
   type GeoBounds,
   type RailService,
   type Route,
   type WorldState,
 } from '@fantasy-maps/core';
+
+/** scalarB tag on open-line passing loop / intermediate refuge features in the `rails` source (mirrored in renderer default-shaders.ts). */
+export const PASSING_LOOP_SCALAR_B = -2;
 
 type Point2D = [number, number];
 
@@ -1400,6 +1406,140 @@ export function buildWorldGeoJsonSources(
       }
     }
     flush();
+  }
+
+  // Open-line passing loops (single track) and intermediate refuges (double track) from railStretchCapacities.
+  // Drawn as single 2.7 m tracks (scalarB = PASSING_LOOP_SCALAR_B) visible from track-detail zoom.
+  {
+    const capacities = railStretchCapacities(state);
+    const radiusM = meta.planetRadiusMeters;
+    const mPerDegLat = (radiusM * Math.PI) / 180;
+    const trackSpacingM = VICTORIAN_RAIL_PARAMS.trackSpacingM;
+    const openTrackCentreM = trackSpacingM * 0.5;
+    const divM = 30;
+    const goodsLenM = goodsTrainLengthFor(VICTORIAN_RAIL_PARAMS);
+    const minStationClearM = 1_200;
+    let loopSeq = 0;
+
+    for (const r of state.routes) {
+      if (r.medium !== 'rail') continue;
+      const cap = capacities.get(r.id);
+      if (!cap || cap.holdingAlongM.length === 0) continue;
+      const pts = flatCoordsToLine(r.coordinates);
+      if (pts.length < 2) continue;
+
+      const cumM = new Float64Array(pts.length);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1]!;
+        const b = pts[i]!;
+        const midLatRad = ((a[1] + b[1]) * 0.5 * Math.PI) / 180;
+        const mPerDegLon = Math.max(1e-3, mPerDegLat * Math.cos(midLatRad));
+        cumM[i] = cumM[i - 1]! + Math.hypot((b[0] - a[0]) * mPerDegLon, (b[1] - a[1]) * mPerDegLat);
+      }
+      const totalM = cumM[pts.length - 1]!;
+      const standM = cap.singleTrack ? Math.min(200, goodsLenM) : goodsLenM;
+      const halfSpanM = standM * 0.5 + divM;
+      if (totalM < 2 * minStationClearM + 2 * halfSpanM) continue;
+
+      const blockedSeg = new Uint8Array(pts.length);
+      for (const [a, b] of r.tunnelSpans ?? []) {
+        const lo = Math.max(0, Math.min(a, b));
+        const hi = Math.min(pts.length - 1, Math.max(a, b));
+        for (let i = lo; i < hi; i++) blockedSeg[i] = 1;
+      }
+      for (const [a, b] of r.sharedSpans ?? []) {
+        const lo = Math.max(0, Math.min(a, b));
+        const hi = Math.min(pts.length - 1, Math.max(a, b));
+        for (let i = lo; i < hi; i++) blockedSeg[i] = 1;
+      }
+
+      const sampleAt = (sM: number): { lon: number; lat: number; nx: number; ny: number; mPerDegLon: number; blocked: boolean } => {
+        const s = clamp(sM, 0, totalM);
+        let lo = 0;
+        let hi = pts.length - 2;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (cumM[mid]! <= s) lo = mid;
+          else hi = mid - 1;
+        }
+        const segLen = Math.max(1e-6, cumM[lo + 1]! - cumM[lo]!);
+        const t = clamp((s - cumM[lo]!) / segLen, 0, 1);
+        const a = pts[lo]!;
+        const b = pts[lo + 1]!;
+        const lon = a[0] + (b[0] - a[0]) * t;
+        const lat = a[1] + (b[1] - a[1]) * t;
+        const mPerDegLon = Math.max(1e-3, mPerDegLat * Math.cos((lat * Math.PI) / 180));
+        const dxM = (b[0] - a[0]) * mPerDegLon;
+        const dyM = (b[1] - a[1]) * mPerDegLat;
+        const lenM = Math.max(1e-6, Math.hypot(dxM, dyM));
+        // Left unit normal in local east/north metres.
+        const nx = -dyM / lenM;
+        const ny = dxM / lenM;
+        return { lon, lat, nx, ny, mPerDegLon, blocked: blockedSeg[lo] === 1 };
+      };
+
+      const scalarA = r.traffic.trade + r.traffic.administrative;
+      const offsets: ReadonlyArray<readonly [number, number]> = cap.singleTrack
+        ? [[0, trackSpacingM]]
+        : [
+            [openTrackCentreM, trackSpacingM],
+            [-openTrackCentreM, -trackSpacingM],
+          ];
+
+      for (const centerM of cap.holdingAlongM) {
+        if (centerM - halfSpanM < minStationClearM || centerM + halfSpanM > totalM - minStationClearM) continue;
+        const s0 = centerM - halfSpanM;
+        const s1 = centerM + halfSpanM;
+        const steps = Math.max(8, Math.ceil((2 * halfSpanM) / 45));
+        const samples: Array<{ u: number; p: ReturnType<typeof sampleAt> }> = [];
+        let blocked = false;
+        for (let k = 0; k <= steps; k++) {
+          const frac = k / steps;
+          const u = frac * 2 * halfSpanM;
+          const p = sampleAt(s0 + u);
+          if (p.blocked) {
+            blocked = true;
+            break;
+          }
+          samples.push({ u, p });
+        }
+        if (blocked || samples.length < 4) continue;
+        // Include exact end samples at s0, s0 + divM, s1 - divM, s1 for crisp turnout knees.
+        const keyOffsets = [0, divM * 0.5, divM, 2 * halfSpanM - divM, 2 * halfSpanM - divM * 0.5, 2 * halfSpanM];
+        const allU = Array.from(new Set([...samples.map((x) => x.u), ...keyOffsets])).sort((a, b) => a - b);
+        const evaluated = allU.map((u) => ({ u, p: sampleAt(s0 + u) }));
+        if (evaluated.some((x) => x.p.blocked)) continue;
+        const totalSpan = s1 - s0;
+
+        for (const [baseOff, latOff] of offsets) {
+          const coords: Point2D[] = [];
+          for (const { u, p } of evaluated) {
+            let blend = 1;
+            if (u < divM) {
+              blend = 0.5 * (1 - Math.cos((Math.PI * u) / divM));
+            } else if (u > totalSpan - divM) {
+              blend = 0.5 * (1 - Math.cos((Math.PI * (totalSpan - u)) / divM));
+            }
+            const offM = baseOff + latOff * blend;
+            coords.push([p.lon + (p.nx * offM) / p.mPerDegLon, p.lat + (p.ny * offM) / mPerDegLat]);
+          }
+          loopSeq++;
+          railFeatures.push({
+            type: 'Feature',
+            id: -(100_000 + loopSeq),
+            properties: {
+              category: 5,
+              scalarA,
+              scalarB: PASSING_LOOP_SCALAR_B,
+              passingLoop: 1,
+              singleTrack: cap.singleTrack ? 1 : 0,
+              routeId: r.id,
+            },
+            geometry: { type: 'LineString', coordinates: coords },
+          });
+        }
+      }
+    }
   }
 
   // Train services: one piece per service per stretch it runs over, with the service's index (its

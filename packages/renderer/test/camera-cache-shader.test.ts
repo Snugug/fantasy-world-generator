@@ -308,4 +308,22 @@ describe('guarded shader compiler', () => {
       expect(Number(hi)).toBeGreaterThanOrEqual(Number(lo));
     }
   });
+
+  it('harmonizes regional road widths with city streets, compacts busy service bands, pads bridge ends below z16, and draws passing loops', () => {
+    // Regional road floors in default-shaders match city arterial/secondary/alley floors in city-shaders
+    expect(LINE_VERTEX_GLSL).toContain('mix(2.75, 4.4, smoothstep(7.2, 13.5, u_zoom))');
+    expect(CITY_LINE_VERTEX_GLSL).toContain('mix(2.75, 4.4, smoothstep(7.2, 13.5, u_zoom))');
+    expect(LINE_VERTEX_GLSL).toContain('mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom))');
+    expect(CITY_LINE_VERTEX_GLSL).toContain('mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom))');
+    // Regional roads are not arbitrarily clamped at 96px below high-zoom physical city street scale
+    expect(LINE_VERTEX_GLSL).not.toContain(', 96.0)');
+    // Street railway bridge decks pad ends below physical track scale so service stripes do not peek past ends
+    expect(CITY_LINE_VERTEX_GLSL).toContain('bridgeEndPadPx');
+    // Open-line passing loops / refuges (a_meta.w < -1.5) are supported in both vertex and fragment rail shaders
+    expect(LINE_VERTEX_GLSL).toContain('isPassingLoop');
+    expect(LINE_DEFAULT_FRAGMENT_GLSL).toContain('v_tunnel.x < -1.5');
+    // Service band light edge is capped proportionally to bandHalfPx so mid-zoom stripes never wash out to white
+    expect(LINE_DEFAULT_FRAGMENT_GLSL).toContain('float edgeWidthY = min(0.24, 0.55 / bandHalfPx);');
+    expect(LINE_DEFAULT_FRAGMENT_GLSL).not.toContain('1.0 - 0.9 / bandHalfPx');
+  });
 });

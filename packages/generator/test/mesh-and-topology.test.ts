@@ -245,7 +245,7 @@ describe('terrain heights', () => {
     expect(ocean).toBeGreaterThan(200);
 
     state.cells.elevationMeters[10] = 3333;
-    state.cells.pinnedMask[10] |= PIN_ELEVATION;
+    state.cells.pinnedMask[10] = (state.cells.pinnedMask[10] ?? 0) | PIN_ELEVATION;
     generateTopology(state);
     expect(state.cells.elevationMeters[10]).toBe(3333);
   });

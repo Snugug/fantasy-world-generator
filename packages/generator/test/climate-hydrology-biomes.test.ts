@@ -326,7 +326,7 @@ describe('biome speckles', () => {
     // One cell pinned as savanna inside forest.
     const savannaIdx = BIOMES.indexOf('savanna');
     state.cells.biomeId[pinnedSpeckle] = savannaIdx;
-    state.cells.pinnedMask[pinnedSpeckle] |= PIN_BIOME;
+    state.cells.pinnedMask[pinnedSpeckle] = (state.cells.pinnedMask[pinnedSpeckle] ?? 0) | PIN_BIOME;
 
     // One cold peak at 2,900 m among forested foothills.
     state.cells.elevationMeters[alpinePeak] = 2900;

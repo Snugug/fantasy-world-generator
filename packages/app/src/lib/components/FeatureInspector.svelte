@@ -115,13 +115,6 @@
     if (hit.building) {
       return { kind: 'street', icon: 'home', title: formatSlugLabel(hit.building.kind), kicker: 'Building', ward: wardOf(hit), landUse: null };
     }
-    if (hit.ward) {
-      return { kind: 'street', icon: WARD_ICON, title: hit.ward.name, kicker: 'Ward', ward: null, landUse: formatSlugLabel(hit.ward.landUse) };
-    }
-    if (hit.settlement) {
-      const tier = TIER[hit.settlement.administrativeTier];
-      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
-    }
     if (hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
       const act = hit.volcano.activity === 'active' ? 'Active' : 'Dormant';
       return {
@@ -137,6 +130,10 @@
     if (hit.route && isRouteOverlayActive(hit.route)) {
       const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
       return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
+    }
+    if (hit.settlement && store.zoom >= 14.5) {
+      const tier = TIER[hit.settlement.administrativeTier];
+      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
     }
     return { kind: 'ground', icon: 'landscape', title: formatSlugLabel(hit.biome), kicker: 'Open ground', ward: null, landUse: null };
   });

@@ -69,13 +69,15 @@ function decode(buf: Int16Array): P[] {
 }
 /** Station coordinates: along the axis towards the a end (as transitHubs gives it), and across. */
 function alongToA(st: Station, p: P): number {
-  const h = st.geom.transitHubs.railHubMeters!;
-  const ax = st.geom.transitHubs.railAxisRad;
+  const hubs = st.geom.transitHubs!;
+  const h = hubs.railHubMeters!;
+  const ax = hubs.railAxisRad;
   return (p[0] - h[0]) * Math.cos(ax) + (p[1] - h[1]) * Math.sin(ax);
 }
 function across(st: Station, p: P): number {
-  const h = st.geom.transitHubs.railHubMeters!;
-  const ax = st.geom.transitHubs.railAxisRad;
+  const hubs = st.geom.transitHubs!;
+  const h = hubs.railHubMeters!;
+  const ax = hubs.railAxisRad;
   return -(p[0] - h[0]) * Math.sin(ax) + (p[1] - h[1]) * Math.cos(ax);
 }
 
@@ -206,7 +208,7 @@ describe('stations laid out from their trains', () => {
     const bad: string[] = [];
     const d = VICTORIAN_RAIL_PARAMS.trackSpacingM;
     for (const s of stations) {
-      const { a, b } = s.geom.transitHubs.railThroatEndsM;
+      const { a, b } = s.geom.transitHubs!.railThroatEndsM;
       expect(a, s.name).toBeGreaterThan(0);
       if (s.st.terminus) expect(b, s.name).toBe(0);
       else expect(b, s.name).toBeGreaterThan(0);
@@ -252,7 +254,7 @@ describe('stations laid out from their trains', () => {
       });
       // Joined: a track's end lies on another track (a turnout) or at a throat end, and every track is
       // reached from the throat ends.
-      const { a, b } = s.geom.transitHubs.railThroatEndsM;
+      const { a, b } = s.geom.transitHubs!.railThroatEndsM;
       const atThroat = (p: P) =>
         (Math.abs(alongToA(s, p) - a) < 0.01 || (b > 0 && Math.abs(alongToA(s, p) + b) < 0.01));
       const reached = new Set<number>();
@@ -358,8 +360,8 @@ describe('stations laid out from their trains', () => {
         }
       }
       const crossings = s.geom.streets
-        .filter((x) => x.railCrossing === 'bridge' || x.railCrossing === 'level')
-        .map((x) => ({ kind: x.railCrossing!, line: decode(x.coords), half: x.widthMeters / 2 }));
+        .filter((x): x is typeof x & { railCrossing: 'bridge' | 'level' } => x.railCrossing === 'bridge' || x.railCrossing === 'level')
+        .map((x) => ({ kind: x.railCrossing, line: decode(x.coords), half: x.widthMeters / 2 }));
       // A level crossing is never over a platform nor at a double-track end of the station.
       for (const c of crossings) {
         const pts = densify(c.line, 1);

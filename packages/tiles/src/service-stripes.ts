@@ -35,8 +35,8 @@ export const SERVICE_STATION_SHOWN_CODE = 2_000_000;
 
 /** Width the bands on one track share, metres: the track's whole width (its 2.7 m of sleepers), so a track a service uses is its colour and one none uses shows its sleepers. Mirrored in renderer default-shaders.ts. */
 export const SERVICE_BAND_M = 2.7;
-/** The narrowest a band is drawn, px. */
-export const SERVICE_BAND_MIN_PX = 3;
+/** The narrowest a single-service band is drawn, px (multi-service bands compact down to 2.2 px so busy corridors stay vivid yet trim inside bridges below z16). */
+export const SERVICE_BAND_MIN_PX = 3.0;
 /** Half the open line's track spacing, metres: its two running tracks' centres either side of its centre line (tiles STATION_TRACK_SPACING_M ÷ 2). */
 export const OPEN_TRACK_CENTRE_M = 1.7;
 
@@ -82,9 +82,11 @@ export function decodeStripeCode(code: number): StripeCode {
   return { kind: 'slot', slot: code };
 }
 
-/** A band's width, px: an n-th of the track's band width on the ground, never under the minimum. */
+/** A band's width, px: an n-th of the track's band width on the ground, never under the compact floor. Mirrored in renderer default-shaders.ts. */
 export function bandWidthPx(pxPerMeter: number, n: number): number {
-  return Math.max((SERVICE_BAND_M / Math.max(n, 1)) * pxPerMeter, SERVICE_BAND_MIN_PX);
+  const count = Math.max(n, 1);
+  const floorPx = Math.min(SERVICE_BAND_MIN_PX, Math.max(2.2, 6.6 / count));
+  return Math.max((SERVICE_BAND_M / count) * pxPerMeter, floorPx);
 }
 
 /**

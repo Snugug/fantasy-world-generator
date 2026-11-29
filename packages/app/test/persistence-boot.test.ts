@@ -49,14 +49,14 @@ describe('bootSession', () => {
   it('slow read shows the new-world choice after slowMs and still mounts on late success', async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(2999);
-    expect(t.last().kind).toBe('waiting');
+    expect(t.last()!.kind).toBe('waiting');
     await vi.advanceTimersByTimeAsync(1);
-    expect(t.last().kind).toBe('slow');
+    expect(t.last()!.kind).toBe('slow');
     expect(t.onReady).not.toHaveBeenCalled();
     t.resolve({ ok: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(t.onReady).toHaveBeenCalledTimes(1);
-    expect(t.last().kind).toBe('done');
+    expect(t.last()!.kind).toBe('done');
   });
 
   it('choosing new world while slow abandons the read and mounts once', async () => {

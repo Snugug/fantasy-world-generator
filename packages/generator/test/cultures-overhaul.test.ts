@@ -675,7 +675,7 @@ describe('Group 1C: Street-Level CityPalimpsest Multi-Style Synthesis', () => {
     });
     // Collapse to a 1-ward village with 60/40 cultural mix
     settlement.population = 1_200;
-    settlement.administrativeTier = 'village';
+    settlement.administrativeTier = 'none';
     settlement.cultureShares = { 1: 0.6, 2: 0.4 };
     settlement.wards = [settlement.wards[0]!];
     settlement.wards[0]!.enclosureRank = 0;

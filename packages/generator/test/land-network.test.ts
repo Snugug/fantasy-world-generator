@@ -1317,7 +1317,7 @@ describe('land-network emitted land routes', () => {
           if (i < 0) break;
           const r = left.splice(i, 1)[0]!;
           at = r.cellPath[0] === at ? r.cellPath.at(-1)! : r.cellPath[0]!;
-          surfaces.push(trafficSurface(r));
+          surfaces.push(trafficSurface(r) ?? null);
         }
         if (left.length === 0 && at === to) {
           chainedPairs++;

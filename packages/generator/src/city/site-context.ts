@@ -954,15 +954,18 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
   const teleportBearings: number[] = [];
   const probeDist = Math.min(baseRadiusM * 0.4, 250);
 
+  let hasRailEndpoint = false;
   for (const route of state.routes) {
     const isFrom = route.fromSettlementId === settlement.id;
     const isTo = route.toSettlementId === settlement.id;
     const passesThrough =
       !isFrom &&
       !isTo &&
-      Array.isArray(route.cellPath) &&
+      route.cellPath != null &&
+      route.cellPath.length > 0 &&
       route.cellPath.includes(settlement.cellId);
     if (!isFrom && !isTo && !passesThrough) continue;
+    if (route.medium === 'rail' && (isFrom || isTo)) hasRailEndpoint = true;
 
     if (route.medium === 'sea' || route.medium === 'river') {
       if (isFrom || isTo) {
@@ -1155,8 +1158,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
 
   let railStationMode: RailStationMode = 'none';
   if (
-    railCorridors.length > 0 ||
-    railBearings.length > 0 ||
+    hasRailEndpoint ||
     settlement.institutions.some((inst) => inst.kind === 'rail-station')
   ) {
     if (railBranchCount >= 3 || railServiceCount >= 2) {

@@ -225,8 +225,10 @@ function makeSyntheticWorld(opts: {
     return {
       id: r.id,
       medium: r.medium,
-      surface: r.surface,
-      surfaceBeforeRail: r.surfaceBeforeRail,
+      surface: r.surface ?? null,
+      ...(r.surfaceBeforeRail === 'trail' || r.surfaceBeforeRail === 'unpaved-road'
+        ? { surfaceBeforeRail: r.surfaceBeforeRail }
+        : {}),
       fromSettlementId: r.from,
       toSettlementId: r.to,
       cellPath: new Uint32Array([a.cellId, b.cellId]),
@@ -575,6 +577,7 @@ describe('Religions generator — 8 distinct paradigm mechanics', () => {
     state.routes.push({
       id: 3,
       medium: 'rail',
+      surface: null,
       fromSettlementId: 1,
       toSettlementId: 3,
       cellPath: new Uint32Array([0, 2]),

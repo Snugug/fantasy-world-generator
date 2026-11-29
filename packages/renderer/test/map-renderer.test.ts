@@ -593,3 +593,68 @@ describe('WebGL context', () => {
     expect(gl.listeners.get('webglcontextrestored')).toEqual([]);
   });
 });
+
+describe('visible symbol hit-testing', () => {
+  const symQuad = (ax: number, ay: number, x0: number, y0: number, x1: number, y1: number, cat: number) => ({
+    vertices: new Float32Array([
+      ax, ay, x0, y0, 0, 0, 20, 2, 100, cat,
+      ax, ay, x1, y0, 1, 0, 20, 2, 100, cat,
+      ax, ay, x1, y1, 1, 1, 20, 2, 100, cat,
+      ax, ay, x0, y1, 0, 1, 20, 2, 100, cat,
+    ]),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+  });
+
+  it('hits only labels actually drawn on screen and ignores unlabeled bare city dots', () => {
+    const { renderer } = setup();
+    renderer.camera.centerAt(0, 0, 5.1);
+    const coord = renderer.camera.visibleTiles(20)[0]!;
+    // Upload one drawn realm label (cat 5) centered at (2048, 2048), one unlabeled bare village dot
+    // (cat 11, NO text quad -> culled label) at (2048, 2048), and one labeled capital (cat 14 icon +
+    // cat 4 text) at (2600, 2048).
+    const realmQuad = symQuad(2048, 2048, -80, -14, 80, 14, 5);
+    const unlabeledDot = symQuad(2048, 2048, -60, -4, -52, 4, 11);
+    const capitalIcon = symQuad(2600, 2048, -7, -7, 7, 7, 14);
+    const capitalText = symQuad(2600, 2048, -32, -28, 32, -10, 4);
+    const cityVerts = new Float32Array(
+      unlabeledDot.vertices.length + capitalIcon.vertices.length + capitalText.vertices.length,
+    );
+    cityVerts.set(unlabeledDot.vertices, 0);
+    cityVerts.set(capitalIcon.vertices, unlabeledDot.vertices.length);
+    cityVerts.set(capitalText.vertices, unlabeledDot.vertices.length + capitalIcon.vertices.length);
+    renderer.uploadTile({
+      coord,
+      terrainField: new Float32Array(4),
+      polygons: {},
+      lines: {},
+      symbols: {
+        'country-labels': realmQuad,
+        'city-labels': {
+          vertices: cityVerts,
+          indices: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11]),
+        },
+      },
+    });
+    const m = renderer.camera.computeTileMatrix(coord, 4096);
+    const project = (ax: number, ay: number) => {
+      const w = m[3]! * ax + m[7]! * ay + m[15]!;
+      return [
+        (((m[0]! * ax + m[4]! * ay + m[12]!) / w) * 0.5 + 0.5) * renderer.camera.widthPx,
+        (0.5 - ((m[1]! * ax + m[5]! * ay + m[13]!) / w) * 0.5) * renderer.camera.heightPx,
+      ] as const;
+    };
+    const [cx, cy] = project(2048, 2048);
+    const [capX, capY] = project(2600, 2048);
+
+    // Clicking the left letters of the realm title hits the realm
+    expect(renderer.queryVisibleSymbolAt(cx - 56, cy)?.kind).toBe('realm');
+    // A labeled capital is clickable on both its name and its marker
+    expect(renderer.queryVisibleSymbolAt(capX, capY - 20)?.kind).toBe('city');
+    expect(renderer.queryVisibleSymbolAt(capX, capY)?.kind).toBe('city');
+
+    // Hiding country-labels leaves NO hit over the bare unlabeled village dot (culled label cannot be clicked)
+    renderer.setLayerVisibility('country-labels', false);
+    expect(renderer.queryVisibleSymbolAt(cx, cy)).toBeNull();
+    expect(renderer.queryVisibleSymbolAt(cx - 56, cy)).toBeNull();
+  });
+});

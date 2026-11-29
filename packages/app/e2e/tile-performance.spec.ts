@@ -126,8 +126,22 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
     await toggleAtlasBtn.click();
   }
 
-  // Center the capital so z16 lands directly on street-level city architecture
+  // Pan the capital to viewport center so z16 lands directly on street-level city architecture
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+    const capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+    const dx = 720 - capX;
+    const dy = 450 - capY;
+    if (Math.hypot(dx, dy) < 8) break;
+    const startX = Math.max(400, Math.min(1040, capX));
+    const startY = Math.max(120, Math.min(780, capY));
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + dx, startY + dy, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+  }
   const capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
   const capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
   await mapCanvas.click({ position: { x: capX, y: capY } });

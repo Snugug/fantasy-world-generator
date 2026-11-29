@@ -167,7 +167,7 @@ describe('deferred save store', () => {
       list: async () => [
         { id: 'x', uuid: null, name: 'X', savedAt: '2026-11-27T00:00:00.000Z', differentGenerator: false },
       ],
-      onChange: (fn) => {
+      onChange: (fn: () => void) => {
         listeners.add(fn);
         return () => listeners.delete(fn);
       },

@@ -64,15 +64,11 @@
     return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
   });
 
-  /** The ward inspected, if the thing inspected is a ward: its town and its id. */
+  /** The ward inspected, if the thing inspected is a ward (via its label, button, or keyboard). */
   const wardInspected = $derived.by((): { settlementId: number; wardId: string } | null => {
     const place = store.inspected;
-    if (!place) return null;
-    if (place.feature) {
-      return place.feature.kind === 'ward' ? { settlementId: place.feature.settlementId, wardId: place.feature.wardId } : null;
-    }
-    const { settlement, ward, landmark, building } = place.hit;
-    return settlement && ward && !landmark && !building ? { settlementId: settlement.id, wardId: ward.id } : null;
+    if (!place?.feature || place.feature.kind !== 'ward') return null;
+    return { settlementId: place.feature.settlementId, wardId: place.feature.wardId };
   });
 
   // The ward's boundary comes with the town's street-level details: asked for when first wanted.

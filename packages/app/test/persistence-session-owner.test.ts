@@ -41,8 +41,8 @@ function tab(id: string, channel: BroadcastChannelLike, visibility = 'visible') 
     owner,
     registry,
     doc,
-    focus: () => winL.focus(),
-    visible: () => docL.visibilitychange(),
+    focus: () => winL.focus?.(),
+    visible: () => docL.visibilitychange?.(),
     get writable() {
       return writable;
     },

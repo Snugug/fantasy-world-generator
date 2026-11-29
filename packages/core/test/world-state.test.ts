@@ -587,17 +587,17 @@ describe('world tone, culture palette, architectural palimpsest & cell arrays', 
     expect(resolveLandmarkPalimpsestStyle(conquest, 'temple')).toBe('islamic-persianate');
     expect(resolveLandmarkPalimpsestStyle(conquest, 'barracks')).toBe('islamic-persianate');
     expect(resolveLandmarkPalimpsestStyle(conquest, 'university')).toBe('islamic-persianate');
-    expect(resolveLandmarkPalimpsestStyle(conquest, 'bathhouse', { cultureTag: 'old-town' })).toBe('greco-roman');
-    expect(resolveLandmarkPalimpsestStyle(conquest, 'market', { cultureTag: 'old-town' })).toBe('greco-roman');
-    expect(resolveLandmarkPalimpsestStyle(conquest, 'market', { cultureTag: 'citadel-enclave' })).toBe('islamic-persianate');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'bathhouse', { cultureTag: 'old-town', enclosureRank: 0 })).toBe('greco-roman');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'market', { cultureTag: 'old-town', enclosureRank: 0 })).toBe('greco-roman');
+    expect(resolveLandmarkPalimpsestStyle(conquest, 'market', { cultureTag: 'citadel-enclave', enclosureRank: 0 })).toBe('islamic-persianate');
 
     const dual: SettlementArchitecture = {
       primaryStyle: 'medieval-european',
       substrateStyle: 'east-asian',
       layeringMode: 'dual-city',
     };
-    expect(resolveLandmarkPalimpsestStyle(dual, 'citadel', { cultureTag: 'citadel-enclave' })).toBe('medieval-european');
-    expect(resolveLandmarkPalimpsestStyle(dual, 'market', { cultureTag: undefined })).toBe('east-asian');
+    expect(resolveLandmarkPalimpsestStyle(dual, 'citadel', { cultureTag: 'citadel-enclave', enclosureRank: 0 })).toBe('medieval-european');
+    expect(resolveLandmarkPalimpsestStyle(dual, 'market', { cultureTag: undefined, enclosureRank: 0 })).toBe('east-asian');
 
     const ruin: SettlementArchitecture = {
       primaryStyle: 'sylvan-canopy',

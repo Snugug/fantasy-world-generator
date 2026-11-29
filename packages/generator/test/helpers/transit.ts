@@ -17,7 +17,7 @@ export function routeSpeedKmh(r: Route): number | null {
 }
 
 /** Hours along a route at its default speed. */
-export const routeHours = (r: Route): number => r.lengthMeters / 1000 / routeSpeedKmh(r)!;
+export const routeHours = (r: Route): number => (r.lengthMeters ?? 0) / 1000 / routeSpeedKmh(r)!;
 
 /**
  * Fastest journeys from `from` over `routes`: hours to each settlement reached, and the route each

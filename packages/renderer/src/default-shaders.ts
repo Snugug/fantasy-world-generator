@@ -419,7 +419,7 @@ void main() {
  * lines are (city-shaders.ts lineKind 7) and the tracks meet at the throat ends.
  */
 export const SERVICE_BAND_M = 2.7;
-export const SERVICE_BAND_MIN_PX = 3;
+export const SERVICE_BAND_MIN_PX = 3.0;
 export const OPEN_TRACK_CENTRE_M = 1.7;
 export const OPEN_TRACK_HALF_M = 1.35;
 
@@ -480,7 +480,8 @@ void main() {
     svcN = floor((r2 + 0.5) / 100.0);
     svcSlot = (r2 - 100.0 * svcN - 50.0) * 0.5;
   }
-  float svcBandW = max(SERVICE_BAND_M / max(svcN, 1.0) * u_pxPerMeter, SERVICE_BAND_MIN_PX);
+  float svcFloorPx = min(SERVICE_BAND_MIN_PX, max(2.2, 6.6 / max(svcN, 1.0)));
+  float svcBandW = max(SERVICE_BAND_M / max(svcN, 1.0) * u_pxPerMeter, svcFloorPx);
 
   if (u_taperByScalarA > 0.5) {
     // Hydrological river tapering at macro zooms, transitioning smoothly to true 1:1 physical meter
@@ -507,29 +508,42 @@ void main() {
       desiredWidthPx = max(u_lineWidthPx, 3.0) * frontierScale * pow(1.18, clamp(u_zoom - 4.5, -0.8, 5.0));
     }
   } else if (isService) {
-    desiredWidthPx = max(u_lineWidthPx, 3.0) * pow(1.22, clamp(u_zoom - 4.5, -1.0, 5.5));
+    // Continuous width across all zooms: slightly bolder at macro overview (<= z6.5) for distance
+    // legibility, smoothly settling into svcFloorPx well before z11, then growing 1:1 with physical track width.
+    float macroScale = mix(1.25, 1.0, smoothstep(5.5, 8.5, u_zoom));
+    float physBandW = SERVICE_BAND_M / max(svcN, 1.0) * u_pxPerMeter;
+    desiredWidthPx = svcOnStation ? svcBandW : max(physBandW, svcFloorPx * macroScale);
     // From the zoom a station's own tracks are shown (stationTracksShown, tiles
-    // stationTracksApartZoom), every service is drawn on the track its trains run on, one band of the
-    // services sharing it, instead of a lane over the line: on the open line on each running track
-    // (copy 2 only shows from then), through a station along the tracks it uses (shown with them),
-    // the open line's copies between the throat ends fading out as they fade in.
+    // stationTracksApartZoom), station services replace open-line through pieces seamlessly at the
+    // exact same width and slot order. Copy 2 (opposite running track) emerges only as the two
+    // physical running tracks actually separate on screen (~z15..z16) so it never mirror-flips
+    // or overwrites Copy 1 at mid-zooms.
     float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
-    desiredWidthPx = svcOnStation ? svcBandW : mix(desiredWidthPx, svcBandW, stripe);
+    float trackSplit = u_pxPerMeter > 0.0 ? smoothstep(0.55, 1.15, u_pxPerMeter) : 0.0;
     if (svcOnStation) visibility = svcShown ? 1.0 : stripe;
     if (svcThrough > 0.5) visibility *= 1.0 - stripe;
-    if (svcCopy > 1.5) visibility *= stripe;
+    if (svcCopy > 1.5) visibility *= stripe * trackSplit;
   } else if (isRail) {
-    desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.18, clamp(u_zoom - 4.5, -1.0, 3.5));
-    if (u_pxPerMeter > 0.0) {
-      float physDoublePx = max(2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M) * u_pxPerMeter, 2.4);
-      desiredWidthPx = mix(desiredWidthPx, physDoublePx, smoothstep(9.0, 11.2, u_zoom));
-      float twoTracks = stationTracksShown(u_pxPerMeter);
-      desiredWidthPx = mix(desiredWidthPx, physDoublePx, twoTracks);
+    bool isPassingLoop = a_meta.w < -1.5;
+    if (isPassingLoop) {
+      // Open-line passing loop or intermediate refuge siding: single 2.7 m track shown from track-detail zoom.
+      float physSinglePx = u_pxPerMeter > 0.0 ? max(2.0 * OPEN_TRACK_HALF_M * u_pxPerMeter, 1.4) : 1.4;
+      desiredWidthPx = physSinglePx;
+      visibility = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
+    } else {
+      // Bold at macro overview (<= z6.5) for distance legibility, smoothly converging into true 1:1 street scale.
+      float railLowBoost = mix(1.25, 1.0, smoothstep(5.5, 8.2, u_zoom));
+      desiredWidthPx = max(u_lineWidthPx * 0.92, 3.3) * railLowBoost;
+      if (u_pxPerMeter > 0.0) {
+        float railFloorPx = mix(3.75, 4.0, smoothstep(8.0, 14.5, u_zoom));
+        float physDoublePx = max(2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M) * u_pxPerMeter, railFloorPx);
+        desiredWidthPx = mix(desiredWidthPx, physDoublePx, smoothstep(7.5, 9.5, u_zoom));
+      }
+      // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
+      if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
+      // The running line between a station's throat ends gives way cleanly to the station's own tracks
+      if (a_meta.w < -0.5) visibility = 1.0 - stationTracksShown(u_pxPerMeter);
     }
-    // Tunnel pieces get a wider quad so the portal ticks stand out past the track on both sides
-    if (a_meta.w > 0.5) desiredWidthPx *= 1.8;
-    // The running line between a station's throat ends gives way cleanly to the station's own tracks
-    if (a_meta.w < -0.5) visibility = 1.0 - stationTracksShown(u_pxPerMeter);
   } else if (isAirship) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));
   } else if (isTeleport) {
@@ -540,8 +554,11 @@ void main() {
     }
   } else if (u_routeMode > 0.5) {
     // Route category widths: 4 = sea lane, 3 = paved highway, 2 = unpaved road, 1 = trail
-    float catWidth = cat > 3.5 ? 0.95 : (cat > 2.5 ? 2.65 : (cat > 1.5 ? 1.12 : 0.70));
-    float routeZoom = pow(1.30, clamp(u_zoom - 4.8, -1.1, 6.5));
+    // Land roads get a gentle low-zoom readability boost at <= z6.5 before seamlessly joining city street curves.
+    float catWidth = cat > 3.5 ? 0.95 : (cat > 2.5 ? 2.45 : (cat > 1.5 ? 1.12 : 0.70));
+    float routeZoom = cat > 3.5
+      ? pow(1.14, clamp(u_zoom - 4.8, -1.1, 4.5))
+      : mix(1.28, 1.0, smoothstep(5.5, 7.8, u_zoom));
     desiredWidthPx = catWidth * max(u_lineWidthPx, 0.5) * routeZoom;
     if (cat < 1.5) {
       visibility = smoothstep(4.1, 5.5, u_zoom);
@@ -549,10 +566,14 @@ void main() {
       visibility = smoothstep(2.6, 3.6, u_zoom);
     }
     if (cat < 3.5 && u_pxPerMeter > 0.0) {
-      // Regional roads stay visible through street zooms at true physical avenue/road width
+      // Regional roads share the exact city street width curve from z7.2 upward so gate handoffs are seamless
+      // and never shrink or cap out below city arterial scale.
       float roadMeters = cat > 2.5 ? 12.0 : (cat > 1.5 ? 7.5 : 4.0);
-      float physRoadPx = clamp(roadMeters * u_pxPerMeter, 1.5, 96.0);
-      desiredWidthPx = mix(desiredWidthPx, physRoadPx, smoothstep(10.0, 13.0, u_zoom));
+      float cityFloorPx = cat > 2.5
+        ? mix(2.75, 4.4, smoothstep(7.2, 13.5, u_zoom))
+        : (cat > 1.5 ? mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom)) : mix(0.75, 1.8, smoothstep(7.2, 15.0, u_zoom)));
+      float cityRoadPx = max(roadMeters * u_pxPerMeter, cityFloorPx);
+      desiredWidthPx = mix(desiredWidthPx, cityRoadPx, smoothstep(7.0, 8.2, u_zoom));
     }
   }
 
@@ -570,25 +591,34 @@ void main() {
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
   if (isRail && a_meta.w < 0.5 && u_pxPerMeter > 0.0) v_tunnel.y = stationTracksShown(u_pxPerMeter);
   if (isService) {
-    // Services sharing a stretch are drawn side by side: as lanes, the centre line moves along the
-    // normal (to the right of the drawn direction) by its slot.
+    // Services sharing a stretch are drawn side by side without any sudden snap at z11:
+    // - Below z10.5, overview lane spacing & order smoothly converge to exact band order (svcK)
+    //   and shoulder-to-shoulder spacing (1.0) so crossing stationTracksShown has zero jump.
+    // - Copy 1 glides smoothly from the corridor centre onto the left running track (-1.7 m) as
+    //   trackSplit rises (~z15..z16), while Copy 2 emerges cleanly onto the right running track (+1.7 m).
     vec2 normal = a_extrude * a_uv.y;
-    float stripe = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
-    // On the track: band k of n from the left of travel. A station path runs in its trains'
-    // direction along its track; on the open line copy 1's trains run the piece's way on the track to
-    // its left (left-hand running), copy 2's the other way on the track to its right.
-    float leftPx = 0.0;
-    float bandFromLeft = ((svcN - 1.0) * 0.5 - svcK) * svcBandW;
+    float trackSplit = u_pxPerMeter > 0.0 ? smoothstep(0.55, 1.15, u_pxPerMeter) : 0.0;
+    float orderBlend = smoothstep(7.8, 10.2, u_zoom);
+    float laneSpacing = mix(1.08, 1.0, smoothstep(7.5, 9.8, u_zoom));
+    float bandFromLeft = ((svcN - 1.0) * 0.5 - svcK) * geomWidthPx;
+    float offsetPx = 0.0;
     if (svcOnStation) {
-      leftPx = bandFromLeft;
-      stripe = 1.0;
+      offsetPx = -bandFromLeft;
     } else if (svcOpen) {
       float side = svcCopy > 1.5 ? -1.0 : 1.0;
-      leftPx = side * (OPEN_TRACK_CENTRE_M * u_pxPerMeter + bandFromLeft);
+      float overviewOffsetPx = svcSlot * geomWidthPx * laneSpacing;
+      float singleCorridorOffsetPx = -bandFromLeft;
+      float splitTrackOffsetPx = -side * (OPEN_TRACK_CENTRE_M * u_pxPerMeter * trackSplit + bandFromLeft);
+      offsetPx = svcCopy > 1.5
+        ? splitTrackOffsetPx
+        : mix(mix(overviewOffsetPx, singleCorridorOffsetPx, orderBlend), splitTrackOffsetPx, trackSplit);
+    } else {
+      offsetPx = svcSlot * geomWidthPx * laneSpacing;
     }
-    float laneOffsetPx = svcSlot * geomWidthPx * 1.15;
-    offsetPos += normal * (mix(laneOffsetPx, -leftPx, stripe) * tilePerPx);
-    v_tunnel = vec2(stripe, 0.0);
+    offsetPos += normal * (offsetPx * tilePerPx);
+    // Smoothly morph casing style from overview lanes to track-band styling with zero pop at z11.
+    float styleBlend = smoothstep(9.0, 12.5, u_zoom);
+    v_tunnel = vec2(styleBlend, 0.0);
   }
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
 }
@@ -688,7 +718,8 @@ void main() {
     // casings drop away: a passenger band is its colour, a goods band its colour in wagon-long dashes
     // with dark couplings, an express band two colour lines either side of a light rule.
     float asStripe = v_tunnel.x;
-    float stripeAA = 1.0 - smoothstep(0.75, 1.0, absY);
+    float bandHalfPx = max(v_lineMetrics.y, 0.5);
+    float stripeAA = 1.0 - smoothstep(0.84, 1.0, absY);
     if (cat > 9.5) {
       // Expresses (category 10): a double line, two bands of the service's colour either side of a
       // light rule, wider in the lane than an all-stations line's, in the same light casing, so a
@@ -697,7 +728,9 @@ void main() {
       float rule = 1.0 - smoothstep(0.2 - aaY, 0.2 + aaY, absY);
       vec3 bands = mix(palette[k], vec3(0.98, 0.98, 0.96), rule);
       stroke.rgb = mix(vec3(0.98, 0.98, 0.96), bands, wide);
-      float stripeRule = 1.0 - smoothstep(0.22, 0.38, absY);
+      float ruleInner = mix(0.14, 0.22, smoothstep(1.1, 2.2, bandHalfPx));
+      float ruleOuter = mix(0.26, 0.38, smoothstep(1.1, 2.2, bandHalfPx));
+      float stripeRule = 1.0 - smoothstep(ruleInner, ruleOuter, absY);
       stroke.rgb = mix(stroke.rgb, mix(palette[k], vec3(0.98, 0.98, 0.96), stripeRule), asStripe);
     } else if (cat > 8.5) {
       // Goods services (category 9): the service's colour as a chain of wagons, light couplings
@@ -714,11 +747,13 @@ void main() {
       stroke.rgb = mix(vec3(0.98, 0.98, 0.96), palette[k], core);
       stroke.rgb = mix(stroke.rgb, palette[k], asStripe);
     }
-    // On its track a band has a thin light edge (about half a pixel), so the one dark colour still
-    // reads on the dark sleepers and the bands sharing a track stay apart.
-    float bandHalfPx = max(v_lineMetrics.y, 0.5);
-    float bandEdge = smoothstep(1.0 - 0.9 / bandHalfPx, 1.0 - 0.35 / bandHalfPx, absY);
-    stroke.rgb = mix(stroke.rgb, vec3(0.98, 0.98, 0.96), bandEdge * asStripe);
+    // On its track a band has a thin light edge capped to a small fraction of the band width so
+    // narrow mid-zoom stripes (z11..z16) stay saturated while dark services (#7) still separate cleanly.
+    float edgeWidthY = min(0.24, 0.55 / bandHalfPx);
+    float edgeFeatherY = min(0.14, 0.30 / bandHalfPx);
+    float bandEdge = smoothstep(1.0 - edgeWidthY - edgeFeatherY, 1.0 - edgeWidthY * 0.25, absY);
+    float edgeOpacity = k == 7 ? 0.90 : mix(0.45, 0.85, smoothstep(1.1, 2.4, bandHalfPx));
+    stroke.rgb = mix(stroke.rgb, vec3(0.98, 0.98, 0.96), bandEdge * asStripe * edgeOpacity);
     stroke.a = 0.95;
     aa = mix(1.0 - smoothstep(0.86, 1.0, absY), stripeAA, asStripe);
   } else if (isRail && v_tunnel.x > 0.5) {
@@ -773,24 +808,50 @@ void main() {
     // From city approach zoom (v_tunnel.y = 1.0) the line is its two running tracks at true physical
     // spacing, resolving seamlessly from a tight double-track line to individual rails & sleepers as you zoom in.
     float twoTracks = v_tunnel.y;
-    if (twoTracks > 0.5) {
-      float halfM = OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M;
-      float t = abs(absY * halfM - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
-      float trHalfPx = v_lineMetrics.y * (OPEN_TRACK_HALF_M / halfM);
+    // Single-track passing loops & intermediate refuges (v_tunnel.x < -1.5) render as one physical track
+    // with twin rails & sleepers matching station tracks (city-shaders.ts lineKind 7).
+    if (v_tunnel.x < -1.5) {
+      float t = absY;
+      float trHalfPx = v_lineMetrics.y;
       float detail = smoothstep(1.1, 1.8, trHalfPx);
       float aaR = clamp(0.6 / max(trHalfPx, 0.5), 0.02, 0.4);
       float railHalf = max(0.13, 0.6 / max(trHalfPx, 0.5));
       float twin = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(t - 0.53));
       float coreT = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, t);
-      float rails2 = mix(coreT, twin, detail);
+      float rails1 = mix(coreT, twin, detail);
       float tiePeriod = clamp(2.8 * trHalfPx, 4.5, 10.5);
       float tieHalf = min(1.1, tiePeriod * 0.2);
       float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
-      float tie2 = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
-      float dark2 = clamp(max(rails2, tie2), 0.0, 1.0);
-      float bed2 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
-      stroke.rgb = mix(railLight, railDark, dark2);
-      aa = bed2;
+      float tie1 = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
+      float dark1 = clamp(max(rails1, tie1), 0.0, 1.0);
+      float bed1 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
+      stroke.rgb = mix(railLight, railDark, dark1);
+      aa = bed1;
+    } else {
+      // Smoothly morph from the overview ladder symbol into two individual physical running tracks
+      // only as the physical half-width (v_lineMetrics.y) widens past 2.15 px (~z15.2..z16.0),
+      // eliminating the abrupt visual snap at z11 while preserving true 1:1 twin tracks at street zoom.
+      float splitBlend = smoothstep(2.15, 3.6, v_lineMetrics.y) * step(0.5, twoTracks);
+      if (splitBlend > 0.001) {
+        float halfM = OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M;
+        float t = abs(absY * halfM - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
+        float trHalfPx = v_lineMetrics.y * (OPEN_TRACK_HALF_M / halfM);
+        float detail = smoothstep(1.1, 1.8, trHalfPx);
+        float aaR = clamp(0.6 / max(trHalfPx, 0.5), 0.02, 0.4);
+        float railHalf = max(0.13, 0.6 / max(trHalfPx, 0.5));
+        float twin = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(t - 0.53));
+        float coreT = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, t);
+        float rails2 = mix(coreT, twin, detail);
+        float tiePeriod = clamp(2.8 * trHalfPx, 4.5, 10.5);
+        float tieHalf = min(1.1, tiePeriod * 0.2);
+        float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
+        float tie2 = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
+        float dark2 = clamp(max(rails2, tie2), 0.0, 1.0);
+        float bed2 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
+        vec3 col2 = mix(railLight, railDark, dark2);
+        stroke.rgb = mix(stroke.rgb, col2, splitBlend);
+        aa = mix(aa, bed2, splitBlend);
+      }
     }
     if (aa < 0.02) discard;
   } else if (isAirship) {

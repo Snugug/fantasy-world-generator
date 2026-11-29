@@ -13,7 +13,7 @@ const sampleCultures: Culture[] = [
   {
     id: 1,
     name: 'Tirilmi',
-    cultureType: 'Generic',
+    cultureType: 'generic',
     primaryLanguageId: 1,
     namebaseId: 'roman',
     colorHex: '#3b7ea1',
@@ -26,7 +26,7 @@ const sampleCultures: Culture[] = [
   {
     id: 2,
     name: 'Vaelori',
-    cultureType: 'River',
+    cultureType: 'river',
     primaryLanguageId: 2,
     namebaseId: 'east-asian',
     colorHex: '#c96846',
@@ -39,7 +39,7 @@ const sampleCultures: Culture[] = [
   {
     id: 3,
     name: 'Aureli',
-    cultureType: 'Highland',
+    cultureType: 'highland',
     primaryLanguageId: 3,
     namebaseId: 'roman',
     colorHex: '#778899',
@@ -137,7 +137,7 @@ describe('Cultures & Architecture Studio UI helpers', () => {
   });
 
   it('emits only living cultures in mapLegend', () => {
-    const tech: TransportTechParams = { rail: false, airship: false, teleportation: false };
+    const tech: TransportTechParams = { rail: false, airship: false, teleportation: false, railTunnels: false, railMaturity: 0 };
     const sections = mapLegend(CLEAN_ATLAS_STYLE, tech, [], [], sampleCultures);
     const cultSec = sections.find((s) => s.id === 'cultures');
     expect(cultSec).toBeDefined();

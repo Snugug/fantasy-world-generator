@@ -44,7 +44,7 @@ function tracksZoom(w: WorldState): number {
 }
 
 /** A tile's bare running track (without the pieces drawn through a station to be faded out). */
-function bareTrack(features: ReadonlyArray<{ geometry: unknown; tags?: Record<string, unknown> }>): TilePt[][] {
+function bareTrack(features: ReadonlyArray<{ geometry: unknown; tags?: Record<string, unknown> | null | undefined }>): TilePt[][] {
   return runsOf(features.filter((f) => Number(f.tags?.scalarB ?? 0) !== STATION_THROUGH_SCALAR_B));
 }
 
@@ -81,7 +81,7 @@ function headingAt(run: TilePt[], atStart: boolean): TilePt | null {
 /** The tile at `z` holding a station's rail hub (a hub can lie some tiles from its town's centre at street zoom). */
 function hubTile(w: WorldState, town: Settlement, z: number, resolve: Resolver): { x: number; y: number } {
   const centre = lonLatToTileXY(town.lon, town.lat, z);
-  const hub = stationInTile(w, town, { z, ...centre }, resolve).hub;
+  const hub = stationInTile(w, town, centre, resolve).hub;
   return hub ? { x: centre.x + Math.floor(hub[0] / 4096), y: centre.y + Math.floor(hub[1] / 4096) } : centre;
 }
 

@@ -51,7 +51,7 @@ function shownZoom(w: WorldState, town: Settlement): number {
 /** Tiles round a station's rail hub at z (a hub can lie some tiles from its town's centre). */
 function tilesRound(w: WorldState, town: Settlement, z: number, resolve: Resolver): Array<{ z: number; x: number; y: number }> {
   const centre = lonLatToTileXY(town.lon, town.lat, z);
-  const hub = stationInTile(w, town, { z, ...centre }, resolve).hub;
+  const hub = stationInTile(w, town, centre, resolve).hub;
   const c = hub ? { x: centre.x + Math.floor(hub[0] / 4096), y: centre.y + Math.floor(hub[1] / 4096) } : centre;
   const out: Array<{ z: number; x: number; y: number }> = [];
   for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push({ z, x: c.x + dx, y: c.y + dy });

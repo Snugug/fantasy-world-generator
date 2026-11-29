@@ -52,7 +52,7 @@ describe('SliceRegistry', () => {
     expect(spy).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(250);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][1].value).toEqual({ n: 5 });
+    expect(spy.mock.calls[0]![1].value).toEqual({ n: 5 });
   });
 
   it('a record stored by an older version is converted by the slice migration', async () => {
@@ -306,8 +306,8 @@ describe('SliceRegistry', () => {
     reg.define({ ...def, key: 'late-a' });
     reg.define({ ...def, key: 'late-b' });
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('[persistence]');
-    expect(warn.mock.calls[0].join(' ')).toContain('late-a');
+    expect(String(warn.mock.calls[0]![0])).toContain('[persistence]');
+    expect(warn.mock.calls[0]!.join(' ')).toContain('late-a');
   });
 
   it('flushAll issues the backend write synchronously when a debounced value is pending', () => {
@@ -319,7 +319,7 @@ describe('SliceRegistry', () => {
     slice.set({ n: 3 });
     void reg.flushAll();
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][1].value).toEqual({ n: 3 });
+    expect(spy.mock.calls[0]![1].value).toEqual({ n: 3 });
   });
 });
 

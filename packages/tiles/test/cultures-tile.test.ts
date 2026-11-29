@@ -28,7 +28,7 @@ describe('lazy Cultures overlay, spatial hit-testing, and palimpsest city tile p
       expect(typeof p.category).toBe('number');
       expect(typeof p.scalarA).toBe('number');
       expect(typeof p.scalarB).toBe('number');
-      expect(p.category + p.scalarA + p.scalarB).toBeGreaterThan(0);
+      expect((p.category ?? 0) + (p.scalarA ?? 0) + (p.scalarB ?? 0)).toBeGreaterThan(0);
     }
 
     const pipeline = new TilePipeline(world, undefined, undefined, { precomputedSources: cold });

@@ -34,7 +34,7 @@ describe('loading-progress', () => {
   it('the bar never goes down across a whole run, and ends at 100%', () => {
     const seen = run(startProgress(1, 'generate', DEFAULT_STAGE_WEIGHTS_MS, 0));
     for (let i = 1; i < seen.length; i++) {
-      expect(seen[i].percent).toBeGreaterThanOrEqual(seen[i - 1].percent);
+      expect(seen[i]!.percent).toBeGreaterThanOrEqual(seen[i - 1]!.percent);
     }
     expect(seen.at(-1)!.percent).toBeCloseTo(100);
   });
@@ -52,8 +52,8 @@ describe('loading-progress', () => {
     const seen = run(startProgress(1, 'generate', DEFAULT_STAGE_WEIGHTS_MS, 0, true));
     const etas = seen.slice(1, -1).map((p) => p.etaMs as number);
     for (const e of etas) expect(e).toBeGreaterThan(0);
-    for (let i = 1; i < etas.length; i++) expect(etas[i]).toBeLessThanOrEqual(etas[i - 1]);
-    expect(etas.at(-1)!).toBeLessThan(etas[0]);
+    for (let i = 1; i < etas.length; i++) expect(etas[i]!).toBeLessThanOrEqual(etas[i - 1]!);
+    expect(etas.at(-1)!).toBeLessThan(etas[0]!);
   });
 
   it('a stage is weighted by the median of its earlier times; a stage never timed keeps its default', () => {
@@ -69,7 +69,7 @@ describe('loading-progress', () => {
   it('only the last five times of a stage are kept', () => {
     let t = { samples: {} } as ReturnType<typeof recordTimings>;
     for (let i = 1; i <= 7; i++) t = recordTimings(t, '32k', { mesh: i });
-    expect(t.samples['32k'].mesh).toEqual([3, 4, 5, 6, 7]);
+    expect(t.samples['32k']!.mesh).toEqual([3, 4, 5, 6, 7]);
   });
 
   it('a failure shows its message and leaves the bar where it was', () => {
