@@ -100,22 +100,6 @@ export function measureThroughRunning(w: WorldState, limitDeg: number): ThroughR
 }
 
 /**
- * Steps of rail too steep for the open air outside a tunnel. Since free alignment (spec
- * 2026-11-20) a step is measured on the ground the map draws, along the line as drawn, not between
- * cell centres ("cell centre elevations are not used for rail grade or climb anywhere"): over any
- * 2–30 km of the drawn line outside tunnels and shared track, rise or fall less 30 m of earthworks
- * at each end.
- */
-export function stepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: number): string[] {
-  return drawnGradesOnGround(w, ruling, 30);
-}
-
-/** The same rule as `stepsOverRulingGradientOutsideTunnels`, read on the line as drawn (the drawn track is the railway). */
-export function drawnStepsOverRulingGradientOutsideTunnels(w: WorldState, ruling: number): string[] {
-  return drawnGradesOnGround(w, ruling, 30);
-}
-
-/**
  * The line as drawn on the ground the map shows (owner, 2026-11-20: grades must be what is really
  * there): over any stretch of 2 to 30 km of a route's drawn line outside its tunnels and shared
  * track, the rise or fall, less `earthworksM` of cutting or embankment at each end, over the
@@ -223,7 +207,7 @@ const nameOf = (w: WorldState, id: number): string => w.settlements.find((s) => 
 export function windingStretches(w: WorldState, limit: number): string[] {
   const out: string[] = [];
   for (const r of railOf(w)) {
-    const ratio = r.lengthMeters / 1000 / Math.max(1e-6, stationKm(w, r.fromSettlementId, r.toSettlementId));
+    const ratio = (r.lengthMeters ?? 0) / 1000 / Math.max(1e-6, stationKm(w, r.fromSettlementId, r.toSettlementId));
     if (ratio > limit) out.push(`${nameOf(w, r.fromSettlementId)} – ${nameOf(w, r.toSettlementId)}: ${ratio.toFixed(2)} × straight`);
   }
   return out.sort();
@@ -301,8 +285,8 @@ export function roundaboutNeighbours(w: WorldState, maxStraightKm: number, limit
     l.push([b, km]);
   };
   for (const r of railOf(w)) {
-    link(r.fromSettlementId, r.toSettlementId, r.lengthMeters / 1000);
-    link(r.toSettlementId, r.fromSettlementId, r.lengthMeters / 1000);
+    link(r.fromSettlementId, r.toSettlementId, (r.lengthMeters ?? 0) / 1000);
+    link(r.toSettlementId, r.fromSettlementId, (r.lengthMeters ?? 0) / 1000);
   }
   const ids = [...links.keys()].sort((a, b) => a - b);
   const out: string[] = [];
@@ -345,8 +329,8 @@ function planeAround(w: WorldState, lon0: number, lat0: number): (lon: number, l
 function railKmFrom(rail: readonly Route[], from: number): Map<number, number> {
   const links = new Map<number, Array<[number, number]>>();
   for (const r of rail) {
-    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, r.lengthMeters / 1000]);
-    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, r.lengthMeters / 1000]);
+    (links.get(r.fromSettlementId) ?? links.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, (r.lengthMeters ?? 0) / 1000]);
+    (links.get(r.toSettlementId) ?? links.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, (r.lengthMeters ?? 0) / 1000]);
   }
   const best = new Map<number, number>([[from, 0]]);
   const done = new Set<number>();
@@ -506,7 +490,7 @@ export function shortRings(w: WorldState, minKm: number, focus?: (stationId: num
     const others = rail.filter((o) => o !== r);
     const around = railKmFrom(others, r.fromSettlementId).get(r.toSettlementId);
     if (around === undefined) continue;
-    const ring = around + r.lengthMeters / 1000;
+    const ring = around + (r.lengthMeters ?? 0) / 1000;
     if (ring < minKm) out.push(`${nameOf(w, r.fromSettlementId)} – ${nameOf(w, r.toSettlementId)} is on a ring of ${Math.round(ring)} km`);
   }
   return out.sort();
@@ -645,7 +629,7 @@ function runKm(tracks: Map<number, StationTrack[]>, from: number, limitDeg: numb
   };
   for (const t of tracks.get(from) ?? []) {
     const next = t.route.fromSettlementId === from ? t.route.toSettlementId : t.route.fromSettlementId;
-    push(t.route.lengthMeters / 1000, next, t.route);
+    push((t.route.lengthMeters ?? 0) / 1000, next, t.route);
   }
   while (heap.length > 0) {
     let k = 0;
@@ -659,7 +643,7 @@ function runKm(tracks: Map<number, StationTrack[]>, from: number, limitDeg: numb
     for (const t of list) {
       if (t.route === via || (!free && deflectionDeg(inTangent, t.tangent) > limitDeg)) continue;
       const next = t.route.fromSettlementId === at ? t.route.toSettlementId : t.route.fromSettlementId;
-      push(km + t.route.lengthMeters / 1000, next, t.route);
+      push(km + (t.route.lengthMeters ?? 0) / 1000, next, t.route);
     }
   }
   return best;
@@ -693,7 +677,7 @@ export function linesStoppingShort(w: WorldState, maxStraightKm: number, limit: 
   const links = new Map<number, Array<[number, number]>>();
   for (const r of rail) {
     for (const [a, b] of [[r.fromSettlementId, r.toSettlementId], [r.toSettlementId, r.fromSettlementId]] as const) {
-      (links.get(a) ?? links.set(a, []).get(a)!).push([b, r.lengthMeters / 1000]);
+      (links.get(a) ?? links.set(a, []).get(a)!).push([b, (r.lengthMeters ?? 0) / 1000]);
     }
   }
   const R = w.meta.planetRadiusMeters / 1000;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { crashProgress, retryPlan, routePipelineReply, type PipelineRouting } from '../src/lib/pipeline-replies.js';
 import { startProgress } from '../src/lib/loading-progress.js';
-import type { WorldSummary } from '@fantasy-maps/generator';
+import type { WorldSummary } from '../src/worker/protocol.js';
 
 const summary = {} as WorldSummary;
 const generated = (requestId: number, complete = true) =>

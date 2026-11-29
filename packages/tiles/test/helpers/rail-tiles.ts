@@ -152,8 +152,8 @@ export function tilesRoundStations(
   for (const town of railStations(world)) {
     const centre = lonLatToTileXY(town.lon, town.lat, zoom);
     const centres = [centre];
-    const hub = resolve ? stationInTile(world, town, { z: zoom, ...centre }, resolve).hub : null;
-    if (hub) centres.push({ x: centre.x + Math.floor(hub[0] / 4096), y: centre.y + Math.floor(hub[1] / 4096) });
+    const hub = resolve ? stationInTile(world, town, centre, resolve).hub : null;
+    if (hub) centres.push({ z: zoom, x: centre.x + Math.floor(hub[0] / 4096), y: centre.y + Math.floor(hub[1] / 4096) });
     for (const c of centres) {
       for (let dx = -span; dx <= span; dx++) {
         for (let dy = -span; dy <= span; dy++) {

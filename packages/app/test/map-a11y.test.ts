@@ -114,8 +114,8 @@ describe('buildRealmA11yGroups', () => {
         20,
         {
           wards: [
-            { id: 'w2', name: 'Old Quarter', landUse: 'civic', lon: 8.03, lat: 35.03 },
-            { id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 },
+            { id: 'w2', name: 'Old Quarter', landUse: 'civic', lon: 8.03, lat: 35.03, outline: [] },
+            { id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01, outline: [] },
           ],
           landmarks: [
             {
@@ -151,14 +151,14 @@ describe('buildRealmA11yGroups', () => {
       [
         10,
         {
-          wards: [{ id: 'w10', name: 'Frost Gate', landUse: 'civic', lon: -4.01, lat: 51.01 }],
+          wards: [{ id: 'w10', name: 'Frost Gate', landUse: 'civic', lon: -4.01, lat: 51.01, outline: [] }],
           landmarks: [],
         },
       ],
       [
         20,
         {
-          wards: [{ id: 'w20', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          wards: [{ id: 'w20', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01, outline: [] }],
           landmarks: [
             {
               institutionId: 'i20',
@@ -240,7 +240,7 @@ describe('searchA11yFeatures', () => {
       [
         20,
         {
-          wards: [{ id: 'w1', name: 'Sun Market', landUse: 'commercial', lon: 8.01, lat: 35.01 }],
+          wards: [{ id: 'w1', name: 'Sun Market', landUse: 'commercial', lon: 8.01, lat: 35.01, outline: [] }],
           landmarks: [
             {
               institutionId: 'i1',
@@ -309,7 +309,7 @@ describe('buildVisibleTreeNodes', () => {
       [
         20,
         {
-          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01, outline: [] }],
           landmarks: [
             {
               institutionId: 'i1',
@@ -325,7 +325,7 @@ describe('buildVisibleTreeNodes', () => {
       [
         30,
         {
-          wards: [{ id: 'w30', name: 'Tide Dock', landUse: 'maritime', lon: -15.01, lat: 25.01 }],
+          wards: [{ id: 'w30', name: 'Tide Dock', landUse: 'maritime', lon: -15.01, lat: 25.01, outline: [] }],
           landmarks: [],
         },
       ],
@@ -428,7 +428,7 @@ describe('getLayerFeatures and getLayerForFeature', () => {
       [
         20,
         {
-          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01, outline: [] }],
           landmarks: [
             {
               institutionId: 'i1',
@@ -476,7 +476,7 @@ describe('getLayerFeatures and getLayerForFeature', () => {
       [
         20,
         {
-          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01 }],
+          wards: [{ id: 'w1', name: 'Harbor Ward', landUse: 'maritime', lon: 8.01, lat: 35.01, outline: [] }],
           landmarks: [
             {
               institutionId: 'i1',

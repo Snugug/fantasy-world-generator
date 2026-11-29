@@ -383,6 +383,8 @@ describe('street-level city synthesis', () => {
                   scale: 'major' as const,
                   anchoredWardId: s.wards[0]?.id,
                   distribution: 'portal' as const,
+                  fortified: false,
+                  pinned: false,
                 },
               ],
             }
@@ -474,9 +476,9 @@ describe('street-level city synthesis', () => {
       ...hubBase.settlement,
       institutions: [
         ...hubBase.settlement.institutions,
-        { id: 'hub-rail', kind: 'rail-station', domain: 'commercial', scale: 'major', anchoredWardId: hubBase.settlement.wards[0]?.id, distribution: 'portal' },
-        { id: 'hub-sky', kind: 'skyport', domain: 'commercial', scale: 'major', anchoredWardId: hubBase.settlement.wards[0]?.id, distribution: 'portal' },
-        { id: 'hub-tele', kind: 'teleportation-circle', domain: 'arcane', scale: 'major', anchoredWardId: hubBase.settlement.wards[0]?.id, distribution: 'portal' },
+        { id: 'hub-rail', kind: 'rail-station', domain: 'commercial', scale: 'major', anchoredWardId: hubBase.settlement.wards[0]?.id, distribution: 'portal', fortified: false, pinned: false },
+        { id: 'hub-sky', kind: 'skyport', domain: 'commercial', scale: 'major', anchoredWardId: hubBase.settlement.wards[0]?.id, distribution: 'portal', fortified: false, pinned: false },
+        { id: 'hub-tele', kind: 'teleportation-circle', domain: 'education', scale: 'major', anchoredWardId: hubBase.settlement.wards[0]?.id, distribution: 'portal', fortified: false, pinned: false },
       ],
     };
     const hubState: WorldState = {
@@ -538,9 +540,9 @@ describe('street-level city synthesis', () => {
       ...wuweiLike.settlement,
       institutions: [
         ...wuweiLike.settlement.institutions,
-        { id: 'w-rail', kind: 'rail-station', domain: 'commercial', scale: 'major', anchoredWardId: wuweiLike.settlement.wards[0]?.id, distribution: 'portal' },
-        { id: 'w-sky', kind: 'skyport', domain: 'commercial', scale: 'major', anchoredWardId: wuweiLike.settlement.wards[0]?.id, distribution: 'portal' },
-        { id: 'w-tele', kind: 'teleportation-circle', domain: 'arcane', scale: 'major', anchoredWardId: wuweiLike.settlement.wards[0]?.id, distribution: 'portal' },
+        { id: 'w-rail', kind: 'rail-station', domain: 'commercial', scale: 'major', anchoredWardId: wuweiLike.settlement.wards[0]?.id, distribution: 'portal', fortified: false, pinned: false },
+        { id: 'w-sky', kind: 'skyport', domain: 'commercial', scale: 'major', anchoredWardId: wuweiLike.settlement.wards[0]?.id, distribution: 'portal', fortified: false, pinned: false },
+        { id: 'w-tele', kind: 'teleportation-circle', domain: 'education', scale: 'major', anchoredWardId: wuweiLike.settlement.wards[0]?.id, distribution: 'portal', fortified: false, pinned: false },
       ],
     };
     const wuweiState: WorldState = {
@@ -610,6 +612,8 @@ describe('street-level city synthesis', () => {
                 scale: 'major' as const,
                 anchoredWardId: s.wards[0]?.id,
                 distribution: 'portal' as const,
+                fortified: false,
+                pinned: false,
               },
             ],
           }
@@ -812,7 +816,6 @@ describe('street-level city synthesis', () => {
       const coastal = world.settlements.find((s) => matchesKenasProfile(s, false));
       if (coastal) {
         const res = makeScaledTestState(world, coastal, 'greco-roman', 'city', {
-          fortification: 'stone-walls',
           terrainFeatures: ['harbor'],
         });
         testWorld = res.state;
@@ -1191,5 +1194,58 @@ describe('street-level city synthesis', () => {
         expect(fromEdge('skyport') - halfMain, `${s.name} skyport`).toBeLessThan(20);
       }
     }
+  });
+
+  it('recognizes Uint32Array cellPath routes passing through a settlement without creating a phantom rail station', () => {
+    const target = baseWorld.settlements.find(
+      (s) =>
+        !s.institutions.some((inst) => inst.kind === 'rail-station') &&
+        !baseWorld.routes.some(
+          (r) => r.medium === 'rail' && (r.fromSettlementId === s.id || r.toSettlementId === s.id),
+        ),
+    ) ?? {
+      ...baseWorld.settlements[0]!,
+      institutions: baseWorld.settlements[0]!.institutions.filter((inst) => inst.kind !== 'rail-station'),
+    };
+    const s = target;
+    const baseRoutesNoRailToS = baseWorld.routes.filter(
+      (r) => !(r.medium === 'rail' && (r.fromSettlementId === s.id || r.toSettlementId === s.id)),
+    );
+    const dLon = 0.02;
+    const passingLandId = 900_001;
+    const passingRailId = 900_002;
+    const syntheticRoutes = [
+      ...baseRoutesNoRailToS,
+      {
+        id: passingLandId,
+        medium: 'land' as const,
+        surface: 'paved-road' as const,
+        fromSettlementId: 999_001,
+        toSettlementId: 999_002,
+        cellPath: new Uint32Array([0, s.cellId, 1]),
+        coordinates: new Float32Array([s.lon - dLon, s.lat, s.lon, s.lat, s.lon + dLon, s.lat]),
+        lengthMeters: 4000,
+        traffic: { trade: 10, administrative: 0, pilgrimage: 0, military: 0 },
+        generated: true,
+        pinned: false,
+      },
+      {
+        id: passingRailId,
+        medium: 'rail' as const,
+        surface: null,
+        fromSettlementId: 999_003,
+        toSettlementId: 999_004,
+        cellPath: new Uint32Array([0, s.cellId, 1]),
+        coordinates: new Float32Array([s.lon, s.lat - dLon, s.lon, s.lat, s.lon, s.lat + dLon]),
+        lengthMeters: 4000,
+        traffic: { trade: 10, administrative: 0, pilgrimage: 0, military: 0 },
+        generated: true,
+        pinned: false,
+      },
+    ];
+    const ctx = buildCitySiteContext({ ...baseWorld, routes: syntheticRoutes }, s);
+    expect(ctx.incomingRoads.some((r) => r.routeId === passingLandId)).toBe(true);
+    expect(ctx.railCorridors.some((r) => r.routeId === passingRailId)).toBe(true);
+    expect(ctx.railStationMode).toBe('none');
   });
 });

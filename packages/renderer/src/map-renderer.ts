@@ -29,11 +29,89 @@ export interface GlyphAtlasUpload {
   alphaTexels: Uint8Array;
 }
 
+export interface DrawnSymbolBox {
+  /** Anchor in tile-local 0..4096 coordinates. */
+  anchorX: number;
+  anchorY: number;
+  /** Unscaled glyph/icon bounding box relative to anchor, CSS px (multiplied by shader zoomScale). */
+  minOffX: number;
+  minOffY: number;
+  maxOffX: number;
+  maxOffY: number;
+  /** Raw shader symbol category (1..4 city text, 5 realm, 11..14 city icon, 20 ward, 21..28 landmark). */
+  category: number;
+}
+
+export interface VisibleSymbolHit {
+  /** Geographic coordinates of the drawn symbol's anchor. */
+  lon: number;
+  lat: number;
+  /** Screen coordinates of the drawn symbol's anchor, CSS px. */
+  anchorScreenX: number;
+  anchorScreenY: number;
+  /** Raw shader symbol category. */
+  category: number;
+  /** Clickable feature kind represented by this symbol. */
+  kind: 'realm' | 'city' | 'ward' | 'landmark';
+  /** Style layer source that rendered this symbol. */
+  source: string;
+}
+
+/**
+ * Extracts per-label unscaled offset bounding boxes from a compiled symbol vertex buffer
+ * (`[anchorX, anchorY, offX, offY, u, v, fontSize, haloWidth, priority, category]`, stride 10).
+ * Only symbols that survived tile collision culling exist in the buffer, so hit-testing against
+ * these boxes guarantees invisible/culled labels can never intercept clicks.
+ */
+export function extractSymbolBoxes(vertices: Float32Array): DrawnSymbolBox[] {
+  const raw: DrawnSymbolBox[] = [];
+  let cur: DrawnSymbolBox | null = null;
+  const labeledCityAnchors = new Set<string>();
+  for (let i = 0; i + 9 < vertices.length; i += 10) {
+    const ax = vertices[i]!;
+    const ay = vertices[i + 1]!;
+    const ox = vertices[i + 2]!;
+    const oy = vertices[i + 3]!;
+    const cat = vertices[i + 9]!;
+    if (cur && cur.anchorX === ax && cur.anchorY === ay && cur.category === cat) {
+      if (ox < cur.minOffX) cur.minOffX = ox;
+      if (ox > cur.maxOffX) cur.maxOffX = ox;
+      if (oy < cur.minOffY) cur.minOffY = oy;
+      if (oy > cur.maxOffY) cur.maxOffY = oy;
+    } else {
+      cur = {
+        anchorX: ax,
+        anchorY: ay,
+        minOffX: ox,
+        minOffY: oy,
+        maxOffX: ox,
+        maxOffY: oy,
+        category: cat,
+      };
+      raw.push(cur);
+      if (cat >= 0.5 && cat < 4.5) {
+        labeledCityAnchors.add(`${ax},${ay}`);
+      }
+    }
+  }
+  // Drop bare city marker dots (cat 11..14) whose text label was collision-culled so only cities
+  // with an actually visible label can be hovered/clicked.
+  return raw.filter(
+    (b) => !(b.category >= 10.5 && b.category < 14.5) || labeledCityAnchors.has(`${b.anchorX},${b.anchorY}`),
+  );
+}
+
+const smoothstep01 = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
 interface GpuMeshEntry {
   vao: WebGLVertexArrayObject;
   vbo: WebGLBuffer;
   ibo: WebGLBuffer;
   indexCount: number;
+  symbolBoxes?: DrawnSymbolBox[];
 }
 
 interface GpuTileEntry {
@@ -308,6 +386,7 @@ export class MapRenderer {
       dict: Record<string, RawIndexedBuffers> | undefined,
       layout: ReadonlyArray<{ size: number; offsetBytes: number }>,
       strideBytes: number,
+      isSymbol = false,
     ) => {
       if (!dict) return;
       for (const [source, raw] of Object.entries(dict)) {
@@ -333,7 +412,13 @@ export class MapRenderer {
           gl.vertexAttribPointer(loc, attr.size, gl.FLOAT, false, strideBytes, attr.offsetBytes);
         });
         gl.bindVertexArray(null);
-        target.set(source, { vao, vbo, ibo, indexCount: raw.indices.length });
+        target.set(source, {
+          vao,
+          vbo,
+          ibo,
+          indexCount: raw.indices.length,
+          ...(isSymbol ? { symbolBoxes: extractSymbolBoxes(raw.vertices) } : {}),
+        });
       }
     };
 
@@ -367,6 +452,7 @@ export class MapRenderer {
         { size: 4, offsetBytes: 24 },
       ],
       40,
+      true,
     );
 
     return true;
@@ -518,6 +604,7 @@ export class MapRenderer {
       dict: Record<string, RawIndexedBuffers>,
       layout: ReadonlyArray<{ size: number; offsetBytes: number }>,
       strideBytes: number,
+      isSymbol = false,
     ) => {
       const out = new Map<string, GpuMeshEntry>();
       for (const [src, raw] of Object.entries(dict)) {
@@ -535,7 +622,13 @@ export class MapRenderer {
           gl.vertexAttribPointer(loc, attr.size, gl.FLOAT, false, strideBytes, attr.offsetBytes);
         });
         gl.bindVertexArray(null);
-        out.set(src, { vao, vbo, ibo, indexCount: raw.indices.length });
+        out.set(src, {
+          vao,
+          vbo,
+          ibo,
+          indexCount: raw.indices.length,
+          ...(isSymbol ? { symbolBoxes: extractSymbolBoxes(raw.vertices) } : {}),
+        });
       }
       return out;
     };
@@ -567,9 +660,194 @@ export class MapRenderer {
         { size: 4, offsetBytes: 24 },
       ],
       40,
+      true,
     );
 
     this.tileCache.set(tile.coord, { terrainTex, polygons, lines, symbols }, { pinned });
+  }
+
+  /**
+   * Hit-tests only the symbols that are actually drawn on screen in the current viewport & style
+   * (using the exact non-culled glyph/icon quads uploaded in each visible tile, shader zoom scales,
+   * and zoom visibility cutoffs). Returns `null` if no visible clickable label is under `(sx, sy)`.
+   */
+  queryVisibleSymbolAt(sx: number, sy: number): VisibleSymbolHit | null {
+    const zoom = this.camera.zoom;
+    const widthPx = this.camera.widthPx;
+    const heightPx = this.camera.heightPx;
+    if (widthPx <= 0 || heightPx <= 0) return null;
+
+    const visibleSymbolLayers = this.style.layers.filter(
+      (layer) =>
+        layer.primitive === 'symbol' &&
+        layer.visible !== false &&
+        (layer.opacity ?? 1.0) > 0.01 &&
+        (layer.minZoom === undefined || zoom >= layer.minZoom) &&
+        (layer.maxZoom === undefined || zoom <= layer.maxZoom),
+    );
+    if (visibleSymbolLayers.length === 0) return null;
+
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const fbWidth = this.canvas.width || Math.max(1, Math.round(widthPx * dpr));
+    const fbHeight = this.canvas.height || Math.max(1, Math.round(heightPx * dpr));
+    const visibleCoords = this.camera.visibleTiles(20);
+
+    const matrixByDataKey = new Map<string, Float32Array>();
+    const getTileMat = (c: TileCoord): Float32Array => {
+      const k = tileKey(c);
+      let m = matrixByDataKey.get(k);
+      if (!m) {
+        m = this.camera.computeTileMatrix(c, 4096);
+        matrixByDataKey.set(k, m);
+      }
+      return m;
+    };
+
+    interface QuerySlot {
+      gpu: GpuTileEntry;
+      mat: Float32Array;
+      clipMinX: number;
+      clipMinY: number;
+      clipMaxX: number;
+      clipMaxY: number;
+      clipped: boolean;
+    }
+    const slots: QuerySlot[] = [];
+    const seenExact = new Set<string>();
+    for (const coord of visibleCoords) {
+      const coverage = this.tileCache.resolveCoverage(coord, 3);
+      for (let ci = 0; ci < coverage.length; ci++) {
+        const slot = coverage[ci]!;
+        const mat = getTileMat(slot.dataCoord);
+        if (slot.isExact) {
+          const rk = tileKey(slot.dataCoord);
+          if (!seenExact.has(rk)) {
+            seenExact.add(rk);
+            slots.push({
+              gpu: slot.entry,
+              mat,
+              clipMinX: -Infinity,
+              clipMinY: -Infinity,
+              clipMaxX: Infinity,
+              clipMaxY: Infinity,
+              clipped: false,
+            });
+          }
+        } else {
+          const [scX, scY, scW, scH] = this.camera.computeTileScissorRect(slot.slotCoord, fbWidth, fbHeight);
+          if (scW <= 0 || scH <= 0) continue;
+          slots.push({
+            gpu: slot.entry,
+            mat,
+            clipMinX: scX / dpr,
+            clipMaxX: (scX + scW) / dpr,
+            clipMinY: (fbHeight - (scY + scH)) / dpr,
+            clipMaxY: (fbHeight - scY) / dpr,
+            clipped: true,
+          });
+        }
+      }
+    }
+    if (slots.length === 0) return null;
+
+    // Exact zoom scales from SYMBOL_VERTEX_GLSL
+    const settlementScale = 1.0 + (1.48 - 1.0) * smoothstep01(4.0, 12.0, zoom);
+    const realmScale = 1.0 + (1.38 - 1.0) * smoothstep01(3.5, 8.0, zoom);
+    const microScale = 1.0 + (1.38 - 1.0) * smoothstep01(13.5, 18.0, zoom);
+
+    let best: VisibleSymbolHit | null = null;
+    let bestPriority = -1;
+    let bestDist = Infinity;
+
+    for (const layer of visibleSymbolLayers) {
+      for (let si = 0; si < slots.length; si++) {
+        const slot = slots[si]!;
+        if (
+          slot.clipped &&
+          (sx < slot.clipMinX || sx > slot.clipMaxX || sy < slot.clipMinY || sy > slot.clipMaxY)
+        ) {
+          continue;
+        }
+        const mesh = slot.gpu.symbols.get(layer.source);
+        const boxes = mesh?.symbolBoxes;
+        if (!boxes || boxes.length === 0) continue;
+        const m = slot.mat;
+
+        for (let bi = 0; bi < boxes.length; bi++) {
+          const b = boxes[bi]!;
+          const cat = b.category;
+          let kind: VisibleSymbolHit['kind'] | null = null;
+          let priority = 0;
+          let scale = 1.0;
+          let padPx = -2.0; // trim outer transparent SDF atlas pad so hit box hugs visible letters + halo
+
+          if (cat >= 4.5 && cat < 5.5) {
+            kind = 'realm';
+            priority = 2;
+            scale = realmScale;
+          } else if (cat >= 0.5 && cat < 4.5) {
+            if (zoom >= 14.5) continue; // macroShown = 1 - step(14.5, u_zoom)
+            kind = 'city';
+            priority = 3;
+            scale = settlementScale;
+          } else if (cat >= 10.5 && cat < 14.5) {
+            if (zoom >= 11.0) continue; // iconShown = 1 - step(11.0, u_zoom)
+            kind = 'city';
+            // Capital star beats realm text; tiny non-capital dots yield to overlapping realm text
+            priority = cat >= 13.5 ? 3 : 1;
+            scale = settlementScale;
+            padPx = 3.0; // analytical marker icon has no SDF text atlas pad
+          } else if (cat >= 19.5 && cat < 20.5) {
+            if (zoom < 14.0) continue; // wardShown = step(14.0, u_zoom)
+            kind = 'ward';
+            priority = 4;
+            scale = microScale;
+          } else if (cat >= 20.5 && cat < 29.5) {
+            if (zoom < 15.0) continue; // landmarkShown = step(15.0, u_zoom)
+            kind = 'landmark';
+            priority = 5;
+            scale = microScale;
+          } else {
+            continue;
+          }
+
+          if (priority < bestPriority) continue;
+
+          const clipX = m[0]! * b.anchorX + m[4]! * b.anchorY + m[12]!;
+          const clipY = m[1]! * b.anchorX + m[5]! * b.anchorY + m[13]!;
+          const clipW = m[3]! * b.anchorX + m[7]! * b.anchorY + m[15]!;
+          if (Math.abs(clipW) < 1e-6) continue;
+          const anchorScreenX = ((clipX / clipW) * 0.5 + 0.5) * widthPx;
+          const anchorScreenY = (0.5 - (clipY / clipW) * 0.5) * heightPx;
+
+          const left = anchorScreenX + b.minOffX * scale - padPx;
+          const right = anchorScreenX + b.maxOffX * scale + padPx;
+          const top = anchorScreenY + b.minOffY * scale - padPx;
+          const bottom = anchorScreenY + b.maxOffY * scale + padPx;
+          if (sx < left || sx > right || sy < top || sy > bottom) continue;
+
+          const centerX = (left + right) * 0.5;
+          const centerY = (top + bottom) * 0.5;
+          const dist = Math.hypot(sx - centerX, sy - centerY);
+          if (priority > bestPriority || dist < bestDist) {
+            const [lon, lat] = this.camera.screenToLonLat(anchorScreenX, anchorScreenY);
+            bestPriority = priority;
+            bestDist = dist;
+            best = {
+              lon,
+              lat,
+              anchorScreenX,
+              anchorScreenY,
+              category: cat,
+              kind,
+              source: layer.source,
+            };
+          }
+        }
+      }
+    }
+
+    return best;
   }
 
   private ensureMrtFramebuffer(width: number, height: number): void {

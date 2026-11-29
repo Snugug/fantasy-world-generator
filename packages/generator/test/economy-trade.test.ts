@@ -155,7 +155,12 @@ describe('production and demand', () => {
   });
 
   it('base population stays inside the tier range', () => {
-    const range = { capital: [22_000, 85_000], provincial: [8_000, 24_000], municipal: [2_200, 9_000], none: [250, 2_100] };
+    const range: Record<Settlement['administrativeTier'], readonly [number, number]> = {
+      capital: [22_000, 85_000],
+      provincial: [8_000, 24_000],
+      municipal: [2_200, 9_000],
+      none: [250, 2_100],
+    };
     for (const s of state().settlements) {
       const [lo, hi] = range[s.administrativeTier];
       expect(pop().get(s.id)).toBeGreaterThanOrEqual(lo);

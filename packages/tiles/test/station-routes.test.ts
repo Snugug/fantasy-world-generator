@@ -12,7 +12,7 @@ const ZOOM = 16;
 /** The station's outline in a tile's units, shrunk by a metre (the cut is made a little outside it). */
 function outlineInTile(world: WorldState, resolve: Resolver, townId: number, coord: TileCoord): TilePt[] | null {
   const town = world.settlements.find((s) => s.id === townId)!;
-  const outline = resolve(world, town).transitHubs.railStationOutlineM;
+  const outline = resolve(world, town).transitHubs?.railStationOutlineM;
   if (!outline) return null;
   const cx = outline.reduce((a, p) => a + p[0], 0) / outline.length;
   const cy = outline.reduce((a, p) => a + p[1], 0) / outline.length;
@@ -34,7 +34,7 @@ function segmentEnters(a: TilePt, b: TilePt, poly: TilePt[]): boolean {
     const p: TilePt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     let inside = true;
     for (let i = 0, j = poly.length - 1; i < poly.length && inside; j = i++) {
-      const e = [poly[i]![0] - poly[j]![0], poly[i]![1] - poly[j]![1]];
+      const e: TilePt = [poly[i]![0] - poly[j]![0], poly[i]![1] - poly[j]![1]];
       inside = sign * (e[0] * (p[1] - poly[j]![1]) - e[1] * (p[0] - poly[j]![0])) > 0;
     }
     if (inside) return true;
@@ -67,7 +67,7 @@ describe('regional routes at stations', () => {
     // when uncut, then verify compileCityAdjustedMacroLines cuts every one of them cleanly.
     const expanded: Resolver = (state, s) => {
       const g = resolve(state, s);
-      const outline = g.transitHubs.railStationOutlineM;
+      const outline = g.transitHubs?.railStationOutlineM;
       if (!outline) return g;
       const cx = outline.reduce((a, p) => a + p[0], 0) / outline.length;
       const cy = outline.reduce((a, p) => a + p[1], 0) / outline.length;
@@ -76,10 +76,11 @@ describe('regional routes at stations', () => {
         const k = (d + 120) / d;
         return [cx + (x - cx) * k, cy + (y - cy) * k];
       });
-      return { ...g, transitHubs: { ...g.transitHubs, railStationOutlineM: grown } };
+      return { ...g, transitHubs: { ...g.transitHubs!, railStationOutlineM: grown } };
     };
     const uncut: Resolver = (state, s) => {
       const g = resolve(state, s);
+      if (!g.transitHubs) return g;
       return { ...g, transitHubs: { ...g.transitHubs, railStationOutlineM: null } };
     };
     expect(stationsCrossed(world, uncut, expanded).size).toBeGreaterThan(0);

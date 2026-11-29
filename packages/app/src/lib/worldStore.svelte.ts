@@ -1859,24 +1859,6 @@ export class WorldStudioStore {
     });
   }
 
-  centerAndBookmarkAt(lon: number, lat: number): void {
-    const safeLon = Math.max(-180, Math.min(180, lon));
-    const safeLat = clampLat(lat);
-    if (this.renderer) {
-      this.renderer.camera.centerLon = safeLon;
-      this.renderer.camera.centerLat = safeLat;
-      this.syncCameraFromRenderer();
-      this.requestRender();
-    } else {
-      this.centerLon = safeLon;
-      this.centerLat = safeLat;
-    }
-    this.cursorLon = safeLon;
-    this.cursorLat = safeLat;
-    this.inspectAt(safeLon, safeLat);
-    this.saveCamera();
-  }
-
   /** Registers an external paint scheduler (such as canvas.requestPaint in HTML-in-Canvas mode). */
   setRenderScheduler(fn: (() => void) | null): void {
     this.renderScheduler = fn;
@@ -1940,9 +1922,14 @@ export class WorldStudioStore {
   ensureVisibleCityA11y(): void {
     if (!this.summary || !this.renderer || this.zoom < STREET_A11Y_MIN_ZOOM) return;
     const cam = this.renderer.camera;
-    const margin = 120;
+    const radiusM = this.summary.meta.planetRadiusMeters;
+    const worldPx = 512 * Math.pow(2, cam.zoom);
     for (const s of this.summary.settlements) {
       const [sx, sy] = cam.lonLatToScreen(s.lon, s.lat);
+      const cosLat = Math.max(0.1, Math.cos((s.lat * Math.PI) / 180));
+      const pxPerMeter = worldPx / (2 * Math.PI * radiusM * cosLat);
+      // Include large cities whose outer wards/landmarks extend into the viewport even when the center is off-screen
+      const margin = Math.max(120, Math.min(4000, 2200 * pxPerMeter));
       if (
         sx >= -margin &&
         sx <= cam.widthPx + margin &&

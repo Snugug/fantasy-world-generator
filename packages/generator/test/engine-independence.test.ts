@@ -39,7 +39,7 @@ function ulpStep(x: number, up: boolean): number {
   if (!Number.isFinite(x) || x === 0) return x;
   f64[0] = x;
   // For positive x the bit pattern grows with the value; for negative x it shrinks.
-  bits[0] += (up === x > 0 ? 1n : -1n);
+  bits[0] = (bits[0] ?? 0n) + (up === x > 0 ? 1n : -1n);
   return f64[0]!;
 }
 
@@ -106,7 +106,7 @@ function settlementSummary(w: WorldState) {
     id: s.id,
     cellId: s.cellId,
     population: s.population,
-    tier: s.tier,
+    tier: s.administrativeTier,
     institutions: s.institutions.map((i) => i.kind),
   }));
 }
@@ -145,7 +145,7 @@ const APP_2026: Partial<WorldGenerationParams> & { worldSeed: number } = {
   targetCellCount: 32000,
   polityCount: 8,
   settlementCount: 'auto',
-  transportTech: { rail: true, airship: true, teleportation: true },
+  transportTech: { rail: true, airship: true, teleportation: true, railTunnels: true, railMaturity: 0.5 },
 };
 
 // The owner's world (the app's options for seed 2026): the world on which the app and Node were seen

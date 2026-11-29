@@ -397,21 +397,22 @@ void main() {
   float physWidthPx = max(0.05, a_meta.z * pxPerTileUnit);
   int lineKind = int(floor(a_meta.w + 0.5));
 
-  // Keep street hierarchy, bridges, rail spurs, and walls legible from z7.5..z14 while scaling 1:1 physically above
+  // Keep street hierarchy, bridges, rail spurs, and walls legible from z7.2..z15 while scaling 1:1 physically above.
+  // Floor curves match regional paved/unpaved/trail roads in default-shaders.ts for seamless gate handoffs.
   float desiredWidthPx = physWidthPx;
   if (lineKind == 0 || lineKind == 6) {
-    desiredWidthPx = max(physWidthPx, mix(1.9, 4.4, smoothstep(7.2, 13.5, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(2.75, 4.4, smoothstep(7.2, 13.5, u_zoom)));
   } else if (lineKind == 1) {
-    desiredWidthPx = max(physWidthPx, mix(1.0, 2.6, smoothstep(9.6, 14.0, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom)));
   } else if (lineKind == 2) {
-    desiredWidthPx = max(physWidthPx, mix(0.7, 1.8, smoothstep(11.0, 15.0, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(0.75, 1.8, smoothstep(7.2, 15.0, u_zoom)));
   } else if (lineKind == 3) {
-    desiredWidthPx = max(physWidthPx, mix(2.4, 5.4, smoothstep(7.2, 13.5, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(3.1, 5.4, smoothstep(7.2, 13.5, u_zoom)));
   } else if (lineKind == 4) {
-    desiredWidthPx = max(physWidthPx, mix(1.0, 2.4, smoothstep(9.6, 14.0, u_zoom)));
+    desiredWidthPx = max(physWidthPx, mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom)));
   } else if (lineKind == 7) {
-    // One station track: true physical width, crisp 1 px floor so parallel tracks stay distinct as you approach
-    desiredWidthPx = max(physWidthPx, 1.0);
+    // One station track: true physical width, crisp 1.4 px floor matching freight & open-line tracks
+    desiredWidthPx = max(physWidthPx, 1.4);
   } else if (lineKind == 25) {
     // A freight branch or depot track (tiles FREIGHT_TRACK_LINE_KIND)
     desiredWidthPx = max(physWidthPx, 1.4);
@@ -425,7 +426,7 @@ void main() {
     // narrower than the street it carries is drawn (kinds 0, 1, 2, 4 above); a bridge (its deck,
     // parapets and shadow) wider by the parapets and shadow
     int t = (lineKind - 26) - 4 * ((lineKind - 26) / 4);
-    float streetPx = t == 0 ? mix(1.9, 4.4, smoothstep(7.2, 13.5, u_zoom)) : t == 1 ? mix(1.0, 2.6, smoothstep(9.6, 14.0, u_zoom)) : t == 2 ? mix(0.7, 1.8, smoothstep(11.0, 15.0, u_zoom)) : mix(1.0, 2.4, smoothstep(9.6, 14.0, u_zoom));
+    float streetPx = t == 0 ? mix(2.75, 4.4, smoothstep(7.2, 13.5, u_zoom)) : t == 1 ? mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom)) : t == 2 ? mix(0.75, 1.8, smoothstep(7.2, 15.0, u_zoom)) : mix(1.20, 2.6, smoothstep(7.2, 14.0, u_zoom));
     desiredWidthPx = max(physWidthPx, lineKind <= 29 ? streetPx * 1.25 + 3.0 : streetPx);
   } else if (lineKind == 34) {
     // The rails through a level crossing: physical width with crisp 1 px floor
@@ -444,6 +445,17 @@ void main() {
 
   float tilePerPx = 1.0 / max(pxPerTileUnit, 1e-6);
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
+  // Below ~z16, pixel-width service stripes can be slightly wider than the track's ground metres;
+  // extend street railway bridge ends outward by a small pixel cushion that vanishes at true physical scale.
+  if (lineKind >= 26 && lineKind <= 29 && u_pxPerMeter > 0.0) {
+    float bridgeEndPadPx = mix(5.5, 0.0, smoothstep(0.45, 1.35, u_pxPerMeter));
+    if (bridgeEndPadPx > 0.01) {
+      vec2 normal = a_extrude * a_uv.y;
+      vec2 tangent = vec2(normal.y, -normal.x);
+      float endSign = a_uv.x < 0.001 ? -1.0 : 1.0;
+      offsetPos += tangent * (endSign * bridgeEndPadPx * tilePerPx);
+    }
+  }
   gl_Position = u_tileMatrix * vec4(offsetPos, 0.0, 1.0);
 }
 `;

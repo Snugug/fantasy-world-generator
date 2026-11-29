@@ -39,20 +39,24 @@ async function waitForTilesSettled(page: Page, mapCanvas: Locator): Promise<void
 
 async function centerCapital(page: Page, mapCanvas: Locator): Promise<void> {
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
-  let capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
-  let capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
-  if (capX < 370 || capX > 1400 || capY < 30 || capY > 830) {
-    const panDx = Math.max(-520, Math.min(520, 880 - capX));
-    const panDy = Math.max(-360, Math.min(360, 450 - capY));
-    await page.mouse.move(760, 450);
+  // Drag the capital cleanly to screen center (720, 450) so subsequent zooms land on its fabric.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+    const capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+    const dx = 720 - capX;
+    const dy = 450 - capY;
+    if (Math.hypot(dx, dy) < 8) break;
+    const startX = Math.max(400, Math.min(1040, capX));
+    const startY = Math.max(120, Math.min(780, capY));
+    await page.mouse.move(startX, startY);
     await page.mouse.down();
-    await page.mouse.move(760 + panDx, 450 + panDy, { steps: 5 });
+    await page.mouse.move(startX + dx, startY + dy, { steps: 6 });
     await page.mouse.up();
-    capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
-    capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+    await page.waitForTimeout(100);
   }
-
-  // A click on the capital centres it and opens the inspector on it.
+  const capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+  const capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+  // Click the capital to open its inspector (without recentering the camera).
   await mapCanvas.click({ position: { x: capX, y: capY } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('settlement-culture-style')).toBeVisible();
@@ -60,7 +64,22 @@ async function centerCapital(page: Page, mapCanvas: Locator): Promise<void> {
 }
 
 async function clickUntilStreetFocus(page: Page): Promise<void> {
+  const mapCanvas = page.getByTestId('map-canvas');
   const streetFocus = page.getByTestId('inspector-street-focus');
+  // Sweep for a visible quarter or landmark label (verifies cursor changes to pointer and click opens street focus)
+  for (let y = 140; y <= 760; y += 32) {
+    for (let x = 220; x <= 1220; x += 44) {
+      await page.mouse.move(x, y);
+      const hovered = await mapCanvas.getAttribute('data-hovered-label');
+      if (hovered?.startsWith('ward-') || hovered?.startsWith('landmark-')) {
+        const close = page.getByTestId('inspector-close');
+        if (await close.isVisible()) await close.click();
+        await page.mouse.click(x, y);
+        await expect(streetFocus).toBeVisible({ timeout: 5000 });
+        return;
+      }
+    }
+  }
   const offsets: Array<[number, number]> = [
     [720, 450],
     [755, 450],
@@ -74,7 +93,6 @@ async function clickUntilStreetFocus(page: Page): Promise<void> {
     [720, 520],
   ];
   for (const [x, y] of offsets) {
-    // The inspector opens by the place clicked: closed first, so the next click lands on the map.
     const close = page.getByTestId('inspector-close');
     if (await close.isVisible()) await close.click();
     await page.mouse.click(x, y);
@@ -82,7 +100,7 @@ async function clickUntilStreetFocus(page: Page): Promise<void> {
       await streetFocus.waitFor({ state: 'visible', timeout: 1200 });
       return;
     } catch {
-      // keep sweeping nearby blocks/wards
+      // keep sweeping nearby buildings/landmarks
     }
   }
   await expect(streetFocus).toBeVisible({ timeout: 3000 });

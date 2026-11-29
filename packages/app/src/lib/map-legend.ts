@@ -41,6 +41,8 @@ export type LegendSample =
       accent?: string;
       /** The casing round a train service's lane (`services`, `express`, `goods`). */
       casing?: string;
+      /** Active theme's map-ground fill (land or ocean) behind the line so dark map inks read cleanly on dark UI panels. */
+      backdrop?: string;
       widthPx?: number;
       /** Dash and gap in px, for `dashed`. */
       dash?: readonly [number, number];
@@ -419,6 +421,16 @@ export function mapLegend(
       title: 'Land Use & Rural Economy',
       entries: landUseEntries,
     });
+  }
+
+  const landBackdrop = css(uniformOf(style, 'landmass', 'u_fillColor', [0.95, 0.94, 0.9, 1]), 1);
+  const oceanBackdrop = css(uniformOf(style, 'map-ocean', 'u_fillColor', [0.33, 0.47, 0.66, 1]), 1);
+  for (const section of sections) {
+    for (const entry of section.entries) {
+      if (entry.sample.kind === 'line' && !entry.sample.backdrop) {
+        entry.sample.backdrop = entry.id === 'sea-lane' ? oceanBackdrop : landBackdrop;
+      }
+    }
   }
 
   return sections;

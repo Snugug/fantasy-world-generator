@@ -290,8 +290,8 @@ describe('perf.stageTimings extras', () => {
 // Session persistence design, view.style: saved layer switches for layers a style no longer has
 // are dropped on load.
 describe('saved layer switches applied to a style', () => {
-  const layerA = CLEAN_ATLAS_STYLE.layers[0];
-  const layerB = CLEAN_ATLAS_STYLE.layers[1];
+  const layerA = CLEAN_ATLAS_STYLE.layers[0]!;
+  const layerB = CLEAN_ATLAS_STYLE.layers[1]!;
 
   it('a saved switch for a layer the style has is applied; one for a layer it lacks is dropped', () => {
     const { style, pruned } = applyStyleOverrides(CLEAN_ATLAS_STYLE, {

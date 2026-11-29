@@ -161,7 +161,7 @@ describe('rail plan: no ping-pong lines', () => {
       for (const piece of railPieces(rail)) {
         if (piece.length !== 2) continue;
         const [a, b] = piece as [number, number];
-        const km = rail.filter((r) => piece.includes(r.fromSettlementId)).reduce((t, r) => t + r.lengthMeters / 1000, 0);
+        const km = rail.filter((r) => piece.includes(r.fromSettlementId)).reduce((t, r) => t + (r.lengthMeters ?? 0) / 1000, 0);
         const bulk = (exporters.has(a) && ports.has(b)) || (exporters.has(b) && ports.has(a));
         if (!bulk || km > 50) bad.push(`${byId.get(a)!.name} – ${byId.get(b)!.name}, ${Math.round(km)} km (maturity ${m})`);
       }
