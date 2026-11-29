@@ -773,7 +773,7 @@ export function generateRuralEconomy(state: WorldState): void {
         (elev >= 480 && seismic >= 115 && slope >= 0.025) ||
         (elev >= 1200 && biome === 'alpine' && hops <= 6));
     const isQuarryHillside =
-      hops <= 5 && elev >= 240 && elev < 720 && slope >= 0.026 && cluster > 0.48;
+      hops <= 5 && elev >= 200 && elev < 640 && slope >= 0.010 && cluster > 0.56;
     if (isSaltCoast || (isMineralUpland && cluster > 0.34) || isQuarryHillside) {
       landUse[c] = RURAL_LAND_USE_CODE['mining-quarry'];
       continue;
