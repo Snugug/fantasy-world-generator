@@ -1,6 +1,7 @@
 import {
   BIOMES,
   createPrng,
+  deriveSeed,
   resolveSettlementScaleBand,
   resolveStyleDefaultWallTopology,
   type ArchitecturalStyle,
@@ -26,6 +27,7 @@ import { generateCulturesSpread } from './cultures.js';
 import { computeSettlementCommodityProfiles } from './rail.js';
 import { computePilgrimageTraffic, generateReligions } from './religions.js';
 import { generateLanguagesSpread } from './languages.js';
+import { generateRuralEconomy } from './rural-economy.js';
 import { generateRoutes, polylineLengthMeters } from './routes.js';
 import {
   MANUFACTORY_MAJOR_OUTPUT,
@@ -742,6 +744,82 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       });
     }
 
+    // Local & Peri-Urban Craft / Processing Industries (separate derived PRNG so upstream draws stay invariant)
+    const craftRng = createPrng(deriveSeed(s.citySeed, 'craft-institutions:v1'));
+    const hasRiverWater = features.includes('river-crossing') || flux >= 6;
+    const grainAvail = (commodity?.grainScore ?? 0) >= 0.18 || (s.economy.production.grain ?? 0) > 0;
+    const livestockAvail = (commodity?.livestockScore ?? 0) >= 0.25 || (s.economy.production.livestock ?? 0) > 0;
+    const miningAvail = (commodity?.miningScore ?? 0) >= 0.22 || (s.economy.production.ore ?? 0) > 0;
+
+    if (s.population >= 450 && (grainAvail || hasRiverWater)) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'mill',
+        scale: s.population >= 18_000 ? 'major' : s.population >= 3_500 ? 'standard' : 'minor',
+        distribution: 'portal',
+        fortified: false,
+        tag: hasRiverWater ? 'Watermill' : 'Windmill',
+        pinned: false,
+      });
+    }
+    if (s.population >= 700 || (s.population >= 350 && craftRng.next() < 0.65)) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'smithy',
+        scale: miningAvail && s.population >= 8_000 ? 'major' : s.population >= 3_000 ? 'standard' : 'minor',
+        distribution: 'dispersed',
+        fortified: false,
+        tag: miningAvail ? 'Ironworks & Smithy' : undefined,
+        pinned: false,
+      });
+    }
+    if (s.population >= 1_400) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'bakery',
+        scale: s.population >= 14_000 ? 'standard' : 'minor',
+        distribution: 'dispersed',
+        fortified: false,
+        pinned: false,
+      });
+    }
+    if (s.population >= 2_600 && (grainAvail || biome === 'mediterranean-scrub' || craftRng.next() < 0.55)) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'brewery',
+        scale: s.population >= 16_000 ? 'major' : 'standard',
+        distribution: 'dispersed',
+        fortified: false,
+        pinned: false,
+      });
+    }
+    if (s.population >= 3_200 && (livestockAvail || hasRiverWater || s.population >= 10_000)) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'tannery',
+        scale: s.population >= 18_000 ? 'major' : 'standard',
+        distribution: 'portal',
+        fortified: false,
+        pinned: false,
+      });
+    }
+    if (s.population >= 4_200 && (s.population >= 10_000 || craftRng.next() < 0.58)) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'kiln',
+        scale: s.population >= 20_000 ? 'major' : 'standard',
+        distribution: 'portal',
+        fortified: false,
+        pinned: false,
+      });
+    }
+
     // 5. Wards partitioned across wealth, land use, and enclosureRank
     const wards: Ward[] = [];
     let wardSeq = 1;
@@ -985,6 +1063,7 @@ export function generateRoutesAndEconomies(state: WorldState, opts: { transport?
   generateReligions(state);
   generateLanguagesSpread(state);
   synthesizeSettlementOntologies(state);
+  generateRuralEconomy(state);
 }
 
 /**

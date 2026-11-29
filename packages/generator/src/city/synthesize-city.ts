@@ -12,6 +12,7 @@ import {
 import { generateCityBuildings } from './buildings.js';
 import { CircleOccupancyGrid } from './geom-helpers.js';
 import { placeCityLandmarks } from './landmarks.js';
+import { buildPeriUrbanBelt } from './peri-urban.js';
 import { buildCitySiteContext } from './site-context.js';
 import { CITY_STYLE_PROFILES } from './style-profiles.js';
 import { generateStreetNetwork } from './street-networks.js';
@@ -49,6 +50,7 @@ export function synthesizeSettlementGeometry(
   const wallRng = createPrng(deriveSeed(settlement.citySeed, 'micro-geometry:walls'));
   const landmarkRng = createPrng(deriveSeed(settlement.citySeed, 'micro-geometry:landmarks'));
   const bldgRng = createPrng(deriveSeed(settlement.citySeed, 'micro-geometry:buildings'));
+  const periRng = createPrng(deriveSeed(settlement.citySeed, 'micro-geometry:peri-urban'));
 
   const wardPart = partitionCityWards(ctx, profile, wardRng);
   const streets = generateStreetNetwork(ctx, ctx.palimpsest.streetProfile(), streetRng);
@@ -142,6 +144,8 @@ export function synthesizeSettlementGeometry(
     bounds[3] = fallback[3];
   }
 
+  const periUrban = buildPeriUrbanBelt(ctx, streets, wallsWater, landmarks, buildings, periRng);
+
   return {
     version: 1,
     style: ctx.style,
@@ -161,5 +165,6 @@ export function synthesizeSettlementGeometry(
     landmarks,
     labels,
     transitHubs: ctx.transitHubs,
+    periUrban,
   };
 }

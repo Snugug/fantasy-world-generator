@@ -10,6 +10,7 @@ import type {
   WardLandUse,
   WealthStratum,
 } from './ontology.js';
+import type { AgrarianRegime } from './rural-economy.js';
 import type { WorldState } from './world-state.js';
 
 export const CITY_METER_SCALE = 4; // 0.25 m per quantized integer unit
@@ -54,6 +55,13 @@ export const CITY_POLY_ROLE = {
   'fort-bastion': 41,
   'fort-gatehouse': 42,
   'ruin-masonry': 43,
+  // Rural, peri-urban agricultural & industrial ground surfaces (44..49)
+  pasture: 44,
+  orchard: 45,
+  paddy: 46,
+  'quarry-pit': 47,
+  'salt-pan': 48,
+  'industrial-yard': 49,
 } as const;
 
 export const CITY_LINE_KIND = {
@@ -94,7 +102,13 @@ export type CityGroundKind =
   | 'field'
   | 'terrace'
   | 'canopy-zone'
-  | 'platform';
+  | 'platform'
+  | 'pasture'
+  | 'orchard'
+  | 'paddy'
+  | 'quarry-pit'
+  | 'salt-pan'
+  | 'industrial-yard';
 
 export type CityWaterKind =
   | 'canal'
@@ -128,7 +142,17 @@ export type CityBuildingKind =
   | 'hive-cell'
   | 'flora-pod'
   | 'clockwork-module'
-  | 'shrine';
+  | 'shrine'
+  | 'barn'
+  | 'mill'
+  | 'smithy'
+  | 'bakery'
+  | 'brewery'
+  | 'tannery'
+  | 'kiln'
+  | 'smelter'
+  | 'mine-head'
+  | 'sawmill';
 
 export type CityLandmarkPartRole =
   | 'plinth'
@@ -361,6 +385,15 @@ export interface CityTransitHubs {
   teleportDeflectRadiusM: number;
 }
 
+export interface CityPeriUrbanBelt {
+  regime: AgrarianRegime;
+  boundsMeters: [number, number, number, number];
+  groundAreas: CityGroundArea[];
+  waterLines: CityWaterLine[];
+  enclosures: CityWallSegment[];
+  buildings: CityBuildingFootprint[];
+}
+
 export interface RealizedSettlementGeometry {
   version: 1;
   style: ArchitecturalStyle;
@@ -380,6 +413,8 @@ export interface RealizedSettlementGeometry {
   landmarks: CityLandmarkFeature[];
   labels: CityMicroLabel[];
   transitHubs?: CityTransitHubs;
+  /** Surrounding peri-urban fields, orchards, pastures, enclosures, and rural craft buildings. */
+  periUrban?: CityPeriUrbanBelt;
 }
 
 export type SettlementGeometryResolver = (

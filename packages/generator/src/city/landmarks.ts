@@ -400,6 +400,61 @@ function buildLandmarkParts(
     }
   } else if (kind === 'park' || kind === 'garden') {
     pushPart(ellipsePoly(s * 0.9, s * 0.68, 14, angleRad, cx, cy), 'courtyard', 1, 0);
+  } else if (kind === 'mill') {
+    const isWatermill =
+      ctx.localRiverRuns.length > 0 ||
+      ctx.settlement.physicalForm.terrainFeatures.includes('river-crossing');
+    if (isWatermill) {
+      // Watermill: stone plinth + millhouse hall + narrow side millrace channel
+      pushPart(rectPoly(s * 1.08, s * 0.78, angleRad, cx, cy), 'plinth', 1, 0);
+      const raceOff = rotateTranslate([[0, s * 0.24]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 1.15, Math.max(3.5, s * 0.18), angleRad, raceOff[0], raceOff[1]), 'water', 1, 0);
+      const houseOff = rotateTranslate([[0, -s * 0.10]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 0.86, s * 0.44, angleRad, houseOff[0], houseOff[1]), 'main', 3, 1);
+    } else {
+      // Windmill: raised circular plinth + tall octagonal tower
+      pushPart(regularPoly(12, s * 0.56, angleRad, cx, cy), 'plinth', 1, 0);
+      pushPart(regularPoly(8, s * 0.34, angleRad, cx, cy), 'tower', 4, 2);
+    }
+  } else if (kind === 'bakery') {
+    // Communal bakehouse: masonry hall with isolated domed hearth oven
+    pushPart(rectPoly(s * 0.96, s * 0.70, angleRad, cx, cy), 'main', 2, 1);
+    const ovenOff = rotateTranslate([[s * 0.22, 0]], angleRad, cx, cy)[0]!;
+    pushPart(regularPoly(10, s * 0.24, angleRad, ovenOff[0], ovenOff[1]), 'dome', 3, 3);
+  } else if (kind === 'brewery') {
+    // Brewhouse / winery / sake kura: U- or L-shaped complex around a loading court
+    pushPart(uShapePoly(s * 1.14, s * 0.88, 0.30, 0.34, angleRad, cx, cy), 'main', 3, 1);
+    const vatOff = rotateTranslate([[0, -s * 0.14]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.42, s * 0.28, angleRad, vatOff[0], vatOff[1]), 'courtyard', 1, 0);
+  } else if (kind === 'smithy') {
+    // Forge & smithy: compacted working plinth + forge hall + chimney stack
+    pushPart(rectPoly(s * 1.02, s * 0.78, angleRad, cx, cy), 'plinth', 1, 0);
+    pushPart(rectPoly(s * 0.84, s * 0.54, angleRad, cx, cy), 'main', 2, 2);
+    const stackOff = rotateTranslate([[-s * 0.24, 0]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.22, s * 0.22, angleRad, stackOff[0], stackOff[1]), 'tower', 4, 3);
+  } else if (kind === 'tannery') {
+    // Tannery: working yard plinth + twin sunken lime/bark soaking vats + long beam-house/drying loft
+    pushPart(rectPoly(s * 1.16, s * 0.86, angleRad, cx, cy), 'plinth', 1, 0);
+    const vatA = rotateTranslate([[-s * 0.22, s * 0.20]], angleRad, cx, cy)[0]!;
+    const vatB = rotateTranslate([[s * 0.22, s * 0.20]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.34, s * 0.20, angleRad, vatA[0], vatA[1]), 'water', 1, 0);
+    pushPart(rectPoly(s * 0.34, s * 0.20, angleRad, vatB[0], vatB[1]), 'water', 1, 0);
+    const loftOff = rotateTranslate([[0, -s * 0.18]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 1.02, s * 0.34, angleRad, loftOff[0], loftOff[1]), 'main', 3, 2);
+  } else if (kind === 'kiln') {
+    // Pottery/brick/tile kilns: working yard + twin circular updraft kilns (or climbing dragon kiln) + drying shed
+    pushPart(rectPoly(s * 1.14, s * 0.86, angleRad, cx, cy), 'plinth', 1, 0);
+    if (style === 'east-asian') {
+      const dragOff = rotateTranslate([[0, s * 0.18]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 0.96, s * 0.24, angleRad, dragOff[0], dragOff[1]), 'main', 3, 3);
+    } else {
+      const kA = rotateTranslate([[-s * 0.22, s * 0.18]], angleRad, cx, cy)[0]!;
+      const kB = rotateTranslate([[s * 0.22, s * 0.18]], angleRad, cx, cy)[0]!;
+      pushPart(regularPoly(10, s * 0.19, angleRad, kA[0], kA[1]), 'dome', 3, 3);
+      pushPart(regularPoly(10, s * 0.19, angleRad, kB[0], kB[1]), 'dome', 3, 3);
+    }
+    const shedOff = rotateTranslate([[0, -s * 0.20]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.92, s * 0.28, angleRad, shedOff[0], shedOff[1]), 'wing', 2, 1);
   } else if (kind === 'bathhouse' || kind === 'waterworks') {
     pushPart(rectPoly(s * 1.05, s * 0.85, angleRad, cx, cy), 'main', 2, 1);
     pushPart(rectPoly(s * 0.55, s * 0.4, angleRad, cx, cy), 'water', 1, 0);

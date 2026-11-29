@@ -1,0 +1,1098 @@
+import {
+  BIOMES,
+  createPrng,
+  deriveSeed,
+  PIN_RURAL_LAND_USE,
+  RURAL_LAND_USE_CODE,
+  ruralSiteCategoryOf,
+  type AgrarianRegime,
+  type ArchitecturalStyle,
+  type Biome,
+  type Culture,
+  type Namebase,
+  type RuralSite,
+  type RuralSiteKind,
+  type Settlement,
+  type TradeGood,
+  type WorldState,
+} from '@fantasy-maps/core';
+import { detAtan2, detCos, detSin } from './det-math.js';
+import { generateBurgName } from './naming.js';
+
+const SALT_BIOMES: ReadonlySet<Biome> = new Set(['desert', 'mediterranean-scrub', 'savanna']);
+const FOREST_BIOMES: ReadonlySet<Biome> = new Set([
+  'boreal-forest',
+  'temperate-rainforest',
+  'temperate-deciduous-forest',
+  'tropical-seasonal-forest',
+  'tropical-rainforest',
+]);
+
+/**
+ * Resolves the historically and environmentally grounded field/agrarian morphology for a site
+ * based on architectural tradition, biome, precipitation, river runoff, and local hillslope.
+ */
+export function resolveAgrarianRegime(
+  style: ArchitecturalStyle,
+  biome: Biome,
+  precipMm: number,
+  runoffFlux: number,
+  slopeGrade: number,
+): AgrarianRegime {
+  if (biome === 'wetland' || style === 'central-mexican') {
+    if (biome === 'wetland' || runoffFlux >= 14) return 'chinampa-beds';
+  }
+  if (
+    (style === 'east-asian' ||
+      style === 'southeast-asian' ||
+      style === 'south-asian' ||
+      style === 'naga-amphibious') &&
+    (precipMm >= 950 || runoffFlux >= 10)
+  ) {
+    return slopeGrade >= 0.04 ? 'hillside-terrace' : 'rice-paddy';
+  }
+  if (
+    style === 'andean' ||
+    style === 'puebloan' ||
+    style === 'xianxia-celestial' ||
+    style === 'subterranean-hold' ||
+    slopeGrade >= 0.036
+  ) {
+    return 'hillside-terrace';
+  }
+  if (
+    style === 'egyptian-mesopotamian' ||
+    style === 'islamic-persianate' ||
+    (biome === 'desert' && runoffFlux >= 4)
+  ) {
+    return 'irrigated-basin';
+  }
+  if (style === 'nomadic' || biome === 'tundra') {
+    return 'pastoral-steppe';
+  }
+  if (
+    style === 'maya' ||
+    style === 'west-african' ||
+    style === 'mississippian' ||
+    style === 'polynesian' ||
+    style === 'sylvan-canopy' ||
+    style === 'living-flora'
+  ) {
+    return 'agroforestry-milpa';
+  }
+  if (style === 'greco-roman' || style === 'east-asian' || style === 'clockwork-automaton') {
+    return 'centuriated-grid';
+  }
+  if (style === 'hillside-burrow' || biome === 'temperate-rainforest') {
+    return 'bocage-paddocks';
+  }
+  return 'open-field-strips';
+}
+
+interface SiteDescriptor {
+  specialty: string;
+  technique: string;
+  goods: TradeGood[];
+  suffixes: readonly string[];
+}
+
+function describeRuralSite(
+  kind: RuralSiteKind,
+  regime: AgrarianRegime,
+  biome: Biome,
+  style: ArchitecturalStyle,
+  elev: number,
+  tempC: number,
+  onCoast: boolean,
+  hasTectonics: boolean,
+  roll: number,
+): SiteDescriptor {
+  switch (kind) {
+    case 'farmstead': {
+      if (regime === 'rice-paddy') {
+        return {
+          specialty: 'Wet Rice',
+          technique: 'Bunded monsoon paddy basins',
+          goods: ['grain'],
+          suffixes: ['Paddies', 'Terrace', 'Hamlet', 'Basin'],
+        };
+      }
+      if (regime === 'chinampa-beds') {
+        return {
+          specialty: 'Maize & Squash',
+          technique: 'Canal-laced raised chinampa beds',
+          goods: ['grain'],
+          suffixes: ['Gardens', 'Chinampas', 'Causeway', 'Beds'],
+        };
+      }
+      if (regime === 'hillside-terrace') {
+        return {
+          specialty: style === 'andean' ? 'Potatoes & Quinoa' : 'Terraced Grain',
+          technique: style === 'andean' ? 'Stone-revetted highland andenes' : 'Contour hillside stone terraces',
+          goods: ['grain'],
+          suffixes: ['Terraces', 'Steps', 'Steading', 'Hold'],
+        };
+      }
+      if (regime === 'irrigated-basin') {
+        return {
+          specialty: 'Wheat & Barley',
+          technique: style === 'islamic-persianate' ? 'Qanat-fed irrigated basins' : 'Floodplain canal basins',
+          goods: ['grain'],
+          suffixes: ['Basin', 'Canals', 'Estate', 'Oasis'],
+        };
+      }
+      if (regime === 'agroforestry-milpa') {
+        return {
+          specialty: tempC >= 20 ? 'Cassava & Yams' : 'Maize & Legumes',
+          technique: 'Forest-garden milpa agroforestry',
+          goods: ['grain'],
+          suffixes: ['Glade', 'Clearings', 'Groves', 'Steading'],
+        };
+      }
+      if (regime === 'centuriated-grid') {
+        return {
+          specialty: 'Durum Wheat & Spelt',
+          technique: 'Surveyed centuriated estates',
+          goods: ['grain'],
+          suffixes: ['Villa', 'Grange', 'Manor', 'Estates'],
+        };
+      }
+      if (regime === 'bocage-paddocks') {
+        return {
+          specialty: 'Oats, Rye & Hay',
+          technique: 'Hedged bocage mixed enclosures',
+          goods: ['grain', 'livestock'],
+          suffixes: ['Croft', 'Paddocks', 'Farmstead', 'Hollow'],
+        };
+      }
+      return {
+        specialty: tempC < 10 ? 'Rye & Barley' : 'Wheat & Barley',
+        technique: 'Open-field ox-plough strips',
+        goods: ['grain'],
+        suffixes: ['Grange', 'Farmstead', 'Fields', 'Manor'],
+      };
+    }
+
+    case 'orchard-estate': {
+      if (biome === 'desert') {
+        return {
+          specialty: 'Dates & Pomegranates',
+          technique: 'Multi-tier shaded date-palm oasis',
+          goods: ['spices', 'grain'],
+          suffixes: ['Palm Oasis', 'Date Grove', 'Gardens'],
+        };
+      }
+      if (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest') {
+        return {
+          specialty: roll < 0.55 ? 'Pepper & Cardamom' : 'Cacao & Citrus',
+          technique: 'Understory tropical spice plantation',
+          goods: ['spices'],
+          suffixes: ['Spice Estate', 'Plantation', 'Groves'],
+        };
+      }
+      if (
+        (style === 'east-asian' || style === 'south-asian' || style === 'xianxia-celestial') &&
+        elev >= 260
+      ) {
+        return {
+          specialty: roll < 0.65 ? 'Highland Tea' : 'Mulberry Silk-Grove',
+          technique: 'Contoured hillside tea & mulberry terraces',
+          goods: ['spices', 'textiles'],
+          suffixes: ['Tea Terraces', 'Mulberry Grove', 'Estate'],
+        };
+      }
+      if (biome === 'mediterranean-scrub' || style === 'greco-roman' || style === 'islamic-persianate') {
+        const olive = roll < 0.52;
+        return {
+          specialty: olive ? 'Olives & Oil' : 'Wine Grapes',
+          technique: olive ? 'Dry-farmed terraced olive grove' : 'Hillside stone-walled vineyard',
+          goods: olive ? ['grain', 'spices'] : ['spirits'],
+          suffixes: olive ? ['Olive Groves', 'Press Estate', 'Orchards'] : ['Vineyards', 'Cellars', 'Hills'],
+        };
+      }
+      const wine = tempC >= 11 && elev >= 180 && roll < 0.45;
+      return {
+        specialty: wine ? 'Hillside Grapes' : 'Apples, Pears & Cider',
+        technique: wine ? 'Trellised valley vineyard' : 'Mixed fruit-meadow orchard (Streuobst)',
+        goods: wine ? ['spirits'] : ['grain', 'spirits'],
+        suffixes: wine ? ['Vineyards', 'Slope', 'Estate'] : ['Orchards', 'Cider Croft', 'Groves'],
+      };
+    }
+
+    case 'pastoral-ranch': {
+      if (biome === 'tundra') {
+        return {
+          specialty: 'Reindeer & Pelts',
+          technique: 'Subarctic seasonal lichen herding',
+          goods: ['livestock', 'leatherwork'],
+          suffixes: ['Camp', 'Corrals', 'Herds'],
+        };
+      }
+      if (elev >= 750 || biome === 'alpine') {
+        return {
+          specialty: style === 'andean' ? 'Alpacas & Wool' : 'Mountain Sheep & Cheese',
+          technique: 'Transhumance summer upland pastures',
+          goods: ['wool', 'livestock'],
+          suffixes: ['Fold', 'Pastures', 'Shieling', 'Corral'],
+        };
+      }
+      if (biome === 'savanna' || style === 'east-southern-african' || style === 'west-african') {
+        return {
+          specialty: 'Cattle & Hides',
+          technique: 'Thorn-ringed kraal grazing range',
+          goods: ['livestock', 'leatherwork'],
+          suffixes: ['Kraal', 'Range', 'Stockyards'],
+        };
+      }
+      if (style === 'nomadic' || biome === 'temperate-grassland') {
+        return {
+          specialty: roll < 0.5 ? 'Horses & Sheep' : 'Beef Cattle & Wool',
+          technique: 'Extensive open-steppe pastoralism',
+          goods: ['livestock', 'wool'],
+          suffixes: ['Ranch', 'Corrals', 'Steppe Fold', 'Runs'],
+        };
+      }
+      return {
+        specialty: 'Dairy Cattle & Sheep',
+        technique: 'Enclosed meadow dairying & haymaking',
+        goods: ['livestock', 'wool'],
+        suffixes: ['Dairy', 'Pastures', 'Steading', 'Fold'],
+      };
+    }
+
+    case 'mine': {
+      const precious = (hasTectonics || elev >= 1400) && roll < 0.34;
+      const copper = !precious && roll < 0.58;
+      const coal = !precious && !copper && elev < 950 && roll < 0.78;
+      const metal = precious
+        ? roll < 0.14
+          ? 'Gold Ore'
+          : 'Silver Ore'
+        : copper
+          ? 'Copper & Tin Ore'
+          : coal
+            ? 'Coal Seam'
+            : 'Iron Ore';
+      return {
+        specialty: metal,
+        technique:
+          style === 'subterranean-hold'
+            ? 'Deep adit gallery & ore-stamping haulage'
+            : elev >= 1000
+              ? 'Adit drift mine & gravity ore-washing'
+              : 'Timbered shaft mine & spoil heaps',
+        goods: ['ore'],
+        suffixes: ['Mine', 'Delving', 'Diggings', 'Pits'],
+      };
+    }
+
+    case 'quarry': {
+      const stone =
+        elev >= 900
+          ? 'Granite & Slate'
+          : biome === 'mediterranean-scrub' || style === 'greco-roman'
+            ? 'Marble & Limestone'
+            : 'Building Limestone';
+      return {
+        specialty: stone,
+        technique: 'Stepped bench quarrying & wedge splitting',
+        goods: ['stone'],
+        suffixes: ['Quarry', 'Stoneworks', 'Cut', 'Crag'],
+      };
+    }
+
+    case 'saltworks': {
+      return {
+        specialty: onCoast ? 'Sea Salt' : 'Brine Salt',
+        technique: onCoast
+          ? 'Tidal evaporation saltern pans'
+          : 'Saline-lake crystallizer pans & boiling house',
+        goods: ['salt'],
+        suffixes: ['Salterns', 'Salt Pans', 'Saltworks', 'Brine Yards'],
+      };
+    }
+
+    case 'logging-camp': {
+      return {
+        specialty: roll < 0.45 ? 'Charcoal & Firewood' : 'Structural Timber',
+        technique:
+          roll < 0.45
+            ? 'Coppiced woodland & earthen charcoal clamps'
+            : 'Selective felling, sawpits & river rafting',
+        goods: ['timber'],
+        suffixes: ['Logging Camp', 'Timber Yard', 'Charcoal Woods', 'Sawpit'],
+      };
+    }
+
+    case 'watermill': {
+      const fulling = roll < 0.28;
+      const saw = !fulling && biome.includes('forest') && roll < 0.56;
+      return {
+        specialty: fulling ? 'Fulled Wool Cloth' : saw ? 'Sawn Lumber' : 'Stone-Ground Flour',
+        technique: fulling
+          ? 'Millrace trip-hammers & tenter drying frames'
+          : saw
+            ? 'Water-driven reciprocating sawmill'
+            : 'Overshot millrace & buhrstone gristmill',
+        goods: fulling ? ['textiles'] : saw ? ['timber'] : ['grain'],
+        suffixes: fulling ? ['Fulling Mill', 'Walkmill'] : saw ? ['Sawmill', 'Lumber Mill'] : ['Mill', 'Watermill', 'Ford Mill'],
+      };
+    }
+
+    case 'windmill': {
+      return {
+        specialty: 'Stone-Ground Flour',
+        technique:
+          style === 'islamic-persianate'
+            ? 'Vertical-axis Persian panemone windmill'
+            : 'Ridge-sited post & tower grain windmill',
+        goods: ['grain'],
+        suffixes: ['Windmill', 'Mill Ridge', 'Sails'],
+      };
+    }
+
+    case 'smelter': {
+      return {
+        specialty: 'Wrought Iron & Blooms',
+        technique:
+          style === 'andean'
+            ? 'Wind-draft huayrachina hill smelter'
+            : style === 'east-asian'
+              ? 'Tatara clay-furnace ironworks'
+              : 'Charcoal-fired bloomery & trip-hammer forge',
+        goods: ['metalware', 'ore'],
+        suffixes: ['Bloomery', 'Ironworks', 'Smelter', 'Foundry'],
+      };
+    }
+
+    case 'kiln-works': {
+      const glass = roll < 0.22;
+      const brick = !glass && roll < 0.62;
+      return {
+        specialty: glass ? 'Blown Glassware' : brick ? 'Fired Brick & Roof Tile' : 'Earthenware & Stoneware',
+        technique:
+          style === 'east-asian'
+            ? 'Hillside multi-chamber dragon kiln'
+            : glass
+              ? 'Wood-ash furnace & annealing lehr'
+              : 'Updraft clay-pit bottle kilns & drying sheds',
+        goods: glass ? ['glassware'] : ['pottery'],
+        suffixes: glass ? ['Glasshouse', 'Glassworks'] : brick ? ['Brickworks', 'Tile Kilns'] : ['Potteries', 'Kiln Works'],
+      };
+    }
+
+    case 'brewery-winery': {
+      if (style === 'greco-roman' || biome === 'mediterranean-scrub') {
+        return {
+          specialty: 'Estate Wine',
+          technique: 'Gravity-fed stone winepress & hillside cellars',
+          goods: ['spirits'],
+          suffixes: ['Winery', 'Cellars', 'Press-House'],
+        };
+      }
+      if (style === 'east-asian') {
+        return {
+          specialty: 'Rice Sake',
+          technique: 'Timber kura koji-room & winter fermentation vats',
+          goods: ['spirits'],
+          suffixes: ['Kura', 'Sake Works', 'Brewhouse'],
+        };
+      }
+      if (style === 'andean') {
+        return {
+          specialty: 'Maize Chicha',
+          technique: 'Hearth-boiled courtyard fermentation jars',
+          goods: ['spirits'],
+          suffixes: ['Chicha Court', 'Brewhouse'],
+        };
+      }
+      return {
+        specialty: style === 'norse-scandinavian' ? 'Honey Mead & Ale' : 'Malted Ale & Cider',
+        technique: 'Spring-fed malthouse, copper mash-tun & cool cellars',
+        goods: ['spirits'],
+        suffixes: ['Brewery', 'Malthouse', 'Abbey Brewhouse'],
+      };
+    }
+
+    case 'tannery-dyeworks': {
+      const dye = roll < 0.35;
+      return {
+        specialty: dye ? 'Dyed Wool & Linen' : 'Bark-Tanned Leather',
+        technique: dye
+          ? 'Downstream woad/madder dye vats & rinsing channel'
+          : 'Downstream lime-soaking pits, oak-bark vats & drying lofts',
+        goods: dye ? ['textiles'] : ['leatherwork'],
+        suffixes: dye ? ['Dyeworks', 'Dye-Vats'] : ['Tannery', 'Tan-Pits', 'Currier Yard'],
+      };
+    }
+  }
+}
+
+function defaultRadiusMetersFor(kind: RuralSiteKind): number {
+  switch (kind) {
+    case 'farmstead':
+      return 340;
+    case 'orchard-estate':
+      return 300;
+    case 'pastoral-ranch':
+      return 360;
+    case 'mine':
+      return 240;
+    case 'quarry':
+      return 230;
+    case 'saltworks':
+      return 290;
+    case 'logging-camp':
+      return 250;
+    case 'watermill':
+      return 190;
+    case 'windmill':
+      return 200;
+    case 'smelter':
+      return 210;
+    case 'kiln-works':
+      return 210;
+    case 'brewery-winery':
+      return 230;
+    case 'tannery-dyeworks':
+      return 195;
+  }
+}
+
+/** Deterministic spatial noise in [0, 1) from cell coordinates for cohesive estate/orchard clusters. */
+function coarseClusterHash(lon: number, lat: number, seed: number, freq: number): number {
+  const gx = Math.floor(lon * freq);
+  const gy = Math.floor(lat * freq);
+  let h = (gx * 374761393 + gy * 668265263 + (seed ^ 0x9e3779b9)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = h ^ (h >>> 16);
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * Classifies countryside rural land use across every dry-land cell (`cells.ruralLandUse`) and
+ * places historically & environmentally grounded `RuralSite` complexes (`state.ruralSites`).
+ *
+ * Uses strictly its own derived PRNG and reads only terrain, climate, biomes, rivers, cultures,
+ * settlements, and non-transit land/sea routes, so results are deterministic, engine-independent,
+ * and invariant to rail/airship/teleportation toggles.
+ */
+export function generateRuralEconomy(state: WorldState): void {
+  const { mesh, cells, settlements, cultures, namebases, routes } = state;
+  const n = mesh.cellCount;
+
+  if (!cells.ruralLandUse || cells.ruralLandUse.length !== n) {
+    cells.ruralLandUse = new Uint8Array(n);
+  }
+  const landUse = cells.ruralLandUse;
+
+  const pinnedSites = (state.ruralSites ?? []).filter((s) => s.pinned);
+  if (n === 0 || settlements.length === 0) {
+    state.ruralSites = pinnedSites;
+    return;
+  }
+
+  const seed = deriveSeed(state.meta.worldSeed, 'rural-economy:v1');
+  const rng = createPrng(seed);
+
+  const cultureById = new Map<number, Culture>(cultures.map((c) => [c.id, c]));
+  const namebaseById = new Map<string, Namebase>(namebases.map((nb) => [nb.id, nb]));
+  const settlementById = new Map<number, Settlement>(settlements.map((s) => [s.id, s]));
+  const defaultNb = namebases[0];
+
+  // Approximate cell spacing in meters for slope grade computation
+  const b = state.meta.bounds;
+  const midLatRad = ((b.minLat + b.maxLat) * 0.5 * Math.PI) / 180;
+  const mapWidthM =
+    ((b.maxLon - b.minLon) * Math.PI) / 180 * state.meta.planetRadiusMeters * Math.max(0.15, detCos(midLatRad));
+  const mapHeightM = ((b.maxLat - b.minLat) * Math.PI) / 180 * state.meta.planetRadiusMeters;
+  const approxCellSpacingM = Math.max(500, Math.sqrt((mapWidthM * mapHeightM) / Math.max(1, n)));
+
+  // 1. Mark cells traversed by land roads/trails (ignoring rail/airship/teleportation for invariance)
+  const onLandRoute = new Uint8Array(n);
+  for (const r of routes) {
+    if (r.medium !== 'land') continue;
+    const path = r.cellPath;
+    for (let i = 0; i < path.length; i++) {
+      const c = path[i]!;
+      if (c < n) onLandRoute[c] = 1;
+    }
+  }
+
+  // 2. Multi-source BFS over dry land from all settlements (Von Thünen proximity rings)
+  const hopDist = new Uint8Array(n);
+  hopDist.fill(255);
+  const nearestSettId = new Int32Array(n);
+  nearestSettId.fill(-1);
+  const isSettlementCell = new Uint8Array(n);
+
+  const queue = new Int32Array(n);
+  let qHead = 0;
+  let qTail = 0;
+  const sortedSettlements = [...settlements].sort((a, b2) => a.id - b2.id);
+  for (const s of sortedSettlements) {
+    const c = s.cellId;
+    if (c < 0 || c >= n) continue;
+    isSettlementCell[c] = 1;
+    if (hopDist[c] === 255) {
+      hopDist[c] = 0;
+      nearestSettId[c] = s.id;
+      queue[qTail++] = c;
+    }
+  }
+
+  const MAX_RURAL_HOPS = 11;
+  while (qHead < qTail) {
+    const u = queue[qHead++]!;
+    const d = hopDist[u]!;
+    if (d >= MAX_RURAL_HOPS) continue;
+    const nd = d + 1;
+    const sid = nearestSettId[u]!;
+    const sOff = mesh.cellNeighborOffsets[u]!;
+    const eOff = mesh.cellNeighborOffsets[u + 1]!;
+    for (let k = sOff; k < eOff; k++) {
+      const v = mesh.cellNeighborIds[k]!;
+      if (hopDist[v] !== 255) continue;
+      if (cells.elevationMeters[v]! < 0 || cells.waterbodyId[v] !== -1) continue;
+      hopDist[v] = nd;
+      nearestSettId[v] = sid;
+      queue[qTail++] = v;
+    }
+  }
+
+  // 3. Precompute local slope grade, coastal/lake adjacency, and downhill flow angle per dry cell
+  const slopeGrade = new Float32Array(n);
+  const touchesCoast = new Uint8Array(n);
+  const touchesLake = new Uint8Array(n);
+  const flowAngle = new Float32Array(n);
+  const hasTectonics = (state.tectonicPlates?.length ?? 0) > 0;
+  const hasSeismic = Boolean(cells.seismicHazard && cells.seismicHazard.length === n);
+
+  for (let c = 0; c < n; c++) {
+    const elev = cells.elevationMeters[c]!;
+    if (elev < 0 || cells.waterbodyId[c] !== -1) continue;
+    const sOff = mesh.cellNeighborOffsets[c]!;
+    const eOff = mesh.cellNeighborOffsets[c + 1]!;
+    let maxDiff = 0;
+    let bestDownNb = -1;
+    let bestDownDiff = -Infinity;
+    const cLon = mesh.cellLon[c]!;
+    const cLat = mesh.cellLat[c]!;
+    for (let k = sOff; k < eOff; k++) {
+      const nb = mesh.cellNeighborIds[k]!;
+      const wb = cells.waterbodyId[nb]!;
+      if (wb === 0) touchesCoast[c] = 1;
+      else if (wb > 0) touchesLake[c] = 1;
+      const nbElev = Math.max(0, cells.elevationMeters[nb]!);
+      const diff = Math.abs(elev - nbElev);
+      if (diff > maxDiff) maxDiff = diff;
+      const drop = elev - nbElev;
+      if (drop > bestDownDiff) {
+        bestDownDiff = drop;
+        bestDownNb = nb;
+      }
+    }
+    slopeGrade[c] = maxDiff / approxCellSpacingM;
+    if (bestDownNb >= 0) {
+      const dx = (mesh.cellLon[bestDownNb]! - cLon) * Math.max(0.2, detCos((cLat * Math.PI) / 180));
+      const dy = mesh.cellLat[bestDownNb]! - cLat;
+      flowAngle[c] = detAtan2(dy, dx);
+    }
+  }
+
+  // 4. Classify cell-level macro rural land use
+  const clusterFreq = Math.max(0.75, Math.min(6.5, 36 / Math.max(1, b.maxLon - b.minLon)));
+  for (let c = 0; c < n; c++) {
+    if ((cells.pinnedMask[c]! & PIN_RURAL_LAND_USE) !== 0) continue;
+    const elev = cells.elevationMeters[c]!;
+    if (elev < 0 || cells.waterbodyId[c] !== -1) {
+      landUse[c] = RURAL_LAND_USE_CODE.none;
+      continue;
+    }
+
+    const hops = hopDist[c]!;
+    const biome = BIOMES[cells.biomeId[c]!]!;
+    if (biome === 'ice' || biome === 'ocean' || biome === 'lake') {
+      landUse[c] = RURAL_LAND_USE_CODE.none;
+      continue;
+    }
+
+    const temp = cells.tempMeanC[c]!;
+    const precip = cells.precipMm[c]!;
+    const flux = cells.runoffFlux[c]!;
+    const slope = slopeGrade[c]!;
+    const seismic = hasSeismic ? cells.seismicHazard[c]! : 0;
+    const onRoad = onLandRoute[c] === 1;
+    const coast = touchesCoast[c] === 1;
+    const lake = touchesLake[c] === 1;
+
+    const culture = cultureById.get(cells.cultureId[c]!);
+    const style: ArchitecturalStyle = culture?.architecturalStyle ?? 'medieval-european';
+    const sett = (nearestSettId[c] ?? -1) >= 0 ? settlementById.get(nearestSettId[c]!) : undefined;
+    const popReachBonus = sett && sett.population >= 18_000 ? 2 : sett && sett.population >= 5_000 ? 1 : 0;
+    const effHops = hops - (onRoad ? 1 : 0);
+
+    // Beyond settled reach: only high-value nomadic steppe grazing or rich mineral mountains
+    if (hops > 8 + popReachBonus) {
+      if (
+        (style === 'nomadic' || biome === 'temperate-grassland' || biome === 'savanna') &&
+        hops <= 11 &&
+        cells.polityId[c]! > 0
+      ) {
+        landUse[c] = RURAL_LAND_USE_CODE.pasture;
+      } else {
+        landUse[c] = RURAL_LAND_USE_CODE.none;
+      }
+      continue;
+    }
+
+    const cluster = coarseClusterHash(mesh.cellLon[c]!, mesh.cellLat[c]!, seed, clusterFreq);
+    const regime = resolveAgrarianRegime(style, biome, precip, flux, slope);
+
+    // A. Extractive: saltworks on arid/mediterranean coasts & lakes, or ore/stone in steep uplands
+    const isSaltCoast = (coast || lake) && SALT_BIOMES.has(biome) && hops <= 6 && cluster > 0.56;
+    const isMineralUpland =
+      hops <= 9 &&
+      ((elev >= 720 && slope >= 0.042) ||
+        (elev >= 480 && seismic >= 115 && slope >= 0.025) ||
+        (elev >= 1200 && biome === 'alpine' && hops <= 6));
+    if (isSaltCoast || (isMineralUpland && cluster > 0.34)) {
+      landUse[c] = RURAL_LAND_USE_CODE['mining-quarry'];
+      continue;
+    }
+
+    // B. Desert: only habitable along river corridors / oases
+    if (biome === 'desert') {
+      if (flux >= 5 && hops <= 6) {
+        landUse[c] = cluster < 0.28 && hops <= 3 ? RURAL_LAND_USE_CODE.orchard : RURAL_LAND_USE_CODE['arable-irrigated'];
+      } else if (flux >= 2 && hops <= 4) {
+        landUse[c] = RURAL_LAND_USE_CODE.pasture;
+      } else {
+        landUse[c] = RURAL_LAND_USE_CODE.none;
+      }
+      continue;
+    }
+
+    // C. Tundra & Alpine: seasonal pastoralism only
+    if (biome === 'tundra' || biome === 'alpine') {
+      landUse[c] = hops <= 5 ? RURAL_LAND_USE_CODE.pasture : RURAL_LAND_USE_CODE.none;
+      continue;
+    }
+
+    // D. Orchards, vineyards, olive groves, tea terraces, spice plantations (inner-middle Von Thünen ring)
+    const orchardFavored =
+      (biome === 'mediterranean-scrub' && hops <= 5 && cluster < 0.34) ||
+      ((biome === 'temperate-deciduous-forest' || biome === 'temperate-rainforest') &&
+        hops >= 1 &&
+        hops <= 3 &&
+        temp >= 10.5 &&
+        cluster < 0.17) ||
+      ((biome === 'tropical-seasonal-forest' || biome === 'tropical-rainforest') &&
+        hops <= 4 &&
+        cluster < 0.26) ||
+      ((style === 'east-asian' || style === 'south-asian' || style === 'xianxia-celestial') &&
+        elev >= 240 &&
+        elev <= 1150 &&
+        precip >= 850 &&
+        hops <= 5 &&
+        cluster < 0.30);
+
+    if (orchardFavored) {
+      landUse[c] = RURAL_LAND_USE_CODE.orchard;
+      continue;
+    }
+
+    // E. Arable cultivation (Von Thünen inner-middle ring, extended along rivers & roads)
+    const arableReach = (flux >= 6 ? 6 : 4) + popReachBonus;
+    const arableSuitable =
+      temp >= 5.5 &&
+      elev < 1450 &&
+      (precip >= 340 || flux >= 5) &&
+      (style !== 'nomadic' || hops <= 2 || flux >= 8);
+
+    if (arableSuitable && effHops <= arableReach) {
+      // On steeper forested uplands outside the immediate settlement ring, favor forestry or pasture
+      if (FOREST_BIOMES.has(biome) && hops >= 3 && (slope >= 0.04 || cluster > 0.62)) {
+        landUse[c] = RURAL_LAND_USE_CODE.forestry;
+      } else if (
+        (biome === 'temperate-grassland' || biome === 'savanna') &&
+        hops >= 3 &&
+        flux < 5 &&
+        cluster > 0.56
+      ) {
+        landUse[c] = RURAL_LAND_USE_CODE.pasture;
+      } else if (regime === 'rice-paddy' || regime === 'chinampa-beds') {
+        landUse[c] = RURAL_LAND_USE_CODE['arable-paddy'];
+      } else if (regime === 'hillside-terrace') {
+        landUse[c] = RURAL_LAND_USE_CODE['arable-terrace'];
+      } else if (regime === 'irrigated-basin') {
+        landUse[c] = RURAL_LAND_USE_CODE['arable-irrigated'];
+      } else {
+        landUse[c] = RURAL_LAND_USE_CODE['arable-strips'];
+      }
+      continue;
+    }
+
+    // F. Managed forestry & charcoal woods
+    if (FOREST_BIOMES.has(biome) && hops <= 6 + popReachBonus) {
+      landUse[c] = RURAL_LAND_USE_CODE.forestry;
+      continue;
+    }
+
+    // G. Outer ring grazing pastures & rangeland
+    if (
+      (biome === 'temperate-grassland' ||
+        biome === 'savanna' ||
+        biome === 'mediterranean-scrub' ||
+        biome === 'wetland') &&
+      hops <= 7 + popReachBonus
+    ) {
+      landUse[c] = RURAL_LAND_USE_CODE.pasture;
+      continue;
+    }
+
+    landUse[c] = RURAL_LAND_USE_CODE.none;
+  }
+
+  // 5. Light 1-pass majority smoothing over non-pinned rural cells to eliminate single-cell speckles
+  const smoothed = new Uint8Array(landUse);
+  const counts = new Uint16Array(9);
+  for (let c = 0; c < n; c++) {
+    if ((cells.pinnedMask[c]! & PIN_RURAL_LAND_USE) !== 0) continue;
+    const cur = landUse[c]!;
+    if (cur === RURAL_LAND_USE_CODE.none || cur === RURAL_LAND_USE_CODE['mining-quarry']) continue;
+    counts.fill(0);
+    let nbTotal = 0;
+    let same = 0;
+    let best = cur;
+    let bestCnt = 0;
+    const sOff = mesh.cellNeighborOffsets[c]!;
+    const eOff = mesh.cellNeighborOffsets[c + 1]!;
+    for (let k = sOff; k < eOff; k++) {
+      const nb = mesh.cellNeighborIds[k]!;
+      if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb] !== -1) continue;
+      const v = landUse[nb]!;
+      nbTotal++;
+      counts[v] = (counts[v] ?? 0) + 1;
+      if (v === cur) same++;
+      if (v !== RURAL_LAND_USE_CODE.none && counts[v]! > bestCnt) {
+        bestCnt = counts[v]!;
+        best = v;
+      }
+    }
+    if (nbTotal >= 3 && same === 0 && bestCnt >= 2) {
+      smoothed[c] = best;
+    }
+  }
+  landUse.set(smoothed);
+
+  // 6. Deterministic countryside RuralSite placement (well-spaced across land-use belts, rivers, roads, mines)
+  const targetSiteCount = Math.max(
+    18,
+    Math.min(340, Math.round(settlements.length * 1.85 + Math.sqrt(n) * 0.45)),
+  );
+  const occupiedCells = new Set<number>();
+  for (const s of settlements) occupiedCells.add(s.cellId);
+  for (const p of pinnedSites) occupiedCells.add(p.cellId);
+
+  // Spatial exclusion grid in Mercator-like degree units to prevent overlapping countryside complexes
+  const minSiteSpacingDeg = Math.max(0.06, Math.min(0.65, (b.maxLon - b.minLon) / (Math.sqrt(targetSiteCount) * 2.1)));
+  const minSpacingSq = minSiteSpacingDeg * minSiteSpacingDeg;
+  const placedCoords: Array<[number, number]> = [];
+  for (const s of settlements) placedCoords.push([s.lon, s.lat]);
+  for (const p of pinnedSites) placedCoords.push([p.lon, p.lat]);
+
+  const isTooClose = (lon: number, lat: number, mult = 1.0): boolean => {
+    const thresh = minSpacingSq * mult * mult;
+    for (let i = 0; i < placedCoords.length; i++) {
+      const dx = (lon - placedCoords[i]![0]) * Math.max(0.2, detCos((lat * Math.PI) / 180));
+      const dy = lat - placedCoords[i]![1];
+      if (dx * dx + dy * dy < thresh) return true;
+    }
+    return false;
+  };
+
+  interface SiteCandidate {
+    cellId: number;
+    kind: RuralSiteKind;
+    score: number;
+  }
+
+  const buckets: Record<RuralSiteKind, SiteCandidate[]> = {
+    farmstead: [],
+    'orchard-estate': [],
+    'pastoral-ranch': [],
+    mine: [],
+    quarry: [],
+    saltworks: [],
+    'logging-camp': [],
+    watermill: [],
+    windmill: [],
+    smelter: [],
+    'kiln-works': [],
+    'brewery-winery': [],
+    'tannery-dyeworks': [],
+  };
+
+  for (let c = 0; c < n; c++) {
+    if (occupiedCells.has(c) || isSettlementCell[c] === 1) continue;
+    const lu = landUse[c]!;
+    if (lu === RURAL_LAND_USE_CODE.none) continue;
+    const hops = hopDist[c]!;
+    if (hops < 1 || hops > 10) continue;
+
+    const elev = cells.elevationMeters[c]!;
+    const flux = cells.runoffFlux[c]!;
+    const slope = slopeGrade[c]!;
+    const biome = BIOMES[cells.biomeId[c]!]!;
+    const onRoad = onLandRoute[c] === 1;
+    const coast = touchesCoast[c] === 1;
+    const lake = touchesLake[c] === 1;
+    const seismic = hasSeismic ? cells.seismicHazard[c]! : 0;
+    const jitter = rng.next() * 0.35;
+
+    if (lu === RURAL_LAND_USE_CODE['mining-quarry']) {
+      if ((coast || lake) && SALT_BIOMES.has(biome)) {
+        buckets.saltworks.push({ cellId: c, kind: 'saltworks', score: 1.2 + (onRoad ? 0.35 : 0) + jitter });
+      } else if (elev >= 600 || seismic >= 110) {
+        buckets.mine.push({
+          cellId: c,
+          kind: 'mine',
+          score: 0.9 + Math.min(0.8, elev / 1800) + (seismic / 255) * 0.4 + (onRoad ? 0.25 : 0) + jitter,
+        });
+      } else {
+        buckets.quarry.push({
+          cellId: c,
+          kind: 'quarry',
+          score: 0.9 + Math.min(0.5, slope * 6) + (onRoad ? 0.4 : 0) + (hops <= 3 ? 0.3 : 0) + jitter,
+        });
+      }
+      continue;
+    }
+
+    if (lu === RURAL_LAND_USE_CODE.orchard) {
+      buckets['orchard-estate'].push({
+        cellId: c,
+        kind: 'orchard-estate',
+        score: 1.0 + (onRoad ? 0.3 : 0) + (hops <= 3 ? 0.3 : 0) + jitter,
+      });
+      if (hops <= 4 && (flux >= 3 || onRoad) && rng.next() < 0.26) {
+        buckets['brewery-winery'].push({
+          cellId: c,
+          kind: 'brewery-winery',
+          score: 0.95 + (onRoad ? 0.35 : 0) + jitter,
+        });
+      }
+      continue;
+    }
+
+    if (lu === RURAL_LAND_USE_CODE.pasture) {
+      buckets['pastoral-ranch'].push({
+        cellId: c,
+        kind: 'pastoral-ranch',
+        score: 0.9 + (onRoad ? 0.25 : 0) + jitter,
+      });
+      if (flux >= 6 && hops <= 3) {
+        buckets['tannery-dyeworks'].push({
+          cellId: c,
+          kind: 'tannery-dyeworks',
+          score: 1.05 + (onRoad ? 0.2 : 0) + jitter,
+        });
+      }
+      continue;
+    }
+
+    if (lu === RURAL_LAND_USE_CODE.forestry) {
+      buckets['logging-camp'].push({
+        cellId: c,
+        kind: 'logging-camp',
+        score: 0.85 + (flux >= 6 ? 0.35 : 0) + (onRoad ? 0.3 : 0) + jitter,
+      });
+      // Smelters where timber meets uplands/ore
+      if (elev >= 360 || slope >= 0.03) {
+        buckets.smelter.push({
+          cellId: c,
+          kind: 'smelter',
+          score: 0.9 + (flux >= 6 ? 0.3 : 0) + (elev / 1500) * 0.4 + jitter,
+        });
+      }
+      if (hops <= 4 && onRoad) {
+        buckets['kiln-works'].push({
+          cellId: c,
+          kind: 'kiln-works',
+          score: 0.85 + (flux >= 4 ? 0.25 : 0) + jitter,
+        });
+      }
+      continue;
+    }
+
+    // Arable cells (strips, paddy, terrace, irrigated)
+    buckets.farmstead.push({
+      cellId: c,
+      kind: 'farmstead',
+      score: 1.0 + (onRoad ? 0.3 : 0) + (flux >= 5 ? 0.25 : 0) + jitter,
+    });
+    if (flux >= 6 && hops <= 5) {
+      buckets.watermill.push({
+        cellId: c,
+        kind: 'watermill',
+        score: 1.1 + Math.min(0.4, flux / 40) + (onRoad ? 0.25 : 0) + jitter,
+      });
+    } else if (flux < 4 && slope < 0.03 && hops <= 4 && (coast || biome === 'temperate-grassland' || biome === 'mediterranean-scrub' || biome === 'temperate-deciduous-forest')) {
+      buckets.windmill.push({
+        cellId: c,
+        kind: 'windmill',
+        score: 0.95 + (coast ? 0.3 : 0) + (onRoad ? 0.2 : 0) + jitter,
+      });
+    }
+    if (hops <= 3 && onRoad && rng.next() < 0.22) {
+      buckets['brewery-winery'].push({ cellId: c, kind: 'brewery-winery', score: 0.85 + jitter });
+    }
+    if (hops <= 3 && flux >= 6 && rng.next() < 0.18) {
+      buckets['tannery-dyeworks'].push({ cellId: c, kind: 'tannery-dyeworks', score: 0.88 + jitter });
+    }
+    if (hops <= 3 && onRoad && rng.next() < 0.16) {
+      buckets['kiln-works'].push({ cellId: c, kind: 'kiln-works', score: 0.82 + jitter });
+    }
+  }
+
+  // Quota allocation across categories so every world gets a balanced, recognizable countryside
+  const quotas: Array<[RuralSiteKind, number]> = [
+    ['mine', Math.max(3, Math.round(targetSiteCount * 0.10))],
+    ['quarry', Math.max(2, Math.round(targetSiteCount * 0.06))],
+    ['saltworks', Math.max(1, Math.round(targetSiteCount * 0.05))],
+    ['watermill', Math.max(3, Math.round(targetSiteCount * 0.10))],
+    ['windmill', Math.max(2, Math.round(targetSiteCount * 0.06))],
+    ['smelter', Math.max(2, Math.round(targetSiteCount * 0.06))],
+    ['kiln-works', Math.max(2, Math.round(targetSiteCount * 0.06))],
+    ['tannery-dyeworks', Math.max(2, Math.round(targetSiteCount * 0.05))],
+    ['brewery-winery', Math.max(2, Math.round(targetSiteCount * 0.06))],
+    ['orchard-estate', Math.max(3, Math.round(targetSiteCount * 0.11))],
+    ['pastoral-ranch', Math.max(3, Math.round(targetSiteCount * 0.10))],
+    ['logging-camp', Math.max(2, Math.round(targetSiteCount * 0.07))],
+    ['farmstead', Math.max(4, Math.round(targetSiteCount * 0.14))],
+  ];
+
+  const ruralSites: RuralSite[] = [...pinnedSites];
+  let nextSiteId = pinnedSites.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+  const usedNames = new Set<string>(pinnedSites.map((s) => s.name));
+  const usedSiteCells = new Set<number>(occupiedCells);
+
+  for (const [kind, quota] of quotas) {
+    const list = buckets[kind];
+    list.sort((a, b2) => b2.score - a.score || a.cellId - b2.cellId);
+    let placedForKind = 0;
+    const spacingMult = kind === 'mine' || kind === 'saltworks' ? 0.72 : 1.0;
+
+    for (let i = 0; i < list.length && placedForKind < quota; i++) {
+      const cand = list[i]!;
+      const c = cand.cellId;
+      if (usedSiteCells.has(c)) continue;
+      const lon = mesh.cellLon[c]!;
+      const lat = mesh.cellLat[c]!;
+      if (isTooClose(lon, lat, spacingMult)) continue;
+
+      const cultureId = cells.cultureId[c]!;
+      const culture = cultureById.get(cultureId);
+      const style: ArchitecturalStyle = culture?.architecturalStyle ?? 'medieval-european';
+      const biome = BIOMES[cells.biomeId[c]!]!;
+      const elev = cells.elevationMeters[c]!;
+      const temp = cells.tempMeanC[c]!;
+      const precip = cells.precipMm[c]!;
+      const flux = cells.runoffFlux[c]!;
+      const slope = slopeGrade[c]!;
+      const onCoast = touchesCoast[c] === 1;
+      const regime = resolveAgrarianRegime(style, biome, precip, flux, slope);
+
+      const siteSeed = deriveSeed(seed, `rural-site:${c}:${kind}`);
+      const siteRng = createPrng(siteSeed);
+      const desc = describeRuralSite(
+        kind,
+        regime,
+        biome,
+        style,
+        elev,
+        temp,
+        onCoast,
+        hasTectonics,
+        siteRng.next(),
+      );
+
+      const nb = (culture ? namebaseById.get(culture.namebaseId) : undefined) ?? defaultNb;
+      const suffix = desc.suffixes[Math.floor(siteRng.next() * desc.suffixes.length)] ?? 'Works';
+      let baseName = nb ? generateBurgName(nb, siteRng, usedNames) : `Site ${nextSiteId}`;
+      let fullName = `${baseName} ${suffix}`;
+      if (usedNames.has(fullName)) {
+        baseName = nb ? generateBurgName(nb, siteRng, usedNames) : `Site ${nextSiteId}`;
+        fullName = `${baseName} ${suffix}`;
+      }
+      usedNames.add(fullName);
+
+      // Orientation aligned to river flow, hillslope contour, or gentle deterministic angle
+      const orientationRad =
+        flux >= 6
+          ? flowAngle[c]!
+          : slope >= 0.025
+            ? flowAngle[c]! + Math.PI * 0.5
+            : (siteRng.next() - 0.5) * Math.PI;
+
+      ruralSites.push({
+        id: nextSiteId++,
+        name: fullName,
+        kind,
+        category: ruralSiteCategoryOf(kind),
+        specialty: desc.specialty,
+        technique: desc.technique,
+        regime,
+        cellId: c,
+        lon,
+        lat,
+        polityId: cells.polityId[c]!,
+        cultureId,
+        style,
+        nearestSettlementId: nearestSettId[c]!,
+        orientationRad,
+        radiusMeters: Math.round(defaultRadiusMetersFor(kind) * (0.88 + siteRng.next() * 0.24)),
+        siteSeed,
+        goods: desc.goods,
+        siteContext: {
+          onRiver: flux >= 6,
+          onCoast,
+          nearRoad: onLandRoute[c] === 1,
+          slopeGrade: Number(slope.toFixed(4)),
+          elevationMeters: Math.round(elev),
+        },
+        pinned: false,
+      });
+
+      usedSiteCells.add(c);
+      placedCoords.push([lon, lat]);
+      placedForKind++;
+    }
+  }
+
+  // Deterministic ordering by id
+  ruralSites.sort((a, b2) => a.id - b2.id);
+  state.ruralSites = ruralSites;
+}
+
+/**
+ * Remaps `state.ruralSites` lon/lat and rotates `orientationRad` during world rescale/rotation.
+ */
+export function remapRuralSites(
+  state: WorldState,
+  remapPoint: (lon: number, lat: number) => [number, number],
+  quarterTurnsCw: 0 | 1 | 2 | 3,
+): void {
+  const sites = state.ruralSites;
+  if (!sites || sites.length === 0) return;
+  const rotDelta = -quarterTurnsCw * (Math.PI * 0.5);
+  for (const site of sites) {
+    const [lon, lat] = remapPoint(site.lon, site.lat);
+    site.lon = lon;
+    site.lat = lat;
+    if (quarterTurnsCw !== 0) {
+      site.orientationRad = detAtan2(detSin(site.orientationRad + rotDelta), detCos(site.orientationRad + rotDelta));
+    }
+  }
+}
