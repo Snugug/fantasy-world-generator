@@ -225,8 +225,8 @@ void main() {
     if (tone >= 0.5 && tone < 1.5) cropCol = mix(flora, vec3(0.62, 0.75, 0.42), 0.55);
     else if (tone >= 1.5 && tone < 2.5) cropCol = mix(ground, vec3(0.66, 0.55, 0.38), 0.52);
     else if (tone >= 2.5) cropCol = vec3(0.84, 0.77, 0.52);
-    col = mix(cropCol, ground, 0.14) * (0.92 + furrow * 0.10 * (1.0 - smoothstep(0.35, 0.90, fFreq)));
-    alpha = 0.62;
+    col = mix(cropCol, ground, 0.12) * (0.92 + fidHash * 0.11) * (0.94 + furrow * 0.09 * (1.0 - smoothstep(0.35, 0.90, fFreq)));
+    alpha = 0.66;
   } else if (role == 6) {
     col = mix(plaza, blockCol, 0.30 + clamp(tone, 0.0, 3.0) * 0.12);
     alpha = 0.62;

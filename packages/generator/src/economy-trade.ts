@@ -36,6 +36,8 @@ export const DEMAND_TONNES_PER_CAPITA: Readonly<Record<TradeGood, number>> = {
   grain: 0.25,
   fish: 0.02,
   livestock: 0.03,
+  dairy: 0.015,
+  fruit: 0.018,
   salt: 0.005,
   timber: 0.15,
   stone: 0.05,
@@ -47,6 +49,7 @@ export const DEMAND_TONNES_PER_CAPITA: Readonly<Record<TradeGood, number>> = {
   pottery: 0.006,
   leatherwork: 0.002,
   spirits: 0.01,
+  wine: 0.008,
   glassware: 0.0005,
   paper: 0.0002,
 };
@@ -63,6 +66,8 @@ export const RAW_YIELD_TONNES_PER_WORKER: Readonly<Record<TradeGood, number>> = 
   grain: 0.6,
   fish: 0.15,
   livestock: 0.08,
+  dairy: 0.055,
+  fruit: 0.11,
   salt: 0.05,
   timber: 0.4,
   stone: 0.15,
@@ -74,6 +79,7 @@ export const RAW_YIELD_TONNES_PER_WORKER: Readonly<Record<TradeGood, number>> = 
   pottery: 0,
   leatherwork: 0,
   spirits: 0,
+  wine: 0,
   glassware: 0,
   paper: 0,
 };
@@ -89,6 +95,26 @@ const WOOL_PASTURE: Readonly<Record<string, number>> = {
   'temperate-grassland': 0.85,
   tundra: 0.35,
   alpine: 0.12,
+};
+/** Orchard, vineyard, olive, citrus, and grove suitability per biome. */
+const FRUIT_ORCHARD_SCORE: Readonly<Record<string, number>> = {
+  'mediterranean-scrub': 0.92,
+  'temperate-deciduous-forest': 0.62,
+  'temperate-rainforest': 0.46,
+  'tropical-seasonal-forest': 0.78,
+  'tropical-rainforest': 0.65,
+  savanna: 0.22,
+};
+/** Dairy cattle, sheep, and goat milk/cheese suitability per biome. */
+const DAIRY_PASTURE_SCORE: Readonly<Record<string, number>> = {
+  'temperate-grassland': 0.88,
+  'temperate-deciduous-forest': 0.56,
+  'temperate-rainforest': 0.62,
+  'mediterranean-scrub': 0.42,
+  savanna: 0.48,
+  alpine: 0.52,
+  wetland: 0.34,
+  tundra: 0.18,
 };
 
 export const WORKSHOP_SHARE: Readonly<Record<AdministrativeTier, number>> = {
@@ -126,9 +152,16 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
     let saltShare = 0;
     let woolAcc = 0;
     let spiceShare = 0;
+    let fruitAcc = 0;
+    let dairyAcc = 0;
+    let seismicOreBoost = 0;
+    const hasSeismic = Boolean(cells.seismicHazard && cells.seismicHazard.length === mesh.cellCount);
     for (const c of ring) {
       const biome = BIOMES[cells.biomeId[c]!]!;
       if (cells.elevationMeters[c]! > STONE_MIN_ELEVATION_M) highShare++;
+      if (hasSeismic && (cells.seismicHazard![c] ?? 0) >= 115 && cells.elevationMeters[c]! >= 450) {
+        seismicOreBoost += 0.35;
+      }
       if (SALT_BIOMES.has(biome)) {
         let wet = false;
         const cs = mesh.cellNeighborOffsets[c]!;
@@ -141,15 +174,24 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
         if (wet) saltShare++;
       }
       woolAcc += WOOL_PASTURE[biome] ?? 0;
+      dairyAcc += DAIRY_PASTURE_SCORE[biome] ?? 0;
+      if (biome === 'desert' && (cells.runoffFlux[c] ?? 0) >= 4) {
+        fruitAcc += 0.55;
+      } else {
+        fruitAcc += FRUIT_ORCHARD_SCORE[biome] ?? 0;
+      }
       if (SPICE_BIOMES.has(biome)) spiceShare++;
     }
+    const oreScore = Math.min(1, p.miningScore + seismicOreBoost / n);
     const scores: Partial<Record<TradeGood, number>> = {
       grain: p.grainScore,
       timber: p.timberScore,
-      ore: p.miningScore,
+      ore: oreScore,
       livestock: p.livestockScore,
+      dairy: dairyAcc / n,
+      fruit: fruitAcc / n,
       fish: p.maritimeScore,
-      stone: p.miningScore * STONE_MINING_MULTIPLIER * (highShare / n),
+      stone: oreScore * STONE_MINING_MULTIPLIER * (highShare / n),
       salt: saltShare / n,
       wool: WOOL_LIVESTOCK_FRACTION * (woolAcc / n),
       spices: spiceShare / n,

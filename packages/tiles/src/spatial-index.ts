@@ -33,6 +33,7 @@ import {
   type SeismicHazardLevel,
   type Settlement,
   type SettlementGeometryResolver,
+  type TradeGood,
   type TectonicPlate,
   type UrbanDensity,
   type Volcano,
@@ -100,6 +101,8 @@ export interface HitTestResult {
   ruralLandUse: RuralLandUseKind;
   ruralSite: RuralSite | null;
   periUrbanKind: CityGroundKind | null;
+  periUrbanLabel: string | null;
+  periUrbanGood: TradeGood | null;
   seismicHazard: number;
   seismicHazardLevel: SeismicHazardLevel;
   tectonicPlateName: string | null;
@@ -495,6 +498,8 @@ export class SpatialQueryEngine {
         ruralLandUse: 'none',
         ruralSite: null,
         periUrbanKind: null,
+        periUrbanLabel: null,
+        periUrbanGood: null,
         seismicHazard: 0,
         seismicHazardLevel: 'minimal',
         tectonicPlateName: null,
@@ -568,6 +573,8 @@ export class SpatialQueryEngine {
     let hitLandmark: HitLandmarkDetails | null = null;
     let hitBuilding: HitBuildingDetails | null = null;
     let hitPeriUrbanKind: CityGroundKind | null = null;
+    let hitPeriUrbanLabel: string | null = null;
+    let hitPeriUrbanGood: TradeGood | null = null;
 
     if (zoom >= 11 && sHits.length > 0) {
       const radiusM = meta.planetRadiusMeters;
@@ -669,13 +676,13 @@ export class SpatialQueryEngine {
               break;
             }
           }
-          if (!hitBuilding) {
-            for (const pg of geom.periUrban.groundAreas) {
-              if (pg.kind === 'canopy-zone') continue;
-              if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
-                hitPeriUrbanKind = pg.kind;
-                break;
-              }
+          for (const pg of geom.periUrban.groundAreas) {
+            if (pg.kind === 'canopy-zone') continue;
+            if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
+              hitPeriUrbanKind = pg.kind;
+              hitPeriUrbanLabel = pg.detailLabel ?? null;
+              hitPeriUrbanGood = pg.produceGood ?? null;
+              break;
             }
           }
         }
@@ -894,6 +901,15 @@ export class SpatialQueryEngine {
                   break;
                 }
               }
+              for (const pg of rGeom.groundAreas) {
+                if (pg.kind === 'canopy-zone') continue;
+                if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
+                  hitPeriUrbanKind = pg.kind;
+                  hitPeriUrbanLabel = pg.detailLabel ?? null;
+                  hitPeriUrbanGood = pg.produceGood ?? null;
+                  break;
+                }
+              }
               break;
             }
           }
@@ -974,6 +990,8 @@ export class SpatialQueryEngine {
       ruralLandUse,
       ruralSite: bestRuralSite,
       periUrbanKind: hitPeriUrbanKind,
+      periUrbanLabel: hitPeriUrbanLabel,
+      periUrbanGood: hitPeriUrbanGood,
       seismicHazard: rawSeismic,
       seismicHazardLevel: classifySeismicHazard(rawSeismic),
       tectonicPlateName,

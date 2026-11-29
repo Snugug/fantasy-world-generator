@@ -5,6 +5,7 @@ import type {
   InstitutionScale,
   Settlement,
   SettlementScaleBand,
+  TradeGood,
   UrbanDensity,
   WallMaterial,
   WardLandUse,
@@ -189,6 +190,10 @@ export interface CityGroundArea {
   tone: number;
   minZoom: number;
   styleIndex?: number;
+  /** Optional specific crop, orchard, livestock, or yard description (e.g., "Apple & Pear Orchard"). */
+  detailLabel?: string;
+  /** Optional primary trade good produced on this parcel (e.g., `'fruit'`, `'grain'`, `'dairy'`). */
+  produceGood?: TradeGood;
 }
 
 export interface CityWaterArea {

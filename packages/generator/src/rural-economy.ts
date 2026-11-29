@@ -178,7 +178,7 @@ function describeRuralSite(
         return {
           specialty: 'Dates & Pomegranates',
           technique: 'Multi-tier shaded date-palm oasis',
-          goods: ['spices', 'grain'],
+          goods: ['fruit', 'spices'],
           suffixes: ['Palm Oasis', 'Date Grove', 'Gardens'],
         };
       }
@@ -186,7 +186,7 @@ function describeRuralSite(
         return {
           specialty: roll < 0.55 ? 'Pepper & Cardamom' : 'Cacao & Citrus',
           technique: 'Understory tropical spice plantation',
-          goods: ['spices'],
+          goods: ['fruit', 'spices'],
           suffixes: ['Spice Estate', 'Plantation', 'Groves'],
         };
       }
@@ -197,7 +197,7 @@ function describeRuralSite(
         return {
           specialty: roll < 0.65 ? 'Highland Tea' : 'Mulberry Silk-Grove',
           technique: 'Contoured hillside tea & mulberry terraces',
-          goods: ['spices', 'textiles'],
+          goods: ['fruit', 'spices', 'textiles'],
           suffixes: ['Tea Terraces', 'Mulberry Grove', 'Estate'],
         };
       }
@@ -206,7 +206,7 @@ function describeRuralSite(
         return {
           specialty: olive ? 'Olives & Oil' : 'Wine Grapes',
           technique: olive ? 'Dry-farmed terraced olive grove' : 'Hillside stone-walled vineyard',
-          goods: olive ? ['grain', 'spices'] : ['spirits'],
+          goods: olive ? ['fruit', 'spices'] : ['fruit', 'wine'],
           suffixes: olive ? ['Olive Groves', 'Press Estate', 'Orchards'] : ['Vineyards', 'Cellars', 'Hills'],
         };
       }
@@ -214,7 +214,7 @@ function describeRuralSite(
       return {
         specialty: wine ? 'Hillside Grapes' : 'Apples, Pears & Cider',
         technique: wine ? 'Trellised valley vineyard' : 'Mixed fruit-meadow orchard (Streuobst)',
-        goods: wine ? ['spirits'] : ['grain', 'spirits'],
+        goods: wine ? ['fruit', 'wine'] : ['fruit', 'wine'],
         suffixes: wine ? ['Vineyards', 'Slope', 'Estate'] : ['Orchards', 'Cider Croft', 'Groves'],
       };
     }
@@ -224,7 +224,7 @@ function describeRuralSite(
         return {
           specialty: 'Reindeer & Pelts',
           technique: 'Subarctic seasonal lichen herding',
-          goods: ['livestock', 'leatherwork'],
+          goods: ['livestock', 'dairy', 'leatherwork'],
           suffixes: ['Camp', 'Corrals', 'Herds'],
         };
       }
@@ -232,7 +232,7 @@ function describeRuralSite(
         return {
           specialty: style === 'andean' ? 'Alpacas & Wool' : 'Mountain Sheep & Cheese',
           technique: 'Transhumance summer upland pastures',
-          goods: ['wool', 'livestock'],
+          goods: ['wool', 'dairy', 'livestock'],
           suffixes: ['Fold', 'Pastures', 'Shieling', 'Corral'],
         };
       }
@@ -240,7 +240,7 @@ function describeRuralSite(
         return {
           specialty: 'Cattle & Hides',
           technique: 'Thorn-ringed kraal grazing range',
-          goods: ['livestock', 'leatherwork'],
+          goods: ['livestock', 'dairy', 'leatherwork'],
           suffixes: ['Kraal', 'Range', 'Stockyards'],
         };
       }
@@ -248,14 +248,14 @@ function describeRuralSite(
         return {
           specialty: roll < 0.5 ? 'Horses & Sheep' : 'Beef Cattle & Wool',
           technique: 'Extensive open-steppe pastoralism',
-          goods: ['livestock', 'wool'],
+          goods: ['livestock', 'dairy', 'wool'],
           suffixes: ['Ranch', 'Corrals', 'Steppe Fold', 'Runs'],
         };
       }
       return {
         specialty: 'Dairy Cattle & Sheep',
         technique: 'Enclosed meadow dairying & haymaking',
-        goods: ['livestock', 'wool'],
+        goods: ['dairy', 'livestock', 'wool'],
         suffixes: ['Dairy', 'Pastures', 'Steading', 'Fold'],
       };
     }

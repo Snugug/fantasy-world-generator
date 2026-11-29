@@ -1,5 +1,6 @@
 import {
   ARCHITECTURAL_STYLES,
+  BIOMES,
   createPrng,
   dequantizeCityMeters,
   deriveSeed,
@@ -16,9 +17,22 @@ import {
   type CityWaterLine,
   type RealizedRuralSiteGeometry,
   type RuralSite,
+  type TradeGood,
   type WallMaterial,
   type WorldState,
 } from '@fantasy-maps/core';
+import {
+  bisectConvexPoly,
+  buildOrganicVoronoiCells,
+  clipPolyAgainstCorridorSegment,
+  clipPolygonHalfPlane,
+  insetConvexPoly,
+  pointInPoly,
+  polygonStats,
+  resolveParcelProduce,
+  sliceConvexPolyIntoStrips,
+  type VoronoiParcelSeed,
+} from './city/cadastral-fields.js';
 import {
   ensureClosedUniqueRing,
   ensureWinding,
@@ -62,18 +76,8 @@ function fenceMaterialForStyle(style: RuralSite['style']): WallMaterial {
     case 'west-african':
     case 'puebloan':
       return 'mudbrick';
-    case 'hillside-burrow':
-    case 'sylvan-canopy':
-    case 'living-flora':
-      return 'living-thorn';
-    case 'medieval-european':
-    case 'norse-scandinavian':
-    case 'eastern-slavic':
-    case 'mississippian':
-    case 'nomadic':
-      return 'palisade';
     default:
-      return 'earthwork';
+      return 'living-thorn';
   }
 }
 
@@ -82,15 +86,18 @@ function fenceMaterialForStyle(style: RuralSite['style']): WallMaterial {
  * `RuralSite` in quantized local meters (`Int16Array` at `0.25 m` resolution).
  */
 export function synthesizeRuralSiteGeometry(
-  _state: WorldState,
+  state: WorldState,
   site: RuralSite,
 ): RealizedRuralSiteGeometry {
   const rng = createPrng(deriveSeed(site.siteSeed, 'rural-site:geom:v1'));
   const styleIdx = Math.max(0, ARCHITECTURAL_STYLES.indexOf(site.style));
+  const biome = BIOMES[state.cells.biomeId[site.cellId] ?? 6] ?? 'temperate-deciduous-forest';
+  const tempC = state.cells.tempMeanC[site.cellId] ?? 12;
+  const precip = state.cells.precipMm[site.cellId] ?? 700;
   const ang = site.orientationRad;
   const cosA = Math.cos(ang);
   const sinA = Math.sin(ang);
-  const R = Math.max(120, Math.min(520, site.radiusMeters));
+  const R = Math.max(140, Math.min(520, site.radiusMeters));
   const fenceMat = fenceMaterialForStyle(site.style);
   const wardId = `rural-${site.id}`;
 
@@ -115,6 +122,8 @@ export function synthesizeRuralSiteGeometry(
     kind: CityGroundKind,
     tone: number,
     minZoom = 9,
+    detailLabel?: string,
+    produceGood?: TradeGood,
   ): void => {
     const clean = ensureClosedUniqueRing(rawPts, 8);
     if (!clean) return;
@@ -126,6 +135,8 @@ export function synthesizeRuralSiteGeometry(
       tone: tone & 3,
       minZoom,
       styleIndex: styleIdx,
+      detailLabel,
+      produceGood,
     });
   };
 
@@ -230,116 +241,126 @@ export function synthesizeRuralSiteGeometry(
     tone: number,
     enclosed = false,
     rotOffset = 0,
+    detailLabel?: string,
+    produceGood?: TradeGood,
   ): void => {
     const [cx, cy] = toWorld(lx, ly, cosA, sinA);
     const poly = rectPoly(w, d, ang + rotOffset, cx, cy);
-    pushGround(poly, kind, tone, 9);
+    const resolved =
+      detailLabel !== undefined
+        ? { label: detailLabel, good: produceGood }
+        : kind === 'field' || kind === 'orchard' || kind === 'pasture' || kind === 'paddy' || kind === 'terrace' || kind === 'garden'
+          ? resolveParcelProduce(kind, site.regime, site.style, biome, tempC, precip, rng.next())
+          : { label: undefined, good: undefined };
+    pushGround(poly, kind, tone, 9, resolved.label, resolved.good);
     if (enclosed) pushEnclosure(poly, 1.3, 12);
+  };
+
+  /** Builds a contiguous organic Voronoi patchwork of fields/orchards/pastures around the central yard. */
+  const buildEstateVoronoi = (
+    yardHalfR: number,
+    outerR: number,
+    laneStart: Pt,
+    laneEnd: Pt,
+  ): Pt[][] => {
+    const seeds: VoronoiParcelSeed[] = [];
+    const ph1 = rng.range(0, Math.PI * 2);
+    const ph2 = rng.range(0, Math.PI * 2);
+    const outerAt = (a: number) => outerR * (1 + 0.18 * Math.sin(2 * a + ph1) + 0.12 * Math.cos(3 * a + ph2));
+    // Inner guard around central compound
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      seeds.push({ x: Math.cos(a) * (yardHalfR * 0.6), y: Math.sin(a) * (yardHalfR * 0.6), ringFrac: -0.2, isGuard: true });
+    }
+    // Two organic rings of contiguous estate parcels
+    const ringCounts = [7, 11];
+    for (let rIdx = 0; rIdx < ringCounts.length; rIdx++) {
+      const cnt = ringCounts[rIdx]!;
+      const frac = rIdx === 0 ? 0.34 : 0.78;
+      for (let i = 0; i < cnt; i++) {
+        const a = ang + (i / cnt) * Math.PI * 2 + rng.range(-0.22 / cnt, 0.22 / cnt) * Math.PI * 2;
+        const rad = yardHalfR + (outerAt(a) - yardHalfR) * (frac + rng.range(-0.08, 0.08));
+        seeds.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad, ringFrac: frac, isGuard: false });
+      }
+    }
+    // Outer guard ring for organic estate perimeter
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const rad = outerAt(a) + 55;
+      seeds.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad, ringFrac: 1.2, isGuard: true });
+    }
+    const ext = outerR * 1.6;
+    const cells = buildOrganicVoronoiCells(seeds, [-ext, -ext, ext, ext]);
+    const out: Pt[][] = [];
+    for (const { seed, poly: raw } of cells) {
+      const a = Math.atan2(seed.y, seed.x);
+      let poly = clipPolygonHalfPlane(raw, Math.cos(a) * yardHalfR, Math.sin(a) * yardHalfR, Math.cos(a), Math.sin(a));
+      poly = clipPolyAgainstCorridorSegment(poly, seed.x, seed.y, laneStart[0], laneStart[1], laneEnd[0], laneEnd[1], 6.5);
+      poly = insetConvexPoly(poly, 2.5);
+      if (poly.length >= 3 && polygonStats(poly).area >= 900) out.push(poly);
+    }
+    return out;
   };
 
   switch (site.kind) {
     case 'farmstead': {
-      // Main farm access lane
-      pushLane([toWorld(-R * 0.85, 0, cosA, sinA), toWorld(R * 0.85, 0, cosA, sinA)], 5.0, 11);
+      const laneA = toWorld(-R * 1.15, 0, cosA, sinA);
+      const laneB = toWorld(R * 1.15, 0, cosA, sinA);
+      pushLane([laneA, laneB], 5.0, 11);
 
-      if (site.regime === 'rice-paddy') {
-        // Bunded stepped paddy basins on both sides of the dike path
-        const cols = 4;
-        const rows = 3;
-        const cellW = (R * 1.45) / cols;
-        const cellH = (R * 0.62) / rows;
-        for (const side of [-1, 1]) {
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-              const lx = -R * 0.72 + (c + 0.5) * cellW;
-              const ly = side * (32 + (r + 0.5) * cellH);
-              pushParcel(lx, ly, cellW - 4.5, cellH - 4.5, 'paddy', (r + c) % 4, false);
+      const cells = buildEstateVoronoi(42, R * 1.08, laneA, laneB);
+      cells.forEach((poly, idx) => {
+        const stats = polygonStats(poly);
+        const cellAng = ang + (idx % 2 === 0 ? Math.PI * 0.5 : 0) + rng.range(-0.18, 0.18);
+        if (site.regime === 'rice-paddy') {
+          const basins = bisectConvexPoly(poly, 2, 2.2, rng);
+          basins.forEach((b, bi) => {
+            const p = resolveParcelProduce('paddy', site.regime, site.style, biome, tempC, precip, rng.next());
+            pushGround(b, 'paddy', (idx + bi) % 4, 9, p.label, p.good);
+          });
+        } else if (site.regime === 'chinampa-beds') {
+          const beds = sliceConvexPolyIntoStrips(poly, ang, 3, 5.0);
+          beds.forEach((b, bi) => {
+            const k: CityGroundKind = bi % 2 === 0 ? 'paddy' : 'field';
+            const p = resolveParcelProduce(k, site.regime, site.style, biome, tempC, precip, rng.next());
+            pushGround(b, k, (idx + bi) % 4, 9, p.label, p.good);
+          });
+        } else if (site.regime === 'hillside-terrace') {
+          const bands = sliceConvexPolyIntoStrips(poly, ang, 3, 2.6);
+          bands.forEach((b, bi) => {
+            const p = resolveParcelProduce('terrace', site.regime, site.style, biome, tempC, precip, rng.next());
+            pushGround(b, 'terrace', (idx + bi) % 4, 9, p.label, p.good);
+            pushEnclosure(b, 1.2, 12);
+          });
+        } else if (site.regime === 'bocage-paddocks') {
+          const k: CityGroundKind = idx % 3 === 0 ? 'pasture' : 'field';
+          const p = resolveParcelProduce(k, site.regime, site.style, biome, tempC, precip, rng.next());
+          pushGround(poly, k, idx % 4, 9, p.label, p.good);
+          pushEnclosure(poly, 1.3, 12);
+        } else if (site.regime === 'agroforestry-milpa') {
+          const k: CityGroundKind = idx % 4 === 0 ? 'orchard' : 'field';
+          const p = resolveParcelProduce(k, site.regime, site.style, biome, tempC, precip, rng.next());
+          pushGround(poly, k, idx % 4, 9, p.label, p.good);
+          const inset = insetConvexPoly(poly, 10);
+          if (inset.length >= 3) {
+            for (let t = 0; t < 3; t++) {
+              const tx = stats.cx + rng.range(-0.32, 0.32) * (stats.maxX - stats.minX);
+              const ty = stats.cy + rng.range(-0.32, 0.32) * (stats.maxY - stats.minY);
+              if (pointInPoly(tx, ty, inset)) pushGround(regularPoly(7, 7.5, t, tx, ty), 'canopy-zone', 3, 11);
             }
           }
+        } else {
+          // Organic furlongs sliced into 3-4 abutting ox-plough strips
+          const strips = sliceConvexPolyIntoStrips(poly, cellAng, stats.area > 10_000 ? 4 : 3, 2.0);
+          const furlongProd = resolveParcelProduce('field', site.regime, site.style, biome, tempC, precip, rng.next());
+          strips.forEach((s, si) => {
+            pushGround(s, 'field', (idx + si) % 4, 9, furlongProd.label, furlongProd.good);
+          });
         }
-        pushWaterLine(
-          [toWorld(-R * 0.8, 22, cosA, sinA), toWorld(R * 0.8, 22, cosA, sinA)],
-          'canal',
-          3.2,
-          10,
-        );
-      } else if (site.regime === 'chinampa-beds') {
-        // Raised rectangular beds interlaced with narrow canoe/irrigation canals
-        const beds = 5;
-        const bedW = (R * 1.45) / beds;
-        for (let i = 0; i < beds; i++) {
-          const lx = -R * 0.72 + (i + 0.5) * bedW;
-          pushParcel(lx, 74, bedW - 9, 108, 'paddy', i % 4, false);
-          pushParcel(lx, -74, bedW - 9, 108, 'field', (i + 1) % 4, false);
-          if (i < beds - 1) {
-            const cx = -R * 0.72 + (i + 1) * bedW;
-            pushWaterLine(
-              [toWorld(cx, -132, cosA, sinA), toWorld(cx, 132, cosA, sinA)],
-              'canal',
-              5.5,
-              10,
-            );
-          }
-        }
-      } else if (site.regime === 'hillside-terrace') {
-        // Contour-following stepped stone terraces across the slope
-        const bands = 5;
-        for (let b = 0; b < bands; b++) {
-          const ly = (b - 2) * 44;
-          if (Math.abs(ly) < 28) continue;
-          const bw = R * (1.42 - Math.abs(b - 2) * 0.14);
-          pushParcel(0, ly, bw, 34, 'terrace', b % 4, true);
-        }
-      } else if (site.regime === 'irrigated-basin') {
-        // Canal-fed flood basins with central main channel
-        pushWaterLine(
-          [toWorld(-R * 0.88, -18, cosA, sinA), toWorld(R * 0.88, -18, cosA, sinA)],
-          'canal',
-          6.0,
-          10,
-        );
-        for (let i = -2; i <= 2; i++) {
-          pushParcel(i * 68, 66, 58, 86, 'field', (i + 4) % 4, true);
-          pushParcel(i * 68, -76, 58, 86, 'field', (i + 2) % 4, false);
-        }
-      } else if (site.regime === 'centuriated-grid') {
-        // Crisp orthogonal surveyed grid squares
-        const step = 76;
-        for (let gx = -2; gx <= 2; gx++) {
-          for (const gy of [-1, 1]) {
-            if (gx === 0 && gy === 1) continue;
-            pushParcel(gx * step, gy * 74, step - 8, 92, 'field', (gx + gy + 4) % 4, true);
-          }
-        }
-      } else if (site.regime === 'bocage-paddocks') {
-        // Hedged mixed field & dairy enclosures
-        pushParcel(-90, 70, 118, 96, 'field', 0, true, 0.08);
-        pushParcel(55, 76, 126, 88, 'pasture', 1, true, -0.05);
-        pushParcel(-75, -72, 134, 92, 'pasture', 2, true, -0.07);
-        pushParcel(85, -68, 114, 96, 'field', 3, true, 0.06);
-      } else if (site.regime === 'agroforestry-milpa') {
-        // Forest-garden clearings dotted with shade/fruit trees
-        pushParcel(-75, 58, 122, 86, 'field', 0, false, 0.12);
-        pushParcel(78, -56, 118, 88, 'field', 2, false, -0.1);
-        pushParcel(76, 62, 110, 78, 'orchard', 1, false);
-        for (let t = 0; t < 8; t++) {
-          const ta = (t / 8) * Math.PI * 2 + 0.3;
-          const [tx, ty] = toWorld(Math.cos(ta) * R * 0.56, Math.sin(ta) * R * 0.48, cosA, sinA);
-          pushGround(regularPoly(8, rng.range(11, 17), ta, tx, ty), 'canopy-zone', 3, 10);
-        }
-      } else {
-        // Open-field ox-plough furlong strips (long narrow parallel plots)
-        const stripCount = 7;
-        const stripW = (R * 1.48) / stripCount;
-        for (let i = 0; i < stripCount; i++) {
-          const lx = -R * 0.74 + (i + 0.5) * stripW;
-          pushParcel(lx, 74, stripW - 3.5, 118, 'field', i % 4, false);
-          pushParcel(lx, -74, stripW - 3.5, 118, 'field', (i + 2) % 4, false);
-        }
-      }
+      });
 
       // Central farmstead compound: yard, farmhouse, great barn, granary/threshing shed
-      pushParcel(0, 0, 64, 42, 'industrial-yard', 0, true);
+      pushParcel(0, 0, 64, 42, 'industrial-yard', 0, true, 0, `${site.name} Farmyard`, site.goods[0]);
       pushBuilding(-16, 4, 20, 14, 'residential', 'l', 2, 0);
       pushBuilding(14, 6, 26, 14, 'barn', 'rect', 2, 1);
       pushBuilding(16, -12, 14, 11, 'barn', 'round', 2, 2);
@@ -348,30 +369,34 @@ export function synthesizeRuralSiteGeometry(
     }
 
     case 'orchard-estate': {
-      pushLane([toWorld(-R * 0.8, 0, cosA, sinA), toWorld(R * 0.8, 0, cosA, sinA)], 4.5, 11);
-      // Four stone- or hedge-walled orchard / vineyard / tea blocks
-      const blocks: Array<[number, number, number, number]> = [
-        [-84, 68, 124, 88],
-        [84, 68, 124, 88],
-        [-84, -68, 124, 88],
-        [84, -68, 124, 88],
-      ];
-      blocks.forEach(([bx, by, bw, bd], idx) => {
-        pushParcel(bx, by, bw, bd, 'orchard', idx % 4, true);
-        // Geometric rows of tree/vine canopies
-        const cols = 4;
-        const rows = 3;
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
-            const tx = bx - bw * 0.36 + (c / (cols - 1)) * bw * 0.72;
-            const ty = by - bd * 0.32 + (r / (rows - 1)) * bd * 0.64;
-            const [wx, wy] = toWorld(tx, ty, cosA, sinA);
-            pushGround(regularPoly(7, 6.2, (r + c) * 0.4, wx, wy), 'canopy-zone', 3, 12);
+      const laneA = toWorld(-R * 1.12, 0, cosA, sinA);
+      const laneB = toWorld(R * 1.12, 0, cosA, sinA);
+      pushLane([laneA, laneB], 4.5, 11);
+      const cells = buildEstateVoronoi(40, R * 1.05, laneA, laneB);
+      cells.forEach((poly, idx) => {
+        const prod = resolveParcelProduce('orchard', site.regime, site.style, biome, tempC, precip, rng.next());
+        pushGround(poly, 'orchard', idx % 4, 9, prod.label, prod.good);
+        pushEnclosure(poly, 1.25, 12);
+        const canopyInset = insetConvexPoly(poly, 9);
+        if (canopyInset.length >= 3) {
+          const cStats = polygonStats(canopyInset);
+          const step = Math.max(20, Math.min(30, Math.sqrt(cStats.area) / 4.0));
+          const span = Math.max(cStats.maxX - cStats.minX, cStats.maxY - cStats.minY) * 0.65;
+          let trees = 0;
+          for (let ly = -span; ly <= span && trees < 20; ly += step) {
+            for (let lx = -span; lx <= span && trees < 20; lx += step) {
+              const tx = cStats.cx + lx * cosA - ly * sinA;
+              const ty = cStats.cy + lx * sinA + ly * cosA;
+              if (pointInPoly(tx, ty, canopyInset)) {
+                pushGround(regularPoly(6, 5.2, ang, tx, ty), 'canopy-zone', 3, 12);
+                trees++;
+              }
+            }
           }
         }
       });
       // Estate house, fruit/wine/oil press-house, drying barn
-      pushParcel(0, 0, 56, 38, 'plaza', 0, true);
+      pushParcel(0, 0, 56, 38, 'plaza', 0, true, 0, `${site.name} Press Court`, site.goods[0]);
       pushBuilding(-14, 2, 20, 14, 'residential', 'courtyard', 2, 0);
       pushBuilding(14, 4, 22, 13, 'brewery', 'rect', 2, 1);
       pushBuilding(12, -11, 16, 10, 'barn', 'rect', 1, 2);
@@ -379,19 +404,22 @@ export function synthesizeRuralSiteGeometry(
     }
 
     case 'pastoral-ranch': {
-      pushLane([toWorld(-R * 0.82, -16, cosA, sinA), toWorld(R * 0.82, -16, cosA, sinA)], 4.5, 11);
-      // Large fenced grazing paddocks + watering pond
-      pushParcel(-92, 62, 146, 112, 'pasture', 0, true);
-      pushParcel(82, 62, 152, 112, 'pasture', 1, true);
-      pushParcel(-76, -86, 156, 98, 'pasture', 2, true);
-      pushParcel(94, -86, 132, 98, 'pasture', 3, true);
-      const [px, py] = toWorld(-12, 34, cosA, sinA);
+      const laneA = toWorld(-R * 1.15, -14, cosA, sinA);
+      const laneB = toWorld(R * 1.15, -14, cosA, sinA);
+      pushLane([laneA, laneB], 4.5, 11);
+      const cells = buildEstateVoronoi(44, R * 1.12, laneA, laneB);
+      cells.forEach((poly, idx) => {
+        const prod = resolveParcelProduce('pasture', site.regime, site.style, biome, tempC, precip, rng.next());
+        pushGround(poly, 'pasture', idx % 4, 9, prod.label, prod.good);
+        pushEnclosure(poly, 1.3, 12);
+      });
+      const [px, py] = toWorld(-12, 42, cosA, sinA);
       pushWaterArea(regularPoly(10, 14, 0, px, py), 'pond', 11);
       // Stockyard pen, hay barn, shearing/dairy shed, steading house
-      pushParcel(0, -16, 62, 40, 'industrial-yard', 1, true);
-      pushBuilding(-16, -12, 24, 13, 'barn', 'rect', 2, 1);
-      pushBuilding(15, -10, 18, 12, 'barn', 'l', 2, 2);
-      pushBuilding(2, -28, 16, 11, 'residential', site.style === 'nomadic' ? 'round' : 'rect', 1, 0);
+      pushParcel(0, -14, 62, 40, 'industrial-yard', 1, true, 0, `${site.name} Stockyard`, site.goods[0]);
+      pushBuilding(-16, -10, 24, 13, 'barn', 'rect', 2, 1);
+      pushBuilding(15, -8, 18, 12, 'barn', 'l', 2, 2);
+      pushBuilding(2, -26, 16, 11, 'residential', site.style === 'nomadic' ? 'round' : 'rect', 1, 0);
       break;
     }
 

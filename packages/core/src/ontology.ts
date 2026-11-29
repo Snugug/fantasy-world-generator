@@ -1202,6 +1202,8 @@ export const RAW_TRADE_GOODS = [
   'grain',
   'fish',
   'livestock',
+  'dairy',
+  'fruit',
   'salt',
   'timber',
   'stone',
@@ -1216,6 +1218,7 @@ export const MANUFACTURED_TRADE_GOODS = [
   'pottery',
   'leatherwork',
   'spirits',
+  'wine',
   'glassware',
   'paper',
 ] as const;
@@ -1239,6 +1242,8 @@ export const TRADE_GOOD_SPECS: Readonly<Record<TradeGood, TradeGoodSpec>> = {
   grain: { id: 'grain', category: 'raw', inputs: [], primarySector: 'crop-farming', valueToWeight: 'bulk' },
   fish: { id: 'fish', category: 'raw', inputs: [], primarySector: 'fishing', valueToWeight: 'bulk' },
   livestock: { id: 'livestock', category: 'raw', inputs: [], primarySector: 'livestock', valueToWeight: 'medium' },
+  dairy: { id: 'dairy', category: 'raw', inputs: [], primarySector: 'livestock', valueToWeight: 'medium' },
+  fruit: { id: 'fruit', category: 'raw', inputs: [], primarySector: 'crop-farming', valueToWeight: 'medium' },
   salt: { id: 'salt', category: 'raw', inputs: [], primarySector: 'mining', valueToWeight: 'medium' },
   timber: { id: 'timber', category: 'raw', inputs: [], primarySector: 'forestry', valueToWeight: 'bulk' },
   stone: { id: 'stone', category: 'raw', inputs: [], primarySector: 'quarrying', valueToWeight: 'bulk' },
@@ -1250,6 +1255,7 @@ export const TRADE_GOOD_SPECS: Readonly<Record<TradeGood, TradeGoodSpec>> = {
   pottery: { id: 'pottery', category: 'manufactured', inputs: [], primarySector: 'craftwork', valueToWeight: 'medium' },
   leatherwork: { id: 'leatherwork', category: 'manufactured', inputs: ['livestock', 'salt'], primarySector: 'craftwork', valueToWeight: 'medium' },
   spirits: { id: 'spirits', category: 'manufactured', inputs: ['grain'], primarySector: 'craftwork', valueToWeight: 'medium' },
+  wine: { id: 'wine', category: 'manufactured', inputs: ['fruit'], primarySector: 'craftwork', valueToWeight: 'high' },
   glassware: { id: 'glassware', category: 'manufactured', inputs: ['stone', 'timber'], primarySector: 'craftwork', valueToWeight: 'high' },
   paper: { id: 'paper', category: 'manufactured', inputs: ['timber'], primarySector: 'scholarship', valueToWeight: 'high' },
 };

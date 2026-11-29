@@ -164,8 +164,8 @@
       return {
         kind: 'street',
         icon: periUrbanIcon(hit.periUrbanKind),
-        title: formatSlugLabel(hit.periUrbanKind),
-        kicker: 'Peri-urban',
+        title: hit.periUrbanLabel ?? formatSlugLabel(hit.periUrbanKind),
+        kicker: `Peri-urban ${formatSlugLabel(hit.periUrbanKind).toLowerCase()}`,
         ward: null,
         landUse: null,
       };
@@ -546,9 +546,25 @@
           ) ?? null
         : null}
     {@const isRuinedLandmarkHit = Boolean(hit.landmark?.ruined)}
-    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit)}
+    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit || hit.periUrbanGood || (hit.building && hit.periUrbanLabel))}
       {@const townId = hit.settlement.id}
       <div class="street-focus-block" data-testid="inspector-street-focus">
+        {#if (hit.building && hit.periUrbanLabel) || hit.periUrbanGood}
+          <div class="fact-row" data-testid="inspector-periurban-produce">
+            {#if hit.building && hit.periUrbanLabel}
+              <abbr class="metric-chip" title="Parcel">
+                <span class="material-symbols-outlined" aria-hidden="true">grass</span>
+                <span>{hit.periUrbanLabel}</span>
+              </abbr>
+            {/if}
+            {#if hit.periUrbanGood}
+              <abbr class="metric-chip" title="Primary produce">
+                <span class="material-symbols-outlined" aria-hidden="true">category</span>
+                <span>Produces: {formatSlugLabel(hit.periUrbanGood)}</span>
+              </abbr>
+            {/if}
+          </div>
+        {/if}
         {#if isRuinedLandmarkHit}
           <div class="fact-row">
             <abbr class="metric-chip" data-testid="inspector-ruin-badge" title="Ancient precursor ruin">
@@ -641,6 +657,12 @@
           </div>
         {/if}
         <dl class="fact-list">
+          {#if hit.periUrbanLabel}
+            <div>
+              <dt>Parcel</dt>
+              <dd>{hit.periUrbanLabel}</dd>
+            </div>
+          {/if}
           <div>
             <dt>Type</dt>
             <dd>{formatSlugLabel(site.kind)}</dd>
@@ -702,7 +724,7 @@
       {@const topInstitutions = prioritizeInstitutions(s.institutions)}
       {@const tier = TIER[s.administrativeTier]}
       {@const bucket = wealthBucket(s.economy.prosperity, worldProsperity)}
-      {@const trade = townTrade(s.economy.surplusDeficit)}
+      {@const trade = townTrade(s.economy.surplusDeficit, 5)}
       {@const character = townCharacter(s.economy.sectors, resolveSettlementScaleBand(s.population, s.administrativeTier))}
       {@const maxShare = Math.max(0.01, ...STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
       {@const faiths = sortedSettlementFaiths(s)}
