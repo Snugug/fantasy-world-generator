@@ -12,7 +12,10 @@ import {
   type CityBuildingKind,
   type CityLandmarkPartRole,
   type CityRailServicePath,
+  type RealizedRuralSiteGeometry,
   type RealizedSettlementGeometry,
+  type RuralSite,
+  type RuralSiteGeometryResolver,
   type Settlement,
   type SettlementGeometryResolver,
   type TileCoord,
@@ -80,6 +83,48 @@ export class SettlementBBoxIndex {
 
 export function buildSettlementBBoxIndex(state: WorldState): SettlementBBoxIndex {
   return new SettlementBBoxIndex(state);
+}
+
+export interface IndexedRuralSiteBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  site: RuralSite;
+}
+
+export class RuralSiteBBoxIndex {
+  private readonly tree = new RBush<IndexedRuralSiteBox>();
+
+  constructor(state: WorldState) {
+    const sites = state.ruralSites ?? [];
+    if (sites.length === 0) return;
+    const radiusM = state.meta.planetRadiusMeters;
+    const items: IndexedRuralSiteBox[] = sites.map((site) => {
+      const cosLat = Math.max(0.05, Math.cos(degToRad(site.lat)));
+      const padM = Math.max(600, site.radiusMeters * 1.65);
+      const padLat = radToDeg(padM / radiusM);
+      const padLon = radToDeg(padM / (radiusM * cosLat));
+      return {
+        minX: site.lon - padLon,
+        minY: site.lat - padLat,
+        maxX: site.lon + padLon,
+        maxY: site.lat + padLat,
+        site,
+      };
+    });
+    this.tree.load(items);
+  }
+
+  searchBounds(minLon: number, minLat: number, maxLon: number, maxLat: number): RuralSite[] {
+    return this.tree
+      .search({ minX: minLon, minY: minLat, maxX: maxLon, maxY: maxLat })
+      .map((item) => item.site);
+  }
+}
+
+export function buildRuralSiteBBoxIndex(state: WorldState): RuralSiteBBoxIndex {
+  return new RuralSiteBBoxIndex(state);
 }
 
 function signedArea2D(pts: ReadonlyArray<Pt2>): number {
@@ -325,7 +370,8 @@ function buildingRoleCode(kind: CityBuildingKind): number {
     kind === 'residential' ||
     kind === 'commercial' ||
     kind === 'workshop' ||
-    kind === 'warehouse'
+    kind === 'warehouse' ||
+    kind === 'barn'
   ) {
     return CITY_POLY_ROLE['building-standard'];
   }
@@ -446,6 +492,8 @@ export function compileCityTileLayers(
   bboxIndex: SettlementBBoxIndex,
   atlas: SdfGlyphAtlas,
   resolveSettlementGeometry?: SettlementGeometryResolver,
+  ruralSiteBboxIndex?: RuralSiteBBoxIndex,
+  resolveRuralSiteGeometry?: RuralSiteGeometryResolver,
 ): CityCompiledTileLayers {
   if (coord.z < 7) return emptyCityLayers();
 
@@ -458,7 +506,16 @@ export function compileCityTileLayers(
     bounds.maxLon + padLon,
     bounds.maxLat + padLat,
   );
-  if (candidates.length === 0) return emptyCityLayers();
+  const ruralCandidates =
+    coord.z >= 9 && ruralSiteBboxIndex && resolveRuralSiteGeometry
+      ? ruralSiteBboxIndex.searchBounds(
+          bounds.minLon - padLon,
+          bounds.minLat - padLat,
+          bounds.maxLon + padLon,
+          bounds.maxLat + padLat,
+        )
+      : [];
+  if (candidates.length === 0 && ruralCandidates.length === 0) return emptyCityLayers();
 
   const groundFeats: VtLikeFeature[] = [];
   const waterFeats: VtLikeFeature[] = [];
@@ -576,8 +633,15 @@ export function compileCityTileLayers(
     const cosLat = Math.max(1e-4, Math.cos(degToRad(s.lat)));
     const tileUnitsPerMeter = (4096 * 2 ** coord.z) / (2 * Math.PI * radiusM * cosLat);
 
-    // Quick tile rejection using realized boundsMeters
-    const [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+    // Quick tile rejection using union of realized urban + peri-urban boundsMeters
+    let [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+    if (geom.periUrban) {
+      const pb = geom.periUrban.boundsMeters;
+      if (pb[0] < bMinX) bMinX = pb[0];
+      if (pb[1] < bMinY) bMinY = pb[1];
+      if (pb[2] > bMaxX) bMaxX = pb[2];
+      if (pb[3] > bMaxY) bMaxY = pb[3];
+    }
     const tMinX = originX + bMinX * tileUnitsPerMeter;
     const tMaxX = originX + bMaxX * tileUnitsPerMeter;
     const tMinY = originY - bMaxY * tileUnitsPerMeter;
@@ -965,6 +1029,100 @@ export function compileCityTileLayers(
       }
     }
 
+    // 6b. Peri-urban fields, orchards, pastures, enclosures, canals & rural craft buildings
+    if (geom.periUrban) {
+      const pu = geom.periUrban;
+      const [pMinX, pMinY, pMaxX, pMaxY] = pu.boundsMeters;
+      const ptMinX = originX + pMinX * tileUnitsPerMeter;
+      const ptMaxX = originX + pMaxX * tileUnitsPerMeter;
+      const ptMinY = originY - pMaxY * tileUnitsPerMeter;
+      const ptMaxY = originY - pMinY * tileUnitsPerMeter;
+      if (!(ptMaxX < CLIP_MIN || ptMinX > CLIP_MAX || ptMaxY < CLIP_MIN || ptMinY > CLIP_MAX)) {
+        for (const g of pu.groundAreas) {
+          if (g.minZoom > zoomMax) continue;
+          pushClippedPoly(
+            groundFeats,
+            g.id,
+            g.ring,
+            g.holes,
+            originX,
+            originY,
+            tileUnitsPerMeter,
+            g.styleIndex ?? styleIndex,
+            CITY_POLY_ROLE[g.kind],
+            g.minZoom * 10 + (g.tone & 3),
+          );
+        }
+        for (const wl of pu.waterLines) {
+          if (wl.minZoom > zoomMax) continue;
+          const proj = projectQuantizedPairs(wl.coords, originX, originY, tileUnitsPerMeter);
+          const runs = clipPolylineToRect(proj);
+          if (runs.length === 0) continue;
+          streetFeats.push({
+            id: wl.id,
+            type: 2,
+            tags: {
+              category: styleIndex,
+              scalarA: Math.max(1.2, wl.widthMeters * tileUnitsPerMeter),
+              scalarB: CITY_LINE_KIND['water-line'],
+            },
+            geometry: runs,
+          });
+        }
+        for (const enc of pu.enclosures) {
+          if (enc.minZoom > zoomMax) continue;
+          const proj = projectQuantizedPairs(enc.coords, originX, originY, tileUnitsPerMeter);
+          const runs = clipPolylineToRect(proj);
+          if (runs.length === 0) continue;
+          const matKind =
+            enc.material === 'none' ? CITY_LINE_KIND['earthwork'] : CITY_LINE_KIND[enc.material];
+          wallFeats.push({
+            id: enc.id,
+            type: 2,
+            tags: {
+              category: enc.styleIndex ?? styleIndex,
+              scalarA: Math.max(1.0, enc.thicknessMeters * tileUnitsPerMeter),
+              scalarB: matKind,
+            },
+            geometry: runs,
+          });
+        }
+        for (const b of pu.buildings) {
+          if (b.minZoom > zoomMax) continue;
+          const bStyleIdx = b.styleIndex ?? styleIndex;
+          const shOff = 1.8 * b.heightClass * tileUnitsPerMeter;
+          const projOuter = projectQuantizedPairs(b.ring, originX, originY, tileUnitsPerMeter);
+          pushClippedProjectedPoly(
+            shadowFeats,
+            b.id,
+            shiftProjectedRing(projOuter, shOff, shOff),
+            null,
+            bStyleIdx,
+            CITY_POLY_ROLE.shadow,
+            b.minZoom * 10 + b.heightClass,
+          );
+          const emitted = pushClippedProjectedPoly(
+            buildingFeats,
+            b.id,
+            projOuter,
+            null,
+            bStyleIdx,
+            buildingRoleCode(b.kind),
+            b.minZoom * 10 + (b.roofTone & 3),
+          );
+          if (emitted && coord.z >= 10) {
+            pushClosedOutline(
+              b.id,
+              projOuter,
+              bStyleIdx,
+              outlineWidth,
+              CITY_LINE_KIND['building-outline'],
+            );
+          }
+        }
+      }
+    }
+
     // 7. Micro-labels
     for (const lbl of geom.labels) {
       if (lbl.minZoom > coord.z) continue;
@@ -977,6 +1135,161 @@ export function compileCityTileLayers(
         tags: {
           name: lbl.text,
           category: lbl.kind === 'ward' ? 20 : 21,
+          minZoom: lbl.minZoom,
+          priority: lbl.priority,
+        },
+        geometry: [[lx, ly]],
+      });
+    }
+  }
+
+  // Countryside RuralSite complexes (farms, orchards, pastures, mines, quarries, saltworks, mills, kilns, smelters, tanneries)
+  for (const site of ruralCandidates) {
+    const rGeom: RealizedRuralSiteGeometry | null = resolveRuralSiteGeometry?.(state, site) ?? null;
+    if (!rGeom) continue;
+
+    const [originX, originY] = lonLatToTileLocal(site.lon, site.lat, coord, 4096);
+    const cosLat = Math.max(1e-4, Math.cos(degToRad(site.lat)));
+    const tileUnitsPerMeter = (4096 * 2 ** coord.z) / (2 * Math.PI * radiusM * cosLat);
+    const [rMinX, rMinY, rMaxX, rMaxY] = rGeom.boundsMeters;
+    const rtMinX = originX + rMinX * tileUnitsPerMeter;
+    const rtMaxX = originX + rMaxX * tileUnitsPerMeter;
+    const rtMinY = originY - rMaxY * tileUnitsPerMeter;
+    const rtMaxY = originY - rMinY * tileUnitsPerMeter;
+    if (rtMaxX < CLIP_MIN || rtMinX > CLIP_MAX || rtMaxY < CLIP_MIN || rtMinY > CLIP_MAX) {
+      continue;
+    }
+
+    const rStyleIdx = rGeom.styleIndex;
+    const rOutlineW = Math.max(0.6, 0.7 * tileUnitsPerMeter);
+
+    for (const g of rGeom.groundAreas) {
+      if (g.minZoom > zoomMax) continue;
+      pushClippedPoly(
+        groundFeats,
+        2_000_000 + g.id,
+        g.ring,
+        g.holes,
+        originX,
+        originY,
+        tileUnitsPerMeter,
+        g.styleIndex ?? rStyleIdx,
+        CITY_POLY_ROLE[g.kind],
+        g.minZoom * 10 + (g.tone & 3),
+      );
+    }
+    for (const wa of rGeom.waterAreas) {
+      if (wa.minZoom > zoomMax) continue;
+      pushClippedPoly(
+        waterFeats,
+        2_100_000 + wa.id,
+        wa.ring,
+        wa.holes,
+        originX,
+        originY,
+        tileUnitsPerMeter,
+        rStyleIdx,
+        CITY_POLY_ROLE[wa.kind],
+        wa.minZoom * 10,
+      );
+    }
+    for (const wl of rGeom.waterLines) {
+      if (wl.minZoom > zoomMax) continue;
+      const proj = projectQuantizedPairs(wl.coords, originX, originY, tileUnitsPerMeter);
+      const runs = clipPolylineToRect(proj);
+      if (runs.length === 0) continue;
+      streetFeats.push({
+        id: 2_200_000 + wl.id,
+        type: 2,
+        tags: {
+          category: rStyleIdx,
+          scalarA: Math.max(1.2, wl.widthMeters * tileUnitsPerMeter),
+          scalarB: CITY_LINE_KIND['water-line'],
+        },
+        geometry: runs,
+      });
+    }
+    for (const st of rGeom.streets) {
+      if (st.minZoom > zoomMax) continue;
+      const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
+      const runs = clipPolylineToRect(proj);
+      if (runs.length === 0) continue;
+      streetFeats.push({
+        id: 2_300_000 + st.id,
+        type: 2,
+        tags: {
+          category: rStyleIdx,
+          scalarA: Math.max(1.2, st.widthMeters * tileUnitsPerMeter),
+          scalarB: CITY_LINE_KIND[st.tier],
+        },
+        geometry: runs,
+      });
+    }
+    for (const w of rGeom.walls) {
+      if (w.minZoom > zoomMax) continue;
+      const proj = projectQuantizedPairs(w.coords, originX, originY, tileUnitsPerMeter);
+      const runs = clipPolylineToRect(proj);
+      if (runs.length === 0) continue;
+      const matKind =
+        w.material === 'none' ? CITY_LINE_KIND['earthwork'] : CITY_LINE_KIND[w.material];
+      wallFeats.push({
+        id: 2_400_000 + w.id,
+        type: 2,
+        tags: {
+          category: w.styleIndex ?? rStyleIdx,
+          scalarA: Math.max(1.0, w.thicknessMeters * tileUnitsPerMeter),
+          scalarB: matKind,
+        },
+        geometry: runs,
+      });
+    }
+    for (const b of rGeom.buildings) {
+      if (b.minZoom > zoomMax) continue;
+      const bStyleIdx = b.styleIndex ?? rStyleIdx;
+      const shOff = 1.8 * b.heightClass * tileUnitsPerMeter;
+      const projOuter = projectQuantizedPairs(b.ring, originX, originY, tileUnitsPerMeter);
+      const projHoles = b.holes
+        ? b.holes.map((h) => projectQuantizedPairs(h, originX, originY, tileUnitsPerMeter))
+        : null;
+      pushClippedProjectedPoly(
+        shadowFeats,
+        2_500_000 + b.id,
+        shiftProjectedRing(projOuter, shOff, shOff),
+        projHoles ? projHoles.map((h) => shiftProjectedRing(h, shOff, shOff)) : null,
+        bStyleIdx,
+        CITY_POLY_ROLE.shadow,
+        b.minZoom * 10 + b.heightClass,
+      );
+      const emitted = pushClippedProjectedPoly(
+        buildingFeats,
+        2_500_000 + b.id,
+        projOuter,
+        projHoles,
+        bStyleIdx,
+        buildingRoleCode(b.kind),
+        b.minZoom * 10 + (b.roofTone & 3),
+      );
+      if (emitted && coord.z >= 10) {
+        pushClosedOutline(
+          2_500_000 + b.id,
+          projOuter,
+          bStyleIdx,
+          rOutlineW,
+          CITY_LINE_KIND['building-outline'],
+        );
+      }
+    }
+    for (const lbl of rGeom.labels) {
+      if (lbl.minZoom > coord.z) continue;
+      const lx = originX + lbl.xMeters * tileUnitsPerMeter;
+      const ly = originY - lbl.yMeters * tileUnitsPerMeter;
+      if (lx < CLIP_MIN || lx > CLIP_MAX || ly < CLIP_MIN || ly > CLIP_MAX) continue;
+      microLabelFeats.push({
+        id: 2_600_000 + lbl.id,
+        type: 1,
+        tags: {
+          name: lbl.text,
+          category: 20,
           minZoom: lbl.minZoom,
           priority: lbl.priority,
         },

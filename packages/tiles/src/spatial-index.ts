@@ -4,6 +4,7 @@ import RBush from 'rbush';
 import {
   BIOMES,
   CITY_METER_SCALE,
+  RURAL_LAND_USE_KINDS,
   classifySeismicHazard,
   degToRad,
   lonLatToLocalMeters,
@@ -13,6 +14,7 @@ import {
   radToDeg,
   type Biome,
   type CityBuildingKind,
+  type CityGroundKind,
   type Culture,
   type InstitutionKind,
   type InstitutionScale,
@@ -25,6 +27,9 @@ import {
   type Religion,
   type River,
   type Route,
+  type RuralLandUseKind,
+  type RuralSite,
+  type RuralSiteGeometryResolver,
   type SeismicHazardLevel,
   type Settlement,
   type SettlementGeometryResolver,
@@ -92,6 +97,9 @@ export interface HitTestResult {
   river: River | null;
   route: Route | null;
   volcano: Volcano | null;
+  ruralLandUse: RuralLandUseKind;
+  ruralSite: RuralSite | null;
+  periUrbanKind: CityGroundKind | null;
   seismicHazard: number;
   seismicHazardLevel: SeismicHazardLevel;
   tectonicPlateName: string | null;
@@ -220,6 +228,7 @@ export class SpatialQueryEngine {
   private readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
   private readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
   private readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
+  private readonly ruralSiteTree = new RBush<IndexedEntity<RuralSite>>();
   private readonly riverSegmentTree = new RBush<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
@@ -237,6 +246,7 @@ export class SpatialQueryEngine {
   constructor(
     private readonly state: WorldState,
     private readonly resolveSettlementGeometry?: SettlementGeometryResolver,
+    private readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver,
   ) {
     const { mesh, meta } = state;
     const cellCount = mesh.cellCount;
@@ -287,6 +297,22 @@ export class SpatialQueryEngine {
       entity: v,
     }));
     this.volcanoTree.load(vItems);
+
+    const rsRadiusM = meta.planetRadiusMeters;
+    const rsItems: Array<IndexedEntity<RuralSite>> = (state.ruralSites ?? []).map((rs) => {
+      const cosLat = Math.max(0.05, Math.cos(degToRad(rs.lat)));
+      const padM = Math.max(350, rs.radiusMeters * 1.45);
+      const padLat = radToDeg(padM / rsRadiusM);
+      const padLon = radToDeg(padM / (rsRadiusM * cosLat));
+      return {
+        minX: rs.lon - padLon,
+        minY: rs.lat - padLat,
+        maxX: rs.lon + padLon,
+        maxY: rs.lat + padLat,
+        entity: rs,
+      };
+    });
+    this.ruralSiteTree.load(rsItems);
 
     const radiusM = meta.planetRadiusMeters;
     const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
@@ -466,6 +492,9 @@ export class SpatialQueryEngine {
         river: null,
         route: null,
         volcano: null,
+        ruralLandUse: 'none',
+        ruralSite: null,
+        periUrbanKind: null,
         seismicHazard: 0,
         seismicHazardLevel: 'minimal',
         tectonicPlateName: null,
@@ -538,6 +567,7 @@ export class SpatialQueryEngine {
     let hitWard: HitWardDetails | null = null;
     let hitLandmark: HitLandmarkDetails | null = null;
     let hitBuilding: HitBuildingDetails | null = null;
+    let hitPeriUrbanKind: CityGroundKind | null = null;
 
     if (zoom >= 11 && sHits.length > 0) {
       const radiusM = meta.planetRadiusMeters;
@@ -551,7 +581,14 @@ export class SpatialQueryEngine {
         const geom = cand.realizedGeometry ?? this.resolveSettlementGeometry?.(this.state, cand) ?? null;
         if (!geom) continue;
         const [dxM, dyM] = lonLatToLocalMeters(cand.lon, cand.lat, lon, lat, radiusM);
-        const [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+        let [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+        if (geom.periUrban) {
+          const pb = geom.periUrban.boundsMeters;
+          if (pb[0] < bMinX) bMinX = pb[0];
+          if (pb[1] < bMinY) bMinY = pb[1];
+          if (pb[2] > bMaxX) bMaxX = pb[2];
+          if (pb[3] > bMaxY) bMaxY = pb[3];
+        }
         if (dxM < bMinX || dxM > bMaxX || dyM < bMinY || dyM > bMaxY) continue;
 
         for (let li = 0; li < geom.landmarks.length; li++) {
@@ -620,7 +657,30 @@ export class SpatialQueryEngine {
           }
         }
 
-        if (hitLandmark || hitBuilding || hitWard) {
+        if (!hitLandmark && !hitBuilding && geom.periUrban) {
+          for (const pb of geom.periUrban.buildings) {
+            if (pointInQuantizedPolygon(dxM, dyM, pb.ring, pb.holes)) {
+              hitBuilding = {
+                id: pb.id,
+                kind: pb.kind,
+                wardId: pb.wardId,
+                heightClass: pb.heightClass,
+              };
+              break;
+            }
+          }
+          if (!hitBuilding) {
+            for (const pg of geom.periUrban.groundAreas) {
+              if (pg.kind === 'canopy-zone') continue;
+              if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
+                hitPeriUrbanKind = pg.kind;
+                break;
+              }
+            }
+          }
+        }
+
+        if (hitLandmark || hitBuilding || hitWard || hitPeriUrbanKind) {
           bestSettlement = cand;
           break;
         }
@@ -802,6 +862,56 @@ export class SpatialQueryEngine {
       }
     }
 
+    let bestRuralSite: RuralSite | null = null;
+    if ((this.state.ruralSites?.length ?? 0) > 0 && !bestSettlement) {
+      const rsTol = degTol * 1.15;
+      const rsTolSq = rsTol * rsTol;
+      let bestRsD = Infinity;
+      const rsHits = this.ruralSiteTree.search({
+        minX: lon - rsTol,
+        minY: lat - rsTol,
+        maxX: lon + rsTol,
+        maxY: lat + rsTol,
+      });
+      for (const item of rsHits) {
+        const rs = item.entity;
+        const d = (rs.lon - lon) ** 2 + (rs.lat - lat) ** 2;
+        if (zoom >= 10 && this.resolveRuralSiteGeometry) {
+          const [dxM, dyM] = lonLatToLocalMeters(rs.lon, rs.lat, lon, lat, meta.planetRadiusMeters);
+          const rGeom = this.resolveRuralSiteGeometry(this.state, rs);
+          if (rGeom) {
+            const [rMinX, rMinY, rMaxX, rMaxY] = rGeom.boundsMeters;
+            if (dxM >= rMinX && dxM <= rMaxX && dyM >= rMinY && dyM <= rMaxY) {
+              bestRuralSite = rs;
+              for (const b of rGeom.buildings) {
+                if (pointInQuantizedPolygon(dxM, dyM, b.ring, b.holes)) {
+                  hitBuilding = {
+                    id: b.id,
+                    kind: b.kind,
+                    wardId: b.wardId,
+                    heightClass: b.heightClass,
+                  };
+                  break;
+                }
+              }
+              break;
+            }
+          }
+        }
+        if (d <= rsTolSq && d < bestRsD) {
+          bestRsD = d;
+          bestRuralSite = rs;
+        }
+      }
+    }
+
+    const rawLandUseCode =
+      isDryGround && cells.ruralLandUse && cellId < cells.ruralLandUse.length
+        ? cells.ruralLandUse[cellId]!
+        : 0;
+    const ruralLandUse: RuralLandUseKind =
+      RURAL_LAND_USE_KINDS[rawLandUseCode] ?? 'none';
+
     const rawSeismic = cells.seismicHazard?.[cellId] ?? 0;
     const rawPlateId = cells.plateId?.[cellId] ?? 0;
     const tectonicPlateName = rawPlateId > 0 ? (this.plateById.get(rawPlateId)?.name ?? null) : null;
@@ -861,6 +971,9 @@ export class SpatialQueryEngine {
       river: bestRiver,
       route: bestRoute,
       volcano: bestVolcano,
+      ruralLandUse,
+      ruralSite: bestRuralSite,
+      periUrbanKind: hitPeriUrbanKind,
       seismicHazard: rawSeismic,
       seismicHazardLevel: classifySeismicHazard(rawSeismic),
       tectonicPlateName,

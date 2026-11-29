@@ -3,6 +3,7 @@ import {
   LANGUAGE_PALETTE_RGB,
   POLITY_FILL_PALETTE_RGB,
   RELIGION_PALETTE_RGB,
+  RURAL_LAND_USE_PALETTE_RGB,
   SUBDIVISION_TINT_SHIFTS_RGB,
 } from '@fantasy-maps/core';
 import { STATION_TRACKS_SHOWN_GLSL } from './city-shaders.js';
@@ -39,6 +40,13 @@ const LANGUAGE_COLOR_GLSL = LANGUAGE_PALETTE_RGB.map(
 const CULTURE_COLOR_GLSL = CULTURE_PALETTE_RGB.map(
   ([r, g, b], idx) =>
     idx < CULTURE_PALETTE_RGB.length - 1
+      ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
+      : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
+).join('\n');
+
+const LAND_USE_COLOR_GLSL = RURAL_LAND_USE_PALETTE_RGB.map(
+  ([r, g, b], idx) =>
+    idx < RURAL_LAND_USE_PALETTE_RGB.length - 1
       ? `  if (idx == ${idx}) return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`
       : `  return vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)});`,
 ).join('\n');
@@ -268,6 +276,7 @@ uniform float u_useSubdivisionTint;
 uniform float u_useBiomePalette;
 uniform float u_useReligionPalette;
 uniform float u_useSeismicPalette;
+uniform float u_useLandUsePalette;
 uniform float u_useLanguagePalette;
 uniform float u_useCulturePalette;
 uniform float u_writeLandAux;
@@ -281,6 +290,11 @@ vec3 seismicColor(float rawIdx) {
   if (band <= 1) return vec3(0.902, 0.659, 0.227); // moderate (amber)
   if (band == 2) return vec3(0.875, 0.357, 0.149); // high (burnt orange)
   return vec3(0.702, 0.106, 0.173);                // severe (crimson)
+}
+
+vec3 landUseColor(float rawIdx) {
+  int idx = int(clamp(floor(rawIdx + 0.5) - 1.0, 0.0, 7.0));
+${LAND_USE_COLOR_GLSL}
 }
 
 vec3 religionColor(float rawIdx) {
@@ -392,6 +406,8 @@ void main() {
     rgb = subdivisionColor(v_meta.y, v_meta.z, u_useSubdivisionTint);
   } else if (u_useSeismicPalette > 0.5) {
     rgb = seismicColor(v_meta.y);
+  } else if (u_useLandUsePalette > 0.5) {
+    rgb = landUseColor(v_meta.y);
   } else if (u_useBiomePalette > 0.5) {
     rgb = biomeColor(v_meta.y);
   } else if (u_useCategoryPalette > 0.5) {
@@ -995,7 +1011,9 @@ void main() {
   float isLandmark = step(20.5, cat) * (1.0 - step(29.5, cat));
   float isVolcText = step(29.5, cat) * (1.0 - step(31.5, cat));
   float isVolcDormantIcon = step(31.5, cat) * (1.0 - step(32.5, cat));
-  float isVolcActiveIcon = step(32.5, cat);
+  float isVolcActiveIcon = step(32.5, cat) * (1.0 - step(39.5, cat));
+  float isRuralText = step(39.5, cat) * (1.0 - step(45.5, cat));
+  float isRuralIcon = step(49.5, cat);
 
   // Crisp zoom cutoffs (no semi-transparent fading text that blurs into the map).
   float macroShown = 1.0 - step(14.5, u_zoom);
@@ -1004,6 +1022,8 @@ void main() {
   float iconShown = 1.0 - step(11.0, u_zoom);
   float wardShown = step(14.0, u_zoom);
   float landmarkShown = step(15.0, u_zoom);
+  float ruralIconShown = 1.0 - step(14.0, u_zoom);
+  float ruralTextShown = step(6.5, u_zoom) * (1.0 - step(14.0, u_zoom));
 
   float visible =
     isMacroText * macroShown +
@@ -1014,16 +1034,19 @@ void main() {
     isWard * wardShown +
     isLandmark * landmarkShown +
     isVolcText * macroShown +
-    (isVolcDormantIcon + isVolcActiveIcon) * 1.0;
+    (isVolcDormantIcon + isVolcActiveIcon) * 1.0 +
+    isRuralText * ruralTextShown +
+    isRuralIcon * ruralIconShown;
   if (visible < 0.5) discard;
 
   float dist = texture(u_glyphAtlasTex, v_uv).r;
   float edgeW = clamp(fwidth(dist) * 0.72, 0.015, 0.048);
   // Text glyphs use a 12-px SDF buffer so a strong, solid halo wraps every stroke without clipping;
-  // analytical 28x28 settlement rank markers keep their calibrated 0.75/0.50 SDF thresholds.
-  float fillEdge = mix(0.735, 0.75, isBurgIcon);
+  // analytical 28x28 rank/volcano/rural markers keep their calibrated 0.75/0.50 SDF thresholds.
+  float isAnalyticalIcon = max(isBurgIcon, max(isVolcDormantIcon + isVolcActiveIcon, isRuralIcon));
+  float fillEdge = mix(0.735, 0.75, isAnalyticalIcon);
   float textHaloEdge = clamp(0.75 - clamp(v_sdfParams.y * 0.165, 0.18, 0.54), 0.20, 0.58);
-  float haloEdge = mix(textHaloEdge, 0.50, isBurgIcon);
+  float haloEdge = mix(textHaloEdge, 0.50, isAnalyticalIcon);
   float fillAlpha = smoothstep(fillEdge - edgeW, fillEdge + edgeW, dist);
   float haloAlpha = smoothstep(haloEdge - edgeW * 1.5, haloEdge + edgeW * 1.3, dist);
 
@@ -1032,6 +1055,13 @@ void main() {
     inkRgb = vec3(0.78, 0.18, 0.12);
   } else if (isVolcDormantIcon > 0.5) {
     inkRgb = vec3(0.32, 0.27, 0.25);
+  } else if (isRuralIcon > 0.5) {
+    int rc = int(floor(cat + 0.5));
+    if (rc == 50) inkRgb = vec3(0.62, 0.44, 0.12);      // agriculture
+    else if (rc == 51) inkRgb = vec3(0.58, 0.22, 0.34); // orchard
+    else if (rc == 52) inkRgb = vec3(0.24, 0.46, 0.20); // livestock
+    else if (rc == 53) inkRgb = vec3(0.28, 0.24, 0.22); // mining/quarry/saltworks
+    else inkRgb = vec3(0.62, 0.27, 0.14);               // rural industry
   }
   vec3 col = mix(u_haloColor.rgb, inkRgb, fillAlpha);
   float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a) * u_layerOpacity;

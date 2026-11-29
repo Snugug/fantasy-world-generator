@@ -2477,3 +2477,97 @@ export function buildFaultLinesGeoJsonSource(state: WorldState): GeoJSON.Feature
   }
   return { type: 'FeatureCollection', features };
 }
+
+/**
+ * Lazily builds the dissolved Rural Land Use polygon GeoJSON source (0 ms overhead when off).
+ * Categories match `RURAL_LAND_USE_CODE` (`1..8`).
+ */
+export function buildLandUseGeoJsonSource(
+  state: WorldState,
+  prebuiltTopo?: VoronoiTopology,
+): GeoJSON.FeatureCollection {
+  const { meta, mesh, cells } = state;
+  const lu = cells.ruralLandUse;
+  if (mesh.cellCount === 0 || !lu || lu.length !== mesh.cellCount) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  let anyUse = false;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    if (lu[c]! > 0) {
+      anyUse = true;
+      break;
+    }
+  }
+  if (!anyUse) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const topo = prebuiltTopo ?? buildVoronoiTopology(state);
+  const luGraph = extractSmoothedRegionGraph(
+    state,
+    topo,
+    (c) => (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? lu[c]! : 0),
+    deriveSeed(meta.worldSeed, 'tiles:land-use'),
+  );
+
+  const features: GeoJSON.Feature[] = [];
+  for (let code = 1; code <= 8; code++) {
+    const polys = luGraph.polygonsByRegion.get(code);
+    if (!polys) continue;
+    for (const polyRings of polys) {
+      features.push({
+        type: 'Feature',
+        id: features.length + 1,
+        properties: { category: code, scalarA: code / 8, scalarB: 0 },
+        geometry: { type: 'Polygon', coordinates: polyRings },
+      });
+    }
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/**
+ * Lazily builds the Countryside Rural Sites point GeoJSON source (0 ms overhead when off).
+ * Categories: `40` agriculture, `41` orchard, `42` livestock, `43` mining/quarry/salt, `44` industry.
+ */
+export function buildRuralSitesGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  const sites = state.ruralSites;
+  if (!sites || sites.length === 0) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  const catOf = (cat: string): number => {
+    switch (cat) {
+      case 'agriculture':
+        return 40;
+      case 'orchard':
+        return 41;
+      case 'livestock':
+        return 42;
+      case 'mining':
+        return 43;
+      default:
+        return 44;
+    }
+  };
+  const features: GeoJSON.Feature[] = sites.map((s) => {
+    const cat = catOf(s.category);
+    const isExtractiveOrIndustrial = s.category === 'mining' || s.category === 'industry';
+    return {
+      type: 'Feature',
+      id: 600_000 + s.id,
+      properties: {
+        name: s.name,
+        kind: s.kind,
+        category: cat,
+        priority: isExtractiveOrIndustrial ? 65 + (s.kind === 'mine' ? 10 : 0) : 45,
+        minZoom: isExtractiveOrIndustrial ? 4 : 5,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [s.lon, s.lat],
+      },
+    };
+  });
+  return { type: 'FeatureCollection', features };
+}
