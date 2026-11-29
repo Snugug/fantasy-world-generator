@@ -1074,14 +1074,24 @@ export function compileCityTileLayers(
           const proj = projectQuantizedPairs(enc.coords, originX, originY, tileUnitsPerMeter);
           const runs = clipPolylineToRect(proj);
           if (runs.length === 0) continue;
+          // Field enclosures (enclosureRank 0) use dedicated physical-width line kinds (36 hedgerow,
+          // 37 dry-stone field wall, 38 timber/earthen fence) so they scale smoothly like a real map.
           const matKind =
-            enc.material === 'none' ? CITY_LINE_KIND['earthwork'] : CITY_LINE_KIND[enc.material];
+            enc.enclosureRank === 0
+              ? enc.material === 'living-thorn'
+                ? 36
+                : enc.material === 'dry-stone' || enc.material === 'ashlar-masonry'
+                  ? 37
+                  : 38
+              : enc.material === 'none'
+                ? CITY_LINE_KIND['earthwork']
+                : CITY_LINE_KIND[enc.material];
           wallFeats.push({
             id: enc.id,
             type: 2,
             tags: {
               category: enc.styleIndex ?? styleIndex,
-              scalarA: Math.max(1.0, enc.thicknessMeters * tileUnitsPerMeter),
+              scalarA: enc.thicknessMeters * tileUnitsPerMeter,
               scalarB: matKind,
             },
             geometry: runs,
@@ -1231,13 +1241,21 @@ export function compileCityTileLayers(
       const runs = clipPolylineToRect(proj);
       if (runs.length === 0) continue;
       const matKind =
-        w.material === 'none' ? CITY_LINE_KIND['earthwork'] : CITY_LINE_KIND[w.material];
+        w.enclosureRank === 0
+          ? w.material === 'living-thorn'
+            ? 36
+            : w.material === 'dry-stone' || w.material === 'ashlar-masonry'
+              ? 37
+              : 38
+          : w.material === 'none'
+            ? CITY_LINE_KIND['earthwork']
+            : CITY_LINE_KIND[w.material];
       wallFeats.push({
         id: 2_400_000 + w.id,
         type: 2,
         tags: {
           category: w.styleIndex ?? rStyleIdx,
-          scalarA: Math.max(1.0, w.thicknessMeters * tileUnitsPerMeter),
+          scalarA: w.thicknessMeters * tileUnitsPerMeter,
           scalarB: matKind,
         },
         geometry: runs,

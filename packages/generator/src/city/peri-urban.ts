@@ -2,6 +2,7 @@ import {
   dequantizeCityMeters,
   encodeMeterPolyline,
   encodeMeterRing,
+  lonLatToLocalMeters,
   type CityBuildingFootprint,
   type CityBuildingKind,
   type CityGroundArea,
@@ -214,7 +215,9 @@ export function buildPeriUrbanBelt(
     return Math.min(6800, innerRAt(ang) + baseDepth * mod);
   };
 
-  // 2. Collect road, rail, and river corridor segments that naturally bound fields
+  // 2. Collect ALL road, rail, and river corridor segments that naturally bound fields —
+  // including EVERY regional land/rail route in state.routes passing anywhere near the peri-urban apron
+  // (not only routes anchored on settlement.cellId!) and all outer non-subterranean streets/bridges/spurs.
   const corridorSegs: Array<[number, number, number, number, number]> = [];
   const roadSegs: Array<[number, number, number, number]> = [];
   const riverSegs: Array<[number, number, number, number]> = [];
@@ -238,8 +241,72 @@ export function buildPeriUrbanBelt(
     }
     if (lineSegs.length > 0) railLines.push(lineSegs);
   }
+  // Project ANY regional land/rail route in state.routes passing within the peri-urban apron so passing
+  // highways, neighboring-town roads, and rural-site spurs NEVER bisect an outer pasture or field!
+  const apronScanR = Math.min(7600, meanUrbanR + baseDepth * 1.65 + 450);
+  const planetR = state.meta.planetRadiusMeters;
+  const seenIncomingRouteIds = new Set<number>(ctx.incomingRoads.map((r) => r.routeId));
+  const radToDegLocal = 180 / Math.PI;
+  const cosLatLocal = Math.max(0.05, Math.cos((settlement.lat * Math.PI) / 180));
+  const scanPadLat = (apronScanR / planetR) * radToDegLocal;
+  const scanPadLon = (apronScanR / (planetR * cosLatLocal)) * radToDegLocal;
+  const minScanLon = settlement.lon - scanPadLon;
+  const maxScanLon = settlement.lon + scanPadLon;
+  const minScanLat = settlement.lat - scanPadLat;
+  const maxScanLat = settlement.lat + scanPadLat;
+
+  for (let ri = 0; ri < state.routes.length; ri++) {
+    const rt = state.routes[ri]!;
+    if (rt.medium !== 'land' && rt.medium !== 'rail') continue;
+    // Skip routes already represented cleanly by deflectedRailCorridors when anchored on this city
+    if (rt.medium === 'rail' && (rt.fromSettlementId === settlement.id || rt.toSettlementId === settlement.id)) {
+      continue;
+    }
+    const coords = rt.coordinates;
+    if (coords.length < 4) continue;
+    const isLand = rt.medium === 'land';
+    const clear = isLand
+      ? rt.surface === 'paved-road'
+        ? 15
+        : rt.surface === 'unpaved-road'
+          ? 11
+          : 8.5
+      : 16;
+    const extraRailSegs: Array<[number, number, number, number]> = [];
+    for (let k = 0; k + 3 < coords.length; k += 2) {
+      const lon0 = coords[k]!;
+      const lat0 = coords[k + 1]!;
+      const lon1 = coords[k + 2]!;
+      const lat1 = coords[k + 3]!;
+      if (
+        (lon0 < minScanLon && lon1 < minScanLon) ||
+        (lon0 > maxScanLon && lon1 > maxScanLon) ||
+        (lat0 < minScanLat && lat1 < minScanLat) ||
+        (lat0 > maxScanLat && lat1 > maxScanLat)
+      ) {
+        continue;
+      }
+      const p0 = lonLatToLocalMeters(settlement.lon, settlement.lat, lon0, lat0, planetR);
+      const p1 = lonLatToLocalMeters(settlement.lon, settlement.lat, lon1, lat1, planetR);
+      // Avoid duplicating inner incomingRoad segments that already sit inside clipBoundM
+      if (
+        isLand &&
+        seenIncomingRouteIds.has(rt.id) &&
+        Math.max(Math.abs(p0[0]), Math.abs(p0[1]), Math.abs(p1[0]), Math.abs(p1[1])) < meanUrbanR + 120
+      ) {
+        continue;
+      }
+      corridorSegs.push([p0[0], p0[1], p1[0], p1[1], clear]);
+      if (isLand) {
+        roadSegs.push([p0[0], p0[1], p1[0], p1[1]]);
+      } else {
+        extraRailSegs.push([p0[0], p0[1], p1[0], p1[1]]);
+      }
+    }
+    if (extraRailSegs.length > 0) railLines.push(extraRailSegs);
+  }
   for (const river of ctx.localRiverRuns) {
-    const clear = Math.max(12, river.halfWidthM + 7);
+    const clear = Math.max(13, river.halfWidthM + 8);
     for (let i = 0; i < river.pts.length - 1; i++) {
       const a = river.pts[i]!;
       const b = river.pts[i + 1]!;
@@ -247,16 +314,27 @@ export function buildPeriUrbanBelt(
       riverSegs.push([a[0], a[1], b[0], b[1]]);
     }
   }
-  // Keep outer urban arterial spokes clear too
+  // Keep outer urban arterials, secondary bypasses, bridges, and rail spurs clear too
   for (const st of streets.rawLines) {
-    if (st.tier !== 'arterial') continue;
-    const clear = Math.max(8, st.widthM * 0.8 + 4);
+    if (st.tier !== 'arterial' && st.tier !== 'secondary' && st.tier !== 'bridge' && st.tier !== 'rail-spur') {
+      continue;
+    }
+    const clear = st.tier === 'rail-spur' ? 12 : Math.max(7.5, st.widthM * 0.8 + 3.5);
+    const spurSegs: Array<[number, number, number, number]> = [];
     for (let i = 0; i < st.pts.length - 1; i++) {
       const a = st.pts[i]!;
       const b = st.pts[i + 1]!;
+      // Only push outer-edge secondary/bridge/rail-spur segments into exterior corridors so inner streets don't bloat work
+      if (st.tier === 'secondary') {
+        const ra = Math.hypot(a[0] - center[0], a[1] - center[1]);
+        const rb = Math.hypot(b[0] - center[0], b[1] - center[1]);
+        if (Math.max(ra, rb) < meanUrbanR * 0.85) continue;
+      }
       corridorSegs.push([a[0], a[1], b[0], b[1], clear]);
-      roadSegs.push([a[0], a[1], b[0], b[1]]);
+      if (st.tier === 'rail-spur') spurSegs.push([a[0], a[1], b[0], b[1]]);
+      else roadSegs.push([a[0], a[1], b[0], b[1]]);
     }
+    if (spurSegs.length > 0) railLines.push(spurSegs);
   }
 
   const minDistToSegs = (x: number, y: number, segs: ReadonlyArray<[number, number, number, number]>): number => {
@@ -355,7 +433,7 @@ export function buildPeriUrbanBelt(
     rawPts: Pt[],
     kind: CityGroundKind,
     tone: number,
-    minZoom = 9,
+    _minZoom = 7,
     detailLabel?: string,
     produceGood?: TradeGood,
     parcelForm?: string,
@@ -368,7 +446,9 @@ export function buildPeriUrbanBelt(
       wardId,
       ring: encodeMeterRing(clean),
       tone: tone & 3,
-      minZoom,
+      // Emit continuously from z7 (same zoom as city-ground layer) so fields, canopies & intramural plots
+      // never pop in abruptly at mid-zooms — everything scales continuously like a real map.
+      minZoom: 7,
       styleIndex,
       detailLabel,
       parcelForm,
@@ -383,9 +463,9 @@ export function buildPeriUrbanBelt(
       id: encId++,
       coords: encodeMeterPolyline([...ringPts, ringPts[0]!]),
       material,
-      thicknessMeters: 0.72,
+      thicknessMeters: 1.05,
       enclosureRank: 0,
-      minZoom: 13,
+      minZoom: 7,
       styleIndex,
     });
   };
@@ -417,7 +497,7 @@ export function buildPeriUrbanBelt(
       ring: encodeMeterRing(clean),
       roofTone: roofTone & 3,
       heightClass,
-      minZoom: 11,
+      minZoom: 10,
       styleIndex,
     });
   };
@@ -489,9 +569,9 @@ export function buildPeriUrbanBelt(
           id: encId++,
           coords: encodeMeterPolyline([a, b]),
           material,
-          thicknessMeters: 0.72,
+          thicknessMeters: 1.05,
           enclosureRank: 0,
-          minZoom: 13,
+          minZoom: 7,
           styleIndex,
         });
       }
@@ -706,6 +786,69 @@ export function buildPeriUrbanBelt(
     squeezedBetweenRails: boolean;
     orchardCluster: 'A' | 'B' | null;
   }
+  const isPolyStrictlyDry = (poly: ReadonlyArray<Pt>, marginM = 6): boolean => {
+    if (poly.length < 3) return false;
+    const st = polygonStats(poly);
+    if (!ctx.isDry(st.cx, st.cy, marginM)) return false;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      if (!ctx.isDry(a[0], a[1], marginM)) return false;
+      const mx = (a[0] + b[0]) * 0.5;
+      const my = (a[1] + b[1]) * 0.5;
+      if (!ctx.isDry(mx, my, marginM)) return false;
+      if (!ctx.isDry(a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, marginM)) return false;
+      if (!ctx.isDry(a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, marginM)) return false;
+    }
+    return true;
+  };
+  /** Gently trims wet shoreline corners inward toward dry ground; returns empty if still wet. */
+  const trimPolyToDryLand = (poly: Pt[], marginM = 6): Pt[] => {
+    if (poly.length < 3) return [];
+    let cur = poly;
+    for (let pass = 0; pass < 3; pass++) {
+      const st = polygonStats(cur);
+      if (!ctx.isDry(st.cx, st.cy, marginM)) return [];
+      let wetIdx = -1;
+      for (let i = 0; i < cur.length; i++) {
+        const v = cur[i]!;
+        if (!ctx.isDry(v[0], v[1], marginM)) {
+          wetIdx = i;
+          break;
+        }
+      }
+      if (wetIdx < 0) break;
+      const wv = cur[wetIdx]!;
+      // Binary-search the shoreline point between dry centroid and wet vertex, then clip cleanly inland!
+      let lo = 0;
+      let hi = 1;
+      for (let b = 0; b < 7; b++) {
+        const mid = (lo + hi) * 0.5;
+        const px = st.cx + (wv[0] - st.cx) * mid;
+        const py = st.cy + (wv[1] - st.cy) * mid;
+        if (ctx.isDry(px, py, marginM + 2)) lo = mid;
+        else hi = mid;
+      }
+      const dx = st.cx - wv[0];
+      const dy = st.cy - wv[1];
+      const dl = Math.hypot(dx, dy);
+      if (dl < 1e-4 || lo < 0.15) return [];
+      const clipX = st.cx + (wv[0] - st.cx) * lo;
+      const clipY = st.cy + (wv[1] - st.cy) * lo;
+      cur = clipPolygonHalfPlane(cur, clipX, clipY, dx / dl, dy / dl);
+      if (cur.length < 3) return [];
+    }
+    return isPolyStrictlyDry(cur, marginM) ? cur : [];
+  };
+  const polyCrossesCorridor = (poly: ReadonlyArray<Pt>): boolean => {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      if (segmentCrossesCorridor(a[0], a[1], b[0], b[1])) return true;
+    }
+    return false;
+  };
+
   const clippedCells: ClippedParcel[] = [];
   for (let ci = 0; ci < voronoiCells.length; ci++) {
     const { seed, poly: rawPoly } = voronoiCells[ci]!;
@@ -731,7 +874,7 @@ export function buildPeriUrbanBelt(
     }
     if (initial.length < 3) continue;
 
-    // Split across roads, rivers, and rails preserving BOTH abutting halves!
+    // Split across ALL roads, rivers, and rails preserving BOTH abutting halves!
     let pieces: Pt[][] = [initial];
     for (let si = 0; si < corridorSegs.length && pieces.length > 0; si++) {
       const seg = corridorSegs[si]!;
@@ -744,14 +887,16 @@ export function buildPeriUrbanBelt(
     }
 
     for (let pi = 0; pi < pieces.length; pi++) {
-      const rawClipped = pieces[pi]!;
-      const poly = insetConvexPoly(rawClipped, 2.5);
+      const dryRaw = trimPolyToDryLand(pieces[pi]!, 6);
+      if (dryRaw.length < 3) continue;
+      const poly = insetConvexPoly(dryRaw, 2.5);
       if (poly.length < 3) continue;
+      if (!isPolyStrictlyDry(poly, 5)) continue;
+      if (polyCrossesCorridor(poly)) continue;
 
       const stats = polygonStats(poly);
       if (stats.area < 1400) continue;
       if (stats.area / Math.max(1, polyPerimeter(poly)) < 7.5) continue;
-      if (!ctx.isDry(stats.cx, stats.cy, 8)) continue;
       if (onStationFootprint(ctx.station, stats.cx, stats.cy, 12)) continue;
 
       // Belt-and-suspenders check: centroid and vertices must stay outside any outer wall curtain!
@@ -759,12 +904,6 @@ export function buildPeriUrbanBelt(
       const pRad = Math.hypot(stats.cx - center[0], stats.cy - center[1]);
       const pWallR = wallRAt(pAng);
       if (pWallR > 0 && pRad < pWallR + 4) continue;
-
-      let wetVerts = 0;
-      for (const v of poly) {
-        if (!ctx.isDry(v[0], v[1], 3)) wetVerts++;
-      }
-      if (wetVerts > Math.floor(poly.length * 0.25)) continue;
 
       // Realistic railway geography: reject cramped trackside slivers and flag tight wedges between 2 rail lines!
       const railInfo = railProximityInfo(stats.cx, stats.cy);
@@ -775,7 +914,7 @@ export function buildPeriUrbanBelt(
       clippedCells.push({
         ci: ci * 8 + pi,
         seed,
-        rawClipped,
+        rawClipped: dryRaw,
         poly,
         stats,
         ang: pAng,
@@ -1120,11 +1259,14 @@ export function buildPeriUrbanBelt(
         }
 
         for (let sp = 0; sp < subPolys.length; sp++) {
-          const poly = insetConvexPoly(subPolys[sp]!, 1.6);
+          const drySub = trimPolyToDryLand(subPolys[sp]!, 5);
+          if (drySub.length < 3) continue;
+          const poly = insetConvexPoly(drySub, 1.6);
           if (poly.length < 3) continue;
           const st = polygonStats(poly);
           if (st.area < 550 || st.area / Math.max(1, polyPerimeter(poly)) < 5.5) continue;
-          if (!ctx.isDry(st.cx, st.cy, 6)) continue;
+          if (!isPolyStrictlyDry(poly, 5)) continue;
+          if (polyCrossesCorridor(poly)) continue;
 
           // Verify centroid AND every vertex stay strictly INSIDE the outer wall curtain!
           const cAng = Math.atan2(st.cy - center[1], st.cx - center[0]);

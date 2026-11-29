@@ -993,6 +993,10 @@
         if (group.realm) check(group.realm);
         continue;
       }
+      if (hit.kind === 'rural-site') {
+        for (const rs of group.ruralSites ?? []) check(rs);
+        continue;
+      }
       for (const cityNode of group.cities) {
         if (hit.kind === 'city') {
           check(cityNode.feature);
@@ -1001,6 +1005,16 @@
         } else if (hit.kind === 'landmark') {
           for (const lm of cityNode.landmarks) check(lm);
         }
+      }
+    }
+
+    // Street-level rural-site micro-labels (z >= 14, emitted as ward-tier micro labels ~0.55*R south of site center)
+    if (!best && hit.kind === 'ward') {
+      const cosLat = Math.max(0.1, Math.cos((hit.lat * Math.PI) / 180));
+      const pxPerMeter = (512 * 2 ** cam.zoom) / (2 * Math.PI * 6_371_008.8 * cosLat);
+      bestDist = Math.max(64, Math.min(320, pxPerMeter * 340));
+      for (const group of a11yGroups) {
+        for (const rs of group.ruralSites ?? []) check(rs);
       }
     }
 

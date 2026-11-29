@@ -434,6 +434,10 @@ void main() {
   } else if (lineKind == 35) {
     // A railway bridge's deck (tiles RAIL_BRIDGE_DECK_LINE_KIND): wider than the track it carries
     desiredWidthPx = max(physWidthPx, 3.6);
+  } else if (lineKind >= 36 && lineKind <= 38) {
+    // Field hedgerows, dry-stone field walls & timber fences: pure true physical width + smooth subpixel AA
+    // so field boundaries scale continuously from z7..z20 with zero abrupt pop-in!
+    desiredWidthPx = physWidthPx;
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
@@ -668,6 +672,18 @@ void main() {
     float copingIn = 1.0 - smoothstep(0.74 - aaB, 0.74 + aaB, absY);
     col = mix(parapet, mix(coping, deckCol, deckIn), copingIn);
     alpha = 1.0;
+  } else if (lineKind >= 36 && lineKind <= 38) {
+    // Continuous physical-scale field boundaries: 36 hedgerow, 37 dry-stone field wall, 38 timber/earthen fence
+    if (lineKind == 36) {
+      col = mix(flora * 0.72, vec3(0.24, 0.36, 0.20), 0.52);
+      alpha = 0.80;
+    } else if (lineKind == 37) {
+      col = vec3(0.54, 0.51, 0.46);
+      alpha = 0.76;
+    } else {
+      col = vec3(0.48, 0.38, 0.27);
+      alpha = 0.74;
+    }
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = 0.94;

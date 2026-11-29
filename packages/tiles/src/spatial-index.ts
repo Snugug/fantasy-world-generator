@@ -709,18 +709,25 @@ export class SpatialQueryEngine {
       surfaceOverrideBiome = null;
     }
 
-    // River & Route hit
-    const lineTolSq = (degTol * 0.65) ** 2;
+    // River & Route hit: true screen-pixel tolerance (~6.5 CSS px from rendered centerline at EVERY zoom,
+    // isotropic in Mercator space) so roads and railways never swallow clicks on neighboring fields/buildings!
+    const cosLat = Math.max(0.1, Math.cos(degToRad(lat)));
+    const pxDegLat = 360 / (512 * 2 ** Math.max(1, zoom));
+    const lineTolLat = Math.max(pxDegLat * 6.5, 1e-5);
+    const lineTolLon = lineTolLat / cosLat;
+    const lineTolSq = lineTolLat * lineTolLat;
+    const qLonScaled = lon * cosLat;
+
     let bestRiver: River | null = null;
     let bestRivD = lineTolSq;
     for (const item of this.riverSegmentTree.search({
-      minX: lon - degTol,
-      minY: lat - degTol,
-      maxX: lon + degTol,
-      maxY: lat + degTol,
+      minX: lon - lineTolLon,
+      minY: lat - lineTolLat,
+      maxX: lon + lineTolLon,
+      maxY: lat + lineTolLat,
     })) {
       const { river, ax, ay, bx, by } = item.entity;
-      const d = pointToSegmentDistSq(lon, lat, ax, ay, bx, by);
+      const d = pointToSegmentDistSq(qLonScaled, lat, ax * cosLat, ay, bx * cosLat, by);
       if (d <= bestRivD) {
         bestRivD = d;
         bestRiver = river;
@@ -730,13 +737,13 @@ export class SpatialQueryEngine {
     let bestRoute: Route | null = null;
     let bestRtD = lineTolSq;
     for (const item of this.routeSegmentTree.search({
-      minX: lon - degTol,
-      minY: lat - degTol,
-      maxX: lon + degTol,
-      maxY: lat + degTol,
+      minX: lon - lineTolLon,
+      minY: lat - lineTolLat,
+      maxX: lon + lineTolLon,
+      maxY: lat + lineTolLat,
     })) {
       const { route, ax, ay, bx, by } = item.entity;
-      const d = pointToSegmentDistSq(lon, lat, ax, ay, bx, by);
+      const d = pointToSegmentDistSq(qLonScaled, lat, ax * cosLat, ay, bx * cosLat, by);
       if (d <= bestRtD) {
         bestRtD = d;
         bestRoute = route;
@@ -855,18 +862,23 @@ export class SpatialQueryEngine {
       }
     }
 
+    // Volcano & Rural Site marker hit: true isotropic screen-pixel tolerance (~10 CSS px around drawn icons)
+    // so clicking open ground hundreds of meters away at high zoom never gets swallowed by a distant site!
+    const markerTolLat = Math.max(pxDegLat * 10.0, 1e-5);
+    const markerTolLon = markerTolLat / cosLat;
+    const markerTolSq = markerTolLat * markerTolLat;
+
     let bestVolcano: Volcano | null = null;
     if ((this.state.volcanoes?.length ?? 0) > 0) {
-      const volcTolSq = (degTol * 1.15) ** 2;
-      let bestVolcD = volcTolSq;
+      let bestVolcD = markerTolSq;
       for (const item of this.volcanoTree.search({
-        minX: lon - degTol * 1.15,
-        minY: lat - degTol * 1.15,
-        maxX: lon + degTol * 1.15,
-        maxY: lat + degTol * 1.15,
+        minX: lon - markerTolLon,
+        minY: lat - markerTolLat,
+        maxX: lon + markerTolLon,
+        maxY: lat + markerTolLat,
       })) {
         const v = item.entity;
-        const d = (v.lon - lon) ** 2 + (v.lat - lat) ** 2;
+        const d = (v.lon * cosLat - qLonScaled) ** 2 + (v.lat - lat) ** 2;
         if (d <= bestVolcD) {
           bestVolcD = d;
           bestVolcano = v;
@@ -876,25 +888,23 @@ export class SpatialQueryEngine {
 
     let bestRuralSite: RuralSite | null = null;
     if ((this.state.ruralSites?.length ?? 0) > 0 && !bestSettlement) {
-      const rsTol = degTol * 1.15;
-      const rsTolSq = rsTol * rsTol;
       let bestRsD = Infinity;
       const rsHits = this.ruralSiteTree.search({
-        minX: lon - rsTol,
-        minY: lat - rsTol,
-        maxX: lon + rsTol,
-        maxY: lat + rsTol,
+        minX: lon - markerTolLon,
+        minY: lat - markerTolLat,
+        maxX: lon + markerTolLon,
+        maxY: lat + markerTolLat,
       });
       for (const item of rsHits) {
         const rs = item.entity;
-        const d = (rs.lon - lon) ** 2 + (rs.lat - lat) ** 2;
+        const d = (rs.lon * cosLat - qLonScaled) ** 2 + (rs.lat - lat) ** 2;
         if (zoom >= 10 && this.resolveRuralSiteGeometry) {
           const [dxM, dyM] = lonLatToLocalMeters(rs.lon, rs.lat, lon, lat, meta.planetRadiusMeters);
           const rGeom = this.resolveRuralSiteGeometry(this.state, rs);
           if (rGeom) {
             const [rMinX, rMinY, rMaxX, rMaxY] = rGeom.boundsMeters;
             if (dxM >= rMinX && dxM <= rMaxX && dyM >= rMinY && dyM <= rMaxY) {
-              bestRuralSite = rs;
+              let hitShape = false;
               for (const b of rGeom.buildings) {
                 if (pointInQuantizedPolygon(dxM, dyM, b.ring, b.holes)) {
                   hitBuilding = {
@@ -903,6 +913,7 @@ export class SpatialQueryEngine {
                     wardId: b.wardId,
                     heightClass: b.heightClass,
                   };
+                  hitShape = true;
                   break;
                 }
               }
@@ -914,14 +925,27 @@ export class SpatialQueryEngine {
                   hitPeriUrbanLabel = pg.detailLabel ?? null;
                   hitPeriUrbanForm = pg.parcelForm ?? null;
                   hitPeriUrbanGood = pg.produceGood ?? null;
+                  hitShape = true;
                   break;
                 }
               }
-              break;
+              if (!hitShape) {
+                for (const wa of rGeom.waterAreas) {
+                  if (pointInQuantizedPolygon(dxM, dyM, wa.ring, wa.holes)) {
+                    hitShape = true;
+                    break;
+                  }
+                }
+              }
+              if (hitShape) {
+                bestRuralSite = rs;
+                break;
+              }
             }
           }
         }
-        if (d <= rsTolSq && d < bestRsD) {
+        // Marker-center proximity (~10 CSS px): covers both zoomed-out icons and exact center-point hits
+        if (d <= markerTolSq && d < bestRsD) {
           bestRsD = d;
           bestRuralSite = rs;
         }
