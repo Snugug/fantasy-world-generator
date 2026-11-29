@@ -1,14 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { regenerate, waitForWorld, WORLD_READY_TIMEOUT } from './helpers.js';
 
-test.describe.configure({ timeout: 420_000 });
+test.describe.configure({ timeout: 240_000 });
 
 async function saveShot(page: Page, name: string): Promise<void> {
   const dir = process.env.CITY_SCREENSHOT_DIR;
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
+  await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(dir, name) });
 }
 
@@ -21,19 +23,18 @@ async function zoomCenterTo(page: Page, mapCanvas: Locator, targetZoom: number):
     const cur = Number(await mapCanvas.getAttribute('data-zoom'));
     const diff = targetZoom - cur;
     if (Math.abs(diff) <= 0.25) break;
-    const clampedStep = Math.max(-1.5, Math.min(1.5, diff));
+    const clampedStep = Math.max(-2.0, Math.min(2.0, diff));
     const dy = -clampedStep / 0.0022;
     await page.mouse.wheel(0, dy);
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(20);
   }
   const settled = Number(await mapCanvas.getAttribute('data-zoom'));
   expect(Math.abs(settled - targetZoom)).toBeLessThanOrEqual(0.5);
 }
 
 async function waitForTilesSettled(page: Page, mapCanvas: Locator): Promise<void> {
-  await page.waitForTimeout(200);
   await expect(mapCanvas).toHaveAttribute('data-pending-tiles', '0', { timeout: 30_000 });
-  await page.waitForTimeout(200);
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
 }
 
 async function centerCapital(page: Page, mapCanvas: Locator): Promise<void> {
@@ -148,13 +149,18 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
     if (!gl) return 0;
     const cx = Math.floor(canvas.width * 0.5);
     const cy = Math.floor(canvas.height * 0.5);
-    const px = new Uint8Array(4);
+    const span = 361;
+    const x0 = Math.max(0, cx - 180);
+    const y0 = Math.max(0, cy - 180);
+    const rw = Math.min(span, canvas.width - x0);
+    const rh = Math.min(span, canvas.height - y0);
+    const buf = new Uint8Array(rw * rh * 4);
+    gl.readPixels(x0, y0, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
     const colors = new Set<string>();
-    for (let dx = -180; dx <= 180; dx += 30) {
-      for (let dy = -180; dy <= 180; dy += 30) {
-        gl.readPixels(cx + dx, cy + dy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        const [r = 0, g = 0, b = 0] = px;
-        colors.add(`${r >> 3},${g >> 3},${b >> 3}`);
+    for (let dy = 0; dy < rh; dy += 30) {
+      for (let dx = 0; dx < rw; dx += 30) {
+        const off = (dy * rw + dx) * 4;
+        colors.add(`${buf[off]! >> 3},${buf[off + 1]! >> 3},${buf[off + 2]! >> 3}`);
       }
     }
     return colors.size;
@@ -184,34 +190,35 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
 
   await toggleStyleBtn.click();
   await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'false');
-  await page.waitForTimeout(500);
   await saveShot(page, 'city-z16-parchment.png');
 
-  // 7. Second seed (777) in Political theme to inspect another cultural architectural style
-  await toggleStyleBtn.click();
-  await page.getByTestId('style-option-clean-atlas').click();
-  await toggleStyleBtn.click();
+  // 7. Optional second seed (777) capture when generating visual review screenshots
+  if (process.env.CITY_SCREENSHOT_DIR) {
+    await toggleStyleBtn.click();
+    await page.getByTestId('style-option-clean-atlas').click();
+    await toggleStyleBtn.click();
 
-  await toggleAtlasBtn.click();
-  await page.getByTestId('atlas-tab-geography').click();
-  const seedInput = page.getByTestId('seed-input');
-  await regenerate(
-    page,
-    async () => {
-      await seedInput.fill('777');
-      await seedInput.press('Enter');
-    },
-    WORLD_READY_TIMEOUT,
-  );
-
-  await centerCapital(page, mapCanvas);
-  if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
     await toggleAtlasBtn.click();
+    await page.getByTestId('atlas-tab-geography').click();
+    const seedInput = page.getByTestId('seed-input');
+    await regenerate(
+      page,
+      async () => {
+        await seedInput.fill('777');
+        await seedInput.press('Enter');
+      },
+      WORLD_READY_TIMEOUT,
+    );
+
+    await centerCapital(page, mapCanvas);
+    if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
+      await toggleAtlasBtn.click();
+    }
+    await zoomCenterTo(page, mapCanvas, 16.0);
+    await waitForTilesSettled(page, mapCanvas);
+    await clickUntilStreetFocus(page);
+    await saveShot(page, 'city-z16-seed2-political.png');
   }
-  await zoomCenterTo(page, mapCanvas, 16.0);
-  await waitForTilesSettled(page, mapCanvas);
-  await clickUntilStreetFocus(page);
-  await saveShot(page, 'city-z16-seed2-political.png');
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);

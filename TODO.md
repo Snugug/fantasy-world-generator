@@ -14,14 +14,13 @@
 
 ## In Progress (Active Worktrees)
 
-- [ ] **`[IN PROGRESS — feat/tectonic-continents]` Audit every landmass template (owner 2026-11-24)** — "Continents" tended to make one connected landmass instead of separate continents; audit all generation templates so each matches its name (tectonic continents & geological overlays in progress on `.worktrees/tectonic-continents`).
-- [ ] **`[DONE ON BRANCH — worktree-world-saves, awaiting merge]` World saves (OPFS save/load picker), Atlas footer Regenerate + New world, and Session Persistence & App Hardening** — `.claude/worktrees/world-saves` plus per-track agent worktrees. Saves, hardening and identical settings → identical world are done (fixed route: base → Width → Latitude/Regime, settings-only recipe v9). Footer Regenerate · Save (Save | + new copy) · Open per the owner's design, and the Atlas title as the editable world name (saves named by slug), are built and reviewed. Follow-ups: a link saved by this branch before save identities existed can still be adopted by a different save at the same file name (upgrade window only); a save deleted in another tab unlinks without a message.
 - [ ] **`[IN PROGRESS — fix/road-rail-zoom]` City street, road & rail zoom polish** — Active edits to city streets/buildings/landmarks/shaders on `.worktrees/fix-road-rail-zoom`.
 
 ---
 
 ## Immediate Fixes & Test Triage
 
+- [x] **Speed up the Playwright E2E suite (20+ min -> ~5.2–5.8 min, 33/33 passing):** Eliminated major real-app startup/reload bottlenecks (byte-identical) and E2E overhead: pure-JS lossless PNG encoder for template previews (`20.1 s -> ~0.4 s`), WebGL2 shader program deduplication (`34 -> 7` unique programs, `3.1 s -> <35 ms`), persistent IndexedDB SDF glyph atlas cache (`17.4 s -> 0.4 s` warm reload), lazy `cells` overlay (0 ms/0 KB when hidden), `will-change: transform` on CSS spinners, pre-warmed IndexedDB E2E profile (`globalSetup` + isolated profile copies), `fullyParallel: true` (`workers: 5`), `reducedMotion: 'reduce'`, `--disable-gpu-compositing` (avoiding 5.8 s SwiftShader `RendererCompositor` stalls while keeping WebGL2 SwiftShader), pruned 4 redundant tests/merges, consolidated back-to-back 32k regens, and waited for world-cache writes before post-regen reloads.
 - [ ] **Known test failures triaged (2026-11-26)** — Real defects first seen at `38137c4` (sea/river harbor resolution changed ports and traffic read by later stages):
   - [x] `rescale-2026-6000km` small cart-road loop (links 111 and 587 both into Silon from cell 11871): `rerouteOntoExistingRoad` now also tries each stretch of a single-user run between its ends and its junctions, and judges the link's limit on the rerouted line with doubled-back cells cut out. land-network 80/80 (uncommitted).
   - [x] Stop-short headings were read with north and south swapped (Mercator tangent against north-up km) in the planner (`rail-drawn-journeys.ts` `drawnStopShortEnds`) and the test (`rail-geometry.ts` `linesStoppingShort`); both read north up now. Mediterranean Zelia→Yarrosamelv was that bug (its line heads NNW). Owner-approved Mart→Augsburg and Grov→Kremenezhere were too and came off the list. The test's cone is 40° (`RAIL_SHAPE_LIMITS`): the least that still finds the owner's rejected bad-r5 lattice (Suvara 38° off Ornaia) with every good example clean. The planner stays at 30°: at 40° its run-ons broke far-round, crowding and seat rules on several worlds (15 failures).
@@ -72,6 +71,15 @@
 
 ---
 
+## World Realism & Visual Generation Backlog
+
+- [ ] **Farming, livestock, orchards, mining & rural/local industry:** Research historical and regional farming, livestock, orchard, mining, and related craft/processing techniques (baking, brewing, smithing, leatherworking, milling, etc. across climates, terrains, and cultural traditions), dynamically generating fields, pastures, orchards, mines, and rural/peri-urban industrial complexes around cities and throughout the countryside — including relevant functional buildings rendered on the map.
+- [ ] **Scale-appropriate city & village layouts:** Research and design distinct settlement morphologies by settlement size — villages and small towns should not simply be tiny scaled-down versions of metropolises with the same shape unless research supports that for all architectural styles.
+- [ ] **Realistic meandering & branching rivers:** Rework river geometry and rendering so rivers vary clearly in size/width, curve smoothly into natural meanders instead of straight lines and sharp corners, and split and rejoin (islands, braided channels, anabranches, deltas) where terrain and hydrology support it.
+- [ ] **Continuous zoom-scaled road, rail & rail-line thickness:** Ensure roads, rail tracks, and rail service lines scale dynamically, appropriately, and seamlessly in thickness across all zoom levels — especially when transitioning into and interacting with city layouts — so the map feels like one continuous cartographic surface rather than jumping between discrete zoom tiers.
+
+---
+
 ## Sub-project 1 — Remaining Roadmap (§10)
 
 ```mermaid
@@ -99,16 +107,11 @@ flowchart TD
     SP4 --> SP5
 ```
 
-### Group 1 — World Model & Map Overlays Foundation *(Complete before Group 2 editing)*
-- [ ] **Group 1A — First-Class Languages & Sociolinguistic Roles:**
-  - [ ] Add first-class `Language` entity (`id`, `name`, optional `parentLanguageId` for dialects/varieties, `namebaseId`, `pinned`) in `@fantasy-maps/core` and generate world languages decoupled from 1:1 culture/country identity.
-  - [ ] Link `Culture.primaryLanguageId` (and optional secondary languages) so multiple cultures can share a language or speak distinct varieties of a parent language.
-  - [ ] Add `Polity.officialLanguageIds` (0, 1, or many) and `Polity.officialReligionIds` (0 = secular, 1+ = official faiths, keeping primary synced with `stateReligionId`), plus derived spoken/regional languages from resident cultures.
-  - [ ] Add `Religion.liturgicalLanguageId` (*lingua sacra*) and surface languages/official religions in `WorldSummary` and [FeatureInspector.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/FeatureInspector.svelte).
-- [ ] **Group 1B — Provinces & Municipalities Generation and Map Overlays:**
+### Group 1 — World Model & Map Overlays Foundation *(Complete before Group 2 editing; 1A Languages merged in `894907c`)*
+- [ ] **`[IN PROGRESS — feat/provinces-municipalities]` Group 1B — Provinces & Municipalities Generation and Map Overlays:**
   - [ ] Partition each polity into real `Province` subdivisions anchored on its `capital` and `provincial` seats (populating `WorldCells.provinceId` and `WorldState.provinces`) and `Municipality` subdivisions anchored on `municipal` seats (`WorldCells.municipalityId` / `WorldState.municipalities`), named via local `Namebase`.
   - [ ] Compile province & municipality polygon/border/label sources in `@fantasy-maps/tiles`, add toggleable map overlays in `@fantasy-maps/renderer` + `StyleAndLayersPanel.svelte` + Map Key, and display province/municipality membership in [FeatureInspector.svelte](file:///home/snugug/Development/fantasy-maps/packages/app/src/lib/components/FeatureInspector.svelte).
-- [ ] **Group 1C — Cultures & Architectural Styles Overhaul** *(Research report: [Cultures, migration, and architectural palimpsest.md](file:///home/snugug/Development/fantasy-maps/reports/Cultures,%20migration,%20and%20architectural%20palimpsest.md))*:
+- [ ] **`[IN PROGRESS]` Group 1C — Cultures & Architectural Styles Overhaul** *(Research report: [Cultures, migration, and architectural palimpsest.md](file:///home/snugug/Development/fantasy-maps/reports/Cultures,%20migration,%20and%20architectural%20palimpsest.md))*:
   - [ ] Decouple macro-regional **Architectural Spheres** (2–5 per map, tone-aware) from individual cultures (remove `-100` forced style uniqueness and Earth-coded culture stems).
   - [ ] Implement multi-epoch culture history (`living` | `subsumed` | `extinct` precursor cultures, demic migration/refugia, elite-dominance conquest superstrates, and trade/immigration `cultureShares` per settlement).
   - [ ] Model contiguous **Settlement Architectural Palimpsest** (`primaryStyle`, optional `substrateStyle` + `substrateCultureId`, `layeringMode`: `native` | `conquest-overlay` | `reoccupied-ruin` | `syncretic`) in core, ontology, city synthesis, and inspector.
@@ -157,7 +160,6 @@ flowchart TD
 
 ### Sub-project 4: Compact Binary Persistence & Browser Storage *(Can run in **`[PARALLEL]`** with Sub-project 3)*
 - [ ] **`[PARALLEL — SP4, Track A]` Columnar Binary Codec (`@fantasy-maps/core`)** — Compact binary serializer/deserializer (~300 KB editor saves with seeds/pins; ~1.5 MB fully baked snapshots).
-- [ ] **`[PARALLEL — SP4, Track B]` Workspace Persistence (`@fantasy-maps/app`)** — Multi-project library, file import/export, and world saves stored in **OPFS** (like files on disk, with pointers/index in IndexedDB) plus save/load UI/UX. *(World saves in OPFS — one JSON file per world, the same bytes download/upload — and the save/load picker are done on `worktree-world-saves`; still open: multi-project library.)*
 
 ### Sub-project 5: Play-Optimized Embed Viewer & Print Export *(Sequential after Sub-project 4 baked format)*
 - [ ] **`[PARALLEL — SP5, Track A]` Standalone Embed Bundle (`@fantasy-maps/embed`)** — Read-only ~40 KB gzipped WebGL2 viewer shipping zero generator or editor code.

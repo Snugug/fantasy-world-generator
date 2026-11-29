@@ -30,6 +30,7 @@ export type TileWorkerRequest =
       volcanoesSource?: GeoJSON.FeatureCollection | null;
       seismicZonesSource?: GeoJSON.FeatureCollection | null;
       faultLinesSource?: GeoJSON.FeatureCollection | null;
+      cellsSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
@@ -66,6 +67,11 @@ export type TileWorkerRequest =
       worldGen: number;
       zones: GeoJSON.FeatureCollection | null;
       faults: GeoJSON.FeatureCollection | null;
+    }
+  | {
+      type: 'setCellsSource';
+      worldGen: number;
+      source: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'putCityGeometry';
@@ -141,6 +147,7 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         volcanoesSource: msg.volcanoesSource ?? null,
         seismicZonesSource: msg.seismicZonesSource ?? null,
         faultLinesSource: msg.faultLinesSource ?? null,
+        cellsSource: msg.cellsSource ?? null,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
@@ -186,6 +193,12 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setSeismicSources') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setSeismicSources(msg.zones, msg.faults);
+      return;
+    }
+
+    if (msg.type === 'setCellsSource') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setCellsSource(msg.source);
       return;
     }
 

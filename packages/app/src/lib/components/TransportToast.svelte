@@ -42,6 +42,7 @@
 
   .toast-spinner {
     animation: toast-spin 1s linear infinite;
+    will-change: transform;
   }
 
   @keyframes toast-spin {

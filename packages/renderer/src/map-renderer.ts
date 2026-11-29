@@ -57,7 +57,12 @@ export class MapRenderer {
   private style: MapStyleSpec;
   private layerPrograms = new Map<string, WebGLProgram>();
   private postPrograms = new Map<string, WebGLProgram>();
+  private programCache = new Map<
+    string,
+    { program: WebGLProgram; diagnostic: ShaderDiagnostic | null }
+  >();
   private uniformLocCache = new WeakMap<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
+  private dirtyUniforms = new WeakMap<WebGLProgram, Map<string, 1 | 2 | 3 | 4>>();
   private tileCache: TileGpuCache<GpuTileEntry>;
   private rawTileRetention = new Map<string, { tile: TileUploadData; pinned: boolean }>();
   private lastAtlas: GlyphAtlasUpload | null = null;
@@ -119,6 +124,7 @@ export class MapRenderer {
       this.tileCache.clear();
       this.layerPrograms.clear();
       this.postPrograms.clear();
+      this.programCache.clear();
       this.glyphAtlasTex = null;
       this.mrtFbo = null;
       this.mrtColorTex = null;
@@ -163,18 +169,41 @@ export class MapRenderer {
     gl.bindVertexArray(null);
   }
 
+  private getOrCompileProgram(
+    passId: string,
+    vertexSrc: string,
+    fragmentSrc: string,
+    fallbackVertexSrc: string,
+    fallbackFragmentSrc: string,
+  ): { program: WebGLProgram; diagnostic: ShaderDiagnostic | null } {
+    const cacheKey = `${vertexSrc}\0${fragmentSrc}\0${fallbackVertexSrc}\0${fallbackFragmentSrc}`;
+    const cached = this.programCache.get(cacheKey);
+    if (cached) {
+      return {
+        program: cached.program,
+        diagnostic: cached.diagnostic ? { ...cached.diagnostic, passId } : null,
+      };
+    }
+    const res = compileGuardedProgram(
+      this.gl,
+      passId,
+      vertexSrc,
+      fragmentSrc,
+      fallbackVertexSrc,
+      fallbackFragmentSrc,
+    );
+    this.programCache.set(cacheKey, { program: res.program, diagnostic: res.diagnostic });
+    return { program: res.program, diagnostic: res.diagnostic };
+  }
+
   private compileActiveStyle(): ShaderDiagnostic[] {
-    const { gl } = this;
-    for (const prog of this.layerPrograms.values()) gl.deleteProgram(prog);
-    for (const prog of this.postPrograms.values()) gl.deleteProgram(prog);
     this.layerPrograms.clear();
     this.postPrograms.clear();
 
     const diagnostics: ShaderDiagnostic[] = [];
     for (const layer of this.style.layers) {
       const defaults = getDefaultShadersForPrimitive(layer.primitive);
-      const res = compileGuardedProgram(
-        gl,
+      const res = this.getOrCompileProgram(
         layer.id,
         layer.vertexShader ?? defaults.vertex,
         layer.fragmentShader ?? defaults.fragment,
@@ -186,8 +215,7 @@ export class MapRenderer {
     }
 
     for (const pass of this.style.postProcess ?? []) {
-      const res = compileGuardedProgram(
-        gl,
+      const res = this.getOrCompileProgram(
         pass.id,
         POSTPROCESS_VERTEX_GLSL,
         pass.fragmentShader,
@@ -643,17 +671,52 @@ export class MapRenderer {
     }
   }
 
-  private applyUniformMap(prog: WebGLProgram, map?: Record<string, number | number[]>): void {
-    if (!map) return;
+  private applyProgramUniforms(
+    prog: WebGLProgram,
+    globals?: Record<string, number | number[]>,
+    uniforms?: Record<string, number | number[]>,
+  ): void {
     const { gl } = this;
-    for (const [name, val] of Object.entries(map)) {
-      const loc = this.getUniformLocationCached(prog, name);
-      if (!loc) continue;
-      if (typeof val === 'number') gl.uniform1f(loc, val);
-      else if (val.length === 2) gl.uniform2f(loc, val[0]!, val[1]!);
-      else if (val.length === 3) gl.uniform3f(loc, val[0]!, val[1]!, val[2]!);
-      else if (val.length === 4) gl.uniform4f(loc, val[0]!, val[1]!, val[2]!, val[3]!);
+    let dirty = this.dirtyUniforms.get(prog);
+    if (dirty && dirty.size > 0) {
+      for (const [name, arity] of dirty) {
+        if ((globals && name in globals) || (uniforms && name in uniforms)) continue;
+        const loc = this.getUniformLocationCached(prog, name);
+        if (loc) {
+          if (arity === 1) gl.uniform1f(loc, 0);
+          else if (arity === 2) gl.uniform2f(loc, 0, 0);
+          else if (arity === 3) gl.uniform3f(loc, 0, 0, 0);
+          else gl.uniform4f(loc, 0, 0, 0, 0);
+        }
+        dirty.delete(name);
+      }
     }
+    const writeMap = (map?: Record<string, number | number[]>) => {
+      if (!map) return;
+      for (const [name, val] of Object.entries(map)) {
+        const loc = this.getUniformLocationCached(prog, name);
+        if (!loc) continue;
+        if (!dirty) {
+          dirty = new Map();
+          this.dirtyUniforms.set(prog, dirty);
+        }
+        if (typeof val === 'number') {
+          gl.uniform1f(loc, val);
+          dirty.set(name, 1);
+        } else if (val.length === 2) {
+          gl.uniform2f(loc, val[0]!, val[1]!);
+          dirty.set(name, 2);
+        } else if (val.length === 3) {
+          gl.uniform3f(loc, val[0]!, val[1]!, val[2]!);
+          dirty.set(name, 3);
+        } else if (val.length === 4) {
+          gl.uniform4f(loc, val[0]!, val[1]!, val[2]!, val[3]!);
+          dirty.set(name, 4);
+        }
+      }
+    };
+    writeMap(globals);
+    writeMap(uniforms);
   }
 
   renderFrame(nowMs: number = 0): void {
@@ -814,8 +877,7 @@ export class MapRenderer {
       gl.uniform1f(this.getUniformLocationCached(prog, 'u_time'), nowMs * 0.001);
       gl.uniform1f(this.getUniformLocationCached(prog, 'u_layerOpacity'), layer.opacity ?? 1.0);
       gl.uniform1f(this.getUniformLocationCached(prog, 'u_pxPerMeter'), pxPerMeter);
-      this.applyUniformMap(prog, this.style.globals);
-      this.applyUniformMap(prog, layer.uniforms);
+      this.applyProgramUniforms(prog, this.style.globals, layer.uniforms);
 
       const uTileMatrixLoc = this.getUniformLocationCached(prog, 'u_tileMatrix');
       const uTileCoordLoc = this.getUniformLocationCached(prog, 'u_tileCoord');
@@ -922,7 +984,7 @@ export class MapRenderer {
         gl.uniform1f(this.getUniformLocationCached(prog, 'u_pixelRatio'), dpr);
         gl.uniform1f(this.getUniformLocationCached(prog, 'u_zoom'), this.camera.zoom);
         gl.uniform1f(this.getUniformLocationCached(prog, 'u_time'), nowMs * 0.001);
-        this.applyUniformMap(prog, pass.uniforms);
+        this.applyProgramUniforms(prog, undefined, pass.uniforms);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, inputColorTex);
@@ -975,8 +1037,14 @@ export class MapRenderer {
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     const { gl } = this;
-    for (const p of this.layerPrograms.values()) gl.deleteProgram(p);
-    for (const p of this.postPrograms.values()) gl.deleteProgram(p);
+    const deleted = new Set<WebGLProgram>();
+    for (const entry of this.programCache.values()) {
+      if (!deleted.has(entry.program)) {
+        deleted.add(entry.program);
+        gl.deleteProgram(entry.program);
+      }
+    }
+    this.programCache.clear();
     this.layerPrograms.clear();
     this.postPrograms.clear();
     if (this.glyphAtlasTex) gl.deleteTexture(this.glyphAtlasTex);

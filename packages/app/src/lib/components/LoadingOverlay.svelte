@@ -260,6 +260,7 @@
     border-top-color: var(--accent-brass);
     border-right-color: var(--accent-brass-strong);
     animation: spin 1.1s linear infinite;
+    will-change: transform;
   }
 
   .spinner-glyph {
@@ -323,6 +324,7 @@
   .stage.current .stage-icon {
     color: var(--accent-brass);
     animation: spin 1s linear infinite;
+    will-change: transform;
   }
 
   .progress-row {

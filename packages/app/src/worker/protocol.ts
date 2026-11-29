@@ -93,7 +93,9 @@ export type WorkerRequest =
   /** Lazily builds the Volcanoes symbol overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableVolcanoesOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the Seismic Zones + Fault Lines overlays (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableSeismicOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableSeismicOverlay'; epoch: number; coords: TileCoord[] }
+  /** Lazily builds the land-cell grid outlines overlay (0 ms when unused) and patches cached tiles. */
+  | { type: 'enableCellsOverlay'; epoch: number; coords: TileCoord[] };
 
 export interface PolityGeoSummary {
   anchorLon: number;
@@ -178,7 +180,7 @@ export type WorkerResponse =
       type: 'tileLinePatch';
       epoch: number;
       coord: TileCoord;
-      source: 'fault-lines';
+      source: 'fault-lines' | 'cells';
       buffer: LineGpuBuffers;
     }
   | {

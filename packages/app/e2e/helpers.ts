@@ -37,3 +37,33 @@ export async function regenerate(
   await started;
   await waitForWorld(page, timeout);
 }
+
+/** Latest `savedAt` timestamp in `fantasy-maps-world-cache` (0 if empty). */
+export async function latestCachedWorldTimestamp(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const req = indexedDB.open('fantasy-maps-world-cache');
+        req.onerror = () => resolve(0);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('worlds')) {
+            db.close();
+            resolve(0);
+            return;
+          }
+          const getAll = db.transaction('worlds', 'readonly').objectStore('worlds').getAll();
+          getAll.onsuccess = () => {
+            const rows = (getAll.result as Array<{ savedAt?: number }>) ?? [];
+            const max = rows.reduce((m, r) => Math.max(m, r.savedAt ?? 0), 0);
+            db.close();
+            resolve(max);
+          };
+          getAll.onerror = () => {
+            db.close();
+            resolve(0);
+          };
+        };
+      }),
+  );
+}

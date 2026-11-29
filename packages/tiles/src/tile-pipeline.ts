@@ -45,6 +45,8 @@ export interface TilePipelineInitOptions {
   seismicZonesSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Fault Lines GeoJSON collection; omit on cold load for 0 ms overhead. */
   faultLinesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy land-cell outlines GeoJSON collection; omit on cold load for 0 ms overhead. */
+  cellsSource?: GeoJSON.FeatureCollection | null;
 }
 
 export interface CompiledTileLayerPatch {
@@ -70,7 +72,6 @@ const LINE_SOURCES = [
   'routes',
   'rails',
   'rail-services',
-  'cells',
   'airships',
   'teleportation',
   'map-frame',
@@ -90,6 +91,23 @@ interface SubdivisionVtBundle {
   labels: ReturnType<typeof geojsonvt> | null;
 }
 
+/**
+ * Returns the canonical sorted deduplicated character set needed for `state`'s SDF glyph atlas.
+ * Used both to construct the atlas and as a cache key so identical charsets reuse one atlas.
+ */
+export function collectWorldAtlasCharset(state: WorldState): string {
+  const raw =
+    " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" +
+    ARCHITECTURAL_LABEL_EXTRA_CHARS +
+    state.settlements.map((s) => s.name + s.wards.map((w) => w.name).join('')).join('') +
+    state.polities.map((p) => p.name).join('') +
+    (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
+    (state.municipalities ?? []).map((m) => m.name).join('') +
+    state.rivers.map((r) => r.name).join('') +
+    (state.volcanoes ?? []).map((v) => v.name).join('');
+  return Array.from(new Set(Array.from(raw))).sort().join('');
+}
+
 export class TilePipeline {
   private readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
   private readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
@@ -101,6 +119,7 @@ export class TilePipeline {
   private volcanoesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private faultLinesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private cellsVtIndex: ReturnType<typeof geojsonvt> | null = null;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly geoJsonSources: WorldGeoJsonCollections;
   public readonly glyphAtlas: SdfGlyphAtlas;
@@ -159,24 +178,16 @@ export class TilePipeline {
     if (options?.seismicZonesSource || options?.faultLinesSource) {
       this.setSeismicSources(options.seismicZonesSource ?? null, options.faultLinesSource ?? null);
     }
+    if (options?.cellsSource) {
+      this.setCellsSource(options.cellsSource);
+    }
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
 
     if (glyphAtlas) {
       this.glyphAtlas = glyphAtlas;
     } else {
-      const extraChars =
-        ARCHITECTURAL_LABEL_EXTRA_CHARS +
-        state.settlements.map((s) => s.name + s.wards.map((w) => w.name).join('')).join('') +
-        state.polities.map((p) => p.name).join('') +
-        (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
-        (state.municipalities ?? []).map((m) => m.name).join('') +
-        state.rivers.map((r) => r.name).join('') +
-        (state.volcanoes ?? []).map((v) => v.name).join('');
-      this.glyphAtlas = buildSdfGlyphAtlas(
-        " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" +
-          extraChars,
-      );
+      this.glyphAtlas = buildSdfGlyphAtlas(collectWorldAtlasCharset(state));
     }
   }
 
@@ -462,6 +473,34 @@ export class TilePipeline {
     push(faults);
     return { zones, faults, transferables };
   }
+
+  /** Installs or clears the lazy land-cell outlines (`cells`) vector-tile index on demand. */
+  setCellsSource(collection: GeoJSON.FeatureCollection | null): void {
+    if (!collection || collection.features.length === 0) {
+      this.cellsVtIndex = null;
+      return;
+    }
+    this.cellsVtIndex = geojsonvt(collection, {
+      maxZoom: 20,
+      indexMaxZoom: 7,
+      indexMaxPoints: 200_000,
+      tolerance: 0.25,
+      extent: 4096,
+      buffer: 128,
+      lineMetrics: true,
+    });
+  }
+
+  /** Compiles ONLY the lazy `cells` line buffer for `coord` (used to patch cached tiles). */
+  compileCellsTile(coord: TileCoord): { buffer: LineGpuBuffers; transferables: ArrayBuffer[] } {
+    const vtTile = this.cellsVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const buffer = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const transferables: ArrayBuffer[] = [];
+    if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
+    if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
+    return { buffer, transferables };
+  }
+
   getTile(coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
     const terrainField = buildTerrainFieldTile(this.state, coord);
     const polygons: Record<string, PolygonGpuBuffers> = {};
@@ -578,6 +617,13 @@ export class TilePipeline {
       const vtTile = this.faultLinesVtIndex.getTile(coord.z, coord.x, coord.y);
       const buf = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
       lines['fault-lines'] = buf;
+      pushBuf(buf);
+    }
+
+    if (this.cellsVtIndex) {
+      const vtTile = this.cellsVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      lines['cells'] = buf;
       pushBuf(buf);
     }
 

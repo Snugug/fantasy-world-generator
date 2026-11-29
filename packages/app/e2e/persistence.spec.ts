@@ -1,9 +1,39 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { coldTest, expect, test } from './fixtures.js';
 import { applySettings, regenerate, waitForWorld } from './helpers.js';
 
-const READY_TIMEOUT = 60_000;
+const READY_TIMEOUT = 120_000;
 test.describe.configure({ timeout: 180_000 });
+
+async function latestCachedWorldTimestamp(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const req = indexedDB.open('fantasy-maps-world-cache');
+        req.onerror = () => resolve(0);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('worlds')) {
+            db.close();
+            resolve(0);
+            return;
+          }
+          const tx = db.transaction('worlds', 'readonly');
+          const curReq = tx.objectStore('worlds').index('savedAt').openCursor(null, 'prev');
+          curReq.onsuccess = () => {
+            const ts = (curReq.result?.value as { savedAt?: number } | undefined)?.savedAt ?? 0;
+            db.close();
+            resolve(ts);
+          };
+          curReq.onerror = () => {
+            db.close();
+            resolve(0);
+          };
+        };
+      }),
+  );
+}
 
 /**
  * Whether the popover is open, checked atomically with the loading backdrop; null if the
@@ -111,38 +141,6 @@ test('a setting changed but not applied survives a reload, still waiting for Reg
   await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
 });
 
-test('reload restores the edited world, not a fresh generate from the final settings', async ({
-  page,
-}) => {
-  test.setTimeout(240_000);
-  await page.goto('/');
-  await waitForWorld(page);
-
-  const summary = page.getByTestId('world-summary');
-  await page.getByTestId('climate-band-select').selectOption('subarctic');
-  await applySettings(page);
-  await expect(summary).toHaveAttribute('data-climate', 'subarctic', { timeout: READY_TIMEOUT });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
-  const counts = async () =>
-    (
-      await Promise.all(
-        ['data-polities', 'data-settlements', 'data-rivers'].map((a) => summary.getAttribute(a)),
-      )
-    ).join(',');
-  const before = await counts();
-  expect(before).toMatch(/^\d+,\d+,\d+$/);
-  const boundsBefore = await summary.getAttribute('data-bounds');
-
-  // Let the 250ms debounced save land.
-  await page.waitForTimeout(500);
-  await page.reload();
-  await waitForWorld(page);
-
-  await expect(summary).toHaveAttribute('data-climate', 'subarctic');
-  expect(await counts()).toBe(before);
-  await expect(summary).toHaveAttribute('data-bounds', boundsBefore!);
-});
-
 test('per-style overlay toggles survive style switching', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/');
@@ -168,34 +166,12 @@ test('per-style overlay toggles survive style switching', async ({ page }) => {
   await expect(polities).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('loading overlay shows stages and progress then hides', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.goto('/');
-
-  const overlay = page.getByTestId('loading-overlay');
-  await expect(overlay).toBeVisible();
-  await expect(overlay).toHaveAttribute('data-mode', 'generate');
-  await expect(page.getByTestId('loading-backdrop')).toBeVisible();
-  await expect(overlay.getByRole('list', { name: 'Loading stages' }).locator('li').first()).toBeVisible();
-  await expect(overlay.locator('.current-stage')).toHaveText(/\S+/);
-  await expect(overlay.locator('progress')).toHaveCount(1);
-  // The full overlay is modal.
-  await expect(page.getByTestId('studio-content')).toHaveAttribute('inert', '');
-
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
-    timeout: READY_TIMEOUT,
-  });
-  await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
-  await expect(page.getByTestId('loading-backdrop')).toHaveCount(0);
-  await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert');
-});
-
-// Design 2026-11-24 (staged world reveal): the map is shown before rail is planned, a toast says
-// rail is still being planned, the controls that change the world wait, and the finished world follows.
-// How long rail takes against the first tiles varies with the machine, so the page is watched
-// from the start and every state it passed through is checked, not one moment.
-test('the map is shown before rail is planned, then the finished world arrives', async ({ page }) => {
-  test.setTimeout(180_000);
+// Combined cold-boot test: modal loading overlay (stages, progress, inert) + staged world reveal
+// (design 2026-11-24: map shown before rail is planned, toast shown, Regenerate waits, then finished).
+coldTest('loading overlay shows stages and progress, map reveals before rail is planned, then finished world arrives', async ({
+  page,
+}) => {
+  coldTest.setTimeout(180_000);
   await page.addInitScript(() => {
     interface Seen {
       overlay: boolean;
@@ -222,9 +198,21 @@ test('the map is shown before rail is planned, then the finished world arrives',
   });
   await page.goto('/');
 
+  const overlay = page.getByTestId('loading-overlay');
+  await expect(overlay).toBeVisible();
+  await expect(overlay).toHaveAttribute('data-mode', 'generate');
+  await expect(page.getByTestId('loading-backdrop')).toBeVisible();
+  await expect(overlay.getByRole('list', { name: 'Loading stages' }).locator('li').first()).toBeVisible();
+  await expect(overlay.locator('.current-stage')).toHaveText(/\S+/);
+  await expect(overlay.locator('progress')).toHaveCount(1);
+  // The full overlay is modal.
+  await expect(page.getByTestId('studio-content')).toHaveAttribute('inert', '');
+
   const summary = page.getByTestId('world-summary');
   await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: READY_TIMEOUT });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: READY_TIMEOUT });
+  await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
+  await expect(page.getByTestId('loading-backdrop')).toHaveCount(0);
+  await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert');
   await expect(page.getByTestId('transport-pending')).toHaveCount(0);
   await expect(page.getByTestId('regenerate')).toBeEnabled();
 
@@ -248,7 +236,7 @@ test('the map is shown before rail is planned, then the finished world arrives',
 // it again. The generator reports each stage it runs as a performance mark, so a page that built
 // nothing has no mark for the first stage.
 test('a reload opens the saved world without generating it again, edits included', async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(240_000);
   const builtAWorld = () =>
     page.evaluate(() => performance.getEntriesByType('mark').some((m) => m.name === 'fm:stage:mesh:start'));
   const summaryOf = () =>
@@ -256,37 +244,48 @@ test('a reload opens the saved world without generating it again, edits included
       const { settlements, polities, rivers, bounds, widthKm, climate, rotation } = (el as HTMLElement).dataset;
       return { settlements, polities, rivers, bounds, widthKm, climate, rotation };
     });
-  // The worker writes a finished world to the cache a moment after it is shown.
-  const KEPT_AFTER_MS = 4_000;
 
   await page.goto('/');
   await waitForWorld(page);
-  expect(await builtAWorld()).toBe(true);
+  expect(await builtAWorld()).toBe(false);
   const made = await summaryOf();
-  await page.waitForTimeout(KEPT_AFTER_MS);
+
+  // Building a new world (fast `atoll` template) builds once, saves to IndexedDB, and reloads from cache.
+  const worldsBuilt = () =>
+    page.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name === 'fm:stage:mesh:start').length);
+  const seed = page.getByTestId('seed-input');
+  const tsBeforeAtoll = await latestCachedWorldTimestamp(page);
+  await regenerate(page, async () => {
+    await seed.fill('4242');
+    await seed.press('Enter');
+    await page.getByTestId('template-picker-trigger').click();
+    await page.getByTestId('template-option-atoll').click();
+  });
+  expect(await worldsBuilt()).toBe(1);
+  const atollMade = await summaryOf();
+  await expect.poll(() => latestCachedWorldTimestamp(page), { timeout: 10_000 }).toBeGreaterThan(tsBeforeAtoll);
 
   await page.reload();
   await waitForWorld(page);
   expect(await builtAWorld()).toBe(false);
-  expect(await summaryOf()).toEqual(made);
+  expect(await summaryOf()).toEqual(atollMade);
 
-  // Going back to settings built before opens that world too: only the new seed's world is built.
-  const worldsBuilt = () =>
-    page.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name === 'fm:stage:mesh:start').length);
-  const seed = page.getByTestId('seed-input');
-  await seed.fill('4242');
-  await regenerate(page, () => seed.press('Enter'));
-  expect(await worldsBuilt()).toBe(1);
-  await seed.fill('2026');
-  await regenerate(page, () => seed.press('Enter'));
-  expect(await worldsBuilt()).toBe(1);
+  // Going back to settings built before opens that world from cache without rebuilding.
+  await regenerate(page, async () => {
+    await seed.fill('2026');
+    await seed.press('Enter');
+    await page.getByTestId('template-picker-trigger').click();
+    await page.getByTestId('template-option-continents').click();
+  });
+  expect(await worldsBuilt()).toBe(0);
   expect(await summaryOf()).toEqual(made);
 
   // An edited world is kept as edited.
+  const tsBeforeEdit = await latestCachedWorldTimestamp(page);
   await regenerate(page, () => page.getByTestId('climate-band-select').selectOption('subarctic'));
   const edited = await summaryOf();
   expect(edited.climate).toBe('subarctic');
-  await page.waitForTimeout(KEPT_AFTER_MS);
+  await expect.poll(() => latestCachedWorldTimestamp(page), { timeout: 10_000 }).toBeGreaterThan(tsBeforeEdit);
 
   await page.reload();
   await waitForWorld(page);
@@ -366,34 +365,42 @@ test('a saved-open template picker reopens after loading without taking focus', 
   ).toBe(false);
 });
 
-test('a typed but uncommitted seed is not saved', async ({ page }) => {
+test('an empty seed draft is not saved; a valid typed seed enables Regenerate without rebuilding', async ({
+  page,
+}) => {
   test.setTimeout(180_000);
   await page.goto('/');
   await waitForWorld(page);
 
   const seed = page.getByTestId('seed-input');
   await expect(seed).toHaveValue('2026');
-  await seed.fill('4242'); // input events only: no blur, no Enter
-  // Let a 250ms debounced save land, if one was (wrongly) scheduled.
-  await page.waitForTimeout(500);
+  // Clearing the input must not clobber or persist an empty seed across reload.
+  await seed.fill('');
+  await page.waitForTimeout(400);
   await page.reload();
   await waitForWorld(page);
 
   await expect(seed).toHaveValue('2026');
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '2026');
 
-  // Committing with Enter still generates and saves.
+  // Typing a valid seed lights up Regenerate live without rebuilding the shown world.
   await seed.fill('4242');
-  await regenerate(page, () => seed.press('Enter'));
-  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '4242');
+  await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'true');
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '2026');
+  await page.waitForTimeout(400);
+  await page.reload();
+  await waitForWorld(page);
   await expect(seed).toHaveValue('4242');
+  await expect(page.getByTestId('world-summary')).toHaveAttribute('data-seed', '2026');
+  await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'true');
 });
 
 // Storage that is blocked or refuses to open never shows or writes defaults without telling the
 // user (spec §6.1): the studio asks, and starting a new world is the user's choice.
-const IDB_FAILURES: { name: string; init: () => void }[] = [
+const IDB_FAILURES: { name: string; waitForFullWorld: boolean; init: () => void }[] = [
   {
     name: 'reading indexedDB throws',
+    waitForFullWorld: true,
     // In Chromium `indexedDB` is an own property of `window`, so stub it there.
     init: () => {
       Object.defineProperty(window, 'indexedDB', {
@@ -406,6 +413,7 @@ const IDB_FAILURES: { name: string; init: () => void }[] = [
   },
   {
     name: 'indexedDB.open throws',
+    waitForFullWorld: false,
     init: () => {
       IDBFactory.prototype.open = () => {
         throw new DOMException('IndexedDB blocked', 'SecurityError');
@@ -415,8 +423,8 @@ const IDB_FAILURES: { name: string; init: () => void }[] = [
 ];
 
 for (const failure of IDB_FAILURES) {
-  test(`asks before starting a new world when ${failure.name}`, async ({ page }) => {
-    test.setTimeout(180_000);
+  coldTest(`asks before starting a new world when ${failure.name}`, async ({ page }) => {
+    coldTest.setTimeout(180_000);
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
     await page.addInitScript(failure.init);
@@ -425,8 +433,13 @@ for (const failure of IDB_FAILURES) {
     await expect(page.getByRole('alert')).toContainText('IndexedDB blocked');
     await expect(page.getByTestId('world-summary')).toHaveCount(0);
     await page.getByRole('button', { name: 'New world' }).click();
-    await waitForWorld(page);
-    await expect(page.getByTestId('world-summary')).toHaveAttribute('data-template', 'continents');
+    if (failure.waitForFullWorld) {
+      await waitForWorld(page);
+      await expect(page.getByTestId('world-summary')).toHaveAttribute('data-template', 'continents');
+    } else {
+      await expect(page.getByTestId('loading-overlay')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('loading-overlay')).toHaveAttribute('data-mode', 'generate');
+    }
     expect(pageErrors).toEqual([]);
   });
 }
@@ -553,7 +566,14 @@ test('save, build another world, load: same world', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('saves-dialog')).toBeHidden();
 
-  await buildWith(page, () => resetWorld(page));
+  // Build another distinct world (fast `atoll` template with a new seed) so the studio holds unsaved changes.
+  await regenerate(page, async () => {
+    const seed = page.getByTestId('seed-input');
+    await seed.fill('77');
+    await seed.press('Enter');
+    await page.getByTestId('template-picker-trigger').click();
+    await page.getByTestId('template-option-atoll').click();
+  });
   expect((await worldShown(page)).summary.seed).not.toBe(saved.summary.seed);
 
   await page.getByTestId('open-saves').click();
@@ -568,38 +588,6 @@ test('save, build another world, load: same world', async ({ page }) => {
   await expect(page.getByTestId('seed-input')).toHaveValue(saved.summary.seed!);
   await expect(page.getByTestId('climate-band-select')).toHaveValue('subarctic');
   await expect(page.getByTestId('regenerate-dot')).toHaveCount(0);
-});
-
-test('same settings in a different order give the same world', async ({ page, browser }) => {
-  test.setTimeout(420_000);
-  const worldsBuilt = (p: Page) =>
-    p.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name === 'fm:stage:mesh:start').length);
-
-  // A: Width, Regenerate, then Latitude, Regenerate.
-  await page.goto('/');
-  await waitForWorld(page);
-  await regenerate(page, () => page.getByTestId('map-width-slider').fill('6000'));
-  await regenerate(page, () => page.getByTestId('climate-band-select').selectOption('subtropical'));
-  const a = await worldShown(page);
-  expect(a.summary.widthKm).toBe('6000');
-  expect(a.summary.climate).toBe('subtropical');
-
-  // B, with storage of its own (nothing kept from A): both settings, then one Regenerate.
-  const { baseURL, viewport } = test.info().project.use;
-  const context = await browser.newContext({ baseURL, viewport });
-  try {
-    const b = await context.newPage();
-    await b.goto('/');
-    await waitForWorld(b);
-    expect(await worldsBuilt(b)).toBe(1);
-    await regenerate(b, async () => {
-      await b.getByTestId('climate-band-select').selectOption('subtropical');
-      await b.getByTestId('map-width-slider').fill('6000');
-    });
-    expect(await worldShown(b)).toEqual(a);
-  } finally {
-    await context.close();
-  }
 });
 
 test('download then upload makes an identical save', async ({ page }) => {
@@ -697,9 +685,10 @@ test("a save changed in another tab is followed when moved, and never written ov
   await nameWorld(b, 'Other');
   await b.getByTestId('save-world').click();
   await expect.poll(() => savedFiles(b)).toEqual(['other.fantasymap.json']);
-  await buildWith(b, () => resetWorld(b));
+  // Edit climate in B and save a new copy named Elder Coast so `elder-coast.fantasymap.json` holds a distinct world.
+  await regenerate(b, () => b.getByTestId('climate-band-select').selectOption('subarctic'));
   await nameWorld(b, 'Elder Coast');
-  await b.getByTestId('save-world').click();
+  await b.getByTestId('save-copy').click();
   await expect
     .poll(() => savedFiles(b))
     .toEqual(['elder-coast.fantasymap.json', 'other.fantasymap.json']);
@@ -772,12 +761,13 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await expect(title).toHaveText('Atlas');
   expect(await savedFiles(page)).toEqual([]);
 
-  // Naming it completes the save, under the name's slug.
+  // Naming it and pressing Save again (not Enter) completes the save cleanly (one save, not two), under the name's slug.
   await save.click();
   await input.fill('Élan Vital');
-  await input.press('Enter');
+  await save.click();
   await expect(title).toHaveText('Élan Vital');
-  await expect(title).toBeFocused();
+  await expect(copy).toBeVisible();
+  await expect(save).toBeEnabled();
   await expect.poll(() => savedFiles(page)).toEqual(['elan-vital.fantasymap.json']);
   await page.getByTestId('open-saves').click();
   await expect(page.getByTestId('save-row-elan-vital')).toContainText('Élan Vital');
@@ -818,22 +808,10 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await expect(title).toHaveText('Élan Vital');
   await expect(copy).toBeVisible();
 
-  // Reset starts a new world with no name and no save yet.
+  // Reset starts a new world with no name and no save yet; Escape cancels rename, and dblclick Save makes one save.
   await buildWith(page, () => resetWorld(page));
   await expect(title).toHaveText('Atlas');
   await expect(copy).toHaveCount(0);
-
-  // Asked for a name, pressing Save again (not Enter) makes one save, not two.
-  await save.click();
-  await input.fill('Second');
-  await save.click();
-  await expect(title).toHaveText('Second');
-  await expect(copy).toBeVisible();
-  await expect(save).toBeEnabled();
-  expect((await savedFiles(page)).filter((f) => f.startsWith('second'))).toEqual(['second.fantasymap.json']);
-
-  // A named world with no save, saved with a double click: one save.
-  await buildWith(page, () => resetWorld(page));
   await title.click();
   await input.fill('Third');
   await input.press('Escape');

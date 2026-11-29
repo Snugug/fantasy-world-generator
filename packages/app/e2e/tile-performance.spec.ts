@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { waitForWorld } from './helpers.js';
 
 test.describe.configure({ timeout: 240_000 });
@@ -11,10 +12,10 @@ async function zoomCenterTo(page: Page, mapCanvas: Locator, targetZoom: number):
     const cur = Number(await mapCanvas.getAttribute('data-zoom'));
     const diff = targetZoom - cur;
     if (Math.abs(diff) <= 0.25) break;
-    const clampedStep = Math.max(-1.5, Math.min(1.5, diff));
+    const clampedStep = Math.max(-2.0, Math.min(2.0, diff));
     const dy = -clampedStep / 0.0022;
     await page.mouse.wheel(0, dy);
-    await page.waitForTimeout(60);
+    await page.waitForTimeout(20);
   }
   const settled = Number(await mapCanvas.getAttribute('data-zoom'));
   expect(Math.abs(settled - targetZoom)).toBeLessThanOrEqual(0.5);

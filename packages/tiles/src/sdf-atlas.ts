@@ -230,28 +230,46 @@ function renderVolcanoMarkerGlyph(active: boolean) {
   };
 }
 
-export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
-  let tinySdf: TinySDF | null = null;
-  const atlasFontSize = 48;
-  const atlasBuffer = 12;
+const ATLAS_FONT_SIZE = 48;
+const ATLAS_BUFFER = 12;
+const ATLAS_FONT_FAMILY =
+  "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+
+type RawGlyph = ReturnType<typeof renderSyntheticFallbackGlyph>;
+
+let sharedTinySdf: TinySDF | null | undefined;
+const renderedGlyphCache = new Map<string, RawGlyph>();
+
+function getSharedTinySdf(): TinySDF | null {
+  if (sharedTinySdf !== undefined) return sharedTinySdf;
+  sharedTinySdf = null;
   if (typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined') {
     try {
       const candidate = new TinySDF({
-        fontSize: atlasFontSize,
-        fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+        fontSize: ATLAS_FONT_SIZE,
+        fontFamily: ATLAS_FONT_FAMILY,
         fontWeight: '600',
-        buffer: atlasBuffer,
+        buffer: ATLAS_BUFFER,
         radius: 12,
         cutoff: 0.25,
       });
       const probe = candidate.draw('M');
       if (Number.isFinite(probe.width) && Number.isFinite(probe.height) && probe.glyphWidth > 0) {
-        tinySdf = candidate;
+        sharedTinySdf = candidate;
+        renderedGlyphCache.set('sdf:M', {
+          ...(probe as RawGlyph),
+          data: new Uint8ClampedArray(probe.data),
+        });
       }
     } catch {
-      tinySdf = null;
+      sharedTinySdf = null;
     }
   }
+  return sharedTinySdf;
+}
+
+export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
+  const tinySdf = getSharedTinySdf();
 
   interface BoxItem {
     ch: string;
@@ -259,7 +277,7 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
     h: number;
     x?: number;
     y?: number;
-    raw: ReturnType<typeof renderSyntheticFallbackGlyph>;
+    raw: RawGlyph;
   }
 
   const uniqueChars = Array.from(
@@ -271,18 +289,24 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
     ]),
   );
   const boxes: BoxItem[] = uniqueChars.map((ch) => {
-    let raw: ReturnType<typeof renderSyntheticFallbackGlyph>;
-    const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
-    if (rank) {
-      raw = renderRankMarkerGlyph(rank);
-    } else if (ch === VOLCANO_ACTIVE_CHAR) {
-      raw = renderVolcanoMarkerGlyph(true);
-    } else if (ch === VOLCANO_DORMANT_CHAR) {
-      raw = renderVolcanoMarkerGlyph(false);
-    } else {
-      raw = tinySdf
-        ? (tinySdf.draw(ch) as ReturnType<typeof renderSyntheticFallbackGlyph>)
-        : renderSyntheticFallbackGlyph(ch);
+    const cacheKey = `${tinySdf ? 'sdf' : 'syn'}:${ch}`;
+    let raw = renderedGlyphCache.get(cacheKey);
+    if (!raw) {
+      const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
+      if (rank) {
+        raw = renderRankMarkerGlyph(rank);
+      } else if (ch === VOLCANO_ACTIVE_CHAR) {
+        raw = renderVolcanoMarkerGlyph(true);
+      } else if (ch === VOLCANO_DORMANT_CHAR) {
+        raw = renderVolcanoMarkerGlyph(false);
+      } else if (tinySdf) {
+        const drawn = tinySdf.draw(ch) as RawGlyph;
+        // Clone data because TinySDF may reuse or expose a slice of an internal buffer
+        raw = { ...drawn, data: new Uint8ClampedArray(drawn.data) };
+      } else {
+        raw = renderSyntheticFallbackGlyph(ch);
+      }
+      renderedGlyphCache.set(cacheKey, raw);
     }
     return { ch, w: raw.width + 2, h: raw.height + 2, raw };
   });
@@ -322,7 +346,7 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
     height,
     alphaTexels,
     glyphs,
-    baseFontSize: tinySdf ? atlasFontSize : 24,
-    buffer: tinySdf ? atlasBuffer : 3,
+    baseFontSize: tinySdf ? ATLAS_FONT_SIZE : 24,
+    buffer: tinySdf ? ATLAS_BUFFER : 3,
   };
 }

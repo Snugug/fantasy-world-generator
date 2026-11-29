@@ -1,4 +1,6 @@
+import { inflateSync } from 'node:zlib';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { encodeRgbaToPngBytes, renderTemplatePreviewUrl } from '../src/lib/template-preview-render';
 import {
   clearTemplatePreviewCache,
   loadTemplatePreviews,
@@ -114,5 +116,34 @@ describe('loadTemplatePreviews', () => {
     stop();
     expect(f.tasks).toHaveLength(0);
     expect(f.rendered).toEqual(['pangea']);
+  });
+});
+
+describe('encodeRgbaToPngBytes', () => {
+  it('encodes RGBA pixels into a valid lossless PNG that inflates back byte-identically', () => {
+    const w = 96;
+    const h = 54;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < rgba.length; i++) rgba[i] = (i * 37 + 13) & 0xff;
+    const png = encodeRgbaToPngBytes(rgba, w, h);
+    expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    // IHDR starts at byte 8 (4 len, 4 'IHDR', 13 payload, 4 crc)
+    expect(dv.getUint32(16)).toBe(w);
+    expect(dv.getUint32(20)).toBe(h);
+    // IDAT starts at byte 33
+    const idatLen = dv.getUint32(33);
+    const idatData = png.subarray(41, 41 + idatLen);
+    const inflated = inflateSync(idatData);
+    expect(inflated.length).toBe(h * (1 + w * 4));
+    for (let y = 0; y < h; y++) {
+      expect(inflated[y * (1 + w * 4)]).toBe(0);
+      const row = inflated.subarray(y * (1 + w * 4) + 1, (y + 1) * (1 + w * 4));
+      expect(Buffer.from(row).equals(Buffer.from(rgba.subarray(y * w * 4, (y + 1) * w * 4)))).toBe(
+        true,
+      );
+    }
+    const url = renderTemplatePreviewUrl('continents', w, h, 2026);
+    expect(url.startsWith('data:image/png;base64,')).toBe(true);
   });
 });

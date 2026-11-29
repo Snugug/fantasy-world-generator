@@ -1018,8 +1018,6 @@ export interface WorldGeoJsonCollections {
   routes: GeoJSON.FeatureCollection;
   rails: GeoJSON.FeatureCollection;
   'rail-services': GeoJSON.FeatureCollection;
-  /** Outlines of the land cells (the grid the generator reasons on). */
-  cells: GeoJSON.FeatureCollection;
   airships: GeoJSON.FeatureCollection;
   teleportation: GeoJSON.FeatureCollection;
   'map-frame': GeoJSON.FeatureCollection;
@@ -1777,23 +1775,6 @@ export function buildWorldGeoJsonSources(
   });
 
   const polityLabelPoints = buildPolityRealmLabels(state);
-  // The cell grid the generator reasons on, outlines only (owner, 2026-11-20).
-  const cellFeatures: GeoJSON.Feature[] = [];
-  {
-    const { mesh, cells } = state;
-    for (let c = 0; c < mesh.cellCount; c++) {
-      if (cells.elevationMeters[c]! < 0) continue;
-      const ring: Array<[number, number]> = [];
-      for (let k = mesh.cellVertexOffsets[c]!; k < mesh.cellVertexOffsets[c + 1]!; k++) {
-        const v = mesh.cellVertexIds[k]!;
-        ring.push([mesh.vertexLon[v]!, mesh.vertexLat[v]!]);
-      }
-      if (ring.length < 3) continue;
-      ring.push(ring[0]!);
-      cellFeatures.push({ type: 'Feature', id: c + 1, properties: { category: 0, cell: c }, geometry: { type: 'LineString', coordinates: ring } });
-    }
-  }
-
 
   return {
     'map-ocean': { type: 'FeatureCollection', features: mapOceanFeatures },
@@ -1807,7 +1788,6 @@ export function buildWorldGeoJsonSources(
     routes: { type: 'FeatureCollection', features: routeFeatures },
     rails: { type: 'FeatureCollection', features: railFeatures },
     'rail-services': { type: 'FeatureCollection', features: railServiceFeatures },
-    cells: { type: 'FeatureCollection', features: cellFeatures },
     airships: { type: 'FeatureCollection', features: airshipFeatures },
     teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
     'map-frame': { type: 'FeatureCollection', features: mapFrameFeatures },
@@ -1820,6 +1800,32 @@ export function buildWorldGeoJsonSources(
       features: settlementPoints,
     },
   };
+}
+
+/**
+ * Lazily builds the land-cell grid outlines overlay (`cells`).
+ * Intentionally NOT called by `buildWorldGeoJsonSources` so cold loads pay 0 ms and 0 KB while hidden.
+ */
+export function buildCellsGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {
+  const { mesh, cells } = state;
+  const cellFeatures: GeoJSON.Feature[] = [];
+  for (let c = 0; c < mesh.cellCount; c++) {
+    if (cells.elevationMeters[c]! < 0) continue;
+    const ring: Array<[number, number]> = [];
+    for (let k = mesh.cellVertexOffsets[c]!; k < mesh.cellVertexOffsets[c + 1]!; k++) {
+      const v = mesh.cellVertexIds[k]!;
+      ring.push([mesh.vertexLon[v]!, mesh.vertexLat[v]!]);
+    }
+    if (ring.length < 3) continue;
+    ring.push(ring[0]!);
+    cellFeatures.push({
+      type: 'Feature',
+      id: c + 1,
+      properties: { category: 0, cell: c },
+      geometry: { type: 'LineString', coordinates: ring },
+    });
+  }
+  return { type: 'FeatureCollection', features: cellFeatures };
 }
 
 export const buildWorldGeoJson = buildWorldGeoJsonSources;

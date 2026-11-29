@@ -368,6 +368,7 @@ export class WorldStudioStore {
   private municipalitiesOverlayRequestedWorldSeq = 0;
   private volcanoesOverlayRequestedWorldSeq = 0;
   private seismicOverlayRequestedWorldSeq = 0;
+  private cellsOverlayRequestedWorldSeq = 0;
 
   private pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
   /** Fingerprint of the world currently on screen; null until the first world arrives. */
@@ -1577,6 +1578,17 @@ export class WorldStudioStore {
         coords: this.collectOrderedCachedTileCoords(),
       });
     }
+    if (
+      isOverlayChecked(this.activeStyle, 'cells') &&
+      this.cellsOverlayRequestedWorldSeq !== this.worldSeq
+    ) {
+      this.cellsOverlayRequestedWorldSeq = this.worldSeq;
+      this.post({
+        type: 'enableCellsOverlay',
+        epoch: this.tileEpoch,
+        coords: this.collectOrderedCachedTileCoords(),
+      });
+    }
   }
 
   /**
@@ -1685,7 +1697,10 @@ export class WorldStudioStore {
     recordLayerVisibility(this.activeStyle, mutatedLayerIds);
     if (
       visible &&
-      (overlayId === 'religions' || overlayId === 'volcanoes' || overlayId === 'seismic-zones')
+      (overlayId === 'religions' ||
+        overlayId === 'volcanoes' ||
+        overlayId === 'seismic-zones' ||
+        overlayId === 'cells')
     ) {
       this.ensureReligionsOverlayLoaded();
     }
@@ -1725,7 +1740,8 @@ export class WorldStudioStore {
       (layerId === 'religions' ||
         layerId === 'volcanoes' ||
         layerId === 'seismic-zones' ||
-        layerId === 'fault-lines')
+        layerId === 'fault-lines' ||
+        layerId === 'cells')
     ) {
       this.ensureReligionsOverlayLoaded();
     }
@@ -2238,6 +2254,7 @@ export class WorldStudioStore {
     this.municipalitiesOverlayRequestedWorldSeq = 0;
     this.volcanoesOverlayRequestedWorldSeq = 0;
     this.seismicOverlayRequestedWorldSeq = 0;
+    this.cellsOverlayRequestedWorldSeq = 0;
     this.errorMessage = message;
   }
 

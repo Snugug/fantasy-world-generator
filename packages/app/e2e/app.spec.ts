@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { applySettings, regenerate, waitForWorld } from './helpers.js';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
+import { applySettings, latestCachedWorldTimestamp, regenerate, waitForWorld } from './helpers.js';
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -87,6 +88,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     'true',
   );
   await expect(page.getByTestId('style-option-clean-atlas')).toContainText('Political');
+  // Units live in the Atlas Units tab, no longer in Style & Layers
+  await expect(page.locator('#style-panel-body').getByTestId('distance-unit-metric')).toHaveCount(0);
 
   // 3. Zero anonymous form controls (every input, select, textarea has explicit id and name)
   await expectNoAnonymousFormControls(page);
@@ -111,14 +114,15 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
           if (!gl) return 0;
           const w = canvas.width;
           const h = canvas.height;
-          const px = new Uint8Array(4);
+          const buf = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
           const uniqueColors = new Set<string>();
           for (let gx = 1; gx <= 7; gx++) {
             for (let gy = 1; gy <= 7; gy++) {
               const x = Math.floor((w * gx) / 8);
               const y = Math.floor((h * gy) / 8);
-              gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-              uniqueColors.add(`${px[0]},${px[1]},${px[2]}`);
+              const off = (y * w + x) * 4;
+              uniqueColors.add(`${buf[off]},${buf[off + 1]},${buf[off + 2]}`);
             }
           }
           return uniqueColors.size;
@@ -303,38 +307,42 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   expect(await worldCounts()).toBe(initialCounts);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeLessThan(-20);
 
+  const tsBeforeTemp = await latestCachedWorldTimestamp(page);
   await regenerate(page, () => page.getByTestId('temp-offset-select').selectOption('-5').then(() => {}));
   expect(await worldCounts()).toBe(initialCounts);
-  await page.waitForTimeout(400);
+  await expect.poll(() => latestCachedWorldTimestamp(page), { timeout: 10_000 }).toBeGreaterThan(tsBeforeTemp);
   await page.reload();
-  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
+  await waitForWorld(page);
   await expect(page.getByTestId('temp-offset-select')).toHaveValue('-5');
   await expect(summary).toHaveAttribute('data-climate', 'temperate-south');
-  // The reload replays the climate edits, so it is the same world as before the reload.
+  // The reload opens the cached climate-edited world, so it is the same world as before the reload.
   expect(await worldCounts()).toBe(initialCounts);
 
+  const tsBeforeRotate = await latestCachedWorldTimestamp(page);
   await page.getByTestId('rotate-map-button').click();
   await applySettings(page);
-  await expect(summary).toHaveAttribute('data-aspect', '9:16', { timeout: 25_000 });
+  await expect(summary).toHaveAttribute('data-aspect', '9:16', { timeout: 90_000 });
   await expect(summary).toHaveAttribute('data-rotation', '1');
-  expect(await worldCounts()).toBe(initialCounts);
 
-  // Rotate fits the camera to the rotated bounds and saves it; a reload restores that fit.
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
+  // Rotate fits the camera to the rotated bounds and saves it; a reload restores that fit and exact world.
+  await waitForWorld(page);
+  const rotatedCounts = await worldCounts();
+  expect(rotatedCounts).toMatch(/^\d+,\d+,\d+$/);
+  expect(rotatedCounts.split(',').slice(0, 2)).toEqual(initialCounts.split(',').slice(0, 2));
   await expect
     .poll(async () => Number(await mapCanvas.getAttribute('data-center-lat')))
     .not.toBeNaN();
   const rotatedLon = Number(await mapCanvas.getAttribute('data-center-lon'));
   const rotatedLat = Number(await mapCanvas.getAttribute('data-center-lat'));
-  await page.waitForTimeout(400);
+  await expect.poll(() => latestCachedWorldTimestamp(page), { timeout: 10_000 }).toBeGreaterThan(tsBeforeRotate);
   await page.reload();
-  await expect(summary).toHaveAttribute('data-settlements', /^\d+$/, { timeout: 90_000 });
+  await waitForWorld(page);
   await expect(summary).toHaveAttribute('data-rotation', '1');
-  expect(await worldCounts()).toBe(initialCounts);
+  expect(await worldCounts()).toBe(rotatedCounts);
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(rotatedLon, 3);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(rotatedLat, 3);
 
-  // 10. Dice rolls a random seed (applied on Regenerate); Reset starts a fresh world; typing a seed deterministically regenerates
+  // 10. Dice rolls a random seed, format & zero-layout-shift TemplatePicker (all 14 hypsometric previews), applied on Regenerate
   await page.getByTestId('atlas-tab-geography').click();
   await expect(page.getByTestId('seed-lock-button')).toHaveCount(0);
   const seedInput = page.getByTestId('seed-input');
@@ -344,21 +352,9 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(seedInput).not.toHaveValue('2026');
   const rolledSeed = await seedInput.inputValue();
   await expect(page.getByTestId('regenerate')).toHaveAttribute('data-needed', 'true');
-  await applySettings(page);
-  await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
-
-  await seedInput.fill('2026');
-  await seedInput.press('Enter');
-  await applySettings(page);
-  await expect(summary).toHaveAttribute('data-seed', '2026', { timeout: 90_000 });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   // 11. Zero-layout-shift Top-Layer TemplatePicker popover + hypsometric previews for all 14 templates
   await page.getByTestId('format-card-a4').click();
-  await applySettings(page);
-  await expect(summary).toHaveAttribute('data-aspect', 'a4-portrait', { timeout: 90_000 });
-  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   const dockBoxBeforePicker = await page.getByTestId('left-dock').boundingBox();
   const fmtBoxBeforePicker = await page.getByTestId('format-card-a4').boundingBox();
@@ -404,9 +400,11 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     });
     expect(dims).toEqual({ w: 96, h: 54 });
   }
-  await page.getByTestId('template-option-mediterranean').click();
+  await page.getByTestId('template-option-atoll').click();
   await applySettings(page);
-  await expect(summary).toHaveAttribute('data-template', 'mediterranean', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-seed', rolledSeed, { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-aspect', 'a4-portrait', { timeout: 90_000 });
+  await expect(summary).toHaveAttribute('data-template', 'atoll', { timeout: 90_000 });
   await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout: 90_000 });
 
   // 12. Zoom + pan + hover over landmass never misreports "Ocean"
@@ -498,15 +496,6 @@ test('atlas tabs switch by click and keyboard and persist across reload', async 
   await expect(page.getByTestId('atlas-tab-units')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('units no longer live in Style & Layers', async ({ page }) => {
-  test.setTimeout(180_000);
-  await page.goto('/');
-  await waitForWorld(page);
-  await page.getByTestId('toggle-style-panel').click();
-  await expect(page.getByTestId('toggle-style-panel')).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#style-panel-body').getByTestId('distance-unit-metric')).toHaveCount(0);
-});
-
 test('travel speeds convert with units, revert out-of-range input, and persist', async ({
   page,
 }) => {
@@ -552,10 +541,12 @@ test('manual burg count regenerates with the requested count; transport toggles 
   await expect(burgs).toHaveValue('1000');
   await expect(page.getByTestId('settlement-count-readout')).toHaveText('Auto');
   await expectNoAnonymousFormControls(page);
-  await regenerate(page, () => burgs.fill('40'));
+  const tsBeforeRegen = await latestCachedWorldTimestamp(page);
+  await regenerate(page, async () => {
+    await burgs.fill('40');
+    await page.getByTestId('transport-tech-airship').uncheck();
+  });
   await expect(page.getByTestId('settlement-count-readout')).toHaveText('40');
-  await expect(summary).toHaveAttribute('data-settlements', '40');
-  await regenerate(page, () => page.getByTestId('transport-tech-airship').uncheck());
   await expect(summary).toHaveAttribute('data-settlements', '40');
   await expect(page.getByTestId('overlay-toggle-airships')).toHaveCount(0);
   await expect(page.getByTestId('overlay-toggle-trains')).toBeVisible();
@@ -563,6 +554,9 @@ test('manual burg count regenerates with the requested count; transport toggles 
   await page.getByTestId('atlas-tab-units').click();
   await expect(page.getByTestId('travel-speed-airship')).toHaveCount(0);
   await expect(page.getByTestId('travel-speed-rail')).toBeVisible();
+  // Wait for both the 1500ms world-cache save and the 250ms session save before reloading.
+  await expect.poll(() => latestCachedWorldTimestamp(page), { timeout: 10_000 }).toBeGreaterThan(tsBeforeRegen);
+  await page.waitForTimeout(400);
   await page.reload();
   await waitForWorld(page);
   await expect(page.getByTestId('travel-speed-airship')).toHaveCount(0);

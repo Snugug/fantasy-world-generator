@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { waitForWorld } from './helpers.js';
 
 test.describe.configure({ timeout: 300_000 });
@@ -532,7 +533,7 @@ test('native HTML-in-Canvas mode (Chromium 158): mounts inside <canvas content="
   await toggleStyleBtn.click();
   await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('heading', { level: 2, name: 'Style & Overlays' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 2, name: 'Atlas' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Atlas' }).getByRole('heading', { level: 2 })).toBeVisible();
   await expect(page.locator('aside[data-testid="feature-inspector"] h2')).toHaveCount(1);
   await page.getByTestId('style-option-clean-atlas').focus();
   await page.keyboard.press('Escape');
@@ -634,7 +635,6 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
     expect(badgeCenterX).toBeGreaterThan(canvasBox.x + canvasBox.width * 0.5);
   }
 
-  const secondCityName = ((await cityButtons.nth(1).textContent()) ?? '').trim();
   const thirdCity = cityButtons.nth(2);
   const thirdCityName = ((await thirdCity.textContent()) ?? '').trim();
   await simulateFindInPageSelection(thirdCity);
@@ -642,7 +642,26 @@ test('fallback mode (Firefox/Safari without HTML-in-Canvas): loads fallback over
   await expect(focusBadge).toHaveAttribute('data-feature-name', thirdCityName);
 
   await verifyNoExtraChromeAndNativeDialogSearch(page, canvas);
-  await verifyLayeredMapNavigation(page, canvas, nav, secondCityName);
+
+  // Verify layered keyboard navigation in fallback mode (full street-layer drill-down is covered in the native test)
+  const shell = page.locator('.map-viewport-shell');
+  const inspectorClose = page.getByTestId('inspector-close');
+  if (await inspectorClose.isVisible()) await inspectorClose.click();
+  await canvas.focus();
+  await expect(shell).toHaveAttribute('data-map-layer', 'canvas');
+  await page.keyboard.press('Enter');
+  await expect(shell).toHaveAttribute('data-map-layer', 'realms');
+  await page.keyboard.press('Enter');
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('feature-inspector')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(shell).toHaveAttribute('data-map-layer', 'realms');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('feature-inspector')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(shell).toHaveAttribute('data-map-layer', 'canvas');
+  await expect(canvas).toBeFocused();
 
   expect(pageErrors).toEqual([]);
 });

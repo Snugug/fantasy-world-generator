@@ -19,7 +19,10 @@ import {
 function createMockWebGL2() {
   let uploadedBuffers = 0;
   let drawArraysCalls = 0;
+  let linkedPrograms = 0;
   const roadPassValues: number[] = [];
+  const uniformWrites: Array<{ prog: unknown; name: string; value: number | number[] }> = [];
+  let activeProgram: unknown = null;
   const listeners = new Map<string, Array<(e: Event) => void>>();
 
   const gl = {
@@ -92,7 +95,9 @@ function createMockWebGL2() {
     attachShader: (prog: { shaders: Array<{ src: string }> }, sh: { src: string }) => {
       prog.shaders.push(sh);
     },
-    linkProgram: () => {},
+    linkProgram: () => {
+      linkedPrograms++;
+    },
     getProgramParameter: (prog: { shaders: Array<{ src: string }> }) => {
       if (prog.shaders.length !== 2) return true;
       const [vs, fs] = prog.shaders;
@@ -107,15 +112,24 @@ function createMockWebGL2() {
     },
     getProgramInfoLog: () => '',
     deleteProgram: () => {},
-    useProgram: () => {},
+    useProgram: (prog: unknown) => {
+      activeProgram = prog;
+    },
     getUniformLocation: (_prog: unknown, name: string) => ({ name }),
     uniform1f: (loc: { name?: string } | null, value: number) => {
+      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value });
       if (loc?.name === 'u_roadPass') roadPassValues.push(value);
     },
     uniform1i: () => {},
-    uniform2f: () => {},
-    uniform3f: () => {},
-    uniform4f: () => {},
+    uniform2f: (loc: { name?: string } | null, x: number, y: number) => {
+      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value: [x, y] });
+    },
+    uniform3f: (loc: { name?: string } | null, x: number, y: number, z: number) => {
+      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value: [x, y, z] });
+    },
+    uniform4f: (loc: { name?: string } | null, x: number, y: number, z: number, w: number) => {
+      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value: [x, y, z, w] });
+    },
     uniformMatrix4fv: () => {},
     createVertexArray: () => ({}),
     bindVertexArray: () => {},
@@ -166,6 +180,10 @@ function createMockWebGL2() {
     get drawArraysCalls() {
       return drawArraysCalls;
     },
+    get linkedPrograms() {
+      return linkedPrograms;
+    },
+    uniformWrites,
     roadPassValues,
     listeners,
   };
@@ -227,6 +245,37 @@ describe('map styles', () => {
     renderer.setStyle(CLEAN_ATLAS_STYLE);
     renderer.renderFrame(32);
     expect(gl.uploadedBuffers).toBe(buffersBefore);
+  });
+
+  it('deduplicates identical shader programs across layers and caches them across style updates while resetting omitted uniforms to zero', () => {
+    const { gl, renderer } = setup(CLEAN_ATLAS_STYLE);
+    // 33 layers + 1 post-process share only 7 distinct shader source pairs
+    expect(gl.linkedPrograms).toBeLessThan(12);
+    const afterInit = gl.linkedPrograms;
+
+    // Toggling layer visibility recompiles zero programs
+    const toggled = renderer.getStyle();
+    toggled.layers.find((l) => l.id === 'polities')!.visible = false;
+    renderer.setStyle(toggled);
+    expect(gl.linkedPrograms).toBe(afterInit);
+
+    // Uniforms written by one layer (e.g. u_writeLandAux on landmass) are zeroed before a later layer on the same shared program omits them (polities)
+    renderer.setStyle(CLEAN_ATLAS_STYLE);
+    renderer.camera.centerAt(4, 46, 4);
+    const vis = renderer.camera.visibleTiles(20);
+    renderer.uploadTile({
+      coord: vis[0]!,
+      terrainField: new Float32Array(66 * 66 * 4),
+      polygons: { landmass: triangle(1), polities: triangle(2) },
+      lines: {},
+      symbols: {},
+    });
+    gl.uniformWrites.length = 0;
+    renderer.renderFrame(16);
+    const writeLandAuxValues = gl.uniformWrites
+      .filter((w) => w.name === 'u_writeLandAux')
+      .map((w) => w.value);
+    expect(writeLandAuxValues).toEqual([1, 0]);
   });
 
   it('a broken custom shader on one layer is reported once and the map keeps drawing', () => {

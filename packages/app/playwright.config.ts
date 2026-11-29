@@ -1,27 +1,24 @@
 import { defineConfig } from '@playwright/test';
-
-const port = Number(process.env.PLAYWRIGHT_PORT ?? 4173);
-const baseURL = `http://127.0.0.1:${port}`;
+import { CHROMIUM_LAUNCH_ARGS, PLAYWRIGHT_BASE_URL, PLAYWRIGHT_PORT } from './e2e/warm-cache.js';
 
 export default defineConfig({
   testDir: './e2e',
+  fullyParallel: true,
+  workers: process.env.CI ? 2 : 5,
   timeout: 60_000,
+  globalSetup: './e2e/global-setup.ts',
   use: {
-    baseURL,
+    baseURL: PLAYWRIGHT_BASE_URL,
     viewport: { width: 1440, height: 900 },
     headless: true,
+    reducedMotion: 'reduce',
     launchOptions: {
-      args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--enable-webgl',
-      ],
+      args: CHROMIUM_LAUNCH_ARGS,
     },
   },
   webServer: {
-    command: `pnpm build && pnpm exec vite preview --host 127.0.0.1 --port ${port} --strictPort`,
-    url: baseURL,
+    command: `pnpm build && pnpm exec vite preview --host 127.0.0.1 --port ${PLAYWRIGHT_PORT} --strictPort`,
+    url: PLAYWRIGHT_BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },
