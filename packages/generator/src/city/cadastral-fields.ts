@@ -357,12 +357,21 @@ export function buildOrganicVoronoiCells(
 
 export interface ParcelProduceInfo {
   label: string;
+  form: string;
   good: TradeGood;
+  isTrellis?: boolean;
+}
+
+export interface ParcelProduceContext {
+  isInner?: boolean;
+  nearRiver?: boolean;
+  isDraftPaddock?: boolean;
 }
 
 /**
- * Resolves a historically, climatically, and culturally grounded crop, orchard, livestock,
- * or garden produce label and primary `TradeGood` for an individual parcel.
+ * Resolves a historically, climatically, and culturally grounded single-crop, orchard,
+ * vineyard, livestock, or market-garden label, parcel form, and primary `TradeGood`.
+ * Polyculture is preserved only where historically accurate (e.g., Mesoamerican Three Sisters milpa).
  */
 export function resolveParcelProduce(
   kind: CityGroundKind,
@@ -372,165 +381,221 @@ export function resolveParcelProduce(
   tempC: number,
   precipMm: number,
   roll: number,
+  ctx?: ParcelProduceContext,
 ): ParcelProduceInfo {
+  const isMedOrOliveClimate =
+    biome === 'mediterranean-scrub' ||
+    ((style === 'greco-roman' || style === 'islamic-persianate') && tempC >= 11.5) ||
+    (tempC >= 14.5 && precipMm <= 920 && biome !== 'desert' && biome !== 'tundra');
+  const isWineClimate =
+    isMedOrOliveClimate ||
+    (tempC >= 10.5 &&
+      tempC <= 24.5 &&
+      precipMm <= 1250 &&
+      biome !== 'desert' &&
+      biome !== 'tundra' &&
+      biome !== 'alpine' &&
+      biome !== 'boreal-forest');
+
   if (kind === 'orchard') {
     if (biome === 'desert') {
-      return roll < 0.62
-        ? { label: 'Date Palm Oasis', good: 'fruit' }
-        : { label: 'Pomegranate & Fig Grove', good: 'fruit' };
+      if (roll < 0.56) return { label: 'Date Palm Grove', form: 'Oasis orchard', good: 'fruit' };
+      if (roll < 0.80) return { label: 'Pomegranate Grove', form: 'Oasis orchard', good: 'fruit' };
+      return { label: 'Fig Orchard', form: 'Oasis orchard', good: 'fruit' };
     }
     if (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest') {
       if (style === 'maya' || style === 'central-mexican') {
-        return roll < 0.55
-          ? { label: 'Cacao & Vanilla Grove', good: 'spices' }
-          : { label: 'Avocado & Sapote Orchard', good: 'fruit' };
+        if (roll < 0.50) return { label: 'Cacao Grove', form: 'Shade grove', good: 'spices' };
+        if (roll < 0.78) return { label: 'Avocado Orchard', form: 'Orchard', good: 'fruit' };
+        return { label: 'Sapote Orchard', form: 'Orchard', good: 'fruit' };
       }
-      return roll < 0.45
-        ? { label: 'Citrus & Mango Orchard', good: 'fruit' }
-        : roll < 0.78
-          ? { label: 'Pepper & Spice Shade-Grove', good: 'spices' }
-          : { label: 'Banana & Betel Grove', good: 'fruit' };
+      if (roll < 0.34) return { label: 'Citrus Orchard', form: 'Orchard', good: 'fruit' };
+      if (roll < 0.62) return { label: 'Mango Orchard', form: 'Orchard', good: 'fruit' };
+      if (roll < 0.84) return { label: 'Pepper Grove', form: 'Spice grove', good: 'spices' };
+      return { label: 'Banana Grove', form: 'Orchard', good: 'fruit' };
     }
     if (style === 'east-asian' || style === 'south-asian' || style === 'xianxia-celestial') {
-      if (roll < 0.38) return { label: 'Tea & Mist Terraces', good: 'spices' };
-      if (roll < 0.72) return { label: 'Mulberry Silk-Grove', good: 'textiles' };
-      return { label: 'Peach & Persimmon Orchard', good: 'fruit' };
+      if (roll < 0.34) return { label: 'Tea Plantation', form: 'Tea terraces', good: 'spices', isTrellis: true };
+      if (roll < 0.64) return { label: 'Mulberry Grove', form: 'Silk grove', good: 'textiles' };
+      if (roll < 0.84) return { label: 'Peach Orchard', form: 'Orchard', good: 'fruit' };
+      return { label: 'Persimmon Orchard', form: 'Orchard', good: 'fruit' };
     }
-    if (biome === 'mediterranean-scrub' || style === 'greco-roman' || style === 'islamic-persianate') {
-      if (roll < 0.42) return { label: 'Wine Vineyard', good: 'wine' };
-      if (roll < 0.78) return { label: 'Terraced Olive Grove', good: 'fruit' };
-      return { label: 'Fig & Almond Orchard', good: 'fruit' };
+    if (isMedOrOliveClimate) {
+      if (roll < 0.40) return { label: 'Wine Vineyard', form: 'Vineyard', good: 'wine', isTrellis: true };
+      if (roll < 0.78) return { label: 'Olive Grove', form: 'Olive orchard', good: 'olive-oil' };
+      if (roll < 0.90) return { label: 'Fig Orchard', form: 'Orchard', good: 'fruit' };
+      return { label: 'Almond Orchard', form: 'Orchard', good: 'fruit' };
     }
-    if (style === 'eastern-slavic' || style === 'norse-scandinavian') {
-      if (roll < 0.45) return { label: 'Apple & Sour-Cherry Orchard', good: 'fruit' };
-      if (roll < 0.75) return { label: 'Plum & Berry Grove', good: 'fruit' };
-      return { label: 'Hop Yard & Trellis', good: 'spirits' };
+    if (isWineClimate) {
+      if (roll < 0.34) return { label: 'Wine Vineyard', form: 'Vineyard', good: 'wine', isTrellis: true };
+      if (roll < 0.60) return { label: 'Apple Orchard', form: 'Orchard', good: 'cider' };
+      if (roll < 0.76) return { label: 'Pear Orchard', form: 'Orchard', good: 'cider' };
+      if (roll < 0.88) return { label: 'Plum Orchard', form: 'Orchard', good: 'fruit' };
+      return { label: 'Hop Yard', form: 'Hop yard', good: 'spirits', isTrellis: true };
     }
-    if (tempC >= 11.5 && roll < 0.36) return { label: 'Hillside Wine Vineyard', good: 'wine' };
-    if (roll < 0.68) return { label: 'Apple & Pear Cider Orchard', good: 'fruit' };
-    if (roll < 0.86) return { label: 'Plum & Walnut Grove', good: 'fruit' };
-    return { label: 'Hop Yard & Malt-Garden', good: 'spirits' };
+    // Cool northern / boreal / high-latitude orchards (apple, sour-cherry, plum, hops)
+    if (roll < 0.38) return { label: 'Apple Orchard', form: 'Orchard', good: 'cider' };
+    if (roll < 0.64) return { label: 'Sour-Cherry Orchard', form: 'Orchard', good: 'fruit' };
+    if (roll < 0.82) return { label: 'Plum Orchard', form: 'Orchard', good: 'fruit' };
+    return { label: 'Hop Yard', form: 'Hop yard', good: 'spirits', isTrellis: true };
   }
 
   if (kind === 'pasture') {
+    if (ctx?.isDraftPaddock) {
+      return roll < 0.55
+        ? { label: 'Draft-Oxen Paddock', form: 'Draft paddock', good: 'livestock' }
+        : { label: 'Horse Paddock', form: 'Draft paddock', good: 'livestock' };
+    }
     if (biome === 'tundra') {
-      return { label: 'Reindeer Lichen Range', good: 'livestock' };
+      return { label: 'Reindeer Range', form: 'Pasture', good: 'livestock' };
     }
     if (biome === 'alpine' || style === 'andean') {
-      return style === 'andean'
-        ? { label: 'Alpaca & Llama Highland Pasture', good: 'wool' }
-        : roll < 0.55
-          ? { label: 'Mountain Sheep & Cheese Pasture', good: 'dairy' }
-          : { label: 'Goat & Upland Grazing Meadow', good: 'wool' };
+      if (style === 'andean') {
+        return roll < 0.55
+          ? { label: 'Alpaca Pasture', form: 'Highland pasture', good: 'wool' }
+          : { label: 'Llama Pasture', form: 'Highland pasture', good: 'livestock' };
+      }
+      return roll < 0.58
+        ? { label: 'Mountain Sheep Pasture', form: 'Upland pasture', good: 'wool' }
+        : { label: 'Goat Pasture', form: 'Upland pasture', good: 'dairy' };
     }
     if (biome === 'savanna' || style === 'east-southern-african' || style === 'west-african') {
-      return roll < 0.6
-        ? { label: 'Cattle & Hide Grazing Range', good: 'livestock' }
-        : { label: 'Dairy & Goat Kraal Meadow', good: 'dairy' };
+      return roll < 0.62
+        ? { label: 'Cattle Range', form: 'Grazing range', good: 'livestock' }
+        : { label: 'Goat Pasture', form: 'Pasture', good: 'dairy' };
     }
     if (biome === 'desert') {
-      return { label: 'Camel & Goat Scrub-Pasture', good: 'livestock' };
+      return roll < 0.60
+        ? { label: 'Camel Pasture', form: 'Scrub pasture', good: 'livestock' }
+        : { label: 'Goat Pasture', form: 'Scrub pasture', good: 'dairy' };
     }
     if (style === 'nomadic' || biome === 'temperate-grassland') {
-      if (roll < 0.36) return { label: 'Horse & Herd Steppe Paddock', good: 'livestock' };
-      if (roll < 0.70) return { label: 'Sheep & Fleece Pasture', good: 'wool' };
-      return { label: 'Beef & Dairy Cattle Meadow', good: 'dairy' };
+      if (roll < 0.34) return { label: 'Horse Pasture', form: 'Steppe pasture', good: 'livestock' };
+      if (roll < 0.68) return { label: 'Sheep Pasture', form: 'Steppe pasture', good: 'wool' };
+      return { label: 'Cattle Pasture', form: 'Steppe pasture', good: 'livestock' };
     }
-    if (roll < 0.42) return { label: 'Dairy Cattle & Cheese Meadow', good: 'dairy' };
-    if (roll < 0.72) return { label: 'Sheep & Wool Pasture', good: 'wool' };
-    if (roll < 0.88) return { label: 'Hay & Clover Water-Meadow', good: 'livestock' };
-    return { label: 'Draft-Oxen & Horse Paddock', good: 'livestock' };
+    if (ctx?.nearRiver) {
+      return roll < 0.58
+        ? { label: 'Dairy Pasture', form: 'Water-meadow', good: 'dairy' }
+        : { label: 'Hay Meadow', form: 'Water-meadow', good: 'livestock' };
+    }
+    if (roll < 0.40) return { label: 'Dairy Pasture', form: 'Pasture', good: 'dairy' };
+    if (roll < 0.74) return { label: 'Sheep Pasture', form: 'Pasture', good: 'wool' };
+    if (roll < 0.90) return { label: 'Cattle Pasture', form: 'Pasture', good: 'livestock' };
+    return { label: 'Hay Meadow', form: 'Meadow', good: 'livestock' };
   }
 
   if (kind === 'garden') {
     if (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest' || style === 'maya' || style === 'central-mexican') {
-      return roll < 0.55
-        ? { label: 'Chili, Tomato & Squash Plots', good: 'fruit' }
-        : { label: 'Cacao-Nursery & Herb Beds', good: 'spices' };
+      if (roll < 0.45) return { label: 'Chili Plots', form: 'Market garden', good: 'spices' };
+      if (roll < 0.78) return { label: 'Squash Plots', form: 'Market garden', good: 'fruit' };
+      return { label: 'Herb Beds', form: 'Market garden', good: 'spices' };
     }
     if (style === 'east-asian' || style === 'southeast-asian') {
-      return roll < 0.55
-        ? { label: 'Cabbage, Radish & Ginger Beds', good: 'grain' }
-        : { label: 'Lotus, Scallion & Herb Plots', good: 'spices' };
+      if (roll < 0.45) return { label: 'Cabbage Beds', form: 'Market garden', good: 'grain' };
+      if (roll < 0.78) return { label: 'Ginger Beds', form: 'Market garden', good: 'spices' };
+      return { label: 'Lotus & Herb Plots', form: 'Market garden', good: 'spices' };
     }
-    if (roll < 0.45) return { label: 'Kitchen & Root-Crop Gardens', good: 'grain' };
-    if (roll < 0.75) return { label: 'Cabbage, Leek & Bean Plots', good: 'grain' };
-    return { label: 'Medicinal & Dye-Herb Beds', good: 'spices' };
+    if (roll < 0.40) return { label: 'Market Garden', form: 'Market garden', good: 'grain' };
+    if (roll < 0.68) return { label: 'Cabbage Plots', form: 'Market garden', good: 'grain' };
+    if (roll < 0.86) return { label: 'Root-Crop Plots', form: 'Market garden', good: 'grain' };
+    return { label: 'Herb Beds', form: 'Market garden', good: 'spices' };
   }
 
   if (kind === 'paddy') {
     if (regime === 'chinampa-beds') {
-      return roll < 0.58
-        ? { label: 'Maize & Amaranth Chinampas', good: 'grain' }
-        : { label: 'Squash, Bean & Flower Chinampas', good: 'fruit' };
+      if (roll < 0.50) return { label: 'Maize', form: 'Chinampa bed', good: 'grain' };
+      if (roll < 0.78) return { label: 'Amaranth', form: 'Chinampa bed', good: 'grain' };
+      return { label: 'Squash', form: 'Chinampa bed', good: 'fruit' };
     }
-    if (roll < 0.62) return { label: 'Flooded Wet-Rice Paddies', good: 'grain' };
-    if (roll < 0.85) return { label: 'Glutinous Rice & Duck Paddies', good: 'grain' };
-    return { label: 'Taro & Water-Chestnut Basins', good: 'grain' };
+    if (roll < 0.62) return { label: 'Wet Rice', form: 'Flooded paddy', good: 'grain' };
+    if (roll < 0.85) return { label: 'Glutinous Rice', form: 'Flooded paddy', good: 'grain' };
+    return { label: 'Taro', form: 'Flooded paddy', good: 'grain' };
   }
 
   if (kind === 'terrace') {
     if (style === 'andean') {
-      return roll < 0.55
-        ? { label: 'Potato & Quinoa Stone Terraces', good: 'grain' }
-        : { label: 'Maize & Lupin Terraces', good: 'grain' };
+      if (roll < 0.48) return { label: 'Potatoes', form: 'Stone terrace', good: 'grain' };
+      if (roll < 0.78) return { label: 'Quinoa', form: 'Stone terrace', good: 'grain' };
+      return { label: 'Maize', form: 'Stone terrace', good: 'grain' };
     }
     if (style === 'east-asian' || style === 'southeast-asian' || style === 'south-asian') {
-      return roll < 0.65
-        ? { label: 'Hillside Rice & Millet Terraces', good: 'grain' }
-        : { label: 'Tea & Buckwheat Terraces', good: 'spices' };
+      if (roll < 0.50) return { label: 'Terraced Rice', form: 'Hillside terrace', good: 'grain' };
+      if (roll < 0.76) return { label: 'Millet', form: 'Hillside terrace', good: 'grain' };
+      if (roll < 0.90) return { label: 'Tea', form: 'Hillside terrace', good: 'spices' };
+      return { label: 'Buckwheat', form: 'Hillside terrace', good: 'grain' };
     }
-    if (biome === 'mediterranean-scrub' || style === 'greco-roman') {
-      return roll < 0.52
-        ? { label: 'Durum Wheat & Barley Terraces', good: 'grain' }
-        : { label: 'Terraced Vines & Lentil Plots', good: 'wine' };
+    if (isMedOrOliveClimate) {
+      if (roll < 0.36) return { label: 'Durum Wheat', form: 'Stone terrace', good: 'grain' };
+      if (roll < 0.64) return { label: 'Wine Grapes', form: 'Terraced vineyard', good: 'wine', isTrellis: true };
+      if (roll < 0.86) return { label: 'Olives', form: 'Olive terrace', good: 'olive-oil' };
+      return { label: 'Barley', form: 'Stone terrace', good: 'grain' };
     }
-    return roll < 0.6
-      ? { label: 'Oats & Rye Slope Terraces', good: 'grain' }
-      : { label: 'Spelt & Hay Contour Terraces', good: 'grain' };
+    if (roll < 0.34) return { label: 'Rye', form: 'Hillside terrace', good: 'grain' };
+    if (roll < 0.62) return { label: 'Oats', form: 'Hillside terrace', good: 'grain' };
+    if (roll < 0.84) return { label: 'Barley', form: 'Hillside terrace', good: 'grain' };
+    return { label: 'Fallow', form: 'Hillside terrace', good: 'livestock' };
   }
 
-  if (kind === 'quarry-pit') return { label: 'Stepped Stone Quarry Bench', good: 'stone' };
-  if (kind === 'salt-pan') return { label: 'Evaporation Saltern Pans', good: 'salt' };
-  if (kind === 'industrial-yard') return { label: 'Craft & Processing Yard', good: 'metalware' };
+  if (kind === 'quarry-pit') return { label: 'Stone Quarry', form: 'Quarry', good: 'stone' };
+  if (kind === 'salt-pan') return { label: 'Coastal Saltern', form: 'Saltworks', good: 'salt' };
+  if (kind === 'industrial-yard') return { label: 'Craft Yard', form: 'Industrial yard', good: 'metalware' };
 
   // Arable fields ('field')
+  const fieldForm =
+    regime === 'centuriated-grid'
+      ? 'Centuriated field'
+      : regime === 'bocage-paddocks'
+        ? 'Bocage close'
+        : regime === 'irrigated-basin'
+          ? 'Irrigated basin'
+          : regime === 'agroforestry-milpa'
+            ? 'Milpa clearing'
+            : 'Open-field strip';
+
   if (regime === 'agroforestry-milpa') {
     if (style === 'west-african' || style === 'east-southern-african') {
-      return roll < 0.55
-        ? { label: 'Millet & Sorghum Clearings', good: 'grain' }
-        : { label: 'Yam, Cowpea & Groundnut Plots', good: 'grain' };
+      if (roll < 0.42) return { label: 'Millet', form: 'Field clearing', good: 'grain' };
+      if (roll < 0.74) return { label: 'Sorghum', form: 'Field clearing', good: 'grain' };
+      return { label: 'Yams', form: 'Field clearing', good: 'grain' };
     }
     if (style === 'polynesian') {
-      return { label: 'Taro & Sweet-Potato Gardens', good: 'grain' };
+      return roll < 0.55
+        ? { label: 'Taro', form: 'Garden clearing', good: 'grain' }
+        : { label: 'Sweet Potato', form: 'Garden clearing', good: 'grain' };
     }
-    return roll < 0.6
-      ? { label: 'Maize, Beans & Squash Milpa', good: 'grain' }
-      : { label: 'Cassava & Cotton Clearings', good: 'textiles' };
+    // Mesoamerican Three Sisters milpa is historically genuine intercropping
+    if (roll < 0.62) return { label: 'Maize, Beans & Squash', form: fieldForm, good: 'grain' };
+    if (roll < 0.84) return { label: 'Cassava', form: fieldForm, good: 'grain' };
+    return { label: 'Cotton', form: fieldForm, good: 'textiles' };
   }
   if (regime === 'irrigated-basin') {
-    if (roll < 0.48) return { label: 'Irrigated Emmer Wheat Basins', good: 'grain' };
-    if (roll < 0.78) return { label: 'Barley & Sesame Flood-Basins', good: 'grain' };
-    return { label: 'Cotton & Flax Canal Fields', good: 'textiles' };
+    if (roll < 0.46) return { label: 'Emmer Wheat', form: fieldForm, good: 'grain' };
+    if (roll < 0.74) return { label: 'Barley', form: fieldForm, good: 'grain' };
+    if (roll < 0.88) return { label: 'Sesame', form: fieldForm, good: 'spices' };
+    return { label: 'Cotton', form: fieldForm, good: 'textiles' };
   }
-  if (biome === 'mediterranean-scrub' || style === 'greco-roman') {
-    if (roll < 0.48) return { label: 'Durum Wheat Fields', good: 'grain' };
-    if (roll < 0.76) return { label: 'Barley & Lentil Plots', good: 'grain' };
-    return { label: 'Fallow Ploughland & Stubble', good: 'grain' };
+  if (isMedOrOliveClimate) {
+    if (roll < 0.46) return { label: 'Durum Wheat', form: fieldForm, good: 'grain' };
+    if (roll < 0.72) return { label: 'Barley', form: fieldForm, good: 'grain' };
+    if (roll < 0.86) return { label: 'Lentils', form: fieldForm, good: 'grain' };
+    return { label: 'Fallow', form: fieldForm, good: 'livestock' };
   }
   if (style === 'eastern-slavic' || style === 'norse-scandinavian' || tempC < 9.5) {
-    if (roll < 0.34) return { label: 'Rye & Oats Furlong', good: 'grain' };
-    if (roll < 0.58) return { label: 'Barley & Malt Strips', good: 'grain' };
-    if (roll < 0.78) return { label: 'Flax & Hemp Linen Strips', good: 'textiles' };
-    if (roll < 0.90) return { label: 'Buckwheat & Turnip Strips', good: 'grain' };
-    return { label: 'Fallow Grazing & Stubble Strips', good: 'livestock' };
+    if (roll < 0.34) return { label: 'Rye', form: fieldForm, good: 'grain' };
+    if (roll < 0.58) return { label: 'Barley', form: fieldForm, good: 'grain' };
+    if (roll < 0.74) return { label: 'Oats', form: fieldForm, good: 'grain' };
+    if (roll < 0.84) return { label: 'Flax', form: fieldForm, good: 'textiles' };
+    if (roll < 0.92) return { label: 'Buckwheat', form: fieldForm, good: 'grain' };
+    return { label: 'Fallow', form: fieldForm, good: 'livestock' };
   }
-  if (precipMm >= 1000 && roll > 0.75) {
-    return { label: 'Flax & Hemp Closes', good: 'textiles' };
+  if (precipMm >= 1000 && roll > 0.78 && roll < 0.90) {
+    return { label: 'Flax', form: fieldForm, good: 'textiles' };
   }
-  if (roll < 0.36) return { label: 'Winter Wheat Furlong', good: 'grain' };
-  if (roll < 0.62) return { label: 'Spring Barley & Oats Strips', good: 'grain' };
-  if (roll < 0.78) return { label: 'Pea, Bean & Vetch Strips', good: 'grain' };
-  if (roll < 0.90) return { label: 'Flax & Woad Dye Strips', good: 'textiles' };
-  return { label: 'Fallow Plough & Clover Strips', good: 'livestock' };
+  if (roll < 0.34) return { label: 'Winter Wheat', form: fieldForm, good: 'grain' };
+  if (roll < 0.56) return { label: 'Barley', form: fieldForm, good: 'grain' };
+  if (roll < 0.70) return { label: 'Oats', form: fieldForm, good: 'grain' };
+  if (roll < 0.80) return { label: 'Field Peas', form: fieldForm, good: 'grain' };
+  if (roll < 0.90) return { label: 'Flax', form: fieldForm, good: 'textiles' };
+  return { label: 'Fallow', form: fieldForm, good: 'livestock' };
 }

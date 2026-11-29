@@ -124,6 +124,7 @@ export function synthesizeRuralSiteGeometry(
     minZoom = 9,
     detailLabel?: string,
     produceGood?: TradeGood,
+    parcelForm?: string,
   ): void => {
     const clean = ensureClosedUniqueRing(rawPts, 8);
     if (!clean) return;
@@ -136,6 +137,7 @@ export function synthesizeRuralSiteGeometry(
       minZoom,
       styleIndex: styleIdx,
       detailLabel,
+      parcelForm,
       produceGood,
     });
   };
@@ -375,21 +377,37 @@ export function synthesizeRuralSiteGeometry(
       const cells = buildEstateVoronoi(40, R * 1.05, laneA, laneB);
       cells.forEach((poly, idx) => {
         const prod = resolveParcelProduce('orchard', site.regime, site.style, biome, tempC, precip, rng.next());
-        pushGround(poly, 'orchard', idx % 4, 9, prod.label, prod.good);
-        pushEnclosure(poly, 1.25, 12);
-        const canopyInset = insetConvexPoly(poly, 9);
+        pushGround(poly, 'orchard', idx % 4, 9, prod.label, prod.good, prod.form);
+        pushEnclosure(poly, 1.0, 12);
+        const canopyInset = insetConvexPoly(poly, 4.5);
         if (canopyInset.length >= 3) {
           const cStats = polygonStats(canopyInset);
-          const step = Math.max(20, Math.min(30, Math.sqrt(cStats.area) / 4.0));
           const span = Math.max(cStats.maxX - cStats.minX, cStats.maxY - cStats.minY) * 0.65;
-          let trees = 0;
-          for (let ly = -span; ly <= span && trees < 20; ly += step) {
-            for (let lx = -span; lx <= span && trees < 20; lx += step) {
-              const tx = cStats.cx + lx * cosA - ly * sinA;
-              const ty = cStats.cy + lx * sinA + ly * cosA;
-              if (pointInPoly(tx, ty, canopyInset)) {
-                pushGround(regularPoly(6, 5.2, ang, tx, ty), 'canopy-zone', 3, 12);
-                trees++;
+          if (prod.isTrellis) {
+            const rowStep = Math.max(8.5, Math.min(12.0, Math.sqrt(cStats.area) / 13));
+            let count = 0;
+            for (let ly = -span; ly <= span && count < 90; ly += rowStep) {
+              for (let lx = -span; lx <= span && count < 90; lx += 8.0) {
+                const tx = cStats.cx + lx * cosA - ly * sinA;
+                const ty = cStats.cy + lx * sinA + ly * cosA;
+                if (pointInPoly(tx, ty, canopyInset)) {
+                  pushGround(rectPoly(6.4, 3.0, ang, tx, ty), 'canopy-zone', 3, 12);
+                  count++;
+                }
+              }
+            }
+          } else {
+            const step = Math.max(10.5, Math.min(14.5, Math.sqrt(cStats.area) / 10));
+            const treeR = Math.max(3.4, Math.min(4.5, step * 0.34));
+            let trees = 0;
+            for (let ly = -span; ly <= span && trees < 80; ly += step) {
+              for (let lx = -span; lx <= span && trees < 80; lx += step) {
+                const tx = cStats.cx + lx * cosA - ly * sinA;
+                const ty = cStats.cy + lx * sinA + ly * cosA;
+                if (pointInPoly(tx, ty, canopyInset)) {
+                  pushGround(regularPoly(6, treeR, ang, tx, ty), 'canopy-zone', 3, 12);
+                  trees++;
+                }
               }
             }
           }

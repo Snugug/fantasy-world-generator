@@ -36,20 +36,23 @@ export const DEMAND_TONNES_PER_CAPITA: Readonly<Record<TradeGood, number>> = {
   grain: 0.25,
   fish: 0.02,
   livestock: 0.03,
-  dairy: 0.015,
-  fruit: 0.018,
+  dairy: 0.013,
+  fruit: 0.015,
   salt: 0.005,
   timber: 0.15,
   stone: 0.05,
   ore: 0.01,
+  gems: 0.00012,
   wool: 0.004,
   spices: 0.0002,
   textiles: 0.003,
   metalware: 0.004,
   pottery: 0.006,
   leatherwork: 0.002,
-  spirits: 0.01,
-  wine: 0.008,
+  spirits: 0.006,
+  cider: 0.004,
+  wine: 0.004,
+  'olive-oil': 0.003,
   glassware: 0.0005,
   paper: 0.0002,
 };
@@ -66,12 +69,13 @@ export const RAW_YIELD_TONNES_PER_WORKER: Readonly<Record<TradeGood, number>> = 
   grain: 0.6,
   fish: 0.15,
   livestock: 0.08,
-  dairy: 0.055,
-  fruit: 0.11,
+  dairy: 0.048,
+  fruit: 0.095,
   salt: 0.05,
   timber: 0.4,
   stone: 0.15,
   ore: 0.06,
+  gems: 0.0018,
   wool: 0.02,
   spices: 0.003,
   textiles: 0,
@@ -79,7 +83,9 @@ export const RAW_YIELD_TONNES_PER_WORKER: Readonly<Record<TradeGood, number>> = 
   pottery: 0,
   leatherwork: 0,
   spirits: 0,
+  cider: 0,
   wine: 0,
+  'olive-oil': 0,
   glassware: 0,
   paper: 0,
 };
@@ -132,6 +138,10 @@ const RAW_GOODS = TRADE_GOODS.filter((g) => TRADE_GOOD_SPECS[g].category === 'ra
 export interface HinterlandScores {
   scores: Partial<Record<TradeGood, number>>;
   food: number;
+  /** Regional agricultural manufacturing climate flags. */
+  oliveEligible: boolean;
+  wineEligible: boolean;
+  ciderEligible: boolean;
 }
 
 /**
@@ -142,6 +152,7 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
   const { mesh, cells, settlements } = state;
   const landComp = computeDryLandComponents(state);
   const profiles = computeSettlementCommodityProfiles(state, landComp);
+  const cultureStyleById = new Map(state.cultures.map((c) => [c.id, c.architecturalStyle]));
   const out = new Map<number, HinterlandScores>();
 
   for (const s of settlements) {
@@ -155,12 +166,26 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
     let fruitAcc = 0;
     let dairyAcc = 0;
     let seismicOreBoost = 0;
+    let gemVeins = 0;
+    let medCells = 0;
+    let wineCells = 0;
+    let ciderCells = 0;
     const hasSeismic = Boolean(cells.seismicHazard && cells.seismicHazard.length === mesh.cellCount);
+    const style = cultureStyleById.get(s.cultureId);
     for (const c of ring) {
       const biome = BIOMES[cells.biomeId[c]!]!;
-      if (cells.elevationMeters[c]! > STONE_MIN_ELEVATION_M) highShare++;
-      if (hasSeismic && (cells.seismicHazard![c] ?? 0) >= 115 && cells.elevationMeters[c]! >= 450) {
+      const elev = cells.elevationMeters[c]!;
+      const temp = cells.tempMeanC[c] ?? 12;
+      const precip = cells.precipMm[c] ?? 700;
+      const seismic = hasSeismic ? (cells.seismicHazard![c] ?? 0) : 0;
+      if (elev > STONE_MIN_ELEVATION_M) highShare++;
+      if (seismic >= 115 && elev >= 450) {
         seismicOreBoost += 0.35;
+      }
+      if ((seismic >= 110 && elev >= 500) || elev >= 1150) {
+        gemVeins += 1;
+      } else if (elev >= 600 && (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest' || biome === 'savanna' || biome === 'desert')) {
+        gemVeins += 0.55;
       }
       if (SALT_BIOMES.has(biome)) {
         let wet = false;
@@ -181,12 +206,40 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
         fruitAcc += FRUIT_ORCHARD_SCORE[biome] ?? 0;
       }
       if (SPICE_BIOMES.has(biome)) spiceShare++;
+      if (biome === 'mediterranean-scrub' || (temp >= 14.5 && precip <= 920 && biome !== 'desert' && biome !== 'tundra')) {
+        medCells++;
+      }
+      if (
+        biome === 'mediterranean-scrub' ||
+        (temp >= 10.5 && temp <= 24.5 && precip <= 1250 && biome !== 'desert' && biome !== 'tundra' && biome !== 'alpine' && biome !== 'boreal-forest')
+      ) {
+        wineCells++;
+      }
+      if (
+        temp >= 3.5 &&
+        temp <= 15.5 &&
+        (biome === 'temperate-deciduous-forest' || biome === 'temperate-rainforest' || biome === 'boreal-forest' || biome === 'temperate-grassland')
+      ) {
+        ciderCells++;
+      }
     }
     const oreScore = Math.min(1, p.miningScore + seismicOreBoost / n);
+    // Rare gem deposits occur only in geologically active/highland mining districts (with deterministic rarity gate)
+    const gemSeedRoll = createPrng((s.citySeed ^ 0x51a7b9d3) >>> 0).next();
+    const gemsScore =
+      gemVeins > 0 && (gemVeins / n >= 0.12 || (oreScore >= 0.45 && gemSeedRoll < 0.35))
+        ? Math.min(1, (gemVeins / n) * 1.15 * (0.5 + 0.5 * gemSeedRoll))
+        : 0;
+    const oliveEligible =
+      medCells > 0 ||
+      ((style === 'greco-roman' || style === 'islamic-persianate') && (cells.tempMeanC[s.cellId] ?? 12) >= 11.5);
+    const wineEligible = oliveEligible || wineCells >= Math.max(1, Math.floor(n * 0.2));
+    const ciderEligible = ciderCells >= Math.max(1, Math.floor(n * 0.25));
     const scores: Partial<Record<TradeGood, number>> = {
       grain: p.grainScore,
       timber: p.timberScore,
       ore: oreScore,
+      gems: gemsScore,
       livestock: p.livestockScore,
       dairy: dairyAcc / n,
       fruit: fruitAcc / n,
@@ -199,7 +252,7 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
     const food = Math.min(1, Math.max(0, FOOD_SCORE_WEIGHTS.grain * p.grainScore +
           FOOD_SCORE_WEIGHTS.maritime * p.maritimeScore +
           FOOD_SCORE_WEIGHTS.livestock * p.livestockScore));
-    out.set(s.id, { scores, food });
+    out.set(s.id, { scores, food, oliveEligible, wineEligible, ciderEligible });
   }
   return out;
 }
@@ -248,7 +301,8 @@ export function computeProductionAndDemand(
     const pop = population.get(s.id) ?? s.population;
     const pros = prosperity.get(s.id) ?? DEFAULT_PROSPERITY;
     const labour = Math.min(pop, HINTERLAND_LABOUR_CAP);
-    const scores = hinterland.get(s.id)!.scores;
+    const hs = hinterland.get(s.id)!;
+    const scores = hs.scores;
 
     const production: GoodTonnes = {};
     const demand: GoodTonnes = {};
@@ -263,6 +317,9 @@ export function computeProductionAndDemand(
       (pop * WORKSHOP_SHARE[s.administrativeTier] * TONNES_PER_WORKSHOP_WORKER) / MANUFACTURED_GOODS.length;
     if (capacityShare > 0) {
       for (const good of MANUFACTURED_GOODS) {
+        if (good === 'olive-oil' && !hs.oliveEligible) continue;
+        if (good === 'wine' && !hs.wineEligible) continue;
+        if (good === 'cider' && !hs.ciderEligible) continue;
         const inputs = TRADE_GOOD_SPECS[good].inputs;
         let out = capacityShare;
         for (const input of inputs) {

@@ -102,6 +102,7 @@ export interface HitTestResult {
   ruralSite: RuralSite | null;
   periUrbanKind: CityGroundKind | null;
   periUrbanLabel: string | null;
+  periUrbanForm: string | null;
   periUrbanGood: TradeGood | null;
   seismicHazard: number;
   seismicHazardLevel: SeismicHazardLevel;
@@ -499,6 +500,7 @@ export class SpatialQueryEngine {
         ruralSite: null,
         periUrbanKind: null,
         periUrbanLabel: null,
+        periUrbanForm: null,
         periUrbanGood: null,
         seismicHazard: 0,
         seismicHazardLevel: 'minimal',
@@ -574,6 +576,7 @@ export class SpatialQueryEngine {
     let hitBuilding: HitBuildingDetails | null = null;
     let hitPeriUrbanKind: CityGroundKind | null = null;
     let hitPeriUrbanLabel: string | null = null;
+    let hitPeriUrbanForm: string | null = null;
     let hitPeriUrbanGood: TradeGood | null = null;
 
     if (zoom >= 11 && sHits.length > 0) {
@@ -676,11 +679,13 @@ export class SpatialQueryEngine {
               break;
             }
           }
-          for (const pg of geom.periUrban.groundAreas) {
+          for (let gi = geom.periUrban.groundAreas.length - 1; gi >= 0; gi--) {
+            const pg = geom.periUrban.groundAreas[gi]!;
             if (pg.kind === 'canopy-zone') continue;
             if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
               hitPeriUrbanKind = pg.kind;
               hitPeriUrbanLabel = pg.detailLabel ?? null;
+              hitPeriUrbanForm = pg.parcelForm ?? null;
               hitPeriUrbanGood = pg.produceGood ?? null;
               break;
             }
@@ -901,11 +906,13 @@ export class SpatialQueryEngine {
                   break;
                 }
               }
-              for (const pg of rGeom.groundAreas) {
+              for (let gi = rGeom.groundAreas.length - 1; gi >= 0; gi--) {
+                const pg = rGeom.groundAreas[gi]!;
                 if (pg.kind === 'canopy-zone') continue;
                 if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
                   hitPeriUrbanKind = pg.kind;
                   hitPeriUrbanLabel = pg.detailLabel ?? null;
+                  hitPeriUrbanForm = pg.parcelForm ?? null;
                   hitPeriUrbanGood = pg.produceGood ?? null;
                   break;
                 }
@@ -991,6 +998,7 @@ export class SpatialQueryEngine {
       ruralSite: bestRuralSite,
       periUrbanKind: hitPeriUrbanKind,
       periUrbanLabel: hitPeriUrbanLabel,
+      periUrbanForm: hitPeriUrbanForm,
       periUrbanGood: hitPeriUrbanGood,
       seismicHazard: rawSeismic,
       seismicHazardLevel: classifySeismicHazard(rawSeismic),

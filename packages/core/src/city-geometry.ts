@@ -190,9 +190,11 @@ export interface CityGroundArea {
   tone: number;
   minZoom: number;
   styleIndex?: number;
-  /** Optional specific crop, orchard, livestock, or yard description (e.g., "Apple & Pear Orchard"). */
+  /** Optional specific crop, orchard, livestock, or mine name (e.g., "Winter Wheat", "Apple Orchard", "Iron Mine"). */
   detailLabel?: string;
-  /** Optional primary trade good produced on this parcel (e.g., `'fruit'`, `'grain'`, `'dairy'`). */
+  /** Optional parcel form / subtype shown in inspector kicker (e.g., "Open-field strip", "Market garden", "Draft paddock"). */
+  parcelForm?: string;
+  /** Optional primary trade good produced on this parcel (e.g., `'fruit'`, `'grain'`, `'dairy'`, `'olive-oil'`, `'gems'`). */
   produceGood?: TradeGood;
 }
 

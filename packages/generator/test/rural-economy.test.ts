@@ -13,10 +13,12 @@ import {
   recomputeWorldClimate,
   rescaleWorldState,
   resolveAgrarianRegime,
+  resolveMineDeposit,
   rotateWorldState,
   synthesizeRuralSiteGeometry,
   synthesizeSettlementGeometry,
 } from '../src/index.js';
+import { resolveParcelProduce } from '../src/city/cadastral-fields.js';
 
 function makeSmallWorld(worldSeed = 2026): WorldState {
   return generateWorld({
@@ -222,5 +224,67 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
 
     expect(settlementsWithPeriUrban).toBeGreaterThan(0);
     expect(settlementsWithCraftInst).toBeGreaterThan(0);
+  });
+
+  it('resolves gemstone and ore mine deposits, single-crop labels, olive oil/cider/wine climates, and mine access routes', () => {
+    // 1. Gemstones & ores cover Diamond, Ruby & Sapphire, Emerald, Jade, Topaz, Amber, Turquoise, Lapis, Iron, Silver, Gold, Coal
+    const seenDeposits = new Set<string>();
+    const sampleProfiles: Array<[RuralSite['style'], 'temperate-deciduous-forest' | 'tropical-rainforest' | 'desert' | 'boreal-forest', number, number, number, boolean]> = [
+      ['medieval-european', 'temperate-deciduous-forest', 1200, 11, 130, false],
+      ['east-asian', 'temperate-deciduous-forest', 1100, 14, 120, false],
+      ['south-asian', 'tropical-rainforest', 950, 24, 110, false],
+      ['islamic-persianate', 'desert', 1000, 20, 100, false],
+      ['norse-scandinavian', 'boreal-forest', 650, 6, 80, true],
+    ];
+    for (const [style, biome, elev, tempC, seismic, onCoast] of sampleProfiles) {
+      for (let step = 0; step < 40; step++) {
+        const dep = resolveMineDeposit(style, biome, elev, tempC, seismic, true, onCoast, (step + 0.5) / 40);
+        seenDeposits.add(dep.specialty);
+      }
+    }
+    for (const expected of ['Diamond', 'Ruby & Sapphire', 'Emerald', 'Jade', 'Topaz', 'Amber', 'Turquoise', 'Lapis Lazuli', 'Iron Ore', 'Gold Ore', 'Silver Ore', 'Coal Seam']) {
+      expect(seenDeposits.has(expected), `expected mine deposit ${expected}`).toBe(true);
+    }
+
+    // 2. Single-crop & climate-grounded produce: olive oil in Mediterranean, wine in warm Slavic/temperate, cider in cool orchards
+    const medOlive = resolveParcelProduce('orchard', 'centuriated-grid', 'greco-roman', 'mediterranean-scrub', 17, 520, 0.55);
+    expect(medOlive.label).toBe('Olive Grove');
+    expect(medOlive.good).toBe('olive-oil');
+
+    const warmSlavicVine = resolveParcelProduce('orchard', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 12.5, 780, 0.15);
+    expect(warmSlavicVine.label).toBe('Wine Vineyard');
+    expect(warmSlavicVine.good).toBe('wine');
+    expect(warmSlavicVine.isTrellis).toBe(true);
+
+    const coolApple = resolveParcelProduce('orchard', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 8.5, 720, 0.10);
+    expect(coolApple.label).toBe('Apple Orchard');
+    expect(coolApple.good).toBe('cider');
+
+    const dairy = resolveParcelProduce('pasture', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 9.0, 720, 0.15);
+    expect(dairy.label).toBe('Dairy Pasture');
+    expect(dairy.label).not.toContain('Cheese');
+
+    const outerPasture = resolveParcelProduce('pasture', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 9.0, 720, 0.98);
+    expect(outerPasture.label).not.toContain('Draft');
+
+    const draftPaddock = resolveParcelProduce('pasture', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 9.0, 720, 0.2, { isDraftPaddock: true });
+    expect(draftPaddock.label).toBe('Draft-Oxen Paddock');
+    expect(draftPaddock.form).toBe('Draft paddock');
+
+    // 3. Countryside mines & rural sites receive terrain-routed accessRoute spur tracks
+    const world = makeSmallWorld(2026);
+    const sitesWithAccess = (world.ruralSites ?? []).filter((s) => s.accessRoute && s.accessRoute.length >= 4);
+    expect(sitesWithAccess.length).toBeGreaterThan(0);
+    for (const s of sitesWithAccess) {
+      expect(s.accessRouteSurface === 'unpaved-road' || s.accessRouteSurface === 'trail').toBe(true);
+    }
+
+    // 4. Mining settlements receive a peri-urban mine complex
+    const miningTown = world.settlements.find((s) => (s.economy.surplusDeficit.ore ?? 0) > 3 || (s.economy.sectors.mining ?? 0) >= 0.16);
+    if (miningTown) {
+      const geom = synthesizeSettlementGeometry(world, miningTown);
+      const mineGround = geom.periUrban?.groundAreas.find((g) => g.parcelForm === 'Ore mine' || g.parcelForm === 'Gem mine');
+      expect(mineGround).toBeDefined();
+    }
   });
 });

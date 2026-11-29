@@ -17,6 +17,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { detAtan2, detCos, detSin } from './det-math.js';
+import { MinHeap } from './min-heap.js';
 import { generateBurgName } from './naming.js';
 
 const SALT_BIOMES: ReadonlySet<Biome> = new Set(['desert', 'mediterranean-scrub', 'savanna']);
@@ -89,6 +90,125 @@ export function resolveAgrarianRegime(
   return 'open-field-strips';
 }
 
+export interface MineDepositInfo {
+  specialty: string;
+  mineTitle: string;
+  goods: TradeGood[];
+  isGem: boolean;
+  suffixes: readonly string[];
+}
+
+/**
+ * Resolves a historically and geologically grounded ore, coal, or gemstone deposit
+ * shared across countryside mines and peri-urban mining districts.
+ */
+export function resolveMineDeposit(
+  style: ArchitecturalStyle,
+  biome: Biome,
+  elev: number,
+  tempC: number,
+  seismic: number,
+  hasTectonics: boolean,
+  onCoast: boolean,
+  roll: number,
+): MineDepositInfo {
+  const gemThreshold = seismic >= 95 || elev >= 1100 ? 0.34 : hasTectonics ? 0.28 : 0.22;
+  if (roll < gemThreshold) {
+    const g = roll / Math.max(0.01, gemThreshold);
+    if (
+      (style === 'norse-scandinavian' || style === 'eastern-slavic' || biome === 'boreal-forest') &&
+      (onCoast || tempC < 9.5) &&
+      g < 0.28
+    ) {
+      return { specialty: 'Amber', mineTitle: 'Amber Pits', goods: ['gems'], isGem: true, suffixes: ['Amber Pits', 'Amber Workings', 'Diggings'] };
+    }
+    if (biome === 'desert' || style === 'puebloan' || style === 'islamic-persianate') {
+      if (g < 0.36) {
+        return { specialty: 'Turquoise', mineTitle: 'Turquoise Mine', goods: ['gems'], isGem: true, suffixes: ['Turquoise Mine', 'Vein', 'Diggings'] };
+      }
+      if (g < 0.70) {
+        return { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Quarries', 'Delving'] };
+      }
+      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Pits'] };
+    }
+    if (style === 'east-asian' || style === 'southeast-asian' || style === 'maya' || style === 'central-mexican') {
+      if (g < 0.36) {
+        return { specialty: 'Jade', mineTitle: 'Jade Mine', goods: ['gems'], isGem: true, suffixes: ['Jade Mine', 'Jade Quarry', 'Delving'] };
+      }
+      if (g < 0.56 && (seismic >= 80 || style === 'maya' || style === 'central-mexican')) {
+        return { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Ridge', 'Glass Pits', 'Mine'] };
+      }
+      if (g < 0.78) {
+        return { specialty: 'Ruby & Sapphire', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Gem Pits', 'Diggings'] };
+      }
+      return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Vein', 'Diggings'] };
+    }
+    if (
+      biome === 'tropical-rainforest' ||
+      biome === 'tropical-seasonal-forest' ||
+      biome === 'savanna' ||
+      style === 'south-asian' ||
+      style === 'west-african' ||
+      style === 'east-southern-african'
+    ) {
+      if (g < 0.30) {
+        return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
+      }
+      if (g < 0.58) {
+        return { specialty: 'Ruby & Sapphire', mineTitle: 'Ruby & Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Sapphire Pits', 'Diggings'] };
+      }
+      if (g < 0.80) {
+        return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Delving', 'Pits'] };
+      }
+      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Pits'] };
+    }
+    // General tectonic / highland / temperate gem veins
+    if (g < 0.22) {
+      return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
+    }
+    if (g < 0.40) {
+      return { specialty: 'Ruby & Sapphire', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Gem Pits', 'Diggings'] };
+    }
+    if (g < 0.56) {
+      return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Delving', 'Pits'] };
+    }
+    if (g < 0.70) {
+      return { specialty: 'Jade', mineTitle: 'Jade Mine', goods: ['gems'], isGem: true, suffixes: ['Jade Mine', 'Jade Delving', 'Pits'] };
+    }
+    if (g < 0.84) {
+      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Vein'] };
+    }
+    if (g < 0.93) {
+      return { specialty: 'Garnet & Amethyst', mineTitle: 'Garnet Mine', goods: ['gems'], isGem: true, suffixes: ['Garnet Mine', 'Amethyst Pits', 'Delving'] };
+    }
+    return seismic >= 90
+      ? { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Mine', 'Glass Crag', 'Pits'] }
+      : { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Delving', 'Pits'] };
+  }
+
+  // Metals, alloys, and fuel seams
+  const m = (roll - gemThreshold) / Math.max(0.01, 1 - gemThreshold);
+  if ((hasTectonics || elev >= 1100) && m < 0.14) {
+    return { specialty: 'Gold Ore', mineTitle: 'Gold Mine', goods: ['ore'], isGem: false, suffixes: ['Gold Mine', 'Lode', 'Diggings'] };
+  }
+  if ((hasTectonics || elev >= 900) && m < 0.30) {
+    return { specialty: 'Silver Ore', mineTitle: 'Silver Mine', goods: ['ore'], isGem: false, suffixes: ['Silver Mine', 'Silver Lode', 'Delving'] };
+  }
+  if (m < 0.52) {
+    return { specialty: 'Copper & Tin Ore', mineTitle: 'Copper & Tin Mine', goods: ['ore'], isGem: false, suffixes: ['Copper Mine', 'Tin Pits', 'Mine'] };
+  }
+  if (elev < 980 && m < 0.68) {
+    return { specialty: 'Coal Seam', mineTitle: 'Coal Mine', goods: ['ore'], isGem: false, suffixes: ['Colliery', 'Coal Pits', 'Mine'] };
+  }
+  if (m < 0.77) {
+    return { specialty: 'Lead & Zinc Ore', mineTitle: 'Lead Mine', goods: ['ore'], isGem: false, suffixes: ['Lead Mine', 'Delving', 'Pits'] };
+  }
+  if (seismic >= 105 && m < 0.83) {
+    return { specialty: 'Cinnabar', mineTitle: 'Cinnabar Mine', goods: ['ore'], isGem: false, suffixes: ['Cinnabar Mine', 'Red Pits', 'Delving'] };
+  }
+  return { specialty: 'Iron Ore', mineTitle: 'Iron Mine', goods: ['ore'], isGem: false, suffixes: ['Iron Mine', 'Mine', 'Delving', 'Pits'] };
+}
+
 interface SiteDescriptor {
   specialty: string;
   technique: string;
@@ -103,6 +223,7 @@ function describeRuralSite(
   style: ArchitecturalStyle,
   elev: number,
   tempC: number,
+  seismic: number,
   onCoast: boolean,
   hasTectonics: boolean,
   roll: number,
@@ -204,17 +325,17 @@ function describeRuralSite(
       if (biome === 'mediterranean-scrub' || style === 'greco-roman' || style === 'islamic-persianate') {
         const olive = roll < 0.52;
         return {
-          specialty: olive ? 'Olives & Oil' : 'Wine Grapes',
-          technique: olive ? 'Dry-farmed terraced olive grove' : 'Hillside stone-walled vineyard',
-          goods: olive ? ['fruit', 'spices'] : ['fruit', 'wine'],
+          specialty: olive ? 'Olives & Olive Oil' : 'Wine Grapes',
+          technique: olive ? 'Dry-farmed terraced olive grove & press' : 'Hillside stone-walled vineyard',
+          goods: olive ? ['olive-oil', 'fruit'] : ['wine', 'fruit'],
           suffixes: olive ? ['Olive Groves', 'Press Estate', 'Orchards'] : ['Vineyards', 'Cellars', 'Hills'],
         };
       }
-      const wine = tempC >= 11 && elev >= 180 && roll < 0.45;
+      const wine = tempC >= 10.5 && roll < 0.44;
       return {
-        specialty: wine ? 'Hillside Grapes' : 'Apples, Pears & Cider',
-        technique: wine ? 'Trellised valley vineyard' : 'Mixed fruit-meadow orchard (Streuobst)',
-        goods: wine ? ['fruit', 'wine'] : ['fruit', 'wine'],
+        specialty: wine ? 'Wine Grapes' : 'Apples & Cider',
+        technique: wine ? 'Trellised hillside vineyard' : 'Traditional fruit orchard & cider press',
+        goods: wine ? ['wine', 'fruit'] : ['cider', 'fruit'],
         suffixes: wine ? ['Vineyards', 'Slope', 'Estate'] : ['Orchards', 'Cider Croft', 'Groves'],
       };
     }
@@ -261,28 +382,20 @@ function describeRuralSite(
     }
 
     case 'mine': {
-      const precious = (hasTectonics || elev >= 1400) && roll < 0.34;
-      const copper = !precious && roll < 0.58;
-      const coal = !precious && !copper && elev < 950 && roll < 0.78;
-      const metal = precious
-        ? roll < 0.14
-          ? 'Gold Ore'
-          : 'Silver Ore'
-        : copper
-          ? 'Copper & Tin Ore'
-          : coal
-            ? 'Coal Seam'
-            : 'Iron Ore';
+      const dep = resolveMineDeposit(style, biome, elev, tempC, seismic, hasTectonics, onCoast, roll);
       return {
-        specialty: metal,
-        technique:
-          style === 'subterranean-hold'
+        specialty: dep.specialty,
+        technique: dep.isGem
+          ? elev >= 900
+            ? 'Vein-following adit galleries & stone-sorting tables'
+            : 'Alluvial & shaft gem workings with washing troughs'
+          : style === 'subterranean-hold'
             ? 'Deep adit gallery & ore-stamping haulage'
             : elev >= 1000
               ? 'Adit drift mine & gravity ore-washing'
               : 'Timbered shaft mine & spoil heaps',
-        goods: ['ore'],
-        suffixes: ['Mine', 'Delving', 'Diggings', 'Pits'],
+        goods: dep.goods,
+        suffixes: dep.suffixes,
       };
     }
 
@@ -382,11 +495,11 @@ function describeRuralSite(
     }
 
     case 'brewery-winery': {
-      if (style === 'greco-roman' || biome === 'mediterranean-scrub') {
+      if (style === 'greco-roman' || biome === 'mediterranean-scrub' || (tempC >= 11 && roll < 0.45)) {
         return {
           specialty: 'Estate Wine',
           technique: 'Gravity-fed stone winepress & hillside cellars',
-          goods: ['spirits'],
+          goods: ['wine'],
           suffixes: ['Winery', 'Cellars', 'Press-House'],
         };
       }
@@ -406,11 +519,14 @@ function describeRuralSite(
           suffixes: ['Chicha Court', 'Brewhouse'],
         };
       }
+      const isCider = tempC >= 4 && tempC < 15 && roll < 0.45;
       return {
-        specialty: style === 'norse-scandinavian' ? 'Honey Mead & Ale' : 'Malted Ale & Cider',
-        technique: 'Spring-fed malthouse, copper mash-tun & cool cellars',
-        goods: ['spirits'],
-        suffixes: ['Brewery', 'Malthouse', 'Abbey Brewhouse'],
+        specialty: isCider ? 'Pressed Cider' : style === 'norse-scandinavian' ? 'Honey Mead & Ale' : 'Malted Ale & Spirits',
+        technique: isCider
+          ? 'Stone apple-crushing mill, screw press & oak casks'
+          : 'Spring-fed malthouse, copper mash-tun & cool cellars',
+        goods: isCider ? ['cider'] : ['spirits'],
+        suffixes: isCider ? ['Cider Mill', 'Press-House', 'Ciderworks'] : ['Brewery', 'Malthouse', 'Abbey Brewhouse'],
       };
     }
 
@@ -649,14 +765,16 @@ export function generateRuralEconomy(state: WorldState): void {
     const cluster = coarseClusterHash(mesh.cellLon[c]!, mesh.cellLat[c]!, seed, clusterFreq);
     const regime = resolveAgrarianRegime(style, biome, precip, flux, slope);
 
-    // A. Extractive: saltworks on arid/mediterranean coasts & lakes, or ore/stone in steep uplands
+    // A. Extractive: saltworks on arid/mediterranean coasts & lakes, ore in mountains, stone quarries on rocky hillsides
     const isSaltCoast = (coast || lake) && SALT_BIOMES.has(biome) && hops <= 6 && cluster > 0.56;
     const isMineralUpland =
       hops <= 9 &&
       ((elev >= 720 && slope >= 0.042) ||
         (elev >= 480 && seismic >= 115 && slope >= 0.025) ||
         (elev >= 1200 && biome === 'alpine' && hops <= 6));
-    if (isSaltCoast || (isMineralUpland && cluster > 0.34)) {
+    const isQuarryHillside =
+      hops <= 5 && elev >= 240 && elev < 720 && slope >= 0.026 && cluster > 0.48;
+    if (isSaltCoast || (isMineralUpland && cluster > 0.34) || isQuarryHillside) {
       landUse[c] = RURAL_LAND_USE_CODE['mining-quarry'];
       continue;
     }
@@ -854,7 +972,7 @@ export function generateRuralEconomy(state: WorldState): void {
     if (lu === RURAL_LAND_USE_CODE['mining-quarry']) {
       if ((coast || lake) && SALT_BIOMES.has(biome)) {
         buckets.saltworks.push({ cellId: c, kind: 'saltworks', score: 1.2 + (onRoad ? 0.35 : 0) + jitter });
-      } else if (elev >= 600 || seismic >= 110) {
+      } else if (elev >= 640 || seismic >= 115) {
         buckets.mine.push({
           cellId: c,
           kind: 'mine',
@@ -1006,6 +1124,7 @@ export function generateRuralEconomy(state: WorldState): void {
 
       const siteSeed = deriveSeed(seed, `rural-site:${c}:${kind}`);
       const siteRng = createPrng(siteSeed);
+      const seismic = hasSeismic ? cells.seismicHazard![c]! : 0;
       const desc = describeRuralSite(
         kind,
         regime,
@@ -1013,6 +1132,7 @@ export function generateRuralEconomy(state: WorldState): void {
         style,
         elev,
         temp,
+        seismic,
         onCoast,
         hasTectonics,
         siteRng.next(),
@@ -1071,13 +1191,186 @@ export function generateRuralEconomy(state: WorldState): void {
     }
   }
 
+  // 7. Build terrain-routed spur roads & mule trails connecting countryside mines, quarries,
+  // saltworks, smelters, and off-road sites cleanly into the existing road network.
+  const networkCoordByCell = new Map<number, [number, number]>();
+  for (const s of sortedSettlements) {
+    networkCoordByCell.set(s.cellId, [s.lon, s.lat]);
+  }
+  for (const r of routes) {
+    if (r.medium !== 'land') continue;
+    const path = r.cellPath;
+    const coords = r.coordinates;
+    const ptCount = coords.length >>> 1;
+    if (path.length === 0 || ptCount === 0) continue;
+    for (let i = 0; i < path.length; i++) {
+      const c = path[i]!;
+      if (c >= n || networkCoordByCell.has(c)) continue;
+      const cx = mesh.cellLon[c]!;
+      const cy = mesh.cellLat[c]!;
+      const approxIdx = Math.min(ptCount - 1, Math.round((i / Math.max(1, path.length - 1)) * (ptCount - 1)));
+      const lo = Math.max(0, approxIdx - 4);
+      const hi = Math.min(ptCount - 1, approxIdx + 4);
+      let bestX = cx;
+      let bestY = cy;
+      let bestD2 = Infinity;
+      for (let k = lo; k <= hi; k++) {
+        const px = coords[k * 2]!;
+        const py = coords[k * 2 + 1]!;
+        const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestX = px;
+          bestY = py;
+        }
+      }
+      networkCoordByCell.set(c, [bestX, bestY]);
+    }
+  }
+
+  const spurPriority = (k: RuralSiteKind): number => {
+    if (k === 'mine' || k === 'quarry' || k === 'saltworks') return 0;
+    if (k === 'smelter' || k === 'kiln-works' || k === 'brewery-winery') return 1;
+    return 2;
+  };
+  const sitesForSpurs = [...ruralSites].sort((a, b2) => spurPriority(a.kind) - spurPriority(b2.kind) || a.id - b2.id);
+
+  // Reusable Dijkstra buffers for fast bounded spur routing
+  const distArr = new Float64Array(n);
+  const parentArr = new Int32Array(n);
+  const hopsArr = new Uint8Array(n);
+  const seenArr = new Uint32Array(n);
+  let searchGen = 0;
+  const MAX_SPUR_HOPS = 24;
+
+  for (const site of sitesForSpurs) {
+    if (site.pinned && site.accessRoute && site.accessRoute.length >= 4) continue;
+    const startCell = site.cellId;
+    if (startCell < 0 || startCell >= n) continue;
+
+    const isCartSpur =
+      site.kind === 'mine' ||
+      site.kind === 'quarry' ||
+      site.kind === 'smelter' ||
+      site.kind === 'saltworks' ||
+      site.kind === 'kiln-works' ||
+      site.kind === 'brewery-winery';
+    const spurSurface: 'trail' | 'unpaved-road' = isCartSpur ? 'unpaved-road' : 'trail';
+
+    const directTarget = networkCoordByCell.get(startCell);
+    if (directTarget) {
+      const d = Math.hypot(directTarget[0] - site.lon, directTarget[1] - site.lat);
+      if (d > 0.0004) {
+        site.accessRoute = new Float32Array([site.lon, site.lat, directTarget[0], directTarget[1]]);
+        site.accessRouteSurface = spurSurface;
+      }
+      continue;
+    }
+
+    // Bounded Dijkstra over dry land cells to the nearest road/settlement/trunk-spur cell
+    searchGen++;
+    const heap = new MinHeap();
+    seenArr[startCell] = searchGen;
+    distArr[startCell] = 0;
+    parentArr[startCell] = -1;
+    hopsArr[startCell] = 0;
+    heap.push(startCell, 0);
+
+    let goalCell = -1;
+    while (heap.size > 0) {
+      const dU = heap.peekKey();
+      const u = heap.popId();
+      if (dU > distArr[u]! + 1e-12) continue;
+      if (u !== startCell && networkCoordByCell.has(u)) {
+        goalCell = u;
+        break;
+      }
+      const hU = hopsArr[u]!;
+      if (hU >= MAX_SPUR_HOPS) continue;
+
+      const uLon = mesh.cellLon[u]!;
+      const uLat = mesh.cellLat[u]!;
+      const uElev = cells.elevationMeters[u]!;
+      const cosLat = Math.max(0.2, detCos((uLat * Math.PI) / 180));
+      const sOff = mesh.cellNeighborOffsets[u]!;
+      const eOff = mesh.cellNeighborOffsets[u + 1]!;
+      for (let k = sOff; k < eOff; k++) {
+        const v = mesh.cellNeighborIds[k]!;
+        const vElev = cells.elevationMeters[v]!;
+        if (vElev < 0 || cells.waterbodyId[v] !== -1) continue;
+        const dx = (mesh.cellLon[v]! - uLon) * cosLat;
+        const dy = mesh.cellLat[v]! - uLat;
+        const stepDist = Math.hypot(dx, dy);
+        const climb = Math.abs(vElev - uElev);
+        const riverPen = (cells.runoffFlux[v] ?? 0) >= 14 ? 0.55 : 0;
+        const stepCost = stepDist * (1 + climb / 260 + riverPen);
+        const nd = dU + stepCost;
+
+        if (seenArr[v] !== searchGen || nd < distArr[v]!) {
+          seenArr[v] = searchGen;
+          distArr[v] = nd;
+          parentArr[v] = u;
+          hopsArr[v] = hU + 1;
+          heap.push(v, nd);
+        }
+      }
+    }
+
+    if (goalCell >= 0) {
+      const cellChain: number[] = [];
+      let cur = goalCell;
+      while (cur >= 0) {
+        cellChain.push(cur);
+        if (cur === startCell) break;
+        cur = parentArr[cur]!;
+      }
+      cellChain.reverse();
+
+      const rawPts: Array<[number, number]> = [[site.lon, site.lat]];
+      for (let i = 1; i < cellChain.length - 1; i++) {
+        const cid = cellChain[i]!;
+        rawPts.push([mesh.cellLon[cid]!, mesh.cellLat[cid]!]);
+      }
+      const endCoord = networkCoordByCell.get(goalCell) ?? [mesh.cellLon[goalCell]!, mesh.cellLat[goalCell]!];
+      rawPts.push([endCoord[0], endCoord[1]]);
+
+      // Single gentle Chaikin smoothing pass keeping endpoints anchored so spur tracks look organic
+      const smoothPts: Array<[number, number]> = [rawPts[0]!];
+      if (rawPts.length >= 3) {
+        for (let i = 0; i < rawPts.length - 1; i++) {
+          const p0 = rawPts[i]!;
+          const p1 = rawPts[i + 1]!;
+          if (i > 0) smoothPts.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
+          if (i < rawPts.length - 2) smoothPts.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+        }
+      }
+      smoothPts.push(rawPts[rawPts.length - 1]!);
+
+      const flat = new Float32Array(smoothPts.length * 2);
+      for (let i = 0; i < smoothPts.length; i++) {
+        flat[i * 2] = smoothPts[i]![0];
+        flat[i * 2 + 1] = smoothPts[i]![1];
+      }
+      site.accessRoute = flat;
+      site.accessRouteSurface = spurSurface;
+
+      // Register spur cells so neighboring mines/smelters branch cleanly off this haulage road
+      for (let i = 0; i < cellChain.length - 1; i++) {
+        const cid = cellChain[i]!;
+        if (!networkCoordByCell.has(cid)) {
+          networkCoordByCell.set(cid, i === 0 ? [site.lon, site.lat] : [mesh.cellLon[cid]!, mesh.cellLat[cid]!]);
+        }
+      }
+    }
+  }
+
   // Deterministic ordering by id
   ruralSites.sort((a, b2) => a.id - b2.id);
   state.ruralSites = ruralSites;
 }
 
 /**
- * Remaps `state.ruralSites` lon/lat and rotates `orientationRad` during world rescale/rotation.
+ * Remaps `state.ruralSites` lon/lat, `accessRoute` coordinates, and rotates `orientationRad` during world rescale/rotation.
  */
 export function remapRuralSites(
   state: WorldState,
@@ -1091,6 +1384,15 @@ export function remapRuralSites(
     const [lon, lat] = remapPoint(site.lon, site.lat);
     site.lon = lon;
     site.lat = lat;
+    if (site.accessRoute && site.accessRoute.length >= 4) {
+      const remapped = new Float32Array(site.accessRoute.length);
+      for (let i = 0; i + 1 < site.accessRoute.length; i += 2) {
+        const [rx, ry] = remapPoint(site.accessRoute[i]!, site.accessRoute[i + 1]!);
+        remapped[i] = rx;
+        remapped[i + 1] = ry;
+      }
+      site.accessRoute = remapped;
+    }
     if (quarterTurnsCw !== 0) {
       site.orientationRad = detAtan2(detSin(site.orientationRad + rotDelta), detCos(site.orientationRad + rotDelta));
     }

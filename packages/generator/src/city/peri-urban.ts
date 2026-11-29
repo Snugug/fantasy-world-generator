@@ -14,7 +14,7 @@ import {
   type TradeGood,
   type WallMaterial,
 } from '@fantasy-maps/core';
-import { resolveAgrarianRegime } from '../rural-economy.js';
+import { resolveAgrarianRegime, resolveMineDeposit } from '../rural-economy.js';
 import {
   bisectConvexPoly,
   buildOrganicVoronoiCells,
@@ -163,12 +163,15 @@ export function buildPeriUrbanBelt(
 
   // 2. Collect road, rail, and river corridor segments that naturally bound fields
   const corridorSegs: Array<[number, number, number, number, number]> = [];
+  const roadSegs: Array<[number, number, number, number]> = [];
+  const riverSegs: Array<[number, number, number, number]> = [];
   for (const road of ctx.incomingRoads) {
     const clear = Math.max(8, road.widthM * 0.9 + 4);
     for (let i = 0; i < road.pts.length - 1; i++) {
       const a = road.pts[i]!;
       const b = road.pts[i + 1]!;
       corridorSegs.push([a[0], a[1], b[0], b[1], clear]);
+      roadSegs.push([a[0], a[1], b[0], b[1]]);
     }
   }
   for (const rail of ctx.deflectedRailCorridors) {
@@ -184,6 +187,7 @@ export function buildPeriUrbanBelt(
       const a = river.pts[i]!;
       const b = river.pts[i + 1]!;
       corridorSegs.push([a[0], a[1], b[0], b[1], clear]);
+      riverSegs.push([a[0], a[1], b[0], b[1]]);
     }
   }
   // Keep outer urban arterial spokes clear too
@@ -194,8 +198,19 @@ export function buildPeriUrbanBelt(
       const a = st.pts[i]!;
       const b = st.pts[i + 1]!;
       corridorSegs.push([a[0], a[1], b[0], b[1], clear]);
+      roadSegs.push([a[0], a[1], b[0], b[1]]);
     }
   }
+
+  const minDistToSegs = (x: number, y: number, segs: ReadonlyArray<[number, number, number, number]>): number => {
+    let bestSq = Infinity;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i]!;
+      const d2 = distPointToSegmentSq(x, y, s[0], s[1], s[2], s[3]);
+      if (d2 < bestSq) bestSq = d2;
+    }
+    return bestSq < Infinity ? Math.sqrt(bestSq) : Infinity;
+  };
 
   const isPointCorridorBlocked = (x: number, y: number, extraR: number): boolean => {
     if (onStationFootprint(ctx.station, x, y, extraR + 14)) return true;
@@ -286,6 +301,7 @@ export function buildPeriUrbanBelt(
     minZoom = 9,
     detailLabel?: string,
     produceGood?: TradeGood,
+    parcelForm?: string,
   ): boolean => {
     const clean = ensureClosedUniqueRing(rawPts, 10);
     if (!clean) return false;
@@ -298,17 +314,18 @@ export function buildPeriUrbanBelt(
       minZoom,
       styleIndex,
       detailLabel,
+      parcelForm,
       produceGood,
     });
     return true;
   };
 
-  const pushEnclosure = (ringPts: Pt[]): void => {
+  const pushEnclosure = (ringPts: Pt[], material: WallMaterial = fenceMat): void => {
     if (ringPts.length < 3) return;
     enclosures.push({
       id: encId++,
       coords: encodeMeterPolyline([...ringPts, ringPts[0]!]),
-      material: fenceMat,
+      material,
       thicknessMeters: 0.72,
       enclosureRank: 0,
       minZoom: 13,
@@ -359,17 +376,75 @@ export function buildPeriUrbanBelt(
       biome === 'tropical-rainforest' ||
       (biome === 'desert' && flux >= 4));
 
-  let windmillsPlaced = 0;
-  const maxWindmills = ctx.localRiverRuns.length === 0 && !isAridNoRiver ? 2 : 1;
+  // Coherent angular sectors so orchards & vineyards cluster on contiguous sunny/sloped hillsides
+  const orchardSectorA = rng.range(-Math.PI, Math.PI);
+  const orchardSectorB = ((orchardSectorA + Math.PI * 0.92 + rng.range(-0.35, 0.35) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  const angDiff = (a: number, b: number): number => {
+    let d = Math.abs(a - b) % (Math.PI * 2);
+    if (d > Math.PI) d = Math.PI * 2 - d;
+    return d;
+  };
+  const inOrchardSector = (a: number): boolean =>
+    angDiff(a, orchardSectorA) < 0.56 || angDiff(a, orchardSectorB) < 0.44;
 
-  // 4. Clip, inset, subdivide, and populate each organic Voronoi parcel cell
+  // Dense orchard trees or linear trellis rows strictly clipped inside the organic parcel
+  const populateOrchardCanopies = (poly: Pt[], cellAng: number, isTrellis: boolean): void => {
+    const canopyInset = insetConvexPoly(poly, 4.5);
+    if (canopyInset.length < 3) return;
+    const cStats = polygonStats(canopyInset);
+    const cosA = Math.cos(cellAng);
+    const sinA = Math.sin(cellAng);
+    const span = Math.max(cStats.maxX - cStats.minX, cStats.maxY - cStats.minY) * 0.65;
+    if (isTrellis) {
+      // Vineyard / hop-yard / tea-terrace parallel leafy trellis rows
+      const rowStep = Math.max(8.5, Math.min(12.5, Math.sqrt(cStats.area) / 14));
+      const alongStep = 8.0;
+      let count = 0;
+      for (let ly = -span; ly <= span && count < 110; ly += rowStep) {
+        for (let lx = -span; lx <= span && count < 110; lx += alongStep) {
+          const tx = cStats.cx + lx * cosA - ly * sinA;
+          const ty = cStats.cy + lx * sinA + ly * cosA;
+          if (pointInPoly(tx, ty, canopyInset)) {
+            pushGround(rectPoly(6.4, 3.0, cellAng, tx, ty), 'canopy-zone', 3, 12);
+            count++;
+          }
+        }
+      }
+      return;
+    }
+    // Orderly planted fruit/olive/nut orchard grid (7-14 m spacing)
+    const step = Math.max(10.5, Math.min(15.0, Math.sqrt(cStats.area) / 10.5));
+    const treeR = Math.max(3.4, Math.min(4.6, step * 0.34));
+    let trees = 0;
+    for (let ly = -span; ly <= span && trees < 95; ly += step) {
+      for (let lx = -span; lx <= span && trees < 95; lx += step) {
+        const tx = cStats.cx + lx * cosA - ly * sinA;
+        const ty = cStats.cy + lx * sinA + ly * cosA;
+        if (pointInPoly(tx, ty, canopyInset)) {
+          pushGround(regularPoly(6, treeR, cellAng, tx, ty), 'canopy-zone', 3, 12);
+          trees++;
+        }
+      }
+    }
+  };
+
+  // 4. Pre-clip all valid Voronoi parcel cells so we can site extractive complexes & spatial zones cleanly
+  interface ClippedParcel {
+    ci: number;
+    seed: VoronoiParcelSeed;
+    poly: Pt[];
+    stats: ReturnType<typeof polygonStats>;
+    ang: number;
+    distRiver: number;
+    distRoad: number;
+  }
+  const clippedCells: ClippedParcel[] = [];
   for (let ci = 0; ci < voronoiCells.length; ci++) {
     const { seed, poly: rawPoly } = voronoiCells[ci]!;
     const ang = Math.atan2(seed.y - center[1], seed.x - center[0]);
     const cosR = Math.cos(ang);
     const sinR = Math.sin(ang);
 
-    // Clip inner side cleanly outside the urban fringe tangent plane at this bearing
     const inR = innerRAt(ang);
     let poly = clipPolygonHalfPlane(
       rawPoly,
@@ -380,7 +455,6 @@ export function buildPeriUrbanBelt(
     );
     if (poly.length < 3) continue;
 
-    // Clip cleanly along any road, rail, or river segment touching this parcel
     for (let si = 0; si < corridorSegs.length; si++) {
       const seg = corridorSegs[si]!;
       poly = clipPolyAgainstCorridorSegment(
@@ -397,7 +471,6 @@ export function buildPeriUrbanBelt(
     }
     if (poly.length < 3) continue;
 
-    // Thin 2.8 m inset creates narrow realistic medieval lanes, hedgerows, or stone walls (~5.6 m total gap)
     poly = insetConvexPoly(poly, 2.8);
     if (poly.length < 3) continue;
 
@@ -405,17 +478,83 @@ export function buildPeriUrbanBelt(
     if (stats.area < 1400) continue;
     if (!ctx.isDry(stats.cx, stats.cy, 8)) continue;
     if (onStationFootprint(ctx.station, stats.cx, stats.cy, 12)) continue;
-    // Reject parcels whose vertices plunge into ocean/lake water
     let wetVerts = 0;
     for (const v of poly) {
       if (!ctx.isDry(v[0], v[1], 3)) wetVerts++;
     }
     if (wetVerts > Math.floor(poly.length * 0.25)) continue;
 
-    const isInner = seed.ringFrac < 0.36;
+    clippedCells.push({
+      ci,
+      seed,
+      poly,
+      stats,
+      ang,
+      distRiver: minDistToSegs(stats.cx, stats.cy, riverSegs),
+      distRoad: minDistToSegs(stats.cx, stats.cy, roadSegs),
+    });
+  }
+
+  // 5. Reserve a dedicated peri-urban Mine, Stone Quarry, or Saltworks for extractive settlements
+  const surplus = settlement.economy.surplusDeficit ?? {};
+  const prod = settlement.economy.production ?? {};
+  const sectors = settlement.economy.sectors ?? {};
+  const seismic = state.cells.seismicHazard?.[cellId] ?? 0;
+  const hasTectonics = (state.tectonicPlates?.length ?? 0) > 0;
+  const onCoast = settlement.physicalForm.terrainFeatures.includes('harbor');
+  const wantsGems = (prod.gems ?? 0) > 0.04 || (surplus.gems ?? 0) > 0.02;
+  const wantsMine =
+    wantsGems ||
+    (surplus.ore ?? 0) > 3 ||
+    (prod.ore ?? 0) > 12 ||
+    (sectors.mining ?? 0) >= 0.16;
+  const wantsQuarry =
+    !wantsMine &&
+    ((surplus.stone ?? 0) > 10 || (sectors.quarrying ?? 0) >= 0.14 || (elev >= 450 && hasBluffs));
+  const wantsSalt =
+    !wantsMine &&
+    !wantsQuarry &&
+    ((surplus.salt ?? 0) > 1.5 || (prod.salt ?? 0) > 4);
+
+  const extractiveKind: 'mine' | 'quarry' | 'salt' | null = wantsMine
+    ? 'mine'
+    : wantsQuarry
+      ? 'quarry'
+      : wantsSalt
+        ? 'salt'
+        : null;
+
+  let extractiveCellIdx = -1;
+  if (extractiveKind && clippedCells.length > 0) {
+    // Prefer an outer/upland cell (or coastal cell for salt) near a road and away from rivers
+    let bestScore = -Infinity;
+    const uphillAng = ctx.contourAngleRad + Math.PI * 0.5;
+    for (let i = 0; i < clippedCells.length; i++) {
+      const cell = clippedCells[i]!;
+      if (cell.stats.area < 4500) continue;
+      const ringBonus = cell.seed.ringFrac >= 0.32 ? 1.5 : 0.2;
+      const roadBonus = cell.distRoad < 120 ? 1.0 : cell.distRoad < 240 ? 0.4 : 0;
+      const riverPen = cell.distRiver < 80 ? -1.2 : 0;
+      const slopeAlign = extractiveKind === 'salt' ? 0 : Math.cos(cell.ang - uphillAng) * 0.8;
+      const areaBonus = Math.min(1.2, cell.stats.area / 18_000);
+      const score = ringBonus + roadBonus + riverPen + slopeAlign + areaBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        extractiveCellIdx = i;
+      }
+    }
+  }
+
+  let windmillsPlaced = 0;
+  const maxWindmills = ctx.localRiverRuns.length === 0 && !isAridNoRiver ? 2 : 1;
+  let draftPaddocksPlaced = 0;
+  const maxDraftPaddocks = scaleBand === 'metropolis' ? 4 : scaleBand === 'city' ? 3 : 2;
+
+  // 6. Populate each clipped organic parcel with spatially realistic zoning & sizing
+  for (let idx = 0; idx < clippedCells.length; idx++) {
+    const { ci, seed, poly, stats, ang, distRiver, distRoad } = clippedCells[idx]!;
     const roleRoll = rng.next();
     const produceRoll = rng.next();
-    // Organic orientation per furlong/cell (gentle field-by-field rotation, never a sterile global grid)
     const cellAng =
       regime === 'centuriated-grid'
         ? ctx.primaryAxisRad
@@ -423,7 +562,6 @@ export function buildPeriUrbanBelt(
           ? ctx.contourAngleRad
           : ang + (ci % 2 === 0 ? Math.PI * 0.5 : 0) + rng.range(-0.22, 0.22);
 
-    // Helper: pick an interior corner spot safely inside `poly` for a barn, cottage, or windmill
     const pickInteriorCorner = (insetDist = 18): Pt | null => {
       const shrunk = insetConvexPoly(poly, insetDist);
       if (shrunk.length < 3) return null;
@@ -432,122 +570,220 @@ export function buildPeriUrbanBelt(
       return v;
     };
 
-    if (isInner) {
-      // Inner Von Thünen belt touching the town edge: orchards/vineyards, dairy pastures, market gardens
-      if (orchardOk && roleRoll < 0.42) {
-        const prod = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, produceRoll);
-        pushGround(poly, 'orchard', ci % 4, 9, prod.label, prod.good);
-        pushEnclosure(poly);
-        // Fill the irregular orchard polygon with orderly rows of tree canopies strictly clipped inside
-        const canopyInset = insetConvexPoly(poly, 10);
-        if (canopyInset.length >= 3) {
-          const cStats = polygonStats(canopyInset);
-          const step = Math.max(22, Math.min(34, Math.sqrt(cStats.area) / 4.2));
-          const cosA = Math.cos(cellAng);
-          const sinA = Math.sin(cellAng);
-          const span = Math.max(cStats.maxX - cStats.minX, cStats.maxY - cStats.minY) * 0.65;
-          let trees = 0;
-          for (let ly = -span; ly <= span && trees < 22; ly += step) {
-            for (let lx = -span; lx <= span && trees < 22; lx += step) {
-              const tx = cStats.cx + lx * cosA - ly * sinA;
-              const ty = cStats.cy + lx * sinA + ly * cosA;
-              if (pointInPoly(tx, ty, canopyInset)) {
-                pushGround(regularPoly(6, 5.4, cellAng, tx, ty), 'canopy-zone', 3, 12);
-                trees++;
-              }
-            }
+    // Dedicated peri-urban Mine, Stone Quarry, or Saltworks complex!
+    if (idx === extractiveCellIdx && extractiveKind) {
+      if (extractiveKind === 'mine') {
+        const mineRoll = wantsGems ? rng.range(0.01, 0.21) : rng.next();
+        const dep = resolveMineDeposit(style, biome, elev, tempC, seismic, hasTectonics, onCoast, mineRoll);
+        const mineForm = dep.isGem ? 'Gem mine' : 'Ore mine';
+        const mineGood: TradeGood = dep.goods[0] ?? 'ore';
+        pushGround(poly, 'industrial-yard', 1, 9, dep.mineTitle, mineGood, mineForm);
+        pushEnclosure(poly, 'dry-stone');
+        // Stepped excavation benches inside the mine yard
+        const bench1 = insetConvexPoly(poly, 14);
+        if (bench1.length >= 3 && polygonStats(bench1).area >= 1200) {
+          pushGround(bench1, 'quarry-pit', 1, 10, dep.mineTitle, mineGood, mineForm);
+          const bench2 = insetConvexPoly(bench1, 13);
+          if (bench2.length >= 3 && polygonStats(bench2).area >= 450) {
+            pushGround(bench2, 'quarry-pit', 2, 11, dep.mineTitle, mineGood, mineForm);
           }
+        }
+        // Headframe, smelter/sorting house, and timber store around the rim
+        const rim = insetConvexPoly(poly, 9);
+        if (rim.length >= 3) {
+          const p0 = rim[0]!;
+          const p1 = rim[Math.floor(rim.length / 2)]!;
+          const p2 = rim[Math.floor(rim.length / 3)]!;
+          pushPeriBuilding(p0[0], p0[1], 14, 14, cellAng, 'mine-head', 'oct', 3, 2);
+          pushPeriBuilding(p1[0], p1[1], 19, 12, cellAng, 'smelter', 'l', 2, 1);
+          if (p2 !== p0 && p2 !== p1) {
+            pushPeriBuilding(p2[0], p2[1], 15, 10, cellAng, 'barn', 'rect', 2, 0);
+          }
+        }
+      } else if (extractiveKind === 'quarry') {
+        const qLabel =
+          biome === 'mediterranean-scrub' || style === 'greco-roman'
+            ? 'Marble Quarry'
+            : elev >= 850
+              ? 'Granite Quarry'
+              : 'Limestone Quarry';
+        pushGround(poly, 'industrial-yard', 0, 9, qLabel, 'stone', 'Quarry');
+        pushEnclosure(poly, 'dry-stone');
+        const bench1 = insetConvexPoly(poly, 12);
+        if (bench1.length >= 3 && polygonStats(bench1).area >= 1200) {
+          pushGround(bench1, 'quarry-pit', 0, 10, qLabel, 'stone', 'Quarry');
+          const bench2 = insetConvexPoly(bench1, 12);
+          if (bench2.length >= 3 && polygonStats(bench2).area >= 450) {
+            pushGround(bench2, 'quarry-pit', 2, 11, qLabel, 'stone', 'Quarry');
+          }
+        }
+        const spot = pickInteriorCorner(10);
+        if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 1);
+      } else {
+        const pans = bisectConvexPoly(poly, 2, 2.4, rng);
+        for (let pi = 0; pi < pans.length; pi++) {
+          pushGround(pans[pi]!, 'salt-pan', pi % 4, 9, 'Coastal Saltern', 'salt', 'Saltworks');
+        }
+        pushEnclosure(poly, 'dry-stone');
+        const spot = pickInteriorCorner(12);
+        if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'kiln', 'rect', 2, 1);
+      }
+      continue;
+    }
+
+    const isInner = seed.ringFrac < 0.34;
+    const nearRiver = distRiver < 105;
+    const nearRoad = distRoad < 95;
+    const orchardClustered = orchardOk && inOrchardSector(ang);
+
+    if (isInner) {
+      // Inner Von Thünen belt hugging the town edge:
+      // 1) Small subdivided market gardens & draft paddocks right beside town gates/roads
+      // 2) Water-meadows & dairy pastures along rivers
+      // 3) Coherent orchard/vineyard pockets on favorable bearings
+      if (!isPastoralOnly && nearRoad && roleRoll < 0.56) {
+        // Subdivide tightly (2 levels -> 3-4 small town-edge plots!)
+        const smallPlots = bisectConvexPoly(poly, 2, 2.2, rng);
+        for (let gi = 0; gi < smallPlots.length; gi++) {
+          const makeDraft =
+            gi === 0 && draftPaddocksPlaced < maxDraftPaddocks && rng.next() < 0.45;
+          if (makeDraft) {
+            draftPaddocksPlaced++;
+            const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, rng.next(), {
+              isInner: true,
+              isDraftPaddock: true,
+            });
+            pushGround(smallPlots[gi]!, 'pasture', (ci + gi) % 4, 10, prod.label, prod.good, prod.form);
+            pushEnclosure(smallPlots[gi]!);
+            const pStats = polygonStats(smallPlots[gi]!);
+            if (pStats.area >= 1200) {
+              pushPeriBuilding(pStats.cx, pStats.cy, 12, 8, cellAng, 'barn', 'rect', 1, 1);
+            }
+          } else {
+            const prod = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next(), {
+              isInner: true,
+            });
+            pushGround(smallPlots[gi]!, 'garden', (ci + gi) % 4, 10, prod.label, prod.good, prod.form);
+            pushEnclosure(smallPlots[gi]!);
+          }
+        }
+        if (windmillsPlaced < maxWindmills && rng.next() < 0.25) {
+          windmillsPlaced++;
+          pushPeriBuilding(stats.cx, stats.cy, 13, 13, cellAng, 'mill', 'oct', 3, 2);
+        }
+      } else if (nearRiver && !orchardClustered) {
+        const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll, {
+          isInner: true,
+          nearRiver: true,
+        });
+        pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good, prod.form);
+        pushEnclosure(poly);
+        if (rng.next() < 0.45) {
+          const spot = pickInteriorCorner(14);
+          if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 2);
+        }
+      } else if (orchardClustered || (orchardOk && roleRoll < 0.26)) {
+        const prod = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, produceRoll, {
+          isInner: true,
+        });
+        pushGround(poly, 'orchard', ci % 4, 9, prod.label, prod.good, prod.form);
+        pushEnclosure(poly);
+        populateOrchardCanopies(poly, cellAng, Boolean(prod.isTrellis));
+        if (rng.next() < 0.42) {
+          const spot = pickInteriorCorner(12);
+          if (spot) {
+            const bKind: CityBuildingKind =
+              prod.good === 'wine' || prod.good === 'cider' ? 'brewery' : 'barn';
+            pushPeriBuilding(spot[0], spot[1], 14, 9.5, cellAng, bKind, 'rect', 2, 1);
+          }
+        }
+      } else if (isPastoralOnly || roleRoll < 0.72) {
+        // Inner pasture — if small or subdivided, allow a draft paddock near the town fringe
+        if (draftPaddocksPlaced < maxDraftPaddocks && stats.area > 7500 && rng.next() < 0.30) {
+          const parts = bisectConvexPoly(poly, 1, 2.6, rng);
+          for (let pi = 0; pi < parts.length; pi++) {
+            const isDraft = pi === 0 && draftPaddocksPlaced < maxDraftPaddocks;
+            if (isDraft) draftPaddocksPlaced++;
+            const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, rng.next(), {
+              isInner: true,
+              isDraftPaddock: isDraft,
+              nearRiver,
+            });
+            pushGround(parts[pi]!, 'pasture', (ci + pi) % 4, 9, prod.label, prod.good, prod.form);
+            pushEnclosure(parts[pi]!);
+          }
+        } else {
+          const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll, {
+            isInner: true,
+            nearRiver,
+          });
+          pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good, prod.form);
+          pushEnclosure(poly);
         }
         if (rng.next() < 0.45) {
           const spot = pickInteriorCorner(14);
-          if (spot) {
-            pushPeriBuilding(spot[0], spot[1], 15, 10, cellAng, prod.good === 'wine' ? 'brewery' : 'barn', 'rect', 2, 1);
-          }
-        }
-      } else if (roleRoll < 0.74 || isPastoralOnly) {
-        const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll);
-        pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good);
-        pushEnclosure(poly);
-        if (rng.next() < 0.5) {
-          const spot = pickInteriorCorner(15);
-          if (spot) {
-            pushPeriBuilding(spot[0], spot[1], 17, 11, cellAng, 'barn', 'rect', 2, 2);
-          }
+          if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 2);
         }
       } else {
-        // Subdivided market gardens & herb beds (or an occasional peri-urban windmill plot)
-        const gardenPlots = bisectConvexPoly(poly, 1, 2.6, rng);
+        // Subdivided inner market gardens
+        const gardenPlots = bisectConvexPoly(poly, 2, 2.2, rng);
         for (let gi = 0; gi < gardenPlots.length; gi++) {
-          const prod = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next());
-          pushGround(gardenPlots[gi]!, 'garden', (ci + gi) % 4, 10, prod.label, prod.good);
+          const prod = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next(), {
+            isInner: true,
+          });
+          pushGround(gardenPlots[gi]!, 'garden', (ci + gi) % 4, 10, prod.label, prod.good, prod.form);
           pushEnclosure(gardenPlots[gi]!);
         }
-        if (windmillsPlaced < maxWindmills && rng.next() < 0.32) {
+        if (windmillsPlaced < maxWindmills && rng.next() < 0.30) {
           windmillsPlaced++;
           pushPeriBuilding(stats.cx, stats.cy, 13, 13, cellAng, 'mill', 'oct', 3, 2);
-        } else if (rng.next() < 0.45) {
-          const spot = pickInteriorCorner(13);
-          if (spot) {
-            pushPeriBuilding(spot[0], spot[1], 12, 8.5, cellAng, 'barn', 'rect', 1, 0);
-          }
         }
       }
       continue;
     }
 
-    // Outer agrarian quilt: historically grounded regional field morphologies filling every organic cell
-    if (isPastoralOnly || regime === 'pastoral-steppe' || roleRoll > 0.84) {
-      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll);
-      pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good);
+    // Outer agrarian quilt: river water-meadows, clustered hillside orchards/vineyards,
+    // broad regional arable fields, and extensive outer pastures (never draft paddocks or market gardens)
+    if (nearRiver && !isPastoralOnly && roleRoll < 0.52) {
+      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll, {
+        nearRiver: true,
+      });
+      pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good, prod.form);
       pushEnclosure(poly);
       if (rng.next() < 0.28) {
+        const spot = pickInteriorCorner(15);
+        if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 1);
+      }
+    } else if (isPastoralOnly || regime === 'pastoral-steppe' || (seed.ringFrac > 0.68 && roleRoll > 0.72) || roleRoll > 0.88) {
+      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll);
+      pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good, prod.form);
+      pushEnclosure(poly);
+      if (rng.next() < 0.26) {
         const spot = pickInteriorCorner(16);
         if (spot) pushPeriBuilding(spot[0], spot[1], 17, 11, cellAng, 'barn', 'rect', 2, 1);
       }
-    } else if (orchardOk && roleRoll < 0.14) {
-      // Scattered outer-belt hillside orchards / vineyards / hop yards
+    } else if (orchardClustered && seed.ringFrac < 0.68 && roleRoll < 0.55) {
       const prod = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, produceRoll);
-      pushGround(poly, 'orchard', ci % 4, 9, prod.label, prod.good);
+      pushGround(poly, 'orchard', ci % 4, 9, prod.label, prod.good, prod.form);
       pushEnclosure(poly);
-      const canopyInset = insetConvexPoly(poly, 12);
-      if (canopyInset.length >= 3) {
-        const cStats = polygonStats(canopyInset);
-        const step = Math.max(26, Math.min(38, Math.sqrt(cStats.area) / 3.8));
-        const cosA = Math.cos(cellAng);
-        const sinA = Math.sin(cellAng);
-        const span = Math.max(cStats.maxX - cStats.minX, cStats.maxY - cStats.minY) * 0.62;
-        let trees = 0;
-        for (let ly = -span; ly <= span && trees < 18; ly += step) {
-          for (let lx = -span; lx <= span && trees < 18; lx += step) {
-            const tx = cStats.cx + lx * cosA - ly * sinA;
-            const ty = cStats.cy + lx * sinA + ly * cosA;
-            if (pointInPoly(tx, ty, canopyInset)) {
-              pushGround(regularPoly(6, 5.2, cellAng, tx, ty), 'canopy-zone', 3, 12);
-              trees++;
-            }
-          }
-        }
-      }
+      populateOrchardCanopies(poly, cellAng, Boolean(prod.isTrellis));
     } else if (regime === 'rice-paddy') {
-      // Tight interlocking bunded wet-rice paddy basins sharing narrow earthen levees
       const basins = bisectConvexPoly(poly, 2, 2.2, rng);
       for (let bi = 0; bi < basins.length; bi++) {
         const prod = resolveParcelProduce('paddy', regime, style, biome, tempC, precip, rng.next());
-        pushGround(basins[bi]!, 'paddy', (ci + bi) % 4, 9, prod.label, prod.good);
+        pushGround(basins[bi]!, 'paddy', (ci + bi) % 4, 9, prod.label, prod.good, prod.form);
       }
       if (rng.next() < 0.25) {
         const spot = pickInteriorCorner(14);
         if (spot) pushPeriBuilding(spot[0], spot[1], 13, 9, cellAng, 'barn', 'rect', 1, 0);
       }
     } else if (regime === 'chinampa-beds') {
-      // Parallel raised chinampa islands separated by narrow irrigation canals
       const beds = sliceConvexPolyIntoStrips(poly, cellAng, 3, 5.2);
       for (let bi = 0; bi < beds.length; bi++) {
         const bKind: CityGroundKind = bi % 2 === 0 ? 'paddy' : 'field';
         const prod = resolveParcelProduce(bKind, regime, style, biome, tempC, precip, rng.next());
-        pushGround(beds[bi]!, bKind, (ci + bi) % 4, 9, prod.label, prod.good);
+        pushGround(beds[bi]!, bKind, (ci + bi) % 4, 9, prod.label, prod.good, prod.form);
       }
-      // Canal running through the cell center along the strip direction
       const cosA = Math.cos(cellAng);
       const sinA = Math.sin(cellAng);
       const halfSpan = Math.min(80, Math.sqrt(stats.area) * 0.42);
@@ -562,20 +798,18 @@ export function buildPeriUrbanBelt(
         minZoom: 10,
       });
     } else if (regime === 'hillside-terrace') {
-      // Contour-hugging stone terrace bands sliced across the organic hillside cell
       const bands = sliceConvexPolyIntoStrips(poly, ctx.contourAngleRad, 3, 2.6);
       for (let bi = 0; bi < bands.length; bi++) {
         const prod = resolveParcelProduce('terrace', regime, style, biome, tempC, precip, rng.next());
-        pushGround(bands[bi]!, 'terrace', (ci + bi) % 4, 9, prod.label, prod.good);
+        pushGround(bands[bi]!, 'terrace', (ci + bi) % 4, 9, prod.label, prod.good, prod.form);
         pushEnclosure(bands[bi]!);
       }
     } else if (regime === 'bocage-paddocks') {
-      // Irregular hedged bocage closes (1-level bisect for large cells, each ringed by hedgerow/wall)
       const closes = stats.area > 12_000 ? bisectConvexPoly(poly, 1, 3.0, rng) : [poly];
       for (let bi = 0; bi < closes.length; bi++) {
         const cKind: CityGroundKind = bi % 2 === 0 ? 'field' : 'pasture';
         const prod = resolveParcelProduce(cKind, regime, style, biome, tempC, precip, rng.next());
-        pushGround(closes[bi]!, cKind, (ci + bi) % 4, 9, prod.label, prod.good);
+        pushGround(closes[bi]!, cKind, (ci + bi) % 4, 9, prod.label, prod.good, prod.form);
         pushEnclosure(closes[bi]!);
       }
       if (rng.next() < 0.28) {
@@ -586,7 +820,7 @@ export function buildPeriUrbanBelt(
       const halves = bisectConvexPoly(poly, 1, 4.4, rng);
       for (let bi = 0; bi < halves.length; bi++) {
         const prod = resolveParcelProduce('field', regime, style, biome, tempC, precip, rng.next());
-        pushGround(halves[bi]!, 'field', (ci + bi * 2) % 4, 9, prod.label, prod.good);
+        pushGround(halves[bi]!, 'field', (ci + bi * 2) % 4, 9, prod.label, prod.good, prod.form);
       }
       const cosA = Math.cos(cellAng);
       const sinA = Math.sin(cellAng);
@@ -604,15 +838,19 @@ export function buildPeriUrbanBelt(
     } else if (regime === 'agroforestry-milpa') {
       const mKind: CityGroundKind = ci % 4 === 0 ? 'orchard' : 'field';
       const prod = resolveParcelProduce(mKind, regime, style, biome, tempC, precip, produceRoll);
-      pushGround(poly, mKind, ci % 4, 9, prod.label, prod.good);
-      const canopyInset = insetConvexPoly(poly, 12);
-      if (canopyInset.length >= 3) {
-        const cStats = polygonStats(canopyInset);
-        for (let t = 0; t < 4; t++) {
-          const tx = cStats.cx + rng.range(-0.35, 0.35) * (cStats.maxX - cStats.minX);
-          const ty = cStats.cy + rng.range(-0.35, 0.35) * (cStats.maxY - cStats.minY);
-          if (pointInPoly(tx, ty, canopyInset)) {
-            pushGround(regularPoly(7, 8.0, cellAng + t, tx, ty), 'canopy-zone', 3, 11);
+      pushGround(poly, mKind, ci % 4, 9, prod.label, prod.good, prod.form);
+      if (mKind === 'orchard') {
+        populateOrchardCanopies(poly, cellAng, Boolean(prod.isTrellis));
+      } else {
+        const canopyInset = insetConvexPoly(poly, 10);
+        if (canopyInset.length >= 3) {
+          const cStats = polygonStats(canopyInset);
+          for (let t = 0; t < 6; t++) {
+            const tx = cStats.cx + rng.range(-0.36, 0.36) * (cStats.maxX - cStats.minX);
+            const ty = cStats.cy + rng.range(-0.36, 0.36) * (cStats.maxY - cStats.minY);
+            if (pointInPoly(tx, ty, canopyInset)) {
+              pushGround(regularPoly(7, 6.8, cellAng + t, tx, ty), 'canopy-zone', 3, 11);
+            }
           }
         }
       }
@@ -620,20 +858,25 @@ export function buildPeriUrbanBelt(
       const blocks = bisectConvexPoly(poly, 1, 3.0, rng);
       for (let bi = 0; bi < blocks.length; bi++) {
         const prod = resolveParcelProduce('field', regime, style, biome, tempC, precip, rng.next());
-        pushGround(blocks[bi]!, 'field', (ci + bi) % 4, 9, prod.label, prod.good);
+        pushGround(blocks[bi]!, 'field', (ci + bi) % 4, 9, prod.label, prod.good, prod.form);
         pushEnclosure(blocks[bi]!);
       }
     } else {
-      // Open-field ox-plough furlongs: slice each organic Voronoi polygon into 3-5 abutting strips!
+      // Open-field furlongs: slice each organic furlong into 3-5 abutting single-crop strips
       const stripCount = stats.area > 16_000 ? 5 : stats.area > 9_000 ? 4 : 3;
       const strips = sliceConvexPolyIntoStrips(poly, cellAng, stripCount, 2.0);
-      const furlongProd = resolveParcelProduce('field', regime, style, biome, tempC, precip, produceRoll);
+      // Primary crop for the furlong, with realistic neighboring rotation strips & occasional fallow
+      const primaryProd = resolveParcelProduce('field', regime, style, biome, tempC, precip, produceRoll * 0.88);
+      const secondaryProd = resolveParcelProduce('field', regime, style, biome, tempC, precip, ((produceRoll + 0.37) % 0.88));
+      const fallowProd = resolveParcelProduce('field', regime, style, biome, tempC, precip, 0.96);
       for (let si = 0; si < strips.length; si++) {
         const stripProd =
-          si === strips.length - 1 && rng.next() < 0.35
-            ? resolveParcelProduce('field', regime, style, biome, tempC, precip, 0.95)
-            : furlongProd;
-        pushGround(strips[si]!, 'field', (ci + si) % 4, 9, stripProd.label, stripProd.good);
+          si === strips.length - 1 && rng.next() < 0.28
+            ? fallowProd
+            : si % 2 === 1 && rng.next() < 0.35
+              ? secondaryProd
+              : primaryProd;
+        pushGround(strips[si]!, 'field', (ci + si) % 4, 9, stripProd.label, stripProd.good, stripProd.form);
       }
       if (rng.next() < 0.24) {
         const spot = pickInteriorCorner(16);

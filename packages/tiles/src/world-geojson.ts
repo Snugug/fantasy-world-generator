@@ -1332,6 +1332,47 @@ export function buildWorldGeoJsonSources(
     }
   }
 
+  // Emit countryside mine, quarry, smelter, saltworks, and estate spur roads into the land routes layer
+  for (const site of state.ruralSites ?? []) {
+    if (!site.accessRoute || site.accessRoute.length < 4) continue;
+    const pts = flatCoordsToLine(site.accessRoute);
+    if (pts.length < 2) continue;
+    const surfaceCat = site.accessRouteSurface === 'unpaved-road' ? 2 : 1;
+    const scalarA = site.category === 'mining' || site.category === 'industry' ? 0.32 : 0.18;
+    let run: Array<Point2D> = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      const ka = quantPt(a);
+      const kb = quantPt(b);
+      if (ka === kb) continue;
+      const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      if (seenLandSegments.has(segKey)) {
+        if (run.length >= 2) {
+          routeFeatures.push({
+            type: 'Feature',
+            id: 900_000 + site.id,
+            properties: { category: surfaceCat, scalarA, scalarB: 0 },
+            geometry: { type: 'LineString', coordinates: run },
+          });
+        }
+        run = [];
+      } else {
+        seenLandSegments.add(segKey);
+        if (run.length === 0) run.push(a, b);
+        else run.push(b);
+      }
+    }
+    if (run.length >= 2) {
+      routeFeatures.push({
+        type: 'Feature',
+        id: 900_000 + site.id,
+        properties: { category: surfaceCat, scalarA, scalarB: 0 },
+        geometry: { type: 'LineString', coordinates: run },
+      });
+    }
+  }
+
   const seenRailSegments = new Set<string>();
   const railFeatures: GeoJSON.Feature[] = [];
   for (const r of state.routes) {

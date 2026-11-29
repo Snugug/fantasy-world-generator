@@ -89,7 +89,11 @@
     return RURAL_LAND_USE_BY_KIND.get(kind) ?? null;
   }
 
-  function periUrbanIcon(kind: string): string {
+  function periUrbanIcon(kind: string, form?: string | null): string {
+    const f = form?.toLowerCase() ?? '';
+    if (kind === 'quarry-pit' || kind === 'salt-pan' || f.includes('mine') || f.includes('quarry') || f.includes('salt')) {
+      return RURAL_CATEGORY_ICON.mining.icon;
+    }
     if (kind === 'orchard') return RURAL_CATEGORY_ICON.orchard.icon;
     if (kind === 'pasture') return RURAL_CATEGORY_ICON.livestock.icon;
     if (kind === 'industrial-yard') return RURAL_CATEGORY_ICON.industry.icon;
@@ -163,9 +167,9 @@
     if (hit.periUrbanKind) {
       return {
         kind: 'street',
-        icon: periUrbanIcon(hit.periUrbanKind),
+        icon: periUrbanIcon(hit.periUrbanKind, hit.periUrbanForm),
         title: hit.periUrbanLabel ?? formatSlugLabel(hit.periUrbanKind),
-        kicker: `Peri-urban ${formatSlugLabel(hit.periUrbanKind).toLowerCase()}`,
+        kicker: hit.periUrbanForm ?? formatSlugLabel(hit.periUrbanKind),
         ward: null,
         landUse: null,
       };
