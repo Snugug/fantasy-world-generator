@@ -28,7 +28,7 @@ function makeSmallWorld(worldSeed = 2026): WorldState {
     settlementCount: 28,
     transportTech: {
       rail: false,
-      railMaturity: 'mature',
+      railMaturity: 0.75,
       railTunnels: true,
       airship: false,
       teleportation: false,
@@ -77,14 +77,14 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
       settlementCount: 22,
       transportTech: {
         rail: true,
-        railMaturity: 'mature' as const,
+        railMaturity: 0.75,
         railTunnels: true,
         airship: true,
         teleportation: false,
       },
     };
     const oneGo = generateWorld(opts);
-    const staged = generateWorld({ ...opts, stopBeforeTransport: true });
+    const staged = generateWorld(opts, { stopBeforeTransport: true });
     completeTransportNetworks(staged);
 
     expect(Array.from(staged.cells.ruralLandUse!)).toEqual(Array.from(oneGo.cells.ruralLandUse!));
@@ -95,7 +95,7 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
       ...opts,
       transportTech: {
         rail: false,
-        railMaturity: 'mature',
+        railMaturity: 0.75,
         railTunnels: true,
         airship: false,
         teleportation: false,
@@ -167,10 +167,10 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
         cellId: landCell,
         lon: baseLon,
         lat: baseLat,
-        polityId: world.settlements[0]?.polityId ?? null,
+        polityId: world.settlements[0]?.polityId ?? -1,
         cultureId: world.settlements[0]?.cultureId ?? 0,
         style: 'medieval-european',
-        nearestSettlementId: world.settlements[0]?.id ?? null,
+        nearestSettlementId: world.settlements[0]?.id ?? -1,
         kind,
         category:
           kind === 'farmstead'
@@ -183,6 +183,14 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
                   ? 'mining'
                   : 'industry',
         regime: 'open-field-strips',
+        siteContext: {
+          onRiver: false,
+          onCoast: false,
+          nearRoad: true,
+          slopeGrade: 0.02,
+          elevationMeters: 120,
+        },
+        pinned: false,
         name: `Test ${kind}`,
         specialty: 'Regional specialty',
         technique: 'Regional technique',

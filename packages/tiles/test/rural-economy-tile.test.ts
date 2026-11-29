@@ -20,7 +20,7 @@ describe('Rural economy tiles and spatial hit-testing', () => {
     settlementCount: 30,
     transportTech: {
       rail: false,
-      railMaturity: 'mature',
+      railMaturity: 0.75,
       railTunnels: true,
       airship: false,
       teleportation: false,

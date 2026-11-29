@@ -207,6 +207,144 @@ export function clipPolyAgainstCorridorSegment(
 }
 
 /**
+ * Splits a convex polygon on BOTH sides of a corridor segment (road, river, rail, street, or wall)
+ * with a clearance margin `clearHalfW`, preserving both abutting halves instead of dropping the
+ * non-seed side into an empty void!
+ */
+export function splitPolyAgainstCorridorSegment(
+  poly: readonly Pt[],
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  clearHalfW: number,
+  minArea = 550,
+): Pt[][] {
+  if (poly.length < 3) return [];
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-4) return [[...poly]];
+  const len = Math.sqrt(lenSq);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    if (p[0] < minX) minX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  if (
+    maxX < Math.min(ax, bx) - clearHalfW ||
+    minX > Math.max(ax, bx) + clearHalfW ||
+    maxY < Math.min(ay, by) - clearHalfW ||
+    minY > Math.max(ay, by) + clearHalfW
+  ) {
+    return [[...poly]];
+  }
+
+  const nx0 = -dy / len;
+  const ny0 = dx / len;
+  let tMin = Infinity;
+  let tMax = -Infinity;
+  let minSigned = Infinity;
+  let maxSigned = -Infinity;
+  let nearSeg = false;
+  const clearSq = clearHalfW * clearHalfW;
+  for (const p of poly) {
+    const t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / lenSq;
+    if (t < tMin) tMin = t;
+    if (t > tMax) tMax = t;
+    const sd = (p[0] - ax) * nx0 + (p[1] - ay) * ny0;
+    if (sd < minSigned) minSigned = sd;
+    if (sd > maxSigned) maxSigned = sd;
+    if (distPointToSegmentSq(p[0], p[1], ax, ay, bx, by) < clearSq) {
+      nearSeg = true;
+    }
+  }
+  if (tMax < -0.02 || tMin > 1.02) return [[...poly]];
+  const straddles = minSigned < clearHalfW && maxSigned > -clearHalfW;
+  if (!nearSeg && !straddles) return [[...poly]];
+
+  const out: Pt[][] = [];
+  if (maxSigned > clearHalfW) {
+    const pos = clipPolygonHalfPlane(poly, ax + nx0 * clearHalfW, ay + ny0 * clearHalfW, nx0, ny0);
+    if (pos.length >= 3 && polygonStats(pos).area >= minArea) out.push(pos);
+  }
+  if (minSigned < -clearHalfW) {
+    const neg = clipPolygonHalfPlane(poly, ax - nx0 * clearHalfW, ay - ny0 * clearHalfW, -nx0, -ny0);
+    if (neg.length >= 3 && polygonStats(neg).area >= minArea) out.push(neg);
+  }
+  return out;
+}
+
+/**
+ * Clips a convex polygon strictly onto the OUTSIDE of a wall segment (away from `centerX, centerY`)
+ * so an exterior field or pasture NEVER gets sliced through by a city wall curtain.
+ */
+export function clipPolyOutsideWallSegment(
+  poly: readonly Pt[],
+  centerX: number,
+  centerY: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  clearHalfW: number,
+): Pt[] {
+  if (poly.length < 3) return [];
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-4) return [...poly];
+  const len = Math.sqrt(lenSq);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    if (p[0] < minX) minX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  if (
+    maxX < Math.min(ax, bx) - clearHalfW ||
+    minX > Math.max(ax, bx) + clearHalfW ||
+    maxY < Math.min(ay, by) - clearHalfW ||
+    minY > Math.max(ay, by) + clearHalfW
+  ) {
+    return [...poly];
+  }
+
+  const nx0 = -dy / len;
+  const ny0 = dx / len;
+  const centerSide = (centerX - ax) * nx0 + (centerY - ay) * ny0;
+  // Outward normal points AWAY from the city center
+  const outSign = centerSide >= 0 ? -1 : 1;
+  const nx = nx0 * outSign;
+  const ny = ny0 * outSign;
+
+  let tMin = Infinity;
+  let tMax = -Infinity;
+  let minOut = Infinity;
+  for (const p of poly) {
+    const t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / lenSq;
+    if (t < tMin) tMin = t;
+    if (t > tMax) tMax = t;
+    const sd = (p[0] - ax) * nx + (p[1] - ay) * ny;
+    if (sd < minOut) minOut = sd;
+  }
+  if (tMax < -0.05 || tMin > 1.05) return [...poly];
+  if (minOut >= clearHalfW) return [...poly];
+  return clipPolygonHalfPlane(poly, ax + nx * clearHalfW, ay + ny * clearHalfW, nx, ny);
+}
+
+/**
  * Slices an organic convex polygon into `count` parallel abutting strips/terraces oriented along
  * `angleRad`, separated by a narrow `gapM` balk/ditch/wall gap.
  */

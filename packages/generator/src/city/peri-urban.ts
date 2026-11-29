@@ -18,13 +18,14 @@ import { resolveAgrarianRegime, resolveMineDeposit } from '../rural-economy.js';
 import {
   bisectConvexPoly,
   buildOrganicVoronoiCells,
-  clipPolyAgainstCorridorSegment,
+  clipPolyOutsideWallSegment,
   clipPolygonHalfPlane,
   insetConvexPoly,
   pointInPoly,
   polygonStats,
   resolveParcelProduce,
   sliceConvexPolyIntoStrips,
+  splitPolyAgainstCorridorSegment,
   type VoronoiParcelSeed,
 } from './cadastral-fields.js';
 import {
@@ -94,32 +95,71 @@ export function buildPeriUrbanBelt(
   const approxSlope = hasBluffs ? 0.055 : elev > 900 ? 0.038 : 0.012;
   const regime = resolveAgrarianRegime(style, biome, precip, flux, approxSlope);
 
-  // 1. Measure both the built-up urban perimeter AND outer wall circuit across 36 angular sectors
-  // so walled cities with wide outer curtains can host intramural gardens/orchards/fields inside
-  // their walls while the main agrarian quilt wraps organically outside the outer wall.
-  const SECTORS = 36;
+  // 1. Measure both the built-up urban perimeter AND continuous outer wall circuit across 72 angular sectors
+  // (densifying every wall segment so long straight curtains never slip between sector bins!)
+  const SECTORS = 72;
   const builtSectorR = new Float64Array(SECTORS);
   builtSectorR.fill(baseRadiusM * 0.52);
   const wallSectorR = new Float64Array(SECTORS);
   wallSectorR.fill(0);
-  const scanRingInto = (buf: Int16Array, target: Float64Array): void => {
-    for (let i = 0; i + 1 < buf.length; i += 2) {
-      const dx = dequantizeCityMeters(buf[i]!) - center[0];
-      const dy = dequantizeCityMeters(buf[i + 1]!) - center[1];
-      const r = Math.hypot(dx, dy);
-      if (r >= baseRadiusM * 2.15) continue;
-      let a = Math.atan2(dy, dx);
-      if (a < 0) a += Math.PI * 2;
-      const idx = Math.floor((a / (Math.PI * 2)) * SECTORS) % SECTORS;
-      if (r > target[idx]!) target[idx] = r;
+  const recordRadialPoint = (x: number, y: number, target: Float64Array, maxR: number): void => {
+    const dx = x - center[0];
+    const dy = y - center[1];
+    const r = Math.hypot(dx, dy);
+    if (r >= maxR) return;
+    let a = Math.atan2(dy, dx);
+    if (a < 0) a += Math.PI * 2;
+    const idx = Math.floor((a / (Math.PI * 2)) * SECTORS) % SECTORS;
+    if (r > target[idx]!) target[idx] = r;
+  };
+  const scanRingInto = (buf: Int16Array, target: Float64Array, maxR: number, densify = false): void => {
+    const nPts = buf.length >>> 1;
+    for (let i = 0; i < nPts; i++) {
+      const ax = dequantizeCityMeters(buf[i * 2]!);
+      const ay = dequantizeCityMeters(buf[i * 2 + 1]!);
+      recordRadialPoint(ax, ay, target, maxR);
+      if (densify && i + 1 < nPts) {
+        const bx = dequantizeCityMeters(buf[(i + 1) * 2]!);
+        const by = dequantizeCityMeters(buf[(i + 1) * 2 + 1]!);
+        const segLen = Math.hypot(bx - ax, by - ay);
+        const steps = Math.max(1, Math.ceil(segLen / 10));
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          recordRadialPoint(ax + (bx - ax) * t, ay + (by - ay) * t, target, maxR);
+        }
+      }
     }
   };
-  for (const b of buildings) scanRingInto(b.ring, builtSectorR);
+  const maxBuiltR = baseRadiusM * 2.4;
+  const maxWallR = Math.min(4800, baseRadiusM * 4.5);
+  for (const b of buildings) scanRingInto(b.ring, builtSectorR, maxBuiltR, false);
   for (const lm of landmarks) {
     if (lm.kind === 'harbor' || lm.kind === 'rail-station' || lm.kind === 'skyport') continue;
-    for (const p of lm.parts) scanRingInto(p.ring, builtSectorR);
+    for (const p of lm.parts) scanRingInto(p.ring, builtSectorR, maxBuiltR, false);
   }
-  for (const w of wallsWater.walls) scanRingInto(w.coords, wallSectorR);
+  const wallSegs: Array<[number, number, number, number, number]> = [];
+  for (const w of wallsWater.walls) {
+    scanRingInto(w.coords, wallSectorR, maxWallR, true);
+    const nPts = w.coords.length >>> 1;
+    const clear = Math.max(6.5, (w.thicknessMeters ?? 2.5) + 4.0);
+    for (let i = 0; i < nPts - 1; i++) {
+      const ax = dequantizeCityMeters(w.coords[i * 2]!);
+      const ay = dequantizeCityMeters(w.coords[i * 2 + 1]!);
+      const bx = dequantizeCityMeters(w.coords[(i + 1) * 2]!);
+      const by = dequantizeCityMeters(w.coords[(i + 1) * 2 + 1]!);
+      wallSegs.push([ax, ay, bx, by, clear]);
+    }
+  }
+  // Fill any single-bin gate gap in wallSectorR from immediate neighbors so gates don't pull fields inward
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < SECTORS; i++) {
+      const prev = wallSectorR[(i - 1 + SECTORS) % SECTORS]!;
+      const next = wallSectorR[(i + 1) % SECTORS]!;
+      if (prev > 0 && next > 0 && wallSectorR[i]! < Math.min(prev, next) * 0.85) {
+        wallSectorR[i] = (prev + next) * 0.5;
+      }
+    }
+  }
 
   const sectorR = new Float64Array(SECTORS);
   for (let i = 0; i < SECTORS; i++) {
@@ -133,7 +173,7 @@ export function buildPeriUrbanBelt(
   for (let i = 0; i < SECTORS; i++) {
     const prev = (i - 1 + SECTORS) % SECTORS;
     const next = (i + 1) % SECTORS;
-    const r = Math.min(2550, Math.max(sectorR[i]!, (sectorR[prev]! + sectorR[i]! * 2 + sectorR[next]!) * 0.25) + 14);
+    const r = Math.min(3600, Math.max(sectorR[i]!, (sectorR[prev]! + sectorR[i]! * 2 + sectorR[next]!) * 0.25) + 14);
     smoothInnerR[i] = r;
     smoothWallR[i] = wallSectorR[i]!;
     meanUrbanR += r;
@@ -178,6 +218,7 @@ export function buildPeriUrbanBelt(
   const corridorSegs: Array<[number, number, number, number, number]> = [];
   const roadSegs: Array<[number, number, number, number]> = [];
   const riverSegs: Array<[number, number, number, number]> = [];
+  const railLines: Array<Array<[number, number, number, number]>> = [];
   for (const road of ctx.incomingRoads) {
     const clear = Math.max(8, road.widthM * 0.9 + 4);
     for (let i = 0; i < road.pts.length - 1; i++) {
@@ -188,11 +229,14 @@ export function buildPeriUrbanBelt(
     }
   }
   for (const rail of ctx.deflectedRailCorridors) {
+    const lineSegs: Array<[number, number, number, number]> = [];
     for (let i = 0; i < rail.length - 1; i++) {
       const a = rail[i]!;
       const b = rail[i + 1]!;
       corridorSegs.push([a[0], a[1], b[0], b[1], 16]);
+      lineSegs.push([a[0], a[1], b[0], b[1]]);
     }
+    if (lineSegs.length > 0) railLines.push(lineSegs);
   }
   for (const river of ctx.localRiverRuns) {
     const clear = Math.max(12, river.halfWidthM + 7);
@@ -389,19 +433,13 @@ export function buildPeriUrbanBelt(
       biome === 'tropical-rainforest' ||
       (biome === 'desert' && flux >= 4));
 
-  // Coherent angular sectors so orchards & vineyards form contiguous plots (no windbreaks splitting them)
+  // Coherent angular anchor sectors for connected-component orchard/vineyard plots (never jumping across roads/rivers!)
   const orchardSectorA = rng.range(-Math.PI, Math.PI);
   const orchardSectorB = ((orchardSectorA + Math.PI * 0.92 + rng.range(-0.35, 0.35) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
   const angDiff = (a: number, b: number): number => {
     let d = Math.abs(a - b) % (Math.PI * 2);
     if (d > Math.PI) d = Math.PI * 2 - d;
     return d;
-  };
-  const orchardClusterOf = (a: number, ringFrac: number): 'A' | 'B' | null => {
-    if (!orchardOk || ringFrac >= 0.66) return null;
-    if (angDiff(a, orchardSectorA) < 0.50) return 'A';
-    if (angDiff(a, orchardSectorB) < 0.40) return 'B';
-    return null;
   };
 
   // Single consistent solar/contour trellis axis across the whole settlement so adjacent vineyards
@@ -547,8 +585,115 @@ export function buildPeriUrbanBelt(
     }
   };
 
-  // 4. Pre-clip all valid Voronoi parcel cells so we can merge contiguous orchards/vineyards,
-  // site peri-urban industrial quarters & uphill mines, and zone fields realistically.
+  // Geometry helpers for splitting corridors without voids, tight rail-wedge checks, and contiguous orchards
+  const polyPerimeter = (poly: ReadonlyArray<Pt>): number => {
+    let p = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      p += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    return p;
+  };
+  const segsIntersect = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    cx: number,
+    cy: number,
+    dx: number,
+    dy: number,
+  ): boolean => {
+    const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number): number =>
+      (p3y - p1y) * (p2x - p1x) - (p2y - p1y) * (p3x - p1x);
+    const d1 = ccw(ax, ay, bx, by, cx, cy);
+    const d2 = ccw(ax, ay, bx, by, dx, dy);
+    const d3 = ccw(cx, cy, dx, dy, ax, ay);
+    const d4 = ccw(cx, cy, dx, dy, bx, by);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  };
+  const segmentCrossesCorridor = (ax: number, ay: number, bx: number, by: number): boolean => {
+    for (let i = 0; i < corridorSegs.length; i++) {
+      const s = corridorSegs[i]!;
+      if (segsIntersect(ax, ay, bx, by, s[0], s[1], s[2], s[3])) return true;
+    }
+    return false;
+  };
+  const nearestOnSeg = (px: number, py: number, ax: number, ay: number, bx: number, by: number): [number, number, number] => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    const nx = ax + dx * t;
+    const ny = ay + dy * t;
+    const ex = px - nx;
+    const ey = py - ny;
+    return [nx, ny, ex * ex + ey * ey];
+  };
+  const railProximityInfo = (cx: number, cy: number): { minDist: number; squeezedBetweenTwoRails: boolean } => {
+    if (railLines.length === 0) return { minDist: Infinity, squeezedBetweenTwoRails: false };
+    const perLine: Array<{ nx: number; ny: number; d: number }> = [];
+    let minDist = Infinity;
+    for (let li = 0; li < railLines.length; li++) {
+      const segs = railLines[li]!;
+      let bestSq = Infinity;
+      let bnx = 0;
+      let bny = 0;
+      for (let si = 0; si < segs.length; si++) {
+        const s = segs[si]!;
+        const [nx, ny, d2] = nearestOnSeg(cx, cy, s[0], s[1], s[2], s[3]);
+        if (d2 < bestSq) {
+          bestSq = d2;
+          bnx = nx;
+          bny = ny;
+        }
+      }
+      const d = Math.sqrt(bestSq);
+      if (d < minDist) minDist = d;
+      if (d < 340) perLine.push({ nx: bnx, ny: bny, d });
+    }
+    let squeezed = false;
+    for (let i = 0; i < perLine.length && !squeezed; i++) {
+      const a = perLine[i]!;
+      const vax = a.nx - cx;
+      const vay = a.ny - cy;
+      for (let j = i + 1; j < perLine.length; j++) {
+        const b = perLine[j]!;
+        if (a.d + b.d >= 340) continue;
+        const vbx = b.nx - cx;
+        const vby = b.ny - cy;
+        const denom = Math.max(1e-4, a.d * b.d);
+        const dot = (vax * vbx + vay * vby) / denom;
+        // Opposite/bracketing directions => parcel lies squeezed inside the tight V-wedge between 2 rail lines!
+        if (dot < 0.30) {
+          squeezed = true;
+          break;
+        }
+      }
+    }
+    return { minDist, squeezedBetweenTwoRails: squeezed };
+  };
+  const rawPolysAbut = (a: ReadonlyArray<Pt>, b: ReadonlyArray<Pt>, acx: number, acy: number, bcx: number, bcy: number): boolean => {
+    if (segmentCrossesCorridor(acx, acy, bcx, bcy)) return false;
+    for (let i = 0; i < a.length; i++) {
+      const p0 = a[i]!;
+      const p1 = a[(i + 1) % a.length]!;
+      const mx = (p0[0] + p1[0]) * 0.5;
+      const my = (p0[1] + p1[1]) * 0.5;
+      for (let k = 0; k < b.length; k++) {
+        const q0 = b[k]!;
+        const q1 = b[(k + 1) % b.length]!;
+        if (distPointToSegmentSq(mx, my, q0[0], q0[1], q1[0], q1[1]) < 64) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // 4. Pre-clip & split all valid exterior Voronoi parcel cells across roads, rivers, rails, and walls
+  // (splitting instead of discarding the non-seed side eliminates empty triangular voids beside roads/pastures!)
   interface ClippedParcel {
     ci: number;
     seed: VoronoiParcelSeed;
@@ -558,68 +703,88 @@ export function buildPeriUrbanBelt(
     ang: number;
     distRiver: number;
     distRoad: number;
+    squeezedBetweenRails: boolean;
     orchardCluster: 'A' | 'B' | null;
   }
   const clippedCells: ClippedParcel[] = [];
   for (let ci = 0; ci < voronoiCells.length; ci++) {
     const { seed, poly: rawPoly } = voronoiCells[ci]!;
-    const ang = Math.atan2(seed.y - center[1], seed.x - center[0]);
-    const cosR = Math.cos(ang);
-    const sinR = Math.sin(ang);
+    const seedAng = Math.atan2(seed.y - center[1], seed.x - center[0]);
+    const cosR = Math.cos(seedAng);
+    const sinR = Math.sin(seedAng);
 
-    const inR = innerRAt(ang);
-    let clipped = clipPolygonHalfPlane(
+    const inR = innerRAt(seedAng);
+    let initial = clipPolygonHalfPlane(
       rawPoly,
       center[0] + cosR * inR,
       center[1] + sinR * inR,
       cosR,
       sinR,
     );
-    if (clipped.length < 3) continue;
+    if (initial.length < 3) continue;
 
-    for (let si = 0; si < corridorSegs.length; si++) {
+    // Strictly clip OUTSIDE every wall curtain segment so NO exterior parcel EVER has a wall running through it!
+    for (let wi = 0; wi < wallSegs.length; wi++) {
+      const ws = wallSegs[wi]!;
+      initial = clipPolyOutsideWallSegment(initial, center[0], center[1], ws[0], ws[1], ws[2], ws[3], ws[4]);
+      if (initial.length < 3) break;
+    }
+    if (initial.length < 3) continue;
+
+    // Split across roads, rivers, and rails preserving BOTH abutting halves!
+    let pieces: Pt[][] = [initial];
+    for (let si = 0; si < corridorSegs.length && pieces.length > 0; si++) {
       const seg = corridorSegs[si]!;
-      clipped = clipPolyAgainstCorridorSegment(
-        clipped,
-        seed.x,
-        seed.y,
-        seg[0],
-        seg[1],
-        seg[2],
-        seg[3],
-        seg[4],
-      );
-      if (clipped.length < 3) break;
+      const nextPieces: Pt[][] = [];
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const sub = splitPolyAgainstCorridorSegment(pieces[pi]!, seg[0], seg[1], seg[2], seg[3], seg[4], 1200);
+        for (let k = 0; k < sub.length; k++) nextPieces.push(sub[k]!);
+      }
+      pieces = nextPieces;
     }
-    if (clipped.length < 3) continue;
 
-    const cluster = orchardClusterOf(ang, seed.ringFrac);
-    // Adjacent cells in a contiguous orchard/vineyard abut seamlessly (0.35 m seam) instead of
-    // leaving wide lanes & dividing windbreaks through the middle of the grove!
-    const poly = insetConvexPoly(clipped, cluster ? 0.35 : 2.8);
-    if (poly.length < 3) continue;
+    for (let pi = 0; pi < pieces.length; pi++) {
+      const rawClipped = pieces[pi]!;
+      const poly = insetConvexPoly(rawClipped, 2.5);
+      if (poly.length < 3) continue;
 
-    const stats = polygonStats(poly);
-    if (stats.area < 1400) continue;
-    if (!ctx.isDry(stats.cx, stats.cy, 8)) continue;
-    if (onStationFootprint(ctx.station, stats.cx, stats.cy, 12)) continue;
-    let wetVerts = 0;
-    for (const v of poly) {
-      if (!ctx.isDry(v[0], v[1], 3)) wetVerts++;
+      const stats = polygonStats(poly);
+      if (stats.area < 1400) continue;
+      if (stats.area / Math.max(1, polyPerimeter(poly)) < 7.5) continue;
+      if (!ctx.isDry(stats.cx, stats.cy, 8)) continue;
+      if (onStationFootprint(ctx.station, stats.cx, stats.cy, 12)) continue;
+
+      // Belt-and-suspenders check: centroid and vertices must stay outside any outer wall curtain!
+      const pAng = Math.atan2(stats.cy - center[1], stats.cx - center[0]);
+      const pRad = Math.hypot(stats.cx - center[0], stats.cy - center[1]);
+      const pWallR = wallRAt(pAng);
+      if (pWallR > 0 && pRad < pWallR + 4) continue;
+
+      let wetVerts = 0;
+      for (const v of poly) {
+        if (!ctx.isDry(v[0], v[1], 3)) wetVerts++;
+      }
+      if (wetVerts > Math.floor(poly.length * 0.25)) continue;
+
+      // Realistic railway geography: reject cramped trackside slivers and flag tight wedges between 2 rail lines!
+      const railInfo = railProximityInfo(stats.cx, stats.cy);
+      if (railInfo.minDist < 42 && (stats.area < 2600 || stats.area / Math.max(1, polyPerimeter(poly)) < 10.5)) {
+        continue;
+      }
+
+      clippedCells.push({
+        ci: ci * 8 + pi,
+        seed,
+        rawClipped,
+        poly,
+        stats,
+        ang: pAng,
+        distRiver: minDistToSegs(stats.cx, stats.cy, riverSegs),
+        distRoad: minDistToSegs(stats.cx, stats.cy, roadSegs),
+        squeezedBetweenRails: railInfo.squeezedBetweenTwoRails,
+        orchardCluster: null,
+      });
     }
-    if (wetVerts > Math.floor(poly.length * 0.25)) continue;
-
-    clippedCells.push({
-      ci,
-      seed,
-      rawClipped: clipped,
-      poly,
-      stats,
-      ang,
-      distRiver: minDistToSegs(stats.cx, stats.cy, riverSegs),
-      distRoad: minDistToSegs(stats.cx, stats.cy, roadSegs),
-      orchardCluster: cluster,
-    });
   }
 
   // 5A. Reserve a realistic outer-uphill peri-urban Mine, Stone Quarry, or Saltworks for extractive settlements
@@ -658,7 +823,7 @@ export function buildPeriUrbanBelt(
     const uphillAng = ctx.contourAngleRad + Math.PI * 0.5;
     for (let i = 0; i < clippedCells.length; i++) {
       const cell = clippedCells[i]!;
-      if (cell.stats.area < 4200) continue;
+      if (cell.squeezedBetweenRails || cell.stats.area < 4200) continue;
       // Strongly prefer outer rocky/uphill perimeter AWAY from the main inter-city highway!
       const outerBonus = cell.seed.ringFrac >= 0.58 ? 2.4 : cell.seed.ringFrac >= 0.38 ? 0.9 : -1.2;
       const offHighwayBonus =
@@ -672,9 +837,6 @@ export function buildPeriUrbanBelt(
         extractiveCellIdx = i;
       }
     }
-    if (extractiveCellIdx >= 0) {
-      clippedCells[extractiveCellIdx]!.orchardCluster = null;
-    }
   }
   const mineCenter: Pt | null =
     extractiveCellIdx >= 0 && extractiveKind === 'mine'
@@ -683,7 +845,7 @@ export function buildPeriUrbanBelt(
 
   // 5B. Reserve a dedicated Peri-Urban Industrial Quarter right outside city walls
   // (tanneries & dyeworks downstream on the river; kilns, foundries/smelters & craft yards on the downwind fringe!)
-  const industrialCellRoles = new Map<number, 'tannery' | 'kiln-foundry'>();
+  const industrialCellRoles = new Map<number, 'tannery' | 'kiln-foundry' | 'rail-yard'>();
   const wantsIndustrialQuarter =
     scaleBand !== 'village' ||
     settlement.population >= 1800 ||
@@ -691,15 +853,27 @@ export function buildPeriUrbanBelt(
     (prod.leatherwork ?? 0) > 2 ||
     (prod.pottery ?? 0) > 3;
 
+  // Tight wedges squeezed between two converging rail lines near town become Railside Timber & Coal Yards
+  // (up to 1 yard; any remaining cramped rail-throat wedges stay unplowed railway embankment!)
+  let railYardPlaced = false;
+  for (let i = 0; i < clippedCells.length; i++) {
+    const cell = clippedCells[i]!;
+    if (!cell.squeezedBetweenRails || i === extractiveCellIdx) continue;
+    if (!railYardPlaced && cell.seed.ringFrac < 0.48 && cell.stats.area >= 2600) {
+      industrialCellRoles.set(i, 'rail-yard');
+      railYardPlaced = true;
+    }
+  }
+
   if (wantsIndustrialQuarter && clippedCells.length > 2) {
     // 1) Downstream riverbank tannery & dyeworks quarter (keeps foul runoff out of town)
     if (riverSegs.length > 0) {
       let bestTanIdx = -1;
       let bestTanScore = -Infinity;
       for (let i = 0; i < clippedCells.length; i++) {
-        if (i === extractiveCellIdx) continue;
+        if (i === extractiveCellIdx || industrialCellRoles.has(i)) continue;
         const cell = clippedCells[i]!;
-        if (cell.seed.ringFrac >= 0.42 || cell.distRiver > 120) continue;
+        if (cell.squeezedBetweenRails || cell.seed.ringFrac >= 0.42 || cell.distRiver > 120) continue;
         const score = (1 - cell.seed.ringFrac) * 2 + (120 - cell.distRiver) * 0.02 + (cell.distRoad < 140 ? 0.6 : 0);
         if (score > bestTanScore) {
           bestTanScore = score;
@@ -708,7 +882,6 @@ export function buildPeriUrbanBelt(
       }
       if (bestTanIdx >= 0) {
         industrialCellRoles.set(bestTanIdx, 'tannery');
-        clippedCells[bestTanIdx]!.orchardCluster = null;
       }
     }
     // 2) Outer-wall kilns, foundry & sawmill quarter (fire/smoke hazard kept outside urban walls)
@@ -717,8 +890,8 @@ export function buildPeriUrbanBelt(
     for (let i = 0; i < clippedCells.length; i++) {
       if (i === extractiveCellIdx || industrialCellRoles.has(i)) continue;
       const cell = clippedCells[i]!;
-      if (cell.seed.ringFrac >= 0.42 || cell.stats.area < 3200) continue;
-      const score = (1 - cell.seed.ringFrac) * 2 + (cell.distRoad < 110 ? 1.2 : 0.2) + (cell.orchardCluster ? -0.8 : 0);
+      if (cell.squeezedBetweenRails || cell.seed.ringFrac >= 0.42 || cell.stats.area < 3200) continue;
+      const score = (1 - cell.seed.ringFrac) * 2 + (cell.distRoad < 110 ? 1.2 : 0.2);
       if (score > bestIndScore) {
         bestIndScore = score;
         bestIndIdx = i;
@@ -726,7 +899,93 @@ export function buildPeriUrbanBelt(
     }
     if (bestIndIdx >= 0) {
       industrialCellRoles.set(bestIndIdx, 'kiln-foundry');
-      clippedCells[bestIndIdx]!.orchardCluster = null;
+    }
+  }
+
+  // 5B-2. Connected-component orchard/vineyard clustering:
+  // Grow each orchard/vineyard from ONE seed cell strictly across abutting polygons on the SAME side
+  // of every road, river, and rail so an orchard NEVER jumps across a highway or river!
+  if (orchardOk && clippedCells.length > 0) {
+    const growOrchardCluster = (label: 'A' | 'B', anchorAng: number, maxCells: number): void => {
+      let bestSeed = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < clippedCells.length; i++) {
+        const c = clippedCells[i]!;
+        if (
+          i === extractiveCellIdx ||
+          industrialCellRoles.has(i) ||
+          c.squeezedBetweenRails ||
+          c.orchardCluster !== null ||
+          c.seed.ringFrac >= 0.60 ||
+          c.stats.area < 2400
+        ) {
+          continue;
+        }
+        const ad = angDiff(c.ang, anchorAng);
+        if (ad > 0.75) continue;
+        const score = (0.75 - ad) * 3 + (1 - c.seed.ringFrac) * 0.8 + Math.min(1, c.stats.area / 14_000);
+        if (score > bestScore) {
+          bestScore = score;
+          bestSeed = i;
+        }
+      }
+      if (bestSeed < 0) return;
+
+      const queue: number[] = [bestSeed];
+      clippedCells[bestSeed]!.orchardCluster = label;
+      let count = 1;
+      while (queue.length > 0 && count < maxCells) {
+        const curIdx = queue.shift()!;
+        const cur = clippedCells[curIdx]!;
+        // Find directly abutting neighbors not separated by any road, river, or rail
+        const candidates: Array<{ idx: number; score: number }> = [];
+        for (let j = 0; j < clippedCells.length; j++) {
+          const nb = clippedCells[j]!;
+          if (
+            j === extractiveCellIdx ||
+            industrialCellRoles.has(j) ||
+            nb.squeezedBetweenRails ||
+            nb.orchardCluster !== null ||
+            nb.seed.ringFrac >= 0.68 ||
+            angDiff(nb.ang, anchorAng) > 0.62
+          ) {
+            continue;
+          }
+          if (
+            rawPolysAbut(
+              cur.rawClipped,
+              nb.rawClipped,
+              cur.stats.cx,
+              cur.stats.cy,
+              nb.stats.cx,
+              nb.stats.cy,
+            )
+          ) {
+            candidates.push({ idx: j, score: -angDiff(nb.ang, anchorAng) - nb.seed.ringFrac * 0.5 });
+          }
+        }
+        candidates.sort((a, b) => b.score - a.score);
+        for (let k = 0; k < candidates.length && count < maxCells; k++) {
+          const idx = candidates[k]!.idx;
+          clippedCells[idx]!.orchardCluster = label;
+          queue.push(idx);
+          count++;
+        }
+      }
+    };
+
+    growOrchardCluster('A', orchardSectorA, scaleBand === 'metropolis' ? 6 : 5);
+    growOrchardCluster('B', orchardSectorB, 4);
+
+    // Re-inset contiguous orchard/vineyard cells with a seamless 0.35 m seam (no dividing windbreaks!)
+    for (let i = 0; i < clippedCells.length; i++) {
+      const c = clippedCells[i]!;
+      if (!c.orchardCluster) continue;
+      const seamless = insetConvexPoly(c.rawClipped, 0.35);
+      if (seamless.length >= 3) {
+        c.poly = seamless;
+        c.stats = polygonStats(seamless);
+      }
     }
   }
 
@@ -734,11 +993,10 @@ export function buildPeriUrbanBelt(
   const clusterAPolys = clippedCells.filter((c) => c.orchardCluster === 'A').map((c) => c.poly);
   const clusterBPolys = clippedCells.filter((c) => c.orchardCluster === 'B').map((c) => c.poly);
 
-  // 5C. Intramural gardens, orchards & siege-provision fields INSIDE fortified walls where open space exists!
-  // Supports both outer-curtain siege rings (like Constantinople / Tursk) and sparse fortified fringes,
-  // strictly clipping against every inner/outer wall curtain, street, river, and building footprint.
+  // 5C. Intramural gardens, orchards & siege-provision fields STRICTLY INSIDE fortified walls where open space exists!
+  // Uses exact densified wall geometry & two-sided street/wall splitting so every open walled block is cleanly
+  // populated without EVER crossing a wall curtain or touching any urban building or landmark.
   if (wallsWater.walls.length > 0 && !isPastoralOnly) {
-    // Collect building + landmark centers & approximate radii so intramural plots never touch structures
     const bClear: Array<[number, number, number]> = [];
     const pushFootprintClear = (ring: Int16Array): void => {
       if (ring.length < 6) return;
@@ -758,32 +1016,20 @@ export function buildPeriUrbanBelt(
         const r2 = dx * dx + dy * dy;
         if (r2 > maxR2) maxR2 = r2;
       }
-      bClear.push([cx, cy, Math.sqrt(maxR2) + 4.5]);
+      bClear.push([cx, cy, Math.sqrt(maxR2) + 4.0]);
     };
     for (const b of buildings) pushFootprintClear(b.ring);
     for (const lm of landmarks) {
       for (const p of lm.parts) pushFootprintClear(p.ring);
     }
 
-    // Collect streets AND all wall curtains (inner & outer) so intramural fields never cross a wall or road
-    const intraSegs: Array<[number, number, number, number, number]> = [...corridorSegs];
+    const intraSegs: Array<[number, number, number, number, number]> = [...corridorSegs, ...wallSegs];
     for (const st of streets.rawLines) {
       const clear = Math.max(4.5, st.widthM * 0.65 + 2.0);
       for (let i = 0; i < st.pts.length - 1; i++) {
         const a = st.pts[i]!;
         const b = st.pts[i + 1]!;
         intraSegs.push([a[0], a[1], b[0], b[1], clear]);
-      }
-    }
-    for (const w of wallsWater.walls) {
-      const nPts = w.coords.length >>> 1;
-      const clear = Math.max(5.5, (w.thicknessMeters ?? 2.5) + 3.5);
-      for (let i = 0; i < nPts - 1; i++) {
-        const ax = dequantizeCityMeters(w.coords[i * 2]!);
-        const ay = dequantizeCityMeters(w.coords[i * 2 + 1]!);
-        const bx = dequantizeCityMeters(w.coords[(i + 1) * 2]!);
-        const by = dequantizeCityMeters(w.coords[(i + 1) * 2 + 1]!);
-        intraSegs.push([ax, ay, bx, by, clear]);
       }
     }
 
@@ -793,29 +1039,29 @@ export function buildPeriUrbanBelt(
         const bc = bClear[bi]!;
         const dx = x - bc[0];
         const dy = y - bc[1];
-        const r = bc[2] + 7;
+        const r = bc[2] + 5;
         if (dx * dx + dy * dy < r * r) return false;
       }
       for (let si = 0; si < intraSegs.length; si++) {
         const seg = intraSegs[si]!;
-        const r = seg[4] + 4;
+        const r = seg[4] + 3;
         if (distPointToSegmentSq(x, y, seg[0], seg[1], seg[2], seg[3]) < r * r) return false;
       }
       return true;
     };
 
     const intraSeeds: VoronoiParcelSeed[] = [];
-    const INTRA_SAMPLES = 36;
-    const radialBands = [0.64, 0.77, 0.89];
+    const INTRA_SAMPLES = 40;
+    const radialBands = [0.56, 0.70, 0.82, 0.92];
     for (let i = 0; i < INTRA_SAMPLES; i++) {
       const baseA = (i / INTRA_SAMPLES) * Math.PI * 2;
       const wR = wallRAt(baseA);
-      if (wR < 120) continue;
+      if (wR < 115) continue;
       let addedHere = false;
       for (let bi = 0; bi < radialBands.length; bi++) {
-        const a = baseA + rng.range(-0.035, 0.035) + ((bi % 2) === 1 ? Math.PI / INTRA_SAMPLES : 0);
+        const a = baseA + rng.range(-0.03, 0.03) + ((bi % 2) === 1 ? Math.PI / INTRA_SAMPLES : 0);
         const wRa = wallRAt(a);
-        if (wRa < 120) continue;
+        if (wRa < 115) continue;
         const r = wRa * radialBands[bi]!;
         const x = center[0] + Math.cos(a) * r;
         const y = center[1] + Math.sin(a) * r;
@@ -831,85 +1077,126 @@ export function buildPeriUrbanBelt(
           isGuard: true,
         });
         intraSeeds.push({
-          x: center[0] + Math.cos(baseA) * (wR + 32),
-          y: center[1] + Math.sin(baseA) * (wR + 32),
+          x: center[0] + Math.cos(baseA) * (wR + 30),
+          y: center[1] + Math.sin(baseA) * (wR + 30),
           ringFrac: 2,
           isGuard: true,
         });
       }
     }
     if (intraSeeds.length >= 6) {
-      const intraExt = meanUrbanR + 220;
+      const intraExt = meanUrbanR + 240;
       const intraCells = buildOrganicVoronoiCells(intraSeeds, [
         center[0] - intraExt,
         center[1] - intraExt,
         center[0] + intraExt,
         center[1] + intraExt,
       ]);
+      const placedCenters: Pt[] = [];
       for (let ii = 0; ii < intraCells.length; ii++) {
         const { seed, poly: raw } = intraCells[ii]!;
         const a = Math.atan2(seed.y - center[1], seed.x - center[0]);
-        const wR = wallRAt(a) - 7;
-        const coreR = Math.max(45, wR * 0.48);
-        if (wR - coreR < 30) continue;
+        const wR = wallRAt(a) - 6;
+        const coreR = Math.max(45, wR * 0.46);
+        if (wR - coreR < 28) continue;
         const cosA = Math.cos(a);
         const sinA = Math.sin(a);
         // Clip strictly INSIDE the outer wall and OUTSIDE the dense civic core
-        let poly = clipPolygonHalfPlane(raw, center[0] + cosA * coreR, center[1] + sinA * coreR, cosA, sinA);
-        if (poly.length < 3) continue;
-        poly = clipPolygonHalfPlane(poly, center[0] + cosA * wR, center[1] + sinA * wR, -cosA, -sinA);
-        if (poly.length < 3) continue;
-        for (let si = 0; si < intraSegs.length; si++) {
+        let basePoly = clipPolygonHalfPlane(raw, center[0] + cosA * coreR, center[1] + sinA * coreR, cosA, sinA);
+        if (basePoly.length < 3) continue;
+        basePoly = clipPolygonHalfPlane(basePoly, center[0] + cosA * wR, center[1] + sinA * wR, -cosA, -sinA);
+        if (basePoly.length < 3) continue;
+
+        // Split cleanly against every street, road, river, and inner/outer wall curtain!
+        let subPolys: Pt[][] = [basePoly];
+        for (let si = 0; si < intraSegs.length && subPolys.length > 0; si++) {
           const seg = intraSegs[si]!;
-          poly = clipPolyAgainstCorridorSegment(poly, seed.x, seed.y, seg[0], seg[1], seg[2], seg[3], seg[4]);
-          if (poly.length < 3) break;
+          const nextSub: Pt[][] = [];
+          for (let pi = 0; pi < subPolys.length; pi++) {
+            const parts = splitPolyAgainstCorridorSegment(subPolys[pi]!, seg[0], seg[1], seg[2], seg[3], seg[4], 550);
+            for (let k = 0; k < parts.length; k++) nextSub.push(parts[k]!);
+          }
+          subPolys = nextSub;
         }
-        if (poly.length < 3) continue;
-        poly = insetConvexPoly(poly, 1.8);
-        if (poly.length < 3) continue;
-        const st = polygonStats(poly);
-        if (st.area < 650 || !ctx.isDry(st.cx, st.cy, 6)) continue;
-        // Skip if any urban building or landmark sits inside or right next to this intramural pocket
-        let hasBuilding = false;
-        for (let bi = 0; bi < bClear.length; bi++) {
-          const bc = bClear[bi]!;
-          if (bc[0] + bc[2] < st.minX || bc[0] - bc[2] > st.maxX || bc[1] + bc[2] < st.minY || bc[1] - bc[2] > st.maxY) {
-            continue;
-          }
-          if (pointInPoly(bc[0], bc[1], poly)) {
-            hasBuilding = true;
-            break;
-          }
-          const r2 = bc[2] * bc[2];
-          for (let ei = 0; ei < poly.length; ei++) {
-            const pa = poly[ei]!;
-            const pb = poly[(ei + 1) % poly.length]!;
-            if (distPointToSegmentSq(bc[0], bc[1], pa[0], pa[1], pb[0], pb[1]) < r2) {
-              hasBuilding = true;
+
+        for (let sp = 0; sp < subPolys.length; sp++) {
+          const poly = insetConvexPoly(subPolys[sp]!, 1.6);
+          if (poly.length < 3) continue;
+          const st = polygonStats(poly);
+          if (st.area < 550 || st.area / Math.max(1, polyPerimeter(poly)) < 5.5) continue;
+          if (!ctx.isDry(st.cx, st.cy, 6)) continue;
+
+          // Verify centroid AND every vertex stay strictly INSIDE the outer wall curtain!
+          const cAng = Math.atan2(st.cy - center[1], st.cx - center[0]);
+          const cRad = Math.hypot(st.cx - center[0], st.cy - center[1]);
+          const cWallR = wallRAt(cAng);
+          if (cWallR <= 0 || cRad >= cWallR - 5) continue;
+          let outsideWall = false;
+          for (const v of poly) {
+            const va = Math.atan2(v[1] - center[1], v[0] - center[0]);
+            const vr = Math.hypot(v[0] - center[0], v[1] - center[1]);
+            const vw = wallRAt(va);
+            if (vw <= 0 || vr >= vw - 2) {
+              outsideWall = true;
               break;
             }
           }
-          if (hasBuilding) break;
-        }
-        if (hasBuilding) continue;
+          if (outsideWall) continue;
 
-        const rRoll = rng.next();
-        if (orchardOk && rRoll < 0.34) {
-          const p = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
-          pushGround(poly, 'orchard', ii % 4, 10, p.label, p.good, 'Intramural orchard');
-          pushEnclosure(poly);
-          populateOrchardCanopies(poly, p.isTrellis ? vineyardAxisRad : orchardAxisA, Boolean(p.isTrellis));
-        } else if (rRoll < 0.72) {
-          const plots = st.area > 5000 ? bisectConvexPoly(poly, 1, 2.2, rng) : [poly];
-          for (let pi = 0; pi < plots.length; pi++) {
-            const p = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
-            pushGround(plots[pi]!, 'garden', (ii + pi) % 4, 10, p.label, p.good, 'Intramural garden');
-            pushEnclosure(plots[pi]!);
+          // Deduplicate overlapping split pockets from adjacent Voronoi seeds
+          let dup = false;
+          for (let pc = 0; pc < placedCenters.length; pc++) {
+            const prev = placedCenters[pc]!;
+            if (Math.hypot(st.cx - prev[0], st.cy - prev[1]) < 14) {
+              dup = true;
+              break;
+            }
           }
-        } else {
-          const p = resolveParcelProduce('field', regime, style, biome, tempC, precip, rng.next());
-          pushGround(poly, 'field', ii % 4, 10, p.label, p.good, 'Intramural field');
-          pushEnclosure(poly);
+          if (dup) continue;
+
+          // Skip if any urban building or landmark sits inside or right next to this intramural pocket
+          let hasBuilding = false;
+          for (let bi = 0; bi < bClear.length; bi++) {
+            const bc = bClear[bi]!;
+            if (bc[0] + bc[2] < st.minX || bc[0] - bc[2] > st.maxX || bc[1] + bc[2] < st.minY || bc[1] - bc[2] > st.maxY) {
+              continue;
+            }
+            if (pointInPoly(bc[0], bc[1], poly)) {
+              hasBuilding = true;
+              break;
+            }
+            const r2 = bc[2] * bc[2];
+            for (let ei = 0; ei < poly.length; ei++) {
+              const pa = poly[ei]!;
+              const pb = poly[(ei + 1) % poly.length]!;
+              if (distPointToSegmentSq(bc[0], bc[1], pa[0], pa[1], pb[0], pb[1]) < r2) {
+                hasBuilding = true;
+                break;
+              }
+            }
+            if (hasBuilding) break;
+          }
+          if (hasBuilding) continue;
+
+          placedCenters.push([st.cx, st.cy]);
+          const rRoll = rng.next();
+          if (orchardOk && rRoll < 0.34) {
+            const p = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
+            pushGround(poly, 'orchard', (ii + sp) % 4, 10, p.label, p.good, 'Intramural orchard');
+            pushEnclosure(poly);
+            populateOrchardCanopies(poly, p.isTrellis ? vineyardAxisRad : orchardAxisA, Boolean(p.isTrellis));
+          } else if (rRoll < 0.72) {
+            const plots = st.area > 4500 ? bisectConvexPoly(poly, 1, 2.0, rng) : [poly];
+            for (let pi = 0; pi < plots.length; pi++) {
+              const p = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
+              pushGround(plots[pi]!, 'garden', (ii + sp + pi) % 4, 10, p.label, p.good, 'Intramural garden');
+              pushEnclosure(plots[pi]!);
+            }
+          } else {
+            const p = resolveParcelProduce('field', regime, style, biome, tempC, precip, rng.next());
+            pushGround(poly, 'field', (ii + sp) % 4, 10, p.label, p.good, 'Intramural field');
+            pushEnclosure(poly);
+          }
         }
       }
     }
@@ -922,7 +1209,7 @@ export function buildPeriUrbanBelt(
 
   // 6. Populate each clipped organic parcel with spatially realistic zoning & sizing
   for (let idx = 0; idx < clippedCells.length; idx++) {
-    const { ci, seed, poly, stats, ang, distRiver, distRoad, orchardCluster } = clippedCells[idx]!;
+    const { ci, seed, poly, stats, ang, distRiver, distRoad, squeezedBetweenRails, orchardCluster } = clippedCells[idx]!;
     const roleRoll = rng.next();
     const produceRoll = rng.next();
     const cellAng =
@@ -1001,10 +1288,18 @@ export function buildPeriUrbanBelt(
       continue;
     }
 
-    // Dedicated Peri-Urban Industrial Quarter immediately outside the city walls
+    // Dedicated Peri-Urban Industrial Quarter / Railside Yard immediately outside the city walls
     const indRole = industrialCellRoles.get(idx);
     if (indRole) {
-      if (indRole === 'tannery') {
+      if (indRole === 'rail-yard') {
+        pushGround(poly, 'industrial-yard', 0, 9, 'Timber & Goods Yard', 'timber', 'Railside yard');
+        pushEnclosure(poly, 'dry-stone');
+        const yards = bisectConvexPoly(poly, 1, 3.0, rng);
+        for (let yi = 0; yi < yards.length; yi++) {
+          const ys = polygonStats(yards[yi]!);
+          pushPeriBuilding(ys.cx, ys.cy, 20, 11, cellAng, yi === 0 ? 'sawmill' : 'barn', 'rect', 2, yi);
+        }
+      } else if (indRole === 'tannery') {
         pushGround(poly, 'industrial-yard', 2, 9, 'Tannery & Dye-Vats', 'leatherwork', 'Industrial quarter');
         pushEnclosure(poly, 'dry-stone');
         const yards = bisectConvexPoly(poly, 1, 3.0, rng);
@@ -1033,6 +1328,9 @@ export function buildPeriUrbanBelt(
       }
       continue;
     }
+
+    // Never maroon plowed cropland or livestock pastures in a narrow spark-prone wedge between two rail lines!
+    if (squeezedBetweenRails) continue;
 
     // Contiguous Orchard / Vineyard cluster (seamless plot with exterior-only perimeter wall & 100% fill!)
     if (orchardCluster) {
