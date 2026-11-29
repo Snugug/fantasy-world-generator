@@ -62,14 +62,16 @@ describe('Rural economy tiles and spatial hit-testing', () => {
     const nonMineSite = world.ruralSites!.find((s) => s.category !== 'mining') ?? world.ruralSites![0]!;
     const macroCoord = lonLatToTileXY(nonMineSite.lon, nonMineSite.lat, 5);
 
-    // Before enabling lazy land-use overlay, tiles carry no land-use or rural-sites buffers
+    // Before enabling lazy land-use polygon overlay, tiles carry no land-use polygons,
+    // while ALL countryside sites (mines-quarries AND rural-sites) are always compiled on base tiles!
     const beforeTile = pipeline.getTile(macroCoord).payload;
     expect(beforeTile.polygons['land-use']).toBeUndefined();
-    expect(beforeTile.symbols['rural-sites']).toBeUndefined();
-    // Mines & quarries are always compiled on base tiles (z >= 7) even without Land Use toggled
     const mineZ8Coord = lonLatToTileXY(mineSite.lon, mineSite.lat, 8);
     const mineBeforeTile = pipeline.getTile(mineZ8Coord).payload;
     expect(mineBeforeTile.symbols['mines-quarries']!.vertices.length).toBeGreaterThan(0);
+    const ruralZ8Coord = lonLatToTileXY(nonMineSite.lon, nonMineSite.lat, 8);
+    const ruralBeforeTile = pipeline.getTile(ruralZ8Coord).payload;
+    expect(ruralBeforeTile.symbols['rural-sites']!.vertices.length).toBeGreaterThan(0);
 
     // After enabling lazy land-use sources, compileLandUseTile produces polygon + symbol buffers
     const landUseSrc = buildLandUseGeoJsonSource(world);
@@ -79,9 +81,7 @@ describe('Rural economy tiles and spatial hit-testing', () => {
     const macroPatch = pipeline.compileLandUseTile(macroCoord);
     expect(macroPatch.landUse.vertices.length).toBeGreaterThan(0);
 
-    // At z >= 7, non-mining rural site markers and labels populate the rural-sites symbol buffer
-    const z8Coord = lonLatToTileXY(nonMineSite.lon, nonMineSite.lat, 8);
-    const z8Patch = pipeline.compileLandUseTile(z8Coord);
+    const z8Patch = pipeline.compileLandUseTile(ruralZ8Coord);
     expect(z8Patch.ruralSites.vertices.length).toBeGreaterThan(0);
 
     // At z >= 14, countryside site renders its fields/buildings/labels into city-* GPU buffers

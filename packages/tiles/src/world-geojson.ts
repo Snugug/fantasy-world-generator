@@ -1030,6 +1030,7 @@ export interface WorldGeoJsonCollections {
   'country-labels': GeoJSON.FeatureCollection;
   'city-labels': GeoJSON.FeatureCollection;
   'mines-quarries': GeoJSON.FeatureCollection;
+  'rural-sites': GeoJSON.FeatureCollection;
   [key: string]: GeoJSON.FeatureCollection;
 }
 
@@ -1960,6 +1961,7 @@ export function buildWorldGeoJsonSources(
           },
         })),
     },
+    'rural-sites': buildRuralSitesGeoJsonSource(state),
   };
 }
 

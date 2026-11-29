@@ -274,7 +274,7 @@ export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
     inputId: 'overlay-toggle-land-use',
     inputName: 'overlayLandUse',
     testId: 'overlay-toggle-land-use',
-    layerIds: ['land-use', 'rural-sites'],
+    layerIds: ['land-use'],
   },
   {
     id: 'borders',

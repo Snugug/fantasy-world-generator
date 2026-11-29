@@ -371,14 +371,16 @@ export function mapLegend(
     }
   }
 
-  const showLandUseOverlay = style.layers.some(
-    (l) => (l.id === 'land-use' || l.id === 'rural-sites') && l.visible !== false,
+  const showEconomyLegend = style.layers.some(
+    (l) =>
+      (l.id === 'land-use' || l.id === 'rural-sites' || l.id === 'mines-quarries') &&
+      l.visible !== false,
   );
-  const showMines = style.layers.some((l) => l.id === 'mines-quarries' && l.visible !== false);
-  if (showLandUseOverlay || showMines) {
-    const landUseEntries: LegendEntry[] = [];
-    if (showLandUseOverlay) {
-      landUseEntries.push(
+  if (showEconomyLegend) {
+    sections.push({
+      id: 'land-use',
+      title: 'Economy',
+      entries: [
         ...RURAL_LAND_USE_SPECS.map((spec) => ({
           id: `land-use-${spec.kind}`,
           label: spec.label,
@@ -403,28 +405,19 @@ export function mapLegend(
           description: 'Sheepfold, dairy farm, horse ranch, or cattle range.',
           sample: { kind: 'marker', shape: 'rural-livestock' },
         },
-      );
-    }
-    if (showLandUseOverlay || showMines) {
-      landUseEntries.push({
-        id: 'rural-site-mining',
-        label: 'Mine, quarry, or saltworks',
-        description: 'Ore workings, gemstone mine, quarry, or evaporation pans.',
-        sample: { kind: 'marker', shape: 'rural-mining' },
-      });
-    }
-    if (showLandUseOverlay) {
-      landUseEntries.push({
-        id: 'rural-site-industry',
-        label: 'Rural industry',
-        description: 'Watermill, windmill, smelter, kiln, winery, or tannery.',
-        sample: { kind: 'marker', shape: 'rural-industry' },
-      });
-    }
-    sections.push({
-      id: 'land-use',
-      title: 'Land Use & Rural Economy',
-      entries: landUseEntries,
+        {
+          id: 'rural-site-mining',
+          label: 'Mine, quarry, or saltworks',
+          description: 'Ore workings, gemstone mine, quarry, or evaporation pans.',
+          sample: { kind: 'marker', shape: 'rural-mining' },
+        },
+        {
+          id: 'rural-site-industry',
+          label: 'Rural industry',
+          description: 'Watermill, windmill, smelter, kiln, winery, or tannery.',
+          sample: { kind: 'marker', shape: 'rural-industry' },
+        },
+      ],
     });
   }
 

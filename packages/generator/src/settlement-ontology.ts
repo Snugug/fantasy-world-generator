@@ -1037,6 +1037,23 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
       for (const inst of institutions) {
         let target = marketWard;
         if ((inst.kind === 'park' || inst.kind === 'garden') && parkWard) target = parkWard;
+        else if (
+          inst.kind === 'mill' ||
+          inst.kind === 'granary' ||
+          inst.kind === 'smithy' ||
+          inst.kind === 'bakery' ||
+          inst.kind === 'brewery' ||
+          inst.kind === 'distillery' ||
+          inst.kind === 'tannery' ||
+          inst.kind === 'kiln' ||
+          inst.kind === 'carpenter' ||
+          inst.kind === 'tailor' ||
+          inst.kind === 'glassworks' ||
+          inst.kind === 'stonemason' ||
+          inst.kind === 'manufactory'
+        )
+          target = craftWard;
+        else if (inst.kind === 'general-store' || inst.kind === 'jeweler') target = marketWard;
         else if (inst.domain === 'civic' || (inst.domain === 'military' && inst.kind === 'barracks')) target = highWard;
         else if (inst.domain === 'education' && academicWard) target = academicWard;
         else if (
@@ -1051,20 +1068,6 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
           inst.distribution === 'landmark'
         )
           target = highWard;
-        else if (
-          inst.kind === 'smithy' ||
-          inst.kind === 'bakery' ||
-          inst.kind === 'brewery' ||
-          inst.kind === 'distillery' ||
-          inst.kind === 'kiln' ||
-          inst.kind === 'carpenter' ||
-          inst.kind === 'tailor' ||
-          inst.kind === 'glassworks' ||
-          inst.kind === 'stonemason' ||
-          inst.kind === 'manufactory'
-        )
-          target = craftWard;
-        else if (inst.kind === 'general-store' || inst.kind === 'jeweler') target = marketWard;
         else if (inst.distribution === 'portal' || inst.kind === 'harbor') target = outerWard;
         else if (inst.distribution === 'dispersed') target = craftWard;
 

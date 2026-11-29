@@ -91,11 +91,11 @@
   }
 
   const BUILDING_KIND_LABELS: Readonly<Record<string, string>> = {
-    residential: 'Residence',
-    commercial: 'Shopfront',
-    workshop: 'Artisan Workshop',
+    residential: 'House',
+    commercial: 'Shop',
+    workshop: 'Workshop',
     warehouse: 'Warehouse',
-    dock: 'Dockhouse',
+    dock: 'Dock Warehouse',
     tent: 'Tent',
     burrow: 'Burrow',
     'canopy-deck': 'Canopy Deck',
@@ -105,12 +105,12 @@
     shrine: 'Shrine',
     barn: 'Barn',
     granary: 'Granary',
-    mill: 'Grain Mill',
-    smithy: 'Smithy',
-    bakery: 'Bakehouse',
-    brewery: 'Brewhouse',
+    mill: 'Flour Mill',
+    smithy: 'Blacksmith',
+    bakery: 'Bakery',
+    brewery: 'Brewery',
     tannery: 'Tannery',
-    kiln: 'Kiln',
+    kiln: 'Pottery Kiln',
     smelter: 'Smelter',
     'mine-head': 'Mine Headframe',
     sawmill: 'Sawmill',
@@ -118,6 +118,97 @@
 
   function buildingKindLabel(kind: string): string {
     return BUILDING_KIND_LABELS[kind] ?? formatSlugLabel(kind);
+  }
+
+  function topSettlementGoods(s: Settlement, limit = 2): string[] {
+    const entries = Object.entries(s.economy.production)
+      .filter(([, v]) => (v ?? 0) > 0.08)
+      .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
+    return entries.slice(0, limit).map(([k]) => formatSlugLabel(k));
+  }
+
+  function resolveUrbanCraftOutput(
+    kind: string | null,
+    s: Settlement,
+  ): { verb: 'Makes' | 'Sells' | 'Stores'; wares: string } | null {
+    if (!kind) return null;
+    const prod = s.economy.production;
+    switch (kind) {
+      case 'mill':
+        return { verb: 'Makes', wares: 'Flour, Meal' };
+      case 'bakery':
+        return { verb: 'Makes', wares: 'Bread, Pastries' };
+      case 'brewery':
+        if ((prod.wine ?? 0) > 0.14 && (prod.wine ?? 0) >= (prod.cider ?? 0)) {
+          return { verb: 'Makes', wares: 'Wine' };
+        }
+        if ((prod.cider ?? 0) > 0.14) {
+          return { verb: 'Makes', wares: 'Cider, Ale' };
+        }
+        return { verb: 'Makes', wares: 'Ale, Beer' };
+      case 'distillery':
+        return { verb: 'Makes', wares: 'Spirits, Liquor' };
+      case 'smithy':
+        return { verb: 'Makes', wares: 'Tools, Ironwork' };
+      case 'tannery':
+        return { verb: 'Makes', wares: 'Leather, Hides' };
+      case 'kiln':
+        return { verb: 'Makes', wares: 'Pottery, Bricks' };
+      case 'carpenter':
+        return { verb: 'Makes', wares: 'Furniture, Woodwork' };
+      case 'tailor':
+        return {
+          verb: 'Makes',
+          wares: (prod.textiles ?? 0) > 0.25 ? 'Fine Cloth, Clothing' : 'Cloth, Clothing',
+        };
+      case 'jeweler':
+        return { verb: 'Makes', wares: 'Jewelry, Cut Gems' };
+      case 'general-store':
+        return { verb: 'Sells', wares: 'Provisions, Everyday Goods' };
+      case 'glassworks':
+        return { verb: 'Makes', wares: 'Glassware, Bottles' };
+      case 'stonemason':
+        return { verb: 'Makes', wares: 'Cut Stone, Masonry' };
+      case 'manufactory': {
+        const goods: string[] = [];
+        if ((prod.ore ?? 0) > 0.1 || (prod.metalware ?? 0) > 0.1) goods.push('Metalwork');
+        if ((prod.wool ?? 0) > 0.1 || (prod.textiles ?? 0) > 0.1) goods.push('Textiles');
+        if ((prod.timber ?? 0) > 0.1) goods.push('Woodwork');
+        if (goods.length < 2) goods.push('Tools', 'Hardware');
+        return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
+      }
+      case 'granary':
+        return { verb: 'Stores', wares: 'Grain, Flour' };
+      case 'warehouse': {
+        const top = topSettlementGoods(s, 2);
+        return { verb: 'Stores', wares: top.length > 0 ? top.join(', ') : 'Trade Goods' };
+      }
+      case 'dock': {
+        const top = topSettlementGoods(s, 2);
+        return { verb: 'Stores', wares: top.length > 0 ? `${top.join(', ')}, Cargo` : 'Maritime Cargo' };
+      }
+      case 'market': {
+        const top = topSettlementGoods(s, 3);
+        return { verb: 'Sells', wares: top.length > 0 ? top.join(', ') : 'Local Goods' };
+      }
+      case 'smelter':
+        return { verb: 'Makes', wares: 'Metal Ingots' };
+      case 'sawmill':
+        return { verb: 'Makes', wares: 'Lumber, Planks' };
+      case 'workshop': {
+        const goods: string[] = [];
+        if ((prod.wool ?? 0) > 0.12 || (prod.textiles ?? 0) > 0.12) goods.push('Cloth');
+        if ((prod.timber ?? 0) > 0.12) goods.push('Woodwork');
+        if ((prod.ore ?? 0) > 0.12 || (prod.metalware ?? 0) > 0.12) goods.push('Hardware');
+        if ((prod.livestock ?? 0) > 0.12 || (prod.leatherwork ?? 0) > 0.12) goods.push('Leatherwork');
+        if (goods.length === 0) goods.push('Tools', 'Crafts');
+        return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
+      }
+      case 'commercial':
+        return { verb: 'Sells', wares: 'Local Goods, Provisions' };
+      default:
+        return null;
+    }
   }
 
   function periUrbanIcon(kind: string, form?: string | null): string {
@@ -597,9 +688,35 @@
           ) ?? null
         : null}
     {@const isRuinedLandmarkHit = Boolean(hit.landmark?.ruined)}
-    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit || hit.periUrbanGood || (hit.building && hit.periUrbanLabel))}
+    {@const craftSubjectKind =
+      subject.kind === 'street' && !hit.periUrbanGood
+        ? feature?.kind === 'landmark'
+          ? feature.landmarkKind
+          : hit.landmark
+            ? hit.landmark.kind
+            : (hit.building?.kind ?? null)
+        : null}
+    {@const urbanCraftOutput =
+      hit.settlement && craftSubjectKind
+        ? resolveUrbanCraftOutput(craftSubjectKind, hit.settlement)
+        : null}
+    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit || urbanCraftOutput || hit.periUrbanGood || (hit.building && hit.periUrbanLabel))}
       {@const townId = hit.settlement.id}
       <div class="street-focus-block" data-testid="inspector-street-focus">
+        {#if urbanCraftOutput}
+          <div class="fact-row" data-testid="inspector-craft-output">
+            <abbr class="metric-chip" title={urbanCraftOutput.verb}>
+              <span class="material-symbols-outlined" aria-hidden="true">
+                {urbanCraftOutput.verb === 'Sells'
+                  ? 'storefront'
+                  : urbanCraftOutput.verb === 'Stores'
+                    ? 'inventory_2'
+                    : 'handyman'}
+              </span>
+              <span>{urbanCraftOutput.verb}: {urbanCraftOutput.wares}</span>
+            </abbr>
+          </div>
+        {/if}
         {#if (hit.building && hit.periUrbanLabel) || hit.periUrbanGood}
           <div class="fact-row" data-testid="inspector-periurban-produce">
             {#if hit.building && hit.periUrbanLabel}

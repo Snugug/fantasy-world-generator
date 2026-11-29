@@ -115,44 +115,56 @@ export function resolveMineDeposit(
   onCoast: boolean,
   roll: number,
 ): MineDepositInfo {
-  const gemThreshold = seismic >= 95 || elev >= 1100 ? 0.44 : hasTectonics ? 0.38 : 0.30;
+  const gemThreshold = seismic >= 95 || elev >= 1100 ? 0.46 : hasTectonics ? 0.40 : 0.32;
   if (roll < gemThreshold) {
     const g = roll / Math.max(0.01, gemThreshold);
     if (
       (style === 'norse-scandinavian' || style === 'eastern-slavic' || biome === 'boreal-forest') &&
       (onCoast || tempC < 9.5) &&
-      g < 0.24
+      g < 0.22
     ) {
-      return { specialty: 'Amber', mineTitle: 'Amber Pits', goods: ['gems'], isGem: true, suffixes: ['Amber Pits', 'Amber Workings', 'Diggings'] };
+      return g < 0.14
+        ? { specialty: 'Amber', mineTitle: 'Amber Mine', goods: ['gems'], isGem: true, suffixes: ['Amber Pits', 'Amber Mine'] }
+        : { specialty: 'Malachite', mineTitle: 'Malachite Mine', goods: ['gems'], isGem: true, suffixes: ['Malachite Mine', 'Malachite Pits'] };
     }
     if (biome === 'desert' || style === 'puebloan' || style === 'islamic-persianate') {
-      if (g < 0.30) {
-        return { specialty: 'Turquoise', mineTitle: 'Turquoise Mine', goods: ['gems'], isGem: true, suffixes: ['Turquoise Mine', 'Turquoise Vein', 'Diggings'] };
+      if (g < 0.24) {
+        return { specialty: 'Turquoise', mineTitle: 'Turquoise Mine', goods: ['gems'], isGem: true, suffixes: ['Turquoise Mine', 'Turquoise Pits'] };
       }
-      if (g < 0.60) {
-        return { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Lapis Pits', 'Workings'] };
+      if (g < 0.46) {
+        return { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Lapis Pits'] };
+      }
+      if (g < 0.64) {
+        return { specialty: 'Carnelian', mineTitle: 'Carnelian Mine', goods: ['gems'], isGem: true, suffixes: ['Carnelian Mine', 'Carnelian Pits'] };
       }
       if (g < 0.80) {
-        return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
+        return { specialty: 'Peridot', mineTitle: 'Peridot Mine', goods: ['gems'], isGem: true, suffixes: ['Peridot Mine', 'Peridot Pits'] };
       }
-      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Pits'] };
+      if (g < 0.90) {
+        return { specialty: 'Onyx', mineTitle: 'Onyx Mine', goods: ['gems'], isGem: true, suffixes: ['Onyx Mine', 'Onyx Pits'] };
+      }
+      return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe'] };
     }
     if (style === 'east-asian' || style === 'southeast-asian' || style === 'maya' || style === 'central-mexican') {
-      if (g < 0.34) {
-        return { specialty: 'Jade', mineTitle: 'Jade Mine', goods: ['gems'], isGem: true, suffixes: ['Jade Mine', 'Jade Quarry', 'Workings'] };
+      if (g < 0.28) {
+        return { specialty: 'Jade', mineTitle: 'Jade Mine', goods: ['gems'], isGem: true, suffixes: ['Jade Mine', 'Jade Quarry'] };
       }
-      if (g < 0.52 && (seismic >= 80 || style === 'maya' || style === 'central-mexican')) {
-        return { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Ridge', 'Obsidian Pits', 'Mine'] };
+      if (g < 0.44 && (seismic >= 80 || style === 'maya' || style === 'central-mexican')) {
+        return { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Mine', 'Obsidian Pits'] };
+      }
+      if (g < 0.56) {
+        return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe'] };
       }
       if (g < 0.68) {
-        return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
+        return { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits'] };
       }
-      if (g < 0.86) {
-        return g < 0.77
-          ? { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits', 'Diggings'] }
-          : { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits', 'Diggings'] };
+      if (g < 0.80) {
+        return { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits'] };
       }
-      return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Emerald Vein', 'Diggings'] };
+      if (g < 0.90) {
+        return { specialty: 'Tourmaline', mineTitle: 'Tourmaline Mine', goods: ['gems'], isGem: true, suffixes: ['Tourmaline Mine', 'Tourmaline Pits'] };
+      }
+      return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Emerald Pits'] };
     }
     if (
       biome === 'tropical-rainforest' ||
@@ -162,71 +174,92 @@ export function resolveMineDeposit(
       style === 'west-african' ||
       style === 'east-southern-african'
     ) {
-      if (g < 0.34) {
-        return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
+      if (g < 0.24) {
+        return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe'] };
       }
-      if (g < 0.62) {
-        return g < 0.48
-          ? { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits', 'Diggings'] }
-          : { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits', 'Diggings'] };
+      if (g < 0.42) {
+        return { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits'] };
       }
-      if (g < 0.82) {
-        return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Emerald Pits', 'Workings'] };
+      if (g < 0.60) {
+        return { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits'] };
       }
-      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Pits'] };
+      if (g < 0.74) {
+        return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Emerald Pits'] };
+      }
+      if (g < 0.84) {
+        return { specialty: 'Moonstone', mineTitle: 'Moonstone Mine', goods: ['gems'], isGem: true, suffixes: ['Moonstone Mine', 'Moonstone Pits'] };
+      }
+      if (g < 0.92) {
+        return { specialty: 'Opal', mineTitle: 'Opal Mine', goods: ['gems'], isGem: true, suffixes: ['Opal Mine', 'Opal Pits'] };
+      }
+      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Topaz Pits'] };
     }
-    // General tectonic / highland / temperate gem veins
-    if (g < 0.28) {
-      return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
+    // General tectonic / highland / temperate gem veins (full historical roster including Turquoise, Sapphire, Opal, etc.)
+    if (g < 0.14) {
+      return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe'] };
+    }
+    if (g < 0.26) {
+      return { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits'] };
+    }
+    if (g < 0.36) {
+      return { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits'] };
     }
     if (g < 0.46) {
-      return g < 0.37
-        ? { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits', 'Diggings'] }
-        : { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits', 'Diggings'] };
+      return { specialty: 'Turquoise', mineTitle: 'Turquoise Mine', goods: ['gems'], isGem: true, suffixes: ['Turquoise Mine', 'Turquoise Pits'] };
     }
-    if (g < 0.62) {
-      return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Emerald Pits', 'Workings'] };
+    if (g < 0.56) {
+      return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Emerald Pits'] };
     }
-    if (g < 0.74) {
-      return { specialty: 'Jade', mineTitle: 'Jade Mine', goods: ['gems'], isGem: true, suffixes: ['Jade Mine', 'Jade Pits', 'Workings'] };
+    if (g < 0.64) {
+      return { specialty: 'Opal', mineTitle: 'Opal Mine', goods: ['gems'], isGem: true, suffixes: ['Opal Mine', 'Opal Pits'] };
     }
-    if (g < 0.86) {
-      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Vein'] };
+    if (g < 0.72) {
+      return { specialty: 'Jade', mineTitle: 'Jade Mine', goods: ['gems'], isGem: true, suffixes: ['Jade Mine', 'Jade Pits'] };
     }
-    if (g < 0.94) {
-      return g < 0.90
-        ? { specialty: 'Garnet', mineTitle: 'Garnet Mine', goods: ['gems'], isGem: true, suffixes: ['Garnet Mine', 'Garnet Pits', 'Workings'] }
-        : { specialty: 'Amethyst', mineTitle: 'Amethyst Mine', goods: ['gems'], isGem: true, suffixes: ['Amethyst Mine', 'Amethyst Pits', 'Workings'] };
+    if (g < 0.78) {
+      return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Topaz Pits'] };
+    }
+    if (g < 0.84) {
+      return { specialty: 'Aquamarine', mineTitle: 'Aquamarine Mine', goods: ['gems'], isGem: true, suffixes: ['Aquamarine Mine', 'Aquamarine Pits'] };
+    }
+    if (g < 0.89) {
+      return { specialty: 'Amethyst', mineTitle: 'Amethyst Mine', goods: ['gems'], isGem: true, suffixes: ['Amethyst Mine', 'Amethyst Pits'] };
+    }
+    if (g < 0.93) {
+      return { specialty: 'Garnet', mineTitle: 'Garnet Mine', goods: ['gems'], isGem: true, suffixes: ['Garnet Mine', 'Garnet Pits'] };
+    }
+    if (g < 0.97) {
+      return { specialty: 'Malachite', mineTitle: 'Malachite Mine', goods: ['gems'], isGem: true, suffixes: ['Malachite Mine', 'Malachite Pits'] };
     }
     return seismic >= 90
-      ? { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Mine', 'Obsidian Crag', 'Pits'] }
-      : { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Lapis Pits', 'Workings'] };
+      ? { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Mine', 'Obsidian Pits'] }
+      : { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Lapis Pits'] };
   }
 
-  // Metals, alloys, and fuel seams (balanced single-deposit mines; ~2-4 gold mines across a continent)
+  // Metals, alloys, and fuel seams (balanced single-deposit mines; ~2-5 gold mines across a continent)
   const m = (roll - gemThreshold) / Math.max(0.01, 1 - gemThreshold);
   if (((hasTectonics || elev >= 850) && m < 0.19) || m < 0.09) {
-    return { specialty: 'Gold Ore', mineTitle: 'Gold Mine', goods: ['ore'], isGem: false, suffixes: ['Gold Mine', 'Gold Lode', 'Gold Diggings'] };
+    return { specialty: 'Gold Ore', mineTitle: 'Gold Mine', goods: ['ore'], isGem: false, suffixes: ['Gold Mine', 'Gold Lode'] };
   }
   if ((hasTectonics || elev >= 850) && m < 0.34) {
-    return { specialty: 'Silver Ore', mineTitle: 'Silver Mine', goods: ['ore'], isGem: false, suffixes: ['Silver Mine', 'Silver Lode', 'Silver Workings'] };
+    return { specialty: 'Silver Ore', mineTitle: 'Silver Mine', goods: ['ore'], isGem: false, suffixes: ['Silver Mine', 'Silver Lode'] };
   }
   if (m < 0.46) {
-    return { specialty: 'Copper Ore', mineTitle: 'Copper Mine', goods: ['ore'], isGem: false, suffixes: ['Copper Mine', 'Copper Pits', 'Copper Workings'] };
+    return { specialty: 'Copper Ore', mineTitle: 'Copper Mine', goods: ['ore'], isGem: false, suffixes: ['Copper Mine', 'Copper Pits'] };
   }
   if (m < 0.56) {
-    return { specialty: 'Tin Ore', mineTitle: 'Tin Mine', goods: ['ore'], isGem: false, suffixes: ['Tin Mine', 'Tin Pits', 'Tin Workings'] };
+    return { specialty: 'Tin Ore', mineTitle: 'Tin Mine', goods: ['ore'], isGem: false, suffixes: ['Tin Mine', 'Tin Pits'] };
   }
   if (elev < 980 && m < 0.70) {
-    return { specialty: 'Coal', mineTitle: 'Coal Mine', goods: ['ore'], isGem: false, suffixes: ['Colliery', 'Coal Pits', 'Coal Mine'] };
+    return { specialty: 'Coal', mineTitle: 'Coal Mine', goods: ['ore'], isGem: false, suffixes: ['Coal Mine', 'Coal Pits'] };
   }
   if (m < 0.79) {
-    return { specialty: 'Lead Ore', mineTitle: 'Lead Mine', goods: ['ore'], isGem: false, suffixes: ['Lead Mine', 'Lead Workings', 'Lead Pits'] };
+    return { specialty: 'Lead Ore', mineTitle: 'Lead Mine', goods: ['ore'], isGem: false, suffixes: ['Lead Mine', 'Lead Pits'] };
   }
   if (seismic >= 105 && m < 0.85) {
-    return { specialty: 'Cinnabar', mineTitle: 'Cinnabar Mine', goods: ['ore'], isGem: false, suffixes: ['Cinnabar Mine', 'Cinnabar Pits', 'Workings'] };
+    return { specialty: 'Cinnabar', mineTitle: 'Cinnabar Mine', goods: ['ore'], isGem: false, suffixes: ['Cinnabar Mine', 'Cinnabar Pits'] };
   }
-  return { specialty: 'Iron Ore', mineTitle: 'Iron Mine', goods: ['ore'], isGem: false, suffixes: ['Iron Mine', 'Iron Workings', 'Iron Pits'] };
+  return { specialty: 'Iron Ore', mineTitle: 'Iron Mine', goods: ['ore'], isGem: false, suffixes: ['Iron Mine', 'Iron Pits'] };
 }
 
 interface SiteDescriptor {
@@ -271,7 +304,7 @@ function describeRuralSite(
           specialty: style === 'andean' ? (roll < 0.55 ? 'Potatoes' : 'Quinoa') : roll < 0.55 ? 'Barley' : 'Rye',
           technique: style === 'andean' ? 'Stone-revetted highland andenes' : 'Contour hillside stone terraces',
           goods: ['grain'],
-          suffixes: ['Terraces', 'Steading', 'Hold'],
+          suffixes: ['Terraces', 'Hill Farm'],
         };
       }
       if (regime === 'irrigated-basin') {
@@ -279,7 +312,7 @@ function describeRuralSite(
           specialty: roll < 0.58 ? 'Emmer Wheat' : 'Barley',
           technique: style === 'islamic-persianate' ? 'Qanat-fed irrigated basins' : 'Floodplain canal basins',
           goods: ['grain'],
-          suffixes: ['Basin', 'Canals', 'Estate'],
+          suffixes: ['Farm', 'Basin Farm', 'Estate'],
         };
       }
       if (regime === 'agroforestry-milpa') {
@@ -287,7 +320,7 @@ function describeRuralSite(
           specialty: tempC >= 20 ? (roll < 0.55 ? 'Cassava' : 'Yams') : 'Maize',
           technique: 'Forest-garden milpa agroforestry',
           goods: ['grain'],
-          suffixes: ['Clearings', 'Steading', 'Glade'],
+          suffixes: ['Farm', 'Clearings'],
         };
       }
       if (regime === 'centuriated-grid') {
@@ -295,7 +328,7 @@ function describeRuralSite(
           specialty: roll < 0.62 ? 'Durum Wheat' : 'Spelt',
           technique: 'Surveyed centuriated estates',
           goods: ['grain'],
-          suffixes: ['Villa', 'Grange', 'Estate'],
+          suffixes: ['Villa', 'Farm', 'Estate'],
         };
       }
       if (regime === 'bocage-paddocks') {
@@ -303,14 +336,14 @@ function describeRuralSite(
           specialty: roll < 0.5 ? 'Oats' : 'Rye',
           technique: 'Hedged bocage enclosures',
           goods: ['grain'],
-          suffixes: ['Croft', 'Farmstead', 'Steading'],
+          suffixes: ['Farm', 'Farmstead'],
         };
       }
       return {
         specialty: tempC < 10 ? (roll < 0.55 ? 'Rye' : 'Barley') : roll < 0.55 ? 'Wheat' : 'Barley',
         technique: 'Open-field ox-plough strips',
         goods: ['grain'],
-        suffixes: ['Grange', 'Farmstead', 'Manor'],
+        suffixes: ['Farm', 'Farmstead', 'Grange'],
       };
     }
 
@@ -461,12 +494,12 @@ function describeRuralSite(
             : 'Building Limestone';
       const qSuffixes =
         stone === 'Marble'
-          ? ['Marble Quarry', 'Marble Cut']
+          ? ['Marble Quarry']
           : stone === 'Granite'
-            ? ['Granite Quarry', 'Granite Crag']
+            ? ['Granite Quarry']
             : stone === 'Roofing Slate'
-              ? ['Slate Quarry', 'Slate Cut']
-              : ['Limestone Quarry', 'Stoneworks', 'Quarry'];
+              ? ['Slate Quarry']
+              : ['Limestone Quarry', 'Stone Quarry'];
       return {
         specialty: stone,
         technique: 'Stepped bench quarrying and wedge splitting',
@@ -482,7 +515,7 @@ function describeRuralSite(
           ? 'Tidal evaporation saltern pans'
           : 'Saline-lake crystallizer pans and boiling house',
         goods: ['salt'],
-        suffixes: onCoast ? ['Salterns', 'Salt Pans', 'Saltworks'] : ['Brine Yards', 'Saltworks', 'Brine Pans'],
+        suffixes: onCoast ? ['Salt Pans', 'Saltworks'] : ['Saltworks', 'Brine Pans'],
       };
     }
 
@@ -495,8 +528,8 @@ function describeRuralSite(
           : 'Selective felling, sawpits, and river rafting',
         goods: ['timber'],
         suffixes: isCharcoal
-          ? ['Charcoal Woods', 'Charcoal Burners', 'Charcoal Works']
-          : ['Logging Camp', 'Timber Yard', 'Sawpit'],
+          ? ['Charcoal Woods', 'Charcoal Works']
+          : ['Logging Camp', 'Lumber Camp'],
       };
     }
 
@@ -511,7 +544,7 @@ function describeRuralSite(
             ? 'Water-driven reciprocating sawmill'
             : 'Overshot millrace and buhrstone gristmill',
         goods: fulling ? ['textiles'] : saw ? ['timber'] : ['grain'],
-        suffixes: fulling ? ['Fulling Mill', 'Cloth Mill'] : saw ? ['Sawmill', 'Lumber Mill'] : ['Gristmill', 'Watermill', 'Flour Mill'],
+        suffixes: fulling ? ['Cloth Mill', 'Wool Mill'] : saw ? ['Sawmill', 'Lumber Mill'] : ['Flour Mill', 'Watermill'],
       };
     }
 
@@ -523,7 +556,7 @@ function describeRuralSite(
             ? 'Vertical-axis Persian panemone windmill'
             : 'Ridge-sited post and tower grain windmill',
         goods: ['grain'],
-        suffixes: ['Windmill', 'Mill Ridge', 'Sails'],
+        suffixes: ['Windmill', 'Flour Windmill'],
       };
     }
 
@@ -537,7 +570,7 @@ function describeRuralSite(
               ? 'Tatara clay-furnace ironworks'
               : 'Charcoal-fired bloomery and trip-hammer forge',
         goods: ['metalware'],
-        suffixes: ['Bloomery', 'Ironworks', 'Smelter', 'Foundry'],
+        suffixes: ['Ironworks', 'Smelter', 'Foundry'],
       };
     }
 
@@ -553,7 +586,7 @@ function describeRuralSite(
               ? 'Wood-ash furnace and annealing lehr'
               : 'Updraft clay-pit bottle kilns and drying sheds',
         goods: glass ? ['glassware'] : ['pottery'],
-        suffixes: glass ? ['Glasshouse', 'Glassworks'] : brick ? ['Brickworks', 'Brick Kilns'] : ['Potteries', 'Pottery Kilns'],
+        suffixes: glass ? ['Glassworks'] : brick ? ['Brickworks', 'Brick Kilns'] : ['Pottery Kilns', 'Potteries'],
       };
     }
 
@@ -563,7 +596,7 @@ function describeRuralSite(
           specialty: 'Estate Wine',
           technique: 'Gravity-fed stone winepress and hillside cellars',
           goods: ['wine'],
-          suffixes: ['Winery', 'Cellars', 'Winepress'],
+          suffixes: ['Winery', 'Wine Cellars'],
         };
       }
       if (style === 'east-asian') {
@@ -571,7 +604,7 @@ function describeRuralSite(
           specialty: 'Rice Sake',
           technique: 'Timber kura koji-room and winter fermentation vats',
           goods: ['spirits'],
-          suffixes: ['Kura', 'Sake Works', 'Brewhouse'],
+          suffixes: ['Sake Brewery'],
         };
       }
       if (style === 'andean') {
@@ -579,7 +612,7 @@ function describeRuralSite(
           specialty: 'Maize Chicha',
           technique: 'Hearth-boiled courtyard fermentation jars',
           goods: ['spirits'],
-          suffixes: ['Chicha Court', 'Brewhouse'],
+          suffixes: ['Chicha Brewery'],
         };
       }
       const isCider = tempC >= 4 && tempC < 15 && roll < 0.45;
@@ -588,7 +621,7 @@ function describeRuralSite(
           specialty: 'Pressed Cider',
           technique: 'Stone apple-crushing mill, screw press, and oak casks',
           goods: ['cider'],
-          suffixes: ['Cider Mill', 'Ciderworks'],
+          suffixes: ['Cider Mill', 'Cider Press'],
         };
       }
       if (style === 'norse-scandinavian') {
@@ -596,14 +629,14 @@ function describeRuralSite(
           specialty: 'Honey Mead',
           technique: 'Spring-fed fermentation vats and cool cellars',
           goods: ['spirits'],
-          suffixes: ['Meadery', 'Mead Hall'],
+          suffixes: ['Meadery'],
         };
       }
       return {
         specialty: 'Malted Ale',
         technique: 'Spring-fed malthouse, copper mash-tun, and cool cellars',
         goods: ['spirits'],
-        suffixes: ['Brewery', 'Malthouse', 'Brewhouse'],
+        suffixes: ['Brewery'],
       };
     }
 
@@ -615,7 +648,7 @@ function describeRuralSite(
           ? 'Downstream woad and madder dye vats with rinsing channel'
           : 'Downstream lime-soaking pits, oak-bark vats, and drying lofts',
         goods: dye ? ['textiles'] : ['leatherwork'],
-        suffixes: dye ? ['Dyeworks', 'Dye-Vats'] : ['Tannery', 'Tan-Pits', 'Currier Yard'],
+        suffixes: dye ? ['Dyeworks'] : ['Tannery'],
       };
     }
   }
@@ -1325,10 +1358,12 @@ export function generateRuralEconomy(state: WorldState): void {
         siteRng.next(),
       );
       // Encourage geological diversity across gem mines so iconic deposits (Diamond, Ruby,
-      // Sapphire, Emerald, Jade, Topaz, Amber) appear instead of repeating the same gem everywhere.
+      // Sapphire, Emerald, Turquoise, Opal, Jade, Topaz, Aquamarine, Amethyst, Garnet, Amber)
+      // appear instead of repeating the same gem everywhere.
       if (kind === 'mine' && desc.goods.includes('gems')) {
         if (seenGemSpecialties.has(desc.specialty)) {
-          for (let attempt = 0; attempt < 5; attempt++) {
+          const maxGemRoll = seismic >= 95 || elev >= 1100 ? 0.45 : hasTectonics ? 0.39 : 0.31;
+          for (let attempt = 0; attempt < 12; attempt++) {
             const alt = describeRuralSite(
               kind,
               regime,
@@ -1339,7 +1374,7 @@ export function generateRuralEconomy(state: WorldState): void {
               seismic,
               onCoast,
               hasTectonics,
-              siteRng.next() * 0.34,
+              siteRng.next() * maxGemRoll,
             );
             if (alt.goods.includes('gems') && !seenGemSpecialties.has(alt.specialty)) {
               desc = alt;

@@ -250,11 +250,59 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
         seenDeposits.add(dep.specialty);
       }
     }
-    for (const expected of ['Diamond', 'Ruby', 'Sapphire', 'Emerald', 'Jade', 'Topaz', 'Amber', 'Turquoise', 'Lapis Lazuli', 'Iron Ore', 'Gold Ore', 'Silver Ore', 'Coal']) {
+    for (const expected of [
+      'Diamond',
+      'Ruby',
+      'Sapphire',
+      'Emerald',
+      'Turquoise',
+      'Opal',
+      'Jade',
+      'Topaz',
+      'Aquamarine',
+      'Amethyst',
+      'Garnet',
+      'Malachite',
+      'Amber',
+      'Lapis Lazuli',
+      'Carnelian',
+      'Onyx',
+      'Peridot',
+      'Moonstone',
+      'Tourmaline',
+      'Iron Ore',
+      'Gold Ore',
+      'Silver Ore',
+      'Coal',
+    ]) {
       expect(seenDeposits.has(expected), `expected mine deposit ${expected}`).toBe(true);
     }
     for (const dep of seenDeposits) {
       expect(dep).not.toContain('&');
+    }
+
+    // Plain common English craft institution names across all styles (no vague "Yard" or obscure terms)
+    const allCraftKinds = [
+      'mill',
+      'bakery',
+      'brewery',
+      'distillery',
+      'smithy',
+      'tannery',
+      'kiln',
+      'carpenter',
+      'tailor',
+      'jeweler',
+      'general-store',
+      'glassworks',
+      'stonemason',
+    ] as const;
+    for (const style of ARCHITECTURAL_STYLES) {
+      for (const kind of allCraftKinds) {
+        const label = resolveInstitutionLabel(kind, style, 'standard');
+        expect(label, `${style}/${kind}`).not.toMatch(/\b(Yard|Bakehouse|Clothier|Brewhouse|Joinery|Gristmill|Provisioner)\b/i);
+        expect(label, `${style}/${kind}`).not.toContain('&');
+      }
     }
 
     // 2. Single-crop & climate-grounded produce: olive oil in Mediterranean, wine in warm Slavic/temperate, cider in cool orchards

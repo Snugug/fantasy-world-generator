@@ -464,7 +464,7 @@ export const BIOMES_CLIMATE_STYLE: MapStyleSpec = {
       id: 'rural-sites',
       source: 'rural-sites',
       primitive: 'symbol',
-      visible: false,
+      visible: true,
       opacity: 1.0,
       uniforms: { u_textColor: [0.14, 0.13, 0.11, 1.0], u_haloColor: [0.99, 0.98, 0.95, 0.95] },
     },

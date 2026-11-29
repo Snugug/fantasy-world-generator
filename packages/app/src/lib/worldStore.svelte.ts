@@ -1787,7 +1787,7 @@ export class WorldStudioStore {
     ) {
       this.ensureMunicipalitiesOverlayLoaded();
     }
-    if ((layerId === 'land-use' || layerId === 'rural-sites') && visible) {
+    if (layerId === 'land-use' && visible) {
       this.ensureLandUseOverlayLoaded();
     }
     if (this.renderer) {

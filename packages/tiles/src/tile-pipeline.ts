@@ -92,7 +92,7 @@ const MACRO_TRANSIT_SOURCES = new Set<string>([
   'airships',
   'teleportation',
 ]);
-const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'mines-quarries'] as const;
+const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'mines-quarries', 'rural-sites'] as const;
 
 interface SubdivisionVtBundle {
   polygons: ReturnType<typeof geojsonvt> | null;
@@ -559,7 +559,11 @@ export class TilePipeline {
   } {
     const luTile = this.landUseVtIndex?.getTile(coord.z, coord.x, coord.y);
     const landUse = triangulateVtPolygons((luTile?.features ?? []) as unknown as VtLikeFeature[]);
-    const rsTile = this.ruralSitesVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const rsTile = (this.ruralSitesVtIndex ?? this.vtIndexes.get('rural-sites'))?.getTile(
+      coord.z,
+      coord.x,
+      coord.y,
+    );
     const ruralSites = layoutTileSymbols(
       (rsTile?.features ?? []) as unknown as VtLikeFeature[],
       this.glyphAtlas,
