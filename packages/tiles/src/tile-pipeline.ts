@@ -92,7 +92,7 @@ const MACRO_TRANSIT_SOURCES = new Set<string>([
   'airships',
   'teleportation',
 ]);
-const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
+const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'mines-quarries'] as const;
 
 interface SubdivisionVtBundle {
   polygons: ReturnType<typeof geojsonvt> | null;

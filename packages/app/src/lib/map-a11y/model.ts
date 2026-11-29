@@ -1,4 +1,4 @@
-import type { AdministrativeTier, GeoBounds, InstitutionKind } from '@fantasy-maps/core';
+import type { AdministrativeTier, GeoBounds, InstitutionKind, RuralSiteKind } from '@fantasy-maps/core';
 import type { CityA11yLandmark, CityA11yWard, WorldSummary } from '../../worker/protocol.js';
 import { formatSlugLabel } from '../studioHelpers.js';
 
@@ -61,11 +61,27 @@ export interface LandmarkA11yFeature {
   description: string;
 }
 
+export interface RuralSiteA11yFeature {
+  kind: 'rural-site';
+  id: string;
+  siteId: number;
+  polityId: number | null;
+  siteKind: RuralSiteKind;
+  specialty: string;
+  name: string;
+  realmName: string | null;
+  lon: number;
+  lat: number;
+  subtitle: string;
+  description: string;
+}
+
 export type MapA11yFeature =
   | RealmA11yFeature
   | CityA11yFeature
   | WardA11yFeature
-  | LandmarkA11yFeature;
+  | LandmarkA11yFeature
+  | RuralSiteA11yFeature;
 
 export interface CityA11yNode {
   feature: CityA11yFeature;
@@ -78,6 +94,7 @@ export interface RealmA11yGroup {
   label: string;
   realm: RealmA11yFeature | null;
   cities: CityA11yNode[];
+  ruralSites?: RuralSiteA11yFeature[];
 }
 
 export interface CityA11yCacheEntry {
@@ -246,9 +263,50 @@ export function buildRealmA11yGroups(
     return a.name.localeCompare(b.name);
   });
 
+  const ruralSitesByPolity = new Map<number | null, RuralSiteA11yFeature[]>();
+  const settlementNameById = new Map(summary.settlements.map((s) => [s.id, s.name]));
+  for (const rs of summary.ruralSites ?? []) {
+    const pid = rs.polityId > 0 && polityById.has(rs.polityId) ? rs.polityId : null;
+    const realmName = pid !== null ? polityById.get(pid)!.name : null;
+    const nearName = settlementNameById.get(rs.nearestSettlementId) ?? null;
+    const kindLabel = formatSlugLabel(rs.kind);
+    const subtitle = nearName
+      ? `${rs.specialty} · ${kindLabel} near ${nearName}`
+      : `${rs.specialty} · ${kindLabel}`;
+    const description = realmName
+      ? `${rs.specialty} ${kindLabel.toLowerCase()} in ${realmName}. Press Enter to zoom closer.`
+      : `${rs.specialty} ${kindLabel.toLowerCase()}. Press Enter to zoom closer.`;
+    const feat: RuralSiteA11yFeature = {
+      kind: 'rural-site',
+      id: `rural-site-${rs.id}`,
+      siteId: rs.id,
+      polityId: pid,
+      siteKind: rs.kind,
+      specialty: rs.specialty,
+      name: rs.name,
+      realmName,
+      lon: rs.lon,
+      lat: rs.lat,
+      subtitle,
+      description,
+    };
+    const list = ruralSitesByPolity.get(pid) ?? [];
+    list.push(feat);
+    ruralSitesByPolity.set(pid, list);
+  }
+  for (const list of ruralSitesByPolity.values()) {
+    list.sort((a, b) => {
+      const extA = a.siteKind === 'mine' || a.siteKind === 'quarry' || a.siteKind === 'saltworks' ? 0 : 1;
+      const extB = b.siteKind === 'mine' || b.siteKind === 'quarry' || b.siteKind === 'saltworks' ? 0 : 1;
+      if (extA !== extB) return extA - extB;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
   const groups: RealmA11yGroup[] = [];
   for (const polity of sortedPolities) {
     const cities = citiesByPolity.get(polity.id) ?? [];
+    const ruralSites = ruralSitesByPolity.get(polity.id) ?? [];
     const geo = summary.polityGeo?.[polity.id];
     const fallbackBounds = summary.meta.bounds;
     const anchorLon = geo
@@ -278,23 +336,26 @@ export function buildRealmA11yGroups(
       label: polity.name,
       realm: realmFeature,
       cities,
+      ruralSites,
     });
   }
 
-  const unclaimed = citiesByPolity.get(null);
-  if (unclaimed && unclaimed.length > 0) {
+  const unclaimed = citiesByPolity.get(null) ?? [];
+  const unclaimedSites = ruralSitesByPolity.get(null) ?? [];
+  if (unclaimed.length > 0 || unclaimedSites.length > 0) {
     groups.push({
       key: 'realm-unclaimed',
       label: 'Unclaimed Frontier',
       realm: null,
       cities: unclaimed,
+      ruralSites: unclaimedSites,
     });
   }
 
   return groups;
 }
 
-/** Indexes all realm, city, ward, and landmark accessibility features by feature ID. */
+/** Indexes all realm, city, rural site, ward, and landmark accessibility features by feature ID. */
 export function indexA11yFeatures(groups: readonly RealmA11yGroup[]): Map<string, MapA11yFeature> {
   const map = new Map<string, MapA11yFeature>();
   for (const group of groups) {
@@ -303,6 +364,9 @@ export function indexA11yFeatures(groups: readonly RealmA11yGroup[]): Map<string
       map.set(city.feature.id, city.feature);
       for (const ward of city.wards) map.set(ward.id, ward);
       for (const lm of city.landmarks) map.set(lm.id, lm);
+    }
+    for (const rs of group.ruralSites ?? []) {
+      map.set(rs.id, rs);
     }
   }
   return map;
@@ -317,6 +381,8 @@ function featurePriorityRank(feature: MapA11yFeature): number {
       return 4;
     case 'realm':
       return 1;
+    case 'rural-site':
+      return feature.siteKind === 'mine' || feature.siteKind === 'quarry' || feature.siteKind === 'saltworks' ? 4.5 : 5.5;
     case 'ward':
       return 5;
     case 'landmark':
@@ -332,8 +398,8 @@ function featureScaleMagnitude(feature: MapA11yFeature): number {
 
 /**
  * Case-insensitive search across accessibility features in `groups`.
- * Ranks exact matches first, then prefix matches, then substring matches,
- * preferring realms and capitals on ties and capping results to `limit`.
+ * Matches feature names (and specialty/kind metadata for mines, quarries, and rural sites),
+ * ranking exact matches first, then prefix matches, then substring matches.
  */
 export function searchA11yFeatures(
   groups: readonly RealmA11yGroup[],
@@ -361,6 +427,11 @@ export function searchA11yFeatures(
         matchRank = 1;
       } else if (nameLower.includes(q)) {
         matchRank = 2;
+      } else if (
+        feature.kind === 'rural-site' &&
+        (feature.specialty.toLowerCase().includes(q) || feature.subtitle.toLowerCase().includes(q))
+      ) {
+        matchRank = 3;
       } else {
         return;
       }
@@ -379,6 +450,9 @@ export function searchA11yFeatures(
       pushFeature(city.feature);
       for (const ward of city.wards) pushFeature(ward);
       for (const lm of city.landmarks) pushFeature(lm);
+    }
+    for (const rs of group.ruralSites ?? []) {
+      pushFeature(rs);
     }
   }
 
@@ -599,7 +673,7 @@ export function getLayerForFeature(feature: MapA11yFeature): MapNavLayer {
   if (feature.kind === 'realm') {
     return { kind: 'realms' };
   }
-  if (feature.kind === 'city') {
+  if (feature.kind === 'city' || feature.kind === 'rural-site') {
     return feature.polityId !== null
       ? { kind: 'cities', realmKey: `realm-${feature.polityId}` }
       : { kind: 'realms' };

@@ -214,6 +214,7 @@ export function buildRailEconomy(state: WorldState, routes: readonly Route[]): R
   const neighbourKeys = new Set<string>();
   const neighbourPairs: Array<[number, number]> = [];
   for (const r of routes) {
+    if (r.toRuralSiteId !== undefined) continue;
     if (r.medium === 'land' && r.surface) {
       const a = nodeAt(r.cellPath[0]!);
       const b = nodeAt(r.cellPath[r.cellPath.length - 1]!);

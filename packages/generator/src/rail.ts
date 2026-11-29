@@ -8005,7 +8005,9 @@ function emitStationToStationRoutes(
 export function refreshRailTraffic(state: WorldState, routes: ReadonlyArray<Route>): void {
   const railRoutes = routes.filter((r) => r.medium === 'rail');
   if (railRoutes.length === 0) return;
-  const baseRoutes = routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
+  const baseRoutes = routes.filter(
+    (r) => r.toRuralSiteId === undefined && (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river'),
+  );
   const economy = buildRailEconomy(state, baseRoutes);
   const { mesh, meta } = state;
   const R = meta.planetRadiusMeters;

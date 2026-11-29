@@ -86,7 +86,7 @@
   const focusFrame = $derived.by((): { width: number; height: number; labelDrawn: boolean } | null => {
     const f = store.focusedFeature;
     const atlas = store.summary?.glyphAtlas;
-    if (!f || f.kind === 'city' || !atlas) return null;
+    if (!f || f.kind === 'city' || f.kind === 'rural-site' || !atlas) return null;
     const zoom = store.zoom;
     const labelDrawn =
       f.kind === 'realm'
@@ -465,7 +465,11 @@
     lastMatchedSelectionKey = '';
     const targetLayer = getLayerForFeature(feature);
     activeLayer = targetLayer;
-    store.focusMapFeature(feature);
+    if (feature.kind === 'rural-site') {
+      store.activateMapFeature(feature);
+    } else {
+      store.focusMapFeature(feature);
+    }
     const btn = findFeatureButton(feature.id);
     if (btn) {
       suppressNextFocusFromSelectionId = feature.id;

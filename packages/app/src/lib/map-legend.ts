@@ -108,6 +108,9 @@ export function mapLegend(
         { id: 'settlement-provincial', label: 'Provincial seat', description: 'Governs one of a realm’s provinces.', sample: { kind: 'marker', shape: 'ring-dot' } },
         { id: 'settlement-municipal', label: 'Municipal seat', description: 'A town that governs the country round it.', sample: { kind: 'marker', shape: 'dot' } },
         { id: 'settlement-none', label: 'Town or village', description: 'Every other settlement.', sample: { kind: 'marker', shape: 'ring' } },
+        ...(style.layers.some((l) => l.id === 'mines-quarries' && l.visible !== false)
+          ? [{ id: 'place-mine-quarry', label: 'Mine, quarry, or saltworks', description: 'Ore workings, gemstone mine, quarry, or saltern.', sample: { kind: 'marker' as const, shape: 'rural-mining' as const } }]
+          : []),
       ],
     },
     {

@@ -221,10 +221,6 @@ export interface RuralSite {
   siteSeed: number;
   goods: TradeGood[];
   siteContext: RuralSiteContext;
-  /** Optional terrain-routed spur road/trail (flat lon/lat pairs) connecting this site to the nearest road or settlement. */
-  accessRoute?: Float32Array;
-  /** Surface class of `accessRoute` when present. */
-  accessRouteSurface?: 'trail' | 'unpaved-road';
   pinned: boolean;
 }
 

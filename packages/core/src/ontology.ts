@@ -1359,6 +1359,8 @@ export interface Route {
   lengthMeters?: number;
   fromSettlementId: number;
   toSettlementId: number;
+  /** When set, this spur road connects `fromSettlementId` (or the road network) to countryside `RuralSite.id` (`toSettlementId` is `-1`). */
+  toRuralSiteId?: number;
   traffic: {
     trade: number;
     administrative: number;

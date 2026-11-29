@@ -205,7 +205,7 @@
     type="text"
     inputmode="search"
     enterkeyhint="search"
-    placeholder="Search realms, cities, wards, landmarks…"
+    placeholder="Search realms, cities, mines, quarries, wards…"
     autocomplete="off"
     spellcheck="false"
     autofocus

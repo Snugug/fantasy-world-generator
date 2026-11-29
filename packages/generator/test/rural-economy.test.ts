@@ -271,15 +271,38 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
     expect(draftPaddock.label).toBe('Draft-Oxen Paddock');
     expect(draftPaddock.form).toBe('Draft paddock');
 
-    // 3. Countryside mines & rural sites receive terrain-routed accessRoute spur tracks
+    // 3. Countryside mines & rural sites receive first-class terrain-routed `Route` spurs in `state.routes`
     const world = makeSmallWorld(2026);
-    const sitesWithAccess = (world.ruralSites ?? []).filter((s) => s.accessRoute && s.accessRoute.length >= 4);
-    expect(sitesWithAccess.length).toBeGreaterThan(0);
-    for (const s of sitesWithAccess) {
-      expect(s.accessRouteSurface === 'unpaved-road' || s.accessRouteSurface === 'trail').toBe(true);
+    const ruralRoutes = world.routes.filter((r) => r.toRuralSiteId !== undefined);
+    expect(ruralRoutes.length).toBeGreaterThan(0);
+    for (const r of ruralRoutes) {
+      expect(r.medium).toBe('land');
+      expect(r.surface === 'unpaved-road' || r.surface === 'trail').toBe(true);
+      expect(r.coordinates.length).toBeGreaterThanOrEqual(4);
+      expect((r.lengthMeters ?? 0)).toBeGreaterThan(0);
     }
 
-    // 4. Mining settlements receive a peri-urban mine complex
+    // 4. Every countryside smelter sits within 2 mesh hops of an actual ore mine (never isolated 200 km away)
+    const oreMineCells = new Set(
+      (world.ruralSites ?? []).filter((s) => s.kind === 'mine' && s.goods.includes('ore')).map((s) => s.cellId),
+    );
+    const within2Hops = new Set<number>(oreMineCells);
+    for (const mc of oreMineCells) {
+      const s1 = world.mesh.cellNeighborOffsets[mc]!;
+      const e1 = world.mesh.cellNeighborOffsets[mc + 1]!;
+      for (let k = s1; k < e1; k++) {
+        const nb1 = world.mesh.cellNeighborIds[k]!;
+        within2Hops.add(nb1);
+        const s2 = world.mesh.cellNeighborOffsets[nb1]!;
+        const e2 = world.mesh.cellNeighborOffsets[nb1 + 1]!;
+        for (let j = s2; j < e2; j++) within2Hops.add(world.mesh.cellNeighborIds[j]!);
+      }
+    }
+    for (const sm of (world.ruralSites ?? []).filter((s) => s.kind === 'smelter')) {
+      expect(within2Hops.has(sm.cellId), `smelter ${sm.name} should sit within 2 hops of an ore mine`).toBe(true);
+    }
+
+    // 5. Mining settlements receive a peri-urban mine complex
     const miningTown = world.settlements.find((s) => (s.economy.surplusDeficit.ore ?? 0) > 3 || (s.economy.sectors.mining ?? 0) >= 0.16);
     if (miningTown) {
       const geom = synthesizeSettlementGeometry(world, miningTown);

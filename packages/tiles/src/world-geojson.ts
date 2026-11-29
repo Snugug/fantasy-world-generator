@@ -1023,6 +1023,7 @@ export interface WorldGeoJsonCollections {
   'map-frame': GeoJSON.FeatureCollection;
   'country-labels': GeoJSON.FeatureCollection;
   'city-labels': GeoJSON.FeatureCollection;
+  'mines-quarries': GeoJSON.FeatureCollection;
   [key: string]: GeoJSON.FeatureCollection;
 }
 
@@ -1327,47 +1328,6 @@ export function buildWorldGeoJsonSources(
         type: 'Feature',
         id: r.id,
         properties: { category: surfaceCat, scalarA, scalarB },
-        geometry: { type: 'LineString', coordinates: run },
-      });
-    }
-  }
-
-  // Emit countryside mine, quarry, smelter, saltworks, and estate spur roads into the land routes layer
-  for (const site of state.ruralSites ?? []) {
-    if (!site.accessRoute || site.accessRoute.length < 4) continue;
-    const pts = flatCoordsToLine(site.accessRoute);
-    if (pts.length < 2) continue;
-    const surfaceCat = site.accessRouteSurface === 'unpaved-road' ? 2 : 1;
-    const scalarA = site.category === 'mining' || site.category === 'industry' ? 0.32 : 0.18;
-    let run: Array<Point2D> = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]!;
-      const b = pts[i + 1]!;
-      const ka = quantPt(a);
-      const kb = quantPt(b);
-      if (ka === kb) continue;
-      const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-      if (seenLandSegments.has(segKey)) {
-        if (run.length >= 2) {
-          routeFeatures.push({
-            type: 'Feature',
-            id: 900_000 + site.id,
-            properties: { category: surfaceCat, scalarA, scalarB: 0 },
-            geometry: { type: 'LineString', coordinates: run },
-          });
-        }
-        run = [];
-      } else {
-        seenLandSegments.add(segKey);
-        if (run.length === 0) run.push(a, b);
-        else run.push(b);
-      }
-    }
-    if (run.length >= 2) {
-      routeFeatures.push({
-        type: 'Feature',
-        id: 900_000 + site.id,
-        properties: { category: surfaceCat, scalarA, scalarB: 0 },
         geometry: { type: 'LineString', coordinates: run },
       });
     }
@@ -1839,6 +1799,26 @@ export function buildWorldGeoJsonSources(
     'city-labels': {
       type: 'FeatureCollection',
       features: settlementPoints,
+    },
+    'mines-quarries': {
+      type: 'FeatureCollection',
+      features: (state.ruralSites ?? [])
+        .filter((s) => s.category === 'mining')
+        .map((s) => ({
+          type: 'Feature' as const,
+          id: 600_000 + s.id,
+          properties: {
+            name: s.name,
+            kind: s.kind,
+            category: 43,
+            priority: s.kind === 'mine' ? 76 : 68,
+            minZoom: 4,
+          },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [s.lon, s.lat],
+          },
+        })),
     },
   };
 }
@@ -2591,9 +2571,11 @@ export function buildRuralSitesGeoJsonSource(state: WorldState): GeoJSON.Feature
         return 44;
     }
   };
-  const features: GeoJSON.Feature[] = sites.map((s) => {
+  const features: GeoJSON.Feature[] = sites
+    .filter((s) => s.category !== 'mining')
+    .map((s) => {
     const cat = catOf(s.category);
-    const isExtractiveOrIndustrial = s.category === 'mining' || s.category === 'industry';
+    const isIndustrial = s.category === 'industry';
     return {
       type: 'Feature',
       id: 600_000 + s.id,
@@ -2601,8 +2583,8 @@ export function buildRuralSitesGeoJsonSource(state: WorldState): GeoJSON.Feature
         name: s.name,
         kind: s.kind,
         category: cat,
-        priority: isExtractiveOrIndustrial ? 65 + (s.kind === 'mine' ? 10 : 0) : 45,
-        minZoom: isExtractiveOrIndustrial ? 4 : 5,
+        priority: isIndustrial ? 65 : 45,
+        minZoom: isIndustrial ? 4 : 5,
       },
       geometry: {
         type: 'Point',

@@ -138,6 +138,19 @@
       const tier = TIER[hit.settlement.administrativeTier];
       return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
     }
+    if (feature?.kind === 'rural-site') {
+      const rs = (store.summary?.ruralSites ?? []).find((r) => r.id === feature.siteId) ?? hit.ruralSite;
+      if (rs) {
+        return {
+          kind: 'rural-site',
+          icon: RURAL_CATEGORY_ICON[rs.category].icon,
+          title: rs.name,
+          kicker: formatSlugLabel(rs.kind),
+          ward: null,
+          landUse: null,
+        };
+      }
+    }
     if (hit.ruralSite) {
       return {
         kind: 'rural-site',
@@ -377,9 +390,13 @@
    */
   function formatRouteSummary(route: Route, serviceKinds?: readonly string[], express?: boolean): { icon: string | null; label: string } {
     const settlements = store.summary?.settlements ?? [];
+    const ruralSites = store.summary?.ruralSites ?? [];
     const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
-    const toName = settlements.find((s) => s.id === route.toSettlementId)?.name;
-    const endpoints = fromName && toName ? ` (${fromName} – ${toName})` : '';
+    const toName =
+      route.toRuralSiteId !== undefined
+        ? ruralSites.find((rs) => rs.id === route.toRuralSiteId)?.name
+        : settlements.find((s) => s.id === route.toSettlementId)?.name;
+    const endpoints = fromName && toName ? ` (${fromName} – ${toName})` : toName ? ` (${toName})` : '';
 
     switch (route.medium) {
       case 'rail':
@@ -649,8 +666,12 @@
       </div>
     {/if}
 
-    {#if hit.ruralSite}
-      {@const site = hit.ruralSite}
+    {@const inspectedRuralSite =
+      feature?.kind === 'rural-site'
+        ? ((store.summary?.ruralSites ?? []).find((r) => r.id === feature.siteId) ?? hit.ruralSite)
+        : hit.ruralSite}
+    {#if inspectedRuralSite}
+      {@const site = inspectedRuralSite}
       <div class="rural-site-card" data-testid="inspector-rural-site">
         {#if hit.building}
           <div class="fact-row">

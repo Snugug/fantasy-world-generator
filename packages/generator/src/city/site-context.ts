@@ -960,7 +960,8 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     const passesThrough =
       !isFrom &&
       !isTo &&
-      Array.isArray(route.cellPath) &&
+      route.cellPath &&
+      route.cellPath.length > 0 &&
       route.cellPath.includes(settlement.cellId);
     if (!isFrom && !isTo && !passesThrough) continue;
 

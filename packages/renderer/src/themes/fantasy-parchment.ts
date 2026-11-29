@@ -590,6 +590,14 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       uniforms: { u_textColor: [0.24, 0.1, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
     },
     {
+      id: 'mines-quarries',
+      source: 'mines-quarries',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.18, 0.12, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+    },
+    {
       id: 'rural-sites',
       source: 'rural-sites',
       primitive: 'symbol',

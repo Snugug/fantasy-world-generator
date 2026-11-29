@@ -16,7 +16,7 @@ export interface SettlementGraph {
 }
 
 export function isSurfaceRoute(r: Route): boolean {
-  return r.medium === 'land' || r.medium === 'river' || r.medium === 'sea';
+  return r.toRuralSiteId === undefined && (r.medium === 'land' || r.medium === 'river' || r.medium === 'sea');
 }
 
 export function surfaceCostPerKm(r: Route): { perKm: number; fixed: number } {

@@ -458,6 +458,14 @@ export const CLEAN_ATLAS_STYLE: MapStyleSpec = {
       uniforms: { u_textColor: [0.24, 0.12, 0.1, 1.0], u_haloColor: [0.99, 0.97, 0.94, 0.95] },
     },
     {
+      id: 'mines-quarries',
+      source: 'mines-quarries',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.14, 0.13, 0.11, 1.0], u_haloColor: [0.99, 0.98, 0.95, 0.95] },
+    },
+    {
       id: 'rural-sites',
       source: 'rural-sites',
       primitive: 'symbol',

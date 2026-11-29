@@ -10,15 +10,18 @@ import {
   type Biome,
   type Culture,
   type Namebase,
+  type Route,
   type RuralSite,
   type RuralSiteKind,
   type Settlement,
   type TradeGood,
   type WorldState,
 } from '@fantasy-maps/core';
+import { haversineMeters } from './det-geo.js';
 import { detAtan2, detCos, detSin } from './det-math.js';
 import { MinHeap } from './min-heap.js';
 import { generateBurgName } from './naming.js';
+import { smoothSingleRoadChainCoords } from './road-graph.js';
 
 const SALT_BIOMES: ReadonlySet<Biome> = new Set(['desert', 'mediterranean-scrub', 'savanna']);
 const FOREST_BIOMES: ReadonlySet<Biome> = new Set([
@@ -594,7 +597,10 @@ function coarseClusterHash(lon: number, lat: number, seed: number, freq: number)
  * and invariant to rail/airship/teleportation toggles.
  */
 export function generateRuralEconomy(state: WorldState): void {
-  const { mesh, cells, settlements, cultures, namebases, routes } = state;
+  const { mesh, cells, settlements, cultures, namebases } = state;
+  // Clear previously generated unpinned rural-site spur routes before regenerating
+  state.routes = state.routes.filter((r) => r.toRuralSiteId === undefined || r.pinned);
+  const routes = state.routes;
   const n = mesh.cellCount;
 
   if (!cells.ruralLandUse || cells.ruralLandUse.length !== n) {
@@ -994,7 +1000,7 @@ export function generateRuralEconomy(state: WorldState): void {
         kind: 'orchard-estate',
         score: 1.0 + (onRoad ? 0.3 : 0) + (hops <= 3 ? 0.3 : 0) + jitter,
       });
-      if (hops <= 4 && (flux >= 3 || onRoad) && rng.next() < 0.26) {
+      if (hops <= 2 && (flux >= 3 || onRoad) && rng.next() < 0.28) {
         buckets['brewery-winery'].push({
           cellId: c,
           kind: 'brewery-winery',
@@ -1010,7 +1016,7 @@ export function generateRuralEconomy(state: WorldState): void {
         kind: 'pastoral-ranch',
         score: 0.9 + (onRoad ? 0.25 : 0) + jitter,
       });
-      if (flux >= 6 && hops <= 3) {
+      if (flux >= 6 && hops <= 2) {
         buckets['tannery-dyeworks'].push({
           cellId: c,
           kind: 'tannery-dyeworks',
@@ -1026,15 +1032,8 @@ export function generateRuralEconomy(state: WorldState): void {
         kind: 'logging-camp',
         score: 0.85 + (flux >= 6 ? 0.35 : 0) + (onRoad ? 0.3 : 0) + jitter,
       });
-      // Smelters where timber meets uplands/ore
-      if (elev >= 360 || slope >= 0.03) {
-        buckets.smelter.push({
-          cellId: c,
-          kind: 'smelter',
-          score: 0.9 + (flux >= 6 ? 0.3 : 0) + (elev / 1500) * 0.4 + jitter,
-        });
-      }
-      if (hops <= 4 && onRoad) {
+      // Countryside kilns stay near settlements & roads; smelters are seeded strictly adjacent to placed mines below
+      if (hops <= 2 && onRoad) {
         buckets['kiln-works'].push({
           cellId: c,
           kind: 'kiln-works',
@@ -1063,13 +1062,13 @@ export function generateRuralEconomy(state: WorldState): void {
         score: 0.95 + (coast ? 0.3 : 0) + (onRoad ? 0.2 : 0) + jitter,
       });
     }
-    if (hops <= 3 && onRoad && rng.next() < 0.22) {
+    if (hops <= 2 && onRoad && rng.next() < 0.24) {
       buckets['brewery-winery'].push({ cellId: c, kind: 'brewery-winery', score: 0.85 + jitter });
     }
-    if (hops <= 3 && flux >= 6 && rng.next() < 0.18) {
+    if (hops <= 2 && flux >= 6 && rng.next() < 0.20) {
       buckets['tannery-dyeworks'].push({ cellId: c, kind: 'tannery-dyeworks', score: 0.88 + jitter });
     }
-    if (hops <= 3 && onRoad && rng.next() < 0.16) {
+    if (hops <= 2 && onRoad && rng.next() < 0.18) {
       buckets['kiln-works'].push({ cellId: c, kind: 'kiln-works', score: 0.82 + jitter });
     }
   }
@@ -1095,12 +1094,56 @@ export function generateRuralEconomy(state: WorldState): void {
   let nextSiteId = pinnedSites.reduce((m, s) => Math.max(m, s.id), 0) + 1;
   const usedNames = new Set<string>(pinnedSites.map((s) => s.name));
   const usedSiteCells = new Set<number>(occupiedCells);
+  const placedOreMineCells: number[] = [];
 
   for (const [kind, quota] of quotas) {
+    // Smelters / bloomeries are sited strictly within 1-2 cells of an actual placed ore mine
+    // where wood charcoal or waterpower meets the ore — never isolated 200 km away in wilderness!
+    if (kind === 'smelter' && placedOreMineCells.length > 0) {
+      const smelterSeen = new Set<number>();
+      for (const mineCell of placedOreMineCells) {
+        const ring1: number[] = [];
+        const s1 = mesh.cellNeighborOffsets[mineCell]!;
+        const e1 = mesh.cellNeighborOffsets[mineCell + 1]!;
+        for (let k = s1; k < e1; k++) {
+          const nb = mesh.cellNeighborIds[k]!;
+          if (cells.elevationMeters[nb]! >= 0 && cells.waterbodyId[nb] === -1) ring1.push(nb);
+        }
+        const candidates2 = new Set<number>(ring1);
+        for (const r1 of ring1) {
+          const s2 = mesh.cellNeighborOffsets[r1]!;
+          const e2 = mesh.cellNeighborOffsets[r1 + 1]!;
+          for (let k = s2; k < e2; k++) {
+            const nb2 = mesh.cellNeighborIds[k]!;
+            if (cells.elevationMeters[nb2]! >= 0 && cells.waterbodyId[nb2] === -1) candidates2.add(nb2);
+          }
+        }
+        for (const c of candidates2) {
+          if (c === mineCell || smelterSeen.has(c) || usedSiteCells.has(c) || isSettlementCell[c] === 1) continue;
+          smelterSeen.add(c);
+          const bName = BIOMES[cells.biomeId[c]!]!;
+          const isWooded = FOREST_BIOMES.has(bName);
+          const hasStream = (cells.runoffFlux[c] ?? 0) >= 5;
+          if (!isWooded && !hasStream && onLandRoute[c] !== 1) continue;
+          const isAdj1 = ring1.includes(c);
+          buckets.smelter.push({
+            cellId: c,
+            kind: 'smelter',
+            score:
+              (isAdj1 ? 1.3 : 0.95) +
+              (isWooded ? 0.35 : 0) +
+              (hasStream ? 0.35 : 0) +
+              (onLandRoute[c] === 1 ? 0.25 : 0) +
+              rng.next() * 0.2,
+          });
+        }
+      }
+    }
+
     const list = buckets[kind];
     list.sort((a, b2) => b2.score - a.score || a.cellId - b2.cellId);
     let placedForKind = 0;
-    const spacingMult = kind === 'mine' || kind === 'saltworks' ? 0.72 : 1.0;
+    const spacingMult = kind === 'mine' || kind === 'saltworks' ? 0.72 : kind === 'smelter' ? 0.45 : 1.0;
 
     for (let i = 0; i < list.length && placedForKind < quota; i++) {
       const cand = list[i]!;
@@ -1186,19 +1229,25 @@ export function generateRuralEconomy(state: WorldState): void {
       });
 
       usedSiteCells.add(c);
+      if (kind === 'mine' && desc.goods.includes('ore')) {
+        placedOreMineCells.push(c);
+      }
       placedCoords.push([lon, lat]);
       placedForKind++;
     }
   }
 
-  // 7. Build terrain-routed spur roads & mule trails connecting countryside mines, quarries,
-  // saltworks, smelters, and off-road sites cleanly into the existing road network.
+  // 7. Build first-class terrain-routed `Route` spurs connecting countryside mines, quarries,
+  // saltworks, smelters, and off-road sites cleanly into the existing road & city gate network.
+  const settlementByCell = new Map<number, Settlement>(sortedSettlements.map((s) => [s.cellId, s]));
   const networkCoordByCell = new Map<number, [number, number]>();
+  const networkSettByCell = new Map<number, number>();
   for (const s of sortedSettlements) {
     networkCoordByCell.set(s.cellId, [s.lon, s.lat]);
+    networkSettByCell.set(s.cellId, s.id);
   }
   for (const r of routes) {
-    if (r.medium !== 'land') continue;
+    if (r.medium !== 'land' || r.toRuralSiteId !== undefined) continue;
     const path = r.cellPath;
     const coords = r.coordinates;
     const ptCount = coords.length >>> 1;
@@ -1225,6 +1274,7 @@ export function generateRuralEconomy(state: WorldState): void {
         }
       }
       networkCoordByCell.set(c, [bestX, bestY]);
+      networkSettByCell.set(c, nearestSettId[c]! >= 0 ? nearestSettId[c]! : r.fromSettlementId);
     }
   }
 
@@ -1242,9 +1292,66 @@ export function generateRuralEconomy(state: WorldState): void {
   const seenArr = new Uint32Array(n);
   let searchGen = 0;
   const MAX_SPUR_HOPS = 24;
+  const R = state.meta.planetRadiusMeters;
+
+  const pushRuralRoute = (
+    site: RuralSite,
+    cellChainFromNetwork: number[],
+    startCoord: [number, number],
+    fromSettlementId: number,
+    surface: 'trail' | 'unpaved-road',
+  ): void => {
+    let smoothPts: Array<[number, number]>;
+    if (cellChainFromNetwork.length >= 2) {
+      smoothPts = smoothSingleRoadChainCoords(state, cellChainFromNetwork, settlementByCell);
+      if (smoothPts.length >= 2) {
+        smoothPts[0] = [Math.fround(startCoord[0]), Math.fround(startCoord[1])];
+        smoothPts[smoothPts.length - 1] = [Math.fround(site.lon), Math.fround(site.lat)];
+      }
+    } else {
+      smoothPts = [
+        [Math.fround(startCoord[0]), Math.fround(startCoord[1])],
+        [Math.fround(site.lon), Math.fround(site.lat)],
+      ];
+    }
+    if (smoothPts.length < 2) return;
+    const flat = new Float32Array(smoothPts.length * 2);
+    let lengthM = 0;
+    for (let i = 0; i < smoothPts.length; i++) {
+      flat[i * 2] = smoothPts[i]![0];
+      flat[i * 2 + 1] = smoothPts[i]![1];
+      if (i > 0) {
+        lengthM += haversineMeters(
+          smoothPts[i - 1]![0],
+          smoothPts[i - 1]![1],
+          smoothPts[i]![0],
+          smoothPts[i]![1],
+          R,
+        );
+      }
+    }
+    const route: Route = {
+      id: 900_000 + site.id,
+      medium: 'land',
+      surface,
+      cellPath: Uint32Array.from(cellChainFromNetwork),
+      coordinates: flat,
+      lengthMeters: lengthM,
+      fromSettlementId,
+      toSettlementId: -1,
+      toRuralSiteId: site.id,
+      traffic: {
+        trade: surface === 'unpaved-road' ? 0.32 : 0.16,
+        administrative: 0,
+        pilgrimage: 0,
+        military: 0,
+      },
+      pinned: false,
+    };
+    routes.push(route);
+  };
 
   for (const site of sitesForSpurs) {
-    if (site.pinned && site.accessRoute && site.accessRoute.length >= 4) continue;
     const startCell = site.cellId;
     if (startCell < 0 || startCell >= n) continue;
 
@@ -1261,8 +1368,8 @@ export function generateRuralEconomy(state: WorldState): void {
     if (directTarget) {
       const d = Math.hypot(directTarget[0] - site.lon, directTarget[1] - site.lat);
       if (d > 0.0004) {
-        site.accessRoute = new Float32Array([site.lon, site.lat, directTarget[0], directTarget[1]]);
-        site.accessRouteSurface = spurSurface;
+        const fromId = networkSettByCell.get(startCell) ?? site.nearestSettlementId;
+        pushRuralRoute(site, [startCell], directTarget, fromId, spurSurface);
       }
       continue;
     }
@@ -1317,48 +1424,27 @@ export function generateRuralEconomy(state: WorldState): void {
     }
 
     if (goalCell >= 0) {
-      const cellChain: number[] = [];
+      // Trace goalCell -> ... -> startCell (from settlement/road OUTWARD to the rural site!)
+      const cellChainFromNetwork: number[] = [];
       let cur = goalCell;
       while (cur >= 0) {
-        cellChain.push(cur);
+        cellChainFromNetwork.push(cur);
         if (cur === startCell) break;
         cur = parentArr[cur]!;
       }
-      cellChain.reverse();
-
-      const rawPts: Array<[number, number]> = [[site.lon, site.lat]];
-      for (let i = 1; i < cellChain.length - 1; i++) {
-        const cid = cellChain[i]!;
-        rawPts.push([mesh.cellLon[cid]!, mesh.cellLat[cid]!]);
-      }
-      const endCoord = networkCoordByCell.get(goalCell) ?? [mesh.cellLon[goalCell]!, mesh.cellLat[goalCell]!];
-      rawPts.push([endCoord[0], endCoord[1]]);
-
-      // Single gentle Chaikin smoothing pass keeping endpoints anchored so spur tracks look organic
-      const smoothPts: Array<[number, number]> = [rawPts[0]!];
-      if (rawPts.length >= 3) {
-        for (let i = 0; i < rawPts.length - 1; i++) {
-          const p0 = rawPts[i]!;
-          const p1 = rawPts[i + 1]!;
-          if (i > 0) smoothPts.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
-          if (i < rawPts.length - 2) smoothPts.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
-        }
-      }
-      smoothPts.push(rawPts[rawPts.length - 1]!);
-
-      const flat = new Float32Array(smoothPts.length * 2);
-      for (let i = 0; i < smoothPts.length; i++) {
-        flat[i * 2] = smoothPts[i]![0];
-        flat[i * 2 + 1] = smoothPts[i]![1];
-      }
-      site.accessRoute = flat;
-      site.accessRouteSurface = spurSurface;
+      const startCoord = networkCoordByCell.get(goalCell) ?? [mesh.cellLon[goalCell]!, mesh.cellLat[goalCell]!];
+      const fromId = settlementByCell.get(goalCell)?.id ?? networkSettByCell.get(goalCell) ?? site.nearestSettlementId;
+      pushRuralRoute(site, cellChainFromNetwork, startCoord, fromId, spurSurface);
 
       // Register spur cells so neighboring mines/smelters branch cleanly off this haulage road
-      for (let i = 0; i < cellChain.length - 1; i++) {
-        const cid = cellChain[i]!;
+      for (let i = 1; i < cellChainFromNetwork.length; i++) {
+        const cid = cellChainFromNetwork[i]!;
         if (!networkCoordByCell.has(cid)) {
-          networkCoordByCell.set(cid, i === 0 ? [site.lon, site.lat] : [mesh.cellLon[cid]!, mesh.cellLat[cid]!]);
+          networkCoordByCell.set(
+            cid,
+            cid === startCell ? [site.lon, site.lat] : [mesh.cellLon[cid]!, mesh.cellLat[cid]!],
+          );
+          networkSettByCell.set(cid, fromId);
         }
       }
     }
@@ -1370,7 +1456,8 @@ export function generateRuralEconomy(state: WorldState): void {
 }
 
 /**
- * Remaps `state.ruralSites` lon/lat, `accessRoute` coordinates, and rotates `orientationRad` during world rescale/rotation.
+ * Remaps `state.ruralSites` lon/lat and rotates `orientationRad` during world rescale/rotation.
+ * (Rural-site spur roads are first-class `state.routes` and are remapped automatically with routes.)
  */
 export function remapRuralSites(
   state: WorldState,
@@ -1384,15 +1471,6 @@ export function remapRuralSites(
     const [lon, lat] = remapPoint(site.lon, site.lat);
     site.lon = lon;
     site.lat = lat;
-    if (site.accessRoute && site.accessRoute.length >= 4) {
-      const remapped = new Float32Array(site.accessRoute.length);
-      for (let i = 0; i + 1 < site.accessRoute.length; i += 2) {
-        const [rx, ry] = remapPoint(site.accessRoute[i]!, site.accessRoute[i + 1]!);
-        remapped[i] = rx;
-        remapped[i + 1] = ry;
-      }
-      site.accessRoute = remapped;
-    }
     if (quarterTurnsCw !== 0) {
       site.orientationRad = detAtan2(detSin(site.orientationRad + rotDelta), detCos(site.orientationRad + rotDelta));
     }

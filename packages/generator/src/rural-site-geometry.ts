@@ -34,6 +34,7 @@ import {
   type VoronoiParcelSeed,
 } from './city/cadastral-fields.js';
 import {
+  distPointToSegmentSq,
   ensureClosedUniqueRing,
   ensureWinding,
   insetPoly,
@@ -375,39 +376,114 @@ export function synthesizeRuralSiteGeometry(
       const laneB = toWorld(R * 1.12, 0, cosA, sinA);
       pushLane([laneA, laneB], 4.5, 11);
       const cells = buildEstateVoronoi(40, R * 1.05, laneA, laneB);
-      cells.forEach((poly, idx) => {
-        const prod = resolveParcelProduce('orchard', site.regime, site.style, biome, tempC, precip, rng.next());
-        pushGround(poly, 'orchard', idx % 4, 9, prod.label, prod.good, prod.form);
-        pushEnclosure(poly, 1.0, 12);
-        const canopyInset = insetConvexPoly(poly, 4.5);
-        if (canopyInset.length >= 3) {
-          const cStats = polygonStats(canopyInset);
-          const span = Math.max(cStats.maxX - cStats.minX, cStats.maxY - cStats.minY) * 0.65;
-          if (prod.isTrellis) {
-            const rowStep = Math.max(8.5, Math.min(12.0, Math.sqrt(cStats.area) / 13));
-            let count = 0;
-            for (let ly = -span; ly <= span && count < 90; ly += rowStep) {
-              for (let lx = -span; lx <= span && count < 90; lx += 8.0) {
-                const tx = cStats.cx + lx * cosA - ly * sinA;
-                const ty = cStats.cy + lx * sinA + ly * cosA;
-                if (pointInPoly(tx, ty, canopyInset)) {
-                  pushGround(rectPoly(6.4, 3.0, ang, tx, ty), 'canopy-zone', 3, 12);
-                  count++;
+      // One consistent estate crop and sun-facing trellis axis across the whole orchard/vineyard
+      const estateProd = resolveParcelProduce('orchard', site.regime, site.style, biome, tempC, precip, rng.next());
+      const solarAxis =
+        site.regime === 'hillside-terrace' ? ang : Math.PI * 0.5 + rng.range(-0.12, 0.12);
+      const cosS = Math.cos(solarAxis);
+      const sinS = Math.sin(solarAxis);
+
+      cells.forEach((poly) => {
+        pushGround(poly, 'orchard', 0, 9, estateProd.label, estateProd.good, estateProd.form);
+        // Only draw perimeter fence along exterior edges (never windbreaks cutting through the contiguous grove!)
+        for (let ei = 0; ei < poly.length; ei++) {
+          const ea = poly[ei]!;
+          const eb = poly[(ei + 1) % poly.length]!;
+          const mx = (ea[0] + eb[0]) * 0.5;
+          const my = (ea[1] + eb[1]) * 0.5;
+          let shared = false;
+          for (const other of cells) {
+            if (other === poly) continue;
+            for (let k = 0; k < other.length; k++) {
+              const oc = other[k]!;
+              const od = other[(k + 1) % other.length]!;
+              if (distPointToSegmentSq(mx, my, oc[0], oc[1], od[0], od[1]) < 49) {
+                shared = true;
+                break;
+              }
+            }
+            if (shared) break;
+          }
+          if (!shared) {
+            walls.push({
+              id: wallId++,
+              coords: encodeMeterPolyline([ea, eb]),
+              material: fenceMat,
+              thicknessMeters: 0.9,
+              enclosureRank: 0,
+              minZoom: 12,
+              styleIndex: styleIdx,
+            });
+          }
+        }
+
+        const canopyInset = insetConvexPoly(poly, estateProd.isTrellis ? 2.8 : 3.2);
+        if (canopyInset.length < 3) return;
+        const cStats = polygonStats(canopyInset);
+        if (estateProd.isTrellis) {
+          const localPts: Array<[number, number]> = canopyInset.map((p) => {
+            const dx = p[0] - cStats.cx;
+            const dy = p[1] - cStats.cy;
+            return [dx * cosS + dy * sinS, -dx * sinS + dy * cosS];
+          });
+          let minV = Infinity;
+          let maxV = -Infinity;
+          for (const lp of localPts) {
+            if (lp[1] < minV) minV = lp[1];
+            if (lp[1] > maxV) maxV = lp[1];
+          }
+          const spanV = maxV - minV;
+          if (spanV < 5) return;
+          const rowStep = Math.max(6.8, Math.min(9.2, spanV / 14));
+          for (let v = minV + rowStep * 0.5; v <= maxV - rowStep * 0.35; v += rowStep) {
+            let uMin = Infinity;
+            let uMax = -Infinity;
+            for (let i = 0; i < localPts.length; i++) {
+              const p0 = localPts[i]!;
+              const p1 = localPts[(i + 1) % localPts.length]!;
+              if ((p0[1] <= v && p1[1] >= v) || (p1[1] <= v && p0[1] >= v)) {
+                const dy = p1[1] - p0[1];
+                if (Math.abs(dy) < 1e-6) {
+                  uMin = Math.min(uMin, p0[0], p1[0]);
+                  uMax = Math.max(uMax, p0[0], p1[0]);
+                } else {
+                  const u = p0[0] + ((v - p0[1]) / dy) * (p1[0] - p0[0]);
+                  if (u < uMin) uMin = u;
+                  if (u > uMax) uMax = u;
                 }
               }
             }
-          } else {
-            const step = Math.max(10.5, Math.min(14.5, Math.sqrt(cStats.area) / 10));
-            const treeR = Math.max(3.4, Math.min(4.5, step * 0.34));
-            let trees = 0;
-            for (let ly = -span; ly <= span && trees < 80; ly += step) {
-              for (let lx = -span; lx <= span && trees < 80; lx += step) {
-                const tx = cStats.cx + lx * cosA - ly * sinA;
-                const ty = cStats.cy + lx * sinA + ly * cosA;
-                if (pointInPoly(tx, ty, canopyInset)) {
-                  pushGround(regularPoly(6, treeR, ang, tx, ty), 'canopy-zone', 3, 12);
-                  trees++;
-                }
+            const rowLen = uMax - uMin - 1.6;
+            if (rowLen >= 5.5) {
+              const uMid = (uMin + uMax) * 0.5;
+              const wx = cStats.cx + uMid * cosS - v * sinS;
+              const wy = cStats.cy + uMid * sinS + v * cosS;
+              pushGround(rectPoly(rowLen, 3.1, solarAxis, wx, wy), 'canopy-zone', 3, 11);
+            }
+          }
+        } else {
+          const step = Math.max(9.0, Math.min(13.5, Math.sqrt(cStats.area / 145)));
+          const treeR = Math.max(3.6, Math.min(5.0, step * 0.42));
+          let minU = Infinity;
+          let maxU = -Infinity;
+          let minV = Infinity;
+          let maxV = -Infinity;
+          for (const p of canopyInset) {
+            const dx = p[0] - cStats.cx;
+            const dy = p[1] - cStats.cy;
+            const u = dx * cosS + dy * sinS;
+            const v = -dx * sinS + dy * cosS;
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
+          for (let ly = minV + step * 0.45; ly <= maxV - step * 0.3; ly += step) {
+            for (let lx = minU + step * 0.45; lx <= maxU - step * 0.3; lx += step) {
+              const tx = cStats.cx + lx * cosS - ly * sinS;
+              const ty = cStats.cy + lx * sinS + ly * cosS;
+              if (pointInPoly(tx, ty, canopyInset)) {
+                pushGround(regularPoly(6, treeR, solarAxis, tx, ty), 'canopy-zone', 3, 11);
               }
             }
           }

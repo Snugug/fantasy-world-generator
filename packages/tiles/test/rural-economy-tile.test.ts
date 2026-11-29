@@ -27,9 +27,11 @@ describe('Rural economy tiles and spatial hit-testing', () => {
     },
   });
 
-  it('builds dissolved land-use polygons and rural-site point features', () => {
+  it('builds dissolved land-use polygons, always-visible mines-quarries, and lazy rural-site points', () => {
     const landUse = buildLandUseGeoJsonSource(world);
     const ruralSites = buildRuralSitesGeoJsonSource(world);
+    const pipeline = new TilePipeline(world);
+    const minesQuarries = pipeline.geoJsonSources['mines-quarries'];
 
     expect(landUse.features.length).toBeGreaterThan(0);
     for (const f of landUse.features) {
@@ -37,8 +39,8 @@ describe('Rural economy tiles and spatial hit-testing', () => {
       expect(f.properties?.category).toBeLessThanOrEqual(8);
     }
 
-    expect(ruralSites.features.length).toBe(world.ruralSites!.length);
-    for (const f of ruralSites.features) {
+    expect(ruralSites.features.length + minesQuarries.features.length).toBe(world.ruralSites!.length);
+    for (const f of [...ruralSites.features, ...minesQuarries.features]) {
       const cat = f.properties?.category as number;
       expect(cat).toBeGreaterThanOrEqual(40);
       expect(cat).toBeLessThanOrEqual(44);
@@ -46,7 +48,7 @@ describe('Rural economy tiles and spatial hit-testing', () => {
     }
   });
 
-  it('compiles lazy land-use/rural-site tiles and high-zoom countryside site geometry', () => {
+  it('compiles always-visible mines-quarries, lazy land-use/rural-site tiles, and high-zoom countryside site geometry', () => {
     const pipeline = new TilePipeline(
       world,
       undefined,
@@ -56,13 +58,18 @@ describe('Rural economy tiles and spatial hit-testing', () => {
       },
     );
 
-    const site = world.ruralSites![0]!;
-    const macroCoord = lonLatToTileXY(site.lon, site.lat, 5);
+    const mineSite = world.ruralSites!.find((s) => s.category === 'mining') ?? world.ruralSites![0]!;
+    const nonMineSite = world.ruralSites!.find((s) => s.category !== 'mining') ?? world.ruralSites![0]!;
+    const macroCoord = lonLatToTileXY(nonMineSite.lon, nonMineSite.lat, 5);
 
     // Before enabling lazy land-use overlay, tiles carry no land-use or rural-sites buffers
     const beforeTile = pipeline.getTile(macroCoord).payload;
     expect(beforeTile.polygons['land-use']).toBeUndefined();
     expect(beforeTile.symbols['rural-sites']).toBeUndefined();
+    // Mines & quarries are always compiled on base tiles (z >= 7) even without Land Use toggled
+    const mineZ8Coord = lonLatToTileXY(mineSite.lon, mineSite.lat, 8);
+    const mineBeforeTile = pipeline.getTile(mineZ8Coord).payload;
+    expect(mineBeforeTile.symbols['mines-quarries']!.vertices.length).toBeGreaterThan(0);
 
     // After enabling lazy land-use sources, compileLandUseTile produces polygon + symbol buffers
     const landUseSrc = buildLandUseGeoJsonSource(world);
@@ -72,13 +79,13 @@ describe('Rural economy tiles and spatial hit-testing', () => {
     const macroPatch = pipeline.compileLandUseTile(macroCoord);
     expect(macroPatch.landUse.vertices.length).toBeGreaterThan(0);
 
-    // At z >= 7, rural site markers and labels populate the rural-sites symbol buffer
-    const z8Coord = lonLatToTileXY(site.lon, site.lat, 8);
+    // At z >= 7, non-mining rural site markers and labels populate the rural-sites symbol buffer
+    const z8Coord = lonLatToTileXY(nonMineSite.lon, nonMineSite.lat, 8);
     const z8Patch = pipeline.compileLandUseTile(z8Coord);
     expect(z8Patch.ruralSites.vertices.length).toBeGreaterThan(0);
 
     // At z >= 14, countryside site renders its fields/buildings/labels into city-* GPU buffers
-    const z15Coord = lonLatToTileXY(site.lon, site.lat, 15);
+    const z15Coord = lonLatToTileXY(mineSite.lon, mineSite.lat, 15);
     const z15Tile = pipeline.getTile(z15Coord).payload;
     expect(z15Tile.polygons['city-ground']!.vertices.length).toBeGreaterThan(0);
     expect(z15Tile.polygons['city-buildings']!.vertices.length).toBeGreaterThan(0);

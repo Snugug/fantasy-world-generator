@@ -2076,7 +2076,7 @@ export class WorldStudioStore {
       if (feature.kind === 'realm') {
         this.renderer.camera.fitBoundsInInsets(feature.bounds, insets);
       } else {
-        const minZoomByKind = { city: 15, ward: 16.5, landmark: 17.5 } as const;
+        const minZoomByKind = { city: 15, 'rural-site': 14.5, ward: 16.5, landmark: 17.5 } as const;
         this.renderer.camera.centerAtInInsets(
           safeLon,
           safeLat,
@@ -2103,8 +2103,8 @@ export class WorldStudioStore {
       return;
     }
 
-    if (feature.kind === 'realm') {
-      if (this.zoom < STREET_A11Y_MIN_ZOOM) {
+    if (feature.kind === 'realm' || feature.kind === 'rural-site') {
+      if (this.zoom < STREET_A11Y_MIN_ZOOM || feature.kind === 'rural-site') {
         this.activeStreetSettlementId = null;
         this.pendingEnterSettlementId = null;
         this.pendingFocusFeatureId = null;
