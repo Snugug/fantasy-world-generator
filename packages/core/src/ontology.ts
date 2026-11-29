@@ -476,6 +476,7 @@ export type CommercialInstitutionKind =
   | 'general-store'
   | 'glassworks'
   | 'stonemason'
+  | 'paper-mill'
   | 'rail-station'
   | 'skyport'
   | 'teleportation-circle';
@@ -1237,9 +1238,55 @@ const INSTITUTION_STYLE_LABELS: Partial<Record<InstitutionKind, Partial<Record<A
     andean: 'Ashlar Stonemason',
     'subterranean-hold': 'Master Stonemason',
   },
+  'paper-mill': {
+    'greco-roman': 'Parchment Mill',
+    'medieval-european': 'Paper Mill',
+    'norse-scandinavian': 'Paper Mill',
+    'eastern-slavic': 'Paper Mill',
+    'islamic-persianate': 'Paper Mill',
+    'egyptian-mesopotamian': 'Papyrus Mill',
+    'south-asian': 'Paper Mill',
+    'southeast-asian': 'Paper Mill',
+    'east-asian': 'Washi Paper Mill',
+    'central-mexican': 'Amate Paper Mill',
+    'hillside-burrow': 'Paper Mill',
+    'clockwork-automaton': 'Paper Mill',
+  },
+  manufactory: {
+    'greco-roman': 'Workshop Factory',
+    'medieval-european': 'Factory',
+    'norse-scandinavian': 'Ironworks',
+    'eastern-slavic': 'Factory',
+    'islamic-persianate': 'Craft Factory',
+    'east-asian': 'Imperial Factory',
+    'subterranean-hold': 'Deep Ironworks',
+    'clockwork-automaton': 'Clockwork Factory',
+  },
+  scriptorium: {
+    'greco-roman': 'Scribe Hall',
+    'medieval-european': 'Printing House',
+    'norse-scandinavian': 'Scribe Hall',
+    'eastern-slavic': 'Printing House',
+    'islamic-persianate': 'Bookmaker Hall',
+    'egyptian-mesopotamian': 'Scribe Hall',
+    'south-asian': 'Scribe Hall',
+    'southeast-asian': 'Scribe Hall',
+    'east-asian': 'Printing House',
+    'west-african': 'Scribe Hall',
+    'central-mexican': 'Scribe Hall',
+    maya: 'Scribe Hall',
+    'clockwork-automaton': 'Printing House',
+  },
+};
+
+const PLAIN_DEFAULT_INSTITUTION_LABELS: Partial<Record<InstitutionKind, string>> = {
+  manufactory: 'Factory',
+  scriptorium: 'Printing House',
 };
 
 function formatDefaultInstitutionKind(kind: InstitutionKind): string {
+  const plain = PLAIN_DEFAULT_INSTITUTION_LABELS[kind];
+  if (plain) return plain;
   return kind
     .split('-')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))

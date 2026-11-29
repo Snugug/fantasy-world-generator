@@ -296,6 +296,7 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
       'general-store',
       'glassworks',
       'stonemason',
+      'paper-mill',
     ] as const;
     for (const style of ARCHITECTURAL_STYLES) {
       for (const kind of allCraftKinds) {
@@ -303,6 +304,8 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
         expect(label, `${style}/${kind}`).not.toMatch(/\b(Yard|Bakehouse|Clothier|Brewhouse|Joinery|Gristmill|Provisioner)\b/i);
         expect(label, `${style}/${kind}`).not.toContain('&');
       }
+      expect(resolveInstitutionLabel('manufactory', style, 'standard')).not.toMatch(/Manufactory/i);
+      expect(resolveInstitutionLabel('scriptorium', style, 'standard')).not.toMatch(/Scriptorium/i);
     }
 
     // 2. Single-crop & climate-grounded produce: olive oil in Mediterranean, wine in warm Slavic/temperate, cider in cool orchards

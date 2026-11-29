@@ -80,6 +80,7 @@ const INSTITUTION_KINDS: Record<InstitutionKind, true> = {
   'general-store': true,
   glassworks: true,
   stonemason: true,
+  'paper-mill': true,
   'rail-station': true,
   skyport: true,
   'teleportation-circle': true,

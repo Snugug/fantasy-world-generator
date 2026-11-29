@@ -324,6 +324,7 @@ export function generateCityBuildings(
       lm.kind === 'tailor' ||
       lm.kind === 'glassworks' ||
       lm.kind === 'stonemason' ||
+      lm.kind === 'paper-mill' ||
       lm.kind === 'manufactory'
     ) {
       craftHubs.push(lm.centroid);

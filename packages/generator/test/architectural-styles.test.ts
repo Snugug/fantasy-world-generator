@@ -76,6 +76,7 @@ const CANONICAL_KIND_DOMAINS: Readonly<Record<InstitutionKind, InstitutionDomain
   'general-store': 'commercial',
   glassworks: 'commercial',
   stonemason: 'commercial',
+  'paper-mill': 'commercial',
   'rail-station': 'commercial',
   skyport: 'commercial',
   'teleportation-circle': 'commercial',

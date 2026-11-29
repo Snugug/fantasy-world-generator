@@ -400,12 +400,13 @@ function buildLandmarkParts(
     }
   } else if (kind === 'park' || kind === 'garden') {
     pushPart(ellipsePoly(s * 0.9, s * 0.68, 14, angleRad, cx, cy), 'courtyard', 1, 0);
-  } else if (kind === 'mill') {
+  } else if (kind === 'mill' || kind === 'paper-mill') {
     const isWatermill =
+      kind === 'paper-mill' ||
       ctx.localRiverRuns.length > 0 ||
       ctx.settlement.physicalForm.terrainFeatures.includes('river-crossing');
     if (isWatermill) {
-      // Watermill: stone plinth + millhouse hall + narrow side millrace channel
+      // Watermill / Paper mill: stone plinth + millhouse/drying loft + narrow side millrace channel
       pushPart(rectPoly(s * 1.08, s * 0.78, angleRad, cx, cy), 'plinth', 1, 0);
       const raceOff = rotateTranslate([[0, s * 0.24]], angleRad, cx, cy)[0]!;
       pushPart(rectPoly(s * 1.15, Math.max(3.5, s * 0.18), angleRad, raceOff[0], raceOff[1]), 'water', 1, 0);
@@ -765,7 +766,7 @@ export function placeCityLandmarks(
         ? 0
         : k === 'harbor' || k === 'skyport' || k === 'teleportation-circle'
           ? 1
-          : k === 'market' || k === 'mill' || k === 'manufactory'
+          : k === 'market' || k === 'mill' || k === 'paper-mill' || k === 'manufactory'
             ? 2
             : k === 'granary'
               ? 3
@@ -1044,9 +1045,14 @@ export function placeCityLandmarks(
         }
       }
 
-      // Dry grain-handling landmarks (mill, granary, bakery) stay inland away from damp ocean salt air.
-      const avoidOceanAir = item.kind === 'mill' || item.kind === 'granary' || item.kind === 'bakery';
-      const preferRiverBank = item.kind === 'mill' && ctx.localRiverRuns.length > 0;
+      // Dry grain- and paper-handling landmarks stay inland away from damp ocean salt air.
+      const avoidOceanAir =
+        item.kind === 'mill' ||
+        item.kind === 'paper-mill' ||
+        item.kind === 'granary' ||
+        item.kind === 'bakery';
+      const preferRiverBank =
+        (item.kind === 'mill' || item.kind === 'paper-mill') && ctx.localRiverRuns.length > 0;
 
       // First try freshwater riverbanks (for watermills), then street segments closest to a parent
       // functional hub, then inside the institution's assigned ward (so Artisans Quarter, Temple Precinct,

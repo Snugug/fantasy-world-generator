@@ -534,17 +534,32 @@ function describeRuralSite(
     }
 
     case 'watermill': {
-      const fulling = roll < 0.28;
-      const saw = !fulling && biome.includes('forest') && roll < 0.56;
+      const fulling = roll < 0.24;
+      const paper = !fulling && roll < 0.48;
+      const saw = !fulling && !paper && biome.includes('forest') && roll < 0.72;
       return {
-        specialty: fulling ? 'Fulled Wool Cloth' : saw ? 'Sawn Lumber' : 'Stone-Ground Flour',
+        specialty: fulling
+          ? 'Fulled Wool Cloth'
+          : paper
+            ? 'Fine Paper'
+            : saw
+              ? 'Sawn Lumber'
+              : 'Stone-Ground Flour',
         technique: fulling
           ? 'Millrace trip-hammers and tenter drying frames'
-          : saw
-            ? 'Water-driven reciprocating sawmill'
-            : 'Overshot millrace and buhrstone gristmill',
-        goods: fulling ? ['textiles'] : saw ? ['timber'] : ['grain'],
-        suffixes: fulling ? ['Cloth Mill', 'Wool Mill'] : saw ? ['Sawmill', 'Lumber Mill'] : ['Flour Mill', 'Watermill'],
+          : paper
+            ? 'Water-driven rag-stamping hammers and drying lofts'
+            : saw
+              ? 'Water-driven reciprocating sawmill'
+              : 'Overshot millrace and buhrstone gristmill',
+        goods: fulling ? ['textiles'] : paper ? ['paper'] : saw ? ['timber'] : ['grain'],
+        suffixes: fulling
+          ? ['Cloth Mill', 'Wool Mill']
+          : paper
+            ? ['Paper Mill']
+            : saw
+              ? ['Sawmill', 'Lumber Mill']
+              : ['Flour Mill', 'Watermill'],
       };
     }
 

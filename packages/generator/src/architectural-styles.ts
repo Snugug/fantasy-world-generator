@@ -214,6 +214,7 @@ const INSTITUTION_DOMAIN_BY_KIND: Readonly<Record<InstitutionKind, InstitutionDo
   'general-store': 'commercial',
   glassworks: 'commercial',
   stonemason: 'commercial',
+  'paper-mill': 'commercial',
   'rail-station': 'commercial',
   skyport: 'commercial',
   'teleportation-circle': 'commercial',

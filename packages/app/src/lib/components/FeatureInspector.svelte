@@ -169,6 +169,10 @@
         return { verb: 'Makes', wares: 'Glassware, Bottles' };
       case 'stonemason':
         return { verb: 'Makes', wares: 'Cut Stone, Masonry' };
+      case 'paper-mill':
+        return { verb: 'Makes', wares: 'Paper, Parchment' };
+      case 'scriptorium':
+        return { verb: 'Makes', wares: 'Books, Manuscripts' };
       case 'manufactory': {
         const goods: string[] = [];
         if ((prod.ore ?? 0) > 0.1 || (prod.metalware ?? 0) > 0.1) goods.push('Metalwork');

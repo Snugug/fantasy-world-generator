@@ -933,6 +933,22 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         pinned: false,
       });
     }
+    // Paper mill (towns producing/selling paper or scholarly timber hubs)
+    const paperAvail =
+      (s.economy.production.paper ?? 0) > 0.04 ||
+      (s.economy.surplusDeficit.paper ?? 0) > 0.04 ||
+      (isScholarlyHub && timberAvail && s.population >= 4_500);
+    if (paperAvail && s.population >= 2_500) {
+      institutions.push({
+        id: nextInstId(),
+        domain: 'commercial',
+        kind: 'paper-mill',
+        scale: (s.economy.production.paper ?? 0) > 1.5 || s.population >= 18_000 ? 'major' : 'standard',
+        distribution: 'dispersed',
+        fortified: false,
+        pinned: false,
+      });
+    }
     // Ensure grain-milling towns also have a granary to store flour & grain
     if (
       s.population >= 1_800 &&
@@ -1050,6 +1066,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
           inst.kind === 'tailor' ||
           inst.kind === 'glassworks' ||
           inst.kind === 'stonemason' ||
+          inst.kind === 'paper-mill' ||
           inst.kind === 'manufactory'
         )
           target = craftWard;
