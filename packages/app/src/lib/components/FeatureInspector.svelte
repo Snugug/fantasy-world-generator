@@ -5,6 +5,7 @@
     resolveLandmarkPalimpsestStyle,
     resolveSettlementScaleBand,
     RURAL_LAND_USE_SPECS,
+    ruralSiteTypeLabel,
     type AdministrativeTier,
     type Culture,
     type Institution,
@@ -89,6 +90,35 @@
     return RURAL_LAND_USE_BY_KIND.get(kind) ?? null;
   }
 
+  const BUILDING_KIND_LABELS: Readonly<Record<string, string>> = {
+    residential: 'Residence',
+    commercial: 'Shopfront',
+    workshop: 'Artisan Workshop',
+    warehouse: 'Warehouse',
+    dock: 'Dockhouse',
+    tent: 'Tent',
+    burrow: 'Burrow',
+    'canopy-deck': 'Canopy Deck',
+    'hive-cell': 'Hive Cell',
+    'flora-pod': 'Flora Pod',
+    'clockwork-module': 'Clockwork Module',
+    shrine: 'Shrine',
+    barn: 'Barn',
+    mill: 'Grain Mill',
+    smithy: 'Smithy',
+    bakery: 'Bakehouse',
+    brewery: 'Brewhouse',
+    tannery: 'Tannery',
+    kiln: 'Kiln',
+    smelter: 'Smelter',
+    'mine-head': 'Mine Headframe',
+    sawmill: 'Sawmill',
+  };
+
+  function buildingKindLabel(kind: string): string {
+    return BUILDING_KIND_LABELS[kind] ?? formatSlugLabel(kind);
+  }
+
   function periUrbanIcon(kind: string, form?: string | null): string {
     const f = form?.toLowerCase() ?? '';
     if (kind === 'quarry-pit' || kind === 'salt-pan' || f.includes('mine') || f.includes('quarry') || f.includes('salt')) {
@@ -145,7 +175,7 @@
           kind: 'rural-site',
           icon: RURAL_CATEGORY_ICON[rs.category].icon,
           title: rs.name,
-          kicker: formatSlugLabel(rs.kind),
+          kicker: ruralSiteTypeLabel(rs),
           ward: null,
           landUse: null,
         };
@@ -156,7 +186,7 @@
         kind: 'rural-site',
         icon: RURAL_CATEGORY_ICON[hit.ruralSite.category].icon,
         title: hit.ruralSite.name,
-        kicker: formatSlugLabel(hit.ruralSite.kind),
+        kicker: ruralSiteTypeLabel(hit.ruralSite),
         ward: null,
         landUse: null,
       };
@@ -168,7 +198,7 @@
       return {
         kind: 'street',
         icon: 'home',
-        title: formatSlugLabel(hit.building.kind),
+        title: buildingKindLabel(hit.building.kind),
         kicker: hit.periUrbanKind ? 'Peri-urban building' : 'Building',
         ward: wardOf(hit),
         landUse: null,
@@ -186,10 +216,8 @@
       };
     }
     if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
-    if (hit.route && isRouteOverlayActive(hit.route)) {
-      const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
-      return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
-    }
+    // Peri-urban parcels are strictly clipped outside rendered roads and deflected rail tracks, so a click
+    // squarely inside a parcel beats an undeflected world-route polyline running nearby!
     if (hit.periUrbanKind) {
       return {
         kind: 'street',
@@ -199,6 +227,10 @@
         ward: null,
         landUse: null,
       };
+    }
+    if (hit.route && isRouteOverlayActive(hit.route)) {
+      const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
+      return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
     }
     if (hit.settlement && store.zoom >= 14.5) {
       const tier = TIER[hit.settlement.administrativeTier];
@@ -674,7 +706,7 @@
           <div class="fact-row">
             <abbr class="metric-chip" title="Structure">
               <span class="material-symbols-outlined" aria-hidden="true">home</span>
-              <span>{formatSlugLabel(hit.building.kind)}</span>
+              <span>{buildingKindLabel(hit.building.kind)}</span>
             </abbr>
           </div>
         {/if}
@@ -687,22 +719,16 @@
           {/if}
           <div>
             <dt>Type</dt>
-            <dd>{formatSlugLabel(site.kind)}</dd>
+            <dd>{ruralSiteTypeLabel(site)}</dd>
           </div>
           <div>
-            <dt>Specialty</dt>
+            <dt>Produces</dt>
             <dd>{site.specialty}</dd>
           </div>
           <div>
             <dt>Technique</dt>
             <dd>{site.technique}</dd>
           </div>
-          {#if site.goods.length > 0}
-            <div>
-              <dt>Produces</dt>
-              <dd>{site.goods.map(formatSlugLabel).join(', ')}</dd>
-            </div>
-          {/if}
         </dl>
       </div>
     {/if}

@@ -250,8 +250,11 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
         seenDeposits.add(dep.specialty);
       }
     }
-    for (const expected of ['Diamond', 'Ruby & Sapphire', 'Emerald', 'Jade', 'Topaz', 'Amber', 'Turquoise', 'Lapis Lazuli', 'Iron Ore', 'Gold Ore', 'Silver Ore', 'Coal Seam']) {
+    for (const expected of ['Diamond', 'Ruby', 'Sapphire', 'Emerald', 'Jade', 'Topaz', 'Amber', 'Turquoise', 'Lapis Lazuli', 'Iron Ore', 'Gold Ore', 'Silver Ore', 'Coal']) {
       expect(seenDeposits.has(expected), `expected mine deposit ${expected}`).toBe(true);
+    }
+    for (const dep of seenDeposits) {
+      expect(dep).not.toContain('&');
     }
 
     // 2. Single-crop & climate-grounded produce: olive oil in Mediterranean, wine in warm Slavic/temperate, cider in cool orchards
@@ -276,8 +279,14 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
     expect(outerPasture.label).not.toContain('Draft');
 
     const draftPaddock = resolveParcelProduce('pasture', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 9.0, 720, 0.2, { isDraftPaddock: true });
-    expect(draftPaddock.label).toBe('Draft-Oxen Paddock');
+    expect(draftPaddock.label).toBe('Oxen Paddock');
     expect(draftPaddock.form).toBe('Draft paddock');
+
+    // No jargon or compound pairings in garden/field forms or countryside specialties
+    const garden = resolveParcelProduce('garden', 'open-field-strips', 'eastern-slavic', 'temperate-deciduous-forest', 9.0, 720, 0.2);
+    expect(garden.label.toLowerCase()).not.toContain('market');
+    expect(garden.form.toLowerCase()).not.toContain('market');
+    expect(resolveInstitutionLabel('mill', 'eastern-slavic', 'standard')).toBe('Flour Mill');
 
     // 3. Countryside mines & rural sites receive first-class terrain-routed `Route` spurs in `state.routes`
     const world = makeSmallWorld(2026);

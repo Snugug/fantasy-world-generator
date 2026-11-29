@@ -531,9 +531,57 @@ export function buildPeriUrbanBelt(
   const orchardAxisA = vineyardAxisRad + rng.range(-0.18, 0.18);
   const orchardAxisB = vineyardAxisRad + rng.range(-0.18, 0.18);
 
-  // One consistent crop per contiguous orchard/vineyard cluster (prefer distinct crops for A vs B!)
-  const clusterAProd = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
-  let clusterBProd = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, (rng.next() + 0.45) % 1, { isInner: true });
+  // Read settlement economy early so peri-urban orchards, vineyards, pastures, and fields align
+  // with what the settlement actually produces and exports!
+  const surplus = settlement.economy.surplusDeficit ?? {};
+  const prod = settlement.economy.production ?? {};
+  const sectors = settlement.economy.sectors ?? {};
+  const prefersWine = (surplus.wine ?? 0) > 0.5 || (prod.wine ?? 0) > 1;
+  const prefersOlive = (surplus['olive-oil'] ?? 0) > 0.5 || (prod['olive-oil'] ?? 0) > 1;
+  const prefersCider = (surplus.cider ?? 0) > 0.5 || (prod.cider ?? 0) > 1;
+  const prefersWool = (surplus.wool ?? 0) > (surplus.dairy ?? 0) && (prod.wool ?? 0) > 1;
+  const prefersDairy = (surplus.dairy ?? 0) > 1 || (prod.dairy ?? 0) > (prod.wool ?? 0) * 1.4;
+  const pastureBias = (() => {
+    const livestockVal = (prod.livestock ?? 0) + (prod.dairy ?? 0) * 1.2 + (prod.wool ?? 0) * 2.5;
+    const grainVal = prod.grain ?? 0;
+    if (livestockVal <= 0 && grainVal <= 0) return 0;
+    const share = livestockVal / Math.max(1, livestockVal + grainVal * 0.45);
+    return Math.max(-0.18, Math.min(0.28, share - 0.35));
+  })();
+  const pickPastureRoll = (rawRoll: number): number => {
+    if (prefersWool && rawRoll > 0.25 && rawRoll < 0.78) return 0.56;
+    if (prefersDairy && rawRoll < 0.62) return 0.22;
+    return rawRoll;
+  };
+
+  // One consistent crop per contiguous orchard/vineyard cluster, aligned to the town's actual
+  // specialty output (wine, olive oil, cider, or regional fruit) with distinct crops for A vs B!
+  const pickOrchardClusterProduce = (
+    prefer: 'wine' | 'olive' | 'cider' | null,
+    fallbackRoll: number,
+  ) => {
+    const probeRolls = [0.12, 0.48, 0.72, 0.88, fallbackRoll];
+    if (prefer) {
+      const targetGood: TradeGood =
+        prefer === 'wine' ? 'wine' : prefer === 'olive' ? 'olive-oil' : 'cider';
+      for (const r of probeRolls) {
+        const cand = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, r, { isInner: true });
+        if (cand.good === targetGood) return cand;
+      }
+    }
+    return resolveParcelProduce('orchard', regime, style, biome, tempC, precip, fallbackRoll, { isInner: true });
+  };
+  const clusterAPref = prefersWine ? 'wine' : prefersOlive ? 'olive' : prefersCider ? 'cider' : null;
+  const clusterBPref =
+    prefersOlive && clusterAPref !== 'olive'
+      ? 'olive'
+      : prefersCider && clusterAPref !== 'cider'
+        ? 'cider'
+        : prefersWine && clusterAPref !== 'wine'
+          ? 'wine'
+          : null;
+  const clusterAProd = pickOrchardClusterProduce(clusterAPref, rng.next());
+  let clusterBProd = pickOrchardClusterProduce(clusterBPref, (rng.next() + 0.45) % 1);
   if (clusterBProd.label === clusterAProd.label) {
     clusterBProd = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, (rng.next() + 0.68) % 1, { isInner: true });
   }
@@ -895,8 +943,8 @@ export function buildPeriUrbanBelt(
       if (polyCrossesCorridor(poly)) continue;
 
       const stats = polygonStats(poly);
-      if (stats.area < 1400) continue;
-      if (stats.area / Math.max(1, polyPerimeter(poly)) < 7.5) continue;
+      if (stats.area < 1800) continue;
+      if (stats.area / Math.max(1, polyPerimeter(poly)) < 8.5) continue;
       if (onStationFootprint(ctx.station, stats.cx, stats.cy, 12)) continue;
 
       // Belt-and-suspenders check: centroid and vertices must stay outside any outer wall curtain!
@@ -928,9 +976,6 @@ export function buildPeriUrbanBelt(
 
   // 5A. Reserve a realistic outer-uphill peri-urban Mine, Stone Quarry, or Saltworks for extractive settlements
   // (placed on the rocky uphill outer edge AWAY from prime main-highway cropland!)
-  const surplus = settlement.economy.surplusDeficit ?? {};
-  const prod = settlement.economy.production ?? {};
-  const sectors = settlement.economy.sectors ?? {};
   const seismic = state.cells.seismicHazard?.[cellId] ?? 0;
   const hasTectonics = (state.tectonicPlates?.length ?? 0) > 0;
   const onCoast = settlement.physicalForm.terrainFeatures.includes('harbor');
@@ -1056,7 +1101,7 @@ export function buildPeriUrbanBelt(
           c.squeezedBetweenRails ||
           c.orchardCluster !== null ||
           c.seed.ringFrac >= 0.60 ||
-          c.stats.area < 2400
+          c.stats.area < 3200
         ) {
           continue;
         }
@@ -1086,6 +1131,7 @@ export function buildPeriUrbanBelt(
             nb.squeezedBetweenRails ||
             nb.orchardCluster !== null ||
             nb.seed.ringFrac >= 0.68 ||
+            nb.stats.area < 2200 ||
             angDiff(nb.ang, anchorAng) > 0.62
           ) {
             continue;
@@ -1264,7 +1310,8 @@ export function buildPeriUrbanBelt(
           const poly = insetConvexPoly(drySub, 1.6);
           if (poly.length < 3) continue;
           const st = polygonStats(poly);
-          if (st.area < 550 || st.area / Math.max(1, polyPerimeter(poly)) < 5.5) continue;
+          const intraThickness = st.area / Math.max(1, polyPerimeter(poly));
+          if (st.area < 950 || intraThickness < 6.5) continue;
           if (!isPolyStrictlyDry(poly, 5)) continue;
           if (polyCrossesCorridor(poly)) continue;
 
@@ -1322,13 +1369,16 @@ export function buildPeriUrbanBelt(
 
           placedCenters.push([st.cx, st.cy]);
           const rRoll = rng.next();
-          if (orchardOk && rRoll < 0.34) {
+          // Only genuinely large walled open grounds (>= 3,200 m²) can hold an intramural orchard,
+          // vineyard, or siege field; smaller urban pockets become vegetable or herb gardens only!
+          const largeEnoughForOrchardOrField = st.area >= 3200 && intraThickness >= 12.5;
+          if (orchardOk && largeEnoughForOrchardOrField && rRoll < 0.34) {
             const p = resolveParcelProduce('orchard', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
             pushGround(poly, 'orchard', (ii + sp) % 4, 10, p.label, p.good, 'Intramural orchard');
             pushEnclosure(poly);
             populateOrchardCanopies(poly, p.isTrellis ? vineyardAxisRad : orchardAxisA, Boolean(p.isTrellis));
-          } else if (rRoll < 0.72) {
-            const plots = st.area > 4500 ? bisectConvexPoly(poly, 1, 2.0, rng) : [poly];
+          } else if (!largeEnoughForOrchardOrField || rRoll < 0.74) {
+            const plots = st.area > 5000 ? bisectConvexPoly(poly, 1, 2.0, rng, 1050, 15) : [poly];
             for (let pi = 0; pi < plots.length; pi++) {
               const p = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next(), { isInner: true });
               pushGround(plots[pi]!, 'garden', (ii + sp + pi) % 4, 10, p.label, p.good, 'Intramural garden');
@@ -1419,9 +1469,10 @@ export function buildPeriUrbanBelt(
         const spot = pickInteriorCorner(10);
         if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 1);
       } else {
-        const pans = bisectConvexPoly(poly, 2, 2.4, rng);
+        const saltLabel = onCoast ? 'Coastal Saltern' : 'Brine Saltworks';
+        const pans = bisectConvexPoly(poly, 2, 2.4, rng, 950, 14);
         for (let pi = 0; pi < pans.length; pi++) {
-          pushGround(pans[pi]!, 'salt-pan', pi % 4, 9, 'Coastal Saltern', 'salt', 'Saltworks');
+          pushGround(pans[pi]!, 'salt-pan', pi % 4, 9, saltLabel, 'salt', 'Saltworks');
         }
         pushEnclosure(poly, 'dry-stone');
         const spot = pickInteriorCorner(12);
@@ -1434,28 +1485,39 @@ export function buildPeriUrbanBelt(
     const indRole = industrialCellRoles.get(idx);
     if (indRole) {
       if (indRole === 'rail-yard') {
-        pushGround(poly, 'industrial-yard', 0, 9, 'Timber & Goods Yard', 'timber', 'Railside yard');
+        const hasTimber = (prod.timber ?? 0) > 15 || (sectors.forestry ?? 0) >= 0.08;
+        pushGround(poly, 'industrial-yard', 0, 9, hasTimber ? 'Timber Yard' : 'Freight Yard', hasTimber ? 'timber' : 'stone', 'Railside yard');
         pushEnclosure(poly, 'dry-stone');
-        const yards = bisectConvexPoly(poly, 1, 3.0, rng);
+        const yards = bisectConvexPoly(poly, 1, 3.0, rng, 1400, 18);
         for (let yi = 0; yi < yards.length; yi++) {
           const ys = polygonStats(yards[yi]!);
-          pushPeriBuilding(ys.cx, ys.cy, 20, 11, cellAng, yi === 0 ? 'sawmill' : 'barn', 'rect', 2, yi);
+          pushPeriBuilding(ys.cx, ys.cy, 20, 11, cellAng, yi === 0 && hasTimber ? 'sawmill' : 'warehouse', 'rect', 2, yi);
         }
       } else if (indRole === 'tannery') {
-        pushGround(poly, 'industrial-yard', 2, 9, 'Tannery & Dye-Vats', 'leatherwork', 'Industrial quarter');
+        const isDye = (prod.textiles ?? 0) > (prod.leatherwork ?? 0) * 1.25;
+        pushGround(
+          poly,
+          'industrial-yard',
+          2,
+          9,
+          isDye ? 'Dyeworks' : 'Tannery',
+          isDye ? 'textiles' : 'leatherwork',
+          'Industrial quarter',
+        );
         pushEnclosure(poly, 'dry-stone');
-        const yards = bisectConvexPoly(poly, 1, 3.0, rng);
+        const yards = bisectConvexPoly(poly, 1, 3.0, rng, 1400, 18);
         for (let yi = 0; yi < yards.length; yi++) {
           const ys = polygonStats(yards[yi]!);
-          pushPeriBuilding(ys.cx, ys.cy, 20, 12, cellAng, yi === 0 ? 'tannery' : 'barn', yi === 0 ? 'l' : 'rect', 2, yi);
+          pushPeriBuilding(ys.cx, ys.cy, 20, 12, cellAng, yi === 0 ? 'tannery' : 'warehouse', yi === 0 ? 'l' : 'rect', 2, yi);
         }
       } else {
         const isFoundry = wantsMine || (prod.metalware ?? 0) >= (prod.pottery ?? 0);
-        const label = isFoundry ? 'Foundry & Smelter' : 'Brick & Pottery Kilns';
+        const isBrick = !isFoundry && ci % 2 === 0;
+        const label = isFoundry ? 'Iron Foundry' : isBrick ? 'Brickworks' : 'Pottery Kilns';
         const good: TradeGood = isFoundry ? 'metalware' : 'pottery';
         pushGround(poly, 'industrial-yard', 1, 9, label, good, 'Industrial quarter');
         pushEnclosure(poly, 'dry-stone');
-        const yards = bisectConvexPoly(poly, 1, 3.0, rng);
+        const yards = bisectConvexPoly(poly, 1, 3.0, rng, 1400, 18);
         for (let yi = 0; yi < yards.length; yi++) {
           const ys = polygonStats(yards[yi]!);
           const bk: CityBuildingKind = isFoundry
@@ -1464,7 +1526,7 @@ export function buildPeriUrbanBelt(
               : 'smithy'
             : yi === 0
               ? 'kiln'
-              : 'sawmill';
+              : 'workshop';
           pushPeriBuilding(ys.cx, ys.cy, 19, 12, cellAng, bk, bk === 'kiln' ? 'round' : 'l', 2, yi + 1);
         }
       }
@@ -1516,7 +1578,7 @@ export function buildPeriUrbanBelt(
       // 1) Small subdivided market gardens & draft paddocks right beside town gates/roads
       // 2) Water-meadows & dairy pastures along rivers
       if (!isPastoralOnly && nearRoad && roleRoll < 0.58) {
-        const smallPlots = bisectConvexPoly(poly, 2, 2.2, rng);
+        const smallPlots = bisectConvexPoly(poly, 2, 2.2, rng, 1050, 15);
         for (let gi = 0; gi < smallPlots.length; gi++) {
           const makeDraft =
             gi === 0 && draftPaddocksPlaced < maxDraftPaddocks && rng.next() < 0.45;
@@ -1545,7 +1607,7 @@ export function buildPeriUrbanBelt(
           pushPeriBuilding(stats.cx, stats.cy, 13, 13, cellAng, 'mill', 'oct', 3, 2);
         }
       } else if (nearRiver) {
-        const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll, {
+        const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, pickPastureRoll(produceRoll), {
           isInner: true,
           nearRiver: true,
         });
@@ -1555,13 +1617,13 @@ export function buildPeriUrbanBelt(
           const spot = pickInteriorCorner(14);
           if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 2);
         }
-      } else if (isPastoralOnly || roleRoll < 0.62) {
+      } else if (isPastoralOnly || roleRoll < 0.62 + pastureBias * 0.6) {
         if (draftPaddocksPlaced < maxDraftPaddocks && stats.area > 7500 && rng.next() < 0.30) {
-          const parts = bisectConvexPoly(poly, 1, 2.6, rng);
+          const parts = bisectConvexPoly(poly, 1, 2.6, rng, 2200, 18);
           for (let pi = 0; pi < parts.length; pi++) {
             const isDraft = pi === 0 && draftPaddocksPlaced < maxDraftPaddocks;
             if (isDraft) draftPaddocksPlaced++;
-            const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, rng.next(), {
+            const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, pickPastureRoll(rng.next()), {
               isInner: true,
               isDraftPaddock: isDraft,
               nearRiver,
@@ -1570,7 +1632,7 @@ export function buildPeriUrbanBelt(
             pushEnclosure(parts[pi]!);
           }
         } else {
-          const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll, {
+          const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, pickPastureRoll(produceRoll), {
             isInner: true,
             nearRiver,
           });
@@ -1582,7 +1644,7 @@ export function buildPeriUrbanBelt(
           if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 2);
         }
       } else {
-        const gardenPlots = bisectConvexPoly(poly, 2, 2.2, rng);
+        const gardenPlots = bisectConvexPoly(poly, 2, 2.2, rng, 1050, 15);
         for (let gi = 0; gi < gardenPlots.length; gi++) {
           const prod = resolveParcelProduce('garden', regime, style, biome, tempC, precip, rng.next(), {
             isInner: true,
@@ -1600,7 +1662,7 @@ export function buildPeriUrbanBelt(
 
     // Outer agrarian quilt: river water-meadows, broad regional arable fields, and extensive outer pastures
     if (nearRiver && !isPastoralOnly && roleRoll < 0.52) {
-      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll, {
+      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, pickPastureRoll(produceRoll), {
         nearRiver: true,
       });
       pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good, prod.form);
@@ -1609,8 +1671,13 @@ export function buildPeriUrbanBelt(
         const spot = pickInteriorCorner(15);
         if (spot) pushPeriBuilding(spot[0], spot[1], 16, 10, cellAng, 'barn', 'rect', 2, 1);
       }
-    } else if (isPastoralOnly || regime === 'pastoral-steppe' || (seed.ringFrac > 0.68 && roleRoll > 0.72) || roleRoll > 0.88) {
-      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, produceRoll);
+    } else if (
+      isPastoralOnly ||
+      regime === 'pastoral-steppe' ||
+      (seed.ringFrac > 0.68 && roleRoll > 0.72 - pastureBias) ||
+      roleRoll > 0.88 - pastureBias
+    ) {
+      const prod = resolveParcelProduce('pasture', regime, style, biome, tempC, precip, pickPastureRoll(produceRoll));
       pushGround(poly, 'pasture', ci % 4, 9, prod.label, prod.good, prod.form);
       pushEnclosure(poly);
       if (rng.next() < 0.26) {
@@ -1618,7 +1685,7 @@ export function buildPeriUrbanBelt(
         if (spot) pushPeriBuilding(spot[0], spot[1], 17, 11, cellAng, 'barn', 'rect', 2, 1);
       }
     } else if (regime === 'rice-paddy') {
-      const basins = bisectConvexPoly(poly, 2, 2.2, rng);
+      const basins = bisectConvexPoly(poly, 2, 2.2, rng, 1400, 16);
       for (let bi = 0; bi < basins.length; bi++) {
         const prod = resolveParcelProduce('paddy', regime, style, biome, tempC, precip, rng.next());
         pushGround(basins[bi]!, 'paddy', (ci + bi) % 4, 9, prod.label, prod.good, prod.form);

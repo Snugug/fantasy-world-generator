@@ -1,4 +1,4 @@
-import type { SettlementScaleBand } from '@fantasy-maps/core';
+import { TRADE_GOOD_SPECS, type SettlementScaleBand, type TradeGood } from '@fantasy-maps/core';
 
 /**
  * How to say how rich a town is (owner, 2026-11-25). The generator's `prosperity` (income per
@@ -22,19 +22,40 @@ export function wealthBucket(value: number, all: readonly number[]): WealthBucke
   return WEALTH_BUCKETS[Math.min(WEALTH_BUCKETS.length - 1, fifth)]!;
 }
 
+const VALUE_WEIGHT: Readonly<Record<'bulk' | 'medium' | 'high', number>> = {
+  bulk: 1,
+  medium: 3,
+  high: 10,
+};
+
+function tradeGoodWeightAndFloor(good: string): { weight: number; minTonnes: number } {
+  const spec = TRADE_GOOD_SPECS[good as TradeGood];
+  if (!spec) return { weight: 1, minTonnes: 1 };
+  const weight = VALUE_WEIGHT[spec.valueToWeight];
+  // High-value goods (gems, spices, wine, olive oil, textiles, metalware) trade meaningfully
+  // in much smaller tonnages than bulk grain, timber, or stone.
+  const minTonnes = spec.valueToWeight === 'high' ? 0.08 : 1;
+  return { weight, minTonnes };
+}
+
 /**
  * The goods a town sells (it makes more than it uses) and buys (it uses more than it makes), each
- * list led by the largest tonnage and cut to `most`. Amounts under a tonne count as neither.
+ * list led by the largest trade value (tonnes × value class) and cut to `most`. Trivial amounts
+ * count as neither.
  */
 export function townTrade<G extends string>(
   surplusDeficit: Partial<Record<G, number>>,
   most = 3,
 ): { sells: G[]; buys: G[] } {
-  const goods = (Object.entries(surplusDeficit) as Array<[G, number | undefined]>).map(([g, t]) => [g, t ?? 0] as const);
+  const goods = (Object.entries(surplusDeficit) as Array<[G, number | undefined]>).map(([g, t]) => {
+    const tonnes = t ?? 0;
+    const { weight, minTonnes } = tradeGoodWeightAndFloor(g);
+    return [g, tonnes, tonnes * weight, minTonnes] as const;
+  });
   const top = (sign: 1 | -1): G[] =>
     goods
-      .filter(([, t]) => t * sign >= 1)
-      .sort((a, b) => b[1] * sign - a[1] * sign || a[0].localeCompare(b[0]))
+      .filter(([, t, , minT]) => t * sign >= minT)
+      .sort((a, b) => b[2] * sign - a[2] * sign || a[0].localeCompare(b[0]))
       .slice(0, most)
       .map(([g]) => g);
   return { sells: top(1), buys: top(-1) };

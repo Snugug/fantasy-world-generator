@@ -957,32 +957,46 @@ export function placeCityLandmarks(
           ? Math.max(minR + 80, baseRadiusM * 0.65)
           : Math.max(minR + 80, baseRadiusM * 0.56);
 
-      // First try snapping beside real street segments inside [minR, maxR], set back from the street
-      // far enough that no part reaches it or its footway: for major and monumental institutions the
-      // paved arterial and causeway boulevards first, then every drivable street.
+      // First try snapping beside real street segments inside the institution's assigned ward
+      // (so Artisans Quarter, Temple Precinct, Collegiate Precinct, and Outer Sprawl actually contain
+      // their own landmarks!) before falling back to city-wide streets in [minR, maxR].
+      const preferAssignedWard =
+        wardRing.length >= 3 &&
+        (itemWard?.landUse === 'artisanal' ||
+          itemWard?.landUse === 'industrial' ||
+          itemWard?.landUse === 'academic' ||
+          itemWard?.landUse === 'sacred' ||
+          itemWard?.landUse === 'commercial' ||
+          itemWard?.landUse === 'maritime');
       const besideStreet = (scale: InstitutionScale): { pos: Pt; angle: number } | null => {
         const rad = scaleSizeMeters(scale, lmSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
         const pools =
           (item.scale === 'monumental' || item.scale === 'major') && mainStreetAnchors.length > 0
             ? [mainStreetAnchors, streetAnchors]
             : [streetAnchors];
-        for (const pool of pools) {
-        let checkedAnchors = 0;
-        for (let sa = 0; sa < pool.length && checkedAnchors < 36; sa++) {
-          const cand = pool[(sa + i * 3) % pool.length]!;
-          if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
-          checkedAnchors++;
-          const side = sa % 2 === 0 ? 1 : -1;
-          const off = Math.max(rad + 10, reachOf(item.kind, scale, lmStyle, lmSpec) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
-          const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
-          const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
-          if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad, lmStyle, lmSpec)) continue;
-          if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
-          if (!ctx.isInsideEnvelope(cx, cy)) continue;
-          if (occupancy.overlaps(cx, cy, rad, 6)) continue;
-          if (isBlockedSpot(cx, cy, rad)) continue;
-          return { pos: [cx, cy], angle: cand.angleRad };
-        }
+        const wardPasses = preferAssignedWard ? [true, false] : [false];
+        for (const requireWard of wardPasses) {
+          for (const pool of pools) {
+            let checkedAnchors = 0;
+            const scanLimit = requireWard ? pool.length : 36;
+            for (let sa = 0; sa < pool.length && checkedAnchors < scanLimit; sa++) {
+              const cand = pool[(sa + i * 3) % pool.length]!;
+              if (!requireWard && (cand.distFromCenter < minR || cand.distFromCenter > maxR)) continue;
+              if (requireWard && !pointInPoly(cand.pos[0], cand.pos[1], wardRing)) continue;
+              checkedAnchors++;
+              const side = sa % 2 === 0 ? 1 : -1;
+              const off = Math.max(rad + 10, reachOf(item.kind, scale, lmStyle, lmSpec) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
+              const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
+              const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
+              if (requireWard && !pointInPoly(cx, cy, wardRing)) continue;
+              if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad, lmStyle, lmSpec)) continue;
+              if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
+              if (!ctx.isInsideEnvelope(cx, cy)) continue;
+              if (occupancy.overlaps(cx, cy, rad, 6)) continue;
+              if (isBlockedSpot(cx, cy, rad)) continue;
+              return { pos: [cx, cy], angle: cand.angleRad };
+            }
+          }
         }
         return null;
       };

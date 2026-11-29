@@ -1,4 +1,4 @@
-import type { AdministrativeTier, GeoBounds, InstitutionKind, RuralSiteKind } from '@fantasy-maps/core';
+import { ruralSiteTypeLabel, type AdministrativeTier, type GeoBounds, type InstitutionKind, type RuralSiteKind } from '@fantasy-maps/core';
 import type { CityA11yLandmark, CityA11yWard, WorldSummary } from '../../worker/protocol.js';
 import { formatSlugLabel } from '../studioHelpers.js';
 
@@ -269,7 +269,7 @@ export function buildRealmA11yGroups(
     const pid = rs.polityId > 0 && polityById.has(rs.polityId) ? rs.polityId : null;
     const realmName = pid !== null ? polityById.get(pid)!.name : null;
     const nearName = settlementNameById.get(rs.nearestSettlementId) ?? null;
-    const kindLabel = formatSlugLabel(rs.kind);
+    const kindLabel = ruralSiteTypeLabel(rs);
     const subtitle = nearName
       ? `${rs.specialty} · ${kindLabel} near ${nearName}`
       : `${rs.specialty} · ${kindLabel}`;

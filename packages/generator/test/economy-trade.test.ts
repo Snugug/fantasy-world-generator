@@ -670,6 +670,7 @@ describe('economy feeds the settlement ontology', () => {
   const surfaceRoutes = (state: WorldState, id: number) =>
     state.routes.filter(
       (r) =>
+        r.toRuralSiteId === undefined &&
         (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river') &&
         (r.fromSettlementId === id || r.toSettlementId === id),
     );

@@ -365,8 +365,8 @@ export function sliceConvexPolyIntoStrips(
     if (u > uMax) uMax = u;
   }
   const span = uMax - uMin;
-  if (span < count * (gapM + 10)) {
-    const reduced = Math.max(1, Math.floor(span / (gapM + 12)));
+  if (span < count * (gapM + 14)) {
+    const reduced = Math.max(1, Math.floor(span / (gapM + 16)));
     if (reduced <= 1) return [[...poly]];
     count = reduced;
   }
@@ -377,29 +377,41 @@ export function sliceConvexPolyIntoStrips(
   for (let i = 0; i < count; i++) {
     const lo = uMin + i * bandW + (i > 0 ? halfGap : 0);
     const hi = uMin + (i + 1) * bandW - (i < count - 1 ? halfGap : 0);
-    if (hi - lo < 6) continue;
+    if (hi - lo < 10) continue;
     let strip = clipPolygonHalfPlane(poly, nx * lo, ny * lo, nx, ny);
     strip = clipPolygonHalfPlane(strip, nx * hi, ny * hi, -nx, -ny);
-    if (strip.length >= 3 && polygonStats(strip).area >= 220) {
+    if (strip.length >= 3 && polygonStats(strip).area >= 750) {
       out.push(strip);
     }
   }
-  return out;
+  return out.length > 0 ? out : [[...poly]];
+}
+
+function convexPolyPerimeter(poly: readonly Pt[]): number {
+  let p = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    p += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  return p;
 }
 
 /**
  * Recursively bisects an organic convex polygon across its longest axis into interlocking
- * irregular sub-parcels (ideal for bunded rice paddies, market gardens, and subdivided closes).
+ * irregular sub-parcels without ever creating house-sized scraps or razor slivers.
  */
 export function bisectConvexPoly(
   poly: readonly Pt[],
   depth: number,
   gapM: number,
   rng: Prng,
+  minPieceAreaM2 = 1050,
+  minPieceWidthM = 15,
 ): Pt[][] {
   if (depth <= 0 || poly.length < 3) return poly.length >= 3 ? [[...poly]] : [];
   const stats = polygonStats(poly);
-  if (stats.area < 1600) return [[...poly]];
+  if (stats.area < minPieceAreaM2 * 2.2) return [[...poly]];
 
   // Find axis with maximum span across 4 candidate angles
   let bestAngle = 0;
@@ -424,7 +436,7 @@ export function bisectConvexPoly(
       bestHi = hi;
     }
   }
-  if (bestSpan < gapM + 26) return [[...poly]];
+  if (bestSpan < gapM + minPieceWidthM * 2.2) return [[...poly]];
 
   const ux = Math.cos(bestAngle);
   const uy = Math.sin(bestAngle);
@@ -434,14 +446,20 @@ export function bisectConvexPoly(
 
   const left = clipPolygonHalfPlane(poly, ux * (mid - halfGap), uy * (mid - halfGap), -ux, -uy);
   const right = clipPolygonHalfPlane(poly, ux * (mid + halfGap), uy * (mid + halfGap), ux, uy);
-  const out: Pt[][] = [];
-  if (left.length >= 3 && polygonStats(left).area >= 300) {
-    out.push(...bisectConvexPoly(left, depth - 1, gapM, rng));
+  const isPieceValid = (p: readonly Pt[]): boolean => {
+    if (p.length < 3) return false;
+    const area = polygonStats(p).area;
+    if (area < minPieceAreaM2) return false;
+    const perim = convexPolyPerimeter(p);
+    return perim > 0 && (2 * area) / perim >= minPieceWidthM * 0.65;
+  };
+  if (!isPieceValid(left) || !isPieceValid(right)) {
+    return [[...poly]];
   }
-  if (right.length >= 3 && polygonStats(right).area >= 300) {
-    out.push(...bisectConvexPoly(right, depth - 1, gapM, rng));
-  }
-  return out.length > 0 ? out : [[...poly]];
+  return [
+    ...bisectConvexPoly(left, depth - 1, gapM, rng, minPieceAreaM2, minPieceWidthM),
+    ...bisectConvexPoly(right, depth - 1, gapM, rng, minPieceAreaM2, minPieceWidthM),
+  ];
 }
 
 export interface VoronoiParcelSeed {
@@ -581,7 +599,7 @@ export function resolveParcelProduce(
   if (kind === 'pasture') {
     if (ctx?.isDraftPaddock) {
       return roll < 0.55
-        ? { label: 'Draft-Oxen Paddock', form: 'Draft paddock', good: 'livestock' }
+        ? { label: 'Oxen Paddock', form: 'Draft paddock', good: 'livestock' }
         : { label: 'Horse Paddock', form: 'Draft paddock', good: 'livestock' };
     }
     if (biome === 'tundra') {
@@ -625,26 +643,26 @@ export function resolveParcelProduce(
 
   if (kind === 'garden') {
     if (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest' || style === 'maya' || style === 'central-mexican') {
-      if (roll < 0.45) return { label: 'Chili Plots', form: 'Market garden', good: 'spices' };
-      if (roll < 0.78) return { label: 'Squash Plots', form: 'Market garden', good: 'fruit' };
-      return { label: 'Herb Beds', form: 'Market garden', good: 'spices' };
+      if (roll < 0.45) return { label: 'Chili Plots', form: 'Vegetable garden', good: 'spices' };
+      if (roll < 0.78) return { label: 'Squash Plots', form: 'Vegetable garden', good: 'fruit' };
+      return { label: 'Herb Beds', form: 'Herb garden', good: 'spices' };
     }
     if (style === 'east-asian' || style === 'southeast-asian') {
-      if (roll < 0.45) return { label: 'Cabbage Beds', form: 'Market garden', good: 'grain' };
-      if (roll < 0.78) return { label: 'Ginger Beds', form: 'Market garden', good: 'spices' };
-      return { label: 'Lotus & Herb Plots', form: 'Market garden', good: 'spices' };
+      if (roll < 0.45) return { label: 'Cabbage Beds', form: 'Vegetable garden', good: 'grain' };
+      if (roll < 0.78) return { label: 'Ginger Beds', form: 'Herb garden', good: 'spices' };
+      return { label: 'Lotus Plots', form: 'Garden plot', good: 'spices' };
     }
-    if (roll < 0.40) return { label: 'Market Garden', form: 'Market garden', good: 'grain' };
-    if (roll < 0.68) return { label: 'Cabbage Plots', form: 'Market garden', good: 'grain' };
-    if (roll < 0.86) return { label: 'Root-Crop Plots', form: 'Market garden', good: 'grain' };
-    return { label: 'Herb Beds', form: 'Market garden', good: 'spices' };
+    if (roll < 0.36) return { label: 'Vegetable Plots', form: 'Vegetable garden', good: 'grain' };
+    if (roll < 0.64) return { label: 'Cabbage Plots', form: 'Vegetable garden', good: 'grain' };
+    if (roll < 0.84) return { label: 'Root Crops', form: 'Vegetable garden', good: 'grain' };
+    return { label: 'Herb Beds', form: 'Herb garden', good: 'spices' };
   }
 
   if (kind === 'paddy') {
     if (regime === 'chinampa-beds') {
-      if (roll < 0.50) return { label: 'Maize', form: 'Chinampa bed', good: 'grain' };
-      if (roll < 0.78) return { label: 'Amaranth', form: 'Chinampa bed', good: 'grain' };
-      return { label: 'Squash', form: 'Chinampa bed', good: 'fruit' };
+      if (roll < 0.50) return { label: 'Maize', form: 'Raised canal bed', good: 'grain' };
+      if (roll < 0.78) return { label: 'Amaranth', form: 'Raised canal bed', good: 'grain' };
+      return { label: 'Squash', form: 'Raised canal bed', good: 'fruit' };
     }
     if (roll < 0.62) return { label: 'Wet Rice', form: 'Flooded paddy', good: 'grain' };
     if (roll < 0.85) return { label: 'Glutinous Rice', form: 'Flooded paddy', good: 'grain' };
@@ -676,19 +694,19 @@ export function resolveParcelProduce(
   }
 
   if (kind === 'quarry-pit') return { label: 'Stone Quarry', form: 'Quarry', good: 'stone' };
-  if (kind === 'salt-pan') return { label: 'Coastal Saltern', form: 'Saltworks', good: 'salt' };
+  if (kind === 'salt-pan') return { label: 'Salt Pans', form: 'Saltworks', good: 'salt' };
   if (kind === 'industrial-yard') return { label: 'Craft Yard', form: 'Industrial yard', good: 'metalware' };
 
   // Arable fields ('field')
   const fieldForm =
     regime === 'centuriated-grid'
-      ? 'Centuriated field'
+      ? 'Surveyed field'
       : regime === 'bocage-paddocks'
-        ? 'Bocage close'
+        ? 'Hedged field'
         : regime === 'irrigated-basin'
           ? 'Irrigated basin'
           : regime === 'agroforestry-milpa'
-            ? 'Milpa clearing'
+            ? 'Forest clearing'
             : 'Open-field strip';
 
   if (regime === 'agroforestry-milpa') {

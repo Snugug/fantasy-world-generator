@@ -8,6 +8,7 @@ import {
   encodeMeterRing,
   localMetersToLonLat,
   lonLatToLocalMeters,
+  ruralSiteTypeLabel,
   type CityBuildingFootprint,
   type CityBuildingKind,
   type CityGroundArea,
@@ -380,6 +381,19 @@ export function synthesizeRuralSiteGeometry(
     });
   };
 
+  const siteTypeLabel = ruralSiteTypeLabel(site);
+  const siteYardLabel = /\b(yard|yards|court|works|works yard)\b/i.test(site.name) ? site.name : `${site.name} Yard`;
+  const primaryGood: TradeGood | undefined = site.goods[0];
+  const polyPerimeterLocal = (poly: ReadonlyArray<Pt>): number => {
+    let p = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      p += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    return p;
+  };
+
   const pushParcel = (
     lx: number,
     ly: number,
@@ -391,6 +405,7 @@ export function synthesizeRuralSiteGeometry(
     rotOffset = 0,
     detailLabel?: string,
     produceGood?: TradeGood,
+    parcelForm?: string,
   ): void => {
     const [cx, cy] = toWorld(lx, ly, cosA, sinA);
     const poly = rectPoly(w, d, ang + rotOffset, cx, cy);
@@ -398,11 +413,11 @@ export function synthesizeRuralSiteGeometry(
     if (distFromCenter > 75 ? !isPolyDry(poly, true) : distFromCenter > 25 && !isPolyDry(poly, false)) return;
     const resolved =
       detailLabel !== undefined
-        ? { label: detailLabel, good: produceGood }
+        ? { label: detailLabel, good: produceGood ?? primaryGood, form: parcelForm ?? siteTypeLabel }
         : kind === 'field' || kind === 'orchard' || kind === 'pasture' || kind === 'paddy' || kind === 'terrace' || kind === 'garden'
           ? resolveParcelProduce(kind, site.regime, site.style, biome, tempC, precip, rng.next())
-          : { label: undefined, good: undefined };
-    pushGround(poly, kind, tone, 9, resolved.label, resolved.good);
+          : { label: `${site.specialty} ${siteTypeLabel}`, good: primaryGood, form: siteTypeLabel };
+    pushGround(poly, kind, tone, 9, resolved.label, resolved.good, resolved.form);
     if (enclosed) pushEnclosure(poly, 1.3, 12);
   };
 
@@ -463,7 +478,9 @@ export function synthesizeRuralSiteGeometry(
       }
       for (let pi = 0; pi < pieces.length; pi++) {
         const poly = insetConvexPoly(pieces[pi]!, insetM);
-        if (poly.length >= 3 && polygonStats(poly).area >= 900 && isPolyDry(poly)) {
+        if (poly.length < 3) continue;
+        const st = polygonStats(poly);
+        if (st.area >= 1650 && st.area / Math.max(1, polyPerimeterLocal(poly)) >= 7.5 && isPolyDry(poly)) {
           out.push(poly);
         }
       }
@@ -519,17 +536,20 @@ export function synthesizeRuralSiteGeometry(
             }
           }
         } else {
-          // Organic furlongs sliced into 3-4 abutting ox-plough strips
-          const strips = sliceConvexPolyIntoStrips(poly, cellAng, stats.area > 10_000 ? 4 : 3, 2.0);
-          const furlongProd = resolveParcelProduce('field', site.regime, site.style, biome, tempC, precip, rng.next());
+          // Organic furlongs sliced into 3-4 abutting ox-plough strips reflecting the farmstead's specialty
+          const strips = sliceConvexPolyIntoStrips(poly, cellAng, stats.area > 12_000 ? 4 : 3, 2.0);
+          const fallbackProd = resolveParcelProduce('field', site.regime, site.style, biome, tempC, precip, rng.next());
+          const useSiteCrop = idx % 3 !== 2;
+          const label = useSiteCrop ? site.specialty : fallbackProd.label;
+          const good = useSiteCrop ? (primaryGood ?? fallbackProd.good) : fallbackProd.good;
           strips.forEach((s, si) => {
-            pushGround(s, 'field', (idx + si) % 4, 9, furlongProd.label, furlongProd.good);
+            pushGround(s, 'field', (idx + si) % 4, 9, label, good, fallbackProd.form);
           });
         }
       });
 
       // Central farmstead compound: yard, farmhouse, great barn, granary/threshing shed
-      pushParcel(0, 0, 64, 42, 'industrial-yard', 0, true, 0, `${site.name} Farmyard`, site.goods[0]);
+      pushParcel(0, 0, 64, 42, 'industrial-yard', 0, true, 0, `${site.name} Farmyard`, primaryGood, 'Farmyard');
       pushBuilding(-16, 4, 20, 14, 'residential', 'l', 2, 0);
       pushBuilding(14, 6, 26, 14, 'barn', 'rect', 2, 1);
       pushBuilding(16, -12, 14, 11, 'barn', 'round', 2, 2);
@@ -542,8 +562,36 @@ export function synthesizeRuralSiteGeometry(
       const laneB = toWorld(R * 1.12, 0, cosA, sinA);
       pushLane([laneA, laneB], 4.5, 11);
       const cells = buildEstateVoronoi(40, R * 1.05, laneA, laneB, 0.35);
-      // One consistent estate crop and sun-facing trellis axis across the whole orchard/vineyard
-      const estateProd = resolveParcelProduce('orchard', site.regime, site.style, biome, tempC, precip, rng.next());
+      // Estate crop & trellis style strictly match site.specialty (never mismatched!)
+      const spLower = site.specialty.toLowerCase();
+      const estateIsTrellis = spLower.includes('wine') || spLower.includes('grape') || spLower.includes('tea');
+      const estateLabel = spLower.includes('wine') || spLower.includes('grape')
+        ? 'Wine Vineyard'
+        : spLower.includes('olive')
+          ? 'Olive Grove'
+          : spLower.includes('tea')
+            ? 'Tea Plantation'
+            : spLower.includes('silk') || spLower.includes('mulberry')
+              ? 'Mulberry Grove'
+              : spLower.includes('apple') || spLower.includes('cider')
+                ? 'Apple Orchard'
+                : spLower.includes('date')
+                  ? 'Date Palm Grove'
+                  : spLower.includes('pomegranate')
+                    ? 'Pomegranate Grove'
+                    : spLower.includes('pepper')
+                      ? 'Pepper Grove'
+                      : spLower.includes('cacao')
+                        ? 'Cacao Grove'
+                        : spLower.includes('citrus')
+                          ? 'Citrus Orchard'
+                          : `${site.specialty} Orchard`;
+      const estateProd = {
+        label: estateLabel,
+        form: siteTypeLabel,
+        good: primaryGood ?? 'fruit',
+        isTrellis: estateIsTrellis,
+      };
       const solarAxis =
         site.regime === 'hillside-terrace' ? ang : Math.PI * 0.5 + rng.range(-0.12, 0.12);
       const cosS = Math.cos(solarAxis);
@@ -668,15 +716,35 @@ export function synthesizeRuralSiteGeometry(
       const laneB = toWorld(R * 1.15, -14, cosA, sinA);
       pushLane([laneA, laneB], 4.5, 11);
       const cells = buildEstateVoronoi(44, R * 1.12, laneA, laneB);
+      const spLower = site.specialty.toLowerCase();
+      const ranchPastureLabel = spLower.includes('horse')
+        ? 'Horse Pasture'
+        : spLower.includes('alpaca')
+          ? 'Alpaca Pasture'
+          : spLower.includes('sheep') || spLower.includes('wool')
+            ? 'Sheep Pasture'
+            : spLower.includes('dairy')
+              ? 'Dairy Pasture'
+              : spLower.includes('reindeer')
+                ? 'Reindeer Range'
+                : 'Cattle Pasture';
       cells.forEach((poly, idx) => {
-        const prod = resolveParcelProduce('pasture', site.regime, site.style, biome, tempC, precip, rng.next());
-        pushGround(poly, 'pasture', idx % 4, 9, prod.label, prod.good);
+        const isHay = idx % 5 === 4;
+        pushGround(
+          poly,
+          'pasture',
+          idx % 4,
+          9,
+          isHay ? 'Hay Meadow' : ranchPastureLabel,
+          isHay ? 'livestock' : (primaryGood ?? 'livestock'),
+          isHay ? 'Meadow' : 'Pasture',
+        );
         pushEnclosure(poly, 1.3, 12);
       });
       const [px, py] = toWorld(-12, 42, cosA, sinA);
       pushWaterArea(regularPoly(10, 14, 0, px, py), 'pond', 11);
       // Stockyard pen, hay barn, shearing/dairy shed, steading house
-      pushParcel(0, -14, 62, 40, 'industrial-yard', 1, true, 0, `${site.name} Stockyard`, site.goods[0]);
+      pushParcel(0, -14, 62, 40, 'industrial-yard', 1, true, 0, `${site.name} Stockyard`, primaryGood, 'Stockyard');
       pushBuilding(-16, -10, 24, 13, 'barn', 'rect', 2, 1);
       pushBuilding(15, -8, 18, 12, 'barn', 'l', 2, 2);
       pushBuilding(2, -26, 16, 11, 'residential', site.style === 'nomadic' ? 'round' : 'rect', 1, 0);
@@ -685,9 +753,10 @@ export function synthesizeRuralSiteGeometry(
 
     case 'mine': {
       // Stepped open excavation / adit apron + tailings yard + ore-washing sluice + headframe & smelter
-      pushParcel(-38, 16, 128, 96, 'quarry-pit', 1, false);
-      pushParcel(-46, 20, 74, 54, 'quarry-pit', 2, false);
-      pushParcel(58, 0, 108, 86, 'industrial-yard', 0, true);
+      const minePitLabel = `${site.specialty} Workings`;
+      pushParcel(-38, 16, 128, 96, 'quarry-pit', 1, false, 0, minePitLabel, primaryGood, siteTypeLabel);
+      pushParcel(-46, 20, 74, 54, 'quarry-pit', 2, false, 0, minePitLabel, primaryGood, siteTypeLabel);
+      pushParcel(58, 0, 108, 86, 'industrial-yard', 0, true, 0, `${site.name} Yard`, primaryGood, siteTypeLabel);
       pushLane([toWorld(-30, 0, cosA, sinA), toWorld(R * 0.85, 0, cosA, sinA)], 5.5, 10);
       pushWaterLine(
         [toWorld(20, -48, cosA, sinA), toWorld(96, -48, cosA, sinA)],
@@ -705,10 +774,11 @@ export function synthesizeRuralSiteGeometry(
 
     case 'quarry': {
       // Concentric stepped quarry benches + stone-cutting yard + haul track
-      pushParcel(-22, 12, 152, 114, 'quarry-pit', 0, false);
-      pushParcel(-26, 14, 106, 76, 'quarry-pit', 1, false);
-      pushParcel(-30, 16, 60, 42, 'quarry-pit', 2, false);
-      pushParcel(82, -10, 82, 68, 'industrial-yard', 0, true);
+      const qLabel = `${site.specialty} Quarry`;
+      pushParcel(-22, 12, 152, 114, 'quarry-pit', 0, false, 0, qLabel, 'stone', 'Quarry');
+      pushParcel(-26, 14, 106, 76, 'quarry-pit', 1, false, 0, qLabel, 'stone', 'Quarry');
+      pushParcel(-30, 16, 60, 42, 'quarry-pit', 2, false, 0, qLabel, 'stone', 'Quarry');
+      pushParcel(82, -10, 82, 68, 'industrial-yard', 0, true, 0, `${site.name} Cutting Yard`, 'stone', 'Quarry');
       pushLane([toWorld(35, -10, cosA, sinA), toWorld(R * 0.88, -10, cosA, sinA)], 6.0, 10);
       pushBuilding(72, 6, 24, 13, 'workshop', 'rect', 2, 1);
       pushBuilding(74, -20, 18, 12, 'warehouse', 'rect', 2, 2);
@@ -722,11 +792,12 @@ export function synthesizeRuralSiteGeometry(
       const rows = 3;
       const panW = 46;
       const panH = 34;
+      const panLabel = site.siteContext.onCoast ? 'Sea Salt Pans' : 'Brine Salt Pans';
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const lx = -96 + c * (panW + 6);
           const ly = -44 + r * (panH + 6);
-          pushParcel(lx, ly, panW, panH, 'salt-pan', (r + c) % 4, false);
+          pushParcel(lx, ly, panW, panH, 'salt-pan', (r + c) % 4, false, 0, panLabel, 'salt', 'Saltworks');
         }
       }
       pushWaterLine(
@@ -741,14 +812,15 @@ export function synthesizeRuralSiteGeometry(
         4.0,
         10,
       );
-      pushParcel(112, 0, 56, 68, 'industrial-yard', 0, true);
+      pushParcel(112, 0, 56, 68, 'industrial-yard', 0, true, 0, `${site.name} Salt Yard`, 'salt', 'Saltworks');
       pushBuilding(110, 14, 24, 14, 'warehouse', 'rect', 2, 0);
       pushBuilding(110, -14, 18, 12, 'kiln', 'rect', 2, 2);
       break;
     }
 
     case 'logging-camp': {
-      pushParcel(0, 0, 118, 76, 'industrial-yard', 1, true);
+      const isCharcoal = site.specialty.toLowerCase().includes('charcoal');
+      pushParcel(0, 0, 118, 76, 'industrial-yard', 1, true, 0, siteYardLabel, 'timber', siteTypeLabel);
       pushLane([toWorld(-R * 0.8, 0, cosA, sinA), toWorld(R * 0.8, 0, cosA, sinA)], 5.0, 11);
       // Surrounding managed woodland & circular charcoal clamps
       for (let i = 0; i < 10; i++) {
@@ -757,7 +829,11 @@ export function synthesizeRuralSiteGeometry(
         const [wx, wy] = toWorld(Math.cos(ta) * dist, Math.sin(ta) * dist * 0.78, cosA, sinA);
         pushGround(regularPoly(8, rng.range(16, 24), ta, wx, wy), 'canopy-zone', 3, 10);
       }
-      pushBuilding(-24, 8, 28, 13, 'sawmill', 'rect', 2, 1);
+      if (!isCharcoal) {
+        pushBuilding(-24, 8, 28, 13, 'sawmill', 'rect', 2, 1);
+      } else {
+        pushBuilding(-24, 8, 14, 14, 'kiln', 'round', 2, 3);
+      }
       pushBuilding(16, 12, 22, 12, 'warehouse', 'rect', 2, 2);
       pushBuilding(24, -14, 12, 12, 'kiln', 'round', 1, 3);
       pushBuilding(4, -16, 12, 12, 'kiln', 'round', 1, 3);
@@ -766,7 +842,7 @@ export function synthesizeRuralSiteGeometry(
     }
 
     case 'watermill': {
-      // Millrace diversion + millpond + wheelhouse straddling the leat + adjacent field/tenter yard
+      // Millrace diversion + millpond + wheelhouse straddling the leat + adjacent yard/meadow
       pushWaterLine(
         [
           toWorld(-R * 0.85, -8, cosA, sinA),
@@ -780,10 +856,10 @@ export function synthesizeRuralSiteGeometry(
       );
       const [mpx, mpy] = toWorld(-58, 14, cosA, sinA);
       pushWaterArea(regularPoly(12, 22, ang, mpx, mpy), 'pond', 10);
-      pushParcel(10, -24, 72, 48, 'industrial-yard', 0, true);
-      pushParcel(10, 62, 124, 56, 'pasture', 1, true);
+      pushParcel(10, -24, 72, 48, 'industrial-yard', 0, true, 0, siteYardLabel, primaryGood, siteTypeLabel);
+      pushParcel(10, 62, 124, 56, 'pasture', 1, true, 0, 'Mill Meadow', 'livestock', 'Water-meadow');
       pushLane([toWorld(-30, -28, cosA, sinA), toWorld(R * 0.82, -28, cosA, sinA)], 4.5, 11);
-      pushBuilding(0, 4, 24, 15, 'mill', 'l', 3, 1);
+      pushBuilding(0, 4, 24, 15, siteTypeLabel === 'Sawmill' ? 'sawmill' : 'mill', 'l', 3, 1);
       pushBuilding(28, -22, 18, 12, 'barn', 'rect', 2, 2);
       pushBuilding(-12, -24, 15, 11, 'residential', 'rect', 2, 0);
       break;
@@ -791,13 +867,14 @@ export function synthesizeRuralSiteGeometry(
 
     case 'windmill': {
       // Flanking grain strips + circular mound + tower/post windmill + miller's cottage & barn
+      const millCrop = resolveParcelProduce('field', site.regime, site.style, biome, tempC, precip, 0.25);
       for (let i = -2; i <= 2; i++) {
         if (i === 0) continue;
-        pushParcel(i * 48, 66, 40, 88, 'field', (i + 3) % 4, false);
-        pushParcel(i * 48, -66, 40, 88, 'field', (i + 4) % 4, false);
+        pushParcel(i * 48, 66, 40, 88, 'field', (i + 3) % 4, false, 0, millCrop.label, 'grain', millCrop.form);
+        pushParcel(i * 48, -66, 40, 88, 'field', (i + 4) % 4, false, 0, millCrop.label, 'grain', millCrop.form);
       }
       const [mx, my] = toWorld(0, 0, cosA, sinA);
-      pushGround(regularPoly(12, 24, ang, mx, my), 'terrace', 1, 10);
+      pushGround(regularPoly(12, 24, ang, mx, my), 'terrace', 1, 10, `${site.name} Mound`, 'grain', 'Windmill');
       pushLane([toWorld(0, -18, cosA, sinA), toWorld(R * 0.78, -18, cosA, sinA)], 4.2, 11);
       pushBuilding(0, 0, 17, 17, 'mill', 'oct', 3, 2);
       pushBuilding(36, -12, 16, 11, 'residential', 'rect', 2, 0);
@@ -806,7 +883,7 @@ export function synthesizeRuralSiteGeometry(
     }
 
     case 'smelter': {
-      pushParcel(0, 0, 126, 86, 'industrial-yard', 2, true);
+      pushParcel(0, 0, 126, 86, 'industrial-yard', 2, true, 0, `${site.name} Foundry Yard`, 'metalware', 'Smelter');
       pushLane([toWorld(-R * 0.8, -24, cosA, sinA), toWorld(R * 0.8, -24, cosA, sinA)], 5.2, 11);
       pushBuilding(-26, 12, 26, 18, 'smelter', 'u', 3, 3);
       pushBuilding(16, 14, 22, 14, 'smithy', 'rect', 2, 2);
@@ -817,8 +894,8 @@ export function synthesizeRuralSiteGeometry(
     }
 
     case 'kiln-works': {
-      pushParcel(-68, 8, 88, 72, 'quarry-pit', 1, false);
-      pushParcel(34, 0, 114, 84, 'industrial-yard', 0, true);
+      pushParcel(-68, 8, 88, 72, 'quarry-pit', 1, false, 0, 'Clay Pit', primaryGood, siteTypeLabel);
+      pushParcel(34, 0, 114, 84, 'industrial-yard', 0, true, 0, siteYardLabel, primaryGood, siteTypeLabel);
       pushLane([toWorld(-10, -34, cosA, sinA), toWorld(R * 0.82, -34, cosA, sinA)], 4.8, 11);
       // Updraft bottle kilns or climbing dragon kiln
       if (site.style === 'east-asian') {
@@ -834,9 +911,18 @@ export function synthesizeRuralSiteGeometry(
     }
 
     case 'brewery-winery': {
-      pushParcel(-76, 46, 98, 74, 'orchard', 1, true);
-      pushParcel(76, 46, 98, 74, 'field', 0, true);
-      pushParcel(0, -18, 88, 56, 'industrial-yard', 0, true);
+      const spLower = site.specialty.toLowerCase();
+      if (spLower.includes('wine')) {
+        pushParcel(-76, 46, 98, 74, 'orchard', 1, true, 0, 'Wine Vineyard', 'wine', 'Vineyard');
+        pushParcel(76, 46, 98, 74, 'orchard', 0, true, 0, 'Wine Vineyard', 'wine', 'Vineyard');
+      } else if (spLower.includes('cider')) {
+        pushParcel(-76, 46, 98, 74, 'orchard', 1, true, 0, 'Apple Orchard', 'cider', 'Orchard');
+        pushParcel(76, 46, 98, 74, 'orchard', 0, true, 0, 'Apple Orchard', 'cider', 'Orchard');
+      } else {
+        pushParcel(-76, 46, 98, 74, 'orchard', 1, true, 0, 'Hop Yard', 'spirits', 'Hop yard');
+        pushParcel(76, 46, 98, 74, 'field', 0, true, 0, 'Barley', 'grain', 'Open-field strip');
+      }
+      pushParcel(0, -18, 88, 56, 'industrial-yard', 0, true, 0, `${site.name} Court`, primaryGood, siteTypeLabel);
       pushLane([toWorld(-R * 0.78, -42, cosA, sinA), toWorld(R * 0.78, -42, cosA, sinA)], 4.8, 11);
       pushBuilding(-16, -14, 28, 16, 'brewery', 'l', 3, 1);
       pushBuilding(20, -12, 24, 14, 'warehouse', 'rect', 2, 2);
@@ -852,7 +938,7 @@ export function synthesizeRuralSiteGeometry(
         6.5,
         10,
       );
-      pushParcel(0, -16, 118, 68, 'industrial-yard', 1, true);
+      pushParcel(0, -16, 118, 68, 'industrial-yard', 1, true, 0, siteYardLabel, primaryGood, siteTypeLabel);
       // Rows of sunken lime/bark soaking vats
       for (let i = -2; i <= 2; i++) {
         const [vx, vy] = toWorld(i * 18, 6, cosA, sinA);

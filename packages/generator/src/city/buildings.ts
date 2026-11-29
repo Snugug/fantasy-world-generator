@@ -136,6 +136,65 @@ function buildFootprintGeometry(
   return { ring: rectPoly(w, d, angleRad, cx, cy), kind, heightClass };
 }
 
+function resolveWardBuildingKind(
+  baseKind: CityBuildingKind,
+  landUse: string | undefined,
+  economy: CitySiteContext['settlement']['economy'],
+  rng: Prng,
+): CityBuildingKind {
+  // Preserve distinctive fantasy / vernacular residential forms except in explicit craft/industrial/commercial wards
+  if (
+    baseKind !== 'residential' &&
+    baseKind !== 'commercial' &&
+    baseKind !== 'workshop'
+  ) {
+    return baseKind;
+  }
+  if (!landUse) return baseKind;
+  const prod = economy.production ?? {};
+  const sectors = economy.sectors ?? {};
+  const hasOre = (prod.ore ?? 0) > 5 || (sectors.mining ?? 0) >= 0.08 || (sectors.metallurgy ?? 0) >= 0.08;
+  const hasTimber = (prod.timber ?? 0) > 15 || (sectors.forestry ?? 0) >= 0.08;
+  const hasLivestock = (prod.livestock ?? 0) > 5 || (prod.leatherwork ?? 0) > 1 || (sectors.livestock ?? 0) >= 0.08;
+  const r = rng.next();
+
+  if (landUse === 'artisanal') {
+    // Genuine craft quarter: artisan workshops, forges, bakeries, brewhouses, kilns, and guild storefronts
+    if (r < 0.34) return 'workshop';
+    if (r < 0.44) return 'smithy';
+    if (r < 0.51) return 'bakery';
+    if (r < 0.57) return 'brewery';
+    if (r < 0.63) return 'kiln';
+    if (r < 0.74) return 'commercial';
+    return 'residential';
+  }
+  if (landUse === 'industrial') {
+    // Heavy outer industry & storage: warehouses, workshops, kilns, tanneries, forges/smelters, sawmills (economy-gated!)
+    if (r < 0.24) return 'warehouse';
+    if (r < 0.40) return 'workshop';
+    if (r < 0.48) return 'kiln';
+    if (r < 0.55 && hasLivestock) return 'tannery';
+    if (r < 0.61 && hasOre) return 'smelter';
+    if (r < 0.66 && hasTimber) return 'sawmill';
+    if (r < 0.72) return 'smithy';
+    return 'residential';
+  }
+  if (landUse === 'commercial') {
+    if (r < 0.38) return 'commercial';
+    if (r < 0.50) return 'warehouse';
+    if (r < 0.57) return 'bakery';
+    if (r < 0.63) return 'workshop';
+    return 'residential';
+  }
+  if (landUse === 'maritime') {
+    if (r < 0.30) return 'warehouse';
+    if (r < 0.42) return 'commercial';
+    if (r < 0.50) return 'workshop';
+    return 'residential';
+  }
+  return baseKind;
+}
+
 export function generateCityBuildings(
   ctx: CitySiteContext,
   profile: CityStyleProfile,
@@ -274,8 +333,10 @@ export function generateCityBuildings(
     if (clearanceGrid.overlaps(px, py, footprintRadius * streetScale, 0)) return false;
 
     const wardId = resolvedWardId ?? findWardIdAt(px, py, wardEntries);
+    const wardInfo = wardById.get(wardId)?.ward;
     const activeWardStyle = wardStyleOverride ?? resolvePlotStyle(wardId, px, py, bldgId);
     const geom = buildFootprintGeometry(activeWardStyle.profile, px, py, w, d, angleRad, rng);
+    const resolvedKind = resolveWardBuildingKind(geom.kind, wardInfo?.landUse, ctx.settlement.economy, rng);
     const cleanRing = geom.ring;
     if (cleanRing.length < 3) return false;
     // Nothing of the building on the station (its outline, not just its centre circle).
@@ -309,7 +370,7 @@ export function generateCityBuildings(
     buildings.push({
       id: bldgId++,
       wardId,
-      kind: geom.kind,
+      kind: resolvedKind,
       ring: encodeMeterRing(cleanRing),
       holes: cleanHole ? [encodeMeterRing(cleanHole)] : undefined,
       roofTone: bldgId % 4,

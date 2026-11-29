@@ -51,16 +51,16 @@ export const RURAL_LAND_USE_SPECS: readonly RuralLandUseMeta[] = [
   {
     code: 1,
     kind: 'arable-strips',
-    label: 'Arable cropland',
-    description: 'Ploughed grain strips, centuriated grids, and lowland fields.',
+    label: 'Cropland',
+    description: 'Ploughed grain fields and lowland farms.',
     colorHex: '#d9b85b',
     rgb: [0.851, 0.722, 0.357],
   },
   {
     code: 2,
     kind: 'arable-paddy',
-    label: 'Flooded paddies & wetlands',
-    description: 'Bunded rice paddies, wetland chinampas, and water-meadows.',
+    label: 'Flooded paddies',
+    description: 'Bunded rice paddies and raised canal beds.',
     colorHex: '#4da38b',
     rgb: [0.302, 0.639, 0.545],
   },
@@ -75,15 +75,15 @@ export const RURAL_LAND_USE_SPECS: readonly RuralLandUseMeta[] = [
   {
     code: 4,
     kind: 'arable-irrigated',
-    label: 'Irrigated basins & oases',
-    description: 'Canal-fed river floodplains and qanat oasis cultivation.',
+    label: 'Irrigated basins',
+    description: 'Canal-fed river floodplains and oasis cultivation.',
     colorHex: '#6db560',
     rgb: [0.427, 0.71, 0.376],
   },
   {
     code: 5,
     kind: 'orchard',
-    label: 'Orchards, vineyards & groves',
+    label: 'Orchards & vineyards',
     description: 'Fruit orchards, vineyards, olive groves, tea terraces, and spice groves.',
     colorHex: '#b35c74',
     rgb: [0.702, 0.361, 0.455],
@@ -91,24 +91,24 @@ export const RURAL_LAND_USE_SPECS: readonly RuralLandUseMeta[] = [
   {
     code: 6,
     kind: 'pasture',
-    label: 'Pasture & rangeland',
-    description: 'Enclosed grazing meadows, sheepfolds, and pastoral range.',
+    label: 'Pasture',
+    description: 'Enclosed grazing meadows, sheepfolds, and open range.',
     colorHex: '#9ec274',
     rgb: [0.62, 0.761, 0.455],
   },
   {
     code: 7,
     kind: 'forestry',
-    label: 'Managed timber & charcoal woods',
-    description: 'Coppiced woodland, logging tracts, and agroforestry groves.',
+    label: 'Managed forestry',
+    description: 'Coppiced woodland, charcoal woods, and timber tracts.',
     colorHex: '#3d7552',
     rgb: [0.239, 0.459, 0.322],
   },
   {
     code: 8,
     kind: 'mining-quarry',
-    label: 'Mining, quarries & saltworks',
-    description: 'Ore districts, stone quarries, bloomeries, and salt pans.',
+    label: 'Mining & quarries',
+    description: 'Ore and gem mines, stone quarries, smelters, and saltworks.',
     colorHex: '#8a7970',
     rgb: [0.541, 0.475, 0.439],
   },
@@ -184,6 +184,62 @@ export function ruralSiteCategoryOf(kind: RuralSiteKind): RuralSiteCategory {
     case 'brewery-winery':
     case 'tannery-dyeworks':
       return 'industry';
+  }
+}
+
+/**
+ * Resolves a single-purpose, human-readable site type label matching the site's actual specialty
+ * (never exposing raw compound enum slugs like "Brewery Winery" or "Tannery Dyeworks").
+ */
+export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 'goods'>): string {
+  const sp = site.specialty.toLowerCase();
+  switch (site.kind) {
+    case 'farmstead':
+      return 'Farmstead';
+    case 'orchard-estate':
+      if (sp.includes('wine') || sp.includes('grape')) return 'Vineyard';
+      if (sp.includes('olive')) return 'Olive Grove';
+      if (sp.includes('tea')) return 'Tea Estate';
+      if (sp.includes('silk') || sp.includes('mulberry')) return 'Silk Grove';
+      if (sp.includes('pepper') || sp.includes('cacao')) return 'Spice Plantation';
+      if (sp.includes('date') || sp.includes('pomegranate')) return 'Oasis Grove';
+      return 'Orchard';
+    case 'pastoral-ranch':
+      if (sp.includes('horse')) return 'Horse Ranch';
+      if (sp.includes('sheep') || sp.includes('wool') || sp.includes('alpaca')) return 'Sheepfold';
+      if (sp.includes('dairy')) return 'Dairy Farm';
+      if (sp.includes('reindeer')) return 'Reindeer Camp';
+      return 'Cattle Ranch';
+    case 'mine':
+      if (site.goods.includes('gems')) return 'Gem Mine';
+      if (sp.includes('coal')) return 'Colliery';
+      return 'Ore Mine';
+    case 'quarry':
+      return 'Stone Quarry';
+    case 'saltworks':
+      return 'Saltworks';
+    case 'logging-camp':
+      return sp.includes('charcoal') ? 'Charcoal Works' : 'Logging Camp';
+    case 'watermill':
+      if (sp.includes('wool') || sp.includes('cloth')) return 'Fulling Mill';
+      if (sp.includes('lumber') || sp.includes('timber')) return 'Sawmill';
+      return 'Watermill';
+    case 'windmill':
+      return 'Windmill';
+    case 'smelter':
+      return 'Smelter';
+    case 'kiln-works':
+      if (sp.includes('glass')) return 'Glasshouse';
+      if (sp.includes('brick')) return 'Brickworks';
+      return 'Pottery Kilns';
+    case 'brewery-winery':
+      if (sp.includes('wine')) return 'Winery';
+      if (sp.includes('cider')) return 'Cider Mill';
+      if (sp.includes('mead')) return 'Meadery';
+      if (sp.includes('sake')) return 'Sake Brewery';
+      return 'Brewery';
+    case 'tannery-dyeworks':
+      return sp.includes('dye') || sp.includes('cloth') ? 'Dyeworks' : 'Tannery';
   }
 }
 

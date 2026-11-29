@@ -771,7 +771,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         scale: miningAvail && s.population >= 8_000 ? 'major' : s.population >= 3_000 ? 'standard' : 'minor',
         distribution: 'dispersed',
         fortified: false,
-        tag: miningAvail ? 'Ironworks & Smithy' : undefined,
+        tag: miningAvail ? 'Ironworks' : undefined,
         pinned: false,
       });
     }
@@ -786,7 +786,13 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         pinned: false,
       });
     }
-    if (s.population >= 2_600 && (grainAvail || biome === 'mediterranean-scrub' || craftRng.next() < 0.55)) {
+    if (s.population >= 2_200 && (grainAvail || biome === 'mediterranean-scrub' || s.population >= 2_500 || craftRng.next() < 0.6)) {
+      const brewTag =
+        (s.economy.production.wine ?? 0) > 1
+          ? 'Winery'
+          : (s.economy.production.cider ?? 0) > 1
+            ? 'Cider Press'
+            : undefined;
       institutions.push({
         id: nextInstId(),
         domain: 'commercial',
@@ -794,10 +800,11 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         scale: s.population >= 16_000 ? 'major' : 'standard',
         distribution: 'dispersed',
         fortified: false,
+        tag: brewTag,
         pinned: false,
       });
     }
-    if (s.population >= 3_200 && (livestockAvail || hasRiverWater || s.population >= 10_000)) {
+    if (s.population >= 2_800 && (livestockAvail || hasRiverWater || s.population >= 8_000)) {
       institutions.push({
         id: nextInstId(),
         domain: 'commercial',
@@ -808,13 +815,13 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
         pinned: false,
       });
     }
-    if (s.population >= 4_200 && (s.population >= 10_000 || craftRng.next() < 0.58)) {
+    if (s.population >= 2_500 && (s.population >= 5_000 || craftRng.next() < 0.72)) {
       institutions.push({
         id: nextInstId(),
         domain: 'commercial',
         kind: 'kiln',
         scale: s.population >= 20_000 ? 'major' : 'standard',
-        distribution: 'portal',
+        distribution: 'dispersed',
         fortified: false,
         pinned: false,
       });
@@ -921,6 +928,14 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
           inst.distribution === 'landmark'
         )
           target = highWard;
+        else if (
+          inst.kind === 'smithy' ||
+          inst.kind === 'bakery' ||
+          inst.kind === 'brewery' ||
+          inst.kind === 'kiln' ||
+          inst.kind === 'manufactory'
+        )
+          target = craftWard;
         else if (inst.distribution === 'portal' || inst.kind === 'harbor') target = outerWard;
         else if (inst.distribution === 'dispersed') target = craftWard;
 

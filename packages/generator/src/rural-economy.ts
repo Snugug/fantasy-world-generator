@@ -142,7 +142,9 @@ export function resolveMineDeposit(
         return { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Ridge', 'Glass Pits', 'Mine'] };
       }
       if (g < 0.78) {
-        return { specialty: 'Ruby & Sapphire', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Gem Pits', 'Diggings'] };
+        return g < 0.67
+          ? { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits', 'Diggings'] }
+          : { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits', 'Diggings'] };
       }
       return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Vein', 'Diggings'] };
     }
@@ -158,7 +160,9 @@ export function resolveMineDeposit(
         return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
       }
       if (g < 0.58) {
-        return { specialty: 'Ruby & Sapphire', mineTitle: 'Ruby & Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Sapphire Pits', 'Diggings'] };
+        return g < 0.44
+          ? { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits', 'Diggings'] }
+          : { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits', 'Diggings'] };
       }
       if (g < 0.80) {
         return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Delving', 'Pits'] };
@@ -170,7 +174,9 @@ export function resolveMineDeposit(
       return { specialty: 'Diamond', mineTitle: 'Diamond Mine', goods: ['gems'], isGem: true, suffixes: ['Diamond Mine', 'Diamond Pipe', 'Diggings'] };
     }
     if (g < 0.40) {
-      return { specialty: 'Ruby & Sapphire', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Gem Pits', 'Diggings'] };
+      return g < 0.31
+        ? { specialty: 'Ruby', mineTitle: 'Ruby Mine', goods: ['gems'], isGem: true, suffixes: ['Ruby Mine', 'Ruby Pits', 'Diggings'] }
+        : { specialty: 'Sapphire', mineTitle: 'Sapphire Mine', goods: ['gems'], isGem: true, suffixes: ['Sapphire Mine', 'Sapphire Pits', 'Diggings'] };
     }
     if (g < 0.56) {
       return { specialty: 'Emerald', mineTitle: 'Emerald Mine', goods: ['gems'], isGem: true, suffixes: ['Emerald Mine', 'Delving', 'Pits'] };
@@ -182,34 +188,39 @@ export function resolveMineDeposit(
       return { specialty: 'Topaz', mineTitle: 'Topaz Mine', goods: ['gems'], isGem: true, suffixes: ['Topaz Mine', 'Diggings', 'Vein'] };
     }
     if (g < 0.93) {
-      return { specialty: 'Garnet & Amethyst', mineTitle: 'Garnet Mine', goods: ['gems'], isGem: true, suffixes: ['Garnet Mine', 'Amethyst Pits', 'Delving'] };
+      return g < 0.885
+        ? { specialty: 'Garnet', mineTitle: 'Garnet Mine', goods: ['gems'], isGem: true, suffixes: ['Garnet Mine', 'Garnet Pits', 'Delving'] }
+        : { specialty: 'Amethyst', mineTitle: 'Amethyst Mine', goods: ['gems'], isGem: true, suffixes: ['Amethyst Mine', 'Amethyst Pits', 'Delving'] };
     }
     return seismic >= 90
       ? { specialty: 'Obsidian', mineTitle: 'Obsidian Mine', goods: ['gems', 'stone'], isGem: true, suffixes: ['Obsidian Mine', 'Glass Crag', 'Pits'] }
       : { specialty: 'Lapis Lazuli', mineTitle: 'Lapis Lazuli Mine', goods: ['gems'], isGem: true, suffixes: ['Lapis Mine', 'Delving', 'Pits'] };
   }
 
-  // Metals, alloys, and fuel seams
+  // Metals, alloys, and fuel seams (balanced single-deposit mines; ~2-3 gold mines across a continent)
   const m = (roll - gemThreshold) / Math.max(0.01, 1 - gemThreshold);
-  if ((hasTectonics || elev >= 1100) && m < 0.14) {
-    return { specialty: 'Gold Ore', mineTitle: 'Gold Mine', goods: ['ore'], isGem: false, suffixes: ['Gold Mine', 'Lode', 'Diggings'] };
+  if (((hasTectonics || elev >= 850) && m < 0.19) || m < 0.09) {
+    return { specialty: 'Gold Ore', mineTitle: 'Gold Mine', goods: ['ore'], isGem: false, suffixes: ['Gold Mine', 'Gold Lode', 'Gold Diggings'] };
   }
-  if ((hasTectonics || elev >= 900) && m < 0.30) {
-    return { specialty: 'Silver Ore', mineTitle: 'Silver Mine', goods: ['ore'], isGem: false, suffixes: ['Silver Mine', 'Silver Lode', 'Delving'] };
+  if ((hasTectonics || elev >= 850) && m < 0.34) {
+    return { specialty: 'Silver Ore', mineTitle: 'Silver Mine', goods: ['ore'], isGem: false, suffixes: ['Silver Mine', 'Silver Lode', 'Silver Delving'] };
   }
-  if (m < 0.52) {
-    return { specialty: 'Copper & Tin Ore', mineTitle: 'Copper & Tin Mine', goods: ['ore'], isGem: false, suffixes: ['Copper Mine', 'Tin Pits', 'Mine'] };
+  if (m < 0.46) {
+    return { specialty: 'Copper Ore', mineTitle: 'Copper Mine', goods: ['ore'], isGem: false, suffixes: ['Copper Mine', 'Copper Pits', 'Copper Delving'] };
   }
-  if (elev < 980 && m < 0.68) {
-    return { specialty: 'Coal Seam', mineTitle: 'Coal Mine', goods: ['ore'], isGem: false, suffixes: ['Colliery', 'Coal Pits', 'Mine'] };
+  if (m < 0.56) {
+    return { specialty: 'Tin Ore', mineTitle: 'Tin Mine', goods: ['ore'], isGem: false, suffixes: ['Tin Mine', 'Tin Pits', 'Tin Workings'] };
   }
-  if (m < 0.77) {
-    return { specialty: 'Lead & Zinc Ore', mineTitle: 'Lead Mine', goods: ['ore'], isGem: false, suffixes: ['Lead Mine', 'Delving', 'Pits'] };
+  if (elev < 980 && m < 0.70) {
+    return { specialty: 'Coal', mineTitle: 'Coal Mine', goods: ['ore'], isGem: false, suffixes: ['Colliery', 'Coal Pits', 'Coal Mine'] };
   }
-  if (seismic >= 105 && m < 0.83) {
+  if (m < 0.79) {
+    return { specialty: 'Lead Ore', mineTitle: 'Lead Mine', goods: ['ore'], isGem: false, suffixes: ['Lead Mine', 'Lead Delving', 'Lead Pits'] };
+  }
+  if (seismic >= 105 && m < 0.85) {
     return { specialty: 'Cinnabar', mineTitle: 'Cinnabar Mine', goods: ['ore'], isGem: false, suffixes: ['Cinnabar Mine', 'Red Pits', 'Delving'] };
   }
-  return { specialty: 'Iron Ore', mineTitle: 'Iron Mine', goods: ['ore'], isGem: false, suffixes: ['Iron Mine', 'Mine', 'Delving', 'Pits'] };
+  return { specialty: 'Iron Ore', mineTitle: 'Iron Mine', goods: ['ore'], isGem: false, suffixes: ['Iron Mine', 'Iron Delving', 'Iron Pits'] };
 }
 
 interface SiteDescriptor {
@@ -238,149 +249,177 @@ function describeRuralSite(
           specialty: 'Wet Rice',
           technique: 'Bunded monsoon paddy basins',
           goods: ['grain'],
-          suffixes: ['Paddies', 'Terrace', 'Hamlet', 'Basin'],
+          suffixes: ['Paddies', 'Rice Terraces', 'Basin'],
         };
       }
       if (regime === 'chinampa-beds') {
         return {
-          specialty: 'Maize & Squash',
+          specialty: 'Maize',
           technique: 'Canal-laced raised chinampa beds',
           goods: ['grain'],
-          suffixes: ['Gardens', 'Chinampas', 'Causeway', 'Beds'],
+          suffixes: ['Chinampas', 'Causeway', 'Beds'],
         };
       }
       if (regime === 'hillside-terrace') {
         return {
-          specialty: style === 'andean' ? 'Potatoes & Quinoa' : 'Terraced Grain',
+          specialty: style === 'andean' ? (roll < 0.55 ? 'Potatoes' : 'Quinoa') : roll < 0.55 ? 'Barley' : 'Rye',
           technique: style === 'andean' ? 'Stone-revetted highland andenes' : 'Contour hillside stone terraces',
           goods: ['grain'],
-          suffixes: ['Terraces', 'Steps', 'Steading', 'Hold'],
+          suffixes: ['Terraces', 'Steading', 'Hold'],
         };
       }
       if (regime === 'irrigated-basin') {
         return {
-          specialty: 'Wheat & Barley',
+          specialty: roll < 0.58 ? 'Emmer Wheat' : 'Barley',
           technique: style === 'islamic-persianate' ? 'Qanat-fed irrigated basins' : 'Floodplain canal basins',
           goods: ['grain'],
-          suffixes: ['Basin', 'Canals', 'Estate', 'Oasis'],
+          suffixes: ['Basin', 'Canals', 'Estate'],
         };
       }
       if (regime === 'agroforestry-milpa') {
         return {
-          specialty: tempC >= 20 ? 'Cassava & Yams' : 'Maize & Legumes',
+          specialty: tempC >= 20 ? (roll < 0.55 ? 'Cassava' : 'Yams') : 'Maize',
           technique: 'Forest-garden milpa agroforestry',
           goods: ['grain'],
-          suffixes: ['Glade', 'Clearings', 'Groves', 'Steading'],
+          suffixes: ['Clearings', 'Steading', 'Glade'],
         };
       }
       if (regime === 'centuriated-grid') {
         return {
-          specialty: 'Durum Wheat & Spelt',
+          specialty: roll < 0.62 ? 'Durum Wheat' : 'Spelt',
           technique: 'Surveyed centuriated estates',
           goods: ['grain'],
-          suffixes: ['Villa', 'Grange', 'Manor', 'Estates'],
+          suffixes: ['Villa', 'Grange', 'Estate'],
         };
       }
       if (regime === 'bocage-paddocks') {
         return {
-          specialty: 'Oats, Rye & Hay',
-          technique: 'Hedged bocage mixed enclosures',
-          goods: ['grain', 'livestock'],
-          suffixes: ['Croft', 'Paddocks', 'Farmstead', 'Hollow'],
+          specialty: roll < 0.5 ? 'Oats' : 'Rye',
+          technique: 'Hedged bocage enclosures',
+          goods: ['grain'],
+          suffixes: ['Croft', 'Farmstead', 'Steading'],
         };
       }
       return {
-        specialty: tempC < 10 ? 'Rye & Barley' : 'Wheat & Barley',
+        specialty: tempC < 10 ? (roll < 0.55 ? 'Rye' : 'Barley') : roll < 0.55 ? 'Wheat' : 'Barley',
         technique: 'Open-field ox-plough strips',
         goods: ['grain'],
-        suffixes: ['Grange', 'Farmstead', 'Fields', 'Manor'],
+        suffixes: ['Grange', 'Farmstead', 'Manor'],
       };
     }
 
     case 'orchard-estate': {
       if (biome === 'desert') {
+        const isDate = roll < 0.62;
         return {
-          specialty: 'Dates & Pomegranates',
-          technique: 'Multi-tier shaded date-palm oasis',
-          goods: ['fruit', 'spices'],
-          suffixes: ['Palm Oasis', 'Date Grove', 'Gardens'],
+          specialty: isDate ? 'Dates' : 'Pomegranates',
+          technique: 'Multi-tier shaded oasis grove',
+          goods: ['fruit'],
+          suffixes: isDate ? ['Palm Oasis', 'Date Grove'] : ['Pomegranate Grove', 'Oasis Gardens'],
         };
       }
       if (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest') {
-        return {
-          specialty: roll < 0.55 ? 'Pepper & Cardamom' : 'Cacao & Citrus',
-          technique: 'Understory tropical spice plantation',
-          goods: ['fruit', 'spices'],
-          suffixes: ['Spice Estate', 'Plantation', 'Groves'],
-        };
+        if (roll < 0.38) {
+          return { specialty: 'Black Pepper', technique: 'Understory tropical spice plantation', goods: ['spices'], suffixes: ['Spice Estate', 'Pepper Groves'] };
+        }
+        if (roll < 0.68) {
+          return { specialty: 'Cacao', technique: 'Shade-canopy cacao plantation', goods: ['spices'], suffixes: ['Cacao Estate', 'Plantation'] };
+        }
+        return { specialty: 'Citrus Fruit', technique: 'Irrigated tropical citrus orchard', goods: ['fruit'], suffixes: ['Citrus Groves', 'Orchards'] };
       }
       if (
         (style === 'east-asian' || style === 'south-asian' || style === 'xianxia-celestial') &&
         elev >= 260
       ) {
+        const isTea = roll < 0.65;
         return {
-          specialty: roll < 0.65 ? 'Highland Tea' : 'Mulberry Silk-Grove',
-          technique: 'Contoured hillside tea & mulberry terraces',
-          goods: ['fruit', 'spices', 'textiles'],
-          suffixes: ['Tea Terraces', 'Mulberry Grove', 'Estate'],
+          specialty: isTea ? 'Highland Tea' : 'Mulberry Silk',
+          technique: isTea ? 'Contoured hillside tea terraces' : 'Terraced mulberry silk-grove',
+          goods: isTea ? ['spices'] : ['textiles'],
+          suffixes: isTea ? ['Tea Terraces', 'Tea Estate'] : ['Mulberry Grove', 'Silk Estate'],
         };
       }
       if (biome === 'mediterranean-scrub' || style === 'greco-roman' || style === 'islamic-persianate') {
         const olive = roll < 0.52;
         return {
-          specialty: olive ? 'Olives & Olive Oil' : 'Wine Grapes',
-          technique: olive ? 'Dry-farmed terraced olive grove & press' : 'Hillside stone-walled vineyard',
-          goods: olive ? ['olive-oil', 'fruit'] : ['wine', 'fruit'],
-          suffixes: olive ? ['Olive Groves', 'Press Estate', 'Orchards'] : ['Vineyards', 'Cellars', 'Hills'],
+          specialty: olive ? 'Olive Oil' : 'Wine Grapes',
+          technique: olive ? 'Dry-farmed terraced olive grove and press' : 'Hillside stone-walled vineyard',
+          goods: olive ? ['olive-oil'] : ['wine'],
+          suffixes: olive ? ['Olive Groves', 'Olive Press'] : ['Vineyards', 'Cellars'],
         };
       }
       const wine = tempC >= 10.5 && roll < 0.44;
       return {
-        specialty: wine ? 'Wine Grapes' : 'Apples & Cider',
-        technique: wine ? 'Trellised hillside vineyard' : 'Traditional fruit orchard & cider press',
-        goods: wine ? ['wine', 'fruit'] : ['cider', 'fruit'],
-        suffixes: wine ? ['Vineyards', 'Slope', 'Estate'] : ['Orchards', 'Cider Croft', 'Groves'],
+        specialty: wine ? 'Wine Grapes' : 'Cider Apples',
+        technique: wine ? 'Trellised hillside vineyard' : 'Traditional apple orchard and press',
+        goods: wine ? ['wine'] : ['cider'],
+        suffixes: wine ? ['Vineyards', 'Cellars'] : ['Apple Orchards', 'Cider Croft'],
       };
     }
 
     case 'pastoral-ranch': {
       if (biome === 'tundra') {
         return {
-          specialty: 'Reindeer & Pelts',
+          specialty: 'Reindeer',
           technique: 'Subarctic seasonal lichen herding',
-          goods: ['livestock', 'dairy', 'leatherwork'],
-          suffixes: ['Camp', 'Corrals', 'Herds'],
+          goods: ['livestock'],
+          suffixes: ['Reindeer Camp', 'Corrals', 'Herds'],
         };
       }
       if (elev >= 750 || biome === 'alpine') {
+        const isAlpaca = style === 'andean';
         return {
-          specialty: style === 'andean' ? 'Alpacas & Wool' : 'Mountain Sheep & Cheese',
+          specialty: isAlpaca ? 'Alpaca Wool' : 'Mountain Sheep',
           technique: 'Transhumance summer upland pastures',
-          goods: ['wool', 'dairy', 'livestock'],
-          suffixes: ['Fold', 'Pastures', 'Shieling', 'Corral'],
+          goods: ['wool'],
+          suffixes: isAlpaca ? ['Alpaca Corral', 'Highland Fold'] : ['Sheepfold', 'Shieling', 'Upland Pastures'],
         };
       }
       if (biome === 'savanna' || style === 'east-southern-african' || style === 'west-african') {
         return {
-          specialty: 'Cattle & Hides',
+          specialty: 'Cattle',
           technique: 'Thorn-ringed kraal grazing range',
-          goods: ['livestock', 'dairy', 'leatherwork'],
-          suffixes: ['Kraal', 'Range', 'Stockyards'],
+          goods: ['livestock'],
+          suffixes: ['Kraal', 'Cattle Range', 'Stockyards'],
         };
       }
       if (style === 'nomadic' || biome === 'temperate-grassland') {
+        if (roll < 0.36) {
+          return {
+            specialty: 'Horses',
+            technique: 'Open-steppe horse breeding and grazing',
+            goods: ['livestock'],
+            suffixes: ['Stud Farm', 'Horse Ranch', 'Horse Runs'],
+          };
+        }
+        if (roll < 0.68) {
+          return {
+            specialty: 'Sheep',
+            technique: 'Extensive open-steppe wool flocks',
+            goods: ['wool'],
+            suffixes: ['Sheepfold', 'Wool Run', 'Sheep Station'],
+          };
+        }
         return {
-          specialty: roll < 0.5 ? 'Horses & Sheep' : 'Beef Cattle & Wool',
-          technique: 'Extensive open-steppe pastoralism',
-          goods: ['livestock', 'dairy', 'wool'],
-          suffixes: ['Ranch', 'Corrals', 'Steppe Fold', 'Runs'],
+          specialty: 'Beef Cattle',
+          technique: 'Open-range steppe cattle grazing',
+          goods: ['livestock'],
+          suffixes: ['Cattle Ranch', 'Stockyards', 'Cattle Range'],
+        };
+      }
+      if (roll < 0.52) {
+        return {
+          specialty: 'Dairy Cattle',
+          technique: 'Enclosed meadow dairying and creamery',
+          goods: ['dairy'],
+          suffixes: ['Dairy Farm', 'Creamery', 'Dairy Pastures'],
         };
       }
       return {
-        specialty: 'Dairy Cattle & Sheep',
-        technique: 'Enclosed meadow dairying & haymaking',
-        goods: ['dairy', 'livestock', 'wool'],
-        suffixes: ['Dairy', 'Pastures', 'Steading', 'Fold'],
+        specialty: 'Wool Sheep',
+        technique: 'Enclosed upland sheep grazing',
+        goods: ['wool'],
+        suffixes: ['Sheepfold', 'Wool Steading', 'Pastures'],
       };
     }
 
@@ -390,13 +429,13 @@ function describeRuralSite(
         specialty: dep.specialty,
         technique: dep.isGem
           ? elev >= 900
-            ? 'Vein-following adit galleries & stone-sorting tables'
-            : 'Alluvial & shaft gem workings with washing troughs'
+            ? 'Vein-following adit galleries and sorting tables'
+            : 'Alluvial and shaft gem workings with washing troughs'
           : style === 'subterranean-hold'
-            ? 'Deep adit gallery & ore-stamping haulage'
+            ? 'Deep adit gallery and ore-stamping haulage'
             : elev >= 1000
-              ? 'Adit drift mine & gravity ore-washing'
-              : 'Timbered shaft mine & spoil heaps',
+              ? 'Adit drift mine and gravity ore-washing'
+              : 'Timbered shaft mine and spoil heaps',
         goods: dep.goods,
         suffixes: dep.suffixes,
       };
@@ -405,15 +444,27 @@ function describeRuralSite(
     case 'quarry': {
       const stone =
         elev >= 900
-          ? 'Granite & Slate'
+          ? roll < 0.55
+            ? 'Granite'
+            : 'Roofing Slate'
           : biome === 'mediterranean-scrub' || style === 'greco-roman'
-            ? 'Marble & Limestone'
+            ? roll < 0.55
+              ? 'Marble'
+              : 'Limestone'
             : 'Building Limestone';
+      const qSuffixes =
+        stone === 'Marble'
+          ? ['Marble Quarry', 'Marble Cut']
+          : stone === 'Granite'
+            ? ['Granite Quarry', 'Granite Crag']
+            : stone === 'Roofing Slate'
+              ? ['Slate Quarry', 'Slate Cut']
+              : ['Limestone Quarry', 'Stoneworks', 'Quarry'];
       return {
         specialty: stone,
-        technique: 'Stepped bench quarrying & wedge splitting',
+        technique: 'Stepped bench quarrying and wedge splitting',
         goods: ['stone'],
-        suffixes: ['Quarry', 'Stoneworks', 'Cut', 'Crag'],
+        suffixes: qSuffixes,
       };
     }
 
@@ -422,21 +473,23 @@ function describeRuralSite(
         specialty: onCoast ? 'Sea Salt' : 'Brine Salt',
         technique: onCoast
           ? 'Tidal evaporation saltern pans'
-          : 'Saline-lake crystallizer pans & boiling house',
+          : 'Saline-lake crystallizer pans and boiling house',
         goods: ['salt'],
-        suffixes: ['Salterns', 'Salt Pans', 'Saltworks', 'Brine Yards'],
+        suffixes: onCoast ? ['Salterns', 'Salt Pans', 'Saltworks'] : ['Brine Yards', 'Saltworks', 'Brine Pans'],
       };
     }
 
     case 'logging-camp': {
+      const isCharcoal = roll < 0.42;
       return {
-        specialty: roll < 0.45 ? 'Charcoal & Firewood' : 'Structural Timber',
-        technique:
-          roll < 0.45
-            ? 'Coppiced woodland & earthen charcoal clamps'
-            : 'Selective felling, sawpits & river rafting',
+        specialty: isCharcoal ? 'Charcoal' : 'Structural Timber',
+        technique: isCharcoal
+          ? 'Coppiced woodland and earthen charcoal clamps'
+          : 'Selective felling, sawpits, and river rafting',
         goods: ['timber'],
-        suffixes: ['Logging Camp', 'Timber Yard', 'Charcoal Woods', 'Sawpit'],
+        suffixes: isCharcoal
+          ? ['Charcoal Woods', 'Charcoal Burners', 'Collier Copse']
+          : ['Logging Camp', 'Timber Yard', 'Sawpit'],
       };
     }
 
@@ -446,12 +499,12 @@ function describeRuralSite(
       return {
         specialty: fulling ? 'Fulled Wool Cloth' : saw ? 'Sawn Lumber' : 'Stone-Ground Flour',
         technique: fulling
-          ? 'Millrace trip-hammers & tenter drying frames'
+          ? 'Millrace trip-hammers and tenter drying frames'
           : saw
             ? 'Water-driven reciprocating sawmill'
-            : 'Overshot millrace & buhrstone gristmill',
+            : 'Overshot millrace and buhrstone gristmill',
         goods: fulling ? ['textiles'] : saw ? ['timber'] : ['grain'],
-        suffixes: fulling ? ['Fulling Mill', 'Walkmill'] : saw ? ['Sawmill', 'Lumber Mill'] : ['Mill', 'Watermill', 'Ford Mill'],
+        suffixes: fulling ? ['Fulling Mill', 'Walkmill'] : saw ? ['Sawmill', 'Lumber Mill'] : ['Gristmill', 'Watermill', 'Ford Mill'],
       };
     }
 
@@ -461,7 +514,7 @@ function describeRuralSite(
         technique:
           style === 'islamic-persianate'
             ? 'Vertical-axis Persian panemone windmill'
-            : 'Ridge-sited post & tower grain windmill',
+            : 'Ridge-sited post and tower grain windmill',
         goods: ['grain'],
         suffixes: ['Windmill', 'Mill Ridge', 'Sails'],
       };
@@ -469,14 +522,14 @@ function describeRuralSite(
 
     case 'smelter': {
       return {
-        specialty: 'Wrought Iron & Blooms',
+        specialty: 'Wrought Iron',
         technique:
           style === 'andean'
             ? 'Wind-draft huayrachina hill smelter'
             : style === 'east-asian'
               ? 'Tatara clay-furnace ironworks'
-              : 'Charcoal-fired bloomery & trip-hammer forge',
-        goods: ['metalware', 'ore'],
+              : 'Charcoal-fired bloomery and trip-hammer forge',
+        goods: ['metalware'],
         suffixes: ['Bloomery', 'Ironworks', 'Smelter', 'Foundry'],
       };
     }
@@ -485,15 +538,15 @@ function describeRuralSite(
       const glass = roll < 0.22;
       const brick = !glass && roll < 0.62;
       return {
-        specialty: glass ? 'Blown Glassware' : brick ? 'Fired Brick & Roof Tile' : 'Earthenware & Stoneware',
+        specialty: glass ? 'Blown Glassware' : brick ? 'Fired Brick' : 'Stoneware Pottery',
         technique:
           style === 'east-asian'
             ? 'Hillside multi-chamber dragon kiln'
             : glass
-              ? 'Wood-ash furnace & annealing lehr'
-              : 'Updraft clay-pit bottle kilns & drying sheds',
+              ? 'Wood-ash furnace and annealing lehr'
+              : 'Updraft clay-pit bottle kilns and drying sheds',
         goods: glass ? ['glassware'] : ['pottery'],
-        suffixes: glass ? ['Glasshouse', 'Glassworks'] : brick ? ['Brickworks', 'Tile Kilns'] : ['Potteries', 'Kiln Works'],
+        suffixes: glass ? ['Glasshouse', 'Glassworks'] : brick ? ['Brickworks', 'Brick Kilns'] : ['Potteries', 'Pottery Kilns'],
       };
     }
 
@@ -501,15 +554,15 @@ function describeRuralSite(
       if (style === 'greco-roman' || biome === 'mediterranean-scrub' || (tempC >= 11 && roll < 0.45)) {
         return {
           specialty: 'Estate Wine',
-          technique: 'Gravity-fed stone winepress & hillside cellars',
+          technique: 'Gravity-fed stone winepress and hillside cellars',
           goods: ['wine'],
-          suffixes: ['Winery', 'Cellars', 'Press-House'],
+          suffixes: ['Winery', 'Cellars', 'Winepress'],
         };
       }
       if (style === 'east-asian') {
         return {
           specialty: 'Rice Sake',
-          technique: 'Timber kura koji-room & winter fermentation vats',
+          technique: 'Timber kura koji-room and winter fermentation vats',
           goods: ['spirits'],
           suffixes: ['Kura', 'Sake Works', 'Brewhouse'],
         };
@@ -523,23 +576,37 @@ function describeRuralSite(
         };
       }
       const isCider = tempC >= 4 && tempC < 15 && roll < 0.45;
+      if (isCider) {
+        return {
+          specialty: 'Pressed Cider',
+          technique: 'Stone apple-crushing mill, screw press, and oak casks',
+          goods: ['cider'],
+          suffixes: ['Cider Mill', 'Ciderworks'],
+        };
+      }
+      if (style === 'norse-scandinavian') {
+        return {
+          specialty: 'Honey Mead',
+          technique: 'Spring-fed fermentation vats and cool cellars',
+          goods: ['spirits'],
+          suffixes: ['Meadery', 'Mead Hall'],
+        };
+      }
       return {
-        specialty: isCider ? 'Pressed Cider' : style === 'norse-scandinavian' ? 'Honey Mead & Ale' : 'Malted Ale & Spirits',
-        technique: isCider
-          ? 'Stone apple-crushing mill, screw press & oak casks'
-          : 'Spring-fed malthouse, copper mash-tun & cool cellars',
-        goods: isCider ? ['cider'] : ['spirits'],
-        suffixes: isCider ? ['Cider Mill', 'Press-House', 'Ciderworks'] : ['Brewery', 'Malthouse', 'Abbey Brewhouse'],
+        specialty: 'Malted Ale',
+        technique: 'Spring-fed malthouse, copper mash-tun, and cool cellars',
+        goods: ['spirits'],
+        suffixes: ['Brewery', 'Malthouse', 'Brewhouse'],
       };
     }
 
     case 'tannery-dyeworks': {
       const dye = roll < 0.35;
       return {
-        specialty: dye ? 'Dyed Wool & Linen' : 'Bark-Tanned Leather',
+        specialty: dye ? 'Dyed Wool Cloth' : 'Bark-Tanned Leather',
         technique: dye
-          ? 'Downstream woad/madder dye vats & rinsing channel'
-          : 'Downstream lime-soaking pits, oak-bark vats & drying lofts',
+          ? 'Downstream woad and madder dye vats with rinsing channel'
+          : 'Downstream lime-soaking pits, oak-bark vats, and drying lofts',
         goods: dye ? ['textiles'] : ['leatherwork'],
         suffixes: dye ? ['Dyeworks', 'Dye-Vats'] : ['Tannery', 'Tan-Pits', 'Currier Yard'],
       };
@@ -910,6 +977,37 @@ export function generateRuralEconomy(state: WorldState): void {
   }
   landUse.set(smoothed);
 
+  // 2B. Multi-source BFS from ALL settlements & existing land roads (`roadHopDist`) so farms,
+  // mills, orchards, kilns, breweries, and ranches stay tightly anchored along the road network
+  // rather than stranded 50 km off-road in wilderness dead-ends!
+  const roadHopDist = new Uint8Array(n);
+  roadHopDist.fill(255);
+  {
+    const rQueue = new Int32Array(n);
+    let rHead = 0;
+    let rTail = 0;
+    for (let c = 0; c < n; c++) {
+      if (isSettlementCell[c] === 1 || (onLandRoute[c] === 1 && cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1)) {
+        roadHopDist[c] = 0;
+        rQueue[rTail++] = c;
+      }
+    }
+    while (rHead < rTail) {
+      const u = rQueue[rHead++]!;
+      const du = roadHopDist[u]!;
+      if (du >= 8) continue;
+      const sOff = mesh.cellNeighborOffsets[u]!;
+      const eOff = mesh.cellNeighborOffsets[u + 1]!;
+      for (let k = sOff; k < eOff; k++) {
+        const nb = mesh.cellNeighborIds[k]!;
+        if (roadHopDist[nb] !== 255) continue;
+        if (cells.elevationMeters[nb]! < 0 || cells.waterbodyId[nb] !== -1) continue;
+        roadHopDist[nb] = du + 1;
+        rQueue[rTail++] = nb;
+      }
+    }
+  }
+
   // 6. Deterministic countryside RuralSite placement (well-spaced across land-use belts, rivers, roads, mines)
   const targetSiteCount = Math.max(
     18,
@@ -919,17 +1017,25 @@ export function generateRuralEconomy(state: WorldState): void {
   for (const s of settlements) occupiedCells.add(s.cellId);
   for (const p of pinnedSites) occupiedCells.add(p.cellId);
 
-  // Spatial exclusion grid in Mercator-like degree units to prevent overlapping countryside complexes
+  // Separate settlement clearance (~10-16 km, cleanly outside peri-urban aprons) from
+  // site-to-site spacing so rural estates can sit realistically close to market towns without colliding!
   const minSiteSpacingDeg = Math.max(0.06, Math.min(0.65, (b.maxLon - b.minLon) / (Math.sqrt(targetSiteCount) * 2.1)));
   const minSpacingSq = minSiteSpacingDeg * minSiteSpacingDeg;
-  const placedCoords: Array<[number, number]> = [];
-  for (const s of settlements) placedCoords.push([s.lon, s.lat]);
-  for (const p of pinnedSites) placedCoords.push([p.lon, p.lat]);
+  const minSettClearDeg = Math.max(0.08, Math.min(0.15, minSiteSpacingDeg * 0.34));
+  const minSettClearSq = minSettClearDeg * minSettClearDeg;
+  const settlementCoords: Array<[number, number]> = settlements.map((s) => [s.lon, s.lat]);
+  const placedCoords: Array<[number, number]> = pinnedSites.map((p) => [p.lon, p.lat]);
 
   const isTooClose = (lon: number, lat: number, mult = 1.0): boolean => {
+    const cosL = Math.max(0.2, detCos((lat * Math.PI) / 180));
+    for (let i = 0; i < settlementCoords.length; i++) {
+      const dx = (lon - settlementCoords[i]![0]) * cosL;
+      const dy = lat - settlementCoords[i]![1];
+      if (dx * dx + dy * dy < minSettClearSq) return true;
+    }
     const thresh = minSpacingSq * mult * mult;
     for (let i = 0; i < placedCoords.length; i++) {
-      const dx = (lon - placedCoords[i]![0]) * Math.max(0.2, detCos((lat * Math.PI) / 180));
+      const dx = (lon - placedCoords[i]![0]) * cosL;
       const dy = lat - placedCoords[i]![1];
       if (dx * dx + dy * dy < thresh) return true;
     }
@@ -963,8 +1069,9 @@ export function generateRuralEconomy(state: WorldState): void {
     const lu = landUse[c]!;
     if (lu === RURAL_LAND_USE_CODE.none) continue;
     const hops = hopDist[c]!;
-    if (hops < 1 || hops > 10) continue;
+    if (hops < 1 || hops > 7) continue;
 
+    const rHops = roadHopDist[c]!;
     const elev = cells.elevationMeters[c]!;
     const flux = cells.runoffFlux[c]!;
     const slope = slopeGrade[c]!;
@@ -974,102 +1081,131 @@ export function generateRuralEconomy(state: WorldState): void {
     const lake = touchesLake[c] === 1;
     const seismic = hasSeismic ? cells.seismicHazard[c]! : 0;
     const jitter = rng.next() * 0.35;
+    const nearRoadNetwork = rHops <= 1 && hops <= 4;
+    const proxBonus = (rHops === 0 ? 0.55 : rHops === 1 ? 0.25 : 0) + (hops <= 2 ? 0.35 : hops === 3 ? 0.15 : 0);
 
     if (lu === RURAL_LAND_USE_CODE['mining-quarry']) {
-      if ((coast || lake) && SALT_BIOMES.has(biome)) {
-        buckets.saltworks.push({ cellId: c, kind: 'saltworks', score: 1.2 + (onRoad ? 0.35 : 0) + jitter });
+      if ((coast || lake) && SALT_BIOMES.has(biome) && (hops <= 6 || rHops <= 2)) {
+        buckets.saltworks.push({
+          cellId: c,
+          kind: 'saltworks',
+          score: 1.2 + (onRoad ? 0.35 : 0) + proxBonus + jitter,
+        });
       } else if (elev >= 640 || seismic >= 115) {
         buckets.mine.push({
           cellId: c,
           kind: 'mine',
-          score: 0.9 + Math.min(0.8, elev / 1800) + (seismic / 255) * 0.4 + (onRoad ? 0.25 : 0) + jitter,
+          score:
+            0.9 +
+            Math.min(0.8, elev / 1800) +
+            (seismic / 255) * 0.4 +
+            (onRoad ? 0.3 : 0) +
+            proxBonus * 0.5 +
+            jitter,
         });
-      } else {
+      } else if (rHops <= 2 && hops <= 5) {
         buckets.quarry.push({
           cellId: c,
           kind: 'quarry',
-          score: 0.9 + Math.min(0.5, slope * 6) + (onRoad ? 0.4 : 0) + (hops <= 3 ? 0.3 : 0) + jitter,
+          score: 0.9 + Math.min(0.5, slope * 6) + (onRoad ? 0.45 : 0) + proxBonus + jitter,
         });
       }
       continue;
     }
 
     if (lu === RURAL_LAND_USE_CODE.orchard) {
-      buckets['orchard-estate'].push({
-        cellId: c,
-        kind: 'orchard-estate',
-        score: 1.0 + (onRoad ? 0.3 : 0) + (hops <= 3 ? 0.3 : 0) + jitter,
-      });
-      if (hops <= 2 && (flux >= 3 || onRoad) && rng.next() < 0.28) {
+      if (nearRoadNetwork) {
+        buckets['orchard-estate'].push({
+          cellId: c,
+          kind: 'orchard-estate',
+          score: 1.0 + (onRoad ? 0.35 : 0) + proxBonus + jitter,
+        });
+      }
+      if (rHops <= 1 && hops <= 3 && (flux >= 3 || onRoad) && rng.next() < 0.34) {
         buckets['brewery-winery'].push({
           cellId: c,
           kind: 'brewery-winery',
-          score: 0.95 + (onRoad ? 0.35 : 0) + jitter,
+          score: 0.95 + (onRoad ? 0.4 : 0) + proxBonus + jitter,
         });
       }
       continue;
     }
 
     if (lu === RURAL_LAND_USE_CODE.pasture) {
-      buckets['pastoral-ranch'].push({
-        cellId: c,
-        kind: 'pastoral-ranch',
-        score: 0.9 + (onRoad ? 0.25 : 0) + jitter,
-      });
-      if (flux >= 6 && hops <= 2) {
+      if (rHops <= 2 && hops <= 5) {
+        buckets['pastoral-ranch'].push({
+          cellId: c,
+          kind: 'pastoral-ranch',
+          score: 0.9 + (onRoad ? 0.35 : 0) + proxBonus + jitter,
+        });
+      }
+      if (flux >= 6 && rHops <= 1 && hops <= 3) {
         buckets['tannery-dyeworks'].push({
           cellId: c,
           kind: 'tannery-dyeworks',
-          score: 1.05 + (onRoad ? 0.2 : 0) + jitter,
+          score: 1.05 + (onRoad ? 0.25 : 0) + proxBonus + jitter,
         });
       }
       continue;
     }
 
     if (lu === RURAL_LAND_USE_CODE.forestry) {
-      buckets['logging-camp'].push({
-        cellId: c,
-        kind: 'logging-camp',
-        score: 0.85 + (flux >= 6 ? 0.35 : 0) + (onRoad ? 0.3 : 0) + jitter,
-      });
+      if ((rHops <= 2 || flux >= 6) && hops <= 5) {
+        buckets['logging-camp'].push({
+          cellId: c,
+          kind: 'logging-camp',
+          score: 0.85 + (flux >= 6 ? 0.35 : 0) + (onRoad ? 0.35 : 0) + proxBonus + jitter,
+        });
+      }
       // Countryside kilns stay near settlements & roads; smelters are seeded strictly adjacent to placed mines below
-      if (hops <= 2 && onRoad) {
+      if (rHops <= 1 && hops <= 3 && onRoad) {
         buckets['kiln-works'].push({
           cellId: c,
           kind: 'kiln-works',
-          score: 0.85 + (flux >= 4 ? 0.25 : 0) + jitter,
+          score: 0.85 + (flux >= 4 ? 0.25 : 0) + proxBonus + jitter,
         });
       }
       continue;
     }
 
-    // Arable cells (strips, paddy, terrace, irrigated)
-    buckets.farmstead.push({
-      cellId: c,
-      kind: 'farmstead',
-      score: 1.0 + (onRoad ? 0.3 : 0) + (flux >= 5 ? 0.25 : 0) + jitter,
-    });
-    if (flux >= 6 && hops <= 5) {
+    // Arable cells (strips, paddy, terrace, irrigated): farmsteads and mills stay tightly coupled to
+    // settlements and established roads (roadHopDist <= 1) so granges are never stranded 50 km off-road!
+    if (nearRoadNetwork) {
+      buckets.farmstead.push({
+        cellId: c,
+        kind: 'farmstead',
+        score: 1.0 + (onRoad ? 0.4 : 0) + (flux >= 5 ? 0.25 : 0) + proxBonus + jitter,
+      });
+    }
+    if (flux >= 6 && nearRoadNetwork) {
       buckets.watermill.push({
         cellId: c,
         kind: 'watermill',
-        score: 1.1 + Math.min(0.4, flux / 40) + (onRoad ? 0.25 : 0) + jitter,
+        score: 1.1 + Math.min(0.4, flux / 40) + (onRoad ? 0.3 : 0) + proxBonus + jitter,
       });
-    } else if (flux < 4 && slope < 0.03 && hops <= 4 && (coast || biome === 'temperate-grassland' || biome === 'mediterranean-scrub' || biome === 'temperate-deciduous-forest')) {
+    } else if (
+      flux < 4 &&
+      slope < 0.03 &&
+      nearRoadNetwork &&
+      (coast ||
+        biome === 'temperate-grassland' ||
+        biome === 'mediterranean-scrub' ||
+        biome === 'temperate-deciduous-forest')
+    ) {
       buckets.windmill.push({
         cellId: c,
         kind: 'windmill',
-        score: 0.95 + (coast ? 0.3 : 0) + (onRoad ? 0.2 : 0) + jitter,
+        score: 0.95 + (coast ? 0.3 : 0) + (onRoad ? 0.25 : 0) + proxBonus + jitter,
       });
     }
-    if (hops <= 2 && onRoad && rng.next() < 0.24) {
-      buckets['brewery-winery'].push({ cellId: c, kind: 'brewery-winery', score: 0.85 + jitter });
+    if (rHops <= 1 && hops <= 3 && onRoad && rng.next() < 0.28) {
+      buckets['brewery-winery'].push({ cellId: c, kind: 'brewery-winery', score: 0.85 + proxBonus + jitter });
     }
-    if (hops <= 2 && flux >= 6 && rng.next() < 0.20) {
-      buckets['tannery-dyeworks'].push({ cellId: c, kind: 'tannery-dyeworks', score: 0.88 + jitter });
+    if (rHops <= 1 && hops <= 3 && flux >= 6 && rng.next() < 0.24) {
+      buckets['tannery-dyeworks'].push({ cellId: c, kind: 'tannery-dyeworks', score: 0.88 + proxBonus + jitter });
     }
-    if (hops <= 2 && onRoad && rng.next() < 0.18) {
-      buckets['kiln-works'].push({ cellId: c, kind: 'kiln-works', score: 0.82 + jitter });
+    if (rHops <= 1 && hops <= 3 && onRoad && rng.next() < 0.22) {
+      buckets['kiln-works'].push({ cellId: c, kind: 'kiln-works', score: 0.82 + proxBonus + jitter });
     }
   }
 
