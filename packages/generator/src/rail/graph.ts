@@ -1,6 +1,7 @@
 // The planar rail graph: the track laid so far, what it bars, and the axis of each station.
 import { lonLatToMercatorNormalized } from '../det-geo.js';
-import { edgeKey, mercSegmentStaysDryLand, unitVec } from './dry-land.js';
+import { edgeKey, unitVec } from './dry-land.js';
+import { settleStationAxis } from './graph-axis.js';
 import { mixBits } from './plan-memo.js';
 import { COS_MIN_CAPITAL_SECTOR, COS_MIN_STATION_SECTOR, STATION_START_COS_TIERS } from './rules.js';
 import { REFUSED } from './search-types.js';
@@ -331,55 +332,8 @@ export class PlanarRailGraphState {
     return best;
   }
 
-  /** Fixes the axis of a station once it has two tracks: the line through its two most opposite tracks. */
+  /** Fixes the axis of a station once it has two tracks (graph-axis.ts). */
   settleAxis(station: number): void {
-    if (this.stationAxis.has(station)) return;
-    const existing = this.nodeNeighbors.get(station);
-    if (!existing || existing.size < 2) return;
-    const pinned = this.pinnedTangent.get(station);
-    if (pinned) {
-      this.stationAxis.set(station, pinned);
-      return;
-    }
-    const dirs = [...existing].sort((a, b) => a - b).map((nb) => this.dirFrom(station, nb));
-    let bi = 0;
-    let bj = 1;
-    let minDot = Infinity;
-    for (let i = 0; i < dirs.length; i++) {
-      for (let j = i + 1; j < dirs.length; j++) {
-        const dot = dirs[i]![0] * dirs[j]![0] + dirs[i]![1] * dirs[j]![1];
-        if (dot < minDot) {
-          minDot = dot;
-          bi = i;
-          bj = j;
-        }
-      }
-    }
-    const A = dirs[bi]!;
-    const B = dirs[bj]!;
-    // The axis halves the turn between the two tracks. Where the track could not leave along that
-    // (a town at the water's edge), lean the axis towards one track or the other until it can.
-    const sx = this.nodeNx[station]!;
-    const sy = this.nodeNy[station]!;
-    let reach = Infinity;
-    for (const nb of existing) reach = Math.min(reach, Math.hypot(this.nodeNx[nb]! - sx, this.nodeNy[nb]! - sy));
-    reach *= 0.07;
-    let chosen: [number, number] | null = null;
-    for (const lean of [0.5, 0.35, 0.65, 0.2, 0.8, 0, 1]) {
-      const ax = lean * B[0] - (1 - lean) * A[0];
-      const ay = lean * B[1] - (1 - lean) * A[1];
-      const len = Math.hypot(ax, ay);
-      if (len < 1e-6) continue;
-      const axis: [number, number] = [ax / len, ay / len];
-      chosen ??= axis;
-      if (
-        mercSegmentStaysDryLand(this.state, sx, sy, sx + axis[0] * reach, sy + axis[1] * reach, station, 6) &&
-        mercSegmentStaysDryLand(this.state, sx, sy, sx - axis[0] * reach, sy - axis[1] * reach, station, 6)
-      ) {
-        chosen = axis;
-        break;
-      }
-    }
-    this.stationAxis.set(station, chosen ?? [-A[1], A[0]]);
+    settleStationAxis(this, this.state, station);
   }
 }
