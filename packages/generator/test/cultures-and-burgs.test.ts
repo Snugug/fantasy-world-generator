@@ -225,10 +225,11 @@ describe('how many burgs a world gets', () => {
   it('widening the map of a world with an automatic burg count adds settlements and leaves the terrain as it was', () => {
     const autoWorld = generateWorld({
       worldSeed: 2026,
-      targetCellCount: 2800,
+      targetCellCount: 2000,
       mapWidthKm: 1600,
       polityCount: 6,
       settlementCount: 'auto',
+      transportTech: { rail: false, airship: false, teleportation: false },
     });
     const smallCount = autoWorld.settlements.length;
     const origElev = Float32Array.from(autoWorld.cells.elevationMeters);

@@ -1,5 +1,11 @@
 import { defineConfig } from 'vitest/config';
+import os from 'node:os';
 import path from 'node:path';
+
+// Cap default concurrency so parallel Vitest forks do not saturate E-cores or exhaust RAM when
+// multiple agent sessions run on the same machine; override with FM_TEST_WORKERS.
+const defaultMaxWorkers =
+  Number(process.env.FM_TEST_WORKERS) || Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 3)));
 
 export default defineConfig({
   resolve: {
@@ -12,11 +18,13 @@ export default defineConfig({
   },
   test: {
     include: ['packages/*/test/**/*.test.ts'],
-    // A worker loads the generator (some seventy modules) once and runs its test files one after
-    // another on it, instead of loading it afresh for each of ninety files. Test files therefore
-    // share module state within a worker: a shared world (helpers/rail-worlds.ts) is only read, and
-    // a test that changes a world works on a copy.
+    // A worker loads the generator once and runs its test files one after another on it, instead of
+    // loading it afresh for each of ninety files. Test files therefore share module state within a
+    // worker: a shared world (helpers/rail-worlds.ts) is only read, and a test that changes a world
+    // works on a copy.
     pool: 'forks',
+    minWorkers: 1,
+    maxWorkers: defaultMaxWorkers,
     poolOptions: { forks: { isolate: false } },
     // Time budgets are reported, not tested (`pnpm bench`): on a shared machine the clock measures
     // the machine's load as much as the code (owner, 2026-11-27).

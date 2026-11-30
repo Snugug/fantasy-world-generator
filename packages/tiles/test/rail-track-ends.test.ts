@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
 import { stationTracksApartZoom } from '../src/index.js';
-import { geometryResolver, looseTrackEnds, railStations } from './helpers/rail-tiles.js';
+import { geometryResolver, looseTrackEnds, macroLineCompiler, railStations } from './helpers/rail-tiles.js';
 
 // Owner, 2026-11-25: at zoom 15 the Ryasladogdal line stopped short of Yanovgorskol while its train
 // route ran on in, and every such place was to be found. Track shared by two stretches is drawn once
@@ -14,10 +14,11 @@ import { geometryResolver, looseTrackEnds, railStations } from './helpers/rail-t
 
 describe('rail track at street zoom', () => {
   it.each(Object.keys(RAIL_WORLDS))('%s: every drawn piece of track ends at a station or on other track', (name) => {
-    const w = RAIL_WORLDS[name]!();
+    const w = railWorld(name);
     const resolve = geometryResolver();
+    const compiler = macroLineCompiler(w, resolve);
     const tracksZoom = Math.max(...railStations(w).map((t) => Math.ceil(stationTracksApartZoom(t.lat, w.meta.planetRadiusMeters))));
-    expect(looseTrackEnds(w, resolve, 15)).toEqual([]);
-    expect(looseTrackEnds(w, resolve, tracksZoom)).toEqual([]);
+    expect(looseTrackEnds(w, resolve, 15, compiler)).toEqual([]);
+    expect(looseTrackEnds(w, resolve, tracksZoom, compiler)).toEqual([]);
   }, 600_000);
 });

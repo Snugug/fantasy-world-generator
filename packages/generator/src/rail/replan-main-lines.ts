@@ -26,25 +26,11 @@ export function replanMainLines(args: GenerateRailArgs, statePart: ReplanState, 
     if (!rep) return null;
     const pair = (r: Route): string => `${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`;
     const all = [...existingPinnedRailRoutes, ...routes];
-    const bulkLine = new Set(rep.bulkStationIds ?? []);
     const seatTrack = new Set<string>();
-    for (const l of rep.lines) if (l.kind === 'home' || l.kind === 'late') for (let k = 1; k < l.stationIds.length; k++) seatTrack.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+    if (kind === 'crowded') {
+      for (const l of rep.lines) if (l.kind === 'home' || l.kind === 'late') for (let k = 1; k < l.stationIds.length; k++) seatTrack.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+    }
     const skipCrowd = (r: Route): boolean => seatTrack.has(pair(r));
-    const linesOn = new Map<string, number>();
-    for (const l of rep.lines) {
-      const seen = new Set<string>();
-      for (let k = 1; k < l.stationIds.length; k++) seen.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
-      for (const key of seen) linesOn.set(key, (linesOn.get(key) ?? 0) + 1);
-    }
-    const capIds = new Set(orderedSettlements.filter((s) => s.administrativeTier === 'capital').map((s) => s.id));
-    const servedCaps = new Set<number>();
-    for (const r of all) {
-      if (capIds.has(r.fromSettlementId)) servedCaps.add(r.fromSettlementId);
-      if (capIds.has(r.toSettlementId)) servedCaps.add(r.toSettlementId);
-    }
-    const baseCapApart = drawnCapitalsApart(state, all, borders, landOf);
-    const baseBadEnds = drawnBadEnds(state, all, ports, exporters, bulkLine);
-    const basePassedSeats = new Set(seatsPassedOverIn(routes));
     const baseFar = kind === 'farRound' ? drawnFarRoundPairs(state, all, ports, farLimits, drawn) : null;
     const baseShort =
       kind === 'stopShort'
@@ -97,6 +83,23 @@ export function replanMainLines(args: GenerateRailArgs, statePart: ReplanState, 
     if (basePassedPairs && basePassedPairs.size === 0) return null;
     if (kind === 'idle' && (!idleStretches || idleStretches.size === 0)) return null;
 
+    const bulkLine = new Set(rep.bulkStationIds ?? []);
+    const linesOn = new Map<string, number>();
+    for (const l of rep.lines) {
+      const seen = new Set<string>();
+      for (let k = 1; k < l.stationIds.length; k++) seen.add(`${Math.min(l.stationIds[k - 1]!, l.stationIds[k]!)}:${Math.max(l.stationIds[k - 1]!, l.stationIds[k]!)}`);
+      for (const key of seen) linesOn.set(key, (linesOn.get(key) ?? 0) + 1);
+    }
+    const capIds = new Set(orderedSettlements.filter((s) => s.administrativeTier === 'capital').map((s) => s.id));
+    const servedCaps = new Set<number>();
+    for (const r of all) {
+      if (capIds.has(r.fromSettlementId)) servedCaps.add(r.fromSettlementId);
+      if (capIds.has(r.toSettlementId)) servedCaps.add(r.toSettlementId);
+    }
+    const baseCapApart = drawnCapitalsApart(state, all, borders, landOf);
+    const baseBadEnds = drawnBadEnds(state, all, ports, exporters, bulkLine);
+    const basePassedSeats = new Set(seatsPassedOverIn(routes));
+
     let best: { ends: string[]; faults: string[]; score: number } | null = null;
     // Prefer removing later-laid (lower-value) main/bulk lines first.
     for (let li = rep.lines.length - 1; li >= 0; li--) {
@@ -133,6 +136,7 @@ export function replanMainLines(args: GenerateRailArgs, statePart: ReplanState, 
         if ([...afterFar].some((k) => !baseFar!.has(k))) continue;
         const fixed = [...baseFar!].filter((k) => !afterFar.has(k));
         if (fixed.length === 0) continue;
+        if (fixed.length === baseFar!.size) return { ends: lineEnds, faults: fixed };
         // Prefer removing the line that fixes the most detours, breaking ties by later-laid line.
         const score = fixed.length * 1000 + li;
         if (!best || score > best.score) best = { ends: lineEnds, faults: fixed, score };
@@ -149,6 +153,7 @@ export function replanMainLines(args: GenerateRailArgs, statePart: ReplanState, 
         if ([...afterCrowded].some((k) => !baseCrowded!.has(k))) continue;
         const fixed = [...baseCrowded!].filter((k) => !afterCrowded.has(k));
         if (fixed.length === 0) continue;
+        if (fixed.length === baseCrowded!.size) return { ends: lineEnds, faults: fixed };
         const score = fixed.length * 1000 + li;
         if (!best || score > best.score) best = { ends: lineEnds, faults: fixed, score };
       } else if (kind === 'winding') {
@@ -159,6 +164,7 @@ export function replanMainLines(args: GenerateRailArgs, statePart: ReplanState, 
         if ([...afterPassed].some((k) => !basePassedPairs!.has(k))) continue;
         const fixed = [...basePassedPairs!].filter((k) => !afterPassed.has(k));
         if (fixed.length === 0) continue;
+        if (fixed.length === basePassedPairs!.size) return { ends: lineEnds, faults: fixed };
         const score = fixed.length * 1000 + li;
         if (!best || score > best.score) best = { ends: lineEnds, faults: fixed, score };
       } else {

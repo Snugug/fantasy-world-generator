@@ -8,31 +8,28 @@ import {
   type TileCoord,
   type WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import { sharedSettlementGeometry } from '../../../generator/test/helpers/rail-worlds.js';
 import {
   buildSettlementBBoxIndex,
-  buildWorldGeoJsonSources,
   compileCityAdjustedMacroLines,
   indexMacroLineCollection,
   type MacroTransitSource,
 } from '../../src/index.js';
+import type { WorldGeoJsonSourcesLandSeaRiverRoutes } from '../../src/world-geojson/land-sea-river-routes.js';
+import { worldGeoJsonSourcesRailServiceFeatures } from '../../src/world-geojson/rail-service-features.js';
+import { worldGeoJsonSourcesStep3 } from '../../src/world-geojson/step3.js';
+import { flatCoordsToLine, type Point2D } from '../../src/world-geojson/group-rings-into-polygons.js';
 
 export type Resolver = (state: WorldState, s: Settlement) => RealizedSettlementGeometry;
 export type TilePt = [number, number];
 
 export const UNITS_PER_PX = 4096 / 512;
 
-/** Each town's city geometry, synthesized once. */
+/** Each town's city geometry, synthesized once and shared across tests reading the same world. */
 export function geometryResolver(): Resolver {
-  const geometry = new Map<number, RealizedSettlementGeometry>();
-  return (state, s) => {
-    let g = geometry.get(s.id);
-    if (!g) geometry.set(s.id, (g = synthesizeSettlementGeometry(state, s)));
-    return g;
-  };
+  return (state, s) => sharedSettlementGeometry(state, s);
 }
 
-/** The world's rail stations: every town at an end of a rail stretch. */
 /**
  * Whether a run's end is where the tile pipeline clipped it: tiles keep lines out to a 128-unit
  * buffer round the tile (city-tile.ts CLIP_MIN/CLIP_MAX), so a run cut by the tile ends on that
@@ -82,14 +79,89 @@ export function stationInTile(world: WorldState, town: Settlement, coord: TileCo
   };
 }
 
+/** Builds only the macro transit line collections (`routes`, `rails`, `rail-services`, `airships`, `teleportation`) without Voronoi polygon dissolution. */
+function buildTransitSourcesOnly(state: WorldState): Record<MacroTransitSource, GeoJSON.FeatureCollection> {
+  const quantPt = (p: Point2D): string => `${Math.round(p[0] * 1e5)}:${Math.round(p[1] * 1e5)}`;
+  const routeFeatures: GeoJSON.Feature[] = [];
+  const seenLandSegments = new Set<string>();
+  const seenSeaSegments = new Set<string>();
+  const allSurfaceRoutes = state.ruralRoutes?.length ? [...state.routes, ...state.ruralRoutes] : state.routes;
+  const landSeaRiverRoutes = allSurfaceRoutes
+    .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
+    .map((r) => ({
+      r,
+      surfaceCat: r.medium === 'sea' || r.medium === 'river' ? 4 : r.surface === 'paved-road' ? 3 : r.surface === 'unpaved-road' ? 2 : 1,
+    }))
+    .sort((a, b) => b.surfaceCat - a.surfaceCat || a.r.id - b.r.id);
+
+  const landPart = {
+    landSeaRiverRoutes,
+    meta: state.meta,
+    quantPt,
+    routeFeatures,
+    seenLandSegments,
+    seenSeaSegments,
+    minLat: state.meta.bounds.minLat,
+    maxLat: state.meta.bounds.maxLat,
+  } as unknown as WorldGeoJsonSourcesLandSeaRiverRoutes;
+
+  const args = { state };
+  const railPart = worldGeoJsonSourcesRailServiceFeatures(args, landPart);
+  worldGeoJsonSourcesStep3(args, railPart);
+
+  const airshipFeatures: GeoJSON.Feature[] = state.routes
+    .filter((r) => r.medium === 'airship')
+    .map((r) => ({
+      type: 'Feature',
+      id: r.id,
+      properties: { category: 6, scalarA: r.traffic.trade + r.traffic.administrative, scalarB: 0 },
+      geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
+    }));
+  const teleportationFeatures: GeoJSON.Feature[] = state.routes
+    .filter((r) => r.medium === 'teleportation')
+    .map((r) => ({
+      type: 'Feature',
+      id: r.id,
+      properties: { category: 7, scalarA: r.traffic.trade + r.traffic.administrative, scalarB: 0 },
+      geometry: { type: 'LineString', coordinates: flatCoordsToLine(r.coordinates) },
+    }));
+
+  return {
+    routes: { type: 'FeatureCollection', features: routeFeatures },
+    rails: { type: 'FeatureCollection', features: railPart.railFeatures },
+    'rail-services': { type: 'FeatureCollection', features: railPart.railServiceFeatures },
+    airships: { type: 'FeatureCollection', features: airshipFeatures },
+    teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
+  };
+}
+
+interface CachedTransitWorld {
+  sources: Record<MacroTransitSource, GeoJSON.FeatureCollection>;
+  bbox: ReturnType<typeof buildSettlementBBoxIndex>;
+  indexed: Map<MacroTransitSource, ReturnType<typeof indexMacroLineCollection>>;
+  vtIndexes: Map<MacroTransitSource, ReturnType<typeof geojsonvt>>;
+}
+const transitWorldCache = new WeakMap<WorldState, CachedTransitWorld>();
+
+function getTransitWorld(world: WorldState): CachedTransitWorld {
+  let c = transitWorldCache.get(world);
+  if (!c) {
+    c = {
+      sources: buildTransitSourcesOnly(world),
+      bbox: buildSettlementBBoxIndex(world),
+      indexed: new Map(),
+      vtIndexes: new Map(),
+    };
+    transitWorldCache.set(world, c);
+  }
+  return c;
+}
+
 export type MacroLineCompiler = ReturnType<typeof macroLineCompiler>;
 
 /** Compiles one macro line source for a tile, as the tile pipeline does at z >= 7. */
 export function macroLineCompiler(world: WorldState, resolve: Resolver) {
-  const sources = buildWorldGeoJsonSources(world) as unknown as Record<string, GeoJSON.FeatureCollection>;
-  const bbox = buildSettlementBBoxIndex(world);
-  const indexed = new Map<MacroTransitSource, ReturnType<typeof indexMacroLineCollection>>();
-  const vtIndexes = new Map<MacroTransitSource, ReturnType<typeof geojsonvt>>();
+  const { sources, bbox, indexed, vtIndexes } = getTransitWorld(world);
   const compiled = new Map<string, ReturnType<typeof compileCityAdjustedMacroLines> & object>();
   return {
     sources,
@@ -190,7 +262,6 @@ export function looseTrackEnds(
     const stops: TilePt[] = [];
     for (const t of stations) {
       const st = stationInTile(world, t, coord, resolve);
-      // Near the tile by its town centre or its rail hub (at street zoom they can lie tiles apart).
       const far = ([x, y]: TilePt): boolean => x < -8192 || y < -8192 || x > 12288 || y > 12288;
       if (far(st.centre) && (!st.hub || far(st.hub))) continue;
       if (st.endA || st.endB) {

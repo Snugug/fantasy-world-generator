@@ -6,6 +6,11 @@ export class MinHeap {
     return this.ids.length;
   }
 
+  clear(): void {
+    this.ids.length = 0;
+    this.keys.length = 0;
+  }
+
   push(id: number, key: number): void {
     let idx = this.ids.length;
     this.ids.push(id);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Route, Settlement, WorldState } from '@fantasy-maps/core';
 import { rebuildTransportNetworks } from '../src/index.js';
 import { railPlanReportFor } from '../src/rail.js';
+import { forgetGround } from '../src/terrain-ground.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { railWorld as world, smallRailWorld } from './helpers/rail-worlds.js';
@@ -258,4 +259,123 @@ describe('rail network: pinned routes', () => {
     const key = (r: Route) => `${Math.min(r.fromSettlementId, r.toSettlementId)}-${Math.max(r.fromSettlementId, r.toSettlementId)}`;
     expect(railOf(w).filter((r) => key(r) === key(pinned))).toHaveLength(1);
   }, 300_000);
+
+  it('joins bordering capitals across a narrow isthmus when a village sits beside the only way through', () => {
+    const w = structuredClone(smallRailWorld());
+    const { mesh } = w;
+    const { minLon, maxLon, minLat, maxLat } = w.meta.bounds;
+    const midLat = (minLat + maxLat) / 2;
+    const lonSpan = maxLon - minLon;
+    // Walk a straight east–west corridor of mesh neighbours across the middle of the map.
+    const startCell = findNearestCell(mesh, minLon + 0.08 * lonSpan, midLat);
+    const endLon = minLon + 0.92 * lonSpan;
+    const chain = [startCell];
+    const onChain = new Set([startCell]);
+    while (mesh.cellLon[chain[chain.length - 1]!]! < endLon && chain.length < 36) {
+      const cur = chain[chain.length - 1]!;
+      let best = -1;
+      let bestScore = Infinity;
+      for (let k = mesh.cellNeighborOffsets[cur]!; k < mesh.cellNeighborOffsets[cur + 1]!; k++) {
+        const nb = mesh.cellNeighborIds[k]!;
+        if (onChain.has(nb) || mesh.cellBoundaryFlags[nb]) continue;
+        const dLon = mesh.cellLon[nb]! - mesh.cellLon[cur]!;
+        if (dLon <= 0) continue;
+        const score = Math.abs(mesh.cellLat[nb]! - midLat) * 4 - dLon;
+        if (score < bestScore) {
+          bestScore = score;
+          best = nb;
+        }
+      }
+      if (best < 0) break;
+      chain.push(best);
+      onChain.add(best);
+    }
+    expect(chain.length).toBeGreaterThanOrEqual(18);
+    const isNb = (a: number, b: number): boolean => {
+      for (let k = mesh.cellNeighborOffsets[a]!; k < mesh.cellNeighborOffsets[a + 1]!; k++) {
+        if (mesh.cellNeighborIds[k] === b) return true;
+      }
+      return false;
+    };
+    let midIdx = -1;
+    let sideVillageCell = -1;
+    for (let i = 7; i < chain.length - 7 && sideVillageCell < 0; i++) {
+      const c = chain[i]!;
+      for (let k = mesh.cellNeighborOffsets[c]!; k < mesh.cellNeighborOffsets[c + 1]!; k++) {
+        const nb = mesh.cellNeighborIds[k]!;
+        if (onChain.has(nb) || mesh.cellBoundaryFlags[nb]) continue;
+        if (chain.some((other) => other !== c && isNb(nb, other))) continue;
+        midIdx = i;
+        sideVillageCell = nb;
+        break;
+      }
+    }
+    expect(sideVillageCell).toBeGreaterThanOrEqual(0);
+
+    w.cells.elevationMeters.fill(-100);
+    w.cells.waterbodyId.fill(0);
+    w.cells.polityId.fill(0);
+    for (let i = 0; i < chain.length; i++) {
+      const c = chain[i]!;
+      w.cells.elevationMeters[c] = 40;
+      w.cells.waterbodyId[c] = -1;
+      w.cells.polityId[c] = i <= midIdx ? 1 : 2;
+    }
+    w.cells.elevationMeters[sideVillageCell] = 40;
+    w.cells.waterbodyId[sideVillageCell] = -1;
+    w.cells.polityId[sideVillageCell] = 1;
+    forgetGround(w);
+
+    const baseS = w.settlements[0]!;
+    const mk = (id: number, name: string, cellId: number, polityId: number, tier: Settlement['administrativeTier'], pop: number): Settlement => ({
+      ...structuredClone(baseS),
+      id,
+      name,
+      cellId,
+      lon: mesh.cellLon[cellId]!,
+      lat: mesh.cellLat[cellId]!,
+      polityId,
+      population: pop,
+      administrativeTier: tier,
+      institutions: [],
+      pinned: false,
+    });
+    w.polities = w.polities.slice(0, 2).map((p, idx) => ({
+      ...p,
+      id: idx + 1,
+      capitalSettlementId: idx === 0 ? 2 : 4,
+    }));
+    const cWestPort = chain[0]!;
+    const cWestCap = chain[4]!;
+    const cEastCap = chain[chain.length - 5]!;
+    const cEastPort = chain[chain.length - 1]!;
+    w.settlements = [
+      mk(1, 'Westport', cWestPort, 1, 'provincial', 45_000),
+      mk(2, 'Westcap', cWestCap, 1, 'capital', 80_000),
+      mk(3, 'Magderfurg', sideVillageCell, 1, 'none', 900),
+      mk(4, 'Eastcap', cEastCap, 2, 'capital', 80_000),
+      mk(5, 'Eastport', cEastPort, 2, 'provincial', 45_000),
+    ];
+    const mkPaved = (id: number, a: number, b: number, cells: number[]): Route => ({
+      id,
+      medium: 'land',
+      surface: 'paved-road',
+      fromSettlementId: a,
+      toSettlementId: b,
+      cellPath: new Uint32Array(cells),
+      coordinates: new Float32Array(cells.flatMap((c) => [mesh.cellLon[c]!, mesh.cellLat[c]!])),
+      lengthMeters: (cells.length - 1) * 50_000,
+      traffic: { trade: 0.8, administrative: 0.5, pilgrimage: 0, military: 0 },
+      pinned: false,
+    });
+    w.routes = [
+      mkPaved(1, 1, 2, chain.slice(0, 5)),
+      mkPaved(2, 2, 4, chain.slice(4, chain.length - 4)),
+      mkPaved(3, 4, 5, chain.slice(chain.length - 5)),
+    ];
+    w.meta.params.transportTech.railMaturity = 1;
+    rebuildTransportNetworks(w, 'rail');
+    const rep = railPlanReportFor(w);
+    expect(rep?.villagesPassed?.map((v) => v.villageIds)).toEqual([[3]]);
+  });
 });

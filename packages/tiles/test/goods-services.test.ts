@@ -1,6 +1,6 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { OWNER_WORLD, RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
+import { OWNER_WORLD, railWorld } from '../../generator/test/helpers/rail-worlds.js';
 import { buildWorldGeoJsonSources, SpatialQueryEngine } from '../src/index.js';
 
 // Owner, 2026-11-25: passenger and goods services are separate train lines over the same track,
@@ -15,7 +15,8 @@ type Line = GeoJSON.Feature<GeoJSON.LineString>;
 const sourcesOf = (w: WorldState) => buildWorldGeoJsonSources(w) as unknown as Record<string, GeoJSON.FeatureCollection<GeoJSON.LineString>>;
 
 describe('goods train services', () => {
-  const world = withGoods(RAIL_WORLDS[OWNER_WORLD]!());
+  const baseWorld = railWorld(OWNER_WORLD);
+  const world = withGoods(baseWorld);
   const sources = sourcesOf(world);
   const services = sources['rail-services']!.features as Line[];
   const goodsIds = new Set(world.railServices!.filter((sv) => sv.kind === 'goods').map((sv) => sv.id));
@@ -68,6 +69,6 @@ describe('goods train services', () => {
     const allGoods = { ...world, railServices: world.railServices!.map((sv) => ({ ...sv, kind: 'goods' as const })) };
     expect(kinds(allGoods)).toEqual(['goods']);
     // In the real world passenger trains run over this stretch (goods trains may too): not a goods-only line.
-    expect(kinds(RAIL_WORLDS[OWNER_WORLD]!())).toContain('passenger');
+    expect(kinds(baseWorld)).toContain('passenger');
   });
 });

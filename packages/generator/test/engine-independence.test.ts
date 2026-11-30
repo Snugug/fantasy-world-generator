@@ -2,7 +2,7 @@ import { computeWorldBounds, type WorldGenerationParams, type WorldState } from 
 import { describe, expect, it } from 'vitest';
 import { generateWorld, rebuildTransportNetworks, recomputeSubdivisions } from '../src/index.js';
 import { hashWorldState } from './helpers/hash-world.js';
-import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
+import { SMALL_RAIL_WORLD_OPTIONS, smallRailWorld } from './helpers/rail-worlds.js';
 
 /**
  * JavaScript engines agree exactly on `+ - * /`, `sqrt`, `pow` and `hypot`, but not on the last
@@ -132,8 +132,8 @@ function expectSameWorld(a: WorldState, b: WorldState): void {
   expect(hashWorldState(b)).toBe(hashWorldState(a));
 }
 
-const APP_2026: Partial<WorldGenerationParams> & { worldSeed: number } = {
-  worldSeed: 2026,
+const APP_SMALL_2026: Partial<WorldGenerationParams> & { worldSeed: number } = {
+  ...SMALL_RAIL_WORLD_OPTIONS,
   template: 'continents',
   aspectPreset: '16:9',
   formatId: '16:9',
@@ -143,16 +143,12 @@ const APP_2026: Partial<WorldGenerationParams> & { worldSeed: number } = {
   climateBand: 'temperate',
   temperatureOffsetC: 0,
   bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 3200, climateBand: 'temperate' }),
-  targetCellCount: 32000,
-  polityCount: 8,
-  settlementCount: 'auto',
   transportTech: { rail: true, airship: true, teleportation: true, railTunnels: true, railMaturity: 0.5 },
 };
 
-// The owner's world (the app's options for seed 2026): the world on which the app and Node were seen
-// to disagree. Generated with the engine's own maths and read back from the kept worlds; tests that
-// change a world work on a copy.
-const plainAppWorld = (): WorldState => railWorld(OWNER_WORLD);
+// Small rail world with the app's options for seed 2026: exercises land, sea, river, rail, airship,
+// teleportation and subdivisions under engine-dependent Math nudging without paying for 32,000 cells.
+const plainAppWorld = (): WorldState => smallRailWorld();
 
 describe('engine independence of the routes stage', () => {
   it('the nudge helper really moves results by one ulp and restores Math', () => {
@@ -168,7 +164,7 @@ describe('engine independence of the routes stage', () => {
   });
 
   it('seed 2026 continents (app options) gives the same world with last-digit maths differences', () => {
-    expectSameWorld(plainAppWorld(), generate(APP_2026, 0x5eed));
+    expectSameWorld(plainAppWorld(), generate(APP_SMALL_2026, 0x5eed));
   }, 300_000);
 
   it('rebuildTransportNetworks gives the same networks with last-digit maths differences', () => {

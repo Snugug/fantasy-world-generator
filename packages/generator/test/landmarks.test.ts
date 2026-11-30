@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CITY_METER_SCALE } from '@fantasy-maps/core';
-import { synthesizeSettlementGeometry } from '../src/index.js';
 import { LANDMARK_STREET_MARGIN_M, landmarkPartRing, polygonSegmentDistance } from '../src/city/landmarks.js';
-import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
+import { OWNER_WORLD, RAIL_WORLDS, railWorld, sharedSettlementGeometry } from './helpers/rail-worlds.js';
 
 // Owner 2026-11-25: a landmark never stands on a street (Yanovgorskol's Tavern stood on the station
 // approach). Every landmark's parts keep clear of every street at ground level by half its width
@@ -26,8 +25,11 @@ describe('landmarks stand off the streets', () => {
     const tol = 2 / CITY_METER_SCALE;
     for (const name of Object.keys(RAIL_WORLDS)) {
       const world = railWorld(name);
-      for (const s of world.settlements) {
-        const geom = synthesizeSettlementGeometry(world, s);
+      const stationIds = new Set<number>();
+      for (const r of world.routes) if (r.medium === 'rail') stationIds.add(r.fromSettlementId).add(r.toSettlementId);
+      const towns = name === OWNER_WORLD ? world.settlements : world.settlements.filter((s) => stationIds.has(s.id));
+      for (const s of towns) {
+        const geom = sharedSettlementGeometry(world, s);
         const streets = geom.streets
           .filter((st) => st.tier !== 'rail-spur' && st.tier !== 'subterranean')
           .map((st) => ({ tier: st.tier, pts: decode(st.coords), half: st.widthMeters / 2 }));

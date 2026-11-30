@@ -18,8 +18,12 @@ import { roadComponents } from '../src/land-routes.js';
 import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
 import { SKYPORT_POPULATION_SCALE, computeCityMetrics, restoreStationFeeders, type TransportNetwork } from '../src/transport-networks.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
+import { MinHeap } from '../src/min-heap.js';
+import { stepsTooSteepAsDrawn, stepsTunnelledOverCap, twinHalfEdge } from '../src/rail/drawn-steps.js';
+import { forgetGround } from '../src/terrain-ground.js';
 import { hashWorldState } from './helpers/hash-world.js';
 import { OWNER_WORLD, railWorld, SMALL_RAIL_WORLD_OPTIONS, smallRailWorld } from './helpers/rail-worlds.js';
+import { cachedWorld } from './helpers/world-cache.js';
 
 /**
  * Rail as drawn, the transport settings, and how a step of line is priced. Expected values are the
@@ -78,20 +82,23 @@ const MAX_TURN_AT_A_POINT_DEG = 14;
 let wideShattered: WorldState | null = null;
 /** A shattered world 12,000 km wide, turned half round, with 8 polities and 80 settlements. */
 const shattered12000km = (): WorldState =>
-  (wideShattered ??= generateWorld({
-    worldSeed: 215935,
-    template: 'shattered',
-    aspectPreset: '16:9',
-    formatId: '16:9',
-    orientation: 'landscape',
-    rotationQuarterTurns: 2,
-    mapWidthKm: 12000,
-    climateBand: 'temperate',
-    temperatureOffsetC: 0,
-    bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 12000, climateBand: 'temperate' }),
-    polityCount: 8,
-    settlementCount: 80,
-  }));
+  (wideShattered ??= cachedWorld('shattered-12000km-6000cells', () =>
+    generateWorld({
+      worldSeed: 215935,
+      template: 'shattered',
+      aspectPreset: '16:9',
+      formatId: '16:9',
+      orientation: 'landscape',
+      rotationQuarterTurns: 2,
+      mapWidthKm: 12000,
+      climateBand: 'temperate',
+      temperatureOffsetC: 0,
+      bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 12000, climateBand: 'temperate' }),
+      targetCellCount: 6000,
+      polityCount: 8,
+      settlementCount: 80,
+    }),
+  ));
 
 describe('rail: the drawn line', () => {
   // Small worlds with enough rail to measure: a mature railway age (the cap on rail is its paved road).
@@ -233,19 +240,16 @@ describe('the other networks on the shattered world 12,000 km wide', () => {
       const a = world.settlements[i]!;
       if (!isInlandLowland(a.cellId) || !landCellAdj.has(a.cellId)) continue;
       const distMap = new Map<number, number>([[a.cellId, 0]]);
-      const q: Array<[number, number]> = [[a.cellId, 0]];
-      while (q.length > 0) {
-        let bi = 0;
-        for (let k = 1; k < q.length; k++) if (q[k]![1] < q[bi]![1]) bi = k;
-        const [u, ud] = q[bi]!;
-        q[bi] = q[q.length - 1]!;
-        q.pop();
+      const q = new MinHeap();
+      q.push(a.cellId, 0);
+      while (q.size > 0) {
+        const { id: u, key: ud } = q.pop()!;
         if (ud > (distMap.get(u) ?? Infinity) || ud > 2_000_000) continue;
         for (const [v, wgt] of landCellAdj.get(u) ?? []) {
           const nd = ud + wgt;
           if (nd < (distMap.get(v) ?? Infinity)) {
             distMap.set(v, nd);
-            q.push([v, nd]);
+            q.push(v, nd);
           }
         }
       }
@@ -332,18 +336,18 @@ function settlementsWith(world: WorldState, kind: string): number[] {
 const continents = (): WorldState => railWorld('continents-2026');
 
 /**
- * Seed 2026 after transport settings are changed and the networks from `from` on are rebuilt
- * (design §10.7: changing a setting rebuilds the networks it touches).
+ * Small rail world (seed 2026) after transport settings are changed and the networks from `from`
+ * on are rebuilt (design §10.7: changing a setting rebuilds the networks it touches).
  */
 function afterChange(tech: Partial<TransportTechParams>, from: TransportNetwork): WorldState {
-  const w = structuredClone(continents());
+  const w = structuredClone(smallRailWorld());
   Object.assign(w.meta.params.transportTech, tech);
   rebuildTransportNetworks(w, from);
   return w;
 }
 
 const switchedOff = new Map<TransportNetwork, WorldState>();
-/** Seed 2026 with one of the three networks switched off and rebuilt. */
+/** Small rail world (seed 2026) with one of the three networks switched off and rebuilt. */
 function without(network: TransportNetwork): WorldState {
   let w = switchedOff.get(network);
   if (!w) switchedOff.set(network, (w = afterChange({ [network]: false }, network)));
@@ -446,10 +450,10 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
   }, 120_000);
 
   it('rebuilding with rail switched off gives the world a fresh generation without rail gives, and leaves roads untouched', () => {
-    const on = continents();
+    const on = smallRailWorld();
     expect(on.routes.some((r) => r.medium === 'rail')).toBe(true);
     const fresh = generateWorld({
-      worldSeed: 2026,
+      ...SMALL_RAIL_WORLD_OPTIONS,
       transportTech: { ...DEFAULT_TRANSPORT_TECH, rail: false },
     });
     expect(hashWorldState(without('rail'))).toBe(hashWorldState(fresh));
@@ -481,7 +485,7 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
   }, 120_000);
 
   it('a pinned rail route survives its toggle being switched off and keeps its stations', () => {
-    const w = structuredClone(continents());
+    const w = structuredClone(smallRailWorld());
     const pinned = w.routes.find((r) => r.medium === 'rail');
     expect(pinned).toBeDefined();
     pinned!.pinned = true;
@@ -594,5 +598,77 @@ describe('Rail steps are priced on the ground they cross', () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(1000);
+  });
+
+  it('stepsTunnelledOverCap and stepsTooSteepAsDrawn identify steep steps and expand rings when immediate steps are barred', () => {
+    const base = structuredClone(smallRailWorld());
+    const rail = base.routes.find((r) => r.medium === 'rail' && r.cellPath.length >= 4)!;
+    expect(rail).toBeDefined();
+    const [c0, c1, c2, c3] = [rail.cellPath[0]!, rail.cellPath[1]!, rail.cellPath[2]!, rail.cellPath[3]!];
+    for (const c of [c0, c1, c2, c3]) {
+      base.cells.waterbodyId[c] = -1;
+    }
+    base.cells.elevationMeters[c0] = 50;
+    base.cells.elevationMeters[c1] = 100;
+    base.cells.elevationMeters[c2] = 2800;
+    base.cells.elevationMeters[c3] = 2850;
+    forgetGround(base);
+
+    let he12 = -1;
+    for (let k = base.mesh.cellNeighborOffsets[c1]!; k < base.mesh.cellNeighborOffsets[c1 + 1]!; k++) {
+      if (base.mesh.cellNeighborIds[k] === c2) he12 = k;
+    }
+    expect(he12).toBeGreaterThanOrEqual(0);
+    const twin21 = twinHalfEdge(base, he12);
+    expect(twin21).toBeGreaterThanOrEqual(0);
+    expect(twinHalfEdge(base, twin21)).toBe(he12);
+
+    const coords = new Float32Array([
+      base.mesh.cellLon[c0]!, base.mesh.cellLat[c0]!,
+      base.mesh.cellLon[c1]!, base.mesh.cellLat[c1]!,
+      base.mesh.cellLon[c2]!, base.mesh.cellLat[c2]!,
+      base.mesh.cellLon[c3]!, base.mesh.cellLat[c3]!,
+    ]);
+    const path = new Uint32Array([c0, c1, c2, c3]);
+    const openRoute: Route = { ...rail, cellPath: path, coordinates: coords, tunnelSpans: [] };
+    const steepOut = stepsTooSteepAsDrawn(base, [openRoute]);
+    expect(steepOut.length).toBe(1);
+
+    const tunnelRoute: Route = { ...rail, cellPath: path, coordinates: coords, tunnelSpans: [[0, 3]] };
+    const pairProfiles = new Map();
+    const overCap = stepsTunnelledOverCap(
+      base,
+      [tunnelRoute],
+      { ...DEFAULT_TRANSPORT_TECH, railMaturity: 0, railTunnels: true },
+      new Set(),
+      pairProfiles,
+    );
+    expect(overCap).toEqual([he12]);
+
+    // When the immediate steep step (and neighboring step) are already barred, ring expansion finds the outer step.
+    let he01 = -1;
+    let he23 = -1;
+    for (let k = base.mesh.cellNeighborOffsets[c0]!; k < base.mesh.cellNeighborOffsets[c0 + 1]!; k++) {
+      if (base.mesh.cellNeighborIds[k] === c1) he01 = k;
+    }
+    for (let k = base.mesh.cellNeighborOffsets[c2]!; k < base.mesh.cellNeighborOffsets[c2 + 1]!; k++) {
+      if (base.mesh.cellNeighborIds[k] === c3) he23 = k;
+    }
+    const ringExpanded = stepsTunnelledOverCap(
+      base,
+      [tunnelRoute],
+      { ...DEFAULT_TRANSPORT_TECH, railMaturity: 0, railTunnels: true },
+      new Set([he12, he01, he23]),
+      pairProfiles,
+    );
+    expect(ringExpanded).toEqual([]);
+    const oneRing = stepsTunnelledOverCap(
+      base,
+      [tunnelRoute],
+      { ...DEFAULT_TRANSPORT_TECH, railMaturity: 0, railTunnels: true },
+      new Set([he12, he23]),
+      pairProfiles,
+    );
+    expect(oneRing).toEqual([he01]);
   });
 });

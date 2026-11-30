@@ -17,7 +17,7 @@ import { buildRailEconomy } from '../src/rail-economics.js';
 import { railPlanReportFor } from '../src/rail.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { RAIL_SHAPE_LIMITS } from './helpers/rail-shapes.js';
-import { generatedWorld, RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
+import { RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
 import { ownerApproved } from './helpers/owner-approved.js';
 import { cachedWorld } from './helpers/world-cache.js';
 
@@ -30,18 +30,8 @@ import { cachedWorld } from './helpers/world-cache.js';
 
 const names = Object.keys(RAIL_WORLDS);
 
-/**
- * Worlds on which the planner comes to a remedy none of the calibration worlds needs (its plan
- * report names them, `barredLines`): each is held to the rule its remedy is there for.
- */
-const REMEDY_WORLDS: Readonly<Record<string, () => WorldState>> = {
-  // A branch moved off a station that then stopped short: the move is barred and rail planned again.
-  'pangea-2026': () => generateWorld({ worldSeed: 2026, template: 'pangea' }),
-  // A seat's second-pass line with a stretch on no faster journey: barred from the station beyond it.
-  'continents-2026-40-settlements': () => generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 40 }),
-};
-/** A calibration world at the default railway age, or one of REMEDY_WORLDS. */
-const planned = (name: string): WorldState => (name in REMEDY_WORLDS ? cachedWorld(name, REMEDY_WORLDS[name]!) : railWorld(name, 0.5));
+/** A calibration world at the default railway age, or one of REMEDY_BUILDERS (built alongside the calibration worlds). */
+const planned = (name: string): WorldState => railWorld(name, 0.5);
 /** One network first, the default railway age (owner ruling 2026-11-19). */
 const MATURITIES = [0.5];
 
@@ -213,10 +203,12 @@ describe('rail plan: roads answer the railway', () => {
   };
 
   it('a station makes cart roads of trails out of its town, and of no other trail (archipelago-7)', () => {
-    const name = 'archipelago-7';
-    // Generated in this run: the station rule reads the feeder tonnes, which a world read back from disk has not got.
-    const w = generatedWorld(name);
-    const off = withoutRail(name);
+    // Generated in this run on a compact archipelago world: the station rule reads the feeder
+    // tonnes, which a world read back from disk has not got.
+    const w = generateWorld({ worldSeed: 7, template: 'archipelago', targetCellCount: 4000, polityCount: 6, settlementCount: 50 });
+    const off = structuredClone(w);
+    off.meta.params.transportTech.rail = false;
+    rebuildTransportNetworks(off, 'rail');
     const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
     // The station rule on its own (transport-networks.ts upgradeStationFeeders), over the roads as
     // they are without rail and the rail laid: where more road is then paved for rail's share, a

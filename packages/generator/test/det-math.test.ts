@@ -15,19 +15,24 @@ import {
 /** Relative error to 1e-12, absolute to 1e-12 near zero (where relative error is meaningless). */
 function expectClose(actual: number, expected: number, label: string): void {
   if (Number.isNaN(expected)) {
-    expect(actual, label).toBeNaN();
+    if (!Number.isNaN(actual)) expect.fail(`${label}: expected NaN, got ${actual}`);
     return;
   }
   if (!Number.isFinite(expected)) {
-    expect(actual, label).toBe(expected);
+    if (actual !== expected) expect.fail(`${label}: expected ${expected}, got ${actual}`);
     return;
   }
+  const diff = Math.abs(actual - expected);
   const scale = Math.max(1, Math.abs(expected));
-  expect(Math.abs(actual - expected) / scale, label).toBeLessThanOrEqual(1e-12);
-  if (Math.abs(expected) >= 1e-300) {
-    expect(Math.abs(actual - expected) / Math.abs(expected), `${label} (relative)`).toBeLessThanOrEqual(
-      Math.abs(expected) < 1e-9 ? 1e-9 : 1e-12,
-    );
+  if (!(diff / scale <= 1e-12)) {
+    expect.fail(`${label}: |${actual} - ${expected}| / ${scale} = ${diff / scale} > 1e-12`);
+  }
+  const absExp = Math.abs(expected);
+  if (absExp >= 1e-300) {
+    const relTol = absExp < 1e-9 ? 1e-9 : 1e-12;
+    if (!(diff / absExp <= relTol)) {
+      expect.fail(`${label} (relative): ${diff / absExp} > ${relTol}`);
+    }
   }
 }
 
@@ -64,9 +69,8 @@ describe('det-math', () => {
       -1e-300,
     ];
     for (const x of xs) {
-      // |sin|, |cos| <= 1, so absolute error is the meaningful measure at their zeros.
-      expect(Math.abs(detSin(x) - Math.sin(x)), `sin ${x}`).toBeLessThanOrEqual(1e-12);
-      expect(Math.abs(detCos(x) - Math.cos(x)), `cos ${x}`).toBeLessThanOrEqual(1e-12);
+      if (!(Math.abs(detSin(x) - Math.sin(x)) <= 1e-12)) expect.fail(`sin ${x}`);
+      if (!(Math.abs(detCos(x) - Math.cos(x)) <= 1e-12)) expect.fail(`cos ${x}`);
     }
     expect(detSin(0)).toBe(0);
     expect(Object.is(detSin(-0), -0)).toBe(true);
@@ -76,10 +80,18 @@ describe('det-math', () => {
   });
 
   it('sin and cos are accurate to 1e-12 relative where the value is not near zero', () => {
+    let checked = 0;
     for (const x of spread(-50, 50, 20000, 4)) {
-      if (Math.abs(Math.sin(x)) > 1e-3) expectClose(detSin(x), Math.sin(x), `sin ${x}`);
-      if (Math.abs(Math.cos(x)) > 1e-3) expectClose(detCos(x), Math.cos(x), `cos ${x}`);
+      if (Math.abs(Math.sin(x)) > 1e-3) {
+        expectClose(detSin(x), Math.sin(x), `sin ${x}`);
+        checked++;
+      }
+      if (Math.abs(Math.cos(x)) > 1e-3) {
+        expectClose(detCos(x), Math.cos(x), `cos ${x}`);
+        checked++;
+      }
     }
+    expect(checked).toBeGreaterThan(10000);
   });
 
   it('atan matches Math over the whole line', () => {
@@ -156,7 +168,7 @@ describe('det-math', () => {
     const xs = [...spread(-50, 50, 20000), ...spread(-740, 709, 5000, 8), 0, -0, 1e-12, -1e-12, 1, -1];
     for (const x of xs) {
       const e = Math.exp(x);
-      if (e < 2.2250738585072014e-308) continue; // subnormal results carry fewer digits
+      if (e < 2.2250738585072014e-308) continue;
       expectClose(detExp(x), e, `exp ${x}`);
     }
     expect(detExp(0)).toBe(1);
@@ -187,7 +199,12 @@ describe('det-math', () => {
   });
 
   it('sinh matches Math on the Mercator range', () => {
-    for (const x of [...spread(-4, 4, 10000), 0, 1e-8, -1e-8]) expectClose(detSinh(x), Math.sinh(x), `sinh ${x}`);
+    let n = 0;
+    for (const x of [...spread(-4, 4, 10000), 0, 1e-8, -1e-8]) {
+      expectClose(detSinh(x), Math.sinh(x), `sinh ${x}`);
+      n++;
+    }
+    expect(n).toBeGreaterThan(10000);
   });
 });
 
@@ -201,7 +218,6 @@ describe('det-geo (shadows of the core geo helpers)', () => {
     for (let i = 1; i < lons.length; i++) {
       const [lo1, la1, lo2, la2] = [lons[i - 1]!, lats[i - 1]!, lons[i]!, lats[i]!];
       expectClose(geo.haversineMeters(lo1, la1, lo2, la2, R) / R, core.haversineMeters(lo1, la1, lo2, la2, R) / R, `hav ${i}`);
-      // Short hops, as between neighbouring cells.
       const lo3 = lo1 + 0.01;
       const la3 = la1 - 0.007;
       expectClose(geo.haversineMeters(lo1, la1, lo3, la3, R), core.haversineMeters(lo1, la1, lo3, la3, R), `hav short ${i}`);

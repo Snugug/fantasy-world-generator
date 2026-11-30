@@ -19,9 +19,12 @@ import {
 import {
   cloneBuiltInNamebases,
   computePilgrimageTraffic,
+  deriveReligionEcology,
+  ecologicalCompatibility,
   generateReligions,
   recomputeReligions,
 } from '../src/index.js';
+import { pickPaletteColor } from '../src/religions/ecological-compatibility.js';
 import { makeMacroPreReligionWorld } from './helpers/religion-worlds.js';
 import { railWorld } from './helpers/rail-worlds.js';
 
@@ -649,5 +652,61 @@ describe('Religions pipeline integration — generateWorld and institutions', ()
       expect(hearth.wards.some((w) => w.landUse === 'sacred')).toBe(true);
       expect(hearth.economy.sectors.pilgrimage ?? 0).toBeGreaterThan(0);
     }
+  });
+
+  it('derives all eight ecological affinities and scores biome compatibility and palette fallbacks', () => {
+    expect(deriveReligionEcology({ form: 'sovereign', tenets: [], deities: [] }, 'desert', 800, 0, true)).toBe('universal');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Sacred Waters'], deities: [] }, 'desert', 50, 0, false)).toBe('riparian');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Tidal Offerings'], deities: [] }, 'desert', 50, 0, false)).toBe('maritime');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Sacred Groves'], deities: [] }, 'desert', 50, 0, false)).toBe('forest');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Highland Sanctuaries'], deities: [] }, 'desert', 50, 0, false)).toBe('highland');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Oasis Custodianship'], deities: [] }, 'tundra', 50, 0, false)).toBe('arid');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Hearth-Keeping'], deities: [] }, 'desert', 50, 0, false)).toBe('tundra');
+    expect(deriveReligionEcology({ form: 'animism', tenets: ['Open-Sky Rites'], deities: [] }, 'desert', 50, 0, false)).toBe('steppe');
+
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'wetland', 20, 0, false)).toBe('riparian');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'boreal-forest', 20, 1, false)).toBe('forest');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'mediterranean-scrub', 20, 1, true)).toBe('maritime');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'alpine', 700, 1, false)).toBe('highland');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'desert', 50, 1, false)).toBe('arid');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'tundra', 50, 1, false)).toBe('tundra');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'savanna', 50, 1, false)).toBe('steppe');
+    expect(deriveReligionEcology({ form: 'animism', tenets: [], deities: [] }, 'mediterranean-scrub', 50, 1, false)).toBe('universal');
+
+    expect(deriveReligionEcology({ form: 'patron', tenets: ['Tidal Offerings'], deities: [] }, 'desert', 50, 0, false)).toBe('maritime');
+    expect(deriveReligionEcology({ form: 'pantheon', tenets: ['Highland Sanctuaries'], deities: [] }, 'alpine', 700, 0, false)).toBe('highland');
+    expect(deriveReligionEcology({ form: 'discipline', tenets: ['Oasis Custodianship'], deities: [] }, 'desert', 100, 0, false)).toBe('arid');
+
+    expect(ecologicalCompatibility('universal', 'desert', 0, 0, false)).toBe(1.0);
+    expect(ecologicalCompatibility('riparian', 'desert', 50, 10, false)).toBe(1.1);
+    expect(ecologicalCompatibility('riparian', 'boreal-forest', 50, 1, false)).toBe(0.72);
+    expect(ecologicalCompatibility('riparian', 'desert', 50, 0, false)).toBe(0.16);
+    expect(ecologicalCompatibility('riparian', 'savanna', 50, 1, false)).toBe(0.48);
+    expect(ecologicalCompatibility('forest', 'tropical-rainforest', 50, 1, false)).toBe(1.1);
+    expect(ecologicalCompatibility('forest', 'wetland', 50, 1, false)).toBe(0.75);
+    expect(ecologicalCompatibility('forest', 'ice', 50, 0, false)).toBe(0.16);
+    expect(ecologicalCompatibility('forest', 'savanna', 50, 1, false)).toBe(0.36);
+    expect(ecologicalCompatibility('maritime', 'desert', 10, 0, true)).toBe(1.12);
+    expect(ecologicalCompatibility('maritime', 'wetland', 10, 15, false)).toBe(0.68);
+    expect(ecologicalCompatibility('maritime', 'desert', 10, 0, false)).toBe(0.22);
+    expect(ecologicalCompatibility('highland', 'desert', 600, 0, false)).toBe(1.1);
+    expect(ecologicalCompatibility('highland', 'desert', 350, 0, false)).toBe(0.68);
+    expect(ecologicalCompatibility('highland', 'desert', 50, 0, false)).toBe(0.28);
+    expect(ecologicalCompatibility('arid', 'desert', 50, 0, false)).toBe(1.1);
+    expect(ecologicalCompatibility('arid', 'savanna', 50, 0, false)).toBe(0.72);
+    expect(ecologicalCompatibility('arid', 'tropical-rainforest', 50, 0, false)).toBe(0.18);
+    expect(ecologicalCompatibility('arid', 'boreal-forest', 50, 0, false)).toBe(0.42);
+    expect(ecologicalCompatibility('tundra', 'tundra', 50, 0, false)).toBe(1.1);
+    expect(ecologicalCompatibility('tundra', 'temperate-grassland', 50, 0, false)).toBe(0.48);
+    expect(ecologicalCompatibility('tundra', 'desert', 50, 0, false)).toBe(0.16);
+    expect(ecologicalCompatibility('steppe', 'temperate-grassland', 50, 0, false)).toBe(1.1);
+    expect(ecologicalCompatibility('steppe', 'desert', 50, 0, false)).toBe(0.55);
+    expect(ecologicalCompatibility('steppe', 'wetland', 50, 0, false)).toBe(0.24);
+    expect(ecologicalCompatibility('steppe', 'boreal-forest', 50, 0, false)).toBe(0.5);
+
+    const allUsed = new Set(RELIGION_PALETTE.map((c) => c.toLowerCase()));
+    const partialAvoid = new Set([RELIGION_PALETTE[0]!.toLowerCase()]);
+    expect(pickPaletteColor(new Set(allUsed), partialAvoid, 0)).toBe(RELIGION_PALETTE[1]);
+    expect(pickPaletteColor(new Set(allUsed), allUsed, 2)).toBe(RELIGION_PALETTE[2]);
   });
 });

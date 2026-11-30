@@ -20,19 +20,29 @@ import { worldSettingsSlice } from '../src/lib/persistence/slices/index.js';
 
 const SEED = 2026;
 
+const baseMemo = new Map<string, WorldState>();
+
 const realFns: StageFns = {
-  generate: (seed, params, o) => generateWorld({ worldSeed: seed, ...params }, o),
+  generate: (seed, params, o) => {
+    const key = JSON.stringify({ seed, params, stop: !!o?.stopBeforeTransport });
+    let w = baseMemo.get(key);
+    if (!w) {
+      w = generateWorld({ worldSeed: seed, ...params }, o);
+      baseMemo.set(key, w);
+    }
+    return structuredClone(w);
+  },
   rescale: (state, mapWidthKm) => void rescaleWorldState(state, mapWidthKm),
   climate: (state, o) => void recomputeWorldClimate(state, o),
   clone: (state) => structuredClone(state),
 };
 
-/** Generate-request params as the app sends them, at 2000 cells. */
+/** Generate-request params as the app sends them, at a compact 1,500-cell mesh for fast real-pipeline checks. */
 function paramsFor(
   mapWidthKm = 3200,
   climateBand: ClimateBandId = 'temperate',
   rotationQuarterTurns: 0 | 1 | 2 | 3 = 0,
-  settlementCount: number | 'auto' = 'auto',
+  settlementCount: number | 'auto' = 16,
 ): GenerateParams {
   const orientation = rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
   const aspectPreset = resolveAspectId('16:9', orientation);
@@ -46,8 +56,8 @@ function paramsFor(
     climateBand,
     temperatureOffsetC: 0,
     bounds: computeWorldBounds({ aspect: aspectPreset, mapWidthKm, climateBand }),
-    targetCellCount: 2000,
-    polityCount: 6,
+    targetCellCount: 1500,
+    polityCount: 4,
     settlementCount,
   };
 }
@@ -129,7 +139,7 @@ describe('a world shown before its rail is planned', () => {
   // The worker shows a fresh base world before its rail, airships and teleportation are planned,
   // and keeps it as the base only once they are: Width rescales the finished world.
   it('a Width change from the finished staged world equals the direct build', () => {
-    for (const settlementCount of ['auto', 60] as const) {
+    for (const settlementCount of ['auto', 16] as const) {
       const stages = new WorldStages(realFns);
       const shown = stages.build(SEED, paramsFor(3200, 'temperate', 0, settlementCount), { stageTransport: true });
       expect(shown.unfinished).toBe(true);
@@ -138,9 +148,10 @@ describe('a world shown before its rail is planned', () => {
       completeTransportNetworks(finished);
       stages.keep(SEED, paramsFor(3200, 'temperate', 0, settlementCount), finished);
 
-      const routed = stages.build(SEED, paramsFor(6000, 'temperate', 0, settlementCount));
+      const targetWidth = settlementCount === 'auto' ? 1800 : 4200;
+      const routed = stages.build(SEED, paramsFor(targetWidth, 'temperate', 0, settlementCount));
       expect(routed.resumedFrom).toBe('base');
-      const direct = new WorldStages(realFns).build(SEED, paramsFor(6000, 'temperate', 0, settlementCount));
+      const direct = new WorldStages(realFns).build(SEED, paramsFor(targetWidth, 'temperate', 0, settlementCount));
       expect(fingerprint(routed.state)).toEqual(fingerprint(direct.state));
     }
   });

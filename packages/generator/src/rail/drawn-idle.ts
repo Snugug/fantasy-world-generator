@@ -16,13 +16,16 @@ export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<
   };
   const usable: Route[] = [];
   const usableHours: number[] = [];
+  let railCount = 0;
   for (const r of routes) {
     if (r.toRuralSiteId !== undefined) continue;
     const v = speed(r);
     if (v === null || r.fromSettlementId === r.toSettlementId) continue;
     usableHours.push(coordinateMeters(r, R, kept) / 1000 / v);
     usable.push(r);
+    if (r.medium === 'rail') railCount++;
   }
+  if (railCount === 0) return new Set();
   // The places the routes join, numbered in the order of their ids (so the searches below, which
   // take equal times in id order, take them in the same order by number).
   const placeIds: number[] = [];
@@ -78,12 +81,13 @@ export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<
   const all = adjOf(true);
   const noRail = adjOf(false);
   const done = new Uint8Array(n);
+  const heap = new MinHeap();
   /** Fills `hours` (Infinity: not reached) and `via` (the route taken into each place, by index) from place `from`. */
   const fastest = (adj: Adjacency, from: number, hours: Float64Array, via: Int32Array): void => {
     hours.fill(Infinity);
     done.fill(0);
     hours[from] = 0;
-    const heap = new MinHeap();
+    heap.clear();
     heap.push(from, 0);
     for (let u = heap.popId(); u >= 0; u = heap.popId()) {
       if (done[u] === 1) continue;
@@ -110,18 +114,33 @@ export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<
   const withoutHours = new Float64Array(n);
   const withoutVia = new Int32Array(n);
   for (const [aId, targets] of bySource) {
+    if (used.size === railCount) break;
     // A place no route joins reaches nothing.
     const a = placeOf.get(aId);
     if (a === undefined) continue;
     fastest(all, a, withHours, withVia);
-    fastest(noRail, a, withoutHours, withoutVia);
+    let ranNoRail = false;
     for (const bId of targets) {
       const b = placeOf.get(bId);
       if (b === undefined) continue;
       const h = withHours[b]!;
-      if (h === Infinity || !(h < withoutHours[b]! - 1e-9)) continue;
-      let at = b;
-      for (let guard = 0; at !== a && guard < 10_000; guard++) {
+      if (h === Infinity) continue;
+      let hasNewRail = false;
+      for (let at = b, guard = 0; at !== a && guard < 10_000; guard++) {
+        const k = withVia[at]!;
+        if (usable[k]!.medium === 'rail' && !used.has(usable[k]!)) {
+          hasNewRail = true;
+          break;
+        }
+        at = fromPlace[k] === at ? toPlace[k]! : fromPlace[k]!;
+      }
+      if (!hasNewRail) continue;
+      if (!ranNoRail) {
+        fastest(noRail, a, withoutHours, withoutVia);
+        ranNoRail = true;
+      }
+      if (!(h < withoutHours[b]! - 1e-9)) continue;
+      for (let at = b, guard = 0; at !== a && guard < 10_000; guard++) {
         const k = withVia[at]!;
         if (usable[k]!.medium === 'rail') used.add(usable[k]!);
         at = fromPlace[k] === at ? toPlace[k]! : fromPlace[k]!;

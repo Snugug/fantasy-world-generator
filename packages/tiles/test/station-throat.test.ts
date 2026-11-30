@@ -1,6 +1,6 @@
 import { lonLatToTileXY, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
 import { STATION_THROUGH_SCALAR_B, stationTracksApartZoom } from '../src/index.js';
 import {
   cutByTileEdge,
@@ -59,7 +59,7 @@ const throatedWorlds = new Map<string, Throated>();
 function throated(name: string): Throated {
   let t = throatedWorlds.get(name);
   if (!t) {
-    const w = RAIL_WORLDS[name]!();
+    const w = railWorld(name);
     const plain = geometryResolver();
     const resolve = withThroats(plain, THROAT_A, THROAT_B);
     throatedWorlds.set(name, (t = { w, plain, resolve, compiler: macroLineCompiler(w, resolve) }));

@@ -34,19 +34,33 @@ export function replanChecks(args: GenerateRailArgs, statePart: ReplanState) {
     // Track of home and late lines is not held to the crowding limit (a seat's way home, its first rail).
     const seatTrack = new Set<string>();
     for (const h of homes) for (let k = 1; k < h.stationIds.length; k++) seatTrack.add(`${Math.min(h.stationIds[k - 1]!, h.stationIds[k]!)}:${Math.max(h.stationIds[k - 1]!, h.stationIds[k]!)}`);
+    const skipCrowd = (r: Route): boolean => seatTrack.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`);
     const bulkLine = new Set(rep?.bulkStationIds ?? []);
-    /** Every rule of the drawn network a line can break: journeys far round, ends stopping short or where no line may end, crowding, bordering capitals apart. */
-    const drawnBad = (rs: ReadonlyArray<Route>): Set<string> => {
-      const set = drawnFarRoundPairs(state, rs, ports, farLimits, drawn);
-      const unreachable = new Set(rep?.unreachableAhead ?? []);
-      for (const k of drawnStopShortEnds(state, rs, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.drawnStopShortConeDeg, drawn)) if (!unreachable.has(k)) set.add(k);
-      for (const k of drawnBadEnds(state, rs, ports, exporters, bulkLine)) set.add(k);
-      for (const k of drawnCapitalsApart(state, rs, borders, landOf)) set.add(k);
-      for (const k of drawnCrowded(state, rs, DENSITY_KM, DENSITY_LIMIT, (r) => seatTrack.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`), drawn)) set.add(k);
+    const unreachable = new Set(rep?.unreachableAhead ?? []);
+    const baseFar = drawnFarRoundPairs(state, all, ports, farLimits, drawn);
+    const baseShort = new Set<string>();
+    for (const k of drawnStopShortEnds(state, all, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.drawnStopShortConeDeg, drawn)) {
+      if (!unreachable.has(k)) baseShort.add(k);
+    }
+    const baseEnds = drawnBadEnds(state, all, ports, exporters, bulkLine);
+    const baseCapApart = drawnCapitalsApart(state, all, borders, landOf);
+    const baseCrowd = drawnCrowded(state, all, DENSITY_KM, DENSITY_LIMIT, skipCrowd, drawn);
+    const withAll = new Set<string>([...baseFar, ...baseShort, ...baseEnds, ...baseCapApart, ...baseCrowd]);
+    if (withAll.size === 0) return [];
+
+    /** Re-evaluates only the rule classes that actually faulted in `withAll`. */
+    const drawnBad = (rs: ReadonlyArray<Route>, capApart?: Set<string>): Set<string> => {
+      const set = baseFar.size > 0 ? drawnFarRoundPairs(state, rs, ports, farLimits, drawn) : new Set<string>();
+      if (baseShort.size > 0) {
+        for (const k of drawnStopShortEnds(state, rs, RAIL_PLAN_RULES.farKm, RAIL_PLAN_RULES.farDetour, RAIL_PLAN_RULES.drawnStopShortConeDeg, drawn)) {
+          if (!unreachable.has(k)) set.add(k);
+        }
+      }
+      if (baseEnds.size > 0) for (const k of drawnBadEnds(state, rs, ports, exporters, bulkLine)) set.add(k);
+      if (baseCapApart.size > 0) for (const k of capApart ?? drawnCapitalsApart(state, rs, borders, landOf)) set.add(k);
+      if (baseCrowd.size > 0) for (const k of drawnCrowded(state, rs, DENSITY_KM, DENSITY_LIMIT, skipCrowd, drawn)) set.add(k);
       return set;
     };
-    const withAll = drawnBad(all);
-    const baseCapApart = drawnCapitalsApart(state, all, borders, landOf);
     const bad: Array<{ seat: number; late: boolean; call: boolean; join: boolean; stations: number[]; faults: string[] }> = [];
     // A stretch another planned line runs over too is not this line's alone: a line laid out over
     // track already there (out to a junction, or on through it) lists every station on that track,
@@ -66,11 +80,12 @@ export function replanChecks(args: GenerateRailArgs, statePart: ReplanState) {
       if (pairs.size === 0) continue;
       const withoutRoutes = all.filter((r) => !pairs.has(`${Math.min(r.fromSettlementId, r.toSettlementId)}:${Math.max(r.fromSettlementId, r.toSettlementId)}`));
       // Never drop a capital-joining link if doing so would split bordering capitals.
+      let afterCapApart: Set<string> | undefined;
       if (h.join) {
-        const afterCapApart = drawnCapitalsApart(state, withoutRoutes, borders, landOf);
+        afterCapApart = drawnCapitalsApart(state, withoutRoutes, borders, landOf);
         if ([...afterCapApart].some((k) => !baseCapApart.has(k))) continue;
       }
-      const without = drawnBad(withoutRoutes);
+      const without = drawnBad(withoutRoutes, afterCapApart);
       const seatId = h.seatId ?? h.stationIds[0]!;
       const faults = [...withAll].filter((k) => !without.has(k));
       if (faults.length > 0) bad.push({ seat: seatId, late: h.kind === 'late', call: !!h.call, join: !!h.join, stations: h.stationIds.filter((x) => x !== seatId), faults });

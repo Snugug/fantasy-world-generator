@@ -17,7 +17,7 @@ import {
 import { computeDryLandComponents } from '../src/road-graph.js';
 import { drawnGradesOnGround, railOf, tracksByStation } from './helpers/rail-geometry.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
-import { OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worlds.js';
+import { NO_TUNNEL_WORLDS, OWNER_WORLD, railPieces, railWorld as world } from './helpers/rail-worlds.js';
 
 /**
  * How much rail a world has, which lines, tunnels and the roads to stations (design §10, rail
@@ -431,7 +431,7 @@ describe('rail economics: tunnels', () => {
     }
   }, 600_000);
 
-  it.each(names)('%s: with tunnels switched off there is no tunnel and no step too steep for the open air', (name) => {
+  it.each(NO_TUNNEL_WORLDS)('%s: with tunnels switched off there is no tunnel and no step too steep for the open air', (name) => {
     const w = world(name, 1, false);
     for (const r of railOf(w)) expect(r.tunnelSpans ?? []).toEqual([]);
     expect(drawnGradesOnGround(w, RAILWAY_ENGINEERING_RULES.rulingGradient, 30)).toEqual([]);

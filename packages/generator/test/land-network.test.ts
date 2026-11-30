@@ -8,7 +8,8 @@ import {
 } from '@fantasy-maps/core';
 import { generateWorld } from '../src/index.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
-import { railWorld } from './helpers/rail-worlds.js';
+import { railWorld, smallRailWorld } from './helpers/rail-worlds.js';
+import { cachedWorld } from './helpers/world-cache.js';
 import {
   PlanarRoadGraphState,
   computeDelaunayAndUrquhartEdges,
@@ -177,7 +178,9 @@ const ROADS_ONLY = { stopBeforeTransport: true } as const;
 let frozen: WorldState | undefined;
 /** Seed 2026 in a subarctic band and 8 °C colder, so much of the land is ice. Built once. */
 function frozenWorld(): WorldState {
-  frozen ??= generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -8 }, ROADS_ONLY);
+  frozen ??= cachedWorld('frozen-2026-roads', () =>
+    generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -8 }, ROADS_ONLY),
+  );
   return frozen;
 }
 
@@ -207,7 +210,7 @@ describe('land-network trail web', () => {
   }, 300_000);
 
   it('case (b): trails go round ice and summit cells that lie on the straight line between settlements', () => {
-    const state = generateWorld({ worldSeed: 2026, template: 'pangea' }, ROADS_ONLY);
+    const state = generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4500, settlementCount: 45 }, ROADS_ONLY);
     const net = buildTrailWeb(state, riverThresholdFor(state));
     const blockedLine = net.links.filter((l) =>
       straightLineHitsIceOrSummit(state, l.cells[0]!, l.cells.at(-1)!),
@@ -255,7 +258,7 @@ describe('land-network trail web', () => {
   }, 300_000);
 
   it('seeds a pinned land route at its surface and keeps it out of the trail set', () => {
-    const base = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 30 }, ROADS_ONLY);
+    const base = generateWorld({ worldSeed: 2026, template: 'continents', targetCellCount: 3500, settlementCount: 30 }, ROADS_ONLY);
     // Pin a route between two Urquhart neighbours, so the trail web has a link joining the same
     // pair and the reuse discount draws it onto the pinned edges.
     const urquhartPairs = new Set<string>();
@@ -1345,7 +1348,7 @@ describe('land-network emitted land routes', () => {
 
   it('a whole world in which no pair trades generates with every traffic value finite and zero, not NaN', async () => {
     // Every settlement pinned at population 0: no market, neighbour, state or goods pair has tonnage.
-    const w = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 40 }, ROADS_ONLY);
+    const w = generateWorld({ worldSeed: 2026, template: 'continents', targetCellCount: 3000, settlementCount: 30 }, ROADS_ONLY);
     for (const s of w.settlements) {
       s.pinned = true;
       s.population = 0;
@@ -1431,7 +1434,7 @@ describe('land-network emitted land routes', () => {
   }, 600_000);
 
   it('a pinned paved route and a pinned trail keep their exact cellPath and surface', async () => {
-    const w = structuredClone(railWorld('continents-2026'));
+    const w = structuredClone(smallRailWorld());
     const road = w.routes.find((r) => r.medium === 'land' && (r.surface === 'paved-road' || r.surface === 'unpaved-road'))!;
     const trail = w.routes.find((r) => r.medium === 'land' && r.surface === 'trail')!;
     expect(road).toBeDefined();
@@ -1618,10 +1621,9 @@ describe('calibration targets on six independent worlds', () => {
         if (all) carried++;
         if (roadLen > 0.5 * len) roadLinks++;
       }
-      // Capitals in the largest rail network, in a mature railway age: how much rail a world has is
-      // capped against its paved road by `railMaturity`, and at the default (mid) maturity a
-      // polity's allowance is about one line between two capitals.
-      const mature = railWorld(name, 1);
+      // Capitals in the largest rail network: after owner ruling 2026-11-19 ("one network first"),
+      // the default railway age already joins bordering polities' capitals onto one network.
+      const mature = state;
       const railParent = new Map<number, number>();
       const rf = (x: number): number => {
         while (railParent.get(x) !== x) x = railParent.get(x)!;

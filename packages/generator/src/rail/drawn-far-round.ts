@@ -31,73 +31,52 @@ export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>
   };
   const noTracks: Track[] = [];
   const noTangent: [number, number] = [0, 0];
-  for (const route of rail) {
-    for (const id of [route.fromSettlementId, route.toSettlementId]) {
-      (tracks.get(id) ?? tracks.set(id, []).get(id)!).push({
-        route,
-        tangent: tangentOf(route, id),
-        to: route.fromSettlementId === id ? route.toSettlementId : route.fromSettlementId,
-        km: 0,
-        slot: 0,
-        next: noTracks,
-        inTangent: noTangent,
-      });
+  // Length as drawn (a route's lengthMeters is set once the network is built).
+  const routeKm = (r: Route): number => {
+    if (r.lengthMeters !== undefined) return r.lengthMeters / 1000;
+    const c = r.coordinates;
+    let v = kept?.kmByPiece.get(c);
+    if (v === undefined) {
+      v = 0;
+      for (let i = 2; i < c.length; i += 2) v += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, R) / 1000;
+      kept?.kmByPiece.set(c, v);
     }
+    return v;
+  };
+  for (let ri = 0; ri < rail.length; ri++) {
+    const route = rail[ri]!;
+    const km = routeKm(route);
+    const fromId = route.fromSettlementId;
+    const toId = route.toSettlementId;
+    const tFrom = tangentOf(route, fromId);
+    const tTo = fromId === toId ? tFrom : tangentOf(route, toId);
+    const fwd: Track = { route, tangent: tFrom, to: toId, km, slot: ri * 2, next: noTracks, inTangent: tTo };
+    const rev: Track = { route, tangent: tTo, to: fromId, km, slot: fromId === toId ? ri * 2 : ri * 2 + 1, next: noTracks, inTangent: tFrom };
+    (tracks.get(fromId) ?? tracks.set(fromId, []).get(fromId)!).push(fwd);
+    (tracks.get(toId) ?? tracks.set(toId, []).get(toId)!).push(rev);
   }
   // Straight on within throughDeg: the tangents out of the station are within that of opposite.
   const carryCos = detCos((limits.throughDeg * Math.PI) / 180);
   const carries = (a: [number, number], b: [number, number]): boolean => -(a[0] * b[0] + a[1] * b[1]) >= carryCos;
   const turnsAt = new Set<number>();
   for (const [id, list] of tracks) {
+    for (let i = 0; i < list.length; i++) list[i]!.next = tracks.get(list[i]!.to)!;
     const s = byId.get(id)!;
     const central = s.administrativeTier === 'capital' || (s.population >= limits.majorPopulation && (s.administrativeTier === 'provincial' || ports.has(id)));
     let through = false;
     for (let i = 0; i < list.length && !through; i++) for (let j = i + 1; j < list.length; j++) if (carries(list[i]!.tangent, list[j]!.tangent)) through = true;
     if (central || (list.length >= 2 && !through)) turnsAt.add(id);
   }
-  // Length as drawn (a route's lengthMeters is set once the network is built).
-  const kmOf = new Map<Route, number>();
-  const km = (r: Route): number => {
-    let v = kmOf.get(r);
-    if (v === undefined) {
-      if (r.lengthMeters !== undefined) v = r.lengthMeters / 1000;
-      else {
-        const c = r.coordinates;
-        v = kept?.kmByPiece.get(c);
-        if (v === undefined) {
-          v = 0;
-          for (let i = 2; i < c.length; i += 2) v += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, R) / 1000;
-          kept?.kmByPiece.set(c, v);
-        }
-      }
-      kmOf.set(r, v);
-    }
-    return v;
-  };
-  // A search state is "arrived at a station over a route" (by station and route id): each track
-  // leads to one, numbered here so a search keeps its states in arrays.
-  const slotOf = new Map<string, number>();
-  for (const list of tracks.values()) {
-    for (const t of list) {
-      t.km = km(t.route);
-      const key = `${t.to}:${t.route.id}`;
-      let slot = slotOf.get(key);
-      if (slot === undefined) slotOf.set(key, (slot = slotOf.size));
-      t.slot = slot;
-      t.next = tracks.get(t.to)!;
-      const via = t.route;
-      t.inTangent = t.next.find((x) => x.route === via)!.tangent;
-    }
-  }
-  const seen = new Float64Array(slotOf.size);
+  const seen = new Float64Array(rail.length * 2);
   const stateKm: number[] = [];
   const stateTrack: Track[] = [];
+  const heap = new MinHeap();
   const run = (from: number, turns: boolean): Map<number, number> => {
     const best = new Map<number, number>();
     seen.fill(Infinity);
     stateKm.length = 0;
     stateTrack.length = 0;
-    const heap = new MinHeap();
+    heap.clear();
     for (const t of tracks.get(from) ?? noTracks) {
       const k = t.km;
       if (seen[t.slot]! <= k) continue;
@@ -130,22 +109,30 @@ export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>
     }
     return best;
   };
+  const straightBetween = (from: number, to: number, a: { lon: number; lat: number }, b: { lon: number; lat: number }): number => {
+    if (kept && from >= 0 && to < 0x4000000 && Number.isInteger(from) && Number.isInteger(to)) {
+      const key = from * 0x4000000 + to;
+      let straight = kept.straightKm.get(key);
+      if (straight === undefined) kept.straightKm.set(key, (straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000));
+      return straight;
+    }
+    return haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000;
+  };
+  const overLimit = (straight: number, byRail: number): boolean =>
+    (straight < limits.neighbourKm && byRail / straight > limits.neighbourDetour) ||
+    (straight < limits.farKm && byRail / straight > limits.farDetour);
   const out = new Set<string>();
   for (const from of [...tracks.keys()].sort((a, b) => a - b)) {
     const linked = run(from, false);
-    const best = run(from, true);
     const a = byId.get(from)!;
-    for (const [to] of linked) {
+    // `run(from, true)` never exceeds `linked`: run it only if some station in `linked` exceeds a limit.
+    let best: Map<number, number> | null = null;
+    for (const [to, linkedKm] of linked) {
       if (to <= from) continue;
-      const b = byId.get(to)!;
-      let straight: number | undefined;
-      if (kept && from >= 0 && to < 0x4000000 && Number.isInteger(from) && Number.isInteger(to)) {
-        const key = from * 0x4000000 + to;
-        straight = kept.straightKm.get(key);
-        if (straight === undefined) kept.straightKm.set(key, (straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000));
-      } else straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000;
-      const byRail = best.get(to)!;
-      if ((straight < limits.neighbourKm && byRail / straight > limits.neighbourDetour) || (straight < limits.farKm && byRail / straight > limits.farDetour)) out.add(`${from}~${to}`);
+      const straight = straightBetween(from, to, a, byId.get(to)!);
+      if (!overLimit(straight, linkedKm)) continue;
+      best ??= run(from, true);
+      if (overLimit(straight, best.get(to)!)) out.add(`${from}~${to}`);
     }
   }
   return out;

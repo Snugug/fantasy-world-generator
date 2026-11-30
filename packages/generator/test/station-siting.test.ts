@@ -9,11 +9,10 @@ import {
   VICTORIAN_RAIL_PARAMS,
   type WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeSettlementGeometry } from '../src/index.js';
 import { railMainLineServiceIds, railStretchCapacities } from '../src/rail-capacity.js';
 import { buildCitySiteContext, type CitySiteContext } from '../src/city/site-context.js';
 import { stationGoodsTonnesPerDay, TRACK_HALF_WIDTH_M, type StationLayout } from '../src/city/station-layout.js';
-import { OWNER_WORLD, RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
+import { OWNER_WORLD, RAIL_WORLDS, railWorld, sharedSettlementGeometry } from './helpers/rail-worlds.js';
 
 // Station siting, building, goods stations and holding loops (owner, 2026-11-25): no station on
 // water; the building sized from the plan and clear of the tracks; a separate goods station on a
@@ -272,7 +271,7 @@ describe('goods stations and freight branches', () => {
     for (const { name: town, ctx, st } of stations) {
       if (st.goodsLayout !== 'depot') continue;
       depots++;
-      const geom = synthesizeSettlementGeometry(world, ctx.settlement);
+      const geom = sharedSettlementGeometry(world, ctx.settlement);
       const freight = st.freightTracks.map((i) => st.tracks[i]!.pts as P[]);
       const shed = st.goodsShed as P[] | null;
       for (const bld of geom.buildings) {
@@ -373,7 +372,7 @@ describe('dock branches at every city zoom, on dry land', () => {
     const bad: string[] = [];
     for (const { name: town, ctx, st } of stations) {
       if (st.goodsLayout !== 'depot') continue;
-      const geom = synthesizeSettlementGeometry(world, ctx.settlement);
+      const geom = sharedSettlementGeometry(world, ctx.settlement);
       const freight = geom.streets.filter((s) => s.freight);
       if (freight.length === 0) bad.push(`${town}: no freight tracks drawn`);
       for (const s of freight) {

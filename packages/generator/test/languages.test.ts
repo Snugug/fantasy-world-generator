@@ -13,6 +13,12 @@ const EARTH_LANGUAGE_LABELS = new Set(DEFAULT_NAMEBASES.map((nb) => nb.name.toLo
 
 describe('First-class languages — generation, roles, spread & pinning', () => {
   const world = generateWorld({ worldSeed: 2026, template: 'continents', targetCellCount: 4_000 });
+  const noRail2026 = generateWorld({
+    worldSeed: 2026,
+    template: 'continents',
+    targetCellCount: 4_000,
+    transportTech: { rail: false, airship: false, teleportation: false },
+  });
 
   it('links every culture to a valid language with acyclic parent trees, valid dialects, and in-world names', () => {
     const byId = new Map(world.languages.map((l) => [l.id, l]));
@@ -78,12 +84,15 @@ describe('First-class languages — generation, roles, spread & pinning', () => 
     let sawMultilingualOrDeFacto = false;
     let sawLiturgicalClassical = false;
     for (const seed of [2026, 7, 42, 1337]) {
-      const w = generateWorld({
-        worldSeed: seed,
-        template: 'continents',
-        targetCellCount: 3_000,
-        transportTech: { rail: false, airship: false, teleportation: false },
-      });
+      const w =
+        seed === 2026
+          ? noRail2026
+          : generateWorld({
+              worldSeed: seed,
+              template: 'continents',
+              targetCellCount: 2_500,
+              transportTech: { rail: false, airship: false, teleportation: false },
+            });
       const langById = new Map(w.languages.map((l) => [l.id, l]));
       for (const p of w.polities) {
         expect(p.officialReligionIds[0] ?? null).toBe(p.stateReligionId);
@@ -106,26 +115,14 @@ describe('First-class languages — generation, roles, spread & pinning', () => 
   });
 
   it('keeps Phase 1 languageShares and cell projections invariant across transportTech toggles', () => {
-    const noRail = generateWorld({
-      worldSeed: 2026,
-      template: 'continents',
-      targetCellCount: 4_000,
-      transportTech: { rail: false, airship: false, teleportation: false },
-    });
-    expect(noRail.settlements.map((s) => s.languageShares)).toEqual(
+    expect(noRail2026.settlements.map((s) => s.languageShares)).toEqual(
       world.settlements.map((s) => s.languageShares),
     );
-    expect(Array.from(noRail.cells.languageId)).toEqual(Array.from(world.cells.languageId));
-
+    expect(Array.from(noRail2026.cells.languageId)).toEqual(Array.from(world.cells.languageId));
   });
 
   it('preserves pinned languages, polities, religions, settlements, and PIN_LANGUAGE cells across recomputeLanguages, and recovers when empty', () => {
-    const copy = generateWorld({
-      worldSeed: 2026,
-      template: 'continents',
-      targetCellCount: 4_000,
-      transportTech: { rail: false, airship: false, teleportation: false },
-    });
+    const copy = structuredClone(noRail2026);
     const living = copy.languages.filter((l) => l.status === 'living');
     expect(living.length).toBeGreaterThanOrEqual(2);
     const firstLang = living[0]!;
@@ -159,12 +156,7 @@ describe('First-class languages — generation, roles, spread & pinning', () => 
     expect(copy.cells.languageId[dryCell]).toBe(secondLang.id);
 
     // Empty-languages fallback rebuilds cleanly
-    const blank = generateWorld({
-      worldSeed: 2026,
-      template: 'continents',
-      targetCellCount: 3_000,
-      transportTech: { rail: false, airship: false, teleportation: false },
-    });
+    const blank = structuredClone(noRail2026);
     blank.languages = [];
     recomputeLanguages(blank);
     expect(blank.languages.length).toBeGreaterThan(0);

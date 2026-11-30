@@ -1,6 +1,6 @@
 import { lonLatToTileXY, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
 import { serviceLaneCode, stationTracksApartZoom, stripeLeftOffsetPx } from '../src/index.js';
 import {
   cutByTileEdge,
@@ -36,7 +36,7 @@ const worlds = new Map<string, World>();
 function world(name: string): World {
   let t = worlds.get(name);
   if (!t) {
-    const w = RAIL_WORLDS[name]!();
+    const w = railWorld(name);
     const resolve = geometryResolver();
     worlds.set(name, (t = { w, resolve, compiler: macroLineCompiler(w, resolve) }));
   }
@@ -198,8 +198,15 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
     // Where a run of one tile's piece lies in the strip both tiles draw (the clip buffer), the other
     // tile draws the same service there, on the same line, with the same code.
     const sample = (A: Feature[], B: Feature[], ox: number, oy: number, label: string): void => {
+      const aByKey = new Map<string, Feature[]>();
+      for (const f of A) {
+        const k = `${f.id}|${isService(f)}|${f.tags?.scalarB}`;
+        let list = aByKey.get(k);
+        if (!list) aByKey.set(k, (list = []));
+        list.push(f);
+      }
       for (const fb of B) {
-        const fa = A.filter((f) => f.id === fb.id && isService(f) === isService(fb) && f.tags?.scalarB === fb.tags?.scalarB);
+        const fa = aByKey.get(`${fb.id}|${isService(fb)}|${fb.tags?.scalarB}`) ?? [];
         for (const run of fb.geometry as number[][][]) {
           for (let k = 0; k + 1 < run.length; k++) {
             for (const t of [0, 0.5]) {
@@ -229,6 +236,7 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
         }
       }
     };
+    const seenEdges = new Set<string>();
     for (const town of railStations(w)) {
       if (!resolve(w, town).transitHubs?.railServices?.paths.length) continue;
       const z = shownZoom(w, town) + 1;
@@ -238,6 +246,9 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
           [1, 0],
           [0, 1],
         ] as const) {
+          const edgeKey = `${z}/${c.x}/${c.y}+${dx}/${dy}`;
+          if (seenEdges.has(edgeKey)) continue;
+          seenEdges.add(edgeKey);
           const B = compiler.compile('rail-services', { z, x: c.x + dx, y: c.y + dy }) as Feature[];
           sample(A, B, dx * 4096, dy * 4096, `${town.name} z${z} ${c.x},${c.y}+${dx},${dy}`);
           sample(B, A, -dx * 4096, -dy * 4096, `${town.name} z${z} ${c.x + dx},${c.y + dy}-${dx},${dy}`);

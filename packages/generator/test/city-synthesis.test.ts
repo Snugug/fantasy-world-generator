@@ -8,6 +8,7 @@ import {
   resolveInstitutionLabel,
   resolveSettlementScaleBand,
   type ArchitecturalStyle,
+  type RealizedSettlementGeometry,
   type RailService,
   type River,
   type Route,
@@ -22,6 +23,7 @@ import { landmarkPartRing } from '../src/city/landmarks.js';
 import { generateStreetNetwork } from '../src/city/street-networks.js';
 import { createPrng, deriveSeed } from '@fantasy-maps/core';
 import { makeScaledTestState } from './helpers/city-test-states.js';
+import { cachedWorld } from './helpers/world-cache.js';
 
 function polygonAreaMeters(ring: Int16Array): number {
   const n = ring.length >>> 1;
@@ -95,18 +97,45 @@ function testRailRoute(id: number, fromId: number, toId: number, cellId: number,
 }
 
 describe('street-level city synthesis', () => {
-  const baseWorld = generateWorld({
-    worldSeed: 2026,
-    targetCellCount: 2500,
-    polityCount: 5,
-    settlementCount: 30,
-  });
+  const baseWorld = cachedWorld('city-synthesis baseWorld 2026', () =>
+    generateWorld({
+      worldSeed: 2026,
+      targetCellCount: 2500,
+      polityCount: 5,
+      settlementCount: 30,
+    }),
+  );
   const inlandSettlement =
     baseWorld.settlements.find((s) => !s.physicalForm.terrainFeatures.includes('harbor')) ??
     baseWorld.settlements[0]!;
   const coastalSettlement =
     baseWorld.settlements.find((s) => s.physicalForm.terrainFeatures.includes('harbor')) ??
     baseWorld.settlements[0]!;
+
+  const scaledInlandCache = new Map<
+    string,
+    { state: WorldState; settlement: Settlement; geom: RealizedSettlementGeometry }
+  >();
+  const scaledInland = (style: ArchitecturalStyle, band: SettlementScaleBand) => {
+    const key = `${style}:${band}`;
+    let hit = scaledInlandCache.get(key);
+    if (!hit) {
+      const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, style, band);
+      hit = { state, settlement, geom: synthesizeSettlementGeometry(state, settlement) };
+      scaledInlandCache.set(key, hit);
+    }
+    return hit;
+  };
+
+  const baseGeomCache = new Map<number, RealizedSettlementGeometry>();
+  const baseWorldGeom = (s: Settlement): RealizedSettlementGeometry => {
+    let g = baseGeomCache.get(s.id);
+    if (!g) {
+      g = synthesizeSettlementGeometry(baseWorld, s);
+      baseGeomCache.set(s.id, g);
+    }
+    return g;
+  };
 
   it('generating a world lays out no city: every settlement\'s street-level geometry is left empty until asked for', () => {
     for (const s of baseWorld.settlements) {
@@ -134,8 +163,7 @@ describe('street-level city synthesis', () => {
       let prevBuildings = 0;
 
       for (const band of ['village', 'town', 'city', 'metropolis'] as const) {
-        const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, style, band);
-        const geom = synthesizeSettlementGeometry(state, settlement);
+        const { settlement, geom } = scaledInland(style, band);
 
         expect(geom.style).toBe(style);
         expect(geom.styleIndex).toBe(idx);
@@ -185,8 +213,7 @@ describe('street-level city synthesis', () => {
   );
 
   it.each(ARCHITECTURAL_STYLES)('a %s village has no walls', (style) => {
-    const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, style, 'village');
-    const geom = synthesizeSettlementGeometry(state, settlement);
+    const { geom } = scaledInland(style, 'village');
     expect(geom.walls.length).toBe(0);
     expect(geom.fortNodes.length).toBe(0);
   });
@@ -194,8 +221,7 @@ describe('street-level city synthesis', () => {
   it.each(['maya', 'polynesian', 'hillside-burrow', 'sylvan-canopy', 'naga-amphibious'] as const)(
     'a %s metropolis has no walls (the tradition never walls its cities)',
     (unwalledStyle) => {
-      const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, unwalledStyle, 'metropolis');
-      const geom = synthesizeSettlementGeometry(state, settlement);
+      const { geom } = scaledInland(unwalledStyle, 'metropolis');
       expect(geom.walls.length).toBe(0);
       expect(geom.fortNodes.length).toBe(0);
     },
@@ -218,8 +244,7 @@ describe('street-level city synthesis', () => {
   });
 
   it('a medieval-european metropolis has walls with towers or gates', () => {
-    const walledMetro = makeScaledTestState(baseWorld, inlandSettlement, 'medieval-european', 'metropolis');
-    const geom = synthesizeSettlementGeometry(walledMetro.state, walledMetro.settlement);
+    const { geom } = scaledInland('medieval-european', 'metropolis');
     expect(geom.walls.length).toBeGreaterThan(0);
     expect(geom.fortNodes.length).toBeGreaterThan(0);
   });
@@ -271,8 +296,7 @@ describe('street-level city synthesis', () => {
   it.each(['subterranean-hold', 'puebloan', 'hillside-burrow', 'insectoid-hive', 'clockwork-automaton'] as const)(
     'a %s city has an underground layer: an underground street or an underground part of a landmark',
     (subStyle) => {
-      const subTest = makeScaledTestState(baseWorld, inlandSettlement, subStyle, 'city');
-      const subGeom = synthesizeSettlementGeometry(subTest.state, subTest.settlement);
+      const { geom: subGeom } = scaledInland(subStyle, 'city');
       const hasSubStreet = subGeom.streets.some((st) => st.tier === 'subterranean');
       const hasSubPart = subGeom.landmarks.some((lm) => lm.parts.some((pt) => pt.role === 'subterranean'));
       expect(hasSubStreet || hasSubPart).toBe(true);
@@ -280,13 +304,9 @@ describe('street-level city synthesis', () => {
   );
 
   it('for the same population a cyclopean city covers more than twice the span of a greco-roman one, which is larger than a hillside-burrow one', () => {
-    const burrow = makeScaledTestState(baseWorld, inlandSettlement, 'hillside-burrow', 'city');
-    const roman = makeScaledTestState(baseWorld, inlandSettlement, 'greco-roman', 'city');
-    const cyclopean = makeScaledTestState(baseWorld, inlandSettlement, 'cyclopean-primordial', 'city');
-
-    const gBurrow = synthesizeSettlementGeometry(burrow.state, burrow.settlement);
-    const gRoman = synthesizeSettlementGeometry(roman.state, roman.settlement);
-    const gCyclopean = synthesizeSettlementGeometry(cyclopean.state, cyclopean.settlement);
+    const { geom: gBurrow } = scaledInland('hillside-burrow', 'city');
+    const { geom: gRoman } = scaledInland('greco-roman', 'city');
+    const { geom: gCyclopean } = scaledInland('cyclopean-primordial', 'city');
 
     const span = (b: [number, number, number, number]) => Math.hypot(b[2] - b[0], b[3] - b[1]);
     expect(span(gCyclopean.boundsMeters)).toBeGreaterThan(span(gRoman.boundsMeters) * 2.0);
@@ -296,7 +316,7 @@ describe('street-level city synthesis', () => {
   it('rescaling the world throws away the laid-out geometry of an unpinned settlement', () => {
     const cloned = structuredClone(baseWorld);
     const s = cloned.settlements[0]!;
-    s.realizedGeometry = synthesizeSettlementGeometry(cloned, s);
+    s.realizedGeometry = structuredClone(baseWorldGeom(s));
     expect(s.realizedGeometry).not.toBeNull();
     rescaleWorldState(cloned, 2400);
     expect(cloned.settlements[0]!.realizedGeometry).toBeNull();
@@ -337,7 +357,7 @@ describe('street-level city synthesis', () => {
     if (harborTarget) {
       const hCtx = buildCitySiteContext(baseWorld, harborTarget);
       expect(hCtx.harborWaterfront).not.toBeNull();
-      const hGeom = synthesizeSettlementGeometry(baseWorld, harborTarget);
+      const hGeom = baseWorldGeom(harborTarget);
       if (hCtx.harborWaterfront!.isOcean) {
         expect(hGeom.waterAreas.some((w) => w.kind === 'quay')).toBe(true);
       }
@@ -557,9 +577,9 @@ describe('street-level city synthesis', () => {
     expect(wGeom.streets.some((s) => s.tier === 'bridge')).toBe(true);
 
     // 3. Xianxia crag-bridge-network (Tianming regression): inner octagonal ring encircles center with no center pinch
-    const xianxia = makeScaledTestState(baseWorld, inlandSettlement, 'xianxia-celestial', 'metropolis');
+    const xianxia = scaledInland('xianxia-celestial', 'metropolis');
     const xCtx = buildCitySiteContext(xianxia.state, xianxia.settlement);
-    const xGeom = synthesizeSettlementGeometry(xianxia.state, xianxia.settlement);
+    const xGeom = xianxia.geom;
     for (const st of xGeom.streets) {
       if (st.tier !== 'bridge') continue;
       for (let i = 0; i + 1 < st.coords.length; i += 2) {
@@ -571,7 +591,7 @@ describe('street-level city synthesis', () => {
     // 4. Full sweep across ALL settlements in baseWorld: 0 ocean street verts, 0 wet centers, >0 buildings
     for (const s of baseWorld.settlements) {
       const ctx = buildCitySiteContext(baseWorld, s);
-      const geom = synthesizeSettlementGeometry(baseWorld, s);
+      const geom = baseWorldGeom(s);
       expect(geom.buildings.length).toBeGreaterThan(0);
       expect(ctx.isInOceanOrLake(ctx.center[0], ctx.center[1])).toBe(false);
       expect(ctx.isInRiver(ctx.center[0], ctx.center[1], 4)).toBe(false);
@@ -795,7 +815,10 @@ describe('street-level city synthesis', () => {
   });
 
   it('connects a coastal Greco-Roman harbor city (seed 956257) ring road continuously, joins all external gates flush, and extends the main avenue straight to the harbor without a parallel double road', () => {
-    const world = generateWorld({ worldSeed: 956257 }, { stopBeforeTransport: true });
+    let rawPre: WorldState | undefined;
+    const getRawPre = (): WorldState =>
+      (rawPre ??= generateWorld({ worldSeed: 956257 }, { stopBeforeTransport: true }));
+    const world = cachedWorld('kenas-956257-prerail', getRawPre);
     const matchesKenasProfile = (s: Settlement, requireStyle: boolean): boolean => {
       if (s.administrativeTier === 'none') return false;
       if (!s.physicalForm.terrainFeatures.includes('harbor')) return false;
@@ -1054,10 +1077,18 @@ describe('street-level city synthesis', () => {
     // 7. After rail comes in and upgrades Kenas's roads, every external connection road towards the
     //    center (including route 296 past the terminus station) remains unbroken into the Forum [0, 0]
     //    and keeps its natural pre-rail alignment without an unrealistic jog around the station.
-    completeTransportNetworks(testWorld);
-    const kenasRailCtx = buildCitySiteContext(testWorld, kenas!);
+    const postWorld =
+      testWorld === world
+        ? cachedWorld('kenas-956257-postrail', () => {
+            const w = getRawPre();
+            completeTransportNetworks(w);
+            return w;
+          })
+        : (completeTransportNetworks(testWorld), testWorld);
+    const postKenas = postWorld.settlements.find((s) => s.id === kenas!.id)!;
+    const kenasRailCtx = buildCitySiteContext(postWorld, postKenas);
     expect(kenasRailCtx.station).not.toBeNull();
-    const kenasRailGeom = synthesizeSettlementGeometry(testWorld, kenas!);
+    const kenasRailGeom = synthesizeSettlementGeometry(postWorld, postKenas);
     const railMain = kenasRailGeom.streets
       .filter((st) => (st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge') && !st.railCrossing)
       .map((st) => {
@@ -1151,7 +1182,7 @@ describe('street-level city synthesis', () => {
 
     for (const s of withTeleport) {
       const ctx = buildCitySiteContext(baseWorld, s);
-      const geom = synthesizeSettlementGeometry(baseWorld, s);
+      const geom = baseWorldGeom(s);
       const mainRoads = geom.streets.filter(
         (st) => st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge',
       );

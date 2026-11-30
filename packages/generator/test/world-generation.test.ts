@@ -28,8 +28,10 @@ import {
   scoreCellHabitability,
   synthesizeSettlementOntologies,
 } from '../src/index.js';
+import { findNearestCell } from '../src/voronoi-geom.js';
 import { hashWorldState } from './helpers/hash-world.js';
 import { OWNER_WORLD_OPTIONS } from './helpers/rail-worlds.js';
+import { cachedWorld } from './helpers/world-cache.js';
 
 // What is expected below comes from the design (webgl viewport and macro generator design §5, §9 and
 // §10; wave 2A economy design §6.9) and from what a map must physically be (roads on land, sea lanes
@@ -103,25 +105,11 @@ const isDryLand = (world: WorldState, c: number): boolean =>
 const isOpenSea = (world: WorldState, c: number): boolean =>
   world.cells.waterbodyId[c] === 0 && world.cells.elevationMeters[c]! < 0;
 
-function nearestCell(world: WorldState, lon: number, lat: number): number {
-  let best = 0;
-  let bestDist = Infinity;
-  for (let c = 0; c < world.mesh.cellCount; c++) {
-    const dx = world.mesh.cellLon[c]! - lon;
-    const dy = world.mesh.cellLat[c]! - lat;
-    const d = dx * dx + dy * dy;
-    if (d < bestDist) {
-      bestDist = d;
-      best = c;
-    }
-  }
-  return best;
-}
-
 /** The cell under each of `steps + 1` evenly spaced points on every segment of a route's drawn line. */
 function cellsUnderDrawnLine(world: WorldState, route: Route, steps: number): number[] {
   const out: number[] = [];
   const pts = route.coordinates.length / 2;
+  let hint = route.cellPath[0] ?? 0;
   for (let i = 0; i < pts - 1; i++) {
     const x0 = route.coordinates[i * 2]!;
     const y0 = route.coordinates[i * 2 + 1]!;
@@ -129,7 +117,8 @@ function cellsUnderDrawnLine(world: WorldState, route: Route, steps: number): nu
     const y1 = route.coordinates[(i + 1) * 2 + 1]!;
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
-      out.push(nearestCell(world, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+      hint = findNearestCell(world.mesh, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, hint);
+      out.push(hint);
     }
   }
   return out;
@@ -137,7 +126,8 @@ function cellsUnderDrawnLine(world: WorldState, route: Route, steps: number): nu
 
 /** A small complete world, generated once. Tests only read it. */
 const SMALL_WORLD = { worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 } as const;
-const smallWorld = once(() => generateWorld(SMALL_WORLD));
+const smallWorld = once(() => cachedWorld('world-gen-small-2026', () => generateWorld(SMALL_WORLD)));
+const secondSmallWorld = once(() => generateWorld(SMALL_WORLD));
 
 describe("the owner's world", () => {
   // A world is generated from its seed and resolved settings alone, so equal settings are one world:
@@ -150,7 +140,7 @@ describe("the owner's world", () => {
 
 describe('a generated world', () => {
   it('is the same world, byte for byte, when generated again from the same seed and settings', () => {
-    expect(hashWorldState(generateWorld(SMALL_WORLD))).toBe(hashWorldState(smallWorld()));
+    expect(hashWorldState(secondSmallWorld())).toBe(hashWorldState(smallWorld()));
   });
 
   it('gives every polity a capital that is one of its settlements and is ranked a capital', () => {
@@ -218,24 +208,23 @@ describe('a generated world', () => {
 describe('a world generated in two stages', () => {
   const TRANSIT = ['rail', 'airship', 'teleportation'];
   const stopped = (extra: object = {}): WorldState => generateWorld({ ...SMALL_WORLD, ...extra }, { stopBeforeTransport: true });
+  const sharedStopped = once(() => stopped());
 
   it('a world stopped before its transport networks has roads but no rail, airship or teleport routes', () => {
-    const w = stopped();
+    const w = sharedStopped();
     expect(w.routes.some((r) => r.medium === 'land')).toBe(true);
     expect(w.routes.filter((r) => TRANSIT.includes(r.medium))).toEqual([]);
   });
 
-  it('completing the transport networks gives the same world as generating in one go', () => {
-    const w = stopped();
+  it('completing the transport networks (including on a structuredClone) gives the same world as generating in one go', () => {
+    const copy = structuredClone(sharedStopped());
+    const w = sharedStopped();
     completeTransportNetworks(w);
-    expect(w.routes.some((r) => r.medium === 'rail')).toBe(true);
-    expect(hashWorldState(w)).toBe(hashWorldState(smallWorld()));
-  });
-
-  it('completing a copy of the stopped world gives the same world too', () => {
-    const copy = structuredClone(stopped());
     completeTransportNetworks(copy);
-    expect(hashWorldState(copy)).toBe(hashWorldState(smallWorld()));
+    expect(w.routes.some((r) => r.medium === 'rail')).toBe(true);
+    const expected = hashWorldState(smallWorld());
+    expect(hashWorldState(w)).toBe(expected);
+    expect(hashWorldState(copy)).toBe(expected);
   });
 
   it('with rail switched off, completing still gives the one-go world', () => {
@@ -252,9 +241,10 @@ describe('a world generated in two stages', () => {
 // the map before the resize where it had been kept, 2026-11-25).
 describe('a world edited after being copied', () => {
   it('resized, it is the world the same resize gives where it was made', () => {
-    const params = { worldSeed: 2026, targetCellCount: 3500 } as const;
-    const whereMade = rescaleWorldState(generateWorld(params), 5000);
-    const copied = rescaleWorldState(structuredClone(generateWorld(params)), 5000);
+    const live = secondSmallWorld();
+    const copy = structuredClone(live);
+    const whereMade = rescaleWorldState(live, 5000);
+    const copied = rescaleWorldState(copy, 5000);
     expect(whereMade.routes.some((r) => r.medium === 'rail')).toBe(true);
     expect(hashWorldState(copied)).toBe(hashWorldState(whereMade));
   });
@@ -332,7 +322,7 @@ describe('roads stay on land and sea lanes on the sea', () => {
   const routeWorld = (seed: number): WorldState => {
     let world = worlds.get(seed);
     if (!world) {
-      world = generateWorld({ worldSeed: seed, targetCellCount: 4500, polityCount: 7, settlementCount: 55 });
+      world = generateWorld({ worldSeed: seed, targetCellCount: 4500, polityCount: 7, settlementCount: 55 }, { stopBeforeTransport: true });
       worlds.set(seed, world);
     }
     return world;

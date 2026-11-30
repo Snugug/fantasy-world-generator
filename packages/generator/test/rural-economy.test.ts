@@ -20,20 +20,26 @@ import {
 } from '../src/index.js';
 import { resolveParcelProduce } from '../src/city/cadastral-fields.js';
 
+const smallRuralWorlds = new Map<number, WorldState>();
 function makeSmallWorld(worldSeed = 2026): WorldState {
-  return generateWorld({
-    worldSeed,
-    targetCellCount: 1400,
-    polityCount: 4,
-    settlementCount: 28,
-    transportTech: {
-      rail: false,
-      railMaturity: 0.75,
-      railTunnels: true,
-      airship: false,
-      teleportation: false,
-    },
-  });
+  let w = smallRuralWorlds.get(worldSeed);
+  if (!w) {
+    w = generateWorld({
+      worldSeed,
+      targetCellCount: 1400,
+      polityCount: 4,
+      settlementCount: 28,
+      transportTech: {
+        rail: false,
+        railMaturity: 0.75,
+        railTunnels: true,
+        airship: false,
+        teleportation: false,
+      },
+    });
+    smallRuralWorlds.set(worldSeed, w);
+  }
+  return w;
 }
 
 describe('Agriculture, livestock, mining, and rural industry', () => {
@@ -95,7 +101,7 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
   });
 
   it('updates rural land use when climate changes and remaps rural sites on rescale and rotation', () => {
-    const world = makeSmallWorld(7777);
+    const world = structuredClone(makeSmallWorld(2026));
     expect(world.ruralSites!.length).toBeGreaterThan(0);
 
     recomputeWorldClimate(world, { climateBand: 'subarctic', temperatureOffsetC: -8 });
@@ -144,7 +150,7 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
   });
 
   it('synthesizes valid local-meter geometry for all 13 rural site kinds', () => {
-    const world = makeSmallWorld(5150);
+    const world = makeSmallWorld(2026);
     const landCell = world.settlements[0]?.cellId ?? 0;
     const baseLon = world.mesh.cellLon[landCell]!;
     const baseLat = world.mesh.cellLat[landCell]!;

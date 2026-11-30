@@ -14,12 +14,27 @@ import {
 import {
   buildMesh,
   cloneBuiltInNamebases,
+  generateBiomes,
+  generateClimateAndHydrology,
   generateMunicipalityName,
   generateProvinceName,
+  generateSettlementsAndPolities,
   generateSubdivisions,
-  generateWorld,
+  generateTopology,
   recomputeSubdivisions,
 } from '../src/index.js';
+
+function buildSubdivisionWorld(worldSeed: number, template: LandmassTemplate, targetCellCount: number): WorldState {
+  const meta = createWorldMeta(worldSeed, { template, targetCellCount });
+  const mesh = buildMesh(meta);
+  const state = createEmptyWorldState(meta, mesh);
+  state.namebases = cloneBuiltInNamebases();
+  generateTopology(state);
+  generateClimateAndHydrology(state);
+  generateBiomes(state);
+  generateSettlementsAndPolities(state);
+  return state;
+}
 
 function assertSubdivisionInvariants(world: WorldState): void {
   const { mesh, cells, polities, provinces, municipalities, settlements } = world;
@@ -134,10 +149,7 @@ describe('subdivisions generation (provinces & municipalities)', () => {
   it.each(['continents', 'archipelago', 'pangea', 'mediterranean'] as const)(
     'satisfies full nested partition, naming, and 6-color tint invariants on %s',
     (template: LandmassTemplate) => {
-      const world = generateWorld(
-        { worldSeed: 2026, template, targetCellCount: 6000 },
-        { stopBeforeTransport: true },
-      );
+      const world = buildSubdivisionWorld(2026, template, 6000);
       expect(world.provinces.length).toBeGreaterThan(0);
       expect(world.municipalities.length).toBeGreaterThanOrEqual(world.provinces.length);
       assertSubdivisionInvariants(world);
@@ -172,10 +184,7 @@ describe('subdivisions generation (provinces & municipalities)', () => {
   );
 
   it('preserves pinned provinces, pinned municipalities, and PIN_PROVINCE/PIN_MUNICIPALITY cell IDs without collisions', () => {
-    const world = generateWorld(
-      { worldSeed: 2026, template: 'continents', targetCellCount: 5000 },
-      { stopBeforeTransport: true },
-    );
+    const world = buildSubdivisionWorld(2026, 'continents', 5000);
 
     const pinnedProv = world.provinces.find((p) => !p.isCapitalProvince) ?? world.provinces[0]!;
     pinnedProv.pinned = true;
