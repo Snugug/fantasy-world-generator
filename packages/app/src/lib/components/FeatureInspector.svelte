@@ -31,6 +31,19 @@
     resolveDeFactoPolityLanguage,
     resolveStreetBuildingReligion,
   } from '../studioHelpers.js';
+  import {
+    DOCK_INSET_PX,
+    KEYBOARD_FAST_STEP_PX,
+    KEYBOARD_STEP_PX,
+    clampPosition,
+    describeDragDestination,
+    dockPosition,
+    exceedsDragThreshold,
+    stepPosition,
+    type DockEdge,
+    type MoveDirection,
+    type Point,
+  } from '../inspector-drag.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import type { HitTestResult } from '@fantasy-maps/tiles';
   import type { MapA11yFeature } from '../map-a11y/model.js';
@@ -46,6 +59,10 @@
     onclose,
     onkeydown,
     clearBadge = false,
+    customPos = null,
+    onPositionChange,
+    onResetPosition,
+    onAnnounceMove,
     el = $bindable(),
   }: {
     store: WorldStudioStore;
@@ -56,8 +73,408 @@
     onkeydown?: (e: KeyboardEvent) => void;
     /** The place has the keyboard focus badge on it (a ring with a name pill below): open clear of it. */
     clearBadge?: boolean;
+    customPos?: Point | null;
+    onPositionChange?: (pos: Point) => void;
+    onResetPosition?: () => void;
+    onAnnounceMove?: (message: string) => void;
     el?: HTMLElement;
   } = $props();
+
+  const repositioned = $derived(customPos !== null);
+  let dragReady = $state(false);
+  let dragging = $state(false);
+  let moveMenuOpen = $state(false);
+  let handleEl: HTMLButtonElement | undefined = $state();
+  let moveMenuEl: HTMLElement | undefined = $state();
+  let moveMenuGroupEl: HTMLElement | undefined = $state();
+  let enterMenuOnOpen = false;
+  let suppressNextHandleClick = false;
+  let suppressResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+  interface ActiveDrag {
+    pointerId: number;
+    captureTarget: HTMLElement;
+    fromHandle: boolean;
+    startX: number;
+    startY: number;
+    originLeft: number;
+    originTop: number;
+    baseLeft: number;
+    baseTop: number;
+    currentLeft: number;
+    currentTop: number;
+    width: number;
+    height: number;
+    vpWidth: number;
+    vpHeight: number;
+    moved: boolean;
+  }
+
+  let activeDrag: ActiveDrag | null = null;
+
+  $effect(() => {
+    dragReady = true;
+    return () => {
+      if (suppressResetTimer !== null) {
+        clearTimeout(suppressResetTimer);
+        suppressResetTimer = null;
+      }
+    };
+  });
+
+  // Fallback for browsers without native `focusgroup`: keep explicit menu roles only when unsupported.
+  $effect(() => {
+    void repositioned;
+    if (!moveMenuGroupEl || 'focusGroup' in HTMLElement.prototype) return;
+    moveMenuGroupEl.setAttribute('role', 'menu');
+    for (const btn of moveMenuGroupEl.querySelectorAll('button')) {
+      btn.setAttribute('role', 'menuitem');
+    }
+  });
+
+  // Dismiss the move menu if the parent inspector closes.
+  $effect(() => {
+    if (!shownHit && moveMenuEl?.matches(':popover-open')) {
+      moveMenuEl.hidePopover();
+    }
+  });
+
+  // Re-clamp custom coordinates if the viewport or inspector dimensions change.
+  $effect(() => {
+    const pos = customPos;
+    const card = el;
+    if (!pos || !card || typeof window === 'undefined') return;
+
+    const reclamp = () => {
+      const clamped = clampPosition(
+        pos,
+        { width: card.offsetWidth, height: card.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight },
+      );
+      if (clamped.left !== pos.left || clamped.top !== pos.top) {
+        onPositionChange?.(clamped);
+      }
+    };
+
+    reclamp();
+    window.addEventListener('resize', reclamp);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reclamp) : null;
+    observer?.observe(card);
+    return () => {
+      window.removeEventListener('resize', reclamp);
+      observer?.disconnect();
+    };
+  });
+
+  function currentBoxMetrics() {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return {
+      current: customPos ?? { left: rect.left, top: rect.top },
+      size: { width: el.offsetWidth, height: el.offsetHeight },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    };
+  }
+
+  function stepFromCurrent(direction: MoveDirection, stepPx: number): void {
+    const metrics = currentBoxMetrics();
+    if (!metrics) return;
+    const result = stepPosition(metrics.current, direction, stepPx, metrics.size, metrics.viewport);
+    if (result.moved || customPos !== null) {
+      onPositionChange?.(result.pos);
+    }
+    const edgeLabel: Record<MoveDirection, string> = {
+      up: 'top',
+      down: 'bottom',
+      left: 'left',
+      right: 'right',
+    };
+    onAnnounceMove?.(
+      result.moved ? `Inspector moved ${direction}` : `Inspector at ${edgeLabel[direction]} edge`,
+    );
+  }
+
+  function dockFromCurrent(edge: DockEdge): void {
+    const metrics = currentBoxMetrics();
+    if (!metrics) return;
+    const next = dockPosition(metrics.current, edge, metrics.size, metrics.viewport, DOCK_INSET_PX);
+    onPositionChange?.(next);
+    onAnnounceMove?.(`Inspector docked ${edge}`);
+  }
+
+  function resetToAnchored(): void {
+    if (!repositioned) return;
+    onResetPosition?.();
+    onAnnounceMove?.('Inspector position reset');
+  }
+
+  function startPointerDrag(event: PointerEvent): void {
+    if (!dragReady || event.button !== 0 || !el || !handleEl) return;
+
+    const rect = el.getBoundingClientRect();
+    try {
+      handleEl.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointer events without an active pointer id continue without capture.
+    }
+
+    activeDrag = {
+      pointerId: event.pointerId,
+      captureTarget: handleEl,
+      fromHandle: true,
+      startX: event.clientX,
+      startY: event.clientY,
+      originLeft: rect.left,
+      originTop: rect.top,
+      baseLeft: rect.left,
+      baseTop: rect.top,
+      currentLeft: rect.left,
+      currentTop: rect.top,
+      width: el.offsetWidth,
+      height: el.offsetHeight,
+      vpWidth: window.innerWidth,
+      vpHeight: window.innerHeight,
+      moved: false,
+    };
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId || !el) return;
+    if (!activeDrag.moved) {
+      if (!exceedsDragThreshold(activeDrag.startX, activeDrag.startY, event.clientX, event.clientY)) {
+        return;
+      }
+      activeDrag.moved = true;
+      if (moveMenuEl?.matches(':popover-open')) {
+        moveMenuEl.hidePopover();
+      }
+      const clampedOrigin = clampPosition(
+        { left: activeDrag.originLeft, top: activeDrag.originTop },
+        { width: activeDrag.width, height: activeDrag.height },
+        { width: activeDrag.vpWidth, height: activeDrag.vpHeight },
+      );
+      activeDrag.baseLeft = clampedOrigin.left;
+      activeDrag.baseTop = clampedOrigin.top;
+      dragging = true;
+      onPositionChange?.(clampedOrigin);
+    }
+
+    const next = clampPosition(
+      {
+        left: activeDrag.originLeft + (event.clientX - activeDrag.startX),
+        top: activeDrag.originTop + (event.clientY - activeDrag.startY),
+      },
+      { width: activeDrag.width, height: activeDrag.height },
+      { width: activeDrag.vpWidth, height: activeDrag.vpHeight },
+    );
+    activeDrag.currentLeft = next.left;
+    activeDrag.currentTop = next.top;
+    el.style.transform = `translate3d(${next.left - activeDrag.baseLeft}px, ${next.top - activeDrag.baseTop}px, 0)`;
+  }
+
+  function endPointerDrag(event: PointerEvent): void {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+    const drag = activeDrag;
+    activeDrag = null;
+    try {
+      if (drag.captureTarget.hasPointerCapture(drag.pointerId)) {
+        drag.captureTarget.releasePointerCapture(drag.pointerId);
+      }
+    } catch {
+      // Ignore if capture was already released.
+    }
+
+    if (!drag.moved) return;
+
+    if (el) el.style.transform = '';
+    dragging = false;
+    const finalPos: Point = { left: drag.currentLeft, top: drag.currentTop };
+    onPositionChange?.(finalPos);
+
+    if (drag.fromHandle) {
+      suppressNextHandleClick = true;
+      if (suppressResetTimer !== null) clearTimeout(suppressResetTimer);
+      suppressResetTimer = setTimeout(() => {
+        suppressNextHandleClick = false;
+        suppressResetTimer = null;
+      }, 0);
+    }
+
+    const region = describeDragDestination(
+      finalPos,
+      { width: drag.width, height: drag.height },
+      { width: drag.vpWidth, height: drag.vpHeight },
+    );
+    onAnnounceMove?.(`Inspector moved to ${region}`);
+  }
+
+  function onHandleDoubleClick(): void {
+    if (!repositioned) return;
+    if (moveMenuEl?.matches(':popover-open')) {
+      moveMenuEl.hidePopover();
+    }
+    resetToAnchored();
+  }
+
+  function onHandleClick(event: MouseEvent): void {
+    if (suppressNextHandleClick) {
+      suppressNextHandleClick = false;
+      if (suppressResetTimer !== null) {
+        clearTimeout(suppressResetTimer);
+        suppressResetTimer = null;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    enterMenuOnOpen = event.detail === 0;
+    if (!('commandForElement' in HTMLButtonElement.prototype) && moveMenuEl) {
+      if (moveMenuEl.matches(':popover-open')) {
+        moveMenuEl.hidePopover();
+      } else {
+        try {
+          (moveMenuEl as HTMLElement & { showPopover(opts?: { source?: HTMLElement }): void }).showPopover(
+            handleEl ? { source: handleEl } : undefined,
+          );
+        } catch {
+          moveMenuEl.showPopover();
+        }
+      }
+    }
+  }
+
+  function onMoveMenuCommand(event: Event): void {
+    if (suppressNextHandleClick) {
+      event.preventDefault();
+    }
+  }
+
+  function onHandleKeyDown(event: KeyboardEvent): void {
+    if (moveMenuOpen) return;
+    const arrowDir: Record<string, MoveDirection> = {
+      ArrowUp: 'up',
+      ArrowDown: 'down',
+      ArrowLeft: 'left',
+      ArrowRight: 'right',
+    };
+    const dir = arrowDir[event.key];
+    if (dir) {
+      event.preventDefault();
+      event.stopPropagation();
+      stepFromCurrent(dir, event.shiftKey ? KEYBOARD_FAST_STEP_PX : KEYBOARD_STEP_PX);
+      return;
+    }
+    if (event.key === 'Home' && repositioned) {
+      event.preventDefault();
+      event.stopPropagation();
+      resetToAnchored();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      enterMenuOnOpen = true;
+    }
+  }
+
+  function positionMoveMenuFallback(): void {
+    if (!moveMenuEl || !handleEl || CSS.supports('position-area', 'block-end')) return;
+    const triggerRect = handleEl.getBoundingClientRect();
+    const clamped = clampPosition(
+      { left: triggerRect.left, top: triggerRect.bottom + 4 },
+      { width: moveMenuEl.offsetWidth, height: moveMenuEl.offsetHeight },
+      { width: window.innerWidth, height: window.innerHeight, inset: 8 },
+    );
+    moveMenuEl.style.left = `${clamped.left}px`;
+    moveMenuEl.style.top = `${clamped.top}px`;
+  }
+
+  function onMoveMenuToggle(event: ToggleEvent): void {
+    moveMenuOpen = event.newState === 'open';
+    if (moveMenuOpen) {
+      positionMoveMenuFallback();
+      if (enterMenuOnOpen) {
+        enterMenuOnOpen = false;
+        moveMenuGroupEl
+          ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+          ?.focus({ preventScroll: true });
+      } else {
+        handleEl?.focus({ preventScroll: true });
+      }
+    } else {
+      enterMenuOnOpen = false;
+    }
+  }
+
+  function closeMoveMenuAndFocusHandle(): void {
+    if (moveMenuEl?.matches(':popover-open')) {
+      moveMenuEl.hidePopover();
+    }
+    handleEl?.focus({ preventScroll: true });
+  }
+
+  function handleAsideKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && moveMenuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMoveMenuAndFocusHandle();
+      return;
+    }
+    onkeydown?.(event);
+  }
+
+  function onMoveMenuKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMoveMenuAndFocusHandle();
+      return;
+    }
+    if (event.key === 'Tab') {
+      if (moveMenuEl?.matches(':popover-open')) {
+        moveMenuEl.hidePopover();
+      }
+      return;
+    }
+
+    const supportsFocusgroup = 'focusGroup' in HTMLElement.prototype;
+    const isNavKey =
+      event.key === 'Home' ||
+      event.key === 'End' ||
+      (!supportsFocusgroup && (event.key === 'ArrowDown' || event.key === 'ArrowUp'));
+    if (!isNavKey || !moveMenuGroupEl) return;
+
+    const items = [...moveMenuGroupEl.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (btn) => !btn.disabled && btn.getAttribute('aria-disabled') !== 'true',
+    );
+    if (items.length === 0) return;
+
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex = 0;
+    if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = items.length - 1;
+    else if (currentIndex < 0) nextIndex = 0;
+    else if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + items.length) % items.length;
+    else nextIndex = (currentIndex + 1) % items.length;
+
+    event.preventDefault();
+    event.stopPropagation();
+    items[nextIndex]!.focus({ preventScroll: true });
+  }
+
+  function runMenuStep(direction: MoveDirection): void {
+    stepFromCurrent(direction, KEYBOARD_STEP_PX);
+    closeMoveMenuAndFocusHandle();
+  }
+
+  function runMenuDock(edge: DockEdge): void {
+    dockFromCurrent(edge);
+    closeMoveMenuAndFocusHandle();
+  }
+
+  function runMenuReset(): void {
+    resetToAnchored();
+    closeMoveMenuAndFocusHandle();
+  }
 
   /**
    * What the inspector is about, for its header: the map item focused from the keyboard, else the
@@ -575,13 +992,18 @@
   bind:this={el}
   popover="manual"
   data-testid="feature-inspector"
+  data-repositioned={repositioned ? 'true' : 'false'}
   aria-labelledby="inspector-title"
   class="studio-panel inspector-card"
   class:clear-badge={clearBadge}
-  {onkeydown}
+  class:repositioned
+  class:dragging
+  style:left={customPos ? `${customPos.left}px` : undefined}
+  style:top={customPos ? `${customPos.top}px` : undefined}
+  onkeydown={handleAsideKeyDown}
 >
   <!-- The header stays put: what is inspected, and the close button. The body scrolls under it. -->
-  <header class="inspector-head">
+  <header class="inspector-head" class:draggable={dragReady}>
     <span class="material-symbols-outlined head-icon" title={subject.kicker} aria-hidden="true" data-testid="inspector-kind" data-kind={subject.kicker}>{subject.icon}</span>
     <h2 class="head-title" id="inspector-title">
       <span data-testid="inspector-title">{subject.title}</span>{#if subject.kicker}<span class="visually-hidden">, {subject.kicker}</span>{/if}
@@ -1404,6 +1826,82 @@
     </section>
   {/if}
   </div>
+  {#if dragReady}
+    <button
+      bind:this={handleEl}
+      id="inspector-drag-handle"
+      type="button"
+      class="drag-handle-btn"
+      class:dragging
+      data-testid="inspector-drag-handle"
+      aria-label="Move inspector. Drag, use arrow keys, or press Enter for move options."
+      aria-haspopup="menu"
+      aria-expanded={moveMenuOpen ? 'true' : 'false'}
+      title="Move inspector (drag, arrow keys, or click)"
+      commandfor="inspector-move-menu"
+      command="toggle-popover"
+      onpointerdown={startPointerDrag}
+      onpointermove={onPointerMove}
+      onpointerup={endPointerDrag}
+      onpointercancel={endPointerDrag}
+      onlostpointercapture={endPointerDrag}
+      ondblclick={onHandleDoubleClick}
+      onclick={onHandleClick}
+      onkeydown={onHandleKeyDown}
+    ></button>
+    <!-- Immediately after its trigger so browsers add no implicit aria-details -->
+    <div
+      bind:this={moveMenuEl}
+      id="inspector-move-menu"
+      class="studio-panel move-menu-popover"
+      data-testid="inspector-move-menu"
+      popover="auto"
+      ontoggle={onMoveMenuToggle}
+      oncommand={onMoveMenuCommand}
+    >
+      <!-- Nested focusgroup, not on the popover itself (native focusgroup infers menu role) -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        bind:this={moveMenuGroupEl}
+        class="move-menu-group"
+        focusgroup="menu nomemory"
+        aria-labelledby="inspector-drag-handle"
+        onkeydown={onMoveMenuKeyDown}
+      >
+        <button type="button" data-testid="inspector-move-up" onclick={() => runMenuStep('up')}>
+          <span>Move up</span><span class="hint" aria-hidden="true">↑</span>
+        </button>
+        <button type="button" data-testid="inspector-move-down" onclick={() => runMenuStep('down')}>
+          <span>Move down</span><span class="hint" aria-hidden="true">↓</span>
+        </button>
+        <button type="button" data-testid="inspector-move-left" onclick={() => runMenuStep('left')}>
+          <span>Move left</span><span class="hint" aria-hidden="true">←</span>
+        </button>
+        <button type="button" data-testid="inspector-move-right" onclick={() => runMenuStep('right')}>
+          <span>Move right</span><span class="hint" aria-hidden="true">→</span>
+        </button>
+        <hr />
+        <button type="button" data-testid="inspector-dock-top" onclick={() => runMenuDock('top')}>
+          <span>Dock top</span>
+        </button>
+        <button type="button" data-testid="inspector-dock-bottom" onclick={() => runMenuDock('bottom')}>
+          <span>Dock bottom</span>
+        </button>
+        <button type="button" data-testid="inspector-dock-left" onclick={() => runMenuDock('left')}>
+          <span>Dock left</span>
+        </button>
+        <button type="button" data-testid="inspector-dock-right" onclick={() => runMenuDock('right')}>
+          <span>Dock right</span>
+        </button>
+        {#if repositioned}
+          <hr />
+          <button type="button" data-testid="inspector-reset-pos" onclick={runMenuReset}>
+            <span>Reset position</span><span class="hint" aria-hidden="true">Home</span>
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
   <!-- Last in the tab order (after the body and its buttons), drawn in the header's corner. -->
   <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
     <span class="material-symbols-outlined" aria-hidden="true">close</span>
@@ -1447,6 +1945,23 @@
     }
   }
 
+  /* User-placed coordinates override anchor tethering and default popover margins. */
+  .inspector-card.repositioned,
+  .inspector-card.clear-badge.repositioned {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-anchor: none;
+    position-area: none;
+    position-try-fallbacks: none;
+    position-visibility: always;
+  }
+
+  .inspector-card.dragging {
+    box-shadow: 0 0.75rem 2.25rem rgba(5, 8, 13, 0.64);
+    border-color: var(--accent-brass);
+  }
+
   .inspector-body {
     min-height: 0;
     overflow-y: auto;
@@ -1480,6 +1995,22 @@
     border-bottom: 1px solid var(--border-subtle);
   }
 
+  .inspector-head.draggable {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .drag-handle-btn {
+    cursor: grab;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .drag-handle-btn.dragging {
+    cursor: grabbing;
+  }
+
   .head-icon {
     flex-shrink: 0;
     color: var(--accent-brass);
@@ -1500,6 +2031,122 @@
 
   .inspector-head .tier-pill {
     flex-shrink: 0;
+  }
+
+  .drag-handle-btn {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0.5rem 0 0 0;
+  }
+
+  .drag-handle-btn:hover,
+  .drag-handle-btn[aria-expanded='true'] {
+    background: rgba(212, 180, 117, 0.06);
+  }
+
+  .drag-handle-btn:focus-visible {
+    outline: 2px solid var(--accent-brass-strong);
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px var(--studio-bg);
+  }
+
+  .move-menu-popover {
+    padding: 0.25rem;
+    min-width: 11rem;
+    margin: 0.25rem 0 0 0;
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    line-height: 1.35;
+  }
+
+  @supports (position-area: block-end) {
+    .move-menu-popover {
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      inset: auto;
+    }
+  }
+
+  @supports not (position-area: block-end) {
+    .move-menu-popover {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .move-menu-popover {
+      opacity: 0;
+      transition: opacity, translate, display, overlay;
+      transition-duration: 0.12s;
+      transition-behavior: allow-discrete;
+    }
+
+    @supports selector(:popover-open) {
+      .move-menu-popover {
+        translate: 0 -0.25rem;
+      }
+
+      .move-menu-popover:popover-open {
+        opacity: 1;
+        translate: 0 0;
+        transition-duration: 0.1s;
+        @starting-style {
+          opacity: 0;
+          translate: 0 -0.25rem;
+        }
+      }
+    }
+  }
+
+  .move-menu-group {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .move-menu-group hr {
+    width: 100%;
+    height: 0;
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .move-menu-group button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.25rem 0.5rem;
+    background: transparent;
+    border: 0;
+    border-radius: 0.25rem;
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .move-menu-group button:hover,
+  .move-menu-group button:focus-visible {
+    background: var(--panel-elevated);
+    color: var(--accent-brass-strong);
+  }
+
+  .move-menu-group .hint {
+    margin-inline-start: auto;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
   }
 
   .close-btn {

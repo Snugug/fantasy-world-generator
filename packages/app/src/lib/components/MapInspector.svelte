@@ -3,6 +3,7 @@
   // is focused from the keyboard, then a popover tethered to that place. The tether is a marker
   // element laid out at the place's point on screen: the map's own feature elements are placed
   // with transforms (in the canvas and in its fallback overlay), which anchor positioning ignores.
+  import type { Point } from '../inspector-drag.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import FeatureInspector from './FeatureInspector.svelte';
 
@@ -18,8 +19,61 @@
   } = $props();
 
   let popoverEl: HTMLElement | undefined = $state();
+  /** User-placed viewport coordinates while the inspector stays open; resets when closed. */
+  let customPos: Point | null = $state(null);
+  /** Last resolved inspection while open, preventing popover hide/show flash during in-flight lookups when docked. */
+  let lastInspected = $state.raw<typeof store.inspected>(null);
+  let moveAnnouncement = $state('');
+  let announceTimer: ReturnType<typeof setTimeout> | null = null;
+  let announceFrame: number | null = null;
   /** The map element focus came from when it moved into the inspector. */
   let cameFrom: HTMLElement | null = null;
+
+  function clearMoveTimers(): void {
+    if (announceTimer !== null) {
+      clearTimeout(announceTimer);
+      announceTimer = null;
+    }
+    if (announceFrame !== null) {
+      cancelAnimationFrame(announceFrame);
+      announceFrame = null;
+    }
+  }
+
+  function announceMove(message: string): void {
+    clearMoveTimers();
+    const setAndSchedule = () => {
+      moveAnnouncement = message;
+      announceTimer = setTimeout(() => {
+        moveAnnouncement = '';
+        announceTimer = null;
+      }, 1000);
+    };
+    if (moveAnnouncement === message) {
+      moveAnnouncement = '';
+      announceFrame = requestAnimationFrame(() => {
+        announceFrame = null;
+        setAndSchedule();
+      });
+    } else {
+      setAndSchedule();
+    }
+  }
+
+  $effect(() => () => clearMoveTimers());
+
+  $effect(() => {
+    if (store.inspected) {
+      lastInspected = store.inspected;
+    } else if (!store.inspectorShown) {
+      lastInspected = null;
+      customPos = null;
+    }
+  });
+
+  const shownInspected = $derived(
+    store.inspected ?? (customPos && store.inspectorShown ? lastInspected : null),
+  );
 
   /** Moves keyboard focus into the inspector, remembering `from` to go back to. */
   export function enter(from: HTMLElement): void {
@@ -32,13 +86,15 @@
   /** Closes the inspector; focus that was inside it goes back to the map, to the place it came from. */
   function close(): void {
     const wasInside = focusInside();
+    customPos = null;
+    lastInspected = null;
     store.closeInspector();
     if (wasInside) restoreFocus(cameFrom);
     cameFrom = null;
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -93,12 +149,14 @@
     return `${d}Z`;
   });
 
+  const shouldShowPopover = $derived(Boolean(anchorAt || (customPos && shownInspected)));
+
   $effect(() => {
     const el = popoverEl;
     if (!el) return;
     const open = el.matches(':popover-open');
-    if (anchorAt && !open) el.showPopover();
-    else if (!anchorAt && open) el.hidePopover();
+    if (shouldShowPopover && !open) el.showPopover();
+    else if (!shouldShowPopover && open) el.hidePopover();
   });
 </script>
 
@@ -128,10 +186,27 @@
 
 <FeatureInspector
   {store}
-  hit={store.inspected?.hit ?? null}
-  feature={store.inspected?.feature ?? null}
+  hit={shownInspected?.hit ?? null}
+  feature={shownInspected?.feature ?? null}
   clearBadge={store.focusedFeature !== null}
+  {customPos}
+  onPositionChange={(pos) => {
+    if (store.inspected) lastInspected = store.inspected;
+    customPos = pos;
+  }}
+  onResetPosition={() => (customPos = null)}
+  onAnnounceMove={announceMove}
   onclose={close} onkeydown={onKeyDown} bind:el={popoverEl} />
+
+<div
+  class="visually-hidden"
+  role="status"
+  aria-live="polite"
+  aria-atomic="true"
+  data-testid="inspector-move-live"
+>
+  {moveAnnouncement}
+</div>
 
 <style>
   .ward-outline {
