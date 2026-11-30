@@ -2,7 +2,7 @@
 import type { WorldSummary } from '../../worker/protocol.js';
 import { markLoad } from '../perf-marks.js';
 import { computePrefetchCandidates, pickBestTileIndex, tileCoordKey } from '../tile-scheduler.js';
-import { WorldStudioStore } from './world-studio-store.js';
+import type { WorldStudioStore } from './world-studio-store.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
 /** `WorldStudioStore.pruneOffscreenTileRequests`. */
@@ -92,7 +92,7 @@ export function worldStudioStoreScheduleIdlePrefetch(self: WorldStudioStore): vo
 export function worldStudioStorePumpPrefetchQueue(self: WorldStudioStore): void {
   if (self.isGenerating || self.tileRequestQueue.length > 0 || self.inFlightTiles > 0) return;
   while (
-    self.inFlightPrefetchKeys.size < WorldStudioStore.MAX_CONCURRENT_PREFETCH_REQUESTS &&
+    self.inFlightPrefetchKeys.size < (self.constructor as typeof WorldStudioStore).MAX_CONCURRENT_PREFETCH_REQUESTS &&
     self.prefetchQueue.length > 0
   ) {
     const coord = self.prefetchQueue.shift();
@@ -242,7 +242,7 @@ export function worldStudioStorePumpTileQueue(self: WorldStudioStore): void {
     }
   }
   while (
-    self.inFlightTiles < WorldStudioStore.MAX_CONCURRENT_TILE_REQUESTS &&
+    self.inFlightTiles < (self.constructor as typeof WorldStudioStore).MAX_CONCURRENT_TILE_REQUESTS &&
     self.tileRequestQueue.length > 0
   ) {
     const bestIdx = pickBestTileIndex(

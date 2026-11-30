@@ -5,8 +5,9 @@ export { WorldStudioStoreState1 } from './worldStore/world-studio-store-state1.s
 export { WorldStudioStoreState2 } from './worldStore/world-studio-store-state2.svelte.js';
 export { WorldStudioStoreActions1 } from './worldStore/world-studio-store-actions1.js';
 export { WorldStudioStoreActions2 } from './worldStore/world-studio-store-actions2.js';
+export { WorldStudioStore } from './worldStore/world-studio-store-class.js';
 export {
-  WorldStudioStore, worldStudioStoreSaveCamera, worldStudioStoreComputeVisibleInsets, worldStudioStoreReplayRecipe,
+  worldStudioStoreSaveCamera, worldStudioStoreComputeVisibleInsets, worldStudioStoreReplayRecipe,
   worldStudioStoreRenameSave, worldStudioStoreRememberSave, worldStudioStoreSaveBlocker, worldStudioStoreCurrentWorldSave,
   worldStudioStoreNameToSave, worldStudioStoreWriteSave, worldStudioStoreCreateSave, worldStudioStoreSyncCameraFromRenderer,
 } from './worldStore/world-studio-store.js';

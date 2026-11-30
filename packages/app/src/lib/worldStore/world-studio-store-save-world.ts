@@ -19,7 +19,7 @@ import { opensWithVersionNotice, settingsForLoad, versionNoticeAfter } from '../
 import { mustHoldRequest } from '../staged-world.js';
 import { applyTransportTechToStyle } from '../studioHelpers.js';
 import { VERSION_NOTICE } from './studio-save-store.js';
-import { WorldStudioStore } from './world-studio-store.js';
+import type { WorldStudioStore } from './world-studio-store.js';
 
 /**
  * Saves the world shown under its name: over its save when it has one (which moves to the
@@ -225,7 +225,7 @@ export function worldStudioStoreStartFirstTiles(self: WorldStudioStore): void {
   self.clearFirstTilesTimer();
   self.firstTilesTimer = setTimeout(
     () => self.finishFirstTiles(true),
-    WorldStudioStore.FIRST_TILES_TIMEOUT_MS,
+    (self.constructor as typeof WorldStudioStore).FIRST_TILES_TIMEOUT_MS,
   );
   self.maybeFinishFirstTiles();
 }
