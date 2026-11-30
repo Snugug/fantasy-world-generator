@@ -268,6 +268,10 @@
                 class="item-chip with-sign"
                 onclick={() => store.goToVolcano(lm.volcanoId)}
               >
+                {#if lm.sacred}
+                  <span class="material-symbols-outlined chip-icon sacred-flare" aria-hidden="true" title="Sacred landmark">flare</span>
+                  <span class="visually-hidden">Sacred </span>
+                {/if}
                 <span class="material-symbols-outlined chip-icon" aria-hidden="true">volcano</span>
                 <span>{lm.label}</span>
               </button>
@@ -318,15 +322,14 @@
 <style>
   .territory-body {
     display: grid;
-    gap: 0.5rem;
-    padding-bottom: 0.75rem;
+    gap: var(--inspector-gap, 0.5rem);
   }
 
   .fact-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem 1rem;
+    gap: var(--inspector-gap, 0.5rem) var(--space-lg, 1rem);
     font-size: 0.75rem;
     color: var(--text-secondary);
   }
@@ -334,7 +337,7 @@
   .metric-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
     font-family: var(--font-mono);
     white-space: nowrap;
   }
@@ -402,7 +405,7 @@
 
   .figure-block {
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
   }
 
   .figure-title {
@@ -468,8 +471,8 @@
 
   .share-block {
     display: grid;
-    gap: 0.5rem;
-    padding: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
+    padding: var(--inspector-gap, 0.5rem);
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
@@ -479,7 +482,7 @@
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--text-secondary);
@@ -514,13 +517,13 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
   }
 
   .share-row {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
     min-width: 0;
     font-size: 0.75rem;
   }
@@ -545,11 +548,11 @@
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: start;
-    gap: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
   }
 
   .group-label {
-    padding-top: 0.25rem;
+    padding-top: var(--inspector-row-gap, 0.25rem);
     color: var(--accent-brass);
   }
 
@@ -559,7 +562,7 @@
     padding: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
   }
 
   .item-chip {
@@ -567,7 +570,7 @@
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 4px;
-    padding: 0.25rem 0.5rem;
+    padding: var(--inspector-row-gap, 0.25rem) var(--inspector-gap, 0.5rem);
     font: inherit;
     font-size: 0.75rem;
     text-align: start;

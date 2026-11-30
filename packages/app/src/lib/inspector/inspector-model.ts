@@ -75,6 +75,7 @@ export type TerritoryLandmark =
       volcanoId: number;
       label: string;
       activity: 'active' | 'dormant';
+      sacred?: boolean;
     }
   | {
       kind: 'natural';
@@ -430,7 +431,7 @@ export function formatRuinDisplayName(
   return `${settlement.name} Sanctuary Ruins`;
 }
 
-const NATURE_RELIGION_FORMS = new Set<Religion['form']>(['animism', 'communion', 'veneration']);
+const NATURE_RELIGION_FORMS = new Set<Religion['form']>(['animism']);
 
 /** Builds a complete view-model for `Realm`, `Province`, or `Municipality`. */
 export function buildTerritoryViewModel(
@@ -757,39 +758,47 @@ export function buildTerritoryViewModel(
   builtCandidates.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
 
   const volcanoById = new Map((summary.volcanoes ?? []).map((v) => [v.id, v]));
+  const volcanoSacredMap = summary.volcanoSacredReligionIds ?? {};
   const volcanoItems: Extract<TerritoryLandmark, { kind: 'volcano' }>[] = (geography?.volcanoIds ?? [])
     .map((vid) => volcanoById.get(vid))
     .filter((v): v is NonNullable<typeof v> => Boolean(v))
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const aSacred = (volcanoSacredMap[a.id]?.length ?? 0) > 0 ? 1 : 0;
+      const bSacred = (volcanoSacredMap[b.id]?.length ?? 0) > 0 ? 1 : 0;
+      if (aSacred !== bSacred) return bSacred - aSacred;
+      return (
         Number(b.activity === 'active') - Number(a.activity === 'active') ||
         b.elevationMeters - a.elevationMeters ||
-        a.name.localeCompare(b.name),
-    )
+        a.name.localeCompare(b.name)
+      );
+    })
     .map((v) => ({
       kind: 'volcano',
       volcanoId: v.id,
       label: v.name,
       activity: v.activity,
+      sacred: (volcanoSacredMap[v.id]?.length ?? 0) > 0,
     }));
 
   const isNatureAligned =
     Boolean(primaryReligion && NATURE_RELIGION_FORMS.has(primaryReligion.form)) ||
     religions.some((r) => NATURE_RELIGION_FORMS.has(r.religion.form) && r.share >= 0.25);
 
+  const isNaturalSacred = (n: NaturalLandmarkSummary) =>
+    (n.sacredReligionIds?.length ?? 0) > 0 || n.sacredReligionId != null;
+
   const naturalById = new Map((summary.naturalLandmarks ?? []).map((n) => [n.id, n]));
   const rawNaturalItems: NaturalLandmarkSummary[] = (geography?.naturalLandmarkIds ?? [])
     .map((lid) => naturalById.get(lid))
     .filter((n): n is NaturalLandmarkSummary => Boolean(n))
     .sort((a, b) => {
-      const aSacred = a.sacredReligionId != null ? 1 : 0;
-      const bSacred = b.sacredReligionId != null ? 1 : 0;
+      const aSacred = isNaturalSacred(a) ? 1 : 0;
+      const bSacred = isNaturalSacred(b) ? 1 : 0;
       if (aSacred !== bSacred) return bSacred - aSacred;
       return b.prominence - a.prominence || a.name.localeCompare(b.name);
     });
 
-  // Interleave volcanoes + lakes + mountain peaks + great forests, prioritizing sacred features
-  // when a realm/province venerates nature (`animism`, `communion`, `veneration`).
+  // Interleave volcanoes + lakes + mountain peaks + great forests, prioritizing genuinely sacred sites.
   type NaturalEntry = Extract<TerritoryLandmark, { kind: 'volcano' | 'natural' }>;
   const combinedNatural: NaturalEntry[] = [];
   const naturalItemsMapped: Extract<TerritoryLandmark, { kind: 'natural' }>[] = rawNaturalItems.map((n) => ({
@@ -797,12 +806,12 @@ export function buildTerritoryViewModel(
     landmarkId: n.id,
     naturalKind: n.kind,
     label: n.name,
-    sacred: n.sacredReligionId != null,
+    sacred: isNaturalSacred(n),
   }));
 
   const pickedNaturalKeys = new Set<string>();
   const keyOfNatural = (e: NaturalEntry) => (e.kind === 'volcano' ? `volc-${e.volcanoId}` : `nat-${e.landmarkId}`);
-  for (const n of naturalItemsMapped) {
+  for (const n of [...volcanoItems, ...naturalItemsMapped]) {
     if (!n.sacred) continue;
     const k = keyOfNatural(n);
     if (pickedNaturalKeys.has(k)) continue;

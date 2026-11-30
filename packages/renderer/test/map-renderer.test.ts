@@ -12,8 +12,10 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILT_IN_STYLES,
   CLEAN_ATLAS_STYLE,
+  extrudeClosedRingStroke,
   FANTASY_PARCHMENT_STYLE,
   MapRenderer,
+  triangulateSimpleRing,
 } from '../src/index.js';
 
 function createMockWebGL2() {
@@ -23,6 +25,8 @@ function createMockWebGL2() {
   const roadPassValues: number[] = [];
   const uniformWrites: Array<{ prog: unknown; name: string; value: number | number[] }> = [];
   let activeProgram: unknown = null;
+  let lastProgramSrc = '';
+  const drawEvents: Array<{ op: 'arrays' | 'elements'; programSrc: string }> = [];
   const listeners = new Map<string, Array<(e: Event) => void>>();
 
   const gl = {
@@ -114,6 +118,9 @@ function createMockWebGL2() {
     deleteProgram: () => {},
     useProgram: (prog: unknown) => {
       activeProgram = prog;
+      lastProgramSrc = ((prog as { shaders?: Array<{ src: string }> } | null)?.shaders ?? [])
+        .map((s) => s.src)
+        .join('\n');
     },
     getUniformLocation: (_prog: unknown, name: string) => ({ name }),
     uniform1f: (loc: { name?: string } | null, value: number) => {
@@ -172,8 +179,11 @@ function createMockWebGL2() {
     blendFunc: () => {},
     drawArrays: () => {
       drawArraysCalls++;
+      drawEvents.push({ op: 'arrays', programSrc: lastProgramSrc });
     },
-    drawElements: () => {},
+    drawElements: () => {
+      drawEvents.push({ op: 'elements', programSrc: lastProgramSrc });
+    },
     get uploadedBuffers() {
       return uploadedBuffers;
     },
@@ -183,6 +193,7 @@ function createMockWebGL2() {
     get linkedPrograms() {
       return linkedPrograms;
     },
+    drawEvents,
     uniformWrites,
     roadPassValues,
     listeners,
@@ -656,5 +667,50 @@ describe('visible symbol hit-testing', () => {
     renderer.setLayerVisibility('country-labels', false);
     expect(renderer.queryVisibleSymbolAt(cx, cy)).toBeNull();
     expect(renderer.queryVisibleSymbolAt(cx - 56, cy)).toBeNull();
+  });
+
+  it('triangulates concave/CW/CCW rings, extrudes mitered closed strokes, and draws highlight rings strictly below symbol labels', () => {
+    // Concave arrow-shaped pentagon (5 vertices -> 3 triangles = 18 floats)
+    const concave: Array<[number, number]> = [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+      [1, 0.8],
+      [0, 2],
+    ];
+    const trisCCW = triangulateSimpleRing(concave);
+    expect(trisCCW.length).toBe(18);
+    const trisCW = triangulateSimpleRing([...concave].reverse());
+    expect(trisCW.length).toBe(18);
+
+    const stroke = extrudeClosedRingStroke(concave, 2.0, 800, 600);
+    expect(stroke.length).toBe(concave.length * 12);
+    expect(stroke.every((v) => Number.isFinite(v))).toBe(true);
+
+    const { gl, renderer } = setup();
+    renderer.camera.centerAt(0, 0, 15.0);
+    renderer.uploadGlyphAtlas({ width: 4, height: 4, alphaTexels: new Uint8Array(16).fill(255) });
+    const coord = renderer.camera.visibleTiles(20)[0]!;
+    renderer.uploadTile({
+      coord,
+      terrainField: new Float32Array(4),
+      polygons: {},
+      lines: {},
+      symbols: {
+        'city-micro-labels': symQuad(2048, 2048, -40, -10, 40, 10, 20),
+      },
+    });
+    renderer.setHighlightRing([-0.1, -0.1, 0.1, -0.1, 0.1, 0.1, -0.1, 0.1]);
+    gl.drawEvents.length = 0;
+    renderer.renderFrame(16);
+
+    const firstHighlightIdx = gl.drawEvents.findIndex(
+      (e) => e.op === 'arrays' && e.programSrc.includes('u_color'),
+    );
+    const firstSymbolIdx = gl.drawEvents.findIndex(
+      (e) => e.op === 'elements' && e.programSrc.includes('u_glyphAtlasTex'),
+    );
+    expect(firstHighlightIdx).toBeGreaterThanOrEqual(0);
+    expect(firstSymbolIdx).toBeGreaterThan(firstHighlightIdx);
   });
 });

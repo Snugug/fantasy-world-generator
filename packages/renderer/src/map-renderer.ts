@@ -52,7 +52,7 @@ export interface VisibleSymbolHit {
   /** Raw shader symbol category. */
   category: number;
   /** Clickable feature kind represented by this symbol. */
-  kind: 'realm' | 'city' | 'ward' | 'landmark' | 'rural-site';
+  kind: 'realm' | 'city' | 'ward' | 'landmark' | 'rural-site' | 'natural-landmark' | 'volcano';
   /** Style layer source that rendered this symbol. */
   source: string;
 }
@@ -121,6 +121,14 @@ interface GpuTileEntry {
   symbols: Map<string, GpuMeshEntry>;
 }
 
+export interface HighlightRingStyle {
+  fillColor?: [number, number, number, number];
+  casingColor?: [number, number, number, number];
+  lineColor?: [number, number, number, number];
+  casingWidthPx?: number;
+  lineWidthPx?: number;
+}
+
 export interface MapRendererOptions {
   initialStyle: MapStyleSpec;
   onRequestTile?: (coord: TileCoord) => void;
@@ -128,6 +136,184 @@ export interface MapRendererOptions {
 }
 
 const AUX_CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
+
+const HIGHLIGHT_VERTEX_GLSL = `#version 300 es
+layout(location = 0) in vec2 a_ndc;
+void main() {
+  gl_Position = vec4(a_ndc, 0.0, 1.0);
+}
+`;
+
+const HIGHLIGHT_FRAGMENT_GLSL = `#version 300 es
+precision highp float;
+uniform vec4 u_color;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAux;
+void main() {
+  outColor = u_color;
+  outAux = vec4(0.0);
+}
+`;
+
+function pointInTri2D(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): boolean {
+  const c0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+  const c1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+  const c2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+  return c0 >= -1e-9 && c1 >= -1e-9 && c2 >= -1e-9;
+}
+
+/** Triangulates a simple 2D polygon ring via ear-clipping (returning flat `[x0, y0, ...]` triangle vertices). */
+export function triangulateSimpleRing(pts: ReadonlyArray<readonly [number, number]>): Float32Array {
+  const n = pts.length;
+  if (n < 3) return new Float32Array(0);
+
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = pts[i]!;
+    const [bx, by] = pts[(i + 1) % n]!;
+    area2 += ax * by - bx * ay;
+  }
+  const ordered = area2 >= 0 ? pts.slice() : pts.slice().reverse();
+  const indices: number[] = Array.from({ length: n }, (_, i) => i);
+  const out: number[] = [];
+
+  let guard = n * n + n;
+  while (indices.length > 3 && guard-- > 0) {
+    let clipped = false;
+    const len = indices.length;
+    for (let k = 0; k < len; k++) {
+      const iPrev = indices[(k - 1 + len) % len]!;
+      const iCurr = indices[k]!;
+      const iNext = indices[(k + 1) % len]!;
+      const [ax, ay] = ordered[iPrev]!;
+      const [bx, by] = ordered[iCurr]!;
+      const [cx, cy] = ordered[iNext]!;
+      const cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (cross <= 1e-10) continue;
+
+      let containsOther = false;
+      for (let m = 0; m < len; m++) {
+        const idx = indices[m]!;
+        if (idx === iPrev || idx === iCurr || idx === iNext) continue;
+        const [px, py] = ordered[idx]!;
+        if (pointInTri2D(px, py, ax, ay, bx, by, cx, cy)) {
+          containsOther = true;
+          break;
+        }
+      }
+      if (containsOther) continue;
+
+      out.push(ax, ay, bx, by, cx, cy);
+      indices.splice(k, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) break;
+  }
+
+  if (indices.length === 3) {
+    const [ax, ay] = ordered[indices[0]!]!;
+    const [bx, by] = ordered[indices[1]!]!;
+    const [cx, cy] = ordered[indices[2]!]!;
+    out.push(ax, ay, bx, by, cx, cy);
+  } else if (out.length === 0) {
+    const [ax, ay] = ordered[0]!;
+    for (let i = 1; i + 1 < n; i++) {
+      const [bx, by] = ordered[i]!;
+      const [cx, cy] = ordered[i + 1]!;
+      out.push(ax, ay, bx, by, cx, cy);
+    }
+  }
+
+  return new Float32Array(out);
+}
+
+/** Extrudes a mitered closed-loop stroke quad strip in screen pixels into NDC triangles. */
+export function extrudeClosedRingStroke(
+  screenPts: ReadonlyArray<readonly [number, number]>,
+  halfWidthPx: number,
+  viewportW: number,
+  viewportH: number,
+): Float32Array {
+  const n = screenPts.length;
+  if (n < 3 || halfWidthPx <= 0 || viewportW <= 0 || viewportH <= 0) return new Float32Array(0);
+
+  const outer: Array<[number, number]> = [];
+  const inner: Array<[number, number]> = [];
+  const maxMiter = halfWidthPx * 2.4;
+
+  for (let i = 0; i < n; i++) {
+    const [px, py] = screenPts[(i - 1 + n) % n]!;
+    const [cx, cy] = screenPts[i]!;
+    const [nx, ny] = screenPts[(i + 1) % n]!;
+
+    let d0x = cx - px;
+    let d0y = cy - py;
+    const len0 = Math.hypot(d0x, d0y) || 1;
+    d0x /= len0;
+    d0y /= len0;
+
+    let d1x = nx - cx;
+    let d1y = ny - cy;
+    const len1 = Math.hypot(d1x, d1y) || 1;
+    d1x /= len1;
+    d1y /= len1;
+
+    const n0x = -d0y;
+    const n0y = d0x;
+    const n1x = -d1y;
+    const n1y = d1x;
+
+    let mx = n0x + n1x;
+    let my = n0y + n1y;
+    const mLen = Math.hypot(mx, my);
+    let ox = n0x * halfWidthPx;
+    let oy = n0y * halfWidthPx;
+    if (mLen > 1e-4) {
+      mx /= mLen;
+      my /= mLen;
+      const denom = Math.max(0.4, mx * n0x + my * n0y);
+      const miterLen = Math.min(maxMiter, halfWidthPx / denom);
+      ox = mx * miterLen;
+      oy = my * miterLen;
+    }
+
+    outer.push([((cx + ox) * 2) / viewportW - 1, 1 - ((cy + oy) * 2) / viewportH]);
+    inner.push([((cx - ox) * 2) / viewportW - 1, 1 - ((cy - oy) * 2) / viewportH]);
+  }
+
+  const out = new Float32Array(n * 12);
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const [ox0, oy0] = outer[i]!;
+    const [ox1, oy1] = outer[j]!;
+    const [ix0, iy0] = inner[i]!;
+    const [ix1, iy1] = inner[j]!;
+    out[k++] = ox0;
+    out[k++] = oy0;
+    out[k++] = ox1;
+    out[k++] = oy1;
+    out[k++] = ix1;
+    out[k++] = iy1;
+    out[k++] = ox0;
+    out[k++] = oy0;
+    out[k++] = ix1;
+    out[k++] = iy1;
+    out[k++] = ix0;
+    out[k++] = iy0;
+  }
+  return out;
+}
 
 export class MapRenderer {
   public readonly camera: ViewportCamera;
@@ -160,6 +346,11 @@ export class MapRenderer {
   private contextLost = false;
   private htmlOverlayPass: HtmlOverlayPass | null = null;
   private htmlFocusPlacement: HtmlOverlayPlacement | null = null;
+  private highlightRing: number[] | null = null;
+  private highlightStyle: HighlightRingStyle = {};
+  private highlightProgram: WebGLProgram | null = null;
+  private highlightVao: WebGLVertexArrayObject | null = null;
+  private highlightVbo: WebGLBuffer | null = null;
   private readonly onContextLost: (e: Event) => void;
   private readonly onContextRestored: () => void;
 
@@ -212,6 +403,9 @@ export class MapRenderer {
       this.pingPongColorTex = null;
       this.mrtWidth = 0;
       this.mrtHeight = 0;
+      this.highlightProgram = null;
+      this.highlightVao = null;
+      this.highlightVbo = null;
       this.contextLost = false;
       this.gl = this.canvas.getContext('webgl2', {
         antialias: true,
@@ -320,6 +514,88 @@ export class MapRenderer {
 
   setPlanetRadiusMeters(radiusMeters: number): void {
     this.planetRadiusMeters = Math.max(100_000, radiusMeters);
+  }
+
+  /** Sets (or clears) a geographic ring `[lon0, lat0, ...]` drawn above streets/buildings and below labels. */
+  setHighlightRing(ringLonLat: readonly number[] | null, style: HighlightRingStyle = {}): void {
+    this.highlightRing = ringLonLat && ringLonLat.length >= 6 ? Array.from(ringLonLat) : null;
+    this.highlightStyle = style;
+  }
+
+  private drawHighlightRing(gl: WebGL2RenderingContext): void {
+    const ring = this.highlightRing;
+    if (!ring || ring.length < 6) return;
+
+    const w = this.camera.widthPx;
+    const h = this.camera.heightPx;
+    if (w <= 0 || h <= 0) return;
+
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i + 1 < ring.length; i += 2) {
+      const [sx, sy] = this.camera.lonLatToScreen(ring[i]!, ring[i + 1]!);
+      if (!Number.isFinite(sx) || !Number.isFinite(sy)) return;
+      pts.push([sx, sy]);
+    }
+    if (pts.length >= 2) {
+      const first = pts[0]!;
+      const last = pts[pts.length - 1]!;
+      if (Math.hypot(last[0] - first[0], last[1] - first[1]) < 1e-4) pts.pop();
+    }
+    if (pts.length < 3) return;
+
+    if (!this.highlightProgram) {
+      this.highlightProgram = this.getOrCompileProgram(
+        '__highlight_ring',
+        HIGHLIGHT_VERTEX_GLSL,
+        HIGHLIGHT_FRAGMENT_GLSL,
+        HIGHLIGHT_VERTEX_GLSL,
+        HIGHLIGHT_FRAGMENT_GLSL,
+      ).program;
+    }
+    if (!this.highlightVao) this.highlightVao = gl.createVertexArray();
+    if (!this.highlightVbo) this.highlightVbo = gl.createBuffer();
+    if (!this.highlightProgram || !this.highlightVao || !this.highlightVbo) return;
+
+    gl.disable?.(gl.SCISSOR_TEST ?? 0x0c11);
+    this.applyStencilMode('none');
+    gl.useProgram(this.highlightProgram);
+    const colorLoc = this.getUniformLocationCached(this.highlightProgram, 'u_color');
+    gl.bindVertexArray(this.highlightVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.highlightVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+
+    const ndcPts: Array<[number, number]> = pts.map(([sx, sy]) => [
+      (sx * 2) / w - 1,
+      1 - (sy * 2) / h,
+    ]);
+    const fillVerts = triangulateSimpleRing(ndcPts);
+    const fill = this.highlightStyle.fillColor ?? [0.831, 0.706, 0.459, 0.12];
+    if (fillVerts.length >= 6 && fill[3] > 0) {
+      gl.uniform4f(colorLoc, fill[0], fill[1], fill[2], fill[3]);
+      gl.bufferData(gl.ARRAY_BUFFER, fillVerts, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, fillVerts.length >> 1);
+    }
+
+    const casingW = this.highlightStyle.casingWidthPx ?? 5.0;
+    const casingColor = this.highlightStyle.casingColor ?? [0.071, 0.086, 0.114, 0.85];
+    const casingVerts = extrudeClosedRingStroke(pts, casingW * 0.5, w, h);
+    if (casingVerts.length >= 6 && casingColor[3] > 0) {
+      gl.uniform4f(colorLoc, casingColor[0], casingColor[1], casingColor[2], casingColor[3]);
+      gl.bufferData(gl.ARRAY_BUFFER, casingVerts, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, casingVerts.length >> 1);
+    }
+
+    const lineW = this.highlightStyle.lineWidthPx ?? 3.0;
+    const lineColor = this.highlightStyle.lineColor ?? [0.88, 0.75, 0.48, 0.98];
+    const lineVerts = extrudeClosedRingStroke(pts, lineW * 0.5, w, h);
+    if (lineVerts.length >= 6 && lineColor[3] > 0) {
+      gl.uniform4f(colorLoc, lineColor[0], lineColor[1], lineColor[2], lineColor[3]);
+      gl.bufferData(gl.ARRAY_BUFFER, lineVerts, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.TRIANGLES, 0, lineVerts.length >> 1);
+    }
+
+    gl.bindVertexArray(null);
   }
 
   private getUniformLocationCached(
@@ -754,6 +1030,7 @@ export class MapRenderer {
     const settlementScale = 1.0 + (1.48 - 1.0) * smoothstep01(4.0, 12.0, zoom);
     const realmScale = 1.0 + (1.38 - 1.0) * smoothstep01(3.5, 8.0, zoom);
     const microScale = 1.0 + (1.38 - 1.0) * smoothstep01(13.5, 18.0, zoom);
+    const featureScale = settlementScale;
 
     let best: VisibleSymbolHit | null = null;
     let bestPriority = -1;
@@ -807,17 +1084,36 @@ export class MapRenderer {
             kind = 'landmark';
             priority = 5;
             scale = microScale;
+          } else if (cat >= 29.5 && cat < 31.5) {
+            kind = 'volcano';
+            priority = 3;
+            scale = featureScale;
+          } else if (cat >= 31.5 && cat < 39.5) {
+            kind = 'volcano';
+            priority = 3;
+            scale = featureScale;
+            padPx = 3.0; // analytical volcano marker icon has no SDF text pad
           } else if (cat >= 39.5 && cat < 45.5) {
             if (zoom < 6.5 || zoom >= 14.0) continue; // ruralTextShown = step(6.5, u_zoom) * (1 - step(14.0, u_zoom))
             kind = 'rural-site';
             priority = 3;
-            scale = microScale;
+            scale = featureScale;
           } else if (cat >= 49.5 && cat < 55.5) {
             if (zoom >= 14.0) continue; // ruralIconShown = 1 - step(14.0, u_zoom)
             kind = 'rural-site';
             priority = 3;
-            scale = microScale;
+            scale = featureScale;
             padPx = 3.0; // analytical rural/mine marker icon has no SDF text pad
+          } else if (cat >= 59.5 && cat < 63.5) {
+            if (zoom < 4.0) continue; // matches naturalTextShown
+            kind = 'natural-landmark';
+            priority = 2;
+            scale = featureScale;
+          } else if (cat >= 69.5 && cat < 73.5) {
+            kind = 'natural-landmark';
+            priority = 2;
+            scale = featureScale;
+            padPx = 3.0; // analytical natural landmark marker icon has no SDF text pad
           } else {
             continue;
           }
@@ -1111,6 +1407,7 @@ export class MapRenderer {
     const pxPerMeter =
       (512 * 2 ** this.camera.zoom) / (2 * Math.PI * this.planetRadiusMeters * cosLat);
     const scissorCap = gl.SCISSOR_TEST ?? 0x0c11;
+    let highlightDrawn = false;
 
     for (const layer of this.style.layers) {
       if (layer.visible === false) continue;
@@ -1139,6 +1436,10 @@ export class MapRenderer {
           }
         }
         if (!hasAny) continue;
+        if (!highlightDrawn && this.highlightRing) {
+          this.drawHighlightRing(gl);
+          highlightDrawn = true;
+        }
       } else if (layer.primitive === 'terrain-field') {
         if (resolvedSlots.length === 0) continue;
       } else {
@@ -1248,6 +1549,10 @@ export class MapRenderer {
       }
     }
 
+    if (!highlightDrawn && this.highlightRing) {
+      this.drawHighlightRing(gl);
+    }
+
     gl.disable?.(scissorCap);
     gl.disable?.(gl.STENCIL_TEST ?? 0x0b90);
 
@@ -1339,6 +1644,11 @@ export class MapRenderer {
     if (this.glyphAtlasTex) gl.deleteTexture(this.glyphAtlasTex);
     if (this.unitQuadVao) gl.deleteVertexArray(this.unitQuadVao);
     if (this.unitQuadVbo) gl.deleteBuffer(this.unitQuadVbo);
+    if (this.highlightVao) gl.deleteVertexArray(this.highlightVao);
+    if (this.highlightVbo) gl.deleteBuffer(this.highlightVbo);
+    this.highlightProgram = null;
+    this.highlightVao = null;
+    this.highlightVbo = null;
     if (this.mrtFbo) gl.deleteFramebuffer(this.mrtFbo);
     if (this.mrtColorTex) gl.deleteTexture(this.mrtColorTex);
     if (this.mrtAuxTex) gl.deleteTexture(this.mrtAuxTex);

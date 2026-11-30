@@ -480,12 +480,12 @@ describe('inspector-model', () => {
       religions: [
         {
           id: 1,
-          name: 'Green Communion',
+          name: 'Green Way',
           colorHex: '#4f9f63',
-          form: 'communion',
+          form: 'animism',
           centerSettlementId: 1,
           deities: [],
-          tenets: [],
+          tenets: ['Sacred Groves'],
         } as unknown as WorldSummary['religions'][number],
       ],
       settlements: [s1],
@@ -503,6 +503,7 @@ describe('inspector-model', () => {
           plateId: 1,
         },
       ],
+      volcanoSacredReligionIds: { 10: [1] },
       naturalLandmarks: [
         {
           id: 'lake-5',
@@ -564,6 +565,8 @@ describe('inspector-model', () => {
     expect(labels).toContain('Whispering Grove');
     const sacredLake = realm.majorLandmarks.find((l) => l.kind === 'natural' && l.landmarkId === 'lake-5');
     expect(sacredLake).toMatchObject({ kind: 'natural', naturalKind: 'lake', sacred: true });
+    const sacredVolcano = realm.majorLandmarks.find((l) => l.kind === 'volcano' && l.volcanoId === 10);
+    expect(sacredVolcano).toMatchObject({ kind: 'volcano', sacred: true });
   });
 
   it('builds broad-to-narrow breadcrumb hierarchy', () => {

@@ -385,7 +385,6 @@ export class WorldStudioStore {
   private culturesOverlayRequestedWorldSeq = 0;
   private provincesOverlayRequestedWorldSeq = 0;
   private municipalitiesOverlayRequestedWorldSeq = 0;
-  private volcanoesOverlayRequestedWorldSeq = 0;
   private seismicOverlayRequestedWorldSeq = 0;
   private cellsOverlayRequestedWorldSeq = 0;
   private landUseOverlayRequestedWorldSeq = 0;
@@ -1578,18 +1577,6 @@ export class WorldStudioStore {
     }
     if (
       this.summary.hasTectonics &&
-      isOverlayChecked(this.activeStyle, 'volcanoes') &&
-      this.volcanoesOverlayRequestedWorldSeq !== this.worldSeq
-    ) {
-      this.volcanoesOverlayRequestedWorldSeq = this.worldSeq;
-      this.post({
-        type: 'enableVolcanoesOverlay',
-        epoch: this.tileEpoch,
-        coords: this.collectOrderedCachedTileCoords(),
-      });
-    }
-    if (
-      this.summary.hasTectonics &&
       isOverlayChecked(this.activeStyle, 'seismic-zones') &&
       this.seismicOverlayRequestedWorldSeq !== this.worldSeq
     ) {
@@ -1736,7 +1723,6 @@ export class WorldStudioStore {
     if (
       visible &&
       (overlayId === 'religions' ||
-        overlayId === 'volcanoes' ||
         overlayId === 'seismic-zones' ||
         overlayId === 'cells')
     ) {
@@ -1779,7 +1765,6 @@ export class WorldStudioStore {
     if (
       visible &&
       (layerId === 'religions' ||
-        layerId === 'volcanoes' ||
         layerId === 'seismic-zones' ||
         layerId === 'fault-lines' ||
         layerId === 'cells')
@@ -2075,7 +2060,7 @@ export class WorldStudioStore {
     this.renderScheduler = fn;
   }
 
-  private requestRender(): void {
+  requestRender(): void {
     if (this.renderScheduler) {
       this.renderScheduler();
     } else {
@@ -2475,7 +2460,6 @@ export class WorldStudioStore {
     this.culturesOverlayRequestedWorldSeq = 0;
     this.provincesOverlayRequestedWorldSeq = 0;
     this.municipalitiesOverlayRequestedWorldSeq = 0;
-    this.volcanoesOverlayRequestedWorldSeq = 0;
     this.seismicOverlayRequestedWorldSeq = 0;
     this.cellsOverlayRequestedWorldSeq = 0;
     this.landUseOverlayRequestedWorldSeq = 0;

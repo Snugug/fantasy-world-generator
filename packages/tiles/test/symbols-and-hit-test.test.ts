@@ -12,10 +12,13 @@ import { describe, expect, it } from 'vitest';
 import { lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
 import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '@fantasy-maps/generator';
 import {
+  buildNaturalLandmarksGeoJsonSource,
   buildSdfGlyphAtlas,
   buildTerrainFieldTile,
+  createSymbolCollisionTree,
   groupRingsIntoPolygons,
   layoutTileSymbols,
+  NATURAL_MARKER_CHARS,
   RANK_MARKER_CHARS,
   SpatialQueryEngine,
   TilePipeline,
@@ -285,5 +288,120 @@ describe('tile payload sent from the worker', () => {
     const { transferables } = new TilePipeline(world).getTile(lonLatToTileXY(city.lon, city.lat, 6));
     expect(transferables.length).toBeGreaterThan(0);
     expect(new Set(transferables).size).toBe(transferables.length);
+  });
+});
+
+describe('natural landmark markers and layout', () => {
+  it('packs distinct 28x28 analytical SDF marker glyphs for peaks (60), forests (61), and lakes (62)', () => {
+    const atlas = buildSdfGlyphAtlas('Mount Greenwood Loch');
+    const images = ([60, 61, 62] as const).map((cat) => {
+      const g = atlas.glyphs[NATURAL_MARKER_CHARS[cat]]!;
+      expect(g).toBeDefined();
+      expect(g.width).toBe(28);
+      expect(g.height).toBe(28);
+      const x0 = Math.round(g.u0 * atlas.width);
+      const y0 = Math.round(g.v0 * atlas.height);
+      const pixels: number[] = [];
+      for (let row = 0; row < g.height; row++) {
+        const start = (y0 + row) * atlas.width + x0;
+        for (let col = 0; col < g.width; col++) {
+          pixels.push(atlas.alphaTexels[start + col]!);
+        }
+      }
+      expect(Math.max(...pixels)).toBeGreaterThan(200);
+      return pixels.join(',');
+    });
+    expect(new Set(images).size).toBe(3);
+
+    // Forest SDF glyph (61) should maintain a distinct halo gap between center and side pines (not a fused blob)
+    const forestGlyph = atlas.glyphs[NATURAL_MARKER_CHARS[61]]!;
+    const fx0 = Math.round(forestGlyph.u0 * atlas.width);
+    const fy0 = Math.round(forestGlyph.v0 * atlas.height);
+    const midY = Math.floor(forestGlyph.height * 0.5);
+    const midRow: number[] = [];
+    for (let col = 0; col < forestGlyph.width; col++) {
+      midRow.push(atlas.alphaTexels[(fy0 + midY) * atlas.width + fx0 + col]!);
+    }
+    const maxVal = Math.max(...midRow);
+    const centerPeak = midRow[Math.floor(forestGlyph.width / 2)]!;
+    expect(centerPeak).toBeGreaterThanOrEqual(210);
+    // Flanking pines sit outside the gap valley (< 192 / 0.75 SDF fill threshold)
+    expect(midRow.some((v) => v < 192 && v > 100)).toBe(true);
+    expect(maxVal).toBeGreaterThanOrEqual(210);
+  });
+
+  it('builds GeoJSON features and lays out natural icon (70..72) + label (60..62) symbol quads', () => {
+    const source = buildNaturalLandmarksGeoJsonSource([
+      { id: 'peak:1', kind: 'peak', name: 'Mount Valen', lon: 2, lat: 42, elevationM: 3400 },
+      { id: 'forest:2', kind: 'forest', name: 'Eldwood', lon: 5, lat: 44, areaKm2: 6100 },
+      { id: 'lake:3', kind: 'lake', name: 'Meren Loch', lon: -3, lat: 40, areaKm2: 2100, cellCount: 10 },
+    ]);
+    expect(source.features).toHaveLength(3);
+    expect(source.features.map((f) => f.properties?.category)).toEqual([60, 61, 62]);
+    expect(source.features.map((f) => f.properties?.minZoom)).toEqual([3, 3, 3]);
+
+    const atlas = buildSdfGlyphAtlas('Mount Valen Eldwood Meren Loch');
+    const symbols = layoutTileSymbols(
+      [
+        { id: 1, type: 1, tags: { name: 'Mount Valen', category: 60, priority: 78, minZoom: 3 }, geometry: [[1000, 1200]] },
+        { id: 2, type: 1, tags: { name: 'Eldwood', category: 61, priority: 72, minZoom: 3 }, geometry: [[2400, 2200]] },
+        { id: 3, type: 1, tags: { name: 'Meren Loch', category: 62, priority: 74, minZoom: 3 }, geometry: [[3200, 3200]] },
+      ],
+      atlas,
+      6,
+    );
+    const cats = new Set(column(symbols, 9));
+    expect(cats.has(70)).toBe(true);
+    expect(cats.has(60)).toBe(true);
+    expect(cats.has(71)).toBe(true);
+    expect(cats.has(61)).toBe(true);
+    expect(cats.has(72)).toBe(true);
+    expect(cats.has(62)).toBe(true);
+
+    const sizes = column(symbols, 6);
+    const categories = column(symbols, 9);
+    const forestIconIdx = categories.indexOf(71);
+    const forestTextIdx = categories.indexOf(61);
+    expect(sizes[forestIconIdx]).toBeGreaterThanOrEqual(12);
+    expect(sizes[forestIconIdx]).toBeLessThanOrEqual(14.5);
+    expect(sizes[forestTextIdx]).toBeGreaterThanOrEqual(12.2);
+  });
+
+  it('culls overlapping lower-priority rural or natural icons when sharing a cross-layer collision tree', () => {
+    const atlas = buildSdfGlyphAtlas('Pukhorsk Pereborod Farmstead Brewery Eldwood');
+
+    // Case 1: City dot + label beats a co-located rural site
+    const tree1 = createSymbolCollisionTree();
+    const cityBuf = layoutTileSymbols(
+      [{ id: 1, type: 1, tags: { name: 'Pukhorsk', category: 1, priority: 20 }, geometry: [[2000, 2000]] }],
+      atlas,
+      8,
+      tree1,
+    );
+    const ruralBuf = layoutTileSymbols(
+      [{ id: 2, type: 1, tags: { name: 'Pereborod Farmstead', category: 40, priority: 45 }, geometry: [[2000, 2000]] }],
+      atlas,
+      8,
+      tree1,
+    );
+    expect(cityBuf.indices.length).toBeGreaterThan(0);
+    expect(ruralBuf.indices.length).toBe(0);
+
+    // Case 2: Natural landmark beats a co-located lower-priority rural site when sharing the same tree
+    const tree2 = createSymbolCollisionTree();
+    const naturalBuf = layoutTileSymbols(
+      [{ id: 3, type: 1, tags: { name: 'Eldwood', category: 61, priority: 70 }, geometry: [[1800, 1800]] }],
+      atlas,
+      8,
+      tree2,
+    );
+    const hiddenRuralBuf = layoutTileSymbols(
+      [{ id: 4, type: 1, tags: { name: 'Brewery', category: 44, priority: 65 }, geometry: [[1800, 1800]] }],
+      atlas,
+      8,
+      tree2,
+    );
+    expect(naturalBuf.indices.length).toBeGreaterThan(0);
+    expect(hiddenRuralBuf.indices.length).toBe(0);
   });
 });

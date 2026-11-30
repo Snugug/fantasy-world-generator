@@ -216,7 +216,6 @@ function normalizeIdShares(counts: Map<number, number>, total: number): Array<{ 
   return out;
 }
 
-const NATURE_RELIGION_FORMS = new Set<Religion['form']>(['animism', 'communion', 'veneration']);
 const FOREST_BIOMES = new Set<Biome>([
   'boreal-forest',
   'temperate-rainforest',
@@ -224,6 +223,39 @@ const FOREST_BIOMES = new Set<Biome>([
   'tropical-seasonal-forest',
   'tropical-rainforest',
 ]);
+
+interface SacredCandidate {
+  id: string;
+  kind: 'lake' | 'peak' | 'forest' | 'volcano';
+  lon: number;
+  lat: number;
+  primaryCellId: number;
+  cellIds: readonly number[];
+  elevationMeters: number;
+  areaKm2: number;
+  isActiveVolcano?: boolean;
+  ref: { sacredReligionId?: number; sacredReligionIds?: number[]; prominence: number } | null;
+  volcanoId?: number;
+}
+
+interface DeferredForest {
+  id: string;
+  centerCell: number;
+  tract: number[];
+  word: string;
+  biome: Biome;
+  meanElev: number;
+  pid: number;
+  polityIds?: number[];
+  provId: number;
+  muniId: number;
+  outlines: number[][];
+  bounds: GeoBounds | undefined;
+  areaKm2: number;
+  prominence: number;
+  sacredReligionId?: number;
+  sacredReligionIds?: number[];
+}
 
 /**
  * Extracts closed, 1-pass Chaikin-smoothed geographic boundary rings (`[lon0, lat0, ...]`) for
@@ -373,27 +405,162 @@ export function computeRingsBounds(outlines: readonly number[][]): GeoBounds | u
 }
 
 /**
- * Extracts deterministic named natural landmarks (Lakes, Mountain Peaks, and Great Forests /
- * Sacred Groves) from the finished world state without touching any generator RNG stream.
+ * Computes the spherical surface area (km²) enclosed by one or more flattened `[lon0, lat0, ...]` rings
+ * (CCW outer rings contribute positive area and CW interior holes subtract automatically).
+ */
+export function computeRingsAreaKm2(
+  outlines: readonly number[][],
+  planetRadiusMeters: number,
+): number {
+  if (outlines.length === 0 || planetRadiusMeters <= 0) return 0;
+  const rKm = planetRadiusMeters / 1000;
+  const deg2Rad = Math.PI / 180;
+  let signedTotal = 0;
+  for (const ring of outlines) {
+    const n = ring.length >> 1;
+    if (n < 3) continue;
+    let ringSum = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const lon1 = ring[i * 2]! * deg2Rad;
+      const lat1 = ring[i * 2 + 1]! * deg2Rad;
+      const lon2 = ring[j * 2]! * deg2Rad;
+      const lat2 = ring[j * 2 + 1]! * deg2Rad;
+      ringSum += (lon2 - lon1) * (Math.sin(lat1) + Math.sin(lat2));
+    }
+    signedTotal += -0.5 * rKm * rKm * ringSum;
+  }
+  return Math.abs(signedTotal);
+}
+
+/** Min-heap helper for fast multi-source geodesic/topographic Voronoi subdivision inside large forests. */
+function pushHeap(
+  heap: Array<{ cell: number; seedIdx: number; cost: number }>,
+  item: { cell: number; seedIdx: number; cost: number },
+): void {
+  heap.push(item);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (heap[p]!.cost <= heap[i]!.cost) break;
+    const tmp = heap[p]!;
+    heap[p] = heap[i]!;
+    heap[i] = tmp;
+    i = p;
+  }
+}
+
+function popHeap(
+  heap: Array<{ cell: number; seedIdx: number; cost: number }>,
+): { cell: number; seedIdx: number; cost: number } | undefined {
+  const top = heap[0];
+  const last = heap.pop();
+  if (heap.length > 0 && last) {
+    heap[0] = last;
+    let i = 0;
+    const n = heap.length;
+    while (true) {
+      let best = i;
+      const l = i * 2 + 1;
+      const r = l + 1;
+      if (l < n && heap[l]!.cost < heap[best]!.cost) best = l;
+      if (r < n && heap[r]!.cost < heap[best]!.cost) best = r;
+      if (best === i) break;
+      const tmp = heap[i]!;
+      heap[i] = heap[best]!;
+      heap[best] = tmp;
+      i = best;
+    }
+  }
+  return top;
+}
+
+/**
+ * Extracts deterministic named natural landmarks (Lakes, Mountain Peaks, and realistically
+ * subdivided Forests) across both realms and unclaimed wilderness, with smoothed boundary rings
+ * and area bounds for Lakes and Forests.
  */
 export function extractNaturalLandmarks(state: WorldState): {
   naturalLandmarks: NaturalLandmarkSummary[];
   lakeNames: Record<number, string>;
   lakeOutlines: Record<number, number[][]>;
+  volcanoSacredReligionIds: Record<number, number[]>;
 } {
   const { mesh, cells, meta } = state;
   const rng = createPrng(deriveSeed(meta.worldSeed, 'natural-landmarks'));
-  const cultureById = new Map(state.cultures.map((c) => [c.id, c]));
-  const namebaseById = new Map(state.namebases.map((nb) => [nb.id, nb]));
-  const defaultNamebase = state.namebases[0];
-  const natureReligions = new Map(
-    state.religions.filter((r) => NATURE_RELIGION_FORMS.has(r.form)).map((r) => [r.id, r]),
-  );
+  const cultureById = new Map((state.cultures ?? []).map((c) => [c.id, c]));
+  const namebaseById = new Map((state.namebases ?? []).map((nb) => [nb.id, nb]));
+  const defaultNamebase = (state.namebases ?? [])[0];
+  const livingSettlements = (state.settlements ?? []).filter((s) => s.cultureId > 0);
+  const settlementById = new Map((state.settlements ?? []).map((s) => [s.id, s]));
+  const hasNeighbors = Boolean(mesh.cellNeighborOffsets && mesh.cellNeighborIds);
+  const occupiedPointCells = new Set<number>();
+  for (const s of state.settlements ?? []) occupiedPointCells.add(s.cellId);
+  for (const rs of state.ruralSites ?? []) occupiedPointCells.add(rs.cellId);
+  for (const v of state.volcanoes ?? []) occupiedPointCells.add(v.cellId);
+  const nearOccupiedCells = new Set<number>();
+  if (hasNeighbors) {
+    for (const oc of occupiedPointCells) {
+      if (oc < 0 || oc >= mesh.cellCount) continue;
+      const s = mesh.cellNeighborOffsets[oc]!;
+      const e = mesh.cellNeighborOffsets[oc + 1]!;
+      for (let i = s; i < e; i++) nearOccupiedCells.add(mesh.cellNeighborIds[i]!);
+    }
+  }
+
+  const minLon = meta.bounds?.minLon ?? -180;
+  const maxLon = meta.bounds?.maxLon ?? 180;
+  const minLat = meta.bounds?.minLat ?? -90;
+  const maxLat = meta.bounds?.maxLat ?? 90;
+  const midLon = (minLon + maxLon) * 0.5;
+  const midLat = (minLat + maxLat) * 0.5;
+  const planetR = meta.planetRadiusMeters ?? 6_371_000;
+  const widthKm = Math.max(10, haversineMeters(minLon, midLat, maxLon, midLat, planetR) / 1000);
+  const heightKm = Math.max(10, haversineMeters(midLon, minLat, midLon, maxLat, planetR) / 1000);
+  const avgCellAreaKm2 = Math.max(10, (widthKm * heightKm) / Math.max(1, mesh.cellCount));
+  const approxCellSpacingKm = Math.sqrt(avgCellAreaKm2);
+  const minForestCells = Math.max(2, Math.round(450 / avgCellAreaKm2));
+  const targetForestCells = Math.max(3, Math.round(5_500 / avgCellAreaKm2));
+  const maxForestCells = Math.max(6, Math.round(9_500 / avgCellAreaKm2));
 
   const usedWords = new Set<string>();
-  const usedNames = new Set<string>();
-  const pickWord = (cellId: number): string => {
-    const cid = cellId >= 0 && cellId < mesh.cellCount ? (cells.cultureId[cellId] ?? 0) : 0;
+  const usedNames = new Set<string>((state.volcanoes ?? []).map((v) => v.name));
+  const prioritizeCandidate = (
+    candidates: readonly string[],
+    weights?: readonly number[],
+  ): string[] => {
+    if (candidates.length <= 1) return [...candidates];
+    let idx = 0;
+    if (weights && weights.length === candidates.length) {
+      let total = 0;
+      for (const w of weights) total += w;
+      let r = rng.next() * total;
+      for (let i = 0; i < weights.length; i++) {
+        r -= weights[i]!;
+        if (r <= 0) {
+          idx = i;
+          break;
+        }
+      }
+    } else {
+      idx = Math.floor(rng.next() * candidates.length);
+    }
+    return [candidates[idx]!, ...candidates.filter((_, i) => i !== idx)];
+  };
+  const pickWord = (cellId: number, fallbackLon?: number, fallbackLat?: number): string => {
+    let cid = cellId >= 0 && cellId < mesh.cellCount ? (cells.cultureId[cellId] ?? 0) : 0;
+    if (cid <= 0 && livingSettlements.length > 0) {
+      const qLon = fallbackLon ?? (cellId >= 0 && cellId < mesh.cellCount ? mesh.cellLon[cellId]! : midLon);
+      const qLat = fallbackLat ?? (cellId >= 0 && cellId < mesh.cellCount ? mesh.cellLat[cellId]! : midLat);
+      let bestD = Infinity;
+      for (const s of livingSettlements) {
+        const d = (s.lon - qLon) ** 2 + (s.lat - qLat) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          cid = s.cultureId;
+        }
+      }
+    }
     const nbId = cultureById.get(cid)?.namebaseId;
     const nb = (nbId ? namebaseById.get(nbId) : undefined) ?? defaultNamebase;
     if (!nb) return `Land${usedWords.size + 1}`;
@@ -430,30 +597,44 @@ export function extractNaturalLandmarks(state: WorldState): {
     return best;
   };
 
-  const findNatureReligionId = (cellIds: readonly number[]): number | undefined => {
-    if (cellIds.length === 0 || natureReligions.size === 0) return undefined;
+  /**
+   * Resolves primary ownership across all sampled cells including unclaimed (`0`).
+   * On an exact tie between unclaimed wilderness and a polity, prefers the polity.
+   */
+  const majorityOwner = (vals: number[]): number => {
     const counts = new Map<number, number>();
-    for (const cid of cellIds) {
-      const rid = cells.religionId[cid] ?? 0;
-      if (natureReligions.has(rid)) counts.set(rid, (counts.get(rid) ?? 0) + 1);
-    }
-    let bestId: number | undefined;
-    let bestShare = 0;
-    for (const [rid, count] of counts) {
-      const share = count / cellIds.length;
-      if (share >= 0.3 && share > bestShare) {
-        bestShare = share;
-        bestId = rid;
+    for (const v of vals) counts.set(v, (counts.get(v) ?? 0) + 1);
+    let best = 0;
+    let bestCount = -1;
+    for (const [id, cnt] of counts) {
+      if (cnt > bestCount || (cnt === bestCount && id > 0 && (best === 0 || id < best))) {
+        best = id;
+        bestCount = cnt;
       }
     }
-    return bestId;
+    return best;
+  };
+
+  /** Returns distinct positive polity IDs covering >= 15% of sampled cells, sorted by cell count desc. */
+  const overlappingPolities = (vals: number[]): number[] => {
+    const counts = new Map<number, number>();
+    for (const v of vals) {
+      if (v > 0) counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    const minCells = Math.max(1, Math.ceil(vals.length * 0.15));
+    return Array.from(counts.entries())
+      .filter(([, cnt]) => cnt >= minCells)
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+      .map(([id]) => id);
   };
 
   const naturalLandmarks: NaturalLandmarkSummary[] = [];
   const lakeNames: Record<number, string> = {};
   const lakeOutlines: Record<number, number[][]> = {};
+  const volcanoSacredReligionIds: Record<number, number[]> = {};
+  const sacredCandidates: SacredCandidate[] = [];
 
-  // 1. Lakes (index cells once by waterbodyId)
+  // 1. ALL Lakes (claimed & unclaimed)
   const lakeCellsByWid = new Map<number, number[]>();
   for (let c = 0; c < mesh.cellCount; c++) {
     const wid = cells.waterbodyId[c] ?? -1;
@@ -464,30 +645,11 @@ export function extractNaturalLandmarks(state: WorldState): {
     }
   }
 
-  const landCellsPerPolity = new Map<number, number>();
-  for (let c = 0; c < mesh.cellCount; c++) {
-    if ((cells.elevationMeters[c] ?? -1) < 0 || (cells.waterbodyId[c] ?? -1) !== -1) continue;
-    const pid = cells.polityId[c] ?? 0;
-    if (pid > 0) landCellsPerPolity.set(pid, (landCellsPerPolity.get(pid) ?? 0) + 1);
-  }
-
-  const hasNeighbors = Boolean(mesh.cellNeighborOffsets && mesh.cellNeighborIds);
-  const largestLakeIdPerPolity = new Map<number, { wid: number; count: number }>();
-  const lakeRecords: Array<{
-    w: (typeof state.waterbodies)[number];
-    cids: number[];
-    lon: number;
-    lat: number;
-    refCell: number;
-    polityId: number;
-    provinceId: number;
-    municipalityId: number;
-    sacredReligionId?: number;
-  }> = [];
-
   for (const w of state.waterbodies) {
     if (w.kind === 'ocean') continue;
     const cids = lakeCellsByWid.get(w.id) ?? [];
+    if (cids.length === 0 && (!w.polygonRings?.[0] || w.polygonRings[0].length < 3)) continue;
+
     let lon = 0;
     let lat = 0;
     let refCell = cids[0] ?? 0;
@@ -533,19 +695,25 @@ export function extractNaturalLandmarks(state: WorldState): {
       }
     }
     const sampleCells = shoreCells.length > 0 ? shoreCells : cids;
-    const pid = majorityPositive(sampleCells.map((c) => cells.polityId[c] ?? 0));
-    const provId = majorityPositive(sampleCells.map((c) => cells.provinceId[c] ?? 0));
-    const muniId = majorityPositive(sampleCells.map((c) => cells.municipalityId?.[c] ?? 0));
-    const cultureCell = shoreCells[0] ?? refCell;
-    const sacredReligionId = findNatureReligionId(shoreCells);
+    const lakePolityVals = sampleCells.map((c) => cells.polityId[c] ?? 0);
+    const pid = majorityOwner(lakePolityVals);
+    const polityIds = overlappingPolities(lakePolityVals);
+    const ownerCells = pid > 0 ? sampleCells.filter((c) => (cells.polityId[c] ?? 0) === pid) : [];
+    const provId = pid > 0 ? majorityPositive(ownerCells.map((c) => cells.provinceId[c] ?? 0)) : 0;
+    const muniId = pid > 0 ? majorityPositive(ownerCells.map((c) => cells.municipalityId?.[c] ?? 0)) : 0;
+    const cultureCell = shoreCells.find((c) => (cells.cultureId[c] ?? 0) > 0) ?? shoreCells[0] ?? refCell;
 
-    const word = pickWord(cultureCell);
+    const word = pickWord(cultureCell, lon, lat);
     const candidates =
       w.kind === 'saltwater-lake'
-        ? [`${word} Salt Sea`, `${word} Basin`, `Lake ${word}`]
-        : sacredReligionId !== undefined
-          ? [`Sacred Lake ${word}`, `Lake ${word}`, `${word} Mere`]
-          : [`Lake ${word}`, `${word} Mere`, `${word} Tarn`];
+        ? prioritizeCandidate(
+            [`${word} Salt Lake`, `${word} Salt Sea`, `${word} Basin`],
+            [0.45, 0.35, 0.2],
+          )
+        : prioritizeCandidate(
+            [`Lake ${word}`, `${word} Mere`, `${word} Tarn`, `${word} Loch`],
+            [0.58, 0.18, 0.14, 0.1],
+          );
     const name = makeUniqueName(candidates);
     lakeNames[w.id] = name;
 
@@ -559,58 +727,52 @@ export function extractNaturalLandmarks(state: WorldState): {
       lakeOutlines[w.id] = outlines;
     }
 
-    if (pid > 0) {
-      const prev = largestLakeIdPerPolity.get(pid);
-      if (!prev || cids.length > prev.count) {
-        largestLakeIdPerPolity.set(pid, { wid: w.id, count: cids.length });
-      }
-    }
-    lakeRecords.push({
-      w,
-      cids,
+    const bounds = outlines.length > 0 ? computeRingsBounds(outlines) : undefined;
+    const measuredArea = outlines.length > 0 ? computeRingsAreaKm2(outlines, planetR) : 0;
+    const areaKm2 =
+      measuredArea > 0
+        ? Math.max(1, Math.round(measuredArea))
+        : Math.round(Math.max(1, cids.length) * avgCellAreaKm2);
+    const lakeSummary: NaturalLandmarkSummary = {
+      id: `lake:${w.id}`,
+      kind: 'lake',
+      name,
       lon,
       lat,
-      refCell: cultureCell,
+      cellId: cultureCell,
+      waterbodyId: w.id,
+      waterbodyKind: w.kind === 'saltwater-lake' ? 'saltwater-lake' : 'freshwater-lake',
       polityId: pid,
+      ...(polityIds.length > 0 ? { polityIds } : {}),
       provinceId: provId,
       municipalityId: muniId,
-      ...(sacredReligionId !== undefined ? { sacredReligionId } : {}),
-    });
-  }
-
-  for (const lr of lakeRecords) {
-    const isBiggestInPolity =
-      lr.polityId > 0 && largestLakeIdPerPolity.get(lr.polityId)?.wid === lr.w.id;
-    if (lr.cids.length >= 2 || isBiggestInPolity) {
-      const outlines = lakeOutlines[lr.w.id];
-      const bounds = outlines ? computeRingsBounds(outlines) : undefined;
-      naturalLandmarks.push({
-        id: `lake:${lr.w.id}`,
+      prominence: Math.max(1, cids.length) * 100,
+      areaKm2,
+      ...(outlines.length > 0 ? { outlines, ...(bounds ? { bounds } : {}) } : {}),
+    };
+    naturalLandmarks.push(lakeSummary);
+    if (sampleCells.length > 0) {
+      sacredCandidates.push({
+        id: lakeSummary.id,
         kind: 'lake',
-        name: lakeNames[lr.w.id]!,
-        lon: lr.lon,
-        lat: lr.lat,
-        cellId: lr.refCell,
-        waterbodyId: lr.w.id,
-        waterbodyKind: lr.w.kind === 'saltwater-lake' ? 'saltwater-lake' : 'freshwater-lake',
-        ...(lr.sacredReligionId !== undefined ? { sacredReligionId: lr.sacredReligionId } : {}),
-        polityId: lr.polityId,
-        provinceId: lr.provinceId,
-        municipalityId: lr.municipalityId,
-        prominence: lr.cids.length * 100 + (lr.sacredReligionId !== undefined ? 500 : 0),
-        ...(outlines && outlines.length > 0 ? { outlines, ...(bounds ? { bounds } : {}) } : {}),
+        lon,
+        lat,
+        primaryCellId: cultureCell,
+        cellIds: sampleCells,
+        elevationMeters: 0,
+        areaKm2,
+        ref: lakeSummary,
       });
     }
   }
 
-  // 2. Mountain Peaks (local elevation maxima >= 1500m, away from volcanoes)
+  // 2. ALL Prominent Mountain Peaks (>= 1200m, away from volcanoes, global minimum spacing 45 km)
   if (hasNeighbors) {
-    const peaksByPolity = new Map<number, number[]>();
+    const peakCandidates: number[] = [];
     for (let c = 0; c < mesh.cellCount; c++) {
+      if (occupiedPointCells.has(c)) continue;
       const elev = cells.elevationMeters[c] ?? 0;
-      if (elev < 1500 || (cells.waterbodyId[c] ?? -1) !== -1) continue;
-      const pid = cells.polityId[c] ?? 0;
-      if (pid <= 0) continue;
+      if (elev < 1_200 || (cells.waterbodyId[c] ?? -1) !== -1) continue;
 
       const s = mesh.cellNeighborOffsets[c]!;
       const e = mesh.cellNeighborOffsets[c + 1]!;
@@ -628,78 +790,192 @@ export function extractNaturalLandmarks(state: WorldState): {
       const lat = mesh.cellLat[c]!;
       let nearVolcano = false;
       for (const v of state.volcanoes ?? []) {
-        if (haversineMeters(lon, lat, v.lon, v.lat, meta.planetRadiusMeters) < 40_000) {
+        if (haversineMeters(lon, lat, v.lon, v.lat, planetR) < 35_000) {
           nearVolcano = true;
           break;
         }
       }
-      if (nearVolcano) continue;
-
-      const arr = peaksByPolity.get(pid);
-      if (arr) arr.push(c);
-      else peaksByPolity.set(pid, [c]);
+      if (!nearVolcano) peakCandidates.push(c);
     }
 
-    const suffixes = ['Peak', 'Crag', 'Spire'] as const;
-    for (const [pid, candCells] of peaksByPolity) {
-      candCells.sort((a, b) => (cells.elevationMeters[b] ?? 0) - (cells.elevationMeters[a] ?? 0));
-      const picked: number[] = [];
-      for (const c of candCells) {
-        if (picked.length >= 2) break;
-        const cLon = mesh.cellLon[c]!;
-        const cLat = mesh.cellLat[c]!;
-        const tooClose = picked.some(
-          (p) =>
-            haversineMeters(cLon, cLat, mesh.cellLon[p]!, mesh.cellLat[p]!, meta.planetRadiusMeters) <
-            60_000,
-        );
-        if (tooClose) continue;
-        picked.push(c);
+    peakCandidates.sort(
+      (a, b) => (cells.elevationMeters[b] ?? 0) - (cells.elevationMeters[a] ?? 0) || a - b,
+    );
+    const pickedPeaks: number[] = [];
+    for (const c of peakCandidates) {
+      const cLon = mesh.cellLon[c]!;
+      const cLat = mesh.cellLat[c]!;
+      let tooClose = false;
+      for (const p of pickedPeaks) {
+        if (haversineMeters(cLon, cLat, mesh.cellLon[p]!, mesh.cellLat[p]!, planetR) < 45_000) {
+          tooClose = true;
+          break;
+        }
       }
+      if (!tooClose) pickedPeaks.push(c);
+    }
 
-      for (const c of picked) {
-        const sacredReligionId = findNatureReligionId([c]);
-        const word = pickWord(c);
-        const altSuffix = suffixes[c % suffixes.length]!;
-        const name = makeUniqueName(
-          sacredReligionId !== undefined
-            ? [`Sacred Mount ${word}`, `Mount ${word}`, `${word} ${altSuffix}`]
-            : [`Mount ${word}`, `${word} ${altSuffix}`, `${word} Horn`],
-        );
-        const elev = Math.round(cells.elevationMeters[c] ?? 0);
-        naturalLandmarks.push({
-          id: `peak:${c}`,
-          kind: 'peak',
-          name,
-          lon: mesh.cellLon[c]!,
-          lat: mesh.cellLat[c]!,
-          cellId: c,
-          elevationMeters: elev,
-          ...(sacredReligionId !== undefined ? { sacredReligionId } : {}),
-          polityId: pid,
-          provinceId: cells.provinceId[c] ?? 0,
-          municipalityId: cells.municipalityId?.[c] ?? 0,
-          prominence: elev + (sacredReligionId !== undefined ? 2000 : 0),
-        });
-      }
+    for (const c of pickedPeaks) {
+      const pLon = mesh.cellLon[c]!;
+      const pLat = mesh.cellLat[c]!;
+      const word = pickWord(c, pLon, pLat);
+      const name = makeUniqueName(
+        prioritizeCandidate(
+          [
+            `Mount ${word}`,
+            `${word} Peak`,
+            `${word} Crag`,
+            `${word} Spire`,
+            `${word} Horn`,
+            `${word} Tor`,
+          ],
+          [0.52, 0.2, 0.1, 0.08, 0.05, 0.05],
+        ),
+      );
+      const elev = Math.round(cells.elevationMeters[c] ?? 0);
+      const ringCells: number[] = [c];
+      const s = mesh.cellNeighborOffsets[c]!;
+      const e = mesh.cellNeighborOffsets[c + 1]!;
+      for (let i = s; i < e; i++) ringCells.push(mesh.cellNeighborIds[i]!);
+      const peakSummary: NaturalLandmarkSummary = {
+        id: `peak:${c}`,
+        kind: 'peak',
+        name,
+        lon: pLon,
+        lat: pLat,
+        cellId: c,
+        elevationMeters: elev,
+        polityId: cells.polityId[c] ?? 0,
+        provinceId: cells.provinceId[c] ?? 0,
+        municipalityId: cells.municipalityId?.[c] ?? 0,
+        prominence: elev,
+      };
+      naturalLandmarks.push(peakSummary);
+      sacredCandidates.push({
+        id: peakSummary.id,
+        kind: 'peak',
+        lon: pLon,
+        lat: pLat,
+        primaryCellId: c,
+        cellIds: ringCells,
+        elevationMeters: elev,
+        areaKm2: Math.round(avgCellAreaKm2),
+        ref: peakSummary,
+      });
     }
   }
 
-  // 3. Great Forests & Sacred Groves (connected components of forest biomes per polity)
-  if (hasNeighbors) {
+  // Register volcanoes as sacred landform candidates alongside natural peaks
+  for (const v of state.volcanoes ?? []) {
+    const vCells: number[] = [v.cellId];
+    if (hasNeighbors && v.cellId >= 0 && v.cellId < mesh.cellCount) {
+      const s = mesh.cellNeighborOffsets[v.cellId]!;
+      const e = mesh.cellNeighborOffsets[v.cellId + 1]!;
+      for (let i = s; i < e; i++) vCells.push(mesh.cellNeighborIds[i]!);
+    }
+    sacredCandidates.push({
+      id: `volcano:${v.id}`,
+      kind: 'volcano',
+      lon: v.lon,
+      lat: v.lat,
+      primaryCellId: v.cellId,
+      cellIds: vCells,
+      elevationMeters: v.elevationMeters,
+      areaKm2: Math.round(avgCellAreaKm2),
+      isActiveVolcano: v.activity === 'active',
+      ref: null,
+      volcanoId: v.id,
+    });
+  }
+
+  // 3. ALL Forests (divided strictly by physical geography: biome, relief regime, major river barriers & sub-watersheds)
+  const pendingForests: DeferredForest[] = [];
+  if (hasNeighbors && mesh.cellCount > 0) {
+    // Index all cells in a 64x36 spatial grid to detect major river bank barriers & river toponyms quickly
+    const GW = 64;
+    const GH = 36;
+    const lonSpan = Math.max(1e-4, maxLon - minLon);
+    const latSpan = Math.max(1e-4, maxLat - minLat);
+    const gridBuckets: number[][] = Array.from({ length: GW * GH }, () => []);
+    for (let c = 0; c < mesh.cellCount; c++) {
+      const gx = Math.max(0, Math.min(GW - 1, Math.floor(((mesh.cellLon[c]! - minLon) / lonSpan) * GW)));
+      const gy = Math.max(0, Math.min(GH - 1, Math.floor(((mesh.cellLat[c]! - minLat) / latSpan) * GH)));
+      gridBuckets[gy * GW + gx]!.push(c);
+    }
+
+    // Major rivers (top 45% by discharge / vertex count) split floodplains/basins cleanly
+    const rankedRivers = (state.rivers ?? [])
+      .filter((rv) => rv.coordinates.length >= 4)
+      .map((rv) => {
+        let maxQ = 0;
+        for (let i = 0; i < rv.dischargeAtVertex.length; i++) {
+          if (rv.dischargeAtVertex[i]! > maxQ) maxQ = rv.dischargeAtVertex[i]!;
+        }
+        return { rv, score: maxQ > 0 ? maxQ : rv.coordinates.length };
+      })
+      .sort((a, b) => b.score - a.score);
+    const majorRiverCutoff = Math.max(1, Math.ceil(rankedRivers.length * 0.45));
+    const majorRivers = rankedRivers.slice(0, majorRiverCutoff).map((x) => x.rv);
+
+    // Map cells near a major river segment -> { riverId, side (-1 or +1), name }
+    const cellRiverBank = new Map<number, { riverId: number; side: number; dist2: number }>();
+    const cellNamedRiver = new Map<number, string>();
+    const searchDeg = Math.max(lonSpan / GW, latSpan / GH) * 0.9;
+    const searchD2 = searchDeg * searchDeg;
+
+    for (const rv of majorRivers) {
+      const coords = rv.coordinates;
+      for (let i = 0; i + 3 < coords.length; i += 2) {
+        const ax = coords[i]!;
+        const ay = coords[i + 1]!;
+        const bx = coords[i + 2]!;
+        const by = coords[i + 3]!;
+        const mx = (ax + bx) * 0.5;
+        const my = (ay + by) * 0.5;
+        const gx0 = Math.max(0, Math.min(GW - 1, Math.floor(((mx - minLon) / lonSpan) * GW)));
+        const gy0 = Math.max(0, Math.min(GH - 1, Math.floor(((my - minLat) / latSpan) * GH)));
+        const dx = bx - ax;
+        const dy = by - ay;
+        if (dx === 0 && dy === 0) continue;
+
+        for (let gy = Math.max(0, gy0 - 1); gy <= Math.min(GH - 1, gy0 + 1); gy++) {
+          for (let gx = Math.max(0, gx0 - 1); gx <= Math.min(GW - 1, gx0 + 1); gx++) {
+            for (const c of gridBuckets[gy * GW + gx]!) {
+              const cx = mesh.cellLon[c]!;
+              const cy = mesh.cellLat[c]!;
+              const d2 = (cx - mx) ** 2 + (cy - my) ** 2;
+              if (d2 > searchD2) continue;
+              if (!cellNamedRiver.has(c) && rv.name) cellNamedRiver.set(c, rv.name);
+              const cross = dx * (cy - ay) - dy * (cx - ax);
+              const side = cross >= 0 ? 1 : -1;
+              const prev = cellRiverBank.get(c);
+              if (!prev || d2 < prev.dist2) {
+                cellRiverBank.set(c, { riverId: rv.id, side, dist2: d2 });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const crossesMajorRiver = (u: number, v: number): boolean => {
+      const bu = cellRiverBank.get(u);
+      const bv = cellRiverBank.get(v);
+      return Boolean(bu && bv && bu.riverId === bv.riverId && bu.side !== bv.side);
+    };
+
+    const reliefTier = (c: number): number => ((cells.elevationMeters[c] ?? 0) >= 550 ? 1 : 0);
     const visited = new Uint8Array(mesh.cellCount);
-    const forestsByPolity = new Map<
-      number,
-      Array<{ seedCell: number; cells: number[] }>
-    >();
+    const rawComponents: number[][] = [];
 
     for (let c = 0; c < mesh.cellCount; c++) {
       if (visited[c]) continue;
       if ((cells.elevationMeters[c] ?? -1) < 0 || (cells.waterbodyId[c] ?? -1) !== -1) continue;
       const biome = BIOMES[cells.biomeId[c]!];
       if (!biome || !FOREST_BIOMES.has(biome)) continue;
-      const pid = cells.polityId[c] ?? 0;
-      if (pid <= 0) continue;
+
+      const bId = cells.biomeId[c]!;
+      const rTier = reliefTier(c);
 
       const comp: number[] = [c];
       visited[c] = 1;
@@ -711,75 +987,513 @@ export function extractNaturalLandmarks(state: WorldState): {
           const nb = mesh.cellNeighborIds[i]!;
           if (visited[nb]) continue;
           if ((cells.elevationMeters[nb] ?? -1) < 0 || (cells.waterbodyId[nb] ?? -1) !== -1) continue;
-          if ((cells.polityId[nb] ?? 0) !== pid) continue;
-          const nbBiome = BIOMES[cells.biomeId[nb]!];
-          if (!nbBiome || !FOREST_BIOMES.has(nbBiome)) continue;
+          if (cells.biomeId[nb] !== bId) continue;
+          if (reliefTier(nb) !== rTier) continue;
+          if (crossesMajorRiver(cur, nb)) continue;
           visited[nb] = 1;
           comp.push(nb);
         }
       }
-
-      const arr = forestsByPolity.get(pid);
-      if (arr) arr.push({ seedCell: c, cells: comp });
-      else forestsByPolity.set(pid, [{ seedCell: c, cells: comp }]);
+      if (comp.length >= minForestCells) {
+        rawComponents.push(comp);
+      }
     }
 
-    for (const [pid, comps] of forestsByPolity) {
-      const polityLand = Math.max(1, landCellsPerPolity.get(pid) ?? 1);
-      comps.sort((a, b) => b.cells.length - a.cells.length || a.seedCell - b.seedCell);
-      const significant = comps.filter(
-        (comp, idx) =>
-          comp.cells.length >= 10 ||
-          (idx === 0 && comp.cells.length >= 5 && comp.cells.length / polityLand >= 0.12),
-      );
+    // Subdivide any oversized forest tract > maxForestCells into k topographic/administrative sub-tracts
+    const finalTracts: number[][] = [];
+    for (const comp of rawComponents) {
+      if (comp.length <= maxForestCells) {
+        finalTracts.push(comp);
+        continue;
+      }
 
-      for (const comp of significant.slice(0, 2)) {
-        let sumLon = 0;
-        let sumLat = 0;
-        for (const c of comp.cells) {
-          sumLon += mesh.cellLon[c]!;
-          sumLat += mesh.cellLat[c]!;
-        }
-        const meanLon = sumLon / comp.cells.length;
-        const meanLat = sumLat / comp.cells.length;
-        let centerCell = comp.cells[0]!;
-        let bestD = Infinity;
-        for (const c of comp.cells) {
-          const d = (mesh.cellLon[c]! - meanLon) ** 2 + (mesh.cellLat[c]! - meanLat) ** 2;
-          if (d < bestD) {
-            bestD = d;
-            centerCell = c;
+      const compSet = new Set(comp);
+      const k = Math.max(2, Math.round(comp.length / targetForestCells));
+      const seeds: number[] = [comp[Math.floor(rng.next() * comp.length)]!];
+      while (seeds.length < k) {
+        let bestCell = -1;
+        let bestMinD2 = -1;
+        for (const c of comp) {
+          let minD2 = Infinity;
+          const cx = mesh.cellLon[c]!;
+          const cy = mesh.cellLat[c]!;
+          for (const sd of seeds) {
+            const d2 = (cx - mesh.cellLon[sd]!) ** 2 + (cy - mesh.cellLat[sd]!) ** 2;
+            if (d2 < minD2) minD2 = d2;
+          }
+          if (minD2 > bestMinD2) {
+            bestMinD2 = minD2;
+            bestCell = c;
           }
         }
-        const sacredReligionId = findNatureReligionId(comp.cells);
-        const word = pickWord(centerCell);
-        const name = makeUniqueName(
-          sacredReligionId !== undefined
-            ? [`Sacred ${word} Grove`, `Sacred ${word} Wood`, `${word} Grove`]
-            : [`${word} Forest`, `${word} Wood`, `${word} Weald`],
-        );
+        if (bestCell < 0 || seeds.includes(bestCell)) break;
+        seeds.push(bestCell);
+      }
 
-        const outlines = extractCellsBoundaryRings(mesh, comp.cells, meta.bounds);
-        const bounds = computeRingsBounds(outlines);
-        naturalLandmarks.push({
-          id: `forest:${comp.seedCell}`,
-          kind: 'forest',
-          name,
-          lon: mesh.cellLon[centerCell]!,
-          lat: mesh.cellLat[centerCell]!,
-          cellId: centerCell,
-          ...(sacredReligionId !== undefined ? { sacredReligionId } : {}),
-          polityId: pid,
-          provinceId: majorityPositive(comp.cells.map((c) => cells.provinceId[c] ?? 0)),
-          municipalityId: majorityPositive(comp.cells.map((c) => cells.municipalityId?.[c] ?? 0)),
-          prominence: comp.cells.length * 40 + (sacredReligionId !== undefined ? 1500 : 0),
-          ...(outlines.length > 0 ? { outlines, ...(bounds ? { bounds } : {}) } : {}),
-        });
+      const seedWeights = seeds.map(() => 0.72 + rng.next() * 0.65);
+      const assigned = new Map<number, number>();
+      const bestCost = new Map<number, number>();
+      const heap: Array<{ cell: number; seedIdx: number; cost: number }> = [];
+      for (let si = 0; si < seeds.length; si++) {
+        const sc = seeds[si]!;
+        bestCost.set(sc, 0);
+        pushHeap(heap, { cell: sc, seedIdx: si, cost: 0 });
+      }
+
+      while (heap.length > 0) {
+        const cur = popHeap(heap)!;
+        if (assigned.has(cur.cell)) continue;
+        assigned.set(cur.cell, cur.seedIdx);
+
+        const u = cur.cell;
+        const uLon = mesh.cellLon[u]!;
+        const uLat = mesh.cellLat[u]!;
+        const uElev = cells.elevationMeters[u] ?? 0;
+        const s = mesh.cellNeighborOffsets[u]!;
+        const e = mesh.cellNeighborOffsets[u + 1]!;
+        for (let i = s; i < e; i++) {
+          const v = mesh.cellNeighborIds[i]!;
+          if (!compSet.has(v) || assigned.has(v)) continue;
+          const distKm = Math.max(
+            approxCellSpacingKm * 0.3,
+            haversineMeters(uLon, uLat, mesh.cellLon[v]!, mesh.cellLat[v]!, planetR) / 1000,
+          );
+          const elevPenalty = 1 + 2.5 * (Math.abs(uElev - (cells.elevationMeters[v] ?? 0)) / 250);
+          const nextCost = cur.cost + distKm * elevPenalty * seedWeights[cur.seedIdx]!;
+          if (nextCost < (bestCost.get(v) ?? Infinity)) {
+            bestCost.set(v, nextCost);
+            pushHeap(heap, { cell: v, seedIdx: cur.seedIdx, cost: nextCost });
+          }
+        }
+      }
+
+      const buckets = Array.from({ length: seeds.length }, () => [] as number[]);
+      for (const c of comp) {
+        const idx = assigned.get(c) ?? 0;
+        buckets[idx]!.push(c);
+      }
+
+      // Absorb tiny slivers (< minForestCells) into the most-adjacent larger sibling tract
+      const activeIds = new Set<number>(buckets.map((_, i) => i).filter((i) => buckets[i]!.length > 0));
+      let mergedAny = true;
+      while (mergedAny && activeIds.size > 1) {
+        mergedAny = false;
+        for (const tid of Array.from(activeIds)) {
+          if (!activeIds.has(tid) || buckets[tid]!.length >= minForestCells) continue;
+          const borderCounts = new Map<number, number>();
+          for (const u of buckets[tid]!) {
+            const s = mesh.cellNeighborOffsets[u]!;
+            const e = mesh.cellNeighborOffsets[u + 1]!;
+            for (let i = s; i < e; i++) {
+              const nb = mesh.cellNeighborIds[i]!;
+              const nbTid = assigned.get(nb);
+              if (nbTid !== undefined && nbTid !== tid && activeIds.has(nbTid)) {
+                borderCounts.set(nbTid, (borderCounts.get(nbTid) ?? 0) + 1);
+              }
+            }
+          }
+          let bestTarget = -1;
+          let bestEdges = -1;
+          for (const [candTid, cnt] of borderCounts) {
+            if (cnt > bestEdges) {
+              bestEdges = cnt;
+              bestTarget = candTid;
+            }
+          }
+          if (bestTarget >= 0) {
+            for (const c of buckets[tid]!) {
+              assigned.set(c, bestTarget);
+              buckets[bestTarget]!.push(c);
+            }
+            buckets[tid] = [];
+            activeIds.delete(tid);
+            mergedAny = true;
+          }
+        }
+      }
+
+      for (const tid of activeIds) {
+        if (buckets[tid]!.length >= minForestCells) {
+          finalTracts.push(buckets[tid]!);
+        }
+      }
+    }
+
+    const usedRiverPrefixes = new Set<string>();
+    for (const tract of finalTracts) {
+      let sumLon = 0;
+      let sumLat = 0;
+      let sumElev = 0;
+      for (const c of tract) {
+        sumLon += mesh.cellLon[c]!;
+        sumLat += mesh.cellLat[c]!;
+        sumElev += cells.elevationMeters[c] ?? 0;
+      }
+      const meanLon = sumLon / tract.length;
+      const meanLat = sumLat / tract.length;
+      const meanElev = sumElev / tract.length;
+
+      let bestOpen: { c: number; d: number } | null = null;
+      let bestUnoccupied: { c: number; d: number } | null = null;
+      let bestAny: { c: number; d: number } | null = null;
+      for (const c of tract) {
+        const d = (mesh.cellLon[c]! - meanLon) ** 2 + (mesh.cellLat[c]! - meanLat) ** 2;
+        if (!bestAny || d < bestAny.d) bestAny = { c, d };
+        if (!occupiedPointCells.has(c)) {
+          if (!bestUnoccupied || d < bestUnoccupied.d) bestUnoccupied = { c, d };
+          if (!nearOccupiedCells.has(c) && (!bestOpen || d < bestOpen.d)) bestOpen = { c, d };
+        }
+      }
+      const centerCell = (bestOpen ?? bestUnoccupied ?? bestAny)?.c ?? tract[0]!;
+
+      const biome = BIOMES[cells.biomeId[centerCell]!] ?? 'temperate-deciduous-forest';
+
+      // Hydrographic cue when bordered/crossed by an unused named river
+      let riverStem: string | null = null;
+      const riverCounts = new Map<string, number>();
+      for (const c of tract) {
+        const rn = cellNamedRiver.get(c);
+        if (rn) riverCounts.set(rn, (riverCounts.get(rn) ?? 0) + 1);
+      }
+      if (riverCounts.size > 0) {
+        const bestRiver = Array.from(riverCounts.entries()).sort((a, b) => b[1] - a[1])[0]![0];
+        const stem = bestRiver.replace(/\s+(River|Brook|Creek|Stream)$/i, '').trim();
+        if (stem.length >= 3 && !usedRiverPrefixes.has(stem)) {
+          usedRiverPrefixes.add(stem);
+          riverStem = stem;
+        }
+      }
+
+      const word = riverStem ?? pickWord(centerCell, meanLon, meanLat);
+      const tractPolityVals = tract.map((c) => cells.polityId[c] ?? 0);
+      const pid = majorityOwner(tractPolityVals);
+      const polityIds = overlappingPolities(tractPolityVals);
+      const ownerCells = pid > 0 ? tract.filter((c) => (cells.polityId[c] ?? 0) === pid) : [];
+      const provId = pid > 0 ? majorityPositive(ownerCells.map((c) => cells.provinceId[c] ?? 0)) : 0;
+      const muniId = pid > 0 ? majorityPositive(ownerCells.map((c) => cells.municipalityId?.[c] ?? 0)) : 0;
+      const outlines = extractCellsBoundaryRings(mesh, tract, meta.bounds);
+      const bounds = computeRingsBounds(outlines);
+      const measuredArea = outlines.length > 0 ? computeRingsAreaKm2(outlines, planetR) : 0;
+      const areaKm2 =
+        measuredArea > 0
+          ? Math.max(1, Math.round(measuredArea))
+          : Math.round(tract.length * avgCellAreaKm2);
+
+      const deferred: DeferredForest = {
+        id: `forest:${centerCell}`,
+        centerCell,
+        tract,
+        word,
+        biome,
+        meanElev,
+        pid,
+        ...(polityIds.length > 0 ? { polityIds } : {}),
+        provId,
+        muniId,
+        outlines,
+        bounds,
+        areaKm2,
+        prominence: tract.length * 40,
+      };
+      pendingForests.push(deferred);
+      sacredCandidates.push({
+        id: deferred.id,
+        kind: 'forest',
+        lon: mesh.cellLon[centerCell]!,
+        lat: mesh.cellLat[centerCell]!,
+        primaryCellId: centerCell,
+        cellIds: tract,
+        elevationMeters: Math.round(meanElev),
+        areaKm2,
+        ref: deferred,
+      });
+    }
+  }
+
+  // 4. Per-religion curated sacred natural landmark selection (theology + prominence + hearth proximity)
+  if ((state.religions?.length ?? 0) > 0 && sacredCandidates.length > 0 && mesh.cellCount > 0) {
+    const religionCellCounts = new Map<number, number>();
+    for (let c = 0; c < mesh.cellCount; c++) {
+      if ((cells.elevationMeters[c] ?? -1) < 0 || (cells.waterbodyId[c] ?? -1) !== -1) continue;
+      const rid = cells.religionId[c] ?? 0;
+      if (rid > 0) religionCellCounts.set(rid, (religionCellCounts.get(rid) ?? 0) + 1);
+    }
+
+    const candidateRelCounts = sacredCandidates.map((cand) => {
+      const counts = new Map<number, number>();
+      for (const cid of cand.cellIds) {
+        const rid = cells.religionId[cid] ?? 0;
+        if (rid > 0) counts.set(rid, (counts.get(rid) ?? 0) + 1);
+      }
+      return counts;
+    });
+
+    const minSpacingKm = Math.min(150, widthKm * 0.12);
+    for (const r of state.religions ?? []) {
+      const relCells = religionCellCounts.get(r.id) ?? 0;
+      if (relCells === 0) continue;
+
+      const tenets = r.tenets ?? [];
+      const spheres = (r.deities ?? []).map((d) => d.sphere);
+      const hasGrovesTenet =
+        tenets.includes('Sacred Groves') || spheres.some((s) => /grove|root|canopy|wood/i.test(s));
+      const hasWatersTenet =
+        tenets.includes('Sacred Waters') ||
+        tenets.includes('Tidal Offerings') ||
+        spheres.some((s) => /river|spring|tide|sea|water/i.test(s));
+      const hasPeaksTenet =
+        tenets.includes('Highland Sanctuaries') ||
+        spheres.some((s) => /peak|stone|flame|crag|ascent|mountain/i.test(s));
+      const hasLandmarksTenet = tenets.includes('Sacred Landmarks');
+
+      const isAnimism = r.form === 'animism';
+      const isMidNature = r.form === 'discipline' || r.form === 'pantheon' || r.form === 'patron';
+      const isDoctrinal = !isAnimism && !isMidNature;
+
+      const maxSacred = isAnimism
+        ? relCells >= 120
+          ? 3
+          : relCells >= 30
+            ? 2
+            : 1
+        : isMidNature
+          ? (hasPeaksTenet || hasWatersTenet || hasGrovesTenet) && relCells >= 140
+            ? 2
+            : 1
+          : 1;
+      const minScore = isAnimism ? 85 : isMidNature ? 125 : 155;
+
+      const anchorPoints: Array<{ lon: number; lat: number }> = [];
+      const centerS = settlementById.get(r.centerSettlementId);
+      if (centerS) anchorPoints.push({ lon: centerS.lon, lat: centerS.lat });
+      for (const hsId of r.holySiteSettlementIds ?? []) {
+        const hs = settlementById.get(hsId);
+        if (hs) anchorPoints.push({ lon: hs.lon, lat: hs.lat });
+      }
+
+      let highestSummitIdx = -1;
+      let highestSummitElev = -Infinity;
+      for (let i = 0; i < sacredCandidates.length; i++) {
+        const cand = sacredCandidates[i]!;
+        if (cand.kind !== 'peak' && cand.kind !== 'volcano') continue;
+        const primaryRel = cells.religionId[cand.primaryCellId] ?? 0;
+        const ringShare = (candidateRelCounts[i]!.get(r.id) ?? 0) / Math.max(1, cand.cellIds.length);
+        if ((primaryRel === r.id || ringShare >= 0.3) && cand.elevationMeters > highestSummitElev) {
+          highestSummitElev = cand.elevationMeters;
+          highestSummitIdx = i;
+        }
+      }
+
+      const scored: Array<{ idx: number; score: number }> = [];
+      for (let i = 0; i < sacredCandidates.length; i++) {
+        const cand = sacredCandidates[i]!;
+        if (cand.kind === 'forest' && !isAnimism && !hasGrovesTenet && !hasLandmarksTenet) {
+          continue;
+        }
+
+        let minDistKm = Infinity;
+        for (const ap of anchorPoints) {
+          const dKm = haversineMeters(cand.lon, cand.lat, ap.lon, ap.lat, planetR) / 1000;
+          if (dKm < minDistKm) minDistKm = dKm;
+        }
+
+        const primaryRel = cells.religionId[cand.primaryCellId] ?? 0;
+        const share = (candidateRelCounts[i]!.get(r.id) ?? 0) / Math.max(1, cand.cellIds.length);
+        if (cand.kind === 'peak' || cand.kind === 'volcano') {
+          if (primaryRel !== r.id && share < 0.3) continue;
+        } else {
+          const reqShare = minDistKm <= 120 ? 0.35 : 0.45;
+          if (share < reqShare) continue;
+        }
+
+        if (isDoctrinal && anchorPoints.length > 0 && minDistKm > 320 && i !== highestSummitIdx) {
+          continue;
+        }
+
+        let theologyAffinity = 0;
+        if (cand.kind === 'volcano') {
+          theologyAffinity =
+            (hasPeaksTenet ? 130 : isAnimism || isMidNature ? 65 : 35) +
+            (cand.isActiveVolcano ? 25 : 0);
+        } else if (cand.kind === 'peak') {
+          theologyAffinity = hasPeaksTenet
+            ? 125
+            : isAnimism || r.form === 'discipline' || r.form === 'pantheon'
+              ? 60
+              : cand.elevationMeters >= 1800
+                ? 30
+                : 0;
+        } else if (cand.kind === 'lake') {
+          theologyAffinity = hasWatersTenet
+            ? 130
+            : isAnimism
+              ? 60
+              : isMidNature
+                ? 40
+                : cand.areaKm2 >= 300 || minDistKm <= 120
+                  ? 25
+                  : 0;
+        } else {
+          theologyAffinity = hasGrovesTenet ? 135 : isAnimism && hasLandmarksTenet ? 70 : 45;
+        }
+
+        let prominenceScore = 0;
+        if (cand.kind === 'volcano') {
+          prominenceScore = Math.min(90, cand.elevationMeters / 40 + (cand.isActiveVolcano ? 30 : 0));
+        } else if (cand.kind === 'peak') {
+          prominenceScore = Math.min(85, Math.max(0, (cand.elevationMeters - 1000) / 30));
+        } else if (cand.kind === 'lake') {
+          prominenceScore = Math.min(80, Math.log1p(Math.max(1, cand.areaKm2)) * 10);
+        } else {
+          prominenceScore = Math.max(5, Math.min(55, 55 - Math.abs(cand.areaKm2 - 2200) / 150));
+        }
+
+        const proximityBonus =
+          anchorPoints.length === 0
+            ? 0
+            : minDistKm <= 120
+              ? 70
+              : minDistKm <= 280
+                ? 45
+                : minDistKm <= 550
+                  ? 20
+                  : 0;
+
+        const totalScore = theologyAffinity + prominenceScore + proximityBonus;
+        if (totalScore >= minScore) {
+          scored.push({ idx: i, score: totalScore });
+        }
+      }
+
+      scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+      const chosenIndices: number[] = [];
+      const pickedKinds = new Map<SacredCandidate['kind'], number>();
+      const remaining = [...scored];
+
+      while (chosenIndices.length < maxSacred && remaining.length > 0) {
+        let bestPos = -1;
+        let bestAdj = -Infinity;
+        for (let pos = 0; pos < remaining.length; pos++) {
+          const item = remaining[pos]!;
+          const cand = sacredCandidates[item.idx]!;
+          let tooClose = false;
+          for (const prevIdx of chosenIndices) {
+            const prev = sacredCandidates[prevIdx]!;
+            if (haversineMeters(cand.lon, cand.lat, prev.lon, prev.lat, planetR) < minSpacingKm * 1000) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) continue;
+
+          const dupKind = (pickedKinds.get(cand.kind) ?? 0) > 0;
+          const specificTenet =
+            (cand.kind === 'forest' && hasGrovesTenet) ||
+            (cand.kind === 'lake' && hasWatersTenet) ||
+            ((cand.kind === 'peak' || cand.kind === 'volcano') && hasPeaksTenet);
+          const adj = item.score - (dupKind && !specificTenet ? 30 : 0);
+          if (adj >= minScore && adj > bestAdj) {
+            bestAdj = adj;
+            bestPos = pos;
+          }
+        }
+        if (bestPos < 0) break;
+        const picked = remaining.splice(bestPos, 1)[0]!;
+        const cand = sacredCandidates[picked.idx]!;
+        chosenIndices.push(picked.idx);
+        pickedKinds.set(cand.kind, (pickedKinds.get(cand.kind) ?? 0) + 1);
+
+        if (cand.volcanoId !== undefined) {
+          const arr = volcanoSacredReligionIds[cand.volcanoId] ?? [];
+          if (!arr.includes(r.id)) arr.push(r.id);
+          volcanoSacredReligionIds[cand.volcanoId] = arr;
+        } else if (cand.ref) {
+          const arr = cand.ref.sacredReligionIds ?? [];
+          if (!arr.includes(r.id)) arr.push(r.id);
+          cand.ref.sacredReligionIds = arr;
+          if (cand.ref.sacredReligionId === undefined) {
+            cand.ref.sacredReligionId = r.id;
+            cand.ref.prominence += cand.kind === 'peak' ? 400 : 300;
+          }
+        }
       }
     }
   }
 
-  return { naturalLandmarks, lakeNames, lakeOutlines };
+  // Finalize forest names after sacred site designation so ordinary timberlands never carry 'Grove'/'Sacred Wood'
+  for (const df of pendingForests) {
+    const isSacred = (df.sacredReligionIds?.length ?? 0) > 0 || df.sacredReligionId !== undefined;
+    let candidates: string[];
+    if (isSacred) {
+      candidates = [
+        ...prioritizeCandidate(
+          [`${df.word} Grove`, `${df.word} Sacred Wood`, `${df.word} Sanctuary Wood`],
+          [0.55, 0.25, 0.2],
+        ),
+        `${df.word} Wood`,
+      ];
+    } else if (df.biome === 'boreal-forest') {
+      candidates = [
+        ...prioritizeCandidate(
+          [`${df.word} Taiga`, `${df.word} Pines`, `${df.word} Boreal Wood`],
+          [0.5, 0.3, 0.2],
+        ),
+        `${df.word} Wood`,
+      ];
+    } else if (df.biome === 'temperate-rainforest') {
+      candidates = [
+        ...prioritizeCandidate(
+          [`${df.word} Wildwood`, `${df.word} Rainforest`, `${df.word} Moss Wood`],
+          [0.5, 0.3, 0.2],
+        ),
+        `${df.word} Wood`,
+      ];
+    } else if (df.biome === 'tropical-seasonal-forest' || df.biome === 'tropical-rainforest') {
+      candidates = [
+        ...prioritizeCandidate(
+          [`${df.word} Jungle`, `${df.word} Deepwood`, `${df.word} Canopy`],
+          [0.55, 0.25, 0.2],
+        ),
+        `${df.word} Wilds`,
+      ];
+    } else if (df.meanElev >= 550) {
+      candidates = [
+        ...prioritizeCandidate(
+          [`${df.word} Wold`, `${df.word} Highwood`, `${df.word} Ridgewood`],
+          [0.4, 0.35, 0.25],
+        ),
+        `${df.word} Forest`,
+      ];
+    } else {
+      candidates = prioritizeCandidate(
+        [`${df.word} Forest`, `${df.word} Wood`, `${df.word} Weald`, `${df.word} Timberland`],
+        [0.48, 0.24, 0.16, 0.12],
+      );
+    }
+
+    const name = makeUniqueName(candidates);
+    naturalLandmarks.push({
+      id: df.id,
+      kind: 'forest',
+      name,
+      lon: mesh.cellLon[df.centerCell]!,
+      lat: mesh.cellLat[df.centerCell]!,
+      cellId: df.centerCell,
+      ...(df.sacredReligionId !== undefined ? { sacredReligionId: df.sacredReligionId } : {}),
+      ...(df.sacredReligionIds && df.sacredReligionIds.length > 0
+        ? { sacredReligionIds: df.sacredReligionIds }
+        : {}),
+      polityId: df.pid,
+      ...(df.polityIds && df.polityIds.length > 0 ? { polityIds: df.polityIds } : {}),
+      provinceId: df.provId,
+      municipalityId: df.muniId,
+      prominence: df.prominence,
+      areaKm2: df.areaKm2,
+      ...(df.outlines.length > 0 ? { outlines: df.outlines, ...(df.bounds ? { bounds: df.bounds } : {}) } : {}),
+    });
+  }
+
+  return { naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds };
 }
 
 /**
@@ -841,7 +1555,15 @@ export function computeTerritoryGeographySummaries(
 
   const naturalIdsByKey = new Map<string, string[]>();
   for (const nl of naturalLandmarks) {
-    if (nl.polityId > 0) addKeyed(naturalIdsByKey, `polity:${nl.polityId}`, nl.id);
+    const overlapping =
+      nl.polityIds && nl.polityIds.length > 0
+        ? nl.polityIds
+        : nl.polityId > 0
+          ? [nl.polityId]
+          : [];
+    for (const pid of overlapping) {
+      if (pid > 0) addKeyed(naturalIdsByKey, `polity:${pid}`, nl.id);
+    }
     if (nl.provinceId > 0) addKeyed(naturalIdsByKey, `province:${nl.provinceId}`, nl.id);
     if (nl.municipalityId > 0) addKeyed(naturalIdsByKey, `municipality:${nl.municipalityId}`, nl.id);
   }

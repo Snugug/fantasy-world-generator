@@ -38,19 +38,44 @@
     {:else if sample.shape === 'volcano-dormant'}
       <path d="M18.2 11.8L22.2 2.5L24 4.4L25.8 2.5L29.8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
     {:else if sample.shape === 'rural-agriculture'}
-      <polygon points="24,1.6 29.4,7 24,12.4 18.6,7" fill="#c7953b" stroke="#efe9dc" stroke-width="1" />
+      <polygon points="24,1.6 29.4,7 24,12.4 18.6,7" fill="#9e701f" stroke="#efe9dc" stroke-width="1" stroke-linejoin="round" />
     {:else if sample.shape === 'rural-orchard'}
-      <circle cx="24" cy="5.4" r="3.6" fill="#be5578" stroke="#efe9dc" stroke-width="0.9" />
-      <line x1="24" y1="8.8" x2="24" y2="12.5" stroke="#efe9dc" stroke-width="1.5" stroke-linecap="round" />
+      <g fill="#efe9dc" stroke="#efe9dc" stroke-width="1.6" stroke-linejoin="round">
+        <circle cx="24" cy="4.4" r="2.6" />
+        <circle cx="21.8" cy="6.7" r="2.35" />
+        <circle cx="26.2" cy="6.7" r="2.35" />
+        <rect x="23.1" y="8.2" width="1.8" height="4.2" />
+      </g>
+      <g fill="#943857">
+        <circle cx="24" cy="4.4" r="2.6" />
+        <circle cx="21.8" cy="6.7" r="2.35" />
+        <circle cx="26.2" cy="6.7" r="2.35" />
+        <rect x="23.1" y="8.2" width="1.8" height="4.2" />
+      </g>
     {:else if sample.shape === 'rural-livestock'}
-      <circle cx="24" cy={Y} r="4.4" fill="none" stroke="#6db35f" stroke-width="1.8" />
-      <circle cx="24" cy={Y} r="1.4" fill="#efe9dc" />
+      <rect x="18.6" y="1.6" width="10.8" height="10.8" rx="1.2" fill="#efe9dc" />
+      <rect x="19.8" y="2.8" width="8.4" height="8.4" rx="0.6" fill="none" stroke="#3d7533" stroke-width="1.75" />
+      <circle cx="24" cy="7" r="1.6" fill="#3d7533" />
     {:else if sample.shape === 'rural-mining'}
-      <path d="M20.2 3.2L27.8 10.8M27.8 3.2L20.2 10.8" stroke="#efe9dc" stroke-width="2.1" stroke-linecap="round" />
-      <path d="M20.2 3.2L27.8 10.8M27.8 3.2L20.2 10.8" stroke="#5a4f4a" stroke-width="1.1" stroke-linecap="round" />
+      <path d="M19.8 2.8L28.2 11.2M28.2 2.8L19.8 11.2" stroke="#efe9dc" stroke-width="3.5" stroke-linecap="round" />
+      <path d="M19.8 2.8L28.2 11.2M28.2 2.8L19.8 11.2" stroke="#473d38" stroke-width="2.0" stroke-linecap="round" />
     {:else if sample.shape === 'rural-industry'}
-      <circle cx="24" cy={Y} r="4.1" fill="#c86842" stroke="#efe9dc" stroke-width="1" />
-      <circle cx="24" cy={Y} r="1.5" fill="#151a22" />
+      <polygon
+        points="24,1.6 25.73,4.01 28.68,4.3 27.45,7 28.68,9.7 25.73,9.99 24,12.4 22.27,9.99 19.32,9.7 20.55,7 19.32,4.3 22.27,4.01"
+        fill="#9e4524"
+        stroke="#efe9dc"
+        stroke-width="1"
+        stroke-linejoin="round"
+      />
+      <circle cx="24" cy="7" r="1.7" fill="#efe9dc" />
+    {:else if sample.shape === 'natural-peak'}
+      <path d="M18.2 11.8L22.8 2.4L26.2 9.2L27.4 6.2L30.2 11.8Z" fill="#5c4d42" stroke="#efe9dc" stroke-width="0.9" stroke-linejoin="round" />
+    {:else if sample.shape === 'natural-forest'}
+      <path d="M18.2 10.6L20.7 4.4L23.2 10.6ZM24.8 10.6L27.3 4.4L29.8 10.6Z" fill="#2e6b38" stroke="#efe9dc" stroke-width="0.85" stroke-linejoin="round" />
+      <rect x="23.1" y="9.8" width="1.8" height="2.7" fill="#2e6b38" stroke="#efe9dc" stroke-width="0.55" />
+      <path d="M21.0 10.1L24 1.6L27.0 10.1Z" fill="#2e6b38" stroke="#efe9dc" stroke-width="0.95" stroke-linejoin="round" />
+    {:else if sample.shape === 'natural-lake'}
+      <path d="M18.4 5.3 Q21.2 3.3 24 5.3 T29.6 5.3 M18.4 9.1 Q21.2 7.1 24 9.1 T29.6 9.1" fill="none" stroke="#296b9e" stroke-width="1.65" stroke-linecap="round" />
     {:else}
       <circle cx="24" cy={Y} r="2.6" fill="none" stroke="currentColor" stroke-width="1.3" />
     {/if}

@@ -120,10 +120,16 @@ export interface NaturalLandmarkSummary {
   waterbodyId?: number;
   waterbodyKind?: 'freshwater-lake' | 'saltwater-lake';
   sacredReligionId?: number;
+  /** All religions that specifically venerate this landmark as a sacred natural site. */
+  sacredReligionIds?: number[];
   polityId: number;
+  /** All positive polity IDs meaningfully overlapping this area landmark (ordered by cell share descending). */
+  polityIds?: number[];
   provinceId: number;
   municipalityId: number;
   prominence: number;
+  /** Approximate surface area in square kilometers for area features (lakes, forests). */
+  areaKm2?: number;
   /** Flattened closed boundary rings `[lon0, lat0, ...]` for area features (lakes, forests). */
   outlines?: number[][];
   /** Geographic bounding box enclosing all rings of this area feature. */
@@ -185,6 +191,7 @@ export interface WorldSummary {
   namebaseNames: Record<string, string>;
   hasTectonics: boolean;
   volcanoes: Volcano[];
+  volcanoSacredReligionIds?: Record<number, number[]>;
   naturalLandmarks?: NaturalLandmarkSummary[];
   lakeNames?: Record<number, string>;
   lakeOutlines?: Record<number, number[][]>;

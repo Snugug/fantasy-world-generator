@@ -75,6 +75,7 @@
     onPositionChange,
     onResetPosition,
     onAnnounceMove,
+    onHoverWard,
     el = $bindable(),
   }: {
     store: WorldStudioStore;
@@ -90,6 +91,7 @@
     onPositionChange?: (pos: Point) => void;
     onResetPosition?: () => void;
     onAnnounceMove?: (message: string) => void;
+    onHoverWard?: (ward: { settlementId: number; wardId: string } | null) => void;
     el?: HTMLElement;
   } = $props();
 
@@ -775,11 +777,19 @@
       if (hit?.volcano?.id === forcedVolcanoId) return hit.volcano;
       return store.summary?.volcanoes.find((v) => v.id === forcedVolcanoId) ?? hit?.volcano ?? null;
     }
-    if (hit?.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
+    if (hit?.volcano) {
       return hit.volcano;
     }
     return null;
   });
+
+  function resolveSacredReligions(ids?: readonly number[], fallbackId?: number): Religion[] {
+    const resolvedIds = ids && ids.length > 0 ? ids : fallbackId != null ? [fallbackId] : [];
+    const rels = store.summary?.religions ?? [];
+    return resolvedIds
+      .map((rid) => rels.find((r) => r.id === rid))
+      .filter((r): r is Religion => Boolean(r));
+  }
 
   const inspectedNaturalLandmark = $derived.by(() => {
     const hit = shownHit;
@@ -809,6 +819,14 @@
     }
     const hit = shownHit;
     if (!hit) {
+      if (inspectedVolcano) {
+        return {
+          kind: 'volcano',
+          icon: 'volcano',
+          title: inspectedVolcano.name,
+          kicker: 'Volcano',
+        };
+      }
       if (inspectedNaturalLandmark) {
         const nl = inspectedNaturalLandmark;
         return {
@@ -823,7 +841,7 @@
                 : 'Freshwater Lake'
               : nl.kind === 'peak'
                 ? 'Mountain Peak'
-                : nl.sacredReligionId != null
+                : (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
                   ? 'Sacred Grove'
                   : 'Forest',
         };
@@ -884,6 +902,38 @@
         };
       }
     }
+    if (forcedVolcanoId != null && inspectedVolcano) {
+      return {
+        kind: 'volcano',
+        icon: 'volcano',
+        title: inspectedVolcano.name,
+        kicker: 'Volcano',
+      };
+    }
+    if (forcedNaturalLandmarkId != null && inspectedNaturalLandmark) {
+      const nl = inspectedNaturalLandmark;
+      if (nl.kind === 'lake') {
+        return {
+          kind: 'water',
+          icon: WATER_ICON.icon,
+          swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
+          title: nl.name,
+          kicker: nl.waterbodyKind === 'saltwater-lake' ? 'Saltwater Lake' : 'Freshwater Lake',
+        };
+      }
+      return {
+        kind: 'natural-landmark',
+        icon: nl.kind === 'peak' ? 'landscape' : 'forest',
+        swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
+        title: nl.name,
+        kicker:
+          nl.kind === 'peak'
+            ? 'Mountain Peak'
+            : (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
+              ? 'Sacred Grove'
+              : 'Forest',
+      };
+    }
     if (hit.ruralSite) {
       return {
         kind: 'rural-site',
@@ -918,39 +968,12 @@
         kicker: hit.periUrbanKind ? 'Peri-urban building' : 'Building',
       };
     }
-    if (hit.ward && store.zoom >= 14.5) {
-      return {
-        kind: 'ward',
-        icon: 'holiday_village',
-        title: hit.ward.name,
-        kicker: 'Ward',
-      };
-    }
     if (inspectedVolcano) {
       return {
         kind: 'volcano',
         icon: 'volcano',
         title: inspectedVolcano.name,
         kicker: 'Volcano',
-      };
-    }
-    if (forcedNaturalLandmarkId != null && inspectedNaturalLandmark) {
-      const nl = inspectedNaturalLandmark;
-      if (nl.kind === 'lake') {
-        return {
-          kind: 'water',
-          icon: WATER_ICON.icon,
-          swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
-          title: nl.name,
-          kicker: nl.waterbodyKind === 'saltwater-lake' ? 'Saltwater Lake' : 'Freshwater Lake',
-        };
-      }
-      return {
-        kind: 'natural-landmark',
-        icon: nl.kind === 'peak' ? 'landscape' : 'forest',
-        swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
-        title: nl.name,
-        kicker: nl.kind === 'peak' ? 'Mountain Peak' : nl.sacredReligionId != null ? 'Sacred Grove' : 'Forest',
       };
     }
     if (inspectedNaturalLandmark && inspectedNaturalLandmark.kind !== 'lake') {
@@ -960,7 +983,12 @@
         icon: nl.kind === 'peak' ? 'landscape' : 'forest',
         swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
         title: nl.name,
-        kicker: nl.kind === 'peak' ? 'Mountain Peak' : nl.sacredReligionId != null ? 'Sacred Grove' : 'Forest',
+        kicker:
+          nl.kind === 'peak'
+            ? 'Mountain Peak'
+            : (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
+              ? 'Sacred Grove'
+              : 'Forest',
       };
     }
     if (hit.river) {
@@ -1304,6 +1332,20 @@
   aria-labelledby="inspector-title"
   onkeydown={handleAsideKeyDown}
 >
+{#snippet sacredReligionsBlock(rels: Religion[])}
+  {#if rels.length > 0}
+    <div class="street-religion-section" data-testid="inspector-natural-sacred">
+      {#each rels as rel (rel.id)}
+        <div class="street-religion-row">
+          <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
+          <span class="faith-dot" style:background={rel.colorHex} aria-hidden="true"></span>
+          <span class="faith-name">{rel.name}</span>
+          <span class="holy-role">Sacred Site</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 {#snippet streetReligionBlock(rel: { label: string; religion: Religion | null }, s: Settlement)}
   {@const religion = rel.religion}
   {@const role = religion ? streetHolyRole(religion, s) : null}
@@ -1379,6 +1421,125 @@
   >
     {#if (subject.kind === 'realm' || subject.kind === 'province' || subject.kind === 'municipality') && territoryModel}
       <TerritoryInspectorBody {store} model={territoryModel} onNavigateBreadcrumb={navigateBreadcrumb} />
+    {:else if subject.kind === 'volcano' && inspectedVolcano}
+      {@const v = inspectedVolcano}
+      {@const isActive = v.activity === 'active'}
+      {@const crumbs = shownHit ? buildBreadcrumbs(resolveParents(shownHit, null)) : []}
+      {@const act = isActive ? 'Active' : 'Dormant'}
+      {@const sacredRels = resolveSacredReligions(store.summary?.volcanoSacredReligionIds?.[v.id])}
+      {#if shownHit}
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
+      {/if}
+      <div class="volcano-body tabular" data-testid="inspector-volcano">
+        <div class="fact-row">
+          <span class="metric-item">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">volcano</span>
+            <span>{act} {formatSlugLabel(v.kind)}</span>
+          </span>
+          <span class="metric-item" title="Summit elevation">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">elevation</span>
+            <span class="visually-hidden">Summit: </span>
+            <span>{formatElevation(v.elevationMeters, store.distanceUnit)}</span>
+          </span>
+        </div>
+        {@render sacredReligionsBlock(sacredRels)}
+      </div>
+      {#if shownHit}
+        <InspectorTerrainFooter
+          biome={shownHit.biome}
+          showBiomeRow={true}
+          elevationMeters={shownHit.elevationMeters}
+          tempMeanC={shownHit.tempMeanC}
+          precipMm={shownHit.precipMm}
+          seismicHazard={shownHit.seismicHazard}
+          distanceUnit={store.distanceUnit}
+          tempUnit={store.tempUnit}
+        />
+      {/if}
+    {:else if subject.kind === 'natural-landmark' && inspectedNaturalLandmark}
+      {@const nl = inspectedNaturalLandmark}
+      {@const sacredRels = resolveSacredReligions(nl.sacredReligionIds, nl.sacredReligionId)}
+      {@const crumbs = shownHit ? buildBreadcrumbs(resolveParents(shownHit, null)) : []}
+      {#if shownHit}
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
+      {/if}
+      {#if nl.elevationMeters != null || nl.areaKm2 != null || sacredRels.length > 0}
+        <div class="volcano-body tabular" data-testid="inspector-natural-landmark">
+          {#if nl.elevationMeters != null || nl.areaKm2 != null}
+            <div class="fact-row">
+              {#if nl.elevationMeters != null}
+                <span class="metric-item" title="Summit elevation">
+                  <span class="material-symbols-outlined metric-icon" aria-hidden="true">elevation</span>
+                  <span class="visually-hidden">Summit: </span>
+                  <span>{formatElevation(nl.elevationMeters, store.distanceUnit)}</span>
+                </span>
+              {/if}
+              {#if nl.areaKm2 != null}
+                {@const areaVal = Math.round(nl.areaKm2 * (store.distanceUnit === 'imperial' ? 0.386102 : 1))}
+                <span class="metric-item" title="Area" data-testid="inspector-natural-area">
+                  <span class="material-symbols-outlined metric-icon" aria-hidden="true">grid_view</span>
+                  <span class="visually-hidden">Area: </span>
+                  <span>~{areaVal.toLocaleString('en-US')} {store.distanceUnit === 'imperial' ? 'sq mi' : 'km²'}</span>
+                </span>
+              {/if}
+            </div>
+          {/if}
+          {@render sacredReligionsBlock(sacredRels)}
+        </div>
+      {/if}
+      {#if shownHit}
+        <InspectorTerrainFooter
+          biome={shownHit.biome}
+          showBiomeRow={nl.kind === 'peak'}
+          elevationMeters={shownHit.elevationMeters}
+          tempMeanC={shownHit.tempMeanC}
+          precipMm={shownHit.precipMm}
+          seismicHazard={shownHit.seismicHazard}
+          distanceUnit={store.distanceUnit}
+          tempUnit={store.tempUnit}
+        />
+      {/if}
+    {:else if subject.kind === 'water'}
+      {@const sacredRels = resolveSacredReligions(
+        inspectedNaturalLandmark?.sacredReligionIds,
+        inspectedNaturalLandmark?.sacredReligionId,
+      )}
+      {#if shownHit && (shownHit.biome === 'lake' || inspectedNaturalLandmark?.kind === 'lake')}
+        {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
+        {#if crumbs.length > 0}
+          <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={false} />
+        {/if}
+      {/if}
+      {#if inspectedNaturalLandmark?.areaKm2 != null || sacredRels.length > 0}
+        <div class="volcano-body tabular" data-testid="inspector-natural-area">
+          {#if inspectedNaturalLandmark?.areaKm2 != null}
+            {@const lakeAreaVal = Math.round(
+              inspectedNaturalLandmark.areaKm2 * (store.distanceUnit === 'imperial' ? 0.386102 : 1),
+            )}
+            <div class="fact-row">
+              <span class="metric-item" title="Area">
+                <span class="material-symbols-outlined metric-icon" aria-hidden="true">grid_view</span>
+                <span class="visually-hidden">Area: </span>
+                <span>~{lakeAreaVal.toLocaleString('en-US')} {store.distanceUnit === 'imperial' ? 'sq mi' : 'km²'}</span>
+              </span>
+            </div>
+          {/if}
+          {@render sacredReligionsBlock(sacredRels)}
+        </div>
+      {/if}
+      {#if shownHit}
+        <InspectorTerrainFooter
+          biome={shownHit.biome}
+          showBiomeRow={false}
+          isDepth={shownHit.biome === 'ocean'}
+          elevationMeters={shownHit.elevationMeters}
+          tempMeanC={shownHit.tempMeanC}
+          precipMm={shownHit.precipMm}
+          seismicHazard={shownHit.seismicHazard}
+          distanceUnit={store.distanceUnit}
+          tempUnit={store.tempUnit}
+        />
+      {/if}
     {:else if !shownHit}
       <div class="loading-telemetry" role="status">Loading…</div>
     {:else if subject.kind === 'settlement' && shownHit.settlement}
@@ -1395,10 +1556,10 @@
       {@const maxShare = Math.max(0.01, ...STRATA_ORDER.map((st) => s.economy.wealthShares[st.id] ?? 0))}
       {@const holyStatus = holyStatusFor(s)}
       {@const institutions = prioritizeInstitutions(s.institutions)}
+      {#if crumbs.length > 0}
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
+      {/if}
       <div class="settlement-card tabular" data-testid="inspector-settlement">
-        {#if crumbs.length > 0}
-          <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
-        {/if}
 
         <div class="fact-row">
           <span class="metric-item" title="Population">
@@ -1590,6 +1751,10 @@
                   <button
                     type="button"
                     class="item-chip"
+                    onmouseenter={() => onHoverWard?.({ settlementId: s.id, wardId: ward.id })}
+                    onmouseleave={() => onHoverWard?.(null)}
+                    onfocus={() => onHoverWard?.({ settlementId: s.id, wardId: ward.id })}
+                    onblur={() => onHoverWard?.(null)}
                     onclick={() => store.goToCityItem(s.id, { kind: 'ward', wardId: ward.id })}
                   >
                     {ward.name} <span class="chip-note">· {formatSlugLabel(ward.landUse)}</span>
@@ -1661,8 +1826,8 @@
       {@const wardInsts = prioritizeInstitutions(
         s.institutions.filter((i) => i.anchoredWardId === resolvedWard.id),
       )}
+      <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
       <div class="street-focus-block" data-testid="inspector-street-focus">
-        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
         <div class="fact-row">
           <span class="metric-item" title="Land use">
             <span class="material-symbols-outlined metric-icon" aria-hidden="true">category</span>
@@ -1670,7 +1835,7 @@
             <span>{formatSlugLabel(resolvedWard.landUse)}</span>
           </span>
           <span class="metric-item" title="Wealth">
-            <span class="material-symbols-outlined metric-icon" aria-hidden="true">payments</span>
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">toll</span>
             <span class="visually-hidden">Wealth: </span>
             <span>{formatSlugLabel(resolvedWard.wealth)}</span>
           </span>
@@ -1747,14 +1912,14 @@
         : resolvedLandmark.ruined
           ? (arch.substrateStyle ? formatStyleLabel(arch.substrateStyle) : formatArchitectureHeritage(arch, store.summary?.cultures ?? []))
           : formatStyleLabel(resolveLandmarkPalimpsestStyle(arch, resolvedLandmark.kind, rawWardObj))}
+      {@const landmarkCraft = resolveUrbanCraftOutput(resolvedLandmark.kind, s)}
+      <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
       <div class="street-focus-block" data-testid="inspector-street-focus">
-        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
         {#if resolvedLandmark.ruined}
           <div class="ruin-pill" data-testid="inspector-ruin-badge">
             Ancient Ruin{precursor ? ` · ${precursor.name}` : ''}
           </div>
         {/if}
-        {@const landmarkCraft = resolveUrbanCraftOutput(resolvedLandmark.kind, s)}
         {#if landmarkCraft}
           <div class="fact-row" data-testid="inspector-craft-output">
             <span class="metric-item" title={landmarkCraft.verb}>
@@ -1860,8 +2025,8 @@
         ward: resolvedWard ? { id: resolvedWard.id, name: resolvedWard.name } : null,
       })}
       {@const buildingCraft = !shownHit.periUrbanGood ? resolveUrbanCraftOutput(b.kind, s) : null}
+      <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
       <div class="street-focus-block" data-testid="inspector-street-focus">
-        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
         {#if buildingCraft}
           <div class="fact-row" data-testid="inspector-craft-output">
             <span class="metric-item" title={buildingCraft.verb}>
@@ -1901,55 +2066,57 @@
       {@const riverSettlements = (meta?.settlementIds ?? [])
         .map((id) => (store.summary?.settlements ?? []).find((st) => st.id === id))
         .filter((st): st is Settlement => Boolean(st))}
-      <div class="river-body tabular" data-testid="inspector-river">
-        {#if meta}
-          <div class="fact-row">
-            <span class="metric-item" title="Length">
-              <span class="material-symbols-outlined metric-icon" aria-hidden="true">straighten</span>
-              <span class="visually-hidden">Length: </span>
-              <span>{formatDistanceKm(meta.lengthKm, store.distanceUnit)}</span>
-            </span>
-          </div>
-          <dl class="kv-grid">
-            <div>
-              <dt>Width</dt>
-              <dd>{formatChannelWidth(meta.approxWidthM, store.distanceUnit)}</dd>
+      {#if meta || riverSettlements.length > 0}
+        <div class="river-body tabular" data-testid="inspector-river">
+          {#if meta}
+            <div class="fact-row">
+              <span class="metric-item" title="Length">
+                <span class="material-symbols-outlined metric-icon" aria-hidden="true">straighten</span>
+                <span class="visually-hidden">Length: </span>
+                <span>{formatDistanceKm(meta.lengthKm, store.distanceUnit)}</span>
+              </span>
             </div>
-            <div>
-              <dt>Mouth</dt>
-              <dd>{formatRiverMouth(meta)}</dd>
+            <dl class="kv-grid">
+              <div>
+                <dt>Width</dt>
+                <dd>{formatChannelWidth(meta.approxWidthM, store.distanceUnit)}</dd>
+              </div>
+              <div>
+                <dt>Mouth</dt>
+                <dd>{formatRiverMouth(meta)}</dd>
+              </div>
+              <div>
+                <dt>Tributaries</dt>
+                <dd>{meta.tributaryCount}</dd>
+              </div>
+            </dl>
+          {/if}
+          {#if riverSettlements.length > 0}
+            <div class="compact-group">
+              <span
+                class="material-symbols-outlined group-label"
+                title="Cities along river"
+                aria-label="Cities along river"
+              >
+                holiday_village
+              </span>
+              <ul class="item-chips" aria-label="Cities along river">
+                {#each riverSettlements as st (st.id)}
+                  <li>
+                    <button
+                      type="button"
+                      class="item-chip"
+                      onclick={() => store.goToSettlement(st.id)}
+                    >
+                      {st.name}
+                    </button>
+                  </li>
+                {/each}
+              </ul>
             </div>
-            <div>
-              <dt>Tributaries</dt>
-              <dd>{meta.tributaryCount}</dd>
-            </div>
-          </dl>
-        {/if}
-        {#if riverSettlements.length > 0}
-          <div class="compact-group">
-            <span
-              class="material-symbols-outlined group-label"
-              title="Cities along river"
-              aria-label="Cities along river"
-            >
-              holiday_village
-            </span>
-            <ul class="item-chips" aria-label="Cities along river">
-              {#each riverSettlements as st (st.id)}
-                <li>
-                  <button
-                    type="button"
-                    class="item-chip"
-                    onclick={() => store.goToSettlement(st.id)}
-                  >
-                    {st.name}
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          </div>
-        {/if}
-      </div>
+          {/if}
+        </div>
+      {/if}
       <InspectorTerrainFooter
         biome={shownHit.biome}
         showBiomeRow={true}
@@ -1962,79 +2129,6 @@
       />
     {:else if subject.kind === 'route' && shownHit.route}
       <RouteInspectorBody {store} hit={shownHit} route={shownHit.route} />
-    {:else if subject.kind === 'volcano' && inspectedVolcano}
-      {@const v = inspectedVolcano}
-      {@const isActive = v.activity === 'active'}
-      {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
-      {@const act = isActive ? 'Active' : 'Dormant'}
-      <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
-      <div class="volcano-body tabular" data-testid="inspector-volcano">
-        <div class="fact-row">
-          <span class="metric-item">
-            <span class="material-symbols-outlined metric-icon" aria-hidden="true">volcano</span>
-            <span>{act} {formatSlugLabel(v.kind)}</span>
-          </span>
-          <span class="metric-item" title="Summit elevation">
-            <span class="material-symbols-outlined metric-icon" aria-hidden="true">elevation</span>
-            <span class="visually-hidden">Summit: </span>
-            <span>{formatElevation(v.elevationMeters, store.distanceUnit)}</span>
-          </span>
-        </div>
-      </div>
-      <InspectorTerrainFooter
-        biome={shownHit.biome}
-        showBiomeRow={true}
-        elevationMeters={shownHit.elevationMeters}
-        tempMeanC={shownHit.tempMeanC}
-        precipMm={shownHit.precipMm}
-        seismicHazard={shownHit.seismicHazard}
-        distanceUnit={store.distanceUnit}
-        tempUnit={store.tempUnit}
-      />
-    {:else if subject.kind === 'natural-landmark' && inspectedNaturalLandmark}
-      {@const nl = inspectedNaturalLandmark}
-      {@const sacredRel = nl.sacredReligionId != null
-        ? (store.summary?.religions ?? []).find((r) => r.id === nl.sacredReligionId) ?? null
-        : null}
-      {@const crumbs = shownHit ? buildBreadcrumbs(resolveParents(shownHit, null)) : []}
-      {#if shownHit}
-        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
-      {/if}
-      {#if nl.elevationMeters != null || sacredRel}
-        <div class="volcano-body tabular" data-testid="inspector-natural-landmark">
-          {#if nl.elevationMeters != null}
-            <div class="fact-row">
-              <span class="metric-item" title="Summit elevation">
-                <span class="material-symbols-outlined metric-icon" aria-hidden="true">elevation</span>
-                <span class="visually-hidden">Summit: </span>
-                <span>{formatElevation(nl.elevationMeters, store.distanceUnit)}</span>
-              </span>
-            </div>
-          {/if}
-          {#if sacredRel}
-            <div class="street-religion-section" data-testid="inspector-natural-sacred">
-              <div class="street-religion-row">
-                <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
-                <span class="faith-dot" style:background={sacredRel.colorHex} aria-hidden="true"></span>
-                <span class="faith-name">{sacredRel.name}</span>
-                <span class="holy-role">Sacred Site</span>
-              </div>
-            </div>
-          {/if}
-        </div>
-      {/if}
-      {#if shownHit}
-        <InspectorTerrainFooter
-          biome={shownHit.biome}
-          showBiomeRow={nl.kind === 'peak'}
-          elevationMeters={shownHit.elevationMeters}
-          tempMeanC={shownHit.tempMeanC}
-          precipMm={shownHit.precipMm}
-          seismicHazard={shownHit.seismicHazard}
-          distanceUnit={store.distanceUnit}
-          tempUnit={store.tempUnit}
-        />
-      {/if}
     {:else if subject.kind === 'open-ground'}
       {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
       <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
@@ -2048,42 +2142,6 @@
         distanceUnit={store.distanceUnit}
         tempUnit={store.tempUnit}
       />
-    {:else if subject.kind === 'water'}
-      {@const sacredRel =
-        inspectedNaturalLandmark?.sacredReligionId != null
-          ? (store.summary?.religions ?? []).find((r) => r.id === inspectedNaturalLandmark.sacredReligionId) ?? null
-          : null}
-      {#if shownHit && (shownHit.biome === 'lake' || inspectedNaturalLandmark?.kind === 'lake')}
-        {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
-        {#if crumbs.length > 0}
-          <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={false} />
-        {/if}
-      {/if}
-      {#if sacredRel}
-        <div class="volcano-body tabular" data-testid="inspector-natural-sacred">
-          <div class="street-religion-section">
-            <div class="street-religion-row">
-              <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
-              <span class="faith-dot" style:background={sacredRel.colorHex} aria-hidden="true"></span>
-              <span class="faith-name">{sacredRel.name}</span>
-              <span class="holy-role">Sacred Site</span>
-            </div>
-          </div>
-        </div>
-      {/if}
-      {#if shownHit}
-        <InspectorTerrainFooter
-          biome={shownHit.biome}
-          showBiomeRow={false}
-          isDepth={shownHit.biome === 'ocean'}
-          elevationMeters={shownHit.elevationMeters}
-          tempMeanC={shownHit.tempMeanC}
-          precipMm={shownHit.precipMm}
-          seismicHazard={shownHit.seismicHazard}
-          distanceUnit={store.distanceUnit}
-          tempUnit={store.tempUnit}
-        />
-      {/if}
     {/if}
   </div>
   {#if dragReady}
@@ -2170,6 +2228,9 @@
 
 <style>
   .inspector-card {
+    --inspector-pad: var(--space-md);
+    --inspector-gap: var(--space-sm);
+    --inspector-row-gap: var(--space-xs);
     width: 22.5rem;
     max-width: calc(100% - 1.5rem);
     max-height: min(17.5rem, calc(100% - 1.5rem));
@@ -2221,9 +2282,10 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 0.75rem;
+    padding: var(--inspector-pad);
     display: flex;
     flex-direction: column;
+    gap: var(--inspector-pad);
   }
 
   .inspector-body:focus-visible {
@@ -2243,9 +2305,10 @@
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--inspector-gap);
     min-height: 2.75rem;
-    padding: 0.5rem 2.75rem 0.5rem 0.75rem;
+    padding-block: var(--inspector-gap);
+    padding-inline: var(--inspector-pad) 2.75rem;
     border-bottom: 1px solid var(--border-subtle);
   }
 
@@ -2296,10 +2359,6 @@
     height: 0.5rem;
     border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.35);
-    flex-shrink: 0;
-  }
-
-  .inspector-head .tier-pill {
     flex-shrink: 0;
   }
 
@@ -2438,14 +2497,18 @@
 
   .fact-list {
     margin: 0;
+    padding: 0;
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
+    font-size: 0.75rem;
+    line-height: 1.35;
   }
 
   .fact-list > div {
     display: flex;
     justify-content: space-between;
-    gap: 0.75rem;
+    align-items: baseline;
+    gap: var(--inspector-pad);
   }
 
   .fact-list dt {
@@ -2458,33 +2521,20 @@
     text-align: right;
   }
 
-  .rural-site-card {
-    display: grid;
-    gap: 0.5rem;
-  }
-  .settlement-card {
-    display: grid;
-    gap: 0.5rem;
-    padding-bottom: 0.75rem;
-  }
-
+  .rural-site-card,
+  .settlement-card,
   .river-body,
-  .volcano-body {
-    display: grid;
-    gap: 0.5rem;
-    padding-bottom: 0.75rem;
-  }
-
+  .volcano-body,
   .street-focus-block {
     display: grid;
-    gap: 0.5rem;
+    gap: var(--inspector-gap);
   }
 
   .fact-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem 1rem;
+    gap: var(--inspector-gap) var(--space-lg);
     font-size: 0.75rem;
     color: var(--text-secondary);
   }
@@ -2492,7 +2542,7 @@
   .metric-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
     font-family: var(--font-mono);
     font-size: 0.75rem;
     color: var(--text-secondary);
@@ -2513,7 +2563,7 @@
 
   .figure-block {
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-gap);
   }
 
   .figure-title {
@@ -2578,14 +2628,14 @@
   .ws-destitute { background: #594b47; }
 
   .trade-lines {
-    margin: 0.25rem 0 0;
+    margin: 0;
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
   }
 
   .trade-lines > div {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--inspector-gap);
   }
 
   .trade-lines dt {
@@ -2600,8 +2650,8 @@
 
   .faith-block {
     display: grid;
-    gap: 0.5rem;
-    padding: 0.5rem;
+    gap: var(--inspector-gap);
+    padding: var(--inspector-gap);
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
@@ -2611,7 +2661,7 @@
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--text-secondary);
@@ -2643,15 +2693,15 @@
 
   .holy-callout {
     display: grid;
-    gap: 0.25rem;
-    padding-bottom: 0.5rem;
+    gap: var(--inspector-row-gap);
+    padding-block-end: var(--inspector-gap);
     border-bottom: 1px solid var(--border-subtle);
   }
 
   .holy-head {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
     min-width: 0;
   }
 
@@ -2670,13 +2720,13 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
   }
 
   .faith-row {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
     min-width: 0;
   }
 
@@ -2739,8 +2789,8 @@
     margin: 0;
     display: grid;
     grid-template-columns: auto 1fr;
-    column-gap: 1rem;
-    row-gap: 0.25rem;
+    column-gap: var(--space-lg);
+    row-gap: var(--inspector-row-gap);
     align-items: baseline;
     font-size: 0.75rem;
   }
@@ -2762,8 +2812,8 @@
 
   .street-religion-section {
     display: grid;
-    gap: 0.25rem;
-    padding: 0.5rem;
+    gap: var(--inspector-row-gap);
+    padding: var(--inspector-gap);
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
@@ -2772,7 +2822,7 @@
   .street-religion-row {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
     font-size: 0.75rem;
     min-width: 0;
   }
@@ -2781,8 +2831,8 @@
     margin: 0;
     display: grid;
     grid-template-columns: auto 1fr;
-    column-gap: 0.75rem;
-    row-gap: 0.25rem;
+    column-gap: var(--inspector-pad);
+    row-gap: var(--inspector-row-gap);
     align-items: baseline;
     font-size: 0.75rem;
   }
@@ -2808,11 +2858,11 @@
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: start;
-    gap: 0.5rem;
+    gap: var(--inspector-gap);
   }
 
   .group-label {
-    padding-top: 0.25rem;
+    padding-block-start: var(--inspector-row-gap);
     color: var(--accent-brass);
   }
 
@@ -2822,7 +2872,7 @@
     padding: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap);
   }
 
   .item-chip {
@@ -2830,7 +2880,7 @@
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     border-radius: 4px;
-    padding: 0.25rem 0.5rem;
+    padding: var(--inspector-row-gap) var(--inspector-gap);
     font: inherit;
     font-size: 0.75rem;
     text-align: start;
@@ -2851,7 +2901,7 @@
   }
 
   .loading-telemetry {
-    padding: 1.75rem 0;
+    padding-block: var(--inspector-pad);
     display: flex;
     align-items: center;
     color: var(--text-secondary);

@@ -128,23 +128,19 @@
 
 <style>
   .terrain-foot {
-    margin-top: 0;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
     display: grid;
-    gap: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
   }
 
-  .terrain-foot:first-child {
-    margin-top: 0;
-    border-top: 0;
-    padding-top: 0;
+  .terrain-foot:not(:first-child) {
+    border-top: 1px solid var(--border-subtle);
+    padding-block-start: var(--inspector-pad, 0.75rem);
   }
 
   .terrain-biome-row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
     font-size: 0.75rem;
     color: var(--text-primary);
   }
@@ -162,7 +158,7 @@
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
     font-family: var(--font-mono);
     font-size: 0.75rem;
     color: var(--text-secondary);
@@ -171,7 +167,7 @@
   .metric-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
     min-width: 0;
     white-space: nowrap;
   }

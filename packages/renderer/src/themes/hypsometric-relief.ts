@@ -452,6 +452,22 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
       uniforms: { u_textColor: [0.14, 0.17, 0.22, 0.96], u_haloColor: [0.99, 0.99, 0.97, 0.96] },
     },
     {
+      id: 'natural-landmarks',
+      source: 'natural-landmarks',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.14, 0.13, 0.11, 1.0], u_haloColor: [0.99, 0.98, 0.95, 0.95] },
+    },
+    {
+      id: 'volcanoes',
+      source: 'volcanoes',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.24, 0.12, 0.1, 1.0], u_haloColor: [0.99, 0.98, 0.95, 0.95] },
+    },
+    {
       id: 'country-labels',
       source: 'country-labels',
       primitive: 'symbol',
@@ -490,14 +506,6 @@ export const HYPSOMETRIC_RELIEF_STYLE: MapStyleSpec = {
       visible: true,
       opacity: 1.0,
       uniforms: { u_textColor: [0.07, 0.09, 0.13, 1.0], u_haloColor: [0.99, 0.99, 0.97, 0.98] },
-    },
-    {
-      id: 'volcanoes',
-      source: 'volcanoes',
-      primitive: 'symbol',
-      visible: false,
-      opacity: 1.0,
-      uniforms: { u_textColor: [0.24, 0.12, 0.1, 1.0], u_haloColor: [0.99, 0.98, 0.95, 0.95] },
     },
     {
       id: 'mines-quarries',

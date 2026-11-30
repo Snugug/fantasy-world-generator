@@ -127,12 +127,7 @@
 <style>
   .route-body {
     display: grid;
-    gap: 0.5rem;
-    padding-bottom: 0.75rem;
-  }
-
-  .route-body:last-child {
-    padding-bottom: 0;
+    gap: var(--inspector-gap, 0.5rem);
   }
 
   .route-track {
@@ -141,7 +136,7 @@
     padding: 0 0 0 1rem;
     position: relative;
     display: grid;
-    gap: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
   }
 
   .route-track::before {
@@ -220,16 +215,16 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.5rem;
+    gap: var(--inspector-gap, 0.5rem);
   }
 
   .rail-service-card {
-    padding: 0.5rem;
+    padding: var(--inspector-gap, 0.5rem);
     background: var(--panel-inset);
     border: 1px solid var(--border-subtle);
     border-radius: 0.25rem;
     display: grid;
-    gap: 0.25rem;
+    gap: var(--inspector-row-gap, 0.25rem);
   }
 
   .service-head {

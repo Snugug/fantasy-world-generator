@@ -18,6 +18,11 @@ export const RURAL_SITE_MARKER_CHARS: Record<40 | 41 | 42 | 43 | 44, string> = {
   43: '\uE009', // mining/quarry: crossed-pick/hexagon
   44: '\uE00A', // rural industry: 6-tooth millwheel
 };
+export const NATURAL_MARKER_CHARS: Record<60 | 61 | 62, string> = {
+  60: '\uE020', // mountain peak: crisp double-peak alpine triangle
+  61: '\uE021', // forest: three-crown woodland canopy cluster
+  62: '\uE022', // lake: twin cartographic water wave ribbons
+};
 
 export interface GlyphMetrics {
   u0: number;
@@ -132,20 +137,20 @@ function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
         }
       } else if (rank === 2) {
         // Local seat: solid ink disc with halo falloff
-        if (r <= 6.5) {
-          val = Math.min(255, Math.round(192 + (6.5 - r) * 40));
+        if (r <= 7.6) {
+          val = Math.min(255, Math.round(192 + (7.6 - r) * 40));
         } else {
-          val = Math.max(0, Math.round(191 - (r - 6.5) * 32));
+          val = Math.max(0, Math.round(191 - (r - 7.6) * 32));
         }
       } else {
         // Town: opaque ivory interior + crisp dark ink ring + subtle outer halo
-        if (r <= 4.4) {
+        if (r <= 5.0) {
           val = 172;
-        } else if (r <= 7.4) {
-          const sd = 1.5 - Math.abs(r - 5.9);
+        } else if (r <= 8.2) {
+          const sd = 1.6 - Math.abs(r - 6.6);
           val = Math.min(255, Math.round(191 + sd * 38));
         } else {
-          val = Math.max(0, Math.round(191 - (r - 7.4) * 32));
+          val = Math.max(0, Math.round(191 - (r - 8.2) * 32));
         }
       }
 
@@ -307,6 +312,117 @@ function renderRuralSiteMarkerGlyph(category: 40 | 41 | 42 | 43 | 44) {
   };
 }
 
+function pointToSegDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const wx = px - ax;
+  const wy = py - ay;
+  const lenSq = vx * vx + vy * vy;
+  const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, (wx * vx + wy * vy) / lenSq)) : 0;
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function sdTriangle(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): number {
+  const d0 = pointToSegDist(px, py, ax, ay, bx, by);
+  const d1 = pointToSegDist(px, py, bx, by, cx, cy);
+  const d2 = pointToSegDist(px, py, cx, cy, ax, ay);
+  const minDist = Math.min(d0, d1, d2);
+  const c0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+  const c1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+  const c2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+  const inside = (c0 >= 0 && c1 >= 0 && c2 >= 0) || (c0 <= 0 && c1 <= 0 && c2 <= 0);
+  return inside ? minDist : -minDist;
+}
+
+function renderNaturalMarkerGlyph(category: 60 | 61 | 62) {
+  // Analytical 28x28 SDF cartographic markers matching rural-site icon density & halo calibration.
+  const size = 28;
+  const center = (size - 1) * 0.5;
+  const data = new Uint8ClampedArray(size * size);
+
+  const waveXs: number[] = [];
+  if (category === 62) {
+    for (let i = 0; i <= 16; i++) {
+      waveXs.push(-9.2 + (18.4 * i) / 16);
+    }
+  }
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = x - center;
+      const dy = y - center;
+      let sd = -10;
+
+      if (category === 60) {
+        // Mountain peak: bold double-summit alpine silhouette
+        const mainPeak = sdTriangle(dx, dy, -1.5, -9.2, -10.0, 8.2, 6.2, 8.2);
+        const sidePeak = sdTriangle(dx, dy, 4.8, -5.0, -0.8, 8.2, 10.2, 8.2);
+        sd = Math.max(mainPeak, sidePeak);
+      } else if (category === 61) {
+        // Forest: tall center conifer in front of flanking left/right pines separated by a crisp halo gap
+        const centerCrown = sdTriangle(dx, dy, 0, -10.2, -4.7, 5.2, 4.7, 5.2);
+        const leftCrown = sdTriangle(dx, dy, -6.2, -4.6, -10.4, 6.0, -2.0, 6.0);
+        const rightCrown = sdTriangle(dx, dy, 6.2, -4.6, 2.0, 6.0, 10.4, 6.0);
+        const sideCrowns = Math.min(Math.max(leftCrown, rightCrown), -(centerCrown + 1.45));
+        const centerTrunk = Math.min(1.55 - Math.abs(dx), 2.6 - Math.abs(dy - 7.2));
+        sd = Math.max(centerCrown, centerTrunk, sideCrowns);
+      } else {
+        // Lake: twin horizontal cartographic water-wave ribbons
+        let minCurveDist = Infinity;
+        for (let i = 0; i < waveXs.length - 1; i++) {
+          const x0 = waveXs[i]!;
+          const x1 = waveXs[i + 1]!;
+          const wy0 = 1.65 * Math.sin(x0 * 0.56);
+          const wy1 = 1.65 * Math.sin(x1 * 0.56);
+          minCurveDist = Math.min(
+            minCurveDist,
+            pointToSegDist(dx, dy, x0, wy0 - 3.25, x1, wy1 - 3.25),
+            pointToSegDist(dx, dy, x0, wy0 + 3.25, x1, wy1 + 3.25),
+          );
+        }
+        sd = 1.68 - minCurveDist;
+      }
+
+      let val = 0;
+      if (sd >= 0) {
+        val = Math.min(255, Math.round(194 + sd * 38));
+      } else if (sd >= -2.1) {
+        val = 172;
+      } else {
+        val = Math.max(0, Math.round(172 - (-sd - 2.1) * 38));
+      }
+      data[y * size + x] = val;
+    }
+  }
+
+  return {
+    data,
+    width: size,
+    height: size,
+    glyphWidth: 22,
+    glyphHeight: 22,
+    glyphTop: 11,
+    glyphLeft: 3,
+    glyphAdvance: 24,
+  };
+}
+
 const ATLAS_FONT_SIZE = 48;
 const ATLAS_BUFFER = 12;
 const ATLAS_FONT_FAMILY =
@@ -364,6 +480,7 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       VOLCANO_ACTIVE_CHAR,
       VOLCANO_DORMANT_CHAR,
       ...Object.values(RURAL_SITE_MARKER_CHARS),
+      ...Object.values(NATURAL_MARKER_CHARS),
     ]),
   );
   const boxes: BoxItem[] = uniqueChars.map((ch) => {
@@ -374,6 +491,9 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       const ruralCat = ([40, 41, 42, 43, 44] as const).find(
         (k) => RURAL_SITE_MARKER_CHARS[k] === ch,
       );
+      const naturalCat = ([60, 61, 62] as const).find(
+        (k) => NATURAL_MARKER_CHARS[k] === ch,
+      );
       if (rank) {
         raw = renderRankMarkerGlyph(rank);
       } else if (ch === VOLCANO_ACTIVE_CHAR) {
@@ -382,6 +502,8 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
         raw = renderVolcanoMarkerGlyph(false);
       } else if (ruralCat) {
         raw = renderRuralSiteMarkerGlyph(ruralCat);
+      } else if (naturalCat) {
+        raw = renderNaturalMarkerGlyph(naturalCat);
       } else if (tinySdf) {
         const drawn = tinySdf.draw(ch) as RawGlyph;
         // Clone data because TinySDF may reuse or expose a slice of an internal buffer

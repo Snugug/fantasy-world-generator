@@ -100,15 +100,14 @@
 
 <style>
   .crumb-nav {
-    padding-bottom: 0.5rem;
-    margin-bottom: 0.5rem;
+    padding-block-end: var(--inspector-pad, 0.75rem);
     border-bottom: 1px solid var(--border-subtle);
   }
 
-  .crumb-nav:has(+ :global(.terrain-foot)) {
+  .crumb-nav:has(+ :global(.terrain-foot)),
+  .crumb-nav:last-child {
     border-bottom: 0;
-    padding-bottom: 0;
-    margin-bottom: 0.75rem;
+    padding-block-end: 0;
   }
 
   .crumb-unclaimed {

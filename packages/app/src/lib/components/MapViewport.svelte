@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Volcano } from '@fantasy-maps/core';
   import type { MapRenderer } from '@fantasy-maps/renderer';
   import { onMount } from 'svelte';
   import {
@@ -21,7 +22,6 @@
   import MapA11yContent from './MapA11yContent.svelte';
   import MapLocationFinder from './MapLocationFinder.svelte';
   import MapInspector from './MapInspector.svelte';
-  import MapNaturalLandmarks from './MapNaturalLandmarks.svelte';
   import { mapLabelBox } from '../map-label-box.js';
   import { isOverlayChecked } from '../studioHelpers.js';
 
@@ -60,6 +60,7 @@
   let isInteracting = $state(false);
   let hoveredLabel = $state<MapA11yFeature | null>(null);
   let hoveredNaturalLandmarkId = $state<string | null>(null);
+  let hoveredVolcanoId = $state<number | null>(null);
   let downClientX = 0;
   let downClientY = 0;
   let maxMoveDist = 0;
@@ -966,18 +967,53 @@
     }
   }
 
+  type ClickableSymbolResult =
+    | { kind: 'a11y'; feature: MapA11yFeature }
+    | { kind: 'natural-landmark'; landmark: NaturalLandmarkSummary }
+    | { kind: 'volcano'; volcano: Volcano };
+
   /**
-   * Finds the visible clickable map label (landmark, ward, city, or realm) actually drawn on screen
-   * under `(sx, sy)` by querying the renderer's non-culled symbol quads directly, then resolving the
-   * matching feature from `a11yGroups`. Culled/hidden labels can never intercept hovers or clicks.
+   * Finds the visible clickable map symbol (realm, city, ward, city landmark, rural site, volcano,
+   * or natural landmark) actually drawn on screen under `(sx, sy)` by querying the renderer's
+   * non-culled symbol quads directly, then resolving the matching feature or landmark.
    */
-  function findClickableLabelAt(sx: number, sy: number): MapA11yFeature | null {
+  function findClickableSymbolAt(sx: number, sy: number): ClickableSymbolResult | null {
     const r = store.getRenderer();
     if (!r) return null;
     const hit = r.queryVisibleSymbolAt(sx, sy);
     if (!hit) return null;
 
     const cam = r.camera;
+    if (hit.kind === 'natural-landmark') {
+      const list = store.summary?.naturalLandmarks ?? [];
+      let bestNl: NaturalLandmarkSummary | null = null;
+      let bestDist = 10;
+      for (const nl of list) {
+        const [fx, fy] = cam.lonLatToScreen(nl.lon, nl.lat);
+        const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestNl = nl;
+        }
+      }
+      return bestNl ? { kind: 'natural-landmark', landmark: bestNl } : null;
+    }
+
+    if (hit.kind === 'volcano') {
+      const list = store.summary?.volcanoes ?? [];
+      let bestV: Volcano | null = null;
+      let bestDist = 10;
+      for (const v of list) {
+        const [fx, fy] = cam.lonLatToScreen(v.lon, v.lat);
+        const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestV = v;
+        }
+      }
+      return bestV ? { kind: 'volcano', volcano: bestV } : null;
+    }
+
     const maxSnapPx = 8;
     let best: MapA11yFeature | null = null;
     let bestDist = maxSnapPx;
@@ -1021,38 +1057,13 @@
       }
     }
 
-    return best;
+    return best ? { kind: 'a11y', feature: best } : null;
   }
 
-  function findNaturalLandmarkAt(sx: number, sy: number): NaturalLandmarkSummary | null {
-    if (store.zoom >= 13.5) return null;
-    const r = store.getRenderer();
-    const list = store.summary?.naturalLandmarks;
-    if (!r || !list || list.length === 0) return null;
-
-    const activeId = store.inspected?.territory
-      ? null
-      : (store.inspected?.forcedNaturalLandmarkId ?? null);
-
-    let best: NaturalLandmarkSummary | null = null;
-    let bestD2 = Infinity;
-    for (const nl of list) {
-      if (nl.id === activeId) continue;
-      const [px, py] = r.camera.lonLatToScreen(nl.lon, nl.lat);
-      if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
-      const halfW = nl.sacredReligionId != null ? 22 : 14;
-      const halfH = 14;
-      const dx = sx - px;
-      const dy = sy - py;
-      if (Math.abs(dx) <= halfW && Math.abs(dy) <= halfH) {
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          best = nl;
-        }
-      }
-    }
-    return best;
+  function applyHoveredSymbol(hitSym: ClickableSymbolResult | null): void {
+    hoveredLabel = hitSym?.kind === 'a11y' ? hitSym.feature : null;
+    hoveredNaturalLandmarkId = hitSym?.kind === 'natural-landmark' ? hitSym.landmark.id : null;
+    hoveredVolcanoId = hitSym?.kind === 'volcano' ? hitSym.volcano.id : null;
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -1064,8 +1075,7 @@
 
     // Hover path (mouse moving with 0 buttons pressed)
     if (!activePointers.has(e.pointerId)) {
-      hoveredLabel = findClickableLabelAt(sx, sy);
-      hoveredNaturalLandmarkId = hoveredLabel ? null : (findNaturalLandmarkAt(sx, sy)?.id ?? null);
+      applyHoveredSymbol(findClickableSymbolAt(sx, sy));
       const [lon, lat] = r.camera.screenToLonLat(sx, sy);
       store.cursorLon = lon;
       store.cursorLat = lat;
@@ -1161,26 +1171,34 @@
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
         const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-        hoveredLabel = findClickableLabelAt(sx, sy);
-        const clickedNatural = !hoveredLabel ? findNaturalLandmarkAt(sx, sy) : null;
-        hoveredNaturalLandmarkId = clickedNatural?.id ?? null;
+        const hitSym = findClickableSymbolAt(sx, sy);
+        applyHoveredSymbol(hitSym);
         if (!hadMultiTouch && totalDist < 6) {
           if (e.target === canvasEl) {
             activeLayer = null;
             store.clearFocusedFeature();
-            // Clicking any drawn label (realm, city, ward, landmark) inspects that feature directly.
-            const clickedFeature = hoveredLabel;
-            if (clickedFeature) {
+            // Clicking any drawn label/icon (realm, city, ward, landmark, rural, natural) inspects it directly.
+            if (hitSym?.kind === 'a11y') {
+              const clickedFeature = hitSym.feature;
               store.cursorLon = clickedFeature.lon;
               store.cursorLat = clickedFeature.lat;
               store.inspectAt(clickedFeature.lon, clickedFeature.lat);
               store.inspectPlace(clickedFeature.lon, clickedFeature.lat, clickedFeature);
-            } else if (clickedNatural) {
+            } else if (hitSym?.kind === 'natural-landmark') {
+              const clickedNatural = hitSym.landmark;
               store.cursorLon = clickedNatural.lon;
               store.cursorLat = clickedNatural.lat;
               store.inspectAt(clickedNatural.lon, clickedNatural.lat);
               store.inspectPlace(clickedNatural.lon, clickedNatural.lat, null, {
                 forcedNaturalLandmarkId: clickedNatural.id,
+              });
+            } else if (hitSym?.kind === 'volcano') {
+              const clickedVolcano = hitSym.volcano;
+              store.cursorLon = clickedVolcano.lon;
+              store.cursorLat = clickedVolcano.lat;
+              store.inspectAt(clickedVolcano.lon, clickedVolcano.lat);
+              store.inspectPlace(clickedVolcano.lon, clickedVolcano.lat, null, {
+                forcedVolcanoId: clickedVolcano.id,
               });
             } else {
               store.cursorLon = lon;
@@ -1219,8 +1237,7 @@
     r.camera.zoomAtScreenPoint(delta, sx, sy);
     store.onCameraMoved();
     const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-    hoveredLabel = findClickableLabelAt(sx, sy);
-    hoveredNaturalLandmarkId = hoveredLabel ? null : (findNaturalLandmarkAt(sx, sy)?.id ?? null);
+    applyHoveredSymbol(findClickableSymbolAt(sx, sy));
     store.cursorLon = lon;
     store.cursorLat = lat;
     store.inspectAt(lon, lat);
@@ -1270,9 +1287,14 @@
     onpointerleave={() => {
       hoveredLabel = null;
       hoveredNaturalLandmarkId = null;
+      hoveredVolcanoId = null;
     }}
     onwheel={onWheel}
-    style:cursor={isInteracting ? 'grabbing' : hoveredLabel || hoveredNaturalLandmarkId ? 'pointer' : 'grab'}
+    style:cursor={isInteracting
+      ? 'grabbing'
+      : hoveredLabel || hoveredNaturalLandmarkId || hoveredVolcanoId !== null
+        ? 'pointer'
+        : 'grab'}
   >
     {#if htmlInCanvas}
       <MapA11yContent
@@ -1307,9 +1329,16 @@
     />
   {/if}
 
-  <MapNaturalLandmarks {store} {cameraKey} hoveredId={hoveredNaturalLandmarkId} />
-
-  <MapInspector bind:this={inspector} {store} {cameraKey} restoreFocus={restoreFocusFromInspector} />
+  <MapInspector
+    bind:this={inspector}
+    {store}
+    {cameraKey}
+    {hoveredNaturalLandmarkId}
+    hoveredWard={hoveredLabel?.kind === 'ward'
+      ? { settlementId: hoveredLabel.settlementId, wardId: hoveredLabel.wardId }
+      : null}
+    restoreFocus={restoreFocusFromInspector}
+  />
 
   <MapLocationFinder
     open={finderOpen}
