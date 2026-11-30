@@ -92,9 +92,13 @@ export function collectIconNames(srcDir) {
     const source = readFileSync(file, 'utf8');
     let context = source;
     if (file.endsWith('.svelte')) {
-      const view = file.replace(/\.svelte$/, '.view');
-      if (existsSync(`${view}.svelte.ts`)) context += readFileSync(`${view}.svelte.ts`, 'utf8');
-      if (existsSync(view)) for (const part of sourceFiles(view)) context += readFileSync(part, 'utf8');
+      // Its own view modules, and those of a parent whose view it is handed (it imports that view's type).
+      const views = new Set([file.replace(/\.svelte$/, '.view')]);
+      for (const m of source.matchAll(/from '(\.\/[\w.-]+\.view)\.svelte\.js'/g)) views.add(join(file, '..', m[1]));
+      for (const view of views) {
+        if (existsSync(`${view}.svelte.ts`)) context += readFileSync(`${view}.svelte.ts`, 'utf8');
+        if (existsSync(view)) for (const part of sourceFiles(view)) context += readFileSync(part, 'utf8');
+      }
     }
     for (const n of iconNamesInSource(source, file, context)) names.add(n);
   }

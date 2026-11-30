@@ -1,0 +1,181 @@
+/* A popover in the top layer, tethered to the place inspected (the map's `--map-inspected` anchor).
+   The card itself does not scroll: the close button stays put while the body scrolls under it. */
+.inspector-card {
+  width: 22.5rem;
+  max-width: calc(100% - 1.5rem);
+  max-height: min(17.5rem, calc(100% - 1.5rem));
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  position-anchor: --map-inspected;
+  /* Hidden while the place it describes is off the map's edge. */
+  position-visibility: anchor-visible;
+}
+
+.inspector-card:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Tethered only where the browser can: elsewhere the popover keeps its default place, centred. */
+@supports (position-area: block-end) {
+  .inspector-card {
+    inset: auto;
+    margin: 1rem;
+    position-area: block-end;
+    position-try-fallbacks: flip-block, inline-end, inline-start;
+  }
+
+  /* The focus ring or frame reaches about 1.25rem below the place (MapA11yContent.svelte). */
+  .inspector-card.clear-badge {
+    margin: 1.75rem;
+  }
+}
+
+/* User-placed coordinates override anchor tethering and default popover margins. */
+.inspector-card.repositioned,
+.inspector-card.clear-badge.repositioned {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  position-anchor: none;
+  position-area: none;
+  position-try-fallbacks: none;
+  position-visibility: always;
+}
+
+.inspector-card.dragging {
+  box-shadow: 0 0.75rem 2.25rem rgba(5, 8, 13, 0.64);
+  border-color: var(--accent-brass);
+}
+
+.inspector-body {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Focus in the scrolling body is shown round the whole card, whose outline follows its corners. */
+.inspector-body:focus-visible {
+  outline: none;
+}
+
+.inspector-card:has(.inspector-body:focus-visible) {
+  outline: 2px solid var(--accent-brass-strong);
+  outline-offset: 0;
+}
+
+.inspector-body > * {
+  flex-shrink: 0;
+}
+
+.inspector-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 2.75rem 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inspector-head.draggable {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.head-icon {
+  flex-shrink: 0;
+  color: var(--accent-brass);
+}
+
+.head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.close-btn {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.25rem;
+  display: inline-flex;
+  background: transparent;
+  border: 0;
+  border-radius: 0.5rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.fact-list {
+  margin: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.fact-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.fact-list dt {
+  color: var(--text-secondary);
+}
+
+.fact-list dd {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.rural-site-card {
+  display: grid;
+  gap: 0.5rem;
+}
+
+
+.close-btn:hover {
+  color: var(--accent-brass);
+}
+
+abbr.metric-chip {
+  justify-self: start;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-decoration: none;
+  border: none;
+  cursor: help;
+  pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+abbr.metric-chip .material-symbols-outlined {
+  color: var(--accent-brass);
+}
+
+
+
+.fact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
