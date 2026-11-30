@@ -60,14 +60,28 @@ function fenceMaterialForStyle(style: CitySiteContext['style']): WallMaterial {
 }
 
 function expandBounds(buf: Int16Array, padM: number, bounds: [number, number, number, number]): void {
+  if (buf.length < 2) return;
+  // Dequantizing and padding never reorder two values, so the extremes of the stored integers give the extremes in meters.
+  let minQx = 32767;
+  let minQy = 32767;
+  let maxQx = -32768;
+  let maxQy = -32768;
   for (let i = 0; i + 1 < buf.length; i += 2) {
-    const x = dequantizeCityMeters(buf[i]!);
-    const y = dequantizeCityMeters(buf[i + 1]!);
-    if (x - padM < bounds[0]) bounds[0] = x - padM;
-    if (y - padM < bounds[1]) bounds[1] = y - padM;
-    if (x + padM > bounds[2]) bounds[2] = x + padM;
-    if (y + padM > bounds[3]) bounds[3] = y + padM;
+    const qx = buf[i]!;
+    const qy = buf[i + 1]!;
+    if (qx < minQx) minQx = qx;
+    if (qx > maxQx) maxQx = qx;
+    if (qy < minQy) minQy = qy;
+    if (qy > maxQy) maxQy = qy;
   }
+  const minX = dequantizeCityMeters(minQx) - padM;
+  const minY = dequantizeCityMeters(minQy) - padM;
+  const maxX = dequantizeCityMeters(maxQx) + padM;
+  const maxY = dequantizeCityMeters(maxQy) + padM;
+  if (minX < bounds[0]) bounds[0] = minX;
+  if (minY < bounds[1]) bounds[1] = minY;
+  if (maxX > bounds[2]) bounds[2] = maxX;
+  if (maxY > bounds[3]) bounds[3] = maxY;
 }
 
 type CorridorSeg = [number, number, number, number, number];
@@ -573,6 +587,26 @@ export function buildPeriUrbanBelt(
     return true;
   };
 
+  /**
+   * `pushGround(pts, 'canopy-zone', 3, 11)` for a tree crown or vine row: a counter-clockwise polygon with
+   * finite corners, sides of 3 m or more and an area of 17 m² or more. `ensureClosedUniqueRing` returns such
+   * a ring unchanged (its thresholds are 0.25 m and 10 m²), so the corners are encoded as they are.
+   */
+  const pushCanopy = (pts: ReadonlyArray<Pt>): void => {
+    groundAreas.push({
+      id: gId++,
+      kind: 'canopy-zone',
+      wardId,
+      ring: encodeMeterRing(pts),
+      tone: 3,
+      minZoom: 7,
+      styleIndex,
+      detailLabel: undefined,
+      parcelForm: undefined,
+      produceGood: undefined,
+    });
+  };
+
   const pushEnclosure = (ringPts: Pt[], material: WallMaterial = fenceMat): void => {
     if (ringPts.length < 3) return;
     enclosures.push({
@@ -794,7 +828,7 @@ export function buildPeriUrbanBelt(
           const uMid = (uMin + uMax) * 0.5;
           const wx = cStats.cx + uMid * cosA - v * sinA;
           const wy = cStats.cy + uMid * sinA + v * cosA;
-          pushGround(rectPoly(rowLen, 3.1, axisRad, wx, wy), 'canopy-zone', 3, 11);
+          pushCanopy(rectPoly(rowLen, 3.1, axisRad, wx, wy));
         }
       }
       return;
@@ -818,12 +852,27 @@ export function buildPeriUrbanBelt(
       if (v < minV) minV = v;
       if (v > maxV) maxV = v;
     }
+    // Every crown is `regularPoly(6, treeR, axisRad, tx, ty)`: the corner offsets are the same for the whole orchard.
+    const crownDx: number[] = [];
+    const crownDy: number[] = [];
+    const crown: Pt[] = [];
+    for (let i = 0; i < 6; i++) {
+      const a = axisRad + (i / 6) * Math.PI * 2;
+      crownDx.push(Math.cos(a) * treeR);
+      crownDy.push(Math.sin(a) * treeR);
+      crown.push([0, 0]);
+    }
     for (let ly = minV + step * 0.45; ly <= maxV - step * 0.3; ly += step) {
       for (let lx = minU + step * 0.45; lx <= maxU - step * 0.3; lx += step) {
         const tx = cStats.cx + lx * cosA - ly * sinA;
         const ty = cStats.cy + lx * sinA + ly * cosA;
         if (pointInPoly(tx, ty, canopyInset)) {
-          pushGround(regularPoly(6, treeR, axisRad, tx, ty), 'canopy-zone', 3, 11);
+          for (let i = 0; i < 6; i++) {
+            const c = crown[i]!;
+            c[0] = tx + crownDx[i]!;
+            c[1] = ty + crownDy[i]!;
+          }
+          pushCanopy(crown);
         }
       }
     }
