@@ -346,6 +346,80 @@ function pointInRingWithBbox(x: number, y: number, item: MeterRingWithBbox): boo
   return pointInPoly(x, y, item.ring);
 }
 
+/** A ring's edges filed under the horizontal bands they pass through (edge `i` runs from vertex `i - 1` to vertex `i`). */
+interface RingBands {
+  minY: number;
+  bandsPerMeter: number;
+  lastBand: number;
+  /** Band `b` holds `edges[start[b] .. start[b + 1])`. */
+  start: Int32Array;
+  edges: Int32Array;
+}
+
+/** Bands for a long ring, or null for one short enough to test edge by edge (or with no usable height). */
+function buildRingBands(item: MeterRingWithBbox): RingBands | null {
+  const ring = item.ring;
+  const n = ring.length;
+  if (n < 24) return null;
+  const minY = item.bbox[1];
+  const span = item.bbox[3] - minY;
+  if (!(span > 0) || !Number.isFinite(span)) return null;
+  for (let i = 0; i < n; i++) {
+    if (!Number.isFinite(ring[i]![0]) || !Number.isFinite(ring[i]![1])) return null;
+  }
+  const bandCount = Math.min(256, n >> 1);
+  const lastBand = bandCount - 1;
+  const bandsPerMeter = bandCount / span;
+  const bandOf = (y: number): number => Math.max(0, Math.min(lastBand, Math.floor((y - minY) * bandsPerMeter)));
+  const start = new Int32Array(bandCount + 1);
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const yi = ring[i]![1];
+    const yj = ring[j]![1];
+    const lo = bandOf(yi < yj ? yi : yj);
+    const hi = bandOf(yi < yj ? yj : yi);
+    for (let b = lo; b <= hi; b++) start[b + 1]!++;
+  }
+  for (let b = 0; b < bandCount; b++) start[b + 1]! += start[b]!;
+  const edges = new Int32Array(start[bandCount]!);
+  const fill = start.slice(0, bandCount);
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const yi = ring[i]![1];
+    const yj = ring[j]![1];
+    const lo = bandOf(yi < yj ? yi : yj);
+    const hi = bandOf(yi < yj ? yj : yi);
+    for (let b = lo; b <= hi; b++) edges[fill[b]!++] = i;
+  }
+  return { minY, bandsPerMeter, lastBand, start, edges };
+}
+
+/**
+ * `pointInRingWithBbox` for a ring with bands: the same crossing test edge for edge, run only on the
+ * edges filed under the point's band. An edge counts only when the point's height lies within the
+ * edge's own, and every such edge is in that band, so the crossings counted are the same ones.
+ */
+function pointInBandedRing(x: number, y: number, item: MeterRingWithBbox, bands: RingBands): boolean {
+  const [minX, minY, maxX, maxY] = item.bbox;
+  if (x < minX || x > maxX || y < minY || y > maxY) return false;
+  const ring = item.ring;
+  const n = ring.length;
+  let band = Math.floor((y - bands.minY) * bands.bandsPerMeter);
+  if (band > bands.lastBand) band = bands.lastBand;
+  const edges = bands.edges;
+  let inside = false;
+  for (let k = bands.start[band]!, end = bands.start[band + 1]!; k < end; k++) {
+    const i = edges[k]!;
+    const pi = ring[i]!;
+    const pj = ring[i === 0 ? n - 1 : i - 1]!;
+    const xi = pi[0];
+    const yi = pi[1];
+    const xj = pj[0];
+    const yj = pj[1];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 function clipSegmentToBox(
   ax: number,
   ay: number,
@@ -637,19 +711,23 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
       ([rx, ry]) => Math.abs(Math.abs(rx) - clipBoundM) < 0.5 && Math.abs(Math.abs(ry) - clipBoundM) < 0.5,
     );
 
+  const landmassBands: Array<RingBands | null> = landmassRings.map(buildRingBands);
+  const lakeBands: Array<RingBands | null> = lakeRings.map(buildRingBands);
+  const inRing = (x: number, y: number, item: MeterRingWithBbox, bands: RingBands | null): boolean =>
+    bands ? pointInBandedRing(x, y, item, bands) : pointInRingWithBbox(x, y, item);
   const isInOceanOrLake = (x: number, y: number): boolean => {
     if (fullBoxDryLand) return false;
     if (hasLandmassPolys) {
       let insideCount = 0;
       for (let i = 0; i < landmassRings.length; i++) {
-        if (pointInRingWithBbox(x, y, landmassRings[i]!)) insideCount++;
+        if (inRing(x, y, landmassRings[i]!, landmassBands[i]!)) insideCount++;
       }
       if (insideCount % 2 === 0) return true;
     } else if (sampleElevation(x, y) < 0) {
       return true;
     }
     for (let i = 0; i < lakeRings.length; i++) {
-      if (pointInRingWithBbox(x, y, lakeRings[i]!)) return true;
+      if (inRing(x, y, lakeRings[i]!, lakeBands[i]!)) return true;
     }
     return false;
   };
