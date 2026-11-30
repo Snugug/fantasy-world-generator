@@ -46,6 +46,10 @@
     return `map-location-option-${idx}`;
   }
 
+  function optionKindLabel(kind: MapA11yFeature['kind']): string {
+    return kind === 'rural-site' ? 'rural site' : kind;
+  }
+
   $effect(() => {
     if (matches.length === 0 || activeIndex >= matches.length) {
       activeIndex = 0;
@@ -261,7 +265,7 @@
             <span class="option-name">{match.name}</span>
             <span class="option-subtitle">{match.subtitle}</span>
           </span>
-          <span class="option-kind">{match.kind}</span>
+          <span class="option-kind">{optionKindLabel(match.kind)}</span>
         </li>
       {/each}
     {/if}
