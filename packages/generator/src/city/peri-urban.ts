@@ -921,32 +921,12 @@ export function buildPeriUrbanBelt(
     }
     return p;
   };
-  // Plain bounding box of every corridor segment: two segments whose boxes are apart cannot cross.
   const corridorCount = corridorSegs.length;
-  const corridorBoxes = new Float64Array(corridorCount * 4);
-  for (let i = 0; i < corridorCount; i++) {
-    const s = corridorSegs[i]!;
-    corridorBoxes[i * 4] = Math.min(s[0], s[2]);
-    corridorBoxes[i * 4 + 1] = Math.max(s[0], s[2]);
-    corridorBoxes[i * 4 + 2] = Math.min(s[1], s[3]);
-    corridorBoxes[i * 4 + 3] = Math.max(s[1], s[3]);
-  }
   const corridorSplitBoxes = clearanceBoxesOf(corridorSegs);
+  // Every corridor segment is put to the crossing test itself: boxes that are apart do not prove
+  // that test false when all four points lie on one line to within rounding.
   const segmentCrossesCorridor = (ax: number, ay: number, bx: number, by: number): boolean => {
-    const minX = Math.min(ax, bx);
-    const maxX = Math.max(ax, bx);
-    const minY = Math.min(ay, by);
-    const maxY = Math.max(ay, by);
     for (let i = 0; i < corridorCount; i++) {
-      const o = i * 4;
-      if (
-        corridorBoxes[o + 1]! < minX ||
-        corridorBoxes[o]! > maxX ||
-        corridorBoxes[o + 3]! < minY ||
-        corridorBoxes[o + 2]! > maxY
-      ) {
-        continue;
-      }
       const s = corridorSegs[i]!;
       if (segsIntersect(ax, ay, bx, by, s[0], s[1], s[2], s[3])) return true;
     }
@@ -1092,41 +1072,11 @@ export function buildPeriUrbanBelt(
     }
     return isPolyStrictlyDry(cur, marginM) ? cur : [];
   };
-  const nearCorridors: number[] = [];
   const polyCrossesCorridor = (poly: ReadonlyArray<Pt>): boolean => {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]!;
-      if (p[0] < minX) minX = p[0];
-      if (p[1] < minY) minY = p[1];
-      if (p[0] > maxX) maxX = p[0];
-      if (p[1] > maxY) maxY = p[1];
-    }
-    // Only corridor segments whose box meets the polygon's box can cross one of its edges.
-    nearCorridors.length = 0;
-    for (let i = 0; i < corridorCount; i++) {
-      const o = i * 4;
-      if (
-        corridorBoxes[o + 1]! < minX ||
-        corridorBoxes[o]! > maxX ||
-        corridorBoxes[o + 3]! < minY ||
-        corridorBoxes[o + 2]! > maxY
-      ) {
-        continue;
-      }
-      nearCorridors.push(i);
-    }
-    if (nearCorridors.length === 0) return false;
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i]!;
       const b = poly[(i + 1) % poly.length]!;
-      for (let k = 0; k < nearCorridors.length; k++) {
-        const s = corridorSegs[nearCorridors[k]!]!;
-        if (segsIntersect(a[0], a[1], b[0], b[1], s[0], s[1], s[2], s[3])) return true;
-      }
+      if (segmentCrossesCorridor(a[0], a[1], b[0], b[1])) return true;
     }
     return false;
   };
