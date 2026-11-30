@@ -3,6 +3,7 @@ import {
   encodeMeterPolyline,
   encodeMeterRing,
   lonLatToLocalMeters,
+  quantizeCityMeters,
   type CityBuildingFootprint,
   type CityBuildingKind,
   type CityGroundArea,
@@ -570,11 +571,13 @@ export function buildPeriUrbanBelt(
   ): boolean => {
     const clean = ensureClosedUniqueRing(rawPts, 10);
     if (!clean) return false;
+    const ring = encodeMeterRing(clean);
+    if (kind === 'canopy-zone') noteCanopyRing(ring);
     groundAreas.push({
       id: gId++,
       kind,
       wardId,
-      ring: encodeMeterRing(clean),
+      ring,
       tone: tone & 3,
       // Emit continuously from z7 (same zoom as city-ground layer) so fields, canopies & intramural plots
       // never pop in abruptly at mid-zooms — everything scales continuously like a real map.
@@ -587,17 +590,47 @@ export function buildPeriUrbanBelt(
     return true;
   };
 
+  // Extremes of the stored integers of every canopy ring, kept as the rings are written: there are far
+  // more canopies than anything else, and the belt's bounds need only these four numbers from them.
+  let canopyMinQx = 32767;
+  let canopyMinQy = 32767;
+  let canopyMaxQx = -32768;
+  let canopyMaxQy = -32768;
+  const noteCanopyRing = (ring: Int16Array): void => {
+    for (let i = 0; i + 1 < ring.length; i += 2) {
+      const qx = ring[i]!;
+      const qy = ring[i + 1]!;
+      if (qx < canopyMinQx) canopyMinQx = qx;
+      if (qx > canopyMaxQx) canopyMaxQx = qx;
+      if (qy < canopyMinQy) canopyMinQy = qy;
+      if (qy > canopyMaxQy) canopyMaxQy = qy;
+    }
+  };
+
   /**
    * `pushGround(pts, 'canopy-zone', 3, 11)` for a tree crown or vine row: a counter-clockwise polygon with
    * finite corners, sides of 3 m or more and an area of 17 m² or more. `ensureClosedUniqueRing` returns such
-   * a ring unchanged (its thresholds are 0.25 m and 10 m²), so the corners are encoded as they are.
+   * a ring unchanged (its thresholds are 0.25 m and 10 m²) and `encodeMeterRing` drops no closing corner
+   * from it, so each corner is quantized as it is.
    */
   const pushCanopy = (pts: ReadonlyArray<Pt>): void => {
+    const n = pts.length;
+    const ring = new Int16Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const qx = quantizeCityMeters(pts[i]![0]);
+      const qy = quantizeCityMeters(pts[i]![1]);
+      ring[i * 2] = qx;
+      ring[i * 2 + 1] = qy;
+      if (qx < canopyMinQx) canopyMinQx = qx;
+      if (qx > canopyMaxQx) canopyMaxQx = qx;
+      if (qy < canopyMinQy) canopyMinQy = qy;
+      if (qy > canopyMaxQy) canopyMaxQy = qy;
+    }
     groundAreas.push({
       id: gId++,
       kind: 'canopy-zone',
       wardId,
-      ring: encodeMeterRing(pts),
+      ring,
       tone: 3,
       minZoom: 7,
       styleIndex,
@@ -2024,7 +2057,12 @@ export function buildPeriUrbanBelt(
   if (groundAreas.length === 0 && periBuildings.length === 0) return undefined;
 
   const bounds: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const g of groundAreas) expandBounds(g.ring, 0, bounds);
+  for (const g of groundAreas) {
+    if (g.kind !== 'canopy-zone') expandBounds(g.ring, 0, bounds);
+  }
+  if (canopyMinQx <= canopyMaxQx) {
+    expandBounds(Int16Array.of(canopyMinQx, canopyMinQy, canopyMaxQx, canopyMaxQy), 0, bounds);
+  }
   for (const wl of waterLines) expandBounds(wl.coords, wl.widthMeters, bounds);
   for (const enc of enclosures) expandBounds(enc.coords, enc.thicknessMeters, bounds);
   for (const b of periBuildings) expandBounds(b.ring, 0, bounds);
