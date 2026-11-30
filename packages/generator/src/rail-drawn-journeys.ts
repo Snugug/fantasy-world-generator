@@ -48,7 +48,7 @@ export interface DrawnReadings {
   kmByPiece: WeakMap<object, number>;
   /** A route's tangents at its two ends (from end, to end), by the coordinates. */
   tangents: WeakMap<object, [[number, number], [number, number]]>;
-  /** Straight kilometres between two settlements, by `a * 2^26 + b`. */
+  /** Straight kilometres between two settlements, by `a * 2^26 + b` (whole ids from 0 to under 2^26; others are not kept). */
   straightKm: Map<number, number>;
   /** The settlements by id. */
   byId: Map<number, WorldState['settlements'][number]> | null;
@@ -220,7 +220,7 @@ export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>
       if (to <= from) continue;
       const b = byId.get(to)!;
       let straight: number | undefined;
-      if (kept) {
+      if (kept && from >= 0 && to < 0x4000000 && Number.isInteger(from) && Number.isInteger(to)) {
         const key = from * 0x4000000 + to;
         straight = kept.straightKm.get(key);
         if (straight === undefined) kept.straightKm.set(key, (straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000));

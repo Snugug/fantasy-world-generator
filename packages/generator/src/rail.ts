@@ -1,6 +1,7 @@
 import {
   BIOMES,
   DEFAULT_TRAVEL_SPEEDS_KMH,
+  type RailService,
   type Route,
   type Settlement,
   type TransportTechParams,
@@ -493,11 +494,28 @@ interface RailPlanMemo {
   turnOf?: Float64Array;
   /** Metres between the two cell centres of each half-edge (NaN: not yet worked out). The same in every plan. */
   stepMeters?: Float64Array;
-  /** Metres between two settlements, one row per settlement (by its place in `distIndex`), NaN where not yet worked out. */
-  distIndex?: Map<Settlement, number>;
+  /** Metres between two settlements: `distOf[id]` is the settlement of that id, `distRows[id]` its row by the other id (NaN where not yet worked out). */
+  distOf?: Array<Settlement | undefined>;
   distRows?: Array<Float64Array | undefined>;
   /** The cells within two cells of a cell (`ringOf`), by cell. The same in every plan. */
   rings?: Map<number, number[]>;
+  /**
+   * What each line taken into the hours between settlements changed there, in the order the last plan
+   * took them: the line (its stops and the hours of its legs) and each cell of the hours it lowered,
+   * with the new value. The same line after the same lines before it changes the same cells.
+   */
+  taken?: Array<{ stops: number[]; hours: number[]; cells: Int32Array; values: Float64Array }>;
+  /**
+   * Set by a caller that plans several times: a plan then leaves the world's rail services unset and
+   * puts how to work them out in `servicesAsked`, for the caller to run after its last plan.
+   */
+  servicesOnAsk?: boolean;
+  servicesAsked?: () => RailService[];
+  /** Where track through each cell runs: Mercator x and y, and lon and lat (a settlement's place in its cell, else the cell's centre). */
+  nodes?: { nx: Float64Array; ny: Float64Array; lon: Float64Array; lat: Float64Array };
+  /** The corridors kept in `corridor`, and each ellipse of `ellipse` cut down to one of them (by ellipse, then corridor). */
+  keptCorridors?: WeakSet<Uint8Array>;
+  bandsWithin?: WeakMap<Uint8Array, WeakMap<Uint8Array, Uint8Array>>;
   /** What the plans have read of each step on the ground (see HalfEdgeGround). */
   ground?: HalfEdgeGround;
 }
@@ -953,6 +971,8 @@ class PlanarRailGraphState {
   readonly segments: RailSegmentMerc[] = [];
   /** 1 within two cells of a station or a search's end station: lines converge there, so no parallel-corridor penalty. */
   readonly stationRing: Uint8Array;
+  /** 1 once the cells round a cell have had their `railRingDist` brought down to 2 (see `addPath`). */
+  private readonly ringSpread: Uint8Array;
   readonly nodeNeighbors = new Map<number, Set<number>>();
   /** Axis of a station with two or more tracks: every track there leaves along it, one way or the other. */
   readonly stationAxis = new Map<number, [number, number]>();
@@ -1010,6 +1030,7 @@ class PlanarRailGraphState {
     this.nearRailNodeCount = new Uint8Array(state.mesh.cellCount);
     this.builtHalfEdge = new Uint8Array(state.mesh.cellNeighborIds.length);
     this.stationRing = new Uint8Array(state.mesh.cellCount);
+    this.ringSpread = new Uint8Array(state.mesh.cellCount);
     this.segBuckets = new Array<number[] | undefined>(RAIL_GRID_SIZE * RAIL_GRID_SIZE).fill(undefined);
     const { bounds } = state.meta;
     const [nx0, ny0] = lonLatToMercatorNormalized(bounds.minLon, bounds.minLat);
@@ -1049,6 +1070,9 @@ class PlanarRailGraphState {
         if (isNewNode && this.nearRailNodeCount[nb]! < 255) {
           this.nearRailNodeCount[nb]!++;
         }
+        // The cells round `nb` are marked the first time it stands next to track (the marks only go down).
+        if (this.ringSpread[nb] === 1) continue;
+        this.ringSpread[nb] = 1;
         const s2 = mesh.cellNeighborOffsets[nb]!;
         const e2 = mesh.cellNeighborOffsets[nb + 1]!;
         for (let k2 = s2; k2 < e2; k2++) {
@@ -1999,6 +2023,7 @@ export function generateEngineeredRailRoutes(
   const crowdingLines = new Set<string>();
   let spurSteps: SpurStep[] = [];
   const memo = createRailPlanMemo();
+  memo.servicesOnAsk = true;
   // Routes and settlements stay as they are while the network is planned: what the drawn readings work out of them is kept.
   const drawn = createDrawnReadings();
   /** Every line barred between plans, with its check and faults: put on the last plan's report. */
@@ -2554,6 +2579,8 @@ export function generateEngineeredRailRoutes(
   }
   const finalReport = railPlanReports.get(state);
   if (finalReport && barredLog.length > 0) finalReport.barredLines = barredLog;
+  // The services of the plan kept (see RailPlanMemo.servicesOnAsk).
+  if (memo.servicesAsked) state.railServices = memo.servicesAsked();
   return out;
 }
 
@@ -2785,6 +2812,7 @@ function planEngineeredRailRoutes(
   if (orderedSettlements.length < 2) return [];
   // Searches no plan has asked for since the plan before last are let go.
   memo.round++;
+  memo.servicesAsked = undefined;
   for (const [key, list] of memo.legs) {
     const kept = list.filter((e) => e.round >= memo.round - 2);
     if (kept.length === 0) memo.legs.delete(key);
@@ -2800,12 +2828,15 @@ function planEngineeredRailRoutes(
   // Only the settlement that owns its cell can be a station.
   const stationable = orderedSettlements.filter((s) => settlementByCell.get(s.cellId) === s);
 
-  const nodeNx = new Float64Array(mesh.cellCount);
-  const nodeNy = new Float64Array(mesh.cellCount);
+  // Where track through each cell runs: the same in every plan (the same settlements on the same mesh), so worked out once; only read.
+  const keptNodes = memo.nodes;
+  const nodeNx = keptNodes ? keptNodes.nx : new Float64Array(mesh.cellCount);
+  const nodeNy = keptNodes ? keptNodes.ny : new Float64Array(mesh.cellCount);
   /** Where track through each cell runs (see `lonLatOf`): its settlement's place, else the cell's centre. */
-  const nodeLon = new Float64Array(mesh.cellCount);
-  const nodeLat = new Float64Array(mesh.cellCount);
-  for (let c = 0; c < mesh.cellCount; c++) {
+  const nodeLon = keptNodes ? keptNodes.lon : new Float64Array(mesh.cellCount);
+  const nodeLat = keptNodes ? keptNodes.lat : new Float64Array(mesh.cellCount);
+  memo.nodes ??= { nx: nodeNx, ny: nodeNy, lon: nodeLon, lat: nodeLat };
+  for (let c = keptNodes ? mesh.cellCount : 0; c < mesh.cellCount; c++) {
     const s = settlementByCell.get(c);
     const [nx, ny] = s
       ? lonLatToMercatorNormalized(s.lon, s.lat)
@@ -2885,20 +2916,23 @@ function planEngineeredRailRoutes(
   const landComp = computeDryLandComponents(state);
   // The straight distance between two settlements is the same whenever it is asked for: kept, by the
   // two settlements in the order given.
-  if (!memo.distIndex) {
-    memo.distIndex = new Map();
-    for (const s of orderedSettlements) if (!memo.distIndex.has(s)) memo.distIndex.set(s, memo.distIndex.size);
-    memo.distRows = new Array(memo.distIndex.size);
+  // (By settlement id: `distOf[id]` is the settlement the row `distRows[id]` is for. Ids far beyond
+  // the count of settlements would make the rows too long: then nothing is kept.)
+  if (!memo.distOf) {
+    memo.distOf = [];
+    if (idSpan <= 4 * orderedSettlements.length + 4096) {
+      for (const s of orderedSettlements) if (Number.isInteger(s.id) && s.id >= 0) memo.distOf[s.id] ??= s;
+    }
+    memo.distRows = [];
   }
-  const distIndex = memo.distIndex;
+  const distOf = memo.distOf;
   const distRows = memo.distRows!;
-  const distCount = distIndex.size;
   const dist = (a: Settlement, b: Settlement): number => {
-    const i = distIndex.get(a);
-    const j = distIndex.get(b);
-    if (i === undefined || j === undefined) return haversineMeters(a.lon, a.lat, b.lon, b.lat, R);
+    const i = a.id;
+    const j = b.id;
+    if (distOf[i] !== a || distOf[j] !== b) return haversineMeters(a.lon, a.lat, b.lon, b.lat, R);
     let row = distRows[i];
-    if (row === undefined) distRows[i] = row = new Float64Array(distCount).fill(NaN);
+    if (row === undefined) distRows[i] = row = new Float64Array(idSpan).fill(NaN);
     let m = row[j]!;
     if (m !== m) row[j] = m = haversineMeters(a.lon, a.lat, b.lon, b.lat, R);
     return m;
@@ -3551,9 +3585,14 @@ function planEngineeredRailRoutes(
     // The same for the same two places whenever it is asked for: kept (it is only read).
     const key = `${a.id}>${b.id}`;
     let kept = memo.corridor.get(key);
-    if (!kept) memo.corridor.set(key, (kept = gapCorridorOf(a, b)));
+    if (!kept) {
+      memo.corridor.set(key, (kept = gapCorridorOf(a, b)));
+      keptCorridors.add(kept);
+    }
     return kept;
   };
+  const keptCorridors = (memo.keptCorridors ??= new WeakSet<Uint8Array>());
+  const bandsWithin = (memo.bandsWithin ??= new WeakMap<Uint8Array, WeakMap<Uint8Array, Uint8Array>>());
   const gapCorridorOf = (a: Settlement, b: Settlement): Uint8Array => {
     const mask = new Uint8Array(mesh.cellCount);
     const reach = RAIL_NETWORK_RULES.maxStretchDetour * dist(a, b) + 2 * cellKm * 1000;
@@ -4532,6 +4571,11 @@ function planEngineeredRailRoutes(
     return out;
   };
 
+  /**
+   * Degrees of latitude beyond which a cell is farther than `reach` metres from a place, whatever its
+   * longitude (a tenth of a percent over, so no cell the ellipse test would take is left out).
+   */
+  const ellipseLatClear = (reach: number): number => (reach / R) * (180 / Math.PI) * 1.001 + 1e-9;
   /** Settlements a path passes through (its stations), in order. */
   const stopsOn = (path: ReadonlyArray<number>): Settlement[] => path.filter((c) => settlementCells.has(c)).map((c) => settlementByCell.get(c)!);
 
@@ -4602,8 +4646,16 @@ function planEngineeredRailRoutes(
         const ell = ellipse.get(pairKeyOf(stops[i - 1]!.id, stops[i]!.id));
         let legBand = band;
         if (ell && ell.length > 0) {
-          legBand = new Uint8Array(mesh.cellCount);
-          for (let c = 0; c < mesh.cellCount; c++) legBand[c] = ell[c] === 1 && (band === null || band[c] === 1) ? 1 : 0;
+          // The ellipse's cells that are in the band too. With no band that is the ellipse itself; with
+          // a kept corridor (only read, like the ellipse) the two together are kept as well.
+          const keptWith = band !== null && keptCorridors.has(band) ? (bandsWithin.get(ell) ?? bandsWithin.set(ell, new WeakMap()).get(ell)!) : null;
+          const had = band === null ? ell : keptWith?.get(band);
+          if (had) legBand = had;
+          else {
+            legBand = new Uint8Array(mesh.cellCount);
+            for (let c = 0; c < mesh.cellCount; c++) legBand[c] = ell[c] === 1 && (band === null || band[c] === 1) ? 1 : 0;
+            if (keptWith && band !== null) keptWith.set(band, legBand);
+          }
         }
         const leg = searchLeg({
           from: path[path.length - 1]!,
@@ -4635,9 +4687,11 @@ function planEngineeredRailRoutes(
           if (!wide) {
             wide = new Uint8Array(mesh.cellCount);
             const reach = 1.37 * dist(sa, sb);
+            const latClear = ellipseLatClear(reach);
             for (let c = 0; c < mesh.cellCount; c++) {
               const lon = mesh.cellLon[c]!;
               const lat = mesh.cellLat[c]!;
+              if (Math.abs(lat - sa.lat) > latClear || Math.abs(lat - sb.lat) > latClear) continue;
               if (haversineMeters(sa.lon, sa.lat, lon, lat, R) + haversineMeters(lon, lat, sb.lon, sb.lat, R) <= reach) wide[c] = 1;
             }
             wide[sa.cellId] = 1;
@@ -4695,9 +4749,11 @@ function planEngineeredRailRoutes(
           if (!mask) {
             mask = new Uint8Array(mesh.cellCount);
             const reach = 1.3 * dist(a, b);
+            const latClear = ellipseLatClear(reach);
             for (let c = 0; c < mesh.cellCount; c++) {
               const lon = mesh.cellLon[c]!;
               const lat = mesh.cellLat[c]!;
+              if (Math.abs(lat - a.lat) > latClear || Math.abs(lat - b.lat) > latClear) continue;
               if (haversineMeters(a.lon, a.lat, lon, lat, R) + haversineMeters(lon, lat, b.lon, b.lat, R) <= reach) mask[c] = 1;
             }
             mask[a.cellId] = 1;
@@ -4916,8 +4972,40 @@ function planEngineeredRailRoutes(
     }
     return saved;
   };
+  // Every plan starts from the same hours and, until the plans part ways, takes the same lines in the
+  // same order: what each line changed in an earlier plan is kept (`memo.taken`), and a plan still
+  // taking the same lines as that one reads the changes back.
+  const taken = (memo.taken ??= []);
+  let takenAt = 0;
+  let takenFollows = true;
+  let takenKeeps = true;
+  let takenCells = 0;
+  for (const t of taken) takenCells += t.cells.length;
+  /** Most cells of the hours kept in `memo.taken` (twelve bytes each). */
+  const TAKEN_CELLS_MOST = 12_000_000;
+  const rowBefore = new Float64Array(N);
+  let changedCells = new Int32Array(1024);
+  let changedHours = new Float64Array(1024);
   /** The hours of the whole system once a line through `stops` is laid. */
   const takeLine = (stops: ReadonlyArray<number>, legHours: ReadonlyArray<number>): void => {
+    const step = takenAt++;
+    const had = takenFollows ? taken[step] : undefined;
+    if (had && had.stops.length === stops.length && had.hours.length === legHours.length && had.stops.every((x, i) => x === stops[i]) && had.hours.every((x, i) => x === legHours[i])) {
+      const { cells: hadCells, values } = had;
+      for (let i = 0; i < hadCells.length; i++) H[hadCells[i]!] = values[i]!;
+      return;
+    }
+    // From here this plan is its own: what later lines change is kept anew.
+    takenFollows = false;
+    if (taken.length > step) {
+      taken.length = step;
+      takenCells = 0;
+      for (const t of taken) takenCells += t.cells.length;
+    }
+    // Only while every line of this plan so far is kept (a line left out would put the later ones out of step).
+    const keeping = takenKeeps && taken.length === step;
+    if (!keeping) takenKeeps = false;
+    let changed = 0;
     const k = stops.length;
     const at = stops.map((id) => idx.get(id)!);
     const along: number[] = [0];
@@ -4938,6 +5026,7 @@ function planEngineeredRailRoutes(
     // (Each station of the line in turn over the whole row: the least of the same times.)
     for (let a = 0; a < N; a++) {
       const row = a * N;
+      if (keeping) rowBefore.set(H.subarray(row, row + N));
       for (let j = 0; j < k; j++) {
         const to = toLine[a * k + j]!;
         // No way to the line here: nothing it leads to is nearer.
@@ -4948,7 +5037,25 @@ function planEngineeredRailRoutes(
           if (t < H[row + b]!) H[row + b] = t;
         }
       }
+      for (let b = 0; keeping && b < N; b++) {
+        if (H[row + b] === rowBefore[b]) continue;
+        if (changed === changedCells.length) {
+          const cellsGrown = new Int32Array(changed * 2);
+          cellsGrown.set(changedCells);
+          changedCells = cellsGrown;
+          const hoursGrown = new Float64Array(changed * 2);
+          hoursGrown.set(changedHours);
+          changedHours = hoursGrown;
+        }
+        changedCells[changed] = row + b;
+        changedHours[changed++] = H[row + b]!;
+      }
     }
+    if (!keeping) return;
+    taken.push({ stops: stops.slice(), hours: legHours.slice(), cells: changedCells.slice(0, changed), values: changedHours.slice(0, changed) });
+    takenCells += changed;
+    // Past this much kept, the rest of this plan's lines are worked out each time.
+    if (takenCells > TAKEN_CELLS_MOST) takenKeeps = false;
   };
   const legHoursOf = (path: ReadonlyArray<number>): { stops: number[]; hours: number[] } => {
     const stopsIds: number[] = [];
@@ -7621,7 +7728,11 @@ function planEngineeredRailRoutes(
   {
     // Passenger services read off the track, then trains a day for each and the goods services over the same track.
     const railRoutes = [...existingPinnedRailRoutes, ...emitted];
-    state.railServices = withServiceLevels(state, deriveRailServices(state, railRoutes, waterPortIds), railRoutes, waterPortIds, bulkIds);
+    const services = (): RailService[] => withServiceLevels(state, deriveRailServices(state, railRoutes, waterPortIds), railRoutes, waterPortIds, bulkIds);
+    // Where the network is planned several times over, only the last plan's services are wanted
+    // (nothing reads them between plans): the caller asks for them once it has its last plan.
+    if (memo.servicesOnAsk) memo.servicesAsked = services;
+    else state.railServices = services();
   }
   return emitted;
 }

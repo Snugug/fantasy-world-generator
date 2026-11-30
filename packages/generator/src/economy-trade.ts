@@ -447,9 +447,20 @@ export interface DemandPair {
 
 const isWater = (mode: TransportMode): boolean => mode === 'river' || mode === 'sea';
 
+/**
+ * Each node's edges, in the order of `graph.edges`: node `n`'s are entries `start[n]` to
+ * `start[n + 1]`, each with what a search reads of the edge.
+ */
 interface Adjacency {
-  /** Per node, edge ids ascending. */
-  byNode: number[][];
+  start: Int32Array;
+  /** The edge's id. */
+  edge: Int32Array;
+  /** The node at the edge's other end. */
+  other: Int32Array;
+  /** The edge's class (see CLASS_OF_MODE). */
+  cls: Uint8Array;
+  /** Per-tonne cost of travelling the edge: its length times its mode's cost per tonne-km. */
+  cost: Float64Array;
 }
 
 function buildAdjacency(graph: TransportGraph): Adjacency {
@@ -458,7 +469,24 @@ function buildAdjacency(graph: TransportGraph): Adjacency {
     byNode[e.a]!.push(e.id);
     if (e.b !== e.a) byNode[e.b]!.push(e.id);
   }
-  return { byNode };
+  const start = new Int32Array(graph.nodeCount + 1);
+  for (let n = 0; n < graph.nodeCount; n++) start[n + 1] = start[n]! + byNode[n]!.length;
+  const total = start[graph.nodeCount]!;
+  const edge = new Int32Array(total);
+  const other = new Int32Array(total);
+  const cls = new Uint8Array(total);
+  const cost = new Float64Array(total);
+  for (let n = 0, i = 0; n < graph.nodeCount; n++) {
+    for (const eid of byNode[n]!) {
+      const e = graph.edges[eid]!;
+      edge[i] = eid;
+      other[i] = e.a === n ? e.b : e.a;
+      cls[i] = CLASS_OF_MODE[e.mode];
+      cost[i] = e.lengthKm * MODE_COST_PER_TONNE_KM[e.mode];
+      i++;
+    }
+  }
+  return { start, edge, other, cls, cost };
 }
 
 /** Surface class of a transport edge: 0 trail, 1 cart road, 2 paved road, 3 water. */
@@ -481,6 +509,10 @@ function classChangeCost(a: number, b: number): number {
   if (a === WATER_CLASS || b === WATER_CLASS) return PORT_TRANSFER_COST;
   return a === 0 || b === 0 ? SURFACE_CHANGE_COST.trailRoad : SURFACE_CHANGE_COST.cartPaved;
 }
+
+/** `classChangeCost(a, b)` at `a * CLASSES + b`. */
+const CLASS_CHANGE_COST = new Float64Array(CLASSES * CLASSES);
+for (let a = 0; a < CLASSES; a++) for (let b = 0; b < CLASSES; b++) CLASS_CHANGE_COST[a * CLASSES + b] = classChangeCost(a, b);
 
 interface ShortestPaths {
   /** Indexed by state = node * 4 + class of the arriving edge (see CLASS_OF_MODE). */
@@ -508,22 +540,24 @@ function shortestPaths(graph: TransportGraph, adj: Adjacency, source: number, la
     dist[source * CLASSES + c] = 0;
     heap.push(source * CLASSES + c, 0);
   }
-  for (let top = heap.pop(); top; top = heap.pop()) {
-    const { id: state, key } = top;
+  const { start, edge, other, cls: clsOf, cost } = adj;
+  for (;;) {
+    const key = heap.peekKey();
+    const state = heap.popId();
+    if (state < 0) break;
     if (key > dist[state]!) continue;
     const node = (state / CLASSES) | 0;
     const cls = state - node * CLASSES;
-    for (const eid of adj.byNode[node]!) {
-      const e = graph.edges[eid]!;
-      const edgeCls = CLASS_OF_MODE[e.mode];
+    const end = start[node + 1]!;
+    for (let i = start[node]!; i < end; i++) {
+      const edgeCls = clsOf[i]!;
       if (landOnly && edgeCls === WATER_CLASS) continue;
-      const other = e.a === node ? e.b : e.a;
-      const next = other * CLASSES + edgeCls;
-      const nd = key + e.lengthKm * MODE_COST_PER_TONNE_KM[e.mode] + classChangeCost(cls, edgeCls);
+      const next = other[i]! * CLASSES + edgeCls;
+      const nd = key + cost[i]! + CLASS_CHANGE_COST[cls * CLASSES + edgeCls]!;
       if (nd < dist[next]!) {
         dist[next] = nd;
         prevState[next] = state;
-        prevEdge[next] = eid;
+        prevEdge[next] = edge[i]!;
         usedWater[next] = edgeCls === WATER_CLASS ? 1 : usedWater[state]!;
         heap.push(next, nd);
       }

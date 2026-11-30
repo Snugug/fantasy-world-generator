@@ -233,6 +233,9 @@ export interface RouteSearchScratch {
   closed: Uint8Array;
   stamp: Uint32Array;
   gen: number;
+  /** findMeshPath's straight way on from each cell to the goal, for the search whose `gen` is in `toGoalStamp` (made when first wanted). */
+  toGoal?: Float64Array;
+  toGoalStamp?: Uint32Array;
 }
 
 export function createRouteSearchScratch(cellCount: number): RouteSearchScratch {
@@ -1174,6 +1177,8 @@ export function findMeshPath(
   const activeScratch = opts.scratch ?? createRouteSearchScratch(mesh.cellCount);
   const gen = ++activeScratch.gen;
   const { gScore, rawMeters: scratchRawMeters, cameFrom, closed, stamp } = activeScratch;
+  const toGoal = (activeScratch.toGoal ??= new Float64Array(mesh.cellCount));
+  const toGoalStamp = (activeScratch.toGoalStamp ??= new Uint32Array(mesh.cellCount));
   const noSettlements: ReadonlyMap<number, Settlement> = new Map();
 
   stamp[startCell] = gen;
@@ -1228,8 +1233,14 @@ export function findMeshPath(
       const nbLat = mesh.cellLat[nb]!;
       const nbLon = mesh.cellLon[nb]!;
       if (maxRawMeters < Infinity) {
-        const remStraight =
-          haversineMeters(nbLon, nbLat, goalLon, goalLat, meta.planetRadiusMeters) * 0.985;
+        // The straight way on from a cell is the same from whichever neighbour it is reached: kept for this search.
+        let remStraight: number;
+        if (toGoalStamp[nb] === gen) remStraight = toGoal[nb]!;
+        else {
+          remStraight = haversineMeters(nbLon, nbLat, goalLon, goalLat, meta.planetRadiusMeters) * 0.985;
+          toGoal[nb] = remStraight;
+          toGoalStamp[nb] = gen;
+        }
         if (tentativeRaw + remStraight > maxRawMeters) continue;
       }
 
