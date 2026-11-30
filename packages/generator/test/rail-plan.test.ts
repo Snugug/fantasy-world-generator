@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Route, type WorldState } from '@fantasy-maps/core';
-import { RAILWAY_ENGINEERING_RULES, rebuildTransportNetworks } from '../src/index.js';
+import { generateWorld, RAILWAY_ENGINEERING_RULES, rebuildTransportNetworks } from '../src/index.js';
 import { upgradeStationFeeders } from '../src/transport-networks.js';
 import { bulkExporterIds } from '../src/bulk-exporters.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
@@ -19,6 +19,7 @@ import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
 import { RAIL_SHAPE_LIMITS } from './helpers/rail-shapes.js';
 import { generatedWorld, RAIL_WORLDS, railPieces, railWorld } from './helpers/rail-worlds.js';
 import { ownerApproved } from './helpers/owner-approved.js';
+import { cachedWorld } from './helpers/world-cache.js';
 
 /**
  * The mature railway is planned top-down and built in order (design §10, rail round 5): trunks
@@ -98,6 +99,20 @@ describe('rail plan: no spaghetti', () => {
     for (const m of MATURITIES) {
       expect(throughRunningDetours(railWorld(name, m), L.farKm, L.farDetour, THROUGH_DEG), `maturity ${m}`).toEqual([]);
     }
+  }, 900_000);
+
+  // Seed 2026 at 6,000 cells: a world on which the planner comes to its last remedy for this rule,
+  // taking out every main and bulk line through a minor station where two of them each carried a
+  // far-round pair (rail.ts, "ring detour fallback"). None of the calibration worlds needs it.
+  //
+  // KNOWN FAULT (found 2026-11-30, not yet ruled on by the owner; TODO.md, rail open items): the rule
+  // does not hold on this world. Yingdunmin ~ Chaoxianch are 208 km apart and 1,478 km apart by
+  // rail. Marked as failing, not left out: when the planner is put right this test goes red and the
+  // mark comes off. Do not change the limit to make it pass.
+  it.fails('a world that needs the planner\'s ring-detour remedy has no two stations under 220 km apart more than three times that apart along the run', () => {
+    const w = cachedWorld('ring-detour 2026 at 6000 cells', () => generateWorld({ worldSeed: 2026, targetCellCount: 6000 }));
+    expect(railOf(w).length).toBeGreaterThan(0);
+    expect(throughRunningDetours(w, L.farKm, L.farDetour, THROUGH_DEG)).toEqual([]);
   }, 900_000);
 
   it.each(names)('%s: no line stops short, ending pointed at a station under 220 km ahead that is three times that by rail', (name) => {

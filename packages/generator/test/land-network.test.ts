@@ -1621,9 +1621,7 @@ describe('calibration targets on six independent worlds', () => {
       // Capitals in the largest rail network, in a mature railway age: how much rail a world has is
       // capped against its paved road by `railMaturity`, and at the default (mid) maturity a
       // polity's allowance is about one line between two capitals.
-      // Read without tunnels: the mature world the tunnel tests keep (rail-economics.test.ts), so one
-      // mature world per calibration world is planned, not two.
-      const mature = railWorld(name, 1, false);
+      const mature = railWorld(name, 1);
       const railParent = new Map<number, number>();
       const rf = (x: number): number => {
         while (railParent.get(x) !== x) x = railParent.get(x)!;
