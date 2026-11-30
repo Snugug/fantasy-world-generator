@@ -1,0 +1,138 @@
+// `PARCHMENT_TERRAIN_FRAG`, `PARCHMENT_GRAIN_POSTPROCESS_FRAG`.
+export const PARCHMENT_TERRAIN_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_terrainTex;
+uniform vec2 u_sunDir;
+in vec2 v_texUv;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAux;
+
+void main() {
+  vec2 texDim = vec2(textureSize(u_terrainTex, 0));
+  float interior = max(texDim.x - 2.0, 1.0);
+  // Neighbour samples on texel centres inside the texture (its skirt included), the slope divided by
+  // their true spacing: at a tile's edge the outer sample would otherwise clamp half a texel short
+  // and the slope read a quarter too gentle, drawing a seam along every tile edge.
+  vec2 tcPx = v_texUv * texDim;
+  float uL = max(tcPx.x - 1.0, 0.5) / texDim.x;
+  float uR = min(tcPx.x + 1.0, texDim.x - 0.5) / texDim.x;
+  float vT = max(tcPx.y - 1.0, 0.5) / texDim.y;
+  float vB = min(tcPx.y + 1.0, texDim.y - 0.5) / texDim.y;
+  float spanX = max((uR - uL) * texDim.x, 1e-3);
+  float spanY = max((vB - vT) * texDim.y, 1e-3);
+
+  float hTL = max(0.0, texture(u_terrainTex, vec2(uL, vT)).r);
+  float hT  = max(0.0, texture(u_terrainTex, vec2(v_texUv.x, vT)).r);
+  float hTR = max(0.0, texture(u_terrainTex, vec2(uR, vT)).r);
+  float hL  = max(0.0, texture(u_terrainTex, vec2(uL, v_texUv.y)).r);
+  float h   = max(0.0, texture(u_terrainTex, v_texUv).r);
+  float hR  = max(0.0, texture(u_terrainTex, vec2(uR, v_texUv.y)).r);
+  float hBL = max(0.0, texture(u_terrainTex, vec2(uL, vB)).r);
+  float hB  = max(0.0, texture(u_terrainTex, vec2(v_texUv.x, vB)).r);
+  float hBR = max(0.0, texture(u_terrainTex, vec2(uR, vB)).r);
+
+  float sobelX = ((hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR)) * (0.125 * interior) * (2.0 / spanX);
+  float sobelY = ((hTL + 2.0 * hT + hTR) - (hBL + 2.0 * hB + hBR)) * (0.125 * interior) * (2.0 / spanY);
+
+  float tileZ = u_tileCoord.x;
+  // Elevation change per texel to slope: texels halve with each zoom, unclamped so the relief is
+  // the ground's true steepness at every zoom (owner, 2026-11-20: relief must be accurate).
+  float zoomScale = exp2(tileZ - 4.0);
+
+  vec2 demSlope = vec2(sobelX, sobelY) * 0.000012 * zoomScale;
+
+  // Shaded from the elevation alone: relief shows what is there (owner, 2026-11-20: no decorative peaks).
+  vec3 normal = normalize(vec3(demSlope, 1.0));
+  vec2 sunXY = length(u_sunDir) > 0.001 ? u_sunDir : vec2(-0.65, -0.55);
+  vec3 L1 = normalize(vec3(sunXY, 0.58));
+  vec3 L2 = normalize(vec3(-sunXY.y, sunXY.x, 0.72));
+
+  float slope = clamp(1.0 - normal.z, 0.0, 1.0);
+  float flatRef = L1.z * 0.75 + L2.z * 0.25;
+  float illum = dot(normal, L1) * 0.75 + dot(normal, L2) * 0.25 - flatRef;
+
+  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * smoothstep(60.0, 520.0, h);
+  float highlight = clamp(illum * 1.45, 0.0, 1.0) * smoothstep(180.0, 950.0, h) * smoothstep(0.03, 0.22, slope);
+  float alpine = smoothstep(2450.0, 3250.0, h) * 0.38;
+
+  vec3 shadowCol = vec3(0.165, 0.110, 0.065);
+  vec3 sunCol = vec3(1.0, 0.968, 0.882);
+  vec3 snowCol = vec3(0.992, 0.976, 0.935);
+  vec3 lightCol = mix(sunCol, snowCol, clamp(alpine * 2.4, 0.0, 1.0));
+
+  float shadowA = shadow * 0.68;
+  float lightA = clamp(highlight * 0.46 + alpine * (0.42 + 0.58 * clamp(illum + 0.35, 0.0, 1.0)), 0.0, 0.68);
+
+  float totalA = lightA + shadowA * (1.0 - lightA);
+  vec3 totalRgb = totalA > 0.0001 ? (lightCol * lightA + shadowCol * shadowA * (1.0 - lightA)) / totalA : shadowCol;
+
+  outColor = vec4(totalRgb, totalA * u_layerOpacity);
+  outAux = vec4(0.0, 0.0, 0.0, 0.0);
+}
+`;
+
+export const PARCHMENT_GRAIN_POSTPROCESS_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_sceneColorTex;
+uniform sampler2D u_sceneAuxTex;
+uniform float u_grainStrength;
+uniform float u_vignetteStrength;
+uniform vec3 u_oceanBaseColor;
+in vec2 v_uv;
+out vec4 fragColor;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float sampleLandRingAvg(vec2 uv, vec2 px, float radiusPx, float phaseRad) {
+  float sum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float ang = phaseRad + float(i) * 0.7853981634;
+    vec4 s = texture(u_sceneAuxTex, uv + vec2(cos(ang), sin(ang)) * px * radiusPx);
+    sum += s.g * s.a;
+  }
+  return sum * 0.125;
+}
+
+void main() {
+  vec4 scene = texture(u_sceneColorTex, v_uv);
+  vec4 aux = texture(u_sceneAuxTex, v_uv);
+  vec3 col = scene.rgb;
+
+  // Strictly gate sepia shoreline wash & smooth ripple contours inside map bounds (aux.a > 0.5) and water (aux.g < 0.5)
+  if (aux.a > 0.5 && aux.g < 0.5) {
+    float bgMatch = 1.0 - smoothstep(0.05, 0.20, length(col - u_oceanBaseColor));
+    if (bgMatch > 0.01) {
+      float dpr = max(u_pixelRatio, 1.0);
+      vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
+
+      float c1 = sampleLandRingAvg(v_uv, px, 2.2 * dpr, 0.0);
+      float c2 = sampleLandRingAvg(v_uv, px, 6.0 * dpr, 0.3926990817);
+      float c3 = sampleLandRingAvg(v_uv, px, 12.5 * dpr, 0.1963495408);
+
+      float coastField = clamp(c1 * 0.52 + c2 * 0.33 + c3 * 0.15, 0.0, 1.0);
+      vec3 shallows = vec3(0.898, 0.851, 0.733);
+      vec3 waveInk = vec3(0.545, 0.455, 0.333);
+
+      col = mix(col, shallows, smoothstep(0.02, 0.36, coastField) * 0.48 * bgMatch);
+      float d1 = (coastField - 0.26) / 0.055;
+      float d2 = (coastField - 0.11) / 0.042;
+      float ripple = clamp(exp(-d1 * d1) * 0.62 + exp(-d2 * d2) * 0.44, 0.0, 1.0);
+      col = mix(col, waveInk, ripple * 0.34 * bgMatch);
+    }
+  }
+
+  // Apply subtle parchment paper grain & antique vignette inside drawn map sheet; keep outer desk matte clean
+  if (aux.a > 0.5) {
+    float grain = (hash12(v_uv * u_viewportSize) - 0.5) * u_grainStrength;
+    vec2 centered = v_uv - 0.5;
+    float vig = 1.0 - dot(centered, centered) * u_vignetteStrength;
+    col = clamp((col + grain) * vig, 0.0, 1.0);
+  }
+
+  fragColor = vec4(col, 1.0);
+}
+`;
