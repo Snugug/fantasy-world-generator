@@ -70,6 +70,99 @@ function expandBounds(buf: Int16Array, padM: number, bounds: [number, number, nu
   }
 }
 
+type CorridorSeg = [number, number, number, number, number];
+
+/** Slack (m) covering float round-off when a clipped piece's vertices are bounded by its parent's box. */
+const HULL_PAD_M = 1e-3;
+
+/** Per segment `[minX - clear, maxX + clear, minY - clear, maxY + clear]`: the exact box the corridor clip/split helpers reject against. */
+function clearanceBoxesOf(segs: ReadonlyArray<CorridorSeg>): Float64Array {
+  const out = new Float64Array(segs.length * 4);
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i]!;
+    out[i * 4] = Math.min(s[0], s[2]) - s[4];
+    out[i * 4 + 1] = Math.max(s[0], s[2]) + s[4];
+    out[i * 4 + 2] = Math.min(s[1], s[3]) - s[4];
+    out[i * 4 + 3] = Math.max(s[1], s[3]) + s[4];
+  }
+  return out;
+}
+
+function pushPolyBox(poly: ReadonlyArray<Pt>, out: number[]): void {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i]!;
+    if (p[0] < minX) minX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  out.push(minX, minY, maxX, maxY);
+}
+
+/**
+ * Splits `initial` across every segment in order, exactly as calling `splitPolyAgainstCorridorSegment`
+ * on every piece for every segment would, but skips the calls whose box test is known to reject:
+ * a rejected piece passes through untouched, so only its copy is saved.
+ */
+function splitPolyAcrossSegments(
+  initial: Pt[],
+  segs: ReadonlyArray<CorridorSeg>,
+  boxes: Float64Array,
+  minArea: number,
+): Pt[][] {
+  let pieces: Pt[][] = [initial];
+  let pieceBoxes: number[] = [];
+  pushPolyBox(initial, pieceBoxes);
+  // Every later piece is a convex clip of `initial`, so it stays inside this padded box.
+  const hullMinX = pieceBoxes[0]! - HULL_PAD_M;
+  const hullMinY = pieceBoxes[1]! - HULL_PAD_M;
+  const hullMaxX = pieceBoxes[2]! + HULL_PAD_M;
+  const hullMaxY = pieceBoxes[3]! + HULL_PAD_M;
+  for (let si = 0; si < segs.length && pieces.length > 0; si++) {
+    const loX = boxes[si * 4]!;
+    const hiX = boxes[si * 4 + 1]!;
+    const loY = boxes[si * 4 + 2]!;
+    const hiY = boxes[si * 4 + 3]!;
+    if (hullMaxX < loX || hullMinX > hiX || hullMaxY < loY || hullMinY > hiY) continue;
+    const seg = segs[si]!;
+    let nextPieces: Pt[][] | null = null;
+    let nextBoxes: number[] | null = null;
+    for (let pi = 0; pi < pieces.length; pi++) {
+      const b = pi * 4;
+      if (
+        pieceBoxes[b + 2]! < loX ||
+        pieceBoxes[b]! > hiX ||
+        pieceBoxes[b + 3]! < loY ||
+        pieceBoxes[b + 1]! > hiY
+      ) {
+        if (nextPieces) {
+          nextPieces.push(pieces[pi]!);
+          nextBoxes!.push(pieceBoxes[b]!, pieceBoxes[b + 1]!, pieceBoxes[b + 2]!, pieceBoxes[b + 3]!);
+        }
+        continue;
+      }
+      if (!nextPieces) {
+        nextPieces = pieces.slice(0, pi);
+        nextBoxes = pieceBoxes.slice(0, b);
+      }
+      const sub = splitPolyAgainstCorridorSegment(pieces[pi]!, seg[0], seg[1], seg[2], seg[3], seg[4], minArea);
+      for (let k = 0; k < sub.length; k++) {
+        nextPieces.push(sub[k]!);
+        pushPolyBox(sub[k]!, nextBoxes!);
+      }
+    }
+    if (nextPieces) {
+      pieces = nextPieces;
+      pieceBoxes = nextBoxes!;
+    }
+  }
+  return pieces;
+}
+
 /**
  * Generates an organic, contiguous medieval/early-modern cadastral patchwork of fields, strips,
  * paddies, terraces, orchards, pastures, gardens, hedgerows/walls, and functional farm buildings
@@ -138,7 +231,7 @@ export function buildPeriUrbanBelt(
     if (lm.kind === 'harbor' || lm.kind === 'rail-station' || lm.kind === 'skyport') continue;
     for (const p of lm.parts) scanRingInto(p.ring, builtSectorR, maxBuiltR, false);
   }
-  const wallSegs: Array<[number, number, number, number, number]> = [];
+  const wallSegs: CorridorSeg[] = [];
   for (const w of wallsWater.walls) {
     scanRingInto(w.coords, wallSectorR, maxWallR, true);
     const nPts = w.coords.length >>> 1;
@@ -218,7 +311,7 @@ export function buildPeriUrbanBelt(
   // 2. Collect ALL road, rail, and river corridor segments that naturally bound fields —
   // including EVERY regional land/rail route in state.routes passing anywhere near the peri-urban apron
   // (not only routes anchored on settlement.cellId!) and all outer non-subterranean streets/bridges/spurs.
-  const corridorSegs: Array<[number, number, number, number, number]> = [];
+  const corridorSegs: CorridorSeg[] = [];
   const roadSegs: Array<[number, number, number, number]> = [];
   const riverSegs: Array<[number, number, number, number]> = [];
   const railLines: Array<Array<[number, number, number, number]>> = [];
@@ -733,16 +826,39 @@ export function buildPeriUrbanBelt(
     dx: number,
     dy: number,
   ): boolean => {
-    const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number): number =>
-      (p3y - p1y) * (p2x - p1x) - (p2y - p1y) * (p3x - p1x);
-    const d1 = ccw(ax, ay, bx, by, cx, cy);
-    const d2 = ccw(ax, ay, bx, by, dx, dy);
-    const d3 = ccw(cx, cy, dx, dy, ax, ay);
-    const d4 = ccw(cx, cy, dx, dy, bx, by);
-    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+    const d1 = (cy - ay) * (bx - ax) - (by - ay) * (cx - ax);
+    const d2 = (dy - ay) * (bx - ax) - (by - ay) * (dx - ax);
+    if (!((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))) return false;
+    const d3 = (ay - cy) * (dx - cx) - (dy - cy) * (ax - cx);
+    const d4 = (by - cy) * (dx - cx) - (dy - cy) * (bx - cx);
+    return (d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0);
   };
+  // Plain bounding box of every corridor segment: two segments whose boxes are apart cannot cross.
+  const corridorCount = corridorSegs.length;
+  const corridorBoxes = new Float64Array(corridorCount * 4);
+  for (let i = 0; i < corridorCount; i++) {
+    const s = corridorSegs[i]!;
+    corridorBoxes[i * 4] = Math.min(s[0], s[2]);
+    corridorBoxes[i * 4 + 1] = Math.max(s[0], s[2]);
+    corridorBoxes[i * 4 + 2] = Math.min(s[1], s[3]);
+    corridorBoxes[i * 4 + 3] = Math.max(s[1], s[3]);
+  }
+  const corridorSplitBoxes = clearanceBoxesOf(corridorSegs);
   const segmentCrossesCorridor = (ax: number, ay: number, bx: number, by: number): boolean => {
-    for (let i = 0; i < corridorSegs.length; i++) {
+    const minX = Math.min(ax, bx);
+    const maxX = Math.max(ax, bx);
+    const minY = Math.min(ay, by);
+    const maxY = Math.max(ay, by);
+    for (let i = 0; i < corridorCount; i++) {
+      const o = i * 4;
+      if (
+        corridorBoxes[o + 1]! < minX ||
+        corridorBoxes[o]! > maxX ||
+        corridorBoxes[o + 3]! < minY ||
+        corridorBoxes[o + 2]! > maxY
+      ) {
+        continue;
+      }
       const s = corridorSegs[i]!;
       if (segsIntersect(ax, ay, bx, by, s[0], s[1], s[2], s[3])) return true;
     }
@@ -888,15 +1004,46 @@ export function buildPeriUrbanBelt(
     }
     return isPolyStrictlyDry(cur, marginM) ? cur : [];
   };
+  const nearCorridors: number[] = [];
   const polyCrossesCorridor = (poly: ReadonlyArray<Pt>): boolean => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i]!;
+      if (p[0] < minX) minX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] > maxY) maxY = p[1];
+    }
+    // Only corridor segments whose box meets the polygon's box can cross one of its edges.
+    nearCorridors.length = 0;
+    for (let i = 0; i < corridorCount; i++) {
+      const o = i * 4;
+      if (
+        corridorBoxes[o + 1]! < minX ||
+        corridorBoxes[o]! > maxX ||
+        corridorBoxes[o + 3]! < minY ||
+        corridorBoxes[o + 2]! > maxY
+      ) {
+        continue;
+      }
+      nearCorridors.push(i);
+    }
+    if (nearCorridors.length === 0) return false;
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i]!;
       const b = poly[(i + 1) % poly.length]!;
-      if (segmentCrossesCorridor(a[0], a[1], b[0], b[1])) return true;
+      for (let k = 0; k < nearCorridors.length; k++) {
+        const s = corridorSegs[nearCorridors[k]!]!;
+        if (segsIntersect(a[0], a[1], b[0], b[1], s[0], s[1], s[2], s[3])) return true;
+      }
     }
     return false;
   };
 
+  const wallClipBoxes = clearanceBoxesOf(wallSegs);
   const clippedCells: ClippedParcel[] = [];
   for (let ci = 0; ci < voronoiCells.length; ci++) {
     const { seed, poly: rawPoly } = voronoiCells[ci]!;
@@ -915,24 +1062,31 @@ export function buildPeriUrbanBelt(
     if (initial.length < 3) continue;
 
     // Strictly clip OUTSIDE every wall curtain segment so NO exterior parcel EVER has a wall running through it!
-    for (let wi = 0; wi < wallSegs.length; wi++) {
-      const ws = wallSegs[wi]!;
-      initial = clipPolyOutsideWallSegment(initial, center[0], center[1], ws[0], ws[1], ws[2], ws[3], ws[4]);
-      if (initial.length < 3) break;
+    if (wallSegs.length > 0) {
+      const box: number[] = [];
+      pushPolyBox(initial, box);
+      for (let wi = 0; wi < wallSegs.length; wi++) {
+        const o = wi * 4;
+        // Same box test the clip opens with: a rejected wall segment leaves the parcel untouched.
+        if (
+          box[2]! < wallClipBoxes[o]! ||
+          box[0]! > wallClipBoxes[o + 1]! ||
+          box[3]! < wallClipBoxes[o + 2]! ||
+          box[1]! > wallClipBoxes[o + 3]!
+        ) {
+          continue;
+        }
+        const ws = wallSegs[wi]!;
+        initial = clipPolyOutsideWallSegment(initial, center[0], center[1], ws[0], ws[1], ws[2], ws[3], ws[4]);
+        if (initial.length < 3) break;
+        box.length = 0;
+        pushPolyBox(initial, box);
+      }
     }
     if (initial.length < 3) continue;
 
     // Split across ALL roads, rivers, and rails preserving BOTH abutting halves!
-    let pieces: Pt[][] = [initial];
-    for (let si = 0; si < corridorSegs.length && pieces.length > 0; si++) {
-      const seg = corridorSegs[si]!;
-      const nextPieces: Pt[][] = [];
-      for (let pi = 0; pi < pieces.length; pi++) {
-        const sub = splitPolyAgainstCorridorSegment(pieces[pi]!, seg[0], seg[1], seg[2], seg[3], seg[4], 1200);
-        for (let k = 0; k < sub.length; k++) nextPieces.push(sub[k]!);
-      }
-      pieces = nextPieces;
-    }
+    const pieces = splitPolyAcrossSegments(initial, corridorSegs, corridorSplitBoxes, 1200);
 
     for (let pi = 0; pi < pieces.length; pi++) {
       const dryRaw = trimPolyToDryLand(pieces[pi]!, 6);
@@ -1208,7 +1362,7 @@ export function buildPeriUrbanBelt(
       for (const p of lm.parts) pushFootprintClear(p.ring);
     }
 
-    const intraSegs: Array<[number, number, number, number, number]> = [...corridorSegs, ...wallSegs];
+    const intraSegs: CorridorSeg[] = [...corridorSegs, ...wallSegs];
     for (const st of streets.rawLines) {
       const clear = Math.max(4.5, st.widthM * 0.65 + 2.0);
       for (let i = 0; i < st.pts.length - 1; i++) {
@@ -1217,6 +1371,8 @@ export function buildPeriUrbanBelt(
         intraSegs.push([a[0], a[1], b[0], b[1], clear]);
       }
     }
+
+    const intraSplitBoxes = clearanceBoxesOf(intraSegs);
 
     const isIntraSeedClear = (x: number, y: number): boolean => {
       if (!ctx.isDry(x, y, 7) || onStationFootprint(ctx.station, x, y, 16)) return false;
@@ -1293,16 +1449,7 @@ export function buildPeriUrbanBelt(
         if (basePoly.length < 3) continue;
 
         // Split cleanly against every street, road, river, and inner/outer wall curtain!
-        let subPolys: Pt[][] = [basePoly];
-        for (let si = 0; si < intraSegs.length && subPolys.length > 0; si++) {
-          const seg = intraSegs[si]!;
-          const nextSub: Pt[][] = [];
-          for (let pi = 0; pi < subPolys.length; pi++) {
-            const parts = splitPolyAgainstCorridorSegment(subPolys[pi]!, seg[0], seg[1], seg[2], seg[3], seg[4], 550);
-            for (let k = 0; k < parts.length; k++) nextSub.push(parts[k]!);
-          }
-          subPolys = nextSub;
-        }
+        const subPolys = splitPolyAcrossSegments(basePoly, intraSegs, intraSplitBoxes, 550);
 
         for (let sp = 0; sp < subPolys.length; sp++) {
           const drySub = trimPolyToDryLand(subPolys[sp]!, 5);
