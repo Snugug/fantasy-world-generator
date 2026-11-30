@@ -992,7 +992,7 @@ export function synthesizeSettlementOntologies(state: WorldState): void {
 
     if (s.population < 2_500) {
       const center = addWard('Village Commons', 'residential', 'modest', 'sparse', wallTopology === 'unwalled' ? 0 : 1);
-      addWard('Outlying Crofts', 'agrarian', 'poor', 'sparse', 0);
+      addWard('Outlying Farms', 'agrarian', 'poor', 'sparse', 0);
       const parkWard = parklandName
         ? addWard(parklandName, 'parkland', 'modest', 'sparse', wallTopology === 'unwalled' ? 0 : 1)
         : undefined;

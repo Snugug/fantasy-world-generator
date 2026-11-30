@@ -92,7 +92,7 @@ export const RURAL_LAND_USE_SPECS: readonly RuralLandUseMeta[] = [
     code: 6,
     kind: 'pasture',
     label: 'Pasture',
-    description: 'Enclosed grazing meadows, sheepfolds, and open range.',
+    description: 'Enclosed grazing meadows, sheep pastures, and open range.',
     colorHex: '#9ec274',
     rgb: [0.62, 0.761, 0.455],
   },
@@ -100,7 +100,7 @@ export const RURAL_LAND_USE_SPECS: readonly RuralLandUseMeta[] = [
     code: 7,
     kind: 'forestry',
     label: 'Managed forestry',
-    description: 'Coppiced woodland, charcoal woods, and timber tracts.',
+    description: 'Managed woodland, charcoal woods, and timber tracts.',
     colorHex: '#3d7552',
     rgb: [0.239, 0.459, 0.322],
   },
@@ -206,14 +206,14 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
       return 'Orchard';
     case 'pastoral-ranch':
       if (sp.includes('horse')) return 'Horse Ranch';
-      if (sp.includes('alpaca')) return 'Alpaca Fold';
-      if (sp.includes('sheep') || sp.includes('wool') || sp.includes('mutton')) return 'Sheepfold';
+      if (sp.includes('alpaca')) return 'Alpaca Ranch';
+      if (sp.includes('sheep') || sp.includes('wool') || sp.includes('mutton')) return 'Sheep Farm';
       if (sp.includes('dairy') || sp.includes('milk') || sp.includes('cheese')) return 'Dairy Farm';
       if (sp.includes('reindeer') || sp.includes('venison')) return 'Reindeer Camp';
       return 'Cattle Ranch';
     case 'mine':
       if (site.goods.includes('gems')) return 'Gem Mine';
-      if (sp.includes('coal')) return 'Colliery';
+      if (sp.includes('coal')) return 'Coal Mine';
       return 'Ore Mine';
     case 'quarry':
       return 'Stone Quarry';
@@ -222,7 +222,8 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
     case 'logging-camp':
       return sp.includes('charcoal') ? 'Charcoal Works' : 'Logging Camp';
     case 'watermill':
-      if (sp.includes('wool') || sp.includes('cloth')) return 'Fulling Mill';
+      if (sp.includes('wool') || sp.includes('cloth')) return 'Cloth Mill';
+      if (sp.includes('paper')) return 'Paper Mill';
       if (sp.includes('lumber') || sp.includes('timber')) return 'Sawmill';
       return 'Watermill';
     case 'windmill':
@@ -230,7 +231,7 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
     case 'smelter':
       return 'Smelter';
     case 'kiln-works':
-      if (sp.includes('glass')) return 'Glasshouse';
+      if (sp.includes('glass')) return 'Glassworks';
       if (sp.includes('brick')) return 'Brickworks';
       return 'Pottery Kilns';
     case 'brewery-winery':

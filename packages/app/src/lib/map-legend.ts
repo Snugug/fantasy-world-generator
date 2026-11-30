@@ -402,7 +402,7 @@ export function mapLegend(
         {
           id: 'rural-site-livestock',
           label: 'Ranch or pasture',
-          description: 'Sheepfold, dairy farm, horse ranch, or cattle range.',
+          description: 'Sheep farm, dairy farm, horse ranch, or cattle range.',
           sample: { kind: 'marker', shape: 'rural-livestock' },
         },
         {

@@ -4,6 +4,7 @@ import {
   RURAL_LAND_USE_CODE,
   RURAL_SITE_KINDS,
   resolveInstitutionLabel,
+  ruralSiteTypeLabel,
   type RuralSite,
   type WorldState,
 } from '@fantasy-maps/core';
@@ -341,6 +342,10 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
 
     // 3. Countryside mines & rural sites receive first-class terrain-routed `Route` spurs in `state.routes`
     const world = makeSmallWorld(2026);
+    for (const rs of world.ruralSites ?? []) {
+      expect(rs.name, `rural site name ${rs.name}`).not.toMatch(/\b(Sheepfold|Grange|Croft|Colliery|Fulling|Glasshouse|Byre)\b/i);
+      expect(ruralSiteTypeLabel(rs), `rural site type ${rs.name}`).not.toMatch(/\b(Sheepfold|Grange|Croft|Colliery|Fulling|Glasshouse|Byre)\b/i);
+    }
     const ruralRoutes = world.routes.filter((r) => r.toRuralSiteId !== undefined);
     expect(ruralRoutes.length).toBeGreaterThan(0);
     for (const r of ruralRoutes) {

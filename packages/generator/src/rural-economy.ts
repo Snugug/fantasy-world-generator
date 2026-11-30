@@ -343,7 +343,7 @@ function describeRuralSite(
         specialty: tempC < 10 ? (roll < 0.55 ? 'Rye' : 'Barley') : roll < 0.55 ? 'Wheat' : 'Barley',
         technique: 'Open-field ox-plough strips',
         goods: ['grain'],
-        suffixes: ['Farm', 'Farmstead', 'Grange'],
+        suffixes: ['Farm', 'Farmstead'],
       };
     }
 
@@ -392,7 +392,7 @@ function describeRuralSite(
         specialty: wine ? 'Wine Grapes' : 'Cider Apples',
         technique: wine ? 'Trellised hillside vineyard' : 'Traditional apple orchard and press',
         goods: wine ? ['wine'] : ['cider'],
-        suffixes: wine ? ['Vineyards', 'Cellars'] : ['Apple Orchards', 'Cider Croft'],
+        suffixes: wine ? ['Vineyards', 'Cellars'] : ['Apple Orchards', 'Cider Orchard'],
       };
     }
 
@@ -411,7 +411,7 @@ function describeRuralSite(
           specialty: isAlpaca ? 'Alpaca Wool' : 'Wool, Mutton',
           technique: 'Transhumance summer upland pastures',
           goods: ['wool'],
-          suffixes: isAlpaca ? ['Alpaca Corral', 'Highland Fold'] : ['Sheepfold', 'Upland Fold', 'Sheep Pastures'],
+          suffixes: isAlpaca ? ['Alpaca Ranch', 'Alpaca Pastures'] : ['Sheep Farm', 'Sheep Pastures', 'Wool Farm'],
         };
       }
       if (biome === 'savanna' || style === 'east-southern-african' || style === 'west-african') {
@@ -437,7 +437,7 @@ function describeRuralSite(
             specialty: 'Wool, Mutton',
             technique: 'Extensive open-steppe wool flocks',
             goods: ['wool'],
-            suffixes: ['Sheepfold', 'Sheep Pastures', 'Wool Farm'],
+            suffixes: ['Sheep Farm', 'Sheep Pastures', 'Wool Farm'],
           };
         }
         return {
@@ -459,7 +459,7 @@ function describeRuralSite(
         specialty: 'Wool, Mutton',
         technique: 'Enclosed upland sheep grazing',
         goods: ['wool'],
-        suffixes: ['Sheepfold', 'Sheep Pastures', 'Wool Farm'],
+        suffixes: ['Sheep Farm', 'Sheep Pastures', 'Wool Farm'],
       };
     }
 
@@ -539,7 +539,7 @@ function describeRuralSite(
       const saw = !fulling && !paper && biome.includes('forest') && roll < 0.72;
       return {
         specialty: fulling
-          ? 'Fulled Wool Cloth'
+          ? 'Wool Cloth'
           : paper
             ? 'Fine Paper'
             : saw
