@@ -4,6 +4,7 @@ import RBush from 'rbush';
 import {
   BIOMES,
   CITY_METER_SCALE,
+  RURAL_LAND_USE_KINDS,
   classifySeismicHazard,
   degToRad,
   lonLatToLocalMeters,
@@ -13,6 +14,7 @@ import {
   radToDeg,
   type Biome,
   type CityBuildingKind,
+  type CityGroundKind,
   type Culture,
   type InstitutionKind,
   type InstitutionScale,
@@ -27,9 +29,13 @@ import {
   type Religion,
   type River,
   type Route,
+  type RuralLandUseKind,
+  type RuralSite,
+  type RuralSiteGeometryResolver,
   type SeismicHazardLevel,
   type Settlement,
   type SettlementGeometryResolver,
+  type TradeGood,
   type TectonicPlate,
   type UrbanDensity,
   type Volcano,
@@ -118,6 +124,12 @@ export interface HitTestResult {
   riverMeta?: HitRiverMeta;
   route: Route | null;
   volcano: Volcano | null;
+  ruralLandUse: RuralLandUseKind;
+  ruralSite: RuralSite | null;
+  periUrbanKind: CityGroundKind | null;
+  periUrbanLabel: string | null;
+  periUrbanForm: string | null;
+  periUrbanGood: TradeGood | null;
   seismicHazard: number;
   seismicHazardLevel: SeismicHazardLevel;
   tectonicPlateName: string | null;
@@ -279,6 +291,7 @@ export class SpatialQueryEngine {
   private readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
   private readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
   private readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
+  private readonly ruralSiteTree = new RBush<IndexedEntity<RuralSite>>();
   private readonly riverSegmentTree = new RBush<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
@@ -302,6 +315,7 @@ export class SpatialQueryEngine {
   constructor(
     private readonly state: WorldState,
     private readonly resolveSettlementGeometry?: SettlementGeometryResolver,
+    private readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver,
   ) {
     const { mesh, meta } = state;
     this.planetRadiusMeters = meta.planetRadiusMeters;
@@ -358,6 +372,22 @@ export class SpatialQueryEngine {
     }));
     this.volcanoTree.load(vItems);
 
+    const rsRadiusM = meta.planetRadiusMeters;
+    const rsItems: Array<IndexedEntity<RuralSite>> = (state.ruralSites ?? []).map((rs) => {
+      const cosLat = Math.max(0.05, Math.cos(degToRad(rs.lat)));
+      const padM = Math.max(350, rs.radiusMeters * 1.45);
+      const padLat = radToDeg(padM / rsRadiusM);
+      const padLon = radToDeg(padM / (rsRadiusM * cosLat));
+      return {
+        minX: rs.lon - padLon,
+        minY: rs.lat - padLat,
+        maxX: rs.lon + padLon,
+        maxY: rs.lat + padLat,
+        entity: rs,
+      };
+    });
+    this.ruralSiteTree.load(rsItems);
+
     const radiusM = meta.planetRadiusMeters;
     const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
       let maxLonR = 0;
@@ -406,7 +436,8 @@ export class SpatialQueryEngine {
     const rtItems: Array<
       IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
     > = [];
-    for (const route of state.routes) {
+    const allRoutes = state.ruralRoutes?.length ? [...state.routes, ...state.ruralRoutes] : state.routes;
+    for (const route of allRoutes) {
       for (let i = 0; i < route.coordinates.length - 2; i += 2) {
         const ax = route.coordinates[i]!;
         const ay = route.coordinates[i + 1]!;
@@ -660,6 +691,12 @@ export class SpatialQueryEngine {
         river: null,
         route: null,
         volcano: null,
+        ruralLandUse: 'none',
+        ruralSite: null,
+        periUrbanKind: null,
+        periUrbanLabel: null,
+        periUrbanForm: null,
+        periUrbanGood: null,
         seismicHazard: 0,
         seismicHazardLevel: 'minimal',
         tectonicPlateName: null,
@@ -732,6 +769,10 @@ export class SpatialQueryEngine {
     let hitWard: HitWardDetails | null = null;
     let hitLandmark: HitLandmarkDetails | null = null;
     let hitBuilding: HitBuildingDetails | null = null;
+    let hitPeriUrbanKind: CityGroundKind | null = null;
+    let hitPeriUrbanLabel: string | null = null;
+    let hitPeriUrbanForm: string | null = null;
+    let hitPeriUrbanGood: TradeGood | null = null;
 
     if (zoom >= 11 && sHits.length > 0) {
       const radiusM = meta.planetRadiusMeters;
@@ -745,7 +786,14 @@ export class SpatialQueryEngine {
         const geom = cand.realizedGeometry ?? this.resolveSettlementGeometry?.(this.state, cand) ?? null;
         if (!geom) continue;
         const [dxM, dyM] = lonLatToLocalMeters(cand.lon, cand.lat, lon, lat, radiusM);
-        const [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+        let [bMinX, bMinY, bMaxX, bMaxY] = geom.boundsMeters;
+        if (geom.periUrban) {
+          const pb = geom.periUrban.boundsMeters;
+          if (pb[0] < bMinX) bMinX = pb[0];
+          if (pb[1] < bMinY) bMinY = pb[1];
+          if (pb[2] > bMaxX) bMaxX = pb[2];
+          if (pb[3] > bMaxY) bMaxY = pb[3];
+        }
         if (dxM < bMinX || dxM > bMaxX || dyM < bMinY || dyM > bMaxY) continue;
 
         for (let li = 0; li < geom.landmarks.length; li++) {
@@ -814,7 +862,32 @@ export class SpatialQueryEngine {
           }
         }
 
-        if (hitLandmark || hitBuilding || hitWard) {
+        if (!hitLandmark && !hitBuilding && geom.periUrban) {
+          for (const pb of geom.periUrban.buildings) {
+            if (pointInQuantizedPolygon(dxM, dyM, pb.ring, pb.holes)) {
+              hitBuilding = {
+                id: pb.id,
+                kind: pb.kind,
+                wardId: pb.wardId,
+                heightClass: pb.heightClass,
+              };
+              break;
+            }
+          }
+          for (let gi = geom.periUrban.groundAreas.length - 1; gi >= 0; gi--) {
+            const pg = geom.periUrban.groundAreas[gi]!;
+            if (pg.kind === 'canopy-zone') continue;
+            if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
+              hitPeriUrbanKind = pg.kind;
+              hitPeriUrbanLabel = pg.detailLabel ?? null;
+              hitPeriUrbanForm = pg.parcelForm ?? null;
+              hitPeriUrbanGood = pg.produceGood ?? null;
+              break;
+            }
+          }
+        }
+
+        if (hitLandmark || hitBuilding || hitWard || hitPeriUrbanKind) {
           bestSettlement = cand;
           break;
         }
@@ -831,34 +904,205 @@ export class SpatialQueryEngine {
       surfaceOverrideBiome = null;
     }
 
-    // River & Route hit
-    const lineTolSq = (degTol * 0.65) ** 2;
+    // River & Route hit: tight isotropic screen-pixel tolerance (~4.0 px at z >= 12, ~6.0 px zoomed out)
+    // so roads and railways never swallow clicks on neighboring gardens, pastures, or buildings!
+    const cosLat = Math.max(0.1, Math.cos(degToRad(lat)));
+    const pxDegLat = 360 / (512 * 2 ** Math.max(1, zoom));
+    const lineTolLat = Math.max(pxDegLat * (zoom >= 12 ? 4.0 : 6.0), 1e-5);
+    const lineTolLon = lineTolLat / cosLat;
+    const lineTolSq = lineTolLat * lineTolLat;
+    const qLonScaled = lon * cosLat;
+    const lineTolMeters = degToRad(lineTolLat) * meta.planetRadiusMeters;
+    const lineTolMetersSq = lineTolMeters * lineTolMeters;
+
     let bestRiver: River | null = null;
     let bestRivD = lineTolSq;
     for (const item of this.riverSegmentTree.search({
-      minX: lon - degTol,
-      minY: lat - degTol,
-      maxX: lon + degTol,
-      maxY: lat + degTol,
+      minX: lon - lineTolLon,
+      minY: lat - lineTolLat,
+      maxX: lon + lineTolLon,
+      maxY: lat + lineTolLat,
     })) {
       const { river, ax, ay, bx, by } = item.entity;
-      const d = pointToSegmentDistSq(lon, lat, ax, ay, bx, by);
+      const d = pointToSegmentDistSq(qLonScaled, lat, ax * cosLat, ay, bx * cosLat, by);
       if (d <= bestRivD) {
         bestRivD = d;
         bestRiver = river;
       }
     }
 
-    let bestRoute: Route | null = null;
-    let bestRtD = lineTolSq;
+    // At z >= 11, cities deflect regional railways onto their physical station hub/axis and hand off
+    // regional land highways at `roadHandOffRadiusM`. Hit-test deflected rail geometry & station tracks
+    // directly instead of matching undeflected ghost polylines crossing gardens, fields, or blocks!
+    const suppressedRailRouteIds = new Set<number>();
+    const suppressedLandCityCenters: Array<{ lon: number; lat: number; handOffR: number }> = [];
+    let bestDeflectedRail: Route | null = null;
+    let bestDeflectedRailDistSqM = lineTolMetersSq;
+
+    if (zoom >= 11 && sHits.length > 0) {
+      const radiusM = meta.planetRadiusMeters;
+      for (const sItem of sHits) {
+        const cand = sItem.entity;
+        const geom = cand.realizedGeometry ?? this.resolveSettlementGeometry?.(this.state, cand) ?? null;
+        const hubs = geom?.transitHubs;
+        if (!geom || !hubs) continue;
+        const [dxM, dyM] = lonLatToLocalMeters(cand.lon, cand.lat, lon, lat, radiusM);
+        if (hubs.roadHandOffRadiusM > 20) {
+          suppressedLandCityCenters.push({ lon: cand.lon, lat: cand.lat, handOffR: hubs.roadHandOffRadiusM });
+        }
+        const hubMeters = hubs.railHubMeters;
+        if (!hubMeters || hubs.railDeflectRadiusM <= 0) continue;
+
+        const cityRailRoutes = this.state.routes.filter(
+          (r) => r.medium === 'rail' && (r.fromSettlementId === cand.id || r.toSettlementId === cand.id),
+        );
+        if (cityRailRoutes.length === 0) continue;
+
+        // First rail endpoint gives the city's rail node (same convention as city-tile.ts railStationsOf)
+        const firstRt = cityRailRoutes[0]!;
+        const fc = firstRt.coordinates;
+        if (fc.length < 4) continue;
+        const nodeLon = firstRt.fromSettlementId === cand.id ? fc[0]! : fc[fc.length - 2]!;
+        const nodeLat = firstRt.fromSettlementId === cand.id ? fc[1]! : fc[fc.length - 1]!;
+        const [nodeX, nodeY] = lonLatToLocalMeters(cand.lon, cand.lat, nodeLon, nodeLat, radiusM);
+        const hx = hubMeters[0];
+        const hy = hubMeters[1];
+        const sx = hx - nodeX;
+        const sy = hy - nodeY;
+        const bellR = Math.max(hubs.railDeflectRadiusM, 2.5 * Math.hypot(sx, sy));
+        const la = Math.max(0, hubs.railThroatEndsM?.a ?? 0);
+        const lb = Math.max(0, hubs.railThroatEndsM?.b ?? 0);
+        const hasThroat = la > 0 || lb > 0;
+        const lead = 60;
+        const bend = Math.max(320, 1.5 * Math.max(la, lb));
+        const reach = Math.max(la, lb) + lead + bend;
+        const axis = hubs.railAxisRad ?? 0;
+        const ux = Math.cos(axis);
+        const uy = Math.sin(axis);
+
+        const distToNode = Math.hypot(dxM - nodeX, dyM - nodeY);
+        const distToHub = Math.hypot(dxM - hx, dyM - hy);
+        const influenceR = Math.max(bellR, reach) + 120;
+        if (distToNode > influenceR && distToHub > influenceR) continue;
+
+        const mapRailPoint = (px: number, py: number): [number, number] => {
+          let x = px;
+          let y = py;
+          const rBell = Math.hypot(x - nodeX, y - nodeY);
+          if (rBell < bellR) {
+            const w = 0.5 * (1 + Math.cos((Math.PI * rBell) / bellR));
+            x += w * sx;
+            y += w * sy;
+          }
+          if (hasThroat) {
+            const rdx = x - hx;
+            const rdy = y - hy;
+            const r = Math.hypot(rdx, rdy);
+            if (r > 0 && r < reach) {
+              const side = la > 0 && lb > 0 ? (rdx * ux + rdy * uy >= 0 ? 1 : -1) : la > 0 ? 1 : -1;
+              const ex = ux * side;
+              const ey = uy * side;
+              const inner = (side > 0 ? la : lb) + lead;
+              if (r <= inner) {
+                x = hx + ex * r;
+                y = hy + ey * r;
+              } else if (r < inner + bend) {
+                const g = 0.5 * (1 + Math.cos((Math.PI * (r - inner)) / bend));
+                const phi = Math.atan2(ex * rdy - ey * rdx, ex * rdx + ey * rdy) * (1 - g);
+                const c = Math.cos(phi);
+                const s = Math.sin(phi);
+                x = hx + r * (c * ex - s * ey);
+                y = hy + r * (c * ey + s * ex);
+              }
+            }
+          }
+          return [x, y];
+        };
+
+        // Hit-test station rail-spur tracks directly
+        let hitStationTrackDistSq = Infinity;
+        for (const st of geom.streets) {
+          if (st.tier !== 'rail-spur') continue;
+          const coords = st.coords;
+          const nPts = coords.length >>> 1;
+          for (let k = 0; k + 1 < nPts; k++) {
+            const ax = coords[k * 2]! / CITY_METER_SCALE;
+            const ay = coords[k * 2 + 1]! / CITY_METER_SCALE;
+            const bx = coords[(k + 1) * 2]! / CITY_METER_SCALE;
+            const by = coords[(k + 1) * 2 + 1]! / CITY_METER_SCALE;
+            const d2 = pointToSegmentDistSq(dxM, dyM, ax, ay, bx, by);
+            if (d2 < hitStationTrackDistSq) hitStationTrackDistSq = d2;
+          }
+        }
+        if (hitStationTrackDistSq <= bestDeflectedRailDistSqM) {
+          bestDeflectedRailDistSqM = hitStationTrackDistSq;
+          bestDeflectedRail = firstRt;
+        }
+
+        for (const rt of cityRailRoutes) {
+          suppressedRailRouteIds.add(rt.id);
+          const c = rt.coordinates;
+          const ptCount = c.length >>> 1;
+          for (let k = 0; k + 1 < ptCount; k++) {
+            const [ax0, ay0] = lonLatToLocalMeters(cand.lon, cand.lat, c[k * 2]!, c[k * 2 + 1]!, radiusM);
+            const [bx0, by0] = lonLatToLocalMeters(cand.lon, cand.lat, c[(k + 1) * 2]!, c[(k + 1) * 2 + 1]!, radiusM);
+            if (
+              Math.max(ax0, bx0) < -influenceR - 250 ||
+              Math.min(ax0, bx0) > influenceR + 250 ||
+              Math.max(ay0, by0) < -influenceR - 250 ||
+              Math.min(ay0, by0) > influenceR + 250
+            ) {
+              continue;
+            }
+            const segLen = Math.hypot(bx0 - ax0, by0 - ay0);
+            const steps = Math.max(1, Math.min(48, Math.ceil(segLen / 40)));
+            let prev = mapRailPoint(ax0, ay0);
+            for (let sIdx = 1; sIdx <= steps; sIdx++) {
+              const t = sIdx / steps;
+              const cur = mapRailPoint(ax0 + (bx0 - ax0) * t, ay0 + (by0 - ay0) * t);
+              const d2 = pointToSegmentDistSq(dxM, dyM, prev[0], prev[1], cur[0], cur[1]);
+              if (d2 <= bestDeflectedRailDistSqM) {
+                // Ignore segments strictly inside the station throat (those are handled by real rail-spur tracks above)
+                const mx = (prev[0] + cur[0]) * 0.5 - hx;
+                const my = (prev[1] + cur[1]) * 0.5 - hy;
+                const side = la > 0 && lb > 0 ? (mx * ux + my * uy >= 0 ? 1 : -1) : la > 0 ? 1 : -1;
+                const tLen = side > 0 ? la : lb;
+                if (!hasThroat || mx * mx + my * my >= tLen * tLen) {
+                  bestDeflectedRailDistSqM = d2;
+                  bestDeflectedRail = rt;
+                }
+              }
+              prev = cur;
+            }
+          }
+        }
+      }
+    }
+
+    let bestRoute: Route | null = bestDeflectedRail;
+    let bestRtD = bestDeflectedRail
+      ? (Math.sqrt(bestDeflectedRailDistSqM) / meta.planetRadiusMeters * (180 / Math.PI)) ** 2
+      : lineTolSq;
     for (const item of this.routeSegmentTree.search({
-      minX: lon - degTol,
-      minY: lat - degTol,
-      maxX: lon + degTol,
-      maxY: lat + degTol,
+      minX: lon - lineTolLon,
+      minY: lat - lineTolLat,
+      maxX: lon + lineTolLon,
+      maxY: lat + lineTolLat,
     })) {
       const { route, ax, ay, bx, by } = item.entity;
-      const d = pointToSegmentDistSq(lon, lat, ax, ay, bx, by);
+      if (route.medium === 'rail' && suppressedRailRouteIds.has(route.id)) continue;
+      if (route.medium === 'land' && suppressedLandCityCenters.length > 0) {
+        let insideHandOff = false;
+        for (const sc of suppressedLandCityCenters) {
+          const [lx, ly] = lonLatToLocalMeters(sc.lon, sc.lat, lon, lat, meta.planetRadiusMeters);
+          if (Math.hypot(lx, ly) < sc.handOffR - 10) {
+            insideHandOff = true;
+            break;
+          }
+        }
+        if (insideHandOff) continue;
+      }
+      const d = pointToSegmentDistSq(qLonScaled, lat, ax * cosLat, ay, bx * cosLat, by);
       if (d <= bestRtD) {
         bestRtD = d;
         bestRoute = route;
@@ -1022,24 +1266,102 @@ export class SpatialQueryEngine {
       }
     }
 
+    // Volcano & Rural Site marker hit: true isotropic screen-pixel tolerance (~10 CSS px around drawn icons)
+    // so clicking open ground hundreds of meters away at high zoom never gets swallowed by a distant site!
+    const markerTolLat = Math.max(pxDegLat * 10.0, 1e-5);
+    const markerTolLon = markerTolLat / cosLat;
+    const markerTolSq = markerTolLat * markerTolLat;
+
     let bestVolcano: Volcano | null = null;
     if ((this.state.volcanoes?.length ?? 0) > 0) {
-      const volcTolSq = (degTol * 1.15) ** 2;
-      let bestVolcD = volcTolSq;
+      let bestVolcD = markerTolSq;
       for (const item of this.volcanoTree.search({
-        minX: lon - degTol * 1.15,
-        minY: lat - degTol * 1.15,
-        maxX: lon + degTol * 1.15,
-        maxY: lat + degTol * 1.15,
+        minX: lon - markerTolLon,
+        minY: lat - markerTolLat,
+        maxX: lon + markerTolLon,
+        maxY: lat + markerTolLat,
       })) {
         const v = item.entity;
-        const d = (v.lon - lon) ** 2 + (v.lat - lat) ** 2;
+        const d = (v.lon * cosLat - qLonScaled) ** 2 + (v.lat - lat) ** 2;
         if (d <= bestVolcD) {
           bestVolcD = d;
           bestVolcano = v;
         }
       }
     }
+
+    let bestRuralSite: RuralSite | null = null;
+    if ((this.state.ruralSites?.length ?? 0) > 0 && !bestSettlement) {
+      let bestRsD = Infinity;
+      const rsHits = this.ruralSiteTree.search({
+        minX: lon - markerTolLon,
+        minY: lat - markerTolLat,
+        maxX: lon + markerTolLon,
+        maxY: lat + markerTolLat,
+      });
+      for (const item of rsHits) {
+        const rs = item.entity;
+        const d = (rs.lon * cosLat - qLonScaled) ** 2 + (rs.lat - lat) ** 2;
+        if (zoom >= 10 && this.resolveRuralSiteGeometry) {
+          const [dxM, dyM] = lonLatToLocalMeters(rs.lon, rs.lat, lon, lat, meta.planetRadiusMeters);
+          const rGeom = this.resolveRuralSiteGeometry(this.state, rs);
+          if (rGeom) {
+            const [rMinX, rMinY, rMaxX, rMaxY] = rGeom.boundsMeters;
+            if (dxM >= rMinX && dxM <= rMaxX && dyM >= rMinY && dyM <= rMaxY) {
+              let hitShape = false;
+              for (const b of rGeom.buildings) {
+                if (pointInQuantizedPolygon(dxM, dyM, b.ring, b.holes)) {
+                  hitBuilding = {
+                    id: b.id,
+                    kind: b.kind,
+                    wardId: b.wardId,
+                    heightClass: b.heightClass,
+                  };
+                  hitShape = true;
+                  break;
+                }
+              }
+              for (let gi = rGeom.groundAreas.length - 1; gi >= 0; gi--) {
+                const pg = rGeom.groundAreas[gi]!;
+                if (pg.kind === 'canopy-zone') continue;
+                if (pointInQuantizedPolygon(dxM, dyM, pg.ring, pg.holes)) {
+                  hitPeriUrbanKind = pg.kind;
+                  hitPeriUrbanLabel = pg.detailLabel ?? null;
+                  hitPeriUrbanForm = pg.parcelForm ?? null;
+                  hitPeriUrbanGood = pg.produceGood ?? null;
+                  hitShape = true;
+                  break;
+                }
+              }
+              if (!hitShape) {
+                for (const wa of rGeom.waterAreas) {
+                  if (pointInQuantizedPolygon(dxM, dyM, wa.ring, wa.holes)) {
+                    hitShape = true;
+                    break;
+                  }
+                }
+              }
+              if (hitShape) {
+                bestRuralSite = rs;
+                break;
+              }
+            }
+          }
+        }
+        // Marker-center proximity (~10 CSS px): covers both zoomed-out icons and exact center-point hits
+        if (d <= markerTolSq && d < bestRsD) {
+          bestRsD = d;
+          bestRuralSite = rs;
+        }
+      }
+    }
+
+    const rawLandUseCode =
+      isDryGround && cells.ruralLandUse && cellId < cells.ruralLandUse.length
+        ? cells.ruralLandUse[cellId]!
+        : 0;
+    const ruralLandUse: RuralLandUseKind =
+      RURAL_LAND_USE_KINDS[rawLandUseCode] ?? 'none';
 
     const rawSeismic = cells.seismicHazard?.[cellId] ?? 0;
     const rawPlateId = cells.plateId?.[cellId] ?? 0;
@@ -1103,6 +1425,12 @@ export class SpatialQueryEngine {
       ...(riverMeta ? { riverMeta } : {}),
       route: bestRoute,
       volcano: bestVolcano,
+      ruralLandUse,
+      ruralSite: bestRuralSite,
+      periUrbanKind: hitPeriUrbanKind,
+      periUrbanLabel: hitPeriUrbanLabel,
+      periUrbanForm: hitPeriUrbanForm,
+      periUrbanGood: hitPeriUrbanGood,
       seismicHazard: rawSeismic,
       seismicHazardLevel: classifySeismicHazard(rawSeismic),
       tectonicPlateName,

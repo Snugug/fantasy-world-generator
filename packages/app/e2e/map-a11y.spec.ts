@@ -794,3 +794,151 @@ test('a ward or institution button in the inspector zooms to it, with the inspec
   await expect(page.getByTestId('inspector-settlement')).toHaveCount(0);
   await expect(page.getByTestId('ward-outline')).toHaveCount(0);
 });
+
+test('the floating inspector can be grabbed, dragged, moved via keyboard or menu, and reset', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorld(page, WORLD_TIMEOUT);
+
+  const canvas = page.getByTestId('map-canvas');
+  const inspector = page.getByTestId('feature-inspector');
+  const head = inspector.locator('.inspector-head');
+  const title = page.getByTestId('inspector-title');
+  const closeBtn = page.getByTestId('inspector-close');
+  const handle = page.getByTestId('inspector-drag-handle');
+  const moveMenu = page.getByTestId('inspector-move-menu');
+  const live = page.getByTestId('inspector-move-live');
+  const body = page.getByTestId('inspector-body');
+
+  await canvas.click({ position: { x: 900, y: 460 } });
+  await expect(inspector).toBeVisible({ timeout: 10_000 });
+  await expect(inspector).toHaveAttribute('data-repositioned', 'false');
+  await expect(inspector).not.toContainText('drag_indicator');
+  await expect(handle).toBeVisible();
+
+  // Zero layout shift when hovering or focusing the header drag handle.
+  const snapRects = async () => ({
+    card: await inspector.boundingBox(),
+    title: await title.boundingBox(),
+    close: await closeBtn.boundingBox(),
+  });
+  const baseRects = await snapRects();
+  await handle.hover();
+  expect(await snapRects()).toEqual(baseRects);
+  await handle.focus();
+  expect(await snapRects()).toEqual(baseRects);
+
+  // Body text stays selectable while header/handle suppress selection for dragging.
+  expect(await body.evaluate((el) => getComputedStyle(el).userSelect)).not.toBe('none');
+
+  // Pointer drag by the header detaches from anchor and clamps within viewport.
+  const headBox = (await head.boundingBox())!;
+  const startX = headBox.x + headBox.width * 0.5;
+  const startY = headBox.y + headBox.height * 0.5;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 120, startY + 80, { steps: 8 });
+  await page.mouse.up();
+
+  await expect(inspector).toHaveAttribute('data-repositioned', 'true');
+  const afterDrag = (await inspector.boundingBox())!;
+  expect(Math.round(afterDrag.x - baseRects.card!.x)).toBeCloseTo(120, -1);
+  expect(Math.round(afterDrag.y - baseRects.card!.y)).toBeCloseTo(80, -1);
+
+  const vp = page.viewportSize()!;
+  const headBox2 = (await head.boundingBox())!;
+  await page.mouse.move(headBox2.x + headBox2.width * 0.5, headBox2.y + headBox2.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(vp.width + 300, vp.height + 300, { steps: 8 });
+  await page.mouse.up();
+  const clampedBox = (await inspector.boundingBox())!;
+  expect(clampedBox.x).toBeGreaterThanOrEqual(0);
+  expect(clampedBox.y).toBeGreaterThanOrEqual(0);
+  expect(clampedBox.x + clampedBox.width).toBeLessThanOrEqual(vp.width + 1);
+  expect(clampedBox.y + clampedBox.height).toBeLessThanOrEqual(vp.height + 1);
+
+  // Dragging the handle button moves the inspector without opening the move menu.
+  const handleBox = (await handle.boundingBox())!;
+  const hx = handleBox.x + handleBox.width * 0.5;
+  const hy = handleBox.y + handleBox.height * 0.5;
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  await page.mouse.move(hx - 140, hy - 90, { steps: 8 });
+  await page.mouse.up();
+  await expect(moveMenu).toBeHidden();
+  const afterHandleDrag = (await inspector.boundingBox())!;
+  expect(afterHandleDrag.x).toBeLessThan(clampedBox.x - 50);
+  await expect(live).toContainText('Inspector moved to');
+  expect((await live.textContent()) ?? '').not.toMatch(/\d/);
+
+  // Panning the map keeps a repositioned inspector fixed at its user-placed coordinates.
+  await page.mouse.move(400, 400);
+  await page.mouse.down();
+  await page.mouse.move(520, 440, { steps: 6 });
+  await page.mouse.up();
+  expect(await inspector.boundingBox()).toEqual(afterHandleDrag);
+
+  // Keyboard arrow keys and Home on the handle move and reset the inspector.
+  await handle.focus();
+  await page.keyboard.press('ArrowRight');
+  const afterRight = (await inspector.boundingBox())!;
+  expect(Math.round(afterRight.x - afterHandleDrag.x)).toBe(24);
+  await expect(live).toContainText('Inspector moved right');
+
+  await page.keyboard.press('ArrowDown');
+  const afterDown = (await inspector.boundingBox())!;
+  expect(Math.round(afterDown.y - afterRight.y)).toBe(24);
+
+  await page.keyboard.press('Shift+ArrowLeft');
+  const afterFastLeft = (await inspector.boundingBox())!;
+  expect(Math.round(afterFastLeft.x - afterDown.x)).toBe(-80);
+
+  await page.keyboard.press('Home');
+  await expect(inspector).toHaveAttribute('data-repositioned', 'false');
+  await expect(live).toContainText('Inspector position reset');
+
+  // Single-pointer move menu: Escape closes only the menu; Dock right & Reset position work cleanly.
+  await handle.click();
+  await expect(moveMenu).toBeVisible();
+  await expect(handle).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(moveMenu).toBeHidden();
+  await expect(inspector).toBeVisible();
+  await expect(handle).toBeFocused();
+
+  await handle.click();
+  await expect(moveMenu).toBeVisible();
+  await page.getByTestId('inspector-dock-right').click();
+  await expect(moveMenu).toBeHidden();
+  await expect(inspector).toHaveAttribute('data-repositioned', 'true');
+  const dockedRight = (await inspector.boundingBox())!;
+  expect(Math.round(vp.width - (dockedRight.x + dockedRight.width))).toBe(12);
+  await expect(live).toContainText('Inspector docked right');
+
+  // Clicking a different map item while docked updates content without closing/flashing the popover.
+  await inspector.evaluate((el) => {
+    (window as unknown as { __inspectorCloseToggles: number }).__inspectorCloseToggles = 0;
+    el.addEventListener('toggle', (ev) => {
+      if ((ev as ToggleEvent).newState === 'closed') {
+        (window as unknown as { __inspectorCloseToggles: number }).__inspectorCloseToggles++;
+      }
+    });
+  });
+  await expect(canvas).toHaveAttribute('data-capital-screen-x', /.+/);
+  const capX = Number(await canvas.getAttribute('data-capital-screen-x'));
+  const capY = Number(await canvas.getAttribute('data-capital-screen-y'));
+  await canvas.click({ position: { x: capX, y: capY } });
+  await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
+  expect(await inspector.evaluate(() => (window as unknown as { __inspectorCloseToggles: number }).__inspectorCloseToggles)).toBe(0);
+  expect(await inspector.boundingBox()).toEqual(dockedRight);
+
+  await handle.click();
+  await page.getByTestId('inspector-reset-pos').click();
+  await expect(inspector).toHaveAttribute('data-repositioned', 'false');
+
+  // Closing and reopening starts anchored again.
+  await closeBtn.click();
+  await expect(inspector).toBeHidden();
+  await canvas.click({ position: { x: 900, y: 460 } });
+  await expect(inspector).toBeVisible({ timeout: 10_000 });
+  await expect(inspector).toHaveAttribute('data-repositioned', 'false');
+});

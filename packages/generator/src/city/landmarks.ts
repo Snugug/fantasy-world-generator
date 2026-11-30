@@ -400,6 +400,62 @@ function buildLandmarkParts(
     }
   } else if (kind === 'park' || kind === 'garden') {
     pushPart(ellipsePoly(s * 0.9, s * 0.68, 14, angleRad, cx, cy), 'courtyard', 1, 0);
+  } else if (kind === 'mill' || kind === 'paper-mill') {
+    const isWatermill =
+      kind === 'paper-mill' ||
+      ctx.localRiverRuns.length > 0 ||
+      ctx.settlement.physicalForm.terrainFeatures.includes('river-crossing');
+    if (isWatermill) {
+      // Watermill / Paper mill: stone plinth + millhouse/drying loft + narrow side millrace channel
+      pushPart(rectPoly(s * 1.08, s * 0.78, angleRad, cx, cy), 'plinth', 1, 0);
+      const raceOff = rotateTranslate([[0, s * 0.24]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 1.15, Math.max(3.5, s * 0.18), angleRad, raceOff[0], raceOff[1]), 'water', 1, 0);
+      const houseOff = rotateTranslate([[0, -s * 0.10]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 0.86, s * 0.44, angleRad, houseOff[0], houseOff[1]), 'main', 3, 1);
+    } else {
+      // Windmill: raised circular plinth + tall octagonal tower
+      pushPart(regularPoly(12, s * 0.56, angleRad, cx, cy), 'plinth', 1, 0);
+      pushPart(regularPoly(8, s * 0.34, angleRad, cx, cy), 'tower', 4, 2);
+    }
+  } else if (kind === 'bakery') {
+    // Communal bakehouse: masonry hall with isolated domed hearth oven
+    pushPart(rectPoly(s * 0.96, s * 0.70, angleRad, cx, cy), 'main', 2, 1);
+    const ovenOff = rotateTranslate([[s * 0.22, 0]], angleRad, cx, cy)[0]!;
+    pushPart(regularPoly(10, s * 0.24, angleRad, ovenOff[0], ovenOff[1]), 'dome', 3, 3);
+  } else if (kind === 'brewery') {
+    // Brewhouse / winery / sake kura: U- or L-shaped complex around a loading court
+    pushPart(uShapePoly(s * 1.14, s * 0.88, 0.30, 0.34, angleRad, cx, cy), 'main', 3, 1);
+    const vatOff = rotateTranslate([[0, -s * 0.14]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.42, s * 0.28, angleRad, vatOff[0], vatOff[1]), 'courtyard', 1, 0);
+  } else if (kind === 'smithy') {
+    // Forge & smithy: compacted working plinth + forge hall + chimney stack
+    pushPart(rectPoly(s * 1.02, s * 0.78, angleRad, cx, cy), 'plinth', 1, 0);
+    pushPart(rectPoly(s * 0.84, s * 0.54, angleRad, cx, cy), 'main', 2, 2);
+    const stackOff = rotateTranslate([[-s * 0.24, 0]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.22, s * 0.22, angleRad, stackOff[0], stackOff[1]), 'tower', 4, 3);
+  } else if (kind === 'tannery') {
+    // Tannery: working yard plinth + twin sunken lime/bark soaking vats + long beam-house/drying loft
+    pushPart(rectPoly(s * 1.16, s * 0.86, angleRad, cx, cy), 'plinth', 1, 0);
+    const vatA = rotateTranslate([[-s * 0.22, s * 0.20]], angleRad, cx, cy)[0]!;
+    const vatB = rotateTranslate([[s * 0.22, s * 0.20]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.34, s * 0.20, angleRad, vatA[0], vatA[1]), 'water', 1, 0);
+    pushPart(rectPoly(s * 0.34, s * 0.20, angleRad, vatB[0], vatB[1]), 'water', 1, 0);
+    const loftOff = rotateTranslate([[0, -s * 0.18]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 1.02, s * 0.34, angleRad, loftOff[0], loftOff[1]), 'main', 3, 2);
+  } else if (kind === 'kiln') {
+    // Pottery/brick/tile kilns: working yard + twin circular updraft kilns (or climbing dragon kiln) + drying shed
+    pushPart(rectPoly(s * 1.14, s * 0.86, angleRad, cx, cy), 'plinth', 1, 0);
+    if (style === 'east-asian') {
+      const dragOff = rotateTranslate([[0, s * 0.18]], angleRad, cx, cy)[0]!;
+      pushPart(rectPoly(s * 0.96, s * 0.24, angleRad, dragOff[0], dragOff[1]), 'main', 3, 3);
+    } else {
+      const kA = rotateTranslate([[-s * 0.22, s * 0.18]], angleRad, cx, cy)[0]!;
+      const kB = rotateTranslate([[s * 0.22, s * 0.18]], angleRad, cx, cy)[0]!;
+      pushPart(regularPoly(10, s * 0.19, angleRad, kA[0], kA[1]), 'dome', 3, 3);
+      pushPart(regularPoly(10, s * 0.19, angleRad, kB[0], kB[1]), 'dome', 3, 3);
+    }
+    const shedOff = rotateTranslate([[0, -s * 0.20]], angleRad, cx, cy)[0]!;
+    pushPart(rectPoly(s * 0.92, s * 0.28, angleRad, shedOff[0], shedOff[1]), 'wing', 2, 1);
   } else if (kind === 'bathhouse' || kind === 'waterworks') {
     pushPart(rectPoly(s * 1.05, s * 0.85, angleRad, cx, cy), 'main', 2, 1);
     pushPart(rectPoly(s * 0.55, s * 0.4, angleRad, cx, cy), 'water', 1, 0);
@@ -694,12 +750,63 @@ export function placeCityLandmarks(
     });
   }
 
-  // Place transit hubs first so their physical footprints reserve occupancy before generic civic landmarks
+  // Place transit hubs first, then primary markets/mills/manufactories, then granaries (right by mills),
+  // then regular civic/craft institutions, and finally dependent shops/support buildings (warehouses,
+  // customs-houses, bakeries, general stores, jewelers) so they cluster tightly beside their parent hubs.
+  const LATE_SUPPORT_KINDS = new Set<InstitutionKind>([
+    'warehouse',
+    'customs-house',
+    'bakery',
+    'general-store',
+    'jeweler',
+  ]);
   pending.sort((a, b) => {
     const prio = (k: InstitutionKind): number =>
-      k === 'rail-station' ? 0 : k === 'harbor' || k === 'skyport' || k === 'teleportation-circle' ? 1 : 2;
+      k === 'rail-station'
+        ? 0
+        : k === 'harbor' || k === 'skyport' || k === 'teleportation-circle'
+          ? 1
+          : k === 'market' || k === 'mill' || k === 'paper-mill' || k === 'manufactory'
+            ? 2
+            : k === 'granary'
+              ? 3
+              : LATE_SUPPORT_KINDS.has(k)
+                ? 5
+                : 4;
     return prio(a.kind) - prio(b.kind);
   });
+
+  // Helper: distance to ocean waterfront so dry grain-processing landmarks (mill, granary, bakery)
+  // never sit in damp salt-air ocean harbor blocks when inland ground is available.
+  const isNearOceanHarbor = (x: number, y: number, marginM: number): boolean => {
+    const wf = ctx.harborWaterfront;
+    if (!wf || !wf.isOcean) return false;
+    const mSq = marginM * marginM;
+    if ((x - wf.anchorPoint[0]) ** 2 + (y - wf.anchorPoint[1]) ** 2 < mSq) return true;
+    const arc = wf.shoreArc;
+    for (let ai = 0; ai + 1 < arc.length; ai++) {
+      const a = arc[ai]!;
+      const b = arc[ai + 1]!;
+      if (distPointToSegmentSq(x, y, a[0], a[1], b[0], b[1]) < mSq) return true;
+    }
+    return false;
+  };
+
+  // Helper: distance from (x, y) to the nearest freshwater river bank (excluding ocean).
+  const distToFreshwaterRiverBank = (x: number, y: number): number => {
+    if (ctx.localRiverRuns.length === 0) return Infinity;
+    let best = Infinity;
+    for (const run of ctx.localRiverRuns) {
+      const halfW = run.halfWidthM;
+      for (let pi = 0; pi + 1 < run.pts.length; pi++) {
+        const a = run.pts[pi]!;
+        const b = run.pts[pi + 1]!;
+        const d = Math.sqrt(distPointToSegmentSq(x, y, a[0], a[1], b[0], b[1])) - halfW;
+        if (d < best) best = d;
+      }
+    }
+    return Math.max(0, best);
+  };
 
   const signatures = selectStyleSignatureInstitutions(style, {
     scaleBand,
@@ -902,32 +1009,134 @@ export function placeCityLandmarks(
           ? Math.max(minR + 80, baseRadiusM * 0.65)
           : Math.max(minR + 80, baseRadiusM * 0.56);
 
-      // First try snapping beside real street segments inside [minR, maxR], set back from the street
-      // far enough that no part reaches it or its footway: for major and monumental institutions the
-      // paved arterial and causeway boulevards first, then every drivable street.
+      // Functional support landmarks prefer street anchors tightly clustered near their parent hub:
+      // - Warehouses & customs-houses -> harbor, rail station, or market
+      // - Granaries -> mill first (dry inland grain chain), else market (never damp ocean harbor)
+      // - Bakeries -> granary first, else market (forming a dry inland Mill -> Granary -> Bakery cluster)
+      // - General stores & jewelers -> market
+      const preferredHubPoints: Pt[] = [];
+      if (item.kind === 'warehouse' || item.kind === 'customs-house') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'harbor' || lm.kind === 'rail-station' || lm.kind === 'market') {
+            preferredHubPoints.push(lm.centroid);
+          }
+        }
+      } else if (item.kind === 'granary') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'mill') preferredHubPoints.push(lm.centroid);
+        }
+        if (preferredHubPoints.length === 0) {
+          for (const lm of landmarks) {
+            if (lm.kind === 'market') preferredHubPoints.push(lm.centroid);
+          }
+        }
+      } else if (item.kind === 'bakery') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'granary') preferredHubPoints.push(lm.centroid);
+        }
+        if (preferredHubPoints.length === 0) {
+          for (const lm of landmarks) {
+            if (lm.kind === 'market' || lm.kind === 'mill') preferredHubPoints.push(lm.centroid);
+          }
+        }
+      } else if (item.kind === 'general-store' || item.kind === 'jeweler') {
+        for (const lm of landmarks) {
+          if (lm.kind === 'market') preferredHubPoints.push(lm.centroid);
+        }
+      }
+
+      // Dry grain- and paper-handling landmarks stay inland away from damp ocean salt air.
+      const avoidOceanAir =
+        item.kind === 'mill' ||
+        item.kind === 'paper-mill' ||
+        item.kind === 'granary' ||
+        item.kind === 'bakery';
+      const preferRiverBank =
+        (item.kind === 'mill' || item.kind === 'paper-mill') && ctx.localRiverRuns.length > 0;
+
+      // First try freshwater riverbanks (for watermills), then street segments closest to a parent
+      // functional hub, then inside the institution's assigned ward (so Artisans Quarter, Temple Precinct,
+      // Collegiate Precinct, and Trades & Market Ward contain their own landmarks), then city-wide streets.
+      const preferAssignedWard =
+        wardRing.length >= 3 &&
+        (itemWard?.landUse === 'artisanal' ||
+          itemWard?.landUse === 'industrial' ||
+          itemWard?.landUse === 'academic' ||
+          itemWard?.landUse === 'sacred' ||
+          itemWard?.landUse === 'commercial' ||
+          itemWard?.landUse === 'maritime');
+      const minDistToHub = (x: number, y: number): number => {
+        let best = Infinity;
+        for (const hp of preferredHubPoints) {
+          const d = Math.hypot(x - hp[0], y - hp[1]);
+          if (d < best) best = d;
+        }
+        return best;
+      };
       const besideStreet = (scale: InstitutionScale): { pos: Pt; angle: number } | null => {
         const rad = scaleSizeMeters(scale, lmSpec.tileAnchor.footprintScaleMultiplier) * 0.72;
         const pools =
           (item.scale === 'monumental' || item.scale === 'major') && mainStreetAnchors.length > 0
             ? [mainStreetAnchors, streetAnchors]
             : [streetAnchors];
-        for (const pool of pools) {
-        let checkedAnchors = 0;
-        for (let sa = 0; sa < pool.length && checkedAnchors < 36; sa++) {
-          const cand = pool[(sa + i * 3) % pool.length]!;
-          if (cand.distFromCenter < minR || cand.distFromCenter > maxR) continue;
-          checkedAnchors++;
-          const side = sa % 2 === 0 ? 1 : -1;
-          const off = Math.max(rad + 10, reachOf(item.kind, scale, lmStyle, lmSpec) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
-          const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
-          const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
-          if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad, lmStyle, lmSpec)) continue;
-          if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
-          if (!ctx.isInsideEnvelope(cx, cy)) continue;
-          if (occupancy.overlaps(cx, cy, rad, 6)) continue;
-          if (isBlockedSpot(cx, cy, rad)) continue;
-          return { pos: [cx, cy], angle: cand.angleRad };
-        }
+        const passes: Array<'river' | 'hub' | 'ward' | 'any-dry' | 'any'> = [];
+        if (preferRiverBank) passes.push('river');
+        if (preferredHubPoints.length > 0) passes.push('hub');
+        if (preferAssignedWard) passes.push('ward');
+        if (avoidOceanAir) passes.push('any-dry');
+        passes.push('any');
+        for (const mode of passes) {
+          const enforceOceanMargin = avoidOceanAir && mode !== 'any';
+          for (const pool of pools) {
+            let candidates = pool;
+            if (mode === 'river') {
+              candidates = pool
+                .filter((a) => distToFreshwaterRiverBank(a.pos[0], a.pos[1]) <= 145)
+                .sort(
+                  (a, b) =>
+                    distToFreshwaterRiverBank(a.pos[0], a.pos[1]) -
+                    distToFreshwaterRiverBank(b.pos[0], b.pos[1]),
+                );
+            } else if (mode === 'hub') {
+              candidates = pool
+                .filter((a) => minDistToHub(a.pos[0], a.pos[1]) <= 210)
+                .sort(
+                  (a, b) =>
+                    minDistToHub(a.pos[0], a.pos[1]) - minDistToHub(b.pos[0], b.pos[1]),
+                );
+            }
+            let checkedAnchors = 0;
+            const scanLimit = mode === 'any' || mode === 'any-dry' ? 36 : candidates.length;
+            const tryBothSides = mode === 'river' || mode === 'hub';
+            for (let sa = 0; sa < candidates.length && checkedAnchors < scanLimit; sa++) {
+              const cand =
+                mode === 'river' || mode === 'hub'
+                  ? candidates[sa]!
+                  : candidates[(sa + i * 3) % candidates.length]!;
+              if (
+                (mode === 'any' || mode === 'any-dry') &&
+                (cand.distFromCenter < minR || cand.distFromCenter > maxR)
+              )
+                continue;
+              if (mode === 'ward' && !pointInPoly(cand.pos[0], cand.pos[1], wardRing)) continue;
+              checkedAnchors++;
+              const firstSide = sa % 2 === 0 ? 1 : -1;
+              const sides = tryBothSides ? [firstSide, -firstSide] : [firstSide];
+              const off = Math.max(rad + 10, reachOf(item.kind, scale, lmStyle, lmSpec) + cand.halfW + LANDMARK_STREET_MARGIN_M + 0.5);
+              for (const side of sides) {
+                const cx = cand.pos[0] - Math.sin(cand.angleRad) * off * side;
+                const cy = cand.pos[1] + Math.cos(cand.angleRad) * off * side;
+                if (mode === 'ward' && !pointInPoly(cx, cy, wardRing)) continue;
+                if (enforceOceanMargin && isNearOceanHarbor(cx, cy, 190)) continue;
+                if (!clearOfStreets(item.kind, scale, cx, cy, cand.angleRad, lmStyle, lmSpec)) continue;
+                if (ctx.isInWater(cx, cy, rad * 0.45)) continue;
+                if (!ctx.isInsideEnvelope(cx, cy)) continue;
+                if (occupancy.overlaps(cx, cy, rad, 6)) continue;
+                if (isBlockedSpot(cx, cy, rad)) continue;
+                return { pos: [cx, cy], angle: cand.angleRad };
+              }
+            }
+          }
         }
         return null;
       };
@@ -1101,7 +1310,9 @@ export function placeCityLandmarks(
         const testOuter =
           ri === 0
             ? rectPoly(s * 1.32, s * 1.04, ang, rx, ry)
-            : regularPoly(8, s * 0.74, ang, rx, ry);
+            : ri === 1
+              ? regularPoly(10, s * 0.78, ang, rx, ry)
+              : rectPoly(s * 1.28, s * 0.66, ang, rx, ry);
         if (!streetIndex.clear([testOuter], LANDMARK_STREET_MARGIN_M)) continue;
         pos = [rx, ry];
         break;

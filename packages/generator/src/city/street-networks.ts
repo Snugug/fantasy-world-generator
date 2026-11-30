@@ -1025,6 +1025,23 @@ export function generateStreetNetwork(
   };
 
   /**
+   * Exact station-footprint hit check for a road segment: uses `segmentNearStation` as a fast
+   * broad-phase reject, then verifies actual contact with `onStationFootprint(..., true)` so a
+   * long diagonal freight branch cannot turn the rotated station bounding box into a city-wide
+   * false-positive exclusion zone.
+   */
+  const segmentHitsStation = (a: Pt, b: Pt, r: number): boolean => {
+    if (!station || !segmentNearStation(station, a[0], a[1], b[0], b[1], r)) return false;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const steps = Math.max(1, Math.ceil(len / 3));
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      if (onStationFootprint(station, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, r, true)) return true;
+    }
+    return false;
+  };
+
+  /**
    * Ensures all emitted arterial/causeway/bridge pieces form a single connected main road network
    * whenever a dry or river-bridgeable link exists between disconnected components.
    */
@@ -1066,7 +1083,7 @@ export function generateStreetNetwork(
                 // Not over the station: its approach is laid from the forecourt (section 7), and
                 // streets meet the railway only where the crossing pass draws a bridge or level
                 // crossing over a street it finds there, never one laid along the tracks.
-                if (station && segmentNearStation(station, ps[0], ps[1], jx, jy, profile.arterialWidthM * 0.46 + 2)) continue;
+                if (segmentHitsStation(ps, [jx, jy], profile.arterialWidthM * 0.46 + 2)) continue;
                 const crossesRiv = segmentCrossesRiver(ps, [jx, jy]);
                 const effScore = d + (crossesRiv ? 160 : 0);
                 if (effScore < prevScore) {
@@ -1104,6 +1121,64 @@ export function generateStreetNetwork(
               emittedBridges.push({ tier: 'bridge', pts: [b0, b1], widthM: profile.arterialWidthM * 0.92, mid });
               linkedAny = true;
             }
+          }
+        } else if (!bestPair && station) {
+          // If the rail station sits directly between an isolated external-gate component and the
+          // primary road network, route a clean 2-segment bypass around the nearer clear throat end.
+          const throatWaypoints: Pt[] = [];
+          const halfPad = profile.arterialWidthM * 0.46 + 4;
+          for (const [sign, endM] of [
+            [-1, station.throatEndsM.a],
+            [1, station.throatEndsM.b],
+          ] as const) {
+            const reach = Math.max(40, endM) + 28;
+            for (const latOff of [0, 26, -26, 48, -48]) {
+              const wx = station.hub[0] + station.u[0] * sign * reach + station.l[0] * latOff;
+              const wy = station.hub[1] + station.u[1] * sign * reach + station.l[1] * latOff;
+              if (!ctx.isDry(wx, wy, 2)) continue;
+              if (onStationFootprint(station, wx, wy, halfPad)) continue;
+              throatWaypoints.push([wx, wy]);
+            }
+          }
+          let bestBypass: { a: Pt; wp: Pt; b: Pt; score: number } | null = null;
+          for (const smallIdx of comp) {
+            const ptsS = rawLines[smallIdx]!.pts;
+            const sampleS: Pt[] = [ptsS[0]!, ptsS[ptsS.length - 1]!];
+            for (const ps of sampleS) {
+              for (const wp of throatWaypoints) {
+                const d1 = Math.hypot(wp[0] - ps[0], wp[1] - ps[1]);
+                if (d1 > baseRadiusM * 0.9 || (bestBypass && d1 >= bestBypass.score)) continue;
+                if (segmentCrossesOceanOrLake(ps, wp)) continue;
+                if (segmentHitsStation(ps, wp, halfPad)) continue;
+                const r1 = segmentCrossesRiver(ps, wp) ? 160 : 0;
+                for (const mainIdx of primary) {
+                  const ptsM = rawLines[mainIdx]!.pts;
+                  for (let j = 0; j < ptsM.length - 1; j++) {
+                    const m0 = ptsM[j]!;
+                    const m1 = ptsM[j + 1]!;
+                    const sdx = m1[0] - m0[0];
+                    const sdy = m1[1] - m0[1];
+                    const l2 = sdx * sdx + sdy * sdy;
+                    if (l2 < 1e-4) continue;
+                    const u = Math.max(0, Math.min(1, ((wp[0] - m0[0]) * sdx + (wp[1] - m0[1]) * sdy) / l2));
+                    const jx = m0[0] + u * sdx;
+                    const jy = m0[1] + u * sdy;
+                    const d2 = Math.hypot(jx - wp[0], jy - wp[1]);
+                    const score = d1 + d2 + r1 + (segmentCrossesRiver(wp, [jx, jy]) ? 160 : 0);
+                    if (bestBypass && score >= bestBypass.score) continue;
+                    if (segmentCrossesOceanOrLake(wp, [jx, jy])) continue;
+                    if (segmentHitsStation(wp, [jx, jy], halfPad)) continue;
+                    bestBypass = { a: ps, wp, b: [jx, jy], score };
+                  }
+                }
+              }
+            }
+          }
+          if (bestBypass) {
+            const before = rawLines.length;
+            const beforeBr = emittedBridges.length;
+            addLine('arterial', [bestBypass.a, bestBypass.wp, bestBypass.b], profile.arterialWidthM * 0.92, true, false, true);
+            if (rawLines.length > before || emittedBridges.length > beforeBr) linkedAny = true;
           }
         }
       }
@@ -2559,7 +2634,25 @@ export function generateStreetNetwork(
       if (!passChanged) break;
     }
     // Trimming one street back to a junction can leave another short street ending where it was:
-    // drop any piece shorter than a block left with an end on nothing (until none goes).
+    // drop any piece shorter than a block left with an end on nothing (until none goes), BEFORE
+    // checking whether goods-yard cart roads already meet a surviving street.
+    for (const l of links) pieces.push({ line: l, cutStart: true, cutEnd: true });
+    for (let changed = true, round = 0; changed && round < 4; round++) {
+      changed = false;
+      for (const pc of pieces) {
+        if (dropped.has(pc.line) || polylineLength(pc.line.pts) >= blockM) continue;
+        const loose = cutEnds(pc).some((atStart) => {
+          const e = atStart ? pc.line.pts[0]! : pc.line.pts[pc.line.pts.length - 1]!;
+          if (atForecourt(e, pc.line.widthM * 0.5 + 1.5)) return false;
+          const c = nearestOn(e, pc.line);
+          return !(c.length > 0 && c[0]![0] < 3);
+        });
+        if (loose) {
+          dropped.add(pc.line);
+          changed = true;
+        }
+      }
+    }
     // The goods yard's cart roads are entered from the street (a Victorian goods yard had its cart
     // gate on the nearest street): each is joined, from an end or from along its side, to the
     // nearest street within two blocks by a way that stays dry, keeps off the building, forecourt
@@ -2678,23 +2771,6 @@ export function generateStreetNetwork(
         });
       }
       addCrossing([best.e[0] + ux * t0, best.e[1] + uy * t0], [best.e[0] + ux * t1, best.e[1] + uy * t1], link, overDouble, rails);
-    }
-    for (const l of links) pieces.push({ line: l, cutStart: true, cutEnd: true });
-    for (let changed = true, round = 0; changed && round < 4; round++) {
-      changed = false;
-      for (const pc of pieces) {
-        if (dropped.has(pc.line) || polylineLength(pc.line.pts) >= blockM) continue;
-        const loose = cutEnds(pc).some((atStart) => {
-          const e = atStart ? pc.line.pts[0]! : pc.line.pts[pc.line.pts.length - 1]!;
-          if (atForecourt(e, pc.line.widthM * 0.5 + 1.5)) return false;
-          const c = nearestOn(e, pc.line);
-          return !(c.length > 0 && c[0]![0] < 3);
-        });
-        if (loose) {
-          dropped.add(pc.line);
-          changed = true;
-        }
-      }
     }
     rawLines.length = 0;
     for (const l of out) if (!dropped.has(l)) rawLines.push(l);
@@ -3059,7 +3135,7 @@ export function generateStreetNetwork(
       for (let m = 0; m + 1 < line.pts.length; m++) {
         const a = line.pts[m]!;
         const b = line.pts[m + 1]!;
-        if (segmentNearStation(station, a[0], a[1], b[0], b[1], line.widthM / 2)) return true;
+        if (segmentHitsStation(a, b, line.widthM / 2)) return true;
       }
       return false;
     };

@@ -220,8 +220,14 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
     ctx.nextRouteId,
     pinnedRailRoutes,
     waterPorts,
-    routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river'),
+    routes.filter((r) => r.toRuralSiteId === undefined && (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')),
     ctx.tech,
+    (base, rail) => {
+      const sim: Route[] = [...base.map((r) => ({ ...r })), ...rail];
+      upgradeStationFeeders(state, sim);
+      paveForRail(state, sim);
+      return sim.filter((r) => r.medium !== 'rail');
+    },
   );
   for (const railRoute of synthesizedRails) {
     routes.push(railRoute);
@@ -232,7 +238,8 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
   refreshRailTraffic(state, routes);
 }
 
-const isBaseMedium = (r: Route): boolean => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river';
+const isBaseMedium = (r: Route): boolean =>
+  r.toRuralSiteId === undefined && (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
 
 /**
  * Roads answer the railway (design §10, rail round 5 fix 1): a station adds traffic to the roads
@@ -258,7 +265,7 @@ export function upgradeStationFeeders(state: WorldState, routes: Route[]): void 
   const stepKm = (u: number, v: number): number =>
     haversineMeters(mesh.cellLon[u]!, mesh.cellLat[u]!, mesh.cellLon[v]!, mesh.cellLat[v]!, meta.planetRadiusMeters) / 1000;
   const steps: number[] = [];
-  for (const r of routes) if (r.medium === 'land') for (let i = 0; i + 1 < r.cellPath.length; i++) steps.push(stepKm(r.cellPath[i]!, r.cellPath[i + 1]!));
+  for (const r of routes) if (r.medium === 'land' && r.toRuralSiteId === undefined) for (let i = 0; i + 1 < r.cellPath.length; i++) steps.push(stepKm(r.cellPath[i]!, r.cellPath[i + 1]!));
   steps.sort((x, y) => x - y);
   const perimeter = steps.length > 0 ? 7 * 1.15 * steps[steps.length >> 1]! : 0;
   const cartAdj = new Map<number, Array<{ to: number; km: number; route: number }>>();
@@ -271,7 +278,7 @@ export function upgradeStationFeeders(state: WorldState, routes: Route[]): void 
       (cartAdj.get(v) ?? cartAdj.set(v, []).get(v)!).push({ to: u, km, route: r.id });
     }
   };
-  for (const r of routes) if (r.medium === 'land' && r.surface !== 'trail') addToCart(r);
+  for (const r of routes) if (r.medium === 'land' && r.toRuralSiteId === undefined && r.surface !== 'trail') addToCart(r);
   const routeKm = (r: Route): number => {
     let km = 0;
     for (let k = 0; k + 1 < r.cellPath.length; k++) km += stepKm(r.cellPath[k]!, r.cellPath[k + 1]!);
@@ -437,7 +444,7 @@ export function paveForRail(state: WorldState, routes: Route[]): void {
   const rank = (r: Route): number => (stations.has(r.fromSettlementId) ? 1 : 0) + (stations.has(r.toSettlementId) ? 1 : 0);
   const busy = (r: Route): number => r.traffic.trade + r.traffic.administrative;
   const candidates = routes
-    .filter((r) => r.medium === 'land' && !r.pinned && (r.surface === 'trail' || r.surface === 'unpaved-road') && r.cellPath.length >= 2)
+    .filter((r) => r.medium === 'land' && r.toRuralSiteId === undefined && !r.pinned && (r.surface === 'trail' || r.surface === 'unpaved-road') && r.cellPath.length >= 2)
     .sort((x, y) => rank(y) - rank(x) || busy(y) - busy(x) || x.id - y.id);
   for (const r of candidates) {
     const l = land[r.cellPath[0]!]!;

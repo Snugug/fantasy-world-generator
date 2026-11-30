@@ -201,6 +201,20 @@ const INSTITUTION_DOMAIN_BY_KIND: Readonly<Record<InstitutionKind, InstitutionDo
   tavern: 'commercial',
   inn: 'commercial',
   manufactory: 'commercial',
+  mill: 'commercial',
+  bakery: 'commercial',
+  brewery: 'commercial',
+  distillery: 'commercial',
+  smithy: 'commercial',
+  tannery: 'commercial',
+  kiln: 'commercial',
+  carpenter: 'commercial',
+  tailor: 'commercial',
+  jeweler: 'commercial',
+  'general-store': 'commercial',
+  glassworks: 'commercial',
+  stonemason: 'commercial',
+  'paper-mill': 'commercial',
   'rail-station': 'commercial',
   skyport: 'commercial',
   'teleportation-circle': 'commercial',
@@ -425,7 +439,7 @@ export const ARCHITECTURAL_STYLE_SPECS: Readonly<
         plazaBias: 0.8,
         routeApproachBias: 0.5,
       }),
-      ward('agrarian', 'Open-Field Crofts', 'village', 'sparse', 'poor', {
+      ward('agrarian', 'Outlying Farms', 'village', 'sparse', 'poor', {
         centerBias: -0.8,
         wallEdgeBias: 0.4,
         waterBias: 0.3,
@@ -518,7 +532,7 @@ export const ARCHITECTURAL_STYLE_SPECS: Readonly<
         centerBias: 0.6,
         waterBias: 0.75,
       }),
-      ward('agrarian', 'Outfield Byre Pastures', 'village', 'sparse', 'poor', {
+      ward('agrarian', 'Outlying Pastures', 'village', 'sparse', 'poor', {
         centerBias: -0.8,
         wallEdgeBias: 0.5,
       }),
@@ -1811,7 +1825,7 @@ export const ARCHITECTURAL_STYLE_SPECS: Readonly<
       forestAffinity: 0.15,
     },
     wards: [
-      ward('residential', 'Shallow Cliff-Cut Croft Delve', 'village', 'moderate', 'modest', {
+      ward('residential', 'Cliff-Cut Farm Terraces', 'village', 'moderate', 'modest', {
         centerBias: 0.7,
         elevationBias: 0.7,
       }),

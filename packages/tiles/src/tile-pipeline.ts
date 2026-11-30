@@ -2,17 +2,20 @@
 import geojsonvt from 'geojson-vt';
 import {
   ARCHITECTURAL_LABEL_EXTRA_CHARS,
+  type RuralSiteGeometryResolver,
   type SettlementGeometryResolver,
   type TileCoord,
   type WorldState,
 } from '@fantasy-maps/core';
 import {
+  buildRuralSiteBBoxIndex,
   buildSettlementBBoxIndex,
   compileCityAdjustedMacroLines,
   compileCityTileLayers,
   indexMacroLineCollection,
   type IndexedMacroLineFeature,
   type MacroTransitSource,
+  type RuralSiteBBoxIndex,
   type SettlementBBoxIndex,
 } from './city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from './line-buffer.js';
@@ -47,6 +50,12 @@ export interface TilePipelineInitOptions {
   faultLinesSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy land-cell outlines GeoJSON collection; omit on cold load for 0 ms overhead. */
   cellsSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Rural Land Use polygon GeoJSON collection; omit on cold load for 0 ms overhead. */
+  landUseSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy Countryside Rural Sites point GeoJSON collection; omit on cold load for 0 ms overhead. */
+  ruralSitesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional lazy synthesizer for high-zoom (`z>=9`) countryside rural site complexes. */
+  resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
 }
 
 export interface CompiledTileLayerPatch {
@@ -83,7 +92,7 @@ const MACRO_TRANSIT_SOURCES = new Set<string>([
   'airships',
   'teleportation',
 ]);
-const SYMBOL_SOURCES = ['country-labels', 'city-labels'] as const;
+const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'mines-quarries', 'rural-sites'] as const;
 
 interface SubdivisionVtBundle {
   polygons: ReturnType<typeof geojsonvt> | null;
@@ -104,7 +113,8 @@ export function collectWorldAtlasCharset(state: WorldState): string {
     (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
     (state.municipalities ?? []).map((m) => m.name).join('') +
     state.rivers.map((r) => r.name).join('') +
-    (state.volcanoes ?? []).map((v) => v.name).join('');
+    (state.volcanoes ?? []).map((v) => v.name).join('') +
+    (state.ruralSites ?? []).map((rs) => rs.name).join('');
   return Array.from(new Set(Array.from(raw))).sort().join('');
 }
 
@@ -120,7 +130,11 @@ export class TilePipeline {
   private seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private faultLinesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private cellsVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private landUseVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
+  public readonly ruralSiteBboxIndex: RuralSiteBBoxIndex;
   public readonly geoJsonSources: WorldGeoJsonCollections;
   public readonly glyphAtlas: SdfGlyphAtlas;
 
@@ -181,8 +195,13 @@ export class TilePipeline {
     if (options?.cellsSource) {
       this.setCellsSource(options.cellsSource);
     }
+    if (options?.landUseSource || options?.ruralSitesSource) {
+      this.setLandUseSources(options.landUseSource ?? null, options.ruralSitesSource ?? null);
+    }
+    this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
+    this.ruralSiteBboxIndex = buildRuralSiteBBoxIndex(state);
 
     if (glyphAtlas) {
       this.glyphAtlas = glyphAtlas;
@@ -501,6 +520,65 @@ export class TilePipeline {
     return { buffer, transferables };
   }
 
+  /** Installs or clears the lazy Rural Land Use & Countryside Sites vector-tile indexes on demand. */
+  setLandUseSources(
+    landUse: GeoJSON.FeatureCollection | null,
+    ruralSites: GeoJSON.FeatureCollection | null,
+  ): void {
+    this.landUseVtIndex =
+      landUse && landUse.features.length > 0
+        ? geojsonvt(landUse, {
+            maxZoom: 20,
+            indexMaxZoom: 7,
+            indexMaxPoints: 200_000,
+            tolerance: 0.25,
+            extent: 4096,
+            buffer: 128,
+            lineMetrics: false,
+          })
+        : null;
+    this.ruralSitesVtIndex =
+      ruralSites && ruralSites.features.length > 0
+        ? geojsonvt(ruralSites, {
+            maxZoom: 20,
+            indexMaxZoom: 7,
+            indexMaxPoints: 200_000,
+            tolerance: 0.25,
+            extent: 4096,
+            buffer: 512,
+            lineMetrics: false,
+          })
+        : null;
+  }
+
+  /** Compiles ONLY the lazy `land-use` polygon and `rural-sites` symbol buffers for `coord`. */
+  compileLandUseTile(coord: TileCoord): {
+    landUse: PolygonGpuBuffers;
+    ruralSites: SymbolGpuBuffers;
+    transferables: ArrayBuffer[];
+  } {
+    const luTile = this.landUseVtIndex?.getTile(coord.z, coord.x, coord.y);
+    const landUse = triangulateVtPolygons((luTile?.features ?? []) as unknown as VtLikeFeature[]);
+    const rsTile = (this.ruralSitesVtIndex ?? this.vtIndexes.get('rural-sites'))?.getTile(
+      coord.z,
+      coord.x,
+      coord.y,
+    );
+    const ruralSites = layoutTileSymbols(
+      (rsTile?.features ?? []) as unknown as VtLikeFeature[],
+      this.glyphAtlas,
+      coord.z,
+    );
+    const transferables: ArrayBuffer[] = [];
+    const push = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
+      if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);
+      if (buf.indices.byteLength > 0) transferables.push(buf.indices.buffer as ArrayBuffer);
+    };
+    push(landUse);
+    push(ruralSites);
+    return { landUse, ruralSites, transferables };
+  }
+
   getTile(coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
     const terrainField = buildTerrainFieldTile(this.state, coord);
     const polygons: Record<string, PolygonGpuBuffers> = {};
@@ -589,6 +667,13 @@ export class TilePipeline {
       pushBuf(buf);
     }
 
+    if (this.landUseVtIndex) {
+      const vtTile = this.landUseVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      polygons['land-use'] = buf;
+      pushBuf(buf);
+    }
+
     for (const src of LINE_SOURCES) {
       let adjusted: VtLikeFeature[] | null = null;
       if (coord.z >= 7 && MACRO_TRANSIT_SOURCES.has(src)) {
@@ -649,12 +734,25 @@ export class TilePipeline {
       pushBuf(buf);
     }
 
+    if (this.ruralSitesVtIndex) {
+      const vtTile = this.ruralSitesVtIndex.getTile(coord.z, coord.x, coord.y);
+      const buf = layoutTileSymbols(
+        (vtTile?.features ?? []) as unknown as VtLikeFeature[],
+        this.glyphAtlas,
+        coord.z,
+      );
+      symbols['rural-sites'] = buf;
+      pushBuf(buf);
+    }
+
     const city = compileCityTileLayers(
       this.state,
       coord,
       this.settlementBboxIndex,
       this.glyphAtlas,
       this.resolveSettlementGeometry,
+      this.ruralSiteBboxIndex,
+      this.resolveRuralSiteGeometry,
     );
     for (const [k, buf] of Object.entries(city.polygons)) {
       polygons[k] = buf;

@@ -55,7 +55,7 @@ const HEADING_SIGHT_KM = 15;
  */
 const FACING_SIGHT_KM = 3;
 /** More than this far back from the way a track faces needs a reversal or a triangle (spec 2026-11-20, junction rule). */
-const JUNCTION_RUN_ON_MAX_TURN_DEG = 90;
+export const JUNCTION_RUN_ON_MAX_TURN_DEG = 90;
 /** A chord's pairing counts this many degrees worse than the direct track's (it is the secondary way). */
 const CHORD_RANK_DEG = 15;
 /** A branch joining a line turns at most this far at the junction (a right angle: owner rulings, Kang 89° yes, Wintella 116° no). */
@@ -741,7 +741,7 @@ export function deriveRailServices(
 }
 
 /** Unit direction (east, north) in which the drawn track leaves the station at (lon, lat), `km` out. */
-function leavingDirection(coords: Float32Array, lon: number, lat: number, km: number): [number, number] {
+export function leavingDirection(coords: Float32Array, lon: number, lat: number, km: number): [number, number] {
   const n = coords.length / 2;
   const d0 = (coords[0]! - lon) ** 2 + (coords[1]! - lat) ** 2;
   const d1 = (coords[2 * n - 2]! - lon) ** 2 + (coords[2 * n - 1]! - lat) ** 2;

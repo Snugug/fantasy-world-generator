@@ -89,7 +89,7 @@
   const focusFrame = $derived.by((): { width: number; height: number; labelDrawn: boolean } | null => {
     const f = store.focusedFeature;
     const atlas = store.summary?.glyphAtlas;
-    if (!f || f.kind === 'city' || !atlas) return null;
+    if (!f || f.kind === 'city' || f.kind === 'rural-site' || !atlas) return null;
     const zoom = store.zoom;
     const labelDrawn =
       f.kind === 'realm'
@@ -468,7 +468,11 @@
     lastMatchedSelectionKey = '';
     const targetLayer = getLayerForFeature(feature);
     activeLayer = targetLayer;
-    store.focusMapFeature(feature);
+    if (feature.kind === 'rural-site') {
+      store.activateMapFeature(feature);
+    } else {
+      store.focusMapFeature(feature);
+    }
     const btn = findFeatureButton(feature.id);
     if (btn) {
       suppressNextFocusFromSelectionId = feature.id;
@@ -992,6 +996,10 @@
         if (group.realm) check(group.realm);
         continue;
       }
+      if (hit.kind === 'rural-site') {
+        for (const rs of group.ruralSites ?? []) check(rs);
+        continue;
+      }
       for (const cityNode of group.cities) {
         if (hit.kind === 'city') {
           check(cityNode.feature);
@@ -1000,6 +1008,16 @@
         } else if (hit.kind === 'landmark') {
           for (const lm of cityNode.landmarks) check(lm);
         }
+      }
+    }
+
+    // Street-level rural-site micro-labels (z >= 14, emitted as ward-tier micro labels ~0.55*R south of site center)
+    if (!best && hit.kind === 'ward') {
+      const cosLat = Math.max(0.1, Math.cos((hit.lat * Math.PI) / 180));
+      const pxPerMeter = (512 * 2 ** cam.zoom) / (2 * Math.PI * 6_371_008.8 * cosLat);
+      bestDist = Math.max(64, Math.min(320, pxPerMeter * 340));
+      for (const group of a11yGroups) {
+        for (const rs of group.ruralSites ?? []) check(rs);
       }
     }
 

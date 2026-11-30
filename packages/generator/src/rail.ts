@@ -1888,6 +1888,7 @@ export function generateEngineeredRailRoutes(
   waterPortIds: ReadonlySet<number>,
   baseRoutes: ReadonlyArray<Route>,
   tech: TransportTechParams,
+  simulatePostRailBase?: (base: ReadonlyArray<Route>, rail: ReadonlyArray<Route>) => Route[],
 ): Route[] {
   // The planner reads a step's grade between cell centres; the line is drawn on the ground the map
   // shows, where a step's fall can bunch into a few km (owner, 2026-11-20: grades are what the map
@@ -2358,6 +2359,13 @@ export function generateEngineeredRailRoutes(
           .filter((r) => r.medium !== 'rail')
           .map((r) => (r.medium === 'land' && r.surface !== 'paved-road' ? { ...r, surface: 'unpaved-road' as const } : r));
         const idle = drawnIdleRailStretches(state, [...idleLandRoutes, ...existingPinnedRailRoutes, ...out], pairs);
+        if (idle.size === 0 && simulatePostRailBase) {
+          const postBase = simulatePostRailBase(baseRoutes, [...existingPinnedRailRoutes, ...out]);
+          const postPairs = buildRailEconomy(state, postBase).pairs;
+          for (const k of drawnIdleRailStretches(state, [...postBase, ...existingPinnedRailRoutes, ...out], postPairs)) {
+            idle.add(k);
+          }
+        }
         const late = (rep?.lines ?? []).filter((l) => l.kind === 'late' && l.seatId !== undefined);
         const keys: string[] = [];
         const idleLateNoHome: number[] = [];
@@ -8005,7 +8013,9 @@ function emitStationToStationRoutes(
 export function refreshRailTraffic(state: WorldState, routes: ReadonlyArray<Route>): void {
   const railRoutes = routes.filter((r) => r.medium === 'rail');
   if (railRoutes.length === 0) return;
-  const baseRoutes = routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
+  const baseRoutes = routes.filter(
+    (r) => r.toRuralSiteId === undefined && (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river'),
+  );
   const economy = buildRailEconomy(state, baseRoutes);
   const { mesh, meta } = state;
   const R = meta.planetRadiusMeters;

@@ -218,10 +218,15 @@ void main() {
     col = mix(flora, accent, 0.14);
     alpha = 0.56;
   } else if (role == 5) {
+    // Arable field parcel: tone-varied crop/fallow palette (wheat gold, spring green, ploughed loam, barley straw) + anti-aliased furrows
     float fFreq = fwidth((v_tilePos.x + v_tilePos.y) * 0.45);
     float furrow = 0.5 + 0.5 * sin((v_tilePos.x + v_tilePos.y) * 0.45);
-    col = mix(flora, ground, 0.34) * (0.92 + furrow * 0.10 * (1.0 - smoothstep(0.35, 0.90, fFreq)));
-    alpha = 0.44;
+    vec3 cropCol = vec3(0.79, 0.72, 0.44);
+    if (tone >= 0.5 && tone < 1.5) cropCol = mix(flora, vec3(0.62, 0.75, 0.42), 0.55);
+    else if (tone >= 1.5 && tone < 2.5) cropCol = mix(ground, vec3(0.66, 0.55, 0.38), 0.52);
+    else if (tone >= 2.5) cropCol = vec3(0.84, 0.77, 0.52);
+    col = mix(cropCol, ground, 0.12) * (0.92 + fidHash * 0.11) * (0.94 + furrow * 0.09 * (1.0 - smoothstep(0.35, 0.90, fFreq)));
+    alpha = 0.66;
   } else if (role == 6) {
     col = mix(plaza, blockCol, 0.30 + clamp(tone, 0.0, 3.0) * 0.12);
     alpha = 0.62;
@@ -325,6 +330,47 @@ void main() {
       col = mix(limestone * 1.04, vec3(0.92, 0.89, 0.82), 0.35);
       alpha = 0.99;
     }
+  } else if (role == 44) {
+    // Grazing pasture / meadow: lush soft pasture green with delicate organic grass mottling
+    float grassMottle = fract(sin(dot(floor(v_tilePos * 0.14), vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 meadow = mix(flora, vec3(0.64, 0.79, 0.46), 0.52);
+    col = meadow * (0.94 + (fidHash * 0.06 + grassMottle * 0.05));
+    alpha = 0.58;
+  } else if (role == 45) {
+    // Orchard / vineyard / tea grove: cultivated warm ground with crisp derivative-antialiased canopy/vine dots
+    vec2 gPos = v_tilePos * 0.24;
+    float gFreq = max(fwidth(gPos.x), fwidth(gPos.y));
+    vec2 cellUv = fract(gPos) - 0.5;
+    float dotMask = (1.0 - smoothstep(0.20, 0.34, length(cellUv))) * (1.0 - smoothstep(0.28, 0.65, gFreq));
+    vec3 soil = mix(flora, vec3(0.68, 0.56, 0.38), 0.36);
+    vec3 foliage = mix(flora * 0.74, vec3(0.42, 0.54, 0.30), 0.35);
+    col = mix(soil, foliage, dotMask * 0.65) * (0.96 + fidHash * 0.06);
+    alpha = 0.64;
+  } else if (role == 46) {
+    // Flooded rice paddy / chinampa bed: glistening shallow water tinted with emerald-jade shoots
+    float pFreq = fwidth(v_tilePos.y * 0.35);
+    float sheen = 0.5 + 0.5 * sin(v_tilePos.y * 0.35 + v_tilePos.x * 0.08);
+    vec3 paddyBase = mix(waterCol, flora, 0.42 + clamp(tone, 0.0, 3.0) * 0.06);
+    col = mix(paddyBase, vec3(0.76, 0.88, 0.82), sheen * 0.14 * (1.0 - smoothstep(0.30, 0.85, pFreq)));
+    alpha = 0.74;
+  } else if (role == 47) {
+    // Quarry pit / mine bench excavation: stepped cut-rock mineral strata
+    float qFreq = fwidth(v_tilePos.y * 0.42);
+    float strata = 0.5 + 0.5 * sin(v_tilePos.y * 0.42 + tone * 1.4);
+    vec3 rockLight = vec3(0.66, 0.62, 0.55);
+    vec3 rockDark = vec3(0.46, 0.43, 0.39);
+    col = mix(rockLight, rockDark, clamp(tone / 3.0, 0.0, 1.0)) * (0.93 + strata * 0.09 * (1.0 - smoothstep(0.35, 0.90, qFreq)));
+    alpha = 0.86;
+  } else if (role == 48) {
+    // Evaporation salt pan: crystalline saline brine basin with bright crust tint
+    vec3 brineA = vec3(0.82, 0.90, 0.91);
+    vec3 brineB = vec3(0.95, 0.96, 0.92);
+    col = mix(brineA, brineB, clamp(tone / 3.0, 0.0, 1.0)) * (0.97 + fidHash * 0.04);
+    alpha = 0.88;
+  } else if (role == 49) {
+    // Compacted farmstead / smelter / kiln / tannery working yard
+    col = mix(ground, vec3(0.56, 0.50, 0.43), 0.42 + clamp(tone, 0.0, 3.0) * 0.07) * (0.96 + fidHash * 0.06);
+    alpha = 0.68;
   }
 
   col = harmonizeCityTheme(col, u_themeMode);
@@ -388,6 +434,13 @@ void main() {
   } else if (lineKind == 35) {
     // A railway bridge's deck (tiles RAIL_BRIDGE_DECK_LINE_KIND): wider than the track it carries
     desiredWidthPx = max(physWidthPx, 3.6);
+  } else if (lineKind >= 36 && lineKind <= 38) {
+    // Field hedgerows, dry-stone field walls & timber fences: pure true physical width + smooth subpixel AA
+    // so field boundaries scale continuously from z7..z20 with zero abrupt pop-in!
+    desiredWidthPx = physWidthPx;
+  } else if (lineKind == 39) {
+    // Unpaved rural dirt track / cart lane through countryside sites (matches incoming trail/cart road)
+    desiredWidthPx = max(physWidthPx, mix(0.65, 1.5, smoothstep(8.5, 15.0, u_zoom)));
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
@@ -622,6 +675,25 @@ void main() {
     float copingIn = 1.0 - smoothstep(0.74 - aaB, 0.74 + aaB, absY);
     col = mix(parapet, mix(coping, deckCol, deckIn), copingIn);
     alpha = 1.0;
+  } else if (lineKind >= 36 && lineKind <= 38) {
+    // Continuous physical-scale field boundaries: 36 hedgerow, 37 dry-stone field wall, 38 timber/earthen fence
+    if (lineKind == 36) {
+      col = mix(flora * 0.72, vec3(0.24, 0.36, 0.20), 0.52);
+      alpha = 0.80;
+    } else if (lineKind == 37) {
+      col = vec3(0.54, 0.51, 0.46);
+      alpha = 0.76;
+    } else {
+      col = vec3(0.48, 0.38, 0.27);
+      alpha = 0.74;
+    }
+  } else if (lineKind == 39) {
+    // Unpaved rural dirt track / cart lane (warm earthy brown, no heavy urban kerb or yellow paved deck!)
+    if (passCasing) discard;
+    float edgeFade = 1.0 - smoothstep(0.62 - aaY, 0.96, absY);
+    float rut = 0.08 * smoothstep(0.18, 0.44, absY) * (1.0 - smoothstep(0.44, 0.68, absY));
+    col = mix(vec3(0.56, 0.45, 0.34), vec3(0.44, 0.33, 0.23), rut * 3.5);
+    alpha = 0.72 * edgeFade;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = 0.94;

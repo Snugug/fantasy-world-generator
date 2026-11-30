@@ -1,6 +1,8 @@
 import {
   tileXYToBounds,
+  type RealizedRuralSiteGeometry,
   type RealizedSettlementGeometry,
+  type RuralSite,
   type Settlement,
   type TileCoord,
   type WorldState,
@@ -10,16 +12,19 @@ import {
   generateWorld,
   recomputeWorldClimate,
   rescaleWorldState,
+  synthesizeRuralSiteGeometry,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/generator';
 import {
   buildCellsGeoJsonSource,
   buildCultureGeoJsonSource,
   buildFaultLinesGeoJsonSource,
+  buildLandUseGeoJsonSource,
   buildLanguageGeoJsonSource,
   buildMunicipalityOverlaySources,
   buildProvinceOverlaySources,
   buildReligionGeoJsonSource,
+  buildRuralSitesGeoJsonSource,
   buildSeismicZonesGeoJsonSource,
   buildVolcanoesGeoJsonSource,
   buildVoronoiTopology,
@@ -68,6 +73,9 @@ const MAX_CACHED_CITIES = 256;
  */
 let cityGeometryState: WorldState | null = null;
 const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
+const MAX_CACHED_RURAL_SITES = 512;
+let ruralSiteGeometryState: WorldState | null = null;
+const ruralSiteGeometryCache = new Map<number, RealizedRuralSiteGeometry>();
 
 const tileCacheDb = new TileCacheDb();
 
@@ -125,6 +133,29 @@ function resolveSettlementGeometry(
   const synthesized = synthesizeSettlementGeometry(state, settlement);
   rememberCityGeometry(settlement.id, synthesized, true);
   broadcastCityGeometry(settlement.id, synthesized);
+  return synthesized;
+}
+
+function resolveRuralSiteGeometry(
+  state: WorldState,
+  site: RuralSite,
+): RealizedRuralSiteGeometry {
+  if (ruralSiteGeometryState !== state) {
+    ruralSiteGeometryState = state;
+    ruralSiteGeometryCache.clear();
+  }
+  const cached = ruralSiteGeometryCache.get(site.id);
+  if (cached) {
+    ruralSiteGeometryCache.delete(site.id);
+    ruralSiteGeometryCache.set(site.id, cached);
+    return cached;
+  }
+  const synthesized = synthesizeRuralSiteGeometry(state, site);
+  ruralSiteGeometryCache.set(site.id, synthesized);
+  if (ruralSiteGeometryCache.size > MAX_CACHED_RURAL_SITES) {
+    const oldestKey = ruralSiteGeometryCache.keys().next().value as number;
+    ruralSiteGeometryCache.delete(oldestKey);
+  }
   return synthesized;
 }
 
@@ -200,6 +231,11 @@ let cellsOverlayActive = false;
 let cellsOverlayEnabledGen = -1;
 let cachedCellsSource: GeoJSON.FeatureCollection | null = null;
 let pendingCellsPatchTimer: ReturnType<typeof setTimeout> | null = null;
+let landUseOverlayActive = false;
+let landUseOverlayEnabledGen = -1;
+let cachedLandUseSource: GeoJSON.FeatureCollection | null = null;
+let cachedRuralSitesSource: GeoJSON.FeatureCollection | null = null;
+let pendingLandUsePatchTimer: ReturnType<typeof setTimeout> | null = null;
 let nextTileJobId = 1;
 const pendingTileQueue: PendingTileJob[] = [];
 const cancelledKeysByEpoch = new Map<number, Set<string>>();
@@ -266,6 +302,13 @@ function clearSeismicPatchTimer(): void {
   if (pendingSeismicPatchTimer !== null) {
     clearTimeout(pendingSeismicPatchTimer);
     pendingSeismicPatchTimer = null;
+  }
+}
+
+function clearLandUsePatchTimer(): void {
+  if (pendingLandUsePatchTimer !== null) {
+    clearTimeout(pendingLandUsePatchTimer);
+    pendingLandUsePatchTimer = null;
   }
 }
 
@@ -603,6 +646,8 @@ function ensurePoolHydratedForCurrentWorld(): void {
     seismicZonesSource: seismicOverlayEnabledGen === targetGen ? cachedSeismicZonesSource : null,
     faultLinesSource: seismicOverlayEnabledGen === targetGen ? cachedFaultLinesSource : null,
     cellsSource: cellsOverlayEnabledGen === targetGen ? cachedCellsSource : null,
+    landUseSource: landUseOverlayEnabledGen === targetGen ? cachedLandUseSource : null,
+    ruralSitesSource: landUseOverlayEnabledGen === targetGen ? cachedRuralSitesSource : null,
   };
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
@@ -880,6 +925,7 @@ function postGenerated(
       naturalLandmarks,
       lakeNames,
       lakeOutlines,
+      ruralSites: state.ruralSites ?? [],
       settlements: state.settlements,
       riverCount: state.rivers.length,
       routeCount: state.routes.length,
@@ -955,6 +1001,7 @@ function installActiveWorldPipeline(
   preserveMunicipalitiesSources = false,
   preserveTectonicSources = false,
   preserveCellsSource = false,
+  preserveLandUseSources = false,
 ): void {
   worldGeneration++;
   cachedVoronoiTopo = null;
@@ -963,6 +1010,7 @@ function installActiveWorldPipeline(
   clearVolcanoesPatchTimer();
   clearSeismicPatchTimer();
   clearCellsPatchTimer();
+  clearLandUsePatchTimer();
   if (preserveReligionsSource && religionsOverlayActive && cachedReligionsSource) {
     religionsOverlayEnabledGen = worldGeneration;
   } else {
@@ -1015,6 +1063,13 @@ function installActiveWorldPipeline(
   } else {
     cachedCellsSource = null;
     cellsOverlayEnabledGen = -1;
+  }
+  if (preserveLandUseSources && landUseOverlayActive && (cachedLandUseSource || cachedRuralSitesSource)) {
+    landUseOverlayEnabledGen = worldGeneration;
+  } else {
+    cachedLandUseSource = null;
+    cachedRuralSitesSource = null;
+    landUseOverlayEnabledGen = -1;
   }
   editRevision = 0;
   pendingTileQueue.length = 0;
@@ -1080,7 +1135,10 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   const preservedSeismicZones = seismicOverlayActive ? cachedSeismicZonesSource : null;
   const preservedFaultLines = seismicOverlayActive ? cachedFaultLinesSource : null;
   const preservedCells = cellsOverlayActive ? cachedCellsSource : null;
+  const preservedLandUse = landUseOverlayActive ? cachedLandUseSource : null;
+  const preservedRuralSites = landUseOverlayActive ? cachedRuralSitesSource : null;
   cityGeometryCache.clear();
+  ruralSiteGeometryCache.clear();
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, reusableAtlas, resolveSettlementGeometry, {
       religionsSource: preservedReligions,
@@ -1092,9 +1150,16 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
       seismicZonesSource: preservedSeismicZones,
       faultLinesSource: preservedFaultLines,
       cellsSource: preservedCells,
+      landUseSource: preservedLandUse,
+      ruralSitesSource: preservedRuralSites,
+      resolveRuralSiteGeometry,
     }),
   );
-  spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
+  spatialIndex = timed(
+    requestId,
+    'spatial-index',
+    () => new SpatialQueryEngine(state, resolveSettlementGeometry, resolveRuralSiteGeometry),
+  );
   installActiveWorldPipeline(
     state,
     nextPipeline,
@@ -1107,6 +1172,7 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
     Boolean(preservedMunicipalities),
     Boolean(preservedVolcanoes || preservedSeismicZones || preservedFaultLines),
     Boolean(preservedCells),
+    Boolean(preservedLandUse || preservedRuralSites),
   );
   // Finished, it is the base world later Width and Latitude/Regime changes start from.
   stages.keep(build.worldSeed, build.params, state);
@@ -1204,12 +1270,18 @@ function openKeptWorld(
       const cachedAtlas = (await loadCachedGlyphAtlas(charsetKey)) ?? undefined;
       if (requestId !== latestWorldRequestId) return;
       const nextPipeline = timed(requestId, 'tile-pipeline', () =>
-        new TilePipeline(state, cachedAtlas, resolveSettlementGeometry),
+        new TilePipeline(state, cachedAtlas, resolveSettlementGeometry, {
+          resolveRuralSiteGeometry,
+        }),
       );
       if (!cachedAtlas) {
         void saveCachedGlyphAtlas(charsetKey, nextPipeline.glyphAtlas);
       }
-      spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
+      spatialIndex = timed(
+        requestId,
+        'spatial-index',
+        () => new SpatialQueryEngine(state, resolveSettlementGeometry, resolveRuralSiteGeometry),
+      );
       installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
       // The world of these settings, so later changes resume from it as from the world built here.
       stages.keep(world.worldSeed, world.params, state);
@@ -1230,9 +1302,17 @@ function buildWorld(msg: PipelineRequest): void {
   const { state, unfinished } = stages.build(worldSeed, params, { stageTransport: true });
   invalidateWorldTerrainCache(state);
   // A fresh glyph atlas: a world built here may have names the world shown before did not.
-  const nextPipeline = timed(requestId, 'tile-pipeline', () => new TilePipeline(state, undefined, resolveSettlementGeometry));
+  const nextPipeline = timed(requestId, 'tile-pipeline', () =>
+    new TilePipeline(state, undefined, resolveSettlementGeometry, {
+      resolveRuralSiteGeometry,
+    }),
+  );
   void saveCachedGlyphAtlas(collectWorldAtlasCharset(state), nextPipeline.glyphAtlas);
-  spatialIndex = timed(requestId, 'spatial-index', () => new SpatialQueryEngine(state, resolveSettlementGeometry));
+  spatialIndex = timed(
+    requestId,
+    'spatial-index',
+    () => new SpatialQueryEngine(state, resolveSettlementGeometry, resolveRuralSiteGeometry),
+  );
   installActiveWorldPipeline(state, nextPipeline, cacheKey, !unfinished);
   postGenerated(requestId, mode, state, nextPipeline, !unfinished);
   if (unfinished) planTransport(requestId, state, { worldSeed, params, type: mode, cacheKey });
@@ -1742,6 +1822,72 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (end < coords.length) {
           pendingCellsPatchTimer = setTimeout(() => {
             pendingCellsPatchTimer = null;
+            emitBatch(end);
+          }, 0);
+        }
+      };
+      if (coords.length > 0) emitBatch(0);
+      return;
+    }
+
+    if (msg.type === 'enableLandUseOverlay') {
+      if (!tilePipeline || !currentState || msg.epoch < minActiveEpoch) return;
+      landUseOverlayActive = true;
+      const gen = worldGeneration;
+      if (landUseOverlayEnabledGen !== gen || !cachedLandUseSource) {
+        const topo = getOrBuildVoronoiTopology(currentState, gen);
+        cachedLandUseSource = buildLandUseGeoJsonSource(currentState, topo);
+        cachedRuralSitesSource = buildRuralSitesGeoJsonSource(currentState);
+        tilePipeline.setLandUseSources(cachedLandUseSource, cachedRuralSitesSource);
+        landUseOverlayEnabledGen = gen;
+        for (const slot of poolSlots) {
+          if (slot.ready && slot.worldGen === gen) {
+            const setLu: TileWorkerRequest = {
+              type: 'setLandUseSources',
+              worldGen: gen,
+              landUse: cachedLandUseSource,
+              ruralSites: cachedRuralSitesSource,
+            };
+            slot.worker.postMessage(setLu);
+          }
+        }
+      }
+      clearLandUsePatchTimer();
+      const coords = msg.coords;
+      const BATCH_SIZE = 16;
+      const emitBatch = (startIdx: number): void => {
+        if (gen !== worldGeneration || !tilePipeline || msg.epoch < minActiveEpoch) return;
+        const end = Math.min(coords.length, startIdx + BATCH_SIZE);
+        for (let i = startIdx; i < end; i++) {
+          const coord = coords[i]!;
+          const { landUse, ruralSites } = tilePipeline.compileLandUseTile(coord);
+          const luTransfer: ArrayBuffer[] = [];
+          if (landUse.vertices.byteLength > 0) luTransfer.push(landUse.vertices.buffer as ArrayBuffer);
+          if (landUse.indices.byteLength > 0) luTransfer.push(landUse.indices.buffer as ArrayBuffer);
+          const luPatch: WorkerResponse = {
+            type: 'tilePolygonPatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'land-use',
+            buffer: landUse,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(luPatch, luTransfer);
+
+          const rsTransfer: ArrayBuffer[] = [];
+          if (ruralSites.vertices.byteLength > 0) rsTransfer.push(ruralSites.vertices.buffer as ArrayBuffer);
+          if (ruralSites.indices.byteLength > 0) rsTransfer.push(ruralSites.indices.buffer as ArrayBuffer);
+          const rsPatch: WorkerResponse = {
+            type: 'tileSymbolPatch',
+            epoch: msg.epoch,
+            coord,
+            source: 'rural-sites',
+            buffer: ruralSites,
+          };
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(rsPatch, rsTransfer);
+        }
+        if (end < coords.length) {
+          pendingLandUsePatchTimer = setTimeout(() => {
+            pendingLandUsePatchTimer = null;
             emitBatch(end);
           }, 0);
         }

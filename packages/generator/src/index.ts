@@ -21,6 +21,7 @@ import { generateClimateAndHydrology } from './hydrology.js';
 import { buildMesh, projectSheetUvToBounds, rotateSheetUvCw } from './mesh.js';
 import { cloneBuiltInNamebases } from './namebases.js';
 import { generateSettlementsAndPolities } from './polities.js';
+import { generateRuralEconomy, remapRuralSites } from './rural-economy.js';
 import { polylineLengthMeters } from './routes.js';
 import { forgetRailGround } from './rail.js';
 import { forgetLaidGround } from './rail-lay.js';
@@ -44,6 +45,8 @@ export * from './languages.js';
 export * from './polities.js';
 export * from './subdivisions.js';
 export * from './religions.js';
+export * from './rural-economy.js';
+export * from './rural-site-geometry.js';
 export * from './rail.js';
 export * from './routes.js';
 export * from './settlement-ontology.js';
@@ -119,6 +122,7 @@ export function generateWorld(
     municipalities: [],
     settlements: [],
     routes: [],
+    ruralSites: [],
   };
 
   stage('topology', () => generateTopology(state));
@@ -274,6 +278,7 @@ function remapWorldGeometry(
     }
     route.lengthMeters = polylineLengthMeters(coords, radius);
   }
+  remapRuralSites(state, remapPoint, quarterTurnsCw);
   // What was measured on the ground where the cells stood is no longer true of them: without this,
   // the roads and rail planned after a resize read the ground of the map before it, and a world
   // handed between workers or read back from the world cache (which keeps none of it) came out
@@ -380,6 +385,7 @@ export function recomputeWorldClimate(
 
   generateClimate(state);
   generateBiomes(state);
+  generateRuralEconomy(state);
   return state;
 }
 

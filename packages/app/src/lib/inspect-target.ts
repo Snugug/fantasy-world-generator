@@ -127,6 +127,7 @@ const KIND_PRIORITY: Record<MapA11yFeature['kind'], number> = {
   landmark: 4,
   ward: 3,
   city: 2,
+  'rural-site': 2,
   realm: 1,
 };
 
@@ -173,6 +174,13 @@ export function labelAtPoint(
       const halfW = size.width * 0.5 + MARGIN_PX;
       const halfH = size.height * 0.5 + MARGIN_PX;
       if (Math.abs(dx) > halfW || Math.abs(dy) > halfH) continue;
+    } else if (f.kind === 'rural-site') {
+      if (zoom < 6.5 || zoom >= TOWN_LABEL_MAX_ZOOM) continue;
+      const box = townClickBox(f.name, 'none', zoom, atlas, {
+        showLabel: cityLabelsVisible,
+        showIcon: true,
+      });
+      if (dx < box.left || dx > box.right || dy < box.top || dy > box.bottom) continue;
     } else if (f.kind === 'ward') {
       if (!cityLabelsVisible || zoom < WARD_LABEL_MIN_ZOOM) continue;
       const size = atlas

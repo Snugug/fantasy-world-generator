@@ -70,6 +70,7 @@ export function computeSettlementTradeContexts(state: WorldState): Map<number, S
     return e;
   };
   for (const r of state.routes) {
+    if (r.toRuralSiteId !== undefined) continue;
     const isLand = r.medium === 'land';
     if (!isLand && r.medium !== 'sea' && r.medium !== 'river') continue;
     const len = r.lengthMeters ?? polylineLengthMeters(r.coordinates, state.meta.planetRadiusMeters);

@@ -367,6 +367,7 @@ export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<
   const hoursOf = new Map<Route, number>();
   const usable: Route[] = [];
   for (const r of routes) {
+    if (r.toRuralSiteId !== undefined) continue;
     const v = speed(r);
     if (v === null || r.fromSettlementId === r.toSettlementId) continue;
     let m = 0;

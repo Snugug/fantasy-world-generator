@@ -4,24 +4,79 @@
   // element laid out at the place's point on screen: the map's own feature elements are placed
   // with transforms (in the canvas and in its fallback overlay), which anchor positioning ignores.
   import { ringsToSvgPath } from '../inspector/inspector-model.js';
-  import { isOverlayChecked } from '../studioHelpers.js';
+  import type { Point } from '../inspector-drag.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import FeatureInspector from './FeatureInspector.svelte';
 
   let {
     store,
     cameraKey,
+    hoveredNaturalLandmarkId = null,
     restoreFocus,
   }: {
     store: WorldStudioStore;
     cameraKey: string;
+    hoveredNaturalLandmarkId?: string | null;
     /** Puts keyboard focus back on the map where it was before it moved into the inspector. */
     restoreFocus: (from: HTMLElement | null) => void;
   } = $props();
 
   let popoverEl: HTMLElement | undefined = $state();
+  /** User-placed viewport coordinates while the inspector stays open; resets when closed. */
+  let customPos: Point | null = $state(null);
+  /** Last resolved inspection while open, preventing popover hide/show flash during in-flight lookups when docked. */
+  let lastInspected = $state.raw<typeof store.inspected>(null);
+  let moveAnnouncement = $state('');
+  let announceTimer: ReturnType<typeof setTimeout> | null = null;
+  let announceFrame: number | null = null;
   /** The map element focus came from when it moved into the inspector. */
   let cameFrom: HTMLElement | null = null;
+
+  function clearMoveTimers(): void {
+    if (announceTimer !== null) {
+      clearTimeout(announceTimer);
+      announceTimer = null;
+    }
+    if (announceFrame !== null) {
+      cancelAnimationFrame(announceFrame);
+      announceFrame = null;
+    }
+  }
+
+  function announceMove(message: string): void {
+    clearMoveTimers();
+    const setAndSchedule = () => {
+      moveAnnouncement = message;
+      announceTimer = setTimeout(() => {
+        moveAnnouncement = '';
+        announceTimer = null;
+      }, 1000);
+    };
+    if (moveAnnouncement === message) {
+      moveAnnouncement = '';
+      announceFrame = requestAnimationFrame(() => {
+        announceFrame = null;
+        setAndSchedule();
+      });
+    } else {
+      setAndSchedule();
+    }
+  }
+
+  $effect(() => () => clearMoveTimers());
+
+  $effect(() => {
+    if (store.inspected) {
+      lastInspected = store.inspected;
+    } else if (!store.inspectorShown) {
+      lastInspected = null;
+      customPos = null;
+    }
+  });
+
+  const shownInspected = $derived(
+    store.inspected ?? (customPos && store.inspectorShown ? lastInspected : null),
+  );
 
   /** Moves keyboard focus into the inspector, remembering `from` to go back to. */
   export function enter(from: HTMLElement): void {
@@ -34,13 +89,15 @@
   /** Closes the inspector; focus that was inside it goes back to the map, to the place it came from. */
   function close(): void {
     const wasInside = focusInside();
+    customPos = null;
+    lastInspected = null;
     store.closeInspector();
     if (wasInside) restoreFocus(cameFrom);
     cameFrom = null;
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -95,10 +152,10 @@
     return `${d}Z`;
   });
 
-  /** Active area boundary (`Forest`, `Sacred Grove`, or `Lake`) projected into screen SVG path. */
+  /** Active area boundary (`Forest` or `Lake`) projected into screen SVG path. */
   const inspectedNaturalArea = $derived.by(() => {
     void cameraKey;
-    const place = store.inspected;
+    const place = shownInspected;
     const r = store.getRenderer();
     if (!place || place.territory || !r) return null;
 
@@ -129,59 +186,32 @@
     if (!outlines || outlines.length === 0) return null;
     const path = ringsToSvgPath(outlines, (lon, lat) => r.camera.lonLatToScreen(lon, lat));
     if (!path) return null;
-    return { path, kind, sacred };
+    return { path, kind, sacred, id: place.forcedNaturalLandmarkId ?? null };
   });
 
-  /** Active on-map marker badge for inspected natural landmarks (peaks, forests, lakes) or volcanoes. */
-  const inspectedPointMarker = $derived.by(() => {
+  /** Dashed hover preview of a Forest or Lake area when hovering its map icon or label. */
+  const hoveredNaturalArea = $derived.by(() => {
     void cameraKey;
-    const place = store.inspected;
+    if (!hoveredNaturalLandmarkId || store.zoom >= 14.0) return null;
+    if (inspectedNaturalArea?.id && hoveredNaturalLandmarkId === inspectedNaturalArea.id) return null;
     const r = store.getRenderer();
-    if (!place || place.territory || !r) return null;
-
-    if (place.forcedNaturalLandmarkId) {
-      const nl = (store.summary?.naturalLandmarks ?? []).find((n) => n.id === place.forcedNaturalLandmarkId);
-      if (nl) {
-        const [x, y] = r.camera.lonLatToScreen(nl.lon, nl.lat);
-        if (Number.isFinite(x) && Number.isFinite(y)) {
-          return { kind: nl.kind, sacred: nl.sacredReligionId != null, x, y };
-        }
-      }
+    const nl = (store.summary?.naturalLandmarks ?? []).find((n) => n.id === hoveredNaturalLandmarkId);
+    if (!r || !nl?.outlines || nl.outlines.length === 0 || (nl.kind !== 'lake' && nl.kind !== 'forest')) {
+      return null;
     }
-
-    if (place.forcedVolcanoId != null || (place.hit?.volcano && isOverlayChecked(store.activeStyle, 'volcanoes'))) {
-      const v =
-        place.forcedVolcanoId != null
-          ? (store.summary?.volcanoes.find((volc) => volc.id === place.forcedVolcanoId) ?? place.hit?.volcano)
-          : place.hit?.volcano;
-      if (v) {
-        const [x, y] = r.camera.lonLatToScreen(v.lon, v.lat);
-        if (Number.isFinite(x) && Number.isFinite(y)) {
-          return { kind: 'volcano' as const, sacred: false, x, y };
-        }
-      }
-    }
-
-    if (place.hit?.biome === 'lake' && place.hit.waterbodyId != null) {
-      const wid = place.hit.waterbodyId;
-      const nl = (store.summary?.naturalLandmarks ?? []).find((n) => n.kind === 'lake' && n.waterbodyId === wid);
-      const targetLon = nl ? nl.lon : place.lon;
-      const targetLat = nl ? nl.lat : place.lat;
-      const [x, y] = r.camera.lonLatToScreen(targetLon, targetLat);
-      if (Number.isFinite(x) && Number.isFinite(y)) {
-        return { kind: 'lake' as const, sacred: nl?.sacredReligionId != null, x, y };
-      }
-    }
-
-    return null;
+    const path = ringsToSvgPath(nl.outlines, (lon, lat) => r.camera.lonLatToScreen(lon, lat));
+    if (!path) return null;
+    return { path, kind: nl.kind, sacred: nl.sacredReligionId != null };
   });
+
+  const shouldShowPopover = $derived(Boolean(anchorAt || (customPos && shownInspected)));
 
   $effect(() => {
     const el = popoverEl;
     if (!el) return;
     const open = el.matches(':popover-open');
-    if (anchorAt && !open) el.showPopover();
-    else if (!anchorAt && open) el.hidePopover();
+    if (shouldShowPopover && !open) el.showPopover();
+    else if (!shouldShowPopover && open) el.hidePopover();
   });
 </script>
 
@@ -196,6 +226,18 @@
   <svg class="ward-outline" data-testid="ward-outline" aria-hidden="true" focusable="false">
     <path class="ward-outline-casing" d={wardPath} />
     <path class="ward-outline-line" d={wardPath} />
+  </svg>
+{/if}
+
+{#if hoveredNaturalArea}
+  <svg class="area-preview" data-testid="natural-area-preview" aria-hidden="true" focusable="false">
+    <path
+      class="area-preview-line"
+      class:is-forest={hoveredNaturalArea.kind === 'forest'}
+      class:is-lake={hoveredNaturalArea.kind === 'lake'}
+      d={hoveredNaturalArea.path}
+      fill-rule="evenodd"
+    />
   </svg>
 {/if}
 
@@ -223,50 +265,37 @@
   ></span>
 {/if}
 
-{#if inspectedPointMarker}
-  {@const m = inspectedPointMarker}
-  <span
-    class="inspect-marker"
-    class:is-sacred={m.sacred}
-    class:is-lake={m.kind === 'lake'}
-    class:is-peak={m.kind === 'peak'}
-    class:is-forest={m.kind === 'forest'}
-    class:is-volcano={m.kind === 'volcano'}
-    data-testid="inspect-marker"
-    data-marker-kind={m.kind}
-    data-sacred={m.sacred ? 'true' : undefined}
-    aria-hidden="true"
-    style:left="{m.x.toFixed(1)}px"
-    style:top="{m.y.toFixed(1)}px"
-  >
-    {#if m.sacred}
-      <span class="material-symbols-outlined marker-icon marker-flare" aria-hidden="true">flare</span>
-    {/if}
-    {#if m.kind === 'lake'}
-      <span class="material-symbols-outlined marker-icon" aria-hidden="true">waves</span>
-    {:else if m.kind === 'peak'}
-      <span class="material-symbols-outlined marker-icon" aria-hidden="true">landscape</span>
-    {:else if m.kind === 'forest'}
-      <span class="material-symbols-outlined marker-icon" aria-hidden="true">forest</span>
-    {:else}
-      <span class="material-symbols-outlined marker-icon" aria-hidden="true">volcano</span>
-    {/if}
-  </span>
-{/if}
-
 <FeatureInspector
   {store}
-  hit={store.inspected?.hit ?? null}
-  feature={store.inspected?.feature ?? null}
-  territory={store.inspected?.territory ?? null}
-  forcedVolcanoId={store.inspected?.forcedVolcanoId ?? null}
-  forcedNaturalLandmarkId={store.inspected?.forcedNaturalLandmarkId ?? null}
-  clearBadge={store.focusedFeature !== null || inspectedPointMarker !== null}
+  hit={shownInspected?.hit ?? null}
+  feature={shownInspected?.feature ?? null}
+  territory={shownInspected?.territory ?? null}
+  forcedVolcanoId={shownInspected?.forcedVolcanoId ?? null}
+  forcedNaturalLandmarkId={shownInspected?.forcedNaturalLandmarkId ?? null}
+  clearBadge={store.focusedFeature !== null}
+  {customPos}
+  onPositionChange={(pos) => {
+    if (store.inspected) lastInspected = store.inspected;
+    customPos = pos;
+  }}
+  onResetPosition={() => (customPos = null)}
+  onAnnounceMove={announceMove}
   onclose={close} onkeydown={onKeyDown} bind:el={popoverEl} />
+
+<div
+  class="visually-hidden"
+  role="status"
+  aria-live="polite"
+  aria-atomic="true"
+  data-testid="inspector-move-live"
+>
+  {moveAnnouncement}
+</div>
 
 <style>
   .ward-outline,
-  .area-outline {
+  .area-outline,
+  .area-preview {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -279,6 +308,22 @@
   .area-outline path {
     fill: none;
     stroke-linejoin: round;
+  }
+
+  .area-preview-line {
+    stroke-width: 2;
+    stroke-dasharray: 4 3;
+    stroke-linejoin: round;
+  }
+
+  .area-preview-line.is-forest {
+    stroke: #8fd694;
+    fill: rgba(110, 185, 118, 0.14);
+  }
+
+  .area-preview-line.is-lake {
+    stroke: #82c8f5;
+    fill: rgba(105, 180, 240, 0.14);
   }
 
   .ward-outline-casing,
@@ -317,58 +362,5 @@
     height: 0;
     pointer-events: none;
     anchor-name: --map-inspected;
-  }
-
-  .inspect-marker {
-    position: absolute;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.25rem;
-    min-width: 1.75rem;
-    min-height: 1.75rem;
-    padding: 0.25rem;
-    border-radius: 1rem;
-    border: 2px solid var(--accent-brass-strong);
-    background: rgba(18, 22, 29, 0.92);
-    color: var(--text-primary);
-    font-size: 0.75rem;
-    line-height: 1;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
-  }
-
-  .inspect-marker.is-forest {
-    color: #9be0a0;
-    border-color: #8fd694;
-  }
-
-  .inspect-marker.is-lake {
-    color: #91d2fa;
-    border-color: #82c8f5;
-  }
-
-  .inspect-marker.is-peak {
-    color: #e6dfd0;
-    border-color: #e6dfd0;
-  }
-
-  .inspect-marker.is-volcano {
-    color: var(--accent-brass-strong);
-    border-color: var(--accent-brass-strong);
-  }
-
-  .inspect-marker.is-sacred {
-    border-color: var(--accent-brass-strong);
-  }
-
-  .marker-icon {
-    font-size: 1rem;
-    line-height: 1;
-  }
-
-  .marker-flare {
-    color: var(--accent-brass-strong);
   }
 </style>

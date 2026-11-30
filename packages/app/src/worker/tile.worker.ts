@@ -1,10 +1,12 @@
 import type {
+  RealizedRuralSiteGeometry,
   RealizedSettlementGeometry,
+  RuralSite,
   Settlement,
   TileCoord,
   WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/generator';
 import {
   TilePipeline,
   type CompiledTilePayload,
@@ -31,6 +33,8 @@ export type TileWorkerRequest =
       seismicZonesSource?: GeoJSON.FeatureCollection | null;
       faultLinesSource?: GeoJSON.FeatureCollection | null;
       cellsSource?: GeoJSON.FeatureCollection | null;
+      landUseSource?: GeoJSON.FeatureCollection | null;
+      ruralSitesSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
@@ -74,6 +78,12 @@ export type TileWorkerRequest =
       source: GeoJSON.FeatureCollection | null;
     }
   | {
+      type: 'setLandUseSources';
+      worldGen: number;
+      landUse: GeoJSON.FeatureCollection | null;
+      ruralSites: GeoJSON.FeatureCollection | null;
+    }
+  | {
       type: 'putCityGeometry';
       worldGen: number;
       settlementId: number;
@@ -104,10 +114,31 @@ export type TileWorkerResponse =
 
 const MAX_CACHED_CITIES = 256;
 const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
+const MAX_CACHED_RURAL_SITES = 512;
+const ruralSiteGeometryCache = new Map<number, RealizedRuralSiteGeometry>();
 
 let activeWorldGen = -1;
 let pipeline: TilePipeline | null = null;
 let currentNewlySynthesized: Array<{ id: number; geometry: RealizedSettlementGeometry }> = [];
+
+function resolveRuralSiteGeometry(
+  state: WorldState,
+  site: RuralSite,
+): RealizedRuralSiteGeometry {
+  const cached = ruralSiteGeometryCache.get(site.id);
+  if (cached) {
+    ruralSiteGeometryCache.delete(site.id);
+    ruralSiteGeometryCache.set(site.id, cached);
+    return cached;
+  }
+  const synthesized = synthesizeRuralSiteGeometry(state, site);
+  ruralSiteGeometryCache.set(site.id, synthesized);
+  if (ruralSiteGeometryCache.size > MAX_CACHED_RURAL_SITES) {
+    const oldestKey = ruralSiteGeometryCache.keys().next().value as number;
+    ruralSiteGeometryCache.delete(oldestKey);
+  }
+  return synthesized;
+}
 
 function resolveSettlementGeometry(
   state: WorldState,
@@ -136,6 +167,7 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'initWorld') {
       activeWorldGen = msg.worldGen;
       cityGeometryCache.clear();
+      ruralSiteGeometryCache.clear();
       pipeline = new TilePipeline(msg.state, msg.glyphAtlas, resolveSettlementGeometry, {
         precomputedSources: msg.precomputedSources,
         terrainSnapshot: msg.terrainSnapshot,
@@ -148,6 +180,9 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         seismicZonesSource: msg.seismicZonesSource ?? null,
         faultLinesSource: msg.faultLinesSource ?? null,
         cellsSource: msg.cellsSource ?? null,
+        landUseSource: msg.landUseSource ?? null,
+        ruralSitesSource: msg.ruralSitesSource ?? null,
+        resolveRuralSiteGeometry,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
       self.postMessage(ready);
@@ -199,6 +234,12 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
     if (msg.type === 'setCellsSource') {
       if (msg.worldGen !== activeWorldGen || !pipeline) return;
       pipeline.setCellsSource(msg.source);
+      return;
+    }
+
+    if (msg.type === 'setLandUseSources') {
+      if (msg.worldGen !== activeWorldGen || !pipeline) return;
+      pipeline.setLandUseSources(msg.landUse, msg.ruralSites);
       return;
     }
 

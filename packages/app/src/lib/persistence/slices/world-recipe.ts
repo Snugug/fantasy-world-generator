@@ -107,13 +107,21 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * v9 (world-saves): Fixed route from settings (base, Width, Latitude/Regime).
  * v10 (main): Group 1C cultures & architecture overhaul (worldTone, architectural spheres, multi-culture shares, substrates & city palimpsests).
  * v11: Merge of Group 1C (`main` v10) with settings-only fixed-route world saves (`world-saves` v9).
- * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v10 records fold any recorded
+ * v12: Agriculture, livestock, orchards, mining, rural/peri-urban industry, land use belts, and craft institutions.
+ * v13: Gemstone deposits, mine access routes, olive oil & cider trade goods, single-crop cadastral fields, peri-urban mines/quarries.
+ * v14: First-class rural routes, always-visible mines/quarries, mine-adjacent smelters, peri-urban industrial quarters, intramural gardens, full contiguous orchards/vineyards.
+ * v15: Systemic label/type audit, ward-aware artisanal quarters & buildings, economy-aligned farmland & trade ranking, proximity-grounded rural siting, and minimum parcel size floors.
+ * v16: Expanded urban craft institutions (carpenter, tailor, jeweler, distillery, general-store, glassworks, stonemason), support-building clustering, diamond diversity, unpaved rural lanes, and streamlined rural inspector/legend.
+ * v17: Plain-English craft/rural labels, expanded historic gemstones (turquoise, sapphire, opal, aquamarine, carnelian, onyx, peridot, malachite, moonstone, tourmaline), inland mill-granary-bakery placement, craft wares inspector, and full Economy legend.
+ * v18: Urban & countryside Paper Mills and plain-English Factory / Printing House / Scribe Hall labels.
+ * v19: Plain-English rural site and ward labels (removing archaic Sheepfold, Grange, Croft, Colliery, Fulling, Byre terms).
+ * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v18 records fold any recorded
  * in-place edits into their final settings (filling `worldTone` where absent). Older or corrupt
  * records fail hydrate (`unusableStoredFailsHydrate`), so the boot prompt asks the user.
  */
 export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
   if (stored === null) return null;
-  if (fromVersion < 7 || fromVersion > 10 || !isObject(stored)) return undefined;
+  if (fromVersion < 7 || fromVersion > 18 || !isObject(stored)) return undefined;
   const rawBase = stored.base;
   const base = isWorldSettings(rawBase)
     ? rawBase
@@ -126,7 +134,7 @@ export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldR
   return { base: settingsAfterV7Edits(candidate), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 11;
+export const WORLD_RECIPE_VERSION = 19;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',

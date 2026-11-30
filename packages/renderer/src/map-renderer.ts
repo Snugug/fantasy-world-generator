@@ -52,7 +52,7 @@ export interface VisibleSymbolHit {
   /** Raw shader symbol category. */
   category: number;
   /** Clickable feature kind represented by this symbol. */
-  kind: 'realm' | 'city' | 'ward' | 'landmark';
+  kind: 'realm' | 'city' | 'ward' | 'landmark' | 'rural-site';
   /** Style layer source that rendered this symbol. */
   source: string;
 }
@@ -807,6 +807,17 @@ export class MapRenderer {
             kind = 'landmark';
             priority = 5;
             scale = microScale;
+          } else if (cat >= 39.5 && cat < 45.5) {
+            if (zoom < 6.5 || zoom >= 14.0) continue; // ruralTextShown = step(6.5, u_zoom) * (1 - step(14.0, u_zoom))
+            kind = 'rural-site';
+            priority = 3;
+            scale = microScale;
+          } else if (cat >= 49.5 && cat < 55.5) {
+            if (zoom >= 14.0) continue; // ruralIconShown = 1 - step(14.0, u_zoom)
+            kind = 'rural-site';
+            priority = 3;
+            scale = microScale;
+            padPx = 3.0; // analytical rural/mine marker icon has no SDF text pad
           } else {
             continue;
           }

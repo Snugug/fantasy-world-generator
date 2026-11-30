@@ -84,7 +84,7 @@ function indexLonLatRing(ring: ReadonlyArray<readonly [number, number]>): LonLat
 
 function getWorldWaterIndex(state: WorldState): CachedWorldWaterIndex {
   const b = state.meta.bounds;
-  const stamp = `${b.minLon}:${b.minLat}:${b.maxLon}:${b.maxLat}:${state.landmassPolygons.length}:${state.waterbodies.length}:${state.rivers.length}:${state.routes.length}`;
+  const stamp = `${b.minLon}:${b.minLat}:${b.maxLon}:${b.maxLat}:${state.landmassPolygons.length}:${state.waterbodies.length}:${state.rivers.length}:${state.routes.length}:${state.ruralRoutes?.length ?? 0}`;
   const cached = worldWaterCache.get(state);
   if (cached && cached.stamp === stamp) return cached;
 
@@ -955,7 +955,10 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
   const probeDist = Math.min(baseRadiusM * 0.4, 250);
 
   let hasRailEndpoint = false;
-  for (const route of state.routes) {
+  const allRoutesForCity = state.ruralRoutes?.length
+    ? [...state.routes, ...state.ruralRoutes]
+    : state.routes;
+  for (const route of allRoutesForCity) {
     const isFrom = route.fromSettlementId === settlement.id;
     const isTo = route.toSettlementId === settlement.id;
     const passesThrough =

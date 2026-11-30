@@ -22,6 +22,7 @@ import {
   type WorldTone,
 } from './ontology.js';
 import type { TectonicBoundary, TectonicPlate, Volcano } from './tectonics.js';
+import type { RuralSite } from './rural-economy.js';
 
 export const PIN_ELEVATION = 1 << 0;
 export const PIN_CLIMATE = 1 << 1;
@@ -32,6 +33,7 @@ export const PIN_RELIGION = 1 << 5;
 export const PIN_LANGUAGE = 1 << 6;
 export const PIN_PROVINCE = 1 << 7;
 export const PIN_MUNICIPALITY = 1 << 8;
+export const PIN_RURAL_LAND_USE = 1 << 9;
 
 export const DEFAULT_TARGET_CELL_COUNT = 32_000;
 export const MIN_MAP_WIDTH_KM = 400;
@@ -386,6 +388,8 @@ export interface WorldCells {
   languageShareIds: Uint16Array;
   /** Quantized shares (`0..255`) corresponding to `languageShareIds`. */
   languageShareWeights: Uint8Array;
+  /** Macro rural land-use code per cell (`0` = none/wilderness, `1..8` = `RURAL_LAND_USE_CODE`). */
+  ruralLandUse?: Uint8Array;
   pinnedMask: Uint16Array;
 }
 
@@ -416,6 +420,10 @@ export interface WorldState {
   municipalities: Municipality[];
   settlements: Settlement[];
   routes: Route[];
+  /** Countryside agricultural, extractive, and rural craft/processing sites. */
+  ruralSites?: RuralSite[];
+  /** First-class terrain-routed spur roads linking countryside `ruralSites` to the road network. */
+  ruralRoutes?: Route[];
   /** Train services over the rail routes, when rail is on (owner request 2026-11-19). */
   railServices?: RailService[];
 }
@@ -593,6 +601,7 @@ export function createEmptyWorldCells(cellCount: number): WorldCells {
     languageShareOffsets: new Uint32Array(cellCount + 1),
     languageShareIds: new Uint16Array(0),
     languageShareWeights: new Uint8Array(0),
+    ruralLandUse: new Uint8Array(cellCount),
     pinnedMask: new Uint16Array(cellCount),
   };
 }
@@ -618,6 +627,8 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     municipalities: [],
     settlements: [],
     routes: [],
+    ruralSites: [],
+    ruralRoutes: [],
   };
 }
 

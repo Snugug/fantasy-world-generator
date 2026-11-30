@@ -143,7 +143,7 @@
     aria-hidden="true"
     drawable={drawableAttr}
   >
-    {#if focusedFeature.kind === 'city'}
+    {#if focusedFeature.kind === 'city' || focusedFeature.kind === 'rural-site'}
       <span class="focus-reticle"></span>
     {:else}
       {#if focusFrame?.labelDrawn}

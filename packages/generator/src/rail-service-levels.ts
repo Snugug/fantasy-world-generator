@@ -9,8 +9,13 @@ import {
 } from '@fantasy-maps/core';
 import { BULK_EXPORT_GOODS } from './bulk-exporters.js';
 import { addThroughPortions, deriveExpresses, foldShortWorkings } from './rail-service-patterns.js';
+import {
+  JUNCTION_RUN_ON_MAX_TURN_DEG,
+  leavingDirection,
+  THROUGH_RUNNING_MAX_TURN_DEG,
+} from './rail-services.js';
 import { haversineMeters } from './det-geo.js';
-import { detExp, detLog } from './det-math.js';
+import { detAcos, detExp, detLog } from './det-math.js';
 
 /**
  * How many trains a day each train service runs, each way (reports/Train frequency and platform
@@ -423,18 +428,42 @@ export function deriveGoodsServices(
     push([r.fromSettlementId, r.toSettlementId], [r.id]);
   }
 
-  // ---- Bulk goods, exporter to market.
+  // ---- Bulk goods, exporter to market (without reversing in the middle of a run).
   const adj = new Map<number, Array<{ to: number; route: number; km: number }>>();
+  const trackDir = new Map<string, [number, number]>();
+  const facingDir = new Map<string, [number, number]>();
   for (const r of usable) {
     const km = ctx.routeKm(r.id)!;
     (adj.get(r.fromSettlementId) ?? adj.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push({ to: r.toSettlementId, route: r.id, km });
     (adj.get(r.toSettlementId) ?? adj.set(r.toSettlementId, []).get(r.toSettlementId)!).push({ to: r.fromSettlementId, route: r.id, km });
+    for (const sid of [r.fromSettlementId, r.toSettlementId]) {
+      const s = ctx.settlement(sid);
+      if (!s) continue;
+      const k = `${sid}:${r.id}`;
+      trackDir.set(k, leavingDirection(r.coordinates, s.lon, s.lat, 0.5));
+      facingDir.set(k, leavingDirection(r.coordinates, s.lon, s.lat, 1.5));
+    }
   }
+  const dirTurnDeg = (a: [number, number], b: [number, number]): number =>
+    180 - detAcos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1]))) * (180 / Math.PI);
+  const canContinue = (v: number, prevRoute: number, nextRoute: number): boolean => {
+    if (prevRoute === nextRoute) return false;
+    const da = trackDir.get(`${v}:${prevRoute}`);
+    const db = trackDir.get(`${v}:${nextRoute}`);
+    if (!da || !db) return true;
+    if (dirTurnDeg(da, db) > THROUGH_RUNNING_MAX_TURN_DEG) return false;
+    if ((adj.get(v)?.length ?? 0) >= 3) {
+      const fa = facingDir.get(`${v}:${prevRoute}`);
+      const fb = facingDir.get(`${v}:${nextRoute}`);
+      if (fa && fb && dirTurnDeg(fa, fb) > JUNCTION_RUN_ON_MAX_TURN_DEG) return false;
+    }
+    return true;
+  };
   for (const e of [...exporters].sort((a, b) => a - b)) {
     if (!adj.has(e) || ctx.ports.has(e)) continue;
     const from = ctx.settlement(e)!;
     if (bulkSpare(from) <= 0) continue;
-    const { dist, via } = shortestByRail(e, adj);
+    const { dist, pathTo } = shortestByRail(e, adj, canContinue);
     let market = -1;
     let ports = false;
     let best = -Infinity;
@@ -460,46 +489,91 @@ export function deriveGoodsServices(
       }
     }
     if (market < 0) continue;
-    const stations = [market];
-    const routes: number[] = [];
-    for (let v = market; v !== e; ) {
-      const step = via.get(v)!;
-      routes.push(step.route);
-      v = step.from;
-      stations.push(v);
-    }
-    stations.reverse();
-    routes.reverse();
-    push(stations, routes);
+    const path = pathTo(market);
+    if (!path || path.routes.length === 0) continue;
+    push(path.stations, path.routes);
   }
   return out;
 }
 
-/** Shortest km by rail from `start` to every station it reaches, and the step into each. */
+/**
+ * Shortest non-reversing km by rail from `start` to every station it reaches,
+ * running over `(station, arrivingRoute)` states so trains never reverse in their middle.
+ */
 function shortestByRail(
   start: number,
   adj: ReadonlyMap<number, ReadonlyArray<{ to: number; route: number; km: number }>>,
-): { dist: Map<number, number>; via: Map<number, { from: number; route: number }> } {
-  const dist = new Map<number, number>([[start, 0]]);
-  const via = new Map<number, { from: number; route: number }>();
-  const done = new Set<number>();
-  // The network is small (a few hundred stations): a plain scan for the nearest open station.
+  canContinue: (v: number, prevRoute: number, nextRoute: number) => boolean,
+): {
+  dist: Map<number, number>;
+  pathTo: (target: number) => { stations: number[]; routes: number[] } | null;
+} {
+  interface StateNode {
+    v: number;
+    prevRoute: number;
+    d: number;
+    prevKey: string | null;
+  }
+  const states = new Map<string, StateNode>([
+    [`${start}:-1`, { v: start, prevRoute: -1, d: 0, prevKey: null }],
+  ]);
+  const done = new Set<string>();
+  const bestAtStation = new Map<number, { d: number; key: string }>();
+  bestAtStation.set(start, { d: 0, key: `${start}:-1` });
+
   for (;;) {
-    let u = -1;
-    let du = Infinity;
-    for (const [v, d] of dist) if (!done.has(v) && (d < du || (d === du && v < u))) [u, du] = [v, d];
-    if (u < 0) break;
-    done.add(u);
-    for (const e of adj.get(u) ?? []) {
-      const nd = du + e.km;
-      const old = dist.get(e.to);
-      if (old === undefined || nd < old || (nd === old && u < via.get(e.to)!.from)) {
-        dist.set(e.to, nd);
-        via.set(e.to, { from: u, route: e.route });
+    let bestKey: string | null = null;
+    let bestD = Infinity;
+    for (const [k, st] of states) {
+      if (done.has(k)) continue;
+      if (st.d < bestD || (st.d === bestD && (bestKey === null || k < bestKey))) {
+        bestKey = k;
+        bestD = st.d;
+      }
+    }
+    if (bestKey === null) break;
+    done.add(bestKey);
+    const cur = states.get(bestKey)!;
+    for (const e of adj.get(cur.v) ?? []) {
+      if (cur.prevRoute >= 0 && !canContinue(cur.v, cur.prevRoute, e.route)) continue;
+      const nd = cur.d + e.km;
+      const nk = `${e.to}:${e.route}`;
+      const old = states.get(nk);
+      if (!old || nd < old.d - 1e-9 || (Math.abs(nd - old.d) <= 1e-9 && bestKey < (old.prevKey ?? ''))) {
+        states.set(nk, { v: e.to, prevRoute: e.route, d: nd, prevKey: bestKey });
+      }
+      const prevBest = bestAtStation.get(e.to);
+      if (!prevBest || nd < prevBest.d - 1e-9 || (Math.abs(nd - prevBest.d) <= 1e-9 && nk < prevBest.key)) {
+        bestAtStation.set(e.to, { d: nd, key: nk });
       }
     }
   }
-  return { dist, via };
+
+  const dist = new Map<number, number>();
+  for (const [v, b] of bestAtStation) dist.set(v, b.d);
+
+  const pathTo = (target: number): { stations: number[]; routes: number[] } | null => {
+    const end = bestAtStation.get(target);
+    if (!end) return null;
+    const stations: number[] = [];
+    const routes: number[] = [];
+    let k: string | null = end.key;
+    for (let guard = 0; k !== null && guard < 10_000; guard++) {
+      const node = states.get(k);
+      if (!node) break;
+      stations.push(node.v);
+      if (node.prevRoute >= 0) routes.push(node.prevRoute);
+      k = node.prevKey;
+    }
+    stations.reverse();
+    routes.reverse();
+    if (stations.length < 2 || stations[0] !== start || stations[stations.length - 1] !== target) return null;
+    // Guard against revisiting a station in a non-simple loop
+    if (new Set(stations).size !== stations.length) return null;
+    return { stations, routes };
+  };
+
+  return { dist, pathTo };
 }
 
 /**
@@ -530,6 +604,30 @@ export function withServiceLevels(
   }
   addThroughPortions(stopping, expresses, state, params, ctx);
   const goods = foldShortWorkings(deriveGoodsServices(out, railRoutes, exporters, state, params, ctx));
+  // Rule 1 can fold a pick-up goods service that overhangs a bulk service by one stretch into its
+  // `shortWorkings`, leaving that overhanging stretch without a top-level drawn goods service.
+  // Restore a 1-stretch pick-up goods service for any passenger stretch left uncovered.
+  const goodsCovered = new Set(goods.flatMap((sv) => sv.routeIds));
+  const railById = new Map(railRoutes.filter((r) => r.medium === 'rail').map((r) => [r.id, r]));
+  let nextGoodsId = [...out, ...goods].reduce((m, s) => Math.max(m, s.id), -1) + 1;
+  for (const sv of out) {
+    if (sv.kind !== 'passenger') continue;
+    for (const rid of sv.routeIds) {
+      if (goodsCovered.has(rid)) continue;
+      const r = railById.get(rid);
+      if (!r || r.fromSettlementId === r.toSettlementId) continue;
+      goodsCovered.add(rid);
+      const extra: RailService = {
+        id: nextGoodsId++,
+        stationIds: [r.fromSettlementId, r.toSettlementId],
+        routeIds: [rid],
+        kind: 'goods',
+        trainsPerDay: 0,
+      };
+      extra.trainsPerDay = goodsTrainsPerDay(extra, state, params, ctx);
+      goods.push(extra);
+    }
+  }
   for (const sv of goods) {
     if (!sv.shortWorkings) continue;
     for (const sw of sv.shortWorkings) sw.trainsPerDay = goodsTrainsPerDay(sw, state, params, ctx);
