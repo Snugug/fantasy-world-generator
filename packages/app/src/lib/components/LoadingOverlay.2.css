@@ -1,0 +1,51 @@
+.error-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.retry-btn,
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.retry-btn {
+  border: 1px solid var(--accent-brass);
+  background: var(--accent-brass);
+  color: var(--accent-brass-ink);
+}
+
+.retry-btn:hover {
+  background: var(--accent-brass-strong);
+}
+
+.ghost-btn {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.ghost-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner-ring,
+  .stage.current .stage-icon {
+    animation: none;
+  }
+}

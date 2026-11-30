@@ -1288,39 +1288,5 @@
 </div>
 
 <style>
-  .map-viewport-shell {
-    position: relative;
-    width: 100%;
-    height: 100%;
-  }
-
-  .map-viewport-shell.is-layer-active::after,
-  .map-viewport-shell:has(.map-canvas:focus-visible)::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 15;
-    pointer-events: none;
-    box-shadow: inset 0 0 0 3px var(--accent-brass-strong);
-  }
-
-  .map-canvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-    touch-action: none;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
-  .map-canvas:focus-visible {
-    outline: none;
-    box-shadow: none;
-  }
-
-  .map-live-region,
-  #map-keyboard-help {
-    user-select: none;
-    -webkit-user-select: none;
-  }
+  @import './MapViewport.css';
 </style>
