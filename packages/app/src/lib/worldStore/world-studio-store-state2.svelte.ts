@@ -117,7 +117,7 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
     store.init();
     mirrorStudioToSlices(store, this.atlasViewportDefault);
     this.worker = new WorkerHost(
-      () => new Worker(new URL('../worker/world.worker.ts', import.meta.url), { type: 'module' }),
+      () => new Worker(new URL('../../worker/world.worker.ts', import.meta.url), { type: 'module' }),
       {
         onMessage: (msg) => store.handleWorkerMessage(msg),
         onCrash: (message) => store.handleWorkerCrash(message),
