@@ -16,10 +16,12 @@
     type MapA11yFeature,
     type MapNavLayer,
   } from '../map-a11y/model.js';
+  import type { NaturalLandmarkSummary } from '../../worker/protocol.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
   import MapA11yContent from './MapA11yContent.svelte';
   import MapLocationFinder from './MapLocationFinder.svelte';
   import MapInspector from './MapInspector.svelte';
+  import MapNaturalLandmarks from './MapNaturalLandmarks.svelte';
   import { mapLabelBox } from '../map-label-box.js';
   import { isOverlayChecked } from '../studioHelpers.js';
 
@@ -57,6 +59,7 @@
   const capturedPointers = new Set<number>();
   let isInteracting = $state(false);
   let hoveredLabel = $state<MapA11yFeature | null>(null);
+  let hoveredNaturalLandmarkId = $state<string | null>(null);
   let downClientX = 0;
   let downClientY = 0;
   let maxMoveDist = 0;
@@ -1003,6 +1006,37 @@
     return best;
   }
 
+  function findNaturalLandmarkAt(sx: number, sy: number): NaturalLandmarkSummary | null {
+    if (store.zoom >= 13.5) return null;
+    const r = store.getRenderer();
+    const list = store.summary?.naturalLandmarks;
+    if (!r || !list || list.length === 0) return null;
+
+    const activeId = store.inspected?.territory
+      ? null
+      : (store.inspected?.forcedNaturalLandmarkId ?? null);
+
+    let best: NaturalLandmarkSummary | null = null;
+    let bestD2 = Infinity;
+    for (const nl of list) {
+      if (nl.id === activeId) continue;
+      const [px, py] = r.camera.lonLatToScreen(nl.lon, nl.lat);
+      if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+      const halfW = nl.sacredReligionId != null ? 22 : 14;
+      const halfH = 14;
+      const dx = sx - px;
+      const dy = sy - py;
+      if (Math.abs(dx) <= halfW && Math.abs(dy) <= halfH) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = nl;
+        }
+      }
+    }
+    return best;
+  }
+
   function onPointerMove(e: PointerEvent) {
     const r = store.getRenderer();
     if (!r) return;
@@ -1013,6 +1047,7 @@
     // Hover path (mouse moving with 0 buttons pressed)
     if (!activePointers.has(e.pointerId)) {
       hoveredLabel = findClickableLabelAt(sx, sy);
+      hoveredNaturalLandmarkId = hoveredLabel ? null : (findNaturalLandmarkAt(sx, sy)?.id ?? null);
       const [lon, lat] = r.camera.screenToLonLat(sx, sy);
       store.cursorLon = lon;
       store.cursorLat = lat;
@@ -1109,6 +1144,8 @@
         const sy = e.clientY - rect.top;
         const [lon, lat] = r.camera.screenToLonLat(sx, sy);
         hoveredLabel = findClickableLabelAt(sx, sy);
+        const clickedNatural = !hoveredLabel ? findNaturalLandmarkAt(sx, sy) : null;
+        hoveredNaturalLandmarkId = clickedNatural?.id ?? null;
         if (!hadMultiTouch && totalDist < 6) {
           if (e.target === canvasEl) {
             activeLayer = null;
@@ -1120,6 +1157,13 @@
               store.cursorLat = clickedFeature.lat;
               store.inspectAt(clickedFeature.lon, clickedFeature.lat);
               store.inspectPlace(clickedFeature.lon, clickedFeature.lat, clickedFeature);
+            } else if (clickedNatural) {
+              store.cursorLon = clickedNatural.lon;
+              store.cursorLat = clickedNatural.lat;
+              store.inspectAt(clickedNatural.lon, clickedNatural.lat);
+              store.inspectPlace(clickedNatural.lon, clickedNatural.lat, null, {
+                forcedNaturalLandmarkId: clickedNatural.id,
+              });
             } else {
               store.cursorLon = lon;
               store.cursorLat = lat;
@@ -1158,6 +1202,7 @@
     store.onCameraMoved();
     const [lon, lat] = r.camera.screenToLonLat(sx, sy);
     hoveredLabel = findClickableLabelAt(sx, sy);
+    hoveredNaturalLandmarkId = hoveredLabel ? null : (findNaturalLandmarkAt(sx, sy)?.id ?? null);
     store.cursorLon = lon;
     store.cursorLat = lat;
     store.inspectAt(lon, lat);
@@ -1206,9 +1251,10 @@
     onpointercancel={onPointerCancel}
     onpointerleave={() => {
       hoveredLabel = null;
+      hoveredNaturalLandmarkId = null;
     }}
     onwheel={onWheel}
-    style:cursor={isInteracting ? 'grabbing' : hoveredLabel ? 'pointer' : 'grab'}
+    style:cursor={isInteracting ? 'grabbing' : hoveredLabel || hoveredNaturalLandmarkId ? 'pointer' : 'grab'}
   >
     {#if htmlInCanvas}
       <MapA11yContent
@@ -1242,6 +1288,8 @@
       onNavElChange={(el) => (navEl = el)}
     />
   {/if}
+
+  <MapNaturalLandmarks {store} {cameraKey} hoveredId={hoveredNaturalLandmarkId} />
 
   <MapInspector bind:this={inspector} {store} {cameraKey} restoreFocus={restoreFocusFromInspector} />
 

@@ -42,7 +42,9 @@ import type {
 import { WorldStages } from './world-stages.js';
 import {
   computePolityGeoSummaries,
+  computeTerritoryGeographySummaries,
   extractCityA11yDetails,
+  extractNaturalLandmarks,
 } from '../lib/map-a11y/worker-helpers.js';
 import type { TransportJob, TransportJobResult } from './transport.worker.js';
 import type { TileWorkerRequest, TileWorkerResponse } from './tile.worker.js';
@@ -854,6 +856,8 @@ function postGenerated(
   pipeline: TilePipeline,
   complete = true,
 ): void {
+  const polityGeo = computePolityGeoSummaries(state);
+  const { naturalLandmarks, lakeNames, lakeOutlines } = extractNaturalLandmarks(state);
   const response: WorkerResponse = {
     type: 'generated',
     requestId,
@@ -864,7 +868,8 @@ function postGenerated(
       polities: state.polities,
       provinces: state.provinces ?? [],
       municipalities: state.municipalities ?? [],
-      polityGeo: computePolityGeoSummaries(state),
+      polityGeo,
+      territoryGeography: computeTerritoryGeographySummaries(state, polityGeo, naturalLandmarks),
       cultures: state.cultures,
       architecturalSpheres: state.architecturalSpheres ?? [],
       religions: state.religions,
@@ -872,6 +877,9 @@ function postGenerated(
       namebaseNames: Object.fromEntries(state.namebases.map((nb) => [nb.id, nb.name])),
       hasTectonics: (state.tectonicPlates?.length ?? 0) > 0,
       volcanoes: state.volcanoes ?? [],
+      naturalLandmarks,
+      lakeNames,
+      lakeOutlines,
       settlements: state.settlements,
       riverCount: state.rivers.length,
       routeCount: state.routes.length,

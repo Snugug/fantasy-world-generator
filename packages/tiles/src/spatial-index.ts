@@ -20,7 +20,9 @@ import {
   type Municipality,
   type Polity,
   type Province,
+  type RailService,
   type RailServiceKind,
+  type RailServicePattern,
   type RealizedSettlementGeometry,
   type Religion,
   type River,
@@ -36,6 +38,7 @@ import {
   type WealthStratum,
   type WorldState,
 } from '@fantasy-maps/core';
+import { RAIL_SERVICE_PALETTE_HEX, assignRailServiceColors, railServicePaths } from './rail-service-colors.js';
 import { groupRingsIntoPolygons } from './world-geojson.js';
 
 export interface HitWardDetails {
@@ -63,6 +66,26 @@ export interface HitBuildingDetails {
   heightClass: 1 | 2 | 3;
 }
 
+export interface HitRailServiceSummary {
+  id: number;
+  kind: RailServiceKind;
+  pattern: RailServicePattern;
+  colorHex: string;
+  trainsPerDay: number;
+  stationIds: number[];
+  stationNames: string[];
+  totalDistanceKm: number;
+}
+
+export interface HitRiverMeta {
+  lengthKm: number;
+  approxWidthM: number;
+  mouthKind: 'ocean' | 'freshwater-lake' | 'saltwater-lake' | 'confluence';
+  confluenceRiverName?: string;
+  tributaryCount: number;
+  settlementIds: number[];
+}
+
 export interface HitTestResult {
   lon: number;
   lat: number;
@@ -71,6 +94,8 @@ export interface HitTestResult {
   tempMeanC: number;
   precipMm: number;
   biome: Biome;
+  waterbodyKind?: 'ocean' | 'freshwater-lake' | 'saltwater-lake';
+  waterbodyId?: number;
   polity: Polity | null;
   province: Province | null;
   municipality: Municipality | null;
@@ -90,6 +115,7 @@ export interface HitTestResult {
   landmark: HitLandmarkDetails | null;
   building: HitBuildingDetails | null;
   river: River | null;
+  riverMeta?: HitRiverMeta;
   route: Route | null;
   volcano: Volcano | null;
   seismicHazard: number;
@@ -99,6 +125,8 @@ export interface HitTestResult {
   routeServiceKinds?: RailServiceKind[];
   /** For a railway: whether an express (`pattern: 'express'`) runs over it. */
   routeHasExpress?: boolean;
+  /** For a railway: ordered services running over this stretch with palette colors matching tiles. */
+  railServices?: HitRailServiceSummary[];
 }
 
 interface IndexedEntity<T> {
@@ -107,6 +135,37 @@ interface IndexedEntity<T> {
   maxX: number;
   maxY: number;
   entity: T;
+}
+
+function haversineDistanceMeters(
+  lonA: number,
+  latA: number,
+  lonB: number,
+  latB: number,
+  radiusMeters: number,
+): number {
+  const phi1 = degToRad(latA);
+  const phi2 = degToRad(latB);
+  const dPhi = phi2 - phi1;
+  const dLam = degToRad(lonB - lonA);
+  const a =
+    Math.sin(dPhi * 0.5) ** 2 +
+    Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLam * 0.5) ** 2;
+  return 2 * radiusMeters * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+}
+
+function polylineLengthMeters(coords: Float32Array, radiusMeters: number): number {
+  let total = 0;
+  for (let i = 0; i + 3 < coords.length; i += 2) {
+    total += haversineDistanceMeters(
+      coords[i]!,
+      coords[i + 1]!,
+      coords[i + 2]!,
+      coords[i + 3]!,
+      radiusMeters,
+    );
+  }
+  return total;
 }
 
 function pointToSegmentDistSq(
@@ -233,12 +292,19 @@ export class SpatialQueryEngine {
   private readonly languageById = new Map<number, Language>();
   private readonly religionById = new Map<number, Religion>();
   private readonly plateById = new Map<number, TectonicPlate>();
+  private readonly settlementById = new Map<number, Settlement>();
+  private readonly waterbodyKindById = new Map<number, 'ocean' | 'freshwater-lake' | 'saltwater-lake'>();
+  private readonly routeById = new Map<number, Route>();
+  private readonly railServiceColorById: Map<number, number>;
+  private readonly riverMetaById = new Map<number, HitRiverMeta>();
+  private readonly planetRadiusMeters: number;
 
   constructor(
     private readonly state: WorldState,
     private readonly resolveSettlementGeometry?: SettlementGeometryResolver,
   ) {
     const { mesh, meta } = state;
+    this.planetRadiusMeters = meta.planetRadiusMeters;
     const cellCount = mesh.cellCount;
     this.cellNx = new Float64Array(cellCount);
     this.cellNy = new Float64Array(cellCount);
@@ -278,6 +344,10 @@ export class SpatialQueryEngine {
     for (const l of state.languages ?? []) this.languageById.set(l.id, l);
     for (const r of state.religions) this.religionById.set(r.id, r);
     for (const pl of state.tectonicPlates ?? []) this.plateById.set(pl.id, pl);
+    for (const st of state.settlements) this.settlementById.set(st.id, st);
+    for (const wb of state.waterbodies) this.waterbodyKindById.set(wb.id, wb.kind);
+    for (const rt of state.routes) this.routeById.set(rt.id, rt);
+    this.railServiceColorById = assignRailServiceColors(state.railServices ?? [], state.routes);
 
     const vItems: Array<IndexedEntity<Volcano>> = (state.volcanoes ?? []).map((v) => ({
       minX: v.lon,
@@ -352,6 +422,129 @@ export class SpatialQueryEngine {
       }
     }
     this.routeSegmentTree.load(rtItems);
+
+    const tributaryCounts = new Map<number, number>();
+    const corridorPadLat = radToDeg(10_000 / radiusM);
+    const confluenceTolDeg = Math.max(0.08, radToDeg(25_000 / radiusM));
+    const confluenceTolSq = confluenceTolDeg * confluenceTolDeg;
+
+    for (const river of state.rivers) {
+      const lenKm = polylineLengthMeters(river.coordinates, radiusM) / 1000;
+      let maxDis = 0;
+      for (let i = 0; i < river.dischargeAtVertex.length; i++) {
+        const d = river.dischargeAtVertex[i]!;
+        if (d > maxDis) maxDis = d;
+      }
+      const approxWidthM =
+        maxDis > 0 ? Math.round(Math.max(12, Math.min(2400, 18 * Math.pow(maxDis, 0.55)))) : 18;
+
+      let mouthKind: HitRiverMeta['mouthKind'] = 'ocean';
+      let confluenceRiverName: string | undefined;
+      if (river.mouthWaterbodyId >= 0) {
+        mouthKind = this.waterbodyKindById.get(river.mouthWaterbodyId) ?? 'ocean';
+      } else if (river.coordinates.length >= 2) {
+        const endLon = river.coordinates[river.coordinates.length - 2]!;
+        const endLat = river.coordinates[river.coordinates.length - 1]!;
+        let bestTarget: River | null = null;
+        let bestTargetDistSq = confluenceTolSq;
+        for (const item of this.riverSegmentTree.search({
+          minX: endLon - confluenceTolDeg,
+          minY: endLat - confluenceTolDeg,
+          maxX: endLon + confluenceTolDeg,
+          maxY: endLat + confluenceTolDeg,
+        })) {
+          if (item.entity.river.id === river.id) continue;
+          const d = pointToSegmentDistSq(
+            endLon,
+            endLat,
+            item.entity.ax,
+            item.entity.ay,
+            item.entity.bx,
+            item.entity.by,
+          );
+          if (d <= bestTargetDistSq) {
+            bestTargetDistSq = d;
+            bestTarget = item.entity.river;
+          }
+        }
+        if (bestTarget) {
+          mouthKind = 'confluence';
+          confluenceRiverName = bestTarget.name;
+          tributaryCounts.set(bestTarget.id, (tributaryCounts.get(bestTarget.id) ?? 0) + 1);
+        }
+      }
+
+      // Settlement proximity along the river polyline, ordered source -> mouth.
+      let rMinLon = Infinity;
+      let rMinLat = Infinity;
+      let rMaxLon = -Infinity;
+      let rMaxLat = -Infinity;
+      for (let i = 0; i + 1 < river.coordinates.length; i += 2) {
+        const x = river.coordinates[i]!;
+        const y = river.coordinates[i + 1]!;
+        if (x < rMinLon) rMinLon = x;
+        if (y < rMinLat) rMinLat = y;
+        if (x > rMaxLon) rMaxLon = x;
+        if (y > rMaxLat) rMaxLat = y;
+      }
+      const along: Array<{ id: number; order: number }> = [];
+      if (Number.isFinite(rMinLon)) {
+        const candidates = this.settlementTree.search({
+          minX: rMinLon - corridorPadLat * 2,
+          minY: rMinLat - corridorPadLat,
+          maxX: rMaxLon + corridorPadLat * 2,
+          maxY: rMaxLat + corridorPadLat,
+        });
+        const maxCorridorM = 10_000;
+        for (const item of candidates) {
+          const st = item.entity;
+          let minD2 = Infinity;
+          let bestOrder = 0;
+          let bestPtLon = st.lon;
+          let bestPtLat = st.lat;
+          for (let i = 0; i + 3 < river.coordinates.length; i += 2) {
+            const ax = river.coordinates[i]!;
+            const ay = river.coordinates[i + 1]!;
+            const bx = river.coordinates[i + 2]!;
+            const by = river.coordinates[i + 3]!;
+            const dx = bx - ax;
+            const dy = by - ay;
+            const l2 = dx * dx + dy * dy;
+            const u =
+              l2 > 1e-12
+                ? Math.max(0, Math.min(1, ((st.lon - ax) * dx + (st.lat - ay) * dy) / l2))
+                : 0;
+            const cx = ax + u * dx;
+            const cy = ay + u * dy;
+            const d2 = (st.lon - cx) ** 2 + (st.lat - cy) ** 2;
+            if (d2 < minD2) {
+              minD2 = d2;
+              bestOrder = i / 2 + u;
+              bestPtLon = cx;
+              bestPtLat = cy;
+            }
+          }
+          if (haversineDistanceMeters(st.lon, st.lat, bestPtLon, bestPtLat, radiusM) <= maxCorridorM) {
+            along.push({ id: st.id, order: bestOrder });
+          }
+        }
+        along.sort((a, b) => a.order - b.order);
+      }
+
+      this.riverMetaById.set(river.id, {
+        lengthKm: Math.round(lenKm * 10) / 10,
+        approxWidthM,
+        mouthKind,
+        ...(confluenceRiverName ? { confluenceRiverName } : {}),
+        tributaryCount: 0,
+        settlementIds: along.map((a) => a.id),
+      });
+    }
+
+    for (const [id, count] of tributaryCounts) {
+      const metaEntry = this.riverMetaById.get(id);
+      if (metaEntry) metaEntry.tributaryCount = count;
+    }
   }
 
   private isPointInTree(
@@ -449,6 +642,7 @@ export class SpatialQueryEngine {
         tempMeanC: cells.tempMeanC[refId]!,
         precipMm: cells.precipMm[refId]!,
         biome: 'ocean',
+        waterbodyKind: 'ocean',
         polity: null,
         province: null,
         municipality: null,
@@ -673,17 +867,62 @@ export class SpatialQueryEngine {
 
     let routeServiceKinds: RailServiceKind[] | undefined;
     let routeHasExpress = false;
+    let railServices: HitRailServiceSummary[] | undefined;
     if (bestRoute?.medium === 'rail') {
       const kinds = new Set<RailServiceKind>();
+      const collected: HitRailServiceSummary[] = [];
       for (const sv of this.state.railServices ?? []) {
-        if (!sv.routeIds.includes(bestRoute.id)) continue;
-        kinds.add(sv.kind ?? 'passenger');
-        if (sv.pattern === 'express') routeHasExpress = true;
+        const onMain = sv.routeIds.includes(bestRoute.id);
+        const matchingShort = (sv.shortWorkings ?? []).find((sw) => sw.routeIds.includes(bestRoute.id));
+        if (!onMain && !matchingShort) continue;
+
+        const kind: RailServiceKind = sv.kind ?? 'passenger';
+        const pattern = sv.pattern ?? 'stopping';
+        kinds.add(kind);
+        if (pattern === 'express') routeHasExpress = true;
+
+        const path = onMain ? sv : matchingShort!;
+        let totalMeters = 0;
+        for (const rid of path.routeIds) {
+          const r = this.routeById.get(rid);
+          if (!r) continue;
+          totalMeters +=
+            r.lengthMeters ?? polylineLengthMeters(r.coordinates, this.planetRadiusMeters);
+        }
+        const colorIdx = this.railServiceColorById.get(sv.id) ?? 0;
+        const colorHex = RAIL_SERVICE_PALETTE_HEX[colorIdx] ?? RAIL_SERVICE_PALETTE_HEX[0]!;
+        let trainsPerDay = onMain ? sv.trainsPerDay : 0;
+        for (const sw of sv.shortWorkings ?? []) {
+          if (sw.routeIds.includes(bestRoute.id)) trainsPerDay += sw.trainsPerDay;
+        }
+        collected.push({
+          id: sv.id,
+          kind,
+          pattern,
+          colorHex,
+          trainsPerDay,
+          stationIds: [...path.stationIds],
+          stationNames: path.stationIds.map((sid) => this.settlementById.get(sid)?.name ?? `#${sid}`),
+          totalDistanceKm: Math.round((totalMeters / 1000) * 10) / 10,
+        });
       }
+      const rankOf = (s: HitRailServiceSummary): number =>
+        s.kind === 'goods' ? 2 : s.pattern === 'express' ? 0 : 1;
+      collected.sort((a, b) => rankOf(a) - rankOf(b) || a.id - b.id);
       routeServiceKinds = [...kinds].sort();
+      if (collected.length > 0) railServices = collected;
     }
 
+    const riverMeta = bestRiver ? this.riverMetaById.get(bestRiver.id) : undefined;
     const resolvedBiome = surfaceOverrideBiome ?? BIOMES[cells.biomeId[cellId]!]!;
+    const rawWaterbodyId = cells.waterbodyId[cellId] ?? -1;
+    const waterbodyId = resolvedBiome === 'lake' && rawWaterbodyId >= 0 ? rawWaterbodyId : undefined;
+    const waterbodyKind =
+      resolvedBiome === 'ocean'
+        ? 'ocean'
+        : resolvedBiome === 'lake'
+          ? (this.waterbodyKindById.get(rawWaterbodyId) ?? 'freshwater-lake')
+          : undefined;
     const isWater = resolvedBiome === 'ocean' || resolvedBiome === 'lake';
     const isDryGround = !isWater;
     const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId]!;
@@ -844,6 +1083,8 @@ export class SpatialQueryEngine {
       tempMeanC: cells.tempMeanC[cellId]!,
       precipMm: cells.precipMm[cellId]!,
       biome: resolvedBiome,
+      ...(waterbodyKind ? { waterbodyKind } : {}),
+      ...(waterbodyId !== undefined ? { waterbodyId } : {}),
       polity: pid > 0 ? (this.polityById.get(pid) ?? null) : null,
       province: provId > 0 ? (this.provinceById.get(provId) ?? null) : null,
       municipality: muniId > 0 ? (this.municipalityById.get(muniId) ?? null) : null,
@@ -859,6 +1100,7 @@ export class SpatialQueryEngine {
       landmark: hitLandmark,
       building: hitBuilding,
       river: bestRiver,
+      ...(riverMeta ? { riverMeta } : {}),
       route: bestRoute,
       volcano: bestVolcano,
       seismicHazard: rawSeismic,
@@ -866,6 +1108,7 @@ export class SpatialQueryEngine {
       tectonicPlateName,
       ...(routeServiceKinds ? { routeServiceKinds } : {}),
       ...(routeHasExpress ? { routeHasExpress } : {}),
+      ...(railServices ? { railServices } : {}),
     };
   }
 }

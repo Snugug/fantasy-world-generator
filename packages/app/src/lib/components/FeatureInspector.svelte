@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     isLivingCulture,
-    resolveInstitutionLabel,
     resolveLandmarkPalimpsestStyle,
     resolveSettlementScaleBand,
     type AdministrativeTier,
@@ -12,33 +11,46 @@
     type Route,
     type SacredFigureKind,
     type Settlement,
-    type SettlementArchitecture,
   } from '@fantasy-maps/core';
+  import type { HitTestResult } from '@fantasy-maps/tiles';
+  import {
+    BIOME_SWATCH_HEX,
+    STRATA_ORDER,
+    buildBreadcrumbs,
+    buildTerritoryViewModel,
+    formatBuildingHeightClass,
+    formatChannelWidth,
+    formatDistanceKm,
+    formatInstitutionDisplayName,
+    formatRuinDisplayName,
+    type BreadcrumbItem,
+  } from '../inspector/inspector-model.js';
+  import type { MapA11yFeature } from '../map-a11y/model.js';
   import {
     formatArchitectureHeritage,
     formatElevation,
     formatLanguageMeta,
-    formatPrecipitation,
     formatSlugLabel,
-    formatSubstrateSummary,
-    formatTemperature,
+    formatStyleLabel,
     formatWardCultureTag,
     isOverlayChecked,
-    resolveDeFactoPolityLanguage,
     resolveStreetBuildingReligion,
   } from '../studioHelpers.js';
-  import type { WorldStudioStore } from '../worldStore.svelte.js';
-  import type { HitTestResult } from '@fantasy-maps/tiles';
-  import type { MapA11yFeature } from '../map-a11y/model.js';
   import { townCharacter, townSummary, townTrade, wealthBucket } from '../town-standing.js';
+  import type { InspectedTerritory, WorldStudioStore } from '../worldStore.svelte.js';
   import AirshipIcon from './AirshipIcon.svelte';
+  import InspectorBreadcrumbs from './inspector/InspectorBreadcrumbs.svelte';
+  import InspectorTerrainFooter from './inspector/InspectorTerrainFooter.svelte';
+  import RouteInspectorBody from './inspector/RouteInspectorBody.svelte';
+  import TerritoryInspectorBody from './inspector/TerritoryInspectorBody.svelte';
 
-  // The inspector is a popover the map opens on the place clicked (MapInspector.svelte; owner,
-  // 2026-11-25). `el` is its root, for the map to show, hide and anchor.
   let {
     store,
     hit: shownHit,
     feature = null,
+    territory = null,
+    forcedVolcanoId = null,
+    forcedNaturalLandmarkId = null,
     onclose,
     onkeydown,
     clearBadge = false,
@@ -46,108 +58,482 @@
   }: {
     store: WorldStudioStore;
     hit: HitTestResult | null;
-    /** The map item the inspector was opened on from the keyboard, if it was. */
     feature?: MapA11yFeature | null;
+    territory?: InspectedTerritory | null;
+    forcedVolcanoId?: number | null;
+    forcedNaturalLandmarkId?: string | null;
     onclose: () => void;
     onkeydown?: (e: KeyboardEvent) => void;
-    /** The place has the keyboard focus badge on it (a ring with a name pill below): open clear of it. */
     clearBadge?: boolean;
     el?: HTMLElement;
   } = $props();
 
-  /**
-   * What the inspector is about, for its header: the map item focused from the keyboard, else the
-   * most particular thing at the place (a landmark, building or ward at street level, a town, a
-   * river or route), else the ground itself.
-   */
-  /** What each tier of town is called, and its sign. The lowest tier is a village (owner, 2026-11-25). */
   const TIER: Record<AdministrativeTier, { label: string; icon: string }> = {
     capital: { label: 'Capital', icon: 'castle' },
-    provincial: { label: 'Provincial seat', icon: 'things_to_do' },
+    provincial: { label: 'Provincial seat', icon: 'fort' },
     municipal: { label: 'Municipal seat', icon: 'gate' },
     none: { label: 'Village', icon: 'camping' },
   };
 
-  const WARD_ICON = 'holiday_village';
-  const wardOf = (hit: HitTestResult): { id: string; name: string } | null => (hit.ward ? { id: hit.ward.id, name: hit.ward.name } : null);
+  const TERRITORY_HEADER: Record<'realm' | 'province' | 'municipality', { label: string; icon: string }> = {
+    realm: { label: 'Realm', icon: 'flag' },
+    province: { label: 'Province', icon: 'grid_view' },
+    municipality: { label: 'Municipality', icon: 'gate' },
+  };
 
-  /** The five wealth strata, richest first, as the wealth chart names them. */
-  const STRATA = [
-    { id: 'elite', label: 'Elite' },
-    { id: 'affluent', label: 'Well-off' },
-    { id: 'modest', label: 'Modest' },
-    { id: 'poor', label: 'Poor' },
-    { id: 'destitute', label: 'Destitute' },
-  ] as const;
+  const WATER_ICON = { icon: 'waves' } as const;
+  const GROUND_ICON = { icon: 'landscape' } as const;
 
-  /** How rich per person every town of this world is, to place the inspected town among them. */
-  const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
+  function routeTitleAndIcon(route: Route, serviceKinds?: readonly string[], express?: boolean): { icon: string | null; label: string; isAirship: boolean } {
+    switch (route.medium) {
+      case 'rail': {
+        const goodsOnly = Boolean(serviceKinds?.length && serviceKinds.every((k) => k === 'goods'));
+        return {
+          icon: 'train',
+          label: express ? 'Express Railway' : goodsOnly ? 'Goods Railway' : 'Railway',
+          isAirship: false,
+        };
+      }
+      case 'airship':
+        return { icon: null, label: 'Airship Skyway', isAirship: true };
+      case 'teleportation':
+        return { icon: 'blur_circular', label: 'Teleportation Link', isAirship: false };
+      case 'sea':
+        return { icon: 'sailing', label: 'Sea Lane', isAirship: false };
+      case 'river':
+        return { icon: 'water', label: 'River Route', isAirship: false };
+      default:
+        return {
+          icon: 'route',
+          label: route.surface ? formatSlugLabel(route.surface) : 'Road',
+          isAirship: false,
+        };
+    }
+  }
+
+  function isRouteOverlayActive(route: Route): boolean {
+    switch (route.medium) {
+      case 'rail':
+        return store.builtTransportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
+      case 'airship':
+        return store.builtTransportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
+      case 'teleportation':
+        return (
+          store.builtTransportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
+        );
+      default:
+        return isOverlayChecked(store.activeStyle, 'routes');
+    }
+  }
+
+  type SubjectKind =
+    | 'realm'
+    | 'province'
+    | 'municipality'
+    | 'settlement'
+    | 'ward'
+    | 'landmark'
+    | 'building'
+    | 'river'
+    | 'route'
+    | 'volcano'
+    | 'natural-landmark'
+    | 'open-ground'
+    | 'water'
+    | 'loading';
 
   type Subject = {
-    kind: 'realm' | 'settlement' | 'street' | 'line' | 'volcano' | 'ground';
-    icon: string;
+    kind: SubjectKind;
+    icon: string | null;
+    isAirship?: boolean;
+    swatchHex?: string;
     title: string;
     kicker: string | null;
-    /** The ward it stands in (a landmark or building), or its land use (a ward). */
-    ward: { id: string; name: string } | null;
-    landUse: string | null;
   };
-  const subject = $derived.by((): Subject => {
+
+  function settlementDominantFaithName(s: Settlement): string | null {
+    const faiths = sortedSettlementFaiths(s);
+    return faiths[0]?.religion.name ?? null;
+  }
+
+  function territoryNameForSeat(s: Settlement): string | null {
+    const polity = s.polityId >= 0 ? (store.summary?.polities ?? []).find((p) => p.id === s.polityId) : null;
+    if (polity && polity.capitalSettlementId === s.id) return polity.name;
+    const prov =
+      s.provinceId !== undefined ? (store.summary?.provinces ?? []).find((p) => p.id === s.provinceId) : null;
+    if (prov && prov.seatSettlementId === s.id) return prov.name;
+    return polity?.name ?? null;
+  }
+
+  function institutionChipLabel(inst: Institution, s: Settlement): string {
+    return formatInstitutionDisplayName(inst, s, {
+      religionName: settlementDominantFaithName(s),
+      territoryName: territoryNameForSeat(s),
+    });
+  }
+
+  function ruinChipLabel(s: Settlement): string {
+    const subId = s.architecture?.substrateCultureId;
+    const precursor = subId !== undefined ? (store.summary?.cultures ?? []).find((c) => c.id === subId) : undefined;
+    return formatRuinDisplayName(s, precursor?.name ?? null);
+  }
+
+  const activeTerritory = $derived.by((): InspectedTerritory | null => {
+    if (territory) return territory;
+    if (feature?.kind === 'realm') return { kind: 'realm', id: feature.polityId };
+    return null;
+  });
+
+  const territoryModel = $derived.by(() => {
+    if (!activeTerritory || !store.summary) return null;
+    return buildTerritoryViewModel(activeTerritory.kind, activeTerritory.id, store.summary);
+  });
+
+  const inspectedVolcano = $derived.by(() => {
     const hit = shownHit;
-    if (!hit) return { kind: 'ground', icon: 'explore', title: 'Location details', kicker: null, ward: null, landUse: null };
+    if (forcedVolcanoId != null) {
+      if (hit?.volcano?.id === forcedVolcanoId) return hit.volcano;
+      return store.summary?.volcanoes.find((v) => v.id === forcedVolcanoId) ?? hit?.volcano ?? null;
+    }
+    if (hit?.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
+      return hit.volcano;
+    }
+    return null;
+  });
+
+  const inspectedNaturalLandmark = $derived.by(() => {
+    const hit = shownHit;
+    if (forcedNaturalLandmarkId != null) {
+      const found = (store.summary?.naturalLandmarks ?? []).find((n) => n.id === forcedNaturalLandmarkId);
+      if (found) return found;
+    }
+    if (hit?.biome === 'lake' && hit.waterbodyId != null) {
+      return (
+        (store.summary?.naturalLandmarks ?? []).find(
+          (n) => n.kind === 'lake' && n.waterbodyId === hit.waterbodyId,
+        ) ?? null
+      );
+    }
+    return null;
+  });
+
+  const subject = $derived.by((): Subject => {
+    if (activeTerritory && territoryModel) {
+      const meta = TERRITORY_HEADER[activeTerritory.kind];
+      return {
+        kind: activeTerritory.kind,
+        icon: meta.icon,
+        title: territoryModel.name,
+        kicker: meta.label,
+      };
+    }
+    const hit = shownHit;
+    if (!hit) {
+      if (inspectedNaturalLandmark) {
+        const nl = inspectedNaturalLandmark;
+        return {
+          kind: nl.kind === 'lake' ? 'water' : 'natural-landmark',
+          icon: nl.kind === 'lake' ? WATER_ICON.icon : nl.kind === 'peak' ? 'landscape' : 'forest',
+          swatchHex: nl.kind === 'lake' ? '#4971a4' : nl.kind === 'forest' ? '#5d985d' : undefined,
+          title: nl.name,
+          kicker:
+            nl.kind === 'lake'
+              ? nl.waterbodyKind === 'saltwater-lake'
+                ? 'Saltwater Lake'
+                : 'Freshwater Lake'
+              : nl.kind === 'peak'
+                ? 'Mountain Peak'
+                : nl.sacredReligionId != null
+                  ? 'Sacred Grove'
+                  : 'Forest',
+        };
+      }
+      return { kind: 'loading', icon: 'explore', title: 'Location details', kicker: null };
+    }
     if (feature?.kind === 'realm') {
-      return { kind: 'realm', icon: 'flag', title: feature.name, kicker: 'Realm', ward: null, landUse: null };
+      return {
+        kind: 'realm',
+        icon: TERRITORY_HEADER.realm.icon,
+        title: feature.name,
+        kicker: 'Realm',
+      };
     }
     if (feature?.kind === 'ward') {
-      return { kind: 'street', icon: WARD_ICON, title: feature.name, kicker: 'Ward', ward: null, landUse: feature.landUseLabel };
+      return {
+        kind: 'ward',
+        icon: 'holiday_village',
+        title: feature.name,
+        kicker: 'Ward',
+      };
     }
     if (feature?.kind === 'landmark') {
-      return { kind: 'street', icon: 'account_balance', title: feature.name, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
+      const s = hit.settlement;
+      let landmarkTitle = feature.name;
+      if (s) {
+        if (feature.institutionId === 'ruin-1') {
+          landmarkTitle = ruinChipLabel(s);
+        } else {
+          const inst = s.institutions.find((i) => i.id === feature.institutionId);
+          if (inst) landmarkTitle = institutionChipLabel(inst, s);
+        }
+      }
+      return {
+        kind: 'landmark',
+        icon: 'account_balance',
+        title: landmarkTitle,
+        kicker: 'Landmark',
+      };
     }
-    // A town focused from the keyboard is the subject, whatever building stands at its very centre.
     if (feature?.kind === 'city' && hit.settlement) {
       const tier = TIER[hit.settlement.administrativeTier];
-      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+      return {
+        kind: 'settlement',
+        icon: tier.icon,
+        title: hit.settlement.name,
+        kicker: tier.label,
+      };
     }
     if (hit.landmark) {
-      return { kind: 'street', icon: 'account_balance', title: hit.landmark.localizedLabel, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
+      const s = hit.settlement;
+      let landmarkTitle = hit.landmark.localizedLabel;
+      if (s) {
+        if (hit.landmark.institutionId === 'ruin-1') {
+          landmarkTitle = ruinChipLabel(s);
+        } else {
+          const inst = s.institutions.find((i) => i.id === hit.landmark?.institutionId);
+          if (inst) landmarkTitle = institutionChipLabel(inst, s);
+        }
+      }
+      return {
+        kind: 'landmark',
+        icon: 'account_balance',
+        title: landmarkTitle,
+        kicker: 'Landmark',
+      };
     }
     if (hit.building) {
-      return { kind: 'street', icon: 'home', title: formatSlugLabel(hit.building.kind), kicker: 'Building', ward: wardOf(hit), landUse: null };
+      return {
+        kind: 'building',
+        icon: 'home',
+        title: formatSlugLabel(hit.building.kind),
+        kicker: 'Building',
+      };
     }
-    if (hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
-      const act = hit.volcano.activity === 'active' ? 'Active' : 'Dormant';
+    if (hit.ward && store.zoom >= 14.5) {
+      return {
+        kind: 'ward',
+        icon: 'holiday_village',
+        title: hit.ward.name,
+        kicker: 'Ward',
+      };
+    }
+    if (inspectedVolcano) {
       return {
         kind: 'volcano',
         icon: 'volcano',
-        title: hit.volcano.name,
-        kicker: `${act} ${formatSlugLabel(hit.volcano.kind)}`,
-        ward: null,
-        landUse: null,
+        title: inspectedVolcano.name,
+        kicker: 'Volcano',
       };
     }
-    if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
+    if (forcedNaturalLandmarkId != null && inspectedNaturalLandmark) {
+      const nl = inspectedNaturalLandmark;
+      if (nl.kind === 'lake') {
+        return {
+          kind: 'water',
+          icon: WATER_ICON.icon,
+          swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
+          title: nl.name,
+          kicker: nl.waterbodyKind === 'saltwater-lake' ? 'Saltwater Lake' : 'Freshwater Lake',
+        };
+      }
+      return {
+        kind: 'natural-landmark',
+        icon: nl.kind === 'peak' ? 'landscape' : 'forest',
+        swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
+        title: nl.name,
+        kicker: nl.kind === 'peak' ? 'Mountain Peak' : nl.sacredReligionId != null ? 'Sacred Grove' : 'Forest',
+      };
+    }
+    if (inspectedNaturalLandmark && inspectedNaturalLandmark.kind !== 'lake') {
+      const nl = inspectedNaturalLandmark;
+      return {
+        kind: 'natural-landmark',
+        icon: nl.kind === 'peak' ? 'landscape' : 'forest',
+        swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
+        title: nl.name,
+        kicker: nl.kind === 'peak' ? 'Mountain Peak' : nl.sacredReligionId != null ? 'Sacred Grove' : 'Forest',
+      };
+    }
+    if (hit.river) {
+      return {
+        kind: 'river',
+        icon: 'water',
+        title: hit.river.name,
+        kicker: 'River',
+      };
+    }
     if (hit.route && isRouteOverlayActive(hit.route)) {
-      const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
-      return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
+      const rt = routeTitleAndIcon(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
+      return {
+        kind: 'route',
+        icon: rt.icon,
+        isAirship: rt.isAirship,
+        title: rt.label,
+        kicker: 'Route',
+      };
     }
-    if (hit.settlement && store.zoom >= 14.5) {
+    if (hit.settlement) {
       const tier = TIER[hit.settlement.administrativeTier];
-      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
+      return {
+        kind: 'settlement',
+        icon: tier.icon,
+        title: hit.settlement.name,
+        kicker: tier.label,
+      };
     }
-    return { kind: 'ground', icon: 'landscape', title: formatSlugLabel(hit.biome), kicker: 'Open ground', ward: null, landUse: null };
+    if (hit.biome === 'ocean' || hit.biome === 'lake' || inspectedNaturalLandmark?.kind === 'lake') {
+      const waterKindLabel =
+        hit.waterbodyKind === 'saltwater-lake'
+          ? 'Saltwater Lake'
+          : hit.waterbodyKind === 'freshwater-lake' || hit.biome === 'lake' || inspectedNaturalLandmark?.kind === 'lake'
+            ? 'Freshwater Lake'
+            : 'Ocean';
+      const lakeName =
+        inspectedNaturalLandmark?.kind === 'lake'
+          ? inspectedNaturalLandmark.name
+          : hit.waterbodyId != null
+            ? store.summary?.lakeNames?.[hit.waterbodyId] ?? null
+            : null;
+      return {
+        kind: 'water',
+        icon: WATER_ICON.icon,
+        swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
+        title: lakeName ?? waterKindLabel,
+        kicker: waterKindLabel,
+      };
+    }
+    const biomeLabel = formatSlugLabel(hit.biome);
+    return {
+      kind: 'open-ground',
+      icon: GROUND_ICON.icon,
+      swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#888888',
+      title: biomeLabel,
+      kicker: biomeLabel,
+    };
   });
 
-  // A new thing inspected is read from its top.
   let bodyEl: HTMLElement | undefined = $state();
   $effect(() => {
     void subject.title;
+    void subject.kind;
     if (bodyEl) bodyEl.scrollTop = 0;
+  });
+
+  function navigateBreadcrumb(target: BreadcrumbItem['target']): void {
+    switch (target.kind) {
+      case 'realm':
+      case 'province':
+      case 'municipality':
+        store.inspectTerritory(target.kind, target.id);
+        break;
+      case 'settlement':
+        store.goToSettlement(target.settlementId);
+        break;
+      case 'ward':
+        store.goToCityItem(target.settlementId, { kind: 'ward', wardId: target.wardId });
+        break;
+    }
+  }
+
+  const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
+
+  function resolveParents(hit: HitTestResult, settlement: Settlement | null) {
+    const summary = store.summary;
+    const polities = summary?.polities ?? [];
+    const provinces = summary?.provinces ?? [];
+    const municipalities = summary?.municipalities ?? [];
+    const pid = settlement?.polityId ?? hit.polity?.id ?? null;
+    const provId = settlement?.provinceId ?? hit.province?.id ?? null;
+    const muniId = settlement?.municipalityId ?? hit.municipality?.id ?? null;
+    return {
+      polity: pid != null ? (polities.find((p) => p.id === pid) ?? hit.polity) : hit.polity,
+      province:
+        provId != null ? (provinces.find((p) => p.id === provId) ?? hit.province) : hit.province,
+      municipality:
+        muniId != null
+          ? (municipalities.find((m) => m.id === muniId) ?? hit.municipality)
+          : hit.municipality,
+    };
+  }
+
+  const resolvedWard = $derived.by(() => {
+    const hit = shownHit;
+    if (!hit) return null;
+    if (hit.ward) return hit.ward;
+    if (feature?.kind === 'ward' && hit.settlement) {
+      const sw = hit.settlement.wards.find((w) => w.id === feature.wardId);
+      if (sw) {
+        return {
+          id: sw.id,
+          name: sw.name,
+          landUse: sw.landUse,
+          wealth: sw.wealth,
+          density: sw.density,
+          cultureTag: sw.cultureTag,
+          cultureId: sw.cultureId,
+        };
+      }
+    }
+    if (hit.building && hit.settlement) {
+      const sw = hit.settlement.wards.find((w) => w.id === hit.building!.wardId);
+      if (sw) {
+        return {
+          id: sw.id,
+          name: sw.name,
+          landUse: sw.landUse,
+          wealth: sw.wealth,
+          density: sw.density,
+          cultureTag: sw.cultureTag,
+          cultureId: sw.cultureId,
+        };
+      }
+    }
+    return null;
+  });
+
+  const resolvedLandmark = $derived.by(() => {
+    const hit = shownHit;
+    if (!hit) return null;
+    if (hit.landmark) return hit.landmark;
+    if (feature?.kind === 'landmark' && hit.settlement) {
+      const inst = hit.settlement.institutions.find((i) => i.id === feature.institutionId);
+      if (inst) {
+        return {
+          institutionId: inst.id,
+          kind: inst.kind,
+          localizedLabel: feature.name,
+          scale: inst.scale,
+          ruined: false,
+        };
+      }
+      if (feature.institutionId === 'ruin-1') {
+        return {
+          institutionId: 'ruin-1',
+          kind: feature.landmarkKind,
+          localizedLabel: feature.name,
+          scale: 'major' as const,
+          ruined: true,
+        };
+      }
+    }
+    return null;
   });
 
   const streetReligion = $derived.by(() => {
     const hit = shownHit;
-    if (!hit?.settlement || subject.kind !== 'street') return null;
+    if (!hit?.settlement || (subject.kind !== 'landmark' && subject.kind !== 'building')) {
+      return null;
+    }
     const institutionId =
       feature?.kind === 'landmark' ? feature.institutionId : (hit.landmark?.institutionId ?? null);
     const landmarkKind =
@@ -156,47 +542,8 @@
       institutionId,
       landmarkKind,
       buildingKind: !institutionId ? (hit.building?.kind ?? null) : null,
-      wardId: hit.building?.wardId ?? hit.ward?.id ?? null,
+      wardId: hit.building?.wardId ?? resolvedWard?.id ?? null,
     });
-  });
-
-  /** What the map knows of the realm inspected: settlements, population, capital, official languages & faiths. */
-  const realm = $derived.by(() => {
-    if (feature?.kind !== 'realm' || !store.summary) return null;
-    const towns = store.summary.settlements.filter((t) => t.polityId === feature.polityId);
-    const polity = store.summary.polities.find((p) => p.id === feature.polityId) ?? null;
-
-    const allReligions = store.summary.religions ?? [];
-    const religionById = new Map(allReligions.map((r) => [r.id, r]));
-    const officialReligionIds =
-      polity?.officialReligionIds && polity.officialReligionIds.length > 0
-        ? polity.officialReligionIds
-        : polity?.stateReligionId != null
-          ? [polity.stateReligionId]
-          : [];
-    const officialReligions = officialReligionIds
-      .map((id) => religionById.get(id))
-      .filter((r): r is Religion => Boolean(r));
-
-    const allLanguages = store.summary.languages ?? [];
-    const languageById = new Map(allLanguages.map((l) => [l.id, l]));
-    const officialLanguages = (polity?.officialLanguageIds ?? [])
-      .map((id) => languageById.get(id))
-      .filter((l): l is Language => Boolean(l));
-    const deFactoLanguage =
-      officialLanguages.length === 0 && polity
-        ? resolveDeFactoPolityLanguage(polity, store.summary.settlements, allLanguages)
-        : null;
-
-    return {
-      provinces: (store.summary.provinces ?? []).filter((p) => p.polityId === feature.polityId).length,
-      settlements: towns.length,
-      population: towns.reduce((sum, t) => sum + t.population, 0),
-      capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
-      officialReligions,
-      officialLanguages,
-      deFactoLanguage,
-    };
   });
 
   function sortedSettlementFaiths(s: Settlement): Array<{ religion: Religion; share: number }> {
@@ -255,7 +602,7 @@
     for (const r of list) {
       if (r.centerSettlementId === s.id) {
         return {
-          role: r.form === 'patron' ? "Patron's Seat" : r.form === 'mystery' ? 'Covenant Seat' : 'Holy Hearth',
+          role: r.form === 'patron' ? "Patron's Seat" : r.form === 'mystery' ? 'Covenant Seat' : 'Founding Seat',
           religion: r,
         };
       }
@@ -264,6 +611,16 @@
       if (r.holySiteSettlementIds?.includes(s.id)) {
         return { role: 'Holy See', religion: r };
       }
+    }
+    return null;
+  }
+
+  function streetHolyRole(rel: Religion, s: Settlement): string | null {
+    if (rel.centerSettlementId === s.id) {
+      return rel.form === 'patron' ? "Patron's Seat" : rel.form === 'mystery' ? 'Covenant Seat' : 'Founding Seat';
+    }
+    if (rel.holySiteSettlementIds?.includes(s.id)) {
+      return 'Holy See';
     }
     return null;
   }
@@ -312,397 +669,165 @@
     return parts.join(' · ');
   }
 
-  /**
-   * `serviceKinds`: what the trains over a railway carry; a railway only goods trains use is a goods
-   * line. `express`: an express runs over it (an express line).
-   */
-  function formatRouteSummary(route: Route, serviceKinds?: readonly string[], express?: boolean): { icon: string | null; label: string } {
-    const settlements = store.summary?.settlements ?? [];
-    const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
-    const toName = settlements.find((s) => s.id === route.toSettlementId)?.name;
-    const endpoints = fromName && toName ? ` (${fromName} – ${toName})` : '';
-
-    switch (route.medium) {
-      case 'rail':
-        return {
-          icon: 'train',
-          label: `${express ? 'Express Railway' : serviceKinds?.length && serviceKinds.every((k) => k === 'goods') ? 'Goods Railway' : 'Railway'}${endpoints}`,
-        };
-      case 'airship':
-        return { icon: null, label: `Airship Skyway${endpoints}` };
-      case 'teleportation':
-        return { icon: 'blur_circular', label: `Teleportation Link${endpoints}` };
-      case 'sea':
-        return { icon: 'sailing', label: `Sea Lane${endpoints}` };
-      case 'river':
-        return { icon: 'kayaking', label: `River Route${endpoints}` };
-      default: {
-        const surf = route.surface ? formatSlugLabel(route.surface) : 'Road';
-        return { icon: 'route', label: `${surf}${endpoints}` };
-      }
-    }
-  }
-
-  function isRouteOverlayActive(route: Route): boolean {
-    switch (route.medium) {
-      case 'rail':
-        return store.builtTransportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
-      case 'airship':
-        return store.builtTransportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
-      case 'teleportation':
-        return (
-          store.builtTransportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
-        );
+  function formatRiverMouth(meta: NonNullable<HitTestResult['riverMeta']>): string {
+    switch (meta.mouthKind) {
+      case 'freshwater-lake':
+        return 'Freshwater Lake';
+      case 'saltwater-lake':
+        return 'Saltwater Lake';
+      case 'confluence':
+        return meta.confluenceRiverName ? `Confluence (${meta.confluenceRiverName})` : 'Confluence';
       default:
-        return isOverlayChecked(store.activeStyle, 'routes');
+        return 'Ocean';
     }
-  }
-
-  function formatLandformHint(biome: string, elevationMeters: number): string {
-    if (biome === 'lake') return 'Inland Waters';
-    if (biome === 'ocean') {
-      return elevationMeters > -250 ? 'Continental Shelf' : 'Deep Ocean Basin';
-    }
-    if (elevationMeters >= 2400) return 'Alpine Highland';
-    if (elevationMeters >= 900) return 'Upland Hills';
-    if (elevationMeters < 140) return 'Coastal Lowland';
-    return 'Interior Plains';
   }
 </script>
 
 <aside
   bind:this={el}
   popover="manual"
-  data-testid="feature-inspector"
-  aria-labelledby="inspector-title"
   class="studio-panel inspector-card"
   class:clear-badge={clearBadge}
+  data-testid="feature-inspector"
+  aria-labelledby="inspector-title"
   {onkeydown}
 >
-  <!-- The header stays put: what is inspected, and the close button. The body scrolls under it. -->
+{#snippet streetReligionBlock(rel: { label: string; religion: Religion | null }, s: Settlement)}
+  {@const religion = rel.religion}
+  {@const role = religion ? streetHolyRole(religion, s) : null}
+  {@const supreme = religion?.deities[0]}
+  {@const litLang = religion ? liturgicalLanguageFor(religion) : null}
+  <div class="street-religion-section" data-testid="inspector-building-religion" aria-label="Religion">
+    <div class="street-religion-row">
+      <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
+      {#if religion}
+        <span class="faith-dot" style:background={religion.colorHex} aria-hidden="true"></span>
+      {/if}
+      <span class="faith-name">{rel.label}</span>
+      {#if role}
+        <span class="holy-role">{role}</span>
+      {/if}
+    </div>
+    {#if religion && (supreme || religion.tenets.length > 0 || (litLang && !s.languageShares?.[litLang.id]))}
+      <dl class="religion-facts" data-testid="inspector-building-religion-details">
+        {#if supreme}
+          <div>
+            <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+            <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
+          </div>
+        {/if}
+        {#if religion.tenets.length > 0}
+          <div>
+            <dt>Tenets</dt>
+            <dd>{religion.tenets.join(', ')}</dd>
+          </div>
+        {/if}
+        {#if litLang && !s.languageShares?.[litLang.id]}
+          <div data-testid="inspector-liturgical-language">
+            <dt>Liturgical</dt>
+            <dd>{litLang.name}</dd>
+          </div>
+        {/if}
+      </dl>
+    {/if}
+  </div>
+{/snippet}
   <header class="inspector-head">
-    <span class="material-symbols-outlined head-icon" title={subject.kicker} aria-hidden="true" data-testid="inspector-kind" data-kind={subject.kicker}>{subject.icon}</span>
-    <h2 class="head-title" id="inspector-title">
-      <span data-testid="inspector-title">{subject.title}</span>{#if subject.kicker}<span class="visually-hidden">, {subject.kicker}</span>{/if}
+    {#if subject.isAirship}
+      <span data-testid="inspector-kind" data-kind={subject.kicker} title={subject.kicker}>
+        <AirshipIcon class="head-icon" />
+      </span>
+    {:else if subject.icon}
+      <span
+        class="material-symbols-outlined head-icon"
+        title={subject.kicker}
+        aria-hidden="true"
+        data-testid="inspector-kind"
+        data-kind={subject.kicker}
+      >
+        {subject.icon}
+      </span>
+    {/if}
+    <h2 id="inspector-title" class="head-title">
+      {#if subject.swatchHex}
+        <span class="terrain-dot" style:background={subject.swatchHex} aria-hidden="true"></span>
+      {/if}
+      <span data-testid="inspector-title">{subject.title}</span>{#if subject.kicker && subject.kicker !== subject.title}<span class="visually-hidden">, {subject.kicker}</span>{/if}
     </h2>
+    <button
+      type="button"
+      class="close-btn"
+      data-testid="inspector-close"
+      aria-label="Close"
+      title="Close"
+      onclick={onclose}
+    >
+      <span class="material-symbols-outlined" aria-hidden="true">close</span>
+    </button>
   </header>
-  <!-- The body takes focus (it scrolls from the keyboard). -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div bind:this={bodyEl} class="inspector-body studio-scroller" data-testid="inspector-body" role="region" aria-labelledby="inspector-title" tabindex="0">
-  {#if shownHit}
-    {@const hit = shownHit}
-    {@const showRiver = Boolean(hit.river)}
-    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
-    <!-- First the thing inspected, then the ground it stands on. -->
-    {#if subject.kind === 'realm' && realm}
-      <div class="fact-row tabular" data-testid="inspector-realm">
-        {#if realm.capital}
-          <abbr class="metric-chip" title="Capital">
-            <span class="material-symbols-outlined" aria-hidden="true">castle</span>
-            <span><span class="visually-hidden">Capital: </span>{realm.capital}</span>
-          </abbr>
-        {/if}
-        {#if realm.provinces > 0}
-          <abbr class="metric-chip" title="Provinces" data-testid="inspector-realm-provinces">
-            <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>
-            <span>{realm.provinces.toLocaleString('en-US')}<span class="visually-hidden"> {realm.provinces === 1 ? 'province' : 'provinces'}</span></span>
-          </abbr>
-        {/if}
-        <abbr class="metric-chip" title="Settlements">
-          <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
-          <span>{realm.settlements.toLocaleString('en-US')}<span class="visually-hidden"> settlements</span></span>
-        </abbr>
-        <abbr class="metric-chip" title="Population">
-          <span class="material-symbols-outlined" aria-hidden="true">groups</span>
-          <span>{realm.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
-        </abbr>
-      </div>
-      <div class="realm-language-row" data-testid="inspector-realm-languages">
-        <span class="material-symbols-outlined realm-row-icon" title="Official languages" aria-hidden="true">translate</span>
-        {#if realm.officialLanguages.length > 0}
-          <span class="realm-inline-list">
-            {#each realm.officialLanguages as lang, idx (lang.id)}
-              <span class="realm-inline-item">
-                <span class="faith-dot" style:background-color={lang.colorHex} aria-hidden="true"></span>
-                <span class="faith-name">{lang.name}</span>
-                {#if lang.status === 'liturgical'}
-                  <span class="faith-meta">(Classical)</span>
-                {/if}
-              </span>
-              {#if idx < realm.officialLanguages.length - 1}
-                <span class="context-sep" aria-hidden="true">·</span>
-              {/if}
-            {/each}
-          </span>
-        {:else if realm.deFactoLanguage}
-          <span class="realm-inline-item">
-            <span class="faith-dot" style:background-color={realm.deFactoLanguage.colorHex} aria-hidden="true"></span>
-            <span class="faith-meta">De facto:</span>
-            <span class="faith-name">{realm.deFactoLanguage.name}</span>
-          </span>
-        {:else}
-          <span class="faith-meta">No official language</span>
-        {/if}
-      </div>
-      <div class="realm-faith-row" data-testid="inspector-realm-religion">
-        <span class="material-symbols-outlined realm-row-icon" title="Official religions" aria-hidden="true">flare</span>
-        {#if realm.officialReligions.length > 0}
-          <span class="realm-inline-list">
-            {#each realm.officialReligions as rel, idx (rel.id)}
-              <span class="realm-inline-item">
-                <span class="faith-dot" style:background-color={rel.colorHex} aria-hidden="true"></span>
-                <span class="faith-name">{rel.name}</span>
-              </span>
-              {#if idx < realm.officialReligions.length - 1}
-                <span class="context-sep" aria-hidden="true">·</span>
-              {/if}
-            {/each}
-          </span>
-        {:else}
-          <span class="faith-meta">Secular / Pluralist</span>
-        {/if}
-      </div>
-    {/if}
-    {@const holyStatus = hit.settlement ? holyStatusFor(hit.settlement) : null}
-    {@const streetHolyStatus =
-      streetReligion?.religion && holyStatus && streetReligion.religion.id === holyStatus.religion.id
-        ? holyStatus
-        : null}
-    {@const activeWard =
-      hit.settlement && subject.kind === 'street'
-        ? (hit.ward ??
-          (subject.ward
-            ? (hit.settlement.wards.find((w) => w.id === subject.ward?.id) ?? null)
-            : null))
-        : null}
-    {@const activeWardTagLabel =
-      activeWard?.cultureTag
-        ? formatWardCultureTag(
-            activeWard.cultureTag,
-            activeWard.cultureId,
-            store.summary?.cultures ?? [],
-          )
-        : null}
-    {@const ruinedPrecursorCulture =
-      hit.settlement?.architecture?.layeringMode === 'reoccupied-ruin' &&
-      hit.settlement.architecture.substrateCultureId !== undefined
-        ? (store.summary?.cultures ?? []).find(
-            (c) => c.id === hit.settlement?.architecture?.substrateCultureId,
-          ) ?? null
-        : null}
-    {@const isRuinedLandmarkHit = Boolean(hit.landmark?.ruined)}
-    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit)}
-      {@const townId = hit.settlement.id}
-      <div class="street-focus-block" data-testid="inspector-street-focus">
-        {#if isRuinedLandmarkHit}
-          <div class="fact-row">
-            <abbr class="metric-chip" data-testid="inspector-ruin-badge" title="Ancient precursor ruin">
-              <span class="material-symbols-outlined" aria-hidden="true">castle</span>
-              <span>
-                <span class="visually-hidden">Heritage: </span>Ancient Ruin{ruinedPrecursorCulture ? ` · ${ruinedPrecursorCulture.name}` : ''}
-              </span>
-            </abbr>
-          </div>
-        {/if}
-        {#if streetReligion}
-          <div class="street-religion-section" data-testid="inspector-building-religion">
-            <div class="street-religion-row">
-              <span class="material-symbols-outlined realm-row-icon" title="Religion" aria-hidden="true">flare</span>
-              {#if streetReligion.religion}
-                <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
-              {/if}
-              <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
-              {#if streetHolyStatus}
-                <span class="context-sep" aria-hidden="true">·</span>
-                <span class="holy-role">{streetHolyStatus.role}</span>
-              {/if}
-            </div>
-            {#if streetReligion.religion}
-              {@const rel = streetReligion.religion}
-              {@const supreme = rel.deities[0]}
-              {@const litLang = liturgicalLanguageFor(rel)}
-              {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
-              {@const showLiturgical = Boolean(litLang && litLang.id !== topSpoken?.language.id)}
-              {#if supreme || rel.tenets.length > 0 || showLiturgical}
-                <dl class="religion-facts" data-testid="inspector-building-religion-details">
-                  {#if supreme}
-                    <div>
-                      <dt>{FIGURE_LABEL[supreme.kind]}</dt>
-                      <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
-                    </div>
-                  {/if}
-                  {#if rel.tenets.length > 0}
-                    <div>
-                      <dt>Tenets</dt>
-                      <dd>{rel.tenets.join(', ')}</dd>
-                    </div>
-                  {/if}
-                  {#if showLiturgical && litLang}
-                    <div data-testid="inspector-liturgical-language">
-                      <dt>Liturgy</dt>
-                      <dd>{litLang.name}</dd>
-                    </div>
-                  {/if}
-                </dl>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-        {#if subject.ward || subject.landUse || activeWardTagLabel}
-          <div class="fact-row">
-            {#if subject.ward}
-              {@const ward = subject.ward}
-              <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
-                <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
-                <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
-              </button>
-            {/if}
-            {#if subject.landUse}
-              <abbr class="metric-chip" title="Land use">
-                <span class="material-symbols-outlined" aria-hidden="true">category</span>
-                <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
-              </abbr>
-            {/if}
-            {#if activeWardTagLabel}
-              <abbr class="metric-chip" data-testid="inspector-ward-culture-tag" title="Cultural heritage">
-                <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
-                <span><span class="visually-hidden">Cultural quarter: </span>{activeWardTagLabel}</span>
-              </abbr>
-            {/if}
-          </div>
-        {/if}
-      </div>
-    {/if}
 
-    {#if hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')}
-      <div class="fact-row" data-testid="inspector-volcano">
-        <abbr class="metric-chip" title="Tectonic setting">
-          <span class="material-symbols-outlined" aria-hidden="true">volcano</span>
-          <span>{formatSlugLabel(hit.volcano.tectonicSetting)}</span>
-        </abbr>
-        <abbr class="metric-chip" title="Summit elevation">
-          <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
-          <span>{formatElevation(hit.volcano.elevationMeters, store.distanceUnit)}</span>
-        </abbr>
-      </div>
-    {/if}
-
-    {#if hit.settlement}
-      {@const s = hit.settlement}
-      {@const settlementPolity =
-        hit.polity ?? store.summary?.polities.find((p) => p.id === s.polityId) ?? null}
-      {@const allCultures = store.summary?.cultures ?? []}
-      {@const settlementProvince =
-        hit.province ??
-        (s.provinceId
-          ? (store.summary?.provinces ?? []).find((p) => p.id === s.provinceId) ?? null
-          : null)}
-      {@const settlementMunicipality =
-        hit.municipality ??
-        (s.municipalityId
-          ? (store.summary?.municipalities ?? []).find((m) => m.id === s.municipalityId) ?? null
-          : null)}
-      {@const settlementCulture =
-        hit.culture ?? allCultures.find((c) => c.id === s.cultureId) ?? null}
-      {@const settlementArch: SettlementArchitecture = s.architecture ?? {
-        primaryStyle: settlementCulture?.architecturalStyle ?? 'medieval-european',
-        layeringMode: 'native',
-      }}
-      {@const archHeritageLabel = formatArchitectureHeritage(settlementArch, allCultures)}
-      {@const settlementCultures = sortedSettlementCultures(s)}
-      {@const topInstitutions = prioritizeInstitutions(s.institutions)}
-      {@const tier = TIER[s.administrativeTier]}
-      {@const bucket = wealthBucket(s.economy.prosperity, worldProsperity)}
-      {@const trade = townTrade(s.economy.surplusDeficit)}
-      {@const character = townCharacter(s.economy.sectors, resolveSettlementScaleBand(s.population, s.administrativeTier))}
-      {@const maxShare = Math.max(0.01, ...STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
+  <div
+    bind:this={bodyEl}
+    class="inspector-body studio-scroller"
+    data-testid="inspector-body"
+    role="region"
+    aria-labelledby="inspector-title"
+    tabindex="0"
+  >
+    {#if (subject.kind === 'realm' || subject.kind === 'province' || subject.kind === 'municipality') && territoryModel}
+      <TerritoryInspectorBody {store} model={territoryModel} onNavigateBreadcrumb={navigateBreadcrumb} />
+    {:else if !shownHit}
+      <div class="loading-telemetry" role="status">Loading…</div>
+    {:else if subject.kind === 'settlement' && shownHit.settlement}
+      {@const s = shownHit.settlement}
+      {@const parents = resolveParents(shownHit, s)}
+      {@const crumbs = buildBreadcrumbs(parents)}
       {@const faiths = sortedSettlementFaiths(s)}
-      {@const spokenLanguages = sortedSettlementLanguages(s)}
-      {@const allLanguages = store.summary?.languages ?? []}
-      <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
-        {#if subject.kind !== 'settlement'}
-          <div class="settlement-header">
-            <div class="settlement-title-group">
-              <span class="material-symbols-outlined city-icon" title={tier.label} aria-hidden="true">{tier.icon}</span>
-              <span class="settlement-name">{s.name}<span class="visually-hidden">, {tier.label}</span></span>
-            </div>
-          </div>
+      {@const langs = sortedSettlementLanguages(s)}
+      {@const townCultures = sortedSettlementCultures(s)}
+      {@const scale = resolveSettlementScaleBand(s.population)}
+      {@const bucket = wealthBucket(s.economy.prosperity, worldProsperity)}
+      {@const character = townCharacter(s.economy.sectors, scale)}
+      {@const trade = townTrade(s.economy.surplusDeficit)}
+      {@const maxShare = Math.max(0.01, ...STRATA_ORDER.map((st) => s.economy.wealthShares[st.id] ?? 0))}
+      {@const holyStatus = holyStatusFor(s)}
+      {@const institutions = prioritizeInstitutions(s.institutions)}
+      <div class="settlement-card tabular" data-testid="inspector-settlement">
+        {#if crumbs.length > 0}
+          <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
         {/if}
-        <div class="fact-row tabular">
-          <abbr class="metric-chip" title="Population">
-            <span class="material-symbols-outlined" aria-hidden="true">groups</span>
-            <span>{s.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
-          </abbr>
+
+        <div class="fact-row">
+          <span class="metric-item" title="Population">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">groups</span>
+            <span class="visually-hidden">Population: </span>
+            <span>{s.population.toLocaleString('en-US')}</span>
+          </span>
+          <span class="metric-item" data-testid="settlement-culture-style" title="Architectural style">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">architecture</span>
+            <span class="visually-hidden">Architecture: </span>
+            <span data-testid="settlement-architecture">
+              {s.architecture
+                ? formatArchitectureHeritage(s.architecture, store.summary?.cultures ?? [])
+                : 'Vernacular'}
+            </span>
+          </span>
         </div>
-
-        <div class="fact-row" data-testid="settlement-culture-style">
-          <abbr class="metric-chip" data-testid="settlement-architecture" title="Architectural style">
-            <span class="material-symbols-outlined" aria-hidden="true">architecture</span>
-            <span><span class="visually-hidden">Architectural style: </span>{archHeritageLabel}</span>
-          </abbr>
-        </div>
-
-        {#if settlementArch.layeringMode === 'reoccupied-ruin'}
-          <div class="fact-row">
-            <button
-              type="button"
-              class="item-chip with-sign"
-              data-testid="settlement-ruin-jump"
-              title="Jump to ancient precursor ruins on the map"
-              onclick={() =>
-                store.goToCityItem(s.id, {
-                  kind: 'landmark',
-                  institutionId: 'ruin-1',
-                  wardId: s.wards[0]?.id,
-                })}
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">castle</span>
-              <span>Ruined Sanctuary</span>
-            </button>
-          </div>
-        {/if}
-
-        {#if settlementPolity && !hit.polity}
-          <div class="settlement-polity">
-            Realm: <span class="polity-name">{settlementPolity.name}</span>
-          </div>
-        {/if}
-
-        {#if settlementProvince || settlementMunicipality}
-          <div class="subdivision-lines">
-            {#if settlementProvince}
-              <div class="subdivision-row" data-testid="inspector-province">
-                <span class="polity-dot" style:background-color={settlementProvince.colorHex} aria-hidden="true"></span>
-                <span class="subdivision-name">{settlementProvince.fullName}</span>
-                {#if settlementProvince.seatSettlementId === s.id}
-                  <span class="subdivision-role">Seat</span>
-                {/if}
-              </div>
-            {/if}
-            {#if settlementMunicipality}
-              <div class="subdivision-row" data-testid="inspector-municipality">
-                <span class="polity-dot" style:background-color={settlementMunicipality.colorHex} aria-hidden="true"></span>
-                <span class="subdivision-name">{settlementMunicipality.fullName}</span>
-                {#if settlementMunicipality.seatSettlementId === s.id}
-                  <span class="subdivision-role">Seat</span>
-                {/if}
-              </div>
-            {/if}
-          </div>
-        {/if}
-
 
         <section class="figure-block" data-testid="inspector-wealth" aria-labelledby="inspector-wealth-label">
-          <h3 class="figure-title" id="inspector-wealth-label" title="How rich the town is per person, against the other towns of this world">
+          <h3 class="figure-title" id="inspector-wealth-label">
             <span data-testid="inspector-character">{townSummary(bucket, character)}</span>
           </h3>
           <ol class="strata">
-            {#each STRATA as stratum (stratum.id)}
+            {#each STRATA_ORDER as stratum (stratum.id)}
               {@const share = s.economy.wealthShares[stratum.id] ?? 0}
               <li>
                 <span class="stratum-plot">
                   <span class="stratum-share">{Math.round(share * 100)}%</span>
-                  <span class="stratum-bar ws-{stratum.id}" style:height="{Math.max(0.125, (share / maxShare) * 4).toFixed(3)}rem"></span>
+                  <span
+                    class="stratum-bar ws-{stratum.id}"
+                    style:height="{Math.max(0.25, (share / maxShare) * 3.5).toFixed(3)}rem"
+                  ></span>
                 </span>
                 <span class="stratum-label">{stratum.label}</span>
               </li>
@@ -726,142 +851,145 @@
               <span class="material-symbols-outlined" aria-hidden="true">flare</span>
               <span>Religions</span>
             </h3>
-            {#if holyStatus && !streetHolyStatus}
+            {#if holyStatus}
               {@const supreme = holyStatus.religion.deities[0]}
               {@const litLang = liturgicalLanguageFor(holyStatus.religion)}
-              {@const showLiturgical = Boolean(litLang && litLang.id !== spokenLanguages[0]?.language.id)}
               <div class="holy-callout" data-testid="inspector-holy-site">
                 <div class="holy-head">
-                  <span class="material-symbols-outlined holy-icon" aria-hidden="true">account_balance</span>
-                  <span class="holy-role">{holyStatus.role} · {holyStatus.religion.name}</span>
+                  <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
+                  <span class="holy-role">{holyStatus.role}</span>
+                  <span class="faith-dot" style:background={holyStatus.religion.colorHex} aria-hidden="true"></span>
+                  <span class="faith-name">{holyStatus.religion.name}</span>
                 </div>
-                {#if supreme || holyStatus.religion.tenets.length > 0 || showLiturgical}
-                  <dl class="religion-facts">
-                    {#if supreme}
-                      <div>
-                        <dt>{FIGURE_LABEL[supreme.kind]}</dt>
-                        <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
-                      </div>
-                    {/if}
-                    {#if holyStatus.religion.tenets.length > 0}
-                      <div>
-                        <dt>Tenets</dt>
-                        <dd>{holyStatus.religion.tenets.join(', ')}</dd>
-                      </div>
-                    {/if}
-                    {#if showLiturgical && litLang}
-                      <div data-testid="inspector-liturgical-language">
-                        <dt>Liturgy</dt>
-                        <dd>{litLang.name}</dd>
-                      </div>
-                    {/if}
-                  </dl>
-                {/if}
+                <dl class="religion-facts">
+                  {#if supreme}
+                    <div>
+                      <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                      <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
+                    </div>
+                  {/if}
+                  {#if holyStatus.religion.tenets.length > 0}
+                    <div>
+                      <dt>Tenets</dt>
+                      <dd>{holyStatus.religion.tenets.join(', ')}</dd>
+                    </div>
+                  {/if}
+                  {#if litLang}
+                    <div data-testid="inspector-liturgical-language">
+                      <dt>Liturgical</dt>
+                      <dd>{litLang.name}</dd>
+                    </div>
+                  {/if}
+                </dl>
               </div>
             {/if}
             <div class="faith-bar" aria-hidden="true">
-              {#each faiths as entry (entry.religion.id)}
+              {#each faiths as f (f.religion.id)}
                 <span
                   class="faith-bar-seg"
-                  style:flex-grow={entry.share}
-                  style:background-color={entry.religion.colorHex}
-                  title="{entry.religion.name} ({Math.round(entry.share * 100)}%)"
+                  style:flex-grow={f.share}
+                  style:background={f.religion.colorHex}
+                  title="{f.religion.name}: {Math.round(f.share * 100)}%"
                 ></span>
               {/each}
             </div>
             <ul class="faith-list">
-              {#each faiths as entry (entry.religion.id)}
-                <li class="faith-row">
-                  <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
-                  <span class="faith-name">{entry.religion.name}</span>
-                  <span class="faith-share">{Math.round(entry.share * 100)}%</span>
-                </li>
+              {#each faiths as f (f.religion.id)}
+                {@const pct = Math.round(f.share * 100)}
+                {#if pct >= 1}
+                  <li class="faith-row">
+                    <span class="faith-dot" style:background={f.religion.colorHex} aria-hidden="true"></span>
+                    <span class="faith-name">{f.religion.name}</span>
+                    <span class="faith-share">{pct}%</span>
+                  </li>
+                {/if}
               {/each}
             </ul>
           </section>
         {/if}
 
-        {#if spokenLanguages.length > 0}
+        {#if langs.length > 0}
           <section class="faith-block" data-testid="inspector-languages" aria-labelledby="inspector-languages-heading">
             <h3 class="block-heading" id="inspector-languages-heading">
               <span class="material-symbols-outlined" aria-hidden="true">translate</span>
               <span>Languages</span>
             </h3>
             <div class="faith-bar" aria-hidden="true">
-              {#each spokenLanguages as entry (entry.language.id)}
+              {#each langs as entry (entry.language.id)}
                 <span
                   class="faith-bar-seg"
                   style:flex-grow={entry.share}
-                  style:background-color={entry.language.colorHex}
-                  title="{entry.language.name} ({Math.round(entry.share * 100)}%)"
+                  style:background={entry.language.colorHex}
+                  title="{entry.language.name}: {Math.round(entry.share * 100)}%"
                 ></span>
               {/each}
             </div>
             <ul class="faith-list">
-              {#each spokenLanguages as entry (entry.language.id)}
-                {@const langMeta = formatLanguageMeta(entry.language, allLanguages)}
-                <li class="faith-row">
-                  <span class="faith-swatch" style:background-color={entry.language.colorHex} aria-hidden="true"></span>
-                  <span class="faith-name">{entry.language.name}</span>
-                  {#if langMeta}
-                    <span class="faith-meta">{langMeta}</span>
-                  {/if}
-                  <span class="faith-share">{Math.round(entry.share * 100)}%</span>
-                </li>
+              {#each langs as entry (entry.language.id)}
+                {@const pct = Math.round(entry.share * 100)}
+                {@const langMeta = formatLanguageMeta(entry.language, store.summary?.languages ?? [])}
+                {#if pct >= 1}
+                  <li class="faith-row">
+                    <span class="faith-dot" style:background={entry.language.colorHex} aria-hidden="true"></span>
+                    <span class="faith-name">{entry.language.name}</span>
+                    {#if langMeta}
+                      <span class="faith-meta">{langMeta}</span>
+                    {/if}
+                    <span class="faith-share">{pct}%</span>
+                  </li>
+                {/if}
               {/each}
             </ul>
           </section>
         {/if}
 
-        {#if settlementCultures.length > 0}
+        {#if townCultures.length > 0}
           <section class="faith-block" data-testid="inspector-cultures" aria-labelledby="inspector-cultures-heading">
             <h3 class="block-heading" id="inspector-cultures-heading">
               <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
               <span>Cultures</span>
             </h3>
             <div class="faith-bar" aria-hidden="true">
-              {#each settlementCultures as entry (entry.culture.id)}
+              {#each townCultures as entry (entry.culture.id)}
                 <span
                   class="faith-bar-seg"
                   style:flex-grow={entry.share}
-                  style:background-color={entry.culture.colorHex}
-                  title="{entry.culture.name} ({Math.round(entry.share * 100)}%)"
+                  style:background={entry.culture.colorHex}
+                  title="{entry.culture.name}: {Math.round(entry.share * 100)}%"
                 ></span>
               {/each}
             </div>
             <ul class="faith-list">
-              {#each settlementCultures as entry (entry.culture.id)}
-                <li class="faith-row">
-                  <span class="faith-swatch" style:background-color={entry.culture.colorHex} aria-hidden="true"></span>
-                  <span class="faith-name">{entry.culture.name}</span>
-                  <span class="faith-share">{Math.round(entry.share * 100)}%</span>
-                </li>
+              {#each townCultures as entry (entry.culture.id)}
+                {@const pct = Math.round(entry.share * 100)}
+                {#if pct >= 1}
+                  <li class="faith-row">
+                    <span class="faith-swatch" style:background={entry.culture.colorHex} aria-hidden="true"></span>
+                    <span class="faith-name">{entry.culture.name}</span>
+                    <span class="faith-share">{pct}%</span>
+                  </li>
+                {/if}
               {/each}
             </ul>
           </section>
         {/if}
 
-        <div class="form-line" data-testid="settlement-physical-form">
-          {formatPhysicalForm(s)}
-        </div>
+        <div class="form-line" data-testid="settlement-physical-form">{formatPhysicalForm(s)}</div>
 
         {#if s.wards.length > 0}
           <div class="compact-group">
-            <span class="group-label" id="inspector-wards-label" title="Wards">
-              <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
-              <span class="visually-hidden">Wards</span>
+            <span id="inspector-wards-label" class="material-symbols-outlined group-label" title="Wards" aria-label="Wards">
+              holiday_village
             </span>
             <ul class="item-chips" aria-labelledby="inspector-wards-label" data-testid="inspector-wards">
-              {#each s.wards as w (w.id)}
-                {@const wTag = w.cultureTag ? formatWardCultureTag(w.cultureTag, w.cultureId, allCultures) : null}
+              {#each s.wards as ward (ward.id)}
                 <li>
                   <button
                     type="button"
                     class="item-chip"
-                    title={wTag ? `${formatSlugLabel(w.landUse)} · ${wTag}` : formatSlugLabel(w.landUse)}
-                    onclick={() => store.goToCityItem(s.id, { kind: 'ward', wardId: w.id })}
+                    onclick={() => store.goToCityItem(s.id, { kind: 'ward', wardId: ward.id })}
                   >
-                    {w.name}<span class="visually-hidden">, {formatSlugLabel(w.landUse)}{wTag ? `, ${wTag}` : ''}</span>
+                    {ward.name} <span class="chip-note">· {formatSlugLabel(ward.landUse)}</span>
                   </button>
                 </li>
               {/each}
@@ -869,23 +997,127 @@
           </div>
         {/if}
 
-        {#if topInstitutions.length > 0}
+        {#if institutions.length > 0 || s.architecture?.layeringMode === 'reoccupied-ruin'}
           <div class="compact-group">
-            <span class="group-label" id="inspector-institutions-label" title="Institutions">
-              <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
-              <span class="visually-hidden">Institutions</span>
+            <span
+              id="inspector-institutions-label"
+              class="material-symbols-outlined group-label"
+              title="Institutions"
+              aria-label="Institutions"
+            >
+              account_balance
             </span>
             <ul class="item-chips" aria-labelledby="inspector-institutions-label" data-testid="inspector-institutions">
-              {#each topInstitutions as inst (inst.id)}
-                {@const instWard = s.wards.find((w) => w.id === inst.anchoredWardId)}
-                {@const instStyle = resolveLandmarkPalimpsestStyle(settlementArch, inst.kind, instWard)}
+              {#each institutions as inst (inst.id)}
                 <li>
                   <button
                     type="button"
                     class="item-chip"
-                    onclick={() => store.goToCityItem(s.id, { kind: 'landmark', institutionId: inst.id, wardId: inst.anchoredWardId })}
+                    onclick={() =>
+                      store.goToCityItem(s.id, {
+                        kind: 'landmark',
+                        institutionId: inst.id,
+                        wardId: inst.anchoredWardId,
+                      })}
                   >
-                    {resolveInstitutionLabel(inst.kind, instStyle, inst.scale)}{inst.tag ? ` (${inst.tag})` : ''}
+                    {institutionChipLabel(inst, s)}
+                  </button>
+                </li>
+              {/each}
+              {#if s.architecture?.layeringMode === 'reoccupied-ruin'}
+                <li>
+                  <button
+                    type="button"
+                    class="item-chip"
+                    data-testid="settlement-ruin-jump"
+                    onclick={() =>
+                      store.goToCityItem(s.id, { kind: 'landmark', institutionId: 'ruin-1' })}
+                  >
+                    {ruinChipLabel(s)}
+                  </button>
+                </li>
+              {/if}
+            </ul>
+          </div>
+        {/if}
+      </div>
+      <InspectorTerrainFooter
+        biome={shownHit.biome}
+        showBiomeRow={true}
+        elevationMeters={shownHit.elevationMeters}
+        tempMeanC={shownHit.tempMeanC}
+        precipMm={shownHit.precipMm}
+        seismicHazard={shownHit.seismicHazard}
+        distanceUnit={store.distanceUnit}
+        tempUnit={store.tempUnit}
+      />
+    {:else if subject.kind === 'ward' && shownHit.settlement && resolvedWard}
+      {@const s = shownHit.settlement}
+      {@const parents = resolveParents(shownHit, s)}
+      {@const crumbs = buildBreadcrumbs({ ...parents, settlement: { id: s.id, name: s.name } })}
+      {@const wardInsts = prioritizeInstitutions(
+        s.institutions.filter((i) => i.anchoredWardId === resolvedWard.id),
+      )}
+      <div class="street-focus-block" data-testid="inspector-street-focus">
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
+        <div class="fact-row">
+          <span class="metric-item" title="Land use">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">category</span>
+            <span class="visually-hidden">Land use: </span>
+            <span>{formatSlugLabel(resolvedWard.landUse)}</span>
+          </span>
+          <span class="metric-item" title="Wealth">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">payments</span>
+            <span class="visually-hidden">Wealth: </span>
+            <span>{formatSlugLabel(resolvedWard.wealth)}</span>
+          </span>
+          <span class="metric-item" title="Density">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">groups</span>
+            <span class="visually-hidden">Density: </span>
+            <span>{formatSlugLabel(resolvedWard.density)}</span>
+          </span>
+          {#if resolvedWard.cultureTag}
+            <span
+              class="metric-item"
+              data-testid="inspector-ward-culture-tag"
+              title="Cultural heritage"
+            >
+              <span class="material-symbols-outlined metric-icon" aria-hidden="true">diversity_2</span>
+              <span class="visually-hidden">Heritage: </span>
+              <span>
+                {formatWardCultureTag(
+                  resolvedWard.cultureTag,
+                  resolvedWard.cultureId,
+                  store.summary?.cultures ?? [],
+                )}
+              </span>
+            </span>
+          {/if}
+        </div>
+        {#if wardInsts.length > 0}
+          <div class="compact-group">
+            <span
+              id="inspector-institutions-label"
+              class="material-symbols-outlined group-label"
+              title="Institutions"
+              aria-label="Institutions"
+            >
+              account_balance
+            </span>
+            <ul class="item-chips" aria-labelledby="inspector-institutions-label" data-testid="inspector-institutions">
+              {#each wardInsts as inst (inst.id)}
+                <li>
+                  <button
+                    type="button"
+                    class="item-chip"
+                    onclick={() =>
+                      store.goToCityItem(s.id, {
+                        kind: 'landmark',
+                        institutionId: inst.id,
+                        wardId: inst.anchoredWardId,
+                      })}
+                  >
+                    {institutionChipLabel(inst, s)}
                   </button>
                 </li>
               {/each}
@@ -893,242 +1125,270 @@
           </div>
         {/if}
       </div>
-    {/if}
-
-    <section class="ground" aria-label="The ground here">
-    <div class="context-line">
-      <span data-testid="inspector-biome" class="biome-tag">{formatSlugLabel(hit.biome)}</span>
-      {#if hit.polity}
-        <span class="context-sep" aria-hidden="true">·</span>
-        <span class="polity-inline">
-          <span
-            class="polity-dot"
-            style:background-color={hit.polity.colorHex}
-            aria-hidden="true"
-          ></span>
-          <span class="polity-name">{hit.polity.name}</span>
-        </span>
-      {:else if hit.biome === 'ocean' || hit.biome === 'lake'}
-        <span class="context-sep" aria-hidden="true">·</span>
-        <span class="unclaimed-label">Open Waters</span>
-      {:else}
-        <span class="context-sep" aria-hidden="true">·</span>
-        <span class="unclaimed-label">Unclaimed Frontier</span>
-      {/if}
-    </div>
-    {#if !hit.settlement && (hit.province || hit.municipality)}
-      <div class="subdivision-lines ground-subdivisions">
-        {#if hit.province}
-          <div class="subdivision-row" data-testid="inspector-ground-province">
-            <span class="polity-dot" style:background-color={hit.province.colorHex} aria-hidden="true"></span>
-            <span class="subdivision-name">{hit.province.fullName}</span>
+    {:else if subject.kind === 'landmark' && shownHit.settlement && resolvedLandmark}
+      {@const s = shownHit.settlement}
+      {@const arch = s.architecture}
+      {@const parents = resolveParents(shownHit, s)}
+      {@const crumbs = buildBreadcrumbs({
+        ...parents,
+        settlement: { id: s.id, name: s.name },
+        ward: resolvedWard ? { id: resolvedWard.id, name: resolvedWard.name } : null,
+      })}
+      {@const precursor =
+        arch?.substrateCultureId !== undefined
+          ? (store.summary?.cultures ?? []).find((c) => c.id === arch.substrateCultureId)
+          : undefined}
+      {@const rawWardObj = resolvedWard ? s.wards.find((w) => w.id === resolvedWard.id) : undefined}
+      {@const archLabel = !arch
+        ? 'Vernacular'
+        : resolvedLandmark.ruined
+          ? (arch.substrateStyle ? formatStyleLabel(arch.substrateStyle) : formatArchitectureHeritage(arch, store.summary?.cultures ?? []))
+          : formatStyleLabel(resolveLandmarkPalimpsestStyle(arch, resolvedLandmark.kind, rawWardObj))}
+      <div class="street-focus-block" data-testid="inspector-street-focus">
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
+        {#if resolvedLandmark.ruined}
+          <div class="ruin-pill" data-testid="inspector-ruin-badge">
+            Ancient Ruin{precursor ? ` · ${precursor.name}` : ''}
           </div>
         {/if}
-        {#if hit.municipality}
-          <div class="subdivision-row" data-testid="inspector-ground-municipality">
-            <span class="polity-dot" style:background-color={hit.municipality.colorHex} aria-hidden="true"></span>
-            <span class="subdivision-name">{hit.municipality.fullName}</span>
+        <dl class="kv-grid">
+          <div>
+            <dt>Scale</dt>
+            <dd>{formatSlugLabel(resolvedLandmark.scale)}</dd>
+          </div>
+          <div>
+            <dt>Architecture</dt>
+            <dd>{archLabel}</dd>
+          </div>
+        </dl>
+        {#if streetReligion}
+          {@render streetReligionBlock(streetReligion, s)}
+        {/if}
+      </div>
+    {:else if subject.kind === 'building' && shownHit.settlement && shownHit.building}
+      {@const s = shownHit.settlement}
+      {@const b = shownHit.building}
+      {@const parents = resolveParents(shownHit, s)}
+      {@const crumbs = buildBreadcrumbs({
+        ...parents,
+        settlement: { id: s.id, name: s.name },
+        ward: resolvedWard ? { id: resolvedWard.id, name: resolvedWard.name } : null,
+      })}
+      <div class="street-focus-block" data-testid="inspector-street-focus">
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} />
+        <dl class="kv-grid">
+          <div>
+            <dt>Height</dt>
+            <dd>{formatBuildingHeightClass(b.heightClass)}</dd>
+          </div>
+          <div>
+            <dt>Architecture</dt>
+            <dd>{s.architecture ? formatArchitectureHeritage(s.architecture, store.summary?.cultures ?? []) : 'Vernacular'}</dd>
+          </div>
+          {#if resolvedWard}
+            <div>
+              <dt>Land use</dt>
+              <dd>{formatSlugLabel(resolvedWard.landUse)}</dd>
+            </div>
+          {/if}
+        </dl>
+        {#if streetReligion}
+          {@render streetReligionBlock(streetReligion, s)}
+        {/if}
+      </div>
+    {:else if subject.kind === 'river' && shownHit.river}
+      {@const meta = shownHit.riverMeta}
+      {@const riverSettlements = (meta?.settlementIds ?? [])
+        .map((id) => (store.summary?.settlements ?? []).find((st) => st.id === id))
+        .filter((st): st is Settlement => Boolean(st))}
+      <div class="river-body tabular" data-testid="inspector-river">
+        {#if meta}
+          <div class="fact-row">
+            <span class="metric-item" title="Length">
+              <span class="material-symbols-outlined metric-icon" aria-hidden="true">straighten</span>
+              <span class="visually-hidden">Length: </span>
+              <span>{formatDistanceKm(meta.lengthKm, store.distanceUnit)}</span>
+            </span>
+          </div>
+          <dl class="kv-grid">
+            <div>
+              <dt>Width</dt>
+              <dd>{formatChannelWidth(meta.approxWidthM, store.distanceUnit)}</dd>
+            </div>
+            <div>
+              <dt>Mouth</dt>
+              <dd>{formatRiverMouth(meta)}</dd>
+            </div>
+            <div>
+              <dt>Tributaries</dt>
+              <dd>{meta.tributaryCount}</dd>
+            </div>
+          </dl>
+        {/if}
+        {#if riverSettlements.length > 0}
+          <div class="compact-group">
+            <span
+              class="material-symbols-outlined group-label"
+              title="Cities along river"
+              aria-label="Cities along river"
+            >
+              holiday_village
+            </span>
+            <ul class="item-chips" aria-label="Cities along river">
+              {#each riverSettlements as st (st.id)}
+                <li>
+                  <button
+                    type="button"
+                    class="item-chip"
+                    onclick={() => store.goToSettlement(st.id)}
+                  >
+                    {st.name}
+                  </button>
+                </li>
+              {/each}
+            </ul>
           </div>
         {/if}
       </div>
-    {/if}
-    {#if !hit.settlement && hit.religions.length > 0}
-      {@const groundFaithSum = hit.religions.reduce((acc, entry) => acc + entry.share, 0)}
-      {@const groundFaithRemainder = Math.max(0, 1 - groundFaithSum)}
-      <div class="ground-faith-block tabular" data-testid="inspector-ground-religion">
-        <div class="block-heading">
-          <span class="material-symbols-outlined" aria-hidden="true">flare</span>
-          <span>Religions</span>
-        </div>
-        <div class="faith-bar compact" aria-hidden="true">
-          {#each hit.religions as entry (entry.religion.id)}
-            <span
-              class="faith-bar-seg"
-              style:flex-grow={entry.share}
-              style:background-color={entry.religion.colorHex}
-              title="{entry.religion.name} ({Math.round(entry.share * 100)}%)"
-            ></span>
-          {/each}
-          {#if groundFaithRemainder >= 0.02}
-            <span
-              class="faith-bar-seg faith-bar-other"
-              style:flex-grow={groundFaithRemainder}
-              title="Other minor faiths ({Math.round(groundFaithRemainder * 100)}%)"
-            ></span>
-          {/if}
-        </div>
-        <ul class="faith-list">
-          {#each hit.religions as entry (entry.religion.id)}
-            <li class="faith-row">
-              <span class="faith-swatch" style:background-color={entry.religion.colorHex} aria-hidden="true"></span>
-              <span class="faith-name">{entry.religion.name}</span>
-              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
-            </li>
-          {/each}
-        </ul>
-      </div>
-    {/if}
-    {#if !hit.settlement && hit.languages.length > 0}
-      {@const groundLangSum = hit.languages.reduce((acc, entry) => acc + entry.share, 0)}
-      {@const groundLangRemainder = Math.max(0, 1 - groundLangSum)}
-      {@const allLanguages = store.summary?.languages ?? []}
-      <div class="ground-faith-block tabular" data-testid="inspector-ground-languages">
-        <div class="block-heading">
-          <span class="material-symbols-outlined" aria-hidden="true">translate</span>
-          <span>Languages</span>
-        </div>
-        <div class="faith-bar compact" aria-hidden="true">
-          {#each hit.languages as entry (entry.language.id)}
-            <span
-              class="faith-bar-seg"
-              style:flex-grow={entry.share}
-              style:background-color={entry.language.colorHex}
-              title="{entry.language.name} ({Math.round(entry.share * 100)}%)"
-            ></span>
-          {/each}
-          {#if groundLangRemainder >= 0.02}
-            <span
-              class="faith-bar-seg faith-bar-other"
-              style:flex-grow={groundLangRemainder}
-              title="Other minor languages ({Math.round(groundLangRemainder * 100)}%)"
-            ></span>
-          {/if}
-        </div>
-        <ul class="faith-list">
-          {#each hit.languages as entry (entry.language.id)}
-            {@const langMeta = formatLanguageMeta(entry.language, allLanguages)}
-            <li class="faith-row">
-              <span class="faith-swatch" style:background-color={entry.language.colorHex} aria-hidden="true"></span>
-              <span class="faith-name">{entry.language.name}</span>
-              {#if langMeta}
-                <span class="faith-meta">{langMeta}</span>
-              {/if}
-              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
-            </li>
-          {/each}
-        </ul>
-      </div>
-    {/if}
-    {#if !hit.settlement && hit.cultures.length > 0}
-      {@const groundCultureSum = hit.cultures.reduce((acc, entry) => acc + entry.share, 0)}
-      {@const groundCultureRemainder = Math.max(0, 1 - groundCultureSum)}
-      <div class="ground-faith-block tabular" data-testid="inspector-ground-cultures">
-        <div class="block-heading">
-          <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
-          <span>Cultures</span>
-        </div>
-        <div class="faith-bar compact" aria-hidden="true">
-          {#each hit.cultures as entry (entry.culture.id)}
-            <span
-              class="faith-bar-seg"
-              style:flex-grow={entry.share}
-              style:background-color={entry.culture.colorHex}
-              title="{entry.culture.name} ({Math.round(entry.share * 100)}%)"
-            ></span>
-          {/each}
-          {#if groundCultureRemainder >= 0.02}
-            <span
-              class="faith-bar-seg faith-bar-other"
-              style:flex-grow={groundCultureRemainder}
-              title="Other minor cultures ({Math.round(groundCultureRemainder * 100)}%)"
-            ></span>
-          {/if}
-        </div>
-        <ul class="faith-list">
-          {#each hit.cultures as entry (entry.culture.id)}
-            <li class="faith-row">
-              <span class="faith-swatch" style:background-color={entry.culture.colorHex} aria-hidden="true"></span>
-              <span class="faith-name">{entry.culture.name}</span>
-              <span class="faith-share">{Math.round(entry.share * 100)}%</span>
-            </li>
-          {/each}
-        </ul>
-      </div>
-    {/if}
-    {#if !hit.settlement && hit.substrateCulture}
-      <p class="substrate-note" data-testid="inspector-ground-substrate">
-        {formatSubstrateSummary(hit.substrateCulture)}
-      </p>
-    {/if}
-
-    <div class="telemetry-row tabular">
-      <abbr
-        class="metric-chip"
-        title="Elevation above sea level"
-        data-testid="metric-elevation"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
-        <span>{formatElevation(hit.elevationMeters, store.distanceUnit)}</span>
-      </abbr>
-
-      <abbr
-        class="metric-chip"
-        title="Mean annual temperature"
-        data-testid="metric-temperature"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">device_thermostat</span>
-        <span>{formatTemperature(hit.tempMeanC, store.tempUnit)}</span>
-      </abbr>
-
-      <abbr
-        class="metric-chip"
-        title="Annual precipitation"
-        data-testid="metric-precipitation"
-      >
-        <span class="material-symbols-outlined" aria-hidden="true">rainy</span>
-        <span>{formatPrecipitation(hit.precipMm, store.distanceUnit)}</span>
-      </abbr>
-
-      {#if hit.seismicHazard > 0}
-        <abbr
-          class="metric-chip"
-          title="Seismic hazard ({hit.tectonicPlateName ?? 'Tectonic zone'})"
-          data-testid="metric-seismic"
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
-          <span>Seismic: {formatSlugLabel(hit.seismicHazardLevel)}</span>
-        </abbr>
-      {/if}
-    </div>
-
-    <div class="linear-features-slot" data-testid="inspector-linear-slot">
-      {#if showRiver || showRoute}
-        {#if showRiver && hit.river}
-          <span class="feature-badge" data-testid="inspector-river">
-            <span class="material-symbols-outlined" aria-hidden="true">water</span>
-            <span class="badge-label">{hit.river.name}</span>
+      <InspectorTerrainFooter
+        biome={shownHit.biome}
+        showBiomeRow={true}
+        elevationMeters={shownHit.elevationMeters}
+        tempMeanC={shownHit.tempMeanC}
+        precipMm={shownHit.precipMm}
+        seismicHazard={shownHit.seismicHazard}
+        distanceUnit={store.distanceUnit}
+        tempUnit={store.tempUnit}
+      />
+    {:else if subject.kind === 'route' && shownHit.route}
+      <RouteInspectorBody {store} hit={shownHit} route={shownHit.route} />
+    {:else if subject.kind === 'volcano' && inspectedVolcano}
+      {@const v = inspectedVolcano}
+      {@const isActive = v.activity === 'active'}
+      {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
+      {@const act = isActive ? 'Active' : 'Dormant'}
+      <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
+      <div class="volcano-body tabular" data-testid="inspector-volcano">
+        <div class="fact-row">
+          <span class="metric-item">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">volcano</span>
+            <span>{act} {formatSlugLabel(v.kind)}</span>
           </span>
-        {/if}
-        {#if showRoute && hit.route}
-          {@const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress)}
-          <span class="feature-badge" data-testid="inspector-route">
-            {#if rt.icon === null}
-              <AirshipIcon />
-            {:else}
-              <span class="material-symbols-outlined" aria-hidden="true">{rt.icon}</span>
-            {/if}
-            <span class="badge-label">{rt.label}</span>
+          <span class="metric-item" title="Summit elevation">
+            <span class="material-symbols-outlined metric-icon" aria-hidden="true">elevation</span>
+            <span class="visually-hidden">Summit: </span>
+            <span>{formatElevation(v.elevationMeters, store.distanceUnit)}</span>
           </span>
-        {/if}
-      {:else}
-        <span class="landform-hint">
-          <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
-          <span>{formatLandformHint(hit.biome, hit.elevationMeters)}</span>
-        </span>
+        </div>
+      </div>
+      <InspectorTerrainFooter
+        biome={shownHit.biome}
+        showBiomeRow={true}
+        elevationMeters={shownHit.elevationMeters}
+        tempMeanC={shownHit.tempMeanC}
+        precipMm={shownHit.precipMm}
+        seismicHazard={shownHit.seismicHazard}
+        distanceUnit={store.distanceUnit}
+        tempUnit={store.tempUnit}
+      />
+    {:else if subject.kind === 'natural-landmark' && inspectedNaturalLandmark}
+      {@const nl = inspectedNaturalLandmark}
+      {@const sacredRel = nl.sacredReligionId != null
+        ? (store.summary?.religions ?? []).find((r) => r.id === nl.sacredReligionId) ?? null
+        : null}
+      {@const crumbs = shownHit ? buildBreadcrumbs(resolveParents(shownHit, null)) : []}
+      {#if shownHit}
+        <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
       {/if}
-    </div>
-    </section>
-  {/if}
+      {#if nl.elevationMeters != null || sacredRel}
+        <div class="volcano-body tabular" data-testid="inspector-natural-landmark">
+          {#if nl.elevationMeters != null}
+            <div class="fact-row">
+              <span class="metric-item" title="Summit elevation">
+                <span class="material-symbols-outlined metric-icon" aria-hidden="true">elevation</span>
+                <span class="visually-hidden">Summit: </span>
+                <span>{formatElevation(nl.elevationMeters, store.distanceUnit)}</span>
+              </span>
+            </div>
+          {/if}
+          {#if sacredRel}
+            <div class="street-religion-section" data-testid="inspector-natural-sacred">
+              <div class="street-religion-row">
+                <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
+                <span class="faith-dot" style:background={sacredRel.colorHex} aria-hidden="true"></span>
+                <span class="faith-name">{sacredRel.name}</span>
+                <span class="holy-role">Sacred Site</span>
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if shownHit}
+        <InspectorTerrainFooter
+          biome={shownHit.biome}
+          showBiomeRow={nl.kind === 'peak'}
+          elevationMeters={shownHit.elevationMeters}
+          tempMeanC={shownHit.tempMeanC}
+          precipMm={shownHit.precipMm}
+          seismicHazard={shownHit.seismicHazard}
+          distanceUnit={store.distanceUnit}
+          tempUnit={store.tempUnit}
+        />
+      {/if}
+    {:else if subject.kind === 'open-ground'}
+      {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
+      <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={true} />
+      <InspectorTerrainFooter
+        biome={shownHit.biome}
+        showBiomeRow={false}
+        elevationMeters={shownHit.elevationMeters}
+        tempMeanC={shownHit.tempMeanC}
+        precipMm={shownHit.precipMm}
+        seismicHazard={shownHit.seismicHazard}
+        distanceUnit={store.distanceUnit}
+        tempUnit={store.tempUnit}
+      />
+    {:else if subject.kind === 'water'}
+      {@const sacredRel =
+        inspectedNaturalLandmark?.sacredReligionId != null
+          ? (store.summary?.religions ?? []).find((r) => r.id === inspectedNaturalLandmark.sacredReligionId) ?? null
+          : null}
+      {#if shownHit && (shownHit.biome === 'lake' || inspectedNaturalLandmark?.kind === 'lake')}
+        {@const crumbs = buildBreadcrumbs(resolveParents(shownHit, null))}
+        {#if crumbs.length > 0}
+          <InspectorBreadcrumbs items={crumbs} onNavigate={navigateBreadcrumb} unclaimedFallback={false} />
+        {/if}
+      {/if}
+      {#if sacredRel}
+        <div class="volcano-body tabular" data-testid="inspector-natural-sacred">
+          <div class="street-religion-section">
+            <div class="street-religion-row">
+              <span class="material-symbols-outlined holy-icon" aria-hidden="true">flare</span>
+              <span class="faith-dot" style:background={sacredRel.colorHex} aria-hidden="true"></span>
+              <span class="faith-name">{sacredRel.name}</span>
+              <span class="holy-role">Sacred Site</span>
+            </div>
+          </div>
+        </div>
+      {/if}
+      {#if shownHit}
+        <InspectorTerrainFooter
+          biome={shownHit.biome}
+          showBiomeRow={false}
+          isDepth={shownHit.biome === 'ocean'}
+          elevationMeters={shownHit.elevationMeters}
+          tempMeanC={shownHit.tempMeanC}
+          precipMm={shownHit.precipMm}
+          seismicHazard={shownHit.seismicHazard}
+          distanceUnit={store.distanceUnit}
+          tempUnit={store.tempUnit}
+        />
+      {/if}
+    {/if}
   </div>
-  <!-- Last in the tab order (after the body and its buttons), drawn in the header's corner. -->
-  <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
-    <span class="material-symbols-outlined" aria-hidden="true">close</span>
-  </button>
 </aside>
 
 <style>
-  /* A popover in the top layer, tethered to the place inspected (the map's `--map-inspected` anchor).
-     The card itself does not scroll: the close button stays put while the body scrolls under it. */
   .inspector-card {
     width: 22.5rem;
     max-width: calc(100% - 1.5rem);
@@ -1139,7 +1399,6 @@
     font-size: 0.75rem;
     line-height: 1.35;
     position-anchor: --map-inspected;
-    /* Hidden while the place it describes is off the map's edge. */
     position-visibility: anchor-visible;
   }
 
@@ -1148,7 +1407,6 @@
     flex-direction: column;
   }
 
-  /* Tethered only where the browser can: elsewhere the popover keeps its default place, centred. */
   @supports (position-area: block-end) {
     .inspector-card {
       inset: auto;
@@ -1157,22 +1415,83 @@
       position-try-fallbacks: flip-block, inline-end, inline-start;
     }
 
-    /* The focus ring or frame reaches about 1.25rem below the place (MapA11yContent.svelte). */
     .inspector-card.clear-badge {
       margin: 1.75rem;
     }
   }
 
+  .inspector-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .head-icon {
+    flex-shrink: 0;
+    color: var(--accent-brass);
+  }
+
+  .head-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .head-title > [data-testid='inspector-title'] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .terrain-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    flex-shrink: 0;
+  }
+
+  .close-btn {
+    flex-shrink: 0;
+    align-self: center;
+    margin-left: auto;
+    padding: 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 0;
+    border-radius: 0.5rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .close-btn:hover {
+    color: var(--accent-brass);
+  }
+
   .inspector-body {
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    scrollbar-gutter: stable;
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
   }
 
-  /* Focus in the scrolling body is shown round the whole card, whose outline follows its corners. */
   .inspector-body:focus-visible {
     outline: none;
   }
@@ -1186,361 +1505,53 @@
     flex-shrink: 0;
   }
 
-  .inspector-head {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 2.75rem;
-    padding: 0.5rem 2.75rem 0.5rem 0.75rem;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .head-icon {
-    flex-shrink: 0;
-    color: var(--accent-brass);
-  }
-
-  .head-title {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--font-display);
-    font-size: 1rem;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-
-  .inspector-head .tier-pill {
-    flex-shrink: 0;
-  }
-
-  .close-btn {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    padding: 0.25rem;
-    display: inline-flex;
-    background: transparent;
-    border: 0;
-    border-radius: 0.5rem;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-
-  .fact-list {
-    margin: 0;
-    display: grid;
-    gap: 0.25rem;
-  }
-
-  .fact-list > div {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .fact-list dt {
-    color: var(--text-secondary);
-  }
-
-  .fact-list dd {
-    margin: 0;
-    color: var(--text-primary);
-  }
-
-  .subject-detail {
-    margin: 0 0 0.5rem;
-    color: var(--text-secondary);
-  }
-
-  /* The ground the thing stands on comes after the thing itself. */
-  .ground {
-    margin-top: 0.75rem;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.75rem;
-  }
-
-  .ground:first-child {
-    margin-top: 0;
-    border-top: 0;
-    padding-top: 0;
-  }
-
-  .settlement-card.leads {
-    margin-top: 0;
-    border-top: 0;
-    padding-top: 0;
-  }
-
-  .close-btn:hover {
-    color: var(--accent-brass);
-  }
-
-  .context-line {
-    padding-bottom: 0.5rem;
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.75rem;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  .biome-tag {
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--text-primary);
-    flex-shrink: 0;
-  }
-
-  .context-sep {
-    color: var(--text-muted);
-    flex-shrink: 0;
-  }
-
-  .polity-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .polity-dot {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    flex-shrink: 0;
-  }
-
-  .polity-name {
-    color: var(--accent-brass);
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .unclaimed-label {
-    color: var(--text-secondary);
-    font-size: 0.75rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .telemetry-row {
-    width: 100%;
-    padding-bottom: 0.5rem;
-    border-bottom: 1px solid var(--border-subtle);
-    display: grid;
-    grid-template-columns: 6.25rem 5.5rem 1fr;
-    align-items: center;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  abbr.metric-chip {
-    justify-self: start;
-    min-width: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    text-decoration: none;
-    border: none;
-    cursor: help;
-    pointer-events: auto;
-    font-variant-numeric: tabular-nums;
-  }
-
-  abbr.metric-chip .material-symbols-outlined {
-    color: var(--accent-brass);
-  }
-
-  .linear-features-slot {
-    padding-top: 0.5rem;
-    height: 2.25rem;
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 0.5rem;
-    overflow: hidden;
-  }
-
-  .feature-badge {
-    height: 1.75rem;
-    min-width: 0;
-    flex: 0 1 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0 0.5rem;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    font-size: 0.75rem;
-    color: var(--text-primary);
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  .feature-badge .material-symbols-outlined,
-  .feature-badge :global(.airship-icon) {
-    color: var(--accent-sage);
-    flex-shrink: 0;
-  }
-
-  .badge-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .landform-hint {
-    height: 1.75rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-
-  .landform-hint .material-symbols-outlined {
-    color: var(--text-muted);
-  }
-
   .settlement-card {
-    margin-top: 0.5rem;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 0.5rem;
+    display: grid;
+    gap: 0.5rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .river-body,
+  .volcano-body {
+    display: grid;
+    gap: 0.5rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .street-focus-block {
     display: grid;
     gap: 0.5rem;
   }
 
-  .settlement-header {
+  .fact-row {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
   }
 
-  .settlement-title-group {
+  .metric-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .city-icon {
-    color: var(--accent-brass);
-  }
-
-  .settlement-name {
-    font-family: var(--font-display);
-    font-size: 1rem;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-
-  .tier-pill {
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: var(--accent-brass);
-    background: rgba(212, 180, 117, 0.14);
-    border: 1px solid rgba(212, 180, 117, 0.35);
-    border-radius: 99rem;
-    padding: 0 0.5rem;
-  }
-
-  .pop-label {
+    gap: 0.25rem;
     font-family: var(--font-mono);
     font-size: 0.75rem;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
-  .settlement-polity,
-  .culture-style-line,
-  .form-line {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .subdivision-lines {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-  }
-
-  .ground-subdivisions {
-    margin-top: 0.25rem;
-  }
-
-  .subdivision-row {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
-  .subdivision-name {
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .subdivision-role {
-    font-size: 0.75rem;
-    color: var(--text-muted);
+  .metric-icon {
+    color: var(--accent-brass);
     flex-shrink: 0;
   }
 
-  .culture-style-line {
+  [data-testid='settlement-culture-style'] {
+    font-family: var(--font-ui);
     color: var(--accent-brass);
     font-weight: 500;
-  }
-
-  .street-focus {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    padding: 0.25rem 0.5rem;
-    background: var(--panel-inset);
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    font-size: 0.75rem;
-  }
-
-  .focus-landmark {
-    color: var(--accent-brass);
-    font-weight: 500;
-  }
-
-  .focus-building {
-    color: var(--text-primary);
-  }
-
-  .focus-ward {
-    color: var(--text-secondary);
-  }
-
-  .focus-item + .focus-ward::before {
-    content: '·';
-    margin-right: 0.25rem;
-    color: var(--text-muted);
+    white-space: normal;
   }
 
   .figure-block {
@@ -1554,6 +1565,60 @@
     font-weight: 500;
     color: var(--text-primary);
   }
+
+  .strata {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.25rem;
+  }
+
+  .strata li {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .stratum-plot {
+    width: 100%;
+    height: 5.25rem;
+    padding: 0 0.25rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--text-secondary);
+  }
+
+  .stratum-share {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.1;
+    color: var(--text-primary);
+  }
+
+  .stratum-bar {
+    width: 100%;
+    max-height: 3.5rem;
+    flex: 0 0 auto;
+    border-radius: 2px 2px 0 0;
+  }
+
+  .stratum-label {
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+
+  .ws-elite { background: #e5c67b; }
+  .ws-affluent { background: #9fc08e; }
+  .ws-modest { background: #6c93b8; }
+  .ws-poor { background: #8e7968; }
+  .ws-destitute { background: #594b47; }
 
   .trade-lines {
     margin: 0.25rem 0 0;
@@ -1574,149 +1639,6 @@
   .trade-lines dd {
     margin: 0;
     color: var(--text-primary);
-  }
-
-  /* Five columns, richest first: the share above, a bar as tall as the share, the stratum's name below. */
-  .strata {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 0.25rem;
-  }
-
-  .strata li {
-    display: grid;
-    justify-items: center;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
-  /* The plot: 4rem tall for the tallest bar, with room above it for its value, standing on a baseline. */
-  .stratum-plot {
-    width: 100%;
-    height: 5.25rem;
-    padding: 0 0.25rem;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 0.25rem;
-    border-bottom: 1px solid var(--text-secondary);
-  }
-
-  .stratum-share {
-    font-family: var(--font-mono);
-    color: var(--text-primary);
-  }
-
-  .stratum-bar {
-    width: 100%;
-    max-height: 4rem;
-    flex: 0 0 auto;
-    border-radius: 2px 2px 0 0;
-  }
-
-  .stratum-label {
-    color: var(--text-secondary);
-    white-space: nowrap;
-  }
-
-  .ws-elite {
-    background: #e5c67b;
-  }
-  .ws-affluent {
-    background: #9fc08e;
-  }
-  .ws-modest {
-    background: #6c93b8;
-  }
-  .ws-poor {
-    background: #8e7968;
-  }
-  .ws-destitute {
-    background: #594b47;
-  }
-
-  .realm-faith-row,
-  .realm-language-row {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding-top: 0.25rem;
-    padding-bottom: 0.25rem;
-    font-size: 0.75rem;
-    min-width: 0;
-  }
-
-  .street-religion-row {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.75rem;
-    min-width: 0;
-  }
-
-  .street-focus-block {
-    display: grid;
-    gap: 0.5rem;
-  }
-
-  .street-religion-section {
-    display: grid;
-    gap: 0.25rem;
-  }
-
-  .religion-facts {
-    margin: 0;
-    display: grid;
-    grid-template-columns: auto 1fr;
-    column-gap: 0.75rem;
-    row-gap: 0.25rem;
-    align-items: baseline;
-    font-size: 0.75rem;
-  }
-
-  .religion-facts > div {
-    display: contents;
-  }
-
-  .religion-facts dt {
-    color: var(--text-secondary);
-    white-space: nowrap;
-  }
-
-  .religion-facts dd {
-    margin: 0;
-    color: var(--text-primary);
-    min-width: 0;
-  }
-
-  .realm-row-icon {
-    color: var(--accent-brass);
-    flex-shrink: 0;
-  }
-
-  .realm-inline-list {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
-  .realm-inline-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
-  .ground-faith-block {
-    display: grid;
-    gap: 0.25rem;
-    padding-bottom: 0.5rem;
   }
 
   .faith-block {
@@ -1753,10 +1675,6 @@
     border: 1px solid var(--border-subtle);
   }
 
-  .faith-bar.compact {
-    height: 0.25rem;
-  }
-
   .faith-bar-seg {
     flex-basis: 0;
     min-width: 0;
@@ -1764,10 +1682,6 @@
 
   .faith-bar-seg + .faith-bar-seg {
     box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.35);
-  }
-
-  .faith-bar-other {
-    background: var(--border-subtle);
   }
 
   .holy-callout {
@@ -1847,21 +1761,88 @@
     flex-shrink: 0;
   }
 
-  .substrate-note {
-    margin: 0.25rem 0 0;
+  .form-line {
     font-size: 0.75rem;
     color: var(--text-secondary);
-    font-style: italic;
   }
 
-  .item-chip.with-sign {
+  .ruin-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
+    justify-self: start;
+    padding: 0.25rem 0.5rem;
+    border-radius: 99rem;
+    font-size: 0.75rem;
+    color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.14);
+    border: 1px solid rgba(212, 180, 117, 0.35);
   }
 
-  .item-chip.with-sign .material-symbols-outlined {
-    color: var(--accent-brass);
+  .kv-grid {
+    margin: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 1rem;
+    row-gap: 0.25rem;
+    align-items: baseline;
+    font-size: 0.75rem;
+  }
+
+  .kv-grid > div {
+    display: contents;
+  }
+
+  .kv-grid dt {
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .kv-grid dd {
+    margin: 0;
+    color: var(--text-primary);
+    min-width: 0;
+  }
+
+  .street-religion-section {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.5rem;
+    background: var(--panel-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.25rem;
+  }
+
+  .street-religion-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    min-width: 0;
+  }
+
+  .religion-facts {
+    margin: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    align-items: baseline;
+    font-size: 0.75rem;
+  }
+
+  .religion-facts > div {
+    display: contents;
+  }
+
+  .religion-facts dt {
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .religion-facts dd {
+    margin: 0;
+    color: var(--text-primary);
+    min-width: 0;
   }
 
   .compact-group {
@@ -1876,12 +1857,6 @@
   .group-label {
     padding-top: 0.25rem;
     color: var(--accent-brass);
-  }
-
-  .fact-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
   }
 
   .item-chips {

@@ -197,6 +197,9 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   const inspectorText = (await inspector.textContent()) ?? '';
   expect(inspectorText).not.toMatch(/\((monarchy|republic|theocracy|oligarchy|tribal|federation|empire)\)/i);
   expect(inspectorText).not.toContain('Cell #');
+  expect(inspectorText).not.toContain('Continental Shelf');
+  expect(inspectorText).not.toContain('Open Waters');
+  expect(inspectorText).not.toContain('At this point');
   // It does not sit on the scale bar.
   const inspectorBox = (await inspector.boundingBox())!;
   const scaleBox = (await scaleHud.boundingBox())!;
@@ -264,8 +267,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   const zoomBeforeClick = await mapCanvas.getAttribute('data-zoom');
   await mapCanvas.click({ position: { x: capX, y: capY - 16 } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
-  await expect(inspector).toContainText('Wards');
-  await expect(inspector).toContainText('Institutions');
+  await expect(page.getByTestId('inspector-wards')).toBeVisible();
+  await expect(page.getByTestId('inspector-institutions')).toBeVisible();
   expect(Number(await mapCanvas.getAttribute('data-center-lon'))).toBeCloseTo(lonBeforeClick, 4);
   expect(Number(await mapCanvas.getAttribute('data-center-lat'))).toBeCloseTo(latBeforeClick, 4);
   // The close button stays where it is while the content scrolls under it.
@@ -275,6 +278,17 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     el.scrollTop = el.scrollHeight;
   });
   expect((await closeBtn.boundingBox())!.y).toBeCloseTo(closeBefore.y, 0);
+  // Navigate via settlement breadcrumbs: open intermediate locations popover to Province & Realm.
+  const ellipsisBtn = page.getByTestId('inspector-crumb-ellipsis');
+  if ((await ellipsisBtn.count()) > 0) {
+    await ellipsisBtn.click();
+    const crumbPopover = page.getByTestId('inspector-crumb-popover');
+    await expect(crumbPopover).toBeVisible();
+    await crumbPopover.getByRole('button').first().click();
+    await expect(page.getByTestId('inspector-territory')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('inspector-territory-biomes')).toBeVisible();
+    await expect(page.getByTestId('inspector-trade')).toHaveCount(0);
+  }
   await closeBtn.click();
   await expect(inspector).toBeHidden();
 
