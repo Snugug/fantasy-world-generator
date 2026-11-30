@@ -74,7 +74,8 @@ function sourceFiles(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...sourceFiles(path));
-    else if (/\.(svelte|ts|js)$/.test(entry.name)) out.push(path);
+    // A component's styles may live in CSS files beside it (imported from its <style>).
+    else if (/\.(svelte|ts|js|css)$/.test(entry.name)) out.push(path);
   }
   return out;
 }
