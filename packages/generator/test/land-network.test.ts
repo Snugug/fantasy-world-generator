@@ -171,10 +171,13 @@ function linkEdgeKeys(net: LandNetwork): string[] {
   return keys;
 }
 
+/** Trails and roads are laid before rail, airships and teleportation are planned, and read none of them. */
+const ROADS_ONLY = { stopBeforeTransport: true } as const;
+
 let frozen: WorldState | undefined;
 /** Seed 2026 in a subarctic band and 8 °C colder, so much of the land is ice. Built once. */
 function frozenWorld(): WorldState {
-  frozen ??= generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -8 });
+  frozen ??= generateWorld({ worldSeed: 2026, climateBand: 'subarctic', temperatureOffsetC: -8 }, ROADS_ONLY);
   return frozen;
 }
 
@@ -204,7 +207,7 @@ describe('land-network trail web', () => {
   }, 300_000);
 
   it('case (b): trails go round ice and summit cells that lie on the straight line between settlements', () => {
-    const state = generateWorld({ worldSeed: 2026, template: 'pangea' });
+    const state = generateWorld({ worldSeed: 2026, template: 'pangea' }, ROADS_ONLY);
     const net = buildTrailWeb(state, riverThresholdFor(state));
     const blockedLine = net.links.filter((l) =>
       straightLineHitsIceOrSummit(state, l.cells[0]!, l.cells.at(-1)!),
@@ -252,7 +255,7 @@ describe('land-network trail web', () => {
   }, 300_000);
 
   it('seeds a pinned land route at its surface and keeps it out of the trail set', () => {
-    const base = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 30 });
+    const base = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 30 }, ROADS_ONLY);
     // Pin a route between two Urquhart neighbours, so the trail web has a link joining the same
     // pair and the reuse discount draws it onto the pinned edges.
     const urquhartPairs = new Set<string>();
@@ -323,7 +326,7 @@ let ridgeBase: WorldState | undefined;
  * ridge.
  */
 function ridgeWorld(opts: { gap?: boolean } = {}): { state: WorldState; net: LandNetwork; link: LandLink } {
-  ridgeBase ??= generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4000, settlementCount: 30 });
+  ridgeBase ??= generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4000, settlementCount: 30 }, ROADS_ONLY);
   const base = ridgeBase;
   const { mesh } = base;
   const { minLon, maxLon, minLat, maxLat } = base.meta.bounds;
@@ -451,7 +454,7 @@ function flatWorld(
   points: ReadonlyArray<readonly [number, number]>,
   ice: (fx: number, fy: number) => boolean = () => false,
 ): { state: WorldState; net: LandNetwork } {
-  ridgeBase ??= generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4000, settlementCount: 30 });
+  ridgeBase ??= generateWorld({ worldSeed: 2026, template: 'pangea', targetCellCount: 4000, settlementCount: 30 }, ROADS_ONLY);
   const base = ridgeBase;
   const { mesh } = base;
   const n = mesh.cellCount;
@@ -1342,13 +1345,13 @@ describe('land-network emitted land routes', () => {
 
   it('a whole world in which no pair trades generates with every traffic value finite and zero, not NaN', async () => {
     // Every settlement pinned at population 0: no market, neighbour, state or goods pair has tonnage.
-    const w = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 40 });
+    const w = generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 40 }, ROADS_ONLY);
     for (const s of w.settlements) {
       s.pinned = true;
       s.population = 0;
     }
     const { generateRoutesAndEconomies } = await import('../src/settlement-ontology.js');
-    generateRoutesAndEconomies(w);
+    generateRoutesAndEconomies(w, { transport: false });
     const { getRoadEconomy } = await landRoutes();
     const economy = getRoadEconomy(w)!;
     for (const t of [...economy.edgeTraffic.values(), ...economy.laneTraffic.values()]) {
@@ -1442,7 +1445,7 @@ describe('land-network emitted land routes', () => {
       coordinates: Array.from(r.coordinates),
     }));
     const { generateRoutesAndEconomies } = await import('../src/settlement-ontology.js');
-    generateRoutesAndEconomies(w);
+    generateRoutesAndEconomies(w, { transport: false });
     const pinnedEdges = new Set<string>();
     for (const b of before) {
       const after = w.routes.find((r) => r.id === b.id)!;
@@ -1460,26 +1463,6 @@ describe('land-network emitted land routes', () => {
         expect(pinnedEdges.has(roadEdgeKey(r.cellPath[k]!, r.cellPath[k + 1]!)), `route ${r.id}`).toBe(false);
       }
     }
-  }, 600_000);
-
-  it('surface, traffic and economy are identical across two runs', () => {
-    const first = railWorld('archipelago-7');
-    const second = generateWorld({ worldSeed: 7, template: 'archipelago' });
-    const view = (w: WorldState) =>
-      w.routes.map((r) => ({
-        id: r.id,
-        medium: r.medium,
-        surface: r.surface,
-        from: r.fromSettlementId,
-        to: r.toSettlementId,
-        cellPath: Array.from(r.cellPath),
-        coordinates: Array.from(r.coordinates),
-        traffic: r.traffic,
-      }));
-    expect(view(second)).toEqual(view(first));
-    const economy = (w: WorldState) =>
-      w.settlements.map((s) => ({ id: s.id, population: s.population, economy: s.economy }));
-    expect(economy(second)).toEqual(economy(first));
   }, 600_000);
 
   it.each(ROUTE_WORLDS)('no land route runs from a settlement to itself (%s)', (name) => {

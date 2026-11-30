@@ -29,6 +29,7 @@ import {
   synthesizeSettlementOntologies,
 } from '../src/index.js';
 import { hashWorldState } from './helpers/hash-world.js';
+import { OWNER_WORLD_OPTIONS } from './helpers/rail-worlds.js';
 
 // What is expected below comes from the design (webgl viewport and macro generator design §5, §9 and
 // §10; wave 2A economy design §6.9) and from what a map must physically be (roads on land, sea lanes
@@ -137,6 +138,15 @@ function cellsUnderDrawnLine(world: WorldState, route: Route, steps: number): nu
 /** A small complete world, generated once. Tests only read it. */
 const SMALL_WORLD = { worldSeed: 2026, targetCellCount: 3500, polityCount: 7, settlementCount: 50 } as const;
 const smallWorld = once(() => generateWorld(SMALL_WORLD));
+
+describe("the owner's world", () => {
+  // A world is generated from its seed and resolved settings alone, so equal settings are one world:
+  // the rail tests check the owner's world as the calibration world `continents-2026`.
+  it("the app's options for the owner's world resolve to the settings of continents-2026", () => {
+    const { worldSeed, ...options } = OWNER_WORLD_OPTIONS;
+    expect(createWorldMeta(worldSeed, options)).toEqual(createWorldMeta(2026, { template: 'continents' }));
+  });
+});
 
 describe('a generated world', () => {
   it('is the same world, byte for byte, when generated again from the same seed and settings', () => {

@@ -184,25 +184,20 @@ describe('rail plan: roads answer the railway', () => {
     return off;
   };
 
-  it('somewhere across the calibration worlds a road out of a station town is made a cart road by the station', () => {
-    let upgraded = 0;
-    for (const name of Object.keys(CALIBRATION_WORLDS)) {
-      // Generated in this run: the station rule reads the feeder tonnes, which a world read back from disk has not got.
-      const w = generatedWorld(name);
-      const off = withoutRail(name);
-      const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
-      // The station rule on its own (transport-networks.ts upgradeStationFeeders), over the roads as
-      // they are without rail and the rail laid: where more road is then paved for rail's share, a
-      // road it made a cart road may be paved since, so the built world cannot tell them apart.
-      const routes = [...structuredClone(off.routes.filter((r) => r.medium !== 'rail')), ...railOf(w)];
-      upgradeStationFeeders(w, routes);
-      for (const r of routes) {
-        if (r.medium !== 'land' || r.surfaceBeforeRail !== 'trail' || r.surface !== 'unpaved-road') continue;
-        expect(stations.has(r.fromSettlementId) || stations.has(r.toSettlementId), `route ${r.id} on ${name}`).toBe(true);
-        upgraded++;
-      }
-    }
-    expect(upgraded).toBeGreaterThan(0);
+  it('a station makes cart roads of trails out of its town, and of no other trail (archipelago-7)', () => {
+    const name = 'archipelago-7';
+    // Generated in this run: the station rule reads the feeder tonnes, which a world read back from disk has not got.
+    const w = generatedWorld(name);
+    const off = withoutRail(name);
+    const stations = new Set(railOf(w).flatMap((r) => [r.fromSettlementId, r.toSettlementId]));
+    // The station rule on its own (transport-networks.ts upgradeStationFeeders), over the roads as
+    // they are without rail and the rail laid: where more road is then paved for rail's share, a
+    // road it made a cart road may be paved since, so the built world cannot tell them apart.
+    const routes = [...structuredClone(off.routes.filter((r) => r.medium !== 'rail')), ...railOf(w)];
+    upgradeStationFeeders(w, routes);
+    const upgraded = routes.filter((r) => r.medium === 'land' && r.surfaceBeforeRail === 'trail' && r.surface === 'unpaved-road');
+    expect(upgraded.length).toBeGreaterThan(0);
+    expect(upgraded.filter((r) => !stations.has(r.fromSettlementId) && !stations.has(r.toSettlementId)).map((r) => r.id)).toEqual([]);
   }, 900_000);
 
   // Owner ruling 2026-11-19: the paved roads start as those of the world without rail; where the

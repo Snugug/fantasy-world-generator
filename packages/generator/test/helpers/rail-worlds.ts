@@ -1,33 +1,36 @@
-import { computeWorldBounds, type Route, type WorldState } from '@fantasy-maps/core';
-import { generateWorld, rebuildTransportNetworks } from '../../src/index.js';
+import { computeWorldBounds, type Route, type WorldGenerationOverrides, type WorldState } from '@fantasy-maps/core';
+import { rebuildTransportNetworks } from '../../src/index.js';
 import { CALIBRATION_BUILDERS } from './golden-worlds.js';
 import { cachedWorld } from './world-cache.js';
 
-/** The owner's world: the app's options for seed 2026, continents, 3,200 km wide. */
-export const OWNER_WORLD = 'owner-continents-2026-3200km';
+/**
+ * The owner's world: the app's options for seed 2026, continents, 3,200 km wide. Those options are
+ * the generator's defaults spelt out, so it is the calibration world `continents-2026` and is kept
+ * and tested once, under that name (world-generation.test.ts holds that the two are one world).
+ */
+export const OWNER_WORLD = 'continents-2026';
 
-/** How the six calibration worlds and the owner's world are generated. */
-const RAIL_BUILDERS: Readonly<Record<string, () => WorldState>> = {
-  ...CALIBRATION_BUILDERS,
-  [OWNER_WORLD]: () =>
-    generateWorld({
-      worldSeed: 2026,
-      template: 'continents',
-      aspectPreset: '16:9',
-      formatId: '16:9',
-      orientation: 'landscape',
-      rotationQuarterTurns: 0,
-      mapWidthKm: 3200,
-      climateBand: 'temperate',
-      temperatureOffsetC: 0,
-      bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 3200, climateBand: 'temperate' }),
-      targetCellCount: 32000,
-      polityCount: 8,
-      settlementCount: 'auto',
-    }),
-};
+/** The app's options for the owner's world. */
+export const OWNER_WORLD_OPTIONS = {
+  worldSeed: 2026,
+  template: 'continents',
+  aspectPreset: '16:9',
+  formatId: '16:9',
+  orientation: 'landscape',
+  rotationQuarterTurns: 0,
+  mapWidthKm: 3200,
+  climateBand: 'temperate',
+  temperatureOffsetC: 0,
+  bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 3200, climateBand: 'temperate' }),
+  targetCellCount: 32000,
+  polityCount: 8,
+  settlementCount: 'auto',
+} as const satisfies WorldGenerationOverrides & { worldSeed: number };
 
-/** The six calibration worlds and the owner's world: each call gives a world of its own, read back from the worlds kept on disk once generated. */
+/** How the six calibration worlds (the owner's world among them) are generated. */
+const RAIL_BUILDERS: Readonly<Record<string, () => WorldState>> = CALIBRATION_BUILDERS;
+
+/** The six calibration worlds, the owner's world among them: each call gives a world of its own, read back from the worlds kept on disk once generated. */
 export const RAIL_WORLDS: Readonly<Record<string, () => WorldState>> = Object.fromEntries(
   Object.entries(RAIL_BUILDERS).map(([name, build]) => [name, () => cachedWorld(name, build, RAIL_BUILDERS)]),
 );

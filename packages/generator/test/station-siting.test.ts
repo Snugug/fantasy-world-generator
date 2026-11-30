@@ -13,7 +13,7 @@ import { synthesizeSettlementGeometry } from '../src/index.js';
 import { railMainLineServiceIds, railStretchCapacities } from '../src/rail-capacity.js';
 import { buildCitySiteContext, type CitySiteContext } from '../src/city/site-context.js';
 import { stationGoodsTonnesPerDay, TRACK_HALF_WIDTH_M, type StationLayout } from '../src/city/station-layout.js';
-import { RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
+import { OWNER_WORLD, RAIL_WORLDS, railWorld } from './helpers/rail-worlds.js';
 
 // Station siting, building, goods stations and holding loops (owner, 2026-11-25): no station on
 // water; the building sized from the plan and clear of the tracks; a separate goods station on a
@@ -320,7 +320,7 @@ describe('refuge loops where the capacity rule says', () => {
   });
 
   it('more trains on the owner world never give a station fewer refuge loops or a stretch fewer holding points', () => {
-    const world = railWorld(WORLDS.find((w) => w.startsWith('owner'))!);
+    const world = railWorld(OWNER_WORLD);
     const base = railStretchCapacities(world);
     for (const factor of [1.5, 2, 4]) {
       const busy = railStretchCapacities({
