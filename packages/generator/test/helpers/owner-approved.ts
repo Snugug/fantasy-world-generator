@@ -20,11 +20,9 @@ const APPROVED: Readonly<Record<string, ReadonlyArray<string>>> = {
   bowed: [],
 };
 
-const OWNER_WORLDS = new Set([OWNER_WORLD, 'continents-2026']);
-
 /** What `found` (a test's report lines) leaves once the owner's approved shapes of `kind` are taken out, and the listed shapes no longer found. */
 export function ownerApproved(world: string, kind: keyof typeof APPROVED, found: ReadonlyArray<string>): { left: string[]; stale: string[] } {
-  if (!OWNER_WORLDS.has(world)) return { left: [...found], stale: [] };
+  if (world !== OWNER_WORLD) return { left: [...found], stale: [] };
   const list = APPROVED[kind]!;
   const left = found.filter((line) => !list.some((p) => line.startsWith(p)));
   const stale = list.filter((p) => !found.some((line) => line.startsWith(p)));
