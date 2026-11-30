@@ -3,7 +3,7 @@
 // `icon_names=` subset in index.html. Run `node scripts/icon-names.mjs` to print the
 // sorted, comma-separated list. test/icon-names.test.ts fails if index.html's list
 // differs from what this finds, so the subset cannot silently drop a glyph.
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +25,8 @@ function literalsIn(code) {
 
 /** String values of the object literal assigned to `const <name> = { ... }` in `source`. */
 function objectValues(source, name) {
-  const m = source.match(new RegExp(`const\\s+${name}\\s*=\\s*\\{([\\s\\S]*?)\\}`));
+  // `const NAME = {…}`, or a class field `readonly NAME = {…}` where the component's logic is a class.
+  const m = source.match(new RegExp(`(?:const|readonly)\\s+${name}\\s*(?::[^=]+)?=\\s*\\{([\\s\\S]*?)\\}`));
   if (!m) return [];
   return [...m[1].matchAll(/:\s*(['"])([a-z0-9_]+)\1/g)].map((v) => v[2]);
 }
@@ -35,8 +36,12 @@ function iconProperties(source) {
   return [...source.matchAll(/\bicon:\s*(['"])([a-z0-9_]+)\1/g)].map((v) => v[2]);
 }
 
-/** Icon names rendered by one source file; throws on an expression it cannot resolve. */
-export function iconNamesInSource(source, file = '<source>') {
+/**
+ * Icon names rendered by one source file; throws on an expression it cannot resolve. `context` is
+ * where an expression's values are looked up: the file itself, plus the modules holding its logic
+ * when that lives beside it (`<Component>.view.svelte.ts`, `<Component>.view/`).
+ */
+export function iconNamesInSource(source, file = '<source>', context = source) {
   const names = [];
   for (const [, , raw] of source.matchAll(ICON_ELEMENT)) {
     const content = raw.trim();
@@ -49,10 +54,10 @@ export function iconNamesInSource(source, file = '<source>') {
     const literals = literalsIn(expr);
     let resolved = literals;
     if (literals.length === 0) {
-      if (/^[\w$]+\.icon$/.test(expr)) resolved = iconProperties(source);
+      if (/^[\w$]+(\.[\w$]+)*\.icon$/.test(expr)) resolved = iconProperties(context);
       else {
-        const table = expr.match(/^([A-Z][A-Z0-9_]*)\[[^\]]+\]$/)?.[1];
-        if (table) resolved = objectValues(source, table);
+        const table = expr.match(/^(?:[\w$]+\.)?([A-Z][A-Z0-9_]*)\[[^\]]+\]$/)?.[1];
+        if (table) resolved = objectValues(context, table);
       }
     }
     if (resolved.length === 0) {
@@ -84,7 +89,14 @@ function sourceFiles(dir) {
 export function collectIconNames(srcDir) {
   const names = new Set();
   for (const file of sourceFiles(srcDir)) {
-    for (const n of iconNamesInSource(readFileSync(file, 'utf8'), file)) names.add(n);
+    const source = readFileSync(file, 'utf8');
+    let context = source;
+    if (file.endsWith('.svelte')) {
+      const view = file.replace(/\.svelte$/, '.view');
+      if (existsSync(`${view}.svelte.ts`)) context += readFileSync(`${view}.svelte.ts`, 'utf8');
+      if (existsSync(view)) for (const part of sourceFiles(view)) context += readFileSync(part, 'utf8');
+    }
+    for (const n of iconNamesInSource(source, file, context)) names.add(n);
   }
   return [...names].sort();
 }

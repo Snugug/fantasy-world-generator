@@ -1,57 +1,10 @@
 <script lang="ts">
-  import {
-    isLivingCulture,
-    resolveInstitutionLabel,
-    resolveLandmarkPalimpsestStyle,
-    resolveSettlementScaleBand,
-    RURAL_LAND_USE_SPECS,
-    ruralSiteTypeLabel,
-    type AdministrativeTier,
-    type Culture,
-    type Institution,
-    type Language,
-    type Religion,
-    type Route,
-    type RuralLandUseKind,
-    type RuralSiteCategory,
-    type SacredFigureKind,
-    type Settlement,
-    type SettlementArchitecture,
-  } from '@fantasy-maps/core';
-  import {
-    formatArchitectureHeritage,
-    formatElevation,
-    formatLanguageMeta,
-    formatPrecipitation,
-    formatSlugLabel,
-    formatSubstrateSummary,
-    formatTemperature,
-    formatWardCultureTag,
-    isOverlayChecked,
-    resolveDeFactoPolityLanguage,
-    resolveStreetBuildingReligion,
-  } from '../studioHelpers.js';
-  import {
-    DOCK_INSET_PX,
-    KEYBOARD_FAST_STEP_PX,
-    KEYBOARD_STEP_PX,
-    clampPosition,
-    describeDragDestination,
-    dockPosition,
-    exceedsDragThreshold,
-    stepPosition,
-    type DockEdge,
-    type MoveDirection,
-    type Point,
-  } from '../inspector-drag.js';
-  import type { WorldStudioStore } from '../worldStore.svelte.js';
-  import type { HitTestResult } from '@fantasy-maps/tiles';
-  import type { MapA11yFeature } from '../map-a11y/model.js';
+  import { resolveInstitutionLabel, resolveLandmarkPalimpsestStyle, resolveSettlementScaleBand, type Religion, type SettlementArchitecture } from '@fantasy-maps/core';
+  import { formatArchitectureHeritage, formatElevation, formatLanguageMeta, formatPrecipitation, formatSlugLabel, formatSubstrateSummary, formatTemperature, formatWardCultureTag, isOverlayChecked } from '../studioHelpers.js';
   import { townCharacter, townSummary, townTrade, wealthBucket } from '../town-standing.js';
   import AirshipIcon from './AirshipIcon.svelte';
+  import { createFeatureInspectorView, type FeatureInspectorProps } from './FeatureInspector.view.svelte.js';
 
-  // The inspector is a popover the map opens on the place clicked (MapInspector.svelte; owner,
-  // 2026-11-25). `el` is its root, for the map to show, hide and anchor.
   let {
     store,
     hit: shownHit,
@@ -64,987 +17,104 @@
     onResetPosition,
     onAnnounceMove,
     el = $bindable(),
-  }: {
-    store: WorldStudioStore;
-    hit: HitTestResult | null;
-    /** The map item the inspector was opened on from the keyboard, if it was. */
-    feature?: MapA11yFeature | null;
-    onclose: () => void;
-    onkeydown?: (e: KeyboardEvent) => void;
-    /** The place has the keyboard focus badge on it (a ring with a name pill below): open clear of it. */
-    clearBadge?: boolean;
-    customPos?: Point | null;
-    onPositionChange?: (pos: Point) => void;
-    onResetPosition?: () => void;
-    onAnnounceMove?: (message: string) => void;
-    el?: HTMLElement;
-  } = $props();
-
-  const repositioned = $derived(customPos !== null);
-  let dragReady = $state(false);
-  let dragging = $state(false);
-  let moveMenuOpen = $state(false);
-  let handleEl: HTMLButtonElement | undefined = $state();
-  let moveMenuEl: HTMLElement | undefined = $state();
-  let moveMenuGroupEl: HTMLElement | undefined = $state();
-  let enterMenuOnOpen = false;
-  let suppressNextHandleClick = false;
-  let suppressResetTimer: ReturnType<typeof setTimeout> | null = null;
-
-  interface ActiveDrag {
-    pointerId: number;
-    captureTarget: HTMLElement;
-    fromHandle: boolean;
-    startX: number;
-    startY: number;
-    originLeft: number;
-    originTop: number;
-    baseLeft: number;
-    baseTop: number;
-    currentLeft: number;
-    currentTop: number;
-    width: number;
-    height: number;
-    vpWidth: number;
-    vpHeight: number;
-    moved: boolean;
-  }
-
-  let activeDrag: ActiveDrag | null = null;
-
-  $effect(() => {
-    dragReady = true;
-    return () => {
-      if (suppressResetTimer !== null) {
-        clearTimeout(suppressResetTimer);
-        suppressResetTimer = null;
-      }
-    };
+  }: FeatureInspectorProps = $props();
+  const view = createFeatureInspectorView({
+    get store() {
+      return store;
+    },
+    get hit() {
+      return shownHit;
+    },
+    get feature() {
+      return feature;
+    },
+    get onclose() {
+      return onclose;
+    },
+    get onkeydown() {
+      return onkeydown;
+    },
+    get clearBadge() {
+      return clearBadge;
+    },
+    get customPos() {
+      return customPos;
+    },
+    get onPositionChange() {
+      return onPositionChange;
+    },
+    get onResetPosition() {
+      return onResetPosition;
+    },
+    get onAnnounceMove() {
+      return onAnnounceMove;
+    },
+    get el() {
+      return el;
+    },
+    set el(value) {
+      el = value;
+    },
   });
-
-  // Fallback for browsers without native `focusgroup`: keep explicit menu roles only when unsupported.
-  $effect(() => {
-    void repositioned;
-    if (!moveMenuGroupEl || 'focusGroup' in HTMLElement.prototype) return;
-    moveMenuGroupEl.setAttribute('role', 'menu');
-    for (const btn of moveMenuGroupEl.querySelectorAll('button')) {
-      btn.setAttribute('role', 'menuitem');
-    }
-  });
-
-  // Dismiss the move menu if the parent inspector closes.
-  $effect(() => {
-    if (!shownHit && moveMenuEl?.matches(':popover-open')) {
-      moveMenuEl.hidePopover();
-    }
-  });
-
-  // Re-clamp custom coordinates if the viewport or inspector dimensions change.
-  $effect(() => {
-    const pos = customPos;
-    const card = el;
-    if (!pos || !card || typeof window === 'undefined') return;
-
-    const reclamp = () => {
-      const clamped = clampPosition(
-        pos,
-        { width: card.offsetWidth, height: card.offsetHeight },
-        { width: window.innerWidth, height: window.innerHeight },
-      );
-      if (clamped.left !== pos.left || clamped.top !== pos.top) {
-        onPositionChange?.(clamped);
-      }
-    };
-
-    reclamp();
-    window.addEventListener('resize', reclamp);
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reclamp) : null;
-    observer?.observe(card);
-    return () => {
-      window.removeEventListener('resize', reclamp);
-      observer?.disconnect();
-    };
-  });
-
-  function currentBoxMetrics() {
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return {
-      current: customPos ?? { left: rect.left, top: rect.top },
-      size: { width: el.offsetWidth, height: el.offsetHeight },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-    };
-  }
-
-  function stepFromCurrent(direction: MoveDirection, stepPx: number): void {
-    const metrics = currentBoxMetrics();
-    if (!metrics) return;
-    const result = stepPosition(metrics.current, direction, stepPx, metrics.size, metrics.viewport);
-    if (result.moved || customPos !== null) {
-      onPositionChange?.(result.pos);
-    }
-    const edgeLabel: Record<MoveDirection, string> = {
-      up: 'top',
-      down: 'bottom',
-      left: 'left',
-      right: 'right',
-    };
-    onAnnounceMove?.(
-      result.moved ? `Inspector moved ${direction}` : `Inspector at ${edgeLabel[direction]} edge`,
-    );
-  }
-
-  function dockFromCurrent(edge: DockEdge): void {
-    const metrics = currentBoxMetrics();
-    if (!metrics) return;
-    const next = dockPosition(metrics.current, edge, metrics.size, metrics.viewport, DOCK_INSET_PX);
-    onPositionChange?.(next);
-    onAnnounceMove?.(`Inspector docked ${edge}`);
-  }
-
-  function resetToAnchored(): void {
-    if (!repositioned) return;
-    onResetPosition?.();
-    onAnnounceMove?.('Inspector position reset');
-  }
-
-  function startPointerDrag(event: PointerEvent): void {
-    if (!dragReady || event.button !== 0 || !el || !handleEl) return;
-
-    const rect = el.getBoundingClientRect();
-    try {
-      handleEl.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic pointer events without an active pointer id continue without capture.
-    }
-
-    activeDrag = {
-      pointerId: event.pointerId,
-      captureTarget: handleEl,
-      fromHandle: true,
-      startX: event.clientX,
-      startY: event.clientY,
-      originLeft: rect.left,
-      originTop: rect.top,
-      baseLeft: rect.left,
-      baseTop: rect.top,
-      currentLeft: rect.left,
-      currentTop: rect.top,
-      width: el.offsetWidth,
-      height: el.offsetHeight,
-      vpWidth: window.innerWidth,
-      vpHeight: window.innerHeight,
-      moved: false,
-    };
-  }
-
-  function onPointerMove(event: PointerEvent): void {
-    if (!activeDrag || event.pointerId !== activeDrag.pointerId || !el) return;
-    if (!activeDrag.moved) {
-      if (!exceedsDragThreshold(activeDrag.startX, activeDrag.startY, event.clientX, event.clientY)) {
-        return;
-      }
-      activeDrag.moved = true;
-      if (moveMenuEl?.matches(':popover-open')) {
-        moveMenuEl.hidePopover();
-      }
-      const clampedOrigin = clampPosition(
-        { left: activeDrag.originLeft, top: activeDrag.originTop },
-        { width: activeDrag.width, height: activeDrag.height },
-        { width: activeDrag.vpWidth, height: activeDrag.vpHeight },
-      );
-      activeDrag.baseLeft = clampedOrigin.left;
-      activeDrag.baseTop = clampedOrigin.top;
-      dragging = true;
-      onPositionChange?.(clampedOrigin);
-    }
-
-    const next = clampPosition(
-      {
-        left: activeDrag.originLeft + (event.clientX - activeDrag.startX),
-        top: activeDrag.originTop + (event.clientY - activeDrag.startY),
-      },
-      { width: activeDrag.width, height: activeDrag.height },
-      { width: activeDrag.vpWidth, height: activeDrag.vpHeight },
-    );
-    activeDrag.currentLeft = next.left;
-    activeDrag.currentTop = next.top;
-    el.style.transform = `translate3d(${next.left - activeDrag.baseLeft}px, ${next.top - activeDrag.baseTop}px, 0)`;
-  }
-
-  function endPointerDrag(event: PointerEvent): void {
-    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
-    const drag = activeDrag;
-    activeDrag = null;
-    try {
-      if (drag.captureTarget.hasPointerCapture(drag.pointerId)) {
-        drag.captureTarget.releasePointerCapture(drag.pointerId);
-      }
-    } catch {
-      // Ignore if capture was already released.
-    }
-
-    if (!drag.moved) return;
-
-    if (el) el.style.transform = '';
-    dragging = false;
-    const finalPos: Point = { left: drag.currentLeft, top: drag.currentTop };
-    onPositionChange?.(finalPos);
-
-    if (drag.fromHandle) {
-      suppressNextHandleClick = true;
-      if (suppressResetTimer !== null) clearTimeout(suppressResetTimer);
-      suppressResetTimer = setTimeout(() => {
-        suppressNextHandleClick = false;
-        suppressResetTimer = null;
-      }, 0);
-    }
-
-    const region = describeDragDestination(
-      finalPos,
-      { width: drag.width, height: drag.height },
-      { width: drag.vpWidth, height: drag.vpHeight },
-    );
-    onAnnounceMove?.(`Inspector moved to ${region}`);
-  }
-
-  function onHandleDoubleClick(): void {
-    if (!repositioned) return;
-    if (moveMenuEl?.matches(':popover-open')) {
-      moveMenuEl.hidePopover();
-    }
-    resetToAnchored();
-  }
-
-  function onHandleClick(event: MouseEvent): void {
-    if (suppressNextHandleClick) {
-      suppressNextHandleClick = false;
-      if (suppressResetTimer !== null) {
-        clearTimeout(suppressResetTimer);
-        suppressResetTimer = null;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-
-    enterMenuOnOpen = event.detail === 0;
-    if (!('commandForElement' in HTMLButtonElement.prototype) && moveMenuEl) {
-      if (moveMenuEl.matches(':popover-open')) {
-        moveMenuEl.hidePopover();
-      } else {
-        try {
-          (moveMenuEl as HTMLElement & { showPopover(opts?: { source?: HTMLElement }): void }).showPopover(
-            handleEl ? { source: handleEl } : undefined,
-          );
-        } catch {
-          moveMenuEl.showPopover();
-        }
-      }
-    }
-  }
-
-  function onMoveMenuCommand(event: Event): void {
-    if (suppressNextHandleClick) {
-      event.preventDefault();
-    }
-  }
-
-  function onHandleKeyDown(event: KeyboardEvent): void {
-    if (moveMenuOpen) return;
-    const arrowDir: Record<string, MoveDirection> = {
-      ArrowUp: 'up',
-      ArrowDown: 'down',
-      ArrowLeft: 'left',
-      ArrowRight: 'right',
-    };
-    const dir = arrowDir[event.key];
-    if (dir) {
-      event.preventDefault();
-      event.stopPropagation();
-      stepFromCurrent(dir, event.shiftKey ? KEYBOARD_FAST_STEP_PX : KEYBOARD_STEP_PX);
-      return;
-    }
-    if (event.key === 'Home' && repositioned) {
-      event.preventDefault();
-      event.stopPropagation();
-      resetToAnchored();
-      return;
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      enterMenuOnOpen = true;
-    }
-  }
-
-  function positionMoveMenuFallback(): void {
-    if (!moveMenuEl || !handleEl || CSS.supports('position-area', 'block-end')) return;
-    const triggerRect = handleEl.getBoundingClientRect();
-    const clamped = clampPosition(
-      { left: triggerRect.left, top: triggerRect.bottom + 4 },
-      { width: moveMenuEl.offsetWidth, height: moveMenuEl.offsetHeight },
-      { width: window.innerWidth, height: window.innerHeight, inset: 8 },
-    );
-    moveMenuEl.style.left = `${clamped.left}px`;
-    moveMenuEl.style.top = `${clamped.top}px`;
-  }
-
-  function onMoveMenuToggle(event: ToggleEvent): void {
-    moveMenuOpen = event.newState === 'open';
-    if (moveMenuOpen) {
-      positionMoveMenuFallback();
-      if (enterMenuOnOpen) {
-        enterMenuOnOpen = false;
-        moveMenuGroupEl
-          ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
-          ?.focus({ preventScroll: true });
-      } else {
-        handleEl?.focus({ preventScroll: true });
-      }
-    } else {
-      enterMenuOnOpen = false;
-    }
-  }
-
-  function closeMoveMenuAndFocusHandle(): void {
-    if (moveMenuEl?.matches(':popover-open')) {
-      moveMenuEl.hidePopover();
-    }
-    handleEl?.focus({ preventScroll: true });
-  }
-
-  function handleAsideKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && moveMenuOpen) {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMoveMenuAndFocusHandle();
-      return;
-    }
-    onkeydown?.(event);
-  }
-
-  function onMoveMenuKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMoveMenuAndFocusHandle();
-      return;
-    }
-    if (event.key === 'Tab') {
-      if (moveMenuEl?.matches(':popover-open')) {
-        moveMenuEl.hidePopover();
-      }
-      return;
-    }
-
-    const supportsFocusgroup = 'focusGroup' in HTMLElement.prototype;
-    const isNavKey =
-      event.key === 'Home' ||
-      event.key === 'End' ||
-      (!supportsFocusgroup && (event.key === 'ArrowDown' || event.key === 'ArrowUp'));
-    if (!isNavKey || !moveMenuGroupEl) return;
-
-    const items = [...moveMenuGroupEl.querySelectorAll<HTMLButtonElement>('button')].filter(
-      (btn) => !btn.disabled && btn.getAttribute('aria-disabled') !== 'true',
-    );
-    if (items.length === 0) return;
-
-    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
-    let nextIndex = 0;
-    if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = items.length - 1;
-    else if (currentIndex < 0) nextIndex = 0;
-    else if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + items.length) % items.length;
-    else nextIndex = (currentIndex + 1) % items.length;
-
-    event.preventDefault();
-    event.stopPropagation();
-    items[nextIndex]!.focus({ preventScroll: true });
-  }
-
-  function runMenuStep(direction: MoveDirection): void {
-    stepFromCurrent(direction, KEYBOARD_STEP_PX);
-    closeMoveMenuAndFocusHandle();
-  }
-
-  function runMenuDock(edge: DockEdge): void {
-    dockFromCurrent(edge);
-    closeMoveMenuAndFocusHandle();
-  }
-
-  function runMenuReset(): void {
-    resetToAnchored();
-    closeMoveMenuAndFocusHandle();
-  }
-
-  /**
-   * What the inspector is about, for its header: the map item focused from the keyboard, else the
-   * most particular thing at the place (a landmark, building or ward at street level, a town, a
-   * river or route), else the ground itself.
-   */
-  /** What each tier of town is called, and its sign. The lowest tier is a village (owner, 2026-11-25). */
-  const TIER: Record<AdministrativeTier, { label: string; icon: string }> = {
-    capital: { label: 'Capital', icon: 'castle' },
-    provincial: { label: 'Provincial seat', icon: 'things_to_do' },
-    municipal: { label: 'Municipal seat', icon: 'gate' },
-    none: { label: 'Village', icon: 'camping' },
-  };
-
-  const WARD_ICON = 'holiday_village';
-  const wardOf = (hit: HitTestResult): { id: string; name: string } | null => (hit.ward ? { id: hit.ward.id, name: hit.ward.name } : null);
-
-  const RURAL_CATEGORY_ICON: Record<RuralSiteCategory, { icon: string }> = {
-    agriculture: { icon: 'grass' },
-    orchard: { icon: 'park' },
-    livestock: { icon: 'fence' },
-    mining: { icon: 'diamond' },
-    industry: { icon: 'handyman' },
-  };
-
-  const RURAL_LAND_USE_BY_KIND = new Map(RURAL_LAND_USE_SPECS.map((s) => [s.kind, s]));
-
-  function ruralLandUseSpec(kind: RuralLandUseKind | undefined) {
-    if (!kind || kind === 'none') return null;
-    return RURAL_LAND_USE_BY_KIND.get(kind) ?? null;
-  }
-
-  const BUILDING_KIND_LABELS: Readonly<Record<string, string>> = {
-    residential: 'House',
-    commercial: 'Shop',
-    workshop: 'Workshop',
-    warehouse: 'Warehouse',
-    dock: 'Dock Warehouse',
-    tent: 'Tent',
-    burrow: 'Burrow',
-    'canopy-deck': 'Canopy Deck',
-    'hive-cell': 'Hive Cell',
-    'flora-pod': 'Flora Pod',
-    'clockwork-module': 'Clockwork Module',
-    shrine: 'Shrine',
-    barn: 'Barn',
-    granary: 'Granary',
-    mill: 'Flour Mill',
-    smithy: 'Blacksmith',
-    bakery: 'Bakery',
-    brewery: 'Brewery',
-    tannery: 'Tannery',
-    kiln: 'Pottery Kiln',
-    smelter: 'Smelter',
-    'mine-head': 'Mine Headframe',
-    sawmill: 'Sawmill',
-  };
-
-  function buildingKindLabel(kind: string): string {
-    return BUILDING_KIND_LABELS[kind] ?? formatSlugLabel(kind);
-  }
-
-  function topSettlementGoods(s: Settlement, limit = 2): string[] {
-    const entries = Object.entries(s.economy.production)
-      .filter(([, v]) => (v ?? 0) > 0.08)
-      .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
-    return entries.slice(0, limit).map(([k]) => formatSlugLabel(k));
-  }
-
-  function resolveUrbanCraftOutput(
-    kind: string | null,
-    s: Settlement,
-  ): { verb: 'Makes' | 'Sells' | 'Stores'; wares: string } | null {
-    if (!kind) return null;
-    const prod = s.economy.production;
-    switch (kind) {
-      case 'mill':
-        return { verb: 'Makes', wares: 'Flour, Meal' };
-      case 'bakery':
-        return { verb: 'Makes', wares: 'Bread, Pastries' };
-      case 'brewery':
-        if ((prod.wine ?? 0) > 0.14 && (prod.wine ?? 0) >= (prod.cider ?? 0)) {
-          return { verb: 'Makes', wares: 'Wine' };
-        }
-        if ((prod.cider ?? 0) > 0.14) {
-          return { verb: 'Makes', wares: 'Cider, Ale' };
-        }
-        return { verb: 'Makes', wares: 'Ale, Beer' };
-      case 'distillery':
-        return { verb: 'Makes', wares: 'Spirits, Liquor' };
-      case 'smithy':
-        return { verb: 'Makes', wares: 'Tools, Ironwork' };
-      case 'tannery':
-        return { verb: 'Makes', wares: 'Leather, Hides' };
-      case 'kiln':
-        return { verb: 'Makes', wares: 'Pottery, Bricks' };
-      case 'carpenter':
-        return { verb: 'Makes', wares: 'Furniture, Woodwork' };
-      case 'tailor':
-        return {
-          verb: 'Makes',
-          wares: (prod.textiles ?? 0) > 0.25 ? 'Fine Cloth, Clothing' : 'Cloth, Clothing',
-        };
-      case 'jeweler':
-        return { verb: 'Makes', wares: 'Jewelry, Cut Gems' };
-      case 'general-store':
-        return { verb: 'Sells', wares: 'Provisions, Everyday Goods' };
-      case 'glassworks':
-        return { verb: 'Makes', wares: 'Glassware, Bottles' };
-      case 'stonemason':
-        return { verb: 'Makes', wares: 'Cut Stone, Masonry' };
-      case 'paper-mill':
-        return { verb: 'Makes', wares: 'Paper, Parchment' };
-      case 'scriptorium':
-        return { verb: 'Makes', wares: 'Books, Manuscripts' };
-      case 'manufactory': {
-        const goods: string[] = [];
-        if ((prod.ore ?? 0) > 0.1 || (prod.metalware ?? 0) > 0.1) goods.push('Metalwork');
-        if ((prod.wool ?? 0) > 0.1 || (prod.textiles ?? 0) > 0.1) goods.push('Textiles');
-        if ((prod.timber ?? 0) > 0.1) goods.push('Woodwork');
-        if (goods.length < 2) goods.push('Tools', 'Hardware');
-        return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
-      }
-      case 'granary':
-        return { verb: 'Stores', wares: 'Grain, Flour' };
-      case 'warehouse': {
-        const top = topSettlementGoods(s, 2);
-        return { verb: 'Stores', wares: top.length > 0 ? top.join(', ') : 'Trade Goods' };
-      }
-      case 'dock': {
-        const top = topSettlementGoods(s, 2);
-        return { verb: 'Stores', wares: top.length > 0 ? `${top.join(', ')}, Cargo` : 'Maritime Cargo' };
-      }
-      case 'market': {
-        const top = topSettlementGoods(s, 3);
-        return { verb: 'Sells', wares: top.length > 0 ? top.join(', ') : 'Local Goods' };
-      }
-      case 'smelter':
-        return { verb: 'Makes', wares: 'Metal Ingots' };
-      case 'sawmill':
-        return { verb: 'Makes', wares: 'Lumber, Planks' };
-      case 'workshop': {
-        const goods: string[] = [];
-        if ((prod.wool ?? 0) > 0.12 || (prod.textiles ?? 0) > 0.12) goods.push('Cloth');
-        if ((prod.timber ?? 0) > 0.12) goods.push('Woodwork');
-        if ((prod.ore ?? 0) > 0.12 || (prod.metalware ?? 0) > 0.12) goods.push('Hardware');
-        if ((prod.livestock ?? 0) > 0.12 || (prod.leatherwork ?? 0) > 0.12) goods.push('Leatherwork');
-        if (goods.length === 0) goods.push('Tools', 'Crafts');
-        return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
-      }
-      case 'commercial':
-        return { verb: 'Sells', wares: 'Local Goods, Provisions' };
-      default:
-        return null;
-    }
-  }
-
-  function periUrbanIcon(kind: string, form?: string | null): string {
-    const f = form?.toLowerCase() ?? '';
-    if (kind === 'quarry-pit' || kind === 'salt-pan' || f.includes('mine') || f.includes('quarry') || f.includes('salt')) {
-      return RURAL_CATEGORY_ICON.mining.icon;
-    }
-    if (kind === 'orchard') return RURAL_CATEGORY_ICON.orchard.icon;
-    if (kind === 'pasture') return RURAL_CATEGORY_ICON.livestock.icon;
-    if (kind === 'industrial-yard') return RURAL_CATEGORY_ICON.industry.icon;
-    return RURAL_CATEGORY_ICON.agriculture.icon;
-  }
-
-  /** The five wealth strata, richest first, as the wealth chart names them. */
-  const STRATA = [
-    { id: 'elite', label: 'Elite' },
-    { id: 'affluent', label: 'Well-off' },
-    { id: 'modest', label: 'Modest' },
-    { id: 'poor', label: 'Poor' },
-    { id: 'destitute', label: 'Destitute' },
-  ] as const;
-
-  /** How rich per person every town of this world is, to place the inspected town among them. */
-  const worldProsperity = $derived((store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
-
-  type Subject = {
-    kind: 'realm' | 'settlement' | 'street' | 'rural-site' | 'line' | 'volcano' | 'ground';
-    icon: string;
-    title: string;
-    kicker: string | null;
-    /** The ward it stands in (a landmark or building), or its land use (a ward). */
-    ward: { id: string; name: string } | null;
-    landUse: string | null;
-  };
-  const subject = $derived.by((): Subject => {
-    const hit = shownHit;
-    if (!hit) return { kind: 'ground', icon: 'explore', title: 'Location details', kicker: null, ward: null, landUse: null };
-    if (feature?.kind === 'realm') {
-      return { kind: 'realm', icon: 'flag', title: feature.name, kicker: 'Realm', ward: null, landUse: null };
-    }
-    if (feature?.kind === 'ward') {
-      return { kind: 'street', icon: WARD_ICON, title: feature.name, kicker: 'Ward', ward: null, landUse: feature.landUseLabel };
-    }
-    if (feature?.kind === 'landmark') {
-      return { kind: 'street', icon: 'account_balance', title: feature.name, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
-    }
-    // A town focused from the keyboard is the subject, whatever building stands at its very centre.
-    if (feature?.kind === 'city' && hit.settlement) {
-      const tier = TIER[hit.settlement.administrativeTier];
-      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
-    }
-    if (feature?.kind === 'rural-site') {
-      const rs = (store.summary?.ruralSites ?? []).find((r) => r.id === feature.siteId) ?? hit.ruralSite;
-      if (rs) {
-        return {
-          kind: 'rural-site',
-          icon: RURAL_CATEGORY_ICON[rs.category].icon,
-          title: rs.name,
-          kicker: ruralSiteTypeLabel(rs),
-          ward: null,
-          landUse: null,
-        };
-      }
-    }
-    if (hit.ruralSite) {
-      return {
-        kind: 'rural-site',
-        icon: RURAL_CATEGORY_ICON[hit.ruralSite.category].icon,
-        title: hit.ruralSite.name,
-        kicker: ruralSiteTypeLabel(hit.ruralSite),
-        ward: null,
-        landUse: null,
-      };
-    }
-    if (hit.landmark) {
-      return { kind: 'street', icon: 'account_balance', title: hit.landmark.localizedLabel, kicker: 'Landmark', ward: wardOf(hit), landUse: null };
-    }
-    if (hit.building) {
-      return {
-        kind: 'street',
-        icon: 'home',
-        title: buildingKindLabel(hit.building.kind),
-        kicker: hit.periUrbanKind ? 'Peri-urban building' : 'Building',
-        ward: wardOf(hit),
-        landUse: null,
-      };
-    }
-    if (hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')) {
-      const act = hit.volcano.activity === 'active' ? 'Active' : 'Dormant';
-      return {
-        kind: 'volcano',
-        icon: 'volcano',
-        title: hit.volcano.name,
-        kicker: `${act} ${formatSlugLabel(hit.volcano.kind)}`,
-        ward: null,
-        landUse: null,
-      };
-    }
-    if (hit.river) return { kind: 'line', icon: 'water', title: hit.river.name, kicker: 'River', ward: null, landUse: null };
-    // Peri-urban parcels are strictly clipped outside rendered roads and deflected rail tracks, so a click
-    // squarely inside a parcel beats an undeflected world-route polyline running nearby!
-    if (hit.periUrbanKind) {
-      return {
-        kind: 'street',
-        icon: periUrbanIcon(hit.periUrbanKind, hit.periUrbanForm),
-        title: hit.periUrbanLabel ?? formatSlugLabel(hit.periUrbanKind),
-        kicker: hit.periUrbanForm ?? formatSlugLabel(hit.periUrbanKind),
-        ward: null,
-        landUse: null,
-      };
-    }
-    if (hit.route && isRouteOverlayActive(hit.route)) {
-      const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
-      return { kind: 'line', icon: rt.icon ?? 'route', title: rt.label, kicker: 'Route', ward: null, landUse: null };
-    }
-    if (hit.settlement && store.zoom >= 14.5) {
-      const tier = TIER[hit.settlement.administrativeTier];
-      return { kind: 'settlement', icon: tier.icon, title: hit.settlement.name, kicker: tier.label, ward: null, landUse: null };
-    }
-    return { kind: 'ground', icon: 'landscape', title: formatSlugLabel(hit.biome), kicker: 'Open ground', ward: null, landUse: null };
-  });
-
-  // A new thing inspected is read from its top.
-  let bodyEl: HTMLElement | undefined = $state();
-  $effect(() => {
-    void subject.title;
-    if (bodyEl) bodyEl.scrollTop = 0;
-  });
-
-  const streetReligion = $derived.by(() => {
-    const hit = shownHit;
-    if (!hit?.settlement || subject.kind !== 'street') return null;
-    const institutionId =
-      feature?.kind === 'landmark' ? feature.institutionId : (hit.landmark?.institutionId ?? null);
-    const landmarkKind =
-      feature?.kind === 'landmark' ? feature.landmarkKind : (hit.landmark?.kind ?? null);
-    return resolveStreetBuildingReligion(hit.settlement, store.summary?.religions ?? [], {
-      institutionId,
-      landmarkKind,
-      buildingKind: !institutionId ? (hit.building?.kind ?? null) : null,
-      wardId: hit.building?.wardId ?? hit.ward?.id ?? null,
-    });
-  });
-
-  /** What the map knows of the realm inspected: settlements, population, capital, official languages & faiths. */
-  const realm = $derived.by(() => {
-    if (feature?.kind !== 'realm' || !store.summary) return null;
-    const towns = store.summary.settlements.filter((t) => t.polityId === feature.polityId);
-    const polity = store.summary.polities.find((p) => p.id === feature.polityId) ?? null;
-
-    const allReligions = store.summary.religions ?? [];
-    const religionById = new Map(allReligions.map((r) => [r.id, r]));
-    const officialReligionIds =
-      polity?.officialReligionIds && polity.officialReligionIds.length > 0
-        ? polity.officialReligionIds
-        : polity?.stateReligionId != null
-          ? [polity.stateReligionId]
-          : [];
-    const officialReligions = officialReligionIds
-      .map((id) => religionById.get(id))
-      .filter((r): r is Religion => Boolean(r));
-
-    const allLanguages = store.summary.languages ?? [];
-    const languageById = new Map(allLanguages.map((l) => [l.id, l]));
-    const officialLanguages = (polity?.officialLanguageIds ?? [])
-      .map((id) => languageById.get(id))
-      .filter((l): l is Language => Boolean(l));
-    const deFactoLanguage =
-      officialLanguages.length === 0 && polity
-        ? resolveDeFactoPolityLanguage(polity, store.summary.settlements, allLanguages)
-        : null;
-
-    return {
-      provinces: (store.summary.provinces ?? []).filter((p) => p.polityId === feature.polityId).length,
-      settlements: towns.length,
-      population: towns.reduce((sum, t) => sum + t.population, 0),
-      capital: towns.find((t) => t.administrativeTier === 'capital')?.name ?? null,
-      officialReligions,
-      officialLanguages,
-      deFactoLanguage,
-    };
-  });
-
-  function sortedSettlementFaiths(s: Settlement): Array<{ religion: Religion; share: number }> {
-    const list = store.summary?.religions ?? [];
-    if (list.length === 0) return [];
-    const byId = new Map(list.map((r) => [r.id, r]));
-    return Object.entries(s.religionShares)
-      .map(([k, share]) => ({ religion: byId.get(Number(k)), share }))
-      .filter((x): x is { religion: Religion; share: number } => Boolean(x.religion && x.share > 0))
-      .sort((a, b) => b.share - a.share || a.religion.id - b.religion.id);
-  }
-
-  function sortedSettlementLanguages(s: Settlement): Array<{ language: Language; share: number }> {
-    const list = store.summary?.languages ?? [];
-    if (list.length === 0 || !s.languageShares) return [];
-    const byId = new Map(list.map((l) => [l.id, l]));
-    return Object.entries(s.languageShares)
-      .map(([k, share]) => ({ language: byId.get(Number(k)), share }))
-      .filter((x): x is { language: Language; share: number } => Boolean(x.language && x.share > 0))
-      .sort((a, b) => b.share - a.share || a.language.id - b.language.id);
-  }
-
-  function sortedSettlementCultures(s: Settlement): Array<{ culture: Culture; share: number }> {
-    const list = store.summary?.cultures ?? [];
-    if (list.length === 0) return [];
-    const byId = new Map(list.map((c) => [c.id, c]));
-    const entries = Object.entries(s.cultureShares ?? {})
-      .map(([k, share]) => ({ culture: byId.get(Number(k)), share }))
-      .filter(
-        (x): x is { culture: Culture; share: number } =>
-          Boolean(x.culture && isLivingCulture(x.culture) && x.share > 0),
-      )
-      .sort((a, b) => b.share - a.share || a.culture.id - b.culture.id);
-    if (entries.length > 0) return entries;
-    const primary = byId.get(s.cultureId);
-    return primary && isLivingCulture(primary) ? [{ culture: primary, share: 1 }] : [];
-  }
-
-  const FIGURE_LABEL: Record<SacredFigureKind, string> = {
-    deity: 'Deity',
-    patron: 'Patron',
-    spirit: 'Spirit',
-    ancestor: 'Ancestor',
-    master: 'Founder',
-    chorus: 'Chorus',
-    covenant: 'Covenant',
-  };
-
-  function liturgicalLanguageFor(r: Religion): Language | null {
-    if (r.liturgicalLanguageId == null) return null;
-    return (store.summary?.languages ?? []).find((l) => l.id === r.liturgicalLanguageId) ?? null;
-  }
-
-  function holyStatusFor(s: Settlement): { role: string; religion: Religion } | null {
-    const list = store.summary?.religions ?? [];
-    for (const r of list) {
-      if (r.centerSettlementId === s.id) {
-        return {
-          role: r.form === 'patron' ? "Patron's Seat" : r.form === 'mystery' ? 'Covenant Seat' : 'Holy Hearth',
-          religion: r,
-        };
-      }
-    }
-    for (const r of list) {
-      if (r.holySiteSettlementIds?.includes(s.id)) {
-        return { role: 'Holy See', religion: r };
-      }
-    }
-    return null;
-  }
-
-  const FEATURED_INSTITUTION_KINDS = new Set<string>([
-    'palace',
-    'parliament',
-    'rail-station',
-    'skyport',
-    'harbor',
-    'park',
-    'garden',
-    'tavern',
-    'inn',
-    'university',
-    'arcane-spire',
-    'temple',
-    'market',
-    'guildhall',
-  ]);
-
-  function prioritizeInstitutions(list: readonly Institution[]): Institution[] {
-    const scaleRank: Record<string, number> = {
-      monumental: 4,
-      major: 3,
-      standard: 2,
-      minor: 1,
-    };
-    return [...list].sort((a, b) => {
-      const aFeat = FEATURED_INSTITUTION_KINDS.has(a.kind) ? 1 : 0;
-      const bFeat = FEATURED_INSTITUTION_KINDS.has(b.kind) ? 1 : 0;
-      if (aFeat !== bFeat) return bFeat - aFeat;
-      return (scaleRank[b.scale] ?? 0) - (scaleRank[a.scale] ?? 0);
-    });
-  }
-
-  function formatPhysicalForm(s: Settlement): string {
-    const parts: string[] = [formatSlugLabel(s.physicalForm.wallTopology)];
-    if (s.physicalForm.terrainFeatures.length > 0) {
-      parts.push(s.physicalForm.terrainFeatures.map(formatSlugLabel).join(', '));
-    }
-    const water = s.physicalForm.waterFeatures ?? [];
-    if (water.length > 0) {
-      parts.push(water.map(formatSlugLabel).join(', '));
-    }
-    return parts.join(' · ');
-  }
-
-  /**
-   * `serviceKinds`: what the trains over a railway carry; a railway only goods trains use is a goods
-   * line. `express`: an express runs over it (an express line).
-   */
-  function formatRouteSummary(route: Route, serviceKinds?: readonly string[], express?: boolean): { icon: string | null; label: string } {
-    const settlements = store.summary?.settlements ?? [];
-    const ruralSites = store.summary?.ruralSites ?? [];
-    const fromName = settlements.find((s) => s.id === route.fromSettlementId)?.name;
-    const toName =
-      route.toRuralSiteId !== undefined
-        ? ruralSites.find((rs) => rs.id === route.toRuralSiteId)?.name
-        : settlements.find((s) => s.id === route.toSettlementId)?.name;
-    const endpoints = fromName && toName ? ` (${fromName} – ${toName})` : toName ? ` (${toName})` : '';
-
-    switch (route.medium) {
-      case 'rail':
-        return {
-          icon: 'train',
-          label: `${express ? 'Express Railway' : serviceKinds?.length && serviceKinds.every((k) => k === 'goods') ? 'Goods Railway' : 'Railway'}${endpoints}`,
-        };
-      case 'airship':
-        return { icon: null, label: `Airship Skyway${endpoints}` };
-      case 'teleportation':
-        return { icon: 'blur_circular', label: `Teleportation Link${endpoints}` };
-      case 'sea':
-        return { icon: 'sailing', label: `Sea Lane${endpoints}` };
-      case 'river':
-        return { icon: 'kayaking', label: `River Route${endpoints}` };
-      default: {
-        const surf = route.surface ? formatSlugLabel(route.surface) : 'Road';
-        return { icon: 'route', label: `${surf}${endpoints}` };
-      }
-    }
-  }
-
-  function isRouteOverlayActive(route: Route): boolean {
-    switch (route.medium) {
-      case 'rail':
-        return store.builtTransportTech.rail && isOverlayChecked(store.activeStyle, 'trains');
-      case 'airship':
-        return store.builtTransportTech.airship && isOverlayChecked(store.activeStyle, 'airships');
-      case 'teleportation':
-        return (
-          store.builtTransportTech.teleportation && isOverlayChecked(store.activeStyle, 'teleportation')
-        );
-      default:
-        return isOverlayChecked(store.activeStyle, 'routes');
-    }
-  }
-
-  function formatLandformHint(biome: string, elevationMeters: number): string {
-    if (biome === 'lake') return 'Inland Waters';
-    if (biome === 'ocean') {
-      return elevationMeters > -250 ? 'Continental Shelf' : 'Deep Ocean Basin';
-    }
-    if (elevationMeters >= 2400) return 'Alpine Highland';
-    if (elevationMeters >= 900) return 'Upland Hills';
-    if (elevationMeters < 140) return 'Coastal Lowland';
-    return 'Interior Plains';
-  }
 </script>
 
 <aside
   bind:this={el}
   popover="manual"
   data-testid="feature-inspector"
-  data-repositioned={repositioned ? 'true' : 'false'}
+  data-repositioned={view.repositioned ? 'true' : 'false'}
   aria-labelledby="inspector-title"
   class="studio-panel inspector-card"
   class:clear-badge={clearBadge}
-  class:repositioned
-  class:dragging
+  class:repositioned={view.repositioned}
+  class:dragging={view.dragging}
   style:left={customPos ? `${customPos.left}px` : undefined}
   style:top={customPos ? `${customPos.top}px` : undefined}
-  onkeydown={handleAsideKeyDown}
+  onkeydown={view.handleAsideKeyDown}
 >
   <!-- The header stays put: what is inspected, and the close button. The body scrolls under it. -->
-  <header class="inspector-head" class:draggable={dragReady}>
-    <span class="material-symbols-outlined head-icon" title={subject.kicker} aria-hidden="true" data-testid="inspector-kind" data-kind={subject.kicker}>{subject.icon}</span>
+  <header class="inspector-head" class:draggable={view.dragReady}>
+    <span class="material-symbols-outlined head-icon" title={view.subject.kicker} aria-hidden="true" data-testid="inspector-kind" data-kind={view.subject.kicker}>{view.subject.icon}</span>
     <h2 class="head-title" id="inspector-title">
-      <span data-testid="inspector-title">{subject.title}</span>{#if subject.kicker}<span class="visually-hidden">, {subject.kicker}</span>{/if}
+      <span data-testid="inspector-title">{view.subject.title}</span>{#if view.subject.kicker}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
     </h2>
   </header>
   <!-- The body takes focus (it scrolls from the keyboard). -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div bind:this={bodyEl} class="inspector-body studio-scroller" data-testid="inspector-body" role="region" aria-labelledby="inspector-title" tabindex="0">
+  <div bind:this={view.bodyEl} class="inspector-body studio-scroller" data-testid="inspector-body" role="region" aria-labelledby="inspector-title" tabindex="0">
   {#if shownHit}
     {@const hit = shownHit}
     {@const showRiver = Boolean(hit.river)}
-    {@const showRoute = Boolean(hit.route && isRouteOverlayActive(hit.route))}
+    {@const showRoute = Boolean(hit.route && view.isRouteOverlayActive(hit.route))}
     <!-- First the thing inspected, then the ground it stands on. -->
-    {#if subject.kind === 'realm' && realm}
+    {#if view.subject.kind === 'realm' && view.realm}
       <div class="fact-row tabular" data-testid="inspector-realm">
-        {#if realm.capital}
+        {#if view.realm.capital}
           <abbr class="metric-chip" title="Capital">
             <span class="material-symbols-outlined" aria-hidden="true">castle</span>
-            <span><span class="visually-hidden">Capital: </span>{realm.capital}</span>
+            <span><span class="visually-hidden">Capital: </span>{view.realm.capital}</span>
           </abbr>
         {/if}
-        {#if realm.provinces > 0}
+        {#if view.realm.provinces > 0}
           <abbr class="metric-chip" title="Provinces" data-testid="inspector-realm-provinces">
             <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>
-            <span>{realm.provinces.toLocaleString('en-US')}<span class="visually-hidden"> {realm.provinces === 1 ? 'province' : 'provinces'}</span></span>
+            <span>{view.realm.provinces.toLocaleString('en-US')}<span class="visually-hidden"> {view.realm.provinces === 1 ? 'province' : 'provinces'}</span></span>
           </abbr>
         {/if}
         <abbr class="metric-chip" title="Settlements">
           <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
-          <span>{realm.settlements.toLocaleString('en-US')}<span class="visually-hidden"> settlements</span></span>
+          <span>{view.realm.settlements.toLocaleString('en-US')}<span class="visually-hidden"> settlements</span></span>
         </abbr>
         <abbr class="metric-chip" title="Population">
           <span class="material-symbols-outlined" aria-hidden="true">groups</span>
-          <span>{realm.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
+          <span>{view.realm.population.toLocaleString('en-US')}<span class="visually-hidden"> people</span></span>
         </abbr>
       </div>
       <div class="realm-language-row" data-testid="inspector-realm-languages">
         <span class="material-symbols-outlined realm-row-icon" title="Official languages" aria-hidden="true">translate</span>
-        {#if realm.officialLanguages.length > 0}
+        {#if view.realm.officialLanguages.length > 0}
           <span class="realm-inline-list">
-            {#each realm.officialLanguages as lang, idx (lang.id)}
+            {#each view.realm.officialLanguages as lang, idx (lang.id)}
               <span class="realm-inline-item">
                 <span class="faith-dot" style:background-color={lang.colorHex} aria-hidden="true"></span>
                 <span class="faith-name">{lang.name}</span>
@@ -1052,16 +122,16 @@
                   <span class="faith-meta">(Classical)</span>
                 {/if}
               </span>
-              {#if idx < realm.officialLanguages.length - 1}
+              {#if idx < view.realm.officialLanguages.length - 1}
                 <span class="context-sep" aria-hidden="true">·</span>
               {/if}
             {/each}
           </span>
-        {:else if realm.deFactoLanguage}
+        {:else if view.realm.deFactoLanguage}
           <span class="realm-inline-item">
-            <span class="faith-dot" style:background-color={realm.deFactoLanguage.colorHex} aria-hidden="true"></span>
+            <span class="faith-dot" style:background-color={view.realm.deFactoLanguage.colorHex} aria-hidden="true"></span>
             <span class="faith-meta">De facto:</span>
-            <span class="faith-name">{realm.deFactoLanguage.name}</span>
+            <span class="faith-name">{view.realm.deFactoLanguage.name}</span>
           </span>
         {:else}
           <span class="faith-meta">No official language</span>
@@ -1069,14 +139,14 @@
       </div>
       <div class="realm-faith-row" data-testid="inspector-realm-religion">
         <span class="material-symbols-outlined realm-row-icon" title="Official religions" aria-hidden="true">flare</span>
-        {#if realm.officialReligions.length > 0}
+        {#if view.realm.officialReligions.length > 0}
           <span class="realm-inline-list">
-            {#each realm.officialReligions as rel, idx (rel.id)}
+            {#each view.realm.officialReligions as rel, idx (rel.id)}
               <span class="realm-inline-item">
                 <span class="faith-dot" style:background-color={rel.colorHex} aria-hidden="true"></span>
                 <span class="faith-name">{rel.name}</span>
               </span>
-              {#if idx < realm.officialReligions.length - 1}
+              {#if idx < view.realm.officialReligions.length - 1}
                 <span class="context-sep" aria-hidden="true">·</span>
               {/if}
             {/each}
@@ -1086,16 +156,16 @@
         {/if}
       </div>
     {/if}
-    {@const holyStatus = hit.settlement ? holyStatusFor(hit.settlement) : null}
+    {@const holyStatus = hit.settlement ? view.holyStatusFor(hit.settlement) : null}
     {@const streetHolyStatus =
-      streetReligion?.religion && holyStatus && streetReligion.religion.id === holyStatus.religion.id
+      view.streetReligion?.religion && holyStatus && view.streetReligion.religion.id === holyStatus.religion.id
         ? holyStatus
         : null}
     {@const activeWard =
-      hit.settlement && subject.kind === 'street'
+      hit.settlement && view.subject.kind === 'street'
         ? (hit.ward ??
-          (subject.ward
-            ? (hit.settlement.wards.find((w) => w.id === subject.ward?.id) ?? null)
+          (view.subject.ward
+            ? (hit.settlement.wards.find((w) => w.id === view.subject.ward?.id) ?? null)
             : null))
         : null}
     {@const activeWardTagLabel =
@@ -1115,7 +185,7 @@
         : null}
     {@const isRuinedLandmarkHit = Boolean(hit.landmark?.ruined)}
     {@const craftSubjectKind =
-      subject.kind === 'street' && !hit.periUrbanGood
+      view.subject.kind === 'street' && !hit.periUrbanGood
         ? feature?.kind === 'landmark'
           ? feature.landmarkKind
           : hit.landmark
@@ -1124,9 +194,9 @@
         : null}
     {@const urbanCraftOutput =
       hit.settlement && craftSubjectKind
-        ? resolveUrbanCraftOutput(craftSubjectKind, hit.settlement)
+        ? view.resolveUrbanCraftOutput(craftSubjectKind, hit.settlement)
         : null}
-    {#if hit.settlement && (subject.ward || subject.landUse || streetReligion || activeWardTagLabel || isRuinedLandmarkHit || urbanCraftOutput || hit.periUrbanGood || (hit.building && hit.periUrbanLabel))}
+    {#if hit.settlement && (view.subject.ward || view.subject.landUse || view.streetReligion || activeWardTagLabel || isRuinedLandmarkHit || urbanCraftOutput || hit.periUrbanGood || (hit.building && hit.periUrbanLabel))}
       {@const townId = hit.settlement.id}
       <div class="street-focus-block" data-testid="inspector-street-focus">
         {#if urbanCraftOutput}
@@ -1169,30 +239,30 @@
             </abbr>
           </div>
         {/if}
-        {#if streetReligion}
+        {#if view.streetReligion}
           <div class="street-religion-section" data-testid="inspector-building-religion">
             <div class="street-religion-row">
               <span class="material-symbols-outlined realm-row-icon" title="Religion" aria-hidden="true">flare</span>
-              {#if streetReligion.religion}
-                <span class="faith-dot" style:background-color={streetReligion.religion.colorHex} aria-hidden="true"></span>
+              {#if view.streetReligion.religion}
+                <span class="faith-dot" style:background-color={view.streetReligion.religion.colorHex} aria-hidden="true"></span>
               {/if}
-              <span class="faith-name"><span class="visually-hidden">Religion: </span>{streetReligion.label}</span>
+              <span class="faith-name"><span class="visually-hidden">Religion: </span>{view.streetReligion.label}</span>
               {#if streetHolyStatus}
                 <span class="context-sep" aria-hidden="true">·</span>
                 <span class="holy-role">{streetHolyStatus.role}</span>
               {/if}
             </div>
-            {#if streetReligion.religion}
-              {@const rel = streetReligion.religion}
+            {#if view.streetReligion.religion}
+              {@const rel = view.streetReligion.religion}
               {@const supreme = rel.deities[0]}
-              {@const litLang = liturgicalLanguageFor(rel)}
-              {@const topSpoken = sortedSettlementLanguages(hit.settlement)[0]}
+              {@const litLang = view.liturgicalLanguageFor(rel)}
+              {@const topSpoken = view.sortedSettlementLanguages(hit.settlement)[0]}
               {@const showLiturgical = Boolean(litLang && litLang.id !== topSpoken?.language.id)}
               {#if supreme || rel.tenets.length > 0 || showLiturgical}
                 <dl class="religion-facts" data-testid="inspector-building-religion-details">
                   {#if supreme}
                     <div>
-                      <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                      <dt>{view.FIGURE_LABEL[supreme.kind]}</dt>
                       <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
                     </div>
                   {/if}
@@ -1213,19 +283,19 @@
             {/if}
           </div>
         {/if}
-        {#if subject.ward || subject.landUse || activeWardTagLabel}
+        {#if view.subject.ward || view.subject.landUse || activeWardTagLabel}
           <div class="fact-row">
-            {#if subject.ward}
-              {@const ward = subject.ward}
+            {#if view.subject.ward}
+              {@const ward = view.subject.ward}
               <button type="button" class="item-chip with-sign" title="Ward" onclick={() => store.goToCityItem(townId, { kind: 'ward', wardId: ward.id })}>
                 <span class="material-symbols-outlined" aria-hidden="true">holiday_village</span>
                 <span><span class="visually-hidden">Ward: </span>{ward.name}</span>
               </button>
             {/if}
-            {#if subject.landUse}
+            {#if view.subject.landUse}
               <abbr class="metric-chip" title="Land use">
                 <span class="material-symbols-outlined" aria-hidden="true">category</span>
-                <span><span class="visually-hidden">Land use: </span>{subject.landUse}</span>
+                <span><span class="visually-hidden">Land use: </span>{view.subject.landUse}</span>
               </abbr>
             {/if}
             {#if activeWardTagLabel}
@@ -1250,7 +320,7 @@
           <div class="fact-row">
             <abbr class="metric-chip" title="Structure">
               <span class="material-symbols-outlined" aria-hidden="true">home</span>
-              <span>{buildingKindLabel(hit.building.kind)}</span>
+              <span>{view.buildingKindLabel(hit.building.kind)}</span>
             </abbr>
           </div>
         {/if}
@@ -1304,18 +374,18 @@
         layeringMode: 'native',
       }}
       {@const archHeritageLabel = formatArchitectureHeritage(settlementArch, allCultures)}
-      {@const settlementCultures = sortedSettlementCultures(s)}
-      {@const topInstitutions = prioritizeInstitutions(s.institutions)}
-      {@const tier = TIER[s.administrativeTier]}
-      {@const bucket = wealthBucket(s.economy.prosperity, worldProsperity)}
+      {@const settlementCultures = view.sortedSettlementCultures(s)}
+      {@const topInstitutions = view.prioritizeInstitutions(s.institutions)}
+      {@const tier = view.TIER[s.administrativeTier]}
+      {@const bucket = wealthBucket(s.economy.prosperity, view.worldProsperity)}
       {@const trade = townTrade(s.economy.surplusDeficit, 5)}
       {@const character = townCharacter(s.economy.sectors, resolveSettlementScaleBand(s.population, s.administrativeTier))}
-      {@const maxShare = Math.max(0.01, ...STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
-      {@const faiths = sortedSettlementFaiths(s)}
-      {@const spokenLanguages = sortedSettlementLanguages(s)}
+      {@const maxShare = Math.max(0.01, ...view.STRATA.map((st) => s.economy.wealthShares[st.id] ?? 0))}
+      {@const faiths = view.sortedSettlementFaiths(s)}
+      {@const spokenLanguages = view.sortedSettlementLanguages(s)}
       {@const allLanguages = store.summary?.languages ?? []}
-      <div class="settlement-card tabular" class:leads={subject.kind === 'settlement'} data-testid="inspector-settlement">
-        {#if subject.kind !== 'settlement'}
+      <div class="settlement-card tabular" class:leads={view.subject.kind === 'settlement'} data-testid="inspector-settlement">
+        {#if view.subject.kind !== 'settlement'}
           <div class="settlement-header">
             <div class="settlement-title-group">
               <span class="material-symbols-outlined city-icon" title={tier.label} aria-hidden="true">{tier.icon}</span>
@@ -1392,7 +462,7 @@
             <span data-testid="inspector-character">{townSummary(bucket, character)}</span>
           </h3>
           <ol class="strata">
-            {#each STRATA as stratum (stratum.id)}
+            {#each view.STRATA as stratum (stratum.id)}
               {@const share = s.economy.wealthShares[stratum.id] ?? 0}
               <li>
                 <span class="stratum-plot">
@@ -1423,7 +493,7 @@
             </h3>
             {#if holyStatus && !streetHolyStatus}
               {@const supreme = holyStatus.religion.deities[0]}
-              {@const litLang = liturgicalLanguageFor(holyStatus.religion)}
+              {@const litLang = view.liturgicalLanguageFor(holyStatus.religion)}
               {@const showLiturgical = Boolean(litLang && litLang.id !== spokenLanguages[0]?.language.id)}
               <div class="holy-callout" data-testid="inspector-holy-site">
                 <div class="holy-head">
@@ -1434,7 +504,7 @@
                   <dl class="religion-facts">
                     {#if supreme}
                       <div>
-                        <dt>{FIGURE_LABEL[supreme.kind]}</dt>
+                        <dt>{view.FIGURE_LABEL[supreme.kind]}</dt>
                         <dd>{supreme.name}{supreme.epithet ? `, ${supreme.epithet}` : ''}</dd>
                       </div>
                     {/if}
@@ -1537,7 +607,7 @@
         {/if}
 
         <div class="form-line" data-testid="settlement-physical-form">
-          {formatPhysicalForm(s)}
+          {view.formatPhysicalForm(s)}
         </div>
 
         {#if s.wards.length > 0}
@@ -1612,7 +682,7 @@
       {/if}
     </div>
     {#if !hit.settlement && hit.ruralLandUse && hit.ruralLandUse !== 'none'}
-      {@const luSpec = ruralLandUseSpec(hit.ruralLandUse)}
+      {@const luSpec = view.ruralLandUseSpec(hit.ruralLandUse)}
       {#if luSpec}
         <div class="subdivision-lines ground-subdivisions" data-testid="inspector-rural-land-use">
           <div class="subdivision-row">
@@ -1806,7 +876,7 @@
           </span>
         {/if}
         {#if showRoute && hit.route}
-          {@const rt = formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress)}
+          {@const rt = view.formatRouteSummary(hit.route, hit.routeServiceKinds, hit.routeHasExpress)}
           <span class="feature-badge" data-testid="inspector-route">
             {#if rt.icon === null}
               <AirshipIcon />
@@ -1819,83 +889,83 @@
       {:else}
         <span class="landform-hint">
           <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
-          <span>{formatLandformHint(hit.biome, hit.elevationMeters)}</span>
+          <span>{view.formatLandformHint(hit.biome, hit.elevationMeters)}</span>
         </span>
       {/if}
     </div>
     </section>
   {/if}
   </div>
-  {#if dragReady}
+  {#if view.dragReady}
     <button
-      bind:this={handleEl}
+      bind:this={view.handleEl}
       id="inspector-drag-handle"
       type="button"
       class="drag-handle-btn"
-      class:dragging
+      class:dragging={view.dragging}
       data-testid="inspector-drag-handle"
       aria-label="Move inspector. Drag, use arrow keys, or press Enter for move options."
       aria-haspopup="menu"
-      aria-expanded={moveMenuOpen ? 'true' : 'false'}
+      aria-expanded={view.moveMenuOpen ? 'true' : 'false'}
       title="Move inspector (drag, arrow keys, or click)"
       commandfor="inspector-move-menu"
       command="toggle-popover"
-      onpointerdown={startPointerDrag}
-      onpointermove={onPointerMove}
-      onpointerup={endPointerDrag}
-      onpointercancel={endPointerDrag}
-      onlostpointercapture={endPointerDrag}
-      ondblclick={onHandleDoubleClick}
-      onclick={onHandleClick}
-      onkeydown={onHandleKeyDown}
+      onpointerdown={view.startPointerDrag}
+      onpointermove={view.onPointerMove}
+      onpointerup={view.endPointerDrag}
+      onpointercancel={view.endPointerDrag}
+      onlostpointercapture={view.endPointerDrag}
+      ondblclick={view.onHandleDoubleClick}
+      onclick={view.onHandleClick}
+      onkeydown={view.onHandleKeyDown}
     ></button>
     <!-- Immediately after its trigger so browsers add no implicit aria-details -->
     <div
-      bind:this={moveMenuEl}
+      bind:this={view.moveMenuEl}
       id="inspector-move-menu"
       class="studio-panel move-menu-popover"
       data-testid="inspector-move-menu"
       popover="auto"
-      ontoggle={onMoveMenuToggle}
-      oncommand={onMoveMenuCommand}
+      ontoggle={view.onMoveMenuToggle}
+      oncommand={view.onMoveMenuCommand}
     >
       <!-- Nested focusgroup, not on the popover itself (native focusgroup infers menu role) -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        bind:this={moveMenuGroupEl}
+        bind:this={view.moveMenuGroupEl}
         class="move-menu-group"
         focusgroup="menu nomemory"
         aria-labelledby="inspector-drag-handle"
-        onkeydown={onMoveMenuKeyDown}
+        onkeydown={view.onMoveMenuKeyDown}
       >
-        <button type="button" data-testid="inspector-move-up" onclick={() => runMenuStep('up')}>
+        <button type="button" data-testid="inspector-move-up" onclick={() => view.runMenuStep('up')}>
           <span>Move up</span><span class="hint" aria-hidden="true">↑</span>
         </button>
-        <button type="button" data-testid="inspector-move-down" onclick={() => runMenuStep('down')}>
+        <button type="button" data-testid="inspector-move-down" onclick={() => view.runMenuStep('down')}>
           <span>Move down</span><span class="hint" aria-hidden="true">↓</span>
         </button>
-        <button type="button" data-testid="inspector-move-left" onclick={() => runMenuStep('left')}>
+        <button type="button" data-testid="inspector-move-left" onclick={() => view.runMenuStep('left')}>
           <span>Move left</span><span class="hint" aria-hidden="true">←</span>
         </button>
-        <button type="button" data-testid="inspector-move-right" onclick={() => runMenuStep('right')}>
+        <button type="button" data-testid="inspector-move-right" onclick={() => view.runMenuStep('right')}>
           <span>Move right</span><span class="hint" aria-hidden="true">→</span>
         </button>
         <hr />
-        <button type="button" data-testid="inspector-dock-top" onclick={() => runMenuDock('top')}>
+        <button type="button" data-testid="inspector-dock-top" onclick={() => view.runMenuDock('top')}>
           <span>Dock top</span>
         </button>
-        <button type="button" data-testid="inspector-dock-bottom" onclick={() => runMenuDock('bottom')}>
+        <button type="button" data-testid="inspector-dock-bottom" onclick={() => view.runMenuDock('bottom')}>
           <span>Dock bottom</span>
         </button>
-        <button type="button" data-testid="inspector-dock-left" onclick={() => runMenuDock('left')}>
+        <button type="button" data-testid="inspector-dock-left" onclick={() => view.runMenuDock('left')}>
           <span>Dock left</span>
         </button>
-        <button type="button" data-testid="inspector-dock-right" onclick={() => runMenuDock('right')}>
+        <button type="button" data-testid="inspector-dock-right" onclick={() => view.runMenuDock('right')}>
           <span>Dock right</span>
         </button>
-        {#if repositioned}
+        {#if view.repositioned}
           <hr />
-          <button type="button" data-testid="inspector-reset-pos" onclick={runMenuReset}>
+          <button type="button" data-testid="inspector-reset-pos" onclick={view.runMenuReset}>
             <span>Reset position</span><span class="hint" aria-hidden="true">Home</span>
           </button>
         {/if}
