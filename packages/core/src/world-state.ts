@@ -422,6 +422,8 @@ export interface WorldState {
   routes: Route[];
   /** Countryside agricultural, extractive, and rural craft/processing sites. */
   ruralSites?: RuralSite[];
+  /** First-class terrain-routed spur roads linking countryside `ruralSites` to the road network. */
+  ruralRoutes?: Route[];
   /** Train services over the rail routes, when rail is on (owner request 2026-11-19). */
   railServices?: RailService[];
 }
@@ -626,6 +628,7 @@ export function createEmptyWorldState(meta: WorldMeta, mesh: MeshGraph): WorldSt
     settlements: [],
     routes: [],
     ruralSites: [],
+    ruralRoutes: [],
   };
 }
 

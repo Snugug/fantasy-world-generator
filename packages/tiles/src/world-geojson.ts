@@ -1279,7 +1279,10 @@ export function buildWorldGeoJsonSources(
   const seenLandSegments = new Set<string>();
   const seenSeaSegments = new Set<string>();
   const routeFeatures: GeoJSON.Feature[] = [];
-  const landSeaRiverRoutes = state.routes
+  const allSurfaceRoutes = state.ruralRoutes?.length
+    ? [...state.routes, ...state.ruralRoutes]
+    : state.routes;
+  const landSeaRiverRoutes = allSurfaceRoutes
     .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
     .map((r) => {
       const surfaceCat =

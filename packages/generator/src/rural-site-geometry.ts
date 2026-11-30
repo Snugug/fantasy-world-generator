@@ -190,7 +190,8 @@ export function synthesizeRuralSiteGeometry(
       siteCorridors.push([p0[0], p0[1], p1[0], p1[1], halfW + 6]);
     }
   }
-  for (const rt of state.routes ?? []) {
+  const allRoutes = state.ruralRoutes?.length ? [...(state.routes ?? []), ...state.ruralRoutes] : (state.routes ?? []);
+  for (const rt of allRoutes) {
     if (rt.medium !== 'land' && rt.medium !== 'rail') continue;
     const isOwnSpur = rt.toRuralSiteId === site.id;
     const c = rt.coordinates;

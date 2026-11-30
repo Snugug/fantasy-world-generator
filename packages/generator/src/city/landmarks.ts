@@ -1310,7 +1310,9 @@ export function placeCityLandmarks(
         const testOuter =
           ri === 0
             ? rectPoly(s * 1.32, s * 1.04, ang, rx, ry)
-            : regularPoly(8, s * 0.74, ang, rx, ry);
+            : ri === 1
+              ? regularPoly(10, s * 0.78, ang, rx, ry)
+              : rectPoly(s * 1.28, s * 0.66, ang, rx, ry);
         if (!streetIndex.clear([testOuter], LANDMARK_STREET_MARGIN_M)) continue;
         pos = [rx, ry];
         break;

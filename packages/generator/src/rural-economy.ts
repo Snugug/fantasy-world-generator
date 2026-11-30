@@ -721,8 +721,8 @@ function coarseClusterHash(lon: number, lat: number, seed: number, freq: number)
 export function generateRuralEconomy(state: WorldState): void {
   const { mesh, cells, settlements, cultures, namebases } = state;
   // Clear previously generated unpinned rural-site spur routes before regenerating
-  state.routes = state.routes.filter((r) => r.toRuralSiteId === undefined || r.pinned);
   const routes = state.routes;
+  const ruralRoutes: Route[] = (state.ruralRoutes ?? []).filter((r) => r.pinned);
   const n = mesh.cellCount;
 
   if (!cells.ruralLandUse || cells.ruralLandUse.length !== n) {
@@ -733,6 +733,7 @@ export function generateRuralEconomy(state: WorldState): void {
   const pinnedSites = (state.ruralSites ?? []).filter((s) => s.pinned);
   if (n === 0 || settlements.length === 0) {
     state.ruralSites = pinnedSites;
+    state.ruralRoutes = ruralRoutes;
     return;
   }
 
@@ -1567,7 +1568,7 @@ export function generateRuralEconomy(state: WorldState): void {
       },
       pinned: false,
     };
-    routes.push(route);
+    ruralRoutes.push(route);
   };
 
   for (const site of sitesForSpurs) {
@@ -1671,12 +1672,13 @@ export function generateRuralEconomy(state: WorldState): void {
 
   // Deterministic ordering by id
   ruralSites.sort((a, b2) => a.id - b2.id);
+  ruralRoutes.sort((a, b2) => a.id - b2.id);
   state.ruralSites = ruralSites;
+  state.ruralRoutes = ruralRoutes;
 }
 
 /**
- * Remaps `state.ruralSites` lon/lat and rotates `orientationRad` during world rescale/rotation.
- * (Rural-site spur roads are first-class `state.routes` and are remapped automatically with routes.)
+ * Remaps `state.ruralSites` lon/lat, `orientationRad`, and `state.ruralRoutes` during world rescale/rotation.
  */
 export function remapRuralSites(
   state: WorldState,
@@ -1684,14 +1686,32 @@ export function remapRuralSites(
   quarterTurnsCw: 0 | 1 | 2 | 3,
 ): void {
   const sites = state.ruralSites;
-  if (!sites || sites.length === 0) return;
-  const rotDelta = -quarterTurnsCw * (Math.PI * 0.5);
-  for (const site of sites) {
-    const [lon, lat] = remapPoint(site.lon, site.lat);
-    site.lon = lon;
-    site.lat = lat;
-    if (quarterTurnsCw !== 0) {
-      site.orientationRad = detAtan2(detSin(site.orientationRad + rotDelta), detCos(site.orientationRad + rotDelta));
+  if (sites && sites.length > 0) {
+    const rotDelta = -quarterTurnsCw * (Math.PI * 0.5);
+    for (const site of sites) {
+      const [lon, lat] = remapPoint(site.lon, site.lat);
+      site.lon = lon;
+      site.lat = lat;
+      if (quarterTurnsCw !== 0) {
+        site.orientationRad = detAtan2(detSin(site.orientationRad + rotDelta), detCos(site.orientationRad + rotDelta));
+      }
+    }
+  }
+  const ruralRoutes = state.ruralRoutes;
+  if (ruralRoutes && ruralRoutes.length > 0) {
+    const R = state.meta.planetRadiusMeters;
+    for (const r of ruralRoutes) {
+      const coords = r.coordinates;
+      let lengthM = 0;
+      for (let i = 0; i + 1 < coords.length; i += 2) {
+        const [lon, lat] = remapPoint(coords[i]!, coords[i + 1]!);
+        coords[i] = lon;
+        coords[i + 1] = lat;
+        if (i >= 2) {
+          lengthM += haversineMeters(coords[i - 2]!, coords[i - 1]!, lon, lat, R);
+        }
+      }
+      r.lengthMeters = lengthM;
     }
   }
 }

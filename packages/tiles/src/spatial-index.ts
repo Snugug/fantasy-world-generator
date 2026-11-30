@@ -366,7 +366,8 @@ export class SpatialQueryEngine {
     const rtItems: Array<
       IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
     > = [];
-    for (const route of state.routes) {
+    const allRoutes = state.ruralRoutes?.length ? [...state.routes, ...state.ruralRoutes] : state.routes;
+    for (const route of allRoutes) {
       for (let i = 0; i < route.coordinates.length - 2; i += 2) {
         const ax = route.coordinates[i]!;
         const ay = route.coordinates[i + 1]!;

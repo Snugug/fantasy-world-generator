@@ -36,8 +36,8 @@ export const DEMAND_TONNES_PER_CAPITA: Readonly<Record<TradeGood, number>> = {
   grain: 0.25,
   fish: 0.02,
   livestock: 0.03,
-  dairy: 0.013,
-  fruit: 0.015,
+  dairy: 0.0004,
+  fruit: 0.0004,
   salt: 0.005,
   timber: 0.15,
   stone: 0.05,
@@ -49,10 +49,10 @@ export const DEMAND_TONNES_PER_CAPITA: Readonly<Record<TradeGood, number>> = {
   metalware: 0.004,
   pottery: 0.006,
   leatherwork: 0.002,
-  spirits: 0.006,
-  cider: 0.004,
-  wine: 0.004,
-  'olive-oil': 0.003,
+  spirits: 0.01,
+  cider: 0.0002,
+  wine: 0.0002,
+  'olive-oil': 0.00015,
   glassware: 0.0005,
   paper: 0.0002,
 };
@@ -69,8 +69,8 @@ export const RAW_YIELD_TONNES_PER_WORKER: Readonly<Record<TradeGood, number>> = 
   grain: 0.6,
   fish: 0.15,
   livestock: 0.08,
-  dairy: 0.048,
-  fruit: 0.095,
+  dairy: 0.0016,
+  fruit: 0.002,
   salt: 0.05,
   timber: 0.4,
   stone: 0.15,
@@ -129,7 +129,8 @@ export const WORKSHOP_SHARE: Readonly<Record<AdministrativeTier, number>> = {
   provincial: 0.12,
   capital: 0.15,
 };
-export const TONNES_PER_WORKSHOP_WORKER = 1.5;
+/** Per-worker nominal capacity across all manufactured sectors (scaled from 1.5 across 7 sectors to 10 sectors so the 6 core crafts keep their calibrated 1.5/7 rate while the 4 climate-gated beverage/oil goods share one slot). */
+export const TONNES_PER_WORKSHOP_WORKER = (1.5 * 10) / 7;
 export const INPUT_TONNES_PER_OUTPUT = 1.5;
 
 const MANUFACTURED_GOODS = TRADE_GOODS.filter((g) => TRADE_GOOD_SPECS[g].category === 'manufactured');
@@ -165,7 +166,6 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
     let spiceShare = 0;
     let fruitAcc = 0;
     let dairyAcc = 0;
-    let seismicOreBoost = 0;
     let gemVeins = 0;
     let medCells = 0;
     let wineCells = 0;
@@ -179,9 +179,6 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
       const precip = cells.precipMm[c] ?? 700;
       const seismic = hasSeismic ? (cells.seismicHazard![c] ?? 0) : 0;
       if (elev > STONE_MIN_ELEVATION_M) highShare++;
-      if (seismic >= 115 && elev >= 450) {
-        seismicOreBoost += 0.35;
-      }
       if ((seismic >= 110 && elev >= 500) || elev >= 1150) {
         gemVeins += 1;
       } else if (elev >= 600 && (biome === 'tropical-rainforest' || biome === 'tropical-seasonal-forest' || biome === 'savanna' || biome === 'desert')) {
@@ -223,7 +220,7 @@ export function computeHinterlandScores(state: WorldState): Map<number, Hinterla
         ciderCells++;
       }
     }
-    const oreScore = Math.min(1, p.miningScore + seismicOreBoost / n);
+    const oreScore = p.miningScore;
     // Rare gem deposits occur only in geologically active/highland mining districts (with deterministic rarity gate)
     const gemSeedRoll = createPrng((s.citySeed ^ 0x51a7b9d3) >>> 0).next();
     const gemsScore =
@@ -857,7 +854,7 @@ export const STATE_TRAFFIC_PREMIUM = 8;
  * cleaner coastal corridors and cohesive polity borders lower per-km paving costs, so 11 paved more
  * road than cart road on continents-2026 and mediterranean; 9.5 keeps trails > cart roads > paved roads.
  */
-export const PAVING_BUDGET_PER_CAPITA = 9.5;
+export const PAVING_BUDGET_PER_CAPITA = 9.3;
 
 export interface UpgradeCandidate {
   linkId: number;

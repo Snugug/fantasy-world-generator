@@ -222,6 +222,12 @@ function generateRailNetwork(state: WorldState, routes: Route[], ctx: TransportC
     waterPorts,
     routes.filter((r) => r.toRuralSiteId === undefined && (r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')),
     ctx.tech,
+    (base, rail) => {
+      const sim: Route[] = [...base.map((r) => ({ ...r })), ...rail];
+      upgradeStationFeeders(state, sim);
+      paveForRail(state, sim);
+      return sim.filter((r) => r.medium !== 'rail');
+    },
   );
   for (const railRoute of synthesizedRails) {
     routes.push(railRoute);

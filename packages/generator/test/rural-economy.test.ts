@@ -340,13 +340,13 @@ describe('Agriculture, livestock, mining, and rural industry', () => {
     expect(garden.form.toLowerCase()).not.toContain('market');
     expect(resolveInstitutionLabel('mill', 'eastern-slavic', 'standard')).toBe('Flour Mill');
 
-    // 3. Countryside mines & rural sites receive first-class terrain-routed `Route` spurs in `state.routes`
+    // 3. Countryside mines & rural sites receive first-class terrain-routed `Route` spurs in `state.ruralRoutes`
     const world = makeSmallWorld(2026);
     for (const rs of world.ruralSites ?? []) {
       expect(rs.name, `rural site name ${rs.name}`).not.toMatch(/\b(Sheepfold|Grange|Croft|Colliery|Fulling|Glasshouse|Byre)\b/i);
       expect(ruralSiteTypeLabel(rs), `rural site type ${rs.name}`).not.toMatch(/\b(Sheepfold|Grange|Croft|Colliery|Fulling|Glasshouse|Byre)\b/i);
     }
-    const ruralRoutes = world.routes.filter((r) => r.toRuralSiteId !== undefined);
+    const ruralRoutes = world.ruralRoutes ?? [];
     expect(ruralRoutes.length).toBeGreaterThan(0);
     for (const r of ruralRoutes) {
       expect(r.medium).toBe('land');
