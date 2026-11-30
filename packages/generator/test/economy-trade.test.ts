@@ -24,6 +24,7 @@ import {
   synthesizeSettlementOntologies,
 } from '../src/index.js';
 import { getRoadEconomy } from '../src/land-routes.js';
+import { railWorld, SMALL_RAIL_WORLD_OPTIONS, smallRailWorld } from './helpers/rail-worlds.js';
 import {
   GOOD_VALUE,
   PROSPERITY_MAX,
@@ -104,10 +105,10 @@ function once<T>(build: () => T): () => T {
 }
 
 /**
- * The default world for seed 2026, generated once for the whole file (a full world takes several
- * seconds). Tests only read it; a test that has to change a world works on a copy.
+ * The default world for seed 2026 (the calibration world `continents-2026`), read back from the
+ * worlds kept on disk. Tests only read it; a test that has to change a world works on a copy.
  */
-const defaultWorld = once(() => generateWorld({ worldSeed: 2026 }));
+const defaultWorld = (): WorldState => railWorld('continents-2026');
 
 /**
  * A world generated as far as its settlements: terrain, climate, biomes, cultures, polities and
@@ -693,7 +694,9 @@ describe('economy feeds the settlement ontology', () => {
   });
 
   it('a pinned settlement keeps its population when the ontology and the rail network are rebuilt', () => {
-    const state = structuredClone(w());
+    // Rebuilding rail asks nothing of a world's size: the small rail world.
+    const state = structuredClone(smallRailWorld());
+    expect(state.routes.some((r) => r.medium === 'rail')).toBe(true);
     const s = state.settlements.find((x) => x.administrativeTier === 'municipal')!;
     s.pinned = true;
     s.population = 12_345;
@@ -704,9 +707,12 @@ describe('economy feeds the settlement ontology', () => {
   });
 
   it('unpinned population is the road economy population, not a tier roll', () => {
-    const econ = getRoadEconomy(w());
+    // The road economy's own record is kept beside a world only in the run that generates it; the
+    // transport networks are planned after it and do not change a population.
+    const generated = generateWorld(SMALL_RAIL_WORLD_OPTIONS, { stopBeforeTransport: true });
+    const econ = getRoadEconomy(generated);
     expect(econ).toBeDefined();
-    for (const s of w().settlements) {
+    for (const s of generated.settlements) {
       expect(s.population, `settlement ${s.id}`).toBe(Math.round(econ!.population.get(s.id)!));
     }
   });
@@ -772,15 +778,15 @@ describe('economy feeds the settlement ontology', () => {
   });
 
   it('sectors and surface-route pilgrimage and military traffic ignore the transit networks', () => {
-    const off = generateWorld({ worldSeed: 2026, transportTech: { rail: false, airship: false, teleportation: false } });
-    expect(w().routes.some((r) => r.medium === 'rail')).toBe(true);
-    expect(DEFAULT_TRANSPORT_TECH.rail).toBe(true);
+    const on = smallRailWorld();
+    const off = generateWorld({ ...SMALL_RAIL_WORLD_OPTIONS, transportTech: { rail: false, airship: false, teleportation: false } });
+    for (const medium of ['rail', 'airship', 'teleportation']) expect(on.routes.some((r) => r.medium === medium), medium).toBe(true);
     const sectors = (state: WorldState) => state.settlements.map((s) => ({ id: s.id, sectors: s.economy.sectors }));
-    expect(sectors(off)).toEqual(sectors(w()));
+    expect(sectors(off)).toEqual(sectors(on));
     const surface = (state: WorldState) =>
       state.routes
         .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')
         .map((r) => ({ id: r.id, traffic: r.traffic }));
-    expect(surface(off)).toEqual(surface(w()));
+    expect(surface(off)).toEqual(surface(on));
   });
 });

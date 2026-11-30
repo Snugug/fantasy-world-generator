@@ -19,7 +19,7 @@ import { BULK_EXPORTER_SHARE, bulkExporterIds } from '../src/bulk-exporters.js';
 import { SKYPORT_POPULATION_SCALE, computeCityMetrics, restoreStationFeeders, type TransportNetwork } from '../src/transport-networks.js';
 import { computeDryLandComponents } from '../src/road-graph.js';
 import { hashWorldState } from './helpers/hash-world.js';
-import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
+import { OWNER_WORLD, railWorld, SMALL_RAIL_WORLD_OPTIONS, smallRailWorld } from './helpers/rail-worlds.js';
 
 /**
  * Rail as drawn, the transport settings, and how a step of line is priced. Expected values are the
@@ -457,12 +457,15 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
   }, 120_000);
 
   it('rebuilding with airships switched off gives the world a fresh generation without airships gives, and leaves rail untouched', () => {
-    const rail = continents().routes.filter((r) => r.medium === 'rail');
+    const rail = smallRailWorld().routes.filter((r) => r.medium === 'rail');
     expect(rail.length).toBeGreaterThan(0);
-    const off = without('airship');
+    expect(smallRailWorld().routes.some((r) => r.medium === 'airship')).toBe(true);
+    const off = structuredClone(smallRailWorld());
+    off.meta.params.transportTech.airship = false;
+    rebuildTransportNetworks(off, 'airship');
     expect(off.routes.some((r) => r.medium === 'teleportation')).toBe(true);
     const fresh = generateWorld({
-      worldSeed: 2026,
+      ...SMALL_RAIL_WORLD_OPTIONS,
       transportTech: { ...DEFAULT_TRANSPORT_TECH, airship: false },
     });
     expect(hashWorldState(off)).toBe(hashWorldState(fresh));
@@ -470,7 +473,8 @@ describe('Transport technology: rail-gated skyports, toggles and rebuild', () =>
   }, 120_000);
 
   it('rebuilding from rail with unchanged toggles reproduces the same world', () => {
-    const w = structuredClone(continents());
+    const w = structuredClone(smallRailWorld());
+    expect(w.routes.some((r) => r.medium === 'rail')).toBe(true);
     const before = hashWorldState(w);
     rebuildTransportNetworks(w, 'rail');
     expect(hashWorldState(w)).toBe(before);

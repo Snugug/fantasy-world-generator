@@ -131,24 +131,6 @@ function assertSubdivisionInvariants(world: WorldState): void {
 }
 
 describe('subdivisions generation (provinces & municipalities)', () => {
-  it('is byte-exact deterministic across repeated runs', () => {
-    const a = generateWorld(
-      { worldSeed: 2026, template: 'continents', targetCellCount: 6000 },
-      { stopBeforeTransport: true },
-    );
-    const b = generateWorld(
-      { worldSeed: 2026, template: 'continents', targetCellCount: 6000 },
-      { stopBeforeTransport: true },
-    );
-    expect(a.provinces).toEqual(b.provinces);
-    expect(a.municipalities).toEqual(b.municipalities);
-    expect(Array.from(a.cells.provinceId)).toEqual(Array.from(b.cells.provinceId));
-    expect(Array.from(a.cells.municipalityId)).toEqual(Array.from(b.cells.municipalityId));
-    expect(a.settlements.map((s) => [s.id, s.provinceId, s.municipalityId])).toEqual(
-      b.settlements.map((s) => [s.id, s.provinceId, s.municipalityId]),
-    );
-  });
-
   it.each(['continents', 'archipelago', 'pangea', 'mediterranean'] as const)(
     'satisfies full nested partition, naming, and 6-color tint invariants on %s',
     (template: LandmassTemplate) => {

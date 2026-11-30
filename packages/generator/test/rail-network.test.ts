@@ -4,7 +4,7 @@ import { rebuildTransportNetworks } from '../src/index.js';
 import { railPlanReportFor } from '../src/rail.js';
 import { findNearestCell } from '../src/voronoi-geom.js';
 import { CALIBRATION_WORLDS } from './helpers/golden-worlds.js';
-import { railWorld as world } from './helpers/rail-worlds.js';
+import { railWorld as world, smallRailWorld } from './helpers/rail-worlds.js';
 
 /**
  * The rail network is a set of lines through stations (rail rework, design §10):
@@ -228,7 +228,7 @@ describe('rail network: lines through stations', () => {
 
 describe('rail network: paved road is all rail reads of a road', () => {
   it('with the same paved roads, changing which other roads are cart roads and which are trails does not change where rail goes', () => {
-    const w = structuredClone(world('continents-2026'));
+    const w = structuredClone(smallRailWorld());
     const before = railOf(w).map((r) => [r.fromSettlementId, r.toSettlementId, Array.from(r.cellPath)]);
     expect(before.length).toBeGreaterThan(0);
     let swapped = 0;
@@ -246,7 +246,7 @@ describe('rail network: paved road is all rail reads of a road', () => {
 
 describe('rail network: pinned routes', () => {
   it('a pinned rail route is kept exactly when rail is rebuilt with rail on', () => {
-    const w = structuredClone(world('continents-2026'));
+    const w = structuredClone(smallRailWorld());
     const pinned = railOf(w)[0]!;
     pinned.pinned = true;
     const snapshot = JSON.stringify({ ...pinned, cellPath: Array.from(pinned.cellPath), coordinates: Array.from(pinned.coordinates) });

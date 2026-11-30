@@ -2,6 +2,7 @@ import { computeWorldBounds, type WorldGenerationParams, type WorldState } from 
 import { describe, expect, it } from 'vitest';
 import { generateWorld, rebuildTransportNetworks, recomputeSubdivisions } from '../src/index.js';
 import { hashWorldState } from './helpers/hash-world.js';
+import { OWNER_WORLD, railWorld } from './helpers/rail-worlds.js';
 
 /**
  * JavaScript engines agree exactly on `+ - * /`, `sqrt`, `pow` and `hypot`, but not on the last
@@ -149,9 +150,9 @@ const APP_2026: Partial<WorldGenerationParams> & { worldSeed: number } = {
 };
 
 // The owner's world (the app's options for seed 2026): the world on which the app and Node were seen
-// to disagree. Built once and shared; tests that change a world work on a copy.
-let plainWorld: WorldState | null = null;
-const plainAppWorld = (): WorldState => (plainWorld ??= generate(APP_2026));
+// to disagree. Generated with the engine's own maths and read back from the kept worlds; tests that
+// change a world work on a copy.
+const plainAppWorld = (): WorldState => railWorld(OWNER_WORLD);
 
 describe('engine independence of the routes stage', () => {
   it('the nudge helper really moves results by one ulp and restores Math', () => {
@@ -175,7 +176,8 @@ describe('engine independence of the routes stage', () => {
     const copy = structuredClone(plainAppWorld());
     base.meta.params.transportTech.airship = false;
     copy.meta.params.transportTech.airship = false;
-    rebuildTransportNetworks(base, 'rail');
+    // The rail of the world as generated stands: only the networks after it are built again.
+    rebuildTransportNetworks(base, 'airship');
     const restore = installNudge(0xbeef);
     try {
       rebuildTransportNetworks(copy, 'rail');

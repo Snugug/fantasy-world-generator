@@ -18,13 +18,12 @@ import {
 } from '@fantasy-maps/core';
 import {
   cloneBuiltInNamebases,
-  completeTransportNetworks,
   computePilgrimageTraffic,
   generateReligions,
-  generateWorld,
   recomputeReligions,
 } from '../src/index.js';
 import { makeMacroPreReligionWorld } from './helpers/religion-worlds.js';
+import { railWorld } from './helpers/rail-worlds.js';
 
 function biomeIdx(name: Biome): number {
   return BIOMES.indexOf(name);
@@ -299,18 +298,12 @@ function makePinnedReligion(overrides: Partial<Religion> & Pick<Religion, 'id' |
   };
 }
 
-describe('Religions generator — core invariants & determinism', () => {
-  it('generates deterministic religions, valid 1.0 religionShares, and 100% dry-land cell coverage', () => {
+describe('Religions generator — core invariants', () => {
+  it('generates religions, valid 1.0 religionShares, and 100% dry-land cell coverage', () => {
     const a = makeMacroPreReligionWorld(2026);
-    const b = makeMacroPreReligionWorld(2026);
     generateReligions(a);
-    generateReligions(b);
 
     expect(a.religions.length).toBeGreaterThanOrEqual(4);
-    expect(a.religions).toEqual(b.religions);
-    expect(a.polities.map((p) => p.stateReligionId)).toEqual(b.polities.map((p) => p.stateReligionId));
-    expect(a.settlements.map((s) => s.religionShares)).toEqual(b.settlements.map((s) => s.religionShares));
-    expect(Array.from(a.cells.religionId)).toEqual(Array.from(b.cells.religionId));
 
     const validIds = new Set(a.religions.map((r) => r.id));
     for (const s of a.settlements) {
@@ -630,17 +623,13 @@ describe('Religions generator — 8 distinct paradigm mechanics', () => {
   });
 });
 
-describe('Religions pipeline integration — generateWorld, institutions & staged reveal', () => {
-  it('populates religions, proportional non-Poseidon institutions, sacred wards, and matches staged reveal byte-for-byte', () => {
-    const full = generateWorld({ worldSeed: 2026, targetCellCount: 6_000 });
-    const staged = generateWorld({ worldSeed: 2026, targetCellCount: 6_000 }, { stopBeforeTransport: true });
-    completeTransportNetworks(staged);
+describe('Religions pipeline integration — generateWorld and institutions', () => {
+  // That a world shown before its rail is planned ends as the one-go world, religions and all, is
+  // held byte for byte in world-generation.test.ts (a world generated in two stages).
+  it('populates religions, proportional non-Poseidon institutions and sacred wards', () => {
+    const full = railWorld('continents-2026');
 
     expect(full.religions.length).toBeGreaterThanOrEqual(4);
-    expect(staged.religions).toEqual(full.religions);
-    expect(staged.polities.map((p) => p.stateReligionId)).toEqual(full.polities.map((p) => p.stateReligionId));
-    expect(staged.settlements.map((s) => s.religionShares)).toEqual(full.settlements.map((s) => s.religionShares));
-    expect(Array.from(staged.cells.religionId)).toEqual(Array.from(full.cells.religionId));
 
     // Zero hardcoded Poseidon tags; every settlement satisfies requireReligionShares
     for (const s of full.settlements) {

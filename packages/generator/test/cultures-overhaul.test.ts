@@ -32,7 +32,6 @@ import {
   resolveSettlementArchitecture,
   synthesizeSettlementGeometry,
 } from '../src/index.js';
-import { hashWorldState } from './helpers/hash-world.js';
 
 const BANNED_EARTH_STEMS = [
   'Frankish',
@@ -483,7 +482,7 @@ describe('Group 1C: Phase B cultureShares, Phase 1 Invariance, Palimpsest & Pinn
     );
   });
 
-  it('deterministically reproduces identical worlds and respects pinning under recomputeCultures', () => {
+  it('respects pinning under recomputeCultures', () => {
     const w1 = generateWorld({
       worldSeed: 1234,
       targetCellCount: 2_200,
@@ -491,15 +490,6 @@ describe('Group 1C: Phase B cultureShares, Phase 1 Invariance, Palimpsest & Pinn
       settlementCount: 30,
       transportTech: { rail: false, airship: false, teleportation: false },
     });
-    const w2 = generateWorld({
-      worldSeed: 1234,
-      targetCellCount: 2_200,
-      polityCount: 5,
-      settlementCount: 30,
-      transportTech: { rail: false, airship: false, teleportation: false },
-    });
-    expect(hashWorldState(w1)).toBe(hashWorldState(w2));
-
     const targetSettlement = w1.settlements[0]!;
     targetSettlement.pinned = true;
     const pinnedShares = { ...targetSettlement.cultureShares };

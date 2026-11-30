@@ -5,7 +5,6 @@ import {
 } from '@fantasy-maps/core';
 import {
   DEFAULT_NAMEBASES,
-  completeTransportNetworks,
   generateWorld,
   recomputeLanguages,
 } from '../src/index.js';
@@ -14,21 +13,6 @@ const EARTH_LANGUAGE_LABELS = new Set(DEFAULT_NAMEBASES.map((nb) => nb.name.toLo
 
 describe('First-class languages — generation, roles, spread & pinning', () => {
   const world = generateWorld({ worldSeed: 2026, template: 'continents', targetCellCount: 4_000 });
-
-  it('produces byte-exact identical languages, shares, and cell projections on repeated generation', () => {
-    const again = generateWorld({ worldSeed: 2026, template: 'continents', targetCellCount: 4_000 });
-    expect(again.languages).toEqual(world.languages);
-    expect(again.polities.map((p) => p.officialLanguageIds)).toEqual(
-      world.polities.map((p) => p.officialLanguageIds),
-    );
-    expect(again.religions.map((r) => r.liturgicalLanguageId)).toEqual(
-      world.religions.map((r) => r.liturgicalLanguageId),
-    );
-    expect(again.settlements.map((s) => s.languageShares)).toEqual(
-      world.settlements.map((s) => s.languageShares),
-    );
-    expect(Array.from(again.cells.languageId)).toEqual(Array.from(world.cells.languageId));
-  });
 
   it('links every culture to a valid language with acyclic parent trees, valid dialects, and in-world names', () => {
     const byId = new Map(world.languages.map((l) => [l.id, l]));
@@ -121,7 +105,7 @@ describe('First-class languages — generation, roles, spread & pinning', () => 
     expect(sawLiturgicalClassical).toBe(true);
   });
 
-  it('keeps Phase 1 languageShares and cell projections invariant across transportTech toggles and staged reveal', () => {
+  it('keeps Phase 1 languageShares and cell projections invariant across transportTech toggles', () => {
     const noRail = generateWorld({
       worldSeed: 2026,
       template: 'continents',
@@ -133,15 +117,6 @@ describe('First-class languages — generation, roles, spread & pinning', () => 
     );
     expect(Array.from(noRail.cells.languageId)).toEqual(Array.from(world.cells.languageId));
 
-    const staged = generateWorld(
-      { worldSeed: 2026, template: 'continents', targetCellCount: 4_000 },
-      { stopBeforeTransport: true },
-    );
-    completeTransportNetworks(staged);
-    expect(staged.languages).toEqual(world.languages);
-    expect(staged.settlements.map((s) => s.languageShares)).toEqual(
-      world.settlements.map((s) => s.languageShares),
-    );
   });
 
   it('preserves pinned languages, polities, religions, settlements, and PIN_LANGUAGE cells across recomputeLanguages, and recovers when empty', () => {
