@@ -22,6 +22,7 @@ import {
   buildLandUseGeoJsonSource,
   buildLanguageGeoJsonSource,
   buildMunicipalityOverlaySources,
+  buildNaturalLandmarksGeoJsonSource,
   buildProvinceOverlaySources,
   buildReligionGeoJsonSource,
   buildRuralSitesGeoJsonSource,
@@ -47,7 +48,9 @@ import type {
 import { WorldStages } from './world-stages.js';
 import {
   computePolityGeoSummaries,
+  computeTerritoryGeographySummaries,
   extractCityA11yDetails,
+  extractNaturalLandmarks,
 } from '../lib/map-a11y/worker-helpers.js';
 import type { TransportJob, TransportJobResult } from './transport.worker.js';
 import type { TileWorkerRequest, TileWorkerResponse } from './tile.worker.js';
@@ -646,6 +649,7 @@ function ensurePoolHydratedForCurrentWorld(): void {
     cellsSource: cellsOverlayEnabledGen === targetGen ? cachedCellsSource : null,
     landUseSource: landUseOverlayEnabledGen === targetGen ? cachedLandUseSource : null,
     ruralSitesSource: landUseOverlayEnabledGen === targetGen ? cachedRuralSitesSource : null,
+    naturalLandmarksSource: getNaturalLandmarksBundle(state).source,
   };
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
@@ -892,6 +896,26 @@ function generateWithProgress(
   });
 }
 
+const naturalLandmarksCache = new WeakMap<
+  WorldState,
+  {
+    extracted: ReturnType<typeof extractNaturalLandmarks>;
+    source: GeoJSON.FeatureCollection;
+    extraChars: string;
+  }
+>();
+
+function getNaturalLandmarksBundle(state: WorldState) {
+  const cached = naturalLandmarksCache.get(state);
+  if (cached) return cached;
+  const extracted = extractNaturalLandmarks(state);
+  const source = buildNaturalLandmarksGeoJsonSource(extracted.naturalLandmarks);
+  const extraChars = extracted.naturalLandmarks.map((lm) => lm.name).join('');
+  const entry = { extracted, source, extraChars };
+  naturalLandmarksCache.set(state, entry);
+  return entry;
+}
+
 function postGenerated(
   requestId: number,
   mode: WorkerGenerationMode,
@@ -899,6 +923,9 @@ function postGenerated(
   pipeline: TilePipeline,
   complete = true,
 ): void {
+  const polityGeo = computePolityGeoSummaries(state);
+  const { naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds } =
+    getNaturalLandmarksBundle(state).extracted;
   const response: WorkerResponse = {
     type: 'generated',
     requestId,
@@ -909,7 +936,8 @@ function postGenerated(
       polities: state.polities,
       provinces: state.provinces ?? [],
       municipalities: state.municipalities ?? [],
-      polityGeo: computePolityGeoSummaries(state),
+      polityGeo,
+      territoryGeography: computeTerritoryGeographySummaries(state, polityGeo, naturalLandmarks),
       cultures: state.cultures,
       architecturalSpheres: state.architecturalSpheres ?? [],
       religions: state.religions,
@@ -917,6 +945,10 @@ function postGenerated(
       namebaseNames: Object.fromEntries(state.namebases.map((nb) => [nb.id, nb.name])),
       hasTectonics: (state.tectonicPlates?.length ?? 0) > 0,
       volcanoes: state.volcanoes ?? [],
+      volcanoSacredReligionIds,
+      naturalLandmarks,
+      lakeNames,
+      lakeOutlines,
       ruralSites: state.ruralSites ?? [],
       settlements: state.settlements,
       riverCount: state.rivers.length,
@@ -1129,6 +1161,7 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
   const preservedCells = cellsOverlayActive ? cachedCellsSource : null;
   const preservedLandUse = landUseOverlayActive ? cachedLandUseSource : null;
   const preservedRuralSites = landUseOverlayActive ? cachedRuralSitesSource : null;
+  const nat = getNaturalLandmarksBundle(state);
   cityGeometryCache.clear();
   ruralSiteGeometryCache.clear();
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
@@ -1144,6 +1177,8 @@ function adoptCompleteWorld(requestId: number, state: WorldState, planningMs: nu
       cellsSource: preservedCells,
       landUseSource: preservedLandUse,
       ruralSitesSource: preservedRuralSites,
+      naturalLandmarksSource: nat.source,
+      extraAtlasChars: nat.extraChars,
       resolveRuralSiteGeometry,
     }),
   );
@@ -1256,13 +1291,16 @@ function openKeptWorld(
       const kept: WorkerResponse = { type: 'madeBefore', requestId };
       self.postMessage(kept);
       cityGeometryCache.clear();
+      const nat = getNaturalLandmarksBundle(state);
       // Reuse a cached glyph atlas ONLY if it matches this world's exact sorted character set;
       // otherwise build a fresh atlas for this world's names and cache it for subsequent loads.
-      const charsetKey = collectWorldAtlasCharset(state);
+      const charsetKey = collectWorldAtlasCharset(state, nat.extraChars);
       const cachedAtlas = (await loadCachedGlyphAtlas(charsetKey)) ?? undefined;
       if (requestId !== latestWorldRequestId) return;
       const nextPipeline = timed(requestId, 'tile-pipeline', () =>
         new TilePipeline(state, cachedAtlas, resolveSettlementGeometry, {
+          naturalLandmarksSource: nat.source,
+          extraAtlasChars: nat.extraChars,
           resolveRuralSiteGeometry,
         }),
       );
@@ -1294,12 +1332,15 @@ function buildWorld(msg: PipelineRequest): void {
   const { state, unfinished } = stages.build(worldSeed, params, { stageTransport: true });
   invalidateWorldTerrainCache(state);
   // A fresh glyph atlas: a world built here may have names the world shown before did not.
+  const nat = getNaturalLandmarksBundle(state);
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, undefined, resolveSettlementGeometry, {
+      naturalLandmarksSource: nat.source,
+      extraAtlasChars: nat.extraChars,
       resolveRuralSiteGeometry,
     }),
   );
-  void saveCachedGlyphAtlas(collectWorldAtlasCharset(state), nextPipeline.glyphAtlas);
+  void saveCachedGlyphAtlas(collectWorldAtlasCharset(state, nat.extraChars), nextPipeline.glyphAtlas);
   spatialIndex = timed(
     requestId,
     'spatial-index',

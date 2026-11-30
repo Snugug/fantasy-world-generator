@@ -20,8 +20,12 @@ import {
 } from './city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from './line-buffer.js';
 import { triangulateVtPolygons, type PolygonGpuBuffers, type VtLikeFeature } from './polygon-buffer.js';
-import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from './sdf-atlas.js';
-import { layoutTileSymbols, type SymbolGpuBuffers } from './symbol-buffer.js';
+import { buildSdfGlyphAtlas, NATURAL_MARKER_CHARS, type SdfGlyphAtlas } from './sdf-atlas.js';
+import {
+  createSymbolCollisionTree,
+  layoutTileSymbols,
+  type SymbolGpuBuffers,
+} from './symbol-buffer.js';
 import { buildTerrainFieldTile, hydrateTerrainCache, type TerrainCacheSnapshot } from './terrain-tile.js';
 import {
   buildWorldGeoJsonSources,
@@ -54,6 +58,10 @@ export interface TilePipelineInitOptions {
   landUseSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Countryside Rural Sites point GeoJSON collection; omit on cold load for 0 ms overhead. */
   ruralSitesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional Natural Landmarks (peaks, forests, lakes) point GeoJSON collection. */
+  naturalLandmarksSource?: GeoJSON.FeatureCollection | null;
+  /** Extra label characters (e.g. from extracted forests/peaks/lakes) to include in the SDF atlas. */
+  extraAtlasChars?: string;
   /** Optional lazy synthesizer for high-zoom (`z>=9`) countryside rural site complexes. */
   resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
 }
@@ -92,7 +100,6 @@ const MACRO_TRANSIT_SOURCES = new Set<string>([
   'airships',
   'teleportation',
 ]);
-const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'mines-quarries', 'rural-sites'] as const;
 
 interface SubdivisionVtBundle {
   polygons: ReturnType<typeof geojsonvt> | null;
@@ -104,17 +111,19 @@ interface SubdivisionVtBundle {
  * Returns the canonical sorted deduplicated character set needed for `state`'s SDF glyph atlas.
  * Used both to construct the atlas and as a cache key so identical charsets reuse one atlas.
  */
-export function collectWorldAtlasCharset(state: WorldState): string {
+export function collectWorldAtlasCharset(state: WorldState, extraChars = ''): string {
   const raw =
     " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" +
     ARCHITECTURAL_LABEL_EXTRA_CHARS +
+    Object.values(NATURAL_MARKER_CHARS).join('') +
     state.settlements.map((s) => s.name + s.wards.map((w) => w.name).join('')).join('') +
     state.polities.map((p) => p.name).join('') +
     (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
     (state.municipalities ?? []).map((m) => m.name).join('') +
     state.rivers.map((r) => r.name).join('') +
     (state.volcanoes ?? []).map((v) => v.name).join('') +
-    (state.ruralSites ?? []).map((rs) => rs.name).join('');
+    (state.ruralSites ?? []).map((rs) => rs.name).join('') +
+    extraChars;
   return Array.from(new Set(Array.from(raw))).sort().join('');
 }
 
@@ -132,6 +141,7 @@ export class TilePipeline {
   private cellsVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private landUseVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  private naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null = null;
   private readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly ruralSiteBboxIndex: RuralSiteBBoxIndex;
@@ -159,7 +169,11 @@ export class TilePipeline {
           tolerance: 0.25,
           extent: 4096,
           buffer:
-            name === 'country-labels' || name === 'city-labels' || name === 'rivers' ? 1024 : 128,
+            name === 'country-labels' || name === 'city-labels' || name === 'rivers'
+              ? 1024
+              : name === 'volcanoes' || name === 'rural-sites' || name === 'mines-quarries'
+                ? 512
+                : 128,
           lineMetrics: true,
         }),
       );
@@ -198,6 +212,9 @@ export class TilePipeline {
     if (options?.landUseSource || options?.ruralSitesSource) {
       this.setLandUseSources(options.landUseSource ?? null, options.ruralSitesSource ?? null);
     }
+    if (options?.naturalLandmarksSource) {
+      this.setNaturalLandmarksSource(options.naturalLandmarksSource);
+    }
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
@@ -206,7 +223,9 @@ export class TilePipeline {
     if (glyphAtlas) {
       this.glyphAtlas = glyphAtlas;
     } else {
-      this.glyphAtlas = buildSdfGlyphAtlas(collectWorldAtlasCharset(state));
+      this.glyphAtlas = buildSdfGlyphAtlas(
+        collectWorldAtlasCharset(state, options?.extraAtlasChars ?? ''),
+      );
     }
   }
 
@@ -428,13 +447,30 @@ export class TilePipeline {
     });
   }
 
-  /** Compiles ONLY the lazy `volcanoes` symbol buffer for `coord` (used to patch cached tiles). */
+  private getSourceFeatures(
+    primary: ReturnType<typeof geojsonvt> | null,
+    fallbackKey?: string,
+    coord?: TileCoord,
+  ): VtLikeFeature[] {
+    if (!coord) return [];
+    const idx = primary ?? (fallbackKey ? this.vtIndexes.get(fallbackKey) : undefined);
+    return (idx?.getTile(coord.z, coord.x, coord.y)?.features ?? []) as unknown as VtLikeFeature[];
+  }
+
+  /** Compiles the `volcanoes` symbol buffer for `coord`, respecting higher-priority settlements. */
   compileVolcanoesTile(coord: TileCoord): { buffer: SymbolGpuBuffers; transferables: ArrayBuffer[] } {
-    const vtTile = this.volcanoesVtIndex?.getTile(coord.z, coord.x, coord.y);
-    const buffer = layoutTileSymbols(
-      (vtTile?.features ?? []) as unknown as VtLikeFeature[],
+    const sharedTree = createSymbolCollisionTree();
+    layoutTileSymbols(
+      this.getSourceFeatures(null, 'city-labels', coord),
       this.glyphAtlas,
       coord.z,
+      sharedTree,
+    );
+    const buffer = layoutTileSymbols(
+      this.getSourceFeatures(this.volcanoesVtIndex, 'volcanoes', coord),
+      this.glyphAtlas,
+      coord.z,
+      sharedTree,
     );
     const transferables: ArrayBuffer[] = [];
     if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
@@ -551,6 +587,22 @@ export class TilePipeline {
         : null;
   }
 
+  /** Installs or clears the Natural Landmarks (peaks, forests, lakes) vector-tile index. */
+  setNaturalLandmarksSource(collection: GeoJSON.FeatureCollection | null): void {
+    this.naturalLandmarksVtIndex =
+      collection && collection.features.length > 0
+        ? geojsonvt(collection, {
+            maxZoom: 20,
+            indexMaxZoom: 7,
+            indexMaxPoints: 200_000,
+            tolerance: 0.25,
+            extent: 4096,
+            buffer: 512,
+            lineMetrics: false,
+          })
+        : null;
+  }
+
   /** Compiles ONLY the lazy `land-use` polygon and `rural-sites` symbol buffers for `coord`. */
   compileLandUseTile(coord: TileCoord): {
     landUse: PolygonGpuBuffers;
@@ -559,15 +611,33 @@ export class TilePipeline {
   } {
     const luTile = this.landUseVtIndex?.getTile(coord.z, coord.x, coord.y);
     const landUse = triangulateVtPolygons((luTile?.features ?? []) as unknown as VtLikeFeature[]);
-    const rsTile = (this.ruralSitesVtIndex ?? this.vtIndexes.get('rural-sites'))?.getTile(
-      coord.z,
-      coord.x,
-      coord.y,
-    );
-    const ruralSites = layoutTileSymbols(
-      (rsTile?.features ?? []) as unknown as VtLikeFeature[],
+    const sharedTree = createSymbolCollisionTree();
+    layoutTileSymbols(this.getSourceFeatures(null, 'city-labels', coord), this.glyphAtlas, coord.z, sharedTree);
+    layoutTileSymbols(
+      this.getSourceFeatures(this.volcanoesVtIndex, 'volcanoes', coord),
       this.glyphAtlas,
       coord.z,
+      sharedTree,
+    );
+    if (this.naturalLandmarksVtIndex) {
+      layoutTileSymbols(
+        this.getSourceFeatures(this.naturalLandmarksVtIndex, undefined, coord),
+        this.glyphAtlas,
+        coord.z,
+        sharedTree,
+      );
+    }
+    layoutTileSymbols(
+      this.getSourceFeatures(null, 'mines-quarries', coord),
+      this.glyphAtlas,
+      coord.z,
+      sharedTree,
+    );
+    const ruralSites = layoutTileSymbols(
+      this.getSourceFeatures(this.ruralSitesVtIndex, 'rural-sites', coord),
+      this.glyphAtlas,
+      coord.z,
+      sharedTree,
     );
     const transferables: ArrayBuffer[] = [];
     const push = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
@@ -712,36 +782,38 @@ export class TilePipeline {
       pushBuf(buf);
     }
 
-    for (const src of SYMBOL_SOURCES) {
-      const vtTile = this.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
-      const buf = layoutTileSymbols(
-        (vtTile?.features ?? []) as unknown as VtLikeFeature[],
-        this.glyphAtlas,
-        coord.z,
-      );
-      symbols[src] = buf;
-      pushBuf(buf);
-    }
+    // Realm/province/municipality titles float independently in their own collision tree;
+    // all point icons + names share one cross-layer collision tree in strict visual priority order.
+    const countryBuf = layoutTileSymbols(
+      this.getSourceFeatures(null, 'country-labels', coord),
+      this.glyphAtlas,
+      coord.z,
+    );
+    symbols['country-labels'] = countryBuf;
+    pushBuf(countryBuf);
 
-    if (this.volcanoesVtIndex) {
-      const vtTile = this.volcanoesVtIndex.getTile(coord.z, coord.x, coord.y);
+    const sharedPointTree = createSymbolCollisionTree();
+    const pointOrder: Array<{
+      name: string;
+      primary: ReturnType<typeof geojsonvt> | null;
+      fallback?: string;
+      requirePrimary?: boolean;
+    }> = [
+      { name: 'city-labels', primary: null, fallback: 'city-labels' },
+      { name: 'volcanoes', primary: this.volcanoesVtIndex, fallback: 'volcanoes' },
+      { name: 'natural-landmarks', primary: this.naturalLandmarksVtIndex, requirePrimary: true },
+      { name: 'mines-quarries', primary: null, fallback: 'mines-quarries' },
+      { name: 'rural-sites', primary: this.ruralSitesVtIndex, fallback: 'rural-sites' },
+    ];
+    for (const entry of pointOrder) {
+      if (entry.requirePrimary && !entry.primary) continue;
       const buf = layoutTileSymbols(
-        (vtTile?.features ?? []) as unknown as VtLikeFeature[],
+        this.getSourceFeatures(entry.primary, entry.fallback, coord),
         this.glyphAtlas,
         coord.z,
+        sharedPointTree,
       );
-      symbols['volcanoes'] = buf;
-      pushBuf(buf);
-    }
-
-    if (this.ruralSitesVtIndex) {
-      const vtTile = this.ruralSitesVtIndex.getTile(coord.z, coord.x, coord.y);
-      const buf = layoutTileSymbols(
-        (vtTile?.features ?? []) as unknown as VtLikeFeature[],
-        this.glyphAtlas,
-        coord.z,
-      );
-      symbols['rural-sites'] = buf;
+      symbols[entry.name] = buf;
       pushBuf(buf);
     }
 

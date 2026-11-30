@@ -542,6 +542,22 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       uniforms: { u_textColor: [0.22, 0.15, 0.09, 0.96], u_haloColor: [0.96, 0.91, 0.8, 0.95] },
     },
     {
+      id: 'natural-landmarks',
+      source: 'natural-landmarks',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.18, 0.12, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+    },
+    {
+      id: 'volcanoes',
+      source: 'volcanoes',
+      primitive: 'symbol',
+      visible: true,
+      opacity: 1.0,
+      uniforms: { u_textColor: [0.24, 0.1, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
+    },
+    {
       id: 'country-labels',
       source: 'country-labels',
       primitive: 'symbol',
@@ -580,14 +596,6 @@ export const FANTASY_PARCHMENT_STYLE: MapStyleSpec = {
       visible: true,
       opacity: 1.0,
       uniforms: { u_textColor: [0.11, 0.07, 0.03, 1.0], u_haloColor: [0.97, 0.94, 0.85, 0.98] },
-    },
-    {
-      id: 'volcanoes',
-      source: 'volcanoes',
-      primitive: 'symbol',
-      visible: false,
-      opacity: 1.0,
-      uniforms: { u_textColor: [0.24, 0.1, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
     },
     {
       id: 'mines-quarries',

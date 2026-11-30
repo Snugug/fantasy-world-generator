@@ -2,6 +2,7 @@
 import RBush from 'rbush';
 import type { VtLikeFeature } from './polygon-buffer.js';
 import {
+  NATURAL_MARKER_CHARS,
   RANK_MARKER_CHARS,
   RURAL_SITE_MARKER_CHARS,
   VOLCANO_ACTIVE_CHAR,
@@ -22,10 +23,17 @@ interface BBoxItem {
   maxY: number;
 }
 
+export type SymbolBBoxItem = BBoxItem;
+
+export function createSymbolCollisionTree(): RBush<BBoxItem> {
+  return new RBush<BBoxItem>();
+}
+
 export function layoutTileSymbols(
   features: ReadonlyArray<VtLikeFeature>,
   atlas: SdfGlyphAtlas,
   tileZoom: number = 6,
+  sharedCollisionTree?: RBush<BBoxItem>,
 ): SymbolGpuBuffers {
   const sorted = [...features]
     .filter((f) => f.type === 1 && typeof f.tags?.name === 'string')
@@ -35,7 +43,7 @@ export function layoutTileSymbols(
         Number(a.tags?.priority ?? a.tags?.category ?? 0),
     );
 
-  const collisionTree = new RBush<BBoxItem>();
+  const collisionTree = sharedCollisionTree ?? new RBush<BBoxItem>();
   const verts: number[] = [];
   const indices: number[] = [];
   let vBase = 0;
@@ -117,6 +125,7 @@ export function layoutTileSymbols(
     const isMunicipalityLabel = category >= 6.5 && category < 7.5;
     const isVolcano = category >= 29.5 && category < 34.5;
     const isRuralSite = category >= 39.5 && category < 45.5;
+    const isNaturalFeature = category >= 59.5 && category < 63.5;
     const isMicroLabel = category >= 19.5 && category < 29.5;
     const minZoom =
       f.tags?.minZoom !== undefined
@@ -125,23 +134,28 @@ export function layoutTileSymbols(
           ? 14
           : isMunicipalityLabel
             ? 6
-            : isProvinceLabel
+            : isProvinceLabel || isRuralSite
               ? 4
-              : isRuralSite
-                ? 4
+              : isNaturalFeature
+                ? 3
                 : isVolcano || isRealmTitle || category >= 4
                   ? 0
                   : 4;
     if (tileZoom < minZoom) continue;
     if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
 
-    if (isRuralSite) {
-      const ruralKey = Math.max(40, Math.min(44, Math.round(category))) as 40 | 41 | 42 | 43 | 44;
-      const iconSize = 12.0;
+    if (isRuralSite || isNaturalFeature) {
+      const iconSize = isNaturalFeature ? 12.8 : 13.0;
       const halfIcon = iconSize * 0.5;
-      const haloWidth = 1.75;
-      const iconCategory = ruralKey + 10; // 50..54
-      const textCategory = ruralKey; // 40..44
+      const haloWidth = isNaturalFeature ? 1.9 : 1.85;
+      const markerKey = isNaturalFeature
+        ? (Math.max(60, Math.min(62, Math.round(category))) as 60 | 61 | 62)
+        : (Math.max(40, Math.min(44, Math.round(category))) as 40 | 41 | 42 | 43 | 44);
+      const iconCategory = markerKey + 10; // 50..54 rural, 70..72 natural
+      const textCategory = markerKey; // 40..44 rural, 60..62 natural
+      const markerChar = isNaturalFeature
+        ? NATURAL_MARKER_CHARS[markerKey as 60 | 61 | 62]
+        : RURAL_SITE_MARKER_CHARS[markerKey as 40 | 41 | 42 | 43 | 44];
 
       const iconPad = (halfIcon + 1.5) * pxToTile;
       const iconBox: BBoxItem = {
@@ -153,7 +167,7 @@ export function layoutTileSymbols(
       if (collisionTree.collides(iconBox)) continue;
       collisionTree.insert(iconBox);
 
-      const markerGlyph = atlas.glyphs[RURAL_SITE_MARKER_CHARS[ruralKey]];
+      const markerGlyph = atlas.glyphs[markerChar];
       if (markerGlyph && inTileBounds) {
         verts.push(
           pt[0], pt[1], -halfIcon, -halfIcon, markerGlyph.u0, markerGlyph.v0, iconSize, haloWidth, priority, iconCategory,
@@ -165,26 +179,29 @@ export function layoutTileSymbols(
         vBase += 4;
       }
 
-      if (tileZoom >= 6 && inTileBounds) {
-        const fontSize = 11.2;
+      const showTopLabel = isNaturalFeature ? tileZoom >= Math.max(4, minZoom) : tileZoom >= 6;
+      if (showTopLabel && inTileBounds) {
+        const fontSize = isNaturalFeature ? 12.5 : 12.2;
         const scale = fontSize / atlasBase;
         const fallbackAdvance = atlasBase * 0.5;
+        const nameChars = Array.from(name);
         let totalAdvance = 0;
-        for (const ch of name) {
+        for (const ch of nameChars) {
           totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
         }
         const baselineY = -(halfIcon + 3.8);
-        const halfW = (totalAdvance * 0.5 + 4) * pxToTile;
+        const zoomGrow = 1 + Math.max(0, Math.min(6, tileZoom - 4)) * 0.08;
+        const halfW = (totalAdvance * 0.5 + 4) * zoomGrow * pxToTile;
         const labelBox: BBoxItem = {
           minX: pt[0] - halfW,
-          minY: pt[1] - (halfIcon + 3.8 + fontSize + 2.0) * pxToTile,
+          minY: pt[1] - (halfIcon + 3.8 + fontSize + 2.0) * zoomGrow * pxToTile,
           maxX: pt[0] + halfW,
           maxY: pt[1] - (halfIcon + 2.2) * pxToTile,
         };
         if (!collisionTree.collides(labelBox)) {
           collisionTree.insert(labelBox);
           let cursorX = -totalAdvance * 0.5;
-          for (const ch of name) {
+          for (const ch of nameChars) {
             const g = atlas.glyphs[ch];
             if (!g) {
               cursorX += (atlasBase / 3) * scale;
@@ -211,9 +228,9 @@ export function layoutTileSymbols(
 
     if (isVolcano) {
       const isActive = category >= 30.5;
-      const iconSize = isActive ? 12.5 : 10.5;
+      const iconSize = 12.8;
       const halfIcon = iconSize * 0.5;
-      const haloWidth = 1.65;
+      const haloWidth = 1.85;
       const iconCategory = isActive ? 33 : 32;
       const textCategory = isActive ? 31 : 30;
 
@@ -240,18 +257,19 @@ export function layoutTileSymbols(
       }
 
       if (tileZoom >= 5 && inTileBounds) {
-        const fontSize = isActive ? 12.2 : 11.2;
+        const fontSize = isActive ? 13.0 : 12.4;
         const scale = fontSize / atlasBase;
         const fallbackAdvance = atlasBase * 0.5;
         let totalAdvance = 0;
         for (const ch of name) {
           totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
         }
-        const baselineY = -(halfIcon + 3.5);
-        const halfW = (totalAdvance * 0.5 + 4) * pxToTile;
+        const baselineY = -(halfIcon + 3.8);
+        const zoomGrow = 1 + Math.max(0, Math.min(6, tileZoom - 4)) * 0.08;
+        const halfW = (totalAdvance * 0.5 + 4) * zoomGrow * pxToTile;
         const labelBox: BBoxItem = {
           minX: pt[0] - halfW,
-          minY: pt[1] - (halfIcon + 3.5 + fontSize + 2.0) * pxToTile,
+          minY: pt[1] - (halfIcon + 3.8 + fontSize + 2.0) * zoomGrow * pxToTile,
           maxX: pt[0] + halfW,
           maxY: pt[1] - (halfIcon + 2.0) * pxToTile,
         };
@@ -309,7 +327,7 @@ export function layoutTileSymbols(
     }
 
     // Macro settlement burg markers (emitted with category = 10 + category) & city text (1..4)
-    const iconSize = category >= 4 ? 14.5 : category === 3 ? 11.5 : category === 2 ? 9.5 : 8.0;
+    const iconSize = category >= 4 ? 14.0 : category === 3 ? 13.2 : category === 2 ? 12.5 : 12.0;
     const halfIcon = iconSize * 0.5;
     const haloWidth = category >= 4 ? 3.2 : category === 3 ? 3.0 : category === 2 ? 2.7 : 2.6;
     const iconCategory = 10 + category;

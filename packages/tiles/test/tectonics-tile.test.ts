@@ -31,15 +31,18 @@ describe('lazy tectonic overlays and spatial hit-testing', () => {
   const tectonicWorld = makeTectonicWorld(2026);
   const nonTectonicWorld = makeNonTectonicWorld(2026);
 
-  it('incurs 0 ms cold-load overhead: omits seismic-zones, fault-lines, and volcanoes when lazy sources are unset', () => {
+  it('incurs 0 ms cold-load overhead for lazy seismic layers while always compiling volcanoes', () => {
     const pipeline = new TilePipeline(tectonicWorld);
     expect(pipeline.glyphAtlas.glyphs[VOLCANO_ACTIVE_CHAR]).toBeDefined();
     expect(pipeline.glyphAtlas.glyphs[VOLCANO_DORMANT_CHAR]).toBeDefined();
 
-    const { payload } = pipeline.getTile({ z: 2, x: 1, y: 1 });
+    const { payload } = pipeline.getTile({ z: 0, x: 0, y: 0 });
     expect(payload.polygons['seismic-zones']).toBeUndefined();
     expect(payload.lines['fault-lines']).toBeUndefined();
-    expect(payload.symbols['volcanoes']).toBeUndefined();
+    expect(payload.symbols['volcanoes']?.indices.length).toBeGreaterThan(0);
+
+    const nonTecPipeline = new TilePipeline(nonTectonicWorld);
+    expect(nonTecPipeline.getTile({ z: 0, x: 0, y: 0 }).payload.symbols['volcanoes']?.indices.length).toBe(0);
   });
 
   it('builds valid GeoJSON for volcanoes, seismic zones, and fault lines on tectonic worlds and empty on non-tectonic worlds', () => {

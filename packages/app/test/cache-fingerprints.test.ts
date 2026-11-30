@@ -13,7 +13,13 @@ describe('the world fingerprint', () => {
       mkdirSync(dirname(join(dir, rel)), { recursive: true });
       writeFileSync(join(dir, rel), text);
     };
-    for (const p of ['core/src/a.ts', 'generator/src/b.ts', 'tiles/src/c.ts', 'app/src/worker/world-stages.ts']) {
+    for (const p of [
+      'core/src/a.ts',
+      'generator/src/b.ts',
+      'tiles/src/c.ts',
+      'app/src/worker/world-stages.ts',
+      'app/src/lib/map-a11y/worker-helpers.ts',
+    ]) {
       write(p, p);
     }
     return { dir, write };

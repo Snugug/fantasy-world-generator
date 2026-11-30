@@ -109,7 +109,7 @@ const TIER_RANK: Record<AdministrativeTier, number> = {
   none: 1,
 };
 
-function formatTierLabel(tier: AdministrativeTier): string {
+export function formatTierLabel(tier: AdministrativeTier): string {
   return tier === 'none' ? 'Village' : formatSlugLabel(tier);
 }
 

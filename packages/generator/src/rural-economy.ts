@@ -1072,6 +1072,7 @@ export function generateRuralEconomy(state: WorldState): void {
   const occupiedCells = new Set<number>();
   for (const s of settlements) occupiedCells.add(s.cellId);
   for (const p of pinnedSites) occupiedCells.add(p.cellId);
+  for (const v of state.volcanoes ?? []) occupiedCells.add(v.cellId);
 
   // Separate settlement clearance (~10-16 km, cleanly outside peri-urban aprons) from
   // site-to-site spacing so rural estates can sit realistically close to market towns without colliding!

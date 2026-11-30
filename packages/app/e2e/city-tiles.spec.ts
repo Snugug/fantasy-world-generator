@@ -155,7 +155,8 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
   await clickUntilStreetFocus(page);
-  await expect(inspector.getByTestId('settlement-culture-style')).toHaveText(styleText1);
+  await expect(inspector.getByTestId('inspector-breadcrumbs')).toBeVisible();
+  await expect(inspector.getByTestId('inspector-settlement')).toHaveCount(0);
   await saveShot(page, 'city-z16-political.png');
 
   // Verify WebGL center region at z16 contains varied architectural pixels (not one uniform brown polygon)

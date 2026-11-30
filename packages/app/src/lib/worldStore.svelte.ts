@@ -49,6 +49,7 @@ import { markLoad, measureLoad } from './perf-marks.js';
 import {
   STREET_A11Y_MIN_ZOOM,
   cityItemFeature,
+  formatTierLabel,
   type CityItemRef,
   type CityA11yCacheEntry,
   type MapA11yFeature,
@@ -182,6 +183,8 @@ function studioSaveStore(onUnavailable: () => void): SaveStore {
   );
 }
 
+export type InspectedTerritory = { kind: 'realm' | 'province' | 'municipality'; id: number };
+
 export interface MapViewReturnEntry {
   lon: number;
   lat: number;
@@ -243,10 +246,26 @@ export class WorldStudioStore {
   hoveredHit = $state<HitTestResult | null>(null);
   /**
    * The place the inspector shows: where the map was last clicked (or the town whose name or marker
-   * was clicked), or the feature last focused from the keyboard. Null while the inspector is closed.
+   * was clicked), a territory opened from breadcrumbs, or the feature last focused from the keyboard.
+   * Null while the inspector is closed.
    */
-  inspected = $state.raw<{ lon: number; lat: number; hit: HitTestResult; feature: MapA11yFeature | null } | null>(null);
-  private inspectRequest = $state.raw<{ requestId: number; lon: number; lat: number; feature: MapA11yFeature | null } | null>(null);
+  inspected = $state.raw<{
+    lon: number;
+    lat: number;
+    hit: HitTestResult | null;
+    feature: MapA11yFeature | null;
+    territory?: InspectedTerritory | null;
+    forcedVolcanoId?: number | null;
+    forcedNaturalLandmarkId?: string | null;
+  } | null>(null);
+  private inspectRequest = $state.raw<{
+    requestId: number;
+    lon: number;
+    lat: number;
+    feature: MapA11yFeature | null;
+    forcedVolcanoId?: number | null;
+    forcedNaturalLandmarkId?: string | null;
+  } | null>(null);
 
   /**
    * The inspector is open, or opening (its place is being looked up). Escape and Space treat both
@@ -366,7 +385,6 @@ export class WorldStudioStore {
   private culturesOverlayRequestedWorldSeq = 0;
   private provincesOverlayRequestedWorldSeq = 0;
   private municipalitiesOverlayRequestedWorldSeq = 0;
-  private volcanoesOverlayRequestedWorldSeq = 0;
   private seismicOverlayRequestedWorldSeq = 0;
   private cellsOverlayRequestedWorldSeq = 0;
   private landUseOverlayRequestedWorldSeq = 0;
@@ -1559,18 +1577,6 @@ export class WorldStudioStore {
     }
     if (
       this.summary.hasTectonics &&
-      isOverlayChecked(this.activeStyle, 'volcanoes') &&
-      this.volcanoesOverlayRequestedWorldSeq !== this.worldSeq
-    ) {
-      this.volcanoesOverlayRequestedWorldSeq = this.worldSeq;
-      this.post({
-        type: 'enableVolcanoesOverlay',
-        epoch: this.tileEpoch,
-        coords: this.collectOrderedCachedTileCoords(),
-      });
-    }
-    if (
-      this.summary.hasTectonics &&
       isOverlayChecked(this.activeStyle, 'seismic-zones') &&
       this.seismicOverlayRequestedWorldSeq !== this.worldSeq
     ) {
@@ -1717,7 +1723,6 @@ export class WorldStudioStore {
     if (
       visible &&
       (overlayId === 'religions' ||
-        overlayId === 'volcanoes' ||
         overlayId === 'seismic-zones' ||
         overlayId === 'cells')
     ) {
@@ -1760,7 +1765,6 @@ export class WorldStudioStore {
     if (
       visible &&
       (layerId === 'religions' ||
-        layerId === 'volcanoes' ||
         layerId === 'seismic-zones' ||
         layerId === 'fault-lines' ||
         layerId === 'cells')
@@ -1812,16 +1816,208 @@ export class WorldStudioStore {
   }
 
   /** Opens the inspector on the place at `lon`, `lat` (once the worker has looked it up). */
-  inspectPlace(lon: number, lat: number, feature: MapA11yFeature | null = null): void {
+  inspectPlace(
+    lon: number,
+    lat: number,
+    feature: MapA11yFeature | null = null,
+    opts?: { forcedVolcanoId?: number | null; forcedNaturalLandmarkId?: string | null },
+  ): void {
     if (!this.summary) return;
     const requestId = this.nextRequestId++;
-    this.inspectRequest = { requestId, lon, lat, feature };
+    this.inspectRequest = {
+      requestId,
+      lon,
+      lat,
+      feature,
+      forcedVolcanoId: opts?.forcedVolcanoId ?? null,
+      forcedNaturalLandmarkId: opts?.forcedNaturalLandmarkId ?? null,
+    };
     // Never the place before under the new place's name: closed until the new place is looked up.
     if (this.inspected && (this.inspected.lon !== lon || this.inspected.lat !== lat)) this.inspected = null;
     this.post({ type: 'hitTest', requestId, lon, lat, zoom: this.zoom });
   }
 
   private pendingCityItem: { settlementId: number; item: CityItemRef } | null = null;
+
+  /** Opens the inspector directly on a realm, province, or municipality without leaving macro/regional context. */
+  inspectTerritory(kind: 'realm' | 'province' | 'municipality', id: number): void {
+    const summary = this.summary;
+    if (!summary) return;
+    const key = kind === 'realm' ? `polity:${id}` : `${kind}:${id}`;
+    const geo = summary.territoryGeography?.[key];
+    const polityGeo = kind === 'realm' ? summary.polityGeo?.[id] : undefined;
+    let lon =
+      geo?.anchorLon ??
+      polityGeo?.anchorLon ??
+      (summary.meta.bounds.minLon + summary.meta.bounds.maxLon) * 0.5;
+    let lat =
+      geo?.anchorLat ??
+      polityGeo?.anchorLat ??
+      (summary.meta.bounds.minLat + summary.meta.bounds.maxLat) * 0.5;
+    const bounds = geo?.bounds ?? polityGeo?.bounds ?? summary.meta.bounds;
+
+    if (!geo && !polityGeo) {
+      const seatId =
+        kind === 'realm'
+          ? summary.polities.find((p) => p.id === id)?.capitalSettlementId
+          : kind === 'province'
+            ? summary.provinces.find((p) => p.id === id)?.seatSettlementId
+            : summary.municipalities.find((m) => m.id === id)?.seatSettlementId;
+      const seat = seatId !== undefined ? summary.settlements.find((s) => s.id === seatId) : undefined;
+      if (seat) {
+        lon = seat.lon;
+        lat = seat.lat;
+      }
+    }
+
+    if (this.renderer) {
+      const cam = this.renderer.camera;
+      const [sx, sy] = cam.lonLatToScreen(lon, lat);
+      const offScreen =
+        !Number.isFinite(sx) ||
+        !Number.isFinite(sy) ||
+        sx < 40 ||
+        sx > cam.widthPx - 40 ||
+        sy < 40 ||
+        sy > cam.heightPx - 40;
+      const tooDeep =
+        (kind === 'realm' && this.zoom >= 9) ||
+        (kind === 'province' && this.zoom >= 11) ||
+        (kind === 'municipality' && this.zoom >= STREET_A11Y_MIN_ZOOM);
+      if (offScreen || tooDeep) {
+        cam.fitBoundsInInsets(bounds, this.computeVisibleInsets());
+        this.syncCameraFromRenderer();
+        if (this.zoom < STREET_A11Y_MIN_ZOOM) {
+          this.activeStreetSettlementId = null;
+          this.pendingEnterSettlementId = null;
+          this.pendingFocusFeatureId = null;
+        }
+        this.saveCamera();
+        this.requestRender();
+      }
+    }
+
+    this.inspectRequest = null;
+    this.inspected = { lon, lat, hit: null, feature: null, territory: { kind, id } };
+  }
+
+  /** Centers/zooms onto a settlement at regional/city scale and opens the Settlement inspector on it. */
+  goToSettlement(settlementId: number): void {
+    const summary = this.summary;
+    if (!summary) return;
+    const s = summary.settlements.find((st) => st.id === settlementId);
+    if (!s) return;
+
+    const polity =
+      s.polityId !== null ? summary.polities.find((p) => p.id === s.polityId) : undefined;
+    const tierLabel = formatTierLabel(s.administrativeTier);
+    const realmName = polity?.name ?? null;
+    const cityFeature: MapA11yFeature = {
+      kind: 'city',
+      id: `city-${s.id}`,
+      settlementId: s.id,
+      polityId: polity?.id ?? null,
+      name: s.name,
+      realmName,
+      tierLabel,
+      population: s.population,
+      lon: s.lon,
+      lat: s.lat,
+      subtitle: realmName ? `${tierLabel} · ${realmName}` : `${tierLabel} · Unclaimed`,
+      description: `${tierLabel}, population ${s.population.toLocaleString('en-US')}.`,
+    };
+
+    if (this.renderer) {
+      const cam = this.renderer.camera;
+      const [sx, sy] = cam.lonLatToScreen(s.lon, s.lat);
+      const offScreen =
+        !Number.isFinite(sx) ||
+        !Number.isFinite(sy) ||
+        sx < 40 ||
+        sx > cam.widthPx - 40 ||
+        sy < 40 ||
+        sy > cam.heightPx - 40;
+      const targetZoom =
+        this.zoom >= STREET_A11Y_MIN_ZOOM
+          ? 12.5
+          : Math.max(this.zoom, s.administrativeTier === 'capital' ? 6 : 8);
+      if (offScreen || Math.abs(targetZoom - this.zoom) >= 0.25) {
+        cam.centerAtInInsets(s.lon, clampLat(s.lat), this.computeVisibleInsets(), targetZoom);
+        this.syncCameraFromRenderer();
+        if (this.zoom < STREET_A11Y_MIN_ZOOM) {
+          this.activeStreetSettlementId = null;
+          this.pendingEnterSettlementId = null;
+          this.pendingFocusFeatureId = null;
+        }
+        this.saveCamera();
+        this.requestRender();
+      }
+    }
+
+    this.inspectPlace(s.lon, s.lat, cityFeature);
+  }
+
+  private centerAtRegionalPoint(lon: number, lat: number, minZoom: number = 6.5): void {
+    if (!this.renderer) return;
+    const cam = this.renderer.camera;
+    const [sx, sy] = cam.lonLatToScreen(lon, lat);
+    const offScreen =
+      !Number.isFinite(sx) ||
+      !Number.isFinite(sy) ||
+      sx < 40 ||
+      sx > cam.widthPx - 40 ||
+      sy < 40 ||
+      sy > cam.heightPx - 40;
+    const targetZoom =
+      this.zoom >= STREET_A11Y_MIN_ZOOM
+        ? 10.5
+        : Math.max(this.zoom, minZoom);
+    if (offScreen || Math.abs(targetZoom - this.zoom) >= 0.25) {
+      cam.centerAtInInsets(lon, clampLat(lat), this.computeVisibleInsets(), targetZoom);
+      this.syncCameraFromRenderer();
+      if (this.zoom < STREET_A11Y_MIN_ZOOM) {
+        this.activeStreetSettlementId = null;
+        this.pendingEnterSettlementId = null;
+        this.pendingFocusFeatureId = null;
+      }
+      this.saveCamera();
+      this.requestRender();
+    }
+  }
+
+  /** Centers/zooms onto a volcano at regional scale and opens the Volcano inspector on it. */
+  goToVolcano(volcanoId: number): void {
+    const v = this.summary?.volcanoes.find((volc) => volc.id === volcanoId);
+    if (!v) return;
+    this.centerAtRegionalPoint(v.lon, v.lat);
+    this.inspectPlace(v.lon, v.lat, null, { forcedVolcanoId: v.id });
+  }
+
+  /** Centers/zooms onto a named lake, peak, or forest and opens its inspector card. */
+  goToNaturalLandmark(landmarkId: string): void {
+    const nl = this.summary?.naturalLandmarks?.find((item) => item.id === landmarkId);
+    if (!nl) return;
+    if (nl.bounds && this.renderer) {
+      const cam = this.renderer.camera;
+      const insets = this.computeVisibleInsets();
+      cam.fitBoundsInInsets(nl.bounds, insets);
+      if (cam.zoom < 4.5 || cam.zoom > 8.0) {
+        const clampedZoom = Math.min(8.0, Math.max(4.5, cam.zoom));
+        cam.centerAtInInsets(nl.lon, clampLat(nl.lat), insets, clampedZoom);
+      }
+      this.syncCameraFromRenderer();
+      if (this.zoom < STREET_A11Y_MIN_ZOOM) {
+        this.activeStreetSettlementId = null;
+        this.pendingEnterSettlementId = null;
+        this.pendingFocusFeatureId = null;
+      }
+      this.saveCamera();
+      this.requestRender();
+    } else {
+      this.centerAtRegionalPoint(nl.lon, nl.lat);
+    }
+    this.inspectPlace(nl.lon, nl.lat, null, { forcedNaturalLandmarkId: nl.id });
+  }
 
   /**
    * Zooms to a ward or an institution of a town and opens the inspector on it (the inspector's ward
@@ -1864,7 +2060,7 @@ export class WorldStudioStore {
     this.renderScheduler = fn;
   }
 
-  private requestRender(): void {
+  requestRender(): void {
     if (this.renderScheduler) {
       this.renderScheduler();
     } else {
@@ -2264,7 +2460,6 @@ export class WorldStudioStore {
     this.culturesOverlayRequestedWorldSeq = 0;
     this.provincesOverlayRequestedWorldSeq = 0;
     this.municipalitiesOverlayRequestedWorldSeq = 0;
-    this.volcanoesOverlayRequestedWorldSeq = 0;
     this.seismicOverlayRequestedWorldSeq = 0;
     this.cellsOverlayRequestedWorldSeq = 0;
     this.landUseOverlayRequestedWorldSeq = 0;
@@ -2522,9 +2717,17 @@ export class WorldStudioStore {
 
     if (msg.type === 'hitResult') {
       if (this.inspectRequest && msg.requestId === this.inspectRequest.requestId) {
-        const { lon, lat, feature } = this.inspectRequest;
+        const { lon, lat, feature, forcedVolcanoId, forcedNaturalLandmarkId } = this.inspectRequest;
         this.inspectRequest = null;
-        this.inspected = { lon, lat, hit: msg.result, feature };
+        this.inspected = {
+          lon,
+          lat,
+          hit: msg.result,
+          feature,
+          territory: null,
+          forcedVolcanoId: forcedVolcanoId ?? null,
+          forcedNaturalLandmarkId: forcedNaturalLandmarkId ?? null,
+        };
         return;
       }
       if (msg.requestId >= this.minValidHitRequestId) {

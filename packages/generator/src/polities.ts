@@ -23,7 +23,7 @@ import {
 import { resolveCultureLanguageNamebase } from './languages.js';
 import { MinHeap } from './min-heap.js';
 import { cloneBuiltInNamebases } from './namebases.js';
-import { generateBurgName, generatePolityName, generateRiverName } from './naming.js';
+import { generateBurgName, generatePolityName, generateRiverName, generateVolcanoName } from './naming.js';
 import { generateSubdivisions } from './subdivisions.js';
 import { findNearestCell, getSharedVoronoiEdge } from './voronoi-geom.js';
 
@@ -679,6 +679,47 @@ export function generateSettlementsAndPolities(state: WorldState): void {
       cultureId = state.cultures.find(isLivingCulture)?.id ?? state.cultures[0]?.id ?? 0;
     }
     river.name = generateRiverName(resolveCultureNamebase(cultureId), riverRng, usedRiverNames);
+  }
+
+  // Assign culturally matched Markov volcano names post-culture spread using a decoupled PRNG
+  const volcanoRng = createPrng(deriveSeed(meta.worldSeed, 'stage:volcano-names'));
+  const usedVolcanoNames = new Set<string>();
+  const fallbackVolcanoCultureId =
+    state.cultures.find(isLivingCulture)?.id ?? state.cultures[0]?.id ?? 0;
+  for (const volcano of state.volcanoes) {
+    let cultureId =
+      volcano.cellId >= 0 && volcano.cellId < n ? (cells.cultureId[volcano.cellId] ?? 0) : 0;
+    if (cultureId <= 0 && volcano.cellId >= 0 && volcano.cellId < n) {
+      const s = mesh.cellNeighborOffsets[volcano.cellId]!;
+      const e = mesh.cellNeighborOffsets[volcano.cellId + 1]!;
+      for (let i = s; i < e; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        const nbCulture = cells.cultureId[nb] ?? 0;
+        if (nbCulture > 0) {
+          cultureId = nbCulture;
+          break;
+        }
+      }
+    }
+    if (cultureId <= 0 && settlements.length > 0) {
+      let bestDist = Infinity;
+      for (const s of settlements) {
+        const d = (s.lon - volcano.lon) ** 2 + (s.lat - volcano.lat) ** 2;
+        if (d < bestDist) {
+          bestDist = d;
+          cultureId = s.cultureId;
+        }
+      }
+    }
+    if (cultureId <= 0) {
+      cultureId = fallbackVolcanoCultureId;
+    }
+    volcano.name = generateVolcanoName(
+      resolveCultureNamebase(cultureId),
+      volcano.kind,
+      volcanoRng,
+      usedVolcanoNames,
+    );
   }
 
   // 3. Place secondary settlements (provincial -> municipal -> none) with adaptive landmass spacing
