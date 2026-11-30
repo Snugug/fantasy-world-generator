@@ -6,7 +6,15 @@ import {
   type UpgradeCandidate,
   type UpgradeDecision,
 } from '../economy-trade.js';
-import { BUILD_COST_PER_KM, buildCost, EdgeSurfaces, type LandLink, type LandNetwork, type RoadSurface } from '../land-network.js';
+import {
+  BUILD_COST_PER_KM,
+  buildCost,
+  EdgeSurfaces,
+  type LandLink,
+  type LandNetwork,
+  roadEffectiveKm,
+  type RoadSurface,
+} from '../land-network.js';
 import { findMeshPath, halfEdgeIndex, roadEdgeKey } from '../road-graph.js';
 import {
   linkCurrentCost,
@@ -100,18 +108,36 @@ export function findUpgradeLine(
   const statusQuo =
     W * Math.min(current.perTonne, networkPerTonne(state, net, start, goal, riverThreshold, current.perTonne));
   // Not cached: rescale and rotate remap a state's cells in place.
-  const settlementCells = new Set(state.settlements.map((s) => s.cellId));
+  const isSettlementCell = new Uint8Array(state.mesh.cellCount);
+  for (let sIdx = 0; sIdx < state.settlements.length; sIdx++) {
+    isSettlementCell[state.settlements[sIdx]!.cellId] = 1;
+  }
+  const surfacesMap = net.surfaceOfEdge;
+  const fastSurfaces = surfacesMap instanceof EdgeSurfaces ? surfacesMap : null;
+  const hasPinned = net.pinnedEdges.size > 0;
+  const tierRank = SURFACE_RANK[tier];
+  const tierModeCost = MODE_COST_PER_TONNE_KM[tier];
   const found = findMeshPath(
     state,
     start,
     goal,
     net.roadGraph,
     (u, v, i) => {
-      const e = onLine(u, v, i);
-      // Search objective only: existing road counts at REUSE_TRAVEL_SHARE, and a step into a town on
-      // the way at SETTLEMENT_PULL_SHARE. Both lower the cost, so the maxCost prune stays sound.
-      const cost = e.searchBuild + W * e.perTonne * (e.existing ? REUSE_TRAVEL_SHARE : 1);
-      return v !== goal && settlementCells.has(v) ? cost * SETTLEMENT_PULL_SHARE : cost;
+      const surface = fastSurfaces ? fastSurfaces.ofStep(u, v, i) : surfacesMap.get(roadEdgeKey(u, v));
+      let cost: number;
+      if (surface !== undefined && surface !== 'trail' && SURFACE_RANK[surface] >= tierRank) {
+        const perTonne = roadEffectiveKm(state, u, v, i, surface) * MODE_COST_PER_TONNE_KM[surface];
+        cost = W * perTonne * REUSE_TRAVEL_SHARE;
+      } else if (hasPinned && net.pinnedEdges.has(roadEdgeKey(u, v))) {
+        return Infinity;
+      } else {
+        const onRoad = surface !== undefined && surface !== 'trail';
+        const full = buildCost(state, u, v, i, tier, riverThreshold);
+        const searchBuild = onRoad ? Math.max(0, full - buildCost(state, u, v, i, surface, riverThreshold)) : full;
+        const perTonne = roadEffectiveKm(state, u, v, i, tier) * tierModeCost;
+        cost = searchBuild + W * perTonne * (onRoad ? REUSE_TRAVEL_SHARE : 1);
+      }
+      return v !== goal && isSettlementCell[v] === 1 ? cost * SETTLEMENT_PULL_SHARE : cost;
     },
     {
       minCostPerMeter: (cheapestPerKm * REUSE_TRAVEL_SHARE * SETTLEMENT_PULL_SHARE) / 1000,
@@ -121,6 +147,7 @@ export function findUpgradeLine(
     },
   );
   if (!found) return null;
+  const settlementCells = new Set(state.settlements.map((s) => s.cellId));
   const path = throughTownsOnTheWay(
     state,
     net,

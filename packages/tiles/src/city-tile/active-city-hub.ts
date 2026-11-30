@@ -15,6 +15,7 @@ export interface ActiveCityHub {
   hubShiftX: number;
   hubShiftY: number;
   deflectR: number;
+  maxInfluence: number;
   hasHub: boolean;
   /** The station's throat, for rail drawn for it; null where it has none (or for other sources). */
   throat: StationThroat | null;
@@ -38,7 +39,16 @@ export function cityAdjustedMacroLinesActiveCityHub(
   const { candidates } = candidatesPart;
   const activeCities: ActiveCityHub[] = [];
   const activeById = new Map<number, ActiveCityHub>();
+  const railInfo = source === 'rails' || source === 'rail-services' ? railStationsOf(state) : null;
   for (const s of candidates) {
+    if (
+      railInfo &&
+      !s.realizedGeometry &&
+      !railInfo.nodes.has(s.id) &&
+      !s.institutions.some((inst) => inst.kind === 'rail-station')
+    ) {
+      continue;
+    }
     const geom: RealizedSettlementGeometry | null =
       s.realizedGeometry ?? resolveSettlementGeometry?.(state, s) ?? null;
     const hubs = geom?.transitHubs;
@@ -73,7 +83,7 @@ export function cityAdjustedMacroLinesActiveCityHub(
     let throat: StationThroat | null = null;
     const throatA = Math.max(0, hubs.railThroatEndsM?.a ?? 0);
     const throatB = Math.max(0, hubs.railThroatEndsM?.b ?? 0);
-    const node = source === 'rails' || source === 'rail-services' ? railStationsOf(state).nodes.get(s.id) : undefined;
+    const node = railInfo ? railInfo.nodes.get(s.id) : undefined;
     if (node && hubMeters && deflectR > 0 && (throatA > 0 || throatB > 0)) {
       const axis = hubs.railAxisRad ?? 0;
       const lead = THROAT_LEAD_M * scale;
@@ -158,6 +168,7 @@ export function cityAdjustedMacroLinesActiveCityHub(
       hubShiftX,
       hubShiftY,
       deflectR,
+      maxInfluence,
       hasHub: hubMeters !== null && deflectR > 0,
       throat,
       station,

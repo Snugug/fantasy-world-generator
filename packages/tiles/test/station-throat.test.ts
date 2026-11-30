@@ -115,8 +115,11 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
           const coord = { z: zoom, x: centre.x + dx, y: centre.y + dy };
           const st = stationInTile(w, town, coord, resolve);
           if (!st.hub) continue;
-          const throatEnds = [st.endA, st.endB].filter((e): e is TilePt => e !== null);
           const near = (Math.max(THROAT_A, THROAT_B) + 30) * st.perMetre;
+          const bx = Math.max(-128, Math.min(4224, st.hub[0]));
+          const by = Math.max(-128, Math.min(4224, st.hub[1]));
+          if (Math.hypot(st.hub[0] - bx, st.hub[1] - by) > near) continue;
+          const throatEnds = [st.endA, st.endB].filter((e): e is TilePt => e !== null);
           for (const run of bareTrack(compile('rails', coord))) {
             for (const atStart of [true, false]) {
               const e = atStart ? run[0]! : run[run.length - 1]!;
@@ -229,9 +232,25 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
       }
       for (const run of runsOf(compile('rail-services', coord))) {
         for (const p of run) {
-          if (p[0] < 0 || p[1] < 0 || p[0] > 4096 || p[1] > 4096) continue;
+          const px = p[0];
+          const py = p[1];
+          if (px < 0 || py < 0 || px > 4096 || py > 4096) continue;
           let d = Infinity;
-          for (const t of track) for (let i = 0; i + 1 < t.length && d > UNITS_PER_PX; i++) d = Math.min(d, distToSegment(p, t[i]!, t[i + 1]!));
+          for (const t of track) {
+            for (let i = 0; i + 1 < t.length && d > UNITS_PER_PX; i++) {
+              const a = t[i]!;
+              const b = t[i + 1]!;
+              if (
+                Math.max(a[0], b[0]) < px - d ||
+                Math.min(a[0], b[0]) > px + d ||
+                Math.max(a[1], b[1]) < py - d ||
+                Math.min(a[1], b[1]) > py + d
+              ) {
+                continue;
+              }
+              d = Math.min(d, distToSegment(p, a, b));
+            }
+          }
           if (d > UNITS_PER_PX) {
             off.push(`near ${town.name} (tile ${coord.x}/${coord.y})`);
             break;

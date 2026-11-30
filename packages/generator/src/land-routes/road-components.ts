@@ -22,6 +22,11 @@ export function getRoadEconomy(state: WorldState): RoadEconomyResult | undefined
   return economyByState.get(state);
 }
 
+/** Restores `result` for `getRoadEconomy(state)` on a world read back from the test world cache. */
+export function restoreRoadEconomy(state: WorldState, result: RoadEconomyResult): void {
+  economyByState.set(state, result);
+}
+
 /**
  * Stores the result for `getRoadEconomy` and writes population, prosperity, production, demand,
  * surplusDeficit and tradeThroughput onto every unpinned settlement.

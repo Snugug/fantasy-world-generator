@@ -12,7 +12,6 @@ import type { CompileCityAdjustedMacroLinesArgs } from './compile-city-adjusted-
 import type { CityAdjustedMacroLinesOverlappingFeatures } from './overlapping-features.js';
 import { pushStationServicePieces, railStationsOf } from './push-station-service-pieces.js';
 import { mapOntoStationAxis, splitAtThroat, STATION_THROUGH_SCALAR_B, subdivideAboutStation } from './split-at-throat.js';
-import { lonLatToTileLocal } from '@fantasy-maps/core';
 
 /** Part of `compileCityAdjustedMacroLines`: `out`, `drawnFor`, `serviceTags`. */
 export function cityAdjustedMacroLinesDrawnFor(
@@ -27,6 +26,23 @@ export function cityAdjustedMacroLinesDrawnFor(
     source === 'rails' ? railStationsOf(state).rails : source === 'rail-services' ? railStationsOf(state).services : null;
   /** Each service's tags (colour, look), for its pieces along station tracks. */
   const serviceTags = new Map<number, Record<string, unknown>>();
+  let keepMinX = CLIP_MIN;
+  let keepMinY = CLIP_MIN;
+  let keepMaxX = CLIP_MAX;
+  let keepMaxY = CLIP_MAX;
+  for (let ci = 0; ci < activeCities.length; ci++) {
+    const c = activeCities[ci]!;
+    if (c.originX - c.maxInfluence < keepMinX) keepMinX = c.originX - c.maxInfluence;
+    if (c.originY - c.maxInfluence < keepMinY) keepMinY = c.originY - c.maxInfluence;
+    if (c.originX + c.maxInfluence > keepMaxX) keepMaxX = c.originX + c.maxInfluence;
+    if (c.originY + c.maxInfluence > keepMaxY) keepMaxY = c.originY + c.maxInfluence;
+  }
+  const tileScale = 2 ** coord.z;
+  const keepMinNx = (coord.x + (keepMinX - 2) / 4096) / tileScale;
+  const keepMaxNx = (coord.x + (keepMaxX + 2) / 4096) / tileScale;
+  const keepMinNy = (coord.y + (keepMinY - 2) / 4096) / tileScale;
+  const keepMaxNy = (coord.y + (keepMaxY + 2) / 4096) / tileScale;
+
   for (let fi = 0; fi < overlappingFeatures.length; fi++) {
     const f = overlappingFeatures[fi]!;
 
@@ -56,10 +72,32 @@ export function cityAdjustedMacroLinesDrawnFor(
       continue;
     }
 
-    // Project feature vertices directly to tile space
-    const projected: Pt2[] = new Array(f.coords.length);
-    for (let i = 0; i < f.coords.length; i++) {
-      projected[i] = lonLatToTileLocal(f.coords[i]![0], f.coords[i]![1], coord, 4096);
+    if (source === 'rail-services' && !serviceTags.has(f.id)) serviceTags.set(f.id, f.tags);
+
+    const chunks = f.chunks;
+    let touchesActiveZone = false;
+    for (let b = 0; b < chunks.length; b += 4) {
+      if (
+        chunks[b + 2]! >= keepMinNx &&
+        chunks[b]! <= keepMaxNx &&
+        chunks[b + 3]! >= keepMinNy &&
+        chunks[b + 1]! <= keepMaxNy
+      ) {
+        touchesActiveZone = true;
+        break;
+      }
+    }
+    if (!touchesActiveZone) continue;
+
+    // Project feature vertices directly to tile space from precomputed Mercator coordinates
+    const nPts = f.coords.length;
+    const merc = f.mercator;
+    const projected: Pt2[] = new Array(nPts);
+    for (let i = 0; i < nPts; i++) {
+      projected[i] = [
+        (merc[i * 2]! * tileScale - coord.x) * 4096,
+        (merc[i * 2 + 1]! * tileScale - coord.y) * 4096,
+      ];
     }
 
     let runs: Pt2[][] = [projected];

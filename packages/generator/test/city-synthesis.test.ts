@@ -23,7 +23,7 @@ import { landmarkPartRing } from '../src/city/landmarks.js';
 import { generateStreetNetwork } from '../src/city/street-networks.js';
 import { createPrng, deriveSeed } from '@fantasy-maps/core';
 import { makeScaledTestState } from './helpers/city-test-states.js';
-import { cachedWorld } from './helpers/world-cache.js';
+import { cachedCityData, cachedWorld } from './helpers/world-cache.js';
 
 function polygonAreaMeters(ring: Int16Array): number {
   const n = ring.length >>> 1;
@@ -121,7 +121,10 @@ describe('street-level city synthesis', () => {
     let hit = scaledInlandCache.get(key);
     if (!hit) {
       const { state, settlement } = makeScaledTestState(baseWorld, inlandSettlement, style, band);
-      hit = { state, settlement, geom: synthesizeSettlementGeometry(state, settlement) };
+      const geom = cachedCityData<RealizedSettlementGeometry>(`city-scaled-inland-2026-${style}-${band}`, () =>
+        synthesizeSettlementGeometry(state, settlement),
+      );
+      hit = { state, settlement, geom };
       scaledInlandCache.set(key, hit);
     }
     return hit;
@@ -131,7 +134,9 @@ describe('street-level city synthesis', () => {
   const baseWorldGeom = (s: Settlement): RealizedSettlementGeometry => {
     let g = baseGeomCache.get(s.id);
     if (!g) {
-      g = synthesizeSettlementGeometry(baseWorld, s);
+      g = cachedCityData<RealizedSettlementGeometry>(`city-baseWorld-2026-${s.id}`, () =>
+        synthesizeSettlementGeometry(baseWorld, s),
+      );
       baseGeomCache.set(s.id, g);
     }
     return g;
@@ -848,7 +853,9 @@ describe('street-level city synthesis', () => {
     }
     expect(kenas).toBeDefined();
     const ctx = buildCitySiteContext(testWorld, kenas!);
-    const geom = synthesizeSettlementGeometry(testWorld, kenas!);
+    const geom = cachedCityData<RealizedSettlementGeometry>(`city-kenas-956257-prerail-${kenas!.id}`, () =>
+      synthesizeSettlementGeometry(testWorld, kenas!),
+    );
 
     const arterials = geom.streets
       .filter((st) => st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge')
@@ -1084,11 +1091,17 @@ describe('street-level city synthesis', () => {
             completeTransportNetworks(w);
             return w;
           })
-        : (completeTransportNetworks(testWorld), testWorld);
+        : cachedWorld(`kenas-956257-scaled-postrail-${kenas!.id}`, () => {
+            const w = structuredClone(testWorld);
+            completeTransportNetworks(w);
+            return w;
+          });
     const postKenas = postWorld.settlements.find((s) => s.id === kenas!.id)!;
     const kenasRailCtx = buildCitySiteContext(postWorld, postKenas);
     expect(kenasRailCtx.station).not.toBeNull();
-    const kenasRailGeom = synthesizeSettlementGeometry(postWorld, postKenas);
+    const kenasRailGeom = cachedCityData<RealizedSettlementGeometry>(`city-kenas-956257-postrail-${postKenas.id}`, () =>
+      synthesizeSettlementGeometry(postWorld, postKenas),
+    );
     const railMain = kenasRailGeom.streets
       .filter((st) => (st.tier === 'arterial' || st.tier === 'causeway' || st.tier === 'bridge') && !st.railCrossing)
       .map((st) => {

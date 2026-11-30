@@ -36,6 +36,7 @@ import {
   type LandNetwork,
   type RoadSurface,
 } from '../src/land-network.js';
+import { getRoadEconomy } from '../src/land-routes.js';
 import { BASE_POPULATION_RANGE, MODE_COST_PER_TONNE_KM } from '../src/economy-trade.js';
 import {
   FIRST_PAVING_PASS,
@@ -1477,7 +1478,7 @@ describe('land-network emitted land routes', () => {
 
   it.each(ROUTE_WORLDS)('every network edge, abandoned trail included, is on exactly one land route (%s)', (name) => {
     const w = railWorld(name);
-    const { net } = economyRun(name).result;
+    const { net } = getRoadEconomy(w) ?? economyRun(name).result;
     const onLink = new Set(linkEdgeKeys(net));
     const count = new Map<string, number>();
     for (const r of w.routes) {
@@ -1602,7 +1603,7 @@ describe('calibration targets on six independent worlds', () => {
         for (const c of r.cellPath) if (!parent.has(c)) parent.set(c, c);
         for (let k = 0; k < r.cellPath.length - 1; k++) parent.set(find(r.cellPath[k]!), find(r.cellPath[k + 1]!));
       }
-      const econ = economyRun(name).result;
+      const econ = getRoadEconomy(state) ?? economyRun(name).result;
       // Trail-web links that carry traffic along their whole length, and links mostly cart or better.
       let carried = 0;
       let roadLinks = 0;

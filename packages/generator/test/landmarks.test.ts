@@ -32,15 +32,33 @@ describe('landmarks stand off the streets', () => {
         const geom = sharedSettlementGeometry(world, s);
         const streets = geom.streets
           .filter((st) => st.tier !== 'rail-spur' && st.tier !== 'subterranean')
-          .map((st) => ({ tier: st.tier, pts: decode(st.coords), half: st.widthMeters / 2 }));
+          .map((st) => {
+            const pts = decode(st.coords);
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const [px, py] of pts) {
+              if (px < minX) minX = px;
+              if (py < minY) minY = py;
+              if (px > maxX) maxX = px;
+              if (py > maxY) maxY = py;
+            }
+            return { tier: st.tier, pts, half: st.widthMeters / 2, minX, minY, maxX, maxY };
+          });
         for (const lm of geom.landmarks) {
           if (lm.kind === 'plaza') continue;
           checked++;
           const margin = lm.kind === 'rail-station' ? 0 : LANDMARK_STREET_MARGIN_M;
           const [x0, y0, x1, y1] = lm.boundsMeters;
+          const nearbyStreets = streets.filter((st) => {
+            const reach = st.half + margin - tol;
+            return st.maxX >= x0 - reach && st.minX <= x1 + reach && st.maxY >= y0 - reach && st.minY <= y1 + reach;
+          });
+          if (nearbyStreets.length === 0) continue;
           for (const part of lm.parts) {
             const ring = landmarkPartRing(part);
-            for (const st of streets) {
+            for (const st of nearbyStreets) {
               const reach = st.half + margin - tol;
               for (let i = 0; i + 1 < st.pts.length; i++) {
                 const a = st.pts[i]!;

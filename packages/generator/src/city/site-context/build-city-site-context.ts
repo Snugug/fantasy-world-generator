@@ -8,9 +8,52 @@ import { citySiteContextRoadConflictAt } from './road-conflict-at.js';
 import { citySiteContextScanShoreRings } from './scan-shore-rings.js';
 import { citySiteContextTransitHubs } from './transit-hubs.js';
 import { citySiteContextWaterBearingRad } from './water-bearing-rad.js';
+import { onForgetGround } from '../../terrain-ground.js';
 import type { Settlement, WorldState } from '@fantasy-maps/core';
 
+interface CachedSiteContext {
+  routes: WorldState['routes'];
+  rivers: WorldState['rivers'];
+  railServices: WorldState['railServices'];
+  sig: string;
+  ctx: CitySiteContext;
+}
+
+function settlementSig(state: WorldState, s: Settlement): string {
+  const domStyle = state.cultures.find((c) => c.id === s.cultureId)?.architecturalStyle ?? '';
+  return JSON.stringify([
+    s.lon,
+    s.lat,
+    s.population,
+    s.administrativeTier,
+    s.cultureId,
+    domStyle,
+    s.architecture,
+    s.physicalForm,
+    s.wards,
+    s.institutions,
+  ]);
+}
+
+const siteContextCache = new WeakMap<WorldState, WeakMap<Settlement, CachedSiteContext>>();
+onForgetGround((state) => siteContextCache.delete(state));
+
 export function buildCitySiteContext(state: WorldState, settlement: Settlement): CitySiteContext {
+  const canCache = state.settlements.includes(settlement);
+  let bySettlement = canCache ? siteContextCache.get(state) : undefined;
+  const sig = canCache ? settlementSig(state, settlement) : '';
+  if (canCache) {
+    const hit = bySettlement?.get(settlement);
+    if (
+      hit &&
+      hit.routes === state.routes &&
+      hit.rivers === state.rivers &&
+      hit.railServices === state.railServices &&
+      hit.sig === sig
+    ) {
+      return hit.ctx;
+    }
+  }
   const args: BuildCitySiteContextArgs = { state, settlement };
   const isInRiverPart = citySiteContextIsInRiver(args);
   const scanShoreRingsPart = citySiteContextScanShoreRings(args, isInRiverPart);
@@ -32,7 +75,7 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
   const { isInsideEnvelope, primaryAxisRad, railHubAngleRad, railSideNormal, roadGateEntries, stationLayout } = pushGateEntryPart;
   const { deflectedRailCorridors } = deflectLocalRailPolylinePart;
   const { transitHubs } = transitHubsPart;
-  return {
+  const ctx: CitySiteContext = {
     state,
     settlement,
     style,
@@ -79,4 +122,15 @@ export function buildCitySiteContext(state: WorldState, settlement: Settlement):
     isInsideEnvelope,
     sampleElevation,
   };
+  if (canCache) {
+    if (!bySettlement) siteContextCache.set(state, (bySettlement = new WeakMap()));
+    bySettlement.set(settlement, {
+      routes: state.routes,
+      rivers: state.rivers,
+      railServices: state.railServices,
+      sig,
+      ctx,
+    });
+  }
+  return ctx;
 }

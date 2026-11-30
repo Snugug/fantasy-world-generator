@@ -1,6 +1,6 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { haversineMeters } from './det-geo.js';
-import { groundElevationAt } from './terrain-ground.js';
+import { groundSampler } from './terrain-ground.js';
 
 /** What the ground itself does along a piece of line, measured on the surface the map draws. */
 export interface GroundProfile {
@@ -31,33 +31,51 @@ export function groundProfileOfPiece(
   const lengthMeters = haversineMeters(lon0, lat0, lon1, lat1, state.meta.planetRadiusMeters);
   const n = Math.max(1, Math.ceil(lengthMeters / step));
   const spacing = lengthMeters / n;
-  const h: number[] = [];
+  const sample = groundSampler(state);
+  const h = new Array<number>(n + 1);
+  const dLon = lon1 - lon0;
+  const dLat = lat1 - lat0;
   for (let i = 0; i <= n; i++) {
     const t = i / n;
-    h.push(Math.max(0, groundElevationAt(state, lon0 + (lon1 - lon0) * t, lat0 + (lat1 - lat0) * t)));
+    h[i] = Math.max(0, sample(lon0 + dLon * t, lat0 + dLat * t));
   }
 
   let climbMeters = 0;
   let highestMeters = h[0]!;
+  let lowestMeters = h[0]!;
   for (let i = 1; i <= n; i++) {
-    climbMeters += Math.abs(h[i]! - h[i - 1]!);
-    if (h[i]! > highestMeters) highestMeters = h[i]!;
+    const hi = h[i]!;
+    climbMeters += Math.abs(hi - h[i - 1]!);
+    if (hi > highestMeters) highestMeters = hi;
+    else if (hi < lowestMeters) lowestMeters = hi;
   }
 
   let sustainedGrade = 0;
-  const minSteps = Math.ceil(WINDOW_MIN_METERS / spacing);
-  const maxSteps = Math.floor(WINDOW_MAX_METERS / spacing);
-  for (let i = 0; i + minSteps <= n; i++) {
-    for (let j = i + minSteps; j <= Math.min(n, i + maxSteps); j++) {
-      const grade = (Math.abs(h[j]! - h[i]!) - 2 * opts.earthworksMeters) / ((j - i) * spacing);
-      if (grade > sustainedGrade) sustainedGrade = grade;
+  const twoEarth = 2 * opts.earthworksMeters;
+  if (highestMeters - lowestMeters > twoEarth) {
+    const minSteps = Math.ceil(WINDOW_MIN_METERS / spacing);
+    const maxSteps = Math.floor(WINDOW_MAX_METERS / spacing);
+    for (let i = 0; i + minSteps <= n; i++) {
+      const hi = h[i]!;
+      const maxDiff = Math.max(highestMeters - hi, hi - lowestMeters) - twoEarth;
+      if (maxDiff <= 0) continue;
+      const jEnd = Math.min(n, i + maxSteps);
+      for (let j = i + minSteps; j <= jEnd; j++) {
+        const run = (j - i) * spacing;
+        if (sustainedGrade > 0 && run * sustainedGrade >= maxDiff) break;
+        const grade = (Math.abs(h[j]! - hi) - twoEarth) / run;
+        if (grade > sustainedGrade) sustainedGrade = grade;
+      }
     }
   }
 
   // The track climbs at the tunnel grade from each end; it is as high as the lower of the two reaches.
   let undergroundSamples = 0;
+  const h0 = h[0]!;
+  const hn = h[n]!;
+  const tg = opts.tunnelGrade;
   for (let i = 0; i <= n; i++) {
-    const track = Math.min(h[0]! + opts.tunnelGrade * i * spacing, h[n]! + opts.tunnelGrade * (n - i) * spacing);
+    const track = Math.min(h0 + tg * i * spacing, hn + tg * (n - i) * spacing);
     if (h[i]! > track) undergroundSamples++;
   }
 

@@ -207,30 +207,62 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
       }
       for (const fb of B) {
         const fa = aByKey.get(`${fb.id}|${isService(fb)}|${fb.tags?.scalarB}`) ?? [];
+        const minPx = -96 - ox;
+        const maxPx = 4192 - ox;
+        const minPy = -96 - oy;
+        const maxPy = 4192 - oy;
         for (const run of fb.geometry as number[][][]) {
           for (let k = 0; k + 1 < run.length; k++) {
+            const r0 = run[k]!;
+            const r1 = run[k + 1]!;
+            const r0x = r0[0]!;
+            const r0y = r0[1]!;
+            const r1x = r1[0]!;
+            const r1y = r1[1]!;
+            if (
+              Math.max(r0x, r1x) < minPx ||
+              Math.min(r0x, r1x) > maxPx ||
+              Math.max(r0y, r1y) < minPy ||
+              Math.min(r0y, r1y) > maxPy
+            ) {
+              continue;
+            }
             for (const t of [0, 0.5]) {
-              const p = run[k]!.map((v, i) => v + ((run[k + 1]![i] ?? v) - v) * t);
-              const q: TilePt = [p[0]! + ox, p[1]! + oy];
-              if (q[0] < -96 || q[0] > 4192 || q[1] < -96 || q[1] > 4192 || cutByTileEdge(q)) continue;
+              const qx = r0x + (r1x - r0x) * t + ox;
+              const qy = r0y + (r1y - r0y) * t + oy;
+              const q: TilePt = [qx, qy];
+              if (qx < -96 || qx > 4192 || qy < -96 || qy > 4192 || cutByTileEdge(q)) continue;
+              const pCode = (r0[2] ?? 0) + ((r1[2] ?? r0[2] ?? 0) - (r0[2] ?? 0)) * t;
               let ok = false;
               for (const f of fa) {
                 for (const ra of f.geometry as number[][][]) {
                   for (let i = 0; i + 1 < ra.length && !ok; i++) {
                     const s0 = ra[i]!;
                     const s1 = ra[i + 1]!;
-                    const dx = s1[0]! - s0[0]!;
-                    const dy = s1[1]! - s0[1]!;
+                    const s0x = s0[0]!;
+                    const s0y = s0[1]!;
+                    const s1x = s1[0]!;
+                    const s1y = s1[1]!;
+                    if (
+                      Math.max(s0x, s1x) < qx - 1.5 ||
+                      Math.min(s0x, s1x) > qx + 1.5 ||
+                      Math.max(s0y, s1y) < qy - 1.5 ||
+                      Math.min(s0y, s1y) > qy + 1.5
+                    ) {
+                      continue;
+                    }
+                    const dx = s1x - s0x;
+                    const dy = s1y - s0y;
                     const l2 = dx * dx + dy * dy || 1;
-                    const tt = Math.max(0, Math.min(1, ((q[0] - s0[0]!) * dx + (q[1] - s0[1]!) * dy) / l2));
-                    const d = Math.hypot(s0[0]! + dx * tt - q[0], s0[1]! + dy * tt - q[1]);
+                    const tt = Math.max(0, Math.min(1, ((qx - s0x) * dx + (qy - s0y) * dy) / l2));
+                    const d = Math.hypot(s0x + dx * tt - qx, s0y + dy * tt - qy);
                     const code = (s0[2] ?? 0) + ((s1[2] ?? 0) - (s0[2] ?? 0)) * tt;
-                    if (d <= 1 && Math.abs(code - (p[2] ?? 0)) < 1) ok = true;
+                    if (d <= 1 && Math.abs(code - pCode) < 1) ok = true;
                   }
                 }
               }
               checked++;
-              if (!ok) problems.push(`${label}: service ${fb.id} at (${q[0].toFixed(0)}, ${q[1].toFixed(0)})`);
+              if (!ok) problems.push(`${label}: service ${fb.id} at (${qx.toFixed(0)}, ${qy.toFixed(0)})`);
             }
           }
         }

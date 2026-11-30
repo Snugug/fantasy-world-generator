@@ -4,7 +4,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deserialize, serialize } from 'node:v8';
 import type { WorldState } from '@fantasy-maps/core';
+import { getRoadEconomy, restoreRoadEconomy } from '../../src/land-routes.js';
+import type { LandLink, RoadSurface } from '../../src/land-network.js';
 import { railPlanReportFor, restoreRailPlanReport } from '../../src/rail.js';
+import type { RoadEconomyResult } from '../../src/road-economy.js';
+import type { PlanarRoadGraphState } from '../../src/road-graph.js';
 
 /**
  * Generated worlds kept on disk between test files and test runs.
@@ -54,6 +58,7 @@ let storeDir: string | null = null;
 function storeForThisSource(): string {
   if (storeDir) return storeDir;
   const hash = createHash('sha256');
+  hash.update('world-cache-v2');
   hash.update(readFileSync(join(REPO, 'pnpm-lock.yaml')));
   for (const file of worldSourceFiles(false)) {
     hash.update(file.slice(REPO.length));
@@ -95,12 +100,58 @@ export function hasCachedWorld(name: string, build: () => WorldState): boolean {
   return !process.env.FM_NO_WORLD_CACHE && existsSync(fileOf(name, build));
 }
 
+interface SavedRoadEconomy {
+  net: {
+    edges: Set<string>;
+    links: LandLink[];
+    surfaceOfEdge: Map<string, RoadSurface>;
+    pinnedEdges: Set<string>;
+    icePhase2LinkIds: number[];
+  };
+  rest: Omit<RoadEconomyResult, 'net'>;
+}
+
+function packRoadEconomy(econ: RoadEconomyResult | undefined): SavedRoadEconomy | undefined {
+  if (!econ) return undefined;
+  const { net, ...rest } = econ;
+  return {
+    net: {
+      edges: net.roadGraph.edges,
+      links: net.links,
+      surfaceOfEdge: new Map(net.surfaceOfEdge),
+      pinnedEdges: net.pinnedEdges,
+      icePhase2LinkIds: net.icePhase2LinkIds,
+    },
+    rest,
+  };
+}
+
+function unpackRoadEconomy(saved: SavedRoadEconomy): RoadEconomyResult {
+  return {
+    net: {
+      roadGraph: { edges: saved.net.edges } as unknown as PlanarRoadGraphState,
+      links: saved.net.links,
+      surfaceOfEdge: saved.net.surfaceOfEdge,
+      pinnedEdges: saved.net.pinnedEdges,
+      icePhase2LinkIds: saved.net.icePhase2LinkIds,
+    },
+    ...saved.rest,
+  };
+}
+
 function read(file: string): WorldState {
-  const kept = deserialize(readFileSync(file)) as { state: WorldState; report: ReturnType<typeof railPlanReportFor> };
+  const kept = deserialize(readFileSync(file)) as {
+    state: WorldState;
+    report: ReturnType<typeof railPlanReportFor>;
+    roadEconomy?: SavedRoadEconomy;
+  };
   if (kept.report) {
     restoreRailPlanReport(kept.state, kept.report, () => {
       throw new Error('This world was read back from the test world store, which does not keep the rail feeder tonnes. Generate it in this run instead (helpers/rail-worlds.ts generatedWorld).');
     });
+  }
+  if (kept.roadEconomy) {
+    restoreRoadEconomy(kept.state, unpackRoadEconomy(kept.roadEconomy));
   }
   return kept.state;
 }
@@ -126,7 +177,7 @@ function buildIfFree(name: string, build: () => WorldState): WorldState | null {
     if (existsSync(file)) return read(file);
     const state = build();
     const part = `${file}.${process.pid}.part`;
-    writeFileSync(part, serialize({ state, report: railPlanReportFor(state) }));
+    writeFileSync(part, serialize({ state, report: railPlanReportFor(state), roadEconomy: packRoadEconomy(getRoadEconomy(state)) }));
     renameSync(part, file);
     return read(file);
   } finally {

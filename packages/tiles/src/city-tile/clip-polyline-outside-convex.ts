@@ -1,4 +1,5 @@
 // `MacroTransitSource`, `IndexedMacroLineFeature`, `indexMacroLineCollection`, `clipPolylineOutsideConvex`, `clipPolylineOutsideCircle`, `minDistSqPolylineToPoint` and what goes with them.
+import { lonLatToMercatorNormalized } from '@fantasy-maps/core';
 import type { Pt2 } from './clip-polygon-to-rect.js';
 
 export type MacroTransitSource =
@@ -15,8 +16,12 @@ export interface IndexedMacroLineFeature {
   maxLon: number;
   maxLat: number;
   coords: ReadonlyArray<readonly [number, number]>;
+  mercator: Float64Array;
+  chunks: Float64Array;
   tags: Record<string, unknown>;
 }
+
+const MACRO_CHUNK_SEGMENTS = 32;
 
 export function indexMacroLineCollection(
   collection: GeoJSON.FeatureCollection | undefined,
@@ -26,20 +31,48 @@ export function indexMacroLineCollection(
   for (const f of collection.features) {
     if (f.geometry?.type !== 'LineString') continue;
     const raw = f.geometry.coordinates;
-    if (raw.length < 2) continue;
+    const n = raw.length;
+    if (n < 2) continue;
     let minLon = Infinity;
     let minLat = Infinity;
     let maxLon = -Infinity;
     let maxLat = -Infinity;
-    const coords: Array<[number, number]> = new Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
+    const coords: Array<[number, number]> = new Array(n);
+    const mercator = new Float64Array(n * 2);
+    for (let i = 0; i < n; i++) {
       const lon = raw[i]![0]!;
       const lat = raw[i]![1]!;
       coords[i] = [lon, lat];
+      const [nx, ny] = lonLatToMercatorNormalized(lon, lat);
+      mercator[i * 2] = nx;
+      mercator[i * 2 + 1] = ny;
       if (lon < minLon) minLon = lon;
       if (lat < minLat) minLat = lat;
       if (lon > maxLon) maxLon = lon;
       if (lat > maxLat) maxLat = lat;
+    }
+    const chunkCount = Math.ceil((n - 1) / MACRO_CHUNK_SEGMENTS);
+    const chunks = new Float64Array(chunkCount * 4);
+    for (let c = 0; c < chunkCount; c++) {
+      const iStart = c * MACRO_CHUNK_SEGMENTS;
+      const iEnd = Math.min(n - 1, (c + 1) * MACRO_CHUNK_SEGMENTS);
+      let cMinX = Infinity;
+      let cMinY = Infinity;
+      let cMaxX = -Infinity;
+      let cMaxY = -Infinity;
+      for (let i = iStart; i <= iEnd; i++) {
+        const nx = mercator[i * 2]!;
+        const ny = mercator[i * 2 + 1]!;
+        if (nx < cMinX) cMinX = nx;
+        if (ny < cMinY) cMinY = ny;
+        if (nx > cMaxX) cMaxX = nx;
+        if (ny > cMaxY) cMaxY = ny;
+      }
+      const b = c * 4;
+      chunks[b] = cMinX;
+      chunks[b + 1] = cMinY;
+      chunks[b + 2] = cMaxX;
+      chunks[b + 3] = cMaxY;
     }
     const id = typeof f.id === 'number' ? f.id : Number(f.id ?? 0) || 0;
     out.push({
@@ -49,6 +82,8 @@ export function indexMacroLineCollection(
       maxLon,
       maxLat,
       coords,
+      mercator,
+      chunks,
       tags: (f.properties ?? {}) as Record<string, unknown>,
     });
   }

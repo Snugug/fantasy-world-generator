@@ -59,23 +59,58 @@ export interface StationInTile {
   endB: TilePt | null;
 }
 
+interface BaseStationInTile {
+  baseX: number;
+  baseY: number;
+  st: StationInTile;
+}
+
+const baseStationCache = new WeakMap<WorldState, WeakMap<Resolver, Map<number, Map<number, BaseStationInTile>>>>();
+
 export function stationInTile(world: WorldState, town: Settlement, coord: TileCoord, resolve: Resolver): StationInTile {
-  const [ox, oy] = lonLatToTileLocal(town.lon, town.lat, coord);
-  const [eastLon] = localMetersToLonLat(town.lon, town.lat, 1, 0, world.meta.planetRadiusMeters);
-  const perMetre = lonLatToTileLocal(eastLon, town.lat, coord)[0] - ox;
-  const hubs = resolve(world, town).transitHubs;
-  const hubM = hubs?.railHubMeters ?? null;
-  const hub: TilePt | null = hubM ? [ox + hubM[0] * perMetre, oy - hubM[1] * perMetre] : null;
-  const axis: TilePt = [Math.cos(hubs?.railAxisRad ?? 0), -Math.sin(hubs?.railAxisRad ?? 0)];
-  const a = hubs?.railThroatEndsM?.a ?? 0;
-  const b = hubs?.railThroatEndsM?.b ?? 0;
+  let byResolver = baseStationCache.get(world);
+  if (!byResolver) baseStationCache.set(world, (byResolver = new WeakMap()));
+  let byZoom = byResolver.get(resolve);
+  if (!byZoom) byResolver.set(resolve, (byZoom = new Map()));
+  let byTown = byZoom.get(coord.z);
+  if (!byTown) byZoom.set(coord.z, (byTown = new Map()));
+  let base = byTown.get(town.id);
+  if (!base) {
+    const bc = lonLatToTileXY(town.lon, town.lat, coord.z);
+    const [ox, oy] = lonLatToTileLocal(town.lon, town.lat, bc);
+    const [eastLon] = localMetersToLonLat(town.lon, town.lat, 1, 0, world.meta.planetRadiusMeters);
+    const perMetre = lonLatToTileLocal(eastLon, town.lat, bc)[0] - ox;
+    const hubs = resolve(world, town).transitHubs;
+    const hubM = hubs?.railHubMeters ?? null;
+    const hub: TilePt | null = hubM ? [ox + hubM[0] * perMetre, oy - hubM[1] * perMetre] : null;
+    const axis: TilePt = [Math.cos(hubs?.railAxisRad ?? 0), -Math.sin(hubs?.railAxisRad ?? 0)];
+    const a = hubs?.railThroatEndsM?.a ?? 0;
+    const b = hubs?.railThroatEndsM?.b ?? 0;
+    base = {
+      baseX: bc.x,
+      baseY: bc.y,
+      st: {
+        centre: [ox, oy],
+        hub,
+        axis,
+        perMetre,
+        endA: hub && a > 0 ? [hub[0] + axis[0] * a * perMetre, hub[1] + axis[1] * a * perMetre] : null,
+        endB: hub && b > 0 ? [hub[0] - axis[0] * b * perMetre, hub[1] - axis[1] * b * perMetre] : null,
+      },
+    };
+    byTown.set(town.id, base);
+  }
+  const dx = (base.baseX - coord.x) * 4096;
+  const dy = (base.baseY - coord.y) * 4096;
+  if (dx === 0 && dy === 0) return base.st;
+  const { st } = base;
   return {
-    centre: [ox, oy],
-    hub,
-    axis,
-    perMetre,
-    endA: hub && a > 0 ? [hub[0] + axis[0] * a * perMetre, hub[1] + axis[1] * a * perMetre] : null,
-    endB: hub && b > 0 ? [hub[0] - axis[0] * b * perMetre, hub[1] - axis[1] * b * perMetre] : null,
+    centre: [st.centre[0] + dx, st.centre[1] + dy],
+    hub: st.hub ? [st.hub[0] + dx, st.hub[1] + dy] : null,
+    axis: st.axis,
+    perMetre: st.perMetre,
+    endA: st.endA ? [st.endA[0] + dx, st.endA[1] + dy] : null,
+    endB: st.endB ? [st.endB[0] + dx, st.endB[1] + dy] : null,
   };
 }
 
@@ -178,12 +213,12 @@ export function macroLineCompiler(world: WorldState, resolve: Resolver) {
           if (!vt) {
             vt = geojsonvt(sources[source] as Parameters<typeof geojsonvt>[0], {
               maxZoom: 20,
-              indexMaxZoom: 7,
+              indexMaxZoom: 0,
               indexMaxPoints: 200_000,
               tolerance: 0.25,
               extent: 4096,
               buffer: 128,
-              lineMetrics: true,
+              lineMetrics: false,
             });
             vtIndexes.set(source, vt);
           }
