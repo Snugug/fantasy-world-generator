@@ -31,10 +31,7 @@ export const OWNER_WORLD_OPTIONS = {
 const RAIL_BUILDERS: Readonly<Record<string, () => WorldState>> = CALIBRATION_BUILDERS;
 
 /** The railway ages and tunnel settings, other than the default, that tests read the rail worlds at: [maturity, tunnels]. */
-const KEPT_VARIANTS: ReadonlyArray<readonly [number, boolean]> = [
-  [1, true],
-  [1, false],
-];
+const KEPT_VARIANTS: ReadonlyArray<readonly [number, boolean]> = [[1, false]];
 const variantKey = (name: string, maturity: number, tunnels: boolean): string => `${name}|${maturity}|${tunnels}`;
 /** Builds a rail world at another maturity or tunnel setting from the kept default one (a rebuild equals a fresh generation). */
 const variantBuilder = (name: string, maturity: number, tunnels: boolean) => (): WorldState => {
