@@ -22,8 +22,6 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
 
   municipalitiesOverlayRequestedWorldSeq = 0;
 
-  volcanoesOverlayRequestedWorldSeq = 0;
-
   seismicOverlayRequestedWorldSeq = 0;
 
   cellsOverlayRequestedWorldSeq = 0;

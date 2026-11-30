@@ -1,5 +1,6 @@
 import type {
   ArchitecturalSphere,
+  Biome,
   Culture,
   GeoBounds,
   InstitutionKind,
@@ -106,6 +107,56 @@ export interface PolityGeoSummary {
   bounds: GeoBounds;
 }
 
+export type NaturalLandmarkKind = 'lake' | 'peak' | 'forest';
+
+export interface NaturalLandmarkSummary {
+  id: string;
+  kind: NaturalLandmarkKind;
+  name: string;
+  lon: number;
+  lat: number;
+  cellId: number;
+  elevationMeters?: number;
+  waterbodyId?: number;
+  waterbodyKind?: 'freshwater-lake' | 'saltwater-lake';
+  sacredReligionId?: number;
+  /** All religions that specifically venerate this landmark as a sacred natural site. */
+  sacredReligionIds?: number[];
+  polityId: number;
+  /** All positive polity IDs meaningfully overlapping this area landmark (ordered by cell share descending). */
+  polityIds?: number[];
+  provinceId: number;
+  municipalityId: number;
+  prominence: number;
+  /** Approximate surface area in square kilometers for area features (lakes, forests). */
+  areaKm2?: number;
+  /** Flattened closed boundary rings `[lon0, lat0, ...]` for area features (lakes, forests). */
+  outlines?: number[][];
+  /** Geographic bounding box enclosing all rings of this area feature. */
+  bounds?: GeoBounds;
+}
+
+export interface TerritoryGeographySummary {
+  anchorLon: number;
+  anchorLat: number;
+  bounds: GeoBounds;
+  biomes: Array<{ biome: Biome; share: number }>;
+  minElevM: number;
+  maxElevM: number;
+  minTempC: number;
+  maxTempC: number;
+  meanPrecipMm: number;
+  peakSeismicHazard: number;
+  /** Cell-level fallback shares when a territory has zero settlements. */
+  cellReligions: Array<{ id: number; share: number }>;
+  cellLanguages: Array<{ id: number; share: number }>;
+  cellCultures: Array<{ id: number; share: number }>;
+  /** Volcano IDs located within this territory's land cells. */
+  volcanoIds?: number[];
+  /** Natural landmark IDs (lakes, peaks, forests) located within this territory. */
+  naturalLandmarkIds?: string[];
+}
+
 export interface CityA11yWard {
   id: string;
   name: string;
@@ -131,6 +182,7 @@ export interface WorldSummary {
   provinces: Province[];
   municipalities: Municipality[];
   polityGeo: Record<number, PolityGeoSummary>;
+  territoryGeography?: Record<string, TerritoryGeographySummary>;
   cultures: Culture[];
   architecturalSpheres: ArchitecturalSphere[];
   religions: Religion[];
@@ -139,6 +191,10 @@ export interface WorldSummary {
   namebaseNames: Record<string, string>;
   hasTectonics: boolean;
   volcanoes: Volcano[];
+  volcanoSacredReligionIds?: Record<number, number[]>;
+  naturalLandmarks?: NaturalLandmarkSummary[];
+  lakeNames?: Record<number, string>;
+  lakeOutlines?: Record<number, number[][]>;
   ruralSites: RuralSite[];
   settlements: Settlement[];
   riverCount: number;

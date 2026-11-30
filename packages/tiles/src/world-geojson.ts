@@ -3,12 +3,23 @@ export { buildVoronoiTopology } from './world-geojson/build-voronoi-topology.js'
 export { computePolityLabelAnchors, type WorldGeoJsonCollections } from './world-geojson/compute-polity-label-anchors.js';
 export { buildWorldGeoJsonSources } from './world-geojson/build-world-geo-json-sources.js';
 export {
-  buildCellsGeoJsonSource, buildWorldGeoJson, buildReligionGeoJsonSource, buildLanguageGeoJsonSource, buildCultureGeoJsonSource,
+  buildCellsGeoJsonSource,
+  buildWorldGeoJson,
+  buildReligionGeoJsonSource,
+  buildLanguageGeoJsonSource,
+  buildCultureGeoJsonSource,
   type SubdivisionOverlaySources,
 } from './world-geojson/build-share-overlay-geo-json-source.js';
 export { buildProvinceOverlaySources } from './world-geojson/build-province-overlay-sources.js';
 export {
-  buildMunicipalityOverlaySources, buildVolcanoesGeoJsonSource, buildSeismicZonesGeoJsonSource, buildFaultLinesGeoJsonSource,
+  buildMunicipalityOverlaySources,
+  buildVolcanoesGeoJsonSource,
+  buildSeismicZonesGeoJsonSource,
+  buildFaultLinesGeoJsonSource,
   buildLandUseGeoJsonSource,
 } from './world-geojson/build-municipality-overlay-sources.js';
 export { buildRuralSitesGeoJsonSource } from './world-geojson/build-rural-sites-geo-json-source.js';
+export {
+  type NaturalLandmarkGeoInput,
+  buildNaturalLandmarksGeoJsonSource,
+} from './world-geojson/build-natural-landmarks-geo-json-source.js';

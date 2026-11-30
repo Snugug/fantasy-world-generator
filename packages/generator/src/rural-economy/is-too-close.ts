@@ -1,5 +1,6 @@
 import { detCos } from '../det-math.js';
 import type { RuralEconomyB } from './b.js';
+import type { GenerateRuralEconomyArgs } from './generate-rural-economy-args.js';
 import { SALT_BIOMES } from './resolve-mine-deposit.js';
 import type { RuralEconomyRoutes } from './routes.js';
 import { BIOMES, PIN_RURAL_LAND_USE, RURAL_LAND_USE_CODE, type RuralSite, type RuralSiteKind } from '@fantasy-maps/core';
@@ -12,7 +13,8 @@ export interface SiteCandidate {
 /**
  * Part of `generateRuralEconomy`: `roadHopDist`, `targetSiteCount`, `occupiedCells`, `minSiteSpacingDeg`, `minSpacingSq`, `minSettClearDeg` and what goes with them.
  */
-export function ruralEconomyIsTooClose(routesPart: RuralEconomyRoutes, bPart: RuralEconomyB) {
+export function ruralEconomyIsTooClose(args: GenerateRuralEconomyArgs, routesPart: RuralEconomyRoutes, bPart: RuralEconomyB) {
+  const { state } = args;
   const { cells, landUse, mesh, n, pinnedSites, settlements } = routesPart;
   const { b, counts, hasSeismic, hopDist, isSettlementCell, onLandRoute, rng, slopeGrade, smoothed, touchesCoast, touchesLake } = bPart;
   for (let c = 0; c < n; c++) {
@@ -81,6 +83,7 @@ export function ruralEconomyIsTooClose(routesPart: RuralEconomyRoutes, bPart: Ru
   const occupiedCells = new Set<number>();
   for (const s of settlements) occupiedCells.add(s.cellId);
   for (const p of pinnedSites) occupiedCells.add(p.cellId);
+  for (const v of state.volcanoes ?? []) occupiedCells.add(v.cellId);
   // Separate settlement clearance (~10-16 km, cleanly outside peri-urban aprons) from
   // site-to-site spacing so rural estates can sit realistically close to market towns without colliding!
   const minSiteSpacingDeg = Math.max(0.06, Math.min(0.65, (b.maxLon - b.minLon) / (Math.sqrt(targetSiteCount) * 2.1)));

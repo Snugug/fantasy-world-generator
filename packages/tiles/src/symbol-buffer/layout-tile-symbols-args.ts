@@ -1,9 +1,12 @@
 import type { VtLikeFeature } from '../polygon-buffer.js';
 import type { SdfGlyphAtlas } from '../sdf-atlas.js';
+import type { BBoxItem } from './symbol-gpu-buffers.js';
+import type RBush from 'rbush';
 
 /** The arguments of `layoutTileSymbols`, as its parts take them. */
 export interface LayoutTileSymbolsArgs {
   features: ReadonlyArray<VtLikeFeature>;
   atlas: SdfGlyphAtlas;
   tileZoom: number;
+  sharedCollisionTree?: RBush<BBoxItem>;
 }

@@ -4,7 +4,7 @@ import RBush from 'rbush';
 
 /** Part of `layoutTileSymbols`: `sorted`, `collisionTree`, `verts`, `indices`, `vBase`, `pxToTile` and what goes with them. */
 export function layoutTileSymbolsEmitCenteredText(args: LayoutTileSymbolsArgs) {
-  const { atlas, features } = args;
+  const { atlas, features, sharedCollisionTree } = args;
   const sorted = [...features]
     .filter((f) => f.type === 1 && typeof f.tags?.name === 'string')
     .sort(
@@ -12,7 +12,7 @@ export function layoutTileSymbolsEmitCenteredText(args: LayoutTileSymbolsArgs) {
         Number(b.tags?.priority ?? b.tags?.category ?? 0) -
         Number(a.tags?.priority ?? a.tags?.category ?? 0),
     );
-  const collisionTree = new RBush<BBoxItem>();
+  const collisionTree = sharedCollisionTree ?? new RBush<BBoxItem>();
   const verts: number[] = [];
   const indices: number[] = [];
   const vBase = { now: 0 };

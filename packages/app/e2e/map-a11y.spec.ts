@@ -687,9 +687,14 @@ test('the inspector popup is reached and closed from the keyboard without losing
   // Into the popup, through it, and back to the same item: the map has not moved and the layer is kept.
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('inspector-body')).toBeFocused();
-  // On through the popup: its ward and institution buttons, then its close button last.
+  // On through the popup: breadcrumbs first when present (else wards/close), then wards/close cleanly.
   await page.keyboard.press('Tab');
-  await expect(page.getByTestId('inspector-wards').getByRole('button').first()).toBeFocused();
+  const firstCrumb = page.getByTestId('inspector-breadcrumbs').getByRole('button').first();
+  if ((await firstCrumb.count()) > 0) {
+    await expect(firstCrumb).toBeFocused();
+  } else {
+    await expect(page.getByTestId('inspector-wards').getByRole('button').first()).toBeFocused();
+  }
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
   await page.getByTestId('inspector-close').focus();
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
@@ -762,16 +767,21 @@ test('a ward or institution button in the inspector zooms to it, with the inspec
   await expect(inspector).not.toContainText('more');
   void summary;
 
-  // A ward: zoomed to, inspected, outlined.
-  const wardName = ((await wards.first().textContent()) ?? '').split(',')[0]!.trim();
+  // A ward: zoomed to, inspected on its own scope, outlined, with breadcrumbs back to city.
+  const wardName = ((await wards.first().textContent()) ?? '').split(/[,·]/)[0]!.trim();
   await wards.first().click();
   await expect(title).toHaveText(wardName, { timeout: 15_000 });
   await expect(page.getByTestId('inspector-kind')).toHaveAttribute('data-kind', 'Ward');
   await expect(page.getByTestId('ward-outline')).toBeAttached();
+  await expect(page.getByTestId('inspector-settlement')).toHaveCount(0);
+  await expect(page.getByTestId('inspector-breadcrumbs')).toContainText(city);
   expect(Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThanOrEqual(16.5);
   await expect(inspector).toBeVisible();
 
-  // An institution: zoomed closer still, inspected as a landmark, with the ward it stands in.
+  // Navigate back to the settlement via its breadcrumb, then click an institution to open a landmark.
+  await page.getByTestId('inspector-breadcrumbs').getByRole('button', { name: city, exact: true }).click();
+  await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
+
   const landmarkButton = page.getByTestId('inspector-institutions').getByRole('button').first();
   const landmarkName = ((await landmarkButton.textContent()) ?? '').trim();
   await landmarkButton.click();
@@ -779,9 +789,9 @@ test('a ward or institution button in the inspector zooms to it, with the inspec
   await expect(title).not.toHaveText(wardName);
   expect(landmarkName.length).toBeGreaterThan(0);
   expect(Number(await canvas.getAttribute('data-zoom'))).toBeGreaterThanOrEqual(17.5);
-  // Its ward is a button of its own, and its town follows.
-  await expect(page.getByTestId('inspector-street-focus').getByRole('button')).toHaveCount(1);
-  await expect(page.getByTestId('inspector-settlement')).toContainText(city);
+  // Scoped strictly to the landmark + its breadcrumbs (no dumped parent settlement card below).
+  await expect(page.getByTestId('inspector-breadcrumbs')).toBeVisible();
+  await expect(page.getByTestId('inspector-settlement')).toHaveCount(0);
   await expect(page.getByTestId('ward-outline')).toHaveCount(0);
 });
 

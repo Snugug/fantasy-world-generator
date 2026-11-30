@@ -1,5 +1,9 @@
 // `handleTileRequest`, `timed`, `generateWithProgress`, `postGenerated`, `transportJobId`, `PipelineRequest` and what goes with them.
-import { computePolityGeoSummaries } from '../../lib/map-a11y/worker-helpers.js';
+import {
+  computePolityGeoSummaries,
+  computeTerritoryGeographySummaries,
+  extractNaturalLandmarks,
+} from '../../lib/map-a11y/worker-helpers.js';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from '../protocol.js';
 import { buildTileScopeKey } from '../tile-cache-db.js';
 import { WorldStages } from '../world-stages.js';
@@ -27,7 +31,7 @@ import {
 } from './resolve-rural-site-geometry.js';
 import type { WorldState } from '@fantasy-maps/core';
 import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/generator';
-import type { TilePipeline } from '@fantasy-maps/tiles';
+import { buildNaturalLandmarksGeoJsonSource, type TilePipeline } from '@fantasy-maps/tiles';
 import tileVersion from 'virtual:tile-cache-version';
 import worldVersion from 'virtual:world-cache-version';
 
@@ -119,6 +123,26 @@ function generateWithProgress(
   });
 }
 
+const naturalLandmarksCache = new WeakMap<
+  WorldState,
+  {
+    extracted: ReturnType<typeof extractNaturalLandmarks>;
+    source: GeoJSON.FeatureCollection;
+    extraChars: string;
+  }
+>();
+
+export function getNaturalLandmarksBundle(state: WorldState) {
+  const cached = naturalLandmarksCache.get(state);
+  if (cached) return cached;
+  const extracted = extractNaturalLandmarks(state);
+  const source = buildNaturalLandmarksGeoJsonSource(extracted.naturalLandmarks);
+  const extraChars = extracted.naturalLandmarks.map((lm) => lm.name).join('');
+  const entry = { extracted, source, extraChars };
+  naturalLandmarksCache.set(state, entry);
+  return entry;
+}
+
 export function postGenerated(
   requestId: number,
   mode: WorkerGenerationMode,
@@ -126,6 +150,9 @@ export function postGenerated(
   pipeline: TilePipeline,
   complete = true,
 ): void {
+  const polityGeo = computePolityGeoSummaries(state);
+  const { naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds } =
+    getNaturalLandmarksBundle(state).extracted;
   const response: WorkerResponse = {
     type: 'generated',
     requestId,
@@ -136,7 +163,8 @@ export function postGenerated(
       polities: state.polities,
       provinces: state.provinces ?? [],
       municipalities: state.municipalities ?? [],
-      polityGeo: computePolityGeoSummaries(state),
+      polityGeo,
+      territoryGeography: computeTerritoryGeographySummaries(state, polityGeo, naturalLandmarks),
       cultures: state.cultures,
       architecturalSpheres: state.architecturalSpheres ?? [],
       religions: state.religions,
@@ -144,6 +172,10 @@ export function postGenerated(
       namebaseNames: Object.fromEntries(state.namebases.map((nb) => [nb.id, nb.name])),
       hasTectonics: (state.tectonicPlates?.length ?? 0) > 0,
       volcanoes: state.volcanoes ?? [],
+      volcanoSacredReligionIds,
+      naturalLandmarks,
+      lakeNames,
+      lakeOutlines,
       ruralSites: state.ruralSites ?? [],
       settlements: state.settlements,
       riverCount: state.rivers.length,

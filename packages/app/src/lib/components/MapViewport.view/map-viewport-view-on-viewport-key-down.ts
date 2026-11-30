@@ -1,6 +1,13 @@
-// `mapViewportViewOnViewportKeyDown`, `mapViewportViewOnPointerDown`, `mapViewportViewFindClickableLabelAt`, `mapViewportViewOnPointerMove`.
+// `mapViewportViewOnViewportKeyDown`, `mapViewportViewOnPointerDown`, `mapViewportViewFindClickableSymbolAt`, `mapViewportViewApplyHoveredSymbol`, `mapViewportViewOnPointerMove`.
+import type { Volcano } from '@fantasy-maps/core';
+import type { NaturalLandmarkSummary } from '../../../worker/protocol.js';
 import { getLayerFeatures, type MapA11yFeature, type MapNavLayer, STREET_A11Y_MIN_ZOOM } from '../../map-a11y/model.js';
 import type { MapViewportView } from './map-viewport-view.svelte.js';
+
+export type ClickableSymbolResult =
+  | { kind: 'a11y'; feature: MapA11yFeature }
+  | { kind: 'natural-landmark'; landmark: NaturalLandmarkSummary }
+  | { kind: 'volcano'; volcano: Volcano };
 
 /** `MapViewportView.onViewportKeyDown`. */
 export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: KeyboardEvent) {
@@ -140,17 +147,51 @@ export function mapViewportViewOnPointerDown(self: MapViewportView, e: PointerEv
 }
 
 /**
- * Finds the visible clickable map label (landmark, ward, city, or realm) actually drawn on screen
- * under `(sx, sy)` by querying the renderer's non-culled symbol quads directly, then resolving the
- * matching feature from `a11yGroups`. Culled/hidden labels can never intercept hovers or clicks.
+ * Finds the visible clickable map symbol (realm, city, ward, city landmark, rural site, volcano,
+ * or natural landmark) actually drawn on screen under `(sx, sy)` by querying the renderer's
+ * non-culled symbol quads directly, then resolving the matching feature or landmark.
  */
-export function mapViewportViewFindClickableLabelAt(self: MapViewportView, sx: number, sy: number): MapA11yFeature | null {
+export function mapViewportViewFindClickableSymbolAt(
+  self: MapViewportView,
+  sx: number,
+  sy: number,
+): ClickableSymbolResult | null {
   const r = self.props.store.getRenderer();
   if (!r) return null;
   const hit = r.queryVisibleSymbolAt(sx, sy);
   if (!hit) return null;
 
   const cam = r.camera;
+  if (hit.kind === 'natural-landmark') {
+    const list = self.props.store.summary?.naturalLandmarks ?? [];
+    let bestNl: NaturalLandmarkSummary | null = null;
+    let bestDist = 10;
+    for (const nl of list) {
+      const [fx, fy] = cam.lonLatToScreen(nl.lon, nl.lat);
+      const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestNl = nl;
+      }
+    }
+    return bestNl ? { kind: 'natural-landmark', landmark: bestNl } : null;
+  }
+
+  if (hit.kind === 'volcano') {
+    const list = self.props.store.summary?.volcanoes ?? [];
+    let bestV: Volcano | null = null;
+    let bestDist = 10;
+    for (const v of list) {
+      const [fx, fy] = cam.lonLatToScreen(v.lon, v.lat);
+      const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestV = v;
+      }
+    }
+    return bestV ? { kind: 'volcano', volcano: bestV } : null;
+  }
+
   const maxSnapPx = 8;
   let best: MapA11yFeature | null = null;
   let bestDist = maxSnapPx;
@@ -194,7 +235,16 @@ export function mapViewportViewFindClickableLabelAt(self: MapViewportView, sx: n
     }
   }
 
-  return best;
+  return best ? { kind: 'a11y', feature: best } : null;
+}
+
+export function mapViewportViewApplyHoveredSymbol(
+  self: MapViewportView,
+  hitSym: ClickableSymbolResult | null,
+): void {
+  self.hoveredLabel = hitSym?.kind === 'a11y' ? hitSym.feature : null;
+  self.hoveredNaturalLandmarkId = hitSym?.kind === 'natural-landmark' ? hitSym.landmark.id : null;
+  self.hoveredVolcanoId = hitSym?.kind === 'volcano' ? hitSym.volcano.id : null;
 }
 
 /** `MapViewportView.onPointerMove`. */
@@ -207,7 +257,7 @@ export function mapViewportViewOnPointerMove(self: MapViewportView, e: PointerEv
 
   // Hover path (mouse moving with 0 buttons pressed)
   if (!self.activePointers.has(e.pointerId)) {
-    self.hoveredLabel = self.findClickableLabelAt(sx, sy);
+    self.applyHoveredSymbol(self.findClickableSymbolAt(sx, sy));
     const [lon, lat] = r.camera.screenToLonLat(sx, sy);
     self.props.store.cursorLon = lon;
     self.props.store.cursorLat = lat;

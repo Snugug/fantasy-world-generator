@@ -1,7 +1,8 @@
+import { assignRailServiceColors, railServicePaths } from '../rail-service-colors.js';
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
 import { flatCoordsToLine, type Point2D } from './group-rings-into-polygons.js';
 import type { WorldGeoJsonSourcesRailServiceFeatures } from './rail-service-features.js';
-import type { RailService, Route } from '@fantasy-maps/core';
+import type { Route } from '@fantasy-maps/core';
 
 /** Part of `buildWorldGeoJsonSources`: Set-up. */
 export function worldGeoJsonSourcesStep3(
@@ -14,76 +15,16 @@ export function worldGeoJsonSourcesStep3(
     const services = state.railServices ?? [];
     // A line's short workings are drawn as the line (rail-service-patterns.ts rule 1): where one runs
     // a station beyond the line's end, the line is drawn on over that stretch in its own colour.
-    const pathsOf = (sv: RailService): Array<{ stationIds: number[]; routeIds: number[] }> => [sv, ...(sv.shortWorkings ?? [])];
+    const pathsOf = railServicePaths;
     const byRoute = new Map<number, number[]>();
     for (const sv of services)
       for (const id of new Set(pathsOf(sv).flatMap((p) => p.routeIds))) (byRoute.get(id) ?? byRoute.set(id, []).get(id)!).push(sv.id);
     const routeById = new Map(state.routes.map((r) => [r.id, r]));
     // Colours: services that share a station or a stretch never share a colour (greedy, most
     // entangled first), so every service can be followed through the ten-colour palette.
-    const meets = new Map<number, Set<number>>(services.map((sv) => [sv.id, new Set<number>()]));
-    const atStation = new Map<number, number[]>();
-    for (const sv of services)
-      for (const st of new Set(pathsOf(sv).flatMap((p) => p.stationIds))) (atStation.get(st) ?? atStation.set(st, []).get(st)!).push(sv.id);
-    for (const r of state.routes) {
-      if (r.medium !== 'rail') continue;
-      for (const st of [r.fromSettlementId, r.toSettlementId]) {
-        const list = atStation.get(st);
-        if (list) for (const id of byRoute.get(r.id) ?? []) if (!list.includes(id)) list.push(id);
-      }
-    }
-    // Services meet where they share a station, and where they call at the two ends of one stretch
-    // of track (lines a stretch apart lie side by side on the map and need telling apart too).
-    const groups: number[][] = [...atStation.values(), ...byRoute.values()];
-    for (const r of state.routes) {
-      if (r.medium !== 'rail') continue;
-      groups.push([...new Set([...(atStation.get(r.fromSettlementId) ?? []), ...(atStation.get(r.toSettlementId) ?? [])])]);
-    }
-    for (const group of groups) for (const a of group) for (const b of group) if (a !== b) meets.get(a)?.add(b);
-    // The palette as the renderer draws it (default-shaders.ts, service lines), to pick for each
-    // service the free colour least like those of the services it meets (owner, 2026-11-19:
-    // neighbouring lines must be easy to tell apart).
-    const PALETTE: ReadonlyArray<readonly [number, number, number]> = [
-      [0.85, 0.11, 0.11], [0.96, 0.52, 0.04], [0.85, 0.72, 0.0], [0.13, 0.59, 0.2], [0.62, 0.85, 0.1],
-      [0.89, 0.13, 0.62], [0.58, 0.29, 0.84], [0.08, 0.08, 0.08], [0.99, 0.6, 0.72], [0.0, 0.8, 0.8],
-    ];
-    const apart = (a: number, b: number): number => Math.hypot(PALETTE[a]![0] - PALETTE[b]![0], PALETTE[a]![1] - PALETTE[b]![1], PALETTE[a]![2] - PALETTE[b]![2]);
-    const colour = new Map<number, number>();
-    // Passenger services are coloured first, among themselves, so goods services never change their
-    // colours; goods services then take colours apart from every service they meet, passenger or
-    // goods. One palette for both: a goods line is told from a passenger one by its look (drawn as a
-    // chain of wagons, default-shaders.ts), and from the lines beside it by its colour.
-    const isGoods = (sv: RailService): boolean => sv.kind === 'goods';
-    const goodsIds = new Set(services.filter(isGoods).map((sv) => sv.id));
-    // Expresses (category 10, `express: 1`) are coloured after the all-stations lines, so adding
-    // one never recolours a line, and before goods.
-    const isExpress = (sv: RailService): boolean => sv.pattern === 'express';
-    const expressIds = new Set(services.filter(isExpress).map((sv) => sv.id));
-    const rank = (sv: RailService): number => (isGoods(sv) ? 2 : isExpress(sv) ? 1 : 0);
-    // How entangled a service is: a passenger service counts only the passenger services it meets.
-    const tangle = (sv: RailService): number =>
-      isGoods(sv) ? meets.get(sv.id)!.size : [...meets.get(sv.id)!].filter((o) => !goodsIds.has(o)).length;
-    const colourOrder = [...services].sort(
-      (x, y) => rank(x) - rank(y) || tangle(y) - tangle(x) || x.id - y.id,
-    );
-    for (const sv of colourOrder) {
-      const near = [...meets.get(sv.id)!].map((o) => colour.get(o)).filter((c): c is number => c !== undefined);
-      const used = new Array<number>(PALETTE.length).fill(0);
-      for (const c of colour.values()) used[c]!++;
-      // Free colours first; of those, the one furthest from every neighbour's, then the least used.
-      let best = -1;
-      let bestKey: [number, number, number] = [0, 0, 0];
-      for (let k = 0; k < PALETTE.length; k++) {
-        const free = near.includes(k) ? 0 : 1;
-        const gap = near.length > 0 ? Math.min(...near.map((c) => apart(k, c))) : 1;
-        const key: [number, number, number] = [free, gap, -used[k]!];
-        if (best === -1 || key[0] > bestKey[0] || (key[0] === bestKey[0] && (key[1] > bestKey[1] + 1e-9 || (Math.abs(key[1] - bestKey[1]) <= 1e-9 && key[2] > bestKey[2])))) {
-          best = k;
-          bestKey = key;
-        }
-      }
-      colour.set(sv.id, best);
-    }
+    const colour = assignRailServiceColors(services, state.routes);
+    const goodsIds = new Set(services.filter((sv) => sv.kind === 'goods').map((sv) => sv.id));
+    const expressIds = new Set(services.filter((sv) => sv.pattern === 'express').map((sv) => sv.id));
     // Lanes: services on a stretch are drawn side by side in one order (by service id) along the
     // whole of a line (owner, 2026-11-19), so each stretch is drawn in the direction the services
     // through it run: stretches a service runs from one onto the next point the same way.

@@ -12,6 +12,7 @@ import {
   type Polity,
   type Province,
   type RailServiceKind,
+  type RailServicePattern,
   type RealizedSettlementGeometry,
   type Religion,
   type River,
@@ -54,6 +55,26 @@ export interface HitBuildingDetails {
   heightClass: 1 | 2 | 3;
 }
 
+export interface HitRailServiceSummary {
+  id: number;
+  kind: RailServiceKind;
+  pattern: RailServicePattern;
+  colorHex: string;
+  trainsPerDay: number;
+  stationIds: number[];
+  stationNames: string[];
+  totalDistanceKm: number;
+}
+
+export interface HitRiverMeta {
+  lengthKm: number;
+  approxWidthM: number;
+  mouthKind: 'ocean' | 'freshwater-lake' | 'saltwater-lake' | 'confluence';
+  confluenceRiverName?: string;
+  tributaryCount: number;
+  settlementIds: number[];
+}
+
 export interface HitTestResult {
   lon: number;
   lat: number;
@@ -62,6 +83,8 @@ export interface HitTestResult {
   tempMeanC: number;
   precipMm: number;
   biome: Biome;
+  waterbodyKind?: 'ocean' | 'freshwater-lake' | 'saltwater-lake';
+  waterbodyId?: number;
   polity: Polity | null;
   province: Province | null;
   municipality: Municipality | null;
@@ -81,6 +104,7 @@ export interface HitTestResult {
   landmark: HitLandmarkDetails | null;
   building: HitBuildingDetails | null;
   river: River | null;
+  riverMeta?: HitRiverMeta;
   route: Route | null;
   volcano: Volcano | null;
   ruralLandUse: RuralLandUseKind;
@@ -96,6 +120,8 @@ export interface HitTestResult {
   routeServiceKinds?: RailServiceKind[];
   /** For a railway: whether an express (`pattern: 'express'`) runs over it. */
   routeHasExpress?: boolean;
+  /** For a railway: ordered services running over this stretch with palette colors matching tiles. */
+  railServices?: HitRailServiceSummary[];
 }
 
 export interface IndexedEntity<T> {

@@ -267,10 +267,23 @@ export function worldStudioStoreInspectAt(self: WorldStudioStore, lon: number, l
 }
 
 /** Opens the inspector on the place at `lon`, `lat` (once the worker has looked it up). */
-export function worldStudioStoreInspectPlace(self: WorldStudioStore, lon: number, lat: number, feature: MapA11yFeature | null): void {
+export function worldStudioStoreInspectPlace(
+  self: WorldStudioStore,
+  lon: number,
+  lat: number,
+  feature: MapA11yFeature | null = null,
+  opts?: { forcedVolcanoId?: number | null; forcedNaturalLandmarkId?: string | null },
+): void {
   if (!self.summary) return;
   const requestId = self.nextRequestId++;
-  self.inspectRequest = { requestId, lon, lat, feature };
+  self.inspectRequest = {
+    requestId,
+    lon,
+    lat,
+    feature,
+    forcedVolcanoId: opts?.forcedVolcanoId ?? null,
+    forcedNaturalLandmarkId: opts?.forcedNaturalLandmarkId ?? null,
+  };
   // Never the place before under the new place's name: closed until the new place is looked up.
   if (self.inspected && (self.inspected.lon !== lon || self.inspected.lat !== lat)) self.inspected = null;
   self.post({ type: 'hitTest', requestId, lon, lat, zoom: self.zoom });

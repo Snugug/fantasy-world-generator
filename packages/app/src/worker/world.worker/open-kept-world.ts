@@ -6,6 +6,7 @@ import { loadCachedWorld } from '../world-cache.js';
 import {
   buildingRequestId,
   cacheKeyOf,
+  getNaturalLandmarksBundle,
   latestWorldRequestId,
   type PipelineRequest,
   postGenerated,
@@ -113,13 +114,16 @@ export function openKeptWorld(
       const kept: WorkerResponse = { type: 'madeBefore', requestId };
       self.postMessage(kept);
       cityGeometryCache.clear();
+      const nat = getNaturalLandmarksBundle(state);
       // Reuse a cached glyph atlas ONLY if it matches this world's exact sorted character set;
       // otherwise build a fresh atlas for this world's names and cache it for subsequent loads.
-      const charsetKey = collectWorldAtlasCharset(state);
+      const charsetKey = collectWorldAtlasCharset(state, nat.extraChars);
       const cachedAtlas = (await loadCachedGlyphAtlas(charsetKey)) ?? undefined;
       if (requestId !== latestWorldRequestId.now) return;
       const nextPipeline = timed(requestId, 'tile-pipeline', () =>
         new TilePipeline(state, cachedAtlas, resolveSettlementGeometry, {
+          naturalLandmarksSource: nat.source,
+          extraAtlasChars: nat.extraChars,
           resolveRuralSiteGeometry,
         }),
       );
@@ -151,12 +155,15 @@ export function buildWorld(msg: PipelineRequest): void {
   const { state, unfinished } = stages.build(worldSeed, params, { stageTransport: true });
   invalidateWorldTerrainCache(state);
   // A fresh glyph atlas: a world built here may have names the world shown before did not.
+  const nat = getNaturalLandmarksBundle(state);
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, undefined, resolveSettlementGeometry, {
+      naturalLandmarksSource: nat.source,
+      extraAtlasChars: nat.extraChars,
       resolveRuralSiteGeometry,
     }),
   );
-  void saveCachedGlyphAtlas(collectWorldAtlasCharset(state), nextPipeline.glyphAtlas);
+  void saveCachedGlyphAtlas(collectWorldAtlasCharset(state, nat.extraChars), nextPipeline.glyphAtlas);
   spatialIndex.now = timed(
     requestId,
     'spatial-index',

@@ -35,6 +35,7 @@ export type TileWorkerRequest =
       cellsSource?: GeoJSON.FeatureCollection | null;
       landUseSource?: GeoJSON.FeatureCollection | null;
       ruralSitesSource?: GeoJSON.FeatureCollection | null;
+      naturalLandmarksSource?: GeoJSON.FeatureCollection | null;
     }
   | {
       type: 'setReligionsSource';
@@ -182,6 +183,7 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
         cellsSource: msg.cellsSource ?? null,
         landUseSource: msg.landUseSource ?? null,
         ruralSitesSource: msg.ruralSitesSource ?? null,
+        naturalLandmarksSource: msg.naturalLandmarksSource ?? null,
         resolveRuralSiteGeometry,
       });
       const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };

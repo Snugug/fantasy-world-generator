@@ -163,21 +163,27 @@ void main() {
   float isRealm = step(4.5, cat) * (1.0 - step(5.5, cat));
   float isProvince = step(5.5, cat) * (1.0 - step(6.5, cat));
   float isMunicipality = step(6.5, cat) * (1.0 - step(7.5, cat));
-  float isMicro = step(19.5, cat);
-  // Labels stay comfortably legible at every zoom and grow steadily as you zoom in (never shrinking).
+  float isMicro = step(19.5, cat) * (1.0 - step(29.5, cat));
+  float isRegionalFeature = step(29.5, cat);
+  // Labels and regional markers stay comfortably legible at every zoom and grow smoothly as you zoom in.
   float settlementScale = mix(1.0, 1.48, smoothstep(4.0, 12.0, u_zoom));
   float realmScale = mix(1.0, 1.38, smoothstep(3.5, 8.0, u_zoom));
-  float provinceScale = mix(1.0, 1.30, smoothstep(4.0, 9.0, u_zoom));
-  float municipalityScale = mix(1.0, 1.26, smoothstep(6.0, 11.0, u_zoom));
+  float provinceScale = mix(1.0, 1.34, smoothstep(4.0, 10.0, u_zoom));
+  float municipalityScale = mix(1.0, 1.34, smoothstep(5.5, 12.0, u_zoom));
   float microScale = mix(1.0, 1.38, smoothstep(13.5, 18.0, u_zoom));
+  float featureScale = settlementScale;
   float zoomScale = mix(
     mix(
-      mix(mix(settlementScale, realmScale, isRealm), provinceScale, isProvince),
-      municipalityScale,
-      isMunicipality
+      mix(
+        mix(mix(settlementScale, realmScale, isRealm), provinceScale, isProvince),
+        municipalityScale,
+        isMunicipality
+      ),
+      microScale,
+      isMicro
     ),
-    microScale,
-    isMicro
+    featureScale,
+    isRegionalFeature
   );
   vec2 scaledOffset = a_offset * zoomScale;
   vec2 ndcOffset = vec2(scaledOffset.x * 2.0 / u_viewportSize.x, -scaledOffset.y * 2.0 / u_viewportSize.y);
@@ -207,7 +213,9 @@ void main() {
   float isVolcDormantIcon = step(31.5, cat) * (1.0 - step(32.5, cat));
   float isVolcActiveIcon = step(32.5, cat) * (1.0 - step(39.5, cat));
   float isRuralText = step(39.5, cat) * (1.0 - step(45.5, cat));
-  float isRuralIcon = step(49.5, cat);
+  float isRuralIcon = step(49.5, cat) * (1.0 - step(59.5, cat));
+  float isNaturalText = step(59.5, cat) * (1.0 - step(63.5, cat));
+  float isNaturalIcon = step(69.5, cat) * (1.0 - step(73.5, cat));
 
   // Crisp zoom cutoffs (no semi-transparent fading text that blurs into the map).
   float macroShown = 1.0 - step(14.5, u_zoom);
@@ -218,6 +226,8 @@ void main() {
   float landmarkShown = step(15.0, u_zoom);
   float ruralIconShown = 1.0 - step(14.0, u_zoom);
   float ruralTextShown = step(6.5, u_zoom) * (1.0 - step(14.0, u_zoom));
+  float naturalIconShown = 1.0;
+  float naturalTextShown = step(4.0, u_zoom);
 
   float visible =
     isMacroText * macroShown +
@@ -227,17 +237,22 @@ void main() {
     isBurgIcon * iconShown +
     isWard * wardShown +
     isLandmark * landmarkShown +
-    isVolcText * macroShown +
+    isVolcText * 1.0 +
     (isVolcDormantIcon + isVolcActiveIcon) * 1.0 +
     isRuralText * ruralTextShown +
-    isRuralIcon * ruralIconShown;
+    isRuralIcon * ruralIconShown +
+    isNaturalText * naturalTextShown +
+    isNaturalIcon * naturalIconShown;
   if (visible < 0.5) discard;
 
   float dist = texture(u_glyphAtlasTex, v_uv).r;
   float edgeW = clamp(fwidth(dist) * 0.72, 0.015, 0.048);
   // Text glyphs use a 12-px SDF buffer so a strong, solid halo wraps every stroke without clipping;
-  // analytical 28x28 rank/volcano/rural markers keep their calibrated 0.75/0.50 SDF thresholds.
-  float isAnalyticalIcon = max(isBurgIcon, max(isVolcDormantIcon + isVolcActiveIcon, isRuralIcon));
+  // analytical 28x28 rank/volcano/rural/natural markers keep their calibrated 0.75/0.50 SDF thresholds.
+  float isAnalyticalIcon = max(
+    max(isBurgIcon, isVolcDormantIcon + isVolcActiveIcon),
+    max(isRuralIcon, isNaturalIcon)
+  );
   float fillEdge = mix(0.735, 0.75, isAnalyticalIcon);
   float textHaloEdge = clamp(0.75 - clamp(v_sdfParams.y * 0.165, 0.18, 0.54), 0.20, 0.58);
   float haloEdge = mix(textHaloEdge, 0.50, isAnalyticalIcon);
@@ -256,6 +271,16 @@ void main() {
     else if (rc == 52) inkRgb = vec3(0.24, 0.46, 0.20); // livestock
     else if (rc == 53) inkRgb = vec3(0.28, 0.24, 0.22); // mining/quarry/saltworks
     else inkRgb = vec3(0.62, 0.27, 0.14);               // rural industry
+  } else if (isNaturalIcon > 0.5) {
+    int nc = int(floor(cat + 0.5));
+    if (nc == 70) inkRgb = vec3(0.36, 0.30, 0.26);      // mountain peak
+    else if (nc == 71) inkRgb = vec3(0.18, 0.42, 0.22); // forest
+    else inkRgb = vec3(0.16, 0.42, 0.62);               // lake
+  } else if (isNaturalText > 0.5) {
+    int nt = int(floor(cat + 0.5));
+    if (nt == 60) inkRgb = vec3(0.30, 0.25, 0.22);      // peak label
+    else if (nt == 61) inkRgb = vec3(0.15, 0.34, 0.18); // forest label
+    else inkRgb = vec3(0.14, 0.36, 0.54);               // lake label
   }
   vec3 col = mix(u_haloColor.rgb, inkRgb, fillAlpha);
   float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a) * u_layerOpacity;

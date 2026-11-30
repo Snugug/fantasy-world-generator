@@ -16,6 +16,12 @@ import { worldStudioStoreGoToCityItem } from './world-studio-store-ensure-religi
 import { worldStudioStoreHandleWorkerCrash } from './world-studio-store-handle-worker-crash.js';
 import { worldStudioStoreHandleWorkerMessage } from './world-studio-store-handle-worker-message.js';
 import {
+  worldStudioStoreGoToNaturalLandmark,
+  worldStudioStoreGoToSettlement,
+  worldStudioStoreGoToVolcano,
+  worldStudioStoreInspectTerritory,
+} from './world-studio-store-inspect-territory.js';
+import {
   worldStudioStoreDispatchHitTest,
   worldStudioStoreEnsureCityA11y,
   worldStudioStoreInspectPlace,
@@ -36,8 +42,34 @@ import type { MapRenderer } from '@fantasy-maps/renderer';
 
 export class WorldStudioStore extends WorldStudioStoreActions2 {
   /** Opens the inspector on the place at `lon`, `lat` (once the worker has looked it up). */
-  inspectPlace(this: WorldStudioStore, lon: number, lat: number, feature: MapA11yFeature | null = null): void {
-    return worldStudioStoreInspectPlace(this, lon, lat, feature);
+  inspectPlace(
+    this: WorldStudioStore,
+    lon: number,
+    lat: number,
+    feature: MapA11yFeature | null = null,
+    opts?: { forcedVolcanoId?: number | null; forcedNaturalLandmarkId?: string | null },
+  ): void {
+    return worldStudioStoreInspectPlace(this, lon, lat, feature, opts);
+  }
+
+  /** Opens the inspector directly on a realm, province, or municipality without leaving macro/regional context. */
+  inspectTerritory(this: WorldStudioStore, kind: 'realm' | 'province' | 'municipality', id: number): void {
+    return worldStudioStoreInspectTerritory(this, kind, id);
+  }
+
+  /** Centers/zooms onto a settlement at regional/city scale and opens the Settlement inspector on it. */
+  goToSettlement(this: WorldStudioStore, settlementId: number): void {
+    return worldStudioStoreGoToSettlement(this, settlementId);
+  }
+
+  /** Centers/zooms onto a volcano at regional scale and opens the Volcano inspector on it. */
+  goToVolcano(this: WorldStudioStore, volcanoId: number): void {
+    return worldStudioStoreGoToVolcano(this, volcanoId);
+  }
+
+  /** Centers/zooms onto a named lake, peak, or forest and opens its inspector card. */
+  goToNaturalLandmark(this: WorldStudioStore, landmarkId: string): void {
+    return worldStudioStoreGoToNaturalLandmark(this, landmarkId);
   }
 
   /**

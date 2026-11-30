@@ -1,0 +1,324 @@
+<script lang="ts">
+  import { STRATA_ORDER, type BreadcrumbItem, type TerritoryViewModel } from '../../inspector/inspector-model.js';
+  import type { WorldStudioStore } from '../../worldStore.svelte.js';
+  import InspectorBreadcrumbs from './InspectorBreadcrumbs.svelte';
+  import InspectorTerrainFooter from './InspectorTerrainFooter.svelte';
+
+  let {
+    store,
+    model,
+    onNavigateBreadcrumb,
+  }: {
+    store: WorldStudioStore;
+    model: TerritoryViewModel;
+    onNavigateBreadcrumb: (target: BreadcrumbItem['target']) => void;
+  } = $props();
+
+  const maxShare = $derived(
+    Math.max(0.01, ...STRATA_ORDER.map((st) => model.wealthShares[st.id] ?? 0)),
+  );
+</script>
+
+{#if model.breadcrumbs.length > 0}
+  <InspectorBreadcrumbs items={model.breadcrumbs} onNavigate={onNavigateBreadcrumb} />
+{/if}
+
+<div
+  class="territory-body tabular"
+  data-testid={model.kind === 'realm' ? 'inspector-realm' : 'inspector-territory'}
+  data-territory-kind={model.kind}
+>
+  <div class="fact-row">
+    {#if model.seat}
+      <button
+        type="button"
+        class="seat-link"
+        title={model.seat.role}
+        data-testid="inspector-territory-seat"
+        onclick={() => store.goToSettlement(model.seat!.id)}
+      >
+        <span class="material-symbols-outlined metric-icon" aria-hidden="true">
+          {model.seat.role === 'Capital' ? 'castle' : model.seat.role === 'Provincial seat' ? 'fort' : 'gate'}
+        </span>
+        <span class="visually-hidden">{model.seat.role}: </span>
+        <span>{model.seat.name}</span>
+      </button>
+    {/if}
+    <span class="metric-item" title="Total population">
+      <span class="material-symbols-outlined metric-icon" aria-hidden="true">groups</span>
+      <span class="visually-hidden">Population: </span>
+      <span>{model.population.toLocaleString('en-US')}</span>
+    </span>
+    <span class="metric-item" title="Settlements">
+      <span class="material-symbols-outlined metric-icon" aria-hidden="true">holiday_village</span>
+      <span class="visually-hidden">Settlements: </span>
+      <span>{model.settlementCount.toLocaleString('en-US')}</span>
+    </span>
+    {#if model.subdivisionCount !== null && model.subdivisionLabel}
+      <span
+        class="metric-item"
+        title={model.subdivisionLabel}
+        data-testid="inspector-realm-provinces"
+      >
+        <span class="material-symbols-outlined metric-icon" aria-hidden="true">grid_view</span>
+        <span class="visually-hidden">{model.subdivisionLabel}: </span>
+        <span>{model.subdivisionCount.toLocaleString('en-US')}</span>
+      </span>
+    {/if}
+  </div>
+
+  {#if model.primaryLanguage || model.primaryReligion || model.dominantCulture}
+    <div class="identity-dots" data-testid="inspector-territory-identity">
+      {#if model.primaryLanguage}
+        <span
+          class="identity-item"
+          title={model.primaryLanguageDeFacto ? 'De facto language' : 'Language'}
+          data-testid="inspector-realm-languages"
+        >
+          <span class="material-symbols-outlined metric-icon" aria-hidden="true">translate</span>
+          <span class="visually-hidden">Language: </span>
+          <span class="dot" style:background={model.primaryLanguage.colorHex} aria-hidden="true"></span>
+          <span>{model.primaryLanguage.name}</span>
+        </span>
+      {/if}
+      {#if model.primaryReligion}
+        <span class="identity-item" title="Primary religion" data-testid="inspector-realm-religion">
+          <span class="material-symbols-outlined metric-icon" aria-hidden="true">flare</span>
+          <span class="visually-hidden">Religion: </span>
+          <span class="dot" style:background={model.primaryReligion.colorHex} aria-hidden="true"></span>
+          <span>{model.primaryReligion.name}</span>
+        </span>
+      {/if}
+      {#if model.dominantCulture}
+        <span class="identity-item" title="Dominant culture" data-testid="inspector-realm-culture">
+          <span class="material-symbols-outlined metric-icon" aria-hidden="true">diversity_2</span>
+          <span class="visually-hidden">Dominant culture: </span>
+          <span class="dot" style:background={model.dominantCulture.colorHex} aria-hidden="true"></span>
+          <span>{model.dominantCulture.name}</span>
+        </span>
+      {/if}
+    </div>
+  {/if}
+
+  <section class="figure-block" data-testid="inspector-wealth" aria-labelledby="territory-wealth-label">
+    <h3 class="figure-title" id="territory-wealth-label">{model.wealthSummary}</h3>
+    <ol class="strata">
+      {#each STRATA_ORDER as stratum (stratum.id)}
+        {@const share = model.wealthShares[stratum.id] ?? 0}
+        <li>
+          <span class="stratum-plot">
+            <span class="stratum-share">{Math.round(share * 100)}%</span>
+            <span
+              class="stratum-bar ws-{stratum.id}"
+              style:height="{Math.max(0.25, (share / maxShare) * 3.5).toFixed(3)}rem"
+            ></span>
+          </span>
+          <span class="stratum-label">{stratum.label}</span>
+        </li>
+      {/each}
+    </ol>
+  </section>
+
+  {#if model.religions.length > 0}
+    <section class="share-block" data-testid="inspector-religions" aria-labelledby="territory-religions-heading">
+      <h3 class="block-heading" id="territory-religions-heading">
+        <span class="material-symbols-outlined" aria-hidden="true">flare</span>
+        <span>Religions</span>
+      </h3>
+      <div class="share-bar" aria-hidden="true">
+        {#each model.religions as entry (entry.religion.id)}
+          <span
+            class="share-bar-seg"
+            style:flex-grow={entry.share}
+            style:background={entry.religion.colorHex}
+            title="{entry.religion.name}: {Math.round(entry.share * 100)}%"
+          ></span>
+        {/each}
+      </div>
+      <ul class="share-list">
+        {#each model.religions as entry (entry.religion.id)}
+          {@const pct = Math.round(entry.share * 100)}
+          {#if pct >= 1}
+            <li class="share-row">
+              <span class="dot" style:background={entry.religion.colorHex} aria-hidden="true"></span>
+              <span class="share-name">{entry.religion.name}</span>
+              <span class="share-pct">{pct}%</span>
+            </li>
+          {/if}
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if model.languages.length > 0}
+    <section class="share-block" data-testid="inspector-languages" aria-labelledby="territory-languages-heading">
+      <h3 class="block-heading" id="territory-languages-heading">
+        <span class="material-symbols-outlined" aria-hidden="true">translate</span>
+        <span>Languages</span>
+      </h3>
+      <div class="share-bar" aria-hidden="true">
+        {#each model.languages as entry (entry.language.id)}
+          <span
+            class="share-bar-seg"
+            style:flex-grow={entry.share}
+            style:background={entry.language.colorHex}
+            title="{entry.language.name}: {Math.round(entry.share * 100)}%"
+          ></span>
+        {/each}
+      </div>
+      <ul class="share-list">
+        {#each model.languages as entry (entry.language.id)}
+          {@const pct = Math.round(entry.share * 100)}
+          {#if pct >= 1}
+            <li class="share-row">
+              <span class="dot" style:background={entry.language.colorHex} aria-hidden="true"></span>
+              <span class="share-name">{entry.language.name}</span>
+              <span class="share-pct">{pct}%</span>
+            </li>
+          {/if}
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if model.cultures.length > 0}
+    <section class="share-block" data-testid="inspector-cultures" aria-labelledby="territory-cultures-heading">
+      <h3 class="block-heading" id="territory-cultures-heading">
+        <span class="material-symbols-outlined" aria-hidden="true">diversity_2</span>
+        <span>Cultures</span>
+      </h3>
+      <div class="share-bar" aria-hidden="true">
+        {#each model.cultures as entry (entry.culture.id)}
+          <span
+            class="share-bar-seg"
+            style:flex-grow={entry.share}
+            style:background={entry.culture.colorHex}
+            title="{entry.culture.name}: {Math.round(entry.share * 100)}%"
+          ></span>
+        {/each}
+      </div>
+      <ul class="share-list">
+        {#each model.cultures as entry (entry.culture.id)}
+          {@const pct = Math.round(entry.share * 100)}
+          {#if pct >= 1}
+            <li class="share-row">
+              <span class="swatch" style:background={entry.culture.colorHex} aria-hidden="true"></span>
+              <span class="share-name">{entry.culture.name}</span>
+              <span class="share-pct">{pct}%</span>
+            </li>
+          {/if}
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if model.biomes.length > 0}
+    <section class="share-block" data-testid="inspector-territory-biomes" aria-labelledby="territory-biomes-heading">
+      <h3 class="block-heading" id="territory-biomes-heading">
+        <span class="material-symbols-outlined" aria-hidden="true">landscape</span>
+        <span>Biomes</span>
+      </h3>
+      <div class="share-bar" aria-hidden="true">
+        {#each model.biomes as entry (entry.biome)}
+          <span
+            class="share-bar-seg"
+            style:flex-grow={entry.share}
+            style:background={entry.colorHex}
+            title="{entry.label}: {Math.round(entry.share * 100)}%"
+          ></span>
+        {/each}
+      </div>
+      <ul class="share-list">
+        {#each model.biomes as entry (entry.biome)}
+          {@const pct = Math.round(entry.share * 100)}
+          {#if pct >= 1}
+            <li class="share-row">
+              <span class="dot" style:background={entry.colorHex} aria-hidden="true"></span>
+              <span class="share-name">{entry.label}</span>
+              <span class="share-pct">{pct}%</span>
+            </li>
+          {/if}
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if model.majorLandmarks.length > 0}
+    <div class="compact-group" data-testid="inspector-territory-landmarks">
+      <span class="material-symbols-outlined group-label" aria-hidden="true">account_balance</span>
+      <ul class="item-chips" aria-label="Major landmarks">
+        {#each model.majorLandmarks as lm (lm.kind === 'institution' ? `inst-${lm.settlementId}-${lm.institutionId}` : lm.kind === 'volcano' ? `volc-${lm.volcanoId}` : `nat-${lm.landmarkId}`)}
+          <li>
+            {#if lm.kind === 'institution'}
+              {@const showCityNote = !lm.label.toLowerCase().includes(lm.settlementName.toLowerCase())}
+              <button
+                type="button"
+                class="item-chip"
+                onclick={() =>
+                  store.goToCityItem(lm.settlementId, {
+                    kind: 'landmark',
+                    institutionId: lm.institutionId,
+                  })}
+              >
+                {lm.label}{#if showCityNote}{' '}<span class="chip-note">· {lm.settlementName}</span>{/if}
+              </button>
+            {:else if lm.kind === 'volcano'}
+              <button
+                type="button"
+                class="item-chip with-sign"
+                onclick={() => store.goToVolcano(lm.volcanoId)}
+              >
+                {#if lm.sacred}
+                  <span class="material-symbols-outlined chip-icon sacred-flare" aria-hidden="true" title="Sacred landmark">flare</span>
+                  <span class="visually-hidden">Sacred </span>
+                {/if}
+                <span class="material-symbols-outlined chip-icon" aria-hidden="true">volcano</span>
+                <span>{lm.label}</span>
+              </button>
+            {:else}
+              {@const isLake = lm.naturalKind === 'lake'}
+              {@const isPeak = lm.naturalKind === 'peak'}
+              <button
+                type="button"
+                class="item-chip with-sign"
+                onclick={() => store.goToNaturalLandmark(lm.landmarkId)}
+              >
+                {#if lm.sacred}
+                  <span class="material-symbols-outlined chip-icon sacred-flare" aria-hidden="true" title="Sacred landmark">flare</span>
+                  {#if !lm.label.toLowerCase().startsWith('sacred ')}
+                    <span class="visually-hidden">Sacred </span>
+                  {/if}
+                {/if}
+                {#if isLake}
+                  <span class="material-symbols-outlined chip-icon" aria-hidden="true">waves</span>
+                {:else if isPeak}
+                  <span class="material-symbols-outlined chip-icon" aria-hidden="true">landscape</span>
+                {:else}
+                  <span class="material-symbols-outlined chip-icon" aria-hidden="true">forest</span>
+                {/if}
+                <span>{lm.label}</span>
+              </button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+</div>
+
+{#if model.geography}
+  <InspectorTerrainFooter
+    showBiomeRow={false}
+    minElevM={model.geography.minElevM}
+    maxElevM={model.geography.maxElevM}
+    minTempC={model.geography.minTempC}
+    maxTempC={model.geography.maxTempC}
+    precipMm={model.geography.meanPrecipMm}
+    distanceUnit={store.distanceUnit}
+    tempUnit={store.tempUnit}
+  />
+{/if}
+
+<style>
+  @import './TerritoryInspectorBody.css';
+</style>

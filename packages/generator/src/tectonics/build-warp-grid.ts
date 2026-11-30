@@ -176,16 +176,16 @@ export function generatePlateName(rng: Prng, crustKind: TectonicCrustKind, used:
   return fallback;
 }
 
-export function generateVolcanoName(rng: Prng, kind: VolcanoKind, used: Set<string>): string {
+export function generateInitialVolcanoName(rng: Prng, kind: VolcanoKind, used: Set<string>): string {
   for (let attempt = 0; attempt < 32; attempt++) {
     const core = rng.pick(VOLCANO_STEMS_A) + rng.pick(VOLCANO_STEMS_B);
     let label: string;
     if (kind === 'caldera') {
-      label = rng.next() < 0.65 ? `${core} Caldera` : `Lake ${core}`;
+      label = rng.next() < 0.65 ? `${core} Caldera` : `${core} Crater`;
     } else if (kind === 'rift-fissure') {
       label = rng.next() < 0.6 ? `${core} Fissure` : `${core} Rift`;
     } else if (kind === 'shield') {
-      label = rng.next() < 0.55 ? `Mauna ${core}` : `Mount ${core}`;
+      label = rng.next() < 0.65 ? `Mount ${core}` : `${core} Dome`;
     } else {
       label = rng.next() < 0.72 ? `Mount ${core}` : `${core} Peak`;
     }
@@ -194,7 +194,23 @@ export function generateVolcanoName(rng: Prng, kind: VolcanoKind, used: Set<stri
       return label;
     }
   }
-  const fallback = `Mount Volc-${used.size + 1}`;
+  const suffix =
+    kind === 'caldera'
+      ? 'Caldera'
+      : kind === 'rift-fissure'
+        ? 'Fissure'
+        : kind === 'shield'
+          ? 'Dome'
+          : 'Peak';
+  for (let n = 2; n <= 99; n++) {
+    const core = rng.pick(VOLCANO_STEMS_A) + rng.pick(VOLCANO_STEMS_B);
+    const candidate = `${core} ${suffix} ${n}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `${rng.pick(VOLCANO_STEMS_A)}${rng.pick(VOLCANO_STEMS_B)} ${suffix} ${used.size + 1}`;
   used.add(fallback);
   return fallback;
 }

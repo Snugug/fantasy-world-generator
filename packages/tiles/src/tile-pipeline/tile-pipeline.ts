@@ -11,7 +11,7 @@ import {
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
 import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from '../sdf-atlas.js';
-import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import type { SymbolGpuBuffers } from '../symbol-buffer.js';
 import { hydrateTerrainCache } from '../terrain-tile.js';
 import { buildWorldGeoJsonSources, type SubdivisionOverlaySources, type WorldGeoJsonCollections } from '../world-geojson.js';
 import {
@@ -27,10 +27,12 @@ import {
   tilePipelineCompileLandUseTile,
   tilePipelineCompileSeismicTile,
   tilePipelineCompileSubdivisionBundle,
+  tilePipelineCompileVolcanoesTile,
   tilePipelineSetCellsSource,
   tilePipelineSetCulturesSource,
   tilePipelineSetLandUseSources,
   tilePipelineSetLanguagesSource,
+  tilePipelineSetNaturalLandmarksSource,
   tilePipelineSetSeismicSources,
   tilePipelineSetVolcanoesSource,
 } from './tile-pipeline-build-subdivision-vt-bundle.js';
@@ -52,6 +54,7 @@ export class TilePipeline {
   cellsVtIndex: ReturnType<typeof geojsonvt> | null = null;
   landUseVtIndex: ReturnType<typeof geojsonvt> | null = null;
   ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null = null;
   readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly ruralSiteBboxIndex: RuralSiteBBoxIndex;
@@ -79,7 +82,11 @@ export class TilePipeline {
           tolerance: 0.25,
           extent: 4096,
           buffer:
-            name === 'country-labels' || name === 'city-labels' || name === 'rivers' ? 1024 : 128,
+            name === 'country-labels' || name === 'city-labels' || name === 'rivers'
+              ? 1024
+              : name === 'volcanoes' || name === 'rural-sites' || name === 'mines-quarries'
+                ? 512
+                : 128,
           lineMetrics: true,
         }),
       );
@@ -118,6 +125,9 @@ export class TilePipeline {
     if (options?.landUseSource || options?.ruralSitesSource) {
       this.setLandUseSources(options.landUseSource ?? null, options.ruralSitesSource ?? null);
     }
+    if (options?.naturalLandmarksSource) {
+      this.setNaturalLandmarksSource(options.naturalLandmarksSource);
+    }
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
@@ -126,8 +136,20 @@ export class TilePipeline {
     if (glyphAtlas) {
       this.glyphAtlas = glyphAtlas;
     } else {
-      this.glyphAtlas = buildSdfGlyphAtlas(collectWorldAtlasCharset(state));
+      this.glyphAtlas = buildSdfGlyphAtlas(
+        collectWorldAtlasCharset(state, options?.extraAtlasChars ?? ''),
+      );
     }
+  }
+
+  getSourceFeatures(
+    primary: ReturnType<typeof geojsonvt> | null,
+    fallbackKey?: string,
+    coord?: TileCoord,
+  ): VtLikeFeature[] {
+    if (!coord) return [];
+    const idx = primary ?? (fallbackKey ? this.vtIndexes.get(fallbackKey) : undefined);
+    return (idx?.getTile(coord.z, coord.x, coord.y)?.features ?? []) as unknown as VtLikeFeature[];
   }
 
   /** Installs or clears the lazy Religions overlay vector-tile index on demand. */
@@ -222,18 +244,9 @@ export class TilePipeline {
     return tilePipelineSetVolcanoesSource(this, collection);
   }
 
-  /** Compiles ONLY the lazy `volcanoes` symbol buffer for `coord` (used to patch cached tiles). */
+  /** Compiles the `volcanoes` symbol buffer for `coord`, respecting higher-priority settlements. */
   compileVolcanoesTile(coord: TileCoord): { buffer: SymbolGpuBuffers; transferables: ArrayBuffer[] } {
-    const vtTile = this.volcanoesVtIndex?.getTile(coord.z, coord.x, coord.y);
-    const buffer = layoutTileSymbols(
-      (vtTile?.features ?? []) as unknown as VtLikeFeature[],
-      this.glyphAtlas,
-      coord.z,
-    );
-    const transferables: ArrayBuffer[] = [];
-    if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
-    if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
-    return { buffer, transferables };
+    return tilePipelineCompileVolcanoesTile(this, coord);
   }
 
   /** Installs or clears the lazy Seismic Zones + Fault Lines vector-tile indexes on demand. */
@@ -274,6 +287,11 @@ export class TilePipeline {
     ruralSites: GeoJSON.FeatureCollection | null,
   ): void {
     return tilePipelineSetLandUseSources(this, landUse, ruralSites);
+  }
+
+  /** Installs or clears the Natural Landmarks (peaks, forests, lakes) vector-tile index. */
+  setNaturalLandmarksSource(collection: GeoJSON.FeatureCollection | null): void {
+    return tilePipelineSetNaturalLandmarksSource(this, collection);
   }
 
   /** Compiles ONLY the lazy `land-use` polygon and `rural-sites` symbol buffers for `coord`. */

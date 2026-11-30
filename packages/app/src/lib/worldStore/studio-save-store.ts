@@ -41,6 +41,8 @@ export function studioSaveStore(onUnavailable: () => void): SaveStore {
   );
 }
 
+export type InspectedTerritory = { kind: 'realm' | 'province' | 'municipality'; id: number };
+
 export interface MapViewReturnEntry {
   lon: number;
   lat: number;

@@ -1,6 +1,14 @@
 // `SpatialQueryEngine`, `spatialQueryEngineFindClosestMatchingCell`.
+import { assignRailServiceColors } from '../rail-service-colors.js';
 import { groupRingsIntoPolygons } from '../world-geojson.js';
-import { buildPolygonTree, type HitTestResult, type IndexedEntity, pointInPolygonRings } from './get-building-bboxes.js';
+import { buildRiverMetaIndex } from './build-river-meta-index.js';
+import {
+  buildPolygonTree,
+  type HitRiverMeta,
+  type HitTestResult,
+  type IndexedEntity,
+  pointInPolygonRings,
+} from './get-building-bboxes.js';
 import { spatialQueryEngineQueryFeaturesAt } from './spatial-query-engine-query-features-at.js';
 import {
   type Culture,
@@ -51,6 +59,12 @@ export class SpatialQueryEngine {
   readonly languageById = new Map<number, Language>();
   readonly religionById = new Map<number, Religion>();
   readonly plateById = new Map<number, TectonicPlate>();
+  readonly settlementById = new Map<number, Settlement>();
+  readonly waterbodyKindById = new Map<number, 'ocean' | 'freshwater-lake' | 'saltwater-lake'>();
+  readonly routeById = new Map<number, Route>();
+  readonly railServiceColorById: Map<number, number>;
+  readonly riverMetaById: Map<number, HitRiverMeta>;
+  readonly planetRadiusMeters: number;
 
   constructor(
     readonly state: WorldState,
@@ -58,6 +72,7 @@ export class SpatialQueryEngine {
     readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver,
   ) {
     const { mesh, meta } = state;
+    this.planetRadiusMeters = meta.planetRadiusMeters;
     const cellCount = mesh.cellCount;
     this.cellNx = new Float64Array(cellCount);
     this.cellNy = new Float64Array(cellCount);
@@ -97,6 +112,10 @@ export class SpatialQueryEngine {
     for (const l of state.languages ?? []) this.languageById.set(l.id, l);
     for (const r of state.religions) this.religionById.set(r.id, r);
     for (const pl of state.tectonicPlates ?? []) this.plateById.set(pl.id, pl);
+    for (const st of state.settlements) this.settlementById.set(st.id, st);
+    for (const wb of state.waterbodies) this.waterbodyKindById.set(wb.id, wb.kind);
+    for (const rt of state.routes) this.routeById.set(rt.id, rt);
+    this.railServiceColorById = assignRailServiceColors(state.railServices ?? [], state.routes);
 
     const vItems: Array<IndexedEntity<Volcano>> = (state.volcanoes ?? []).map((v) => ({
       minX: v.lon,
@@ -188,6 +207,14 @@ export class SpatialQueryEngine {
       }
     }
     this.routeSegmentTree.load(rtItems);
+
+    this.riverMetaById = buildRiverMetaIndex(
+      state,
+      radiusM,
+      this.waterbodyKindById,
+      this.riverSegmentTree,
+      this.settlementTree,
+    );
   }
 
   isPointInTree(

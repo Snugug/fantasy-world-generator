@@ -135,20 +135,20 @@ export function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
         }
       } else if (rank === 2) {
         // Local seat: solid ink disc with halo falloff
-        if (r <= 6.5) {
-          val = Math.min(255, Math.round(192 + (6.5 - r) * 40));
+        if (r <= 7.6) {
+          val = Math.min(255, Math.round(192 + (7.6 - r) * 40));
         } else {
-          val = Math.max(0, Math.round(191 - (r - 6.5) * 32));
+          val = Math.max(0, Math.round(191 - (r - 7.6) * 32));
         }
       } else {
         // Town: opaque ivory interior + crisp dark ink ring + subtle outer halo
-        if (r <= 4.4) {
+        if (r <= 5.0) {
           val = 172;
-        } else if (r <= 7.4) {
-          const sd = 1.5 - Math.abs(r - 5.9);
+        } else if (r <= 8.2) {
+          const sd = 1.6 - Math.abs(r - 6.6);
           val = Math.min(255, Math.round(191 + sd * 38));
         } else {
-          val = Math.max(0, Math.round(191 - (r - 7.4) * 32));
+          val = Math.max(0, Math.round(191 - (r - 8.2) * 32));
         }
       }
 

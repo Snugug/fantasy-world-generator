@@ -13,6 +13,7 @@ import {
 } from './deliver-tile-payload.js';
 import {
   cacheKeyOf,
+  getNaturalLandmarksBundle,
   latestWorldRequestId,
   pendingSave,
   postGenerated,
@@ -227,6 +228,7 @@ export function adoptCompleteWorld(requestId: number, state: WorldState, plannin
   const preservedCells = cellsOverlayActive.now ? cachedCellsSource.now : null;
   const preservedLandUse = landUseOverlayActive.now ? cachedLandUseSource.now : null;
   const preservedRuralSites = landUseOverlayActive.now ? cachedRuralSitesSource.now : null;
+  const nat = getNaturalLandmarksBundle(state);
   cityGeometryCache.clear();
   ruralSiteGeometryCache.clear();
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
@@ -242,6 +244,8 @@ export function adoptCompleteWorld(requestId: number, state: WorldState, plannin
       cellsSource: preservedCells,
       landUseSource: preservedLandUse,
       ruralSitesSource: preservedRuralSites,
+      naturalLandmarksSource: nat.source,
+      extraAtlasChars: nat.extraChars,
       resolveRuralSiteGeometry,
     }),
   );

@@ -11,8 +11,17 @@ import type {
   TileUploadData,
   VisibleSymbolHit,
 } from './extract-symbol-boxes.js';
+import {
+  type HighlightRingStyle,
+  mapRendererDrawHighlightRing,
+  mapRendererSetHighlightRing,
+} from './highlight-ring.js';
 import { mapRendererApplyProgramUniforms, mapRendererApplyStencilMode } from './map-renderer-apply-program-uniforms.js';
-import { mapRendererDestroy } from './map-renderer-destroy.js';
+import {
+  mapRendererDestroy,
+  mapRendererDisposeGpuTile,
+  mapRendererHandleContextRestored,
+} from './map-renderer-destroy.js';
 import {
   mapRendererCompileActiveStyle,
   mapRendererGetOrCompileProgram,
@@ -57,6 +66,11 @@ export class MapRenderer {
   contextLost = false;
   htmlOverlayPass: HtmlOverlayPass | null = null;
   htmlFocusPlacement: HtmlOverlayPlacement | null = null;
+  highlightRing: number[] | null = null;
+  highlightStyle: HighlightRingStyle = {};
+  highlightProgram: WebGLProgram | null = null;
+  highlightVao: WebGLVertexArrayObject | null = null;
+  highlightVbo: WebGLBuffer | null = null;
   readonly onContextLost: (e: Event) => void;
   readonly onContextRestored: () => void;
 
@@ -82,7 +96,7 @@ export class MapRenderer {
 
     this.tileCache = new TileGpuCache<GpuTileEntry>(384, (k, entry) => {
       this.rawTileRetention.delete(k);
-      this.disposeGpuTile(entry);
+      mapRendererDisposeGpuTile(this, entry);
     });
     this.initSharedGpuResources();
     const diags = this.compileActiveStyle();
@@ -94,35 +108,7 @@ export class MapRenderer {
       this.htmlOverlayPass?.onContextLost();
     };
     this.onContextRestored = () => {
-      const retained = [...this.rawTileRetention.values()];
-      this.rawTileRetention.clear();
-      this.tileCache.clear();
-      this.layerPrograms.clear();
-      this.postPrograms.clear();
-      this.programCache.clear();
-      this.glyphAtlasTex = null;
-      this.mrtFbo = null;
-      this.mrtColorTex = null;
-      this.mrtAuxTex = null;
-      this.mrtDepthStencilRb = null;
-      this.pingPongFbo = null;
-      this.pingPongColorTex = null;
-      this.mrtWidth = 0;
-      this.mrtHeight = 0;
-      this.contextLost = false;
-      this.gl = this.canvas.getContext('webgl2', {
-        antialias: true,
-        stencil: true,
-        premultipliedAlpha: false,
-      })!;
-      this.initSharedGpuResources();
-      this.htmlOverlayPass?.onContextRestored(this.gl);
-      const restoredDiags = this.compileActiveStyle();
-      this.options.onShaderDiagnostics?.(restoredDiags);
-      if (this.lastAtlas) this.uploadGlyphAtlas(this.lastAtlas);
-      for (const { tile, pinned } of retained) {
-        this.uploadTile(tile, { pinned });
-      }
+      mapRendererHandleContextRestored(this);
     };
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
@@ -159,6 +145,15 @@ export class MapRenderer {
 
   setPlanetRadiusMeters(radiusMeters: number): void {
     this.planetRadiusMeters = Math.max(100_000, radiusMeters);
+  }
+
+  /** Sets (or clears) a geographic ring `[lon0, lat0, ...]` drawn above streets/buildings and below labels. */
+  setHighlightRing(ringLonLat: readonly number[] | null, style: HighlightRingStyle = {}): void {
+    return mapRendererSetHighlightRing(this, ringLonLat, style);
+  }
+
+  drawHighlightRing(gl: WebGL2RenderingContext): void {
+    return mapRendererDrawHighlightRing(this, gl);
   }
 
   getUniformLocationCached(
@@ -308,19 +303,6 @@ export class MapRenderer {
 
   renderFrame(nowMs: number = 0): void {
     return mapRendererRenderFrame(this, nowMs);
-  }
-
-  private disposeGpuTile(entry: GpuTileEntry): void {
-    if (this.contextLost) return;
-    const { gl } = this;
-    gl.deleteTexture(entry.terrainTex);
-    for (const dict of [entry.polygons, entry.lines, entry.symbols]) {
-      for (const m of dict.values()) {
-        gl.deleteVertexArray(m.vao);
-        gl.deleteBuffer(m.vbo);
-        gl.deleteBuffer(m.ibo);
-      }
-    }
   }
 
   clearTiles(): void {

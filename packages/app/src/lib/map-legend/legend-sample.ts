@@ -18,7 +18,10 @@ export type LegendSample =
         | 'rural-orchard'
         | 'rural-livestock'
         | 'rural-mining'
-        | 'rural-industry';
+        | 'rural-industry'
+        | 'natural-peak'
+        | 'natural-forest'
+        | 'natural-lake';
     }
   | {
       kind: 'line';

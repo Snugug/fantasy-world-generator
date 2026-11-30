@@ -26,7 +26,7 @@ import {
   type TravelSpeedsKmh,
 } from '../studioHelpers.js';
 import type { WorkerHost } from '../worker-host.js';
-import { type MapViewReturnEntry, studioSaveStore } from './studio-save-store.js';
+import { type InspectedTerritory, type MapViewReturnEntry, studioSaveStore } from './studio-save-store.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 import {
   CLIMATE_BAND_PRESETS,
@@ -130,11 +130,27 @@ export class WorldStudioStoreState1 {
 
   /**
    * The place the inspector shows: where the map was last clicked (or the town whose name or marker
-   * was clicked), or the feature last focused from the keyboard. Null while the inspector is closed.
+   * was clicked), a territory opened from breadcrumbs, or the feature last focused from the keyboard.
+   * Null while the inspector is closed.
    */
-  inspected = $state.raw<{ lon: number; lat: number; hit: HitTestResult; feature: MapA11yFeature | null } | null>(null);
+  inspected = $state.raw<{
+    lon: number;
+    lat: number;
+    hit: HitTestResult | null;
+    feature: MapA11yFeature | null;
+    territory?: InspectedTerritory | null;
+    forcedVolcanoId?: number | null;
+    forcedNaturalLandmarkId?: string | null;
+  } | null>(null);
 
-  inspectRequest = $state.raw<{ requestId: number; lon: number; lat: number; feature: MapA11yFeature | null } | null>(null);
+  inspectRequest = $state.raw<{
+    requestId: number;
+    lon: number;
+    lat: number;
+    feature: MapA11yFeature | null;
+    forcedVolcanoId?: number | null;
+    forcedNaturalLandmarkId?: string | null;
+  } | null>(null);
 
   /**
    * The inspector is open, or opening (its place is being looked up). Escape and Space treat both

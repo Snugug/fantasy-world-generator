@@ -168,6 +168,53 @@ export function mapLegendSections(args: MapLegendArgs) {
         },
       ],
     },
+    ...((): LegendSection[] => {
+      const naturalEntries: LegendEntry[] = [];
+      if (style.layers.some((l) => l.id === 'natural-landmarks' && l.visible !== false)) {
+        naturalEntries.push(
+          {
+            id: 'natural-peak',
+            label: 'Mountain peak',
+            description: 'Major alpine summit.',
+            sample: { kind: 'marker', shape: 'natural-peak' },
+          },
+          {
+            id: 'natural-forest',
+            label: 'Forest',
+            description: 'Named woodland tract.',
+            sample: { kind: 'marker', shape: 'natural-forest' },
+          },
+          {
+            id: 'natural-lake',
+            label: 'Lake',
+            description: 'Named inland lake or loch.',
+            sample: { kind: 'marker', shape: 'natural-lake' },
+          },
+        );
+      }
+      if (
+        options.hasTectonics &&
+        style.layers.some((l) => l.id === 'volcanoes' && l.visible !== false)
+      ) {
+        naturalEntries.push(
+          {
+            id: 'volcano-active',
+            label: 'Active volcano',
+            description: 'Active subduction-arc, island-arc, rift, or mantle-hotspot peak.',
+            sample: { kind: 'marker', shape: 'volcano-active' },
+          },
+          {
+            id: 'volcano-dormant',
+            label: 'Dormant volcano',
+            description: 'Quiescent or aging volcanic cone along a tectonic belt or hotspot trail.',
+            sample: { kind: 'marker', shape: 'volcano-dormant' },
+          },
+        );
+      }
+      return naturalEntries.length > 0
+        ? [{ id: 'natural-formations', title: 'Natural formations', entries: naturalEntries }]
+        : [];
+    })(),
     {
       id: 'biomes',
       title: 'Biomes',
@@ -229,25 +276,8 @@ export function mapLegendSections(args: MapLegendArgs) {
     });
   }
   if (options.hasTectonics) {
-    const showVolcanoes = style.layers.some((l) => l.id === 'volcanoes' && l.visible !== false);
     const showSeismic = style.layers.some((l) => l.id === 'seismic-zones' && l.visible !== false);
     const geoEntries: LegendEntry[] = [];
-    if (showVolcanoes) {
-      geoEntries.push(
-        {
-          id: 'volcano-active',
-          label: 'Active volcano',
-          description: 'Active subduction-arc, island-arc, rift, or mantle-hotspot peak.',
-          sample: { kind: 'marker', shape: 'volcano-active' },
-        },
-        {
-          id: 'volcano-dormant',
-          label: 'Dormant volcano',
-          description: 'Quiescent or aging volcanic cone along a tectonic belt or hotspot trail.',
-          sample: { kind: 'marker', shape: 'volcano-dormant' },
-        },
-      );
-    }
     if (showSeismic) {
       geoEntries.push(
         {

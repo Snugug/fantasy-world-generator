@@ -69,18 +69,6 @@ export function worldStudioStoreEnsureReligionsOverlayLoaded(self: WorldStudioSt
   }
   if (
     self.summary.hasTectonics &&
-    isOverlayChecked(self.activeStyle, 'volcanoes') &&
-    self.volcanoesOverlayRequestedWorldSeq !== self.worldSeq
-  ) {
-    self.volcanoesOverlayRequestedWorldSeq = self.worldSeq;
-    self.post({
-      type: 'enableVolcanoesOverlay',
-      epoch: self.tileEpoch,
-      coords: self.collectOrderedCachedTileCoords(),
-    });
-  }
-  if (
-    self.summary.hasTectonics &&
     isOverlayChecked(self.activeStyle, 'seismic-zones') &&
     self.seismicOverlayRequestedWorldSeq !== self.worldSeq
   ) {
@@ -165,7 +153,6 @@ export function worldStudioStoreToggleOverlay(self: WorldStudioStore, overlayId:
   if (
     visible &&
     (overlayId === 'religions' ||
-      overlayId === 'volcanoes' ||
       overlayId === 'seismic-zones' ||
       overlayId === 'cells')
   ) {
@@ -209,7 +196,6 @@ export function worldStudioStoreToggleLayer(self: WorldStudioStore, layerId: str
   if (
     visible &&
     (layerId === 'religions' ||
-      layerId === 'volcanoes' ||
       layerId === 'seismic-zones' ||
       layerId === 'fault-lines' ||
       layerId === 'cells')

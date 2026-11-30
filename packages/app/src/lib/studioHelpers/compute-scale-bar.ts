@@ -185,7 +185,6 @@ export type CartographicOverlayId =
   | 'borders'
   | 'biomes'
   | 'terrain'
-  | 'volcanoes'
   | 'seismic-zones'
   | 'routes'
   | 'country-labels'

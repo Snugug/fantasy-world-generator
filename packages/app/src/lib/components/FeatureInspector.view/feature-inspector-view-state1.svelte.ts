@@ -1,7 +1,30 @@
 // `FeatureInspectorViewState1`.
-import { DOCK_INSET_PX, type DockEdge, dockPosition, KEYBOARD_STEP_PX, type MoveDirection } from '../../inspector-drag.js';
+import {
+  type AdministrativeTier,
+  type Culture,
+  type Institution,
+  type Language,
+  type Religion,
+  type Route,
+  type RuralSiteCategory,
+  type SacredFigureKind,
+  type Settlement,
+} from '@fantasy-maps/core';
+import type { HitTestResult } from '@fantasy-maps/tiles';
+import type { BreadcrumbItem } from '../../inspector/inspector-model.js';
+import {
+  DOCK_INSET_PX,
+  type DockEdge,
+  dockPosition,
+  KEYBOARD_STEP_PX,
+  type MoveDirection,
+} from '../../inspector-drag.js';
 import { formatSlugLabel } from '../../studioHelpers.js';
-import { type ActiveDrag, type FeatureInspectorProps, pendingFeatureInspectorProps } from './active-drag.js';
+import {
+  type ActiveDrag,
+  type FeatureInspectorProps,
+  pendingFeatureInspectorProps,
+} from './active-drag.js';
 import {
   featureInspectorViewCurrentBoxMetrics,
   featureInspectorViewEndPointerDrag,
@@ -16,46 +39,38 @@ import {
   featureInspectorViewStepFromCurrent,
 } from './feature-inspector-view-on-move-menu-key-down.js';
 import {
-  featureInspectorViewFormatLandformHint,
-  featureInspectorViewFormatPhysicalForm,
-  featureInspectorViewFormatRouteSummary,
-  featureInspectorViewHolyStatusFor,
   featureInspectorViewIsRouteOverlayActive,
   featureInspectorViewPeriUrbanIcon,
-  featureInspectorViewPrioritizeInstitutions,
   featureInspectorViewResolveUrbanCraftOutput,
+  featureInspectorViewRouteTitleAndIcon,
+} from './feature-inspector-view-resolve-urban-craft-output.js';
+import {
+  featureInspectorViewFormatPhysicalForm,
+  featureInspectorViewFormatRiverMouth,
+  featureInspectorViewHolyStatusFor,
+  featureInspectorViewInstitutionChipLabel,
+  featureInspectorViewPrioritizeInstitutions,
+  featureInspectorViewResolveParents,
+  featureInspectorViewRuinChipLabel,
   featureInspectorViewSortedSettlementCultures,
   featureInspectorViewSortedSettlementFaiths,
   featureInspectorViewSortedSettlementLanguages,
-} from './feature-inspector-view-resolve-urban-craft-output.js';
+  featureInspectorViewStreetHolyRole,
+} from './feature-inspector-view-settlement-helpers.js';
 import type { FeatureInspectorView } from './feature-inspector-view.svelte.js';
-import {
-  type AdministrativeTier,
-  type Culture,
-  type Institution,
-  type Language,
-  type Religion,
-  type Route,
-  RURAL_LAND_USE_SPECS,
-  type RuralLandUseKind,
-  type RuralSiteCategory,
-  type Settlement,
-} from '@fantasy-maps/core';
-import type { HitTestResult } from '@fantasy-maps/tiles';
 
-/** The state of `FeatureInspectorView` (1 of 3): its fields, as they were declared. */
+/** The state of `FeatureInspectorView` (1 of 3): drag/menu methods, domain helpers, and constants. */
 export class FeatureInspectorViewState1 {
-  /** This object as the whole `FeatureInspectorView` it is (a field's set-up may reach a method declared further down the chain). */
   protected get self(): FeatureInspectorView {
     return this as unknown as FeatureInspectorView;
   }
 
-  /** The component's props, read live. Set before any other field so their set-up can read them. */
   readonly props: FeatureInspectorProps = pendingFeatureInspectorProps.now!;
 
   readonly currentBoxMetrics = () => featureInspectorViewCurrentBoxMetrics(this.self);
 
-  readonly stepFromCurrent = (direction: MoveDirection, stepPx: number): void => featureInspectorViewStepFromCurrent(this.self, direction, stepPx);
+  readonly stepFromCurrent = (direction: MoveDirection, stepPx: number): void =>
+    featureInspectorViewStepFromCurrent(this.self, direction, stepPx);
 
   readonly dockFromCurrent = (edge: DockEdge): void => {
     const metrics = this.self.currentBoxMetrics();
@@ -71,11 +86,14 @@ export class FeatureInspectorViewState1 {
     this.self.props.onAnnounceMove?.('Inspector position reset');
   };
 
-  readonly startPointerDrag = (event: PointerEvent): void => featureInspectorViewStartPointerDrag(this.self, event);
+  readonly startPointerDrag = (event: PointerEvent): void =>
+    featureInspectorViewStartPointerDrag(this.self, event);
 
-  readonly onPointerMove = (event: PointerEvent): void => featureInspectorViewOnPointerMove(this.self, event);
+  readonly onPointerMove = (event: PointerEvent): void =>
+    featureInspectorViewOnPointerMove(this.self, event);
 
-  readonly endPointerDrag = (event: PointerEvent): void => featureInspectorViewEndPointerDrag(this.self, event);
+  readonly endPointerDrag = (event: PointerEvent): void =>
+    featureInspectorViewEndPointerDrag(this.self, event);
 
   readonly onHandleDoubleClick = (): void => {
     if (!this.self.repositioned) return;
@@ -85,7 +103,8 @@ export class FeatureInspectorViewState1 {
     this.self.resetToAnchored();
   };
 
-  readonly onHandleClick = (event: MouseEvent): void => featureInspectorViewOnHandleClick(this.self, event);
+  readonly onHandleClick = (event: MouseEvent): void =>
+    featureInspectorViewOnHandleClick(this.self, event);
 
   readonly onMoveMenuCommand = (event: Event): void => {
     if (this.self.suppressNextHandleClick) {
@@ -93,11 +112,14 @@ export class FeatureInspectorViewState1 {
     }
   };
 
-  readonly onHandleKeyDown = (event: KeyboardEvent): void => featureInspectorViewOnHandleKeyDown(this.self, event);
+  readonly onHandleKeyDown = (event: KeyboardEvent): void =>
+    featureInspectorViewOnHandleKeyDown(this.self, event);
 
-  readonly positionMoveMenuFallback = (): void => featureInspectorViewPositionMoveMenuFallback(this.self);
+  readonly positionMoveMenuFallback = (): void =>
+    featureInspectorViewPositionMoveMenuFallback(this.self);
 
-  readonly onMoveMenuToggle = (event: ToggleEvent): void => featureInspectorViewOnMoveMenuToggle(this.self, event);
+  readonly onMoveMenuToggle = (event: ToggleEvent): void =>
+    featureInspectorViewOnMoveMenuToggle(this.self, event);
 
   readonly closeMoveMenuAndFocusHandle = (): void => {
     if (this.self.moveMenuEl?.matches(':popover-open')) {
@@ -106,9 +128,11 @@ export class FeatureInspectorViewState1 {
     this.self.handleEl?.focus({ preventScroll: true });
   };
 
-  readonly handleAsideKeyDown = (event: KeyboardEvent): void => featureInspectorViewHandleAsideKeyDown(this.self, event);
+  readonly handleAsideKeyDown = (event: KeyboardEvent): void =>
+    featureInspectorViewHandleAsideKeyDown(this.self, event);
 
-  readonly onMoveMenuKeyDown = (event: KeyboardEvent): void => featureInspectorViewOnMoveMenuKeyDown(this.self, event);
+  readonly onMoveMenuKeyDown = (event: KeyboardEvent): void =>
+    featureInspectorViewOnMoveMenuKeyDown(this.self, event);
 
   readonly runMenuStep = (direction: MoveDirection): void => {
     this.self.stepFromCurrent(direction, KEYBOARD_STEP_PX);
@@ -125,93 +149,124 @@ export class FeatureInspectorViewState1 {
     this.self.closeMoveMenuAndFocusHandle();
   };
 
-  readonly wardOf = (hit: HitTestResult): { id: string; name: string } | null => (hit.ward ? { id: hit.ward.id, name: hit.ward.name } : null);
+  readonly buildingKindLabel = (kind: string): string =>
+    this.self.BUILDING_KIND_LABELS[kind] ?? formatSlugLabel(kind);
 
-  readonly ruralLandUseSpec = (kind: RuralLandUseKind | undefined) => {
-    if (!kind || kind === 'none') return null;
-    return this.self.RURAL_LAND_USE_BY_KIND.get(kind) ?? null;
-  };
+  readonly resolveUrbanCraftOutput = (kind: string | null, s: Settlement) =>
+    featureInspectorViewResolveUrbanCraftOutput(kind, s);
 
-  readonly buildingKindLabel = (kind: string): string => {
-    return this.self.BUILDING_KIND_LABELS[kind] ?? formatSlugLabel(kind);
-  };
+  readonly periUrbanIcon = (kind: string, form?: string | null): string =>
+    featureInspectorViewPeriUrbanIcon(this.self, kind, form);
 
-  readonly topSettlementGoods = (s: Settlement, limit = 2): string[] => {
-    const entries = Object.entries(s.economy.production)
-      .filter(([, v]) => (v ?? 0) > 0.08)
-      .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
-    return entries.slice(0, limit).map(([k]) => formatSlugLabel(k));
-  };
+  readonly routeTitleAndIcon = (
+    route: Route,
+    serviceKinds?: readonly string[],
+    express?: boolean,
+  ) => featureInspectorViewRouteTitleAndIcon(route, serviceKinds, express);
 
-  readonly resolveUrbanCraftOutput = (
-    kind: string | null,
-    s: Settlement,): { verb: 'Makes' | 'Sells' | 'Stores'; wares: string } | null => featureInspectorViewResolveUrbanCraftOutput(this.self, kind, s);
+  readonly isRouteOverlayActive = (route: Route): boolean =>
+    featureInspectorViewIsRouteOverlayActive(this.self, route);
 
-  readonly periUrbanIcon = (kind: string, form?: string | null): string => featureInspectorViewPeriUrbanIcon(this.self, kind, form);
+  readonly sortedSettlementFaiths = (s: Settlement): Array<{ religion: Religion; share: number }> =>
+    featureInspectorViewSortedSettlementFaiths(this.self, s);
 
-  readonly sortedSettlementFaiths = (s: Settlement): Array<{ religion: Religion; share: number }> => featureInspectorViewSortedSettlementFaiths(this.self, s);
+  readonly sortedSettlementLanguages = (
+    s: Settlement,
+  ): Array<{ language: Language; share: number }> =>
+    featureInspectorViewSortedSettlementLanguages(this.self, s);
 
-  readonly sortedSettlementLanguages = (s: Settlement): Array<{ language: Language; share: number }> => featureInspectorViewSortedSettlementLanguages(this.self, s);
-
-  readonly sortedSettlementCultures = (s: Settlement): Array<{ culture: Culture; share: number }> => featureInspectorViewSortedSettlementCultures(this.self, s);
+  readonly sortedSettlementCultures = (
+    s: Settlement,
+  ): Array<{ culture: Culture; share: number }> =>
+    featureInspectorViewSortedSettlementCultures(this.self, s);
 
   readonly liturgicalLanguageFor = (r: Religion): Language | null => {
     if (r.liturgicalLanguageId == null) return null;
-    return (this.self.props.store.summary?.languages ?? []).find((l) => l.id === r.liturgicalLanguageId) ?? null;
+    return (
+      (this.self.props.store.summary?.languages ?? []).find((l) => l.id === r.liturgicalLanguageId) ??
+      null
+    );
   };
 
-  readonly holyStatusFor = (s: Settlement): { role: string; religion: Religion } | null => featureInspectorViewHolyStatusFor(this.self, s);
+  readonly holyStatusFor = (s: Settlement): { role: string; religion: Religion } | null =>
+    featureInspectorViewHolyStatusFor(this.self, s);
 
-  readonly prioritizeInstitutions = (list: readonly Institution[]): Institution[] => featureInspectorViewPrioritizeInstitutions(this.self, list);
+  readonly streetHolyRole = (rel: Religion, s: Settlement): string | null =>
+    featureInspectorViewStreetHolyRole(rel, s);
 
-  readonly formatPhysicalForm = (s: Settlement): string => featureInspectorViewFormatPhysicalForm(this.self, s);
+  readonly prioritizeInstitutions = (list: readonly Institution[]): Institution[] =>
+    featureInspectorViewPrioritizeInstitutions(this.self, list);
 
-  /**
-   * `serviceKinds`: what the trains over a railway carry; a railway only goods trains use is a goods
-   * line. `express`: an express runs over it (an express line).
-   */
-  readonly formatRouteSummary = (route: Route, serviceKinds?: readonly string[], express?: boolean): { icon: string | null; label: string } => featureInspectorViewFormatRouteSummary(this.self, route, serviceKinds, express);
+  readonly formatPhysicalForm = (s: Settlement): string =>
+    featureInspectorViewFormatPhysicalForm(s);
 
-  readonly isRouteOverlayActive = (route: Route): boolean => featureInspectorViewIsRouteOverlayActive(this.self, route);
+  readonly formatRiverMouth = (meta: NonNullable<HitTestResult['riverMeta']>): string =>
+    featureInspectorViewFormatRiverMouth(meta);
 
-  readonly formatLandformHint = (biome: string, elevationMeters: number): string => featureInspectorViewFormatLandformHint(this.self, biome, elevationMeters);
+  readonly resolveParents = (hit: HitTestResult, settlement: Settlement | null) =>
+    featureInspectorViewResolveParents(this.self, hit, settlement);
+
+  readonly institutionChipLabel = (inst: Institution, s: Settlement): string =>
+    featureInspectorViewInstitutionChipLabel(this.self, inst, s);
+
+  readonly ruinChipLabel = (s: Settlement): string =>
+    featureInspectorViewRuinChipLabel(this.self, s);
+
+  readonly resolveSacredReligions = (ids?: readonly number[], fallbackId?: number): Religion[] => {
+    const resolvedIds = ids && ids.length > 0 ? ids : fallbackId != null ? [fallbackId] : [];
+    const rels = this.self.props.store.summary?.religions ?? [];
+    return resolvedIds
+      .map((rid) => rels.find((r) => r.id === rid))
+      .filter((r): r is Religion => Boolean(r));
+  };
+
+  readonly navigateBreadcrumb = (target: BreadcrumbItem['target']): void => {
+    const store = this.self.props.store;
+    switch (target.kind) {
+      case 'realm':
+      case 'province':
+      case 'municipality':
+        store.inspectTerritory(target.kind, target.id);
+        break;
+      case 'settlement':
+        store.goToSettlement(target.settlementId);
+        break;
+      case 'ward':
+        store.goToCityItem(target.settlementId, { kind: 'ward', wardId: target.wardId });
+        break;
+    }
+  };
 
   repositioned = $derived(this.self.props.customPos !== null);
-
   dragReady = $state(false);
-
   dragging = $state(false);
-
   moveMenuOpen = $state(false);
-
   handleEl: HTMLButtonElement | undefined = $state();
-
   moveMenuEl: HTMLElement | undefined = $state();
-
   moveMenuGroupEl: HTMLElement | undefined = $state();
-
   enterMenuOnOpen = false;
-
   suppressNextHandleClick = false;
-
   suppressResetTimer: ReturnType<typeof setTimeout> | null = null;
-
   activeDrag: ActiveDrag | null = null;
 
-  /**
-   * What the inspector is about, for its header: the map item focused from the keyboard, else the
-   * most particular thing at the place (a landmark, building or ward at street level, a town, a
-   * river or route), else the ground itself.
-   */
-  /** What each tier of town is called, and its sign. The lowest tier is a village (owner, 2026-11-25). */
   readonly TIER: Record<AdministrativeTier, { label: string; icon: string }> = {
     capital: { label: 'Capital', icon: 'castle' },
-    provincial: { label: 'Provincial seat', icon: 'things_to_do' },
+    provincial: { label: 'Provincial seat', icon: 'fort' },
     municipal: { label: 'Municipal seat', icon: 'gate' },
     none: { label: 'Village', icon: 'camping' },
   };
 
-  readonly WARD_ICON = 'holiday_village';
+  readonly TERRITORY_HEADER: Record<
+    'realm' | 'province' | 'municipality',
+    { label: string; icon: string }
+  > = {
+    realm: { label: 'Realm', icon: 'flag' },
+    province: { label: 'Province', icon: 'grid_view' },
+    municipality: { label: 'Municipality', icon: 'gate' },
+  };
+
+  readonly WATER_ICON = { icon: 'waves' } as const;
+  readonly GROUND_ICON = { icon: 'landscape' } as const;
 
   readonly RURAL_CATEGORY_ICON: Record<RuralSiteCategory, { icon: string }> = {
     agriculture: { icon: 'grass' },
@@ -220,8 +275,6 @@ export class FeatureInspectorViewState1 {
     mining: { icon: 'diamond' },
     industry: { icon: 'handyman' },
   };
-
-  readonly RURAL_LAND_USE_BY_KIND = new Map(RURAL_LAND_USE_SPECS.map((s) => [s.kind, s]));
 
   readonly BUILDING_KIND_LABELS: Readonly<Record<string, string>> = {
     residential: 'House',
@@ -249,15 +302,34 @@ export class FeatureInspectorViewState1 {
     sawmill: 'Sawmill',
   };
 
-  /** The five wealth strata, richest first, as the wealth chart names them. */
-  readonly STRATA = [
-    { id: 'elite', label: 'Elite' },
-    { id: 'affluent', label: 'Well-off' },
-    { id: 'modest', label: 'Modest' },
-    { id: 'poor', label: 'Poor' },
-    { id: 'destitute', label: 'Destitute' },
-  ] as const;
+  readonly FIGURE_LABEL: Record<SacredFigureKind, string> = {
+    deity: 'Deity',
+    patron: 'Patron',
+    spirit: 'Spirit',
+    ancestor: 'Ancestor',
+    master: 'Founder',
+    chorus: 'Chorus',
+    covenant: 'Covenant',
+  };
 
-  /** How rich per person every town of this world is, to place the inspected town among them. */
-  worldProsperity = $derived((this.self.props.store.summary?.settlements ?? []).map((t) => t.economy.prosperity));
+  readonly FEATURED_INSTITUTION_KINDS = new Set<string>([
+    'palace',
+    'parliament',
+    'rail-station',
+    'skyport',
+    'harbor',
+    'park',
+    'garden',
+    'tavern',
+    'inn',
+    'university',
+    'arcane-spire',
+    'temple',
+    'market',
+    'guildhall',
+  ]);
+
+  worldProsperity = $derived(
+    (this.self.props.store.summary?.settlements ?? []).map((t) => t.economy.prosperity),
+  );
 }

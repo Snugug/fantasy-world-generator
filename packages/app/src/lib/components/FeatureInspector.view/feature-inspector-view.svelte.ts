@@ -27,7 +27,7 @@ export class FeatureInspectorView extends FeatureInspectorViewState2 {
 
     // Dismiss the move menu if the parent inspector closes.
     $effect(() => {
-      if (!this.props.hit && this.moveMenuEl?.matches(':popover-open')) {
+      if (!this.props.hit && !this.props.territory && this.moveMenuEl?.matches(':popover-open')) {
         this.moveMenuEl.hidePopover();
       }
     });
@@ -61,6 +61,7 @@ export class FeatureInspectorView extends FeatureInspectorViewState2 {
 
     $effect(() => {
       void this.subject.title;
+      void this.subject.kind;
       if (this.bodyEl) this.bodyEl.scrollTop = 0;
     });
   }

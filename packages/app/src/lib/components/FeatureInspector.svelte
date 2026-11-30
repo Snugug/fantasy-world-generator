@@ -1,19 +1,20 @@
 <script lang="ts">
-  import FeatureInspectorRealm from './FeatureInspectorRealm.svelte';
-  import FeatureInspectorStreet from './FeatureInspectorStreet.svelte';
-  import FeatureInspectorSettlement from './FeatureInspectorSettlement.svelte';
-  import FeatureInspectorGround from './FeatureInspectorGround.svelte';
-  import FeatureInspectorMoveMenu from './FeatureInspectorMoveMenu.svelte';
-  import { resolveInstitutionLabel, resolveLandmarkPalimpsestStyle, resolveSettlementScaleBand, type Religion, type SettlementArchitecture } from '@fantasy-maps/core';
-  import { formatArchitectureHeritage, formatElevation, formatLanguageMeta, formatPrecipitation, formatSlugLabel, formatSubstrateSummary, formatTemperature, formatWardCultureTag, isOverlayChecked } from '../studioHelpers.js';
-  import { townCharacter, townSummary, townTrade, wealthBucket } from '../town-standing.js';
   import AirshipIcon from './AirshipIcon.svelte';
   import { createFeatureInspectorView, type FeatureInspectorProps } from './FeatureInspector.view.svelte.js';
+  import FeatureInspectorMoveMenu from './FeatureInspectorMoveMenu.svelte';
+  import NaturalAndRuralInspectorBody from './inspector/NaturalAndRuralInspectorBody.svelte';
+  import RouteInspectorBody from './inspector/RouteInspectorBody.svelte';
+  import SettlementInspectorBody from './inspector/SettlementInspectorBody.svelte';
+  import StreetInspectorBody from './inspector/StreetInspectorBody.svelte';
+  import TerritoryInspectorBody from './inspector/TerritoryInspectorBody.svelte';
 
   let {
     store,
     hit: shownHit,
     feature = null,
+    territory = null,
+    forcedVolcanoId = null,
+    forcedNaturalLandmarkId = null,
     onclose,
     onkeydown,
     clearBadge = false,
@@ -21,8 +22,10 @@
     onPositionChange,
     onResetPosition,
     onAnnounceMove,
+    onHoverWard,
     el = $bindable(),
   }: FeatureInspectorProps = $props();
+
   const view = createFeatureInspectorView({
     get store() {
       return store;
@@ -32,6 +35,15 @@
     },
     get feature() {
       return feature;
+    },
+    get territory() {
+      return territory;
+    },
+    get forcedVolcanoId() {
+      return forcedVolcanoId;
+    },
+    get forcedNaturalLandmarkId() {
+      return forcedNaturalLandmarkId;
     },
     get onclose() {
       return onclose;
@@ -54,6 +66,9 @@
     get onAnnounceMove() {
       return onAnnounceMove;
     },
+    get onHoverWard() {
+      return onHoverWard;
+    },
     get el() {
       return el;
     },
@@ -63,85 +78,73 @@
   });
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   bind:this={el}
   popover="manual"
-  data-testid="feature-inspector"
-  data-repositioned={view.repositioned ? 'true' : 'false'}
-  aria-labelledby="inspector-title"
   class="studio-panel inspector-card"
   class:clear-badge={clearBadge}
   class:repositioned={view.repositioned}
   class:dragging={view.dragging}
   style:left={customPos ? `${customPos.left}px` : undefined}
   style:top={customPos ? `${customPos.top}px` : undefined}
+  data-testid="feature-inspector"
+  data-repositioned={view.repositioned ? 'true' : 'false'}
+  aria-labelledby="inspector-title"
   onkeydown={view.handleAsideKeyDown}
 >
-  <!-- The header stays put: what is inspected, and the close button. The body scrolls under it. -->
   <header class="inspector-head" class:draggable={view.dragReady}>
-    <span class="material-symbols-outlined head-icon" title={view.subject.kicker} aria-hidden="true" data-testid="inspector-kind" data-kind={view.subject.kicker}>{view.subject.icon}</span>
-    <h2 class="head-title" id="inspector-title">
-      <span data-testid="inspector-title">{view.subject.title}</span>{#if view.subject.kicker}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
+    {#if view.subject.isAirship}
+      <span data-testid="inspector-kind" data-kind={view.subject.kicker} title={view.subject.kicker}>
+        <AirshipIcon class="head-icon" />
+      </span>
+    {:else if view.subject.icon}
+      <span
+        class="material-symbols-outlined head-icon"
+        title={view.subject.kicker}
+        aria-hidden="true"
+        data-testid="inspector-kind"
+        data-kind={view.subject.kicker}
+      >
+        {view.subject.icon}
+      </span>
+    {/if}
+    <h2 id="inspector-title" class="head-title">
+      {#if view.subject.swatchHex}
+        <span class="terrain-dot" style:background={view.subject.swatchHex} aria-hidden="true"></span>
+      {/if}
+      <span data-testid="inspector-title">{view.subject.title}</span>{#if view.subject.kicker && view.subject.kicker !== view.subject.title}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
     </h2>
   </header>
-  <!-- The body takes focus (it scrolls from the keyboard). -->
+
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div bind:this={view.bodyEl} class="inspector-body studio-scroller" data-testid="inspector-body" role="region" aria-labelledby="inspector-title" tabindex="0">
-  {#if shownHit}
-    {@const hit = shownHit}
-    <!-- First the thing inspected, then the ground it stands on. -->
-    <FeatureInspectorRealm {view} />
-    <FeatureInspectorStreet {view} {hit} {store} />
-
-    {@const inspectedRuralSite =
-      feature?.kind === 'rural-site'
-        ? ((store.summary?.ruralSites ?? []).find((r) => r.id === feature.siteId) ?? hit.ruralSite)
-        : hit.ruralSite}
-    {#if inspectedRuralSite}
-      {@const site = inspectedRuralSite}
-      <div class="rural-site-card" data-testid="inspector-rural-site">
-        {#if hit.building}
-          <div class="fact-row">
-            <abbr class="metric-chip" title="Structure">
-              <span class="material-symbols-outlined" aria-hidden="true">home</span>
-              <span>{view.buildingKindLabel(hit.building.kind)}</span>
-            </abbr>
-          </div>
-        {/if}
-        <dl class="fact-list">
-          {#if hit.periUrbanLabel}
-            <div>
-              <dt>Parcel</dt>
-              <dd>{hit.periUrbanLabel}</dd>
-            </div>
-          {/if}
-          <div>
-            <dt>Produces</dt>
-            <dd>{site.specialty}</dd>
-          </div>
-        </dl>
-      </div>
+  <div
+    bind:this={view.bodyEl}
+    class="inspector-body studio-scroller"
+    data-testid="inspector-body"
+    role="region"
+    aria-labelledby="inspector-title"
+    tabindex="0"
+  >
+    {#if (view.subject.kind === 'realm' || view.subject.kind === 'province' || view.subject.kind === 'municipality') && view.territoryModel}
+      <TerritoryInspectorBody {store} model={view.territoryModel} onNavigateBreadcrumb={view.navigateBreadcrumb} />
+    {:else if view.subject.kind === 'volcano' || view.subject.kind === 'natural-landmark' || view.subject.kind === 'water'}
+      <NaturalAndRuralInspectorBody {view} {store} hit={shownHit} {feature} />
+    {:else if !shownHit}
+      <div class="loading-telemetry" role="status">Loading…</div>
+    {:else if view.subject.kind === 'settlement' && shownHit.settlement}
+      <SettlementInspectorBody {view} {store} hit={shownHit} settlement={shownHit.settlement} {onHoverWard} />
+    {:else if view.subject.kind === 'ward' || view.subject.kind === 'landmark' || view.subject.kind === 'building'}
+      <StreetInspectorBody {view} {store} hit={shownHit} />
+    {:else if view.subject.kind === 'route' && shownHit.route}
+      <RouteInspectorBody {store} hit={shownHit} route={shownHit.route} />
+    {:else}
+      <NaturalAndRuralInspectorBody {view} {store} hit={shownHit} {feature} />
     {/if}
-
-    {#if hit.volcano && isOverlayChecked(store.activeStyle, 'volcanoes')}
-      <div class="fact-row" data-testid="inspector-volcano">
-        <abbr class="metric-chip" title="Tectonic setting">
-          <span class="material-symbols-outlined" aria-hidden="true">volcano</span>
-          <span>{formatSlugLabel(hit.volcano.tectonicSetting)}</span>
-        </abbr>
-        <abbr class="metric-chip" title="Summit elevation">
-          <span class="material-symbols-outlined" aria-hidden="true">elevation</span>
-          <span>{formatElevation(hit.volcano.elevationMeters, store.distanceUnit)}</span>
-        </abbr>
-      </div>
-    {/if}
-
-    <FeatureInspectorSettlement {view} {hit} {store} />
-
-    <FeatureInspectorGround {view} {hit} {store} />
-  {/if}
   </div>
+
   <FeatureInspectorMoveMenu {view} />
+
   <!-- Last in the tab order (after the body and its buttons), drawn in the header's corner. -->
   <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
     <span class="material-symbols-outlined" aria-hidden="true">close</span>

@@ -29,6 +29,7 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
       tempMeanC: cells.tempMeanC[refId]!,
       precipMm: cells.precipMm[refId]!,
       biome: 'ocean',
+      waterbodyKind: 'ocean',
       polity: null,
       province: null,
       municipality: null,
@@ -65,10 +66,11 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     hitWard, surfaceOverrideBiome,
   } = sHitsPart;
   const {
-    bestRoute, cid, cultures, muniId, pid, primaryReligion, provId, religions, resolvedBiome, routeHasExpress, routeServiceKinds,
-    secondaryReligion, substrateCulture,
+    bestRoute, cid, cultures, muniId, pid, primaryReligion, provId, railServices, religions, resolvedBiome, routeHasExpress,
+    routeServiceKinds, secondaryReligion, substrateCulture, waterbodyId, waterbodyKind,
   } = provIdPart;
   const { bestRuralSite, bestVolcano, languages, rawSeismic, ruralLandUse, tectonicPlateName } = rawLandUseCodePart;
+  const riverMeta = bestRiver.now ? self.riverMetaById.get(bestRiver.now.id) : undefined;
   return {
     lon,
     lat,
@@ -80,6 +82,8 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     tempMeanC: cells.tempMeanC[cellId.now]!,
     precipMm: cells.precipMm[cellId.now]!,
     biome: resolvedBiome,
+    ...(waterbodyKind ? { waterbodyKind } : {}),
+    ...(waterbodyId !== undefined ? { waterbodyId } : {}),
     polity: pid > 0 ? (self.polityById.get(pid) ?? null) : null,
     province: provId > 0 ? (self.provinceById.get(provId) ?? null) : null,
     municipality: muniId > 0 ? (self.municipalityById.get(muniId) ?? null) : null,
@@ -95,6 +99,7 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     landmark: hitLandmark.now,
     building: hitBuilding.now,
     river: bestRiver.now,
+    ...(riverMeta ? { riverMeta } : {}),
     route: bestRoute.now,
     volcano: bestVolcano.now,
     ruralLandUse,
@@ -108,5 +113,6 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     tectonicPlateName,
     ...(routeServiceKinds.now ? { routeServiceKinds: routeServiceKinds.now } : {}),
     ...(routeHasExpress.now ? { routeHasExpress: routeHasExpress.now } : {}),
+    ...(railServices.now ? { railServices: railServices.now } : {}),
   };
 }

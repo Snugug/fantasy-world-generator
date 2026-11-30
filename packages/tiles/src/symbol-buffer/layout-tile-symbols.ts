@@ -4,16 +4,18 @@ import type { SdfGlyphAtlas } from '../sdf-atlas.js';
 import { layoutTileSymbolsEmitCenteredText } from './emit-centered-text.js';
 import type { LayoutTileSymbolsArgs } from './layout-tile-symbols-args.js';
 import { layoutTileSymbolsStep2 } from './step2.js';
-import type { SymbolGpuBuffers } from './symbol-gpu-buffers.js';
+import type { BBoxItem, SymbolGpuBuffers } from './symbol-gpu-buffers.js';
+import type RBush from 'rbush';
 
 export function layoutTileSymbols(
   features: ReadonlyArray<VtLikeFeature>,
   atlas: SdfGlyphAtlas,
   tileZoom: number = 6,
+  sharedCollisionTree?: RBush<BBoxItem>,
 ): SymbolGpuBuffers {
-  const args: LayoutTileSymbolsArgs = { features, atlas, tileZoom };
+  const args: LayoutTileSymbolsArgs = { features, atlas, tileZoom, sharedCollisionTree };
   const emitCenteredTextPart = layoutTileSymbolsEmitCenteredText(args);
-  const step2Part = layoutTileSymbolsStep2(args, emitCenteredTextPart);
+  layoutTileSymbolsStep2(args, emitCenteredTextPart);
   const { indices, verts } = emitCenteredTextPart;
   return {
     vertices: Float32Array.from(verts),

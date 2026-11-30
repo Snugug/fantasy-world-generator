@@ -1,5 +1,5 @@
 // `selectVolcanoes`, `finalizeTectonicVolcanoes`, `SETTING_MAP`.
-import { generateVolcanoName } from './build-warp-grid.js';
+import { generateInitialVolcanoName } from './build-warp-grid.js';
 import {
   type MeshGraph,
   PIN_ELEVATION,
@@ -127,7 +127,7 @@ export function selectVolcanoes(
 
     const activeProb = sc > 0.5 ? 0.72 : sc > 0.3 ? 0.5 : 0.3;
     const activity: VolcanoActivity = rng.next() < activeProb ? 'active' : 'dormant';
-    const name = generateVolcanoName(rng, kind, usedNames);
+    const name = generateInitialVolcanoName(rng, kind, usedNames);
 
     volcanoes.push({
       id: i + 1,

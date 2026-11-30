@@ -2,17 +2,17 @@
 import { compileCityAdjustedMacroLines, compileCityTileLayers, type MacroTransitSource } from '../city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
-import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { createSymbolCollisionTree, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import { buildTerrainFieldTile } from '../terrain-tile.js';
 import {
   type CompiledTilePayload,
   LINE_SOURCES,
   MACRO_TRANSIT_SOURCES,
   POLYGON_SOURCES,
-  SYMBOL_SOURCES,
 } from './collect-world-atlas-charset.js';
 import type { TilePipeline } from './tile-pipeline.js';
 import type { TileCoord } from '@fantasy-maps/core';
+import type geojsonvt from 'geojson-vt';
 
 /** `TilePipeline.getTile`. */
 export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
@@ -148,36 +148,38 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
     pushBuf(buf);
   }
 
-  for (const src of SYMBOL_SOURCES) {
-    const vtTile = self.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
-    const buf = layoutTileSymbols(
-      (vtTile?.features ?? []) as unknown as VtLikeFeature[],
-      self.glyphAtlas,
-      coord.z,
-    );
-    symbols[src] = buf;
-    pushBuf(buf);
-  }
+  // Realm/province/municipality titles float independently in their own collision tree;
+  // all point icons + names share one cross-layer collision tree in strict visual priority order.
+  const countryBuf = layoutTileSymbols(
+    self.getSourceFeatures(null, 'country-labels', coord),
+    self.glyphAtlas,
+    coord.z,
+  );
+  symbols['country-labels'] = countryBuf;
+  pushBuf(countryBuf);
 
-  if (self.volcanoesVtIndex) {
-    const vtTile = self.volcanoesVtIndex.getTile(coord.z, coord.x, coord.y);
+  const sharedPointTree = createSymbolCollisionTree();
+  const pointOrder: Array<{
+    name: string;
+    primary: ReturnType<typeof geojsonvt> | null;
+    fallback?: string;
+    requirePrimary?: boolean;
+  }> = [
+    { name: 'city-labels', primary: null, fallback: 'city-labels' },
+    { name: 'volcanoes', primary: self.volcanoesVtIndex, fallback: 'volcanoes' },
+    { name: 'natural-landmarks', primary: self.naturalLandmarksVtIndex, requirePrimary: true },
+    { name: 'mines-quarries', primary: null, fallback: 'mines-quarries' },
+    { name: 'rural-sites', primary: self.ruralSitesVtIndex, fallback: 'rural-sites' },
+  ];
+  for (const entry of pointOrder) {
+    if (entry.requirePrimary && !entry.primary) continue;
     const buf = layoutTileSymbols(
-      (vtTile?.features ?? []) as unknown as VtLikeFeature[],
+      self.getSourceFeatures(entry.primary, entry.fallback, coord),
       self.glyphAtlas,
       coord.z,
+      sharedPointTree,
     );
-    symbols['volcanoes'] = buf;
-    pushBuf(buf);
-  }
-
-  if (self.ruralSitesVtIndex) {
-    const vtTile = self.ruralSitesVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = layoutTileSymbols(
-      (vtTile?.features ?? []) as unknown as VtLikeFeature[],
-      self.glyphAtlas,
-      coord.z,
-    );
-    symbols['rural-sites'] = buf;
+    symbols[entry.name] = buf;
     pushBuf(buf);
   }
 

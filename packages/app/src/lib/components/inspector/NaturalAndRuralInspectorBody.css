@@ -1,0 +1,168 @@
+.rural-site-card,
+.river-body,
+.volcano-body {
+  display: grid;
+  gap: var(--inspector-gap);
+}
+
+.fact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--inspector-gap) var(--space-lg);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.metric-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--inspector-row-gap);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.metric-icon {
+  color: var(--accent-brass);
+  flex-shrink: 0;
+}
+
+.fact-list {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--inspector-row-gap);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.fact-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--inspector-pad);
+}
+
+.fact-list dt {
+  color: var(--text-secondary);
+}
+
+.fact-list dd {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.kv-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-lg);
+  row-gap: var(--inspector-row-gap);
+  align-items: baseline;
+  font-size: 0.75rem;
+}
+
+.kv-grid > div {
+  display: contents;
+}
+
+.kv-grid dt {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.kv-grid dd {
+  margin: 0;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.street-religion-section {
+  display: grid;
+  gap: var(--inspector-row-gap);
+  padding: var(--inspector-gap);
+  background: var(--panel-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.25rem;
+}
+
+.street-religion-row {
+  display: flex;
+  align-items: center;
+  gap: var(--inspector-row-gap);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+
+.holy-icon {
+  color: var(--accent-brass);
+  flex-shrink: 0;
+}
+
+.holy-role {
+  color: var(--accent-brass);
+  font-weight: 500;
+}
+
+.faith-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.faith-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-group {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: var(--inspector-gap);
+}
+
+.group-label {
+  padding-block-start: var(--inspector-row-gap);
+  color: var(--accent-brass);
+}
+
+.item-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--inspector-row-gap);
+}
+
+.item-chip {
+  background: var(--panel-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 4px;
+  padding: var(--inspector-row-gap) var(--inspector-gap);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.item-chip:hover {
+  border-color: var(--accent-brass);
+}
+
+.item-chip:focus-visible {
+  outline: 2px solid var(--accent-brass-strong);
+  outline-offset: 1px;
+}

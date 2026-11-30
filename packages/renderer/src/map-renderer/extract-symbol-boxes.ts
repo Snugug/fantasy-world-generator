@@ -44,7 +44,7 @@ export interface VisibleSymbolHit {
   /** Raw shader symbol category. */
   category: number;
   /** Clickable feature kind represented by this symbol. */
-  kind: 'realm' | 'city' | 'ward' | 'landmark' | 'rural-site';
+  kind: 'realm' | 'city' | 'ward' | 'landmark' | 'rural-site' | 'natural-landmark' | 'volcano';
   /** Style layer source that rendered this symbol. */
   source: string;
 }

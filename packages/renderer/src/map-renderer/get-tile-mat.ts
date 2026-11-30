@@ -99,6 +99,7 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
   const pxPerMeter =
     (512 * 2 ** self.camera.zoom) / (2 * Math.PI * self.planetRadiusMeters * cosLat);
   const scissorCap = gl.SCISSOR_TEST ?? 0x0c11;
+  let highlightDrawn = false;
   for (const layer of self.style.layers) {
     if (layer.visible === false) continue;
     if (layer.minZoom !== undefined && self.camera.zoom < layer.minZoom) continue;
@@ -126,6 +127,10 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
         }
       }
       if (!hasAny) continue;
+      if (!highlightDrawn && self.highlightRing) {
+        self.drawHighlightRing(gl);
+        highlightDrawn = true;
+      }
     } else if (layer.primitive === 'terrain-field') {
       if (resolvedSlots.length === 0) continue;
     } else {
@@ -233,6 +238,9 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
         gl.bindVertexArray(null);
       }
     }
+  }
+  if (!highlightDrawn && self.highlightRing) {
+    self.drawHighlightRing(gl);
   }
   gl.disable?.(scissorCap);
   gl.disable?.(gl.STENCIL_TEST ?? 0x0b90);

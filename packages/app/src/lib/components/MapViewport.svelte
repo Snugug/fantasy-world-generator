@@ -53,9 +53,15 @@
     onpointercancel={view.onPointerCancel}
     onpointerleave={() => {
       view.hoveredLabel = null;
+      view.hoveredNaturalLandmarkId = null;
+      view.hoveredVolcanoId = null;
     }}
     onwheel={view.onWheel}
-    style:cursor={view.isInteracting ? 'grabbing' : view.hoveredLabel ? 'pointer' : 'grab'}
+    style:cursor={view.isInteracting
+      ? 'grabbing'
+      : view.hoveredLabel || view.hoveredNaturalLandmarkId || view.hoveredVolcanoId !== null
+        ? 'pointer'
+        : 'grab'}
   >
     {#if view.htmlInCanvas}
       <MapA11yContent
@@ -90,7 +96,16 @@
     />
   {/if}
 
-  <MapInspector bind:this={view.inspector} {store} cameraKey={view.cameraKey} restoreFocus={view.restoreFocusFromInspector} />
+  <MapInspector
+    bind:this={view.inspector}
+    {store}
+    cameraKey={view.cameraKey}
+    hoveredNaturalLandmarkId={view.hoveredNaturalLandmarkId}
+    hoveredWard={view.hoveredLabel?.kind === 'ward'
+      ? { settlementId: view.hoveredLabel.settlementId, wardId: view.hoveredLabel.wardId }
+      : null}
+    restoreFocus={view.restoreFocusFromInspector}
+  />
 
   <MapLocationFinder
     open={view.finderOpen}

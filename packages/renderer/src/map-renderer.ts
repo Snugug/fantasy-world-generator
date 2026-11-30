@@ -2,6 +2,9 @@ export {
   type RawIndexedBuffers, type TileUploadData, type GlyphAtlasUpload, type DrawnSymbolBox, type VisibleSymbolHit, extractSymbolBoxes,
   type MapRendererOptions,
 } from './map-renderer/extract-symbol-boxes.js';
+export {
+  type HighlightRingStyle, triangulateSimpleRing, extrudeClosedRingStroke, mapRendererSetHighlightRing, mapRendererDrawHighlightRing,
+} from './map-renderer/highlight-ring.js';
 export { MapRenderer } from './map-renderer/map-renderer.js';
 export {
   mapRendererInitSharedGpuResources, mapRendererGetOrCompileProgram, mapRendererCompileActiveStyle, mapRendererGetUniformLocationCached,
@@ -11,4 +14,4 @@ export { mapRendererUploadTile } from './map-renderer/map-renderer-upload-tile.j
 export { mapRendererQueryVisibleSymbolAt, mapRendererEnsureMrtFramebuffer } from './map-renderer/map-renderer-query-visible-symbol-at.js';
 export { mapRendererApplyStencilMode, mapRendererApplyProgramUniforms } from './map-renderer/map-renderer-apply-program-uniforms.js';
 export { mapRendererRenderFrame } from './map-renderer/map-renderer-render-frame.js';
-export { mapRendererDestroy } from './map-renderer/map-renderer-destroy.js';
+export { mapRendererHandleContextRestored, mapRendererDisposeGpuTile, mapRendererDestroy } from './map-renderer/map-renderer-destroy.js';

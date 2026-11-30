@@ -255,9 +255,17 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
 
   if (msg.type === 'hitResult') {
     if (self.inspectRequest && msg.requestId === self.inspectRequest.requestId) {
-      const { lon, lat, feature } = self.inspectRequest;
+      const { lon, lat, feature, forcedVolcanoId, forcedNaturalLandmarkId } = self.inspectRequest;
       self.inspectRequest = null;
-      self.inspected = { lon, lat, hit: msg.result, feature };
+      self.inspected = {
+        lon,
+        lat,
+        hit: msg.result,
+        feature,
+        territory: null,
+        forcedVolcanoId: forcedVolcanoId ?? null,
+        forcedNaturalLandmarkId: forcedNaturalLandmarkId ?? null,
+      };
       return;
     }
     if (msg.requestId >= self.minValidHitRequestId) {

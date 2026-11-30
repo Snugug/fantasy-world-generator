@@ -1,11 +1,12 @@
 // `TilePipelineInitOptions`, `CompiledTileLayerPatch`, `CompiledTilePayload`, `SubdivisionVtBundle`, `collectWorldAtlasCharset`, `POLYGON_SOURCES` and what goes with them.
 import type { LineGpuBuffers } from '../line-buffer.js';
 import type { PolygonGpuBuffers } from '../polygon-buffer.js';
+import { NATURAL_MARKER_CHARS } from '../sdf-atlas.js';
 import type { SymbolGpuBuffers } from '../symbol-buffer.js';
 import type { TerrainCacheSnapshot } from '../terrain-tile.js';
 import type { SubdivisionOverlaySources, WorldGeoJsonCollections } from '../world-geojson.js';
 import { ARCHITECTURAL_LABEL_EXTRA_CHARS, type RuralSiteGeometryResolver, type TileCoord, type WorldState } from '@fantasy-maps/core';
-import geojsonvt from 'geojson-vt';
+import type geojsonvt from 'geojson-vt';
 
 export interface TilePipelineInitOptions {
   precomputedSources?: WorldGeoJsonCollections;
@@ -32,6 +33,10 @@ export interface TilePipelineInitOptions {
   landUseSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Countryside Rural Sites point GeoJSON collection; omit on cold load for 0 ms overhead. */
   ruralSitesSource?: GeoJSON.FeatureCollection | null;
+  /** Optional Natural Landmarks (peaks, forests, lakes) point GeoJSON collection. */
+  naturalLandmarksSource?: GeoJSON.FeatureCollection | null;
+  /** Extra label characters (e.g. from extracted forests/peaks/lakes) to include in the SDF atlas. */
+  extraAtlasChars?: string;
   /** Optional lazy synthesizer for high-zoom (`z>=9`) countryside rural site complexes. */
   resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
 }
@@ -73,8 +78,6 @@ export const MACRO_TRANSIT_SOURCES = new Set<string>([
   'teleportation',
 ]);
 
-export const SYMBOL_SOURCES = ['country-labels', 'city-labels', 'mines-quarries', 'rural-sites'] as const;
-
 export interface SubdivisionVtBundle {
   polygons: ReturnType<typeof geojsonvt> | null;
   borders: ReturnType<typeof geojsonvt> | null;
@@ -85,16 +88,18 @@ export interface SubdivisionVtBundle {
  * Returns the canonical sorted deduplicated character set needed for `state`'s SDF glyph atlas.
  * Used both to construct the atlas and as a cache key so identical charsets reuse one atlas.
  */
-export function collectWorldAtlasCharset(state: WorldState): string {
+export function collectWorldAtlasCharset(state: WorldState, extraChars = ''): string {
   const raw =
     " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" +
     ARCHITECTURAL_LABEL_EXTRA_CHARS +
+    Object.values(NATURAL_MARKER_CHARS).join('') +
     state.settlements.map((s) => s.name + s.wards.map((w) => w.name).join('')).join('') +
     state.polities.map((p) => p.name).join('') +
     (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
     (state.municipalities ?? []).map((m) => m.name).join('') +
     state.rivers.map((r) => r.name).join('') +
     (state.volcanoes ?? []).map((v) => v.name).join('') +
-    (state.ruralSites ?? []).map((rs) => rs.name).join('');
+    (state.ruralSites ?? []).map((rs) => rs.name).join('') +
+    extraChars;
   return Array.from(new Set(Array.from(raw))).sort().join('');
 }

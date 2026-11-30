@@ -25,7 +25,7 @@ export function generateRuralEconomy(state: WorldState): void {
     return;
   }
   const bPart = ruralEconomyB(args, routesPart);
-  const isTooClosePart = ruralEconomyIsTooClose(routesPart, bPart);
+  const isTooClosePart = ruralEconomyIsTooClose(args, routesPart, bPart);
   const spurPriorityPart = ruralEconomySpurPriority(args, routesPart, bPart, isTooClosePart);
   const pushRuralRoutePart = ruralEconomyPushRuralRoute(args, routesPart, isTooClosePart, spurPriorityPart);
 }

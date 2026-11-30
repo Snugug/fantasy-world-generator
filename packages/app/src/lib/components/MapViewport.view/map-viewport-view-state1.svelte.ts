@@ -27,7 +27,9 @@ import {
   mapViewportViewReleasePointerIfCaptured,
 } from './map-viewport-view-on-pointer-up.js';
 import {
-  mapViewportViewFindClickableLabelAt,
+  type ClickableSymbolResult,
+  mapViewportViewApplyHoveredSymbol,
+  mapViewportViewFindClickableSymbolAt,
   mapViewportViewOnPointerDown,
   mapViewportViewOnPointerMove,
   mapViewportViewOnViewportKeyDown,
@@ -154,11 +156,14 @@ export class MapViewportViewState1 {
   readonly onPointerDown = (e: PointerEvent) => mapViewportViewOnPointerDown(this, e);
 
   /**
-   * Finds the visible clickable map label (landmark, ward, city, or realm) actually drawn on screen
-   * under `(sx, sy)` by querying the renderer's non-culled symbol quads directly, then resolving the
-   * matching feature from `a11yGroups`. Culled/hidden labels can never intercept hovers or clicks.
+   * Finds the visible clickable map symbol (realm, city, ward, city landmark, rural site, volcano,
+   * or natural landmark) actually drawn on screen under `(sx, sy)`.
    */
-  readonly findClickableLabelAt = (sx: number, sy: number): MapA11yFeature | null => mapViewportViewFindClickableLabelAt(this, sx, sy);
+  readonly findClickableSymbolAt = (sx: number, sy: number): ClickableSymbolResult | null =>
+    mapViewportViewFindClickableSymbolAt(this, sx, sy);
+
+  readonly applyHoveredSymbol = (hitSym: ClickableSymbolResult | null): void =>
+    mapViewportViewApplyHoveredSymbol(this, hitSym);
 
   readonly onPointerMove = (e: PointerEvent) => mapViewportViewOnPointerMove(this, e);
 
@@ -225,6 +230,10 @@ export class MapViewportViewState1 {
   isInteracting = $state(false);
 
   hoveredLabel = $state<MapA11yFeature | null>(null);
+
+  hoveredNaturalLandmarkId = $state<string | null>(null);
+
+  hoveredVolcanoId = $state<number | null>(null);
 
   downClientX = 0;
 

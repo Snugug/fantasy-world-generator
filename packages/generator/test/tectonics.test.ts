@@ -185,6 +185,8 @@ describe('plate-tectonic continent generation', () => {
       const names = new Set<string>();
       for (const v of state.volcanoes) {
         expect(v.name.length).toBeGreaterThan(2);
+        expect(v.name).not.toMatch(/\b(Lake|Sea|River|Bay|Loch|Mere|Tarn|Mauna)\b/i);
+        expect(v.name).not.toMatch(/Volc-/);
         names.add(v.name);
         expect(v.cellId).toBeGreaterThanOrEqual(0);
         expect(v.cellId).toBeLessThan(mesh.cellCount);
@@ -346,5 +348,29 @@ describe('plate-tectonic continent generation', () => {
       if (ca !== cb && majorComps.has(ca) && majorComps.has(cb)) crossMajor++;
     }
     expect(crossMajor).toBeGreaterThanOrEqual(4);
+  });
+
+  it('assigns culturally grounded volcano names without waterbody words or debug placeholders', () => {
+    for (const [seed, tpl] of [
+      [2026, 'continents'],
+      [777, 'shattered'],
+    ] as const) {
+      const world = generateWorld(
+        { worldSeed: seed, targetCellCount: 1800, template: tpl },
+        { stopBeforeTransport: true },
+      );
+      expect(world.volcanoes.length).toBeGreaterThan(0);
+      const seen = new Set<string>();
+      for (const v of world.volcanoes) {
+        expect(v.name.trim().length).toBeGreaterThan(2);
+        expect(seen.has(v.name)).toBe(false);
+        seen.add(v.name);
+        expect(v.name).not.toMatch(/\b(Lake|Sea|River|Bay|Loch|Mere|Tarn|Mauna)\b/i);
+        expect(v.name).not.toMatch(/Volc-/);
+        if (v.kind === 'caldera') {
+          expect(v.name).toMatch(/(Caldera|Crater|Mount\b)/);
+        }
+      }
+    }
   });
 });

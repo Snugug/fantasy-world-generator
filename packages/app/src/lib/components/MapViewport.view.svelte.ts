@@ -13,7 +13,12 @@ export {
   mapViewportViewRestoreFocusFromInspector, mapViewportViewOnShellFocusOut, mapViewportViewCapturePinchBaseline,
 } from './MapViewport.view/map-viewport-view-on-feature-key-down.js';
 export {
-  mapViewportViewOnViewportKeyDown, mapViewportViewOnPointerDown, mapViewportViewFindClickableLabelAt, mapViewportViewOnPointerMove,
+  type ClickableSymbolResult,
+  mapViewportViewApplyHoveredSymbol,
+  mapViewportViewFindClickableSymbolAt,
+  mapViewportViewOnPointerDown,
+  mapViewportViewOnPointerMove,
+  mapViewportViewOnViewportKeyDown,
 } from './MapViewport.view/map-viewport-view-on-viewport-key-down.js';
 export {
   mapViewportViewReleasePointerIfCaptured, mapViewportViewOnPointerUp, mapViewportViewOnPointerCancel, mapViewportViewOnWheel,

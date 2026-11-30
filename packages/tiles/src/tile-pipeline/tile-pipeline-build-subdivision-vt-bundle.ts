@@ -1,7 +1,7 @@
 // `tilePipelineSetLanguagesSource`, `tilePipelineSetCulturesSource`, `tilePipelineBuildSubdivisionVtBundle`, `tilePipelineCompileSubdivisionBundle`, `tilePipelineSetVolcanoesSource`, `tilePipelineSetSeismicSources` and what goes with them.
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
-import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { createSymbolCollisionTree, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import type { SubdivisionOverlaySources } from '../world-geojson.js';
 import type { CompiledTileLayerPatch, SubdivisionVtBundle } from './collect-world-atlas-charset.js';
 import type { TilePipeline } from './tile-pipeline.js';
@@ -240,6 +240,49 @@ export function tilePipelineSetLandUseSources(self: TilePipeline, landUse: GeoJS
       : null;
 }
 
+/** Compiles the `volcanoes` symbol buffer for `coord`, respecting higher-priority settlements. */
+export function tilePipelineCompileVolcanoesTile(
+  self: TilePipeline,
+  coord: TileCoord,
+): { buffer: SymbolGpuBuffers; transferables: ArrayBuffer[] } {
+  const sharedTree = createSymbolCollisionTree();
+  layoutTileSymbols(
+    self.getSourceFeatures(null, 'city-labels', coord),
+    self.glyphAtlas,
+    coord.z,
+    sharedTree,
+  );
+  const buffer = layoutTileSymbols(
+    self.getSourceFeatures(self.volcanoesVtIndex, 'volcanoes', coord),
+    self.glyphAtlas,
+    coord.z,
+    sharedTree,
+  );
+  const transferables: ArrayBuffer[] = [];
+  if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
+  if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
+  return { buffer, transferables };
+}
+
+/** Installs or clears the Natural Landmarks (peaks, forests, lakes) vector-tile index. */
+export function tilePipelineSetNaturalLandmarksSource(
+  self: TilePipeline,
+  collection: GeoJSON.FeatureCollection | null,
+): void {
+  self.naturalLandmarksVtIndex =
+    collection && collection.features.length > 0
+      ? geojsonvt(collection, {
+          maxZoom: 20,
+          indexMaxZoom: 7,
+          indexMaxPoints: 200_000,
+          tolerance: 0.25,
+          extent: 4096,
+          buffer: 512,
+          lineMetrics: false,
+        })
+      : null;
+}
+
 /** Compiles ONLY the lazy `land-use` polygon and `rural-sites` symbol buffers for `coord`. */
 export function tilePipelineCompileLandUseTile(self: TilePipeline, coord: TileCoord): {
     landUse: PolygonGpuBuffers;
@@ -248,15 +291,33 @@ export function tilePipelineCompileLandUseTile(self: TilePipeline, coord: TileCo
   } {
   const luTile = self.landUseVtIndex?.getTile(coord.z, coord.x, coord.y);
   const landUse = triangulateVtPolygons((luTile?.features ?? []) as unknown as VtLikeFeature[]);
-  const rsTile = (self.ruralSitesVtIndex ?? self.vtIndexes.get('rural-sites'))?.getTile(
-    coord.z,
-    coord.x,
-    coord.y,
-  );
-  const ruralSites = layoutTileSymbols(
-    (rsTile?.features ?? []) as unknown as VtLikeFeature[],
+  const sharedTree = createSymbolCollisionTree();
+  layoutTileSymbols(self.getSourceFeatures(null, 'city-labels', coord), self.glyphAtlas, coord.z, sharedTree);
+  layoutTileSymbols(
+    self.getSourceFeatures(self.volcanoesVtIndex, 'volcanoes', coord),
     self.glyphAtlas,
     coord.z,
+    sharedTree,
+  );
+  if (self.naturalLandmarksVtIndex) {
+    layoutTileSymbols(
+      self.getSourceFeatures(self.naturalLandmarksVtIndex, undefined, coord),
+      self.glyphAtlas,
+      coord.z,
+      sharedTree,
+    );
+  }
+  layoutTileSymbols(
+    self.getSourceFeatures(null, 'mines-quarries', coord),
+    self.glyphAtlas,
+    coord.z,
+    sharedTree,
+  );
+  const ruralSites = layoutTileSymbols(
+    self.getSourceFeatures(self.ruralSitesVtIndex, 'rural-sites', coord),
+    self.glyphAtlas,
+    coord.z,
+    sharedTree,
   );
   const transferables: ArrayBuffer[] = [];
   const push = (buf: { vertices: Float32Array; indices: Uint32Array }) => {

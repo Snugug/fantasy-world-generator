@@ -107,7 +107,7 @@ export function buildMunicipalityOverlaySources(
 }
 
 /**
- * Lazily builds the Volcanoes point GeoJSON source (0 ms overhead when the Volcanoes overlay is off).
+ * Builds the always-visible Volcanoes point GeoJSON source.
  * Categories: `30` = dormant volcano, `31` = active volcano.
  */
 export function buildVolcanoesGeoJsonSource(state: WorldState): GeoJSON.FeatureCollection {

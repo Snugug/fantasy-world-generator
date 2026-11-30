@@ -138,5 +138,6 @@ export interface WorldGeoJsonCollections {
   'city-labels': GeoJSON.FeatureCollection;
   'mines-quarries': GeoJSON.FeatureCollection;
   'rural-sites': GeoJSON.FeatureCollection;
+  volcanoes: GeoJSON.FeatureCollection;
   [key: string]: GeoJSON.FeatureCollection;
 }

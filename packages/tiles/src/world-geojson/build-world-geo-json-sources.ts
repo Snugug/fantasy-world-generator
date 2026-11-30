@@ -1,4 +1,5 @@
 // `buildWorldGeoJsonSources`.
+import { buildVolcanoesGeoJsonSource } from './build-municipality-overlay-sources.js';
 import { buildRuralSitesGeoJsonSource } from './build-rural-sites-geo-json-source.js';
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
 import type { WorldGeoJsonCollections } from './compute-polity-label-anchors.js';
@@ -66,5 +67,6 @@ export function buildWorldGeoJsonSources(
         })),
     },
     'rural-sites': buildRuralSitesGeoJsonSource(state),
+    volcanoes: buildVolcanoesGeoJsonSource(state),
   };
 }

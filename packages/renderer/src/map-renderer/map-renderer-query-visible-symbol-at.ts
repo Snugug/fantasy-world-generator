@@ -92,6 +92,7 @@ export function mapRendererQueryVisibleSymbolAt(self: MapRenderer, sx: number, s
   const settlementScale = 1.0 + (1.48 - 1.0) * smoothstep01(4.0, 12.0, zoom);
   const realmScale = 1.0 + (1.38 - 1.0) * smoothstep01(3.5, 8.0, zoom);
   const microScale = 1.0 + (1.38 - 1.0) * smoothstep01(13.5, 18.0, zoom);
+  const featureScale = settlementScale;
 
   let best: VisibleSymbolHit | null = null;
   let bestPriority = -1;
@@ -145,17 +146,36 @@ export function mapRendererQueryVisibleSymbolAt(self: MapRenderer, sx: number, s
           kind = 'landmark';
           priority = 5;
           scale = microScale;
+        } else if (cat >= 29.5 && cat < 31.5) {
+          kind = 'volcano';
+          priority = 3;
+          scale = featureScale;
+        } else if (cat >= 31.5 && cat < 39.5) {
+          kind = 'volcano';
+          priority = 3;
+          scale = featureScale;
+          padPx = 3.0; // analytical volcano marker icon has no SDF text pad
         } else if (cat >= 39.5 && cat < 45.5) {
           if (zoom < 6.5 || zoom >= 14.0) continue; // ruralTextShown = step(6.5, u_zoom) * (1 - step(14.0, u_zoom))
           kind = 'rural-site';
           priority = 3;
-          scale = microScale;
+          scale = featureScale;
         } else if (cat >= 49.5 && cat < 55.5) {
           if (zoom >= 14.0) continue; // ruralIconShown = 1 - step(14.0, u_zoom)
           kind = 'rural-site';
           priority = 3;
-          scale = microScale;
+          scale = featureScale;
           padPx = 3.0; // analytical rural/mine marker icon has no SDF text pad
+        } else if (cat >= 59.5 && cat < 63.5) {
+          if (zoom < 4.0) continue; // matches naturalTextShown
+          kind = 'natural-landmark';
+          priority = 2;
+          scale = featureScale;
+        } else if (cat >= 69.5 && cat < 73.5) {
+          kind = 'natural-landmark';
+          priority = 2;
+          scale = featureScale;
+          padPx = 3.0; // analytical natural landmark marker icon has no SDF text pad
         } else {
           continue;
         }

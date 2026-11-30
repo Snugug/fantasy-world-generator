@@ -3,6 +3,7 @@ import { computeSettlementSignature } from '../tile-cache-db.js';
 import type { TileWorkerRequest } from '../tile.worker.js';
 import { createPoolSlot } from './create-pool-slot.js';
 import { broadcastCityGeometry, deliverTilePayload, releaseSlotCityClaims } from './deliver-tile-payload.js';
+import { getNaturalLandmarksBundle } from './handle-tile-request.js';
 import { postError } from './install-active-world-pipeline.js';
 import {
   activeTileScopeKey,
@@ -81,6 +82,7 @@ export function ensurePoolHydratedForCurrentWorld(): void {
     cellsSource: cellsOverlayEnabledGen.now === targetGen ? cachedCellsSource.now : null,
     landUseSource: landUseOverlayEnabledGen.now === targetGen ? cachedLandUseSource.now : null,
     ruralSitesSource: landUseOverlayEnabledGen.now === targetGen ? cachedRuralSitesSource.now : null,
+    naturalLandmarksSource: getNaturalLandmarksBundle(state).source,
   };
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays

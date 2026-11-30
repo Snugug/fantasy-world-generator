@@ -1,4 +1,5 @@
 // `renderRuralSiteMarkerGlyph`, `RawGlyph`, `sharedTinySdf`, `renderedGlyphCache`, `getSharedTinySdf`, `buildSdfGlyphAtlas` and what goes with them.
+import { NATURAL_MARKER_CHARS, renderNaturalMarkerGlyph } from './render-natural-marker-glyph.js';
 import {
   DEFAULT_CHARSET,
   type GlyphMetrics,
@@ -144,6 +145,7 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       VOLCANO_ACTIVE_CHAR,
       VOLCANO_DORMANT_CHAR,
       ...Object.values(RURAL_SITE_MARKER_CHARS),
+      ...Object.values(NATURAL_MARKER_CHARS),
     ]),
   );
   const boxes: BoxItem[] = uniqueChars.map((ch) => {
@@ -154,6 +156,9 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       const ruralCat = ([40, 41, 42, 43, 44] as const).find(
         (k) => RURAL_SITE_MARKER_CHARS[k] === ch,
       );
+      const naturalCat = ([60, 61, 62] as const).find(
+        (k) => NATURAL_MARKER_CHARS[k] === ch,
+      );
       if (rank) {
         raw = renderRankMarkerGlyph(rank);
       } else if (ch === VOLCANO_ACTIVE_CHAR) {
@@ -162,6 +167,8 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
         raw = renderVolcanoMarkerGlyph(false);
       } else if (ruralCat) {
         raw = renderRuralSiteMarkerGlyph(ruralCat);
+      } else if (naturalCat) {
+        raw = renderNaturalMarkerGlyph(naturalCat);
       } else if (tinySdf) {
         const drawn = tinySdf.draw(ch) as RawGlyph;
         // Clone data because TinySDF may reuse or expose a slice of an internal buffer

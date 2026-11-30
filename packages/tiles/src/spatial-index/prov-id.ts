@@ -1,4 +1,5 @@
-import { pointToSegmentDistSq } from './get-building-bboxes.js';
+import { collectHitRailServices } from './build-river-meta-index.js';
+import { type HitRailServiceSummary, pointToSegmentDistSq } from './get-building-bboxes.js';
 import type { SpatialQueryEngineQueryFeaturesAtInBounds } from './in-bounds.js';
 import type { SpatialQueryEngineQueryFeaturesAtSHits } from './s-hits.js';
 import type { SpatialQueryEngineQueryFeaturesAtArgs } from './spatial-query-engine-query-features-at-args.js';
@@ -193,18 +194,24 @@ export function spatialQueryEngineQueryFeaturesAtProvId(
       bestRoute.now = route;
     }
   }
-  const routeServiceKinds: { now: RailServiceKind[] | undefined } = { now: undefined! };
+  const routeServiceKinds: { now: RailServiceKind[] | undefined } = { now: undefined };
   const routeHasExpress = { now: false };
+  const railServices: { now: HitRailServiceSummary[] | undefined } = { now: undefined };
   if (bestRoute.now?.medium === 'rail') {
-    const kinds = new Set<RailServiceKind>();
-    for (const sv of self.state.railServices ?? []) {
-      if (!sv.routeIds.includes(bestRoute.now.id)) continue;
-      kinds.add(sv.kind ?? 'passenger');
-      if (sv.pattern === 'express') routeHasExpress.now = true;
-    }
-    routeServiceKinds.now = [...kinds].sort();
+    const railHit = collectHitRailServices(self, bestRoute.now.id);
+    routeServiceKinds.now = railHit.routeServiceKinds;
+    routeHasExpress.now = railHit.routeHasExpress;
+    railServices.now = railHit.railServices;
   }
   const resolvedBiome = surfaceOverrideBiome.now ?? BIOMES[cells.biomeId[cellId.now]!]!;
+  const rawWaterbodyId = cells.waterbodyId[cellId.now] ?? -1;
+  const waterbodyId = resolvedBiome === 'lake' && rawWaterbodyId >= 0 ? rawWaterbodyId : undefined;
+  const waterbodyKind: 'ocean' | 'freshwater-lake' | 'saltwater-lake' | undefined =
+    resolvedBiome === 'ocean'
+      ? 'ocean'
+      : resolvedBiome === 'lake'
+        ? (self.waterbodyKindById.get(rawWaterbodyId) ?? 'freshwater-lake')
+        : undefined;
   const isWater = resolvedBiome === 'ocean' || resolvedBiome === 'lake';
   const isDryGround = !isWater;
   const pid = resolvedBiome === 'ocean' ? 0 : cells.polityId[cellId.now]!;
@@ -268,8 +275,8 @@ export function spatialQueryEngineQueryFeaturesAtProvId(
   const secondaryReligion: { now: { religion: Religion; share: number } | null } = { now: null };
   const religions: Array<{ religion: Religion; share: number }> = [];
   return {
-    bestRoute, cid, cultures, isDryGround, muniId, pid, primaryReligion, provId, religions, resolvedBiome, routeHasExpress,
-    routeServiceKinds, secondaryReligion, substrateCulture,
+    bestRoute, cid, cultures, isDryGround, muniId, pid, primaryReligion, provId, railServices, religions, resolvedBiome,
+    routeHasExpress, routeServiceKinds, secondaryReligion, substrateCulture, waterbodyId, waterbodyKind,
   };
 }
 

@@ -32,18 +32,35 @@ export function mapViewportViewOnPointerUp(self: MapViewportView, e: PointerEven
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-      self.hoveredLabel = self.findClickableLabelAt(sx, sy);
+      const hitSym = self.findClickableSymbolAt(sx, sy);
+      self.applyHoveredSymbol(hitSym);
       if (!self.hadMultiTouch && totalDist < 6) {
         if (e.target === self.canvasEl) {
           self.activeLayer = null;
           self.props.store.clearFocusedFeature();
-          // Clicking any drawn label (realm, city, ward, landmark) inspects that feature directly.
-          const clickedFeature = self.hoveredLabel;
-          if (clickedFeature) {
+          // Clicking any drawn label/icon (realm, city, ward, landmark, rural, natural) inspects it directly.
+          if (hitSym?.kind === 'a11y') {
+            const clickedFeature = hitSym.feature;
             self.props.store.cursorLon = clickedFeature.lon;
             self.props.store.cursorLat = clickedFeature.lat;
             self.props.store.inspectAt(clickedFeature.lon, clickedFeature.lat);
             self.props.store.inspectPlace(clickedFeature.lon, clickedFeature.lat, clickedFeature);
+          } else if (hitSym?.kind === 'natural-landmark') {
+            const clickedNatural = hitSym.landmark;
+            self.props.store.cursorLon = clickedNatural.lon;
+            self.props.store.cursorLat = clickedNatural.lat;
+            self.props.store.inspectAt(clickedNatural.lon, clickedNatural.lat);
+            self.props.store.inspectPlace(clickedNatural.lon, clickedNatural.lat, null, {
+              forcedNaturalLandmarkId: clickedNatural.id,
+            });
+          } else if (hitSym?.kind === 'volcano') {
+            const clickedVolcano = hitSym.volcano;
+            self.props.store.cursorLon = clickedVolcano.lon;
+            self.props.store.cursorLat = clickedVolcano.lat;
+            self.props.store.inspectAt(clickedVolcano.lon, clickedVolcano.lat);
+            self.props.store.inspectPlace(clickedVolcano.lon, clickedVolcano.lat, null, {
+              forcedVolcanoId: clickedVolcano.id,
+            });
           } else {
             self.props.store.cursorLon = lon;
             self.props.store.cursorLat = lat;
@@ -83,7 +100,7 @@ export function mapViewportViewOnWheel(self: MapViewportView, e: WheelEvent) {
   r.camera.zoomAtScreenPoint(delta, sx, sy);
   self.props.store.onCameraMoved();
   const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-  self.hoveredLabel = self.findClickableLabelAt(sx, sy);
+  self.applyHoveredSymbol(self.findClickableSymbolAt(sx, sy));
   self.props.store.cursorLon = lon;
   self.props.store.cursorLat = lat;
   self.props.store.inspectAt(lon, lat);

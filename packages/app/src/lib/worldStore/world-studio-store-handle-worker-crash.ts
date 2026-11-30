@@ -23,7 +23,6 @@ export function worldStudioStoreHandleWorkerCrash(self: WorldStudioStore, messag
   self.culturesOverlayRequestedWorldSeq = 0;
   self.provincesOverlayRequestedWorldSeq = 0;
   self.municipalitiesOverlayRequestedWorldSeq = 0;
-  self.volcanoesOverlayRequestedWorldSeq = 0;
   self.seismicOverlayRequestedWorldSeq = 0;
   self.cellsOverlayRequestedWorldSeq = 0;
   self.landUseOverlayRequestedWorldSeq = 0;
