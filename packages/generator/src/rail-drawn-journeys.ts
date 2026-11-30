@@ -24,6 +24,56 @@ function tangentAt(route: Route, stationId: number): [number, number] {
 interface Track {
   route: Route;
   tangent: [number, number];
+  /** The station at the route's other end. */
+  to: number;
+  /** Length of the route as drawn, km. */
+  km: number;
+  /** Index of the state "arrived at `to` over this route" (one per `to` and route id). */
+  slot: number;
+  /** The tracks at `to`. */
+  next: Track[];
+  /** The tangent this route has at `to`. */
+  inTangent: [number, number];
+}
+
+/**
+ * What the readings below work out about routes and settlements that does not change while both stay
+ * as they are, kept from one reading to the next. Whoever makes one must drop it before any route's
+ * coordinates or any settlement's place changes (the planner makes one for the plans of one network).
+ */
+export interface DrawnReadings {
+  /** Metres along a route's coordinates, by the coordinates. */
+  meters: WeakMap<object, number>;
+  /** Kilometres along a route's coordinates, summed piece by piece in km, by the coordinates. */
+  kmByPiece: WeakMap<object, number>;
+  /** A route's tangents at its two ends (from end, to end), by the coordinates. */
+  tangents: WeakMap<object, [[number, number], [number, number]]>;
+  /** Straight kilometres between two settlements, by `a * 2^26 + b`. */
+  straightKm: Map<number, number>;
+  /** The settlements by id. */
+  byId: Map<number, WorldState['settlements'][number]> | null;
+}
+
+export function createDrawnReadings(): DrawnReadings {
+  return { meters: new WeakMap(), kmByPiece: new WeakMap(), tangents: new WeakMap(), straightKm: new Map(), byId: null };
+}
+
+function settlementsById(state: WorldState, kept?: DrawnReadings): Map<number, WorldState['settlements'][number]> {
+  if (!kept) return new Map(state.settlements.map((s) => [s.id, s]));
+  return (kept.byId ??= new Map(state.settlements.map((s) => [s.id, s])));
+}
+
+/** Metres along `r`'s coordinates. */
+function coordinateMeters(r: Route, R: number, kept?: DrawnReadings): number {
+  const c = r.coordinates;
+  if (kept) {
+    const had = kept.meters.get(c);
+    if (had !== undefined) return had;
+  }
+  let m = 0;
+  for (let i = 2; i < c.length; i += 2) m += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, R);
+  kept?.meters.set(c, m);
+  return m;
 }
 
 export interface FarRoundLimits {
@@ -43,13 +93,36 @@ export interface FarRoundLimits {
  * 2026-11-19), keyed `a~b` with a < b. The reading the rail tests make (rail-geometry.ts
  * throughRunningDetours), so the planner can check its drawn network the same way.
  */
-export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>, ports: ReadonlySet<number>, limits: FarRoundLimits): Set<string> {
+export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>, ports: ReadonlySet<number>, limits: FarRoundLimits, kept?: DrawnReadings): Set<string> {
   const R = state.meta.planetRadiusMeters;
-  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const byId = settlementsById(state, kept);
   const tracks = new Map<number, Track[]>();
+  const tangentOf = (route: Route, id: number): [number, number] => {
+    // (At a route from a station back to itself the tangent read is the from end's, as `tangentAt` reads it.)
+    if (!kept) return tangentAt(route, id);
+    let both = kept.tangents.get(route.coordinates);
+    if (!both) {
+      // Read as from each end, whatever the route's stations: the from end's, then the to end's.
+      const c = route.coordinates;
+      const asFrom = tangentAt({ coordinates: c, fromSettlementId: 0, toSettlementId: 1 } as Route, 0);
+      const asTo = tangentAt({ coordinates: c, fromSettlementId: 0, toSettlementId: 1 } as Route, 1);
+      kept.tangents.set(c, (both = [asFrom, asTo]));
+    }
+    return route.fromSettlementId === id ? both[0] : both[1];
+  };
+  const noTracks: Track[] = [];
+  const noTangent: [number, number] = [0, 0];
   for (const route of rail) {
     for (const id of [route.fromSettlementId, route.toSettlementId]) {
-      (tracks.get(id) ?? tracks.set(id, []).get(id)!).push({ route, tangent: tangentAt(route, id) });
+      (tracks.get(id) ?? tracks.set(id, []).get(id)!).push({
+        route,
+        tangent: tangentOf(route, id),
+        to: route.fromSettlementId === id ? route.toSettlementId : route.fromSettlementId,
+        km: 0,
+        slot: 0,
+        next: noTracks,
+        inTangent: noTangent,
+      });
     }
   }
   // Straight on within throughDeg: the tangents out of the station are within that of opposite.
@@ -70,50 +143,88 @@ export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>
     if (v === undefined) {
       if (r.lengthMeters !== undefined) v = r.lengthMeters / 1000;
       else {
-        v = 0;
         const c = r.coordinates;
-        for (let i = 2; i < c.length; i += 2) v += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, R) / 1000;
+        v = kept?.kmByPiece.get(c);
+        if (v === undefined) {
+          v = 0;
+          for (let i = 2; i < c.length; i += 2) v += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, R) / 1000;
+          kept?.kmByPiece.set(c, v);
+        }
       }
       kmOf.set(r, v);
     }
     return v;
   };
-  const run = (from: number, free: (at: number) => boolean): Map<number, number> => {
+  // A search state is "arrived at a station over a route" (by station and route id): each track
+  // leads to one, numbered here so a search keeps its states in arrays.
+  const slotOf = new Map<string, number>();
+  for (const list of tracks.values()) {
+    for (const t of list) {
+      t.km = km(t.route);
+      const key = `${t.to}:${t.route.id}`;
+      let slot = slotOf.get(key);
+      if (slot === undefined) slotOf.set(key, (slot = slotOf.size));
+      t.slot = slot;
+      t.next = tracks.get(t.to)!;
+      const via = t.route;
+      t.inTangent = t.next.find((x) => x.route === via)!.tangent;
+    }
+  }
+  const seen = new Float64Array(slotOf.size);
+  const stateKm: number[] = [];
+  const stateTrack: Track[] = [];
+  const run = (from: number, turns: boolean): Map<number, number> => {
     const best = new Map<number, number>();
-    const seen = new Map<string, number>();
-    const states: Array<{ km: number; at: number; via: Route }> = [];
+    seen.fill(Infinity);
+    stateKm.length = 0;
+    stateTrack.length = 0;
     const heap = new MinHeap();
-    const push = (k: number, at: number, via: Route): void => {
-      const key = `${at}:${via.id}`;
-      if ((seen.get(key) ?? Infinity) <= k) return;
-      seen.set(key, k);
-      states.push({ km: k, at, via });
-      heap.push(states.length - 1, k);
-    };
-    for (const t of tracks.get(from) ?? []) push(km(t.route), t.route.fromSettlementId === from ? t.route.toSettlementId : t.route.fromSettlementId, t.route);
-    while (heap.size > 0) {
-      const { km: k, at, via } = states[heap.pop()!.id]!;
-      if ((seen.get(`${at}:${via.id}`) ?? Infinity) < k) continue;
-      if (k < (best.get(at) ?? Infinity)) best.set(at, k);
-      const list = tracks.get(at) ?? [];
-      const inTangent = list.find((t) => t.route === via)!.tangent;
-      const turn = free(at);
-      for (const t of list) {
+    for (const t of tracks.get(from) ?? noTracks) {
+      const k = t.km;
+      if (seen[t.slot]! <= k) continue;
+      seen[t.slot] = k;
+      stateKm.push(k);
+      stateTrack.push(t);
+      heap.push(stateKm.length - 1, k);
+    }
+    for (let id = heap.popId(); id >= 0; id = heap.popId()) {
+      const k = stateKm[id]!;
+      const arrived = stateTrack[id]!;
+      if (seen[arrived.slot]! < k) continue;
+      const at = arrived.to;
+      const had = best.get(at);
+      if (k < (had === undefined ? Infinity : had)) best.set(at, k);
+      const via = arrived.route;
+      const inTangent = arrived.inTangent;
+      const turn = turns && turnsAt.has(at);
+      const list = arrived.next;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i]!;
         if (t.route === via || (!turn && !carries(inTangent, t.tangent))) continue;
-        push(k + km(t.route), t.route.fromSettlementId === at ? t.route.toSettlementId : t.route.fromSettlementId, t.route);
+        const nk = k + t.km;
+        if (seen[t.slot]! <= nk) continue;
+        seen[t.slot] = nk;
+        stateKm.push(nk);
+        stateTrack.push(t);
+        heap.push(stateKm.length - 1, nk);
       }
     }
     return best;
   };
   const out = new Set<string>();
   for (const from of [...tracks.keys()].sort((a, b) => a - b)) {
-    const linked = run(from, () => false);
-    const best = run(from, (at) => turnsAt.has(at));
+    const linked = run(from, false);
+    const best = run(from, true);
     const a = byId.get(from)!;
     for (const [to] of linked) {
       if (to <= from) continue;
       const b = byId.get(to)!;
-      const straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000;
+      let straight: number | undefined;
+      if (kept) {
+        const key = from * 0x4000000 + to;
+        straight = kept.straightKm.get(key);
+        if (straight === undefined) kept.straightKm.set(key, (straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000));
+      } else straight = haversineMeters(a.lon, a.lat, b.lon, b.lat, R) / 1000;
       const byRail = best.get(to)!;
       if ((straight < limits.neighbourKm && byRail / straight > limits.neighbourDetour) || (straight < limits.farKm && byRail / straight > limits.farDetour)) out.add(`${from}~${to}`);
     }
@@ -126,17 +237,14 @@ export function drawnFarRoundPairs(state: WorldState, rail: ReadonlyArray<Route>
  * a station under `maxKm` ahead that is more than `detour` times that far by rail, keyed `end>station`.
  * The reading the rail tests make (rail-geometry.ts linesStoppingShort).
  */
-export function drawnStopShortEnds(state: WorldState, rail: ReadonlyArray<Route>, maxKm: number, detour: number, coneDeg: number): Set<string> {
+export function drawnStopShortEnds(state: WorldState, rail: ReadonlyArray<Route>, maxKm: number, detour: number, coneDeg: number, kept?: DrawnReadings): Set<string> {
   const R = state.meta.planetRadiusMeters / 1000;
-  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const byId = settlementsById(state, kept);
   const count = new Map<number, Route[]>();
   const links = new Map<number, Array<[number, number]>>();
   const lengthKm = (r: Route): number => {
     if (r.lengthMeters !== undefined) return r.lengthMeters / 1000;
-    let m = 0;
-    const c = r.coordinates;
-    for (let i = 2; i < c.length; i += 2) m += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, state.meta.planetRadiusMeters);
-    return m / 1000;
+    return coordinateMeters(r, state.meta.planetRadiusMeters, kept) / 1000;
   };
   for (const r of rail) {
     const km = lengthKm(r);
@@ -218,15 +326,12 @@ function railKmFrom(links: ReadonlyMap<number, ReadonlyArray<readonly [number, n
  * track (at least two), keyed `crowd:station`. Track of routes `skip` leaves out is not counted. The
  * reading the rail tests make (rail-geometry.ts junctionTrackDensity).
  */
-export function drawnCrowded(state: WorldState, rail: ReadonlyArray<Route>, radiusKm: number, limit: number, skip: (r: Route) => boolean): Set<string> {
+export function drawnCrowded(state: WorldState, rail: ReadonlyArray<Route>, radiusKm: number, limit: number, skip: (r: Route) => boolean, kept?: DrawnReadings): Set<string> {
   const Rk = state.meta.planetRadiusMeters / 1000;
-  const byId = new Map(state.settlements.map((s) => [s.id, s]));
+  const byId = settlementsById(state, kept);
   const kmOf = (r: Route): number => {
     if (r.lengthMeters !== undefined) return r.lengthMeters / 1000;
-    let m = 0;
-    const c = r.coordinates;
-    for (let i = 2; i < c.length; i += 2) m += haversineMeters(c[i - 2]!, c[i - 1]!, c[i]!, c[i + 1]!, state.meta.planetRadiusMeters);
-    return m / 1000;
+    return coordinateMeters(r, state.meta.planetRadiusMeters, kept) / 1000;
   };
   const tracksAt = new Map<number, number>();
   for (const r of rail) for (const id of [r.fromSettlementId, r.toSettlementId]) tracksAt.set(id, (tracksAt.get(id) ?? 0) + 1);
@@ -358,69 +463,123 @@ export function drawnCapitalsApart(state: WorldState, rail: ReadonlyArray<Route>
  * than by road and water alone, over `routes` (land, water and rail) at the default speeds (owner
  * ruling 2026-11-19: rail is judged by travel time with the roads and the water).
  */
-export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<Route>, pairs: ReadonlyArray<{ a: number; b: number }>): Set<string> {
+export function drawnIdleRailStretches(state: WorldState, routes: ReadonlyArray<Route>, pairs: ReadonlyArray<{ a: number; b: number }>, kept?: DrawnReadings): Set<string> {
   const R = state.meta.planetRadiusMeters;
   const speed = (r: Route): number | null => {
     const mode = r.medium === 'land' ? r.surface : r.medium === 'sea' || r.medium === 'river' || r.medium === 'rail' ? r.medium : null;
     return mode && mode in DEFAULT_TRAVEL_SPEEDS_KMH ? DEFAULT_TRAVEL_SPEEDS_KMH[mode as keyof typeof DEFAULT_TRAVEL_SPEEDS_KMH] : null;
   };
-  const hoursOf = new Map<Route, number>();
   const usable: Route[] = [];
+  const usableHours: number[] = [];
   for (const r of routes) {
     if (r.toRuralSiteId !== undefined) continue;
     const v = speed(r);
     if (v === null || r.fromSettlementId === r.toSettlementId) continue;
-    let m = 0;
-    for (let i = 0; i + 3 < r.coordinates.length; i += 2) m += haversineMeters(r.coordinates[i]!, r.coordinates[i + 1]!, r.coordinates[i + 2]!, r.coordinates[i + 3]!, R);
-    hoursOf.set(r, m / 1000 / v);
+    usableHours.push(coordinateMeters(r, R, kept) / 1000 / v);
     usable.push(r);
   }
-  const adjOf = (list: ReadonlyArray<Route>): Map<number, Array<[number, Route]>> => {
-    const adj = new Map<number, Array<[number, Route]>>();
-    for (const r of list) {
-      (adj.get(r.fromSettlementId) ?? adj.set(r.fromSettlementId, []).get(r.fromSettlementId)!).push([r.toSettlementId, r]);
-      (adj.get(r.toSettlementId) ?? adj.set(r.toSettlementId, []).get(r.toSettlementId)!).push([r.fromSettlementId, r]);
+  // The places the routes join, numbered in the order of their ids (so the searches below, which
+  // take equal times in id order, take them in the same order by number).
+  const placeIds: number[] = [];
+  {
+    const seen = new Set<number>();
+    for (const r of usable) {
+      for (const id of [r.fromSettlementId, r.toSettlementId]) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          placeIds.push(id);
+        }
+      }
     }
-    return adj;
+    placeIds.sort((x, y) => x - y);
+  }
+  const n = placeIds.length;
+  const placeOf = new Map<number, number>();
+  for (let i = 0; i < n; i++) placeOf.set(placeIds[i]!, i);
+  const fromPlace = new Int32Array(usable.length);
+  const toPlace = new Int32Array(usable.length);
+  for (let k = 0; k < usable.length; k++) {
+    fromPlace[k] = placeOf.get(usable[k]!.fromSettlementId)!;
+    toPlace[k] = placeOf.get(usable[k]!.toSettlementId)!;
+  }
+  /** For each place, its routes in the order given: the place at the other end and the route's index in `usable`. */
+  interface Adjacency {
+    start: Int32Array;
+    to: Int32Array;
+    route: Int32Array;
+  }
+  const adjOf = (rail: boolean): Adjacency => {
+    const start = new Int32Array(n + 1);
+    for (let k = 0; k < usable.length; k++) {
+      if (!rail && usable[k]!.medium === 'rail') continue;
+      start[fromPlace[k]! + 1]!++;
+      start[toPlace[k]! + 1]!++;
+    }
+    for (let i = 0; i < n; i++) start[i + 1] = start[i + 1]! + start[i]!;
+    const fill = start.slice(0, n);
+    const to = new Int32Array(start[n]!);
+    const route = new Int32Array(start[n]!);
+    for (let k = 0; k < usable.length; k++) {
+      if (!rail && usable[k]!.medium === 'rail') continue;
+      const a = fromPlace[k]!;
+      const b = toPlace[k]!;
+      to[fill[a]!] = b;
+      route[fill[a]!++] = k;
+      to[fill[b]!] = a;
+      route[fill[b]!++] = k;
+    }
+    return { start, to, route };
   };
-  const all = adjOf(usable);
-  const noRail = adjOf(usable.filter((r) => r.medium !== 'rail'));
-  const fastest = (adj: Map<number, Array<[number, Route]>>, from: number): { hours: Map<number, number>; via: Map<number, Route> } => {
-    const hours = new Map<number, number>([[from, 0]]);
-    const via = new Map<number, Route>();
+  const all = adjOf(true);
+  const noRail = adjOf(false);
+  const done = new Uint8Array(n);
+  /** Fills `hours` (Infinity: not reached) and `via` (the route taken into each place, by index) from place `from`. */
+  const fastest = (adj: Adjacency, from: number, hours: Float64Array, via: Int32Array): void => {
+    hours.fill(Infinity);
+    done.fill(0);
+    hours[from] = 0;
     const heap = new MinHeap();
     heap.push(from, 0);
-    const done = new Set<number>();
-    for (let top = heap.pop(); top; top = heap.pop()) {
-      const u = top.id;
-      if (done.has(u)) continue;
-      done.add(u);
-      const h = hours.get(u)!;
-      for (const [v, r] of adj.get(u) ?? []) {
-        const nh = h + hoursOf.get(r)!;
-        if (nh < (hours.get(v) ?? Infinity) - 1e-9) {
-          hours.set(v, nh);
-          via.set(v, r);
+    for (let u = heap.popId(); u >= 0; u = heap.popId()) {
+      if (done[u] === 1) continue;
+      done[u] = 1;
+      const h = hours[u]!;
+      const end = adj.start[u + 1]!;
+      for (let e = adj.start[u]!; e < end; e++) {
+        const v = adj.to[e]!;
+        const k = adj.route[e]!;
+        const nh = h + usableHours[k]!;
+        if (nh < hours[v]! - 1e-9) {
+          hours[v] = nh;
+          via[v] = k;
           heap.push(v, nh);
         }
       }
     }
-    return { hours, via };
   };
   const used = new Set<Route>();
   const bySource = new Map<number, number[]>();
   for (const p of pairs) (bySource.get(p.a) ?? bySource.set(p.a, []).get(p.a)!).push(p.b);
-  for (const [a, targets] of [...bySource].sort((x, y) => x[0] - y[0])) {
-    const withRail = fastest(all, a);
-    const without = fastest(noRail, a);
-    for (const b of targets) {
-      const h = withRail.hours.get(b);
-      if (h === undefined || !(h < (without.hours.get(b) ?? Infinity) - 1e-9)) continue;
+  const withHours = new Float64Array(n);
+  const withVia = new Int32Array(n);
+  const withoutHours = new Float64Array(n);
+  const withoutVia = new Int32Array(n);
+  for (const [aId, targets] of bySource) {
+    // A place no route joins reaches nothing.
+    const a = placeOf.get(aId);
+    if (a === undefined) continue;
+    fastest(all, a, withHours, withVia);
+    fastest(noRail, a, withoutHours, withoutVia);
+    for (const bId of targets) {
+      const b = placeOf.get(bId);
+      if (b === undefined) continue;
+      const h = withHours[b]!;
+      if (h === Infinity || !(h < withoutHours[b]! - 1e-9)) continue;
       let at = b;
       for (let guard = 0; at !== a && guard < 10_000; guard++) {
-        const r = withRail.via.get(at)!;
-        if (r.medium === 'rail') used.add(r);
-        at = r.fromSettlementId === at ? r.toSettlementId : r.fromSettlementId;
+        const k = withVia[at]!;
+        if (usable[k]!.medium === 'rail') used.add(usable[k]!);
+        at = fromPlace[k] === at ? toPlace[k]! : fromPlace[k]!;
       }
     }
   }
