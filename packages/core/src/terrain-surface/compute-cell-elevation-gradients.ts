@@ -1,0 +1,277 @@
+// `SurfaceTriangulation`, `computeCellElevationGradients`, `surfaceBarycentric`, `SurfaceLocator`, `siteStartTriangles`, `findSurfaceTriangle` and what goes with them.
+import type { WorldState } from '../world-state.js';
+
+/**
+ * The ground between cell centres: the one surface the map's relief is drawn from and the railway's
+ * grades are measured on (owner, 2026-11-20: grades must be what the map shows). Each cell carries
+ * its elevation and a limited slope; a point is blended from the three cells of the Delaunay
+ * triangle around it. The triangulation itself is the caller's (the tiles add rings of points
+ * outside the map; the generator uses the cells alone), so this module needs no geometry library.
+ */
+
+/** A Delaunay triangulation as d3-delaunay exposes it. */
+export interface SurfaceTriangulation {
+  readonly triangles: ArrayLike<number>;
+  readonly halfedges: ArrayLike<number>;
+  find(x: number, y: number, i?: number): number;
+}
+
+/**
+ * Each cell's elevation slope (metres per degree of lon and lat): a least-squares plane through its
+ * neighbours, damped, and limited so the plane never overshoots a neighbour at the midpoint toward
+ * it (a Barth–Jespersen limiter: no invented peaks or pits between cells). A land cell treats a sea
+ * neighbour as near sea level, and the other way round, so coasts do not pull slopes steep.
+ */
+export function computeCellElevationGradients(state: WorldState): { gradLon: Float32Array; gradLat: Float32Array } {
+  const { mesh, cells } = state;
+  const n = mesh.cellCount;
+  const gradLon = new Float32Array(n);
+  const gradLat = new Float32Array(n);
+  for (let c = 0; c < n; c++) {
+    const lon = mesh.cellLon[c]!;
+    const lat = mesh.cellLat[c]!;
+    const h0 = cells.elevationMeters[c]!;
+    const isLand0 = h0 >= 0;
+    const ns = mesh.cellNeighborOffsets[c]!;
+    const ne = mesh.cellNeighborOffsets[c + 1]!;
+
+    let sxx = 0;
+    let sxy = 0;
+    let syy = 0;
+    let sxz = 0;
+    let syz = 0;
+    let minDh = 0;
+    let maxDh = 0;
+    let count = 0;
+
+    for (let i = ns; i < ne; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      const dx = mesh.cellLon[nb]! - lon;
+      const dy = mesh.cellLat[nb]! - lat;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < 1e-12) continue;
+
+      const hNbRaw = cells.elevationMeters[nb]!;
+      let hNb = hNbRaw;
+      if (isLand0 && hNbRaw < 0) {
+        hNb = Math.max(-12, hNbRaw * 0.04);
+      } else if (!isLand0 && hNbRaw >= 0) {
+        hNb = Math.min(12, hNbRaw * 0.04);
+      }
+
+      const dh = hNb - h0;
+      if (dh < minDh) minDh = dh;
+      if (dh > maxDh) maxDh = dh;
+
+      const w = 1 / Math.max(1e-6, d2);
+      sxx += w * dx * dx;
+      sxy += w * dx * dy;
+      syy += w * dy * dy;
+      sxz += w * dx * dh;
+      syz += w * dy * dh;
+      count++;
+    }
+
+    const det = sxx * syy - sxy * sxy;
+    if (count >= 2 && det > 1e-12) {
+      const gx = ((syy * sxz - sxy * syz) / det) * 0.8;
+      const gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
+
+      let alpha = 1;
+      for (let i = ns; i < ne; i++) {
+        const nb = mesh.cellNeighborIds[i]!;
+        const mx = (mesh.cellLon[nb]! - lon) * 0.5;
+        const my = (mesh.cellLat[nb]! - lat) * 0.5;
+        const delta = gx * mx + gy * my;
+        if (delta > maxDh && delta > 1e-9) {
+          alpha = Math.min(alpha, maxDh / delta);
+        } else if (delta < minDh && delta < -1e-9) {
+          alpha = Math.min(alpha, minDh / delta);
+        }
+      }
+
+      gradLon[c] = gx * alpha;
+      gradLat[c] = gy * alpha;
+    }
+  }
+  return { gradLon, gradLat };
+}
+
+/** Barycentric weights of (px, py) in triangle a, b, c of `pts` (x, y pairs). */
+export function surfaceBarycentric(pts: ArrayLike<number>, a: number, b: number, c: number, px: number, py: number): [number, number, number] {
+  const ax = pts[a * 2]!;
+  const ay = pts[a * 2 + 1]!;
+  const v0x = pts[b * 2]! - ax;
+  const v0y = pts[b * 2 + 1]! - ay;
+  const v1x = pts[c * 2]! - ax;
+  const v1y = pts[c * 2 + 1]! - ay;
+  const den = v0x * v1y - v1x * v0y;
+  if (Math.abs(den) <= 1e-18) return [-1, -1, -1];
+  const v2x = px - ax;
+  const v2y = py - ay;
+  const invDen = 1 / den;
+  const wb = (v2x * v1y - v1x * v2y) * invDen;
+  const wc = (v0x * v2y - v2x * v0y) * invDen;
+  const wa = 1 - wb - wc;
+  return [wa, wb, wc];
+}
+
+/** A walker over a triangulation that remembers where it last was (queries along a line are near each other). */
+export interface SurfaceLocator {
+  readonly pts: ArrayLike<number>;
+  readonly delaunay: SurfaceTriangulation;
+  /** A triangle each site starts, for seeding a walk. */
+  readonly siteStartTri: Int32Array;
+  lastCell: number;
+  lastTri: number;
+}
+
+/** The first triangle of each site in `delaunay`. */
+export function siteStartTriangles(delaunay: SurfaceTriangulation, siteCount: number): Int32Array {
+  const out = new Int32Array(siteCount).fill(-1);
+  const triangles = delaunay.triangles;
+  for (let e = 0; e < triangles.length; e++) {
+    const v = triangles[e]!;
+    if (out[v] === -1) out[v] = (e / 3) | 0;
+  }
+  return out;
+}
+
+/** The triangle around (lon, lat) and its barycentric weights, or null outside the triangulation. */
+export function findSurfaceTriangle(loc: SurfaceLocator, lon: number, lat: number): [number, number, number, number, number, number] | null {
+  const { pts, delaunay } = loc;
+  const { triangles, halfedges } = delaunay;
+  const triCount = (triangles.length / 3) | 0;
+  if (triCount === 0) return null;
+
+  const tryWalk = (startTri: number, maxSteps: number): [number, number, number, number, number, number] | null => {
+    let curTri = startTri;
+    let prevTri = -1;
+    for (let step = 0; step < maxSteps; step++) {
+      const e0 = curTri * 3;
+      const a = triangles[e0]!;
+      const b = triangles[e0 + 1]!;
+      const c = triangles[e0 + 2]!;
+      const [wa, wb, wc] = surfaceBarycentric(pts, a, b, c, lon, lat);
+      if (wa >= -1e-6 && wb >= -1e-6 && wc >= -1e-6) {
+        loc.lastTri = curTri;
+        return [a, b, c, wa, wb, wc];
+      }
+      // Half-edge e0 connects a->b (opp c), e0+1 connects b->c (opp a), e0+2 connects c->a (opp b)
+      let bestCoord = 0;
+      let bestHalfedge = -1;
+      const checkExit = (coord: number, heIdx: number): void => {
+        if (coord < bestCoord) {
+          const opp = halfedges[heIdx]!;
+          if (opp >= 0) {
+            const nxtTri = (opp / 3) | 0;
+            if (nxtTri !== prevTri) {
+              bestCoord = coord;
+              bestHalfedge = opp;
+            }
+          }
+        }
+      };
+      checkExit(wa, e0 + 1);
+      checkExit(wb, e0 + 2);
+      checkExit(wc, e0);
+      if (bestHalfedge < 0) {
+        if (wa >= -1e-3 && wb >= -1e-3 && wc >= -1e-3) {
+          loc.lastTri = curTri;
+          return [a, b, c, wa, wb, wc];
+        }
+        return null;
+      }
+      prevTri = curTri;
+      curTri = (bestHalfedge / 3) | 0;
+    }
+    return null;
+  };
+
+  if (loc.lastTri >= 0 && loc.lastTri < triCount) {
+    const fastHit = tryWalk(loc.lastTri, 6);
+    if (fastHit) return fastHit;
+  }
+  const c0 = loc.delaunay.find(lon, lat, loc.lastCell);
+  loc.lastCell = c0;
+  const seedTri = loc.siteStartTri[c0]!;
+  if (seedTri >= 0) {
+    const seededHit = tryWalk(seedTri, 32);
+    if (seededHit) return seededHit;
+  }
+  return null;
+}
+
+export function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Elevation at (lon, lat) inside triangle a, b, c (raw barycentric weights wa, wb, wc): each
+ * corner's plane (its elevation and slope) blended with smoothstep weights, with land kept above sea
+ * level across a triangle that is mostly land (the coastal shelf).
+ */
+export function surfaceElevationInTriangle(
+  pts: ArrayLike<number>,
+  elev: ArrayLike<number>,
+  gradLon: ArrayLike<number>,
+  gradLat: ArrayLike<number>,
+  a: number,
+  b: number,
+  c: number,
+  rawWa: number,
+  rawWb: number,
+  rawWc: number,
+  lon: number,
+  lat: number,
+): number {
+  const cwa = Math.max(0, rawWa);
+  const cwb = Math.max(0, rawWb);
+  const cwc = Math.max(0, rawWc);
+  const wSum = Math.max(1e-12, cwa + cwb + cwc);
+  const wa = cwa / wSum;
+  const wb = cwb / wSum;
+  const wc = cwc / wSum;
+
+  const sa = wa * wa * (3 - 2 * wa);
+  const sb = wb * wb * (3 - 2 * wb);
+  const sc = wc * wc * (3 - 2 * wc);
+  const sSum = Math.max(1e-12, sa + sb + sc);
+
+  const elevA = elev[a]!;
+  const elevB = elev[b]!;
+  const elevC = elev[c]!;
+
+  const ha = elevA + gradLon[a]! * (lon - pts[a * 2]!) + gradLat[a]! * (lat - pts[a * 2 + 1]!);
+  const hb = elevB + gradLon[b]! * (lon - pts[b * 2]!) + gradLat[b]! * (lat - pts[b * 2 + 1]!);
+  const hc = elevC + gradLon[c]! * (lon - pts[c * 2]!) + gradLat[c]! * (lat - pts[c * 2 + 1]!);
+
+  const rawElev = (sa * ha + sb * hb + sc * hc) / sSum;
+
+  // Smooth coastal land-shelf preservation across mixed land/ocean triangles
+  const landWeightSum = (elevA >= 0 ? wa : 0) + (elevB >= 0 ? wb : 0) + (elevC >= 0 ? wc : 0);
+  if (landWeightSum > 0.3) {
+    const landNumer = (elevA >= 0 ? sa * Math.max(0, ha) : 0) + (elevB >= 0 ? sb * Math.max(0, hb) : 0) + (elevC >= 0 ? sc * Math.max(0, hc) : 0);
+    const landDenom = (elevA >= 0 ? sa : 0) + (elevB >= 0 ? sb : 0) + (elevC >= 0 ? sc : 0);
+    const landPlaneAvg = landDenom > 1e-12 ? landNumer / landDenom : 0;
+    const coastalFloor = landWeightSum > 0.42 ? landPlaneAvg * ((landWeightSum - 0.42) / 0.58) : 0;
+    const shelfBlend = smoothstep01((landWeightSum - 0.3) / 0.16);
+    const targetLandElev = Math.max(coastalFloor, rawElev);
+    return rawElev + (targetLandElev - rawElev) * shelfBlend;
+  }
+  return rawElev;
+}
+
+/** Each cell's reach for the smooth ground: this many times the distance to its farthest neighbour. */
+export const GROUND_REACH_FACTOR = 1.1;
+
+/** Rings of neighbours around the nearest cell searched for cells whose reach covers a point. */
+export const GROUND_CANDIDATE_RINGS = 3;
+
+/** Per-cell data of the smooth ground: slopes (see computeCellElevationGradients) and reach (degrees). */
+export interface GroundField {
+  gradLon: Float32Array;
+  gradLat: Float32Array;
+  reach: Float32Array;
+}
