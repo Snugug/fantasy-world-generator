@@ -29,6 +29,19 @@ import { cachedWorld } from './helpers/world-cache.js';
  */
 
 const names = Object.keys(RAIL_WORLDS);
+
+/**
+ * Worlds on which the planner comes to a remedy none of the calibration worlds needs (its plan
+ * report names them, `barredLines`): each is held to the rule its remedy is there for.
+ */
+const REMEDY_WORLDS: Readonly<Record<string, () => WorldState>> = {
+  // A branch moved off a station that then stopped short: the move is barred and rail planned again.
+  'pangea-2026': () => generateWorld({ worldSeed: 2026, template: 'pangea' }),
+  // A seat's second-pass line with a stretch on no faster journey: barred from the station beyond it.
+  'continents-2026-40-settlements': () => generateWorld({ worldSeed: 2026, template: 'continents', settlementCount: 40 }),
+};
+/** A calibration world at the default railway age, or one of REMEDY_WORLDS. */
+const planned = (name: string): WorldState => (name in REMEDY_WORLDS ? cachedWorld(name, REMEDY_WORLDS[name]!) : railWorld(name, 0.5));
 /** One network first, the default railway age (owner ruling 2026-11-19). */
 const MATURITIES = [0.5];
 
@@ -115,9 +128,9 @@ describe('rail plan: no spaghetti', () => {
     expect(throughRunningDetours(w, L.farKm, L.farDetour, THROUGH_DEG)).toEqual([]);
   }, 900_000);
 
-  it.each(names)('%s: no line stops short, ending pointed at a station under 220 km ahead that is three times that by rail', (name) => {
+  it.each([...names, 'pangea-2026'])('%s: no line stops short, ending pointed at a station under 220 km ahead that is three times that by rail', (name) => {
     for (const m of MATURITIES) {
-      const { left, stale } = ownerApproved(name, 'stopsShort', linesStoppingShort(railWorld(name, m), L.farKm, L.farDetour, L.stopShortConeDeg));
+      const { left, stale } = ownerApproved(name, 'stopsShort', linesStoppingShort(planned(name), L.farKm, L.farDetour, L.stopShortConeDeg));
       expect(left, `maturity ${m}`).toEqual([]);
       expect(stale, `maturity ${m}: approved, no longer found`).toEqual([]);
     }
@@ -229,8 +242,8 @@ describe('rail plan: roads answer the railway', () => {
 describe('rail plan: rail is part of one transport system', () => {
   // Owner ruling 2026-11-19: rail is judged by travel time with the roads and the water, at the
   // default speeds (sea 9, river 6, trail 4, cart road 5, paved road 7, rail 60 km/h).
-  it.each(names)('%s: every stretch of rail is on the fastest journey of two places that trade, and makes it faster than by road and water alone', (name) => {
-    const w = railWorld(name, 0.5);
+  it.each([...names, 'continents-2026-40-settlements'])('%s: every stretch of rail is on the fastest journey of two places that trade, and makes it faster than by road and water alone', (name) => {
+    const w = planned(name);
     const base = w.routes.filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river');
     const pairs = buildRailEconomy(w, base).pairs;
     const byId = new Map(w.settlements.map((s) => [s.id, s]));

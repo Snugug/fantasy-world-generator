@@ -58,6 +58,7 @@
   - [ ] Multi-core rail planning (not started; owner is open to a service worker for cross-origin isolation on GitHub Pages only if proved in Chrome). Would require helper workers against a shared/serializable copy of track state; earlier measurement showed leg-search parallelism alone leaves ~0.9 s/plan of serial bookkeeping.
 - [ ] **Engine-independent math before `routes-economies`:** Topology, climate, mesh, cultures, and core geo helpers still use native `Math.*` trig/exp/log, so terrain and settlements can still differ between Chrome and Node. Fixing changes terrain for every seed (recipe bump); moving `det-math.ts` / `det-geo.ts` into `@fantasy-maps/core` is the owner's call.
 - [ ] **Rail network & alignment open items:**
+  - [ ] Far-round pair on seed 2026 at 6,000 cells (found 2026-11-30, needs an owner ruling): `Yingdunmin ~ Chaoxianch` are 208 km apart and 1,478 km apart by rail, on a world where the planner comes to its ring-detour fallback. Held as a known-failing test (`it.fails`) in [rail-plan.test.ts](file:///home/snugug/Development/fantasy-maps/packages/generator/test/rail-plan.test.ts); the mark comes off when the planner is put right.
   - [ ] Huashan: decide whether a line there is wanted even though economics don't pick it.
   - [ ] Pangea has 7 fewer stations than `babf082` — examine them.
   - [ ] Owner world lost Bixian, Jingxianyuji, Utia, and Walbeck when junctions came in (detour-by-rail and ring refusals) — examine them.

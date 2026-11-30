@@ -3,6 +3,7 @@ dist/
 .vite/
 test-results/
 playwright-report/
+coverage/
 .e2e-warm-cache/
 *.tsbuildinfo
 .worktrees/

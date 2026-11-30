@@ -21,5 +21,13 @@ export default defineConfig({
     // Time budgets are reported, not tested (`pnpm bench`): on a shared machine the clock measures
     // the machine's load as much as the code (owner, 2026-11-27).
     benchmark: { include: ['packages/*/test/**/*.bench.ts'] },
+    // `pnpm test:coverage`. It starts with no worlds kept and runs each test file on its own, as
+    // V8 counts wrongly across files that share a worker and a world read back from disk runs none
+    // of the generator.
+    coverage: {
+      provider: 'v8',
+      include: ['packages/*/src/**/*.ts'],
+      reporter: ['text-summary', 'json-summary'],
+    },
   },
 });

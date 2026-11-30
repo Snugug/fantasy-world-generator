@@ -5,6 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
+    "test:coverage": "rm -rf node_modules/.cache/fantasy-maps-test-worlds && vitest run --coverage --poolOptions.forks.isolate=true",
     "bench": "vitest bench --run",
     "test:e2e": "pnpm --filter @fantasy-maps/app test:e2e",
     "check": "pnpm run check:tests && pnpm --filter @fantasy-maps/app check",
