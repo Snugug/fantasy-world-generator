@@ -127,6 +127,11 @@ interface LandmassPolygonIndex {
   /** 0 = strictly outside landmass, 1 = strictly inside landmass, 2 = contains coastline edge(s). */
   bucketStatus: Uint8Array;
   edgeStamp: Uint32Array;
+  /**
+   * For each bucket, the column of the first bucket at or right of it in its row that holds no
+   * coastline (status 0 or 1), or `size` when there is none: a ray cast right stops there.
+   */
+  plainFrom: Int32Array;
   stampTick: number;
 }
 
@@ -208,6 +213,7 @@ function landmassIndexOf(state: WorldState): LandmassPolygonIndex {
       bucketEdges: new Uint32Array(0),
       bucketStatus: new Uint8Array(1),
       edgeStamp: new Uint32Array(0),
+      plainFrom: new Int32Array(1).fill(1),
       stampTick: 0,
     };
     landmassIndexCache.set(owner, emptyIdx);
@@ -349,8 +355,27 @@ function landmassIndexOf(state: WorldState): LandmassPolygonIndex {
     }
   }
 
+  // Where a ray cast right may stop: the first bucket in its row with no coastline, whose status is
+  // the parity of everything beyond it. Only where every ring is closed as stored (the edges kept
+  // above then bound the same land the bucket statuses were read from); otherwise the ray runs on.
+  let ringsClosed = true;
+  for (const r of rings) {
+    const first = r.ring[0]!;
+    const last = r.ring[r.ring.length - 1]!;
+    if (first[0] !== last[0] || first[1] !== last[1]) ringsClosed = false;
+  }
+  const plainFrom = new Int32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    let next = size;
+    for (let x = size - 1; x >= 0; x--) {
+      if (ringsClosed && bucketStatus[y * size + x] !== 2) next = x;
+      plainFrom[y * size + x] = next;
+    }
+  }
+
   const built: LandmassPolygonIndex = {
     empty: false,
+    plainFrom,
     ringCount: polyCount,
     rings,
     minLon,
@@ -394,8 +419,11 @@ function isInsideDrawnLandmass(idx: LandmassPolygonIndex, lon: number, lat: numb
   }
   const stamp = idx.edgeStamp;
   const row = by * size;
-  let inside = false;
-  for (let x = bx; x < size; x++) {
+  // The ray stops at the first bucket to the right that holds no coastline: all of that bucket is
+  // land or all of it water, which is the parity of every crossing beyond it.
+  const stop = idx.plainFrom[row + bx]!;
+  let inside = stop < size && idx.bucketStatus[row + stop] === 1;
+  for (let x = bx; x < stop; x++) {
     const b = row + x;
     const s = idx.bucketOffsets[b]!;
     const e = idx.bucketOffsets[b + 1]!;
