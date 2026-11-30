@@ -2,15 +2,14 @@ import { detAcos } from '../det-math.js';
 import { edgeKey, unitVec } from './dry-land.js';
 import type { PlanPaths } from './plan-paths.js';
 import type { PlanReport, PlanWorld } from './plan-world.js';
-import { COS_MAX_RUNNING, COS_MAX_STATION, COS_RELAXED_RUNNING, COS_SIDE_BY_SIDE, RAIL_NETWORK_RULES, RAIL_PLAN_RULES } from './rules.js';
+import { COS_MAX_RUNNING, COS_MAX_STATION, COS_RELAXED_RUNNING, COS_SIDE_BY_SIDE, RAIL_NETWORK_RULES, } from './rules.js';
 import { gradeForbids, REFUSED } from './search-types.js';
-import type { Settlement } from '@fantasy-maps/core';
 
 /** What makes a searched line unfit (it wanders, hooks or doubles back), and the corridor a line is searched in. */
 export function planDefects(reportPart: PlanReport, worldPart: PlanWorld, pathsPart: PlanPaths) {
   const { mesh } = reportPart;
   const {
-    bentThrough, dist, halfEdgeOf, heMetrics, landComp, nodeNx, nodeNy, railGraph, registerPath, settlementByCell, settlementById,
+    bentThrough, dist, halfEdgeOf, heMetrics, nodeNx, nodeNy, railGraph, registerPath, settlementByCell, settlementById,
     settlementCells, tunnelRules,
   } = worldPart;
   const { HOOK, cellMeters, cosOfTurn, hookNearStation, joinedStations, meshRing2 } = pathsPart;
@@ -196,33 +195,6 @@ export function planDefects(reportPart: PlanReport, worldPart: PlanWorld, pathsP
       frontier = next;
     }
     return mask;
-  };
-  /**
-   * Dry cells within reach of `centre` over land: RAIL_PLAN_RULES.attachAreaFactor times as many steps as the
-   * nearest of `goalCells` is (and minAttachAreaSteps at least). Null when none can be reached.
-   */
-  const areaAround = (centre: Settlement, goalCells: ReadonlyMap<number, number>): Uint8Array | null => {
-    const mask = new Uint8Array(mesh.cellCount);
-    let frontier = [centre.cellId];
-    mask[centre.cellId] = 1;
-    let limit = Infinity;
-    for (let depth = 1; frontier.length > 0 && depth <= limit; depth++) {
-      const nextFrontier: number[] = [];
-      for (const c of frontier) {
-        const e = mesh.cellNeighborOffsets[c + 1]!;
-        for (let k = mesh.cellNeighborOffsets[c]!; k < e; k++) {
-          const nb = mesh.cellNeighborIds[k]!;
-          if (mask[nb] === 1 || landComp[nb]! < 0) continue;
-          mask[nb] = 1;
-          nextFrontier.push(nb);
-          if (limit === Infinity && goalCells.has(nb)) {
-            limit = Math.max(RAIL_PLAN_RULES.minAttachAreaSteps, Math.ceil(RAIL_PLAN_RULES.attachAreaFactor * depth));
-          }
-        }
-      }
-      frontier = nextFrontier;
-    }
-    return limit === Infinity ? null : mask;
   };
   return { commit, corridorAround, lineDefect };
 }

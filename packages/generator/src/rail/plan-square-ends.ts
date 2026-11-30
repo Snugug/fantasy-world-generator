@@ -26,25 +26,17 @@ function squareLine(
   path: ReadonlyArray<number>,
   g: PlanarRailGraphState,
 ) {
-  const { state, waterPortIds } = args;
-  const { mesh, report } = reportPart;
-  const { dist, halfEdgeOf, heMetrics, landComp, settlementByCell, settlementCells, splitAtStations } = worldPart;
+  const { landComp, settlementCells, splitAtStations } = worldPart;
   const { cellMeters } = pathsPart;
-  const { RULES, cellKm, isCallingPlace, kmToPath, settlementsOnLand } = callsPart;
-  const {
-    JUNCTION_MAX_SHARED_CELLS, JUNCTION_SHARED_COST_SHARE, MAX_STATION_TURN_COS, MAX_TURN_COS, PARALLEL_COST, TURN_COST_PER_RAD2, dirOf,
+  const { dirOf,
     dot,
   } = legsPart;
   const { linePaths } = routeLinePart;
-  const { rasterLine, stationCellsAll } = throughRunningPart;
-  const {
-    RIVER_CELL_COST_M, RUN_ON_SHARED_SHARE, SQUARE_COST_SHARE, SQUARE_DEG, groundCostOf, hugsRiver, leavesStation, riverCost,
-    riverOfCell, sqG, sqGen, sqPrev, sqStamp, straightGroundCost, wayGroundCost,
+  const { SQUARE_DEG,
   } = straightenPart;
   const cosSq = detCos(SQUARE_DEG * DEG_TO_RAD);
   const land = landComp[path[0]!]!;
   const segs = splitAtStations(path);
-  let out: number[] = [path[0]!];
   /** Whether leaving station `st` to cell `nb` is within the square limit of its axis (true where it has none or no other track). */
   const squareAt = (st: number, nb: number): boolean => {
     const axis = g.stationAxis.get(st);

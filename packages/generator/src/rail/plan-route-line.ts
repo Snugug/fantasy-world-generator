@@ -21,7 +21,7 @@ export function planRouteLine(
   const { pathMeters } = economyPart;
   const { RULES, bandsWithin, clearanceOf, isCallingPlace, keptCorridors, placesPassed } = callsPart;
   const {
-    dirOf, junctionsAllowed, layPlanned, legSigA, legSigB, legStats, legTouched, signLeg, villagesPassedAsLastResort, villagesToPass,
+    dirOf, junctionsAllowed, legSigA, legSigB, legStats, legTouched, signLeg, villagesPassedAsLastResort, villagesToPass,
   } = legsPart;
   const { searchLegAnew } = legSearchPart;
   /** Cheapest leg within the rules (see searchLegAnew); a search an earlier plan made over the same track and ground is read back. */
@@ -282,14 +282,9 @@ export function planRouteLine(
   };
   // New track may carry on from a station's track at up to the open-country limit, at a cost.
   railGraph.now.startCos = STATION_START_COS_TIERS[1];
-  const report2 = report;
   const linePaths: Array<{ path: number[]; kind: RailLineKind; trunk: boolean; land: number; seat?: number; originEnds?: string }> = [];
   /** Stations a line crosses across their axis: the way its track to each neighbouring station (by cell) leaves. */
   const crossingTangent = new Map<number, Array<{ far: number; dir: [number, number] }>>();
-  const lay = (path: number[], kind: RailLineKind, trunk: boolean): void => {
-    layPlanned(path, kind);
-    linePaths.push({ path, kind, trunk, land: landComp[path[0]!]! });
-  };
   return { crossingTangent, linePaths, routeLine, stopsOn };
 }
 

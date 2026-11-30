@@ -93,7 +93,7 @@ export function emitStationToStationRoutes(
   };
   const chainsPart = emitChains(args);
   const trunksPart = emitTrunks(args, chainsPart);
-  const routesPart = emitRoutes(args, chainsPart, trunksPart);
+  emitRoutes(args, chainsPart, trunksPart);
   const { out } = trunksPart;
   return out;
 }

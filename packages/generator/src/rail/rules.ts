@@ -1,6 +1,5 @@
 // The engineering, network and planning rules of the railway, as numbers.
 import { detCos } from '../det-math.js';
-import { tunnelCapMeters } from '../rail-economics.js';
 
 /**
  * Codified civil-engineering alignment rules for mainland railways:
@@ -203,20 +202,6 @@ export const RAIL_PLAN_RULES = {
   /** Candidate lines planned in each round of the ranking before the round gives up. */
   plansPerRound: 3,
 } as const;
-
-/** Least maturity (0..1) whose tunnel cap admits a tunnel of `meters`; above 1 when none does. */
-function maturityForTunnel(meters: number, tunneller: boolean): number {
-  if (!(meters > 0) || tunnelCapMeters(0, tunneller) >= meters) return 0;
-  if (tunnelCapMeters(1, tunneller) < meters) return 2;
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 40; i++) {
-    const mid = (lo + hi) / 2;
-    if (tunnelCapMeters(mid, tunneller) >= meters) hi = mid;
-    else lo = mid;
-  }
-  return hi;
-}
 
 /** How far a through station may sit from its town's centre, as a share of the town's radius. */
 export const STATION_OFF_CENTRE_SHARE = 0.6;

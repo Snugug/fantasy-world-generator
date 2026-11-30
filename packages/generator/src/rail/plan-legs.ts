@@ -12,7 +12,6 @@ import type { PlanReport, PlanWorld } from './plan-world.js';
 import type { RailLineKind } from './report.js';
 import { COS_MAX_RUNNING, COS_MAX_STATION, DEG_TO_RAD } from './rules.js';
 import { REFUSED } from './search-types.js';
-import type { Settlement } from '@fantasy-maps/core';
 
 export interface LegQuery {
   from: number;
@@ -37,7 +36,7 @@ export function planLegs(
   const { capitals, heMetrics, landComp, nodeNx, nodeNy, railGraph, settlementByCell, settlementCells } = worldPart;
   const { cellMeters } = pathsPart;
   const { commit } = defectsPart;
-  const { economy, pathMeters } = economyPart;
+  const { pathMeters } = economyPart;
   const { hasPaved, pavedOnLand } = callsPart;
   const { kmOnLand, planned } = corridorPart;
   const layPlanned = (path: number[], kind: RailLineKind): void => {
@@ -54,17 +53,6 @@ export function planLegs(
   // Head-on termini the world may have: one capital in six (of those with paved road), rounded up.
   const headOnLeft = { now: Math.ceil(capitals.filter((c) => hasPaved(c.polityId, landComp[c.cellId]!)).length / 6) };
   // Distances of the plain search, reused for every landmass.
-  const plainDist = new Float64Array(mesh.cellCount);
-  const plainSrc = new Int32Array(mesh.cellCount);
-  const plainPrev = new Int32Array(mesh.cellCount);
-  const tonnesBetween = (a: Settlement, b: Settlement): number => {
-    let t = 0;
-    for (const i of economy.pairsOf.get(a.id) ?? []) {
-      const p = economy.pairs[i]!;
-      if (p.a === b.id || p.b === b.id) t += p.tonnes;
-    }
-    return t;
-  };
   // ---- Rail round 6 planner (clean room). The mature network is planned as lines: trunks are
   // chains of the major places along corridors (capitals mid-chain wherever the ground lets a line
   // run straight through), each searched leg by leg as one alignment with a turn limit, calling at

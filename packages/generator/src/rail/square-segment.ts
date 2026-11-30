@@ -106,24 +106,23 @@ export function squareSegment(
 /** The stretch, its two stations, and what the plan gives to square it with. */
 export function squareStretch(given: SquareSegmentArgs) {
   const {
-    args, callsPart, legsPart, line, out, pathsPart, reportPart, routeLinePart, si, straightenPart, throughRunningPart, worldPart,
+    args, callsPart, legsPart, line, out, pathsPart, reportPart, si, straightenPart, throughRunningPart, worldPart,
   } = given;
   const { state, waterPortIds } = args;
   const { mesh, report } = reportPart;
-  const { dist, halfEdgeOf, heMetrics, landComp, settlementByCell, settlementCells, splitAtStations } = worldPart;
+  const { dist, halfEdgeOf, heMetrics, landComp, settlementByCell, settlementCells, } = worldPart;
   const { cellMeters } = pathsPart;
   const { RULES, cellKm, isCallingPlace, kmToPath, settlementsOnLand } = callsPart;
   const {
     JUNCTION_MAX_SHARED_CELLS, JUNCTION_SHARED_COST_SHARE, MAX_STATION_TURN_COS, MAX_TURN_COS, PARALLEL_COST, TURN_COST_PER_RAD2, dirOf,
     dot,
   } = legsPart;
-  const { linePaths } = routeLinePart;
   const { rasterLine, stationCellsAll } = throughRunningPart;
   const {
-    RIVER_CELL_COST_M, RUN_ON_SHARED_SHARE, SQUARE_COST_SHARE, SQUARE_DEG, groundCostOf, hugsRiver, leavesStation, riverCost,
+    RIVER_CELL_COST_M, RUN_ON_SHARED_SHARE, SQUARE_COST_SHARE, groundCostOf, hugsRiver, leavesStation, riverCost,
     riverOfCell, sqG, sqGen, sqPrev, sqStamp, straightGroundCost, wayGroundCost,
   } = straightenPart;
-  const { cosSq, land, segs, squareAt, drawnEnd, sideOnOther, spurAt, SPUR_WAY_ON_COS, keepsSpur, squareSameEnd, OWN_THROUGH_COS, ownTracksAt, twoTrack, throughOwn } = line;
+  const { cosSq, land, segs, squareAt, drawnEnd, sideOnOther, keepsSpur, squareSameEnd, twoTrack, throughOwn } = line;
   const seg = segs[si]!;
   const n = seg.length - 1;
   const a = seg[0]!;

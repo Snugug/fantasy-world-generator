@@ -10,7 +10,7 @@ export function planPaths(args: RailPlanArgs, reportPart: PlanReport, worldPart:
   const { memo, state } = args;
   const { mesh } = reportPart;
   const {
-    R, avoid, bentThrough, chainByPair, heMetrics, joinedOf, nodeNx, nodeNy, pairKeyOf, railGraph, railScratch, settlementByCell,
+    R, avoid, bentThrough, heMetrics, joinedOf, nodeNx, nodeNy, railGraph, railScratch,
     settlementCells, tunnelRules,
   } = worldPart;
   const routeLeg = (
@@ -29,42 +29,6 @@ export function planPaths(args: RailPlanArgs, reportPart: PlanReport, worldPart:
       res = findEngineeredRailPath(state, heMetrics, a, b, railGraph.now, settlementCells, how);
     }
     return res;
-  };
-  const removeLoops = (path: ReadonlyArray<number>): number[] => {
-    const out: number[] = [];
-    const at = new Map<number, number>();
-    for (const c of path) {
-      const k = at.get(c);
-      if (k !== undefined) {
-        for (let i = k + 1; i < out.length; i++) at.delete(out[i]!);
-        out.length = k + 1;
-        continue;
-      }
-      at.set(c, out.length);
-      out.push(c);
-    }
-    return out;
-  };
-  /** Stretches between two stations that already have track between them ride that track. */
-  const reuseStationPairs = (path: ReadonlyArray<number>): number[] => {
-    const out: number[] = [path[0]!];
-    let start = 0;
-    for (let i = 1; i < path.length; i++) {
-      if (!settlementCells.has(path[i]!) && i !== path.length - 1) continue;
-      const seg = path.slice(start, i + 1);
-      const a = settlementByCell.get(seg[0]!);
-      const b = settlementByCell.get(seg[seg.length - 1]!);
-      let use = seg;
-      if (a && b && a.id !== b.id) {
-        const chain = chainByPair.get(pairKeyOf(a.id, b.id));
-        if (chain) use = a.id < b.id ? chain : chain.slice().reverse();
-      } else if (a && b && a.id === b.id) {
-        use = [seg[0]!];
-      }
-      for (let k = 1; k < use.length; k++) out.push(use[k]!);
-      start = i;
-    }
-    return out;
   };
   const cosOfTurn = (a: number, b: number, c: number): number => {
     const v1x = nodeNx[b]! - nodeNx[a]!;

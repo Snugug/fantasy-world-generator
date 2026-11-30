@@ -1,5 +1,4 @@
 import { haversineMeters } from '../det-geo.js';
-import { detAtan2, detCos } from '../det-math.js';
 import { MinHeap } from '../min-heap.js';
 import type { RailPlanArgs } from './plan-args.js';
 import type { PlanCalls } from './plan-calls.js';
@@ -7,7 +6,6 @@ import type { PlanCorridor } from './plan-corridor.js';
 import type { PlanEconomy } from './plan-economy.js';
 import type { PlanRouteLine } from './plan-route-line.js';
 import type { PlanWorld } from './plan-world.js';
-import { RAILWAY_ENGINEERING_RULES } from './rules.js';
 import { DEFAULT_TRAVEL_SPEEDS_KMH, type Route, type Settlement } from '@fantasy-maps/core';
 
 /** The line to a place that keeps neighbours near, and the hours a line saves the journeys that trade. */
@@ -16,12 +14,10 @@ export function planHours(
   routeLinePart: PlanRouteLine,
 ) {
   const { baseRoutes, memo, orderedSettlements } = args;
-  const { R, dist, settlementByCell, settlementById, splitAtStations } = worldPart;
-  const { economy, pathMeters, railLinks, railMetersOver } = economyPart;
+  const { R, dist, settlementByCell, splitAtStations } = worldPart;
+  const { economy, pathMeters, } = economyPart;
   const { RULES, gapCorridor } = callsPart;
-  const { neighboursWhy, onLandStations, stationsNear } = corridorPart;
-  const { routeLine, stopsOn } = routeLinePart;
-  const placesCovered = (land: number): Set<number> => new Set(onLandStations(land).map((s) => s.id));
+  const { routeLine, } = routeLinePart;
   /** A line from settlement `t` to the nearest stations in `pool` (cells), ending tangent to what is there. */
   const lineTo = (t: Settlement, pool: ReadonlyArray<Settlement>, maxKm: number, exclude: ReadonlySet<number> = new Set(), wholeLand = false): { path: number[] | null; why: string } => {
     const goals = new Map<number, number>();
@@ -32,55 +28,6 @@ export function planHours(
     const byNear = [...goals.keys()].map((c) => settlementByCell.get(c)!).sort((a, b) => dist(a, t) - dist(b, t) || a.id - b.id);
     const area = wholeLand ? null : gapCorridor(t, byNear[byNear.length - 1]!);
     return routeLine([t, byNear[0]!], area, { endGoals: goals });
-  };
-  /** Laying `path` leaves every two stations of one piece within the near (150 km, 2x) and far (220 km, 3x) limits by rail. */
-  const keepsNearAndFar = (path: ReadonlyArray<number>): boolean => {
-    const links = railLinks(splitAtStations(path));
-    const all = [...links.keys()];
-    // No two stretches out of one station run to places within sideBySideDeg of each other.
-    for (const me of stopsOn(path)) {
-      const cosLat = detCos((me.lat * Math.PI) / 180);
-      const degs = (links.get(me.id) ?? []).map(([o]) => {
-        const t = settlementById.get(o)!;
-        return (detAtan2(t.lat - me.lat, (t.lon - me.lon) * cosLat) * 180) / Math.PI;
-      });
-      for (let i = 0; i < degs.length; i++) {
-        for (let j = i + 1; j < degs.length; j++) {
-          let d = Math.abs(degs[i]! - degs[j]!) % 360;
-          if (d > 180) d = 360 - d;
-          if (d < RAILWAY_ENGINEERING_RULES.sideBySideDeg) {
-            neighboursWhy.now = `two stretches out of ${me.name} ${d.toFixed(0)}° apart`;
-            return false;
-          }
-        }
-      }
-    }
-    for (const me of stopsOn(path)) {
-      const by = railMetersOver(links, me.id).meters;
-      for (const o of stationsNear(me, RULES.farKm, all)) {
-        const m = by.get(o.id);
-        if (m === undefined) continue;
-        const d = dist(me, o);
-        if ((d <= RULES.neighbourKm * 1000 && m > RULES.neighbourDetour * d) || m > RULES.farDetour * d) {
-          neighboursWhy.now = `${me.name}~${o.name} ${Math.round(m / 1000)} km by rail, ${Math.round(d / 1000)} km straight`;
-          return false;
-        }
-      }
-    }
-    return true;
-  };
-  /** lineTo, retried away from a junction that would leave near stations far apart by rail. */
-  const lineToKeepingNear = (t: Settlement, pool: ReadonlyArray<Settlement>, maxKm: number): { path: number[] | null; why: string } => {
-    const exclude = new Set<number>();
-    let why = '';
-    for (let k = 0; k < 4; k++) {
-      const r = lineTo(t, pool, maxKm, exclude);
-      if (!r.path) return { path: null, why: why || r.why };
-      if (keepsNearAndFar(r.path)) return r;
-      why = `leaves near stations far apart (${neighboursWhy.now})`;
-      exclude.add(settlementByCell.get(r.path[r.path.length - 1]!)!.id);
-    }
-    return { path: null, why };
   };
   // ---- Rail round 7 (owner rulings 2026-11-19): one network, judged with the roads and the water
   // by travel time at the default speeds. Lines are added in order of the journey hours they save

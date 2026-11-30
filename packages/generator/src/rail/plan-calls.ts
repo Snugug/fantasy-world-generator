@@ -205,20 +205,6 @@ export function planCalls(
     memo.clearance.set(s.id, cellsOut);
     return cellsOut;
   };
-  /**
-   * One line from `a` to `b` on new track of its own, kept to `band`, calling at every place it
-   * passes (see passedWithoutCall): such a place is made a call, and the line is searched again
-   * through all its calls as one alignment; a call it cannot make (the search cannot get through
-   * it within the rules) is dropped and the line kept clear of that place instead. Returns the
-   * cell path, or null when no line within the rules exists.
-   */
-  /** The places a line along `sketch` (cells from `a` to `b`) would pass and so call at, in order: the first calls to search it through. */
-  const callsAlong = (sketch: ReadonlyArray<number>, a: Settlement, b: Settlement): Settlement[] => {
-    const forward = sketch[0] === a.cellId ? sketch : sketch.slice().reverse();
-    return placesPassed(forward)
-      .filter((n) => n.s.id !== a.id && n.s.id !== b.id)
-      .map((n) => n.s);
-  };
   /** Why the last corridor search failed, for the plan report. */
   const corridorWhy = { now: '' };
   return {

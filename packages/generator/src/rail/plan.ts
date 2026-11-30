@@ -73,10 +73,10 @@ export function planEngineeredRailRoutes(
   const squareEndsPart = planSquareEnds(args, reportPart, worldPart, pathsPart, callsPart, legsPart, routeLinePart, throughRunningPart, straightenPart);
   const trunksPart = planTrunks(args, reportPart, worldPart, economyPart, callsPart, corridorPart, legsPart, routeLinePart, hoursPart, throughRunningPart);
   const branchesPart = planBranches(args, reportPart, worldPart, pathsPart, economyPart, callsPart, corridorPart, legsPart, routeLinePart, hoursPart, crowdingPart, throughRunningPart, trunksPart);
-  const seatsPart = planSeats(args, reportPart, worldPart, economyPart, callsPart, corridorPart, legsPart, routeLinePart, hoursPart, crowdingPart, throughRunningPart, trunksPart);
+  planSeats(args, reportPart, worldPart, economyPart, callsPart, corridorPart, legsPart, routeLinePart, hoursPart, crowdingPart, throughRunningPart, trunksPart);
   const gapsPart = planGaps(args, reportPart, worldPart, pathsPart, economyPart, callsPart, corridorPart, legsPart, routeLinePart, crowdingPart, throughRunningPart, trunksPart);
   const relayPart = planRelay(args, reportPart, worldPart, pathsPart, callsPart, corridorPart, legsPart, routeLinePart, throughRunningPart, straightenPart, gapsPart);
-  const tidyPart = planTidy(args, reportPart, worldPart, economyPart, callsPart, legsPart, routeLinePart, throughRunningPart, branchesPart, gapsPart, relayPart);
+  planTidy(args, reportPart, worldPart, economyPart, callsPart, legsPart, routeLinePart, throughRunningPart, branchesPart, gapsPart, relayPart);
   const builtPart = planBuilt(args, reportPart, worldPart, pathsPart, economyPart, corridorPart, legsPart, routeLinePart, throughRunningPart, straightenPart, squareEndsPart, relayPart);
   const { builtGraph } = builtPart;
   if (builtGraph.edges.size === 0) return [];

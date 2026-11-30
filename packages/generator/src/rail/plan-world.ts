@@ -177,7 +177,6 @@ export function planWorld(args: RailPlanArgs, reportPart: PlanReport) {
       seedRoot.add(keep);
     }
   };
-  const isNetwork = (id: number): boolean => seedRoot.has(find(id));
   const stations = new Set<number>();
   // Track between two consecutive stations, keyed by unordered station pair, cells low id → high id.
   const chainByPair = new Map<string, number[]>();
