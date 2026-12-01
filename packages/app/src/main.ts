@@ -3,7 +3,7 @@ import App from './App.svelte';
 import { registry } from './lib/persistence/registry';
 import { bootSession, domBootView } from './lib/persistence/boot';
 import './lib/persistence/slices/index';
-import { createSessionOwner } from './lib/persistence/session-owner';
+import { createSessionOwner, createSessionTabId } from './lib/persistence/session-owner';
 import { SESSION_CHANNEL_NAME } from './lib/persistence/session-channel';
 import { markLoad } from './lib/perf-marks';
 
@@ -14,7 +14,7 @@ function claimSession(): void {
   createSessionOwner({
     registry,
     channel: new BroadcastChannel(SESSION_CHANNEL_NAME),
-    tabId: crypto.randomUUID(),
+    tabId: createSessionTabId(),
     doc: document,
     win: window,
   }).start();

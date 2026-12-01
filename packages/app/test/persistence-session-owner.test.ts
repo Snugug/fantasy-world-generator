@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSessionOwner } from '../src/lib/persistence/session-owner';
+import { createSessionOwner, createSessionTabId } from '../src/lib/persistence/session-owner';
 import type { BroadcastChannelLike, SessionMessage } from '../src/lib/persistence/session-channel';
 
 type Fn = (ev: MessageEvent<SessionMessage>) => void;
@@ -171,5 +171,26 @@ describe('createSessionOwner', () => {
     c.owner.claim();
     b.focus();
     expect(b.registry.writeAll).not.toHaveBeenCalled();
+  });
+});
+
+describe('createSessionTabId', () => {
+  it('uses crypto.randomUUID when available', () => {
+    const id = createSessionTabId({
+      randomUUID: () => '12345678-1234-4123-8123-123456789abc',
+      getRandomValues: (arr) => arr,
+    });
+    expect(id).toBe('12345678-1234-4123-8123-123456789abc');
+  });
+
+  it('falls back to getRandomValues when randomUUID is unavailable (e.g. non-secure LAN HTTP)', () => {
+    const id = createSessionTabId({
+      getRandomValues: (<T extends ArrayBufferView>(arr: T): T => {
+        const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = i + 1;
+        return arr;
+      }),
+    });
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
