@@ -11,7 +11,9 @@
   font-size: 0.75rem;
   line-height: 1.35;
   position-anchor: --map-inspected;
-  position-visibility: anchor-visible;
+  /* Override anchor-visible/anchors-visible initial value: WebKit strongly hides top-layer popovers
+     anchored inside overflow:hidden shells; MapInspector.svelte handles off-screen hiding reactively. */
+  position-visibility: always;
 }
 
 .inspector-card:popover-open {

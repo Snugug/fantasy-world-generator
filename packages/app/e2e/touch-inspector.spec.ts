@@ -96,6 +96,80 @@ test('mobile touch controls open, close, and keep the Feature Inspector usable w
     expect(openBox.y).toBeGreaterThanOrEqual(0);
     expect(openBox.y + openBox.height).toBeLessThanOrEqual(844.5);
 
+    // WebKit regression guard: position-visibility must be `always` with a non-empty in-viewport anchor
+    const posVis = await inspector.evaluate((el) =>
+      getComputedStyle(el).getPropertyValue('position-visibility').trim(),
+    );
+    expect(posVis).toBe('always');
+    const anchorBox = (await page.getByTestId('inspect-anchor').boundingBox())!;
+    expect(anchorBox.width).toBeGreaterThan(0);
+    expect(anchorBox.height).toBeGreaterThan(0);
+    expect(anchorBox.x).toBeGreaterThanOrEqual(0);
+    expect(anchorBox.y).toBeGreaterThanOrEqual(0);
+    expect(anchorBox.x + anchorBox.width).toBeLessThanOrEqual(390.5);
+    expect(anchorBox.y + anchorBox.height).toBeLessThanOrEqual(844.5);
+
+    // Touch tap inside the open inspector body must hit the inspector (never fall through to canvas)
+    const openedTitle = ((await page.getByTestId('inspector-title').textContent()) ?? '').trim();
+    const bodyBox = (await page.getByTestId('inspector-body').boundingBox())!;
+    const bodyTapX = Math.round(bodyBox.x + bodyBox.width * 0.5);
+    const bodyTapY = Math.round(bodyBox.y + bodyBox.height * 0.5);
+    await page.evaluate(() => {
+      (window as unknown as { __lastTouchTarget?: string }).__lastTouchTarget = '';
+      window.addEventListener(
+        'pointerdown',
+        (ev) => {
+          const t = ev.target as Element | null;
+          (window as unknown as { __lastTouchTarget?: string }).__lastTouchTarget = t?.closest(
+            '[data-testid="feature-inspector"]',
+          )
+            ? 'inspector'
+            : (t?.tagName ?? 'none');
+        },
+        { capture: true, once: true },
+      );
+    });
+    await dispatchFingerTap(bodyTapX, bodyTapY);
+    expect(await page.evaluate(() => (window as unknown as { __lastTouchTarget?: string }).__lastTouchTarget)).toBe(
+      'inspector',
+    );
+    await expect(page.getByTestId('inspector-title')).toHaveText(openedTitle);
+
+    // Panning the inspected place off-screen (> 64px outside viewport) hides the anchored popover,
+    // and panning back brings it right back without losing the inspected place.
+    const panDrag = async (startX: number, startY: number, dx: number, dy: number) => {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: startX, y: startY, radiusX: 12, radiusY: 12, force: 0.5, id: 1 }],
+      });
+      for (let step = 1; step <= 6; step++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [
+            {
+              x: Math.round(startX + (dx * step) / 6),
+              y: Math.round(startY + (dy * step) / 6),
+              radiusX: 12,
+              radiusY: 12,
+              force: 0.5,
+              id: 1,
+            },
+          ],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(150);
+    };
+    // Tap was at x=195 on 390px viewport; dragging left by -300px moves anchor to ~-105 (< -64px).
+    // Drag on canvas above the inspector card (y=200) so the pan gesture targets the canvas.
+    await panDrag(340, 200, -300, 0);
+    await expect(inspector).toBeHidden();
+    expect(await inspector.evaluate((el) => el.matches(':popover-open'))).toBe(false);
+    await panDrag(40, 200, 300, 0);
+    await expect(inspector).toBeVisible({ timeout: 10_000 });
+    expect(await inspector.evaluate((el) => el.matches(':popover-open'))).toBe(true);
+    await expect(page.getByTestId('inspector-title')).toHaveText(openedTitle);
+
     // 2. Close button provides >= 44x44 coarse-pointer hit area with zero layout shift, and tap closes inspector
     const closeBtn = page.getByTestId('inspector-close');
     const titleEl = page.getByTestId('inspector-title');

@@ -3,6 +3,7 @@
   // is focused from the keyboard, then a popover tethered to that place. The tether is a marker
   // element laid out at the place's point on screen: the map's own feature elements are placed
   // with transforms (in the canvas and in its fallback overlay), which anchor positioning ignores.
+  import { computeInspectorAnchor } from '../inspector/inspector-anchor.js';
   import { ringsToSvgPath } from '../inspector/inspector-model.js';
   import type { Point } from '../inspector-drag.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
@@ -226,7 +227,11 @@
     };
   });
 
-  const shouldShowPopover = $derived(Boolean(anchorAt || (customPos && shownInspected)));
+  const anchorBox = $derived(computeInspectorAnchor(anchorAt, store.viewportWidth, store.viewportHeight));
+
+  const shouldShowPopover = $derived(
+    Boolean((anchorBox && anchorBox.visible) || (customPos && shownInspected)),
+  );
 
   $effect(() => {
     const el = popoverEl;
@@ -274,13 +279,13 @@
   </svg>
 {/if}
 
-{#if anchorAt}
+{#if anchorBox && anchorBox.visible}
   <span
     class="inspect-anchor"
     data-testid="inspect-anchor"
     aria-hidden="true"
-    style:left="{anchorAt[0].toFixed(1)}px"
-    style:top="{anchorAt[1].toFixed(1)}px"
+    style:left="{anchorBox.left.toFixed(1)}px"
+    style:top="{anchorBox.top.toFixed(1)}px"
   ></span>
 {/if}
 

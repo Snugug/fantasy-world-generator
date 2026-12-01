@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   mapViewportViewOnCanvasClick,
@@ -9,6 +12,7 @@ import {
   TOUCH_SYMBOL_EXTRA_PAD_PX,
 } from '../src/lib/components/MapViewport.view/map-viewport-view-pointer.js';
 import type { MapViewportView } from '../src/lib/components/MapViewport.view/map-viewport-view.svelte.js';
+import { computeInspectorAnchor } from '../src/lib/inspector/inspector-anchor.js';
 
 function createHarness() {
   const panCalls: Array<[number, number]> = [];
@@ -257,5 +261,64 @@ describe('MapViewport touch and pointer controls', () => {
     );
     expect(h.panCalls.length).toBeGreaterThan(0);
     expect(h.inspectPlaceCalls).toHaveLength(1);
+  });
+});
+
+describe('FeatureInspector anchor placement and WebKit visibility invariants', () => {
+  it('computes centered, viewport-clamped anchor coordinates and hides off-screen anchors', () => {
+    expect(computeInspectorAnchor(null, 393, 695)).toBeNull();
+    expect(computeInspectorAnchor([Number.NaN, 100], 393, 695)).toBeNull();
+
+    // Centered 4x4 (0.25rem) anchor box on an in-viewport tap
+    expect(computeInspectorAnchor([186, 318], 393, 695)).toEqual({
+      left: 184,
+      top: 316,
+      visible: true,
+    });
+
+    // Near-edge label anchor (within 64px margin) stays visible and clamps inside [0..vw-4]
+    expect(computeInspectorAnchor([-24, 318], 393, 695)).toEqual({
+      left: 0,
+      top: 316,
+      visible: true,
+    });
+    expect(computeInspectorAnchor([420, 720], 393, 695)).toEqual({
+      left: 389,
+      top: 691,
+      visible: true,
+    });
+
+    // Anchors panned beyond 64px off-screen hide the tethered popover
+    expect(computeInspectorAnchor([-120, 318], 393, 695)?.visible).toBe(false);
+    expect(computeInspectorAnchor([500, 318], 393, 695)?.visible).toBe(false);
+    expect(computeInspectorAnchor([186, 800], 393, 695)?.visible).toBe(false);
+
+    // Uninitialized/zero viewport keeps anchor visible at raw centered offset
+    expect(computeInspectorAnchor([186, 318], 0, 0)).toEqual({
+      left: 184,
+      top: 316,
+      visible: true,
+    });
+  });
+
+  it('prevents WebKit anchor-visible strong hiding while keeping @supports fallback intact', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const inspectorCss = fs.readFileSync(
+      path.resolve(testDir, '../src/lib/components/FeatureInspector.styles.css'),
+      'utf8',
+    );
+    const mapInspectorCss = fs.readFileSync(
+      path.resolve(testDir, '../src/lib/components/MapInspector.css'),
+      'utf8',
+    );
+
+    expect(inspectorCss).not.toMatch(/position-visibility\s*:\s*anchors?-visible/);
+    expect(inspectorCss).toMatch(/\.inspector-card\s*\{[^}]*position-visibility\s*:\s*always\s*;/s);
+    expect(inspectorCss).toMatch(
+      /@supports\s*\(position-area:\s*block-end\)\s*\{[^}]*\.inspector-card\s*\{[^}]*inset\s*:\s*auto\s*;/s,
+    );
+    expect(mapInspectorCss).toMatch(
+      /\.inspect-anchor\s*\{[^}]*width\s*:\s*0\.25rem\s*;[^}]*height\s*:\s*0\.25rem\s*;/s,
+    );
   });
 });
