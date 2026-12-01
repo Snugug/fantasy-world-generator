@@ -1,7 +1,14 @@
 {
   "name": "@fantasy-maps/app",
   "version": "0.1.0",
+  "description": "WebGL2 fantasy cartography studio web application",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Snugug/fantasy-world-generator.git",
+    "directory": "packages/app"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

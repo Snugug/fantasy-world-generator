@@ -1,6 +1,13 @@
 {
   "name": "@fantasy-maps/tiles",
   "version": "0.1.0",
+  "description": "Terrain, vector, city-level tile compiler, SDF glyph atlas, and spatial index",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Snugug/fantasy-world-generator.git",
+    "directory": "packages/tiles"
+  },
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

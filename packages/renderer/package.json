@@ -1,6 +1,13 @@
 {
   "name": "@fantasy-maps/renderer",
   "version": "0.1.0",
+  "description": "WebGL2 tiled map renderer, camera, shaders, and cartographic themes",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Snugug/fantasy-world-generator.git",
+    "directory": "packages/renderer"
+  },
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

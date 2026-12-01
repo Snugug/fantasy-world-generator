@@ -49,6 +49,7 @@ function cacheVersionPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: process.env.BASE_PATH || '/',
   plugins: [svelte(), cacheVersionPlugin()],
   worker: {
     format: 'es',
