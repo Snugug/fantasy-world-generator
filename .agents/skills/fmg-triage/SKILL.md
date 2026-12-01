@@ -1,0 +1,105 @@
+---
+name: fmg-triage
+description: >-
+  Interactively triage open GitHub issues and FMG Backlog (Project #3) columns
+  (defaulting to Backlog, or Todo/Icebox/etc. when specified) one by one
+  against the current codebase. Use whenever the user asks to triage issues,
+  review or clean up Backlog/Todo/Icebox, audit open issues for relevance, or
+  promote/re-prioritize/close items.
+---
+
+# FMG Open-Issue & Column Triage Workflow
+
+Use this skill to walk through open issues in **FMG Backlog** (`Project #3`) **one by one**, verifying each against the actual codebase before proposing an action. Defaults to **`Backlog`** (+ untriaged open repo issues), or targets another column (such as **`Todo`** or **`Icebox`**) when requested by the user.
+
+## 1. Determine Target Column & Build the Triage Queue
+
+Fetch **FMG Backlog** project items (and open repository issues when running default `Backlog` triage, since external open-source contributors may open issues not yet attached to Project #3):
+
+```bash
+gh project item-list 3 --owner Snugug --limit 100 --format json
+gh issue list --repo Snugug/fantasy-world-generator --state open --limit 100 --json number,title,body,labels,url
+```
+
+- **Default (no specific column requested, or user asks to triage `Backlog` / open issues):**
+  1. Open repository issues **not yet attached** to `FMG Backlog` (Project #3), or attached with **no `Status`**.
+  2. Open issues in `FMG Backlog` whose `status == "Backlog"` (in board order).
+- **Explicit column requested (e.g., user asks to triage `Todo` or `Icebox`):**
+  - Queue open issues in `FMG Backlog` whose `status == "<Requested Column>"` (in board order), without mixing in other columns unless asked.
+
+> **Strict One-by-One Rule:** Never dump verdicts for the whole queue at once. Investigate, present, and resolve **one issue at a time** with the user before moving to the next.
+
+## 2. Per-Issue Codebase Audit
+
+For the current issue `#<N>`:
+1. Read the full issue body, checklist items, current Priority/Status, and labels.
+2. Search and read the relevant source files, tests, and recent `git log` history in the workspace to verify:
+   - Is the problem or feature request still present/unimplemented in current code?
+   - If the issue has multiple checkboxes/bullets, which ones are still relevant vs. already resolved?
+   - Are appropriate labels (`bug`, `enhancement`, `accessibility`, `documentation`) already applied, or should any be added?
+
+## 3. Present Assessment & Ask for Disposition
+
+Present a concise summary for `#<N>` (`[#<N> — <Title>](<url>)`, noting current column & priority if set):
+
+- **If STILL RELEVANT (fully or partially):**
+  - Explain concretely *why* it is still relevant, citing the specific files/functions/tests checked (and noting any sub-items already done).
+  - Propose a **Priority (`P0`, `P1`, `P2`, or `P3`)** (and any missing labels):
+    - When triaging `Backlog`, `Icebox`, or unattached issues: propose promoting to **`Todo`** with that Priority (unless the user prefers keeping it in `Icebox` / `Backlog` or moving elsewhere).
+    - When triaging `Todo`: propose keeping it in **`Todo`** with the confirmed/adjusted Priority (or demoting to `Backlog` / `Icebox` if appropriate).
+  - Wait for the user to approve, adjust the priority/column, or reject the issue.
+- **If NO LONGER RELEVANT (already solved or superseded in code):**
+  - Explain concretely *why* it is already resolved/obsolete, citing the code or commits that addressed it.
+  - Propose closing it as **Done** (`completed`) and wait for the user's agreement before closing.
+
+## 4. Execute the Confirmed Disposition
+
+Only after the user confirms how to handle `#<N>`:
+
+### A. Relevant → Update Priority, Labels & Column (`Todo` by default, or user-chosen column)
+1. If `#<N>` is not yet on `FMG Backlog`, attach it first:
+   ```bash
+   gh project item-add 3 --owner Snugug --url <issue-url> --format json
+   ```
+2. Apply any approved labels if missing:
+   ```bash
+   gh issue edit <N> --repo Snugug/fantasy-world-generator --add-label "<label1>,<label2>"
+   ```
+3. Set the confirmed **Priority** and target **Status** column (`Todo` by default, or `Backlog` / `Icebox` if directed):
+   ```bash
+   gh project item-edit 3 --owner Snugug --url <issue-url> --field "Priority" --value "<P0|P1|P2|P3>"
+   gh project item-edit 3 --owner Snugug --url <issue-url> --field "Status" --value "<Todo|Backlog|Icebox>"
+   ```
+
+### B. Already Solved / Superseded → Close as `Done` (`completed`)
+```bash
+gh issue close <N> --repo Snugug/fantasy-world-generator --reason completed --comment "<brief summary of how/where this is already addressed>"
+gh project item-edit 3 --owner Snugug --url <issue-url> --field "Status" --value "Done"
+```
+
+### C. Open-Source Rejection / Won't Do / Invalid / Duplicate
+When the user decides an open issue won't be done, isn't valid, or duplicates another issue, close it with the matching GitHub reason and label (and set Project #3 `Status` to `Done` if the issue is on the board):
+
+- **Won't do / out of scope (`not planned` + `wontfix`):**
+  ```bash
+  gh issue edit <N> --repo Snugug/fantasy-world-generator --add-label "wontfix"
+  gh issue close <N> --repo Snugug/fantasy-world-generator --reason "not planned" --comment "<brief polite rationale>"
+  ```
+- **Invalid / not reproducible (`not planned` + `invalid`):**
+  ```bash
+  gh issue edit <N> --repo Snugug/fantasy-world-generator --add-label "invalid"
+  gh issue close <N> --repo Snugug/fantasy-world-generator --reason "not planned" --comment "<brief polite rationale>"
+  ```
+- **Duplicate of `#<M>` (`duplicate` + `--duplicate-of`):**
+  ```bash
+  gh issue edit <N> --repo Snugug/fantasy-world-generator --add-label "duplicate"
+  gh issue close <N> --repo Snugug/fantasy-world-generator --duplicate-of <M> --comment "Closing as a duplicate of #<M>."
+  ```
+- If `#<N>` is on `FMG Backlog`, also ensure its board status reflects closure:
+  ```bash
+  gh project item-edit 3 --owner Snugug --url <issue-url> --field "Status" --value "Done"
+  ```
+
+## 5. Advance to the Next Issue
+
+Once `#<N>` is updated, immediately audit and present the next issue in the queue until the queue is empty or the user stops triage.
