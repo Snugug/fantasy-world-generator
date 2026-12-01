@@ -1,0 +1,18 @@
+{
+  "runs": [
+    {
+      "sha": "05d9fe3a4612ee2437e0c092b8a9baa453ab17ac",
+      "timestamp": "2026-12-01T01:28:27.864Z",
+      "coverage": {
+        "lines": 87.03,
+        "statements": 87.03,
+        "functions": 92.55,
+        "branches": 89.91
+      },
+      "timings": {
+        "unitSec": 194.51,
+        "e2eSec": 551.21
+      }
+    }
+  ]
+}
