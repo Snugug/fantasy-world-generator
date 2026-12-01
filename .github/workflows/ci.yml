@@ -8,76 +8,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check-and-unit:
-    name: Typecheck, Build & Unit Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Check file size limit (<350 LOC)
-        run: |
-          oversized=$(git ls-files | grep -vE '/test/|/e2e/|\.(test|spec|bench)\.|pnpm-lock|\.md$' | xargs wc -l | awk '$1 >= 350 && $2 != "total"')
-          if [ -n "$oversized" ]; then
-            echo "Files at or over 350 lines:"
-            echo "$oversized"
-            exit 1
-          fi
-
-      - name: Typecheck
-        run: pnpm run check
-
-      - name: Build packages
-        run: pnpm run build
-
-      - name: Unit tests
-        run: pnpm test
-
-  e2e:
-    name: Playwright E2E Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm --filter @fantasy-maps/app exec playwright install --with-deps chromium
-
-      - name: Run E2E tests
-        run: pnpm run test:e2e
-
-      - name: Upload Playwright artifacts on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-test-results
-          path: |
-            packages/app/playwright-report/
-            packages/app/test-results/
-          retention-days: 7
+  test:
+    uses: ./.github/workflows/test.yml
+    with:
+      upload-metrics: true
+      pr-number: ${{ github.event.pull_request.number }}

@@ -1,0 +1,97 @@
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+
+export const COMMENT_MARKER = '<!-- ci-metrics-regression -->';
+
+const finiteNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+export function stats(values) {
+  const n = values.length;
+  if (n === 0) return null;
+  const mean = values.reduce((a, b) => a + b, 0) / n;
+  const variance = n > 1 ? values.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1) : 0;
+  return { n, mean, sd: Math.sqrt(variance) };
+}
+
+export function evaluateMetrics(historyRuns, prUnit, prE2e) {
+  const rows = [];
+  let hasRegression = false;
+
+  const covKeys = [
+    ['lines', 'Coverage (lines)'],
+    ['branches', 'Coverage (branches)'],
+    ['functions', 'Coverage (functions)'],
+    ['statements', 'Coverage (statements)'],
+  ];
+
+  for (const [key, label] of covKeys) {
+    const current = finiteNum(prUnit?.coverage?.[key]);
+    if (current === null) continue;
+    const baseline = historyRuns.map((r) => finiteNum(r?.coverage?.[key])).filter((v) => v !== null);
+    const s = stats(baseline);
+    if (!s) continue;
+    const delta = current - s.mean;
+    const threshold = s.n >= 5 ? Math.max(2 * s.sd, 0.5) : 0.5;
+    const regressed = delta <= -threshold;
+    if (regressed) hasRegression = true;
+    rows.push({
+      label,
+      baseline: `${s.mean.toFixed(2)}% (σ=${s.sd.toFixed(2)}%, n=${s.n})`,
+      current: `${current.toFixed(2)}%`,
+      delta: `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} pp`,
+      status: regressed ? 'Regression' : 'OK',
+    });
+  }
+
+  const timingSpecs = [
+    ['unitSec', 'Unit tests', finiteNum(prUnit?.unitSec)],
+    ['e2eSec', 'Playwright E2E', finiteNum(prE2e?.e2eSec)],
+  ];
+
+  for (const [key, label, current] of timingSpecs) {
+    if (current === null) continue;
+    const baseline = historyRuns.map((r) => finiteNum(r?.timings?.[key])).filter((v) => v !== null);
+    const s = stats(baseline);
+    if (!s) continue;
+    const delta = current - s.mean;
+    const threshold =
+      s.n >= 5 ? Math.max(2.5 * s.sd, s.mean * 0.15, 3) : Math.max(s.mean * 0.2, 5);
+    const regressed = delta >= threshold;
+    if (regressed) hasRegression = true;
+    rows.push({
+      label,
+      baseline: `${s.mean.toFixed(1)}s (σ=${s.sd.toFixed(1)}s, n=${s.n})`,
+      current: `${current.toFixed(1)}s`,
+      delta: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}s`,
+      status: regressed ? 'Regression' : 'OK',
+    });
+  }
+
+  const tableLines = [
+    '| Metric | Baseline (`main`) | PR | Delta | Status |',
+    '| --- | --- | --- | --- | --- |',
+    ...rows.map((r) => `| ${r.label} | ${r.baseline} | ${r.current} | ${r.delta} | ${r.status} |`),
+  ].join('\n');
+
+  const heading = hasRegression
+    ? '### CI Metrics Regression Detected\n\nStatistically significant decrease in coverage or test performance compared to recent `main` runs:'
+    : '### CI Metrics Regression Resolved\n\nCoverage and test performance are back within expected `main` baseline bounds:';
+
+  return {
+    hasRegression,
+    prNumber: Number.isInteger(prUnit?.prNumber) ? prUnit.prNumber : null,
+    commentBody: `${COMMENT_MARKER}\n${heading}\n\n${tableLines}\n`,
+  };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [historyPath, unitPath, e2ePath, outPath] = process.argv.slice(2);
+  if (!historyPath || !unitPath || !e2ePath || !outPath) {
+    console.error('Usage: node compare-metrics.mjs <history.json> <unit.json> <e2e.json> <out.json>');
+    process.exit(1);
+  }
+  const history = existsSync(historyPath) ? JSON.parse(readFileSync(historyPath, 'utf8')) : { runs: [] };
+  const prUnit = JSON.parse(readFileSync(unitPath, 'utf8'));
+  const prE2e = JSON.parse(readFileSync(e2ePath, 'utf8'));
+  const result = evaluateMetrics(Array.isArray(history.runs) ? history.runs : [], prUnit, prE2e);
+  writeFileSync(outPath, `${JSON.stringify(result, null, 2)}\n`);
+}

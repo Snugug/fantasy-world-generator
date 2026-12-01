@@ -1,0 +1,128 @@
+name: Test Suite
+
+on:
+  workflow_call:
+    inputs:
+      upload-metrics:
+        type: boolean
+        default: false
+      pr-number:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-unit:
+    name: Typecheck, Build, Unit Tests & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check file size limit (<350 LOC)
+        run: |
+          oversized=$(git ls-files | grep -vE '/test/|/e2e/|\.(test|spec|bench)\.|pnpm-lock|\.md$' | xargs wc -l | awk '$1 >= 350 && $2 != "total"')
+          if [ -n "$oversized" ]; then
+            echo "Files at or over 350 lines:"
+            echo "$oversized"
+            exit 1
+          fi
+
+      - name: Typecheck
+        run: pnpm run check
+
+      - name: Build packages
+        run: pnpm run build
+
+      - name: Unit tests (timed)
+        id: unit
+        run: |
+          start=$(date +%s%3N)
+          pnpm test
+          end=$(date +%s%3N)
+          echo "duration_ms=$((end - start))" >> "$GITHUB_OUTPUT"
+
+      - name: Coverage
+        run: pnpm run test:coverage
+
+      - name: Collect unit and coverage metrics
+        if: inputs.upload-metrics
+        env:
+          UNIT_DURATION_MS: ${{ steps.unit.outputs.duration_ms }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+        run: node .github/scripts/collect-metrics.mjs unit unit-metrics.json
+
+      - name: Upload unit metrics
+        if: inputs.upload-metrics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-metrics
+          path: unit-metrics.json
+          retention-days: 3
+
+  e2e:
+    name: Playwright E2E Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @fantasy-maps/app exec playwright install --with-deps chromium
+
+      - name: Run E2E tests (timed)
+        id: e2e
+        run: |
+          start=$(date +%s%3N)
+          pnpm run test:e2e
+          end=$(date +%s%3N)
+          echo "duration_ms=$((end - start))" >> "$GITHUB_OUTPUT"
+
+      - name: Collect E2E metrics
+        if: inputs.upload-metrics
+        env:
+          E2E_DURATION_MS: ${{ steps.e2e.outputs.duration_ms }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+        run: node .github/scripts/collect-metrics.mjs e2e e2e-metrics.json
+
+      - name: Upload E2E metrics
+        if: inputs.upload-metrics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-metrics
+          path: e2e-metrics.json
+          retention-days: 3
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-test-results
+          path: |
+            packages/app/playwright-report/
+            packages/app/test-results/
+          retention-days: 7
