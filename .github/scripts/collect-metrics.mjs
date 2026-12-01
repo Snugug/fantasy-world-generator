@@ -4,7 +4,7 @@ const mode = process.argv[2];
 const outPath = process.argv[3];
 
 if (!mode || !outPath) {
-  console.error('Usage: node collect-metrics.mjs <unit|e2e> <output-path>');
+  console.error('Usage: node collect-metrics.mjs <unit|coverage|e2e> <output-path>');
   process.exit(1);
 }
 
@@ -23,6 +23,7 @@ const payload = {
 
 if (mode === 'unit') {
   payload.unitSec = toSec(process.env.UNIT_DURATION_MS);
+} else if (mode === 'coverage') {
   const summaryPath = 'coverage/coverage-summary.json';
   if (existsSync(summaryPath)) {
     const summary = JSON.parse(readFileSync(summaryPath, 'utf8'));

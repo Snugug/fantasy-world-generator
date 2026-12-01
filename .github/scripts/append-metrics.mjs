@@ -1,14 +1,18 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { loadMetricsDir } from './load-metrics.mjs';
 
-const [historyPath, unitPath, e2ePath] = process.argv.slice(2);
-if (!historyPath || !unitPath || !e2ePath) {
-  console.error('Usage: node append-metrics.mjs <history.json> <unit.json> <e2e.json>');
+const [historyPath, metricsDir] = process.argv.slice(2);
+if (!historyPath || !metricsDir) {
+  console.error('Usage: node append-metrics.mjs <history.json> <metrics-dir>');
   process.exit(1);
 }
 
 const MAX_RUNS = 30;
-const unit = JSON.parse(readFileSync(unitPath, 'utf8'));
-const e2e = JSON.parse(readFileSync(e2ePath, 'utf8'));
+const loaded = loadMetricsDir(metricsDir);
+if (!loaded) {
+  console.error(`Metrics directory not found: ${metricsDir}`);
+  process.exit(1);
+}
 
 const history = existsSync(historyPath)
   ? JSON.parse(readFileSync(historyPath, 'utf8'))
@@ -17,18 +21,10 @@ const history = existsSync(historyPath)
 if (!Array.isArray(history.runs)) history.runs = [];
 
 const entry = {
-  sha: typeof unit.sha === 'string' ? unit.sha : '',
-  timestamp: typeof unit.timestamp === 'string' ? unit.timestamp : new Date().toISOString(),
-  coverage: {
-    lines: typeof unit.coverage?.lines === 'number' ? unit.coverage.lines : null,
-    statements: typeof unit.coverage?.statements === 'number' ? unit.coverage.statements : null,
-    functions: typeof unit.coverage?.functions === 'number' ? unit.coverage.functions : null,
-    branches: typeof unit.coverage?.branches === 'number' ? unit.coverage.branches : null,
-  },
-  timings: {
-    unitSec: typeof unit.unitSec === 'number' ? unit.unitSec : null,
-    e2eSec: typeof e2e.e2eSec === 'number' ? e2e.e2eSec : null,
-  },
+  sha: loaded.sha,
+  timestamp: loaded.timestamp,
+  coverage: loaded.coverage,
+  timings: loaded.timings,
 };
 
 history.runs = history.runs.filter((r) => r.sha !== entry.sha);

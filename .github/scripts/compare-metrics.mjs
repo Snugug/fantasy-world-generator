@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { loadMetricsDir } from './load-metrics.mjs';
 
 export const COMMENT_MARKER = '<!-- ci-metrics-regression -->';
 
@@ -25,7 +26,7 @@ export function stats(values) {
   };
 }
 
-export function evaluateMetrics(historyRuns, prUnit, prE2e) {
+export function evaluateMetrics(historyRuns, prMetrics) {
   const rows = [];
   let hasRegression = false;
 
@@ -37,7 +38,7 @@ export function evaluateMetrics(historyRuns, prUnit, prE2e) {
   ];
 
   for (const [key, label] of covKeys) {
-    const current = finiteNum(prUnit?.coverage?.[key]);
+    const current = finiteNum(prMetrics?.coverage?.[key]);
     if (current === null) continue;
     const baseline = historyRuns.map((r) => finiteNum(r?.coverage?.[key])).filter((v) => v !== null);
     const s = stats(baseline);
@@ -60,8 +61,8 @@ export function evaluateMetrics(historyRuns, prUnit, prE2e) {
   }
 
   const timingSpecs = [
-    ['unitSec', 'Unit tests', finiteNum(prUnit?.unitSec)],
-    ['e2eSec', 'Playwright E2E', finiteNum(prE2e?.e2eSec)],
+    ['unitSec', 'Unit tests', finiteNum(prMetrics?.timings?.unitSec)],
+    ['e2eSec', 'Playwright E2E (total)', finiteNum(prMetrics?.timings?.e2eSec)],
   ];
 
   for (const [key, label, current] of timingSpecs) {
@@ -100,20 +101,23 @@ export function evaluateMetrics(historyRuns, prUnit, prE2e) {
 
   return {
     hasRegression,
-    prNumber: Number.isInteger(prUnit?.prNumber) ? prUnit.prNumber : null,
+    prNumber: Number.isInteger(prMetrics?.prNumber) ? prMetrics.prNumber : null,
     commentBody: `${COMMENT_MARKER}\n${heading}\n\n${tableLines}\n`,
   };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [historyPath, unitPath, e2ePath, outPath] = process.argv.slice(2);
-  if (!historyPath || !unitPath || !e2ePath || !outPath) {
-    console.error('Usage: node compare-metrics.mjs <history.json> <unit.json> <e2e.json> <out.json>');
+  const [historyPath, metricsDir, outPath] = process.argv.slice(2);
+  if (!historyPath || !metricsDir || !outPath) {
+    console.error('Usage: node compare-metrics.mjs <history.json> <metrics-dir> <out.json>');
     process.exit(1);
   }
   const history = existsSync(historyPath) ? JSON.parse(readFileSync(historyPath, 'utf8')) : { runs: [] };
-  const prUnit = JSON.parse(readFileSync(unitPath, 'utf8'));
-  const prE2e = JSON.parse(readFileSync(e2ePath, 'utf8'));
-  const result = evaluateMetrics(Array.isArray(history.runs) ? history.runs : [], prUnit, prE2e);
+  const prMetrics = loadMetricsDir(metricsDir);
+  if (!prMetrics) {
+    console.error(`Metrics directory not found: ${metricsDir}`);
+    process.exit(1);
+  }
+  const result = evaluateMetrics(Array.isArray(history.runs) ? history.runs : [], prMetrics);
   writeFileSync(outPath, `${JSON.stringify(result, null, 2)}\n`);
 }
