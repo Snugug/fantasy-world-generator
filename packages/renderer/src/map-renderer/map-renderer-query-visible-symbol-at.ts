@@ -9,7 +9,12 @@ import type { TileCoord } from '@fantasy-maps/core';
  * (using the exact non-culled glyph/icon quads uploaded in each visible tile, shader zoom scales,
  * and zoom visibility cutoffs). Returns `null` if no visible clickable label is under `(sx, sy)`.
  */
-export function mapRendererQueryVisibleSymbolAt(self: MapRenderer, sx: number, sy: number): VisibleSymbolHit | null {
+export function mapRendererQueryVisibleSymbolAt(
+  self: MapRenderer,
+  sx: number,
+  sy: number,
+  extraPadPx: number = 0,
+): VisibleSymbolHit | null {
   const zoom = self.camera.zoom;
   const widthPx = self.camera.widthPx;
   const heightPx = self.camera.heightPx;
@@ -189,10 +194,11 @@ export function mapRendererQueryVisibleSymbolAt(self: MapRenderer, sx: number, s
         const anchorScreenX = ((clipX / clipW) * 0.5 + 0.5) * widthPx;
         const anchorScreenY = (0.5 - (clipY / clipW) * 0.5) * heightPx;
 
-        const left = anchorScreenX + b.minOffX * scale - padPx;
-        const right = anchorScreenX + b.maxOffX * scale + padPx;
-        const top = anchorScreenY + b.minOffY * scale - padPx;
-        const bottom = anchorScreenY + b.maxOffY * scale + padPx;
+        const effectivePadPx = padPx + extraPadPx;
+        const left = anchorScreenX + b.minOffX * scale - effectivePadPx;
+        const right = anchorScreenX + b.maxOffX * scale + effectivePadPx;
+        const top = anchorScreenY + b.minOffY * scale - effectivePadPx;
+        const bottom = anchorScreenY + b.maxOffY * scale + effectivePadPx;
         if (sx < left || sx > right || sy < top || sy > bottom) continue;
 
         const centerX = (left + right) * 0.5;

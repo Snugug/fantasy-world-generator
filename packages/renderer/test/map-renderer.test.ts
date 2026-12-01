@@ -669,6 +669,50 @@ describe('visible symbol hit-testing', () => {
     expect(renderer.queryVisibleSymbolAt(cx - 56, cy)).toBeNull();
   });
 
+  it('supports optional coarse-pointer extraPadPx for touch taps while keeping mouse precision and ignoring culled dots', () => {
+    const { renderer } = setup();
+    renderer.camera.centerAt(0, 0, 5.1);
+    const coord = renderer.camera.visibleTiles(20)[0]!;
+    const unlabeledDot = symQuad(2048, 2048, -60, -4, -52, 4, 11);
+    const capitalIcon = symQuad(2600, 2048, -7, -7, 7, 7, 14);
+    const capitalText = symQuad(2600, 2048, -32, -28, 32, -10, 4);
+    const cityVerts = new Float32Array(
+      unlabeledDot.vertices.length + capitalIcon.vertices.length + capitalText.vertices.length,
+    );
+    cityVerts.set(unlabeledDot.vertices, 0);
+    cityVerts.set(capitalIcon.vertices, unlabeledDot.vertices.length);
+    cityVerts.set(capitalText.vertices, unlabeledDot.vertices.length + capitalIcon.vertices.length);
+    renderer.uploadTile({
+      coord,
+      terrainField: new Float32Array(4),
+      polygons: {},
+      lines: {},
+      symbols: {
+        'city-labels': {
+          vertices: cityVerts,
+          indices: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11]),
+        },
+      },
+    });
+    const m = renderer.camera.computeTileMatrix(coord, 4096);
+    const project = (ax: number, ay: number) => {
+      const w = m[3]! * ax + m[7]! * ay + m[15]!;
+      return [
+        (((m[0]! * ax + m[4]! * ay + m[12]!) / w) * 0.5 + 0.5) * renderer.camera.widthPx,
+        (0.5 - ((m[1]! * ax + m[5]! * ay + m[13]!) / w) * 0.5) * renderer.camera.heightPx,
+      ] as const;
+    };
+    const [cx, cy] = project(2048, 2048);
+    const [capX, capY] = project(2600, 2048);
+
+    // 16px off-center from the capital star misses on desktop mouse (extraPadPx = 0)
+    expect(renderer.queryVisibleSymbolAt(capX + 16, capY)).toBeNull();
+    // Coarse touch tap padding (extraPadPx = 12) matches the visible capital star
+    expect(renderer.queryVisibleSymbolAt(capX + 16, capY, 12)?.kind).toBe('city');
+    // Unlabeled bare dots remain excluded even with coarse padding
+    expect(renderer.queryVisibleSymbolAt(cx - 56, cy, 12)).toBeNull();
+  });
+
   it('triangulates concave/CW/CCW rings, extrudes mitered closed strokes, and draws highlight rings strictly below symbol labels', () => {
     // Concave arrow-shaped pentagon (5 vertices -> 3 triangles = 18 floats)
     const concave: Array<[number, number]> = [

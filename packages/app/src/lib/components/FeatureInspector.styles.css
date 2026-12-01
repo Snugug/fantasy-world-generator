@@ -3,8 +3,8 @@
   --inspector-gap: var(--space-sm);
   --inspector-row-gap: var(--space-xs);
   width: 22.5rem;
-  max-width: calc(100% - 1.5rem);
-  max-height: min(17.5rem, calc(100% - 1.5rem));
+  max-width: calc(100% - 2rem);
+  max-height: min(17.5rem, calc(100% - 2rem));
   padding: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -29,6 +29,7 @@
 
   .inspector-card.clear-badge {
     margin: 1.75rem;
+    max-width: calc(100% - 3.5rem);
   }
 }
 
@@ -137,6 +138,14 @@
 
 .close-btn:hover {
   color: var(--accent-brass);
+}
+
+@media (pointer: coarse) {
+  .close-btn::after {
+    content: '';
+    position: absolute;
+    inset: -0.5rem;
+  }
 }
 
 .loading-telemetry {

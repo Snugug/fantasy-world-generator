@@ -16,11 +16,17 @@ export {
   type ClickableSymbolResult,
   mapViewportViewApplyHoveredSymbol,
   mapViewportViewFindClickableSymbolAt,
-  mapViewportViewOnPointerDown,
-  mapViewportViewOnPointerMove,
   mapViewportViewOnViewportKeyDown,
 } from './MapViewport.view/map-viewport-view-on-viewport-key-down.js';
 export {
-  mapViewportViewReleasePointerIfCaptured, mapViewportViewOnPointerUp, mapViewportViewOnPointerCancel, mapViewportViewOnWheel,
+  mapViewportViewOnCanvasClick,
+  mapViewportViewOnLostPointerCapture,
+  mapViewportViewOnPointerCancel,
+  mapViewportViewOnPointerDown,
+  mapViewportViewOnPointerMove,
+  mapViewportViewOnPointerUp,
+  mapViewportViewOnWheel,
+  mapViewportViewReleasePointerIfCaptured,
+  mapViewportViewResetPointers,
 } from './MapViewport.view/map-viewport-view-on-pointer-up.js';
 export { createMapViewportView } from './MapViewport.view/create-map-viewport-view.js';

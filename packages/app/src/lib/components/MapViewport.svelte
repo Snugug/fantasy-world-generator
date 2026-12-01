@@ -51,6 +51,8 @@
     onpointermove={view.onPointerMove}
     onpointerup={view.onPointerUp}
     onpointercancel={view.onPointerCancel}
+    onlostpointercapture={view.onLostPointerCapture}
+    onclick={view.onCanvasClick}
     onpointerleave={() => {
       view.hoveredLabel = null;
       view.hoveredNaturalLandmarkId = null;

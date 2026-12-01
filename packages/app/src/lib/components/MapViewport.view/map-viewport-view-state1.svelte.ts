@@ -21,17 +21,21 @@ import {
   mapViewportViewRestoreFocusFromInspector,
 } from './map-viewport-view-on-feature-key-down.js';
 import {
+  mapViewportViewOnCanvasClick,
+  mapViewportViewOnLostPointerCapture,
   mapViewportViewOnPointerCancel,
+  mapViewportViewOnPointerDown,
+  mapViewportViewOnPointerMove,
   mapViewportViewOnPointerUp,
   mapViewportViewOnWheel,
   mapViewportViewReleasePointerIfCaptured,
+  mapViewportViewResetPointers,
 } from './map-viewport-view-on-pointer-up.js';
+import type { ActivePointerEntry } from './map-viewport-view-pointer.js';
 import {
   type ClickableSymbolResult,
   mapViewportViewApplyHoveredSymbol,
   mapViewportViewFindClickableSymbolAt,
-  mapViewportViewOnPointerDown,
-  mapViewportViewOnPointerMove,
   mapViewportViewOnViewportKeyDown,
 } from './map-viewport-view-on-viewport-key-down.js';
 import {
@@ -159,8 +163,11 @@ export class MapViewportViewState1 {
    * Finds the visible clickable map symbol (realm, city, ward, city landmark, rural site, volcano,
    * or natural landmark) actually drawn on screen under `(sx, sy)`.
    */
-  readonly findClickableSymbolAt = (sx: number, sy: number): ClickableSymbolResult | null =>
-    mapViewportViewFindClickableSymbolAt(this, sx, sy);
+  readonly findClickableSymbolAt = (
+    sx: number,
+    sy: number,
+    extraPadPx: number = 0,
+  ): ClickableSymbolResult | null => mapViewportViewFindClickableSymbolAt(this, sx, sy, extraPadPx);
 
   readonly applyHoveredSymbol = (hitSym: ClickableSymbolResult | null): void =>
     mapViewportViewApplyHoveredSymbol(this, hitSym);
@@ -169,9 +176,15 @@ export class MapViewportViewState1 {
 
   readonly releasePointerIfCaptured = (pointerId: number) => mapViewportViewReleasePointerIfCaptured(this, pointerId);
 
+  readonly resetPointers = () => mapViewportViewResetPointers(this);
+
   readonly onPointerUp = (e: PointerEvent) => mapViewportViewOnPointerUp(this, e);
 
   readonly onPointerCancel = (e: PointerEvent) => mapViewportViewOnPointerCancel(this, e);
+
+  readonly onLostPointerCapture = (e: PointerEvent) => mapViewportViewOnLostPointerCapture(this, e);
+
+  readonly onCanvasClick = (e: MouseEvent) => mapViewportViewOnCanvasClick(this, e);
 
   readonly onWheel = (e: WheelEvent) => mapViewportViewOnWheel(this, e);
 
@@ -223,7 +236,7 @@ export class MapViewportViewState1 {
 
   lastNavGeometryKey = '';
 
-  readonly activePointers = new Map<number, { x: number; y: number }>();
+  readonly activePointers = new Map<number, ActivePointerEntry>();
 
   readonly capturedPointers = new Set<number>();
 
@@ -239,9 +252,15 @@ export class MapViewportViewState1 {
 
   downClientY = 0;
 
+  downPointerType = 'mouse';
+
   maxMoveDist = 0;
 
+  hasPanned = false;
+
   hadMultiTouch = false;
+
+  lastPointerGestureEndMs = 0;
 
   prevPinchMid: { x: number; y: number } | null = null;
 
