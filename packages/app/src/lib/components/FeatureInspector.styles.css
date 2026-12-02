@@ -162,11 +162,14 @@
   box-shadow: inset 0 0 0 2px var(--studio-bg);
 }
 
+/* A fingertip target is 44px (WCAG 2.5.5). The button itself is that size, not an overflow around
+   it: the close button sits at the card's edge, which clips anything outside it. The icon stays
+   at the top, in line with the title. */
 @media (pointer: coarse) {
-  .close-btn::after {
-    content: '';
-    position: absolute;
-    inset: -0.5rem;
+  .close-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    align-items: flex-start;
   }
 }
 
