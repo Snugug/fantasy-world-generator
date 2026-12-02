@@ -105,16 +105,6 @@
       e.preventDefault();
       e.stopPropagation();
       close();
-      return;
-    }
-    // Back out of the inspector to the map feature it was entered from (Tab forwards leaves the map).
-    const onBody = (e.target as HTMLElement | null)?.dataset.testid === 'inspector-body';
-    if (e.key === 'Tab' && e.shiftKey && onBody && cameFrom) {
-      e.preventDefault();
-      e.stopPropagation();
-      const from = cameFrom;
-      cameFrom = null;
-      restoreFocus(from);
     }
   }
 

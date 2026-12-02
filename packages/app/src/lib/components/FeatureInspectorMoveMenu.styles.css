@@ -1,4 +1,11 @@
 .drag-handle-btn {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0.5rem 0.5rem 0 0;
   cursor: grab;
   touch-action: none;
   -webkit-user-select: none;
@@ -7,18 +14,6 @@
 
 .drag-handle-btn.dragging {
   cursor: grabbing;
-}
-
-.drag-handle-btn {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 2.75rem;
-  height: 2.75rem;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0.5rem 0 0 0;
 }
 
 .drag-handle-btn:hover,
