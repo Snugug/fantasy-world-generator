@@ -25,12 +25,13 @@ export function mapLegendSections(args: MapLegendArgs) {
   const sections: LegendSection[] = [
     {
       id: 'settlements',
-      title: 'Settlements',
+      title: 'Points of Interest',
       entries: [
         { id: 'settlement-capital', label: 'Capital', description: 'Seat of a realm.', sample: { kind: 'marker', shape: 'star' } },
         { id: 'settlement-provincial', label: 'Provincial seat', description: 'Governs one of a realm’s provinces.', sample: { kind: 'marker', shape: 'ring-dot' } },
         { id: 'settlement-municipal', label: 'Municipal seat', description: 'A town that governs the country round it.', sample: { kind: 'marker', shape: 'dot' } },
         { id: 'settlement-none', label: 'Town or village', description: 'Every other settlement.', sample: { kind: 'marker', shape: 'ring' } },
+        ...ruralSiteEntries(style),
       ],
     },
     {
@@ -320,6 +321,51 @@ export function mapLegendSections(args: MapLegendArgs) {
       l.visible !== false,
   );
   return { sections, showEconomyLegend };
+}
+
+/** The countryside site markers, each listed only while the map layer that draws it is shown. */
+function ruralSiteEntries(style: MapLegendArgs['style']): LegendEntry[] {
+  const shown = (id: string) => style.layers.some((l) => l.id === id && l.visible !== false);
+  const entries: LegendEntry[] = [];
+  if (shown('rural-sites')) {
+    entries.push(
+      {
+        id: 'rural-site-agriculture',
+        label: 'Farmstead',
+        description: 'Arable estate, grain farm, or wetland terrace complex.',
+        sample: { kind: 'marker', shape: 'rural-agriculture' },
+      },
+      {
+        id: 'rural-site-orchard',
+        label: 'Orchard or timber camp',
+        description: 'Vineyard, grove estate, charcoal works, or logging camp.',
+        sample: { kind: 'marker', shape: 'rural-orchard' },
+      },
+      {
+        id: 'rural-site-livestock',
+        label: 'Ranch or pasture',
+        description: 'Sheep farm, dairy farm, horse ranch, or cattle range.',
+        sample: { kind: 'marker', shape: 'rural-livestock' },
+      },
+    );
+  }
+  if (shown('mines-quarries')) {
+    entries.push({
+      id: 'rural-site-mining',
+      label: 'Mine, quarry, or saltworks',
+      description: 'Ore workings, gemstone mine, quarry, or evaporation pans.',
+      sample: { kind: 'marker', shape: 'rural-mining' },
+    });
+  }
+  if (shown('rural-sites')) {
+    entries.push({
+      id: 'rural-site-industry',
+      label: 'Rural industry',
+      description: 'Watermill, windmill, smelter, kiln, winery, or tannery.',
+      sample: { kind: 'marker', shape: 'rural-industry' },
+    });
+  }
+  return entries;
 }
 
 export type MapLegendSections = ReturnType<typeof mapLegendSections>;
