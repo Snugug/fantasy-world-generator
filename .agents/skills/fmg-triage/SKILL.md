@@ -10,11 +10,11 @@ description: >-
 
 # FMG Open-Issue & Column Triage Workflow
 
-Use this skill to walk through open issues in **FMG Backlog** (`Project #3`) **one by one**, verifying each against the actual codebase before proposing an action. Defaults to **`Backlog`** (+ untriaged open repo issues), or targets another column (such as **`Todo`** or **`Icebox`**) when requested by the user.
+Use this skill to walk through open issues in **FMG Backlog** (`Project #3`) **one by one**, verifying each against the actual codebase and the other open issues (blockers) before proposing an action. Column meanings (`Todo`, `Backlog`, `Icebox`, …) are defined in the `fmg-backlog` skill. In short, `Icebox` holds things the owner wants to get to but that aren't ready to be taken on yet. Defaults to **`Backlog`** (+ untriaged open repo issues), or targets another column (such as **`Todo`** or **`Icebox`**) when requested by the user.
 
 ## 1. Determine Target Column & Build the Triage Queue
 
-Fetch **FMG Backlog** project items (and open repository issues when running default `Backlog` triage, since external open-source contributors may open issues not yet attached to Project #3):
+Fetch **FMG Backlog** project items (Priority and Size are issue fields, so use `fmg-backlog`'s `board.graphql` query when you need them) (and open repository issues when running default `Backlog` triage, since external open-source contributors may open issues not yet attached to Project #3):
 
 ```bash
 gh project item-list 3 --owner Snugug --limit 100 --format json
@@ -37,6 +37,12 @@ For the current issue `#<N>`:
    - Is the problem or feature request still present/unimplemented in current code?
    - If the issue has multiple checkboxes/bullets, which ones are still relevant vs. already resolved?
    - Are appropriate labels (`bug`, `enhancement`, `accessibility`, `documentation`) already applied, or should any be added?
+   - Does it have a **Size** (and is it still right)? If it is `XL` and covers several separable pieces, propose making it an **Epic** with sub-issues.
+3. **Check blockers against the other open issues.** See the `fmg-backlog` skill for the column meanings and the `blocked_by` API calls.
+   - Read the issue's existing `blocked_by` list. Note any blocker that is now closed, since it no longer blocks.
+   - Compare the issue against every other **open** issue (all columns, including `In Progress`). Is it actually blocked by one: would the other issue's work rewrite, replace, or be a prerequisite for this one, or make this work wasted if it were done first? If so, propose adding the missing `blocked_by` link and say concretely why.
+   - Also check the reverse: does this issue block another open issue that isn't marked yet? Propose that link too.
+   - Don't propose a link just because two issues touch the same area. The test is whether one must land before the other is worth doing.
 
 ## 3. Present Assessment & Ask for Disposition
 
@@ -44,9 +50,11 @@ Present a concise summary for `#<N>` (`[#<N> — <Title>](<url>)`, noting curren
 
 - **If STILL RELEVANT (fully or partially):**
   - Explain concretely *why* it is still relevant, citing the specific files/functions/tests checked (and noting any sub-items already done).
-  - Propose a **Priority (`P0`, `P1`, `P2`, or `P3`)** (and any missing labels):
+  - Propose a **Priority (`P0`, `P1`, `P2`, or `P3`)** and **Size** (and any missing labels):
     - When triaging `Backlog`, `Icebox`, or unattached issues: propose promoting to **`Todo`** with that Priority (unless the user prefers keeping it in `Icebox` / `Backlog` or moving elsewhere).
     - When triaging `Todo`: propose keeping it in **`Todo`** with the confirmed/adjusted Priority (or demoting to `Backlog` / `Icebox` if appropriate).
+    - If it is blocked by a still-open issue, it isn't ready to be taken on. Usually propose **`Icebox`** (wanted, not ready yet), with the blocker linked. The owner may still keep a blocked issue in `Todo` to mark it as next once its blocker closes. That's fine: "what's next" skips blocked `Todo` items until then.
+  - List any blockers you propose adding or removing.
   - Wait for the user to approve, adjust the priority/column, or reject the issue.
 - **If NO LONGER RELEVANT (already solved or superseded in code):**
   - Explain concretely *why* it is already resolved/obsolete, citing the code or commits that addressed it.
@@ -65,11 +73,13 @@ Only after the user confirms how to handle `#<N>`:
    ```bash
    gh issue edit <N> --repo Snugug/fantasy-world-generator --add-label "<label1>,<label2>"
    ```
-3. Set the confirmed **Priority** and target **Status** column (`Todo` by default, or `Backlog` / `Icebox` if directed):
+3. Set the confirmed **Priority** and **Size** (issue fields) and target **Status** column (`Todo` by default, or `Backlog` / `Icebox` if directed):
    ```bash
-   gh project item-edit 3 --owner Snugug --url <issue-url> --field "Priority" --value "<P0|P1|P2|P3>"
+   bash .agents/skills/fmg-backlog/set-issue-field.sh <N> Priority <P0|P1|P2|P3>
+   bash .agents/skills/fmg-backlog/set-issue-field.sh <N> Size <XS|S|M|L|XL>
    gh project item-edit 3 --owner Snugug --url <issue-url> --field "Status" --value "<Todo|Backlog|Icebox>"
    ```
+4. Add or remove the approved blockers (`fmg-backlog` → **Blockers**). Read the `blocked_by` list back to confirm.
 
 ### B. Already Solved / Superseded → Close as `Done` (`completed`)
 ```bash
