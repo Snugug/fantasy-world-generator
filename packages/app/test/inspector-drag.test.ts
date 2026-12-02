@@ -8,6 +8,7 @@ import {
   describeDragDestination,
   dockPosition,
   exceedsDragThreshold,
+  resolveInspectorTabWrap,
   stepPosition,
 } from '../src/lib/inspector-drag.js';
 
@@ -114,5 +115,24 @@ describe('inspector-drag geometry helpers', () => {
     expect(describeDragDestination({ left: 20, top: 500 }, PANEL, VIEWPORT)).toBe('bottom-left');
     expect(describeDragDestination({ left: 420, top: 500 }, PANEL, VIEWPORT)).toBe('bottom');
     expect(describeDragDestination({ left: 820, top: 500 }, PANEL, VIEWPORT)).toBe('bottom-right');
+  });
+
+  it('wraps Tab and Shift+Tab at inspector focus boundaries without hijacking interior stops', () => {
+    const items = ['move', 'close', 'body', 'crumb', 'ward'] as const;
+
+    expect(resolveInspectorTabWrap(items, 'ward', false)).toBe('move');
+    expect(resolveInspectorTabWrap(items, 'move', true)).toBe('ward');
+
+    expect(resolveInspectorTabWrap(items, 'move', false)).toBeNull();
+    expect(resolveInspectorTabWrap(items, 'close', false)).toBeNull();
+    expect(resolveInspectorTabWrap(items, 'close', true)).toBeNull();
+    expect(resolveInspectorTabWrap(items, 'body', false)).toBeNull();
+    expect(resolveInspectorTabWrap(items, 'body', true)).toBeNull();
+    expect(resolveInspectorTabWrap(items, 'ward', true)).toBeNull();
+
+    expect(resolveInspectorTabWrap([], 'move', false)).toBeNull();
+    expect(resolveInspectorTabWrap(items, null, false)).toBeNull();
+    expect(resolveInspectorTabWrap(['only'], 'only', false)).toBe('only');
+    expect(resolveInspectorTabWrap(['only'], 'only', true)).toBe('only');
   });
 });
