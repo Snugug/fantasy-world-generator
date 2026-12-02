@@ -120,7 +120,7 @@
   />
 
   <p id="map-keyboard-help" class="visually-hidden">
-    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map. Inside a map layer, arrow keys move between items, Enter goes deeper, Escape steps back out, and Tab leaves the map. On an item, Space shows or hides its details popup. While the popup is open, Tab moves into it, Shift+Tab reaches its header controls, Tab wraps within it, Escape comes back to the item, and Escape on the item closes the popup.
+    Use arrow keys to pan, plus and minus to zoom, 0 to reset view, Control+F or slash to find a location, or Enter to browse realms and cities inside the map; with a details popup open, Enter goes into the item it shows. Inside a map layer, arrow keys move between items, Enter goes deeper, Escape steps back out, and Tab leaves the map. On an item, Space shows or hides its details popup. While the popup is open, Tab moves into it, Shift+Tab reaches its header controls, Tab wraps within it, Escape comes back to the item, and Escape on the item closes the popup. Closing the popup from inside it always comes back to the item it showed.
   </p>
   <div
     class="visually-hidden map-live-region"

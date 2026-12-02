@@ -9,6 +9,30 @@ export type ClickableSymbolResult =
   | { kind: 'natural-landmark'; landmark: NaturalLandmarkSummary }
   | { kind: 'volcano'; volcano: Volcano };
 
+/**
+ * Enter on the map with the inspector open goes into the item it shows (#6): the same as Enter on
+ * that item on the map, with focus on it at its own depth. Lakes, peaks, forests and volcanoes,
+ * which are not map items, are zoomed to. False when the inspector shows nothing to go into.
+ */
+function zoomToInspected(self: MapViewportView): boolean {
+  const store = self.props.store;
+  const inspected = store.inspected;
+  const feature = self.inspectedFeature();
+  if (feature) {
+    void self.focusFeatureInPlace(feature).then(() => self.onActivateFeature(feature));
+    return true;
+  }
+  if (inspected?.forcedNaturalLandmarkId) {
+    store.goToNaturalLandmark(inspected.forcedNaturalLandmarkId);
+    return true;
+  }
+  if (inspected?.forcedVolcanoId != null) {
+    store.goToVolcano(inspected.forcedVolcanoId);
+    return true;
+  }
+  return false;
+}
+
 /** `MapViewportView.onViewportKeyDown`. */
 export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: KeyboardEvent) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -32,6 +56,7 @@ export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: Keybo
     case ' ':
       if (target === self.canvasEl) {
         e.preventDefault();
+        if (self.props.store.inspectorShown && zoomToInspected(self)) break;
         if (
           self.props.store.activeStreetSettlementId !== null &&
           self.props.store.zoom >= STREET_A11Y_MIN_ZOOM

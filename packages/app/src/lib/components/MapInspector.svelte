@@ -20,8 +20,11 @@
     cameraKey: string;
     hoveredNaturalLandmarkId?: string | null;
     hoveredWard?: { settlementId: number; wardId: string } | null;
-    /** Puts keyboard focus back on the map where it was before it moved into the inspector. */
-    restoreFocus: (from: HTMLElement | null) => void;
+    /**
+     * Puts keyboard focus back on the map: on the item the inspector was showing, else where focus
+     * was before it moved into the inspector.
+     */
+    restoreFocus: (from: HTMLElement | null, inspected: WorldStudioStore['inspected']) => void;
   } = $props();
 
   let popoverEl: HTMLElement | undefined = $state();
@@ -93,10 +96,11 @@
   /** Closes the inspector; focus that was inside it goes back to the map, to the place it came from. */
   function close(): void {
     const wasInside = focusInside();
+    const shown = store.inspected ?? lastInspected;
     customPos = null;
     lastInspected = null;
     store.closeInspector();
-    if (wasInside) restoreFocus(cameFrom);
+    if (wasInside) restoreFocus(cameFrom, shown);
     cameFrom = null;
   }
 

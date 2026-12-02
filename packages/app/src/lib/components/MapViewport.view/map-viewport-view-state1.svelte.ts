@@ -9,11 +9,14 @@ import {
 } from '../../map-a11y/model.js';
 import { mapLabelBox } from '../../map-label-box.js';
 import { isOverlayChecked } from '../../studioHelpers.js';
+import type { WorldStudioStore } from '../../worldStore.svelte.js';
 import type MapInspector from '../MapInspector.svelte';
 import { type FallbackComponent, type MapViewportProps, pendingMapViewportProps } from './map-viewport-props.js';
 import {
   mapViewportViewCapturePinchBaseline,
   mapViewportViewCloseFinderDismissed,
+  mapViewportViewFocusFeatureInPlace,
+  mapViewportViewInspectedFeature,
   mapViewportViewOnFeatureKeyDown,
   mapViewportViewOnFinderSelect,
   mapViewportViewOnSelectionChange,
@@ -148,8 +151,13 @@ export class MapViewportViewState1 {
 
   readonly onFeatureKeyDown = (e: KeyboardEvent, feature: MapA11yFeature) => mapViewportViewOnFeatureKeyDown(this, e, feature);
 
-  /** Focus comes back from the inspector to the map feature it left, without moving the map or reopening the inspector. */
-  readonly restoreFocusFromInspector = (from: HTMLElement | null) => mapViewportViewRestoreFocusFromInspector(this, from);
+  /** Focus comes back from the inspector to the item it was showing, at its depth on the map, without moving the map or reopening the inspector. */
+  readonly restoreFocusFromInspector = (from: HTMLElement | null, inspected: WorldStudioStore['inspected']) =>
+    void mapViewportViewRestoreFocusFromInspector(this, from, inspected);
+
+  readonly inspectedFeature = () => mapViewportViewInspectedFeature(this, this.props.store.inspected);
+
+  readonly focusFeatureInPlace = (feature: MapA11yFeature) => mapViewportViewFocusFeatureInPlace(this, feature);
 
   readonly onShellFocusOut = (e: FocusEvent) => mapViewportViewOnShellFocusOut(this, e);
 

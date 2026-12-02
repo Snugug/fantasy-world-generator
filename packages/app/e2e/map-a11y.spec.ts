@@ -755,6 +755,56 @@ test('the inspector popup is reached and closed from the keyboard without losing
   await expect(page.getByTestId('map-focus-badge')).toHaveAttribute('data-feature-name', ((await next.textContent()) ?? '').trim());
 });
 
+// Owner, 2026-12-01 (#6): the item the inspector shows is the place on the map, however the
+// inspector was opened. Closing it from inside comes back to that item at its own depth, and Enter
+// on the map while it is shown goes into that item, not the first realm.
+test('an item opened by click is where focus returns on close, and where Enter on the map goes', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorld(page, WORLD_TIMEOUT);
+
+  const canvas = page.getByTestId('map-canvas');
+  const shell = page.locator('.map-viewport-shell');
+  const inspector = page.getByTestId('feature-inspector');
+  const title = page.getByTestId('inspector-title');
+  await expect(canvas).toHaveAttribute('data-capital-screen-x', /.+/);
+  const capX = Number(await canvas.getAttribute('data-capital-screen-x'));
+  const capY = Number(await canvas.getAttribute('data-capital-screen-y'));
+
+  const openCapitalByClick = async (): Promise<string> => {
+    await canvas.click({ position: { x: capX, y: capY } });
+    await expect(page.getByTestId('inspector-kind')).toHaveAttribute('data-kind', 'Capital', { timeout: 10_000 });
+    await expect(canvas).toBeFocused();
+    return ((await title.textContent()) ?? '').trim();
+  };
+
+  // Closed from inside, with the close button or Escape: focus is on the town, among the towns.
+  for (const closeWith of ['button', 'Escape'] as const) {
+    const town = await openCapitalByClick();
+    const centred = await getCameraCenter(canvas);
+    await page.keyboard.press('Tab');
+    expect(await inspector.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    if (closeWith === 'button') await page.getByTestId('inspector-close').click();
+    else await page.keyboard.press('Escape');
+    await expect(inspector).toBeHidden();
+    const focused = page.locator('button[data-map-feature-kind="city"]:focus');
+    await expect(focused).toHaveText(town);
+    await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+    await expect(inspector).toBeHidden();
+    expect(await getCameraCenter(canvas)).toEqual(centred);
+  }
+
+  // Enter on the map with the town inspected goes into that town.
+  const town = await openCapitalByClick();
+  const settlementId = await page
+    .locator('button[data-map-feature-kind="city"]', { hasText: town })
+    .first()
+    .getAttribute('data-map-feature-id');
+  await page.keyboard.press('Enter');
+  await expect(shell).toHaveAttribute('data-map-layer', 'streets', { timeout: 15_000 });
+  const inside = page.locator('button[data-map-feature-id]:focus');
+  await expect(inside).toHaveAttribute('data-map-feature-id', new RegExp(`^(ward|landmark)-${settlementId!.replace('city-', '')}-`));
+});
+
 // Owner, 2026-11-25: in a town's inspector every ward and every institution is a button that zooms
 // straight to it with the inspector open on it; a ward inspected is outlined on the map, and a
 // landmark's inspector says which ward it is in.
