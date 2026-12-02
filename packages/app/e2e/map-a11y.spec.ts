@@ -684,10 +684,10 @@ test('the inspector popup is reached and closed from the keyboard without losing
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
   const centred = await getCameraCenter(canvas);
 
-  // Into the popup, through it, and back to the same item: the map has not moved and the layer is kept.
+  // Into the popup, up to its header controls via Shift+Tab, wrapping within it, and back via Escape.
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('inspector-body')).toBeFocused();
-  // On through the popup: breadcrumbs first when present (else wards/close), then wards/close cleanly.
+  // On through the popup: breadcrumbs first when present (else wards), keeping map layer intact.
   await page.keyboard.press('Tab');
   const firstCrumb = page.getByTestId('inspector-breadcrumbs').getByRole('button').first();
   if ((await firstCrumb.count()) > 0) {
@@ -696,18 +696,35 @@ test('the inspector popup is reached and closed from the keyboard without losing
     await expect(page.getByTestId('inspector-wards').getByRole('button').first()).toBeFocused();
   }
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');
-  await page.getByTestId('inspector-close').focus();
-  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
-  // And back out the way it came in.
+
+  // Shift+Tab from the body steps directly up to Close then Move without tabbing through the whole card.
   await page.getByTestId('inspector-body').focus();
   await page.keyboard.press('Shift+Tab');
-  await expect(city).toBeFocused();
+  await expect(page.getByTestId('inspector-close')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('inspector-drag-handle')).toBeFocused();
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+
+  // Shift+Tab from Move wraps to the last focusable item inside the inspector (never tabs out).
+  await page.keyboard.press('Shift+Tab');
+  const wrappedInsideInspector = await inspector.evaluate((el) => {
+    const active = document.activeElement;
+    return Boolean(active && el.contains(active) && active !== el.querySelector('[data-testid="inspector-drag-handle"]'));
+  });
+  expect(wrappedInsideInspector).toBe(true);
+  await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+
+  // Tab from that last focusable item wraps back around to Move -> Close -> body.
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('inspector-drag-handle')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('inspector-close')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('inspector-body')).toBeFocused();
   await expect(inspector).toBeVisible();
   expect(await getCameraCenter(canvas)).toEqual(centred);
 
   // Escape inside the popup closes it and comes back to the item.
-  await page.keyboard.press('Tab');
-  await expect(page.getByTestId('inspector-body')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(inspector).toBeHidden();
   await expect(city).toBeFocused();
@@ -736,6 +753,56 @@ test('the inspector popup is reached and closed from the keyboard without losing
 
   // The item's name pill carries the name alone: what it is and where is in the popup.
   await expect(page.getByTestId('map-focus-badge')).toHaveAttribute('data-feature-name', ((await next.textContent()) ?? '').trim());
+});
+
+// Owner, 2026-12-01 (#6): the item the inspector shows is the place on the map, however the
+// inspector was opened. Closing it from inside comes back to that item at its own depth, and Enter
+// on the map while it is shown goes into that item, not the first realm.
+test('an item opened by click is where focus returns on close, and where Enter on the map goes', async ({ page }) => {
+  await page.goto('/');
+  await waitForWorld(page, WORLD_TIMEOUT);
+
+  const canvas = page.getByTestId('map-canvas');
+  const shell = page.locator('.map-viewport-shell');
+  const inspector = page.getByTestId('feature-inspector');
+  const title = page.getByTestId('inspector-title');
+  await expect(canvas).toHaveAttribute('data-capital-screen-x', /.+/);
+  const capX = Number(await canvas.getAttribute('data-capital-screen-x'));
+  const capY = Number(await canvas.getAttribute('data-capital-screen-y'));
+
+  const openCapitalByClick = async (): Promise<string> => {
+    await canvas.click({ position: { x: capX, y: capY } });
+    await expect(page.getByTestId('inspector-kind')).toHaveAttribute('data-kind', 'Capital', { timeout: 10_000 });
+    await expect(canvas).toBeFocused();
+    return ((await title.textContent()) ?? '').trim();
+  };
+
+  // Closed from inside, with the close button or Escape: focus is on the town, among the towns.
+  for (const closeWith of ['button', 'Escape'] as const) {
+    const town = await openCapitalByClick();
+    const centred = await getCameraCenter(canvas);
+    await page.keyboard.press('Tab');
+    expect(await inspector.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    if (closeWith === 'button') await page.getByTestId('inspector-close').click();
+    else await page.keyboard.press('Escape');
+    await expect(inspector).toBeHidden();
+    const focused = page.locator('button[data-map-feature-kind="city"]:focus');
+    await expect(focused).toHaveText(town);
+    await expect(shell).toHaveAttribute('data-map-layer', 'cities');
+    await expect(inspector).toBeHidden();
+    expect(await getCameraCenter(canvas)).toEqual(centred);
+  }
+
+  // Enter on the map with the town inspected goes into that town.
+  const town = await openCapitalByClick();
+  const settlementId = await page
+    .locator('button[data-map-feature-kind="city"]', { hasText: town })
+    .first()
+    .getAttribute('data-map-feature-id');
+  await page.keyboard.press('Enter');
+  await expect(shell).toHaveAttribute('data-map-layer', 'streets', { timeout: 15_000 });
+  const inside = page.locator('button[data-map-feature-id]:focus');
+  await expect(inside).toHaveAttribute('data-map-feature-id', new RegExp(`^(ward|landmark)-${settlementId!.replace('city-', '')}-`));
 });
 
 // Owner, 2026-11-25: in a town's inspector every ward and every institution is a button that zooms
@@ -809,44 +876,143 @@ test('the floating inspector can be grabbed, dragged, moved via keyboard or menu
   const live = page.getByTestId('inspector-move-live');
   const body = page.getByTestId('inspector-body');
 
+  const kindIcon = page.getByTestId('inspector-kind');
+
   await canvas.click({ position: { x: 900, y: 460 } });
   await expect(inspector).toBeVisible({ timeout: 10_000 });
   await expect(inspector).toHaveAttribute('data-repositioned', 'false');
   await expect(inspector).not.toContainText('drag_indicator');
+  await expect(inspector).not.toContainText('drag_pan');
   await expect(handle).toBeVisible();
+  await expect(handle).toHaveText('');
 
-  // Zero layout shift when hovering or focusing the header drag handle.
+  // Handle spans the header behind icon, title text, and close button (no icon or text chrome).
+  const initialHeadBox = (await head.boundingBox())!;
+  const initialHandleBox = (await handle.boundingBox())!;
+  expect(Math.abs(initialHandleBox.width - initialHeadBox.width)).toBeLessThanOrEqual(2);
+  expect(Math.abs(initialHandleBox.height - initialHeadBox.height)).toBeLessThanOrEqual(2);
+
+  const findEmptyHeaderPoint = async (): Promise<{ x: number; y: number }> => {
+    const pt = await head.evaluate((headEl) => {
+      const handleEl = headEl.querySelector<HTMLElement>('[data-testid="inspector-drag-handle"]');
+      const closeEl = headEl.querySelector<HTMLElement>('[data-testid="inspector-close"]');
+      if (!handleEl || !closeEl) return null;
+      const hr = headEl.getBoundingClientRect();
+      const cr = closeEl.getBoundingClientRect();
+      const candidates = [
+        { x: cr.left - 12, y: hr.top + hr.height * 0.5 },
+        { x: cr.left - 36, y: hr.top + hr.height * 0.5 },
+        { x: hr.left + 4, y: hr.top + 4 },
+        { x: hr.left + hr.width * 0.5, y: hr.top + 3 },
+      ];
+      for (const c of candidates) {
+        if (document.elementFromPoint(c.x, c.y) === handleEl) return c;
+      }
+      return null;
+    });
+    expect(pt).not.toBeNull();
+    return pt!;
+  };
+
+  // Zero layout shift when hovering or focusing the header controls.
   const snapRects = async () => ({
     card: await inspector.boundingBox(),
+    kind: await kindIcon.boundingBox(),
     title: await title.boundingBox(),
+    handle: await handle.boundingBox(),
     close: await closeBtn.boundingBox(),
   });
   const baseRects = await snapRects();
-  await handle.hover();
+  const emptyPt0 = await findEmptyHeaderPoint();
+  await page.mouse.move(emptyPt0.x, emptyPt0.y);
   expect(await snapRects()).toEqual(baseRects);
   await handle.focus();
   expect(await snapRects()).toEqual(baseRects);
+  await closeBtn.hover();
+  expect(await snapRects()).toEqual(baseRects);
+  await closeBtn.focus();
+  expect(await snapRects()).toEqual(baseRects);
 
-  // Body text stays selectable while header/handle suppress selection for dragging.
+  // Header icon keeps its unobstructed hover tooltip (`title`) matching `data-kind`.
+  const expectedKind = await kindIcon.getAttribute('data-kind');
+  expect(expectedKind).toBeTruthy();
+  await expect(kindIcon).toHaveAttribute('title', expectedKind!);
+  const iconHitOk = await kindIcon.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return Boolean(hit && (hit === el || el.contains(hit)));
+  });
+  expect(iconHitOk).toBe(true);
+
+  // Title text and body text remain selectable/copyable, and dragging the title does not drag the card.
   expect(await body.evaluate((el) => getComputedStyle(el).userSelect)).not.toBe('none');
+  const titleMetrics = await title.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + r.height / 2);
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    const selected = sel?.toString() ?? '';
+    sel?.removeAllRanges();
+    return {
+      userSelect: cs.userSelect,
+      whiteSpace: cs.whiteSpace,
+      textOverflow: cs.textOverflow,
+      hitOk: Boolean(hit && (hit === el || el.contains(hit))),
+      selected,
+      text: el.textContent ?? '',
+    };
+  });
+  expect(titleMetrics.userSelect).not.toBe('none');
+  expect(titleMetrics.whiteSpace).not.toBe('nowrap');
+  expect(titleMetrics.textOverflow).not.toBe('ellipsis');
+  expect(titleMetrics.hitOk).toBe(true);
+  expect(titleMetrics.selected.trim()).toBe(titleMetrics.text.trim());
 
-  // Pointer drag by the header detaches from anchor and clamps within viewport.
-  const headBox = (await head.boundingBox())!;
-  const startX = headBox.x + headBox.width * 0.5;
-  const startY = headBox.y + headBox.height * 0.5;
-  await page.mouse.move(startX, startY);
+  // Long titles wrap onto multiple lines without horizontal truncation.
+  const wrapCheck = await head.evaluate((headEl) => {
+    const titleEl = headEl.querySelector<HTMLElement>('[data-testid="inspector-title"]')!;
+    const headingEl = headEl.querySelector<HTMLElement>('#inspector-title')!;
+    const orig = titleEl.textContent ?? '';
+    const beforeH = headEl.getBoundingClientRect().height;
+    titleEl.textContent = 'High Citadel of Sovereign Tirilmar-by-the-Sea';
+    const afterH = headEl.getBoundingClientRect().height;
+    const clipped = headingEl.scrollWidth > headingEl.clientWidth + 1;
+    titleEl.textContent = orig;
+    return { beforeH, afterH, clipped };
+  });
+  expect(wrapCheck.afterH).toBeGreaterThan(wrapCheck.beforeH);
+  expect(wrapCheck.clipped).toBe(false);
+
+  // Dragging across the title selects text and does not reposition the inspector or open the move menu.
+  const titleBox = (await title.boundingBox())!;
+  await page.mouse.move(titleBox.x + 2, titleBox.y + titleBox.height * 0.5);
   await page.mouse.down();
-  await page.mouse.move(startX + 120, startY + 80, { steps: 8 });
+  await page.mouse.move(titleBox.x + Math.max(24, titleBox.width - 2), titleBox.y + titleBox.height * 0.5, { steps: 4 });
+  await page.mouse.up();
+  await expect(inspector).toHaveAttribute('data-repositioned', 'false');
+  await expect(moveMenu).toBeHidden();
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
+  // Pointer drag on empty header space detaches from anchor and clamps within viewport without opening the menu.
+  const dragPt1 = await findEmptyHeaderPoint();
+  await page.mouse.move(dragPt1.x, dragPt1.y);
+  await page.mouse.down();
+  await page.mouse.move(dragPt1.x + 120, dragPt1.y + 80, { steps: 8 });
   await page.mouse.up();
 
   await expect(inspector).toHaveAttribute('data-repositioned', 'true');
+  await expect(moveMenu).toBeHidden();
   const afterDrag = (await inspector.boundingBox())!;
   expect(Math.round(afterDrag.x - baseRects.card!.x)).toBeCloseTo(120, -1);
   expect(Math.round(afterDrag.y - baseRects.card!.y)).toBeCloseTo(80, -1);
 
   const vp = page.viewportSize()!;
-  const headBox2 = (await head.boundingBox())!;
-  await page.mouse.move(headBox2.x + headBox2.width * 0.5, headBox2.y + headBox2.height * 0.5);
+  const dragPt2 = await findEmptyHeaderPoint();
+  await page.mouse.move(dragPt2.x, dragPt2.y);
   await page.mouse.down();
   await page.mouse.move(vp.width + 300, vp.height + 300, { steps: 8 });
   await page.mouse.up();
@@ -856,13 +1022,11 @@ test('the floating inspector can be grabbed, dragged, moved via keyboard or menu
   expect(clampedBox.x + clampedBox.width).toBeLessThanOrEqual(vp.width + 1);
   expect(clampedBox.y + clampedBox.height).toBeLessThanOrEqual(vp.height + 1);
 
-  // Dragging the handle button moves the inspector without opening the move menu.
-  const handleBox = (await handle.boundingBox())!;
-  const hx = handleBox.x + handleBox.width * 0.5;
-  const hy = handleBox.y + handleBox.height * 0.5;
-  await page.mouse.move(hx, hy);
+  // Dragging the empty header space moves the inspector without opening the move menu.
+  const dragPt3 = await findEmptyHeaderPoint();
+  await page.mouse.move(dragPt3.x, dragPt3.y);
   await page.mouse.down();
-  await page.mouse.move(hx - 140, hy - 90, { steps: 8 });
+  await page.mouse.move(dragPt3.x - 140, dragPt3.y - 90, { steps: 8 });
   await page.mouse.up();
   await expect(moveMenu).toBeHidden();
   const afterHandleDrag = (await inspector.boundingBox())!;
@@ -897,7 +1061,8 @@ test('the floating inspector can be grabbed, dragged, moved via keyboard or menu
   await expect(live).toContainText('Inspector position reset');
 
   // Single-pointer move menu: Escape closes only the menu; Dock right & Reset position work cleanly.
-  await handle.click();
+  const clickPt1 = await findEmptyHeaderPoint();
+  await page.mouse.click(clickPt1.x, clickPt1.y);
   await expect(moveMenu).toBeVisible();
   await expect(handle).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');
@@ -905,7 +1070,8 @@ test('the floating inspector can be grabbed, dragged, moved via keyboard or menu
   await expect(inspector).toBeVisible();
   await expect(handle).toBeFocused();
 
-  await handle.click();
+  const clickPt2 = await findEmptyHeaderPoint();
+  await page.mouse.click(clickPt2.x, clickPt2.y);
   await expect(moveMenu).toBeVisible();
   await page.getByTestId('inspector-dock-right').click();
   await expect(moveMenu).toBeHidden();
@@ -931,7 +1097,8 @@ test('the floating inspector can be grabbed, dragged, moved via keyboard or menu
   expect(await inspector.evaluate(() => (window as unknown as { __inspectorCloseToggles: number }).__inspectorCloseToggles)).toBe(0);
   expect(await inspector.boundingBox()).toEqual(dockedRight);
 
-  await handle.click();
+  const clickPt3 = await findEmptyHeaderPoint();
+  await page.mouse.click(clickPt3.x, clickPt3.y);
   await page.getByTestId('inspector-reset-pos').click();
   await expect(inspector).toHaveAttribute('data-repositioned', 'false');
 

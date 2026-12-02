@@ -3,6 +3,7 @@
   // is focused from the keyboard, then a popover tethered to that place. The tether is a marker
   // element laid out at the place's point on screen: the map's own feature elements are placed
   // with transforms (in the canvas and in its fallback overlay), which anchor positioning ignores.
+  import { computeInspectorAnchor } from '../inspector/inspector-anchor.js';
   import { ringsToSvgPath } from '../inspector/inspector-model.js';
   import type { Point } from '../inspector-drag.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';
@@ -19,8 +20,11 @@
     cameraKey: string;
     hoveredNaturalLandmarkId?: string | null;
     hoveredWard?: { settlementId: number; wardId: string } | null;
-    /** Puts keyboard focus back on the map where it was before it moved into the inspector. */
-    restoreFocus: (from: HTMLElement | null) => void;
+    /**
+     * Puts keyboard focus back on the map: on the item the inspector was showing, else where focus
+     * was before it moved into the inspector.
+     */
+    restoreFocus: (from: HTMLElement | null, inspected: WorldStudioStore['inspected']) => void;
   } = $props();
 
   let popoverEl: HTMLElement | undefined = $state();
@@ -92,10 +96,11 @@
   /** Closes the inspector; focus that was inside it goes back to the map, to the place it came from. */
   function close(): void {
     const wasInside = focusInside();
+    const shown = store.inspected ?? lastInspected;
     customPos = null;
     lastInspected = null;
     store.closeInspector();
-    if (wasInside) restoreFocus(cameFrom);
+    if (wasInside) restoreFocus(cameFrom, shown);
     cameFrom = null;
   }
 
@@ -104,16 +109,6 @@
       e.preventDefault();
       e.stopPropagation();
       close();
-      return;
-    }
-    // Back out of the inspector to the map feature it was entered from (Tab forwards leaves the map).
-    const onBody = (e.target as HTMLElement | null)?.dataset.testid === 'inspector-body';
-    if (e.key === 'Tab' && e.shiftKey && onBody && cameFrom) {
-      e.preventDefault();
-      e.stopPropagation();
-      const from = cameFrom;
-      cameFrom = null;
-      restoreFocus(from);
     }
   }
 
@@ -226,7 +221,11 @@
     };
   });
 
-  const shouldShowPopover = $derived(Boolean(anchorAt || (customPos && shownInspected)));
+  const anchorBox = $derived(computeInspectorAnchor(anchorAt, store.viewportWidth, store.viewportHeight));
+
+  const shouldShowPopover = $derived(
+    Boolean((anchorBox && anchorBox.visible) || (customPos && shownInspected)),
+  );
 
   $effect(() => {
     const el = popoverEl;
@@ -274,13 +273,13 @@
   </svg>
 {/if}
 
-{#if anchorAt}
+{#if anchorBox && anchorBox.visible}
   <span
     class="inspect-anchor"
     data-testid="inspect-anchor"
     aria-hidden="true"
-    style:left="{anchorAt[0].toFixed(1)}px"
-    style:top="{anchorAt[1].toFixed(1)}px"
+    style:left="{anchorBox.left.toFixed(1)}px"
+    style:top="{anchorBox.top.toFixed(1)}px"
   ></span>
 {/if}
 

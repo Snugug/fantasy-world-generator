@@ -281,8 +281,8 @@ export class MapRenderer {
    * (using the exact non-culled glyph/icon quads uploaded in each visible tile, shader zoom scales,
    * and zoom visibility cutoffs). Returns `null` if no visible clickable label is under `(sx, sy)`.
    */
-  queryVisibleSymbolAt(sx: number, sy: number): VisibleSymbolHit | null {
-    return mapRendererQueryVisibleSymbolAt(this, sx, sy);
+  queryVisibleSymbolAt(sx: number, sy: number, extraPadPx: number = 0): VisibleSymbolHit | null {
+    return mapRendererQueryVisibleSymbolAt(this, sx, sy, extraPadPx);
   }
 
   ensureMrtFramebuffer(width: number, height: number): void {

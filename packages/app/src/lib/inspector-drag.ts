@@ -120,3 +120,45 @@ export function describeDragDestination(
   if (horizontal === 'center') return vertical;
   return `${vertical}-${horizontal}`;
 }
+
+const TABBABLE_SELECTOR =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Resolves the wrap target for Tab/Shift+Tab at the boundaries of the inspector's focus loop.
+ * Returns `null` when focus is on an interior control so native browser Tab order runs.
+ */
+export function resolveInspectorTabWrap<T>(
+  tabbables: readonly T[],
+  active: T | null,
+  shiftKey: boolean,
+): T | null {
+  if (tabbables.length === 0) return null;
+  const first = tabbables[0]!;
+  const last = tabbables[tabbables.length - 1]!;
+  if (!shiftKey && active === last) return first;
+  if (shiftKey && active === first) return last;
+  return null;
+}
+
+/**
+ * Returns the ordered tabbable elements inside `container`, excluding closed nested popovers
+ * and hidden/inert subtrees.
+ */
+export function getInspectorTabbables(container: HTMLElement): HTMLElement[] {
+  const nodes = container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR);
+  const result: HTMLElement[] = [];
+  for (const el of nodes) {
+    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) continue;
+    const nearestPopover = el.closest('[popover]');
+    if (nearestPopover && nearestPopover !== container && !nearestPopover.matches(':popover-open')) {
+      continue;
+    }
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+    }
+    result.push(el);
+  }
+  return result;
+}

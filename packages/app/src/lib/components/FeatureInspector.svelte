@@ -93,15 +93,20 @@
   aria-labelledby="inspector-title"
   onkeydown={view.handleAsideKeyDown}
 >
-  <header class="inspector-head" class:draggable={view.dragReady}>
+  <header class="inspector-head">
     {#if view.subject.isAirship}
-      <span data-testid="inspector-kind" data-kind={view.subject.kicker} title={view.subject.kicker}>
+      <span
+        class="head-icon-wrap"
+        data-testid="inspector-kind"
+        data-kind={view.subject.kicker}
+        title={view.subject.kicker ?? undefined}
+      >
         <AirshipIcon class="head-icon" />
       </span>
     {:else if view.subject.icon}
       <span
         class="material-symbols-outlined head-icon"
-        title={view.subject.kicker}
+        title={view.subject.kicker ?? undefined}
         aria-hidden="true"
         data-testid="inspector-kind"
         data-kind={view.subject.kicker}
@@ -110,11 +115,12 @@
       </span>
     {/if}
     <h2 id="inspector-title" class="head-title">
-      {#if view.subject.swatchHex}
-        <span class="terrain-dot" style:background={view.subject.swatchHex} aria-hidden="true"></span>
-      {/if}
-      <span data-testid="inspector-title">{view.subject.title}</span>{#if view.subject.kicker && view.subject.kicker !== view.subject.title}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
+      {#if view.subject.swatchHex}<span class="terrain-dot" style:background={view.subject.swatchHex} aria-hidden="true"></span>{/if}<span data-testid="inspector-title">{view.subject.title}</span>{#if view.subject.kicker && view.subject.kicker !== view.subject.title}<span class="visually-hidden">, {view.subject.kicker}</span>{/if}
     </h2>
+    <FeatureInspectorMoveMenu {view} />
+    <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
+      <span class="material-symbols-outlined" aria-hidden="true">close</span>
+    </button>
   </header>
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -142,13 +148,6 @@
       <NaturalAndRuralInspectorBody {view} {store} hit={shownHit} {feature} />
     {/if}
   </div>
-
-  <FeatureInspectorMoveMenu {view} />
-
-  <!-- Last in the tab order (after the body and its buttons), drawn in the header's corner. -->
-  <button type="button" class="close-btn" data-testid="inspector-close" aria-label="Close" title="Close" onclick={onclose}>
-    <span class="material-symbols-outlined" aria-hidden="true">close</span>
-  </button>
 </aside>
 
 <style>

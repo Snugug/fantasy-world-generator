@@ -9,11 +9,14 @@ import {
 } from '../../map-a11y/model.js';
 import { mapLabelBox } from '../../map-label-box.js';
 import { isOverlayChecked } from '../../studioHelpers.js';
+import type { WorldStudioStore } from '../../worldStore.svelte.js';
 import type MapInspector from '../MapInspector.svelte';
 import { type FallbackComponent, type MapViewportProps, pendingMapViewportProps } from './map-viewport-props.js';
 import {
   mapViewportViewCapturePinchBaseline,
   mapViewportViewCloseFinderDismissed,
+  mapViewportViewFocusFeatureInPlace,
+  mapViewportViewInspectedFeature,
   mapViewportViewOnFeatureKeyDown,
   mapViewportViewOnFinderSelect,
   mapViewportViewOnSelectionChange,
@@ -21,17 +24,21 @@ import {
   mapViewportViewRestoreFocusFromInspector,
 } from './map-viewport-view-on-feature-key-down.js';
 import {
+  mapViewportViewOnCanvasClick,
+  mapViewportViewOnLostPointerCapture,
   mapViewportViewOnPointerCancel,
+  mapViewportViewOnPointerDown,
+  mapViewportViewOnPointerMove,
   mapViewportViewOnPointerUp,
   mapViewportViewOnWheel,
   mapViewportViewReleasePointerIfCaptured,
+  mapViewportViewResetPointers,
 } from './map-viewport-view-on-pointer-up.js';
+import type { ActivePointerEntry } from './map-viewport-view-pointer.js';
 import {
   type ClickableSymbolResult,
   mapViewportViewApplyHoveredSymbol,
   mapViewportViewFindClickableSymbolAt,
-  mapViewportViewOnPointerDown,
-  mapViewportViewOnPointerMove,
   mapViewportViewOnViewportKeyDown,
 } from './map-viewport-view-on-viewport-key-down.js';
 import {
@@ -144,8 +151,13 @@ export class MapViewportViewState1 {
 
   readonly onFeatureKeyDown = (e: KeyboardEvent, feature: MapA11yFeature) => mapViewportViewOnFeatureKeyDown(this, e, feature);
 
-  /** Focus comes back from the inspector to the map feature it left, without moving the map or reopening the inspector. */
-  readonly restoreFocusFromInspector = (from: HTMLElement | null) => mapViewportViewRestoreFocusFromInspector(this, from);
+  /** Focus comes back from the inspector to the item it was showing, at its depth on the map, without moving the map or reopening the inspector. */
+  readonly restoreFocusFromInspector = (from: HTMLElement | null, inspected: WorldStudioStore['inspected']) =>
+    void mapViewportViewRestoreFocusFromInspector(this, from, inspected);
+
+  readonly inspectedFeature = () => mapViewportViewInspectedFeature(this, this.props.store.inspected);
+
+  readonly focusFeatureInPlace = (feature: MapA11yFeature) => mapViewportViewFocusFeatureInPlace(this, feature);
 
   readonly onShellFocusOut = (e: FocusEvent) => mapViewportViewOnShellFocusOut(this, e);
 
@@ -159,8 +171,11 @@ export class MapViewportViewState1 {
    * Finds the visible clickable map symbol (realm, city, ward, city landmark, rural site, volcano,
    * or natural landmark) actually drawn on screen under `(sx, sy)`.
    */
-  readonly findClickableSymbolAt = (sx: number, sy: number): ClickableSymbolResult | null =>
-    mapViewportViewFindClickableSymbolAt(this, sx, sy);
+  readonly findClickableSymbolAt = (
+    sx: number,
+    sy: number,
+    extraPadPx: number = 0,
+  ): ClickableSymbolResult | null => mapViewportViewFindClickableSymbolAt(this, sx, sy, extraPadPx);
 
   readonly applyHoveredSymbol = (hitSym: ClickableSymbolResult | null): void =>
     mapViewportViewApplyHoveredSymbol(this, hitSym);
@@ -169,9 +184,15 @@ export class MapViewportViewState1 {
 
   readonly releasePointerIfCaptured = (pointerId: number) => mapViewportViewReleasePointerIfCaptured(this, pointerId);
 
+  readonly resetPointers = () => mapViewportViewResetPointers(this);
+
   readonly onPointerUp = (e: PointerEvent) => mapViewportViewOnPointerUp(this, e);
 
   readonly onPointerCancel = (e: PointerEvent) => mapViewportViewOnPointerCancel(this, e);
+
+  readonly onLostPointerCapture = (e: PointerEvent) => mapViewportViewOnLostPointerCapture(this, e);
+
+  readonly onCanvasClick = (e: MouseEvent) => mapViewportViewOnCanvasClick(this, e);
 
   readonly onWheel = (e: WheelEvent) => mapViewportViewOnWheel(this, e);
 
@@ -223,7 +244,7 @@ export class MapViewportViewState1 {
 
   lastNavGeometryKey = '';
 
-  readonly activePointers = new Map<number, { x: number; y: number }>();
+  readonly activePointers = new Map<number, ActivePointerEntry>();
 
   readonly capturedPointers = new Set<number>();
 
@@ -239,9 +260,15 @@ export class MapViewportViewState1 {
 
   downClientY = 0;
 
+  downPointerType = 'mouse';
+
   maxMoveDist = 0;
 
+  hasPanned = false;
+
   hadMultiTouch = false;
+
+  lastPointerGestureEndMs = 0;
 
   prevPinchMid: { x: number; y: number } | null = null;
 

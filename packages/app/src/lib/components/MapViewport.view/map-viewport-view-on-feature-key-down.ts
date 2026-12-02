@@ -1,5 +1,7 @@
 // `mapViewportViewCloseFinderDismissed`, `mapViewportViewOnFinderSelect`, `mapViewportViewOnSelectionChange`, `mapViewportViewOnFeatureKeyDown`, `mapViewportViewRestoreFocusFromInspector`, `mapViewportViewOnShellFocusOut` and what goes with them.
+import { tick } from 'svelte';
 import { getLayerFeatures, getLayerForFeature, type MapA11yFeature } from '../../map-a11y/model.js';
+import type { WorldStudioStore } from '../../worldStore.svelte.js';
 import type { MapViewportView } from './map-viewport-view.svelte.js';
 
 /** `MapViewportView.closeFinderDismissed`. */
@@ -189,8 +191,54 @@ export function mapViewportViewOnFeatureKeyDown(self: MapViewportView, e: Keyboa
   }
 }
 
-/** Focus comes back from the inspector to the map feature it left, without moving the map or reopening the inspector. */
-export function mapViewportViewRestoreFocusFromInspector(self: MapViewportView, from: HTMLElement | null) {
+/** The map feature a place shown in the inspector is, when it is one the keyboard can reach on the map. */
+export function mapViewportViewInspectedFeature(
+  self: MapViewportView,
+  inspected: WorldStudioStore['inspected'],
+): MapA11yFeature | null {
+  if (!inspected) return null;
+  const id =
+    inspected.feature?.id ?? (inspected.territory?.kind === 'realm' ? `realm-${inspected.territory.id}` : null);
+  if (!id) return null;
+  return self.featureById.get(id) ?? inspected.feature ?? null;
+}
+
+/**
+ * Puts keyboard focus on `feature` on the map, at its own depth (its layer), without moving the map
+ * or reopening the inspector. Resolves false when the map has no element for it.
+ */
+export async function mapViewportViewFocusFeatureInPlace(
+  self: MapViewportView,
+  feature: MapA11yFeature,
+): Promise<boolean> {
+  self.activeLayer = getLayerForFeature(feature);
+  let btn = self.findFeatureButton(feature.id);
+  if (!btn) {
+    await tick();
+    btn = self.findFeatureButton(feature.id);
+  }
+  if (!btn) return false;
+  if (document.activeElement !== btn) {
+    self.props.store.suppressNextFocusCenterId = feature.id;
+    btn.focus({ preventScroll: true });
+    if (document.activeElement !== btn) self.props.store.consumeSuppressFocusCenter('');
+  }
+  return true;
+}
+
+/**
+ * Focus comes back from the inspector to the map: to the item the inspector was showing, at its depth
+ * on the map, however the inspector was opened (owner, 2026-12-01); else to the map element focus
+ * entered the inspector from; else to the map as a whole. The map does not move and the inspector
+ * does not reopen.
+ */
+export async function mapViewportViewRestoreFocusFromInspector(
+  self: MapViewportView,
+  from: HTMLElement | null,
+  inspected: WorldStudioStore['inspected'],
+) {
+  const feature = mapViewportViewInspectedFeature(self, inspected);
+  if (feature && (await mapViewportViewFocusFeatureInPlace(self, feature))) return;
   const id = from?.dataset.mapFeatureId;
   if (from?.isConnected && id) {
     self.props.store.suppressNextFocusCenterId = id;

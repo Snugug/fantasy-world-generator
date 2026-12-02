@@ -3,15 +3,17 @@
   --inspector-gap: var(--space-sm);
   --inspector-row-gap: var(--space-xs);
   width: 22.5rem;
-  max-width: calc(100% - 1.5rem);
-  max-height: min(17.5rem, calc(100% - 1.5rem));
+  max-width: calc(100% - 2rem);
+  max-height: min(17.5rem, calc(100% - 2rem));
   padding: 0;
   overflow: hidden;
   color: var(--text-primary);
   font-size: 0.75rem;
   line-height: 1.35;
   position-anchor: --map-inspected;
-  position-visibility: anchor-visible;
+  /* Override anchor-visible/anchors-visible initial value: WebKit strongly hides top-layer popovers
+     anchored inside overflow:hidden shells; MapInspector.svelte handles off-screen hiding reactively. */
+  position-visibility: always;
 }
 
 .inspector-card:popover-open {
@@ -29,6 +31,7 @@
 
   .inspector-card.clear-badge {
     margin: 1.75rem;
+    max-width: calc(100% - 3.5rem);
   }
 }
 
@@ -73,70 +76,101 @@
 }
 
 .inspector-head {
+  position: relative;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--inspector-gap);
-  min-height: 2.75rem;
-  padding-block: var(--inspector-gap);
-  padding-inline: var(--inspector-pad) 2.75rem;
+  min-height: 2.5rem;
+  padding-block: var(--space-xs);
+  padding-inline: var(--inspector-pad) var(--space-xs);
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.inspector-head.draggable {
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.head-icon {
+.head-icon,
+.head-icon-wrap {
+  position: relative;
+  z-index: 1;
+  min-height: 2rem;
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
   color: var(--accent-brass);
 }
 
 .head-title {
+  position: relative;
+  z-index: 1;
+  display: block;
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 2rem;
   margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  overflow: hidden;
+  padding-block: var(--space-xs);
   font-family: var(--font-display);
   font-size: 1rem;
   font-weight: 500;
+  line-height: 1.5;
   color: var(--text-primary);
+  pointer-events: none;
 }
 
 .head-title > [data-testid='inspector-title'] {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: inline;
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
 }
 
 .terrain-dot {
+  display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
+  margin-inline-end: 0.5rem;
+  vertical-align: middle;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.35);
-  flex-shrink: 0;
 }
 
 .close-btn {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  min-width: 2rem;
+  min-height: 2rem;
   padding: 0.25rem;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: 0.25rem;
   color: var(--text-secondary);
   cursor: pointer;
 }
 
 .close-btn:hover {
   color: var(--accent-brass);
+  background: rgba(212, 180, 117, 0.12);
+}
+
+.close-btn:focus-visible {
+  outline: 2px solid var(--accent-brass-strong);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--studio-bg);
+}
+
+/* A fingertip target is 44px (WCAG 2.5.5). The button itself is that size, not an overflow around
+   it: the close button sits at the card's edge, which clips anything outside it. The icon stays
+   at the top, in line with the title. */
+@media (pointer: coarse) {
+  .close-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    align-items: flex-start;
+  }
 }
 
 .loading-telemetry {

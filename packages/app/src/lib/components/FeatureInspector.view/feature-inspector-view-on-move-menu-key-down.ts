@@ -3,10 +3,12 @@ import {
   clampPosition,
   describeDragDestination,
   exceedsDragThreshold,
+  getInspectorTabbables,
   KEYBOARD_FAST_STEP_PX,
   KEYBOARD_STEP_PX,
   type MoveDirection,
   type Point,
+  resolveInspectorTabWrap,
   stepPosition,
 } from '../../inspector-drag.js';
 import type { FeatureInspectorView } from './feature-inspector-view.svelte.js';
@@ -238,6 +240,26 @@ export function featureInspectorViewHandleAsideKeyDown(self: FeatureInspectorVie
     event.stopPropagation();
     self.closeMoveMenuAndFocusHandle();
     return;
+  }
+  if (
+    event.key === 'Tab' &&
+    !self.moveMenuOpen &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    self.props.el
+  ) {
+    const wrap = resolveInspectorTabWrap(
+      getInspectorTabbables(self.props.el),
+      document.activeElement as HTMLElement | null,
+      event.shiftKey,
+    );
+    if (wrap) {
+      event.preventDefault();
+      event.stopPropagation();
+      wrap.focus({ preventScroll: true });
+      return;
+    }
   }
   self.props.onkeydown?.(event);
 }

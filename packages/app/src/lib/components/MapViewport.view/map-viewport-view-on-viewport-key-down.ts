@@ -1,4 +1,4 @@
-// `mapViewportViewOnViewportKeyDown`, `mapViewportViewOnPointerDown`, `mapViewportViewFindClickableSymbolAt`, `mapViewportViewApplyHoveredSymbol`, `mapViewportViewOnPointerMove`.
+// `mapViewportViewOnViewportKeyDown`, `mapViewportViewFindClickableSymbolAt`, `mapViewportViewApplyHoveredSymbol`.
 import type { Volcano } from '@fantasy-maps/core';
 import type { NaturalLandmarkSummary } from '../../../worker/protocol.js';
 import { getLayerFeatures, type MapA11yFeature, type MapNavLayer, STREET_A11Y_MIN_ZOOM } from '../../map-a11y/model.js';
@@ -8,6 +8,30 @@ export type ClickableSymbolResult =
   | { kind: 'a11y'; feature: MapA11yFeature }
   | { kind: 'natural-landmark'; landmark: NaturalLandmarkSummary }
   | { kind: 'volcano'; volcano: Volcano };
+
+/**
+ * Enter on the map with the inspector open goes into the item it shows (#6): the same as Enter on
+ * that item on the map, with focus on it at its own depth. Lakes, peaks, forests and volcanoes,
+ * which are not map items, are zoomed to. False when the inspector shows nothing to go into.
+ */
+function zoomToInspected(self: MapViewportView): boolean {
+  const store = self.props.store;
+  const inspected = store.inspected;
+  const feature = self.inspectedFeature();
+  if (feature) {
+    void self.focusFeatureInPlace(feature).then(() => self.onActivateFeature(feature));
+    return true;
+  }
+  if (inspected?.forcedNaturalLandmarkId) {
+    store.goToNaturalLandmark(inspected.forcedNaturalLandmarkId);
+    return true;
+  }
+  if (inspected?.forcedVolcanoId != null) {
+    store.goToVolcano(inspected.forcedVolcanoId);
+    return true;
+  }
+  return false;
+}
 
 /** `MapViewportView.onViewportKeyDown`. */
 export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: KeyboardEvent) {
@@ -32,6 +56,7 @@ export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: Keybo
     case ' ':
       if (target === self.canvasEl) {
         e.preventDefault();
+        if (self.props.store.inspectorShown && zoomToInspected(self)) break;
         if (
           self.props.store.activeStreetSettlementId !== null &&
           self.props.store.zoom >= STREET_A11Y_MIN_ZOOM
@@ -125,27 +150,6 @@ export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: Keybo
   }
 }
 
-/** `MapViewportView.onPointerDown`. */
-export function mapViewportViewOnPointerDown(self: MapViewportView, e: PointerEvent) {
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
-
-  self.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-  if (self.activePointers.size === 1) {
-    self.isInteracting = true;
-    self.downClientX = e.clientX;
-    self.downClientY = e.clientY;
-    self.maxMoveDist = 0;
-    self.hadMultiTouch = false;
-    self.prevPinchMid = null;
-    self.prevPinchDist = 0;
-  } else if (self.activePointers.size >= 2) {
-    self.isInteracting = true;
-    self.hadMultiTouch = true;
-    self.capturePinchBaseline();
-  }
-}
-
 /**
  * Finds the visible clickable map symbol (realm, city, ward, city landmark, rural site, volcano,
  * or natural landmark) actually drawn on screen under `(sx, sy)` by querying the renderer's
@@ -155,10 +159,11 @@ export function mapViewportViewFindClickableSymbolAt(
   self: MapViewportView,
   sx: number,
   sy: number,
+  extraPadPx: number = 0,
 ): ClickableSymbolResult | null {
   const r = self.props.store.getRenderer();
   if (!r) return null;
-  const hit = r.queryVisibleSymbolAt(sx, sy);
+  const hit = r.queryVisibleSymbolAt(sx, sy, extraPadPx);
   if (!hit) return null;
 
   const cam = r.camera;
@@ -245,81 +250,4 @@ export function mapViewportViewApplyHoveredSymbol(
   self.hoveredLabel = hitSym?.kind === 'a11y' ? hitSym.feature : null;
   self.hoveredNaturalLandmarkId = hitSym?.kind === 'natural-landmark' ? hitSym.landmark.id : null;
   self.hoveredVolcanoId = hitSym?.kind === 'volcano' ? hitSym.volcano.id : null;
-}
-
-/** `MapViewportView.onPointerMove`. */
-export function mapViewportViewOnPointerMove(self: MapViewportView, e: PointerEvent) {
-  const r = self.props.store.getRenderer();
-  if (!r) return;
-  const rect = self.canvasEl.getBoundingClientRect();
-  const sx = e.clientX - rect.left;
-  const sy = e.clientY - rect.top;
-
-  // Hover path (mouse moving with 0 buttons pressed)
-  if (!self.activePointers.has(e.pointerId)) {
-    self.applyHoveredSymbol(self.findClickableSymbolAt(sx, sy));
-    const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-    self.props.store.cursorLon = lon;
-    self.props.store.cursorLat = lat;
-    self.props.store.inspectAt(lon, lat);
-    return;
-  }
-
-  const prev = self.activePointers.get(e.pointerId)!;
-  self.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-  if (self.activePointers.size === 1) {
-    const moveFromDown = Math.hypot(e.clientX - self.downClientX, e.clientY - self.downClientY);
-    if (moveFromDown > self.maxMoveDist) self.maxMoveDist = moveFromDown;
-
-    if (moveFromDown > 3 && !self.capturedPointers.has(e.pointerId)) {
-      self.capturedPointers.add(e.pointerId);
-      try {
-        self.canvasEl.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore synthetic events without active pointerId
-      }
-    }
-
-    const dx = e.clientX - prev.x;
-    const dy = e.clientY - prev.y;
-    if (dx !== 0 || dy !== 0) {
-      self.lastMatchedSelectionKey = '';
-      r.camera.panPixels(dx, dy);
-      self.props.store.onCameraMoved();
-      self.schedulePaint();
-    }
-    const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-    self.props.store.cursorLon = lon;
-    self.props.store.cursorLat = lat;
-    self.props.store.inspectAt(lon, lat);
-    return;
-  }
-
-  if (self.activePointers.size === 2) {
-    self.hadMultiTouch = true;
-    const pts = Array.from(self.activePointers.values());
-    const p1 = pts[0]!;
-    const p2 = pts[1]!;
-    const midX = (p1.x + p2.x) * 0.5;
-    const midY = (p1.y + p2.y) * 0.5;
-    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-
-    if (self.prevPinchMid !== null && self.prevPinchDist > 4 && dist > 4) {
-      const dx = midX - self.prevPinchMid.x;
-      const dy = midY - self.prevPinchMid.y;
-      if (dx !== 0 || dy !== 0) {
-        r.camera.panPixels(dx, dy);
-      }
-      const zoomDelta = Math.log2(dist / self.prevPinchDist);
-      if (Math.abs(zoomDelta) > 1e-5) {
-        r.camera.zoomAtScreenPoint(zoomDelta, midX - rect.left, midY - rect.top);
-      }
-      self.props.store.onCameraMoved();
-      self.schedulePaint();
-    }
-
-    self.prevPinchMid = { x: midX, y: midY };
-    self.prevPinchDist = dist;
-  }
 }

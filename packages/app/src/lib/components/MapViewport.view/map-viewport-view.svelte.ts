@@ -144,8 +144,13 @@ export class MapViewportView extends MapViewportViewState1 {
         e.preventDefault();
         this.openFinder();
       };
+      const onVisibilityChange = () => {
+        if (document.hidden) this.resetPointers();
+      };
       window.addEventListener('resize', this.syncCanvasSize);
       window.addEventListener('keydown', onWindowKeyDown);
+      window.addEventListener('blur', this.resetPointers);
+      document.addEventListener('visibilitychange', onVisibilityChange);
       document.addEventListener('selectionchange', this.onSelectionChange);
       return () => {
         unmounted = true;
@@ -154,6 +159,8 @@ export class MapViewportView extends MapViewportViewState1 {
         resizeObserver?.disconnect();
         window.removeEventListener('resize', this.syncCanvasSize);
         window.removeEventListener('keydown', onWindowKeyDown);
+        window.removeEventListener('blur', this.resetPointers);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         document.removeEventListener('selectionchange', this.onSelectionChange);
         if (this.htmlInCanvas) {
           htmlCanvas.onpaint = null;
