@@ -1,0 +1,6 @@
+query { user(login:"Snugug") { projectV2(number:3) { items(first:100) { nodes {
+  status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+  content { ... on Issue { number title state issueType { name }
+    issueFieldValues(first:10) { nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } } }
+    blockedBy(first:20) { nodes { number state } }
+    parent { number } } } } } } } }
