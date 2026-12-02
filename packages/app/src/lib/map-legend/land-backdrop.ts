@@ -11,44 +11,12 @@ export function mapLegendLandBackdrop(args: MapLegendArgs, sectionsPart: MapLege
     sections.push({
       id: 'land-use',
       title: 'Economy',
-      entries: [
-        ...RURAL_LAND_USE_SPECS.map((spec) => ({
-          id: `land-use-${spec.kind}`,
-          label: spec.label,
-          description: spec.description,
-          sample: { kind: 'swatch' as const, color: spec.colorHex },
-        })),
-        {
-          id: 'rural-site-agriculture',
-          label: 'Farmstead',
-          description: 'Arable estate, grain farm, or wetland terrace complex.',
-          sample: { kind: 'marker', shape: 'rural-agriculture' },
-        },
-        {
-          id: 'rural-site-orchard',
-          label: 'Orchard or timber camp',
-          description: 'Vineyard, grove estate, charcoal works, or logging camp.',
-          sample: { kind: 'marker', shape: 'rural-orchard' },
-        },
-        {
-          id: 'rural-site-livestock',
-          label: 'Ranch or pasture',
-          description: 'Sheep farm, dairy farm, horse ranch, or cattle range.',
-          sample: { kind: 'marker', shape: 'rural-livestock' },
-        },
-        {
-          id: 'rural-site-mining',
-          label: 'Mine, quarry, or saltworks',
-          description: 'Ore workings, gemstone mine, quarry, or evaporation pans.',
-          sample: { kind: 'marker', shape: 'rural-mining' },
-        },
-        {
-          id: 'rural-site-industry',
-          label: 'Rural industry',
-          description: 'Watermill, windmill, smelter, kiln, winery, or tannery.',
-          sample: { kind: 'marker', shape: 'rural-industry' },
-        },
-      ],
+      entries: RURAL_LAND_USE_SPECS.map((spec) => ({
+        id: `land-use-${spec.kind}`,
+        label: spec.label,
+        description: spec.description,
+        sample: { kind: 'swatch' as const, color: spec.colorHex },
+      })),
     });
   }
   const landBackdrop = css(uniformOf(style, 'landmass', 'u_fillColor', [0.95, 0.94, 0.9, 1]), 1);

@@ -27,23 +27,31 @@ describe('Land Use & Rural Economy overlay and Map Key', () => {
     }
   });
 
-  it('places all Economy land-use swatches and countryside site icons under Economy rather than Settlements', () => {
-    const baseLegend = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH);
-    const settlementsSection = baseLegend.find((s) => s.id === 'settlements');
-    expect(settlementsSection?.entries.some((e) => e.id.includes('mine'))).toBe(false);
+  it('lists countryside site markers under Points of Interest, after the settlement markers, and keeps only land-use swatches under Economy', () => {
+    const ruralIds = ['rural-site-agriculture', 'rural-site-orchard', 'rural-site-livestock', 'rural-site-mining', 'rural-site-industry'];
+    const legend = mapLegend(CLEAN_ATLAS_STYLE, DEFAULT_TRANSPORT_TECH);
 
-    const economySection = baseLegend.find((s) => s.id === 'land-use');
-    expect(economySection).toBeDefined();
-    expect(economySection!.title).toBe('Economy');
-    expect(economySection!.entries.length).toBe(RURAL_LAND_USE_SPECS.length + 5);
-    expect(economySection!.entries.some((e) => e.id === 'rural-site-mining')).toBe(true);
-    expect(economySection!.entries.some((e) => e.id === 'rural-site-industry')).toBe(true);
-    expect(economySection!.entries.some((e) => e.id === `land-use-${RURAL_LAND_USE_SPECS[0]!.kind}`)).toBe(true);
+    const pointsOfInterest = legend.find((s) => s.id === 'settlements')!;
+    expect(pointsOfInterest.title).toBe('Points of Interest');
+    const settlementIds = pointsOfInterest.entries.map((e) => e.id);
+    expect(settlementIds.slice(-ruralIds.length)).toEqual(ruralIds);
+    expect(settlementIds.slice(0, -ruralIds.length).every((id) => id.startsWith('settlement-'))).toBe(true);
 
-    const styleWithLandUse = structuredClone(CLEAN_ATLAS_STYLE);
-    applyOverlayVisibility(styleWithLandUse, 'land-use', true);
-    const enabledSection = mapLegend(styleWithLandUse, DEFAULT_TRANSPORT_TECH).find((s) => s.id === 'land-use');
-    expect(enabledSection!.entries.length).toBe(RURAL_LAND_USE_SPECS.length + 5);
+    const economyIds = legend.find((s) => s.id === 'land-use')!.entries.map((e) => e.id);
+    expect(economyIds).toEqual(RURAL_LAND_USE_SPECS.map((spec) => `land-use-${spec.kind}`));
+    expect(legend.filter((s) => s.id !== 'settlements').flatMap((s) => s.entries).some((e) => e.id.startsWith('rural-site-'))).toBe(false);
+  });
+
+  it('lists each countryside site marker only while the map layer that draws it is shown', () => {
+    const hidden = (ids: string[]) => {
+      const style = structuredClone(CLEAN_ATLAS_STYLE);
+      for (const layer of style.layers) if (ids.includes(layer.id)) layer.visible = false;
+      return mapLegend(style, DEFAULT_TRANSPORT_TECH).find((s) => s.id === 'settlements')!.entries.map((e) => e.id);
+    };
+    expect(hidden(['mines-quarries'])).not.toContain('rural-site-mining');
+    expect(hidden(['mines-quarries'])).toContain('rural-site-agriculture');
+    const noRuralSites = hidden(['rural-sites']);
+    expect(noRuralSites.filter((id) => id.startsWith('rural-site-'))).toEqual(['rural-site-mining']);
   });
 
   it('finds gem mines and quarries in location search by name and by mineral specialty', () => {
