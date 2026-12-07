@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["js", "worldgen"]
+members = ["js", "worldgen", "tools/jsmath-check"]
 
 [workspace.package]
 edition = "2021"
