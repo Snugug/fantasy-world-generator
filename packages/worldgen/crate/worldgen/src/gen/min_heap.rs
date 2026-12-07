@@ -1,10 +1,10 @@
 //! Port of packages/generator/src/min-heap.ts.
 //!
-//! Binary min-heap of `(id, key)` with ties broken by the smaller id; same sift order as the TS.
+//! Binary min-heap of `(id, key)`, ties broken by the smaller id; same sift order as the TS.
 
-#[derive(Clone, Debug, Default)]
+#[derive(Default, Clone, Debug)]
 pub struct MinHeap {
-    ids: Vec<i32>,
+    ids: Vec<f64>,
     keys: Vec<f64>,
 }
 
@@ -13,7 +13,6 @@ impl MinHeap {
         Self::default()
     }
 
-    /// `size`.
     pub fn size(&self) -> usize {
         self.ids.len()
     }
@@ -23,7 +22,7 @@ impl MinHeap {
         self.keys.clear();
     }
 
-    pub fn push(&mut self, id: i32, key: f64) {
+    pub fn push(&mut self, id: f64, key: f64) {
         let mut idx = self.ids.len();
         self.ids.push(id);
         self.keys.push(key);
@@ -52,17 +51,18 @@ impl MinHeap {
     }
 
     /// `pop` returning the id alone (-1 when empty).
-    pub fn pop_id(&mut self) -> i32 {
+    pub fn pop_id(&mut self) -> f64 {
         let n = self.ids.len();
         if n == 0 {
-            return -1;
+            return -1.0;
         }
         let top_id = self.ids[0];
         self.remove_top(n);
         top_id
     }
 
-    pub fn pop(&mut self) -> Option<(i32, f64)> {
+    /// `pop()`: `(id, key)`.
+    pub fn pop(&mut self) -> Option<(f64, f64)> {
         let n = self.ids.len();
         if n == 0 {
             return None;
@@ -78,7 +78,7 @@ impl MinHeap {
         let last_key = self.keys.pop().unwrap();
         if n > 1 {
             let len = n - 1;
-            let mut idx = 0;
+            let mut idx = 0usize;
             loop {
                 let left = (idx << 1) + 1;
                 if left >= len {

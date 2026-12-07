@@ -1,24 +1,16 @@
 //! Port of packages/generator/src/det-math.ts.
 //!
-//! Engine-independent elementary functions built only from `+ - * /`, `sqrt`, `abs`, `Math.round`,
-//! comparisons and exact bit manipulation of doubles (FreeBSD msun / fdlibm algorithms). Ported as
-//! written: every operation in the same order, so the results are the TS doubles bit for bit.
+//! Engine-independent elementary functions built only from `+ - * /`, `sqrt`, `abs`, `Math.round`
+//! and exact bit manipulation (fdlibm algorithms), ported as written (not `fmg_js::math`).
 
-use fmg_js::{round, to_int32};
+use fmg_js::round;
 
 const PI: f64 = 3.141592653589793;
 const PI_LO: f64 = 1.2246467991473532e-16;
 const PI_2: f64 = 1.5707963267948966;
 
-// ---------------------------------------------------------------------------------------------
-// Exact bit access to doubles.
-
 fn high_word(x: f64) -> i32 {
     (x.to_bits() >> 32) as u32 as i32
-}
-
-fn low_word(x: f64) -> i32 {
-    x.to_bits() as u32 as i32
 }
 
 fn from_words(hi: i32, lo: i32) -> f64 {
@@ -26,23 +18,20 @@ fn from_words(hi: i32, lo: i32) -> f64 {
 }
 
 /// 2^k for an integer -1022 <= k <= 1023, exactly.
-fn pow2(k: f64) -> f64 {
-    from_words(to_int32(k + 1023.0).wrapping_shl(20), 0)
+fn pow2(k: i32) -> f64 {
+    from_words((k + 1023) << 20, 0)
 }
 
 /// x * 2^k for an integer k, exactly (as long as the result is representable).
-fn scale_by_pow2(x: f64, k: f64) -> f64 {
-    if k > 1023.0 {
-        return x * pow2(1023.0) * pow2(k - 1023.0);
+fn scale_by_pow2(x: f64, k: i32) -> f64 {
+    if k > 1023 {
+        return x * pow2(1023) * pow2(k - 1023);
     }
-    if k < -1022.0 {
-        return x * pow2(-1022.0) * pow2(k + 1022.0);
+    if k < -1022 {
+        return x * pow2(-1022) * pow2(k + 1022);
     }
     x * pow2(k)
 }
-
-// ---------------------------------------------------------------------------------------------
-// sin / cos
 
 const INV_PIO2: f64 = 6.36619772367581382433e-1;
 const PIO2_1: f64 = 1.57079632673412561417;
@@ -80,19 +69,17 @@ fn kernel_cos(x: f64) -> f64 {
     w + (1.0 - w - hz + z * r)
 }
 
-/// `reduce`: returns `(r, quadrant)` with x = r + n * pi/2 and quadrant = n mod 4 (the TS keeps the
-/// quadrant in a module variable).
-fn reduce(x: f64) -> (f64, u32) {
+/// Reduces x to r with x = r + n * pi/2; returns (r, n mod 4).
+fn reduce(x: f64) -> (f64, i32) {
     if x.abs() <= 0.7853981633974483 {
         return (x, 0);
     }
     let n = round(x * INV_PIO2);
     let r = x - n * PIO2_1 - n * PIO2_2 - n * PIO2_2T;
     let q = ((n % 4.0) + 4.0) % 4.0;
-    (r, q as u32)
+    (r, q as i32)
 }
 
-/// `detSin`.
 pub fn det_sin(x: f64) -> f64 {
     if !x.is_finite() {
         return f64::NAN;
@@ -109,7 +96,6 @@ pub fn det_sin(x: f64) -> f64 {
     }
 }
 
-/// `detCos`.
 pub fn det_cos(x: f64) -> f64 {
     if !x.is_finite() {
         return f64::NAN;
@@ -123,21 +109,8 @@ pub fn det_cos(x: f64) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// atan / atan2 / asin / acos
-
-const ATAN_HI: [f64; 4] = [
-    4.63647609000806093515e-1,
-    7.85398163397448278999e-1,
-    9.82793723247329054082e-1,
-    1.57079632679489655800,
-];
-const ATAN_LO: [f64; 4] = [
-    2.26987774529616870924e-17,
-    3.06161699786838301793e-17,
-    1.39033110312309984516e-17,
-    6.12323399573676603587e-17,
-];
+const ATAN_HI: [f64; 4] = [4.63647609000806093515e-1, 7.85398163397448278999e-1, 9.82793723247329054082e-1, 1.57079632679489655800];
+const ATAN_LO: [f64; 4] = [2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17, 6.12323399573676603587e-17];
 const AT0: f64 = 3.33333333333329318027e-1;
 const AT1: f64 = -1.99999999998764832476e-1;
 const AT2: f64 = 1.42857142725034663711e-1;
@@ -150,7 +123,6 @@ const AT8: f64 = 4.97687799461593236017e-2;
 const AT9: f64 = -3.65315727442169155270e-2;
 const AT10: f64 = 1.62858201153657823623e-2;
 
-/// `detAtan`.
 pub fn det_atan(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -203,7 +175,6 @@ fn sign_bit(x: f64) -> bool {
     x < 0.0 || (x == 0.0 && 1.0 / x < 0.0)
 }
 
-/// `detAtan2`.
 pub fn det_atan2(y: f64, x: f64) -> f64 {
     if x.is_nan() || y.is_nan() {
         return f64::NAN;
@@ -233,7 +204,6 @@ pub fn det_atan2(y: f64, x: f64) -> f64 {
     if y.abs() == f64::INFINITY {
         return if y_neg { -PI_2 } else { PI_2 };
     }
-
     let ratio = (y / x).abs();
     let z = if ratio == f64::INFINITY || ratio > 1.152921504606847e18 {
         PI_2 + 0.5 * PI_LO
@@ -253,7 +223,6 @@ pub fn det_atan2(y: f64, x: f64) -> f64 {
     }
 }
 
-/// `detAsin`.
 pub fn det_asin(x: f64) -> f64 {
     if x.is_nan() || x > 1.0 || x < -1.0 {
         return f64::NAN;
@@ -270,7 +239,6 @@ pub fn det_asin(x: f64) -> f64 {
     det_atan2(x, ((1.0 - x) * (1.0 + x)).sqrt())
 }
 
-/// `detAcos`.
 pub fn det_acos(x: f64) -> f64 {
     if x.is_nan() || x > 1.0 || x < -1.0 {
         return f64::NAN;
@@ -284,9 +252,6 @@ pub fn det_acos(x: f64) -> f64 {
     det_atan2(((1.0 - x) * (1.0 + x)).sqrt(), x)
 }
 
-// ---------------------------------------------------------------------------------------------
-// exp / log / log1p
-
 const LN2_HI: f64 = 6.93147180369123816490e-1;
 const LN2_LO: f64 = 1.90821492927058770002e-10;
 const INV_LN2: f64 = 1.44269504088896338700;
@@ -297,7 +262,6 @@ const P3: f64 = 6.61375632143793436117e-5;
 const P4: f64 = -1.65339022054652515390e-6;
 const P5: f64 = 4.13813679705723846039e-8;
 
-/// `detExp`.
 pub fn det_exp(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -318,7 +282,7 @@ pub fn det_exp(x: f64) -> f64 {
     let t = r * r;
     let c = r - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
     let y = 1.0 - (lo - (r * c) / (2.0 - c) - hi);
-    scale_by_pow2(y, k)
+    scale_by_pow2(y, k as i32)
 }
 
 const LG1: f64 = 6.666666666666735130e-1;
@@ -330,8 +294,8 @@ const LG6: f64 = 1.531383769920937332e-1;
 const LG7: f64 = 1.479819860511658591e-1;
 const TWO54: f64 = 18014398509481984.0;
 
-/// `detLog`.
-pub fn det_log(mut x: f64) -> f64 {
+pub fn det_log(x: f64) -> f64 {
+    let mut x = x;
     if x.is_nan() || x < 0.0 {
         return f64::NAN;
     }
@@ -348,11 +312,12 @@ pub fn det_log(mut x: f64) -> f64 {
     }
     let mut hx = high_word(x);
     k += (hx >> 20) - 1023;
-    hx &= 0x000f_ffff;
-    let i = hx.wrapping_add(0x95f64) & 0x10_0000;
-    let lo = low_word(x);
-    let m = from_words(hx | (i ^ 0x3ff0_0000), lo);
+    hx &= 0x000fffff;
+    let i = hx.wrapping_add(0x95f64) & 0x100000;
+    let lo = (x.to_bits() & 0xffff_ffff) as u32 as i32;
+    let m = from_words(hx | (i ^ 0x3ff00000), lo);
     k += i >> 20;
+    let kf = k as f64;
     let f = m - 1.0;
     let s = f / (2.0 + f);
     let z = s * s;
@@ -361,11 +326,9 @@ pub fn det_log(mut x: f64) -> f64 {
     let t2 = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)));
     let r = t2 + t1;
     let hfsq = 0.5 * f * f;
-    let k = k as f64;
-    k * LN2_HI - (hfsq - (s * (hfsq + r) + k * LN2_LO) - f)
+    kf * LN2_HI - (hfsq - (s * (hfsq + r) + kf * LN2_LO) - f)
 }
 
-/// `detLog1p`.
 pub fn det_log1p(x: f64) -> f64 {
     if x.is_nan() || x < -1.0 {
         return f64::NAN;
@@ -383,7 +346,7 @@ pub fn det_log1p(x: f64) -> f64 {
     (det_log(u) * x) / (u - 1.0)
 }
 
-/// `detSinh`.
+/// sinh, from det_exp.
 pub fn det_sinh(x: f64) -> f64 {
     if x.abs() < 1e-5 {
         return x + (x * x * x) / 6.0;
@@ -391,7 +354,7 @@ pub fn det_sinh(x: f64) -> f64 {
     0.5 * (det_exp(x) - det_exp(-x))
 }
 
-/// `detPow`.
+/// Non-negative base raised to a finite real exponent via det_exp/det_log.
 pub fn det_pow(base: f64, exp: f64) -> f64 {
     if exp == 0.0 {
         return 1.0;

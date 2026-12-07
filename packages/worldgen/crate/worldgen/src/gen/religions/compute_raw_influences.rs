@@ -60,7 +60,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
         dist.fill(f64::INFINITY);
         dist[hearth_idx] = 0.0;
         let mut heap = MinHeap::new();
-        heap.push(hearth_idx as i32, 0.0);
+        heap.push(hearth_idx as f64, 0.0);
 
         while heap.size() > 0 {
             let d = heap.peek_key();
@@ -138,7 +138,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 let next_d = d + fmg_js::max(1.0, cost);
                 if next_d < dist[v] {
                     dist[v] = next_d;
-                    heap.push(v as i32, next_d);
+                    heap.push(v as f64, next_d);
                 }
             }
         }
