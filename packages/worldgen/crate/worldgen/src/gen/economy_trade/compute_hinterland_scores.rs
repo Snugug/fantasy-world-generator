@@ -234,7 +234,7 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
 
     for s in &state.settlements {
         let p = &profiles[&s.id];
-        let (ring, _) = collect_settlement_hinterland(state, &land_comp, s.cell_id);
+        let (ring, _) = collect_settlement_hinterland(state, &land_comp, s.cell_id as usize);
         let n = fmg_js::max(1.0, ring.len() as f64);
         let mut high_share = 0.0;
         let mut salt_share = 0.0;

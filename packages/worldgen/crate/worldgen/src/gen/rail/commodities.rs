@@ -49,7 +49,7 @@ pub fn compute_settlement_commodity_profiles(
     let mut profiles: JsMap<u32, SettlementCommodityProfile> = js_map();
 
     for s in settlements {
-        let c0 = s.cell_id;
+        let c0 = s.cell_id as usize;
         let (ring, coastal_edges) = collect_settlement_hinterland(state, land_comp, c0);
 
         let mut grain_acc = 0.0;
