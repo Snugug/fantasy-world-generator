@@ -3,9 +3,9 @@
 //! Steps of a plan that, as drawn, run too long underground or too steep in the open air.
 
 use super::dry_land::is_dry_land_cell;
-use super::plan_memo::EARTHWORKS_METERS;
+use super::plan_memo::{PairProfiles, EARTHWORKS_METERS};
 use super::rules::RAILWAY_ENGINEERING_RULES;
-use super::step_ground::{ground_profile_of_cell_pair, PairProfiles};
+use super::step_ground::ground_profile_of_cell_pair;
 use crate::core::{CultureStatus, Route, TransportTechParams, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::rail_economics::{tunnel_cap_meters, RAIL_ECONOMICS};
@@ -52,6 +52,7 @@ struct Crossing {
 ///
 /// `barred(he)`: whether half-edge `he` is in the TS `barred` set.
 pub fn steps_tunnelled_over_cap(
+    tg: &TerrainGround,
     state: &WorldState,
     routes: &[&Route],
     tech: &TransportTechParams,
@@ -100,7 +101,7 @@ pub fn steps_tunnelled_over_cap(
                 continue;
             }
             let (sustained_grade, tunnel_meters, length_meters) = {
-                let piece = ground_profile_of_cell_pair(state, pair_profiles, u as u32, next as u32);
+                let piece = ground_profile_of_cell_pair(tg, state, pair_profiles, u as u32, next as u32);
                 (piece.sustained_grade, piece.tunnel_meters, piece.length_meters)
             };
             if !(sustained_grade > RAILWAY_ENGINEERING_RULES.ruling_gradient) || !(tunnel_meters > 0.0) {

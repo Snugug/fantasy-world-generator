@@ -4,7 +4,9 @@ use super::graph::PlanarRailGraphState;
 use super::plan_memo::RailPlanMemo;
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::economy_trade::TrafficByClass;
+use super::lay_layers::LaidGround;
 use super::lay_rules::LayRules;
+use crate::gen::terrain_ground::TerrainGround;
 use rustc_hash::FxHashSet;
 
 /// The arguments of `emitStationToStationRoutes`, as its parts take them.
@@ -34,4 +36,8 @@ pub struct EmitRailArgs<'e, 'a> {
     /// The lines' stretches between consecutive stations, as cells (for stretches through junctions in open country).
     pub station_stretches: &'e [&'e [u32]],
     pub memo: &'e mut RailPlanMemo<'a>,
+    /// The world's one ground (terrain-ground), for `layStretch`.
+    pub ground: &'e TerrainGround,
+    /// The world's laid-ground cache (`chordCache` / `DRY_CACHE`), for `layStretch`.
+    pub laid_ground: &'e mut LaidGround,
 }

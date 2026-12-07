@@ -48,8 +48,8 @@ impl Emit<'_, '_> {
         let mut nodes: Vec<u32> = rail_graph
             .node_neighbors
             .iter()
-            .filter(|(&c, nb)| sbc(c).is_some() || nb.len() != 2)
-            .map(|(&c, _)| c)
+            .filter(|e| sbc(*e.0).is_some() || e.1.len() != 2)
+            .map(|e| *e.0)
             .collect();
         fmg_js::sort::v8_sort_copy(&mut nodes, |a, b| a as f64 - b as f64);
         let is_stop: FxHashSet<u32> = nodes.iter().copied().collect();
@@ -143,12 +143,10 @@ impl Emit<'_, '_> {
             };
             for ch in &chains {
                 let n = ch.cells.len();
+                // (`addLeg` leaves out a track of fewer than two cells.)
                 if n >= 2 {
                     add_leg(ch.u, ch.cells[1], &mut ch.cells.iter().copied(), n);
                     add_leg(ch.v, ch.cells[n - 2], &mut ch.cells.iter().rev().copied(), n);
-                } else {
-                    add_leg(ch.u, 0, &mut std::iter::empty(), n);
-                    add_leg(ch.v, 0, &mut std::iter::empty(), n);
                 }
             }
         }

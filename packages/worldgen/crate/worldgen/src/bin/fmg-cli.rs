@@ -97,6 +97,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
         "languages-spread" => fmg_worldgen::gen::languages::generate_languages_spread(state),
         "settlement-ontologies" => fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(state),
         "rural-economy" => fmg_worldgen::gen::rural_economy::generate_rural_economy(state),
+        "transport" => fmg_worldgen::gen::settlement_ontology::complete_transport_networks(state),
         other => return Err(format!("unknown stage {other:?}")),
     }
     #[allow(unreachable_code)]

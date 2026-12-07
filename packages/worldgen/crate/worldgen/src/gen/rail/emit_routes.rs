@@ -3,7 +3,8 @@
 use super::dry_land::edge_key;
 use super::emit::{crosses_track, Emit};
 use super::emit_trunks::{OnTrunk, JUNCTION_THROATS_M};
-use super::lay_stretch::{lay_stretch, JunctionEnds};
+use super::lay_layers::JunctionEnds;
+use super::lay_stretch::lay_stretch;
 use crate::core::{Route, RouteMedium, RouteTraffic};
 use crate::gen::land_routes::scale_traffic;
 use fmg_js::jsb::{Float32Array, Uint32Array};
@@ -315,7 +316,7 @@ impl Emit<'_, '_> {
                 end: t.is_some(),
                 throat_meters: if throat_meters > 0.0 { Some(throat_meters) } else { None },
             };
-            let stretch = lay_stretch(self.args.state, self.args.lay_rules, cells_in, start, end, start_out, end_out, &ends, smooth);
+            let stretch = lay_stretch(self.args.state, self.args.ground, self.args.laid_ground, self.args.lay_rules, cells_in, start, end, start_out, end_out, &ends, smooth);
             self.args.memo.laid.insert(key.clone(), stretch);
         }
         let stretch = &self.args.memo.laid[&key];
