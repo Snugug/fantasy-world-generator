@@ -180,6 +180,10 @@ fn stage(args: &[String]) -> Result<(), String> {
     let mut state = read_world(input)?;
     match name.as_str() {
         "topology" => timed("topology", || fmg_worldgen::gen::topology::generate_topology(&mut state)),
+        "climate-hydrology" => {
+            timed("climate", || fmg_worldgen::gen::climate::generate_climate(&mut state));
+            timed("hydrology", || fmg_worldgen::gen::hydrology::generate_hydrology(&mut state));
+        }
         other => return Err(format!("unknown stage {other}")),
     }
     write_world(output, &state)
