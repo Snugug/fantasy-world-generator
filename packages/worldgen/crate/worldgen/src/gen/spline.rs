@@ -1,13 +1,12 @@
 //! Port of packages/generator/src/spline.ts.
 
 use fmg_js::math::hypot2;
-use fmg_js::{max, round};
 
 pub type Point2D = [f64; 2];
 
 fn knot_step(a: Point2D, b: Point2D) -> f64 {
     let d = hypot2(b[0] - a[0], b[1] - a[1]);
-    max(1e-4, d.sqrt())
+    fmg_js::max(1e-4, d.sqrt())
 }
 
 fn eval_barry_goldman(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, u: f64) -> Point2D {
@@ -45,13 +44,13 @@ fn eval_barry_goldman(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, u: f64
     [cx, cy]
 }
 
-/// Samples each span `[points[i] .. points[i+1]]` of an open centripetal Catmull-Rom curve.
+/// Samples each span of an open centripetal Catmull-Rom curve (`alpha = 0.5`).
 pub fn sample_centripetal_catmull_rom_spans(points: &[Point2D], subdivisions_per_segment: f64) -> Vec<Vec<Point2D>> {
     let n = points.len();
     if n < 2 {
         return Vec::new();
     }
-    let subs = max(1.0, round(subdivisions_per_segment)) as usize;
+    let subs = fmg_js::max(1.0, fmg_js::round(subdivisions_per_segment));
 
     let p_start: Point2D = [2.0 * points[0][0] - points[1][0], 2.0 * points[0][1] - points[1][1]];
     let p_end: Point2D = [2.0 * points[n - 1][0] - points[n - 2][0], 2.0 * points[n - 1][1] - points[n - 2][1]];
@@ -63,10 +62,11 @@ pub fn sample_centripetal_catmull_rom_spans(points: &[Point2D], subdivisions_per
         let p2 = points[i + 1];
         let p3 = if i + 2 < n { points[i + 2] } else { p_end };
 
-        let mut span: Vec<Point2D> = Vec::with_capacity(subs + 1);
-        span.push([p1[0], p1[1]]);
-        for s in 1..subs {
-            span.push(eval_barry_goldman(p0, p1, p2, p3, s as f64 / subs as f64));
+        let mut span: Vec<Point2D> = vec![[p1[0], p1[1]]];
+        let mut s = 1.0;
+        while s < subs {
+            span.push(eval_barry_goldman(p0, p1, p2, p3, s / subs));
+            s += 1.0;
         }
         span.push([p2[0], p2[1]]);
         spans.push(span);
@@ -82,7 +82,7 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
     if points.len() == 1 {
         return vec![[points[0][0], points[0][1]]];
     }
-    let subs = max(1.0, round(subdivisions_per_segment));
+    let subs = fmg_js::max(1.0, fmg_js::round(subdivisions_per_segment));
 
     if !closed {
         let spans = sample_centripetal_catmull_rom_spans(points, subs);
@@ -107,24 +107,23 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
         return copy;
     }
 
-    let subs = subs as usize;
-    let mut out: Vec<Point2D> = Vec::with_capacity(m * subs + 1);
+    let mut out: Vec<Point2D> = Vec::new();
     for i in 0..m {
         let p0 = points[(i + m - 1) % m];
         let p1 = points[i];
         let p2 = points[(i + 1) % m];
         let p3 = points[(i + 2) % m];
-
-        out.push([p1[0], p1[1]]);
-        for s in 1..subs {
-            out.push(eval_barry_goldman(p0, p1, p2, p3, s as f64 / subs as f64));
+        out.push(p1);
+        let mut s = 1.0;
+        while s < subs {
+            out.push(eval_barry_goldman(p0, p1, p2, p3, s / subs));
+            s += 1.0;
         }
     }
     out.push(out[0]);
     out
 }
 
-/// `chaikinSmoothOpen(points, passes = 2)`.
 pub fn chaikin_smooth_open(points: &[Point2D], passes: u32) -> Vec<Point2D> {
     if points.len() <= 2 || passes == 0 {
         return points.to_vec();
@@ -149,7 +148,6 @@ pub fn chaikin_smooth_open(points: &[Point2D], passes: u32) -> Vec<Point2D> {
     cur
 }
 
-/// `chaikinSmoothClosed(points, passes = 2)`.
 pub fn chaikin_smooth_closed(points: &[Point2D], passes: u32) -> Vec<Point2D> {
     if points.is_empty() {
         return Vec::new();
@@ -165,7 +163,6 @@ pub fn chaikin_smooth_closed(points: &[Point2D], passes: u32) -> Vec<Point2D> {
         }
         return copy;
     }
-
     let mut cur: Vec<Point2D> = points[..m].to_vec();
     for _ in 0..passes {
         let len = cur.len();

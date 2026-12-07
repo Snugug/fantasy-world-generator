@@ -1,0 +1,16 @@
+[package]
+name = "fmg-wasm"
+description = "wasm-bindgen entry points of the Rust world generator (JSB bytes in, JSB bytes out)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fmg-js = { path = "../js" }
+fmg-worldgen = { path = "../worldgen" }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"

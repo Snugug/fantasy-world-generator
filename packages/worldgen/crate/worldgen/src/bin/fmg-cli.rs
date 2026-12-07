@@ -2,11 +2,11 @@
 //!
 //! ```text
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
-//! fmg-cli stage <name> <in.jsb> <out.jsb>
+//! fmg-cli stage <stage> <in.jsb> <out.jsb>
 //! ```
 //!
 //! `stage` decodes a `WorldState` checkpoint, runs one generator stage on it and encodes the result.
-//! Stages: `settlements-polities` (`generateSettlementsAndPolities`).
+//! Stages: see `run_stage`.
 
 use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
@@ -20,7 +20,7 @@ use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
 const USAGE: &str = "usage: fmg-cli <command> ...
   roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
   init <params.jsb> <out.jsb>
-  stage <topology|climate-hydrology|biomes|settlements-polities> <in.jsb> <out.jsb>
+  stage <stage> <in.jsb> <out.jsb>
   op rescale <km> <in.jsb> <out.jsb>
   op climate <band> <offsetC> <in.jsb> <out.jsb>
   op rotate <quarterTurns> <in.jsb> <out.jsb>";
@@ -179,9 +179,10 @@ fn init(args: &[String]) -> Result<(), String> {
 
 fn stage(args: &[String]) -> Result<(), String> {
     let [name, input, output] = args else {
-        return Err("usage: fmg-cli stage <topology|climate-hydrology|biomes|settlements-polities> <in.jsb> <out.jsb>".into());
+        return Err("usage: fmg-cli stage <stage> <in.jsb> <out.jsb>".into());
     };
     let mut state = read_world(input)?;
+    let started = std::time::Instant::now();
     match name.as_str() {
         "topology" => timed("topology", || fmg_worldgen::gen::topology::generate_topology(&mut state)),
         "climate-hydrology" => {
@@ -192,8 +193,20 @@ fn stage(args: &[String]) -> Result<(), String> {
         "settlements-polities" => {
             timed("settlements-polities", || fmg_worldgen::gen::polities::generate_settlements_and_polities(&mut state))
         }
-        other => return Err(format!("unknown stage {other}")),
+        "routes" => timed("routes", || {
+            fmg_worldgen::gen::routes::generate_routes(&mut state, fmg_worldgen::gen::routes::GenerateRoutesOpts { transport: Some(false) })
+        }),
+        "cultures-spread" => timed("cultures-spread", || fmg_worldgen::gen::cultures::generate_cultures_spread(&mut state)),
+        "religions" => timed("religions", || fmg_worldgen::gen::religions::generate_religions(&mut state)),
+        "languages-spread" => timed("languages-spread", || fmg_worldgen::gen::languages::generate_languages_spread(&mut state)),
+        "settlement-ontologies" => {
+            timed("settlement-ontologies", || fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(&mut state))
+        }
+        "rural-economy" => timed("rural-economy", || fmg_worldgen::gen::rural_economy::generate_rural_economy(&mut state)),
+        other => return Err(format!("unknown stage {other:?}")),
     }
+    // Always printed (scripts/check-*.sh read it): the stage's own run time, decode/encode excluded.
+    eprintln!("stage {name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
     write_world(output, &state)
 }
 

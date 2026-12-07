@@ -227,7 +227,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         let my = river.coordinates[len - 1] as f64;
         let px = river.coordinates[len - 4] as f64;
         let py = river.coordinates[len - 3] as f64;
-        let c_pre = find_nearest_cell(&state.mesh, px, py, 0);
+        let c_pre = find_nearest_cell(&state.mesh, px, py, 0.0);
         if is_coastal_land_cell(state, c_pre) && !river_mouth_by_cell.contains_key(&c_pre) {
             river_mouth_by_cell.insert(c_pre, [mx, my]);
         }

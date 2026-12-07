@@ -9,24 +9,10 @@ use crate::core::{
 use crate::gen::biomes::generate_biomes;
 use crate::gen::climate::generate_climate;
 use crate::gen::polities::generate_settlements_and_polities;
-use crate::gen::routes::polyline_length_meters;
+use crate::gen::routes::{polyline_length_meters, GenerateRoutesOpts};
+use crate::gen::rural_economy::generate_rural_economy;
+use crate::gen::settlement_ontology::generate_routes_and_economies;
 use fmg_js::{max, min};
-
-/// Stands in for a later-stage function whose port has not reached this branch yet: stops the op
-/// rather than return a world that differs from the TS one.
-fn unported(name: &str) -> ! {
-    panic!("{name} is not ported yet (it belongs to the routes-and-economies port)");
-}
-
-/// `generateRoutesAndEconomies(state)` (settlement-ontology/rebuild-transport-networks.ts).
-fn generate_routes_and_economies(_state: &mut WorldState) {
-    unported("generateRoutesAndEconomies");
-}
-
-/// `generateRuralEconomy(state)` (rural-economy/generate-rural-economy.ts).
-fn generate_rural_economy(_state: &mut WorldState) {
-    unported("generateRuralEconomy");
-}
 
 /// Sets an optional param, recording a newly added key last (JS property order).
 fn set_param<T>(params: &mut WorldGenerationParams, key: K, slot: impl FnOnce(&mut WorldGenerationParams) -> &mut Option<T>, value: T) {
@@ -95,7 +81,7 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
 
     if state.meta.params.settlement_count == SettlementCountParam::Auto && (clamped_width_km - prev_width_km).abs() >= 1.0 {
         generate_settlements_and_polities(state);
-        generate_routes_and_economies(state);
+        generate_routes_and_economies(state, GenerateRoutesOpts { transport: None });
     }
 }
 

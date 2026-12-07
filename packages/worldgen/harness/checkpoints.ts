@@ -26,7 +26,7 @@ import { synthesizeSettlementOntologies, completeTransportNetworks } from '../..
 import { generateRuralEconomy } from '../../generator/src/rural-economy.js';
 import { generateWorld } from '../../generator/src/world/remap-world-geometry.js';
 import { recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '../../generator/src/world/recompute-world-climate.js';
-import { decodeJsb, encodeJsb } from './jsb.js';
+import { decodeJsb, encodeJsb } from '../src/jsb.js';
 import { compareValues, formatCompare } from './compare.js';
 import { WORLDS, type WorldSpec } from './worlds.js';
 

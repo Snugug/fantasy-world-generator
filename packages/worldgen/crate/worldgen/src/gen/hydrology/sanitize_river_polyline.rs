@@ -18,7 +18,7 @@ pub fn is_dry_land_at_float32(
 ) -> bool {
     let fx = fround(lon);
     let fy = fround(lat);
-    let owner = find_nearest_cell(mesh, fx, fy, hint_cell);
+    let owner = find_nearest_cell(mesh, fx, fy, hint_cell as f64);
     cells.waterbody_id[owner] == -1 && cells.elevation_meters[owner] as f64 >= 0.0
 }
 

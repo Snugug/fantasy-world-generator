@@ -14,7 +14,7 @@ import path from 'node:path';
 import type { WorldState } from '@fantasy-maps/core';
 import { synthesizeSettlementGeometry } from '../../generator/src/city/synthesize-city.js';
 import { synthesizeRuralSiteGeometry } from '../../generator/src/rural-site-geometry/synthesize-rural-site-geometry.js';
-import { decodeJsb, encodeJsb } from './jsb.js';
+import { decodeJsb, encodeJsb } from '../src/jsb.js';
 import { compareValues, formatCompare } from './compare.js';
 
 const args = process.argv.slice(2);

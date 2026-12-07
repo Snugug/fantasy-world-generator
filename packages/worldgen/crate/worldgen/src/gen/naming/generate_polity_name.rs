@@ -2,7 +2,7 @@
 
 use super::build_markov_model::{build_markov_model, default_regime_titles, is_vowel_char, js_trim};
 use super::run_markov_walk::{capitalize_word, is_valid_generated_word, run_markov_walk, synthesize_fallback_word, CharSet};
-use crate::core::{Namebase, PolityRegime, Prng, StateSuffixRule};
+use crate::core::{Biome, Namebase, PolityRegime, Prng, StateSuffixRule};
 use rustc_hash::FxHashSet;
 
 /// A `Set<string>` of names (only `has` / `add` are used, so iteration order is never observed).
@@ -303,4 +303,16 @@ pub fn generate_river_name(base: &Namebase, rng: &mut Prng, mut used_names: Opti
         u.insert(final_name.clone());
     }
     final_name
+}
+
+/// `ReligionNamingContext`.
+#[derive(Clone, Debug, Default)]
+pub struct ReligionNamingContext {
+    pub biome: Option<Biome>,
+    pub has_harbor: Option<bool>,
+    pub has_river: Option<bool>,
+    pub is_highland: Option<bool>,
+    pub hearth_name: Option<String>,
+    pub parent_name: Option<String>,
+    pub secondary_parent_name: Option<String>,
 }
