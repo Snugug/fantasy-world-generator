@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
+//! fmg-cli stage <stage> <in.jsb> <out.jsb>
 //! ```
 
 use fmg_js::jsb;
@@ -81,11 +82,38 @@ fn roundtrip(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Runs the pipeline stage named after its checkpoint (`routes`, `cultures-spread`, ...) on `state`.
+fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
+    #[allow(clippy::match_single_binding)]
+    match name {
+        // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
+        other => return Err(format!("unknown stage {other:?}")),
+    }
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+/// `stage <stage> <in.jsb> <out.jsb>`: runs one stage on the world state in `in.jsb` (the previous
+/// checkpoint) and writes the result. Prints the stage's own run time (decode/encode excluded).
+fn stage(args: &[String]) -> Result<(), String> {
+    let [name, input, output] = args else {
+        return Err("usage: fmg-cli stage <stage> <in.jsb> <out.jsb>".into());
+    };
+    let bytes = read(input)?;
+    let mut state: WorldState = jsb::from_bytes(&bytes).map_err(|e| format!("{input}: decode: {e}"))?;
+    let started = std::time::Instant::now();
+    run_stage(name, &mut state)?;
+    eprintln!("stage {name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+    let out = jsb::to_bytes(&state).map_err(|e| format!("{output}: encode: {e}"))?;
+    write(output, &out)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
-        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>".into()),
+        Some("stage") => stage(&args[1..]),
+        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>\n  stage <stage> <in.jsb> <out.jsb>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
