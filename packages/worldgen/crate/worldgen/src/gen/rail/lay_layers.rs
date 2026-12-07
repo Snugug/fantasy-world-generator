@@ -6,7 +6,7 @@ use crate::core::WorldState;
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
 use crate::gen::rail::lay_rules::{
-    offset_point, Cand, CandKey, ChordCache, LayRules, Layers, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS,
+    offset_point, Cand, CandKey, ChordCache, Layers, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS,
 };
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
 use fmg_js::min;
@@ -51,7 +51,7 @@ pub fn build_layers(
         while m >= min(100.0, len0 / 4.0) {
             let p = offset_point(state, at[0], at[1], dir, m);
             // At a junction the throat is the track the branch runs beside: it may run on into the track's next cell.
-            if on_track || find_nearest_cell(mesh, p[0], p[1], cell as usize) == cell as usize {
+            if on_track || find_nearest_cell(mesh, p[0], p[1], cell as f64) == cell as usize {
                 return Some(new_cand(p[0], p[1], CandKey::Point { tag, n: cell, lon: p[0], lat: p[1] }));
             }
             m /= 2.0;
@@ -221,6 +221,3 @@ pub fn forget_laid_ground(laid: &mut LaidGround) {
 pub fn is_dry(laid: &LaidGround, c: u32) -> bool {
     laid.dry[c as usize] == 1
 }
-
-#[allow(dead_code)]
-fn _uses(_: &LayRules) {}

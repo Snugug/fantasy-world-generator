@@ -3,9 +3,9 @@
 //! Steps of a plan that, as drawn, run too long underground or too steep in the open air.
 
 use super::dry_land::is_dry_land_cell;
-use super::plan_memo::{PairProfiles, EARTHWORKS_METERS};
+use super::plan_memo::EARTHWORKS_METERS;
 use super::rules::RAILWAY_ENGINEERING_RULES;
-use super::step_ground::ground_profile_of_cell_pair;
+use super::step_ground::{ground_profile_of_cell_pair, PairProfiles};
 use crate::core::{CultureStatus, Route, TransportTechParams, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::rail_economics::{tunnel_cap_meters, RAIL_ECONOMICS};
@@ -52,7 +52,6 @@ struct Crossing {
 ///
 /// `barred(he)`: whether half-edge `he` is in the TS `barred` set.
 pub fn steps_tunnelled_over_cap(
-    tg: &TerrainGround,
     state: &WorldState,
     routes: &[&Route],
     tech: &TransportTechParams,
@@ -89,9 +88,9 @@ pub fn steps_tunnelled_over_cap(
         }
         // Every crossing of the drawn line from one cell to the next over ground too steep to climb in the open.
         let mut crossings: Vec<Crossing> = Vec::new();
-        let mut prev = find_nearest_cell(mesh, c[0] as f64, c[1] as f64, path[0] as usize);
+        let mut prev = find_nearest_cell(mesh, c[0] as f64, c[1] as f64, path[0] as f64);
         for k in 1..n {
-            let next = find_nearest_cell(mesh, c[2 * k] as f64, c[2 * k + 1] as f64, prev);
+            let next = find_nearest_cell(mesh, c[2 * k] as f64, c[2 * k + 1] as f64, prev as f64);
             if next == prev {
                 continue;
             }
@@ -101,7 +100,7 @@ pub fn steps_tunnelled_over_cap(
                 continue;
             }
             let (sustained_grade, tunnel_meters, length_meters) = {
-                let piece = ground_profile_of_cell_pair(tg, state, pair_profiles, u as u32, next as u32);
+                let piece = ground_profile_of_cell_pair(state, pair_profiles, u as u32, next as u32);
                 (piece.sustained_grade, piece.tunnel_meters, piece.length_meters)
             };
             if !(sustained_grade > RAILWAY_ENGINEERING_RULES.ruling_gradient) || !(tunnel_meters > 0.0) {
@@ -213,7 +212,7 @@ pub fn steps_too_steep_as_drawn(tg: &TerrainGround, state: &WorldState, routes: 
                 at.push(if k == 0 { 0.0 } else { at[at.len() - 1] + seg / steps });
                 h.push(fmg_js::max(0.0, ground_elevation_at(tg, state, lon, lat)));
                 ok.push(if k == 0 { !in_tunnel(0) } else { !in_tunnel(k - 1) && !in_tunnel(k) });
-                hint = find_nearest_cell(mesh, fmg_js::fround(lon), fmg_js::fround(lat), hint);
+                hint = find_nearest_cell(mesh, fmg_js::fround(lon), fmg_js::fround(lat), hint as f64);
                 cell_at.push(hint as u32);
                 s += 1.0;
             }
