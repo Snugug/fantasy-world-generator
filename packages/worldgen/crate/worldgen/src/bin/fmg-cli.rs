@@ -87,6 +87,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
     #[allow(clippy::match_single_binding)]
     match name {
         // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
+        "settlement-ontologies" => fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(state),
         other => return Err(format!("unknown stage {other:?}")),
     }
     #[allow(unreachable_code)]

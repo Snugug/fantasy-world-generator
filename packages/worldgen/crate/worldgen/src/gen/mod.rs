@@ -11,5 +11,6 @@ pub mod road_graph;
 pub mod routes;
 pub mod settlement_commerce;
 pub mod settlement_graph;
+pub mod settlement_ontology;
 pub mod spline;
 pub mod voronoi_geom;
