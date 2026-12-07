@@ -11,7 +11,7 @@ use crate::core::{
     create_prng, derive_seed, rural_site_category_of, ArchitecturalStyle, RouteMedium, RuralSite, RuralSiteContext,
     RuralSiteKind, TradeGood, BIOMES,
 };
-use crate::gen::d2_pending::naming::generate_burg_name;
+use crate::gen::naming::generate_polity_name::generate_burg_name;
 use fmg_js::num::{number_to_string, string_to_number, to_fixed};
 use fmg_js::{max, min, round, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -64,7 +64,7 @@ pub fn rural_economy_spur_priority(
     let (mesh, cells) = (&state.mesh, &state.cells);
     let RuralEconomyIsTooClose { buckets, is_too_close, occupied_cells, quotas, rural_sites } = is_too_close_part;
     let mut next_site_id = routes_part.pinned_sites.iter().fold(0.0, |m, s| max(m, s.id as f64)) + 1.0;
-    let mut used_names: JsSet<String> = routes_part.pinned_sites.iter().map(|s| s.name.clone()).collect();
+    let mut used_names: FxHashSet<String> = routes_part.pinned_sites.iter().map(|s| s.name.clone()).collect();
     let mut used_site_cells: FxHashSet<u32> = occupied_cells.clone();
     let mut placed_ore_mine_cells: Vec<u32> = Vec::new();
     let mut seen_gem_specialties: FxHashSet<&'static str> = FxHashSet::default();

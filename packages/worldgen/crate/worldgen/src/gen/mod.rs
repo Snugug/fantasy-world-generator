@@ -7,5 +7,5 @@ pub mod road_graph;
 pub mod spline;
 pub mod vendor;
 pub mod voronoi_geom;
-pub mod d2_pending;
+pub mod naming;
 pub mod rural_economy;
