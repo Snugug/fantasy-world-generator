@@ -1,5 +1,6 @@
 //! Port of packages/generator/src (`@fantasy-maps/generator`). One module per TS file or directory.
 
+pub mod architectural_styles;
 pub mod cultures;
 pub mod det_geo;
 pub mod det_math;
@@ -17,6 +18,7 @@ pub mod routes;
 pub mod rural_economy;
 pub mod settlement_commerce;
 pub mod settlement_graph;
+pub mod settlement_ontology;
 pub mod spline;
 pub mod vendor;
 pub mod voronoi_geom;
