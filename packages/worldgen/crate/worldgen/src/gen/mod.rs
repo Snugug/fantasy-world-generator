@@ -3,5 +3,7 @@
 pub mod det_geo;
 pub mod det_math;
 pub mod min_heap;
+pub mod road_graph;
 pub mod spline;
+pub mod vendor;
 pub mod voronoi_geom;
