@@ -5,7 +5,7 @@ use super::major_basins::HydrologyMajorBasins;
 use super::sanitize_river_polyline::is_dry_land_at_float32;
 use crate::core::{derive_seed, River, Waterbody, WaterbodyKind, WorldState};
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{get_shared_voronoi_edge, has_shared_voronoi_edge, CellGridCache};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use fmg_js::math::{hypot2, pow};
 use fmg_js::sort::sort_by;
 use fmg_js::sort::v8_sort_copy;
@@ -40,7 +40,7 @@ pub struct HydrologyCellRunoff {
 }
 
 /// Part of `generateHydrology`: `downhill`, `areaScale`, `cellRunoff`, `DrainItem`, `drainOrder`, `lakeInflow` and what goes with them.
-pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cache: &mut CellGridCache) -> HydrologyCellRunoff {
+pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasins) -> HydrologyCellRunoff {
     let WorldState { meta, mesh, cells, rivers: state_rivers, .. } = state;
     let n = mb.n;
     let filled = &mb.filled;
@@ -58,7 +58,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
                 if cells.waterbody_id[nb] == lake.wid {
                     continue;
                 }
-                if !has_shared_voronoi_edge(mesh, lc, nb) {
+                if !get_shared_voronoi_edge(mesh, lc, nb).is_some() {
                     continue;
                 }
                 let cand_elev = filled[nb] - (if flood_parent[lc] == nb as i32 { 1e-3 } else { 0.0 });
@@ -88,7 +88,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
 
         for i in s..e {
             let nb = mesh.cell_neighbor_ids[i] as usize;
-            if filled[nb] < h_c && has_shared_voronoi_edge(mesh, c, nb) {
+            if filled[nb] < h_c && get_shared_voronoi_edge(mesh, c, nb).is_some() {
                 let drop = h_c - filled[nb];
                 let d = max(1e-5, hypot2(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
                 let slope = drop / d;
@@ -174,7 +174,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
                             if let Some(sill_edge) = get_shared_voronoi_edge(mesh, lake.pour_lake_cell as usize, out_cell) {
                                 let cand_lon = sill_edge.midpoint[0] * 0.88 + mesh.cell_lon[out_cell] as f64 * 0.12;
                                 let cand_lat = sill_edge.midpoint[1] * 0.88 + mesh.cell_lat[out_cell] as f64 * 0.12;
-                                if is_dry_land_at_float32(mesh, cells, cache, cand_lon, cand_lat, out_cell) {
+                                if is_dry_land_at_float32(mesh, cells, cand_lon, cand_lat, out_cell) {
                                     lake_outlet_start_pt.insert(out_cell, [cand_lon, cand_lat]);
                                 }
                             }
@@ -197,7 +197,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
                 meta,
                 mesh,
                 |id| wb[id] == wid,
-                derive_seed(mb.hydro_seed, &format!("lake:{wid}")),
+                derive_seed(mb.hydro_seed as f64, &format!("lake:{wid}")),
             ),
         });
     }

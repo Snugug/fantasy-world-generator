@@ -81,7 +81,7 @@ pub fn propagate_boundary_field(
         if dist[c] as f64 > 0.0 || inten > intensity[c] as f64 {
             dist[c] = 0.0;
             intensity[c] = max(intensity[c] as f64, inten) as f32;
-            heap.push(c as i64, 0.0);
+            heap.push(c as u32, 0.0);
         }
     }
 
@@ -109,7 +109,7 @@ pub fn propagate_boundary_field(
             if nd < dist[v] as f64 && nd <= max_dist {
                 dist[v] = nd as f32;
                 intensity[v] = inten_u;
-                heap.push(v as i64, nd);
+                heap.push(v as u32, nd);
             }
         }
     }

@@ -105,7 +105,7 @@ pub fn format_id_of(meta: &WorldMeta) -> crate::core::MapFormatId {
 }
 
 pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
-    let mut rng = create_prng(derive_seed(meta.world_seed, "stage:mesh"));
+    let mut rng = create_prng(derive_seed(meta.world_seed as f64, "stage:mesh"));
     let r = get_format_landscape_ratio(format_id_of(meta));
 
     // Uniform jittered grid in canonical landscape sheet space [0, R] x [0, 1]

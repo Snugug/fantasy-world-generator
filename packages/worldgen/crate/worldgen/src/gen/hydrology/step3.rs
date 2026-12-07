@@ -6,13 +6,13 @@ use super::major_basins::HydrologyMajorBasins;
 use super::sanitize_river_polyline::{clean_river_cell_chain, is_dry_land_at_float32, sanitize_river_polyline};
 use crate::core::{haversine_meters, River, WorldState};
 use crate::gen::spline::{sample_centripetal_catmull_rom_spans, Point2D};
-use crate::gen::voronoi_geom::{get_shared_voronoi_edge, CellGridCache};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use fmg_js::jsb::Typed;
 use fmg_js::math::hypot2;
 use fmg_js::{fround, max, min};
 
 /// Part of `generateHydrology`: Set-up.
-pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff, cache: &mut CellGridCache) {
+pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
     let WorldState { meta, mesh, cells, .. } = state;
     let n = mb.n;
     let rng = &mut mb.rng;
@@ -158,19 +158,19 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                     let seg_dy = n_lat - lat;
                     let fwd1 = (cand_lon - lon) * seg_dx + (cand_lat - lat) * seg_dy;
                     let fwd2 = (n_lon - cand_lon) * seg_dx + (n_lat - cand_lat) * seg_dy;
-                    if fwd1 > 0.0 && fwd2 > 0.0 && is_dry_land_at_float32(mesh, cells, cache, cand_lon, cand_lat, cid) {
+                    if fwd1 > 0.0 && fwd2 > 0.0 && is_dry_land_at_float32(mesh, cells, cand_lon, cand_lat, cid) {
                         mid_pt = Some([cand_lon, cand_lat]);
                     } else {
                         let safe_lon = edge.midpoint[0] * 0.85 + (lon + n_lon) * 0.5 * 0.15;
                         let safe_lat = edge.midpoint[1] * 0.85 + (lat + n_lat) * 0.5 * 0.15;
-                        if is_dry_land_at_float32(mesh, cells, cache, safe_lon, safe_lat, cid) {
+                        if is_dry_land_at_float32(mesh, cells, safe_lon, safe_lat, cid) {
                             mid_pt = Some([safe_lon, safe_lat]);
                         }
                     }
                 } else {
                     let cand_lon = (lon + n_lon) * 0.5;
                     let cand_lat = (lat + n_lat) * 0.5;
-                    if is_dry_land_at_float32(mesh, cells, cache, cand_lon, cand_lat, cid) {
+                    if is_dry_land_at_float32(mesh, cells, cand_lon, cand_lat, cid) {
                         mid_pt = Some([cand_lon, cand_lat]);
                     }
                 }
@@ -226,7 +226,7 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             let mut s = 1i64;
             while s <= check_end {
                 let p = span[s as usize];
-                if !is_dry_land_at_float32(mesh, cells, cache, p[0], p[1], hint) {
+                if !is_dry_land_at_float32(mesh, cells, p[0], p[1], hint) {
                     span_dry = false;
                     break;
                 }
@@ -253,7 +253,7 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                     let u = (s as f64 / 4.0) * 0.9;
                     let lx = p_a[0] + (p_b[0] - p_a[0]) * u;
                     let ly = p_a[1] + (p_b[1] - p_a[1]) * u;
-                    if is_dry_land_at_float32(mesh, cells, cache, lx, ly, hint) {
+                    if is_dry_land_at_float32(mesh, cells, lx, ly, hint) {
                         cur_max_dis = max(cur_max_dis, f0 + (f1 - f0) * u);
                         raw_coords.push(fround(lx));
                         raw_coords.push(fround(ly));
@@ -267,7 +267,7 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             }
         }
 
-        let sanitized = sanitize_river_polyline(mesh, cells, cache, &raw_coords, &raw_discharges, chain[0]);
+        let sanitized = sanitize_river_polyline(mesh, cells, &raw_coords, &raw_discharges, chain[0]);
         let coords = sanitized.coords;
         let discharges = sanitized.discharges;
 

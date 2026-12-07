@@ -1,30 +1,33 @@
 //! Port of packages/generator/src/min-heap.ts.
 //!
-//! Ids are integers in every use (cell, node and settlement indexes), so they are `i64`; keys are JS
-//! numbers (`f64`). Ties on the key are broken by the smaller id, exactly as the TS sifts.
+//! Binary min-heap of `(id, key)` ordered by key, then id; same sift order and tie behaviour as the
+//! TS class.
 
 #[derive(Clone, Debug, Default)]
 pub struct MinHeap {
-    ids: Vec<i64>,
+    ids: Vec<u32>,
     keys: Vec<f64>,
 }
 
 impl MinHeap {
-    pub fn new() -> MinHeap {
-        MinHeap::default()
+    pub fn new() -> Self {
+        Self::default()
     }
 
+    /// `size`.
     #[inline]
     pub fn size(&self) -> usize {
         self.ids.len()
     }
 
+    /// `clear()`.
     pub fn clear(&mut self) {
         self.ids.clear();
         self.keys.clear();
     }
 
-    pub fn push(&mut self, id: i64, key: f64) {
+    /// `push(id, key)`.
+    pub fn push(&mut self, id: u32, key: f64) {
         let mut idx = self.ids.len();
         self.ids.push(id);
         self.keys.push(key);
@@ -43,7 +46,7 @@ impl MinHeap {
         self.keys[idx] = key;
     }
 
-    /// The key of the entry `pop` would return (NaN when empty).
+    /// `peekKey()` (NaN when empty).
     #[inline]
     pub fn peek_key(&self) -> f64 {
         if !self.keys.is_empty() {
@@ -53,7 +56,7 @@ impl MinHeap {
         }
     }
 
-    /// `pop` returning the id alone (-1 when empty).
+    /// `popId()` (-1 when empty).
     pub fn pop_id(&mut self) -> i64 {
         let n = self.ids.len();
         if n == 0 {
@@ -61,11 +64,11 @@ impl MinHeap {
         }
         let top_id = self.ids[0];
         self.remove_top(n);
-        top_id
+        top_id as i64
     }
 
-    /// `pop()`: `{ id, key }` or `undefined`.
-    pub fn pop(&mut self) -> Option<(i64, f64)> {
+    /// `pop()`: `(id, key)`.
+    pub fn pop(&mut self) -> Option<(u32, f64)> {
         let n = self.ids.len();
         if n == 0 {
             return None;
@@ -81,7 +84,7 @@ impl MinHeap {
         let last_key = self.keys.pop().unwrap();
         if n > 1 {
             let len = n - 1;
-            let mut idx = 0;
+            let mut idx = 0usize;
             loop {
                 let left = (idx << 1) + 1;
                 if left >= len {

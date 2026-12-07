@@ -85,10 +85,10 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     let mesh: &'m MeshGraph = args.gen.mesh;
     let n = mesh.cell_count as usize;
     let r = get_format_landscape_ratio(format_id_of(meta));
-    let mut rng = create_prng(derive_seed(meta.world_seed, "stage:tectonics"));
-    let name_rng = create_prng(derive_seed(meta.world_seed, "stage:tectonics-names"));
-    let noise = create_noise_2d(derive_seed(meta.world_seed, "stage:tectonics-noise"));
-    let detail_noise = create_noise_2d(derive_seed(meta.world_seed, "stage:tectonics-detail"));
+    let mut rng = create_prng(derive_seed(meta.world_seed as f64, "stage:tectonics"));
+    let name_rng = create_prng(derive_seed(meta.world_seed as f64, "stage:tectonics-names"));
+    let noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-noise"));
+    let detail_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-detail"));
     let warp = build_warp_grid(r, &noise);
     let rp = build_regime_plates(tpl, r, &mut rng);
     let plates = rp.plates;

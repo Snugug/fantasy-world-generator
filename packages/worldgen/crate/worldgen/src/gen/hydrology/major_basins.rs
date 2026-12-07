@@ -40,9 +40,9 @@ pub struct HydrologyMajorBasins {
 /// Part of `generateHydrology`: `meta`, `mesh`, `cells`, `hydroSeed`, `rng`, `reliefNoise` and what goes with them.
 pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     let WorldState { meta, mesh, cells, .. } = state;
-    let hydro_seed = derive_seed(meta.world_seed, "stage:hydrology");
+    let hydro_seed = derive_seed(meta.world_seed as f64, "stage:hydrology");
     let rng = create_prng(hydro_seed);
-    let relief_noise = create_noise_2d(derive_seed(hydro_seed, "micro-relief"));
+    let relief_noise = create_noise_2d(derive_seed(hydro_seed as f64, "micro-relief"));
     let n = mesh.cell_count as usize;
     cells.waterbody_id.fill(-1);
     cells.runoff_flux.fill(0.0);
@@ -83,7 +83,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
             let tie = tie_of(c);
             filled[c] = work_elev[c] + tie;
             visited[c] = 1;
-            open_heap.push(c as i64, filled[c]);
+            open_heap.push(c as u32, filled[c]);
             ocean_seed_count += 1;
         }
     }
@@ -103,7 +103,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
                 let tie = tie_of(c);
                 filled[c] = w + tie;
                 visited[c] = 1;
-                open_heap.push(c as i64, filled[c]);
+                open_heap.push(c as u32, filled[c]);
             } else if w < min_interior_elev {
                 min_interior_elev = w;
                 min_interior_cell = c as i64;
@@ -116,7 +116,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
             let mut sink_seen = vec![0u8; n];
             let mic = min_interior_cell as usize;
             sink_seen[mic] = 1;
-            sink_heap.push(mic as i64, work_elev[mic]);
+            sink_heap.push(mic as u32, work_elev[mic]);
 
             while endorheic_sink_cells.len() < target_sink_count && sink_heap.size() > 0 {
                 let cur = sink_heap.pop().unwrap().0 as usize;
@@ -133,7 +133,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
                     let nb = mesh.cell_neighbor_ids[i] as usize;
                     if sink_seen[nb] == 0 && mesh.cell_boundary_flags[nb] == 0 {
                         sink_seen[nb] = 1;
-                        sink_heap.push(nb as i64, work_elev[nb]);
+                        sink_heap.push(nb as u32, work_elev[nb]);
                     }
                 }
             }
@@ -142,7 +142,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
                 let tie = tie_of(sc);
                 filled[sc] = endorheic_sink_surface + tie;
                 visited[sc] = 1;
-                open_heap.push(sc as i64, filled[sc]);
+                open_heap.push(sc as u32, filled[sc]);
             }
         }
     }
@@ -177,7 +177,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
                     pit_tail += 1;
                 } else {
                     filled[nb] = work_elev[nb];
-                    open_heap.push(nb as i64, filled[nb]);
+                    open_heap.push(nb as u32, filled[nb]);
                 }
             }
         }
@@ -207,7 +207,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
                 pit_tail += 1;
             } else {
                 filled[nb] = w_nb;
-                open_heap.push(nb as i64, w_nb);
+                open_heap.push(nb as u32, w_nb);
             }
         }
     }

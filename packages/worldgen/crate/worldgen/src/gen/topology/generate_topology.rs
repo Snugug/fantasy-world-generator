@@ -149,8 +149,8 @@ pub fn generate_topology(state: &mut WorldState) {
     let tpl = meta.params.template;
     let boundary_open = is_boundary_open(tpl);
 
-    let rng = create_prng(derive_seed(meta.world_seed, "stage:topology"));
-    let micro_noise = create_noise_2d(derive_seed(meta.world_seed, "stage:topology-detail"));
+    let rng = create_prng(derive_seed(meta.world_seed as f64, "stage:topology"));
+    let micro_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:topology-detail"));
 
     // Reset tectonic metadata cleanly before generating
     tectonic_plates.clear();

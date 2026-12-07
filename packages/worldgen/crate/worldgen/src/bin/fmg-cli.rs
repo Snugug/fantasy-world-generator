@@ -2,7 +2,11 @@
 //!
 //! ```text
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
+//! fmg-cli stage <name> <in.jsb> <out.jsb>
 //! ```
+//!
+//! `stage` decodes a `WorldState` checkpoint, runs one generator stage on it and encodes the result.
+//! Stages: `settlements-polities` (`generateSettlementsAndPolities`).
 
 use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
@@ -16,7 +20,7 @@ use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
 const USAGE: &str = "usage: fmg-cli <command> ...
   roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
   init <params.jsb> <out.jsb>
-  stage <topology|climate-hydrology|biomes> <in.jsb> <out.jsb>
+  stage <topology|climate-hydrology|biomes|settlements-polities> <in.jsb> <out.jsb>
   op rescale <km> <in.jsb> <out.jsb>
   op climate <band> <offsetC> <in.jsb> <out.jsb>
   op rotate <quarterTurns> <in.jsb> <out.jsb>";
@@ -175,7 +179,7 @@ fn init(args: &[String]) -> Result<(), String> {
 
 fn stage(args: &[String]) -> Result<(), String> {
     let [name, input, output] = args else {
-        return Err("usage: fmg-cli stage <topology|climate-hydrology|biomes> <in.jsb> <out.jsb>".into());
+        return Err("usage: fmg-cli stage <topology|climate-hydrology|biomes|settlements-polities> <in.jsb> <out.jsb>".into());
     };
     let mut state = read_world(input)?;
     match name.as_str() {
@@ -185,6 +189,9 @@ fn stage(args: &[String]) -> Result<(), String> {
             timed("hydrology", || fmg_worldgen::gen::hydrology::generate_hydrology(&mut state));
         }
         "biomes" => timed("biomes", || fmg_worldgen::gen::biomes::generate_biomes(&mut state)),
+        "settlements-polities" => {
+            timed("settlements-polities", || fmg_worldgen::gen::polities::generate_settlements_and_polities(&mut state))
+        }
         other => return Err(format!("unknown stage {other}")),
     }
     write_world(output, &state)

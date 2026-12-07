@@ -71,7 +71,7 @@ impl<'m> HeightmapGenerator<'m> {
         let n = mesh.cell_count as usize;
         let blob_power = get_blob_power(n as f64);
         let line_power = get_line_power(n as f64);
-        let warp_noise = create_noise_2d(derive_seed(meta.world_seed, "stage:topology-coastal"));
+        let warp_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:topology-coastal"));
         let landscape_ratio = get_format_landscape_ratio(format_id_of(meta));
 
         let mut raw_nx = vec![0f32; n];

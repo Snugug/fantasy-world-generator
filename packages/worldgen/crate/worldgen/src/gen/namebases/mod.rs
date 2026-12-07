@@ -8,4 +8,6 @@ pub mod default_namebases_4;
 pub mod default_namebases_5;
 pub mod default_namebases_6;
 
-pub use clone_namebase::*;
+pub use clone_namebase::{
+    clone_built_in_namebases, clone_namebase, default_namebases, get_built_in_namebase, get_namebases_for_style,
+};
