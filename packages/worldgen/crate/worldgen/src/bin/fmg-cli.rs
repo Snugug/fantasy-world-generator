@@ -184,6 +184,7 @@ fn stage(args: &[String]) -> Result<(), String> {
             timed("climate", || fmg_worldgen::gen::climate::generate_climate(&mut state));
             timed("hydrology", || fmg_worldgen::gen::hydrology::generate_hydrology(&mut state));
         }
+        "biomes" => timed("biomes", || fmg_worldgen::gen::biomes::generate_biomes(&mut state)),
         other => return Err(format!("unknown stage {other}")),
     }
     write_world(output, &state)

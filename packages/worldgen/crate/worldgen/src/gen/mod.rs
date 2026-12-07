@@ -1,5 +1,6 @@
 //! Port of packages/generator/src (`@fantasy-maps/generator`). Modules mirror the TS files.
 
+pub mod biomes;
 pub mod climate;
 pub mod hydrology;
 pub mod mesh;
