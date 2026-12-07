@@ -230,3 +230,147 @@ js_ordered_struct! {
 
 /// `GenerationParams`.
 pub type GenerationParams = WorldGenerationParams;
+
+/// `MapAspectPreset` (without the UI labels).
+#[derive(Clone, Copy, Debug)]
+pub struct MapAspectPreset {
+    pub id: MapAspectId,
+    pub format: MapFormatId,
+    pub orientation: MapOrientation,
+    /// Mercator width / height.
+    pub ratio: f64,
+}
+
+pub const MAP_ASPECT_PRESETS: &[MapAspectPreset] = &[
+    MapAspectPreset { id: MapAspectId::R16x9, format: MapFormatId::R16x9, orientation: MapOrientation::Landscape, ratio: 16.0 / 9.0 },
+    MapAspectPreset { id: MapAspectId::R9x16, format: MapFormatId::R16x9, orientation: MapOrientation::Portrait, ratio: 9.0 / 16.0 },
+    MapAspectPreset { id: MapAspectId::R4x3, format: MapFormatId::R4x3, orientation: MapOrientation::Landscape, ratio: 4.0 / 3.0 },
+    MapAspectPreset { id: MapAspectId::R3x4, format: MapFormatId::R4x3, orientation: MapOrientation::Portrait, ratio: 3.0 / 4.0 },
+    MapAspectPreset { id: MapAspectId::A4Landscape, format: MapFormatId::A4, orientation: MapOrientation::Landscape, ratio: std::f64::consts::SQRT_2 },
+    MapAspectPreset { id: MapAspectId::A4Portrait, format: MapFormatId::A4, orientation: MapOrientation::Portrait, ratio: 1.0 / std::f64::consts::SQRT_2 },
+    MapAspectPreset { id: MapAspectId::LetterLandscape, format: MapFormatId::Letter, orientation: MapOrientation::Landscape, ratio: 11.0 / 8.5 },
+    MapAspectPreset { id: MapAspectId::LetterPortrait, format: MapFormatId::Letter, orientation: MapOrientation::Portrait, ratio: 8.5 / 11.0 },
+];
+
+pub fn get_format_landscape_ratio(format_id: MapFormatId) -> f64 {
+    match format_id {
+        MapFormatId::R16x9 => 16.0 / 9.0,
+        MapFormatId::R4x3 => 4.0 / 3.0,
+        MapFormatId::A4 => std::f64::consts::SQRT_2,
+        MapFormatId::Letter => 11.0 / 8.5,
+    }
+}
+
+pub fn resolve_aspect_id(format: MapFormatId, orientation: MapOrientation) -> MapAspectId {
+    MAP_ASPECT_PRESETS
+        .iter()
+        .find(|p| p.format == format && p.orientation == orientation)
+        .map(|p| p.id)
+        .unwrap_or(MapAspectId::R16x9)
+}
+
+/// `decomposeAspectId(aspect)` → `(format, orientation)`.
+pub fn decompose_aspect_id(aspect: MapAspectId) -> (MapFormatId, MapOrientation) {
+    match MAP_ASPECT_PRESETS.iter().find(|p| p.id == aspect) {
+        Some(p) => (p.format, p.orientation),
+        None => (MapFormatId::R16x9, MapOrientation::Landscape),
+    }
+}
+
+pub fn get_climate_band_center_lat(band: ClimateBandId) -> f64 {
+    match band {
+        ClimateBandId::Polar => 68.0,
+        ClimateBandId::Subarctic => 57.0,
+        ClimateBandId::Temperate => 41.0,
+        ClimateBandId::Subtropical => 28.0,
+        ClimateBandId::Tropical => 16.0,
+        ClimateBandId::Equatorial => 0.0,
+        ClimateBandId::TropicalSouth => -16.0,
+        ClimateBandId::SubtropicalSouth => -28.0,
+        ClimateBandId::TemperateSouth => -41.0,
+        ClimateBandId::Subantarctic => -57.0,
+        ClimateBandId::PolarSouth => -68.0,
+    }
+}
+
+/// `MapAspectId | number`.
+#[derive(Clone, Copy, Debug)]
+pub enum AspectParam {
+    Id(MapAspectId),
+    Ratio(f64),
+}
+
+/// `WorldBoundsOptions`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WorldBoundsOptions {
+    pub aspect: Option<AspectParam>,
+    pub map_width_km: Option<f64>,
+    pub climate_band: Option<ClimateBandId>,
+    pub center_lon: Option<f64>,
+    pub center_lat: Option<f64>,
+    pub planet_radius_meters: Option<f64>,
+}
+
+pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
+    use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat, EARTH_RADIUS_METERS};
+    use fmg_js::{max, min, round};
+    let aspect = options.aspect.unwrap_or(AspectParam::Id(MapAspectId::R16x9));
+    let map_width_km = options.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
+    let climate_band = options.climate_band.unwrap_or(ClimateBandId::Temperate);
+    let center_lon = options.center_lon.unwrap_or(0.0);
+    let planet_radius_meters = options.planet_radius_meters.unwrap_or(EARTH_RADIUS_METERS);
+
+    let ratio = match aspect {
+        AspectParam::Ratio(r) => max(0.25, min(4.0, r)),
+        AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
+    };
+
+    let effective_lat = options.center_lat.unwrap_or_else(|| get_climate_band_center_lat(climate_band));
+    let clamped_width_km = max(MIN_MAP_WIDTH_KM, min(MAX_MAP_WIDTH_KM, map_width_km));
+
+    let parallel_circumference_meters =
+        2.0 * std::f64::consts::PI * planet_radius_meters * max(0.24, fmg_js::math::cos(deg_to_rad(effective_lat)));
+    let raw_span_nx = (clamped_width_km * 1000.0) / parallel_circumference_meters;
+    let raw_span_ny = raw_span_nx / ratio;
+
+    let max_span_nx = 0.90;
+    let max_span_ny = 0.72;
+    let clamp_scale = fmg_js::min_n(&[1.0, max_span_nx / raw_span_nx, max_span_ny / raw_span_ny]);
+    let span_nx = raw_span_nx * clamp_scale;
+    let span_ny = raw_span_ny * clamp_scale;
+
+    let [cx, raw_cy] = lon_lat_to_mercator_normalized(center_lon, effective_lat);
+    let min_allowed_cy = 0.09 + span_ny * 0.5;
+    let max_allowed_cy = 0.91 - span_ny * 0.5;
+    let cy = max(min_allowed_cy, min(max_allowed_cy, raw_cy));
+
+    let [min_lon, max_lat] = mercator_normalized_to_lon_lat(cx - span_nx * 0.5, cy - span_ny * 0.5);
+    let [max_lon, min_lat] = mercator_normalized_to_lon_lat(cx + span_nx * 0.5, cy + span_ny * 0.5);
+    GeoBounds {
+        min_lon: round(min_lon * 1000.0) / 1000.0,
+        min_lat: round(min_lat * 1000.0) / 1000.0,
+        max_lon: round(max_lon * 1000.0) / 1000.0,
+        max_lat: round(max_lat * 1000.0) / 1000.0,
+    }
+}
+
+pub fn compute_bounds_for_aspect(aspect: AspectParam, center_lon: f64, center_lat: f64) -> GeoBounds {
+    use crate::core::geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
+    use fmg_js::{max, min, round};
+    let ratio = match aspect {
+        AspectParam::Ratio(r) => max(0.25, min(4.0, r)),
+        AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
+    };
+    let base_mercator_area = 0.015625;
+    let span_nx = (base_mercator_area * ratio).sqrt();
+    let span_ny = (base_mercator_area / ratio).sqrt();
+    let [cx, cy] = lon_lat_to_mercator_normalized(center_lon, center_lat);
+    let [min_lon, max_lat] = mercator_normalized_to_lon_lat(cx - span_nx * 0.5, cy - span_ny * 0.5);
+    let [max_lon, min_lat] = mercator_normalized_to_lon_lat(cx + span_nx * 0.5, cy + span_ny * 0.5);
+    GeoBounds {
+        min_lon: round(min_lon * 1000.0) / 1000.0,
+        min_lat: round(min_lat * 1000.0) / 1000.0,
+        max_lon: round(max_lon * 1000.0) / 1000.0,
+        max_lat: round(max_lat * 1000.0) / 1000.0,
+    }
+}

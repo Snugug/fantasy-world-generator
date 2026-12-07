@@ -8,8 +8,18 @@ use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
 use fmg_worldgen::core::{
     ClimateBandId, GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, RealizedRuralSiteGeometry,
-    RealizedSettlementGeometry, SettlementCountParam, TransportTechOverrides, WorldState, WorldTone,
+    RealizedSettlementGeometry, SettlementCountParam, TransportTechOverrides, WorldGenerationOverrides,
+    WorldGenerationOverridesKey, WorldState, WorldTone,
 };
+use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
+
+const USAGE: &str = "usage: fmg-cli <command> ...
+  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
+  init <params.jsb> <out.jsb>
+  stage <topology|climate-hydrology|biomes> <in.jsb> <out.jsb>
+  op rescale <km> <in.jsb> <out.jsb>
+  op climate <band> <offsetC> <in.jsb> <out.jsb>
+  op rotate <quarterTurns> <in.jsb> <out.jsb>";
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::ExitCode;
 
@@ -81,11 +91,94 @@ fn roundtrip(args: &[String]) -> Result<(), String> {
     }
 }
 
+impl WorldSpecParams {
+    /// `const { worldSeed, ...overrides } = params`: the overrides keep their key order.
+    fn overrides(&self) -> WorldGenerationOverrides {
+        use WorldGenerationOverridesKey as O;
+        use WorldSpecParamsKey as P;
+        let key_order = self
+            .keys()
+            .into_iter()
+            .filter_map(|k| {
+                Some(match k {
+                    P::world_seed => return None,
+                    P::target_cell_count => O::target_cell_count,
+                    P::template => O::template,
+                    P::aspect_preset => O::aspect_preset,
+                    P::format_id => O::format_id,
+                    P::orientation => O::orientation,
+                    P::rotation_quarter_turns => O::rotation_quarter_turns,
+                    P::map_width_km => O::map_width_km,
+                    P::climate_band => O::climate_band,
+                    P::temperature_offset_c => O::temperature_offset_c,
+                    P::bounds => O::bounds,
+                    P::polity_count => O::polity_count,
+                    P::settlement_count => O::settlement_count,
+                    P::world_tone => O::world_tone,
+                    P::transport_tech => O::transport_tech,
+                    P::sea_level_offset_meters => O::sea_level_offset_meters,
+                    P::rainfall_multiplier => O::rainfall_multiplier,
+                })
+            })
+            .collect();
+        WorldGenerationOverrides {
+            target_cell_count: self.target_cell_count,
+            template: self.template,
+            aspect_preset: self.aspect_preset,
+            format_id: self.format_id,
+            orientation: self.orientation,
+            rotation_quarter_turns: self.rotation_quarter_turns,
+            map_width_km: self.map_width_km,
+            climate_band: self.climate_band,
+            temperature_offset_c: self.temperature_offset_c,
+            bounds: self.bounds.clone(),
+            polity_count: self.polity_count,
+            settlement_count: self.settlement_count,
+            world_tone: self.world_tone,
+            transport_tech: self.transport_tech.clone(),
+            sea_level_offset_meters: self.sea_level_offset_meters,
+            rainfall_multiplier: self.rainfall_multiplier,
+            key_order,
+        }
+    }
+}
+
+fn read_world(path: &str) -> Result<WorldState, String> {
+    let bytes = read(path)?;
+    jsb::from_bytes(&bytes).map_err(|e| format!("{path}: decode: {e}"))
+}
+
+fn write_world(path: &str, state: &WorldState) -> Result<(), String> {
+    let out = jsb::to_bytes(state).map_err(|e| format!("{path}: encode: {e}"))?;
+    write(path, &out)
+}
+
+/// Runs `f`, printing its wall time to stderr when `FMG_TIME` is set.
+fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
+    let t0 = std::time::Instant::now();
+    let r = f();
+    if std::env::var_os("FMG_TIME").is_some() {
+        eprintln!("{label}: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    r
+}
+
+fn init(args: &[String]) -> Result<(), String> {
+    let [input, output] = args else {
+        return Err("usage: fmg-cli init <params.jsb> <out.jsb>".into());
+    };
+    let bytes = read(input)?;
+    let params: WorldSpecParams = jsb::from_bytes(&bytes).map_err(|e| format!("{input}: decode: {e}"))?;
+    let state = timed("init", || initial_world_state(params.world_seed as f64, &params.overrides()));
+    write_world(output, &state)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
-        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>".into()),
+        Some("init") => init(&args[1..]),
+        _ => Err(USAGE.into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -1,6 +1,6 @@
 //! Port of packages/core/src/world-state/create-default-generation-params.ts.
 
-use super::compute_world_bounds::WorldGenerationParams;
+use super::compute_world_bounds::{WorldGenerationOverrides, WorldGenerationParams};
 use crate::core::geo::GeoBounds;
 use crate::core::ontology::{
     ArchitecturalSphere, Culture, Language, Municipality, Namebase, Polity, Province, Religion, River, Route, Settlement,
@@ -214,3 +214,139 @@ pub struct RailThroughPortion {
 }
 
 pub const GENERATOR_VERSION: &str = "0.1.0";
+
+/// `createDefaultGenerationParams(overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
+pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldGenerationParams {
+    use super::compute_world_bounds::*;
+    use crate::core::ontology::DEFAULT_WORLD_TONE;
+    let mut format_id: MapFormatId = overrides.format_id.unwrap_or(MapFormatId::R16x9);
+    let mut orientation: MapOrientation = overrides.orientation.unwrap_or(MapOrientation::Landscape);
+    let mut aspect_preset: MapAspectId;
+
+    if overrides.aspect_preset.is_some() && overrides.format_id.is_none() && overrides.orientation.is_none() {
+        aspect_preset = overrides.aspect_preset.unwrap();
+        let (f, o) = decompose_aspect_id(aspect_preset);
+        format_id = f;
+        orientation = o;
+    } else if overrides.format_id.is_some() || overrides.orientation.is_some() {
+        aspect_preset = overrides.aspect_preset.unwrap_or_else(|| resolve_aspect_id(format_id, orientation));
+    } else {
+        aspect_preset = overrides.aspect_preset.unwrap_or(MapAspectId::R16x9);
+    }
+
+    let rotation_quarter_turns: u8;
+    if let Some(r) = overrides.rotation_quarter_turns {
+        rotation_quarter_turns = (((r % 4.0) + 4.0) % 4.0) as u8;
+        orientation = if rotation_quarter_turns % 2 == 1 { MapOrientation::Portrait } else { MapOrientation::Landscape };
+        aspect_preset = resolve_aspect_id(format_id, orientation);
+    } else {
+        rotation_quarter_turns = if orientation == MapOrientation::Portrait { 1 } else { 0 };
+    }
+
+    let map_width_km = overrides.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
+    let climate_band = overrides.climate_band.unwrap_or(ClimateBandId::Temperate);
+    let temperature_offset_c = overrides.temperature_offset_c.unwrap_or(0.0);
+
+    let computed_bounds = match &overrides.bounds {
+        Some(b) => b.clone(),
+        None => compute_world_bounds(WorldBoundsOptions {
+            aspect: Some(AspectParam::Id(aspect_preset)),
+            map_width_km: Some(map_width_km),
+            climate_band: Some(climate_band),
+            planet_radius_meters: Some(planet_radius_meters),
+            ..Default::default()
+        }),
+    };
+
+    let tt = overrides.transport_tech.clone().unwrap_or_default();
+    let transport_tech = TransportTechParams {
+        rail: tt.rail.unwrap_or(DEFAULT_TRANSPORT_TECH.rail),
+        airship: tt.airship.unwrap_or(DEFAULT_TRANSPORT_TECH.airship),
+        teleportation: tt.teleportation.unwrap_or(DEFAULT_TRANSPORT_TECH.teleportation),
+        rail_tunnels: tt.rail_tunnels.unwrap_or(DEFAULT_TRANSPORT_TECH.rail_tunnels),
+        rail_maturity: tt.rail_maturity.unwrap_or(DEFAULT_TRANSPORT_TECH.rail_maturity),
+    };
+
+    // Key order: the six defaults, then the override keys not among them (in the caller's order),
+    // then the trailing keys not yet present.
+    use WorldGenerationParamsKey as K;
+    let mut order: Vec<K> = vec![
+        K::target_cell_count,
+        K::template,
+        K::polity_count,
+        K::settlement_count,
+        K::sea_level_offset_meters,
+        K::rainfall_multiplier,
+    ];
+    for k in overrides.keys() {
+        let pk = match k {
+            WorldGenerationOverridesKey::target_cell_count => K::target_cell_count,
+            WorldGenerationOverridesKey::template => K::template,
+            WorldGenerationOverridesKey::aspect_preset => K::aspect_preset,
+            WorldGenerationOverridesKey::format_id => K::format_id,
+            WorldGenerationOverridesKey::orientation => K::orientation,
+            WorldGenerationOverridesKey::rotation_quarter_turns => K::rotation_quarter_turns,
+            WorldGenerationOverridesKey::map_width_km => K::map_width_km,
+            WorldGenerationOverridesKey::climate_band => K::climate_band,
+            WorldGenerationOverridesKey::temperature_offset_c => K::temperature_offset_c,
+            WorldGenerationOverridesKey::bounds => K::bounds,
+            WorldGenerationOverridesKey::polity_count => K::polity_count,
+            WorldGenerationOverridesKey::settlement_count => K::settlement_count,
+            WorldGenerationOverridesKey::world_tone => K::world_tone,
+            WorldGenerationOverridesKey::transport_tech => K::transport_tech,
+            WorldGenerationOverridesKey::sea_level_offset_meters => K::sea_level_offset_meters,
+            WorldGenerationOverridesKey::rainfall_multiplier => K::rainfall_multiplier,
+        };
+        if !order.contains(&pk) {
+            order.push(pk);
+        }
+    }
+    for pk in [
+        K::world_tone,
+        K::transport_tech,
+        K::aspect_preset,
+        K::format_id,
+        K::orientation,
+        K::rotation_quarter_turns,
+        K::map_width_km,
+        K::climate_band,
+        K::temperature_offset_c,
+        K::bounds,
+    ] {
+        if !order.contains(&pk) {
+            order.push(pk);
+        }
+    }
+
+    WorldGenerationParams {
+        target_cell_count: overrides.target_cell_count.unwrap_or(DEFAULT_TARGET_CELL_COUNT),
+        template: overrides.template.unwrap_or(LandmassTemplate::Continents),
+        polity_count: overrides.polity_count.unwrap_or(8),
+        settlement_count: overrides.settlement_count.unwrap_or(SettlementCountParam::Auto),
+        sea_level_offset_meters: overrides.sea_level_offset_meters.unwrap_or(0.0),
+        rainfall_multiplier: overrides.rainfall_multiplier.unwrap_or(1.0),
+        world_tone: Some(overrides.world_tone.unwrap_or(DEFAULT_WORLD_TONE)),
+        transport_tech,
+        aspect_preset: Some(aspect_preset),
+        format_id: Some(format_id),
+        orientation: Some(orientation),
+        rotation_quarter_turns: Some(rotation_quarter_turns),
+        map_width_km: Some(map_width_km),
+        climate_band: Some(climate_band),
+        temperature_offset_c: Some(temperature_offset_c),
+        bounds: computed_bounds,
+        key_order: order,
+    }
+}
+
+/// `createWorldMeta(worldSeed, overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
+pub fn create_world_meta(world_seed: f64, overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldMeta {
+    let params = create_default_generation_params(overrides, planet_radius_meters);
+    WorldMeta {
+        world_seed: fmg_js::to_uint32(world_seed),
+        generator_version: GENERATOR_VERSION.to_string(),
+        planet_radius_meters,
+        bounds: params.bounds.clone(),
+        params,
+    }
+}
