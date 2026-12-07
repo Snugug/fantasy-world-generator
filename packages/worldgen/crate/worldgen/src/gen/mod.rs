@@ -2,6 +2,10 @@
 
 pub mod det_geo;
 pub mod det_math;
+pub mod economy_trade;
 pub mod min_heap;
+pub mod rail;
+#[path = "r2_pending_road_graph.rs"]
+pub mod road_graph;
 pub mod spline;
 pub mod voronoi_geom;
