@@ -96,7 +96,7 @@ pub fn settlements_and_polities_place_candidate_burg(
             &state.mesh,
             river.coordinates[sample_idx] as f64,
             river.coordinates[sample_idx + 1] as f64,
-            0,
+            0.0,
         );
         let mut culture_id = state.cells.culture_id[river_cell] as u32;
         if culture_id == 0 {
@@ -105,7 +105,7 @@ pub fn settlements_and_polities_place_candidate_burg(
                 &state.mesh,
                 river.coordinates[mid_idx] as f64,
                 river.coordinates[mid_idx + 1] as f64,
-                river_cell,
+                river_cell as f64,
             );
             culture_id = state.cells.culture_id[mid_cell] as u32;
         }

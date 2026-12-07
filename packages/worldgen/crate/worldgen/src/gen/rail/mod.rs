@@ -75,3 +75,6 @@ pub mod step_ground;
 pub mod traffic;
 pub mod triangle_chords;
 pub mod triangle_detours;
+pub mod commodities;
+
+pub use commodities::*;

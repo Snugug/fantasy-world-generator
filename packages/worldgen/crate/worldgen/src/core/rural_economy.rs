@@ -135,3 +135,20 @@ pub struct RealizedRuralSiteGeometry {
     pub buildings: Vec<CityBuildingFootprint>,
     pub labels: Vec<CityMicroLabel>,
 }
+
+/// `ruralSiteCategoryOf(kind)`.
+pub fn rural_site_category_of(kind: RuralSiteKind) -> RuralSiteCategory {
+    match kind {
+        RuralSiteKind::Farmstead => RuralSiteCategory::Agriculture,
+        RuralSiteKind::OrchardEstate => RuralSiteCategory::Orchard,
+        RuralSiteKind::PastoralRanch => RuralSiteCategory::Livestock,
+        RuralSiteKind::Mine | RuralSiteKind::Quarry | RuralSiteKind::Saltworks => RuralSiteCategory::Mining,
+        RuralSiteKind::LoggingCamp
+        | RuralSiteKind::Watermill
+        | RuralSiteKind::Windmill
+        | RuralSiteKind::Smelter
+        | RuralSiteKind::KilnWorks
+        | RuralSiteKind::BreweryWinery
+        | RuralSiteKind::TanneryDyeworks => RuralSiteCategory::Industry,
+    }
+}

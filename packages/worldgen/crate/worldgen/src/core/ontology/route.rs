@@ -109,6 +109,62 @@ js_string_enum! {
     }
 }
 
+/// `TradeGoodSpec.valueToWeight`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueToWeight {
+    Bulk,
+    Medium,
+    High,
+}
+
+/// `TradeGoodSpec`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TradeGoodSpec {
+    pub id: TradeGood,
+    pub category: TradeGoodCategory,
+    pub inputs: &'static [TradeGood],
+    pub primary_sector: EconomicSector,
+    pub value_to_weight: ValueToWeight,
+}
+
+macro_rules! spec {
+    ($id:ident, $cat:ident, [$($inp:ident),*], $sector:ident, $vw:ident) => {
+        TradeGoodSpec {
+            id: TradeGood::$id,
+            category: TradeGoodCategory::$cat,
+            inputs: &[$(TradeGood::$inp),*],
+            primary_sector: EconomicSector::$sector,
+            value_to_weight: ValueToWeight::$vw,
+        }
+    };
+}
+
+/// `TRADE_GOOD_SPECS`, indexed by `TradeGood as usize` (the `TRADE_GOODS` order).
+pub const TRADE_GOOD_SPECS: [TradeGoodSpec; 22] = [
+    spec!(Grain, Raw, [], CropFarming, Bulk),
+    spec!(Fish, Raw, [], Fishing, Bulk),
+    spec!(Livestock, Raw, [], Livestock, Medium),
+    spec!(Dairy, Raw, [], Livestock, Medium),
+    spec!(Fruit, Raw, [], CropFarming, Medium),
+    spec!(Salt, Raw, [], Mining, Medium),
+    spec!(Timber, Raw, [], Forestry, Bulk),
+    spec!(Stone, Raw, [], Quarrying, Bulk),
+    spec!(Ore, Raw, [], Mining, Bulk),
+    spec!(Gems, Raw, [], Mining, High),
+    spec!(Wool, Raw, [], Livestock, Medium),
+    spec!(Spices, Raw, [], CropFarming, High),
+    spec!(Textiles, Manufactured, [Wool], Textiles, High),
+    spec!(Metalware, Manufactured, [Ore, Timber], Metallurgy, High),
+    spec!(Pottery, Manufactured, [], Craftwork, Medium),
+    spec!(Leatherwork, Manufactured, [Livestock, Salt], Craftwork, Medium),
+    spec!(Spirits, Manufactured, [Grain], Craftwork, Medium),
+    spec!(Cider, Manufactured, [Fruit], Craftwork, Medium),
+    spec!(Wine, Manufactured, [Fruit], Craftwork, High),
+    spec!(OliveOil, Manufactured, [Fruit], Craftwork, High),
+    spec!(Glassware, Manufactured, [Stone, Timber], Craftwork, High),
+    spec!(Paper, Manufactured, [Timber], Scholarship, High),
+];
+
 /// The `Record`s are plain JS objects whose key order is their insertion order, which varies from
 /// settlement to settlement: keys are the `WealthStratum` / `EconomicSector` / `TradeGood` strings.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

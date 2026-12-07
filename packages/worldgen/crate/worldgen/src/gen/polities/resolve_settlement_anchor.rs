@@ -96,7 +96,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
         for alpha in ALPHAS {
             let lx = fround(cx + (mouth[0] - cx) * alpha);
             let ly = fround(cy + (mouth[1] - cy) * alpha);
-            if find_nearest_cell(mesh, lx, ly, c) == c && is_on_rendered_dry_land(state, lx, ly) {
+            if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
                 return [lx, ly];
             }
         }
@@ -143,7 +143,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
         for alpha in ALPHAS {
             let lx = fround(cx + (shore_target[0] - cx) * alpha);
             let ly = fround(cy + (shore_target[1] - cy) * alpha);
-            if find_nearest_cell(mesh, lx, ly, c) == c && is_on_rendered_dry_land(state, lx, ly) {
+            if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
                 return [lx, ly];
             }
         }

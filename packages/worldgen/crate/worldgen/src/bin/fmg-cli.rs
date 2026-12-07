@@ -2,11 +2,11 @@
 //!
 //! ```text
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
-//! fmg-cli stage <name> <in.jsb> <out.jsb>
+//! fmg-cli stage <stage> <in.jsb> <out.jsb>
 //! ```
 //!
 //! `stage` decodes a `WorldState` checkpoint, runs one generator stage on it and encodes the result.
-//! Stages: `settlements-polities` (`generateSettlementsAndPolities`).
+//! Stages: see `run_stage`.
 
 use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
@@ -85,23 +85,36 @@ fn roundtrip(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Runs the pipeline stage named after its checkpoint (`routes`, `cultures-spread`, ...) on `state`.
+fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
+    #[allow(clippy::match_single_binding)]
+    match name {
+        // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
+        "settlements-polities" => fmg_worldgen::gen::polities::generate_settlements_and_polities(state),
+        "routes" => fmg_worldgen::gen::routes::generate_routes(state, fmg_worldgen::gen::routes::GenerateRoutesOpts { transport: Some(false) }),
+        "cultures-spread" => fmg_worldgen::gen::cultures::generate_cultures_spread(state),
+        "religions" => fmg_worldgen::gen::religions::generate_religions(state),
+        "languages-spread" => fmg_worldgen::gen::languages::generate_languages_spread(state),
+        "settlement-ontologies" => fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(state),
+        "rural-economy" => fmg_worldgen::gen::rural_economy::generate_rural_economy(state),
+        other => return Err(format!("unknown stage {other:?}")),
+    }
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+/// `stage <stage> <in.jsb> <out.jsb>`: runs one stage on the world state in `in.jsb` (the previous
+/// checkpoint) and writes the result. Prints the stage's own run time (decode/encode excluded).
 fn stage(args: &[String]) -> Result<(), String> {
     let [name, input, output] = args else {
-        return Err("usage: fmg-cli stage <settlements-polities> <in.jsb> <out.jsb>".into());
-    };
-    let run: fn(&mut WorldState) = match name.as_str() {
-        "settlements-polities" => fmg_worldgen::gen::polities::generate_settlements_and_polities,
-        other => return Err(format!("unknown stage {other:?} (settlements-polities)")),
+        return Err("usage: fmg-cli stage <stage> <in.jsb> <out.jsb>".into());
     };
     let bytes = read(input)?;
     let mut state: WorldState = jsb::from_bytes(&bytes).map_err(|e| format!("{input}: decode: {e}"))?;
     let started = std::time::Instant::now();
-    run(&mut state);
-    let elapsed = started.elapsed();
-    if std::env::var_os("FMG_CLI_TIMING").is_some() {
-        eprintln!("fmg-cli: stage {name}: {:.1} ms", elapsed.as_secs_f64() * 1000.0);
-    }
-    let out = jsb::to_bytes(&state).map_err(|e| format!("{input}: encode: {e}"))?;
+    run_stage(name, &mut state)?;
+    eprintln!("stage {name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+    let out = jsb::to_bytes(&state).map_err(|e| format!("{output}: encode: {e}"))?;
     write(output, &out)
 }
 
@@ -110,7 +123,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("stage") => stage(&args[1..]),
-        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>\n  stage <settlements-polities> <in.jsb> <out.jsb>".into()),
+        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>\n  stage <stage> <in.jsb> <out.jsb>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

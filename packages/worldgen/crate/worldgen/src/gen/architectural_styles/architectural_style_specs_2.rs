@@ -1,0 +1,127 @@
+//! Port of packages/generator/src/architectural-styles/architectural-style-specs-2.ts.
+//!
+//! The table literals are generated from the evaluated TS objects (every `ward` bias written out,
+//! defaults included), in the TS order.
+
+#![allow(clippy::approx_constant)]
+
+use super::ward::*;
+use crate::core::{
+    ArchitecturalStyle, Biome, InstitutionDistribution, InstitutionKind, InstitutionScale, SettlementScaleBand,
+    UrbanDensity, WallMaterial, WardLandUse, WealthStratum,
+};
+
+pub static ARCHITECTURAL_STYLE_SPECS_2: &[ArchitecturalStyleSpec] = &[
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::NorseScandinavian,
+        category: StyleCategory::Historical,
+        display_name: "Norse & Scandinavian",
+        street_pattern: StreetNetworkPattern::ShorelineRibbon,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::QuaysAndBridges,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.0,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::Earthwork,
+        inequality_modifier: -0.05,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::BorealForest, Biome::Tundra, Biome::TemperateRainforest],
+            elevation_preference: ElevationPreference::Any,
+            coastal_affinity: 0.95,
+            river_affinity: 0.6,
+            forest_affinity: 0.65,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Longhouse Strand", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.0, 0.0, 0.75, 0.0, 0.0)),
+            ward(WardLandUse::Agrarian, "Outlying Pastures", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Poor, biases(-0.8, 0.0, 0.5, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Maritime, "Kaupang Naust Cove", SettlementScaleBand::Village, UrbanDensity::Moderate, WealthStratum::Modest, biases(0.2, 0.0, 0.0, 1.0, 0.0, 0.8)),
+            ward(WardLandUse::Commercial, "Beachhead Booth Strips", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.5, 0.0, 0.0, 0.9, 0.0, 0.85)),
+            ward(WardLandUse::Artisanal, "Smith & Amber-Carver Yard", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Modest, biases(0.1, 0.0, 0.4, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Military, "Trelleborg Quadrant", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.85, 0.0, 0.5, 0.0, 0.6, 0.0)),
+            ward(WardLandUse::Sacred, "Hof & Thing Mound", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Affluent, biases(0.6, 0.9, 0.0, 0.0, 0.5, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Village, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::TownHall, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Tavern, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Parliament, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::NavalYard, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Armory, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Scriptorium, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Racecourse, SettlementScaleBand::Metropolis, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+        ],
+        citations: &[
+            "Skre, D. (2007) Kaupang in Skiringssal (Kaupang Excavation Project)",
+            "Roesdahl, E. & Sindbæk, S.M. (2014) Aggersborg: The Viking-Age Settlement and Fortress",
+            "Clarke, H. & Ambrosiani, B. (1991) Towns in the Viking Age",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::EasternSlavic,
+        category: StyleCategory::Historical,
+        display_name: "Eastern Slavic",
+        street_pattern: StreetNetworkPattern::RadialBurgage,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::QuaysAndBridges,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.05,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::Palisade,
+        inequality_modifier: 0.06,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::BorealForest, Biome::TemperateDeciduousForest, Biome::TemperateGrassland],
+            elevation_preference: ElevationPreference::Lowland,
+            coastal_affinity: 0.25,
+            river_affinity: 0.95,
+            forest_affinity: 0.75,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Pogost Timber Hamlet", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.0, 0.0, 0.7, 0.0, 0.0)),
+            ward(WardLandUse::Agrarian, "Rye & Flax Sloboda", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Poor, biases(-0.75, 0.0, 0.5, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Military, "Detinets Promontory", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.9, 0.0, 0.0, 0.6, 0.9, 0.0)),
+            ward(WardLandUse::Commercial, "Torg & Posad Quarter", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.5, 0.9, 0.0, 0.75, 0.0, 0.85)),
+            ward(WardLandUse::Maritime, "River Pristan Landing", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Modest, biases(-0.2, 0.0, 0.0, 0.95, 0.0, 0.0)),
+            ward(WardLandUse::Artisanal, "Kuznetsk Craft Sloboda", SettlementScaleBand::City, UrbanDensity::Dense, WealthStratum::Modest, biases(-0.2, 0.0, 0.7, 0.0, 0.0, 0.6)),
+            ward(WardLandUse::Sacred, "Sobor & Lavra Quarter", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.75, 0.6, 0.0, 0.0, 0.4, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Village, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Bathhouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::TownHall, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Warehouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Monastery, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Barracks, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Scriptorium, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Parliament, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Guildhall, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Clustered, None),
+        ],
+        citations: &[
+            "Tikhomirov, M.N. (1959) The Towns of Ancient Rus",
+            "Brumfield, W.C. (1993) A History of Russian Architecture",
+            "Makarov, N.A. (2012) The Archaeology of Medieval Novgorod",
+        ],
+    },
+];
