@@ -88,6 +88,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
     match name {
         // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
         "cultures-spread" => fmg_worldgen::gen::cultures::generate_cultures_spread(state),
+        "religions" => fmg_worldgen::gen::religions::generate_religions(state),
         "languages-spread" => fmg_worldgen::gen::languages::generate_languages_spread(state),
         other => return Err(format!("unknown stage {other:?}")),
     }

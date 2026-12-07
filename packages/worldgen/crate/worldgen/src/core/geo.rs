@@ -14,13 +14,6 @@ pub struct GeoBounds {
     pub max_lat: f64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-pub struct TileCoord {
-    pub z: u32,
-    pub x: u32,
-    pub y: u32,
-}
-
 /// `degToRad`.
 pub fn deg_to_rad(deg: f64) -> f64 {
     (deg * std::f64::consts::PI) / 180.0
@@ -34,4 +27,11 @@ pub fn rad_to_deg(rad: f64) -> f64 {
 /// `clampLat`.
 pub fn clamp_lat(lat: f64) -> f64 {
     fmg_js::max(-MAX_MERCATOR_LAT, fmg_js::min(MAX_MERCATOR_LAT, lat))
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct TileCoord {
+    pub z: u32,
+    pub x: u32,
+    pub y: u32,
 }
