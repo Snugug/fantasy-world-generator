@@ -10,7 +10,7 @@ use crate::gen::land_network::{LandLink, LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
     get_route_spatial_cache, half_edge_index, has_dry_cell_crossing, is_dry_land_cell, river_threshold_for,
-    road_edge_key, EdgeKey, SettlementByCell,
+    road_edge_key, RoadEdgeKey, SettlementByCell,
 };
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
@@ -202,10 +202,10 @@ pub fn through_towns_on_the_way(
     settlement_cells: &FxHashSet<usize>,
     buildable: &dyn Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
     window_tier: &dyn Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
-) -> (Vec<usize>, JsMap<EdgeKey, RoadSurface>) {
+) -> (Vec<usize>, JsMap<RoadEdgeKey, RoadSurface>) {
     let mesh = &state.mesh;
     let mut p: Vec<usize> = path.to_vec();
-    let mut raised: JsMap<EdgeKey, RoadSurface> = js_map();
+    let mut raised: JsMap<RoadEdgeKey, RoadSurface> = js_map();
     let empty: SettlementByCell = js_map();
 
     let ok = |net: &mut LandNetwork, tier: RoadSurface, u: usize, v: usize| -> bool {
@@ -220,7 +220,7 @@ pub fn through_towns_on_the_way(
         if !has_dry_cell_crossing(state, u, v, &empty) {
             return false;
         }
-        !net.road_graph.would_cross_existing(state, u, v) && buildable(net, u, v, i, tier)
+        !net.road_graph.would_cross_existing(u, v) && buildable(net, u, v, i, tier)
     };
 
     // `near`: a Set, iterated after a numeric sort, so only membership matters.

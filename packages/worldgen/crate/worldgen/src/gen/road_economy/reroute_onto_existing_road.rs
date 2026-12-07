@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/road-economy/reroute-onto-existing-road.ts.
 
+use crate::gen::road_economy::EdgeSurfacesExt;
 use super::build_transport::{link_current_cost, surface_of, surface_rank, WaterLane, REDUNDANT_DETOUR_RATIO};
 use super::consolidate_redundant_roads::{
     bend_lines_through_towns, consolidate_redundant_roads, median_dry_edge_km, SMALL_LOOP_EDGES,
@@ -13,7 +14,7 @@ use crate::core::{Settlement, WorldState};
 use crate::gen::economy_trade::UpgradeTier;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
-use crate::gen::road_graph::{compute_dry_land_components, get_route_spatial_cache, half_edge_index, road_edge_key, EdgeKey};
+use crate::gen::road_graph::{compute_dry_land_components, get_route_spatial_cache, half_edge_index, road_edge_key, RoadEdgeKey};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Fix round 2 (see the TS). Returns the number of runs given up.
@@ -26,18 +27,18 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
     let mut moved = 0u32;
     let mut users: EdgeUsers = build_edge_users(net);
     for li in links_by_id(net) {
-        let link_id = net.links[li].id;
+        let link_id = net.links[li].id as u32;
         let mut again = true;
         while again {
             again = false;
             let cells = net.links[li].cells.clone();
-            let keys: Vec<EdgeKey> = edge_keys_of(&cells);
+            let keys: Vec<RoadEdgeKey> = edge_keys_of(&cells);
             if keys.iter().any(|key| net.pinned_edges.contains(key)) {
                 break;
             }
             let mut tier = RoadSurface::PavedRoad;
             for key in &keys {
-                let sf = net.surface_of_edge.get(key).unwrap_or(RoadSurface::Trail);
+                let sf = net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail);
                 if surface_rank(sf) < surface_rank(tier) {
                     tier = sf;
                 }
@@ -52,7 +53,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
 
             // tryStretch(start, e): give up edges start..=e of the line for other road, if allowed.
             let try_stretch = |net: &mut LandNetwork, users: &mut EdgeUsers, start: usize, e: usize| -> bool {
-                let run_keys: FxHashSet<EdgeKey> = keys[start..=e].iter().copied().collect();
+                let run_keys: FxHashSet<RoadEdgeKey> = keys[start..=e].iter().copied().collect();
                 let from = cells[start];
                 let to = cells[e + 1];
                 let mut run_km = 0.0;
@@ -83,7 +84,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                     for &nb in nbs.iter() {
                         let ek = road_edge_key(c, nb);
                         if run_keys.contains(&ek)
-                            || surface_rank(net.surface_of_edge.get(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(tier)
+                            || surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(tier)
                         {
                             continue;
                         }
@@ -124,7 +125,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                         for &nb in nbs.iter() {
                             let ek = road_edge_key(town, nb);
                             if run_keys.contains(&ek)
-                                || surface_rank(net.surface_of_edge.get(&ek).unwrap_or(RoadSurface::Trail))
+                                || surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail))
                                     < surface_rank(tier)
                             {
                                 continue;
@@ -155,7 +156,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                 while e + 1 < keys.len() && users.users_of[&keys[e + 1]].len() == 1 {
                     e += 1;
                 }
-                let run_keys: FxHashSet<EdgeKey> = keys[k..=e].iter().copied().collect();
+                let run_keys: FxHashSet<RoadEdgeKey> = keys[k..=e].iter().copied().collect();
                 let run_start = k;
                 let run_end = e + 1;
                 k = e + 1;
@@ -164,7 +165,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                         for &nb in nbs.iter() {
                             let ek = road_edge_key(cells[q], nb);
                             if !run_keys.contains(&ek)
-                                && surface_rank(net.surface_of_edge.get(&ek).unwrap_or(RoadSurface::Trail))
+                                && surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail))
                                     >= surface_rank(tier)
                             {
                                 return true;
@@ -378,7 +379,7 @@ pub fn build_post_roads(
             {
                 continue;
             }
-            let id = net.links[li].id;
+            let id = net.links[li].id as u32;
             let w = fmg_js::max(1.0, weight_by_link.get(&id).copied().unwrap_or(0.0));
             let Some(line) = find_upgrade_line(state, net, li, UpgradeTier::UnpavedRoad, w, river_threshold, true) else {
                 entry.blocked_link_ids.push(id);

@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/road-economy/find-upgrade-line.ts.
 
+use crate::gen::road_economy::EdgeSurfacesExt;
 use super::build_transport::{
     link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
@@ -13,7 +14,7 @@ use crate::gen::economy_trade::{
     mode_cost_per_tonne_km, SettlementGoods, TrafficByClass, UpgradeCandidate, UpgradeDecision, UpgradeTier,
 };
 use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandNetwork, RoadSurface};
-use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, EdgeKey, FindMeshPathOpts};
+use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, RoadEdgeKey, FindMeshPathOpts};
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -86,7 +87,7 @@ pub fn find_upgrade_line(
     }
 
     let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
-    for s in net.surface_of_edge.values() {
+    for &s in net.surface_of_edge.values() {
         if surface_rank(s) >= surface_rank(tier) {
             cheapest_per_km = fmg_js::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
         }
@@ -102,7 +103,7 @@ pub fn find_upgrade_line(
     for s in &state.settlements {
         is_settlement_cell[s.cell_id as usize] = 1;
     }
-    let link_id = link.id;
+    let link_id = link.id as u32;
     let has_pinned = !net.pinned_edges.is_empty();
     let tier_rank = surface_rank(tier);
     let tier_mode_cost = mode_cost_per_tonne_km(mode_of_surface(tier));
@@ -177,7 +178,7 @@ pub fn find_upgrade_line(
         let e = on_line(state, net, tier, river_threshold, u, v, half_edge_index(state, u, v));
         travel += w * e.per_tonne;
         surfaces.push(e.surface);
-        if let Some(existing) = net.surface_of_edge.get(&road_edge_key(u, v)) {
+        if let Some(existing) = net.surface_of_edge.surface(&road_edge_key(u, v)) {
             if surface_rank(existing) >= surface_rank(tier) {
                 continue;
             }
@@ -211,7 +212,7 @@ pub fn find_upgrade_line(
 }
 
 /// The edge keys along a link's cells.
-pub fn edge_keys_of(cells: &[usize]) -> Vec<EdgeKey> {
+pub fn edge_keys_of(cells: &[usize]) -> Vec<RoadEdgeKey> {
     let mut keys = Vec::with_capacity(cells.len().saturating_sub(1));
     for k in 0..cells.len().saturating_sub(1) {
         keys.push(road_edge_key(cells[k], cells[k + 1]));
@@ -222,20 +223,20 @@ pub fn edge_keys_of(cells: &[usize]) -> Vec<EdgeKey> {
 /// The links that use each edge (by link id), kept up by the callers that move links. `link_by_id`
 /// maps a link id to its index in `net.links`.
 pub struct EdgeUsers {
-    pub users_of: FxHashMap<EdgeKey, FxHashSet<u32>>,
+    pub users_of: FxHashMap<RoadEdgeKey, FxHashSet<u32>>,
     pub link_by_id: FxHashMap<u32, usize>,
 }
 
 pub fn build_edge_users(net: &LandNetwork) -> EdgeUsers {
-    let mut users_of: FxHashMap<EdgeKey, FxHashSet<u32>> = FxHashMap::default();
+    let mut users_of: FxHashMap<RoadEdgeKey, FxHashSet<u32>> = FxHashMap::default();
     for l in &net.links {
         for key in edge_keys_of(&l.cells) {
-            users_of.entry(key).or_default().insert(l.id);
+            users_of.entry(key).or_default().insert(l.id as u32);
         }
     }
     let mut link_by_id = FxHashMap::default();
     for (i, l) in net.links.iter().enumerate() {
-        link_by_id.insert(l.id, i);
+        link_by_id.insert(l.id as u32, i);
     }
     EdgeUsers { users_of, link_by_id }
 }
@@ -245,7 +246,7 @@ pub fn move_link(users: &mut EdgeUsers, net: &mut LandNetwork, link_idx: usize, 
     let link = &mut net.links[link_idx];
     for key in edge_keys_of(&link.cells) {
         if let Some(set) = users.users_of.get_mut(&key) {
-            set.remove(&link.id);
+            set.remove(&(link.id as u32));
             if set.is_empty() {
                 users.users_of.remove(&key);
             }
@@ -253,15 +254,15 @@ pub fn move_link(users: &mut EdgeUsers, net: &mut LandNetwork, link_idx: usize, 
     }
     link.cells = cells;
     for key in edge_keys_of(&link.cells) {
-        users.users_of.entry(key).or_default().insert(link.id);
+        users.users_of.entry(key).or_default().insert(link.id as u32);
     }
 }
 
 const RANKED: [RoadSurface; 3] = [RoadSurface::Trail, RoadSurface::UnpavedRoad, RoadSurface::PavedRoad];
 
 /// Road keeps its surface only while a link that needs it uses it (see the TS).
-pub fn settle_surfaces(net: &mut LandNetwork, keys: &[EdgeKey], users: Option<&EdgeUsers>) {
-    let mut wanted: JsMap<EdgeKey, u8> = js_map();
+pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
+    let mut wanted: JsMap<RoadEdgeKey, u8> = js_map();
     for &key in keys {
         if !net.pinned_edges.contains(&key) {
             wanted.insert(key, 0);
@@ -292,7 +293,7 @@ pub fn settle_surfaces(net: &mut LandNetwork, keys: &[EdgeKey], users: Option<&E
         let mut lowest = 2u8;
         let mut touches = false;
         for key in &link_keys {
-            lowest = lowest.min(surface_rank(net.surface_of_edge.get(key).unwrap_or(RoadSurface::Trail)));
+            lowest = lowest.min(surface_rank(net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail)));
             if wanted.contains_key(key) {
                 touches = true;
             }
@@ -309,7 +310,7 @@ pub fn settle_surfaces(net: &mut LandNetwork, keys: &[EdgeKey], users: Option<&E
         }
     }
     for (&key, &rank) in &wanted {
-        if surface_rank(net.surface_of_edge.get(&key).unwrap_or(RoadSurface::Trail)) > rank {
+        if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) > rank {
             net.surface_of_edge.set(key, RANKED[rank as usize]);
         }
     }
@@ -325,7 +326,7 @@ pub fn apply_upgrade_line(state: &WorldState, net: &mut LandNetwork, link_idx: u
         if net.pinned_edges.contains(&key) {
             continue;
         }
-        if surface_rank(net.surface_of_edge.get(&key).unwrap_or(RoadSurface::Trail)) < surface_rank(tier) {
+        if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) < surface_rank(tier) {
             net.surface_of_edge.set(key, tier);
         }
     }
@@ -341,7 +342,7 @@ pub struct RoadEconomyResult {
     pub prosperity: FxHashMap<u32, f64>,
     pub goods: FxHashMap<u32, SettlementGoods>,
     pub throughput: FxHashMap<u32, f64>,
-    pub edge_traffic: FxHashMap<EdgeKey, TrafficByClass>,
+    pub edge_traffic: FxHashMap<RoadEdgeKey, TrafficByClass>,
     /// key = `${mode}:${low}-${high}`: (is sea, low, high). Insertion-ordered (its values are scanned).
     pub lane_traffic: JsMap<(bool, i32, i32), TrafficByClass>,
     pub decisions: Vec<UpgradeDecision>,

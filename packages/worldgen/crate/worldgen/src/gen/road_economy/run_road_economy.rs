@@ -122,7 +122,7 @@ pub fn run_road_economy(
             for &li in &link_order {
                 let link = &net.links[li];
                 cart_weight.insert(
-                    link.id,
+                    link.id as u32,
                     weighted_traffic(&link_traffic(state, &link.cells, &transport, &first), UpgradeTier::UnpavedRoad),
                 );
             }
@@ -141,7 +141,7 @@ pub fn run_road_economy(
                 for &li in &link_order {
                     let link = &net.links[li];
                     paved_weight.insert(
-                        link.id,
+                        link.id as u32,
                         weighted_traffic(&link_traffic(state, &link.cells, &transport, &assignment), UpgradeTier::PavedRoad),
                     );
                 }

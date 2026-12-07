@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/road-economy/run-paved-step.ts.
 
+use crate::gen::road_economy::EdgeSurfacesExt;
 use super::build_transport::TransportBuild;
 use super::find_upgrade_line::{apply_upgrade_line, find_upgrade_line, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
@@ -140,7 +141,7 @@ fn greedy_upgrades(
         .into_iter()
         .map(|c| PoolEntry {
             link_idx: c.link_idx,
-            link_id: net.links[c.link_idx].id,
+            link_id: (net.links[c.link_idx].id as u32),
             w: c.w,
             ratio: benefit_per_cost(&c.line.candidate),
             line: c.line,
@@ -209,7 +210,7 @@ pub fn run_cart_step(
     let mut searches = 0u32;
     let mut first: Vec<FirstLook> = Vec::new();
     for li in links {
-        let w = weight_by_link.get(&net.links[li].id).copied().unwrap_or(0.0);
+        let w = weight_by_link.get(&(net.links[li].id as u32)).copied().unwrap_or(0.0);
         if !(w > 0.0) || link_is_at_least(net, &net.links[li], RoadSurface::UnpavedRoad) {
             continue;
         }
@@ -254,7 +255,7 @@ fn is_seat(s: &Settlement) -> bool {
 fn on_paved_road(net: &LandNetwork, cell: usize) -> bool {
     if let Some(nbs) = net.road_graph.node_neighbors.get(&cell) {
         for &nb in nbs.iter() {
-            if net.surface_of_edge.get(&road_edge_key(cell, nb)) == Some(RoadSurface::PavedRoad) {
+            if net.surface_of_edge.surface(&road_edge_key(cell, nb)) == Some(RoadSurface::PavedRoad) {
                 return true;
             }
         }
@@ -285,7 +286,7 @@ pub fn run_paved_step(
 
     let mut first: Vec<FirstLook> = Vec::new();
     for li in links {
-        let w = weight_by_link.get(&net.links[li].id).copied().unwrap_or(0.0);
+        let w = weight_by_link.get(&(net.links[li].id as u32)).copied().unwrap_or(0.0);
         if !(w > 0.0) || link_is_at_least(net, &net.links[li], RoadSurface::PavedRoad) {
             continue;
         }

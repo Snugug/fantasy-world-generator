@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/land-routes/emit-land-routes.ts.
 
+use crate::gen::road_economy::EdgeSurfacesExt;
 use super::road_components::{
     assemble_road_coords, build_road_chains, busiest_lane_tonnes, scale_traffic, Piece, LAND_MILITARY_PLACEHOLDER,
     LAND_PILGRIMAGE_PLACEHOLDER,
@@ -11,7 +12,7 @@ use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_economy::RoadEconomyResult;
 use crate::gen::road_graph::{
-    get_route_spatial_cache, half_edge_index, road_edge_key, smooth_single_road_chain_coords, EdgeKey, SettlementByCell,
+    get_route_spatial_cache, half_edge_index, road_edge_key, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell,
 };
 use fmg_js::collections::js_map;
 use fmg_js::jsb::{Float32Array, Uint32Array};
@@ -61,19 +62,19 @@ fn nearest_settlement_over_network(
 }
 
 /// `${key}` of a road edge key, `"low:high"`, for the TS default (string) sort of `roadGraph.edges`.
-fn edge_key_string(key: &EdgeKey) -> String {
+fn edge_key_string(key: &RoadEdgeKey) -> String {
     format!("{}:{}", key.0, key.1)
 }
 
 /// Network edges that belong to no link and are not pinned, cut into chains (see the TS).
 fn orphan_pieces(
     net: &LandNetwork,
-    owned: &FxHashSet<EdgeKey>,
+    owned: &FxHashSet<RoadEdgeKey>,
     settlement_id_at_cell: &FxHashMap<usize, u32>,
-    surface_of: &dyn Fn(&EdgeKey) -> RoadSurface,
+    surface_of: &dyn Fn(&RoadEdgeKey) -> RoadSurface,
     nearest_other_settlement: &dyn Fn(u32) -> Option<u32>,
 ) -> Vec<Piece> {
-    let mut keyed: Vec<(String, EdgeKey)> = net.road_graph.edges.iter().map(|k| (edge_key_string(k), *k)).collect();
+    let mut keyed: Vec<(String, RoadEdgeKey)> = net.road_graph.edges.iter().map(|k| (edge_key_string(k), *k)).collect();
     fmg_js::sort::sort_by(&mut keyed, |a, b| match fmg_js::sort::cmp_str_js(&a.0, &b.0) {
         std::cmp::Ordering::Less => -1.0,
         std::cmp::Ordering::Equal => 0.0,
@@ -106,9 +107,9 @@ fn orphan_pieces(
         surface_of(&road_edge_key(c, nbs[0])) != surface_of(&road_edge_key(c, nbs[1]))
     };
 
-    let mut visited: FxHashSet<EdgeKey> = FxHashSet::default();
+    let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut chains: Vec<Vec<usize>> = Vec::new();
-    let mut walk = |visited: &mut FxHashSet<EdgeKey>, start: usize, first: usize| {
+    let mut walk = |visited: &mut FxHashSet<RoadEdgeKey>, start: usize, first: usize| {
         let mut cells = vec![start, first];
         visited.insert(road_edge_key(start, first));
         let mut prev = start;
@@ -182,17 +183,17 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
             }
         }
     }
-    let surface_of = |key: &EdgeKey| -> RoadSurface { net.surface_of_edge.get(key).unwrap_or(RoadSurface::Trail) };
+    let surface_of = |key: &RoadEdgeKey| -> RoadSurface { net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail) };
 
     let mut link_order: Vec<usize> = (0..net.links.len()).collect();
     fmg_js::sort::v8_sort_copy(&mut link_order, |a, b| net.links[a].id as f64 - net.links[b].id as f64);
-    let mut owner_of: FxHashMap<EdgeKey, u32> = FxHashMap::default();
+    let mut owner_of: FxHashMap<RoadEdgeKey, u32> = FxHashMap::default();
     for &li in &link_order {
         let link = &net.links[li];
         for k in 0..link.cells.len().saturating_sub(1) {
             let key = road_edge_key(link.cells[k], link.cells[k + 1]);
             if !net.pinned_edges.contains(&key) {
-                owner_of.entry(key).or_insert(link.id);
+                owner_of.entry(key).or_insert(link.id as u32);
             }
         }
     }
@@ -241,7 +242,7 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
                 flush(k, &mut start, surface, &mut pieces);
             }
             let key = road_edge_key(cells[k], cells[k + 1]);
-            if owner_of.get(&key) != Some(&link.id) {
+            if owner_of.get(&key) != Some(&(link.id as u32)) {
                 flush(k, &mut start, surface, &mut pieces);
                 continue;
             }
@@ -275,10 +276,10 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
         }
         best.map(|(id, _)| id)
     };
-    let owned: FxHashSet<EdgeKey> = owner_of.keys().copied().collect();
+    let owned: FxHashSet<RoadEdgeKey> = owner_of.keys().copied().collect();
     pieces.extend(orphan_pieces(net, &owned, &settlement_id_at_cell, &surface_of, &nearest_other_settlement));
 
-    let class_of_edge = |key: &EdgeKey| -> EdgeClass {
+    let class_of_edge = |key: &RoadEdgeKey| -> EdgeClass {
         let s = surface_of(key);
         if net.pinned_edges.contains(key) {
             EdgeClass::Pinned(s)

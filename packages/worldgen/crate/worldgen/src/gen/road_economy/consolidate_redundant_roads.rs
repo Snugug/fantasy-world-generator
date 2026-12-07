@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/road-economy/consolidate-redundant-roads.ts.
 
+use crate::gen::road_economy::EdgeSurfacesExt;
 use super::build_transport::{surface_of, surface_rank, REDUNDANT_DETOUR_RATIO};
 use super::find_upgrade_line::{build_edge_users, edge_keys_of, move_link, settle_surfaces, EdgeUsers};
 use super::run_paved_step::{links_by_id, without_loops};
@@ -8,7 +9,7 @@ use crate::core::WorldState;
 use crate::gen::land_network::{build_cost, LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
-    get_route_spatial_cache, half_edge_index, is_dry_land_cell, road_edge_key, EdgeKey, RouteSpatialCache,
+    get_route_spatial_cache, half_edge_index, is_dry_land_cell, road_edge_key, RoadEdgeKey, RouteSpatialCache,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
@@ -34,7 +35,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
         for li in links_by_id(net) {
             let cells = net.links[li].cells.clone();
             let cell_keys = edge_keys_of(&cells);
-            let lowest_user = |users: &EdgeUsers, key: &EdgeKey| -> f64 {
+            let lowest_user = |users: &EdgeUsers, key: &RoadEdgeKey| -> f64 {
                 let mut low = f64::INFINITY;
                 for &id in &users.users_of[key] {
                     if (id as f64) < low {
@@ -52,8 +53,8 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                     || {
                         let before = &cell_keys[k - 1];
                         let after = &cell_keys[k];
-                        net.surface_of_edge.get(before).unwrap_or(RoadSurface::Trail)
-                            != net.surface_of_edge.get(after).unwrap_or(RoadSurface::Trail)
+                        net.surface_of_edge.surface(before).unwrap_or(RoadSurface::Trail)
+                            != net.surface_of_edge.surface(after).unwrap_or(RoadSurface::Trail)
                             || lowest_user(&users, before) != lowest_user(&users, after)
                     };
                 if !is_break {
@@ -64,8 +65,8 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                 start = k;
                 let stretch: Vec<usize> = cells[a..=k].to_vec();
                 k += 1;
-                let keys: Vec<EdgeKey> = edge_keys_of(&stretch);
-                let surface = net.surface_of_edge.get(&keys[0]).unwrap_or(RoadSurface::Trail);
+                let keys: Vec<RoadEdgeKey> = edge_keys_of(&stretch);
+                let surface = net.surface_of_edge.surface(&keys[0]).unwrap_or(RoadSurface::Trail);
                 if surface == RoadSurface::Trail {
                     continue;
                 }
@@ -76,7 +77,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                 for j in 0..stretch.len() - 1 {
                     len += km(stretch[j], stretch[j + 1]);
                 }
-                let own: FxHashSet<EdgeKey> = keys.iter().copied().collect();
+                let own: FxHashSet<RoadEdgeKey> = keys.iter().copied().collect();
                 let from = stretch[0];
                 let to = stretch[stretch.len() - 1];
                 if from == to {
@@ -101,7 +102,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                     let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
                     for &nb in nbs.iter() {
                         let ek = road_edge_key(c, nb);
-                        let sf = net.surface_of_edge.get(&ek).unwrap_or(RoadSurface::Trail);
+                        let sf = net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail);
                         if own.contains(&ek) || sf == RoadSurface::Trail || net.pinned_edges.contains(&ek) {
                             continue;
                         }
@@ -147,7 +148,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                     for &nb in nbs.iter() {
                         let ek = road_edge_key(town, nb);
                         if own.contains(&ek)
-                            || surface_rank(net_r.surface_of_edge.get(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(surface)
+                            || surface_rank(net_r.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(surface)
                         {
                             continue;
                         }
@@ -214,12 +215,12 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                 };
                 let mut moves = plan_moves(&stretch, &alt);
                 let mut take: &[usize] = &alt;
-                let mut give: Vec<EdgeKey> = keys.clone();
+                let mut give: Vec<RoadEdgeKey> = keys.clone();
                 if moves.is_none() {
                     let alt_keys = edge_keys_of(&alt);
                     let same_surface = alt_keys
                         .iter()
-                        .all(|key| net_r.surface_of_edge.get(key) == Some(surface) && !net_r.pinned_edges.contains(key));
+                        .all(|key| net_r.surface_of_edge.surface(key) == Some(surface) && !net_r.pinned_edges.contains(key));
                     let reverse = if same_surface { plan_moves(&alt, &stretch) } else { None };
                     if reverse.is_none() {
                         continue;
@@ -232,13 +233,13 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                 let take: Vec<usize> = take.to_vec();
                 for q in 0..take.len() - 1 {
                     let ek = road_edge_key(take[q], take[q + 1]);
-                    if surface_rank(net.surface_of_edge.get(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(surface) {
+                    if surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(surface) {
                         net.surface_of_edge.set(ek, surface);
                     }
                 }
                 // `before`: a Set of keys (insertion order kept for settleSurfaces' `wanted`).
-                let mut before: Vec<EdgeKey> = Vec::new();
-                let mut before_seen: FxHashSet<EdgeKey> = FxHashSet::default();
+                let mut before: Vec<RoadEdgeKey> = Vec::new();
+                let mut before_seen: FxHashSet<RoadEdgeKey> = FxHashSet::default();
                 for key in give {
                     if before_seen.insert(key) {
                         before.push(key);
@@ -275,7 +276,7 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
             for k in 0..link.cells.len() - 1 {
                 let sf = net
                     .surface_of_edge
-                    .get(&road_edge_key(link.cells[k], link.cells[k + 1]))
+                    .surface(&road_edge_key(link.cells[k], link.cells[k + 1]))
                     .unwrap_or(RoadSurface::Trail);
                 if surface_rank(sf) < surface_rank(link_tier) {
                     link_tier = sf;
@@ -292,7 +293,7 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
                 if net.pinned_edges.contains(&key) {
                     return None;
                 }
-                let sf = net.surface_of_edge.get(&key).unwrap_or(RoadSurface::Trail);
+                let sf = net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail);
                 if surface_rank(sf) < surface_rank(t) {
                     t = sf;
                 }
@@ -321,7 +322,7 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
         }
         net.road_graph.add_path(state, &cells);
         for (&key, &t) in &raised {
-            if surface_rank(net.surface_of_edge.get(&key).unwrap_or(RoadSurface::Trail)) < surface_rank(t) {
+            if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) < surface_rank(t) {
                 net.surface_of_edge.set(key, t);
             }
         }

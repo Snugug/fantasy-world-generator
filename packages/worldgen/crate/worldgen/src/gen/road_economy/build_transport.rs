@@ -9,13 +9,24 @@ use crate::gen::land_network::{
     road_effective_km, trail_cost_per_meter, LandLink, LandNetwork, RoadSurface, TrailCostContext, TRAIL_REUSE_FACTOR,
 };
 use crate::gen::road_graph::{
-    create_route_search_scratch, get_route_spatial_cache, half_edge_index, road_edge_key, EdgeKey, RouteSearchScratch,
+    create_route_search_scratch, get_route_spatial_cache, half_edge_index, road_edge_key, RoadEdgeKey, RouteSearchScratch,
 };
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// `net.surfaceOfEdge.get(key)` by value (the map holds `RoadSurface`).
+pub trait EdgeSurfacesExt {
+    fn surface(&self, key: &RoadEdgeKey) -> Option<RoadSurface>;
+}
+
+impl EdgeSurfacesExt for crate::gen::land_network::EdgeSurfaces {
+    fn surface(&self, key: &RoadEdgeKey) -> Option<RoadSurface> {
+        self.get(key).copied()
+    }
+}
 
 pub const ECONOMY_PASSES: usize = 3;
 
@@ -128,7 +139,7 @@ pub fn mode_of_surface(s: RoadSurface) -> TransportMode {
 
 /// `surfaceOf(net, u, v)`: `net.surfaceOfEdge.get(roadEdgeKey(u, v)) ?? 'trail'`.
 pub fn surface_of(net: &LandNetwork, u: usize, v: usize) -> RoadSurface {
-    net.surface_of_edge.get(&road_edge_key(u, v)).unwrap_or(RoadSurface::Trail)
+    net.surface_of_edge.surface(&road_edge_key(u, v)).unwrap_or(RoadSurface::Trail)
 }
 
 thread_local! {
@@ -203,7 +214,7 @@ pub struct TransportBuild {
     pub graph: TransportGraph,
     pub edges_of_link: FxHashMap<u32, Vec<usize>>,
     /// roadEdgeKey → transport edge id (lookups only).
-    pub edge_of_mesh_edge: FxHashMap<EdgeKey, usize>,
+    pub edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize>,
     /// Transport edge id of each lane (by lane index), or -1 when a settlement is missing.
     pub lane_edge_ids: Vec<i64>,
 }
@@ -277,7 +288,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     };
 
     let mut edges: Vec<TransportEdge> = Vec::new();
-    let mut edge_of_mesh_edge: FxHashMap<EdgeKey, usize> = FxHashMap::default();
+    let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> = FxHashMap::default();
     let mut cells: Vec<usize> = road_graph.nodes.iter().copied().collect();
     fmg_js::sort::v8_sort_copy(&mut cells, |a, b| a as f64 - b as f64);
     for c in cells {
@@ -334,7 +345,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
                 }
             }
         }
-        edges_of_link.insert(link.id, ids);
+        edges_of_link.insert(link.id as u32, ids);
     }
 
     TransportBuild {

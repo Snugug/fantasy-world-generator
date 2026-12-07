@@ -4,7 +4,7 @@ use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
 use crate::gen::det_math::det_log1p;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_economy::RoadEconomyResult;
-use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, EdgeKey, SettlementByCell};
+use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell};
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
 use fmg_js::jsb::Float32Array;
@@ -141,8 +141,8 @@ pub fn build_road_chains<C: PartialEq>(
     state: &WorldState,
     net: &LandNetwork,
     settlement_by_cell: &SettlementByCell,
-    class_of_edge: &dyn Fn(&EdgeKey) -> C,
-) -> FxHashMap<EdgeKey, Rc<RoadChain>> {
+    class_of_edge: &dyn Fn(&RoadEdgeKey) -> C,
+) -> FxHashMap<RoadEdgeKey, Rc<RoadChain>> {
     let road_graph = &net.road_graph;
     let mut topo_nodes: FxHashSet<usize> = FxHashSet::default();
     for (&cell, nbs) in road_graph.node_neighbors.iter() {
@@ -158,8 +158,8 @@ pub fn build_road_chains<C: PartialEq>(
         }
     }
 
-    let mut chain_by_edge: FxHashMap<EdgeKey, Rc<RoadChain>> = FxHashMap::default();
-    let mut visited: FxHashSet<EdgeKey> = FxHashSet::default();
+    let mut chain_by_edge: FxHashMap<RoadEdgeKey, Rc<RoadChain>> = FxHashMap::default();
+    let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut starts: Vec<usize> = topo_nodes.iter().copied().collect();
     fmg_js::sort::v8_sort_copy(&mut starts, |a, b| a as f64 - b as f64);
     for start_node in starts {
@@ -204,7 +204,7 @@ pub fn build_road_chains<C: PartialEq>(
 /// chain-aligned.
 pub fn assemble_road_coords(
     state: &WorldState,
-    chain_by_edge: &FxHashMap<EdgeKey, Rc<RoadChain>>,
+    chain_by_edge: &FxHashMap<RoadEdgeKey, Rc<RoadChain>>,
     settlement_by_cell: &SettlementByCell,
     sub_cells: &[usize],
 ) -> Option<Float32Array> {
