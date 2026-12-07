@@ -1,0 +1,4 @@
+//! Port of packages/core/src/terrain-surface.ts (barrel) and the terrain-surface/ directory.
+
+pub mod compute_cell_elevation_gradients;
+pub mod ground_candidates_of;
