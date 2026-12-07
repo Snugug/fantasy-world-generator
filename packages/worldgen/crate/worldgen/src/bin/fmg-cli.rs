@@ -87,6 +87,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
     #[allow(clippy::match_single_binding)]
     match name {
         // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
+        "rural-economy" => fmg_worldgen::gen::rural_economy::generate_rural_economy(state),
         other => return Err(format!("unknown stage {other:?}")),
     }
     #[allow(unreachable_code)]

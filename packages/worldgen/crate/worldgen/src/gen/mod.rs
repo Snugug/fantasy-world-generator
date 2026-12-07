@@ -5,3 +5,5 @@ pub mod det_math;
 pub mod min_heap;
 pub mod spline;
 pub mod voronoi_geom;
+pub mod d2_pending;
+pub mod rural_economy;
