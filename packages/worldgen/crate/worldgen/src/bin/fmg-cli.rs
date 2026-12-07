@@ -87,6 +87,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
     #[allow(clippy::match_single_binding)]
     match name {
         // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
+        "routes" => fmg_worldgen::gen::routes::generate_routes(state, fmg_worldgen::gen::routes::GenerateRoutesOpts { transport: Some(false) }),
         other => return Err(format!("unknown stage {other:?}")),
     }
     #[allow(unreachable_code)]

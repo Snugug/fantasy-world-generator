@@ -5,6 +5,7 @@ pub mod det_math;
 pub mod land_network;
 pub mod min_heap;
 pub mod road_graph;
+pub mod routes;
 pub mod spline;
 pub mod vendor;
 pub mod voronoi_geom;
