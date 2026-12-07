@@ -19,7 +19,11 @@ ckpt="${1:-/tmp/claude-1000/s/712175311989/scratchpad/ckpt}"
 shift || true
 
 [ -f "$compare" ] || node "$here/build-harness.mjs" || exit 2
-cargo build --release --offline --quiet --manifest-path "$crate/Cargo.toml" --bin fmg-cli || exit 2
+# Builds take a machine-wide lock (FMG_BUILD_LOCK) when flock is present, so parallel porters'
+# release builds run one at a time.
+lock="${FMG_BUILD_LOCK:-/tmp/claude-1000/s/712175311989/scratchpad/cargo.lock}"
+if command -v flock >/dev/null && [ -d "$(dirname "$lock")" ]; then build=(flock "$lock" cargo); else build=(cargo); fi
+"${build[@]}" build --release --offline --quiet --manifest-path "$crate/Cargo.toml" --bin fmg-cli || exit 2
 cli="$crate/target/release/fmg-cli"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
