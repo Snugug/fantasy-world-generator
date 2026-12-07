@@ -1,0 +1,23 @@
+{
+  "name": "@fantasy-maps/worldgen",
+  "version": "0.1.0",
+  "description": "Rust/WASM world generator: a byte-identical, faster port of @fantasy-maps/generator",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Snugug/fantasy-world-generator.git",
+    "directory": "packages/worldgen"
+  },
+  "type": "module",
+  "scripts": {
+    "harness:build": "node scripts/build-harness.mjs",
+    "checkpoints": "node scripts/build-harness.mjs && node harness/dist/checkpoints.mjs"
+  },
+  "dependencies": {
+    "@fantasy-maps/core": "workspace:*",
+    "@fantasy-maps/generator": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
