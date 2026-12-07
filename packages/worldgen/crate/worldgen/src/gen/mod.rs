@@ -14,6 +14,7 @@ pub mod religions;
 pub mod road_economy;
 pub mod road_graph;
 pub mod routes;
+pub mod rural_economy;
 pub mod settlement_commerce;
 pub mod settlement_graph;
 pub mod spline;

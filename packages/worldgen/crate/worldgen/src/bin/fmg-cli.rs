@@ -91,6 +91,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
         "cultures-spread" => fmg_worldgen::gen::cultures::generate_cultures_spread(state),
         "religions" => fmg_worldgen::gen::religions::generate_religions(state),
         "languages-spread" => fmg_worldgen::gen::languages::generate_languages_spread(state),
+        "rural-economy" => fmg_worldgen::gen::rural_economy::generate_rural_economy(state),
         other => return Err(format!("unknown stage {other:?}")),
     }
     #[allow(unreachable_code)]
