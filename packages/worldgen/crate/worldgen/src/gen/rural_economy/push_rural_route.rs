@@ -10,18 +10,17 @@ use crate::core::{
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
 use crate::gen::min_heap::MinHeap;
-use crate::gen::d2_pending::road_graph::smooth_single_road_chain_coords;
+use crate::gen::road_graph::smooth_single_road_chain_coords::{smooth_single_road_chain_coords, SettlementByCell};
 use fmg_js::jsb::{Float32Array, Uint32Array};
 use fmg_js::math::hypot2;
 use fmg_js::{fround, max};
-use rustc_hash::FxHashMap;
 use std::f64::consts::PI;
 
 /// The `pushRuralRoute` closure.
 #[allow(clippy::too_many_arguments)]
 fn push_rural_route(
     state: &WorldState,
-    settlement_by_cell: &FxHashMap<u32, usize>,
+    settlement_by_cell: &SettlementByCell,
     r: f64,
     rural_routes: &mut Vec<Route>,
     site: &RuralSite,
@@ -32,7 +31,10 @@ fn push_rural_route(
 ) {
     let mut smooth_pts: Vec<[f64; 2]>;
     if cell_chain_from_network.len() >= 2 {
-        smooth_pts = smooth_single_road_chain_coords(state, cell_chain_from_network, settlement_by_cell);
+        smooth_pts = {
+            let chain: Vec<usize> = cell_chain_from_network.iter().map(|&c| c as usize).collect();
+            smooth_single_road_chain_coords(state, &chain, settlement_by_cell)
+        };
         if smooth_pts.len() >= 2 {
             smooth_pts[0] = [fround(start_coord[0]), fround(start_coord[1])];
             let last = smooth_pts.len() - 1;
@@ -104,6 +106,12 @@ pub fn rural_economy_push_rural_route(
     } = spur_priority_part;
     let (mesh, cells) = (&state.mesh, &state.cells);
     let mut heap = MinHeap::new();
+    // `settlementByCell` as road-graph takes it (cell -> settlement; the last settlement on a cell wins).
+    let mut smooth_sbc: SettlementByCell = SettlementByCell::default();
+    for &si in settlement_by_cell.values() {
+        let s = &state.settlements[si];
+        smooth_sbc.insert(s.cell_id as usize, s);
+    }
     for &si in &sites_for_spurs {
         let site = &rural_sites[si];
         let start_cell = site.cell_id;
@@ -129,7 +137,7 @@ pub fn rural_economy_push_rural_route(
                     network_sett_by_cell.get(&start_cell).copied().unwrap_or(site.nearest_settlement_id as i32);
                 push_rural_route(
                     state,
-                    &settlement_by_cell,
+                    &smooth_sbc,
                     r,
                     &mut rural_routes,
                     site,
@@ -221,7 +229,7 @@ pub fn rural_economy_push_rural_route(
                 .unwrap_or(site.nearest_settlement_id as i32);
             push_rural_route(
                 state,
-                &settlement_by_cell,
+                &smooth_sbc,
                 r,
                 &mut rural_routes,
                 site,

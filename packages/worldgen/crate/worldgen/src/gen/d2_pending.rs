@@ -11,13 +11,3 @@ pub mod naming {
         String::new()
     }
 }
-
-pub mod road_graph {
-    pub fn smooth_single_road_chain_coords(
-        _s: &crate::core::WorldState,
-        _c: &[u32],
-        _m: &rustc_hash::FxHashMap<u32, usize>,
-    ) -> Vec<[f64; 2]> {
-        Vec::new()
-    }
-}
