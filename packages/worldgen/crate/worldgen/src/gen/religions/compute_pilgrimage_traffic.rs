@@ -34,7 +34,7 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
         parent_route.fill(-1);
         let mut heap = MinHeap::new();
         dist[hearth_idx] = 0.0;
-        heap.push(hearth_idx as f64, 0.0);
+        heap.push(hearth_idx as u32, 0.0);
 
         for hs_id in &r.holy_site_settlement_ids {
             let Some(&hs_idx) = graph.idx_by_id.get(hs_id) else {
@@ -46,7 +46,7 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
             let offset = 120.0;
             if offset < dist[hs_idx] {
                 dist[hs_idx] = offset;
-                heap.push(hs_idx as f64, offset);
+                heap.push(hs_idx as u32, offset);
             }
         }
 
@@ -63,7 +63,7 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
                     dist[v] = nd;
                     parent_node[v] = u as i32;
                     parent_route[v] = edge.route_idx;
-                    heap.push(v as f64, nd);
+                    heap.push(v as u32, nd);
                 }
             }
         }

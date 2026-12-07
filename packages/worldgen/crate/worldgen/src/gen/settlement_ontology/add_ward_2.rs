@@ -76,7 +76,7 @@ pub fn settlement_ontologies_add_ward_add_ward(
         ));
     }
     // Local & Peri-Urban Craft / Processing Industries (separate derived PRNG so upstream draws stay invariant)
-    let mut craft_rng = create_prng(derive_seed(s.city_seed, "craft-institutions:v1"));
+    let mut craft_rng = create_prng(derive_seed(s.city_seed as f64, "craft-institutions:v1"));
     let has_river_water = wt.features.contains(&SettlementTerrainFeature::RiverCrossing) || wt.flux >= 6.0;
     let production = &s.economy.production;
     let sectors = &s.economy.sectors;

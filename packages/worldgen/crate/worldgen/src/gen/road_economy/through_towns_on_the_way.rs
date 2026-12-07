@@ -95,7 +95,7 @@ fn road_path_km(state: &WorldState, net: &LandNetwork, a: usize, b: usize, tier:
     let mut best: FxHashMap<usize, f64> = FxHashMap::default();
     best.insert(a, 0.0);
     let mut heap = MinHeap::new();
-    heap.push(a as f64, 0.0);
+    heap.push(a as u32, 0.0);
     while heap.size() > 0 {
         let (c, key) = pop_cell(&mut heap).unwrap();
         if key > best[&c] {
@@ -114,7 +114,7 @@ fn road_path_km(state: &WorldState, net: &LandNetwork, a: usize, b: usize, tier:
                 continue;
             }
             best.insert(nb, d);
-            heap.push(nb as f64, d);
+            heap.push(nb as u32, d);
         }
     }
     f64::INFINITY
@@ -150,7 +150,7 @@ pub fn network_per_tonne(
     let mut heap = MinHeap::new();
     for r in 0..3 {
         best.insert(a * 3 + r, 0.0);
-        heap.push((a * 3 + r) as f64, 0.0);
+        heap.push((a * 3 + r) as u32, 0.0);
     }
     while heap.size() > 0 {
         let (id, key) = pop_cell(&mut heap).unwrap();
@@ -175,7 +175,7 @@ pub fn network_per_tonne(
                 continue;
             }
             best.insert(next, d);
-            heap.push(next as f64, d);
+            heap.push(next as u32, d);
         }
     }
     f64::INFINITY

@@ -4,6 +4,9 @@
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
 //! fmg-cli stage <stage> <in.jsb> <out.jsb>
 //! ```
+//!
+//! `stage` decodes a `WorldState` checkpoint, runs one generator stage on it and encodes the result.
+//! Stages: see `run_stage`.
 
 use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
@@ -87,6 +90,7 @@ fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
     #[allow(clippy::match_single_binding)]
     match name {
         // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
+        "settlements-polities" => fmg_worldgen::gen::polities::generate_settlements_and_polities(state),
         "routes" => fmg_worldgen::gen::routes::generate_routes(state, fmg_worldgen::gen::routes::GenerateRoutesOpts { transport: Some(false) }),
         "cultures-spread" => fmg_worldgen::gen::cultures::generate_cultures_spread(state),
         "religions" => fmg_worldgen::gen::religions::generate_religions(state),

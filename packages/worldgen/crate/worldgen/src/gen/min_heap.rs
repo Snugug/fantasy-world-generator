@@ -1,10 +1,11 @@
 //! Port of packages/generator/src/min-heap.ts.
 //!
-//! Binary min-heap of `(id, key)`, ties broken by the smaller id; same sift order as the TS.
+//! Binary min-heap of `(id, key)` ordered by key, then id; same sift order and tie behaviour as the
+//! TS class.
 
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct MinHeap {
-    ids: Vec<f64>,
+    ids: Vec<u32>,
     keys: Vec<f64>,
 }
 
@@ -13,16 +14,20 @@ impl MinHeap {
         Self::default()
     }
 
+    /// `size`.
+    #[inline]
     pub fn size(&self) -> usize {
         self.ids.len()
     }
 
+    /// `clear()`.
     pub fn clear(&mut self) {
         self.ids.clear();
         self.keys.clear();
     }
 
-    pub fn push(&mut self, id: f64, key: f64) {
+    /// `push(id, key)`.
+    pub fn push(&mut self, id: u32, key: f64) {
         let mut idx = self.ids.len();
         self.ids.push(id);
         self.keys.push(key);
@@ -41,7 +46,8 @@ impl MinHeap {
         self.keys[idx] = key;
     }
 
-    /// The key of the entry `pop` would return (NaN when empty).
+    /// `peekKey()` (NaN when empty).
+    #[inline]
     pub fn peek_key(&self) -> f64 {
         if !self.keys.is_empty() {
             self.keys[0]
@@ -50,19 +56,19 @@ impl MinHeap {
         }
     }
 
-    /// `pop` returning the id alone (-1 when empty).
-    pub fn pop_id(&mut self) -> f64 {
+    /// `popId()` (-1 when empty).
+    pub fn pop_id(&mut self) -> i64 {
         let n = self.ids.len();
         if n == 0 {
-            return -1.0;
+            return -1;
         }
         let top_id = self.ids[0];
         self.remove_top(n);
-        top_id
+        top_id as i64
     }
 
     /// `pop()`: `(id, key)`.
-    pub fn pop(&mut self) -> Option<(f64, f64)> {
+    pub fn pop(&mut self) -> Option<(u32, f64)> {
         let n = self.ids.len();
         if n == 0 {
             return None;

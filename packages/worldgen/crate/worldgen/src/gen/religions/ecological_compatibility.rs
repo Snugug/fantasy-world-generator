@@ -245,7 +245,7 @@ pub const NON_MYSTERY_FORMS: &[ReligionForm] = &[
 ];
 
 pub fn resolve_namebase_for_culture(state: &WorldState, culture_id: Option<u32>) -> Namebase {
-    resolve_culture_language_namebase(state, culture_id)
+    resolve_culture_language_namebase(state, culture_id).clone()
 }
 
 pub fn settlement_has_harbor(state: &WorldState, s: &Settlement) -> bool {

@@ -1,22 +1,17 @@
 //! Port of packages/generator/src/cultures/is-style-biomically-plausible.ts.
 
 use super::score_style_ecological_fit::score_style_ecological_fit;
-use crate::core::{ArchitecturalStyle, Biome, WorldState};
+use crate::core::{ArchitecturalStyle, ArchitecturalStyle as S, Biome, WorldState, BIOMES};
 
 pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
-/// `ANCIENT_MONUMENTAL_STYLES` (a Set; membership via `contains`).
-pub const ANCIENT_MONUMENTAL_STYLES: &[ArchitecturalStyle] = &[
-    ArchitecturalStyle::GrecoRoman,
-    ArchitecturalStyle::EgyptianMesopotamian,
-    ArchitecturalStyle::Maya,
-    ArchitecturalStyle::Andean,
-    ArchitecturalStyle::CyclopeanPrimordial,
-];
+/// `ANCIENT_MONUMENTAL_STYLES.has(style)`.
+pub fn is_ancient_monumental_style(style: S) -> bool {
+    matches!(style, S::GrecoRoman | S::EgyptianMesopotamian | S::Maya | S::Andean | S::CyclopeanPrimordial)
+}
 
 /// `STYLE_TO_NAMEBASE_IDS[style]`.
-pub fn style_to_namebase_ids(style: ArchitecturalStyle) -> &'static [&'static str] {
-    use ArchitecturalStyle as S;
+pub fn style_to_namebase_ids(style: S) -> &'static [&'static str] {
     match style {
         S::GrecoRoman => &["classical-greek", "classical-latin"],
         S::MedievalEuropean => &["medieval-romance", "old-germanic"],
@@ -49,6 +44,7 @@ pub fn style_to_namebase_ids(style: ArchitecturalStyle) -> &'static [&'static st
 }
 
 /// `FOREST_BIOMES.has(biome)`.
+#[inline]
 pub fn is_forest_biome(biome: Biome) -> bool {
     matches!(
         biome,
@@ -60,34 +56,18 @@ pub fn is_forest_biome(biome: Biome) -> bool {
     )
 }
 
-/// `FOREST_BIOMES`, in Set insertion order.
-pub const FOREST_BIOMES: &[Biome] = &[
-    Biome::TemperateDeciduousForest,
-    Biome::TemperateRainforest,
-    Biome::BorealForest,
-    Biome::TropicalRainforest,
-    Biome::TropicalSeasonalForest,
-];
-
-/// `HARD_BIOME_STYLES`, in Set insertion order.
-pub const HARD_BIOME_STYLES: &[ArchitecturalStyle] = &[
-    ArchitecturalStyle::SylvanCanopy,
-    ArchitecturalStyle::LivingFlora,
-    ArchitecturalStyle::SubterraneanHold,
-    ArchitecturalStyle::XianxiaCelestial,
-    ArchitecturalStyle::HillsideBurrow,
-    ArchitecturalStyle::NagaAmphibious,
-    ArchitecturalStyle::Polynesian,
-];
-
 /// `HARD_BIOME_STYLES.has(style)`.
-pub fn is_hard_biome_style(style: ArchitecturalStyle) -> bool {
-    HARD_BIOME_STYLES.contains(&style)
+#[inline]
+pub fn is_hard_biome_style(style: S) -> bool {
+    matches!(
+        style,
+        S::SylvanCanopy | S::LivingFlora | S::SubterraneanHold | S::XianxiaCelestial | S::HillsideBurrow | S::NagaAmphibious | S::Polynesian
+    )
 }
 
 /// `isStyleBiomicallyPlausible`.
 pub fn is_style_biomically_plausible(
-    style: ArchitecturalStyle,
+    style: S,
     elev: f64,
     biome: Biome,
     temp: f64,
@@ -95,7 +75,6 @@ pub fn is_style_biomically_plausible(
     flux: f64,
     hood: &CellNeighborhood,
 ) -> bool {
-    use ArchitecturalStyle as S;
     match style {
         S::SylvanCanopy => is_forest_biome(biome),
         S::LivingFlora => (is_forest_biome(biome) || biome == Biome::Wetland) && precip >= 600.0,
@@ -109,21 +88,14 @@ pub fn is_style_biomically_plausible(
                 && temp >= 2.0
                 && temp <= 24.0
         }
-        S::NagaAmphibious => {
-            hood.ocean_neighbors > 0 || hood.lake_neighbors > 0 || biome == Biome::Wetland || flux >= 8.0
-        }
+        S::NagaAmphibious => hood.ocean_neighbors > 0 || hood.lake_neighbors > 0 || biome == Biome::Wetland || flux >= 8.0,
         S::Polynesian => hood.ocean_neighbors > 0 && temp >= 10.0,
         _ => true,
     }
 }
 
 /// `adaptStyleToCellBiome`.
-pub fn adapt_style_to_cell_biome(
-    style: ArchitecturalStyle,
-    state: &WorldState,
-    cell_id: i64,
-    style_pool: &[ArchitecturalStyle],
-) -> ArchitecturalStyle {
+pub fn adapt_style_to_cell_biome(style: S, state: &WorldState, cell_id: i64, style_pool: &[S]) -> S {
     if !is_hard_biome_style(style) {
         return style;
     }
@@ -133,7 +105,7 @@ pub fn adapt_style_to_cell_biome(
     let c = cell_id as usize;
     let cells = &state.cells;
     let elev = cells.elevation_meters[c] as f64;
-    let biome = Biome::ALL[cells.biome_id[c] as usize];
+    let biome = BIOMES[cells.biome_id[c] as usize];
     let temp = cells.temp_mean_c[c] as f64;
     let precip = cells.precip_mm[c] as f64;
     let flux = cells.runoff_flux[c] as f64;
@@ -141,7 +113,7 @@ pub fn adapt_style_to_cell_biome(
     if is_style_biomically_plausible(style, elev, biome, temp, precip, flux, &hood) {
         return style;
     }
-    let mut best_style = ArchitecturalStyle::MedievalEuropean;
+    let mut best_style = S::MedievalEuropean;
     let mut best_score = f64::NEG_INFINITY;
     for &cand in style_pool {
         if !is_style_biomically_plausible(cand, elev, biome, temp, precip, flux, &hood) {
@@ -160,7 +132,7 @@ pub fn adapt_style_to_cell_biome(
 }
 
 /// `EcologicalNiche`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EcologicalNiche {
     Mountain,
     Forest,
@@ -170,7 +142,7 @@ pub enum EcologicalNiche {
 }
 
 /// `NICHE_ORDER`.
-pub const NICHE_ORDER: &[EcologicalNiche] = &[
+pub const NICHE_ORDER: [EcologicalNiche; 5] = [
     EcologicalNiche::Mountain,
     EcologicalNiche::Forest,
     EcologicalNiche::CoastWetland,
@@ -178,7 +150,8 @@ pub const NICHE_ORDER: &[EcologicalNiche] = &[
     EcologicalNiche::Grassland,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// `CellNeighborhood`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CellNeighborhood {
     pub ocean_neighbors: u32,
     pub lake_neighbors: u32,
@@ -215,7 +188,6 @@ pub fn inspect_cell_neighborhood(state: &WorldState, c: usize) -> CellNeighborho
     let mut lake_neighbors = 0;
     let mut land_neighbors = 0;
     let mut max_relief = 0.0;
-
     for i in s..e {
         let nb = mesh.cell_neighbor_ids[i] as usize;
         let wid = cells.waterbody_id[nb];
@@ -229,6 +201,34 @@ pub fn inspect_cell_neighborhood(state: &WorldState, c: usize) -> CellNeighborho
         let nb_elev = fmg_js::max(0.0, cells.elevation_meters[nb] as f64);
         max_relief = fmg_js::max(max_relief, (elev - nb_elev).abs());
     }
-
     CellNeighborhood { ocean_neighbors, lake_neighbors, land_neighbors, max_relief }
 }
+
+/// `ANCIENT_MONUMENTAL_STYLES` (a Set; membership via `contains`).
+pub const ANCIENT_MONUMENTAL_STYLES: &[ArchitecturalStyle] = &[
+    ArchitecturalStyle::GrecoRoman,
+    ArchitecturalStyle::EgyptianMesopotamian,
+    ArchitecturalStyle::Maya,
+    ArchitecturalStyle::Andean,
+    ArchitecturalStyle::CyclopeanPrimordial,
+];
+
+/// `FOREST_BIOMES`, in Set insertion order.
+pub const FOREST_BIOMES: &[Biome] = &[
+    Biome::TemperateDeciduousForest,
+    Biome::TemperateRainforest,
+    Biome::BorealForest,
+    Biome::TropicalRainforest,
+    Biome::TropicalSeasonalForest,
+];
+
+/// `HARD_BIOME_STYLES`, in Set insertion order.
+pub const HARD_BIOME_STYLES: &[ArchitecturalStyle] = &[
+    ArchitecturalStyle::SylvanCanopy,
+    ArchitecturalStyle::LivingFlora,
+    ArchitecturalStyle::SubterraneanHold,
+    ArchitecturalStyle::XianxiaCelestial,
+    ArchitecturalStyle::HillsideBurrow,
+    ArchitecturalStyle::NagaAmphibious,
+    ArchitecturalStyle::Polynesian,
+];

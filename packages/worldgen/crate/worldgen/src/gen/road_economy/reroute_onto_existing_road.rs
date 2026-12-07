@@ -69,7 +69,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                 best.insert(from, 0.0);
                 let mut prev: FxHashMap<usize, usize> = FxHashMap::default();
                 let mut heap = MinHeap::new();
-                heap.push(from as f64, 0.0);
+                heap.push(from as u32, 0.0);
                 let mut reached = false;
                 while heap.size() > 0 {
                     let (c, key) = pop_cell(&mut heap).unwrap();
@@ -94,7 +94,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                         }
                         best.insert(nb, d);
                         prev.insert(nb, c);
-                        heap.push(nb as f64, d);
+                        heap.push(nb as u32, d);
                     }
                 }
                 if !reached {
@@ -340,7 +340,7 @@ pub fn build_post_roads(
         dist.insert(ca, 0.0);
         let mut via: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
         let mut heap = MinHeap::new();
-        heap.push(ca as f64, 0.0);
+        heap.push(ca as u32, 0.0);
         while heap.size() > 0 {
             let (c, key) = pop_cell(&mut heap).unwrap();
             if key > dist[&c] {
@@ -355,7 +355,7 @@ pub fn build_post_roads(
                     if d < dist.get(&to).copied().unwrap_or(f64::INFINITY) {
                         dist.insert(to, d);
                         via.insert(to, (c, li));
-                        heap.push(to as f64, d);
+                        heap.push(to as u32, d);
                     }
                 }
             }

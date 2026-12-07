@@ -49,7 +49,7 @@ pub fn rural_economy_b(args: &mut GenerateRuralEconomyArgs, routes_part: &RuralE
     let n = routes_part.n;
     let mut land_use = state.cells.rural_land_use.take().expect("ruralLandUse");
     let (mesh, cells, settlements) = (&state.mesh, &state.cells, &state.settlements);
-    let seed = derive_seed(state.meta.world_seed, "rural-economy:v1");
+    let seed = derive_seed(state.meta.world_seed as f64, "rural-economy:v1");
     let rng = create_prng(seed);
     let mut culture_by_id: FxHashMap<u32, usize> = FxHashMap::default();
     for (i, c) in state.cultures.iter().enumerate() {

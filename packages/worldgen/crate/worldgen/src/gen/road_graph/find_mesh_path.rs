@@ -68,7 +68,7 @@ pub fn find_mesh_path(
     closed[start_cell] = 0;
 
     let mut open = MinHeap::new();
-    open.push(start_cell as f64, 0.0);
+    open.push(start_cell as u32, 0.0);
 
     let goal_lon = mesh.cell_lon[goal_cell] as f64;
     let goal_lat = mesh.cell_lat[goal_cell] as f64;
@@ -153,7 +153,7 @@ pub fn find_mesh_path(
                 came_from[nb] = cur as i32;
                 g_score[nb] = tentative_g;
                 scratch_raw_meters[nb] = tentative_raw;
-                open.push(nb as f64, tentative_g + h);
+                open.push(nb as u32, tentative_g + h);
             }
         }
     }

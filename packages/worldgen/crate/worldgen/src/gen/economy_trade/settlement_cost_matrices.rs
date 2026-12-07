@@ -19,12 +19,12 @@ fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_o
     let mut heap = MinHeap::new();
     for c in 0..WATER_CLASS {
         dist[source * CLASSES + c] = 0.0;
-        heap.push((source * CLASSES + c) as f64, 0.0);
+        heap.push((source * CLASSES + c) as u32, 0.0);
     }
     loop {
         let key = heap.peek_key();
         let state = heap.pop_id();
-        if state < 0.0 {
+        if state < 0 {
             break;
         }
         let state = state as usize;
@@ -46,7 +46,7 @@ fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_o
                 prev_state[next] = state as i32;
                 prev_edge[next] = adj.edge[i] as i32;
                 used_water[next] = if edge_cls == WATER_CLASS { 1 } else { used_water[state] };
-                heap.push(next as f64, nd);
+                heap.push(next as u32, nd);
             }
         }
     }

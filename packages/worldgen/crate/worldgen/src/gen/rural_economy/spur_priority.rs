@@ -156,7 +156,7 @@ pub fn rural_economy_spur_priority(
             let on_coast = b_part.touches_coast[cu] == 1;
             let regime = resolve_agrarian_regime(style, biome, precip, flux, slope);
 
-            let site_seed = derive_seed(b_part.seed, &format!("rural-site:{}:{}", c, kind.as_str()));
+            let site_seed = derive_seed(b_part.seed as f64, &format!("rural-site:{}:{}", c, kind.as_str()));
             let mut site_rng = create_prng(site_seed);
             let seismic = if b_part.has_seismic { cells.seismic_hazard[cu] as f64 } else { 0.0 };
             let has_tectonics = b_part.has_tectonics;

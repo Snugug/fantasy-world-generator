@@ -1,27 +1,27 @@
 //! Port of packages/core/src/prng.ts.
 
-/// `murmurMix32` (returns `h >>> 0`).
-fn murmur_mix32(mut h: u32) -> u32 {
+
+/// `murmurMix32`.
+fn murmur_mix32(h: u32) -> u32 {
+    let mut h = h;
     h ^= h >> 16;
-    h = h.wrapping_mul(0x85eb_ca6b);
+    h = h.wrapping_mul(0x85ebca6b); // Math.imul: low 32 bits of the product
     h ^= h >> 13;
-    h = h.wrapping_mul(0xc2b2_ae35);
+    h = h.wrapping_mul(0xc2b2ae35);
     h ^= h >> 16;
     h
 }
 
-/// `deriveSeed(parentSeed, scopeKey)`. `parent_seed` is taken `>>> 0` (pass `to_uint32(x)` for a
-/// non-integer or negative JS number).
-pub fn derive_seed(parent_seed: u32, scope_key: &str) -> u32 {
-    let mut h = parent_seed ^ 0x9e37_79b9;
-    for unit in scope_key.encode_utf16() {
-        h = (h ^ unit as u32).wrapping_mul(0x0100_0193);
+/// `deriveSeed(parentSeed, scopeKey)`. `scopeKey.charCodeAt(i)` walks UTF-16 code units.
+pub fn derive_seed(parent_seed: f64, scope_key: &str) -> u32 {
+    let mut h: i32 = (fmg_js::to_uint32(parent_seed) ^ 0x9e3779b9) as i32;
+    for cu in scope_key.encode_utf16() {
+        h = (h ^ cu as i32).wrapping_mul(0x01000193);
     }
-    murmur_mix32(h)
+    murmur_mix32(h as u32)
 }
 
-/// The `Prng` that `createPrng` returns. All state arithmetic is mod 2^32, which is what the JS
-/// `| 0` / `>>> 0` operations give.
+/// The generator returned by `createPrng`.
 #[derive(Clone, Debug)]
 pub struct Prng {
     a: u32,
@@ -32,50 +32,60 @@ pub struct Prng {
 
 /// `createPrng(seed)`.
 pub fn create_prng(seed: u32) -> Prng {
+    // `seed ^ k` is an int32 in JS; murmurMix32 only looks at its bits.
     Prng {
-        a: murmur_mix32(seed ^ 0x1f12_3bb5),
-        b: murmur_mix32(seed ^ 0x5f35_6495),
-        c: murmur_mix32(seed ^ 0x7f4a_7c15),
-        d: murmur_mix32(seed ^ 0x9e37_79b9),
+        a: murmur_mix32(seed ^ 0x1f123bb5),
+        b: murmur_mix32(seed ^ 0x5f356495),
+        c: murmur_mix32(seed ^ 0x7f4a7c15),
+        d: murmur_mix32(seed ^ 0x9e3779b9),
     }
 }
 
 impl Prng {
-    /// `next()`: a double in `[0, 1)`.
+    /// `next()`: all state words are uint32/int32 bit patterns; the arithmetic wraps exactly as the
+    /// JS `| 0` / `>>> 0` chain does.
+    #[inline]
     pub fn next(&mut self) -> f64 {
-        let t = self.a.wrapping_add(self.b);
-        self.a = self.b ^ (self.b >> 9);
-        self.b = self.c.wrapping_add(self.c << 3);
-        self.c = self.c.rotate_left(21);
-        self.d = self.d.wrapping_add(1);
-        let res = t.wrapping_add(self.d);
-        self.c = self.c.wrapping_add(res);
+        let (a, b, c, d) = (self.a, self.b, self.c, self.d);
+        let t = a.wrapping_add(b);
+        let na = b ^ (b >> 9);
+        let nb = c.wrapping_add(c << 3);
+        let mut nc = (c << 21) | (c >> 11);
+        let nd = d.wrapping_add(1);
+        let res = t.wrapping_add(nd);
+        nc = nc.wrapping_add(res);
+        self.a = na;
+        self.b = nb;
+        self.c = nc;
+        self.d = nd;
         res as f64 / 4294967296.0
     }
 
     /// `range(min, max)`.
+    #[inline]
     pub fn range(&mut self, min: f64, max: f64) -> f64 {
         min + (max - min) * self.next()
     }
 
     /// `int(minIncl, maxIncl)`.
+    #[inline]
     pub fn int(&mut self, min_incl: f64, max_incl: f64) -> f64 {
         min_incl + (self.next() * (max_incl - min_incl + 1.0)).floor()
     }
 
-    /// `pick(items)`: panics on an empty slice (the TS throws).
-    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        if items.is_empty() {
-            panic!("Cannot pick from an empty array");
-        }
-        &items[(self.next() * items.len() as f64).floor() as usize]
-    }
-
-    /// The index `pick` would choose (same draw), for callers that need the position.
+    /// `pick(items)`: index `Math.floor(next() * items.length)`. Throws (panics) on an empty array.
+    #[inline]
     pub fn pick_index(&mut self, len: usize) -> usize {
         if len == 0 {
             panic!("Cannot pick from an empty array");
         }
         (self.next() * len as f64).floor() as usize
+    }
+
+    /// `pick(items)`.
+    #[inline]
+    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        let i = self.pick_index(items.len());
+        &items[i]
     }
 }

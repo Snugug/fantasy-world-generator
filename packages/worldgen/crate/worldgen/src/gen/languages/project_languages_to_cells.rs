@@ -293,7 +293,7 @@ pub fn generate_languages_spread(state: &mut WorldState) {
         project_languages_to_cells(state);
         return;
     }
-    let mut rng = create_prng(derive_seed(state.meta.world_seed, "stage:languages:spread"));
+    let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:languages:spread"));
     let graph = build_settlement_graph(state, false);
     assign_liturgical_languages(state);
     assign_official_languages(state, &mut rng);

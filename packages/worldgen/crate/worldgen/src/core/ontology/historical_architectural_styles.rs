@@ -83,43 +83,48 @@ pub const LOW_FANTASY_EXTRA_STYLES: &[ArchitecturalStyle] = &[
     ArchitecturalStyle::CyclopeanPrimordial,
 ];
 
-/// `LOW_FANTASY_ARCHITECTURAL_STYLES`: the historical styles, then `LOW_FANTASY_EXTRA_STYLES`.
-const LOW_FANTASY_ARCHITECTURAL_STYLES: &[ArchitecturalStyle] = &[
-    ArchitecturalStyle::GrecoRoman,
-    ArchitecturalStyle::MedievalEuropean,
-    ArchitecturalStyle::NorseScandinavian,
-    ArchitecturalStyle::EasternSlavic,
-    ArchitecturalStyle::IslamicPersianate,
-    ArchitecturalStyle::EgyptianMesopotamian,
-    ArchitecturalStyle::SouthAsian,
-    ArchitecturalStyle::SoutheastAsian,
-    ArchitecturalStyle::EastAsian,
-    ArchitecturalStyle::Nomadic,
-    ArchitecturalStyle::WestAfrican,
-    ArchitecturalStyle::EastSouthernAfrican,
-    ArchitecturalStyle::Mississippian,
-    ArchitecturalStyle::Puebloan,
-    ArchitecturalStyle::CentralMexican,
-    ArchitecturalStyle::Maya,
-    ArchitecturalStyle::Andean,
-    ArchitecturalStyle::Polynesian,
-    ArchitecturalStyle::SubterraneanHold,
-    ArchitecturalStyle::HillsideBurrow,
-    ArchitecturalStyle::SylvanCanopy,
-    ArchitecturalStyle::XianxiaCelestial,
-    ArchitecturalStyle::CyclopeanPrimordial,
-];
+/// `LOW_FANTASY_ARCHITECTURAL_STYLES` = `[...HISTORICAL_ARCHITECTURAL_STYLES, ...LOW_FANTASY_EXTRA_STYLES]`.
+const LOW_FANTASY_ARCHITECTURAL_STYLES: [ArchitecturalStyle; 23] = {
+    let mut out = [ArchitecturalStyle::GrecoRoman; 23];
+    let mut i = 0;
+    while i < 18 {
+        out[i] = HISTORICAL_ARCHITECTURAL_STYLES[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < 5 {
+        out[18 + j] = LOW_FANTASY_EXTRA_STYLES[j];
+        j += 1;
+    }
+    out
+};
 
 /// `getStylesForTone`.
 pub fn get_styles_for_tone(tone: WorldTone) -> &'static [ArchitecturalStyle] {
     match tone {
         WorldTone::Historical => HISTORICAL_ARCHITECTURAL_STYLES,
-        WorldTone::LowFantasy => LOW_FANTASY_ARCHITECTURAL_STYLES,
-        WorldTone::HighFantasy => ARCHITECTURAL_STYLES,
+        WorldTone::LowFantasy => &LOW_FANTASY_ARCHITECTURAL_STYLES,
+        _ => ARCHITECTURAL_STYLES,
     }
 }
 
-/// `isLivingCulture`.
+/// `CULTURE_TYPES`.
+pub const CULTURE_TYPES: &[CultureType] = CultureType::ALL;
+
+/// `LANGUAGE_PALETTE`.
+pub const LANGUAGE_PALETTE: [&str; 16] = [
+    "#3b7ea1", "#c96846", "#4e9368", "#b98b2f", "#7b5db8", "#2d9699", "#b8557f", "#6e8f3d", "#9e6b43", "#4f62b5",
+    "#c25656", "#3d8572", "#c49a45", "#8c5a9c", "#557d9e", "#7d7a47",
+];
+
+/// `CULTURE_PALETTE`.
+pub const CULTURE_PALETTE: [&str; 16] = [
+    "#c95b4e", "#3f82a8", "#4e9b68", "#cf8d34", "#805ec4", "#be6091", "#2ea198", "#8f6f5e", "#5d6ec2", "#88b04b",
+    "#d46a84", "#4a8c7b", "#b5923e", "#6a7fb8", "#a65e46", "#3e9cb5",
+];
+
+/// `isLivingCulture`: `(c.status ?? 'living') === 'living'`.
+#[inline]
 pub fn is_living_culture(c: &Culture) -> bool {
     c.status.unwrap_or(CultureStatus::Living) == CultureStatus::Living
 }

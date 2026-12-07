@@ -158,7 +158,7 @@ pub fn rural_economy_push_rural_route(
         dist_arr[sc] = 0.0;
         parent_arr[sc] = -1;
         hops_arr[sc] = 0;
-        heap.push(start_cell as f64, 0.0);
+        heap.push(start_cell as u32, 0.0);
 
         let mut goal_cell: i64 = -1;
         while heap.size() > 0 {
@@ -201,7 +201,7 @@ pub fn rural_economy_push_rural_route(
                     dist_arr[v] = nd;
                     parent_arr[v] = u as i32;
                     hops_arr[v] = h_u + 1;
-                    heap.push(v as f64, nd);
+                    heap.push(v as u32, nd);
                 }
             }
         }

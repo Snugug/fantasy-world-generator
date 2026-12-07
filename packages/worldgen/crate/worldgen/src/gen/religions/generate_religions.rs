@@ -15,7 +15,7 @@ pub fn generate_religions(state: &mut WorldState) {
         return;
     }
 
-    let mut rng = create_prng(derive_seed(state.meta.world_seed, "stage:religions"));
+    let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:religions"));
     let graph = build_settlement_graph(state, false);
     state.religions = seed_founding_religions(state, &graph, &mut rng);
     let religions = std::mem::take(&mut state.religions);
@@ -31,7 +31,7 @@ pub fn recompute_religions(state: &mut WorldState) {
         generate_religions(state);
         return;
     }
-    let mut rng = create_prng(derive_seed(state.meta.world_seed, "stage:religions:recompute"));
+    let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:religions:recompute"));
     let graph = build_settlement_graph(state, false);
     let religions = std::mem::take(&mut state.religions);
     assign_state_religions(state, &religions, &graph, &mut rng);

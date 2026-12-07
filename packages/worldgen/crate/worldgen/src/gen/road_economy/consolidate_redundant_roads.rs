@@ -88,7 +88,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                 best.insert(from, 0.0);
                 let mut prev: FxHashMap<usize, usize> = FxHashMap::default();
                 let mut heap = MinHeap::new();
-                heap.push(from as f64, 0.0);
+                heap.push(from as u32, 0.0);
                 let mut reached = false;
                 while heap.size() > 0 {
                     let (c, key) = pop_cell(&mut heap).unwrap();
@@ -117,7 +117,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                         }
                         best.insert(nb, d);
                         prev.insert(nb, c);
-                        heap.push(nb as f64, d);
+                        heap.push(nb as u32, d);
                     }
                 }
                 if !reached {

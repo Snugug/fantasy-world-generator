@@ -1,12 +1,12 @@
 //! Port of packages/generator/src/det-geo.ts.
 //!
-//! Engine-independent equivalents of the core geo helpers (same formulas, det-math functions).
+//! Engine-independent equivalents of the core geo helpers, built on `det_math`.
 
 use super::det_math::{det_asin, det_atan, det_cos, det_log, det_sin, det_sinh};
 use crate::core::geo::{clamp_lat, deg_to_rad, rad_to_deg};
 use std::f64::consts::PI;
 
-/// `haversineMeters(lon1, lat1, lon2, lat2, radiusMeters)` (pass `EARTH_RADIUS_METERS` for the default).
+/// `haversineMeters` (det-math version).
 pub fn haversine_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64, radius_meters: f64) -> f64 {
     let d_lat = deg_to_rad(lat2 - lat1);
     let d_lon = deg_to_rad(lon2 - lon1);
@@ -18,6 +18,7 @@ pub fn haversine_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64, radius_meter
     2.0 * radius_meters * det_asin(fmg_js::min(1.0, h.sqrt()))
 }
 
+/// `offsetLonLatMeters` (det-math version).
 pub fn offset_lon_lat_meters(lon: f64, lat: f64, east_meters: f64, north_meters: f64, radius_meters: f64) -> [f64; 2] {
     let d_lat = rad_to_deg(north_meters / radius_meters);
     let cos_lat = fmg_js::max(1e-6, det_cos(deg_to_rad(lat)));
@@ -25,6 +26,7 @@ pub fn offset_lon_lat_meters(lon: f64, lat: f64, east_meters: f64, north_meters:
     [lon + d_lon, clamp_lat(lat + d_lat)]
 }
 
+/// `lonLatToMercatorNormalized` (det-math version).
 pub fn lon_lat_to_mercator_normalized(lon: f64, lat: f64) -> [f64; 2] {
     let x = (lon + 180.0) / 360.0;
     let sin_lat = det_sin(deg_to_rad(clamp_lat(lat)));
@@ -32,6 +34,7 @@ pub fn lon_lat_to_mercator_normalized(lon: f64, lat: f64) -> [f64; 2] {
     [x, y]
 }
 
+/// `mercatorNormalizedToLonLat` (det-math version).
 pub fn mercator_normalized_to_lon_lat(nx: f64, ny: f64) -> [f64; 2] {
     let lon = nx * 360.0 - 180.0;
     let n = PI - 2.0 * PI * ny;

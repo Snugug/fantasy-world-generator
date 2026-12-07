@@ -29,7 +29,7 @@ fn nearest_settlement_over_network(
     let mut dist: FxHashMap<usize, f64> = FxHashMap::default();
     dist.insert(start, 0.0);
     let mut heap = MinHeap::new();
-    heap.push(start as f64, 0.0);
+    heap.push(start as u32, 0.0);
     let mut best: Option<(u32, f64)> = None;
     while heap.size() > 0 {
         let (cell, key) = heap.pop().unwrap();
@@ -53,7 +53,7 @@ fn nearest_settlement_over_network(
                 let d = key + nd.dist;
                 if d < dist.get(&nd.to).copied().unwrap_or(f64::INFINITY) {
                     dist.insert(nd.to, d);
-                    heap.push(nd.to as f64, d);
+                    heap.push(nd.to as u32, d);
                 }
             }
         }

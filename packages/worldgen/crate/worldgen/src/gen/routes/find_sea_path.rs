@@ -87,7 +87,7 @@ pub fn find_sea_path(
         came_from[sc] = -1;
         g_score[sc] = entry_dist * 0.5;
         raw_meters[sc] = entry_dist;
-        open.push(sc as f64, g_score[sc]);
+        open.push(sc as u32, g_score[sc]);
     }
 
     while open.size() > 0 {
@@ -144,7 +144,7 @@ pub fn find_sea_path(
                 raw_meters[nb] = cur_m + dist;
                 let h = fmg_js::math::hypot2((mesh.cell_lon[nb] as f64 - to_settlement.lon) * cos_min_lat, mesh.cell_lat[nb] as f64 - to_settlement.lat)
                     * heuristic_factor;
-                open.push(nb as f64, tentative_g + h);
+                open.push(nb as u32, tentative_g + h);
             }
         }
     }
@@ -165,7 +165,7 @@ pub fn shortest_land_network_distance(adj: &NetworkAdj, from_id: i64, to_id: i64
     let mut dist_map: FxHashMap<i64, f64> = FxHashMap::default();
     dist_map.insert(from_id, 0.0);
     let mut heap = MinHeap::new();
-    heap.push(from_id as f64, 0.0);
+    heap.push(from_id as u32, 0.0);
     while heap.size() > 0 {
         let (id, key) = heap.pop().unwrap();
         let id = id as i64;
@@ -180,7 +180,7 @@ pub fn shortest_land_network_distance(adj: &NetworkAdj, from_id: i64, to_id: i64
             let next = key + d;
             if next < dist_map.get(&to).copied().unwrap_or(f64::INFINITY) {
                 dist_map.insert(to, next);
-                heap.push(to as f64, next);
+                heap.push(to as u32, next);
             }
         }
     }

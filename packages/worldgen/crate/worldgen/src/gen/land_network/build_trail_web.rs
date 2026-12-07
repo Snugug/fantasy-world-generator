@@ -92,7 +92,7 @@ impl UrquhartDistances {
             let mut row = vec![f64::INFINITY; n];
             row[from] = 0.0;
             let mut heap = MinHeap::new();
-            heap.push(from as f64, 0.0);
+            heap.push(from as u32, 0.0);
             while heap.size() > 0 {
                 let (id, key) = heap.pop().unwrap();
                 let id = id as usize;
@@ -103,7 +103,7 @@ impl UrquhartDistances {
                     let d = key + dist;
                     if d < row[to] {
                         row[to] = d;
-                        heap.push(to as f64, d);
+                        heap.push(to as u32, d);
                     }
                 }
             }
