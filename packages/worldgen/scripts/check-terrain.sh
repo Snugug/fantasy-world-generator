@@ -45,7 +45,7 @@ check() {
   total=$((total + 1))
   local out="$tmp/out.jsb" err ms verdict
   if ! err="$(FMG_TIME=1 "$cli" "$@" "$input" "$out" 2>&1)"; then
-    printf '%-34s %-46s %-6s %10s  %s\n' "$w" "$label" FAIL - "$(echo "$err" | tail -1)"
+    printf '%-34s %-46s %-6s %10s  %s\n' "$w" "$label" FAIL - "$(echo "$err" | grep -v '^note:' | tail -1)"
     return 0
   fi
   ms="$(echo "$err" | sed -n 's/^[^:]*: \([0-9.]*\) ms$/\1/p' | awk '{ s += $1 } END { printf "%.1f", s }')"

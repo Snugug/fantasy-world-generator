@@ -197,12 +197,46 @@ fn stage(args: &[String]) -> Result<(), String> {
     write_world(output, &state)
 }
 
+fn parse_num(s: &str) -> Result<f64, String> {
+    s.parse::<f64>().map_err(|_| format!("not a number: {s:?}"))
+}
+
+/// `fmg-cli op rescale <km> | climate <band> <offsetC> | rotate <quarterTurns> <in> <out>`.
+fn op(args: &[String]) -> Result<(), String> {
+    use fmg_worldgen::gen::world::recompute_world_climate as w;
+    let (name, rest) = args.split_first().ok_or(USAGE)?;
+    let (op_args, files) = match name.as_str() {
+        "rescale" | "rotate" if rest.len() == 3 => rest.split_at(1),
+        "climate" if rest.len() == 4 => rest.split_at(2),
+        _ => return Err(USAGE.into()),
+    };
+    let [input, output] = files else { return Err(USAGE.into()) };
+    let mut state = read_world(input)?;
+    match name.as_str() {
+        "rescale" => {
+            let km = parse_num(&op_args[0])?;
+            timed("op rescale", || w::rescale_world_state(&mut state, km));
+        }
+        "climate" => {
+            let band = fmg_worldgen::core::ClimateBandId::from_js(&op_args[0]).ok_or_else(|| format!("unknown climate band {:?}", op_args[0]))?;
+            let offset = parse_num(&op_args[1])?;
+            timed("op climate", || w::recompute_world_climate(&mut state, Some(band), Some(offset)));
+        }
+        _ => {
+            let turns = parse_num(&op_args[0])? as i32;
+            timed("op rotate", || w::rotate_world_state(&mut state, turns));
+        }
+    }
+    write_world(output, &state)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("init") => init(&args[1..]),
         Some("stage") => stage(&args[1..]),
+        Some("op") => op(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {

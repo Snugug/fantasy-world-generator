@@ -15,6 +15,8 @@ pub mod namebases;
 pub mod naming;
 pub mod noise;
 pub mod polities;
+pub mod routes;
+pub mod rural_economy;
 pub mod spline;
 pub mod subdivisions;
 pub mod tectonics;
