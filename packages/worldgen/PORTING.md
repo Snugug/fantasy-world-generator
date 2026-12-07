@@ -127,7 +127,9 @@ Iteration order is part of the output. Reproduce it exactly.
 
 `arr.sort(cmp)` → `js::sort::sort_by(&mut v, |a, b| cmp)` where the closure returns the comparator's
 **`f64`** exactly as TS computes it (`a.x - b.x`, not `partial_cmp`). It is V8's TimSort, so equal
-elements, inconsistent comparators and NaN results all come out exactly as in Node. **Never use
+elements, inconsistent comparators and NaN results all come out exactly as in Node. For `Copy`
+elements (numbers, indexes) `js::sort::v8_sort_copy(&mut v, |a, b| ..)` is the same algorithm,
+faster. A comparator returning a JS boolean returns `1.0`/`0.0`. **Never use
 `slice::sort*`, `sort_unstable*`, `BinaryHeap` ordering or `select_nth`** in place of a JS sort.
 `arr.sort()` with no comparator sorts by *string* value: `js::sort::sort_default_f64` /
 `sort_default_str`. `a.localeCompare(b)` does not occur. String `<`/`>` compare UTF-16 code units:
