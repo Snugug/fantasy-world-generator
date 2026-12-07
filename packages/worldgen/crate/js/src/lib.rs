@@ -11,6 +11,7 @@ pub mod jsb;
 pub mod math;
 pub mod num;
 pub mod sort;
+pub mod unicode;
 
 pub use collections::{JsMap, JsObject, JsSet, NumKey};
 pub use conv::*;

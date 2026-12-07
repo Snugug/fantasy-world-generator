@@ -21,7 +21,65 @@ pub struct Polity {
     pub pinned: bool,
 }
 
+/// `POLITY_FILL_PALETTE_RGB`.
+pub const POLITY_FILL_PALETTE_RGB: [[f64; 3]; 12] = [
+    [0.895, 0.620, 0.595],
+    [0.585, 0.710, 0.875],
+    [0.640, 0.795, 0.605],
+    [0.905, 0.805, 0.565],
+    [0.745, 0.655, 0.845],
+    [0.565, 0.800, 0.765],
+    [0.920, 0.705, 0.540],
+    [0.625, 0.665, 0.875],
+    [0.765, 0.835, 0.565],
+    [0.885, 0.630, 0.720],
+    [0.575, 0.775, 0.875],
+    [0.865, 0.810, 0.615],
+];
+
 pub const SUBDIVISION_TINT_COUNT: u32 = 6;
+
+/// `SUBDIVISION_TINT_SHIFTS_RGB`.
+pub const SUBDIVISION_TINT_SHIFTS_RGB: [[f64; 3]; 6] = [
+    [0.0, 0.0, 0.0],
+    [0.14, 0.11, 0.04],
+    [-0.15, -0.12, -0.05],
+    [0.04, 0.11, 0.15],
+    [-0.08, -0.13, -0.15],
+    [0.16, 0.16, 0.12],
+];
+
+/// The `tier` argument of `deriveSubdivisionColorHex`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubdivisionTier {
+    Province,
+    Municipality,
+}
+
+/// `deriveSubdivisionColorHex`.
+pub fn derive_subdivision_color_hex(polity_id: f64, tint_index: f64, tier: SubdivisionTier) -> String {
+    let n = POLITY_FILL_PALETTE_RGB.len() as f64;
+    let base_idx = ((polity_id.floor() % n) + n) % n;
+    let base = POLITY_FILL_PALETTE_RGB[base_idx as usize];
+    let tc = SUBDIVISION_TINT_COUNT as f64;
+    let slot = ((tint_index.floor() % tc) + tc) % tc;
+    let shift = SUBDIVISION_TINT_SHIFTS_RGB[slot as usize];
+    let amp = if tier == SubdivisionTier::Municipality { 0.75 } else { 1.0 };
+    let to_byte = |v: f64| -> String {
+        let s = fmg_js::num::number_to_string_radix(fmg_js::round(fmg_js::max(0.04, fmg_js::min(0.98, v)) * 255.0), 16);
+        if s.len() < 2 {
+            format!("0{s}")
+        } else {
+            s
+        }
+    };
+    format!(
+        "#{}{}{}",
+        to_byte(base[0] + shift[0] * amp),
+        to_byte(base[1] + shift[1] * amp),
+        to_byte(base[2] + shift[2] * amp)
+    )
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
