@@ -173,11 +173,24 @@ fn init(args: &[String]) -> Result<(), String> {
     write_world(output, &state)
 }
 
+fn stage(args: &[String]) -> Result<(), String> {
+    let [name, input, output] = args else {
+        return Err("usage: fmg-cli stage <topology|climate-hydrology|biomes> <in.jsb> <out.jsb>".into());
+    };
+    let mut state = read_world(input)?;
+    match name.as_str() {
+        "topology" => timed("topology", || fmg_worldgen::gen::topology::generate_topology(&mut state)),
+        other => return Err(format!("unknown stage {other}")),
+    }
+    write_world(output, &state)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
         Some("init") => init(&args[1..]),
+        Some("stage") => stage(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
