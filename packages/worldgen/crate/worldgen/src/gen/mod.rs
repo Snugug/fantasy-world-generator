@@ -9,4 +9,6 @@ pub mod languages;
 pub mod min_heap;
 pub mod namebases;
 pub mod naming;
+pub mod polities;
+pub mod subdivisions;
 pub mod voronoi_geom;
