@@ -79,3 +79,25 @@ js_string_enum! {
         BrassLattice = "brass-lattice",
     }
 }
+
+/// `resolveSettlementScaleBand`: maps population and administrative tier into a coarse settlement
+/// scale band.
+pub fn resolve_settlement_scale_band(
+    population: f64,
+    administrative_tier: super::compute_settlement_tech_level::AdministrativeTier,
+) -> SettlementScaleBand {
+    use super::compute_settlement_tech_level::AdministrativeTier;
+    if population >= 28_000.0 || (administrative_tier == AdministrativeTier::Capital && population >= 18_000.0) {
+        return SettlementScaleBand::Metropolis;
+    }
+    if population >= 10_000.0
+        || administrative_tier == AdministrativeTier::Provincial
+        || administrative_tier == AdministrativeTier::Capital
+    {
+        return SettlementScaleBand::City;
+    }
+    if population >= 2_500.0 || administrative_tier == AdministrativeTier::Municipal {
+        return SettlementScaleBand::Town;
+    }
+    SettlementScaleBand::Village
+}

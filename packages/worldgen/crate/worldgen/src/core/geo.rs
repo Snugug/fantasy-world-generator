@@ -20,3 +20,18 @@ pub struct TileCoord {
     pub x: u32,
     pub y: u32,
 }
+
+/// `degToRad`.
+pub fn deg_to_rad(deg: f64) -> f64 {
+    (deg * std::f64::consts::PI) / 180.0
+}
+
+/// `radToDeg`.
+pub fn rad_to_deg(rad: f64) -> f64 {
+    (rad * 180.0) / std::f64::consts::PI
+}
+
+/// `clampLat`.
+pub fn clamp_lat(lat: f64) -> f64 {
+    fmg_js::max(-MAX_MERCATOR_LAT, fmg_js::min(MAX_MERCATOR_LAT, lat))
+}

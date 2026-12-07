@@ -83,6 +83,47 @@ pub const LOW_FANTASY_EXTRA_STYLES: &[ArchitecturalStyle] = &[
     ArchitecturalStyle::CyclopeanPrimordial,
 ];
 
+/// `LOW_FANTASY_ARCHITECTURAL_STYLES`: the historical styles, then `LOW_FANTASY_EXTRA_STYLES`.
+const LOW_FANTASY_ARCHITECTURAL_STYLES: &[ArchitecturalStyle] = &[
+    ArchitecturalStyle::GrecoRoman,
+    ArchitecturalStyle::MedievalEuropean,
+    ArchitecturalStyle::NorseScandinavian,
+    ArchitecturalStyle::EasternSlavic,
+    ArchitecturalStyle::IslamicPersianate,
+    ArchitecturalStyle::EgyptianMesopotamian,
+    ArchitecturalStyle::SouthAsian,
+    ArchitecturalStyle::SoutheastAsian,
+    ArchitecturalStyle::EastAsian,
+    ArchitecturalStyle::Nomadic,
+    ArchitecturalStyle::WestAfrican,
+    ArchitecturalStyle::EastSouthernAfrican,
+    ArchitecturalStyle::Mississippian,
+    ArchitecturalStyle::Puebloan,
+    ArchitecturalStyle::CentralMexican,
+    ArchitecturalStyle::Maya,
+    ArchitecturalStyle::Andean,
+    ArchitecturalStyle::Polynesian,
+    ArchitecturalStyle::SubterraneanHold,
+    ArchitecturalStyle::HillsideBurrow,
+    ArchitecturalStyle::SylvanCanopy,
+    ArchitecturalStyle::XianxiaCelestial,
+    ArchitecturalStyle::CyclopeanPrimordial,
+];
+
+/// `getStylesForTone`.
+pub fn get_styles_for_tone(tone: WorldTone) -> &'static [ArchitecturalStyle] {
+    match tone {
+        WorldTone::Historical => HISTORICAL_ARCHITECTURAL_STYLES,
+        WorldTone::LowFantasy => LOW_FANTASY_ARCHITECTURAL_STYLES,
+        WorldTone::HighFantasy => ARCHITECTURAL_STYLES,
+    }
+}
+
+/// `isLivingCulture`.
+pub fn is_living_culture(c: &Culture) -> bool {
+    c.status.unwrap_or(CultureStatus::Living) == CultureStatus::Living
+}
+
 js_string_enum! {
     /// `CULTURE_TYPES`.
     pub enum CultureType {
