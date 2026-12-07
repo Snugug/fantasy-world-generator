@@ -93,7 +93,6 @@ fn lay_key(
 impl Emit<'_, '_> {
     /// `emitRoutes(args, chainsPart, trunksPart)`: lays each chain as drawn track and makes its route.
     pub fn emit_routes(&mut self) {
-        let state = self.args.state;
         let sbc = self.args.settlement_by_cell;
         let chains = std::mem::take(&mut self.chains.chains);
         for ch in &chains {
