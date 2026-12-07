@@ -5,6 +5,7 @@
 //! See `../../PORTING.md` for the rules that map each TypeScript construct onto these items.
 
 pub mod collections;
+pub mod macros;
 pub mod conv;
 pub mod jsb;
 pub mod math;

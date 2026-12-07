@@ -1,0 +1,17 @@
+//! Port of packages/core/src/index.ts (barrel): `@fantasy-maps/core`.
+
+pub mod city_geometry;
+pub mod geo;
+pub mod ontology;
+pub mod rail_stations;
+pub mod rural_economy;
+pub mod tectonics;
+pub mod world_state;
+
+pub use city_geometry::*;
+pub use geo::*;
+pub use ontology::*;
+pub use rail_stations::*;
+pub use rural_economy::*;
+pub use tectonics::*;
+pub use world_state::*;
