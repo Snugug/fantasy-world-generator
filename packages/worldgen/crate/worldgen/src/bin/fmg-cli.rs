@@ -2,7 +2,11 @@
 //!
 //! ```text
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
+//! fmg-cli stage <name> <in.jsb> <out.jsb>
 //! ```
+//!
+//! `stage` decodes a `WorldState` checkpoint, runs one generator stage on it and encodes the result.
+//! Stages: `settlements-polities` (`generateSettlementsAndPolities`).
 
 use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
@@ -81,11 +85,32 @@ fn roundtrip(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn stage(args: &[String]) -> Result<(), String> {
+    let [name, input, output] = args else {
+        return Err("usage: fmg-cli stage <settlements-polities> <in.jsb> <out.jsb>".into());
+    };
+    let run: fn(&mut WorldState) = match name.as_str() {
+        "settlements-polities" => fmg_worldgen::gen::polities::generate_settlements_and_polities,
+        other => return Err(format!("unknown stage {other:?} (settlements-polities)")),
+    };
+    let bytes = read(input)?;
+    let mut state: WorldState = jsb::from_bytes(&bytes).map_err(|e| format!("{input}: decode: {e}"))?;
+    let started = std::time::Instant::now();
+    run(&mut state);
+    let elapsed = started.elapsed();
+    if std::env::var_os("FMG_CLI_TIMING").is_some() {
+        eprintln!("fmg-cli: stage {name}: {:.1} ms", elapsed.as_secs_f64() * 1000.0);
+    }
+    let out = jsb::to_bytes(&state).map_err(|e| format!("{input}: encode: {e}"))?;
+    write(output, &out)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
-        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>".into()),
+        Some("stage") => stage(&args[1..]),
+        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>\n  stage <settlements-polities> <in.jsb> <out.jsb>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
