@@ -58,7 +58,7 @@ pub fn ground_elevation_at(tg: &TerrainGround, state: &WorldState, lon: f64, lat
     let g = tg.get(state);
     let mesh = &state.mesh;
     let cells = &state.cells;
-    let c = find_nearest_cell(mesh, lon, lat, g.hint.get());
+    let c = find_nearest_cell(mesh, lon, lat, g.hint.get() as f64);
     g.hint.set(c);
     let cands = ground_candidates_of(state, &g.field, c as u32, &g.table);
     smooth_ground_elevation_with_candidates(
@@ -89,7 +89,7 @@ impl<'a> GroundSampler<'a> {
         let state = self.state;
         let g = self.g;
         let mesh = &state.mesh;
-        let c = find_nearest_cell(mesh, lon, lat, g.hint.get());
+        let c = find_nearest_cell(mesh, lon, lat, g.hint.get() as f64);
         g.hint.set(c);
         if c != self.last_cell {
             self.last_cell = c;
