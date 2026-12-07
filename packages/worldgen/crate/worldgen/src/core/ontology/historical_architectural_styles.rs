@@ -256,6 +256,12 @@ js_string_enum! {
     }
 }
 
+/// `RELIGION_PALETTE`: 16 perceptually distinct cartographic faith colors.
+pub const RELIGION_PALETTE: &[&str] = &[
+    "#c85a4a", "#3e7db0", "#4e9a62", "#d29433", "#815cc2", "#2c9f94", "#c4598d", "#7d9c44", "#b86d3b", "#4e67b8",
+    "#a5485b", "#4a8c7a", "#c2a43a", "#6a55a8", "#5d87a8", "#8f6b54",
+];
+
 js_string_enum! {
     /// `Deity.rank`.
     pub enum DeityRank {
