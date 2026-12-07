@@ -109,6 +109,71 @@ js_string_enum! {
     }
 }
 
+js_string_enum! {
+    /// `TradeGoodSpec.valueToWeight`.
+    pub enum TradeGoodValueToWeight {
+        Bulk = "bulk",
+        Medium = "medium",
+        High = "high",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TradeGoodSpec {
+    pub id: TradeGood,
+    pub category: TradeGoodCategory,
+    pub inputs: &'static [TradeGood],
+    pub primary_sector: EconomicSector,
+    pub value_to_weight: TradeGoodValueToWeight,
+}
+
+/// `TRADE_GOOD_SPECS[g]` (the record is keyed by every `TradeGood`).
+pub fn trade_good_spec(g: TradeGood) -> &'static TradeGoodSpec {
+    &TRADE_GOOD_SPECS[TRADE_GOODS.iter().position(|&x| x == g).unwrap()]
+}
+
+const fn tgs(
+    id: TradeGood,
+    category: TradeGoodCategory,
+    inputs: &'static [TradeGood],
+    primary_sector: EconomicSector,
+    value_to_weight: TradeGoodValueToWeight,
+) -> TradeGoodSpec {
+    TradeGoodSpec { id, category, inputs, primary_sector, value_to_weight }
+}
+
+/// `TRADE_GOOD_SPECS`, in `TRADE_GOODS` order (its key order).
+pub const TRADE_GOOD_SPECS: &[TradeGoodSpec] = {
+    use EconomicSector as E;
+    use TradeGood as G;
+    use TradeGoodCategory::{Manufactured as M, Raw as R};
+    use TradeGoodValueToWeight::{Bulk, High, Medium};
+    &[
+        tgs(G::Grain, R, &[], E::CropFarming, Bulk),
+        tgs(G::Fish, R, &[], E::Fishing, Bulk),
+        tgs(G::Livestock, R, &[], E::Livestock, Medium),
+        tgs(G::Dairy, R, &[], E::Livestock, Medium),
+        tgs(G::Fruit, R, &[], E::CropFarming, Medium),
+        tgs(G::Salt, R, &[], E::Mining, Medium),
+        tgs(G::Timber, R, &[], E::Forestry, Bulk),
+        tgs(G::Stone, R, &[], E::Quarrying, Bulk),
+        tgs(G::Ore, R, &[], E::Mining, Bulk),
+        tgs(G::Gems, R, &[], E::Mining, High),
+        tgs(G::Wool, R, &[], E::Livestock, Medium),
+        tgs(G::Spices, R, &[], E::CropFarming, High),
+        tgs(G::Textiles, M, &[G::Wool], E::Textiles, High),
+        tgs(G::Metalware, M, &[G::Ore, G::Timber], E::Metallurgy, High),
+        tgs(G::Pottery, M, &[], E::Craftwork, Medium),
+        tgs(G::Leatherwork, M, &[G::Livestock, G::Salt], E::Craftwork, Medium),
+        tgs(G::Spirits, M, &[G::Grain], E::Craftwork, Medium),
+        tgs(G::Cider, M, &[G::Fruit], E::Craftwork, Medium),
+        tgs(G::Wine, M, &[G::Fruit], E::Craftwork, High),
+        tgs(G::OliveOil, M, &[G::Fruit], E::Craftwork, High),
+        tgs(G::Glassware, M, &[G::Stone, G::Timber], E::Craftwork, High),
+        tgs(G::Paper, M, &[G::Timber], E::Scholarship, High),
+    ]
+};
+
 /// The `Record`s are plain JS objects whose key order is their insertion order, which varies from
 /// settlement to settlement: keys are the `WealthStratum` / `EconomicSector` / `TradeGood` strings.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
