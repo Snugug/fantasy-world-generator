@@ -2,6 +2,7 @@
 
 pub mod det_geo;
 pub mod det_math;
+pub mod land_network;
 pub mod min_heap;
 pub mod road_graph;
 pub mod spline;
