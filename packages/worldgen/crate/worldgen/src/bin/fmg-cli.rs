@@ -12,8 +12,18 @@ use fmg_js::jsb;
 use fmg_js::js_ordered_struct;
 use fmg_worldgen::core::{
     ClimateBandId, GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, RealizedRuralSiteGeometry,
-    RealizedSettlementGeometry, SettlementCountParam, TransportTechOverrides, WorldState, WorldTone,
+    RealizedSettlementGeometry, SettlementCountParam, TransportTechOverrides, WorldGenerationOverrides,
+    WorldGenerationOverridesKey, WorldState, WorldTone,
 };
+use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
+
+const USAGE: &str = "usage: fmg-cli <command> ...
+  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
+  init <params.jsb> <out.jsb>
+  stage <stage> <in.jsb> <out.jsb>
+  op rescale <km> <in.jsb> <out.jsb>
+  op climate <band> <offsetC> <in.jsb> <out.jsb>
+  op rotate <quarterTurns> <in.jsb> <out.jsb>";
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::ExitCode;
 
@@ -85,46 +95,163 @@ fn roundtrip(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// Runs the pipeline stage named after its checkpoint (`routes`, `cultures-spread`, ...) on `state`.
-fn run_stage(name: &str, state: &mut WorldState) -> Result<(), String> {
-    #[allow(clippy::match_single_binding)]
-    match name {
-        // One arm per ported stage, in pipeline order: `"<checkpoint>" => <entry point>(state),`.
-        "settlements-polities" => fmg_worldgen::gen::polities::generate_settlements_and_polities(state),
-        "routes" => fmg_worldgen::gen::routes::generate_routes(state, fmg_worldgen::gen::routes::GenerateRoutesOpts { transport: Some(false) }),
-        "cultures-spread" => fmg_worldgen::gen::cultures::generate_cultures_spread(state),
-        "religions" => fmg_worldgen::gen::religions::generate_religions(state),
-        "languages-spread" => fmg_worldgen::gen::languages::generate_languages_spread(state),
-        "settlement-ontologies" => fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(state),
-        "rural-economy" => fmg_worldgen::gen::rural_economy::generate_rural_economy(state),
-        "transport" => fmg_worldgen::gen::settlement_ontology::complete_transport_networks(state),
-        other => return Err(format!("unknown stage {other:?}")),
+impl WorldSpecParams {
+    /// `const { worldSeed, ...overrides } = params`: the overrides keep their key order.
+    fn overrides(&self) -> WorldGenerationOverrides {
+        use WorldGenerationOverridesKey as O;
+        use WorldSpecParamsKey as P;
+        let key_order = self
+            .keys()
+            .into_iter()
+            .filter_map(|k| {
+                Some(match k {
+                    P::world_seed => return None,
+                    P::target_cell_count => O::target_cell_count,
+                    P::template => O::template,
+                    P::aspect_preset => O::aspect_preset,
+                    P::format_id => O::format_id,
+                    P::orientation => O::orientation,
+                    P::rotation_quarter_turns => O::rotation_quarter_turns,
+                    P::map_width_km => O::map_width_km,
+                    P::climate_band => O::climate_band,
+                    P::temperature_offset_c => O::temperature_offset_c,
+                    P::bounds => O::bounds,
+                    P::polity_count => O::polity_count,
+                    P::settlement_count => O::settlement_count,
+                    P::world_tone => O::world_tone,
+                    P::transport_tech => O::transport_tech,
+                    P::sea_level_offset_meters => O::sea_level_offset_meters,
+                    P::rainfall_multiplier => O::rainfall_multiplier,
+                })
+            })
+            .collect();
+        WorldGenerationOverrides {
+            target_cell_count: self.target_cell_count,
+            template: self.template,
+            aspect_preset: self.aspect_preset,
+            format_id: self.format_id,
+            orientation: self.orientation,
+            rotation_quarter_turns: self.rotation_quarter_turns,
+            map_width_km: self.map_width_km,
+            climate_band: self.climate_band,
+            temperature_offset_c: self.temperature_offset_c,
+            bounds: self.bounds.clone(),
+            polity_count: self.polity_count,
+            settlement_count: self.settlement_count,
+            world_tone: self.world_tone,
+            transport_tech: self.transport_tech.clone(),
+            sea_level_offset_meters: self.sea_level_offset_meters,
+            rainfall_multiplier: self.rainfall_multiplier,
+            key_order,
+        }
     }
-    #[allow(unreachable_code)]
-    Ok(())
 }
 
-/// `stage <stage> <in.jsb> <out.jsb>`: runs one stage on the world state in `in.jsb` (the previous
-/// checkpoint) and writes the result. Prints the stage's own run time (decode/encode excluded).
+fn read_world(path: &str) -> Result<WorldState, String> {
+    let bytes = read(path)?;
+    jsb::from_bytes(&bytes).map_err(|e| format!("{path}: decode: {e}"))
+}
+
+fn write_world(path: &str, state: &WorldState) -> Result<(), String> {
+    let out = jsb::to_bytes(state).map_err(|e| format!("{path}: encode: {e}"))?;
+    write(path, &out)
+}
+
+/// Runs `f`, printing its wall time to stderr when `FMG_TIME` is set.
+fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
+    let t0 = std::time::Instant::now();
+    let r = f();
+    if std::env::var_os("FMG_TIME").is_some() {
+        eprintln!("{label}: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    r
+}
+
+fn init(args: &[String]) -> Result<(), String> {
+    let [input, output] = args else {
+        return Err("usage: fmg-cli init <params.jsb> <out.jsb>".into());
+    };
+    let bytes = read(input)?;
+    let params: WorldSpecParams = jsb::from_bytes(&bytes).map_err(|e| format!("{input}: decode: {e}"))?;
+    let state = timed("init", || initial_world_state(params.world_seed as f64, &params.overrides()));
+    write_world(output, &state)
+}
+
 fn stage(args: &[String]) -> Result<(), String> {
     let [name, input, output] = args else {
         return Err("usage: fmg-cli stage <stage> <in.jsb> <out.jsb>".into());
     };
-    let bytes = read(input)?;
-    let mut state: WorldState = jsb::from_bytes(&bytes).map_err(|e| format!("{input}: decode: {e}"))?;
+    let mut state = read_world(input)?;
     let started = std::time::Instant::now();
-    run_stage(name, &mut state)?;
+    match name.as_str() {
+        "topology" => timed("topology", || fmg_worldgen::gen::topology::generate_topology(&mut state)),
+        "climate-hydrology" => {
+            timed("climate", || fmg_worldgen::gen::climate::generate_climate(&mut state));
+            timed("hydrology", || fmg_worldgen::gen::hydrology::generate_hydrology(&mut state));
+        }
+        "biomes" => timed("biomes", || fmg_worldgen::gen::biomes::generate_biomes(&mut state)),
+        "settlements-polities" => {
+            timed("settlements-polities", || fmg_worldgen::gen::polities::generate_settlements_and_polities(&mut state))
+        }
+        "routes" => timed("routes", || {
+            fmg_worldgen::gen::routes::generate_routes(&mut state, fmg_worldgen::gen::routes::GenerateRoutesOpts { transport: Some(false) })
+        }),
+        "cultures-spread" => timed("cultures-spread", || fmg_worldgen::gen::cultures::generate_cultures_spread(&mut state)),
+        "religions" => timed("religions", || fmg_worldgen::gen::religions::generate_religions(&mut state)),
+        "languages-spread" => timed("languages-spread", || fmg_worldgen::gen::languages::generate_languages_spread(&mut state)),
+        "settlement-ontologies" => {
+            timed("settlement-ontologies", || fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(&mut state))
+        }
+        "rural-economy" => timed("rural-economy", || fmg_worldgen::gen::rural_economy::generate_rural_economy(&mut state)),
+        "transport" => timed("transport", || fmg_worldgen::gen::settlement_ontology::complete_transport_networks(&mut state)),
+        other => return Err(format!("unknown stage {other:?}")),
+    }
+    // Always printed (scripts/check-*.sh read it): the stage's own run time, decode/encode excluded.
     eprintln!("stage {name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
-    let out = jsb::to_bytes(&state).map_err(|e| format!("{output}: encode: {e}"))?;
-    write(output, &out)
+    write_world(output, &state)
+}
+
+fn parse_num(s: &str) -> Result<f64, String> {
+    s.parse::<f64>().map_err(|_| format!("not a number: {s:?}"))
+}
+
+/// `fmg-cli op rescale <km> | climate <band> <offsetC> | rotate <quarterTurns> <in> <out>`.
+fn op(args: &[String]) -> Result<(), String> {
+    use fmg_worldgen::gen::world::recompute_world_climate as w;
+    let (name, rest) = args.split_first().ok_or(USAGE)?;
+    let (op_args, files) = match name.as_str() {
+        "rescale" | "rotate" if rest.len() == 3 => rest.split_at(1),
+        "climate" if rest.len() == 4 => rest.split_at(2),
+        _ => return Err(USAGE.into()),
+    };
+    let [input, output] = files else { return Err(USAGE.into()) };
+    let mut state = read_world(input)?;
+    match name.as_str() {
+        "rescale" => {
+            let km = parse_num(&op_args[0])?;
+            timed("op rescale", || w::rescale_world_state(&mut state, km));
+        }
+        "climate" => {
+            let band = fmg_worldgen::core::ClimateBandId::from_js(&op_args[0]).ok_or_else(|| format!("unknown climate band {:?}", op_args[0]))?;
+            let offset = parse_num(&op_args[1])?;
+            timed("op climate", || w::recompute_world_climate(&mut state, Some(band), Some(offset)));
+        }
+        _ => {
+            let turns = parse_num(&op_args[0])? as i32;
+            timed("op rotate", || w::rotate_world_state(&mut state, turns));
+        }
+    }
+    write_world(output, &state)
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),
+        Some("init") => init(&args[1..]),
         Some("stage") => stage(&args[1..]),
-        _ => Err("usage: fmg-cli <command> ...\n  roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>\n  stage <stage> <in.jsb> <out.jsb>".into()),
+        Some("op") => op(&args[1..]),
+        _ => Err(USAGE.into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

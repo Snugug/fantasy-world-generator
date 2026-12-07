@@ -8,7 +8,7 @@
  *   node schema-survey.mjs <file.jsb> [more.jsb ...] > survey.txt
  */
 import fs from 'node:fs';
-import { decodeJsb } from './jsb.js';
+import { decodeJsb } from '../src/jsb.js';
 
 interface KeyStats {
   kinds: Map<string, number>;

@@ -1,28 +1,36 @@
-//! Port of robust-predicates' `orient2d` as bundled in d3-delaunay 6.0.6
-//! (node_modules/d3-delaunay/dist/d3-delaunay.mjs, lines 1-258).
+//! Port of robust-predicates@3.0.3 `orient2d` (esm/util.js + esm/orient2d.js), as bundled in
+//! node_modules/d3-delaunay@6.0.6/dist/d3-delaunay.mjs (lines 1-266).
+//!
+//! The JS keeps its scratch expansions (`B`, `C1`, `C2`, `D`, `u`) in module-level arrays; nothing
+//! is read from them before it is written in the same call, so they are locals here.
 
 const EPSILON: f64 = 1.1102230246251565e-16;
 const SPLITTER: f64 = 134217729.0;
 const RESULTERRBOUND: f64 = (3.0 + 8.0 * EPSILON) * EPSILON;
+
 const CCWERRBOUND_A: f64 = (3.0 + 16.0 * EPSILON) * EPSILON;
 const CCWERRBOUND_B: f64 = (2.0 + 12.0 * EPSILON) * EPSILON;
 const CCWERRBOUND_C: f64 = (9.0 + 64.0 * EPSILON) * EPSILON * EPSILON;
 
+/// `e[i]` where the JS may read one past the end (`undefined`, never used afterwards).
 #[inline]
-fn at(a: &[f64], i: usize) -> f64 {
-    a.get(i).copied().unwrap_or(f64::NAN)
+fn at(e: &[f64], i: usize) -> f64 {
+    match e.get(i) {
+        Some(&v) => v,
+        None => f64::NAN,
+    }
 }
 
-/// fast_expansion_sum_zeroelim.
+/// `fast_expansion_sum_zeroelim` (`sum` in util.js).
 fn sum(elen: usize, e: &[f64], flen: usize, f: &[f64], h: &mut [f64]) -> usize {
-    let mut q;
-    let mut qnew;
-    let mut hh;
-    let mut bvirt;
-    let mut enow = at(e, 0);
-    let mut fnow = at(f, 0);
-    let mut eindex = 0;
-    let mut findex = 0;
+    let mut q: f64;
+    let mut qnew: f64;
+    let mut hh: f64;
+    let mut bvirt: f64;
+    let mut enow = e[0];
+    let mut fnow = f[0];
+    let mut eindex = 0usize;
+    let mut findex = 0usize;
     if (fnow > enow) == (fnow > -enow) {
         q = enow;
         eindex += 1;
@@ -32,7 +40,7 @@ fn sum(elen: usize, e: &[f64], flen: usize, f: &[f64], h: &mut [f64]) -> usize {
         findex += 1;
         fnow = at(f, findex);
     }
-    let mut hindex = 0;
+    let mut hindex = 0usize;
     if eindex < elen && findex < flen {
         if (fnow > enow) == (fnow > -enow) {
             qnew = enow + q;
@@ -110,39 +118,38 @@ fn estimate(elen: usize, e: &[f64]) -> f64 {
     q
 }
 
-/// Two-product of `a * b` as `(hi, lo)` (Dekker split), as the JS inlines it.
+/// The two-product of `a * b - c * d` as a 4-term expansion (the repeated block of orient2dadapt).
 #[inline]
-fn two_product_diff(a: f64, b: f64, c2: f64, d2: f64) -> [f64; 4] {
-    // s1 = a * b, t1 = c2 * d2; returns the 4-term expansion of a*b - c2*d2 (u[0..4]).
+fn two_two_diff(a: f64, b: f64, c: f64, d: f64, out: &mut [f64; 4]) {
     let s1 = a * b;
-    let mut c = SPLITTER * a;
-    let mut ahi = c - (c - a);
+    let mut cc = SPLITTER * a;
+    let mut ahi = cc - (cc - a);
     let mut alo = a - ahi;
-    c = SPLITTER * b;
-    let mut bhi = c - (c - b);
+    cc = SPLITTER * b;
+    let mut bhi = cc - (cc - b);
     let mut blo = b - bhi;
     let s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
-    let t1 = c2 * d2;
-    c = SPLITTER * c2;
-    ahi = c - (c - c2);
-    alo = c2 - ahi;
-    c = SPLITTER * d2;
-    bhi = c - (c - d2);
-    blo = d2 - bhi;
+    let t1 = c * d;
+    cc = SPLITTER * c;
+    ahi = cc - (cc - c);
+    alo = c - ahi;
+    cc = SPLITTER * d;
+    bhi = cc - (cc - d);
+    blo = d - bhi;
     let t0 = alo * blo - (t1 - ahi * bhi - alo * bhi - ahi * blo);
     let mut i = s0 - t0;
     let mut bvirt = s0 - i;
-    let u0 = s0 - (i + bvirt) + (bvirt - t0);
+    out[0] = s0 - (i + bvirt) + (bvirt - t0);
     let j = s1 + i;
     bvirt = j - s1;
     let z = s1 - (j - bvirt) + (i - bvirt);
     i = z - t1;
     bvirt = z - i;
-    let u1 = z - (i + bvirt) + (bvirt - t1);
+    out[1] = z - (i + bvirt) + (bvirt - t1);
     let u3 = j + i;
     bvirt = u3 - j;
-    let u2 = j - (u3 - bvirt) + (i - bvirt);
-    [u0, u1, u2, u3]
+    out[2] = j - (u3 - bvirt) + (i - bvirt);
+    out[3] = u3;
 }
 
 fn orient2dadapt(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, detsum: f64) -> f64 {
@@ -151,7 +158,8 @@ fn orient2dadapt(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, detsum: f
     let acy = ay - cy;
     let bcy = by - cy;
 
-    let b = two_product_diff(acx, bcy, acy, bcx);
+    let mut b = [0.0f64; 4];
+    two_two_diff(acx, bcy, acy, bcx, &mut b);
 
     let mut det = estimate(4, &b);
     let mut errbound = CCWERRBOUND_B * detsum;
@@ -178,25 +186,33 @@ fn orient2dadapt(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, detsum: f
         return det;
     }
 
+    let mut u = [0.0f64; 4];
     let mut c1 = [0.0f64; 8];
     let mut c2 = [0.0f64; 12];
     let mut d = [0.0f64; 16];
-    let u = two_product_diff(acxtail, bcy, acytail, bcx);
+
+    two_two_diff(acxtail, bcy, acytail, bcx, &mut u);
     let c1len = sum(4, &b, 4, &u, &mut c1);
-    let u = two_product_diff(acx, bcytail, acy, bcxtail);
+
+    two_two_diff(acx, bcytail, acy, bcxtail, &mut u);
     let c2len = sum(c1len, &c1, 4, &u, &mut c2);
-    let u = two_product_diff(acxtail, bcytail, acytail, bcxtail);
+
+    two_two_diff(acxtail, bcytail, acytail, bcxtail, &mut u);
     let dlen = sum(c2len, &c2, 4, &u, &mut d);
+
     d[dlen - 1]
 }
 
+/// `orient2d(ax, ay, bx, by, cx, cy)`.
 pub fn orient2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
     let detleft = (ay - cy) * (bx - cx);
     let detright = (ax - cx) * (by - cy);
     let det = detleft - detright;
+
     let detsum = (detleft + detright).abs();
     if det.abs() >= CCWERRBOUND_A * detsum {
         return det;
     }
+
     -orient2dadapt(ax, ay, bx, by, cx, cy, detsum)
 }

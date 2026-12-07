@@ -1,12 +1,26 @@
 //! Port of packages/generator/src/settlement-ontology/rebuild-transport-networks.ts.
 //!
-//! `completeTransportNetworks`, `rebuildTransportNetworks`. (`generateRoutesAndEconomies` chains
-//! stages the CLI runs one by one; it is not ported.)
+//! `generateRoutesAndEconomies`, `completeTransportNetworks`, `rebuildTransportNetworks`.
 
 use super::synthesize_settlement_ontologies::synthesize_settlement_ontologies;
 use crate::core::{Route, RouteKey, RouteMedium, WorldState};
+use crate::gen::cultures::generate_cultures_spread;
+use crate::gen::languages::generate_languages_spread;
+use crate::gen::religions::generate_religions;
 use crate::gen::routes::polyline_length_meters;
+use crate::gen::routes::{generate_routes, GenerateRoutesOpts};
+use crate::gen::rural_economy::generate_rural_economy;
 use crate::gen::transport_networks::{generate_transport_networks, restore_station_feeders, TransportNetwork, TRANSPORT_NETWORK_ORDER};
+
+/// `generateRoutesAndEconomies(state, opts = {})`.
+pub fn generate_routes_and_economies(state: &mut WorldState, opts: GenerateRoutesOpts) {
+    generate_routes(state, opts);
+    generate_cultures_spread(state);
+    generate_religions(state);
+    generate_languages_spread(state);
+    synthesize_settlement_ontologies(state);
+    generate_rural_economy(state);
+}
 
 /// Adds rail, airships and teleportation to a world generated without them
 /// (`generateWorld(..., { stopBeforeTransport: true })`). The result is the world a one-go

@@ -4,7 +4,7 @@
  * (e.g. `--at cells.elevationMeters` or `--at settlements.3`).
  */
 import fs from 'node:fs';
-import { decodeJsb } from './jsb.js';
+import { decodeJsb } from '../src/jsb.js';
 import { compareValues, formatCompare } from './compare.js';
 
 const args = process.argv.slice(2);

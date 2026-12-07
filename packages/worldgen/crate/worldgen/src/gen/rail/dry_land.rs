@@ -38,7 +38,7 @@ pub fn unit_vec(dx: f64, dy: f64) -> [f64; 2] {
 
 fn merc_point_dry_cell(state: &WorldState, mx: f64, my: f64, hint_cell: u32) -> i32 {
     let [lon, lat] = mercator_normalized_to_lon_lat(mx, my);
-    let c = find_nearest_cell(&state.mesh, fround(lon), fround(lat), hint_cell as usize) as u32;
+    let c = find_nearest_cell(&state.mesh, fround(lon), fround(lat), hint_cell as f64) as u32;
     if is_dry_land_cell(state, c) {
         c as i32
     } else {
@@ -131,7 +131,7 @@ pub fn merc_segment_stays_dry_land(
         for s in 0..=samples {
             let t = s as f64 / samples_f;
             let [lon, lat] = mercator_normalized_to_lon_lat(ax + (bx - ax) * t, ay + (by - ay) * t);
-            hint = find_nearest_cell(&state.mesh, fround(lon), fround(lat), hint);
+            hint = find_nearest_cell(&state.mesh, fround(lon), fround(lat), hint as f64);
             if !is_dry_land_cell(state, hint as u32) {
                 return false;
             }
