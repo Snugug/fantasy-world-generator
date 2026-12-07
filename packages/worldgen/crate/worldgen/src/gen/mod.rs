@@ -9,7 +9,6 @@ pub mod min_heap;
 pub mod rail;
 pub mod road_economy;
 pub mod road_graph;
-#[path = "r2_pending_routes.rs"]
 pub mod routes;
 pub mod settlement_commerce;
 pub mod spline;

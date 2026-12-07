@@ -1,0 +1,183 @@
+//! Port of packages/generator/src/routes/segment-stays-ocean.ts.
+
+use super::find_nearest_drawn_coast_point::{ocean_clearance_of, segment_crosses_drawn_coast};
+use super::land_clearance_at::{are_mesh_neighbors_or_equal, clamp_floor, land_clearance_at};
+use super::landmass_index_of::{is_inside_drawn_landmass, landmass_index_of};
+use crate::core::WorldState;
+use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell};
+use crate::gen::spline::Point2D;
+use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge, SharedVoronoiEdge};
+use fmg_js::fround;
+
+pub use crate::gen::road_graph::OceanCrossing;
+
+pub fn segment_stays_ocean(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
+    let x0 = fround(p0[0]);
+    let y0 = fround(p0[1]);
+    let x1 = fround(p1[0]);
+    let y1 = fround(p1[1]);
+    let mesh = &state.mesh;
+    let spatial = get_route_spatial_cache(state);
+    if spatial.deep_ocean[hint_cell] == 1 {
+        let c_start = find_nearest_cell(mesh, x0, y0, hint_cell as f64);
+        if spatial.deep_ocean[c_start] == 1 {
+            let c_end = find_nearest_cell(mesh, x1, y1, c_start as f64);
+            if spatial.deep_ocean[c_end] == 1 && are_mesh_neighbors_or_equal(mesh, c_start, c_end) {
+                return true;
+            }
+        }
+    }
+    let eps = 3.5e-5;
+    let land_idx = landmass_index_of(state);
+    if !land_idx.empty {
+        if is_inside_drawn_landmass(&land_idx, x0, y0)
+            || is_inside_drawn_landmass(&land_idx, x1, y1)
+            || segment_crosses_drawn_coast(&land_idx, x0, y0, x1, y1)
+        {
+            return false;
+        }
+        let mx = fround((x0 + x1) * 0.5);
+        let my = fround((y0 + y1) * 0.5);
+        if is_inside_drawn_landmass(&land_idx, x0 + eps, y0)
+            || is_inside_drawn_landmass(&land_idx, x0 - eps, y0)
+            || is_inside_drawn_landmass(&land_idx, x0, y0 + eps)
+            || is_inside_drawn_landmass(&land_idx, x0, y0 - eps)
+            || is_inside_drawn_landmass(&land_idx, x1 + eps, y1)
+            || is_inside_drawn_landmass(&land_idx, x1 - eps, y1)
+            || is_inside_drawn_landmass(&land_idx, x1, y1 + eps)
+            || is_inside_drawn_landmass(&land_idx, x1, y1 - eps)
+            || is_inside_drawn_landmass(&land_idx, mx, my)
+        {
+            return false;
+        }
+    }
+    let span = fmg_js::math::hypot2(x1 - x0, y1 - y0);
+    let steps = fmg_js::max(48.0, fmg_js::min(512.0, (span / 0.00075).ceil()));
+    let clearance = ocean_clearance_of(state);
+    let step_deg = span / steps;
+    let mut hint = hint_cell;
+    let mut s = 0.0f64;
+    while s <= steps {
+        let t = s / steps;
+        let lon64 = x0 + (x1 - x0) * t;
+        let lat64 = y0 + (y1 - y0) * t;
+        hint = find_nearest_cell(mesh, lon64, lat64, hint as f64);
+        if !is_ocean_cell(state, hint) {
+            return false;
+        }
+        {
+            let bx = clamp_floor((lon64 - clearance.min_lon) * clearance.inv_step_lon, clearance.size) as usize;
+            let by = clamp_floor((lat64 - clearance.min_lat) * clearance.inv_step_lat, clearance.size) as usize;
+            let d = fmg_js::math::hypot2(mesh.cell_lon[hint] as f64 - lon64, mesh.cell_lat[hint] as f64 - lat64);
+            let mut reach = (clearance.clear_deg[by * clearance.size + bx] as f64 - d) / 2.0 - 2e-4;
+            if !(reach > 0.0) {
+                reach = (land_clearance_at(state, &clearance, lon64, lat64) * (1.0 - 1e-9) - d) / 2.0 - 2e-4;
+            }
+            if reach > 0.0 {
+                if step_deg > 0.0 {
+                    s += (reach / step_deg).floor();
+                }
+                s += 1.0;
+                continue;
+            }
+        }
+        let lon = fround(lon64);
+        let lat = fround(lat64);
+        let h = hint as f64;
+        if !is_ocean_cell(state, find_nearest_cell(mesh, lon, lat, h))
+            || !is_ocean_cell(state, find_nearest_cell(mesh, lon + eps, lat, h))
+            || !is_ocean_cell(state, find_nearest_cell(mesh, lon - eps, lat, h))
+            || !is_ocean_cell(state, find_nearest_cell(mesh, lon, lat + eps, h))
+            || !is_ocean_cell(state, find_nearest_cell(mesh, lon, lat - eps, h))
+        {
+            return false;
+        }
+        s += 1.0;
+    }
+    true
+}
+
+pub fn is_point_in_drawn_ocean(state: &WorldState, pt: Point2D, hint_cell: usize) -> bool {
+    let x = fround(pt[0]);
+    let y = fround(pt[1]);
+    let eps = 3.5e-5;
+    let land_idx = landmass_index_of(state);
+    if !land_idx.empty
+        && (is_inside_drawn_landmass(&land_idx, x, y)
+            || is_inside_drawn_landmass(&land_idx, x + eps, y)
+            || is_inside_drawn_landmass(&land_idx, x - eps, y)
+            || is_inside_drawn_landmass(&land_idx, x, y + eps)
+            || is_inside_drawn_landmass(&land_idx, x, y - eps))
+    {
+        return false;
+    }
+    let mesh = &state.mesh;
+    let c = find_nearest_cell(mesh, x, y, hint_cell as f64);
+    let cf = c as f64;
+    is_ocean_cell(state, c)
+        && is_ocean_cell(state, find_nearest_cell(mesh, x + eps, y, cf))
+        && is_ocean_cell(state, find_nearest_cell(mesh, x - eps, y, cf))
+        && is_ocean_cell(state, find_nearest_cell(mesh, x, y + eps, cf))
+        && is_ocean_cell(state, find_nearest_cell(mesh, x, y - eps, cf))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedHarbor {
+    /// Offshore point right at the settlement's drawn waterfront, strictly in ocean water.
+    pub sea_pt: Point2D,
+    /// Adjacent ocean cells reachable directly from `sea_pt` without crossing land.
+    pub ocean_cells: Vec<usize>,
+}
+
+pub fn find_safe_ocean_crossing(state: &WorldState, u: usize, v: usize) -> Option<OceanCrossing> {
+    let spatial = get_route_spatial_cache(state);
+    if spatial.deep_ocean[u] == 1 && spatial.deep_ocean[v] == 1 {
+        return Some(OceanCrossing::Direct);
+    }
+    let lo = u.min(v);
+    let hi = u.max(v);
+    let key = (lo, hi);
+    if let Some(&hit) = spatial.ocean_crossings.borrow().get(&key) {
+        return hit;
+    }
+    let result = compute_safe_ocean_crossing(state, lo, hi);
+    spatial.ocean_crossings.borrow_mut().insert(key, result);
+    result
+}
+
+fn compute_safe_ocean_crossing(state: &WorldState, lo: usize, hi: usize) -> Option<OceanCrossing> {
+    let mesh = &state.mesh;
+    let p_lo: Point2D = [mesh.cell_lon[lo] as f64, mesh.cell_lat[lo] as f64];
+    let p_hi: Point2D = [mesh.cell_lon[hi] as f64, mesh.cell_lat[hi] as f64];
+    let edge = get_shared_voronoi_edge(mesh, lo, hi)?;
+    for alpha in [0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85, 0.08, 0.92] {
+        let ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
+        let ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
+        let blended: Point2D = [fround(ex * 0.72 + (p_lo[0] + p_hi[0]) * 0.5 * 0.28), fround(ey * 0.72 + (p_lo[1] + p_hi[1]) * 0.5 * 0.28)];
+        if segment_stays_ocean(state, p_lo, blended, lo) && segment_stays_ocean(state, blended, p_hi, hi) {
+            return Some(OceanCrossing::Point(blended));
+        }
+        let raw: Point2D = [fround(ex), fround(ey)];
+        if segment_stays_ocean(state, p_lo, raw, lo) && segment_stays_ocean(state, raw, p_hi, hi) {
+            return Some(OceanCrossing::Point(raw));
+        }
+    }
+    if segment_stays_ocean(state, p_lo, p_hi, lo) {
+        return Some(OceanCrossing::Direct);
+    }
+    None
+}
+
+pub fn pick_safe_harbor_point(state: &WorldState, ocean_cell: usize, edge: Option<&SharedVoronoiEdge>) -> Point2D {
+    let mesh = &state.mesh;
+    let center: Point2D = [mesh.cell_lon[ocean_cell] as f64, mesh.cell_lat[ocean_cell] as f64];
+    let Some(edge) = edge else { return center };
+    for w_edge in [0.9, 0.78, 0.65, 0.5, 0.35, 0.2] {
+        let cand: Point2D =
+            [fround(edge.midpoint[0] * w_edge + center[0] * (1.0 - w_edge)), fround(edge.midpoint[1] * w_edge + center[1] * (1.0 - w_edge))];
+        if segment_stays_ocean(state, cand, center, ocean_cell) {
+            return cand;
+        }
+    }
+    center
+}
