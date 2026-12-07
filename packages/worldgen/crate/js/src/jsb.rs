@@ -402,25 +402,43 @@ pub struct SeqWriter<'a, 'b> {
     w: &'b mut Writer<'a>,
     count: u64,
     count_at: usize,
+    /// Bytes reserved for the count at `count_at`.
+    count_len: usize,
     /// Map entries are written as key/value pairs; this counts entries, not items.
     pairs: bool,
 }
 
-fn begin_counted<'a, 'b>(w: &'b mut Writer<'a>, t: u8, pairs: bool) -> SeqWriter<'a, 'b> {
+fn varint_len(mut n: u64) -> usize {
+    let mut len = 1;
+    while n >= 0x80 {
+        n >>= 7;
+        len += 1;
+    }
+    len
+}
+
+/// Starts a counted container. The count is written as a minimal varint, as `harness/jsb.ts` does:
+/// room is reserved for the expected count (`hint`, in items), and `finish` patches the real count
+/// in, moving the body when its varint is longer or shorter than the room reserved.
+fn begin_counted<'a, 'b>(w: &'b mut Writer<'a>, t: u8, pairs: bool, hint: Option<usize>) -> SeqWriter<'a, 'b> {
     w.out.push(t);
     let count_at = w.out.len();
-    w.out.extend_from_slice(&[0u8; 5]); // placeholder: fixed 5-byte varint patched in `finish`
-    SeqWriter { w, count: 0, count_at, pairs }
+    let expected = hint.map_or(0, |h| if pairs { h / 2 } else { h }) as u64;
+    let count_len = varint_len(expected);
+    w.out.resize(count_at + count_len, 0);
+    SeqWriter { w, count: 0, count_at, count_len, pairs }
 }
 
 impl SeqWriter<'_, '_> {
     fn finish(self) {
-        let mut n = if self.pairs { self.count / 2 } else { self.count };
+        let n = if self.pairs { self.count / 2 } else { self.count };
+        let mut buf = Vec::with_capacity(10);
+        put_varint(&mut buf, n);
         let at = self.count_at;
-        for i in 0..5 {
-            let b = (n & 0x7f) as u8;
-            n >>= 7;
-            self.w.out[at + i] = if i < 4 { b | 0x80 } else { b };
+        if buf.len() != self.count_len {
+            self.w.out.splice(at..at + self.count_len, buf.iter().copied());
+        } else {
+            self.w.out[at..at + buf.len()].copy_from_slice(&buf);
         }
     }
 }
@@ -545,8 +563,8 @@ impl<'a, 'b> ser::Serializer for &'b mut Writer<'a> {
     ) -> Result<()> {
         Err(Error(format!("JSB cannot encode newtype variant {variant}; use an untagged/internally tagged enum")))
     }
-    fn serialize_seq(self, _: Option<usize>) -> Result<SeqWriter<'a, 'b>> {
-        Ok(begin_counted(self, tag::ARRAY, false))
+    fn serialize_seq(self, n: Option<usize>) -> Result<SeqWriter<'a, 'b>> {
+        Ok(begin_counted(self, tag::ARRAY, false, n))
     }
     fn serialize_tuple(self, n: usize) -> Result<SeqWriter<'a, 'b>> {
         self.serialize_seq(Some(n))
@@ -563,11 +581,11 @@ impl<'a, 'b> ser::Serializer for &'b mut Writer<'a> {
     ) -> Result<Self::SerializeTupleVariant> {
         Err(Error(format!("JSB cannot encode tuple variant {variant}")))
     }
-    fn serialize_map(self, _: Option<usize>) -> Result<MapWriter<'a, 'b>> {
-        Ok(MapWriter { s: begin_counted(self, tag::OBJECT, false) })
+    fn serialize_map(self, n: Option<usize>) -> Result<MapWriter<'a, 'b>> {
+        Ok(MapWriter { s: begin_counted(self, tag::OBJECT, false, n) })
     }
-    fn serialize_struct(self, _: &'static str, _: usize) -> Result<MapWriter<'a, 'b>> {
-        Ok(MapWriter { s: begin_counted(self, tag::OBJECT, false) })
+    fn serialize_struct(self, _: &'static str, n: usize) -> Result<MapWriter<'a, 'b>> {
+        Ok(MapWriter { s: begin_counted(self, tag::OBJECT, false, Some(n)) })
     }
     fn serialize_struct_variant(
         self,
@@ -756,8 +774,8 @@ macro_rules! only_seq {
             type SerializeMap = ser::Impossible<(), Error>;
             type SerializeStruct = ser::Impossible<(), Error>;
             type SerializeStructVariant = ser::Impossible<(), Error>;
-            fn serialize_seq(self, _: Option<usize>) -> Result<SeqWriter<'a, 'c>> {
-                Ok(begin_counted(self.w, $tag, $pairs))
+            fn serialize_seq(self, n: Option<usize>) -> Result<SeqWriter<'a, 'c>> {
+                Ok(begin_counted(self.w, $tag, $pairs, n))
             }
             fn serialize_bool(self, _: bool) -> Result<()> { Err(Error("expected seq".into())) }
             fn serialize_i8(self, _: i8) -> Result<()> { Err(Error("expected seq".into())) }
@@ -837,6 +855,66 @@ pub mod as_js_map {
             }
         }
         d.deserialize_map(Vis(std::marker::PhantomData))
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+// Field helpers: keys that may hold `undefined` or `null`
+
+/// Serde `with` modules for object keys whose value may be JS `undefined` or `null` besides a value.
+///
+/// | TS shape in the data | Rust field | attribute |
+/// | --- | --- | --- |
+/// | key always present, value or `undefined` | `Option<T>` | `#[serde(with = "fmg_js::jsb::field::undef")]` |
+/// | key absent, or present with value or `undefined` | `Option<Option<T>>` (`None` absent, `Some(None)` undefined) | `#[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]` |
+/// | key absent, or present with value or `null` | `Option<Option<T>>` (`None` absent, `Some(None)` null) | `#[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_null")]` |
+///
+/// (`T | null` always present is a plain `Option<T>`; `foo?: T` never `undefined`/`null` is
+/// `Option<T>` with `#[serde(default, skip_serializing_if = "Option::is_none")]`.) Decoding maps
+/// both `null` and `undefined` to `None`; encoding writes the one the field stands for.
+pub mod field {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// A present key holding a value or `undefined`.
+    pub mod undef {
+        use super::*;
+        pub fn serialize<T: Serialize, S: Serializer>(v: &Option<T>, s: S) -> std::result::Result<S::Ok, S::Error> {
+            match v {
+                Some(x) => x.serialize(s),
+                None => s.serialize_unit(),
+            }
+        }
+        pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<T>, D::Error> {
+            Option::<T>::deserialize(d)
+        }
+    }
+
+    /// An optional key that, when present, holds a value or `undefined`.
+    pub mod absent_or_undef {
+        use super::*;
+        pub fn serialize<T: Serialize, S: Serializer>(v: &Option<Option<T>>, s: S) -> std::result::Result<S::Ok, S::Error> {
+            match v {
+                Some(Some(x)) => x.serialize(s),
+                _ => s.serialize_unit(),
+            }
+        }
+        pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<T>>, D::Error> {
+            Option::<T>::deserialize(d).map(Some)
+        }
+    }
+
+    /// An optional key that, when present, holds a value or `null`.
+    pub mod absent_or_null {
+        use super::*;
+        pub fn serialize<T: Serialize, S: Serializer>(v: &Option<Option<T>>, s: S) -> std::result::Result<S::Ok, S::Error> {
+            match v {
+                Some(Some(x)) => x.serialize(s),
+                _ => s.serialize_none(),
+            }
+        }
+        pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<T>>, D::Error> {
+            Option::<T>::deserialize(d).map(Some)
+        }
     }
 }
 
