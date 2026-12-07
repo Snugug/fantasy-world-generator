@@ -28,7 +28,6 @@ pub mod subdivisions;
 pub mod vendor;
 pub mod voronoi_geom;
 pub mod bulk_exporters;
-pub mod rail;
 pub mod rail_drawn_journeys;
 pub mod rail_economics;
 pub mod rail_ground;
