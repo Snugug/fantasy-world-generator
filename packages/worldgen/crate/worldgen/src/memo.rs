@@ -24,13 +24,16 @@ pub struct HalfEdgeTable {
 /// Slots of `Memo::half_edge`.
 pub const HE_ROAD_EFFECTIVE_KM: usize = 0;
 pub const HE_BUILD_COST: usize = 3;
-pub const HE_SLOTS: usize = 6;
+pub const HE_TRAIL_BASE: usize = 6;
+pub const HE_SLOTS: usize = 7;
 
 #[derive(Default)]
 pub struct Memo {
     pub segment_stays_ocean: FxHashMap<SegKey, bool>,
     pub segment_stays_dry_land: FxHashMap<SegKey, bool>,
     pub half_edge: [Option<HalfEdgeTable>; HE_SLOTS],
+    /// `computeDryStepWaypoints(u, v, pU, pV)`: (u, v, pU/pV bits) → waypoints (point, hint).
+    pub dry_step_waypoints: FxHashMap<(usize, usize, [u64; 4]), Option<Vec<([f64; 2], usize)>>>,
 }
 
 thread_local! {
@@ -117,6 +120,24 @@ pub fn memo_half_edge(slot: usize, key: u64, i: usize, n: usize, f: impl FnOnce(
                             t.filled[i] = true;
                         }
                     }
+                }
+            });
+            v
+        }
+    }
+}
+
+/// Memoised `computeDryStepWaypoints` answers (see `Memo::dry_step_waypoints`).
+pub fn memo_dry_step(key: (usize, usize, [u64; 4]), f: impl FnOnce() -> Option<Vec<([f64; 2], usize)>>) -> Option<Vec<([f64; 2], usize)>> {
+    let hit = MEMO.with(|m| m.borrow().as_ref().map(|m| m.dry_step_waypoints.get(&key).cloned()));
+    match hit {
+        None => f(),
+        Some(Some(v)) => v,
+        Some(None) => {
+            let v = f();
+            MEMO.with(|m| {
+                if let Some(m) = m.borrow_mut().as_mut() {
+                    m.dry_step_waypoints.insert(key, v.clone());
                 }
             });
             v

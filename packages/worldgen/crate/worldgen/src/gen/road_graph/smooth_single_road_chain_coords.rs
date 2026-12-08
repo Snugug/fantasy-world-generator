@@ -16,6 +16,15 @@ pub struct DryWaypoint {
 }
 
 pub fn compute_dry_step_waypoints(state: &WorldState, u: usize, v: usize, p_u: Point2D, p_v: Point2D) -> Option<Vec<DryWaypoint>> {
+    // Pure in its arguments for a fixed world: memoised while a `MemoScope` is open.
+    let key = (u, v, [p_u[0].to_bits(), p_u[1].to_bits(), p_v[0].to_bits(), p_v[1].to_bits()]);
+    crate::memo::memo_dry_step(key, || {
+        compute_dry_step_waypoints_uncached(state, u, v, p_u, p_v).map(|w| w.iter().map(|x| (x.pt, x.hint)).collect())
+    })
+    .map(|w| w.into_iter().map(|(pt, hint)| DryWaypoint { pt, hint }).collect())
+}
+
+fn compute_dry_step_waypoints_uncached(state: &WorldState, u: usize, v: usize, p_u: Point2D, p_v: Point2D) -> Option<Vec<DryWaypoint>> {
     if u > v {
         let mut rev = compute_dry_step_waypoints(state, v, u, p_v, p_u)?;
         rev.reverse();

@@ -33,6 +33,13 @@ pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state:
             continue;
         }
         self_.edges.insert(key);
+        for (a, b) in [(u, v), (v, u)] {
+            for k in mesh.cell_neighbor_offsets[a] as usize..mesh.cell_neighbor_offsets[a + 1] as usize {
+                if mesh.cell_neighbor_ids[k] as usize == b {
+                    self_.edge_by_half_edge[k] = true;
+                }
+            }
+        }
         let cc = mesh.cell_count as usize;
         self_.edge_numbers.insert(if u < v { u * cc + v } else { v * cc + u });
         let ax = self_.node_nx[u];

@@ -145,6 +145,7 @@ impl<'m> HeightmapGenerator<'m> {
             let q = queue[head];
             head += 1;
             let cur_val = self.change[q] as f64;
+            let mut cur_pow: Option<f64> = None;
             if cur_val <= 1.8 {
                 continue;
             }
@@ -155,7 +156,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if self.stamp[nb] == id {
                     continue;
                 }
-                let next_val = pow(cur_val, self.line_power) * (0.88 + self.rng.next() * 0.24);
+                let next_val = *cur_pow.get_or_insert_with(|| pow(cur_val, self.line_power)) * (0.88 + self.rng.next() * 0.24);
                 if next_val > 1.6 {
                     self.stamp[nb] = id;
                     self.change[nb] = next_val as f32;
@@ -245,6 +246,7 @@ impl<'m> HeightmapGenerator<'m> {
                 let q = queue[head];
                 head += 1;
                 let cur_val = self.change[q] as f64;
+            let mut cur_pow: Option<f64> = None;
                 if cur_val <= 1.6 {
                     continue;
                 }
@@ -255,7 +257,7 @@ impl<'m> HeightmapGenerator<'m> {
                     if self.stamp[nb] == id {
                         continue;
                     }
-                    let next_val = pow(cur_val, self.line_power) * (0.82 + self.rng.next() * 0.24);
+                    let next_val = *cur_pow.get_or_insert_with(|| pow(cur_val, self.line_power)) * (0.82 + self.rng.next() * 0.24);
                     if next_val > 1.5 {
                         self.stamp[nb] = id;
                         self.change[nb] = next_val as f32;

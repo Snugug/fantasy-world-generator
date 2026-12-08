@@ -239,6 +239,8 @@ pub struct PlanarRoadGraphState {
     cross_known: RefCell<FxHashMap<usize, (usize, bool)>>,
     /// `would_cross_existing_at`'s answers by half-edge: (segments checked, crossed).
     cross_by_half_edge: RefCell<Vec<(u32, bool)>>,
+    /// `edges` again, by mesh half-edge (both halves of each edge between mesh neighbours).
+    pub edge_by_half_edge: Vec<bool>,
 }
 
 impl PlanarRoadGraphState {
@@ -270,6 +272,7 @@ impl PlanarRoadGraphState {
             edge_numbers: FxHashSet::default(),
             cross_known: RefCell::default(),
             cross_by_half_edge: RefCell::default(),
+            edge_by_half_edge: vec![false; state.mesh.cell_neighbor_ids.len()],
         }
     }
 

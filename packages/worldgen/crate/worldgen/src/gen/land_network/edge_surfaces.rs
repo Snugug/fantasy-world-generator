@@ -172,17 +172,14 @@ pub fn trail_cost_per_meter(
     if context.forbid_ice_and_summits && Some(v) != context.goal_cell && is_trail_forbidden_cell(state, v) {
         return f64::INFINITY;
     }
-    let grade = grade_on(&spatial, u, v, half_edge_index);
-    let eff_elev = spatial.half_edge_eff_elev[half_edge_index] as f64;
-    let biome_id = cells.biome_id[v];
-    let biome = if biome_id == ice_biome() {
-        TRAIL_BIOME_FACTOR_ICE
-    } else if biome_id == alpine_biome() {
-        TRAIL_BIOME_FACTOR_ALPINE
-    } else if biome_id == wetland_biome() {
-        TRAIL_BIOME_FACTOR_WETLAND
+    // `(1 + G * grade) * (1 + altitude) * biome`: the leading products of the TS expression (same
+    // order), pure in (world, half-edge), memoised while a `MemoScope` is open.
+    let step = is_step(state, u, v, half_edge_index);
+    let base = if step {
+        let n = state.mesh.cell_neighbor_ids.len();
+        crate::memo::memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, &spatial, u, v, half_edge_index))
     } else {
-        1.0
+        trail_base_cost(state, &spatial, u, v, half_edge_index)
     };
     let peak = if Some(v) == context.goal_cell { 0 } else { spatial.peak_class[v] };
     let summit = if peak == 4 {
@@ -193,17 +190,34 @@ pub fn trail_cost_per_meter(
         1.0
     };
     let ford = if cells.runoff_flux[v] as f64 > river_threshold { TRAIL_FORD_FACTOR } else { 1.0 };
-    let reuse = if context.road_graph.is_some_and(|g| g.edges.contains(&crate::gen::road_graph::road_edge_key(u, v))) {
+    let reuse = if context.road_graph.is_some_and(|g| {
+        if step {
+            g.edge_by_half_edge[half_edge_index]
+        } else {
+            g.edges.contains(&crate::gen::road_graph::road_edge_key(u, v))
+        }
+    }) {
         TRAIL_REUSE_FACTOR
     } else {
         1.0
     };
-    (1.0 + TRAIL_GRADE_FACTOR * grade)
-        * (1.0 + fmg_js::max(0.0, eff_elev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS)
-        * biome
-        * summit
-        * ford
-        * reuse
+    base * summit * ford * reuse
+}
+
+fn trail_base_cost(state: &WorldState, spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
+    let grade = grade_on(spatial, u, v, half_edge_index);
+    let eff_elev = spatial.half_edge_eff_elev[half_edge_index] as f64;
+    let biome_id = state.cells.biome_id[v];
+    let biome = if biome_id == ice_biome() {
+        TRAIL_BIOME_FACTOR_ICE
+    } else if biome_id == alpine_biome() {
+        TRAIL_BIOME_FACTOR_ALPINE
+    } else if biome_id == wetland_biome() {
+        TRAIL_BIOME_FACTOR_WETLAND
+    } else {
+        1.0
+    };
+    (1.0 + TRAIL_GRADE_FACTOR * grade) * (1.0 + fmg_js::max(0.0, eff_elev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS) * biome
 }
 
 /// Yearly cost to build this edge at `tier`.
