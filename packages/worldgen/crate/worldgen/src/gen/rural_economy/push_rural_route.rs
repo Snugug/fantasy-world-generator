@@ -257,5 +257,5 @@ pub fn rural_economy_push_rural_route(
     fmg_js::sort::sort_by(&mut rural_routes, |a, b2| a.id as f64 - b2.id as f64);
     let state = &mut *args.state;
     state.rural_sites = Some(rural_sites);
-    state.rural_routes = Some(rural_routes);
+    state.set_rural_routes(rural_routes);
 }
