@@ -224,6 +224,7 @@ fn stage(args: &[String]) -> Result<(), String> {
             timed("settlement-ontologies", || fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(&mut state))
         }
         "rural-economy" => timed("rural-economy", || fmg_worldgen::gen::rural_economy::generate_rural_economy(&mut state)),
+        "transport" => timed("transport", || fmg_worldgen::gen::settlement_ontology::complete_transport_networks(&mut state)),
         other => return Err(format!("unknown stage {other:?}")),
     }
     // Always printed (scripts/check-*.sh read it): the stage's own run time, decode/encode excluded.
