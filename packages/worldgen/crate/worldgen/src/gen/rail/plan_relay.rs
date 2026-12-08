@@ -194,7 +194,7 @@ impl<'a> Plan<'a> {
                                 let mut failed = false;
                                 let mut k = 0;
                                 while k + 1 < stops.len() && !failed && blocked.is_none() {
-                                    let Some(r) = self.raster_line(stops[k], stops[k + 1], 0.0) else {
+                                    let Some(r) = self.raster_line(stops[k], stops[k + 1], 0) else {
                                         failed = true;
                                         break;
                                     };

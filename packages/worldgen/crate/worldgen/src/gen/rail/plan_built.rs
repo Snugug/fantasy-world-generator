@@ -110,7 +110,7 @@ impl<'a> Plan<'a> {
                 g.head_on.insert(cell);
             }
             g.start_cos = now.start_cos;
-            let path = std::mem::take(&mut self.route_line.line_paths[li].path);
+            let path = self.route_line.line_paths[li].path.clone();
             let skipped = self.skip_detours(&path, &mut g);
             let tight = self.pull_tight(&skipped, &mut g);
             self.route_line.line_paths[li].path = tight;
@@ -118,7 +118,7 @@ impl<'a> Plan<'a> {
             // A branch laid again keeps the station it was laid to.
             let run_on = !self.relay.reattached.contains(&self.route_line.line_paths[li].uid);
             let path = self.route_line.line_paths[li].path.clone();
-            self.route_line.line_paths[li].path = self.square_ends(&path, &mut g, run_on);
+            self.route_line.line_paths[li].path = self.square_ends(&path, Some(li), &mut g, run_on);
         }
         let _ = tg;
         // ---- What is built: the whole plan (one network; maturity is parked).

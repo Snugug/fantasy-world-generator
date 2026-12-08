@@ -147,7 +147,7 @@ impl<'a> Plan<'a> {
         let existing = self.args.existing_pinned_rail_routes;
         let start_route_id = self.args.start_route_id;
         let water_port_ids = self.args.water_port_ids;
-        let spur_exempt = self.args.spur_exempt;
+        let spur_exempt = &self.args.spur_exempt;
         // `economy` is read by continuingFirst while emit writes `memo.laid`: held outside the memo meanwhile.
         let economy = self.args.memo.economy.take().expect("planEconomy ran");
         let mut emitted = {

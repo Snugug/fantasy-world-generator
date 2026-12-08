@@ -5,6 +5,7 @@
 //! of [`Replan`] (its closures `plan`, `served`, `bar`, `passedBeside`).
 
 use super::drawn_steps::twin_half_edge;
+use super::lay_layers::LaidGround;
 use super::generate_args::GenerateRailArgs;
 use super::plan::{plan_engineered_rail_routes, RailReports};
 use super::plan_memo::{create_rail_plan_memo, PairProfiles, RailPlanMemo};
@@ -43,6 +44,8 @@ pub struct ReplanState<'a> {
     /// `spurSteps.now`.
     pub spur_steps: Vec<SpurStep>,
     pub memo: RailPlanMemo<'a>,
+    /// The world's lay caches (TS `chordCache` / `DRY_CACHE` WeakMaps): kept across every plan.
+    pub laid_ground: LaidGround,
     /// Routes and settlements stay as they are while the network is planned: what the drawn readings work out of them is kept.
     pub drawn: DrawnReadings,
     /// Every line barred between plans, with its check and faults: put on the last plan's report.
@@ -141,6 +144,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
         crowding_lines: js_set(),
         spur_steps: Vec::new(),
         memo,
+        laid_ground: LaidGround::default(),
         drawn: create_drawn_readings(),
         barred_log: Vec::new(),
         by_id,
@@ -183,6 +187,7 @@ impl<'a> Replan<'a> {
             &mut st.memo,
             &mut self.reports,
             a.ground,
+            &mut st.laid_ground,
         )
     }
 

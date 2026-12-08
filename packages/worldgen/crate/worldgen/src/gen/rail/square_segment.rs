@@ -73,7 +73,7 @@ impl<'a> Plan<'a> {
         }
         let mut search = self.square_search(given, &st, &watch, g);
         let seeds = self.square_seeds(given, &st, &watch, &mut search, g);
-        let goals = self.square_goals(given, &st, &watch, &mut search, &seeds);
+        let goals = self.square_goals(given, &st, &watch, &mut search, g);
         let run = self.square_search_run(given, &st, &watch, &mut search, &goals, g);
         if run.best_he < 0 {
             keep(out);
