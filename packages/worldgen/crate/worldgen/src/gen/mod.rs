@@ -4,6 +4,7 @@
 
 pub mod architectural_styles;
 pub mod biomes;
+pub mod city;
 pub mod climate;
 pub mod cultures;
 pub mod det_geo;
@@ -19,17 +20,20 @@ pub mod namebases;
 pub mod naming;
 pub mod noise;
 pub mod polities;
+pub mod rail_capacity;
 pub mod rail;
 pub mod religions;
 pub mod road_economy;
 pub mod road_graph;
 pub mod routes;
 pub mod rural_economy;
+pub mod rural_site_geometry;
 pub mod settlement_commerce;
 pub mod settlement_graph;
 pub mod settlement_ontology;
 pub mod spline;
 pub mod subdivisions;
+pub mod terrain_ground;
 pub mod tectonics;
 pub mod topology;
 pub mod vendor;

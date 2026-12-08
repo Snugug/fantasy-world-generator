@@ -1,0 +1,18 @@
+//! Port of packages/generator/src/city/site-context.ts (barrel) and the city/site-context/ directory.
+
+pub mod build_city_site_context_args;
+pub mod build_city_site_context;
+pub mod city_site_context_road_conflict_at_args;
+pub mod city_site_context_road_conflict_at_part3;
+pub mod clip_world_ring_to_local_box;
+pub mod deflect_local_rail_polyline;
+pub mod get_world_water_index;
+pub mod is_in_river;
+pub mod layout_at;
+pub mod push_gate_entry;
+pub mod road_conflict_at_2;
+pub mod road_conflict_at;
+pub mod scan_shore_rings;
+pub mod station_outline;
+pub mod transit_hubs;
+pub mod water_bearing_rad;
