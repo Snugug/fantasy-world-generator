@@ -10,7 +10,7 @@ use crate::gen::biomes::generate_biomes;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
 use crate::gen::routes::GenerateRoutesOpts;
-use crate::gen::settlement_ontology::rebuild_transport_networks::generate_routes_and_economies;
+use crate::gen::settlement_ontology::rebuild_transport_networks::{complete_transport_networks, generate_routes_and_economies};
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state, rotate_world_state};
 use crate::gen::world::remap_world_geometry::initial_world_state;
@@ -168,9 +168,11 @@ pub fn rotate_world_state_jsb(state: &[u8], quarter_turns_cw: u32) -> Result<Vec
     encode(&s, "world")
 }
 
-/// `completeTransportNetworks` on a JSB world. Wired once the transport stage port lands.
-pub fn complete_transport_networks_jsb(_state: &[u8]) -> Result<Vec<u8>, String> {
-    Err("completeTransportNetworks is not ported yet".into())
+/// `completeTransportNetworks` on a JSB world.
+pub fn complete_transport_networks_jsb(state: &[u8]) -> Result<Vec<u8>, String> {
+    let mut s: WorldState = decode(state, "world")?;
+    complete_transport_networks(&mut s);
+    encode(&s, "world")
 }
 
 /// A decoded world kept for repeated per-settlement synthesis.

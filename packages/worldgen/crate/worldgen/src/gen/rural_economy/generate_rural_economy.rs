@@ -15,7 +15,7 @@ pub fn generate_rural_economy(state: &mut WorldState) {
     let routes_part = rural_economy_routes(&mut args);
     if routes_part.n == 0 || args.state.settlements.is_empty() {
         args.state.rural_sites = Some(routes_part.pinned_sites);
-        args.state.rural_routes = Some(routes_part.rural_routes);
+        args.state.set_rural_routes(routes_part.rural_routes);
         return;
     }
     let mut b_part = rural_economy_b(&mut args, &routes_part);
