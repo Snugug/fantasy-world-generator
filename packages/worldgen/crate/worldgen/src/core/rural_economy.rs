@@ -152,3 +152,115 @@ pub fn rural_site_category_of(kind: RuralSiteKind) -> RuralSiteCategory {
         | RuralSiteKind::TanneryDyeworks => RuralSiteCategory::Industry,
     }
 }
+
+/// `ruralSiteTypeLabel(site)`: a single-purpose, human-readable site type label matching the
+/// site's actual specialty.
+pub fn rural_site_type_label(site: &RuralSite) -> &'static str {
+    let sp = site.specialty.to_lowercase();
+    let has = |s: &str| sp.contains(s);
+    match site.kind {
+        RuralSiteKind::Farmstead => "Farmstead",
+        RuralSiteKind::OrchardEstate => {
+            if has("wine") || has("grape") {
+                return "Vineyard";
+            }
+            if has("olive") {
+                return "Olive Grove";
+            }
+            if has("tea") {
+                return "Tea Estate";
+            }
+            if has("silk") || has("mulberry") {
+                return "Silk Grove";
+            }
+            if has("pepper") || has("cacao") {
+                return "Spice Plantation";
+            }
+            if has("date") || has("pomegranate") {
+                return "Oasis Grove";
+            }
+            "Orchard"
+        }
+        RuralSiteKind::PastoralRanch => {
+            if has("horse") {
+                return "Horse Ranch";
+            }
+            if has("alpaca") {
+                return "Alpaca Ranch";
+            }
+            if has("sheep") || has("wool") || has("mutton") {
+                return "Sheep Farm";
+            }
+            if has("dairy") || has("milk") || has("cheese") {
+                return "Dairy Farm";
+            }
+            if has("reindeer") || has("venison") {
+                return "Reindeer Camp";
+            }
+            "Cattle Ranch"
+        }
+        RuralSiteKind::Mine => {
+            if site.goods.contains(&TradeGood::Gems) {
+                return "Gem Mine";
+            }
+            if has("coal") {
+                return "Coal Mine";
+            }
+            "Ore Mine"
+        }
+        RuralSiteKind::Quarry => "Stone Quarry",
+        RuralSiteKind::Saltworks => "Saltworks",
+        RuralSiteKind::LoggingCamp => {
+            if has("charcoal") {
+                "Charcoal Works"
+            } else {
+                "Logging Camp"
+            }
+        }
+        RuralSiteKind::Watermill => {
+            if has("wool") || has("cloth") {
+                return "Cloth Mill";
+            }
+            if has("paper") {
+                return "Paper Mill";
+            }
+            if has("lumber") || has("timber") {
+                return "Sawmill";
+            }
+            "Watermill"
+        }
+        RuralSiteKind::Windmill => "Windmill",
+        RuralSiteKind::Smelter => "Smelter",
+        RuralSiteKind::KilnWorks => {
+            if has("glass") {
+                return "Glassworks";
+            }
+            if has("brick") {
+                return "Brickworks";
+            }
+            "Pottery Kilns"
+        }
+        RuralSiteKind::BreweryWinery => {
+            if has("wine") {
+                return "Winery";
+            }
+            if has("cider") {
+                return "Cider Mill";
+            }
+            if has("mead") {
+                return "Meadery";
+            }
+            if has("sake") {
+                return "Sake Brewery";
+            }
+            "Brewery"
+        }
+        RuralSiteKind::TanneryDyeworks => {
+            if has("dye") || has("cloth") {
+                "Dyeworks"
+            } else {
+                "Tannery"
+            }
+        }
+    }
+}
