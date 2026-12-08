@@ -233,6 +233,11 @@ impl PeriUrbanBelt<'_, '_> {
         resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.temp_c, self.precip, roll, Some(&pctx))
     }
 
+    /// `resolveParcelProduce(kind, regime, style, biome, tempC, precip, roll)` (no produce context).
+    pub fn produce_no_ctx(&self, kind: CityGroundKind, roll: f64) -> ParcelProduceInfo {
+        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.temp_c, self.precip, roll, None)
+    }
+
     pub fn pick_pasture_roll(&self, raw_roll: f64) -> f64 {
         if self.prefers_wool && raw_roll > 0.25 && raw_roll < 0.78 {
             return 0.56;
