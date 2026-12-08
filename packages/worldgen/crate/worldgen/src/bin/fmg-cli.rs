@@ -167,6 +167,27 @@ fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// `generate <params.jsb> <out.jsb> [--stop-before-transport]`: the whole `generateWorld`.
+fn generate(args: &[String]) -> Result<(), String> {
+    let stop = args.iter().any(|a| a == "--stop-before-transport");
+    let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let [input, output] = files[..] else {
+        return Err("usage: fmg-cli generate <params.jsb> <out.jsb> [--stop-before-transport]".into());
+    };
+    let bytes = read(input)?;
+    let t0 = std::time::Instant::now();
+    let mut marks: Vec<(usize, bool, f64)> = Vec::new();
+    let out = fmg_worldgen::pipeline::generate_world_jsb(&bytes, stop, &mut |i, end| marks.push((i, end, t0.elapsed().as_secs_f64() * 1000.0)))?;
+    let total = t0.elapsed().as_secs_f64() * 1000.0;
+    for w in marks.chunks(2) {
+        if let [(i, _, a), (_, _, b)] = w {
+            eprintln!("  {:<22} {:>8.1} ms", fmg_worldgen::pipeline::GENERATION_STAGES[*i], b - a);
+        }
+    }
+    eprintln!("generate: {total:.1} ms (incl. encode)");
+    write(output, &out)
+}
+
 fn init(args: &[String]) -> Result<(), String> {
     let [input, output] = args else {
         return Err("usage: fmg-cli init <params.jsb> <out.jsb>".into());
@@ -250,6 +271,7 @@ fn main() -> ExitCode {
         Some("init") => init(&args[1..]),
         Some("stage") => stage(&args[1..]),
         Some("op") => op(&args[1..]),
+        Some("generate") => generate(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
