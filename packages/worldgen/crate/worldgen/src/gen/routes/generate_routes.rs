@@ -9,6 +9,7 @@ use crate::core::WorldState;
 
 pub fn generate_routes(state: &mut WorldState, opts: GenerateRoutesOpts) {
     let input = {
+        let _memo = crate::memo::MemoScope::enter();
         let args = GenerateRoutesArgs { state: &*state, opts };
         let mut emit_sea_route_part = routes_emit_sea_route(&args);
         let diag_meters_part = routes_diag_meters(&args, &mut emit_sea_route_part);

@@ -2,4 +2,5 @@
 
 pub mod core;
 pub mod gen;
+pub mod memo;
 pub mod pipeline;

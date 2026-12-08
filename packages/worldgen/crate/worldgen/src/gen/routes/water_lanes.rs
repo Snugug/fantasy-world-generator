@@ -20,6 +20,7 @@ pub struct WaterLanesInput {
 pub fn routes_water_lanes(state: &mut WorldState, opts: GenerateRoutesOpts, input: WaterLanesInput) {
     let WaterLanesInput { land_network, mut next_route_id, river_threshold, mut routes } = input;
     let radius = state.meta.planet_radius_meters;
+    let memo = crate::memo::MemoScope::enter();
     let mut water_lanes: Vec<WaterLane> = Vec::new();
     for r in &routes {
         if r.medium != RouteMedium::Sea && r.medium != RouteMedium::River {
@@ -40,6 +41,8 @@ pub fn routes_water_lanes(state: &mut WorldState, opts: GenerateRoutesOpts, inpu
         routes.push(r);
     }
     apply_water_lane_traffic(&mut routes, &road_economy, busiest_tonnes);
+    // The transport stage below may reshape the world: no memo across it.
+    drop(memo);
     if opts.transport != Some(false) {
         // `generateTransportNetworks(state, routes, 'rail')`: the rail stage is not ported here;
         // the `routes` checkpoint runs with `transport: false`.
