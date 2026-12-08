@@ -24,7 +24,10 @@ pub mod yard_choice;
 pub use segment_near_station::{
     footprint_outline_samples, on_station_footprint, on_station_platform, on_station_street_block, segment_near_station,
 };
-pub use station_calls::{layout_station, DepotTargets, StationApproach, StationLayoutInput};
+pub use assign_station_services::assign_station_services;
+pub use station_calls::{
+    layout_station, station_calls, station_goods_tonnes_per_day, DepotTargets, StationApproach, StationLayoutInput,
+};
 pub use station_layout::{
     diverge_length, diverge_offset, FootprintSeg, StationBuilding, StationDir, StationEnd, StationLayout,
     StationPlatformArea, StationPlatformKind, StationRect, StationServicePath, StationTrack, StationTrackRole,
