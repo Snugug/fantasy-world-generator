@@ -27,6 +27,137 @@ pub struct RailSegmentMerc {
     pub by: f64,
 }
 
+
+/// The neighbours of one track node, in the order they were first added (the TS `Set<number>`).
+/// Up to `NB_INLINE` are held inline, more spill to a `Vec`; insertion order is kept either way.
+#[derive(Clone, Debug, Default)]
+pub struct NbSet {
+    len: u32,
+    inline: [u32; NB_INLINE],
+    more: Vec<u32>,
+}
+
+const NB_INLINE: usize = 6;
+
+impl NbSet {
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    #[inline]
+    fn as_parts(&self) -> (&[u32], &[u32]) {
+        let n = (self.len as usize).min(NB_INLINE);
+        (&self.inline[..n], &self.more[..])
+    }
+    /// The neighbours in insertion order.
+    #[inline]
+    pub fn iter(&self) -> std::iter::Chain<std::slice::Iter<'_, u32>, std::slice::Iter<'_, u32>> {
+        let (a, b) = self.as_parts();
+        a.iter().chain(b.iter())
+    }
+    /// The first neighbour added.
+    #[inline]
+    pub fn first(&self) -> Option<&u32> {
+        self.iter().next()
+    }
+    #[inline]
+    pub fn contains(&self, x: &u32) -> bool {
+        let (a, b) = self.as_parts();
+        a.contains(x) || b.contains(x)
+    }
+    /// `set.add(x)`: appended when absent.
+    #[inline]
+    pub fn insert(&mut self, x: u32) -> bool {
+        if self.contains(&x) {
+            return false;
+        }
+        if (self.len as usize) < NB_INLINE {
+            self.inline[self.len as usize] = x;
+        } else {
+            self.more.push(x);
+        }
+        self.len += 1;
+        true
+    }
+}
+
+impl<'s> IntoIterator for &'s NbSet {
+    type Item = &'s u32;
+    type IntoIter = std::iter::Chain<std::slice::Iter<'s, u32>, std::slice::Iter<'s, u32>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// `nodeNeighbors: Map<number, Set<number>>`: node -> neighbours, nodes in first-insertion order.
+/// Lookups go through a per-cell slot (no hashing, no per-node allocation).
+#[derive(Clone, Debug, Default)]
+pub struct NodeNbs {
+    slot: Vec<u32>,
+    keys: Vec<u32>,
+    sets: Vec<NbSet>,
+}
+
+const NO_SLOT: u32 = u32::MAX;
+
+impl NodeNbs {
+    pub fn with_cells(n: usize) -> Self {
+        NodeNbs { slot: vec![NO_SLOT; n], keys: Vec::new(), sets: Vec::new() }
+    }
+    #[inline]
+    pub fn get(&self, c: &u32) -> Option<&NbSet> {
+        match self.slot.get(*c as usize) {
+            Some(&s) if s != NO_SLOT => Some(&self.sets[s as usize]),
+            _ => None,
+        }
+    }
+    #[inline]
+    pub fn contains_key(&self, c: &u32) -> bool {
+        self.get(c).is_some()
+    }
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+    /// `(node, neighbours)` in the Map's order.
+    pub fn iter(&self) -> impl Iterator<Item = (&u32, &NbSet)> + '_ {
+        self.keys.iter().zip(self.sets.iter())
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &u32> + '_ {
+        self.keys.iter()
+    }
+    /// `(map.get(u) ?? map.set(u, new Set()).get(u)).add(v)`.
+    #[inline]
+    pub fn add(&mut self, u: u32, v: u32) {
+        let s = self.slot[u as usize];
+        let i = if s == NO_SLOT {
+            let i = self.keys.len();
+            self.slot[u as usize] = i as u32;
+            self.keys.push(u);
+            self.sets.push(NbSet::default());
+            i
+        } else {
+            s as usize
+        };
+        self.sets[i].insert(v);
+    }
+}
+
+impl std::ops::Index<&u32> for NodeNbs {
+    type Output = NbSet;
+    fn index(&self, c: &u32) -> &NbSet {
+        self.get(c).expect("node on track")
+    }
+}
+
 const RAIL_GRID_SIZE: usize = 64;
 
 /// What the graphs of one planning share: the TS `ringCache` constructor argument (memo.rings,
@@ -66,7 +197,7 @@ pub struct PlanarRailGraphState<'a> {
     /// 1 within two cells of a station or a search's end station.
     pub station_ring: Vec<u8>,
     ring_spread: Vec<u8>,
-    pub node_neighbors: JsMap<u32, JsSet<u32>>,
+    pub node_neighbors: NodeNbs,
     /// Axis of a station with two or more tracks.
     pub station_axis: JsMap<u32, [f64; 2]>,
     /// The way a seed station without track yet should lie to serve its destinations.
@@ -127,7 +258,7 @@ impl<'a> PlanarRailGraphState<'a> {
             segments: Vec::new(),
             station_ring: vec![0; n],
             ring_spread: vec![0; n],
-            node_neighbors: JsMap::default(),
+            node_neighbors: NodeNbs::with_cells(n),
             station_axis: JsMap::default(),
             planned_axis: JsMap::default(),
             planned_partner: JsMap::default(),
@@ -283,8 +414,8 @@ impl<'a> PlanarRailGraphState<'a> {
                     self.bucket_sig[b] = self.bucket_sig[b].wrapping_add(sig);
                 }
             }
-            self.node_neighbors.entry(u).or_default().insert(v);
-            self.node_neighbors.entry(v).or_default().insert(u);
+            self.node_neighbors.add(u, v);
+            self.node_neighbors.add(v, u);
         }
     }
 
