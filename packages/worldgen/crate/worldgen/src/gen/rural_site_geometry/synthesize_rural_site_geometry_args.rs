@@ -9,6 +9,8 @@ use crate::core::{
     CityWaterArea, CityWaterLine, Prng, RuralSite, TradeGood, WallMaterial, WorldState,
 };
 
+use super::push_ground::LonLatRingIndex;
+
 /// The arguments of `synthesizeRuralSiteGeometry`, as its parts take them.
 #[derive(Clone, Copy)]
 pub struct SynthesizeRuralSiteGeometryArgs<'a> {
@@ -40,8 +42,8 @@ pub struct RuralSiteGeometry<'a> {
     pub buildings: Vec<CityBuildingFootprint>,
     pub labels: Vec<CityMicroLabel>,
     pub planet_r: f64,
-    pub local_land_rings: Vec<&'a [[f64; 2]]>,
-    pub local_lake_rings: Vec<&'a [[f64; 2]]>,
+    pub local_land_rings: Vec<LonLatRingIndex<'a>>,
+    pub local_lake_rings: Vec<LonLatRingIndex<'a>>,
     /// `[ax, ay, bx, by, clearHalfW]`.
     pub site_corridors: Vec<[f64; 5]>,
     pub site_river_segs: Vec<[f64; 5]>,

@@ -28,6 +28,52 @@ fn point_in_lon_lat_ring(lon: f64, lat: f64, ring: &[[f64; 2]]) -> bool {
     inside
 }
 
+/// A local land/lake ring with its edges pre-filtered to a latitude band around the site, so
+/// `pointInLonLatRing` only visits edges that can flip the ray-cast parity. Exact: for a query
+/// latitude inside `[lo, hi]` an edge flips only when exactly one of `yi > lat`, `yj > lat` holds,
+/// which every dropped edge (both above `hi`, or both at/below `lo`) fails; the parity does not
+/// depend on the order edges are visited. A query outside the band (or NaN) scans the full ring.
+pub struct LonLatRingIndex<'a> {
+    pub ring: &'a [[f64; 2]],
+    lo: f64,
+    hi: f64,
+    /// `[xi, yi, xj, yj]` with `j` the previous vertex, as the TS loop pairs them.
+    edges: Vec<[f64; 4]>,
+}
+
+impl<'a> LonLatRingIndex<'a> {
+    pub fn new(ring: &'a [[f64; 2]], lo: f64, hi: f64) -> Self {
+        let n = ring.len();
+        let mut edges: Vec<[f64; 4]> = Vec::new();
+        let mut j = n - 1;
+        for i in 0..n {
+            let yi = ring[i][1];
+            let yj = ring[j][1];
+            let drop = (yi > hi && yj > hi) || (yi <= lo && yj <= lo);
+            if !drop {
+                edges.push([ring[i][0], yi, ring[j][0], yj]);
+            }
+            j = i;
+        }
+        LonLatRingIndex { ring, lo, hi, edges }
+    }
+
+    #[inline]
+    pub fn contains(&self, lon: f64, lat: f64) -> bool {
+        if !(lat >= self.lo && lat <= self.hi) {
+            return point_in_lon_lat_ring(lon, lat, self.ring);
+        }
+        let mut inside = false;
+        for e in &self.edges {
+            let (xi, yi, xj, yj) = (e[0], e[1], e[2], e[3]);
+            if (yi > lat) != (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+}
+
 /// Part of `synthesizeRuralSiteGeometry`: `rng`, `styleIdx`, `biome`, `tempC`, `precip`, `ang` and what goes with them.
 pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs<'a>) -> RuralSiteGeometry<'a> {
     let SynthesizeRuralSiteGeometryArgs { site, state } = args;
@@ -77,20 +123,22 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
         }
         !(r_max_lon < min_scan_lon || r_min_lon > max_scan_lon || r_max_lat < min_scan_lat || r_min_lat > max_scan_lat)
     };
-    let mut local_land_rings: Vec<&[[f64; 2]]> = Vec::new();
+    let band_lo = site.lat - pad_lat * 4.0;
+    let band_hi = site.lat + pad_lat * 4.0;
+    let mut local_land_rings: Vec<LonLatRingIndex> = Vec::new();
     for ring in &state.landmass_polygons {
         if ring.len() >= 3 && ring_overlaps_site(ring) {
-            local_land_rings.push(ring);
+            local_land_rings.push(LonLatRingIndex::new(ring, band_lo, band_hi));
         }
     }
-    let mut local_lake_rings: Vec<&[[f64; 2]]> = Vec::new();
+    let mut local_lake_rings: Vec<LonLatRingIndex> = Vec::new();
     for wb in &state.waterbodies {
         if wb.kind == WaterbodyKind::Ocean {
             continue;
         }
         for ring in &wb.polygon_rings {
             if ring.len() >= 3 && ring_overlaps_site(ring) {
-                local_lake_rings.push(ring);
+                local_lake_rings.push(LonLatRingIndex::new(ring, band_lo, band_hi));
             }
         }
     }
@@ -208,7 +256,7 @@ impl<'a> RuralSiteGeometry<'a> {
         if !self.local_land_rings.is_empty() {
             let mut on_land = false;
             for ring in &self.local_land_rings {
-                if point_in_lon_lat_ring(lon, lat, ring) {
+                if ring.contains(lon, lat) {
                     on_land = true;
                     break;
                 }
@@ -218,7 +266,7 @@ impl<'a> RuralSiteGeometry<'a> {
             }
         }
         for ring in &self.local_lake_rings {
-            if point_in_lon_lat_ring(lon, lat, ring) {
+            if ring.contains(lon, lat) {
                 return false;
             }
         }
