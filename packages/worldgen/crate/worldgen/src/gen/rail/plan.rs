@@ -7,6 +7,7 @@
 //! part alone), written in the part's mirror file.
 
 use crate::core::{Route, Settlement, TransportTechParams, WorldState};
+use crate::gen::rail::lay_layers::LaidGround;
 use crate::gen::rail::plan_args::RailPlanArgs;
 use crate::gen::rail::plan_branches::PlanBranches;
 use crate::gen::rail::plan_built::{FeederTonnes, PlanBuilt};
@@ -99,6 +100,7 @@ pub fn plan_engineered_rail_routes<'a>(
     memo: &mut RailPlanMemo<'a>,
     reports: &mut RailReports,
     ground: &'a TerrainGround,
+    laid_ground: &mut LaidGround,
 ) -> Vec<Route> {
     let mut args = RailPlanArgs {
         state,
@@ -120,6 +122,7 @@ pub fn plan_engineered_rail_routes<'a>(
         crowding_lines: std::mem::take(crowding_lines),
         memo: std::mem::take(memo),
         ground,
+        laid_ground: std::mem::take(laid_ground),
     };
     let mut report_part = plan_report(&args);
     if ordered_settlements.len() < 2 {
@@ -135,6 +138,7 @@ pub fn plan_engineered_rail_routes<'a>(
         *late_banned = args.late_banned;
         *run_on_first = args.run_on_first;
         *crowding_lines = args.crowding_lines;
+        *laid_ground = args.laid_ground;
         return Vec::new();
     }
     let world = PlanWorld::build(&mut args, &mut report_part);
@@ -173,6 +177,7 @@ pub fn plan_engineered_rail_routes<'a>(
     *late_banned = std::mem::take(&mut plan.args.late_banned);
     *run_on_first = std::mem::take(&mut plan.args.run_on_first);
     *crowding_lines = std::mem::take(&mut plan.args.crowding_lines);
+    *laid_ground = std::mem::take(&mut plan.args.laid_ground);
     let (m, s, p, r) = plan.finish();
     *memo = m;
     *spur_steps = s;

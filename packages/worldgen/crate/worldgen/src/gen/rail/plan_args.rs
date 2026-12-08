@@ -9,6 +9,7 @@
 //! crowdingLines): they must not share the memo's lifetime.
 
 use crate::core::{Route, Settlement, TransportTechParams, WorldState};
+use crate::gen::rail::lay_layers::LaidGround;
 use crate::gen::rail::plan_memo::{PairProfiles, RailPlanMemo};
 use crate::gen::rail::rules::SpurStep;
 use crate::gen::terrain_ground::TerrainGround;
@@ -44,4 +45,6 @@ pub struct RailPlanArgs<'a> {
     pub memo: RailPlanMemo<'a>,
     /// The world's one terrain-ground cache (A2): not a TS argument (a WeakMap there); shared by every part.
     pub ground: &'a TerrainGround,
+    /// The world's one `LaidGround` (B: lay-rules chordCache + lay-layers DRY_CACHE): moved in for the plan, moved back out.
+    pub laid_ground: LaidGround,
 }
