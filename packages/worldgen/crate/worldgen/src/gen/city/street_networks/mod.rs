@@ -23,3 +23,6 @@ pub mod sample_adaptive_curve;
 pub mod step;
 pub mod street_network_cut_line_args;
 pub mod tail_to_junction;
+
+pub use generate_street_network::generate_street_network;
+pub use raw_street_line::{GatePoint, RailAnchorMode, RailStationAnchor, RawStreetLine, StreetNetworkResult};

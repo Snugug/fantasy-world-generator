@@ -5,3 +5,5 @@ pub mod generate_city_buildings_args;
 pub mod generate_city_buildings;
 pub mod shed;
 pub mod try_place_building;
+
+pub use generate_city_buildings::generate_city_buildings;

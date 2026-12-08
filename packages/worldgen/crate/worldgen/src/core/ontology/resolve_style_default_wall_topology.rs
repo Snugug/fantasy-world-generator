@@ -271,3 +271,37 @@ pub fn resolve_style_default_wall_topology(
     }
     WallTopology::WardWalls
 }
+
+/// `SACRED_LABELS`: [minor shrine, shrine/temple, major temple] per style.
+pub fn sacred_labels(style: ArchitecturalStyle) -> [&'static str; 3] {
+    use ArchitecturalStyle as S;
+    match style {
+        S::GrecoRoman => ["Household Lararium", "Peripteral Temple", "Capitoline Temple"],
+        S::MedievalEuropean => ["Wayside Chapel", "Parish Church", "Cathedral"],
+        S::NorseScandinavian => ["Hörgr Cairn", "Timber Hof", "Great Hof Sanctuary"],
+        S::EasternSlavic => ["Wooden Chapel", "Timber Parish Church", "Sobor Cathedral"],
+        S::IslamicPersianate => ["Neighborhood Masjid", "Mosque", "Friday Mosque"],
+        S::EgyptianMesopotamian => ["Household Chapel", "Mudbrick Temple", "Ziggurat & Pylon Temple"],
+        S::SouthAsian => ["Village Shrine", "Mandapa Temple", "Gopuram Temple"],
+        S::SoutheastAsian => ["Spirit House", "Vihara", "Temple-Mountain"],
+        S::EastAsian => ["Ancestral Shrine", "Courtyard Temple", "Pagoda Temple"],
+        S::Nomadic => ["Ovoo Cairn", "Sacred Ger Shrine", "Khanate Monastic Temple"],
+        S::WestAfrican => ["Ancestral Shrine", "Mud-Pillar Sanctuary", "Great Adobe Sanctuary"],
+        S::EastSouthernAfrican => ["Lineage Altar", "Stone Shrine", "Conical Tower Sanctuary"],
+        S::Mississippian => ["Ancestor Shrine", "Mound Sanctuary", "Platform Mound"],
+        S::Puebloan => ["Clan Kiva", "Kiva", "Great Kiva"],
+        S::CentralMexican => ["Calpulli Shrine", "Teocalli", "Huey Teocalli Twin-Pyramid"],
+        S::Maya => ["Lineage Altar", "Stepped Shrine", "Triadic Pyramid"],
+        S::Andean => ["Huaca Shrine", "Sun Shrine", "Coricancha & Ushnu"],
+        S::Polynesian => ["Family Marae", "Village Marae", "Tapu Marae / Heiau"],
+        S::SubterraneanHold => ["Delving Ancestor Cairn", "Rune Pillar Vault", "Ancestral Greatvault Temple"],
+        S::HillsideBurrow => ["Hearth Shrine", "Garden Stone Circle", "Midsummer Green Sanctuary"],
+        S::SylvanCanopy => ["Sapling Spirit Bough", "Glade Grove Shrine", "Heart-Tree Sanctuary"],
+        S::XianxiaCelestial => ["Waystone Hermit Shrine", "Daoist Cliff Pavilions", "Celestial Jade Guan"],
+        S::NagaAmphibious => ["Reef Lotus Shrine", "Tidal Pearl Temple", "Submerged Dragon-Palace Shrine"],
+        S::CyclopeanPrimordial => ["Monolith Altar", "Obsidian Stepped Sanctuary", "Titan Brass Ziggurat"],
+        S::InsectoidHive => ["Pheromone Cyst", "Resin Brood Chapel", "Queen Spire Cathedral"],
+        S::LivingFlora => ["Seedling Bower", "Bloom Canopy Shrine", "World-Root Conservatory"],
+        S::ClockworkAutomaton => ["Axiom Pylon", "Harmonic Calibration Hall", "Prime Clockwork Cathedral"],
+    }
+}
