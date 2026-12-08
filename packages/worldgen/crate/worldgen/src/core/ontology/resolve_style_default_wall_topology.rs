@@ -1,7 +1,7 @@
 //! Port of packages/core/src/ontology/resolve-style-default-wall-topology.ts.
 
 use super::compute_settlement_tech_level::{
-    AdministrativeTier, ArchitectureLayeringMode, UrbanDensity, WardLandUse, WealthStratum,
+    AdministrativeTier, ArchitectureLayeringMode, InstitutionKind, UrbanDensity, WardLandUse, WealthStratum,
 };
 use super::historical_architectural_styles::ArchitecturalStyle;
 use fmg_js::js_string_enum;
@@ -46,6 +46,69 @@ pub struct Ward {
     pub culture_tag: Option<WardCultureTag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub culture_id: Option<u32>,
+}
+
+/// `CONQUEST_SUBSTRATE_KINDS`.
+fn conquest_substrate_kinds_has(kind: InstitutionKind) -> bool {
+    use InstitutionKind as K;
+    matches!(
+        kind,
+        K::Market
+            | K::Bathhouse
+            | K::Waterworks
+            | K::Theater
+            | K::Tavern
+            | K::Inn
+            | K::Arena
+            | K::Granary
+            | K::Warehouse
+            | K::Caravanserai
+            | K::Guildhall
+            | K::Manufactory
+    )
+}
+
+/// `SYNCRETIC_SUBSTRATE_KINDS`.
+fn syncretic_substrate_kinds_has(kind: InstitutionKind) -> bool {
+    use InstitutionKind as K;
+    matches!(kind, K::Market | K::Bathhouse | K::Theater | K::Caravanserai | K::Guildhall | K::Tavern)
+}
+
+/// Resolves the architectural style for a settlement landmark/institution under a palimpsest layering mode.
+pub fn resolve_landmark_palimpsest_style(
+    arch: &SettlementArchitecture,
+    kind: InstitutionKind,
+    ward: Option<&Ward>,
+) -> ArchitecturalStyle {
+    let Some(substrate) = arch.substrate_style else { return arch.primary_style };
+    if arch.layering_mode == ArchitectureLayeringMode::Native || arch.layering_mode == ArchitectureLayeringMode::ReoccupiedRuin {
+        return arch.primary_style;
+    }
+    let tag = ward.and_then(|w| w.culture_tag);
+    if arch.layering_mode == ArchitectureLayeringMode::ConquestOverlay {
+        if conquest_substrate_kinds_has(kind)
+            && tag != Some(WardCultureTag::CitadelEnclave)
+            && (ward.is_none() || tag == Some(WardCultureTag::OldTown) || ward.unwrap().enclosure_rank > 0)
+        {
+            return substrate;
+        }
+        return arch.primary_style;
+    }
+    if arch.layering_mode == ArchitectureLayeringMode::DualCity {
+        if tag == Some(WardCultureTag::CitadelEnclave)
+            || kind == InstitutionKind::Citadel
+            || kind == InstitutionKind::Palace
+            || kind == InstitutionKind::Chancellery
+        {
+            return arch.primary_style;
+        }
+        return substrate;
+    }
+    if syncretic_substrate_kinds_has(kind) {
+        substrate
+    } else {
+        arch.primary_style
+    }
 }
 
 js_string_enum! {

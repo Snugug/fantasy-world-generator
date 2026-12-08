@@ -2,6 +2,3 @@
 
 pub mod compute_cell_elevation_gradients;
 pub mod ground_candidates_of;
-
-pub use compute_cell_elevation_gradients::*;
-pub use ground_candidates_of::*;
