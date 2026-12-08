@@ -116,7 +116,6 @@ impl<'a> PlanWorld<'a> {
         let river_threshold = args.river_threshold;
         let tech = args.tech;
         let mesh = &state.mesh;
-        let cells = &state.cells;
         let memo = &mut args.memo;
         // Searches no plan has asked for since the plan before last are let go.
         memo.round += 1;
