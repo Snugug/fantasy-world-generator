@@ -1,6 +1,7 @@
 //! Port of packages/generator/src/road-graph/compute-delaunay-and-urquhart-edges.ts.
 
 use super::get_route_spatial_cache::DEG_TO_RAD;
+use super::planar_road_graph_state_add_path::planar_road_graph_state_crosses_since;
 use super::planar_road_graph_state_add_path::{
     planar_road_graph_state_add_path, planar_road_graph_state_collapse_short_bypass_chords, planar_road_graph_state_crosses_existing,
     planar_road_graph_state_find_short_existing_subpath,
@@ -236,6 +237,8 @@ pub struct PlanarRoadGraphState {
     pub edge_numbers: FxHashSet<usize>,
     /// wouldCrossExisting's answers by `u * cellCount + v`: (segments then, crossed).
     cross_known: RefCell<FxHashMap<usize, (usize, bool)>>,
+    /// `would_cross_existing_at`'s answers by half-edge: (segments checked, crossed).
+    cross_by_half_edge: RefCell<Vec<(u32, bool)>>,
 }
 
 impl PlanarRoadGraphState {
@@ -266,6 +269,7 @@ impl PlanarRoadGraphState {
             cell_count: n,
             edge_numbers: FxHashSet::default(),
             cross_known: RefCell::default(),
+            cross_by_half_edge: RefCell::default(),
         }
     }
 
@@ -305,6 +309,33 @@ impl PlanarRoadGraphState {
         }
         let crosses = planar_road_graph_state_crosses_existing(self, u, v);
         self.cross_known.borrow_mut().insert(known_key, (segments_now, crosses));
+        crosses
+    }
+
+    /// `wouldCrossExisting(u, v)` for the half-edge `i` from `u` to its neighbour `v`: the same
+    /// answer, kept incrementally. The test is "some segment not touching u or v properly crosses
+    /// (u, v)", unless (u, v) is itself an edge; segments and edges are only ever added. So a step
+    /// seen crossing keeps crossing (while it is not an edge), and one seen clear of the first `k`
+    /// segments only needs segments `k..` checked.
+    pub fn would_cross_existing_at(&self, u: usize, v: usize, i: usize) -> bool {
+        let now = self.segments.len();
+        let mut cache = self.cross_by_half_edge.borrow_mut();
+        if cache.is_empty() {
+            cache.resize(self.dry_half_edge.len(), (0, false));
+        }
+        let (k, crossed) = cache[i];
+        if k as usize == now {
+            return crossed;
+        }
+        let cc = self.cell_count;
+        let crosses = if self.edge_numbers.contains(&(if u < v { u * cc + v } else { v * cc + u })) {
+            false
+        } else if crossed {
+            true
+        } else {
+            planar_road_graph_state_crosses_since(self, u, v, k as usize)
+        };
+        cache[i] = (now as u32, crosses);
         crosses
     }
 

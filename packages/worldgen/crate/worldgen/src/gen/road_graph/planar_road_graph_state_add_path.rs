@@ -114,6 +114,46 @@ pub fn planar_road_graph_state_crosses_existing(self_: &PlanarRoadGraphState, u:
     false
 }
 
+/// The segment scan of `crossesExisting` over segments `first..` only (the edge check is the
+/// caller's). Bucket lists hold segment indexes in increasing order, so each is read from its end.
+pub(crate) fn planar_road_graph_state_crosses_since(self_: &PlanarRoadGraphState, u: usize, v: usize, first: usize) -> bool {
+    let ax = self_.node_nx[u];
+    let ay = self_.node_ny[u];
+    let bx = self_.node_nx[v];
+    let by = self_.node_ny[v];
+    let x0 = self_.bucket_coord_x(if ax < bx { ax } else { bx });
+    let x1 = self_.bucket_coord_x(if ax > bx { ax } else { bx });
+    let y0 = self_.bucket_coord_y(if ay < by { ay } else { by });
+    let y1 = self_.bucket_coord_y(if ay > by { ay } else { by });
+    let tick = self_.check_tick.get() + 1;
+    self_.check_tick.set(tick);
+    let mut seen = self_.seg_seen_tick.borrow_mut();
+    for by_cell in y0..=y1 {
+        let row_offset = by_cell * ROAD_GRID_SIZE;
+        for bx_cell in x0..=x1 {
+            let bucket = &self_.seg_buckets[row_offset + bx_cell];
+            for &seg_idx in bucket.iter().rev() {
+                let seg_idx = seg_idx as usize;
+                if seg_idx < first {
+                    break;
+                }
+                if seen[seg_idx] == tick {
+                    continue;
+                }
+                seen[seg_idx] = tick;
+                let seg = &self_.segments[seg_idx];
+                if seg.u == u || seg.u == v || seg.v == u || seg.v == v {
+                    continue;
+                }
+                if segments_properly_cross_2d(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// `PlanarRoadGraphState.findShortExistingSubpath`.
 pub fn planar_road_graph_state_find_short_existing_subpath(
     self_: &PlanarRoadGraphState,

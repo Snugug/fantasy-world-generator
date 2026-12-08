@@ -220,7 +220,7 @@ pub fn through_towns_on_the_way(
         if !has_dry_cell_crossing(state, u, v, &empty) {
             return false;
         }
-        !net.road_graph.would_cross_existing(u, v) && buildable(net, u, v, i, tier)
+        !net.road_graph.would_cross_existing_at(u, v, i) && buildable(net, u, v, i, tier)
     };
 
     // `near`: a Set, iterated after a numeric sort, so only membership matters.

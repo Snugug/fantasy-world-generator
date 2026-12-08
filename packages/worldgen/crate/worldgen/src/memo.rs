@@ -13,10 +13,24 @@ use std::cell::RefCell;
 /// `(x0, y0, x1, y1)` bits plus the hint cell.
 pub type SegKey = ([u64; 4], usize);
 
+/// Lazily filled per-half-edge answers of one pure function of `(world, half-edge)`, valid for
+/// one value of an extra `key` argument (e.g. a river threshold's bits).
+pub struct HalfEdgeTable {
+    key: u64,
+    vals: Vec<f64>,
+    filled: Vec<bool>,
+}
+
+/// Slots of `Memo::half_edge`.
+pub const HE_ROAD_EFFECTIVE_KM: usize = 0;
+pub const HE_BUILD_COST: usize = 3;
+pub const HE_SLOTS: usize = 6;
+
 #[derive(Default)]
 pub struct Memo {
     pub segment_stays_ocean: FxHashMap<SegKey, bool>,
     pub segment_stays_dry_land: FxHashMap<SegKey, bool>,
+    pub half_edge: [Option<HalfEdgeTable>; HE_SLOTS],
 }
 
 thread_local! {
@@ -70,6 +84,39 @@ pub fn memo_bool(pick: fn(&mut Memo) -> &mut FxHashMap<SegKey, bool>, key: SegKe
             MEMO.with(|m| {
                 if let Some(m) = m.borrow_mut().as_mut() {
                     pick(m).insert(key, v);
+                }
+            });
+            v
+        }
+    }
+}
+
+/// `f()`'s answer for half-edge `i` (of `n`) in table `slot`, computed once per scope. A table
+/// serves one `key`; a call with another key just computes (no table is overwritten).
+#[inline]
+pub fn memo_half_edge(slot: usize, key: u64, i: usize, n: usize, f: impl FnOnce() -> f64) -> f64 {
+    let hit = MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        let t = m.half_edge[slot].get_or_insert_with(|| HalfEdgeTable { key, vals: vec![0.0; n], filled: vec![false; n] });
+        if t.key != key || i >= t.vals.len() {
+            return Some(None);
+        }
+        Some(if t.filled[i] { Some(t.vals[i]) } else { None })
+    });
+    match hit {
+        Some(Some(v)) => v,
+        None => f(),
+        Some(None) => {
+            let v = f();
+            MEMO.with(|m| {
+                if let Some(m) = m.borrow_mut().as_mut() {
+                    if let Some(t) = m.half_edge[slot].as_mut() {
+                        if t.key == key && i < t.vals.len() {
+                            t.vals[i] = v;
+                            t.filled[i] = true;
+                        }
+                    }
                 }
             });
             v

@@ -1,12 +1,18 @@
 //! Port of packages/generator/src/min-heap.ts.
 //!
 //! Binary min-heap of `(id, key)` ordered by key, then id; same sift order and tie behaviour as the
-//! TS class.
+//! TS class. The TS keeps ids and keys in two parallel typed arrays; here each slot holds both (one
+//! cache line per step of a sift), with the same comparisons in the same order.
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    key: f64,
+    id: u32,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct MinHeap {
-    ids: Vec<u32>,
-    keys: Vec<f64>,
+    slots: Vec<Slot>,
 }
 
 impl MinHeap {
@@ -17,73 +23,67 @@ impl MinHeap {
     /// `size`.
     #[inline]
     pub fn size(&self) -> usize {
-        self.ids.len()
+        self.slots.len()
     }
 
     /// `clear()`.
     pub fn clear(&mut self) {
-        self.ids.clear();
-        self.keys.clear();
+        self.slots.clear();
     }
 
     /// `push(id, key)`.
     pub fn push(&mut self, id: u32, key: f64) {
-        let mut idx = self.ids.len();
-        self.ids.push(id);
-        self.keys.push(key);
+        let mut idx = self.slots.len();
+        self.slots.push(Slot { key, id });
         while idx > 0 {
             let parent = (idx - 1) >> 1;
-            let p_key = self.keys[parent];
-            let p_id = self.ids[parent];
-            if key > p_key || (key == p_key && id >= p_id) {
+            let p = self.slots[parent];
+            if key > p.key || (key == p.key && id >= p.id) {
                 break;
             }
-            self.ids[idx] = p_id;
-            self.keys[idx] = p_key;
+            self.slots[idx] = p;
             idx = parent;
         }
-        self.ids[idx] = id;
-        self.keys[idx] = key;
+        self.slots[idx] = Slot { key, id };
     }
 
     /// `peekKey()` (NaN when empty).
     #[inline]
     pub fn peek_key(&self) -> f64 {
-        if !self.keys.is_empty() {
-            self.keys[0]
-        } else {
-            f64::NAN
+        match self.slots.first() {
+            Some(s) => s.key,
+            None => f64::NAN,
         }
     }
 
     /// `popId()` (-1 when empty).
     pub fn pop_id(&mut self) -> i64 {
-        let n = self.ids.len();
+        let n = self.slots.len();
         if n == 0 {
             return -1;
         }
-        let top_id = self.ids[0];
+        let top_id = self.slots[0].id;
         self.remove_top(n);
         top_id as i64
     }
 
     /// `pop()`: `(id, key)`.
+    #[inline]
     pub fn pop(&mut self) -> Option<(u32, f64)> {
-        let n = self.ids.len();
+        let n = self.slots.len();
         if n == 0 {
             return None;
         }
-        let top_id = self.ids[0];
-        let top_key = self.keys[0];
+        let top = self.slots[0];
         self.remove_top(n);
-        Some((top_id, top_key))
+        Some((top.id, top.key))
     }
 
     fn remove_top(&mut self, n: usize) {
-        let last_id = self.ids.pop().unwrap();
-        let last_key = self.keys.pop().unwrap();
+        let last = self.slots.pop().unwrap();
         if n > 1 {
             let len = n - 1;
+            let slots = &mut self.slots[..len];
             let mut idx = 0usize;
             loop {
                 let left = (idx << 1) + 1;
@@ -93,23 +93,20 @@ impl MinHeap {
                 let right = left + 1;
                 let mut best = left;
                 if right < len {
-                    let l_key = self.keys[left];
-                    let r_key = self.keys[right];
-                    if r_key < l_key || (r_key == l_key && self.ids[right] < self.ids[left]) {
+                    let l = slots[left];
+                    let r = slots[right];
+                    if r.key < l.key || (r.key == l.key && r.id < l.id) {
                         best = right;
                     }
                 }
-                let b_key = self.keys[best];
-                let b_id = self.ids[best];
-                if last_key < b_key || (last_key == b_key && last_id <= b_id) {
+                let b = slots[best];
+                if last.key < b.key || (last.key == b.key && last.id <= b.id) {
                     break;
                 }
-                self.ids[idx] = b_id;
-                self.keys[idx] = b_key;
+                slots[idx] = b;
                 idx = best;
             }
-            self.ids[idx] = last_id;
-            self.keys[idx] = last_key;
+            slots[idx] = last;
         }
     }
 }
