@@ -119,7 +119,9 @@ impl<'g> TransportPaths<'g> {
         let adj = build_adjacency(graph);
         let non_negative =
             adj.cost.iter().all(|&c| c >= 0.0) && class_change_cost_table().iter().all(|&c| c >= 0.0);
-        TransportPaths { graph, adj, cache: FxHashMap::default(), heap: if non_negative { Some(IndexedHeap::new()) } else { None } }
+        // A graph with the same adjacency as an earlier one in this scope has the same searches.
+        let cache = crate::memo::take_transport_paths(&adj).unwrap_or_default();
+        TransportPaths { graph, adj, cache, heap: if non_negative { Some(IndexedHeap::new()) } else { None } }
     }
 
     /// Searches from `node`, over land and water or (`land_only`) over land alone.
@@ -131,6 +133,13 @@ impl<'g> TransportPaths<'g> {
         let sp = Rc::new(shortest_paths(self.graph, &self.adj, node, land_only, self.heap.as_mut()));
         self.cache.insert(key, sp.clone());
         sp
+    }
+}
+
+impl Drop for TransportPaths<'_> {
+    fn drop(&mut self) {
+        let adj = std::mem::take(&mut self.adj);
+        crate::memo::keep_transport_paths(adj, std::mem::take(&mut self.cache));
     }
 }
 

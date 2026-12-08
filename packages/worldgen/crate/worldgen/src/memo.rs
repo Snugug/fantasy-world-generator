@@ -34,6 +34,9 @@ pub struct Memo {
     pub half_edge: [Option<HalfEdgeTable>; HE_SLOTS],
     /// `computeDryStepWaypoints(u, v, pU, pV)`: (u, v, pU/pV bits) → waypoints (point, hint).
     pub dry_step_waypoints: FxHashMap<(usize, usize, [u64; 4]), Option<Vec<([f64; 2], usize)>>>,
+    /// The searches of the last transport graph dropped in this scope, with that graph's
+    /// adjacency (a search's answer depends on nothing else).
+    pub transport_paths: Option<(crate::gen::economy_trade::Adjacency, FxHashMap<usize, std::rc::Rc<crate::gen::economy_trade::ShortestPaths>>)>,
 }
 
 thread_local! {
@@ -143,4 +146,38 @@ pub fn memo_dry_step(key: (usize, usize, [u64; 4]), f: impl FnOnce() -> Option<V
             v
         }
     }
+}
+
+/// Takes the searches kept for a transport graph whose adjacency equals `adj` (exact bits).
+pub fn take_transport_paths(
+    adj: &crate::gen::economy_trade::Adjacency,
+) -> Option<FxHashMap<usize, std::rc::Rc<crate::gen::economy_trade::ShortestPaths>>> {
+    MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        let (kept, cache) = m.transport_paths.take()?;
+        let same = kept.start == adj.start
+            && kept.edge == adj.edge
+            && kept.other == adj.other
+            && kept.cls == adj.cls
+            && kept.cost.len() == adj.cost.len()
+            && kept.cost.iter().zip(adj.cost.iter()).all(|(a, b)| a.to_bits() == b.to_bits());
+        if same {
+            Some(cache)
+        } else {
+            None
+        }
+    })
+}
+
+/// Keeps a transport graph's searches for a later graph with the same adjacency.
+pub fn keep_transport_paths(
+    adj: crate::gen::economy_trade::Adjacency,
+    cache: FxHashMap<usize, std::rc::Rc<crate::gen::economy_trade::ShortestPaths>>,
+) {
+    MEMO.with(|m| {
+        if let Some(m) = m.borrow_mut().as_mut() {
+            m.transport_paths = Some((adj, cache));
+        }
+    });
 }
