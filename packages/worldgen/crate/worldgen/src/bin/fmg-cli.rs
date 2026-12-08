@@ -26,7 +26,7 @@ const USAGE: &str = "usage: fmg-cli <command> ...
   op rescale <km> <in.jsb> <out.jsb>
   op climate <band> <offsetC> <in.jsb> <out.jsb>
   op rotate <quarterTurns> <in.jsb> <out.jsb>
-  city <world.jsb> <out.jsb> [--every N] [--only i,j]
+  city <world.jsb> <out.jsb> [--every N] [--only i,j] [--upto ctx|wards|streets|walls|landmarks|connect|buildings|canopy|pad|all]
   rural-sites <world.jsb> <out.jsb> [--only i,j]";
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::ExitCode;
@@ -274,8 +274,12 @@ fn city(args: &[String]) -> Result<(), String> {
         Some(v) => Some(v.split(',').map(|s| s.trim().parse::<usize>().map_err(|e| format!("--only: {e}"))).collect::<Result<_, _>>()?),
         None => None,
     };
+    let upto = match take_flag(&mut args, "--upto")? {
+        Some(v) => fmg_worldgen::gen::city::synthesize_city::CityStage::parse(&v).ok_or(format!("--upto: unknown step {v}"))?,
+        None => fmg_worldgen::gen::city::synthesize_city::CityStage::All,
+    };
     let [input, output] = args.as_slice() else {
-        return Err("usage: fmg-cli city <world.jsb> <out.jsb> [--every N] [--only i,j]".into());
+        return Err("usage: fmg-cli city <world.jsb> <out.jsb> [--every N] [--only i,j] [--upto step]".into());
     };
     let state = read_world(input)?;
     let caches = fmg_worldgen::gen::city::CityCaches::new();
@@ -292,7 +296,7 @@ fn city(args: &[String]) -> Result<(), String> {
         if std::env::var_os("FMG_TRACE").is_some() {
             eprintln!("city {i} (id {})", s.id);
         }
-        let geometry = fmg_worldgen::gen::city::synthesize_settlement_geometry(&state, s, &caches);
+        let geometry = fmg_worldgen::gen::city::synthesize_city::synthesize_settlement_geometry_upto(&state, s, &caches, upto);
         cities.push(CityEntry { id: s.id, geometry });
     }
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
