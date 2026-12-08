@@ -372,6 +372,6 @@ pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Rout
         rail_services
     };
     if let Some(s) = rail_services {
-        state.rail_services = Some(s);
+        state.set_rail_services(s);
     }
 }
