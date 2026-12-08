@@ -164,7 +164,7 @@ pub struct StationLayout {
     pub plan: StationPlan,
     pub calls: Vec<StationCall>,
     pub goods_tonnes_per_day: f64,
-    pub params: &'static RailEraParams,
+    pub params: RailEraParams,
     pub hub: Pt,
     pub axis_rad: f64,
     /// Unit vectors along (a→b) and across (left of a→b) the axis.
