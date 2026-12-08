@@ -27,7 +27,8 @@ const USAGE: &str = "usage: fmg-cli <command> ...
   op climate <band> <offsetC> <in.jsb> <out.jsb>
   op rotate <quarterTurns> <in.jsb> <out.jsb>
   city <world.jsb> <out.jsb> [--every N] [--only i,j] [--upto ctx|wards|streets|walls|landmarks|connect|buildings|canopy|pad|all]
-  rural-sites <world.jsb> <out.jsb> [--only i,j]";
+  rural-sites <world.jsb> <out.jsb> [--only i,j]
+  generate <params.jsb> <out.jsb> [--stop-before-transport]";
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::ExitCode;
 
@@ -171,6 +172,27 @@ fn timed<T>(label: &str, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// `generate <params.jsb> <out.jsb> [--stop-before-transport]`: the whole `generateWorld`.
+fn generate(args: &[String]) -> Result<(), String> {
+    let stop = args.iter().any(|a| a == "--stop-before-transport");
+    let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let [input, output] = files[..] else {
+        return Err("usage: fmg-cli generate <params.jsb> <out.jsb> [--stop-before-transport]".into());
+    };
+    let bytes = read(input)?;
+    let t0 = std::time::Instant::now();
+    let mut marks: Vec<(usize, bool, f64)> = Vec::new();
+    let out = fmg_worldgen::pipeline::generate_world_jsb(&bytes, stop, &mut |i, end| marks.push((i, end, t0.elapsed().as_secs_f64() * 1000.0)))?;
+    let total = t0.elapsed().as_secs_f64() * 1000.0;
+    for w in marks.chunks(2) {
+        if let [(i, _, a), (_, _, b)] = w {
+            eprintln!("  {:<22} {:>8.1} ms", fmg_worldgen::pipeline::GENERATION_STAGES[*i], b - a);
+        }
+    }
+    eprintln!("generate: {total:.1} ms (incl. encode)");
+    write(output, &out)
+}
+
 fn init(args: &[String]) -> Result<(), String> {
     let [input, output] = args else {
         return Err("usage: fmg-cli init <params.jsb> <out.jsb>".into());
@@ -207,6 +229,7 @@ fn stage(args: &[String]) -> Result<(), String> {
             timed("settlement-ontologies", || fmg_worldgen::gen::settlement_ontology::synthesize_settlement_ontologies(&mut state))
         }
         "rural-economy" => timed("rural-economy", || fmg_worldgen::gen::rural_economy::generate_rural_economy(&mut state)),
+        "transport" => timed("transport", || fmg_worldgen::gen::settlement_ontology::complete_transport_networks(&mut state)),
         other => return Err(format!("unknown stage {other:?}")),
     }
     // Always printed (scripts/check-*.sh read it): the stage's own run time, decode/encode excluded.
@@ -347,6 +370,7 @@ fn main() -> ExitCode {
         Some("op") => op(&args[1..]),
         Some("city") => city(&args[1..]),
         Some("rural-sites") => rural_sites(&args[1..]),
+        Some("generate") => generate(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
