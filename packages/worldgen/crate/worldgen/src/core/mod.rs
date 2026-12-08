@@ -7,6 +7,7 @@ pub mod prng;
 pub mod rail_stations;
 pub mod rural_economy;
 pub mod tectonics;
+pub mod terrain_surface;
 pub mod world_state;
 
 pub use city_geometry::*;
@@ -16,4 +17,5 @@ pub use prng::*;
 pub use rail_stations::*;
 pub use rural_economy::*;
 pub use tectonics::*;
+pub use terrain_surface::*;
 pub use world_state::*;

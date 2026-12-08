@@ -44,9 +44,13 @@ pub fn routes_water_lanes(state: &mut WorldState, opts: GenerateRoutesOpts, inpu
     // The transport stage below may reshape the world: no memo across it.
     drop(memo);
     if opts.transport != Some(false) {
-        // `generateTransportNetworks(state, routes, 'rail')`: the rail stage is not ported here;
-        // the `routes` checkpoint runs with `transport: false`.
-        unimplemented!("generateTransportNetworks (rail) is not ported");
+        // Rail, airships and teleportation follow the roads and the transport-tech toggles (§6.9). A caller
+        // may leave them for later (`completeTransportNetworks`), to show the world before rail is planned.
+        crate::gen::transport_networks::generate_transport_networks(
+            state,
+            &mut routes,
+            crate::gen::transport_networks::TransportNetwork::Rail,
+        );
     }
     for r in routes.iter_mut() {
         if r.length_meters.is_none() {
