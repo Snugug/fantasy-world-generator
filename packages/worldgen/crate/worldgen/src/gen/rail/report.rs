@@ -158,6 +158,36 @@ impl RailPlanReport {
     }
 }
 
+/// `railPlanReports` / `railFeederTonnes` for one world (defined with the Plan in plan.rs; the
+/// replan code owns it).
+pub use super::plan::RailReports;
+use super::plan_built::FeederTonnes;
+
+/// What `railFeederTonnesFor(state)` returns: the last plan's feeder tonnes, or `() => 0`.
+pub enum FeederTonnesFor<'r> {
+    Planned(&'r mut FeederTonnes),
+    None,
+}
+
+impl FeederTonnesFor<'_> {
+    /// Calls the function: tonnes a year settlement `settlement_id` would send to or receive from
+    /// other stations by rail through station `station_id`, at `leg_cost` per tonne to the station.
+    pub fn call(&mut self, state: &WorldState, station_id: u32, settlement_id: u32, leg_cost: f64) -> f64 {
+        match self {
+            FeederTonnesFor::Planned(f) => f.call(state, station_id, settlement_id, leg_cost),
+            FeederTonnesFor::None => 0.0,
+        }
+    }
+}
+
+/// `railFeederTonnesFor(state)`: 0 for every question when no rail was planned.
+pub fn rail_feeder_tonnes_for(reports: &mut RailReports) -> FeederTonnesFor<'_> {
+    match reports.feeder_tonnes.as_mut() {
+        Some(f) => FeederTonnesFor::Planned(f),
+        None => FeederTonnesFor::None,
+    }
+}
+
 /// Test seam: the per-half-edge metrics the planner prices steps with, on a world with nothing barred.
 pub fn half_edge_metrics_for<'a>(tg: &'a TerrainGround, state: &'a WorldState) -> HalfEdgeMetrics<'a> {
     let mut m = precompute_half_edge_metrics(tg, state, river_threshold_for(state), std::iter::empty(), None);
