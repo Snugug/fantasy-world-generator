@@ -9,7 +9,7 @@ use crate::core::{
 use crate::gen::det_geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
 use crate::gen::rail::commodities::compute_settlement_commodity_profiles;
 use crate::gen::rail::generate::generate_engineered_rail_routes;
-use crate::gen::rail::report::RailReports;
+use crate::gen::rail::plan::RailReports;
 use crate::gen::rail::traffic::refresh_rail_traffic;
 use crate::gen::road_graph::river_threshold_for;
 use crate::gen::terrain_ground::TerrainGround;

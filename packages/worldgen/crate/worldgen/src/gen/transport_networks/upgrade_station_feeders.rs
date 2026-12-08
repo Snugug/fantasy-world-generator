@@ -8,7 +8,7 @@ use crate::gen::det_geo::haversine_meters;
 use crate::gen::economy_trade::{decide_cart_upgrades, mode_cost_per_tonne_km, TransportMode, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::build_cost;
 use crate::gen::min_heap::MinHeap;
-use crate::gen::rail::report::{rail_feeder_tonnes_for, RailReports};
+use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::{compute_dry_land_components, river_threshold_for};
 use fmg_js::collections::js_map;
 use fmg_js::sort::{sort_by, v8_sort_copy};
@@ -58,7 +58,6 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
     if station_ids.is_empty() {
         return;
     }
-    let mut tonnes_through = rail_feeder_tonnes_for(reports);
     let river_threshold = river_threshold_for(state);
     let mesh = &state.mesh;
     let r_m = state.meta.planet_radius_meters;
@@ -261,7 +260,11 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
         // The goods pay the trail to the station before they go by rail.
         let mut tonnes = 0.0;
         for &(station, other) in &ends {
-            tonnes += tonnes_through.call(state, station, other, km * trail_cost);
+            // `railFeederTonnesFor(state)`: `() => 0` when no plan reached planBuilt.
+            tonnes += match reports.feeder_tonnes.as_mut() {
+                Some(f) => f.call(state, station as u32, other as u32, km * trail_cost),
+                None => 0.0,
+            };
         }
         if !(tonnes > 0.0) {
             continue;

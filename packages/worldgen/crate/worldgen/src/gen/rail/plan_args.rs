@@ -4,7 +4,9 @@
 //!
 //! The TS passes `spurSteps`, `pairProfiles` and `memo` by reference and mutates them; here they are
 //! moved into the args for the plan (`std::mem::take`) and moved back out by
-//! `plan_engineered_rail_routes` when the plan ends (see plan.rs).
+//! `plan_engineered_rail_routes` when the plan ends (see plan.rs). So are the sets the replan
+//! mutates between plans (barred, spurExempt, noHomeSeats, seatsFirst, lateBanned, runOnFirst,
+//! crowdingLines): they must not share the memo's lifetime.
 
 use crate::core::{Route, Settlement, TransportTechParams, WorldState};
 use crate::gen::rail::plan_memo::{PairProfiles, RailPlanMemo};
@@ -22,22 +24,22 @@ pub struct RailPlanArgs<'a> {
     pub water_port_ids: &'a JsSet<u32>,
     pub base_routes: &'a [Route],
     pub tech: &'a TransportTechParams,
-    pub barred: &'a JsSet<u32>,
+    pub barred: JsSet<u32>,
     /// Moved in for the plan (the TS mutates the caller's array); moved back out at the end.
     pub spur_steps: Vec<SpurStep>,
-    pub spur_exempt: &'a JsSet<u32>,
+    pub spur_exempt: JsSet<u32>,
     /// Moved in for the plan; moved back out at the end.
     pub pair_profiles: PairProfiles,
     /// Seats whose home (or late) line made a journey far round on the drawn track: no such line is laid for them.
-    pub no_home_seats: &'a JsSet<u32>,
+    pub no_home_seats: JsSet<u32>,
     /// Provincial seats a smaller place of theirs was put before in an earlier plan: joined in the second pass.
-    pub seats_first: &'a JsSet<u32>,
-    /// `seat>station` as `(seat, station)`.
-    pub late_banned: &'a JsSet<(u32, u32)>,
+    pub seats_first: JsSet<u32>,
+    /// The exact TS strings (`seat>x`, `seat>a+b`, `seat>a+b+beside`, `end>to`).
+    pub late_banned: JsSet<String>,
     /// `end>station` as `(end, station)`.
-    pub run_on_first: &'a JsSet<(u32, u32)>,
+    pub run_on_first: JsSet<(u32, u32)>,
     /// `a:b` (station ids, a < b) as `(a, b)`.
-    pub crowding_lines: &'a JsSet<(u32, u32)>,
+    pub crowding_lines: JsSet<(u32, u32)>,
     /// Moved in for the plan; moved back out at the end.
     pub memo: RailPlanMemo<'a>,
     /// The world's one terrain-ground cache (A2): not a TS argument (a WeakMap there); shared by every part.

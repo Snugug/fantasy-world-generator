@@ -232,7 +232,7 @@ impl<'a> PlanWorld<'a> {
         };
         let rail_scratch = create_rail_search_scratch(total);
         let ring_cache = memo.rings.get_or_insert_with(|| Rc::new(RingCache::default())).clone();
-        let rail_graph = PlanarRailGraphState::new(state, nodes.clone(), capital_cells.clone(), ring_cache.clone());
+        let rail_graph = PlanarRailGraphState::new(args.ground, state, nodes.clone(), capital_cells.clone(), ring_cache.clone());
         let land_comp = compute_dry_land_components(state);
         // Straight distances between settlements, kept by id (see the TS).
         if memo.dist_of.is_none() {

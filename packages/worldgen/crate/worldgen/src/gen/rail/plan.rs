@@ -87,15 +87,15 @@ pub fn plan_engineered_rail_routes<'a>(
     water_port_ids: &'a JsSet<u32>,
     base_routes: &'a [Route],
     tech: &'a TransportTechParams,
-    barred: &'a JsSet<u32>,
+    barred: &mut JsSet<u32>,
     spur_steps: &mut Vec<SpurStep>,
-    spur_exempt: &'a JsSet<u32>,
+    spur_exempt: &mut JsSet<u32>,
     pair_profiles: &mut PairProfiles,
-    no_home_seats: &'a JsSet<u32>,
-    seats_first: &'a JsSet<u32>,
-    late_banned: &'a JsSet<(u32, u32)>,
-    run_on_first: &'a JsSet<(u32, u32)>,
-    crowding_lines: &'a JsSet<(u32, u32)>,
+    no_home_seats: &mut JsSet<u32>,
+    seats_first: &mut JsSet<u32>,
+    late_banned: &mut JsSet<String>,
+    run_on_first: &mut JsSet<(u32, u32)>,
+    crowding_lines: &mut JsSet<(u32, u32)>,
     memo: &mut RailPlanMemo<'a>,
     reports: &mut RailReports,
     ground: &'a TerrainGround,
@@ -109,15 +109,15 @@ pub fn plan_engineered_rail_routes<'a>(
         water_port_ids,
         base_routes,
         tech,
-        barred,
+        barred: std::mem::take(barred),
         spur_steps: std::mem::take(spur_steps),
-        spur_exempt,
+        spur_exempt: std::mem::take(spur_exempt),
         pair_profiles: std::mem::take(pair_profiles),
-        no_home_seats,
-        seats_first,
-        late_banned,
-        run_on_first,
-        crowding_lines,
+        no_home_seats: std::mem::take(no_home_seats),
+        seats_first: std::mem::take(seats_first),
+        late_banned: std::mem::take(late_banned),
+        run_on_first: std::mem::take(run_on_first),
+        crowding_lines: std::mem::take(crowding_lines),
         memo: std::mem::take(memo),
         ground,
     };
@@ -128,6 +128,13 @@ pub fn plan_engineered_rail_routes<'a>(
         *spur_steps = args.spur_steps;
         *pair_profiles = args.pair_profiles;
         *memo = args.memo;
+        *barred = args.barred;
+        *spur_exempt = args.spur_exempt;
+        *no_home_seats = args.no_home_seats;
+        *seats_first = args.seats_first;
+        *late_banned = args.late_banned;
+        *run_on_first = args.run_on_first;
+        *crowding_lines = args.crowding_lines;
         return Vec::new();
     }
     let world = PlanWorld::build(&mut args, &mut report_part);
@@ -159,6 +166,13 @@ pub fn plan_engineered_rail_routes<'a>(
         reports: std::mem::take(reports),
     };
     let emitted = plan.run();
+    *barred = std::mem::take(&mut plan.args.barred);
+    *spur_exempt = std::mem::take(&mut plan.args.spur_exempt);
+    *no_home_seats = std::mem::take(&mut plan.args.no_home_seats);
+    *seats_first = std::mem::take(&mut plan.args.seats_first);
+    *late_banned = std::mem::take(&mut plan.args.late_banned);
+    *run_on_first = std::mem::take(&mut plan.args.run_on_first);
+    *crowding_lines = std::mem::take(&mut plan.args.crowding_lines);
     let (m, s, p, r) = plan.finish();
     *memo = m;
     *spur_steps = s;

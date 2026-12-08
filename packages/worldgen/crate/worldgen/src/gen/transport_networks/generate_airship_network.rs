@@ -10,7 +10,7 @@ use super::upgrade_station_feeders::shares_road_component_with_another;
 use crate::core::{AdministrativeTier, RailService, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::land_routes::road_components;
-use crate::gen::rail::report::RailReports;
+use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::compute_dry_land_components;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::jsb::Uint32Array;
