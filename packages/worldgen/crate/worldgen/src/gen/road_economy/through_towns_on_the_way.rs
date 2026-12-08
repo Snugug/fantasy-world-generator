@@ -92,32 +92,33 @@ pub(crate) fn pop_cell(heap: &mut MinHeap) -> Option<(usize, f64)> {
 fn road_path_km(state: &WorldState, net: &LandNetwork, a: usize, b: usize, tier: RoadSurface, max_km: f64) -> f64 {
     let spatial = get_route_spatial_cache(state);
     let dist = &spatial.half_edge_dist_meters;
-    let mut best: FxHashMap<usize, f64> = FxHashMap::default();
-    best.insert(a, 0.0);
-    let mut heap = MinHeap::new();
-    heap.push(a as u32, 0.0);
-    while heap.size() > 0 {
-        let (c, key) = pop_cell(&mut heap).unwrap();
-        if key > best[&c] {
-            continue;
-        }
-        if c == b {
-            return key;
-        }
-        let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
-        for &nb in nbs.iter() {
-            if surface_rank(surface_of(net, c, nb)) < surface_rank(tier) {
+    crate::dense::with_f64_map(|best| {
+        best.insert(a, 0.0);
+        let mut heap = MinHeap::new();
+        heap.push(a as u32, 0.0);
+        while heap.size() > 0 {
+            let (c, key) = pop_cell(&mut heap).unwrap();
+            if key > best.get(c).unwrap() {
                 continue;
             }
-            let d = key + dist[half_edge_index(state, c, nb)] as f64 / 1000.0;
-            if d > max_km || d >= best.get(&nb).copied().unwrap_or(f64::INFINITY) {
-                continue;
+            if c == b {
+                return key;
             }
-            best.insert(nb, d);
-            heap.push(nb as u32, d);
+            let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
+            for &nb in nbs.iter() {
+                if surface_rank(surface_of(net, c, nb)) < surface_rank(tier) {
+                    continue;
+                }
+                let d = key + dist[half_edge_index(state, c, nb)] as f64 / 1000.0;
+                if d > max_km || d >= best.get(nb).unwrap_or(f64::INFINITY) {
+                    continue;
+                }
+                best.insert(nb, d);
+                heap.push(nb as u32, d);
+            }
         }
-    }
-    f64::INFINITY
+        f64::INFINITY
+    })
 }
 
 /// True when the link's two ends are joined by road at `tier` or better no longer than
@@ -146,39 +147,40 @@ pub fn network_per_tonne(
     river_threshold: f64,
     bound: f64,
 ) -> f64 {
-    let mut best: FxHashMap<usize, f64> = FxHashMap::default();
-    let mut heap = MinHeap::new();
-    for r in 0..3 {
-        best.insert(a * 3 + r, 0.0);
-        heap.push((a * 3 + r) as u32, 0.0);
-    }
-    while heap.size() > 0 {
-        let (id, key) = pop_cell(&mut heap).unwrap();
-        if key > best[&id] {
-            continue;
+    crate::dense::with_f64_map(|best| {
+        let mut heap = MinHeap::new();
+        for r in 0..3 {
+            best.insert(a * 3 + r, 0.0);
+            heap.push((a * 3 + r) as u32, 0.0);
         }
-        let c = id / 3;
-        let rank = id - c * 3;
-        if c == b {
-            return key;
-        }
-        let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
-        for &nb in nbs.iter() {
-            let surface = surface_of(net, c, nb);
-            let i = half_edge_index(state, c, nb);
-            let step = per_tonne_cost(state, c, nb, i, surface, || {
-                trail_terrain_factor(state, net, c, nb, i, river_threshold, b, false)
-            }) + if c == a { 0.0 } else { surface_change(RANKED[rank], surface) };
-            let d = key + step;
-            let next = nb * 3 + surface_rank(surface) as usize;
-            if d > bound || d >= best.get(&next).copied().unwrap_or(f64::INFINITY) {
+        while heap.size() > 0 {
+            let (id, key) = pop_cell(&mut heap).unwrap();
+            if key > best.get(id).unwrap() {
                 continue;
             }
-            best.insert(next, d);
-            heap.push(next as u32, d);
+            let c = id / 3;
+            let rank = id - c * 3;
+            if c == b {
+                return key;
+            }
+            let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
+            for &nb in nbs.iter() {
+                let surface = surface_of(net, c, nb);
+                let i = half_edge_index(state, c, nb);
+                let step = per_tonne_cost(state, c, nb, i, surface, || {
+                    trail_terrain_factor(state, net, c, nb, i, river_threshold, b, false)
+                }) + if c == a { 0.0 } else { surface_change(RANKED[rank], surface) };
+                let d = key + step;
+                let next = nb * 3 + surface_rank(surface) as usize;
+                if d > bound || d >= best.get(next).unwrap_or(f64::INFINITY) {
+                    continue;
+                }
+                best.insert(next, d);
+                heap.push(next as u32, d);
+            }
         }
-    }
-    f64::INFINITY
+        f64::INFINITY
+    })
 }
 
 /// Mesh half-edge index from u to v, or -1 when they are not neighbours.

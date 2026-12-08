@@ -336,6 +336,22 @@ impl EdgeSurfaces {
         self.map.contains_key(key)
     }
 
+    /// `get(key)` by value. When the key's cells are mesh neighbours the half-edge mirror (kept
+    /// equal to the map by `set` / `delete` / `clear`) answers without hashing.
+    #[inline]
+    pub fn surface_of_key(&self, key: &RoadEdgeKey) -> Option<RoadSurface> {
+        let (u, v) = *key;
+        // Keys are `roadEdgeKey`s (low, high); only those are answered from the mirror.
+        if u < v && v < self.cell_count {
+            for i in self.offsets[u] as usize..self.offsets[u + 1] as usize {
+                if self.ids[i] as usize == v {
+                    return surface_of_code(self.by_half_edge[i]);
+                }
+            }
+        }
+        self.map.get(key).copied()
+    }
+
     /// The surface of the edge that half-edge `i` (from `u` to its neighbour `v`) lies on.
     pub fn of_step(&self, u: usize, v: usize, i: usize) -> Option<RoadSurface> {
         if self.ids.get(i).map(|&x| x as usize) != Some(v) || i < self.offsets[u] as usize || i >= self.offsets[u + 1] as usize {
