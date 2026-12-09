@@ -36,6 +36,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             let q = queue[head];
             head += 1;
             let cur_change = self.bfs_change[q] as f64;
+            let mut last_pow: Option<(u64, f64)> = None;
             let s = mesh.cell_neighbor_offsets[q] as usize;
             let e = mesh.cell_neighbor_offsets[q + 1] as usize;
             for i in s..e {
@@ -85,7 +86,15 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                     }
                 }
 
-                let val = pow(cur_change, step_pow) * (0.9 + self.rng.next() * 0.2) * fbm_bias * damp;
+                let p = match last_pow {
+                    Some((bits, v)) if bits == step_pow.to_bits() => v,
+                    _ => {
+                        let v = pow(cur_change, step_pow);
+                        last_pow = Some((step_pow.to_bits(), v));
+                        v
+                    }
+                };
+                let val = p * (0.9 + self.rng.next() * 0.2) * fbm_bias * damp;
                 self.bfs_change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -129,6 +138,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             let q = queue[head];
             head += 1;
             let cur_change = self.bfs_change[q] as f64;
+            let mut pit_cur_pow: Option<f64> = None;
             let s = mesh.cell_neighbor_offsets[q] as usize;
             let e = mesh.cell_neighbor_offsets[q + 1] as usize;
             for i in s..e {
@@ -139,7 +149,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 self.bfs_stamp[nb] = id;
                 let fbm_bias =
                     1.0 + 0.04 * self.detail_noise.fbm(self.cell_x[nb] as f64 * 5.0 - salt_x, self.cell_y[nb] as f64 * 5.0 + salt_y, 3);
-                let val = pow(cur_change, pit_pow) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                let val = *pit_cur_pow.get_or_insert_with(|| pow(cur_change, pit_pow)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
                 self.bfs_change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {

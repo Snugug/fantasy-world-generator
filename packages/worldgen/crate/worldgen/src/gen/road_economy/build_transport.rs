@@ -24,7 +24,7 @@ pub trait EdgeSurfacesExt {
 
 impl EdgeSurfacesExt for crate::gen::land_network::EdgeSurfaces {
     fn surface(&self, key: &RoadEdgeKey) -> Option<RoadSurface> {
-        self.get(key).copied()
+        self.surface_of_key(key)
     }
 }
 

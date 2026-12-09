@@ -5,17 +5,48 @@ use super::compute_production_and_demand::{
     MARKET_DECAY_EXPONENT, MARKET_REFERENCE_COST, PORT_TRANSFER_COST, WATER_CLASS,
 };
 use crate::gen::min_heap::MinHeap;
+use crate::indexed_heap::IndexedHeap;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 /// Dijkstra over (node, class of the arriving edge) states.
-fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_only: bool) -> ShortestPaths {
+fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_only: bool, fast: Option<&mut IndexedHeap>) -> ShortestPaths {
     let n = graph.node_count * CLASSES;
     let mut dist = vec![f64::INFINITY; n];
     let mut prev_state = vec![-1i32; n];
     let mut prev_edge = vec![-1i32; n];
     let mut used_water = vec![0u8; n];
     let change = class_change_cost_table();
+    if let Some(heap) = fast {
+        // Step costs are non-negative (checked by the caller): same visits as the lazy heap below.
+        heap.reset(n);
+        for c in 0..WATER_CLASS {
+            dist[source * CLASSES + c] = 0.0;
+            heap.push_or_decrease((source * CLASSES + c) as u32, 0.0);
+        }
+        while let Some((state, key)) = heap.pop() {
+            let state = state as usize;
+            let node = state / CLASSES;
+            let cls = state - node * CLASSES;
+            let end = adj.start[node + 1];
+            for i in adj.start[node]..end {
+                let edge_cls = adj.cls[i] as usize;
+                if land_only && edge_cls == WATER_CLASS {
+                    continue;
+                }
+                let next = adj.other[i] * CLASSES + edge_cls;
+                let nd = key + adj.cost[i] + change[cls * CLASSES + edge_cls];
+                if nd < dist[next] {
+                    dist[next] = nd;
+                    prev_state[next] = state as i32;
+                    prev_edge[next] = adj.edge[i] as i32;
+                    used_water[next] = if edge_cls == WATER_CLASS { 1 } else { used_water[state] };
+                    heap.push_or_decrease(next as u32, nd);
+                }
+            }
+        }
+        return ShortestPaths { dist, prev_state, prev_edge, used_water };
+    }
     let mut heap = MinHeap::new();
     for c in 0..WATER_CLASS {
         dist[source * CLASSES + c] = 0.0;
@@ -79,11 +110,18 @@ pub struct TransportPaths<'g> {
     pub graph: &'g TransportGraph,
     adj: Adjacency,
     cache: FxHashMap<usize, Rc<ShortestPaths>>,
+    /// Some when every step cost is >= 0 (no NaN): searches then use an indexed heap.
+    heap: Option<IndexedHeap>,
 }
 
 impl<'g> TransportPaths<'g> {
     pub fn new(graph: &'g TransportGraph) -> Self {
-        TransportPaths { graph, adj: build_adjacency(graph), cache: FxHashMap::default() }
+        let adj = build_adjacency(graph);
+        let non_negative =
+            adj.cost.iter().all(|&c| c >= 0.0) && class_change_cost_table().iter().all(|&c| c >= 0.0);
+        // A graph with the same adjacency as an earlier one in this scope has the same searches.
+        let cache = crate::memo::take_transport_paths(&adj).unwrap_or_default();
+        TransportPaths { graph, adj, cache, heap: if non_negative { Some(IndexedHeap::new()) } else { None } }
     }
 
     /// Searches from `node`, over land and water or (`land_only`) over land alone.
@@ -92,9 +130,16 @@ impl<'g> TransportPaths<'g> {
         if let Some(sp) = self.cache.get(&key) {
             return sp.clone();
         }
-        let sp = Rc::new(shortest_paths(self.graph, &self.adj, node, land_only));
+        let sp = Rc::new(shortest_paths(self.graph, &self.adj, node, land_only, self.heap.as_mut()));
         self.cache.insert(key, sp.clone());
         sp
+    }
+}
+
+impl Drop for TransportPaths<'_> {
+    fn drop(&mut self) {
+        let adj = std::mem::take(&mut self.adj);
+        crate::memo::keep_transport_paths(adj, std::mem::take(&mut self.cache));
     }
 }
 

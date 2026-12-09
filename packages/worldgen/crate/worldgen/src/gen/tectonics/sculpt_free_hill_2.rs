@@ -113,6 +113,8 @@ pub fn sculpt_free_hill(
         if cur_change <= 0.9 {
             continue;
         }
+        // pow(curChange, basePow) is the same for every neighbour: computed once (pure).
+        let mut cur_pow: Option<f64> = None;
         let s = mesh.cell_neighbor_offsets[q] as usize;
         let e = mesh.cell_neighbor_offsets[q + 1] as usize;
         for i in s..e {
@@ -122,7 +124,7 @@ pub fn sculpt_free_hill(
             }
             ctx.bfs_stamp[nb] = id;
             let step_mul = pow(k.drag_base * (0.87 + ctx.rng.next() * 0.26), hop_scale);
-            let mut val = pow(cur_change, base_pow) * step_mul;
+            let mut val = *cur_pow.get_or_insert_with(|| pow(cur_change, base_pow)) * step_mul;
             let x = ctx.cell_x[nb] as f64;
             let y = ctx.cell_y[nb] as f64;
             if cont_idx >= 0 {

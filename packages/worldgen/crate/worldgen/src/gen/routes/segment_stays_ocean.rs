@@ -12,6 +12,13 @@ use fmg_js::fround;
 pub use crate::gen::road_graph::OceanCrossing;
 
 pub fn segment_stays_ocean(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
+    // Pure in its arguments for a fixed world: memoised while a `MemoScope` is open.
+    crate::memo::memo_bool(|m| &mut m.segment_stays_ocean, crate::memo::seg_key(p0, p1, hint_cell), || {
+        segment_stays_ocean_uncached(state, p0, p1, hint_cell)
+    })
+}
+
+fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
     let x0 = fround(p0[0]);
     let y0 = fround(p0[1]);
     let x1 = fround(p1[0]);

@@ -177,6 +177,8 @@ impl<'m> HeightmapGenerator<'m> {
             let q = queue[head];
             head += 1;
             let cur_change = self.change[q] as f64;
+            // pow(cur_change, blobPower) is the same for every neighbour: computed once.
+            let mut cur_pow: Option<f64> = None;
             let s = self.mesh.cell_neighbor_offsets[q] as usize;
             let e = self.mesh.cell_neighbor_offsets[q + 1] as usize;
             for i in s..e {
@@ -192,7 +194,7 @@ impl<'m> HeightmapGenerator<'m> {
                             self.raw_ny[nb] as f64 * 4.8 - salt * 1.13,
                             3,
                         );
-                let val = pow(cur_change, self.blob_power) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                let val = *cur_pow.get_or_insert_with(|| pow(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
                 self.change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -235,6 +237,8 @@ impl<'m> HeightmapGenerator<'m> {
                 let q = queue[head];
                 head += 1;
                 let cur_change = self.change[q] as f64;
+            // pow(cur_change, blobPower) is the same for every neighbour: computed once.
+            let mut cur_pow: Option<f64> = None;
                 let s = self.mesh.cell_neighbor_offsets[q] as usize;
                 let e = self.mesh.cell_neighbor_offsets[q + 1] as usize;
                 for i in s..e {
@@ -250,7 +254,7 @@ impl<'m> HeightmapGenerator<'m> {
                                 self.raw_ny[nb] as f64 * 5.2 + salt * 1.43,
                                 3,
                             );
-                    let val = pow(cur_change, self.blob_power) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                    let val = *cur_pow.get_or_insert_with(|| pow(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
                     self.change[nb] = val as f32;
                     touched.push(nb);
                     if val > 1.0 {

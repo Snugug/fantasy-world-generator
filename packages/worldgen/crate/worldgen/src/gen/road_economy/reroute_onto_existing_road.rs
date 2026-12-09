@@ -65,46 +65,51 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                 if !(limit > 0.0) || from == to {
                     return false;
                 }
-                let mut best: FxHashMap<usize, f64> = FxHashMap::default();
-                best.insert(from, 0.0);
-                let mut prev: FxHashMap<usize, usize> = FxHashMap::default();
-                let mut heap = MinHeap::new();
-                heap.push(from as u32, 0.0);
-                let mut reached = false;
-                while heap.size() > 0 {
-                    let (c, key) = pop_cell(&mut heap).unwrap();
-                    if key > best[&c] {
-                        continue;
-                    }
-                    if c == to {
-                        reached = true;
-                        break;
-                    }
-                    let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
-                    for &nb in nbs.iter() {
-                        let ek = road_edge_key(c, nb);
-                        if run_keys.contains(&ek)
-                            || surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) < surface_rank(tier)
-                        {
-                            continue;
+                let alt = crate::dense::with_f64_map(|best| {
+                    crate::dense::with_usize_map(|prev| {
+                        best.insert(from, 0.0);
+                        let mut heap = MinHeap::new();
+                        heap.push(from as u32, 0.0);
+                        let mut reached = false;
+                        while heap.size() > 0 {
+                            let (c, key) = pop_cell(&mut heap).unwrap();
+                            if key > best.get(c).unwrap() {
+                                continue;
+                            }
+                            if c == to {
+                                reached = true;
+                                break;
+                            }
+                            let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
+                            for &nb in nbs.iter() {
+                                let ek = road_edge_key(c, nb);
+                                if run_keys.contains(&ek)
+                                    || surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail))
+                                        < surface_rank(tier)
+                                {
+                                    continue;
+                                }
+                                let d = key + km(c, nb);
+                                if d > limit || d >= best.get(nb).unwrap_or(f64::INFINITY) {
+                                    continue;
+                                }
+                                best.insert(nb, d);
+                                prev.insert(nb, c);
+                                heap.push(nb as u32, d);
+                            }
                         }
-                        let d = key + km(c, nb);
-                        if d > limit || d >= best.get(&nb).copied().unwrap_or(f64::INFINITY) {
-                            continue;
+                        if !reached {
+                            return None;
                         }
-                        best.insert(nb, d);
-                        prev.insert(nb, c);
-                        heap.push(nb as u32, d);
-                    }
-                }
-                if !reached {
-                    return false;
-                }
-                let mut alt = vec![to];
-                while alt[alt.len() - 1] != from {
-                    alt.push(prev[&alt[alt.len() - 1]]);
-                }
-                alt.reverse();
+                        let mut alt = vec![to];
+                        while alt[alt.len() - 1] != from {
+                            alt.push(prev.get(alt[alt.len() - 1]).unwrap());
+                        }
+                        alt.reverse();
+                        Some(alt)
+                    })
+                });
+                let Some(alt) = alt else { return false };
                 let mut joined: Vec<usize> = cells[..start].to_vec();
                 joined.extend_from_slice(&alt);
                 joined.extend_from_slice(&cells[e + 2..]);

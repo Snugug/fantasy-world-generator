@@ -10,54 +10,49 @@ use super::emit_chains::EmitChains;
 use super::emit_trunks::EmitTrunks;
 use crate::core::Route;
 
+/// The box of a polyline (lon/lat as f64): least x, greatest x, least y, greatest y.
+pub fn track_box(a: &[f32]) -> [f64; 4] {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for i in 0..a.len() / 2 {
+        let x = a[2 * i] as f64;
+        let y = a[2 * i + 1] as f64;
+        if x < min_x {
+            min_x = x;
+        }
+        if x > max_x {
+            max_x = x;
+        }
+        if y < min_y {
+            min_y = y;
+        }
+        if y > max_y {
+            max_y = y;
+        }
+    }
+    [min_x, max_x, min_y, max_y]
+}
+
 /// Whether polyline `a` properly crosses polyline `b` anywhere but at a shared point (both lon/lat, flat).
 pub fn crosses_track(a: &[f32], b: &[f32]) -> bool {
+    if a.len() / 2 < 2 || b.len() / 2 < 2 {
+        return false;
+    }
+    crosses_track_boxed(a, &track_box(a), b, &track_box(b))
+}
+
+/// `crosses_track` with both lines' boxes worked out beforehand (`track_box`).
+pub fn crosses_track_boxed(a: &[f32], a_box: &[f64; 4], b: &[f32], b_box: &[f64; 4]) -> bool {
     let na = a.len() / 2;
     let nb = b.len() / 2;
     if na < 2 || nb < 2 {
         return false;
     }
+    let [a_min_x, a_max_x, a_min_y, a_max_y] = *a_box;
+    let [b_min_x, b_max_x, b_min_y, b_max_y] = *b_box;
     // Lines whose boxes do not meet cannot cross (the same test each pair of their pieces is put to below).
-    let mut a_min_x = f64::INFINITY;
-    let mut a_max_x = f64::NEG_INFINITY;
-    let mut a_min_y = f64::INFINITY;
-    let mut a_max_y = f64::NEG_INFINITY;
-    for i in 0..na {
-        let x = a[2 * i] as f64;
-        let y = a[2 * i + 1] as f64;
-        if x < a_min_x {
-            a_min_x = x;
-        }
-        if x > a_max_x {
-            a_max_x = x;
-        }
-        if y < a_min_y {
-            a_min_y = y;
-        }
-        if y > a_max_y {
-            a_max_y = y;
-        }
-    }
-    let mut b_min_x = f64::INFINITY;
-    let mut b_max_x = f64::NEG_INFINITY;
-    let mut b_min_y = f64::INFINITY;
-    let mut b_max_y = f64::NEG_INFINITY;
-    for j in 0..nb {
-        let x = b[2 * j] as f64;
-        let y = b[2 * j + 1] as f64;
-        if x < b_min_x {
-            b_min_x = x;
-        }
-        if x > b_max_x {
-            b_max_x = x;
-        }
-        if y < b_min_y {
-            b_min_y = y;
-        }
-        if y > b_max_y {
-            b_max_y = y;
-        }
-    }
     if a_max_x < b_min_x || b_max_x < a_min_x || a_max_y < b_min_y || b_max_y < a_min_y {
         return false;
     }

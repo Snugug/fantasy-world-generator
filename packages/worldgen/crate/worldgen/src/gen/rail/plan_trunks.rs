@@ -159,7 +159,7 @@ impl<'a> Plan<'a> {
             }
             let g = &self.world.rail_graph;
             let on_track_next = k < path.len() - 1 && g.edges.contains(&edge_key(v, path[k + 1]));
-            if k < path.len() - 1 && g.nodes.contains(&v) && !self.world.settlement_cells.contains(&v) && !on_track_next {
+            if k < path.len() - 1 && g.has_node(v) && !self.world.settlement_cells.contains(&v) && !on_track_next {
                 return false;
             }
         }

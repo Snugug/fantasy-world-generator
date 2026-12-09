@@ -115,7 +115,7 @@ pub fn find_mesh_path(
             if dc < 0 {
                 continue;
             }
-            if road_graph.would_cross_existing(cur, nb) {
+            if road_graph.would_cross_existing_at(cur, nb, i) {
                 continue;
             }
 

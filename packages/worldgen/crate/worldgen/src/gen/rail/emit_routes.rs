@@ -268,11 +268,23 @@ impl Emit<'_, '_> {
 
     /// `out.some((o) => o !== headTrunk && o !== tailTrunk && crossesTrack(coords, o.coordinates))`.
     fn crosses_other(&self, coords: &[f32], head_trunk: Option<usize>, tail_trunk: Option<usize>) -> bool {
-        self.trunks
-            .out
-            .iter()
-            .enumerate()
-            .any(|(oi, o)| Some(oi) != head_trunk && Some(oi) != tail_trunk && crosses_track(coords, &o.coordinates))
+        // The same test as `crosses_track` on each, with the boxes kept (a route's box is worked out
+        // again only when it has gained a point).
+        let a_box = super::emit::track_box(coords);
+        let mut boxes = self.trunks.out_box.borrow_mut();
+        self.trunks.out.iter().enumerate().any(|(oi, o)| {
+            if Some(oi) == head_trunk || Some(oi) == tail_trunk {
+                return false;
+            }
+            if boxes.len() <= oi {
+                boxes.resize(oi + 1, (usize::MAX, [0.0; 4]));
+            }
+            let n = o.coordinates.len();
+            if boxes[oi].0 != n {
+                boxes[oi] = (n, super::emit::track_box(&o.coordinates));
+            }
+            super::emit::crosses_track_boxed(coords, &a_box, &o.coordinates, &boxes[oi].1)
+        })
     }
 
     /// `layWith(smooth)`.

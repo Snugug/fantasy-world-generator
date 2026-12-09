@@ -35,6 +35,7 @@ pub fn initial_world_state(world_seed: f64, overrides: &WorldGenerationOverrides
         rural_sites: Some(Vec::new()),
         rural_routes: None,
         rail_services: None,
+        key_order: Vec::new(),
     }
 }
 

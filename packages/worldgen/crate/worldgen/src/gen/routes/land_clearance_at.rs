@@ -117,6 +117,19 @@ pub struct LandmassPolygonIndex {
     /// `edgeStamp` and `stampTick` (per-call edge dedupe).
     pub edge_stamp: RefCell<(Vec<u32>, u32)>,
     pub plain_from: Vec<i32>,
+    /// `bucket_edges` again, each entry with its edge's ends and the first bucket column the
+    /// edge covers (the same in every row): what `is_inside_drawn_landmass` reads, in one place.
+    pub bucket_entries: Vec<LandmassBucketEdge>,
+}
+
+/// An entry of `LandmassPolygonIndex::bucket_entries`.
+#[derive(Clone, Copy, Debug)]
+pub struct LandmassBucketEdge {
+    pub ay: f64,
+    pub by: f64,
+    pub ax: f64,
+    pub bx: f64,
+    pub first_col: u32,
 }
 
 pub const LANDMASS_GRID_SIZE: usize = 128;
