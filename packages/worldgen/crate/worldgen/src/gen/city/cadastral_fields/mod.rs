@@ -1,0 +1,15 @@
+//! Port of packages/generator/src/city/cadastral-fields.ts (barrel) and the city/cadastral-fields/ directory.
+
+pub mod bisect_convex_poly;
+pub mod resolve_parcel_produce;
+pub mod split_poly_against_corridor_segment;
+
+pub use bisect_convex_poly::{
+    bisect_convex_poly, build_organic_voronoi_cells, clip_poly_outside_wall_segment, slice_convex_poly_into_strips,
+    OrganicVoronoiCell, ParcelProduceContext, ParcelProduceInfo, VoronoiParcelSeed,
+};
+pub use resolve_parcel_produce::resolve_parcel_produce;
+pub use split_poly_against_corridor_segment::{
+    clip_poly_against_corridor_segment, clip_polygon_half_plane, inset_convex_poly, point_in_poly, polygon_stats,
+    split_poly_against_corridor_segment, PolyStats,
+};

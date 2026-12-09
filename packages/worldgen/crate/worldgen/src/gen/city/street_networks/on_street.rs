@@ -1,0 +1,207 @@
+//! Port of packages/generator/src/city/street-networks/on-street.ts.
+
+use rustc_hash::FxHashSet;
+
+use super::add_line_body::raw_line;
+use super::street_network_cut_line_args::CutLineState;
+use crate::core::CityStreetTier;
+use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
+use fmg_js::math;
+
+/// `findEntrance`'s result `{ e, q, d }`.
+#[derive(Clone, Copy)]
+struct Entrance {
+    e: Pt,
+    q: Pt,
+    d: f64,
+}
+
+impl CutLineState<'_, '_> {
+    /// `findEntrance` for the cart road `yr`.
+    fn find_entrance(&self, starts: &[Pt], yr_width_m: f64, max_d: f64, across_main: bool) -> Option<Entrance> {
+        let mut best: Option<Entrance> = None;
+        for &e in starts {
+            for &l in self.targets.iter().chain(self.links.iter()) {
+                let line = &self.lines[l];
+                if self.dropped.contains(&l) || self.is_yard.contains(&l) || line.tier == CityStreetTier::Bridge {
+                    continue;
+                }
+                for i in 0..line.pts.len().saturating_sub(1) {
+                    let a = line.pts[i];
+                    let b = line.pts[i + 1];
+                    let dx = b[0] - a[0];
+                    let dy = b[1] - a[1];
+                    let l2 = dx * dx + dy * dy;
+                    let t =
+                        if l2 > 1e-9 { fmg_js::max(0.0, fmg_js::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
+                    let q: Pt = [a[0] + dx * t, a[1] + dy * t];
+                    let d = math::hypot2(q[0] - e[0], q[1] - e[1]);
+                    // A street already meets the cart road.
+                    if d < 3.0 {
+                        return Some(Entrance { e, q, d: 0.0 });
+                    }
+                    if d <= max_d && best.is_none_or(|b| d < b.d) && self.yard_way(e, q, yr_width_m / 2.0, across_main) {
+                        best = Some(Entrance { e, q, d });
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Whether a point lies within `reach_sq` of a track.
+    fn near_track(pts: &[Pt], x: f64, y: f64, reach_sq: f64) -> bool {
+        for i in 0..pts.len().saturating_sub(1) {
+            if dist_point_to_segment_sq(x, y, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) < reach_sq {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Part of `streetNetworkCutLine`: `segsNear`, `padB`, `onStreet`, `gone` (the goods yard's cart
+    /// roads entered from the street, the raw lines rebuilt, orphaned crossings dropped, and the main
+    /// road network reconnected).
+    pub(crate) fn on_street_part(&mut self) {
+        let station = self.station;
+        let block_m = self.block_m;
+        let yard_lines = self.net.yard_road_lines.clone();
+        for &yr in &yard_lines {
+            let (yr_tier, yr_width_m) = (self.lines[yr].tier, self.lines[yr].width_m);
+            // From its ends, or from along it (a gate in the yard's side).
+            let starts: Vec<Pt> = {
+                let pts = &self.lines[yr].pts;
+                let mut starts: Vec<Pt> = vec![pts[0], pts[pts.len() - 1]];
+                for i in 0..pts.len().saturating_sub(1) {
+                    let a = pts[i];
+                    let b = pts[i + 1];
+                    let n = fmg_js::max(1.0, (math::hypot2(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
+                    let mut k = 1.0;
+                    while k < n {
+                        starts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+                        k += 1.0;
+                    }
+                }
+                starts
+            };
+            let best = self
+                .find_entrance(&starts, yr_width_m, 2.0 * block_m, false)
+                .or_else(|| self.find_entrance(&starts, yr_width_m, f64::INFINITY, true));
+            let Some(best) = best else { continue };
+            if best.d == 0.0 {
+                continue;
+            }
+            let over: Pt =
+                [best.q[0] + ((best.q[0] - best.e[0]) / best.d) * 1.0, best.q[1] + ((best.q[1] - best.e[1]) / best.d) * 1.0];
+            let link_id = self.lines.len();
+            self.lines.push(raw_line(yr_tier, vec![best.e, if best.d < 4.0 { over } else { best.q }], yr_width_m));
+            self.links.push(link_id);
+            // Over the tracks it crosses: a bridge where it crosses a running line at a double-track end, else on the level.
+            let ux = (best.q[0] - best.e[0]) / best.d;
+            let uy = (best.q[1] - best.e[1]) / best.d;
+            let rails = self.rails_between(best.e, best.q);
+            let on_main = |at: Pt| -> bool {
+                self.main_tracks.iter().any(|&ti| Self::near_track(&station.tracks[ti].pts, at[0], at[1], 0.01))
+            };
+            let bridge = rails.iter().any(|r| on_main(r.at) && self.double_track_toward(r.at));
+            // From where the road first comes onto a track's ground to where it leaves the last.
+            let reach_sq = math::pow(2.0 + yr_width_m / 2.0 + 0.5, 2.0);
+            let mut t0 = f64::INFINITY;
+            let mut t1 = f64::NEG_INFINITY;
+            let mut t = 0.0;
+            while t <= best.d {
+                let x = best.e[0] + ux * t;
+                let y = best.e[1] + uy * t;
+                let on_track = station
+                    .tracks
+                    .iter()
+                    .enumerate()
+                    .any(|(ti, tr)| !self.is_freight_track(ti) && Self::near_track(&tr.pts, x, y, reach_sq));
+                if on_track {
+                    t0 = fmg_js::min(t0, t);
+                    t1 = fmg_js::max(t1, t);
+                }
+                t += 0.5;
+            }
+            if t1 < t0 {
+                continue;
+            }
+            t0 = fmg_js::max(0.0, t0 - 0.5);
+            t1 = fmg_js::min(best.d, t1 + 0.5);
+            // A bridge too where the road passes over a running line at a double-track end without cutting a rail of it.
+            let mut over_double = bridge;
+            let mut t = t0;
+            while t <= t1 && !over_double {
+                let x = best.e[0] + ux * t;
+                let y = best.e[1] + uy * t;
+                if self.double_track_toward([x, y]) {
+                    over_double = self.main_tracks.iter().any(|&ti| Self::near_track(&station.tracks[ti].pts, x, y, 4.0));
+                }
+                t += 0.5;
+            }
+            self.net.add_crossing(
+                self.ctx,
+                [best.e[0] + ux * t0, best.e[1] + uy * t0],
+                [best.e[0] + ux * t1, best.e[1] + uy * t1],
+                yr_tier,
+                yr_width_m,
+                over_double,
+                &rails,
+            );
+        }
+        // rawLines = out + links, less the dropped.
+        let mut raw_lines = Vec::with_capacity(self.out.len() + self.links.len());
+        let mut yard_raw: Vec<usize> = Vec::new();
+        for &l in self.out.iter().chain(self.links.iter()) {
+            if self.dropped.contains(&l) {
+                continue;
+            }
+            if self.is_yard.contains(&l) {
+                yard_raw.push(raw_lines.len());
+            }
+            raw_lines.push(self.lines[l].clone());
+        }
+        self.net.raw_lines = raw_lines;
+        self.net.yard_raw = yard_raw;
+        self.net.bridge_of_raw.clear();
+        // A crossing whose street no longer runs beneath it (dropped, or trimmed back) goes with it.
+        let sb = self.sb;
+        let pad_b = 40.0;
+        let mut segs_near: Vec<[f64; 4]> = Vec::new();
+        for l in &self.net.raw_lines {
+            if l.tier == CityStreetTier::RailSpur {
+                continue;
+            }
+            for i in 0..l.pts.len().saturating_sub(1) {
+                let a = l.pts[i];
+                let b = l.pts[i + 1];
+                if fmg_js::max(a[0], b[0]) < sb[0] - pad_b || fmg_js::min(a[0], b[0]) > sb[2] + pad_b {
+                    continue;
+                }
+                if fmg_js::max(a[1], b[1]) < sb[1] - pad_b || fmg_js::min(a[1], b[1]) > sb[3] + pad_b {
+                    continue;
+                }
+                segs_near.push([a[0], a[1], b[0], b[1]]);
+            }
+        }
+        let on_street = |p: Pt| -> bool { segs_near.iter().any(|g| dist_point_to_segment_sq(p[0], p[1], g[0], g[1], g[2], g[3]) < 1.0) };
+        let mut gone: FxHashSet<usize> = FxHashSet::default();
+        for c in &self.net.crossing_ends {
+            if !on_street([(c.from[0] + c.to[0]) / 2.0, (c.from[1] + c.to[1]) / 2.0]) {
+                gone.extend(c.lines.iter().copied());
+            }
+        }
+        if !gone.is_empty() {
+            let keep: Vec<_> = std::mem::take(&mut self.net.crossings)
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| !gone.contains(i))
+                .map(|(_, l)| l)
+                .collect();
+            self.net.crossings = keep;
+        }
+        // Reconnect any external-gate or main arterial severed from the primary network by station cutting.
+        self.net.ensure_main_road_connectivity(self.ctx);
+        self.net.flush_new_bridges();
+    }
+}

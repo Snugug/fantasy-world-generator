@@ -285,9 +285,7 @@ pub fn project_languages_to_cells(state: &mut WorldState) {
 /// spoken settlement language shares, and cell CSR projections.
 pub fn generate_languages_spread(state: &mut WorldState) {
     if state.languages.is_empty() && !state.cultures.is_empty() {
-        // `seedLanguages(state)`: reached only when the settlements stage made no languages, which
-        // none of the reference worlds does; not ported yet.
-        unimplemented!("seedLanguages (languages/seed-languages.ts) is not ported");
+        super::seed_languages::seed_languages(state);
     }
     if state.languages.is_empty() {
         project_languages_to_cells(state);
