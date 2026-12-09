@@ -1,5 +1,6 @@
 import type { WorldState } from '@fantasy-maps/core';
-import { completeTransportNetworks } from '@fantasy-maps/generator';
+import './init-worldgen.js';
+import { completeTransportNetworks } from '@fantasy-maps/worldgen';
 
 /**
  * Plans rail, airships and teleportation for a world that was generated without them, away from

@@ -66,6 +66,8 @@ export function initWorldgen(source?: Parameters<typeof initWasm>[0]): Promise<v
 function replaceInPlace(target: WorldState, next: WorldState): WorldState {
   const t = target as unknown as Record<string, unknown>;
   const n = next as unknown as Record<string, unknown>;
+  // The WASM copy made for city synthesis shows the old world now.
+  releaseWorld(target);
   for (const k of Object.keys(t)) if (!(k in n)) delete t[k];
   for (const k of Object.keys(n)) t[k] = n[k];
   return target;

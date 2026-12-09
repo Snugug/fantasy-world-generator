@@ -9,7 +9,7 @@ import type {
   TileCoord,
   WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/worldgen';
 import type { SpatialQueryEngine, SubdivisionOverlaySources, TilePipeline, VoronoiTopology } from '@fantasy-maps/tiles';
 
 const MAX_CACHED_CITIES = 256;

@@ -190,6 +190,9 @@ importers:
       '@fantasy-maps/tiles':
         specifier: workspace:*
         version: link:../tiles
+      '@fantasy-maps/worldgen':
+        specifier: workspace:*
+        version: link:../worldgen
       svelte:
         specifier: ^5.16.0
         version: 5.57.3

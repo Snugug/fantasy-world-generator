@@ -9,9 +9,12 @@
     "directory": "packages/worldgen"
   },
   "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "scripts": {
     "harness:build": "node scripts/build-harness.mjs",
-    "checkpoints": "node scripts/build-harness.mjs && node harness/dist/checkpoints.mjs"
+    "checkpoints": "node scripts/build-harness.mjs && node harness/dist/checkpoints.mjs",
+    "build:wasm": "scripts/build-wasm.sh"
   },
   "dependencies": {
     "@fantasy-maps/core": "workspace:*",

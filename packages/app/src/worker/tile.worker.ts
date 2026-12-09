@@ -1,3 +1,4 @@
+import './init-worldgen.js';
 import type {
   RealizedRuralSiteGeometry,
   RealizedSettlementGeometry,
@@ -6,7 +7,7 @@ import type {
   TileCoord,
   WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/worldgen';
 import {
   TilePipeline,
   type CompiledTilePayload,
