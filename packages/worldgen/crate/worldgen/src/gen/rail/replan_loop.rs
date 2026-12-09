@@ -3,7 +3,7 @@
 //! Plans, reads the drawn track, bars what broke a rule and plans again, until nothing is barred or
 //! the rounds run out.
 
-use super::drawn_steps::{steps_too_steep_as_drawn, steps_tunnelled_over_cap};
+use super::drawn_steps::{steps_too_steep_as_drawn_kept, steps_tunnelled_over_cap};
 use super::replan_checks::{pair_of, pair_str};
 use super::replan_main_lines::MainLineCheck;
 use super::replan_state::Replan;
@@ -50,7 +50,7 @@ impl<'a> Replan<'a> {
             }
             let fresh: Vec<u32> = {
                 let out: Vec<&Route> = self.loop_.out.iter().collect();
-                let mut v = steps_too_steep_as_drawn(ground, state, &out);
+                let mut v = steps_too_steep_as_drawn_kept(ground, state, &out, &mut self.state.steep_kept);
                 let barred = &self.state.barred;
                 v.extend(steps_tunnelled_over_cap(
                     ground,

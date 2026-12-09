@@ -58,13 +58,13 @@ impl Heur<'_> {
     }
 }
 
-/// `cellOk(w)`.
+/// `cellOk(w)`. `goal_stamp[w] == gen`: `w` is one of the search's goals (`q.goals.has(w)`).
 #[inline]
-fn cell_ok(world: &PlanWorld<'_>, q: &LegQuery<'_>, w: u32) -> bool {
+fn cell_ok(world: &PlanWorld<'_>, q: &LegQuery<'_>, w: u32, goal_stamp: &[u32], gen: u32) -> bool {
     let wu = w as usize;
     world.land_comp[wu] == q.land
         && q.band.is_none_or(|b| b[wu] == 1)
-        && q.forbid.is_none_or(|f| f[wu] != 1 || q.goals.contains_key(&w))
+        && q.forbid.is_none_or(|f| f[wu] != 1 || goal_stamp[wu] == gen)
 }
 
 /// `trackOut(station, t)`: the cells along the track from `station` through its neighbour `t`, up to the first station or junction.
@@ -134,7 +134,14 @@ impl<'a> Plan<'a> {
             legs.leg_scratch_stamp.fill(0);
             legs.leg_touch_stamp.fill(0);
             legs.heur_stamp.fill(0);
+            legs.goal_stamp.fill(0);
+            legs.junction_stamp.fill(0);
+            legs.end_zone_stamp.fill(0);
             legs.leg_gen = 1;
+        }
+        for (&goal, &extra) in q.goals.iter() {
+            legs.goal_stamp[goal as usize] = legs.leg_gen;
+            legs.goal_extra[goal as usize] = extra;
         }
         legs.touch(q.from);
         for &goal in q.goals.keys() {
@@ -149,16 +156,17 @@ impl<'a> Plan<'a> {
         let heur = Heur { mesh, goal_cells: &goal_cells, cos_lat, km_per_deg, gen: legs.leg_gen };
         let gen = legs.leg_gen;
         // Near the leg's own ends a line may run beside the track it leaves or joins (the throat).
-        let mut end_zone: FxHashSet<u32> = FxHashSet::default();
+        // `endZone` (a set: only added to and looked up), as `end_zone_stamp[c] == gen`.
         for c0 in std::iter::once(q.from).chain(goal_cells.iter().copied()) {
             let mut front = vec![c0];
-            end_zone.insert(c0);
+            legs.end_zone_stamp[c0 as usize] = gen;
             for _ in 0..3 {
                 let mut next = Vec::new();
                 for &c in &front {
                     for k in offs[c as usize]..offs[c as usize + 1] {
                         let nb = ids[k as usize];
-                        if end_zone.insert(nb) {
+                        if legs.end_zone_stamp[nb as usize] != gen {
+                            legs.end_zone_stamp[nb as usize] = gen;
                             next.push(nb);
                         }
                     }
@@ -170,10 +178,10 @@ impl<'a> Plan<'a> {
         for he in offs[q.from as usize]..e0 {
             let w = ids[he as usize];
             legs.touch(w);
-            if !cell_ok(world, q, w) {
+            if !cell_ok(world, q, w, &legs.goal_stamp, gen) {
                 continue;
             }
-            if world.rail_graph.has_node(w) && !q.goals.contains_key(&w) {
+            if world.rail_graph.has_node(w) && legs.goal_stamp[w as usize] != gen {
                 continue;
             }
             if world.rail_graph.edges.contains(&edge_key(q.from, w)) {
@@ -234,7 +242,7 @@ impl<'a> Plan<'a> {
                 for he in offs[j as usize]..offs[j as usize + 1] {
                     let w = ids[he as usize];
                     legs.touch(w);
-                    if !cell_ok(world, q, w) || (world.rail_graph.has_node(w) && !q.goals.contains_key(&w)) {
+                    if !cell_ok(world, q, w, &legs.goal_stamp, gen) || (world.rail_graph.has_node(w) && legs.goal_stamp[w as usize] != gen) {
                         continue;
                     }
                     let cos = dot(track_dir, dir_of(world, j, w));
@@ -263,7 +271,7 @@ impl<'a> Plan<'a> {
                     heap.push(he, g0 + hw);
                     // The branch may run beside the track it has just left.
                     for n in offs[j as usize]..offs[j as usize + 1] {
-                        end_zone.insert(ids[n as usize]);
+                        legs.end_zone_stamp[ids[n as usize] as usize] = gen;
                     }
                 }
             }
@@ -291,10 +299,11 @@ impl<'a> Plan<'a> {
                             Some(had) => had.1 > extra,
                         };
                         if better {
+                            legs.junction_stamp[j as usize] = gen;
                             junction_goal.insert(j, (suffix, extra));
                         }
                         for n in offs[j as usize]..offs[j as usize + 1] {
-                            end_zone.insert(ids[n as usize]);
+                            legs.end_zone_stamp[ids[n as usize] as usize] = gen;
                         }
                     }
                 }
@@ -328,7 +337,8 @@ impl<'a> Plan<'a> {
                     leg_closest = hv;
                 }
             }
-            if let Some(&goal_extra) = q.goals.get(&v) {
+            if legs.goal_stamp[v as usize] == gen {
+                let goal_extra = legs.goal_extra[v as usize];
                 // Arrival: it must fit the tracks already at the goal.
                 let empty = world.rail_graph.node_neighbors.get(&v).is_none_or(|t| t.is_empty());
                 let mut ok = if empty { 1.0 } else { admit_with(world, &world.rail_graph, world.rail_graph.start_cos, v, u) };
@@ -402,10 +412,10 @@ impl<'a> Plan<'a> {
                     for hwx in offs[w as usize]..ew {
                         let x = ids[hwx as usize];
                         legs.touch(x);
-                        if x == v || x == u || !cell_ok(world, q, x) || legs.dry_flag[x as usize] != 1 {
+                        if x == v || x == u || !cell_ok(world, q, x, &legs.goal_stamp, gen) || legs.dry_flag[x as usize] != 1 {
                             continue;
                         }
-                        if world.rail_graph.has_node(x) && !q.goals.contains_key(&x) && !junction_goal.contains_key(&x) {
+                        if world.rail_graph.has_node(x) && legs.goal_stamp[x as usize] != gen && legs.junction_stamp[x as usize] != gen {
                             continue;
                         }
                         let out_d = dir_of(world, v, x);
@@ -444,15 +454,15 @@ impl<'a> Plan<'a> {
                     }
                     continue;
                 }
-                if w == u || !cell_ok(world, q, w) {
+                if w == u || !cell_ok(world, q, w, &legs.goal_stamp, gen) {
                     continue;
                 }
                 let ring_w = world.rail_graph.rail_ring_dist[w as usize];
-                if ring_w == 0 && !q.goals.contains_key(&w) && !junction_goal.contains_key(&w) {
+                if ring_w == 0 && legs.goal_stamp[w as usize] != gen && legs.junction_stamp[w as usize] != gen {
                     continue;
                 }
                 // No running beside other track away from stations.
-                if ring_w == 1 && world.rail_graph.station_ring[w as usize] != 1 && !end_zone.contains(&w) {
+                if ring_w == 1 && world.rail_graph.station_ring[w as usize] != 1 && legs.end_zone_stamp[w as usize] != gen {
                     continue;
                 }
                 if legs.he_dir_x[h2].is_nan() {
@@ -473,7 +483,7 @@ impl<'a> Plan<'a> {
                     legs.turn_of[ti] = turn;
                 }
                 c += turn * turn * TURN_COST_PER_RAD2 * world.he_metrics.dist_meters[h2] as f64;
-                if world.rail_graph.rail_ring_dist[w as usize] <= 2 && world.rail_graph.station_ring[w as usize] != 1 && !q.goals.contains_key(&w) {
+                if world.rail_graph.rail_ring_dist[w as usize] <= 2 && world.rail_graph.station_ring[w as usize] != 1 && legs.goal_stamp[w as usize] != gen {
                     c *= PARALLEL_COST;
                 }
                 let ng = g + c;
