@@ -236,6 +236,8 @@ pub struct RouteSearchScratch {
     /// `to_goal_stamp` (made when first wanted).
     pub to_goal: Option<Vec<f64>>,
     pub to_goal_stamp: Option<Vec<u32>>,
+    /// The open set of the searches that can use a decrease-key heap (see `OpenSet`).
+    pub heap: crate::indexed_heap::IndexedHeap,
 }
 
 pub fn create_route_search_scratch(cell_count: usize) -> RouteSearchScratch {
@@ -248,6 +250,7 @@ pub fn create_route_search_scratch(cell_count: usize) -> RouteSearchScratch {
         gen: 0,
         to_goal: None,
         to_goal_stamp: None,
+        heap: crate::indexed_heap::IndexedHeap::new(),
     }
 }
 
@@ -269,4 +272,8 @@ pub struct RouteSpatialCache {
     pub cell_visual_elev: Vec<f32>,
     pub half_edge_dist_meters: Vec<f32>,
     pub half_edge_eff_elev: Vec<f32>,
+    /// Per mesh half-edge `cur -> nb`: whether a sea search may step along it, i.e.
+    /// `isOceanCell(nb) && findSafeOceanCrossing(cur, nb) !== null` (both pure for the cache's
+    /// world): 0 not yet known, 1 yes, -1 no.
+    pub sea_step: Vec<std::cell::Cell<i8>>,
 }

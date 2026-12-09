@@ -207,5 +207,6 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
         cell_visual_elev,
         half_edge_dist_meters,
         half_edge_eff_elev,
+        sea_step: (0..nb_ids.len()).map(|_| std::cell::Cell::new(0)).collect(),
     }
 }

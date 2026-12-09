@@ -4,6 +4,7 @@
 //! non-stale pop comes in (dist, id) order and no settled state is ever improved, so popping each
 //! state once at its final key visits the states in the same order with the same relaxations.
 
+#[derive(Clone, Debug)]
 pub struct IndexedHeap {
     keys: Vec<f64>,
     ids: Vec<u32>,
@@ -118,5 +119,33 @@ impl IndexedHeap {
 impl Default for IndexedHeap {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The open set of an A*/Dijkstra search ported with a lazy-deletion `MinHeap`: either that heap,
+/// or an [`IndexedHeap`] when the search's pushes only ever lower a queued id's key. Then the
+/// lazy heap's live pops (the first pop of each id; later ones are stale and skipped by the search)
+/// come in (key, id) order of the ids' current keys, which is the indexed heap's pop order, so the
+/// search visits and relaxes the same states in the same order.
+pub enum OpenSet<'h> {
+    Lazy(crate::gen::min_heap::MinHeap),
+    Indexed(&'h mut IndexedHeap),
+}
+
+impl OpenSet<'_> {
+    #[inline]
+    pub fn push(&mut self, id: u32, key: f64) {
+        match self {
+            OpenSet::Lazy(h) => h.push(id, key),
+            OpenSet::Indexed(h) => h.push_or_decrease(id, key),
+        }
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<(u32, f64)> {
+        match self {
+            OpenSet::Lazy(h) => h.pop(),
+            OpenSet::Indexed(h) => h.pop(),
+        }
     }
 }

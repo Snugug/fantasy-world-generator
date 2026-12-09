@@ -6,7 +6,7 @@ use super::smooth_single_road_chain_coords::{has_dry_cell_crossing, MeshPathResu
 use crate::core::WorldState;
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
-use crate::gen::min_heap::MinHeap;
+use crate::indexed_heap::OpenSet;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use fmg_js::JsSet;
 
@@ -56,7 +56,8 @@ pub fn find_mesh_path(
     if scratch.to_goal_stamp.is_none() {
         scratch.to_goal_stamp = Some(vec![0; n]);
     }
-    let RouteSearchScratch { g_score, raw_meters: scratch_raw_meters, came_from, closed, stamp, to_goal, to_goal_stamp, .. } = scratch;
+    let RouteSearchScratch { g_score, raw_meters: scratch_raw_meters, came_from, closed, stamp, to_goal, to_goal_stamp, heap, .. } =
+        scratch;
     let to_goal = to_goal.as_mut().unwrap();
     let to_goal_stamp = to_goal_stamp.as_mut().unwrap();
     let no_settlements: SettlementByCell = SettlementByCell::default();
@@ -67,15 +68,18 @@ pub fn find_mesh_path(
     came_from[start_cell] = -1;
     closed[start_cell] = 0;
 
-    let mut open = MinHeap::new();
+    // One start, and every later push lowers the cell's key (h is fixed per cell and g only
+    // drops): the decrease-key heap pops in the lazy heap's order (see `OpenSet`).
+    heap.reset(n);
+    let mut open = OpenSet::Indexed(heap);
     open.push(start_cell as u32, 0.0);
 
     let goal_lon = mesh.cell_lon[goal_cell] as f64;
     let goal_lat = mesh.cell_lat[goal_cell] as f64;
     let heuristic_factor = DEG_TO_RAD * meta.planet_radius_meters * opts.min_cost_per_meter;
 
-    while open.size() > 0 {
-        let cur = open.pop().unwrap().0 as usize;
+    while let Some((cur, _)) = open.pop() {
+        let cur = cur as usize;
         let cur_g = g_score[cur];
 
         if cur == goal_cell {
