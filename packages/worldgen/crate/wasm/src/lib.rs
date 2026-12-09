@@ -12,6 +12,13 @@ fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
+/// Turns the deliberate fixes off (`true`: output byte-identical to the TypeScript generator) or
+/// on (`false`, the default). For the differential checks; the app never calls it.
+#[wasm_bindgen]
+pub fn set_ts_compat(on: bool) {
+    fmg_worldgen::compat::set_ts_compat(on);
+}
+
 /// `generateWorld({ worldSeed, ...overrides }, { stopBeforeTransport, onProgress })`.
 /// `params` is the JSB of the options object; `on_progress(stageIndex, isEnd)` is called around each
 /// stage (may be undefined).

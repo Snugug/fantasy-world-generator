@@ -198,6 +198,17 @@ cache contents left over from earlier stages, so a fresh context per stage is co
 * Test with `--release` builds of the CLI (debug is too slow for whole worlds).
 * Commit in small steps on your branch with messages `feat(worldgen): port <area>`.
 
+## Deliberate fixes
+
+The port is a pure refactor except for the fixes listed in `crate/worldgen/src/compat.rs`, each
+behind the TS-compatibility switch. With it on, the output is byte-identical to the TS; with it off
+(the default in WASM, so what the app ships) the fixes apply. The native CLI is the differential
+tool, so it runs TS-compatible unless `FMG_FIXES=1`; the WASM package exposes `setTsCompat`, which
+`harness/app-path.ts` turns on. Every `check-*.sh` comparing against TS therefore keeps passing.
+Each fix has its own check of the property it restores (`scripts/check-junctions.sh` for road
+junctions). Mark every fixed line with `crate::compat::ts_compat()` and a `Fix (crate::compat)`
+comment, so a reviewer can find each departure from the TS.
+
 ## Machine load
 
 This machine froze once with every core busy and a load average near 133. Keep the load low:

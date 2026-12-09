@@ -62,6 +62,14 @@ export function initWorldgen(source?: Parameters<typeof initWasm>[0]): Promise<v
   return ready;
 }
 
+/**
+ * `true`: turn off the generator's deliberate fixes, for output byte-identical to
+ * `@fantasy-maps/generator` (the differential checks). Default `false`: the fixes apply.
+ */
+export function setTsCompat(on: boolean): void {
+  wasm.set_ts_compat(on);
+}
+
 /** Replaces `target`'s own properties with `next`'s, keeping `target`'s identity. */
 function replaceInPlace(target: WorldState, next: WorldState): WorldState {
   const t = target as unknown as Record<string, unknown>;

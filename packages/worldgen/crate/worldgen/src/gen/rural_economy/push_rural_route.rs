@@ -28,7 +28,7 @@ fn push_rural_route(
     start_coord: [f64; 2],
     from_settlement_id: i32,
     surface: LandRouteSurface,
-) {
+) -> Vec<[f64; 2]> {
     let mut smooth_pts: Vec<[f64; 2]>;
     if cell_chain_from_network.len() >= 2 {
         smooth_pts = {
@@ -44,7 +44,7 @@ fn push_rural_route(
         smooth_pts = vec![[fround(start_coord[0]), fround(start_coord[1])], [fround(site.lon), fround(site.lat)]];
     }
     if smooth_pts.len() < 2 {
-        return;
+        return Vec::new();
     }
     let mut flat = Float32Array::zeros(smooth_pts.len() * 2);
     let mut length_m = 0.0;
@@ -79,6 +79,26 @@ fn push_rural_route(
         key_order: RURAL_ROUTE_KEY_ORDER.to_vec(),
     };
     rural_routes.push(route);
+    smooth_pts
+}
+
+/// The point of the polyline `pts` nearest `p` (planar in degrees, as the TS spur geometry is).
+fn nearest_point_on(pts: &[[f64; 2]], p: [f64; 2]) -> [f64; 2] {
+    let mut best = pts[0];
+    let mut best_d = f64::INFINITY;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) };
+        let q = [a[0] + t * dx, a[1] + t * dy];
+        let d = (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]);
+        if d < best_d {
+            best_d = d;
+            best = q;
+        }
+    }
+    best
 }
 
 /// Part of `generateRuralEconomy`: `pushRuralRoute`.
@@ -227,7 +247,7 @@ pub fn rural_economy_push_rural_route(
                 .map(|&i| state.settlements[i].id as i32)
                 .or_else(|| network_sett_by_cell.get(&goal).copied())
                 .unwrap_or(site.nearest_settlement_id as i32);
-            push_rural_route(
+            let spur_pts = push_rural_route(
                 state,
                 &smooth_sbc,
                 r,
@@ -242,10 +262,15 @@ pub fn rural_economy_push_rural_route(
             // Register spur cells so neighboring mines/smelters branch cleanly off this haulage road
             for &cid in &cell_chain_from_network[1..] {
                 if let std::collections::hash_map::Entry::Vacant(e) = network_coord_by_cell.entry(cid) {
+                    let centre = [mesh.cell_lon[cid as usize] as f64, mesh.cell_lat[cid as usize] as f64];
                     e.insert(if cid == start_cell {
                         [site.lon, site.lat]
+                    } else if !crate::compat::ts_compat() && spur_pts.len() >= 2 {
+                        // Fix (crate::compat): a spur that later branches here starts on this
+                        // spur's road, not at the cell centre the road does not pass through.
+                        nearest_point_on(&spur_pts, centre)
                     } else {
-                        [mesh.cell_lon[cid as usize] as f64, mesh.cell_lat[cid as usize] as f64]
+                        centre
                     });
                     network_sett_by_cell.insert(cid, from_id);
                 }

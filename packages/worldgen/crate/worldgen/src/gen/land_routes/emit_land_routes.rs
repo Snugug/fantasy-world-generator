@@ -321,12 +321,13 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
         max_tonnes = fmg_js::max(max_tonnes, t.market + t.goods + t.state);
     }
 
+    let road_degree = |c: usize| net.road_graph.node_neighbors.get(&c).map_or(0, |n| n.len());
     let routes: Vec<Route> = pieces
         .iter()
         .enumerate()
         .map(|(i, piece)| {
             let t = &tonnage[i];
-            let coords = assemble_road_coords(state, &chain_by_edge, &settlement_by_cell, &piece.cells).unwrap_or_else(|| {
+            let coords = assemble_road_coords(state, &chain_by_edge, &settlement_by_cell, &piece.cells, &road_degree).unwrap_or_else(|| {
                 let pts = smooth_single_road_chain_coords(state, &piece.cells, &settlement_by_cell);
                 let mut flat: Vec<f32> = Vec::with_capacity(pts.len() * 2);
                 for p in pts {

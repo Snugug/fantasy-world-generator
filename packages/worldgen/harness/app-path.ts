@@ -102,6 +102,8 @@ function build(
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 await wg.initWorldgen(fs.readFileSync(path.join(here, '../../wasm/fmg_wasm_bg.wasm')));
+// Against the TS: the deliberate fixes off (`--fixes` keeps them, for the shipped world in --dump).
+wg.setTsCompat(!args.includes('--fixes'));
 
 let failures = 0;
 const ts = build(tsGenerateWorld as never, tsRescaleWorldState, tsRecomputeWorldClimate as never, tsCompleteTransportNetworks);

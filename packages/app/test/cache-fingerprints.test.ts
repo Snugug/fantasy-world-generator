@@ -20,6 +20,11 @@ describe('the world fingerprint', () => {
       'app/src/worker/world-stages.ts',
       'app/src/lib/map-a11y/worker-helpers.ts',
       'app/src/lib/map-a11y/worker-helpers/extract-natural-landmarks.ts',
+      'worldgen/src/index.ts',
+      'worldgen/crate/Cargo.lock',
+      'worldgen/crate/js/src/lib.rs',
+      'worldgen/crate/worldgen/src/lib.rs',
+      'worldgen/crate/wasm/src/lib.rs',
     ]) {
       write(p, p);
     }
@@ -32,6 +37,19 @@ describe('the world fingerprint', () => {
       const before = hashSources(dir, WORLD_SOURCES);
       const tilesBefore = hashSources(dir, TILE_SOURCES);
       write('app/src/worker/world-stages.ts', 'another route');
+      expect(hashSources(dir, WORLD_SOURCES)).not.toBe(before);
+      expect(hashSources(dir, TILE_SOURCES)).not.toBe(tilesBefore);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('changes with the Rust/WASM generator the app runs', () => {
+    const { dir, write } = tree();
+    try {
+      const before = hashSources(dir, WORLD_SOURCES);
+      const tilesBefore = hashSources(dir, TILE_SOURCES);
+      write('worldgen/crate/worldgen/src/gen/roads.rs', 'a fix');
       expect(hashSources(dir, WORLD_SOURCES)).not.toBe(before);
       expect(hashSources(dir, TILE_SOURCES)).not.toBe(tilesBefore);
     } finally {
