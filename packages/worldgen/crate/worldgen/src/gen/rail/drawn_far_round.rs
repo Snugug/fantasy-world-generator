@@ -25,8 +25,33 @@ pub fn drawn_far_round_pairs(
     rail: &[&Route],
     ports: &impl IdSet,
     limits: &FarRoundLimits,
-    mut kept: Option<&mut DrawnReadings>,
+    kept: Option<&mut DrawnReadings>,
 ) -> JsSet<String> {
+    far_round_pairs(state, rail, ports, limits, kept, None).expect("no bound given")
+}
+
+/// [`drawn_far_round_pairs`] for a caller that only wants the pairs when every one of them is in
+/// `within`: None as soon as a pair outside it is found (the readings kept so far stay kept; they
+/// are a pure cache).
+pub fn drawn_far_round_pairs_within(
+    state: &WorldState,
+    rail: &[&Route],
+    ports: &impl IdSet,
+    limits: &FarRoundLimits,
+    kept: Option<&mut DrawnReadings>,
+    within: &JsSet<String>,
+) -> Option<JsSet<String>> {
+    far_round_pairs(state, rail, ports, limits, kept, Some(within))
+}
+
+fn far_round_pairs(
+    state: &WorldState,
+    rail: &[&Route],
+    ports: &impl IdSet,
+    limits: &FarRoundLimits,
+    mut kept: Option<&mut DrawnReadings>,
+    within: Option<&JsSet<String>>,
+) -> Option<JsSet<String>> {
     let r_m = state.meta.planet_radius_meters;
     let by_id = settlements_by_id(state, kept.as_deref_mut());
     let mut tracks: JsMap<i32, Vec<usize>> = js_map();
@@ -220,12 +245,17 @@ pub fn drawn_far_round_pairs(
             }
             let by_rail = best.as_ref().unwrap().get(&to).copied().unwrap_or(f64::NAN);
             if over_limit(straight, by_rail) {
-                out.insert(format!("{from}~{to}"));
+                let key = format!("{from}~{to}");
+                if within.is_some_and(|w| !w.contains(&key)) {
+                    keep_settlements_by_id(kept, by_id);
+                    return None;
+                }
+                out.insert(key);
             }
         }
     }
     keep_settlements_by_id(kept, by_id);
-    out
+    Some(out)
 }
 
 /// Ends of lines on the drawn track pointed (within `coneDeg` of the track carried on past the end) at
