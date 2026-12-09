@@ -32,6 +32,8 @@ pub struct EmitTrunks {
     pub next_id: u32,
     /// The route laid over each piece of track (by edge key), as an index into `out`.
     pub edge_route: FxHashMap<u64, usize>,
+    /// Box of each route of `out` (`emit::track_box`) with the point count it was worked out for.
+    pub out_box: std::cell::RefCell<Vec<(usize, [f64; 4])>>,
 }
 
 /// What `onTrunk` returns: where a stretch leaves (or joins) a route already laid at a junction cell,
@@ -168,6 +170,7 @@ impl Emit<'_, '_> {
             out: Vec::new(),
             next_id: self.args.start_route_id,
             edge_route: FxHashMap::default(),
+            out_box: Default::default(),
         };
     }
 

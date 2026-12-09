@@ -139,7 +139,7 @@ impl<'a> Plan<'a> {
                 if self.world.settlement_cells.contains(&v) {
                     return false;
                 }
-                if g.nodes.contains(&v) {
+                if g.has_node(v) {
                     return false;
                 }
                 if own.contains(&v) {
@@ -190,7 +190,7 @@ impl<'a> Plan<'a> {
                 if self.world.settlement_cells.contains(&v) {
                     return format!("through {name}");
                 }
-                if g.nodes.contains(&v) {
+                if g.has_node(v) {
                     return format!("onto other track at {name}");
                 }
                 if own.contains(&v) {
@@ -249,7 +249,7 @@ impl<'a> Plan<'a> {
                 if dot(self.dir_of(a, b), self.dir_of(b, c)) >= 0.0 {
                     continue;
                 }
-                if g.nodes.contains(&b) {
+                if g.has_node(b) {
                     let mut mine: FxHashSet<u32> = cur.iter().copied().collect();
                     mine.remove(&b);
                     let mut seen: FxHashSet<u32> = FxHashSet::default();
