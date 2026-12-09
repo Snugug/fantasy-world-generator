@@ -24,7 +24,7 @@ Checkpoints (`<ckptDir>/<world>/<name>.jsb`), in pipeline order:
 `params, mesh, topology, climate-hydrology, biomes, settlements-polities, routes, cultures-spread,
 religions, languages-spread, settlement-ontologies, rural-economy, transport, op-<world-op>`,
 plus `cities.jsb` / `rural-sites.jsb`. Stage `X` takes the checkpoint before it and must produce
-checkpoint `X`. The reference set lives at `/tmp/claude-1000/s/712175311989/scratchpad/ckpt`
+checkpoint `X`. The reference set lives at `$FMG_CKPT` (default `~/.cache/fmg-worldgen/ckpt`; it survives reboots)
 (regenerate with the commands above if it is missing).
 
 Run a Rust stage with the native CLI and compare:
@@ -197,3 +197,11 @@ cache contents left over from earlier stages, so a fresh context per stage is co
 * `cargo build` warnings-clean; `cargo clippy` not required. Keep `unsafe` out.
 * Test with `--release` builds of the CLI (debug is too slow for whole worlds).
 * Commit in small steps on your branch with messages `feat(worldgen): port <area>`.
+
+## Machine load
+
+This machine froze once with every core busy and a load average near 133. Keep the load low:
+* Do not start helper agents.
+* Build only through the shared lock (`flock $FMG_BUILD_LOCK cargo ...`; the scripts already use it).
+* Run at most one TS harness/reference run (`node harness/dist/...`) at a time, and compare one
+  world at a time.

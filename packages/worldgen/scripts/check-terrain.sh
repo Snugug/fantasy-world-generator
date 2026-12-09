@@ -22,7 +22,7 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$here/../crate"
 compare="$here/../harness/dist/compare-cli.mjs"
-ckpt="${1:-/tmp/claude-1000/s/712175311989/scratchpad/ckpt}"
+ckpt="${1:-${FMG_CKPT:-$HOME/.cache/fmg-worldgen/ckpt}}"
 shift || true
 
 cargo build --release --offline --quiet --manifest-path "$crate/Cargo.toml" --bin fmg-cli || exit 2
