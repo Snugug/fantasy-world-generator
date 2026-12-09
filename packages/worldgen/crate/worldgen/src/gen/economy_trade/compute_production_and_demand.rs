@@ -222,6 +222,7 @@ pub fn is_water(mode: TransportMode) -> bool {
 
 /// Each node's edges, in the order of `graph.edges`.
 #[derive(Clone, Debug)]
+#[derive(Default)]
 pub struct Adjacency {
     pub start: Vec<usize>,
     pub edge: Vec<usize>,

@@ -11,7 +11,7 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
     get_route_spatial_cache, half_edge_index, is_dry_land_cell, road_edge_key, RoadEdgeKey, RouteSpatialCache,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -84,50 +84,54 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                     continue;
                 }
                 let limit = REDUNDANT_DETOUR_RATIO * len * (1.0 + 1e-12);
-                let mut best: FxHashMap<usize, f64> = FxHashMap::default();
-                best.insert(from, 0.0);
-                let mut prev: FxHashMap<usize, usize> = FxHashMap::default();
-                let mut heap = MinHeap::new();
-                heap.push(from as u32, 0.0);
-                let mut reached = false;
-                while heap.size() > 0 {
-                    let (c, key) = pop_cell(&mut heap).unwrap();
-                    if key > best[&c] {
-                        continue;
-                    }
-                    if c == to {
-                        reached = true;
-                        break;
-                    }
-                    let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
-                    for &nb in nbs.iter() {
-                        let ek = road_edge_key(c, nb);
-                        let sf = net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail);
-                        if own.contains(&ek) || sf == RoadSurface::Trail || net.pinned_edges.contains(&ek) {
-                            continue;
+                let alt = crate::dense::with_f64_map(|best| {
+                    crate::dense::with_usize_map(|prev| {
+                        best.insert(from, 0.0);
+                        let mut heap = MinHeap::new();
+                        heap.push(from as u32, 0.0);
+                        let mut reached = false;
+                        while heap.size() > 0 {
+                            let (c, key) = pop_cell(&mut heap).unwrap();
+                            if key > best.get(c).unwrap() {
+                                continue;
+                            }
+                            if c == to {
+                                reached = true;
+                                break;
+                            }
+                            let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
+                            for &nb in nbs.iter() {
+                                let ek = road_edge_key(c, nb);
+                                let sf = net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail);
+                                if own.contains(&ek) || sf == RoadSurface::Trail || net.pinned_edges.contains(&ek) {
+                                    continue;
+                                }
+                                if surface_rank(sf) < surface_rank(surface)
+                                    && !build_cost(state, c, nb, half_edge_index(state, c, nb), surface, river_threshold).is_finite()
+                                {
+                                    continue;
+                                }
+                                let d = key + km(c, nb);
+                                if d > limit || d >= best.get(nb).unwrap_or(f64::INFINITY) {
+                                    continue;
+                                }
+                                best.insert(nb, d);
+                                prev.insert(nb, c);
+                                heap.push(nb as u32, d);
+                            }
                         }
-                        if surface_rank(sf) < surface_rank(surface)
-                            && !build_cost(state, c, nb, half_edge_index(state, c, nb), surface, river_threshold).is_finite()
-                        {
-                            continue;
+                        if !reached {
+                            return None;
                         }
-                        let d = key + km(c, nb);
-                        if d > limit || d >= best.get(&nb).copied().unwrap_or(f64::INFINITY) {
-                            continue;
+                        let mut alt = vec![to];
+                        while alt[alt.len() - 1] != from {
+                            alt.push(prev.get(alt[alt.len() - 1]).unwrap());
                         }
-                        best.insert(nb, d);
-                        prev.insert(nb, c);
-                        heap.push(nb as u32, d);
-                    }
-                }
-                if !reached {
-                    continue;
-                }
-                let mut alt = vec![to];
-                while alt[alt.len() - 1] != from {
-                    alt.push(prev[&alt[alt.len() - 1]]);
-                }
-                alt.reverse();
+                        alt.reverse();
+                        Some(alt)
+                    })
+                });
+                let Some(alt) = alt else { continue };
                 let on_alt: FxHashSet<usize> = alt.iter().copied().collect();
                 let mesh = &state.mesh;
                 let skirts = alt[1..alt.len() - 1].iter().any(|&c| {

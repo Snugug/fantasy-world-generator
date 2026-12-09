@@ -109,6 +109,36 @@ pub fn switchback_factor(grade: f64, tier: RoadSurface) -> f64 {
 
 /// Effective length (km) of a road at `tier` along a half-edge.
 pub fn road_effective_km(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
+    if !is_step(state, u, v, half_edge_index) {
+        return road_effective_km_uncached(state, u, v, half_edge_index, tier);
+    }
+    // Pure in (world, half-edge, tier): memoised while a `MemoScope` is open.
+    let n = state.mesh.cell_neighbor_ids.len();
+    crate::memo::memo_half_edge(crate::memo::HE_ROAD_EFFECTIVE_KM + surface_slot(tier), 0, half_edge_index, n, || {
+        road_effective_km_uncached(state, u, v, half_edge_index, tier)
+    })
+}
+
+/// True when half-edge `i` is the step from `u` to `v`.
+#[inline]
+fn is_step(state: &WorldState, u: usize, v: usize, i: usize) -> bool {
+    let mesh = &state.mesh;
+    u + 1 < mesh.cell_neighbor_offsets.len()
+        && i >= mesh.cell_neighbor_offsets[u] as usize
+        && i < mesh.cell_neighbor_offsets[u + 1] as usize
+        && mesh.cell_neighbor_ids[i] as usize == v
+}
+
+#[inline]
+fn surface_slot(s: RoadSurface) -> usize {
+    match s {
+        RoadSurface::Trail => 0,
+        RoadSurface::UnpavedRoad => 1,
+        RoadSurface::PavedRoad => 2,
+    }
+}
+
+fn road_effective_km_uncached(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
     let spatial = get_route_spatial_cache(state);
     let km = spatial.half_edge_dist_meters[half_edge_index] as f64 / 1000.0;
     let grade = grade_on(&spatial, u, v, half_edge_index);
@@ -142,17 +172,14 @@ pub fn trail_cost_per_meter(
     if context.forbid_ice_and_summits && Some(v) != context.goal_cell && is_trail_forbidden_cell(state, v) {
         return f64::INFINITY;
     }
-    let grade = grade_on(&spatial, u, v, half_edge_index);
-    let eff_elev = spatial.half_edge_eff_elev[half_edge_index] as f64;
-    let biome_id = cells.biome_id[v];
-    let biome = if biome_id == ice_biome() {
-        TRAIL_BIOME_FACTOR_ICE
-    } else if biome_id == alpine_biome() {
-        TRAIL_BIOME_FACTOR_ALPINE
-    } else if biome_id == wetland_biome() {
-        TRAIL_BIOME_FACTOR_WETLAND
+    // `(1 + G * grade) * (1 + altitude) * biome`: the leading products of the TS expression (same
+    // order), pure in (world, half-edge), memoised while a `MemoScope` is open.
+    let step = is_step(state, u, v, half_edge_index);
+    let base = if step {
+        let n = state.mesh.cell_neighbor_ids.len();
+        crate::memo::memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, &spatial, u, v, half_edge_index))
     } else {
-        1.0
+        trail_base_cost(state, &spatial, u, v, half_edge_index)
     };
     let peak = if Some(v) == context.goal_cell { 0 } else { spatial.peak_class[v] };
     let summit = if peak == 4 {
@@ -163,21 +190,49 @@ pub fn trail_cost_per_meter(
         1.0
     };
     let ford = if cells.runoff_flux[v] as f64 > river_threshold { TRAIL_FORD_FACTOR } else { 1.0 };
-    let reuse = if context.road_graph.is_some_and(|g| g.edges.contains(&crate::gen::road_graph::road_edge_key(u, v))) {
+    let reuse = if context.road_graph.is_some_and(|g| {
+        if step {
+            g.edge_by_half_edge[half_edge_index]
+        } else {
+            g.edges.contains(&crate::gen::road_graph::road_edge_key(u, v))
+        }
+    }) {
         TRAIL_REUSE_FACTOR
     } else {
         1.0
     };
-    (1.0 + TRAIL_GRADE_FACTOR * grade)
-        * (1.0 + fmg_js::max(0.0, eff_elev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS)
-        * biome
-        * summit
-        * ford
-        * reuse
+    base * summit * ford * reuse
+}
+
+fn trail_base_cost(state: &WorldState, spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
+    let grade = grade_on(spatial, u, v, half_edge_index);
+    let eff_elev = spatial.half_edge_eff_elev[half_edge_index] as f64;
+    let biome_id = state.cells.biome_id[v];
+    let biome = if biome_id == ice_biome() {
+        TRAIL_BIOME_FACTOR_ICE
+    } else if biome_id == alpine_biome() {
+        TRAIL_BIOME_FACTOR_ALPINE
+    } else if biome_id == wetland_biome() {
+        TRAIL_BIOME_FACTOR_WETLAND
+    } else {
+        1.0
+    };
+    (1.0 + TRAIL_GRADE_FACTOR * grade) * (1.0 + fmg_js::max(0.0, eff_elev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS) * biome
 }
 
 /// Yearly cost to build this edge at `tier`.
 pub fn build_cost(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface, river_threshold: f64) -> f64 {
+    if !is_step(state, u, v, half_edge_index) {
+        return build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold);
+    }
+    // Pure in (world, half-edge, tier, river threshold): memoised while a `MemoScope` is open.
+    let n = state.mesh.cell_neighbor_ids.len();
+    crate::memo::memo_half_edge(crate::memo::HE_BUILD_COST + surface_slot(tier), river_threshold.to_bits(), half_edge_index, n, || {
+        build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold)
+    })
+}
+
+fn build_cost_uncached(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface, river_threshold: f64) -> f64 {
     let cells = &state.cells;
     if cells.biome_id[u] == ice_biome() || cells.biome_id[v] == ice_biome() {
         return f64::INFINITY;
@@ -293,6 +348,22 @@ impl EdgeSurfaces {
 
     pub fn has(&self, key: &RoadEdgeKey) -> bool {
         self.map.contains_key(key)
+    }
+
+    /// `get(key)` by value. When the key's cells are mesh neighbours the half-edge mirror (kept
+    /// equal to the map by `set` / `delete` / `clear`) answers without hashing.
+    #[inline]
+    pub fn surface_of_key(&self, key: &RoadEdgeKey) -> Option<RoadSurface> {
+        let (u, v) = *key;
+        // Keys are `roadEdgeKey`s (low, high); only those are answered from the mirror.
+        if u < v && v < self.cell_count {
+            for i in self.offsets[u] as usize..self.offsets[u + 1] as usize {
+                if self.ids[i] as usize == v {
+                    return surface_of_code(self.by_half_edge[i]);
+                }
+            }
+        }
+        self.map.get(key).copied()
     }
 
     /// The surface of the edge that half-edge `i` (from `u` to its neighbour `v`) lies on.

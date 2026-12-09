@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/routes/landmass-index-of.ts.
 
-use super::land_clearance_at::{clamp_floor, point_in_ring_2d, LandmassPolygonIndex, LandmassRingBox, LANDMASS_GRID_SIZE};
+use super::land_clearance_at::{clamp_floor, point_in_ring_2d, LandmassBucketEdge, LandmassPolygonIndex, LandmassRingBox, LANDMASS_GRID_SIZE};
 use crate::core::WorldState;
 use crate::gen::road_graph::{get_route_spatial_cache, RouteSpatialCache};
 use std::cell::RefCell;
@@ -48,6 +48,7 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
             bucket_status: vec![0; 1],
             edge_stamp: RefCell::new((Vec::new(), 0)),
             plain_from: vec![1],
+            bucket_entries: Vec::new(),
         };
     }
 
@@ -141,6 +142,8 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
     }
     let mut cursor = bucket_offsets.clone();
     let mut bucket_edges = vec![0u32; bucket_offsets[size * size] as usize];
+    let mut bucket_entries =
+        vec![LandmassBucketEdge { ay: 0.0, by: 0.0, ax: 0.0, bx: 0.0, first_col: 0 }; bucket_offsets[size * size] as usize];
     for e in 0..total_edges {
         let (x0, x1, y0, y1) = bucket_range(edge_ax[e], edge_ay[e], edge_bx[e], edge_by[e]);
         for by_cell in y0..=y1 {
@@ -148,6 +151,8 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
             for bx_cell in x0..=x1 {
                 let b = row + bx_cell;
                 bucket_edges[cursor[b] as usize] = e as u32;
+                bucket_entries[cursor[b] as usize] =
+                    LandmassBucketEdge { ay: edge_ay[e], by: edge_by[e], ax: edge_ax[e], bx: edge_bx[e], first_col: x0 as u32 };
                 cursor[b] += 1;
             }
         }
@@ -251,6 +256,7 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
         bucket_status,
         edge_stamp: RefCell::new((vec![0; total_edges], 0)),
         plain_from,
+        bucket_entries,
     }
 }
 
@@ -271,31 +277,24 @@ pub fn is_inside_drawn_landmass(idx: &LandmassPolygonIndex, lon: f64, lat: f64) 
     if st == 1 {
         return true;
     }
-    let mut guard = idx.edge_stamp.borrow_mut();
-    let (stamp, tick_ref) = &mut *guard;
-    *tick_ref += 1;
-    let mut tick = *tick_ref;
-    if tick >= 0xfffffff0 {
-        stamp.fill(0);
-        *tick_ref = 1;
-        tick = 1;
-    }
     let row = by * size;
     let stop = idx.plain_from[row + bx] as usize;
     let mut inside = stop < size && idx.bucket_status[row + stop] == 1;
+    // Every edge of the buckets bx..stop is tested once (the TS dedupes with a stamp per edge): an
+    // edge covers a contiguous run of columns, so it is tested in the first walked bucket it is
+    // in, max(bx, its first column), and skipped in the others. The parity is the same.
     for x in bx..stop {
         let b = row + x;
         for k in idx.bucket_offsets[b] as usize..idx.bucket_offsets[b + 1] as usize {
-            let ei = idx.bucket_edges[k] as usize;
-            if stamp[ei] == tick {
+            let e = &idx.bucket_entries[k];
+            if x > bx && (e.first_col as usize) < x {
                 continue;
             }
-            stamp[ei] = tick;
-            let ay = idx.edge_ay[ei];
-            let by_v = idx.edge_by[ei];
+            let ay = e.ay;
+            let by_v = e.by;
             if (ay > lat) != (by_v > lat) {
-                let ax = idx.edge_ax[ei];
-                let bx_v = idx.edge_bx[ei];
+                let ax = e.ax;
+                let bx_v = e.bx;
                 if lon < ((bx_v - ax) * (lat - ay)) / (by_v - ay) + ax {
                     inside = !inside;
                 }
