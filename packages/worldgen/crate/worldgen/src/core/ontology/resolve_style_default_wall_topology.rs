@@ -1,7 +1,7 @@
 //! Port of packages/core/src/ontology/resolve-style-default-wall-topology.ts.
 
 use super::compute_settlement_tech_level::{
-    AdministrativeTier, ArchitectureLayeringMode, UrbanDensity, WardLandUse, WealthStratum,
+    AdministrativeTier, ArchitectureLayeringMode, InstitutionKind, UrbanDensity, WardLandUse, WealthStratum,
 };
 use super::historical_architectural_styles::ArchitecturalStyle;
 use fmg_js::js_string_enum;
@@ -46,6 +46,69 @@ pub struct Ward {
     pub culture_tag: Option<WardCultureTag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub culture_id: Option<u32>,
+}
+
+/// `CONQUEST_SUBSTRATE_KINDS`.
+fn conquest_substrate_kinds_has(kind: InstitutionKind) -> bool {
+    use InstitutionKind as K;
+    matches!(
+        kind,
+        K::Market
+            | K::Bathhouse
+            | K::Waterworks
+            | K::Theater
+            | K::Tavern
+            | K::Inn
+            | K::Arena
+            | K::Granary
+            | K::Warehouse
+            | K::Caravanserai
+            | K::Guildhall
+            | K::Manufactory
+    )
+}
+
+/// `SYNCRETIC_SUBSTRATE_KINDS`.
+fn syncretic_substrate_kinds_has(kind: InstitutionKind) -> bool {
+    use InstitutionKind as K;
+    matches!(kind, K::Market | K::Bathhouse | K::Theater | K::Caravanserai | K::Guildhall | K::Tavern)
+}
+
+/// Resolves the architectural style for a settlement landmark/institution under a palimpsest layering mode.
+pub fn resolve_landmark_palimpsest_style(
+    arch: &SettlementArchitecture,
+    kind: InstitutionKind,
+    ward: Option<&Ward>,
+) -> ArchitecturalStyle {
+    let Some(substrate) = arch.substrate_style else { return arch.primary_style };
+    if arch.layering_mode == ArchitectureLayeringMode::Native || arch.layering_mode == ArchitectureLayeringMode::ReoccupiedRuin {
+        return arch.primary_style;
+    }
+    let tag = ward.and_then(|w| w.culture_tag);
+    if arch.layering_mode == ArchitectureLayeringMode::ConquestOverlay {
+        if conquest_substrate_kinds_has(kind)
+            && tag != Some(WardCultureTag::CitadelEnclave)
+            && (ward.is_none() || tag == Some(WardCultureTag::OldTown) || ward.unwrap().enclosure_rank > 0)
+        {
+            return substrate;
+        }
+        return arch.primary_style;
+    }
+    if arch.layering_mode == ArchitectureLayeringMode::DualCity {
+        if tag == Some(WardCultureTag::CitadelEnclave)
+            || kind == InstitutionKind::Citadel
+            || kind == InstitutionKind::Palace
+            || kind == InstitutionKind::Chancellery
+        {
+            return arch.primary_style;
+        }
+        return substrate;
+    }
+    if syncretic_substrate_kinds_has(kind) {
+        substrate
+    } else {
+        arch.primary_style
+    }
 }
 
 js_string_enum! {
@@ -207,4 +270,38 @@ pub fn resolve_style_default_wall_topology(
         return WallTopology::ConcentricRings;
     }
     WallTopology::WardWalls
+}
+
+/// `SACRED_LABELS`: [minor shrine, shrine/temple, major temple] per style.
+pub fn sacred_labels(style: ArchitecturalStyle) -> [&'static str; 3] {
+    use ArchitecturalStyle as S;
+    match style {
+        S::GrecoRoman => ["Household Lararium", "Peripteral Temple", "Capitoline Temple"],
+        S::MedievalEuropean => ["Wayside Chapel", "Parish Church", "Cathedral"],
+        S::NorseScandinavian => ["Hörgr Cairn", "Timber Hof", "Great Hof Sanctuary"],
+        S::EasternSlavic => ["Wooden Chapel", "Timber Parish Church", "Sobor Cathedral"],
+        S::IslamicPersianate => ["Neighborhood Masjid", "Mosque", "Friday Mosque"],
+        S::EgyptianMesopotamian => ["Household Chapel", "Mudbrick Temple", "Ziggurat & Pylon Temple"],
+        S::SouthAsian => ["Village Shrine", "Mandapa Temple", "Gopuram Temple"],
+        S::SoutheastAsian => ["Spirit House", "Vihara", "Temple-Mountain"],
+        S::EastAsian => ["Ancestral Shrine", "Courtyard Temple", "Pagoda Temple"],
+        S::Nomadic => ["Ovoo Cairn", "Sacred Ger Shrine", "Khanate Monastic Temple"],
+        S::WestAfrican => ["Ancestral Shrine", "Mud-Pillar Sanctuary", "Great Adobe Sanctuary"],
+        S::EastSouthernAfrican => ["Lineage Altar", "Stone Shrine", "Conical Tower Sanctuary"],
+        S::Mississippian => ["Ancestor Shrine", "Mound Sanctuary", "Platform Mound"],
+        S::Puebloan => ["Clan Kiva", "Kiva", "Great Kiva"],
+        S::CentralMexican => ["Calpulli Shrine", "Teocalli", "Huey Teocalli Twin-Pyramid"],
+        S::Maya => ["Lineage Altar", "Stepped Shrine", "Triadic Pyramid"],
+        S::Andean => ["Huaca Shrine", "Sun Shrine", "Coricancha & Ushnu"],
+        S::Polynesian => ["Family Marae", "Village Marae", "Tapu Marae / Heiau"],
+        S::SubterraneanHold => ["Delving Ancestor Cairn", "Rune Pillar Vault", "Ancestral Greatvault Temple"],
+        S::HillsideBurrow => ["Hearth Shrine", "Garden Stone Circle", "Midsummer Green Sanctuary"],
+        S::SylvanCanopy => ["Sapling Spirit Bough", "Glade Grove Shrine", "Heart-Tree Sanctuary"],
+        S::XianxiaCelestial => ["Waystone Hermit Shrine", "Daoist Cliff Pavilions", "Celestial Jade Guan"],
+        S::NagaAmphibious => ["Reef Lotus Shrine", "Tidal Pearl Temple", "Submerged Dragon-Palace Shrine"],
+        S::CyclopeanPrimordial => ["Monolith Altar", "Obsidian Stepped Sanctuary", "Titan Brass Ziggurat"],
+        S::InsectoidHive => ["Pheromone Cyst", "Resin Brood Chapel", "Queen Spire Cathedral"],
+        S::LivingFlora => ["Seedling Bower", "Bloom Canopy Shrine", "World-Root Conservatory"],
+        S::ClockworkAutomaton => ["Axiom Pylon", "Harmonic Calibration Hall", "Prime Clockwork Cathedral"],
+    }
 }

@@ -3,6 +3,8 @@
 //! ```text
 //! fmg-cli roundtrip <in.jsb> <out.jsb> <world|cities|rural-sites|params>
 //! fmg-cli stage <stage> <in.jsb> <out.jsb>
+//! fmg-cli city <world.jsb> <out.jsb> [--every N] [--only i,j]
+//! fmg-cli rural-sites <world.jsb> <out.jsb> [--only i,j]
 //! ```
 //!
 //! `stage` decodes a `WorldState` checkpoint, runs one generator stage on it and encodes the result.
@@ -23,7 +25,10 @@ const USAGE: &str = "usage: fmg-cli <command> ...
   stage <stage> <in.jsb> <out.jsb>
   op rescale <km> <in.jsb> <out.jsb>
   op climate <band> <offsetC> <in.jsb> <out.jsb>
-  op rotate <quarterTurns> <in.jsb> <out.jsb>";
+  op rotate <quarterTurns> <in.jsb> <out.jsb>
+  city <world.jsb> <out.jsb> [--every N] [--only i,j] [--upto ctx|wards|streets|walls|landmarks|connect|buildings|canopy|pad|all]
+  rural-sites <world.jsb> <out.jsb> [--only i,j]
+  generate <params.jsb> <out.jsb> [--stop-before-transport]";
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::process::ExitCode;
 
@@ -265,6 +270,97 @@ fn op(args: &[String]) -> Result<(), String> {
     write_world(output, &state)
 }
 
+/// Parses `--every N` / `--only i,j,...` (settlement positions) out of `args`.
+fn take_flag(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+    match args.iter().position(|a| a == flag) {
+        Some(i) => {
+            if i + 1 >= args.len() {
+                return Err(format!("{flag} needs a value"));
+            }
+            let v = args.remove(i + 1);
+            args.remove(i);
+            Ok(Some(v))
+        }
+        None => Ok(None),
+    }
+}
+
+/// `city <world.jsb> <out.jsb> [--every N] [--only i,j,...]`: `[{ id, geometry }]` for every N-th
+/// settlement (harness/city-checkpoints.ts), or the given settlement positions.
+fn city(args: &[String]) -> Result<(), String> {
+    let mut args = args.to_vec();
+    let every = match take_flag(&mut args, "--every")? {
+        Some(v) => v.parse::<usize>().map_err(|e| format!("--every: {e}"))?.max(1),
+        None => 1,
+    };
+    let only: Option<Vec<usize>> = match take_flag(&mut args, "--only")? {
+        Some(v) => Some(v.split(',').map(|s| s.trim().parse::<usize>().map_err(|e| format!("--only: {e}"))).collect::<Result<_, _>>()?),
+        None => None,
+    };
+    let upto = match take_flag(&mut args, "--upto")? {
+        Some(v) => fmg_worldgen::gen::city::synthesize_city::CityStage::parse(&v).ok_or(format!("--upto: unknown step {v}"))?,
+        None => fmg_worldgen::gen::city::synthesize_city::CityStage::All,
+    };
+    let [input, output] = args.as_slice() else {
+        return Err("usage: fmg-cli city <world.jsb> <out.jsb> [--every N] [--only i,j] [--upto step]".into());
+    };
+    let state = read_world(input)?;
+    let caches = fmg_worldgen::gen::city::CityCaches::new();
+    let t0 = std::time::Instant::now();
+    let mut cities: Vec<CityEntry> = Vec::new();
+    for (i, s) in state.settlements.iter().enumerate() {
+        let wanted = match &only {
+            Some(list) => list.contains(&i),
+            None => i % every == 0,
+        };
+        if !wanted {
+            continue;
+        }
+        if std::env::var_os("FMG_TRACE").is_some() {
+            eprintln!("city {i} (id {})", s.id);
+        }
+        let geometry = fmg_worldgen::gen::city::synthesize_city::synthesize_settlement_geometry_upto(&state, s, &caches, upto);
+        cities.push(CityEntry { id: s.id, geometry });
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let n = cities.len();
+    eprintln!("city: {ms:.1} ms ({n} cities, {:.2} ms/city)", if n > 0 { ms / n as f64 } else { 0.0 });
+    let out = jsb::to_bytes(&cities).map_err(|e| format!("{output}: encode: {e}"))?;
+    write(output, &out)
+}
+
+/// `rural-sites <world.jsb> <out.jsb> [--only i,j,...]`: `[{ id, geometry }]` for `state.ruralSites`.
+fn rural_sites(args: &[String]) -> Result<(), String> {
+    let mut args = args.to_vec();
+    let only: Option<Vec<usize>> = match take_flag(&mut args, "--only")? {
+        Some(v) => Some(v.split(',').map(|s| s.trim().parse::<usize>().map_err(|e| format!("--only: {e}"))).collect::<Result<_, _>>()?),
+        None => None,
+    };
+    let [input, output] = args.as_slice() else {
+        return Err("usage: fmg-cli rural-sites <world.jsb> <out.jsb> [--only i,j]".into());
+    };
+    let state = read_world(input)?;
+    let t0 = std::time::Instant::now();
+    let mut sites: Vec<RuralSiteEntry> = Vec::new();
+    for (i, site) in state.rural_sites.as_deref().unwrap_or(&[]).iter().enumerate() {
+        if let Some(list) = &only {
+            if !list.contains(&i) {
+                continue;
+            }
+        }
+        if std::env::var_os("FMG_TRACE").is_some() {
+            eprintln!("rural site {i} (id {})", site.id);
+        }
+        let geometry = fmg_worldgen::gen::rural_site_geometry::synthesize_rural_site_geometry(&state, site);
+        sites.push(RuralSiteEntry { id: site.id, geometry });
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let n = sites.len();
+    eprintln!("rural-sites: {ms:.1} ms ({n} sites, {:.2} ms/site)", if n > 0 { ms / n as f64 } else { 0.0 });
+    let out = jsb::to_bytes(&sites).map_err(|e| format!("{output}: encode: {e}"))?;
+    write(output, &out)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -272,6 +368,8 @@ fn main() -> ExitCode {
         Some("init") => init(&args[1..]),
         Some("stage") => stage(&args[1..]),
         Some("op") => op(&args[1..]),
+        Some("city") => city(&args[1..]),
+        Some("rural-sites") => rural_sites(&args[1..]),
         Some("generate") => generate(&args[1..]),
         _ => Err(USAGE.into()),
     };
