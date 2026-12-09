@@ -1,0 +1,77 @@
+//! Port of packages/generator/src/rural-economy/farmstead.ts.
+
+use super::describe_rural_site_args::DescribeRuralSiteArgs;
+use super::resolve_mine_deposit::SiteDescriptor;
+use crate::core::{AgrarianRegime, ArchitecturalStyle, TradeGood};
+
+fn grain(specialty: &'static str, technique: &'static str, suffixes: &'static [&'static str]) -> SiteDescriptor {
+    SiteDescriptor { specialty, technique, goods: vec![TradeGood::Grain], suffixes }
+}
+
+/// Part of `describeRuralSite`: the case farmstead.
+pub fn describe_rural_site_farmstead(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
+    let DescribeRuralSiteArgs { regime, roll, style, temp_c, .. } = *args;
+    if regime == AgrarianRegime::RicePaddy {
+        return grain("Wet Rice", "Bunded monsoon paddy basins", &["Paddies", "Rice Terraces", "Basin"]);
+    }
+    if regime == AgrarianRegime::ChinampaBeds {
+        return grain("Maize", "Canal-laced raised chinampa beds", &["Chinampas", "Causeway", "Beds"]);
+    }
+    if regime == AgrarianRegime::HillsideTerrace {
+        let andean = style == ArchitecturalStyle::Andean;
+        return grain(
+            if andean {
+                if roll < 0.55 { "Potatoes" } else { "Quinoa" }
+            } else if roll < 0.55 {
+                "Barley"
+            } else {
+                "Rye"
+            },
+            if andean { "Stone-revetted highland andenes" } else { "Contour hillside stone terraces" },
+            &["Terraces", "Hill Farm"],
+        );
+    }
+    if regime == AgrarianRegime::IrrigatedBasin {
+        return grain(
+            if roll < 0.58 { "Emmer Wheat" } else { "Barley" },
+            if style == ArchitecturalStyle::IslamicPersianate {
+                "Qanat-fed irrigated basins"
+            } else {
+                "Floodplain canal basins"
+            },
+            &["Farm", "Basin Farm", "Estate"],
+        );
+    }
+    if regime == AgrarianRegime::AgroforestryMilpa {
+        return grain(
+            if temp_c >= 20.0 {
+                if roll < 0.55 { "Cassava" } else { "Yams" }
+            } else {
+                "Maize"
+            },
+            "Forest-garden milpa agroforestry",
+            &["Farm", "Clearings"],
+        );
+    }
+    if regime == AgrarianRegime::CenturiatedGrid {
+        return grain(
+            if roll < 0.62 { "Durum Wheat" } else { "Spelt" },
+            "Surveyed centuriated estates",
+            &["Villa", "Farm", "Estate"],
+        );
+    }
+    if regime == AgrarianRegime::BocagePaddocks {
+        return grain(if roll < 0.5 { "Oats" } else { "Rye" }, "Hedged bocage enclosures", &["Farm", "Farmstead"]);
+    }
+    grain(
+        if temp_c < 10.0 {
+            if roll < 0.55 { "Rye" } else { "Barley" }
+        } else if roll < 0.55 {
+            "Wheat"
+        } else {
+            "Barley"
+        },
+        "Open-field ox-plough strips",
+        &["Farm", "Farmstead"],
+    )
+}

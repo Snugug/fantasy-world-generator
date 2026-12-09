@@ -22,6 +22,7 @@
     "@fantasy-maps/generator": "workspace:*",
     "@fantasy-maps/renderer": "workspace:*",
     "@fantasy-maps/tiles": "workspace:*",
+    "@fantasy-maps/worldgen": "workspace:*",
     "svelte": "^5.16.0"
   },
   "devDependencies": {

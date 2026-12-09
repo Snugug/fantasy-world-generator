@@ -1,0 +1,126 @@
+//! Port of packages/generator/src/architectural-styles/architectural-style-specs-8.ts.
+//!
+//! The table literals are generated from the evaluated TS objects (every `ward` bias written out,
+//! defaults included), in the TS order.
+
+#![allow(clippy::approx_constant)]
+
+use super::ward::*;
+use crate::core::{
+    ArchitecturalStyle, Biome, InstitutionDistribution, InstitutionKind, InstitutionScale, SettlementScaleBand,
+    UrbanDensity, WallMaterial, WardLandUse, WealthStratum,
+};
+
+pub static ARCHITECTURAL_STYLE_SPECS_8: &[ArchitecturalStyleSpec] = &[
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::CentralMexican,
+        category: StyleCategory::Historical,
+        display_name: "Central Mexican",
+        street_pattern: StreetNetworkPattern::ProcessionalAxial,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::QuaysAndBridges,
+            contour_alignment: ContourAlignment::CutGrid,
+            footprint_scale_multiplier: 1.0,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::AshlarMasonry,
+        inequality_modifier: 0.1,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::TemperateGrassland, Biome::Savanna, Biome::MediterraneanScrub, Biome::Wetland],
+            elevation_preference: ElevationPreference::Highland,
+            coastal_affinity: 0.2,
+            river_affinity: 0.6,
+            forest_affinity: 0.25,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Calpulli Courtyard Quarter", SettlementScaleBand::Village, UrbanDensity::Moderate, WealthStratum::Modest, biases(0.6, 0.6, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Agrarian, "Chinampa & Milpa Belt", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Poor, biases(-0.75, 0.0, 0.0, 0.9, 0.0, 0.0)),
+            ward(WardLandUse::Sacred, "Coatepantli Sacred Precinct", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.95, 1.0, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Commercial, "Tianquiztli Pochteca Quarter", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.5, 0.85, 0.0, 0.0, 0.0, 0.9)),
+            ward(WardLandUse::Civic, "Tecpan Palace Causeway Ward", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.85, 0.8, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Artisanal, "Obsidian & Featherwork Calpulli", SettlementScaleBand::City, UrbanDensity::Dense, WealthStratum::Modest, biases(-0.1, 0.0, 0.5, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Academic, "Calmecac Noble Precinct", SettlementScaleBand::Metropolis, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.75, 0.7, 0.0, 0.0, 0.0, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Granary, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Bathhouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Waterworks, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, Some(SiteCondition::WetlandOrCanal)),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Arena, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::School, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Guildhall, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::University, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Garden, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+        ],
+        citations: &[
+            "Smith, M.E. (2007) Aztec City-State Capitals",
+            "Calnek, E.E. (1972) Settlement Pattern and Chinampa Agriculture at Tenochtitlan",
+            "Millon, R. (1973) Urbanization at Teotihuacán, Mexico",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::Maya,
+        category: StyleCategory::Historical,
+        display_name: "Lowland Maya",
+        street_pattern: StreetNetworkPattern::PolycentricCauseway,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::SetbackTerraces,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.5,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::None,
+        inequality_modifier: 0.02,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::TropicalRainforest, Biome::TropicalSeasonalForest, Biome::Wetland],
+            elevation_preference: ElevationPreference::Lowland,
+            coastal_affinity: 0.45,
+            river_affinity: 0.55,
+            forest_affinity: 0.9,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Solar Forest-Garden Patio Group", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.5, 0.5, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Agrarian, "Raised Milpa & Orchard Groves", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(-0.7, 0.0, 0.0, 0.6, 0.0, 0.0)),
+            ward(WardLandUse::Sacred, "Triadic Limestone Plaza Core", SettlementScaleBand::Town, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.9, 1.0, 0.0, 0.0, 0.6, 0.0)),
+            ward(WardLandUse::Commercial, "Sacbe Causeway Market Group", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.4, 0.8, 0.0, 0.0, 0.0, 0.85)),
+            ward(WardLandUse::Civic, "Acropolis Range-Palace Group", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.85, 0.85, 0.0, 0.0, 0.7, 0.0)),
+            ward(WardLandUse::Artisanal, "Chert, Stucco & Polychrome Group", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Modest, biases(-0.2, 0.0, 0.4, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Academic, "E-Group Astronomical Precinct", SettlementScaleBand::Metropolis, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.6, 0.8, 0.0, 0.0, 0.0, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Village, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Waterworks, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Bathhouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Arena, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Observatory, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Scriptorium, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Archive, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+        ],
+        citations: &[
+            "Canuto, M.A. et al. (2018) Ancient Lowland Maya Complexity as Revealed by Airborne Laser Scanning of Northern Guatemala (Science)",
+            "Isendahl, C. & Fletcher, R. (2013) Agro-Urbanism in Maya Lowlands and Angkor",
+            "Ashmore, W. (1991) Site-Planning Principles and Concepts of Directionality among the Ancient Maya",
+        ],
+    },
+];

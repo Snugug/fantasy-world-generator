@@ -1,0 +1,16 @@
+[package]
+name = "fmg-js"
+description = "JavaScript (V8) semantics for the byte-identical world generator port: math, sort, numbers, collections, JSB codec"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+indexmap.workspace = true
+rustc-hash.workspace = true
+ryu-js.workspace = true
+num-bigint = "0.5.1"
+
+[dev-dependencies]
+serde_json = "1"

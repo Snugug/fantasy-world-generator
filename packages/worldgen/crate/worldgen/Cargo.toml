@@ -1,0 +1,15 @@
+[package]
+name = "fmg-worldgen"
+description = "Byte-identical Rust port of the fantasy-maps world generator (core + generator packages)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+fmg-js = { path = "../js" }
+serde.workspace = true
+indexmap.workspace = true
+rustc-hash.workspace = true

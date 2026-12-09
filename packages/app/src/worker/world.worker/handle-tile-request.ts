@@ -30,7 +30,7 @@ import {
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
 import type { WorldState } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/generator';
+import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/worldgen';
 import { buildNaturalLandmarksGeoJsonSource, type TilePipeline } from '@fantasy-maps/tiles';
 import tileVersion from 'virtual:tile-cache-version';
 import worldVersion from 'virtual:world-cache-version';

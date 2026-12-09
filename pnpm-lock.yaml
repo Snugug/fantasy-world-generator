@@ -190,6 +190,9 @@ importers:
       '@fantasy-maps/tiles':
         specifier: workspace:*
         version: link:../tiles
+      '@fantasy-maps/worldgen':
+        specifier: workspace:*
+        version: link:../worldgen
       svelte:
         specifier: ^5.16.0
         version: 5.57.3
@@ -270,6 +273,19 @@ importers:
       '@types/geojson':
         specifier: ^7946.0.15
         version: 7946.0.16
+
+  packages/worldgen:
+    dependencies:
+      '@fantasy-maps/core':
+        specifier: workspace:*
+        version: link:../core
+      '@fantasy-maps/generator':
+        specifier: workspace:*
+        version: link:../generator
+    devDependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
 
 packages:
 

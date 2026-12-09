@@ -27,7 +27,7 @@ import {
 } from './install-active-world-pipeline.js';
 import { cityGeometryCache, resolveRuralSiteGeometry, resolveSettlementGeometry, spatialIndex } from './resolve-rural-site-geometry.js';
 import type { WorldState } from '@fantasy-maps/core';
-import { completeTransportNetworks } from '@fantasy-maps/generator';
+import { completeTransportNetworks } from '@fantasy-maps/worldgen';
 import { collectWorldAtlasCharset, invalidateWorldTerrainCache, SpatialQueryEngine, TilePipeline } from '@fantasy-maps/tiles';
 
 /**

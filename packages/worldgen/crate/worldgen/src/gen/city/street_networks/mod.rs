@@ -1,0 +1,28 @@
+//! Port of packages/generator/src/city/street-networks.ts (barrel) and the city/street-networks/ directory.
+
+pub mod add_crossing;
+pub mod add_line_body;
+pub mod add_line;
+pub mod add_spoke;
+pub mod compute_main_road_components;
+pub mod connect_key_landmarks;
+pub mod connect_point_to_main_road_network;
+pub mod cut_line_2;
+pub mod cut_line;
+pub mod encode_new_raw_lines;
+pub mod ensure_main_road_connectivity;
+pub mod generate_street_network_args;
+pub mod generate_street_network;
+pub mod is_in_rail_eminent_domain;
+pub mod on_street;
+pub mod outer_fracs_2;
+pub mod outer_fracs;
+pub mod raw_street_line;
+pub mod route_main_bypass;
+pub mod sample_adaptive_curve;
+pub mod step;
+pub mod street_network_cut_line_args;
+pub mod tail_to_junction;
+
+pub use generate_street_network::generate_street_network;
+pub use raw_street_line::{GatePoint, RailAnchorMode, RailStationAnchor, RawStreetLine, StreetNetworkResult};

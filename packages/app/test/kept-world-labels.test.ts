@@ -10,6 +10,10 @@ import type { GenerateParams, WorkerRequest, WorkerResponse } from '../src/worke
 
 vi.mock('virtual:world-cache-version', () => ({ default: 'test-world-version' }));
 vi.mock('virtual:tile-cache-version', () => ({ default: 'test-tile-version' }));
+// The worker's generator is WASM; this test is about labels, so it runs the TypeScript generator
+// (same API) and skips instantiating the WASM module.
+vi.mock('../src/worker/init-worldgen.js', () => ({}));
+vi.mock('@fantasy-maps/worldgen', async () => await import('@fantasy-maps/generator'));
 
 const kept = new Map<string, WorldState>();
 vi.mock('../src/worker/world-cache.js', () => ({
