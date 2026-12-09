@@ -228,6 +228,7 @@ pub fn render_template_preview_rgba(template: LandmassTemplate, width: u32, heig
             waterbodies: Vec::new(),
             landmass_polygons: Vec::new(),
             rivers: Vec::new(),
+            waterfalls: None,
             architectural_spheres: None,
             tectonic_plates: Vec::new(),
             tectonic_boundaries: Vec::new(),

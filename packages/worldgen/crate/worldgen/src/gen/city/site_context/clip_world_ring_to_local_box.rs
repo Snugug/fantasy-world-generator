@@ -292,8 +292,7 @@ pub fn clip_coords_to_local_runs(
 }
 
 pub fn compute_river_half_width_m(discharge: f64) -> f64 {
-    let q = fmg_js::max(0.05, discharge);
-    fmg_js::max(8.0, fmg_js::min(80.0, (14.0 + 14.0 * math::pow(q, 0.42)) * 0.5))
+    crate::core::compute_river_half_width_m(discharge, 3200.0)
 }
 
 pub fn extract_route_bearing(

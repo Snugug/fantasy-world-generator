@@ -1,6 +1,6 @@
 // `CLEAN_ATLAS_STYLE_LAYERS_2`, `CLEAN_ATLAS_STYLE_LAYERS_3`, `CLEAN_ATLAS_STYLE`, `BUILT_IN_STYLES`.
 import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
-import { COASTAL_SHELF_FRAG } from '../../default-shaders.js';
+import { COASTAL_SHELF_FRAG, createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { BIOMES_CLIMATE_STYLE } from '../biomes-climate.js';
 import { FANTASY_PARCHMENT_STYLE } from '../fantasy-parchment.js';
@@ -195,6 +195,7 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     opacity: 1.0,
     uniforms: { u_textColor: [0.24, 0.12, 0.1, 1.0], u_haloColor: [0.99, 0.97, 0.94, 0.95] },
   },
+  createWaterfallLabelLayer([0.11, 0.34, 0.55, 1.0], [0.99, 0.99, 0.97, 0.95]),
   {
     id: 'country-labels',
     source: 'country-labels',

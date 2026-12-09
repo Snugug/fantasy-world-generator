@@ -34,7 +34,8 @@ void main() {
   // Train services (route mode 5): scalarA = service index (its colour), scalarB = its code (tiles
   // service-stripes.ts): an open-line copy (through x 4e6 + copy x 1e6 + band x 1e4 + lanes x 100 +
   // 2 x slot + 50), a point along a station track (-(1e4 + 10 n x 1000 + 10 k)), or a bare slot
-  bool isService = u_routeMode > 4.5;
+  bool isService = u_routeMode > 4.5 && u_routeMode < 5.5;
+  bool isWaterfall = u_routeMode > 5.5;
   float svcCode = a_meta.w;
   bool svcOnStation = isService && svcCode < -9999.5;
   bool svcOpen = isService && svcCode > 999999.5;
@@ -63,17 +64,26 @@ void main() {
   float svcBandW = max(SERVICE_BAND_M / max(svcN, 1.0) * u_pxPerMeter, svcFloorPx);
 
   if (u_taperByScalarA > 0.5) {
-    // Hydrological river tapering at macro zooms, transitioning smoothly to true 1:1 physical meter
-    // width as cities emerge (z7.2..z9.8) so rivers always scale proportionally with city streets!
-    float q = max(a_meta.z, 0.05);
-    float baseRiverPx = u_lineWidthPx * clamp(0.22 + 0.30 * pow(q, 0.42), 0.30, 5.6);
-    float riverZoom = pow(1.42, clamp(u_zoom - 4.5, -1.5, 4.2));
+    // Physical-meter river tapering: a_meta.z = channel width in meters, a_meta.w = mouthBlend (0..1).
+    // Smooth macro cartographic hierarchy transitions seamlessly to 1:1 physical meters across z7.2..z9.8.
+    float widthMeters = max(a_meta.z, 3.0);
+    float baseRiverPx = u_lineWidthPx * clamp(0.28 + 0.085 * pow(widthMeters, 0.56), 0.35, 5.2);
+    float riverZoom = pow(1.36, clamp(u_zoom - 4.5, -1.5, 3.8));
     desiredWidthPx = baseRiverPx * riverZoom;
     if (u_pxPerMeter > 0.0) {
-      float riverMeters = clamp(14.0 + 14.0 * pow(q, 0.42), 16.0, 160.0);
-      float physRiverPx = clamp(riverMeters * u_pxPerMeter, 2.0, 480.0);
+      float physRiverPx = clamp(widthMeters * u_pxPerMeter, 1.4, 960.0);
       desiredWidthPx = mix(desiredWidthPx, physRiverPx, smoothstep(7.2, 9.8, u_zoom));
+      // Polygon-backed reaches (cat 2 = ocean, cat 4 = lake) fade smoothly to zero once the
+      // river-water polygon layer resolves past ~2 px wide, avoiding dark centerline seams.
+      bool isPolyBacked = (cat > 1.5 && cat < 2.5) || cat > 3.5;
+      if (isPolyBacked) {
+        visibility *= 1.0 - smoothstep(1.8, 3.4, physRiverPx);
+      }
     }
+  } else if (isWaterfall) {
+    float kindScale = cat < 1.5 ? 1.25 : (cat < 2.5 ? 1.12 : 0.92);
+    desiredWidthPx = max(u_lineWidthPx, 1.8) * kindScale * pow(1.16, clamp(u_zoom - 6.0, -1.0, 4.5));
+    visibility = smoothstep(4.6, 5.8, u_zoom);
   } else if (isBorder) {
     if (u_borderMode > 2.5) {
       // Municipal sub-border (dash–double-dot): fades in smoothly from regional zoom

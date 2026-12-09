@@ -128,6 +128,8 @@ export interface WorldGeoJsonCollections {
   polities: GeoJSON.FeatureCollection;
   borders: GeoJSON.FeatureCollection;
   rivers: GeoJSON.FeatureCollection;
+  waterfalls: GeoJSON.FeatureCollection;
+  'waterfall-labels': GeoJSON.FeatureCollection;
   routes: GeoJSON.FeatureCollection;
   rails: GeoJSON.FeatureCollection;
   'rail-services': GeoJSON.FeatureCollection;

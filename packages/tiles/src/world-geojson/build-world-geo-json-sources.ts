@@ -19,7 +19,7 @@ export function buildWorldGeoJsonSources(
   const settlementPointsPart = worldGeoJsonSourcesSettlementPoints(args, landSeaRiverRoutesPart);
   const {
     biomeFeatures, borderFeatures, coastlineFeatures, lakeFeatures, landmassFeatures, mapFrameFeatures, mapOceanFeatures, polityFeatures,
-    riverFeatures, routeFeatures,
+    riverFeatures, routeFeatures, waterfallFeatures, waterfallLabelFeatures,
   } = landSeaRiverRoutesPart;
   const { railFeatures, railServiceFeatures } = railServiceFeaturesPart;
   const { airshipFeatures, polityLabelPoints, settlementPoints, teleportationFeatures } = settlementPointsPart;
@@ -32,6 +32,8 @@ export function buildWorldGeoJsonSources(
     polities: { type: 'FeatureCollection', features: polityFeatures },
     borders: { type: 'FeatureCollection', features: borderFeatures },
     rivers: { type: 'FeatureCollection', features: riverFeatures },
+    waterfalls: { type: 'FeatureCollection', features: waterfallFeatures },
+    'waterfall-labels': { type: 'FeatureCollection', features: waterfallLabelFeatures },
     routes: { type: 'FeatureCollection', features: routeFeatures },
     rails: { type: 'FeatureCollection', features: railFeatures },
     'rail-services': { type: 'FeatureCollection', features: railServiceFeatures },

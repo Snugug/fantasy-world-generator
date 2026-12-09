@@ -21,6 +21,7 @@ import {
   radToDeg,
   type Religion,
   type River,
+  type RiverWaterPolygon,
   type Route,
   type RuralSite,
   type RuralSiteGeometryResolver,
@@ -28,6 +29,7 @@ import {
   type SettlementGeometryResolver,
   type TectonicPlate,
   type Volcano,
+  type Waterfall,
   type WorldState,
 } from '@fantasy-maps/core';
 import KDBush from 'kdbush';
@@ -45,10 +47,12 @@ export class SpatialQueryEngine {
   readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
   readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
   readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
+  readonly waterfallTree = new RBush<IndexedEntity<Waterfall>>();
   readonly ruralSiteTree = new RBush<IndexedEntity<RuralSite>>();
   readonly riverSegmentTree = new RBush<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
+  readonly riverPolygonTree = new RBush<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>>();
   readonly routeSegmentTree = new RBush<
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
@@ -126,6 +130,15 @@ export class SpatialQueryEngine {
     }));
     this.volcanoTree.load(vItems);
 
+    const wfItems: Array<IndexedEntity<Waterfall>> = (state.waterfalls ?? []).map((wf) => ({
+      minX: wf.lon,
+      minY: wf.lat,
+      maxX: wf.lon,
+      maxY: wf.lat,
+      entity: wf,
+    }));
+    this.waterfallTree.load(wfItems);
+
     const rsRadiusM = meta.planetRadiusMeters;
     const rsItems: Array<IndexedEntity<RuralSite>> = (state.ruralSites ?? []).map((rs) => {
       const cosLat = Math.max(0.05, Math.cos(degToRad(rs.lat)));
@@ -170,12 +183,13 @@ export class SpatialQueryEngine {
     const rItems: Array<
       IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
     > = [];
-    for (const river of state.rivers) {
-      for (let i = 0; i < river.coordinates.length - 2; i += 2) {
-        const ax = river.coordinates[i]!;
-        const ay = river.coordinates[i + 1]!;
-        const bx = river.coordinates[i + 2]!;
-        const by = river.coordinates[i + 3]!;
+    const rPolyItems: Array<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>> = [];
+    const pushRiverSegments = (river: River, coords: Float32Array) => {
+      for (let i = 0; i < coords.length - 2; i += 2) {
+        const ax = coords[i]!;
+        const ay = coords[i + 1]!;
+        const bx = coords[i + 2]!;
+        const by = coords[i + 3]!;
         rItems.push({
           minX: Math.min(ax, bx),
           minY: Math.min(ay, by),
@@ -184,8 +198,32 @@ export class SpatialQueryEngine {
           entity: { river, ax, ay, bx, by },
         });
       }
+    };
+    for (const river of state.rivers) {
+      pushRiverSegments(river, river.coordinates);
+      for (const ch of river.channels ?? []) {
+        pushRiverSegments(river, ch.coordinates);
+      }
+      for (const poly of river.waterPolygons ?? []) {
+        const ring = poly.outerRing;
+        if (ring.length < 6) continue;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (let k = 0; k + 1 < ring.length; k += 2) {
+          const x = ring[k]!;
+          const y = ring[k + 1]!;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+        rPolyItems.push({ minX, minY, maxX, maxY, entity: { river, poly } });
+      }
     }
     this.riverSegmentTree.load(rItems);
+    this.riverPolygonTree.load(rPolyItems);
 
     const rtItems: Array<
       IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>

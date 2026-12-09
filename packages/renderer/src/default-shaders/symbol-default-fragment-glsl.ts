@@ -1,7 +1,16 @@
 // `LINE_DEFAULT_FRAGMENT_GLSL_2`, `LINE_DEFAULT_FRAGMENT_GLSL`, `SYMBOL_VERTEX_GLSL`, `SYMBOL_DEFAULT_FRAGMENT_GLSL`, `POSTPROCESS_VERTEX_GLSL`.
 import { LINE_DEFAULT_FRAGMENT_GLSL_1 } from './line-default-fragment-glsl-1.js';
 
-const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isAirship) {
+const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isWaterfall) {
+    // Cartographic waterfall cascade bars: crisp white foam crest framed by subtle slate shadow casing.
+    float casingMask = 1.0 - smoothstep(0.88 - aaY, 1.0, absY);
+    if (casingMask < 0.02) discard;
+    float foamCore = 1.0 - smoothstep(0.56 - aaY, 0.56 + aaY, absY);
+    float crest = 0.90 + 0.10 * sin(sPx * 0.55);
+    vec3 foamCol = (u_accentColor.a > 0.01 ? u_accentColor.rgb : vec3(0.96, 0.99, 1.0)) * crest;
+    stroke.rgb = mix(stroke.rgb, foamCol, clamp(foamCore, 0.0, 1.0));
+    aa = casingMask;
+  } else if (isAirship) {
     // High-contrast white-cased royal cobalt corridor bar + navigator diamond (━━ ◆ ━━)
     float localX = mod(sPx, 24.0);
     float barDistX = abs(localX - 7.75);
@@ -101,39 +110,29 @@ const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isAirship) {
       stroke.a *= 0.66;
     }
   } else if (u_taperByScalarA > 0.5 && !isBorder && u_routeMode < 0.5) {
-    // Hydrological river channels: pixel-accurate crisp bank AA at all zooms + street-level bank & current detail
+    // Hydrological river channels: pixel-accurate crisp bank AA, smooth mouth color blend,
+    // and street-level current detail (with riverbank rims disabled on polygon-backed reaches & mouths).
     float pxHalfW = max(v_lineMetrics.y, 0.75);
     float edgeAa = clamp(1.05 / pxHalfW, 0.0025, 0.36);
     aa = 1.0 - smoothstep(1.0 - edgeAa, 1.0, absY);
 
-    float detail = smoothstep(2.0, 5.5, pxHalfW);
-    if (detail > 0.01) {
-      float distFromBankPx = max(0.0, (1.0 - absY) * pxHalfW);
-      // Shallow sunlit shelf near banks transitioning to richer deeper thalweg center
-      float shallow = smoothstep(0.66, 0.94, absY);
-      float thalweg = 1.0 - smoothstep(0.0, 0.54, absY);
-      vec3 deepCol = stroke.rgb * 0.84;
-      vec3 shallowCol = mix(stroke.rgb * 1.12, vec3(0.46, 0.72, 0.80), 0.18);
-      vec3 riverCol = mix(stroke.rgb, deepCol, thalweg * 0.78);
-      riverCol = mix(riverCol, shallowCol, shallow * 0.65);
+    float mouthBlend = smoothstep(0.0, 1.0, clamp(v_tunnel.x, 0.0, 1.0));
+    bool isLakeMouth = cat > 2.5;
+    if (mouthBlend > 0.005) {
+      vec3 targetRgb = isLakeMouth
+        ? (u_lakeColor.a > 0.01 ? u_lakeColor.rgb : stroke.rgb)
+        : (u_oceanColor.a > 0.01 ? u_oceanColor.rgb : stroke.rgb);
+      stroke.rgb = mix(stroke.rgb, targetRgb, mouthBlend);
+    }
 
-      // Subtle flowing current striations & shoreline water-line shimmer once river width resolves cleanly
-      float flowVis = detail * smoothstep(4.5, 9.0, pxHalfW);
-      if (flowVis > 0.01) {
-        float w1 = sin(sPx * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + sPx * 0.02);
-        float w2 = sin(sPx * 0.19 - v_uv.y * 17.0) * 0.5;
-        float ripple = clamp((w1 * 0.65 + w2 * 0.35) * (1.0 - smoothstep(0.75, 0.96, absY)), -1.0, 1.0);
-        riverCol *= 1.0 + ripple * 0.055 * flowVis;
-        float bankGlint = exp(-pow((distFromBankPx - 4.0) / 1.8, 2.0)) * (0.55 + 0.45 * sin(sPx * 0.14));
-        riverCol = mix(riverCol, vec3(0.86, 0.94, 0.98), bankGlint * 0.24 * flowVis);
-      }
-
-      // Crisp 2.2 px riverbank rim so water meets city embankments and bridge abutments cleanly
-      float bankRim = 1.0 - smoothstep(0.9, 2.5, distFromBankPx);
-      vec3 rimCol = mix(stroke.rgb * 0.52, vec3(0.28, 0.25, 0.20), 0.42);
-      riverCol = mix(riverCol, rimCol, bankRim * 0.78);
-
-      stroke.rgb = mix(stroke.rgb, riverCol, detail);
+    // Keep regional river strokes a clean, cohesive atlas water tone matching river-water polygons;
+    // add only subtle flowing shimmer once physical pixel half-width exceeds 7.5 px (zero zoom fade).
+    float flowVis = smoothstep(7.5, 16.0, pxHalfW) * (1.0 - mouthBlend * 0.85);
+    if (flowVis > 0.01) {
+      float w1 = sin(sPx * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + sPx * 0.02);
+      float w2 = sin(sPx * 0.19 - v_uv.y * 17.0) * 0.5;
+      float ripple = clamp((w1 * 0.65 + w2 * 0.35) * (1.0 - smoothstep(0.75, 0.96, absY)), -1.0, 1.0);
+      stroke.rgb *= 1.0 + ripple * 0.035 * flowVis;
     }
   } else if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 0.5)) > 0.58) {
     discard;
@@ -280,6 +279,7 @@ void main() {
     int nt = int(floor(cat + 0.5));
     if (nt == 60) inkRgb = vec3(0.30, 0.25, 0.22);      // peak label
     else if (nt == 61) inkRgb = vec3(0.15, 0.34, 0.18); // forest label
+    else if (nt == 63) inkRgb = vec3(0.11, 0.34, 0.55); // waterfall label
     else inkRgb = vec3(0.14, 0.36, 0.54);               // lake label
   }
   vec3 col = mix(u_haloColor.rgb, inkRgb, fillAlpha);

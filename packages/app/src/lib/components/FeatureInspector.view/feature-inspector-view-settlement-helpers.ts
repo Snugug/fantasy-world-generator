@@ -135,12 +135,15 @@ export function featureInspectorViewFormatRiverMouth(
 ): string {
   switch (meta.mouthKind) {
     case 'freshwater-lake':
-      return 'Freshwater Lake';
+      return meta.mouthForm === 'delta' ? 'Lake Delta' : 'Freshwater Lake';
     case 'saltwater-lake':
       return 'Saltwater Lake';
     case 'confluence':
       return meta.confluenceRiverName ? `Confluence (${meta.confluenceRiverName})` : 'Confluence';
     default:
+      if (meta.mouthForm === 'delta') return 'Delta';
+      if (meta.mouthForm === 'estuary') return 'Estuary';
+      if (meta.mouthForm === 'ria') return 'Ria';
       return 'Ocean';
   }
 }

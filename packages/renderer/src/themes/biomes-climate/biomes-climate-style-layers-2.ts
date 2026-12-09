@@ -1,6 +1,6 @@
 // `BIOMES_CLIMATE_STYLE_LAYERS_2`, `BIOMES_CLIMATE_STYLE_LAYERS_3`, `BIOMES_CLIMATE_STYLE`.
 import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
-import { COASTAL_SHELF_FRAG } from '../../default-shaders.js';
+import { COASTAL_SHELF_FRAG, createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { BIOMES_CLIMATE_STYLE_LAYERS_1 } from './biomes-climate-style-layers-1.js';
 
@@ -192,6 +192,7 @@ const BIOMES_CLIMATE_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     opacity: 1.0,
     uniforms: { u_textColor: [0.24, 0.12, 0.1, 1.0], u_haloColor: [0.99, 0.97, 0.94, 0.95] },
   },
+  createWaterfallLabelLayer([0.11, 0.34, 0.55, 1.0], [0.99, 0.98, 0.95, 0.95]),
   {
     id: 'country-labels',
     source: 'country-labels',

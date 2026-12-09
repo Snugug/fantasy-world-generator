@@ -194,6 +194,14 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
             : 'Forest',
     };
   }
+  if (hit.waterfall) {
+    return {
+      kind: 'waterfall',
+      icon: 'water',
+      title: hit.waterfall.name,
+      kicker: formatSlugLabel(hit.waterfall.kind),
+    };
+  }
   if (hit.river) {
     return {
       kind: 'river',

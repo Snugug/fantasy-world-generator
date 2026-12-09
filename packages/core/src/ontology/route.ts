@@ -213,11 +213,13 @@ export function isSharedSegment(route: Pick<Route, 'sharedSpans'>, i: number): b
   return false;
 }
 
-export interface River {
-  id: number;
-  name: string;
-  coordinates: Float32Array;
-  dischargeAtVertex: Float32Array;
-  mouthWaterbodyId: number;
-  pinned: boolean;
-}
+export type {
+  River,
+  RiverChannel,
+  RiverChannelKind,
+  RiverIslandKind,
+  RiverMouthKind,
+  RiverWaterPolygon,
+  Waterfall,
+  WaterfallKind,
+} from './river.js';

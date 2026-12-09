@@ -19,6 +19,7 @@ pub fn initial_world_state(world_seed: f64, overrides: &WorldGenerationOverrides
         waterbodies: Vec::new(),
         landmass_polygons: Vec::new(),
         rivers: Vec::new(),
+        waterfalls: Some(Vec::new()),
         architectural_spheres: Some(Vec::new()),
         tectonic_plates: Vec::new(),
         tectonic_boundaries: Vec::new(),
@@ -124,6 +125,37 @@ pub fn remap_world_geometry(state: &mut WorldState, old_bounds: &GeoBounds, new_
 
     for river in state.rivers.iter_mut() {
         remap_f32_pairs(&mut river.coordinates);
+        if let Some(ref mut span) = river.mouth_opening_span {
+            span[0] = remap_point(span[0][0], span[0][1]);
+            span[1] = remap_point(span[1][0], span[1][1]);
+        }
+        if let Some(ref mut channels) = river.channels {
+            for ch in channels.iter_mut() {
+                remap_f32_pairs(&mut ch.coordinates);
+                if let Some(ref mut span) = ch.mouth_opening_span {
+                    span[0] = remap_point(span[0][0], span[0][1]);
+                    span[1] = remap_point(span[1][0], span[1][1]);
+                }
+            }
+        }
+        if let Some(ref mut polys) = river.water_polygons {
+            for poly in polys.iter_mut() {
+                remap_f32_pairs(&mut poly.outer_ring);
+                for isl in poly.islands.iter_mut() {
+                    remap_f32_pairs(isl);
+                }
+            }
+        }
+    }
+
+    if let Some(ref mut waterfalls) = state.waterfalls {
+        let rot_rad = -(quarter_turns_cw as f64) * std::f64::consts::FRAC_PI_2;
+        for wf in waterfalls.iter_mut() {
+            let [w_lon, w_lat] = remap_point(wf.lon, wf.lat);
+            wf.lon = w_lon;
+            wf.lat = w_lat;
+            wf.bearing_rad += rot_rad;
+        }
     }
 
     for boundary in state.tectonic_boundaries.iter_mut() {

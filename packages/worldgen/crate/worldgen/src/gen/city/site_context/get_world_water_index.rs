@@ -124,23 +124,24 @@ pub(crate) fn get_world_water_index<'c>(state: &WorldState, caches: &'c CityCach
             let mut min_lat = f64::INFINITY;
             let mut max_lon = f64::NEG_INFINITY;
             let mut max_lat = f64::NEG_INFINITY;
-            let mut i = 0;
-            while i + 1 < coords.len() {
-                let x = coords[i] as f64;
-                let y = coords[i + 1] as f64;
-                if x < min_lon {
-                    min_lon = x;
+            let mut expand = |flat: &[f32]| {
+                let mut i = 0;
+                while i + 1 < flat.len() {
+                    let x = flat[i] as f64;
+                    let y = flat[i + 1] as f64;
+                    if x < min_lon { min_lon = x; }
+                    if y < min_lat { min_lat = y; }
+                    if x > max_lon { max_lon = x; }
+                    if y > max_lat { max_lat = y; }
+                    i += 2;
                 }
-                if y < min_lat {
-                    min_lat = y;
-                }
-                if x > max_lon {
-                    max_lon = x;
-                }
-                if y > max_lat {
-                    max_lat = y;
-                }
-                i += 2;
+            };
+            expand(coords);
+            if let Some(ref chs) = r.channels {
+                for ch in chs { expand(&ch.coordinates); }
+            }
+            if let Some(ref polys) = r.water_polygons {
+                for p in polys { expand(&p.outer_ring); }
             }
             rivers.push(WaterIndexRiver { min_lon, min_lat, max_lon, max_lat, river: ri });
         }
@@ -285,6 +286,14 @@ impl CitySiteContext<'_> {
     pub fn is_in_ocean_or_lake(&self, x: f64, y: f64) -> bool {
         self.queries.is_in_ocean_or_lake(x, y)
     }
+    #[inline]
+    pub fn has_rivers(&self) -> bool {
+        !self.queries.local_river_runs.is_empty() || !self.queries.local_river_polys.is_empty()
+    }
+    #[inline]
+    pub fn box_near_river(&self, min_x: f64, min_y: f64, max_x: f64, max_y: f64, extra_margin_m: f64) -> bool {
+        self.queries.box_near_river(min_x, min_y, max_x, max_y, extra_margin_m)
+    }
     /// `isInRiver(x, y, extraMarginM = 0)`: pass `0.0` where the TS omits it.
     #[inline]
     pub fn is_in_river(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
@@ -310,65 +319,4 @@ impl CitySiteContext<'_> {
     }
 }
 
-/// `projectPolyRingToMetersFast(ring, originLon, originLat, mPerDegLon, mPerDegLat)`.
-pub fn project_poly_ring_to_meters_fast(
-    ring: &[[f64; 2]],
-    origin_lon: f64,
-    origin_lat: f64,
-    m_per_deg_lon: f64,
-    m_per_deg_lat: f64,
-) -> Vec<Pt> {
-    ring.iter().map(|pt| [(pt[0] - origin_lon) * m_per_deg_lon, (pt[1] - origin_lat) * m_per_deg_lat]).collect()
-}
-
-pub fn bbox_overlaps_range(bbox: &[f64; 4], extent: f64) -> bool {
-    bbox[2] >= -extent && bbox[0] <= extent && bbox[3] >= -extent && bbox[1] <= extent
-}
-
-/// A coastline ring with every run of consecutive vertices in one and the same region outside the box
-/// (beyond one side, or beyond a corner) shortened to the run's first and last vertex. Such a region
-/// is convex, so the chord stays in it, and clipping to the box drops the run's inner vertices either
-/// way: the clipped ring is vertex for vertex the same, and a whole continent's coast shrinks to the
-/// few vertices near the town before it is projected and clipped.
-pub fn collapse_runs_outside_box(ring: &[[f64; 2]], min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> Vec<[f64; 2]> {
-    let n = ring.len();
-    if n < 4 {
-        return ring.to_vec();
-    }
-    // A margin keeps vertices at the box's edge (where rounding could tell in from out) out of runs.
-    let ex = (max_x - min_x) * 1e-4;
-    let ey = (max_y - min_y) * 1e-4;
-    let code = |p: &[f64; 2]| -> u32 {
-        (if p[0] < min_x - ex {
-            1
-        } else if p[0] > max_x + ex {
-            2
-        } else if p[0] >= min_x + ex && p[0] <= max_x - ex {
-            0
-        } else {
-            16
-        }) | (if p[1] < min_y - ey {
-            4
-        } else if p[1] > max_y + ey {
-            8
-        } else if p[1] >= min_y + ey && p[1] <= max_y - ey {
-            0
-        } else {
-            16
-        })
-    };
-    let mut out: Vec<[f64; 2]> = Vec::with_capacity(n);
-    out.push(ring[0]);
-    let mut prev = code(&ring[0]);
-    let mut c = code(&ring[1]);
-    for i in 1..n - 1 {
-        let next = code(&ring[i + 1]);
-        if !(c != 0 && (c & 16) == 0 && prev == c && next == c) {
-            out.push(ring[i]);
-        }
-        prev = c;
-        c = next;
-    }
-    out.push(ring[n - 1]);
-    out
-}
+pub use super::ring_box_helpers::{bbox_overlaps_range, collapse_runs_outside_box, project_poly_ring_to_meters_fast};

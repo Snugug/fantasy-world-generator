@@ -9,6 +9,7 @@ import {
 import type { SpatialQueryEngine } from './spatial-query-engine.js';
 import {
   degToRad,
+  getRiverPeakWidthMeters,
   radToDeg,
   type RailServiceKind,
   type River,
@@ -58,6 +59,7 @@ export function buildRiverMetaIndex(
   settlementTree: RBush<IndexedEntity<Settlement>>,
 ): Map<number, HitRiverMeta> {
   const riverMetaById = new Map<number, HitRiverMeta>();
+  const riverById = new Map<number, River>(state.rivers.map((r) => [r.id, r]));
   const tributaryCounts = new Map<number, number>();
   const corridorPadLat = radToDeg(10_000 / radiusM);
   const confluenceTolDeg = Math.max(0.08, radToDeg(25_000 / radiusM));
@@ -65,18 +67,19 @@ export function buildRiverMetaIndex(
 
   for (const river of state.rivers) {
     const lenKm = polylineLengthMeters(river.coordinates, radiusM) / 1000;
-    let maxDis = 0;
-    for (let i = 0; i < river.dischargeAtVertex.length; i++) {
-      const d = river.dischargeAtVertex[i]!;
-      if (d > maxDis) maxDis = d;
-    }
-    const approxWidthM =
-      maxDis > 0 ? Math.round(Math.max(12, Math.min(2400, 18 * Math.pow(maxDis, 0.55)))) : 18;
+    const approxWidthM = Math.round(
+      getRiverPeakWidthMeters(river, { mapWidthKm: state.meta.params.mapWidthKm }),
+    );
 
     let mouthKind: HitRiverMeta['mouthKind'] = 'ocean';
     let confluenceRiverName: string | undefined;
     if (river.mouthWaterbodyId >= 0) {
       mouthKind = waterbodyKindById.get(river.mouthWaterbodyId) ?? 'ocean';
+    } else if (river.parentRiverId !== undefined && riverById.has(river.parentRiverId)) {
+      const parent = riverById.get(river.parentRiverId)!;
+      mouthKind = 'confluence';
+      confluenceRiverName = parent.name;
+      tributaryCounts.set(parent.id, (tributaryCounts.get(parent.id) ?? 0) + 1);
     } else if (river.coordinates.length >= 2) {
       const endLon = river.coordinates[river.coordinates.length - 2]!;
       const endLat = river.coordinates[river.coordinates.length - 1]!;
@@ -170,8 +173,10 @@ export function buildRiverMetaIndex(
       lengthKm: Math.round(lenKm * 10) / 10,
       approxWidthM,
       mouthKind,
+      ...(river.mouthKind ? { mouthForm: river.mouthKind } : {}),
       ...(confluenceRiverName ? { confluenceRiverName } : {}),
       tributaryCount: 0,
+      ...(river.channels?.length ? { channelCount: river.channels.length } : {}),
       settlementIds: along.map((a) => a.id),
     });
   }

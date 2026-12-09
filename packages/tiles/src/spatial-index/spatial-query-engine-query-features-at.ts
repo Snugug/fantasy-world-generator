@@ -45,6 +45,7 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
       landmark: null,
       building: null,
       river: null,
+      waterfall: null,
       route: null,
       volcano: null,
       ruralLandUse: 'none',
@@ -69,7 +70,7 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     bestRoute, cid, cultures, muniId, pid, primaryReligion, provId, railServices, religions, resolvedBiome, routeHasExpress,
     routeServiceKinds, secondaryReligion, substrateCulture, waterbodyId, waterbodyKind,
   } = provIdPart;
-  const { bestRuralSite, bestVolcano, languages, rawSeismic, ruralLandUse, tectonicPlateName } = rawLandUseCodePart;
+  const { bestRuralSite, bestVolcano, bestWaterfall, languages, rawSeismic, ruralLandUse, tectonicPlateName } = rawLandUseCodePart;
   const riverMeta = bestRiver.now ? self.riverMetaById.get(bestRiver.now.id) : undefined;
   return {
     lon,
@@ -100,6 +101,7 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     building: hitBuilding.now,
     river: bestRiver.now,
     ...(riverMeta ? { riverMeta } : {}),
+    waterfall: bestWaterfall.now,
     route: bestRoute.now,
     volcano: bestVolcano.now,
     ruralLandUse,

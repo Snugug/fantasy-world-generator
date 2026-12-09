@@ -8,6 +8,8 @@ precision highp float;
 uniform vec4 u_strokeColor;
 uniform vec4 u_seaStrokeColor;
 uniform vec4 u_accentColor;
+uniform vec4 u_oceanColor;
+uniform vec4 u_lakeColor;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
 uniform float u_borderMode;
@@ -33,7 +35,8 @@ void main() {
   bool isAirship = (u_routeMode > 2.5 && u_routeMode < 3.5) || (u_routeMode > 0.5 && cat > 5.5 && cat < 6.5);
   bool isTeleport = (u_routeMode > 3.5 && u_routeMode < 4.5) || (u_routeMode > 0.5 && u_routeMode < 4.5 && cat > 6.5);
   // Train services (route mode 5): scalarA = service index (its colour), scalarB = slot beside the others on a shared stretch
-  bool isService = u_routeMode > 4.5;
+  bool isService = u_routeMode > 4.5 && u_routeMode < 5.5;
+  bool isWaterfall = u_routeMode > 5.5;
 
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
 

@@ -102,9 +102,10 @@ void main() {
   vec4 aux = texture(u_sceneAuxTex, v_uv);
   vec3 col = scene.rgb;
 
-  // Strictly gate sepia shoreline wash & smooth ripple contours inside map bounds (aux.a > 0.5) and water (aux.g < 0.5)
-  if (aux.a > 0.5 && aux.g < 0.5) {
-    float bgMatch = 1.0 - smoothstep(0.05, 0.20, length(col - u_oceanBaseColor));
+  // Gate sepia shoreline wash & smooth ripple contours inside map bounds (aux.a > 0.5) with smooth estuary fade
+  if (aux.a > 0.5 && aux.g < 0.98) {
+    float waterWeight = 1.0 - smoothstep(0.05, 0.95, aux.g);
+    float bgMatch = (1.0 - smoothstep(0.05, 0.22, length(col - u_oceanBaseColor))) * waterWeight;
     if (bgMatch > 0.01) {
       float dpr = max(u_pixelRatio, 1.0);
       vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));

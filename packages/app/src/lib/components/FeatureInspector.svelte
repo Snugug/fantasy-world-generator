@@ -7,6 +7,7 @@
   import SettlementInspectorBody from './inspector/SettlementInspectorBody.svelte';
   import StreetInspectorBody from './inspector/StreetInspectorBody.svelte';
   import TerritoryInspectorBody from './inspector/TerritoryInspectorBody.svelte';
+  import WaterfallInspectorBody from './inspector/WaterfallInspectorBody.svelte';
 
   let {
     store,
@@ -142,6 +143,8 @@
       <SettlementInspectorBody {view} {store} hit={shownHit} settlement={shownHit.settlement} {onHoverWard} />
     {:else if view.subject.kind === 'ward' || view.subject.kind === 'landmark' || view.subject.kind === 'building'}
       <StreetInspectorBody {view} {store} hit={shownHit} />
+    {:else if view.subject.kind === 'waterfall' && shownHit.waterfall}
+      <WaterfallInspectorBody {view} {store} hit={shownHit} waterfall={shownHit.waterfall} />
     {:else if view.subject.kind === 'route' && shownHit.route}
       <RouteInspectorBody {store} hit={shownHit} route={shownHit.route} />
     {:else}

@@ -31,7 +31,7 @@ export const IDX_SCOPE = 'byScope';
 
 export const IDX_USED = 'byUsed';
 
-const CACHE_SCHEMA_TAG = 'v1';
+const CACHE_SCHEMA_TAG = 'v2';
 
 export const DEFAULT_MAX_TILE_BYTES = 128 * 1024 * 1024;
 
@@ -109,6 +109,16 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   h = fnv1aUpdate(h, state.languages.length);
   h = fnv1aUpdate(h, state.settlements.length);
   h = fnv1aUpdate(h, state.rivers.length);
+  h = fnv1aUpdate(h, state.waterfalls?.length ?? 0);
+  let riverChannels = 0;
+  let riverPolys = 0;
+  for (let i = 0; i < state.rivers.length; i++) {
+    const r = state.rivers[i]!;
+    riverChannels += r.channels?.length ?? 0;
+    riverPolys += r.waterPolygons?.length ?? 0;
+  }
+  h = fnv1aUpdate(h, riverChannels);
+  h = fnv1aUpdate(h, riverPolys);
   h = fnv1aUpdate(h, state.routes.length);
   h = fnv1aUpdate(h, state.railServices?.length ?? 0);
   const spheres = state.architecturalSpheres ?? [];

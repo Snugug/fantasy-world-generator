@@ -76,7 +76,39 @@ fn is_on_rendered_dry_land(state: &WorldState, lon: f64, lat: f64) -> bool {
             return false;
         }
     }
+    // Guard against wide river/estuary water polygons while keeping dry mid-river islands buildable.
+    for river in &state.rivers {
+        let Some(ref polys) = river.water_polygons else { continue };
+        for poly in polys {
+            if point_in_flat_f32_ring(lon, lat, &poly.outer_ring) {
+                let on_island = poly.islands.iter().any(|isl| point_in_flat_f32_ring(lon, lat, isl));
+                if !on_island {
+                    return false;
+                }
+            }
+        }
+    }
     true
+}
+
+fn point_in_flat_f32_ring(lon: f64, lat: f64, flat: &[f32]) -> bool {
+    let n = flat.len() >> 1;
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let xi = flat[i * 2] as f64;
+        let yi = flat[i * 2 + 1] as f64;
+        let xj = flat[j * 2] as f64;
+        let yj = flat[j * 2 + 1] as f64;
+        if ((yi > lat) != (yj > lat)) && lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-18) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 const ALPHAS: [f64; 6] = [0.84, 0.74, 0.64, 0.52, 0.40, 0.28];

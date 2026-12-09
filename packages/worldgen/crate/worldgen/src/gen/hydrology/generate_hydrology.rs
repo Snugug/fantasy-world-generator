@@ -1,14 +1,28 @@
-//! Port of packages/generator/src/hydrology/generate-hydrology.ts.
+//! Hydrology orchestration: basins & lakes -> initial coastline polygons -> rivers, branching,
+//! deltas, estuaries & waterfalls -> finalize state.
 
 use super::cell_runoff::hydrology_cell_runoff;
+use super::extract_contour_polygons::extract_contour_polygons;
 use super::major_basins::hydrology_major_basins;
 use super::step3::hydrology_step3;
 use super::step4::hydrology_step4;
-use crate::core::WorldState;
+use crate::core::{derive_seed, WorldState};
 
 pub fn generate_hydrology(state: &mut WorldState) {
     let mut major_basins_part = hydrology_major_basins(state);
     let mut cell_runoff_part = hydrology_cell_runoff(state, &mut major_basins_part);
+
+    // Extract waterbodies & initial fractal landmass polygons BEFORE river outlets/deltas/estuaries
+    // so rivers intersect the exact rendered coastline and deltas can prograde coastal lobes cleanly.
+    state.waterbodies = std::mem::take(&mut major_basins_part.waterbodies);
+    let wb = &state.cells.waterbody_id;
+    state.landmass_polygons = extract_contour_polygons(
+        &state.meta,
+        &state.mesh,
+        |id| wb[id] != 0,
+        derive_seed(major_basins_part.hydro_seed as f64, "landmass"),
+    );
+
     hydrology_step3(state, &mut major_basins_part, &mut cell_runoff_part);
     hydrology_step4(state, major_basins_part, cell_runoff_part);
 }

@@ -1,7 +1,23 @@
 // `HYPSOMETRIC_TINT_FRAG`, `HYPSOMETRIC_RELIEF_STYLE_LAYERS_1`.
 import { createCityGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
-import { RELIEF_HILLSHADE_FRAG } from '../../default-shaders.js';
+import {
+  createRiverHydrologyLayers,
+  createWaterfallBarLayer,
+  RELIEF_HILLSHADE_FRAG,
+  type RiverThemePalette,
+} from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
+
+const HYPSOMETRIC_RIVER_PALETTE: RiverThemePalette = {
+  riverColor: [0.19, 0.43, 0.70, 1.0],
+  oceanColor: [0.24, 0.42, 0.64, 1.0],
+  lakeColor: [0.32, 0.54, 0.78, 1.0],
+  shallowTint: [0.42, 0.66, 0.82, 1.0],
+  gravelBarColor: [0.76, 0.73, 0.65, 1.0],
+  waterfallShadowColor: [0.13, 0.31, 0.54, 0.96],
+  waterfallFoamColor: [0.97, 0.99, 1.0, 1.0],
+  riverOpacity: 0.95,
+};
 
 export const HYPSOMETRIC_TINT_FRAG = `#version 300 es
 precision highp float;
@@ -236,22 +252,9 @@ export const HYPSOMETRIC_RELIEF_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["laye
       u_fillColor: [0.32, 0.54, 0.78, 1.0],
     },
   },
-  {
-    id: 'rivers',
-    source: 'rivers',
-    primitive: 'line',
-    stencilMode: 'test-mask',
-    visible: true,
-    opacity: 0.94,
-    uniforms: {
-      u_lineWidthPx: 1.15,
-      u_taperByScalarA: 1,
-      u_routeMode: 0,
-      u_strokeColor: [0.16, 0.4, 0.68, 1.0],
-      u_dashPeriod: 0,
-    },
-  },
+  ...createRiverHydrologyLayers(HYPSOMETRIC_RIVER_PALETTE),
   createCityWaterLayer(2),
+  createWaterfallBarLayer(HYPSOMETRIC_RIVER_PALETTE),
   {
     id: 'municipality-borders',
     source: 'municipality-borders',

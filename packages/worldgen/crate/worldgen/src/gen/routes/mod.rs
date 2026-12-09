@@ -12,6 +12,7 @@ pub mod landmass_index_of;
 pub mod resolve_river_mouth_exit;
 pub mod resolve_river_mouth_exit_2;
 pub mod resolve_settlement_harbor;
+pub mod river_graph;
 pub mod routes_resolve_river_mouth_exit_args;
 pub mod segment_stays_ocean;
 pub mod step2;

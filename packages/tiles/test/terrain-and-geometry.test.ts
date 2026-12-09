@@ -245,11 +245,17 @@ describe('rivers', () => {
     expect(badJoins).toEqual([]);
   });
 
-  it('no piece of a river is narrower at its downstream end than at its upstream end', () => {
-    const narrowing = buildWorldGeoJsonSources(sharedWorld()).rivers.features.filter(
-      (f) => Number(f.properties?.scalarA) < Number(f.properties?.scalarB) - 1e-6,
+  it('main-stem river discharge never decreases downstream and reaches carry positive physical widths', () => {
+    const world = sharedWorld();
+    for (const r of world.rivers) {
+      for (let i = 1; i < r.dischargeAtVertex.length; i++) {
+        expect(r.dischargeAtVertex[i]!).toBeGreaterThanOrEqual(r.dischargeAtVertex[i - 1]! - 1e-4);
+      }
+    }
+    const invalidWidths = buildWorldGeoJsonSources(world).rivers.features.filter(
+      (f) => !(Number(f.properties?.scalarA) > 0 && Number(f.properties?.scalarB) > 0),
     );
-    expect(narrowing).toEqual([]);
+    expect(invalidWidths).toEqual([]);
   });
 });
 

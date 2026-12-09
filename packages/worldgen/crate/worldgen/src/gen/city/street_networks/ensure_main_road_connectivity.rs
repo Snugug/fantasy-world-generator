@@ -122,7 +122,7 @@ impl StreetNetworkState {
                     self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, true, false, true);
                     if self.raw_lines.len() > before || self.emitted_bridges.len() > before_br {
                         linked_any = true;
-                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 420.0 {
+                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 300.0 {
                         // Endpoints sit directly on opposite river banks: emit a bank-to-bank bridge directly.
                         let bdx = bp.b[0] - bp.a[0];
                         let bdy = bp.b[1] - bp.a[1];

@@ -1,18 +1,18 @@
 //! Port of packages/generator/src/city/street-networks/add-line-body.ts.
 
-use super::generate_street_network::{EmittedBridge, StreetNetworkState};
+use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::RawStreetLine;
 use crate::core::CityStreetTier;
-use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, point_in_poly, polyline_length, segment_intersection, Pt};
+use crate::gen::city::geom_helpers::{point_in_poly, polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use fmg_js::math;
 
 /// `activeBankBBridge`.
 #[derive(Clone, Copy)]
-struct BankBBridge {
-    p_in: Pt,
-    p_out: Pt,
-    bank_a_len: f64,
+pub(crate) struct BankBBridge {
+    pub(crate) p_in: Pt,
+    pub(crate) p_out: Pt,
+    pub(crate) bank_a_len: f64,
 }
 
 /// `bisect`.
@@ -83,91 +83,6 @@ impl StreetNetworkState {
         ctx.is_dry(x, y, 0.5) && (!ctx.has_ocean_or_lake_water || !ctx.is_in_ocean_or_lake(qx, qy))
     }
 
-    /// `finalizeRun`.
-    fn alb_finalize_run(
-        &mut self,
-        ctx: &CitySiteContext,
-        tier: CityStreetTier,
-        width_m: f64,
-        run: &mut Vec<Pt>,
-        active_bank_b_bridge: &mut Option<BankBBridge>,
-    ) {
-        if run.len() >= 2 {
-            let len = polyline_length(run);
-            if len >= 5.0 {
-                self.raw_lines.push(raw_line(tier, std::mem::take(run), width_m));
-                if let Some(ab) = *active_bank_b_bridge {
-                    if len >= 6.0 && ab.bank_a_len >= 6.0 {
-                        let BankBBridge { p_in, p_out, .. } = ab;
-                        let bdx = p_out[0] - p_in[0];
-                        let bdy = p_out[1] - p_in[1];
-                        let span = math::hypot2(bdx, bdy);
-                        if (8.0..=300.0).contains(&span) {
-                            let mid: Pt = [(p_in[0] + p_out[0]) * 0.5, (p_in[1] + p_out[1]) * 0.5];
-                            let ux = bdx / span;
-                            let uy = bdy / span;
-                            let abut = 4.5;
-                            let b0: Pt = [p_in[0] - ux * abut, p_in[1] - uy * abut];
-                            let b1: Pt = [p_out[0] + ux * abut, p_out[1] + uy * abut];
-                            // Bridges MUST NEVER X-cross over each other over water!
-                            let min_spacing =
-                                if tier == CityStreetTier::Arterial || tier == CityStreetTier::Causeway { 18.0 } else { 20.0 };
-                            let conflict = self.emitted_bridges.iter().position(|br| {
-                                // (`br.pts` may have been emptied by connectKeyLandmarks: read lazily, as the TS does.)
-                                if math::hypot2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < min_spacing {
-                                    return true;
-                                }
-                                let e0 = br.pts[0];
-                                let e1 = br.pts[1];
-                                if segment_intersection(b0[0], b0[1], b1[0], b1[1], e0[0], e0[1], e1[0], e1[1]).is_some() {
-                                    return true;
-                                }
-                                let end_clear_sq = 12.0 * 12.0;
-                                dist_point_to_segment_sq(b0[0], b0[1], e0[0], e0[1], e1[0], e1[1]) < end_clear_sq
-                                    || dist_point_to_segment_sq(b1[0], b1[1], e0[0], e0[1], e1[0], e1[1]) < end_clear_sq
-                                    || dist_point_to_segment_sq(e0[0], e0[1], b0[0], b0[1], b1[0], b1[1]) < end_clear_sq
-                                    || dist_point_to_segment_sq(e1[0], e1[1], b0[0], b0[1], b1[0], b1[1]) < end_clear_sq
-                            });
-                            match conflict {
-                                None => {
-                                    let bridge_w = if tier == CityStreetTier::Arterial || tier == CityStreetTier::Causeway {
-                                        fmg_js::max(12.0, width_m * 1.32)
-                                    } else {
-                                        fmg_js::max(8.5, width_m * 1.25)
-                                    };
-                                    self.emitted_bridges.push(EmittedBridge { mid, pts: vec![b0, b1], width_m: bridge_w });
-                                }
-                                Some(ci) => {
-                                    // Funnel both riverbank approaches cleanly into the shared bridgehead abutments
-                                    let e0 = self.emitted_bridges[ci].pts[0];
-                                    let e1 = self.emitted_bridges[ci].pts[1];
-                                    let d_in0 = math::hypot2(p_in[0] - e0[0], p_in[1] - e0[1]);
-                                    let d_in1 = math::hypot2(p_in[0] - e1[0], p_in[1] - e1[1]);
-                                    let near_in = if d_in0 <= d_in1 { e0 } else { e1 };
-                                    let near_out = if d_in0 <= d_in1 { e1 } else { e0 };
-                                    let d_a = math::hypot2(p_in[0] - near_in[0], p_in[1] - near_in[1]);
-                                    let d_b = math::hypot2(p_out[0] - near_out[0], p_out[1] - near_out[1]);
-                                    if (4.0..=85.0).contains(&d_a)
-                                        && ctx.is_dry((p_in[0] + near_in[0]) * 0.5, (p_in[1] + near_in[1]) * 0.5, 0.0)
-                                    {
-                                        self.raw_lines.push(raw_line(tier, vec![p_in, near_in], width_m));
-                                    }
-                                    if (4.0..=85.0).contains(&d_b)
-                                        && ctx.is_dry((p_out[0] + near_out[0]) * 0.5, (p_out[1] + near_out[1]) * 0.5, 0.0)
-                                    {
-                                        self.raw_lines.push(raw_line(tier, vec![p_out, near_out], width_m));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        run.clear();
-        *active_bank_b_bridge = None;
-    }
-
     /// Part of `generateStreetNetwork`: the body of `addLine`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_line_body(
@@ -184,13 +99,13 @@ impl StreetNetworkState {
         if pts.len() < 2 {
             return;
         }
-        let check_water = check_dry && tier != T::Bridge && tier != T::CanopyWalk && tier != T::Subterranean;
+        let check_water = check_dry && tier != T::Bridge && tier != T::Subterranean;
         let check_rail = (tier == T::Secondary || tier == T::Alley)
             && (!self.rail_block_segs.is_empty() || self.teleport_hub_pos.is_some() || self.skyport_hub_pos.is_some());
         let allow_bridge = check_water
-            && !ctx.local_river_runs.is_empty()
-            && (tier == T::Arterial || tier == T::Secondary || tier == T::Causeway);
-        let has_water_hazard = check_water && (ctx.has_ocean_or_lake_water || !ctx.local_river_runs.is_empty());
+            && ctx.has_rivers()
+            && (tier == T::Arterial || tier == T::Secondary || tier == T::Causeway || tier == T::CanopyWalk);
+        let has_water_hazard = check_water && (ctx.has_ocean_or_lake_water || ctx.has_rivers());
         if !has_water_hazard && !clip_to_city && !check_rail {
             self.raw_lines.push(raw_line(tier, pts, width_m));
             return;
@@ -217,20 +132,7 @@ impl StreetNetworkState {
             let s_min_y = if a[1] < b[1] { a[1] } else { b[1] };
             let s_max_y = if a[1] > b[1] { a[1] } else { b[1] };
 
-            let mut seg_near_river = false;
-            if check_water && !ctx.local_river_runs.is_empty() {
-                for r_run in &ctx.local_river_runs {
-                    let pad = r_run.half_width_m + 2.0;
-                    if s_max_x >= r_run.bbox[0] - pad
-                        && s_min_x <= r_run.bbox[2] + pad
-                        && s_max_y >= r_run.bbox[1] - pad
-                        && s_min_y <= r_run.bbox[3] + pad
-                    {
-                        seg_near_river = true;
-                        break;
-                    }
-                }
-            }
+            let seg_near_river = check_water && ctx.box_near_river(s_min_x, s_min_y, s_max_x, s_max_y, 2.0);
 
             let mut seg_near_rail = false;
             if check_rail {

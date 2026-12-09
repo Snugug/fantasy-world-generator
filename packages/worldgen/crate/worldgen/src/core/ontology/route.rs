@@ -336,14 +336,3 @@ pub const RURAL_ROUTE_KEY_ORDER: &[RouteKey] = &[
     RouteKey::traffic,
     RouteKey::pinned,
 ];
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct River {
-    pub id: u32,
-    pub name: String,
-    pub coordinates: Float32Array,
-    pub discharge_at_vertex: Float32Array,
-    pub mouth_waterbody_id: u32,
-    pub pinned: bool,
-}

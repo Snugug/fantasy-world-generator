@@ -222,9 +222,10 @@ void main() {
   vec4 aux = texture(u_sceneAuxTex, v_uv);
   vec3 col = scene.rgb;
 
-  // Strictly gate bathymetric coastal shelf inside map bounds (aux.a > 0.5) and water pixels (aux.g < 0.5)
-  if (aux.a > 0.5 && aux.g < 0.5) {
-    float bgMatch = 1.0 - smoothstep(0.05, 0.22, length(col - u_oceanBgColor));
+  // Gate bathymetric coastal shelf inside map bounds (aux.a > 0.5) with C1-smooth estuary blend (aux.g < 0.98)
+  if (aux.a > 0.5 && aux.g < 0.98) {
+    float waterWeight = 1.0 - smoothstep(0.05, 0.95, aux.g);
+    float bgMatch = (1.0 - smoothstep(0.05, 0.24, length(col - u_oceanBgColor))) * waterWeight;
     if (bgMatch > 0.01) {
       float dpr = max(u_pixelRatio, 1.0);
       vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));

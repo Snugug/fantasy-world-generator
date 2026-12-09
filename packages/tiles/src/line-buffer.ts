@@ -43,6 +43,10 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
     const scalarA = Number(f.tags?.scalarA ?? 1);
     const scalarB = Number(f.tags?.scalarB ?? 0);
     const isTaperedRiver = Number(f.tags?.isTaperedRiver ?? 0) === 1;
+    const widthStart = Number(f.tags?.widthStart ?? scalarB);
+    const widthEnd = Number(f.tags?.widthEnd ?? scalarA);
+    const blendStart = Number(f.tags?.blendStart ?? 0);
+    const blendEnd = Number(f.tags?.blendEnd ?? 0);
     const rawClipStart = Number(f.tags?.mapbox_clip_start ?? 0);
     const rawClipEnd = Number(f.tags?.mapbox_clip_end ?? 1);
     const clipStart = Number.isFinite(rawClipStart) ? rawClipStart : 0;
@@ -102,8 +106,40 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
       }
 
       let distAlong = 0;
-      const startV = vCount;
-      ensureVerts(pLen * 20);
+      let prevLeftV = -1;
+      let prevRightV = -1;
+
+      const emitVertex = (
+        x: number,
+        y: number,
+        ex: number,
+        ey: number,
+        dist: number,
+        sideSign: number,
+        vA: number,
+        vB: number,
+      ): number => {
+        ensureVerts(10);
+        const idx = vCount++;
+        verts[vertLen++] = x;
+        verts[vertLen++] = y;
+        verts[vertLen++] = ex;
+        verts[vertLen++] = ey;
+        verts[vertLen++] = dist;
+        verts[vertLen++] = sideSign;
+        verts[vertLen++] = fid;
+        verts[vertLen++] = cat;
+        verts[vertLen++] = vA;
+        verts[vertLen++] = vB;
+        return idx;
+      };
+
+      const pushTri = (a: number, b: number, c: number): void => {
+        ensureIndices(3);
+        indices[idxLen++] = a;
+        indices[idxLen++] = b;
+        indices[idxLen++] = c;
+      };
 
       for (let i = 0; i < pLen; i++) {
         const curr = pts[i]!;
@@ -138,6 +174,75 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           hasNext = true;
         }
 
+        let vertexScalarA = scalarA;
+        let vertexScalarB = copyCode ?? scalarB;
+        if (isTaperedRiver) {
+          const tLocal = totalLen > 0 ? distAlong / totalLen : 0;
+          const tGlobal = Math.max(0, Math.min(1, clipStart + tLocal * (clipEnd - clipStart)));
+          vertexScalarA = widthStart + (widthEnd - widthStart) * tGlobal;
+          vertexScalarB = blendStart + (blendEnd - blendStart) * tGlobal;
+        }
+        if (stationService) vertexScalarB = (curr as unknown as number[])[2] ?? scalarB;
+        if (isTunnel) {
+          vertexScalarA = Math.max(0, totalLen - distAlong);
+          vertexScalarB = tunnelCode;
+        }
+
+        const dirDot = hasPrev && hasNext ? dpX * dnX + dpY * dnY : 1;
+        // Smooth 2-segment rounded outer-bend join for sharp tapered river bends (> 25 deg).
+        if (isTaperedRiver && hasPrev && hasNext && dirDot < 0.906) {
+          const n1x = -dpY;
+          const n1y = dpX;
+          const n2x = -dnY;
+          const n2y = dnX;
+          let nmx = n1x + n2x;
+          let nmy = n1y + n2y;
+          const nmLen = Math.sqrt(nmx * nmx + nmy * nmy);
+          if (nmLen < 1e-4) {
+            nmx = dpX;
+            nmy = dpY;
+          } else {
+            nmx /= nmLen;
+            nmy /= nmLen;
+          }
+          const miterDot = Math.max(0.55, nmx * n1x + nmy * n1y);
+          const innerScale = Math.min(1.8, 1 / miterDot);
+          const inX = nmx * innerScale;
+          const inY = nmy * innerScale;
+          const cross = dpX * dnY - dpY * dnX;
+
+          if (cross > 0) {
+            // CCW turn: right (+n) is inner corner, left (-n) is outer bend
+            const vIn = emitVertex(cx, cy, inX, inY, distAlong, 1, vertexScalarA, vertexScalarB);
+            const vOut1 = emitVertex(cx, cy, -n1x, -n1y, distAlong, -1, vertexScalarA, vertexScalarB);
+            const vOutM = emitVertex(cx, cy, -nmx, -nmy, distAlong, -1, vertexScalarA, vertexScalarB);
+            const vOut2 = emitVertex(cx, cy, -n2x, -n2y, distAlong, -1, vertexScalarA, vertexScalarB);
+            if (prevLeftV >= 0) {
+              pushTri(prevLeftV, prevRightV, vOut1);
+              pushTri(prevRightV, vIn, vOut1);
+            }
+            pushTri(vOut1, vIn, vOutM);
+            pushTri(vOutM, vIn, vOut2);
+            prevLeftV = vOut2;
+            prevRightV = vIn;
+          } else {
+            // CW turn: left (-n) is inner corner, right (+n) is outer bend
+            const vIn = emitVertex(cx, cy, -inX, -inY, distAlong, -1, vertexScalarA, vertexScalarB);
+            const vOut1 = emitVertex(cx, cy, n1x, n1y, distAlong, 1, vertexScalarA, vertexScalarB);
+            const vOutM = emitVertex(cx, cy, nmx, nmy, distAlong, 1, vertexScalarA, vertexScalarB);
+            const vOut2 = emitVertex(cx, cy, n2x, n2y, distAlong, 1, vertexScalarA, vertexScalarB);
+            if (prevLeftV >= 0) {
+              pushTri(prevLeftV, prevRightV, vIn);
+              pushTri(prevRightV, vOut1, vIn);
+            }
+            pushTri(vIn, vOut1, vOutM);
+            pushTri(vIn, vOutM, vOut2);
+            prevLeftV = vIn;
+            prevRightV = vOut2;
+          }
+          continue;
+        }
+
         let ex = 0;
         let ey = 0;
         if (!hasPrev && hasNext) {
@@ -167,54 +272,14 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           }
         }
 
-        let vertexScalarA = scalarA;
-        if (isTaperedRiver) {
-          const tLocal = totalLen > 0 ? distAlong / totalLen : 0;
-          const tGlobal = clipStart + tLocal * (clipEnd - clipStart);
-          vertexScalarA = scalarB + (scalarA - scalarB) * Math.max(0, Math.min(1, tGlobal));
+        const vL = emitVertex(cx, cy, -ex, -ey, distAlong, -1, vertexScalarA, vertexScalarB);
+        const vR = emitVertex(cx, cy, ex, ey, distAlong, 1, vertexScalarA, vertexScalarB);
+        if (prevLeftV >= 0) {
+          pushTri(prevLeftV, prevRightV, vL);
+          pushTri(prevRightV, vR, vL);
         }
-        let vertexScalarB = copyCode ?? scalarB;
-        if (stationService) vertexScalarB = (curr as unknown as number[])[2] ?? scalarB;
-        if (isTunnel) {
-          vertexScalarA = Math.max(0, totalLen - distAlong);
-          vertexScalarB = tunnelCode;
-        }
-
-        // Emit left (-1) and right (+1) extruded vertices
-        verts[vertLen++] = cx;
-        verts[vertLen++] = cy;
-        verts[vertLen++] = -ex;
-        verts[vertLen++] = -ey;
-        verts[vertLen++] = distAlong;
-        verts[vertLen++] = -1;
-        verts[vertLen++] = fid;
-        verts[vertLen++] = cat;
-        verts[vertLen++] = vertexScalarA;
-        verts[vertLen++] = vertexScalarB;
-
-        verts[vertLen++] = cx;
-        verts[vertLen++] = cy;
-        verts[vertLen++] = ex;
-        verts[vertLen++] = ey;
-        verts[vertLen++] = distAlong;
-        verts[vertLen++] = 1;
-        verts[vertLen++] = fid;
-        verts[vertLen++] = cat;
-        verts[vertLen++] = vertexScalarA;
-        verts[vertLen++] = vertexScalarB;
-        vCount += 2;
-      }
-
-      const segCount = pLen - 1;
-      ensureIndices(segCount * 6);
-      for (let s = 0; s < segCount; s++) {
-        const b = startV + s * 2;
-        indices[idxLen++] = b;
-        indices[idxLen++] = b + 1;
-        indices[idxLen++] = b + 2;
-        indices[idxLen++] = b + 1;
-        indices[idxLen++] = b + 3;
-        indices[idxLen++] = b + 2;
+        prevLeftV = vL;
+        prevRightV = vR;
       }
     }
   }

@@ -11,6 +11,7 @@ pub mod cut_line_2;
 pub mod cut_line;
 pub mod encode_new_raw_lines;
 pub mod ensure_main_road_connectivity;
+pub mod finalize_street_run;
 pub mod generate_street_network_args;
 pub mod generate_street_network;
 pub mod is_in_rail_eminent_domain;

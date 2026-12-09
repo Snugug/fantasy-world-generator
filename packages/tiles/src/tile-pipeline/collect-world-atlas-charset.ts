@@ -62,6 +62,7 @@ export const LINE_SOURCES = [
   'coastlines',
   'borders',
   'rivers',
+  'waterfalls',
   'routes',
   'rails',
   'rail-services',
@@ -98,6 +99,7 @@ export function collectWorldAtlasCharset(state: WorldState, extraChars = ''): st
     (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
     (state.municipalities ?? []).map((m) => m.name).join('') +
     state.rivers.map((r) => r.name).join('') +
+    (state.waterfalls ?? []).map((w) => w.name).join('') +
     (state.volcanoes ?? []).map((v) => v.name).join('') +
     (state.ruralSites ?? []).map((rs) => rs.name).join('') +
     extraChars;

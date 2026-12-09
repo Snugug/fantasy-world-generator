@@ -1,0 +1,263 @@
+//! Finalization stage of `hydrology_step3`: coastline delta progradation, waterfall detection,
+//! multi-channel branching, organic deltas, and geomorphic estuaries/outlets.
+
+use super::branching::generate_river_branching;
+use super::cell_runoff::HydrologyCellRunoff;
+use super::delta_network::build_organic_delta;
+use super::major_basins::HydrologyMajorBasins;
+use super::outlets_and_banks::build_outlets_and_trunk_polygons;
+use super::terrain_surface::HydroSurface;
+use super::waterfalls::detect_waterfalls;
+use crate::core::{River, RiverMouthKind, WorldState};
+use crate::gen::spline::Point2D;
+use crate::gen::terrain_ground::TerrainGround;
+use fmg_js::jsb::Float32Array;
+use rustc_hash::FxHashMap;
+
+pub struct EvolvedMainStem {
+    pub id: u32,
+    pub name: String,
+    pub pts: Vec<Point2D>,
+    pub flux: Vec<f64>,
+    pub widths: Vec<f64>,
+    pub slopes: Vec<f64>,
+    pub mouth_wid: i32,
+    pub mouth_kind: RiverMouthKind,
+    pub parent_river_id: Option<u32>,
+    pub confluence_vertex_index: Option<u32>,
+}
+
+/// Progrades delta coastlines, detects waterfalls, and populates secondary channels, estuaries,
+/// deltas, and unified `RiverWaterPolygon`s on all evolved rivers.
+pub fn finalize_evolved_rivers(
+    state: &mut WorldState,
+    tg: &TerrainGround,
+    mb: &mut HydrologyMajorBasins,
+    cr: &mut HydrologyCellRunoff,
+    evolved: Vec<EvolvedMainStem>,
+    _pending_deltas: &[(usize, i32)],
+    river_nav_threshold: f64,
+) {
+    // Stage 3: Waterfalls, branching, organic deltas, and geomorphic outlets/estuaries.
+    // Note: Deltas are carved directly across the natural coastal lowland plain rather than pushing
+    // `landmass_polygons` outside Voronoi cell boundaries (which would leave bare uncolored land
+    // outside polity and biome polygons).
+    let waterfalls = {
+        let surf = HydroSurface::new(state, tg, &mb.filled, &cr.downhill, mb.hydro_seed);
+        let wfs = detect_waterfalls(&surf, &cr.rivers);
+
+        let mut wf_by_river: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+        for wf in &wfs {
+            wf_by_river.entry(wf.river_id).or_default().push(wf.vertex_index as usize);
+        }
+
+        let pinned_offset = cr.rivers.len() - evolved.len();
+        let mut finalized_slot_by_id: FxHashMap<u32, usize> = FxHashMap::default();
+
+        for (ei, mut ev) in evolved.into_iter().enumerate() {
+            let r_slot = pinned_offset + ei;
+            if let Some(pid) = ev.parent_river_id {
+                if let Some(&p_slot) = finalized_slot_by_id.get(&pid) {
+                    rebind_tributary_to_finalized_parent(&surf, &cr.rivers[p_slot], &mut ev);
+                }
+            }
+            let wf_verts = wf_by_river.get(&ev.id).map(Vec::as_slice).unwrap_or(&[]);
+
+            let mut all_channels = Vec::new();
+            let mut all_polys = Vec::new();
+            let mut mouth_opening_span = None;
+            let mut mouth_blends = vec![0.0_f64; ev.pts.len()];
+
+            let mut used_delta = false;
+            if ev.mouth_kind == RiverMouthKind::Delta && ev.mouth_wid >= 0 {
+                let p_in = ev.pts[ev.pts.len().saturating_sub(2)];
+                let p_out = *ev.pts.last().unwrap();
+                let shore_pt = surf
+                    .find_coastline_crossing(p_in, p_out, ev.mouth_wid)
+                    .map(|(p, _, _)| p)
+                    .unwrap_or(p_out);
+                if let Some(delta) = build_organic_delta(
+                    &surf,
+                    &ev.pts,
+                    &ev.flux,
+                    ev.mouth_wid,
+                    shore_pt,
+                    river_nav_threshold,
+                    &mut mb.rng,
+                ) {
+                    ev.pts.truncate(delta.apex_idx);
+                    ev.flux.truncate(delta.apex_idx);
+                    ev.widths.truncate(delta.apex_idx);
+                    ev.slopes.truncate(delta.apex_idx);
+                    mouth_blends.truncate(delta.apex_idx);
+
+                    let pre_apex_flux = ev.flux.last().copied().unwrap_or(0.0);
+                    ev.pts.extend(delta.main_tail_pts);
+                    for f in delta.main_tail_flux {
+                        // Preserve monotonic cumulative basin discharge on main stem while
+                        // main_tail_widths reflects the narrower split distributary width.
+                        ev.flux.push(f.max(pre_apex_flux));
+                    }
+                    ev.widths.extend(delta.main_tail_widths);
+                    ev.slopes.resize(ev.pts.len(), 0.0005);
+                    mouth_blends.extend(delta.main_tail_blends);
+
+                    mouth_opening_span = delta.main_opening_span;
+                    all_channels.extend(delta.channels);
+                    all_polys.extend(delta.water_polygons);
+                    used_delta = true;
+                } else {
+                    ev.mouth_kind = if ev.mouth_wid == 0 {
+                        RiverMouthKind::Estuary
+                    } else {
+                        RiverMouthKind::Lake
+                    };
+                }
+            }
+
+            let branch_out = generate_river_branching(
+                &surf,
+                &ev.pts,
+                &ev.flux,
+                &mut ev.widths,
+                &ev.slopes,
+                wf_verts,
+                river_nav_threshold,
+                &mut mb.rng,
+            );
+            all_channels.extend(branch_out.channels);
+            all_polys.extend(branch_out.water_polygons);
+
+            let mut covered = branch_out.poly_covered;
+            if used_delta {
+                let tail_start = covered.len().saturating_sub(24);
+                for k in tail_start..covered.len() {
+                    covered[k] = true;
+                }
+            }
+            let out = build_outlets_and_trunk_polygons(
+                &surf,
+                &mut ev.pts,
+                &mut ev.flux,
+                &mut ev.widths,
+                &covered,
+                ev.mouth_wid,
+                ev.mouth_kind,
+                &mut mb.rng,
+            );
+            if !used_delta {
+                mouth_blends = out.mouth_blends;
+                mouth_opening_span = out.mouth_opening_span;
+            }
+            all_polys.extend(out.water_polygons);
+
+            // Eliminate any sharp reversal fold (`dot <= -0.82`) introduced by delta or shoreline snapping.
+            prune_reversal_folds(&surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, &mut mouth_blends);
+
+            let mut coords_f32 = Vec::with_capacity(ev.pts.len() * 2);
+            for p in &ev.pts {
+                coords_f32.push(p[0] as f32);
+                coords_f32.push(p[1] as f32);
+            }
+            let has_blend = mouth_blends.iter().any(|&b| b > 0.005);
+
+            cr.rivers[r_slot] = River {
+                id: ev.id,
+                name: ev.name,
+                coordinates: Float32Array::from(coords_f32),
+                discharge_at_vertex: Float32Array::from(ev.flux.iter().map(|&v| v as f32).collect::<Vec<_>>()),
+                width_meters_at_vertex: Some(Float32Array::from(ev.widths.iter().map(|&v| v as f32).collect::<Vec<_>>())),
+                mouth_blend_at_vertex: if has_blend {
+                    Some(Float32Array::from(mouth_blends.iter().map(|&v| v as f32).collect::<Vec<_>>()))
+                } else {
+                    None
+                },
+                mouth_waterbody_id: ev.mouth_wid,
+                mouth_kind: Some(ev.mouth_kind),
+                mouth_opening_span,
+                parent_river_id: ev.parent_river_id,
+                confluence_vertex_index: ev.confluence_vertex_index,
+                channels: if all_channels.is_empty() { None } else { Some(all_channels) },
+                water_polygons: if all_polys.is_empty() { None } else { Some(all_polys) },
+                pinned: false,
+            };
+            finalized_slot_by_id.insert(ev.id, r_slot);
+        }
+        wfs
+    };
+
+    state.set_waterfalls(waterfalls);
+}
+
+/// Re-snaps a tributary's terminal vertex onto the parent river's already-finalized coordinates
+/// (after any parent delta truncation, outlet snap, or reversal-fold pruning) so the confluence
+/// gap is always 0 m and `confluence_vertex_index` is exact.
+fn rebind_tributary_to_finalized_parent(surf: &HydroSurface<'_>, parent: &River, ev: &mut EvolvedMainStem) {
+    let pv_count = parent.coordinates.len() / 2;
+    if pv_count < 2 || ev.pts.len() < 2 {
+        return;
+    }
+    let tip = *ev.pts.last().unwrap();
+    let mut best_vi = 1usize;
+    let mut best_d = f64::INFINITY;
+    for vi in 1..pv_count {
+        let pp = [parent.coordinates[vi * 2] as f64, parent.coordinates[vi * 2 + 1] as f64];
+        let d = surf.dist_m(tip, pp);
+        if d < best_d {
+            best_d = d;
+            best_vi = vi;
+        }
+    }
+    let snapped = [parent.coordinates[best_vi * 2] as f64, parent.coordinates[best_vi * 2 + 1] as f64];
+    ev.confluence_vertex_index = Some(best_vi as u32);
+    *ev.pts.last_mut().unwrap() = snapped;
+}
+
+fn prune_reversal_folds(
+    surf: &HydroSurface<'_>,
+    pts: &mut Vec<Point2D>,
+    flux: &mut Vec<f64>,
+    widths: &mut Vec<f64>,
+    blends: &mut Vec<f64>,
+) {
+    let mut changed = true;
+    let mut passes = 0usize;
+    while changed && passes < 8 && pts.len() >= 4 {
+        changed = false;
+        passes += 1;
+        let mut i = 1usize;
+        while i + 1 < pts.len() {
+            let a = pts[i - 1];
+            let b = pts[i];
+            let c = pts[i + 1];
+            let m_lon = surf.m_per_deg_lon(b[1]);
+            let ax = (b[0] - a[0]) * m_lon;
+            let ay = (b[1] - a[1]) * surf.m_per_deg_lat;
+            let bx = (c[0] - b[0]) * m_lon;
+            let by = (c[1] - b[1]) * surf.m_per_deg_lat;
+            let la = (ax * ax + ay * ay).sqrt();
+            let lb = (bx * bx + by * by).sqrt();
+            let is_fold = la < 1.0 || lb < 1.0 || (ax * bx + ay * by) / (la * lb) <= -0.78;
+            if is_fold {
+                pts.remove(i);
+                flux.remove(i);
+                widths.remove(i);
+                if i < blends.len() {
+                    blends.remove(i);
+                }
+                changed = true;
+                if i > 1 {
+                    i -= 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    // Re-enforce monotonic cumulative discharge after any vertex removal.
+    for i in 1..flux.len() {
+        if flux[i] < flux[i - 1] {
+            flux[i] = flux[i - 1];
+        }
+    }
+}

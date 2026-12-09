@@ -7,3 +7,4 @@ export * from './world-state.js';
 export * from './rural-economy.js';
 export * from './rail-stations.js';
 export * from './terrain-surface.js';
+export * from './river-width.js';

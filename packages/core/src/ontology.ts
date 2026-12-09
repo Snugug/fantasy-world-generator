@@ -22,5 +22,9 @@ export { resolveInstitutionLabel, type SettlementTerrainFeature } from './ontolo
 export {
   type ManmadeWaterFeature, type EconomicSector, RAW_TRADE_GOODS, MANUFACTURED_TRADE_GOODS, TRADE_GOODS, type RawTradeGood,
   type ManufacturedTradeGood, type TradeGood, type TradeGoodCategory, type TradeGoodSpec, TRADE_GOOD_SPECS, type SettlementEconomy,
-  type Settlement, BIOMES, type Biome, type RouteMedium, type LandRouteSurface, type Route, isSharedSegment, type River,
+  type Settlement, BIOMES, type Biome, type RouteMedium, type LandRouteSurface, type Route, isSharedSegment,
 } from './ontology/route.js';
+export {
+  type RiverMouthKind, type RiverChannelKind, type RiverIslandKind, type WaterfallKind,
+  type RiverChannel, type RiverWaterPolygon, type River, type Waterfall,
+} from './ontology/river.js';

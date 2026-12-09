@@ -2,6 +2,7 @@
 import { compileCityAdjustedMacroLines, compileCityTileLayers, type MacroTransitSource } from '../city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
+import { compileRiverWaterTile } from '../river-water-buffer.js';
 import { createSymbolCollisionTree, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import { buildTerrainFieldTile } from '../terrain-tile.js';
 import {
@@ -42,6 +43,12 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
     polygons[src] = buf;
     pushBuf(buf);
   }
+
+  const { riverWater, riverBars } = compileRiverWaterTile(self.state, coord);
+  polygons['river-water'] = riverWater;
+  pushBuf(riverWater);
+  polygons['river-bars'] = riverBars;
+  pushBuf(riverBars);
 
   if (self.religionsVtIndex) {
     const vtTile = self.religionsVtIndex.getTile(coord.z, coord.x, coord.y);
@@ -167,6 +174,7 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
   }> = [
     { name: 'city-labels', primary: null, fallback: 'city-labels' },
     { name: 'volcanoes', primary: self.volcanoesVtIndex, fallback: 'volcanoes' },
+    { name: 'waterfall-labels', primary: null, fallback: 'waterfall-labels' },
     { name: 'natural-landmarks', primary: self.naturalLandmarksVtIndex, requirePrimary: true },
     { name: 'mines-quarries', primary: null, fallback: 'mines-quarries' },
     { name: 'rural-sites', primary: self.ruralSitesVtIndex, fallback: 'rural-sites' },
