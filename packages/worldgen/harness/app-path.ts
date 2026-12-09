@@ -6,7 +6,7 @@
  * settlement's and rural site's geometry both ways, through the same calls the tile and world
  * workers make, and compares each.
  *
- *   node app-path.mjs <seed> [settingsJson] [--no-geometry]
+ *   node app-path.mjs <seed> [settingsJson] [--no-geometry] [--dump <world.jsb>]
  *
  * `settingsJson` overrides the studio's default settings (e.g. '{"mapWidthKm":6000}').
  * Exits non-zero on any difference or error.
@@ -33,6 +33,7 @@ import { completeTransportNetworks as tsCompleteTransportNetworks } from '../../
 import { synthesizeSettlementGeometry as tsCity } from '../../generator/src/city/synthesize-city.js';
 import { synthesizeRuralSiteGeometry as tsRural } from '../../generator/src/rural-site-geometry/synthesize-rural-site-geometry.js';
 import * as wg from '../src/index.js';
+import { encodeJsb } from '../src/jsb.js';
 import { compareValues, formatCompare } from './compare.js';
 
 const args = process.argv.slice(2);
@@ -40,6 +41,8 @@ const seed = Number(args[0]);
 if (!Number.isFinite(seed)) throw new Error('usage: app-path <seed> [settingsJson] [--no-geometry]');
 const overrides = args[1] && !args[1].startsWith('--') ? (JSON.parse(args[1]) as Record<string, unknown>) : {};
 const geometry = !args.includes('--no-geometry');
+const dumpAt = args.indexOf('--dump');
+const dump = dumpAt >= 0 ? args[dumpAt + 1] : undefined;
 
 // The studio's defaults (packages/app/src/lib/persistence/slices/world-settings.ts).
 const s = {
@@ -103,6 +106,7 @@ await wg.initWorldgen(fs.readFileSync(path.join(here, '../../wasm/fmg_wasm_bg.wa
 let failures = 0;
 const ts = build(tsGenerateWorld as never, tsRescaleWorldState, tsRecomputeWorldClimate as never, tsCompleteTransportNetworks);
 const wa = build(wg.generateWorld as never, wg.rescaleWorldState, wg.recomputeWorldClimate as never, wg.completeTransportNetworks);
+if (dump) fs.writeFileSync(dump, encodeJsb(wa.state));
 const worldCmp = compareValues(ts.state, wa.state, 10);
 console.log(`world seed ${seed}: ${worldCmp.equal && worldCmp.orderDiffCount === 0 ? 'EQUAL' : 'DIFFERENT'} (ts ${ts.ms.toFixed(0)} ms, wasm ${wa.ms.toFixed(0)} ms)`);
 if (!(worldCmp.equal && worldCmp.orderDiffCount === 0)) {
