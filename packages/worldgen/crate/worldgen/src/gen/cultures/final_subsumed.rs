@@ -7,7 +7,6 @@ use super::pinned_cultures::CulturesPinnedCultures;
 use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::is_refugium_cell;
 use crate::core::{is_living_culture, CultureStatus, CultureType, WorldState, BIOMES, PIN_CULTURE};
-use crate::gen::det_geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::{max, min, round, JsMap};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -118,14 +117,7 @@ pub fn cultures_final_subsumed(
                         continue;
                     }
 
-                    let mesh = &state.mesh;
-                    let step = haversine_meters(
-                        mesh.cell_lon[curr] as f64,
-                        mesh.cell_lat[curr] as f64,
-                        mesh.cell_lon[nb] as f64,
-                        mesh.cell_lat[nb] as f64,
-                        planet_radius,
-                    );
+                    let step = ac.half_edge_meters[i];
                     let hood_to = ac.neighborhoods[nb].unwrap_or_else(|| inspect_cell_neighborhood(state, nb));
                     let cells = &state.cells;
                     let mut mult: f64;
@@ -307,13 +299,7 @@ pub fn cultures_final_subsumed(
             let e = mesh.cell_neighbor_offsets[curr_cell + 1] as usize;
             for i in s..e {
                 let nb = mesh.cell_neighbor_ids[i] as usize;
-                let step_dist = haversine_meters(
-                    mesh.cell_lon[curr_cell] as f64,
-                    mesh.cell_lat[curr_cell] as f64,
-                    mesh.cell_lon[nb] as f64,
-                    mesh.cell_lat[nb] as f64,
-                    planet_radius,
-                );
+                let step_dist = ac.half_edge_meters[i];
                 let next_dist = key + step_dist;
                 if next_dist < fallback_dist[nb] {
                     fallback_dist[nb] = next_dist;

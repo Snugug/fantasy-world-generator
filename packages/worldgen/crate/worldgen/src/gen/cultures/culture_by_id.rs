@@ -9,7 +9,6 @@ use super::pinned_cultures::CulturesPinnedCultures;
 use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::{derive_culture_type, score_style_ecological_fit, select_namebase_id_for_style};
 use crate::core::{Biome, Culture, CultureStatus, CultureType, WorldState, BIOMES, CULTURE_PALETTE, PIN_CULTURE};
-use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_pow;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::{max, min};
@@ -239,14 +238,7 @@ pub fn cultures_culture_by_id(
                 continue;
             }
 
-            let mesh = &state.mesh;
-            let step_dist = haversine_meters(
-                mesh.cell_lon[curr_cell] as f64,
-                mesh.cell_lat[curr_cell] as f64,
-                mesh.cell_lon[nb] as f64,
-                mesh.cell_lat[nb] as f64,
-                planet_radius,
-            );
+            let step_dist = ac.half_edge_meters[i];
 
             let next_water_dist = if is_dry_land { 0.0 } else { water_budget_used[curr_cell] + step_dist };
             if !is_dry_land && next_water_dist > max_water_dist {

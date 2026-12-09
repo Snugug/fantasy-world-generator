@@ -7,7 +7,7 @@ use super::resolve_river_mouth_exit_2::RoutesResolveRiverMouthExitResolveRiverMo
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::{River, RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::gen::det_geo::{haversine_lat_lower_bound_meters, haversine_meters};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use fmg_js::fround;
@@ -44,6 +44,10 @@ pub fn routes_resolve_river_mouth_exit_step2<'s>(
                 }
                 let rx = rv.coordinates[vi * 2] as f64;
                 let ry = rv.coordinates[vi * 2 + 1] as f64;
+                // `d >= best_snap_dist` below whenever this bound already is.
+                if haversine_lat_lower_bound_meters(s.lon, s.lat, rx, ry, r) >= best_snap_dist {
+                    continue;
+                }
                 let d = haversine_meters(s.lon, s.lat, rx, ry, r);
                 if d >= best_snap_dist {
                     continue;
