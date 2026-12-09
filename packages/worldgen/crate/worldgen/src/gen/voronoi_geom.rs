@@ -206,10 +206,48 @@ pub fn find_nearest_cell(mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -
     if n == 0 {
         return 0;
     }
+    find_nearest_cell_in(&get_cell_spatial_grid(mesh), mesh, lon, lat, hint_cell)
+}
+
+/// [`find_nearest_cell`] for many lookups on one mesh: holds the mesh's spatial grid.
+pub struct NearestCellIndex<'m> {
+    mesh: &'m MeshGraph,
+    grid: Option<Rc<CellSpatialGrid>>,
+}
+
+impl<'m> NearestCellIndex<'m> {
+    pub fn new(mesh: &'m MeshGraph) -> NearestCellIndex<'m> {
+        let grid = if mesh.cell_count > 0 { Some(get_cell_spatial_grid(mesh)) } else { None };
+        NearestCellIndex { mesh, grid }
+    }
+
+    /// `findNearestCell(mesh, lon, lat, hintCell)`.
+    #[inline]
+    pub fn find(&self, lon: f64, lat: f64, hint_cell: f64) -> usize {
+        match &self.grid {
+            Some(g) => find_nearest_cell_in(g, self.mesh, lon, lat, hint_cell),
+            None => 0,
+        }
+    }
+}
+
+fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -> usize {
+    let n = mesh.cell_count as usize;
     let mut cur = fmg_js::max(0.0, fmg_js::min((n - 1) as f64, hint_cell)) as usize;
     let dx = mesh.cell_lon[cur] as f64 - lon;
     let dy = mesh.cell_lat[cur] as f64 - lat;
     let mut best_dist = dx * dx + dy * dy;
+
+    // Shortcut with the walk's own answer: safe_radius_sq[c] <= 0.249 m^2 (as f32, so below
+    // 0.24901 m^2) with m the smallest distance from c's site to any of its mesh neighbours (the
+    // minimum is taken over the neighbours and nearby buckets). Within that radius of c's site
+    // every neighbour is at least 0.50099 m away, so d_nb^2 - best_dist >= 0.0019 m^2 > 1e-14 when
+    // safe_radius_sq >= 1e-11: no neighbour improves (nor ties within 1e-14), the walk stops at
+    // `cur` and the safe-radius test below returns it.
+    let safe = grid.safe_radius_sq[cur] as f64;
+    if best_dist <= safe && safe >= 1e-11 {
+        return cur;
+    }
 
     let mut guard = 0usize;
     while {
@@ -236,7 +274,6 @@ pub fn find_nearest_cell(mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -
         }
     }
 
-    let grid = get_cell_spatial_grid(mesh);
     if best_dist <= grid.safe_radius_sq[cur] as f64 {
         return cur;
     }

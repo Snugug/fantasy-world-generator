@@ -3,7 +3,7 @@
 use crate::core::{Settlement, WorldState};
 use crate::gen::road_graph::smooth_single_road_chain_coords::compute_dry_step_waypoints;
 use crate::gen::spline::{sample_centripetal_catmull_rom_spans, Point2D};
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
+use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex};
 use fmg_js::fround;
 use fmg_js::jsb::Float32Array;
 use rustc_hash::FxHashMap;
@@ -34,21 +34,22 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
     let x1 = fround(p1[0]);
     let y1 = fround(p1[1]);
     let eps = 2.5e-5;
+    let nearest = NearestCellIndex::new(&state.mesh);
     let mut hint = hint_cell;
     for s in 0..=16 {
         let t = s as f64 / 16.0;
         let lon = fround(x0 + (x1 - x0) * t);
         let lat = fround(y0 + (y1 - y0) * t);
-        hint = find_nearest_cell(&state.mesh, lon, lat, hint as f64);
+        hint = nearest.find(lon, lat, hint as f64);
         if !is_dry_land_cell(state, hint) {
             return false;
         }
         if s == 4 || s == 8 || s == 12 {
             let h = hint as f64;
-            if !is_dry_land_cell(state, find_nearest_cell(&state.mesh, lon + eps, lat, h))
-                || !is_dry_land_cell(state, find_nearest_cell(&state.mesh, lon - eps, lat, h))
-                || !is_dry_land_cell(state, find_nearest_cell(&state.mesh, lon, lat + eps, h))
-                || !is_dry_land_cell(state, find_nearest_cell(&state.mesh, lon, lat - eps, h))
+            if !is_dry_land_cell(state, nearest.find(lon + eps, lat, h))
+                || !is_dry_land_cell(state, nearest.find(lon - eps, lat, h))
+                || !is_dry_land_cell(state, nearest.find(lon, lat + eps, h))
+                || !is_dry_land_cell(state, nearest.find(lon, lat - eps, h))
             {
                 return false;
             }

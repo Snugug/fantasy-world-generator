@@ -2,7 +2,7 @@
 
 use super::land_clearance_at::DEG_TO_RAD;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
-use super::segment_stays_ocean::find_safe_ocean_crossing;
+use super::segment_stays_ocean::find_safe_ocean_crossing_in;
 use crate::core::{Settlement, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
@@ -124,7 +124,7 @@ pub fn find_sea_path(
             if !is_ocean_cell(state, nb) {
                 continue;
             }
-            if find_safe_ocean_crossing(state, cur, nb).is_none() {
+            if find_safe_ocean_crossing_in(&spatial, state, cur, nb).is_none() {
                 continue;
             }
             let dist = spatial.half_edge_dist_meters[i] as f64;

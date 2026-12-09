@@ -31,6 +31,8 @@ pub const HE_SLOTS: usize = 7;
 pub struct Memo {
     pub segment_stays_ocean: FxHashMap<SegKey, bool>,
     pub segment_stays_dry_land: FxHashMap<SegKey, bool>,
+    /// `(x, y)` bits → whether the drawn landmass holds (x, y) or one of its four `3.5e-5` probes.
+    pub drawn_land_near: FxHashMap<(u64, u64), bool>,
     pub half_edge: [Option<HalfEdgeTable>; HE_SLOTS],
     /// `computeDryStepWaypoints(u, v, pU, pV)`: (u, v, pU/pV bits) → waypoints (point, hint).
     pub dry_step_waypoints: FxHashMap<(usize, usize, [u64; 4]), Option<Vec<([f64; 2], usize)>>>,
@@ -75,6 +77,25 @@ impl Drop for MemoScope {
 #[inline]
 pub fn seg_key(p0: [f64; 2], p1: [f64; 2], hint: usize) -> SegKey {
     ([p0[0].to_bits(), p0[1].to_bits(), p1[0].to_bits(), p1[1].to_bits()], hint)
+}
+
+/// [`memo_bool`] for tables keyed by a point's exact bits.
+#[inline]
+pub fn memo_point_bool(pick: fn(&mut Memo) -> &mut FxHashMap<(u64, u64), bool>, key: (u64, u64), f: impl FnOnce() -> bool) -> bool {
+    let hit = MEMO.with(|m| m.borrow_mut().as_mut().map(|m| pick(m).get(&key).copied()));
+    match hit {
+        None => f(),
+        Some(Some(v)) => v,
+        Some(None) => {
+            let v = f();
+            MEMO.with(|m| {
+                if let Some(m) = m.borrow_mut().as_mut() {
+                    pick(m).insert(key, v);
+                }
+            });
+            v
+        }
+    }
 }
 
 /// Looks `key` up in the table `pick` selects; on a miss computes it with `f` and stores it. With
