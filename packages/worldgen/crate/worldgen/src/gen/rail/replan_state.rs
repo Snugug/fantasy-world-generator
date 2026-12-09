@@ -48,6 +48,8 @@ pub struct ReplanState<'a> {
     pub laid_ground: LaidGround,
     /// Routes and settlements stay as they are while the network is planned: what the drawn readings work out of them is kept.
     pub drawn: DrawnReadings,
+    /// `stepsTooSteepAsDrawn`'s reading of each route, kept (see `SteepKept`).
+    pub steep_kept: super::drawn_steps::SteepKept,
     /// Every line barred between plans, with its check and faults: put on the last plan's report.
     pub barred_log: Vec<BarredLine>,
     pub by_id: FxHashMap<u32, &'a Settlement>,
@@ -157,6 +159,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
         crowd_rounds: 0,
         idle_rounds: 0,
         main_detour_rounds: 0,
+        steep_kept: Default::default(),
     }
 }
 

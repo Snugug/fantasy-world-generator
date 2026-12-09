@@ -12,7 +12,7 @@ use crate::gen::det_math::det_cos;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::collections::{js_map, js_set, JsSet};
 use fmg_js::JsMap;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::f64::consts::PI;
 
 /// Pairs of stations a train links without reversing on the drawn track that are further apart by
@@ -25,8 +25,33 @@ pub fn drawn_far_round_pairs(
     rail: &[&Route],
     ports: &impl IdSet,
     limits: &FarRoundLimits,
-    mut kept: Option<&mut DrawnReadings>,
+    kept: Option<&mut DrawnReadings>,
 ) -> JsSet<String> {
+    far_round_pairs(state, rail, ports, limits, kept, None).expect("no bound given")
+}
+
+/// [`drawn_far_round_pairs`] for a caller that only wants the pairs when every one of them is in
+/// `within`: None as soon as a pair outside it is found (the readings kept so far stay kept; they
+/// are a pure cache).
+pub fn drawn_far_round_pairs_within(
+    state: &WorldState,
+    rail: &[&Route],
+    ports: &impl IdSet,
+    limits: &FarRoundLimits,
+    kept: Option<&mut DrawnReadings>,
+    within: &JsSet<String>,
+) -> Option<JsSet<String>> {
+    far_round_pairs(state, rail, ports, limits, kept, Some(within))
+}
+
+fn far_round_pairs(
+    state: &WorldState,
+    rail: &[&Route],
+    ports: &impl IdSet,
+    limits: &FarRoundLimits,
+    mut kept: Option<&mut DrawnReadings>,
+    within: Option<&JsSet<String>>,
+) -> Option<JsSet<String>> {
     let r_m = state.meta.planet_radius_meters;
     let by_id = settlements_by_id(state, kept.as_deref_mut());
     let mut tracks: JsMap<i32, Vec<usize>> = js_map();
@@ -99,7 +124,8 @@ pub fn drawn_far_round_pairs(
     // Straight on within throughDeg: the tangents out of the station are within that of opposite.
     let carry_cos = det_cos((limits.through_deg * PI) / 180.0);
     let carries = |a: [f64; 2], b: [f64; 2]| -> bool { -(a[0] * b[0] + a[1] * b[1]) >= carry_cos };
-    let mut turns_at: FxHashSet<i32> = FxHashSet::default();
+    // `turnsAt`, by the station's index in `tracks`.
+    let mut turns_at: Vec<bool> = vec![false; tracks.len()];
     for mi in 0..tracks.len() {
         let (&id, list) = tracks.get_index(mi).unwrap();
         for &ti in list {
@@ -120,7 +146,7 @@ pub fn drawn_far_round_pairs(
             i += 1;
         }
         if central || (list.len() >= 2 && !through) {
-            turns_at.insert(id);
+            turns_at[mi] = true;
         }
     }
     let mut seen = vec![0.0f64; rail.len() * 2];
@@ -128,8 +154,30 @@ pub fn drawn_far_round_pairs(
     let mut state_track: Vec<usize> = Vec::new();
     let mut heap = MinHeap::new();
     let no_tracks: Vec<usize> = Vec::new();
-    let mut run = |from: i32, turns: bool| -> JsMap<i32, f64> {
-        let mut best: JsMap<i32, f64> = js_map();
+    // `run(from, turns)`'s map from station to km, by the station's index in `tracks`: `order` holds
+    // the stations in the map's insertion order, `km[i]` the value, `stamp[i] == gen` membership.
+    struct Reached {
+        order: Vec<usize>,
+        km: Vec<f64>,
+        stamp: Vec<u32>,
+        gen: u32,
+    }
+    impl Reached {
+        fn new(n: usize) -> Self {
+            Reached { order: Vec::new(), km: vec![0.0; n], stamp: vec![0; n], gen: 0 }
+        }
+        #[inline]
+        fn get(&self, i: usize) -> Option<f64> {
+            if self.stamp[i] == self.gen {
+                Some(self.km[i])
+            } else {
+                None
+            }
+        }
+    }
+    let mut run = |from: i32, turns: bool, best: &mut Reached| {
+        best.gen += 1;
+        best.order.clear();
         seen.fill(f64::INFINITY);
         state_km.clear();
         state_track.clear();
@@ -153,14 +201,18 @@ pub fn drawn_far_round_pairs(
                 id = heap.pop_id();
                 continue;
             }
-            let at = arrived.to;
-            let had = best.get(&at).copied();
+            let at_i = arrived.next;
+            let had = best.get(at_i);
             if k < had.unwrap_or(f64::INFINITY) {
-                best.insert(at, k);
+                if had.is_none() {
+                    best.stamp[at_i] = best.gen;
+                    best.order.push(at_i);
+                }
+                best.km[at_i] = k;
             }
             let via = rail[arrived.route];
             let in_tangent = arrived.in_tangent;
-            let turn = turns && turns_at.contains(&at);
+            let turn = turns && turns_at[at_i];
             let list = &tracks[arrived.next];
             for &ti in list {
                 let t = &all[ti];
@@ -178,7 +230,6 @@ pub fn drawn_far_round_pairs(
             }
             id = heap.pop_id();
         }
-        best
     };
     let straight_between = |kept: &mut Option<&mut DrawnReadings>, from: i32, to: i32, a: (f64, f64), b: (f64, f64)| -> f64 {
         if let Some(k) = kept.as_deref_mut() {
@@ -201,12 +252,17 @@ pub fn drawn_far_round_pairs(
     let mut out: JsSet<String> = js_set();
     let mut froms: Vec<i32> = tracks.keys().copied().collect();
     fmg_js::sort::v8_sort_copy(&mut froms, |a, b| a as f64 - b as f64);
+    let mut linked = Reached::new(tracks.len());
+    let mut shortest = Reached::new(tracks.len());
     for from in froms {
-        let linked = run(from, false);
+        run(from, false, &mut linked);
         let a = settlement_of(state, &by_id, from as i64);
         // `run(from, true)` never exceeds `linked`: run it only if some station in `linked` exceeds a limit.
-        let mut best: Option<JsMap<i32, f64>> = None;
-        for (&to, &linked_km) in linked.iter() {
+        let mut best_ran = false;
+        for oi in 0..linked.order.len() {
+            let to_i = linked.order[oi];
+            let linked_km = linked.km[to_i];
+            let to = *tracks.get_index(to_i).unwrap().0;
             if to <= from {
                 continue;
             }
@@ -215,17 +271,23 @@ pub fn drawn_far_round_pairs(
             if !over_limit(straight, linked_km) {
                 continue;
             }
-            if best.is_none() {
-                best = Some(run(from, true));
+            if !best_ran {
+                run(from, true, &mut shortest);
+                best_ran = true;
             }
-            let by_rail = best.as_ref().unwrap().get(&to).copied().unwrap_or(f64::NAN);
+            let by_rail = shortest.get(to_i).unwrap_or(f64::NAN);
             if over_limit(straight, by_rail) {
-                out.insert(format!("{from}~{to}"));
+                let key = format!("{from}~{to}");
+                if within.is_some_and(|w| !w.contains(&key)) {
+                    keep_settlements_by_id(kept, by_id);
+                    return None;
+                }
+                out.insert(key);
             }
         }
     }
     keep_settlements_by_id(kept, by_id);
-    out
+    Some(out)
 }
 
 /// Ends of lines on the drawn track pointed (within `coneDeg` of the track carried on past the end) at

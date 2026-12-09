@@ -6,7 +6,7 @@ use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, TrafficByClass, TransportMode};
 use crate::gen::land_routes::scale_traffic;
-use crate::gen::rail_economics::{build_rail_economy, rail_journey_cost, share_by_rail};
+use crate::gen::rail_economics::{build_rail_economy_kept, rail_journey_cost, share_by_rail, RailEconomyCache};
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -23,7 +23,9 @@ struct RailSearch {
 
 /// Re-assigns `traffic.trade` and `traffic.administrative` on unpinned rail routes after road paving
 /// (`paveForRail`) updates base-route surfaces so rail traffic matches the final transport graph.
-pub fn refresh_rail_traffic(state: &WorldState, routes: &mut [Route]) {
+///
+/// `economies`: the world's economy cache (see `RailEconomyCache`).
+pub fn refresh_rail_traffic(state: &WorldState, routes: &mut [Route], economies: &mut RailEconomyCache) {
     let rail_idx: Vec<usize> = (0..routes.len()).filter(|&i| routes[i].medium == RouteMedium::Rail).collect();
     if rail_idx.is_empty() {
         return;
@@ -36,7 +38,7 @@ pub fn refresh_rail_traffic(state: &WorldState, routes: &mut [Route]) {
         })
         .cloned()
         .collect();
-    let economy = build_rail_economy(state, &base_routes);
+    let economy = build_rail_economy_kept(state, &base_routes, economies);
     let mesh = &state.mesh;
     let r_m = state.meta.planet_radius_meters;
     let mut links: FxHashMap<i64, Vec<(i64, f64)>> = FxHashMap::default();

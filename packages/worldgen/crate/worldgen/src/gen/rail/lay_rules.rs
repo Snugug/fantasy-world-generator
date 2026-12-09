@@ -312,11 +312,65 @@ impl CandKey {
     }
 }
 
+/// A key without a number to print as JS prints a float (`s`, `g`, `m` keys), written into `buf`
+/// as its TS string; its length, or None for a point key.
+fn int_key_bytes(k: &CandKey, buf: &mut [u8; 40]) -> Option<usize> {
+    fn put(buf: &mut [u8; 40], at: &mut usize, mut x: u32) {
+        let mut tmp = [0u8; 10];
+        let mut n = 0;
+        loop {
+            tmp[n] = b'0' + (x % 10) as u8;
+            n += 1;
+            x /= 10;
+            if x == 0 {
+                break;
+            }
+        }
+        while n > 0 {
+            n -= 1;
+            buf[*at] = tmp[n];
+            *at += 1;
+        }
+    }
+    let mut at = 1;
+    match *k {
+        CandKey::Station(c) => {
+            buf[0] = b's';
+            put(buf, &mut at, c);
+        }
+        CandKey::Gate { lo, hi, j } => {
+            buf[0] = b'g';
+            put(buf, &mut at, lo);
+            buf[at] = b'_';
+            at += 1;
+            put(buf, &mut at, hi);
+            buf[at] = b'_';
+            at += 1;
+            put(buf, &mut at, j);
+        }
+        CandKey::Mid { lo, hi } => {
+            buf[0] = b'm';
+            put(buf, &mut at, lo);
+            buf[at] = b'_';
+            at += 1;
+            put(buf, &mut at, hi);
+        }
+        CandKey::Point { .. } => return None,
+    }
+    Some(at)
+}
+
 /// JS `a.key < b.key` (keys are ASCII: byte order is UTF-16 code-unit order). `bufs` are scratch.
 pub fn key_lt(a: &CandKey, b: &CandKey, bufs: &mut (String, String)) -> bool {
     let (fa, fb) = (a.first_char(), b.first_char());
     if fa != fb {
         return fa < fb;
+    }
+    // Keys of whole numbers only: the same bytes, written without a formatter.
+    let mut ba = [0u8; 40];
+    let mut bb = [0u8; 40];
+    if let (Some(la), Some(lb)) = (int_key_bytes(a, &mut ba), int_key_bytes(b, &mut bb)) {
+        return ba[..la] < bb[..lb];
     }
     a.write_to(&mut bufs.0);
     b.write_to(&mut bufs.1);

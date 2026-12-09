@@ -178,15 +178,72 @@ pub fn steps_tunnelled_over_cap(
 /// (earthworks allowed, over 2–30 km, outside its tunnels; the measure the drawing is held to), the
 /// half-edge of its planned step with the greatest fall where it does so.
 pub fn steps_too_steep_as_drawn(tg: &TerrainGround, state: &WorldState, routes: &[&Route]) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    for r in routes {
+        if let Some(he) = steep_step_of(tg, state, r) {
+            out.push(he);
+        }
+    }
+    out
+}
+
+/// What one route reads as in [`steps_too_steep_as_drawn`], by what it reads: the ground's shared
+/// nearest-cell hint as the route is begun (the walk to each sample's cell starts from it), the
+/// route's cells, its drawn coordinates and its tunnels. The reading is a function of these and the
+/// world alone; with it is kept the hint the route leaves behind, which a reading kept is given back,
+/// so the queries after it start where they would have.
+#[derive(Default)]
+pub struct SteepKept {
+    kept: rustc_hash::FxHashMap<SteepKey, (Option<u32>, usize)>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct SteepKey {
+    hint: usize,
+    path: Vec<u32>,
+    coords: Vec<u32>,
+    tunnels: Option<Vec<[u32; 2]>>,
+}
+
+/// [`steps_too_steep_as_drawn`], each route's reading kept in `kept` for the world's later rounds.
+pub fn steps_too_steep_as_drawn_kept(tg: &TerrainGround, state: &WorldState, routes: &[&Route], kept: &mut SteepKept) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    for r in routes {
+        let hint = &tg.get(state).hint;
+        let key = SteepKey {
+            hint: hint.get(),
+            path: r.cell_path.to_vec(),
+            coords: r.coordinates.iter().map(|x| x.to_bits()).collect(),
+            tunnels: r.tunnel_spans.clone(),
+        };
+        let found = match kept.kept.get(&key) {
+            Some(&(found, hint_after)) => {
+                hint.set(hint_after);
+                found
+            }
+            None => {
+                let found = steep_step_of(tg, state, r);
+                kept.kept.insert(key, (found, hint.get()));
+                found
+            }
+        };
+        if let Some(he) = found {
+            out.push(he);
+        }
+    }
+    out
+}
+
+/// One route of [`steps_too_steep_as_drawn`]: the half-edge it gives, if any.
+fn steep_step_of(tg: &TerrainGround, state: &WorldState, r: &Route) -> Option<u32> {
     let mesh = &state.mesh;
     let cells = &state.cells;
     let r_m = state.meta.planet_radius_meters;
-    let mut out: Vec<u32> = Vec::new();
     let no_tunnels: Vec<[u32; 2]> = Vec::new();
-    for r in routes {
+    {
         let path: &[u32] = &r.cell_path;
         if path.len() < 2 {
-            continue;
+            return None;
         }
         let c: &[f32] = &r.coordinates;
         let n = c.len() / 2;
@@ -245,7 +302,7 @@ pub fn steps_too_steep_as_drawn(tg: &TerrainGround, state: &WorldState, routes: 
             }
         }
         if worst <= RAILWAY_ENGINEERING_RULES.ruling_gradient {
-            continue;
+            return None;
         }
         let near: FxHashSet<u32> = cell_at[wi as usize..(wj + 1) as usize].iter().copied().collect();
         let mut best: i64 = -1;
@@ -268,8 +325,8 @@ pub fn steps_too_steep_as_drawn(tg: &TerrainGround, state: &WorldState, routes: 
             }
         }
         if best >= 0 {
-            out.push(best as u32);
+            return Some(best as u32);
         }
+        None
     }
-    out
 }

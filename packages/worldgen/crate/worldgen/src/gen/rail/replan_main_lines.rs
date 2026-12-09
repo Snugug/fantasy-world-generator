@@ -10,7 +10,7 @@ use super::rules::{DENSITY_KM, DENSITY_LIMIT, RAIL_PLAN_RULES};
 use crate::core::{AdministrativeTier, Route, Settlement};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::rail_drawn_journeys::{
-    drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_stop_short_ends,
+    drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_far_round_pairs_within, drawn_stop_short_ends,
 };
 use fmg_js::collections::{js_map, js_set};
 use fmg_js::{JsMap, JsSet};
@@ -312,10 +312,11 @@ impl<'a> Replan<'a> {
             match kind {
                 MainLineCheck::FarRound => {
                     let base_far = base_far.as_ref().unwrap();
-                    let after_far = drawn_far_round_pairs(state, &rest, ports, far_limits, Some(&mut *drawn));
-                    if after_far.iter().any(|k| !base_far.contains(k)) {
+                    // (A pair outside `base_far` skips the line: the reading stops at the first.)
+                    let Some(after_far) = drawn_far_round_pairs_within(state, &rest, ports, far_limits, Some(&mut *drawn), base_far)
+                    else {
                         continue;
-                    }
+                    };
                     let fixed: Vec<String> = base_far.iter().filter(|k| !after_far.contains(*k)).cloned().collect();
                     if fixed.is_empty() {
                         continue;
@@ -470,10 +471,11 @@ impl<'a> Replan<'a> {
                     if seats_passed_over_in(&rest).iter().any(|id| !base_passed_seats.contains(id) && no_home_seats.contains(id)) {
                         continue;
                     }
-                    let after_far = drawn_far_round_pairs(state, &rest, ports, far_limits, Some(&mut *drawn));
-                    if after_far.iter().any(|k| !base_far.contains(k)) {
+                    // (A pair outside `base_far` skips the line: the reading stops at the first.)
+                    let Some(after_far) = drawn_far_round_pairs_within(state, &rest, ports, far_limits, Some(&mut *drawn), base_far)
+                    else {
                         continue;
-                    }
+                    };
                     let fixed: Vec<String> = base_far.iter().filter(|k| !after_far.contains(*k)).cloned().collect();
                     if !fixed.is_empty() {
                         return Some(BadMainLine { ends: ends_list, faults: fixed });

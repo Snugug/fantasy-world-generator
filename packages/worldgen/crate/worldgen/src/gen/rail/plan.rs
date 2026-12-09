@@ -44,6 +44,8 @@ use fmg_js::JsSet;
 pub struct RailReports {
     pub report: Option<RailPlanReport>,
     pub feeder_tonnes: Option<FeederTonnes>,
+    /// The world's economies by the graph they were built on (not a TS WeakMap: a pure cache).
+    pub economies: crate::gen::rail_economics::RailEconomyCache,
 }
 
 /// One plan: its arguments and every part, in the TS order.
