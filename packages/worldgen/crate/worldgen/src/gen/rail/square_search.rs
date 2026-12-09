@@ -79,7 +79,7 @@ impl<'a> Plan<'a> {
         if v == st.b {
             return true;
         }
-        if self.world.settlement_cells.contains(&v) || g.nodes.contains(&v) || watch.own.contains(&v) || !self.sq_in_ellipse(st, search, v) {
+        if self.world.settlement_cells.contains(&v) || g.has_node(v) || watch.own.contains(&v) || !self.sq_in_ellipse(st, search, v) {
             return false;
         }
         // Beside other track only near the stretch's ends and junctions.

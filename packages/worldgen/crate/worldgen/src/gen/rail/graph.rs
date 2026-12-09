@@ -185,8 +185,7 @@ pub struct PlanarRailGraphState<'a> {
     capital_cells: Rc<FxHashSet<u32>>,
     pub(crate) ring_cache: Rc<RingCache>,
     pub edges: FxHashSet<u64>,
-    /// Cells on track (only `add_path` adds; `has_node` reads the same as a flag).
-    pub nodes: FxHashSet<u32>,
+    /// Cells on track (`nodes.has`): only `add_path` sets it.
     node_flag: Vec<u8>,
     pub near_rail_cell: Vec<u8>,
     pub rail_ring_dist: Vec<u8>,
@@ -249,7 +248,6 @@ impl<'a> PlanarRailGraphState<'a> {
             capital_cells,
             ring_cache,
             edges: FxHashSet::default(),
-            nodes: FxHashSet::default(),
             node_flag: vec![0; n],
             near_rail_cell: vec![0; n],
             rail_ring_dist: vec![255; n],
@@ -346,7 +344,6 @@ impl<'a> PlanarRailGraphState<'a> {
             if self.node_flag[c as usize] == 1 {
                 continue;
             }
-            self.nodes.insert(c);
             self.node_flag[c as usize] = 1;
             self.near_rail_cell[c as usize] = 1;
             self.rail_ring_dist[c as usize] = 0;
