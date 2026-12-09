@@ -2,14 +2,21 @@
 import { LINE_DEFAULT_FRAGMENT_GLSL_1 } from './line-default-fragment-glsl-1.js';
 
 const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isWaterfall) {
-    // Cartographic waterfall cascade bars: crisp white foam crest framed by subtle slate shadow casing.
-    float casingMask = 1.0 - smoothstep(0.88 - aaY, 1.0, absY);
-    if (casingMask < 0.02) discard;
-    float foamCore = 1.0 - smoothstep(0.56 - aaY, 0.56 + aaY, absY);
-    float crest = 0.90 + 0.10 * sin(sPx * 0.55);
-    vec3 foamCol = (u_accentColor.a > 0.01 ? u_accentColor.rgb : vec3(0.96, 0.99, 1.0)) * crest;
-    stroke.rgb = mix(stroke.rgb, foamCol, clamp(foamCore, 0.0, 1.0));
-    aa = casingMask;
+    // In-water turbulent whitewater cascade & plunge-pool foam strictly inside the river channel:
+    // v_tunnel.x runs 0 (upstream lip) -> 1 (downstream dissipation).
+    float uFlow = clamp(v_tunnel.x, 0.0, 1.0);
+    float bankMask = 1.0 - smoothstep(0.76 - aaY, 0.96, absY);
+    if (bankMask < 0.02) discard;
+    // Bright curved drop lip around uFlow ~ 0.25 + turbulent downstream foaming streaks fading to 0.
+    float dropLip = exp(-pow((uFlow - 0.24 - 0.05 * cos(v_uv.y * 3.14159)) / 0.14, 2.0));
+    float wakeEnv = smoothstep(0.0, 0.18, uFlow) * (1.0 - smoothstep(0.32, 1.0, uFlow));
+    float streaks = 0.5 + 0.5 * sin(v_uv.y * 16.0 + sin(sPx * 0.22) * 1.4) * cos(sPx * 0.34 - absY * 6.0);
+    float ripples = 0.5 + 0.5 * sin(sPx * 0.62 + sin(v_uv.y * 9.0) * 1.2);
+    float foam = clamp(dropLip * 0.95 + wakeEnv * (0.45 + 0.55 * streaks * ripples), 0.0, 1.0);
+    vec3 foamCol = u_accentColor.a > 0.01 ? u_accentColor.rgb : vec3(0.95, 0.98, 1.0);
+    stroke.rgb = mix(stroke.rgb, foamCol, clamp(foam * 0.92, 0.0, 1.0));
+    aa = bankMask * smoothstep(0.08, 0.45, foam);
+    if (aa < 0.02) discard;
   } else if (isAirship) {
     // High-contrast white-cased royal cobalt corridor bar + navigator diamond (━━ ◆ ━━)
     float localX = mod(sPx, 24.0);

@@ -141,6 +141,65 @@ impl SiteQueries {
             && point_in_poly(x, y, &self.envelope)
     }
 
+    /// Finds the shortest perpendicular bank-to-bank crossing across a river near `mid` (local meters).
+    /// Returns `Some((bank_a, bank_b, span_m))` oriented so `bank_a` is closer to `p_in` and `bank_b` to `p_out`.
+    pub fn shortest_river_crossing(&self, p_in: Pt, p_out: Pt) -> Option<(Pt, Pt, f64)> {
+        let mid: Pt = [(p_in[0] + p_out[0]) * 0.5, (p_in[1] + p_out[1]) * 0.5];
+        if !self.is_in_river(mid[0], mid[1], 0.0) {
+            return None;
+        }
+        // Sample 12 angles across [0, PI) to find the true shortest bank-to-bank perpendicular span.
+        let mut best: Option<(Pt, Pt, f64)> = None;
+        for step_a in 0..12 {
+            let ang = (step_a as f64 / 12.0) * std::f64::consts::PI;
+            let ux = ang.cos();
+            let uy = ang.sin();
+            let mut d_pos = None;
+            let mut d_neg = None;
+            for step in 1..=36 {
+                let d = step as f64 * 6.0;
+                if d_pos.is_none() {
+                    let x = mid[0] + ux * d;
+                    let y = mid[1] + uy * d;
+                    if !self.is_in_river(x, y, 0.5) {
+                        if self.is_in_ocean_or_lake(x, y) {
+                            break;
+                        }
+                        d_pos = Some(d);
+                    }
+                }
+                if d_neg.is_none() {
+                    let x = mid[0] - ux * d;
+                    let y = mid[1] - uy * d;
+                    if !self.is_in_river(x, y, 0.5) {
+                        if self.is_in_ocean_or_lake(x, y) {
+                            break;
+                        }
+                        d_neg = Some(d);
+                    }
+                }
+                if d_pos.is_some() && d_neg.is_some() {
+                    break;
+                }
+            }
+            if let (Some(dp), Some(dn)) = (d_pos, d_neg) {
+                let span = dp + dn;
+                if best.is_none_or(|(_, _, bs)| span < bs) {
+                    let pa: Pt = [mid[0] + ux * dp, mid[1] + uy * dp];
+                    let pb: Pt = [mid[0] - ux * dn, mid[1] - uy * dn];
+                    let d_a_in = (pa[0] - p_in[0]).hypot(pa[1] - p_in[1]);
+                    let d_b_in = (pb[0] - p_in[0]).hypot(pb[1] - p_in[1]);
+                    if d_a_in <= d_b_in {
+                        best = Some((pa, pb, span));
+                    } else {
+                        best = Some((pb, pa, span));
+                    }
+                }
+            }
+        }
+        best
+    }
+
     #[inline]
     pub fn sample_elevation(&self, x: f64, y: f64) -> f64 {
         self.e0 + self.d_edx * x + self.d_edy * y

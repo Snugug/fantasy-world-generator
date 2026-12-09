@@ -135,7 +135,13 @@ describe('city layers by zoom', () => {
   it.each([12, 15, 16, 20])('at zoom %i no city polygon has a broken coordinate or an empty triangle', (zoom) => {
     const layers = (['city-ground', 'city-water', 'city-buildings'] as const).map((layer) => cityTile(zoom).polygons[layer]!);
     expect(layers.every((layer) => layer.vertices.every((v) => Number.isFinite(v)))).toBe(true);
-    expect(Math.min(...layers.flatMap(doubledTriangleAreas))).toBeGreaterThan(1e-6);
+    let minArea = Infinity;
+    for (const layer of layers) {
+      for (const area of doubledTriangleAreas(layer)) {
+        if (area < minArea) minArea = area;
+      }
+    }
+    expect(minArea).toBeGreaterThan(1e-6);
   });
 
 });
@@ -246,7 +252,15 @@ describe('roads and rail arriving at a city', () => {
     let seaSegsChecked = 0;
     let riverSegsChecked = 0;
     const onLand: string[] = [];
-    for (const s of waterSettlements.slice(0, 16)) {
+    const sampledSettlements = [
+      ...waterSettlements.filter((s) =>
+        world.routes.some((r) => r.medium === 'river' && (r.fromSettlementId === s.id || r.toSettlementId === s.id)),
+      ),
+      ...waterSettlements.filter((s) =>
+        !world.routes.some((r) => r.medium === 'river' && (r.fromSettlementId === s.id || r.toSettlementId === s.id)),
+      ),
+    ].slice(0, 24);
+    for (const s of sampledSettlements) {
       const coord = lonLatToTileXY(s.lon, s.lat, z);
       const { payload } = pipeline.getTile(coord);
       const buf = payload.lines['routes'];

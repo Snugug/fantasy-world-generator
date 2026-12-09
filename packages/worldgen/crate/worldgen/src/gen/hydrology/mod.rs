@@ -6,6 +6,7 @@ pub mod branching_braid;
 pub mod cell_runoff;
 pub mod confluence_join;
 pub mod delta_network;
+pub mod delta_prograde;
 pub mod delta_trace;
 pub mod extract_contour_polygons;
 pub mod fractal_displace_chain;

@@ -40,22 +40,24 @@ pub fn run_hk_meander_stage(
     // Seed non-periodic two-octave alluvial asymmetry from 2D fBm (never alternating +/-!)
     // so straight lowland valleys and tributaries have genuine curvature seeds for HK self-amplification.
     let n0 = pts.len();
-    let (_, slopes0, widths0) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+    let (elevs0, slopes0, widths0) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
     let init_pts = pts.clone();
-    for i in 2..n0.saturating_sub(2) {
+    let taper_div = ((n0 as f64) / 6.0).clamp(2.0, 4.0);
+    for i in 1..n0.saturating_sub(1) {
         let freedom = floodplain_freedom(slopes0[i]);
-        if freedom < 0.12 {
+        if freedom < 0.10 {
             continue;
         }
-        let end_taper = ((i.min(n0 - 1 - i) as f64) / 4.0).clamp(0.0, 1.0);
+        let end_taper = ((i.min(n0 - 1 - i) as f64) / taper_div).clamp(0.0, 1.0);
         let (nx, ny, ds) = local_normal_and_ds(surf, &init_pts, i);
         let scale_a = (widths0[i] * 12.0).max(decay_min_m * 1.15);
         let scale_b = (scale_a * 2.1).max(decay_min_m * 2.4);
         let fbm_val = 0.65 * surf.bank_roughness(init_pts[i][0], init_pts[i][1], scale_a, 3.1)
             + 0.35 * surf.bank_roughness(init_pts[i][0], init_pts[i][1], scale_b, 17.3);
-        let disp = (fbm_val * ds * 0.44 * freedom * end_taper).clamp(-ds * 0.48, ds * 0.48);
+        let disp = (fbm_val * ds * 0.48 * freedom * end_taper).clamp(-ds * 0.50, ds * 0.50);
         let cand = surf.offset_m(init_pts[i], nx * disp, ny * disp);
-        if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, widths0[i], belt_mult, i, n0) {
+        let prev_h = elevs0[i.saturating_sub(1)];
+        if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, prev_h, widths0[i], belt_mult, i, n0) {
             pts[i] = cand;
         }
     }
@@ -65,7 +67,7 @@ pub fn run_hk_meander_stage(
         if n < 6 {
             break;
         }
-        let (_, slopes, widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+        let (elevs, slopes, widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
         let mut raw_k = vec![0.0_f64; n];
         let mut r0 = vec![0.0_f64; n];
         let mut seg_ds = vec![0.0_f64; n];
@@ -120,7 +122,8 @@ pub fn run_hk_meander_stage(
                 continue;
             }
             let cand = surf.offset_m(prev[i], -normals[i][0] * disp, -normals[i][1] * disp);
-            if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, widths[i], belt_mult, i, n) {
+            let prev_h = elevs[i.saturating_sub(1)];
+            if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, prev_h, widths[i], belt_mult, i, n) {
                 pts[i] = cand;
             }
         }
@@ -194,6 +197,7 @@ fn signed_curvature_m(surf: &HydroSurface<'_>, a: Point2D, b: Point2D, c: Point2
     cross.atan2(dot) / (0.5 * (la + lb))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn is_valid_migration_pt(
     surf: &HydroSurface<'_>,
     grid: &RiverSpatialGrid,
@@ -201,6 +205,7 @@ fn is_valid_migration_pt(
     valley_axis: &[Point2D],
     valley_elev: &[f64],
     h_source: f64,
+    prev_elev: f64,
     width_m: f64,
     belt_mult: f64,
     idx: usize,
@@ -211,12 +216,13 @@ fn is_valid_migration_pt(
         return false;
     }
     let h_cand = surf.sample_elev(cand[0], cand[1]);
-    if h_cand > h_source + 2.0 {
+    // Never climb higher than the source OR climb uphill relative to the upstream neighbor!
+    if h_cand > h_source + 1.0 || h_cand > prev_elev + 1.5 {
         return false;
     }
     let v_idx = ((idx as f64 / (n.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
     let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
-    let h_wall = (22.0 + width_m * 0.06).clamp(24.0, 52.0);
+    let h_wall = (4.0 + width_m * 0.015).clamp(4.0, 12.0);
     if h_cand > valley_elev[v_idx] + h_wall {
         return false;
     }

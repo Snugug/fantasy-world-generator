@@ -51,17 +51,10 @@ void main() {
   }
 
   // Always opaque so river polygons cleanly cover centerline transitions with zero bleed.
+  // Keep outAux = vec4(0.0) unconditionally so COASTAL_SHELF_FRAG never blasts narrow river mouths
+  // with a 360-deg bright cyan spotlight or shifts color across z13.9 -> z14.0 tile boundaries.
   outColor = vec4(col, 1.0);
-
-  // For ocean mouths (v_mouthTarget < 0.5), release aux.g ONLY across the open outer mouth exit
-  // (mb 0.72..0.98) so narrow land-flanked estuaries never get over-brightened by 360-deg coastal
-  // shelf sampling while the mouth exit blends seamlessly into nearshore coastal shallows.
-  if (v_mouthTarget < 0.5 && mb > 0.68) {
-    float landMask = 1.0 - smoothstep(0.72, 0.98, mb);
-    outAux = vec4(0.0, landMask, 0.0, 1.0);
-  } else {
-    outAux = vec4(0.0);
-  }
+  outAux = vec4(0.0);
 }
 `;
 
@@ -153,7 +146,7 @@ export function createRiverHydrologyLayers(palette: RiverThemePalette): StyleLay
   ];
 }
 
-/** Builds the cartographic waterfall cascade bars layer (placed after `city-water`). */
+/** Builds the in-water waterfall whitewater cascade layer (placed after `city-water`). */
 export function createWaterfallBarLayer(palette: RiverThemePalette): StyleLayerSpec {
   return {
     id: 'waterfalls',
@@ -161,11 +154,11 @@ export function createWaterfallBarLayer(palette: RiverThemePalette): StyleLayerS
     primitive: 'line',
     stencilMode: 'test-mask',
     visible: true,
-    minZoom: 4.5,
+    minZoom: 5.0,
     opacity: 0.96,
     uniforms: {
-      u_lineWidthPx: 2.0,
-      u_taperByScalarA: 0,
+      u_lineWidthPx: 1.4,
+      u_taperByScalarA: 1,
       u_routeMode: 6,
       u_strokeColor: palette.waterfallShadowColor,
       u_accentColor: palette.waterfallFoamColor,

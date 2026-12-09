@@ -12,15 +12,16 @@ pub fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Calibrated floodplain freedom for a ~13.4 km Voronoi mesh (1.0 on open lowlands, 0.06 in canyons).
+/// Calibrated floodplain freedom for a ~13.4 km Voronoi mesh (1.0 on open lowlands, 0.22 in steep ravines
+/// so hillside tributaries curve organically through terrain instead of drawing ruler-straight chords).
 #[inline]
 pub fn floodplain_freedom(slope: f64) -> f64 {
-    if slope <= 0.0022 {
+    if slope <= 0.0024 {
         1.0
-    } else if slope >= 0.015 {
-        0.06
+    } else if slope >= 0.016 {
+        0.22
     } else {
-        1.0 - 0.94 * smoothstep(0.0022, 0.015, slope)
+        1.0 - 0.78 * smoothstep(0.0024, 0.016, slope)
     }
 }
 

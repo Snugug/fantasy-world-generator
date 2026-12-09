@@ -232,8 +232,9 @@ export function buildRiverLineFeatures(state: WorldState): GeoJSON.Feature[] {
 }
 
 /**
- * Builds cartographic waterfall cascade bars (2-3 parallel white-foam bars perpendicular to flow)
- * and point label features (`category = 63`) for SDF rendering.
+ * Builds in-water waterfall whitewater cascade segments (aligned strictly ALONG the river channel
+ * and bounded strictly inside the river's physical width — never wide sticks poking onto dry land!)
+ * plus point label features (`category = 63`) for SDF rendering.
  */
 export function buildWaterfallFeatures(
   waterfalls: readonly Waterfall[] | undefined,
@@ -251,41 +252,41 @@ export function buildWaterfallFeatures(
     const mPerDegLon = mPerDegLat * cosLat;
     const fx = Math.cos(wf.bearingRad);
     const fy = Math.sin(wf.bearingRad);
-    const nx = -fy;
-    const ny = fx;
 
     const kindCode =
       wf.kind === 'cataract' ? 1 : wf.kind === 'plunge' ? 2 : wf.kind === 'cascade' ? 3 : 4;
-    const barCount = kindCode <= 2 ? 3 : 2;
-    // Half-length spans across the river width (clamped for clear regional readability).
-    const halfSpanM = Math.max(180, Math.min(900, wf.widthMeters * 0.95));
-    const spacingM = Math.max(95, Math.min(280, halfSpanM * 0.42));
+    // Emit a whitewater turbulence strip strictly ALONG the river flow inside the water channel.
+    const upLenM = Math.max(55, Math.min(180, wf.widthMeters * 0.9));
+    const downLenM = Math.max(110, Math.min(420, wf.dropMeters * 8.0 + wf.widthMeters * 1.4));
+    const inWaterW = Math.max(10, wf.widthMeters * 0.88);
 
-    for (let bi = 0; bi < barCount; bi++) {
-      const along = (bi - (barCount - 1) * 0.5) * spacingM;
-      const cx = wf.lon + (fx * along) / mPerDegLon;
-      const cy = wf.lat + (fy * along) / mPerDegLat;
-      const dx = (nx * halfSpanM) / mPerDegLon;
-      const dy = (ny * halfSpanM) / mPerDegLat;
-      bars.push({
-        type: 'Feature',
-        id: barId++,
-        properties: {
-          category: kindCode,
-          scalarA: wf.dropMeters,
-          scalarB: wf.blocksNavigation ? 1 : 0,
-          isWaterfall: 1,
-          name: wf.name,
-        },
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [cx - dx, cy - dy],
-            [cx + dx, cy + dy],
-          ],
-        },
-      });
-    }
+    const p0: Point2D = [wf.lon - (fx * upLenM) / mPerDegLon, wf.lat - (fy * upLenM) / mPerDegLat];
+    const p1: Point2D = [wf.lon, wf.lat];
+    const p2: Point2D = [
+      wf.lon + (fx * downLenM) / mPerDegLon,
+      wf.lat + (fy * downLenM) / mPerDegLat,
+    ];
+
+    bars.push({
+      type: 'Feature',
+      id: barId++,
+      properties: {
+        category: kindCode,
+        scalarA: inWaterW,
+        scalarB: inWaterW,
+        widthStart: inWaterW,
+        widthEnd: inWaterW * 0.96,
+        blendStart: 0,
+        blendEnd: 1,
+        isWaterfall: 1,
+        isTaperedRiver: 1,
+        name: wf.name,
+      },
+      geometry: {
+        type: 'LineString',
+        coordinates: [p0, p1, p2],
+      },
+    });
 
     labels.push({
       type: 'Feature',
@@ -295,7 +296,7 @@ export function buildWaterfallFeatures(
         name: wf.name,
         scalarA: wf.dropMeters,
         scalarB: wf.blocksNavigation ? 1 : 0,
-        minZoom: wf.blocksNavigation ? 5.6 : 7.4,
+        minZoom: wf.blocksNavigation ? 5.6 : 7.2,
       },
       geometry: {
         type: 'Point',

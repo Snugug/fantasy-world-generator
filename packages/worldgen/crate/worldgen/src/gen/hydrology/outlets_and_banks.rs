@@ -3,6 +3,7 @@
 //! `mouth_opening_span` extraction, and unified `RiverWaterPolygon` bank sweeping.
 
 use super::bank_polygons::{build_streamlined_island, sweep_river_ribbon};
+pub use super::delta_prograde::{classify_river_mouth, dry_coastal_slope};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverIslandKind, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
@@ -12,63 +13,6 @@ pub struct OutletOutput {
     pub mouth_blends: Vec<f64>,
     pub mouth_opening_span: Option<[[f64; 2]; 2]>,
     pub water_polygons: Vec<RiverWaterPolygon>,
-}
-
-/// Computes strictly dry-land coastal-plain slope over the final ~1.5 cell spacings upstream of mouth.
-pub fn dry_coastal_slope(surf: &HydroSurface<'_>, pts: &[Point2D]) -> (f64, f64) {
-    let n = pts.len();
-    if n < 3 {
-        return (0.005, 0.0);
-    }
-    // Find last dry-land vertex near mouth.
-    let mut mouth_dry = n - 1;
-    while mouth_dry > 1 && surf.sample_elev(pts[mouth_dry][0], pts[mouth_dry][1]) < 0.0 {
-        mouth_dry -= 1;
-    }
-    let h_mouth = surf.sample_elev(pts[mouth_dry][0], pts[mouth_dry][1]).max(0.0);
-    let target_dist = (surf.avg_cell_spacing_m * 1.4).max(8000.0);
-    let mut acc = 0.0;
-    let mut up = mouth_dry;
-    while up > 0 && acc < target_dist {
-        acc += surf.dist_m(pts[up], pts[up - 1]);
-        up -= 1;
-    }
-    let h_up = surf.sample_elev(pts[up][0], pts[up][1]).max(h_mouth);
-    let slope = ((h_up - h_mouth) / acc.max(1500.0)).max(0.0);
-    (slope, h_mouth)
-}
-
-/// Classifies an ocean or lake outlet into its geomorphic morphology.
-pub fn classify_river_mouth(
-    surf: &HydroSurface<'_>,
-    pts: &[Point2D],
-    flux: &[f64],
-    mouth_wid: i32,
-) -> RiverMouthKind {
-    if mouth_wid < 0 {
-        return RiverMouthKind::Confluence;
-    }
-    let mouth_flux = *flux.last().unwrap_or(&0.0);
-    let h_source = surf.sample_elev(pts[0][0], pts[0][1]);
-    let (s_coast, h_mouth) = dry_coastal_slope(surf, pts);
-    let relief = (h_source - h_mouth).max(0.0);
-
-    if mouth_wid >= 1 {
-        if mouth_flux >= 95.0 && relief >= 180.0 && s_coast < 0.0020 {
-            return RiverMouthKind::Delta;
-        }
-        return RiverMouthKind::Lake;
-    }
-
-    if mouth_flux >= 75.0 && relief >= 150.0 && s_coast < 0.0022 && h_mouth <= 40.0 {
-        RiverMouthKind::Delta
-    } else if mouth_flux >= 52.0 && s_coast < 0.0032 {
-        RiverMouthKind::Estuary
-    } else if mouth_flux >= 38.0 && s_coast < 0.0090 {
-        RiverMouthKind::Ria
-    } else {
-        RiverMouthKind::Simple
-    }
 }
 
 /// Aligns a non-delta ocean/lake outlet to the exact fractal coastline, computes exponential
@@ -88,12 +32,12 @@ pub fn build_outlets_and_trunk_polygons(
     let mut mouth_opening_span = None;
     let mouth_target = if mouth_wid >= 1 { 1u8 } else { 0u8 };
 
-    // 1. Align terminal vertex to exact fractal coastline intersection + 340 m water overlap.
+    // 1. Align terminal vertex to exact fractal coastline intersection + smooth seaward exit aligned
+    //    with the outward coastline normal (preventing square oblique end-caps from jabbing into land!).
     if mouth_wid >= 0 && n >= 2 && mouth_kind != RiverMouthKind::Delta {
         let p_in = pts[n - 2];
         let p_out = pts[n - 1];
-        if let Some((shore_pt, _, _)) = surf.find_coastline_crossing(p_in, p_out, mouth_wid) {
-            // If shore_pt fell behind p_in along the penultimate segment, trim back one vertex first.
+        if let Some((shore_pt, ring_idx, seg_idx)) = surf.find_coastline_crossing(p_in, p_out, mouth_wid) {
             if n >= 3 {
                 let p_prev2 = pts[n - 3];
                 let ux = p_in[0] - p_prev2[0];
@@ -112,10 +56,39 @@ pub fn build_outlets_and_trunk_polygons(
             let dx = (shore_pt[0] - p_ref[0]) * m_lon;
             let dy = (shore_pt[1] - p_ref[1]) * surf.m_per_deg_lat;
             let dl = (dx * dx + dy * dy).sqrt().max(1.0);
-            let ux = dx / dl;
-            let uy = dy / dl;
+            let mut ux = dx / dl;
+            let mut uy = dy / dl;
+
+            // Blend river bearing with outward coastline normal so oblique estuaries exit cleanly
+            // into open sea without a square bank corner sticking onto dry land!
+            let coast_rings: Option<&[Vec<[f64; 2]>]> = if mouth_wid == 0 {
+                Some(&surf.state.landmass_polygons)
+            } else {
+                surf.state.waterbodies.iter().find(|w| w.id as i32 == mouth_wid).map(|w| w.polygon_rings.as_slice())
+            };
+            if let Some(ring) = coast_rings.and_then(|rs| rs.get(ring_idx)) {
+                if ring.len() >= 3 {
+                    let a = ring[seg_idx % ring.len()];
+                    let b = ring[(seg_idx + 1) % ring.len()];
+                    let cx = (b[0] - a[0]) * m_lon;
+                    let cy = (b[1] - a[1]) * surf.m_per_deg_lat;
+                    let cl = (cx * cx + cy * cy).sqrt().max(1.0);
+                    let mut cnx = -cy / cl;
+                    let mut cny = cx / cl;
+                    if cnx * ux + cny * uy < 0.0 {
+                        cnx = -cnx;
+                        cny = -cny;
+                    }
+                    let bx = ux * 0.42 + cnx * 0.58;
+                    let by = uy * 0.42 + cny * 0.58;
+                    let bl = (bx * bx + by * by).sqrt().max(1e-6);
+                    ux = bx / bl;
+                    uy = by / bl;
+                }
+            }
+
             pts[n - 1] = shore_pt;
-            let ext_pt = surf.offset_m(shore_pt, ux * 340.0, uy * 340.0);
+            let ext_pt = surf.offset_m(shore_pt, ux * 280.0, uy * 280.0);
             pts.push(ext_pt);
             flux.push(*flux.last().unwrap_or(&0.6));
             widths.push(*widths.last().unwrap_or(&16.0));
@@ -193,18 +166,21 @@ pub fn build_outlets_and_trunk_polygons(
                 mouth_blends[i] = (-x / (lb * 0.85)).exp().clamp(0.0, 1.0);
             }
 
-            // Add 1 elongated tidal shoal island cleanly offset from the central navigable thalweg.
-            let est_start = dist_from_mouth.iter().position(|&d| d < lb * 0.72).unwrap_or(n);
-            if n.saturating_sub(est_start) >= 7 && b0 >= 1050.0 {
+            // Add 1 elongated tidal shoal island ONLY inside very wide outer estuaries (>= 1500 m)
+            // so narrow estuaries never get a hairline sliver glued to a bank.
+            let est_start = dist_from_mouth.iter().position(|&d| d < lb * 0.65).unwrap_or(n);
+            if n.saturating_sub(est_start) >= 8 && b0 >= 1650.0 {
                 let s0 = est_start + 1;
-                let s1 = (n - 2).min(s0 + (n - est_start) / 2);
+                let s1 = (n - 3).min(s0 + (n - est_start) / 2);
                 if s1 >= s0 + 3 {
                     let mid = (s0 + s1) / 2;
-                    let isl_hw = (widths[mid] * 0.14).clamp(55.0, 230.0);
-                    let off = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * (widths[mid] * 0.24).max(isl_hw + 65.0);
-                    let ring = build_streamlined_island(surf, &pts[s0..=s1], off, isl_hw, rng.next() * 91.0);
-                    if ring.len() >= 5 {
-                        shoal_islands.push((ring, RiverIslandKind::Alluvial));
+                    if widths[mid] >= 1450.0 {
+                        let isl_hw = (widths[mid] * 0.13).clamp(80.0, 220.0);
+                        let off = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * (widths[mid] * 0.20).max(isl_hw + 90.0);
+                        let ring = build_streamlined_island(surf, &pts[s0..=s1], off, isl_hw, rng.next() * 91.0);
+                        if ring.len() >= 5 {
+                            shoal_islands.push((ring, RiverIslandKind::Alluvial));
+                        }
                     }
                 }
             }
@@ -234,10 +210,27 @@ pub fn build_outlets_and_trunk_polygons(
             }
         }
         RiverMouthKind::Simple | RiverMouthKind::Lake => {
-            // Natural narrow mouth: NO artificial cone, only smooth short color blend into ocean/lake.
-            let blend_len = (widths.last().copied().unwrap_or(60.0) * 18.0).clamp(2500.0, 11_000.0);
+            // Natural asymmetric organic mouth flare (1.6..2.4x over final 1.6..4.2 km) + smooth color
+            // blend so coastal rivers never punch into the ocean as rigid straight-walled canals.
+            let w_fluv = widths.last().copied().unwrap_or(60.0);
+            let flare_len = (w_fluv * 22.0).clamp(1600.0, 4400.0);
+            let blend_len = (w_fluv * 20.0).clamp(2400.0, 9500.0);
+            let flare_mult = 1.65 + 0.75 * rng.next();
+            let salt_l = rng.next() * 53.0;
+            let salt_r = rng.next() * 79.0;
             for i in 0..n {
-                let x = (dist_from_mouth[i] - 340.0).max(0.0);
+                let x = (dist_from_mouth[i] - 280.0).max(0.0);
+                let exp_f = (-x / flare_len).exp();
+                if exp_f > 0.04 {
+                    let target_w = w_fluv * (1.0 + (flare_mult - 1.0) * exp_f * exp_f);
+                    let rl = 1.0 + 0.24 * surf.bank_roughness(pts[i][0], pts[i][1], 650.0, salt_l);
+                    let rr = 1.0 + 0.24 * surf.bank_roughness(pts[i][0], pts[i][1], 650.0, salt_r);
+                    let lw = (target_w * 0.5 * rl).max(widths[i] * 0.5);
+                    let rw = (target_w * 0.5 * rr).max(widths[i] * 0.5);
+                    left_hw[i] = lw;
+                    right_hw[i] = rw;
+                    widths[i] = lw + rw;
+                }
                 mouth_blends[i] = (-x / blend_len).exp().clamp(0.0, 1.0);
             }
         }

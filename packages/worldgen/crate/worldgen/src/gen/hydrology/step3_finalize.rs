@@ -117,7 +117,7 @@ pub fn finalize_evolved_rivers(
 
             let branch_out = generate_river_branching(
                 &surf,
-                &ev.pts,
+                &mut ev.pts,
                 &ev.flux,
                 &mut ev.widths,
                 &ev.slopes,
@@ -187,6 +187,65 @@ pub fn finalize_evolved_rivers(
     };
 
     state.set_waterfalls(waterfalls);
+    // Fluvial valley incision: condition Voronoi cell elevations along every finalized river so
+    // priority-flood saddle rims never cause inspected elevations along a river to climb uphill.
+    incise_river_valleys(state, &cr.rivers);
+}
+
+fn incise_river_valleys(state: &mut WorldState, rivers: &[River]) {
+    let mesh = &state.mesh;
+    let n_cells = mesh.cell_count as usize;
+    if n_cells == 0 {
+        return;
+    }
+    let bounds = &state.meta.bounds;
+    let cols = 64usize;
+    let rows = 48usize;
+    let inv_dx = cols as f64 / (bounds.max_lon - bounds.min_lon).max(1e-6);
+    let inv_dy = rows as f64 / (bounds.max_lat - bounds.min_lat).max(1e-6);
+    let mut seed_grid = vec![0usize; cols * rows];
+    for c in 0..n_cells {
+        let gx = (((mesh.cell_lon[c] as f64 - bounds.min_lon) * inv_dx).floor() as isize).clamp(0, (cols - 1) as isize) as usize;
+        let gy = (((mesh.cell_lat[c] as f64 - bounds.min_lat) * inv_dy).floor() as isize).clamp(0, (rows - 1) as isize) as usize;
+        seed_grid[gy * cols + gx] = c;
+    }
+
+    for rv in rivers {
+        let vc = rv.coordinates.len() / 2;
+        if vc < 3 {
+            continue;
+        }
+        let mut running_min = f32::INFINITY;
+        let mut last_c = usize::MAX;
+        for vi in 0..vc {
+            let lon = rv.coordinates[vi * 2] as f64;
+            let lat = rv.coordinates[vi * 2 + 1] as f64;
+            let hint = if last_c != usize::MAX {
+                last_c
+            } else {
+                let gx = (((lon - bounds.min_lon) * inv_dx).floor() as isize).clamp(0, (cols - 1) as isize) as usize;
+                let gy = (((lat - bounds.min_lat) * inv_dy).floor() as isize).clamp(0, (rows - 1) as isize) as usize;
+                seed_grid[gy * cols + gx]
+            };
+            let c = crate::gen::voronoi_geom::find_nearest_cell(mesh, lon, lat, hint as f64);
+            last_c = c;
+            if state.cells.waterbody_id[c] != -1 {
+                continue;
+            }
+            let e = state.cells.elevation_meters[c];
+            if e < 0.0 {
+                continue;
+            }
+            if running_min.is_infinite() {
+                running_min = e;
+            } else if e > running_min {
+                let carved = running_min.max(1.0);
+                state.cells.elevation_meters[c] = carved;
+            } else {
+                running_min = e;
+            }
+        }
+    }
 }
 
 /// Re-snaps a tributary's terminal vertex onto the parent river's already-finalized coordinates

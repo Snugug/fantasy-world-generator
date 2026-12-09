@@ -122,17 +122,22 @@ impl StreetNetworkState {
                     self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, true, false, true);
                     if self.raw_lines.len() > before || self.emitted_bridges.len() > before_br {
                         linked_any = true;
-                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 300.0 {
-                        // Endpoints sit directly on opposite river banks: emit a bank-to-bank bridge directly.
-                        let bdx = bp.b[0] - bp.a[0];
-                        let bdy = bp.b[1] - bp.a[1];
+                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 180.0 {
+                        // Snap direct fallback bridge to shortest perpendicular span (never long diagonal spans!).
+                        let (p_a, p_b) = match ctx.queries.shortest_river_crossing(bp.a, bp.b) {
+                            Some((pa, pb, perp_span)) if perp_span <= 180.0 && bp.dist > perp_span * 1.25 => (pa, pb),
+                            Some((_, _, perp_span)) if perp_span > 180.0 => continue,
+                            _ => (bp.a, bp.b),
+                        };
+                        let bdx = p_b[0] - p_a[0];
+                        let bdy = p_b[1] - p_a[1];
                         let span = math::hypot2(bdx, bdy);
                         let ux = bdx / span;
                         let uy = bdy / span;
                         let abut = 4.5;
-                        let b0: Pt = [bp.a[0] - ux * abut, bp.a[1] - uy * abut];
-                        let b1: Pt = [bp.b[0] + ux * abut, bp.b[1] + uy * abut];
-                        let mid: Pt = [(bp.a[0] + bp.b[0]) * 0.5, (bp.a[1] + bp.b[1]) * 0.5];
+                        let b0: Pt = [p_a[0] - ux * abut, p_a[1] - uy * abut];
+                        let b1: Pt = [p_b[0] + ux * abut, p_b[1] + uy * abut];
+                        let mid: Pt = [(p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5];
                         let conflict = self.emitted_bridges.iter().any(|br| {
                             math::hypot2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 18.0 || {
                                 let e0 = br.pts[0];

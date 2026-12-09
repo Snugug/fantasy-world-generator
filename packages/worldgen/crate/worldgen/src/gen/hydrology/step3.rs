@@ -168,6 +168,9 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
 
             let macro_ds = (surf.avg_cell_spacing_m * 0.18).clamp(1300.0, 2500.0);
             let (mut pts, mut flux) = resample_river_uniform(&surf, &valley_pts, &valley_flux, macro_ds, 800);
+            // Relax the resampled ~2 km valley axis (10 passes) so sharp 90-deg Voronoi cell corners
+            // become broad, natural sweeping valley bends BEFORE meander evolution begins!
+            super::meander_evolution::smooth_centerline_dry(&surf, &mut pts, 10, 0.42);
             let valley_axis_a = pts.clone();
             let valley_elev_a: Vec<f64> = valley_axis_a.iter().map(|&p| surf.sample_elev(p[0], p[1])).collect();
             run_hk_meander_stage(

@@ -67,12 +67,13 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
         sorted_s.sort_by(|a, b| a.total_cmp(b));
         let med_slope = sorted_s[sorted_s.len() / 2].max(1.5e-4);
 
-        // Candidate scoring with 3.0 km non-maximum suppression along the river.
+        // Candidate scoring calibrated for ~13.4 km Voronoi mountain & fall-line escarpments
+        // (naturally yielding 8-18 varied waterfalls/cascades/cataracts/rapids across a continent).
         let mut candidates: Vec<(usize, f64, WaterfallKind, f64, bool)> = Vec::new();
         for i in 3..n.saturating_sub(4) {
             let s = local_slopes[i];
             let drop = local_drops[i];
-            if drop < 11.0 || s < 0.0045 {
+            if drop < 8.5 || s < 0.0026 {
                 continue;
             }
             // Must be a local peak of slope within +/- 2 vertices.
@@ -82,12 +83,12 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
                 continue;
             }
             let flux = river.discharge_at_vertex.get(i).copied().unwrap_or(0.0) as f64;
-            if flux < 12.0 {
+            if flux < 8.0 {
                 continue;
             }
             let convexity = s / med_slope;
 
-            // Bonus if crossing near a tectonic boundary or fall-line escarpment (elev 40..450 m).
+            // Bonus if crossing near a tectonic boundary or fall-line escarpment (elev 35..520 m).
             let near_fault = boundaries.iter().any(|b| {
                 let coords = &b.coordinates;
                 let mut k = 0usize;
@@ -99,15 +100,17 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
                 }
                 false
             });
-            let eff_convexity = convexity * if near_fault { 1.35 } else { 1.0 };
+            let elev_i = elevs[i];
+            let fall_line_bonus = if (35.0..=520.0).contains(&elev_i) { 1.15 } else { 1.0 };
+            let eff_convexity = convexity * (if near_fault { 1.35 } else { 1.0 }) * fall_line_bonus;
 
-            let classified = if flux >= 60.0 && drop >= 22.0 && s >= 0.0075 && eff_convexity >= 1.9 {
+            let classified = if flux >= 48.0 && drop >= 18.0 && s >= 0.0052 && eff_convexity >= 1.55 {
                 Some((WaterfallKind::Cataract, true))
-            } else if drop >= 38.0 && s >= 0.013 && eff_convexity >= 2.1 && drop_windows[i] <= 4200.0 {
+            } else if drop >= 28.0 && s >= 0.0085 && eff_convexity >= 1.65 && drop_windows[i] <= 4600.0 {
                 Some((WaterfallKind::Plunge, true))
-            } else if flux >= 15.0 && drop >= 19.0 && s >= 0.0068 && eff_convexity >= 1.85 {
-                Some((WaterfallKind::Cascade, drop >= 30.0))
-            } else if flux >= 24.0 && drop >= 12.0 && s >= 0.0048 && eff_convexity >= 1.7 {
+            } else if flux >= 10.0 && drop >= 13.0 && s >= 0.0042 && eff_convexity >= 1.48 {
+                Some((WaterfallKind::Cascade, drop >= 24.0))
+            } else if flux >= 16.0 && drop >= 9.0 && s >= 0.0028 && eff_convexity >= 1.35 {
                 Some((WaterfallKind::Rapids, false))
             } else {
                 None

@@ -36,7 +36,7 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
   mesh: 223,
   topology: 212,
-  'climate-hydrology': 219,
+  'climate-hydrology': 850,
   biomes: 11,
   'settlements-polities': 68,
   // Roads and sea lanes only: the map is shown before rail is planned (transport-networks, below).

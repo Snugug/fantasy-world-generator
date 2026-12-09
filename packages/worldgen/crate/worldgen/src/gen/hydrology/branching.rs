@@ -1,7 +1,8 @@
 //! Terrain-driven multi-channel river branching:
-//! - Streamlined mid-river islands (`island-split`) with unequal channel widths
-//! - Floodplain anabranches (`anabranch`) spanning 1..2.5 meander wavelengths
-//! - Bank-first Leopold–Wolman braided corridors (`braid`) with strictly disjoint gravel bars.
+//! - True multi-thread braided corridors (`braid`) weaving around dry alluvial & gravel islands
+//! - Long tangential floodplain anabranches (`anabranch`) spanning 13..34 km
+//! - Smooth bilateral mid-river alluvial islands (`island-split`) where BOTH channels curve
+//!   gracefully around a substantial island (eliminating one-sided "stamped D-handle" loops).
 
 use super::bank_polygons::{build_streamlined_island, sweep_river_ribbon};
 use super::branching_braid::{build_anabranch, build_bank_first_braid, unit_normal_at};
@@ -13,15 +14,16 @@ use fmg_js::jsb::Float32Array;
 pub struct BranchingOutput {
     pub channels: Vec<RiverChannel>,
     pub water_polygons: Vec<RiverWaterPolygon>,
-    /// Marks main-stem vertices already covered by a branching `RiverWaterPolygon` (braid/island).
+    /// Marks main-stem vertices already covered by a branching `RiverWaterPolygon`.
     pub poly_covered: Vec<bool>,
 }
 
-/// Generates non-overlapping `island-split`, `anabranch`, and bank-first `braid` formations
-/// along a river's main stem, adjusting `widths` in place to conserve split discharge.
+/// Generates non-overlapping `braid`, `anabranch`, and bilateral `island-split` formations
+/// along a river's main stem, adjusting `pts`/`widths` in place to conserve split discharge.
+#[allow(clippy::too_many_arguments)]
 pub fn generate_river_branching(
     surf: &HydroSurface<'_>,
-    pts: &[Point2D],
+    pts: &mut [Point2D],
     flux: &[f64],
     widths: &mut [f64],
     slopes: &[f64],
@@ -39,7 +41,6 @@ pub fn generate_river_branching(
         return BranchingOutput { channels, water_polygons, poly_covered };
     }
 
-    // Reserve ends (source/mouth/delta apex) and immediate waterfall zones.
     let head_guard = (n / 10).max(4).min(n);
     let tail_guard = (n / 8).max(6).min(n);
     for i in 0..head_guard {
@@ -61,50 +62,48 @@ pub fn generate_river_branching(
         cum_s[i] = cum_s[i - 1] + surf.dist_m(pts[i - 1], pts[i]);
     }
 
-    // 1. Bank-first braided corridors (calibrated Leopold & Wolman piedmont/outwash regime).
+    // 1. True multi-thread braided corridors on piedmont/outwash reaches (14..28 km).
     let mut i = head_guard;
     let mut braid_count = 0usize;
-    while i + 10 < n - tail_guard && braid_count < 2 {
+    while i + 12 < n - tail_guard && braid_count < 2 {
         if occupied[i] {
             i += 1;
             continue;
         }
         let f = flux[i];
         let s = slopes[i];
+        // 1. True multi-thread braided corridors on piedmont/outwash reaches (9..28 km).
         let q_bkf = (f * 22.0).max(1.0);
-        // Mesh-calibrated Leopold-Wolman piedmont/outwash threshold (~0.0016..0.0048 on 13.4 km cells).
-        let s_crit = (0.0135 * q_bkf.powf(-0.24)).clamp(0.0016, 0.0050);
-        if f >= 28.0 && s >= s_crit && s <= 0.018 {
+        let s_crit = (0.0115 * q_bkf.powf(-0.24)).clamp(0.0012, 0.0042);
+        if f >= 24.0 && s >= s_crit && s <= 0.018 {
             let start = i;
-            let mut end = i + 5;
-            let max_braid_len = (widths[start] * 64.0).clamp(11_000.0, 24_000.0);
-            // Once triggered on the piedmont slope break, a gravel-outwash braidplain extends
-            // naturally across the lower piedmont apron (`slopes >= s_crit * 0.14`).
+            let mut end = i + 6;
+            let max_braid_len = (widths[start] * 85.0).clamp(13_000.0, 28_000.0);
             while end + 2 < n - tail_guard
                 && !occupied[end]
                 && cum_s[end] - cum_s[start] < max_braid_len
-                && slopes[end] >= s_crit * 0.14
+                && slopes[end] >= s_crit * 0.08
                 && slopes[end] <= 0.018
             {
                 end += 1;
             }
             let span_m = cum_s[end] - cum_s[start];
-            if end >= start + 8 && span_m >= (widths[start] * 14.0).max(4500.0) {
-                if let Some((poly, threads)) =
+            if end >= start + 8 && span_m >= 4200.0 {
+                if let Some((b_polys, threads)) =
                     build_bank_first_braid(surf, pts, flux, widths, start, end, rng)
                 {
-                    water_polygons.push(poly);
+                    water_polygons.extend(b_polys);
                     channels.extend(threads);
                     for k in start..=end {
                         occupied[k] = true;
                         poly_covered[k] = true;
                     }
-                    // Conserve main-stem visual stroke width across braid reach
+                    // Conserve main-stem discharge width across the braided reach.
                     for k in (start + 1)..end {
-                        widths[k] *= 0.62;
+                        widths[k] *= 0.64;
                     }
                     braid_count += 1;
-                    i = end + 6;
+                    i = end + 10;
                     continue;
                 }
             }
@@ -112,7 +111,7 @@ pub fn generate_river_branching(
         i += 2;
     }
 
-    // 2. Floodplain anabranches on flat major lowlands.
+    // 2. Long tangential floodplain anabranches on flat major lowlands (13..34 km).
     let mut anabranch_count = 0usize;
     let mut i = head_guard;
     while i + 16 < n - tail_guard && anabranch_count < 2 {
@@ -139,34 +138,35 @@ pub fn generate_river_branching(
                     occupied[k] = true;
                 }
                 anabranch_count += 1;
-                i = end + 10;
+                i = end + 12;
                 continue;
             }
         }
         i += 6;
     }
 
-    // 3. Streamlined mid-river islands (asymmetric split + explicit CW alluvial island hole).
+    // 3. Bilateral mid-river alluvial islands (BOTH arms curve smoothly around a real island,
+    //    never one-sided stamped D-handles, max 2/river spaced >= 28 km apart!).
     let mut island_count = 0usize;
     let mut i = head_guard;
-    while i + 8 < n - tail_guard && island_count < 4 {
-        if occupied[i] || flux[i] < 45.0 || slopes[i] > 0.0036 {
-            i += 2;
+    while i + 12 < n - tail_guard && island_count < 2 {
+        if occupied[i] || flux[i] < 65.0 || slopes[i] > 0.0026 {
+            i += 4;
             continue;
         }
-        if rng.next() > 0.42 {
-            i += 7;
+        if rng.next() > 0.28 {
+            i += 16;
             continue;
         }
         let w_trunk = widths[i];
-        let island_w = (w_trunk * (1.45 + 0.95 * rng.next())).max(190.0);
-        let target_len = (island_w * (3.4 + 1.5 * rng.next())).clamp(1200.0, 9500.0);
-        let mut end = i + 4;
+        let island_w = (w_trunk * (1.8 + 1.1 * rng.next())).clamp(260.0, 950.0);
+        let target_len = (island_w * (5.2 + 1.8 * rng.next())).clamp(4200.0, 11_000.0);
+        let mut end = i + 8;
         while end + 1 < n - tail_guard && !occupied[end] && cum_s[end] - cum_s[i] < target_len {
             end += 1;
         }
         let span_m = cum_s[end] - cum_s[i];
-        if end >= i + 5 && !occupied[end] && span_m >= island_w * 2.8 {
+        if end >= i + 10 && !occupied[end] && span_m >= island_w * 4.5 {
             if let Some((poly, side_ch)) =
                 build_island_split(surf, pts, flux, widths, i, end, island_w, river_nav_threshold, rng)
             {
@@ -177,19 +177,27 @@ pub fn generate_river_branching(
                     poly_covered[k] = true;
                 }
                 island_count += 1;
-                i = end + 8;
+                // Enforce generous spacing (>= ~25 km) so islands never repeat like stamps.
+                let mut skip = end + 10;
+                while skip + 1 < n && cum_s[skip] - cum_s[end] < 25_000.0 {
+                    skip += 1;
+                }
+                i = skip;
                 continue;
             }
         }
-        i += 4;
+        i += 8;
     }
 
     BranchingOutput { channels, water_polygons, poly_covered }
 }
 
+/// Deflects BOTH main and secondary arms bilaterally around a streamlined alluvial island using
+/// `sin²(pi*u)` smooth 0-deg tangent departure & rejoin — eliminating stamped one-sided D-loops.
+#[allow(clippy::too_many_arguments)]
 fn build_island_split(
     surf: &HydroSurface<'_>,
-    pts: &[Point2D],
+    pts: &mut [Point2D],
     flux: &[f64],
     widths: &mut [f64],
     start: usize,
@@ -200,11 +208,13 @@ fn build_island_split(
 ) -> Option<(RiverWaterPolygon, RiverChannel)> {
     let seg_n = end - start + 1;
     let side_sign = if rng.next() < 0.5 { 1.0 } else { -1.0 };
-    let sec_share = 0.30 + 0.12 * rng.next(); // 30..42% secondary arm
+    let sec_share = 0.36 + 0.10 * rng.next();
     let main_share = 1.0 - sec_share;
     let main_scale = main_share.sqrt();
     let sec_scale = sec_share.sqrt();
 
+    let orig_spine: Vec<Point2D> = pts[start..=end].to_vec();
+    let mut main_shifted = Vec::with_capacity(seg_n);
     let mut side_pts = Vec::with_capacity(seg_n);
     let mut side_flux = Vec::with_capacity(seg_n);
     let mut side_widths = Vec::with_capacity(seg_n);
@@ -212,55 +222,60 @@ fn build_island_split(
     let mut right_hw = Vec::with_capacity(seg_n);
     let blends = vec![0.0_f64; seg_n];
 
-    let mut dry_ok = true;
     for k in 0..seg_n {
         let idx = start + k;
         let u = k as f64 / (seg_n - 1) as f64;
-        let env = (u * std::f64::consts::PI).sin().powf(0.85);
-        let p = pts[idx];
-        let (nx, ny) = unit_normal_at(surf, pts, idx);
+        let s_u = (u * std::f64::consts::PI).sin();
+        let env = s_u * s_u; // Tangential 0-deg split and rejoin!
+        let p = orig_spine[k];
+        let (nx, ny) = unit_normal_at(surf, &orig_spine, k);
         let w_orig = widths[idx];
-        let w_main = (w_orig * (1.0 - (1.0 - main_scale) * env)).max(12.0);
-        let w_sec = (w_orig * sec_scale * (0.35 + 0.65 * env)).max(10.0);
+        let w_main = (w_orig * (1.0 - (1.0 - main_scale) * env)).max(16.0);
+        let w_sec = (w_orig * sec_scale * (0.40 + 0.60 * env)).max(14.0);
 
-        // Island center sits slightly toward the secondary side so main thalweg stays smoother.
-        let sec_offset = side_sign * (0.5 * w_main + island_w_m + 0.5 * w_sec) * env;
-        let cand = surf.offset_m(p, nx * sec_offset, ny * sec_offset);
-        if k > 0 && k + 1 < seg_n && !surf.is_dry_land(cand[0], cand[1], surf.nearest_cell(cand[0], cand[1], 0)) {
-            dry_ok = false;
-            break;
+        // Bilateral split: main stem bends ~40% to one side, secondary bends ~60% to the other.
+        let main_off = -side_sign * (0.40 * island_w_m + 0.45 * w_main) * env;
+        let sec_off = side_sign * (0.60 * island_w_m + 0.45 * w_sec) * env;
+        let p_main = if k == 0 || k + 1 == seg_n { p } else { surf.offset_m(p, nx * main_off, ny * main_off) };
+        let p_sec = if k == 0 || k + 1 == seg_n { p } else { surf.offset_m(p, nx * sec_off, ny * sec_off) };
+        if k > 0 && k + 1 < seg_n {
+            if !surf.is_dry_land(p_main[0], p_main[1], surf.nearest_cell(p_main[0], p_main[1], 0))
+                || !surf.is_dry_land(p_sec[0], p_sec[1], surf.nearest_cell(p_sec[0], p_sec[1], 0))
+            {
+                return None;
+            }
         }
-        side_pts.push(cand);
+        main_shifted.push(p_main);
+        side_pts.push(p_sec);
         side_flux.push(flux[idx] * sec_share);
         side_widths.push(w_sec);
 
-        let outer_main = 0.5 * w_main;
-        let outer_sec = (0.5 * w_main + island_w_m + w_sec) * env + 0.5 * w_orig * (1.0 - env);
+        let outer_a = (0.40 * island_w_m + w_main) * env + 0.5 * w_orig * (1.0 - env);
+        let outer_b = (0.60 * island_w_m + w_sec) * env + 0.5 * w_orig * (1.0 - env);
         if side_sign > 0.0 {
-            left_hw.push(outer_sec);
-            right_hw.push(outer_main.max(0.5 * w_orig * (1.0 - env) + outer_main * env));
+            left_hw.push(outer_b);
+            right_hw.push(outer_a);
         } else {
-            left_hw.push(outer_main.max(0.5 * w_orig * (1.0 - env) + outer_main * env));
-            right_hw.push(outer_sec);
+            left_hw.push(outer_a);
+            right_hw.push(outer_b);
         }
     }
-    if !dry_ok {
-        return None;
-    }
 
-    // Build streamlined hydrodynamic dry island strictly inside the split envelope.
-    let isl_lo = start + 1;
-    let isl_hi = end - 1;
-    let spine = &pts[isl_lo..=isl_hi];
-    let island_center_off = side_sign * (0.5 * widths[(start + end) / 2] * main_scale + 0.5 * island_w_m);
-    let island_ring = build_streamlined_island(surf, spine, island_center_off, island_w_m * 0.44, rng.next() * 20.0);
+    let island_center_off = side_sign * (0.10 * island_w_m);
+    let island_ring = build_streamlined_island(
+        surf,
+        &orig_spine[1..seg_n - 1],
+        island_center_off,
+        island_w_m * 0.46,
+        rng.next() * 20.0,
+    );
     if island_ring.len() < 5 {
         return None;
     }
 
     let poly = sweep_river_ribbon(
         surf,
-        &pts[start..=end],
+        &orig_spine,
         &left_hw,
         &right_hw,
         &blends,
@@ -271,11 +286,12 @@ fn build_island_split(
         return None;
     }
 
-    // Apply discharge conservation to main-stem widths over the split reach.
+    // Apply bilateral main-stem deflection and discharge width conservation!
     for k in 1..seg_n - 1 {
         let u = k as f64 / (seg_n - 1) as f64;
-        let env = (u * std::f64::consts::PI).sin().powf(0.85);
-        widths[start + k] *= 1.0 - (1.0 - main_scale) * env;
+        let s_u = (u * std::f64::consts::PI).sin();
+        pts[start + k] = main_shifted[k];
+        widths[start + k] *= 1.0 - (1.0 - main_scale) * (s_u * s_u);
     }
 
     let mut coords_f32 = Vec::with_capacity(seg_n * 2);

@@ -120,6 +120,32 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
     let cx = mesh.cell_lon[c] as f64;
     let cy = mesh.cell_lat[c] as f64;
     if !is_coastal_land_cell(state, c) {
+        // Avoid anchoring an inland village directly on top of a raw river springhead tip (`pts[0]`):
+        // shift slightly downstream/beside the creek so settlements sit beside flowing water instead
+        // of straddling a dead-end source vertex (like Grov).
+        let m_per_deg_lat = state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
+        let m_per_deg_lon = m_per_deg_lat * (cy * std::f64::consts::PI / 180.0).cos().max(0.15);
+        for rv in &state.rivers {
+            if rv.coordinates.len() < 6 {
+                continue;
+            }
+            let sx = rv.coordinates[0] as f64;
+            let sy = rv.coordinates[1] as f64;
+            let d = math::hypot2((cx - sx) * m_per_deg_lon, (cy - sy) * m_per_deg_lat);
+            if d < 520.0 {
+                let nx = rv.coordinates[4] as f64;
+                let ny = rv.coordinates[5] as f64;
+                let dx = (nx - sx) * m_per_deg_lon;
+                let dy = (ny - sy) * m_per_deg_lat;
+                let dl = math::hypot2(dx, dy).max(1.0);
+                // Step ~650 m downstream and ~220 m onto the right bank off the raw tip.
+                let lx = fround(sx + (dx / dl * 650.0 - dy / dl * 220.0) / m_per_deg_lon);
+                let ly = fround(sy + (dy / dl * 650.0 + dx / dl * 220.0) / m_per_deg_lat);
+                if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
+                    return [lx, ly];
+                }
+            }
+        }
         return [cx, cy];
     }
 

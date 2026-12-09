@@ -1,9 +1,8 @@
-//! Planar non-crossing organic multi-island river deltas with sector-partitioned recursive
-//! mouth-bar bifurcation (Coffey & Shaw 2017; Seybold et al. 2007), hierarchical channel tapering,
-//! streamlined teardrop delta lobes, and exact shoreline mouth spans for coastline clipping.
+//! Planar non-crossing Nile / Mississippi-style river deltas with wide prograded arcuate fans,
+//! strictly tangential Y-fork bifurcations (zero 90-deg spurs), hierarchical channel tapering,
+//! and exact shoreline mouth spans for coastline clipping.
 
 use super::bank_polygons::{build_streamlined_island, sweep_river_ribbon};
-pub use super::delta_trace::prograde_delta_coastline;
 use super::delta_trace::trace_sinuous_distributary;
 use super::terrain_surface::HydroSurface;
 use crate::core::{
@@ -23,7 +22,7 @@ pub struct DeltaResult {
     pub water_polygons: Vec<RiverWaterPolygon>,
 }
 
-/// Builds a strictly planar, non-crossing organic multi-island sinuous delta network.
+/// Builds a Nile/Mississippi-style multi-island sinuous delta network across the coastal fan.
 pub fn build_organic_delta(
     surf: &HydroSurface<'_>,
     pts: &[Point2D],
@@ -34,34 +33,39 @@ pub fn build_organic_delta(
     rng: &mut Prng,
 ) -> Option<DeltaResult> {
     let n = pts.len();
-    if n < 10 {
+    if n < 12 {
         return None;
     }
     let mouth_flux = *flux.last().unwrap_or(&0.0);
-    let apex_dist_m = (surf.avg_cell_spacing_m * (1.25 + (mouth_flux / 250.0).clamp(0.0, 1.35)))
-        .clamp(12_000.0, 38_000.0);
+    // Nile/Mississippi delta apex starts well inland (26..56 km upstream of the outer delta rim).
+    let apex_dist_m = (surf.avg_cell_spacing_m * (2.05 + (mouth_flux / 240.0).clamp(0.0, 1.8)))
+        .clamp(24_000.0, 56_000.0);
 
     let mut acc = 0.0;
     let mut apex_idx = n - 2;
-    while apex_idx > 3 && acc < apex_dist_m {
+    while apex_idx > 4 && acc < apex_dist_m {
         acc += surf.dist_m(pts[apex_idx], pts[apex_idx - 1]);
         apex_idx -= 1;
     }
-    if apex_idx >= n - 3 {
+    if apex_idx >= n - 4 {
         return None;
     }
 
     let apex_pt = pts[apex_idx];
+    let apex_prev = pts[apex_idx.saturating_sub(2)];
     let apex_flux = flux[apex_idx].max(mouth_flux * 0.92);
     let m_lon = surf.m_per_deg_lon(apex_pt[1]);
     let base_dx = (shore_pt[0] - apex_pt[0]) * m_lon;
     let base_dy = (shore_pt[1] - apex_pt[1]) * surf.m_per_deg_lat;
-    let fan_len = (base_dx * base_dx + base_dy * base_dy).sqrt().max(5500.0);
+    let fan_len = (base_dx * base_dx + base_dy * base_dy).sqrt().max(12_000.0);
     let base_angle = base_dy.atan2(base_dx);
+    let init_tangent = ((apex_pt[1] - apex_prev[1]) * surf.m_per_deg_lat)
+        .atan2((apex_pt[0] - apex_prev[0]) * m_lon);
 
     struct ArmSpec {
         start: Point2D,
-        angle: f64,
+        start_heading: f64,
+        target_angle: f64,
         ang_min: f64,
         ang_max: f64,
         len_m: f64,
@@ -82,38 +86,41 @@ pub fn build_organic_delta(
         alive: bool,
     }
 
-    let fan_half = (0.78 + 0.16 * rng.next()).min(0.96);
+    // Arcuate Nile-like fan span (~90..112 deg total spread across the prograded delta plain).
+    let fan_half = (0.78 + 0.18 * rng.next()).min(0.98);
     let mut queue = vec![ArmSpec {
         start: apex_pt,
-        angle: base_angle,
+        start_heading: init_tangent,
+        target_angle: base_angle,
         ang_min: base_angle - fan_half,
         ang_max: base_angle + fan_half,
-        len_m: fan_len * 1.15,
+        len_m: fan_len * 1.45,
         flux: apex_flux,
         depth: 0,
         is_primary: true,
         parent_idx: None,
     }];
     let mut built_arms: Vec<BuiltArm> = Vec::new();
-    let max_arms = if apex_flux >= 150.0 { 9 } else { 7 };
+    let max_arms = if apex_flux >= 150.0 { 13 } else { 9 };
 
     while let Some(arm) = queue.pop() {
         let sector_span = arm.ang_max - arm.ang_min;
         let should_split = arm.depth < 3
-            && arm.flux >= 24.0
-            && sector_span >= 0.24
+            && arm.flux >= 22.0
+            && sector_span >= 0.22
             && built_arms.len() + queue.len() + 2 <= max_arms;
         let run_len = if should_split {
-            arm.len_m * (0.28 + 0.14 * rng.next())
+            arm.len_m * (0.26 + 0.14 * rng.next())
         } else {
-            arm.len_m * 1.45
+            arm.len_m * 1.55
         };
 
         let existing: Vec<Vec<Point2D>> = built_arms.iter().map(|b| b.pts.clone()).collect();
-        let (arm_pts, reached_water, exact_shore) = trace_sinuous_distributary(
+        let (arm_pts, reached_water, exact_shore, end_heading) = trace_sinuous_distributary(
             surf,
             arm.start,
-            arm.angle,
+            arm.start_heading,
+            arm.target_angle,
             arm.ang_min,
             arm.ang_max,
             run_len,
@@ -133,19 +140,16 @@ pub fn build_organic_delta(
 
         for k in 0..len_pts {
             let u = k as f64 / (len_pts - 1) as f64;
-            // Hierarchical tapering + organic funnel widening right at each active sea outlet.
-            let flare = if reached_water { 1.05 + 1.55 * u.powf(2.1) } else { 1.05 - 0.08 * u };
-            widths.push((w_base * flare).clamp(36.0, 1150.0));
+            let flare = if reached_water { 1.05 + 1.55 * u.powf(2.2) } else { 1.05 - 0.08 * u };
+            widths.push((w_base * flare).clamp(40.0, 1150.0));
             let b = if reached_water {
-                ((u - 0.34) / 0.66).clamp(0.0, 1.0).powf(1.25)
+                ((u - 0.36) / 0.64).clamp(0.0, 1.0).powf(1.25)
             } else {
-                (arm.depth as f64 * 0.10 + u * 0.10).clamp(0.0, 0.35)
+                (arm.depth as f64 * 0.08 + u * 0.08).clamp(0.0, 0.28)
             };
             blends.push(b);
         }
 
-        // Center opening_span EXACTLY on the fractal coastline crossing (`shore_pt`, NOT the 340 m seaward tip!)
-        // so `clip-coastline-mouths.ts` cleanly opens every distributary mouth in the coastline stroke.
         let opening_span = if reached_water && len_pts >= 2 {
             let shore_idx = len_pts - 2;
             let p_shore = exact_shore.unwrap_or(arm_pts[shore_idx]);
@@ -156,7 +160,7 @@ pub fn build_organic_delta(
             let dl = (dx * dx + dy * dy).sqrt().max(1.0);
             let nx = -dy / dl;
             let ny = dx / dl;
-            let hw = (widths[shore_idx] * 0.92).max(95.0);
+            let hw = (widths[shore_idx] * 0.95).max(105.0);
             Some([surf.offset_m(p_shore, nx * hw, ny * hw), surf.offset_m(p_shore, -nx * hw, -ny * hw)])
         } else {
             None
@@ -176,9 +180,7 @@ pub fn build_organic_delta(
         });
 
         if should_split && !reached_water {
-            // Strictly partition `[arm.ang_min, arm.ang_max]` into two disjoint child sectors
-            // with an explicit angular buffer so sister/cousin channels NEVER cross each other.
-            let mid_ang = 0.5 * (arm.ang_min + arm.ang_max) + (rng.next() - 0.5) * sector_span * 0.16;
+            let mid_ang = 0.5 * (arm.ang_min + arm.ang_max) + (rng.next() - 0.5) * sector_span * 0.14;
             let gap = (sector_span * 0.08).clamp(0.05, 0.12);
             let left_lo = arm.ang_min;
             let left_hi = (mid_ang - gap).max(left_lo + 0.06);
@@ -187,9 +189,7 @@ pub fn build_organic_delta(
             let left_ang = 0.5 * (left_lo + left_hi);
             let right_ang = 0.5 * (right_lo + right_hi);
 
-            let dom_share = 0.56 + 0.12 * rng.next();
-            // Always assign the primary navigable distributary to whichever child sector faces closer
-            // to the known open coastline `shore_pt`, preventing dead-end inland peninsula stubs!
+            let dom_share = 0.55 + 0.12 * rng.next();
             let shore_ang = ((shore_pt[1] - end_pt[1]) * surf.m_per_deg_lat)
                 .atan2((shore_pt[0] - end_pt[0]) * surf.m_per_deg_lon(end_pt[1]));
             let dom_is_left = if arm.is_primary {
@@ -197,7 +197,7 @@ pub fn build_organic_delta(
             } else {
                 rng.next() < 0.5
             };
-            let rem = (arm.len_m - run_len).max(surf.avg_cell_spacing_m * 0.72);
+            let rem = (arm.len_m - run_len).max(surf.avg_cell_spacing_m * 0.85);
 
             let (dom_lo, dom_hi, dom_a, sec_lo, sec_hi, sec_a) = if dom_is_left {
                 (left_lo, left_hi, left_ang, right_lo, right_hi, right_ang)
@@ -205,9 +205,15 @@ pub fn build_organic_delta(
                 (right_lo, right_hi, right_ang, left_lo, left_hi, left_ang)
             };
 
+            // Both children start STRICTLY tangent to `end_heading` (+/- gentle 12 deg seed)
+            // and diverge gracefully over several km -> true Nile/Mississippi curved Y-forks!
+            let dom_seed = end_heading + (dom_a - end_heading).clamp(-0.20, 0.20);
+            let sec_seed = end_heading + (sec_a - end_heading).clamp(-0.20, 0.20);
+
             queue.push(ArmSpec {
                 start: end_pt,
-                angle: sec_a,
+                start_heading: sec_seed,
+                target_angle: sec_a,
                 ang_min: sec_lo,
                 ang_max: sec_hi,
                 len_m: rem * (1.05 + 0.22 * rng.next()),
@@ -218,7 +224,8 @@ pub fn build_organic_delta(
             });
             queue.push(ArmSpec {
                 start: end_pt,
-                angle: dom_a,
+                start_heading: dom_seed,
+                target_angle: dom_a,
                 ang_min: dom_lo,
                 ang_max: dom_hi,
                 len_m: rem * 1.08,
@@ -230,7 +237,7 @@ pub fn build_organic_delta(
         }
     }
 
-    // Prune ANY dead-end inland leaf distributary (including split primary twigs!) that never reached water.
+    // Prune ANY dead-end inland leaf distributary that never reached open water.
     loop {
         let mut child_alive = vec![false; built_arms.len()];
         for arm in &built_arms {
@@ -253,7 +260,6 @@ pub fn build_organic_delta(
     }
     built_arms.retain(|a| a.alive);
 
-    // Require at least 2 active arms AND an active primary channel reaching open water.
     if built_arms.len() < 2 || !built_arms.iter().any(|a| a.is_primary && a.reaches_water) {
         return None;
     }
@@ -270,16 +276,19 @@ pub fn build_organic_delta(
     for arm in &built_arms {
         let lhw: Vec<f64> = arm.widths.iter().map(|&w| w * 0.5).collect();
         let mut islands = Vec::new();
-        // Embed streamlined teardrop mouth-bar lobe islands inside wide terminal distributaries.
-        if arm.reaches_water && arm.pts.len() >= 8 && *arm.widths.last().unwrap_or(&0.0) >= 150.0 {
-            let mid0 = arm.pts.len() / 3;
-            let mid1 = ((arm.pts.len() * 3) / 4).min(arm.pts.len() - 2);
+        // Only embed substantial delta mouth-bar islands (never thin needle scratches!) inside wide mouths.
+        if arm.reaches_water && arm.pts.len() >= 10 && *arm.widths.last().unwrap_or(&0.0) >= 420.0 {
+            let mid0 = (arm.pts.len() * 3) / 5;
+            let mid1 = ((arm.pts.len() * 4) / 5).min(arm.pts.len() - 2);
             if mid1 >= mid0 + 3 {
-                let bar_hw = (arm.widths[mid1] * 0.22).clamp(32.0, 175.0);
-                let off = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * arm.widths[mid1] * 0.08;
-                let isl = build_streamlined_island(surf, &arm.pts[mid0..=mid1], off, bar_hw, rng.next() * 71.0);
-                if isl.len() >= 5 {
-                    islands.push((isl, RiverIslandKind::DeltaLobe));
+                let bar_hw = (arm.widths[mid1] * 0.24).clamp(65.0, 220.0);
+                let span_m = surf.dist_m(arm.pts[mid0], arm.pts[mid1]);
+                if span_m <= bar_hw * 9.5 && span_m >= bar_hw * 3.0 {
+                    let off = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * arm.widths[mid1] * 0.08;
+                    let isl = build_streamlined_island(surf, &arm.pts[mid0..=mid1], off, bar_hw, rng.next() * 71.0);
+                    if isl.len() >= 5 {
+                        islands.push((isl, RiverIslandKind::DeltaLobe));
+                    }
                 }
             }
         }

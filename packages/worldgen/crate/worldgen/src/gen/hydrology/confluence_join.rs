@@ -38,8 +38,9 @@ pub fn attach_acute_confluence(
         [parent.coordinates[k * 2] as f64, parent.coordinates[k * 2 + 1] as f64]
     };
 
-    // Determine approach origin ~4..10 km upstream on the tributary for graceful Yazoo deflection.
-    let anchor_back = (pts.len() / 3).clamp(6, 28).min(pts.len() - 2);
+    // Anchor well upstream (up to ~60% of short tributaries, ~6..15 km) so tributaries sweep in a
+    // broad natural Yazoo arc rather than running straight and making a sharp 90-deg corner!
+    let anchor_back = ((pts.len() * 3) / 5).clamp(8, 56).min(pts.len() - 2);
     let anchor_idx = pts.len() - 1 - anchor_back;
     let p_anchor = pts[anchor_idx];
 
@@ -111,49 +112,59 @@ pub fn attach_acute_confluence(
     ];
 
     let chord_m = surf.dist_m(p_anchor, p_join).max(120.0);
-    let h_scale = chord_m * 0.42;
-    let steps = ((chord_m / 360.0).round() as usize).clamp(3, 18);
+    let steps = ((chord_m / 340.0).round() as usize).clamp(4, 20);
     let f_start = flux[anchor_idx];
     let f_end = *flux.last().unwrap_or(&f_start);
 
-    // Build smooth cubic Hermite approach curve; fall back to direct blend if dry-land or crossing fails.
-    let mut curve_pts: Vec<Point2D> = Vec::with_capacity(steps);
-    let mut valid = true;
-    let mut prev_pt = p_anchor;
-    for s in 1..=steps {
-        let t = s as f64 / steps as f64;
-        let cand = if s == steps {
-            p_join
-        } else {
-            let h00 = 2.0 * t * t * t - 3.0 * t * t + 1.0;
-            let h10 = t * t * t - 2.0 * t * t + t;
-            let h01 = -2.0 * t * t * t + 3.0 * t * t;
-            let h11 = t * t * t - t * t;
-            let x_m = h00 * 0.0 + h10 * (dir0[0] * h_scale) + h01 * ((p_join[0] - p_anchor[0]) * m_lon) + h11 * (dir1[0] * h_scale);
-            let y_m = h00 * 0.0 + h10 * (dir0[1] * h_scale) + h01 * ((p_join[1] - p_anchor[1]) * surf.m_per_deg_lat) + h11 * (dir1[1] * h_scale);
-            surf.offset_m(p_anchor, x_m, y_m)
-        };
-        if s < steps {
-            let hint = surf.nearest_cell(cand[0], cand[1], cell);
-            if !surf.is_dry_land(cand[0], cand[1], hint) || grid.crosses_river(prev_pt, cand, parent_idx, chosen_v) {
-                valid = false;
-                break;
+    // Try progressively tighter cubic Hermite curves (C1 tangent continuity at BOTH ends — never a
+    // hard 90-deg straight-chord V-elbow!), then apply dry-land smoothing across the anchor junction.
+    let mut best_curve: Option<Vec<Point2D>> = None;
+    for &scale_fac in &[0.46, 0.34, 0.24, 0.14] {
+        let h_scale = chord_m * scale_fac;
+        let mut curve_pts: Vec<Point2D> = Vec::with_capacity(steps);
+        let mut valid = true;
+        let mut prev_pt = p_anchor;
+        for s in 1..=steps {
+            let t = s as f64 / steps as f64;
+            let cand = if s == steps {
+                p_join
+            } else {
+                let h10 = t * t * t - 2.0 * t * t + t;
+                let h01 = -2.0 * t * t * t + 3.0 * t * t;
+                let h11 = t * t * t - t * t;
+                let x_m = h10 * (dir0[0] * h_scale)
+                    + h01 * ((p_join[0] - p_anchor[0]) * m_lon)
+                    + h11 * (dir1[0] * h_scale);
+                let y_m = h10 * (dir0[1] * h_scale)
+                    + h01 * ((p_join[1] - p_anchor[1]) * surf.m_per_deg_lat)
+                    + h11 * (dir1[1] * h_scale);
+                surf.offset_m(p_anchor, x_m, y_m)
+            };
+            if s < steps {
+                let hint = surf.nearest_cell(cand[0], cand[1], cell);
+                if !surf.is_dry_land(cand[0], cand[1], hint) || grid.crosses_river(prev_pt, cand, parent_idx, chosen_v) {
+                    valid = false;
+                    break;
+                }
             }
+            curve_pts.push(cand);
+            prev_pt = cand;
         }
-        curve_pts.push(cand);
-        prev_pt = cand;
+        if valid {
+            best_curve = Some(curve_pts);
+            break;
+        }
     }
 
     pts.truncate(anchor_idx + 1);
     flux.truncate(anchor_idx + 1);
-    if valid {
+    if let Some(curve_pts) = best_curve {
         for (k, p) in curve_pts.into_iter().enumerate() {
             let u = (k + 1) as f64 / steps as f64;
             pts.push(p);
             flux.push(f_start + (f_end - f_start) * u);
         }
     } else {
-        // Safe dry-land straight interpolation with terminal snap onto parent vertex
         for s in 1..=steps {
             let t = s as f64 / steps as f64;
             let p = if s == steps {
@@ -163,6 +174,24 @@ pub fn attach_acute_confluence(
             };
             pts.push(p);
             flux.push(f_start + (f_end - f_start) * t);
+        }
+    }
+    // Broad dry-land smoothing across the entire approach zone so no 90-deg V-elbow can ever form!
+    let sm_lo = anchor_idx.saturating_sub(18).max(1);
+    let sm_hi = pts.len().saturating_sub(1);
+    if sm_hi > sm_lo + 1 {
+        for _ in 0..14 {
+            let prev = pts.clone();
+            for k in sm_lo..sm_hi {
+                let c = [
+                    0.25 * prev[k - 1][0] + 0.50 * prev[k][0] + 0.25 * prev[k + 1][0],
+                    0.25 * prev[k - 1][1] + 0.50 * prev[k][1] + 0.25 * prev[k + 1][1],
+                ];
+                let hint = surf.nearest_cell(c[0], c[1], cell);
+                if surf.is_dry_land(c[0], c[1], hint) {
+                    pts[k] = c;
+                }
+            }
         }
     }
 

@@ -22,6 +22,14 @@ pub struct HydroSurface<'a> {
     pub bank_noise: Noise2D,
     /// Downstream hops to ocean/lake/sink (strictly decreasing downhill on flat filled plains).
     pub topo_rank: Vec<u32>,
+    /// Uniform `64x48` spatial seed grid so `nearest_cell` starts O(1) locally instead of walking from cell 0.
+    cell_grid: Vec<u32>,
+    grid_cols: usize,
+    grid_rows: usize,
+    grid_min_lon: f64,
+    grid_min_lat: f64,
+    grid_inv_dx: f64,
+    grid_inv_dy: f64,
 }
 
 impl<'a> HydroSurface<'a> {
@@ -72,6 +80,31 @@ impl<'a> HydroSurface<'a> {
         let erodibility_noise = create_noise_2d(derive_seed(hydro_seed as f64, "river:erodibility"));
         let belt_noise = create_noise_2d(derive_seed(hydro_seed as f64, "river:belt"));
         let bank_noise = create_noise_2d(derive_seed(hydro_seed as f64, "river:bank"));
+
+        let grid_cols = 64usize;
+        let grid_rows = 48usize;
+        let grid_min_lon = bounds.min_lon;
+        let grid_min_lat = bounds.min_lat;
+        let grid_inv_dx = grid_cols as f64 / (bounds.max_lon - bounds.min_lon).max(1e-6);
+        let grid_inv_dy = grid_rows as f64 / (bounds.max_lat - bounds.min_lat).max(1e-6);
+        let mut cell_grid = vec![u32::MAX; grid_cols * grid_rows];
+        for c in 0..n {
+            let gx = (((mesh.cell_lon[c] as f64 - grid_min_lon) * grid_inv_dx).floor() as isize)
+                .clamp(0, (grid_cols - 1) as isize) as usize;
+            let gy = (((mesh.cell_lat[c] as f64 - grid_min_lat) * grid_inv_dy).floor() as isize)
+                .clamp(0, (grid_rows - 1) as isize) as usize;
+            cell_grid[gy * grid_cols + gx] = c as u32;
+        }
+        // Fill any empty bins from nearest populated neighbor so every bin has a valid local seed.
+        let mut last_valid = 0u32;
+        for slot in &mut cell_grid {
+            if *slot == u32::MAX {
+                *slot = last_valid;
+            } else {
+                last_valid = *slot;
+            }
+        }
+
         Self {
             state,
             tg,
@@ -84,6 +117,13 @@ impl<'a> HydroSurface<'a> {
             belt_noise,
             bank_noise,
             topo_rank,
+            cell_grid,
+            grid_cols,
+            grid_rows,
+            grid_min_lon,
+            grid_min_lat,
+            grid_inv_dx,
+            grid_inv_dy,
         }
     }
 
@@ -117,7 +157,16 @@ impl<'a> HydroSurface<'a> {
 
     #[inline]
     pub fn nearest_cell(&self, lon: f64, lat: f64, hint: usize) -> usize {
-        find_nearest_cell(&self.state.mesh, lon, lat, hint as f64)
+        let seed = if hint == 0 {
+            let gx = (((lon - self.grid_min_lon) * self.grid_inv_dx).floor() as isize)
+                .clamp(0, (self.grid_cols - 1) as isize) as usize;
+            let gy = (((lat - self.grid_min_lat) * self.grid_inv_dy).floor() as isize)
+                .clamp(0, (self.grid_rows - 1) as isize) as usize;
+            self.cell_grid[gy * self.grid_cols + gx] as usize
+        } else {
+            hint
+        };
+        find_nearest_cell(&self.state.mesh, lon, lat, seed as f64)
     }
 
     /// Continuous depression-filled potential in meters with a tiny topological rank tie-breaker
