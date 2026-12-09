@@ -292,7 +292,7 @@ pub fn generate_rail_network(
     }
     upgrade_station_feeders(state, routes, &mut ctx.rail_reports);
     pave_for_rail(state, routes);
-    refresh_rail_traffic(state, routes);
+    refresh_rail_traffic(state, routes, &mut ctx.rail_reports.economies);
     generated.rail_services
 }
 

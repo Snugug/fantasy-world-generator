@@ -218,6 +218,13 @@ fn good_tonnes_of(o: &JsObject<f64>) -> GoodTonnes {
 /// The demand between settlements and what each pair pays today, from the state and the land, sea
 /// and river routes.
 pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
+    let (graph, neighbour_pairs) = rail_economy_graph(state, routes);
+    rail_economy_on(state, graph, &neighbour_pairs)
+}
+
+/// What `build_rail_economy` reads of the routes: the transport graph and the neighbour pairs.
+/// (The settlements' nodes come first, the same for every call on a world.)
+fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, Vec<[u32; 2]>) {
     // Lengths are measured here: a fresh generation has not filled `lengthMeters` yet.
     let r_planet = state.meta.planet_radius_meters;
     let length_km = |r: &Route| -> f64 {
@@ -290,6 +297,13 @@ pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
         }
     }
     let graph = TransportGraph { node_count: node_of_cell.len(), edges, node_of_settlement };
+    (graph, neighbour_pairs)
+}
+
+/// The rest of `build_rail_economy`, on the graph read off the routes.
+fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &[[u32; 2]]) -> RailEconomy {
+    let mut settlements: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
+    fmg_js::sort::sort_by(&mut settlements, |x, y| x.id as f64 - y.id as f64);
     let ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
     let index: FxHashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut paths = TransportPaths::new(&graph);
@@ -315,7 +329,7 @@ pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
         .collect();
     let goods_cost = |a: u32, b: u32| -> f64 { matrices.goods[index[&a]][index[&b]] };
     let market_cost = |a: u32, b: u32| -> f64 { matrices.market[index[&a]][index[&b]] };
-    let demand = build_demand(&econ, &goods_cost, &bordering_capital_pairs(state), &neighbour_pairs, &market_cost);
+    let demand = build_demand(&econ, &goods_cost, &bordering_capital_pairs(state), neighbour_pairs, &market_cost);
 
     let mut pairs: Vec<RailDemandPair> = Vec::new();
     let mut pairs_of: JsMap<u32, Vec<usize>> = js_map();
@@ -343,6 +357,47 @@ pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
     }
     drop(paths);
     RailEconomy { pairs, pairs_of, busiest_tonnes, index, goods: matrices.goods }
+}
+
+/// The economies built for one world, by the graph they were built on: `build_rail_economy` reads
+/// nothing of the routes but that graph (and the world, the same for every call), so the same graph
+/// gives the same economy. The last few are kept (the replanning reads the roads as they would be
+/// after each plan's rail, often the same roads plan after plan).
+#[derive(Default)]
+pub struct RailEconomyCache {
+    kept: Vec<(EconomyKey, std::rc::Rc<RailEconomy>)>,
+}
+
+/// The graph an economy was built on (edge lengths by their bits).
+#[derive(PartialEq)]
+struct EconomyKey {
+    node_count: usize,
+    edges: Vec<(usize, usize, u64, TransportMode)>,
+    neighbour_pairs: Vec<[u32; 2]>,
+}
+
+const ECONOMIES_KEPT: usize = 3;
+
+/// `buildRailEconomy(state, routes)`, through the world's cache.
+pub fn build_rail_economy_kept(state: &WorldState, routes: &[Route], cache: &mut RailEconomyCache) -> std::rc::Rc<RailEconomy> {
+    let (graph, neighbour_pairs) = rail_economy_graph(state, routes);
+    let key = EconomyKey {
+        node_count: graph.node_count,
+        edges: graph.edges.iter().map(|e| (e.a, e.b, e.length_km.to_bits(), e.mode)).collect(),
+        neighbour_pairs,
+    };
+    if let Some(i) = cache.kept.iter().position(|(k, _)| *k == key) {
+        let hit = cache.kept.remove(i);
+        let economy = hit.1.clone();
+        cache.kept.push(hit);
+        return economy;
+    }
+    let economy = std::rc::Rc::new(rail_economy_on(state, graph, &key.neighbour_pairs));
+    if cache.kept.len() >= ECONOMIES_KEPT {
+        cache.kept.remove(0);
+    }
+    cache.kept.push((key, economy.clone()));
+    economy
 }
 
 /// Paved road length, km, by `${polityId}:${landmass}` (key `(polity_id, land_comp[u])`, insertion

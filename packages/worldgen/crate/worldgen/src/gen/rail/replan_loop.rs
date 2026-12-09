@@ -11,7 +11,7 @@ use super::report::{BarredLine, RailLineKind};
 use super::rules::{MAX_GRADE_REPLANS, MAX_HOME_REPLANS, RAIL_PLAN_RULES};
 use crate::core::{AdministrativeTier, LandRouteSurface, Route, RouteMedium};
 use crate::gen::rail_drawn_journeys::{drawn_idle_rail_stretches, drawn_stop_short_ends};
-use crate::gen::rail_economics::build_rail_economy;
+use crate::gen::rail_economics::{build_rail_economy, build_rail_economy_kept};
 use crate::gen::transport_networks::compute_city_metrics::simulate_post_rail_base;
 use fmg_js::JsSet;
 use rustc_hash::FxHashSet;
@@ -275,7 +275,8 @@ impl<'a> Replan<'a> {
             if idle.is_empty() && self.args.simulate_post_rail_base {
                 let rail: Vec<&Route> = pinned.iter().chain(out.iter()).collect();
                 let post_base = simulate_post_rail_base(state, &mut self.reports, base_routes, &rail);
-                let post_pairs = build_rail_economy(state, &post_base).pairs;
+                let post_economy = build_rail_economy_kept(state, &post_base, &mut self.reports.economies);
+                let post_pairs = &post_economy.pairs;
                 let mut rs: Vec<&Route> = post_base.iter().collect();
                 rs.extend(pinned.iter());
                 rs.extend(out.iter());
