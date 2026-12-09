@@ -1,6 +1,6 @@
 import { lonLatToTileXY, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../worldgen/test/helpers/rail-worlds.js';
 import { serviceLaneCode, stationTracksApartZoom, stripeLeftOffsetPx } from '../src/index.js';
 import {
   cutByTileEdge,

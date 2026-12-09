@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateWorld } from '@fantasy-maps/generator';
+import { generateWorld } from '@fantasy-maps/worldgen';
 import {
   SpatialQueryEngine,
   TilePipeline,

@@ -265,9 +265,8 @@ pub fn rural_economy_push_rural_route(
                     let centre = [mesh.cell_lon[cid as usize] as f64, mesh.cell_lat[cid as usize] as f64];
                     e.insert(if cid == start_cell {
                         [site.lon, site.lat]
-                    } else if !crate::compat::ts_compat() && spur_pts.len() >= 2 {
-                        // Fix (crate::compat): a spur that later branches here starts on this
-                        // spur's road, not at the cell centre the road does not pass through.
+                    } else if spur_pts.len() >= 2 {
+                        // A spur that later branches here starts on this spur's road, not at the cell centre.
                         nearest_point_on(&spur_pts, centre)
                     } else {
                         centre

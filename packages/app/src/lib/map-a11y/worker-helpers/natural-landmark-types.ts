@@ -7,7 +7,7 @@ import {
   type GeoBounds,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateMarkovWord } from '@fantasy-maps/generator';
+import { generateMarkovWord } from '@fantasy-maps/worldgen';
 
 export const FOREST_BIOMES = new Set<Biome>([
   'boreal-forest',

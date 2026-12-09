@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ARCHITECTURAL_STYLES, lonLatToTileXY } from '@fantasy-maps/core';
-import { generateWorld, synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import { generateWorld, releaseWorld, synthesizeSettlementGeometry } from '@fantasy-maps/worldgen';
 import {
   SpatialQueryEngine,
   TilePipeline,
@@ -114,6 +114,7 @@ describe('lazy Cultures overlay, spatial hit-testing, and palimpsest city tile p
     }
 
     try {
+      releaseWorld(world);
       const geom = synthesizeSettlementGeometry(world, target);
       const pipeline = new TilePipeline(world, undefined, () => geom);
       const coord = lonLatToTileXY(target.lon, target.lat, 12);
@@ -132,6 +133,7 @@ describe('lazy Cultures overlay, spatial hit-testing, and palimpsest city tile p
       target.physicalForm.wallTopology = origWall;
       target.realizedGeometry = origGeom;
       target.wards = origWards;
+      releaseWorld(world);
     }
   });
 });

@@ -18,7 +18,7 @@ import type {
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
-import type { GenerationStage } from '@fantasy-maps/generator';
+import type { GenerationStage } from '@fantasy-maps/worldgen';
 import type {
   CompiledTilePayload,
   HitTestResult,

@@ -10,7 +10,7 @@ import {
   generateWorld,
   recomputeWorldClimate,
   rescaleWorldState,
-} from '@fantasy-maps/generator';
+} from '@fantasy-maps/worldgen';
 import { baseParamsOf, WorldStages, type GenerateParams, type StageFns } from '../src/worker/world-stages.js';
 import { generateRequestFor } from '../src/lib/persistence/recipe.js';
 import { worldSettingsSlice } from '../src/lib/persistence/slices/index.js';

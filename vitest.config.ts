@@ -11,13 +11,14 @@ export default defineConfig({
   resolve: {
     alias: {
       '@fantasy-maps/core': path.resolve(__dirname, 'packages/core/src/index.ts'),
-      '@fantasy-maps/generator': path.resolve(__dirname, 'packages/generator/src/index.ts'),
+      '@fantasy-maps/worldgen': path.resolve(__dirname, 'packages/worldgen/src/index.ts'),
       '@fantasy-maps/tiles': path.resolve(__dirname, 'packages/tiles/src/index.ts'),
       '@fantasy-maps/renderer': path.resolve(__dirname, 'packages/renderer/src/index.ts'),
     },
   },
   test: {
     include: ['packages/*/test/**/*.test.ts'],
+    setupFiles: ['packages/worldgen/test/setup-wasm.ts'],
     // A worker loads the generator once and runs its test files one after another on it, instead of
     // loading it afresh for each of ninety files. Test files therefore share module state within a
     // worker: a shared world (helpers/rail-worlds.ts) is only read, and a test that changes a world

@@ -1,4 +1,4 @@
-import { GENERATION_STAGES } from '@fantasy-maps/generator';
+import { GENERATION_STAGES } from '@fantasy-maps/worldgen';
 import type { LoadStage, WorkerGenerationMode } from '../worker/protocol';
 import type { StageTimings } from './persistence/slices/perf-stage-timings';
 

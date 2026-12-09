@@ -6,7 +6,7 @@ import {
   type RealizedSettlementGeometry,
   type TileCoord,
 } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
+import { generateWorld } from '@fantasy-maps/worldgen';
 import { buildSdfGlyphAtlas, type CompiledTilePayload } from '@fantasy-maps/tiles';
 import {
   computeOverviewTiles,

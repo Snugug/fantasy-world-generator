@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { computeWorldBounds, resolveAspectId, type WorldState } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
-import { cachedWorld } from '../../generator/test/helpers/world-cache.js';
+import { generateWorld } from '@fantasy-maps/worldgen';
+import { cachedWorld } from '../../worldgen/test/helpers/world-cache.js';
 import type { GenerateParams, WorkerRequest, WorkerResponse } from '../src/worker/protocol.js';
 
 // A world opened from the kept worlds draws its labels with a glyph atlas made for its own names,
@@ -10,10 +10,8 @@ import type { GenerateParams, WorkerRequest, WorkerResponse } from '../src/worke
 
 vi.mock('virtual:world-cache-version', () => ({ default: 'test-world-version' }));
 vi.mock('virtual:tile-cache-version', () => ({ default: 'test-tile-version' }));
-// The worker's generator is WASM; this test is about labels, so it runs the TypeScript generator
-// (same API) and skips instantiating the WASM module.
+// WASM is already initialized in Node by vitest setupFiles; skip the worker's browser URL init.
 vi.mock('../src/worker/init-worldgen.js', () => ({}));
-vi.mock('@fantasy-maps/worldgen', async () => await import('@fantasy-maps/generator'));
 
 const kept = new Map<string, WorldState>();
 vi.mock('../src/worker/world-cache.js', () => ({

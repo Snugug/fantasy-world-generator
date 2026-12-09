@@ -234,9 +234,8 @@ pub fn assemble_road_coords(
             let c_join = sub_cells[idx];
             let q1: Point2D = [fround(p_prev[0] * 0.35 + p_join[0] * 0.65), fround(p_prev[1] * 0.35 + p_join[1] * 0.65)];
             let q2: Point2D = [fround(p_join[0] * 0.65 + p_next[0] * 0.35), fround(p_join[1] * 0.65 + p_next[1] * 0.35)];
-            // Fix (crate::compat): a join where a third road meets (degree > 2) keeps its point, so
-            // the roads that end there end on this one. The TS cuts the corner there too.
-            let junction = !crate::compat::ts_compat() && road_degree(c_join) > 2;
+            // A join where a third road meets (degree > 2) keeps its point so branching roads end on it.
+            let junction = road_degree(c_join) > 2;
             if !junction
                 && !settlement_by_cell.contains_key(&c_join)
                 && segment_stays_dry_land(state, p_prev, q1, c_join)

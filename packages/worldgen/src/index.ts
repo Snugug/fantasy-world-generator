@@ -1,15 +1,17 @@
 /**
- * The Rust/WASM world generator, with the API of `@fantasy-maps/generator`.
+ * The Rust/WASM world generator for fantasy-maps.
  *
- * Every function gives exactly the world the TypeScript generator gives (same keys, same order,
- * same typed arrays, same numbers to the bit); only faster. Worlds cross into WASM as JSB bytes
- * (`./jsb.ts`). Call `initWorldgen()` once (e.g. at the top of a worker) before the rest.
+ * Worlds cross into WASM as JSB bytes (`./jsb.ts`). Call `initWorldgen()` once (e.g. at the top
+ * of a worker) before calling generation functions.
  *
- * Functions the TypeScript generator documents as changing `state` in place do so here too: the
- * world's top-level properties are replaced by the new world's.
+ * Functions that mutate `state` in place replace `state`'s own top-level properties with the
+ * updated world's.
  */
 import type {
   ClimateBandId,
+  LandmassTemplate,
+  Namebase,
+  Prng,
   RealizedRuralSiteGeometry,
   RealizedSettlementGeometry,
   RuralSite,
@@ -62,14 +64,6 @@ export function initWorldgen(source?: Parameters<typeof initWasm>[0]): Promise<v
   return ready;
 }
 
-/**
- * `true`: turn off the generator's deliberate fixes, for output byte-identical to
- * `@fantasy-maps/generator` (the differential checks). Default `false`: the fixes apply.
- */
-export function setTsCompat(on: boolean): void {
-  wasm.set_ts_compat(on);
-}
-
 /** Replaces `target`'s own properties with `next`'s, keeping `target`'s identity. */
 function replaceInPlace(target: WorldState, next: WorldState): WorldState {
   const t = target as unknown as Record<string, unknown>;
@@ -81,7 +75,7 @@ function replaceInPlace(target: WorldState, next: WorldState): WorldState {
   return target;
 }
 
-/** `generateWorld` of `@fantasy-maps/generator`. */
+/** Generates a full world (or stops before transport when `stopBeforeTransport` is set). */
 export function generateWorld(
   options: WorldGenerationOverrides & { worldSeed: number },
   hooks?: GenerateWorldOptions,
@@ -96,17 +90,17 @@ export function generateWorld(
   return decodeJsb(bytes) as WorldState;
 }
 
-/** `completeTransportNetworks` of `@fantasy-maps/generator` (changes `state` in place). */
+/** Completes transport networks (changes `state` in place). */
 export function completeTransportNetworks(state: WorldState): void {
   replaceInPlace(state, decodeJsb(wasm.complete_transport_networks(encodeJsb(state))) as WorldState);
 }
 
-/** `rescaleWorldState` of `@fantasy-maps/generator` (changes `state` in place and returns it). */
+/** Rescales a world to `mapWidthKm` (changes `state` in place and returns it). */
 export function rescaleWorldState(state: WorldState, mapWidthKm: number): WorldState {
   return replaceInPlace(state, decodeJsb(wasm.rescale_world_state(encodeJsb(state), mapWidthKm)) as WorldState);
 }
 
-/** `recomputeWorldClimate` of `@fantasy-maps/generator` (changes `state` in place and returns it). */
+/** Recomputes climate for a world (changes `state` in place and returns it). */
 export function recomputeWorldClimate(
   state: WorldState,
   options: { climateBand: ClimateBandId; temperatureOffsetC: number },
@@ -114,7 +108,7 @@ export function recomputeWorldClimate(
   return replaceInPlace(state, decodeJsb(wasm.recompute_world_climate(encodeJsb(state), encodeJsb(options))) as WorldState);
 }
 
-/** `rotateWorldState` of `@fantasy-maps/generator` (changes `state` in place and returns it). */
+/** Rotates a world by quarter turns clockwise (changes `state` in place and returns it). */
 export function rotateWorldState(state: WorldState, quarterTurnsCw: 0 | 1 | 2 | 3): WorldState {
   return replaceInPlace(state, decodeJsb(wasm.rotate_world_state(encodeJsb(state), quarterTurnsCw)) as WorldState);
 }
@@ -141,14 +135,43 @@ export function releaseWorld(state: WorldState): void {
   handles.delete(state);
 }
 
-/** `synthesizeSettlementGeometry` of `@fantasy-maps/generator`. */
+/** Synthesizes street-level geometry for `settlement`. */
 export function synthesizeSettlementGeometry(state: WorldState, settlement: Settlement): RealizedSettlementGeometry {
   const index = state.settlements.indexOf(settlement);
   if (index < 0) throw new Error(`synthesizeSettlementGeometry: settlement ${settlement.id} is not in this world`);
   return decodeJsb(handleOf(state).synthesize_settlement_geometry(index)) as RealizedSettlementGeometry;
 }
 
-/** `synthesizeRuralSiteGeometry` of `@fantasy-maps/generator`. */
+/** Renders a `(width × height × 4)` RGBA hypsometric + hillshaded template preview. */
+export function renderTemplatePreviewRgba(
+  template: LandmassTemplate,
+  width: number = 96,
+  height: number = 54,
+  seed: number = 2026,
+): Uint8ClampedArray {
+  const w = Math.max(8, Math.round(width));
+  const h = Math.max(8, Math.round(height));
+  const bytes = wasm.render_template_preview_rgba(encodeJsb(template), w >>> 0, h >>> 0, seed >>> 0);
+  return new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+/** Generates a Markov word from `namebase` using Rust's Markov name generator. */
+export function generateMarkovWord(
+  namebase: Namebase,
+  rng: Prng,
+  usedNames?: Set<string>,
+): string {
+  const seed = rng.int(0, 0x7fffffff) >>> 0;
+  const word = wasm.generate_markov_word(
+    encodeJsb(namebase),
+    seed,
+    encodeJsb(usedNames ? Array.from(usedNames) : []),
+  );
+  usedNames?.add(word);
+  return word;
+}
+
+/** `synthesizeRuralSiteGeometry`. */
 export function synthesizeRuralSiteGeometry(state: WorldState, site: RuralSite): RealizedRuralSiteGeometry {
   const index = (state.ruralSites ?? []).indexOf(site);
   if (index < 0) throw new Error(`synthesizeRuralSiteGeometry: rural site ${site.id} is not in this world`);

@@ -7,7 +7,7 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateWorld, synthesizeSettlementGeometry } from '@fantasy-maps/generator';
+import { generateWorld, synthesizeSettlementGeometry } from '@fantasy-maps/worldgen';
 import { SpatialQueryEngine, TilePipeline, type CompiledTilePayload } from '../../src/index.js';
 
 // One small world, its largest city and one tile pipeline are built once and shared: generating

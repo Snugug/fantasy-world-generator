@@ -1,7 +1,7 @@
 {
   "name": "@fantasy-maps/worldgen",
   "version": "0.1.0",
-  "description": "Rust/WASM world generator: a byte-identical, faster port of @fantasy-maps/generator",
+  "description": "Rust/WASM deterministic world, climate, culture, polity, route, and city generator",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,15 +12,10 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
-    "harness:build": "node scripts/build-harness.mjs",
-    "checkpoints": "node scripts/build-harness.mjs && node harness/dist/checkpoints.mjs",
+    "build": "tsc -p tsconfig.json --noEmit",
     "build:wasm": "scripts/build-wasm.sh"
   },
   "dependencies": {
-    "@fantasy-maps/core": "workspace:*",
-    "@fantasy-maps/generator": "workspace:*"
-  },
-  "devDependencies": {
-    "esbuild": "0.25.12"
+    "@fantasy-maps/core": "workspace:*"
   }
 }

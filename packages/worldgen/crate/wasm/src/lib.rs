@@ -1,22 +1,11 @@
 //! WASM entry points. Every world crosses the boundary as JSB bytes (`fmg_js::jsb`), decoded on the
-//! JS side by `packages/worldgen/src/jsb.ts`, so the JS objects are exactly the ones the TypeScript
-//! generator builds: same keys in the same order, same typed arrays, same numbers.
-//!
-//! The functions mirror the `@fantasy-maps/generator` API; `packages/worldgen/src/index.ts` wraps
-//! them with the same signatures.
+//! JS side by `packages/worldgen/src/jsb.ts`.
 
 use fmg_worldgen::pipeline;
 use wasm_bindgen::prelude::*;
 
 fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
-}
-
-/// Turns the deliberate fixes off (`true`: output byte-identical to the TypeScript generator) or
-/// on (`false`, the default). For the differential checks; the app never calls it.
-#[wasm_bindgen]
-pub fn set_ts_compat(on: bool) {
-    fmg_worldgen::compat::set_ts_compat(on);
 }
 
 /// `generateWorld({ worldSeed, ...overrides }, { stopBeforeTransport, onProgress })`.
@@ -54,6 +43,18 @@ pub fn recompute_world_climate(state: &[u8], options: &[u8]) -> Result<Vec<u8>, 
 #[wasm_bindgen]
 pub fn rotate_world_state(state: &[u8], quarter_turns_cw: u32) -> Result<Vec<u8>, JsError> {
     pipeline::rotate_world_state_jsb(state, quarter_turns_cw).map_err(err)
+}
+
+/// `renderTemplatePreviewRgba(template, width, height, seed)`.
+#[wasm_bindgen]
+pub fn render_template_preview_rgba(template: &[u8], width: u32, height: u32, seed: u32) -> Result<Vec<u8>, JsError> {
+    pipeline::render_template_preview_rgba_jsb(template, width, height, seed).map_err(err)
+}
+
+/// `generateMarkovWord(namebase, seed, usedNames)`.
+#[wasm_bindgen]
+pub fn generate_markov_word(namebase: &[u8], seed: u32, used_names: &[u8]) -> Result<String, JsError> {
+    pipeline::generate_markov_word_jsb(namebase, seed, used_names).map_err(err)
 }
 
 /// A decoded world kept in WASM memory, for the many per-settlement calls of city synthesis

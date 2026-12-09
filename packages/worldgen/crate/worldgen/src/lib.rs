@@ -1,6 +1,5 @@
-//! Byte-identical Rust port of `@fantasy-maps/core` and `@fantasy-maps/generator`.
+//! Rust/WASM world generator for fantasy-maps.
 
-pub mod compat;
 pub mod core;
 pub mod dense;
 pub mod gen;

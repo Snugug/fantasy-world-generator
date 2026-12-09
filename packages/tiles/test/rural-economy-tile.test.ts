@@ -4,7 +4,7 @@ import {
   generateWorld,
   synthesizeRuralSiteGeometry,
   synthesizeSettlementGeometry,
-} from '@fantasy-maps/generator';
+} from '@fantasy-maps/worldgen';
 import {
   buildLandUseGeoJsonSource,
   buildRuralSitesGeoJsonSource,

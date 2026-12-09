@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createEmptyWorldState, createWorldMeta, type WorldState } from '@fantasy-maps/core';
-import { buildMesh, generateTopology } from '@fantasy-maps/generator';
+import { lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
+import { generateWorld } from '@fantasy-maps/worldgen';
 import {
   buildFaultLinesGeoJsonSource,
   buildSeismicZonesGeoJsonSource,
@@ -12,19 +12,17 @@ import {
 } from '../src/index.js';
 
 function makeTectonicWorld(seed = 2026): WorldState {
-  const meta = createWorldMeta(seed, { targetCellCount: 2500, template: 'continents' });
-  const mesh = buildMesh(meta);
-  const state = createEmptyWorldState(meta, mesh);
-  generateTopology(state);
-  return state;
+  return generateWorld(
+    { worldSeed: seed, targetCellCount: 2500, template: 'continents', polityCount: 4, settlementCount: 16 },
+    { stopBeforeTransport: true },
+  );
 }
 
 function makeNonTectonicWorld(seed = 2026): WorldState {
-  const meta = createWorldMeta(seed, { targetCellCount: 2000, template: 'mediterranean' });
-  const mesh = buildMesh(meta);
-  const state = createEmptyWorldState(meta, mesh);
-  generateTopology(state);
-  return state;
+  return generateWorld(
+    { worldSeed: seed, targetCellCount: 2000, template: 'mediterranean', polityCount: 4, settlementCount: 16 },
+    { stopBeforeTransport: true },
+  );
 }
 
 describe('lazy tectonic overlays and spatial hit-testing', () => {
@@ -36,13 +34,15 @@ describe('lazy tectonic overlays and spatial hit-testing', () => {
     expect(pipeline.glyphAtlas.glyphs[VOLCANO_ACTIVE_CHAR]).toBeDefined();
     expect(pipeline.glyphAtlas.glyphs[VOLCANO_DORMANT_CHAR]).toBeDefined();
 
-    const { payload } = pipeline.getTile({ z: 0, x: 0, y: 0 });
+    const v0 = tectonicWorld.volcanoes[0]!;
+    const coord = lonLatToTileXY(v0.lon, v0.lat, 4);
+    const { payload } = pipeline.getTile(coord);
     expect(payload.polygons['seismic-zones']).toBeUndefined();
     expect(payload.lines['fault-lines']).toBeUndefined();
     expect(payload.symbols['volcanoes']?.indices.length).toBeGreaterThan(0);
 
     const nonTecPipeline = new TilePipeline(nonTectonicWorld);
-    expect(nonTecPipeline.getTile({ z: 0, x: 0, y: 0 }).payload.symbols['volcanoes']?.indices.length).toBe(0);
+    expect(nonTecPipeline.getTile(coord).payload.symbols['volcanoes']?.indices.length).toBe(0);
   });
 
   it('builds valid GeoJSON for volcanoes, seismic zones, and fault lines on tectonic worlds and empty on non-tectonic worlds', () => {
@@ -69,8 +69,9 @@ describe('lazy tectonic overlays and spatial hit-testing', () => {
     pipeline.setVolcanoesSource(volcGeo);
     pipeline.setSeismicSources(seisGeo, faultGeo);
 
-    // Pick a zoom-0 tile covering the full globe so it definitely contains features
-    const coord = { z: 0, x: 0, y: 0 };
+    // Pick a zoom-4 tile containing the first volcano so it contains volcanoes, faults, and seismic zones
+    const v0 = tectonicWorld.volcanoes[0]!;
+    const coord = lonLatToTileXY(v0.lon, v0.lat, 4);
     const volcPatch = pipeline.compileVolcanoesTile(coord);
     const seisPatch = pipeline.compileSeismicTile(coord);
 

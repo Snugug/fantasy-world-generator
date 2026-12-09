@@ -362,8 +362,6 @@ fn rural_sites(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    // The CLI is the differential tool: TS-identical output unless FMG_FIXES=1 (crate::compat).
-    fmg_worldgen::compat::set_ts_compat(std::env::var_os("FMG_FIXES").is_none_or(|v| v != "1"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("roundtrip") => roundtrip(&args[1..]),

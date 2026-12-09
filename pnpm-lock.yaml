@@ -181,9 +181,6 @@ importers:
       '@fantasy-maps/core':
         specifier: workspace:*
         version: link:../core
-      '@fantasy-maps/generator':
-        specifier: workspace:*
-        version: link:../generator
       '@fantasy-maps/renderer':
         specifier: workspace:*
         version: link:../renderer
@@ -218,19 +215,6 @@ importers:
 
   packages/core: {}
 
-  packages/generator:
-    dependencies:
-      '@fantasy-maps/core':
-        specifier: workspace:*
-        version: link:../core
-      d3-delaunay:
-        specifier: ^6.0.4
-        version: 6.0.6
-    devDependencies:
-      '@types/d3-delaunay':
-        specifier: ^6.0.4
-        version: 6.0.4
-
   packages/renderer:
     dependencies:
       '@fantasy-maps/core':
@@ -264,9 +248,9 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1
     devDependencies:
-      '@fantasy-maps/generator':
+      '@fantasy-maps/worldgen':
         specifier: workspace:*
-        version: link:../generator
+        version: link:../worldgen
       '@types/d3-delaunay':
         specifier: ^6.0.4
         version: 6.0.4
@@ -279,13 +263,6 @@ importers:
       '@fantasy-maps/core':
         specifier: workspace:*
         version: link:../core
-      '@fantasy-maps/generator':
-        specifier: workspace:*
-        version: link:../generator
-    devDependencies:
-      esbuild:
-        specifier: 0.25.12
-        version: 0.25.12
 
 packages:
 

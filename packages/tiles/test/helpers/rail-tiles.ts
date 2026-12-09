@@ -8,7 +8,7 @@ import {
   type TileCoord,
   type WorldState,
 } from '@fantasy-maps/core';
-import { sharedSettlementGeometry } from '../../../generator/test/helpers/rail-worlds.js';
+import { sharedSettlementGeometry } from '../../../worldgen/test/helpers/rail-worlds.js';
 import {
   buildSettlementBBoxIndex,
   compileCityAdjustedMacroLines,

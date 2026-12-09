@@ -9,7 +9,7 @@
 // - A comment starting "Guards against" names the wrong drawing the test exists to catch.
 import { describe, expect, it } from 'vitest';
 import { lonLatToMercatorNormalized, lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
+import { generateWorld } from '@fantasy-maps/worldgen';
 import {
   buildTerrainFieldTile,
   buildWorldGeoJsonSources,

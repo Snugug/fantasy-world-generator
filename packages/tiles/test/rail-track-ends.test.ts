@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../worldgen/test/helpers/rail-worlds.js';
 import { stationTracksApartZoom } from '../src/index.js';
 import { geometryResolver, looseTrackEnds, macroLineCompiler, railStations } from './helpers/rail-tiles.js';
 
