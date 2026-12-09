@@ -18,8 +18,8 @@
 //! Only IEEE-754 basic operations are used (+ - * /, sqrt, fused multiply-add, bit casts),
 //! which are exactly specified, so the results are identical on every target
 //! (native and wasm32). Where the target has no hardware FMA (baseline x86-64, wasm32) the
-//! FMAs are emulated exactly (`fma_emul`; verified against hardware FMA), which makes `pow`
-//! ~150 ns instead of ~11 ns; building natively with `-C target-feature=+fma` switches to
+//! FMAs are emulated exactly (`fma_emul`; verified against hardware FMA, see `tests/fma.rs`), which makes `pow`
+//! ~60 ns instead of ~11 ns; building natively with `-C target-feature=+fma` switches to
 //! the hardware instruction with identical results.
 //!
 //! `std` is used only for `f64::sqrt` (`fsqrt`) and `f64::mul_add` (`fma` / `prod_err` with
@@ -124,6 +124,64 @@ fn add_round_odd(x: f64, y: f64) -> f64 {
 #[inline(always)]
 #[doc(hidden)]
 pub fn fma_emul(a: f64, b: f64, c: f64) -> f64 {
+    let p = a * b;
+    let y = c + p;
+    let ab = a.to_bits();
+    let bb = b.to_bits();
+    if (ab << 1) == 0 || (bb << 1) == 0 {
+        // a*b is exactly a signed zero (or NaN with an infinite operand): y is the fused result.
+        return y;
+    }
+    // y = RN(c + p) and d = c + p - y exactly (TwoSum); e = a*b - p, so a*b + c = y + d + e.
+    let yb = y.to_bits();
+    let ep = ((p.to_bits() >> 52) & 0x7ff) as u32;
+    let ey = ((yb >> 52) & 0x7ff) as u32;
+    let z = y - c;
+    let d = (c - (y - z)) + (p - z);
+    // hs = ulp(y)/2 for a normal y that is not a power of two: the doubles next to y are y +/- 2 hs.
+    let y_plain = ey.wrapping_sub(64) < 1900 && (yb & 0x000f_ffff_ffff_ffff) != 0;
+    let hs = f64::from_bits((ey.wrapping_sub(53) as u64 & 0x7ff) << 52);
+    // Common case, without computing e: p normal and at least 8 binades below y, so
+    // |e| <= ulp(p)/2 <= hs * 2^-8; then |d| < hs * (1 - 2^-7) gives |d + e| < hs, and y is the
+    // double nearest to y + d + e.
+    if y_plain && ep >= 1 && ep + 8 <= ey && d.abs() < hs - hs * f64::from_bits(0x3f80000000000000) {
+        // 2^-7
+        return y;
+    }
+    // e = a*b - p exactly (Dekker: the operands and p are far from the exponent limits, so no
+    // partial product under- or overflows).
+    let ea = ((ab >> 52) & 0x7ff) as i32;
+    let eb = ((bb >> 52) & 0x7ff) as i32;
+    // Same operand ranges as `fma_emul_exact`'s fast path (|unbiased ea|, |eb| <= 960, product
+    // exponent within +/-900), and p normal.
+    let ops_ok = (ea.wrapping_sub(63) as u32) <= 1920
+        && (eb.wrapping_sub(63) as u32) <= 1920
+        && ((ea + eb - 2046 + 900) as u32) <= 1800
+        && ep.wrapping_sub(64) < 1900;
+    let e = prod_err(a, b, p);
+    let u = d + e;
+    let margin = hs * f64::from_bits(0x3eb0000000000000); // hs * 2^-20
+    // u = RN(d + e) is within 2^-52 |u| of d + e.
+    // * e = 0: a*b + c = c + p, whose rounding is y.
+    // * |u| < hs - margin: |d + e| < hs, so y is the double nearest to y + d + e.
+    // (Returning y here keeps d, e and u off the data path: the branch is nearly always taken.)
+    if ops_ok && (e == 0.0 || (y_plain && u.abs() < hs - margin)) {
+        return y;
+    }
+    // * d = 0: a*b + c = y + e exactly and RN(y + u) is its single rounding.
+    // * y plain, p no larger in binade than y: |d| <= hs and |e| <= ulp(p)/2 <= hs, so
+    //   |d + e| <= 2 hs, and the only rounding boundaries within 2 hs of y are y - hs and y + hs
+    //   (the next ones are at least 2.5 hs away, also across a binade change). When |u| is farther
+    //   than the margin from hs, y + u and y + d + e lie between the same boundaries, so
+    //   RN(y + u) = RN(a*b + c).
+    if ops_ok && (d == 0.0 || (y_plain && ep <= ey && (u.abs() - hs).abs() > margin)) {
+        return y + u;
+    }
+    fma_emul_exact(a, b, c)
+}
+
+#[inline(always)]
+fn fma_emul_exact(a: f64, b: f64, c: f64) -> f64 {
     let ea = ((a.to_bits() >> 52) & 0x7ff) as i32;
     let eb = ((b.to_bits() >> 52) & 0x7ff) as i32;
     let ec = ((c.to_bits() >> 52) & 0x7ff) as i32;
