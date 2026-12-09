@@ -15,11 +15,11 @@ crate="$here/../crate"
 compare="$here/../harness/dist/compare-cli.mjs"
 kinds=(city rural-sites)
 if [ "${1:-}" = "-s" ]; then IFS=, read -r -a kinds <<<"$2"; shift 2; fi
-ckpt="${1:-/tmp/claude-1000/s/712175311989/scratchpad/ckpt}"
+ckpt="${1:-${FMG_CKPT:-$HOME/.cache/fmg-worldgen/ckpt}}"
 shift || true
 
 [ -f "$compare" ] || node "$here/build-harness.mjs" || exit 2
-lock="${FMG_BUILD_LOCK:-/tmp/claude-1000/s/712175311989/scratchpad/cargo.lock}"
+lock="${FMG_BUILD_LOCK:-$HOME/.cache/fmg-worldgen/cargo.lock}"
 if command -v flock >/dev/null && [ -d "$(dirname "$lock")" ]; then build=(flock "$lock" cargo); else build=(cargo); fi
 "${build[@]}" build --release --offline --quiet --manifest-path "$crate/Cargo.toml" --bin fmg-cli || exit 2
 cli="$crate/target/release/fmg-cli"
