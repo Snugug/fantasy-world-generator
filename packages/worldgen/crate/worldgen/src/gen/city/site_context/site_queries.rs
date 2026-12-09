@@ -79,6 +79,11 @@ impl SiteQueries {
             }
         }
         for run in &self.local_river_runs {
+            // When exact `water_polygons` exist locally for this river, treat them as the geometric
+            // source of truth so approximate centerline tubes never create phantom dry-land margins!
+            if self.local_river_polys.iter().any(|p| p.river_id == run.river_id) {
+                continue;
+            }
             let reach = run.half_width_m + extra_margin_m;
             let [b_min_x, b_min_y, b_max_x, b_max_y] = run.bbox;
             if x < b_min_x - reach || x > b_max_x + reach || y < b_min_y - reach || y > b_max_y + reach {
@@ -148,16 +153,17 @@ impl SiteQueries {
         if !self.is_in_river(mid[0], mid[1], 0.0) {
             return None;
         }
-        // Sample 12 angles across [0, PI) to find the true shortest bank-to-bank perpendicular span.
+        // Sample 18 angles across [0, PI) up to 440 m to find the true shortest bank-to-bank
+        // perpendicular span even across wide lowland rivers (180..380 m).
         let mut best: Option<(Pt, Pt, f64)> = None;
-        for step_a in 0..12 {
-            let ang = (step_a as f64 / 12.0) * std::f64::consts::PI;
+        for step_a in 0..18 {
+            let ang = (step_a as f64 / 18.0) * std::f64::consts::PI;
             let ux = ang.cos();
             let uy = ang.sin();
             let mut d_pos = None;
             let mut d_neg = None;
-            for step in 1..=36 {
-                let d = step as f64 * 6.0;
+            for step in 1..=55 {
+                let d = step as f64 * 8.0;
                 if d_pos.is_none() {
                     let x = mid[0] + ux * d;
                     let y = mid[1] + uy * d;

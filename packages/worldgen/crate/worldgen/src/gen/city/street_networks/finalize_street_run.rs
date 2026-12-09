@@ -26,12 +26,16 @@ impl StreetNetworkState {
                     // Never build a bridge terminating on a tiny delta sliver (< 22 m dry bank!).
                     if len >= 22.0 && ab.bank_a_len >= 22.0 {
                         let BankBBridge { p_in, p_out, .. } = ab;
-                        let max_span = if tier == CityStreetTier::CanopyWalk { 110.0 } else { 180.0 };
+                        let max_span = match tier {
+                            CityStreetTier::CanopyWalk => 110.0,
+                            CityStreetTier::Arterial | CityStreetTier::Causeway => 380.0,
+                            _ => 240.0,
+                        };
                         let raw_span = math::hypot2(p_out[0] - p_in[0], p_out[1] - p_in[1]);
 
                         // Enforce shortest-path perpendicular crossing: if the street hits the river
-                        // diagonally (> 1.25x perpendicular channel width), snap the bridge to the
-                        // perpendicular bank-to-bank span and connect short dry approaches.
+                        // diagonally (> 1.18x perpendicular channel width), snap the bridge to the
+                        // perpendicular bank-to-bank span and connect clean dry approaches.
                         let (mut br_in, mut br_out, mut span, mut snapped_perp) = (p_in, p_out, raw_span, false);
                         if let Some((pa, pb, perp_span)) = ctx.queries.shortest_river_crossing(p_in, p_out) {
                             if perp_span > max_span {
@@ -39,7 +43,7 @@ impl StreetNetworkState {
                                 *active_bank_b_bridge = None;
                                 return;
                             }
-                            if raw_span > perp_span * 1.22 {
+                            if raw_span > perp_span * 1.18 {
                                 br_in = pa;
                                 br_out = pb;
                                 span = perp_span;
@@ -89,12 +93,12 @@ impl StreetNetworkState {
                                     if snapped_perp {
                                         let da = math::hypot2(p_in[0] - b0[0], p_in[1] - b0[1]);
                                         let db = math::hypot2(p_out[0] - b1[0], p_out[1] - b1[1]);
-                                        if (3.0..=85.0).contains(&da)
+                                        if (3.0..=150.0).contains(&da)
                                             && ctx.is_dry((p_in[0] + b0[0]) * 0.5, (p_in[1] + b0[1]) * 0.5, 0.0)
                                         {
                                             self.raw_lines.push(raw_line(tier, vec![p_in, b0], width_m));
                                         }
-                                        if (3.0..=85.0).contains(&db)
+                                        if (3.0..=150.0).contains(&db)
                                             && ctx.is_dry((p_out[0] + b1[0]) * 0.5, (p_out[1] + b1[1]) * 0.5, 0.0)
                                         {
                                             self.raw_lines.push(raw_line(tier, vec![p_out, b1], width_m));

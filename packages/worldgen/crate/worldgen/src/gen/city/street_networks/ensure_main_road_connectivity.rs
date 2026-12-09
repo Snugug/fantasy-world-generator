@@ -122,16 +122,22 @@ impl StreetNetworkState {
                     self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, true, false, true);
                     if self.raw_lines.len() > before || self.emitted_bridges.len() > before_br {
                         linked_any = true;
-                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 180.0 {
-                        // Snap direct fallback bridge to shortest perpendicular span (never long diagonal spans!).
+                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 440.0 {
+                        // Snap direct fallback bridge to shortest perpendicular span (up to 380 m masonry)
+                        // AND connect both dry approaches (`bp.a -> b0` and `b1 -> bp.b`) so trans-river
+                        // urban districts (like Xingdu & Tuberg) never end up isolated or floating!
                         let (p_a, p_b) = match ctx.queries.shortest_river_crossing(bp.a, bp.b) {
-                            Some((pa, pb, perp_span)) if perp_span <= 180.0 && bp.dist > perp_span * 1.25 => (pa, pb),
-                            Some((_, _, perp_span)) if perp_span > 180.0 => continue,
-                            _ => (bp.a, bp.b),
+                            Some((pa, pb, perp_span)) if perp_span <= 380.0 => (pa, pb),
+                            Some((_, _, perp_span)) if perp_span > 380.0 => continue,
+                            _ if bp.dist <= 380.0 => (bp.a, bp.b),
+                            _ => continue,
                         };
                         let bdx = p_b[0] - p_a[0];
                         let bdy = p_b[1] - p_a[1];
                         let span = math::hypot2(bdx, bdy);
+                        if span < 8.0 || span > 380.0 {
+                            continue;
+                        }
                         let ux = bdx / span;
                         let uy = bdy / span;
                         let abut = 4.5;
@@ -139,14 +145,21 @@ impl StreetNetworkState {
                         let b1: Pt = [p_b[0] + ux * abut, p_b[1] + uy * abut];
                         let mid: Pt = [(p_a[0] + p_b[0]) * 0.5, (p_a[1] + p_b[1]) * 0.5];
                         let conflict = self.emitted_bridges.iter().any(|br| {
-                            math::hypot2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 18.0 || {
+                            math::hypot2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 24.0 || {
                                 let e0 = br.pts[0];
                                 let e1 = br.pts[1];
                                 segment_intersection(b0[0], b0[1], b1[0], b1[1], e0[0], e0[1], e1[0], e1[1]).is_some()
                             }
                         });
                         if !conflict {
-                            self.emitted_bridges.push(EmittedBridge { pts: vec![b0, b1], width_m: profile.arterial_width_m * 0.92, mid });
+                            let bw = profile.arterial_width_m * 0.92;
+                            self.emitted_bridges.push(EmittedBridge { pts: vec![b0, b1], width_m: bw, mid });
+                            if math::hypot2(bp.a[0] - b0[0], bp.a[1] - b0[1]) > 3.0 {
+                                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, b0], bw, true, false, true);
+                            }
+                            if math::hypot2(bp.b[0] - b1[0], bp.b[1] - b1[1]) > 3.0 {
+                                self.add_line(ctx, CityStreetTier::Arterial, vec![b1, bp.b], bw, true, false, true);
+                            }
                             linked_any = true;
                         }
                     }

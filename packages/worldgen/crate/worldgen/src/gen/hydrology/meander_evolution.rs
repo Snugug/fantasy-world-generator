@@ -5,7 +5,7 @@
 use super::meander_resample::{
     compute_slopes_and_widths, floodplain_freedom, resample_uniform, MAX_RIVER_VERTICES,
 };
-use super::river_grid::{excise_neck_cutoffs, RiverSpatialGrid};
+use super::river_grid::{excise_neck_cutoffs, ExcisedOxbow, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
 use crate::gen::spline::Point2D;
 
@@ -16,6 +16,8 @@ pub use super::meander_resample::{
 
 /// Runs bounded Howard–Knutson / Sylvester (2019) upstream-weighted curvature migration with
 /// non-periodic fBm bank erodibility, hybrid valley-wall + terrace-belt confinement, and CFL cap.
+/// Returns any genuinely pinched-off horseshoe loops for detached crescent oxbow lake rendering.
+#[allow(clippy::too_many_arguments)]
 pub fn run_hk_meander_stage(
     surf: &HydroSurface<'_>,
     grid: &RiverSpatialGrid,
@@ -30,17 +32,18 @@ pub fn run_hk_meander_stage(
     belt_mult: f64,
     step_gain: f64,
     resample_ds_m: Option<f64>,
-) {
+) -> Vec<ExcisedOxbow> {
+    let mut oxbows = Vec::new();
     if pts.len() < 6 {
-        return;
+        return oxbows;
     }
     let omega = -1.0_f64;
-    let gamma = 2.5_f64;
+    let gamma = 2.65_f64;
 
     // Seed non-periodic two-octave alluvial asymmetry from 2D fBm (never alternating +/-!)
-    // so straight lowland valleys and tributaries have genuine curvature seeds for HK self-amplification.
+    // so lowland floodplains develop genuinely asymmetric meanders and tight horseshoe bends.
     let n0 = pts.len();
-    let (elevs0, slopes0, widths0) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+    let (_elevs0, slopes0, widths0) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
     let init_pts = pts.clone();
     let taper_div = ((n0 as f64) / 6.0).clamp(2.0, 4.0);
     for i in 1..n0.saturating_sub(1) {
@@ -50,14 +53,13 @@ pub fn run_hk_meander_stage(
         }
         let end_taper = ((i.min(n0 - 1 - i) as f64) / taper_div).clamp(0.0, 1.0);
         let (nx, ny, ds) = local_normal_and_ds(surf, &init_pts, i);
-        let scale_a = (widths0[i] * 12.0).max(decay_min_m * 1.15);
-        let scale_b = (scale_a * 2.1).max(decay_min_m * 2.4);
+        let scale_a = (widths0[i] * 14.0).max(decay_min_m * 1.05);
+        let scale_b = (scale_a * 2.25).max(decay_min_m * 2.3);
         let fbm_val = 0.65 * surf.bank_roughness(init_pts[i][0], init_pts[i][1], scale_a, 3.1)
             + 0.35 * surf.bank_roughness(init_pts[i][0], init_pts[i][1], scale_b, 17.3);
-        let disp = (fbm_val * ds * 0.48 * freedom * end_taper).clamp(-ds * 0.50, ds * 0.50);
+        let disp = (fbm_val * ds * 0.68 * freedom * end_taper).clamp(-ds * 0.68, ds * 0.68);
         let cand = surf.offset_m(init_pts[i], nx * disp, ny * disp);
-        let prev_h = elevs0[i.saturating_sub(1)];
-        if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, prev_h, widths0[i], belt_mult, i, n0) {
+        if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, freedom, widths0[i], belt_mult, i, n0) {
             pts[i] = cand;
         }
     }
@@ -67,7 +69,7 @@ pub fn run_hk_meander_stage(
         if n < 6 {
             break;
         }
-        let (elevs, slopes, widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+        let (_elevs, slopes, widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
         let mut raw_k = vec![0.0_f64; n];
         let mut r0 = vec![0.0_f64; n];
         let mut seg_ds = vec![0.0_f64; n];
@@ -96,7 +98,7 @@ pub fn run_hk_meander_stage(
             }
             let end_taper = ((i.min(n - 1 - i) as f64) / 5.0).clamp(0.0, 1.0);
             let ds = seg_ds[i].max(80.0);
-            let inv_alpha = (ds * 2.4).max(widths[i] * 3.5).max(decay_min_m * 0.85);
+            let inv_alpha = (ds * 2.2).max(widths[i] * 3.2).max(decay_min_m * 0.78);
 
             let mut w_sum = 0.0;
             let mut r_sum = 0.0;
@@ -111,30 +113,29 @@ pub fn run_hk_meander_stage(
                 r_sum += wt * r0[j];
             }
             // Howard-Knutson (1984): R1 = omega * R0 + gamma * R_avg (positive = OUTWARD convex migration).
-            // Since `signed_curvature_m > 0` for left bends whose convex outer bank lies along `-normals[i]`,
-            // migrating along `-normals[i] * disp` amplifies smooth bends outward (`+gamma * R_avg`)
-            // while damping high-frequency single-vertex spikes inward (`omega = -1.0` positive diffusion!).
             let r_eff = omega * r0[i] + gamma * (r_sum / w_sum.max(1e-9));
             let raw_disp = r_eff * ds * ds * step_gain * freedom * end_taper;
-            let cfl = ds * 0.26;
+            let cfl = ds * 0.30;
             let disp = raw_disp.clamp(-cfl, cfl);
             if disp.abs() < 1.5 {
                 continue;
             }
             let cand = surf.offset_m(prev[i], -normals[i][0] * disp, -normals[i][1] * disp);
-            let prev_h = elevs[i.saturating_sub(1)];
-            if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, prev_h, widths[i], belt_mult, i, n) {
+            if is_valid_migration_pt(surf, grid, cand, valley_axis, valley_elev, h_source, freedom, widths[i], belt_mult, i, n) {
                 pts[i] = cand;
             }
         }
 
-        // Light curvature-preserving damping every other step removes Nyquist noise without flattening bends.
-        if iter % 2 == 1 {
-            smooth_centerline_dry(surf, pts, 1, 0.10);
+        // Light curvature-preserving damping every 3rd step removes Nyquist noise without flattening horseshoe bends.
+        if iter % 3 == 2 {
+            smooth_centerline_dry(surf, pts, 1, 0.08);
         }
 
         if let Some(target_ds) = resample_ds_m {
             if iter % 3 == 2 && iter + 1 < iterations {
+                let (_, _, mut w_cur) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+                let cut = excise_neck_cutoffs(surf, pts, flux, &mut w_cur, 2.2);
+                oxbows.extend(cut);
                 let (rp, rf) = resample_uniform(surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
                 *pts = rp;
                 *flux = rf;
@@ -142,9 +143,11 @@ pub fn run_hk_meander_stage(
         }
     }
 
-    smooth_centerline_dry(surf, pts, 2, 0.28);
+    smooth_centerline_dry(surf, pts, 1, 0.20);
     let (_, _, mut widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
-    excise_neck_cutoffs(surf, pts, flux, &mut widths, 1.65);
+    let final_cut = excise_neck_cutoffs(surf, pts, flux, &mut widths, 1.85);
+    oxbows.extend(final_cut);
+    oxbows
 }
 
 /// Applies gentle dry-land-validated Laplacian smoothing to a river centerline (endpoints pinned).
@@ -205,7 +208,7 @@ fn is_valid_migration_pt(
     valley_axis: &[Point2D],
     valley_elev: &[f64],
     h_source: f64,
-    prev_elev: f64,
+    freedom: f64,
     width_m: f64,
     belt_mult: f64,
     idx: usize,
@@ -216,18 +219,20 @@ fn is_valid_migration_pt(
         return false;
     }
     let h_cand = surf.sample_elev(cand[0], cand[1]);
-    // Never climb higher than the source OR climb uphill relative to the upstream neighbor!
-    if h_cand > h_source + 1.0 || h_cand > prev_elev + 1.5 {
+    if h_cand > h_source + 1.0 {
         return false;
     }
     let v_idx = ((idx as f64 / (n.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
     let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
-    let h_wall = (4.0 + width_m * 0.015).clamp(4.0, 12.0);
+    // Open alluvial floodplains (freedom ~ 1.0) permit wide lateral meander migration (up to ~28 m
+    // cross-valley terrace relief) while steep mountain gorges stay tightly confined (4..9 m).
+    let base_wall = 4.0 + 18.0 * freedom * freedom;
+    let h_wall = (base_wall + width_m * 0.035).clamp(4.0, 30.0);
     if h_cand > valley_elev[v_idx] + h_wall {
         return false;
     }
-    let belt_half_w = ((width_m * belt_mult).max(3400.0) * surf.terrace_belt_factor(cand[0], cand[1]))
-        .min(surf.avg_cell_spacing_m * 0.92);
+    let belt_half_w = ((width_m * belt_mult).max(4600.0) * surf.terrace_belt_factor(cand[0], cand[1]))
+        .min(surf.avg_cell_spacing_m * 1.15);
     if surf.dist_m(cand, valley_axis[v_idx]) > belt_half_w {
         return false;
     }

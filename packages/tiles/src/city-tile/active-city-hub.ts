@@ -174,7 +174,7 @@ export function cityAdjustedMacroLinesActiveCityHub(
       station,
       servicePaths,
       stationPathsShown,
-      openEnds: servicePaths && stationPathsShown && hubs ? openLineEndBands(indexedFeatures, s, hubs) : new Map(),
+      openEnds: servicePaths && stationPathsShown && hubs ? openLineEndBands(indexedFeatures, state, s, hubs) : new Map(),
       servicesOnTracks: new Set(servicePaths?.map((p) => p.serviceId) ?? []),
     };
     activeCities.push(entry);

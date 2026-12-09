@@ -43,6 +43,7 @@ pub mod plan_route_line;
 pub mod plan_seats;
 pub mod plan_square_ends;
 pub mod plan_straighten;
+pub mod plan_straighten_pull;
 pub mod plan_through_running;
 pub mod plan_tidy;
 pub mod plan_trunks;

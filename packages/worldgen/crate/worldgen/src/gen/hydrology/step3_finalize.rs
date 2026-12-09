@@ -6,6 +6,7 @@ use super::cell_runoff::HydrologyCellRunoff;
 use super::delta_network::build_organic_delta;
 use super::major_basins::HydrologyMajorBasins;
 use super::outlets_and_banks::build_outlets_and_trunk_polygons;
+use super::river_grid::{sweep_excised_oxbow_polygons, ExcisedOxbow};
 use super::terrain_surface::HydroSurface;
 use super::waterfalls::detect_waterfalls;
 use crate::core::{River, RiverMouthKind, WorldState};
@@ -25,6 +26,7 @@ pub struct EvolvedMainStem {
     pub mouth_kind: RiverMouthKind,
     pub parent_river_id: Option<u32>,
     pub confluence_vertex_index: Option<u32>,
+    pub excised_oxbows: Vec<ExcisedOxbow>,
 }
 
 /// Progrades delta coastlines, detects waterfalls, and populates secondary channels, estuaries,
@@ -38,10 +40,10 @@ pub fn finalize_evolved_rivers(
     _pending_deltas: &[(usize, i32)],
     river_nav_threshold: f64,
 ) {
-    // Stage 3: Waterfalls, branching, organic deltas, and geomorphic outlets/estuaries.
-    // Note: Deltas are carved directly across the natural coastal lowland plain rather than pushing
-    // `landmass_polygons` outside Voronoi cell boundaries (which would leave bare uncolored land
-    // outside polity and biome polygons).
+    // Condition Voronoi cell elevations along evolved river valleys BEFORE waterfall detection
+    // so every detected waterfall sits on an actual multi-cell elevation drop (zero flat waterfalls!).
+    incise_river_valleys(state, &cr.rivers);
+
     let waterfalls = {
         let surf = HydroSurface::new(state, tg, &mb.filled, &cr.downhill, mb.hydro_seed);
         let wfs = detect_waterfalls(&surf, &cr.rivers);
@@ -69,6 +71,7 @@ pub fn finalize_evolved_rivers(
             let mut mouth_blends = vec![0.0_f64; ev.pts.len()];
 
             let mut used_delta = false;
+            let mut delta_apex_idx: Option<usize> = None;
             if ev.mouth_kind == RiverMouthKind::Delta && ev.mouth_wid >= 0 {
                 let p_in = ev.pts[ev.pts.len().saturating_sub(2)];
                 let p_out = *ev.pts.last().unwrap();
@@ -85,6 +88,7 @@ pub fn finalize_evolved_rivers(
                     river_nav_threshold,
                     &mut mb.rng,
                 ) {
+                    delta_apex_idx = Some(delta.apex_idx);
                     ev.pts.truncate(delta.apex_idx);
                     ev.flux.truncate(delta.apex_idx);
                     ev.widths.truncate(delta.apex_idx);
@@ -129,8 +133,8 @@ pub fn finalize_evolved_rivers(
             all_polys.extend(branch_out.water_polygons);
 
             let mut covered = branch_out.poly_covered;
-            if used_delta {
-                let tail_start = covered.len().saturating_sub(24);
+            if let Some(apex) = delta_apex_idx {
+                let tail_start = apex.min(covered.len());
                 for k in tail_start..covered.len() {
                     covered[k] = true;
                 }
@@ -150,6 +154,7 @@ pub fn finalize_evolved_rivers(
                 mouth_opening_span = out.mouth_opening_span;
             }
             all_polys.extend(out.water_polygons);
+            all_polys.extend(sweep_excised_oxbow_polygons(&surf, &ev.excised_oxbows, &ev.pts));
 
             // Eliminate any sharp reversal fold (`dot <= -0.82`) introduced by delta or shoreline snapping.
             prune_reversal_folds(&surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, &mut mouth_blends);

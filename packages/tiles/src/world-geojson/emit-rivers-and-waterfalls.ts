@@ -1,10 +1,10 @@
 import {
   computeRiverWidthMeters,
-  type River,
-  type Waterfall,
   type WorldState,
 } from '@fantasy-maps/core';
 import { flatCoordsToLine, type Point2D } from './group-rings-into-polygons.js';
+
+export { buildWaterfallFeatures } from './emit-waterfalls.js';
 
 /**
  * Emits tapered river centerline reaches (main stems + secondary channels) carrying physical
@@ -229,81 +229,4 @@ export function buildRiverLineFeatures(state: WorldState): GeoJSON.Feature[] {
   }
 
   return riverFeatures;
-}
-
-/**
- * Builds in-water waterfall whitewater cascade segments (aligned strictly ALONG the river channel
- * and bounded strictly inside the river's physical width — never wide sticks poking onto dry land!)
- * plus point label features (`category = 63`) for SDF rendering.
- */
-export function buildWaterfallFeatures(
-  waterfalls: readonly Waterfall[] | undefined,
-  planetRadiusM: number,
-): { bars: GeoJSON.Feature[]; labels: GeoJSON.Feature[] } {
-  const bars: GeoJSON.Feature[] = [];
-  const labels: GeoJSON.Feature[] = [];
-  if (!waterfalls || waterfalls.length === 0) return { bars, labels };
-
-  const mPerDegLat = (planetRadiusM * Math.PI) / 180;
-  let barId = 1;
-
-  for (const wf of waterfalls) {
-    const cosLat = Math.max(0.15, Math.cos((wf.lat * Math.PI) / 180));
-    const mPerDegLon = mPerDegLat * cosLat;
-    const fx = Math.cos(wf.bearingRad);
-    const fy = Math.sin(wf.bearingRad);
-
-    const kindCode =
-      wf.kind === 'cataract' ? 1 : wf.kind === 'plunge' ? 2 : wf.kind === 'cascade' ? 3 : 4;
-    // Emit a whitewater turbulence strip strictly ALONG the river flow inside the water channel.
-    const upLenM = Math.max(55, Math.min(180, wf.widthMeters * 0.9));
-    const downLenM = Math.max(110, Math.min(420, wf.dropMeters * 8.0 + wf.widthMeters * 1.4));
-    const inWaterW = Math.max(10, wf.widthMeters * 0.88);
-
-    const p0: Point2D = [wf.lon - (fx * upLenM) / mPerDegLon, wf.lat - (fy * upLenM) / mPerDegLat];
-    const p1: Point2D = [wf.lon, wf.lat];
-    const p2: Point2D = [
-      wf.lon + (fx * downLenM) / mPerDegLon,
-      wf.lat + (fy * downLenM) / mPerDegLat,
-    ];
-
-    bars.push({
-      type: 'Feature',
-      id: barId++,
-      properties: {
-        category: kindCode,
-        scalarA: inWaterW,
-        scalarB: inWaterW,
-        widthStart: inWaterW,
-        widthEnd: inWaterW * 0.96,
-        blendStart: 0,
-        blendEnd: 1,
-        isWaterfall: 1,
-        isTaperedRiver: 1,
-        name: wf.name,
-      },
-      geometry: {
-        type: 'LineString',
-        coordinates: [p0, p1, p2],
-      },
-    });
-
-    labels.push({
-      type: 'Feature',
-      id: wf.id,
-      properties: {
-        category: 63,
-        name: wf.name,
-        scalarA: wf.dropMeters,
-        scalarB: wf.blocksNavigation ? 1 : 0,
-        minZoom: wf.blocksNavigation ? 5.6 : 7.2,
-      },
-      geometry: {
-        type: 'Point',
-        coordinates: [wf.lon, wf.lat],
-      },
-    });
-  }
-
-  return { bars, labels };
 }

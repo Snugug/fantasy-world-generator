@@ -243,8 +243,7 @@ function appendRiverPoly(
     }
   }
 
-  const cat = poly.islandKinds.includes('gravel-bar') ? 2 : 1;
-  waterBuilder.pushPolygon(clippedOuter, holes, river.id, cat, poly.mouthTarget);
+  waterBuilder.pushPolygon(clippedOuter, holes, river.id, 1, poly.mouthTarget);
 }
 
 /**

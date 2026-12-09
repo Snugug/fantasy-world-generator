@@ -63,7 +63,19 @@ void main() {
   float svcFloorPx = min(SERVICE_BAND_MIN_PX, max(2.2, 6.6 / max(svcN, 1.0)));
   float svcBandW = max(SERVICE_BAND_M / max(svcN, 1.0) * u_pxPerMeter, svcFloorPx);
 
-  if (u_taperByScalarA > 0.5) {
+  if (isWaterfall) {
+    // In-water waterfall whitewater follows the exact same physical river width curve as the river
+    // channel itself (never inheriting isPolyBacked fadeout so Plunge/Rapids are always visible!).
+    float widthMeters = max(a_meta.z, 4.0);
+    float baseWfPx = 1.15 * clamp(0.28 + 0.085 * pow(widthMeters, 0.56), 0.35, 5.2);
+    float wfZoom = pow(1.36, clamp(u_zoom - 4.5, -1.5, 3.8));
+    desiredWidthPx = max(baseWfPx * wfZoom, 2.2);
+    if (u_pxPerMeter > 0.0) {
+      float physWfPx = clamp(widthMeters * u_pxPerMeter, 1.8, 920.0);
+      desiredWidthPx = mix(desiredWidthPx, physWfPx, smoothstep(7.2, 9.8, u_zoom));
+    }
+    visibility = smoothstep(4.8, 5.8, u_zoom);
+  } else if (u_taperByScalarA > 0.5) {
     // Physical-meter river tapering: a_meta.z = channel width in meters, a_meta.w = mouthBlend (0..1).
     // Smooth macro cartographic hierarchy transitions seamlessly to 1:1 physical meters across z7.2..z9.8.
     float widthMeters = max(a_meta.z, 3.0);
@@ -80,10 +92,6 @@ void main() {
         visibility *= 1.0 - smoothstep(1.8, 3.4, physRiverPx);
       }
     }
-  } else if (isWaterfall) {
-    float kindScale = cat < 1.5 ? 1.25 : (cat < 2.5 ? 1.12 : 0.92);
-    desiredWidthPx = max(u_lineWidthPx, 1.8) * kindScale * pow(1.16, clamp(u_zoom - 6.0, -1.0, 4.5));
-    visibility = smoothstep(4.6, 5.8, u_zoom);
   } else if (isBorder) {
     if (u_borderMode > 2.5) {
       // Municipal sub-border (dash–double-dot): fades in smoothly from regional zoom

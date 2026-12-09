@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/city/walls-and-water/push-water-area.ts.
 
-use super::build_wall_circuit_ring::{build_wall_circuit_ring, WaterAreaMask};
+use super::build_wall_circuit_ring::{build_parallel_moat_rings, build_wall_circuit_ring, WaterAreaMask};
 use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
 use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
 use crate::core::{
@@ -48,18 +48,75 @@ pub fn walls_and_water_push_water_area(
     let style = part.style;
     let terrain_features = part.terrain_features;
     let water_features = part.water_features;
-    // Moat strictly outside outer wall & avoiding existing rivers/ocean
+    // 1. Civic Springhead Basin when a river source (`pts[0]`) lies inside the city (like Ferida):
+    //    stone-rimmed springhead pool & paved fountain apron seamlessly feeding the headwaters!
+    let m_per_deg_lat = ctx.state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
+    let m_per_deg_lon = m_per_deg_lat * (settlement.lat * std::f64::consts::PI / 180.0).cos().max(0.15);
+    for rv in &ctx.state.rivers {
+        if rv.coordinates.len() < 4 {
+            continue;
+        }
+        let sx = (rv.coordinates[0] as f64 - settlement.lon) * m_per_deg_lon;
+        let sy = (rv.coordinates[1] as f64 - settlement.lat) * m_per_deg_lat;
+        if math::hypot2(sx - cx, sy - cy) <= base_radius_m * 1.15 && !ctx.is_in_ocean_or_lake(sx, sy) {
+            let basin_r = fmg_js::min(34.0, fmg_js::max(20.0, base_radius_m * 0.055));
+            let apron = regular_poly(12.0, basin_r + 11.0, primary_axis_rad, sx, sy);
+            let pool = regular_poly(12.0, basin_r, primary_axis_rad, sx, sy);
+            part.push_water_area(CityWaterKind::Quay, &apron, 9, Some(&pool));
+            part.push_water_area(CityWaterKind::Pond, &pool, 8, None);
+            break;
+        }
+    }
+
+    // 2. Smooth parallel-bank city moat ONLY when connected to a real nearby river feeder canal
+    //    (within 2200 m) or wetland/coastal water table — never floating jagged dry-plain moats!
     if allow_walls
         && (water_features.contains(&ManmadeWaterFeature::Moat)
             || (style == ArchitecturalStyle::SoutheastAsian && ctx.local_river_runs.is_empty()))
         && ctx.all_dry
     {
-        let outer_pts = ensure_winding(&build_wall_circuit_ring(ctx, profile, part.outer_wall_scale + 0.055, args.rng), true);
-        let inner_pts = ensure_winding(&build_wall_circuit_ring(ctx, profile, part.outer_wall_scale + 0.02, args.rng), false);
-        let outer_clean = ensure_closed_unique_ring(&outer_pts, 20.0);
-        let inner_clean = ensure_closed_unique_ring(&inner_pts, 10.0);
-        if let (Some(outer_clean), Some(inner_clean)) = (outer_clean, inner_clean) {
-            part.push_water_area(CityWaterKind::Moat, &outer_clean, 10, Some(&inner_clean));
+        // Locate nearest river point within 2200 m to supply the moat via a feeder canal.
+        let mut nearest_river_pt: Option<(f64, Pt)> = None;
+        for rv in &ctx.state.rivers {
+            let vc = rv.coordinates.len() >> 1;
+            for vi in 0..vc {
+                let rx = (rv.coordinates[vi * 2] as f64 - settlement.lon) * m_per_deg_lon;
+                let ry = (rv.coordinates[vi * 2 + 1] as f64 - settlement.lat) * m_per_deg_lat;
+                let d = math::hypot2(rx - cx, ry - cy);
+                if d <= base_radius_m + 1800.0 && nearest_river_pt.is_none_or(|(bd, _)| d < bd) {
+                    nearest_river_pt = Some((d, [rx, ry]));
+                }
+            }
+        }
+        let is_wet_ground = biome == Biome::Wetland || biome == Biome::TropicalRainforest;
+        if nearest_river_pt.is_some() || is_wet_ground {
+            let base_ring = build_wall_circuit_ring(ctx, profile, part.outer_wall_scale + 0.022, args.rng);
+            if let Some((outer_raw, inner_raw)) = build_parallel_moat_rings(&base_ring, 18.0) {
+                let outer_clean = ensure_closed_unique_ring(&ensure_winding(&outer_raw, true), 20.0);
+                let inner_clean = ensure_closed_unique_ring(&ensure_winding(&inner_raw, false), 10.0);
+                if let (Some(outer_clean), Some(inner_clean)) = (outer_clean, inner_clean) {
+                    part.push_water_area(CityWaterKind::Moat, &outer_clean, 10, Some(&inner_clean));
+                    if let Some((_, r_pt)) = nearest_river_pt {
+                        // Connect nearest outer moat corner to the river via a straight feeder canal!
+                        if let Some(&m_pt) = outer_clean.iter().min_by(|a, b| {
+                            math::hypot2(a[0] - r_pt[0], a[1] - r_pt[1])
+                                .total_cmp(&math::hypot2(b[0] - r_pt[0], b[1] - r_pt[1]))
+                        }) {
+                            let feeder_len = math::hypot2(m_pt[0] - r_pt[0], m_pt[1] - r_pt[1]);
+                            if (12.0..=2200.0).contains(&feeder_len) {
+                                part.water_lines.push(CityWaterLine {
+                                    id: part.water_line_id,
+                                    kind: CityWaterKind::Canal,
+                                    coords: encode_meter_polyline(&[m_pt, r_pt]),
+                                    width_meters: 10.0,
+                                    min_zoom: 9,
+                                });
+                                part.water_line_id += 1;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     // Harbor waterfront quay, ocean breakwaters, and water-facing piers/river jetties

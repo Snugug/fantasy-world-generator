@@ -126,6 +126,7 @@ const openEndBandsCache = new WeakMap<ReadonlyArray<IndexedMacroLineFeature>, Ma
 
 export function openLineEndBands(
   indexed: ReadonlyArray<IndexedMacroLineFeature>,
+  state: WorldState,
   s: Settlement,
   hubs: NonNullable<RealizedSettlementGeometry['transitHubs']>,
 ): Map<string, Array<[number, number]>> {
@@ -138,10 +139,38 @@ export function openLineEndBands(
   const routeEnds = hubs.railServices?.routeEnds;
   if (!routeEnds) return out;
   const services = new Set((hubs.railServices?.paths ?? []).map((p) => p.serviceId));
+  const node = railStationsOf(state).nodes.get(s.id) ?? [s.lon, s.lat];
+  const mPerDegLat = (state.meta.planetRadiusMeters * Math.PI) / 180;
+  const mPerDegLon = mPerDegLat * Math.max(0.15, Math.cos((node[1] * Math.PI) / 180));
+  const maxReachM = Math.max(hubs.railThroatEndsM?.a ?? 0, hubs.railThroatEndsM?.b ?? 0) + 1200;
+  const maxReachLon = maxReachM / mPerDegLon;
+  const maxReachLat = maxReachM / mPerDegLat;
+  const maxReachSq = maxReachM * maxReachM;
+
   for (const f of indexed) {
     if (!services.has(f.id) || !(Number(f.tags.lanes ?? 0) > 0)) continue;
     const end = routeEnds[Number(f.tags.route ?? -1)];
     if (!end) continue;
+    // Ignore divergent shared-route sub-pieces that start kilometers away and never touch this station's throat!
+    if (
+      f.maxLon < node[0] - maxReachLon ||
+      f.minLon > node[0] + maxReachLon ||
+      f.maxLat < node[1] - maxReachLat ||
+      f.minLat > node[1] + maxReachLat
+    ) {
+      continue;
+    }
+    let touchesStation = false;
+    for (let i = 0; i < f.coords.length; i++) {
+      const p = f.coords[i]!;
+      const dx = (p[0] - node[0]) * mPerDegLon;
+      const dy = (p[1] - node[1]) * mPerDegLat;
+      if (dx * dx + dy * dy <= maxReachSq) {
+        touchesStation = true;
+        break;
+      }
+    }
+    if (!touchesStation) continue;
     const band: [number, number] = [Number(f.tags.band ?? 0), Number(f.tags.lanes ?? 1)];
     const key = `${f.id}|${end}`;
     const list = out.get(key);

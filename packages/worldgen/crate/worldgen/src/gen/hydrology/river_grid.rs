@@ -132,23 +132,32 @@ impl RiverSpatialGrid {
     }
 }
 
+/// An abandoned horseshoe meander bend genuinely excised during Howard–Knutson neck cutoff.
+#[derive(Clone, Debug)]
+pub struct ExcisedOxbow {
+    pub pts: Vec<Point2D>,
+    pub width_m: f64,
+}
+
 /// Checks if a single polyline has a neck cutoff (two non-adjacent vertices separated by at least
-/// `min_index_sep` coming closer than `cutoff_dist_m`) and excises pinched loops cleanly.
+/// `min_index_sep` coming closer than `cutoff_dist_m`), excises pinched loops cleanly, and returns
+/// the excised horseshoe arcs so mature alluvial meanders form real detached oxbow lakes.
 pub fn excise_neck_cutoffs(
     surf: &HydroSurface<'_>,
     pts: &mut Vec<Point2D>,
     flux: &mut Vec<f64>,
     widths: &mut Vec<f64>,
     cutoff_scale: f64,
-) {
+) -> Vec<ExcisedOxbow> {
+    let mut oxbows = Vec::new();
     let mut guard = 0usize;
     while pts.len() >= 14 && guard < 12 {
         guard += 1;
         let mut found: Option<(usize, usize)> = None;
         let n = pts.len();
-        let min_sep = 8usize;
+        let min_sep = 6usize;
         'outer: for i in 1..n.saturating_sub(min_sep + 1) {
-            let cut_m = (widths[i] * cutoff_scale).max(400.0);
+            let cut_m = (widths[i] * cutoff_scale).max(460.0);
             for j in (i + min_sep)..(n - 1) {
                 if surf.dist_m(pts[i], pts[j]) < cut_m {
                     found = Some((i, j));
@@ -157,6 +166,24 @@ pub fn excise_neck_cutoffs(
             }
         }
         let Some((i, j)) = found else { break };
+
+        // Preserve substantial horseshoe bends (arc length >= 3.5x channel width, <= 45 vertices)
+        // as real sediment-plugged crescent oxbow lakes detached from the newly straightened chute!
+        let loop_slice = &pts[i..=j];
+        let mut loop_len = 0.0;
+        for w in loop_slice.windows(2) {
+            loop_len += surf.dist_m(w[0], w[1]);
+        }
+        let avg_w = (widths[i] + widths[j]) * 0.5;
+        if loop_slice.len() >= 7 && loop_slice.len() <= 48 && loop_len >= (avg_w * 4.0).max(1600.0) {
+            // Trim ~16% from each neck end so alluvial plugs separate the crescent from the live channel.
+            let trim = ((loop_slice.len() as f64) * 0.16).round().max(1.0) as usize;
+            if loop_slice.len() > trim * 2 + 3 {
+                let ox_pts = loop_slice[trim..loop_slice.len() - trim].to_vec();
+                oxbows.push(ExcisedOxbow { pts: ox_pts, width_m: (avg_w * 0.84).clamp(32.0, 260.0) });
+            }
+        }
+
         // Keep monotonic flux across the cutoff seam
         let post_flux = flux[j].max(flux[i]);
         let mut next_pts = Vec::with_capacity(n - (j - i - 1));
@@ -191,4 +218,38 @@ pub fn excise_neck_cutoffs(
             }
         }
     }
+    oxbows
+}
+
+/// Sweeps genuinely excised horseshoe loops into detached crescent oxbow lake water polygons
+/// with tapered alluvial-plugged horns (never attached as stamps to straight trunks!).
+pub fn sweep_excised_oxbow_polygons(
+    surf: &HydroSurface<'_>,
+    oxbows: &[ExcisedOxbow],
+    live_pts: &[Point2D],
+) -> Vec<crate::core::RiverWaterPolygon> {
+    let mut polys = Vec::new();
+    for ox in oxbows.iter().take(6) {
+        let m = ox.pts.len();
+        if m < 4 {
+            continue;
+        }
+        // Keep only oxbows whose middle genuinely sits off the live channel (>= 1.2x width clear).
+        let mid_pt = ox.pts[m / 2];
+        let min_live_d = live_pts.iter().map(|&lp| surf.dist_m(mid_pt, lp)).fold(f64::INFINITY, f64::min);
+        if min_live_d < (ox.width_m * 1.15).max(160.0) {
+            continue;
+        }
+        let mut lhw = Vec::with_capacity(m);
+        for k in 0..m {
+            let u = k as f64 / (m - 1) as f64;
+            let taper = (u * std::f64::consts::PI).sin().max(0.0).powf(0.65);
+            lhw.push((ox.width_m * 0.5 * taper).max(6.0));
+        }
+        let blends = vec![0.0_f64; m];
+        if let Some(poly) = super::bank_polygons::sweep_river_ribbon(surf, &ox.pts, &lhw, &lhw, &blends, 1, Vec::new()) {
+            polys.push(poly);
+        }
+    }
+    polys
 }

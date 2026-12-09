@@ -166,14 +166,13 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             let h_source = surf.sample_elev(valley_pts[0][0], valley_pts[0][1]);
             relax_valley_axis(&surf, &mut valley_pts, &valley_hints, h_source);
 
-            let macro_ds = (surf.avg_cell_spacing_m * 0.18).clamp(1300.0, 2500.0);
+            let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, 2200.0);
             let (mut pts, mut flux) = resample_river_uniform(&surf, &valley_pts, &valley_flux, macro_ds, 800);
-            // Relax the resampled ~2 km valley axis (10 passes) so sharp 90-deg Voronoi cell corners
-            // become broad, natural sweeping valley bends BEFORE meander evolution begins!
-            super::meander_evolution::smooth_centerline_dry(&surf, &mut pts, 10, 0.42);
+            // Gently relax Voronoi corners without flattening genuine valley bends before HK evolution.
+            super::meander_evolution::smooth_centerline_dry(&surf, &mut pts, 5, 0.34);
             let valley_axis_a = pts.clone();
             let valley_elev_a: Vec<f64> = valley_axis_a.iter().map(|&p| surf.sample_elev(p[0], p[1])).collect();
-            run_hk_meander_stage(
+            let mut excised_oxbows = run_hk_meander_stage(
                 &surf,
                 &grid,
                 &mut pts,
@@ -182,17 +181,17 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 &valley_elev_a,
                 h_source,
                 is_lake_outlet,
-                22,
-                (macro_ds * 1.9).max(3600.0),
-                18.5,
-                0.85,
+                32,
+                (macro_ds * 1.7).max(3000.0),
+                23.0,
+                1.05,
                 Some(macro_ds),
             );
 
             let (mut pts, mut flux) = refine_adaptive(&surf, &pts, &flux);
             let valley_axis_b = pts.clone();
             let valley_elev_b: Vec<f64> = valley_axis_b.iter().map(|&p| surf.sample_elev(p[0], p[1])).collect();
-            run_hk_meander_stage(
+            let fine_oxbows = run_hk_meander_stage(
                 &surf,
                 &grid,
                 &mut pts,
@@ -201,12 +200,13 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 &valley_elev_b,
                 h_source,
                 is_lake_outlet,
-                7,
-                1600.0,
-                9.5,
-                0.24,
+                8,
+                1450.0,
+                11.0,
+                0.28,
                 None,
             );
+            excised_oxbows.extend(fine_oxbows);
 
             let mut parent_river_id = None;
             let mut confluence_vertex_index = None;
@@ -293,6 +293,7 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 mouth_kind,
                 parent_river_id,
                 confluence_vertex_index,
+                excised_oxbows,
             });
         }
     }

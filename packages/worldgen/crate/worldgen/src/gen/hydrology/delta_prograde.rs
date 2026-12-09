@@ -48,13 +48,13 @@ pub fn classify_river_mouth(
     let relief = (h_source - h_mouth).max(0.0);
 
     if mouth_wid >= 1 {
-        if mouth_flux >= 95.0 && relief >= 180.0 && s_coast < 0.0020 {
+        if mouth_flux >= 95.0 && (relief >= 180.0 || mouth_flux >= 140.0) && s_coast < 0.0022 {
             return RiverMouthKind::Delta;
         }
         return RiverMouthKind::Lake;
     }
 
-    if mouth_flux >= 75.0 && relief >= 150.0 && s_coast < 0.0022 && h_mouth <= 40.0 {
+    if mouth_flux >= 75.0 && (relief >= 150.0 || mouth_flux >= 130.0) && s_coast < 0.0024 && h_mouth <= 40.0 {
         RiverMouthKind::Delta
     } else if mouth_flux >= 52.0 && s_coast < 0.0032 {
         RiverMouthKind::Estuary

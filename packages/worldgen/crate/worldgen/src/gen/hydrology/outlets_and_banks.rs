@@ -32,12 +32,12 @@ pub fn build_outlets_and_trunk_polygons(
     let mut mouth_opening_span = None;
     let mouth_target = if mouth_wid >= 1 { 1u8 } else { 0u8 };
 
-    // 1. Align terminal vertex to exact fractal coastline intersection + smooth seaward exit aligned
-    //    with the outward coastline normal (preventing square oblique end-caps from jabbing into land!).
+    // 1. Align terminal vertex to exact fractal coastline intersection + smooth estuarine approach
+    //    (broad multi-vertex relaxation before the coast so rivers NEVER kink sharply right at the ocean!).
     if mouth_wid >= 0 && n >= 2 && mouth_kind != RiverMouthKind::Delta {
         let p_in = pts[n - 2];
         let p_out = pts[n - 1];
-        if let Some((shore_pt, ring_idx, seg_idx)) = surf.find_coastline_crossing(p_in, p_out, mouth_wid) {
+        if let Some((shore_pt, _, _)) = surf.find_coastline_crossing(p_in, p_out, mouth_wid) {
             if n >= 3 {
                 let p_prev2 = pts[n - 3];
                 let ux = p_in[0] - p_prev2[0];
@@ -51,66 +51,39 @@ pub fn build_outlets_and_trunk_polygons(
                     n = pts.len();
                 }
             }
+            pts[n - 1] = shore_pt;
+            // Broadly smooth the final ~3-6 km approach BEFORE computing the terminal seaward tangent
+            // so oblique river mouths sweep cleanly into the ocean with zero sharp elbow kink!
+            let smooth_tail = (n / 3).clamp(5, 36).min(n.saturating_sub(2));
+            let lo = n - 1 - smooth_tail;
+            for _ in 0..6 {
+                let prev = pts.clone();
+                for i in lo.max(1)..n - 1 {
+                    let cand = [
+                        0.25 * prev[i - 1][0] + 0.50 * prev[i][0] + 0.25 * prev[i + 1][0],
+                        0.25 * prev[i - 1][1] + 0.50 * prev[i][1] + 0.25 * prev[i + 1][1],
+                    ];
+                    if surf.is_dry_land(cand[0], cand[1], surf.nearest_cell(cand[0], cand[1], 0)) {
+                        pts[i] = cand;
+                    }
+                }
+            }
             let p_ref = pts[n - 2];
             let m_lon = surf.m_per_deg_lon(shore_pt[1]);
             let dx = (shore_pt[0] - p_ref[0]) * m_lon;
             let dy = (shore_pt[1] - p_ref[1]) * surf.m_per_deg_lat;
             let dl = (dx * dx + dy * dy).sqrt().max(1.0);
-            let mut ux = dx / dl;
-            let mut uy = dy / dl;
-
-            // Blend river bearing with outward coastline normal so oblique estuaries exit cleanly
-            // into open sea without a square bank corner sticking onto dry land!
-            let coast_rings: Option<&[Vec<[f64; 2]>]> = if mouth_wid == 0 {
-                Some(&surf.state.landmass_polygons)
-            } else {
-                surf.state.waterbodies.iter().find(|w| w.id as i32 == mouth_wid).map(|w| w.polygon_rings.as_slice())
-            };
-            if let Some(ring) = coast_rings.and_then(|rs| rs.get(ring_idx)) {
-                if ring.len() >= 3 {
-                    let a = ring[seg_idx % ring.len()];
-                    let b = ring[(seg_idx + 1) % ring.len()];
-                    let cx = (b[0] - a[0]) * m_lon;
-                    let cy = (b[1] - a[1]) * surf.m_per_deg_lat;
-                    let cl = (cx * cx + cy * cy).sqrt().max(1.0);
-                    let mut cnx = -cy / cl;
-                    let mut cny = cx / cl;
-                    if cnx * ux + cny * uy < 0.0 {
-                        cnx = -cnx;
-                        cny = -cny;
-                    }
-                    let bx = ux * 0.42 + cnx * 0.58;
-                    let by = uy * 0.42 + cny * 0.58;
-                    let bl = (bx * bx + by * by).sqrt().max(1e-6);
-                    ux = bx / bl;
-                    uy = by / bl;
-                }
-            }
-
-            pts[n - 1] = shore_pt;
-            let ext_pt = surf.offset_m(shore_pt, ux * 280.0, uy * 280.0);
-            pts.push(ext_pt);
-            flux.push(*flux.last().unwrap_or(&0.6));
-            widths.push(*widths.last().unwrap_or(&16.0));
-            n = pts.len();
-        }
-    }
-
-    // 1b. Gently relax the final estuarine valley reach so wide tidal funnels sweep gracefully
-    // instead of kinking at sharp angles before meeting the coast.
-    if (mouth_kind == RiverMouthKind::Estuary || mouth_kind == RiverMouthKind::Ria) && n >= 8 {
-        let est_tail = (n / 3).clamp(6, 48).min(n - 2);
-        let lo = n - 1 - est_tail;
-        for _ in 0..4 {
-            let prev = pts.clone();
-            for i in lo.max(1)..n.saturating_sub(2) {
-                let cand = [
-                    0.25 * prev[i - 1][0] + 0.50 * prev[i][0] + 0.25 * prev[i + 1][0],
-                    0.25 * prev[i - 1][1] + 0.50 * prev[i][1] + 0.25 * prev[i + 1][1],
-                ];
-                if surf.is_dry_land(cand[0], cand[1], surf.nearest_cell(cand[0], cand[1], 0)) {
-                    pts[i] = cand;
-                }
+            let ux = dx / dl;
+            let uy = dy / dl;
+            // Keep the short seaward overlap strictly colinear with the smooth approach tangent and
+            // verify it enters open water (never poking back into an adjacent headland!).
+            let ext_pt = surf.offset_m(shore_pt, ux * 150.0, uy * 150.0);
+            let ext_cell = surf.nearest_cell(ext_pt[0], ext_pt[1], 0);
+            if surf.state.cells.waterbody_id[ext_cell] == mouth_wid {
+                pts.push(ext_pt);
+                flux.push(*flux.last().unwrap_or(&0.6));
+                widths.push(*widths.last().unwrap_or(&16.0));
+                n = pts.len();
             }
         }
     }

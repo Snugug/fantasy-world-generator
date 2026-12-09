@@ -120,29 +120,60 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
     let cx = mesh.cell_lon[c] as f64;
     let cy = mesh.cell_lat[c] as f64;
     if !is_coastal_land_cell(state, c) {
-        // Avoid anchoring an inland village directly on top of a raw river springhead tip (`pts[0]`):
-        // shift slightly downstream/beside the creek so settlements sit beside flowing water instead
-        // of straddling a dead-end source vertex (like Grov).
         let m_per_deg_lat = state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
         let m_per_deg_lon = m_per_deg_lat * (cy * std::f64::consts::PI / 180.0).cos().max(0.15);
+        // Snap inland settlements placed on river-valley cells cleanly onto a dry riverbank right
+        // alongside the river (staying inside cell `c`, clear of waterfalls and raw source tips)
+        // so river cities & towns sit ON their rivers instead of 5..13 km off in dry fields!
+        let mut best_rv: Option<(f64, f64, f64, f64, f64, usize)> = None;
         for rv in &state.rivers {
-            if rv.coordinates.len() < 6 {
+            let vc = rv.coordinates.len() >> 1;
+            if vc < 4 {
                 continue;
             }
-            let sx = rv.coordinates[0] as f64;
-            let sy = rv.coordinates[1] as f64;
-            let d = math::hypot2((cx - sx) * m_per_deg_lon, (cy - sy) * m_per_deg_lat);
-            if d < 520.0 {
-                let nx = rv.coordinates[4] as f64;
-                let ny = rv.coordinates[5] as f64;
-                let dx = (nx - sx) * m_per_deg_lon;
-                let dy = (ny - sy) * m_per_deg_lat;
-                let dl = math::hypot2(dx, dy).max(1.0);
-                // Step ~650 m downstream and ~220 m onto the right bank off the raw tip.
-                let lx = fround(sx + (dx / dl * 650.0 - dy / dl * 220.0) / m_per_deg_lon);
-                let ly = fround(sy + (dy / dl * 650.0 + dx / dl * 220.0) / m_per_deg_lat);
-                if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
-                    return [lx, ly];
+            for vi in 0..vc {
+                let rx = rv.coordinates[vi * 2] as f64;
+                let ry = rv.coordinates[vi * 2 + 1] as f64;
+                let d = math::hypot2((rx - cx) * m_per_deg_lon, (ry - cy) * m_per_deg_lat);
+                if d > 11_000.0 || best_rv.is_some_and(|(bd, ..)| d >= bd) {
+                    continue;
+                }
+                if find_nearest_cell(mesh, rx, ry, c as f64) != c {
+                    continue;
+                }
+                let p_prev = vi.saturating_sub(1);
+                let p_next = (vi + 1).min(vc - 1);
+                let tx = (rv.coordinates[p_next * 2] as f64 - rv.coordinates[p_prev * 2] as f64) * m_per_deg_lon;
+                let ty = (rv.coordinates[p_next * 2 + 1] as f64 - rv.coordinates[p_prev * 2 + 1] as f64) * m_per_deg_lat;
+                let hw = rv
+                    .width_meters_at_vertex
+                    .as_ref()
+                    .and_then(|w| w.get(vi).copied())
+                    .map_or(28.0, |w| (w as f64) * 0.5);
+                best_rv = Some((d, rx, ry, tx, ty, vi));
+                let _ = hw;
+            }
+        }
+        if let Some((_, rx, ry, tx, ty, vi)) = best_rv {
+            let tl = math::hypot2(tx, ty).max(1.0);
+            let ux = tx / tl;
+            let uy = ty / tl;
+            let nx = -uy;
+            let ny = ux;
+            // If anchored right at a raw source tip (`vi == 0`), step slightly downstream onto dry bank.
+            let down_shift = if vi == 0 { 420.0 } else { 0.0 };
+            let side_dir = if (cx - rx) * m_per_deg_lon * nx + (cy - ry) * m_per_deg_lat * ny >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            for bank_off in [165.0, 240.0, 340.0, 480.0] {
+                for sgn in [side_dir, -side_dir] {
+                    let lx = fround(rx + (ux * down_shift + nx * sgn * bank_off) / m_per_deg_lon);
+                    let ly = fround(ry + (uy * down_shift + ny * sgn * bank_off) / m_per_deg_lat);
+                    if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
+                        return [lx, ly];
+                    }
                 }
             }
         }

@@ -223,7 +223,8 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     for c in 0..n {
         if cells.waterbody_id[c] == -1
             && cells.elevation_meters[c] as f64 >= 0.0
-            && cells.runoff_flux[c] as f64 >= flux_threshold
+            && (cells.runoff_flux[c] as f64 >= flux_threshold
+                || (lake_outlet_start_pt.contains_key(&c) && cells.runoff_flux[c] as f64 >= flux_threshold * 0.45))
             && in_river_count[c] == 0
         {
             sources.push(c);

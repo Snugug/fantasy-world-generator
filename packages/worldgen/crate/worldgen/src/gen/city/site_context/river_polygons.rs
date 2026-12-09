@@ -8,6 +8,7 @@ use crate::gen::city::geom_helpers::{clip_ring_to_square_box, dist_point_to_segm
 
 #[derive(Clone, Debug)]
 pub struct LocalRiverWaterPoly {
+    pub river_id: u32,
     pub outer: MeterRingWithBbox,
     pub islands: Vec<MeterRingWithBbox>,
 }
@@ -74,28 +75,26 @@ pub(crate) fn extract_local_rivers_and_polys(
                 return;
             }
             let count = coords.len() >> 1;
-            let mut max_q = 0.6_f64;
-            let mut max_w = 0.0_f64;
+            // Measure local river width & flux strictly at the NEAREST vertex to the settlement
+            // (never `max_w` across 5 km, which grabbed wide downstream estuary mouths and inflated
+            // upstream city river width into a phantom 500 m water barrier!).
+            let mut best_d_sq = f64::INFINITY;
+            let mut local_q = 0.6_f64;
+            let mut local_w = 0.0_f64;
             for i in 0..count {
                 let rx = (coords[i * 2] as f64 - settlement.lon) * m_per_deg_lon;
                 let ry = (coords[i * 2 + 1] as f64 - settlement.lat) * m_per_deg_lat;
-                if rx.abs() <= river_limit * 1.8 && ry.abs() <= river_limit * 1.8 {
-                    let q = discharges.get(i).map(|&v| v as f64).unwrap_or(0.6);
-                    if q > max_q {
-                        max_q = q;
-                    }
-                    if let Some(w_arr) = widths {
-                        let w = w_arr.get(i).map(|&v| v as f64).unwrap_or(0.0);
-                        if w > max_w {
-                            max_w = w;
-                        }
-                    }
+                let d_sq = rx * rx + ry * ry;
+                if d_sq < best_d_sq {
+                    best_d_sq = d_sq;
+                    local_q = discharges.get(i).map(|&v| v as f64).unwrap_or(0.6);
+                    local_w = widths.and_then(|w| w.get(i).copied()).map_or(0.0, |v| v as f64);
                 }
             }
-            let half_width_m = if max_w > 0.0 {
-                max_w * 0.5
+            let half_width_m = if local_w > 0.0 {
+                local_w * 0.5
             } else {
-                compute_river_half_width_m(max_q, map_width_km)
+                compute_river_half_width_m(local_q, map_width_km)
             };
             for pts in runs {
                 let bbox = ring_bbox(&pts);
@@ -104,7 +103,7 @@ pub(crate) fn extract_local_rivers_and_polys(
                     name: river.name.clone(),
                     pts,
                     half_width_m,
-                    discharge: max_q,
+                    discharge: local_q,
                     bbox,
                 });
             }
@@ -147,7 +146,7 @@ pub(crate) fn extract_local_rivers_and_polys(
                         islands.push(MeterRingWithBbox { bbox: ring_bbox(&isl_m), ring: isl_m });
                     }
                 }
-                local_river_polys.push(LocalRiverWaterPoly { outer, islands });
+                local_river_polys.push(LocalRiverWaterPoly { river_id: river.id, outer, islands });
             }
         }
     }

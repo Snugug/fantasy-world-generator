@@ -142,6 +142,7 @@ export function worldGeoJsonSourcesLandSeaRiverRoutes(args: BuildWorldGeoJsonSou
   const riverFeatures = buildRiverLineFeatures(state);
   const { bars: waterfallFeatures, labels: waterfallLabelFeatures } = buildWaterfallFeatures(
     state.waterfalls,
+    state.rivers,
     meta.planetRadiusMeters,
   );
   const quantPt = (p: Point2D): string =>

@@ -2,11 +2,14 @@
 //! strictly tangential Y-fork bifurcations (zero 90-deg spurs), hierarchical channel tapering,
 //! and exact shoreline mouth spans for coastline clipping.
 
-use super::bank_polygons::{build_streamlined_island, sweep_river_ribbon};
-use super::delta_trace::trace_sinuous_distributary;
+use super::bank_polygons::sweep_river_ribbon;
+use super::delta_trace::{
+    build_delta_mouth_bars, compute_delta_arm_profile, compute_delta_opening_span, trace_sinuous_distributary,
+    weld_delta_arm_to_parent,
+};
 use super::terrain_surface::HydroSurface;
 use crate::core::{
-    compute_river_width_meters, Prng, RiverChannel, RiverChannelKind, RiverIslandKind, RiverWaterPolygon,
+    compute_river_width_meters, Prng, RiverChannel, RiverChannelKind, RiverWaterPolygon,
 };
 use crate::gen::spline::Point2D;
 use fmg_js::jsb::Float32Array;
@@ -70,6 +73,7 @@ pub fn build_organic_delta(
         ang_max: f64,
         len_m: f64,
         flux: f64,
+        parent_end_w: f64,
         depth: u8,
         is_primary: bool,
         parent_idx: Option<usize>,
@@ -88,6 +92,7 @@ pub fn build_organic_delta(
 
     // Arcuate Nile-like fan span (~90..112 deg total spread across the prograded delta plain).
     let fan_half = (0.78 + 0.18 * rng.next()).min(0.98);
+    let apex_w = compute_river_width_meters(apex_flux, surf.map_width_km);
     let mut queue = vec![ArmSpec {
         start: apex_pt,
         start_heading: init_tangent,
@@ -96,6 +101,7 @@ pub fn build_organic_delta(
         ang_max: base_angle + fan_half,
         len_m: fan_len * 1.45,
         flux: apex_flux,
+        parent_end_w: apex_w,
         depth: 0,
         is_primary: true,
         parent_idx: None,
@@ -105,12 +111,15 @@ pub fn build_organic_delta(
 
     while let Some(arm) = queue.pop() {
         let sector_span = arm.ang_max - arm.ang_min;
+        let dist_to_shore_est = surf.dist_m(arm.start, shore_pt);
+        // Never split near the shoreline (< 7 km) — prevents tiny 1-2 km stub cones glued onto the coast!
         let should_split = arm.depth < 3
-            && arm.flux >= 22.0
-            && sector_span >= 0.22
+            && arm.flux >= 26.0
+            && sector_span >= 0.24
+            && dist_to_shore_est >= 7000.0
             && built_arms.len() + queue.len() + 2 <= max_arms;
         let run_len = if should_split {
-            arm.len_m * (0.26 + 0.14 * rng.next())
+            (arm.len_m * (0.28 + 0.14 * rng.next())).clamp(4200.0, (dist_to_shore_est * 0.52).max(4200.0))
         } else {
             arm.len_m * 1.55
         };
@@ -132,36 +141,17 @@ pub fn build_organic_delta(
         if arm_pts.len() < 4 {
             continue;
         }
+        // Prepend a short overlap vertex back inside the parent's channel ONLY when sweeping the
+        // water polygon later — keep `arm.pts` starting cleanly at `arm.start` so `crosses_existing`
+        // recognizes the shared bifurcation vertex and never falsely rejects sibling arms!
         let end_pt = *arm_pts.last().unwrap();
         let w_base = compute_river_width_meters(arm.flux, surf.map_width_km);
-        let len_pts = arm_pts.len();
-        let mut widths = Vec::with_capacity(len_pts);
-        let mut blends = Vec::with_capacity(len_pts);
+        let (widths, blends) =
+            compute_delta_arm_profile(arm_pts.len(), w_base, arm.parent_end_w, arm.depth, reached_water);
+        let arm_end_w = *widths.last().unwrap_or(&w_base);
 
-        for k in 0..len_pts {
-            let u = k as f64 / (len_pts - 1) as f64;
-            let flare = if reached_water { 1.05 + 1.55 * u.powf(2.2) } else { 1.05 - 0.08 * u };
-            widths.push((w_base * flare).clamp(40.0, 1150.0));
-            let b = if reached_water {
-                ((u - 0.36) / 0.64).clamp(0.0, 1.0).powf(1.25)
-            } else {
-                (arm.depth as f64 * 0.08 + u * 0.08).clamp(0.0, 0.28)
-            };
-            blends.push(b);
-        }
-
-        let opening_span = if reached_water && len_pts >= 2 {
-            let shore_idx = len_pts - 2;
-            let p_shore = exact_shore.unwrap_or(arm_pts[shore_idx]);
-            let p_prev = arm_pts[shore_idx.saturating_sub(1)];
-            let p_next = arm_pts[len_pts - 1];
-            let dx = (p_next[0] - p_prev[0]) * surf.m_per_deg_lon(p_shore[1]);
-            let dy = (p_next[1] - p_prev[1]) * surf.m_per_deg_lat;
-            let dl = (dx * dx + dy * dy).sqrt().max(1.0);
-            let nx = -dy / dl;
-            let ny = dx / dl;
-            let hw = (widths[shore_idx] * 0.95).max(105.0);
-            Some([surf.offset_m(p_shore, nx * hw, ny * hw), surf.offset_m(p_shore, -nx * hw, -ny * hw)])
+        let opening_span = if reached_water {
+            compute_delta_opening_span(surf, &arm_pts, &widths, exact_shore)
         } else {
             None
         };
@@ -180,6 +170,23 @@ pub fn build_organic_delta(
         });
 
         if should_split && !reached_water {
+            if arm.depth >= 1 && surf.dist_m(end_pt, shore_pt) < 5200.0 {
+                // Close to the coast: continue cleanly to open water instead of splitting into tiny stub cones!
+                queue.push(ArmSpec {
+                    start: end_pt,
+                    start_heading: end_heading,
+                    target_angle: arm.target_angle,
+                    ang_min: arm.ang_min,
+                    ang_max: arm.ang_max,
+                    len_m: 12_000.0,
+                    flux: arm.flux,
+                    parent_end_w: arm_end_w,
+                    depth: 3,
+                    is_primary: arm.is_primary,
+                    parent_idx: Some(cur_arm_idx),
+                });
+                continue;
+            }
             let mid_ang = 0.5 * (arm.ang_min + arm.ang_max) + (rng.next() - 0.5) * sector_span * 0.14;
             let gap = (sector_span * 0.08).clamp(0.05, 0.12);
             let left_lo = arm.ang_min;
@@ -218,6 +225,7 @@ pub fn build_organic_delta(
                 ang_max: sec_hi,
                 len_m: rem * (1.05 + 0.22 * rng.next()),
                 flux: arm.flux * (1.0 - dom_share),
+                parent_end_w: arm_end_w * (1.0 - dom_share).powf(0.45),
                 depth: arm.depth + 1,
                 is_primary: false,
                 parent_idx: Some(cur_arm_idx),
@@ -230,6 +238,7 @@ pub fn build_organic_delta(
                 ang_max: dom_hi,
                 len_m: rem * 1.08,
                 flux: arm.flux * dom_share,
+                parent_end_w: arm_end_w * dom_share.powf(0.45),
                 depth: arm.depth + 1,
                 is_primary: arm.is_primary,
                 parent_idx: Some(cur_arm_idx),
@@ -274,25 +283,10 @@ pub fn build_organic_delta(
     let mouth_target = if mouth_wid == 0 { 0u8 } else { 1u8 };
 
     for arm in &built_arms {
-        let lhw: Vec<f64> = arm.widths.iter().map(|&w| w * 0.5).collect();
-        let mut islands = Vec::new();
-        // Only embed substantial delta mouth-bar islands (never thin needle scratches!) inside wide mouths.
-        if arm.reaches_water && arm.pts.len() >= 10 && *arm.widths.last().unwrap_or(&0.0) >= 420.0 {
-            let mid0 = (arm.pts.len() * 3) / 5;
-            let mid1 = ((arm.pts.len() * 4) / 5).min(arm.pts.len() - 2);
-            if mid1 >= mid0 + 3 {
-                let bar_hw = (arm.widths[mid1] * 0.24).clamp(65.0, 220.0);
-                let span_m = surf.dist_m(arm.pts[mid0], arm.pts[mid1]);
-                if span_m <= bar_hw * 9.5 && span_m >= bar_hw * 3.0 {
-                    let off = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * arm.widths[mid1] * 0.08;
-                    let isl = build_streamlined_island(surf, &arm.pts[mid0..=mid1], off, bar_hw, rng.next() * 71.0);
-                    if isl.len() >= 5 {
-                        islands.push((isl, RiverIslandKind::DeltaLobe));
-                    }
-                }
-            }
-        }
-        if let Some(poly) = sweep_river_ribbon(surf, &arm.pts, &lhw, &lhw, &arm.blends, mouth_target, islands) {
+        let (sweep_pts, lhw, sweep_blends) =
+            weld_delta_arm_to_parent(surf, &arm.pts, &arm.widths, &arm.blends, arm.parent_idx.is_some());
+        let islands = build_delta_mouth_bars(surf, &sweep_pts, &arm.widths, arm.reaches_water, rng);
+        if let Some(poly) = sweep_river_ribbon(surf, &sweep_pts, &lhw, &lhw, &sweep_blends, mouth_target, islands) {
             water_polygons.push(poly);
         }
 

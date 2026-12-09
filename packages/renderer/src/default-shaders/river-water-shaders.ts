@@ -34,13 +34,8 @@ void main() {
     ? (u_lakeColor.a > 0.01 ? u_lakeColor.rgb : u_waterColor.rgb)
     : (u_oceanColor.a > 0.01 ? u_oceanColor.rgb : u_waterColor.rgb);
 
-  // Subtle sunlit shallow tint in braided/gravel-bar corridors (v_cat > 1.5), fading out into mouths
-  vec3 baseRgb = u_waterColor.rgb;
-  if (v_cat > 1.5 && u_shallowTint.a > 0.01) {
-    baseRgb = mix(baseRgb, u_shallowTint.rgb, 0.22 * (1.0 - mb));
-  }
-
-  vec3 col = mix(baseRgb, targetRgb, mb);
+  // Unified cohesive water color across main stems, braids, islands, and deltas (zero cyan stamp shift!).
+  vec3 col = mix(u_waterColor.rgb, targetRgb, mb);
 
   // Delicate high-zoom current shimmer that dissipates smoothly at ocean/lake mouths
   float shimmerVis = smoothstep(9.2, 12.2, u_zoom) * (1.0 - mb * 0.85);
@@ -50,11 +45,12 @@ void main() {
     col *= 1.0 + (w1 * 0.55 + w2 * 0.45) * 0.028 * shimmerVis;
   }
 
-  // Always opaque so river polygons cleanly cover centerline transitions with zero bleed.
-  // Keep outAux = vec4(0.0) unconditionally so COASTAL_SHELF_FRAG never blasts narrow river mouths
-  // with a 360-deg bright cyan spotlight or shifts color across z13.9 -> z14.0 tile boundaries.
+  // Smoothly clear landMask (aux.g) to 0.0 across ocean-draining river mouths (mb -> 1.0) while
+  // keeping aux.a = 1.0 so COASTAL_SHELF_FRAG sees continuous open water instead of a land cliff —
+  // eliminating the bright white coastal-shelf line across river entrances at every zoom!
+  float clearLand = v_mouthTarget < 0.5 ? smoothstep(0.22, 0.90, mb) : 0.0;
   outColor = vec4(col, 1.0);
-  outAux = vec4(0.0);
+  outAux = clearLand > 0.01 ? vec4(0.0, 1.0 - clearLand, 0.0, 1.0) : vec4(0.0);
 }
 `;
 
