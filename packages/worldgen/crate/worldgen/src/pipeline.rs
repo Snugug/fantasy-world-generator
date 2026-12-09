@@ -175,23 +175,29 @@ pub fn complete_transport_networks_jsb(state: &[u8]) -> Result<Vec<u8>, String> 
     encode(&s, "world")
 }
 
-/// A decoded world kept for repeated per-settlement synthesis.
+/// A decoded world kept for repeated per-settlement synthesis, with the per-world caches the TS
+/// keeps at module level (`CityCaches`), so they live exactly as long as the world they describe.
 pub struct LoadedWorld {
     pub state: WorldState,
+    caches: crate::gen::city::CityCaches,
 }
 
 impl LoadedWorld {
     pub fn from_jsb(bytes: &[u8]) -> Result<Self, String> {
-        Ok(LoadedWorld { state: decode(bytes, "world")? })
+        Ok(LoadedWorld { state: decode(bytes, "world")?, caches: crate::gen::city::CityCaches::new() })
     }
 
-    /// Wired once the city synthesis port lands.
-    pub fn synthesize_settlement_geometry_jsb(&mut self, _index: usize) -> Result<Vec<u8>, String> {
-        Err("synthesizeSettlementGeometry is not ported yet".into())
+    /// `synthesizeSettlementGeometry(state, state.settlements[index])`.
+    pub fn synthesize_settlement_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        let settlement = self.state.settlements.get(index).ok_or_else(|| format!("no settlement at index {index}"))?;
+        let geometry = crate::gen::city::synthesize_city::synthesize_settlement_geometry(&self.state, settlement, &self.caches);
+        encode(&geometry, "settlement geometry")
     }
 
-    /// Wired once the rural-site synthesis port lands.
-    pub fn synthesize_rural_site_geometry_jsb(&mut self, _index: usize) -> Result<Vec<u8>, String> {
-        Err("synthesizeRuralSiteGeometry is not ported yet".into())
+    /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.
+    pub fn synthesize_rural_site_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        let site = self.state.rural_sites.as_deref().unwrap_or(&[]).get(index).ok_or_else(|| format!("no rural site at index {index}"))?;
+        let geometry = crate::gen::rural_site_geometry::synthesize_rural_site_geometry(&self.state, site);
+        encode(&geometry, "rural site geometry")
     }
 }
