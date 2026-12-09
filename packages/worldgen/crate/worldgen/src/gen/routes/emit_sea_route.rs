@@ -10,7 +10,7 @@ use super::generate_routes_args::GenerateRoutesArgs;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::segment_stays_ocean::find_safe_ocean_crossing;
 use crate::core::{AdministrativeTier, Route, RouteKey, RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::gen::det_geo::{haversine_lat_lower_bound_meters, haversine_meters};
 use crate::gen::land_network::{build_trail_web, LandNetwork};
 use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, half_edge_index, is_ocean_cell, river_threshold_for, RouteSearchScratch};
 use fmg_js::jsb::Uint32Array;
@@ -267,6 +267,10 @@ pub fn routes_emit_sea_route<'s>(args: &GenerateRoutesArgs<'s>) -> RoutesEmitSea
                 let mut best_d = f64::INFINITY;
                 for &src in basin_harbors {
                     if !in_sea_tree.contains(&src.id) {
+                        continue;
+                    }
+                    // `d < best_d` cannot hold when this bound already reaches `best_d`.
+                    if haversine_lat_lower_bound_meters(src.lon, src.lat, dst.lon, dst.lat, meta.planet_radius_meters) >= best_d {
                         continue;
                     }
                     let d = haversine_meters(src.lon, src.lat, dst.lon, dst.lat, meta.planet_radius_meters);

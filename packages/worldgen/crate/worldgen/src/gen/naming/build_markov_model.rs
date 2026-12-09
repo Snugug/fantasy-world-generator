@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The characters of `VOWEL_RE` = `/[aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū]/i`.
+#[cfg_attr(not(test), allow(dead_code))]
 const VOWEL_CHARS: &str = "aeiouyáéíóúàèìòùâêîôûäëïöüāēīōū";
 
 /// The `Canonicalize` of a non-unicode `/i` regex: the character's upper case when that is a single
@@ -35,7 +36,25 @@ pub fn is_vowel_char(c: char) -> bool {
         return matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y' | 'A' | 'E' | 'I' | 'O' | 'U' | 'Y');
     }
     let cc = canonicalize(c);
-    VOWEL_CHARS.chars().any(|v| canonicalize(v) == cc)
+    VOWEL_CANONICAL.contains(&cc)
+}
+
+/// `canonicalize(v)` for every `v` of `VOWEL_CHARS`, in order (each is its single-character upper
+/// case; checked by `vowel_canonical_matches_vowel_chars`).
+const VOWEL_CANONICAL: [char; 31] = [
+    'A', 'E', 'I', 'O', 'U', 'Y', 'Á', 'É', 'Í', 'Ó', 'Ú', 'À', 'È', 'Ì', 'Ò', 'Ù', 'Â', 'Ê', 'Î', 'Ô', 'Û', 'Ä', 'Ë', 'Ï',
+    'Ö', 'Ü', 'Ā', 'Ē', 'Ī', 'Ō', 'Ū',
+];
+
+#[cfg(test)]
+mod vowel_tests {
+    use super::*;
+
+    #[test]
+    fn vowel_canonical_matches_vowel_chars() {
+        let computed: Vec<char> = VOWEL_CHARS.chars().map(canonicalize).collect();
+        assert_eq!(computed, VOWEL_CANONICAL.to_vec());
+    }
 }
 
 const FALLBACK_WORDS: [&str; 5] = ["ala", "bel", "cor", "dar", "eln"];

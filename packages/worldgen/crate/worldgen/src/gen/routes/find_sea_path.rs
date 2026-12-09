@@ -2,11 +2,12 @@
 
 use super::land_clearance_at::DEG_TO_RAD;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
-use super::segment_stays_ocean::find_safe_ocean_crossing;
+use super::segment_stays_ocean::find_safe_ocean_crossing_in;
 use crate::core::{Settlement, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
 use crate::gen::min_heap::MinHeap;
+use crate::indexed_heap::OpenSet;
 use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, is_ocean_cell, RouteSearchScratch};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -70,12 +71,22 @@ pub fn find_sea_path(
     };
     active.gen = active.gen.wrapping_add(1);
     let gen = active.gen;
-    let RouteSearchScratch { g_score, raw_meters, came_from, closed, stamp, .. } = active;
+    let RouteSearchScratch { g_score, raw_meters, came_from, closed, stamp, heap, .. } = active;
 
     let cos_min_lat = fmg_js::min(det_cos(from_settlement.lat * DEG_TO_RAD), det_cos(to_settlement.lat * DEG_TO_RAD));
     let heuristic_factor = DEG_TO_RAD * meta.planet_radius_meters * 0.9 * 0.10;
 
-    let mut open = MinHeap::new();
+    // A start ocean listed twice would queue two keys for one id (the lazy heap keeps both):
+    // only then is the lazy heap needed. Every later push lowers the id's key (h is fixed per
+    // cell and g only drops), so otherwise the decrease-key heap pops in the same order.
+    let mut seen_start: FxHashSet<usize> = FxHashSet::default();
+    let distinct_starts = start_oceans.iter().all(|&sc| seen_start.insert(sc));
+    let mut open = if distinct_starts {
+        heap.reset(n);
+        OpenSet::Indexed(heap)
+    } else {
+        OpenSet::Lazy(MinHeap::new())
+    };
     for &sc in start_oceans {
         let entry_dist =
             haversine_meters(from_settlement.lon, from_settlement.lat, mesh.cell_lon[sc] as f64, mesh.cell_lat[sc] as f64, meta.planet_radius_meters);
@@ -90,8 +101,8 @@ pub fn find_sea_path(
         open.push(sc as u32, g_score[sc]);
     }
 
-    while open.size() > 0 {
-        let cur = open.pop().unwrap().0 as usize;
+    while let Some((cur, _)) = open.pop() {
+        let cur = cur as usize;
 
         if goal_set.contains(&cur) {
             let mut ocean_path = vec![cur];
@@ -121,10 +132,12 @@ pub fn find_sea_path(
             if stamp[nb] == gen && closed[nb] != 0 {
                 continue;
             }
-            if !is_ocean_cell(state, nb) {
-                continue;
+            let mut step = spatial.sea_step[i].get();
+            if step == 0 {
+                step = if is_ocean_cell(state, nb) && find_safe_ocean_crossing_in(&spatial, state, cur, nb).is_some() { 1 } else { -1 };
+                spatial.sea_step[i].set(step);
             }
-            if find_safe_ocean_crossing(state, cur, nb).is_none() {
+            if step < 0 {
                 continue;
             }
             let dist = spatial.half_edge_dist_meters[i] as f64;

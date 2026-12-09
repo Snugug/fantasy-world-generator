@@ -1,12 +1,12 @@
 //! Port of packages/generator/src/routes/segment-stays-ocean.ts.
 
 use super::find_nearest_drawn_coast_point::{ocean_clearance_of, segment_crosses_drawn_coast};
-use super::land_clearance_at::{are_mesh_neighbors_or_equal, clamp_floor, land_clearance_at};
+use super::land_clearance_at::{are_mesh_neighbors_or_equal, clamp_floor, land_clearance_at, LandmassPolygonIndex};
 use super::landmass_index_of::{is_inside_drawn_landmass, landmass_index_of};
 use crate::core::WorldState;
-use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell};
+use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell, RouteSpatialCache};
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge, SharedVoronoiEdge};
+use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex, SharedVoronoiEdge};
 use fmg_js::fround;
 
 pub use crate::gen::road_graph::OceanCrossing;
@@ -24,11 +24,12 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
     let x1 = fround(p1[0]);
     let y1 = fround(p1[1]);
     let mesh = &state.mesh;
+    let nearest = NearestCellIndex::new(mesh);
     let spatial = get_route_spatial_cache(state);
     if spatial.deep_ocean[hint_cell] == 1 {
-        let c_start = find_nearest_cell(mesh, x0, y0, hint_cell as f64);
+        let c_start = nearest.find(x0, y0, hint_cell as f64);
         if spatial.deep_ocean[c_start] == 1 {
-            let c_end = find_nearest_cell(mesh, x1, y1, c_start as f64);
+            let c_end = nearest.find(x1, y1, c_start as f64);
             if spatial.deep_ocean[c_end] == 1 && are_mesh_neighbors_or_equal(mesh, c_start, c_end) {
                 return true;
             }
@@ -37,23 +38,16 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
     let eps = 3.5e-5;
     let land_idx = landmass_index_of(state);
     if !land_idx.empty {
-        if is_inside_drawn_landmass(&land_idx, x0, y0)
-            || is_inside_drawn_landmass(&land_idx, x1, y1)
-            || segment_crosses_drawn_coast(&land_idx, x0, y0, x1, y1)
-        {
-            return false;
-        }
+        // The TS tests (x0, y0), (x1, y1), the coast crossing, then the four probes around each
+        // end and the midpoint, returning false on the first hit: the answer is the OR of pure
+        // tests, so they are taken here in the order cheapest first (each end with its probes
+        // memoised, as ends recur across segments).
         let mx = fround((x0 + x1) * 0.5);
         let my = fround((y0 + y1) * 0.5);
-        if is_inside_drawn_landmass(&land_idx, x0 + eps, y0)
-            || is_inside_drawn_landmass(&land_idx, x0 - eps, y0)
-            || is_inside_drawn_landmass(&land_idx, x0, y0 + eps)
-            || is_inside_drawn_landmass(&land_idx, x0, y0 - eps)
-            || is_inside_drawn_landmass(&land_idx, x1 + eps, y1)
-            || is_inside_drawn_landmass(&land_idx, x1 - eps, y1)
-            || is_inside_drawn_landmass(&land_idx, x1, y1 + eps)
-            || is_inside_drawn_landmass(&land_idx, x1, y1 - eps)
+        if drawn_land_near(&land_idx, x0, y0)
+            || drawn_land_near(&land_idx, x1, y1)
             || is_inside_drawn_landmass(&land_idx, mx, my)
+            || segment_crosses_drawn_coast(&land_idx, x0, y0, x1, y1)
         {
             return false;
         }
@@ -68,7 +62,7 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         let t = s / steps;
         let lon64 = x0 + (x1 - x0) * t;
         let lat64 = y0 + (y1 - y0) * t;
-        hint = find_nearest_cell(mesh, lon64, lat64, hint as f64);
+        hint = nearest.find(lon64, lat64, hint as f64);
         if !is_ocean_cell(state, hint) {
             return false;
         }
@@ -91,11 +85,11 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         let lon = fround(lon64);
         let lat = fround(lat64);
         let h = hint as f64;
-        if !is_ocean_cell(state, find_nearest_cell(mesh, lon, lat, h))
-            || !is_ocean_cell(state, find_nearest_cell(mesh, lon + eps, lat, h))
-            || !is_ocean_cell(state, find_nearest_cell(mesh, lon - eps, lat, h))
-            || !is_ocean_cell(state, find_nearest_cell(mesh, lon, lat + eps, h))
-            || !is_ocean_cell(state, find_nearest_cell(mesh, lon, lat - eps, h))
+        if !is_ocean_cell(state, nearest.find(lon, lat, h))
+            || !is_ocean_cell(state, nearest.find(lon + eps, lat, h))
+            || !is_ocean_cell(state, nearest.find(lon - eps, lat, h))
+            || !is_ocean_cell(state, nearest.find(lon, lat + eps, h))
+            || !is_ocean_cell(state, nearest.find(lon, lat - eps, h))
         {
             return false;
         }
@@ -104,28 +98,38 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
     true
 }
 
+const DRAWN_PROBE_EPS: f64 = 3.5e-5;
+
+/// Whether the drawn landmass holds (x, y) or any of (x +/- 3.5e-5, y), (x, y +/- 3.5e-5): pure
+/// for a fixed world, memoised by the point's bits while a `MemoScope` is open.
+fn drawn_land_near(land_idx: &LandmassPolygonIndex, x: f64, y: f64) -> bool {
+    crate::memo::memo_point_bool(|m| &mut m.drawn_land_near, (x.to_bits(), y.to_bits()), || {
+        let eps = DRAWN_PROBE_EPS;
+        is_inside_drawn_landmass(land_idx, x, y)
+            || is_inside_drawn_landmass(land_idx, x + eps, y)
+            || is_inside_drawn_landmass(land_idx, x - eps, y)
+            || is_inside_drawn_landmass(land_idx, x, y + eps)
+            || is_inside_drawn_landmass(land_idx, x, y - eps)
+    })
+}
+
 pub fn is_point_in_drawn_ocean(state: &WorldState, pt: Point2D, hint_cell: usize) -> bool {
     let x = fround(pt[0]);
     let y = fround(pt[1]);
-    let eps = 3.5e-5;
+    let eps = DRAWN_PROBE_EPS;
     let land_idx = landmass_index_of(state);
-    if !land_idx.empty
-        && (is_inside_drawn_landmass(&land_idx, x, y)
-            || is_inside_drawn_landmass(&land_idx, x + eps, y)
-            || is_inside_drawn_landmass(&land_idx, x - eps, y)
-            || is_inside_drawn_landmass(&land_idx, x, y + eps)
-            || is_inside_drawn_landmass(&land_idx, x, y - eps))
-    {
+    if !land_idx.empty && drawn_land_near(&land_idx, x, y) {
         return false;
     }
     let mesh = &state.mesh;
-    let c = find_nearest_cell(mesh, x, y, hint_cell as f64);
+    let nearest = NearestCellIndex::new(mesh);
+    let c = nearest.find(x, y, hint_cell as f64);
     let cf = c as f64;
     is_ocean_cell(state, c)
-        && is_ocean_cell(state, find_nearest_cell(mesh, x + eps, y, cf))
-        && is_ocean_cell(state, find_nearest_cell(mesh, x - eps, y, cf))
-        && is_ocean_cell(state, find_nearest_cell(mesh, x, y + eps, cf))
-        && is_ocean_cell(state, find_nearest_cell(mesh, x, y - eps, cf))
+        && is_ocean_cell(state, nearest.find(x + eps, y, cf))
+        && is_ocean_cell(state, nearest.find(x - eps, y, cf))
+        && is_ocean_cell(state, nearest.find(x, y + eps, cf))
+        && is_ocean_cell(state, nearest.find(x, y - eps, cf))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -137,7 +141,12 @@ pub struct ResolvedHarbor {
 }
 
 pub fn find_safe_ocean_crossing(state: &WorldState, u: usize, v: usize) -> Option<OceanCrossing> {
-    let spatial = get_route_spatial_cache(state);
+    find_safe_ocean_crossing_in(&get_route_spatial_cache(state), state, u, v)
+}
+
+/// [`find_safe_ocean_crossing`] with the world's route spatial cache already in hand.
+#[inline]
+pub fn find_safe_ocean_crossing_in(spatial: &RouteSpatialCache, state: &WorldState, u: usize, v: usize) -> Option<OceanCrossing> {
     if spatial.deep_ocean[u] == 1 && spatial.deep_ocean[v] == 1 {
         return Some(OceanCrossing::Direct);
     }

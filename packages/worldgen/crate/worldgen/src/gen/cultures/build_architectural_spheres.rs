@@ -5,7 +5,6 @@ use super::is_style_biomically_plausible::{inspect_cell_neighborhood, is_hard_bi
 use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::score_regional_ecological_fit;
 use crate::core::{ArchitecturalSphere, ArchitecturalStyle, Prng, WorldState, BIOMES, CULTURE_PALETTE, DEFAULT_MAP_WIDTH_KM};
-use crate::gen::det_geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::{max, min};
 
@@ -18,6 +17,7 @@ pub fn build_architectural_spheres(
     neighborhoods: &[Option<CellNeighborhood>],
     unpinned_dry_cells: &[usize],
     diag_meters: f64,
+    half_edge_meters: &[f64],
     style_pool: &[ArchitecturalStyle],
     rng: &mut Prng,
 ) -> (Vec<ArchitecturalSphere>, Vec<u8>) {
@@ -171,13 +171,7 @@ pub fn build_architectural_spheres(
         let e = mesh.cell_neighbor_offsets[c + 1] as usize;
         for i in s..e {
             let nb = mesh.cell_neighbor_ids[i] as usize;
-            let step = haversine_meters(
-                mesh.cell_lon[c] as f64,
-                mesh.cell_lat[c] as f64,
-                mesh.cell_lon[nb] as f64,
-                mesh.cell_lat[nb] as f64,
-                meta.planet_radius_meters,
-            );
+            let step = half_edge_meters[i];
             let is_dry = dry_land_mask[nb] == 1;
             let mult = if is_dry {
                 if cells.elevation_meters[nb] as f64 > 1100.0 {

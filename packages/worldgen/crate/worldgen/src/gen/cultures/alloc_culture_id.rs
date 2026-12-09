@@ -53,6 +53,9 @@ pub struct CulturesAllocCultureId {
     pub arena: Vec<Culture>,
     pub cell_sphere_id: Vec<u8>,
     pub diag_meters: f64,
+    /// `haversineMeters` from each mesh cell to its neighbour, per half-edge (the step cost of
+    /// the cultures' searches; computed once here instead of per search step).
+    pub half_edge_meters: Vec<f64>,
     pub extinct_cultures: Vec<usize>,
     pub habitability: Vec<f32>,
     pub living_cultures: Vec<usize>,
@@ -73,6 +76,21 @@ pub struct CulturesAllocCultureId {
     pub start_niche_idx: usize,
     pub style_pool: &'static [ArchitecturalStyle],
     pub unpinned_dry_cells: Vec<usize>,
+}
+
+/// `haversineMeters(lon[c], lat[c], lon[nb], lat[nb], radius)` for every half-edge `c -> nb`.
+pub fn half_edge_haversine_meters(state: &WorldState, radius: f64) -> Vec<f64> {
+    let mesh = &state.mesh;
+    let mut out = vec![0.0; mesh.cell_neighbor_ids.len()];
+    for c in 0..mesh.cell_count as usize {
+        let s = mesh.cell_neighbor_offsets[c] as usize;
+        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
+        for i in s..e {
+            let nb = mesh.cell_neighbor_ids[i] as usize;
+            out[i] = haversine_meters(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64, mesh.cell_lon[nb] as f64, mesh.cell_lat[nb] as f64, radius);
+        }
+    }
+    out
 }
 
 /// Part of `generateCultures`: `nextCultureId`, `allocCultureId`, `habitability`, `neighborhoods`,
@@ -105,6 +123,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
     let planet_radius = meta.planet_radius_meters;
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, planet_radius);
+    let half_edge_meters = half_edge_haversine_meters(state, planet_radius);
     let map_width_km = meta.params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
     let polity_count = meta.params.polity_count as f64;
     let style_pool = get_styles_for_tone(meta.params.world_tone.unwrap_or(DEFAULT_WORLD_TONE));
@@ -116,6 +135,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
         &neighborhoods,
         &unpinned_dry_cells,
         diag_meters,
+        &half_edge_meters,
         style_pool,
         &mut part.sphere_rng,
     );
@@ -244,13 +264,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
                 if part.dry_land_mask[nb] == 0 && cells.waterbody_id[nb] != 0 {
                     continue;
                 }
-                let step = haversine_meters(
-                    mesh.cell_lon[curr] as f64,
-                    mesh.cell_lat[curr] as f64,
-                    mesh.cell_lon[nb] as f64,
-                    mesh.cell_lat[nb] as f64,
-                    planet_radius,
-                );
+                let step = half_edge_meters[i];
                 let mult = if part.dry_land_mask[nb] == 1 {
                     if cells.elevation_meters[nb] as f64 > 850.0 {
                         2.2
@@ -357,6 +371,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
     let minority_spacing = diag_meters / max(4.0, target_total_count * 1.4);
     let start_niche_idx = part.epoch_rng.int(0.0, NICHE_ORDER.len() as f64 - 1.0) as usize;
     CulturesAllocCultureId {
+        half_edge_meters,
         alloc,
         arena,
         cell_sphere_id,
