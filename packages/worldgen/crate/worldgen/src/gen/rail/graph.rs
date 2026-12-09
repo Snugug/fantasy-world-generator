@@ -100,13 +100,15 @@ pub struct NodeNbs {
     slot: Vec<u32>,
     keys: Vec<u32>,
     sets: Vec<NbSet>,
+    /// Set once `replace` has been used: lookups stay exact, the Map's node order is lost.
+    order_lost: bool,
 }
 
 const NO_SLOT: u32 = u32::MAX;
 
 impl NodeNbs {
     pub fn with_cells(n: usize) -> Self {
-        NodeNbs { slot: vec![NO_SLOT; n], keys: Vec::new(), sets: Vec::new() }
+        NodeNbs { slot: vec![NO_SLOT; n], keys: Vec::new(), sets: Vec::new(), order_lost: false }
     }
     #[inline]
     pub fn get(&self, c: &u32) -> Option<&NbSet> {
@@ -121,18 +123,43 @@ impl NodeNbs {
     }
     #[inline]
     pub fn len(&self) -> usize {
+        assert!(!self.order_lost, "node order of a rolled graph");
         self.keys.len()
     }
     #[inline]
     pub fn is_empty(&self) -> bool {
+        assert!(!self.order_lost, "node order of a rolled graph");
         self.keys.is_empty()
     }
     /// `(node, neighbours)` in the Map's order.
     pub fn iter(&self) -> impl Iterator<Item = (&u32, &NbSet)> + '_ {
+        assert!(!self.order_lost, "node order of a rolled graph");
         self.keys.iter().zip(self.sets.iter())
     }
     pub fn keys(&self) -> impl Iterator<Item = &u32> + '_ {
+        assert!(!self.order_lost, "node order of a rolled graph");
         self.keys.iter()
+    }
+    /// Sets node `c`'s neighbours to `list` (in that order; none: `c` leaves the Map). Lookups
+    /// stay exact; the order of the Map's nodes is no longer kept (`iter`/`keys`/`len` panic).
+    pub fn replace(&mut self, c: u32, list: &[u32]) {
+        self.order_lost = true;
+        let s = self.slot[c as usize];
+        if list.is_empty() {
+            self.slot[c as usize] = NO_SLOT;
+            return;
+        }
+        let mut set = NbSet::default();
+        for &x in list {
+            set.insert(x);
+        }
+        if s == NO_SLOT {
+            self.slot[c as usize] = self.sets.len() as u32;
+            self.keys.push(c);
+            self.sets.push(set);
+        } else {
+            self.sets[s as usize] = set;
+        }
     }
     /// `(map.get(u) ?? map.set(u, new Set()).get(u)).add(v)`.
     #[inline]
@@ -216,6 +243,9 @@ pub struct PlanarRailGraphState<'a> {
     inv_span_ny: f64,
     seg_seen_tick: Vec<u32>,
     check_tick: u32,
+    /// Bumped whenever the set of segments changes (with `add_path` alone it equals `segments.len()`):
+    /// `cross_known` answers are good while it stands.
+    seg_epoch: u32,
     /// For each half-edge asked about, `2 * (segments then + 1) + (1 if it crossed)`.
     cross_known: Option<Vec<i32>>,
     /// For each square of the track grid, a sum over the segments it holds.
@@ -270,6 +300,7 @@ impl<'a> PlanarRailGraphState<'a> {
             inv_span_ny: grid / fmg_js::max(1e-6, (ny1 - ny0).abs()),
             seg_seen_tick: vec![0; 256],
             check_tick: 0,
+            seg_epoch: 0,
             cross_known: None,
             bucket_sig: vec![0; RAIL_GRID_SIZE * RAIL_GRID_SIZE],
             buckets_read: None,
@@ -391,6 +422,7 @@ impl<'a> PlanarRailGraphState<'a> {
             let by = self.node_ny(v);
             let seg_idx = self.segments.len();
             self.segments.push(RailSegmentMerc { u, v, ax, ay, bx, by });
+            self.seg_epoch += 1;
             if seg_idx >= self.seg_seen_tick.len() {
                 let next = self.seg_seen_tick.len() * 2;
                 self.seg_seen_tick.resize(next, 0);
@@ -473,7 +505,7 @@ impl<'a> PlanarRailGraphState<'a> {
         if self.cross_known.is_none() {
             self.cross_known = Some(vec![0; self.built_half_edge.len()]);
         }
-        let stamp_now = ((self.segments.len() as i32).wrapping_add(1)) << 1;
+        let stamp_now = ((self.seg_epoch as i32).wrapping_add(1)) << 1;
         let had = self.cross_known.as_ref().unwrap()[h];
         let is_known = had >> 1 == stamp_now >> 1;
         if !read && is_known {
@@ -603,6 +635,101 @@ impl<'a> PlanarRailGraphState<'a> {
         }
         best
     }
+
+    /// Rolled graphs (plan_built's `LineGraphs`): a cell's node and ring marks as `add_path` leaves
+    /// them, from its counts: `on` (on track), `c1` (track cells it neighbours, with repeats),
+    /// `c2` (cells next to track that it neighbours, with repeats).
+    pub(crate) fn set_ring_marks(&mut self, c: u32, on: bool, c1: u32, c2: u32) {
+        let c = c as usize;
+        self.node_flag[c] = u8::from(on);
+        self.near_rail_cell[c] = u8::from(on || c1 > 0);
+        self.rail_ring_dist[c] = if on {
+            0
+        } else if c1 > 0 {
+            1
+        } else if c2 > 0 {
+            2
+        } else {
+            255
+        };
+        self.near_rail_node_count[c] = c1.min(255) as u8;
+        self.ring_spread[c] = u8::from(c1 > 0);
+    }
+
+    /// Rolled graphs: whether `c` stands within two cells of a marked station.
+    pub(crate) fn set_station_ring(&mut self, c: u32, on: bool) {
+        self.station_ring[c as usize] = u8::from(on);
+    }
+
+    /// Rolled graphs: edge {u, v} laid as `add_path` lays a new one (neighbour lists aside); returns its segment.
+    pub(crate) fn edge_on(&mut self, u: u32, v: u32) -> u32 {
+        self.edges.insert(edge_key(u, v));
+        self.mark_built_half_edges(u, v);
+        self.mark_built_half_edges(v, u);
+        let ax = self.node_nx(u);
+        let ay = self.node_ny(u);
+        let bx = self.node_nx(v);
+        let by = self.node_ny(v);
+        let seg_idx = self.segments.len();
+        self.segments.push(RailSegmentMerc { u, v, ax, ay, bx, by });
+        self.seg_epoch += 1;
+        if seg_idx >= self.seg_seen_tick.len() {
+            let next = self.seg_seen_tick.len() * 2;
+            self.seg_seen_tick.resize(next, 0);
+        }
+        let sig = if u < v { mix_bits(u as i32, v as i32) } else { mix_bits(v as i32, u as i32) };
+        let (x0, x1, y0, y1) = self.seg_box(ax, ay, bx, by);
+        for by_cell in y0..=y1 {
+            for bx_cell in x0..=x1 {
+                let b = by_cell * RAIL_GRID_SIZE + bx_cell;
+                match &mut self.seg_buckets[b] {
+                    Some(bucket) => bucket.push(seg_idx as u32),
+                    slot => *slot = Some(vec![seg_idx as u32]),
+                }
+                self.bucket_sig[b] = self.bucket_sig[b].wrapping_add(sig);
+            }
+        }
+        seg_idx as u32
+    }
+
+    /// Rolled graphs: edge {u, v} (segment `seg_idx`) taken up again. Its segment leaves the
+    /// squares it was in (whether a step crosses track reads no order among them).
+    pub(crate) fn edge_off(&mut self, u: u32, v: u32, seg_idx: u32) {
+        self.edges.remove(&edge_key(u, v));
+        for (a, b) in [(u, v), (v, u)] {
+            let mesh = &self.state.mesh;
+            for he in mesh.cell_neighbor_offsets[a as usize] as usize..mesh.cell_neighbor_offsets[a as usize + 1] as usize {
+                if mesh.cell_neighbor_ids[he] == b {
+                    self.built_half_edge[he] = 0;
+                }
+            }
+        }
+        self.seg_epoch += 1;
+        let seg = self.segments[seg_idx as usize];
+        let sig = if u < v { mix_bits(u as i32, v as i32) } else { mix_bits(v as i32, u as i32) };
+        let (x0, x1, y0, y1) = self.seg_box(seg.ax, seg.ay, seg.bx, seg.by);
+        for by_cell in y0..=y1 {
+            for bx_cell in x0..=x1 {
+                let b = by_cell * RAIL_GRID_SIZE + bx_cell;
+                if let Some(bucket) = &mut self.seg_buckets[b] {
+                    if let Some(i) = bucket.iter().position(|&x| x == seg_idx) {
+                        bucket.swap_remove(i);
+                    }
+                }
+                self.bucket_sig[b] = self.bucket_sig[b].wrapping_sub(sig);
+            }
+        }
+    }
+
+    #[inline]
+    fn seg_box(&self, ax: f64, ay: f64, bx: f64, by: f64) -> (usize, usize, usize, usize) {
+        let x0 = self.bucket_x(if ax < bx { ax } else { bx });
+        let x1 = self.bucket_x(if ax > bx { ax } else { bx });
+        let y0 = self.bucket_y(if ay < by { ay } else { by });
+        let y1 = self.bucket_y(if ay > by { ay } else { by });
+        (x0, x1, y0, y1)
+    }
+
 
     /// Fixes the axis of a station once it has two tracks (graph-axis.rs).
     pub fn settle_axis(&mut self, station: u32) {
