@@ -109,6 +109,9 @@ pub struct RailPlanMemo<'a> {
     pub bands_within: Option<FxHashMap<(usize, usize), Mask>>,
     /// What the plans have read of each step on the ground (see HalfEdgeGround).
     pub ground: Option<Rc<RefCell<HalfEdgeGround>>>,
+    /// `placesPassed(path)` (no soft calls), by the path: it reads only the path and what is the
+    /// same in every plan of the planning (the settlements, the water ports and the mesh).
+    pub passed: RefCell<FxHashMap<Vec<u32>, Vec<super::plan_calls::CallNeed<'a>>>>,
 }
 
 /// `LegMemoEntry`: a leg search kept from an earlier plan.

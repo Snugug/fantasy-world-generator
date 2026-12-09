@@ -159,15 +159,21 @@ pub fn read_chord(state: &WorldState, tg: &TerrainGround, rules: &LayRules, h: &
     }
     let mut climb_meters = 0.0;
     let mut highest_meters = h[0];
+    let mut lowest_meters = h[0];
     for i in 1..=n {
         climb_meters += (h[i] - h[i - 1]).abs();
         if h[i] > highest_meters {
             highest_meters = h[i];
         }
+        if h[i] < lowest_meters {
+            lowest_meters = h[i];
+        }
     }
-    // Steepest sustained grade over windows of 2–30 km, earthworks allowed at both ends.
+    // Steepest sustained grade over windows of 2–30 km, earthworks allowed at both ends. Where no
+    // two samples differ by more than the earthworks take up, no window has a grade above 0 (every
+    // `|h[j] - h[i]|` is at most `highest - lowest`, rounding being monotone): none is read.
     let mut sustained_grade = 0.0;
-    if length_meters >= 2000.0 {
+    if length_meters >= 2000.0 && highest_meters - lowest_meters > 2.0 * rules.earthworks_meters {
         let min_steps = max(1.0, (2000.0 / spacing).ceil());
         let max_steps = max(min_steps, (30000.0 / spacing).floor());
         let (min_steps, max_steps) = (min_steps as usize, max_steps as usize);

@@ -222,6 +222,18 @@ impl<'a> Plan<'a> {
 
     /// `placesPassed(path, soft)`: every place `path` passes without calling, in order along it.
     pub fn places_passed(&self, path: &[u32], soft: Option<&SoftCalls<'_, 'a>>) -> Vec<CallNeed<'a>> {
+        if soft.is_some() {
+            return self.places_passed_anew(path, soft);
+        }
+        if let Some(found) = self.args.memo.passed.borrow().get(path) {
+            return found.clone();
+        }
+        let found = self.places_passed_anew(path, None);
+        self.args.memo.passed.borrow_mut().insert(path.to_vec(), found.clone());
+        found
+    }
+
+    fn places_passed_anew(&self, path: &[u32], soft: Option<&SoftCalls<'_, 'a>>) -> Vec<CallNeed<'a>> {
         let w = &self.world;
         let r = w.r;
         let rules = &RAIL_PLAN_RULES;
