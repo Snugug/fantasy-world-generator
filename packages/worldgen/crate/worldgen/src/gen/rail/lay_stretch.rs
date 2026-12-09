@@ -66,6 +66,28 @@ impl Pricer<'_> {
         self.chord_cost_of(&ch, cell, turn)
     }
 
+    /// `chordCostOf` for a chord whatever the turn into it, where that is so: over water, or where
+    /// even the sharpest turn (`sin(turn / 2)` at most 1, the grade compensation growing with it,
+    /// rounding being monotone) keeps the compensated grade within the ruling gradient, so that
+    /// `chordCostOf` takes its last branch, which reads no turn. None: the turn matters.
+    fn chord_cost_turnless(&self, ch: &Chord, cell: u32) -> Option<(f64, f64)> {
+        let rules = self.rules;
+        let d = ch.length_meters;
+        if !is_dry(self.laid, cell) {
+            return Some((d * rules.bridge_cost_factor, 0.0));
+        }
+        let comp_most = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * 1.0);
+        if !(ch.sustained_grade >= 0.0 && rules.curve_grade_compensation_factor >= 0.0 && comp_most <= rules.ruling_gradient) {
+            return None;
+        }
+        let mut breach = 0.0;
+        if ch.highest_meters > rules.height_cutoff_meters {
+            breach += 1.0;
+        }
+        let mult = rules.static_multiplier(self.state, cell, ch.highest_meters);
+        Some((d * mult * stage1_grade_penalty(ch.sustained_grade, rules.steep_grade_onset) + ch.climb_meters * rules.climb_cost_meters_per_meter, breach))
+    }
+
     /// `chordCostOf`: chordCost for a chord already read.
     fn chord_cost_of(&self, ch: &Chord, cell: u32, turn: f64) -> (f64, f64) {
         let rules = self.rules;
@@ -177,6 +199,8 @@ pub fn lay_stretch(
                     let mut best_tun: u8 = 0;
                     // The chord A[a]→B[b] is the same whichever way the line came in: read when first wanted.
                     let mut ch_ab: Option<Chord> = None;
+                    // `chordCostOf` of that chord when the turn into it does not matter (see `chord_cost_turnless`).
+                    let mut turnless: Option<Option<(f64, f64)>> = None;
                     let mut out_v: Option<[f64; 2]> = None;
                     let pair = a * kb + b;
                     for p in 0..prev_k {
@@ -219,7 +243,11 @@ pub fn lay_stretch(
                                     c
                                 }
                             };
-                            let priced = pr.chord_cost_of(&ch, cell, turn);
+                            let flat = *turnless.get_or_insert_with(|| pr.chord_cost_turnless(&ch, cell));
+                            let priced = match flat {
+                                Some(x) => x,
+                                None => pr.chord_cost_of(&ch, cell, turn),
+                            };
                             cc = priced.0;
                             cb = priced.1;
                             is_tun = u8::from(ch.tunnel_meters > 0.0 && rules.tunnel_grade.is_some() && ch.sustained_grade > rules.ruling_gradient && is_dry(pr.laid, cell));
