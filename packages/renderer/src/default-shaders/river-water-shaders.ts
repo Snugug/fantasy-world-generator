@@ -45,10 +45,9 @@ void main() {
     col *= 1.0 + (w1 * 0.55 + w2 * 0.45) * 0.028 * shimmerVis;
   }
 
-  // Smoothly clear landMask (aux.g) to 0.0 across ocean-draining river mouths (mb -> 1.0) while
-  // keeping aux.a = 1.0 so COASTAL_SHELF_FRAG sees continuous open water instead of a land cliff —
-  // eliminating the bright white coastal-shelf line across river entrances at every zoom!
-  float clearLand = v_mouthTarget < 0.5 ? smoothstep(0.22, 0.90, mb) : 0.0;
+  // Clear landMask (aux.g) ONLY right at the ocean mouth opening (mb > 0.86) so COASTAL_SHELF_FRAG
+  // blends the mouth entrance seamlessly without turning narrow inland delta arms pale surf-white!
+  float clearLand = v_mouthTarget < 0.5 ? smoothstep(0.86, 0.99, mb) : 0.0;
   outColor = vec4(col, 1.0);
   outAux = clearLand > 0.01 ? vec4(0.0, 1.0 - clearLand, 0.0, 1.0) : vec4(0.0);
 }

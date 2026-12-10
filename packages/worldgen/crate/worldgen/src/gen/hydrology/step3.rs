@@ -8,6 +8,7 @@ use super::major_basins::HydrologyMajorBasins;
 use super::meander_evolution::{
     compute_river_slopes_and_widths, refine_adaptive, relax_valley_axis, resample_river_uniform, run_hk_meander_stage,
 };
+use super::meander_resample::offset_spring_from_cell_center;
 use super::outlets_and_banks::classify_river_mouth;
 use super::river_grid::RiverSpatialGrid;
 use super::sanitize_river_polyline::{clean_river_cell_chain, sanitize_river_polyline};
@@ -135,21 +136,35 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 continue;
             }
 
-            let is_lake_outlet = cr.lake_outlet_start_pt.contains_key(&chain[0]);
+            let source_lake_wid = cr.lake_outlet_wid.get(&chain[0]).copied();
+            let is_lake_outlet = source_lake_wid.is_some();
             let mut valley_pts: Vec<Point2D> = Vec::with_capacity(chain.len() + 2);
             let mut valley_hints: Vec<usize> = Vec::with_capacity(chain.len() + 2);
             let mut valley_flux: Vec<f64> = Vec::with_capacity(chain.len() + 2);
             let mut run_q = 0.0;
 
-            if let Some(&sill_start) = cr.lake_outlet_start_pt.get(&chain[0]) {
+            if let Some(lake_wid) = source_lake_wid {
                 run_q = cells.runoff_flux[chain[0]] as f64;
-                valley_pts.push(sill_start);
+                let c0_pt = [mesh.cell_lon[chain[0]] as f64, mesh.cell_lat[chain[0]] as f64];
+                let sill_pt = cr.lake_outlet_start_pt.get(&chain[0]).copied().unwrap_or(c0_pt);
+                // Snap the lake outlet start directly onto the lake's ACTUAL rendered polygon ring!
+                let lake_shore = surf
+                    .find_coastline_crossing(c0_pt, sill_pt, lake_wid)
+                    .map(|(p, _, _)| p)
+                    .unwrap_or(sill_pt);
+                valley_pts.push(lake_shore);
                 valley_hints.push(chain[0]);
                 valley_flux.push(run_q);
             }
-            for &cid in &chain {
+            for (ci_idx, &cid) in chain.iter().enumerate() {
                 run_q = max(run_q, cells.runoff_flux[cid] as f64);
-                valley_pts.push([mesh.cell_lon[cid] as f64, mesh.cell_lat[cid] as f64]);
+                let mut pt = [mesh.cell_lon[cid] as f64, mesh.cell_lat[cid] as f64];
+                // Offset non-lake springs organically onto an uphill ridge flank inside the source
+                // cell (never pinned dead-center on the Voronoi centroid right under forest labels!).
+                if ci_idx == 0 && !is_lake_outlet {
+                    pt = offset_spring_from_cell_center(&surf, cid, chain.get(1).copied());
+                }
+                valley_pts.push(pt);
                 valley_hints.push(cid);
                 valley_flux.push(run_q);
             }
@@ -289,6 +304,7 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 flux: clean_flux,
                 widths,
                 slopes,
+                source_lake_wid,
                 mouth_wid,
                 mouth_kind,
                 parent_river_id,

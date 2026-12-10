@@ -43,12 +43,19 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
         let mut step_slopes = vec![0.0_f64; n];
         let mut step_drops = vec![0.0_f64; n];
 
-        for i in 2..n.saturating_sub(3) {
-            if !cell_is_dry[i - 1] || !cell_is_dry[i] || !cell_is_dry[(i + 1).min(n - 1)] {
+        for i in 3..n.saturating_sub(4) {
+            if !cell_is_dry[i - 2] || !cell_is_dry[i - 1] || !cell_is_dry[i] || !cell_is_dry[i + 1] || !cell_is_dry[i + 2] {
                 continue;
             }
+            // Require a sustained multi-vertex dry-land Voronoi escarpment drop across (i-1 -> i)
+            // (never a 1-vertex corner graze that immediately returns to the same terrace elevation!).
             let cell_step = cell_elevs[i - 1] - cell_elevs[i];
-            if cell_step < 10.0 {
+            let sustained_drop = cell_elevs[i - 2] - cell_elevs[i + 2];
+            let wide_drop = cell_elevs[i - 3] - cell_elevs[i + 3];
+            if cell_step < 24.0 || sustained_drop < 24.0 || wide_drop < 24.0 {
+                continue;
+            }
+            if cell_elevs[i - 2] < cell_elevs[i - 1] || cell_elevs[i + 2] > cell_elevs[i] {
                 continue;
             }
             // Measure continuous drop & cell drop over a compact +/- 1.8 km escarpment reach centered at `i`.
@@ -63,10 +70,10 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
             let span = (cum_s[hi] - cum_s[lo]).max(400.0);
             let cont_drop = (elevs[lo] - elevs[hi]).max(0.0);
             let cell_drop = (cell_elevs[lo] - cell_elevs[hi]).max(0.0);
-            let eff_drop = cont_drop.min(cell_drop).max(cell_step * 0.65);
-            if eff_drop < 12.0 {
+            if cont_drop < 18.0 || cell_drop < 24.0 {
                 continue;
             }
+            let eff_drop = cont_drop.min(cell_drop).max(cell_step * 0.72);
             step_drops[i] = eff_drop;
             step_slopes[i] = eff_drop / span;
         }
@@ -129,23 +136,28 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
             }
         }
 
-        // Keep strongest distinct knickpoints >= 8 km apart, max 2/river.
+        // Keep strongest distinct knickpoints >= 8 km apart, max 2/river, ordered upstream -> downstream.
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut kept_s: Vec<f64> = Vec::new();
+        let mut kept: Vec<(usize, WaterfallKind, f64, bool)> = Vec::new();
         for (vi, _score, kind, drop, blocks_nav) in candidates {
-            if kept_s.len() >= 2 {
+            if kept.len() >= 2 {
                 break;
             }
             let si = cum_s[vi];
-            if kept_s.iter().any(|&ks| (ks - si).abs() < 8000.0) {
+            if kept.iter().any(|&(kvi, _, _, _)| (cum_s[kvi] - si).abs() < 8000.0) {
                 continue;
             }
-            kept_s.push(si);
-
+            kept.push((vi, kind, drop, blocks_nav));
+        }
+        kept.sort_by_key(|&(vi, _, _, _)| vi);
+        for (vi, kind, drop, blocks_nav) in kept {
             let p_prev = pts[vi.saturating_sub(1)];
             let p_cur = pts[vi];
+            // Position the waterfall crest right at the escarpment boundary between high cell (`vi-1`)
+            // and low cell (`vi`) so upstream is strictly higher and downstream is strictly lower!
+            let p_crest = [(p_prev[0] + p_cur[0]) * 0.5, (p_prev[1] + p_cur[1]) * 0.5];
             let p_next = pts[(vi + 1).min(n - 1)];
-            let m_lon = surf.m_per_deg_lon(p_cur[1]);
+            let m_lon = surf.m_per_deg_lon(p_crest[1]);
             let dx = (p_next[0] - p_prev[0]) * m_lon;
             let dy = (p_next[1] - p_prev[1]) * surf.m_per_deg_lat;
             let bearing_rad = dy.atan2(dx);
@@ -166,8 +178,8 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
                 name,
                 river_id: river.id,
                 vertex_index: vi as u32,
-                lon: p_cur[0],
-                lat: p_cur[1],
+                lon: p_crest[0],
+                lat: p_crest[1],
                 bearing_rad,
                 drop_meters: drop.round(),
                 discharge: flux,

@@ -2,23 +2,25 @@
 import { LINE_DEFAULT_FRAGMENT_GLSL_1 } from './line-default-fragment-glsl-1.js';
 
 const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isWaterfall) {
-    // Pure translucent in-water whitewater foam & curved cascade ledges strictly inside river banks
-    // (ZERO dark blue border/shadow bars — underlying river water shows cleanly through!).
+    // Full bank-to-bank organic whitewater crest & aerated plunge wake (ZERO parallel dark-blue
+    // inset side borders!). Edge turbulence breaks up the sides organically against the riverbanks.
     float uFlow = clamp(v_tunnel.x, 0.0, 1.0);
-    float bankMask = 1.0 - smoothstep(0.68 - aaY, 0.94, absY);
+    float edgeNoise = 0.06 * sin(sPx * 0.38 + v_uv.y * 5.0) + 0.04 * cos(sPx * 0.71 - v_uv.y * 3.0);
+    float bankMask = 1.0 - smoothstep(0.92 - aaY + edgeNoise, 1.0 + edgeNoise, absY);
     if (bankMask < 0.02) discard;
-    // Primary curved whitewater crest around uFlow ~ 0.28 + secondary step + downstream aerated wake.
-    float bow = 0.045 * cos(v_uv.y * 3.14159);
-    float crest1 = exp(-pow((uFlow - 0.26 - bow) / 0.095, 2.0));
-    float crest2 = exp(-pow((uFlow - 0.44 - bow * 0.7) / 0.075, 2.0)) * (cat > 2.5 ? 0.72 : 0.42);
-    float wakeEnv = smoothstep(0.14, 0.28, uFlow) * (1.0 - smoothstep(0.36, 1.0, uFlow));
-    float streaks = 0.5 + 0.5 * sin(v_uv.y * 15.0 + sin(sPx * 0.20) * 1.3) * cos(sPx * 0.30 - absY * 5.0);
-    float ripples = 0.5 + 0.5 * sin(sPx * 0.55 + sin(v_uv.y * 8.0) * 1.1);
-    float foam = clamp(max(crest1, crest2) * 0.96 + wakeEnv * (0.28 + 0.56 * streaks * ripples), 0.0, 1.0);
+    // Bowed rocky cascade ledge near uFlow ~ 0.24 + stepped secondary ledge + turbulent downstream boil.
+    float bow = 0.055 * cos(v_uv.y * 2.8) + 0.022 * sin(v_uv.y * 9.0 + sPx * 0.14);
+    float crest1 = exp(-pow((uFlow - 0.24 - bow) / 0.075, 2.0));
+    float crest2 = exp(-pow((uFlow - 0.42 - bow * 0.75) / 0.065, 2.0)) * (cat > 2.5 ? 0.78 : 0.48);
+    float wakeEnv = smoothstep(0.14, 0.26, uFlow) * (1.0 - smoothstep(0.32, 0.98, uFlow));
+    float streaks = 0.5 + 0.5 * sin(v_uv.y * 13.0 + sin(sPx * 0.24) * 1.6) * cos(sPx * 0.34 - v_uv.y * 4.0);
+    float ripples = 0.5 + 0.5 * sin(sPx * 0.62 + sin(v_uv.y * 7.0) * 1.3);
+    float boil = wakeEnv * (0.18 + 0.74 * streaks * ripples) * (1.0 - 0.18 * absY * absY);
+    float foam = clamp(max(crest1, crest2) * 0.98 + boil, 0.0, 1.0);
     vec3 foamCol = u_accentColor.a > 0.01 ? u_accentColor.rgb : vec3(0.95, 0.98, 1.0);
     stroke.rgb = foamCol;
     stroke.a = 1.0;
-    aa = bankMask * smoothstep(0.10, 0.72, foam) * 0.92;
+    aa = bankMask * smoothstep(0.14, 0.70, foam) * 0.94;
     if (aa < 0.02) discard;
   } else if (isAirship) {
     // High-contrast white-cased royal cobalt corridor bar + navigator diamond (━━ ◆ ━━)
@@ -154,7 +156,7 @@ const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isWaterfall) {
   // Smoothly clear landMask (aux.g) across ocean-draining river mouths so COASTAL_SHELF_FRAG
   // sees open water instead of drawing a white surf seam across river entrances!
   float riverMouthClear = (u_taperByScalarA > 0.5 && !isBorder && u_routeMode < 0.5 && cat < 2.5)
-    ? smoothstep(0.22, 0.90, clamp(v_tunnel.x, 0.0, 1.0)) * step(0.5, alpha)
+    ? smoothstep(0.86, 0.99, clamp(v_tunnel.x, 0.0, 1.0)) * step(0.5, alpha)
     : 0.0;
   outAux = riverMouthClear > 0.01 ? vec4(0.0, 1.0 - riverMouthClear, 0.0, 1.0) : vec4(0.0);
 }

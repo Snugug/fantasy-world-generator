@@ -105,27 +105,26 @@ export function clipCoastlineMouths(
     for (const ch of r.channels ?? []) {
       addOpening(ch.mouthOpeningSpan, ch.mouthWaterbodyId);
     }
-    if (r.mouthWaterbodyId >= 0) {
-      const coastCat: 1 | 2 = r.mouthWaterbodyId === 0 ? 1 : 2;
-      for (const poly of r.waterPolygons ?? []) {
-        const ring = poly.outerRing;
-        if (ring.length < 6) continue;
-        // Include any river polygon whose mouthBlend rises toward the sea/lake shoreline.
-        let maxB = 0;
-        for (let i = 0; i < poly.outerMouthBlend.length; i++) {
-          if (poly.outerMouthBlend[i]! > maxB) maxB = poly.outerMouthBlend[i]!;
-        }
-        if (maxB < 0.25) continue;
-        let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
-        for (let i = 0; i + 1 < ring.length; i += 2) {
-          const x = ring[i]!, y = ring[i + 1]!;
-          if (x < minLon) minLon = x;
-          if (y < minLat) minLat = y;
-          if (x > maxLon) maxLon = x;
-          if (y > maxLat) maxLat = y;
-        }
-        polyMasks.push({ ring, minLon, minLat, maxLon, maxLat, coastCategory: coastCat });
+    // Include EVERY ocean/lake-blended RiverWaterPolygon (both downstream ocean/lake mouths AND
+    // upstream lake-outlet collars!) so shoreline strokes open cleanly at every river entry/exit.
+    for (const poly of r.waterPolygons ?? []) {
+      const ring = poly.outerRing;
+      if (ring.length < 6) continue;
+      let maxB = 0;
+      for (let i = 0; i < poly.outerMouthBlend.length; i++) {
+        if (poly.outerMouthBlend[i]! > maxB) maxB = poly.outerMouthBlend[i]!;
       }
+      if (maxB < 0.25) continue;
+      const coastCat: 1 | 2 = poly.mouthTarget === 0 ? 1 : 2;
+      let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+      for (let i = 0; i + 1 < ring.length; i += 2) {
+        const x = ring[i]!, y = ring[i + 1]!;
+        if (x < minLon) minLon = x;
+        if (y < minLat) minLat = y;
+        if (x > maxLon) maxLon = x;
+        if (y > maxLat) maxLat = y;
+      }
+      polyMasks.push({ ring, minLon, minLat, maxLon, maxLat, coastCategory: coastCat });
     }
   }
 

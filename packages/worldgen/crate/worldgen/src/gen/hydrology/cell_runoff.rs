@@ -32,6 +32,7 @@ pub struct HydrologyCellRunoff {
     pub downhill: Vec<i32>,
     pub in_river_count: Vec<u8>,
     pub lake_outlet_start_pt: FxHashMap<usize, Point2D>,
+    pub lake_outlet_wid: FxHashMap<usize, i32>,
     pub next_river_id: u32,
     pub previously_visited: Vec<u8>,
     pub rivers: Vec<River>,
@@ -129,6 +130,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     sort_by(&mut drain_order, |a, b| b.key() - a.key());
     let mut lake_inflow = vec![0f64; mb.lake_records.len() + 1];
     let mut lake_outlet_start_pt: FxHashMap<usize, Point2D> = FxHashMap::default();
+    let mut lake_outlet_wid: FxHashMap<usize, i32> = FxHashMap::default();
     for item in &drain_order {
         match *item {
             DrainItem::Cell { id: c, .. } => {
@@ -153,7 +155,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
                     temp_sum += cells.temp_mean_c[lc] as f64;
                 }
                 let mean_temp = temp_sum / max(1.0, lake.cell_ids.len() as f64);
-                let evap_per_cell = max(0.25, (14.0 + max(0.0, mean_temp)) * 0.14) * area_scale;
+                let evap_per_cell = max(0.32, (15.0 + max(0.0, mean_temp)) * 0.22) * area_scale;
                 let total_evap = lake.cell_ids.len() as f64 * evap_per_cell;
                 let inflow = lake_inflow[wid];
 
@@ -170,6 +172,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
                     let out_wid = cells.waterbody_id[out_cell];
                     if out_wid == -1 {
                         cells.runoff_flux[out_cell] = (cells.runoff_flux[out_cell] as f64 + net_outflow) as f32;
+                        lake_outlet_wid.insert(out_cell, lake.wid);
                         if lake.pour_lake_cell >= 0 {
                             if let Some(sill_edge) = get_shared_voronoi_edge(mesh, lake.pour_lake_cell as usize, out_cell) {
                                 let cand_lon = sill_edge.midpoint[0] * 0.88 + mesh.cell_lon[out_cell] as f64 * 0.12;
@@ -201,32 +204,64 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             ),
         });
     }
-    // 5. Extract meandering Catmull-Rom spline river polylines strictly on dry land
+    // 5. Extract meandering Catmull-Rom spline river polylines strictly on dry land.
+    //    Allow lake-feeding tributaries to spawn at a lower threshold (`0.42 * flux_threshold`) so
+    //    real drainage-basin lakes visibly receive inflow rivers, while keeping normal outflow
+    //    thresholds (`0.88 * flux_threshold`) so closed/low-runoff lakes don't all force an outlet.
     let flux_threshold = min(26.0, max(11.5, 13.5 * pow(n as f64 / 4000.0, -0.10)));
-    let mut in_river_count = vec![0u8; n];
+    let lake_inflow_threshold = flux_threshold * 0.42;
+    let mut drains_to_lake = vec![false; n];
     for c in 0..n {
-        if cells.waterbody_id[c] != -1 || (cells.elevation_meters[c] as f64) < 0.0 {
+        if cells.waterbody_id[c] != -1
+            || (cells.elevation_meters[c] as f64) < 0.0
+            || (cells.runoff_flux[c] as f64) < lake_inflow_threshold
+        {
             continue;
         }
-        if (cells.runoff_flux[c] as f64) < flux_threshold {
+        let mut cur = downhill[c];
+        let mut hops = 0usize;
+        while cur >= 0 && hops < 24 {
+            let u = cur as usize;
+            let wid = cells.waterbody_id[u];
+            if wid >= 1 {
+                if hops >= 2 {
+                    drains_to_lake[c] = true;
+                }
+                break;
+            }
+            if wid == 0 || (cells.elevation_meters[u] as f64) < 0.0 {
+                break;
+            }
+            cur = downhill[u];
+            hops += 1;
+        }
+    }
+    let cell_is_river = |c: usize| -> bool {
+        if cells.waterbody_id[c] != -1 || (cells.elevation_meters[c] as f64) < 0.0 {
+            return false;
+        }
+        let q = cells.runoff_flux[c] as f64;
+        if lake_outlet_wid.contains_key(&c) {
+            return q >= flux_threshold * 0.88;
+        }
+        q >= flux_threshold || (drains_to_lake[c] && q >= lake_inflow_threshold)
+    };
+    let mut in_river_count = vec![0u8; n];
+    for c in 0..n {
+        if !cell_is_river(c) {
             continue;
         }
         let dst = downhill[c];
         if dst >= 0 {
             let dst = dst as usize;
-            if cells.waterbody_id[dst] == -1 && cells.runoff_flux[dst] as f64 >= flux_threshold {
+            if cell_is_river(dst) {
                 in_river_count[dst] = min(255.0, in_river_count[dst] as f64 + 1.0) as u8;
             }
         }
     }
     let mut sources: Vec<usize> = Vec::new();
     for c in 0..n {
-        if cells.waterbody_id[c] == -1
-            && cells.elevation_meters[c] as f64 >= 0.0
-            && (cells.runoff_flux[c] as f64 >= flux_threshold
-                || (lake_outlet_start_pt.contains_key(&c) && cells.runoff_flux[c] as f64 >= flux_threshold * 0.45))
-            && in_river_count[c] == 0
-        {
+        if cell_is_river(c) && in_river_count[c] == 0 {
             sources.push(c);
         }
     }
@@ -237,6 +272,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         downhill,
         in_river_count,
         lake_outlet_start_pt,
+        lake_outlet_wid,
         next_river_id,
         previously_visited: vec![0u8; n],
         rivers,

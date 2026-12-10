@@ -55,13 +55,23 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
     }
 
     // Sync waterfall names to their parent river's culturally assigned name (deduplicated).
+    // Process downstream-most falls FIRST (`vertex_index` descending per river) so when a river
+    // has two falls of the same kind, the UPSTREAM one is always named "Upper <River> Falls"!
     if let Some(ref mut waterfalls) = state.waterfalls {
         let mut river_name_by_id: FxHashMap<u32, String> = FxHashMap::default();
         for r in &state.rivers {
             river_name_by_id.insert(r.id, r.name.clone());
         }
+        let mut order: Vec<usize> = (0..waterfalls.len()).collect();
+        order.sort_by(|&a, &b| {
+            waterfalls[a]
+                .river_id
+                .cmp(&waterfalls[b].river_id)
+                .then_with(|| waterfalls[b].vertex_index.cmp(&waterfalls[a].vertex_index))
+        });
         let mut used_wf: NameSet = NameSet::default();
-        for wf in waterfalls.iter_mut() {
+        for idx in order {
+            let wf = &mut waterfalls[idx];
             let base = river_name_by_id
                 .get(&wf.river_id)
                 .map(|s| s.trim_end_matches(" River").trim().to_string())

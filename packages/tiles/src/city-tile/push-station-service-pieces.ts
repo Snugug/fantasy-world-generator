@@ -162,12 +162,27 @@ export function openLineEndBands(
     }
     let touchesStation = false;
     for (let i = 0; i < f.coords.length; i++) {
-      const p = f.coords[i]!;
-      const dx = (p[0] - node[0]) * mPerDegLon;
-      const dy = (p[1] - node[1]) * mPerDegLat;
-      if (dx * dx + dy * dy <= maxReachSq) {
+      const a = f.coords[i]!;
+      const ax = (a[0] - node[0]) * mPerDegLon;
+      const ay = (a[1] - node[1]) * mPerDegLat;
+      if (ax * ax + ay * ay <= maxReachSq) {
         touchesStation = true;
         break;
+      }
+      if (i + 1 < f.coords.length) {
+        const b = f.coords[i + 1]!;
+        const bx = (b[0] - node[0]) * mPerDegLon;
+        const by = (b[1] - node[1]) * mPerDegLat;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-6 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+        const cx = ax + dx * t;
+        const cy = ay + dy * t;
+        if (cx * cx + cy * cy <= maxReachSq) {
+          touchesStation = true;
+          break;
+        }
       }
     }
     if (!touchesStation) continue;

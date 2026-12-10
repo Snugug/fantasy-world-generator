@@ -25,11 +25,21 @@ pub fn attach_acute_confluence(
     if pts.len() < 4 {
         return None;
     }
-    let search_r = surf.avg_cell_spacing_m * 1.45;
-    let (parent_idx, raw_v_idx, _, _) = grid.find_nearest_parent(surf, approx_target, search_r)?;
+    // Truncate immediately BEFORE any accidental crossing of an already-evolved river so a
+    // tributary NEVER crosses its parent stem and loops back into a figure-8 pretzel!
+    let (parent_idx, raw_v_idx) = if let Some((cross_seg, hit_r, hit_v)) = grid.find_first_crossing(pts) {
+        let keep = cross_seg.max(2).min(pts.len() - 1);
+        pts.truncate(keep);
+        flux.truncate(keep);
+        (hit_r, hit_v)
+    } else {
+        let search_r = surf.avg_cell_spacing_m * 1.45;
+        let (pi, vi, _, _) = grid.find_nearest_parent(surf, approx_target, search_r)?;
+        (pi, vi)
+    };
     let parent = rivers.get(parent_idx)?;
     let pv_count = parent.coordinates.len() / 2;
-    if pv_count < 3 {
+    if pv_count < 3 || pts.len() < 3 {
         return None;
     }
 
@@ -38,25 +48,29 @@ pub fn attach_acute_confluence(
         [parent.coordinates[k * 2] as f64, parent.coordinates[k * 2 + 1] as f64]
     };
 
-    // Anchor well upstream (up to ~60% of short tributaries, ~6..15 km) so tributaries sweep in a
-    // broad natural Yazoo arc rather than running straight and making a sharp 90-deg corner!
-    let anchor_back = ((pts.len() * 3) / 5).clamp(8, 56).min(pts.len() - 2);
+    // Anchor upstream on the tributary's own bank side, ensuring no segment from `anchor_idx`
+    // to `p_join` crosses any existing river.
+    let anchor_back = ((pts.len() * 2) / 5).clamp(4, 34).min(pts.len() - 2);
     let anchor_idx = pts.len() - 1 - anchor_back;
     let p_anchor = pts[anchor_idx];
 
     // Evaluate candidate join vertices starting at raw_v_idx and sliding downstream along parent
-    // until the entry angle is acute and the approach stays on one side without crossing parent.
+    // until the entry angle is acute and the approach stays strictly non-crossing on one bank side.
     let cell = surf.nearest_cell(approx_target[0], approx_target[1], 0);
     let precip = surf.state.cells.precip_mm[cell] as f64;
-    let max_angle_deg: f64 = if precip < 500.0 { 40.0 } else { 48.0 };
+    let max_angle_deg: f64 = if precip < 500.0 { 42.0 } else { 52.0 };
     let target_angle_deg: f64 = if precip < 500.0 { 24.0 } else { 30.0 };
 
     let mut chosen_v = raw_v_idx.clamp(1, pv_count - 1);
-    let max_slide = (pv_count - 1).min(raw_v_idx + 48);
+    let max_slide = (pv_count - 1).min(raw_v_idx + 40);
     let mut best_score = f64::INFINITY;
+    let mut found_clean_v = false;
 
     for cand_v in raw_v_idx.max(1)..=max_slide {
         let p_join = parent_pt(cand_v);
+        if grid.crosses_any_river(p_anchor, p_join, Some(parent_idx), cand_v) {
+            continue;
+        }
         let p_prev = parent_pt(cand_v.saturating_sub(1));
         let p_next = parent_pt((cand_v + 1).min(pv_count - 1));
         let m_lon = surf.m_per_deg_lon(p_join[1]);
@@ -72,16 +86,22 @@ pub fn attach_acute_confluence(
         let cos_a = ((ax * ux + ay * uy) / a_len).clamp(-1.0, 1.0);
         let angle_deg = cos_a.acos().to_degrees();
 
-        if angle_deg > max_angle_deg {
-            continue;
-        }
-        if grid.crosses_river(p_anchor, p_join, parent_idx, cand_v) {
-            continue;
-        }
-        let score = (angle_deg - target_angle_deg).abs() + (cand_v - raw_v_idx) as f64 * 0.55;
+        let penalty = if angle_deg > max_angle_deg { (angle_deg - max_angle_deg) * 3.0 } else { 0.0 };
+        let score = (angle_deg - target_angle_deg).abs() + penalty + (cand_v - raw_v_idx) as f64 * 0.55;
         if score < best_score {
             best_score = score;
             chosen_v = cand_v;
+            found_clean_v = true;
+        }
+    }
+    // If sliding downstream couldn't find a non-crossing chord, check slightly upstream of raw_v_idx.
+    if !found_clean_v {
+        for cand_v in raw_v_idx.saturating_sub(12).max(1)..raw_v_idx.max(1) {
+            let p_join = parent_pt(cand_v);
+            if !grid.crosses_any_river(p_anchor, p_join, Some(parent_idx), cand_v) {
+                chosen_v = cand_v;
+                break;
+            }
         }
     }
 
@@ -142,10 +162,15 @@ pub fn attach_acute_confluence(
             };
             if s < steps {
                 let hint = surf.nearest_cell(cand[0], cand[1], cell);
-                if !surf.is_dry_land(cand[0], cand[1], hint) || grid.crosses_river(prev_pt, cand, parent_idx, chosen_v) {
+                if !surf.is_dry_land(cand[0], cand[1], hint)
+                    || grid.crosses_any_river(prev_pt, cand, Some(parent_idx), chosen_v)
+                {
                     valid = false;
                     break;
                 }
+            } else if grid.crosses_any_river(prev_pt, cand, Some(parent_idx), chosen_v) {
+                valid = false;
+                break;
             }
             curve_pts.push(cand);
             prev_pt = cand;
@@ -176,11 +201,11 @@ pub fn attach_acute_confluence(
             flux.push(f_start + (f_end - f_start) * t);
         }
     }
-    // Broad dry-land smoothing across the entire approach zone so no 90-deg V-elbow can ever form!
-    let sm_lo = anchor_idx.saturating_sub(18).max(1);
+    // Broad dry-land non-crossing smoothing across the approach zone (never pulls across parent!).
+    let sm_lo = anchor_idx.saturating_sub(14).max(1);
     let sm_hi = pts.len().saturating_sub(1);
     if sm_hi > sm_lo + 1 {
-        for _ in 0..14 {
+        for _ in 0..10 {
             let prev = pts.clone();
             for k in sm_lo..sm_hi {
                 let c = [
@@ -188,7 +213,10 @@ pub fn attach_acute_confluence(
                     0.25 * prev[k - 1][1] + 0.50 * prev[k][1] + 0.25 * prev[k + 1][1],
                 ];
                 let hint = surf.nearest_cell(c[0], c[1], cell);
-                if surf.is_dry_land(c[0], c[1], hint) {
+                if surf.is_dry_land(c[0], c[1], hint)
+                    && !grid.crosses_any_river(pts[k - 1], c, Some(parent_idx), chosen_v)
+                    && !grid.crosses_any_river(c, prev[k + 1], Some(parent_idx), chosen_v)
+                {
                     pts[k] = c;
                 }
             }

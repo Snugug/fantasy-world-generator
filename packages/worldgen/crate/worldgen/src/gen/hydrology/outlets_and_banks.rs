@@ -24,6 +24,7 @@ pub fn build_outlets_and_trunk_polygons(
     flux: &mut Vec<f64>,
     widths: &mut Vec<f64>,
     poly_covered: &[bool],
+    source_lake_wid: Option<i32>,
     mouth_wid: i32,
     mouth_kind: RiverMouthKind,
     rng: &mut Prng,
@@ -31,6 +32,25 @@ pub fn build_outlets_and_trunk_polygons(
     let mut n = pts.len();
     let mut mouth_opening_span = None;
     let mouth_target = if mouth_wid >= 1 { 1u8 } else { 0u8 };
+
+    // 0. If this river originates from a lake, snap its head directly onto the lake's exact
+    //    rendered contour polygon and extend 320 m INSIDE the lake so there is NEVER a dry gap!
+    let mut prepended_lake_start = false;
+    if let (Some(lwid), true) = (source_lake_wid, n >= 2) {
+        if let Some((shore_pt, _, _)) = surf.find_coastline_crossing(pts[1], pts[0], lwid) {
+            pts[0] = shore_pt;
+            let m_lon = surf.m_per_deg_lon(shore_pt[1]);
+            let dx = (shore_pt[0] - pts[1][0]) * m_lon;
+            let dy = (shore_pt[1] - pts[1][1]) * surf.m_per_deg_lat;
+            let dl = (dx * dx + dy * dy).sqrt().max(1.0);
+            let in_lake = surf.offset_m(shore_pt, (dx / dl) * 320.0, (dy / dl) * 320.0);
+            pts.insert(0, in_lake);
+            flux.insert(0, flux[0]);
+            widths.insert(0, widths[0].max(52.0));
+            prepended_lake_start = true;
+            n = pts.len();
+        }
+    }
 
     // 1. Align terminal vertex to exact fractal coastline intersection + smooth estuarine approach
     //    (broad multi-vertex relaxation before the coast so rivers NEVER kink sharply right at the ocean!).
@@ -75,9 +95,9 @@ pub fn build_outlets_and_trunk_polygons(
             let dl = (dx * dx + dy * dy).sqrt().max(1.0);
             let ux = dx / dl;
             let uy = dy / dl;
-            // Keep the short seaward overlap strictly colinear with the smooth approach tangent and
+            // Keep the seaward overlap strictly colinear with the smooth approach tangent and
             // verify it enters open water (never poking back into an adjacent headland!).
-            let ext_pt = surf.offset_m(shore_pt, ux * 150.0, uy * 150.0);
+            let ext_pt = surf.offset_m(shore_pt, ux * 260.0, uy * 260.0);
             let ext_cell = surf.nearest_cell(ext_pt[0], ext_pt[1], 0);
             if surf.state.cells.waterbody_id[ext_cell] == mouth_wid {
                 pts.push(ext_pt);
@@ -136,7 +156,8 @@ pub fn build_outlets_and_trunk_polygons(
                     right_hw[i] = rw;
                     widths[i] = lw + rw;
                 }
-                mouth_blends[i] = (-x / (lb * 0.85)).exp().clamp(0.0, 1.0);
+                let x_blend = (dist_from_mouth[i] - 540.0).max(0.0);
+                mouth_blends[i] = (-x_blend / (lb * 0.85)).exp().clamp(0.0, 1.0);
             }
 
             // Add 1 elongated tidal shoal island ONLY inside very wide outer estuaries (>= 1500 m)
@@ -179,7 +200,8 @@ pub fn build_outlets_and_trunk_polygons(
                     right_hw[i] = rw;
                     widths[i] = lw + rw;
                 }
-                mouth_blends[i] = (-x / (lb * 0.80)).exp().clamp(0.0, 1.0);
+                let x_blend = (dist_from_mouth[i] - 520.0).max(0.0);
+                mouth_blends[i] = (-x_blend / (lb * 0.80)).exp().clamp(0.0, 1.0);
             }
         }
         RiverMouthKind::Simple | RiverMouthKind::Lake => {
@@ -204,29 +226,56 @@ pub fn build_outlets_and_trunk_polygons(
                     right_hw[i] = rw;
                     widths[i] = lw + rw;
                 }
-                mouth_blends[i] = (-x / blend_len).exp().clamp(0.0, 1.0);
+                let x_blend = (dist_from_mouth[i] - 460.0).max(0.0);
+                mouth_blends[i] = (-x_blend / blend_len).exp().clamp(0.0, 1.0);
             }
         }
         RiverMouthKind::Confluence | RiverMouthKind::Delta => {}
     }
 
-    // 3. Record exact mouthOpeningSpan at coastline intersection for coastline mouth clipping.
-    if mouth_wid >= 0 && n >= 2 && widths[n - 1] >= 75.0 {
+    // 3. Record exact mouthOpeningSpan at coastline intersection for ALL ocean/lake mouths (>= 24 m).
+    if mouth_wid >= 0 && n >= 2 && widths[n - 1] >= 24.0 {
         let shore_idx = if n >= 3 && mouth_kind != RiverMouthKind::Delta { n - 2 } else { n - 1 };
         let (nx, ny) = normal_at(surf, pts, shore_idx);
         let p = pts[shore_idx];
+        let l_span = (left_hw[shore_idx] * 1.32).max(52.0);
+        let r_span = (right_hw[shore_idx] * 1.32).max(52.0);
         mouth_opening_span = Some([
-            surf.offset_m(p, nx * left_hw[shore_idx] * 1.28, ny * left_hw[shore_idx] * 1.28),
-            surf.offset_m(p, -nx * right_hw[shore_idx] * 1.28, -ny * right_hw[shore_idx] * 1.28),
+            surf.offset_m(p, nx * l_span, ny * l_span),
+            surf.offset_m(p, -nx * r_span, -ny * r_span),
         ]);
     }
 
     // 4. Sweep unified RiverWaterPolygon ribbons for all contiguous reaches with width >= 46 m
-    //    overlapping adjacent braid/island spans by 1 full segment so polygons weld seamlessly.
+    //    (plus an explicit lake-outlet collar polygon whenever a river emerges from a lake!).
     let mut water_polygons = Vec::new();
+    if prepended_lake_start && n >= 4 {
+        let mut out_end = 2usize;
+        let mut acc_d = 0.0;
+        while out_end + 1 < n && acc_d < 2200.0 {
+            acc_d += surf.dist_m(pts[out_end - 1], pts[out_end]);
+            out_end += 1;
+        }
+        let mut ob = vec![0.0_f64; out_end + 1];
+        let mut d0 = 0.0;
+        for k in 0..=out_end {
+            if k > 0 {
+                d0 += surf.dist_m(pts[k - 1], pts[k]);
+            }
+            ob[k] = (1.0 - ((d0 - 380.0).max(0.0) / 1600.0)).clamp(0.0, 1.0);
+        }
+        let mut l_out = left_hw[0..=out_end].to_vec();
+        let mut r_out = right_hw[0..=out_end].to_vec();
+        l_out[0] = l_out[0].max(36.0) * 1.35;
+        r_out[0] = r_out[0].max(36.0) * 1.35;
+        if let Some(poly) = sweep_river_ribbon(surf, &pts[0..=out_end], &l_out, &r_out, &ob, 1, Vec::new()) {
+            water_polygons.push(poly);
+        }
+    }
+    let cov_off = usize::from(prepended_lake_start);
     let mut i = 0usize;
     while i + 1 < n {
-        let covered = poly_covered.get(i).copied().unwrap_or(false);
+        let covered = i.checked_sub(cov_off).and_then(|ci| poly_covered.get(ci).copied()).unwrap_or(false);
         if covered || widths[i] < 46.0 {
             i += 1;
             continue;
@@ -234,7 +283,7 @@ pub fn build_outlets_and_trunk_polygons(
         let start = i.saturating_sub(1);
         let mut end = i + 1;
         while end + 1 < n
-            && !poly_covered.get(end).copied().unwrap_or(false)
+            && !end.checked_sub(cov_off).and_then(|ci| poly_covered.get(ci).copied()).unwrap_or(false)
             && widths[end] >= 40.0
         {
             end += 1;

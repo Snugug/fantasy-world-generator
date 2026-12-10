@@ -259,26 +259,29 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
         }
         basins.push(BasinComponent { cell_ids, max_depth, surface_elev, min_filled });
     }
-    let max_allowed_lake_cells = max(16.0, (n as f64 * 0.08).floor()) as usize;
+    // Cap individual lakes to realistic continental lake sizes (~4..24 cells on a 32k mesh,
+    // never 90-120+ cell inland seas that bisect continents). Larger depressions are filled to
+    // their spill elevation so natural continental river valleys drain across those lowlands.
+    let max_allowed_lake_cells = clamp(round(n as f64 * 0.00075), 10.0, 24.0) as usize;
     let mut major: Vec<usize> = (0..basins.len())
         .filter(|&i| {
             let b = &basins[i];
             let count = b.cell_ids.len();
             count <= max_allowed_lake_cells
-                && ((count >= 4 && b.max_depth >= 18.0) || (count >= 8 && b.max_depth >= 10.0))
+                && ((count >= 4 && b.max_depth >= 16.0) || (count >= 7 && b.max_depth >= 9.0))
         })
         .collect();
     v8_sort_copy(&mut major, |a, b| {
         let (ba, bb) = (&basins[a], &basins[b]);
-        // Favor substantial basins at moderate/lowland elevations (which collect real river catchments)
-        // over tiny isolated high-alpine summit pits.
+        // Favor well-formed moderate basins across lowlands and foothills that collect real
+        // river catchments rather than tiny summit pits or sprawling shallow puddles.
         let score = |x: &BasinComponent| {
-            let elev_pref = if x.surface_elev < 1400.0 { 1.45 } else { 0.75 };
-            (x.cell_ids.len() as f64).powf(1.2) * x.max_depth.sqrt() * elev_pref
+            let elev_pref = if x.surface_elev < 1200.0 { 1.35 } else { 0.85 };
+            (x.cell_ids.len().min(20) as f64).powf(0.85) * x.max_depth.sqrt() * elev_pref
         };
         score(bb) - score(ba)
     });
-    major.truncate(if !endorheic_sink_cells.is_empty() { 11 } else { 12 });
+    major.truncate(if !endorheic_sink_cells.is_empty() { 9 } else { 10 });
     let mut kept = vec![false; basins.len()];
     for &i in &major {
         kept[i] = true;

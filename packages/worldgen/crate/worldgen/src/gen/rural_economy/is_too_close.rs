@@ -277,7 +277,7 @@ pub fn rural_economy_is_too_close(
                 1.0 + on_road_f(0.4) + (if flux >= 5.0 { 0.25 } else { 0.0 }) + prox_bonus + jitter,
             );
         }
-        if flux >= 6.0 && near_road_network {
+        if flux >= 14.0 && near_road_network {
             push(&mut buckets, c, K::Watermill, 1.1 + min(0.4, flux / 40.0) + on_road_f(0.3) + prox_bonus + jitter);
         } else if flux < 4.0
             && slope < 0.03

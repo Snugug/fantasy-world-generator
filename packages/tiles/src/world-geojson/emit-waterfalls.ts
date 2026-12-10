@@ -89,9 +89,11 @@ export function buildWaterfallFeatures(
   for (const wf of waterfalls) {
     const kindCode =
       wf.kind === 'cataract' ? 1 : wf.kind === 'plunge' ? 2 : wf.kind === 'cascade' ? 3 : 4;
-    const upLenM = Math.max(75, Math.min(220, wf.widthMeters * 1.1));
-    const downLenM = Math.max(160, Math.min(480, wf.dropMeters * 8.5 + wf.widthMeters * 1.8));
-    const inWaterW = Math.max(8, wf.widthMeters * 0.90);
+    const upLenM = Math.max(70, Math.min(200, wf.widthMeters * 0.95));
+    const downLenM = Math.max(150, Math.min(440, wf.dropMeters * 7.5 + wf.widthMeters * 1.6));
+    // Full bank-to-bank width (1.04x) so whitewater spans edge-to-edge without leaving two
+    // parallel dark-blue margins framing a recessed sticker!
+    const inWaterW = Math.max(12, wf.widthMeters * 1.04);
 
     const rv = riverById.get(wf.riverId);
     let lineCoords = rv ? sliceRiverAlongWaterfall(rv, wf.vertexIndex, upLenM, downLenM, mPerDegLat) : [];

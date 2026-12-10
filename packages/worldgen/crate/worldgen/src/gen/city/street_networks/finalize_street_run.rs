@@ -23,13 +23,14 @@ impl StreetNetworkState {
             if len >= 5.0 {
                 self.raw_lines.push(raw_line(tier, std::mem::take(run), width_m));
                 if let Some(ab) = *active_bank_b_bridge {
-                    // Never build a bridge terminating on a tiny delta sliver (< 22 m dry bank!).
-                    if len >= 22.0 && ab.bank_a_len >= 22.0 {
+                    // Never build a bridge terminating on a tiny sliver (< 10 m dry bank), while
+                    // allowing riverside boulevards and connectivity approaches to bridge cleanly.
+                    if len >= 10.0 && ab.bank_a_len >= 10.0 {
                         let BankBBridge { p_in, p_out, .. } = ab;
                         let max_span = match tier {
-                            CityStreetTier::CanopyWalk => 110.0,
-                            CityStreetTier::Arterial | CityStreetTier::Causeway => 380.0,
-                            _ => 240.0,
+                            CityStreetTier::CanopyWalk => 120.0,
+                            CityStreetTier::Arterial | CityStreetTier::Causeway => 580.0,
+                            _ => 360.0,
                         };
                         let raw_span = math::hypot2(p_out[0] - p_in[0], p_out[1] - p_in[1]);
 
@@ -93,12 +94,12 @@ impl StreetNetworkState {
                                     if snapped_perp {
                                         let da = math::hypot2(p_in[0] - b0[0], p_in[1] - b0[1]);
                                         let db = math::hypot2(p_out[0] - b1[0], p_out[1] - b1[1]);
-                                        if (3.0..=150.0).contains(&da)
+                                        if (3.0..=210.0).contains(&da)
                                             && ctx.is_dry((p_in[0] + b0[0]) * 0.5, (p_in[1] + b0[1]) * 0.5, 0.0)
                                         {
                                             self.raw_lines.push(raw_line(tier, vec![p_in, b0], width_m));
                                         }
-                                        if (3.0..=150.0).contains(&db)
+                                        if (3.0..=210.0).contains(&db)
                                             && ctx.is_dry((p_out[0] + b1[0]) * 0.5, (p_out[1] + b1[1]) * 0.5, 0.0)
                                         {
                                             self.raw_lines.push(raw_line(tier, vec![p_out, b1], width_m));

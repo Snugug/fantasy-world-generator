@@ -1,7 +1,9 @@
 //! Port of packages/generator/src/rural-economy/spur-priority.ts.
 
 use super::b::RuralEconomyB;
-use super::default_radius_meters_for::default_radius_meters_for;
+use super::default_radius_meters_for::{
+    default_radius_meters_for, or_num, snap_watermill_to_flowing_bank, spur_priority,
+};
 use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::{RuralEconomyIsTooClose, SiteCandidate};
@@ -32,23 +34,6 @@ pub struct RuralEconomySpurPriority {
     pub seen_arr: Vec<u32>,
     pub settlement_by_cell: FxHashMap<u32, usize>,
     pub sites_for_spurs: Vec<usize>,
-}
-
-fn spur_priority(k: RuralSiteKind) -> f64 {
-    match k {
-        RuralSiteKind::Mine | RuralSiteKind::Quarry | RuralSiteKind::Saltworks => 0.0,
-        RuralSiteKind::Smelter | RuralSiteKind::KilnWorks | RuralSiteKind::BreweryWinery => 1.0,
-        _ => 2.0,
-    }
-}
-
-/// `a || b` on numbers.
-fn or_num(a: f64, b: f64) -> f64 {
-    if fmg_js::truthy(a) {
-        a
-    } else {
-        b
-    }
 }
 
 /// Part of `generateRuralEconomy`: `nextSiteId`, `usedNames`, `usedSiteCells`, `placedOreMineCells`,
@@ -137,8 +122,16 @@ pub fn rural_economy_spur_priority(
             if used_site_cells.contains(&c) {
                 continue;
             }
-            let lon = mesh.cell_lon[cu] as f64;
-            let lat = mesh.cell_lat[cu] as f64;
+            let (mut lon, mut lat) = (mesh.cell_lon[cu] as f64, mesh.cell_lat[cu] as f64);
+            let mut mill_flow_ang: Option<f64> = None;
+            if kind == RuralSiteKind::Watermill {
+                let Some((bx, by, fang)) = snap_watermill_to_flowing_bank(state, lon, lat, 9000.0) else {
+                    continue;
+                };
+                lon = bx;
+                lat = by;
+                mill_flow_ang = Some(fang);
+            }
             if is_too_close.call(lon, lat, spacing_mult) {
                 continue;
             }
@@ -224,7 +217,9 @@ pub fn rural_economy_spur_priority(
             used_names.insert(full_name.clone());
 
             // Orientation aligned to river flow, hillslope contour, or gentle deterministic angle
-            let orientation_rad = if flux >= 6.0 {
+            let orientation_rad = if let Some(fang) = mill_flow_ang {
+                fang
+            } else if flux >= 6.0 {
                 b_part.flow_angle[cu] as f64
             } else if slope >= 0.025 {
                 b_part.flow_angle[cu] as f64 + PI * 0.5

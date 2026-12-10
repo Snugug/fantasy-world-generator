@@ -105,7 +105,7 @@ pub fn trace_sinuous_distributary(
                         ey = by / bl;
                     }
                 }
-                let sea_ext = surf.offset_m(shore, ex * 110.0, ey * 110.0);
+                let sea_ext = surf.offset_m(shore, ex * 240.0, ey * 240.0);
                 let ext_cell = surf.nearest_cell(sea_ext[0], sea_ext[1], c_cell);
                 if surf.state.cells.waterbody_id[ext_cell] == mouth_wid {
                     pts.push(sea_ext);
@@ -202,7 +202,7 @@ pub fn compute_delta_opening_span(
     let dl = (dx * dx + dy * dy).sqrt().max(1.0);
     let nx = -dy / dl;
     let ny = dx / dl;
-    let hw = (widths[shore_idx] * 0.95).max(85.0);
+    let hw = (widths[shore_idx] * 1.18).max(95.0);
     Some([surf.offset_m(p_shore, nx * hw, ny * hw), surf.offset_m(p_shore, -nx * hw, -ny * hw)])
 }
 
@@ -287,10 +287,14 @@ pub fn compute_delta_arm_profile(
         // Gentle realistic Nile/Mississippi distributary widening (1.0 -> 1.48x, never giant square blocks).
         let flare = if reached_water { 1.0 + 0.48 * u.powf(2.4) } else { 1.0 - 0.05 * u };
         widths.push((smooth_w * flare).clamp(36.0, 520.0));
+        // Keep delta arms rich river blue inland, then blend smoothly to full ocean color (1.0)
+        // over the final ~2 km approaching the coastline (reaching 1.0 right before the stencil edge).
         let b = if reached_water {
-            ((u - 0.34) / 0.66).clamp(0.0, 1.0).powf(1.25)
+            let u_shore = ((len_pts.saturating_sub(2) as f64) / (len_pts - 1).max(1) as f64).clamp(0.76, 0.94);
+            let u_start = (u_shore - 0.28).max(0.45);
+            ((u - u_start) / (u_shore - u_start).max(0.10)).clamp(0.0, 1.0).powf(1.2)
         } else {
-            (depth as f64 * 0.06 + u * 0.06).clamp(0.0, 0.22)
+            (depth as f64 * 0.04 + u * 0.04).clamp(0.0, 0.14)
         };
         blends.push(b);
     }

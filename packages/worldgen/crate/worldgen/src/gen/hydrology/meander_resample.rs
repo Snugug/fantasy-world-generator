@@ -230,3 +230,43 @@ pub fn compute_slopes_and_widths(
     }
     (elevs, slopes, widths)
 }
+
+/// Offsets a headwater spring organically off the Voronoi cell centroid toward an uphill ridge
+/// flank so rivers emerge from hillsides rather than dead-center beneath cell/forest labels.
+pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_cell: Option<usize>) -> Point2D {
+    let mesh = &surf.state.mesh;
+    let cells = &surf.state.cells;
+    let c0 = [mesh.cell_lon[src] as f64, mesh.cell_lat[src] as f64];
+    let h0 = cells.elevation_meters[src] as f64;
+    let m_lon = surf.m_per_deg_lon(c0[1]);
+    let s = mesh.cell_neighbor_offsets[src] as usize;
+    let e = mesh.cell_neighbor_offsets[src + 1] as usize;
+    let (mut ux, mut uy) = (0.0_f64, 0.0_f64);
+    for i in s..e {
+        let nb = mesh.cell_neighbor_ids[i] as usize;
+        if cells.waterbody_id[nb] != -1 {
+            continue;
+        }
+        let dh = (cells.elevation_meters[nb] as f64 - h0).max(0.0);
+        if dh > 0.5 {
+            let dx = (mesh.cell_lon[nb] as f64 - c0[0]) * m_lon;
+            let dy = (mesh.cell_lat[nb] as f64 - c0[1]) * surf.m_per_deg_lat;
+            let l = (dx * dx + dy * dy).sqrt().max(1.0);
+            ux += (dx / l) * dh;
+            uy += (dy / l) * dh;
+        }
+    }
+    if ux.hypot(uy) < 1e-3 {
+        if let Some(nc) = next_cell {
+            ux = (c0[0] - mesh.cell_lon[nc] as f64) * m_lon;
+            uy = (c0[1] - mesh.cell_lat[nc] as f64) * surf.m_per_deg_lat;
+        }
+    }
+    let len = ux.hypot(uy).max(1.0);
+    let base_ang = (uy / len).atan2(ux / len);
+    let hash = ((src as u64).wrapping_mul(2654435761) >> 16) as f64 / 65536.0;
+    let ang = base_ang + (hash - 0.5) * 0.95;
+    let radius_m = surf.avg_cell_spacing_m * (0.24 + 0.18 * ((hash * 7.3).fract()));
+    let cand = surf.offset_m(c0, ang.cos() * radius_m, ang.sin() * radius_m);
+    if surf.is_dry_land(cand[0], cand[1], src) { cand } else { c0 }
+}

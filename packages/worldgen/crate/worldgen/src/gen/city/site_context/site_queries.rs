@@ -84,7 +84,9 @@ impl SiteQueries {
             if self.local_river_polys.iter().any(|p| p.river_id == run.river_id) {
                 continue;
             }
-            let reach = run.half_width_m + extra_margin_m;
+            // Enforce a minimum 9 m urban stream half-width so headwater streams through cities
+            // always clear building lots and receive clean street bridges instead of slicing through houses.
+            let reach = run.half_width_m.max(9.0) + extra_margin_m;
             let [b_min_x, b_min_y, b_max_x, b_max_y] = run.bbox;
             if x < b_min_x - reach || x > b_max_x + reach || y < b_min_y - reach || y > b_max_y + reach {
                 continue;
@@ -113,7 +115,9 @@ impl SiteQueries {
             return true;
         }
         for run in &self.local_river_runs {
-            let reach = run.half_width_m + extra_margin_m;
+            // Enforce a minimum 9 m urban stream half-width so headwater streams through cities
+            // always clear building lots and receive clean street bridges instead of slicing through houses.
+            let reach = run.half_width_m.max(9.0) + extra_margin_m;
             let [b_min_x, b_min_y, b_max_x, b_max_y] = run.bbox;
             if max_x >= b_min_x - reach && min_x <= b_max_x + reach && max_y >= b_min_y - reach && min_y <= b_max_y + reach {
                 return true;
@@ -153,8 +157,8 @@ impl SiteQueries {
         if !self.is_in_river(mid[0], mid[1], 0.0) {
             return None;
         }
-        // Sample 18 angles across [0, PI) up to 440 m to find the true shortest bank-to-bank
-        // perpendicular span even across wide lowland rivers (180..380 m).
+        // Sample 18 angles across [0, PI) up to 640 m to find the true shortest bank-to-bank
+        // perpendicular span even across major lowland rivers (200..580 m, e.g. capital rivers).
         let mut best: Option<(Pt, Pt, f64)> = None;
         for step_a in 0..18 {
             let ang = (step_a as f64 / 18.0) * std::f64::consts::PI;
@@ -162,7 +166,7 @@ impl SiteQueries {
             let uy = ang.sin();
             let mut d_pos = None;
             let mut d_neg = None;
-            for step in 1..=55 {
+            for step in 1..=80 {
                 let d = step as f64 * 8.0;
                 if d_pos.is_none() {
                     let x = mid[0] + ux * d;

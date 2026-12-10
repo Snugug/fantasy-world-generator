@@ -120,22 +120,27 @@ impl StreetNetworkState {
                     let before_br = self.emitted_bridges.len();
                     // End cleanly at both receiving road centerlines
                     self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, true, false, true);
-                    if self.raw_lines.len() > before || self.emitted_bridges.len() > before_br {
+                    let linked_directly = if bp.crosses_riv {
+                        self.emitted_bridges.len() > before_br
+                    } else {
+                        self.raw_lines.len() > before
+                    };
+                    if linked_directly {
                         linked_any = true;
-                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 440.0 {
-                        // Snap direct fallback bridge to shortest perpendicular span (up to 380 m masonry)
-                        // AND connect both dry approaches (`bp.a -> b0` and `b1 -> bp.b`) so trans-river
-                        // urban districts (like Xingdu & Tuberg) never end up isolated or floating!
+                    } else if bp.crosses_riv && bp.dist >= 8.0 && bp.dist <= 640.0 {
+                        // Snap direct fallback bridge to shortest perpendicular span (up to 580 m
+                        // multi-pier masonry viaduct) and connect both dry approaches cleanly so
+                        // trans-river cities (like Hanzhou, Tuberg, Xingdu) are never severed!
                         let (p_a, p_b) = match ctx.queries.shortest_river_crossing(bp.a, bp.b) {
-                            Some((pa, pb, perp_span)) if perp_span <= 380.0 => (pa, pb),
-                            Some((_, _, perp_span)) if perp_span > 380.0 => continue,
-                            _ if bp.dist <= 380.0 => (bp.a, bp.b),
+                            Some((pa, pb, perp_span)) if perp_span <= 580.0 => (pa, pb),
+                            Some((_, _, perp_span)) if perp_span > 580.0 => continue,
+                            _ if bp.dist <= 580.0 => (bp.a, bp.b),
                             _ => continue,
                         };
                         let bdx = p_b[0] - p_a[0];
                         let bdy = p_b[1] - p_a[1];
                         let span = math::hypot2(bdx, bdy);
-                        if span < 8.0 || span > 380.0 {
+                        if span < 8.0 || span > 580.0 {
                             continue;
                         }
                         let ux = bdx / span;

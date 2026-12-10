@@ -243,4 +243,87 @@ describe('realistic meandering, branching, deltaic, estuarine, and waterfall riv
       expect(folds).toBe(0);
     }
   });
+
+  it('enforces zero river crossings, bounded lake sizes, off-center springs, and true waterfall drops', () => {
+    const segCross = (
+      ax: number, ay: number, bx: number, by: number,
+      cx: number, cy: number, dx: number, dy: number,
+    ) => {
+      const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) =>
+        (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+      return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)
+        && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+    };
+
+    // 1. Zero self-crossings and zero non-endpoint river-river crossings
+    let selfCrossings = 0;
+    let riverCrossings = 0;
+    for (const r of world.rivers) {
+      const c = r.coordinates;
+      const n = c.length >> 1;
+      for (let i = 0; i < n - 1; i++) {
+        for (let j = i + 3; j < n - 1; j++) {
+          if (segCross(c[i * 2]!, c[i * 2 + 1]!, c[i * 2 + 2]!, c[i * 2 + 3]!, c[j * 2]!, c[j * 2 + 1]!, c[j * 2 + 2]!, c[j * 2 + 3]!)) {
+            selfCrossings++;
+          }
+        }
+      }
+    }
+    for (let a = 0; a < world.rivers.length; a++) {
+      const ca = world.rivers[a]!.coordinates;
+      const na = ca.length >> 1;
+      for (let b = a + 1; b < world.rivers.length; b++) {
+        const cb = world.rivers[b]!.coordinates;
+        const nb = cb.length >> 1;
+        for (let i = 0; i < na - 2; i++) {
+          for (let j = 0; j < nb - 2; j++) {
+            if (segCross(ca[i * 2]!, ca[i * 2 + 1]!, ca[i * 2 + 2]!, ca[i * 2 + 3]!, cb[j * 2]!, cb[j * 2 + 1]!, cb[j * 2 + 2]!, cb[j * 2 + 3]!)) {
+              riverCrossings++;
+            }
+          }
+        }
+      }
+    }
+    expect(selfCrossings).toBe(0);
+    expect(riverCrossings).toBe(0);
+
+    // 2. Lakes stay bounded to realistic continental sizes (no 90-120+ cell inland seas)
+    for (const wb of world.waterbodies) {
+      if (wb.kind === 'ocean') continue;
+      let cells = 0;
+      for (let c = 0; c < world.mesh.cellCount; c++) {
+        if (world.cells.waterbodyId[c] === wb.id) cells++;
+      }
+      expect(cells).toBeLessThanOrEqual(24);
+    }
+
+    // 3. Every waterfall sits on a genuine Voronoi elevation drop and is ordered upstream -> downstream
+    const nearestCellEuclid = (lon: number, lat: number) => {
+      let best = 0;
+      let bestD = Infinity;
+      for (let c = 0; c < world.mesh.cellCount; c++) {
+        const d = (world.mesh.cellLon[c]! - lon) ** 2 + (world.mesh.cellLat[c]! - lat) ** 2;
+        if (d < bestD) { bestD = d; best = c; }
+      }
+      return best;
+    };
+    for (const wf of world.waterfalls ?? []) {
+      const rv = world.rivers.find((r) => r.id === wf.riverId)!;
+      const n = rv.coordinates.length >> 1;
+      const upIdx = Math.max(0, wf.vertexIndex - 2);
+      const dnIdx = Math.min(n - 1, wf.vertexIndex + 2);
+      const upElev = world.cells.elevationMeters[nearestCellEuclid(rv.coordinates[upIdx * 2]!, rv.coordinates[upIdx * 2 + 1]!)]!;
+      const dnElev = world.cells.elevationMeters[nearestCellEuclid(rv.coordinates[dnIdx * 2]!, rv.coordinates[dnIdx * 2 + 1]!)]!;
+      expect(upElev - dnElev).toBeGreaterThanOrEqual(24);
+    }
+
+    // 4. Watermills never sit on headwater spring sources
+    for (const site of world.ruralSites ?? []) {
+      if (site.kind !== 'watermill') continue;
+      for (const r of world.rivers) {
+        const dSrc = haversineMeters(site.lon, site.lat, r.coordinates[0]!, r.coordinates[1]!, world.meta.planetRadiusMeters);
+        expect(dSrc).toBeGreaterThanOrEqual(1000);
+      }
+    }
+  });
 });

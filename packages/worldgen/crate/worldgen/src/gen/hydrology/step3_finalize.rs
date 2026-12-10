@@ -6,7 +6,7 @@ use super::cell_runoff::HydrologyCellRunoff;
 use super::delta_network::build_organic_delta;
 use super::major_basins::HydrologyMajorBasins;
 use super::outlets_and_banks::build_outlets_and_trunk_polygons;
-use super::river_grid::{sweep_excised_oxbow_polygons, ExcisedOxbow};
+use super::river_grid::{prune_local_self_crossings, sweep_excised_oxbow_polygons, ExcisedOxbow};
 use super::terrain_surface::HydroSurface;
 use super::waterfalls::detect_waterfalls;
 use crate::core::{River, RiverMouthKind, WorldState};
@@ -22,6 +22,7 @@ pub struct EvolvedMainStem {
     pub flux: Vec<f64>,
     pub widths: Vec<f64>,
     pub slopes: Vec<f64>,
+    pub source_lake_wid: Option<i32>,
     pub mouth_wid: i32,
     pub mouth_kind: RiverMouthKind,
     pub parent_river_id: Option<u32>,
@@ -40,19 +41,8 @@ pub fn finalize_evolved_rivers(
     _pending_deltas: &[(usize, i32)],
     river_nav_threshold: f64,
 ) {
-    // Condition Voronoi cell elevations along evolved river valleys BEFORE waterfall detection
-    // so every detected waterfall sits on an actual multi-cell elevation drop (zero flat waterfalls!).
-    incise_river_valleys(state, &cr.rivers);
-
-    let waterfalls = {
+    {
         let surf = HydroSurface::new(state, tg, &mb.filled, &cr.downhill, mb.hydro_seed);
-        let wfs = detect_waterfalls(&surf, &cr.rivers);
-
-        let mut wf_by_river: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
-        for wf in &wfs {
-            wf_by_river.entry(wf.river_id).or_default().push(wf.vertex_index as usize);
-        }
-
         let pinned_offset = cr.rivers.len() - evolved.len();
         let mut finalized_slot_by_id: FxHashMap<u32, usize> = FxHashMap::default();
 
@@ -63,12 +53,15 @@ pub fn finalize_evolved_rivers(
                     rebind_tributary_to_finalized_parent(&surf, &cr.rivers[p_slot], &mut ev);
                 }
             }
-            let wf_verts = wf_by_river.get(&ev.id).map(Vec::as_slice).unwrap_or(&[]);
+            let wf_verts: &[usize] = &[];
+            let mut mouth_blends = vec![0.0_f64; ev.pts.len()];
+            // Remove any tight self-crossing loop BEFORE sweeping trunk/delta water polygons!
+            prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, &mut mouth_blends);
+            ev.slopes.resize(ev.pts.len(), 0.0005);
 
             let mut all_channels = Vec::new();
             let mut all_polys = Vec::new();
             let mut mouth_opening_span = None;
-            let mut mouth_blends = vec![0.0_f64; ev.pts.len()];
 
             let mut used_delta = false;
             let mut delta_apex_idx: Option<usize> = None;
@@ -145,6 +138,7 @@ pub fn finalize_evolved_rivers(
                 &mut ev.flux,
                 &mut ev.widths,
                 &covered,
+                ev.source_lake_wid,
                 ev.mouth_wid,
                 ev.mouth_kind,
                 &mut mb.rng,
@@ -156,8 +150,9 @@ pub fn finalize_evolved_rivers(
             all_polys.extend(out.water_polygons);
             all_polys.extend(sweep_excised_oxbow_polygons(&surf, &ev.excised_oxbows, &ev.pts));
 
-            // Eliminate any sharp reversal fold (`dot <= -0.82`) introduced by delta or shoreline snapping.
+            // Eliminate any sharp reversal fold or apex self-crossing introduced by delta/shoreline snapping.
             prune_reversal_folds(&surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, &mut mouth_blends);
+            prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, &mut mouth_blends);
 
             let mut coords_f32 = Vec::with_capacity(ev.pts.len() * 2);
             for p in &ev.pts {
@@ -188,13 +183,17 @@ pub fn finalize_evolved_rivers(
             };
             finalized_slot_by_id.insert(ev.id, r_slot);
         }
-        wfs
-    };
+    }
 
-    state.set_waterfalls(waterfalls);
-    // Fluvial valley incision: condition Voronoi cell elevations along every finalized river so
-    // priority-flood saddle rims never cause inspected elevations along a river to climb uphill.
+    // Incise finalized river valleys FIRST, then detect waterfalls directly on the FINAL river
+    // vertices so every waterfall sits strictly on an exact multi-dozen-meter Voronoi escarpment
+    // step with zero vertex-index drift!
     incise_river_valleys(state, &cr.rivers);
+    let waterfalls = {
+        let surf = HydroSurface::new(state, tg, &mb.filled, &cr.downhill, mb.hydro_seed);
+        detect_waterfalls(&surf, &cr.rivers)
+    };
+    state.set_waterfalls(waterfalls);
 }
 
 fn incise_river_valleys(state: &mut WorldState, rivers: &[River]) {

@@ -2,7 +2,9 @@
 //!
 //! INTERFACE SETTLED BY THE CITY LEAD: `WaterAreaMask` and `WallsAndWaterResult`.
 
-use crate::core::{ArchitecturalStyle, CityFortNode, CityWallSegment, CityWaterArea, CityWaterLine, Prng};
+use crate::core::{
+    encode_meter_polyline, ArchitecturalStyle, CityFortNode, CityWallSegment, CityWaterArea, CityWaterKind, CityWaterLine, Prng,
+};
 use crate::gen::city::geom_helpers::{inset_poly, rect_poly, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::{CityStyleProfile, WallShape};
@@ -145,4 +147,81 @@ pub fn build_parallel_moat_rings(base_ring: &[Pt], dist_m: f64) -> Option<(Vec<P
         outer.push([p_cur[0] + nx * dist_m, p_cur[1] + ny * dist_m]);
     }
     Some((outer, inner))
+}
+
+/// Emits a Civic Spring Sanctuary (paved stone terrace, stone-curbed spring pool, and stone-lined
+/// headwater canal carrying the emerging stream cleanly out through the city) whenever a river
+/// source (`pts[0]`) lies inside the city footprint.
+pub fn emit_city_spring_sanctuary(
+    part: &mut super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    ctx: &CitySiteContext,
+    m_per_deg_lon: f64,
+    m_per_deg_lat: f64,
+) {
+    let settlement = part.settlement;
+    let cx = part.cx;
+    let cy = part.cy;
+    let base_radius_m = part.base_radius_m;
+    let primary_axis_rad = part.primary_axis_rad;
+    for rv in &ctx.state.rivers {
+        if rv.coordinates.len() < 4 {
+            continue;
+        }
+        let sx = (rv.coordinates[0] as f64 - settlement.lon) * m_per_deg_lon;
+        let sy = (rv.coordinates[1] as f64 - settlement.lat) * m_per_deg_lat;
+        if math::hypot2(sx - cx, sy - cy) <= base_radius_m * 1.05 && !ctx.is_in_ocean_or_lake(sx, sy) {
+            let basin_r = fmg_js::min(32.0, fmg_js::max(20.0, base_radius_m * 0.052));
+            let apron = regular_poly(12.0, basin_r + 16.0, primary_axis_rad, sx, sy);
+            let pool = regular_poly(12.0, basin_r, primary_axis_rad, sx, sy);
+            part.push_water_area(CityWaterKind::Quay, &apron, 9, Some(&pool));
+            part.push_water_area(CityWaterKind::Pond, &pool, 8, None);
+            let canal_pts = extract_city_spring_canal(
+                &rv.coordinates,
+                settlement.lon,
+                settlement.lat,
+                m_per_deg_lon,
+                m_per_deg_lat,
+                cx,
+                cy,
+                base_radius_m,
+            );
+            if canal_pts.len() >= 2 {
+                part.water_lines.push(CityWaterLine {
+                    id: part.water_line_id,
+                    kind: CityWaterKind::Canal,
+                    coords: encode_meter_polyline(&canal_pts),
+                    width_meters: 14.0,
+                    min_zoom: 9,
+                });
+                part.water_line_id += 1;
+            }
+            break;
+        }
+    }
+}
+
+/// Extracts the headwater stream polyline inside a city footprint starting at an in-city river
+/// spring (`pts[0]`) so the city frames the emerging stream in a stone-lined civic canal channel
+/// rather than letting a hairline stream slice unannounced through housing blocks!
+pub fn extract_city_spring_canal(
+    coords: &[f32],
+    sett_lon: f64,
+    sett_lat: f64,
+    m_per_deg_lon: f64,
+    m_per_deg_lat: f64,
+    cx: f64,
+    cy: f64,
+    max_r: f64,
+) -> Vec<Pt> {
+    let vc = coords.len() >> 1;
+    let mut out = Vec::new();
+    for vi in 0..vc.min(16) {
+        let px = (coords[vi * 2] as f64 - sett_lon) * m_per_deg_lon;
+        let py = (coords[vi * 2 + 1] as f64 - sett_lat) * m_per_deg_lat;
+        out.push([px, py]);
+        if vi >= 1 && math::hypot2(px - cx, py - cy) > max_r * 1.15 {
+            break;
+        }
+    }
+    out
 }

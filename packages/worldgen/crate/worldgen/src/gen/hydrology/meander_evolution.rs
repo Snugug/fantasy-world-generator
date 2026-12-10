@@ -134,7 +134,7 @@ pub fn run_hk_meander_stage(
         if let Some(target_ds) = resample_ds_m {
             if iter % 3 == 2 && iter + 1 < iterations {
                 let (_, _, mut w_cur) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
-                let cut = excise_neck_cutoffs(surf, pts, flux, &mut w_cur, 2.2);
+                let cut = excise_neck_cutoffs(surf, pts, flux, &mut w_cur, 2.2, iter + 4 >= iterations);
                 oxbows.extend(cut);
                 let (rp, rf) = resample_uniform(surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
                 *pts = rp;
@@ -145,7 +145,7 @@ pub fn run_hk_meander_stage(
 
     smooth_centerline_dry(surf, pts, 1, 0.20);
     let (_, _, mut widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
-    let final_cut = excise_neck_cutoffs(surf, pts, flux, &mut widths, 1.85);
+    let final_cut = excise_neck_cutoffs(surf, pts, flux, &mut widths, 1.85, true);
     oxbows.extend(final_cut);
     oxbows
 }

@@ -1,6 +1,8 @@
 //! Port of packages/generator/src/city/walls-and-water/push-water-area.ts.
 
-use super::build_wall_circuit_ring::{build_parallel_moat_rings, build_wall_circuit_ring, WaterAreaMask};
+use super::build_wall_circuit_ring::{
+    build_parallel_moat_rings, build_wall_circuit_ring, emit_city_spring_sanctuary, WaterAreaMask,
+};
 use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
 use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
 use crate::core::{
@@ -48,25 +50,9 @@ pub fn walls_and_water_push_water_area(
     let style = part.style;
     let terrain_features = part.terrain_features;
     let water_features = part.water_features;
-    // 1. Civic Springhead Basin when a river source (`pts[0]`) lies inside the city (like Ferida):
-    //    stone-rimmed springhead pool & paved fountain apron seamlessly feeding the headwaters!
     let m_per_deg_lat = ctx.state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
     let m_per_deg_lon = m_per_deg_lat * (settlement.lat * std::f64::consts::PI / 180.0).cos().max(0.15);
-    for rv in &ctx.state.rivers {
-        if rv.coordinates.len() < 4 {
-            continue;
-        }
-        let sx = (rv.coordinates[0] as f64 - settlement.lon) * m_per_deg_lon;
-        let sy = (rv.coordinates[1] as f64 - settlement.lat) * m_per_deg_lat;
-        if math::hypot2(sx - cx, sy - cy) <= base_radius_m * 1.15 && !ctx.is_in_ocean_or_lake(sx, sy) {
-            let basin_r = fmg_js::min(34.0, fmg_js::max(20.0, base_radius_m * 0.055));
-            let apron = regular_poly(12.0, basin_r + 11.0, primary_axis_rad, sx, sy);
-            let pool = regular_poly(12.0, basin_r, primary_axis_rad, sx, sy);
-            part.push_water_area(CityWaterKind::Quay, &apron, 9, Some(&pool));
-            part.push_water_area(CityWaterKind::Pond, &pool, 8, None);
-            break;
-        }
-    }
+    emit_city_spring_sanctuary(part, ctx, m_per_deg_lon, m_per_deg_lat);
 
     // 2. Smooth parallel-bank city moat ONLY when connected to a real nearby river feeder canal
     //    (within 2200 m) or wetland/coastal water table — never floating jagged dry-plain moats!
