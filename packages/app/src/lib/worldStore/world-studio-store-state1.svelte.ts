@@ -31,10 +31,10 @@ import type { WorldStudioStore } from './world-studio-store.js';
 import {
   CLIMATE_BAND_PRESETS,
   type ClimateBandId,
-  DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
   DEFAULT_WORLD_TONE,
+  getDefaultMapWidthKmForTemplate,
   type LandmassTemplate,
   MAP_ASPECT_PRESETS,
   type MapFormatId,
@@ -100,7 +100,7 @@ export class WorldStudioStoreState1 {
 
   aspectPreset = $derived(resolveAspectId(this.formatId, this.orientation));
 
-  mapWidthKm = $state(DEFAULT_MAP_WIDTH_KM);
+  mapWidthKm = $state(getDefaultMapWidthKmForTemplate('continents'));
 
   climateBand = $state<ClimateBandId>('temperate');
 

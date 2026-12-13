@@ -9,6 +9,9 @@ export {
   type GenerationParams,
 } from './world-state/compute-world-bounds.js';
 export {
+  TEMPLATE_DEFAULT_MAP_WIDTH_KM, getDefaultMapWidthKmForTemplate,
+} from './world-state/template-map-width.js';
+export {
   type WorldMeta, type MeshGraph, type WorldCells, type Waterbody, type WorldState, type RailService, type RailServicePattern,
   type RailShortWorking, type RailThroughPortion, GENERATOR_VERSION, createDefaultGenerationParams, createWorldMeta,
 } from './world-state/create-default-generation-params.js';

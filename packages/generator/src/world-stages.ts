@@ -1,6 +1,6 @@
 import {
   computeWorldBounds,
-  DEFAULT_MAP_WIDTH_KM,
+  getDefaultMapWidthKmForTemplate,
   type ClimateBandId,
   type WorldGenerationParams,
   type WorldState,
@@ -49,16 +49,17 @@ export function canonicalJson(value: unknown): string {
  * recomputed for the base as the generate request computes them.
  */
 export function baseParamsOf(params: StageGenerateParams): StageGenerateParams {
+  const baseWidthKm = getDefaultMapWidthKmForTemplate(params.template);
   const base: StageGenerateParams = {
     ...params,
-    mapWidthKm: DEFAULT_MAP_WIDTH_KM,
+    mapWidthKm: baseWidthKm,
     climateBand: BASE_CLIMATE_BAND,
     temperatureOffsetC: BASE_TEMPERATURE_OFFSET_C,
   };
   if (params.bounds !== undefined) {
     base.bounds = computeWorldBounds({
       aspect: params.aspectPreset,
-      mapWidthKm: DEFAULT_MAP_WIDTH_KM,
+      mapWidthKm: baseWidthKm,
       climateBand: BASE_CLIMATE_BAND,
     });
   }
@@ -155,7 +156,8 @@ export class WorldStages {
 
   /** The base params and key of `params`, and the stages after the base, each keyed by all it depends on. */
   private routeOf(seed: number, params: StageGenerateParams) {
-    const mapWidthKm = params.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
+    const baseWidthKm = getDefaultMapWidthKmForTemplate(params.template);
+    const mapWidthKm = params.mapWidthKm ?? baseWidthKm;
     const climateBand = params.climateBand ?? BASE_CLIMATE_BAND;
     const temperatureOffsetC = params.temperatureOffsetC ?? BASE_TEMPERATURE_OFFSET_C;
     const baseParams = baseParamsOf(params);
@@ -164,7 +166,7 @@ export class WorldStages {
     const baseKey = canonicalJson({ seed, params: baseParams });
     const route: { name: StageName; key: string; run: (state: WorldState) => void }[] = [];
     let key = baseKey;
-    if (mapWidthKm !== DEFAULT_MAP_WIDTH_KM) {
+    if (mapWidthKm !== baseWidthKm) {
       key = canonicalJson({ after: key, mapWidthKm });
       route.push({ name: 'width', key, run: (s) => this.fns.rescale(s, mapWidthKm) });
     }

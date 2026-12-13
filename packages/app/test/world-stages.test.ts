@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeWorldBounds,
+  getDefaultMapWidthKmForTemplate,
   resolveAspectId,
   type ClimateBandId,
   type WorldState,
@@ -37,9 +38,11 @@ const realFns: StageFns = {
   clone: (state) => structuredClone(state),
 };
 
+const CONTINENTS_BASE_WIDTH_KM = getDefaultMapWidthKmForTemplate('continents');
+
 /** Generate-request params as the app sends them, at a compact 1,500-cell mesh for fast real-pipeline checks. */
 function paramsFor(
-  mapWidthKm = 3200,
+  mapWidthKm = CONTINENTS_BASE_WIDTH_KM,
   climateBand: ClimateBandId = 'temperate',
   rotationQuarterTurns: 0 | 1 | 2 | 3 = 0,
   settlementCount: number | 'auto' = 16,
@@ -141,12 +144,12 @@ describe('a world shown before its rail is planned', () => {
   it('a Width change from the finished staged world equals the direct build', () => {
     for (const settlementCount of ['auto', 16] as const) {
       const stages = new WorldStages(realFns);
-      const shown = stages.build(SEED, paramsFor(3200, 'temperate', 0, settlementCount), { stageTransport: true });
+      const shown = stages.build(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'temperate', 0, settlementCount), { stageTransport: true });
       expect(shown.unfinished).toBe(true);
       // The transport worker plans on a copy and hands the finished copy back.
       const finished = structuredClone(shown.state);
       completeTransportNetworks(finished);
-      stages.keep(SEED, paramsFor(3200, 'temperate', 0, settlementCount), finished);
+      stages.keep(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'temperate', 0, settlementCount), finished);
 
       const targetWidth = settlementCount === 'auto' ? 1800 : 4200;
       const routed = stages.build(SEED, paramsFor(targetWidth, 'temperate', 0, settlementCount));
@@ -182,11 +185,11 @@ describe('the stage cache', () => {
 
   it('skips a stage whose setting is the base value, and a repeat build reuses the last stage', () => {
     const { stages, calls, reset } = counting();
-    stages.build(SEED, paramsFor(3200, 'polar'));
+    stages.build(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'polar'));
     expect(calls).toEqual({ generate: 1, staged: 0, rescale: 0, climate: 1 });
 
     reset();
-    expect(stages.build(SEED, paramsFor(3200, 'polar')).resumedFrom).toBe('climate');
+    expect(stages.build(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'polar')).resumedFrom).toBe('climate');
     expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 0 });
   });
 
@@ -232,8 +235,17 @@ describe('stage keys and the requests the store sends', () => {
 
   it("the base's bounds are those a generate request at the base settings sends", () => {
     const s = { ...settings(), mapWidthKm: 6000, climateBand: 'polar' as const, temperatureOffsetC: -4 };
-    const atBase = { ...s, mapWidthKm: 3200, climateBand: 'temperate' as const, temperatureOffsetC: 0 };
+    const atBase = { ...s, mapWidthKm: CONTINENTS_BASE_WIDTH_KM, climateBand: 'temperate' as const, temperatureOffsetC: 0 };
     expect(baseParamsOf(generateRequestFor(s).params)).toEqual(generateRequestFor(atBase).params);
+  });
+
+  it('a non-continents template at its automatic width is a pure base build with no rescale stage', () => {
+    const { stages, calls } = counting();
+    const pangeaWidth = getDefaultMapWidthKmForTemplate('pangea');
+    const req = generateRequestFor({ ...settings(), template: 'pangea', mapWidthKm: pangeaWidth });
+    const built = stages.build(SEED, req.params, { stageTransport: true });
+    expect(built.unfinished).toBe(true);
+    expect(calls).toEqual({ generate: 1, staged: 1, rescale: 0, climate: 0 });
   });
 
   it('a request copied as the worker receives it, its keys in any order, finds the same stages', () => {
