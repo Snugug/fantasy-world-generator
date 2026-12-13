@@ -1,5 +1,6 @@
 import {
   computeWorldBounds,
+  getDefaultMapWidthKmForTemplate,
   type RealizedSettlementGeometry,
   type Route,
   type Settlement,
@@ -11,11 +12,13 @@ import { CALIBRATION_BUILDERS, calibrationBuilderReady } from './golden-worlds.j
 import { cachedCityData, cachedWorld, hasCachedWorld } from './world-cache.js';
 
 /**
- * The owner's world: the app's options for seed 2026, continents, 3,200 km wide. Those options are
- * the generator's defaults spelt out, so it is the calibration world `continents-2026` and is kept
- * and tested once, under that name (world-generation.test.ts holds that the two are one world).
+ * The owner's world: the app's options for seed 2026, continents, at its automatic map width.
+ * Those options are the generator's defaults spelt out, so it is the calibration world
+ * `continents-2026` and is kept and tested once, under that name.
  */
 export const OWNER_WORLD = 'continents-2026';
+
+const OWNER_WORLD_WIDTH_KM = getDefaultMapWidthKmForTemplate('continents');
 
 /** The app's options for the owner's world. */
 export const OWNER_WORLD_OPTIONS = {
@@ -25,10 +28,10 @@ export const OWNER_WORLD_OPTIONS = {
   formatId: '16:9',
   orientation: 'landscape',
   rotationQuarterTurns: 0,
-  mapWidthKm: 3200,
+  mapWidthKm: OWNER_WORLD_WIDTH_KM,
   climateBand: 'temperate',
   temperatureOffsetC: 0,
-  bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: 3200, climateBand: 'temperate' }),
+  bounds: computeWorldBounds({ aspect: '16:9', mapWidthKm: OWNER_WORLD_WIDTH_KM, climateBand: 'temperate' }),
   targetCellCount: 32000,
   polityCount: 8,
   settlementCount: 'auto',

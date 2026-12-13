@@ -16,11 +16,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   computeWorldBounds,
-  DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
   DEFAULT_WORLD_TONE,
+  getDefaultMapWidthKmForTemplate,
   resolveAspectId,
+  type LandmassTemplate,
   type WorldState,
 } from '@fantasy-maps/core';
 import { WorldStages, type StageGenerateParams } from '../../generator/src/world-stages.js';
@@ -45,13 +46,14 @@ const dumpAt = args.indexOf('--dump');
 const dump = dumpAt >= 0 ? args[dumpAt + 1] : undefined;
 
 // The studio's defaults (packages/app/src/lib/persistence/slices/world-settings.ts).
+const template = (overrides.template ?? 'continents') as LandmassTemplate;
 const s = {
   seed,
-  template: 'continents',
+  template,
   formatId: '16:9',
   orientation: 'landscape',
   rotationQuarterTurns: 0,
-  mapWidthKm: DEFAULT_MAP_WIDTH_KM,
+  mapWidthKm: getDefaultMapWidthKmForTemplate(template),
   climateBand: 'temperate',
   temperatureOffsetC: 0,
   targetCellCount: DEFAULT_TARGET_CELL_COUNT,

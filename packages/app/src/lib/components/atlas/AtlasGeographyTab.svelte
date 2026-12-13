@@ -108,16 +108,21 @@
 <div class="section-group">
   <div class="dimensions-header">
     <span class="field-label">Dimensions</span>
-    <button
-      type="button"
-      data-testid="rotate-map-button"
-      class="icon-btn"
-      aria-label="Rotate map 90° clockwise"
-      title="Rotate map 90° clockwise"
-      onclick={() => store.rotateMap()}
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
-    </button>
+    <div class="dimensions-meta">
+      <span data-testid="map-width-readout" class="metric-readout tabular">
+        {formatMapWidth(store.mapWidthKm, store.distanceUnit)}
+      </span>
+      <button
+        type="button"
+        data-testid="rotate-map-button"
+        class="icon-btn"
+        aria-label="Rotate map 90° clockwise"
+        title="Rotate map 90° clockwise"
+        onclick={() => store.rotateMap()}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
+      </button>
+    </div>
   </div>
 
   <div class="format-grid" role="group" aria-label="Sheet Format">
@@ -145,27 +150,6 @@
       </button>
     {/each}
   </div>
-</div>
-
-<div class="section-group slider-stack">
-  <div class="slider-header">
-    <label for="map-width-slider" class="field-label">Width</label>
-    <span data-testid="map-width-readout" class="metric-readout tabular">
-      {formatMapWidth(store.mapWidthKm, store.distanceUnit)}
-    </span>
-  </div>
-  <input
-    id="map-width-slider"
-    name="mapWidthKm"
-    data-testid="map-width-slider"
-    type="range"
-    min="500"
-    max="12000"
-    step="100"
-    class="studio-range"
-    bind:value={store.mapWidthKm}
-    onchange={() => store.setMapWidthKm(store.mapWidthKm)}
-  />
 </div>
 
 <div class="section-group">
@@ -239,6 +223,12 @@
     gap: 0.5rem;
   }
 
+  .dimensions-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
   .format-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -301,16 +291,6 @@
 
   .format-card.active .format-badge {
     font-weight: 500;
-  }
-
-  .slider-stack {
-    gap: 0.25rem;
-  }
-
-  .slider-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
   }
 
   .climate-row {
