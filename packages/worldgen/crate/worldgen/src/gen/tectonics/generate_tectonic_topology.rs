@@ -5,6 +5,7 @@ use super::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
 use super::plate_counts::tectonic_topology_plate_counts;
 use super::sculpt_belt_ranges::tectonic_topology_sculpt_belt_ranges;
 use super::sculpt_free_hill::tectonic_topology_sculpt_free_hill;
+use super::sculpt_pangea::sculpt_pangea_supercontinent;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
 use fmg_js::min;
 
@@ -19,27 +20,7 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
     if tpl == T::Continents || tpl == T::Continent {
         tectonic_topology_sculpt_free_hill(&mut ctx);
     } else if tpl == T::Pangea {
-        for _ in 0..10 {
-            let tx = ctx.rng.range(0.18, 0.56) * r;
-            let ty = ctx.rng.range(0.18, 0.82);
-            let c = ctx.find_nearest_cell(tx, ty, None);
-            let peak = ctx.rng.range(44.0, 60.0);
-            ctx.sculpt_plate_hill(c, peak, 0, 0.0, blob_power, false);
-        }
-        for _ in 0..9 {
-            let tx = ctx.rng.range(0.44, 0.82) * r;
-            let ty = ctx.rng.range(0.18, 0.82);
-            let c = ctx.find_nearest_cell(tx, ty, None);
-            let peak = ctx.rng.range(42.0, 58.0);
-            ctx.sculpt_plate_hill(c, peak, 0, 0.0, blob_power, false);
-        }
-        for _ in 0..3 {
-            let tx = ctx.rng.range(0.70, 0.90) * r;
-            let ty = ctx.rng.range(0.38, 0.62);
-            let c = ctx.find_nearest_cell(tx, ty, None);
-            let depth = ctx.rng.range(24.0, 38.0);
-            ctx.sculpt_pit(c, depth, shelf_blob_power);
-        }
+        sculpt_pangea_supercontinent(&mut ctx);
     } else if tpl == T::OldWorld {
         let hill = |ctx: &mut super::find_nearest_cell::TectonicTopologyFindNearestCell<'_, '_>,
                         xr: [f64; 2],

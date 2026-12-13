@@ -6,7 +6,7 @@ import type { GenerateTectonicTopologyArgs } from './generate-tectonic-topology-
 export function tectonicTopologySculptPlateHill(args: GenerateTectonicTopologyArgs, findNearestCellPart: TectonicTopologyFindNearestCell) {
   const { gen } = args;
   const {
-    bfsChange, bfsStamp, blobPower, cellU, cellV, cellX, cellY, detailNoise, divergentPairs, mesh, n, nextBfsId, noise, pairKey,
+    bfsChange, bfsStamp, blobPower, cellU, cellV, cellX, cellY, detailNoise, divergentPairs, linePower, mesh, n, nextBfsId, noise, pairKey,
     plateIdArr, plates, riftClearField, rng, shelfBlobPower, tpl,
   } = findNearestCellPart;
   /**
@@ -64,7 +64,7 @@ export function tectonicTopologySculptPlateHill(args: GenerateTectonicTopologyAr
               damp *= 0.22;
             }
           } else if (plates[nbPlateId - 1]!.crustKind === 'oceanic') {
-            stepPow = Math.min(basePow, shelfBlobPower);
+            stepPow = Math.min(basePow, tpl === 'pangea' ? linePower : shelfBlobPower);
           }
         }
 
@@ -81,6 +81,17 @@ export function tectonicTopologySculptPlateHill(args: GenerateTectonicTopologyAr
           const effClear = ellipDist * 0.5 + edgeWarp;
           if (effClear < 0.095) {
             damp *= 0.20 + 0.80 * smoothstep(-0.02, 0.095, effClear);
+          }
+        } else if (tpl === 'pangea') {
+          const dxE = (cellU[nb]! - 0.5) * 2;
+          const dyE = (cellV[nb]! - 0.5) * 2;
+          const ellipDist = 1 - Math.hypot(dxE, dyE);
+          const edgeWarp =
+            0.11 * noise.fbm(cellX[nb]! * 2.4 + 2.1, cellY[nb]! * 2.4 - 1.7, 3) +
+            0.035 * detailNoise.fbm(cellX[nb]! * 6.2 - 2.9, cellY[nb]! * 6.2 + 3.8, 2);
+          const effClear = ellipDist * 0.5 + edgeWarp;
+          if (effClear < 0.145) {
+            damp *= 0.16 + 0.84 * smoothstep(0.015, 0.145, effClear);
           }
         }
 
@@ -101,7 +112,7 @@ export function tectonicTopologySculptPlateHill(args: GenerateTectonicTopologyAr
       } else {
         // Gentle continental shield dome ceiling (h <= 47): overlapping core hills build a solid,
         // confident interior (lowlands + rolling uplands) that tapers naturally into varied shelves!
-        const maxShield = tpl === 'old-world' || tpl === 'pangea' ? 49.0 : 47.0;
+        const maxShield = tpl === 'pangea' ? 42.0 : tpl === 'old-world' ? 49.0 : 47.0;
         const headroom = Math.max(0, (maxShield - cur) / maxShield);
         const effDelta = cur < 24 ? delta : delta * (0.34 + 0.66 * headroom);
         gen.h[c] = Math.min(maxShield, cur + effDelta * (cur < 23 ? 1.0 : Math.max(0.14, headroom * 1.22)));

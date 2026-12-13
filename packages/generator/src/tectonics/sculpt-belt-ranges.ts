@@ -130,6 +130,18 @@ export function tectonicTopologySculptBeltRanges(
         const leadAlign = (relX * p.vx + relY * p.vy) / (rLen * vLen);
         if (leadAlign < 0.35) continue;
       }
+      if (tpl === 'pangea') {
+        // Coastal subduction ranges on Pangaea ONLY where an oceanic plate is genuinely
+        // converging strongly (intensity >= 0.52) and well clear of interior collision sutures —
+        // never wrapping the coastline in artificial coastal mountains!
+        if (
+          d > 0.130 ||
+          subContField.intensity[c]! < 0.52 ||
+          collisionField.dist[c]! <= 0.10
+        ) {
+          continue;
+        }
+      }
       subBeltMask[c] = 1;
     }
   }
@@ -138,15 +150,29 @@ export function tectonicTopologySculptBeltRanges(
     if (tpl === 'old-world') {
       subBeltMask.fill(0);
     }
-    const subRangesBuilt = sculptBeltRanges(subBeltMask, [46, 62], 4, 0.09, 1, 10);
-  // 2) Continent-continent collision sutures (Himalayan/Alpine spines)
+    const subRangesBuilt = sculptBeltRanges(
+      subBeltMask,
+      tpl === 'pangea' ? [40, 54] : [46, 62],
+      tpl === 'pangea' ? 1 : 4,
+      0.09,
+      1,
+      10,
+    );
+  // 2) Continent-continent collision sutures (Himalayan/Alpine & Central Pangean / Uralian spines)
   const collBeltMask = new Uint8Array(n);
   for (let c = 0; c < n; c++) {
     if (gen.h[c]! >= 20.0 && collisionField.dist[c]! <= 0.085) {
       collBeltMask[c] = 1;
     }
   }
-  const collRangesBuilt = sculptBeltRanges(collBeltMask, [50, 66], 3, 0.08, 0, 30);
+  const collRangesBuilt = sculptBeltRanges(
+    collBeltMask,
+    tpl === 'pangea' ? [52, 68] : [50, 66],
+    3,
+    0.08,
+    0,
+    30,
+  );
   // 3) Ancient craton interior ranges (Appalachian / Ural style) on broad continents so every world
   //    has realistic interior mountain divides even on quieter passive plates!
   //    Skip on `old-world` when its E-W collision belt is already built so prevailing westerlies
@@ -154,9 +180,13 @@ export function tectonicTopologySculptBeltRanges(
   const targetInteriorRanges =
     tpl === 'old-world' && subRangesBuilt + collRangesBuilt >= 1
       ? 0
-      : subRangesBuilt + collRangesBuilt < 2
-        ? 3
-        : 1;
+      : tpl === 'pangea'
+        ? collRangesBuilt >= 2
+          ? 0
+          : 1
+        : subRangesBuilt + collRangesBuilt < 2
+          ? 3
+          : 1;
   let interiorBuilt = 0;
   for (const plate of plates) {
     if (interiorBuilt >= targetInteriorRanges) break;

@@ -60,12 +60,12 @@ export const TECTONIC_REGIMES: Readonly<Record<TectonicTemplateId, TectonicRegim
     volcanoCount: [10, 22],
   },
   pangea: {
-    targetLandFrac: [0.46, 0.62],
+    targetLandFrac: [0.32, 0.42],
     seaRinged: true,
-    plateCount: [6, 8],
-    riftClearance: 0.015,
-    orogenyScale: 1.04,
-    islandArcScale: 0.72,
+    plateCount: [8, 9],
+    riftClearance: 0.0,
+    orogenyScale: 1.08,
+    islandArcScale: 0.58,
     volcanoCount: [10, 18],
   },
   'old-world': {

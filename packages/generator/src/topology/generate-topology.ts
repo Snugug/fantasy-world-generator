@@ -34,12 +34,25 @@ function calibrateSeaContour(
   const idx = clamp(Math.floor((1 - targetFrac) * interior.length), 0, interior.length - 1);
   const rawSeaH = interior[idx]!;
   if (rawSeaH <= 1.5) {
+    if (rawSeaH <= 0.05) {
+      const shift = 20 - rawSeaH;
+      for (let c = 0; c < n; c++) {
+        if (!boundaryOpen && mesh.cellBoundaryFlags[c] === 1) continue;
+        if (gen.h[c]! > 0.05) {
+          gen.h[c] = clamp(gen.h[c]! + shift, 0, 99);
+        }
+      }
+      return;
+    }
     const shift = 20 - rawSeaH;
-    const minShiftFloor = Math.max(0.02, rawSeaH * 0.5);
+    const oceanScale = 18.0 / rawSeaH;
     for (let c = 0; c < n; c++) {
       if (!boundaryOpen && mesh.cellBoundaryFlags[c] === 1) continue;
-      if (gen.h[c]! >= minShiftFloor) {
-        gen.h[c] = clamp(gen.h[c]! + shift, 0, 99);
+      const v = gen.h[c]!;
+      if (v >= rawSeaH) {
+        gen.h[c] = clamp(v + shift, 0, 99);
+      } else {
+        gen.h[c] = clamp(v * oceanScale, 0, 18.0);
       }
     }
     return;
@@ -146,7 +159,7 @@ export function generateTopology(state: WorldState): void {
   // Post-calibration enclosed-lagoon fill on `continents`: guarantees ZERO hollow interior seawater
   // holes ("atoll lagoons") can re-open after sea-level calibration (freshwater lakes are carved
   // properly later by hydrology where rivers actually drain!).
-  if (tpl === 'continents' || tpl === 'continent') {
+  if (tpl === 'continents' || tpl === 'continent' || tpl === 'pangea') {
     const n = mesh.cellCount;
     const oceanReach = new Uint8Array(n);
     const oq: number[] = [];
@@ -168,11 +181,43 @@ export function generateTopology(state: WorldState): void {
         }
       }
     }
-    for (let c = 0; c < n; c++) {
-      if (gen.h[c]! < 20 && oceanReach[c] === 0) {
-        const nx = gen.rawNx[c]!;
-        const ny = gen.rawNy[c]!;
-        gen.h[c] = 22.4 + Math.max(0, microNoise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6);
+    if (tpl === 'pangea') {
+      // Only fill small accidental interior saltwater puddles (<= 2% of map),
+      // never a large embayment or inland sea.
+      const seen = new Uint8Array(n);
+      const maxPuddle = Math.floor(n * 0.02);
+      for (let c = 0; c < n; c++) {
+        if (gen.h[c]! >= 20 || oceanReach[c] !== 0 || seen[c] !== 0) continue;
+        const comp: number[] = [c];
+        seen[c] = 1;
+        for (let qi = 0; qi < comp.length; qi++) {
+          const u = comp[qi]!;
+          const s = mesh.cellNeighborOffsets[u]!;
+          const e = mesh.cellNeighborOffsets[u + 1]!;
+          for (let i = s; i < e; i++) {
+            const nb = mesh.cellNeighborIds[i]!;
+            if (seen[nb] === 0 && oceanReach[nb] === 0 && gen.h[nb]! < 20) {
+              seen[nb] = 1;
+              comp.push(nb);
+            }
+          }
+        }
+        if (comp.length <= maxPuddle) {
+          for (let i = 0; i < comp.length; i++) {
+            const cc = comp[i]!;
+            const nx = gen.rawNx[cc]!;
+            const ny = gen.rawNy[cc]!;
+            gen.h[cc] = 22.4 + Math.max(0, microNoise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6);
+          }
+        }
+      }
+    } else {
+      for (let c = 0; c < n; c++) {
+        if (gen.h[c]! < 20 && oceanReach[c] === 0) {
+          const nx = gen.rawNx[c]!;
+          const ny = gen.rawNy[c]!;
+          gen.h[c] = 22.4 + Math.max(0, microNoise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6);
+        }
       }
     }
   }

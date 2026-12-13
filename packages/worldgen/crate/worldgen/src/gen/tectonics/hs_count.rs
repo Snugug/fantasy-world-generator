@@ -3,6 +3,7 @@
 use super::add_plate::{pair_key, RegimePlatesAddPlate};
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier};
+use super::pangea_plates::add_pangea_plates;
 use crate::core::LandmassTemplate as T;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
 use fmg_js::math::{cos, hypot2, sin};
@@ -218,21 +219,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
             ap.add_plate(args, ax, ay, Oceanic, vx, vy, 0.78, 0.22, ContinentTier::None, hemi);
         }
     } else if template == T::Pangea {
-        let cx = 0.50 * r;
-        let cy = 0.50;
-        let tilt = args.rng.range(-0.22, 0.22);
-        let (vx, vy) = (args.rng.range(-0.15, 0.22), -args.rng.range(0.45, 0.65));
-        ap.add_plate(args, cx - 0.06 * r, cy + 0.20 + tilt * 0.2, Continental, vx, vy, 1.15, 0.24, ContinentTier::Primary, 0);
-        let (vx, vy) = (args.rng.range(-0.22, 0.15), args.rng.range(0.45, 0.65));
-        ap.add_plate(args, cx + 0.05 * r, cy - 0.20 - tilt * 0.2, Continental, vx, vy, 1.12, 0.24, ContinentTier::Primary, 0);
-        let (y, vx, vy) = (0.50 + args.rng.range(-0.08, 0.08), -args.rng.range(0.45, 0.68), args.rng.range(-0.14, 0.14));
-        ap.add_plate(args, 0.95 * r, y, Oceanic, vx, vy, 0.92, 0.22, ContinentTier::None, 0);
-        let (y, vx, vy) = (0.50 + args.rng.range(-0.1, 0.1), args.rng.range(0.55, 0.80), args.rng.range(-0.16, 0.16));
-        ap.add_plate(args, 0.05 * r, y, Oceanic, vx, vy, 0.94, 0.22, ContinentTier::None, 0);
-        let (vx, vy) = (args.rng.range(-0.15, 0.15), args.rng.range(0.05, 0.18));
-        ap.add_plate(args, 0.50 * r, 1.16, Oceanic, vx, vy, 0.90, 0.24, ContinentTier::None, 0);
-        let (vx, vy) = (args.rng.range(-0.15, 0.15), -args.rng.range(0.05, 0.18));
-        ap.add_plate(args, 0.50 * r, -0.16, Oceanic, vx, vy, 0.90, 0.24, ContinentTier::None, 0);
+        add_pangea_plates(args, ap);
     } else if template == T::OldWorld {
         let (vx, vy) = (args.rng.range(-0.12, 0.16), -args.rng.range(0.42, 0.62));
         let p_eurasia = ap.add_plate(args, 0.68 * r, 0.78, Continental, vx, vy, 1.24, 0.26, ContinentTier::Primary, 0);

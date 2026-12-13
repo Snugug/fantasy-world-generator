@@ -369,7 +369,7 @@ describe('landmass templates', () => {
     continents: [0.2, 0.62],
     continent: [0.2, 0.62],
     'old-world': [0.3, 0.78],
-    pangea: [0.38, 0.72],
+    pangea: [0.28, 0.48],
     archipelago: [0.06, 0.36],
     shattered: [0.15, 0.5],
     fractious: [0.24, 0.65],
