@@ -160,6 +160,11 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
                     continue;
                 }
             }
+            if tpl == T::Pangea
+                && (d > 0.130 || (ctx.sub_cont_field.intensity[c] as f64) < 0.52 || (ctx.collision_field.dist[c] as f64) <= 0.10)
+            {
+                continue;
+            }
             sub_belt_mask[c] = 1;
         }
     }
@@ -168,8 +173,8 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     }
     let sub_ranges_built = ctx.sculpt_belt_ranges(
         &sub_belt_mask,
-        [46.0, 62.0],
-        4,
+        if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },
+        if tpl == T::Pangea { 1 } else { 4 },
         0.09,
         1,
         10.0,
@@ -185,7 +190,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     }
     let coll_ranges_built = ctx.sculpt_belt_ranges(
         &coll_belt_mask,
-        [50.0, 66.0],
+        if tpl == T::Pangea { [52.0, 68.0] } else { [50.0, 66.0] },
         3,
         0.08,
         0,
@@ -196,6 +201,12 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     // 3) Ancient craton interior ranges
     let target_interior_ranges = if tpl == T::OldWorld && sub_ranges_built + coll_ranges_built >= 1 {
         0
+    } else if tpl == T::Pangea {
+        if coll_ranges_built >= 2 {
+            0
+        } else {
+            1
+        }
     } else if sub_ranges_built + coll_ranges_built < 2 {
         3
     } else {

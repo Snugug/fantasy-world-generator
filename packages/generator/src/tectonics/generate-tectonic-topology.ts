@@ -5,6 +5,7 @@ import type { GenerateTectonicTopologyArgs } from './generate-tectonic-topology-
 import { tectonicTopologyPlateCounts } from './plate-counts.js';
 import { tectonicTopologySculptBeltRanges } from './sculpt-belt-ranges.js';
 import { tectonicTopologySculptFreeHill } from './sculpt-free-hill.js';
+import { sculptPangeaSupercontinent } from './sculpt-pangea.js';
 import { tectonicTopologySculptPlateHill } from './sculpt-plate-hill.js';
 import { tectonicTopologySculptTectonicRidge } from './sculpt-tectonic-ridge.js';
 import type { WorldMeta, WorldState } from '@fantasy-maps/core';
@@ -33,23 +34,7 @@ export function generateTectonicTopology(
   if (tpl === 'continents' || tpl === 'continent') {
     tectonicTopologySculptFreeHill(args, findNearestCellPart, sculptTectonicRidgePart);
   } else if (tpl === 'pangea') {
-    // Solid sprawling central supercontinent sculpted with overlapping FMG hills + eastern Tethys bay
-    for (let i = 0; i < 10; i++) {
-      const tx = rng.range(0.18, 0.56) * R;
-      const ty = rng.range(0.18, 0.82);
-      sculptPlateHill(findNearestCell(tx, ty), rng.range(44, 60), 0, 0);
-    }
-    for (let i = 0; i < 9; i++) {
-      const tx = rng.range(0.44, 0.82) * R;
-      const ty = rng.range(0.18, 0.82);
-      sculptPlateHill(findNearestCell(tx, ty), rng.range(42, 58), 0, 0);
-    }
-    // Open-sided eastern Tethys embayment + gentle coastal bays
-    for (let i = 0; i < 3; i++) {
-      const tx = rng.range(0.70, 0.90) * R;
-      const ty = rng.range(0.38, 0.62);
-      sculptPit(findNearestCell(tx, ty), rng.range(24, 38), shelfBlobPower);
-    }
+    sculptPangeaSupercontinent(findNearestCellPart, sculptPlateHillPart);
   } else if (tpl === 'old-world') {
     // Eurasia + Afro-Arabia reaching N/E/S borders, open western ocean & deep Mediterranean/Black sea bays
     for (let i = 0; i < 8; i++) {

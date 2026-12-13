@@ -1,6 +1,7 @@
 import type { RegimePlatesAddPlate } from './add-plate.js';
 import type { BuildRegimePlatesArgs } from './build-regime-plates-args.js';
 import { clamp, type ContinentTier, type InternalPlate } from './build-warp-grid.js';
+import { addPangeaPlates } from './pangea-plates.js';
 
 /** Part of `buildRegimePlates`: `hsCount`. */
 export function regimePlatesHsCount(args: BuildRegimePlatesArgs, addPlatePart: RegimePlatesAddPlate) {
@@ -196,15 +197,7 @@ export function regimePlatesHsCount(args: BuildRegimePlatesArgs, addPlatePart: R
       addPlate(ax, ay, 'oceanic', vx, vy, 0.78, 0.22, 'none', (ax >= meanCx ? 1 : -1) as -1 | 1);
     }
   } else if (template === 'pangea') {
-    const cx = 0.50 * R;
-    const cy = 0.50;
-    const tilt = rng.range(-0.22, 0.22);
-    addPlate(cx - 0.06 * R, cy + 0.20 + tilt * 0.2, 'continental', rng.range(-0.15, 0.22), -rng.range(0.45, 0.65), 1.15, 0.24, 'primary');
-    addPlate(cx + 0.05 * R, cy - 0.20 - tilt * 0.2, 'continental', rng.range(-0.22, 0.15), rng.range(0.45, 0.65), 1.12, 0.24, 'primary');
-    addPlate(0.95 * R, 0.50 + rng.range(-0.08, 0.08), 'oceanic', -rng.range(0.45, 0.68), rng.range(-0.14, 0.14), 0.92, 0.22, 'none');
-    addPlate(0.05 * R, 0.50 + rng.range(-0.1, 0.1), 'oceanic', rng.range(0.55, 0.80), rng.range(-0.16, 0.16), 0.94, 0.22, 'none');
-    addPlate(0.50 * R, 1.16, 'oceanic', rng.range(-0.15, 0.15), rng.range(0.05, 0.18), 0.90, 0.24, 'none');
-    addPlate(0.50 * R, -0.16, 'oceanic', rng.range(-0.15, 0.15), -rng.range(0.05, 0.18), 0.90, 0.24, 'none');
+    addPangeaPlates(R, rng, addPlate);
   } else if (template === 'old-world') {
     const pEurasia = addPlate(0.68 * R, 0.78, 'continental', rng.range(-0.12, 0.16), -rng.range(0.42, 0.62), 1.24, 0.26, 'primary');
     const pAfrica = addPlate(0.70 * R, 0.18, 'continental', rng.range(-0.14, 0.14), rng.range(0.48, 0.68), 1.16, 0.24, 'secondary');

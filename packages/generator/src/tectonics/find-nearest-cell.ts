@@ -268,8 +268,8 @@ export function tectonicTopologyFindNearestCell(args: GenerateTectonicTopologyAr
     return best;
   };
   return {
-    R, bfsChange, bfsStamp, blobPower, boundaryEdgeSegs, cellU, cellV, cellX, cellY, cells, collisionField, crustTypeArr, detailNoise,
-    divergentPairs, findNearestCell, flipX, flipY, hopScale, hotspots, linePower, mesh, n, nameRng, nextBfsId, noise, pairKey,
+    R, bfsChange, bfsStamp, blobPower, boundaryEdgeSegs, cellU, cellV, cellX, cellY, cells, collisionField, contBlobPower, crustTypeArr, detailNoise,
+    divergentPairs, findNearestCell, flipX, flipY, hopScale, hotspots, islandBlobPower, linePower, mesh, n, nameRng, nextBfsId, noise, pairKey,
     plateCells, plateIdArr, plates, regime, ridgeField, riftClearField, riftField, rng, shelfBlobPower, subArcField, subContField,
     subOceanField, tpl, transformField,
   };

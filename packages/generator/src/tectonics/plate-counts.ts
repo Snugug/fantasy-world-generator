@@ -178,7 +178,25 @@ export function tectonicTopologyPlateCounts(
   gen.applyCoastalDetail(tpl === 'continents' || tpl === 'continent' ? 11.0 : 10.0);
   gen.smooth(2.0);
   if (tpl === 'pangea') {
-    gen.mask(1.16);
+    // Organic FBM-warped elliptical Panthalassic outer ocean guard: guarantees open ocean framing
+    // all around without flat box edges, zero-floor collapse, or flat constant-height plateaus.
+    for (let c = 0; c < n; c++) {
+      const cu = cellU[c]!;
+      const cv = cellV[c]!;
+      const rawEdge = Math.min(cu, 1 - cu, cv, 1 - cv);
+      const dxE = (cu - 0.5) * 2;
+      const dyE = (cv - 0.5) * 2;
+      const ellipClear = (1 - Math.hypot(dxE, dyE)) * 0.5;
+      const edgeWarp = 0.065 * noise.fbm(cellX[c]! * 2.1 + 1.9, cellY[c]! * 2.1 - 2.3, 3);
+      const effClear = ellipClear + edgeWarp;
+      const abyss = 2.6 + 1.6 * (0.5 + 0.5 * detailNoise.fbm(cellX[c]! * 3.8 - 1.3, cellY[c]! * 3.8 + 2.7, 2));
+      if (mesh.cellBoundaryFlags[c] === 1 || rawEdge < 0.052) {
+        gen.h[c] = Math.min(gen.h[c]!, abyss);
+      } else if (effClear < 0.095) {
+        const t = smoothstep(0.0, 0.095, effClear);
+        gen.h[c] = Math.min(gen.h[c]!, abyss + (gen.h[c]! - abyss) * t);
+      }
+    }
   } else if (tpl === 'shattered') {
     gen.mask(1.12);
   } else if (regime.seaRinged) {

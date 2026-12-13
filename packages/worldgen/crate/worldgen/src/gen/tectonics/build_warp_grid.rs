@@ -50,12 +50,12 @@ pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
     match tpl {
         LandmassTemplate::Continents | LandmassTemplate::Continent => &CONTINENTS_REGIME,
         LandmassTemplate::Pangea => &TectonicRegimeConfig {
-            target_land_frac: [0.46, 0.62],
+            target_land_frac: [0.32, 0.42],
             sea_ringed: true,
-            plate_count: [6.0, 8.0],
-            rift_clearance: 0.015,
-            orogeny_scale: 1.04,
-            island_arc_scale: 0.72,
+            plate_count: [8.0, 9.0],
+            rift_clearance: 0.0,
+            orogeny_scale: 1.08,
+            island_arc_scale: 0.58,
             volcano_count: [10.0, 18.0],
         },
         LandmassTemplate::OldWorld => &TectonicRegimeConfig {

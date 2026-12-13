@@ -47,14 +47,29 @@ fn calibrate_sea_contour(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, min
     let idx = clamp(((1.0 - target_frac) * len).floor(), 0.0, len - 1.0) as usize;
     let raw_sea_h = interior[idx];
     if raw_sea_h <= 1.5 {
+        if raw_sea_h <= 0.05 {
+            let shift = 20.0 - raw_sea_h;
+            for c in 0..n {
+                if !boundary_open && mesh.cell_boundary_flags[c] == 1 {
+                    continue;
+                }
+                if gen.h[c] as f64 > 0.05 {
+                    gen.h[c] = clamp(gen.h[c] as f64 + shift, 0.0, 99.0) as f32;
+                }
+            }
+            return;
+        }
         let shift = 20.0 - raw_sea_h;
-        let min_shift_floor = max(0.02, raw_sea_h * 0.5);
+        let ocean_scale = 18.0 / raw_sea_h;
         for c in 0..n {
             if !boundary_open && mesh.cell_boundary_flags[c] == 1 {
                 continue;
             }
-            if gen.h[c] as f64 >= min_shift_floor {
-                gen.h[c] = clamp(gen.h[c] as f64 + shift, 0.0, 99.0) as f32;
+            let v = gen.h[c] as f64;
+            if v >= raw_sea_h {
+                gen.h[c] = clamp(v + shift, 0.0, 99.0) as f32;
+            } else {
+                gen.h[c] = clamp(v * ocean_scale, 0.0, 18.0) as f32;
             }
         }
         return;
@@ -175,7 +190,7 @@ pub fn generate_topology(state: &mut WorldState) {
     };
     calibrate_sea_contour(&mut gen, mesh, min_frac, max_frac, boundary_open);
     let n = mesh.cell_count as usize;
-    if tpl == T::Continents || tpl == T::Continent {
+    if tpl == T::Continents || tpl == T::Continent || tpl == T::Pangea {
         let mut ocean_reach = vec![0u8; n];
         let mut oq: Vec<usize> = Vec::new();
         for c in 0..n {
@@ -198,11 +213,44 @@ pub fn generate_topology(state: &mut WorldState) {
                 }
             }
         }
-        for c in 0..n {
-            if (gen.h[c] as f64) < 20.0 && ocean_reach[c] == 0 {
-                let nx = gen.raw_nx[c] as f64;
-                let ny = gen.raw_ny[c] as f64;
-                gen.h[c] = (22.4 + max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
+        if tpl == T::Pangea {
+            let mut seen = vec![0u8; n];
+            let max_puddle = (n as f64 * 0.02).floor() as usize;
+            for c in 0..n {
+                if (gen.h[c] as f64) >= 20.0 || ocean_reach[c] != 0 || seen[c] != 0 {
+                    continue;
+                }
+                let mut comp: Vec<usize> = vec![c];
+                seen[c] = 1;
+                let mut ci = 0;
+                while ci < comp.len() {
+                    let u = comp[ci];
+                    ci += 1;
+                    let s = mesh.cell_neighbor_offsets[u] as usize;
+                    let e = mesh.cell_neighbor_offsets[u + 1] as usize;
+                    for i in s..e {
+                        let nb = mesh.cell_neighbor_ids[i] as usize;
+                        if seen[nb] == 0 && ocean_reach[nb] == 0 && (gen.h[nb] as f64) < 20.0 {
+                            seen[nb] = 1;
+                            comp.push(nb);
+                        }
+                    }
+                }
+                if comp.len() <= max_puddle {
+                    for cc in comp {
+                        let nx = gen.raw_nx[cc] as f64;
+                        let ny = gen.raw_ny[cc] as f64;
+                        gen.h[cc] = (22.4 + max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
+                    }
+                }
+            }
+        } else {
+            for c in 0..n {
+                if (gen.h[c] as f64) < 20.0 && ocean_reach[c] == 0 {
+                    let nx = gen.raw_nx[c] as f64;
+                    let ny = gen.raw_ny[c] as f64;
+                    gen.h[c] = (22.4 + max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
+                }
             }
         }
     }
