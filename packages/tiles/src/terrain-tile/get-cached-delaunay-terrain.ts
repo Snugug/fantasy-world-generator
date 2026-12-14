@@ -1,5 +1,13 @@
 // `StampedKdEntry`, `indexCache`, `computeCoordStamp`, `computeTerrainStamp`, `invalidateWorldTerrainCache`, `getCellKdIndex` and what goes with them.
-import { computeGroundField, type GroundField, siteStartTriangles, type WorldState } from '@fantasy-maps/core';
+import {
+  buildVolcanoReliefField,
+  computeGroundField,
+  evaluateVolcanicReliefAtLonLat,
+  type GroundField,
+  siteStartTriangles,
+  type VolcanoReliefField,
+  type WorldState,
+} from '@fantasy-maps/core';
 import { Delaunay } from 'd3-delaunay';
 import KDBush from 'kdbush';
 
@@ -26,9 +34,11 @@ function computeCoordStamp(state: WorldState): string {
 }
 
 export function computeTerrainStamp(state: WorldState): string {
-  const { cells, mesh } = state;
+  const { cells, mesh, volcanoes } = state;
   const mid = mesh.cellCount >>> 1;
-  return `${computeCoordStamp(state)}:${cells.elevationMeters[0] ?? 0}:${cells.tempMeanC[0] ?? 0}:${cells.precipMm[0] ?? 0}:${cells.tempMeanC[mid] ?? 0}:${cells.precipMm[mid] ?? 0}`;
+  const vCount = volcanoes?.length ?? 0;
+  const v0 = vCount > 0 ? `${volcanoes[0]!.lon}:${volcanoes[0]!.lat}` : '';
+  return `${computeCoordStamp(state)}:${cells.elevationMeters[0] ?? 0}:${cells.tempMeanC[0] ?? 0}:${cells.precipMm[0] ?? 0}:${cells.tempMeanC[mid] ?? 0}:${cells.precipMm[mid] ?? 0}:v${vCount}:${v0}`;
 }
 
 export function invalidateWorldTerrainCache(state: WorldState): void {
@@ -57,6 +67,7 @@ export interface TerrainCacheSnapshot {
   totalSiteCount: number;
   pts: Float64Array;
   elev: Float32Array;
+  baseElev: Float32Array;
   precip: Float32Array;
   temp: Float32Array;
   gradLon: Float32Array;
@@ -72,6 +83,10 @@ export interface CachedDelaunayTerrain {
   totalSiteCount: number;
   pts: Float64Array;
   elev: Float32Array;
+  /** Smooth pre-volcano cell elevations for Renka-Shepard interpolation (equals `cells.elevationMeters` when no volcanoes exist). */
+  baseElev: Float32Array;
+  /** Precomputed analytical volcanic relief field added on top of `baseElev` interpolation. */
+  volcanoRelief: VolcanoReliefField;
   precip: Float32Array;
   temp: Float32Array;
   gradLon: Float32Array;
@@ -230,6 +245,20 @@ export function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedD
   const gradLon = new Float32Array(totalSiteCount);
   const gradLat = new Float32Array(totalSiteCount);
 
+  const volcanoRelief = buildVolcanoReliefField(state);
+  let baseElev: Float32Array;
+  if (volcanoRelief.specs.length > 0) {
+    baseElev = new Float32Array(cells.elevationMeters);
+    for (let c = 0; c < n; c++) {
+      const delta = evaluateVolcanicReliefAtLonLat(volcanoRelief, mesh.cellLon[c]!, mesh.cellLat[c]!);
+      if (delta > 0) {
+        baseElev[c] = cells.elevationMeters[c]! - delta;
+      }
+    }
+  } else {
+    baseElev = cells.elevationMeters;
+  }
+
   for (let c = 0; c < n; c++) {
     const lon = mesh.cellLon[c]!;
     const lat = mesh.cellLat[c]!;
@@ -239,8 +268,9 @@ export function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedD
     precip[c] = cells.precipMm[c]!;
     temp[c] = cells.tempMeanC[c]!;
   }
-  // Each cell's limited slope & reach: computed once and reused for both Delaunay and smooth ground.
-  const ground = computeGroundField(state);
+  // Each cell's limited slope & reach: computed on the smooth pre-volcano base so sub-cell
+  // craters and calderas add back cleanly without Voronoi ringing or cell-center drift.
+  const ground = computeGroundField(state, baseElev);
   gradLon.set(ground.gradLon);
   gradLat.set(ground.gradLat);
 
@@ -264,6 +294,8 @@ export function getCachedDelaunayTerrain(state: WorldState, kd: KDBush): CachedD
     totalSiteCount,
     pts,
     elev,
+    baseElev,
+    volcanoRelief,
     precip,
     temp,
     gradLon,

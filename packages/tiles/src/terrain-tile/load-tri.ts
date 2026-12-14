@@ -1,6 +1,6 @@
 import type { BuildTerrainFieldTileArgs } from './build-terrain-field-tile-args.js';
 import type { TerrainFieldTileLonOfCol } from './lon-of-col.js';
-import { getGroundCandidatesTable, type GroundCandidates } from '@fantasy-maps/core';
+import { filterVolcanoSpecsForBox, getGroundCandidatesTable, type GroundCandidates } from '@fantasy-maps/core';
 
 /**
  * Part of `buildTerrainFieldTile`: `fullyInside`, `qBoxMinLon`, `qBoxMaxLon`, `qBoxMinLat`, `qBoxMaxLat`, `realCellCount` and what goes with them.
@@ -21,6 +21,8 @@ export function terrainFieldTileLoadTri(args: BuildTerrainFieldTileArgs, lonOfCo
     realCellCount,
     pts,
     elev,
+    baseElev,
+    volcanoRelief,
     precip,
     temp,
     gradLon,
@@ -31,6 +33,13 @@ export function terrainFieldTileLoadTri(args: BuildTerrainFieldTileArgs, lonOfCo
     avgSpacing,
     minHalfDistSq,
   } = terrain;
+  const tileVolcanoSpecs = filterVolcanoSpecsForBox(
+    volcanoRelief,
+    qBoxMinLon,
+    qBoxMaxLon,
+    qBoxMinLat,
+    qBoxMaxLat,
+  );
   const triangles = delaunay.triangles;
   const halfedges = delaunay.halfedges;
   const triCount = (triangles.length / 3) | 0;
@@ -38,7 +47,7 @@ export function terrainFieldTileLoadTri(args: BuildTerrainFieldTileArgs, lonOfCo
   const invDecayScale = 1 / decayScale;
   const cellLon = state.mesh.cellLon;
   const cellLat = state.mesh.cellLat;
-  const cellElev = state.cells.elevationMeters;
+  const cellElev = baseElev;
   const candTable = getGroundCandidatesTable(state, ground);
   const useBoxFilter = coord.z >= 5;
   const tileCandMap = useBoxFilter ? new Map<number, GroundCandidates>() : null;
@@ -95,10 +104,10 @@ export function terrainFieldTileLoadTri(args: BuildTerrainFieldTileArgs, lonOfCo
   const hitWc = { now: 0 };
   const lastCell = { now: terrain.lastCell };
   return {
-    avgSpacing, candTable, cellElev, cellLat, cellLon, curTri, delaunay, elev, fullyInside, gradLat, gradLon, ground, halfedges, hitWa,
+    avgSpacing, baseElev, candTable, cellElev, cellLat, cellLon, curTri, delaunay, elev, fullyInside, gradLat, gradLon, ground, halfedges, hitWa,
     hitWb, hitWc, invDecayScale, landEdgeMaxDist, lastCell, loadTri, minHalfDistSq, precip, pts, qBoxMaxLat, qBoxMaxLon, qBoxMinLat,
-    qBoxMinLon, realCellCount, siteStartTri, tValid, ta, tax, tay, tb, tc, temp, tileCandMap, tinvDen, tpa, tpb, tpc, triCount,
-    triangles, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y,
+    qBoxMinLon, realCellCount, siteStartTri, tValid, ta, tax, tay, tb, tc, temp, tileCandMap, tileVolcanoSpecs, tinvDen, tpa, tpb, tpc, triCount,
+    triangles, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y, volcanoRelief,
   };
 }
 

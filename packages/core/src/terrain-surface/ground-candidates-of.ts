@@ -8,9 +8,9 @@ import {
   smoothstep01,
 } from './compute-cell-elevation-gradients.js';
 
-export function computeGroundField(state: WorldState): GroundField {
+export function computeGroundField(state: WorldState, elevOverride?: Float32Array): GroundField {
   const { mesh } = state;
-  const { gradLon, gradLat } = computeCellElevationGradients(state);
+  const { gradLon, gradLat } = computeCellElevationGradients(state, elevOverride);
   const reach = new Float32Array(mesh.cellCount);
   for (let c = 0; c < mesh.cellCount; c++) {
     let far = 0;
@@ -53,11 +53,13 @@ export function groundCandidatesOf(
   field: GroundField,
   nearestCell: number,
   table?: Array<GroundCandidates | undefined>,
+  elevOverride?: Float32Array,
 ): GroundCandidates {
   const all = table ?? getGroundCandidatesTable(state, field);
   const had = all[nearestCell];
   if (had) return had;
   const { mesh, cells } = state;
+  const elev = elevOverride ?? cells.elevationMeters;
   const seen = new Set<number>([nearestCell]);
   let ring = [nearestCell];
   // Every cell whose reach can cover the point, whichever cell it lies nearest: the same set from
@@ -92,7 +94,7 @@ export function groundCandidatesOf(
     data[base + 1] = cx;
     data[base + 2] = cy;
     data[base + 3] = R;
-    data[base + 4] = cells.elevationMeters[c]!;
+    data[base + 4] = elev[c]!;
     data[base + 5] = field.gradLon[c]!;
     data[base + 6] = field.gradLat[c]!;
   }
@@ -205,14 +207,22 @@ export function smoothGroundElevationWithCandidates(
  * 2026-11-20: the relief must show what is really there). Land stays above sea level where the
  * nearby cells are mostly land (the coastal shelf).
  */
-export function smoothGroundElevation(state: WorldState, field: GroundField, nearestCell: number, lon: number, lat: number): number {
+export function smoothGroundElevation(
+  state: WorldState,
+  field: GroundField,
+  nearestCell: number,
+  lon: number,
+  lat: number,
+  elevOverride?: Float32Array,
+): number {
   const { mesh, cells } = state;
-  const candidates = groundCandidatesOf(state, field, nearestCell);
+  const elev = elevOverride ?? cells.elevationMeters;
+  const candidates = groundCandidatesOf(state, field, nearestCell, undefined, elev);
   return smoothGroundElevationWithCandidates(
     candidates,
     mesh.cellLon[nearestCell]!,
     mesh.cellLat[nearestCell]!,
-    cells.elevationMeters[nearestCell]!,
+    elev[nearestCell]!,
     lon,
     lat,
   );

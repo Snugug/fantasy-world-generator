@@ -4,6 +4,7 @@ import type { TerrainFieldTileLoadTri } from './load-tri.js';
 import type { TerrainFieldTileLonOfCol } from './lon-of-col.js';
 import type { TerrainFieldTileTryWalkTri } from './try-walk-tri.js';
 import {
+  evaluateVolcanicReliefSpecsAtLonLat,
   filterGroundCandidatesForBox,
   groundCandidatesOf,
   smoothGroundElevationWithCandidates,
@@ -18,10 +19,10 @@ export function terrainFieldTileStep4(
   const { state } = args;
   const { decayCutoff, kd, latOfRow, lonOfCol, maxLat, maxLon, minLat, minLon, out, terrain } = lonOfColPart;
   const {
-    avgSpacing, candTable, cellElev, cellLat, cellLon, curTri, delaunay, elev, fullyInside, gradLat, gradLon, ground, hitWa, hitWb,
+    avgSpacing, baseElev, candTable, cellElev, cellLat, cellLon, curTri, delaunay, elev, fullyInside, gradLat, gradLon, ground, hitWa, hitWb,
     hitWc, invDecayScale, landEdgeMaxDist, lastCell, loadTri, minHalfDistSq, precip, pts, qBoxMaxLat, qBoxMaxLon, qBoxMinLat, qBoxMinLon,
-    realCellCount, siteStartTri, tValid, ta, tax, tay, tb, tc, temp, tileCandMap, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x,
-    tv0y, tv1x, tv1y,
+    realCellCount, siteStartTri, tValid, ta, tax, tay, tb, tc, temp, tileCandMap, tileVolcanoSpecs, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x,
+    tv0y, tv1x, tv1y, volcanoRelief,
   } = loadTriPart;
   const { lastCandCell, lastCandElev, lastCandLat, lastCandLon, lastCandObj, rowStartCell, rowStartTri, tryWalkTri } = tryWalkTriPart;
   // Row/col 1..256 cover [0..1] inside tile at texel centers ((i - 0.5) / 256).
@@ -166,13 +167,13 @@ export function terrainFieldTileStep4(
             if (tileCandMap) {
               let filtered = tileCandMap.get(near);
               if (!filtered) {
-                const full = groundCandidatesOf(state, ground, near, candTable);
+                const full = groundCandidatesOf(state, ground, near, candTable, baseElev);
                 filtered = filterGroundCandidatesForBox(full, qBoxMinLon, qBoxMaxLon, qBoxMinLat, qBoxMaxLat);
                 tileCandMap.set(near, filtered);
               }
               lastCandObj.now = filtered;
             } else {
-              lastCandObj.now = groundCandidatesOf(state, ground, near, candTable);
+              lastCandObj.now = groundCandidatesOf(state, ground, near, candTable, baseElev);
             }
           }
           finalElev = smoothGroundElevationWithCandidates(
@@ -183,6 +184,9 @@ export function terrainFieldTileStep4(
             qLon,
             qLat,
           );
+          if (tileVolcanoSpecs.length > 0) {
+            finalElev += evaluateVolcanicReliefSpecsAtLonLat(volcanoRelief, tileVolcanoSpecs, qLon, qLat);
+          }
         } else {
           finalElev = surfaceElevationInTriangle(
             pts,

@@ -1,0 +1,118 @@
+//! Port of packages/core/src/terrain-surface/volcanic-relief.ts.
+
+use super::volcanic_relief_profiles::{sample_volcano_spec_canonical, VolcanoReliefSpec};
+use super::volcanic_relief_spec::{build_volcano_relief_spec, unrotate_volcano_uv_cw};
+use crate::core::{
+    default_map_width_km_for_template, get_format_landscape_ratio, lon_lat_to_mercator_normalized,
+    GeoBounds, LandmassTemplate, MapFormatId, Volcano,
+};
+
+pub struct VolcanoReliefField {
+    pub aspect_ratio: f64,
+    pub rot: u8,
+    pub nx_min: f64,
+    pub ny_south: f64,
+    pub inv_span_nx: f64,
+    pub inv_span_ny: f64,
+    pub specs: Vec<VolcanoReliefSpec>,
+    pub union_min_x: f64,
+    pub union_max_x: f64,
+    pub union_min_y: f64,
+    pub union_max_y: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_volcano_relief_field_from_parts(
+    volcanoes: &[Volcano],
+    world_seed: u32,
+    template: LandmassTemplate,
+    format_id: MapFormatId,
+    rot: u8,
+    bounds: &GeoBounds,
+    canonical_cell_u: Option<&[f32]>,
+    canonical_cell_v: Option<&[f32]>,
+) -> VolcanoReliefField {
+    let aspect_ratio = get_format_landscape_ratio(format_id);
+    let template_height_km = default_map_width_km_for_template(template) / aspect_ratio;
+    let [nx_min, ny_south] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
+    let [nx_max, ny_north] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
+    let span_nx = nx_max - nx_min;
+    let span_ny = ny_north - ny_south;
+    let inv_span_nx = if span_nx.abs() > 1e-12 { 1.0 / span_nx } else { 0.0 };
+    let inv_span_ny = if span_ny.abs() > 1e-12 { 1.0 / span_ny } else { 0.0 };
+
+    let mut specs = Vec::with_capacity(volcanoes.len());
+    let mut union_min_x = f64::INFINITY;
+    let mut union_max_x = f64::NEG_INFINITY;
+    let mut union_min_y = f64::INFINITY;
+    let mut union_max_y = f64::NEG_INFINITY;
+
+    for v in volcanoes {
+        let cid = v.cell_id as usize;
+        let (cu, cv) = match (canonical_cell_u, canonical_cell_v) {
+            (Some(u), Some(vv)) if cid < u.len() && cid < vv.len() => (u[cid] as f64, vv[cid] as f64),
+            _ => {
+                let [nx, ny] = lon_lat_to_mercator_normalized(v.lon, v.lat);
+                let su = (nx - nx_min) * inv_span_nx;
+                let sv = (ny - ny_south) * inv_span_ny;
+                unrotate_volcano_uv_cw(su, sv, rot)
+            }
+        };
+        let cx = cu * aspect_ratio;
+        let cy = cv;
+        let spec = build_volcano_relief_spec(
+            v,
+            cx,
+            cy,
+            world_seed,
+            aspect_ratio,
+            template_height_km,
+            rot,
+            nx_min,
+            ny_south,
+            span_nx,
+            span_ny,
+        );
+        if cx - spec.outer_radius < union_min_x {
+            union_min_x = cx - spec.outer_radius;
+        }
+        if cx + spec.outer_radius > union_max_x {
+            union_max_x = cx + spec.outer_radius;
+        }
+        if cy - spec.outer_radius < union_min_y {
+            union_min_y = cy - spec.outer_radius;
+        }
+        if cy + spec.outer_radius > union_max_y {
+            union_max_y = cy + spec.outer_radius;
+        }
+        specs.push(spec);
+    }
+
+    VolcanoReliefField {
+        aspect_ratio,
+        rot,
+        nx_min,
+        ny_south,
+        inv_span_nx,
+        inv_span_ny,
+        specs,
+        union_min_x,
+        union_max_x,
+        union_min_y,
+        union_max_y,
+    }
+}
+
+pub fn evaluate_volcanic_relief_at_canonical(field: &VolcanoReliefField, cx: f64, cy: f64) -> f64 {
+    if field.specs.is_empty() {
+        return 0.0;
+    }
+    if cx < field.union_min_x || cx > field.union_max_x || cy < field.union_min_y || cy > field.union_max_y {
+        return 0.0;
+    }
+    let mut total = 0.0;
+    for spec in &field.specs {
+        total += sample_volcano_spec_canonical(spec, cx, cy);
+    }
+    total
+}

@@ -314,6 +314,6 @@ pub fn generate_topology(state: &mut WorldState) {
     }
 
     if is_tectonic_template(tpl) {
-        finalize_tectonic_volcanoes(mesh, cells, volcanoes);
+        finalize_tectonic_volcanoes(meta, mesh, cells, volcanoes);
     }
 }

@@ -23,7 +23,6 @@ import {
   synthesizingCityIds,
   tileCacheDb,
   tilePipeline,
-  volcanoesOverlayEnabledGen,
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
 import type { RealizedSettlementGeometry, WorldState } from '@fantasy-maps/core';
@@ -91,7 +90,7 @@ const LAZY_POLYGON_KEYS = new Set([
 
 const LAZY_LINE_KEYS = new Set(['province-borders', 'municipality-borders', 'fault-lines', 'cells']);
 
-const LAZY_SYMBOL_KEYS = new Set(['province-labels', 'municipality-labels', 'volcanoes']);
+const LAZY_SYMBOL_KEYS = new Set(['province-labels', 'municipality-labels']);
 
 function stripKeys<T>(dict: Record<string, T>, excluded: ReadonlySet<string>): Record<string, T> {
   let hasExcluded = false;
@@ -183,7 +182,7 @@ export function deliverTilePayload(
     Object.assign(payload.lines, patch.lines);
     Object.assign(payload.symbols, patch.symbols);
   }
-  if (volcanoesOverlayEnabledGen.now === worldGeneration.now && tilePipeline.now && !payload.symbols.volcanoes) {
+  if (tilePipeline.now && !payload.symbols.volcanoes) {
     payload.symbols.volcanoes = tilePipeline.now.compileVolcanoesTile(payload.coord).buffer;
   }
   if (
