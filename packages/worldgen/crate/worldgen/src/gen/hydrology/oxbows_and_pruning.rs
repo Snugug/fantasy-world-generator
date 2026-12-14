@@ -63,7 +63,7 @@ pub fn excise_neck_cutoffs(
                 && loop_slice.len() >= 4
                 && loop_slice.len() <= 54
                 && loop_len >= (avg_w * 4.5).max(750.0)
-                && loop_len <= (avg_w * 28.0).min(5800.0)
+                && loop_len <= (avg_w * 48.0).clamp(4400.0, 7200.0)
             {
                 let fine_loop = resample_oxbow_arc(surf, loop_slice, (avg_w * 0.85).clamp(75.0, 140.0));
                 if fine_loop.len() >= 6 {

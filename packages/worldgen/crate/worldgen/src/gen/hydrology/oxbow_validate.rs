@@ -154,7 +154,7 @@ pub fn sweep_excised_oxbow_polygons(
         // 3. Enforce open alluvial C-crescent geometry & smooth single-lobe curvature.
         let arc_len: f64 = pts.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
         let min_arc = (ox.width_m * 4.5).max(650.0);
-        let max_arc = (ox.width_m * 36.0).clamp(3200.0, 4200.0);
+        let max_arc = (ox.width_m * 48.0).clamp(4200.0, 6200.0);
         if arc_len < min_arc || arc_len > max_arc {
             continue;
         }

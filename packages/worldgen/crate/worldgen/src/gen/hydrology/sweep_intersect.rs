@@ -260,7 +260,7 @@ pub fn find_first_neck_pinch(
     if n < min_sep + 3 {
         return None;
     }
-    let max_cut_m = 1150.0_f64;
+    let max_cut_m = 1450.0_f64;
     let mut max_abs_lat = 0.0_f64;
     for p in &pts[1..(n - 1)] {
         max_abs_lat = max_abs_lat.max(p[1].abs());
@@ -277,7 +277,8 @@ pub fn find_first_neck_pinch(
     let mut cut_by_i = vec![0.0_f64; n];
     for i in 1..(n - 1) {
         let ds_loc = surf.dist_m(pts[i - 1], pts[i + 1]) * 0.5;
-        cut_by_i[i] = (widths[i] * cutoff_scale).max(ds_loc * 0.95).clamp(280.0, max_cut_m);
+        let base_cut = (widths[i] * cutoff_scale).max(ds_loc * 2.1);
+        cut_by_i[i] = base_cut.clamp(460.0, max_cut_m);
     }
 
     let mut order: Vec<usize> = (1..(n - 1)).collect();
@@ -307,8 +308,8 @@ pub fn find_first_neck_pinch(
             }
             let neck_d = surf.dist_m(pts[i], pts[j]);
             let loop_arc = cum_s[j] - cum_s[i];
-            // Only pinch off genuine mature horseshoe loops (`arc / neck >= 2.2`), never shallow bends!
-            if neck_d < cut_by_i[i] && loop_arc >= (neck_d * 2.2).max(950.0) {
+            // Only pinch off genuine mature horseshoe loops (`arc / neck >= 2.55`), never shallow bends!
+            if neck_d < cut_by_i[i] && loop_arc >= (neck_d * 2.55).max(1450.0) {
                 best = Some((i, j));
             }
         }

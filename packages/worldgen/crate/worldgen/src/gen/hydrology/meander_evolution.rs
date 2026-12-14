@@ -2,9 +2,14 @@
 //! `TerrainGround` valley-wall + fBm alluvial terrace-belt confinement, arc-length resampling,
 //! CFL stability caps, and neck-cutoff excision.
 
+use super::meander_confinement::{
+    belt_half_width_m, belt_min_half_width_m, is_valid_migration_pt, local_normal_and_ds, seed_meander_asymmetry,
+    signed_curvature_m, smooth_erodibility, taper_wall_blocked_disp,
+};
+use super::meander_oxbow_cutoff::mature_floodplain_bend_cutoffs;
 use super::meander_resample::{
     coastal_smoothstep, compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, resample_uniform,
-    MAX_RIVER_VERTICES,
+    smoothstep, MAX_RIVER_VERTICES,
 };
 use super::river_grid::{excise_neck_cutoffs, ExcisedOxbow, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
@@ -43,10 +48,19 @@ pub fn run_hk_meander_stage(
     let omega = -1.0_f64;
     let gamma = 2.65_f64;
 
-    // Seed non-periodic two-octave alluvial asymmetry from 2D fBm (never alternating +/-!)
-    // so lowland floodplains develop genuinely asymmetric meanders and tight horseshoe bends.
-    let n0 = pts.len();
+    // Seed non-periodic smooth single-octave asymmetry (ZERO high-frequency sub-octaves!).
+    // Pass 1 gently seeds valley-scale bends; Pass 2 seeds ONLY wide flat lowland alluvial reaches
+    // at long Leopold-Wolman scales (`>= 11 * ds`) so narrow creeks & uplands never squiggle.
     let (elevs0, slopes0, widths0) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+    if capture_oxbows
+        && !widths0
+            .iter()
+            .zip(slopes0.iter())
+            .any(|(&w, &s)| w > 34.0 && floodplain_freedom(s) >= 0.25)
+    {
+        smooth_centerline_dry(surf, pts, 1, 0.16);
+        return oxbows;
+    }
     let dist_mouth0 = compute_dist_to_mouth(surf, pts);
     let avg_w0 = widths0.iter().sum::<f64>() / widths0.len().max(1) as f64;
     let damp_len0 = if is_ocean_mouth {
@@ -54,88 +68,129 @@ pub fn run_hk_meander_stage(
     } else {
         0.0
     };
-    let init_pts = pts.clone();
-    let taper_div = ((n0 as f64) / 6.0).clamp(2.0, 4.0);
-    let mut run_min0 = elevs0[0];
-    let mut cell_hint0 = surf.nearest_cell(init_pts[0][0], init_pts[0][1], 0);
-    for i in 1..n0.saturating_sub(1) {
-        run_min0 = run_min0.min(elevs0[i - 1]);
-        let freedom = floodplain_freedom(slopes0[i]);
-        if freedom < 0.10 {
-            continue;
-        }
-        let end_taper = ((i.min(n0 - 1 - i) as f64) / taper_div).clamp(0.0, 1.0)
-            * coastal_smoothstep(dist_mouth0[i], damp_len0);
-        if end_taper <= 1e-4 {
-            continue;
-        }
-        let (nx, ny, ds) = local_normal_and_ds(surf, &init_pts, i);
-        let scale_a = (widths0[i] * 14.0).max(decay_min_m * 1.05);
-        let scale_b = (scale_a * 2.25).max(decay_min_m * 2.3);
-        let fbm_val = 0.65 * surf.bank_roughness(init_pts[i][0], init_pts[i][1], scale_a, 3.1)
-            + 0.35 * surf.bank_roughness(init_pts[i][0], init_pts[i][1], scale_b, 17.3);
-        let seed_amp = if capture_oxbows { (widths0[i] * 3.0).max(ds).min(ds * 1.45) } else { ds };
-        let disp = (fbm_val * seed_amp * 0.68 * freedom * end_taper).clamp(-ds * 0.78, ds * 0.78);
-        let cand = surf.offset_m(init_pts[i], nx * disp, ny * disp);
-        if is_valid_migration_pt(
-            surf,
-            grid,
-            cand,
-            valley_axis,
-            valley_elev,
-            h_source,
-            run_min0,
-            freedom,
-            widths0[i],
-            belt_mult,
-            i,
-            n0,
-            &mut cell_hint0,
-        ) {
-            pts[i] = cand;
-        }
-    }
+    seed_meander_asymmetry(
+        surf,
+        grid,
+        pts,
+        valley_axis,
+        valley_elev,
+        &elevs0,
+        &slopes0,
+        &widths0,
+        &dist_mouth0,
+        damp_len0,
+        h_source,
+        is_ocean_mouth,
+        capture_oxbows,
+        decay_min_m,
+        belt_mult,
+    );
+
+    let mut elevs = Vec::new();
+    let mut slopes = Vec::new();
+    let mut widths = Vec::new();
+    let mut dist_mouth = Vec::new();
+    let mut damp_len = 0.0_f64;
+    let mut need_profile = true;
+    let mut raw_k = Vec::new();
+    let mut smooth_k = Vec::new();
+    let mut r0 = Vec::new();
+    let mut seg_ds = Vec::new();
+    let mut normals = Vec::new();
+    let mut prev = Vec::new();
+    let mut step_disp = Vec::new();
+    let mut step_base = Vec::new();
+    let mut step_blocked = Vec::new();
 
     for iter in 0..iterations {
         let n = pts.len();
         if n < 6 {
             break;
         }
-        let (elevs, slopes, mut widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
-        let dist_mouth = compute_dist_to_mouth(surf, pts);
-        let avg_w = widths.iter().sum::<f64>() / widths.len().max(1) as f64;
-        let damp_len = if is_ocean_mouth {
-            (avg_w * 28.0).clamp(4500.0, 12000.0).min(dist_mouth[0] * 0.30)
-        } else {
-            0.0
-        };
-        let mut raw_k = vec![0.0_f64; n];
-        let mut r0 = vec![0.0_f64; n];
-        let mut seg_ds = vec![0.0_f64; n];
-        let mut normals = vec![[0.0_f64; 2]; n];
+        if need_profile || elevs.len() != n {
+            let (e, s, w) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
+            elevs = e;
+            slopes = s;
+            widths = w;
+            dist_mouth = compute_dist_to_mouth(surf, pts);
+            let avg_w = widths.iter().sum::<f64>() / widths.len().max(1) as f64;
+            damp_len = if is_ocean_mouth {
+                (avg_w * 28.0).clamp(4500.0, 12000.0).min(dist_mouth[0] * 0.30)
+            } else {
+                0.0
+            };
+            need_profile = false;
+        }
+        raw_k.clear();
+        raw_k.resize(n, 0.0);
+        smooth_k.clear();
+        smooth_k.resize(n, 0.0);
+        r0.clear();
+        r0.resize(n, 0.0);
+        seg_ds.clear();
+        seg_ds.resize(n, 0.0);
+        normals.clear();
+        normals.resize(n, [0.0; 2]);
 
-        for i in 1..n - 1 {
+        let mut first_active = n;
+        for i in 2..n - 2 {
+            if floodplain_freedom(slopes[i]) >= 0.10 && (!capture_oxbows || widths[i] > 34.0) {
+                first_active = i;
+                break;
+            }
+        }
+        if first_active >= n - 2 {
+            break;
+        }
+        let prep_lo = first_active.saturating_sub(30).max(1);
+        for i in prep_lo..n - 1 {
             let (nx, ny, ds) = local_normal_and_ds(surf, pts, i);
             normals[i] = [nx, ny];
             seg_ds[i] = ds;
-            raw_k[i] = signed_curvature_m(surf, pts[i - 1], pts[i], pts[i + 1]);
+            // 2-segment symmetric chord curvature naturally annihilates Nyquist/4*ds vertex noise
+            // while preserving >93% of true meander-bend curvature, tripling the Von Neumann limit.
+            let prev_p = if i >= 2 { pts[i - 2] } else { pts[i - 1] };
+            let next_p = if i + 2 < n { pts[i + 2] } else { pts[i + 1] };
+            raw_k[i] = signed_curvature_m(surf, prev_p, pts[i], next_p);
         }
         // Binomial pre-smoothing of discrete curvature removes Nyquist vertex noise while keeping
-        // true meander bend inflection points sharp and asymmetric.
-        for i in 1..n - 1 {
+        // true meander bend inflection points smooth and asymmetric.
+        for i in prep_lo..n - 1 {
             let k_s = 0.25 * raw_k[i - 1] + 0.50 * raw_k[i] + 0.25 * raw_k[i + 1];
-            let erod = surf.erodibility_at(pts[i][0], pts[i][1], (widths[i] * 11.0).max(decay_min_m));
-            r0[i] = erod * k_s;
+            smooth_k[i] = k_s;
+            if k_s != 0.0 {
+                let erod_scale = (widths[i] * 18.0).max(decay_min_m * 3.0).max(seg_ds[i] * 9.0);
+                r0[i] = smooth_erodibility(surf, pts[i], erod_scale) * k_s;
+            }
         }
 
-        let prev = pts.clone();
-        let lookback = 28usize;
+        prev.clear();
+        prev.extend_from_slice(pts);
         let mut run_min_e = elevs[0];
         let mut cell_hint = surf.nearest_cell(prev[0][0], prev[0][1], 0);
+        step_disp.clear();
+        step_disp.resize(n, 0.0);
+        step_base.clear();
+        step_base.extend_from_slice(&prev);
+        step_blocked.clear();
+        step_blocked.resize(n, false);
         for i in 2..n - 2 {
             run_min_e = run_min_e.min(elevs[i - 1]);
+            let ds = seg_ds[i].max(80.0);
+            // Leopold-Wolman dominant wavelength `lambda_dom = 7.93 * inv_alpha`:
+            // `inv_alpha >= max(1.85 * W, 2.75 * ds, decay_min_m)` yields `lambda_dom >= 5.5 km`
+            // (`L_half >= 2.75 km >= 11 * ds`, cutoff `L_half >= 1.71 km`) — zero dense squiggles!
+            let inv_alpha = if capture_oxbows {
+                (widths[i] * 1.85).max(ds * 2.75).max(decay_min_m)
+            } else {
+                (ds * 1.95).max(widths[i] * 3.0).max(decay_min_m)
+            };
             let freedom = floodplain_freedom(slopes[i]);
-            if freedom < 0.08 {
+            if freedom < 0.10 {
+                continue;
+            }
+            let width_gate = if capture_oxbows { smoothstep(34.0, 64.0, widths[i]) } else { 1.0 };
+            if width_gate <= 1e-4 {
                 continue;
             }
             let end_taper = ((i.min(n - 1 - i) as f64) / 5.0).clamp(0.0, 1.0)
@@ -143,15 +198,12 @@ pub fn run_hk_meander_stage(
             if end_taper <= 1e-4 {
                 continue;
             }
-            let ds = seg_ds[i].max(80.0);
-            let inv_alpha = (ds * 2.2).max(widths[i] * 3.2).max(decay_min_m * 0.78);
             let neg_inv_alpha = -1.0 / inv_alpha;
             let arc_cut = inv_alpha * 12.0;
-
             let mut w_sum = 0.0;
             let mut r_sum = 0.0;
             let mut arc_back = 0.0;
-            let lo = i.saturating_sub(lookback).max(1);
+            let lo = i.saturating_sub(28).max(1);
             for j in (lo..=i).rev() {
                 if j < i {
                     arc_back += seg_ds[j].max(80.0);
@@ -163,24 +215,47 @@ pub fn run_hk_meander_stage(
                 w_sum += wt;
                 r_sum += wt * r0[j];
             }
-            // Howard-Knutson (1984): R1 = omega * R0 + gamma * R_avg (positive = OUTWARD convex migration).
-            // Use mesh-independent alluvial meander scale `l_scale` on flat lowland floodplains
-            // (`freedom >= 0.65`) during the fine pass so genuine horseshoes pinch off without perturbing rias!
             let r_eff = omega * r0[i] + gamma * (r_sum / w_sum.max(1e-9));
-            let inland_ox_zone = !is_ocean_mouth || dist_mouth[i] > (damp_len * 2.0).max(16_000.0);
-            let flat_inland = capture_oxbows && freedom >= 0.70 && inland_ox_zone;
-            let l_scale = if flat_inland {
-                (widths[i] * 6.8).max(ds * 1.95).min(1120.0)
+            let slope_act = if capture_oxbows { freedom * freedom.sqrt() } else { freedom };
+            let maturity_gain = if capture_oxbows {
+                let inland_ox = !is_ocean_mouth || dist_mouth[i] > (damp_len * 2.0).max(16_000.0);
+                if inland_ox {
+                    let k_mat = smoothstep(0.00022, 0.00085, smooth_k[i].abs());
+                    let flat_w = smoothstep(0.62, 0.90, freedom);
+                    0.50 + 0.60 * k_mat * flat_w
+                } else {
+                    0.50
+                }
             } else {
-                ds
+                1.0
             };
-            let raw_disp = r_eff * l_scale * l_scale * step_gain * freedom * end_taper;
-            let cfl = if flat_inland { ds * 0.44 } else { ds * 0.32 };
+            let mut raw_disp = r_eff * ds * ds * step_gain * maturity_gain * slope_act * width_gate * end_taper;
+            let v_idx = ((i as f64 / (n.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
+            let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
+            let cur_dist = surf.dist_m(prev[i], valley_axis[v_idx]);
+            if cur_dist > belt_min_half_width_m(surf, widths[i], freedom, belt_mult, capture_oxbows) * 0.80 {
+                let belt_hw = belt_half_width_m(surf, prev[i], widths[i], freedom, belt_mult, capture_oxbows);
+                if cur_dist > belt_hw * 0.80 {
+                    let damp = 1.0 - smoothstep(belt_hw * 0.80, belt_hw, cur_dist);
+                    raw_disp *= damp.max(0.05);
+                }
+            }
+            let cfl = ds * if capture_oxbows { 0.36 } else { 0.28 };
             let disp = raw_disp.clamp(-cfl, cfl);
-            if disp.abs() < 1.5 {
+            let bh_x = -(prev[i - 2][0] - 4.0 * prev[i - 1][0] + 6.0 * prev[i][0] - 4.0 * prev[i + 1][0] + prev[i + 2][0]) / 16.0;
+            let bh_y = -(prev[i - 2][1] - 4.0 * prev[i - 1][1] + 6.0 * prev[i][1] - 4.0 * prev[i + 1][1] + prev[i + 2][1]) / 16.0;
+            let mid_x = 0.5 * (prev[i - 1][0] + prev[i + 1][0]) - prev[i][0];
+            let mid_y = 0.5 * (prev[i - 1][1] + prev[i + 1][1]) - prev[i][1];
+            let hyper = if capture_oxbows { 0.34 } else { 0.24 };
+            let visc = if capture_oxbows { 0.05 } else { 0.03 };
+            let base_p = [
+                prev[i][0] + bh_x * hyper + mid_x * visc,
+                prev[i][1] + bh_y * hyper + mid_y * visc,
+            ];
+            let cand = surf.offset_m(base_p, -normals[i][0] * disp, -normals[i][1] * disp);
+            if surf.dist_m(prev[i], cand) < 1.0 {
                 continue;
             }
-            let cand = surf.offset_m(prev[i], -normals[i][0] * disp, -normals[i][1] * disp);
             if is_valid_migration_pt(
                 surf,
                 grid,
@@ -192,40 +267,71 @@ pub fn run_hk_meander_stage(
                 freedom,
                 widths[i],
                 belt_mult,
+                capture_oxbows,
                 i,
                 n,
                 &mut cell_hint,
             ) {
-                pts[i] = cand;
+                step_base[i] = base_p;
+                step_disp[i] = disp;
+            } else if disp.abs() >= 3.0 {
+                step_blocked[i] = true;
+            }
+        }
+        taper_wall_blocked_disp(&mut step_disp, &step_blocked);
+        for i in 2..n - 2 {
+            if !step_blocked[i] && (step_disp[i].abs() >= 0.5 || step_base[i] != prev[i]) {
+                pts[i] = surf.offset_m(step_base[i], -normals[i][0] * step_disp[i], -normals[i][1] * step_disp[i]);
             }
         }
 
-        // Light curvature-preserving damping every 3rd step removes Nyquist noise without flattening horseshoe bends.
-        if iter % 3 == 2 {
+        // Light curvature-preserving damping every 6th step prevents pinned-vertex kinks from accumulating.
+        if iter % 6 == 5 {
             smooth_centerline_dry(surf, pts, 1, 0.08);
         }
 
         if let Some(target_ds) = resample_ds_m {
-            let need_resample = iter % 3 == 2 || iter + 1 == iterations;
-            let need_pinch = need_resample || (capture_oxbows && iter >= 1);
+            let need_resample = iter % 8 == 7 || iter + 1 == iterations;
+            let need_pinch = need_resample || (capture_oxbows && iter >= 4 && iter % 2 == 0);
             if need_pinch {
-                let capture = capture_oxbows && iter >= 1;
-                let cut_scale = if capture_oxbows { 4.20 } else { 2.35 };
+                let capture = capture_oxbows && iter >= 4;
+                let cut_scale = if capture_oxbows { 5.80 } else { 2.35 };
                 let tail_excl = if is_ocean_mouth { damp_len.min(6_000.0) } else { 0.0 };
                 let cut = excise_neck_cutoffs(surf, pts, flux, &mut widths, cut_scale, capture, tail_excl);
+                if !cut.is_empty() {
+                    need_profile = true;
+                }
                 oxbows.extend(cut);
             }
             if need_resample {
                 let (rp, rf) = resample_uniform(surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
                 *pts = rp;
                 *flux = rf;
+                need_profile = true;
             }
         }
     }
 
-    smooth_centerline_dry(surf, pts, 1, 0.18);
+    if capture_oxbows {
+        mature_floodplain_bend_cutoffs(
+            surf,
+            grid,
+            pts,
+            flux,
+            valley_axis,
+            valley_elev,
+            h_source,
+            is_lake_outlet,
+            is_ocean_mouth,
+            decay_min_m,
+            &mut oxbows,
+        );
+        smooth_centerline_dry(surf, pts, 1, 0.16);
+    } else {
+        smooth_centerline_dry(surf, pts, 1, 0.14);
+    }
     let (_, _, mut widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
-    let final_scale = if capture_oxbows { 3.80 } else { 2.0 };
+    let final_scale = if capture_oxbows { 5.40 } else { 2.0 };
     let final_tail_excl = if is_ocean_mouth { damp_len0.min(6_000.0) } else { 0.0 };
     let final_cut = excise_neck_cutoffs(surf, pts, flux, &mut widths, final_scale, capture_oxbows, final_tail_excl);
     oxbows.extend(final_cut);
@@ -234,91 +340,8 @@ pub fn run_hk_meander_stage(
         *pts = rp;
         *flux = rf;
     }
+    if capture_oxbows {
+        smooth_centerline_dry(surf, pts, 3, 0.22);
+    }
     oxbows
-}
-
-#[inline]
-fn local_normal_and_ds(surf: &HydroSurface<'_>, pts: &[Point2D], i: usize) -> (f64, f64, f64) {
-    let p_prev = pts[i - 1];
-    let p_cur = pts[i];
-    let p_next = pts[i + 1];
-    let m_lon = surf.m_per_deg_lon(p_cur[1]);
-    let tx = (p_next[0] - p_prev[0]) * m_lon;
-    let ty = (p_next[1] - p_prev[1]) * surf.m_per_deg_lat;
-    let t_len = (tx * tx + ty * ty).sqrt().max(1.0);
-    let ds = 0.5 * (surf.dist_m(p_prev, p_cur) + surf.dist_m(p_cur, p_next));
-    (-ty / t_len, tx / t_len, ds.max(50.0))
-}
-
-#[inline]
-fn signed_curvature_m(surf: &HydroSurface<'_>, a: Point2D, b: Point2D, c: Point2D) -> f64 {
-    let m_lon = surf.m_per_deg_lon(b[1]);
-    let ax = (b[0] - a[0]) * m_lon;
-    let ay = (b[1] - a[1]) * surf.m_per_deg_lat;
-    let bx = (c[0] - b[0]) * m_lon;
-    let by = (c[1] - b[1]) * surf.m_per_deg_lat;
-    let la = (ax * ax + ay * ay).sqrt().max(10.0);
-    let lb = (bx * bx + by * by).sqrt().max(10.0);
-    let cross = ax * by - ay * bx;
-    let dot = ax * bx + ay * by;
-    cross.atan2(dot) / (0.5 * (la + lb))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn is_valid_migration_pt(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
-    cand: Point2D,
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
-    h_source: f64,
-    upstream_elev: f64,
-    freedom: f64,
-    width_m: f64,
-    belt_mult: f64,
-    idx: usize,
-    n: usize,
-    cell_hint: &mut usize,
-) -> bool {
-    let v_idx = ((idx as f64 / (n.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
-    let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
-    let max_belt_upper = surf.avg_cell_spacing_m * 1.15;
-    let dist_axis = surf.dist_m(cand, valley_axis[v_idx]);
-    if dist_axis > max_belt_upper {
-        return false;
-    }
-    let belt_half_w = ((width_m * belt_mult).max(4600.0) * surf.terrace_belt_factor(cand[0], cand[1]))
-        .min(max_belt_upper);
-    if dist_axis > belt_half_w {
-        return false;
-    }
-    let c = surf.nearest_cell(cand[0], cand[1], *cell_hint);
-    *cell_hint = c;
-    if !surf.is_strictly_inland(cand, c) {
-        return false;
-    }
-    // Enforce coastal setback during HK migration so inland bends NEVER migrate to graze
-    // within `< max(half_w * 1.8, 220 m)` of the rendered ocean shoreline!
-    if idx + 5 < n && surf.is_near_ocean_cell(c) {
-        let setback_m = (width_m * 0.90 + 180.0).clamp(220.0, 620.0);
-        if surf.water_boundary.has_shoreline_within(cand, setback_m, 0) {
-            return false;
-        }
-    }
-    let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
-    // Tight valley confinement (`3.0 m` in hills/canyons, up to `8.5 m` on flat alluvial floodplains
-    // so genuine Howard-Knutson horseshoe bends can tighten & pinch off into detached oxbows, while
-    // `incise_all_river_valleys` carves the final floodplain strictly downhill!).
-    let terrace_wall = 3.0 + 5.5 * freedom * freedom;
-    let max_h = (valley_elev[v_idx] + terrace_wall).min(upstream_elev + terrace_wall).min(h_source + 0.5);
-    if h_cand > max_h {
-        return false;
-    }
-    if idx < n.saturating_sub(6) {
-        let min_sep = (width_m * 1.8).max(350.0);
-        if grid.too_close_to_other_river(surf, cand, min_sep) {
-            return false;
-        }
-    }
-    true
 }
