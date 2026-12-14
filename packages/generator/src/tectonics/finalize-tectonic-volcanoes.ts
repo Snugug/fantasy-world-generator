@@ -1,6 +1,8 @@
 // `selectVolcanoes`, `finalizeTectonicVolcanoes`, `SETTING_MAP`.
 import { generateInitialVolcanoName } from './build-warp-grid.js';
 import {
+  buildVolcanoReliefFieldFromParts,
+  evaluateVolcanicReliefAtCanonical,
   type MeshGraph,
   PIN_ELEVATION,
   type Prng,
@@ -205,6 +207,7 @@ export function finalizeTectonicVolcanoes(state: WorldState): void {
   if (state.volcanoes.length === 0) return;
 
   const kept: Volcano[] = [];
+  const preElev: number[] = [];
   for (const v of state.volcanoes) {
     let cid = v.cellId;
     if (cells.elevationMeters[cid]! < 15) {
@@ -229,6 +232,7 @@ export function finalizeTectonicVolcanoes(state: WorldState): void {
       cells.elevationMeters[cid] = Math.max(cells.elevationMeters[cid]!, 320 + ((v.id * 137) % 480));
     }
 
+    preElev.push(cells.elevationMeters[cid]!);
     kept.push({
       ...v,
       id: kept.length + 1,
@@ -238,6 +242,41 @@ export function finalizeTectonicVolcanoes(state: WorldState): void {
       elevationMeters: Math.round(cells.elevationMeters[cid]!),
       plateId: cells.plateId[cid]!,
     });
+  }
+
+  // Sculpt realistic macro volcanic edifices (stratovolcano cones, calderas, shields, rift ridges)
+  // in canonical sheet space so cell elevations stay invariant to mapWidthKm, climate, and rotation.
+  if (kept.length > 0 && mesh.canonicalCellU && mesh.canonicalCellV) {
+    const { meta } = state;
+    const formatId = meta.params.formatId ?? '16:9';
+    const rawRot = meta.params.rotationQuarterTurns ?? (meta.params.orientation === 'portrait' ? 1 : 0);
+    const rot = (((rawRot % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+    const field = buildVolcanoReliefFieldFromParts(
+      kept,
+      meta.worldSeed,
+      meta.params.template,
+      formatId,
+      rot,
+      meta.bounds,
+      mesh.canonicalCellU,
+      mesh.canonicalCellV,
+    );
+    const r = field.aspectRatio;
+    for (let c = 0; c < mesh.cellCount; c++) {
+      if ((cells.pinnedMask[c]! & PIN_ELEVATION) !== 0) continue;
+      if (cells.elevationMeters[c]! < 0) continue;
+      const delta = evaluateVolcanicReliefAtCanonical(
+        field,
+        mesh.canonicalCellU[c]! * r,
+        mesh.canonicalCellV[c]!,
+      );
+      if (delta > 0) {
+        cells.elevationMeters[c] = cells.elevationMeters[c]! + delta;
+      }
+    }
+    for (let i = 0; i < kept.length; i++) {
+      kept[i]!.elevationMeters = Math.round(preElev[i]! + field.specs[i]!.rimHeightMeters);
+    }
   }
   state.volcanoes = kept;
 }

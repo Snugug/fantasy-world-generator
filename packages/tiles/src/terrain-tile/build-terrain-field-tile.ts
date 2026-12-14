@@ -5,7 +5,14 @@ import { terrainFieldTileLoadTri } from './load-tri.js';
 import { terrainFieldTileLonOfCol } from './lon-of-col.js';
 import { terrainFieldTileStep4 } from './step4.js';
 import { terrainFieldTileTryWalkTri } from './try-walk-tri.js';
-import { filterGroundCandidatesForBox, findSurfaceTriangle, groundCandidatesOf, type TileCoord, type WorldState } from '@fantasy-maps/core';
+import {
+  evaluateVolcanicReliefSpecsAtLonLat,
+  filterGroundCandidatesForBox,
+  findSurfaceTriangle,
+  groundCandidatesOf,
+  type TileCoord,
+  type WorldState,
+} from '@fantasy-maps/core';
 
 export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Float32Array {
   const args: BuildTerrainFieldTileArgs = { state, coord };
@@ -22,8 +29,8 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
   }
   const loadTriPart = terrainFieldTileLoadTri(args, lonOfColPart);
   const {
-    candTable, cellElev, cellLat, cellLon, delaunay, fullyInside, ground, lastCell, loadTri, pts, realCellCount, siteStartTri, tValid,
-    ta, tax, tay, tb, tc, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y,
+    baseElev, candTable, cellElev, cellLat, cellLon, delaunay, fullyInside, ground, lastCell, loadTri, pts, realCellCount, siteStartTri, tValid,
+    ta, tax, tay, tb, tc, tileVolcanoSpecs, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y, volcanoRelief,
   } = loadTriPart;
   const { latOfRow, lonOfCol, terrain, tileMaxLat, tileMaxLon, tileMinLat, tileMinLon } = lonOfColPart;
   // Convexity fast path for interior high-zoom tiles (z >= 8):
@@ -85,7 +92,7 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
             );
           };
           if (!vNearTile(ta.now) && !vNearTile(tb.now) && !vNearTile(tc.now)) {
-            const fullCands = groundCandidatesOf(state, ground, c00, candTable);
+            const fullCands = groundCandidatesOf(state, ground, c00, candTable, baseElev);
             const filtered = filterGroundCandidatesForBox(
               fullCands,
               tileMinLon,
@@ -159,6 +166,10 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
                     const shelfBlend = u * u * (3 - 2 * u);
                     finalElev = raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
                   }
+                }
+
+                if (tileVolcanoSpecs.length > 0) {
+                  finalElev += evaluateVolcanicReliefSpecsAtLonLat(volcanoRelief, tileVolcanoSpecs, lon, lat);
                 }
 
                 out[base] = finalElev;

@@ -1,8 +1,12 @@
 //! Port of packages/generator/src/tectonics/finalize-tectonic-volcanoes.ts.
 
 use super::build_warp_grid::generate_initial_volcano_name;
+use crate::core::terrain_surface::volcanic_relief::{
+    build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,
+};
 use crate::core::{
-    MeshGraph, Prng, Volcano, VolcanoActivity, VolcanoKind, VolcanoTectonicSetting, WorldCells, PIN_ELEVATION,
+    MapFormatId, MapOrientation, MeshGraph, Prng, Volcano, VolcanoActivity, VolcanoKind,
+    VolcanoTectonicSetting, WorldCells, WorldMeta, PIN_ELEVATION,
 };
 use fmg_js::sort::v8_sort_copy;
 use fmg_js::{max, round};
@@ -187,7 +191,12 @@ pub fn select_volcanoes(
 }
 
 /// Finalizes volcano elevations and cleans 1-cell coastal spikes after sea-contour calibration.
-pub fn finalize_tectonic_volcanoes(mesh: &MeshGraph, cells: &mut WorldCells, volcanoes: &mut Vec<Volcano>) {
+pub fn finalize_tectonic_volcanoes(
+    meta: &WorldMeta,
+    mesh: &MeshGraph,
+    cells: &mut WorldCells,
+    volcanoes: &mut Vec<Volcano>,
+) {
     let n = mesh.cell_count as usize;
     let elev = &mut cells.elevation_meters;
     let pinned = &cells.pinned_mask;
@@ -261,6 +270,7 @@ pub fn finalize_tectonic_volcanoes(mesh: &MeshGraph, cells: &mut WorldCells, vol
     }
 
     let mut kept: Vec<Volcano> = Vec::new();
+    let mut pre_elev: Vec<f64> = Vec::new();
     for v in volcanoes.iter() {
         let mut cid = v.cell_id as usize;
         if (elev[cid] as f64) < 15.0 {
@@ -289,6 +299,7 @@ pub fn finalize_tectonic_volcanoes(mesh: &MeshGraph, cells: &mut WorldCells, vol
             elev[cid] = max(elev[cid] as f64, 320.0 + ((v.id as f64 * 137.0) % 480.0)) as f32;
         }
 
+        pre_elev.push(elev[cid] as f64);
         kept.push(Volcano {
             id: kept.len() as u32 + 1,
             cell_id: cid as u32,
@@ -298,6 +309,40 @@ pub fn finalize_tectonic_volcanoes(mesh: &MeshGraph, cells: &mut WorldCells, vol
             plate_id: cells.plate_id[cid] as u32,
             ..v.clone()
         });
+    }
+
+    if !kept.is_empty() {
+        if let (Some(cu), Some(cv)) = (mesh.canonical_cell_u.as_ref(), mesh.canonical_cell_v.as_ref()) {
+            let format_id = meta.params.format_id.unwrap_or(MapFormatId::R16x9);
+            let raw_rot = meta
+                .params
+                .rotation_quarter_turns
+                .unwrap_or(if meta.params.orientation == Some(MapOrientation::Portrait) { 1 } else { 0 });
+            let rot = raw_rot % 4;
+            let field = build_volcano_relief_field_from_parts(
+                &kept,
+                meta.world_seed,
+                meta.params.template,
+                format_id,
+                rot,
+                &meta.bounds,
+                Some(cu.as_slice()),
+                Some(cv.as_slice()),
+            );
+            let r = field.aspect_ratio;
+            for c in 0..n {
+                if (pinned[c] & PIN_ELEVATION) != 0 || (elev[c] as f64) < 0.0 {
+                    continue;
+                }
+                let delta = evaluate_volcanic_relief_at_canonical(&field, cu[c] as f64 * r, cv[c] as f64);
+                if delta > 0.0 {
+                    elev[c] = (elev[c] as f64 + delta) as f32;
+                }
+            }
+            for i in 0..kept.len() {
+                kept[i].elevation_meters = round(pre_elev[i] + field.specs[i].rim_height_meters);
+            }
+        }
     }
     *volcanoes = kept;
 }

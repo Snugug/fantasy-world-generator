@@ -36,6 +36,10 @@ import {
   tilePipelineSetSeismicSources,
   tilePipelineSetVolcanoesSource,
 } from './tile-pipeline-build-subdivision-vt-bundle.js';
+import {
+  MONOTONIC_POINT_SOURCES,
+  rebuildMonotonicPointIndexes,
+} from './rebuild-monotonic-point-indexes.js';
 import { tilePipelineGetTile } from './tile-pipeline-get-tile.js';
 import type { RuralSiteGeometryResolver, SettlementGeometryResolver, TileCoord, WorldState } from '@fantasy-maps/core';
 import geojsonvt from 'geojson-vt';
@@ -55,6 +59,9 @@ export class TilePipeline {
   landUseVtIndex: ReturnType<typeof geojsonvt> | null = null;
   ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  volcanoesSourceOverride: GeoJSON.FeatureCollection | null = null;
+  ruralSitesSourceOverride: GeoJSON.FeatureCollection | null = null;
+  naturalLandmarksSource: GeoJSON.FeatureCollection | null = null;
   readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly ruralSiteBboxIndex: RuralSiteBBoxIndex;
@@ -73,6 +80,7 @@ export class TilePipeline {
     const sources = options?.precomputedSources ?? buildWorldGeoJsonSources(state);
     this.geoJsonSources = sources;
     for (const [name, collection] of Object.entries(sources)) {
+      if (MONOTONIC_POINT_SOURCES.has(name)) continue;
       this.vtIndexes.set(
         name,
         geojsonvt(collection, {
@@ -81,12 +89,7 @@ export class TilePipeline {
           indexMaxPoints: 200_000,
           tolerance: 0.25,
           extent: 4096,
-          buffer:
-            name === 'country-labels' || name === 'city-labels' || name === 'rivers'
-              ? 1024
-              : name === 'volcanoes' || name === 'rural-sites' || name === 'mines-quarries'
-                ? 512
-                : 128,
+          buffer: name === 'country-labels' || name === 'rivers' ? 1024 : 128,
           lineMetrics: true,
         }),
       );
@@ -113,8 +116,8 @@ export class TilePipeline {
     if (options?.municipalitiesSources) {
       this.setMunicipalitiesSources(options.municipalitiesSources);
     }
-    if (options?.volcanoesSource) {
-      this.setVolcanoesSource(options.volcanoesSource);
+    if (options?.volcanoesSource && options.volcanoesSource.features.length > 0) {
+      this.volcanoesSourceOverride = options.volcanoesSource;
     }
     if (options?.seismicZonesSource || options?.faultLinesSource) {
       this.setSeismicSources(options.seismicZonesSource ?? null, options.faultLinesSource ?? null);
@@ -122,12 +125,16 @@ export class TilePipeline {
     if (options?.cellsSource) {
       this.setCellsSource(options.cellsSource);
     }
-    if (options?.landUseSource || options?.ruralSitesSource) {
-      this.setLandUseSources(options.landUseSource ?? null, options.ruralSitesSource ?? null);
+    if (options?.landUseSource) {
+      this.setLandUseSources(options.landUseSource, null);
     }
-    if (options?.naturalLandmarksSource) {
-      this.setNaturalLandmarksSource(options.naturalLandmarksSource);
+    if (options?.ruralSitesSource && options.ruralSitesSource.features.length > 0) {
+      this.ruralSitesSourceOverride = options.ruralSitesSource;
     }
+    if (options?.naturalLandmarksSource && options.naturalLandmarksSource.features.length > 0) {
+      this.naturalLandmarksSource = options.naturalLandmarksSource;
+    }
+    rebuildMonotonicPointIndexes(this);
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
