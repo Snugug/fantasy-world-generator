@@ -65,4 +65,26 @@ impl RoadConflictAtState<'_, '_> {
         }
         Cow::Owned(lay.footprint_segs.iter().filter(|sg| !lay.bridge_segs.contains(sg)).copied().collect())
     }
+
+    /// Verifies that every active throat end plus its straight approach lead (`0..=55 m`) sits
+    /// strictly on dry allowed land (so stations are never wedged against riverbanks or shores).
+    pub(crate) fn throat_leads_dry(&self, lay: &StationLayout) -> bool {
+        let q = &self.b.q;
+        let [hx, hy] = lay.hub;
+        // `lay.u` points a -> b, so end `a` lies along `-lay.u` and end `b` lies along `+lay.u`.
+        for (dir, len) in [([-lay.u[0], -lay.u[1]], lay.throat_ends_m.a), (lay.u, lay.throat_ends_m.b)] {
+            if len <= 0.0 {
+                continue;
+            }
+            for &extra in &[0.0_f64, 18.0, 38.0, 58.0] {
+                let r = len + extra;
+                let px = hx + dir[0] * r;
+                let py = hy + dir[1] * r;
+                if self.is_sea(px, py) || q.is_in_river(px, py, 2.0) || !q.is_on_allowed_bank(px, py) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }

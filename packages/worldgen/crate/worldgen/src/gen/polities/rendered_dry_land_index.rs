@@ -260,6 +260,25 @@ impl RenderedDryLandIndex {
         true
     }
 
+    /// True when `(lon, lat)` is inside a landmass polygon and outside every lake (allowing river
+    /// water polygons so railway bridge fairing can distinguish bridgeable rivers from ocean/lakes).
+    #[inline]
+    pub fn is_land_not_ocean_or_lake(&self, lon: f64, lat: f64) -> bool {
+        if !self.has_landmass {
+            return true;
+        }
+        let gx = (((lon - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, (COLS - 1) as isize) as usize;
+        let gy = (((lat - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, (ROWS - 1) as isize) as usize;
+        let ci = gy * COLS + gx;
+        if self.cell_may_have_water[ci] == 0 {
+            return true;
+        }
+        if !self.landmass.contains([lon, lat]) {
+            return false;
+        }
+        !self.lake_cells[ci].iter().any(|&li| self.lakes[li as usize].contains(lon, lat))
+    }
+
     /// Fast O(1)-grid early-exit check: returns `false` only when every grid cell touched by the
     /// segment's bounding box is guaranteed 100% strictly dry interior land (zero ocean, shore edges,
     /// lakes, or river water polygons).

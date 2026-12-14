@@ -115,11 +115,20 @@ impl BankMaskGrid {
 
 /// Builds connected dry-land components from `q` around `q.center` and classifies whether any
 /// intersecting urban channel is unbridgeable (`> 300 m` or tidal mouth `mouth_blend >= 0.35`).
-pub fn build_bank_mask_grid(q: &SiteQueries, base_radius_m: f64, max_extent_m: f64) -> Option<BankMaskGrid> {
+pub fn build_bank_mask_grid(
+    q: &SiteQueries,
+    base_radius_m: f64,
+    max_extent_m: f64,
+    clip_bound_m: f64,
+) -> Option<BankMaskGrid> {
     if q.local_river_runs.is_empty() && q.local_river_polys.is_empty() {
         return None;
     }
-    let extent_m = fmg_js::max(max_extent_m * 1.15, base_radius_m * 1.65).clamp(900.0, 3_400.0);
+    // Keep strictly inside the clipped river box (`±clip_bound_m`) so flood-fill can never wrap
+    // around clipped river endpoints and falsely merge opposite banks into one component.
+    let max_safe = (clip_bound_m - 24.0).max(400.0);
+    let extent_m = fmg_js::max(max_extent_m * 1.15, base_radius_m * 1.65)
+        .clamp(900.0_f64.min(max_safe), max_safe.min(3_400.0));
     let cell_m = (2.0 * extent_m) / (GRID_N as f64);
 
     let mut dry = vec![false; GRID_N * GRID_N];

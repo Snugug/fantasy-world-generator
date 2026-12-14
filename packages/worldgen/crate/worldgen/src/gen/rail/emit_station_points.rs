@@ -119,7 +119,7 @@ impl Emit<'_, '_> {
                 (((fmg_js::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
             );
             let off = hypot2(px, py);
-            let max_off = STATION_OFF_CENTRE_SHARE * town_r;
+            let max_off = fmg_js::min(STATION_OFF_CENTRE_SHARE * town_r, 680.0);
             if off < 1.0 {
                 continue;
             }

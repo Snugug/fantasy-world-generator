@@ -92,7 +92,26 @@ pub(crate) fn emit_urban_river_embankments(
                 let ny = (dx / l) * sgn;
                 let hw = raw_hw;
                 let cand = [p[0] + nx * (hw + 2.5), p[1] + ny * (hw + 2.5)];
-                if ctx.is_dry(cand[0], cand[1], 0.0) && !ctx.queries.near_ocean_coast(cand[0], cand[1], 60.0) {
+                let clear_m = 12.0 + quay_w;
+                let seg_clear = |a: Pt, b: Pt| -> bool {
+                    let d = math::hypot2(b[0] - a[0], b[1] - a[1]);
+                    let steps = ((d / 12.0).ceil() as usize).clamp(1, 16);
+                    for s in 1..=steps {
+                        let t = s as f64 / steps as f64;
+                        let sx = a[0] + (b[0] - a[0]) * t;
+                        let sy = a[1] + (b[1] - a[1]) * t;
+                        if part.is_near_road_or_rail_corridor(sx, sy, clear_m) {
+                            return false;
+                        }
+                    }
+                    true
+                };
+                let prev_ok = cur.last().is_none_or(|&prev_pt| seg_clear(prev_pt, cand));
+                if ctx.is_dry(cand[0], cand[1], 0.0)
+                    && !ctx.queries.near_ocean_coast(cand[0], cand[1], 60.0)
+                    && !part.is_near_road_or_rail_corridor(cand[0], cand[1], clear_m)
+                    && prev_ok
+                {
                     cur.push(cand);
                 } else {
                     flush(&mut cur, part);

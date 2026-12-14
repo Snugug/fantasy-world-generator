@@ -140,12 +140,15 @@ pub(crate) fn emit_connected_urban_canals(
             let t = s as f64 / 6.0;
             let px = anchor[0] + (p_basin[0] - anchor[0]) * t;
             let py = anchor[1] + (p_basin[1] - anchor[1]) * t;
-            if ctx.is_in_ocean_or_lake(px, py) || !ctx.is_on_allowed_bank(px, py) {
+            if ctx.is_in_ocean_or_lake(px, py)
+                || !ctx.is_on_allowed_bank(px, py)
+                || part.is_near_road_or_rail_corridor(px, py, 12.0)
+            {
                 path_ok = false;
                 break;
             }
         }
-        if !path_ok {
+        if !path_ok || part.is_near_road_or_rail_corridor(p_basin[0], p_basin[1], 32.0) {
             continue;
         }
 

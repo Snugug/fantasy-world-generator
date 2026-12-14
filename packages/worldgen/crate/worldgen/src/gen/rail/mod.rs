@@ -53,6 +53,7 @@ pub mod plan_trunks;
 pub mod plan_world;
 pub mod plan;
 pub mod rail_bridge_spans;
+pub mod rail_curve_fairing;
 pub mod rail_hydro_deflect;
 pub mod rail_river_bridges;
 pub mod replan_checks;
